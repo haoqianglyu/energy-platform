@@ -77,7 +77,7 @@ services:
     build: { context: ., dockerfile: deploy/caddy/Dockerfile }   # 含前端构建（web/ → /srv/dist）
     image: newco-caddy:dev
     restart: unless-stopped
-    ports: ["80:80"]
+    ports: ["80:80", "443:443"]
     volumes:
       - caddydata:/data
     depends_on: [api]

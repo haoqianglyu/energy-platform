@@ -1,9 +1,15 @@
-# 第 1 周：先用 IP + HTTP 访问。域名就绪后把 :80 换成 app.<子域名>，Caddy 自动签 TLS。
+# 域名：iot.haoqianglyu.com（Cloudflare 只做 DNS，不走代理），Caddy 自动签发 Let's Encrypt 证书。
 #   /api/*        → api
-#   其他          → 前端构建产物（/srv/dist，镜像构建时生成；SPA 回退到 index.html）
-#   /verify.html  → 第 1 周链路验证页（源文件 web/public/verify.html，构建时原样拷入 dist）
-:80 {
+#   其他          → 前端构建产物（/srv/dist；SPA 回退到 index.html）
+#   /verify.html  → 第 1 周链路验证页
+# 直接用 IP 访问 http 会跳转到域名。
+iot.haoqianglyu.com {
 	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
 	handle /api/* {
 		reverse_proxy api:8000
 	}
@@ -12,4 +18,8 @@
 		try_files {path} /index.html
 		file_server
 	}
+}
+
+http://47.82.96.199 {
+	redir https://iot.haoqianglyu.com{uri} 302
 }
