@@ -1,0 +1,27 @@
+<script setup>
+import { computed } from 'vue'
+import { NAV } from '../nav.js'
+import { overview, now } from '../store.js'
+import { ymdhms } from '../format.js'
+import { dataSource } from '../api/client.js'
+import SiteSelector from './SiteSelector.vue'
+import ThemeToggle from './ThemeToggle.vue'
+const online = computed(() => overview.value?.gateway?.online)
+</script>
+
+<template>
+  <header class="top">
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b>空压站 AI 节能平台</b></div>
+    <SiteSelector />
+    <nav class="tabs" aria-label="主导航">
+      <router-link v-for="n in NAV" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}</router-link>
+    </nav>
+    <div class="meta">
+      <span v-if="dataSource === 'mock'" class="mock-badge" role="status" title="后端 /api 不可用，当前显示前端内置模拟数据（每 30 s 重试后端）"><i aria-hidden="true"></i>模拟数据</span>
+      <span class="live" :class="{ off: online === false }"><i aria-hidden="true"></i>{{ online === false ? '网关离线' : online ? '网关在线' : '连接中' }}</span>
+      <span class="clock num">{{ ymdhms(now) }}</span>
+      <ThemeToggle />
+      <span class="user">管理员</span>
+    </div>
+  </header>
+</template>

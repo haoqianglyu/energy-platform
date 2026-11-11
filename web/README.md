@@ -1,0 +1,101 @@
+# web：空压站 AI 节能平台看板（前端 v1）
+
+Vue 3 + Vite + ECharts + vue-router（hash 路由）。设计稿：深色 = 方向 A，浅色 = 方向 B，右上角按钮切换（跟随系统 → 浅色 → 深色，选择存 `localStorage['newco.theme']`）。
+
+```bash
+cd web
+npm install
+npm run dev                                   # http://localhost:5173 ，无后端 → 自动用内置模拟数据
+VITE_API_TARGET=http://localhost:8000 npm run dev   # 把 /api 代理到后端
+npm run build                                 # 产物在 web/dist/
+```
+
+- 生产部署：Caddy 的静态根要指向 `web/dist`（当前 compose 挂的是 `./web`，需要后端那边改成 `./web/dist`）。
+- 第 1 周的链路验证页从 `web/index.html` 移到了 `web/public/verify.html`，构建后在 `/verify.html`。
+- 只有「总览」页完成，其他页是占位。
+
+## 数据源与回退
+
+`src/api/client.js` 统一取数。请求失败（网络错误、非 2xx、`content-type` 不是 JSON、2.5 s 超时）时切到 `src/api/mock.js` 的内置模拟数据，页头显示黄色「模拟数据」标；模拟模式下每 30 s 重试一次后端，成功就自动切回。
+
+模拟数据：3 台 37 kW 定频机，1# 常加载（主机）、2# 在 0.65 / 0.75 MPa 之间加卸载（调节）、3# 备用停机；储气罐压力 0.65–0.75 MPa 锯齿。1 s 步长，从昨天 0 点推演到当前时间（用于「较昨日同时段」），种子固定。
+
+刷新节奏：`/api/overview` 每 1 s（实时值、机组卡、KPI）；曲线每 2 s 拉增量（`minutes=2&since=<上次末点>`）追加到图上，只更新数据和坐标范围，不重建图表。
+
+## 接口约定（后端按此实现）
+
+所有时间戳为毫秒 epoch（序列）或 ISO 8601（其他字段）。数值缺失用 `null`，前端显示「—」。
+
+### GET /api/points/{point_id}/series?minutes=60[&since=<ms>]
+
+`point_id` 用 `device:key`（URL 编码），前端用到：
+
+| point_id | 含义 | 单位 |
+|---|---|---|
+| `ai8-01:p_tank` | 储气罐压力（表压） | MPa |
+| `site:p_total` | 全站总有功功率（各机电表 `p_total` 求和，后端计算的虚拟点） | kW |
+
+参数：`minutes` 1–1440（前端会用 10 / 60 / 1440，以及增量时的 2）；`since` 可选，只返回时间 > since 的点（不支持可忽略，前端会按时间戳去重）。
+
+```json
+{
+  "point_id": "ai8-01:p_tank",
+  "unit": "MPa",
+  "interval_s": 2,
+  "data": [[1794416608000, 0.7012, "GOOD"], [1794416610000, null, "BAD"]]
+}
+```
+
+- `data` 按时间升序，`[ts_ms, value, quality]`；`quality != "GOOD"` 的点前端画成断线。
+- 建议后端降采样：≤10 min 原始 1 s；≤60 min 2 s；更长用 1 min 连续聚合（均值）。`interval_s` 写实际粒度。
+
+### GET /api/overview
+
+```jsonc
+{
+  "ts": "2026-11-11T14:32:05+08:00",
+  "site": { "id": "lab-sim", "name": "1 号空压站", "path": ["试点集团", "试点站", "1 号空压站"] },
+  "gateway": { "online": true, "last_seen": "..." },
+  "kpis": {
+    "energy_today_kwh": 812.4,
+    "energy_today_since": "2026-11-11T00:00:00+08:00",
+    "energy_vs_yesterday_pct": -3.1,             // 较昨日同时段，可 null
+    "sp": { "value": 6.92, "estimate": true, "window_min": 60, "outlet_mpa": 0.70, "coverage_pct": 96 },  // 比功率 kW/(m³/min)，估算
+    "load_rate_pct": 71,                         // 近 1 h 运行机组平均加载率
+    "devices": { "online": 3, "total": 3, "running": 2, "stopped": 1 },
+    "alarms": { "unacked": 2, "today": 4, "critical": 0 }
+  },
+  "tank": { "p_mpa": 0.726, "load_mpa": 0.65, "unload_mpa": 0.75 },   // 加载/卸载压力画成参考线
+  "total_kw": 47.6,
+  "machines": [{
+    "id": "c1", "name": "1# 空压机", "rated_kw": 37, "drive": "定频", "role": "主机",   // role: 主机/调节/备用
+    "state": "LOAD",                    // LOAD | UNLOAD | STOP | UNKNOWN
+    "p_kw": 36.8, "outlet_mpa": 0.742,  // 停机时 outlet_mpa 可 null
+    "load_rate_1h_pct": 98, "cycles_1h": 0, "run_h_today": 9.8,
+    "stopped_since": null               // 停机时给 ISO 时间
+  }],
+  "waste": {                            // 每年浪费估算（方案第 5 节报告首屏）
+    "estimate": true,
+    "kwh_wan": [6.9, 9.5], "cny_wan": [5.2, 7.1],          // 区间：万 kWh / 万元
+    "items": [{ "key": "unload", "name": "空载电耗", "method": "卸载区间功率积分", "kwh_wan": [3.2, 4.1], "cny_wan": [2.4, 3.1] }],
+    "assumptions": { "price_cny_per_kwh": 0.75, "price_note": "峰谷加权", "hours_per_year": 6000,
+                     "extrapolation": "按近 14 天外推", "coverage_pct": 92, "flowmeter": false }
+  },
+  "alarms": [{ "id": "a4", "time": "...", "severity": "warning", "title": "2# 加卸载频繁", "desc": "近 1 h 14 次，阈值 12 次/h", "acked": false }]
+  // severity: critical | warning | info；按时间倒序，今日
+}
+```
+
+告警「确认」本版只在前端记录，确认接口待定。
+
+## 目录
+
+```
+src/api/client.js   取数 + 回退          src/api/mock.js   模拟数据
+src/store.js        overview 1 s 轮询    src/theme.js      主题
+src/components/     页头、站点选择器、主题按钮、手机底栏、压力/功率双图
+src/views/          Overview（完成）、Placeholder（待做）
+src/styles/         base.css 结构；themes.css 两套主题（[data-theme]）
+```
+
+对比度：相对设计稿把浅色 `--muted` 从 `#898781` 调到 `#6f6e69`（白底 5.1:1），停机灰两套各调深/亮一档（≥ 3:1）。所有数字用等宽字体 + `tabular-nums`。

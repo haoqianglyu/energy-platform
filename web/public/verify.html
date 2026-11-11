@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>空压站模拟 · 实时曲线（验证页）</title>
+<!-- 第 1 周验证页，不是正式看板。ECharts 走 CDN，jsdelivr 不通时退到 npmmirror -->
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script>window.echarts || document.write('<script src="https://registry.npmmirror.com/echarts/5.5.1/files/dist/echarts.min.js"><\/script>')</script>
+<style>
+  :root { --plane:#f9f9f7; --surface:#fcfcfb; --ink:#0b0b0b; --ink2:#52514e; --muted:#898781;
+          --grid:#e1e0d9; --axis:#c3c2b7; --ring:rgba(11,11,11,.10);
+          --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --plane:#0d0d0d; --surface:#1a1a19; --ink:#f0efec; --ink2:#c3c2b7; --muted:#898781;
+            --grid:#2c2c2a; --axis:#383835; --ring:rgba(255,255,255,.10);
+            --s1:#3987e5; --s2:#d95926; --s3:#199e70; }
+  }
+  body { margin:0; padding:16px; background:var(--plane); color:var(--ink);
+         font:14px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--ink2); margin-bottom:12px; }
+  .bar { display:flex; gap:12px; align-items:center; margin-bottom:12px; color:var(--ink2); }
+  .card { background:var(--surface); border:1px solid var(--ring); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .card h2 { font-size:14px; margin:0; font-weight:600; }
+  .chart { height:300px; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--grid); }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .bad { color:#e34948; }
+  select { font:inherit; }
+</style>
+</head>
+<body>
+<h1>空压站模拟 · 实时曲线</h1>
+<div class="sub">模拟器 → collector → MQTT → ingest → TimescaleDB → api。仅用于验证链路，不是正式看板。</div>
+<div class="bar">
+  <label>时间窗 <select id="win"><option value="5">5 分钟</option><option value="10" selected>10 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
+  <span id="status">加载中…</span>
+</div>
+
+<div class="card"><h2>有功功率 p_total（kW）· 3 台空压机</h2><div id="power" class="chart"></div></div>
+<div class="card"><h2>压力（MPa，表压）· 储气罐 / 出口</h2><div id="press" class="chart"></div></div>
+<div class="card"><h2>最新值（表格视图）</h2><table id="tbl"><thead><tr><th>测点</th><th>最新值</th><th>单位</th><th>质量</th><th>时间</th></tr></thead><tbody></tbody></table></div>
+
+<script>
+const css = k => getComputedStyle(document.documentElement).getPropertyValue(k).trim();
+const POWER = [["meter-c1:p_total", "空压机 1"], ["meter-c2:p_total", "空压机 2"], ["meter-c3:p_total", "空压机 3"]];
+const PRESS = [["ai8-01:p_tank", "储气罐"], ["ai8-01:p_outlet", "出口"]];
+const COLORS = () => [css("--s1"), css("--s2"), css("--s3")];
+
+function baseOption(defs, unit, yMin, yMax) {
+  const axisLine = { lineStyle: { color: css("--axis") } };
+  return {
+    color: COLORS(), animation: false,
+    grid: { left: 48, right: 80, top: 32, bottom: 28 },
+    legend: { top: 0, right: 0, textStyle: { color: css("--ink2") }, icon: "roundRect", itemWidth: 12, itemHeight: 4 },
+    tooltip: { trigger: "axis", axisPointer: { type: "line", lineStyle: { color: css("--muted") } },
+               backgroundColor: css("--surface"), borderColor: css("--ring"), textStyle: { color: css("--ink") },
+               valueFormatter: v => v == null ? "—" : v.toFixed(unit === "kW" ? 1 : 3) + " " + unit },
+    xAxis: { type: "time", axisLine, axisLabel: { color: css("--muted") }, splitLine: { show: false } },
+    yAxis: { type: "value", min: yMin, max: yMax, axisLine: { show: false },
+             axisLabel: { color: css("--muted") }, splitLine: { lineStyle: { color: css("--grid") } } },
+    series: defs.map(([, name]) => ({
+      name, type: "line", showSymbol: false, symbolSize: 8, lineStyle: { width: 2 }, data: [],
+      endLabel: { show: true, formatter: "{a}", color: css("--ink2") },
+      emphasis: { focus: "series" }
+    }))
+  };
+}
+const power = echarts.init(document.getElementById("power"));
+const press = echarts.init(document.getElementById("press"));
+power.setOption(baseOption(POWER, "kW", 0, v => Math.ceil(v.max / 10) * 10));
+press.setOption(baseOption(PRESS, "MPa", 0.4, 0.9));
+addEventListener("resize", () => { power.resize(); press.resize(); });
+
+async function refresh() {
+  const minutes = document.getElementById("win").value;
+  const keys = [...POWER, ...PRESS].map(d => d[0]).join(",");
+  try {
+    const [s, l] = await Promise.all([
+      fetch(`/api/series?points=${keys}&minutes=${minutes}`).then(r => r.json()),
+      fetch(`/api/latest`).then(r => r.json())]);
+    // 质量非 GOOD 的点不画（显示为断线）
+    const toData = k => (s.series[k]?.data || []).map(([t, v, q]) => [t, q === "GOOD" ? v : null]);
+    power.setOption({ series: POWER.map(([k]) => ({ data: toData(k) })) });
+    press.setOption({ series: PRESS.map(([k]) => ({ data: toData(k) })) });
+    const show = new Set(["p_total", "pf_total", "i_a", "energy_imp_kwh", "p_tank", "p_outlet"]);
+    document.querySelector("#tbl tbody").innerHTML = l.filter(r => show.has(r.key)).map(r =>
+      `<tr><td>${r.device}:${r.key}</td><td>${r.value == null ? "—" : r.value.toFixed(3)}</td><td>${r.unit}</td>` +
+      `<td class="${r.quality === "GOOD" ? "" : "bad"}">${r.quality}</td><td>${new Date(r.time).toLocaleTimeString()}</td></tr>`).join("");
+    const last = l.length ? new Date(Math.max(...l.map(r => Date.parse(r.time)))) : null;
+    document.getElementById("status").textContent = last ? `最新数据 ${last.toLocaleTimeString()}，每 2 秒刷新` : "暂无数据";
+  } catch (e) {
+    document.getElementById("status").textContent = "请求失败：" + e;
+  }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

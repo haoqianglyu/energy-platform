@@ -1,0 +1,232 @@
+// 前端内置模拟数据：后端不可用时使用。
+// 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
+// 储气罐压力呈 0.65–0.75 MPa 锯齿。按 1 s 步长推演，用墙钟时间驱动，刷新页面后曲线连续（种子固定）。
+
+const DT = 1 // s
+const KEEP_S = 24 * 3600
+const RATED = 37
+const FAD = [6.2, 6.2, 6.0] // m³/min
+const LOAD_MPA = 0.65
+const UNLOAD_MPA = 0.75
+const BACKUP_MPA = 0.6
+const PRICE = 0.75
+
+function rng(seed) {
+  return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296)
+}
+
+class Sim {
+  constructor() {
+    const now = Math.floor(Date.now() / 1000)
+    const d = new Date(now * 1000)
+    d.setHours(0, 0, 0, 0)
+    this.todayStart = d.getTime() / 1000
+    this.t = this.todayStart - 86400 // 从昨天 0 点推演，用来算「较昨日同时段」
+    this.r = rng(20261111)
+    this.P = 0.7
+    this.st = ['LOAD', 'LOAD', 'STOP']
+    this.tu = [0, 999, 0] // 卸载/停机已持续秒数
+    this.stopSince = [null, null, now - 2 * 3600 - 14 * 60] // 3# 演示为 2 h 14 min 前停机
+    this.energyByDay = new Map() // dayStart -> kWh
+    this.energyAtSec = new Float64Array(86400) // 昨日每秒累计电量，用于同时段对比
+    // 环形缓冲（最近 24 h，每秒一点）
+    this.buf = { t: new Float64Array(KEEP_S), P: new Float64Array(KEEP_S), kw: [0, 1, 2].map(() => new Float64Array(KEEP_S)), st: [0, 1, 2].map(() => new Uint8Array(KEEP_S)) }
+    this.n = 0
+    this.head = 0
+    this.advanceTo(now)
+  }
+
+  step() {
+    const r = this.r
+    const t = (this.t += DT)
+    // 用气负荷慢变化（无量纲），决定升压/降压速度
+    const slow = Math.sin(t / 1100) * 0.18 + Math.sin(t / 370) * 0.08
+    const loaded = this.st.filter((s) => s === 'LOAD').length
+    if (loaded >= 2) this.P += DT * (0.1 / 110) * (1 - slow + (r() - 0.5) * 0.2) * (loaded - 1)
+    else this.P -= DT * (0.1 / 140) * (1 + slow + (r() - 0.5) * 0.2) * (loaded === 0 ? 3 : 1)
+    // 2# 调节机
+    if (this.st[1] === 'LOAD' && this.P >= UNLOAD_MPA) { this.st[1] = 'UNLOAD'; this.tu[1] = 0 }
+    else if (this.st[1] !== 'LOAD' && this.P <= LOAD_MPA) { this.st[1] = 'LOAD'; this.stopSince[1] = null }
+    // 3# 备用
+    if (this.st[2] === 'STOP' && this.P < BACKUP_MPA) { this.st[2] = 'LOAD'; this.stopSince[2] = null }
+    else if (this.st[2] === 'LOAD' && this.P >= 0.7) { this.st[2] = 'UNLOAD'; this.tu[2] = 0 }
+    else if (this.st[2] === 'UNLOAD' && this.tu[2] > 180) { this.st[2] = 'STOP'; this.stopSince[2] = t }
+    for (let i = 0; i < 3; i++) this.tu[i] += DT
+
+    const kw = this.st.map((s, i) => {
+      const nz = (r() - 0.5) * 0.6
+      if (s === 'LOAD') return 36.0 + i * 0.6 + (this.P - 0.65) * 8 + nz
+      if (s === 'UNLOAD') return 10.4 + 8 * Math.exp(-this.tu[i] / 12) + nz * 0.6
+      return 0
+    })
+    const total = kw[0] + kw[1] + kw[2]
+    const day = t >= this.todayStart ? this.todayStart : this.todayStart - 86400
+    const e = (this.energyByDay.get(day) || 0) + (total * DT) / 3600
+    this.energyByDay.set(day, e)
+    if (day < this.todayStart) this.energyAtSec[Math.min(86399, t - day)] = e
+
+    const b = this.buf, h = this.head
+    b.t[h] = t * 1000
+    b.P[h] = this.P + (r() - 0.5) * 0.003
+    for (let i = 0; i < 3; i++) { b.kw[i][h] = kw[i]; b.st[i][h] = s2n(this.st[i]) }
+    this.head = (h + 1) % KEEP_S
+    this.n = Math.min(KEEP_S, this.n + 1)
+  }
+
+  advanceTo(sec) {
+    // 跨过午夜时滚动 todayStart
+    while (this.t < sec) {
+      if (this.t + DT >= this.todayStart + 86400) this.todayStart += 86400
+      this.step()
+    }
+  }
+
+  // 取最近 seconds 秒，按 stride 秒分桶（桶内求均值）
+  window(seconds, stride, pick) {
+    const n = Math.min(this.n, seconds)
+    const out = []
+    for (let k = n; k > 0; k -= stride) {
+      let sum = 0, c = 0, tt = 0
+      for (let j = 0; j < stride && k - j > 0; j++) {
+        const idx = (this.head - (k - j) + KEEP_S) % KEEP_S
+        sum += pick(idx); c++; tt = this.buf.t[idx]
+      }
+      out.push([tt, sum / c])
+    }
+    return out
+  }
+
+  statsLastHour() {
+    const n = Math.min(this.n, 3600)
+    const load = [0, 0, 0], unload = [0, 0, 0], cycles = [0, 0, 0]
+    let e = 0
+    let prev = null
+    for (let k = n; k > 0; k--) {
+      const idx = (this.head - k + KEEP_S) % KEEP_S
+      const cur = []
+      for (let i = 0; i < 3; i++) {
+        const s = this.buf.st[i][idx]
+        cur.push(s)
+        if (s === 1) load[i]++
+        else if (s === 2) unload[i]++
+        if (prev && prev[i] === 1 && s === 2) cycles[i]++
+        e += this.buf.kw[i][idx] / 3600
+      }
+      prev = cur
+    }
+    return { load, unload, cycles, e, seconds: n }
+  }
+}
+
+const s2n = (s) => ({ LOAD: 1, UNLOAD: 2, STOP: 0 })[s]
+
+let sim = null
+function getSim() {
+  if (!sim) sim = new Sim()
+  sim.advanceTo(Math.floor(Date.now() / 1000))
+  return sim
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
+
+const POINTS = {
+  'ai8-01:p_tank': { unit: 'MPa', pick: (s) => (i) => s.buf.P[i] },
+  'site:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[0][i] + s.buf.kw[1][i] + s.buf.kw[2][i] },
+  'meter-c1:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[0][i] },
+  'meter-c2:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[1][i] },
+  'meter-c3:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[2][i] },
+}
+
+export function mockSeries(pointId, minutes = 60, since = null) {
+  const s = getSim()
+  const def = POINTS[pointId]
+  if (!def) return { point_id: pointId, unit: null, interval_s: 1, data: [] }
+  const sec = Math.min(24 * 60, Math.max(1, minutes)) * 60
+  const stride = sec <= 600 ? 1 : sec <= 3600 ? 2 : 60
+  let data = s.window(sec, stride, def.pick(s)).map(([t, v]) => [t, round(v, 4), 'GOOD'])
+  if (since != null) data = data.filter((d) => d[0] > since)
+  return { point_id: pointId, unit: def.unit, interval_s: stride, data }
+}
+
+const round = (v, n) => Math.round(v * 10 ** n) / 10 ** n
+
+const ackState = new Map()
+export function mockAck(id) { ackState.set(id, true) }
+
+export function mockOverview() {
+  const s = getSim()
+  const nowMs = s.t * 1000
+  const idx = (s.head - 1 + KEEP_S) % KEEP_S
+  const P = s.buf.P[idx]
+  const kw = [0, 1, 2].map((i) => s.buf.kw[i][idx])
+  const h = s.statsLastHour()
+  const lr = (i) => (h.load[i] + h.unload[i] ? h.load[i] / (h.load[i] + h.unload[i]) : null)
+  const running = s.st.filter((x) => x !== 'STOP').length
+  const runLR = [0, 1, 2].filter((i) => lr(i) != null && h.load[i] + h.unload[i] > 0)
+  const avgLR = runLR.length ? runLR.reduce((a, i) => a + lr(i), 0) / runLR.length : null
+  // 比功率（估算）：SP = 60 × E / V，V = Σ FAD × t_load(min)
+  const V = [0, 1, 2].reduce((a, i) => a + FAD[i] * (h.load[i] / 60), 0)
+  const sp = V > 0 ? (60 * h.e) / V : null
+  const eToday = s.energyByDay.get(s.todayStart) || 0
+  const secOfDay = Math.min(86399, s.t - s.todayStart)
+  const eYest = s.energyAtSec[secOfDay]
+  const runToday = [0, 1, 2].map((i) => {
+    const sec = Math.min(s.n, secOfDay)
+    let c = 0
+    for (let k = sec; k > 0; k--) if (s.buf.st[i][(s.head - k + KEEP_S) % KEEP_S] !== 0) c++
+    return c / 3600
+  })
+
+  const alarms = [
+    { id: 'a4', time: nowMs - 11 * 60e3, severity: 'warning', title: '2# 加卸载频繁', desc: `近 1 h ${h.cycles[1]} 次，阈值 12 次/h` },
+    { id: 'a3', time: nowMs - 87 * 60e3, severity: 'info', title: '储气罐压力带偏宽', desc: 'P95−P5 = 0.11 MPa，建议 ≤ 0.08 MPa' },
+    { id: 'a2', time: nowMs - 165 * 60e3, severity: 'warning', title: '3# 电表通讯中断 38 s', desc: '已恢复，期间数据质量码 BAD', acked: true },
+    { id: 'a1', time: nowMs - 320 * 60e3, severity: 'info', title: '无生产时段疑似泄漏', desc: '00:00–05:00 加载率 23%', acked: true },
+  ].map((a) => ({ ...a, time: new Date(a.time).toISOString(), acked: !!(a.acked || ackState.get(a.id)) }))
+
+  return {
+    ts: new Date(nowMs).toISOString(),
+    site: { id: 'lab-sim', name: '1 号空压站', path: ['试点集团', '试点站', '1 号空压站'] },
+    gateway: { online: true, last_seen: new Date(nowMs).toISOString() },
+    kpis: {
+      energy_today_kwh: eToday,
+      energy_today_since: new Date(s.todayStart * 1000).toISOString(),
+      energy_vs_yesterday_pct: eYest > 0 ? ((eToday - eYest) / eYest) * 100 : null,
+      sp: { value: sp, estimate: true, window_min: 60, outlet_mpa: 0.7, coverage_pct: 96 },
+      load_rate_pct: avgLR == null ? null : avgLR * 100,
+      devices: { online: 3, total: 3, running, stopped: 3 - running },
+      alarms: { unacked: alarms.filter((a) => !a.acked).length, today: alarms.length, critical: 0 },
+    },
+    tank: { p_mpa: P, load_mpa: LOAD_MPA, unload_mpa: UNLOAD_MPA },
+    total_kw: kw[0] + kw[1] + kw[2],
+    machines: [
+      { id: 'c1', name: '1# 空压机', rated_kw: RATED, drive: '定频', role: '主机' },
+      { id: 'c2', name: '2# 空压机', rated_kw: RATED, drive: '定频', role: '调节' },
+      { id: 'c3', name: '3# 空压机', rated_kw: RATED, drive: '定频', role: '备用' },
+    ].map((m, i) => ({
+      ...m,
+      state: s.st[i],
+      p_kw: kw[i],
+      outlet_mpa: s.st[i] === 'STOP' ? null : P + [0.016, 0.004, 0.01][i],
+      load_rate_1h_pct: lr(i) == null ? null : lr(i) * 100,
+      cycles_1h: h.cycles[i],
+      run_h_today: runToday[i],
+      stopped_since: s.st[i] === 'STOP' && s.stopSince[i] ? new Date(s.stopSince[i] * 1000).toISOString() : null,
+    })),
+    waste: {
+      estimate: true,
+      kwh_wan: [6.9, 9.5],
+      cny_wan: [5.2, 7.1],
+      items: [
+        { key: 'unload', name: '空载电耗', method: '卸载区间功率积分', kwh_wan: [3.2, 4.1], cny_wan: [2.4, 3.1] },
+        { key: 'leak', name: '泄漏', method: '无用气时段法', kwh_wan: [2.6, 3.8], cny_wan: [2.0, 2.9] },
+        { key: 'band', name: '压力带过宽', method: '每降 0.1 MPa 约 6–8%', kwh_wan: [1.1, 1.6], cny_wan: [0.8, 1.2] },
+      ],
+      assumptions: { price_cny_per_kwh: PRICE, price_note: '峰谷加权', hours_per_year: 6000, extrapolation: '按近 14 天外推', coverage_pct: 92, flowmeter: false },
+    },
+    alarms,
+  }
+}
+
+export { hhmm }
