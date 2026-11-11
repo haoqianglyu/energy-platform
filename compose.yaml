@@ -1,0 +1,112 @@
+# 第 1 周竖切：simulator → collector → mosquitto → ingest → timescaledb → api → caddy
+# 启动：docker compose --profile sim up -d --build   （不带 --profile sim 只起云端部分）
+# 只有 caddy 对外发布 80 端口；数据库、MQTT 只在 compose 内网。
+name: newco
+
+x-app: &app
+  build: .
+  image: newco-app:dev
+  restart: unless-stopped
+  init: true
+  logging: &logging
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  db:
+    image: timescale/timescaledb:2.31.0-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: newco
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      INGEST_DB_PASSWORD: ${INGEST_DB_PASSWORD:?}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?}
+      NO_TS_TUNE: "true"
+    command: >
+      postgres -c shared_buffers=512MB -c max_connections=30
+      -c timescaledb.telemetry_level=off
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/db/init/10-schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+      - ./deploy/db/init/20-roles.sh:/docker-entrypoint-initdb.d/20-roles.sh:ro
+      - ./deploy/db/init/30-seed.sql:/docker-entrypoint-initdb.d/30-seed.sql:ro
+    shm_size: 256m
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d newco"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  mosquitto:
+    image: eclipse-mosquitto:2.0.22
+    restart: unless-stopped
+    environment:
+      MQTT_INGEST_PASSWORD: ${MQTT_INGEST_PASSWORD:?}
+      MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD:?}
+    entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
+    volumes:
+      - ./deploy/mosquitto:/mosquitto/config:ro
+      - mqttdata:/mosquitto/data
+    mem_limit: 64m
+    logging: *logging
+
+  ingest:
+    <<: *app
+    command: ["python", "-m", "newco.ingest"]
+    environment:
+      DB_PASSWORD: ${INGEST_DB_PASSWORD:?}
+      MQTT_PASSWORD: ${MQTT_INGEST_PASSWORD:?}
+    depends_on:
+      db: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    mem_limit: 200m
+
+  api:
+    <<: *app
+    command: ["uvicorn", "newco.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      DB_PASSWORD: ${API_DB_PASSWORD:?}
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 300m
+
+  caddy:
+    build: { context: ., dockerfile: deploy/caddy/Dockerfile }   # 含前端构建（web/ → /srv/dist）
+    image: newco-caddy:dev
+    restart: unless-stopped
+    ports: ["80:80"]
+    volumes:
+      - caddydata:/data
+    depends_on: [api]
+    mem_limit: 64m
+    logging: *logging
+
+  # ---- 以下两个只在 --profile sim 时启动；collector 以后搬到树莓派 ----
+  simulator:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.simulator", "config/site-sim.yaml"]
+    environment:
+      SIM_SPEED: ${SIM_SPEED:-1}
+    mem_limit: 150m
+
+  collector:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.collector", "config/site-sim.yaml"]
+    stop_grace_period: 10s
+    environment:
+      MQTT_PASSWORD: ${MQTT_GATEWAY_PASSWORD:?}
+      STATE_PATH: /data/collector-state.json
+    volumes:
+      - collector-state:/data
+    depends_on: [simulator, mosquitto]
+    mem_limit: 150m
+
+volumes:
+  pgdata:
+  mqttdata:
+  caddydata:
+  collector-state:

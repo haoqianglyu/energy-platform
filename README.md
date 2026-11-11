@@ -1,0 +1,168 @@
+# newco-platform：空压站 AI 节能实验平台
+
+方案见 [docs-plan-v2.md](docs-plan-v2.md)。当前进度：**第 1 周最细竖切**。
+
+```
+simulator (Modbus TCP :5020, 3 台定频机 + 3 块三相表 + 8CH 压力)
+   │ FC3/FC4 只读
+collector (轮询 → 换算 → ts + session_uuid + seq → JSON)
+   │ MQTT QoS1  v1/{tenant}/{site}/{gateway}/telemetry
+mosquitto (只在 compose 内网，1883，密码 + ACL)
+   │
+ingest (同一事务：ingest_batch 去重 + COPY telemetry → 提交后才回 PUBACK)
+   │
+timescaledb (PG16，hypertable，不暴露端口)
+   │
+api (FastAPI，只读账号) ── caddy :80 ── 浏览器（前端 web/dist + 验证页 /verify.html）
+```
+
+## 怎么起
+
+服务器：`ssh newco-hk`，代码在 `/opt/newco`（由开发机 rsync 过去，服务器上不放 .git）。
+
+```bash
+# 开发机上，一键同步 + 构建 + 启动（首次会自动生成 /opt/newco/.env，随机密码，权限 600）
+sh scripts/deploy.sh
+
+# 或者在服务器上手动
+cd /opt/newco
+sh scripts/init-secrets.sh                      # 只在 .env 不存在时生成
+docker compose --profile sim up -d --build      # 含模拟器 + collector
+docker compose up -d                            # 不带 profile：只起云端部分（collector 搬到树莓派后用这个）
+```
+
+- `.env` 只在服务器上，不进 git；字段见 `.env.example`。改密码后要 `docker compose up -d --force-recreate`；
+  数据库账号密码只在**首次初始化数据卷**时写入，之后改需要 `ALTER ROLE`。
+- 前端在 caddy 镜像构建时编译（`deploy/caddy/Dockerfile`：node 构建阶段 `npm ci && npm run build`），服务器不需要装 Node。
+- 重建数据库（会丢数据）：`docker compose --profile sim down && docker volume rm newco_pgdata && docker compose --profile sim up -d`。
+- 模拟器加速：`.env` 里 `SIM_SPEED=10`。
+
+## 怎么看
+
+| 地址 | 内容 |
+|---|---|
+| http://47.82.96.199/ | 看板前端 v1（web/，总览页） |
+| http://47.82.96.199/verify.html | 第 1 周链路验证页（纯 HTML + ECharts CDN，每 2 s 刷新） |
+| `/api/overview` | 总览（前端用，格式见 web/README.md） |
+| `/api/points/{device:key}/series?minutes=60[&since=ms]` | 单测点时序，自动降采样；`site:p_total` = 全站总功率（虚拟点） |
+| `/api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10` | 多测点原始时序（验证页用） |
+| `/api/latest`、`/api/points`、`/api/stations`、`/api/health` | 最新值 / 测点清单 / 站列表 / 健康检查 |
+
+常用排查：
+
+```bash
+docker compose --profile sim ps
+docker compose logs -f collector ingest simulator
+docker compose exec db psql -U postgres -d newco
+#   去重核对：(point,time) 无重复、seq 无空洞
+#   SELECT count(*) FROM (SELECT point_id, time FROM telemetry GROUP BY 1,2 HAVING count(*)>1) x;
+#   SELECT session_uuid, min(seq_from), max(seq_to), count(*), max(seq_to)-min(seq_from)+1-count(*) AS gaps
+#     FROM ingest_batch GROUP BY 1;
+docker run --rm newco-app:dev python -m unittest discover -s tests   # 单元测试
+```
+
+## 目录结构
+
+```
+compose.yaml                 所有服务；simulator/collector 在 profile "sim"
+Dockerfile                   Python 镜像（simulator / collector / ingest / api 共用，靠 command 区分）
+requirements.txt             固定版本
+.env.example                 密码字段模板（真 .env 只在服务器）
+config/
+  pointmap.yaml              设备模板 / 点表（DTSU666 三相表、8CH 压力）—— 模拟器和 collector 共用
+  site-sim.yaml              模拟站：网关、总线、设备实例、模拟器物理参数
+newco/
+  pointmap.py                点表加载、寄存器编解码、µA→mA→MPa 换算、质量码
+  modbus_ro.py               只读 Modbus 驱动：功能码白名单写死 FC3/FC4
+  simulator.py               模拟器（pymodbus server + 储气罐质量平衡模型）
+  collector.py               网关采集：轮询 → JSON → MQTT；session/seq 持久化
+  ingest.py                  MQTT → TimescaleDB，按批次去重
+  api.py                     FastAPI
+deploy/
+  db/init/10-schema.sql      表结构（组织层级、用户、时序、去重）
+  db/init/20-roles.sh        业务账号（非 owner）：newco_ingest 读写、newco_api 只读
+  db/init/30-seed.sql        演示数据
+  mosquitto/                 mosquitto.conf、acl、entrypoint.sh（启动时由环境变量生成密码文件）
+  caddy/                     Caddyfile、Dockerfile（含前端构建）
+web/                         前端（Vue 3 + Vite，另见 web/README.md）；web/public/verify.html 为验证页
+scripts/                     deploy.sh（开发机）、init-secrets.sh（服务器）
+tests/                       单元测试：编解码往返、4/12/20 mA 验收点、FC 白名单
+```
+
+## 数据契约（第 1 周）
+
+collector 每秒发一条，主题 `v1/t-demo/st-demo-01/gw-sim-01/telemetry`，QoS1：
+
+```json
+{"v":1,"gateway":"gw-sim-01","session":"<uuid>","seq_from":487,"seq_to":487,"cfg_version":"58cb81159f79",
+ "samples":[{"seq":487,"ts":"2026-11-11T17:11:52.000Z","mono_ns":...,"boot_id":"...","time_quality":"SYNCED",
+             "points":[{"d":"meter-c1","k":"p_total","v":37.26,"q":"GOOD","u":"kW"}, ...]}]}
+```
+
+- `session` 首次启动生成，和 `next_seq` 一起存在 collector 卷 `/data/collector-state.json`；**seq 先落盘再发送**，崩溃最多留空洞、不会一个 seq 对应两份数据。
+- 批次格式已按第 2 周的缓存补传设计（`seq_from/seq_to` + `samples[]`），现在每批 1 个采样。
+- ingest 用 `ingest_batch (gateway, session, seq_from)` 主键去重，和 telemetry 写入同一事务；`manual_ack`：提交后才回 PUBACK。
+- 收到主题里的 `{tenant}/{site}/{gateway}` 和数据库登记不一致的消息直接拒收；未登记设备的测点丢弃并告警（测点本身首次出现时自动登记）。
+
+## 数据模型
+
+组织层级是一棵树，所有业务表带 `tenant_id`，跨表外键都是 `(tenant_id, id)` 复合外键，子对象不可能挂到别的租户下。
+
+```
+tenant（客户/集团）
+ └─ org_unit（分公司/分厂/厂区；parent_id 自引用，层数不固定）
+     └─ org_unit …
+         └─ station（空压站；code = MQTT 主题里的 {site}）
+             ├─ gateway（网关；id = MQTT 账号）
+             └─ device（compressor / meter / ai_module / sensor）
+                 └─ point（测点；ingest 首次见到时自动登记）
+                     └─ telemetry（hypertable：time, tenant_id, point_id, value, quality, time_quality）
+```
+
+| 表 | 要点 |
+|---|---|
+| `tenant` | `id` 文本（`t-demo`），即 MQTT 主题的 `{tenant}` |
+| `org_unit` | `parent_id` 为空 = 租户下顶层节点；`kind` 仅作显示（branch/factory/area/unit） |
+| `station` | 挂在 org_unit 下；`(tenant_id, code)` 唯一；带时区（今日电量按站时区算） |
+| `gateway` | 挂在站下；ingest 用它核对主题合法性 |
+| `device` | `kind`；`measures_device_id` = 计量关联（电表量的是哪台机）；`rated` jsonb 放额定参数（rated_kw、drive、fad_m3min、加/卸载压力） |
+| `point` | `(device_id, key)` 唯一 |
+| `telemetry` | 1 天分块；8 天后压缩（segmentby tenant_id, point_id）；保留 90 天 |
+| `ingest_batch` | 去重表（普通表），主键 `(gateway_id, session_uuid, seq_from)` |
+| `roles` | `platform_admin` / `tenant_admin` / `site_manager` / `operator` / `viewer` |
+| `users` | `tenant_id` 为空 = 平台侧账号；`password_hash` 暂为空（不能登录，鉴权以后做） |
+| `user_scopes` | `(user_id, role, org_unit_id 或 station_id)`，一人可多条。`org_unit_id` 表示该节点及其所有下级；两者都空 = 整个租户（platform_admin 则为整个平台，且 tenant_id 必须为空） |
+
+演示数据（`30-seed.sql`）：
+
+```
+演示集团 (t-demo)
+ └─ 一号厂 (factory)
+     └─ 1 号空压站 (st-demo-01) ── 网关 gw-sim-01
+         ├─ c1 / c2 / c3     3 台 37 kW 定频空压机
+         ├─ meter-c1/c2/c3   DTSU666 三相表，分别计量 c1/c2/c3
+         └─ ai8-01           8CH 模块：p_tank 储气罐压力、p_outlet 出口压力
+用户：platform-admin（platform_admin）、demo-admin（tenant_admin @ 演示集团）、
+      demo-operator（operator @ 一号厂；viewer @ 1 号空压站）
+```
+
+查某用户能看到的站（以后鉴权用）：
+
+```sql
+WITH RECURSIVE scope_ou AS (
+  SELECT us.org_unit_id AS id FROM user_scopes us WHERE us.user_id = $1 AND us.org_unit_id IS NOT NULL
+  UNION SELECT o.id FROM org_unit o JOIN scope_ou s ON o.parent_id = s.id)
+SELECT st.* FROM station st
+WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
+   OR st.id IN (SELECT station_id FROM user_scopes WHERE user_id = $1)
+   OR st.tenant_id IN (SELECT tenant_id FROM user_scopes WHERE user_id = $1 AND org_unit_id IS NULL AND station_id IS NULL)
+   OR EXISTS (SELECT 1 FROM user_scopes WHERE user_id = $1 AND role = 'platform_admin');
+```
+
+## 已知限制（第 1 周有意不做）
+
+- 无本地缓存补传、无发往网关的应用层 ACK（第 2 周）；collector 断网时只在内存排队 1 小时。
+- 首次部署时，ingest 订阅建立之前 collector 发出的几条消息会丢（持久会话从 ingest 第一次连接后才开始排队）。
+- `/api/overview` 的机组状态暂按电表功率阈值判定（≥60% 额定为加载，<5% 为停机），角色（主机/调节/备用）按近 1 h 行为推断；告警、浪费估算（`waste`）返回空。
+- 只有 HTTP + IP；域名、TLS、MQTT 8883 对外、dynamic-security 之后配。
+- 模拟器每次重启物理状态和电能表读数都会复位（电能计数按分段求差，不会算出负电量）。

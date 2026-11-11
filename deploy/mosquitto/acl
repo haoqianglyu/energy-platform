@@ -1,0 +1,16 @@
+# 按方向授权（方案 4.4）。网关只能发采集/状态类主题，只能订阅自己的 ack。
+user ingest
+topic read v1/+/+/+/telemetry
+topic read v1/+/+/+/telemetry/backfill
+topic read v1/+/+/+/status
+topic read v1/+/+/+/health
+topic read v1/+/+/+/event
+topic write v1/+/+/+/ack
+
+user gw-sim-01
+topic write v1/t-demo/st-demo-01/gw-sim-01/telemetry
+topic write v1/t-demo/st-demo-01/gw-sim-01/telemetry/backfill
+topic write v1/t-demo/st-demo-01/gw-sim-01/status
+topic write v1/t-demo/st-demo-01/gw-sim-01/health
+topic write v1/t-demo/st-demo-01/gw-sim-01/event
+topic read v1/t-demo/st-demo-01/gw-sim-01/ack

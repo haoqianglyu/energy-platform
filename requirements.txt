@@ -1,0 +1,7 @@
+pymodbus==3.16.2
+paho-mqtt==2.2.0
+psycopg[binary]==3.2.13
+psycopg-pool==3.2.7
+fastapi==0.121.1
+uvicorn==0.38.0
+PyYAML==6.0.3

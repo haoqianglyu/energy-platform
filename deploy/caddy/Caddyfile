@@ -1,0 +1,15 @@
+# 第 1 周：先用 IP + HTTP 访问。域名就绪后把 :80 换成 app.<子域名>，Caddy 自动签 TLS。
+#   /api/*        → api
+#   其他          → 前端构建产物（/srv/dist，镜像构建时生成；SPA 回退到 index.html）
+#   /verify.html  → 第 1 周链路验证页（源文件 web/public/verify.html，构建时原样拷入 dist）
+:80 {
+	encode gzip
+	handle /api/* {
+		reverse_proxy api:8000
+	}
+	handle {
+		root * /srv/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

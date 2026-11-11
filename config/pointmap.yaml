@@ -1,0 +1,40 @@
+# 设备模板（点表）。模拟器按它编码寄存器，网关 collector 按它解码 —— 两边共用这一份文件。
+# 地址 / 倍率 / 字节序按 DTSU666 手册填写，真机到货后用抓包 + 屏显核验（方案 3.2、第 9 节）。
+templates:
+
+  # 正泰 DTSU666 三相电子式电能表（类）。寄存器值为 float32，乘以 scale 得工程值。
+  dtsu666:
+    byte_order: { word: big, byte: big }   # ABCD；TBD 真机核验
+    polls:
+      - { fc: 3, start: 0x2000, count: 50 }   # 0x2000–0x2031：电压/电流/功率/功率因数
+      - { fc: 3, start: 0x2044, count: 2 }    # 频率
+      - { fc: 3, start: 0x401E, count: 2 }    # 正向有功总电能（真机建议 60 s 一次，这里 1 s 便于验证）
+    points:
+      - { key: u_ab,     addr: 0x2000, type: float32, scale: 0.1,    unit: V }
+      - { key: u_bc,     addr: 0x2002, type: float32, scale: 0.1,    unit: V }
+      - { key: u_ca,     addr: 0x2004, type: float32, scale: 0.1,    unit: V }
+      - { key: u_a,      addr: 0x2006, type: float32, scale: 0.1,    unit: V }
+      - { key: u_b,      addr: 0x2008, type: float32, scale: 0.1,    unit: V }
+      - { key: u_c,      addr: 0x200A, type: float32, scale: 0.1,    unit: V }
+      - { key: i_a,      addr: 0x200C, type: float32, scale: 0.001,  unit: A }
+      - { key: i_b,      addr: 0x200E, type: float32, scale: 0.001,  unit: A }
+      - { key: i_c,      addr: 0x2010, type: float32, scale: 0.001,  unit: A }
+      - { key: p_total,  addr: 0x2012, type: float32, scale: 0.0001, unit: kW }    # 原始单位 0.1 W
+      - { key: p_a,      addr: 0x2014, type: float32, scale: 0.0001, unit: kW }
+      - { key: p_b,      addr: 0x2016, type: float32, scale: 0.0001, unit: kW }
+      - { key: p_c,      addr: 0x2018, type: float32, scale: 0.0001, unit: kW }
+      - { key: q_total,  addr: 0x201A, type: float32, scale: 0.0001, unit: kvar }
+      - { key: pf_total, addr: 0x202A, type: float32, scale: 0.001,  unit: "" }
+      - { key: freq,     addr: 0x2044, type: float32, scale: 0.01,   unit: Hz }
+      - { key: energy_imp_kwh, addr: 0x401E, type: float32, scale: 1, unit: kWh, counter: true }
+
+  # 微雪 8CH 模拟量采集模块，FC4 输入寄存器，原始值单位 µA（uint16）。
+  # 4–20 mA → 0–1.6 MPa 表压。µA → mA 先除 1000（方案 3.3）。
+  ai8ch_pressure:
+    polls:
+      - { fc: 4, start: 0x0000, count: 8 }
+    points:
+      - { key: p_tank,   addr: 0x0000, type: uint16, unit: MPa,
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: p_outlet, addr: 0x0001, type: uint16, unit: MPa,
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
