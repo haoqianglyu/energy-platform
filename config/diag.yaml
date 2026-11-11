@@ -1,0 +1,25 @@
+# 诊断计算参数（方案第 5、6 节）。api 进程里的后台任务每 interval_s 秒算一次，结果写 diag_result。
+# 这些都是「假设」，会原样随结果返回给前端/报告。1b 起改成按站存数据库。
+interval_s: 60
+pressure_point: ai8-01:p_tank    # 压力带宽用储气罐压力
+sim_station: st-demo-01         # 模拟站：泄漏结果附上模拟器真值和误差（读 config/site-sim.yaml）
+sample_s: 1                      # 采样周期：1 个 GOOD 样本按 1 s 计时长、按 P×1 s 计电量
+state:                           # 状态判定（第 3 周换成 compressor_state 正式判定）
+  load_ratio: 0.60               # P ≥ 60% 额定 → 加载
+  stop_ratio: 0.05               # P < 5% 额定 → 停机；之间为卸载
+assumptions:
+  price_cny_per_kwh: 0.75        # 单一电价（峰谷电价以后按 site 配置逐时段折算）
+  price_note: 单一电价
+  hours_per_year: 6000           # 年运行小时数
+  extrapolation_days: 14         # 用最近 N 天的小时聚合外推（不足 N 天就用已有数据）
+  extrapolation_uncertainty: 0.15  # 外推区间 ±15%（数据天数少、未覆盖各班次/周末）
+leak:                            # 泄漏 B：无用气时段法（方案第 5 节）
+  method: 无用气时段法
+  no_demand_window: "00:30-05:30"  # 站时区；该时段视为无生产用气（模拟器夜间时段 00:00–06:00）
+  slot_min: 30                   # 时段内按 30 min 分槽，取产气率最低且只有一台机在加载的槽
+  min_slot_coverage: 0.9
+  uncertainty: 0.20              # 方案第 12 节验收：泄漏估算误差 < 20%
+band:                            # 压力带过宽：每降 0.1 MPa 约节能 6–8%（行业经验值）
+  target_band_mpa: 0.05          # 联控后可达到的压力带（P95−P5）
+  saving_per_0_1mpa: [0.06, 0.08]
+  mean_drop_ratio: 0.5           # 带宽收窄 Δ，下限不动 → 平均排气压力约降 Δ/2

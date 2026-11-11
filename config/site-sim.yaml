@@ -16,6 +16,7 @@ simulator:
   listen_port: 5020
   seed: 42
   step_s: 0.5                # 物理模型步长（模拟时间）
+  timezone: Asia/Shanghai    # 夜间时段按站时区墙钟
   tank_volume_m3: 3.0        # 储气罐 + 管网等效容积
   p_init_mpa: 0.65
   compressors:               # 3 台 37 kW 定频机，加/卸载压力错开 → 自然形成台数调度
@@ -30,5 +31,11 @@ simulator:
     burst_prob_per_s: 0.003
     burst_m3min: 3.0
     burst_s: 60
-  leak_m3min_at_0_7: 1.2     # 泄漏随压力线性变化
+    night:                   # 夜间无生产：只剩泄漏 + 极少量用气（诊断「无用气时段法」测泄漏用）
+      start: "00:00"
+      end: "06:00"
+      ramp_min: 15
+      base_m3min: 0.05
+      noise_m3min: 0.03
+  leak_m3min_at_0_7: 1.2     # 泄漏（真值）随压力线性变化；约占白天用气 12%。环境变量 SIM_LEAK_M3MIN 可覆盖
   outlet_drop_mpa: 0.02      # 罐后到出口的基础压降

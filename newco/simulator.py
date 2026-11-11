@@ -6,8 +6,12 @@
                   UNLOAD → LOAD（P ≤ 加载压力）；UNLOAD 超过 idle_stop_s → STOP
   功率            加载 ≈ 额定/电机效率 × 压力修正；卸载 ≈ 额定 × 25–40%；停机 0；加 1% 噪声
 
+  夜间低用气    demand.night 定义的时段（按站时区的墙钟时间，SIM_SPEED>1 时按模拟时间推进）用气降到接近 0，
+                只剩泄漏 → 诊断的「泄漏 B：无用气时段法」可以在这里验证；时段两端线性过渡 ramp_min 分钟
+  泄漏（真值）  leak_m3min_at_0_7 × P/0.7，每 10 s 日志里打出 leak= 便于和诊断结果对比
+
 运行：python -m newco.simulator [config/site-sim.yaml]
-环境变量：SIM_SPEED（加速倍数，默认 1）
+环境变量：SIM_SPEED（加速倍数，默认 1）；SIM_LEAK_M3MIN（覆盖 leak_m3min_at_0_7，例如做 0–30% 泄漏场景）
 """
 from __future__ import annotations
 
@@ -17,6 +21,9 @@ import math
 import os
 import random
 import sys
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from functools import partial
 
 from pymodbus.constants import ExcCodes
@@ -86,6 +93,26 @@ class Plant:
         self.burst_left = 0.0
         self.demand = 0.0
         self.leak = 0.0
+        self.leak_at_0_7 = float(os.environ.get("SIM_LEAK_M3MIN") or cfg["leak_m3min_at_0_7"])
+        self.clock0 = time.time()   # 模拟时间 t 对应的墙钟起点（夜间时段按它算）
+        self.tz = ZoneInfo(cfg.get("timezone", "Asia/Shanghai"))
+
+    def night_factor(self) -> float:
+        """0 = 白天正常用气，1 = 完全处于夜间低用气时段；两端按 ramp_min 线性过渡。"""
+        n = self.cfg["demand"].get("night")
+        if not n:
+            return 0.0
+        now = datetime.fromtimestamp(self.clock0 + self.t, self.tz)
+        m = now.hour * 60 + now.minute + now.second / 60
+        start, end = (int(x[:2]) * 60 + int(x[3:5]) for x in (n["start"], n["end"]))
+        ramp = max(float(n.get("ramp_min", 0)), 1e-6)
+        into = (m - start) % 1440            # 进入时段多少分钟
+        length = (end - start) % 1440
+        if into >= length + ramp:
+            return 0.0
+        if into < length:
+            return min(1.0, into / ramp)     # 开头过渡
+        return max(0.0, 1 - (into - length) / ramp)  # 结尾过渡
 
     def demand_m3min(self, dt: float) -> float:
         d = self.cfg["demand"]
@@ -96,6 +123,13 @@ class Plant:
         if self.burst_left > 0:
             self.burst_left -= dt
             q += d["burst_m3min"]
+        k = self.night_factor()
+        if k > 0:
+            n = d["night"]
+            q_night = n["base_m3min"] + self.rng.gauss(0, n.get("noise_m3min", 0))
+            q = (1 - k) * q + k * q_night
+            if k >= 1:
+                self.burst_left = 0.0
         return max(0.0, q)
 
     def step(self, dt: float) -> None:
@@ -104,7 +138,7 @@ class Plant:
             c.step(self.p, dt)
         q_in = sum(c.flow_m3min(self.p) for c in self.comps)
         self.demand = self.demand_m3min(dt)
-        self.leak = self.cfg["leak_m3min_at_0_7"] * max(self.p, 0) / 0.7
+        self.leak = self.leak_at_0_7 * max(self.p, 0) / 0.7
         self.p += (q_in - self.demand - self.leak) / 60.0 * dt * P0 / self.v
         self.p = min(max(self.p, 0.0), 1.0)  # 物理钳位（安全阀/排空）
         for c in self.comps:
@@ -162,7 +196,7 @@ async def physics_loop(site: Site, images: dict[int, list[int]]) -> None:
         write_registers(site, images, plant, rng)
         n += 1
         if n % int(10 / dt) == 0:
-            log.info("t=%6.0fs P=%.3f MPa demand=%.1f m3/min states=%s", plant.t, plant.p, plant.demand,
+            log.info("t=%6.0fs P=%.3f MPa demand=%.1f leak=%.2f m3/min states=%s", plant.t, plant.p, plant.demand, plant.leak,
                      " ".join(f"{c.id}:{c.state}" for c in plant.comps))
         await asyncio.sleep(dt / speed)
 

@@ -5,9 +5,15 @@ GET /api/stations
 GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
+GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
+POST /api/alarms/{id}/ack         告警确认（1a 无鉴权，只记 ack 时间）
+
+后台任务（newco/diag_task.py，api 进程内的线程）：每 60 s 诊断计算写 diag_result，每 10 s 评估告警写 alarm。
+环境变量 DIAG_WORKER=0 可关闭（例如以后 api 起多个副本时只留一个跑）。
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time as _time
@@ -16,6 +22,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Query
+
+from .diag_task import Worker
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
 
@@ -34,8 +42,14 @@ pool = ConnectionPool(
 
 @asynccontextmanager
 async def lifespan(_app):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     pool.open()
+    worker = Worker(pool, TENANT, [STATION]) if os.environ.get("DIAG_WORKER", "1") != "0" else None
+    if worker:
+        worker.start()
     yield
+    if worker:
+        worker.shutdown()
     pool.close()
 
 
@@ -327,6 +341,12 @@ def overview(station: str = STATION):
                               if state == "STOP" and s.get("last_run") else None),
         })
     comps = [m["rated"] for m in meta["machines"]]
+    dg = _cached(f"diag:{station}", 5, lambda: _diag_and_alarms(meta["id"], slow["today"]))
+    diag_res, alarms = dg["diag"], dg["alarms"]
+    h1 = (diag_res or {}).get("1h")
+    sp = slow["sp"] if not h1 else {
+        "value": h1["sp"]["value"], "estimate": True, "window_min": 60, "outlet_mpa": h1["sp"]["outlet_mpa"],
+        "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD"))
     return {
         "ts": now.isoformat(timespec="seconds"),
@@ -337,17 +357,57 @@ def overview(station: str = STATION):
             "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 1),
             "energy_today_since": slow["today"].isoformat(),
             "energy_vs_yesterday_pct": None if slow["vs"] is None else round(slow["vs"], 1),
-            "sp": slow["sp"],
-            "load_rate_pct": slow["load_rate"],
+            "sp": sp,   # 诊断任务算好的近 1 h 比功率（估算）；诊断结果还没出来时用实时算的
+            "load_rate_pct": h1["load_rate_pct"] if h1 else slow["load_rate"],
             "devices": {"online": online, "total": len(machines), "running": running,
                         "stopped": sum(1 for m in machines if m["state"] == "STOP")},
-            "alarms": {"unacked": 0, "today": 0, "critical": 0},  # 告警第 2 周做
+            "alarms": {"unacked": sum(1 for a in alarms if not a["acked"]), "today": len(alarms),
+                       "critical": sum(1 for a in alarms if a["severity"] == "critical")},
         },
         "tank": {"p_mpa": None if p_tank is None else round(p_tank, 4),
                  "load_mpa": min((r["load_mpa"] for r in comps if "load_mpa" in r), default=None),
                  "unload_mpa": max((r["unload_mpa"] for r in comps if "unload_mpa" in r), default=None)},
         "total_kw": round(total_kw, 2) if online else None,
         "machines": machines,
-        "waste": None,   # 浪费估算第 4 周做（需 14 天数据 + 电价假设），前端遇 null 不显示
-        "alarms": [],
+        "waste": (diag_res or {}).get("waste"),   # 每年浪费估算（区间 + 假设）；诊断结果未出时为 null
+        "diag": None if not diag_res else {"computed_at": diag_res["computed_at"], "version": diag_res["version"],
+                                           "1h": diag_res["1h"], "today": diag_res["today"]},
+        "alarms": alarms,
     }
+
+
+def _dur(td: timedelta) -> str:
+    s = int(td.total_seconds())
+    return f"{s} s" if s < 120 else f"{s // 60} min" if s < 7200 else f"{s // 3600} h {s % 3600 // 60} min"
+
+
+def _diag_and_alarms(station_id: int, today: datetime) -> dict:
+    """最新一条诊断结果 + 今日告警（今日开始的，加上更早开始但仍未恢复的），按开始时间倒序。"""
+    with pool.connection() as c:
+        row = c.execute("SELECT result FROM diag_result WHERE station_id = %s AND computed_at > now() - interval '10 minutes' "
+                        "ORDER BY computed_at DESC LIMIT 1", (station_id,)).fetchone()
+        rows = c.execute(
+            "SELECT id, started_at, ended_at, severity, title, descr, acked_at, rule, subject FROM alarm "
+            "WHERE station_id = %s AND (started_at >= %s OR ended_at IS NULL) ORDER BY started_at DESC LIMIT 100",
+            (station_id, today)).fetchall()
+    tz = today.tzinfo
+    return {"diag": row[0] if row else None, "alarms": [{
+        "id": str(r[0]), "time": r[1].astimezone(tz).isoformat(timespec="seconds"),
+        "ended_at": r[2].astimezone(tz).isoformat(timespec="seconds") if r[2] else None, "active": r[2] is None,
+        "severity": r[3], "title": r[4], "desc": r[5] + ("" if r[2] is None else f"（已恢复，持续 {_dur(r[2] - r[1])}）"),
+        "acked": r[6] is not None, "acked_at": r[6].astimezone(tz).isoformat(timespec="seconds") if r[6] else None,
+        "rule": r[7], "subject": r[8]} for r in rows]}
+
+
+@app.post("/api/alarms/{alarm_id}/ack")
+def ack_alarm(alarm_id: int):
+    """确认告警（幂等：已确认的返回原确认时间）。1a 无鉴权，acked_by 留空；1b 接登录后记用户。"""
+    with pool.connection() as c:
+        row = c.execute("UPDATE alarm SET acked_at = coalesce(acked_at, now()), updated_at = now() "
+                        "WHERE id = %s AND tenant_id = %s RETURNING id, acked_at", (alarm_id, TENANT)).fetchone()
+    if row is None:
+        raise HTTPException(404, f"unknown alarm {alarm_id}")
+    with _cache_lock:
+        for k in [k for k in _cache if k.startswith("diag:")]:
+            del _cache[k]
+    return {"id": str(row[0]), "acked": True, "acked_at": row[1].isoformat(timespec="seconds")}

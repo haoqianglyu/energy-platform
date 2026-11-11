@@ -54,9 +54,26 @@ export function getSeries(pointId, minutes = 60, since = null) {
   return call(`/points/${encodeURIComponent(pointId)}/series?${q}`, () => mockSeries(pointId, minutes, since))
 }
 
-/** 告警确认：接口未定，本版只在前端记一下（模拟模式下会反映到 overview）。 */
-export function ackAlarm(id) {
-  mockAck(id)
+/**
+ * 告警确认：POST /api/alarms/{id}/ack（1a 无鉴权，后端记确认时间）。
+ * 模拟模式下只在前端记一下（反映到 mock overview）。返回 true = 成功。
+ */
+export async function ackAlarm(id) {
+  if (dataSource.value === 'mock') { mockAck(id); return true }
+  const ctl = new AbortController()
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS)
+  try {
+    const res = await fetch(`${BASE}/alarms/${encodeURIComponent(id)}/ack`, {
+      method: 'POST', signal: ctl.signal, headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return true
+  } catch (e) {
+    console.warn('[api] 告警确认失败：', e.message)
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export const POINT = {

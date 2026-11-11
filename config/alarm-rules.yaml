@@ -1,0 +1,28 @@
+# 告警规则（1a 写死在这里，1b 做成可配置）。api 后台任务每 eval_interval_s 秒评估一次：
+# 条件成立 → 开一条告警（同一 规则+对象 只开一条）；条件不再成立 → 写恢复时间。
+eval_interval_s: 10
+rules:
+  cycles_high:                   # 加卸载频繁：近 window_min 分钟 加载→卸载 次数（按每小时折算）
+    severity: warning
+    threshold_per_h: 12
+    window_min: 60
+    min_coverage: 0.5            # 有效数据不足一半时不判
+  band_wide:                     # 压力带过宽：近 window_min 分钟储气罐压力 P95−P5
+    severity: info
+    point: ai8-01:p_tank
+    threshold_mpa: 0.08
+    window_min: 60
+    min_samples: 600
+  pressure_low:                  # 压力低于下限：近 avg_s 秒出口压力均值
+    severity: critical
+    point: ai8-01:p_outlet
+    min_mpa: 0.50
+    clear_hysteresis_mpa: 0.01
+    avg_s: 10
+  point_stale:                   # 某测点 > max_age_s 秒无有效（GOOD）数据；按设备合并成一条
+    severity: warning
+    max_age_s: 60
+    lookback_h: 24               # 只看最近 24 h 内出现过的测点
+  gateway_offline:               # 网关 > max_age_s 秒没有上报批次；离线时不再单独报测点无数据
+    severity: critical
+    max_age_s: 30

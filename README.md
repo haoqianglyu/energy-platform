@@ -43,7 +43,8 @@ docker compose up -d                            # 不带 profile：只起云端�
 |---|---|
 | http://47.82.96.199/ | 看板前端 v1（web/，总览页） |
 | http://47.82.96.199/verify.html | 第 1 周链路验证页（纯 HTML + ECharts CDN，每 2 s 刷新） |
-| `/api/overview` | 总览（前端用，格式见 web/README.md） |
+| `/api/overview` | 总览（前端用，格式见 web/README.md）；含 `diag`（近 1 h / 今日指标）、`waste`（每年浪费估算）、今日 `alarms` |
+| `POST /api/alarms/{id}/ack` | 告警确认（1a 无鉴权，只记确认时间） |
 | `/api/points/{device:key}/series?minutes=60[&since=ms]` | 单测点时序，自动降采样；`site:p_total` = 全站总功率（虚拟点） |
 | `/api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10` | 多测点原始时序（验证页用） |
 | `/api/latest`、`/api/points`、`/api/stations`、`/api/health` | 最新值 / 测点清单 / 站列表 / 健康检查 |
@@ -59,7 +60,31 @@ docker compose exec db psql -U postgres -d newco
 #   SELECT session_uuid, min(seq_from), max(seq_to), count(*), max(seq_to)-min(seq_from)+1-count(*) AS gaps
 #     FROM ingest_batch GROUP BY 1;
 docker run --rm newco-app:dev python -m unittest discover -s tests   # 单元测试
+sh scripts/migrate.sh             # 已有数据卷补跑 40 以后的表结构脚本（deploy.sh 会自动跑）
 ```
+
+## 诊断与告警（1a）
+
+api 进程里有一个后台线程（`newco/diag_task.py`；`DIAG_WORKER=0` 关闭）：
+
+| 任务 | 周期 | 写入 | 内容 |
+|---|---|---|---|
+| 诊断 | 60 s（`config/diag.yaml`） | `diag_hourly`、`diag_result` | 近 1 h（原始 1 s 数据）和今日（小时聚合之和）的加载率、空载电耗、比功率（估算）、压力带 P95−P5、加卸载次数；每年浪费估算（近 14 天小时聚合外推，空载 / 泄漏 / 压力带过宽三项，电量和金额区间 + 假设） |
+| 告警 | 10 s（`config/alarm-rules.yaml`） | `alarm` | 加卸载频繁 > 12 次/h、压力带 > 0.08 MPa、出口压力 < 0.50 MPa、设备测点 > 60 s 无有效数据（按设备合并）、网关 > 30 s 无上报（离线时不再报测点无数据）；条件连续 30 s 不成立才写恢复 |
+
+公式全部在 `newco/diag.py`（纯函数，`tests/test_diag.py` 覆盖），口径见方案第 5 节：
+
+- 状态：P ≥ 60% 额定为加载、5–60% 卸载、< 5% 停机（第 3 周换正式状态判定）；1 个 GOOD 样本 = 1 s。
+- 加载率 `t_load/(t_load+t_unload)`（另给 `t_load/总时间`）；比功率 `SP = 60·E/V`，`V = 标定 FAD × 加载分钟`，变频机不估。
+- 空载：卸载区间功率积分，按各机有效时长外推到 6000 h/年。
+- 泄漏：**无用气时段法**（方案「泄漏 B」）。`diag.yaml` 里配无用气时段（模拟站 00:30–05:30），按 30 min 分槽，
+  只用「只有一台机在加载」且覆盖率 ≥ 90% 的槽，`Q_leak = Σ Q_load × t_load / T_槽`，取最低槽；
+  年电量 = `Q_leak × 加载比功率 × 6000 h`，区间 ±20%。模拟站会附上模拟器真值和误差（`waste.items[leak].detail`）。
+- 压力带过宽：带宽收窄到 0.05 MPa，平均压力降 Δ/2，每 0.1 MPa 节能 6–8%，乘全年电量。
+- 金额 = 电量 × 0.75 元/kWh（单一电价）；外推区间 ±15%；三项直接相加，未扣重叠。
+
+模拟器夜间 00:00–06:00（站时区墙钟）用气降到接近 0，只剩泄漏，用来验证泄漏估算；`SIM_LEAK_M3MIN` 可改泄漏量
+（api 侧的真值读 `config/site-sim.yaml`，改环境变量后真值对比不准）。
 
 ## 目录结构
 
@@ -70,7 +95,9 @@ requirements.txt             固定版本
 .env.example                 密码字段模板（真 .env 只在服务器）
 config/
   pointmap.yaml              设备模板 / 点表（DTSU666 三相表、8CH 压力）—— 模拟器和 collector 共用
-  site-sim.yaml              模拟站：网关、总线、设备实例、模拟器物理参数
+  site-sim.yaml              模拟站：网关、总线、设备实例、模拟器物理参数（含夜间低用气时段、泄漏）
+  diag.yaml                  诊断参数和假设（电价、年运行小时、外推、泄漏时段、压力带目标）
+  alarm-rules.yaml           告警规则（1a 写死）
 newco/
   pointmap.py                点表加载、寄存器编解码、µA→mA→MPa 换算、质量码
   modbus_ro.py               只读 Modbus 驱动：功能码白名单写死 FC3/FC4
@@ -78,10 +105,13 @@ newco/
   collector.py               网关采集：轮询 → JSON → MQTT；session/seq 持久化
   ingest.py                  MQTT → TimescaleDB，按批次去重
   api.py                     FastAPI
+  diag.py                    诊断公式 / 浪费估算 / 告警条件（纯函数）
+  diag_task.py               诊断 + 告警后台线程（取数、写 diag_hourly / diag_result / alarm）
 deploy/
   db/init/10-schema.sql      表结构（组织层级、用户、时序、去重）
   db/init/20-roles.sh        业务账号（非 owner）：newco_ingest 读写、newco_api 只读
   db/init/30-seed.sql        演示数据
+  db/init/40-diag-alarm.sql  诊断/告警表（幂等；api 账号只对这三张表有写权限）
   mosquitto/                 mosquitto.conf、acl、entrypoint.sh（启动时由环境变量生成密码文件）
   caddy/                     Caddyfile、Dockerfile（含前端构建）
 web/                         前端（Vue 3 + Vite，另见 web/README.md）；web/public/verify.html 为验证页
@@ -163,6 +193,7 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 
 - 无本地缓存补传、无发往网关的应用层 ACK（第 2 周）；collector 断网时只在内存排队 1 小时。
 - 首次部署时，ingest 订阅建立之前 collector 发出的几条消息会丢（持久会话从 ingest 第一次连接后才开始排队）。
-- `/api/overview` 的机组状态暂按电表功率阈值判定（≥60% 额定为加载，<5% 为停机），角色（主机/调节/备用）按近 1 h 行为推断；告警、浪费估算（`waste`）返回空。
+- `/api/overview` 的机组状态暂按电表功率阈值判定（≥60% 额定为加载，<5% 为停机），角色（主机/调节/备用）按近 1 h 行为推断。
+- 诊断：补传超过 2 h 的历史数据不会触发 `diag_hourly` 重算；告警规则写死在配置文件，确认无鉴权；企业微信推送未接。
 - 只有 HTTP + IP；域名、TLS、MQTT 8883 对外、dynamic-security 之后配。
 - 模拟器每次重启物理状态和电能表读数都会复位（电能计数按分段求差，不会算出负电量）。

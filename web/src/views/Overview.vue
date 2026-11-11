@@ -42,7 +42,7 @@ const waste = computed(() => {
 const pct = (v) => (v / waste.value.max) * 100 + '%'
 
 const alarms = computed(() => o.value?.alarms || [])
-function ack(a) { ackAlarm(a.id); refreshNow() }
+async function ack(a) { await ackAlarm(a.id); refreshNow() }
 </script>
 
 <template>

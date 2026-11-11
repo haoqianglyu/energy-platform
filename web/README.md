@@ -81,12 +81,20 @@ npm run build                                 # 产物在 web/dist/
     "assumptions": { "price_cny_per_kwh": 0.75, "price_note": "峰谷加权", "hours_per_year": 6000,
                      "extrapolation": "按近 14 天外推", "coverage_pct": 92, "flowmeter": false }
   },
-  "alarms": [{ "id": "a4", "time": "...", "severity": "warning", "title": "2# 加卸载频繁", "desc": "近 1 h 14 次，阈值 12 次/h", "acked": false }]
-  // severity: critical | warning | info；按时间倒序，今日
+  "diag": { "computed_at": "...", "version": 1, "1h": { /* 加载率、空载电耗、比功率、压力带、加卸载频次，见 newco/diag.py window_metrics */ }, "today": { } },
+  "alarms": [{ "id": "4", "time": "...", "severity": "warning", "title": "2# 加卸载频繁", "desc": "近 1 h 14 次，阈值 12 次/h", "acked": false,
+               "active": true, "ended_at": null, "acked_at": null, "rule": "cycles_high", "subject": "c2" }]
+  // severity: critical | warning | info；按开始时间倒序：今日开始的 + 更早开始仍未恢复的
 }
 ```
 
-告警「确认」本版只在前端记录，确认接口待定。
+- `waste` 由后端诊断任务每 60 s 算一次；没有结果时为 `null`。某项算不出时该项 `unavailable: true`、区间 `[0, 0]`。
+- `waste.items[].detail`、`waste.assumptions.notes` 为附加说明（报告页用），总览页目前不显示。
+
+### POST /api/alarms/{id}/ack
+
+确认告警（1a 无鉴权，后端记确认时间；幂等）。返回 `{ "id": "4", "acked": true, "acked_at": "..." }`，未知 id 返回 404。
+前端 `ackAlarm(id)` 调这个接口后立刻刷新 overview；模拟数据模式下仍只在前端记录。
 
 ## 目录
 

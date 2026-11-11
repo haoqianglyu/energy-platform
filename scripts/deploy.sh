@@ -5,4 +5,7 @@ set -eu
 HOST=${HOST:-newco-hk}
 cd "$(dirname "$0")/.."
 rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules --exclude web/dist ./ "$HOST":/opt/newco/
-ssh "$HOST" 'cd /opt/newco && sh scripts/init-secrets.sh && docker compose --profile sim up -d --build && docker compose ps'
+# 先起数据库并补跑表结构（scripts/migrate.sh，幂等），再起其他服务
+ssh "$HOST" 'cd /opt/newco && sh scripts/init-secrets.sh && docker compose --profile sim build \
+  && docker compose up -d --wait db && sh scripts/migrate.sh \
+  && docker compose --profile sim up -d && docker compose ps'
