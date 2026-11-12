@@ -71,6 +71,9 @@ const TANK = { h: { w: 44, h: 160 }, v: { w: 40, h: 124 } }
 const sel = (id) => emit('select', id)
 const onKey = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
 const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.label}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? '，告警：' + x.alarm.title : ''}`
+// 按像素宽度截断 / 换行（tw() 估算文字宽度）
+const fitText = (s, px) => { if (!s) return s; if (tw(s) <= px) return s; let t = s; while (t.length > 1 && tw(t + '…') > px) t = t.slice(0, -1); return t + '…' }
+const wrapName = (s, px) => { if (!s || tw(s) <= px) return [s]; let a = s; while (a.length > 1 && tw(a) > px) a = a.slice(0, -1); const b = s.slice(a.length); return [a, fitText(b, px)] }
 const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
 // 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
 const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
@@ -153,9 +156,9 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
           <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
           <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(x.v.label, 8))" :y="-x.n.h / 2 + 18" />
           <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(x.v.label, 8) }}</text>
-          <text class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41"><title>{{ x.dev.name }}</title>{{ short(x.dev.name, Math.floor((x.n.w - 28) / 12.5)) }}</text>
-          <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 64 + i * 16})`">
-            <text class="tw-lbl" :x="-x.n.w / 2 + 14"><title>{{ r.label }}</title>{{ short(r.label, Math.floor((x.n.w - 120) / 12)) }}</text>
+          <text v-for="(ln, li) in wrapName(x.dev.name, x.n.w - 28)" :key="li" class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41 + li * 15"><title>{{ x.dev.name }}</title>{{ ln }}</text>
+          <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 64 + (wrapName(x.dev.name, x.n.w - 28).length - 1) * 15 + i * 16})`">
+            <text class="tw-lbl" :x="-x.n.w / 2 + 14"><title>{{ r.label }}</title>{{ fitText(r.label, x.n.w - 40 - tw((r.text || '') + (r.unit ? ' ' + r.unit : ''))) }}</text>
             <text class="tw-val-s" :class="{ 'tw-bad': r.bad }" :x="x.n.w / 2 - 14" text-anchor="end">{{ r.text }}<tspan v-if="!r.bad && r.unit" class="tw-unit"> {{ r.unit }}</tspan></text>
           </g>
         </template>

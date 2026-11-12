@@ -319,7 +319,7 @@
     {
       "id": "pi",
       "type": "gateway",
-      "name": "树莓派 5（gw-lab-01）",
+      "name": "树莓派 5 网关",
       "tag": "GW-01",
       "pos": [
         5.2,
