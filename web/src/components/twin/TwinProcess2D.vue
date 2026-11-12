@@ -151,11 +151,11 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <template v-if="x.card">
           <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="5" />
           <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
-          <text class="tw-lbl" :x="-x.n.w / 2 + 14 + tw(x.dev.tag || ICON[x.dev.type]) + 6" :y="-x.n.h / 2 + 22">{{ short(x.dev.name, Math.floor((x.n.w - 40 - tw(x.dev.tag || '')) / 12)) }}</text>
-          <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-x.n.w / 2 + 18" :y="-x.n.h / 2 + 36" />
-          <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-x.n.w / 2 + 26" :y="-x.n.h / 2 + 40">{{ short(x.v.label, 10) }}</text>
-          <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 58 + i * 15})`">
-            <text class="tw-lbl" :x="-x.n.w / 2 + 14">{{ short(r.label, 8) }}</text>
+          <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(x.v.label, 8))" :y="-x.n.h / 2 + 18" />
+          <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(x.v.label, 8) }}</text>
+          <text class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41"><title>{{ x.dev.name }}</title>{{ short(x.dev.name, Math.floor((x.n.w - 28) / 12.5)) }}</text>
+          <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 64 + i * 16})`">
+            <text class="tw-lbl" :x="-x.n.w / 2 + 14"><title>{{ r.label }}</title>{{ short(r.label, Math.floor((x.n.w - 120) / 12)) }}</text>
             <text class="tw-val-s" :class="{ 'tw-bad': r.bad }" :x="x.n.w / 2 - 14" text-anchor="end">{{ r.text }}<tspan v-if="!r.bad && r.unit" class="tw-unit"> {{ r.unit }}</tspan></text>
           </g>
         </template>
