@@ -119,9 +119,9 @@ function openHistory(d) {
       <section class="strip c5" aria-label="数据质量汇总">
         <div><small>设备在线</small><span><span class="num">{{ sum.devices_online }}</span><span class="u">/ {{ sum.devices }}</span></span></div>
         <div><small><span class="q q-ok"><i></i></span>测点正常</small><span><span class="num">{{ sum.ok }}</span><span class="u">/ {{ sum.points }}</span></span></div>
-        <div :class="{ 's-warn': sum.stale }"><small><span class="q q-stale"><i></i></span>超时</small><span class="num">{{ sum.stale }}</span></div>
-        <div :class="{ 's-off': sum.offline }"><small><span class="q q-off"><i></i></span>断线</small><span class="num">{{ sum.offline }}</span></div>
-        <div :class="{ 's-warn': sum.over }"><small><span class="over">▲▼</span>越限</small><span class="num">{{ sum.over }}</span></div>
+        <div :class="sum.stale ? 's-warn' : 's-zero'"><small><span class="q q-stale"><i></i></span>超时</small><span class="num">{{ sum.stale }}</span></div>
+        <div :class="sum.offline ? 's-off' : 's-zero'"><small><span class="q q-off"><i></i></span>断线</small><span class="num">{{ sum.offline }}</span></div>
+        <div :class="sum.over ? 's-warn' : 's-zero'"><small><span class="over">▲▼</span>越限</small><span class="num">{{ sum.over }}</span></div>
       </section>
     </div>
 
@@ -140,7 +140,7 @@ function openHistory(d) {
     <div v-if="data && view === 'cards'" class="devgrid">
       <article v-for="d in shown" :key="d.code" class="dc" :class="`dc-${d.status}`">
         <div class="dc-h">
-          <div class="nm"><b>{{ d.name }}</b><small>{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}</small></div>
+          <div class="nm"><b>{{ d.name }}</b><small>{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}<template v-if="d.last_good && d.status !== 'offline'"> · 更新 <span class="num">{{ hms(d.last_good) }}</span></template></small></div>
           <div class="dc-st">
             <span class="dst">{{ d.status_text }}</span>
             <span v-if="d.machine" class="mach" :class="`mach-${d.machine.state || 'none'}`" :title="`所计量的空压机：${d.machine.name}（${d.machine.rated_kw} kW ${DRIVE[d.machine.drive] || ''}），状态按电表功率推断`">
@@ -154,8 +154,8 @@ function openHistory(d) {
           <div v-for="p in rows(d)" :key="p.key" class="pt" :class="[`p-${p.q}`, { 'p-over': p.over }]">
             <span class="k" :title="`${p.name}（${d.code}:${p.key}）· 预期 ${p.expected_interval_s} s 一次${p.measures ? ' · 测 ' + p.measures.name : ''}`">{{ p.name }}</span>
             <span class="v"><span v-if="p.q === 'stale' || p.q === 'offline'" class="last">最后值</span><span v-if="p.over" class="over" aria-hidden="true">{{ p.over === 'high' ? '▲' : '▼' }}</span><span class="num">{{ fmtPoint(p) }}</span></span><span class="u">{{ p.unit }}</span>
-            <span class="t">{{ p.time ? hms(p.time) : '—' }}</span>
-            <span class="qq"><span class="q" :class="Q[p.q].cls" :title="p.reason || Q[p.q].name"><i aria-hidden="true"></i>{{ Q[p.q].name }}</span></span>
+            <span class="t">{{ p.q === 'ok' ? '' : p.time ? hms(p.time) : '—' }}</span>
+            <span class="qq"><span class="q" :class="Q[p.q].cls" :title="p.reason || Q[p.q].name" :aria-label="Q[p.q].name"><i aria-hidden="true"></i><template v-if="p.q !== 'ok'">{{ Q[p.q].name }}</template></span></span>
             <span v-if="p.over" class="lim">{{ limText(p) }}（越限只提示，不是告警阈值）</span>
             <span v-else-if="p.q === 'stale' && d.status !== 'offline'" class="why">{{ p.reason }}（预期 {{ p.expected_interval_s }} s 一次）</span>
             <span v-else-if="p.q === 'offline' && d.status !== 'offline'" class="why">断线：{{ p.reason }}</span>

@@ -279,3 +279,12 @@ html,body{overflow-x:clip}
 .w-g .w-u2{grid-row:2}
 .w-g .w-bar{grid-area:3 / 1 / 4 / -1;margin-top:4px}
 .w-na .w-t{color:var(--ink-2)}
+/* Fable 视觉审：重连中用琥珀（红色只给真断线）；接入清单说明另起一行；浪费卡假设两套主题都是灰底块；手机底栏贴底 */
+.recon-badge{background:var(--st-warn);color:#0b0b0b}
+.recon-badge i{background:#0b0b0b}
+.dev-intro{font-size:12px;color:var(--muted);margin:-6px 0 10px;line-height:1.5}
+[data-theme="dark"] .w-note{background:var(--inset);padding:10px 12px;border-top:0;border-radius:2px}
+@media (max-width:600px){
+  .tabbar{position:fixed!important;left:0;right:0;bottom:0;height:calc(64px + env(safe-area-inset-bottom));padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+  .app{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+}

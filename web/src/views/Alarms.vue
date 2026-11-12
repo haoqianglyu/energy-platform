@@ -137,7 +137,7 @@ function draw() {
       <span class="sp"></span>
       <span v-if="counts" class="pg-sub">进行中 <b class="num">{{ counts.active }}</b> · 未确认 <b class="num">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="num">{{ counts.today }}</b></span>
     </div>
-    <div class="bar scroll-x" role="toolbar" aria-label="筛选">
+    <div class="bar al-filters" role="toolbar" aria-label="筛选">
       <select v-if="multi" v-model="scope" class="sel" aria-label="站点"><option value="current">当前站：{{ stName }}</option><option value="all">全部可见站点（{{ stations?.stations?.length }}）</option></select>
       <button type="button" class="chip" :class="{ on: !sevs.length }" @click="sevs = []">全部级别</button>
       <button v-for="s in ['critical', 'warning', 'info']" :key="s" type="button" class="chip" :class="{ on: sevs.includes(s) }" @click="toggleSev(s)">
@@ -151,7 +151,7 @@ function draw() {
         <div class="ph"><h2>告警列表</h2><span class="ph-sub">进行中置顶，其余按开始时间倒序 · {{ data ? `共 ${data.total} 条` : '' }}</span>
           <button v-if="ackable.length" type="button" class="btn ph-link d-only" :disabled="busyAck || !checked.size" @click="ack([...checked], true)">批量确认（{{ checked.size }}）</button></div>
         <div class="alist" role="list">
-          <div class="ar head" aria-hidden="true"><span><input type="checkbox" :checked="ackable.length && checked.size === ackable.length" :disabled="!ackable.length"
+          <div v-if="items.length" class="ar head" aria-hidden="true"><span><input type="checkbox" :checked="ackable.length && checked.size === ackable.length" :disabled="!ackable.length"
             @click.stop="checked = checked.size === ackable.length ? new Set() : new Set(ackable.map((a) => a.id))"></span><span>开始 – 恢复</span><span>级别</span><span>告警</span><span>站点</span><span>状态</span><span>确认</span></div>
           <div v-for="a in items" :key="a.id" class="ar" :class="{ sel: a.id === selId }" role="listitem" tabindex="0" @click="select(a)" @keydown.enter="select(a)">
             <span class="c-chk"><input v-if="!a.acked && a.can_ack" type="checkbox" :checked="checked.has(a.id)" :aria-label="`选择 ${a.title}`" @click.stop="toggleCheck(a.id)"></span>
@@ -162,7 +162,9 @@ function draw() {
             <span class="c-st"><span class="ast" :class="a.active ? 'act' : 'end'"><i aria-hidden="true"></i>{{ a.active ? '进行中' : '已恢复' }}</span><span class="c-dur pg-sub">{{ a.active ? '已' : '' }}持续 {{ fmtDur(a.duration_s) }}</span></span>
             <span class="c-ack"><span v-if="a.acked" class="ack-tag">已确认</span><span v-else class="ack-need">未确认</span></span>
           </div>
-          <div v-if="data && !items.length" class="awaiting">{{ status === 'active' ? '当前没有进行中的告警' : '没有符合条件的告警' }}</div>
+          <div v-if="data && !items.length" class="awaiting al-empty">
+            <template v-if="status === 'active'">当前没有进行中的告警<template v-if="counts?.ended_unacked"> · {{ counts.ended_unacked }} 条已恢复待确认 <button type="button" class="btn" @click="status = 'unacked'">查看 ›</button></template></template>
+            <template v-else>没有符合条件的告警</template></div>
           <div v-if="!data && !err" class="awaiting"><i aria-hidden="true"></i>加载中</div>
         </div>
         <div v-if="data && data.total > LIMIT" class="pager">

@@ -6,7 +6,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import * as echarts from 'echarts/core'
-import { LineChart } from 'echarts/charts'
+import { LineChart, CustomChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, AxisPointerComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { stationId, stations } from '../store.js'
@@ -17,7 +17,7 @@ import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst } from '../monitor.js'
 import { quickRange, bucketText, axisLabel as axisFmt } from '../ranges.js'
 import RangePicker from '../components/RangePicker.vue'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, AxisPointerComponent, CanvasRenderer])
+echarts.use([LineChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, AxisPointerComponent, CanvasRenderer])
 
 const route = useRoute()
 const router = useRouter()
@@ -148,7 +148,7 @@ function draw() {
   const yAxis = [], unitAxis = {}
   panes.forEach((us, gi) => us.forEach((u, k) => {
     unitAxis[u.unit] = yAxis.length
-    yAxis.push({ type: 'value', gridIndex: gi, position: k === 0 ? 'left' : 'right', scale: true, name: u.unit || '（无单位）',
+    yAxis.push({ type: 'value', gridIndex: gi, position: k === 0 ? 'left' : 'right', scale: u.unit !== 'kW', min: u.unit === 'kW' ? 0 : undefined,   // 功率轴从 0 起 name: u.unit || '（无单位）',
       nameLocation: 'end', nameGap: 10, nameTextStyle: { color: T.ink2, fontSize: 11, align: k === 0 ? 'right' : 'left', padding: k === 0 ? [0, 6, 0, 0] : [0, 0, 0, 6] },
       splitLine: { show: k === 0, lineStyle: { color: T.grid } }, axisLabel: { color: T.muted, fontFamily: T.mono, fontSize: 11 },
       axisLine: { show: false } })
@@ -159,17 +159,24 @@ function draw() {
     const yi = unitAxis[s.unit || '']
     const xi = yAxis[yi].gridIndex
     const gapsArea = s.gaps.filter((g) => g[1] - g[0] > 0).map((g) => [{ xAxis: g[0], name: `无数据 ${fmtAge((g[1] - g[0]) / 1000)}` }, { xAxis: g[1] }])
-    if (false && agg && !s.virtual) {   // 最小–最大 淡色带：堆叠面积在线上渲染成整块色块，先关掉（最小 / 最大在提示框和统计行里），见接续.md：下沿（透明）+ 带宽（填充），同一 stack
-      out.push({ type: 'line', xAxisIndex: xi, yAxisIndex: yi, stack: `band${si}`, symbol: 'none', silent: true, lineStyle: { opacity: 0 },
-        data: s.data.map((d) => [d[0], d[2] ?? null]), connectNulls: false, tooltip: { show: false }, z: 1 })
-      out.push({ type: 'line', xAxisIndex: xi, yAxisIndex: yi, stack: `band${si}`, symbol: 'none', silent: true, lineStyle: { opacity: 0 },
-        areaStyle: { color: c, opacity: 0.13 }, data: s.data.map((d) => [d[0], d[2] != null && d[3] != null ? d[3] - d[2] : null]),
-        connectNulls: false, tooltip: { show: false }, z: 1 })
+    if (agg && !s.virtual) {   // 最小–最大淡色带：每个聚合格画一个矩形（custom series，不用堆叠面积——堆叠遇到空值会画成整块色块）
+      const w = r.bucket_s * 1000
+      out.push({ type: 'custom', xAxisIndex: xi, yAxisIndex: yi, silent: true, z: 1, tooltip: { show: false },
+        data: s.data.filter((d) => d[2] != null && d[3] != null).map((d) => [d[0], d[2], d[3]]),
+        encode: { x: 0, y: [1, 2] },
+        renderItem: (params, api) => {
+          const p0 = api.coord([api.value(0), api.value(2)]), p1 = api.coord([api.value(0) + w, api.value(1)])
+          const cs = params.coordSys
+          const x = Math.max(p0[0], cs.x), x2 = Math.min(p1[0], cs.x + cs.width)
+          if (x2 <= x) return null
+          return { type: 'rect', shape: { x, y: p0[1], width: x2 - x + 0.5, height: Math.max(1, p1[1] - p0[1]) },
+            style: { fill: c, opacity: 0.1 } }
+        } })
     }
     out.push({ type: 'line', name: s.id, xAxisIndex: xi, yAxisIndex: yi, showSymbol: false, symbol: 'none', sampling: 'lttb',
       data: s.data.map((d) => [d[0], d[1]]), connectNulls: false, lineStyle: { width: 1.5, color: c }, itemStyle: { color: c }, z: 3,
       markArea: si === 0 || split.value ? { silent: true, itemStyle: { color: T.gap, opacity: 0.6 },
-        label: { color: T.muted, fontSize: 11, position: 'insideTop' }, data: gapsArea } : undefined })
+        label: { color: T.muted, fontSize: 11, position: 'insideBottom', distance: 2 }, data: gapsArea } : undefined })
   })
   const nameOf = Object.fromEntries(series.value.map((s) => [s.id, s]))
   chart.setOption({
@@ -255,13 +262,13 @@ onBeforeUnmount(() => { gen++; pgen++; disposeChart() })
             <span v-for="s in selected" :key="s.id"><i :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} {{ s.unit }}
               <button type="button" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)">×</button></span>
           </div><span class="sp"></span>
-          <span v-if="res" class="agg">聚合 <b>{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 悬停看区间最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
+          <span v-if="res" class="agg">聚合 <b>{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
         </div>
         <div v-if="err" class="err-line" role="alert">{{ err }}</div>
         <div v-if="!selected.length" class="hist-empty">在左侧选择测点（最多 6 条）</div>
         <div v-show="selected.length" ref="el" class="hchart" :class="{ two: split }" role="img" :aria-label="`历史曲线：${selected.map((s) => s.name).join('、')}`"></div>
         <div v-if="res && series.length" class="statrow">
-          <div v-for="s in series" :key="s.id"><i :style="{ background: swatch(s.id) }"></i>{{ s.name }} 最小 / 均值 / 最大
+          <div v-for="s in series" :key="s.id"><i :style="{ background: swatch(s.id) }"></i>{{ s.name }} 最小 / 均值 / 最大{{ res.bucket_s ? '（最小 / 最大为区间内原始极值）' : '' }}
             <b>{{ fmtNum(statsOf(s).min, s.unit) }} / {{ fmtNum(statsOf(s).avg, s.unit) }} / {{ fmtNum(statsOf(s).max, s.unit) }} {{ s.unit }}</b>
             <template v-if="statsOf(s).kwh != null">区间电量 <b>{{ fmtNum(statsOf(s).kwh, 'kWh') }} kWh</b></template></div>
           <div v-if="coverage">数据完整率<b>{{ coverage.pct.toFixed(1) }} %</b>{{ coverage.gap > 0 ? `缺 ${fmtAge(coverage.gap / 1000)}` : '' }}</div>

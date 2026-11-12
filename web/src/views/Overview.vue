@@ -182,16 +182,6 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
         <ul class="ss-asm"><li v-for="a in ss.assumptions" :key="a">{{ a }}</li><li>P_atm：{{ ss.p_atm_source }}</li></ul>
       </section>
 
-      <section v-if="pending || simulated" class="panel p-devs">
-        <div class="ph"><h2>接入清单</h2><span class="ph-sub">{{ simulated && !pending ? '数据来自模拟器（经真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</span></div>
-        <ul class="dev-list">
-          <li v-for="d in devices" :key="d.code">
-            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.kindName }} · {{ d.model }}</small></span>
-              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
-            <div v-if="d.points.length" class="dev-pts">{{ d.pts }}</div>
-          </li>
-        </ul>
-      </section>
 
       <section class="panel p-alarm">
         <div class="ph"><h2>告警</h2><span class="ph-sub">{{ alarmSum }}</span><router-link class="ph-link" to="/alarms">全部告警 ›</router-link></div>
@@ -202,6 +192,17 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
             <span class="sev" :class="`sev-${a.severity}`"><i aria-hidden="true"></i>{{ SEV[a.severity] || a.severity }}</span>
             <div class="al-body"><div class="al-title">{{ a.title }}</div><div class="al-desc">{{ a.desc }}</div></div>
             <span class="al-ack"><template v-if="a.acked">已确认</template><button v-else type="button" @click="ack(a)">确认</button></span>
+          </li>
+        </ul>
+      </section>
+      <section v-if="pending || simulated" class="panel p-devs">
+        <div class="ph"><h2 style="white-space:nowrap">接入清单</h2><router-link class="ph-link" to="/realtime">实时监控 ›</router-link></div>
+        <p class="dev-intro">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p>
+        <ul class="dev-list">
+          <li v-for="d in devices" :key="d.code">
+            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.model }}{{ d.points.length ? ` · ${d.points.length} 测点` : '' }}</small></span>
+              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
+            <!-- 每台设备一行（Fable 视觉审 4）：测点明细在实时监控页 -->
           </li>
         </ul>
       </section>

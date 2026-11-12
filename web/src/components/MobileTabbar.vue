@@ -9,14 +9,14 @@ const MAIN = [
 const MORE = [{ to: '/report', label: '诊断报告（规划）' }, { to: '/savings', label: '节能对比（规划）' }]
 const route = useRoute()
 const more = ref(false)
-const unacked = computed(() => overview.value?.kpis?.alarms?.unacked || 0)
+const unacked = computed(() => overview.value?.kpis?.alarms?.active || 0)   // 只计进行中（Fable 视觉审 3）
 const moreOn = computed(() => MORE.some((m) => m.to === route.path))
 </script>
 
 <template>
   <nav class="tabbar" aria-label="底部导航">
     <router-link v-for="t in MAIN" :key="t.to" :to="t.to" active-class="" exact-active-class="on" @click="more = false">
-      {{ t.label }}<span v-if="t.badge && unacked" class="badge num" :aria-label="`${unacked} 条未确认`">{{ unacked }}</span>
+      {{ t.label }}<span v-if="t.badge && unacked" class="badge num" :aria-label="`${unacked} 条进行中`">{{ unacked }}</span>
     </router-link>
     <a href="#" :class="{ on: moreOn }" @click.prevent="more = !more" :aria-expanded="more">更多</a>
     <div v-if="more" class="more-sheet">

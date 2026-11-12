@@ -3,4 +3,4 @@
 import { ref } from 'vue'
 export const simStation = ref(false)
 export const kindShort = (kind, sim = simStation.value) =>
-  kind === 'measured' ? (sim ? '模拟·实测通道' : '实测') : kind === 'estimated' ? '估算' : kind === 'illustrative' ? '示意' : kind
+  kind === 'measured' ? (sim ? '模拟信号' : '实测') : kind === 'estimated' ? '估算' : kind === 'illustrative' ? '示意' : kind

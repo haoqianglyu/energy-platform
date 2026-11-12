@@ -26,9 +26,9 @@ const simulated = computed(() => !!overview.value?.site?.simulated)
     <div class="meta">
       <span v-if="dataSource === 'mock'" class="mock-badge" role="status" title="本地开发：后端 /api 不可用，当前显示前端内置模拟数据（每 30 s 重试后端）"><i aria-hidden="true"></i>模拟数据</span>
       <span v-else-if="simulated" class="mock-badge sim-badge" role="status" title="本站数据来自模拟器（按实际采购设备的协议和寄存器模拟），经真实采集链路上报；真机到货后在配置里切换数据源即为实测"><i aria-hidden="true"></i>模拟数据</span>
-      <span v-if="dataSource === 'error'" class="mock-badge err-badge" role="status" title="后端 /api 暂时不可用，数据停止更新，自动重试中"><i aria-hidden="true"></i>连接中断</span>
+      <span v-if="dataSource === 'error'" class="mock-badge recon-badge" role="status" title="接口暂时没有响应，数据停止更新，自动重试中"><i aria-hidden="true"></i>重连中</span>
       <span v-if="pending" class="live pending" title="本站测点均未接入，网关还没有上报过数据"><i aria-hidden="true"></i>等待接入</span>
-      <span v-else class="live" :class="{ off: online === false }"><i aria-hidden="true"></i>{{ online === false ? '网关离线' : online ? '网关在线' : '连接中' }}</span>
+      <span v-else-if="dataSource !== 'error'" class="live" :class="{ off: online === false }"><i aria-hidden="true"></i>{{ online === false ? '网关离线' : online ? '网关在线' : '连接中' }}</span>
       <span class="clock num">{{ ymdhms(now) }}</span>
       <ModeToggle class="wide-only" />
       <ThemeToggle class="wide-only" />
