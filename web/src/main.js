@@ -48,4 +48,25 @@ setUnauthorizedHandler(() => {
 })
 router.afterEach((to) => { document.title = `${to.meta.title || ''} · AI 能效管理平台` })
 
+// 菜单切换慢（无锡→香港，首次点开才下载该页代码）：
+// 1) 登录进来后空闲时把常用页面的代码预先下载好，点菜单就不用再等网络；
+// 2) 切页期间页面顶部显示一条细进度条，点了立刻有反馈。
+let prefetched = false
+const prefetch = () => {
+  if (prefetched) return
+  prefetched = true
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 800))
+  idle(() => { [Overview, Realtime, History, Alarms, Planned].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 300)) })
+  setTimeout(() => idle(() => { Display().catch(() => {}) }), 4000)
+}
+const bar = document.createElement('div')
+bar.className = 'nav-progress'
+document.body.appendChild(bar)
+router.beforeEach((to, from) => { if (from.name) bar.classList.add('on') })
+router.afterEach((to) => { bar.classList.remove('on'); if (to.name && to.name !== 'login') prefetch() })
+router.onError(() => bar.classList.remove('on'))
+const st = document.createElement('style')
+st.textContent = '.nav-progress{position:fixed;top:0;left:0;height:2px;width:0;z-index:9999;background:var(--accent,#2f80ed);opacity:0;transition:width 0s,opacity .2s}.nav-progress.on{width:85%;opacity:1;transition:width 2.5s cubic-bezier(.1,.6,.2,1),opacity .1s}'
+document.head.appendChild(st)
+
 createApp(App).use(router).mount('#app')
