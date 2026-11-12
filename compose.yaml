@@ -5,7 +5,10 @@
 name: newco
 
 x-app: &app
-  build: .
+  build:
+    context: .
+    args:   # 国内机（杭州）在 .env 里设 PIP_INDEX_URL 走阿里云 PyPI 镜像；缺省官方源
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
   image: newco-app:dev
   restart: unless-stopped
   init: true
@@ -88,9 +91,16 @@ services:
     mem_limit: 300m
 
   caddy:
-    build: { context: ., dockerfile: deploy/caddy/Dockerfile }   # 含前端构建（web/ → /srv/dist）
+    build:   # 含前端构建（web/ → /srv/dist）；国内机在 .env 里设 NPM_REGISTRY（npmmirror）
+      context: .
+      dockerfile: deploy/caddy/Dockerfile
+      args:
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     image: newco-caddy:dev
     restart: unless-stopped
+    environment:   # Caddyfile 里的 {$SITE_DOMAIN} / {$SERVER_IP}；deploy.sh 按目标机写进 .env
+      SITE_DOMAIN: ${SITE_DOMAIN:?}
+      SERVER_IP: ${SERVER_IP:?}
     ports: ["80:80", "443:443"]
     volumes:
       - caddydata:/data

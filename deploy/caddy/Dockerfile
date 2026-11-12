@@ -2,7 +2,8 @@
 FROM node:24.22.2-alpine3.23 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+RUN npm ci --no-audit --no-fund --registry "$NPM_REGISTRY"
 COPY web/ ./
 RUN npm run build
 

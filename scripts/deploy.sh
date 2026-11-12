@@ -1,6 +1,13 @@
 #!/bin/sh
-# 在开发机执行：同步代码到 newco-hk:/opt/newco 并重建启动（不同步 .git、.env、node_modules）。
+# 在开发机执行：同步代码到目标服务器 /opt/newco 并重建启动（不同步 .git、.env、node_modules）。
 # 前端在 caddy 镜像构建时编译（deploy/caddy/Dockerfile），本地不用先 build。
+#
+# 目标机（11-12 迁到杭州）：
+#   sh scripts/deploy.sh            # 默认 cn = 杭州 newco-cn（121.196.41.234，https://iot.cosyhome.com.cn），主
+#   sh scripts/deploy.sh hk         # hk = 香港 newco-hk（47.82.96.199，https://iot.haoqianglyu.com），备用，2026-12-12 到期不续
+#   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP 也可单独用环境变量覆盖
+# 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
+# 只部署已提交代码（不带工作区未提交改动）：git worktree add /tmp/newco-head HEAD && sh /tmp/newco-head/scripts/deploy.sh
 #
 # 模拟服务（审查 E9，11-12）：
 # - 起哪些模拟由服务器 /opt/newco/.env 的 COMPOSE_PROFILES 决定（首次自动写 sim,lab-sim）：
@@ -9,14 +16,29 @@
 # - 部署默认不重启正在跑的模拟器 / 模拟网关（--no-recreate），只补起没在跑的；模拟器代码改了要重启：RESTART_SIM=1 sh scripts/deploy.sh
 # - 互斥检查：config/site-lab.yaml 的 data_source 不是 simulated 而 COMPOSE_PROFILES 里还有 lab-sim → 中止（防止模拟网关和真网关抢同一个 MQTT 身份）
 set -eu
-HOST=${HOST:-newco-hk}
+TARGET=${1:-${TARGET:-cn}}
+case "$TARGET" in
+  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234
+      D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/' ;;
+  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_MIRRORS='' ;;
+  *) echo "未知目标 $TARGET（cn | hk）" >&2; exit 2 ;;
+esac
+HOST=${HOST:-$D_HOST}
+SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
+SERVER_IP=${SERVER_IP:-$D_IP}
 RESTART_SIM=${RESTART_SIM:-0}
+echo "部署目标：$TARGET → $HOST（https://$SITE_DOMAIN，$SERVER_IP）"
 cd "$(dirname "$0")/.."
 rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules --exclude web/dist --exclude .venv ./ "$HOST":/opt/newco/
-ssh "$HOST" "RESTART_SIM=$RESTART_SIM sh -s" <<'REMOTE'
+ssh "$HOST" "RESTART_SIM=$RESTART_SIM ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco
 sh scripts/init-secrets.sh
+# 目标机相关配置写进 .env（有则改、无则加）
+for kv in $ENV_SET; do
+  k=${kv%%=*}
+  if grep -q "^$k=" .env; then sed -i "s|^$k=.*|$kv|" .env; else echo "$kv" >> .env; fi
+done
 grep -q '^COMPOSE_PROFILES=' .env || echo 'COMPOSE_PROFILES=sim,lab-sim' >> .env
 PROFILES=$(grep '^COMPOSE_PROFILES=' .env | tail -1 | cut -d= -f2- | tr -d "\"' ")   # 去掉引号 / 空格（Codex 12）
 LAB_SRC=$(sed -n 's/^data_source: *\([a-z_]*\).*/\1/p' config/site-lab.yaml)

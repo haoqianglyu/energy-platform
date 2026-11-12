@@ -1,9 +1,11 @@
-# 域名：iot.haoqianglyu.com（Cloudflare 只做 DNS，不走代理），Caddy 自动签发 Let's Encrypt 证书。
+# 域名 / 服务器 IP 由 caddy 容器环境变量 SITE_DOMAIN / SERVER_IP 给（服务器 .env，deploy.sh 按目标机写入）：
+#   杭州（主）iot.cosyhome.com.cn / 121.196.41.234（阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
+# Caddy 自动签发 Let's Encrypt 证书（HTTP-01 / TLS-ALPN-01，证书在 caddydata 卷）。
 #   /api/*        → api
 #   其他          → 前端构建产物（/srv/dist；SPA 回退到 index.html）
 #   /verify.html  → 第 1 周链路验证页
 # 直接用 IP 访问 http 会跳转到域名。
-iot.haoqianglyu.com {
+{$SITE_DOMAIN} {
 	# 动态响应（/api）现压兜底；静态文件优先发构建时预压好的 .br / .gz（见 file_server precompressed）
 	encode zstd gzip
 	header {
@@ -40,6 +42,6 @@ iot.haoqianglyu.com {
 	}
 }
 
-http://47.82.96.199 {
-	redir https://iot.haoqianglyu.com{uri} 302
+http://{$SERVER_IP} {
+	redir https://{$SITE_DOMAIN}{uri} 302
 }
