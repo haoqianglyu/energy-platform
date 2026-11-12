@@ -7,7 +7,7 @@ const DEV = import.meta.env.DEV
 
 /** null = 未登录 / 未知；否则 { username, display_name, roles, scopes, mock? } */
 export const user = ref(null)
-let checked = false
+let checked = false, checkedAt = 0
 let onUnauthorized = () => {}
 
 /** main.js 注入：收到 401 时怎么跳登录页（避免 auth ↔ router 循环引用） */
@@ -30,6 +30,8 @@ async function post(path, body) {
 /** 确认登录状态（路由守卫用）。返回 user 或 null */
 export async function ensureUser() {
   if (user.value) return user.value
+  // 刚确认过未登录（如 / → 重定向到 /login 的第二次守卫）：2 s 内不重复请求，高延迟线路上省一个往返
+  if (checked && Date.now() - checkedAt < 2000) return null
   try {
     // index.html 在下载 JS 的同时已经发出了 /auth/me（window.__me），首次直接用它的结果，省一个往返
     const early = !checked && BASE === '/api' ? window.__me : null
@@ -42,6 +44,7 @@ export async function ensureUser() {
     user.value = DEV ? devUser() : null
   }
   checked = true
+  checkedAt = Date.now()
   return user.value
 }
 
