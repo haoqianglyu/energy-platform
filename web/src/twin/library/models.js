@@ -153,7 +153,7 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
   let pal = THEMES[themeName]
   let disposed = false
   const SC = { ...STATUS_COLORS, ...statusColors }
-  const FC = { air: '#1a9e93', water: '#3f8fd8', ...flowColors }
+  const FC = { air: '#1a9e93', water: '#3f8fd8', chw_s: '#2f86e8', chw_r: '#8cc2f5', cw_s: '#e58a2c', cw_r: '#f2bd80', ...flowColors }   // 冷冻供 / 回、冷却供 / 回（11-12 冷站）
   const mats = new Set(), texs = new Set()
   const own = (m) => (mats.add(m), m)
 
@@ -1774,6 +1774,49 @@ def('butterflyValve', { label: '蝶阀', cat: '管路附件', mount: 'inline', t
     return B.done()
   })
 
+def('waterHeader', { label: '分 / 集水器', cat: '冷站/水泵房', mount: 'floor', tier: 'm', desc: '卧式圆筒（椭圆封头）+ 两只鞍座支腿，顶部一排带法兰的接管（名字按 nozzles 顺序，向上）、一端温度计 + 压力表、底部排污阀；冷站分水器 / 集水器、冷却水母管通用' },
+  { length: [3000, 800, 8000], diameter: [500, 200, 1200], legHeight: [700, 200, 2000], nozzles: [['in1', 'in2', 'out1', 'out2'], 'array'], dn: [200, 25, 400] },
+  (B, p, m) => {
+    const L = p.length, R = p.diameter / 2, y = p.legHeight + R, names = p.nozzles.filter((x) => typeof x === 'string').slice(0, 12)
+    B.cyl(R, L - R * 0.8, m.body, { axis: 'x', y, seg: 20, o: true })
+    for (const k of [-1, 1]) B.cyl(R, R * 0.5, m.body, { axis: 'x', x: k * (L / 2 - R * 0.4 + R * 0.2), y, seg: 20, taper: 0.55, rz: k < 0 ? PI : 0 })
+    for (const x of [-L * 0.32, L * 0.32]) {
+      B.box(R * 1.2, p.legHeight + R * 0.4, 120, m.body2, { x, y: (p.legHeight + R * 0.4) / 2, r: 0 })
+      B.box(R * 1.6, 16, 260, m.body2, { x, y: 8 })
+    }
+    const n = Math.max(1, names.length), pitch = (L - R * 2) / n
+    names.forEach((nm, i) => B.nozzle(nm, [-L / 2 + R + pitch * (i + 0.5), y + R * 0.8, 0], '+y', p.dn, R * 0.2 + 260, { medium: 'water' }))
+    B.cyl(10, 60, m.steel, { axis: 'z', x: L / 2 - R * 1.2, y, z: R + 20, seg: 8 })
+    gaugeHead(B, 100, { x: L / 2 - R * 1.2, y, z: R + 70 })
+    B.cyl(14, 120, m.steel, { x: 0, y: y - R - 50, seg: 8 })
+    B.plateTag(Math.min(400, L * 0.15), 120, { y, z: R + 3 })
+    return B.done()
+  })
+
+def('airHandler', { label: '空调末端（组合式空调箱）', cat: '冷站/水泵房', mount: 'floor', tier: 'l', desc: '组合式空调箱示意：分段箱体（混风 / 过滤 / 表冷 / 风机 / 送风）+ 竖向分段缝、检修门把手、表冷段侧面进出水接管（in 下、out 上）、顶部送风口 + 风管短节；用来代表「末端 / 用冷区域」' },
+  { length: [3200, 1500, 8000], width: [1600, 800, 3500], height: [1800, 900, 3500], dn: [100, 25, 300] },
+  (B, p, m) => {
+    const { length: L, width: W, height: H } = p
+    B.box(L, 120, W, m.body2, { y: 60, r: 0 })
+    B.box(L, H - 120, W, m.body, { y: 120 + (H - 120) / 2, o: true })
+    const segs = [0.18, 0.14, 0.2, 0.28, 0.2]
+    let x = -L / 2
+    for (const f of segs) {
+      x += f * L
+      if (x < L / 2 - 1) B.box(14, H - 120, W + 6, m.body2, { x, y: 120 + (H - 120) / 2, cast: false })
+    }
+    for (const fx of [0.09, 0.66]) B.box(30, 160, 30, m.steel, { x: -L / 2 + fx * L, y: H * 0.55, z: W / 2 + 18 })
+    B.box(L * 0.2, H * 0.36, 6, m.slot, { x: -L / 2 + 0.62 * L, y: H * 0.6, z: W / 2 + 4, cast: false })
+    B.box(L * 0.18, 260, W * 0.55, m.func, { x: L * 0.3, y: H + 130 })
+    B.box(L * 0.2, 40, W * 0.6, m.steel, { x: L * 0.3, y: H + 270 })
+    const cx = -L / 2 + 0.42 * L
+    B.nozzle('in', [cx - 120, H * 0.32, -W / 2], '-z', p.dn, 320, { medium: 'water' })
+    B.nozzle('out', [cx + 120, H * 0.72, -W / 2], '-z', p.dn, 320, { medium: 'water' })
+    B.plateTag(360, 160, { x: -L / 2 + 0.3 * L, y: H * 0.78, z: W / 2 + 4 })
+    topStrip(B, L * 0.12, W * 0.3, H + 6, { x: -L * 0.3 })
+    return B.done()
+  })
+
 def('magFlowmeter', { label: '电磁流量计', cat: '冷站/水泵房', mount: 'inline', tier: 'm', desc: '两端 PN16 法兰 + 中间鼓腰短管、顶部颈部托圆形表头（显示窗 + LED 状态灯 + 底部电缆接头）；没有插入件' },
   { dn: [100, 10, 1000] },
   (B, p, m) => {
@@ -1889,7 +1932,7 @@ function sweepTube(S, r, radial = 14) {
 const quatTo = (d) => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())
 
 def('pipe', { label: '管道（按路径）', cat: '管路附件', mount: 'path', tier: 'm', desc: '直管 + 自动弯头（按 bendRadius × 外径），端部 PN16 法兰可选（DN ≥ 50 带螺栓），水平段下可自动加落地支架；setFlow(true) 显示流光（方向 = 路径方向）' },
-  { path: [[[-600, 0, 0], [0, 0, 0], [0, 0, 500], [600, 0, 500]], 'array'], dn: [50, 8, 600], bendRadius: [1.5, 1, 5], medium: ['air', ['air', 'water']], flanges: ['ends', ['ends', 'none', 'start', 'end']], supports: [false, 'bool'] },
+  { path: [[[-600, 0, 0], [0, 0, 0], [0, 0, 500], [600, 0, 500]], 'array'], dn: [50, 8, 600], bendRadius: [1.5, 1, 5], medium: ['air', ['air', 'water', 'chw_s', 'chw_r', 'cw_s', 'cw_r']], flanges: ['ends', ['ends', 'none', 'start', 'end']], supports: [false, 'bool'] },
   (B, p, m) => {
     const od = pipeOD(p.dn)
     // 路径清洗（Codex 1）：逐点校验 → 深拷贝 → 去掉与上一保留点重合的点 → 至少两点；结果写回 params.path
@@ -1905,7 +1948,9 @@ def('pipe', { label: '管道（按路径）', cat: '管路附件', mount: 'path'
     if (path.length < 2) { warn('pipe', 'path 至少两个不重合的 [x,y,z] 点，用默认 1 m 直管', 'path:short'); path.splice(0, path.length, [0, 0, 0], [1000, 0, 0]) }
     p.path = path
     const S = roundPath(path, p.bendRadius * od)
-    B.flow(B.geo(k2('pipe', JSON.stringify(path), od, p.bendRadius), () => sweepTube(S, od / 2), m.pipe, { o: false }), p.medium)
+    // 冷冻水管带保温（铝皮外护，外径 + 2 × 50 mm）；冷却水管刷漆不保温
+    const ins = p.medium === 'chw_s' || p.medium === 'chw_r'
+    B.flow(B.geo(k2('pipe', JSON.stringify(path), od, p.bendRadius, ins), () => sweepTube(S, od / 2 + (ins ? 50 : 0)), ins ? m.alu : m.pipe, { o: false }), p.medium)
     const d0 = S[1].clone().sub(S[0]).normalize(), d1 = S[S.length - 1].clone().sub(S[S.length - 2]).normalize()
     const ends = [[S[0], d0.clone().negate(), 'a'], [S[S.length - 1], d1, 'b']]
     const ft = flangeT(p.dn)
@@ -2120,6 +2165,8 @@ export const createCentrifugalPump = bind('centrifugalPump')
 export const createPlateHeatExchanger = bind('plateHeatExchanger')
 export const createButterflyValve = bind('butterflyValve')
 export const createMagFlowmeter = bind('magFlowmeter')
+export const createWaterHeader = bind('waterHeader')
+export const createAirHandler = bind('airHandler')
 export const createTempSensor = bind('tempSensor')
 export const createYStrainer = bind('yStrainer')
 export const createPipe = bind('pipe')

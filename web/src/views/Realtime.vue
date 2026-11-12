@@ -56,6 +56,7 @@ const gw = computed(() => {
   return g.map((x) => `网关 ${x.id} ${x.online == null ? '未接入' : x.online ? '在线' : `离线${x.age_s != null ? ' ' + fmtAge(x.age_s) : ''}`}`).join(' · ')
 })
 const proc = computed(() => {
+  if (data.value?.scene) return data.value.scene.process.map((x) => ({ k: x.label, v: x.value ?? '—', u: x.unit, c: x.color }))
   const p = data.value?.process
   if (!p) return []
   return [

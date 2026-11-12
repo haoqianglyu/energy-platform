@@ -4,6 +4,7 @@ import { overview, now, refreshNow } from '../store.js'
 import { ackAlarm } from '../api/client.js'
 import { fmt, range, hhmm, duration } from '../format.js'
 import TrendPair from '../components/TrendPair.vue'
+import SceneTrends from '../components/SceneTrends.vue'
 import ProcessCard from '../components/twin/ProcessCard.vue'
 import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
@@ -41,7 +42,11 @@ const devices = computed(() => (o.value?.devices || []).map((d) => ({
   nPending: d.points.filter((p) => p.status === 'pending').length,
 })))
 
+// 场景模块站（冷站）：KPI / 趋势 / 诊断发现全部由 api 按场景配置下发（config/scenes/{站码}.yaml），这里只负责画
+const sc = computed(() => o.value?.scene || null)
+const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
 const kpis = computed(() => {
+  if (sc.value) return sc.value.kpis.map((x) => ({ ...x, value: x.value ?? '—' }))
   const k = o.value?.kpis
   if (!k) return []
   const since = k.energy_today_since ? hhmm(k.energy_today_since) : '00:00'
@@ -104,6 +109,7 @@ const WICON = { unload: '空', leak: '漏', band: '压' }
 const msum = computed(() => {
   const x = o.value
   if (!x) return null
+  if (sc.value) return sc.value.process.slice(0, 3).map((m) => ({ k: m.label, v: m.value ?? '—', u: m.unit, c: m.color || 'var(--ink-2)' }))
   const p = x.total_kw_partial
   return [
     { k: '总功率', v: x.total_kw != null ? fmt(x.total_kw, 1) : p ? `小计 ${fmt(p.subtotal, 1)}` : '—', u: 'kW', c: 'var(--q-power)' },
@@ -119,9 +125,10 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     <div v-if="msum" class="m-sum" aria-label="实时摘要">
       <div v-for="m in msum" :key="m.k"><small><i class="tb-sw" :style="{ background: m.c }"></i>{{ m.k }}</small><span><span class="num">{{ m.v }}</span><span class="u">{{ m.u }}</span></span></div>
     </div>
+    <div v-if="sc?.notice" class="scene-notice" role="note"><i aria-hidden="true"></i>{{ sc.notice }}</div>
     <section class="kpis" aria-label="关键指标">
       <div v-for="k in kpis" :key="k.label" class="kpi">
-        <div class="kpi-label">{{ k.label }}<span v-if="k.est" class="tag-est">估算</span></div>
+        <div class="kpi-label">{{ k.label }}<span v-if="k.est" class="tag-est">估算</span><span v-if="k.grade" class="kpi-grade" :class="`g-${k.grade.tone}`" :title="'kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进'">{{ k.grade.name }}</span></div>
         <div v-if="k.wait" class="kpi-value kpi-wait">等待接入</div>
         <div v-else class="kpi-value"><i v-if="k.alert" class="ico-warn" aria-hidden="true"></i><span class="num">{{ k.value }}</span><span class="unit">{{ k.unit }}</span></div>
         <div class="kpi-sub">{{ k.sub }}</div>
@@ -139,7 +146,8 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 
     <!-- 桌面两栏同高（11-12 强哥）：接入清单放左栏曲线下方（多列），曲线卡伸高补齐到右栏（浪费估算 + 告警）高度 -->
     <div class="col-main">
-      <TrendPair />
+      <SceneTrends v-if="sc" :trends="sc.trends" :notice="sc.notice" />
+      <TrendPair v-else />
       <section v-if="pending || simulated" class="panel p-devs">
         <div class="ph"><h2 style="white-space:nowrap">接入清单</h2><router-link class="ph-link" to="/realtime">实时监控 ›</router-link></div>
         <p class="dev-intro">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p>
@@ -155,7 +163,19 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 
     <div class="col-side">
       <!-- 浪费估算：实验台（启停式小机）不显示（全是 0 没有意义）；金额行按 config.js:SHOW_MONEY 开关 -->
-      <section v-if="!ss && (waste || pending)" class="panel p-waste">
+      <section v-if="sc" class="panel p-find">
+        <div class="ph"><h2>诊断发现</h2><span class="tag-est">估算</span><span class="ph-sub">近 24 h · 自动识别</span></div>
+        <p v-if="!sc.findings.length" class="dev-intro">数据积累中（需要至少 1 h 运行数据）</p>
+        <article v-for="f in sc.findings" :key="f.key" class="fd" :class="`fd-${f.severity}`">
+          <h3><span class="fd-sev">{{ FSEV[f.severity] || f.severity }}</span>{{ f.title }}</h3>
+          <ul><li v-for="e in f.evidence" :key="e">{{ e }}</li></ul>
+          <div v-if="f.estimate" class="fd-est"><span class="num">{{ f.estimate.kwh_yr[0] }}–{{ f.estimate.kwh_yr[1] }}</span> {{ f.estimate.unit }}<small>{{ f.estimate.basis }}</small></div>
+          <p v-if="f.suggestion" class="fd-sug">建议：{{ f.suggestion }}</p>
+          <router-link v-if="f.chart" class="ph-link" :to="{ path: '/history', query: { points: f.chart.join(','), range: '24h' } }">看曲线 ›</router-link>
+        </article>
+        <p class="dev-intro">{{ sc.findings_note }}</p>
+      </section>
+      <section v-if="!sc && !ss && (waste || pending)" class="panel p-waste">
         <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">报告（规划中）</router-link></div>
         <div v-if="waste" :class="{ 'w-weak': waste.weak }">
           <div v-if="waste.weak" class="w-weak-tag" :title="`外推只用了 ${waste.sampleText} 数据，不足 7 天：没有覆盖周末、班次和季节变化`">样本不足，仅示意 · 已有 {{ waste.sampleText }} 数据（不足 7 天）</div>
@@ -212,6 +232,19 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 </template>
 
 <style>
+.scene-notice{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--unload);border-radius:4px;font-size:13px;color:var(--ink-2);background:color-mix(in srgb,var(--unload) 7%,transparent)}
+.kpi-grade{margin-left:6px;padding:1px 6px;border-radius:3px;font-size:12px;border:1px solid currentColor}
+.kpi-grade.g-good{color:var(--st-good)}.kpi-grade.g-neutral{color:var(--ink-2)}.kpi-grade.g-warn{color:var(--st-warn)}
+.p-find .fd{padding:10px 0;border-top:1px solid var(--line)}
+.p-find .fd h3{margin:0 0 4px;font-size:14px;color:var(--ink-1);display:flex;gap:8px;align-items:center}
+.p-find .fd-sev{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
+.p-find .fd-warn .fd-sev{color:var(--st-warn);border-color:var(--st-warn)}
+.p-find .fd-ok .fd-sev{color:var(--st-good);border-color:var(--st-good)}
+.p-find ul{margin:2px 0 6px;padding-left:18px;font-size:13px;line-height:1.6;color:var(--ink-2)}
+.p-find .fd-est{font-size:13px;color:var(--ink-2)}
+.p-find .fd-est .num{font-size:18px;color:var(--ink-1)}
+.p-find .fd-est small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
+.p-find .fd-sug{margin:6px 0 2px;font-size:13px;color:var(--ink-1);line-height:1.5}
 .p-ss .ss-list{margin:0}
 .p-ss .ss-row{display:grid;grid-template-columns:1fr auto;column-gap:10px;padding:6px 0}
 .p-ss .ss-row+.ss-row{border-top:1px solid var(--line)}

@@ -8,6 +8,7 @@ DEVICE_TYPES = {
     "compressor": "空压机", "power_meter": "电表", "ai_module": "采集模块", "pressure_sensor": "压力变送器",
     "th_sensor": "温湿度传感器", "lora_node": "LoRa 采集节点", "lora_gateway": "LoRa 网关", "smart_plug": "智能插座",
     "power_supply": "电源", "pump": "水泵", "chiller": "冷机",
+    "cooling_tower": "冷却塔", "flow_meter": "流量计",
 }
 
 # key → (单位, 说明)
@@ -27,6 +28,14 @@ KEYS = {
     "rssi_dbm": ("dBm", "上行 RSSI（网关侧最好的一路）"), "snr_db": ("dB", "上行 SNR"),
     # smart_plug（11-12 登记）
     "power_on": ("", "插座通电 1 / 断电 0（只读）"),
+    # 冷站（11-12 登记；方案 v3 修订 §2.3 预留的 chiller / pump key + 控制器常见量）
+    "run": ("", "运行 1 / 停 0"), "fault": ("", "故障 1 / 正常 0"), "fault_code": ("", "故障代码"),
+    "rla_pct": ("%", "电流负载率 %RLA"), "chw_supply_c": ("°C", "冷冻水供水温度"), "chw_return_c": ("°C", "冷冻水回水温度"),
+    "cw_supply_c": ("°C", "冷却水供水温度（塔 → 主机）"), "cw_return_c": ("°C", "冷却水回水温度（主机 → 塔）"),
+    "chw_sp_c": ("°C", "冷冻水出水设定"), "evap_sat_c": ("°C", "蒸发饱和温度"), "cond_sat_c": ("°C", "冷凝饱和温度"),
+    "discharge_c": ("°C", "排气温度"), "run_hours": ("h", "累计运行小时（计数器）"), "starts": ("次", "累计启动次数（计数器）"),
+    "freq_hz": ("Hz", "变频器输出频率"), "flow_m3h": ("m³/h", "瞬时流量"), "vol_total_m3": ("m³", "累计流量（计数器）"),
+    "tower1_out_c": ("°C", "1# 冷却塔出水温度"), "tower2_out_c": ("°C", "2# 冷却塔出水温度"), "dp_kpa": ("kPa", "供回水压差"),
 }
 
 STALE_MIN_S = 60

@@ -32,7 +32,8 @@ from .pointmap import GOOD, decode, encode, load_site
 
 log = logging.getLogger("backfill")
 MARK = "SIM_BACKFILL"
-SITES = {"st-demo-01": "config/site-sim.yaml", "st-demo-02": "config/site-sim-02.yaml", "st-lab-01": "config/site-lab.yaml"}
+SITES = {"st-demo-01": "config/site-sim.yaml", "st-demo-02": "config/site-sim-02.yaml", "st-lab-01": "config/site-lab.yaml",
+         "st-chiller-01": "config/site-chiller.yaml"}
 
 
 def _q(t, p, v):
@@ -42,7 +43,9 @@ def _q(t, p, v):
 
 def gen_station(site, t0: float, t1: float, emit_s: float, seed: int = 7):
     """产出 (epoch 秒, device_id, key, value, quality)。按站点配置选择模型。"""
-    if site.simulator.get("compressors"):
+    if site.simulator.get("kind") == "chiller_plant":   # 冷站（显式分派，Codex 12）
+        yield from _gen_chiller(site, t0, t1, emit_s, seed)
+    elif site.simulator.get("compressors"):
         yield from _gen_plant(site, t0, t1, emit_s, seed)
     else:
         yield from _gen_bench(site, t0, t1, emit_s, seed)
@@ -74,6 +77,30 @@ def _gen_plant(site, t0, t1, emit_s, seed):
                 drop = cfg["outlet_drop_mpa"] * (1 + plant.demand / 10)
                 vals = {"p_tank": plant.p + rng.gauss(0, 0.001), "p_outlet": plant.p - drop + rng.gauss(0, 0.001)}
             for key, v in vals.items():
+                if key in t.points:
+                    val, q = _q(t, t.points[key], v)
+                    yield ts, dev.id, key, val, q
+
+
+def _gen_chiller(site, t0, t1, emit_s, seed):
+    """冷站：newco.sim_chiller.ChillerPlant 同一模型离线快跑（步长 5 s，实时 1 s；冷站时间常数是分钟级）。"""
+    from .sim_chiller import ChillerPlant, warm_up
+    cfg = site.simulator
+    plant = ChillerPlant(cfg, random.Random(seed), clock0=t0)
+    warm_up(plant, float(cfg.get("warmup_s", 1800)), 5.0)
+    dt = 5.0
+    n_per = max(1, round(emit_s / dt))
+    k = 0
+    while plant.clock0 + plant.t < t1:
+        plant.step(dt)
+        k += 1
+        if k % n_per:
+            continue
+        ts = plant.clock0 + plant.t
+        vals = plant.readings()
+        for dev in site.devices:
+            t = dev.template
+            for key, v in (vals.get(dev.id) or {}).items():
                 if key in t.points:
                     val, q = _q(t, t.points[key], v)
                     yield ts, dev.id, key, val, q

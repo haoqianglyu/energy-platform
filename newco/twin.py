@@ -39,7 +39,10 @@ TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "control
          # 11-12 实验台：调压过滤器、放气球阀、配电箱、采集模块、网关、LoRa 网关、插座、货架
          "regulator", "vent", "panel", "module", "gateway", "lora_gw", "plug", "shelf",
          # 11-13 schema 2：只在 3D 里出现的无数据部件（导轨器件、端子、交换机、插线板、货架…）
-         "part"}
+         "part",
+         # 11-12 冷站：冷水机组、水泵、冷却塔（有运行 / 故障信号）；分集水器、末端负荷区域（读数节点）
+         "chiller", "pump", "tower", "water_header", "zone"}
+EQUIP_TYPES = {"chiller", "pump", "tower"}
 NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf", "part"}
 SEV_RANK = {"critical": 3, "warning": 2, "info": 1}
 
@@ -267,7 +270,8 @@ def machine_diag(drive: str, md: dict, window: dict) -> dict:
 
 def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool | None, gateway_age_s: float | None,
                diag_1h: dict | None, alarms: list[dict], stale_s: float = STALE_S, diag_at: str | None = None,
-               waste: dict | None = None, start_stop: dict | None = None, energy_today_kwh: float | None = None) -> dict:
+               waste: dict | None = None, start_stop: dict | None = None, energy_today_kwh: float | None = None,
+               extra_values: dict[str, list[dict]] | None = None) -> dict:
     """动态部分。latest: "device:key" → (value, quality, age_s, status)；status = pending / active。
 
     质量码：只有 GOOD 且未超时的值才给 value；BAD / UNCERTAIN 等 value = None、quality 原样带回（codex 第 2 条）。
@@ -381,6 +385,35 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                     d["basis"] = "4–20 mA 质量码 BAD_OPEN（< 3.8 mA）/ BAD_OVER（> 20.5 mA），读数无效"
             if t == "header":
                 d["_needs_supply"] = True
+        elif t in EQUIP_TYPES:   # 冷站设备：run / fault 测点判状态，其余绑定测点按 values_meta 列出
+            ref, run, q, age, status = pt(dev, "run")
+            _, flt, fq, fage, _ = pt(dev, "fault")
+            fresh = age is not None and age <= point_stale_s(ref) if ref else False
+            for key, meta in (dev.get("values_meta") or {}).items():
+                if key in ("run", "fault"):
+                    continue
+                v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1))
+                if v:
+                    d["values"].append(v)
+            if ref is None:
+                d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
+            elif status == "pending":
+                d.update(state="OFFLINE", label="离线（未接入）", running=False)
+            elif gateway_online is False or not fresh or q != "GOOD" or run is None:
+                d.update(state="OFFLINE", label="离线", running=False, basis="运行信号超时或质量差")
+            elif flt is not None and fq == "GOOD" and flt >= 0.5:
+                d.update(state="FAULT", label="故障停机", running=False, basis="设备故障信号 = 1")
+            else:
+                on = run >= 0.5
+                d.update(state="RUN" if on else "STOP", label="运行" if on else "停机", running=on, delivering=on,
+                         basis="设备运行信号（控制器 / 变频器读数）")
+            if d.get("running"):
+                flows.append(dev["id"])
+        elif t in ("water_header", "zone"):
+            meta_values(dev, d)
+            ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
+            d.update(state="MEASURED" if ok else ("NONE" if not d["values"] else "OFFLINE"),
+                     label="实测" if ok else ("" if not d["values"] else "离线"))
         elif t in ("sensor", "panel", "module", "lora_gw"):
             meta_values(dev, d)
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
@@ -431,6 +464,9 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                                     range=None if supply_v is None else [round(supply_v * 0.9, 2), supply_v],
                                     basis="无流量计：加载机组标定 FAD 之和" if supply_v is not None
                                     else "含运行中的变频机或状态未知的机组，不可估"))
+    for dev_id, extra in (extra_values or {}).items():   # 场景派生值（COP、逼近度…），追加在设备读数后面
+        if dev_id in devices:
+            devices[dev_id]["values"].extend(extra)
     for d in devices.values():
         d["values"] = [v for v in d["values"] if v is not None]
     worst = max((SEV_RANK.get(a["severity"], 0) for a in alarms if a.get("active")), default=0)

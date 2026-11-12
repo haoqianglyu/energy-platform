@@ -245,7 +245,17 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
         else {
           const lead = (r.lead ?? 150) * MM
           const a1 = PA.pos.clone().addScaledVector(PA.dir, lead), b1 = PB.pos.clone().addScaledVector(PB.dir, lead)
-          const mid = r.via ? r.via.map((v) => v3(v)) : [new THREE.Vector3(a1.x, a1.y, b1.z)]
+          // 管廊走法（冷站，11-12）：配置了 scene.rack（按介质的管廊标高 mm）→ 两端先竖直到管廊标高，再沿 z、x 正交走，再竖直落到接口；
+          // r.y 可单独指定这根管的标高，r.order 'xz' 先沿 x 走
+          const rackY = r.y ?? sc.rack?.[p.medium] ?? sc.rack?.default
+          let mid
+          if (r.via) mid = r.via.map((v) => v3(v))
+          else if (rackY != null) {
+            const H = rackY * MM
+            mid = r.order === 'xz'
+              ? [new THREE.Vector3(a1.x, H, a1.z), new THREE.Vector3(b1.x, H, a1.z), new THREE.Vector3(b1.x, H, b1.z)]
+              : [new THREE.Vector3(a1.x, H, a1.z), new THREE.Vector3(a1.x, H, b1.z), new THREE.Vector3(b1.x, H, b1.z)]
+          } else mid = [new THREE.Vector3(a1.x, a1.y, b1.z)]
           path = [PA.pos, a1, ...mid, b1, PB.pos].map(mm)
         }
         obj = lib.create('pipe', { path, dn, flanges: p.kind === 'nipple' || dn < 50 ? 'none' : 'ends', medium: p.medium || 'air', bendRadius: 1.5 })

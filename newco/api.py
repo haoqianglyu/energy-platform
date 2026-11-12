@@ -24,6 +24,7 @@ GET  /api/auth/me                 当前用户名、角色、管辖范围
 from __future__ import annotations
 
 import logging
+import re
 import os
 import threading
 import time as _time
@@ -641,6 +642,8 @@ def _hourly_trend(station_id: int, meta: dict, tz, hours: int = 12) -> dict:
 
 @app.get("/api/overview")
 def overview(st: StationDep):
+    if _scene(st):   # 场景模块站（冷站）：KPI / 工况 / 诊断发现由场景配置驱动
+        return _scene_overview(st)
     sid = st["id"]
     slow = _cached(f"slow:{sid}", 10, lambda: _slow_part(sid))
     meta, stats = slow["meta"], slow["stats"]
@@ -896,10 +899,21 @@ def _twin_live(st: dict) -> dict:
             e_today = _cached(f"slow:{st['id']}", 10, lambda: _slow_part(st["id"]))["e_today"]
         except Exception:   # noqa: BLE001 — 今日用电拿不到不影响孪生实时数据
             logging.getLogger("twin").exception("energy today for twin live")
+    sc, extra, scene_live = _scene(st), None, None
+    if sc:
+        env = _scene_env(st)["env"]
+        extra = _scene_device_values(sc, lay, env)
+        scene_live = {"notice": sc.get("notice"), "kpis": _scene_kpis(sc, env, dg["counts"]),
+                      "loops": {lp["id"]: {"flow": (env.get(lp["flow"]) or 0) > 5,
+                                           "values": [{"key": k, "name": nm, "unit": u, "dp": dp, "value": env.get(k)}
+                                                      for k, nm, u, dp in lp.get("values", [])]}
+                                for lp in (lay.get("view2d") or {}).get("loops", [])}}
     live = twin.build_live(lay, latest, gateway_online=gw_online, gateway_age_s=gw_age,
                            diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"],
                            diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"),
-                           start_stop=ss, energy_today_kwh=e_today)
+                           start_stop=ss, energy_today_kwh=e_today, extra_values=extra)
+    if scene_live:
+        live["scene"] = scene_live
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
                 status="pending" if pending else "active")
     return live
@@ -1030,7 +1044,9 @@ def _realtime(st: dict) -> dict:
                     if p["key"] == key:
                         return p["value"] if p["q"] == "ok" else None
         return None
-    meter_kw = [next((p for p in d["points"] if p["key"] == "p_total"), None) for d in out_devs if d["kind"] == "meter"]
+    main_codes = {d[1] for d in devs if d[3] == "meter" and (d[6] or {}).get("role") == "main"}
+    meter_kw = [next((p for p in d["points"] if p["key"] == "p_total"), None) for d in out_devs if d["kind"] == "meter"
+                and (not main_codes or d["code"] in main_codes)]
     meter_kw = [p for p in meter_kw if p]
     total = round(sum(p["value"] for p in meter_kw), 2) if meter_kw and all(p["q"] == "ok" for p in meter_kw) else None
     comps = [d for d in devs if d[3] == "compressor"]
@@ -1049,6 +1065,7 @@ def _realtime(st: dict) -> dict:
                     "running": sum(1 for m in machines.values() if m["state"] in ("LOAD", "UNLOAD", "RUN")),
                     "machines": len(comps)},
         "devices": out_devs,
+        **({"scene": {"notice": sc.get("notice"), "process": _scene_process(sc, _scene_env(st)["env"])}} if (sc := _scene(st)) else {}),
     }
 
 
@@ -1061,18 +1078,27 @@ def realtime(st: StationDep):
 
 # ---------- 历史曲线 ----------
 RANGES = {"10m": 600, "1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+import contextvars  # noqa: E402
+st_for_derived: contextvars.ContextVar = contextvars.ContextVar("st_for_derived")   # 派生测点取数时需要站信息
 MAX_SERIES = 6
 
 
 def _resolve_point(c, st: dict, ref: str) -> dict | None:
     """device:key 或站级虚拟点 → {ids, unit, name, device, device_name, iv}。"""
+    if ref.startswith("calc:"):   # 场景派生测点（EER、制冷量、逼近度…）
+        sc = _scene(st)
+        did = ref[5:]
+        if not sc or did not in sc["derived"]:
+            return None
+        m = scene_mod.derived_meta(sc, did)
+        return {"ids": [], "unit": m["unit"], "name": m["name"], "key": did, "device": "calc", "device_name": "计算值",
+                "iv": 10, "virtual": True, "derived": did, "basis": m["basis"], "kind": m["kind"]}
     if ref == "site:p_total":
-        rows = c.execute("SELECT p.id, p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
-                         "WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' ORDER BY d.code",
-                         (st["id"],)).fetchall()
+        rows = _site_power_rows(c, st["id"])
+        main = len(rows) == 1 and rows[0][2]
         return None if not rows else {"ids": [r[0] for r in rows], "unit": "kW", "name": "全站总功率", "key": "p_total",
-                                      "device": "site", "device_name": "全站（各电表之和）", "iv": max(r[1] for r in rows),
-                                      "virtual": True}
+                                      "device": "site", "device_name": "总进线电表" if main else "全站（各电表之和）",
+                                      "iv": max(r[1] for r in rows), "virtual": True}
     if ref in SITE_ALIASES:
         pid = _site_points(c, st["id"]).get(SITE_ALIASES[ref])
         if pid is None:
@@ -1088,9 +1114,21 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
             "device_name": r[4], "iv": r[5], "virtual": False}
 
 
+def _site_power_rows(c, station_id: int) -> list[tuple]:
+    """全站总功率用哪些电表：有「总进线」表（device.rated.role = main）就只用它（冷站：总表 + 主机分表，不能相加，Codex 3），
+    否则各电表之和（空压站：每台机一块表）。返回 [(测点 id, 预期周期, 是否总表)]。"""
+    rows = c.execute("SELECT p.id, p.expected_interval_s, coalesce(d.rated->>'role', '') = 'main' FROM point p "
+                     "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' "
+                     "ORDER BY d.code", (station_id,)).fetchall()
+    main = [r for r in rows if r[2]]
+    return main[:1] if main else rows
+
+
 def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
     """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min（聚合）基础格上所有电表都有有效值才求和，
     再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。"""
+    if pt.get("derived"):
+        return _derived_rows(c, st_for_derived.get(), _scene(st_for_derived.get()), pt["derived"], t0, t1, bucket)
     n = len(pt["ids"])
     iv = float(pt.get("iv") or 1)
     if bucket == 0:
@@ -1128,6 +1166,7 @@ def _round(v, unit):
 
 
 def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, bucket: int) -> list[dict]:
+    st_for_derived.set(st)
     out = []
     t0_ms, t1_ms = int(t0.timestamp() * 1000), int(t1.timestamp() * 1000)
     for ref in refs:
@@ -1142,6 +1181,7 @@ def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, buc
         data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, min(t1_ms, int(_time.time() * 1000)))
         out.append({"id": ref, "name": pt["name"], "unit": pt["unit"], "key": pt["key"], "device": pt["device"],
                     "device_name": pt["device_name"], "virtual": pt["virtual"], "expected_interval_s": pt["iv"],
+                    **({"basis": pt["basis"], "kind": pt["kind"]} if pt.get("derived") else {}),
                     "data": data, "gaps": gaps,
                     "stats": {k: (_round(v, pt["unit"]) if k != "n" else v) for k, v in stats.items()}})
     return out
@@ -1208,11 +1248,21 @@ def history_points(st: StationDep):
         g["points"].sort(key=lambda p: (order.get(p["key"], 99), p["key"]))
     out = list(groups.values())
     out.sort(key=lambda g: {"ai_module": 0, "sensor": 1, "meter": 2}.get(g["kind"], 3))
-    if n_meters > 1:
+    sc = _scene(st)
+    with pool.connection() as c:
+        main = any(r[2] for r in _site_power_rows(c, st["id"]))
+    if n_meters > 1 and not main:
         out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级",
                        "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
                                    "status": "active", "primary": True, "note": f"{n_meters} 块电表之和"}]})
-    return {"station_id": st["id"], "groups": out}
+    if sc:   # 场景派生测点（计算值，按同一公式逐格算）
+        pts = []
+        for did in sc.get("history_points") or []:
+            m = scene_mod.derived_meta(sc, did)
+            pts.append({"id": m["id"], "key": did, "name": m["name"], "unit": m["unit"], "status": "active", "primary": True,
+                        "note": m["basis"], "derived": True, "est": m["kind"] == "estimated"})
+        out.insert(0, {"device": "calc", "name": "计算值（派生测点）", "kind": "site", "type_name": "站级 · 计算", "points": pts})
+    return {"station_id": st["id"], "groups": out, **({"notice": sc.get("notice")} if sc else {})}
 
 
 # ---------- 告警 ----------
@@ -1239,11 +1289,19 @@ def _rule_text(rule: str, r: dict | None) -> str:
         return f"触发：4–20 mA 读数 < 3.8 mA（断线）或 > 20.5 mA（超量程）；恢复：读数恢复正常{clr}"
     if rule == "plug_off":
         return f"触发：插座状态 = 断电；恢复：通电{clr}"
+    if r.get("_scene"):   # 场景模块规则（冷站）
+        sup = f"；加减机后 {monitor.fmt_age(r['suppress'])} 内不判" if r.get("suppress") else ""
+        return f"触发：{r['text']}，{keep}；恢复：{r['clear_text']} {clr}{sup}"
     return ""
 
 
 RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "pressure_low": "出口压力低", "point_stale": "测点无数据",
-             "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电"}
+             "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电",
+             # 冷站模块（config/scenes/st-chiller-01.yaml）
+             "chw_supply_high": "冷冻水供水温度过高", "chw_supply_low": "冷冻水供水过低（防冻）", "cw_supply_high": "冷却水进水温度过高",
+             "cw_supply_very_high": "冷却水进水严重过高", "chw_flow_low": "冷冻水流量过低", "dt_low": "冷冻水温差过小",
+             "approach_high": "冷却塔逼近度偏高", "tower_imbalance": "冷却塔出水不均", "heat_balance": "热平衡超限",
+             "equip_fault": "设备故障停机"}
 SEVERITIES = ("critical", "warning", "info")
 
 
@@ -1391,3 +1449,146 @@ def ack_many(body: AckBody, request: Request):
         for k in [k for k in _cache if k.startswith("diag:")]:
             del _cache[k]
     return {"acked": done, "skipped": skipped}
+
+
+# =====================================================================
+# 场景模块（11-12 冷站）：派生测点 / KPI / 工况条 / 历史派生点。配置 config/scenes/{站码}.yaml，引擎 newco/scene.py
+# =====================================================================
+from . import scene as scene_mod  # noqa: E402
+
+
+def _scene(st: dict) -> dict | None:
+    return scene_mod.load_scene(st["code"]) if scene_mod.module_of(st["code"]) != scene_mod.DEFAULT_MODULE else None
+
+
+def _latest_good(c, station_id: int, refs: list[str]) -> dict[str, float | None]:
+    """device:key → 最新 GOOD 值（超过 max(15 s, 3 × 预期周期) 视为没有）。"""
+    rows = c.execute(
+        "SELECT d.code || ':' || p.key, l.value, l.quality, extract(epoch FROM now() - l.time), p.expected_interval_s "
+        "FROM point p JOIN device d ON d.id = p.device_id "
+        "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
+        "  AND t.time > now() - make_interval(secs => greatest(120, 3 * p.expected_interval_s)) ORDER BY time DESC LIMIT 1) l ON true "
+        "WHERE d.station_id = %s AND d.code || ':' || p.key = ANY(%s)", (station_id, refs)).fetchall()
+    return {r[0]: (float(r[1]) if r[1] is not None and r[2] == "GOOD" and r[3] is not None
+                   and float(r[3]) <= max(15.0, 3 * float(r[4] or 1)) else None) for r in rows}
+
+
+def _scene_env(st: dict) -> dict:
+    """派生量（实时）：角色名 / 派生 id → 值；另加 energy_today（总进线表今日电量）。按站缓存 2 s。"""
+    sc = _scene(st)
+
+    def run():
+        tz = ZoneInfo(st["tz"])
+        with pool.connection() as c:
+            latest = _latest_good(c, st["id"], sorted(set(sc["refs"].values())))
+            main = c.execute("SELECT p.id, coalesce((d.rated->>'rated_kw')::float, 600) FROM point p JOIN device d ON d.id = p.device_id "
+                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main'",
+                             (st["id"],)).fetchone()
+            today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            e = _energy(c, [(main[0], main[1])], today, datetime.now(tz)) if main else {"kwh": None, "missing": [1]}
+        env = scene_mod.compute_all(sc, scene_mod.ref_values(sc, latest))
+        env["energy_today"] = e["kwh"] if not e["missing"] else None
+        return {"env": env, "latest": latest}
+    return _cached(f"scene-env:{st['id']}", 2.0, run)
+
+
+_TPL = re.compile(r"\{(\w+)(?::(\d))?\}")
+
+
+def _fmt_tpl(tpl: str, env: dict) -> str:
+    def sub(m):
+        v = env.get(m.group(1))
+        if v is None:
+            return "—"
+        dp = int(m.group(2) or 1)
+        return f"{v:,.{dp}f}" if abs(v) >= 1000 else f"{v:.{dp}f}"
+    return _TPL.sub(sub, tpl or "")
+
+
+def _scene_kpis(sc: dict, env: dict, alarm_counts: dict | None) -> list[dict]:
+    out = []
+    for k in sc.get("kpis") or []:
+        if k.get("alarms"):
+            a = alarm_counts or {}
+            out.append({"label": k["label"], "value": str(a.get("active") or 0), "unit": "条进行中", "alert": (a.get("active") or 0) > 0,
+                        "sub": f"未确认 {a.get('unacked', 0)} · 今日 {a.get('today', 0)} · 严重 {a.get('critical', 0)}"})
+            continue
+        v = env.get(k["value"])
+        meta = sc["derived"].get(k["value"], {})
+        item = {"label": k["label"], "value": None if v is None else f"{v:.{k.get('dp', 1)}f}", "unit": k.get("unit", ""),
+                "sub": _fmt_tpl(k.get("sub", ""), env), "key": k["value"], "est": meta.get("kind") == "estimated",
+                "basis": meta.get("basis")}
+        if k.get("grade"):
+            g = scene_mod.grade(env.get(k["grade"]), sc.get(f"{k['grade']}_scale"))
+            if g:
+                item["grade"] = g
+        out.append(item)
+    return out
+
+
+def _scene_process(sc: dict, env: dict) -> list[dict]:
+    out = []
+    for p in sc.get("process") or []:
+        dp = p.get("dp", 1)
+        f = lambda x: None if x is None else f"{x:.{dp}f}"   # noqa: E731
+        v = f(env.get(p["value"]))
+        if p.get("value2"):
+            v2 = f(env.get(p["value2"]))
+            v = None if v is None and v2 is None else f"{v or '—'} / {v2 or '—'}"
+        out.append({"label": p["label"], "value": v, "unit": p.get("unit", ""), "color": p.get("color")})
+    return out
+
+
+def _scene_overview(st: dict) -> dict:
+    sc = _scene(st)
+    tz = ZoneInfo(st["tz"])
+    slow = _cached(f"scene-meta:{st['id']}", 10, lambda: _scene_meta(st["id"]))
+    meta = slow["meta"]
+    se = _scene_env(st)
+    now = datetime.now(tz)
+    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    dg = _cached(f"diag:{st['id']}", 5, lambda: _diag_and_alarms(st["id"], today))
+    with pool.connection() as c:
+        last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
+                              "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
+    sim = st["code"] in STATION_CFG["simulated"]
+    findings = ((dg["diag"] or {}).get("findings") or {})
+    return {
+        "ts": now.isoformat(timespec="seconds"),
+        "site": {"id": meta["code"], "station_id": meta["id"], "name": meta["name"], "path": meta["path"],
+                 "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]},
+                 "simulated": sim, "data_source": "simulated" if sim else "field", "module": sc["module"]},
+        "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
+                    "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
+        "kpis": {"alarms": dg["counts"]},
+        "machines": [], "alarms": dg["alarms"], "devices": meta["devices"], "trend": None, "waste": None, "diag": None,
+        "scene": {"module": sc["module"], "notice": sc.get("notice"), "kpis": _scene_kpis(sc, se["env"], dg["counts"]),
+                  "process": _scene_process(sc, se["env"]), "trends": sc.get("trends") or [],
+                  "findings": findings.get("items") or [], "findings_at": (dg["diag"] or {}).get("computed_at"),
+                  "findings_note": findings.get("note")},
+    }
+
+
+def _scene_meta(station_id: int) -> dict:
+    with pool.connection() as c:
+        return {"meta": _station_meta(c, station_id)}
+
+
+def _scene_device_values(sc: dict, lay: dict, env: dict) -> dict[str, list[dict]]:
+    """孪生：资产配置里 derived: [...] 列出的派生量（COP、逼近度…）追加到该设备的读数里。"""
+    out = {}
+    for d in lay["devices"]:
+        vals = []
+        for did in d.get("derived") or []:
+            if did not in sc["derived"]:
+                continue
+            m = scene_mod.derived_meta(sc, did)
+            vals.append(twin._val(did, m["name"], env.get(did), m["unit"], "estimated" if m["kind"] == "estimated" else "computed",
+                                  dp=m["dp"], quality="GOOD" if env.get(did) is not None else None, basis=m["basis"]))
+        if vals:
+            out[d["id"]] = vals
+    return out
+
+
+def _derived_rows(c, st: dict, sc: dict, did: str, t0: datetime, t1: datetime, bucket: int) -> list[list]:
+    return scene_mod.derived_series(c, st["id"], sc, did, t0, t1, bucket)

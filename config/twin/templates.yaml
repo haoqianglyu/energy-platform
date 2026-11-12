@@ -151,3 +151,87 @@ net.switch: { type: part, label: 交换机, model: { type: networkSwitch }, port
 inst.pt: { type: part, label: 压力变送器（4–20 mA）, model: { type: pressureTransmitter }, ports: [process], points: {} }
 inst.gauge: { type: part, label: 机械压力表, model: { type: pressureGauge, params: { diameter: 60, siphon: false, needleValve: false } }, ports: [process], points: {} }
 fit.silencer: { type: part, label: 消音器, model: { type: silencer }, ports: [process], points: {} }
+
+# ---------------- 冷站（11-12，1 号冷站 st-chiller-01）----------------
+chiller.screw:
+  type: chiller
+  label: 螺杆冷水机组（水冷）
+  model: { type: chiller, params: { length: 3600, width: 1500, height: 1900, compressor: screw, dn: 150 } }
+  ports: [evapIn, evapOut, condIn, condOut]
+  points:
+    run: { label: 运行, unit: "", dp: 0, required: true }
+    fault: { label: 故障, unit: "", dp: 0 }
+    p_kw: { label: 功率, unit: kW, dp: 1, required: true }
+    rla_pct: { label: 电流负载率, unit: "%", dp: 0 }
+    chw_supply_c: { label: 冷冻出水, unit: °C, dp: 1, required: true }
+    chw_return_c: { label: 冷冻进水, unit: °C, dp: 1, required: true }
+    cw_supply_c: { label: 冷却进水, unit: °C, dp: 1 }
+    cw_return_c: { label: 冷却出水, unit: °C, dp: 1 }
+    cond_sat_c: { label: 冷凝饱和温度, unit: °C, dp: 1 }
+    evap_sat_c: { label: 蒸发饱和温度, unit: °C, dp: 1 }
+
+pump.vsd:
+  type: pump
+  label: 端吸离心泵（变频）
+  model: { type: centrifugalPump, params: { dn: 150, type: endSuction, pad: true } }
+  ports: [suction, discharge]
+  points:
+    run: { label: 运行, unit: "", dp: 0, required: true }
+    fault: { label: 故障, unit: "", dp: 0 }
+    freq_hz: { label: 频率, unit: Hz, dp: 1, required: true }
+    p_kw: { label: 功率, unit: kW, dp: 1 }
+
+tower.crossflow:
+  type: tower
+  label: 横流方形冷却塔（风机变频）
+  model: { type: coolingTower, params: { width: 4200, depth: 3600, height: 4300, type: crossflow, dn: 200 } }
+  ports: [in, out]
+  points:
+    run: { label: 风机运行, unit: "", dp: 0, required: true }
+    fault: { label: 故障, unit: "", dp: 0 }
+    freq_hz: { label: 风机频率, unit: Hz, dp: 1, required: true }
+    p_kw: { label: 风机功率, unit: kW, dp: 1 }
+    t_out: { label: 出水温度, unit: °C, dp: 1, required: true }
+
+header.water:
+  type: water_header
+  label: 分 / 集水器（母管）
+  model: { type: waterHeader, params: { length: 3000, diameter: 600, legHeight: 700, dn: 200 } }
+  ports: [in1, in2, out1, out2, bp]
+  points:
+    t: { label: 温度, unit: °C, dp: 1 }
+    dp: { label: 供回水压差, unit: kPa, dp: 0 }
+
+zone.ahu:
+  type: zone
+  label: 空调末端 / 用冷区域（示意）
+  model: { type: airHandler, params: { length: 3400, width: 1800, height: 2000, dn: 200 } }
+  ports: [in, out]
+  points: {}
+
+flowmeter.emf:
+  type: sensor
+  label: 电磁流量计
+  model: { type: magFlowmeter, params: { dn: 250 } }
+  ports: [a, b]
+  points:
+    flow: { label: 流量, unit: m³/h, dp: 0, required: true }
+
+weather.outdoor:
+  type: sensor
+  label: 室外温湿度（百叶箱）
+  model: { type: wirelessSensor, params: { width: 160, height: 200, depth: 80 } }
+  ports: []
+  points:
+    temp_c: { label: 干球温度, unit: °C, dp: 1, required: true }
+    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true }
+
+panel.power:
+  type: panel
+  label: 冷站配电柜（总进线电表）
+  model: { type: controlCabinet, params: { width: 800, depth: 600, height: 2000 } }
+  ports: []
+  points:
+    p_total: { label: 总功率, unit: kW, dp: 0, required: true }
+    energy: { label: 有功总电能, unit: kWh, dp: 0 }
+    pf_total: { label: 功率因数, unit: "", dp: 2 }

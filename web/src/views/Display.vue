@@ -65,6 +65,7 @@ const kpis = computed(() => {
   const s = live.value?.summary
   if (!s) return []
   if (layout.value?.display?.kpis === 'start_stop') return ssKpis(s)
+  if (live.value?.scene) return live.value.scene.kpis.slice(0, 4).map((x) => ({ k: x.label, v: x.value ?? '—', u: x.unit, note: x.grade ? `${x.grade.name} · ${x.sub}` : x.sub }))
   const tk = s.total_kw
   const partial = tk && tk.value == null && tk.subtotal != null
   const w = s.waste

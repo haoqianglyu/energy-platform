@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import diag
+from . import scene as scene_mod
 from .device_types import STALE_MIN_S
 from .diag import LeakSlot, MachineAgg, PressureAgg
 
@@ -49,9 +50,21 @@ def lora_templates() -> set[str]:
     return {k for k, v in t.items() if v.get("transport") == "lorawan"}
 
 
+AIRCOMP_RULES = {r for r, m in RULE_MODULE.items() if m == "aircomp"}
+
+
 def rules_for(rules: dict, code: str) -> dict:
-    """全局规则 + 站级覆盖（alarm-rules.yaml:stations.{code}.{rule}，浅合并）。"""
+    """全局规则 + 站级覆盖（alarm-rules.yaml:stations.{code}.{rule}，浅合并）。非空压站（场景模块站）只保留平台级规则，
+    模块规则由场景配置给（config/scenes/{站码}.yaml:alarms，Codex 1）。"""
     out = {k: dict(v) for k, v in rules["rules"].items()}
+    module = scene_mod.module_of(code)
+    if module != scene_mod.DEFAULT_MODULE:
+        out = {k: v for k, v in out.items() if k not in AIRCOMP_RULES}
+        sc = scene_mod.load_scene(code)
+        if sc:
+            for k, v in scene_mod.alarm_rule_params(sc).items():
+                out[k] = {**v, "_scene": True}
+                RULE_MODULE.setdefault(k, module)
     for k, v in ((rules.get("stations") or {}).get(code) or {}).items():
         if v is None:            # 站级写 null = 本站不评估这条规则
             out.pop(k, None)
@@ -536,9 +549,16 @@ class Worker:
                     if not self._locked(c, LOCK_DIAG):
                         return
                     ctx = station_ctx(c, *st)
-                    res = compute(c, ctx, self.cfg, self.cache)
+                    module = scene_mod.module_of(ctx["code"])
+                    if module == "chiller":   # 场景模块站：模块自己的诊断（不跑空压站口径，Codex 1）
+                        from . import scene_chiller
+                        res = scene_chiller.compute(c, ctx["id"], scene_mod.load_scene(ctx["code"]))
+                    elif module != scene_mod.DEFAULT_MODULE:
+                        continue
+                    else:
+                        res = compute(c, ctx, self.cfg, self.cache)
                     c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result, module) "
-                              "VALUES (%s, %s, %s, %s, 'aircomp')", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res)))
+                              "VALUES (%s, %s, %s, %s, %s)", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res), module))
                     c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
                               (ctx["id"],))
             except Exception:  # noqa: BLE001  一个站出错不影响其他站
@@ -560,6 +580,13 @@ class Worker:
                         lt.setdefault(k, _time.monotonic())
                     rules = rules_for(self.rules, ctx["code"])
                     active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
+                    sc = scene_mod.load_scene(ctx["code"]) if scene_mod.module_of(ctx["code"]) != scene_mod.DEFAULT_MODULE else None
+                    if sc and not any(k[0] == "gateway_offline" for k in active):   # 网关离线时不评估模块规则（全是缺数）
+                        env = scene_mod.latest_env(c, ctx["id"], sc)
+                        sa, unknown = scene_mod.eval_alarms(sc, env, set(open_rows), scene_mod.staging_recent(c, ctx["id"], sc))
+                        active.update(sa)
+                        for k in unknown & set(open_rows):   # 三态：缺数 / 不判时已开的保持（不恢复，Codex 7）
+                            lt[k] = _time.monotonic()
                     apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic(), rules=rules,
                                  first_true=self.first_true.setdefault(st, {}),
                                  merge_window_s=float(self.rules.get("merge_window_s", 0)))

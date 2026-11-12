@@ -1,0 +1,96 @@
+# 1 号冷站（华东一厂，st-chiller-01）—— 模拟站：网关配置 + 模拟器参数（方案 docs/platform-plan/冷站模拟方案.md v2）。
+# 链路同空压站：simulator-chiller（Modbus TCP :5020，15 个从站）→ collector-chiller（gw-chiller-01）→ mosquitto → ingest → db。
+# 气象为「夏季设计日」模拟工况（干球峰值约 35 ℃ / 湿球约 28 ℃），不是当地实际天气。
+pointmap: pointmap.yaml
+data_source: simulated
+
+gateway: { id: gw-chiller-01, tenant: t-demo, site: st-chiller-01, poll_interval_s: 1 }
+
+buses:
+  - { id: bms, driver: modbus_tcp, host: simulator-chiller, port: 5020, timeout_s: 0.3 }
+
+devices:
+  - { id: ch-1,       bus: bms, unit_id: 1,  template: chiller_ctrl }      # CH-1 螺杆冷水机组控制器
+  - { id: ch-2,       bus: bms, unit_id: 2,  template: chiller_ctrl }
+  - { id: chwp-1,     bus: bms, unit_id: 3,  template: vfd_generic }       # 冷冻水泵变频器
+  - { id: chwp-2,     bus: bms, unit_id: 4,  template: vfd_generic }
+  - { id: cwp-1,      bus: bms, unit_id: 5,  template: vfd_generic }       # 冷却水泵变频器
+  - { id: cwp-2,      bus: bms, unit_id: 6,  template: vfd_generic }
+  - { id: ct-1,       bus: bms, unit_id: 7,  template: vfd_generic }       # 冷却塔风机变频器
+  - { id: ct-2,       bus: bms, unit_id: 8,  template: vfd_generic }
+  - { id: fm-chw,     bus: bms, unit_id: 9,  template: emf_flowmeter }     # 冷冻水总管（集水器后）
+  - { id: fm-cw,      bus: bms, unit_id: 10, template: emf_flowmeter }     # 冷却水总管
+  - { id: ai-chw,     bus: bms, unit_id: 11, template: ai8ch_chw_temps }   # 总管温度 + 塔出水 + 压差
+  - { id: env-out,    bus: bms, unit_id: 12, template: rika_th_outdoor }   # 室外温湿度（屋面百叶箱）
+  - { id: meter-ch1,  bus: bms, unit_id: 13, template: dtsu666_plant }     # 计量关联：ch-1
+  - { id: meter-ch2,  bus: bms, unit_id: 14, template: dtsu666_plant }     # 计量关联：ch-2
+  - { id: meter-main, bus: bms, unit_id: 15, template: dtsu666_plant }     # 冷站总进线
+
+simulator:
+  kind: chiller_plant
+  listen_port: 5020
+  seed: 404
+  step_s: 1.0
+  timezone: Asia/Shanghai
+  warmup_s: 1800
+  weather:                       # 夏季设计日（模拟）：T = mean + amp·sin(2π(h − 9)/24)，峰值 15 时；日间偏移按日期种子
+    t_mean: 30.3
+    t_amp: 4.5
+    day_jitter: 1.5
+    rh_mean: 72
+    rh_amp: 14                   # 午后 RH 低、凌晨高
+    p_kpa: 100.6
+  load:                          # 末端冷负荷（kW）：工作日小时曲线（线性插值）× 室外温度修正；周末只留工艺基荷 + 35 % 舒适负荷
+    weekday: [[0, 470], [5.5, 450], [7, 900], [8, 1300], [10, 1500], [12, 1420], [13, 1450], [15, 1650], [17, 1500], [18.5, 950], [20, 700], [22, 540], [24, 470]]
+    base_kw: 450                 # 工艺冷却基荷（周末 / 夜间）
+    weekend_comfort: 0.35
+    temp_coef: 0.025             # 每 1 ℃ 室外温度偏离 30 ℃，负荷 ±2.5 %
+    noise: 0.03
+    tau_s: 900
+  chillers:                      # 2 用 0 备（演示简化）；一机对一台冷冻泵 / 冷却泵（unit 字段为配对的设备 id）
+    - { id: ch-1, meter: meter-ch1, chwp: chwp-1, cwp: cwp-1, cap_kw: 1000, cop_ref: 5.56, cond_approach_k: 3.6 }   # 问题 ③：CH-1 冷凝器结垢，趋近温差偏大
+    - { id: ch-2, meter: meter-ch2, chwp: chwp-2, cwp: cwp-2, cap_kw: 1000, cop_ref: 5.56, cond_approach_k: 1.6 }
+  chw_sp: 7.0
+  plr_curve: [[0.1, 0.55], [0.3, 0.78], [0.5, 0.93], [0.75, 1.0], [1.0, 1.0], [1.15, 0.94]]   # 定频螺杆（Fable 5）
+  cop_cw_coef: 0.025             # 冷却水进水每高于 32 ℃ 1 K，COP −2.5 %
+  cop_chw_coef: 0.03             # 冷冻水出水每高于 7 ℃ 1 K，COP +3 %
+  staging:
+    up_load_pct: 90              # 单台运行负载 > 90 % 持续 10 min，或供水 > 设定 + 1 K 持续 5 min → 加机
+    up_s: 600
+    up_temp_k: 1.0
+    up_temp_s: 300
+    down_load_pct: 40            # 两台平均 < 40 % 持续 15 min → 减机
+    down_s: 900
+    min_run_s: 1800
+    min_off_s: 1800
+    ramp_s: 300                  # 新开主机加载时间
+  chwp:                          # 冷冻泵：最不利环路压差控制 100 kPa；下限频率 42 Hz（问题 ①：大流量小温差）
+    rated_kw: 30
+    flow_50hz_m3h: 180
+    p_50hz_kw: 21.5              # 50 Hz 时输入功率（含电机 / 变频器效率）
+    f_min: 42
+    dp_sp_kpa: 100
+  cwp:                           # 冷却泵：按冷却水温差 5 K 变频，下限 35 Hz
+    rated_kw: 30
+    flow_50hz_m3h: 220
+    p_50hz_kw: 20.0
+    f_min: 35
+    dt_k: 5.0
+  towers:                        # 横流方形塔，塔水母管制：任一主机运行两塔都开、风机同频（Fable 1）
+    units:
+      - { id: ct-1, t_out: tower1_out_c, foul: 1.0 }
+      - { id: ct-2, t_out: tower2_out_c, foul: 1.6 }   # 问题 ②：CT-2 填料结垢 / 布水不均，逼近度 ×1.6
+    design_q_kw: 1180            # 每塔设计散热量
+    design_approach_k: 3.2       # 洁净塔设计逼近度（湿球 28 ℃）
+    fan_kw: 7.5
+    fan_p_50hz_kw: 6.8
+    f_min: 25
+    approach_sp_k: 4.0           # 出水设定 = 湿球 + 4 K，下限 24 ℃
+    t_out_min: 24.0
+  aux_kw: 3.0                    # 照明、控制柜等；总进线 = 分项 + 辅助 + 1.5 % 线损
+  line_loss: 0.015
+  sensor_bias:                   # 总管温度变送器固定偏差（K）
+    chw_supply_c: 0.12
+    chw_return_c: -0.08
+    cw_supply_c: 0.10
+    cw_return_c: -0.15

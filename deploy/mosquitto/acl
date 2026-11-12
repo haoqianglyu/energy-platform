@@ -36,3 +36,12 @@ topic read lora/ug65-lab-01/uplink
 # 模拟的星纵 UG65（内置 NS）：只能写自己的上行主题，没有任何下行 / 读权限（方案 v3 修订 §3.5）
 user ug65-lab-01
 topic write lora/ug65-lab-01/uplink
+
+# 1 号冷站（模拟）网关 gw-chiller-01
+user gw-chiller-01
+topic write v1/t-demo/st-chiller-01/gw-chiller-01/telemetry
+topic write v1/t-demo/st-chiller-01/gw-chiller-01/telemetry/backfill
+topic write v1/t-demo/st-chiller-01/gw-chiller-01/status
+topic write v1/t-demo/st-chiller-01/gw-chiller-01/health
+topic write v1/t-demo/st-chiller-01/gw-chiller-01/event
+topic read v1/t-demo/st-chiller-01/gw-chiller-01/ack

@@ -1,0 +1,156 @@
+# 1 号冷站（st-chiller-01）场景配置：模块 chiller。口径见 docs/platform-plan/冷站模拟方案.md（v2）第 5 节。
+# 公式只引用 refs 里的角色名（换站 / 换测点只改 refs）；表达式为受限语法（newco/scene.py），不是 Python eval。
+module: chiller
+notice: 模拟数据 · 夏季设计日工况（干球峰值约 35 ℃ / 湿球约 28 ℃），非当地实时天气
+hours_per_year: 4500            # 节电估算的年运行小时（华东工业冷站：制冷季约 6 个月 × 24 h；假设）
+staging_refs: [run_ch1, run_ch2]   # 加减机判定（告警 suppress_after_staging_s 用）
+
+refs:
+  f_chw: fm-chw:flow_m3h
+  f_cw: fm-cw:flow_m3h
+  t_chws: ai-chw:chw_supply_c
+  t_chwr: ai-chw:chw_return_c
+  t_cws: ai-chw:cw_supply_c
+  t_cwr: ai-chw:cw_return_c
+  t_ct1: ai-chw:tower1_out_c
+  t_ct2: ai-chw:tower2_out_c
+  dp: ai-chw:dp_kpa
+  t_db: env-out:temp_c
+  rh: env-out:rh_pct
+  p_main: meter-main:p_total
+  p_ch1: meter-ch1:p_total
+  p_ch2: meter-ch2:p_total
+  run_ch1: ch-1:run
+  run_ch2: ch-2:run
+  fault_ch1: ch-1:fault
+  fault_ch2: ch-2:fault
+  rla_ch1: ch-1:rla_pct
+  rla_ch2: ch-2:rla_pct
+  sup_ch1: ch-1:chw_supply_c
+  sup_ch2: ch-2:chw_supply_c
+  ret_ch1: ch-1:chw_return_c
+  ret_ch2: ch-2:chw_return_c
+  cwr_ch1: ch-1:cw_return_c
+  cwr_ch2: ch-2:cw_return_c
+  cond_ch1: ch-1:cond_sat_c
+  cond_ch2: ch-2:cond_sat_c
+  run_chwp1: chwp-1:run
+  run_chwp2: chwp-2:run
+  f_chwp1: chwp-1:freq_hz
+  f_chwp2: chwp-2:freq_hz
+  p_chwp1: chwp-1:p_total
+  p_chwp2: chwp-2:p_total
+  fault_chwp1: chwp-1:fault
+  fault_chwp2: chwp-2:fault
+  run_cwp1: cwp-1:run
+  run_cwp2: cwp-2:run
+  p_cwp1: cwp-1:p_total
+  p_cwp2: cwp-2:p_total
+  fault_cwp1: cwp-1:fault
+  fault_cwp2: cwp-2:fault
+  run_ct1: ct-1:run
+  run_ct2: ct-2:run
+  f_ct1: ct-1:freq_hz
+  f_ct2: ct-2:freq_hz
+  p_ct1: ct-1:p_total
+  p_ct2: ct-2:p_total
+  fault_ct1: ct-1:fault
+  fault_ct2: ct-2:fault
+
+derived:
+  dt_chw: { label: 冷冻水温差, unit: K, dp: 2, expr: "t_chwr - t_chws", basis: 集水器回水 − 分水器供水（总管实测） }
+  q_chw: { label: 制冷量, unit: kW, dp: 0, expr: "1.163 * f_chw * (t_chwr - t_chws)",
+           basis: "1.163 × 冷冻水总管流量(m³/h) × 温差(K)；ρ = 1000 kg/m³、c_p = 4.186 kJ/(kg·K)" }
+  q_rt: { label: 制冷量, unit: RT, dp: 0, expr: "q_chw / 3.517", basis: 1 RT = 3.517 kW }
+  eer: { label: 冷站综合能效 EER, unit: kW/kW, dp: 2, expr: "ratio(q_chw, p_main, 20)", agg: { num: q_chw, den: p_main },
+         basis: 制冷量 / 冷站总进线功率（主机 + 水泵 + 冷却塔 + 辅助）；历史按 ∫Q / ∫P }
+  kw_rt: { label: 冷站能效, unit: kW/RT, dp: 3, expr: "ratio(3.517 * p_main, q_chw, 50)", agg: { num: p_main_rt, den: q_chw },
+           basis: 冷站总进线功率 / 制冷量(RT)，= 3.517 / EER；标尺 < 0.70 优、0.70–0.85 良、> 0.85 待改进 }
+  p_main_rt: { label: 总功率 × 3.517, unit: kW, dp: 0, expr: "3.517 * p_main", hidden: true }
+  t_wb: { label: 室外湿球温度, unit: °C, dp: 1, expr: "wetbulb(t_db, rh)", basis: 由干球 + 相对湿度按 Stull (2011) 计算（常压，平均误差 < 0.3 K） }
+  n_run: { label: 运行主机台数, unit: 台, dp: 0, expr: "on(run_ch1) + on(run_ch2)" }
+  dt_cw: { label: 冷却水温差, unit: K, dp: 2, expr: "t_cwr - t_cws", basis: 冷却水回水母管 − 供水母管 }
+  q_cw: { label: 冷却水散热量, unit: kW, dp: 0, expr: "1.163 * f_cw * (t_cwr - t_cws)" }
+  p_ch: { label: 主机功率合计, unit: kW, dp: 1, expr: "p_ch1 + p_ch2" }
+  p_chwp: { label: 冷冻泵功率合计, unit: kW, dp: 1, expr: "p_chwp1 + p_chwp2", kind: estimated, basis: 变频器输出功率（变频器估算值） }
+  p_cwp: { label: 冷却泵功率合计, unit: kW, dp: 1, expr: "p_cwp1 + p_cwp2", kind: estimated, basis: 变频器输出功率（变频器估算值） }
+  p_pumps: { label: 水泵功率合计, unit: kW, dp: 1, expr: "p_chwp + p_cwp", kind: estimated, basis: 冷冻泵 + 冷却泵变频器输出功率 }
+  p_ct: { label: 冷却塔风机功率合计, unit: kW, dp: 1, expr: "p_ct1 + p_ct2", kind: estimated, basis: 变频器输出功率（变频器估算值） }
+  cop_ch: { label: 主机平均 COP, unit: kW/kW, dp: 2, expr: "ratio(q_chw, p_ch, 20)", agg: { num: q_chw, den: p_ch }, basis: 制冷量 / 主机电表功率之和 }
+  share1: { label: CH-1 流量份额, unit: "", dp: 2, hidden: true,
+            expr: "ratio(on(run_chwp1) * f_chwp1, on(run_chwp1) * f_chwp1 + on(run_chwp2) * f_chwp2, 1)" }
+  cop_ch1: { label: CH-1 COP, unit: kW/kW, dp: 2, kind: estimated, expr: "when(on(run_ch1), ratio(1.163 * f_chw * share1 * (ret_ch1 - sup_ch1), p_ch1, 10))",
+             basis: 无单机流量计：总管流量按专用冷冻泵频率分配 × 本机进出水温差 / 本机电表功率（估算） }
+  cop_ch2: { label: CH-2 COP, unit: kW/kW, dp: 2, kind: estimated, expr: "when(on(run_ch2), ratio(1.163 * f_chw * (1 - share1) * (ret_ch2 - sup_ch2), p_ch2, 10))",
+             basis: 无单机流量计：总管流量按专用冷冻泵频率分配 × 本机进出水温差 / 本机电表功率（估算） }
+  approach_ct1: { label: CT-1 逼近度, unit: K, dp: 2, expr: "when(on(run_ct1), t_ct1 - t_wb)", basis: 塔出水温度 − 室外湿球温度 }
+  approach_ct2: { label: CT-2 逼近度, unit: K, dp: 2, expr: "when(on(run_ct2), t_ct2 - t_wb)", basis: 塔出水温度 − 室外湿球温度 }
+  cond_app_ch1: { label: CH-1 冷凝器趋近温差, unit: K, dp: 2, expr: "when(on(run_ch1), cond_ch1 - cwr_ch1)", basis: 冷凝饱和温度 − 冷凝器出水温度（控制器读数） }
+  cond_app_ch2: { label: CH-2 冷凝器趋近温差, unit: K, dp: 2, expr: "when(on(run_ch2), cond_ch2 - cwr_ch2)", basis: 冷凝饱和温度 − 冷凝器出水温度（控制器读数） }
+  wtf_chw: { label: 冷冻水输送系数 WTF, unit: kW/kW, dp: 1, expr: "ratio(q_chw, p_chwp, 2)", agg: { num: q_chw, den: p_chwp }, basis: 制冷量 / 冷冻泵功率（GB/T 17981 口径） }
+  wtf_cw: { label: 冷却水输送系数 WTF, unit: kW/kW, dp: 1, expr: "ratio(q_cw, p_cwp, 2)", agg: { num: q_cw, den: p_cwp }, basis: 冷却水散热量 / 冷却泵功率 }
+  heat_balance: { label: 热平衡偏差, unit: "%", dp: 1, expr: "100 * ratio(q_chw + p_ch - q_cw, q_cw, 100)",
+                  basis: "(制冷量 + 主机功率 − 冷却水散热量) / 冷却水散热量；±10 % 内数据可信" }
+  flow_ratio: { label: 冷冻水流量 / 运行主机额定, unit: "", dp: 2, hidden: true, expr: "ratio(f_chw, 172 * n_run, 1)" }
+
+# kW/RT 标尺（Fable 8）：[上限, 名称, 色调]
+kw_rt_scale: [[0.70, 优, good], [0.85, 良, neutral], [null, 待改进, warn]]
+
+kpis:
+  - { label: 冷站综合能效, value: eer, unit: EER, dp: 2, grade: kw_rt,
+      sub: "{kw_rt:3} kW/RT · 制冷量 {q_chw:0} kW（{q_rt:0} RT）" }
+  - { label: 冷站总功率, value: p_main, unit: kW, dp: 0, sub: "主机 {p_ch:0} · 水泵 {p_pumps:0} · 冷却塔 {p_ct:0} kW · 今日 {energy_today:0} kWh" }
+  - { label: 冷冻水供水温度, value: t_chws, unit: ℃, dp: 1, sub: "回水 {t_chwr:1} ℃ · 温差 {dt_chw:1} K（设计 5 K）" }
+  - { label: 运行主机, value: n_run, unit: "/ 2 台", dp: 0, sub: "电流负载率 CH-1 {rla_ch1:0}% · CH-2 {rla_ch2:0}%" }
+  - { label: 告警, alarms: true }
+
+process:        # 实时监控工况条
+  - { label: 冷站 EER, value: eer, dp: 2, unit: "", color: var(--q-power) }
+  - { label: 总功率, value: p_main, dp: 0, unit: kW, color: var(--q-power) }
+  - { label: 冷冻水供 / 回, value: t_chws, value2: t_chwr, dp: 1, unit: ℃, color: var(--q-chw) }
+  - { label: 冷却水供 / 回, value: t_cws, value2: t_cwr, dp: 1, unit: ℃, color: var(--q-cw) }
+  - { label: 运行主机, value: n_run, dp: 0, unit: 台 }
+  - { label: 室外干球 / 湿球, value: t_db, value2: t_wb, dp: 1, unit: ℃ }
+
+trends:         # 总览趋势图（上下两张，共用时间轴）
+  - { title: 冷站综合能效 EER · 总功率, series: [calc:eer, meter-main:p_total] }
+  - { title: 冷冻水供 / 回水温度 · 冷却水供水温度, series: [ai-chw:chw_supply_c, ai-chw:chw_return_c, ai-chw:cw_supply_c] }
+
+history_points: [eer, kw_rt, q_chw, dt_chw, t_wb, approach_ct1, approach_ct2, cop_ch, cop_ch1, cop_ch2, cond_app_ch1, cond_app_ch2,
+                 dt_cw, q_cw, wtf_chw, wtf_cw, heat_balance, p_chwp, p_cwp, p_ct, n_run]
+
+# 模块告警（diag_task 每 10 s 评估；防抖：持续 min_duration_s 才开、反向持续 clear_after_s 才恢复、clear 为恢复阈值；
+# when 不成立 / 输入缺数 = 「未知」：已开的保持、不算恢复（Codex 7）；suppress_after_staging_s：加减机后这段时间内不判（Fable 10））
+alarms:
+  - { rule: chw_supply_high, title: 冷冻水供水温度过高, severity: warning, subject: sh, value: t_chws, op: ">", threshold: 9.0, clear: 8.5,
+      when: "n_run >= 1", unit: ℃, min_duration_s: 600, clear_after_s: 120, suppress_after_staging_s: 900, label: 分水器供水 }
+  - { rule: chw_supply_low, title: 冷冻水供水温度过低（防冻）, severity: critical, subject: sh, value: t_chws, op: "<", threshold: 4.5, clear: 5.0,
+      when: "n_run >= 1", unit: ℃, min_duration_s: 60, clear_after_s: 120, label: 分水器供水 }
+  - { rule: cw_supply_high, title: 冷却水进水温度过高, severity: warning, subject: ct-1, value: t_cws, op: ">", threshold: 34.0, clear: 33.5,
+      when: "n_run >= 1", unit: ℃, min_duration_s: 600, clear_after_s: 120, label: 冷却水供水母管（进主机） }
+  - { rule: cw_supply_very_high, title: 冷却水进水温度严重过高, severity: critical, subject: ct-1, value: t_cws, op: ">", threshold: 36.0, clear: 35.0,
+      when: "n_run >= 1", unit: ℃, min_duration_s: 120, clear_after_s: 120, label: 冷却水供水母管（进主机） }
+  - { rule: chw_flow_low, title: 冷冻水流量过低 / 断流, severity: critical, subject: fm-chw, value: flow_ratio, op: "<", threshold: 0.5, clear: 0.6,
+      when: "n_run >= 1", unit: "", min_duration_s: 30, clear_after_s: 60, label: 总管流量 / 运行主机额定流量, pct: true }
+  - { rule: dt_low, title: 冷冻水温差过小（大流量小温差）, severity: info, subject: fm-chw, value: dt_chw, op: "<", threshold: 3.0, clear: 3.5,
+      when: "n_run >= 1 and f_chw > 50", unit: K, min_duration_s: 1800, clear_after_s: 300, suppress_after_staging_s: 900, label: 冷冻水供回水温差 }
+  - { rule: approach_high, title: 冷却塔逼近度偏高, severity: info, subject: ct-1, value: approach_ct1, op: ">", threshold: 5.5, clear: 5.0,
+      when: "f_ct1 >= 45", unit: K, min_duration_s: 1800, clear_after_s: 300, label: CT-1 逼近度（风机 ≥ 45 Hz） }
+  - { rule: approach_high, title: 冷却塔逼近度偏高, severity: info, subject: ct-2, value: approach_ct2, op: ">", threshold: 5.5, clear: 5.0,
+      when: "f_ct2 >= 45", unit: K, min_duration_s: 1800, clear_after_s: 300, label: CT-2 逼近度（风机 ≥ 45 Hz） }
+  - { rule: tower_imbalance, title: 冷却塔出水温差异常（逼近度偏高）, severity: warning, subject: ct-2, value: "approach_ct2 - approach_ct1", op: ">",
+      threshold: 1.5, clear: 1.0, when: "on(run_ct1) and on(run_ct2)", unit: K, min_duration_s: 1800, clear_after_s: 300,
+      label: CT-2 比 CT-1 出水高（同频运行） }
+  - { rule: tower_imbalance, title: 冷却塔出水温差异常（逼近度偏高）, severity: warning, subject: ct-1, value: "approach_ct1 - approach_ct2", op: ">",
+      threshold: 1.5, clear: 1.0, when: "on(run_ct1) and on(run_ct2)", unit: K, min_duration_s: 1800, clear_after_s: 300,
+      label: CT-1 比 CT-2 出水高（同频运行） }
+  - { rule: heat_balance, title: 热平衡偏差超限（数据可信度）, severity: info, subject: fm-cw, value: "abs(heat_balance)", op: ">", threshold: 10, clear: 8,
+      when: "n_run >= 1", unit: "%", min_duration_s: 3600, clear_after_s: 600, label: 热平衡偏差 }
+  - { rule: equip_fault, title: 主机故障停机, severity: critical, subject: ch-1, value: fault_ch1, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CH-1 故障信号, bool: true }
+  - { rule: equip_fault, title: 主机故障停机, severity: critical, subject: ch-2, value: fault_ch2, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CH-2 故障信号, bool: true }
+  - { rule: equip_fault, title: 冷冻水泵故障停机, severity: critical, subject: chwp-1, value: fault_chwp1, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CHWP-1 变频器故障, bool: true }
+  - { rule: equip_fault, title: 冷冻水泵故障停机, severity: critical, subject: chwp-2, value: fault_chwp2, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CHWP-2 变频器故障, bool: true }
+  - { rule: equip_fault, title: 冷却水泵故障停机, severity: critical, subject: cwp-1, value: fault_cwp1, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CWP-1 变频器故障, bool: true }
+  - { rule: equip_fault, title: 冷却水泵故障停机, severity: critical, subject: cwp-2, value: fault_cwp2, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CWP-2 变频器故障, bool: true }
+  - { rule: equip_fault, title: 冷却塔风机故障停机, severity: critical, subject: ct-1, value: fault_ct1, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CT-1 风机变频器故障, bool: true }
+  - { rule: equip_fault, title: 冷却塔风机故障停机, severity: critical, subject: ct-2, value: fault_ct2, op: ">=", threshold: 0.5, clear: 0.5, unit: "", min_duration_s: 0, clear_after_s: 60, label: CT-2 风机变频器故障, bool: true }

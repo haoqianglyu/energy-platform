@@ -3,7 +3,10 @@
 # - default_station：登录后默认进入的站（用户手动选过别的站时前端尊重 localStorage 里的选择）；不可见时退回可见的第一个
 # - simulated：数据来自模拟器的站。实验台（st-lab-01）额外看 config/site-lab.yaml 的 data_source，切到 field 后自动变为实测
 default_station: st-lab-01
-order: [st-lab-01, st-demo-01, st-demo-02, st-demo-03]
-simulated: [st-demo-01, st-demo-02, st-demo-03]
+order: [st-lab-01, st-demo-01, st-chiller-01, st-demo-02, st-demo-03]
+simulated: [st-demo-01, st-demo-02, st-demo-03, st-chiller-01]
+# 场景模块（方案 v3 修订 §4）：未列出的站 = aircomp（空压站）。chiller = 冷站（newco/scene.py + config/scenes/chiller.yaml）
+modules:
+  st-chiller-01: chiller
 site_configs:            # 站 → 网关站点配置（读 data_source）
   st-lab-01: site-lab.yaml

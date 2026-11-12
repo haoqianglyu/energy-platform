@@ -38,6 +38,7 @@ services:
       - ./deploy/db/init/80-simple-test-logins.sql:/docker-entrypoint-initdb.d/80-simple-test-logins.sql:ro
       - ./deploy/db/init/90-generic.sql:/docker-entrypoint-initdb.d/90-generic.sql:ro
       - ./deploy/db/init/95-telemetry-1m.sql:/docker-entrypoint-initdb.d/95-telemetry-1m.sql:ro
+      - ./deploy/db/init/97-chiller-station.sql:/docker-entrypoint-initdb.d/97-chiller-station.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -56,6 +57,7 @@ services:
       MQTT_GW_SIM_02_PASSWORD: ${MQTT_GW_SIM_02_PASSWORD:?}
       MQTT_GW_LAB_01_PASSWORD: ${MQTT_GW_LAB_01_PASSWORD:?}
       MQTT_UG65_LAB_01_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
+      MQTT_GW_CHILLER_01_PASSWORD: ${MQTT_GW_CHILLER_01_PASSWORD:?}
     entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
     volumes:
       - ./deploy/mosquitto:/mosquitto/config:ro
@@ -148,6 +150,34 @@ services:
     depends_on: [simulator-02, mosquitto]
     mem_limit: 80m
 
+  # ---- 1 号冷站（模拟，st-chiller-01）：冷站模拟器（15 个 Modbus 从站）+ 网关 gw-chiller-01（config/site-chiller.yaml） ----
+  # 故障注入：docker compose exec simulator-chiller python -m newco.sim_chiller fault chiller_trip=ch-2 | clear
+  simulator-chiller:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.sim_chiller", "config/site-chiller.yaml"]
+    environment:
+      SIM_SPEED: ${SIM_SPEED:-1}
+      SIM_STATE_PATH: /data/sim-state.json
+      SIM_FAULTS_PATH: /data/faults.json
+    stop_grace_period: 3s
+    volumes:
+      - sim-chiller-state:/data
+    mem_limit: 80m
+
+  collector-chiller:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.collector", "config/site-chiller.yaml"]
+    stop_grace_period: 10s
+    environment:
+      MQTT_PASSWORD: ${MQTT_GW_CHILLER_01_PASSWORD:?}
+      STATE_PATH: /data/collector-state.json
+    volumes:
+      - collector-chiller-state:/data
+    depends_on: [simulator-chiller, mosquitto]
+    mem_limit: 80m
+
   # ---- 实验台（st-lab-01）：profile lab-sim（和 sim 分开，审查 E9）。真机接入后从服务器 .env 的 COMPOSE_PROFILES 去掉 lab-sim ----
   # ---- 实验台（st-lab-01）：模拟器（RS485 RTU 从站 ×3 + 插座 + UG65 上行）+ 网关 gw-lab-01（config/site-lab.yaml） ----
   # 真机到货后：collector 搬到树莓派（同一份 site-lab.yaml，改 link / host），这两个服务停掉（README「模拟 → 真机」）
@@ -190,3 +220,5 @@ volumes:
   sim-02-state:
   sim-lab-state:
   collector-lab-state:
+  sim-chiller-state:
+  collector-chiller-state:

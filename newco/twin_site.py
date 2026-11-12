@@ -33,7 +33,7 @@ _TEMPLATES: dict | None = None
 META_KEYS = ("label", "unit", "dp", "ma")
 # 资产上这些字段原样带给前端（侧栏、2D、状态映射用）
 PASS_KEYS = ("name", "tag", "device", "model", "note", "point_note", "band", "drive", "link", "alarm_subjects", "meter_tag",
-             "alarm_rules", "rated_kw", "fad_m3min", "volume_m3", "role", "label_side", "short")
+             "alarm_rules", "rated_kw", "fad_m3min", "volume_m3", "role", "label_side", "short", "derived", "spec", "loop")
 
 
 def load_templates(path: Path | None = None) -> dict:
@@ -55,6 +55,9 @@ def is_site_config(raw: dict) -> bool:
 
 
 PIPE_KINDS = ("internal", "direct", "nipple", "hose", "pipe")
+# 冷站（11-12）：带运行 / 故障信号的设备（状态由绑定的 run / fault 测点判定），其余为读数节点
+EQUIP_TYPES = ("chiller", "pump", "tower")
+MEDIA = ("air", "chw_s", "chw_r", "cw_s", "cw_r", "water")   # 管路介质：压缩空气、冷冻供 / 回、冷却供 / 回（2D 着色、3D 流光）
 _POINT_RE = re.compile(r"^[\w.-]+:[\w.-]+$")
 
 
@@ -176,7 +179,7 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
             if (spec or {}).get("required") and key not in pts:
                 issue("warn", "unbound_point", f"{aid}（{a.get('tag') or a.get('name') or ''}）：必绑测点 {key}（{spec.get('label', '')}）未绑", aid, f"bindings.{aid}.{key}")
         dev["points"] = pts
-        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw"):
+        if meta and t["type"] in ("sensor", "panel", "module", "lora_gw") + EQUIP_TYPES + ("water_header", "zone"):
             dev["values_meta"] = meta
         devices.append(dev)
 
@@ -184,12 +187,18 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
     topo = as_dict(raw.get("topology"), "topology")
     adict = {a["id"]: a for _, a in assets}
 
+    def ports_of(aid: str) -> list:
+        """接口：资产可以用 ports 收窄模板接口（分集水器按现场接管数，如 in1 / in2 / out1 / bp），只能是模板接口的子集。"""
+        tp = tpl[aid].get("ports") or []
+        own = adict[aid].get("ports")
+        return [x for x in own if x in tp] if isinstance(own, list) else tp
+
     def resolve_port(ref) -> tuple[str, str] | None:
         if not isinstance(ref, str) or ":" not in ref:
             return None
         aid, port = ref.split(":", 1)
         t = tpl.get(aid)
-        if t is None or port not in (t.get("ports") or []):
+        if t is None or port not in ports_of(aid):
             return None
         return aid, port
 
@@ -235,11 +244,14 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
         if clash:
             issue("error", "port_conflict", f"管路 {pid}：接口 {'、'.join(clash)}；一个接口只接一根管（分支用分气块 / 三通）", pid, path)
             continue
+        if p.get("medium") is not None and p["medium"] not in MEDIA:
+            issue("error", "bad_value", f"管路 {pid} 的 medium {p['medium']!r} 不认识（{' / '.join(MEDIA)}）", pid, path)
+            continue
         used[a] = used[b] = pid
         pa, pb = physical(*a), physical(*b)
         pipes.append({**p, "id": pid, "a": list(a), "b": list(b), "pa": list(pa), "pb": list(pb), "kind": kind})
     for _, a in assets:
-        for port in tpl[a["id"]].get("ports") or []:
+        for port in ports_of(a["id"]):
             if (a["id"], port) not in used:
                 issue("warn", "open_port", f"{a['id']}：接口 {port} 没有连接（管路敞口或漏配拓扑）", a["id"])
 
@@ -365,14 +377,25 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
         d = sh.get("dir")
         if d is not None and not (_vec(d, (3,)) and any(abs(x) > 1e-6 for x in d)):
             issue("error", "bad_value", f"分镜 {sh.get('id')} 的 dir 应为非零 [x, y, z]", sh.get("id"), path)
+    v2d = as_dict(views.get("2d"), "views.2d")   # 坐标式 2D 工艺图（有环路的站：冷冻 / 冷却水），没有 → 前端自动排布
+    for nid, pos in as_dict(v2d.get("nodes"), "views.2d.nodes").items():
+        if nid not in tpl:
+            issue("warn", "unknown_ref", f"2D 坐标里的 {nid} 不是已登记的设备", nid, f"views.2d.nodes.{nid}")
+        elif not _vec(pos, (2, 3)):
+            issue("error", "bad_value", f"2D 坐标应为 [x, y] 或 [x, y, 朝向]，现为 {pos!r}", nid, f"views.2d.nodes.{nid}")
+    for k, r in as_dict(v2d.get("pipes"), "views.2d.pipes").items():
+        if k not in pids:
+            issue("warn", "unknown_ref", f"2D 走线 {k} 不是拓扑里的管路 id", k, f"views.2d.pipes.{k}")
+        elif not (isinstance(r, list) and all(_vec(v, (2,)) for v in r)):
+            issue("error", "bad_value", f"2D 走线应为 [[x, y], …]，现为 {r!r}", k, f"views.2d.pipes.{k}")
     display = as_dict(views.get("display"), "views.display")
-    if display.get("kpis") not in (None, "start_stop", "default"):
-        issue("warn", "bad_value", f"display.kpis {display.get('kpis')!r} 不认识（start_stop / default）", path="views.display.kpis")
+    if display.get("kpis") not in (None, "start_stop", "default", "scene"):
+        issue("warn", "bad_value", f"display.kpis {display.get('kpis')!r} 不认识（start_stop / default / scene）", path="views.display.kpis")
 
     keep = {k: v for k, v in raw.items() if k not in ("assets", "bindings", "topology", "views", "schema", "links", "signals")}
     return {**keep, "version": 2, "schema": SCHEMA_V2, "devices": devices, "links": links, "signals": signals,
             "topology": {"pipes": pipes, "power": power, "comm": comm},
-            "scene": {**v3, "place": place}, "display": display, "issues": issues}
+            "scene": {**v3, "place": place}, "display": display, **({"view2d": v2d} if v2d else {}), "issues": issues}
 
 
 def main(argv: list[str]) -> int:

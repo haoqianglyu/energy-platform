@@ -12,6 +12,7 @@ const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前，12px）
 // orient: 'auto'（容器宽 < 640 用纵向）| 'h' | 'v'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
+import TwinSchematic2D from './TwinSchematic2D.vue'
 import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d } from '../../twin/state.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 
@@ -29,7 +30,7 @@ const width = ref(1000)
 let ro = null
 onMounted(() => {
   ro = new ResizeObserver(([e]) => { width.value = e.contentRect.width })
-  ro.observe(root.value)
+  if (root.value) ro.observe(root.value)
 })
 onBeforeUnmount(() => ro?.disconnect())
 
@@ -117,7 +118,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 </script>
 
 <template>
-  <div ref="root" class="tw2d-wrap" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
+  <TwinSchematic2D v-if="layout?.view2d?.nodes" :layout="layout" :live="live" :selected="selected" @select="sel" />
+  <div v-else ref="root" class="tw2d-wrap" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
     <svg v-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
          role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>

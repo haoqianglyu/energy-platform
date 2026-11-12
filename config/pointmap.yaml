@@ -129,3 +129,100 @@ templates:
     interval_s: 10
     points:
       - { key: power_on, field: switch_on, unit: "", note: "1 = 通电，0 = 断电" }
+
+  # ======================================================================
+  # 冷站（1 号冷站 st-chiller-01，11-12）：机组控制器 / 变频器 / 电磁流量计 / 温度变送器，均 Modbus 只读（FC3 / FC4）。
+  # 寄存器表是「通用格式」（各品牌经 BMS 网关或协议转换后映射到这张表），真机按厂家点表另建同名模板的变体。
+  # ======================================================================
+
+  # 冷水机组控制器（螺杆机，经 BMS / Modbus 网关）：状态、负载率、蒸发器 / 冷凝器进出水温度、出水设定
+  chiller_ctrl:
+    type: chiller
+    manual: "通用冷水机组 Modbus 映射表（各品牌经网关映射）"
+    polls:
+      - { fc: 3, start: 0x0000, count: 14, interval_s: 5 }
+      - { fc: 3, start: 0x0020, count: 4, interval_s: 60 }
+    points:
+      - { key: run,       addr: 0x0000, type: uint16, unit: "",  note: "1 = 运行" }
+      - { key: fault,     addr: 0x0001, type: uint16, unit: "",  note: "1 = 故障停机（任一保护动作）" }
+      - { key: rla_pct, addr: 0x0002, type: uint16, scale: 0.1, unit: "%", note: "电流负载率 %RLA（控制器读数，不是冷量比）" }
+      - { key: chw_supply_c, addr: 0x0003, type: int16,  scale: 0.1, unit: "°C" }   # 蒸发器出水（冷冻水供水）
+      - { key: chw_return_c, addr: 0x0004, type: int16,  scale: 0.1, unit: "°C" }   # 蒸发器进水（冷冻水回水）
+      - { key: cw_supply_c,  addr: 0x0005, type: int16,  scale: 0.1, unit: "°C" }   # 冷却水供水 = 冷凝器进水（塔 → 主机）
+      - { key: cw_return_c,  addr: 0x0006, type: int16,  scale: 0.1, unit: "°C" }   # 冷却水回水 = 冷凝器出水（主机 → 塔）
+      - { key: chw_sp_c, addr: 0x0007, type: int16,  scale: 0.1, unit: "°C" }   # 冷冻水出水设定
+      - { key: evap_sat_c, addr: 0x0008, type: int16,  scale: 0.1, unit: "°C" }   # 蒸发饱和温度
+      - { key: cond_sat_c, addr: 0x0009, type: int16,  scale: 0.1, unit: "°C" }   # 冷凝饱和温度
+      - { key: discharge_c, addr: 0x000A, type: int16,  scale: 0.1, unit: "°C" }   # 排气温度
+      - { key: fault_code, addr: 0x000B, type: uint16, unit: "",  note: "0 = 无；101 低流量保护；102 高压保护；103 电机过载" }
+      - { key: run_hours, addr: 0x0020, type: float32, unit: h, counter: true }
+      - { key: starts,    addr: 0x0022, type: float32, unit: "次", counter: true }
+
+  # 通用变频器（水泵 / 冷却塔风机）：运行、故障、输出频率、输出功率、累计电能
+  vfd_generic:
+    type: vfd
+    manual: "通用变频器 Modbus 映射（各品牌按手册映射）"
+    polls:
+      - { fc: 3, start: 0x0000, count: 4, interval_s: 5 }
+      - { fc: 3, start: 0x0010, count: 2, interval_s: 60 }
+    points:
+      - { key: run,      addr: 0x0000, type: uint16, unit: "" }
+      - { key: fault,    addr: 0x0001, type: uint16, unit: "" }
+      - { key: freq_hz, addr: 0x0002, type: uint16, scale: 0.01, unit: Hz }
+      - { key: p_total,  addr: 0x0003, type: uint16, scale: 0.1,  unit: kW }    # 变频器输出功率
+      - { key: energy_imp_kwh, addr: 0x0010, type: float32, unit: kWh, counter: true }
+
+  # 电磁流量计（RS485 / Modbus，float32 ABCD）：瞬时流量 m³/h、正向累计 m³
+  emf_flowmeter:
+    type: flow_meter
+    byte_order: ABCD
+    polls:
+      - { fc: 3, start: 0x0000, count: 4, interval_s: 5 }
+    points:
+      - { key: flow_m3h,     addr: 0x0000, type: float32, unit: "m³/h" }
+      - { key: vol_total_m3, addr: 0x0002, type: float32, unit: "m³", counter: true }
+
+  # 8CH 模拟量模块（同微雪 8CH 硬件）接 PT100 温度变送器（4–20 mA ↔ 0–50 °C）：总管供 / 回水、冷却塔出水
+  # 8CH 模拟量模块（同微雪 8CH 硬件）接 PT100 温度变送器（4–20 mA ↔ 0–50 °C）+ 一只差压变送器（0–250 kPa）
+  ai8ch_chw_temps:
+    type: ai_module
+    polls:
+      - { fc: 4, start: 0x0000, count: 8, interval_s: 5 }
+    points:
+      - { key: chw_supply_c, addr: 0x0000, type: uint16, unit: "°C", note: "分水器（冷冻水供水总管）",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: chw_return_c, addr: 0x0001, type: uint16, unit: "°C", note: "集水器（冷冻水回水总管）",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: cw_supply_c, addr: 0x0002, type: uint16, unit: "°C", note: "冷却水供水母管（塔 → 主机，32 ℃ 侧）",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: cw_return_c, addr: 0x0003, type: uint16, unit: "°C", note: "冷却水回水母管（主机 → 塔，37 ℃ 侧）",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: tower1_out_c, addr: 0x0004, type: uint16, unit: "°C", note: "CT-1 出水",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: tower2_out_c, addr: 0x0005, type: uint16, unit: "°C", note: "CT-2 出水",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 50], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      - { key: dp_kpa, addr: 0x0006, type: uint16, unit: kPa, note: "冷冻水供回水压差（最不利环路）",
+          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 250], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+
+  # 冷站用三相表（DTSU666 类）：只读常用量，5 s 一次（冷站惯性大，1 s 没必要），电能 60 s
+  dtsu666_plant:
+    type: power_meter
+    byte_order: { word: big, byte: big }
+    polls:
+      - { fc: 3, start: 0x2000, count: 44, interval_s: 5 }
+      - { fc: 3, start: 0x401E, count: 2, interval_s: 60 }
+    points:
+      - { key: u_ab,     addr: 0x2000, type: float32, scale: 0.1,    unit: V }
+      - { key: i_a,      addr: 0x200C, type: float32, scale: 0.001,  unit: A }
+      - { key: p_total,  addr: 0x2012, type: float32, scale: 0.0001, unit: kW }
+      - { key: pf_total, addr: 0x202A, type: float32, scale: 0.001,  unit: "" }
+      - { key: energy_imp_kwh, addr: 0x401E, type: float32, scale: 1, unit: kWh, counter: true }
+
+  # 室外温湿度（建大仁科百叶箱款，RS485）：同 rika_thp 寄存器格式，10 s
+  rika_th_outdoor:
+    type: th_sensor
+    polls:
+      - { fc: 3, start: 0x0000, count: 2, interval_s: 10 }
+    points:
+      - { key: rh_pct, addr: 0x0000, type: uint16, scale: 0.1, unit: "%" }
+      - { key: temp_c, addr: 0x0001, type: int16,  scale: 0.1, unit: "°C" }
