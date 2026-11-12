@@ -2,21 +2,482 @@
   "version": 1,
   "station": "st-lab-01",
   "tenant": "t-demo",
-  "title": "实验台空压站 · 工艺流程（简版）",
-  "note": "实验台简版：通用模型，不是一比一（一比一模型下一轮）。启停式无油机只有运行 / 停机两态；数据全部实测，接入前显示离线（未接入）。",
+  "title": "实验台空压站 · 工艺流程",
+  "note": "按实际采购设备布置（通用低模，不是一比一；3D 坐标约按 2.5 : 1 放大，便于看清小件）。气路：空压机（自带 12 L 罐）→ 6 m 弹簧气管 → 调压过滤器 AFR2000 → 分气块（PT-1、PT-2、机械压力表、球阀 + 消音器）。两只变送器都装在分气块上，调压阀全开时读数 ≈ 罐压（安装位置以现场为准）。",
+  "caption": "全景 · 实验台：空压机 → 调压过滤器 → 分气块（压力变送器 ×2）→ 球阀放气；配电箱、弱电导轨、树莓派、LoRa",
+  "models3d": "lab",
+  "floor": {
+    "size": [
+      10,
+      7
+    ],
+    "center": [
+      3.6,
+      0.2
+    ]
+  },
   "devices": [
-    { "id": "c1", "type": "compressor", "device": "dlx-c1", "tag": "C-01", "size": [0.9, 0.4, 0.6],
-      "points": { "p_kw": "meter-c1:p_total", "energy": "meter-c1:energy_imp_kwh" }, "meter_tag": "EM-01" },
-    { "id": "v1", "type": "tank", "role": "wet", "name": "储气罐（12 L，机组自带）", "tag": "V-01", "volume_m3": 0.012, "size": [0.35, 0.35, 0.7],
-      "points": { "p": "ai8-lab:p_tank" },
-      "band": { "low_mpa": 0.40, "high_mpa": 0.85, "load_mpa": 0.50, "unload_mpa": 0.80,
-                "load_label": "启机", "unload_label": "停机", "low_note": "下限（假定 0.40，待确认）", "scale": [0, 1.0] } },
-    { "id": "hdr", "type": "header", "name": "出口", "tag": "PT-2", "points": { "p": "ai8-lab:p_outlet" } },
-    { "id": "ws", "type": "workshop", "name": "用气端" },
-    { "id": "env", "type": "sensor", "device": "env-1", "name": "温湿度 + 大气压", "tag": "TE-1",
-      "points": { "temp_c": "env-1:temp_c", "rh_pct": "env-1:rh_pct", "p_atm_kpa": "env-1:p_atm_kpa" },
-      "values_meta": { "temp_c": { "label": "环境温度", "unit": "°C", "dp": 1 }, "rh_pct": { "label": "相对湿度", "unit": "%", "dp": 0 },
-                       "p_atm_kpa": { "label": "大气压", "unit": "kPa", "dp": 1 } } }
+    {
+      "id": "c1",
+      "type": "compressor",
+      "device": "dlx-c1",
+      "tag": "C-01",
+      "pos": [
+        0,
+        0.6
+      ],
+      "size": [
+        1.2,
+        0.6,
+        1.15
+      ],
+      "points": {
+        "p_kw": "meter-c1:p_total",
+        "energy": "meter-c1:energy_imp_kwh"
+      },
+      "meter_tag": "EM-01",
+      "alarm_subjects": [
+        "plug-c1"
+      ]
+    },
+    {
+      "id": "v1",
+      "type": "tank",
+      "role": "wet",
+      "name": "储气罐（12 L，机组自带）",
+      "tag": "PT-1",
+      "volume_m3": 0.012,
+      "pos": [
+        1.6,
+        0.6
+      ],
+      "size": [
+        0.55,
+        0.55,
+        0.9
+      ],
+      "points": {
+        "p": "ai8-lab:p_tank"
+      },
+      "alarm_subjects": [
+        "pt-1"
+      ],
+      "point_note": "PT-1 装在分气块入口；调压阀全开时 ≈ 罐压",
+      "band": {
+        "low_mpa": 0.45,
+        "high_mpa": 0.85,
+        "load_mpa": 0.5,
+        "unload_mpa": 0.8,
+        "load_label": "启机",
+        "unload_label": "停机",
+        "low_note": "下限 0.45 MPa（告警阈值）",
+        "scale": [
+          0.3,
+          0.9
+        ]
+      }
+    },
+    {
+      "id": "r1",
+      "type": "regulator",
+      "name": "调压过滤器",
+      "tag": "FR-01",
+      "model": "AFR2000（带压力表）",
+      "pos": [
+        3.3,
+        -0.9
+      ],
+      "size": [
+        0.35,
+        0.3,
+        0.6
+      ],
+      "note": "缺省全开（≥ 0.8 MPa），表盘为机械压力表，无测点"
+    },
+    {
+      "id": "m1",
+      "type": "header",
+      "name": "分气块",
+      "tag": "PT-2",
+      "pos": [
+        4.7,
+        -0.9
+      ],
+      "size": [
+        0.8,
+        0.25,
+        0.3
+      ],
+      "points": {
+        "p": "ai8-lab:p_outlet"
+      },
+      "alarm_subjects": [
+        "pt-2"
+      ],
+      "note": "1 进 4 出：PT-1、PT-2、Y-60 机械压力表、球阀 + 消音器"
+    },
+    {
+      "id": "bv",
+      "type": "vent",
+      "name": "球阀 + 消音器（放气 = 模拟用气）",
+      "tag": "V-01",
+      "pos": [
+        6.0,
+        -0.9
+      ],
+      "size": [
+        0.35,
+        0.25,
+        0.4
+      ]
+    },
+    {
+      "id": "pb",
+      "type": "panel",
+      "device": "meter-c1",
+      "name": "配电箱",
+      "tag": "AP-01",
+      "pos": [
+        7.4,
+        -2.2
+      ],
+      "size": [
+        1.1,
+        0.3,
+        0.9,
+        1.7
+      ],
+      "model": "正泰 PZ30：漏保 NXBLE C10 · DDSU666 电表 · HDR-60-24 · 小空开",
+      "points": {
+        "p_total": "meter-c1:p_total",
+        "u": "meter-c1:u",
+        "i": "meter-c1:i",
+        "pf_total": "meter-c1:pf_total",
+        "energy": "meter-c1:energy_imp_kwh"
+      },
+      "values_meta": {
+        "p_total": {
+          "label": "有功功率",
+          "unit": "kW",
+          "dp": 3
+        },
+        "u": {
+          "label": "电压",
+          "unit": "V",
+          "dp": 1
+        },
+        "i": {
+          "label": "电流",
+          "unit": "A",
+          "dp": 2
+        },
+        "pf_total": {
+          "label": "功率因数",
+          "unit": "",
+          "dp": 2
+        },
+        "energy": {
+          "label": "有功总电能",
+          "unit": "kWh",
+          "dp": 2
+        }
+      }
+    },
+    {
+      "id": "ai8",
+      "type": "module",
+      "device": "ai8-lab",
+      "name": "8CH 模拟量模块",
+      "tag": "AI-01",
+      "pos": [
+        3.0,
+        -2.25
+      ],
+      "size": [
+        0.5,
+        0.2,
+        0.35,
+        2.5
+      ],
+      "model": "微雪 Modbus RTU Analog Input 8CH · 地址 1",
+      "points": {
+        "ch1": "ai8-lab:p_tank",
+        "ch2": "ai8-lab:p_outlet"
+      },
+      "alarm_subjects": [
+        "pt-1",
+        "pt-2"
+      ],
+      "values_meta": {
+        "ch1": {
+          "label": "CH1 · PT-1",
+          "unit": "mA",
+          "dp": 2,
+          "ma": [
+            0,
+            1.6
+          ]
+        },
+        "ch2": {
+          "label": "CH2 · PT-2",
+          "unit": "mA",
+          "dp": 2,
+          "ma": [
+            0,
+            1.6
+          ]
+        }
+      }
+    },
+    {
+      "id": "env",
+      "type": "sensor",
+      "device": "env-1",
+      "name": "温湿度 + 大气压",
+      "tag": "TE-1",
+      "pos": [
+        3.7,
+        -2.25
+      ],
+      "size": [
+        0.35,
+        0.2,
+        0.35,
+        2.5
+      ],
+      "model": "建大仁科 RS485 · 地址 2（出厂 1 / 4800，到货先改）",
+      "points": {
+        "temp_c": "env-1:temp_c",
+        "rh_pct": "env-1:rh_pct",
+        "p_atm_kpa": "env-1:p_atm_kpa"
+      },
+      "values_meta": {
+        "temp_c": {
+          "label": "环境温度",
+          "unit": "°C",
+          "dp": 1
+        },
+        "rh_pct": {
+          "label": "相对湿度",
+          "unit": "%",
+          "dp": 0
+        },
+        "p_atm_kpa": {
+          "label": "大气压",
+          "unit": "kPa",
+          "dp": 1
+        }
+      }
+    },
+    {
+      "id": "uc",
+      "type": "module",
+      "device": "uc100-1",
+      "name": "UC100 + 温湿度 #2",
+      "tag": "TE-2",
+      "pos": [
+        4.4,
+        -2.25
+      ],
+      "size": [
+        0.45,
+        0.2,
+        0.35,
+        2.5
+      ],
+      "model": "星纵 UC100（RS485 → LoRaWAN，30 s）读第二只建大仁科",
+      "link": "lora",
+      "points": {
+        "temp_c": "uc100-1:temp_c",
+        "rh_pct": "uc100-1:rh_pct",
+        "p_atm_kpa": "uc100-1:p_atm_kpa",
+        "rssi": "uc100-1:rssi_dbm"
+      },
+      "values_meta": {
+        "temp_c": {
+          "label": "温度",
+          "unit": "°C",
+          "dp": 1
+        },
+        "rh_pct": {
+          "label": "湿度",
+          "unit": "%",
+          "dp": 0
+        },
+        "p_atm_kpa": {
+          "label": "大气压",
+          "unit": "kPa",
+          "dp": 1
+        },
+        "rssi": {
+          "label": "RSSI",
+          "unit": "dBm",
+          "dp": 0
+        }
+      }
+    },
+    {
+      "id": "pi",
+      "type": "gateway",
+      "name": "树莓派 5（gw-lab-01）",
+      "tag": "GW-01",
+      "pos": [
+        5.2,
+        -1.95
+      ],
+      "size": [
+        0.4,
+        0.3,
+        0.25,
+        1.62
+      ],
+      "model": "采集网关：RS485 ×2（USB 隔离）+ LoRa 本地 MQTT + 插座 Wi-Fi → 云端 MQTT"
+    },
+    {
+      "id": "lg",
+      "type": "lora_gw",
+      "device": "ug65-1",
+      "name": "LoRa 网关 UG65",
+      "tag": "LG-01",
+      "pos": [
+        5.9,
+        -1.95
+      ],
+      "size": [
+        0.45,
+        0.3,
+        0.45,
+        3.05
+      ],
+      "model": "星纵 UG65 CN470 · 内置网络服务器 → MQTT",
+      "points": {
+        "em300": "em300-1:rssi_dbm",
+        "uc100": "uc100-1:rssi_dbm"
+      },
+      "values_meta": {
+        "em300": {
+          "label": "EM300-TH",
+          "unit": "dBm",
+          "dp": 0
+        },
+        "uc100": {
+          "label": "UC100",
+          "unit": "dBm",
+          "dp": 0
+        }
+      }
+    },
+    {
+      "id": "em",
+      "type": "sensor",
+      "device": "em300-1",
+      "name": "LoRa 温湿度 EM300-TH",
+      "tag": "TE-3",
+      "pos": [
+        -1.2,
+        -2.6
+      ],
+      "size": [
+        0.3,
+        0.15,
+        0.3,
+        1.9
+      ],
+      "model": "星纵 EM300-TH CN470 · 电池 · 60 s",
+      "link": "lora",
+      "points": {
+        "temp_c": "em300-1:temp_c",
+        "rh_pct": "em300-1:rh_pct",
+        "battery": "em300-1:battery_pct",
+        "rssi": "em300-1:rssi_dbm"
+      },
+      "values_meta": {
+        "temp_c": {
+          "label": "温度",
+          "unit": "°C",
+          "dp": 1
+        },
+        "rh_pct": {
+          "label": "湿度",
+          "unit": "%",
+          "dp": 0
+        },
+        "battery": {
+          "label": "电量",
+          "unit": "%",
+          "dp": 0
+        },
+        "rssi": {
+          "label": "RSSI",
+          "unit": "dBm",
+          "dp": 0
+        }
+      }
+    },
+    {
+      "id": "pl",
+      "type": "plug",
+      "device": "plug-c1",
+      "name": "智能插座（空压机供电）",
+      "tag": "XS-01",
+      "pos": [
+        -1.2,
+        0.9
+      ],
+      "size": [
+        0.3,
+        0.2,
+        0.3,
+        0.45
+      ],
+      "model": "小米智能插座 4 · 一期只读，不控制",
+      "points": {
+        "on": "plug-c1:power_on"
+      }
+    },
+    {
+      "id": "shelf",
+      "type": "shelf",
+      "name": "洞洞板货架",
+      "view": "3d",
+      "pos": [
+        4.4,
+        -2.3
+      ],
+      "size": [
+        4.6,
+        1.15,
+        4.25
+      ],
+      "note": "170 × 90 × 46 cm（按 2.5 : 1 放大）"
+    }
   ],
-  "links": [["c1", "v1"], ["v1", "hdr"], ["hdr", "ws"]]
+  "links": [
+    [
+      "c1",
+      "v1"
+    ],
+    [
+      "v1",
+      "r1"
+    ],
+    [
+      "r1",
+      "m1"
+    ],
+    [
+      "m1",
+      "bv"
+    ]
+  ],
+  "signals": [
+    [
+      "pl",
+      "c1"
+    ],
+    [
+      "pb",
+      "pl"
+    ]
+  ]
 }

@@ -15,6 +15,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { linkFlows, view, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { createKit, buildPlant, tankGauge } from '../../twin/models3d.js'
+import { extendKitLab } from '../../twin/labModels3d.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 import { cssVar } from '../../format.js'
 
@@ -60,6 +61,7 @@ function build() {
     clearPlant()
     S.colors = colors()
     S.kit = createKit({ dark: isDark(), flowColor: S.colors.flow })
+    if (props.layout.models3d === 'lab') extendKitLab(S.kit)   // 实验台：小型无油机、调压过滤器、分气块、导轨小件、货架
     const plant = S.plant = buildPlant(props.layout, S.kit)
     S.scene.add(plant.root)
     S.pick = []
@@ -208,6 +210,7 @@ function worstAlarm(minRank = 2) {
 }
 const L = (id) => props.live?.devices?.[id]
 function captionHome() {
+  if (props.layout.caption) return props.layout.caption
   const n = props.layout.devices.filter((d) => d.type === 'compressor').length
   return `全景 · ${props.layout.station_name || ''}：${n} 台空压机 → 储气罐 → 后处理 → 用气车间`
 }

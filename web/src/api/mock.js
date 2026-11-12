@@ -231,28 +231,39 @@ export function mockOverview() {
 
 export { hhmm }
 
-// 站点树（本地开发模拟）：和后端 /api/stations 同结构（11-12 组织树）；各站都返回同一份模拟数据
+// 站点树（本地开发模拟）：和后端 /api/stations 同结构（11-12 组织树 + 显式顺序：实验台第一；名称不带「（模拟）」，
+// 用 simulated 标记）。各站都返回同一份模拟数据。localStorage['newco.mock.many'] = '1' 时多给 8 个站，用来看 > 8 站的搜索 / 最近。
 export function mockStations() {
   const T = 'AI 节能示范项目'
-  const st = (id, code, name, status) => ({ type: 'station', id, code, name, status })
-  const ou = (id, name, s) => ({ type: 'org_unit', id, name, kind: 'factory', children: [s] })
-  const flat = (id, code, name, status, ouName) =>
-    ({ id, code, name, status, path: [T, ouName, name], roles: ['platform_admin'] })
-  return {
-    default_station_id: 1,
-    tree: [{ type: 'tenant', id: 't-demo', name: T, children: [
-      ou(1, '华东一厂（模拟）', st(1, 'st-demo-01', '1 号空压站（模拟）', 'active')),
-      ou(2, '无锡实验室', st(2, 'st-lab-01', '实验台空压站', 'pending')),
-      ou(3, '华东二厂（模拟）', st(3, 'st-demo-02', '2 号空压站（模拟）', 'active')),
-      ou(4, '华南分厂（模拟）', st(4, 'st-demo-03', '3 号空压站（模拟）', 'pending')),
-    ] }],
-    stations: [
-      flat(1, 'st-demo-01', '1 号空压站（模拟）', 'active', '华东一厂（模拟）'),
-      flat(2, 'st-lab-01', '实验台空压站', 'pending', '无锡实验室'),
-      flat(3, 'st-demo-02', '2 号空压站（模拟）', 'active', '华东二厂（模拟）'),
-      flat(4, 'st-demo-03', '3 号空压站（模拟）', 'pending', '华南分厂（模拟）'),
-    ],
+  const st = (id, code, name, status, online, simulated) => ({ type: 'station', id, code, name, status, online, simulated })
+  const ou = (id, name, sts) => ({ type: 'org_unit', id, name, kind: 'factory', simulated: sts.every((x) => x.simulated), children: sts })
+  const groups = [
+    ou(4, '无锡实验室', [st(2, 'st-lab-01', '实验台空压站', 'active', true, true)]),
+    ou(1, '华东一厂', [st(1, 'st-demo-01', '1 号空压站', 'active', true, true)]),
+    ou(2, '华东二厂', [st(3, 'st-demo-02', '2 号空压站', 'active', false, true)]),
+    ou(3, '华南分厂', [st(4, 'st-demo-03', '3 号空压站', 'pending', null, true)]),
+  ]
+  let many = false
+  try { many = localStorage.getItem('newco.mock.many') === '1' } catch { /* 无 localStorage */ }
+  const tree = [{ type: 'tenant', id: 't-demo', name: T, children: groups }]
+  if (many) {
+    const east = { type: 'org_unit', id: 10, name: '华东', kind: 'branch', simulated: true, children: [] }
+    for (let k = 0; k < 2; k++) {
+      const f = ou(11 + k, ['三厂', '四厂'][k], Array.from({ length: 4 }, (_, i) => st(20 + k * 4 + i, `st-x-${k}${i}`, `${i + 1} 号空压站`, i === 3 ? 'pending' : 'active', i === 3 ? null : i !== 2, true)))
+      east.children.push(f)
+    }
+    tree[0].children.push(east)
   }
+  const stations = []
+  const walk = (n, path) => {
+    const here = n.type === 'tenant' ? [n.name] : [...path, n.name]
+    for (const c of n.children || []) {
+      if (c.type === 'station') stations.push({ id: c.id, code: c.code, name: c.name, status: c.status, online: c.online, simulated: c.simulated, path: [...here, c.name], roles: ['platform_admin'] })
+      else walk(c, here)
+    }
+  }
+  walk(tree[0], [])
+  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations }
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------

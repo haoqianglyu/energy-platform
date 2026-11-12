@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import logging
 
-from pymodbus.client import ModbusTcpClient
+from pymodbus import FramerType
+from pymodbus.client import ModbusSerialClient, ModbusTcpClient
 from pymodbus.exceptions import ModbusException
 
 log = logging.getLogger("modbus_ro")
@@ -24,9 +25,11 @@ class ModbusReadError(Exception):
     pass
 
 
-class ReadOnlyModbusTcp:
-    def __init__(self, host: str, port: int, timeout_s: float = 0.3):
-        self.__client = ModbusTcpClient(host, port=port, timeout=timeout_s, retries=0)
+class _ReadOnly:
+    """FC3 / FC4 只读。白名单检查在发送入口（read 的第一行），被拒绝时连接都不会建立、不会有报文发出。"""
+
+    def __init__(self, client):
+        self.__client = client
 
     def read(self, fc: int, unit_id: int, start: int, count: int) -> list[int]:
         if fc not in ALLOWED_FC:
@@ -52,3 +55,30 @@ class ReadOnlyModbusTcp:
 
     def close(self) -> None:
         self.__client.close()
+
+
+class ReadOnlyModbusTcp(_ReadOnly):
+    """Modbus TCP（MBAP 帧）。模拟站和以后的 TCP 网关 / 串口服务器用。"""
+
+    def __init__(self, host: str, port: int, timeout_s: float = 0.3):
+        super().__init__(ModbusTcpClient(host, port=port, timeout=timeout_s, retries=0))
+
+
+class ReadOnlyModbusRtu(_ReadOnly):
+    """Modbus RTU（带 CRC 的 RTU 帧）。
+
+    link = serial：真串口（树莓派 /dev/rs485-a，USB 转 485），或 socat 造的伪串口对接模拟器；
+    link = tcp：RTU 帧走 TCP（「RTU over TCP」，模拟器 / 透传型串口服务器），报文和串口上的逐字节相同。
+    一条总线同一时刻只发一个请求 —— 由调用方保证（collector 每条总线一个线程）。
+    """
+
+    def __init__(self, *, link: str = "serial", port: str | int | None = None, host: str | None = None,
+                 baudrate: int = 9600, bytesize: int = 8, parity: str = "N", stopbits: int = 1, timeout_s: float = 0.3):
+        if link == "serial":
+            client = ModbusSerialClient(str(port), framer=FramerType.RTU, baudrate=baudrate, bytesize=bytesize,
+                                        parity=parity, stopbits=stopbits, timeout=timeout_s, retries=0)
+        elif link == "tcp":
+            client = ModbusTcpClient(host, port=int(port), framer=FramerType.RTU, timeout=timeout_s, retries=0)
+        else:
+            raise ValueError(f"unknown RTU link {link!r} (serial / tcp)")
+        super().__init__(client)

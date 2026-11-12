@@ -31,7 +31,16 @@ export const KIND = {
 export const TYPE_NAME = {
   compressor: '空压机', tank: '储气罐', filter: '过滤器', dryer: '冷干机', header: '总管',
   workshop: '用气车间', controller: '联控柜', sensor: '传感器',
+  regulator: '调压过滤器', vent: '放气球阀', panel: '配电箱', module: '采集模块', gateway: '采集网关',
+  lora_gw: 'LoRa 网关', plug: '智能插座', shelf: '货架',
 }
+
+/** 「通用卡片」类型（2D 画带标签的圆角框 + 读数列表）：实验台的配电箱、模块、网关、插座等 */
+export const CARD_TYPES = new Set(['panel', 'module', 'gateway', 'lora_gw', 'plug'])
+/** 多读数的传感器（温湿度 + 大气压 + RSSI…）也用卡片画，单行放不下 */
+export const isCard = (d) => CARD_TYPES.has(d.type) || (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
+/** 只在 3D 里出现的布局对象（货架等家具）：2D 工艺图不画 */
+export const only3d = (layout) => (!layout ? layout : { ...layout, devices: layout.devices.filter((d) => d.view !== '3d') })
 
 export const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 export const SEV_NAME = { critical: '严重', warning: '警告', info: '提示' }
@@ -109,8 +118,8 @@ export function trendArrow(pts, key, lowerIsBetter = false, flatPct = 1) {
 /** 一台设备上最主要的读数（2D / 3D 标签用） */
 export function primaryValue(dev, d) {
   if (!d) return null
-  const key = dev.type === 'compressor' ? 'p_kw' : dev.type === 'sensor' ? Object.keys(dev.points || {})[0] : 'p'
-  return d.values?.find((v) => v.key === key) || null
+  const key = dev.type === 'compressor' ? 'p_kw' : ['tank', 'header'].includes(dev.type) ? 'p' : Object.keys(dev.points || {})[0]
+  return d.values?.find((v) => v.key === key) || d.values?.[0] || null
 }
 
 export function fmtVal(v, dp) {
@@ -161,12 +170,14 @@ export function depths(layout) {
 
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
 const SIZE = {
-  h: { compressor: [150, 124], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44] },
-  v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300] },
+  h: { compressor: [150, 124], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44],
+    regulator: [96, 90], vent: [130, 70], panel: [164, 116], module: [164, 116], gateway: [164, 116], lora_gw: [164, 116], plug: [164, 116] },
+  v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
+    regulator: [70, 190], vent: [56, 190], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
 }
 const PORT = {
-  h: { compressor: [-30, 30], tank: [-22, 22], filter: [-20, 20], dryer: [-35, 35], header: [-62, 62], workshop: [-40, -40] },
-  v: { compressor: [-75, 46], tank: [-62, 62], filter: [-20, 20], dryer: [-24, 24], header: [-22, 22], workshop: [-14, -14] },
+  h: { compressor: [-30, 30], tank: [-22, 22], filter: [-20, 20], dryer: [-35, 35], header: [-62, 62], workshop: [-40, -40], regulator: [-16, 16], vent: [-44, -44] },
+  v: { compressor: [-75, 46], tank: [-62, 62], filter: [-20, 20], dryer: [-24, 24], header: [-22, 22], workshop: [-14, -14], regulator: [-22, 22], vent: [-16, -16] },
 }
 export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
 const MINI = new Set(['filter', 'dryer', 'tank'])
@@ -179,7 +190,7 @@ const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小�
  */
 export function layout2D(layout, orient = 'h') {
   const S = SIZE[orient]
-  const sz = (d) => S[d.type] || [80, 60]
+  const sz = (d) => S[isCard(d) ? 'panel' : d.type] || [80, 60]
   const dmap = depths(layout)
   const raw = []
   for (const d of layout.devices) if (dmap.has(d.id)) (raw[dmap.get(d.id)] ||= []).push(d)
@@ -225,12 +236,16 @@ export function layout2D(layout, orient = 'h') {
   const extras = layout.devices.filter((d) => !dmap.has(d.id)).map((d) => d.id)
   let extra = 0
   if (orient === 'h') {
-    let p = PAD
+    // 工艺外设备排在下方；超过工艺图宽度（至少 760）就换行，不把整张图撑宽
+    const maxW = Math.max(lenAlong, 760)
+    let p = PAD, rowY = lenAcross, rowH = 0
     for (const id of extras) {
       const [a, b] = sz(layout.devices.find((x) => x.id === id))
-      nodes.set(id, { x: p + a / 2, y: lenAcross + b / 2, w: a, h: b, extra: true })
+      if (p > PAD && p + a > maxW - PAD) { p = PAD; rowY += rowH + 8; rowH = 0 }
+      nodes.set(id, { x: p + a / 2, y: rowY + b / 2, w: a, h: b, extra: true })
       p += a + GAP
-      extra = Math.max(extra, b + 16)
+      rowH = Math.max(rowH, b)
+      extra = Math.max(extra, rowY - lenAcross + b + 16)
     }
   } else {
     for (const id of extras) {

@@ -5,12 +5,18 @@ import { ref, shallowRef } from 'vue'
 import { getOverview, getStations } from './api/client.js'
 
 const STATION_KEY = 'newco.station'
+const RECENT_KEY = 'newco.station.recent'
 export const overview = shallowRef(null)
 export const now = ref(Date.now())
 /** { default_station_id, tree, stations } | null */
 export const stations = shallowRef(null)
 /** 当前所选站 id（数字）；null = 还没确定 / 无可见站 */
 export const stationId = ref(null)
+/** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
+export const recentStations = ref(readRecent())
+function readRecent() {
+  try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(v) ? v.filter(Number.isFinite) : [] } catch { return [] }
+}
 let timer = null
 let busy = false
 let gen = 0
@@ -46,6 +52,8 @@ async function loadStations() {
 export function selectStation(id) {
   if (id === stationId.value) return
   localStorage.setItem(STATION_KEY, String(id))
+  recentStations.value = [id, ...recentStations.value.filter((x) => x !== id)].slice(0, 5)
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recentStations.value))
   gen++
   overview.value = null
   stationId.value = id

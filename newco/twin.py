@@ -32,7 +32,10 @@ STATE_LABEL = {
     "NORMAL": "压力正常", "LOW": "低于下限", "HIGH": "超上限", "MEASURED": "实测", "NONE": "",
 }
 DRIVES = {"fixed": "定频", "vsd": "变频", "start_stop": "启停式"}
-TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "controller", "sensor"}
+TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "controller", "sensor",
+         # 11-12 实验台（通用图元先用，一比一建模以后再做）：调压过滤器、放气球阀、配电箱、采集模块、网关、LoRa 网关、插座、货架
+         "regulator", "vent", "panel", "module", "gateway", "lora_gw", "plug", "shelf"}
+NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf"}
 SEV_RANK = {"critical": 3, "warning": 2, "info": 1}
 
 
@@ -265,15 +268,35 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             return p["point"], None, None, None, p["status"]
         return p["point"], v[0], v[1], v[2], v[3] if len(v) > 3 else p["status"]
 
-    def mval(dev, key, label, unit, dp=3):
+    def point_stale_s(ref):
+        """测点离线阈值 = max(stale_s, 3 × 预期周期)：1 s 测点仍是 15 s；温湿度 10 s → 30 s；LoRa 60 s → 180 s。"""
+        v = latest.get(ref)
+        iv = v[4] if v is not None and len(v) > 4 and v[4] else 1
+        return max(stale_s, 3 * float(iv))
+
+    def mval(dev, key, label, unit, dp=3, keep_bad=False):
         ref, value, q, age, status = pt(dev, key)
         if ref is None:
             return None
-        fresh = age is not None and age <= stale_s
+        fresh = age is not None and age <= point_stale_s(ref)
         if not fresh:
             q = "PENDING" if status == "pending" else "STALE"
-        return _val(key, label, value if fresh and q == "GOOD" else None, unit, "measured", point=ref, dp=dp,
-                    quality=q, age_s=age)
+        show = fresh and (q == "GOOD" or (keep_bad and q in ("BAD_OPEN", "BAD_OVER")))
+        return _val(key, label, value if show else None, unit, "measured", point=ref, dp=dp, quality=q, age_s=age)
+
+    def meta_values(dev, d):
+        for key, meta in (dev.get("values_meta") or {}).items():
+            ma = meta.get("ma")
+            v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1), keep_bad=bool(ma))
+            if v and ma and v["value"] is not None:   # 采集模块：工程值反算回通道电流（4–20 mA ↔ 量程）
+                lo, hi = ma
+                v["value"] = _r(4 + (float(v["value"]) - lo) / (hi - lo) * 16, meta.get("dp", 2))
+                v["basis"] = f"由 {lo}–{hi} MPa 读数反算（4–20 mA 线性）"
+            if v:
+                d["values"].append(v)
+
+    def any_bad(d):
+        return next((v for v in d["values"] if v.get("quality") in ("BAD_OPEN", "BAD_OVER")), None)
 
     for dev in layout["devices"]:
         t, alist = dev["type"], device_alarms(dev, alarms)
@@ -322,7 +345,9 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             else:
                 d["values"].append(v)
                 good = v["value"] if v["quality"] == "GOOD" else None
-                if v["quality"] in ("STALE", "PENDING"):
+                if v["quality"] in ("BAD_OPEN", "BAD_OVER"):
+                    s, label = "FAULT", "变送器断线" if v["quality"] == "BAD_OPEN" else "变送器超量程"
+                elif v["quality"] in ("STALE", "PENDING"):
                     s, label = "OFFLINE", "离线（未接入）" if v["quality"] == "PENDING" else "离线"
                 elif good is None:
                     s, label = "UNKNOWN", STATE_LABEL["UNKNOWN"]
@@ -332,18 +357,49 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 else:
                     s, label = "MEASURED", "实测"
                 d.update(state=s, label=label)
+                if s == "FAULT":
+                    d["basis"] = "4–20 mA 质量码 BAD_OPEN（< 3.8 mA）/ BAD_OVER（> 20.5 mA），读数无效"
             if t == "header":
                 d["_needs_supply"] = True
-        elif t == "sensor":
-            for key, meta in (dev.get("values_meta") or {}).items():
-                v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1))
-                if v:
-                    d["values"].append(v)
-            ok = any(v["value"] is not None and v["quality"] == "GOOD" for v in d["values"])
+        elif t in ("sensor", "panel", "module", "lora_gw"):
+            meta_values(dev, d)
+            ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
             stale = all(v["quality"] in ("STALE", "PENDING") for v in d["values"])
-            d.update(state="MEASURED" if ok else "OFFLINE" if stale else "UNKNOWN",
-                     label="实测" if ok else "离线" if stale else "数据质量差")
-        else:   # filter / dryer / controller / workshop：一期没有测点
+            pend = d["values"] and all(v["quality"] == "PENDING" for v in d["values"])
+            bad = any_bad(d)
+            if bad:
+                d.update(state="FAULT", label=f"{bad['label'].split(' ')[0]} 断线" if bad["quality"] == "BAD_OPEN" else "超量程",
+                         basis="通道电流 < 3.8 mA 判断线（BAD_OPEN），> 20.5 mA 超量程")
+            elif t == "lora_gw":
+                n = len(d["values"])
+                d.update(state="MEASURED" if ok else "OFFLINE", label=f"{len(ok)}/{n} 节点在线" if not pend else "离线（未接入）",
+                         basis="节点在线 = 3 × 上报周期内有上行（EM300-TH 60 s、UC100 30 s）")
+            else:
+                d.update(state="MEASURED" if ok else "OFFLINE" if stale else "UNKNOWN",
+                         label=("实测" if ok else "离线（未接入）" if pend else "离线" if stale else "数据质量差"))
+                if dev.get("link") == "lora" and not ok and stale and not pend:
+                    d["label"] = "LoRa 离线"
+        elif t == "plug":
+            v = mval(dev, "on", "插座", None, 0)
+            if v is None:
+                d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
+            else:
+                on = v["value"]
+                v = {**v, "value": None if on is None else ("通电" if on >= 0.5 else "断电")}
+                d["values"].append(v)
+                if on is None:
+                    d.update(state="OFFLINE", label="离线（未接入）" if v["quality"] == "PENDING" else "离线")
+                else:
+                    d.update(state="RUN" if on >= 0.5 else "STOP", label="通电" if on >= 0.5 else "断电",
+                             basis="小米插座开关状态（只读，一期不控制）")
+        elif t == "gateway":
+            if gateway_online is None:
+                d.update(state="OFFLINE", label="离线（未接入）")
+            else:
+                d.update(state="MEASURED" if gateway_online else "OFFLINE", label="在线" if gateway_online else "离线")
+                d["values"].append(_val("age", "最近上报", gateway_age_s, "s 前", "measured", dp=0,
+                                        quality="GOOD" if gateway_online else "STALE"))
+        else:   # filter / dryer / controller / workshop / regulator / vent / shelf：一期没有测点
             d.update(state="NO_POINT" if t != "workshop" else "NONE",
                      label=STATE_LABEL["NO_POINT"] if t != "workshop" else "")
         devices[dev["id"]] = d

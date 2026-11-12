@@ -35,6 +35,7 @@ class Store:
         self.point_ids: dict[tuple, int] = {}
         self.gateways: dict[str, tuple[str, str]] = {}
         self.unknown_devices: set[tuple] = set()
+        self.last_ts: dict[int, datetime] = {}   # 每个测点最近写入的样本时间（推送型按样本时间去重）
 
     def _connect(self) -> psycopg.Connection:
         if self.conn is None or self.conn.closed:
@@ -80,14 +81,23 @@ class Store:
         self.check_gateway(tenant, site, gw)
         session = uuid.UUID(msg["session"])
         seq_from, seq_to = int(msg["seq_from"]), int(msg["seq_to"])
-        rows = []
+        check_seqs(msg, seq_from, seq_to)
+        rows, last = [], {}
         for s in msg["samples"]:
             ts = datetime.fromisoformat(s["ts"].replace("Z", "+00:00"))
             tq = s.get("time_quality", "UNSYNCED")
+            push = s.get("time_source") == "ns"
             for p in s["points"]:
                 pid = self.point_id(tenant, site, p["d"], p["k"], p.get("u", ""))
-                if pid is not None:
-                    rows.append((ts, tenant, pid, p["v"], p["q"], tq))
+                if pid is None:
+                    continue
+                # 按样本时间去重：同一测点同一时刻只写一次；推送型（LoRa，时间 = 网络服务器接收时间）比已写入的还旧
+                # 说明是重发的旧观测，不当新数据写入（轮询型的历史补传以后走 backfill 主题，不受影响）
+                prev = self.last_ts.get(pid)
+                if prev is not None and (ts == prev or (push and ts < prev)):
+                    continue
+                rows.append((ts, tenant, pid, p["v"], p["q"], tq))
+                last[pid] = max(ts, last.get(pid, ts))
         conn = self._connect()
         with conn.transaction():
             cur = conn.execute(
@@ -100,7 +110,18 @@ class Store:
                     "COPY telemetry (time, tenant_id, point_id, value, quality, time_quality) FROM STDIN") as cp:
                 for r in rows:
                     cp.write_row(r)
+        for pid, ts in last.items():   # 提交成功后才更新
+            if pid not in self.last_ts or ts > self.last_ts[pid]:
+                self.last_ts[pid] = ts
         return "ok"
+
+
+def check_seqs(msg: dict, seq_from: int, seq_to: int) -> None:
+    """批次边界校验（方案 v3 修订 §3.3 / C1）：samples[].seq 必须正好是 seq_from..seq_to 连续递增，
+    否则批次边界不可信（重发时内容可能和第一次不同），整批拒收。"""
+    seqs = [int(s.get("seq", -1)) for s in msg["samples"]]
+    if seq_to < seq_from or seqs != list(range(seq_from, seq_to + 1)):
+        raise BadMessage(f"batch seq mismatch: [{seq_from},{seq_to}] vs samples {seqs[:5]}{'…' if len(seqs) > 5 else ''}")
 
 
 def main() -> None:

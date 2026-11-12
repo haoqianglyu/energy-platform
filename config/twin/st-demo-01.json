@@ -2,7 +2,7 @@
   "version": 1,
   "station": "st-demo-01",
   "tenant": "t-demo",
-  "title": "1 号空压站（模拟）· 工艺流程",
+  "title": "1 号空压站 · 工艺流程",
   "note": "手写布局（twin 一期）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。测点映射 device:key 对应数据库测点。",
   "floor": { "size": [20, 13], "center": [7.2, 0] },
   "devices": [

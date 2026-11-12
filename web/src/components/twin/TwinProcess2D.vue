@@ -10,7 +10,7 @@
 // orient: 'auto'（容器宽 < 640 用纵向）| 'h' | 'v'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
-import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME } from '../../twin/state.js'
+import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d } from '../../twin/state.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 
 const props = defineProps({
@@ -32,7 +32,8 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect())
 
 const o = computed(() => (props.orient === 'auto' ? (width.value < 640 ? 'v' : 'h') : props.orient))
-const g = computed(() => (props.layout ? layout2D(props.layout, o.value) : null))
+const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
+const g = computed(() => (lay2.value ? layout2D(lay2.value, o.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
 const svgStyle = computed(() => {
@@ -40,12 +41,12 @@ const svgStyle = computed(() => {
   if (props.maxH && g.value) return { maxHeight: Math.max(props.maxH, g.value.h * minS.value) + 'px' }
   return null
 })
-const flows = computed(() => linkFlows(props.layout, props.live))
+const flows = computed(() => linkFlows(lay2.value, props.live))
 const D = computed(() => props.live?.devices || {})
-const devs = computed(() => (props.layout?.devices || []).map((dev) => {
+const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)
   const d = D.value[dev.id]
-  return { dev, n, d, v: view(d), pv: primaryValue(dev, d), alarm: d?.alarm }
+  return { dev, n, d, v: view(d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
 }).filter((x) => x.n))
 const K = (kind) => kindShort(kind, simStation.value)
 const kw = (dev) => (dev.rated_kw ? `${dev.rated_kw} kW` : '')
@@ -71,6 +72,14 @@ const sel = (id) => emit('select', id)
 const onKey = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
 const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.label}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? '，告警：' + x.alarm.title : ''}`
 const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
+// 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
+const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
+const cardRows = (x) => (x.d?.values || []).slice(0, 4).map((v) => ({
+  k: v.key, label: v.label, unit: v.unit === 's 前' ? 's 前' : v.unit || '',
+  text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' ? 3 : undefined),
+  bad: v.value == null || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
+}))
+const ICON = { panel: 'AP', module: 'AI', gateway: 'GW', lora_gw: 'LG', plug: 'XS', sensor: 'TE' }
 
 // 处理段压降：两端实测相减（罐 → 总管之间的过滤器 / 冷干机）
 const drop = computed(() => {
@@ -130,7 +139,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <!-- 告警框：告警色 + 图标 + 级别（框扩到包住全部标签） -->
         <g v-if="x.alarm" class="tw-halo" :class="`tw-sev-${x.alarm.severity}`">
           <rect :x="-x.n.w / 2 + 3" :y="-x.n.h / 2 + 2" :width="x.n.w - 6" :height="x.n.h - 4" rx="4" />
-          <g :transform="`translate(${-x.n.w / 2 + 12},${o === 'v' && x.dev.type === 'tank' ? x.n.h / 2 - 14 : -x.n.h / 2 + 13})`">
+          <g :transform="`translate(${-x.n.w / 2 + 12},${o === 'v' && x.dev.type === 'tank' ? x.n.h / 2 - 14 : o === 'h' && x.dev.type === 'header' ? -x.n.h / 2 - 8 : -x.n.h / 2 + 13})`">
             <path v-if="x.alarm.severity === 'warning'" class="tw-halo-ic" d="M0,-6 L6,5 L-6,5 Z" />
             <rect v-else-if="x.alarm.severity === 'critical'" class="tw-halo-ic" x="-5" y="-5" width="10" height="10" />
             <circle v-else class="tw-halo-ic tw-halo-ring" r="5" />
@@ -138,8 +147,50 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
           </g>
         </g>
 
+        <!-- 通用卡片：配电箱 / 采集模块 / 树莓派 / LoRa 网关 / 插座 / 多读数传感器 -->
+        <template v-if="x.card">
+          <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="5" />
+          <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
+          <text class="tw-lbl" :x="-x.n.w / 2 + 14 + tw(x.dev.tag || ICON[x.dev.type]) + 6" :y="-x.n.h / 2 + 22">{{ short(x.dev.name, Math.floor((x.n.w - 40 - tw(x.dev.tag || '')) / 12)) }}</text>
+          <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-x.n.w / 2 + 18" :y="-x.n.h / 2 + 36" />
+          <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-x.n.w / 2 + 26" :y="-x.n.h / 2 + 40">{{ short(x.v.label, 10) }}</text>
+          <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 58 + i * 15})`">
+            <text class="tw-lbl" :x="-x.n.w / 2 + 14">{{ short(r.label, 8) }}</text>
+            <text class="tw-val-s" :class="{ 'tw-bad': r.bad }" :x="x.n.w / 2 - 14" text-anchor="end">{{ r.text }}<tspan v-if="!r.bad && r.unit" class="tw-unit"> {{ r.unit }}</tspan></text>
+          </g>
+        </template>
+
+        <!-- 调压过滤器（带机械压力表，无测点） -->
+        <template v-else-if="x.dev.type === 'regulator'">
+          <path class="tw-eq" d="M-16,0 L0,-16 L16,0 L0,16 Z" />
+          <path class="tw-eq-l" d="M-10,6 L10,-6" />
+          <path class="tw-pipe-thin" d="M0,-16 V-24" /><circle class="tw-bub" cx="0" cy="-32" r="9" /><path class="tw-eq-l" d="M0,-32 L4,-37" />
+          <template v-if="o === 'h'">
+            <text class="tw-tag" y="32" text-anchor="middle">{{ x.dev.tag }}</text>
+            <text class="tw-lbl" y="46" text-anchor="middle">{{ x.dev.name }}</text>
+            <text class="tw-nopt" y="60" text-anchor="middle">机械表 · 无测点</text>
+          </template>
+          <template v-else><text class="tw-lbl" x="26" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="26" y="13">机械表 · 无测点</text></template>
+        </template>
+
+        <!-- 球阀 + 消音器（放气 = 模拟用气） -->
+        <template v-else-if="x.dev.type === 'vent'">
+          <template v-if="o === 'h'">
+            <path class="tw-eq" d="M-44,-9 L-28,0 L-44,9 Z M-12,-9 L-28,0 L-12,9 Z" />
+            <path class="tw-eq-l" d="M-28,0 V-14 M-34,-14 H-22" />
+            <rect class="tw-eq" x="-10" y="-6" width="20" height="12" rx="6" />
+            <path class="tw-eq-l" d="M14,-6 l8,-4 M14,0 h9 M14,6 l8,4" />
+            <text class="tw-tag" x="-44" y="64">{{ x.dev.tag }} · 球阀 + 消音器</text>
+            <text class="tw-lbl" x="-44" y="79">放气（模拟用气）</text>
+          </template>
+          <template v-else>
+            <path class="tw-eq" d="M-9,-16 L0,0 L9,-16 Z M-9,16 L0,0 L9,16 Z" />
+            <text class="tw-lbl" x="18" y="-2">{{ x.dev.tag }} 球阀 + 消音器</text><text class="tw-lbl" x="18" y="13">放气（模拟用气）</text>
+          </template>
+        </template>
+
         <!-- 空压机 -->
-        <template v-if="x.dev.type === 'compressor'">
+        <template v-else-if="x.dev.type === 'compressor'">
           <template v-if="o === 'h'">
             <rect class="tw-eq" x="-72" y="-11" width="30" height="22" />
             <text class="tw-bub-t" x="-57" y="3">kWh</text>
@@ -353,6 +404,10 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d .tw-bub{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.2}
 .tw2d .tw-bub-t{font-size:12px;fill:var(--ink-2);text-anchor:middle}
 .tw2d .tw-ctl{stroke:var(--tw-eq);stroke-dasharray:4 3}
+.tw2d .tw-card{fill:var(--tw-sheet);stroke:var(--line);stroke-width:1.2}
+.tw2d .tw-card.tw-eqc-crit{stroke:var(--st-crit)}
+.tw2d .tw-card.tw-eqc-good{stroke:var(--st-good)}
+.tw2d .tw-bad{fill:var(--st-crit)}
 .tw2d .tw-ctl-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
 .tw2d .tw-k{fill:none;stroke:var(--axisline);stroke-width:1}
 .tw2d .tw-k-sim{stroke:var(--unload);stroke-dasharray:3 2}

@@ -25,7 +25,7 @@ GRANT UPDATE (status) ON point TO newco_ingest;
 
 -- ---------- 模拟站改名（id / code 不变，数据不动） ----------
 UPDATE org_unit SET name = '模拟厂' WHERE tenant_id = 't-demo' AND name = '一号厂' AND parent_id IS NULL;
-UPDATE station SET name = '1 号空压站（模拟）' WHERE tenant_id = 't-demo' AND code = 'st-demo-01' AND name = '1 号空压站';
+UPDATE station SET name = '1 号空压站' WHERE tenant_id = 't-demo' AND code = 'st-demo-01' AND name = '1 号空压站';  -- 11-12 起名称不带「（模拟）」，模拟标记见 config/stations.yaml
 UPDATE users SET display_name = '模拟厂操作员' WHERE login = 'demo-operator' AND display_name = '一号厂操作员';
 
 -- ---------- 无锡实验室 / 实验台空压站 ----------
@@ -79,6 +79,45 @@ JOIN (VALUES
   ('env-1',    'temp_c',         '°C',  '环境温度'),
   ('env-1',    'rh_pct',         '%',   '相对湿度'),
   ('env-1',    'p_atm_kpa',      'kPa', '大气压')
+) AS p(dev, key, unit, name) ON p.dev = d.code
+WHERE s.tenant_id = 't-demo' AND s.code = 'st-lab-01'
+ON CONFLICT (device_id, key) DO NOTHING;
+
+-- ---------- 11-12 实验台模拟：LoRa / 智能插座 / 24 V 电源（按实际采购清单；测点 pending，数据流入后变 active） ----------
+INSERT INTO device (tenant_id, station_id, code, name, kind, model, gateway_id, rated)
+SELECT 't-demo', s.id, d.code, d.name, d.kind, d.model, 'gw-lab-01', d.rated::jsonb
+FROM station s, (VALUES
+  ('em300-1', 'LoRa 温湿度 EM300-TH', 'sensor', 'Milesight EM300-TH CN470', '{"link":"lorawan","battery":true,"report_s":60}'),
+  ('uc100-1', 'LoRa 采集节点 UC100', 'ai_module', 'Milesight UC100 CN470（外置天线）', '{"link":"lorawan","rs485":true,"report_s":30}'),
+  ('env-2',   '温湿度 + 大气压变送器 #2（经 UC100）', 'sensor', 'RIKA RS485 温湿度大气压', '{"bus":"RS485 → UC100","protocol":"Modbus RTU"}'),
+  ('ug65-1',  'LoRa 网关 UG65', 'other', 'Milesight UG65 CN470', '{"network_server":"内置","uplink":"MQTT"}'),
+  ('plug-c1', '智能插座（空压机供电）', 'other', '小米智能插座 4', '{"link":"wifi","control":"一期只读"}'),
+  ('psu-24v', '24 V 导轨电源', 'other', 'MEAN WELL HDR-60-24', '{"rated_w":60,"load_w":[10,20]}')
+) AS d(code, name, kind, model, rated)
+WHERE s.tenant_id = 't-demo' AND s.code = 'st-lab-01'
+ON CONFLICT (station_id, code) DO NOTHING;
+
+-- 空压机：排气量是假设（铭牌未标 FAD，待实测），比功率 / 泄漏估算用
+UPDATE device SET rated = rated || '{"fad_m3min":0.033,"fad_note":"假设：0.5–0.8 MPa 平均约 33 L/min（自由空气），待实测"}'::jsonb
+WHERE code = 'dlx-c1' AND station_id = (SELECT id FROM station WHERE tenant_id = 't-demo' AND code = 'st-lab-01')
+  AND NOT rated ? 'fad_m3min';
+
+INSERT INTO point (tenant_id, device_id, key, unit, name, status)
+SELECT 't-demo', d.id, p.key, p.unit, p.name, 'pending'
+FROM station s JOIN device d ON d.station_id = s.id
+JOIN (VALUES
+  ('meter-c1', 'q_total',     'kvar', '无功功率'),
+  ('em300-1',  'temp_c',      '°C',  '温度'),
+  ('em300-1',  'rh_pct',      '%',   '相对湿度'),
+  ('em300-1',  'battery_pct', '%',   '电池电量'),
+  ('em300-1',  'rssi_dbm',    'dBm', '信号强度 RSSI'),
+  ('em300-1',  'snr_db',      'dB',  '信噪比 SNR'),
+  ('uc100-1',  'temp_c',      '°C',  '温度（#2 变送器）'),
+  ('uc100-1',  'rh_pct',      '%',   '相对湿度（#2 变送器）'),
+  ('uc100-1',  'p_atm_kpa',   'kPa', '大气压（#2 变送器）'),
+  ('uc100-1',  'rssi_dbm',    'dBm', '信号强度 RSSI'),
+  ('uc100-1',  'snr_db',      'dB',  '信噪比 SNR'),
+  ('plug-c1',  'power_on',    '',    '插座通电（1 通 / 0 断）')
 ) AS p(dev, key, unit, name) ON p.dev = d.code
 WHERE s.tenant_id = 't-demo' AND s.code = 'st-lab-01'
 ON CONFLICT (device_id, key) DO NOTHING;

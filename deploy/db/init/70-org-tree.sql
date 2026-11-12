@@ -1,5 +1,6 @@
 -- 业主 11-12 确认的组织树。幂等：新数据卷由 initdb 执行，已有数据卷由 scripts/migrate.sh 补跑。
--- 整个项目作为一个集团；实验室是真分厂，其余分厂用带「（模拟）」的名称，专门用来测多站点和权限。
+-- 整个项目作为一个集团；实验室是真分厂，其余分厂是模拟的，专门用来测多站点和权限。
+-- 11-12：名称不再带「（模拟）」后缀（站点选择器上改为「模拟」徽标，来源 config/stations.yaml），下面注释里的旧名仅作历史说明。
 --
 -- AI 节能示范项目（原「演示集团」，tenant id 仍是 t-demo）
 --  ├─ 无锡实验室 → 实验台空压站 st-lab-01（真实设备，等待接入；60-lab-station.sql 建，这里不动）
@@ -13,20 +14,25 @@
 
 -- ---------- 改名（id 不变） ----------
 UPDATE tenant SET name = 'AI 节能示范项目' WHERE id = 't-demo';
-UPDATE org_unit SET name = '华东一厂（模拟）'
-WHERE tenant_id = 't-demo' AND parent_id IS NULL AND name IN ('模拟厂', '一号厂');
-UPDATE station SET name = '1 号空压站（模拟）' WHERE tenant_id = 't-demo' AND code = 'st-demo-01';
+UPDATE org_unit SET name = '华东一厂'
+WHERE tenant_id = 't-demo' AND parent_id IS NULL AND name IN ('模拟厂', '一号厂', '华东一厂（模拟）');
+-- 11-12 站点选择器重做：名称去掉「（模拟）」后缀，「模拟」改由 config/stations.yaml 的标记 + 数据源判断（不加列）
+UPDATE org_unit SET name = '华东二厂' WHERE tenant_id = 't-demo' AND parent_id IS NULL AND name = '华东二厂（模拟）';
+UPDATE org_unit SET name = '华南分厂' WHERE tenant_id = 't-demo' AND parent_id IS NULL AND name = '华南分厂（模拟）';
+UPDATE station SET name = '2 号空压站' WHERE tenant_id = 't-demo' AND code = 'st-demo-02' AND name = '2 号空压站（模拟）';
+UPDATE station SET name = '3 号空压站' WHERE tenant_id = 't-demo' AND code = 'st-demo-03' AND name = '3 号空压站（模拟）';
+UPDATE station SET name = '1 号空压站' WHERE tenant_id = 't-demo' AND code = 'st-demo-01';
 UPDATE users SET display_name = 'AI 节能示范项目管理员' WHERE login = 'demo-admin';
-UPDATE users SET display_name = '华东一厂（模拟）操作员' WHERE login = 'demo-operator';
-UPDATE users SET display_name = '华东一厂（模拟）只读' WHERE login = 'viewer';
+UPDATE users SET display_name = '华东一厂操作员' WHERE login = 'demo-operator';
+UPDATE users SET display_name = '华东一厂只读' WHERE login = 'viewer';
 
 -- ---------- 华东二厂（模拟）/ 2 号空压站（模拟） ----------
 INSERT INTO org_unit (tenant_id, parent_id, name, kind)
-SELECT 't-demo', NULL, '华东二厂（模拟）', 'factory'
-WHERE NOT EXISTS (SELECT 1 FROM org_unit WHERE tenant_id = 't-demo' AND name = '华东二厂（模拟）');
+SELECT 't-demo', NULL, '华东二厂', 'factory'
+WHERE NOT EXISTS (SELECT 1 FROM org_unit WHERE tenant_id = 't-demo' AND name = '华东二厂');
 
 INSERT INTO station (tenant_id, org_unit_id, code, name)
-SELECT 't-demo', id, 'st-demo-02', '2 号空压站（模拟）' FROM org_unit WHERE tenant_id = 't-demo' AND name = '华东二厂（模拟）'
+SELECT 't-demo', id, 'st-demo-02', '2 号空压站' FROM org_unit WHERE tenant_id = 't-demo' AND name = '华东二厂'
 ON CONFLICT (tenant_id, code) DO NOTHING;
 
 INSERT INTO gateway (id, tenant_id, station_id, name)
@@ -63,11 +69,11 @@ ON CONFLICT (station_id, code) DO NOTHING;
 
 -- ---------- 华南分厂（模拟）/ 3 号空压站（模拟）：不接数据 ----------
 INSERT INTO org_unit (tenant_id, parent_id, name, kind)
-SELECT 't-demo', NULL, '华南分厂（模拟）', 'factory'
-WHERE NOT EXISTS (SELECT 1 FROM org_unit WHERE tenant_id = 't-demo' AND name = '华南分厂（模拟）');
+SELECT 't-demo', NULL, '华南分厂', 'factory'
+WHERE NOT EXISTS (SELECT 1 FROM org_unit WHERE tenant_id = 't-demo' AND name = '华南分厂');
 
 INSERT INTO station (tenant_id, org_unit_id, code, name)
-SELECT 't-demo', id, 'st-demo-03', '3 号空压站（模拟）' FROM org_unit WHERE tenant_id = 't-demo' AND name = '华南分厂（模拟）'
+SELECT 't-demo', id, 'st-demo-03', '3 号空压站' FROM org_unit WHERE tenant_id = 't-demo' AND name = '华南分厂'
 ON CONFLICT (tenant_id, code) DO NOTHING;
 
 INSERT INTO gateway (id, tenant_id, station_id, name)
@@ -114,5 +120,5 @@ ON CONFLICT (login) DO NOTHING;
 
 INSERT INTO user_scopes (user_id, tenant_id, role, org_unit_id)
 SELECT u.id, 't-demo', 'site_manager', o.id FROM users u, org_unit o
-WHERE u.login = 'east' AND o.tenant_id = 't-demo' AND o.name IN ('华东一厂（模拟）', '华东二厂（模拟）')
+WHERE u.login = 'east' AND o.tenant_id = 't-demo' AND o.name IN ('华东一厂', '华东二厂')
 ON CONFLICT DO NOTHING;

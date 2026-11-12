@@ -47,6 +47,8 @@ const specs = computed(() => {
     }
   }
   if (x.model) out.push(['型号', x.model])
+  if (x.point_note) out.push(['安装', x.point_note])
+  if (x.note) out.push(['说明', x.note])
   return out
 })
 const diag = computed(() => props.d?.diag)
@@ -124,7 +126,8 @@ function draw(raw, p, stepMs) {
     show: false, type: 'piecewise', dimension: 1, seriesIndex: 0,
     pieces: fixed
       ? [{ lt: th.stop_ratio * rated, color: k.off }, { gte: th.stop_ratio * rated, lt: th.load_ratio * rated, color: k.unload }, { gte: th.load_ratio * rated, color: k.power }]
-      : [{ lt: th.stop_ratio * rated, color: k.off }, { gte: th.stop_ratio * rated, color: k.power }],
+      // 两段时最后一段必须给上界：ECharts 5 两段 piecewise 末段无上界会在 getVisualGradient 抛 'coord'，整条线不画（变频 / 启停机）
+      : [{ lt: th.stop_ratio * rated, color: k.off }, { gte: th.stop_ratio * rated, lte: 1e6, color: k.power }],
   }] : undefined
   const color = isPower.value ? k.power : pres ? k.pressure : k.ink2
   chart.setOption({
@@ -137,7 +140,7 @@ function draw(raw, p, stepMs) {
       axisLine: { lineStyle: { color: k.axis } }, axisTick: { show: false },
       axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (t) => hhmm(t), hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: vals.length ? +(lo - (isPower.value ? 0 : pad)).toFixed(3) : null, max: vals.length ? +(hi + pad).toFixed(3) : null, splitNumber: 3,
-      axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (x) => (p.unit === 'kW' ? x.toFixed(0) : x.toFixed(2)) },
+      axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (x) => (p.unit === 'kW' && Math.abs(hi) >= 10 ? x.toFixed(0) : x.toFixed(2)) },
       splitLine: { lineStyle: { color: k.grid } } },
     // 有 visualMap 时不能给 lineStyle.color（会盖掉分段着色）
     series: [{ type: 'line', data: g.data, showSymbol: false, connectNulls: false, lineStyle: visualMap ? { width: 1.5 } : { width: 1.5, color }, itemStyle: visualMap ? {} : { color },
@@ -183,7 +186,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
       <section class="tws-sec">
         <h3>实时值</h3>
-        <p v-if="!dev?.has_points && dev?.type !== 'workshop'" class="tws-nopt">无测点：一期没有{{ dev?.type === 'dryer' ? '露点 / 压差' : dev?.type === 'filter' ? '压差' : dev?.type === 'controller' ? '联控通讯' : '' }}测点，图上静态显示，不代表实际运行状态。</p>
+        <p v-if="!dev?.has_points && dev?.type !== 'workshop'" class="tws-nopt">无测点：一期没有{{ dev?.type === 'dryer' ? '露点 / 压差' : dev?.type === 'filter' ? '压差' : dev?.type === 'controller' ? '联控通讯' : dev?.type === 'regulator' ? '电子压力（只有机械表）' : '' }}测点，图上静态显示，不代表实际运行状态。</p>
         <table v-else-if="values.length" class="tws-vals">
           <tr v-for="x in values" :key="x.key">
             <th>{{ x.label }}</th>

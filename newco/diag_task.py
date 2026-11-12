@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 import yaml
 
 from . import diag
+from .device_types import STALE_MIN_S
 from .diag import LeakSlot, MachineAgg, PressureAgg
 
 log = logging.getLogger("diag")
@@ -36,6 +37,37 @@ ALGO_VERSION = 1
 LOCK_DIAG, LOCK_ALARM = 0x6E6463_01, 0x6E6463_02
 CLEAR_AFTER_S = 30          # 条件连续不成立 30 s 才算恢复，防抖
 PRESSURE = "_pressure"
+# 告警规则所属模块（方案 v3 修订 §4.2 / §6.2）：平台级规则不依赖任何场景模块；alarm.module 按它写
+RULE_MODULE = {"gateway_offline": "platform", "point_stale": "platform", "lora_offline": "platform",
+               "sensor_open": "platform", "plug_off": "aircomp", "pressure_low": "aircomp", "band_wide": "aircomp",
+               "cycles_high": "aircomp"}
+
+
+def lora_templates() -> set[str]:
+    """推送型 LoRa 模板（config/pointmap.yaml 里 transport: lorawan）：这些设备的超时报「LoRa 设备离线」，不报测点无数据。"""
+    t = load_yaml("pointmap.yaml")["templates"]
+    return {k for k, v in t.items() if v.get("transport") == "lorawan"}
+
+
+def rules_for(rules: dict, code: str) -> dict:
+    """全局规则 + 站级覆盖（alarm-rules.yaml:stations.{code}.{rule}，浅合并）。"""
+    out = {k: dict(v) for k, v in rules["rules"].items()}
+    for k, v in ((rules.get("stations") or {}).get(code) or {}).items():
+        if v is None:            # 站级写 null = 本站不评估这条规则
+            out.pop(k, None)
+        else:
+            out[k] = {**out.get(k, {}), **v}
+    return out
+
+
+def site_simulator(code: str) -> dict | None:
+    """实验台等「按站点配置判定数据源」的站：返回模拟器参数（data_source = simulated 时），否则 None。"""
+    st = load_yaml("stations.yaml")
+    f = (st.get("site_configs") or {}).get(code)
+    if not f:
+        return None
+    site = load_yaml(f)
+    return site.get("simulator") if site.get("data_source") == "simulated" else None
 
 
 def load_yaml(name: str) -> dict:
@@ -89,6 +121,7 @@ def station_ctx(c, tenant: str, code: str) -> dict:
             "AND d.kind IN ('ai_module', 'sensor') ORDER BY d.id, p.id", (sid,)).fetchall():
         by_key.setdefault(k, pid)
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
+    by_key.setdefault("p_atm_kpa", next((pid for (dk, pid) in pts.items() if dk.endswith(":p_atm_kpa")), None))
     return {"tenant": tenant, "code": code, "id": sid, "tz": ZoneInfo(tz), "points": pts, "by_key": by_key, "gateways": gws,
             "machines": [{"code": m[0], "name": m[1], "rated": m[2] or {}, "p_pid": m[3]} for m in machines]}
 
@@ -273,8 +306,45 @@ def compute(c, ctx: dict, cfg: dict, cache: SlotCache) -> dict:
     if leak and (k := sim_truth_leak_at_0_7(cfg, ctx["code"])) and leak.get("p_avg_mpa"):
         truth = k * leak["p_avg_mpa"] / 0.7
     waste = diag.waste_estimate(mx, band_typ, win_s, leak, cfg, win_s / 86400, truth) if win_s > 0 else None
-    return {"computed_at": now.astimezone(tz).isoformat(timespec="seconds"), "version": ALGO_VERSION,
-            "1h": w1h, "today": wtd, "waste": waste}
+    res = {"computed_at": now.astimezone(tz).isoformat(timespec="seconds"), "version": ALGO_VERSION,
+           "1h": w1h, "today": wtd, "waste": waste}
+    ss = [m for m in ctx["machines"] if m["rated"].get("drive") == "start_stop" and m["p_pid"]]
+    if ss:
+        res["start_stop"] = start_stop_section(c, ctx, cfg, ss[0], h0, now)
+    return res
+
+
+def start_stop_section(c, ctx: dict, cfg: dict, m: dict, t0: datetime, t1: datetime) -> dict:
+    """启停式机（实验台）近 1 h：运行率、启停次数、平均充气时间、比功率估算、停机保压段泄漏、12 L 充气法排气量。"""
+    ep = lambda t: t.timestamp()  # noqa: E731
+    power = [(ep(t), v if q == "GOOD" else None) for t, v, q in c.execute(
+        "SELECT time, value, quality FROM telemetry WHERE point_id = %s AND time >= %s AND time < %s ORDER BY time",
+        (m["p_pid"], t0, t1)).fetchall()]
+    p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
+    pressure = [] if not p_pid else [(ep(t), v) for t, v in c.execute(
+        "SELECT time, value FROM telemetry WHERE point_id = %s AND quality = 'GOOD' AND time >= %s AND time < %s ORDER BY time",
+        (p_pid, t0, t1)).fetchall()]
+    patm = None
+    if (apid := ctx["by_key"].get("p_atm_kpa")):
+        patm = c.execute("SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' AND time >= %s",
+                         (apid, t0)).fetchone()[0]
+    rated = m["rated"]
+    ssc = cfg.get("start_stop") or {}
+    vol = float(rated.get("tank_l", 12)) / 1000 + float(ssc.get("extra_volume_l", 0.4)) / 1000
+    out = diag.start_stop_metrics(power, pressure, rated_kw=float(rated.get("rated_kw", 0.6)),
+                                  stop_ratio=cfg["state"]["stop_ratio"], volume_m3=vol,
+                                  p_atm_mpa=(patm or 101.325) / 1000, fad_assumed_m3min=rated.get("fad_m3min"),
+                                  window_s=(t1 - t0).total_seconds(), hold_min_s=float(ssc.get("hold_min_s", 300)))
+    out["machine"] = m["code"]
+    out["p_atm_source"] = "实测（温湿度大气压变送器）" if patm else "标准大气压 101.325 kPa（无实测）"
+    sim = site_simulator(ctx["code"])
+    if sim:   # 模拟站：附模拟器真值（只用于检验估算误差；真机没有这一项）
+        cmp_ = sim["compressor"]
+        pavg = (out.get("leak") or {}).get("p_avg_mpa") or 0.65
+        out["sim_truth"] = {"leak_lpm": round(sim["leak_lpm_at_0_7"] * pavg / 0.7, 3),
+                            "fad_lpm_at_0_65": round(cmp_["fad_lpm_at_0"] * (1 - cmp_["fad_drop_per_mpa"] * 0.65), 1),
+                            "volume_l": sim["tank_l"] + sim.get("pipe_l", 0)}
+    return out
 
 
 # ---------------- 告警 ----------------
@@ -284,14 +354,8 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
-    if (s := rules.get("point_stale")):
-        for dev, key in c.execute(
-                "SELECT d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s "
-                "AND EXISTS (SELECT 1 FROM telemetry t WHERE t.point_id = p.id AND t.time > now() - make_interval(hours => %s)) "
-                "AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
-                "  AND t.time > now() - make_interval(secs => %s)) ORDER BY 1, 2",
-                (ctx["id"], s["lookback_h"], s["max_age_s"])).fetchall():
-            snap["stale"].setdefault(dev, []).append(key)
+    if rules.get("point_stale") or rules.get("lora_offline") or rules.get("sensor_open") or rules.get("plug_off"):
+        stale_snapshot(c, ctx, rules, snap)
     if (pl := rules.get("pressure_low")) and (pid := pt(ctx, pl["point"])):
         snap["outlet_avg"] = c.execute(
             "SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
@@ -306,6 +370,59 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
         snap["band_mpa"] = h["pressure"]["band_mpa"]
         snap["band_samples"] = (h["pressure"]["coverage_pct"] or 0) / 100 * h["window_s"]
     return snap
+
+
+_LORA: set[str] | None = None
+
+
+def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
+    """测点超时（方案 v3 修订 §3.4）：候选 = status 'active' 的测点（长期断数不会退出告警），
+    阈值 = max(60, 3 × expected_interval_s)；最新一条是 BAD_OPEN / BAD_OVER 的算「传感器断线」不算超时；
+    LoRa 设备（推送型模板）超时报「LoRa 设备离线」；插座 power_on 最新有效值 = 0 报「插座断电」。"""
+    global _LORA
+    if _LORA is None:
+        _LORA = lora_templates()
+    s = rules.get("point_stale") or {}
+    min_s = float(s.get("max_age_s", STALE_MIN_S))
+    rows = c.execute(
+        "SELECT d.code, d.name, d.template, p.key, p.expected_interval_s, "
+        "  (SELECT extract(epoch FROM now() - max(t.time)) FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
+        "     AND t.time > now() - interval '24 hours'), "
+        "  l.quality, l.value, extract(epoch FROM now() - l.time), m.code, m.name "
+        "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device m ON m.id = p.measures_device_id "
+        "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
+        "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
+        "WHERE d.station_id = %s AND p.status = 'active' ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
+    for dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname in rows:
+        thr = max(min_s, 3 * float(iv or 1))
+        age = None if age is None else float(age)
+        if lq in ("BAD_OPEN", "BAD_OVER") and lage is not None and float(lage) <= thr:
+            subj = mcode or f"{dev}:{key}"
+            snap.setdefault("open", {})[subj] = {"name": mname or dname, "point": f"{dev}:{key}", "q": lq,
+                                                "value": lv, "age_s": age}   # 持续时间 ≈ 距最后一条 GOOD
+            continue
+        if key == "power_on" and lq == "GOOD" and lv is not None and float(lv) < 0.5 and age is not None and age <= thr:
+            snap.setdefault("plug_off", {})[dev] = {"name": dname}
+        if age is not None and age <= thr:
+            continue
+        if tmpl in _LORA:
+            x = snap.setdefault("lora_stale", {}).setdefault(dev, {"name": dname, "age_s": age, "thr": thr})
+            if age is None or (x["age_s"] is not None and age > x["age_s"]):
+                x["age_s"] = age
+            x["thr"] = max(x["thr"], thr)
+            if key == "rssi_dbm" and lv is not None:
+                x["rssi"] = float(lv)
+            continue
+        snap["stale"].setdefault(dev, []).append(key)
+        snap.setdefault("stale_thr", {})[dev] = max(snap.get("stale_thr", {}).get(dev, 0), thr)
+    if (snap.get("lora_stale")):   # 最后一次 RSSI（可能已超出 10 min 窗口）
+        for dev, x in snap["lora_stale"].items():
+            if "rssi" not in x:
+                r_ = c.execute("SELECT t.value FROM telemetry t JOIN point p ON p.id = t.point_id JOIN device d ON d.id = p.device_id "
+                               "WHERE d.station_id = %s AND d.code = %s AND p.key = 'rssi_dbm' AND t.time > now() - interval '24 hours' "
+                               "ORDER BY t.time DESC LIMIT 1", (ctx["id"], dev)).fetchone()
+                if r_:
+                    x["rssi"] = float(r_[0])
 
 
 def open_alarms(c, ctx: dict) -> dict[tuple[str, str], int]:
@@ -323,9 +440,9 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
                       (a["severity"], a["title"], a["desc"], a["value"], a["threshold"], open_rows[(rule, subj)]))
         else:
             c.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, value, threshold, "
-                      "started_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now())",
+                      "started_at, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s)",
                       (ctx["tenant"], ctx["id"], rule, subj, a["severity"], a["title"], a["desc"], a["value"],
-                       a["threshold"]))
+                       a["threshold"], RULE_MODULE.get(rule, "aircomp")))
             log.info("alarm open %s/%s: %s %s", rule, subj, a["title"], a["desc"])
     for k, aid in open_rows.items():
         if k not in active and now_mono - last_true.get(k, 0) >= CLEAR_AFTER_S:
@@ -373,8 +490,8 @@ class Worker:
                         return
                     ctx = station_ctx(c, *st)
                     res = compute(c, ctx, self.cfg, self.cache)
-                    c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result) VALUES (%s, %s, %s, %s)",
-                              (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res)))
+                    c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result, module) "
+                              "VALUES (%s, %s, %s, %s, 'aircomp')", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res)))
                     c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
                               (ctx["id"],))
             except Exception:  # noqa: BLE001  一个站出错不影响其他站
@@ -394,8 +511,8 @@ class Worker:
                     open_rows = open_alarms(c, ctx)
                     for k in open_rows:          # 进程重启后，已开的告警也要先满 30 s 不成立才恢复
                         lt.setdefault(k, _time.monotonic())
-                    active = diag.eval_alarms(alarm_snapshot(c, ctx, self.rules["rules"], self.latest.get(st)),
-                                              self.rules["rules"], set(open_rows))
+                    rules = rules_for(self.rules, ctx["code"])
+                    active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
                     apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic())
             except Exception:  # noqa: BLE001
                 log.exception("alarms %s/%s failed", *st)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
@@ -18,7 +18,10 @@ import yaml
 GOOD, UNCERTAIN, BAD, BAD_OPEN, BAD_OVER, BAD_COMM, STALE = (
     "GOOD", "UNCERTAIN", "BAD", "BAD_OPEN", "BAD_OVER", "BAD_COMM", "STALE")
 
-REG_COUNT = {"float32": 2, "uint16": 1}
+REG_COUNT = {"float32": 2, "uint16": 1, "int16": 1}
+# 字节序简写（方案 3.2：寄存器内字节序、跨寄存器字序分开）。float32 的 4 个字节记为 A B C D（A 最高位）
+BYTE_ORDERS = {"ABCD": ("big", "big"), "CDAB": ("little", "big"), "BADC": ("big", "little"), "DCBA": ("little", "little")}
+BAD_CONFIG = "BAD_CONFIG"
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,9 @@ class Point:
     scale: float = 1.0
     convert: dict | None = None
     counter: bool = False
+    expected_interval_s: float | None = None   # 预期上报周期（stale 判定 = max(60, 3 × 周期)，方案 v3 修订 §3.4）
+    field: str | None = None                   # 推送型（LoRa）：解码后 JSON 里的字段名
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -38,6 +44,7 @@ class Poll:
     start: int
     count: int
     points: tuple[Point, ...]
+    interval_s: float = 1.0                    # 轮询周期；缺省 = 网关周期
 
 
 @dataclass
@@ -47,6 +54,9 @@ class Template:
     byte_order: str
     polls: list[Poll]
     points: dict[str, Point] = field(default_factory=dict)
+    transport: str = "modbus"                  # modbus（轮询）/ lorawan（推送）/ miot（小米插座，轮询）
+    params: dict = field(default_factory=dict) # 模板级参数（型号、手册版本、解码器等，原样带出）
+    interval_s: float | None = None            # 非 Modbus 轮询型模板的轮询周期（miot）
 
 
 @dataclass
@@ -55,6 +65,16 @@ class Device:
     bus: str
     unit_id: int
     template: Template
+    params: dict = field(default_factory=dict) # 实例参数：dev_eui、host 等（站点 YAML 里 devices[] 的其余字段）
+
+    def interval(self, p: Point) -> float:
+        """测点预期周期：测点显式给出 > 所在轮询的周期 > 模板周期 > 1 s。"""
+        if p.expected_interval_s:
+            return float(p.expected_interval_s)
+        for pl in self.template.polls:
+            if p in pl.points:
+                return pl.interval_s
+        return float(self.template.interval_s or 1)
 
 
 @dataclass
@@ -64,6 +84,7 @@ class Site:
     devices: list[Device]
     simulator: dict
     cfg_version: str
+    data_source: str = "field"                 # simulated（模拟器）/ field（真机）；只影响显示，链路完全相同
 
 
 # ---------- 编解码 ----------
@@ -97,6 +118,9 @@ def decode(t: Template, p: Point, regs: list[int]) -> tuple[float | None, str]:
         if math.isnan(raw) or math.isinf(raw):
             return None, BAD
         return raw * p.scale, GOOD
+    if p.type == "int16":
+        raw = regs[0] - 0x10000 if regs[0] & 0x8000 else regs[0]
+        return raw * p.scale, GOOD
     if p.type == "uint16":
         raw = regs[0]
         c = p.convert
@@ -117,6 +141,9 @@ def encode(t: Template, p: Point, value: float) -> list[int]:
     """工程值 → 寄存器（模拟器用）。"""
     if p.type == "float32":
         return _float32_to_regs(value / p.scale, t.word_order, t.byte_order)
+    if p.type == "int16":
+        raw = max(-0x8000, min(0x7FFF, round(value / p.scale)))
+        return [raw & 0xFFFF]
     if p.type == "uint16":
         c = p.convert
         if c and c["kind"] == "ma_linear":
@@ -131,27 +158,47 @@ def encode(t: Template, p: Point, value: float) -> list[int]:
 
 # ---------- 加载 ----------
 
+def parse_byte_order(bo) -> tuple[str, str]:
+    """byte_order：字符串 ABCD / CDAB / BADC / DCBA，或 {word: big|little, byte: big|little}。返回 (word, byte)。"""
+    if bo is None:
+        return "big", "big"
+    if isinstance(bo, str):
+        if bo.upper() not in BYTE_ORDERS:
+            raise ValueError(f"unknown byte_order {bo!r} (ABCD / CDAB / BADC / DCBA)")
+        return BYTE_ORDERS[bo.upper()]
+    return bo.get("word", "big"), bo.get("byte", "big")
+
+
 def _load_templates(doc: dict) -> dict[str, Template]:
     out = {}
     for name, td in doc["templates"].items():
-        bo = td.get("byte_order", {})
-        pts = {pd["key"]: Point(key=pd["key"], addr=int(pd["addr"]), type=pd["type"],
+        word, byte = parse_byte_order(td.get("byte_order"))
+        pts = {pd["key"]: Point(key=pd["key"], addr=int(pd.get("addr", -1)), type=pd.get("type", "float32"),
                                 unit=pd.get("unit", ""), scale=float(pd.get("scale", 1.0)),
-                                convert=pd.get("convert"), counter=bool(pd.get("counter", False)))
+                                convert=pd.get("convert"), counter=bool(pd.get("counter", False)),
+                                expected_interval_s=pd.get("expected_interval_s"), field=pd.get("field"),
+                                note=pd.get("note", ""))
                for pd in td["points"]}
+        transport = td.get("transport", "modbus")
         polls = []
-        for pl in td["polls"]:
+        for pl in td.get("polls", []):
             start, count = int(pl["start"]), int(pl["count"])
             inside = tuple(p for p in pts.values()
                            if p.addr >= start and p.addr + REG_COUNT[p.type] <= start + count)
-            polls.append(Poll(fc=int(pl["fc"]), start=start, count=count, points=inside))
-        covered = {p.key for pl in polls for p in pl.points}
-        missing = set(pts) - covered
-        if missing:
-            raise ValueError(f"template {name}: points not covered by any poll: {missing}")
-        out[name] = Template(name=name, word_order=bo.get("word", "big"),
-                             byte_order=bo.get("byte", "big"), polls=polls, points=pts)
+            polls.append(Poll(fc=int(pl["fc"]), start=start, count=count, points=inside,
+                              interval_s=float(pl.get("interval_s", 1))))
+        if transport == "modbus":
+            covered = {p.key for pl in polls for p in pl.points}
+            missing = set(pts) - covered
+            if missing:
+                raise ValueError(f"template {name}: points not covered by any poll: {missing}")
+        params = {k: v for k, v in td.items() if k not in ("byte_order", "points", "polls", "transport", "interval_s")}
+        out[name] = Template(name=name, word_order=word, byte_order=byte, polls=polls, points=pts,
+                             transport=transport, params=params, interval_s=td.get("interval_s"))
     return out
+
+
+_DEV_KEYS = ("id", "bus", "unit_id", "template", "byte_order")
 
 
 def load_site(path: str | Path) -> Site:
@@ -161,9 +208,21 @@ def load_site(path: str | Path) -> Site:
     pm_path = path.parent / site["pointmap"]
     pm_bytes = pm_path.read_bytes()
     templates = _load_templates(yaml.safe_load(pm_bytes))
-    devices = [Device(id=d["id"], bus=d["bus"], unit_id=int(d["unit_id"]),
-                      template=templates[d["template"]]) for d in site["devices"]]
+    devices = []
+    for d in site["devices"]:
+        t = templates[d["template"]]
+        if d.get("byte_order") is not None:   # 实例覆盖字节序（同型号不同固件 / 手册版本可能不同，真机抓包核验）
+            w, b = parse_byte_order(d["byte_order"])
+            t = replace(t, word_order=w, byte_order=b)
+        devices.append(Device(id=d["id"], bus=d["bus"], unit_id=int(d.get("unit_id", 0)), template=t,
+                              params={k: v for k, v in d.items() if k not in _DEV_KEYS}))
     # 配置版本 = 两份文件内容的哈希，随每条采样上报（方案 3.5 cfg_version）
     cfg_version = hashlib.sha256(site_bytes + b"\0" + pm_bytes).hexdigest()[:12]
-    return Site(gateway=site["gateway"], buses={b["id"]: b for b in site["buses"]},
-                devices=devices, simulator=site.get("simulator", {}), cfg_version=cfg_version)
+    buses = {}
+    for b in site["buses"]:
+        b = dict(b)
+        # 旧写法 transport: tcp → 驱动 modbus_tcp（驱动注册表见 newco/drivers.py）
+        b.setdefault("driver", {"tcp": "modbus_tcp", "rtu": "modbus_rtu"}.get(b.get("transport", ""), b.get("transport")))
+        buses[b["id"]] = b
+    return Site(gateway=site["gateway"], buses=buses, devices=devices, simulator=site.get("simulator", {}),
+                cfg_version=cfg_version, data_source=site.get("data_source", "field"))

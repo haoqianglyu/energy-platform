@@ -1,0 +1,83 @@
+# 实验台空压站（无锡实验室 st-lab-01）—— 网关 gw-lab-01「树莓派 5（实验台）」。
+# 设备按实际采购（lab/purchase/实验采购清单_详细参数.xlsx「下单汇总」）建模；协议、地址、寄存器按真实规格。
+#
+# data_source: simulated —— 现在由 newco.sim_lab 模拟（compose 服务 simulator-lab），数据走真实链路
+#   collector（驱动注册表 + RTU）→ mosquitto → ingest → timescaledb → api；页面常驻「模拟数据」标识。
+# 真机到货后切换（README「实验台：模拟 → 真机」）：
+#   1. data_source: field
+#   2. rs485-a: link: serial, port: /dev/rs485-a（删 host / port 数字）；串口参数按实物核验
+#   3. lora: host 改成树莓派本地 mosquitto（127.0.0.1），username 改 UG65 专用账号
+#   4. miot: link: miio，plug-c1 填 host / token_env
+#   5. 树莓派上跑 collector（不再起 simulator-lab / collector-lab）
+pointmap: pointmap.yaml
+data_source: simulated
+
+gateway: { id: gw-lab-01, tenant: t-demo, site: st-lab-01, poll_interval_s: 1,
+           ns_time_synced: true }   # UG65 已对时（真机：确认 UG65 NTP 同步后才设 true，否则 LoRa 样本记 UNSYNCED）
+
+buses:
+  # 一条 RS485 总线：电表 + 8CH + 温湿度大气压，9600 8N1（温湿度出厂 4800 / 地址 1，到货先改，见 README）。
+  # 模拟：RTU 帧走 TCP（和串口上的报文逐字节相同）；也可用 socat 伪串口：link: serial, port: /tmp/ttyV0
+  - { id: rs485-a, driver: modbus_rtu, link: tcp, host: simulator-lab, port: 5021,
+      baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
+  # 真机：
+  # - { id: rs485-a, driver: modbus_rtu, link: serial, port: /dev/rs485-a, baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
+
+  # LoRaWAN：UG65 内置 NS → MQTT。模拟：云端 broker 上 ug65-lab-01 账号发、gw-lab-01 账号收；
+  # 真机：树莓派本地 mosquitto（只监听局域网的独立 listener，UG65 专用账号，ACL 只许 UG65 写上行主题）
+  - { id: lora, driver: lorawan_ug65, host: mosquitto, port: 1883, topic: lora/ug65-lab-01/uplink,
+      client_id: gw-lab-01-lora, username: gw-lab-01, password_env: MQTT_PASSWORD }
+
+  # 小米智能插座 4（Wi-Fi，局域网）：一期只读开关状态
+  - { id: miot, driver: miot_plug, link: sim, host: simulator-lab, port: 5022, timeout_s: 1.0 }
+
+devices:
+  - { id: ai8-lab,  bus: rs485-a, unit_id: 1, template: waveshare_ai8ch }   # 出厂地址 1
+  - { id: env-1,    bus: rs485-a, unit_id: 2, template: rika_thp }          # 出厂 1 / 4800 → 改成 2 / 9600
+  - { id: meter-c1, bus: rs485-a, unit_id: 3, template: ddsu666, byte_order: ABCD }   # 地址可配（真表出厂 1 或 3）；字节序 ABCD / CDAB
+  - { id: em300-1,  bus: lora, template: em300_th,       dev_eui: 24e124136d4a0001, name: EM300-TH-01, rssi0: -71 }
+  - { id: uc100-1,  bus: lora, template: uc100_rika_thp, dev_eui: 24e124445d1a0002, name: UC100-01,    rssi0: -86 }
+  - { id: plug-c1,  bus: miot, template: xiaomi_plug4, host: 192.168.1.60, token_env: PLUG_C1_TOKEN }
+
+simulator:
+  seed: 11
+  step_s: 0.2
+  timezone: Asia/Shanghai
+  warmup_s: 300
+  listen: { link: tcp, port: 5021 }        # 或 { link: serial, port: /tmp/ttyV1, baudrate: 9600 }
+  plug_http_port: 5022
+  tank_l: 12.0                             # 机组自带储气罐
+  pipe_l: 0.4                              # 6 m 弹簧气管（内径约 5 mm）+ 调压过滤器 + 分气块（估算）
+  p_init_mpa: 0.62
+  energy_init_kwh: 12.0
+  psu_w: 14.0                              # 24 V 导轨电源 HDR-60-24 常驻负载（8CH、温湿度、UC100 等），10–20 W
+  psu_pf: 0.55
+  regulator_set_mpa: 0.85                  # 调压过滤器 AFR2000：缺省全开（≥ 停机压力），两只变送器读数 ≈ 罐压
+  hose_drop_mpa_at_60lpm: 0.012
+  manifold_drop_mpa_at_60lpm: 0.006
+  leak_lpm_at_0_7: 0.35                    # 泄漏真值（自由空气 L/min @ 0.7 MPa），接头 / 快插少量泄漏
+  compressor:                              # 德力西 DLX-ACC6024：600 W、12 L、0.8 MPa、无油、启停式
+    start_mpa: 0.50                        # 压力开关启动（约 0.5）
+    stop_mpa: 0.80                         # 压力开关停机（约 0.8）
+    fad_lpm_at_0: 46.0                     # 自由空气排气量（0 MPa 时，L/min）—— 假设，铭牌 / 实测待核对
+    fad_drop_per_mpa: 0.45                 # 排气量随罐压下降：0.5 MPa ≈ 35.7、0.8 MPa ≈ 29.4 L/min
+    run_kw_at_start: 0.55
+    run_kw_at_stop: 0.60
+    inrush_kw: 1.6                         # 启动冲击（叠加在运行功率上，指数衰减）
+    inrush_tau_s: 0.35
+    pf_run: 0.80
+  usage:                                   # 球阀 + 消音器放气（模拟用气）；夜间不用气 → 停机保压段
+    day_start_h: 7.5
+    day_end_h: 22.5
+    mean_gap_s: 240
+    open: [0.05, 0.25]                     # 开度（0–1）
+    dur_s: [8, 75]
+    big_prob: 0.012                        # 偶尔开大（> 空压机产气），罐压会跌到 0.45 以下
+    big_open: [0.55, 0.9]
+    big_s: [20, 60]
+    valve_lpm_full_at_0_7: 120.0           # 全开时 0.7 MPa 下的放气量（自由空气 L/min），按绝压线性
+  ug65:
+    topic: lora/ug65-lab-01/uplink
+    client_id: ug65-lab-01-sim
+    gateway_eui: 24e124fffef0a165
+    loss_pct: 3.5                          # 空口丢包 2–5%

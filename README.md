@@ -99,6 +99,74 @@ api 进程里有一个后台线程（`newco/diag_task.py`；`DIAG_WORKER=0` 关�
 模拟器夜间 00:00–06:00（站时区墙钟）用气降到接近 0，只剩泄漏，用来验证泄漏估算；`SIM_LEAK_M3MIN` 可改泄漏量
 （api 侧的真值读 `config/site-sim.yaml`，改环境变量后真值对比不准）。
 
+## 实验台模拟（无锡实验室 st-lab-01，11-12）
+
+按实际采购的设备（`lab/purchase/实验采购清单_详细参数.xlsx`「下单汇总」）和真实协议模拟，数据走和真机完全相同的链路：
+`simulator-lab`（RS485 从站 + 插座 + UG65）→ `collector-lab`（gw-lab-01，驱动注册表）→ mosquitto → ingest → db → api。
+所有设备 / 测点为「已接入（模拟）」，页头和工艺图常驻「模拟数据」。真机到货后只换数据源（见下文「模拟 → 真机」）。
+
+| 设备 | 协议 / 地址 | 寄存器 / 字段 | 周期 | 测点 |
+|---|---|---|---|---|
+| 正泰 DDSU666.004 单相表 `meter-c1` | RS485 Modbus-RTU 9600 8N1，**地址 3**（可配；真表出厂可能 1 或 3） | FC3 float32：0x2000 U、0x2002 I、0x2004 P kW、0x2006 Q、0x200A PF、0x200E F、0x4000 有功总电能；0x2008 保留不读；字节序 ABCD（站点 YAML `byte_order: CDAB` 可改） | 1 s / 电能 60 s | u i p_total q_total pf_total freq energy_imp_kwh |
+| 微雪 8CH 模拟量 `ai8-lab` | 同总线，地址 1 | FC4 0x0000–0x0007 电流 µA（mA = raw/1000）；CH1 = PM300 #1、CH2 = PM300 #2（0–1.6 MPa）；< 3.8 mA → BAD_OPEN | 1 s | p_tank p_outlet |
+| 建大仁科温湿度大气压 `env-1` | 同总线，**模拟为地址 2 / 9600**（真机出厂 1 / 4800，到货先改） | FC3 0x0000 湿度×10、0x0001 温度×10（有符号）、0x0002 大气压 kPa×10（**待核对**） | 10 s | rh_pct temp_c p_atm_kpa |
+| 星纵 EM300-TH `em300-1` | LoRaWAN CN470 → UG65 内置 NS → MQTT | 解码字段 temperature / humidity / battery（缺省按 TLV 自己解），rssi / snr 取 rxInfo | 60 s | temp_c rh_pct battery_pct rssi_dbm snr_db |
+| 星纵 UC100 `uc100-1` + 建大仁科 #2 `env-2` | LoRaWAN（UC100 作 Modbus 主站只读 FC3） | modbus_chn_1..3 原始值 ×0.1（**待核对**） | 30 s | temp_c rh_pct p_atm_kpa rssi_dbm snr_db（measures → env-2） |
+| 小米智能插座 4 `plug-c1` | Wi-Fi 局域网 MIoT（模拟：HTTP） | switch_on（siid 2 / piid 1，**待核对**）；一期只读、不控制 | 10 s | power_on |
+| 德力西 DLX-ACC6024 `dlx-c1` | 无通信，功率由电表看 | 启停式 0.5 / 0.8 MPa，0.55–0.6 kW + 启动冲击，12 L + 0.4 L 管路；电表后还有 24 V 电源约 14 W 常驻 | — | — |
+
+模拟物理（`newco/sim_lab.py`，参数在 `config/site-lab.yaml:simulator`）：压力开关启停、排气量随压力下降（46 L/min × (1 − 0.45 p)，**假设**）、
+球阀 + 消音器随机放气（白天，偶尔开大使压力跌破 0.45）、夜间不用气（保压段）、泄漏真值 0.35 L/min @ 0.7 MPa、LoRa 丢包 3.5%、RSSI 随机游走。
+
+### 故障注入
+
+```bash
+docker compose exec simulator-lab python -m newco.sim_lab fault ai8_ch1_open=1   # 8CH CH1 断线（→「压力变送器 #1 断线」严重）
+docker compose exec simulator-lab python -m newco.sim_lab fault plug_off=1       # 插座断电（→「空压机插座断电」）
+docker compose exec simulator-lab python -m newco.sim_lab fault lora_offline=em300-1   # EM300 停发，180 s 后「LoRa 设备离线」
+docker compose exec simulator-lab python -m newco.sim_lab fault lora_loss_pct=30 valve_pct=80 meter_silent=1   # 丢包率 / 球阀开度 / 电表不应答
+docker compose exec simulator-lab python -m newco.sim_lab fault clear            # 全部恢复；fault show 查看
+```
+
+### 网关（collector）：驱动注册表 + RTU
+
+- `newco/drivers.py`：`DRIVERS = {modbus_tcp, modbus_rtu, miot_plug, lorawan_ug65}`；总线写 `driver:`（旧写法 `transport: tcp` 仍兼容）。
+  `modbus_rtu` 的 `link: serial`（`/dev/rs485-a`，或 socat 伪串口）/ `link: tcp`（RTU 帧走 TCP，模拟器和透传串口服务器用）。
+  FC3/FC4 白名单在发送入口，拒绝时不建连接、不发报文（有单测）。单条总线配置错只让该总线测点报 `BAD_CONFIG`。
+- 每条轮询总线一个线程；按 `polls[].interval_s` 只读到期的 poll（压力 / 电表 1 s、温湿度 10 s、电能 60 s）；每拍只发本拍新完成的读数，
+  迟到结果丢弃不补旧值；从站连续失败 3 次降频到 30 s。seq 只由核心线程分配，一条消息 = 一个批次。
+- LoRa（推送型）：订阅 UG65 上行，按 `(DevEUI, fCnt)` 去重、fCnt 回退视为重新入网；每条上行自成一个 sample（时间 = UG65 接收时间，
+  `time_source: ns`），不会把旧值当新观测重发；ingest 另按「测点 + 样本时间」去重（推送型比已写入还旧的直接丢）并校验批次 seq 边界。
+- 伪串口联调：`socat -d -d pty,raw,echo=0,link=/tmp/ttyV0 pty,raw,echo=0,link=/tmp/ttyV1`，模拟器 `listen: {link: serial, port: /tmp/ttyV1}`，
+  collector `link: serial, port: /tmp/ttyV0`。
+
+### 平台侧
+
+- 表结构只按方案 v3 修订加 6 列（`90-generic.sql`）：`point.expected_interval_s / measures_device_id`、`device.device_type / template`、
+  `diag_result.module`、`alarm.module`（平台级规则写 `platform`）。key 字典冻结在 `newco/device_types.py`（新增 rssi_dbm、snr_db、power_on）。
+- 测点超时：阈值 = `max(60, 3 × expected_interval_s)`（方案 v3 修订；任务原文写 3×，1 s 测点按 60 s 下限不变）；候选改为 status = active。
+  孪生 / latest 的离线判定也按测点周期（`max(15, 3 × 周期)`）。
+- 告警：实验台 `pressure_low` 0.45 MPa（PT-2，站级覆盖 `alarm-rules.yaml:stations`）、`sensor_open`（BAD_OPEN / BAD_OVER）、`point_stale`、
+  `lora_offline`（LoRa 设备 3 × 上报周期无上行；零星丢包不触发）、`plug_off`、`gateway_offline`。
+- 诊断（启停机口径，`diag_result.start_stop`，总览「启停机诊断」卡）：运行率、启停次数、平均充气时间、12 L 充气法排气量（下限）、
+  比功率估算、停机保压段压降法泄漏（5 min 滑动窗口取最平缓，上限），附假设和模拟真值。
+- 站点顺序 / 默认站 / 模拟标记在 `config/stations.yaml`（修订版不允许再加列，所以不用 sort_order 列）：实验台排第一、为默认站；
+  分厂 / 站名不再带「（模拟）」，选择器上用「模拟」徽标。实验台是否模拟看 `site-lab.yaml:data_source`。
+- 2D / 3D：`config/twin/st-lab-01.json`（`models3d: lab`）；新图元在 `web/src/twin/labModels3d.js`（通用低模，坐标约 2.5 : 1 放大）。
+
+### 模拟 → 真机（到货后）
+
+1. **温湿度变送器先改地址 / 波特率**（出厂地址 1、4800，和 8CH 地址 1 冲突）：总线上**只接这一只**，用厂家调试软件或 `mbpoll`：
+   `mbpoll -m rtu -b 4800 -P none -a 1 -t 4 -r 2001 /dev/rs485-a 2`（地址寄存器 0x07D0 → 2），再
+   `mbpoll -m rtu -b 4800 -P none -a 2 -t 4 -r 2002 /dev/rs485-a 2`（波特率寄存器 0x07D1，2 = 9600），断电重启后用 9600 / 地址 2 读一次确认。
+   寄存器地址按说明书核对（这是仅有的一次写操作，在平台之外做；平台驱动只读）。
+2. 电表从 DL/T645 切到 Modbus-RTU，设地址 3、9600 8N1；抓报文对照屏显确定字节序（ABCD / CDAB），不对就改 `byte_order`。
+3. 8CH：确认 CH1/CH2 为 4–20 mA 模式；信号发生器打 4 / 12 / 20 mA 看原始值；拔线看读数（< 3.8 mA 判断线的阈值按实测改）。
+4. `config/site-lab.yaml`：`data_source: field`；`rs485-a` 改 `link: serial, port: /dev/rs485-a`；`lora` 的 host 改树莓派本地 mosquitto、
+   账号改 UG65 专用；`miot` 改 `link: miio` 并配 token（`pip install python-miio`）；UG65 对时确认后保留 `ns_time_synced: true`。
+5. 树莓派上跑 `python -m newco.collector config/site-lab.yaml`（MQTT_HOST 指向云端），云端停 `simulator-lab` / `collector-lab`，
+   重新部署 api（读到 `data_source: field` 后「模拟数据」标识自动消失）。
+
 ## 目录结构
 
 ```
@@ -198,7 +266,7 @@ AI 节能示范项目 (t-demo，原「演示集团」)
  │   └─ 3 号空压站（模拟）(st-demo-03) ── 网关 gw-sim-03（未部署）   只有结构和设备，测点 pending，不接数据
  │       └─ c1 90 kW 变频、c2 90 kW 定频、meter-c1/c2、ai8-01
  └─ 无锡实验室 (factory)
-     └─ 实验台空压站 (st-lab-01) ── 网关 gw-lab-01「树莓派 5（实验台）」     测点全部 pending（未接入）
+     └─ 实验台空压站 (st-lab-01) ── 网关 gw-lab-01「树莓派 5（实验台）」     已接入（模拟，见「实验台模拟」）
          ├─ dlx-c1     德力西 DLX-ACC6024 无油空压机（0.6 kW，12 L，单相，启停式 0.5 / 0.8 MPa）
          ├─ meter-c1   正泰 DDSU666 单相电表（Modbus RTU）：u、i、p_total、pf_total、freq、energy_imp_kwh
          ├─ ai8-lab    微雪 8CH 模块：CH1 p_tank、CH2 p_outlet（各接一台 PM300）

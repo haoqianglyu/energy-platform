@@ -34,6 +34,8 @@ services:
       - ./deploy/db/init/50-auth.sql:/docker-entrypoint-initdb.d/50-auth.sql:ro
       - ./deploy/db/init/60-lab-station.sql:/docker-entrypoint-initdb.d/60-lab-station.sql:ro
       - ./deploy/db/init/70-org-tree.sql:/docker-entrypoint-initdb.d/70-org-tree.sql:ro
+      - ./deploy/db/init/80-simple-test-logins.sql:/docker-entrypoint-initdb.d/80-simple-test-logins.sql:ro
+      - ./deploy/db/init/90-generic.sql:/docker-entrypoint-initdb.d/90-generic.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -50,6 +52,8 @@ services:
       MQTT_INGEST_PASSWORD: ${MQTT_INGEST_PASSWORD:?}
       MQTT_GATEWAY_PASSWORD: ${MQTT_GATEWAY_PASSWORD:?}
       MQTT_GW_SIM_02_PASSWORD: ${MQTT_GW_SIM_02_PASSWORD:?}
+      MQTT_GW_LAB_01_PASSWORD: ${MQTT_GW_LAB_01_PASSWORD:?}
+      MQTT_UG65_LAB_01_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
     entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
     volumes:
       - ./deploy/mosquitto:/mosquitto/config:ro
@@ -142,6 +146,37 @@ services:
     depends_on: [simulator-02, mosquitto]
     mem_limit: 80m
 
+  # ---- 实验台（st-lab-01）：模拟器（RS485 RTU 从站 ×3 + 插座 + UG65 上行）+ 网关 gw-lab-01（config/site-lab.yaml） ----
+  # 真机到货后：collector 搬到树莓派（同一份 site-lab.yaml，改 link / host），这两个服务停掉（README「模拟 → 真机」）
+  simulator-lab:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.sim_lab", "config/site-lab.yaml"]
+    environment:
+      SIM_SPEED: ${SIM_SPEED:-1}
+      SIM_STATE_PATH: /data/sim-state.json
+      SIM_FAULTS_PATH: /data/faults.json      # 故障注入：docker compose exec simulator-lab python -m newco.sim_lab fault ai8_ch1_open=1
+      UG65_MQTT_USER: ug65-lab-01
+      UG65_MQTT_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
+    stop_grace_period: 3s
+    volumes:
+      - sim-lab-state:/data
+    depends_on: [mosquitto]
+    mem_limit: 80m
+
+  collector-lab:
+    <<: *app
+    profiles: [sim]
+    command: ["python", "-m", "newco.collector", "config/site-lab.yaml"]
+    stop_grace_period: 10s
+    environment:
+      MQTT_PASSWORD: ${MQTT_GW_LAB_01_PASSWORD:?}
+      STATE_PATH: /data/collector-state.json
+    volumes:
+      - collector-lab-state:/data
+    depends_on: [simulator-lab, mosquitto]
+    mem_limit: 80m
+
 volumes:
   pgdata:
   mqttdata:
@@ -150,3 +185,5 @@ volumes:
   collector-02-state:
   sim-state:
   sim-02-state:
+  sim-lab-state:
+  collector-lab-state:

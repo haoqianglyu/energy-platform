@@ -22,3 +22,17 @@ topic write v1/t-demo/st-demo-02/gw-sim-02/status
 topic write v1/t-demo/st-demo-02/gw-sim-02/health
 topic write v1/t-demo/st-demo-02/gw-sim-02/event
 topic read v1/t-demo/st-demo-02/gw-sim-02/ack
+
+# 实验台网关（树莓派 5）gw-lab-01：上行同上；另外订阅 UG65 的 LoRa 上行（模拟时在云端 broker 上，真机在树莓派本地 broker）
+user gw-lab-01
+topic write v1/t-demo/st-lab-01/gw-lab-01/telemetry
+topic write v1/t-demo/st-lab-01/gw-lab-01/telemetry/backfill
+topic write v1/t-demo/st-lab-01/gw-lab-01/status
+topic write v1/t-demo/st-lab-01/gw-lab-01/health
+topic write v1/t-demo/st-lab-01/gw-lab-01/event
+topic read v1/t-demo/st-lab-01/gw-lab-01/ack
+topic read lora/ug65-lab-01/uplink
+
+# 模拟的星纵 UG65（内置 NS）：只能写自己的上行主题，没有任何下行 / 读权限（方案 v3 修订 §3.5）
+user ug65-lab-01
+topic write lora/ug65-lab-01/uplink

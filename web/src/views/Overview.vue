@@ -9,10 +9,30 @@ import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
 
 const o = overview
-const STATE = { LOAD: '加载', UNLOAD: '卸载', STOP: '停机', UNKNOWN: '未知' }
+const STATE = { LOAD: '加载', UNLOAD: '卸载', RUN: '运行', STOP: '停机', UNKNOWN: '未知' }
 const SEV = { critical: '严重', warning: '警告', info: '提示' }
 // 本站测点都还没接入（实验台等新站）：各卡片和曲线显示「等待接入」，不显示 0 或报错
 const pending = computed(() => o.value?.site?.status === 'pending')
+// 模拟站（实验台模拟、华东模拟厂）：设备「已接入（模拟）」，数据来自模拟器但走真实采集链路
+const simulated = computed(() => !!o.value?.site?.simulated)
+// 启停式机（实验台无油机）诊断：diag.start_stop
+const ss = computed(() => o.value?.diag?.start_stop || null)
+const ssRows = computed(() => {
+  const x = ss.value
+  if (!x) return []
+  const t = x.sim_truth
+  return [
+    { k: '运行率', v: fmt(x.run_pct, 1), u: '%', note: `运行 ${Math.round((x.run_s || 0) / 60)} min / 近 1 h` },
+    { k: '启停次数', v: String(x.starts ?? '—'), u: '次', note: `折合 ${fmt(x.starts_per_h, 1)} 次/h` },
+    { k: '平均充气时间', v: fmt(x.avg_fill_s, 0), u: 's', note: `0.50 → 0.80 MPa，完整运行段 ${x.fills} 个` },
+    { k: '排气量（充气法）', v: fmt(x.fad_fill_lpm, 1), u: 'L/min', est: true, note: `V·ΔP/P_atm/t，下限${t ? ` · 模拟真值 ≈ ${t.fad_lpm_at_0_65} L/min` : ''}` },
+    { k: '比功率', v: fmt(x.sp?.value, 1), u: 'kW/(m³/min)', est: true, note: `运行平均 ${fmt(x.run_kw_avg, 3)} kW ÷ ${x.sp?.basis || ''}` },
+    { k: '泄漏（保压段压降法）', v: x.leak ? fmt(x.leak.q_lpm, 2) : '—', u: 'L/min', est: true,
+      note: x.leak ? `${fmt(x.leak.dpdt_mpa_per_min * 1000, 1)} kPa/min @ ${fmt(x.leak.p_avg_mpa, 2)} MPa · 占排气 ${fmt(x.leak.share_of_fad_pct, 1)}%${t ? ` · 真值 ${t.leak_lpm} L/min` : ''}`
+        : '近 1 h 没有足够长的停机保压段（≥ 5 min）' },
+    { k: '启动冲击 / 常驻负载', v: fmt(x.peak_kw, 2), u: 'kW', note: `停机时电表 ${fmt((x.base_kw || 0) * 1000, 0)} W（24 V 电源等）` },
+  ]
+})
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '采集模块', sensor: '传感器', other: '其他' }
 const devices = computed(() => (o.value?.devices || []).map((d) => ({
   ...d, kindName: KIND[d.kind] || d.kind,
@@ -36,9 +56,11 @@ const kpis = computed(() => {
   const tr = (key, lower, color, name) => ({ spark: H.map((h) => h[key]), arrow: trendArrow(H, key, lower), color, sparkLabel: `${name}近 ${H.length} 小时趋势` })
   const a = k.alarms
   return [
-    { label: '今日用电', value: fmt(k.energy_today_kwh, 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...tr('kwh', true, 'var(--q-power)', '每小时用电') },
+    { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...tr('kwh', true, 'var(--q-power)', '每小时用电') },
     { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--q-power)', '每小时比功率') },
-    { label: '加载率', value: fmt(k.load_rate_pct, 0), unit: '%', sub: '近 1 h · 运行机组平均', ...tr('load_rate', false, 'var(--ink-2)', '每小时加载率') },
+    ss.value
+      ? { label: '运行率', value: fmt(ss.value.run_pct, 0), unit: '%', sub: `近 1 h · 启停 ${ss.value.starts} 次 · 平均充气 ${fmt(ss.value.avg_fill_s, 0)} s` }
+      : { label: '加载率', value: fmt(k.load_rate_pct, 0), unit: '%', sub: '近 1 h · 运行机组平均', ...tr('load_rate', false, 'var(--ink-2)', '每小时加载率') },
     { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
     // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
     { label: '告警', value: String(a.active ?? 0), unit: '条活动', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
@@ -46,7 +68,7 @@ const kpis = computed(() => {
 })
 
 const machines = computed(() => (o.value?.machines || []).map((m) => {
-  const cls = { LOAD: 'load', UNLOAD: 'unload', STOP: 'off' }[m.state] || 'off'
+  const cls = { LOAD: 'load', RUN: 'load', UNLOAD: 'unload', STOP: 'off' }[m.state] || 'off'
   let extra = `今日运行 ${fmt(m.run_h_today, 1)} h`
   if (m.role === '调节') extra = `加卸载 ${m.cycles_1h} 次/h`
   if (m.state === 'STOP' && m.stopped_since) extra = `已停机 ${duration(now.value - Date.parse(m.stopped_since))}`
@@ -135,12 +157,24 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
         <div v-else-if="pending" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
       </section>
 
-      <section v-if="pending" class="panel p-devs">
-        <div class="ph"><h2>接入清单</h2><span class="ph-sub">测点已建好，网关上报后自动变为已接入</span></div>
+      <section v-if="ss" class="panel p-ss">
+        <div class="ph"><h2>启停机诊断</h2><span class="tag-est">估算</span><span class="ph-sub">近 1 h · 无油机启停式（无加卸载）</span></div>
+        <dl class="ss-list">
+          <div v-for="r in ssRows" :key="r.k" class="ss-row">
+            <dt>{{ r.k }}<span v-if="r.est" class="tag-est">估算</span></dt>
+            <dd><span class="num">{{ r.v }}</span><small> {{ r.u }}</small></dd>
+            <dd class="ss-note">{{ r.note }}</dd>
+          </div>
+        </dl>
+        <ul class="ss-asm"><li v-for="a in ss.assumptions" :key="a">{{ a }}</li><li>P_atm：{{ ss.p_atm_source }}</li></ul>
+      </section>
+
+      <section v-if="pending || simulated" class="panel p-devs">
+        <div class="ph"><h2>接入清单</h2><span class="ph-sub">{{ simulated && !pending ? '数据来自模拟器（经真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</span></div>
         <ul class="dev-list">
           <li v-for="d in devices" :key="d.code">
             <div class="dev-name"><span>{{ d.name }}<small> · {{ d.kindName }} · {{ d.model }}</small></span>
-              <small>{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
+              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
             <div v-if="d.points.length" class="dev-pts">{{ d.pts }}</div>
           </li>
         </ul>
@@ -161,3 +195,17 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     </div>
   </main>
 </template>
+
+<style>
+.p-ss .ss-list{margin:0}
+.p-ss .ss-row{display:grid;grid-template-columns:1fr auto;column-gap:10px;padding:6px 0}
+.p-ss .ss-row+.ss-row{border-top:1px solid var(--line)}
+.p-ss dt{color:var(--muted);font-size:13px}
+.p-ss dd{margin:0;text-align:right;white-space:nowrap}
+.p-ss dd .num{font-size:15px;color:var(--ink-1)}
+.p-ss .ss-note{grid-column:1/-1;text-align:left;white-space:normal;color:var(--muted);font-size:12px;line-height:1.5}
+.p-ss .ss-asm{margin:8px 0 0;padding-left:16px;color:var(--muted);font-size:12px;line-height:1.6}
+.p-ss .tag-est{margin-left:4px}
+.dev-sim{color:var(--unload)}
+@media (max-width:600px){.p-ss{order:3}.p-devs{order:6}}
+</style>

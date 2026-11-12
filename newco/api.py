@@ -216,10 +216,12 @@ def current_station(request: Request,
     user, want = request.state.user, station_id or station
     with pool.connection() as c:
         vis = _visible(c, user)
-        if want is None:
+        if want is None:   # 缺省 = 默认站（config/stations.yaml，业主 11-12：实验台），不可见时取显式顺序里可见的第一个
             if not vis:
                 raise HTTPException(403, "no station in your scope")
-            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (min(vis),)).fetchone()
+            codes = dict(c.execute("SELECT id, code FROM station WHERE id = ANY(%s)", (list(vis),)).fetchall())
+            first = min(vis, key=lambda i: (codes.get(i) != STATION_CFG["default"], station_sort_key(codes.get(i, ""), i)))
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (first,)).fetchone()
         elif want.isdigit():
             row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (int(want),)).fetchone()
         else:  # code 只在租户内唯一：优先取可见站里的
@@ -233,6 +235,31 @@ def current_station(request: Request,
 
 
 StationDep = Annotated[dict, Depends(current_station)]
+
+
+def _station_cfg() -> dict:
+    """config/stations.yaml：显式顺序、默认站、模拟标记（不加列，方案 v3 修订只允许 6 列）。
+    实验台按 site-lab.yaml 的 data_source 判断（切到 field 即变实测）。"""
+    st = load_yaml("stations.yaml")
+    sim = set(st.get("simulated") or [])
+    for code, f in (st.get("site_configs") or {}).items():
+        try:
+            if load_yaml(f).get("data_source") == "simulated":
+                sim.add(code)
+            else:
+                sim.discard(code)
+        except OSError:
+            pass
+    order = {c: i for i, c in enumerate(st.get("order") or [])}
+    return {"order": order, "default": st.get("default_station"), "simulated": sim}
+
+
+STATION_CFG = _station_cfg()
+
+
+def station_sort_key(code: str, sid: int) -> tuple:
+    o = STATION_CFG["order"]
+    return (o.get(code, len(o)), sid)
 PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
                "WHERE d.station_id = s.id AND p.status = 'active')")
 
@@ -241,41 +268,58 @@ PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.devi
 def stations(request: Request):
     """当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。
 
-    返回 {default_station_id, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind, children}
-    | {type: station, id, code, name, status}]}], stations: [扁平列表，含 path / roles / status]}。
-    status = pending（所有测点都未接入，页面显示「等待接入」）/ active。
+    返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,
+    simulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。
+    - 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）
+    - status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）
+    - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
     """
     with pool.connection() as c:
         vis = _visible(c, request.state.user)
         rows = c.execute(
-            f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL} FROM station s "
-            "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s) ORDER BY s.tenant_id, s.id", (list(vis),)).fetchall()
+            f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL}, "
+            "  (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
+            "   WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes') FROM station s "
+            "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s)", (list(vis),)).fetchall()
+        rows.sort(key=lambda r: (r[3], station_sort_key(r[1], r[0])))
         tenants = sorted({r[3] for r in rows})
         ous = {r[0]: {"id": r[0], "parent_id": r[1], "name": r[2], "kind": r[3], "tenant_id": r[4]} for r in c.execute(
             "SELECT id, parent_id, name, kind, tenant_id FROM org_unit WHERE tenant_id = ANY(%s) ORDER BY id",
             (tenants,)).fetchall()}
     tree, tnodes, onodes, flat = [], {}, {}, []
+    sim = STATION_CFG["simulated"]
 
     def ou_node(oid):
         if oid in onodes:
             return onodes[oid]
         o = ous[oid]
-        n = onodes[oid] = {"type": "org_unit", "id": oid, "name": o["name"], "kind": o["kind"], "children": []}
+        n = onodes[oid] = {"type": "org_unit", "id": oid, "name": o["name"], "kind": o["kind"], "simulated": True,
+                           "children": []}
         (ou_node(o["parent_id"])["children"] if o["parent_id"] else tnodes[o["tenant_id"]]["children"]).append(n)
         return n
 
     def ou_path(oid):
         return (ou_path(ous[oid]["parent_id"]) if ous[oid]["parent_id"] else []) + [ous[oid]["name"]]
 
-    for sid, code, name, tid, tname, ou, pending in rows:
+    for sid, code, name, tid, tname, ou, pending, fresh in rows:   # 已按显式顺序：分厂第一次出现的位置即其顺序
         if tid not in tnodes:
             tnodes[tid] = {"type": "tenant", "id": tid, "name": tname, "children": []}
             tree.append(tnodes[tid])
         status = "pending" if pending else "active"
-        ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status})
-        flat.append({"id": sid, "code": code, "name": name, "status": status, "path": [tname, *ou_path(ou), name],
-                     "roles": sorted(vis[sid])})
-    return {"default_station_id": flat[0]["id"] if flat else None, "tree": tree, "stations": flat}
+        online = None if pending else bool(fresh)
+        is_sim = code in sim
+        ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status,
+                                        "online": online, "simulated": is_sim})
+        o = ou
+        while o:   # 祖先分厂：只要有一个非模拟站就不是「整厂模拟」
+            if not is_sim:
+                onodes[o]["simulated"] = False
+            o = ous[o]["parent_id"]
+        flat.append({"id": sid, "code": code, "name": name, "status": status, "online": online, "simulated": is_sim,
+                     "path": [tname, *ou_path(ou), name], "roles": sorted(vis[sid])})
+    default = next((x["id"] for x in flat if x["code"] == STATION_CFG["default"]), flat[0]["id"] if flat else None)
+    return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
+            "tree": tree, "stations": flat}
 
 
 @app.get("/api/points")
@@ -317,7 +361,7 @@ def latest(st: StationDep):
             "SELECT d.code, p.key, p.unit, l.time, l.value, l.quality FROM point p "
             "JOIN device d ON d.id = p.device_id "
             "CROSS JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
-            "AND t.time > now() - interval '5 minutes' ORDER BY time DESC LIMIT 1) l "
+            "AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) ORDER BY time DESC LIMIT 1) l "
             "WHERE d.station_id = %s ORDER BY 1, 2", (st["id"],)).fetchall()
     return [{"device": r[0], "key": r[1], "unit": r[2], "time": r[3].isoformat(), "value": r[4], "quality": r[5]}
             for r in rows]
@@ -445,12 +489,15 @@ def _station_meta(c, station_id: int) -> dict:
     pts = {r[1] + ":" + r[2]: r[0] for r in c.execute(POINT_SQL, (tenant_id, code)).fetchall()}
     # 设备 + 测点清单（含接入状态），「等待接入」时前端列出来
     devs: dict[str, dict] = {}
-    for dcode, dname, kind, model, pkey, pname, unit, pstatus in c.execute(
-            "SELECT d.code, d.name, d.kind, d.model, p.key, p.name, p.unit, p.status FROM device d "
-            "LEFT JOIN point p ON p.device_id = d.id WHERE d.station_id = %s ORDER BY d.id, p.id", (sid,)).fetchall():
-        dv = devs.setdefault(dcode, {"code": dcode, "name": dname, "kind": kind, "model": model, "points": []})
+    for dcode, dname, kind, model, pkey, pname, unit, pstatus, dtype, iv in c.execute(
+            "SELECT d.code, d.name, d.kind, d.model, p.key, p.name, p.unit, p.status, d.device_type, p.expected_interval_s "
+            "FROM device d LEFT JOIN point p ON p.device_id = d.id WHERE d.station_id = %s ORDER BY d.id, p.id",
+            (sid,)).fetchall():
+        dv = devs.setdefault(dcode, {"code": dcode, "name": dname, "kind": kind, "model": model, "device_type": dtype,
+                                     "points": []})
         if pkey:
-            dv["points"].append({"key": pkey, "name": pname or pkey, "unit": unit, "status": pstatus})
+            dv["points"].append({"key": pkey, "name": pname or pkey, "unit": unit, "status": pstatus,
+                                 "expected_interval_s": iv})
     n_pts = sum(len(d["points"]) for d in devs.values())
     n_pending = sum(1 for d in devs.values() for p in d["points"] if p["status"] == "pending")
     return {"id": sid, "code": code, "name": name, "tz": tz, "path": [tenant_name, *path, name],
@@ -596,6 +643,8 @@ def overview(st: StationDep):
             online += 1
             total_kw += kw
             state = "LOAD" if kw >= LOAD_RATIO * rkw else "UNLOAD" if kw >= STOP_RATIO * rkw else "STOP"
+            if rated.get("drive") in ("start_stop", "vsd") and state != "STOP":
+                state = "RUN"   # 启停机 / 变频机没有加载 / 卸载二态
         s = stats.get(m["code"]) or {}
         lr = s["load_s"] / (s["load_s"] + s["unload_s"]) * 100 if s and s["load_s"] + s["unload_s"] else None
         # 角色暂按近 1 h 行为推断：加载率 ≥ 90% 主机；运行中其余为调节；停机为备用（以后改成配置项）
@@ -617,7 +666,7 @@ def overview(st: StationDep):
     sp = slow["sp"] if not h1 else {
         "value": h1["sp"]["value"], "estimate": True, "window_min": 60, "outlet_mpa": h1["sp"]["outlet_mpa"],
         "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
-    running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD"))
+    running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD", "RUN"))
     try:   # 储气罐压力带（加载 / 卸载设定、末端最低需求）以孪生布局为准，曲线和工艺图同一套数
         lay = _cached(f"twin-layout:{sid}", 30, lambda: _twin_layout(st))
         band = next((d["band"] for d in lay["devices"] if d["type"] == "tank" and d.get("has_points") and d.get("band")), None)
@@ -628,11 +677,14 @@ def overview(st: StationDep):
         "ts": now.isoformat(timespec="seconds"),
         # status = pending：测点都还没接入（没有任何数据），前端各卡片 / 曲线显示「等待接入」
         "site": {"id": meta["code"], "station_id": meta["id"], "name": meta["name"], "path": meta["path"],
-                 "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]}},
+                 "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]},
+                 # simulated：数据来自模拟器（经真实采集链路）。前端常驻「模拟数据」，设备显示「已接入（模拟）」
+                 "simulated": meta["code"] in STATION_CFG["simulated"],
+                 "data_source": "simulated" if meta["code"] in STATION_CFG["simulated"] else "field"},
         "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
                     "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
         "kpis": {
-            "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 1),
+            "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 3 if slow["e_today"] < 10 else 1),
             "energy_today_since": slow["today"].isoformat(),
             "energy_vs_yesterday_pct": None if slow["vs"] is None else round(slow["vs"], 1),
             "sp": sp,   # 诊断任务算好的近 1 h 比功率（估算）；诊断结果还没出来时用实时算的
@@ -658,7 +710,8 @@ def overview(st: StationDep):
         "machines": machines,
         "waste": (diag_res or {}).get("waste"),   # 每年浪费估算（区间 + 假设）；诊断结果未出时为 null
         "diag": None if not diag_res else {"computed_at": diag_res["computed_at"], "version": diag_res["version"],
-                                           "1h": diag_res["1h"], "today": diag_res["today"]},
+                                           "1h": diag_res["1h"], "today": diag_res["today"],
+                                           "start_stop": diag_res.get("start_stop")},   # 启停式机口径（实验台）
         "alarms": alarms,
         "devices": meta["devices"],   # 设备 + 测点清单（含 status：pending 未接入 / active 已接入）
     }
@@ -737,7 +790,8 @@ def _twin_layout(st: dict) -> dict:
     raw = raw or twin.default_layout(st["code"], devs)
     lay = twin.resolve_layout(raw, devs, pstat)
     lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"], layout_warning=warning,
-               simulated=st["code"] in _SIM_STATIONS,
+               simulated=st["code"] in STATION_CFG["simulated"],
+               data_source="simulated" if st["code"] in STATION_CFG["simulated"] else "field",
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay
@@ -749,8 +803,7 @@ def twin_layout(station: str, request: Request):
     return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
 
 
-# 模拟站（diag.yaml:sim_stations）：前端加常驻「模拟数据」水印，徽标写「模拟·实测通道」
-_SIM_STATIONS = set((load_yaml("diag.yaml").get("sim_stations") or {}).keys())
+# 模拟站（config/stations.yaml + 站点配置 data_source）：前端加常驻「模拟数据」水印，徽标写「模拟·实测通道」
 
 
 @app.get("/api/stations/{station}/twin/live")
@@ -766,15 +819,17 @@ def _twin_live(st: dict) -> dict:
     tz = ZoneInfo(st["tz"])
     with pool.connection() as c:
         rows = c.execute(
-            "SELECT d.code || ':' || p.key, p.status, l.value, l.quality, extract(epoch FROM now() - l.time) "
-            "FROM point p JOIN device d ON d.id = p.device_id "
+            "SELECT d.code || ':' || p.key, p.status, l.value, l.quality, extract(epoch FROM now() - l.time), "
+            "  p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
             "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
-            "  AND t.time > now() - interval '5 minutes' ORDER BY time DESC LIMIT 1) l ON true "
+            "  AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) "
+            "  ORDER BY time DESC LIMIT 1) l ON true "
             "WHERE d.station_id = %s AND d.code || ':' || p.key = ANY(%s)", (st["id"], refs)).fetchall()
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                               "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
                               (st["id"],)).fetchone()[0]
-    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1]) for r in rows}
+    # 第 5 项 = 预期周期：孪生按测点判离线（max(15 s, 3 × 周期)，方案 v3 修订 §3.4）
+    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1], r[5]) for r in rows}
     now = datetime.now(timezone.utc)
     gw_age = None if last_seen is None else (now - last_seen).total_seconds()
     pending = all(r[1] == "pending" for r in rows) if rows else True

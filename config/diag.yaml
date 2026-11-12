@@ -26,3 +26,6 @@ band:                            # 压力带过宽：每降 0.1 MPa 约节能 6�
   target_band_mpa: 0.05          # 联控后可达到的压力带（P95−P5）
   saving_per_0_1mpa: [0.06, 0.08]
   mean_drop_ratio: 0.5           # 带宽收窄 Δ，下限不动 → 平均排气压力约降 Δ/2
+start_stop:                      # 启停式空压机（实验台无油机）口径：diag_result.start_stop
+  extra_volume_l: 0.4            # 罐外容积（气管 / 调压过滤器 / 分气块），加在 device.rated.tank_l 上 —— 估算
+  hold_min_s: 300                # 停机保压段至少 5 min 才用来算泄漏

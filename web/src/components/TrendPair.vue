@@ -56,9 +56,14 @@ function yRangeP() {
   const max = Math.ceil((Math.max(hi, u) + 0.01) / 0.05) * 0.05
   return { min: +min.toFixed(2), max: +max.toFixed(2), interval: 0.05 }
 }
+// 功率轴按本站额定功率之和定（实验台 0.6 kW 的机子不能用 0–90 kW 的轴）；3 格，步长取 1/2/5 × 10^n
 function yRangeW() {
   const [, hi] = extent(dataW)
-  return { min: 0, max: Math.max(90, Math.ceil((hi + 1) / 30) * 30), interval: 30 }
+  const rated = (overview.value?.machines || []).reduce((a, m) => a + (m.rated_kw || 0), 0) || 90
+  const top = Math.max(hi === -Infinity ? 0 : hi, rated * 1.1)
+  const raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw)
+  return { min: 0, max: +(step * 3).toFixed(6), interval: step }
 }
 const xRange = () => { const end = dataP.at(-1)?.[0] ?? Date.now(); return { min: end - minutes.value * 60e3, max: end } }
 
@@ -92,7 +97,7 @@ function option(cfg, data, y, x) {
     yAxis: {
       type: 'value', ...y,
       axisLine: { show: false }, axisTick: { show: false },
-      axisLabel: { color: k.muted, fontFamily: k.mono, fontSize: 11, formatter: (v) => v.toFixed(cfg.axisDp) },
+      axisLabel: { color: k.muted, fontFamily: k.mono, fontSize: 11, formatter: (v) => v.toFixed(Math.max(cfg.axisDp, v && Math.abs(v) < 1 ? 2 : Math.abs(v % 1) > 1e-9 ? 1 : 0)) },
       splitLine: { lineStyle: { color: k.grid, width: 1, type: 'solid' } },
     },
     series: [{

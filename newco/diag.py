@@ -238,6 +238,140 @@ def waste_estimate(machines: list[MachineAgg], p_band_mpa: float | None, window_
     }
 
 
+# ---------------- 启停机（实验台无油机）口径 ----------------
+def _segments(samples: list[tuple[float, bool | None]], max_gap_s: float = 3.0) -> list[dict]:
+    """[(t, running|None)] 按时间升序 → 连续段 [{run, t0, t1, complete_start, complete_end}]；None / 空洞 > max_gap 断段。"""
+    segs: list[dict] = []
+    cur = None
+    for t, st in samples:
+        if st is None:
+            if cur:
+                cur["open_end"] = True
+                segs.append(cur)
+            cur = None
+            continue
+        if cur and (st != cur["run"] or t - cur["t1"] > max_gap_s):
+            gap = t - cur["t1"] > max_gap_s
+            cur["open_end"] = gap
+            segs.append(cur)
+            cur = {"run": st, "t0": t, "t1": t, "open_start": gap}
+        elif cur is None:
+            cur = {"run": st, "t0": t, "t1": t, "open_start": True}
+        else:
+            cur["t1"] = t
+    if cur:
+        cur["open_end"] = True
+        segs.append(cur)
+    return segs
+
+
+def _p_at(pressure: list[tuple[float, float]], t: float, tol: float = 3.0) -> float | None:
+    """t 附近（±tol）最近的有效压力。pressure 按时间升序。"""
+    import bisect
+    if not pressure:
+        return None
+    ts = [x[0] for x in pressure]
+    i = bisect.bisect_left(ts, t)
+    best = None
+    for j in (i - 1, i):
+        if 0 <= j < len(pressure) and abs(pressure[j][0] - t) <= tol:
+            if best is None or abs(pressure[j][0] - t) < abs(best[0] - t):
+                best = pressure[j]
+    return None if best is None else best[1]
+
+
+def _slope(pts: list[tuple[float, float]]) -> float | None:
+    n = len(pts)
+    if n < 10:
+        return None
+    mt = sum(t for t, _ in pts) / n
+    mp = sum(v for _, v in pts) / n
+    den = sum((t - mt) ** 2 for t, _ in pts)
+    return None if den <= 0 else sum((t - mt) * (v - mp) for t, v in pts) / den
+
+
+def start_stop_metrics(power: list[tuple[float, float | None]], pressure: list[tuple[float, float]], *,
+                       rated_kw: float, stop_ratio: float, volume_m3: float, p_atm_mpa: float,
+                       fad_assumed_m3min: float | None, window_s: float, sample_s: float = 1.0,
+                       hold_min_s: float = 300) -> dict:
+    """启停式空压机（无加卸载）近 1 h 指标。power：[(t 秒, kW | None)]（电表，含 24 V 电源常驻负载）；
+    pressure：[(t 秒, 罐压 MPa(G))]（只含 GOOD）。
+
+    - 运行 = P ≥ stop_ratio × 额定（电源 10–20 W 低于阈值）；运行率、启停次数、平均充气时间（完整运行段的平均时长）
+    - 充气法排气量：每个完整运行段 Q = V × (P_停 − P_启) / P_atm / t；段内同时有用气 / 泄漏会让它偏小 → 取最大的一半的中位数，仍是下限
+    - 泄漏（停机保压段压降法）：停机段 ≥ hold_min_s 的压降斜率，Q_leak = V × (−dP/dt) / P_atm；取最平缓的一段
+      （段内有用气只会更陡 → 是上限）；按平均压力给出
+    - 比功率（估算）= 运行平均功率 / 排气量（优先用充气法，没有就用假设 FAD）
+    """
+    thr = stop_ratio * rated_kw
+    samples = [(t, None if v is None else v >= thr) for t, v in power]
+    good = [(t, v) for t, v in power if v is not None]
+    good_s = len(good) * sample_s
+    run_pts = [v for t, v in good if v >= thr]
+    run_s = len(run_pts) * sample_s
+    kwh = sum(v for _, v in good) * sample_s / 3600
+    segs = _segments(samples)
+    starts = sum(1 for i, s in enumerate(segs) if s["run"] and i > 0 and not segs[i - 1]["run"] and not s["open_start"])
+    runs = [s for s in segs if s["run"] and not s["open_start"] and not s["open_end"]]
+    fills = []
+    for s in runs:
+        dur = s["t1"] - s["t0"] + sample_s
+        p0, p1 = _p_at(pressure, s["t0"]), _p_at(pressure, s["t1"])
+        if p0 is None or p1 is None or dur < 10 or p1 <= p0:
+            continue
+        fills.append({"t0": s["t0"], "dur_s": dur, "dp": p1 - p0,
+                      "q_m3min": volume_m3 * (p1 - p0) / p_atm_mpa / (dur / 60), "p_avg": (p0 + p1) / 2})
+    q_fill = None
+    if fills:
+        qs = sorted(f["q_m3min"] for f in fills)
+        top = qs[len(qs) // 2:]
+        q_fill = top[len(top) // 2]
+    holds = []   # 停机段内滑动窗口（长 hold_min_s，步长 1/4）：用气事件只会让窗口更陡，取全窗口里最平缓的
+    for s in segs:
+        if s["run"] or s["t1"] - s["t0"] < hold_min_s + 10:
+            continue
+        seg = [x for x in pressure if s["t0"] + 5 <= x[0] <= s["t1"] - 5]
+        w0 = s["t0"] + 5
+        while w0 + hold_min_s <= s["t1"] - 5:
+            pts = [x for x in seg if w0 <= x[0] <= w0 + hold_min_s]
+            k = _slope(pts)
+            if k is not None and len(pts) >= hold_min_s * 0.8 / sample_s:
+                pavg = sum(v for _, v in pts) / len(pts)
+                holds.append({"t0": w0, "dur_s": hold_min_s, "dpdt_mpa_per_min": k * 60, "p_avg": pavg,
+                              "q_m3min": max(0.0, -k * 60) * volume_m3 / p_atm_mpa})
+            w0 += hold_min_s / 4
+    leak = min(holds, key=lambda h: h["q_m3min"]) if holds else None
+    run_kw = sum(run_pts) / len(run_pts) if run_pts else None
+    fad = q_fill or fad_assumed_m3min
+    sp = run_kw / fad if run_kw and fad else None
+    peak = max((v for _, v in good), default=None)
+    avg_fill = sum(f["dur_s"] for f in fills) / len(fills) if fills else (
+        sum(s["t1"] - s["t0"] + sample_s for s in runs) / len(runs) if runs else None)
+    return {
+        "window_s": round(window_s), "coverage_pct": r(good_s / window_s * 100 if window_s else None, 1),
+        "run_pct": r(run_s / good_s * 100 if good_s else None, 1), "run_s": round(run_s),
+        "starts": starts, "starts_per_h": r(cycles_per_h(starts, good_s), 1),
+        "avg_fill_s": r(avg_fill, 0), "fills": len(fills),
+        "kwh": r(kwh, 4), "run_kw_avg": r(run_kw, 3), "peak_kw": r(peak, 3),
+        "base_kw": r(sum(v for _, v in good if v < thr) / max(1, sum(1 for _, v in good if v < thr)), 4),
+        "fad_fill_m3min": r(q_fill, 4), "fad_fill_lpm": r(q_fill * 1000 if q_fill else None, 1),
+        "fad_assumed_m3min": fad_assumed_m3min,
+        "sp": {"value": r(sp, 1), "estimate": True, "basis": "充气法排气量" if q_fill else "假设排气量"},
+        "leak": None if not leak else {
+            "q_m3min": r(leak["q_m3min"], 5), "q_lpm": r(leak["q_m3min"] * 1000, 2),
+            "dpdt_mpa_per_min": r(leak["dpdt_mpa_per_min"], 5), "p_avg_mpa": r(leak["p_avg"], 3),
+            "hold_s": round(leak["dur_s"]), "windows": len(holds),
+            "share_of_fad_pct": r(leak["q_m3min"] / fad * 100 if fad else None, 1)},
+        "assumptions": [
+            f"容积 V = {volume_m3 * 1000:.1f} L（12 L 罐 + 气管 / 调压阀 / 分气块，估算），等温，P_atm = {p_atm_mpa * 1000:.1f} kPa",
+            f"运行判定：电表功率 ≥ {stop_ratio:.0%} 额定（{thr * 1000:.0f} W）；电表含 24 V 电源常驻负载",
+            "充气法：完整运行段 V·ΔP/P_atm/t，段内用气 / 泄漏未扣除 → 排气量下限",
+            f"泄漏：停机段内 {hold_min_s / 60:.0f} min 滑动窗口压降斜率，取最平缓的一段（保压段）；窗口内若有用气则偏大 → 上限",
+            "比功率 = 运行平均功率 / 排气量（无流量计，估算）",
+        ],
+    }
+
+
 # ---------------- 告警条件 ----------------
 def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = frozenset()) -> dict[tuple[str, str], dict]:
     """根据一次快照算出当前应处于告警状态的 (rule, subject) → {severity,title,desc,value,threshold}。
@@ -260,9 +394,30 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
     if (s := R.get("point_stale")) and not any_offline:
         for dev, keys in snap.get("stale", {}).items():
             shown = "、".join(keys[:4]) + (f" 等 {len(keys)} 个" if len(keys) > 4 else "")
+            thr = (snap.get("stale_thr") or {}).get(dev, s["max_age_s"])
             out[("point_stale", dev)] = {"severity": s["severity"], "title": f"{dev} 测点无数据",
-                                         "desc": f"{shown} 超过 {s['max_age_s']} s 无有效数据",
-                                         "value": len(keys), "threshold": s["max_age_s"]}
+                                         "desc": f"{shown} 超过 {thr:g} s 无有效数据（阈值 = max(60, 3 × 预期周期)）",
+                                         "value": len(keys), "threshold": thr}
+    if (lo := R.get("lora_offline")) and not any_offline:
+        for dev, x in snap.get("lora_stale", {}).items():
+            age = x.get("age_s")
+            out[("lora_offline", dev)] = {
+                "severity": lo["severity"], "title": f"LoRa 离线：{dev}",
+                "desc": f"{x.get('name') or dev}：" + ("24 h 内没有上行" if age is None else f"已 {int(age)} s 无上行，阈值 {x['thr']:g} s（3 × 上报周期）") +
+                        (f"；最后 RSSI {x['rssi']:.0f} dBm" if x.get("rssi") is not None else ""),
+                "value": age, "threshold": x["thr"]}
+    if (so := R.get("sensor_open")) and not any_offline:
+        for subj, x in snap.get("open", {}).items():
+            what = "断线（电流 < 3.8 mA）" if x["q"] == "BAD_OPEN" else "超量程（电流 > 20.5 mA）"
+            out[("sensor_open", subj)] = {
+                "severity": so["severity"], "title": f"{x.get('name') or subj} {what.split('（')[0]}",
+                "desc": f"{x['point']} 质量码 {x['q']}：{what}，读数无效" + (f"，持续 {int(x['age_s'])} s" if x.get("age_s") else ""),
+                "value": x.get("value"), "threshold": 3.8 if x["q"] == "BAD_OPEN" else 20.5}
+    if (po := R.get("plug_off")) and not any_offline:
+        for dev, x in snap.get("plug_off", {}).items():
+            out[("plug_off", dev)] = {"severity": po["severity"], "title": "空压机插座断电",
+                                      "desc": f"{x.get('name') or dev} 状态 = 断电，空压机失电（平台一期只读，不能远程合闸）",
+                                      "value": 0, "threshold": 1}
     if (c := R.get("cycles_high")):
         win = snap.get("window_s", 0)
         for m in snap.get("machines", []):
