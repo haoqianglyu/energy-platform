@@ -95,8 +95,9 @@ export const POINT = {
 }
 
 /** 数字孪生：GET /api/stations/{id}/twin/layout（静态，加载一次）和 /twin/live（状态 + 最新值，1 s 轮询） */
-export const getTwinLayout = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/layout`, (m) => m.mockTwinLayout())
-export const getTwinLive = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/live`, (m) => m.mockTwinLive())
+// 布局包较大（实验台几十 KB），无锡→香港 RTT ~340 ms 且有丢包，2.5 s 默认超时会偶发失败 → 单独放宽到 15 s
+export const getTwinLayout = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/layout`, (m) => m.mockTwinLayout(), 15000)
+export const getTwinLive = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/live`, (m) => m.mockTwinLive(), 6000)
 // 设备模型库（只给平台管理员；后端非管理员返回 403）。直接 request()：不回退模拟数据、不改全局数据源状态，403 原样抛给页面
 export const getModelLibrary = () => request('/admin/model-library')
 

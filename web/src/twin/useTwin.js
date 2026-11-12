@@ -24,21 +24,27 @@ export function useTwin(intervalMs = 1000) {
   async function loadLayout(sid) {
     const my = ++gen
     clearTimeout(retryT)
-    layout.value = null
     raw.value = null
     lastOk.value = 0
     error.value = ''
-    if (sid == null) return
+    if (sid == null) { layout.value = null; return }
+    // 先用本地缓存的布局立即画出来（布局很少变），后台再拉最新的；拉失败时继续用缓存，不显示「加载失败」
+    const key = `twin-layout:${sid}`
+    let cached = null
+    try { cached = JSON.parse(localStorage.getItem(key) || 'null') } catch { cached = null }
+    layout.value = cached
+    if (cached) { simStation.value = !!cached.simulated; tick() }
     try {
       const l = await getTwinLayout(sid)
       if (my !== gen) return
       layout.value = l
       simStation.value = !!l.simulated
+      try { localStorage.setItem(key, JSON.stringify(l)) } catch { /* 存储满了就不缓存 */ }
       backoff = 2000
       tick()
     } catch (e) {
       if (my !== gen) return
-      error.value = e.message || '加载失败'
+      if (!cached) error.value = e.message || '加载失败'
       retryT = setTimeout(() => loadLayout(stationId.value), backoff)
       backoff = Math.min(backoff * 2, 30000)
     }
