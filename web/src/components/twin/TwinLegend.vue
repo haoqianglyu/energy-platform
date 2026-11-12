@@ -1,5 +1,5 @@
 <script setup>
-// 角落图例：数据性质（实测 / 估算 / 示意）+ 状态形状 + 管道动画含义
+// 角落图例：数据性质 + 状态形状 + 颜色语义（绿 / 黄 / 红只表示状态；物理量：压力蓝、功率紫、气量青）+ 管道动画含义
 import KindBadge from './KindBadge.vue'
 defineProps({ compact: Boolean })
 </script>
@@ -15,7 +15,11 @@ defineProps({ compact: Boolean })
       <span><i class="twl-i twl-sq"></i>停机</span>
       <span><i class="twl-i twl-off"></i>离线</span>
     </div>
-    <div class="twl-row twl-note"><i class="twl-flow"></i><span>管道动画：只表示通 / 断和方向（示意），速度固定</span></div>
+    <div class="twl-row twl-states">
+      <span><i class="twl-line" style="background:var(--q-pressure)"></i>压力</span>
+      <span><i class="twl-line" style="background:var(--q-power)"></i>功率</span>
+      <span class="twl-note"><i class="twl-flow"></i>气流动画（示意：只表示通断和方向，速度固定）</span>
+    </div>
   </div>
 </template>
 
@@ -29,9 +33,9 @@ defineProps({ compact: Boolean })
 .twl-ring{border-radius:50%;border:2px solid var(--st-warn)}
 .twl-sq{background:var(--st-off);border-radius:1px}
 .twl-off{border:1.5px dashed var(--st-off);border-radius:50%}
+.twl-line{display:inline-block;width:14px;height:3px;border-radius:2px}
 .twl-note{color:var(--muted)}
-.twl-flow{display:inline-block;width:22px;height:2px;background:repeating-linear-gradient(90deg,var(--series-1) 0 3px,transparent 3px 8px)}
+.twl-flow{display:inline-block;width:22px;height:2px;background:repeating-linear-gradient(90deg,var(--q-flow) 0 3px,transparent 3px 8px)}
 .twl-compact{flex-direction:row;flex-wrap:wrap;gap:6px 14px}
 .twl-compact .twl-row:not(.twl-states)>span:not(.tw-kb){display:none}
-.twl-compact .twl-note span{display:inline}
 </style>

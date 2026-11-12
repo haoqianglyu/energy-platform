@@ -1,18 +1,23 @@
 <script setup>
 // 2D 实时工艺图（SVG）：按 layout 的工艺连接自动排布，图纸风格沿用登录页 C 版（web/src/views/Login.vue）。
-// - 设备状态：颜色 + 形状图标 + 文字；储气罐：压力条 + 加载 / 卸载设定线 + 上下限；总管压力：实测数值
-// - 管道：只表达通 / 断 + 方向（固定速度虚线动画），不随估算流量变速
-// - 无测点设备（冷干机、过滤器、联控柜）静态并标「无测点」；告警设备加高亮框
+// 版式规则（fable-review-impl-v1 第 5、8、9、10 条）：
+// - 储气罐：左侧只放上下限，右侧只放加载 / 卸载设定线（标「人工录入」）；读数行「0.592 MPa(G)」，徽标另起一行
+// - 压力条：加载–卸载之间铺浅蓝带；读数在带内用压力蓝，带外才用状态色（低于下限红、超上限黄）
+// - 告警框：告警色 + 图标 + 级别文字（不再是含义不明的蓝虚线框）；选中：白 / 墨色描边（不占蓝）
+// - 联控柜一期不接入：不画信号线（以前的蓝虚线会被理解成已联控）
+// - 处理段上方：「处理段压降 xx MPa（两端实测相减）」，超过阈值提示滤芯可能堵塞
+// - 手机纵向：机组标题只留位号、功率另起一行；连续的无测点处理设备压成一行小图标
 // orient: 'auto'（容器宽 < 640 用纵向）| 'h' | 'v'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
-import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale } from '../../twin/state.js'
+import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME } from '../../twin/state.js'
+import { kindShort, simStation } from '../../twin/sim.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
   orient: { type: String, default: 'auto' },
-  fit: { type: Boolean, default: false }, // true：撑满容器高度（展示模式）
-  minScale: { type: Number, default: 0 }, // 横向图缩放低于它时不再缩小，改为可横向拖动（手机横屏：文字 ≥ 12px）
+  fit: { type: Boolean, default: false }, // true：撑满容器（展示模式 / 横屏），viewBox 等比缩放
+  minScale: { type: Number, default: 0 }, // 横向图缩放低于它时不再缩小，改为可横向拖动
 })
 const emit = defineEmits(['select'])
 
@@ -27,8 +32,7 @@ onBeforeUnmount(() => ro?.disconnect())
 
 const o = computed(() => (props.orient === 'auto' ? (width.value < 640 ? 'v' : 'h') : props.orient))
 const g = computed(() => (props.layout ? layout2D(props.layout, o.value) : null))
-// 纵向（手机）至少 1:1，保证文字 ≥ 12px；放不下时容器横向拖动，页面本身不横向滚动
-const minS = computed(() => (o.value === 'v' ? 1 : props.minScale))
+const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
 const svgStyle = computed(() => (scroll.value ? { width: g.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' } : null))
 const flows = computed(() => linkFlows(props.layout, props.live))
@@ -36,12 +40,13 @@ const D = computed(() => props.live?.devices || {})
 const devs = computed(() => (props.layout?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)
   const d = D.value[dev.id]
-  const v = view(d)
-  const pv = primaryValue(dev, d)
-  return { dev, n, d, v, pv, alarm: d?.alarm }
-}))
+  return { dev, n, d, v: view(d), pv: primaryValue(dev, d), alarm: d?.alarm }
+}).filter((x) => x.n))
+const K = (kind) => kindShort(kind, simStation.value)
+const kw = (dev) => (dev.rated_kw ? `${dev.rated_kw} kW` : '')
+const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? px : px * 0.62), 0) // 文字宽度估算
 
-// 储气罐压力条（局部坐标，罐身高 H）
+// 储气罐压力条（局部坐标，条高 H，中心 0）
 function tankBar(dev, d, H) {
   const s = bandScale(dev.band)
   if (!s) return null
@@ -49,27 +54,38 @@ function tankBar(dev, d, H) {
   const pv = d?.values?.find((x) => x.key === 'p')
   const p = pv?.quality === 'GOOD' ? pv.value : null
   const b = dev.band
+  const st = d?.state
   return {
-    yLow: y(b.low_mpa), yHigh: y(b.high_mpa), yLoad: y(b.load_mpa), yUnload: y(b.unload_mpa), yTarget: y(b.target_mpa),
-    yP: y(p), p, b,
+    yLow: y(b.low_mpa), yHigh: y(b.high_mpa), yLoad: y(b.load_mpa), yUnload: y(b.unload_mpa), yP: y(p), p, b,
+    fill: st === 'LOW' ? 'crit' : st === 'HIGH' ? 'warn' : 'q',
     loadLabel: b.load_label || '加载', unloadLabel: b.unload_label || '卸载',
   }
 }
 const TANK = { h: { w: 44, h: 160 }, v: { w: 40, h: 124 } }
-const kw = (dev) => (dev.rated_kw ? `${dev.rated_kw} kW` : '')
 const sel = (id) => emit('select', id)
 const onKey = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
-const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.label}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}`
-const ctrl = computed(() => {
-  // 联控柜到空压机的信号线（虚线，一期只读）
-  if (!g.value || o.value !== 'h') return []
-  const out = []
-  for (const [a, b] of props.layout.signals || []) {
-    const A = g.value.nodes.get(a), B = g.value.nodes.get(b)
-    if (A && B) out.push({ k: a + b, d: `M${A.x - A.w / 2},${A.y} H${B.x - 86} V${B.y} H${B.x - 74}` })
+const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.label}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? '，告警：' + x.alarm.title : ''}`
+const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
+
+// 处理段压降：两端实测相减（罐 → 总管之间的过滤器 / 冷干机）
+const drop = computed(() => {
+  const t = props.live?.summary?.treatment_drop
+  if (!t || !g.value) return null
+  const A = g.value.nodes.get(t.from), B = g.value.nodes.get(t.to)
+  if (!A || !B) return null
+  const text = t.value == null ? '处理段压降 —（两端读数不全）' : `处理段压降 ${t.value.toFixed(3)} MPa（两端实测相减）`
+  const warnText = t.warn ? `超过 ${t.threshold} MPa，滤芯可能堵塞` : ''
+  if (o.value === 'h') {
+    const mid = [...g.value.nodes.values()].filter((n) => n.depth > A.depth && n.depth < B.depth)
+    if (!mid.length) return null
+    const x1 = Math.min(...mid.map((n) => n.x - n.w / 2)) + 4, x2 = Math.max(...mid.map((n) => n.x + n.w / 2)) - 4
+    const y = A.y - 104
+    return { h: true, x1, x2, y, text, warnText, warn: t.warn, cx: (x1 + x2) / 2 }
   }
-  return out
+  const row = g.value.rows.find((r) => r.ids.some((id) => { const n = g.value.nodes.get(id); return n.depth > A.depth && n.depth < B.depth }))
+  return row ? { h: false, row, text: t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa（两端实测差）`, warnText: t.warn ? '滤芯可能堵塞' : '', warn: t.warn } : null
 })
+const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.get(r.ids[0])))
 </script>
 
 <template>
@@ -82,20 +98,40 @@ const ctrl = computed(() => {
         </marker>
       </defs>
 
-      <!-- 联控柜信号线 -->
-      <path v-for="s in ctrl" :key="s.k" class="tw-cmd" :d="s.d" />
+      <!-- 手机：无测点处理设备合并行的底框 + 说明 -->
+      <g v-for="(r, i) in g.rows" :key="'row' + i" class="tw-row">
+        <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="4" />
+        <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">处理段 · 无测点</text>
+        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 29">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
+      </g>
 
-      <!-- 管道：底色 + 有气流时叠一层固定速度的虚线动画（只表示通 / 断和方向） -->
+      <!-- 管道：底色 + 有气流时叠一层固定速度的虚线动画（只表示通 / 断和方向；气量青） -->
       <g v-for="l in g.links" :key="l.a + '>' + l.b">
         <path class="tw-pipe" :class="{ 'tw-pipe-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" marker-end="url(#tw-arr)" />
         <path v-if="flows.get(l.a + '>' + l.b)" class="tw-flow" :d="l.d" />
       </g>
 
-      <g v-for="x in devs" :key="x.dev.id" class="tw-node" :class="[`tw-t-${x.dev.type}`, { 'tw-sel': selected === x.dev.id, 'tw-has-alarm': x.alarm }]"
+      <!-- 处理段压降（横向：处理段上方的括线） -->
+      <g v-if="drop && drop.h" class="tw-drop" :class="{ 'tw-drop-warn': drop.warn }">
+        <path :d="`M${drop.x1},${drop.y + 8} V${drop.y} H${drop.x2} V${drop.y + 8}`" />
+        <text class="tw-drop-t" :x="drop.cx" :y="drop.y - 8" text-anchor="middle">{{ drop.text }}</text>
+        <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
+      </g>
+
+      <g v-for="x in devs" :key="x.dev.id" class="tw-node" :class="[`tw-t-${x.dev.type}`, { 'tw-sel': selected === x.dev.id, 'tw-has-alarm': x.alarm, 'tw-mini': x.n.mini }]"
          :transform="`translate(${x.n.x},${x.n.y})`" role="button" tabindex="0" :aria-label="label(x)" :aria-pressed="selected === x.dev.id"
          @click="sel(x.dev.id)" @keydown="onKey($event, x.dev.id)">
-        <rect class="tw-hit" :x="-x.n.w / 2 + 4" :y="-x.n.h / 2 + 2" :width="x.n.w - 8" :height="x.n.h - 4" rx="3" />
-        <rect v-if="x.alarm" class="tw-halo" :class="`tw-sev-${x.alarm.severity}`" :x="-x.n.w / 2 + 4" :y="-x.n.h / 2 + 2" :width="x.n.w - 8" :height="x.n.h - 4" rx="3" />
+        <rect class="tw-hit" :x="-x.n.w / 2 + 3" :y="-x.n.h / 2 + 2" :width="x.n.w - 6" :height="x.n.h - 4" rx="4" />
+        <!-- 告警框：告警色 + 图标 + 级别（框扩到包住全部标签） -->
+        <g v-if="x.alarm" class="tw-halo" :class="`tw-sev-${x.alarm.severity}`">
+          <rect :x="-x.n.w / 2 + 3" :y="-x.n.h / 2 + 2" :width="x.n.w - 6" :height="x.n.h - 4" rx="4" />
+          <g :transform="`translate(${-x.n.w / 2 + 12},${o === 'v' && x.dev.type === 'tank' ? x.n.h / 2 - 14 : -x.n.h / 2 + 13})`">
+            <path v-if="x.alarm.severity === 'warning'" class="tw-halo-ic" d="M0,-6 L6,5 L-6,5 Z" />
+            <rect v-else-if="x.alarm.severity === 'critical'" class="tw-halo-ic" x="-5" y="-5" width="10" height="10" />
+            <circle v-else class="tw-halo-ic tw-halo-ring" r="5" />
+            <text class="tw-halo-t" x="10" y="4">{{ SEV_NAME[x.alarm.severity] }} · {{ short(x.alarm.title, o === 'h' ? 11 : x.dev.type === 'tank' ? 6 : 8) }}</text>
+          </g>
+        </g>
 
         <!-- 空压机 -->
         <template v-if="x.dev.type === 'compressor'">
@@ -104,24 +140,29 @@ const ctrl = computed(() => {
             <text class="tw-bub-t" x="-57" y="3">kWh</text>
             <text class="tw-tag-s" x="-57" y="-16" text-anchor="middle">{{ x.dev.meter_tag || 'EM' }}</text>
             <path class="tw-pipe-thin" d="M-42,0 H-30" />
-          </template>
-          <template v-if="o === 'h'">
             <circle class="tw-eq" :class="`tw-eqc-${x.v.cls}`" r="28" />
             <path class="tw-eq-l" d="M-24,-14 L26,-7 M-24,14 L26,7" />
             <text class="tw-tag" y="45" text-anchor="middle">{{ x.dev.tag || x.dev.id }} · {{ kw(x.dev) }} {{ x.dev.drive_name }}</text>
-            <StateIcon :icon="x.v.icon" :cls="x.v.cls" x="-64" y="58" />
-            <text class="tw-st" :class="`tw-c-${x.v.cls}`" x="-56" y="62">{{ x.v.label }}</text>
+            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-64" :y="58" />
+            <text class="tw-st" :class="`tw-c-${x.v.cls}`" x="-56" y="62">{{ short(x.v.label, 7) }}</text>
             <text class="tw-val-s" x="70" y="62" text-anchor="end">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> kW</tspan></text>
           </template>
           <template v-else>
-            <!-- 纵向（手机）：文字在上，空压机在下，出口向下 -->
-            <text class="tw-tag" y="-58" text-anchor="middle">{{ x.dev.tag || x.dev.id }} · {{ kw(x.dev) }}</text>
-            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-6 - x.v.label.length * 6" y="-41" />
-            <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="2 - x.v.label.length * 6" y="-37">{{ x.v.label }}</text>
-            <text class="tw-val-s" y="-20" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> kW</tspan></text>
-            <circle class="tw-eq" :class="`tw-eqc-${x.v.cls}`" cy="20" r="26" />
-            <path class="tw-eq-l" d="M-22,8 L24,14 M-22,32 L24,26" />
+            <!-- 纵向（手机）：位号一行、功率一行，状态、读数，下面是机器 -->
+            <text class="tw-tag" y="-60" text-anchor="middle">{{ x.dev.tag || x.dev.id }}</text>
+            <text class="tw-tag-s" y="-46" text-anchor="middle">{{ kw(x.dev) }}{{ x.dev.drive === 'vsd' ? ' 变频' : '' }}</text>
+            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-tw(short(x.v.label, 5)) / 2 - 4" :y="-31" />
+            <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-tw(short(x.v.label, 5)) / 2 + 4" y="-27">{{ short(x.v.label, 5) }}</text>
+            <text class="tw-val-s" y="-11" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> kW</tspan></text>
+            <circle class="tw-eq" :class="`tw-eqc-${x.v.cls}`" cy="22" r="22" />
+            <path class="tw-eq-l" d="M-19,12 L20,17 M-19,32 L20,27" />
           </template>
+        </template>
+
+        <!-- 储气罐（合并行里的小图标） -->
+        <template v-else-if="x.dev.type === 'tank' && x.n.mini">
+          <rect class="tw-eq" x="-9" y="-16" width="18" height="32" rx="9" />
+          <text class="tw-tag-s" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
         </template>
 
         <!-- 储气罐 -->
@@ -132,66 +173,86 @@ const ctrl = computed(() => {
               <rect class="tw-bar-track" x="-5" :y="-(TANK[o].h - 36) / 2" width="10" :height="TANK[o].h - 36" />
               <rect class="tw-bar-zone-low" x="-5" :y="tb.yLow" width="10" :height="(TANK[o].h - 36) / 2 - tb.yLow" />
               <rect class="tw-bar-zone-high" x="-5" :y="-(TANK[o].h - 36) / 2" width="10" :height="tb.yHigh + (TANK[o].h - 36) / 2" />
-              <rect v-if="tb.yP != null" class="tw-bar-fill" :class="`tw-fill-${x.v.cls}`" x="-3" :y="tb.yP" width="6" :height="(TANK[o].h - 36) / 2 - tb.yP" />
-              <!-- 设定线：加载 / 卸载（正常循环，不是告警） -->
-              <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yLoad} h${TANK[o].w}`" />
-              <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yUnload} h${TANK[o].w}`" />
-              <text class="tw-set-t" :x="TANK[o].w / 2 + 4" :y="tb.yUnload + 3">{{ tb.unloadLabel }} {{ tb.b.unload_mpa.toFixed(2) }}</text>
-              <text class="tw-set-t" :x="TANK[o].w / 2 + 4" :y="tb.yLoad + 3">{{ tb.loadLabel }} {{ tb.b.load_mpa.toFixed(2) }}</text>
+              <rect class="tw-bar-band" x="-5" :y="tb.yUnload" width="10" :height="tb.yLoad - tb.yUnload" />
+              <rect v-if="tb.yP != null" class="tw-bar-fill" :class="`tw-fill-${tb.fill}`" x="-3" :y="tb.yP" width="6" :height="(TANK[o].h - 36) / 2 - tb.yP" />
+              <!-- 当前值指针：罐体内、压力条左侧（不压右侧设定线文字） -->
+              <path v-if="tb.yP != null" class="tw-ptr" :d="`M-7,${tb.yP} l-7,-4 v8 z`" />
+              <!-- 右侧：加载 / 卸载设定线（正常循环，不是告警），人工录入 -->
+              <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yLoad} h${TANK[o].w + 4}`" />
+              <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yUnload} h${TANK[o].w + 4}`" />
+              <text class="tw-set-t" :x="TANK[o].w / 2 + 7" :y="tb.yUnload + 4">{{ tb.unloadLabel }} {{ tb.b.unload_mpa.toFixed(2) }}</text>
+              <text class="tw-set-t" :x="TANK[o].w / 2 + 7" :y="tb.yLoad + 4">{{ tb.loadLabel }} {{ tb.b.load_mpa.toFixed(2) }}</text>
+              <text class="tw-src-t" :x="TANK[o].w / 2 + 7" :y="tb.yLoad + 19">人工录入</text>
+              <!-- 左侧：上下限（横向写数；纵向空间不够，只画刻度，数值在底部一行） -->
+              <path class="tw-lim-low" :d="`M${-TANK[o].w / 2 - 7},${tb.yLow} h9`" />
+              <path class="tw-lim-high" :d="`M${-TANK[o].w / 2 - 7},${tb.yHigh} h9`" />
               <template v-if="o === 'h'">
-                <path class="tw-lim-low" :d="`M${-TANK[o].w / 2 - 7},${tb.yLow} h7`" />
-                <path class="tw-lim-high" :d="`M${-TANK[o].w / 2 - 7},${tb.yHigh} h7`" />
-                <text class="tw-lim-t" :x="-TANK[o].w / 2 - 9" :y="tb.yLow + 3" text-anchor="end">下限 {{ tb.b.low_mpa.toFixed(2) }}</text>
-                <text class="tw-lim-t" :x="-TANK[o].w / 2 - 9" :y="tb.yHigh + 3" text-anchor="end">上限 {{ tb.b.high_mpa.toFixed(2) }}</text>
+                <text class="tw-lim-t" :x="-TANK[o].w / 2 - 10" :y="tb.yLow + 4" text-anchor="end">下限 {{ tb.b.low_mpa.toFixed(2) }}</text>
+                <text class="tw-lim-t" :x="-TANK[o].w / 2 - 10" :y="tb.yHigh + 4" text-anchor="end">上限 {{ tb.b.high_mpa.toFixed(2) }}</text>
               </template>
-              <path v-if="tb.yP != null" class="tw-ptr" :d="`M${TANK[o].w / 2 + 1},${tb.yP} l6,-4 v8 z`" />
+              <text v-else class="tw-src-t" :x="TANK[o].w / 2 + 7" :y="TANK.v.h / 2 + 4">上下限 {{ tb.b.low_mpa.toFixed(2) }} / {{ tb.b.high_mpa.toFixed(2) }}</text>
             </g>
           </template>
           <template v-if="o === 'h'">
-            <text class="tw-tag" :y="TANK.h.h / 2 + 16" text-anchor="middle">{{ x.dev.tag }} · {{ x.dev.name }}<tspan v-if="x.dev.volume_m3 >= 0.1" class="tw-tag-s"> {{ x.dev.volume_m3 }} m³</tspan></text>
+            <text class="tw-tag" :y="TANK.h.h / 2 + 18" text-anchor="middle">{{ x.dev.tag }} · {{ x.dev.name }}<tspan v-if="x.dev.volume_m3 >= 0.1" class="tw-tag-s"> · {{ x.dev.volume_m3 }} m³</tspan></text>
             <template v-if="x.pv">
-              <text class="tw-val" x="-4" :y="TANK.h.h / 2 + 36" text-anchor="end">{{ fmtVal(x.pv) }}</text>
-              <text class="tw-unit" x="0" :y="TANK.h.h / 2 + 36">MPa(G)</text>
-              <g :transform="`translate(64,${TANK.h.h / 2 + 32})`"><rect class="tw-k tw-k-measured" x="-17" y="-9" width="34" height="17" rx="2" /><text class="tw-k-t" y="4">实测</text></g>
-              <StateIcon :icon="x.v.icon" :cls="x.v.cls" x="-26" :y="TANK.h.h / 2 + 50" />
-              <text class="tw-st" :class="`tw-c-${x.v.cls}`" x="-18" :y="TANK.h.h / 2 + 54">{{ x.v.label }}</text>
+              <text class="tw-val" :y="TANK.h.h / 2 + 40" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
+              <g :transform="`translate(${-(tw(K('measured')) + 10 + 22 + tw(x.v.label)) / 2},${TANK.h.h / 2 + 58})`">
+                <rect class="tw-k" :class="{ 'tw-k-sim': simStation }" x="0" y="-9" :width="tw(K('measured')) + 10" height="17" rx="2" />
+                <text class="tw-k-t" :x="(tw(K('measured')) + 10) / 2" y="4">{{ K('measured') }}</text>
+                <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="tw(K('measured')) + 22" :y="0" />
+                <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="tw(K('measured')) + 30" y="4">{{ x.v.label }}</text>
+              </g>
             </template>
-            <text v-else class="tw-nopt" :y="TANK.h.h / 2 + 34" text-anchor="middle">无测点</text>
+            <text v-else class="tw-nopt" :y="TANK.h.h / 2 + 38" text-anchor="middle">无测点</text>
           </template>
           <template v-else>
-            <text class="tw-tag" :x="-TANK.v.w / 2 - 10" y="-30" text-anchor="end">{{ x.dev.tag }}</text>
-            <text class="tw-lbl" :x="-TANK.v.w / 2 - 10" y="-16" text-anchor="end">{{ x.dev.name }}</text>
+            <text class="tw-tag" :x="-TANK.v.w / 2 - 12" y="-40" text-anchor="end">{{ x.dev.tag }}</text>
+            <text class="tw-lbl" :x="-TANK.v.w / 2 - 12" y="-25" text-anchor="end">{{ x.dev.name }}{{ x.dev.volume_m3 >= 0.1 ? ` · ${x.dev.volume_m3} m³` : '' }}</text>
             <template v-if="x.pv">
-              <text class="tw-val" :x="-TANK.v.w / 2 - 10" y="8" text-anchor="end">{{ fmtVal(x.pv) }}</text>
-              <text class="tw-unit" :x="-TANK.v.w / 2 - 10" y="21" text-anchor="end">MPa(G) · 实测</text>
-              <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-TANK.v.w / 2 - 10" y="36" text-anchor="end">{{ x.v.label }}</text>
+              <text class="tw-val" :x="-TANK.v.w / 2 - 12" y="0" text-anchor="end">{{ fmtVal(x.pv) }}</text>
+              <text class="tw-unit" :x="-TANK.v.w / 2 - 12" y="15" text-anchor="end">MPa(G)</text>
+              <text class="tw-lbl" :x="-TANK.v.w / 2 - 12" y="30" text-anchor="end">{{ K('measured') }}</text>
+              <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-TANK.v.w / 2 - 12" y="46" text-anchor="end">{{ x.v.label }}</text>
             </template>
-            <text v-else class="tw-nopt" :x="-TANK.v.w / 2 - 10" y="6" text-anchor="end">无测点</text>
+            <text v-else class="tw-nopt" :x="-TANK.v.w / 2 - 12" y="6" text-anchor="end">无测点</text>
           </template>
         </template>
 
         <!-- 过滤器 -->
         <template v-else-if="x.dev.type === 'filter'">
-          <path class="tw-eq" d="M-20,0 L0,-20 L20,0 L0,20 Z" />
-          <path class="tw-eq-l" d="M0,-17 V17" stroke-dasharray="3 3" />
-          <template v-if="o === 'h'">
-            <text class="tw-tag" y="36" text-anchor="middle">{{ x.dev.tag }}</text>
-            <text class="tw-lbl" y="50" text-anchor="middle">{{ x.dev.name }}</text>
-            <text class="tw-nopt" y="64" text-anchor="middle">无测点</text>
+          <template v-if="x.n.mini">
+            <path class="tw-eq" d="M-13,0 L0,-13 L13,0 L0,13 Z" /><path class="tw-eq-l" d="M0,-11 V11" stroke-dasharray="3 3" />
+            <text class="tw-tag-s" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
           </template>
-          <template v-else><text class="tw-lbl" x="30" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="30" y="13">无测点</text></template>
+          <template v-else>
+            <path class="tw-eq" d="M-20,0 L0,-20 L20,0 L0,20 Z" />
+            <path class="tw-eq-l" d="M0,-17 V17" stroke-dasharray="3 3" />
+            <template v-if="o === 'h'">
+              <text class="tw-tag" y="36" text-anchor="middle">{{ x.dev.tag }}</text>
+              <text class="tw-lbl" y="51" text-anchor="middle">{{ x.dev.name }}</text>
+              <text class="tw-nopt" y="66" text-anchor="middle">无测点</text>
+            </template>
+            <template v-else><text class="tw-lbl" x="30" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="30" y="13">无测点</text></template>
+          </template>
         </template>
 
         <!-- 冷干机 -->
         <template v-else-if="x.dev.type === 'dryer'">
-          <rect class="tw-eq" :x="o === 'h' ? -35 : -30" :y="o === 'h' ? -24 : -24" :width="o === 'h' ? 70 : 60" height="48" />
-          <path class="tw-eq-l" :d="o === 'h' ? 'M-35,24 L35,-24' : 'M-30,24 L30,-24'" />
-          <template v-if="o === 'h'">
-            <text class="tw-tag" y="40" text-anchor="middle">{{ x.dev.tag }}</text>
-            <text class="tw-lbl" y="54" text-anchor="middle">{{ x.dev.name }}</text>
-            <text class="tw-nopt" y="68" text-anchor="middle">无测点</text>
+          <template v-if="x.n.mini">
+            <rect class="tw-eq" x="-16" y="-12" width="32" height="24" /><path class="tw-eq-l" d="M-16,12 L16,-12" />
+            <text class="tw-tag-s" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
           </template>
-          <template v-else><text class="tw-lbl" x="40" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="40" y="13">无测点</text></template>
+          <template v-else>
+            <rect class="tw-eq" :x="o === 'h' ? -35 : -30" y="-24" :width="o === 'h' ? 70 : 60" height="48" />
+            <path class="tw-eq-l" :d="o === 'h' ? 'M-35,24 L35,-24' : 'M-30,24 L30,-24'" />
+            <template v-if="o === 'h'">
+              <text class="tw-tag" y="40" text-anchor="middle">{{ x.dev.tag }}</text>
+              <text class="tw-lbl" y="55" text-anchor="middle">{{ x.dev.name }}</text>
+              <text class="tw-nopt" y="70" text-anchor="middle">无测点</text>
+            </template>
+            <template v-else><text class="tw-lbl" x="40" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="40" y="13">无测点</text></template>
+          </template>
         </template>
 
         <!-- 总管 + 压力变送器 -->
@@ -203,18 +264,18 @@ const ctrl = computed(() => {
             <circle class="tw-bub" cx="0" cy="32" r="18" />
             <text class="tw-bub-t" x="0" y="29">PT</text><text class="tw-bub-t" x="0" y="42">{{ (x.dev.tag || '').replace(/^PT-?/, '') }}</text>
             <template v-if="x.pv">
-              <text class="tw-val" x="22" y="28">{{ fmtVal(x.pv) }}</text>
-              <text class="tw-unit" x="22" y="42">MPa(G)</text>
-              <g transform="translate(94,24)"><rect class="tw-k tw-k-measured" x="-17" y="-9" width="34" height="17" rx="2" /><text class="tw-k-t" y="4">实测</text></g>
+              <text class="tw-val" x="24" y="30">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
+              <g transform="translate(24,48)"><rect class="tw-k" :class="{ 'tw-k-sim': simStation }" x="0" y="-9" :width="tw(K('measured')) + 10" height="17" rx="2" /><text class="tw-k-t" :x="(tw(K('measured')) + 10) / 2" y="4">{{ K('measured') }}</text></g>
             </template>
-            <text v-else class="tw-nopt" x="22" y="34">无测点</text>
+            <text v-else class="tw-nopt" x="24" y="34">无测点</text>
           </template>
           <template v-else>
             <path class="tw-pipe-thin" d="M0,0 H14" />
             <circle class="tw-bub" cx="30" cy="0" r="15" />
             <text class="tw-bub-t" x="30" y="-2">PT</text><text class="tw-bub-t" x="30" y="9">{{ (x.dev.tag || '').replace(/^PT-?/, '') }}</text>
-            <text class="tw-lbl" x="52" y="-8">{{ x.dev.name }}压力 · 实测</text>
-            <text v-if="x.pv" class="tw-val" x="52" y="10">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> MPa(G)</tspan></text>
+            <text class="tw-lbl" x="52" y="-12">{{ x.dev.name }}压力</text>
+            <text v-if="x.pv" class="tw-val" x="52" y="8">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
+            <text class="tw-lbl" x="52" y="25">{{ K('measured') }}</text>
           </template>
         </template>
 
@@ -230,11 +291,11 @@ const ctrl = computed(() => {
           </template>
         </template>
 
-        <!-- 联控柜 -->
+        <!-- 联控柜：一期不接入，不画信号线 -->
         <template v-else-if="x.dev.type === 'controller'">
           <rect class="tw-eq tw-ctl" x="-45" :y="o === 'h' ? -15 : -26" width="90" height="30" />
           <text class="tw-ctl-t" :y="o === 'h' ? 4 : -7" text-anchor="middle">{{ x.dev.name }}</text>
-          <text class="tw-nopt" :y="o === 'h' ? 30 : 22" text-anchor="middle">{{ x.dev.tag }} · 无测点（一期只读）</text>
+          <text class="tw-nopt" :y="o === 'h' ? 30 : 22" text-anchor="middle">{{ x.dev.tag }} · 一期未接入（不读设定值）</text>
         </template>
 
         <!-- 传感器 -->
@@ -258,8 +319,8 @@ const ctrl = computed(() => {
 .tw2d-fit{height:100%}
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
-[data-theme="dark"]{--tw-pipe:#56616c;--tw-eq:#8a939b;--tw-sig:#5b6672;--tw-sheet:var(--panel);--tw-accent:#3987e5;--tw-info:#3987e5}
-[data-theme="light"]{--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sig:#b0afa8;--tw-sheet:var(--panel);--tw-accent:#2a78d6;--tw-info:#2a78d6}
+[data-theme="dark"]{--tw-pipe:#56616c;--tw-eq:#8a939b;--tw-sheet:var(--panel)}
+[data-theme="light"]{--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sheet:var(--panel)}
 .tw2d text{font-family:var(--font-mono)}
 .tw2d .tw-pipe{fill:none;stroke:var(--tw-pipe);stroke-width:2}
 .tw2d .tw-pipe-off{opacity:.55}
@@ -267,14 +328,13 @@ const ctrl = computed(() => {
 .tw2d .tw-pipe-thin{fill:none;stroke:var(--tw-pipe);stroke-width:1}
 .tw2d .tw-fillpipe{fill:var(--tw-pipe)}
 .tw2d .tw-arrow{fill:var(--tw-pipe)}
-.tw2d .tw-flow{fill:none;stroke:var(--tw-accent);stroke-width:2;stroke-dasharray:2 14;stroke-linecap:round;animation:tw-flow 1.4s linear infinite}
+.tw2d .tw-flow{fill:none;stroke:var(--q-flow);stroke-width:2;stroke-dasharray:2 14;stroke-linecap:round;animation:tw-flow 1.4s linear infinite}
 @keyframes tw-flow{to{stroke-dashoffset:-16}}
-.tw2d .tw-cmd{fill:none;stroke:var(--tw-accent);stroke-width:1.1;stroke-dasharray:5 4;opacity:.6}
 .tw2d .tw-eq{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.5}
 .tw2d .tw-eqc-good{stroke:var(--st-good)}
 .tw2d .tw-eqc-warn{stroke:var(--st-warn)}
 .tw2d .tw-eqc-crit{stroke:var(--st-crit)}
-.tw2d .tw-eqc-off,.tw2d .tw-eqc-unknown{stroke:var(--st-off);stroke-dasharray:none}
+.tw2d .tw-eqc-off,.tw2d .tw-eqc-unknown{stroke:var(--st-off)}
 .tw2d .tw-eqc-unknown{stroke-dasharray:4 3}
 .tw2d .tw-eq-l{fill:none;stroke:var(--tw-eq);stroke-width:1.2}
 .tw2d .tw-tag{font-size:12px;fill:var(--ink-2)}
@@ -287,42 +347,51 @@ const ctrl = computed(() => {
 .tw2d .tw-nopt{font-family:var(--font-sans);font-size:12px;fill:var(--muted);font-style:italic}
 .tw2d .tw-bub{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.2}
 .tw2d .tw-bub-t{font-size:12px;fill:var(--ink-2);text-anchor:middle}
-.tw2d .tw-ctl{stroke:var(--tw-accent)}
+.tw2d .tw-ctl{stroke:var(--tw-eq);stroke-dasharray:4 3}
 .tw2d .tw-ctl-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
 .tw2d .tw-k{fill:none;stroke:var(--axisline);stroke-width:1}
+.tw2d .tw-k-sim{stroke:var(--unload);stroke-dasharray:3 2}
 .tw2d .tw-k-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2);text-anchor:middle}
-/* 状态色（和总览卡片、历史曲线状态色带一致） */
+.tw2d .tw-row-bg{fill:none;stroke:var(--line);stroke-dasharray:4 3}
+.tw2d .tw-drop path{fill:none;stroke:var(--ink-2);stroke-width:1}
+.tw2d .tw-drop-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
+.tw2d .tw-drop-warn path{stroke:var(--st-warn)}
+.tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--ink-1);font-weight:600}
+/* 状态色（只用于状态：绿 / 黄 / 红 / 灰） */
 .tw-c-good{fill:var(--st-good);stroke:var(--st-good)}
 .tw-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}
 .tw-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
 .tw-c-off,.tw-c-unknown,.tw-c-none{fill:var(--st-off);stroke:var(--st-off)}
-.tw-c-info{fill:var(--tw-info);stroke:var(--tw-info)}
+.tw-c-neutral{fill:var(--ink-2);stroke:var(--ink-2)}
 .tw2d text.tw-st{stroke:none}
 .tw-ic .tw-stroke{fill:none}
 .tw-ic.tw-c-off .tw-stroke,.tw-ic.tw-c-unknown .tw-stroke{stroke:var(--st-off)}
 .tw-ic-t{font-family:var(--font-sans);font-size:7px;font-weight:700;stroke:none}
-/* 储气罐压力条 */
+/* 储气罐压力条：压力蓝；加载–卸载带浅蓝；带外才用状态色 */
 .tw2d .tw-bar-track{fill:var(--track)}
+.tw2d .tw-bar-band{fill:var(--q-pressure-band)}
 .tw2d .tw-bar-zone-low{fill:var(--st-crit);opacity:.22}
 .tw2d .tw-bar-zone-high{fill:var(--st-warn);opacity:.22}
-.tw2d .tw-bar-fill{fill:var(--tw-info)}
-.tw2d .tw-fill-good{fill:var(--st-good)}.tw2d .tw-fill-warn{fill:var(--st-warn)}.tw2d .tw-fill-crit{fill:var(--st-crit)}
-.tw2d .tw-set{stroke:var(--tw-accent);stroke-width:1.2;stroke-dasharray:4 3}
-.tw2d .tw-set-t{font-family:var(--font-sans);font-size:12px;fill:var(--tw-accent)}
+.tw2d .tw-fill-q{fill:var(--q-pressure)}.tw2d .tw-fill-warn{fill:var(--st-warn)}.tw2d .tw-fill-crit{fill:var(--st-crit)}
+.tw2d .tw-set{stroke:var(--q-pressure);stroke-width:1.2;stroke-dasharray:4 3}
+.tw2d .tw-set-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2)}
+.tw2d .tw-src-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
 .tw2d .tw-lim-low{stroke:var(--st-crit);stroke-width:1.5}
 .tw2d .tw-lim-high{stroke:var(--st-warn);stroke-width:1.5}
 .tw2d .tw-lim-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
 .tw2d .tw-ptr{fill:var(--ink-1)}
-/* 交互 */
+/* 交互：选中 = 白 / 墨色描边，不占蓝 */
 .tw2d .tw-node{cursor:pointer;outline:none}
 .tw2d .tw-hit{fill:transparent;stroke:none}
 .tw2d .tw-node:hover .tw-hit{fill:var(--track);opacity:.5}
-.tw2d .tw-node:focus-visible .tw-hit,.tw2d .tw-sel .tw-hit{stroke:var(--tw-accent);stroke-width:1.5;fill:none}
-.tw2d .tw-halo{fill:none;stroke-width:2;animation:tw-pulse 1.6s ease-in-out infinite}
-.tw2d .tw-sev-critical{stroke:var(--st-crit)}
-.tw2d .tw-sev-warning{stroke:var(--st-warn)}
-.tw2d .tw-sev-info{stroke:var(--tw-info);stroke-dasharray:5 3}
-@keyframes tw-pulse{50%{opacity:.35}}
+.tw2d .tw-node:focus-visible .tw-hit,.tw2d .tw-sel .tw-hit{stroke:var(--sel);stroke-width:1.5;fill:none}
+.tw2d .tw-halo rect{fill:none;stroke-width:1.5}
+.tw2d .tw-halo>rect{animation:tw-pulse 1.6s ease-in-out infinite}
+.tw2d .tw-halo-t{font-family:var(--font-sans);font-size:12px;font-weight:600;fill:var(--ink-1)}
+.tw2d .tw-sev-critical>rect{stroke:var(--st-crit)}.tw2d .tw-sev-critical .tw-halo-ic{fill:var(--st-crit)}
+.tw2d .tw-sev-warning>rect{stroke:var(--st-warn)}.tw2d .tw-sev-warning .tw-halo-ic{fill:var(--st-warn)}
+.tw2d .tw-sev-info>rect{stroke:var(--st-info);stroke-dasharray:5 3}.tw2d .tw-sev-info .tw-halo-ring{fill:none;stroke:var(--st-info);stroke-width:2}
+@keyframes tw-pulse{50%{opacity:.4}}
 
-@media (prefers-reduced-motion:reduce){.tw2d .tw-flow,.tw2d .tw-halo{animation:none}}
+@media (prefers-reduced-motion:reduce){.tw2d .tw-flow,.tw2d .tw-halo>rect{animation:none}}
 </style>

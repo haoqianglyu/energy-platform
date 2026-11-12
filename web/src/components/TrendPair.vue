@@ -4,14 +4,17 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
-import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
+import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { getSeries, POINT } from '../api/client.js'
 import { overview, stationId } from '../store.js'
 import { theme } from '../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../format.js'
+import { withGaps } from '../twin/state.js'
 
-echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
+echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, CanvasRenderer])
+// 版式（fable-review-impl-v1 第 2 条）：上下两张独立小图、各自固定高度、共用时间轴；当前值在各自标题行右侧；
+// 设定线标签在图内左端；不再用 endLabel（会溢出到图外和刻度叠在一起）。断点（> 3 个采样间隔没有数据）断线 + 灰底。
 
 const WINDOWS = [{ m: 10, label: '10 分钟' }, { m: 60, label: '1 小时' }, { m: 1440, label: '24 小时' }]
 const minutes = ref(60)
@@ -22,10 +25,11 @@ let dataP = [], dataW = []
 
 const tank = computed(() => overview.value?.tank)
 const tankNow = computed(() => fmt(tank.value?.p_mpa, 3))
-const powerNow = computed(() => fmt(overview.value?.total_kw, 1))
+const partial = computed(() => overview.value?.total_kw_partial)
+const powerNow = computed(() => (overview.value?.total_kw != null ? fmt(overview.value.total_kw, 1) : partial.value ? `小计 ${fmt(partial.value.subtotal, 1)}` : '—'))
 const pending = computed(() => overview.value?.site?.status === 'pending')
 const nMachines = computed(() => overview.value?.machines?.length)
-const powerTitle = computed(() => (nMachines.value > 1 ? `总功率（${nMachines.value} 台合计）` : '总功率'))
+const powerTitle = computed(() => (partial.value ? `总功率（${partial.value.covered}/${partial.value.of} 台有数据，总值不可用）` : nMachines.value > 1 ? `总功率（${nMachines.value} 台合计）` : '总功率'))
 const emptyP = ref(true), emptyW = ref(true)
 const sid = () => stationId.value
 const subtitle = computed(() => `近 ${WINDOWS.find((w) => w.m === minutes.value).label} · 共用时间轴`)
@@ -35,7 +39,8 @@ const toXY = (r) => (r?.data || []).map(([t, v, q]) => [t, q && q !== 'GOOD' ? n
 function tokens() {
   return {
     surface: cssVar('--chart-surface'), ink1: cssVar('--ink-1'), ink2: cssVar('--ink-2'), muted: cssVar('--muted'),
-    grid: cssVar('--gridline'), axis: cssVar('--axisline'), s1: cssVar('--series-1'), mono: cssVar('--font-mono'), sans: cssVar('--font-sans'),
+    grid: cssVar('--gridline'), axis: cssVar('--axisline'), mono: cssVar('--font-mono'), sans: cssVar('--font-sans'),
+    pressure: cssVar('--q-pressure'), band: cssVar('--q-pressure-band'), power: cssVar('--q-power'), crit: cssVar('--st-crit'), gap: cssVar('--track'),
   }
 }
 
@@ -46,7 +51,7 @@ function extent(data) {
 }
 function yRangeP() {
   const [lo, hi] = extent(dataP)
-  const l = tank.value?.load_mpa ?? 0.65, u = tank.value?.unload_mpa ?? 0.75
+  const l = Math.min(tank.value?.load_mpa ?? 0.65, tank.value?.min_demand_mpa ?? 9), u = tank.value?.unload_mpa ?? 0.75
   const min = Math.floor((Math.min(lo, l) - 0.01) / 0.05) * 0.05
   const max = Math.ceil((Math.max(hi, u) + 0.01) / 0.05) * 0.05
   return { min: +min.toFixed(2), max: +max.toFixed(2), interval: 0.05 }
@@ -61,11 +66,13 @@ function option(cfg, data, y, x) {
   const k = tokens()
   const narrow = (cfg.el.value?.clientWidth || 600) < 500
   const fmtTime = minutes.value <= 10 ? hms : hhmm
+  const color = k[cfg.color]
+  const g = withGaps(data, cfg.gapMs())
   return {
     animation: false,
     backgroundColor: 'transparent',
     textStyle: { fontFamily: k.sans },
-    grid: { left: narrow ? 40 : 48, right: narrow ? 10 : 64, top: 12, bottom: cfg.showX ? 24 : 8 },
+    grid: { left: narrow ? 40 : 48, right: 12, top: 8, bottom: cfg.showX ? 24 : 6 },
     tooltip: {
       trigger: 'axis', backgroundColor: k.surface, borderColor: k.axis, borderWidth: 1, padding: [6, 10],
       textStyle: { color: k.ink1, fontFamily: k.mono, fontSize: 12 },
@@ -90,28 +97,37 @@ function option(cfg, data, y, x) {
     },
     series: [{
       id: 'main', type: 'line', name: cfg.name, showSymbol: false, symbolSize: 8, sampling: 'lttb', connectNulls: false,
-      lineStyle: { width: 2, color: k.s1 }, itemStyle: { color: k.s1, borderColor: k.surface, borderWidth: 2 },
+      lineStyle: { width: 2, color }, itemStyle: { color, borderColor: k.surface, borderWidth: 2 },
       emphasis: { disabled: true },
-      data,
+      data: g.data,
       markLine: cfg.marks ? {
         silent: true, symbol: 'none', animation: false,
-        lineStyle: { color: k.muted, width: 1, type: 'solid', opacity: 0.8 },
-        label: { show: !narrow, position: 'end', color: k.ink2, fontFamily: k.mono, fontSize: 10, formatter: (p) => p.name },
-        data: cfg.marks(),
+        label: { show: true, position: 'insideStartTop', color: k.ink2, fontFamily: k.mono, fontSize: 11, formatter: (p) => p.name, distance: 2 },
+        data: cfg.marks(k),
       } : undefined,
-      endLabel: { show: !narrow, color: k.ink1, fontFamily: k.mono, fontSize: 11, formatter: (p) => fmt(p.value[1], cfg.dp) },
+      markArea: { silent: true, data: [...(cfg.bands ? cfg.bands(k) : []), ...gapAreas(g.gaps, k)] },
     }],
   }
 }
+// 断点灰底：数据中断的时段（采集 / 网络断）画浅灰底，曲线在此断开，不连到 0
+const gapAreas = (gaps, k) => gaps.map(([a, b]) => [{ xAxis: a, itemStyle: { color: k.gap, opacity: 0.9 } }, { xAxis: b }])
+const stepMs = () => (minutes.value <= 10 ? 1000 : minutes.value <= 60 ? 2000 : 60000)
 
+// 压力图：加载–卸载之间铺浅蓝带（正常循环区间），另画末端最低需求线（布局里的压力带下限）
 const CFG_P = {
-  el: elP, name: '储气罐压力', unit: 'MPa', dp: 3, axisDp: 2, showX: false,
-  marks: () => [
-    { yAxis: tank.value?.unload_mpa ?? 0.75, name: `卸载 ${fmt(tank.value?.unload_mpa ?? 0.75, 2)}` },
-    { yAxis: tank.value?.load_mpa ?? 0.65, name: `加载 ${fmt(tank.value?.load_mpa ?? 0.65, 2)}` },
+  el: elP, name: '储气罐压力', unit: 'MPa', dp: 3, axisDp: 2, showX: false, color: 'pressure', gapMs: () => stepMs() * 3,
+  marks: (k) => [
+    ...(tank.value?.min_demand_mpa != null ? [{ yAxis: tank.value.min_demand_mpa, name: `末端最低需求 ${fmt(tank.value.min_demand_mpa, 2)}`,
+      lineStyle: { color: k.crit, width: 1, type: [4, 3] } }] : []),
   ],
+  bands: (k) => {
+    const l = tank.value?.load_mpa, u = tank.value?.unload_mpa
+    if (l == null || u == null) return []
+    return [[{ yAxis: l, name: `加载 ${fmt(l, 2)} – 卸载 ${fmt(u, 2)}（人工录入）`, itemStyle: { color: k.band },
+      label: { show: true, position: 'insideTopLeft', color: k.ink2, fontFamily: k.mono, fontSize: 11 } }, { yAxis: u }]]
+  },
 }
-const CFG_W = { el: elW, name: '总功率', unit: 'kW', dp: 1, axisDp: 0, showX: true }
+const CFG_W = { el: elW, name: '总功率', unit: 'kW', dp: 1, axisDp: 0, showX: true, color: 'power', gapMs: () => stepMs() * 3 }
 
 // 整图设置（首次、切窗口、换主题、宽窄切换时）
 function renderFull() {
@@ -125,8 +141,10 @@ function renderFull() {
 function renderData() {
   if (!cP || cP.isDisposed()) return
   const x = xRange()
-  cP.setOption({ xAxis: x, yAxis: yRangeP(), series: [{ id: 'main', data: dataP }] }, { lazyUpdate: true })
-  cW.setOption({ xAxis: x, yAxis: yRangeW(), series: [{ id: 'main', data: dataW }] }, { lazyUpdate: true })
+  const k = tokens()
+  const gp = withGaps(dataP, CFG_P.gapMs()), gw = withGaps(dataW, CFG_W.gapMs())
+  cP.setOption({ xAxis: x, yAxis: yRangeP(), series: [{ id: 'main', data: gp.data, markArea: { data: [...CFG_P.bands(k), ...gapAreas(gp.gaps, k)] } }] }, { lazyUpdate: true })
+  cW.setOption({ xAxis: x, yAxis: yRangeW(), series: [{ id: 'main', data: gw.data, markArea: { data: gapAreas(gw.gaps, k) } }] }, { lazyUpdate: true })
 }
 
 async function loadAll() {
@@ -195,7 +213,7 @@ watch(minutes, loadAll)
 watch(stationId, () => { dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) })
 watch(theme, () => nextTick(renderFull))
 // 加载/卸载阈值来自 overview，变化时更新参考线
-watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa].join(), () => renderFull())
+watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa, tank.value?.min_demand_mpa].join(), () => renderFull())
 </script>
 
 <template>
@@ -207,14 +225,14 @@ watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa].join(), () => renderF
       </div>
     </div>
     <div class="tb">
-      <div class="tb-head"><span>储气罐压力</span><span class="tb-now"><span class="num">{{ tankNow }}</span> MPa</span></div>
+      <div class="tb-head"><span class="tb-title"><i class="tb-sw" style="background:var(--q-pressure)"></i>储气罐压力</span><span class="tb-now"><span class="num">{{ tankNow }}</span> MPa</span></div>
       <div class="chart-wrap">
         <div class="chart" ref="elP" role="img" :aria-label="`储气罐压力曲线，当前 ${tankNow} MPa`"></div>
         <div v-if="emptyP && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>
       </div>
     </div>
-    <div class="tb">
-      <div class="tb-head"><span>{{ powerTitle }}</span><span class="tb-now"><span class="num">{{ powerNow }}</span> kW</span></div>
+    <div class="tb tb-x">
+      <div class="tb-head"><span class="tb-title"><i class="tb-sw" style="background:var(--q-power)"></i>{{ powerTitle }}</span><span class="tb-now"><span class="num">{{ powerNow }}</span> kW</span></div>
       <div class="chart-wrap">
         <div class="chart" ref="elW" role="img" :aria-label="`总功率曲线，当前 ${powerNow} kW`"></div>
         <div v-if="emptyW && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>

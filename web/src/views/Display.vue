@@ -1,47 +1,48 @@
 <script setup>
-// 展示模式：全屏 3D 孪生（隐藏导航 / 表格），只留站名、时间、少量关键 KPI、图例、退出。
-// - 自动巡航：镜头缓慢环绕；有「警告 / 严重」告警时飞到告警设备，告警消失后回到巡航（提示级只高亮）
-// - Esc 或「退出」回数据模式；#/display?station=<id> 可直接打开（展厅大屏）
-// - 窄屏（< 760 宽或 < 500 高，含手机横屏）/ 无 WebGL：全屏 2D 工艺图
-import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+// 展示模式（展厅大屏）：全屏 3D 孪生。按 fable-review-impl-v1 第 7 条：
+// - 默认并锁定深色（不改用户的主题偏好，退出后恢复）
+// - 顶部只留 4 个大号指标：总功率、管网压力、运行台数、年可省电费区间（估算）
+// - 站点 / 视图 / 退出收进右上角的角落菜单（悬停或聚焦才完整显示）；Esc 退出
+// - 自动巡航按「全景 → 空压机组 → 储气罐压力带 → 告警点」分镜停留，每镜底部一行字幕
+// - 模拟站：常驻「模拟数据」水印
+// - 窄屏（< 760 宽或 < 500 高，含手机横屏）/ 无 WebGL / 3D 出错：全屏 2D 工艺图（横屏按 viewBox 等比缩放到全宽）
+// 展示模式没有页头和总览：暂停全局 overview 轮询，只留孪生 live（codex-review-v1 第 9 条）
+import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useTwin, webglAvailable } from '../twin/useTwin.js'
-import { stations, stationId, selectStation, now } from '../store.js'
-import { theme } from '../theme.js'
-import { ymdhms } from '../format.js'
+import { stations, stationId, selectStation, now, pauseOverview, resumeOverview } from '../store.js'
+import { forceTheme } from '../theme.js'
+import { ymdhms, fmt } from '../format.js'
 import { fmtVal } from '../twin/state.js'
 import TwinProcess2D from '../components/twin/TwinProcess2D.vue'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
 import TwinLegend from '../components/twin/TwinLegend.vue'
 import KindBadge from '../components/twin/KindBadge.vue'
 import SiteSelector from '../components/SiteSelector.vue'
-import ThemeToggle from '../components/ThemeToggle.vue'
 
 const Twin3D = defineAsyncComponent(() => import('../components/twin/Twin3D.vue')) // three.js 单独分包，只在 3D 时加载
 const route = useRoute()
 const router = useRouter()
-const { layout, live } = useTwin()
+const { layout, live, error, stale, retry } = useTwin()
 const sel = ref(null)
 const gl = webglAvailable()
 const vw = ref(window.innerWidth), vh = ref(window.innerHeight)
 const onResize = () => { vw.value = window.innerWidth; vh.value = window.innerHeight }
 const narrow = computed(() => vw.value < 760 || vh.value < 500)
+const landscape = computed(() => vh.value < 500 && vw.value > vh.value)
 const glFailed = ref(false)
 const use3D = computed(() => gl && !narrow.value && !glFailed.value && route.query.view !== '2d')
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const station = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value))
+const caption = ref('')
+const menuOpen = ref(false)
 
-// URL ?station= → 选站（站点列表加载后，且在管辖范围内）；之后切站同步回 URL
 watch([stations, () => route.query.station], ([list, q]) => {
   const id = Number(q)
   if (list && id && id !== stationId.value && list.stations.some((s) => s.id === id)) selectStation(id)
 }, { immediate: true })
 watch(stationId, (id) => { if (id != null && String(id) !== String(route.query.station)) router.replace({ query: { ...route.query, station: id } }); sel.value = null })
 
-const tank = computed(() => {
-  const t = layout.value?.devices.find((d) => d.type === 'tank' && d.has_points)
-  return t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
-})
 const hdr = computed(() => {
   const t = layout.value?.devices.find((d) => d.type === 'header' && d.has_points)
   return t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
@@ -49,105 +50,181 @@ const hdr = computed(() => {
 const kpis = computed(() => {
   const s = live.value?.summary
   if (!s) return []
+  const tk = s.total_kw
+  const partial = tk && tk.value == null && tk.subtotal != null
+  const w = s.waste
+  const weak = w && (w.sample_days == null || w.sample_days < 7)
   return [
-    { k: '总功率', v: fmtVal(s.total_kw, 1), u: 'kW', kind: 'measured' },
-    { k: '储气罐压力', v: fmtVal(tank.value), u: 'MPa', kind: 'measured' },
-    { k: '总管压力', v: fmtVal(hdr.value), u: 'MPa', kind: 'measured' },
-    { k: '供气量', v: s.supply_est?.value == null ? '不可估' : fmtVal(s.supply_est, 1), u: s.supply_est?.value == null ? '' : 'm³/min', kind: 'estimated' },
-    { k: '运行', v: `${s.running}/${s.compressors}`, u: '台' },
-    { k: '告警', v: String(s.alarms_active), u: '条', alert: s.alarms_active > 0 },
+    { k: '总功率', v: partial ? fmt(tk.subtotal, 1) : fmtVal(tk, 1), u: 'kW', kind: 'measured', q: 'power',
+      note: partial ? `小计：${tk.covered[0]}/${tk.covered[1]} 台有数据` : '' },
+    { k: '管网压力', v: fmtVal(hdr.value), u: 'MPa', kind: 'measured', q: 'pressure' },
+    { k: '运行台数', v: s.running == null ? '—' : String(s.running), u: `/ ${s.compressors} 台` },
+    { k: '年可省电费', v: w?.cny_wan ? `${fmt(w.cny_wan[0], 1)}–${fmt(w.cny_wan[1], 1)}` : '—', u: '万元', kind: 'estimated', weak,
+      note: weak ? `样本不足，仅示意（${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据）` : '空载 + 泄漏 + 压力带过宽' },
   ]
 })
+const alarmText = computed(() => {
+  const s = live.value?.summary
+  return s ? `告警 活动 ${s.alarms_active} · 未确认 ${s.alarms_unacked}` : ''
+})
+
+// 3D 取景要扣掉的遮挡区域：顶部指标条、底部字幕 / 图例、打开时的侧边栏
+const topEl = ref(null)
+const topH = ref(160)
+const insets = computed(() => ({ top: topH.value, bottom: 84, left: 0, right: selDev.value ? 410 : 0 }))
+let ro = null
+
 const pick = (id) => { sel.value = id && sel.value !== id ? id : null }
 const exit = () => router.push('/')
-const onKey = (e) => { if (e.key === 'Escape') { if (sel.value) sel.value = null; else exit() } }
-onMounted(() => { window.addEventListener('keydown', onKey); window.addEventListener('resize', onResize) })
-onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize) })
+const onKey = (e) => { if (e.key === 'Escape') { if (sel.value) sel.value = null; else if (menuOpen.value) menuOpen.value = false; else exit() } }
+const switchView = () => router.replace({ query: { ...route.query, view: use3D.value ? '2d' : undefined } })
+onMounted(async () => {
+  forceTheme('dark')
+  pauseOverview()
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('resize', onResize)
+  await nextTick()
+  ro = new ResizeObserver(() => { if (topEl.value) topH.value = Math.ceil(topEl.value.getBoundingClientRect().bottom) + 8 })
+  if (topEl.value) ro.observe(topEl.value)
+})
+onBeforeUnmount(() => {
+  forceTheme(null)
+  resumeOverview()
+  ro?.disconnect()
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('resize', onResize)
+})
 </script>
 
 <template>
-  <div class="dsp" :class="{ 'dsp-2d': !use3D }">
+  <div class="dsp" :class="{ 'dsp-2d': !use3D, 'dsp-land': landscape }" :style="{ '--dsp-side-top': topH + 'px' }">
     <div class="dsp-stage">
-      <Twin3D v-if="use3D && layout" :layout="layout" :live="live" :selected="sel" :theme="theme" cruise @select="pick" @error="glFailed = true" />
+      <Twin3D v-if="use3D && layout" :layout="layout" :live="live" :selected="sel" theme="dark" cruise :insets="insets"
+              @select="pick" @error="glFailed = true" @shot="(s) => (caption = s?.caption || '')" />
       <div v-else-if="layout" class="dsp-2dwrap">
-        <TwinProcess2D :layout="layout" :live="live" :selected="sel" :orient="vw < 640 ? 'v' : 'h'" :fit="vw >= 640 && vh >= 500" :min-scale="vh < 500 ? 1 : 0" @select="pick" />
+        <TwinProcess2D :layout="layout" :live="live" :selected="sel" :orient="vw < 640 && !landscape ? 'v' : 'h'" :fit="!narrow || landscape" @select="pick" />
       </div>
+      <div v-else-if="error" class="dsp-err awaiting" role="alert">孪生加载失败（{{ error }}），自动重试中 <button type="button" @click="retry">立即重试</button></div>
     </div>
+    <div v-if="layout?.simulated" class="sim-wm" aria-hidden="true"><span>模拟数据</span></div>
 
-    <header class="dsp-top">
+    <header ref="topEl" class="dsp-top">
       <div class="dsp-title">
         <div class="dsp-name">{{ station?.name || layout?.station_name || '' }}</div>
         <div class="dsp-path">{{ station?.path?.slice(0, -1).join(' · ') }}<template v-if="live?.status === 'pending'"> · 等待接入</template></div>
+        <span v-if="layout?.simulated" class="sim-mark dsp-sim" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测"><i></i>模拟数据 · 非现场实测</span>
       </div>
-      <div class="dsp-clock num">{{ ymdhms(now) }}</div>
-      <div class="dsp-actions">
-        <SiteSelector class="dsp-site" />
-        <ThemeToggle />
-        <button type="button" class="dsp-exit" title="退出展示模式（Esc）" @click="exit">退出</button>
-      </div>
+      <section class="dsp-kpis" aria-label="关键指标">
+        <div v-for="x in kpis" :key="x.k" class="dsp-kpi" :class="{ 'dsp-weak': x.weak }">
+          <small><i v-if="x.q" class="tb-sw" :style="{ background: `var(--q-${x.q})` }"></i>{{ x.k }}<KindBadge v-if="x.kind" :kind="x.kind" /></small>
+          <div><span class="num">{{ x.v }}</span><span class="dsp-u">{{ x.u }}</span></div>
+          <em v-if="x.note">{{ x.note }}</em>
+        </div>
+      </section>
     </header>
 
-    <section class="dsp-kpis" aria-label="关键指标">
-      <div v-for="x in kpis" :key="x.k" class="dsp-kpi" :class="{ 'dsp-alert': x.alert }">
-        <small>{{ x.k }}<KindBadge v-if="x.kind" :kind="x.kind" /></small>
-        <div><span class="num">{{ x.v }}</span><span class="dsp-u">{{ x.u }}</span></div>
-      </div>
-    </section>
+    <div v-if="stale" class="twin-banner dsp-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
 
-    <TwinLegend class="dsp-legend" :compact="narrow" />
-    <div v-if="use3D" class="dsp-hint">自动巡航 · 拖动查看（20 s 后恢复）· 点设备看详情 · Esc 退出</div>
+    <!-- 角落菜单：悬停 / 聚焦才完整显示 -->
+    <nav class="dsp-menu" :class="{ open: menuOpen }" aria-label="展示模式菜单" @mouseleave="menuOpen = false">
+      <button type="button" class="dsp-menu-btn" :aria-expanded="menuOpen" aria-label="菜单" @click="menuOpen = !menuOpen" @mouseenter="menuOpen = true"><span></span><span></span><span></span></button>
+      <div class="dsp-menu-pop">
+        <div class="dsp-clock num">{{ ymdhms(now) }}</div>
+        <div class="dsp-alarms">{{ alarmText }}</div>
+        <SiteSelector class="dsp-site" />
+        <button v-if="gl && !narrow" type="button" class="dsp-mbtn" @click="switchView">{{ use3D ? '切换到 2D 工艺图' : '切换到 3D' }}</button>
+        <button type="button" class="dsp-mbtn dsp-exit" @click="exit">退出展示模式（Esc）</button>
+      </div>
+    </nav>
+
+    <div v-if="use3D && caption && !selDev" class="dsp-caption" aria-live="polite">{{ caption }}</div>
+    <TwinLegend v-if="!use3D || !caption || selDev" class="dsp-legend" compact />
+    <div v-if="glFailed" class="dsp-note">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
     <TwinSidebar v-if="selDev" class="dsp-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </div>
 </template>
 
 <style>
-.dsp{position:fixed;inset:0;background:var(--page);color:var(--ink-1);overflow:hidden}
-[data-theme="dark"] .dsp{background:#0b0f13}
-[data-theme="light"] .dsp{background:#eef0f2}
+.dsp{position:fixed;inset:0;background:#0b0f13;color:var(--ink-1);overflow:hidden}
 .dsp-stage{position:absolute;inset:0}
-.dsp-2dwrap{position:absolute;inset:150px 16px 96px;display:flex;align-items:center;justify-content:center}
+.dsp-2dwrap{position:absolute;inset:170px 24px 70px;display:flex;align-items:center;justify-content:center}
 .dsp-2dwrap .tw2d-wrap{height:100%}
-.dsp-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:16px;padding:14px 18px;pointer-events:none}
+.dsp-err{position:absolute;inset:0;flex-wrap:wrap}
+.dsp-err button{padding:4px 12px;border:1px solid var(--axisline);border-radius:4px}
+.dsp-top{position:absolute;top:0;left:0;right:72px;display:flex;align-items:flex-start;gap:28px;padding:18px 24px;pointer-events:none;z-index:6}
 .dsp-top>*{pointer-events:auto}
-.dsp-name{font-size:20px;font-weight:600;letter-spacing:.04em}
-.dsp-path{font-size:12px;color:var(--ink-2);margin-top:2px}
-.dsp-clock{margin-left:auto;font-size:14px;color:var(--ink-2)}
-.dsp-actions{display:flex;align-items:center;gap:10px}
-.dsp-actions .site{padding-left:0;border-left:0}
-.dsp-site .site-btn{min-height:40px;padding:0 10px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 85%,transparent);border-radius:6px}
-.dsp-actions .theme-btn{height:40px;background:color-mix(in srgb,var(--panel) 85%,transparent)}
-.dsp-exit{height:40px;padding:0 16px;border:1px solid var(--axisline);background:var(--panel);font-size:13px;font-weight:500;border-radius:6px}
-.dsp-exit:hover{border-color:var(--ink-2)}
-.dsp-kpis{position:absolute;top:76px;left:18px;display:flex;gap:10px;flex-wrap:wrap;pointer-events:none;max-width:calc(100% - 36px)}
-.dsp-kpi{background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);padding:8px 12px;min-width:118px;backdrop-filter:blur(6px)}
-[data-theme="light"] .dsp-kpi{border-radius:8px}
-.dsp-kpi small{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}
-.dsp-kpi .num{font-size:22px;font-weight:500}
-.dsp-u{font-size:12px;color:var(--muted);margin-left:4px}
-.dsp-alert{border-color:var(--st-warn)}
-.dsp-alert .num{color:var(--st-warn)}
-.dsp-legend{position:absolute;left:18px;bottom:16px;background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);padding:10px 12px;backdrop-filter:blur(6px);max-width:calc(100% - 36px)}
-[data-theme="light"] .dsp-legend{border-radius:8px}
-.dsp-hint{position:absolute;right:18px;bottom:16px;font-size:12px;color:var(--muted)}
-.dsp-side{position:absolute;top:76px;right:18px;bottom:16px;height:auto;max-height:calc(100% - 92px)}
-/* 窄屏 / 手机：全屏 2D */
+.dsp-title{flex-shrink:0;min-width:200px}
+.dsp-name{font-size:22px;font-weight:600;letter-spacing:.04em}
+.dsp-path{font-size:13px;color:var(--ink-2);margin-top:3px}
+.dsp-sim{position:static;margin-top:10px}
+.dsp-kpis{display:flex;gap:14px;flex-wrap:wrap;pointer-events:none}
+.dsp-kpi{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:4px;padding:10px 18px 12px;min-width:200px;backdrop-filter:blur(6px)}
+.dsp-kpi small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2)}
+.dsp-kpi .num{font-size:48px;font-weight:500;line-height:1.1;letter-spacing:-0.02em}
+.dsp-u{font-size:16px;color:var(--muted);margin-left:6px}
+.dsp-kpi em{display:block;font-style:normal;font-size:12px;color:var(--muted);margin-top:2px}
+.dsp-weak .num{font-size:36px;color:var(--ink-2)}
+.dsp-weak em{color:var(--ink-1);border:1px dashed var(--axisline);padding:1px 6px;border-radius:3px;display:inline-block;margin-top:4px}
+.dsp-banner{position:absolute;left:24px;right:24px;top:calc(100% - 140px);z-index:8}
+.dsp-menu{position:absolute;top:16px;right:16px;z-index:30}
+.dsp-menu-btn{width:44px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--panel) 70%,transparent);opacity:.4;transition:opacity .2s}
+.dsp-menu-btn span{width:16px;height:1.5px;background:var(--ink-1)}
+.dsp-menu:hover .dsp-menu-btn,.dsp-menu.open .dsp-menu-btn,.dsp-menu-btn:focus-visible{opacity:1}
+.dsp-menu-pop{display:none;position:absolute;right:0;top:52px;width:300px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.35);flex-direction:column;gap:10px}
+.dsp-menu.open .dsp-menu-pop,.dsp-menu:focus-within .dsp-menu-pop{display:flex}
+.dsp-clock{font-size:14px;color:var(--ink-1)}
+.dsp-alarms{font-size:12px;color:var(--ink-2)}
+.dsp-menu .site{padding-left:0;border-left:0}
+.dsp-menu .site-btn{min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:6px;width:100%}
+.dsp-mbtn{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:6px;text-align:left}
+.dsp-mbtn:hover{border-color:var(--ink-2)}
+.dsp-caption{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(1100px,calc(100% - 48px));padding:10px 20px;font-size:18px;line-height:1.4;color:var(--ink-1);background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);border-radius:6px;backdrop-filter:blur(6px);text-align:center;z-index:6}
+.dsp-legend{position:absolute;left:24px;bottom:18px;background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);padding:8px 12px;border-radius:4px;backdrop-filter:blur(6px);max-width:calc(100% - 48px);z-index:6}
+.dsp-note{position:absolute;right:24px;bottom:18px;font-size:12px;color:var(--muted);z-index:6}
+.dsp .sim-wm{z-index:2}
+/* 桌面：侧边栏右侧浮层。手机 / 横屏的抽屉定位在 TwinSidebar 里（这里不再覆盖，codex-review-v1 第 11 条） */
+@media (min-width:601px) and (min-height:501px){
+  .dsp-side{position:absolute;top:var(--dsp-side-top,170px);right:18px;bottom:16px;height:auto;max-height:calc(100% - 186px);width:380px}
+}
+@media (max-width:1280px){
+  .dsp-kpi{min-width:150px;padding:8px 12px}
+  .dsp-kpi .num{font-size:40px}
+  .dsp-top{flex-direction:column;gap:10px}
+}
+/* 窄屏 / 手机：全屏 2D，页面滚动 */
 @media (max-width:759px),(max-height:499px){
-  .dsp{overflow:auto;position:fixed}
-  .dsp-top{position:sticky;padding:10px 12px;gap:8px;flex-wrap:wrap;background:var(--page)}
+  .dsp{overflow:auto}
+  .dsp-top{position:sticky;right:0;flex-direction:column;gap:8px;padding:10px 64px 8px 12px;background:#0b0f13;border-bottom:1px solid var(--line)}
   .dsp-name{font-size:16px}
-  .dsp-clock{display:none}
-  .dsp-actions{margin-left:auto}
-  .dsp-actions .theme-label{display:none}
-  .dsp-kpis{position:static;padding:0 12px;gap:6px;max-width:none}
-  .dsp-kpi{min-width:0;flex:1 1 30%;padding:6px 8px}
-  .dsp-kpi .num{font-size:17px}
+  .dsp-path{display:none}
+  .dsp-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+  .dsp-sim{margin-top:0}
+  .dsp-kpis{gap:6px;flex-wrap:nowrap;width:100%}
+  .dsp-kpi{min-width:0;flex:1 1 0;padding:6px 8px}
+  .dsp-kpi small{font-size:12px;gap:4px;white-space:nowrap;overflow:hidden}
+  .dsp-kpi small .tw-kb{display:none}
+  .dsp-kpi .num{font-size:20px}
+  .dsp-weak .num{font-size:16px}
+  .dsp-u{font-size:12px;margin-left:3px}
+  .dsp-kpi em{display:none}
+  .dsp-menu{position:fixed;top:8px;right:8px}
   .dsp-stage{position:static}
   .dsp-2dwrap{position:static;padding:10px 12px;display:block}
   .dsp-legend{position:static;margin:0 12px 16px;max-width:none}
+  .dsp-banner{position:static;margin:8px 12px}
+  .dsp .sim-wm{position:fixed}
 }
-@media (max-width:600px){.dsp-site{display:none}}
+@media (max-width:420px){.dsp-kpi:nth-child(4) .num{font-size:15px}}
+/* 手机横屏：标题和 4 个指标压成一行，工艺图按 viewBox 等比缩放到全宽（不再横向拖动、不裁设备） */
 @media (max-height:499px) and (orientation:landscape){
-  .dsp-kpi{flex:1 1 14%}
-  .dsp-2dwrap{padding:6px 12px}
+  .dsp{display:flex;flex-direction:column;overflow:hidden}
+  .dsp-top{order:-1;flex-direction:row;align-items:center;gap:10px;padding:6px 60px 6px 12px}
+  .dsp-title .dsp-sim{display:none}
+  .dsp-title{flex-shrink:0;max-width:30%}
+  .dsp-kpi{padding:4px 8px}
+  .dsp-kpi .num{font-size:18px}
+  .dsp-stage{flex:1;min-height:0;position:relative}
+  .dsp-2dwrap{position:absolute;inset:4px 8px;padding:0;display:flex}
+  .dsp-legend{display:none}
 }
 </style>
