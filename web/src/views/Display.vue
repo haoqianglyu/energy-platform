@@ -157,7 +157,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <div v-if="use3D && caption && !selDev" class="dsp-caption" aria-live="polite">{{ caption }}</div>
-    <TwinLegend v-if="!use3D || !caption || selDev" class="dsp-legend" compact />
+    <TwinLegend v-if="!use3D || !caption || selDev" class="dsp-legend" compact :water="!!layout?.view2d" />
     <div v-if="glFailed" class="dsp-note">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
     <TwinSidebar v-if="selDev" class="dsp-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </div>

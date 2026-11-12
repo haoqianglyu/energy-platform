@@ -1,7 +1,7 @@
 <script setup>
 // 角落图例：数据性质 + 状态形状 + 颜色语义（绿 / 黄 / 红只表示状态；物理量：压力蓝、功率紫、气量青）+ 管道动画含义
 import KindBadge from './KindBadge.vue'
-defineProps({ compact: Boolean })
+defineProps({ compact: Boolean, water: Boolean })   // water：水系统（冷站）——没有加载 / 卸载、压力 / 功率曲线，动画是水流
 </script>
 
 <template>
@@ -10,12 +10,15 @@ defineProps({ compact: Boolean })
     <div class="twl-row"><KindBadge kind="estimated" /><span>由实测推算（无流量计）</span></div>
     <div class="twl-row"><KindBadge kind="illustrative" /><span>由状态推断，不是测量</span></div>
     <div class="twl-row twl-states">
-      <span><i class="twl-i twl-dot twl-good"></i>加载 / 运行</span>
-      <span><i class="twl-i twl-ring"></i>卸载</span>
+      <span><i class="twl-i twl-dot twl-good"></i>{{ water ? '运行' : '加载 / 运行' }}</span>
+      <span v-if="!water"><i class="twl-i twl-ring"></i>卸载</span>
       <span><i class="twl-i twl-sq"></i>停机</span>
       <span><i class="twl-i twl-off"></i>离线</span>
     </div>
-    <div class="twl-row twl-states">
+    <div v-if="water" class="twl-row twl-states">
+      <span class="twl-note"><i class="twl-flow"></i>水流动画（示意：只表示通断和方向，速度固定；颜色 = 介质，见工艺图左下）</span>
+    </div>
+    <div v-else class="twl-row twl-states">
       <span><i class="twl-line" style="background:var(--q-pressure)"></i>压力</span>
       <span><i class="twl-line" style="background:var(--q-power)"></i>功率</span>
       <span class="twl-note"><i class="twl-flow"></i>气流动画（示意：只表示通断和方向，速度固定）</span>

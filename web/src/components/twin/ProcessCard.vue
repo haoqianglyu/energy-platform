@@ -34,7 +34,7 @@ onBeforeUnmount(() => mq.removeEventListener('change', onMq))
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="proc-legend" compact />
+      <TwinLegend class="proc-legend" compact :water="!!layout?.view2d" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>

@@ -164,7 +164,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc .tsc-c-good{fill:var(--st-good);stroke:var(--st-good)}.tsc .tsc-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
 .tsc .tsc-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}.tsc .tsc-c-off,.tsc .tsc-c-unknown,.tsc .tsc-c-none,.tsc .tsc-c-neutral{fill:var(--st-off);stroke:var(--st-off)}
 .tsc circle.tsc-pump{fill:var(--tw-sheet,var(--panel))}
-.tsc text.tsc-st{stroke:none;font-family:var(--font-sans);font-weight:500}
+.tsc text.tsc-st,.tsc tspan.tsc-st{stroke:none;font-family:var(--font-sans);font-weight:500}
 .tsc .tsc-tag{fill:var(--ink-1);font-weight:600}
 .tsc .tsc-name,.tsc .tsc-k,.tsc .tsc-lbl{font-family:var(--font-sans);fill:var(--muted)}
 .tsc .tsc-lbl{fill:var(--ink-2)}
