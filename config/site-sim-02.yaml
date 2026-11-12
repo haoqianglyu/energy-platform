@@ -1,0 +1,44 @@
+# 2 号空压站（模拟）：华东二厂（模拟）。布局和参数都和 1 号站不同：2 台 75 kW 定频 + 1 台 55 kW 变频（恒压调节），
+# 压力带 0.62–0.72 MPa。网关 gw-sim-02，走同一条链路（collector → mosquitto → ingest → timescaledb）。
+pointmap: pointmap.yaml
+
+gateway: { id: gw-sim-02, tenant: t-demo, site: st-demo-02, poll_interval_s: 1 }   # site = station.code
+
+buses:
+  - { id: sim, transport: tcp, host: simulator-02, port: 5020, timeout_s: 0.3 }
+
+devices:
+  - { id: meter-c1, bus: sim, unit_id: 1, template: dtsu666 }          # 计量关联：c1（75 kW 定频）
+  - { id: meter-c2, bus: sim, unit_id: 2, template: dtsu666 }          # 计量关联：c2（75 kW 定频）
+  - { id: meter-c3, bus: sim, unit_id: 3, template: dtsu666 }          # 计量关联：c3（55 kW 变频）
+  - { id: ai8-01,   bus: sim, unit_id: 4, template: ai8ch_pressure }
+
+simulator:
+  listen_port: 5020
+  seed: 202
+  step_s: 0.5
+  timezone: Asia/Shanghai
+  tank_volume_m3: 6.0
+  p_init_mpa: 0.67
+  compressors:
+    # c1 主机、c2 备机（加/卸载点错开）；c3 变频机恒压 0.67 MPa 做调峰
+    - { id: c1, meter: meter-c1, rated_kw: 75, fad_m3min: 13.0, load_mpa: 0.64, unload_mpa: 0.72, unload_ratio: 0.28, idle_stop_s: 900 }
+    - { id: c2, meter: meter-c2, rated_kw: 75, fad_m3min: 12.6, load_mpa: 0.62, unload_mpa: 0.70, unload_ratio: 0.30, idle_stop_s: 240 }
+    - { id: c3, meter: meter-c3, rated_kw: 55, fad_m3min: 10.0, drive: vsd, target_mpa: 0.67, min_speed: 0.3,
+        kp: 6.0, ki: 0.08, start_below_mpa: 0.03, stop_above_mpa: 0.03, idle_stop_s: 120 }
+  demand:
+    base_m3min: 20.0
+    amp_m3min: 6.0
+    period_s: 1800
+    noise_m3min: 0.6
+    burst_prob_per_s: 0.002
+    burst_m3min: 5.0
+    burst_s: 90
+    night:
+      start: "00:00"
+      end: "06:00"
+      ramp_min: 20
+      base_m3min: 0.1
+      noise_m3min: 0.05
+  leak_m3min_at_0_7: 2.0     # 约占白天用气 10%
+  outlet_drop_mpa: 0.025

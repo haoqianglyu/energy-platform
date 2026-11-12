@@ -1,11 +1,11 @@
 #!/bin/sh
 # 在服务器 /opt/newco 执行（deploy.sh 自动跑，幂等）：给测试账号设密码。
-# 账号和管辖范围由 deploy/db/init/60-lab-station.sql 建（无密码）；密码取 .env 的 <LOGIN 大写>_PASSWORD，
+# 账号和管辖范围由 deploy/db/init/60-lab-station.sql、70-org-tree.sql 建（无密码）；密码取 .env 的 <LOGIN 大写>_PASSWORD，
 # .env 里没有就生成随机值追加进去（.env 保持 600）。只在账号还没有密码时写哈希：之后改过的密码不会被覆盖。
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-for login in lab_manager sim_viewer; do
+for login in lab_manager sim_viewer east_manager; do
   var=$(echo "$login" | tr 'a-z' 'A-Z')_PASSWORD
   PW=$(sed -n "s/^$var=//p" .env | tail -n 1)
   if [ -z "$PW" ] || [ "$PW" = "CHANGE_ME" ]; then

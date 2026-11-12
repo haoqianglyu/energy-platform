@@ -14,3 +14,11 @@ topic write v1/t-demo/st-demo-01/gw-sim-01/status
 topic write v1/t-demo/st-demo-01/gw-sim-01/health
 topic write v1/t-demo/st-demo-01/gw-sim-01/event
 topic read v1/t-demo/st-demo-01/gw-sim-01/ack
+
+user gw-sim-02
+topic write v1/t-demo/st-demo-02/gw-sim-02/telemetry
+topic write v1/t-demo/st-demo-02/gw-sim-02/telemetry/backfill
+topic write v1/t-demo/st-demo-02/gw-sim-02/status
+topic write v1/t-demo/st-demo-02/gw-sim-02/health
+topic write v1/t-demo/st-demo-02/gw-sim-02/event
+topic read v1/t-demo/st-demo-02/gw-sim-02/ack

@@ -231,18 +231,26 @@ export function mockOverview() {
 
 export { hhmm }
 
-// 站点树（本地开发模拟）：和后端 /api/stations 同结构；两个站都返回同一份模拟数据
+// 站点树（本地开发模拟）：和后端 /api/stations 同结构（11-12 组织树）；各站都返回同一份模拟数据
 export function mockStations() {
+  const T = 'AI 节能示范项目'
   const st = (id, code, name, status) => ({ type: 'station', id, code, name, status })
+  const ou = (id, name, s) => ({ type: 'org_unit', id, name, kind: 'factory', children: [s] })
+  const flat = (id, code, name, status, ouName) =>
+    ({ id, code, name, status, path: [T, ouName, name], roles: ['platform_admin'] })
   return {
     default_station_id: 1,
-    tree: [{ type: 'tenant', id: 't-demo', name: '演示集团', children: [
-      { type: 'org_unit', id: 1, name: '模拟厂', kind: 'factory', children: [st(1, 'st-demo-01', '1 号空压站（模拟）', 'active')] },
-      { type: 'org_unit', id: 2, name: '无锡实验室', kind: 'factory', children: [st(2, 'st-lab-01', '实验台空压站', 'pending')] },
+    tree: [{ type: 'tenant', id: 't-demo', name: T, children: [
+      ou(1, '华东一厂（模拟）', st(1, 'st-demo-01', '1 号空压站（模拟）', 'active')),
+      ou(2, '无锡实验室', st(2, 'st-lab-01', '实验台空压站', 'pending')),
+      ou(3, '华东二厂（模拟）', st(3, 'st-demo-02', '2 号空压站（模拟）', 'active')),
+      ou(4, '华南分厂（模拟）', st(4, 'st-demo-03', '3 号空压站（模拟）', 'pending')),
     ] }],
     stations: [
-      { id: 1, code: 'st-demo-01', name: '1 号空压站（模拟）', status: 'active', path: ['演示集团', '模拟厂', '1 号空压站（模拟）'], roles: ['platform_admin'] },
-      { id: 2, code: 'st-lab-01', name: '实验台空压站', status: 'pending', path: ['演示集团', '无锡实验室', '实验台空压站'], roles: ['platform_admin'] },
+      flat(1, 'st-demo-01', '1 号空压站（模拟）', 'active', '华东一厂（模拟）'),
+      flat(2, 'st-lab-01', '实验台空压站', 'pending', '无锡实验室'),
+      flat(3, 'st-demo-02', '2 号空压站（模拟）', 'active', '华东二厂（模拟）'),
+      flat(4, 'st-demo-03', '3 号空压站（模拟）', 'pending', '华南分厂（模拟）'),
     ],
   }
 }

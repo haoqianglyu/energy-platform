@@ -9,6 +9,11 @@
 - 告警（每 alarm-rules.yaml:eval_interval_s = 10 s）：网关离线、测点无数据、出口压力低实时查；
   加卸载频繁、压力带过宽用最近一次诊断的近 1 h 结果。开/恢复写 alarm 表。
 
+覆盖范围：所有「有数据的站」= 至少有一个测点已接入（point.status = 'active'，ingest 收到第一条数据时置位）的站，
+每轮重新查询，所以新站（例如 2 号模拟站、实验台）接入后自动纳入；只有预建「未接入」测点的站不跑。
+测点按 diag.yaml / alarm-rules.yaml 里的 device:key 找；本站没有该设备时按 key 回退到本站采集模块/传感器上的同名测点
+（实验台的模块 code 是 ai8-lab）。
+
 多个 api 进程同时跑时靠 pg_try_advisory_xact_lock 保证只有一个在写。
 """
 from __future__ import annotations
@@ -37,12 +42,34 @@ def load_yaml(name: str) -> dict:
     return yaml.safe_load((CONFIG_DIR / name).read_text(encoding="utf-8"))
 
 
-def sim_truth_leak_at_0_7() -> float | None:
-    """模拟站的泄漏真值参数（只用于校验诊断误差；真实站点没有这一项）。"""
+def sim_truth_leak_at_0_7(cfg: dict, code: str) -> float | None:
+    """模拟站的泄漏真值参数（只用于校验诊断误差；真实站点没有这一项）。diag.yaml:sim_stations 给出站 → 模拟器配置。"""
+    sims = cfg.get("sim_stations") or ({cfg["sim_station"]: "site-sim.yaml"} if cfg.get("sim_station") else {})
+    if code not in sims:
+        return None
     try:
-        return float(load_yaml("site-sim.yaml")["simulator"]["leak_m3min_at_0_7"])
+        return float(load_yaml(sims[code])["simulator"]["leak_m3min_at_0_7"])
     except Exception:  # noqa: BLE001
         return None
+
+
+ACTIVE_STATIONS_SQL = (
+    "SELECT s.tenant_id, s.code FROM station s WHERE EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
+    "WHERE d.station_id = s.id AND p.status = 'active') ORDER BY s.id")
+
+
+def active_stations(c) -> list[tuple[str, str]]:
+    """有数据的站（至少一个测点已接入）。"""
+    return [(r[0], r[1]) for r in c.execute(ACTIVE_STATIONS_SQL).fetchall()]
+
+
+def pt(ctx: dict, name: str | None) -> int | None:
+    """device:key → 测点 id；本站没有这个设备 code 时，按 key 找本站采集模块/传感器上的同名测点。"""
+    if not name:
+        return None
+    if name in ctx["points"]:
+        return ctx["points"][name]
+    return ctx["by_key"].get(name.split(":")[-1])
 
 
 # ---------------- 取数 ----------------
@@ -56,8 +83,13 @@ def station_ctx(c, tenant: str, code: str) -> dict:
     pts = {f"{d}:{k}": pid for pid, d, k in c.execute(
         "SELECT p.id, d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
         (sid,)).fetchall()}
+    by_key: dict[str, int] = {}
+    for pid, k in c.execute(
+            "SELECT p.id, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s "
+            "AND d.kind IN ('ai_module', 'sensor') ORDER BY d.id, p.id", (sid,)).fetchall():
+        by_key.setdefault(k, pid)
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
-    return {"tenant": tenant, "code": code, "id": sid, "tz": ZoneInfo(tz), "points": pts, "gateways": gws,
+    return {"tenant": tenant, "code": code, "id": sid, "tz": ZoneInfo(tz), "points": pts, "by_key": by_key, "gateways": gws,
             "machines": [{"code": m[0], "name": m[1], "rated": m[2] or {}, "p_pid": m[3]} for m in machines]}
 
 
@@ -113,7 +145,7 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime) -> int:
             return 0
         start = first
     h, n = _hour(start), 0
-    p_pid = ctx["points"].get(cfg.get("pressure_point", "ai8-01:p_tank"))
+    p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
     while h <= now:
         h1 = h + timedelta(hours=1)
         for m in ctx["machines"]:
@@ -176,7 +208,7 @@ def leak_slots(c, ctx: dict, cfg: dict, now: datetime, cache: SlotCache) -> list
     slot = timedelta(minutes=lk["slot_min"])
     ss = float(cfg.get("sample_s", 1))
     st = cfg["state"]
-    p_pid = ctx["points"].get(cfg.get("pressure_point", "ai8-01:p_tank"))
+    p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
     local = now.astimezone(ctx["tz"])
     out = []
     for day in (local.date() - timedelta(days=1), local.date()):   # 昨夜和今夜两个时段
@@ -213,8 +245,8 @@ def compute(c, ctx: dict, cfg: dict, cache: SlotCache) -> dict:
     refresh_hourly(c, ctx, cfg, now)
     tz = ctx["tz"]
     today = datetime.combine(now.astimezone(tz).date(), time(0), tz)
-    p_pid = ctx["points"].get(cfg.get("pressure_point", "ai8-01:p_tank"))
-    out_pid = ctx["points"].get("ai8-01:p_outlet")
+    p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
+    out_pid = pt(ctx, cfg.get("outlet_point", "ai8-01:p_outlet"))
     ss = cfg.get("sample_s", 1)
 
     def outlet_avg(t0):
@@ -238,7 +270,7 @@ def compute(c, ctx: dict, cfg: dict, cache: SlotCache) -> dict:
     leak = diag.leak_no_demand(leak_slots(c, ctx, cfg, now, cache),
                                {m.code: m.fad_m3min for m in mx}, cfg["leak"]["min_slot_coverage"])
     truth = None
-    if leak and ctx["code"] == cfg.get("sim_station") and (k := sim_truth_leak_at_0_7()) and leak.get("p_avg_mpa"):
+    if leak and (k := sim_truth_leak_at_0_7(cfg, ctx["code"])) and leak.get("p_avg_mpa"):
         truth = k * leak["p_avg_mpa"] / 0.7
     waste = diag.waste_estimate(mx, band_typ, win_s, leak, cfg, win_s / 86400, truth) if win_s > 0 else None
     return {"computed_at": now.astimezone(tz).isoformat(timespec="seconds"), "version": ALGO_VERSION,
@@ -260,14 +292,16 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
                 "  AND t.time > now() - make_interval(secs => %s)) ORDER BY 1, 2",
                 (ctx["id"], s["lookback_h"], s["max_age_s"])).fetchall():
             snap["stale"].setdefault(dev, []).append(key)
-    if (pl := rules.get("pressure_low")) and (pid := ctx["points"].get(pl["point"])):
+    if (pl := rules.get("pressure_low")) and (pid := pt(ctx, pl["point"])):
         snap["outlet_avg"] = c.execute(
             "SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
             "AND time > now() - make_interval(secs => %s)", (pid, pl["avg_s"])).fetchone()[0]
     if last_diag and (h := last_diag.get("1h")):
         names = {m["code"]: m["name"] for m in ctx["machines"]}
+        drives = {m["code"]: m["rated"].get("drive", "fixed") for m in ctx["machines"]}
         snap["window_s"] = h["window_s"]
         snap["machines"] = [{"id": m["id"], "name": names.get(m["id"], m["id"]), "cycles": m["cycles"],
+                             "drive": drives.get(m["id"], "fixed"),
                              "good_s": (m["coverage_pct"] or 0) / 100 * h["window_s"]} for m in h["machines"]]
         snap["band_mpa"] = h["pressure"]["band_mpa"]
         snap["band_samples"] = (h["pressure"]["coverage_pct"] or 0) / 100 * h["window_s"]
@@ -302,14 +336,16 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
 
 # ---------------- 线程 ----------------
 class Worker:
-    def __init__(self, pool, tenant: str, stations: list[str]):
-        self.pool, self.tenant, self.stations = pool, tenant, stations
+    """stations=None（默认）：每轮查询所有有数据的站；传入 [(tenant, code), ...] 则只跑这些站（测试用）。"""
+
+    def __init__(self, pool, stations: list[tuple[str, str]] | None = None):
+        self.pool, self.fixed = pool, stations
         self.stop = threading.Event()
         self.cfg = load_yaml("diag.yaml")
         self.rules = load_yaml("alarm-rules.yaml")
-        self.latest: dict[str, dict] = {}
+        self.latest: dict[tuple[str, str], dict] = {}
         self.cache = SlotCache()
-        self.last_true: dict[str, dict] = {s: {} for s in stations}
+        self.last_true: dict[tuple[str, str], dict] = {}
         self.thread = threading.Thread(target=self.run, name="diag", daemon=True)
 
     def start(self):
@@ -322,34 +358,47 @@ class Worker:
     def _locked(self, c, key: int) -> bool:
         return c.execute("SELECT pg_try_advisory_xact_lock(%s)", (key,)).fetchone()[0]
 
+    def stations(self) -> list[tuple[str, str]]:
+        if self.fixed is not None:
+            return self.fixed
+        with self.pool.connection() as c:
+            return active_stations(c)
+
     def run_diag(self):
-        for code in self.stations:
+        for st in self.stations():
             t0 = _time.monotonic()
-            with self.pool.connection() as c, c.transaction():
-                if not self._locked(c, LOCK_DIAG):
-                    return
-                ctx = station_ctx(c, self.tenant, code)
-                res = compute(c, ctx, self.cfg, self.cache)
-                c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result) VALUES (%s, %s, %s, %s)",
-                          (self.tenant, ctx["id"], ALGO_VERSION, _json(res)))
-                c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
-                          (ctx["id"],))
-            self.latest[code] = res
-            log.info("diag %s done in %.2fs", code, _time.monotonic() - t0)
+            try:
+                with self.pool.connection() as c, c.transaction():
+                    if not self._locked(c, LOCK_DIAG):
+                        return
+                    ctx = station_ctx(c, *st)
+                    res = compute(c, ctx, self.cfg, self.cache)
+                    c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result) VALUES (%s, %s, %s, %s)",
+                              (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res)))
+                    c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
+                              (ctx["id"],))
+            except Exception:  # noqa: BLE001  一个站出错不影响其他站
+                log.exception("diag %s/%s failed", *st)
+                continue
+            self.latest[st] = res
+            log.info("diag %s/%s done in %.2fs", *st, _time.monotonic() - t0)
 
     def run_alarms(self):
-        for code in self.stations:
-            with self.pool.connection() as c, c.transaction():
-                if not self._locked(c, LOCK_ALARM):
-                    return
-                ctx = station_ctx(c, self.tenant, code)
-                lt = self.last_true[code]
-                open_rows = open_alarms(c, ctx)
-                for k in open_rows:          # 进程重启后，已开的告警也要先满 30 s 不成立才恢复
-                    lt.setdefault(k, _time.monotonic())
-                active = diag.eval_alarms(alarm_snapshot(c, ctx, self.rules["rules"], self.latest.get(code)),
-                                          self.rules["rules"], set(open_rows))
-                apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic())
+        for st in self.stations():
+            try:
+                with self.pool.connection() as c, c.transaction():
+                    if not self._locked(c, LOCK_ALARM):
+                        return
+                    ctx = station_ctx(c, *st)
+                    lt = self.last_true.setdefault(st, {})
+                    open_rows = open_alarms(c, ctx)
+                    for k in open_rows:          # 进程重启后，已开的告警也要先满 30 s 不成立才恢复
+                        lt.setdefault(k, _time.monotonic())
+                    active = diag.eval_alarms(alarm_snapshot(c, ctx, self.rules["rules"], self.latest.get(st)),
+                                              self.rules["rules"], set(open_rows))
+                    apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic())
+            except Exception:  # noqa: BLE001
+                log.exception("alarms %s/%s failed", *st)
 
     def run(self):
         # 先算诊断（告警里的加卸载频繁/压力带要用它），再评估告警

@@ -262,8 +262,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
     if (c := R.get("cycles_high")):
         win = snap.get("window_s", 0)
         for m in snap.get("machines", []):
-            if win <= 0 or m["good_s"] < c["min_coverage"] * win:
-                continue
+            if win <= 0 or m["good_s"] < c["min_coverage"] * win or m.get("drive") == "vsd":
+                continue   # 变频机没有加/卸载，功率阈值判出的「次数」没有意义
             per_h = cycles_per_h(m["cycles"], m["good_s"])
             if per_h is not None and per_h > c["threshold_per_h"]:
                 out[("cycles_high", m["id"])] = {

@@ -1,8 +1,11 @@
 # 诊断计算参数（方案第 5、6 节）。api 进程里的后台任务每 interval_s 秒算一次，结果写 diag_result。
 # 这些都是「假设」，会原样随结果返回给前端/报告。1b 起改成按站存数据库。
 interval_s: 60
-pressure_point: ai8-01:p_tank    # 压力带宽用储气罐压力
-sim_station: st-demo-01         # 模拟站：泄漏结果附上模拟器真值和误差（读 config/site-sim.yaml）
+pressure_point: ai8-01:p_tank    # 压力带宽用储气罐压力（站内没有 ai8-01 时按 key 找本站模块/传感器上的 p_tank）
+outlet_point: ai8-01:p_outlet
+sim_stations:                    # 模拟站：泄漏结果附上模拟器真值和误差（读对应的模拟器配置）
+  st-demo-01: site-sim.yaml
+  st-demo-02: site-sim-02.yaml
 sample_s: 1                      # 采样周期：1 个 GOOD 样本按 1 s 计时长、按 P×1 s 计电量
 state:                           # 状态判定（第 3 周换成 compressor_state 正式判定）
   load_ratio: 0.60               # P ≥ 60% 额定 → 加载

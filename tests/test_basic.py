@@ -35,5 +35,25 @@ class PointmapTest(unittest.TestCase):
                 drv.read(fc, 1, 0, 1)
 
 
+class SimulatorVsdTest(unittest.TestCase):
+    def test_site2_pressure_band(self):
+        # 2 号模拟站：变频机恒压，白天压力应落在 0.62–0.72 MPa
+        import random
+        from newco.simulator import Plant
+        site = load_site("config/site-sim-02.yaml")
+        self.assertEqual(site.gateway["id"], "gw-sim-02")
+        cfg = dict(site.simulator)
+        cfg["demand"] = {k: v for k, v in cfg["demand"].items() if k != "night"}
+        plant = Plant(cfg, random.Random(1))
+        ps = []
+        for i in range(int(3600 / cfg["step_s"])):
+            plant.step(cfg["step_s"])
+            if i > 600:
+                ps.append(plant.p)
+        ps.sort()
+        self.assertGreater(ps[len(ps) // 20], 0.60)
+        self.assertLess(ps[len(ps) * 19 // 20], 0.73)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -41,9 +41,6 @@ from .diag_task import Worker
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
 
-TENANT = os.environ.get("TENANT_ID", "t-demo")
-STATION = os.environ.get("STATION_CODE", "st-demo-01")
-
 # 测点 = 站 code + 设备 code + key；所有查询都带 tenant 过滤
 POINT_SQL = ("SELECT p.id, d.code, p.key, p.unit FROM point p JOIN device d ON d.id = p.device_id "
              "JOIN station s ON s.id = d.station_id WHERE p.tenant_id = %s AND s.code = %s")
@@ -58,7 +55,7 @@ pool = ConnectionPool(
 async def lifespan(_app):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     pool.open()
-    worker = Worker(pool, TENANT, [STATION]) if os.environ.get("DIAG_WORKER", "1") != "0" else None
+    worker = Worker(pool) if os.environ.get("DIAG_WORKER", "1") != "0" else None
     if worker:
         worker.start()
     yield

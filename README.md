@@ -73,7 +73,7 @@ sh scripts/migrate.sh             # 已有数据卷补跑 40 以后的表结构�
   `scripts/seed-admin.sh`（deploy.sh 自动跑）在 api 镜像里算 argon2id 哈希后写库；只在 admin 尚无密码时写，明文不进 git。
 - 会话 cookie `newco_session`：HttpOnly、Secure、SameSite=Lax，12 h（`SESSION_HOURS`）。代码在 `newco/auth.py` + `newco/api.py`。
 - 失败限流计数在 api 进程内存（单副本；重启清零）；登录成功清该用户名的计数。
-- 测试账号 `lab_manager`（site_manager @ 无锡实验室）、`sim_viewer`（viewer @ 模拟厂）：账号和管辖范围在 `60-lab-station.sql`，密码取 `.env` 的 `LAB_MANAGER_PASSWORD` / `SIM_VIEWER_PASSWORD`（缺省时 `scripts/seed-test-users.sh` 生成随机值追加进 .env），只在账号无密码时写哈希。
+- 测试账号 `lab_manager`（site_manager @ 无锡实验室）、`sim_viewer`（viewer @ 华东一厂（模拟））、`east_manager`（site_manager @ 华东一厂 + 华东二厂（模拟））：账号和管辖范围在 `60-lab-station.sql` / `70-org-tree.sql`，密码取 `.env` 的 `LAB_MANAGER_PASSWORD` / `SIM_VIEWER_PASSWORD` / `EAST_MANAGER_PASSWORD`（缺省时 `scripts/seed-test-users.sh` 生成随机值追加进 .env），只在账号无密码时写哈希。
 - 其他演示账号（platform-admin / demo-admin / demo-operator）仍无密码，不能登录。
 
 ## 诊断与告警（1a）
@@ -109,6 +109,7 @@ requirements.txt             固定版本
 config/
   pointmap.yaml              设备模板 / 点表（DTSU666 三相表、8CH 压力）—— 模拟器和 collector 共用
   site-sim.yaml              模拟站：网关、总线、设备实例、模拟器物理参数（含夜间低用气时段、泄漏）
+  site-sim-02.yaml           2 号模拟站（gw-sim-02）：2 台 75 kW 定频 + 1 台 55 kW 变频，压力带 0.62–0.72 MPa
   diag.yaml                  诊断参数和假设（电价、年运行小时、外推、泄漏时段、压力带目标）
   alarm-rules.yaml           告警规则（1a 写死）
 newco/
@@ -178,15 +179,24 @@ tenant（客户/集团）
 | `auth_session` | 登录会话：cookie 里是随机 token，表里只存 SHA-256；12 h 过期，退出登录删行 |
 | `user_scopes` | `(user_id, role, org_unit_id 或 station_id)`，一人可多条。`org_unit_id` 表示该节点及其所有下级；两者都空 = 整个租户（platform_admin 则为整个平台，且 tenant_id 必须为空） |
 
-演示数据（`30-seed.sql` + `60-lab-station.sql`；60 把原「一号厂 / 1 号空压站」改名，id、code、数据不变）：
+演示数据（`30-seed.sql` + `60-lab-station.sql` + `70-org-tree.sql`；60/70 只改名，原「一号厂 / 1 号空压站」的 id、code、数据不变）。
+11-12 业主确认：整个项目作为一个集团，实验室是真分厂，其余分厂用带「（模拟）」的名称测多站点和权限：
 
 ```
-演示集团 (t-demo)
- ├─ 模拟厂 (factory)
- │   └─ 1 号空压站（模拟）(st-demo-01) ── 网关 gw-sim-01
+AI 节能示范项目 (t-demo，原「演示集团」)
+ ├─ 华东一厂（模拟）(factory，原「模拟厂」)
+ │   └─ 1 号空压站（模拟）(st-demo-01) ── 网关 gw-sim-01（config/site-sim.yaml）
  │       ├─ c1 / c2 / c3     3 台 37 kW 定频空压机
  │       ├─ meter-c1/c2/c3   DTSU666 三相表，分别计量 c1/c2/c3
  │       └─ ai8-01           8CH 模块：p_tank 储气罐压力、p_outlet 出口压力
+ ├─ 华东二厂（模拟）(factory)
+ │   └─ 2 号空压站（模拟）(st-demo-02) ── 网关 gw-sim-02（config/site-sim-02.yaml，simulator-02 / collector-02）
+ │       ├─ c1 / c2          2 台 75 kW 定频；c3 55 kW 变频（恒压 0.67 MPa），压力带 0.62–0.72 MPa
+ │       ├─ meter-c1/c2/c3   DTSU666 三相表
+ │       └─ ai8-01           8CH 模块：p_tank、p_outlet
+ ├─ 华南分厂（模拟）(factory)
+ │   └─ 3 号空压站（模拟）(st-demo-03) ── 网关 gw-sim-03（未部署）   只有结构和设备，测点 pending，不接数据
+ │       └─ c1 90 kW 变频、c2 90 kW 定频、meter-c1/c2、ai8-01
  └─ 无锡实验室 (factory)
      └─ 实验台空压站 (st-lab-01) ── 网关 gw-lab-01「树莓派 5（实验台）」     测点全部 pending（未接入）
          ├─ dlx-c1     德力西 DLX-ACC6024 无油空压机（0.6 kW，12 L，单相，启停式 0.5 / 0.8 MPa）
@@ -194,9 +204,11 @@ tenant（客户/集团）
          ├─ ai8-lab    微雪 8CH 模块：CH1 p_tank、CH2 p_outlet（各接一台 PM300）
          ├─ pt-1/pt-2  建大仁科 PM300 压力变送器（4–20 mA，0–1.6 MPa；无自身测点）
          └─ env-1      建大仁科温湿度 + 大气压变送器（RS485）：temp_c、rh_pct、p_atm_kpa
-用户：platform-admin（platform_admin）、demo-admin（tenant_admin @ 演示集团）、
-      demo-operator（operator @ 模拟厂；viewer @ 1 号空压站（模拟））、
-      lab_manager（site_manager @ 无锡实验室）、sim_viewer（viewer @ 模拟厂）、admin（platform_admin）
+用户：platform-admin（platform_admin）、demo-admin（tenant_admin @ AI 节能示范项目）、
+      demo-operator（operator @ 华东一厂（模拟）；viewer @ 1 号空压站（模拟））、
+      lab_manager（site_manager @ 无锡实验室）、sim_viewer（viewer @ 华东一厂（模拟））、
+      east_manager（site_manager @ 华东一厂（模拟）+ 华东二厂（模拟））、admin（platform_admin）
+诊断 / 告警后台任务覆盖所有「有数据的站」（至少一个测点 active），每轮重新查，新站接入后自动纳入。
 ```
 
 查某用户能看到的站（api 里的实现见 `newco/api.py` 的 `SCOPE_SQL`，同时带出授予的角色）：

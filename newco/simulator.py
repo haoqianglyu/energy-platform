@@ -1,10 +1,13 @@
-"""空压站模拟器：3 台定频空压机 + 每台一块三相表 + 一块 8CH 压力模块，Modbus TCP 输出。
+"""空压站模拟器：若干台空压机（定频 / 变频）+ 每台一块三相表 + 一块 8CH 压力模块，Modbus TCP 输出。
+一份 site yaml = 一个站（1 号站 config/site-sim.yaml，2 号站 config/site-sim-02.yaml）。
 
 物理模型（粗略，第 1 周只求曲线像样）：
   储气罐质量平衡  dP/dt = (Σ产气 − 用气 − 泄漏) × P0 / V      （流量为自由空气 m³，P0 = 0.1013 MPa）
   机组状态        STOP → LOAD（P < 加载压力）；LOAD → UNLOAD（P ≥ 卸载压力）；
                   UNLOAD → LOAD（P ≤ 加载压力）；UNLOAD 超过 idle_stop_s → STOP
   功率            加载 ≈ 额定/电机效率 × 压力修正；卸载 ≈ 额定 × 25–40%；停机 0；加 1% 噪声
+  变频机（drive: vsd）  PI 恒压：转速 min_speed–100%，产气 ∝ 转速，功率 ≈ 额定 × (12% + 88% × 转速)；
+                压力高于 target + stop_above_mpa 且已在最低转速持续 idle_stop_s → 停机，低于 target − start_below_mpa → 启动
 
   夜间低用气    demand.night 定义的时段（按站时区的墙钟时间，SIM_SPEED>1 时按模拟时间推进）用气降到接近 0，
                 只剩泄漏 → 诊断的「泄漏 B：无用气时段法」可以在这里验证；时段两端线性过渡 ramp_min 分钟
@@ -44,15 +47,26 @@ class Compressor:
         self.meter = cfg["meter"]
         self.rated_kw = cfg["rated_kw"]
         self.fad = cfg["fad_m3min"]
-        self.load_mpa = cfg["load_mpa"]
-        self.unload_mpa = cfg["unload_mpa"]
-        self.unload_ratio = cfg["unload_ratio"]
+        self.load_mpa = cfg.get("load_mpa")        # 变频机没有加/卸载压力和卸载功率
+        self.unload_mpa = cfg.get("unload_mpa")
+        self.unload_ratio = cfg.get("unload_ratio", 0.0)
         self.idle_stop_s = cfg["idle_stop_s"]
         self.state = "STOP"
         self.unload_t = 0.0
         self.energy_kwh = 1000.0  # 电能表初值
+        self.vsd = cfg.get("drive") == "vsd"
+        if self.vsd:
+            self.target = cfg["target_mpa"]
+            self.min_speed = cfg.get("min_speed", 0.3)
+            self.kp, self.ki = cfg.get("kp", 6.0), cfg.get("ki", 0.08)
+            self.start_below = cfg.get("start_below_mpa", 0.03)
+            self.stop_above = cfg.get("stop_above_mpa", 0.03)
+            self.integ = 0.5   # PI 积分项（= 稳态转速）
+            self.speed = 0.0
 
     def step(self, p: float, dt: float) -> None:
+        if self.vsd:
+            return self._step_vsd(p, dt)
         if self.state == "STOP" and p < self.load_mpa:
             self.state = "LOAD"
         elif self.state == "LOAD" and p >= self.unload_mpa:
@@ -65,11 +79,34 @@ class Compressor:
                 if self.unload_t >= self.idle_stop_s:
                     self.state = "STOP"
 
+    def _step_vsd(self, p: float, dt: float) -> None:
+        err = self.target - p
+        if self.state == "STOP":
+            if err > self.start_below:
+                self.state, self.integ = "LOAD", 0.5
+            else:
+                self.speed = 0.0
+                return
+        self.integ = min(max(self.integ + self.ki * err * dt, self.min_speed), 1.0)
+        self.speed = min(max(self.integ + self.kp * err, self.min_speed), 1.0)
+        if self.speed <= self.min_speed and -err > self.stop_above:
+            self.unload_t += dt
+            if self.unload_t >= self.idle_stop_s:
+                self.state, self.speed, self.unload_t = "STOP", 0.0, 0.0
+        else:
+            self.unload_t = 0.0
+
     def flow_m3min(self, p: float) -> float:
+        if self.vsd:
+            return self.fad * self.speed * (1 - 0.3 * (p - 0.7)) if self.state == "LOAD" else 0.0
         return self.fad * (1 - 0.3 * (p - 0.7)) if self.state == "LOAD" else 0.0
 
     def power_kw(self, p: float, noise: float = 0.0) -> float:
         base = self.rated_kw / MOTOR_EFF
+        if self.vsd:
+            if self.state != "LOAD":
+                return 0.0
+            return base * (0.12 + 0.88 * self.speed) * (1 + 0.6 * (p - 0.7)) * (1 + noise)
         if self.state == "LOAD":
             kw = base * (1 + 0.6 * (p - 0.7))
         elif self.state == "UNLOAD":
@@ -79,6 +116,8 @@ class Compressor:
         return kw * (1 + noise)
 
     def pf(self) -> float:
+        if self.vsd:
+            return 0.95 if self.state == "LOAD" else 1.0
         return {"LOAD": 0.87, "UNLOAD": 0.55}.get(self.state, 1.0)
 
 
@@ -197,7 +236,7 @@ async def physics_loop(site: Site, images: dict[int, list[int]]) -> None:
         n += 1
         if n % int(10 / dt) == 0:
             log.info("t=%6.0fs P=%.3f MPa demand=%.1f leak=%.2f m3/min states=%s", plant.t, plant.p, plant.demand, plant.leak,
-                     " ".join(f"{c.id}:{c.state}" for c in plant.comps))
+                     " ".join(f"{c.id}:{c.state}" + (f"@{c.speed:.0%}" if c.vsd else "") for c in plant.comps))
         await asyncio.sleep(dt / speed)
 
 
