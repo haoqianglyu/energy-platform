@@ -48,7 +48,10 @@ docker compose up -d                            # 不带 profile：只起云端�
 | `POST /api/alarms/{id}/ack` | 告警确认（记确认时间和确认人） |
 | `/api/points/{device:key}/series?minutes=60[&since=ms]` | 单测点时序，自动降采样；`site:p_total` = 全站总功率（虚拟点） |
 | `/api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10` | 多测点原始时序（验证页用） |
-| `/api/latest`、`/api/points`、`/api/stations`、`/api/health` | 最新值 / 测点清单 / 站列表 / 健康检查 |
+| `/api/stations` | 当前用户可见的站点树（集团 → 分厂 → 站）+ 扁平列表（path / roles / status） |
+| `/api/latest`、`/api/points`、`/api/health` | 最新值 / 测点清单（含 name、status）/ 健康检查 |
+
+**管辖范围**：所有数据接口（overview / points / series / latest / 告警确认）按当前用户 `user_scopes` 过滤，参数 `?station_id=<站 id 或 code>`（旧 `?station=<code>` 仍可用），缺省 = 可见的第一个站；越权 → 403。platform_admin 看全部；tenant_admin 看本租户；site_manager / operator / viewer 只看授予的 org_unit（含下级）或站。viewer 不能确认告警（403）。站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet` 按所选站解析。
 
 常用排查：
 
@@ -70,7 +73,8 @@ sh scripts/migrate.sh             # 已有数据卷补跑 40 以后的表结构�
   `scripts/seed-admin.sh`（deploy.sh 自动跑）在 api 镜像里算 argon2id 哈希后写库；只在 admin 尚无密码时写，明文不进 git。
 - 会话 cookie `newco_session`：HttpOnly、Secure、SameSite=Lax，12 h（`SESSION_HOURS`）。代码在 `newco/auth.py` + `newco/api.py`。
 - 失败限流计数在 api 进程内存（单副本；重启清零）；登录成功清该用户名的计数。
-- 其他演示账号（platform-admin / demo-admin / demo-operator）仍无密码，不能登录；数据接口暂未按管辖范围过滤（目前只有一个站）。
+- 测试账号 `lab_manager`（site_manager @ 无锡实验室）、`sim_viewer`（viewer @ 模拟厂）：账号和管辖范围在 `60-lab-station.sql`，密码取 `.env` 的 `LAB_MANAGER_PASSWORD` / `SIM_VIEWER_PASSWORD`（缺省时 `scripts/seed-test-users.sh` 生成随机值追加进 .env），只在账号无密码时写哈希。
+- 其他演示账号（platform-admin / demo-admin / demo-operator）仍无密码，不能登录。
 
 ## 诊断与告警（1a）
 
@@ -166,7 +170,7 @@ tenant（客户/集团）
 | `station` | 挂在 org_unit 下；`(tenant_id, code)` 唯一；带时区（今日电量按站时区算） |
 | `gateway` | 挂在站下；ingest 用它核对主题合法性 |
 | `device` | `kind`；`measures_device_id` = 计量关联（电表量的是哪台机）；`rated` jsonb 放额定参数（rated_kw、drive、fad_m3min、加/卸载压力） |
-| `point` | `(device_id, key)` 唯一 |
+| `point` | `(device_id, key)` 唯一；`name` 显示名；`status` = `pending`（未接入，预建）/ `active`（ingest 收到第一条数据时改） |
 | `telemetry` | 1 天分块；8 天后压缩（segmentby tenant_id, point_id）；保留 90 天 |
 | `ingest_batch` | 去重表（普通表），主键 `(gateway_id, session_uuid, seq_from)` |
 | `roles` | `platform_admin` / `tenant_admin` / `site_manager` / `operator` / `viewer` |
@@ -174,20 +178,28 @@ tenant（客户/集团）
 | `auth_session` | 登录会话：cookie 里是随机 token，表里只存 SHA-256；12 h 过期，退出登录删行 |
 | `user_scopes` | `(user_id, role, org_unit_id 或 station_id)`，一人可多条。`org_unit_id` 表示该节点及其所有下级；两者都空 = 整个租户（platform_admin 则为整个平台，且 tenant_id 必须为空） |
 
-演示数据（`30-seed.sql`）：
+演示数据（`30-seed.sql` + `60-lab-station.sql`；60 把原「一号厂 / 1 号空压站」改名，id、code、数据不变）：
 
 ```
 演示集团 (t-demo)
- └─ 一号厂 (factory)
-     └─ 1 号空压站 (st-demo-01) ── 网关 gw-sim-01
-         ├─ c1 / c2 / c3     3 台 37 kW 定频空压机
-         ├─ meter-c1/c2/c3   DTSU666 三相表，分别计量 c1/c2/c3
-         └─ ai8-01           8CH 模块：p_tank 储气罐压力、p_outlet 出口压力
+ ├─ 模拟厂 (factory)
+ │   └─ 1 号空压站（模拟）(st-demo-01) ── 网关 gw-sim-01
+ │       ├─ c1 / c2 / c3     3 台 37 kW 定频空压机
+ │       ├─ meter-c1/c2/c3   DTSU666 三相表，分别计量 c1/c2/c3
+ │       └─ ai8-01           8CH 模块：p_tank 储气罐压力、p_outlet 出口压力
+ └─ 无锡实验室 (factory)
+     └─ 实验台空压站 (st-lab-01) ── 网关 gw-lab-01「树莓派 5（实验台）」     测点全部 pending（未接入）
+         ├─ dlx-c1     德力西 DLX-ACC6024 无油空压机（0.6 kW，12 L，单相，启停式 0.5 / 0.8 MPa）
+         ├─ meter-c1   正泰 DDSU666 单相电表（Modbus RTU）：u、i、p_total、pf_total、freq、energy_imp_kwh
+         ├─ ai8-lab    微雪 8CH 模块：CH1 p_tank、CH2 p_outlet（各接一台 PM300）
+         ├─ pt-1/pt-2  建大仁科 PM300 压力变送器（4–20 mA，0–1.6 MPa；无自身测点）
+         └─ env-1      建大仁科温湿度 + 大气压变送器（RS485）：temp_c、rh_pct、p_atm_kpa
 用户：platform-admin（platform_admin）、demo-admin（tenant_admin @ 演示集团）、
-      demo-operator（operator @ 一号厂；viewer @ 1 号空压站）
+      demo-operator（operator @ 模拟厂；viewer @ 1 号空压站（模拟））、
+      lab_manager（site_manager @ 无锡实验室）、sim_viewer（viewer @ 模拟厂）、admin（platform_admin）
 ```
 
-查某用户能看到的站（以后鉴权用）：
+查某用户能看到的站（api 里的实现见 `newco/api.py` 的 `SCOPE_SQL`，同时带出授予的角色）：
 
 ```sql
 WITH RECURSIVE scope_ou AS (
@@ -205,6 +217,6 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 - 无本地缓存补传、无发往网关的应用层 ACK（第 2 周）；collector 断网时只在内存排队 1 小时。
 - 首次部署时，ingest 订阅建立之前 collector 发出的几条消息会丢（持久会话从 ingest 第一次连接后才开始排队）。
 - `/api/overview` 的机组状态暂按电表功率阈值判定（≥60% 额定为加载，<5% 为停机），角色（主机/调节/备用）按近 1 h 行为推断。
-- 诊断：补传超过 2 h 的历史数据不会触发 `diag_hourly` 重算；告警规则写死在配置文件，确认无鉴权；企业微信推送未接。
+- 诊断：补传超过 2 h 的历史数据不会触发 `diag_hourly` 重算；告警规则写死在配置文件；诊断 / 告警后台任务目前只跑模拟站（实验台接入后再加）；企业微信推送未接。
 - 只有 HTTP + IP；域名、TLS、MQTT 8883 对外、dynamic-security 之后配。
 - 模拟器每次重启物理状态和电能表读数都会复位（电能计数按分段求差，不会算出负电量）。

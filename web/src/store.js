@@ -1,27 +1,65 @@
 // 全局实时状态：overview 每 1 s 拉一次，页头（网关状态）、底部 tabbar（告警角标）和总览页共用。
+// 站点：登录后拉 /api/stations（只含当前用户可见的站），所选站记在 localStorage['newco.station']，
+// 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
 import { ref, shallowRef } from 'vue'
-import { getOverview } from './api/client.js'
+import { getOverview, getStations } from './api/client.js'
 
+const STATION_KEY = 'newco.station'
 export const overview = shallowRef(null)
 export const now = ref(Date.now())
+/** { default_station_id, tree, stations } | null */
+export const stations = shallowRef(null)
+/** 当前所选站 id（数字）；null = 还没确定 / 无可见站 */
+export const stationId = ref(null)
 let timer = null
 let busy = false
+let gen = 0
 
 async function tick() {
   now.value = Date.now()
-  if (busy) return // 上一次请求还没回来就跳过，避免堆积
+  if (busy || stationId.value == null) return // 上一次请求还没回来就跳过，避免堆积
   busy = true
-  try { overview.value = await getOverview() } catch (e) { console.warn(e) } finally { busy = false }
+  const my = gen, sid = stationId.value
+  try {
+    const o = await getOverview(sid)
+    if (my === gen) overview.value = o // 切站期间返回的旧站数据丢掉
+  } catch (e) { console.warn(e) } finally { busy = false }
 }
 
-export function startPolling() {
+async function loadStations() {
+  try {
+    stations.value = await getStations()
+  } catch (e) {
+    console.warn('[stations]', e.message)
+    return
+  }
+  const list = stations.value.stations || []
+  const saved = Number(localStorage.getItem(STATION_KEY))
+  const pick = list.find((s) => s.id === saved) || list.find((s) => s.id === stations.value.default_station_id) || list[0]
+  stationId.value = pick ? pick.id : null
+}
+
+export function selectStation(id) {
+  if (id === stationId.value) return
+  localStorage.setItem(STATION_KEY, String(id))
+  gen++
+  overview.value = null
+  stationId.value = id
+  refreshNow()
+}
+
+export async function startPolling() {
   if (timer) return
-  tick()
   timer = setInterval(tick, 1000)
+  if (stationId.value == null) await loadStations()
+  tick()
 }
 export function stopPolling() {
   clearInterval(timer)
   timer = null
+  gen++
   overview.value = null
+  stations.value = null
+  stationId.value = null
 }
 export function refreshNow() { busy = false; tick() }

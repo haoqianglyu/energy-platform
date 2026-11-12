@@ -21,8 +21,10 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .site-node{display:flex;align-items:center;width:100%;padding:6px 8px;text-align:left;color:var(--ink-2)}
 .site-node.lv0{font-size:11px;color:var(--muted)}
 .site-node.lv1{padding-left:18px}
-.site-node.lv2{padding-left:30px;color:var(--ink-1)}
-.site-node.lv2:hover{background:var(--track)}
+.site-node.lv2,.site-node.site-st{color:var(--ink-1)}
+.site-node.lv2:hover,.site-node.site-st:hover{background:var(--track)}
+.site-node.site-grp.lv1{color:var(--ink-2)}
+.site-pending{margin-left:8px;font-size:11px;color:var(--muted)}
 .site-node.on{font-weight:600}
 .site-node .check{margin-left:auto;font-weight:700}
 .tabs{display:flex;gap:2px}
@@ -31,6 +33,16 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .live{display:flex;align-items:center;gap:6px}
 .live i{width:7px;height:7px;border-radius:50%;background:var(--st-good)}
 .live.off i{background:var(--st-crit)}
+.live.pending i{background:var(--st-off, var(--muted))}
+.awaiting{display:flex;align-items:center;justify-content:center;gap:8px;min-height:72px;color:var(--muted);font-size:13px}
+.awaiting i{width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor}
+.chart-wrap{position:relative}
+.chart-wrap .awaiting{position:absolute;inset:0;min-height:0;pointer-events:none}
+.dev-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
+.dev-list li{display:grid;gap:4px}
+.dev-name{display:flex;justify-content:space-between;gap:8px;color:var(--ink-1);font-size:13px}
+.dev-name small{color:var(--muted);font-size:11px}
+.dev-pts{color:var(--muted);font-size:12px;line-height:1.5}
 .theme-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line);color:var(--ink-2);font-size:12px}
 .theme-btn:hover{color:var(--ink-1);border-color:var(--axisline)}
 .theme-btn svg{width:14px;height:14px}
@@ -157,3 +169,4 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .login-error{min-height:20px;margin:-2px 0 10px;font-size:12px;color:var(--st-crit)}
 .login-btn{height:40px;font-size:14px;font-weight:600}
 .login-btn:disabled{opacity:.6;cursor:default}
+.kpi-value.kpi-wait{font-size:20px;line-height:34px;color:var(--muted);font-weight:500}

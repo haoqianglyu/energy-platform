@@ -8,12 +8,25 @@ import TrendPair from '../components/TrendPair.vue'
 const o = overview
 const STATE = { LOAD: '加载', UNLOAD: '卸载', STOP: '停机', UNKNOWN: '未知' }
 const SEV = { critical: '严重', warning: '警告', info: '提示' }
+// 本站测点都还没接入（实验台等新站）：各卡片和曲线显示「等待接入」，不显示 0 或报错
+const pending = computed(() => o.value?.site?.status === 'pending')
+const KIND = { compressor: '空压机', meter: '电表', ai_module: '采集模块', sensor: '传感器', other: '其他' }
+const devices = computed(() => (o.value?.devices || []).map((d) => ({
+  ...d, kindName: KIND[d.kind] || d.kind,
+  pts: d.points.map((p) => p.name + (p.unit ? `（${p.unit}）` : '')).join('、'),
+  nPending: d.points.filter((p) => p.status === 'pending').length,
+})))
 
 const kpis = computed(() => {
   const k = o.value?.kpis
   if (!k) return []
   const since = k.energy_today_since ? hhmm(k.energy_today_since) : '00:00'
   const vs = k.energy_vs_yesterday_pct
+  if (pending.value) {
+    const p = o.value.site.points
+    return ['今日用电', '比功率', '加载率', '在线设备', '告警'].map((label) => ({
+      label, wait: true, est: label === '比功率', sub: `测点 ${p.pending}/${p.total} 未接入` }))
+  }
   return [
     { label: '今日用电', value: fmt(k.energy_today_kwh, 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}` },
     { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%` },
@@ -28,6 +41,7 @@ const machines = computed(() => (o.value?.machines || []).map((m) => {
   let extra = `今日运行 ${fmt(m.run_h_today, 1)} h`
   if (m.role === '调节') extra = `加卸载 ${m.cycles_1h} 次/h`
   if (m.state === 'STOP' && m.stopped_since) extra = `已停机 ${duration(now.value - Date.parse(m.stopped_since))}`
+  if (pending.value) return { ...m, role: null, cls: 'off', label: '等待接入', pct: 0, extra: '电表未接入' }
   return { ...m, cls, label: STATE[m.state] || m.state, pct: Math.min(100, ((m.p_kw || 0) / m.rated_kw) * 100), extra }
 }))
 
@@ -50,18 +64,19 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     <section class="kpis" aria-label="关键指标">
       <div v-for="k in kpis" :key="k.label" class="kpi">
         <div class="kpi-label">{{ k.label }}<span v-if="k.est" class="tag-est">估算</span></div>
-        <div class="kpi-value"><i v-if="k.alert" class="ico-warn" aria-hidden="true"></i><span class="num">{{ k.value }}</span><span class="unit">{{ k.unit }}</span></div>
+        <div v-if="k.wait" class="kpi-value kpi-wait">等待接入</div>
+        <div v-else class="kpi-value"><i v-if="k.alert" class="ico-warn" aria-hidden="true"></i><span class="num">{{ k.value }}</span><span class="unit">{{ k.unit }}</span></div>
         <div class="kpi-sub">{{ k.sub }}</div>
       </div>
     </section>
 
     <div class="col-main">
       <section class="panel p-mach">
-        <div class="ph"><h2>机组状态</h2><span class="ph-sub">实时 · 1 s 刷新</span></div>
+        <div class="ph"><h2>机组状态</h2><span class="ph-sub">{{ pending ? '等待接入' : '实时 · 1 s 刷新' }}</span></div>
         <div class="machines">
           <article v-for="m in machines" :key="m.id" class="mc" :class="`mc-${m.cls}`">
             <header class="mc-head">
-              <div><div class="mc-name">{{ m.name }}</div><div class="mc-spec">{{ m.rated_kw }} kW {{ m.drive }} · {{ m.role }}</div></div>
+              <div><div class="mc-name">{{ m.name }}</div><div class="mc-spec">{{ m.rated_kw }} kW {{ m.drive }}{{ m.role ? ' · ' + m.role : '' }}</div></div>
               <span class="state" :class="`state-${m.cls}`"><i aria-hidden="true"></i>{{ m.label }}</span>
             </header>
             <div class="mc-metrics">
@@ -94,10 +109,23 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
           </div>
           <div class="w-note">{{ waste.note }}</div>
         </div>
+        <div v-else-if="pending" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
+      </section>
+
+      <section v-if="pending" class="panel p-devs">
+        <div class="ph"><h2>接入清单</h2><span class="ph-sub">测点已建好，网关上报后自动变为已接入</span></div>
+        <ul class="dev-list">
+          <li v-for="d in devices" :key="d.code">
+            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.kindName }} · {{ d.model }}</small></span>
+              <small>{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
+            <div v-if="d.points.length" class="dev-pts">{{ d.pts }}</div>
+          </li>
+        </ul>
       </section>
 
       <section class="panel p-alarm">
         <div class="ph"><h2>告警</h2><span class="ph-sub">今日 {{ alarms.length }} 条</span><router-link class="ph-link" to="/alarms">全部</router-link></div>
+        <div v-if="pending && !alarms.length" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
         <ul class="alarms">
           <li v-for="a in alarms" :key="a.id" class="al" :class="{ 'al-acked': a.acked }">
             <span class="al-time num">{{ hhmm(a.time) }}</span>

@@ -51,15 +51,21 @@ async function call(livePath, mockFn) {
   }
 }
 
-/** GET /api/overview */
-export const getOverview = () => call('/overview', (m) => m.mockOverview())
+const sq = (stationId) => (stationId == null ? '' : `station_id=${encodeURIComponent(stationId)}`)
+
+/** GET /api/stations：当前用户可见的站点树 { default_station_id, tree, stations } */
+export const getStations = () => call('/stations', (m) => m.mockStations())
+
+/** GET /api/overview?station_id= */
+export const getOverview = (stationId) => call(`/overview?${sq(stationId)}`, (m) => m.mockOverview())
 
 /**
  * GET /api/points/{point_id}/series?minutes=60[&since=<ms>]
  * 返回 { point_id, unit, interval_s, data: [[ts_ms, value, quality], ...] }
  */
-export function getSeries(pointId, minutes = 60, since = null) {
+export function getSeries(pointId, minutes = 60, since = null, stationId = null) {
   const q = new URLSearchParams({ minutes: String(minutes) })
+  if (stationId != null) q.set('station_id', String(stationId))
   if (since != null) q.set('since', String(since))
   return call(`/points/${encodeURIComponent(pointId)}/series?${q}`, (m) => m.mockSeries(pointId, minutes, since))
 }
@@ -79,7 +85,8 @@ export async function ackAlarm(id) {
   }
 }
 
+// 站级虚拟点（后端按所选站解析到该站的采集模块 / 电表）
 export const POINT = {
-  tank: 'ai8-01:p_tank',
+  tank: 'site:p_tank',
   totalPower: 'site:p_total',
 }

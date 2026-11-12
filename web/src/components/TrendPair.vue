@@ -7,7 +7,7 @@ import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { getSeries, POINT } from '../api/client.js'
-import { overview } from '../store.js'
+import { overview, stationId } from '../store.js'
 import { theme } from '../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../format.js'
 
@@ -23,6 +23,11 @@ let dataP = [], dataW = []
 const tank = computed(() => overview.value?.tank)
 const tankNow = computed(() => fmt(tank.value?.p_mpa, 3))
 const powerNow = computed(() => fmt(overview.value?.total_kw, 1))
+const pending = computed(() => overview.value?.site?.status === 'pending')
+const nMachines = computed(() => overview.value?.machines?.length)
+const powerTitle = computed(() => (nMachines.value > 1 ? `总功率（${nMachines.value} 台合计）` : '总功率'))
+const emptyP = ref(true), emptyW = ref(true)
+const sid = () => stationId.value
 const subtitle = computed(() => `近 ${WINDOWS.find((w) => w.m === minutes.value).label} · 共用时间轴`)
 
 const toXY = (r) => (r?.data || []).map(([t, v, q]) => [t, q && q !== 'GOOD' ? null : v])
@@ -126,12 +131,18 @@ function renderData() {
 
 async function loadAll() {
   const my = ++gen
-  const [p, w] = await Promise.all([getSeries(POINT.tank, minutes.value), getSeries(POINT.totalPower, minutes.value)])
+  const s = sid()
+  if (s == null) return
+  const [p, w] = await Promise.all([getSeries(POINT.tank, minutes.value, null, s).catch(() => null),
+    getSeries(POINT.totalPower, minutes.value, null, s).catch(() => null)])
   if (my !== gen) return
   dataP = toXY(p)
   dataW = toXY(w)
+  markEmpty()
   renderFull()
 }
+
+const markEmpty = () => { emptyP.value = !dataP.some((d) => d[1] != null); emptyW.value = !dataW.some((d) => d[1] != null) }
 
 function trim(arr, from) {
   let i = 0
@@ -144,7 +155,9 @@ async function append() {
   const my = gen
   const lastP = dataP.at(-1)?.[0] ?? null
   const lastW = dataW.at(-1)?.[0] ?? null
-  const [p, w] = await Promise.all([getSeries(POINT.tank, 2, lastP), getSeries(POINT.totalPower, 2, lastW)])
+  const s = sid()
+  const [p, w] = await Promise.all([getSeries(POINT.tank, 2, lastP, s).catch(() => null),
+    getSeries(POINT.totalPower, 2, lastW, s).catch(() => null)])
   if (my !== gen) return
   // 后端若忽略 since，这里按时间戳去重
   for (const d of toXY(p)) if (lastP == null || d[0] > lastP) dataP.push(d)
@@ -152,6 +165,7 @@ async function append() {
   const from = (dataP.at(-1)?.[0] ?? Date.now()) - minutes.value * 60e3
   trim(dataP, from)
   trim(dataW, from)
+  markEmpty()
   renderData()
 }
 
@@ -177,6 +191,8 @@ onBeforeUnmount(() => {
   cP?.dispose(); cW?.dispose(); cP = cW = null
 })
 watch(minutes, loadAll)
+// 切站：清空曲线，整段重拉
+watch(stationId, () => { dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) })
 watch(theme, () => nextTick(renderFull))
 // 加载/卸载阈值来自 overview，变化时更新参考线
 watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa].join(), () => renderFull())
@@ -192,11 +208,17 @@ watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa].join(), () => renderF
     </div>
     <div class="tb">
       <div class="tb-head"><span>储气罐压力</span><span class="tb-now"><span class="num">{{ tankNow }}</span> MPa</span></div>
-      <div class="chart" ref="elP" role="img" :aria-label="`储气罐压力曲线，当前 ${tankNow} MPa`"></div>
+      <div class="chart-wrap">
+        <div class="chart" ref="elP" role="img" :aria-label="`储气罐压力曲线，当前 ${tankNow} MPa`"></div>
+        <div v-if="emptyP && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>
+      </div>
     </div>
     <div class="tb">
-      <div class="tb-head"><span>总功率（3 台合计）</span><span class="tb-now"><span class="num">{{ powerNow }}</span> kW</span></div>
-      <div class="chart" ref="elW" role="img" :aria-label="`总功率曲线，当前 ${powerNow} kW`"></div>
+      <div class="tb-head"><span>{{ powerTitle }}</span><span class="tb-now"><span class="num">{{ powerNow }}</span> kW</span></div>
+      <div class="chart-wrap">
+        <div class="chart" ref="elW" role="img" :aria-label="`总功率曲线，当前 ${powerNow} kW`"></div>
+        <div v-if="emptyW && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>
+      </div>
     </div>
   </section>
 </template>

@@ -1,7 +1,10 @@
-"""api（第 1 周最简版）：查测点和最近 N 分钟原始时序。只读数据库账号，按 tenant 过滤（方案 4.3）。
+"""api：查测点、时序、总览。只读数据库账号；所有数据接口按当前用户的管辖范围（user_scopes）过滤。
+
+站点参数：数据接口都接受 ?station_id=<站 id 或 code>（旧参数 ?station=<code> 仍可用），缺省 = 可见的第一个站；
+不在管辖范围内 → 403。platform_admin 看全部；tenant_admin 看本租户；其余角色看授予的 org_unit（含下级）或站。
 
 GET /api/health
-GET /api/stations
+GET /api/stations                 当前用户可见的站点树（集团 → 分厂 → 站）
 GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
@@ -26,7 +29,9 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -176,30 +181,117 @@ def health():
     return {"ok": True}
 
 
-@app.get("/api/points")
-def points(station: str = STATION):
+# =====================================================================
+# 管辖范围（user_scopes）→ 可见站点
+# =====================================================================
+# 每个可见站 + 授予它的角色。org_unit_id = 该节点及所有下级；两者都空 = 整个租户；platform_admin = 整个平台。
+SCOPE_SQL = """
+WITH RECURSIVE sc AS (SELECT role, tenant_id, org_unit_id, station_id FROM user_scopes WHERE user_id = %(u)s),
+ou AS (SELECT o.id, sc.role FROM org_unit o JOIN sc ON o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id
+       UNION SELECT o.id, ou.role FROM org_unit o JOIN ou ON o.parent_id = ou.id)
+SELECT s.id, sc.role FROM station s JOIN sc ON sc.role = 'platform_admin'
+UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.role <> 'platform_admin' AND sc.org_unit_id IS NULL
+      AND sc.station_id IS NULL AND sc.tenant_id = s.tenant_id
+UNION SELECT s.id, ou.role FROM station s JOIN ou ON s.org_unit_id = ou.id
+UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.station_id = s.id AND sc.tenant_id = s.tenant_id
+"""
+ACK_ROLES = {"platform_admin", "tenant_admin", "site_manager", "operator"}   # viewer 只看，不能确认告警
+
+
+def _visible(c, user: dict) -> dict[int, set[str]]:
+    """当前用户可见的站 id → 授予该站的角色集合。"""
+    out: dict[int, set[str]] = {}
+    for sid, role in c.execute(SCOPE_SQL, {"u": user["id"]}).fetchall():
+        out.setdefault(sid, set()).add(role)
+    return out
+
+
+def _is_admin(c, user: dict) -> bool:
+    return c.execute("SELECT EXISTS (SELECT 1 FROM user_scopes WHERE user_id = %s AND role = 'platform_admin')",
+                     (user["id"],)).fetchone()[0]
+
+
+def current_station(request: Request,
+                    station_id: str | None = Query(None, description="站 id（数字）或站 code；缺省 = 可见的第一个站"),
+                    station: str | None = Query(None, description="兼容旧参数：站 code")) -> dict:
+    """解析并校验 station_id：不在当前用户管辖范围内 → 403。"""
+    user, want = request.state.user, station_id or station
     with pool.connection() as c:
-        rows = c.execute(POINT_SQL + " ORDER BY 2, 3", (TENANT, station)).fetchall()
-    return [{"id": r[0], "device": r[1], "key": r[2], "unit": r[3]} for r in rows]
+        vis = _visible(c, user)
+        if want is None:
+            if not vis:
+                raise HTTPException(403, "no station in your scope")
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (min(vis),)).fetchone()
+        elif want.isdigit():
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (int(want),)).fetchone()
+        else:  # code 只在租户内唯一：优先取可见站里的
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE code = %s "
+                            "ORDER BY id = ANY(%s) DESC, id LIMIT 1", (want, list(vis))).fetchone()
+        if row is None:
+            raise HTTPException(404 if _is_admin(c, user) else 403, f"station {want} not found or not in your scope")
+    if row[0] not in vis:
+        raise HTTPException(403, f"station {want} not in your scope")
+    return {"id": row[0], "tenant_id": row[1], "code": row[2], "name": row[3], "tz": row[4], "roles": vis[row[0]]}
+
+
+StationDep = Annotated[dict, Depends(current_station)]
+PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
+               "WHERE d.station_id = s.id AND p.status = 'active')")
 
 
 @app.get("/api/stations")
-def stations():
-    """组织树下的站（含 org_unit 路径），后续看板选站用。"""
+def stations(request: Request):
+    """当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。
+
+    返回 {default_station_id, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind, children}
+    | {type: station, id, code, name, status}]}], stations: [扁平列表，含 path / roles / status]}。
+    status = pending（所有测点都未接入，页面显示「等待接入」）/ active。
+    """
+    with pool.connection() as c:
+        vis = _visible(c, request.state.user)
+        rows = c.execute(
+            f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL} FROM station s "
+            "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s) ORDER BY s.tenant_id, s.id", (list(vis),)).fetchall()
+        tenants = sorted({r[3] for r in rows})
+        ous = {r[0]: {"id": r[0], "parent_id": r[1], "name": r[2], "kind": r[3], "tenant_id": r[4]} for r in c.execute(
+            "SELECT id, parent_id, name, kind, tenant_id FROM org_unit WHERE tenant_id = ANY(%s) ORDER BY id",
+            (tenants,)).fetchall()}
+    tree, tnodes, onodes, flat = [], {}, {}, []
+
+    def ou_node(oid):
+        if oid in onodes:
+            return onodes[oid]
+        o = ous[oid]
+        n = onodes[oid] = {"type": "org_unit", "id": oid, "name": o["name"], "kind": o["kind"], "children": []}
+        (ou_node(o["parent_id"])["children"] if o["parent_id"] else tnodes[o["tenant_id"]]["children"]).append(n)
+        return n
+
+    def ou_path(oid):
+        return (ou_path(ous[oid]["parent_id"]) if ous[oid]["parent_id"] else []) + [ous[oid]["name"]]
+
+    for sid, code, name, tid, tname, ou, pending in rows:
+        if tid not in tnodes:
+            tnodes[tid] = {"type": "tenant", "id": tid, "name": tname, "children": []}
+            tree.append(tnodes[tid])
+        status = "pending" if pending else "active"
+        ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status})
+        flat.append({"id": sid, "code": code, "name": name, "status": status, "path": [tname, *ou_path(ou), name],
+                     "roles": sorted(vis[sid])})
+    return {"default_station_id": flat[0]["id"] if flat else None, "tree": tree, "stations": flat}
+
+
+@app.get("/api/points")
+def points(st: StationDep):
     with pool.connection() as c:
         rows = c.execute(
-            "WITH RECURSIVE path AS ("
-            "  SELECT id, parent_id, name::text AS path FROM org_unit WHERE tenant_id = %s AND parent_id IS NULL"
-            "  UNION ALL SELECT o.id, o.parent_id, path.path || ' / ' || o.name FROM org_unit o"
-            "  JOIN path ON o.parent_id = path.id WHERE o.tenant_id = %s) "
-            "SELECT s.code, s.name, path.path FROM station s JOIN path ON path.id = s.org_unit_id "
-            "WHERE s.tenant_id = %s ORDER BY 1", (TENANT, TENANT, TENANT)).fetchall()
-    return [{"code": r[0], "name": r[1], "org_path": r[2]} for r in rows]
+            "SELECT p.id, d.code, p.key, p.unit, p.name, p.status FROM point p JOIN device d ON d.id = p.device_id "
+            "WHERE d.station_id = %s ORDER BY 2, 3", (st["id"],)).fetchall()
+    return [{"id": r[0], "device": r[1], "key": r[2], "unit": r[3], "name": r[4], "status": r[5]} for r in rows]
 
 
 @app.get("/api/series")
-def series(points: str = Query(..., description="逗号分隔的 device:key"),
-           minutes: int = Query(10, ge=1, le=60), station: str = STATION):
+def series(st: StationDep, points: str = Query(..., description="逗号分隔的 device:key"),
+           minutes: int = Query(10, ge=1, le=60)):
     wanted = [p.strip() for p in points.split(",") if p.strip()]
     if not wanted or len(wanted) > 10:
         raise HTTPException(400, "1-10 points")
@@ -207,7 +299,8 @@ def series(points: str = Query(..., description="逗号分隔的 device:key"),
     with pool.connection() as c:
         for w in wanted:
             dev, _, key = w.partition(":")
-            row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s", (TENANT, station, dev, key)).fetchone()
+            row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s",
+                            (st["tenant_id"], st["code"], dev, key)).fetchone()
             if row is None:
                 out[w] = {"unit": None, "data": []}
                 continue
@@ -216,18 +309,18 @@ def series(points: str = Query(..., description="逗号分隔的 device:key"),
                 "WHERE point_id=%s AND time > now() - make_interval(mins => %s) ORDER BY time",
                 (row[0], minutes)).fetchall()
             out[w] = {"unit": row[3], "data": [list(d) for d in data]}
-    return {"minutes": minutes, "series": out}
+    return {"minutes": minutes, "station_id": st["id"], "series": out}
 
 
 @app.get("/api/latest")
-def latest(station: str = STATION):
+def latest(st: StationDep):
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code, p.key, p.unit, l.time, l.value, l.quality FROM point p "
-            "JOIN device d ON d.id = p.device_id JOIN station s ON s.id = d.station_id "
+            "JOIN device d ON d.id = p.device_id "
             "CROSS JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
             "AND t.time > now() - interval '5 minutes' ORDER BY time DESC LIMIT 1) l "
-            "WHERE p.tenant_id = %s AND s.code = %s ORDER BY 1, 2", (TENANT, station)).fetchall()
+            "WHERE d.station_id = %s ORDER BY 1, 2", (st["id"],)).fetchall()
     return [{"device": r[0], "key": r[1], "unit": r[2], "time": r[3].isoformat(), "value": r[4], "quality": r[5]}
             for r in rows]
 
@@ -235,12 +328,26 @@ def latest(station: str = STATION):
 # =====================================================================
 # 前端 v1 接口（约定见 web/README.md）
 # =====================================================================
-SITE_POINTS = {"site:p_total": ("p_total", "kW")}  # 站级虚拟点 = 本站所有电表同名测点之和
+# 站级虚拟点：site:p_total = 本站所有电表 p_total 之和；site:p_tank / site:p_outlet = 本站采集模块/传感器上的同名测点
+# （不同站的模块 code 不同，前端统一用 site:*）
+SITE_POINTS = {"site:p_total": ("p_total", "kW")}
+SITE_ALIASES = {"site:p_tank": "p_tank", "site:p_outlet": "p_outlet"}
 
 
-def _meter_points(c, station: str, key: str) -> list[int]:
-    rows = c.execute(POINT_SQL + " AND d.kind = 'meter' AND p.key = %s", (TENANT, station, key)).fetchall()
+def _meter_points(c, station_id: int, key: str) -> list[int]:
+    rows = c.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id "
+                     "WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = %s", (station_id, key)).fetchall()
     return [r[0] for r in rows]
+
+
+def _site_points(c, station_id: int) -> dict[str, int]:
+    """站级测点（采集模块 / 传感器上的 p_tank、p_outlet 等）：key → point id（同 key 多个时取 id 最小的）。"""
+    out: dict[str, int] = {}
+    for pid, key in c.execute(
+            "SELECT p.id, p.key FROM point p JOIN device d ON d.id = p.device_id "
+            "WHERE d.station_id = %s AND d.kind IN ('ai_module', 'sensor') ORDER BY p.id", (station_id,)).fetchall():
+        out.setdefault(key, pid)
+    return out
 
 
 def _bucket_s(minutes: int) -> int:
@@ -249,15 +356,19 @@ def _bucket_s(minutes: int) -> int:
 
 
 @app.get("/api/points/{point_id}/series")
-def point_series(point_id: str, minutes: int = Query(60, ge=1, le=1440), since: int | None = None,
-                 station: str = STATION):
+def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440), since: int | None = None):
     with pool.connection() as c:
         if point_id in SITE_POINTS:
             key, unit = SITE_POINTS[point_id]
-            ids = _meter_points(c, station, key)
+            ids = _meter_points(c, st["id"], key)
         else:
-            dev, _, key = point_id.partition(":")
-            row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s", (TENANT, station, dev, key)).fetchone()
+            if point_id in SITE_ALIASES:
+                pid = _site_points(c, st["id"]).get(SITE_ALIASES[point_id])
+                row = None if pid is None else c.execute("SELECT id, '', key, unit FROM point WHERE id = %s", (pid,)).fetchone()
+            else:
+                dev, _, key = point_id.partition(":")
+                row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s",
+                                (st["tenant_id"], st["code"], dev, key)).fetchone()
             if row is None:
                 raise HTTPException(404, f"unknown point {point_id}")
             ids, unit = [row[0]], row[3]
@@ -305,13 +416,13 @@ def _cached(key: str, ttl: float, fn):
     return val
 
 
-def _station_meta(c, station: str) -> dict:
+def _station_meta(c, station_id: int) -> dict:
     st = c.execute(
-        "SELECT s.id, s.code, s.name, s.timezone, s.org_unit_id, t.name FROM station s JOIN tenant t ON t.id = s.tenant_id "
-        "WHERE s.tenant_id = %s AND s.code = %s", (TENANT, station)).fetchone()
+        "SELECT s.id, s.code, s.name, s.timezone, s.org_unit_id, t.name, s.tenant_id FROM station s "
+        "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = %s", (station_id,)).fetchone()
     if st is None:
-        raise HTTPException(404, f"unknown station {station}")
-    sid, code, name, tz, ou, tenant_name = st
+        raise HTTPException(404, f"unknown station {station_id}")
+    sid, code, name, tz, ou, tenant_name, tenant_id = st
     path = [r[0] for r in c.execute(
         "WITH RECURSIVE up AS (SELECT id, parent_id, name, 0 AS depth FROM org_unit WHERE id = %s "
         "UNION ALL SELECT o.id, o.parent_id, o.name, up.depth + 1 FROM org_unit o JOIN up ON o.id = up.parent_id) "
@@ -324,9 +435,20 @@ def _station_meta(c, station: str) -> dict:
         "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
         "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
-    pts = {r[1] + ":" + r[2]: r[0] for r in c.execute(POINT_SQL, (TENANT, station)).fetchall()}
+    pts = {r[1] + ":" + r[2]: r[0] for r in c.execute(POINT_SQL, (tenant_id, code)).fetchall()}
+    # 设备 + 测点清单（含接入状态），「等待接入」时前端列出来
+    devs: dict[str, dict] = {}
+    for dcode, dname, kind, model, pkey, pname, unit, pstatus in c.execute(
+            "SELECT d.code, d.name, d.kind, d.model, p.key, p.name, p.unit, p.status FROM device d "
+            "LEFT JOIN point p ON p.device_id = d.id WHERE d.station_id = %s ORDER BY d.id, p.id", (sid,)).fetchall():
+        dv = devs.setdefault(dcode, {"code": dcode, "name": dname, "kind": kind, "model": model, "points": []})
+        if pkey:
+            dv["points"].append({"key": pkey, "name": pname or pkey, "unit": unit, "status": pstatus})
+    n_pts = sum(len(d["points"]) for d in devs.values())
+    n_pending = sum(1 for d in devs.values() for p in d["points"] if p["status"] == "pending")
     return {"id": sid, "code": code, "name": name, "tz": tz, "path": [tenant_name, *path, name],
-            "gateways": gws, "points": pts,
+            "gateways": gws, "points": pts, "site_points": _site_points(c, sid), "devices": list(devs.values()),
+            "status": "pending" if n_pts == n_pending else "active", "n_points": n_pts, "n_pending": n_pending,
             "machines": [{"code": m[0], "name": m[1], "rated": m[2], "p_pid": m[3], "e_pid": m[4]} for m in machines]}
 
 
@@ -371,10 +493,10 @@ def _energy(c, e_pids: list[int], start, end) -> tuple[float | None, object]:
     return (float(r[0]) if r[0] is not None else None), r[1]
 
 
-def _slow_part(station: str) -> dict:
+def _slow_part(station_id: int) -> dict:
     """较重的统计（1 h / 今日），缓存 10 s。"""
     with pool.connection() as c:
-        meta = _station_meta(c, station)
+        meta = _station_meta(c, station_id)
         tz = ZoneInfo(meta["tz"])
         now = datetime.now(tz)
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -387,7 +509,7 @@ def _slow_part(station: str) -> dict:
         vs = None
         if e_today and e_yday and first_t is not None and first_t <= yday + timedelta(minutes=5):
             vs = (e_today - e_yday) / e_yday * 100
-        outlet_pid = meta["points"].get("ai8-01:p_outlet")
+        outlet_pid = meta["site_points"].get("p_outlet")
         outlet = None
         if outlet_pid:
             outlet = c.execute("SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
@@ -405,13 +527,15 @@ def _slow_part(station: str) -> dict:
 
 
 @app.get("/api/overview")
-def overview(station: str = STATION):
-    slow = _cached(f"slow:{station}", 10, lambda: _slow_part(station))
+def overview(st: StationDep):
+    sid = st["id"]
+    slow = _cached(f"slow:{sid}", 10, lambda: _slow_part(sid))
     meta, stats = slow["meta"], slow["stats"]
     tz = ZoneInfo(meta["tz"])
     pts = meta["points"]
     with pool.connection() as c:
-        want = [pid for pid in [pts.get("ai8-01:p_tank"), pts.get("ai8-01:p_outlet")] + [m["p_pid"] for m in meta["machines"]] if pid]
+        spts = meta["site_points"]
+        want = [pid for pid in [spts.get("p_tank"), spts.get("p_outlet")] + [m["p_pid"] for m in meta["machines"]] if pid]
         latest = {r[0]: (r[1], r[2], r[3]) for r in c.execute(
             "SELECT p, l.time, l.value, l.quality FROM unnest(%s::int[]) AS p CROSS JOIN LATERAL ("
             " SELECT time, value, quality FROM telemetry WHERE point_id = p AND time > now() - interval '1 minute'"
@@ -426,7 +550,7 @@ def overview(station: str = STATION):
             return None
         return v[1]
 
-    p_tank, p_out = good(pts.get("ai8-01:p_tank")), good(pts.get("ai8-01:p_outlet"))
+    p_tank, p_out = good(spts.get("p_tank")), good(spts.get("p_outlet"))
     machines, total_kw, online = [], 0.0, 0
     for m in meta["machines"]:
         rated = m["rated"]
@@ -444,7 +568,7 @@ def overview(station: str = STATION):
         role = rated.get("role") or ("备用" if state == "STOP" else "主机" if (lr or 0) >= 90 else "调节")
         machines.append({
             "id": m["code"], "name": m["name"], "rated_kw": rkw,
-            "drive": {"fixed": "定频", "vsd": "变频"}.get(rated.get("drive"), rated.get("drive", "")), "role": role,
+            "drive": {"fixed": "定频", "vsd": "变频", "start_stop": "启停式"}.get(rated.get("drive"), rated.get("drive", "")), "role": role,
             "state": state, "p_kw": None if kw is None else round(kw, 2),
             "outlet_mpa": None if state in ("STOP", "UNKNOWN") or p_out is None else round(p_out, 3),  # 站出口压力，无单机出口传感器
             "load_rate_1h_pct": None if lr is None else round(lr, 1),
@@ -453,7 +577,7 @@ def overview(station: str = STATION):
                               if state == "STOP" and s.get("last_run") else None),
         })
     comps = [m["rated"] for m in meta["machines"]]
-    dg = _cached(f"diag:{station}", 5, lambda: _diag_and_alarms(meta["id"], slow["today"]))
+    dg = _cached(f"diag:{sid}", 5, lambda: _diag_and_alarms(meta["id"], slow["today"]))
     diag_res, alarms = dg["diag"], dg["alarms"]
     h1 = (diag_res or {}).get("1h")
     sp = slow["sp"] if not h1 else {
@@ -462,7 +586,9 @@ def overview(station: str = STATION):
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD"))
     return {
         "ts": now.isoformat(timespec="seconds"),
-        "site": {"id": meta["code"], "name": meta["name"], "path": meta["path"]},
+        # status = pending：测点都还没接入（没有任何数据），前端各卡片 / 曲线显示「等待接入」
+        "site": {"id": meta["code"], "station_id": meta["id"], "name": meta["name"], "path": meta["path"],
+                 "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]}},
         "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
                     "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
         "kpis": {
@@ -485,6 +611,7 @@ def overview(station: str = STATION):
         "diag": None if not diag_res else {"computed_at": diag_res["computed_at"], "version": diag_res["version"],
                                            "1h": diag_res["1h"], "today": diag_res["today"]},
         "alarms": alarms,
+        "devices": meta["devices"],   # 设备 + 测点清单（含 status：pending 未接入 / active 已接入）
     }
 
 
@@ -513,12 +640,19 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
 
 @app.post("/api/alarms/{alarm_id}/ack")
 def ack_alarm(alarm_id: int, request: Request):
-    """确认告警（幂等：已确认的返回原确认时间和确认人）。"""
+    """确认告警（幂等：已确认的返回原确认时间和确认人）。告警所在站不在管辖范围 → 403；viewer 不能确认 → 403。"""
     with pool.connection() as c:
+        a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (alarm_id,)).fetchone()
+        roles = _visible(c, request.state.user).get(a[0]) if a else None
+        if roles is None:   # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）
+            raise HTTPException(404 if a is None and _is_admin(c, request.state.user) else 403,
+                                f"alarm {alarm_id} not found or not in your scope")
+        if not roles & ACK_ROLES:
+            raise HTTPException(403, "viewer cannot acknowledge alarms")
         row = c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
                         "acked_at = coalesce(acked_at, now()), updated_at = now() "
-                        "WHERE id = %s AND tenant_id = %s RETURNING id, acked_at",
-                        (request.state.user["login"], alarm_id, TENANT)).fetchone()
+                        "WHERE id = %s RETURNING id, acked_at",
+                        (request.state.user["login"], alarm_id)).fetchone()
     if row is None:
         raise HTTPException(404, f"unknown alarm {alarm_id}")
     with _cache_lock:

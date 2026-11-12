@@ -1,0 +1,25 @@
+#!/bin/sh
+# 在服务器 /opt/newco 执行（deploy.sh 自动跑，幂等）：给测试账号设密码。
+# 账号和管辖范围由 deploy/db/init/60-lab-station.sql 建（无密码）；密码取 .env 的 <LOGIN 大写>_PASSWORD，
+# .env 里没有就生成随机值追加进去（.env 保持 600）。只在账号还没有密码时写哈希：之后改过的密码不会被覆盖。
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+for login in lab_manager sim_viewer; do
+  var=$(echo "$login" | tr 'a-z' 'A-Z')_PASSWORD
+  PW=$(sed -n "s/^$var=//p" .env | tail -n 1)
+  if [ -z "$PW" ] || [ "$PW" = "CHANGE_ME" ]; then
+    PW=$(openssl rand -hex 12)
+    printf '%s=%s\n' "$var" "$PW" >> .env
+    echo "seed-test-users: generated $var in .env"
+  fi
+  HAS=$(docker compose exec -T db psql -qtA -U postgres -d newco \
+    -c "SELECT count(*) FROM users WHERE login = '$login' AND password_hash IS NOT NULL")
+  if [ "$HAS" != "0" ]; then echo "seed-test-users: $login already has a password, keep it"; continue; fi
+  HASH=$(printf '%s' "$PW" | docker compose run --rm --no-deps -T api python -m newco.auth hash)
+  docker compose exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres -d newco -v hash="$HASH" -v login="$login" <<'SQL'
+UPDATE users SET password_hash = :'hash' WHERE login = :'login' AND password_hash IS NULL;
+SQL
+  echo "seed-test-users: $login seeded"
+done
+chmod 600 .env

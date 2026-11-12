@@ -131,7 +131,7 @@ const pad = (n) => String(n).padStart(2, '0')
 const hhmm = (ms) => { const d = new Date(ms); return `${pad(d.getHours())}:${pad(d.getMinutes())}` }
 
 const POINTS = {
-  'ai8-01:p_tank': { unit: 'MPa', pick: (s) => (i) => s.buf.P[i] },
+  'site:p_tank': { unit: 'MPa', pick: (s) => (i) => s.buf.P[i] },
   'site:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[0][i] + s.buf.kw[1][i] + s.buf.kw[2][i] },
   'meter-c1:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[0][i] },
   'meter-c2:p_total': { unit: 'kW', pick: (s) => (i) => s.buf.kw[1][i] },
@@ -230,3 +230,19 @@ export function mockOverview() {
 }
 
 export { hhmm }
+
+// 站点树（本地开发模拟）：和后端 /api/stations 同结构；两个站都返回同一份模拟数据
+export function mockStations() {
+  const st = (id, code, name, status) => ({ type: 'station', id, code, name, status })
+  return {
+    default_station_id: 1,
+    tree: [{ type: 'tenant', id: 't-demo', name: '演示集团', children: [
+      { type: 'org_unit', id: 1, name: '模拟厂', kind: 'factory', children: [st(1, 'st-demo-01', '1 号空压站（模拟）', 'active')] },
+      { type: 'org_unit', id: 2, name: '无锡实验室', kind: 'factory', children: [st(2, 'st-lab-01', '实验台空压站', 'pending')] },
+    ] }],
+    stations: [
+      { id: 1, code: 'st-demo-01', name: '1 号空压站（模拟）', status: 'active', path: ['演示集团', '模拟厂', '1 号空压站（模拟）'], roles: ['platform_admin'] },
+      { id: 2, code: 'st-lab-01', name: '实验台空压站', status: 'pending', path: ['演示集团', '无锡实验室', '实验台空压站'], roles: ['platform_admin'] },
+    ],
+  }
+}

@@ -69,6 +69,8 @@ class Store:
         conn.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s,%s,%s,%s) "
                      "ON CONFLICT DO NOTHING", (tenant, row[0], key, unit))
         pid = conn.execute("SELECT id FROM point WHERE device_id=%s AND key=%s", (row[0], key)).fetchone()[0]
+        # 预建的测点（status = 'pending'，「未接入」）收到第一条数据 → 已接入
+        conn.execute("UPDATE point SET status = 'active' WHERE id = %s AND status = 'pending'", (pid,))
         self.point_ids[k] = pid
         return pid
 
