@@ -17,7 +17,8 @@ iot.haoqianglyu.com {
 	# 带 hash 的构建产物：一年强缓存；缺文件直接 404（不回退 index.html，免得旧 chunk 地址被当 HTML 永久缓存）
 	handle /assets/* {
 		root * /srv/dist
-		header Cache-Control "public, max-age=31536000, immutable"
+		@exists file
+		header @exists Cache-Control "public, max-age=31536000, immutable"
 		file_server {
 			precompressed br gzip
 		}
