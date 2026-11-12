@@ -6,7 +6,10 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { getSeries, POINT } from '../api/client.js'
+import { getSeries, getHistory, POINT } from '../api/client.js'
+import RangePicker from './RangePicker.vue'
+import { MINUTES, RANGE_MS, bucketText, axisLabel } from '../ranges.js'
+import { cst } from '../monitor.js'
 import { overview, stationId } from '../store.js'
 import { theme } from '../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../format.js'
@@ -16,8 +19,12 @@ echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, Mark
 // 版式（fable-review-impl-v1 第 2 条）：上下两张独立小图、各自固定高度、共用时间轴；当前值在各自标题行右侧；
 // 设定线标签在图内左端；不再用 endLabel（会溢出到图外和刻度叠在一起）。断点（> 3 个采样间隔没有数据）断线 + 灰底。
 
-const WINDOWS = [{ m: 10, label: '10 分钟' }, { m: 60, label: '1 小时' }, { m: 1440, label: '24 小时' }]
-const minutes = ref(60)
+// 时间范围（11-12 统一）：10 min / 1 h / 24 h 走原来的整段 + 2 s 增量刷新（行为不变）；7 天 / 30 天 / 自定义查
+// /api/history（1 min 预聚合上再 time_bucket：7 天每 15 分钟、30 天每 1 小时平均），7 / 30 天每 60 s 整段刷新
+const rng = ref({ key: '1h' })
+const minutes = computed(() => MINUTES[rng.value.key] || null)
+const hist = ref(null)          // 历史模式：{ start_ms, end_ms, bucket_s }
+const bucketS = ref(2)
 const elP = ref(null)
 const elW = ref(null)
 let cP = null, cW = null, ro = null, timer = null, gen = 0
@@ -32,7 +39,13 @@ const nMachines = computed(() => overview.value?.machines?.length)
 const powerTitle = computed(() => (partial.value ? `总功率（${partial.value.covered}/${partial.value.of} 台有数据，总值不可用）` : nMachines.value > 1 ? `总功率（${nMachines.value} 台合计）` : '总功率'))
 const emptyP = ref(true), emptyW = ref(true)
 const sid = () => stationId.value
-const subtitle = computed(() => `近 ${WINDOWS.find((w) => w.m === minutes.value).label} · 共用时间轴`)
+const RANGE_NAME = { '10m': '近 10 分钟', '1h': '近 1 小时', '24h': '近 24 小时', '7d': '近 7 天', '30d': '近 30 天' }
+const subtitle = computed(() => {
+  const r = rng.value
+  const span = r.key === 'custom' && r.start ? `${cst(r.start).slice(5, 16)} – ${cst(r.end).slice(5, 16)}` : RANGE_NAME[r.key] || ''
+  return `${span} · ${bucketText(bucketS.value)} · 共用时间轴`
+})
+const spanMs = () => (hist.value ? hist.value.end_ms - hist.value.start_ms : (minutes.value || 60) * 60e3)
 
 const toXY = (r) => (r?.data || []).map(([t, v, q]) => [t, q && q !== 'GOOD' ? null : v])
 
@@ -65,12 +78,16 @@ function yRangeW() {
   const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw)
   return { min: 0, max: +(step * 3).toFixed(6), interval: step }
 }
-const xRange = () => { const end = dataP.at(-1)?.[0] ?? Date.now(); return { min: end - minutes.value * 60e3, max: end } }
+const xRange = () => {
+  if (hist.value) return { min: hist.value.start_ms, max: Math.min(hist.value.end_ms, Date.now()) }
+  const end = dataP.at(-1)?.[0] ?? Date.now(); return { min: end - minutes.value * 60e3, max: end }
+}
 
 function option(cfg, data, y, x) {
   const k = tokens()
   const narrow = (cfg.el.value?.clientWidth || 600) < 500
-  const fmtTime = minutes.value <= 10 ? hms : hhmm
+  const sp = spanMs()
+  const fmtTime = (v) => axisLabel(v, sp)
   const color = k[cfg.color]
   const g = withGaps(data, cfg.gapMs())
   return {
@@ -85,7 +102,8 @@ function option(cfg, data, y, x) {
       formatter: (ps) => {
         const p = ps[0]
         if (!p) return ''
-        return `<span style="color:${k.ink2}">${hms(p.value[0])}</span><br>${cfg.name} <b>${fmt(p.value[1], cfg.dp)}</b> ${cfg.unit}`
+        const t = hist.value ? cst(p.value[0]).slice(5, 16) : hms(p.value[0])
+        return `<span style="color:${k.ink2}">${t}${bucketS.value > 2 ? `（${bucketText(bucketS.value)}）` : ''}</span><br>${cfg.name} <b>${p.value[1] == null ? '无数据' : fmt(p.value[1], cfg.dp)}</b> ${cfg.unit}`
       },
     },
     xAxis: {
@@ -116,7 +134,7 @@ function option(cfg, data, y, x) {
 }
 // 断点灰底：数据中断的时段（采集 / 网络断）画浅灰底，曲线在此断开，不连到 0
 const gapAreas = (gaps, k) => gaps.map(([a, b]) => [{ xAxis: a, itemStyle: { color: k.gap, opacity: 0.9 } }, { xAxis: b }])
-const stepMs = () => (minutes.value <= 10 ? 1000 : minutes.value <= 60 ? 2000 : 60000)
+const stepMs = () => (hist.value ? Math.max(1, bucketS.value) * 1000 : minutes.value <= 10 ? 1000 : minutes.value <= 60 ? 2000 : 60000)
 
 // 压力图：加载–卸载之间铺浅蓝带（正常循环区间），另画末端最低需求线（布局里的压力带下限）
 const CFG_P = {
@@ -156,9 +174,25 @@ async function loadAll() {
   const my = ++gen
   const s = sid()
   if (s == null) return
+  if (!minutes.value) {   // 7 天 / 30 天 / 自定义：历史接口（预聚合）
+    const r = rng.value
+    const q = r.key === 'custom' ? { start: r.start, end: r.end } : { range: r.key }
+    const h = await getHistory(s, [POINT.tank, POINT.totalPower], q).catch(() => null)
+    if (my !== gen) return
+    hist.value = h ? { start_ms: h.start_ms, end_ms: h.end_ms } : { start_ms: Date.now() - (RANGE_MS[r.key] || 86400e3), end_ms: Date.now() }
+    bucketS.value = h?.bucket_s || 0
+    const xy = (sr) => (sr?.data || []).map((d) => [d[0], d[1]])
+    dataP = xy(h?.series?.[0])
+    dataW = xy(h?.series?.[1])
+    markEmpty()
+    renderFull()
+    return
+  }
+  hist.value = null
   const [p, w] = await Promise.all([getSeries(POINT.tank, minutes.value, null, s).catch(() => null),
     getSeries(POINT.totalPower, minutes.value, null, s).catch(() => null)])
   if (my !== gen) return
+  bucketS.value = p?.interval_s || w?.interval_s || (minutes.value <= 10 ? 1 : minutes.value <= 60 ? 2 : 60)
   dataP = toXY(p)
   dataW = toXY(w)
   markEmpty()
@@ -173,7 +207,12 @@ function trim(arr, from) {
   if (i) arr.splice(0, i)
 }
 
+let histTick = 0
 async function append() {
+  if (!minutes.value) {   // 历史模式：7 / 30 天每 60 s 整段刷新一次；自定义不刷新
+    if (rng.value.key !== 'custom' && ++histTick % 30 === 0) return loadAll()
+    return
+  }
   if (!dataP.length && !dataW.length) return loadAll() // 首次加载失败（后端暂不可用）→ 重新整段加载
   const my = gen
   const lastP = dataP.at(-1)?.[0] ?? null
@@ -213,7 +252,7 @@ onBeforeUnmount(() => {
   ro?.disconnect()
   cP?.dispose(); cW?.dispose(); cP = cW = null
 })
-watch(minutes, loadAll)
+watch(rng, () => { gen++; dataP = []; dataW = []; loadAll().catch((e) => console.warn('[trend]', e.message)) }, { deep: true })
 // 切站：清空曲线，整段重拉
 watch(stationId, () => { dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) })
 watch(theme, () => nextTick(renderFull))
@@ -225,9 +264,7 @@ watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa, tank.value?.min_deman
   <section class="panel p-trend">
     <div class="ph">
       <h2>储气罐压力 · 总功率</h2><span class="ph-sub">{{ subtitle }}</span>
-      <div class="seg" role="group" aria-label="时间窗">
-        <button v-for="w in WINDOWS" :key="w.m" type="button" :class="{ on: minutes === w.m }" :aria-pressed="minutes === w.m" @click="minutes = w.m">{{ w.label }}</button>
-      </div>
+      <RangePicker v-model="rng" compact />
     </div>
     <div class="tb">
       <div class="tb-head"><span class="tb-title"><i class="tb-sw" style="background:var(--q-pressure)"></i>储气罐压力</span><span class="tb-now"><span class="num">{{ tankNow }}</span> MPa</span></div>

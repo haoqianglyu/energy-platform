@@ -250,8 +250,8 @@ def device_alarms(dev: dict, alarms: list[dict]) -> list[dict]:
 def machine_diag(drive: str, md: dict, window: dict) -> dict:
     """侧栏「诊断（近 1 h）」按机型给能支撑的指标（codex-review-v1 第 4 条）：
     定频：加载率、加卸载次数、卸载电量；变频：运行率（没有加 / 卸载二态）；启停机：启停次数、运行率。
-    电量是功率 1 s 采样积分（不是电能表读数差），标「估算」（第 5 条）。"""
-    base = {"drive": drive, "kwh": md.get("kwh"), "kwh_basis": "有功功率 1 s 采样积分（未用电能表累计值）",
+    电量是功率按采样间隔积分（不是电能表读数差），标「估算」（第 5 条）。"""
+    base = {"drive": drive, "kwh": md.get("kwh"), "kwh_basis": "有功功率按采样间隔积分（未用电能表累计值）",
             "coverage_pct": md.get("coverage_pct"), **window}
     if drive == "vsd":
         return {**base, "mode": "vsd", "run_pct": md.get("run_pct"), "sp": None,

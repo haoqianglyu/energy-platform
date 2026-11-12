@@ -47,6 +47,22 @@ class LeakSlot:
     pavg: float | None = None
 
 
+def durations(ts: list[float], t_end: float, cap_s: float) -> list[float]:
+    """每个样本代表的时长 = 到下一个样本的间隔（最后一个到 t_end），上限 cap_s（断数不外推）。
+
+    审查 E11：以前「1 个样本 = sample_s 秒」，真机 5 s / 60 s 周期时时长、电量、覆盖率全错；改为按相邻时间差有界积分。"""
+    out = []
+    for i, t in enumerate(ts):
+        nxt = ts[i + 1] if i + 1 < len(ts) else t_end
+        out.append(max(0.0, min(nxt - t, cap_s)))
+    return out
+
+
+def gap_cap_s(expected_interval_s: float | None) -> float:
+    """一个样本最多代表多久：max(15 s, 3 × 预期周期)（和测点离线判定同一阈值）。"""
+    return max(15.0, 3.0 * float(expected_interval_s or 1))
+
+
 def r(v, nd=2):
     return None if v is None else round(v, nd)
 
@@ -135,12 +151,12 @@ def window_metrics(machines: list[MachineAgg], p: PressureAgg, window_s: float, 
     for m in machines:
         lr = load_rate(m.load_s, m.unload_s, m.good_s)
         v = produced_m3(m.fad_m3min, m.load_s)
-        sp_ok = m.drive != "vsd"
+        sp_ok = m.drive not in ("vsd", "start_stop")   # 启停式小机比功率没有对标意义（审查 E2），看启停机诊断
         per.append({"id": m.code, "coverage_pct": r(m.good_s / window_s * 100 if window_s else None, 1),
                     "load_unload_pct": r(lr["load_unload_pct"], 1), "load_total_pct": r(lr["load_total_pct"], 1),
                     "kwh": r(m.kwh, 2), "unload_kwh": r(m.unload_kwh, 2),
                     "sp": r(specific_power(m.kwh, v), 2) if sp_ok else None,
-                    "sp_note": None if sp_ok else "变频机不能用二态加载率估算，不可估",
+                    "sp_note": None if sp_ok else ("变频机不能用二态加载率估算，不可估" if m.drive == "vsd" else "启停式小机不计比功率"),
                     "cycles": m.cycles, "cycles_per_h": r(cycles_per_h(m.cycles, m.good_s), 1),
                     "run_pct": r((m.load_s + m.unload_s) / m.good_s * 100 if m.good_s > 0 else None, 1),
                     "starts": m.starts, "starts_per_h": r(cycles_per_h(m.starts, m.good_s), 1)})
@@ -304,13 +320,16 @@ def start_stop_metrics(power: list[tuple[float, float | None]], pressure: list[t
     - 比功率（估算）= 运行平均功率 / 排气量（优先用充气法，没有就用假设 FAD）
     """
     thr = stop_ratio * rated_kw
+    cap = gap_cap_s(sample_s)
+    t_end = (power[-1][0] + sample_s) if power else 0.0
+    dts = durations([t for t, _ in power], t_end, cap)
     samples = [(t, None if v is None else v >= thr) for t, v in power]
-    good = [(t, v) for t, v in power if v is not None]
-    good_s = len(good) * sample_s
-    run_pts = [v for t, v in good if v >= thr]
-    run_s = len(run_pts) * sample_s
-    kwh = sum(v for _, v in good) * sample_s / 3600
-    segs = _segments(samples)
+    good = [(t, v, dt) for (t, v), dt in zip(power, dts) if v is not None]
+    good_s = sum(dt for _, _, dt in good)
+    run_pts = [v for _, v, _ in good if v >= thr]
+    run_s = sum(dt for _, v, dt in good if v >= thr)
+    kwh = sum(v * dt for _, v, dt in good) / 3600
+    segs = _segments(samples, max_gap_s=cap)
     starts = sum(1 for i, s in enumerate(segs) if s["run"] and i > 0 and not segs[i - 1]["run"] and not s["open_start"])
     runs = [s for s in segs if s["run"] and not s["open_start"] and not s["open_end"]]
     fills = []
@@ -344,7 +363,7 @@ def start_stop_metrics(power: list[tuple[float, float | None]], pressure: list[t
     run_kw = sum(run_pts) / len(run_pts) if run_pts else None
     fad = q_fill or fad_assumed_m3min
     sp = run_kw / fad if run_kw and fad else None
-    peak = max((v for _, v in good), default=None)
+    peak = max((v for _, v, _ in good), default=None)
     avg_fill = sum(f["dur_s"] for f in fills) / len(fills) if fills else (
         sum(s["t1"] - s["t0"] + sample_s for s in runs) / len(runs) if runs else None)
     return {
@@ -353,7 +372,7 @@ def start_stop_metrics(power: list[tuple[float, float | None]], pressure: list[t
         "starts": starts, "starts_per_h": r(cycles_per_h(starts, good_s), 1),
         "avg_fill_s": r(avg_fill, 0), "fills": len(fills),
         "kwh": r(kwh, 4), "run_kw_avg": r(run_kw, 3), "peak_kw": r(peak, 3),
-        "base_kw": r(sum(v for _, v in good if v < thr) / max(1, sum(1 for _, v in good if v < thr)), 4),
+        "base_kw": r(sum(v for _, v, _ in good if v < thr) / max(1, sum(1 for _, v, _ in good if v < thr)), 4),
         "fad_fill_m3min": r(q_fill, 4), "fad_fill_lpm": r(q_fill * 1000 if q_fill else None, 1),
         "fad_assumed_m3min": fad_assumed_m3min,
         "sp": {"value": r(sp, 1), "estimate": True, "basis": "充气法排气量" if q_fill else "假设排气量"},
@@ -424,15 +443,20 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
             if win <= 0 or m["good_s"] < c["min_coverage"] * win or m.get("drive") in ("vsd", "start_stop"):
                 continue   # 变频机 / 启停机没有加/卸载，功率阈值判出的「次数」没有意义
             per_h = cycles_per_h(m["cycles"], m["good_s"])
-            if per_h is not None and per_h > c["threshold_per_h"]:
+            # 滞回：已开的告警要降到 clear_below_per_h 以下才算不成立（审查 E5：2# 在阈值附近反复开关）
+            lim = c.get("clear_below_per_h", c["threshold_per_h"]) if ("cycles_high", m["id"]) in open_keys else c["threshold_per_h"]
+            if per_h is not None and per_h > lim:
                 out[("cycles_high", m["id"])] = {
                     "severity": c["severity"], "title": f"{m['name']} 加卸载频繁",
-                    "desc": f"近 1 h {per_h:.0f} 次，阈值 {c['threshold_per_h']} 次/h",
+                    "desc": f"近 1 h {per_h:.0f} 次，阈值 {c['threshold_per_h']} 次/h"
+                            + (f"（恢复 < {c['clear_below_per_h']}）" if c.get("clear_below_per_h") is not None else ""),
                     "value": round(per_h, 1), "threshold": c["threshold_per_h"]}
     if (b := R.get("band_wide")) and snap.get("band_mpa") is not None and snap.get("band_samples", 0) >= b["min_samples"]:
-        if snap["band_mpa"] > b["threshold_mpa"]:
+        lim = b.get("clear_below_mpa", b["threshold_mpa"]) if ("band_wide", "") in open_keys else b["threshold_mpa"]
+        if snap["band_mpa"] > lim:
             out[("band_wide", "")] = {"severity": b["severity"], "title": "储气罐压力带偏宽",
-                                      "desc": f"近 1 h P95−P5 = {snap['band_mpa']:.3f} MPa，阈值 {b['threshold_mpa']} MPa",
+                                      "desc": f"近 1 h P95−P5 = {snap['band_mpa']:.3f} MPa，阈值 {b['threshold_mpa']} MPa"
+                                              + (f"（恢复 < {b['clear_below_mpa']}）" if b.get("clear_below_mpa") is not None else ""),
                                       "value": round(snap["band_mpa"], 4), "threshold": b["threshold_mpa"]}
     if (pl := R.get("pressure_low")) and snap.get("outlet_avg") is not None:
         v = snap["outlet_avg"]

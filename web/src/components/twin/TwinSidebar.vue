@@ -10,7 +10,10 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { getSeries } from '../../api/client.js'
+import { getSeries, getHistory } from '../../api/client.js'
+import RangePicker from '../RangePicker.vue'
+import { MINUTES, bucketText, axisLabel } from '../../ranges.js'
+import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
 import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps } from '../../twin/state.js'
@@ -80,21 +83,52 @@ function bindChart(node) {
   ro.observe(node)
 }
 
+// 时间范围（11-12 统一）：默认 1 h = 诊断窗口（和下面诊断同一窗口，行为不变）；10 min / 24 h 走原接口；
+// 7 天 / 30 天 / 自定义查 /api/history（预聚合，图上标「每 15 分钟平均」等）
+const rng = ref({ key: '1h' })
+const bucketS = ref(2)
+const span = ref(3600e3)
+const xr = ref(null)
+const diagWin = computed(() => rng.value.key === '1h' && isPower.value && !!win.value)
 async function load() {
   const p = chartPoint.value
   await nextTick()
   bindChart(el.value)
   if (!p || !chart) return
   const my = ++gen
+  const k = rng.value.key
   try {
-    const r = await getSeries(p.point, 60, null, props.stationId)
-    if (my !== gen || !chart) return
-    let data = (r.data || []).map(([t, val, q]) => [t, q && q !== 'GOOD' ? null : val])
-    if (win.value && isPower.value) data = data.filter(([t]) => t >= win.value.t0 && t <= win.value.t1)
+    let data, step
+    if (MINUTES[k]) {
+      const r = await getSeries(p.point, MINUTES[k], null, props.stationId)
+      if (my !== gen || !chart) return
+      data = (r.data || []).map(([t, val, q]) => [t, q && q !== 'GOOD' ? null : val])
+      if (diagWin.value) data = data.filter(([t]) => t >= win.value.t0 && t <= win.value.t1)
+      bucketS.value = r.interval_s || 2
+      step = bucketS.value * 1000
+      span.value = MINUTES[k] * 60e3
+      xr.value = null
+    } else {
+      const q = k === 'custom' ? { start: rng.value.start, end: rng.value.end } : { range: k }
+      const h = await getHistory(props.stationId, [p.point], q)
+      if (my !== gen || !chart) return
+      data = (h.series?.[0]?.data || []).map((d) => [d[0], d[1]])
+      bucketS.value = h.bucket_s
+      step = Math.max(1, h.bucket_s) * 1000
+      span.value = h.end_ms - h.start_ms
+      xr.value = { min: h.start_ms, max: Math.min(h.end_ms, Date.now()) }
+    }
     empty.value = !data.some((x) => x[1] != null)
-    draw(data, p, (r.interval_s || 2) * 1000)
+    draw(data, p, step)
   } catch (e) { console.warn('[twin series]', e.message) }
 }
+const rangeTitle = computed(() => {
+  const k = rng.value.key
+  if (diagWin.value) return `诊断窗口 ${winText.value}`
+  if (k === 'custom' && rng.value.start) return `${cst(rng.value.start).slice(5, 16)} – ${cst(rng.value.end).slice(5, 16)}`
+  return { '10m': '近 10 分钟', '1h': '近 1 小时', '24h': '近 24 小时', '7d': '近 7 天', '30d': '近 30 天' }[k]
+})
+watch(rng, () => load(), { deep: true })
 
 function draw(raw, p, stepMs) {
   const k = { ink1: cssVar('--ink-1'), ink2: cssVar('--ink-2'), muted: cssVar('--muted'), grid: cssVar('--gridline'), axis: cssVar('--axisline'),
@@ -134,11 +168,11 @@ function draw(raw, p, stepMs) {
     animation: false, backgroundColor: 'transparent',
     grid: { left: 40, right: 10, top: 10, bottom: 22 },
     tooltip: { trigger: 'axis', backgroundColor: k.surface, borderColor: k.axis, textStyle: { color: k.ink1, fontFamily: k.mono, fontSize: 12 },
-      formatter: (ps) => ps[0] && ps[0].value[1] != null ? `${hms(ps[0].value[0])}<br><b>${fmt(ps[0].value[1], p.unit === 'kW' ? 1 : 3)}</b> ${p.unit}` : '' },
+      formatter: (ps) => ps[0] && ps[0].value[1] != null ? `${span.value > 2 * 86400e3 ? cst(ps[0].value[0]).slice(5, 16) : hms(ps[0].value[0])}<br><b>${fmt(ps[0].value[1], p.unit === 'kW' ? 1 : 3)}</b> ${p.unit}` : '' },
     visualMap,
-    xAxis: { type: 'time', splitNumber: 3, min: win.value && isPower.value ? win.value.t0 : 'dataMin', max: win.value && isPower.value ? win.value.t1 : 'dataMax',
+    xAxis: { type: 'time', splitNumber: 3, min: diagWin.value ? win.value.t0 : xr.value ? xr.value.min : 'dataMin', max: diagWin.value ? win.value.t1 : xr.value ? xr.value.max : 'dataMax',
       axisLine: { lineStyle: { color: k.axis } }, axisTick: { show: false },
-      axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (t) => hhmm(t), hideOverlap: true }, splitLine: { show: false } },
+      axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (t) => axisLabel(t, span.value), hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: vals.length ? +(lo - (isPower.value ? 0 : pad)).toFixed(3) : null, max: vals.length ? +(hi + pad).toFixed(3) : null, splitNumber: 3,
       axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (x) => (p.unit === 'kW' && Math.abs(hi) >= 10 ? x.toFixed(0) : x.toFixed(2)) },
       splitLine: { lineStyle: { color: k.grid } } },
@@ -203,7 +237,8 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
       </section>
 
       <section v-if="chartPoint" class="tws-sec">
-        <h3>{{ isPower && diag ? `诊断窗口 ${winText}` : '近 1 h' }} · {{ chartPoint.label }}<KindBadge kind="measured" /></h3>
+        <h3>{{ rangeTitle }} · {{ chartPoint.label }}<KindBadge kind="measured" /></h3>
+        <div class="tws-rng"><RangePicker v-model="rng" compact /><span class="tws-agg">{{ bucketText(bucketS) }}</span></div>
         <div class="tws-chart-wrap"><div ref="el" class="tws-chart"></div><div v-if="empty" class="tws-empty">暂无数据</div></div>
         <p v-if="isPower && diag?.thresholds" class="tws-legend">
           <span><i style="background:var(--q-power)"></i>{{ dev?.drive === 'fixed' ? '加载' : '运行' }}</span>
@@ -218,7 +253,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
         <table class="tws-vals">
           <template v-if="diag.mode === 'load_unload'">
             <tr><th>加载率</th><td class="num">{{ fmt(diag.load_rate_pct, 0) }}<span class="tws-u">%</span></td><td><KindBadge kind="estimated" title="按功率阈值判定的加载 / 卸载时长：t加载 / (t加载 + t卸载)" /></td></tr>
-            <tr><th>加卸载次数</th><td class="num">{{ diag.cycles ?? '—' }}<span class="tws-u">次</span> <span class="tws-u">（{{ fmt(diag.cycles_per_h, 0) }} 次/h）</span></td><td><KindBadge kind="estimated" title="加载 → 卸载 的切换次数" /></td></tr>
+            <tr><th>加卸载次数</th><td class="num">{{ diag.cycles ?? '—' }}<span class="tws-u">次</span> <span class="tws-x">（{{ fmt(diag.cycles_per_h, 0) }} 次/h）</span></td><td><KindBadge kind="estimated" title="加载 → 卸载 的切换次数" /></td></tr>
             <tr><th>其中卸载电量</th><td class="num">{{ fmt(diag.unload_kwh, 1) }}<span class="tws-u">kWh</span></td><td><KindBadge kind="estimated" title="卸载段功率积分" /></td></tr>
           </template>
           <template v-else-if="diag.mode === 'vsd'">
@@ -226,10 +261,10 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
           </template>
           <template v-else>
             <tr><th>运行率</th><td class="num">{{ fmt(diag.run_pct, 0) }}<span class="tws-u">%</span></td><td><KindBadge kind="estimated" /></td></tr>
-            <tr><th>启停次数</th><td class="num">{{ diag.starts ?? '—' }}<span class="tws-u">次</span> <span class="tws-u">（{{ fmt(diag.starts_per_h, 0) }} 次/h）</span></td><td><KindBadge kind="estimated" title="停机 → 运行 的次数" /></td></tr>
+            <tr><th>启停次数</th><td class="num">{{ diag.starts ?? '—' }}<span class="tws-u">次</span> <span class="tws-x">（{{ fmt(diag.starts_per_h, 0) }} 次/h）</span></td><td><KindBadge kind="estimated" title="停机 → 运行 的次数" /></td></tr>
           </template>
           <tr><th>电量</th><td class="num">{{ fmt(diag.kwh, 1) }}<span class="tws-u">kWh</span></td><td><KindBadge kind="estimated" :title="diag.kwh_basis" /></td></tr>
-          <tr v-if="diag.mode !== 'start_stop'"><th>比功率</th><td class="num">{{ diag.sp == null ? '不可估' : fmt(diag.sp, 2) }}<span v-if="diag.sp != null" class="tws-u">kW/(m³/min)</span></td><td><KindBadge kind="estimated" :title="diag.sp_note || '无流量计：V = 标定 FAD × 加载时长'" /></td></tr>
+          <tr v-if="diag.mode !== 'start_stop'"><th>比功率</th><td class="num">{{ diag.sp == null ? '不可估' : fmt(diag.sp, 2) }}<span class="tws-u">{{ diag.sp != null ? 'kW/(m³/min)' : '' }}</span></td><td><KindBadge kind="estimated" :title="diag.sp_note || '无流量计：V = 标定 FAD × 加载时长'" /></td></tr>
         </table>
         <p class="tws-basis">电量：{{ diag.kwh_basis }}。数据覆盖率 {{ fmt(diag.coverage_pct, 0) }}%<template v-if="diag.computed_at"> · {{ hhmm(diag.computed_at) }} 计算</template></p>
       </section>
@@ -269,7 +304,14 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-vals td:last-child{width:1%;padding-left:8px}
 .tws-specs td{text-align:left;white-space:normal;color:var(--ink-1)}
 .tws-src{margin-left:8px;font-size:12px;color:var(--muted);border:1px dashed var(--axisline);padding:0 5px;border-radius:3px;white-space:nowrap}
-.tws-u{color:var(--muted);font-size:12px;margin-left:4px}
+/* 单位固定宽度、左对齐：同一表里数字右边缘对齐（11-12） */
+.tws-rng{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px}
+.tws-rng .rp{margin-left:0}
+.tws-rng .seg button{padding:3px 6px}
+.tws-agg{font-size:12px;color:var(--muted)}
+.tws-u{display:inline-block;width:6.2em;text-align:left;color:var(--muted);font-size:12px;margin-left:4px;vertical-align:baseline}
+.tws-x{display:block;color:var(--muted);font-size:12px}
+.tws-vals td.num{font-variant-numeric:tabular-nums}
 .tws-range,.tws-q{font-size:12px;color:var(--muted)}
 .tws-q{color:var(--st-crit)}
 .tws-vals tr+tr th,.tws-vals tr+tr td{border-top:1px solid var(--line)}

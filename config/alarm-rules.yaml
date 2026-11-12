@@ -1,24 +1,34 @@
 # 告警规则（1a 写死在这里，1b 做成可配置）。api 后台任务每 eval_interval_s 秒评估一次：
 # 条件成立 → 开一条告警（同一 规则+对象 只开一条）；条件不再成立 → 写恢复时间。
 eval_interval_s: 10
+# 防抖（审查 E5，11-12）：min_duration_s = 条件连续成立多久才开；clear_after_s = 连续不成立多久才恢复（缺省 30 s）；
+# clear_below_* = 恢复阈值（滞回）；merge_window_s = 恢复后这段时间内同一 规则+对象 再触发 → 重新打开原告警，不新建
+merge_window_s: 600
 rules:
   cycles_high:                   # 加卸载频繁：近 window_min 分钟 加载→卸载 次数（按每小时折算）
     severity: warning
     threshold_per_h: 12
+    clear_below_per_h: 10        # 滞回：降到 10 次/h 以下才恢复
+    min_duration_s: 300
+    clear_after_s: 120
     window_min: 60
     min_coverage: 0.5            # 有效数据不足一半时不判
   band_wide:                     # 压力带过宽：近 window_min 分钟储气罐压力 P95−P5
     severity: info
     point: ai8-01:p_tank
     threshold_mpa: 0.08
+    clear_below_mpa: 0.07        # 滞回：0.081 对 0.08 反复跳（2 号站）→ 降到 0.07 以下才恢复
+    min_duration_s: 300
+    clear_after_s: 120
     window_min: 60
-    min_samples: 600
+    min_samples: 600             # 按有效覆盖秒数（压力覆盖率 × 窗口，11-12 起按时间积分），≈ 10 min 有效数据
   pressure_low:                  # 压力低于下限：近 avg_s 秒出口压力均值
     severity: critical
     point: ai8-01:p_outlet
     min_mpa: 0.50
     clear_hysteresis_mpa: 0.01
     avg_s: 10
+    min_duration_s: 10
   point_stale:                   # 某测点超过 max(max_age_s, 3 × point.expected_interval_s) 无有效（GOOD）数据；按设备合并成一条
     severity: warning            # 候选 = 已接入（status active）的测点，长期断数也不会退出告警（方案 v3 修订 §3.4）
     max_age_s: 60                # 下限：1 s 测点仍是 60 s，行为不变；电能 60 s → 180 s，温湿度 10 s → 60 s

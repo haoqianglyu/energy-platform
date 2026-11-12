@@ -27,8 +27,7 @@ sh scripts/deploy.sh
 # 或者在服务器上手动
 cd /opt/newco
 sh scripts/init-secrets.sh                      # 只在 .env 不存在时生成
-docker compose --profile sim up -d --build      # 含模拟器 + collector
-docker compose up -d                            # 不带 profile：只起云端部分（collector 搬到树莓派后用这个）
+docker compose up -d --build                    # 起哪些模拟由 .env 的 COMPOSE_PROFILES 决定（见下）
 ```
 
 - `.env` 只在服务器上，不进 git；字段见 `.env.example`。改密码后要 `docker compose up -d --force-recreate`；
@@ -36,6 +35,10 @@ docker compose up -d                            # 不带 profile：只起云端�
 - 前端在 caddy 镜像构建时编译（`deploy/caddy/Dockerfile`：node 构建阶段 `npm ci && npm run build`），服务器不需要装 Node。
 - 重建数据库（会丢数据）：`docker compose --profile sim down && docker volume rm newco_pgdata && docker compose --profile sim up -d`。
 - 模拟器加速：`.env` 里 `SIM_SPEED=10`。
+- **模拟服务开关（11-12，审查 E9）**：服务器 `.env` 的 `COMPOSE_PROFILES`（deploy.sh 首次自动写 `sim,lab-sim`）。
+  `sim` = 1、2 号模拟站；`lab-sim` = 实验台模拟（simulator-lab / collector-lab）。**部署默认不重启正在跑的模拟器 / 模拟网关**
+  （`--no-recreate`），模拟器代码改了才用 `RESTART_SIM=1 sh scripts/deploy.sh`。`site-lab.yaml` 切到 `data_source: field`
+  而 `COMPOSE_PROFILES` 还含 `lab-sim` 时 deploy.sh 直接中止（防止模拟网关和真网关抢同一个 MQTT 身份）。
 
 ## 怎么看
 
@@ -164,8 +167,51 @@ docker compose exec simulator-lab python -m newco.sim_lab fault clear           
 3. 8CH：确认 CH1/CH2 为 4–20 mA 模式；信号发生器打 4 / 12 / 20 mA 看原始值；拔线看读数（< 3.8 mA 判断线的阈值按实测改）。
 4. `config/site-lab.yaml`：`data_source: field`；`rs485-a` 改 `link: serial, port: /dev/rs485-a`；`lora` 的 host 改树莓派本地 mosquitto、
    账号改 UG65 专用；`miot` 改 `link: miio` 并配 token（`pip install python-miio`）；UG65 对时确认后保留 `ns_time_synced: true`。
-5. 树莓派上跑 `python -m newco.collector config/site-lab.yaml`（MQTT_HOST 指向云端），云端停 `simulator-lab` / `collector-lab`，
-   重新部署 api（读到 `data_source: field` 后「模拟数据」标识自动消失）。
+5. 云端关掉实验台模拟：服务器 `.env` 的 `COMPOSE_PROFILES` 改成 `sim`（去掉 `lab-sim`），
+   `docker compose stop simulator-lab collector-lab && docker compose rm -f simulator-lab collector-lab`。
+6. **清掉实验台全部模拟数据**（预灌的 14 天 + 实时模拟跑出来的，不能混进实测基线）：记下切换时刻，在服务器上
+   `sh scripts/sim-history.sh purge st-lab-01 --before 2026-11-20T09:00+08:00 --yes`（删该时刻之前本站全部时序、诊断小时聚合 / 结果、告警，
+   并补算 1 min 聚合）。只想删预灌部分：`sh scripts/sim-history.sh purge st-lab-01 --backfill-only --yes`。
+7. 树莓派上跑 `python -m newco.collector config/site-lab.yaml`（MQTT_HOST 指向云端），重新部署 api（读到 `data_source: field` 后
+   「模拟数据」标识自动消失；deploy.sh 会检查 COMPOSE_PROFILES 里已没有 lab-sim）。
+
+## 数据监控（11-12）：实时监控 / 历史曲线 / 告警
+
+设计稿 `../design/monitoring/`（Fable 审稿 `fable-review-design.md`）；口径在 `newco/monitor.py`（单测 `tests/test_monitor.py`）。
+
+| 接口 | 内容 |
+|---|---|
+| `GET /api/realtime?station_id=` | 按设备分组的测点最新值 + 数据质量 + 越限 + 工况摘要（出口 / 罐压、全站功率、运行台数），按站缓存 1 s |
+| `GET /api/history?station_id=&points=a:b,site:p_total&range=10m\|1h\|24h\|7d\|30d` 或 `&start=&end=`（ms） | 最多 6 条；按跨度自动聚合：≤ 2 h 原始，≤ 2 天每 1 分钟，≤ 10 天每 15 分钟，更长每 1 小时；> 2 h 一律查 `telemetry_1m` 连续聚合（`95-telemetry-1m.sql`）。`data = [[ms, 均值, 最小, 最大]]`，缺数处插 null 断点并给 `gaps` |
+| `GET /api/history/points` | 测点选择器（按设备分组，多表站有「全站总功率」） |
+| `GET /api/alarms?station_id=<id>\|all&status=active\|unacked\|history\|all&severity=&since=` | 列表（进行中置顶）+ 计数（独立 count 查询） |
+| `GET /api/alarms/{id}`、`POST /api/alarms/ack {ids}` | 详情 + 触发前后曲线；批量确认（逐条校验管辖范围，viewer 跳过） |
+
+- **数据质量**：正常 / 超时（> max(15 s, 3 × 预期周期) 没有新值）/ 断线（网关离线、> max(60 s, 3 × 周期) 无应答 = 告警「测点无数据」同一阈值、
+  BAD_OPEN / BAD_OVER / BAD_COMM）/ 未接入。**越限**单独计（只提示，不告警）：上下限 `config/point-limits.yaml`（压力上限 = 最高卸载设定 + 0.05、
+  下限 = pressure_low；电表功率上限 = 额定 × 1.15）。
+- **告警防抖**（`alarm-rules.yaml`）：`min_duration_s`（压力带 / 加卸载频繁 5 min）、`clear_after_s`（2 min）、`clear_below_*` 滞回
+  （0.07 MPa / 10 次/h）、`merge_window_s: 600`（恢复后 10 min 内复发重开原告警）。
+- **统计口径修正**（审查 E11/E13/E14/E2）：时长、电量、覆盖率按相邻样本时间差积分（上限 max(15 s, 3 × 周期)，不再按条数）；电能差分上限 =
+  额定 × Δt × 1.5（75 kW / 60 s 一读的 1.25 kWh 不再丢），缺表时今日用电给小计不给全站；全站总功率某时刻缺任一块表就留空；
+  启停式小机（实验台）不算比功率。
+- **金额开关**：`web/src/config.js` 的 `SHOW_MONEY`（构建时 `VITE_SHOW_MONEY=1` 打开）；现阶段关：总览浪费卡只显示电量，展示模式「年可省电费」换成进行中告警。
+  实验台不显示浪费卡。诊断报告 / 节能对比为「规划中」页面。
+
+### 预灌模拟历史（14 天）与清除
+
+`newco/backfill.py`：用和实时模拟同一个物理模型（`Plant` / `Bench`）和同一份站点配置离线快跑，读数经 pointmap 编码 → 解码
+（和网关同样的量化、换算、质量码），每 10 s 一个样本（LoRa 按上报周期 + 丢包），写到本站第一条实时数据之前的 14 天；
+电能表读数整体平移接上实时第一条；所有灌入行 `time_quality = 'SIM_BACKFILL'`（实时行是 `SYNCED`）。灌完补算 `telemetry_1m`，清空该站
+`diag_hourly` 让诊断任务按 14 天重算。
+
+```bash
+sh scripts/sim-history.sh fill st-demo-01 st-demo-02 st-lab-01          # 已灌过的站自动跳过
+sh scripts/sim-history.sh purge st-lab-01 --backfill-only --yes         # 只删预灌（按 SIM_BACKFILL）
+sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --yes   # 接真设备前：删该时刻之前本站全部模拟数据
+```
+
+数据库集成测试（临时库 newco_test，不碰业务库）：服务器上 `sh scripts/test-db.sh`。
 
 ## 目录结构
 

@@ -39,7 +39,8 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, twin
-from .diag_task import Worker, load_yaml
+from . import diag
+from .diag_task import Worker, load_yaml, machine_window
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
 
@@ -48,7 +49,7 @@ POINT_SQL = ("SELECT p.id, d.code, p.key, p.unit FROM point p JOIN device d ON d
              "JOIN station s ON s.id = d.station_id WHERE p.tenant_id = %s AND s.code = %s")
 
 pool = ConnectionPool(
-    make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
+    make_conninfo(host=os.environ.get("DB_HOST", "db"), port=os.environ.get("DB_PORT", "5432"), dbname=os.environ.get("DB_NAME", "newco"),
                   user=os.environ.get("DB_USER", "newco_api"), password=os.environ.get("DB_PASSWORD", "")),
     min_size=1, max_size=4, open=False, kwargs={"autocommit": True})
 
@@ -418,13 +419,15 @@ def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, l
         bucket = _bucket_s(minutes)
         if not ids:
             return {"point_id": point_id, "unit": unit, "interval_s": bucket, "data": []}
-        # 内层：每个采样时刻一行；虚拟点要求所有分量都 GOOD 才算 GOOD（否则缺一台机的和会误导）
+        # 内层：每个采样时刻一行；虚拟点要求所有分量都 GOOD 才给值、才算 GOOD（缺表时值为 null、UNCERTAIN，
+        # 不能把其余表的和画成「总功率下降」——审查 E14：以前 3 块表只到 1 块时 count=1 分支返回 GOOD）
         # 外层：time_bucket 后只对 GOOD 样本求均值
         data = c.execute(
             "WITH s AS ("
-            "  SELECT time, sum(value) FILTER (WHERE quality = 'GOOD') AS v,"
+            "  SELECT time, CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s"
+            "                    THEN sum(value) FILTER (WHERE quality = 'GOOD') END AS v,"
             "         CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s THEN 'GOOD'"
-            "              WHEN count(*) = 1 THEN min(quality) ELSE 'UNCERTAIN' END AS q"
+            "              WHEN %(n)s = 1 THEN min(quality) ELSE 'UNCERTAIN' END AS q"
             "  FROM telemetry WHERE point_id = ANY(%(ids)s)"
             "    AND time > now() - make_interval(mins => %(m)s)"
             "    AND (%(since)s::bigint IS NULL OR time > to_timestamp(%(since)s::bigint / 1000.0))"
@@ -483,7 +486,8 @@ def _station_meta(c, station_id: int) -> dict:
     machines = c.execute(
         "SELECT cpr.code, cpr.name, cpr.rated, "
         "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total'), "
-        "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'energy_imp_kwh') "
+        "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'energy_imp_kwh'), "
+        "  (SELECT p.expected_interval_s FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
         "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
         "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
@@ -504,7 +508,8 @@ def _station_meta(c, station_id: int) -> dict:
     return {"id": sid, "code": code, "name": name, "tz": tz, "path": [tenant_name, *path, name],
             "gateways": gws, "points": pts, "site_points": _site_points(c, sid), "devices": list(devs.values()),
             "status": "pending" if n_pts == n_pending else "active", "n_points": n_pts, "n_pending": n_pending,
-            "machines": [{"code": m[0], "name": m[1], "rated": m[2], "p_pid": m[3], "e_pid": m[4]} for m in machines]}
+            "machines": [{"code": m[0], "name": m[1], "rated": m[2] or {}, "p_pid": m[3], "e_pid": m[4], "iv": m[5] or 1}
+                         for m in machines]}
 
 
 def _state_sql(p_pid: int, rated_kw: float, interval_sql: str, extra: str = "") -> str:
@@ -515,37 +520,55 @@ def _state_sql(p_pid: int, rated_kw: float, interval_sql: str, extra: str = "") 
 
 
 def _machine_stats(c, m: dict, today_start: datetime) -> dict:
-    """近 1 h 加载/卸载秒数、加卸载次数、电量；今日运行时长；最近一次停机时刻。按 1 s 采样计。"""
+    """近 1 h 加载/卸载秒数、加卸载次数、电量；今日运行时长；最近一次停机时刻。
+    和诊断任务共用 diag_task.machine_window（相邻样本时间差有界积分，审查 E11：不再把样本条数当秒数）。"""
     if m["p_pid"] is None:
         return {}
+    cfg = {"state": {"load_ratio": LOAD_RATIO, "stop_ratio": STOP_RATIO}}
+    now = datetime.now(timezone.utc)
+    h = machine_window(c, m, now - timedelta(hours=1), now, cfg)
+    # 今日运行时长：诊断任务每 60 s 刷新的小时聚合（同一积分口径），不再每次扫今日原始数据（总览慢路径 3 s → < 1 s）
+    run_s = c.execute("SELECT coalesce(sum(load_s + unload_s), 0) FROM diag_hourly WHERE subject = %s AND hour >= %s "
+                      "AND station_id = (SELECT d.station_id FROM point p JOIN device d ON d.id = p.device_id WHERE p.id = %s)",
+                      (m["code"], today_start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0), m["p_pid"])).fetchone()[0]
     rated = float(m["rated"].get("rated_kw", 37))
-    h = c.execute(
-        f"WITH s AS ({_state_sql(m['p_pid'], rated, LAST_1H)}) "
-        "SELECT count(*) FILTER (WHERE st = 1), count(*) FILTER (WHERE st = 2), count(st), "
-        "  coalesce(sum(value) FILTER (WHERE st IS NOT NULL), 0) / 3600.0, "
-        "  (SELECT count(*) FROM (SELECT st, lag(st) OVER (ORDER BY time) AS prev FROM s WHERE st IS NOT NULL) z "
-        "   WHERE prev = 1 AND st = 2) FROM s").fetchone()
-    run_s = c.execute(
-        f"SELECT count(*) FROM ({_state_sql(m['p_pid'], rated, '%s')}) s WHERE st IN (1, 2)",
-        (today_start,)).fetchone()[0]
     last_run = c.execute(
         f"SELECT max(time) FROM ({_state_sql(m['p_pid'], rated, LAST_24H)}) s "
         "WHERE st IN (1, 2)").fetchone()[0]
-    return {"load_s": h[0], "unload_s": h[1], "good_s": h[2], "kwh_1h": float(h[3]), "cycles_1h": h[4],
-            "run_h_today": run_s / 3600.0, "last_run": last_run}
+    return {"load_s": h.load_s, "unload_s": h.unload_s, "good_s": h.good_s, "kwh_1h": h.kwh, "cycles_1h": h.cycles,
+            "run_h_today": float(run_s) / 3600.0, "last_run": last_run}
 
 
-def _energy(c, e_pids: list[int], start, end) -> tuple[float | None, object]:
-    """电能计数器分段求差：只累加 0 ≤ Δ < 1 kWh 的相邻差值（回退/跳变视为分段，方案 3.3）。"""
-    if not e_pids:
-        return None, None
-    r = c.execute(
-        "SELECT sum(d) FILTER (WHERE d >= 0 AND d < 1), min(first_t) FROM ("
-        "  SELECT value - lag(value) OVER (PARTITION BY point_id ORDER BY time) AS d,"
-        "         min(time) OVER () AS first_t"
-        "  FROM telemetry WHERE point_id = ANY(%s) AND quality = 'GOOD' AND time >= %s AND time <= %s) x",
-        (e_pids, start, end)).fetchone()
-    return (float(r[0]) if r[0] is not None else None), r[1]
+def _energy(c, meters: list[tuple[int, float]], start, end) -> dict:
+    """电能计数器差分求和（审查 E13）。meters = [(电能测点 id, 额定 kW)]。
+
+    - 基准：窗口起点前最后一个有效读数（10 min 内，避免把窗口外的长时段增量算进来），没有就用窗口内第一个
+    - 相邻差 d 只要 0 ≤ d ≤ max(0.05, 额定 kW × Δt(h) × 1.5) 就累加（以前固定 < 1 kWh，75 kW 机 60 s 一读的
+      正常增量 1.25 kWh 会被整段丢掉）；回退 / 超出物理上限的跳变视为分段，不计
+    - 逐表检查：某块表窗口内没有任何读数 → 列入 missing，调用方不得把其余表的和当成全站
+    返回 {kwh, first_t, missing: [测点 id]}。"""
+    if not meters:
+        return {"kwh": None, "first_t": None, "missing": []}
+    ids = [m[0] for m in meters]
+    rated = [float(m[1] or 0) for m in meters]
+    rows = c.execute(
+        "WITH r AS (SELECT * FROM unnest(%(ids)s::int[], %(rated)s::float8[]) AS r(pid, kw)), "
+        "s AS ("
+        "  SELECT r.pid, r.kw, b.time, b.value FROM r CROSS JOIN LATERAL (SELECT time, value FROM telemetry "
+        "    WHERE point_id = r.pid AND quality = 'GOOD' AND time < %(t0)s AND time > %(t0)s - interval '10 minutes' "
+        "    ORDER BY time DESC LIMIT 1) b "
+        "  UNION ALL SELECT r.pid, r.kw, t.time, t.value FROM r JOIN telemetry t ON t.point_id = r.pid "
+        "    AND t.quality = 'GOOD' AND t.time >= %(t0)s AND t.time <= %(t1)s), "
+        "d AS (SELECT pid, kw, time, value - lag(value) OVER w AS d, "
+        "        extract(epoch FROM time - lag(time) OVER w) AS dt FROM s WINDOW w AS (PARTITION BY pid ORDER BY time)) "
+        "SELECT r.pid, (SELECT sum(d) FROM d WHERE d.pid = r.pid AND d >= 0 "
+        "    AND d <= greatest(0.05, d.kw * d.dt / 3600.0 * 1.5)), "
+        "  (SELECT min(time) FROM s WHERE s.pid = r.pid), (SELECT count(*) FROM s WHERE s.pid = r.pid AND s.time >= %(t0)s) "
+        "FROM r", {"ids": ids, "rated": rated, "t0": start, "t1": end}).fetchall()
+    missing = [r[0] for r in rows if not r[3] or r[1] is None]   # 窗口内没读数，或没有一个有效差分（Codex 3）
+    vals = [float(r[1]) for r in rows if r[1] is not None]
+    firsts = [r[2] for r in rows if r[2] is not None]
+    return {"kwh": sum(vals) if vals else None, "first_t": max(firsts) if firsts else None, "missing": missing}
 
 
 def _slow_part(station_id: int) -> dict:
@@ -557,9 +580,15 @@ def _slow_part(station_id: int) -> dict:
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         yday = today - timedelta(days=1)
         stats = {m["code"]: _machine_stats(c, m, today) for m in meta["machines"]}
-        e_pids = [m["e_pid"] for m in meta["machines"] if m["e_pid"]]
-        e_today, _ = _energy(c, e_pids, today, now)
-        e_yday, first_t = _energy(c, e_pids, yday, now - timedelta(days=1))
+        meters = [(m["e_pid"], float(m["rated"].get("rated_kw", 37))) for m in meta["machines"] if m["e_pid"]]
+        et = _energy(c, meters, today, now)
+        ey = _energy(c, meters, yday, now - timedelta(days=1))
+        # 缺表：不把其余表的和当全站（审查 E13）；给小计
+        e_today = et["kwh"] if not et["missing"] else None
+        e_partial = None if not et["missing"] or et["kwh"] is None else {
+            "subtotal": round(et["kwh"], 2), "covered": len(meters) - len(et["missing"]), "of": len(meters)}
+        e_yday = ey["kwh"] if not ey["missing"] else None
+        first_t = ey["first_t"]
         # 昨日数据要从昨日 0 点附近开始才可比，否则给 null
         vs = None
         if e_today and e_yday and first_t is not None and first_t <= yday + timedelta(minutes=5):
@@ -570,13 +599,15 @@ def _slow_part(station_id: int) -> dict:
             outlet = c.execute("SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
                                "AND time > now() - interval '1 hour'", (outlet_pid,)).fetchone()[0]
     # 比功率（估算）= 60 × E / V，V = Σ 额定排气量 × 加载分钟数（无流量计）
-    kwh = sum(s.get("kwh_1h", 0) for s in stats.values())
-    vol = sum(float(m["rated"].get("fad_m3min", 0)) * stats[m["code"]].get("load_s", 0) / 60 for m in meta["machines"])
+    # 比功率只对定频（加载 / 卸载二态）机有意义：变频、启停式小机不计（审查 E2）
+    sp_ms = [m for m in meta["machines"] if m["rated"].get("drive", "fixed") not in ("vsd", "start_stop")]
+    kwh = sum(stats[m["code"]].get("kwh_1h", 0) for m in sp_ms)
+    vol = sum(float(m["rated"].get("fad_m3min", 0)) * stats[m["code"]].get("load_s", 0) / 60 for m in sp_ms)
     cover = min((s.get("good_s", 0) / 3600 * 100 for s in stats.values()), default=0)
     lrs = [s["load_s"] / (s["load_s"] + s["unload_s"]) * 100 for s in stats.values()
            if s and s["load_s"] + s["unload_s"] > 0]
     trend = _hourly_trend(station_id, meta, tz)
-    return {"meta": meta, "stats": stats, "today": today, "e_today": e_today, "vs": vs, "trend": trend,
+    return {"meta": meta, "stats": stats, "today": today, "e_today": e_today, "e_partial": e_partial, "vs": vs, "trend": trend,
             "sp": {"value": round(60 * kwh / vol, 2) if vol > 0 else None, "estimate": True, "window_min": 60,
                    "outlet_mpa": None if outlet is None else round(outlet, 3), "coverage_pct": round(cover)},
             "load_rate": round(sum(lrs) / len(lrs), 1) if lrs else None}
@@ -687,15 +718,13 @@ def overview(st: StationDep):
         "kpis": {
             "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 3 if slow["e_today"] < 10 else 1),
             "energy_today_since": slow["today"].isoformat(),
+            "energy_today_partial": slow.get("e_partial"),   # 缺表时：{subtotal, covered, of}，energy_today_kwh = null
             "energy_vs_yesterday_pct": None if slow["vs"] is None else round(slow["vs"], 1),
             "sp": sp,   # 诊断任务算好的近 1 h 比功率（估算）；诊断结果还没出来时用实时算的
             "load_rate_pct": h1["load_rate_pct"] if h1 else slow["load_rate"],
             "devices": {"online": online, "total": len(machines), "running": running,
                         "stopped": sum(1 for m in machines if m["state"] == "STOP")},
-            "alarms": {"unacked": sum(1 for a in alarms if not a["acked"]), "today": len(alarms),
-                       "active": sum(1 for a in alarms if a["active"]),
-                       "active_unacked": sum(1 for a in alarms if a["active"] and not a["acked"]),
-                       "critical": sum(1 for a in alarms if a["severity"] == "critical")},
+            "alarms": dg["counts"],   # 独立 count 查询（未确认含更早未确认的）
         },
         "trend": slow.get("trend"),   # KPI 小趋势线：近 12 h 每小时用电 / 加载率 / 比功率（诊断小时聚合）
         "tank": {"p_mpa": None if p_tank is None else round(p_tank, 4),
@@ -730,10 +759,20 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
                         "ORDER BY computed_at DESC LIMIT 1", (station_id,)).fetchone()
         rows = c.execute(
             "SELECT id, started_at, ended_at, severity, title, descr, acked_at, rule, subject FROM alarm "
-            "WHERE station_id = %s AND (started_at >= %s OR ended_at IS NULL) ORDER BY started_at DESC LIMIT 100",
+            "WHERE station_id = %s AND (started_at >= %s OR ended_at IS NULL) "
+            "ORDER BY (ended_at IS NULL) DESC, started_at DESC LIMIT 100",   # 活动置顶（审查 E6）
             (station_id, today)).fetchall()
+        # 计数单独查（审查 E6：以前从最多 100 条的列表里数，较早的活动严重告警可能被挤掉）
+        cnt = c.execute(
+            "SELECT count(*) FILTER (WHERE acked_at IS NULL), count(*) FILTER (WHERE started_at >= %(t)s), "
+            "  count(*) FILTER (WHERE ended_at IS NULL), count(*) FILTER (WHERE ended_at IS NULL AND acked_at IS NULL), "
+            "  count(*) FILTER (WHERE severity = 'critical' AND (ended_at IS NULL OR started_at >= %(t)s)) "
+            "FROM alarm WHERE station_id = %(s)s AND (started_at >= %(t)s OR ended_at IS NULL OR acked_at IS NULL)",
+            {"s": station_id, "t": today}).fetchone()
     tz = today.tzinfo
-    return {"diag": row[0] if row else None, "alarms": [{
+    return {"diag": row[0] if row else None,
+            "counts": {"unacked": cnt[0], "today": cnt[1], "active": cnt[2], "active_unacked": cnt[3], "critical": cnt[4]},
+            "alarms": [{
         "id": str(r[0]), "time": r[1].astimezone(tz).isoformat(timespec="seconds"),
         "ended_at": r[2].astimezone(tz).isoformat(timespec="seconds") if r[2] else None, "active": r[2] is None,
         "severity": r[3], "title": r[4], "desc": r[5] + ("" if r[2] is None else f"（已恢复，持续 {_dur(r[2] - r[1])}）"),
@@ -864,3 +903,490 @@ def _twin_live(st: dict) -> dict:
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
                 status="pending" if pending else "active")
     return live
+
+
+# =====================================================================
+# 数据监控：实时监控 / 历史曲线 / 告警（11-12，设计稿 design/monitoring/，口径见 newco/monitor.py）
+# =====================================================================
+from . import monitor  # noqa: E402
+from .device_types import DEVICE_TYPES  # noqa: E402
+from .diag_task import rules_for  # noqa: E402
+
+KIND_NAME = {"compressor": "空压机", "meter": "电表", "ai_module": "采集模块", "sensor": "传感器", "other": "其他"}
+
+
+def _limits_cfg() -> dict:
+    try:
+        return load_yaml("point-limits.yaml") or {}
+    except OSError:
+        return {}
+
+
+def _alarm_rules() -> dict:
+    return load_yaml("alarm-rules.yaml")
+
+
+def _gateway_ages(c, station_id: int) -> dict[str, float | None]:
+    out = {r[0]: None for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (station_id,)).fetchall()}
+    for gw, age in c.execute(
+            "SELECT b.gateway_id, extract(epoch FROM now() - max(b.ts_recv)) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
+            "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour' GROUP BY 1", (station_id,)).fetchall():
+        out[gw] = float(age)
+    return out
+
+
+def _machine_state(kw: float | None, rated: dict) -> str | None:
+    if kw is None:
+        return None
+    rkw = float(rated.get("rated_kw", 37))
+    st = "LOAD" if kw >= LOAD_RATIO * rkw else "UNLOAD" if kw >= STOP_RATIO * rkw else "STOP"
+    if rated.get("drive") in ("start_stop", "vsd") and st != "STOP":
+        st = "RUN"
+    return st
+
+
+def _realtime(st: dict) -> dict:
+    tz = ZoneInfo(st["tz"])
+    lcfg, rules = _limits_cfg(), rules_for(_alarm_rules(), st["code"])
+    with pool.connection() as c:
+        devs = c.execute(
+            "SELECT d.id, d.code, d.name, d.kind, d.device_type, d.model, d.rated, d.gateway_id, m.code, m.name, m.rated, m.kind "
+            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+            (st["id"],)).fetchall()
+        pts = c.execute(
+            "SELECT p.device_id, p.key, p.name, p.unit, p.status, p.expected_interval_s, md.code, md.name, "
+            "  l.value, l.quality, extract(epoch FROM now() - l.time), l.time, "
+            "  g.value, extract(epoch FROM now() - g.time), g.time "
+            "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device md ON md.id = p.measures_device_id "
+            "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
+            "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) l ON true "
+            "LEFT JOIN LATERAL (SELECT time, value FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
+            "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
+            "WHERE d.station_id = %s ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
+        gws = _gateway_ages(c, st["id"])
+    pending_station = all(p[4] == "pending" for p in pts) if pts else True
+    gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
+    station_gw_online = None if pending_station else (any(gw_online.values()) if gw_online else None)
+    max_unload = max((float((d[6] or {}).get("unload_mpa", 0)) for d in devs if d[3] == "compressor"), default=0) or None
+    by_dev: dict[int, list] = {}
+    for p in pts:
+        by_dev.setdefault(p[0], []).append(p)
+    out_devs, machines = [], {}
+    order = {k: i for i, k in enumerate(monitor.PRIMARY_KEYS)}
+    for did, code, name, kind, dtype, model, rated, gwid, mcode, mname, mrated, mkind in devs:
+        plist = by_dev.get(did)
+        if not plist:
+            continue   # 没有测点的设备（空压机本体、电源…）由计量它的设备卡片带出
+        dinfo = {"code": code, "max_unload_mpa": max_unload,
+                 "measures_rated_kw": (mrated or {}).get("rated_kw") if mkind == "compressor" else None}
+        gon = gw_online.get(gwid) if gwid in gw_online else station_gw_online
+        rows = []
+        for (_, key, pname, unit, pstatus, iv, mdc, mdn, val, q, age, t, gval, gage, gt) in plist:
+            cl = monitor.classify(status=pstatus, quality=q, age_s=None if age is None else float(age),
+                                  good_age_s=None if gage is None else float(gage), expected_interval_s=iv,
+                                  gateway_online=gon)
+            lim = monitor.limits_for(key, dinfo, st["code"], lcfg, rules)
+            shown = gval if gval is not None else None
+            over = monitor.check_limit(shown, lim) if cl["q"] in ("ok", "stale") else None
+            rows.append({"key": key, "name": monitor.point_name(key, pname), "unit": unit, "value": shown,
+                         "time": gt.astimezone(tz).isoformat(timespec="seconds") if gt else None,
+                         "age_s": None if gage is None else round(float(gage), 1), "expected_interval_s": iv,
+                         "q": cl["q"], "reason": cl["reason"], "over": over, "limit": lim,
+                         "primary": key in order, "measures": {"code": mdc, "name": mdn} if mdc else None})
+        rows.sort(key=lambda r: (order.get(r["key"], 99), r["key"]))
+        qs = [r["q"] for r in rows]
+        n_over = sum(1 for r in rows if r["over"])
+        if all(q == "pending" for q in qs):
+            dst, txt = "pending", "等待接入"
+        elif all(q in ("offline", "pending") for q in qs):
+            reasons = {r["reason"] for r in rows if r["q"] == "offline"}
+            dst, txt = "offline", "断线 · " + "、".join(sorted(reasons))
+        else:
+            n_off, n_st = qs.count("offline"), qs.count("stale")
+            parts = [f"{n_off} 个断线" if n_off else "", f"{n_st} 个超时" if n_st else "", f"{n_over} 个越限" if n_over else ""]
+            parts = [x for x in parts if x]
+            dst, txt = ("warn", " · ".join(parts)) if parts else ("ok", "在线")
+        last_good = max((r["time"] for r in rows if r["time"]), default=None)
+        mach = None
+        if mkind == "compressor":
+            kw = next((r["value"] for r in rows if r["key"] == "p_total" and r["q"] == "ok"), None)
+            stt = _machine_state(kw, mrated or {})
+            mach = {"code": mcode, "name": mname, "state": stt, "rated_kw": (mrated or {}).get("rated_kw"),
+                    "drive": (mrated or {}).get("drive")}
+            machines[mcode] = mach
+        out_devs.append({"code": code, "name": name, "kind": kind, "kind_name": KIND_NAME.get(kind, kind),
+                         "device_type": dtype, "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)),
+                         "model": model, "gateway": gwid, "gateway_online": gon, "status": dst, "status_text": txt,
+                         "last_good": last_good, "machine": mach, "points": rows,
+                         "n_over": n_over})
+    rank = {"offline": 0, "warn": 1, "ok": 2, "pending": 3}
+    out_devs.sort(key=lambda d: rank[d["status"]])
+    allp = [p for d in out_devs for p in d["points"]]
+
+    def site_val(key):
+        for d in out_devs:
+            if d["kind"] in ("ai_module", "sensor"):
+                for p in d["points"]:
+                    if p["key"] == key:
+                        return p["value"] if p["q"] == "ok" else None
+        return None
+    meter_kw = [next((p for p in d["points"] if p["key"] == "p_total"), None) for d in out_devs if d["kind"] == "meter"]
+    meter_kw = [p for p in meter_kw if p]
+    total = round(sum(p["value"] for p in meter_kw), 2) if meter_kw and all(p["q"] == "ok" for p in meter_kw) else None
+    comps = [d for d in devs if d[3] == "compressor"]
+    return {
+        "ts": datetime.now(tz).isoformat(timespec="seconds"), "tz": st["tz"],
+        "station": {"id": st["id"], "code": st["code"], "name": st["name"], "status": "pending" if pending_station else "active",
+                    "simulated": st["code"] in STATION_CFG["simulated"]},
+        "gateways": [{"id": g, "online": gw_online[g], "age_s": None if a is None else round(a, 1)} for g, a in gws.items()],
+        "summary": {"devices": len(out_devs), "devices_online": sum(1 for d in out_devs if d["status"] in ("ok", "warn")),
+                    "points": len(allp), "ok": sum(1 for p in allp if p["q"] == "ok"),
+                    "stale": sum(1 for p in allp if p["q"] == "stale"), "offline": sum(1 for p in allp if p["q"] == "offline"),
+                    "pending": sum(1 for p in allp if p["q"] == "pending"), "over": sum(1 for p in allp if p["over"])},
+        "process": {"p_tank": site_val("p_tank"), "p_outlet": site_val("p_outlet"), "total_kw": total,
+                    "total_partial": None if total is not None or not meter_kw else {
+                        "covered": sum(1 for p in meter_kw if p["q"] == "ok"), "of": len(meter_kw)},
+                    "running": sum(1 for m in machines.values() if m["state"] in ("LOAD", "UNLOAD", "RUN")),
+                    "machines": len(comps)},
+        "devices": out_devs,
+    }
+
+
+@app.get("/api/realtime")
+def realtime(st: StationDep):
+    """实时监控：本站按设备分组的测点最新值 + 数据质量（正常 / 超时 / 断线 / 未接入）+ 越限 + 工况摘要。
+    鉴权在前，结果按站缓存 1 s（多块屏幕共用一次查询）。"""
+    return _cached(f"realtime:{st['id']}", 1.0, lambda: _realtime(st))
+
+
+# ---------- 历史曲线 ----------
+RANGES = {"10m": 600, "1h": 3600, "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400}
+MAX_SERIES = 6
+
+
+def _resolve_point(c, st: dict, ref: str) -> dict | None:
+    """device:key 或站级虚拟点 → {ids, unit, name, device, device_name, iv}。"""
+    if ref == "site:p_total":
+        rows = c.execute("SELECT p.id, p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
+                         "WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' ORDER BY d.code",
+                         (st["id"],)).fetchall()
+        return None if not rows else {"ids": [r[0] for r in rows], "unit": "kW", "name": "全站总功率", "key": "p_total",
+                                      "device": "site", "device_name": "全站（各电表之和）", "iv": max(r[1] for r in rows),
+                                      "virtual": True}
+    if ref in SITE_ALIASES:
+        pid = _site_points(c, st["id"]).get(SITE_ALIASES[ref])
+        if pid is None:
+            return None
+        r = c.execute("SELECT d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE p.id = %s", (pid,)).fetchone()
+        ref = f"{r[0]}:{r[1]}"
+    dev, _, key = ref.partition(":")
+    r = c.execute("SELECT p.id, p.unit, p.name, d.code, d.name, p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
+                  "WHERE d.station_id = %s AND d.code = %s AND p.key = %s", (st["id"], dev, key)).fetchone()
+    if r is None:
+        return None
+    return {"ids": [r[0]], "unit": r[1], "name": monitor.point_name(key, r[2]), "key": key, "device": r[3],
+            "device_name": r[4], "iv": r[5], "virtual": False}
+
+
+def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
+    """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min（聚合）基础格上所有电表都有有效值才求和，
+    再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。"""
+    n = len(pt["ids"])
+    iv = float(pt.get("iv") or 1)
+    if bucket == 0:
+        if n == 1:
+            rows = c.execute(
+                "SELECT (extract(epoch FROM time) * 1000)::bigint, CASE WHEN quality = 'GOOD' THEN value END "
+                "FROM telemetry WHERE point_id = %s AND time >= %s AND time < %s ORDER BY time",
+                (pt["ids"][0], t0, t1)).fetchall()
+        else:   # 原始值求和：按秒对齐（同一网关同一拍）
+            rows = c.execute(
+                "WITH s AS (SELECT point_id, time_bucket(INTERVAL '1 second', time) AS t, avg(value) FILTER (WHERE quality = 'GOOD') AS v "
+                "  FROM telemetry WHERE point_id = ANY(%(ids)s) AND time >= %(t0)s AND time < %(t1)s GROUP BY 1, 2) "
+                "SELECT (extract(epoch FROM t) * 1000)::bigint, CASE WHEN count(v) = %(n)s THEN sum(v) END "
+                "FROM s GROUP BY t ORDER BY t", {"ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
+        return [[t, v, None, None, None] for t, v in rows]
+    if n == 1:
+        rows = c.execute(
+            "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, "
+            "  sum(avg * n_good) / nullif(sum(n_good), 0), min(min), max(max), sum(n_good) "
+            "FROM telemetry_1m WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
+            {"b": bucket, "id": pt["ids"][0], "t0": t0, "t1": t1}).fetchall()
+        return [[t, v, lo, hi, None if ng is None else min(bucket, float(ng) * iv)] for t, v, lo, hi, ng in rows]
+    rows = c.execute(
+        "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
+        "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+        "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
+        "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
+    return [[t, v, None, None, float(k) * 60] for t, v, k in rows]
+
+
+def _round(v, unit):
+    if v is None:
+        return None
+    return round(v, 4 if unit == "MPa" else 3)
+
+
+def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, bucket: int) -> list[dict]:
+    out = []
+    t0_ms, t1_ms = int(t0.timestamp() * 1000), int(t1.timestamp() * 1000)
+    for ref in refs:
+        pt = _resolve_point(c, st, ref)
+        if pt is None:
+            out.append({"id": ref, "missing": True, "data": [], "gaps": [], "stats": {}})
+            continue
+        raw = _series_rows(c, pt, t0, t1, bucket)
+        stats = monitor.series_stats(raw, pt["unit"], bucket, pt["iv"])
+        # 只保留有效值，缺数（无数据 / 质量差 / 缺表）一律由 with_gaps 按间隔插断点并计入缺数时长（Codex 6）
+        rows = [[r[0], _round(r[1], pt["unit"]), _round(r[2], pt["unit"]), _round(r[3], pt["unit"])] for r in raw if r[1] is not None]
+        data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, min(t1_ms, int(_time.time() * 1000)))
+        out.append({"id": ref, "name": pt["name"], "unit": pt["unit"], "key": pt["key"], "device": pt["device"],
+                    "device_name": pt["device_name"], "virtual": pt["virtual"], "expected_interval_s": pt["iv"],
+                    "data": data, "gaps": gaps,
+                    "stats": {k: (_round(v, pt["unit"]) if k != "n" else v) for k, v in stats.items()}})
+    return out
+
+
+def _parse_range(range_: str | None, start: int | None, end: int | None) -> tuple[datetime, datetime]:
+    now = datetime.now(timezone.utc)
+    if start is not None:
+        try:
+            t0 = datetime.fromtimestamp(start / 1000, timezone.utc)
+            t1 = datetime.fromtimestamp(end / 1000, timezone.utc) if end is not None else now
+        except (OverflowError, OSError, ValueError):
+            raise HTTPException(400, "bad start / end") from None
+    else:
+        t1 = now
+        t0 = now - timedelta(seconds=RANGES.get(range_ or "24h", 86400))
+    t1 = min(t1, now + timedelta(minutes=1))   # 先截到现在，再校验顺序（Codex 18：未来范围会变成负跨度）
+    if t1 <= t0:
+        raise HTTPException(400, "end must be after start (and start must be in the past)")
+    if (t1 - t0).total_seconds() > monitor.MAX_RANGE_S:
+        raise HTTPException(400, "range too long (max 90 days)")
+    return t0, t1
+
+
+@app.get("/api/history")
+def history(st: StationDep, points: str = Query(..., description="逗号分隔：device:key 或 site:p_total / site:p_tank / site:p_outlet"),
+            range: str | None = Query(None, pattern="^(10m|1h|24h|7d|30d)$"),  # noqa: A002
+            start: int | None = Query(None, description="ms"), end: int | None = Query(None, description="ms")):
+    """历史曲线：按范围自动选粒度（≤ 2 h 原始；≤ 2 天 1 min；≤ 10 天 15 min；更长 1 h），> 2 h 一律查 telemetry_1m 连续聚合。
+    data = [[ms, 均值, 最小, 最大], ...]；缺数处插 [ms, null…] 断点，gaps = 缺数区间；虚拟总功率缺任一电表的格为 null。"""
+    refs = [p.strip() for p in points.split(",") if p.strip()]
+    if not refs or len(refs) > MAX_SERIES:
+        raise HTTPException(400, f"1-{MAX_SERIES} points")
+    t0, t1 = _parse_range(range, start, end)
+    bucket = monitor.pick_bucket((t1 - t0).total_seconds())
+    with pool.connection() as c:
+        series = history_series(c, st, refs, t0, t1, bucket)
+    tz = ZoneInfo(st["tz"])
+    return {"station_id": st["id"], "tz": st["tz"], "start": t0.astimezone(tz).isoformat(timespec="seconds"),
+            "end": t1.astimezone(tz).isoformat(timespec="seconds"), "start_ms": int(t0.timestamp() * 1000),
+            "end_ms": int(t1.timestamp() * 1000), "bucket_s": bucket, "bucket_label": monitor.bucket_label(bucket),
+            "series": series}
+
+
+@app.get("/api/history/points")
+def history_points(st: StationDep):
+    """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。"""
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status FROM point p "
+            "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s ORDER BY d.id, p.id", (st["id"],)).fetchall()
+    order = {k: i for i, k in enumerate(monitor.PRIMARY_KEYS)}
+    groups: dict[str, dict] = {}
+    n_meters = 0
+    for dcode, dname, kind, dtype, key, pname, unit, status in rows:
+        g = groups.setdefault(dcode, {"device": dcode, "name": dname, "kind": kind,
+                                      "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)), "points": []})
+        g["points"].append({"id": f"{dcode}:{key}", "key": key, "name": monitor.point_name(key, pname), "unit": unit,
+                            "status": status, "primary": key in order})
+        if kind == "meter" and key == "p_total":
+            n_meters += 1
+    for g in groups.values():
+        g["points"].sort(key=lambda p: (order.get(p["key"], 99), p["key"]))
+    out = list(groups.values())
+    out.sort(key=lambda g: {"ai_module": 0, "sensor": 1, "meter": 2}.get(g["kind"], 3))
+    if n_meters > 1:
+        out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级",
+                       "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
+                                   "status": "active", "primary": True, "note": f"{n_meters} 块电表之和"}]})
+    return {"station_id": st["id"], "groups": out}
+
+
+# ---------- 告警 ----------
+def _rule_text(rule: str, r: dict | None) -> str:
+    """告警规则的触发 / 恢复条件（详情页「规则」行）。"""
+    if not r:
+        return ""
+    md = r.get("min_duration_s")
+    keep = f"持续 {monitor.fmt_age(md)}" if md else "立即"
+    clr = f"并持续 {monitor.fmt_age(r.get('clear_after_s', 30))}"
+    if rule == "band_wide":
+        return f"触发：近 1 h P95−P5 > {r['threshold_mpa']} MPa，{keep}；恢复：< {r.get('clear_below_mpa', r['threshold_mpa'])} MPa {clr}"
+    if rule == "cycles_high":
+        return f"触发：近 1 h 加卸载 > {r['threshold_per_h']} 次/h，{keep}；恢复：< {r.get('clear_below_per_h', r['threshold_per_h'])} 次/h {clr}"
+    if rule == "pressure_low":
+        return (f"触发：近 {r['avg_s']} s 均值 < {r['min_mpa']} MPa，{keep}；恢复：≥ {r['min_mpa'] + r.get('clear_hysteresis_mpa', 0):g} MPa {clr}")
+    if rule == "point_stale":
+        return f"触发：测点超过 max({r.get('max_age_s', 60)} s, 3 × 预期周期) 无有效数据；恢复：重新收到数据{clr}"
+    if rule == "gateway_offline":
+        return f"触发：网关 > {r['max_age_s']} s 无上报；恢复：重新上报{clr}"
+    if rule == "lora_offline":
+        return f"触发：LoRa 设备超过 max(60 s, 3 × 上报周期) 无上行；恢复：重新上行{clr}"
+    if rule == "sensor_open":
+        return f"触发：4–20 mA 读数 < 3.8 mA（断线）或 > 20.5 mA（超量程）；恢复：读数恢复正常{clr}"
+    if rule == "plug_off":
+        return f"触发：插座状态 = 断电；恢复：通电{clr}"
+    return ""
+
+
+RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "pressure_low": "出口压力低", "point_stale": "测点无数据",
+             "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电"}
+SEVERITIES = ("critical", "warning", "info")
+
+
+def _alarm_stations(request: Request, station_id: str | None) -> list[dict]:
+    """station_id = 'all' → 全部可见站；否则同 current_station（越权 403）。"""
+    if station_id == "all":
+        with pool.connection() as c:
+            vis = _visible(c, request.state.user)
+            rows = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = ANY(%s)", (list(vis),)).fetchall()
+        return [{"id": r[0], "tenant_id": r[1], "code": r[2], "name": r[3], "tz": r[4], "roles": vis[r[0]]} for r in rows]
+    return [current_station(request, station_id=station_id, station=None)]
+
+
+def _alarm_json(r, tz, names: dict, rules_by_station: dict, roles_by_station: dict) -> dict:
+    (aid, sid, rule, subj, sev, title, descr, value, thr, started, ended, acked_at, acked_by, updated) = r
+    now = datetime.now(timezone.utc)
+    return {"id": str(aid), "station_id": sid, "station_name": names.get(sid), "rule": rule, "rule_name": RULE_NAME.get(rule, rule),
+            "subject": subj, "severity": sev, "title": title, "desc": descr, "value": value, "threshold": thr,
+            "started_at": started.astimezone(tz).isoformat(timespec="seconds"),
+            "ended_at": ended.astimezone(tz).isoformat(timespec="seconds") if ended else None, "active": ended is None,
+            "duration_s": round(((ended or now) - started).total_seconds()),
+            "acked": acked_at is not None, "acked_at": acked_at.astimezone(tz).isoformat(timespec="seconds") if acked_at else None,
+            "acked_by": acked_by, "rule_text": _rule_text(rule, (rules_by_station.get(sid) or {}).get(rule)),
+            "can_ack": bool(roles_by_station.get(sid, set()) & ACK_ROLES)}
+
+
+ALARM_COLS = ("SELECT a.id, a.station_id, a.rule, a.subject, a.severity, a.title, a.descr, a.value, a.threshold, a.started_at, "
+              "a.ended_at, a.acked_at, a.acked_by, a.updated_at FROM alarm a ")
+
+
+@app.get("/api/alarms")
+def alarms(request: Request, station_id: str | None = Query(None, description="站 id / code，或 all = 全部可见站"),
+           station: str | None = None,
+           status: str = Query("active", pattern="^(active|history|all|unacked)$"),
+           severity: str | None = Query(None, description="逗号分隔 critical,warning,info"),
+           since: int | None = Query(None, description="开始时间下限 ms"), until: int | None = Query(None, description="ms"),
+           limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0)):
+    """告警列表（当前 = 未恢复；历史 = 已恢复；unacked = 未确认，含已恢复未确认）+ 计数（独立查询，不从列表里数，审查 E6）。
+    排序：活动置顶，其余按开始时间倒序。"""
+    sts = _alarm_stations(request, station_id or station)   # 先解析站（会借自己的连接），再借查询连接：避免一个请求同时占两条（Codex 1）
+    ids = [s["id"] for s in sts]
+    with pool.connection() as c:
+        tz = ZoneInfo("Asia/Shanghai")
+        today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        where, args = ["a.station_id = ANY(%(ids)s)"], {"ids": ids, "lim": limit, "off": offset}
+        if status == "active":
+            where.append("a.ended_at IS NULL")
+        elif status == "history":
+            where.append("a.ended_at IS NOT NULL")
+        elif status == "unacked":
+            where.append("a.acked_at IS NULL")
+        sevs = [s for s in (severity or "").split(",") if s in SEVERITIES]
+        if sevs:
+            where.append("a.severity = ANY(%(sev)s)")
+            args["sev"] = sevs
+        if since is not None:
+            where.append("(a.started_at >= %(since)s OR a.ended_at IS NULL OR a.ended_at >= %(since)s)")
+            args["since"] = datetime.fromtimestamp(since / 1000, timezone.utc)
+        if until is not None:
+            where.append("a.started_at <= %(until)s")
+            args["until"] = datetime.fromtimestamp(until / 1000, timezone.utc)
+        w = " AND ".join(where)
+        total = c.execute(f"SELECT count(*) FROM alarm a WHERE {w}", args).fetchone()[0]
+        rows = c.execute(ALARM_COLS + f"WHERE {w} ORDER BY (a.ended_at IS NULL) DESC, a.started_at DESC "
+                         "LIMIT %(lim)s OFFSET %(off)s", args).fetchall()
+        cnt = c.execute(
+            "SELECT count(*) FILTER (WHERE ended_at IS NULL), count(*) FILTER (WHERE acked_at IS NULL), "
+            "  count(*) FILTER (WHERE started_at >= %(today)s), "
+            "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'critical'), "
+            "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'warning'), "
+            "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'info'), "
+            "  count(*) FILTER (WHERE ended_at IS NOT NULL AND acked_at IS NULL) "
+            "FROM alarm WHERE station_id = ANY(%(ids)s) AND (ended_at IS NULL OR acked_at IS NULL OR started_at >= %(today)s)",
+            {"ids": ids, "today": today}).fetchone()
+    raw = _alarm_rules()
+    rules_by = {s["id"]: rules_for(raw, s["code"]) for s in sts}
+    names = {s["id"]: s["name"] for s in sts}
+    roles = {s["id"]: s["roles"] for s in sts}
+    return {"stations": [{"id": s["id"], "code": s["code"], "name": s["name"]} for s in sts], "total": total,
+            "counts": {"active": cnt[0], "unacked": cnt[1], "today": cnt[2],
+                       "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6]},
+            "items": [_alarm_json(r, tz, names, rules_by, roles) for r in rows]}
+
+
+@app.get("/api/alarms/{alarm_id}")
+def alarm_detail(alarm_id: int, request: Request):
+    """告警详情 + 触发前后曲线（开始前 30 min 到 恢复后 10 min / 现在；至少开始后 30 min）。越权 403。"""
+    with pool.connection() as c:
+        r = c.execute(ALARM_COLS + "WHERE a.id = %s", (alarm_id,)).fetchone()
+        roles = _visible(c, request.state.user).get(r[1]) if r else None
+        if roles is None:
+            raise HTTPException(404 if r is None and _is_admin(c, request.state.user) else 403,
+                                f"alarm {alarm_id} not found or not in your scope")
+        srow = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (r[1],)).fetchone()
+        st = {"id": srow[0], "tenant_id": srow[1], "code": srow[2], "name": srow[3], "tz": srow[4], "roles": roles}
+        tz = ZoneInfo(st["tz"])
+        meters = {row[0]: row[1] for row in c.execute(
+            "SELECT cpr.code, m.code FROM device cpr JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
+            "WHERE cpr.station_id = %s", (st["id"],)).fetchall()}
+        devkeys: dict[str, list] = {}
+        measured: dict[str, list] = {}
+        for dcode, key, mcode in c.execute(
+                "SELECT d.code, p.key, md.code FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device md "
+                "ON md.id = p.measures_device_id WHERE d.station_id = %s ORDER BY p.id", (st["id"],)).fetchall():
+            devkeys.setdefault(dcode, []).append(key)
+            if mcode:
+                measured.setdefault(mcode, []).append(f"{dcode}:{key}")
+        raw = _alarm_rules()
+        rules = rules_for(raw, st["code"])
+        ctx = {"machines": meters, "devices": devkeys, "measured_by": measured,
+               "outlet": (rules.get("pressure_low") or {}).get("point"), "pressure": (rules.get("band_wide") or {}).get("point")}
+        refs = monitor.alarm_points(r[2], r[3], ctx)
+        now = datetime.now(timezone.utc)
+        t0 = r[9] - timedelta(minutes=30)
+        t1 = min(now, max(r[9] + timedelta(minutes=30), (r[10] or now) + timedelta(minutes=10)))
+        bucket = monitor.pick_bucket((t1 - t0).total_seconds())
+        series = history_series(c, st, refs, t0, t1, bucket) if refs else []
+    item = _alarm_json(r, tz, {st["id"]: st["name"]}, {st["id"]: rules}, {st["id"]: roles})
+    return {**item, "window": {"start_ms": int(t0.timestamp() * 1000), "end_ms": int(t1.timestamp() * 1000),
+                               "bucket_s": bucket, "bucket_label": monitor.bucket_label(bucket)},
+            "series": series, "points": refs}
+
+
+class AckBody(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/alarms/ack")
+def ack_many(body: AckBody, request: Request):
+    """批量确认：逐条按管辖范围 / 角色校验，越权或 viewer 的条目跳过并列在 skipped。"""
+    done, skipped = [], []
+    with pool.connection() as c:
+        vis = _visible(c, request.state.user)
+        for aid in body.ids:
+            a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (aid,)).fetchone()
+            roles = vis.get(a[0]) if a else None
+            if not roles or not roles & ACK_ROLES:
+                skipped.append(str(aid))
+                continue
+            c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
+                      "acked_at = coalesce(acked_at, now()), updated_at = now() WHERE id = %s",
+                      (request.state.user["login"], aid))
+            done.append(str(aid))
+    with _cache_lock:
+        for k in [k for k in _cache if k.startswith("diag:")]:
+            del _cache[k]
+    return {"acked": done, "skipped": skipped}

@@ -1,0 +1,117 @@
+"""数据库集成测试（审查 E11 / E13 / E14 + 历史曲线聚合 + 实时质量）。需要一个可写的 TimescaleDB 测试库：
+
+    TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_db_monitor
+
+没设 TEST_DB_DSN 时跳过。scripts/test-db.sh 在服务器上建临时库 newco_test（10/30/40–95 初始化脚本）、跑完删除。
+测试只在站 st-demo-01 下新建 tst-* 设备，时间放在 2026-01-01，不碰其他数据。
+"""
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+
+DSN = os.environ.get("TEST_DB_DSN")
+T0 = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class DbMonitorTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        cls.c = psycopg.connect(DSN, autocommit=True)
+        c = cls.c
+        cls.sid = c.execute("SELECT id FROM station WHERE code = 'st-demo-01'").fetchone()[0]
+        c.execute("DELETE FROM telemetry WHERE point_id IN (SELECT p.id FROM point p JOIN device d ON d.id = p.device_id "
+                  "WHERE d.code LIKE 'tst-%%')")
+        c.execute("DELETE FROM point WHERE device_id IN (SELECT id FROM device WHERE code LIKE 'tst-%%')")
+        c.execute("DELETE FROM device WHERE code LIKE 'tst-%%'")
+        cls.pid = {}
+        for code, kind, rated in [("tst-c1", "compressor", '{"rated_kw": 75, "drive": "fixed", "fad_m3min": 13}'),
+                                  ("tst-c2", "compressor", '{"rated_kw": 75, "drive": "fixed", "fad_m3min": 13}')]:
+            c.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, rated) VALUES ('t-demo', %s, %s, %s, %s, %s)",
+                      (cls.sid, code, code, kind, rated))
+        for i in (1, 2):
+            did = c.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, measures_device_id) "
+                            "SELECT 't-demo', %s, %s, %s, 'meter', id FROM device WHERE code = %s AND station_id = %s RETURNING id",
+                            (cls.sid, f"tst-m{i}", f"tst-m{i}", f"tst-c{i}", cls.sid)).fetchone()[0]
+            for key, iv in (("p_total", 5), ("energy_imp_kwh", 60)):
+                cls.pid[(i, key)] = c.execute(
+                    "INSERT INTO point (tenant_id, device_id, key, unit, expected_interval_s) VALUES ('t-demo', %s, %s, %s, %s) "
+                    "RETURNING id", (did, key, "kW" if key == "p_total" else "kWh", iv)).fetchone()[0]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.c.close()
+
+    def put(self, pid, rows, quality="GOOD"):
+        with self.c.cursor().copy("COPY telemetry (time, tenant_id, point_id, value, quality, time_quality) FROM STDIN") as cp:
+            for t, v in rows:
+                cp.write_row((t, "t-demo", pid, v, quality, "SYNCED"))
+
+    def machine(self, i):
+        return {"code": f"tst-c{i}", "rated": {"rated_kw": 75, "drive": "fixed", "fad_m3min": 13},
+                "p_pid": self.pid[(i, "p_total")], "iv": 5}
+
+    def test_e11_time_weighted_5s(self):
+        from newco.diag_task import machine_window
+        # 1 h，5 s 一条，60 kW（加载）：以前按条数计 = 720 s / 0.0167 kWh
+        t = T0
+        self.put(self.pid[(1, "p_total")], [(t + timedelta(seconds=5 * k), 60.0) for k in range(720)])
+        a = machine_window(self.c, self.machine(1), t, t + timedelta(hours=1), {"state": {"load_ratio": 0.6, "stop_ratio": 0.05}})
+        self.assertAlmostEqual(a.good_s, 3600, delta=1)
+        self.assertAlmostEqual(a.load_s, 3600, delta=1)
+        self.assertAlmostEqual(a.kwh, 60.0, delta=0.1)
+
+    def test_e11_gap_not_extrapolated(self):
+        from newco.diag_task import machine_window
+        t = T0 + timedelta(hours=2)
+        self.put(self.pid[(2, "p_total")], [(t + timedelta(seconds=5 * k), 30.0) for k in range(360)])   # 只有前 30 min
+        a = machine_window(self.c, self.machine(2), t, t + timedelta(hours=1), {"state": {"load_ratio": 0.6, "stop_ratio": 0.05}})
+        self.assertAlmostEqual(a.good_s, 1800 + 10, delta=1)     # 最后一条最多算 cap = max(15, 3×5) 秒
+        self.assertAlmostEqual(a.unload_s, a.good_s, delta=0.1)   # 30 kW < 60% × 75 → 卸载
+
+    def test_e13_energy_large_increment_and_missing_meter(self):
+        from newco.api import _energy
+        t = T0 + timedelta(hours=4)
+        # 75 kW 机，60 s 读一次：每次增量 1.25 kWh（以前 < 1 kWh 才累加 → 0）；中间一次回退（换表 / 清零）不计
+        vals, e = [], 1000.0
+        for k in range(61):
+            vals.append((t + timedelta(seconds=60 * k), e))
+            e += 1.25 if k != 30 else -900
+        self.put(self.pid[(1, "energy_imp_kwh")], vals)
+        r = _energy(self.c, [(self.pid[(1, "energy_imp_kwh")], 75)], t, t + timedelta(hours=1))
+        self.assertAlmostEqual(r["kwh"], 1.25 * 59, delta=0.01)
+        self.assertEqual(r["missing"], [])
+        r2 = _energy(self.c, [(self.pid[(1, "energy_imp_kwh")], 75), (self.pid[(2, "energy_imp_kwh")], 75)],
+                     t, t + timedelta(hours=1))
+        self.assertEqual(r2["missing"], [self.pid[(2, "energy_imp_kwh")]])   # 调用方不得当成全站
+        # 物理上不可能的跳变（1 min 增加 50 kWh）不计
+        t2 = t + timedelta(hours=2)
+        self.put(self.pid[(2, "energy_imp_kwh")], [(t2, 10.0), (t2 + timedelta(seconds=60), 60.0), (t2 + timedelta(seconds=120), 61.25)])
+        r3 = _energy(self.c, [(self.pid[(2, "energy_imp_kwh")], 75)], t2, t2 + timedelta(minutes=5))
+        self.assertAlmostEqual(r3["kwh"], 1.25, delta=0.01)
+
+    def test_e14_virtual_total_missing_meter(self):
+        from newco.api import _series_rows
+        t = T0 + timedelta(hours=8)
+        self.put(self.pid[(1, "p_total")], [(t + timedelta(seconds=k), 50.0) for k in range(10)])
+        self.put(self.pid[(2, "p_total")], [(t + timedelta(seconds=k), 20.0) for k in range(5)])   # 后 5 s 缺表
+        pt = {"ids": [self.pid[(1, "p_total")], self.pid[(2, "p_total")]], "unit": "kW"}
+        rows = _series_rows(self.c, pt, t, t + timedelta(seconds=10), 0)
+        self.assertEqual([r[1] for r in rows[:5]], [70.0] * 5)
+        self.assertEqual([r[1] for r in rows[5:]], [None] * 5)   # 缺表：不画「总功率下降」
+
+    def test_history_aggregate_from_cagg(self):
+        from newco.api import _series_rows
+        t = T0 + timedelta(days=2)
+        pid = self.pid[(1, "p_total")]
+        self.put(pid, [(t + timedelta(seconds=10 * k), 40.0 + (k % 2) * 10) for k in range(6 * 60 * 3)])   # 3 h
+        self.c.execute("CALL refresh_continuous_aggregate('telemetry_1m', %s, %s)", (t, t + timedelta(hours=4)))
+        rows = _series_rows(self.c, {"ids": [pid], "unit": "kW"}, t, t + timedelta(hours=3), 900)
+        self.assertEqual(len(rows), 12)
+        self.assertAlmostEqual(rows[0][1], 45.0, delta=0.01)
+        self.assertEqual((rows[0][2], rows[0][3]), (40.0, 50.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

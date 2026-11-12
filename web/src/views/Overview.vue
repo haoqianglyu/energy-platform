@@ -7,6 +7,7 @@ import TrendPair from '../components/TrendPair.vue'
 import ProcessCard from '../components/twin/ProcessCard.vue'
 import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
+import { SHOW_MONEY } from '../config.js'
 
 const o = overview
 const STATE = { LOAD: '加载', UNLOAD: '卸载', RUN: '运行', STOP: '停机', UNKNOWN: '未知' }
@@ -26,7 +27,7 @@ const ssRows = computed(() => {
     { k: '启停次数', v: String(x.starts ?? '—'), u: '次', note: `折合 ${fmt(x.starts_per_h, 1)} 次/h` },
     { k: '平均充气时间', v: fmt(x.avg_fill_s, 0), u: 's', note: `0.50 → 0.80 MPa，完整运行段 ${x.fills} 个` },
     { k: '排气量（充气法）', v: fmt(x.fad_fill_lpm, 1), u: 'L/min', est: true, note: `V·ΔP/P_atm/t，下限${t ? ` · 模拟真值 ≈ ${t.fad_lpm_at_0_65} L/min` : ''}` },
-    { k: '比功率', v: fmt(x.sp?.value, 1), u: 'kW/(m³/min)', est: true, note: `运行平均 ${fmt(x.run_kw_avg, 3)} kW ÷ ${x.sp?.basis || ''}` },
+    // 比功率对 0.6 kW 启停式小机没有对标意义（审查 E2，螺杆机的 3 倍），实验台不显示
     { k: '泄漏（保压段压降法）', v: x.leak ? fmt(x.leak.q_lpm, 2) : '—', u: 'L/min', est: true,
       note: x.leak ? `${fmt(x.leak.dpdt_mpa_per_min * 1000, 1)} kPa/min @ ${fmt(x.leak.p_avg_mpa, 2)} MPa · 占排气 ${fmt(x.leak.share_of_fad_pct, 1)}%${t ? ` · 真值 ${t.leak_lpm} L/min` : ''}`
         : '近 1 h 没有足够长的停机保压段（≥ 5 min）' },
@@ -56,14 +57,19 @@ const kpis = computed(() => {
   const tr = (key, lower, color, name) => ({ spark: H.map((h) => h[key]), arrow: trendArrow(H, key, lower), color, sparkLabel: `${name}近 ${H.length} 小时趋势` })
   const a = k.alarms
   return [
-    { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...tr('kwh', true, 'var(--q-power)', '每小时用电') },
-    { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--q-power)', '每小时比功率') },
+    k.energy_today_partial
+      ? { label: '今日用电', value: '—', unit: 'kWh', sub: `缺表：${k.energy_today_partial.covered}/${k.energy_today_partial.of} 块电表有数据（小计 ${fmt(k.energy_today_partial.subtotal, 1)} kWh，不当全站）` }
+      : { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...(ss.value ? {} : tr('kwh', true, 'var(--q-power)', '每小时用电')) },
+    // 启停式小机（实验台）不显示比功率（审查 E2），换成启停次数
     ss.value
-      ? { label: '运行率', value: fmt(ss.value.run_pct, 0), unit: '%', sub: `近 1 h · 启停 ${ss.value.starts} 次 · 平均充气 ${fmt(ss.value.avg_fill_s, 0)} s` }
+      ? { label: '启停次数', value: String(ss.value.starts ?? '—'), unit: '次', sub: `近 1 h · 折合 ${fmt(ss.value.starts_per_h, 1)} 次/h · 平均充气 ${fmt(ss.value.avg_fill_s, 0)} s` }
+      : { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--q-power)', '每小时比功率') },
+    ss.value
+      ? { label: '运行率', value: fmt(ss.value.run_pct, 0), unit: '%', sub: `近 1 h · 运行 ${Math.round((ss.value.run_s || 0) / 60)} min` }
       : { label: '加载率', value: fmt(k.load_rate_pct, 0), unit: '%', sub: '近 1 h · 运行机组平均', ...tr('load_rate', false, 'var(--ink-2)', '每小时加载率') },
     { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
     // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
-    { label: '告警', value: String(a.active ?? 0), unit: '条活动', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
+    { label: '告警', value: String(a.active ?? 0), unit: '条进行中', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
   ]
 })
 
@@ -84,7 +90,7 @@ const waste = computed(() => {
   // 数据不足 7 天：降级显示「样本不足，仅示意」，字号降一档（fable 第 4 条）
   const weak = w.sample_days == null || w.sample_days < 7
   const sampleText = w.sample_days == null ? '' : w.sample_days >= 1 ? `${w.sample_days.toFixed(1)} 天` : `${(w.sample_days * 24).toFixed(1)} h`
-  const note = `假设：电价 ${a.price_cny_per_kwh} 元/kWh（${a.price_note}）· 年运行 ${a.hours_per_year.toLocaleString('en-US')} h · ${a.extrapolation} · 数据覆盖率 ${a.coverage_pct}%${a.flowmeter ? '' : ' · 无流量计'}`
+  const note = `假设：${SHOW_MONEY ? `电价 ${a.price_cny_per_kwh} 元/kWh（${a.price_note}）· ` : ''}年运行 ${a.hours_per_year.toLocaleString('en-US')} h · ${a.extrapolation} · 数据覆盖率 ${a.coverage_pct}%${a.flowmeter ? '' : ' · 无流量计'}`
   return { ...w, max, ticks: Array.from({ length: max + 1 }, (_, i) => i), note, weak, sampleText }
 })
 const pct = (v) => (v / waste.value.max) * 100 + '%'
@@ -136,19 +142,26 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     </div>
 
     <div class="col-side">
-      <section class="panel p-waste">
-        <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">查看报告</router-link></div>
+      <!-- 浪费估算：实验台（启停式小机）不显示（全是 0 没有意义）；金额行按 config.js:SHOW_MONEY 开关 -->
+      <section v-if="!ss && (waste || pending)" class="panel p-waste">
+        <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">报告（规划中）</router-link></div>
         <div v-if="waste" :class="{ 'w-weak': waste.weak }">
           <div v-if="waste.weak" class="w-weak-tag" :title="`外推只用了 ${waste.sampleText} 数据，不足 7 天：没有覆盖周末、班次和季节变化`">样本不足，仅示意 · 已有 {{ waste.sampleText }} 数据（不足 7 天）</div>
           <div class="w-hero">
             <div class="w-hero-k"><span class="num">{{ range(waste.kwh_wan) }}</span><span class="unit">万 kWh / 年</span></div>
-            <div class="w-hero-c">折合 <span class="num">{{ range(waste.cny_wan) }}</span> 万元 / 年</div>
+            <div v-if="SHOW_MONEY" class="w-hero-c">折合 <span class="num">{{ range(waste.cny_wan) }}</span> 万元 / 年</div>
+            <div v-if="waste.items.some((i) => i.unavailable)" class="w-hero-c w-excl">合计不含：{{ waste.items.filter((i) => i.unavailable).map((i) => i.name).join('、') }}（暂不可估）</div>
           </div>
           <div class="w-rows">
-            <div v-for="r in waste.items" :key="r.key" class="w-row" :class="`w-${r.key}`" :title="`${r.name}：${range(r.kwh_wan)} 万 kWh，${range(r.cny_wan)} 万元`">
-              <div class="w-name"><span class="w-ico" aria-hidden="true">{{ WICON[r.key] }}</span>{{ r.name }}<small>{{ r.method }}</small></div>
-              <div class="w-val"><span class="num">{{ range(r.kwh_wan) }}</span> 万 kWh<br><span class="num">{{ range(r.cny_wan) }}</span> 万元</div>
-              <div class="w-bar" role="img" :aria-label="`区间 ${range(r.kwh_wan)} 万 kWh`"><span :style="{ left: pct(r.kwh_wan[0]), width: pct(r.kwh_wan[1] - r.kwh_wan[0]) }"></span></div>
+            <!-- 每项 2 行 × 4 列：[图标][标题 / 说明][数值][单位]；数值右对齐等宽数字、单位固定宽度左对齐，所有行数字右边缘对齐；
+                 同一行左右按基线对齐；说明文字对齐标题首字；金额行隐藏时说明仍占第 2 行 -->
+            <div v-for="r in waste.items" :key="r.key" class="w-row w-g" :class="[`w-${r.key}`, { 'w-na': r.unavailable }]" :title="r.unavailable ? `${r.name}：暂不可估` : `${r.name}：${range(r.kwh_wan)} 万 kWh` + (SHOW_MONEY ? `，${range(r.cny_wan)} 万元` : '')">
+              <span class="w-ico" aria-hidden="true">{{ WICON[r.key] }}</span>
+              <span class="w-t">{{ r.name }}</span>
+              <span class="num w-n">{{ r.unavailable ? '—' : range(r.kwh_wan) }}</span><span class="w-u">万 kWh</span>
+              <small class="w-d">{{ r.unavailable ? '暂不可估：' + r.method.replace(/.*（(.*)）/, '$1') : r.method }}</small>
+              <template v-if="SHOW_MONEY"><span class="num w-n w-n2">{{ r.unavailable ? '—' : range(r.cny_wan) }}</span><span class="w-u w-u2">万元</span></template>
+              <div class="w-bar" role="img" :aria-label="r.unavailable ? '暂不可估' : `区间 ${range(r.kwh_wan)} 万 kWh`"><span v-if="!r.unavailable" :style="{ left: pct(r.kwh_wan[0]), width: pct(r.kwh_wan[1] - r.kwh_wan[0]) }"></span></div>
             </div>
             <div class="w-axis" aria-hidden="true"><span v-for="t in waste.ticks" :key="t" class="num">{{ t }}{{ t === waste.max ? ' 万 kWh' : '' }}</span></div>
           </div>
@@ -162,7 +175,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
         <dl class="ss-list">
           <div v-for="r in ssRows" :key="r.k" class="ss-row">
             <dt>{{ r.k }}<span v-if="r.est" class="tag-est">估算</span></dt>
-            <dd><span class="num">{{ r.v }}</span><small> {{ r.u }}</small></dd>
+            <dd class="vu"><span class="num">{{ r.v }}</span><small class="vu-u">{{ r.u }}</small></dd>
             <dd class="ss-note">{{ r.note }}</dd>
           </div>
         </dl>
@@ -181,7 +194,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
       </section>
 
       <section class="panel p-alarm">
-        <div class="ph"><h2>告警</h2><span class="ph-sub">{{ alarmSum }}</span><router-link class="ph-link" to="/alarms">全部</router-link></div>
+        <div class="ph"><h2>告警</h2><span class="ph-sub">{{ alarmSum }}</span><router-link class="ph-link" to="/alarms">全部告警 ›</router-link></div>
         <div v-if="pending && !alarms.length" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
         <ul class="alarms">
           <li v-for="a in alarms" :key="a.id" class="al" :class="{ 'al-acked': a.acked }">

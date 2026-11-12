@@ -109,7 +109,8 @@ def station_ctx(c, tenant: str, code: str) -> dict:
     sid, tz = c.execute("SELECT id, timezone FROM station WHERE tenant_id = %s AND code = %s", (tenant, code)).fetchone()
     machines = c.execute(
         "SELECT cpr.code, cpr.name, cpr.rated, "
-        "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
+        "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total'), "
+        "  (SELECT p.expected_interval_s FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
         "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
         "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
     pts = {f"{d}:{k}": pid for pid, d, k in c.execute(
@@ -123,34 +124,43 @@ def station_ctx(c, tenant: str, code: str) -> dict:
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
     by_key.setdefault("p_atm_kpa", next((pid for (dk, pid) in pts.items() if dk.endswith(":p_atm_kpa")), None))
     return {"tenant": tenant, "code": code, "id": sid, "tz": ZoneInfo(tz), "points": pts, "by_key": by_key, "gateways": gws,
-            "machines": [{"code": m[0], "name": m[1], "rated": m[2] or {}, "p_pid": m[3]} for m in machines]}
+            "machines": [{"code": m[0], "name": m[1], "rated": m[2] or {}, "p_pid": m[3], "iv": m[4] or 1} for m in machines]}
+
+
+# 每个样本代表「到下一个样本」的时长，上限 cap（断数不外推）；窗口最后一个样本到 t1（审查 E11：不再把样本条数当秒数）
+DT_SQL = ("least(extract(epoch FROM coalesce(lead(time) OVER (ORDER BY time), %(t1)s::timestamptz) - time), %(cap)s)")
 
 
 def machine_window(c, m: dict, t0: datetime, t1: datetime, cfg: dict) -> MachineAgg:
+    """一台机在 [t0, t1) 内的加载 / 卸载 / 停机时长、电量、加卸载次数。时长 = 相邻样本时间差的有界积分。"""
     rated = m["rated"]
     agg = MachineAgg(code=m["code"], fad_m3min=float(rated.get("fad_m3min", 0)), drive=rated.get("drive", "fixed"))
     if m["p_pid"] is None:
         return agg
     rkw = float(rated.get("rated_kw", 37))
-    st, ss = cfg["state"], float(cfg.get("sample_s", 1))
-    # 往前多取 10 s，让窗口第一个样本也有 prev（跨窗口边界的加载→卸载不丢）
+    st = cfg["state"]
+    cap = diag.gap_cap_s(m.get("iv"))
+    # 往前多取 cap 秒，让窗口第一个样本也有 prev（跨窗口边界的加载→卸载不丢）
     row = c.execute(
         "WITH s AS (SELECT time, value, CASE WHEN quality <> 'GOOD' THEN NULL "
         "    WHEN value >= %(lk)s THEN 1 WHEN value >= %(sk)s THEN 2 ELSE 0 END AS st "
-        "  FROM telemetry WHERE point_id = %(pid)s AND time >= %(t0)s - interval '10 seconds' AND time < %(t1)s), "
-        "z AS (SELECT time, value, st, lag(st) OVER (ORDER BY time) AS prev FROM s WHERE st IS NOT NULL) "
-        "SELECT count(*), count(*) FILTER (WHERE st = 1), count(*) FILTER (WHERE st = 2), count(*) FILTER (WHERE st = 0), "
-        "  coalesce(sum(value), 0), coalesce(sum(value) FILTER (WHERE st = 2), 0), "
+        "  FROM telemetry WHERE point_id = %(pid)s AND time >= %(t0)s - make_interval(secs => %(cap)s) AND time < %(t1)s), "
+        f"d AS (SELECT time, value, st, {DT_SQL} AS dt FROM s), "
+        "z AS (SELECT time, value, st, dt, lag(st) OVER (ORDER BY time) AS prev FROM d WHERE st IS NOT NULL) "
+        "SELECT coalesce(sum(dt), 0), coalesce(sum(dt) FILTER (WHERE st = 1), 0), coalesce(sum(dt) FILTER (WHERE st = 2), 0), "
+        "  coalesce(sum(dt) FILTER (WHERE st = 0), 0), coalesce(sum(value * dt), 0), coalesce(sum(value * dt) FILTER (WHERE st = 2), 0), "
         "  count(*) FILTER (WHERE prev = 1 AND st = 2), count(*) FILTER (WHERE prev = 0 AND st IN (1, 2)) "
         "FROM z WHERE time >= %(t0)s",
-        {"lk": st["load_ratio"] * rkw, "sk": st["stop_ratio"] * rkw, "pid": m["p_pid"], "t0": t0, "t1": t1}).fetchone()
-    agg.good_s, agg.load_s, agg.unload_s, agg.stop_s = (x * ss for x in row[:4])
-    agg.kwh, agg.unload_kwh = row[4] * ss / 3600, row[5] * ss / 3600
+        {"lk": st["load_ratio"] * rkw, "sk": st["stop_ratio"] * rkw, "pid": m["p_pid"], "t0": t0, "t1": t1,
+         "cap": cap}).fetchone()
+    agg.good_s, agg.load_s, agg.unload_s, agg.stop_s = (float(x) for x in row[:4])
+    agg.kwh, agg.unload_kwh = float(row[4]) / 3600, float(row[5]) / 3600
     agg.cycles, agg.starts = row[6], row[7]
     return agg
 
 
 def pressure_window(c, pid: int | None, t0: datetime, t1: datetime, sample_s: float = 1) -> PressureAgg:
+    """压力分位数（按样本）+ 有效时长（按相邻时间差有界积分，sample_s = 预期周期）。"""
     if pid is None:
         return PressureAgg()
     n, q, pmin, pmax, pavg = c.execute(
@@ -159,7 +169,12 @@ def pressure_window(c, pid: int | None, t0: datetime, t1: datetime, sample_s: fl
         "WHERE point_id = %s AND quality = 'GOOD' AND time >= %s AND time < %s", (pid, t0, t1)).fetchone()
     if not n:
         return PressureAgg()
-    return PressureAgg(good_s=n * sample_s, p5=q[0], p50=q[1], p95=q[2], pmin=pmin, pmax=pmax, pavg=pavg)
+    iv = c.execute("SELECT expected_interval_s FROM point WHERE id = %s", (pid,)).fetchone()
+    good_s = c.execute(
+        f"SELECT coalesce(sum(dt) FILTER (WHERE quality = 'GOOD'), 0) FROM (SELECT quality, {DT_SQL} AS dt "
+        "FROM telemetry WHERE point_id = %(pid)s AND time >= %(t0)s AND time < %(t1)s) x",
+        {"pid": pid, "t0": t0, "t1": t1, "cap": diag.gap_cap_s(iv[0] if iv else sample_s)}).fetchone()[0]
+    return PressureAgg(good_s=float(good_s), p5=q[0], p50=q[1], p95=q[2], pmin=pmin, pmax=pmax, pavg=pavg)
 
 
 def _hour(t: datetime) -> datetime:
@@ -239,7 +254,6 @@ def leak_slots(c, ctx: dict, cfg: dict, now: datetime, cache: SlotCache) -> list
     a, b = lk["no_demand_window"].split("-")
     ta, tb = time.fromisoformat(a), time.fromisoformat(b)
     slot = timedelta(minutes=lk["slot_min"])
-    ss = float(cfg.get("sample_s", 1))
     st = cfg["state"]
     p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
     local = now.astimezone(ctx["tz"])
@@ -258,11 +272,14 @@ def leak_slots(c, ctx: dict, cfg: dict, now: datetime, cache: SlotCache) -> list
                         continue
                     rkw = float(m["rated"].get("rated_kw", 37))
                     good, ld = c.execute(
-                        "SELECT count(*), count(*) FILTER (WHERE value >= %s) FROM telemetry "
-                        "WHERE point_id = %s AND quality = 'GOOD' AND time >= %s AND time < %s",
-                        (st["load_ratio"] * rkw, m["p_pid"], s0, s1)).fetchone()
-                    load[m["code"]] = ld * ss
-                    covers.append(good * ss / slot.total_seconds())
+                        f"SELECT coalesce(sum(dt) FILTER (WHERE quality = 'GOOD'), 0), "
+                        "  coalesce(sum(dt) FILTER (WHERE quality = 'GOOD' AND value >= %(lk)s), 0) "
+                        f"FROM (SELECT value, quality, {DT_SQL} AS dt FROM telemetry "
+                        "  WHERE point_id = %(pid)s AND time >= %(t0)s AND time < %(t1)s) x",
+                        {"lk": st["load_ratio"] * rkw, "pid": m["p_pid"], "t0": s0, "t1": s1,
+                         "cap": diag.gap_cap_s(m.get("iv"))}).fetchone()
+                    load[m["code"]] = float(ld)
+                    covers.append(float(good) / slot.total_seconds())
                 pavg = c.execute("SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
                                  "AND time >= %s AND time < %s", (p_pid, s0, s1)).fetchone()[0] if p_pid else None
                 cache.d[key] = LeakSlot(start=s0.isoformat(), window_s=slot.total_seconds(),
@@ -334,7 +351,8 @@ def start_stop_section(c, ctx: dict, cfg: dict, m: dict, t0: datetime, t1: datet
     out = diag.start_stop_metrics(power, pressure, rated_kw=float(rated.get("rated_kw", 0.6)),
                                   stop_ratio=cfg["state"]["stop_ratio"], volume_m3=vol,
                                   p_atm_mpa=(patm or 101.325) / 1000, fad_assumed_m3min=rated.get("fad_m3min"),
-                                  window_s=(t1 - t0).total_seconds(), hold_min_s=float(ssc.get("hold_min_s", 300)))
+                                  window_s=(t1 - t0).total_seconds(), hold_min_s=float(ssc.get("hold_min_s", 300)),
+                                  sample_s=float(m.get("iv") or 1))
     out["machine"] = m["code"]
     out["p_atm_source"] = "实测（温湿度大气压变送器）" if patm else "标准大气压 101.325 kPa（无实测）"
     sim = site_simulator(ctx["code"])
@@ -430,25 +448,53 @@ def open_alarms(c, ctx: dict) -> dict[tuple[str, str], int]:
         "SELECT id, rule, subject FROM alarm WHERE station_id = %s AND ended_at IS NULL", (ctx["id"],)).fetchall()}
 
 
-def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, now_mono: float) -> None:
+def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, now_mono: float,
+                 rules: dict | None = None, first_true: dict | None = None, merge_window_s: float = 0) -> list[str]:
+    """开 / 更新 / 恢复告警。防抖（审查 E5）：
+    - 最短持续时间：条件连续成立 rules[rule].min_duration_s 秒才开（first_true 记录第一次成立的时刻）
+    - 恢复：条件连续不成立 rules[rule].clear_after_s 秒（缺省 30 s）才写恢复；恢复阈值的滞回在 diag.eval_alarms 里
+    - 合并：恢复后 merge_window_s 秒内同一 规则+对象 再触发 → 重新打开原告警（不新建一条）
+    返回本轮动作日志（测试用）。"""
+    rules, first_true = rules or {}, first_true if first_true is not None else {}
+    acts = []
     for k in active:
         last_true[k] = now_mono
+    for k in [k for k in first_true if k not in active]:
+        first_true.pop(k, None)
     for (rule, subj), a in active.items():
         if (rule, subj) in open_rows:
             c.execute("UPDATE alarm SET severity = %s, title = %s, descr = %s, value = %s, threshold = %s, "
                       "updated_at = now() WHERE id = %s",
                       (a["severity"], a["title"], a["desc"], a["value"], a["threshold"], open_rows[(rule, subj)]))
+            continue
+        t0 = first_true.setdefault((rule, subj), now_mono)
+        if now_mono - t0 < float((rules.get(rule) or {}).get("min_duration_s", 0)):
+            continue   # 还没持续够最短时间
+        prev = c.execute(
+            "SELECT id FROM alarm WHERE station_id = %s AND rule = %s AND subject = %s AND ended_at IS NOT NULL "
+            "AND ended_at > now() - make_interval(secs => %s) ORDER BY ended_at DESC LIMIT 1",
+            (ctx["id"], rule, subj, merge_window_s)).fetchone() if merge_window_s > 0 else None
+        if prev:
+            c.execute("UPDATE alarm SET ended_at = NULL, severity = %s, title = %s, descr = %s, value = %s, threshold = %s, "
+                      "updated_at = now() WHERE id = %s",
+                      (a["severity"], a["title"], a["desc"], a["value"], a["threshold"], prev[0]))
+            acts.append(f"reopen {rule}/{subj}")
+            log.info("alarm reopen (merged) %s/%s", rule, subj)
         else:
             c.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, value, threshold, "
                       "started_at, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s)",
                       (ctx["tenant"], ctx["id"], rule, subj, a["severity"], a["title"], a["desc"], a["value"],
                        a["threshold"], RULE_MODULE.get(rule, "aircomp")))
+            acts.append(f"open {rule}/{subj}")
             log.info("alarm open %s/%s: %s %s", rule, subj, a["title"], a["desc"])
     for k, aid in open_rows.items():
-        if k not in active and now_mono - last_true.get(k, 0) >= CLEAR_AFTER_S:
+        clear_s = float((rules.get(k[0]) or {}).get("clear_after_s", CLEAR_AFTER_S))
+        if k not in active and now_mono - last_true.get(k, 0) >= clear_s:
             c.execute("UPDATE alarm SET ended_at = now(), updated_at = now() WHERE id = %s", (aid,))
             last_true.pop(k, None)
+            acts.append(f"clear {k[0]}/{k[1]}")
             log.info("alarm clear %s/%s", *k)
+    return acts
 
 
 # ---------------- 线程 ----------------
@@ -463,6 +509,7 @@ class Worker:
         self.latest: dict[tuple[str, str], dict] = {}
         self.cache = SlotCache()
         self.last_true: dict[tuple[str, str], dict] = {}
+        self.first_true: dict[tuple[str, str], dict] = {}
         self.thread = threading.Thread(target=self.run, name="diag", daemon=True)
 
     def start(self):
@@ -513,7 +560,9 @@ class Worker:
                         lt.setdefault(k, _time.monotonic())
                     rules = rules_for(self.rules, ctx["code"])
                     active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
-                    apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic())
+                    apply_alarms(c, ctx, active, open_rows, lt, _time.monotonic(), rules=rules,
+                                 first_true=self.first_true.setdefault(st, {}),
+                                 merge_window_s=float(self.rules.get("merge_window_s", 0)))
             except Exception:  # noqa: BLE001
                 log.exception("alarms %s/%s failed", *st)
 

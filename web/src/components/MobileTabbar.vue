@@ -2,11 +2,11 @@
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { overview } from '../store.js'
-// 手机底栏：常用 4 个 + 「更多」
+// 手机底栏：常用 4 个（总览 / 监控 / 历史 / 告警）+ 「更多」（规划中的诊断报告、节能对比）
 const MAIN = [
-  { to: '/', label: '总览' }, { to: '/realtime', label: '监控' }, { to: '/alarms', label: '告警', badge: true }, { to: '/report', label: '报告' },
+  { to: '/', label: '总览' }, { to: '/realtime', label: '监控' }, { to: '/history', label: '历史' }, { to: '/alarms', label: '告警', badge: true },
 ]
-const MORE = [{ to: '/history', label: '历史曲线' }, { to: '/savings', label: '节能对比' }]
+const MORE = [{ to: '/report', label: '诊断报告（规划）' }, { to: '/savings', label: '节能对比（规划）' }]
 const route = useRoute()
 const more = ref(false)
 const unacked = computed(() => overview.value?.kpis?.alarms?.unacked || 0)

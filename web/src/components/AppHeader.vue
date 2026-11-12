@@ -21,7 +21,7 @@ const simulated = computed(() => !!overview.value?.site?.simulated)
     <div class="brand"><span class="logo" aria-hidden="true"></span><b>AI 能效管理平台</b></div>
     <SiteSelector class="wide-only" />
     <nav class="tabs" aria-label="主导航">
-      <router-link v-for="n in nav" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}</router-link>
+      <router-link v-for="n in nav" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}<span v-if="n.planned" class="nav-plan" title="规划中：接入真实数据后上线">规划</span></router-link>
     </nav>
     <div class="meta">
       <span v-if="dataSource === 'mock'" class="mock-badge" role="status" title="本地开发：后端 /api 不可用，当前显示前端内置模拟数据（每 30 s 重试后端）"><i aria-hidden="true"></i>模拟数据</span>

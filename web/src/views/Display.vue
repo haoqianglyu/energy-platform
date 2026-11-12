@@ -1,13 +1,14 @@
 <script setup>
 // 展示模式（展厅大屏）：全屏 3D 孪生。按 fable-review-impl-v1 第 7 条：
 // - 默认并锁定深色（不改用户的主题偏好，退出后恢复）
-// - 顶部只留 4 个大号指标：总功率、管网压力、运行台数、年可省电费区间（估算）；启停式小机（实验台）换成
+// - 顶部只留 4 个大号指标：总功率、管网压力、运行台数、年可省电费区间（估算；SHOW_MONEY 关闭时换成进行中告警）；启停式小机（实验台）换成
 //   今日用电、启停次数、平均充气时间、运行率（站点配置 views.display.kpis = start_stop）
 // - 站点 / 视图 / 退出收进右上角的角落菜单（悬停或聚焦才完整显示）；Esc 退出
 // - 自动巡航按「全景 → 空压机组 → 储气罐压力带 → 告警点」分镜停留，每镜底部一行字幕
 // - 模拟站：常驻「模拟数据」水印
 // - 窄屏（< 760 宽或 < 500 高，含手机横屏）/ 无 WebGL / 3D 出错：全屏 2D 工艺图（横屏按 viewBox 等比缩放到全宽）
 // 展示模式没有页头和总览：暂停全局 overview 轮询，只留孪生 live（codex-review-v1 第 9 条）
+import { SHOW_MONEY } from '../config.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useTwin, webglAvailable } from '../twin/useTwin.js'
@@ -73,8 +74,11 @@ const kpis = computed(() => {
       note: partial ? `小计：${tk.covered[0]}/${tk.covered[1]} 台有数据` : '' },
     { k: '管网压力', v: fmtVal(hdr.value), u: 'MPa', kind: 'measured', q: 'pressure' },
     { k: '运行台数', v: s.running == null ? '—' : String(s.running), u: `/ ${s.compressors} 台` },
-    { k: '年可省电费', v: w?.cny_wan ? `${fmt(w.cny_wan[0], 1)}–${fmt(w.cny_wan[1], 1)}` : '—', u: '万元', kind: 'estimated', weak,
-      note: weak ? `样本不足，仅示意（${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据）` : '空载 + 泄漏 + 压力带过宽' },
+    // 金额（年可省电费）按 config.js:SHOW_MONEY 开关；现阶段关闭，换成进行中告警（11-12 用户决定，避免演示时被追问口径）
+    SHOW_MONEY
+      ? { k: '年可省电费', v: w?.cny_wan ? `${fmt(w.cny_wan[0], 1)}–${fmt(w.cny_wan[1], 1)}` : '—', u: '万元', kind: 'estimated', weak,
+          note: weak ? `样本不足，仅示意（${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据）` : '空载 + 泄漏 + 压力带过宽' }
+      : { k: '进行中告警', v: s.alarms_active == null ? '—' : String(s.alarms_active), u: '条', note: s.alarms_unacked ? `未确认 ${s.alarms_unacked}` : '' },
   ]
 })
 const alarmText = computed(() => {

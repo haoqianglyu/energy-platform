@@ -21,25 +21,28 @@ class Unauthorized extends Error {}
 
 async function request(path, init = {}) {
   const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => ctl.abort(), init.timeoutMs || TIMEOUT_MS)
   try {
     const res = await fetch(BASE + path, { credentials: 'same-origin', ...init, signal: ctl.signal, headers: { Accept: 'application/json', ...(init.headers || {}) } })
     if (res.status === 401) { notifyUnauthorized(); throw new Unauthorized('HTTP 401') }
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()
+  } catch (e) {
+    if (e?.name === 'AbortError' || /abort/i.test(e?.message || '')) throw new Error('请求超时')
+    throw e
   } finally {
     clearTimeout(timer)
   }
 }
 
 // 统一入口：先试后端；失败时开发环境用 mock，线上直接抛错。
-async function call(livePath, mockFn) {
+async function call(livePath, mockFn, timeoutMs) {
   const now = Date.now()
   if (MOCK_ENABLED && dataSource.value === 'mock' && now - lastProbe < REPROBE_MS) return mockFn(await mock)
   try {
     lastProbe = now
-    const data = await request(livePath)
+    const data = await request(livePath, timeoutMs ? { timeoutMs } : {})
     dataSource.value = 'live'
     return data
   } catch (e) {
@@ -57,7 +60,7 @@ const sq = (stationId) => (stationId == null ? '' : `station_id=${encodeURICompo
 export const getStations = () => call('/stations', (m) => m.mockStations())
 
 /** GET /api/overview?station_id= */
-export const getOverview = (stationId) => call(`/overview?${sq(stationId)}`, (m) => m.mockOverview())
+export const getOverview = (stationId) => call(`/overview?${sq(stationId)}`, (m) => m.mockOverview(), 6000)
 
 /**
  * GET /api/points/{point_id}/series?minutes=60[&since=<ms>]
@@ -96,3 +99,18 @@ export const getTwinLayout = (stationId) => call(`/stations/${encodeURIComponent
 export const getTwinLive = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/live`, (m) => m.mockTwinLive())
 // 设备模型库（只给平台管理员；后端非管理员返回 403）。直接 request()：不回退模拟数据、不改全局数据源状态，403 原样抛给页面
 export const getModelLibrary = () => request('/admin/model-library')
+
+// ---------- 数据监控（实时监控 / 历史曲线 / 告警）：直接 request()，不回退模拟数据（页面自己显示错误） ----------
+const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => [k, String(v)])).toString()
+/** GET /api/realtime?station_id= */
+export const getRealtime = (stationId) => request(`/realtime?${qs({ station_id: stationId })}`, { timeoutMs: 8000 })
+/** GET /api/history/points?station_id= */
+export const getHistoryPoints = (stationId) => request(`/history/points?${qs({ station_id: stationId })}`, { timeoutMs: 8000 })
+/** GET /api/history?station_id=&points=&range=|start=&end= */
+export const getHistory = (stationId, points, { range, start, end } = {}) =>
+  request(`/history?${qs({ station_id: stationId, points: points.join(','), range, start, end })}`, { timeoutMs: 20000 })
+/** GET /api/alarms?station_id=|all&status=&severity=&since= */
+export const getAlarms = (params) => request(`/alarms?${qs(params)}`, { timeoutMs: 8000 })
+export const getAlarm = (id) => request(`/alarms/${encodeURIComponent(id)}`, { timeoutMs: 15000 })
+/** POST /api/alarms/ack {ids} → {acked, skipped} */
+export const ackAlarms = (ids) => request('/alarms/ack', { method: 'POST', body: JSON.stringify({ ids: ids.map(Number) }), headers: { 'Content-Type': 'application/json' } })

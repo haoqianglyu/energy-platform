@@ -1,4 +1,6 @@
 <script setup>
+const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前，12px）
+
 // 2D 实时工艺图（SVG）：按 layout 的工艺连接自动排布，图纸风格沿用登录页 C 版（web/src/views/Login.vue）。
 // 版式规则（fable-review-impl-v1 第 5、8、9、10 条）：
 // - 储气罐：左侧只放上下限，右侧只放加载 / 卸载设定线（标「人工录入」）；读数行「0.592 MPa(G)」，徽标另起一行
@@ -158,8 +160,10 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
           <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(x.v.label, 8) }}</text>
           <text v-for="(ln, li) in wrapName(x.dev.name, x.n.w - 28)" :key="li" class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41 + li * 15"><title>{{ x.dev.name }}</title>{{ ln }}</text>
           <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 64 + (wrapName(x.dev.name, x.n.w - 28).length - 1) * 15 + i * 16})`">
-            <text class="tw-lbl" :x="-x.n.w / 2 + 14"><title>{{ r.label }}</title>{{ fitText(r.label, x.n.w - 40 - tw((r.text || '') + (r.unit ? ' ' + r.unit : ''))) }}</text>
-            <text class="tw-val-s" :class="{ 'tw-bad': r.bad }" :x="x.n.w / 2 - 14" text-anchor="end">{{ r.text }}<tspan v-if="!r.bad && r.unit" class="tw-unit"> {{ r.unit }}</tspan></text>
+            <!-- 数值右对齐到固定位置、单位放固定宽度列左对齐（11-12）：卡内各行数字右边缘对齐 -->
+            <text class="tw-lbl" :x="-x.n.w / 2 + 14"><title>{{ r.label }}</title>{{ fitText(r.label, x.n.w - 40 - UNIT_W - tw(r.text || '')) }}</text>
+            <text class="tw-val-s" :class="{ 'tw-bad': r.bad }" :x="x.n.w / 2 - 14 - UNIT_W" text-anchor="end">{{ r.text }}</text>
+            <text v-if="!r.bad && r.unit" class="tw-unit" :x="x.n.w / 2 - 14 - UNIT_W + 4">{{ r.unit }}</text>
           </g>
         </template>
 

@@ -1,0 +1,19 @@
+# 实时监控「越限」判定用的测点上下限（只用于显示和筛选，不产生告警；告警阈值在 alarm-rules.yaml）。
+# 顺序：defaults（按测点 key）→ derived 推导 → stations.{站 code}.{key 或 device:key} 覆盖（写 null = 不判）。
+defaults:
+  u:        { low: 198, high: 242 }      # 单相 220 V ±10%
+  u_a:      { low: 198, high: 242 }
+  u_b:      { low: 198, high: 242 }
+  u_c:      { low: 198, high: 242 }
+  u_ab:     { low: 342, high: 418 }      # 线电压 380 V ±10%
+  u_bc:     { low: 342, high: 418 }
+  u_ca:     { low: 342, high: 418 }
+  freq:     { low: 49.5, high: 50.5 }
+  temp_c:   { low: 0, high: 45 }         # 空压站房环境温度
+  rh_pct:   { high: 90 }
+  battery_pct: { low: 20 }
+  rssi_dbm: { low: -115 }
+derived:
+  pressure_high_margin_mpa: 0.05         # 压力上限 = 本站最高卸载 / 停机设定 + 0.05 MPa；下限 = alarm-rules pressure_low.min_mpa
+  power_high_ratio: 1.15                 # 电表有功功率上限 = 所计量空压机额定功率 × 1.15
+stations: {}

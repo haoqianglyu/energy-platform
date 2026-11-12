@@ -6,7 +6,7 @@ outlet_point: ai8-01:p_outlet
 sim_stations:                    # 模拟站：泄漏结果附上模拟器真值和误差（读对应的模拟器配置）
   st-demo-01: site-sim.yaml
   st-demo-02: site-sim-02.yaml
-sample_s: 1                      # 采样周期：1 个 GOOD 样本按 1 s 计时长、按 P×1 s 计电量
+sample_s: 1                      # 仅作缺省预期周期。时长 / 电量按相邻样本时间差积分（上限 max(15 s, 3 × 预期周期)），不再按样本条数计
 state:                           # 状态判定（第 3 周换成 compressor_state 正式判定）
   load_ratio: 0.60               # P ≥ 60% 额定 → 加载
   stop_ratio: 0.05               # P < 5% 额定 → 停机；之间为卸载

@@ -1,5 +1,6 @@
 # 第 1 周竖切：simulator → collector → mosquitto → ingest → timescaledb → api → caddy
-# 启动：docker compose --profile sim up -d --build   （不带 --profile sim 只起云端部分）
+# 启动：服务器 .env 里 COMPOSE_PROFILES=sim,lab-sim（deploy.sh 首次自动写入）；sim = 1、2 号模拟站，lab-sim = 实验台模拟。
+#       实验台接真网关后把 lab-sim 去掉（README「模拟 → 真机」），deploy.sh 会检查 site-lab.yaml 的 data_source 防止误拉起。
 # 只有 caddy 对外发布 80 端口；数据库、MQTT 只在 compose 内网。
 name: newco
 
@@ -36,6 +37,7 @@ services:
       - ./deploy/db/init/70-org-tree.sql:/docker-entrypoint-initdb.d/70-org-tree.sql:ro
       - ./deploy/db/init/80-simple-test-logins.sql:/docker-entrypoint-initdb.d/80-simple-test-logins.sql:ro
       - ./deploy/db/init/90-generic.sql:/docker-entrypoint-initdb.d/90-generic.sql:ro
+      - ./deploy/db/init/95-telemetry-1m.sql:/docker-entrypoint-initdb.d/95-telemetry-1m.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -146,11 +148,12 @@ services:
     depends_on: [simulator-02, mosquitto]
     mem_limit: 80m
 
+  # ---- 实验台（st-lab-01）：profile lab-sim（和 sim 分开，审查 E9）。真机接入后从服务器 .env 的 COMPOSE_PROFILES 去掉 lab-sim ----
   # ---- 实验台（st-lab-01）：模拟器（RS485 RTU 从站 ×3 + 插座 + UG65 上行）+ 网关 gw-lab-01（config/site-lab.yaml） ----
   # 真机到货后：collector 搬到树莓派（同一份 site-lab.yaml，改 link / host），这两个服务停掉（README「模拟 → 真机」）
   simulator-lab:
     <<: *app
-    profiles: [sim]
+    profiles: [lab-sim]
     command: ["python", "-m", "newco.sim_lab", "config/site-lab.yaml"]
     environment:
       SIM_SPEED: ${SIM_SPEED:-1}
@@ -166,7 +169,7 @@ services:
 
   collector-lab:
     <<: *app
-    profiles: [sim]
+    profiles: [lab-sim]
     command: ["python", "-m", "newco.collector", "config/site-lab.yaml"]
     stop_grace_period: 10s
     environment:
