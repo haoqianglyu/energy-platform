@@ -18,6 +18,7 @@ const props = defineProps({
   orient: { type: String, default: 'auto' },
   fit: { type: Boolean, default: false }, // true：撑满容器（展示模式 / 横屏），viewBox 等比缩放
   minScale: { type: Number, default: 0 }, // 横向图缩放低于它时不再缩小，改为可横向拖动
+  maxH: { type: Number, default: 0 }, // 非滚动时 SVG 最高多少 px（宽屏别放太大）；不会压到 minScale 以下
 })
 const emit = defineEmits(['select'])
 
@@ -34,7 +35,11 @@ const o = computed(() => (props.orient === 'auto' ? (width.value < 640 ? 'v' : '
 const g = computed(() => (props.layout ? layout2D(props.layout, o.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
-const svgStyle = computed(() => (scroll.value ? { width: g.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' } : null))
+const svgStyle = computed(() => {
+  if (scroll.value) return { width: g.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' }
+  if (props.maxH && g.value) return { maxHeight: Math.max(props.maxH, g.value.h * minS.value) + 'px' }
+  return null
+})
 const flows = computed(() => linkFlows(props.layout, props.live))
 const D = computed(() => props.live?.devices || {})
 const devs = computed(() => (props.layout?.devices || []).map((dev) => {

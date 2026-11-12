@@ -106,8 +106,10 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
       </div>
     </section>
 
+    <!-- 工艺图卡片桌面上整行宽：按 1:1 显示，图上文字不小于 12px（以前挤在左栏里缩到约 9px） -->
+    <ProcessCard />
+
     <div class="col-main">
-      <ProcessCard />
       <TrendPair />
     </div>
 

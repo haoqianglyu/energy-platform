@@ -15,7 +15,7 @@ const pending = computed(() => overview.value?.site?.status === 'pending')
 
 <template>
   <header class="top">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><b>空压站 AI 节能平台</b></div>
+    <div class="brand"><span class="logo" aria-hidden="true"></span><b>AI 能效管理平台</b></div>
     <SiteSelector class="wide-only" />
     <nav class="tabs" aria-label="主导航">
       <router-link v-for="n in NAV" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}</router-link>

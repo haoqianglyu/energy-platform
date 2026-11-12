@@ -36,6 +36,6 @@ setUnauthorizedHandler(() => {
   if (cur.name === 'login') return
   router.replace({ name: 'login', query: cur.fullPath === '/' ? {} : { redirect: cur.fullPath } })
 })
-router.afterEach((to) => { document.title = `${to.meta.title || ''} · 空压站 AI 节能平台` })
+router.afterEach((to) => { document.title = `${to.meta.title || ''} · AI 能效管理平台` })
 
 createApp(App).use(router).mount('#app')

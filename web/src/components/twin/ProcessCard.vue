@@ -1,6 +1,6 @@
 <script setup>
 // 总览页「工艺流程 · 实时」卡片：2D 工艺图（机组的加载率 / 加卸载次数等在点选侧边栏里）
-import { ref, computed } from 'vue'
+import { ref, computed, onBeforeUnmount } from 'vue'
 import { useTwin } from '../../twin/useTwin.js'
 import { stationId } from '../../store.js'
 import TwinProcess2D from './TwinProcess2D.vue'
@@ -12,6 +12,13 @@ const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
+// 桌面（≥1024 宽）：工艺图不再缩小到 1:1 以下（12px 字就是屏幕 12px），站点设备多、放不下时卡片内横向滚动；
+// 手机 / 平板保持原来的行为（纵向图或等比缩放）
+const mq = window.matchMedia('(min-width:1024px)')
+const desktop = ref(mq.matches)
+const onMq = (e) => { desktop.value = e.matches }
+mq.addEventListener('change', onMq)
+onBeforeUnmount(() => mq.removeEventListener('change', onMq))
 </script>
 
 <template>
@@ -23,7 +30,7 @@ const pick = (id) => { sel.value = sel.value === id ? null : id }
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
       <div class="proc-stage">
         <span v-if="layout?.simulated" class="sim-mark proc-sim" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测"><i></i>模拟数据</span>
-        <TwinProcess2D v-if="layout" :layout="layout" :live="live" :selected="sel" @select="pick" />
+        <TwinProcess2D v-if="layout" :layout="layout" :live="live" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
@@ -35,6 +42,8 @@ const pick = (id) => { sel.value = sel.value === id ? null : id }
 
 <style>
 .p-proc{flex-shrink:0}
+.grid>.p-proc{grid-column:1/-1}
+
 .proc-body{position:relative;display:flex;flex-direction:column;gap:8px}
 .proc-stage{position:relative}
 .proc-sim{top:0;right:0}

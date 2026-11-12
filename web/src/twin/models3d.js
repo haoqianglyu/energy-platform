@@ -38,8 +38,8 @@ function canvasTex(w, h, draw) {
  * 建一套模型工具。opts.dark：深 / 浅色调色板。opts.flowColor：管道气流箭头色（气量青）。
  * 返回 kit：mat（共享材质）、各设备构建函数、dispose()。
  */
-export function createKit({ dark = true, flowColor = '#1a9e93' } = {}) {
-  const P = dark ? PALETTE.dark : PALETTE.light
+export function createKit({ dark = true, flowColor = '#1a9e93', palette = null } = {}) {
+  const P = { ...(dark ? PALETTE.dark : PALETTE.light), ...palette } // palette：调用方覆盖个别颜色（登录页把品牌色条 / 屏幕改成中性灰）
   const geos = new Set(), mats = new Set(), texs = new Set()
   const G = (g) => (geos.add(g), g)
   const M = (m) => (mats.add(m), m)

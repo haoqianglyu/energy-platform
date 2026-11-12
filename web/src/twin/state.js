@@ -161,7 +161,7 @@ export function depths(layout) {
 
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
 const SIZE = {
-  h: { compressor: [150, 124], tank: [230, 300], filter: [64, 70], dryer: [96, 70], header: [190, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44] },
+  h: { compressor: [150, 124], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44] },
   v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300] },
 }
 const PORT = {
@@ -195,8 +195,9 @@ export function layout2D(layout, orient = 'h') {
       cols.push({ devs: run, row: true })
     } else cols.push({ devs: c })
   }
-  const GAP = orient === 'h' ? 30 : 22
-  const PAD = orient === 'h' ? 36 : 14
+  // 横向收紧到 1280 宽桌面总览（工艺图卡片整行）能按 1:1 显示，SVG 里 12px 字就是屏幕上的 12px
+  const GAP = orient === 'h' ? 20 : 22
+  const PAD = orient === 'h' ? 20 : 14
   const along = cols.map((c) => (c.row ? MINI_ALONG : Math.max(...c.devs.map((d) => sz(d)[0]))))
   const across = cols.map((c) => (c.row ? 0 : c.devs.reduce((s, d) => s + sz(d)[1], 0)))
   const span = Math.max(...across, 120)

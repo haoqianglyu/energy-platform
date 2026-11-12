@@ -1,4 +1,4 @@
-# web：空压站 AI 节能平台看板（前端 v1）
+# web：AI 能效管理平台看板（前端 v1）
 
 Vue 3 + Vite + ECharts + vue-router（hash 路由）。设计稿：深色 = 方向 A，浅色 = 方向 B，右上角按钮切换（跟随系统 → 浅色 → 深色，选择存 `localStorage['newco.theme']`）。
 
