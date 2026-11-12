@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "station": "st-lab-01",
+  "title": "实验台空压站 · 工艺流程（简版）",
+  "note": "实验台简版：通用模型，不是一比一（一比一模型下一轮）。启停式无油机只有运行 / 停机两态；数据全部实测，接入前显示离线（未接入）。",
+  "devices": [
+    { "id": "c1", "type": "compressor", "device": "dlx-c1", "tag": "C-01", "size": [0.9, 0.4, 0.6],
+      "points": { "p_kw": "meter-c1:p_total", "energy": "meter-c1:energy_imp_kwh" }, "meter_tag": "EM-01" },
+    { "id": "v1", "type": "tank", "role": "wet", "name": "储气罐（12 L，机组自带）", "tag": "V-01", "volume_m3": 0.012, "size": [0.35, 0.35, 0.7],
+      "points": { "p": "ai8-lab:p_tank" },
+      "band": { "low_mpa": 0.40, "high_mpa": 0.85, "load_mpa": 0.50, "unload_mpa": 0.80,
+                "load_label": "启机", "unload_label": "停机", "low_note": "下限（假定 0.40，待确认）", "scale": [0, 1.0] } },
+    { "id": "hdr", "type": "header", "name": "出口", "tag": "PT-2", "points": { "p": "ai8-lab:p_outlet" } },
+    { "id": "ws", "type": "workshop", "name": "用气端" },
+    { "id": "env", "type": "sensor", "device": "env-1", "name": "温湿度 + 大气压", "tag": "TE-1",
+      "points": { "temp_c": "env-1:temp_c", "rh_pct": "env-1:rh_pct", "p_atm_kpa": "env-1:p_atm_kpa" },
+      "values_meta": { "temp_c": { "label": "环境温度", "unit": "°C", "dp": 1 }, "rh_pct": { "label": "相对湿度", "unit": "%", "dp": 0 },
+                       "p_atm_kpa": { "label": "大气压", "unit": "kPa", "dp": 1 } } }
+  ],
+  "links": [["c1", "v1"], ["v1", "hdr"], ["hdr", "ws"]]
+}

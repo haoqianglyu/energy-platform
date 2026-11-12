@@ -8,6 +8,7 @@ GET /api/stations                 当前用户可见的站点树（集团 → �
 GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
+GET /api/stations/{id}/twin/layout 数字孪生静态布局（设备、工艺连接、坐标、测点映射）；/twin/live 状态 + 最新值
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
 POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
 POST /api/auth/login              {"username","password"} → 设置会话 cookie；失败 401，限流 429
@@ -36,7 +37,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import auth
+from . import auth, twin
 from .diag_task import Worker
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
@@ -656,3 +657,66 @@ def ack_alarm(alarm_id: int, request: Request):
         for k in [k for k in _cache if k.startswith("diag:")]:
             del _cache[k]
     return {"id": str(row[0]), "acked": True, "acked_at": row[1].isoformat(timespec="seconds")}
+
+
+# =====================================================================
+# 数字孪生（newco/twin.py；口径见 twin/fable-review-v1.md）
+# =====================================================================
+# 静态 layout（设备、类型、工艺连接、坐标、测点映射）前端只拉一次；动态 live 只带状态和最新值，每秒轮询。
+def _twin_station(request: Request, station: str) -> dict:
+    """路径里的站 id 或 code，按管辖范围校验（复用 current_station：越权 403）。"""
+    return current_station(request, station_id=station, station=None)
+
+
+def _twin_layout(st: dict) -> dict:
+    with pool.connection() as c:
+        devs = [{"code": r[0], "name": r[1], "kind": r[2], "model": r[3], "rated": r[4] or {}, "measures": r[5]}
+                for r in c.execute(
+                    "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code FROM device d "
+                    "LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+                    (st["id"],)).fetchall()]
+        pstat = {f"{r[0]}:{r[1]}": r[2] for r in c.execute(
+            "SELECT d.code, p.key, p.status FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
+            (st["id"],)).fetchall()}
+    raw = twin.load_layout(st["code"]) or twin.default_layout(st["code"], devs)
+    lay = twin.resolve_layout(raw, devs, pstat)
+    lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"],
+               legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
+                       "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
+    return lay
+
+
+@app.get("/api/stations/{station}/twin/layout")
+def twin_layout(station: str, request: Request):
+    st = _twin_station(request, station)
+    return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+
+
+@app.get("/api/stations/{station}/twin/live")
+def twin_live(station: str, request: Request):
+    st = _twin_station(request, station)
+    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    refs = sorted({p["point"] for d in lay["devices"] for p in d["points"].values()})
+    tz = ZoneInfo(st["tz"])
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT d.code || ':' || p.key, p.status, l.value, l.quality, extract(epoch FROM now() - l.time) "
+            "FROM point p JOIN device d ON d.id = p.device_id "
+            "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
+            "  AND t.time > now() - interval '5 minutes' ORDER BY time DESC LIMIT 1) l ON true "
+            "WHERE d.station_id = %s AND d.code || ':' || p.key = ANY(%s)", (st["id"], refs)).fetchall()
+        last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
+                              "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
+                              (st["id"],)).fetchone()[0]
+    latest = {r[0]: (r[2], r[3], None if r[4] is None else float(r[4]), r[1]) for r in rows}
+    now = datetime.now(timezone.utc)
+    gw_age = None if last_seen is None else (now - last_seen).total_seconds()
+    pending = all(r[1] == "pending" for r in rows) if rows else True
+    gw_online = None if pending else bool(gw_age is not None and gw_age < ONLINE_S)
+    today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    dg = _cached(f"diag:{st['id']}", 5, lambda: _diag_and_alarms(st["id"], today))
+    live = twin.build_live(lay, latest, gateway_online=gw_online, gateway_age_s=gw_age,
+                           diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"])
+    live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
+                status="pending" if pending else "active")
+    return live

@@ -254,3 +254,39 @@ export function mockStations() {
     ],
   }
 }
+
+// ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
+export function mockTwinLayout() {
+  const c = (i, z) => ({ id: `c${i}`, type: 'compressor', name: `${i}# 空压机`, tag: `C-0${i}`, drive: 'fixed', drive_name: '定频', rated_kw: 37, fad_m3min: 6.2,
+    pos: [0, z], size: [1.5, 1, 1.5], meter_tag: `EM-0${i}`, has_points: true, points: { p_kw: { point: `meter-c${i}:p_total`, status: 'active' } } })
+  const band = { low_mpa: 0.52, high_mpa: 0.78, load_mpa: 0.57, unload_mpa: 0.75, scale: [0.45, 0.85], low_note: '下限（假定）' }
+  return {
+    version: 1, station_id: 1, station_code: 'st-demo-01', station_name: '1 号空压站（模拟）', title: '模拟数据',
+    devices: [c(1, -3), c(2, 0), c(3, 3),
+      { id: 'v1', type: 'tank', name: '湿罐', tag: 'V-01', pos: [3.6, 0], size: [1.1, 1.1, 2.5], band, has_points: true, points: { p: { point: 'ai8-01:p_tank', status: 'active' } } },
+      { id: 'f1', type: 'filter', name: '前置过滤器', tag: 'F-01', pos: [5.6, 0], points: {} },
+      { id: 'd1', type: 'dryer', name: '冷干机', tag: 'D-01', pos: [7.4, 0], points: {} },
+      { id: 'f2', type: 'filter', name: '精密过滤器', tag: 'F-02', pos: [9.2, 0], points: {} },
+      { id: 'v2', type: 'tank', name: '干罐', tag: 'V-02', pos: [11, 0], size: [1.3, 1.3, 2.8], points: {} },
+      { id: 'hdr', type: 'header', name: '总管', tag: 'PT-101', pos: [13.2, 0], has_points: true, points: { p: { point: 'ai8-01:p_outlet', status: 'active' } } },
+      { id: 'ws', type: 'workshop', name: '用气车间', pos: [15.6, 0], points: {} },
+      { id: 'cc', type: 'controller', name: '联控柜', tag: 'CP-01', pos: [3.6, -4.2], points: {} }],
+    links: [['c1', 'v1'], ['c2', 'v1'], ['c3', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'f2'], ['f2', 'v2'], ['v2', 'hdr'], ['hdr', 'ws']],
+  }
+}
+export function mockTwinLive() {
+  const t = Date.now() / 1000
+  const p = 0.66 + 0.06 * Math.sin(t / 30)
+  const m = (state, kw) => ({ state, label: { LOAD: '运行加载', UNLOAD: '运行卸载', STOP: '停机' }[state], delivering: state === 'LOAD', running: state !== 'STOP',
+    values: [{ key: 'p_kw', label: '有功功率', value: kw, unit: 'kW', kind: 'measured', quality: 'GOOD', age_s: 0.5 }], alarm: null })
+  const pv = (v) => ({ key: 'p', label: '压力', value: v, unit: 'MPa(G)', kind: 'measured', quality: 'GOOD', age_s: 0.5 })
+  return {
+    station_id: 1, status: 'active', gateway: { online: true, age_s: 0.5 },
+    summary: { total_kw: { value: 48, unit: 'kW', kind: 'measured' }, supply_est: { value: 6.2, unit: 'm³/min', kind: 'estimated' }, running: 2, compressors: 3, alarms_active: 1 },
+    devices: { c1: m('LOAD', 36.2), c2: m('UNLOAD', 11.8), c3: m('STOP', 0),
+      v1: { state: 'NORMAL', label: '压力正常', values: [pv(p)], alarm: { severity: 'info', title: '储气罐压力带偏宽' } },
+      v2: { state: 'NO_POINT', label: '无测点', values: [] }, f1: { state: 'NO_POINT', values: [] }, f2: { state: 'NO_POINT', values: [] },
+      d1: { state: 'NO_POINT', values: [] }, cc: { state: 'NO_POINT', values: [] }, ws: { state: 'NONE', values: [] },
+      hdr: { state: 'MEASURED', label: '实测', values: [pv(p - 0.02)] } },
+  }
+}

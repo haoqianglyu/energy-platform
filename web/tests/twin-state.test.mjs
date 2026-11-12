@@ -1,0 +1,70 @@
+// node --test：数字孪生前端纯函数（状态 → 显示、管道通断、自动布局）
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal } from '../src/twin/state.js'
+
+const layout = {
+  devices: [
+    { id: 'c1', type: 'compressor' }, { id: 'c2', type: 'compressor' }, { id: 'v1', type: 'tank' },
+    { id: 'd1', type: 'dryer' }, { id: 'hdr', type: 'header' }, { id: 'ws', type: 'workshop' }, { id: 'cc', type: 'controller' },
+  ],
+  links: [['c1', 'v1'], ['c2', 'v1'], ['v1', 'd1'], ['d1', 'hdr'], ['hdr', 'ws']],
+}
+const P = (v, q = 'GOOD') => ({ values: [{ key: 'p', value: v, quality: q }] })
+
+test('状态显示：形状 + 文字，不只靠颜色', () => {
+  assert.equal(view({ state: 'LOAD' }).icon, 'dot')
+  assert.equal(view({ state: 'UNLOAD' }).icon, 'ring')
+  assert.equal(view({ state: 'UNLOAD' }).cls, 'warn')
+  assert.equal(view({ state: 'OFFLINE', label: '离线（未接入）' }).label, '离线（未接入）')
+  assert.equal(view({ state: 'OFFLINE' }).icon, 'unlink')
+  assert.equal(view({ state: 'LOW' }).cls, 'crit')
+  assert.equal(view({ state: 'HIGH' }).cls, 'warn')
+  assert.equal(view({ state: 'NORMAL' }).cls, 'good')
+  assert.equal(view({ state: '???' }).cls, 'unknown')
+})
+
+test('管道通断：卸载机支路断，加载机支路通；主管看供气或罐压', () => {
+  const live = { devices: { c1: { delivering: true }, c2: { delivering: false }, v1: P(0.6), hdr: P(0.58) } }
+  const f = linkFlows(layout, live)
+  assert.equal(f.get('c1>v1'), true)
+  assert.equal(f.get('c2>v1'), false)
+  assert.equal(f.get('v1>d1'), true)
+  // 全部卸载但罐里有压力：主管仍在给车间供气
+  const f2 = linkFlows(layout, { devices: { c1: { delivering: false }, c2: { delivering: false }, v1: P(0.6) } })
+  assert.equal(f2.get('c1>v1'), false)
+  assert.equal(f2.get('hdr>ws'), true)
+  // 离线：全断
+  const f3 = linkFlows(layout, { devices: { v1: P(null, 'STALE') } })
+  assert.equal([...f3.values()].some(Boolean), false)
+})
+
+test('工艺深度和 2D 自动布局', () => {
+  const d = depths(layout)
+  assert.equal(d.get('c1'), 0)
+  assert.equal(d.get('v1'), 1)
+  assert.equal(d.get('ws'), 4)
+  assert.equal(d.has('cc'), false)
+  for (const o of ['h', 'v']) {
+    const g = layout2D(layout, o)
+    assert.equal(g.nodes.size, layout.devices.length)
+    assert.ok(g.w > 0 && g.h > 0)
+    assert.deepEqual(g.extras, ['cc'])
+    assert.ok(g.links.every((l) => l.d.startsWith('M')))
+    const [c1, c2] = [g.nodes.get('c1'), g.nodes.get('c2')]
+    if (o === 'h') { assert.equal(c1.x, c2.x); assert.ok(c1.y < c2.y) } else { assert.equal(c1.y, c2.y); assert.ok(c1.x < c2.x) }
+  }
+})
+
+test('压力条刻度、告警设备、格式化', () => {
+  const s = bandScale({ low_mpa: 0.52, high_mpa: 0.78, scale: [0.45, 0.85] })
+  assert.equal(s.f(0.45), 0)
+  assert.equal(s.f(0.95), 1)
+  assert.ok(Math.abs(s.f(0.65) - 0.5) < 1e-9)
+  const live = { devices: { c1: { alarm: { severity: 'warning' } }, v1: { alarm: { severity: 'critical' } } } }
+  assert.equal(worstAlarmDevice(layout, live), 'v1')
+  assert.equal(worstAlarmDevice(layout, { devices: {} }), null)
+  assert.equal(fmtVal({ value: 0.61234, unit: 'MPa(G)' }), '0.612')
+  assert.equal(fmtVal({ value: null }), '—')
+  assert.equal(fmtVal({ value: '通' }), '通')
+})

@@ -1,0 +1,37 @@
+<script setup>
+// 角落图例：数据性质（实测 / 估算 / 示意）+ 状态形状 + 管道动画含义
+import KindBadge from './KindBadge.vue'
+defineProps({ compact: Boolean })
+</script>
+
+<template>
+  <div class="twl" :class="{ 'twl-compact': compact }" aria-label="图例">
+    <div class="twl-row"><KindBadge kind="measured" /><span>有测点的读数</span></div>
+    <div class="twl-row"><KindBadge kind="estimated" /><span>由实测推算（无流量计）</span></div>
+    <div class="twl-row"><KindBadge kind="illustrative" /><span>由状态推断，不是测量</span></div>
+    <div class="twl-row twl-states">
+      <span><i class="twl-i twl-dot twl-good"></i>加载 / 运行</span>
+      <span><i class="twl-i twl-ring"></i>卸载</span>
+      <span><i class="twl-i twl-sq"></i>停机</span>
+      <span><i class="twl-i twl-off"></i>离线</span>
+    </div>
+    <div class="twl-row twl-note"><i class="twl-flow"></i><span>管道动画：只表示通 / 断和方向（示意），速度固定</span></div>
+  </div>
+</template>
+
+<style>
+.twl{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--ink-2);line-height:1.4}
+.twl-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.twl-states{gap:4px 12px}
+.twl-states span{display:inline-flex;align-items:center;gap:5px}
+.twl-i{display:inline-block;width:9px;height:9px;flex-shrink:0}
+.twl-dot{border-radius:50%;background:var(--st-good)}
+.twl-ring{border-radius:50%;border:2px solid var(--st-warn)}
+.twl-sq{background:var(--st-off);border-radius:1px}
+.twl-off{border:1.5px dashed var(--st-off);border-radius:50%}
+.twl-note{color:var(--muted)}
+.twl-flow{display:inline-block;width:22px;height:2px;background:repeating-linear-gradient(90deg,var(--series-1) 0 3px,transparent 3px 8px)}
+.twl-compact{flex-direction:row;flex-wrap:wrap;gap:6px 14px}
+.twl-compact .twl-row:not(.twl-states)>span:not(.tw-kb){display:none}
+.twl-compact .twl-note span{display:inline}
+</style>

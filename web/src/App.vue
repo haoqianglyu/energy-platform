@@ -10,6 +10,7 @@ watch(user, (u) => (u ? startPolling() : stopPolling()), { immediate: true })
 
 <template>
   <router-view v-if="$route.meta.public" />
+  <router-view v-else-if="user && $route.meta.fullscreen" />
   <div v-else-if="user" class="app">
     <AppHeader />
     <router-view />

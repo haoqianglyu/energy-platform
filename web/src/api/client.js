@@ -90,3 +90,7 @@ export const POINT = {
   tank: 'site:p_tank',
   totalPower: 'site:p_total',
 }
+
+/** 数字孪生：GET /api/stations/{id}/twin/layout（静态，加载一次）和 /twin/live（状态 + 最新值，1 s 轮询） */
+export const getTwinLayout = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/layout`, (m) => m.mockTwinLayout())
+export const getTwinLive = (stationId) => call(`/stations/${encodeURIComponent(stationId)}/twin/live`, (m) => m.mockTwinLive())

@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "station": "st-demo-01",
+  "title": "1 号空压站（模拟）· 工艺流程",
+  "note": "手写布局（twin 一期）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。测点映射 device:key 对应数据库测点。",
+  "floor": { "size": [20, 13], "center": [7.2, 0] },
+  "devices": [
+    { "id": "c1", "type": "compressor", "device": "c1", "tag": "C-01", "pos": [0, -3], "size": [1.5, 1.0, 1.5],
+      "points": { "p_kw": "meter-c1:p_total", "energy": "meter-c1:energy_imp_kwh" }, "meter_tag": "EM-01" },
+    { "id": "c2", "type": "compressor", "device": "c2", "tag": "C-02", "pos": [0, 0], "size": [1.5, 1.0, 1.5],
+      "points": { "p_kw": "meter-c2:p_total", "energy": "meter-c2:energy_imp_kwh" }, "meter_tag": "EM-02" },
+    { "id": "c3", "type": "compressor", "device": "c3", "tag": "C-03", "pos": [0, 3], "size": [1.5, 1.0, 1.5],
+      "points": { "p_kw": "meter-c3:p_total", "energy": "meter-c3:energy_imp_kwh" }, "meter_tag": "EM-03" },
+    { "id": "v1", "type": "tank", "role": "wet", "name": "湿罐", "tag": "V-01", "volume_m3": 2, "pos": [3.6, 0], "size": [1.1, 1.1, 2.5],
+      "points": { "p": "ai8-01:p_tank" },
+      "band": { "low_mpa": 0.52, "high_mpa": 0.78, "load_mpa": 0.57, "unload_mpa": 0.75,
+                "low_note": "下限 = 末端最低需求压力（假定 0.52，待确认）", "high_note": "上限 = 最高卸载压力 + 0.03",
+                "scale": [0.45, 0.85] } },
+    { "id": "f1", "type": "filter", "grade": "pre", "name": "前置过滤器", "tag": "F-01", "pos": [5.6, 0], "size": [0.35, 0.35, 1.0] },
+    { "id": "d1", "type": "dryer", "name": "冷干机", "tag": "D-01", "pos": [7.4, 0], "size": [1.2, 0.8, 1.2] },
+    { "id": "f2", "type": "filter", "grade": "fine", "name": "精密过滤器", "tag": "F-02", "pos": [9.2, 0], "size": [0.35, 0.35, 1.0] },
+    { "id": "v2", "type": "tank", "role": "dry", "name": "干罐", "tag": "V-02", "volume_m3": 3, "pos": [11.0, 0], "size": [1.3, 1.3, 2.8] },
+    { "id": "hdr", "type": "header", "name": "总管", "tag": "PT-101", "pos": [13.2, 0], "size": [1.6, 0.3, 1.2],
+      "points": { "p": "ai8-01:p_outlet" } },
+    { "id": "ws", "type": "workshop", "name": "用气车间", "pos": [15.6, 0], "size": [0.4, 3.0, 2.2] },
+    { "id": "cc", "type": "controller", "name": "联控柜", "tag": "CP-01", "pos": [3.6, -4.2], "size": [0.8, 0.5, 1.9] }
+  ],
+  "links": [["c1", "v1"], ["c2", "v1"], ["c3", "v1"], ["v1", "f1"], ["f1", "d1"], ["d1", "f2"], ["f2", "v2"], ["v2", "hdr"], ["hdr", "ws"]],
+  "signals": [["cc", "c1"], ["cc", "c2"], ["cc", "c3"]]
+}

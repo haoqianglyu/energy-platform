@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "station": "st-demo-03",
+  "title": "3 号空压站（模拟）· 工艺流程",
+  "note": "简版布局：只建结构，测点 pending（网关未部署）。没有坐标时前端按工艺顺序自动排。",
+  "devices": [
+    { "id": "c1", "type": "compressor", "device": "c1", "tag": "C-01", "size": [2.2, 1.3, 1.8], "points": { "p_kw": "meter-c1:p_total" }, "meter_tag": "EM-01" },
+    { "id": "c2", "type": "compressor", "device": "c2", "tag": "C-02", "size": [2.2, 1.3, 1.8], "points": { "p_kw": "meter-c2:p_total" }, "meter_tag": "EM-02" },
+    { "id": "v1", "type": "tank", "role": "wet", "name": "湿罐", "tag": "V-01", "volume_m3": 3, "size": [1.3, 1.3, 2.8],
+      "points": { "p": "ai8-01:p_tank" },
+      "band": { "low_mpa": 0.55, "high_mpa": 0.77, "load_mpa": 0.63, "unload_mpa": 0.73, "low_note": "下限（假定，待确认）", "scale": [0.5, 0.8] } },
+    { "id": "f1", "type": "filter", "grade": "pre", "name": "前置过滤器", "tag": "F-01" },
+    { "id": "d1", "type": "dryer", "name": "冷干机", "tag": "D-01" },
+    { "id": "f2", "type": "filter", "grade": "fine", "name": "精密过滤器", "tag": "F-02" },
+    { "id": "v2", "type": "tank", "role": "dry", "name": "干罐", "tag": "V-02", "volume_m3": 4 },
+    { "id": "hdr", "type": "header", "name": "总管", "tag": "PT-101", "points": { "p": "ai8-01:p_outlet" } },
+    { "id": "ws", "type": "workshop", "name": "用气车间" }
+  ],
+  "links": [["c1", "v1"], ["c2", "v1"], ["v1", "f1"], ["f1", "d1"], ["d1", "f2"], ["f2", "v2"], ["v2", "hdr"], ["hdr", "ws"]]
+}

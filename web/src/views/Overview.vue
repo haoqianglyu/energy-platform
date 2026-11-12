@@ -4,6 +4,7 @@ import { overview, now, refreshNow } from '../store.js'
 import { ackAlarm } from '../api/client.js'
 import { fmt, range, hhmm, duration } from '../format.js'
 import TrendPair from '../components/TrendPair.vue'
+import ProcessCard from '../components/twin/ProcessCard.vue'
 
 const o = overview
 const STATE = { LOAD: '加载', UNLOAD: '卸载', STOP: '停机', UNKNOWN: '未知' }
@@ -71,23 +72,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     </section>
 
     <div class="col-main">
-      <section class="panel p-mach">
-        <div class="ph"><h2>机组状态</h2><span class="ph-sub">{{ pending ? '等待接入' : '实时 · 1 s 刷新' }}</span></div>
-        <div class="machines">
-          <article v-for="m in machines" :key="m.id" class="mc" :class="`mc-${m.cls}`">
-            <header class="mc-head">
-              <div><div class="mc-name">{{ m.name }}</div><div class="mc-spec">{{ m.rated_kw }} kW {{ m.drive }}{{ m.role ? ' · ' + m.role : '' }}</div></div>
-              <span class="state" :class="`state-${m.cls}`"><i aria-hidden="true"></i>{{ m.label }}</span>
-            </header>
-            <div class="mc-metrics">
-              <div class="mc-metric"><label>功率</label><div><span class="num">{{ fmt(m.p_kw, 1) }}</span><span class="unit">kW</span></div></div>
-              <div class="mc-metric"><label>出口压力</label><div><span class="num">{{ fmt(m.outlet_mpa, 3) }}</span><span class="unit">MPa</span></div></div>
-            </div>
-            <div class="meter" role="meter" :aria-valuenow="Math.round(m.pct)" aria-valuemin="0" aria-valuemax="100" :title="`功率 / 额定 ${m.rated_kw} kW`"><span :style="{ width: m.pct + '%' }"></span></div>
-            <footer class="mc-foot"><span>近 1 h 加载率 <b class="num">{{ m.load_rate_1h_pct == null ? '—' : fmt(m.load_rate_1h_pct, 0) + '%' }}</b></span><span>{{ m.extra }}</span></footer>
-          </article>
-        </div>
-      </section>
+      <ProcessCard />
       <TrendPair />
     </div>
 

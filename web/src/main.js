@@ -4,6 +4,7 @@ import App from './App.vue'
 import Overview from './views/Overview.vue'
 import Placeholder from './views/Placeholder.vue'
 import Login from './views/Login.vue'
+import Display from './views/Display.vue'
 import { ensureUser, setUnauthorizedHandler } from './auth.js'
 import { NAV } from './nav.js'
 import './theme.js'
@@ -16,6 +17,8 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: Login, meta: { title: '登录', public: true } },
     ...NAV.map((n) => ({ path: n.path, name: n.name, component: n.name === 'overview' ? Overview : Placeholder, meta: { title: n.title } })),
+    // 展示模式：全屏孪生；#/display?station=1 可直接打开（展厅大屏开机自动打开）
+    { path: '/display', name: 'display', component: Display, meta: { title: '展示模式', fullscreen: true } },
     { path: '/:p(.*)*', redirect: '/' },
   ],
 })

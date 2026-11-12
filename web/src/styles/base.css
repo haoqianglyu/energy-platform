@@ -170,3 +170,41 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .login-btn{height:40px;font-size:14px;font-weight:600}
 .login-btn:disabled{opacity:.6;cursor:default}
 .kpi-value.kpi-wait{font-size:20px;line-height:34px;color:var(--muted);font-weight:500}
+
+/* 数据 / 展示模式切换 */
+.mode-seg{display:inline-flex;border:1px solid var(--line);padding:2px;gap:2px}
+.mode-seg button{height:24px;padding:0 10px;font-size:12px;color:var(--ink-2)}
+.mode-seg button[aria-pressed=true]{background:var(--track);color:var(--ink-1);font-weight:500}
+[data-theme="light"] .mode-seg{border-radius:7px;background:var(--soft)}
+[data-theme="light"] .mode-seg button{border-radius:5px}
+[data-theme="light"] .mode-seg button[aria-pressed=true]{background:var(--panel);box-shadow:0 0 0 1px var(--line)}
+[data-theme="dark"] .mode-seg{border-radius:2px}
+/* 窄屏菜单 */
+.mmenu{display:none;position:relative}
+.mmenu-btn{width:40px;height:40px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);border-radius:6px}
+.mmenu-btn span{width:16px;height:1.5px;background:var(--ink-1)}
+.mmenu-sheet{position:absolute;right:0;top:calc(100% + 6px);width:min(320px,calc(100vw - 24px));padding:8px;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.25);z-index:40;display:flex;flex-direction:column;border-radius:8px}
+.mmenu-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:4px 6px;white-space:normal}
+.mmenu-row+.mmenu-row{border-top:1px solid var(--line)}
+.mmenu-row small{color:var(--muted);font-size:12px}
+.mmenu-row .site{order:0;padding-left:0;border-left:0}
+.mmenu-row .site-btn,.mmenu-row .theme-btn,.mmenu-row .user-btn,.mmenu-row .mode-seg button{min-height:40px}
+.mmenu-row .site-pop{left:auto;right:0;max-width:calc(100vw - 40px)}
+.mmenu-row .theme-label,.mmenu-row .user-name{display:inline!important}
+@media (max-width:900px){
+  .wide-only{display:none!important}
+  .mmenu{display:block}
+}
+/* 手机：文字 ≥ 12px、可点区域 ≥ 40px、无横向滚动 */
+@media (max-width:600px){
+  html,body{overflow-x:hidden}
+  .app{overflow-x:hidden}
+  .top{flex-wrap:nowrap}
+  .brand b{font-size:14px}
+  :root[data-theme] .kpi-sub,:root[data-theme] .kpi-label,:root[data-theme] .al-desc,:root[data-theme] .al-ack,:root[data-theme] .tb-head,:root[data-theme] .w-name small,:root[data-theme] .w-val,:root[data-theme] .w-axis,:root[data-theme] .w-note,:root[data-theme] .ph-sub,:root[data-theme] .mc-spec,:root[data-theme] .mc-foot,:root[data-theme] .tag-est,:root[data-theme] .seg button,:root[data-theme] .meta,:root[data-theme] .unit{font-size:12px}
+  .seg button,.al-ack button,.ph-link{min-height:40px;display:inline-flex;align-items:center}
+  .ph{flex-wrap:wrap;height:auto!important;min-height:40px}
+  .tabbar>a{min-height:44px}
+}
+/* 页头加了模式切换后 1440 宽会挤：较窄桌面隐藏用户名和主题文字 */
+@media (max-width:1560px){.top .user-name,.top .theme-label{display:none}}
