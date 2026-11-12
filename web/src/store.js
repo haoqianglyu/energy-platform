@@ -14,10 +14,14 @@ export const stationId = ref(null)
 let timer = null
 let busy = false
 let gen = 0
+// 展示模式没有页头 / 总览，overview 没有消费者：暂停轮询，只留孪生 live（codex-review-v1 第 9 条）
+let paused = 0
+export function pauseOverview() { paused++ }
+export function resumeOverview() { paused = Math.max(0, paused - 1); if (!paused) refreshNow() }
 
 async function tick() {
   now.value = Date.now()
-  if (busy || stationId.value == null) return // 上一次请求还没回来就跳过，避免堆积
+  if (busy || paused || stationId.value == null) return // 上一次请求还没回来就跳过，避免堆积
   busy = true
   const my = gen, sid = stationId.value
   try {

@@ -618,6 +618,11 @@ def overview(st: StationDep):
         "value": h1["sp"]["value"], "estimate": True, "window_min": 60, "outlet_mpa": h1["sp"]["outlet_mpa"],
         "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD"))
+    try:   # 储气罐压力带（加载 / 卸载设定、末端最低需求）以孪生布局为准，曲线和工艺图同一套数
+        lay = _cached(f"twin-layout:{sid}", 30, lambda: _twin_layout(st))
+        band = next((d["band"] for d in lay["devices"] if d["type"] == "tank" and d.get("has_points") and d.get("band")), None)
+    except Exception:  # noqa: BLE001
+        band = None
     metered = sum(1 for m in meta["machines"] if m["p_pid"])
     return {
         "ts": now.isoformat(timespec="seconds"),
@@ -641,8 +646,9 @@ def overview(st: StationDep):
         },
         "trend": slow.get("trend"),   # KPI 小趋势线：近 12 h 每小时用电 / 加载率 / 比功率（诊断小时聚合）
         "tank": {"p_mpa": None if p_tank is None else round(p_tank, 4),
-                 "load_mpa": min((r["load_mpa"] for r in comps if "load_mpa" in r), default=None),
-                 "unload_mpa": max((r["unload_mpa"] for r in comps if "unload_mpa" in r), default=None),
+                 "load_mpa": (band or {}).get("load_mpa") or min((r["load_mpa"] for r in comps if "load_mpa" in r), default=None),
+                 "unload_mpa": (band or {}).get("unload_mpa") or max((r["unload_mpa"] for r in comps if "unload_mpa" in r), default=None),
+                 "min_demand_mpa": (band or {}).get("low_mpa"), "high_mpa": (band or {}).get("high_mpa"),
                  "setpoint_source": "manual"},
         "header": {"p_mpa": None if p_out is None else round(p_out, 4)},
         # 总功率：有电表的机组全部读到有效功率才给值；缺台数时给 null + 小计（codex 第 3 条）

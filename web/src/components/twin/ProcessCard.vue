@@ -1,5 +1,5 @@
 <script setup>
-// 总览页「工艺流程 · 实时」卡片：2D 工艺图（替换原机组状态卡；机组的加载率 / 加卸载次数等在点选侧边栏里）
+// 总览页「工艺流程 · 实时」卡片：2D 工艺图（机组的加载率 / 加卸载次数等在点选侧边栏里）
 import { ref, computed } from 'vue'
 import { useTwin } from '../../twin/useTwin.js'
 import { stationId } from '../../store.js'
@@ -7,7 +7,7 @@ import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
 
-const { layout, live } = useTwin()
+const { layout, live, error, stale, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
@@ -19,8 +19,14 @@ const pick = (id) => { sel.value = sel.value === id ? null : id }
     <div class="ph"><h2>工艺流程</h2><span class="ph-sub">{{ pending ? '等待接入 · 设备显示离线（未接入）' : '实时 · 1 s 刷新 · 点设备看详情' }}</span>
       <router-link class="ph-link" :to="{ name: 'display', query: { station: stationId } }">展示模式</router-link></div>
     <div class="proc-body">
-      <TwinProcess2D v-if="layout" :layout="layout" :live="live" :selected="sel" @select="pick" />
-      <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
+      <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
+      <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
+      <div class="proc-stage">
+        <span v-if="layout?.simulated" class="sim-mark proc-sim" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测"><i></i>模拟数据</span>
+        <TwinProcess2D v-if="layout" :layout="layout" :live="live" :selected="sel" @select="pick" />
+        <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
+        <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
+      </div>
       <TwinLegend class="proc-legend" compact />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
@@ -30,8 +36,11 @@ const pick = (id) => { sel.value = sel.value === id ? null : id }
 <style>
 .p-proc{flex-shrink:0}
 .proc-body{position:relative;display:flex;flex-direction:column;gap:8px}
-.p-proc .tw2d-h{height:min(300px,32vh);min-height:240px}
+.proc-stage{position:relative}
+.proc-sim{top:0;right:0}
+.proc-err{flex-wrap:wrap}
+.proc-err button{padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:32px}
 .proc-legend{padding-top:6px;border-top:1px solid var(--line)}
-.proc-side{position:absolute;top:0;right:0;max-height:min(560px,calc(100vh - 140px))}
-@media (max-width:600px){.proc-side{position:fixed;top:auto;max-height:72vh}}
+.proc-side{position:absolute;top:0;right:0;max-height:min(600px,calc(100vh - 140px))}
+@media (max-width:600px){.proc-stage .proc-sim{position:static;margin-bottom:6px}}
 </style>

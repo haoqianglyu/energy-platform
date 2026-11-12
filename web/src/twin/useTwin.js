@@ -1,37 +1,62 @@
 // 数字孪生数据：layout 按站加载一次；live 每 1 s 轮询，页面隐藏时暂停（document.hidden）。
 // 结果用 shallowRef（整包替换），不做深层响应式。
-import { shallowRef, ref, watch, onMounted, onBeforeUnmount } from 'vue'
+// - 断连 / 超时（codex-review-v1 第 1 条）：记最后一次成功时间，前端自己算数据年龄；超过 STALE_MS 把读数置空、
+//   状态置「离线（数据中断）」、管道动画停掉（maskStale）。页面从隐藏恢复时先按年龄判，不先显示旧状态。
+// - layout 失败（第 7 条）：退避重试（2 s → 30 s），error 给页面显示，retry() 立即重试。
+import { shallowRef, ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { getTwinLayout, getTwinLive } from '../api/client.js'
 import { stationId } from '../store.js'
+import { maskStale, STALE_MS } from './state.js'
+import { simStation } from './sim.js'
 
 export function useTwin(intervalMs = 1000) {
   const layout = shallowRef(null)
-  const live = shallowRef(null)
+  const raw = shallowRef(null)
   const error = ref('')
-  let timer = null, busy = false, gen = 0
+  const lastOk = ref(0)
+  const clock = ref(Date.now())
+  let timer = null, busy = false, gen = 0, retryT = null, backoff = 2000
+
+  const age = computed(() => (lastOk.value ? clock.value - lastOk.value : null))
+  const stale = computed(() => !!raw.value && age.value != null && age.value > STALE_MS)
+  const live = computed(() => (stale.value ? maskStale(raw.value, age.value) : raw.value))
 
   async function loadLayout(sid) {
     const my = ++gen
+    clearTimeout(retryT)
     layout.value = null
-    live.value = null
+    raw.value = null
+    lastOk.value = 0
     error.value = ''
     if (sid == null) return
     try {
       const l = await getTwinLayout(sid)
-      if (my === gen) layout.value = l
+      if (my !== gen) return
+      layout.value = l
+      simStation.value = !!l.simulated
+      backoff = 2000
       tick()
-    } catch (e) { if (my === gen) error.value = e.message }
+    } catch (e) {
+      if (my !== gen) return
+      error.value = e.message || '加载失败'
+      retryT = setTimeout(() => loadLayout(stationId.value), backoff)
+      backoff = Math.min(backoff * 2, 30000)
+    }
   }
   async function tick() {
+    clock.value = Date.now()
     if (busy || document.hidden || stationId.value == null || !layout.value) return
     busy = true
     const my = gen
     try {
       const l = await getTwinLive(stationId.value)
-      if (my === gen) live.value = l
-    } catch (e) { console.warn('[twin]', e.message) } finally { busy = false }
+      if (my === gen) { raw.value = l; lastOk.value = Date.now(); clock.value = lastOk.value; error.value = '' }
+    } catch (e) {
+      if (my === gen) error.value = e.message || '连接中断'
+    } finally { busy = false }
   }
-  const onVis = () => { if (!document.hidden) tick() }
+  const retry = () => { backoff = 2000; layout.value ? tick() : loadLayout(stationId.value) }
+  const onVis = () => { clock.value = Date.now(); if (!document.hidden) tick() }
   watch(stationId, (sid) => loadLayout(sid))
   onMounted(() => {
     loadLayout(stationId.value)
@@ -40,10 +65,11 @@ export function useTwin(intervalMs = 1000) {
   })
   onBeforeUnmount(() => {
     clearInterval(timer)
+    clearTimeout(retryT)
     gen++
     document.removeEventListener('visibilitychange', onVis)
   })
-  return { layout, live, error }
+  return { layout, live, error, stale, age, retry }
 }
 
 export function webglAvailable() {

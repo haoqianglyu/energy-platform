@@ -13,7 +13,7 @@ export const STATE_VIEW = {
   NORMAL: { cls: 'good', icon: 'dot', label: '压力正常' },
   LOW: { cls: 'crit', icon: 'down', label: '低于下限' },
   HIGH: { cls: 'warn', icon: 'up', label: '超上限' },
-  MEASURED: { cls: 'info', icon: 'dot', label: '实测' },
+  MEASURED: { cls: 'neutral', icon: 'dot', label: '实测' },
   NO_POINT: { cls: 'none', icon: 'none', label: '无测点' },
   NONE: { cls: 'none', icon: 'none', label: '' },
 }
@@ -34,6 +34,77 @@ export const TYPE_NAME = {
 }
 
 export const SEV_RANK = { critical: 3, warning: 2, info: 1 }
+export const SEV_NAME = { critical: '严重', warning: '警告', info: '提示' }
+
+/** 前端判定「数据中断」的阈值：和后端离线判定（STALE_S = 15 s）一致 */
+export const STALE_MS = 15000
+
+/**
+ * 断连 / 超时：把整包 live 变成「离线（数据中断）」——读数置空、状态离线、支路无气流（管道动画停）。
+ * 不改原对象（live 是 shallowRef 整包）。
+ */
+export function maskStale(live, ageMs) {
+  if (!live) return live
+  const s = Math.round((ageMs || 0) / 1000)
+  const label = `离线（数据中断 ${s} s）`
+  const devices = {}
+  for (const [id, d] of Object.entries(live.devices || {})) {
+    const hasVal = (d.values || []).length > 0
+    devices[id] = {
+      ...d, delivering: false, running: false, load_pct: null,
+      values: (d.values || []).map((v) => ({ ...v, value: v.kind === 'illustrative' ? '—' : null, range: null, quality: 'STALE' })),
+      ...(hasVal || ['LOAD', 'UNLOAD', 'RUN', 'STOP', 'NORMAL', 'LOW', 'HIGH', 'MEASURED', 'UNKNOWN'].includes(d.state)
+        ? { state: 'OFFLINE', label, basis: `前端已 ${s} s 没有拿到实时数据（网络或后端中断），读数不再显示` } : {}),
+    }
+  }
+  const sm = live.summary || {}
+  return {
+    ...live, stale: true, stale_s: s, devices,
+    summary: {
+      ...sm, running: null, delivering: 0,
+      total_kw: sm.total_kw && { ...sm.total_kw, value: null, subtotal: null },
+      supply_est: sm.supply_est && { ...sm.supply_est, value: null },
+      treatment_drop: sm.treatment_drop && { ...sm.treatment_drop, value: null, warn: false },
+    },
+  }
+}
+
+/**
+ * 时间序列断点：相邻两点间隔 > maxGapMs（或该点为 null）→ 在中间插一个 null，曲线断开而不是连成直线 / 掉到 0；
+ * 同时返回断点区间（画灰底）。data: [[t, v], ...]，t 毫秒，按时间升序。
+ */
+export function withGaps(data, maxGapMs) {
+  const out = [], gaps = []
+  let gapStart = null
+  for (let i = 0; i < data.length; i++) {
+    const [t, v] = data[i]
+    const prev = data[i - 1]
+    if (prev && t - prev[0] > maxGapMs) {
+      out.push([prev[0] + 1, null])
+      if (gapStart == null) gapStart = prev[0]
+    }
+    if (v == null) { if (gapStart == null) gapStart = prev ? prev[0] : t } else if (gapStart != null) { gaps.push([gapStart, t]); gapStart = null }
+    out.push([t, v])
+  }
+  if (gapStart != null && data.length) gaps.push([gapStart, data.at(-1)[0]])
+  return { data: out, gaps }
+}
+
+/**
+ * KPI 涨跌：最后一个完整小时 vs 之前（最多 3 个）完整小时均值。pts 最后一个是当前未满的小时，不参与。
+ * lowerIsBetter：比功率、用电「降是好」→ 降显示绿。返回 { dir: 'up'|'down'|'flat', pct, good } 或 null。
+ */
+export function trendArrow(pts, key, lowerIsBetter = false, flatPct = 1) {
+  const full = (pts || []).slice(0, -1).map((p) => p[key]).filter((v) => v != null)
+  if (full.length < 2) return null
+  const last = full.at(-1)
+  const prev = full.slice(-4, -1)
+  const base = prev.reduce((a, b) => a + b, 0) / prev.length
+  if (!base) return null
+  const pct = ((last - base) / base) * 100
+  const dir = Math.abs(pct) < flatPct ? 'flat' : pct > 0 ? 'up' : 'down'
+  return { dir, pct, good: dir === 'flat' ? null : (dir === 'down') === lowerIsBetter }
+}
 
 /** 一台设备上最主要的读数（2D / 3D 标签用） */
 export function primaryValue(dev, d) {
@@ -90,14 +161,16 @@ export function depths(layout) {
 
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
 const SIZE = {
-  h: { compressor: [150, 124], tank: [150, 270], filter: [60, 70], dryer: [90, 70], header: [150, 70], workshop: [96, 70], sensor: [130, 56], controller: [110, 44] },
-  v: { compressor: [150, 96], tank: [150, 236], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 330], controller: [64, 330] },
+  h: { compressor: [150, 124], tank: [230, 300], filter: [64, 70], dryer: [96, 70], header: [190, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44] },
+  v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300] },
 }
 const PORT = {
   h: { compressor: [-30, 30], tank: [-22, 22], filter: [-20, 20], dryer: [-35, 35], header: [-62, 62], workshop: [-40, -40] },
   v: { compressor: [-75, 46], tank: [-62, 62], filter: [-20, 20], dryer: [-24, 24], header: [-22, 22], workshop: [-14, -14] },
 }
 export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
+const MINI = new Set(['filter', 'dryer', 'tank'])
+const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小图标，这一行沿工艺方向的高度
 
 /**
  * 2D 自动布局。orient = 'h'（横向，桌面）| 'v'（纵向，手机）。
@@ -108,22 +181,41 @@ export function layout2D(layout, orient = 'h') {
   const S = SIZE[orient]
   const sz = (d) => S[d.type] || [80, 60]
   const dmap = depths(layout)
+  const raw = []
+  for (const d of layout.devices) if (dmap.has(d.id)) (raw[dmap.get(d.id)] ||= []).push(d)
+  // 纵向（手机）：连续 ≥ 2 个只有一台、且没有测点的处理设备（过滤器 / 冷干机 / 无测点的罐）合并成一行
   const cols = []
-  for (const d of layout.devices) if (dmap.has(d.id)) (cols[dmap.get(d.id)] ||= []).push(d)
+  for (let k = 0; k < raw.length; k++) {
+    const c = raw[k] || []
+    const mini = (x) => x && x.length === 1 && !x[0].has_points && MINI.has(x[0].type)
+    if (orient === 'v' && mini(c) && mini(raw[k + 1])) {
+      const run = []
+      while (mini(raw[k])) run.push(raw[k++][0])
+      k--
+      cols.push({ devs: run, row: true })
+    } else cols.push({ devs: c })
+  }
   const GAP = orient === 'h' ? 30 : 22
   const PAD = orient === 'h' ? 36 : 14
-  const along = cols.map((c) => Math.max(...c.map((d) => sz(d)[0])))
-  const across = cols.map((c) => c.reduce((s, d) => s + sz(d)[1], 0))
+  const along = cols.map((c) => (c.row ? MINI_ALONG : Math.max(...c.devs.map((d) => sz(d)[0]))))
+  const across = cols.map((c) => (c.row ? 0 : c.devs.reduce((s, d) => s + sz(d)[1], 0)))
   const span = Math.max(...across, 120)
   const nodes = new Map()
+  const rows = []
   let pos = PAD
   cols.forEach((c, k) => {
-    let off = PAD + (span - across[k]) / 2
-    for (const d of c) {
-      const [a, b] = sz(d)
-      const ca = pos + along[k] / 2, cb = off + b / 2
-      nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k } : { x: cb, y: ca, w: b, h: a, depth: k })
-      off += b
+    if (c.row) {
+      const cell = span / c.devs.length
+      c.devs.forEach((d, i) => nodes.set(d.id, { x: PAD + cell * (i + 0.5), y: pos + along[k] / 2 + 6, w: Math.min(cell, 84), h: 64, depth: k, mini: true, row: true }))
+      rows.push({ x: PAD, y: pos, w: span, h: along[k], ids: c.devs.map((d) => d.id) })
+    } else {
+      let off = PAD + (span - across[k]) / 2
+      for (const d of c.devs) {
+        const [a, b] = sz(d)
+        const ca = pos + along[k] / 2, cb = off + b / 2
+        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k } : { x: cb, y: ca, w: b, h: a, depth: k })
+        off += b
+      }
     }
     pos += along[k] + GAP
   })
@@ -149,8 +241,8 @@ export function layout2D(layout, orient = 'h') {
   const types = Object.fromEntries(layout.devices.map((d) => [d.id, d.type]))
   const links = layout.links.map(([a, b]) => ({ a, b, d: route(nodes.get(a), nodes.get(b), orient, types[a], types[b]) }))
   return orient === 'h'
-    ? { w: lenAlong, h: lenAcross + extra, nodes, links, extras, orient }
-    : { w: lenAcross, h: lenAlong + extra, nodes, links, extras, orient }
+    ? { w: lenAlong, h: lenAcross + extra, nodes, links, extras, orient, rows }
+    : { w: lenAcross, h: lenAlong + extra, nodes, links, extras, orient, rows }
 }
 
 function route(A, B, orient, ta, tb) {
@@ -162,8 +254,10 @@ function route(A, B, orient, ta, tb) {
     const mx = (A.x + A.w / 2 + B.x - B.w / 2) / 2
     return `M${x1},${A.y} H${mx} V${B.y} H${x2}`
   }
-  const y1 = A.y + o1, y2 = B.y + i2
+  if (A.row && B.row) return `M${A.x + 16},${A.y} H${B.x - 16}`   // 同一行小图标之间横向连
+  const y1 = A.y + (A.mini ? 16 : o1), y2 = B.y + (B.mini ? -16 : i2)
   if (Math.abs(A.x - B.x) < 1) return `M${A.x},${y1} V${y2}`
+  if (A.mini) { const my = (A.y + A.h / 2 + B.y - B.h / 2) / 2; return `M${A.x + 16},${A.y} H${A.x + 26} V${my} H${B.x} V${y2}` } // 行末从右侧出，不穿过位号
   const my = (A.y + A.h / 2 + B.y - B.h / 2) / 2
   return `M${A.x},${y1} V${my} H${B.x} V${y2}`
 }

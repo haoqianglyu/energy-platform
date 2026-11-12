@@ -1,7 +1,7 @@
 // node --test：数字孪生前端纯函数（状态 → 显示、管道通断、自动布局）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal } from '../src/twin/state.js'
+import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow } from '../src/twin/state.js'
 
 const layout = {
   devices: [
@@ -67,4 +67,49 @@ test('压力条刻度、告警设备、格式化', () => {
   assert.equal(fmtVal({ value: 0.61234, unit: 'MPa(G)' }), '0.612')
   assert.equal(fmtVal({ value: null }), '—')
   assert.equal(fmtVal({ value: '通' }), '通')
+})
+
+test('断连：前端按数据年龄把读数置空、状态离线、管道全断（codex 第 1 条）', () => {
+  const live = { summary: { total_kw: { value: 74 }, running: 2, treatment_drop: { value: 0.04, warn: false } },
+    devices: { c1: { state: 'LOAD', delivering: true, running: true, values: [{ key: 'p_kw', value: 37, quality: 'GOOD', kind: 'measured' }] },
+      v1: { state: 'NORMAL', values: [{ key: 'p', value: 0.6, quality: 'GOOD', kind: 'measured' }] }, d1: { state: 'NO_POINT', values: [] } } }
+  const m = maskStale(live, 21000)
+  assert.equal(m.stale, true)
+  assert.equal(m.devices.c1.state, 'OFFLINE')
+  assert.match(m.devices.c1.label, /数据中断 21 s/)
+  assert.equal(m.devices.c1.values[0].value, null)
+  assert.equal(m.devices.d1.state, 'NO_POINT')            // 无测点设备不变
+  assert.equal(m.summary.total_kw.value, null)
+  assert.equal([...linkFlows(layout, m).values()].some(Boolean), false)
+  assert.equal(live.devices.c1.state, 'LOAD')             // 不改原对象
+})
+
+test('曲线断点：间隔过大插 null 断开，并给出灰底区间（fable 第 1 条）', () => {
+  const g = withGaps([[0, 30], [1000, 31], [9000, 0], [10000, 37], [11000, null], [12000, 38]], 3000)
+  assert.deepEqual(g.data.map((x) => x[1]), [30, 31, null, 0, 37, null, 38])
+  assert.deepEqual(g.gaps, [[1000, 9000], [10000, 12000]])
+})
+
+test('KPI 涨跌：最后一个完整小时 vs 前 3 小时；降是好时降显示绿', () => {
+  const pts = [{ sp: 7 }, { sp: 7 }, { sp: 7 }, { sp: 6.3 }, { sp: 9 }]   // 最后一点是未满的当前小时，不算
+  const a = trendArrow(pts, 'sp', true)
+  assert.equal(a.dir, 'down')
+  assert.equal(a.good, true)
+  assert.equal(trendArrow(pts, 'sp', false).good, false)
+  assert.equal(trendArrow([{ sp: 1 }], 'sp'), null)
+})
+
+test('手机：连续无测点处理设备压成一行（fable 第 9 条）', () => {
+  const lay = {
+    devices: [{ id: 'c1', type: 'compressor', has_points: true }, { id: 'v1', type: 'tank', has_points: true },
+      { id: 'f1', type: 'filter' }, { id: 'd1', type: 'dryer' }, { id: 'f2', type: 'filter' }, { id: 'v2', type: 'tank' },
+      { id: 'hdr', type: 'header', has_points: true }],
+    links: [['c1', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'f2'], ['f2', 'v2'], ['v2', 'hdr']],
+  }
+  const g = layout2D(lay, 'v')
+  assert.equal(g.rows.length, 1)
+  assert.deepEqual(g.rows[0].ids, ['f1', 'd1', 'f2', 'v2'])
+  const ys = new Set(g.rows[0].ids.map((id) => g.nodes.get(id).y))
+  assert.equal(ys.size, 1)
+  assert.equal(layout2D(lay, 'h').rows.length, 0)          // 桌面横向不合并
 })
