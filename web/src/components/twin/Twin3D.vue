@@ -191,7 +191,7 @@ function clearPlant() {
   for (const l of S.labels.values()) l.el.remove()
   S.labels = new Map()
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
-  S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null
+  S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
 }
 
@@ -503,6 +503,46 @@ function applySelected() {
 // ---------------- 标签屏幕空间避让 ----------------
 const tmpV = new THREE.Vector3()
 const OFFS = [[0, 0], [0, -30], [0, -60], [-70, -14], [70, -14], [-70, -44], [70, -44], [0, -90], [-120, -30], [120, -30]]
+// 不把哪些设备的模型当成某个标签的障碍物：自己、同宿主（一体机里的罐 ↔ 机组）、3D 上包含它的容器（货架 / 配电箱 / 导轨）
+function obstSkip(id) {
+  if (!S.obstSkip) S.obstSkip = new Map()
+  let set = S.obstSkip.get(id)
+  if (set) return set
+  set = new Set([id])
+  const x = S.plant.devices.get(id)
+  const root = x?.host || id
+  set.add(root)
+  const own = x?.box
+  for (const [oid, y] of S.plant.devices) {
+    if (y.host === root || y.host === id) set.add(oid)
+    else if (own && y.box && !own.isEmpty() && y.box.clone().expandByScalar(0.01).containsBox(own)) set.add(oid)
+  }
+  S.obstSkip.set(id, set)
+  return set
+}
+const OC = new THREE.Vector3()
+function modelRects() {
+  const out = []
+  const R = props.insets || {}
+  const area = (S.W - (R.left || 0) - (R.right || 0)) * (S.H - (R.top || 0) - (R.bottom || 0))
+  for (const [id, x] of S.plant.devices) {
+    if (!x.box || x.box.isEmpty() || x.d.type === 'workshop' || (S.v2 && x.d.label_mode === 'none')) continue
+    const { min: a, max: b } = x.box
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, behind = false
+    for (const px of [a.x, b.x]) for (const py of [a.y, b.y]) for (const pz of [a.z, b.z]) {
+      OC.set(px, py, pz).project(S.camera)
+      if (OC.z >= 1) { behind = true; break }
+      const sx = (OC.x + 1) / 2 * S.W, sy = (1 - OC.y) / 2 * S.H
+      x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy)
+    }
+    if (behind || x1 < 0 || x0 > S.W || y1 < 0 || y0 > S.H) continue
+    if ((x1 - x0) * (y1 - y0) > area * 0.3) continue   // 镜头贴得很近的大件（特写主角）：避不开，不算
+    // 轴对齐盒的 8 角投影比实际轮廓宽（斜视角的空角），四边各收 8%
+    const ix = (x1 - x0) * 0.08, iy = (y1 - y0) * 0.08
+    out.push({ id, r: [x0 + ix, y0 + iy, x1 - ix, y1 - iy] })
+  }
+  return out
+}
 function layoutLabels() {
   if (!S.plant || !labelLayer.value) return
   const camPos = S.camera.position
@@ -553,6 +593,9 @@ function layoutLabels() {
     const hw = compact ? hh * 100 / 512 : hh * t.g.aspect
     placed.push([cx - hw - 6, cy - hh - 6, cx + hw + 6, cy + hh + 6])   // 外扩 6 px：标签不贴着刻度牌
   }
+  // 设备模型本身也是障碍物（11-12：全景里 C-02 的紧凑标签压在 C-01 机身上）：每台设备的世界包围盒投影成屏幕矩形；
+  // 标签自己的设备、同一宿主的件、把它装在里面的容器（货架 / 配电箱 / 导轨）、房间 / 墙、占画面很大的盒子不算
+  const obs = modelRects()
   const lines = []
   for (const it of items) {
     const { w, h } = it.lb
@@ -561,7 +604,10 @@ function layoutLabels() {
     const below = [[0, h + 24], [-90, h + 24], [90, h + 24], [0, h + 60]], right = [[w / 2 + 18, h / 2 + 10], [w / 2 + 18, h / 2 + 40], [w / 2 + 18, h / 2 - 20]]
     // 两侧（与锚点同高）：上方几档都被相邻标签占住时（C-01 / C-02 这类斜排的机组）往旁边让，不压在一起
     const side = [[-w / 2 - 16, h / 2 + 10], [w / 2 + 16, h / 2 + 10]]
-    const cands = it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]
+    // 远处候选（带引线）：近处都压着别的标签或机身时，把标签引到空处
+    const far = [[-w / 2 - 60, -40], [w / 2 + 60, -40], [0, -140], [-w / 2 - 60, -90], [w / 2 + 60, -90], [-w - 40, 20], [w + 40, 20], [0, -200], [-w / 2 - 110, -150], [w / 2 + 110, -150]]
+    const cands = [...(it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]), ...far]
+    const skip = obstSkip(it.id)
     const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4, maxX = S.W - (R.right || 0) - w - 4
     for (const [dx, dy] of cands) {
       // 先夹回可见区（不进 KPI 条 / 底部字幕 / 侧边栏）再算重叠，免得夹回后叠在一起
@@ -569,6 +615,7 @@ function layoutLabels() {
       const rect = [x0, y0, x0 + w, y0 + h]
       let o = Math.hypot(x0 + w / 2 - it.ax - dx, y0 + h + 10 - it.ay - dy) * 2   // 被夹回的位置略扣分
       for (const q of placed) o += 4 * Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 8) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 8)   // 标签间至少留 8 px
+      for (const q of obs) if (!skip.has(q.id)) o += 2 * Math.max(0, Math.min(rect[2], q.r[2]) - Math.max(rect[0], q.r[0]) + 4) * Math.max(0, Math.min(rect[3], q.r[3]) - Math.max(rect[1], q.r[1]) + 4)   // 机身留 4 px
       if (rect[1] < (R.top || 0) || rect[0] < 0 || rect[2] > S.W - (R.right || 0)) o += w * h * 0.5
       if (o < bestO) { bestO = o; best = rect }
       if (o === 0) break

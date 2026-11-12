@@ -201,14 +201,26 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .login-btn:disabled{opacity:.6;cursor:default}
 .kpi-value.kpi-wait{font-size:20px;line-height:34px;color:var(--muted);font-weight:500}
 
-/* 数据 / 展示模式切换 */
-.mode-seg{display:inline-flex;border:1px solid var(--line);padding:2px;gap:2px}
-.mode-seg button{height:24px;padding:0 10px;font-size:12px;color:var(--ink-2)}
-.mode-seg button[aria-pressed=true]{background:var(--track);color:var(--ink-1);font-weight:500}
-[data-theme="light"] .mode-seg{border-radius:7px;background:var(--soft)}
-[data-theme="light"] .mode-seg button{border-radius:5px}
-[data-theme="light"] .mode-seg button[aria-pressed=true]{background:var(--panel);box-shadow:0 0 0 1px var(--line)}
-[data-theme="dark"] .mode-seg{border-radius:2px}
+/* 数据 / 展示模式切换：主按钮（强调色描边 + 图标），悬停填充 */
+.mode-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px 0 11px;flex-shrink:0;white-space:nowrap;
+  font-size:13px;font-weight:600;letter-spacing:.02em;color:var(--series-1);border:1px solid var(--series-1);border-radius:6px;
+  background:color-mix(in srgb,var(--series-1) 12%,transparent);transition:background .15s,color .15s,box-shadow .15s}
+.mode-btn:hover{background:var(--series-1);color:#fff;box-shadow:0 2px 10px color-mix(in srgb,var(--series-1) 35%,transparent)}
+.mode-btn:active{transform:translateY(1px)}
+.mode-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--series-1) 55%,transparent);outline-offset:2px}
+.mode-ic{width:17px;height:17px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.mode-btn-c{width:36px;height:36px;padding:0}
+.mode-btn-back{color:var(--ink-1);border-color:var(--axisline);background:transparent}
+.mode-btn-back:hover{background:var(--track);color:var(--ink-1);box-shadow:none}
+[data-theme="light"] .mode-btn{background:color-mix(in srgb,var(--series-1) 7%,#fff)}
+[data-theme="light"] .mode-btn:hover{background:var(--series-1)}
+[data-theme="light"] .mode-btn-back{background:transparent}
+[data-theme="light"] .mode-btn-back:hover{background:var(--track)}
+.top .mode-icon{display:none}
+@media (max-width:600px){.top .mode-full{display:none}.top .mode-icon{display:inline-flex}}
+/* 卡片右上角的小号版本（总览工艺流程「展示模式」） */
+.mode-btn-sm{margin-left:auto;height:28px;padding:0 10px 0 8px;font-size:12px;gap:5px;border-radius:5px}
+.mode-btn-sm .mode-ic{width:15px;height:15px}
 /* 窄屏菜单 */
 .mmenu{display:none;position:relative}
 .mmenu-btn{width:40px;height:40px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);border-radius:6px}
@@ -218,7 +230,7 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .mmenu-row+.mmenu-row{border-top:1px solid var(--line)}
 .mmenu-row small{color:var(--muted);font-size:12px}
 .mmenu-row .site{order:0;padding-left:0;border-left:0}
-.mmenu-row .site-btn,.mmenu-row .theme-btn,.mmenu-row .user-btn,.mmenu-row .mode-seg button{min-height:40px}
+.mmenu-row .site-btn,.mmenu-row .theme-btn,.mmenu-row .user-btn{min-height:40px}
 .mmenu-row .site-pop{left:auto;right:0;max-width:calc(100vw - 40px)}
 .mmenu-row .theme-label,.mmenu-row .user-name{display:inline!important}
 /* 页头放不下站点 / 模式 / 主题 / 账号时收进菜单（11-12：以前 900 px，1024–1440 宽页头撑出横向滚动条） */
@@ -288,3 +300,5 @@ html,body{overflow-x:clip}
   .tabbar{position:fixed!important;left:0;right:0;bottom:0;height:calc(64px + env(safe-area-inset-bottom));padding-bottom:calc(10px + env(safe-area-inset-bottom))}
   .app{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
 }
+/* 手机页头：展示模式图标按钮常驻后，「网关在线」只留状态点（文字仍在无障碍树里），菜单按钮不被挤出屏幕 */
+@media (max-width:440px){.top .meta{gap:8px}.top .live{font-size:0;gap:0}}

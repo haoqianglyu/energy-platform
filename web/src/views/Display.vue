@@ -235,6 +235,23 @@ onBeforeUnmount(() => {
   .dsp .sim-wm{position:fixed}
 }
 @media (max-width:420px){.dsp-kpi:nth-child(4) .num{font-size:15px}}
+/* 手机竖屏：标题 + KPI 固定在最上（2 × 2 紧凑格，名称左、数值右），舞台在下方占满剩余高度、在舞台内滚动
+   （以前 dsp-top 在 DOM 里排在舞台后面，sticky 不生效，一打开顶上看不到标题和指标） */
+@media (max-width:759px) and (orientation:portrait){
+  .dsp{display:flex;flex-direction:column;overflow:hidden}
+  .dsp-top{order:-1;position:relative;flex:none;gap:6px;padding:8px 60px 8px 12px}
+  .dsp-kpis{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+  .dsp-kpi{display:flex;align-items:baseline;justify-content:space-between;gap:6px;padding:5px 8px}
+  .dsp-kpi small{flex-shrink:1;min-width:0;text-overflow:ellipsis}
+  .dsp-kpi>div{flex-shrink:0;white-space:nowrap}
+  .dsp-kpi .num,.dsp-kpi:nth-child(4) .num{font-size:18px}
+  .dsp-weak .num{font-size:15px}
+  .dsp-u{font-size:11px}
+  .dsp-banner{order:0;flex:none}
+  .dsp-stage{order:1;flex:1;min-height:0;position:relative;overflow:auto;overscroll-behavior:contain}
+  .dsp-legend{order:2;flex:none;margin:6px 12px 10px}
+  .dsp-note{order:3;position:static;margin:0 12px 8px}
+}
 /* 手机横屏：标题和 4 个指标压成一行，工艺图按 viewBox 等比缩放到全宽（不再横向拖动、不裁设备） */
 @media (max-height:499px) and (orientation:landscape){
   .dsp{display:flex;flex-direction:column;overflow:hidden}

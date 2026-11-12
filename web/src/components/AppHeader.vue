@@ -30,7 +30,8 @@ const simulated = computed(() => !!overview.value?.site?.simulated)
       <span v-if="pending" class="live pending" title="本站测点均未接入，网关还没有上报过数据"><i aria-hidden="true"></i>等待接入</span>
       <span v-else-if="dataSource !== 'error'" class="live" :class="{ off: online === false }"><i aria-hidden="true"></i>{{ online === false ? '网关离线' : online ? '网关在线' : '连接中' }}</span>
       <span class="clock num">{{ ymdhms(now) }}</span>
-      <ModeToggle class="wide-only" />
+      <ModeToggle class="mode-full" />
+      <ModeToggle class="mode-icon" compact />
       <ThemeToggle class="wide-only" />
       <UserMenu class="wide-only" />
       <MobileMenu />

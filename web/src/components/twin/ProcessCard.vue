@@ -24,7 +24,7 @@ onBeforeUnmount(() => mq.removeEventListener('change', onMq))
 <template>
   <section class="panel p-proc">
     <div class="ph"><h2>工艺流程</h2><span class="ph-sub">{{ pending ? '等待接入 · 设备显示离线（未接入）' : '实时 · 1 s 刷新 · 点设备看详情' }}</span>
-      <router-link class="ph-link" :to="{ name: 'display', query: { station: stationId } }">展示模式</router-link></div>
+      <router-link class="mode-btn mode-btn-sm" :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"><svg class="mode-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 6v8L10 17.8 3 14V6z" /><path d="M3 6l7 3.8L17 6M10 9.8v8" /></svg>展示模式</router-link></div>
     <div class="proc-body">
       <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
