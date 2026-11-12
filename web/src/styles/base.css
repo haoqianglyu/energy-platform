@@ -227,8 +227,9 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 }
 /* 手机：文字 ≥ 12px、可点区域 ≥ 40px、无横向滚动 */
 @media (max-width:600px){
-  html,body{overflow-x:hidden}
-  .app{overflow-x:hidden}
+  /* clip 而不是 hidden：hidden 会让 .app / body 变成滚动容器，顶部摘要条的 sticky 就失效 */
+  html,body{overflow-x:clip}
+  .app{overflow-x:clip}
   .top{flex-wrap:nowrap}
   .brand b{font-size:14px}
   :root[data-theme] .kpi-sub,:root[data-theme] .kpi-label,:root[data-theme] .al-desc,:root[data-theme] .al-ack,:root[data-theme] .tb-head,:root[data-theme] .w-name small,:root[data-theme] .w-val,:root[data-theme] .w-axis,:root[data-theme] .w-note,:root[data-theme] .ph-sub,:root[data-theme] .mc-spec,:root[data-theme] .mc-foot,:root[data-theme] .tag-est,:root[data-theme] .seg button,:root[data-theme] .meta,:root[data-theme] .unit{font-size:12px}
