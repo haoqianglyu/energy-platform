@@ -72,8 +72,10 @@ function tankBar(dev, d, H) {
 const TANK = { h: { w: 44, h: 160 }, v: { w: 40, h: 124 } }
 const sel = (id) => emit('select', id)
 const onKey = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
-const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.label}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? '，告警：' + x.alarm.title : ''}`
+const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${stLabel(x.v.label)}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? '，告警：' + x.alarm.title : ''}`
 // 按像素宽度截断 / 换行（tw() 估算文字宽度）
+// 模拟站：设备状态「实测」显示为「模拟」，与「模拟信号」徽标一致
+const stLabel = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const fitText = (s, px) => { if (!s) return s; if (tw(s) <= px) return s; let t = s; while (t.length > 1 && tw(t + '…') > px) t = t.slice(0, -1); return t + '…' }
 const wrapName = (s, px) => { if (!s || tw(s) <= px) return [s]; let a = s; while (a.length > 1 && tw(a) > px) a = a.slice(0, -1); const b = s.slice(a.length); return [a, fitText(b, px)] }
 // 居中文字贴图边时往里挪，左右各留 ≥ 24px（Fable 10：CP-01 首字被左缘裁掉）
@@ -163,8 +165,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <template v-if="x.card">
           <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="5" />
           <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
-          <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(x.v.label, 8))" :y="-x.n.h / 2 + 18" />
-          <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(x.v.label, 8) }}</text>
+          <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(stLabel(x.v.label), 8))" :y="-x.n.h / 2 + 18" />
+          <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(stLabel(x.v.label), 8) }}</text>
           <text v-for="(ln, li) in wrapName(x.dev.name, x.n.w - 28)" :key="li" class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41 + li * 15"><title>{{ x.dev.name }}</title>{{ ln }}</text>
           <g v-for="(r, i) in cardRows(x)" :key="r.k" :transform="`translate(0,${-x.n.h / 2 + 64 + (wrapName(x.dev.name, x.n.w - 28).length - 1) * 15 + i * 16})`">
             <!-- 数值右对齐到固定位置、单位放固定宽度列左对齐（11-12）：卡内各行数字右边缘对齐 -->
@@ -214,15 +216,15 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
             <path class="tw-eq-l" d="M-24,-14 L26,-7 M-24,14 L26,7" />
             <text class="tw-tag" y="45" text-anchor="middle">{{ x.dev.tag || x.dev.id }} · {{ kw(x.dev) }} {{ x.dev.drive_name }}</text>
             <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-64" :y="58" />
-            <text class="tw-st" :class="`tw-c-${x.v.cls}`" x="-56" y="62">{{ short(x.v.label, 7) }}</text>
+            <text class="tw-st" :class="`tw-c-${x.v.cls}`" x="-56" y="62">{{ short(stLabel(x.v.label), 7) }}</text>
             <text class="tw-val-s" x="70" y="62" text-anchor="end">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> kW</tspan></text>
           </template>
           <template v-else>
             <!-- 纵向（手机）：位号一行、功率一行，状态、读数，下面是机器 -->
             <text class="tw-tag" y="-60" text-anchor="middle">{{ x.dev.tag || x.dev.id }}</text>
             <text class="tw-tag-s" y="-46" text-anchor="middle">{{ kw(x.dev) }}{{ x.dev.drive === 'vsd' ? ' 变频' : '' }}</text>
-            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-tw(short(x.v.label, 5)) / 2 - 4" :y="-31" />
-            <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-tw(short(x.v.label, 5)) / 2 + 4" y="-27">{{ short(x.v.label, 5) }}</text>
+            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="-tw(short(stLabel(x.v.label), 5)) / 2 - 4" :y="-31" />
+            <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-tw(short(stLabel(x.v.label), 5)) / 2 + 4" y="-27">{{ short(stLabel(x.v.label), 5) }}</text>
             <text class="tw-val-s" y="-11" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit"> kW</tspan></text>
             <circle class="tw-eq" :class="`tw-eqc-${x.v.cls}`" cy="22" r="22" />
             <path class="tw-eq-l" d="M-19,12 L20,17 M-19,32 L20,27" />
@@ -267,11 +269,11 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
             <text class="tw-tag" :y="TANK.h.h / 2 + 18" text-anchor="middle">{{ x.dev.tag }} · {{ x.dev.name }}<tspan v-if="x.dev.volume_m3 >= 0.1" class="tw-tag-s"> · {{ x.dev.volume_m3 }} m³</tspan></text>
             <template v-if="x.pv">
               <text class="tw-val" :y="TANK.h.h / 2 + 40" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
-              <g :transform="`translate(${-(tw(K('measured')) + 10 + 22 + tw(x.v.label)) / 2},${TANK.h.h / 2 + 58})`">
+              <g :transform="`translate(${-(tw(K('measured')) + 10 + 22 + tw(stLabel(x.v.label))) / 2},${TANK.h.h / 2 + 58})`">
                 <rect class="tw-k" :class="{ 'tw-k-sim': simStation }" x="0" y="-9" :width="tw(K('measured')) + 10" height="17" rx="2" />
                 <text class="tw-k-t" :x="(tw(K('measured')) + 10) / 2" y="4">{{ K('measured') }}</text>
                 <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="tw(K('measured')) + 22" :y="0" />
-                <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="tw(K('measured')) + 30" y="4">{{ x.v.label }}</text>
+                <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="tw(K('measured')) + 30" y="4">{{ stLabel(x.v.label) }}</text>
               </g>
             </template>
             <text v-else class="tw-nopt" :y="TANK.h.h / 2 + 38" text-anchor="middle">无测点</text>
@@ -283,7 +285,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
               <text class="tw-val" :x="-TANK.v.w / 2 - 12" y="0" text-anchor="end">{{ fmtVal(x.pv) }}</text>
               <text class="tw-unit" :x="-TANK.v.w / 2 - 12" y="15" text-anchor="end">MPa(G)</text>
               <text class="tw-lbl" :x="-TANK.v.w / 2 - 12" y="30" text-anchor="end">{{ K('measured') }}</text>
-              <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-TANK.v.w / 2 - 12" y="46" text-anchor="end">{{ x.v.label }}</text>
+              <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-TANK.v.w / 2 - 12" y="46" text-anchor="end">{{ stLabel(x.v.label) }}</text>
             </template>
             <text v-else class="tw-nopt" :x="-TANK.v.w / 2 - 12" y="6" text-anchor="end">无测点</text>
           </template>
@@ -375,7 +377,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
           <text class="tw-lbl" :x="o === 'h' ? -24 : -x.n.w / 2 + 46" y="-6">{{ x.dev.name }}</text>
           <text class="tw-val-s" :x="o === 'h' ? -24 : -x.n.w / 2 + 46" y="9">
             <tspan v-for="(v, i) in x.d?.values || []" :key="v.key">{{ i ? ' · ' : '' }}{{ fmtVal(v) }} {{ v.unit }}</tspan>
-            <tspan v-if="!(x.d?.values || []).some((v) => v.value != null)" class="tw-nopt"> {{ x.v.label }}</tspan>
+            <tspan v-if="!(x.d?.values || []).some((v) => v.value != null)" class="tw-nopt"> {{ stLabel(x.v.label) }}</tspan>
           </text>
         </template>
       </g>

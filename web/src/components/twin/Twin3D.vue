@@ -476,7 +476,7 @@ function renderLabel(lb, d) {
   if (dev.type !== 'workshop') {
     if (!dev.has_points) body = '<span class="tw3-nopt">无测点</span>'
     else {
-      body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label)}</span>`
+      body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label === '实测' && simStation.value ? '模拟' : v.label)}</span>`
       if (pv) body += `<span class="tw3-v"><span class="num">${esc(fmtVal(pv))}</span> <small>${esc(pv.unit || '')}</small><em class="tw-kb tw-kb-${pv.kind}">${esc(kindShort(pv.kind, simStation.value))}</em></span>`
     }
   }

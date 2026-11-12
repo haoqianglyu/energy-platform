@@ -1,4 +1,5 @@
 <script setup>
+import { simStation } from '../../twin/sim.js'
 // 点选设备后的侧边栏（2D / 3D 共用）：实时值（每个值带 实测 / 估算 / 示意 徽标）、近 1 h 曲线、诊断、告警。
 // 桌面：右侧浮层；手机（≤ 600px）：底部抽屉；手机横屏：右侧全高。
 // - 曲线、诊断、告警同一套状态判定（config/diag.yaml:state，live.diag.thresholds）和同一个统计窗口
@@ -204,7 +205,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
     <div class="tws-body">
       <div v-if="v.label" class="tws-state" :class="`tws-st-${v.cls}`">
-        <span class="tws-dot" :class="`tws-ic-${v.icon}`" aria-hidden="true"></span><b>{{ v.label }}</b>
+        <span class="tws-dot" :class="`tws-ic-${v.icon}`" aria-hidden="true"></span><b>{{ v.label === '实测' && simStation ? '模拟' : v.label }}</b>
         <small v-if="d?.basis">{{ d.basis }}</small>
       </div>
 
