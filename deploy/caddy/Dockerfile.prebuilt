@@ -1,0 +1,5 @@
+# 杭州机用：前端在开发机先 build（deploy.sh 里 npm run build，产物 web/dist 随 rsync 上传），这里只拷进 Caddy 镜像。
+# 原因：杭州机拉不到 node 基础镜像（Docker Hub 不通、镜像站拉 node 卡住）。香港仍用 deploy/caddy/Dockerfile（容器内构建）。
+FROM caddy:2.11.9-alpine
+COPY deploy/caddy/Caddyfile /etc/caddy/Caddyfile
+COPY web/dist /srv/dist

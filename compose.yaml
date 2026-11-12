@@ -93,7 +93,7 @@ services:
   caddy:
     build:   # 含前端构建（web/ → /srv/dist）；国内机在 .env 里设 NPM_REGISTRY（npmmirror）
       context: .
-      dockerfile: deploy/caddy/Dockerfile
+      dockerfile: ${CADDY_DOCKERFILE:-deploy/caddy/Dockerfile}   # 杭州：deploy/caddy/Dockerfile.prebuilt（前端在开发机 build）
       args:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     image: newco-caddy:dev

@@ -19,8 +19,9 @@ set -eu
 TARGET=${1:-${TARGET:-cn}}
 case "$TARGET" in
   cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234
-      D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/' ;;
-  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_MIRRORS='' ;;
+      D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
+      PREBUILT_WEB=1 ;;   # 杭州拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
+  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
   *) echo "未知目标 $TARGET（cn | hk）" >&2; exit 2 ;;
 esac
 HOST=${HOST:-$D_HOST}
@@ -29,7 +30,14 @@ SERVER_IP=${SERVER_IP:-$D_IP}
 RESTART_SIM=${RESTART_SIM:-0}
 echo "部署目标：$TARGET → $HOST（https://$SITE_DOMAIN，$SERVER_IP）"
 cd "$(dirname "$0")/.."
-rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules --exclude web/dist --exclude .venv ./ "$HOST":/opt/newco/
+if [ "$PREBUILT_WEB" = 1 ]; then
+  (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build)
+  DIST_EXCLUDE=''
+else
+  DIST_EXCLUDE='--exclude web/dist'
+fi
+# shellcheck disable=SC2086
+rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv ./ "$HOST":/opt/newco/
 ssh "$HOST" "RESTART_SIM=$RESTART_SIM ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco

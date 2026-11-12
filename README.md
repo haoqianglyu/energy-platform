@@ -18,11 +18,19 @@ api (FastAPI，只读账号) ── caddy :80 ── 浏览器（前端 web/dist
 
 ## 怎么起
 
-服务器：`ssh newco-hk`，代码在 `/opt/newco`（由开发机 rsync 过去，服务器上不放 .git）。
+服务器（11-12 起杭州为主，代码都在 `/opt/newco`，由开发机 rsync 过去，服务器上不放 .git）：
+
+| 目标 | ssh | 地址 | 说明 |
+|---|---|---|---|
+| `cn`（默认，主） | `newco-cn`（121.196.41.234，阿里云轻量杭州 2C4G，科希家账号） | https://iot.cosyhome.com.cn | 已备案；阿里云解析 A 记录；Caddy 自动签 Let's Encrypt |
+| `hk`（备用） | `newco-hk`（47.82.96.199，阿里云轻量香港，个人账号） | https://iot.haoqianglyu.com | Cloudflare 仅 DNS；2026-12-12 到期不续 |
 
 ```bash
 # 开发机上，一键同步 + 构建 + 启动（首次会自动生成 /opt/newco/.env，随机密码，权限 600）
-sh scripts/deploy.sh
+sh scripts/deploy.sh            # 杭州（默认）
+sh scripts/deploy.sh hk         # 香港备用
+# 只部署已提交的代码（工作区有别人未提交的改动时）：
+git worktree add /tmp/newco-head HEAD && sh /tmp/newco-head/scripts/deploy.sh; git worktree remove /tmp/newco-head
 
 # 或者在服务器上手动
 cd /opt/newco
@@ -30,6 +38,13 @@ sh scripts/init-secrets.sh                      # 只在 .env 不存在时生成
 docker compose up -d --build                    # 起哪些模拟由 .env 的 COMPOSE_PROFILES 决定（见下）
 ```
 
+- deploy.sh 按目标机往 `.env` 写 `SITE_DOMAIN` / `SERVER_IP`（Caddyfile 用 `{$SITE_DOMAIN}`，IP 访问 302 跳域名）；杭州另写
+  `PIP_INDEX_URL`（阿里云 PyPI）/ `NPM_REGISTRY`（npmmirror），镜像构建走国内源。
+- 杭州机 Docker Hub 直连不通：`/etc/docker/daemon.json` 配了 registry-mirrors（docker.1ms.run、docker.m.daocloud.io）；
+  `node:24.22.2-alpine3.23` 镜像站拉不动，是从香港 `docker save` 传过来的。升级基础镜像版本时先在杭州 `docker pull` 试，不行再从香港 / 本地传。
+- 杭州机初始化（11-12）：apt 升级、TZ Asia/Shanghai、Docker CE（阿里云源）、ufw 22/80/443/8883、fail2ban（sshd，nftables）、
+  unattended-upgrades、只允许密钥登录（`/etc/ssh/sshd_config.d/99-newco-hardening.conf`）。
+- 杭州机数据是重新预灌的（14 天模拟历史，`scripts/sim-history.sh fill …`），没有从香港搬库。
 - `.env` 只在服务器上，不进 git；字段见 `.env.example`。改密码后要 `docker compose up -d --force-recreate`；
   数据库账号密码只在**首次初始化数据卷**时写入，之后改需要 `ALTER ROLE`。
 - 前端在 caddy 镜像构建时编译（`deploy/caddy/Dockerfile`：node 构建阶段 `npm ci && npm run build`），服务器不需要装 Node。
@@ -44,8 +59,8 @@ docker compose up -d --build                    # 起哪些模拟由 .env 的 CO
 
 | 地址 | 内容 |
 |---|---|
-| http://47.82.96.199/ | 看板前端 v1（web/，总览页） |
-| http://47.82.96.199/verify.html | 第 1 周链路验证页（纯 HTML + ECharts CDN，每 2 s 刷新） |
+| https://iot.cosyhome.com.cn/ | 看板前端（web/，总览页）；香港备用 https://iot.haoqianglyu.com/ |
+| https://iot.cosyhome.com.cn/verify.html | 第 1 周链路验证页（纯 HTML + ECharts CDN，每 2 s 刷新） |
 | `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me` | 登录（会话 cookie）/ 退出 / 当前用户、角色、管辖范围。**除 login 和 `/api/health` 外所有 `/api/*` 未登录返回 401**；同一 IP 或用户名 5 min 内失败 10 次 → 429 |
 | `/api/overview` | 总览（前端用，格式见 web/README.md）；含 `diag`（近 1 h / 今日指标）、`waste`（每年浪费估算）、今日 `alarms` |
 | `POST /api/alarms/{id}/ack` | 告警确认（记确认时间和确认人） |
