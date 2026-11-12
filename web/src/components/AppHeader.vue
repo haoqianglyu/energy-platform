@@ -6,6 +6,7 @@ import { ymdhms } from '../format.js'
 import { dataSource } from '../api/client.js'
 import SiteSelector from './SiteSelector.vue'
 import ThemeToggle from './ThemeToggle.vue'
+import UserMenu from './UserMenu.vue'
 const online = computed(() => overview.value?.gateway?.online)
 </script>
 
@@ -17,11 +18,12 @@ const online = computed(() => overview.value?.gateway?.online)
       <router-link v-for="n in NAV" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}</router-link>
     </nav>
     <div class="meta">
-      <span v-if="dataSource === 'mock'" class="mock-badge" role="status" title="后端 /api 不可用，当前显示前端内置模拟数据（每 30 s 重试后端）"><i aria-hidden="true"></i>模拟数据</span>
+      <span v-if="dataSource === 'mock'" class="mock-badge" role="status" title="本地开发：后端 /api 不可用，当前显示前端内置模拟数据（每 30 s 重试后端）"><i aria-hidden="true"></i>模拟数据</span>
+      <span v-else-if="dataSource === 'error'" class="mock-badge err-badge" role="status" title="后端 /api 暂时不可用，数据停止更新，自动重试中"><i aria-hidden="true"></i>连接中断</span>
       <span class="live" :class="{ off: online === false }"><i aria-hidden="true"></i>{{ online === false ? '网关离线' : online ? '网关在线' : '连接中' }}</span>
       <span class="clock num">{{ ymdhms(now) }}</span>
       <ThemeToggle />
-      <span class="user">管理员</span>
+      <UserMenu />
     </div>
   </header>
 </template>

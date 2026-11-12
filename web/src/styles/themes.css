@@ -80,6 +80,17 @@
 [data-theme="dark"] .al-ack{color:var(--muted);font-size:11px}
 [data-theme="dark"] .al-ack button{background:transparent;border:1px solid var(--axisline);color:var(--ink-1);padding:1px 8px;border-radius:2px;font-size:11px}
 [data-theme="dark"] .placeholder .panel{min-height:240px}
+[data-theme="dark"] .user-btn{color:var(--ink-1)}
+[data-theme="dark"] .avatar{border:1px solid var(--axisline);border-radius:2px;color:var(--ink-1);background:var(--track)}
+[data-theme="dark"] .user-pop{border-radius:2px}
+/* 登录页（A）：深色面板、直角、顶部状态条、等宽小标题 */
+[data-theme="dark"] .login-card{border-radius:2px;border-top:2px solid var(--series-1);padding:28px 26px 26px}
+[data-theme="dark"] .login-brand h1{letter-spacing:.04em}
+[data-theme="dark"] .login-sub{font-size:12px;letter-spacing:.08em}
+[data-theme="dark"] .field span{letter-spacing:.08em}
+[data-theme="dark"] .field input{border-color:var(--line);border-radius:2px;background:var(--inset)}
+[data-theme="dark"] .login-btn{background:var(--series-1);color:#fff;border-radius:2px;letter-spacing:.12em}
+[data-theme="dark"] .login-btn:hover:not(:disabled){background:#4a95ec}
 @media (max-width:600px){
   [data-theme="dark"] .top{margin-bottom:12px}
   [data-theme="dark"] .site{border-left:0;padding-left:0;font-size:12px}
@@ -114,7 +125,17 @@
 [data-theme="light"] .tabs a.on{color:var(--ink-1);background:var(--soft);font-weight:500}
 [data-theme="light"] .meta{color:var(--muted);font-size:12px}
 [data-theme="light"] .theme-btn{border-radius:6px}
-[data-theme="light"] .user{width:26px;height:26px;border-radius:50%;background:var(--soft);border:1px solid var(--line);font-size:0}
+[data-theme="light"] .user-btn{color:var(--ink-2)}
+[data-theme="light"] .user-btn:hover{color:var(--ink-1)}
+[data-theme="light"] .avatar{width:26px;height:26px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--ink-1)}
+[data-theme="light"] .user-pop{border-radius:8px}
+[data-theme="light"] .user-pop-item{border-radius:5px}
+/* 登录页（B）：白卡片、圆角、细边框、黑色主按钮 */
+[data-theme="light"] .login-page{background:var(--soft)}
+[data-theme="light"] .login-card{border-radius:12px;padding:32px 28px 28px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.06)}
+[data-theme="light"] .field input{border-color:var(--line);border-radius:8px;background:var(--panel)}
+[data-theme="light"] .login-btn{background:var(--ink-1);color:#fff;border-radius:8px}
+[data-theme="light"] .login-btn:hover:not(:disabled){background:#2b2b2a}
 [data-theme="light"] .grid{padding:0 24px 20px}
 [data-theme="light"] .placeholder{padding:0 24px 20px}
 [data-theme="light"] .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}

@@ -1,22 +1,30 @@
 // API 客户端。接口约定见 web/README.md。
-// 后端不可用（网络错误、非 2xx、返回的不是 JSON、超时）时自动切到内置模拟数据，
-// 并在模拟模式下每 30 s 探测一次后端，恢复后自动切回。
+// - 401（未登录 / 会话过期）→ 通知 auth.js 跳登录页。
+// - 后端不可用（网络错误、非 2xx、返回的不是 JSON、超时）：
+//     本地开发（import.meta.env.DEV）→ 切到内置模拟数据，模拟模式下每 30 s 探测一次后端，恢复后自动切回；
+//     线上构建 → 不回退到模拟数据（避免看到假数据），抛错，页头显示「连接中断」，下一轮轮询自动重试。
 import { ref } from 'vue'
-import { mockOverview, mockSeries, mockAck } from './mock.js'
+import { notifyUnauthorized } from '../auth.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const TIMEOUT_MS = 2500
 const REPROBE_MS = 30000
+const MOCK_ENABLED = import.meta.env.DEV
+// 模拟数据模块只在开发时加载，线上构建里不会打包进去
+const mock = MOCK_ENABLED ? import('./mock.js') : null
 
-/** 'probing' | 'live' | 'mock' */
+/** 'probing' | 'live' | 'mock' | 'error' */
 export const dataSource = ref('probing')
 let lastProbe = 0
 
-async function getJSON(path) {
+class Unauthorized extends Error {}
+
+async function request(path, init = {}) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS)
   try {
-    const res = await fetch(BASE + path, { signal: ctl.signal, headers: { Accept: 'application/json' } })
+    const res = await fetch(BASE + path, { credentials: 'same-origin', ...init, signal: ctl.signal, headers: { Accept: 'application/json', ...(init.headers || {}) } })
+    if (res.status === 401) { notifyUnauthorized(); throw new Unauthorized('HTTP 401') }
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()
@@ -25,24 +33,26 @@ async function getJSON(path) {
   }
 }
 
-// 统一入口：先试后端，失败就用 mock。
+// 统一入口：先试后端；失败时开发环境用 mock，线上直接抛错。
 async function call(livePath, mockFn) {
   const now = Date.now()
-  if (dataSource.value === 'mock' && now - lastProbe < REPROBE_MS) return mockFn()
+  if (MOCK_ENABLED && dataSource.value === 'mock' && now - lastProbe < REPROBE_MS) return mockFn(await mock)
   try {
     lastProbe = now
-    const data = await getJSON(livePath)
+    const data = await request(livePath)
     dataSource.value = 'live'
     return data
   } catch (e) {
-    if (dataSource.value !== 'mock') console.info('[api] 后端不可用，改用模拟数据：', e.message)
+    if (e instanceof Unauthorized) throw e
+    if (!MOCK_ENABLED) { dataSource.value = 'error'; throw e }
+    if (dataSource.value !== 'mock') console.info('[api] 后端不可用，改用模拟数据（仅本地开发）：', e.message)
     dataSource.value = 'mock'
-    return mockFn()
+    return mockFn(await mock)
   }
 }
 
 /** GET /api/overview */
-export const getOverview = () => call('/overview', mockOverview)
+export const getOverview = () => call('/overview', (m) => m.mockOverview())
 
 /**
  * GET /api/points/{point_id}/series?minutes=60[&since=<ms>]
@@ -51,28 +61,21 @@ export const getOverview = () => call('/overview', mockOverview)
 export function getSeries(pointId, minutes = 60, since = null) {
   const q = new URLSearchParams({ minutes: String(minutes) })
   if (since != null) q.set('since', String(since))
-  return call(`/points/${encodeURIComponent(pointId)}/series?${q}`, () => mockSeries(pointId, minutes, since))
+  return call(`/points/${encodeURIComponent(pointId)}/series?${q}`, (m) => m.mockSeries(pointId, minutes, since))
 }
 
 /**
- * 告警确认：POST /api/alarms/{id}/ack（1a 无鉴权，后端记确认时间）。
+ * 告警确认：POST /api/alarms/{id}/ack（后端记确认时间和确认人）。
  * 模拟模式下只在前端记一下（反映到 mock overview）。返回 true = 成功。
  */
 export async function ackAlarm(id) {
-  if (dataSource.value === 'mock') { mockAck(id); return true }
-  const ctl = new AbortController()
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS)
+  if (MOCK_ENABLED && dataSource.value === 'mock') { (await mock).mockAck(id); return true }
   try {
-    const res = await fetch(`${BASE}/alarms/${encodeURIComponent(id)}/ack`, {
-      method: 'POST', signal: ctl.signal, headers: { Accept: 'application/json' },
-    })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await request(`/alarms/${encodeURIComponent(id)}/ack`, { method: 'POST' })
     return true
   } catch (e) {
     console.warn('[api] 告警确认失败：', e.message)
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
 

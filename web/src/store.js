@@ -19,4 +19,9 @@ export function startPolling() {
   tick()
   timer = setInterval(tick, 1000)
 }
+export function stopPolling() {
+  clearInterval(timer)
+  timer = null
+  overview.value = null
+}
 export function refreshNow() { busy = false; tick() }

@@ -6,7 +6,12 @@ GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
-POST /api/alarms/{id}/ack         告警确认（1a 无鉴权，只记 ack 时间）
+POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
+POST /api/auth/login              {"username","password"} → 设置会话 cookie；失败 401，限流 429
+POST /api/auth/logout             删除会话、清 cookie
+GET  /api/auth/me                 当前用户名、角色、管辖范围
+
+鉴权：除 /api/auth/login 和 /api/health 外，所有 /api/* 都要有效会话 cookie，否则 401（见 newco/auth.py）。
 
 后台任务（newco/diag_task.py，api 进程内的线程）：每 60 s 诊断计算写 diag_result，每 10 s 评估告警写 alarm。
 环境变量 DIAG_WORKER=0 可关闭（例如以后 api 起多个副本时只留一个跑）。
@@ -21,8 +26,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
+from . import auth
 from .diag_task import Worker
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
@@ -55,6 +64,109 @@ async def lifespan(_app):
 
 # 公网可访问的验证页，不开 /docs
 app = FastAPI(title="newco api", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+# =====================================================================
+# 登录 / 会话
+# =====================================================================
+PUBLIC_PATHS = {"/api/auth/login", "/api/health"}
+limiter = auth.FailLimiter()
+
+
+def _session_user(token: str | None) -> dict | None:
+    if not token or len(token) > 200:
+        return None
+    with pool.connection() as c:
+        r = c.execute(
+            "SELECT u.id, u.login, u.display_name, u.tenant_id FROM auth_session s JOIN users u ON u.id = s.user_id "
+            "WHERE s.token_hash = %s AND s.expires_at > now() AND u.status = 'active'",
+            (auth.token_hash(token),)).fetchone()
+    return None if r is None else {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and path not in PUBLIC_PATHS:
+        user = await run_in_threadpool(_session_user, request.cookies.get(auth.COOKIE))
+        if user is None:
+            return JSONResponse({"detail": "not authenticated"}, status_code=401)
+        request.state.user = user
+    return await call_next(request)
+
+
+def _me(c, user: dict) -> dict:
+    rows = c.execute(
+        "SELECT us.role, r.name, us.tenant_id, t.name, o.name, st.code, st.name FROM user_scopes us "
+        "JOIN roles r ON r.code = us.role LEFT JOIN tenant t ON t.id = us.tenant_id "
+        "LEFT JOIN org_unit o ON o.id = us.org_unit_id LEFT JOIN station st ON st.id = us.station_id "
+        "WHERE us.user_id = %s ORDER BY us.id", (user["id"],)).fetchall()
+    scopes = []
+    for role, role_name, tid, tname, ou, st_code, st_name in rows:
+        if role == "platform_admin":
+            kind, label = "platform", "全部（整个平台）"
+        elif st_code:
+            kind, label = "station", f"{tname} / {st_name}"
+        elif ou:
+            kind, label = "org_unit", f"{tname} / {ou}（含下级）"
+        else:
+            kind, label = "tenant", f"{tname}（整个租户）"
+        scopes.append({"role": role, "role_name": role_name, "kind": kind, "tenant_id": tid,
+                       "org_unit": ou, "station": st_code, "label": label})
+    return {"username": user["login"], "display_name": user["display_name"], "tenant_id": user["tenant_id"],
+            "roles": sorted({s["role"] for s in scopes}), "scopes": scopes}
+
+
+class LoginBody(BaseModel):
+    username: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/auth/login")
+def login(body: LoginBody, request: Request):
+    ip, uname = auth.client_ip(request), body.username.strip()
+    keys = (("ip", ip), ("user", uname.lower()))
+    wait = limiter.retry_after(*keys)
+    if wait:
+        return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
+                            headers={"Retry-After": str(wait)})
+    with pool.connection() as c:
+        r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
+                      "WHERE login = %s AND status = 'active'", (uname,)).fetchone()
+        ok = auth.verify_password(r[4] if r else None, body.password)
+        if not ok:
+            limiter.fail(*keys)
+            return JSONResponse({"detail": "invalid username or password"}, status_code=401)
+        limiter.reset(("user", uname.lower()))
+        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+        token = auth.new_token()
+        c.execute("DELETE FROM auth_session WHERE expires_at < now()")
+        c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
+                  "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
+                  (auth.token_hash(token), user["id"], auth.SESSION_HOURS * 3600, ip))
+        c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
+        me = _me(c, user)
+    resp = JSONResponse(me)
+    resp.set_cookie(auth.COOKIE, token, max_age=int(auth.SESSION_HOURS * 3600), path="/",
+                    httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
+    return resp
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    token = request.cookies.get(auth.COOKIE)
+    if token:
+        with pool.connection() as c:
+            c.execute("DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(token),))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE, path="/", httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
+    return resp
+
+
+@app.get("/api/auth/me")
+def me(request: Request):
+    with pool.connection() as c:
+        return _me(c, request.state.user)
 
 
 @app.get("/api/health")
@@ -400,11 +512,13 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
 
 
 @app.post("/api/alarms/{alarm_id}/ack")
-def ack_alarm(alarm_id: int):
-    """确认告警（幂等：已确认的返回原确认时间）。1a 无鉴权，acked_by 留空；1b 接登录后记用户。"""
+def ack_alarm(alarm_id: int, request: Request):
+    """确认告警（幂等：已确认的返回原确认时间和确认人）。"""
     with pool.connection() as c:
-        row = c.execute("UPDATE alarm SET acked_at = coalesce(acked_at, now()), updated_at = now() "
-                        "WHERE id = %s AND tenant_id = %s RETURNING id, acked_at", (alarm_id, TENANT)).fetchone()
+        row = c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
+                        "acked_at = coalesce(acked_at, now()), updated_at = now() "
+                        "WHERE id = %s AND tenant_id = %s RETURNING id, acked_at",
+                        (request.state.user["login"], alarm_id, TENANT)).fetchone()
     if row is None:
         raise HTTPException(404, f"unknown alarm {alarm_id}")
     with _cache_lock:

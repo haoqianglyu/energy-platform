@@ -5,3 +5,4 @@ psycopg-pool==3.2.7
 fastapi==0.121.1
 uvicorn==0.38.0
 PyYAML==6.0.3
+argon2-cffi==25.1.0

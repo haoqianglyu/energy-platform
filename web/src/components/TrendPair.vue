@@ -140,6 +140,7 @@ function trim(arr, from) {
 }
 
 async function append() {
+  if (!dataP.length && !dataW.length) return loadAll() // 首次加载失败（后端暂不可用）→ 重新整段加载
   const my = gen
   const lastP = dataP.at(-1)?.[0] ?? null
   const lastW = dataW.at(-1)?.[0] ?? null
@@ -166,8 +167,8 @@ onMounted(async () => {
     if (narrow !== wasNarrow) { wasNarrow = narrow; renderFull() }
   })
   ro.observe(elP.value)
-  await loadAll()
-  timer = setInterval(append, 2000)
+  await loadAll().catch((e) => console.warn('[trend]', e.message))
+  timer = setInterval(() => append().catch((e) => console.warn('[trend]', e.message)), 2000)
 })
 onBeforeUnmount(() => {
   gen++ // 让未返回的请求作废

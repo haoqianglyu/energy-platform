@@ -5,7 +5,7 @@ Vue 3 + Vite + ECharts + vue-router（hash 路由）。设计稿：深色 = 方�
 ```bash
 cd web
 npm install
-npm run dev                                   # http://localhost:5173 ，无后端 → 自动用内置模拟数据
+npm run dev                                   # http://localhost:5173 ，无后端 → 模拟用户 + 内置模拟数据
 VITE_API_TARGET=http://localhost:8000 npm run dev   # 把 /api 代理到后端
 npm run build                                 # 产物在 web/dist/
 ```
@@ -16,7 +16,11 @@ npm run build                                 # 产物在 web/dist/
 
 ## 数据源与回退
 
-`src/api/client.js` 统一取数。请求失败（网络错误、非 2xx、`content-type` 不是 JSON、2.5 s 超时）时切到 `src/api/mock.js` 的内置模拟数据，页头显示黄色「模拟数据」标；模拟模式下每 30 s 重试一次后端，成功就自动切回。
+`src/api/client.js` 统一取数。**只在本地开发（`npm run dev`）**：请求失败（网络错误、非 2xx、`content-type` 不是 JSON、2.5 s 超时）时切到 `src/api/mock.js` 的内置模拟数据，页头显示黄色「模拟数据」标；模拟模式下每 30 s 重试一次后端，成功就自动切回。线上构建不回退（mock.js 不打包），失败时页头显示红色「连接中断」，下一轮轮询自动重试。
+
+## 登录
+
+`src/auth.js`：会话在 HttpOnly cookie 里，用 `GET /api/auth/me` 判断是否登录。路由守卫：未登录访问任何页面 → `#/login?redirect=<原页面>`，登录后回原页面；任何接口返回 401 → 跳登录页。右上角显示用户名，点开有「退出登录」。登录页 `src/views/Login.vue`，A/B 两套主题样式在 themes.css。本地开发后端不可用时 `/auth/me` 给模拟用户 `dev`。
 
 模拟数据：3 台 37 kW 定频机，1# 常加载（主机）、2# 在 0.65 / 0.75 MPa 之间加卸载（调节）、3# 备用停机；储气罐压力 0.65–0.75 MPa 锯齿。1 s 步长，从昨天 0 点推演到当前时间（用于「较昨日同时段」），种子固定。
 

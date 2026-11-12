@@ -108,7 +108,7 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 /* ===== 手机 ===== */
 @media (max-width:600px){
   .top{height:auto;padding:12px 16px;flex-wrap:wrap;gap:6px 12px}
-  .tabs,.user,.clock{display:none}
+  .tabs,.user-name,.user .caret,.clock{display:none}
   .brand{flex:1}
   .site{order:3}
   .meta{gap:10px}
@@ -130,3 +130,30 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
   .ph-sub{display:none}
   .placeholder{padding:0 12px 16px}
 }
+
+/* 用户菜单（页头右上角） */
+.user{position:relative}
+.user-btn{display:inline-flex;align-items:center;gap:6px;height:28px;color:inherit}
+.avatar{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;font-size:11px;font-weight:600;flex-shrink:0}
+.user-pop{position:absolute;top:calc(100% + 6px);right:0;min-width:200px;padding:6px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.18);z-index:30;white-space:normal}
+.user-pop-head{display:flex;flex-direction:column;gap:2px;padding:6px 8px 8px;border-bottom:1px solid var(--line);margin-bottom:4px;color:var(--ink-1)}
+.user-pop-head small{color:var(--muted);font-size:11px}
+.user-pop-item{display:block;width:100%;padding:7px 8px;text-align:left;color:var(--ink-1)}
+.user-pop-item:hover{background:var(--track)}
+.err-badge{background:var(--st-crit);color:#fff}
+.err-badge i{background:#fff}
+
+/* 登录页：居中卡片 */
+.login-page{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;position:relative;background:var(--page)}
+.login-theme{position:absolute;top:16px;right:16px}
+.login-card{width:100%;max-width:360px;display:flex;flex-direction:column;background:var(--panel);border:1px solid var(--line)}
+.login-brand{display:flex;align-items:center;gap:10px}
+.login-brand h1{font-size:17px;font-weight:600;color:var(--ink-1)}
+.login-sub{color:var(--muted);margin:6px 0 22px}
+.field{display:flex;flex-direction:column;gap:6px;margin-bottom:14px}
+.field span{font-size:12px;color:var(--ink-2)}
+.field input{height:38px;padding:0 12px;font:inherit;font-size:14px;color:var(--ink-1);background:var(--page);border:1px solid var(--axisline);outline:0}
+.field input:focus{border-color:var(--series-1);box-shadow:0 0 0 2px color-mix(in srgb,var(--series-1) 25%,transparent)}
+.login-error{min-height:20px;margin:-2px 0 10px;font-size:12px;color:var(--st-crit)}
+.login-btn{height:40px;font-size:14px;font-weight:600}
+.login-btn:disabled{opacity:.6;cursor:default}

@@ -1,0 +1,68 @@
+// 登录状态。会话在 HttpOnly cookie 里（前端读不到），用 GET /api/auth/me 判断是否已登录。
+// 本地开发（import.meta.env.DEV）后端不可用时给一个模拟用户，配合 api/client.js 的模拟数据回退；线上没有这条路。
+import { ref } from 'vue'
+
+const BASE = import.meta.env.VITE_API_BASE || '/api'
+const DEV = import.meta.env.DEV
+
+/** null = 未登录 / 未知；否则 { username, display_name, roles, scopes, mock? } */
+export const user = ref(null)
+let checked = false
+let onUnauthorized = () => {}
+
+/** main.js 注入：收到 401 时怎么跳登录页（避免 auth ↔ router 循环引用） */
+export function setUnauthorizedHandler(fn) { onUnauthorized = fn }
+
+/** 任何接口返回 401 时调用：清掉本地用户，跳登录页 */
+export function notifyUnauthorized() {
+  user.value = null
+  onUnauthorized()
+}
+
+async function post(path, body) {
+  return fetch(BASE + path, {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: body == null ? undefined : JSON.stringify(body),
+  })
+}
+
+/** 确认登录状态（路由守卫用）。返回 user 或 null */
+export async function ensureUser() {
+  if (user.value) return user.value
+  try {
+    const res = await fetch(BASE + '/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) user.value = await res.json()
+    else if (res.status !== 401 && DEV) user.value = devUser()
+    else user.value = null
+  } catch {
+    user.value = DEV ? devUser() : null
+  }
+  checked = true
+  return user.value
+}
+
+const devUser = () => ({ username: 'dev', display_name: '本地开发（模拟数据）', roles: ['platform_admin'], scopes: [], mock: true })
+
+/** 登录。成功返回 null，失败返回给用户看的错误文字 */
+export async function login(username, password) {
+  let res
+  try {
+    res = await post('/auth/login', { username, password })
+  } catch {
+    return '无法连接服务器，请稍后再试'
+  }
+  if (res.ok) { user.value = await res.json(); checked = true; return null }
+  if (res.status === 401) return '用户名或密码错误'
+  if (res.status === 429) {
+    const s = Number(res.headers.get('Retry-After')) || 300
+    return `失败次数过多，请 ${Math.ceil(s / 60)} 分钟后再试`
+  }
+  if (res.status === 422) return '请输入用户名和密码'
+  return `登录失败（HTTP ${res.status}）`
+}
+
+export async function logout() {
+  try { await post('/auth/logout') } catch { /* 无论如何都清本地状态 */ }
+  user.value = null
+}

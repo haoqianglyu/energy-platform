@@ -3,6 +3,8 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import App from './App.vue'
 import Overview from './views/Overview.vue'
 import Placeholder from './views/Placeholder.vue'
+import Login from './views/Login.vue'
+import { ensureUser, setUnauthorizedHandler } from './auth.js'
 import { NAV } from './nav.js'
 import './theme.js'
 import './styles/base.css'
@@ -12,9 +14,24 @@ import './styles/themes.css'
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    { path: '/login', name: 'login', component: Login, meta: { title: '登录', public: true } },
     ...NAV.map((n) => ({ path: n.path, name: n.name, component: n.name === 'overview' ? Overview : Placeholder, meta: { title: n.title } })),
     { path: '/:p(.*)*', redirect: '/' },
   ],
+})
+// 未登录访问任何页面 → 登录页（?redirect= 记住原页面，登录后回去）
+router.beforeEach(async (to) => {
+  const u = await ensureUser()
+  if (to.name === 'login' && u) return '/'
+  if (to.meta.public) return true
+  if (!u) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
+  return true
+})
+// 接口返回 401（会话过期 / 被登出）→ 登录页，回来后仍到当前页
+setUnauthorizedHandler(() => {
+  const cur = router.currentRoute.value
+  if (cur.name === 'login') return
+  router.replace({ name: 'login', query: cur.fullPath === '/' ? {} : { redirect: cur.fullPath } })
 })
 router.afterEach((to) => { document.title = `${to.meta.title || ''} · 空压站 AI 节能平台` })
 

@@ -43,8 +43,9 @@ docker compose up -d                            # 不带 profile：只起云端�
 |---|---|
 | http://47.82.96.199/ | 看板前端 v1（web/，总览页） |
 | http://47.82.96.199/verify.html | 第 1 周链路验证页（纯 HTML + ECharts CDN，每 2 s 刷新） |
+| `POST /api/auth/login`、`POST /api/auth/logout`、`GET /api/auth/me` | 登录（会话 cookie）/ 退出 / 当前用户、角色、管辖范围。**除 login 和 `/api/health` 外所有 `/api/*` 未登录返回 401**；同一 IP 或用户名 5 min 内失败 10 次 → 429 |
 | `/api/overview` | 总览（前端用，格式见 web/README.md）；含 `diag`（近 1 h / 今日指标）、`waste`（每年浪费估算）、今日 `alarms` |
-| `POST /api/alarms/{id}/ack` | 告警确认（1a 无鉴权，只记确认时间） |
+| `POST /api/alarms/{id}/ack` | 告警确认（记确认时间和确认人） |
 | `/api/points/{device:key}/series?minutes=60[&since=ms]` | 单测点时序，自动降采样；`site:p_total` = 全站总功率（虚拟点） |
 | `/api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10` | 多测点原始时序（验证页用） |
 | `/api/latest`、`/api/points`、`/api/stations`、`/api/health` | 最新值 / 测点清单 / 站列表 / 健康检查 |
@@ -62,6 +63,14 @@ docker compose exec db psql -U postgres -d newco
 docker run --rm newco-app:dev python -m unittest discover -s tests   # 单元测试
 sh scripts/migrate.sh             # 已有数据卷补跑 40 以后的表结构脚本（deploy.sh 会自动跑）
 ```
+
+## 登录（1b）
+
+- 初始账号 `admin`（platform_admin，管辖范围 = 整个平台）。密码来自服务器 `.env` 的 `ADMIN_INITIAL_PASSWORD`，
+  `scripts/seed-admin.sh`（deploy.sh 自动跑）在 api 镜像里算 argon2id 哈希后写库；只在 admin 尚无密码时写，明文不进 git。
+- 会话 cookie `newco_session`：HttpOnly、Secure、SameSite=Lax，12 h（`SESSION_HOURS`）。代码在 `newco/auth.py` + `newco/api.py`。
+- 失败限流计数在 api 进程内存（单副本；重启清零）；登录成功清该用户名的计数。
+- 其他演示账号（platform-admin / demo-admin / demo-operator）仍无密码，不能登录；数据接口暂未按管辖范围过滤（目前只有一个站）。
 
 ## 诊断与告警（1a）
 
@@ -112,10 +121,11 @@ deploy/
   db/init/20-roles.sh        业务账号（非 owner）：newco_ingest 读写、newco_api 只读
   db/init/30-seed.sql        演示数据
   db/init/40-diag-alarm.sql  诊断/告警表（幂等；api 账号只对这三张表有写权限）
+  db/init/50-auth.sql        登录会话表 + api 读用户/权限表的授权（幂等）
   mosquitto/                 mosquitto.conf、acl、entrypoint.sh（启动时由环境变量生成密码文件）
   caddy/                     Caddyfile、Dockerfile（含前端构建）
 web/                         前端（Vue 3 + Vite，另见 web/README.md）；web/public/verify.html 为验证页
-scripts/                     deploy.sh（开发机）、init-secrets.sh（服务器）
+scripts/                     deploy.sh（开发机）、init-secrets.sh / migrate.sh / seed-admin.sh（服务器）
 tests/                       单元测试：编解码往返、4/12/20 mA 验收点、FC 白名单
 ```
 
@@ -160,7 +170,8 @@ tenant（客户/集团）
 | `telemetry` | 1 天分块；8 天后压缩（segmentby tenant_id, point_id）；保留 90 天 |
 | `ingest_batch` | 去重表（普通表），主键 `(gateway_id, session_uuid, seq_from)` |
 | `roles` | `platform_admin` / `tenant_admin` / `site_manager` / `operator` / `viewer` |
-| `users` | `tenant_id` 为空 = 平台侧账号；`password_hash` 暂为空（不能登录，鉴权以后做） |
+| `users` | `tenant_id` 为空 = 平台侧账号；`password_hash` 为 argon2id，为空则不能登录 |
+| `auth_session` | 登录会话：cookie 里是随机 token，表里只存 SHA-256；12 h 过期，退出登录删行 |
 | `user_scopes` | `(user_id, role, org_unit_id 或 station_id)`，一人可多条。`org_unit_id` 表示该节点及其所有下级；两者都空 = 整个租户（platform_admin 则为整个平台，且 tenant_id 必须为空） |
 
 演示数据（`30-seed.sql`）：

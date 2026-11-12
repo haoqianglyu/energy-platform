@@ -31,6 +31,7 @@ services:
       - ./deploy/db/init/20-roles.sh:/docker-entrypoint-initdb.d/20-roles.sh:ro
       - ./deploy/db/init/30-seed.sql:/docker-entrypoint-initdb.d/30-seed.sql:ro
       - ./deploy/db/init/40-diag-alarm.sql:/docker-entrypoint-initdb.d/40-diag-alarm.sql:ro   # 已有数据卷用 scripts/migrate.sh 补跑
+      - ./deploy/db/init/50-auth.sql:/docker-entrypoint-initdb.d/50-auth.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -69,6 +70,8 @@ services:
     command: ["uvicorn", "newco.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     environment:
       DB_PASSWORD: ${API_DB_PASSWORD:?}
+      SESSION_HOURS: ${SESSION_HOURS:-12}     # 会话有效期
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 线上走 HTTPS，cookie 带 Secure
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m
