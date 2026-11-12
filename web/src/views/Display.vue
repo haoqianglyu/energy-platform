@@ -175,8 +175,8 @@ onBeforeUnmount(() => {
 .dsp-name{font-size:22px;font-weight:600;letter-spacing:.04em}
 .dsp-path{font-size:13px;color:var(--ink-2);margin-top:3px}
 .dsp-sim{position:static;margin-top:10px}
-.dsp-kpis{display:flex;gap:14px;flex-wrap:wrap;pointer-events:none}
-.dsp-kpi{background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:4px;padding:10px 18px 12px;min-width:200px;backdrop-filter:blur(6px)}
+.dsp-kpis{display:flex;gap:14px;flex:1;min-width:0;pointer-events:none}   /* 4 卡铺满标题和菜单之间（Fable 11） */
+.dsp-kpi{flex:1 1 0;min-width:0;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:4px;padding:10px 18px 12px;backdrop-filter:blur(6px)}
 .dsp-kpi small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2)}
 .dsp-kpi .num{font-size:48px;font-weight:500;line-height:1.1;letter-spacing:-0.02em}
 .dsp-u{font-size:16px;color:var(--muted);margin-left:6px}
@@ -206,9 +206,10 @@ onBeforeUnmount(() => {
   .dsp-side{position:absolute;top:var(--dsp-side-top,170px);right:18px;bottom:16px;height:auto;max-height:calc(100% - 186px);width:380px}
 }
 @media (max-width:1280px){
-  .dsp-kpi{min-width:150px;padding:8px 12px}
+  .dsp-kpi{padding:8px 12px}
   .dsp-kpi .num{font-size:40px}
   .dsp-top{flex-direction:column;gap:10px}
+  .dsp-kpis{align-self:stretch}
 }
 /* 窄屏 / 手机：全屏 2D，页面滚动 */
 @media (max-width:759px),(max-height:499px){

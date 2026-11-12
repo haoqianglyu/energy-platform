@@ -106,9 +106,9 @@ const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != n
 export const getRealtime = (stationId) => request(`/realtime?${qs({ station_id: stationId })}`, { timeoutMs: 8000 })
 /** GET /api/history/points?station_id= */
 export const getHistoryPoints = (stationId) => request(`/history/points?${qs({ station_id: stationId })}`, { timeoutMs: 8000 })
-/** GET /api/history?station_id=&points=&range=|start=&end= */
-export const getHistory = (stationId, points, { range, start, end } = {}) =>
-  request(`/history?${qs({ station_id: stationId, points: points.join(','), range, start, end })}`, { timeoutMs: 20000 })
+/** GET /api/history?station_id=&points=&range=|start=&end=[&bucket=]（bucket 只会让粒度变粗） */
+export const getHistory = (stationId, points, { range, start, end, bucket } = {}) =>
+  request(`/history?${qs({ station_id: stationId, points: points.join(','), range, start, end, bucket })}`, { timeoutMs: 20000 })
 /** GET /api/alarms?station_id=|all&status=&severity=&since= */
 export const getAlarms = (params) => request(`/alarms?${qs(params)}`, { timeoutMs: 8000 })
 export const getAlarm = (id) => request(`/alarms/${encodeURIComponent(id)}`, { timeoutMs: 15000 })

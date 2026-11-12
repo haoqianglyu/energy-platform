@@ -495,55 +495,67 @@ export function defaultPositions(layout) {
 }
 
 /**
- * 储气罐悬浮刻度牌（面向镜头的 Sprite）：刻度、加载–卸载浅蓝带、低于下限红区、超上限黄区、末端最低需求线、当前值。
- * 返回 { sprite, update(p, state) }；贴图 / 材质登记在 kit 里。
+ * 储气罐悬浮刻度牌（面向镜头的 Sprite）：刻度、加载–卸载浅蓝带、低于下限红区、超上限黄区、当前值。
+ * 返回 { sprite, aspect, update(p, state), setCompact(bool) }；贴图 / 材质登记在 kit 里。
+ * 字号：贴图上最小字 28 px（屏上牌高 ≥ GAUGE_FULL_PX − 15 回差时仍 ≥ 12 px）；牌在屏上更小时 setCompact(true) 只画色柱、不画字（Fable 11）。
  */
+export const GAUGE_FULL_PX = 245
 export function tankGauge(kit, band, { title = '', colors = {} } = {}) {
-  const W = 256, H = 512
+  const W = 320, H = 512
   const cv = document.createElement('canvas')
   cv.width = W; cv.height = H
   const t = kit.T(new THREE.CanvasTexture(cv))
   t.colorSpace = THREE.SRGBColorSpace
   const m = kit.M(new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false }))
   const sprite = new THREE.Sprite(m)
-  sprite.scale.set(0.78, 1.56, 1)
+  const aspect = W / H
+  sprite.scale.set(1.56 * aspect, 1.56, 1)
   const C = { panel: 'rgba(17,22,27,0.86)', ink: '#e8eaec', muted: '#9aa3ab', pressure: '#4a95ee', band: 'rgba(74,149,238,0.28)',
     crit: '#d03b3b', warn: '#fab219', track: '#232a31', ...colors }
   const [lo, hi] = band.scale || [band.low_mpa - 0.05, band.high_mpa + 0.05]
-  const top = 92, bot = H - 40, x0 = 112, bw = 34
-  const y = (p) => bot - ((Math.min(hi, Math.max(lo, p)) - lo) / (hi - lo)) * (bot - top)
-  let last = ''
-  function update(p, state) {
-    const key = `${p == null ? '-' : p.toFixed(3)}|${state}`
+  let p = null, state = null, compact = false, last = ''
+  function draw() {
+    const key = `${p == null ? '-' : p.toFixed(3)}|${state}|${compact}`
     if (key === last) return
     last = key
     const g = cv.getContext('2d')
     g.clearRect(0, 0, W, H)
+    // 精简：只留色柱（居中，上下撑满）；完整：标题 + 当前值 + 色柱 + 两侧刻度
+    const top = compact ? 24 : 128, bot = compact ? H - 24 : H - 58, bw = compact ? 56 : 30, x0 = compact ? (W - bw) / 2 : 100
+    const y = (v) => bot - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * (bot - top)
     g.fillStyle = C.panel
-    g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 14); g.fill()
-    g.fillStyle = C.muted; g.font = '500 24px "PingFang SC",sans-serif'; g.fillText(title, 18, 36)
-    g.fillStyle = C.ink; g.font = '600 40px "JetBrains Mono",ui-monospace,monospace'
-    g.fillText(p == null ? '—' : p.toFixed(3), 18, 78)
-    g.fillStyle = C.muted; g.font = '20px "JetBrains Mono",ui-monospace,monospace'; g.fillText('MPa', 168, 78)
+    g.beginPath()
+    if (compact) g.roundRect(x0 - 22, 6, bw + 44, H - 12, 12); else g.roundRect(4, 4, W - 8, H - 8, 16)
+    g.fill()
+    if (!compact) {
+      g.fillStyle = C.muted; g.font = '500 30px "PingFang SC",sans-serif'; g.fillText(title, 20, 42)
+      g.fillStyle = C.ink; g.font = '600 52px "JetBrains Mono",ui-monospace,monospace'
+      g.fillText(p == null ? '—' : p.toFixed(3), 20, 100)
+      g.fillStyle = C.muted; g.font = '28px "JetBrains Mono",ui-monospace,monospace'; g.fillText('MPa', 196, 100)
+    }
     g.fillStyle = C.track; g.fillRect(x0, top, bw, bot - top)
     g.globalAlpha = 0.35; g.fillStyle = C.crit; g.fillRect(x0, y(band.low_mpa), bw, bot - y(band.low_mpa))
     g.fillStyle = C.warn; g.fillRect(x0, top, bw, y(band.high_mpa) - top); g.globalAlpha = 1
     g.fillStyle = C.band; g.fillRect(x0 - 8, y(band.unload_mpa), bw + 16, y(band.load_mpa) - y(band.unload_mpa))
-    if (p != null) { g.fillStyle = state === 'LOW' ? C.crit : state === 'HIGH' ? C.warn : C.pressure; g.fillRect(x0 + 8, y(p), bw - 16, bot - y(p)) }
-    g.font = '19px "JetBrains Mono",ui-monospace,monospace'
+    const pad = Math.round(bw * 0.24)
+    if (p != null) { g.fillStyle = state === 'LOW' ? C.crit : state === 'HIGH' ? C.warn : C.pressure; g.fillRect(x0 + pad, y(p), bw - 2 * pad, bot - y(p)) }
+    g.font = '28px "JetBrains Mono",ui-monospace,monospace'
     const tick = (v, txt, col, left) => {
-      g.strokeStyle = col; g.lineWidth = 2; g.beginPath(); g.moveTo(x0 - 10, y(v)); g.lineTo(x0 + bw + 10, y(v)); g.stroke()
+      g.strokeStyle = col; g.lineWidth = compact ? 4 : 2; g.beginPath(); g.moveTo(x0 - 10, y(v)); g.lineTo(x0 + bw + 10, y(v)); g.stroke()
+      if (compact) return
       g.fillStyle = col === C.pressure ? C.ink : C.muted
-      g.textAlign = left ? 'right' : 'left'; g.fillText(txt, left ? x0 - 14 : x0 + bw + 14, y(v) + 6); g.textAlign = 'left'
+      g.textAlign = left ? 'right' : 'left'; g.fillText(txt, left ? x0 - 14 : x0 + bw + 12, y(v) + 10); g.textAlign = 'left'
     }
     // 启停式小机：设定线叫「停机 / 启机」（band.unload_label / load_label），螺杆机叫「卸 / 加」
-    tick(band.unload_mpa, `${band.unload_label?.[0] || '卸'} ${band.unload_mpa.toFixed(2)}`, C.pressure, false)
-    tick(band.load_mpa, `${band.load_label?.[0] || '加'} ${band.load_mpa.toFixed(2)}`, C.pressure, false)
+    tick(band.unload_mpa, `${band.unload_label?.[0] || '卸'}${band.unload_mpa.toFixed(2)}`, C.pressure, false)
+    tick(band.load_mpa, `${band.load_label?.[0] || '加'}${band.load_mpa.toFixed(2)}`, C.pressure, false)
     tick(band.high_mpa, `${band.high_mpa.toFixed(2)}`, C.warn, true)
     tick(band.low_mpa, `${band.low_mpa.toFixed(2)}`, C.crit, true)
-    if (p != null) { g.fillStyle = C.ink; g.beginPath(); g.moveTo(x0 - 4, y(p)); g.lineTo(x0 - 22, y(p) - 10); g.lineTo(x0 - 22, y(p) + 10); g.fill() }
-    g.fillStyle = C.muted; g.font = '17px "PingFang SC",sans-serif'; g.fillText('设定值 人工录入', 18, H - 14)
+    if (p != null) { const a = compact ? 16 : 10; g.fillStyle = C.ink; g.beginPath(); g.moveTo(x0 - 4, y(p)); g.lineTo(x0 - 4 - 2 * a, y(p) - a); g.lineTo(x0 - 4 - 2 * a, y(p) + a); g.fill() }
+    if (!compact) { g.fillStyle = C.muted; g.font = '28px "PingFang SC",sans-serif'; g.fillText('设定值 人工录入', 20, H - 18) }
     t.needsUpdate = true
   }
-  return { sprite, update }
+  const update = (v, st) => { p = v; state = st; draw() }
+  const setCompact = (c) => { if (c !== compact) { compact = c; draw() } }
+  return { sprite, aspect, update, setCompact }
 }

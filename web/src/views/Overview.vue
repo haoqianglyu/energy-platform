@@ -137,8 +137,20 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     <!-- 工艺图卡片桌面上整行宽：按 1:1 显示，图上文字不小于 12px（以前挤在左栏里缩到约 9px） -->
     <ProcessCard />
 
+    <!-- 桌面两栏同高（11-12 强哥）：接入清单放左栏曲线下方（多列），曲线卡伸高补齐到右栏（浪费估算 + 告警）高度 -->
     <div class="col-main">
       <TrendPair />
+      <section v-if="pending || simulated" class="panel p-devs">
+        <div class="ph"><h2 style="white-space:nowrap">接入清单</h2><router-link class="ph-link" to="/realtime">实时监控 ›</router-link></div>
+        <p class="dev-intro">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p>
+        <ul class="dev-list">
+          <li v-for="d in devices" :key="d.code">
+            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.model }}{{ d.points.length ? ` · ${d.points.length} 测点` : '' }}</small></span>
+              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
+            <!-- 每台设备一行（Fable 视觉审 4）：测点明细在实时监控页 -->
+          </li>
+        </ul>
+      </section>
     </div>
 
     <div class="col-side">
@@ -195,17 +207,6 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
           </li>
         </ul>
       </section>
-      <section v-if="pending || simulated" class="panel p-devs">
-        <div class="ph"><h2 style="white-space:nowrap">接入清单</h2><router-link class="ph-link" to="/realtime">实时监控 ›</router-link></div>
-        <p class="dev-intro">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p>
-        <ul class="dev-list">
-          <li v-for="d in devices" :key="d.code">
-            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.model }}{{ d.points.length ? ` · ${d.points.length} 测点` : '' }}</small></span>
-              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
-            <!-- 每台设备一行（Fable 视觉审 4）：测点明细在实时监控页 -->
-          </li>
-        </ul>
-      </section>
     </div>
   </main>
 </template>
@@ -222,4 +223,16 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 .p-ss .tag-est{margin-left:4px}
 .dev-sim{color:var(--unload)}
 @media (max-width:600px){.p-ss{order:3}.p-devs{order:6}}
+/* 桌面：两栏拉成同高，左栏曲线卡吃掉多余高度（图表随 ResizeObserver 重排）；接入清单在宽左栏里排多列 */
+@media (min-width:601px){
+  .grid{align-items:stretch}
+  .col-main>.p-trend{flex:1 1 auto;display:flex;flex-direction:column}
+  .col-main>.p-trend>.tb{flex:1 1 150px;min-height:0}
+  .col-main>.p-trend>.tb-x{flex-grow:1.15}
+  .col-main>.p-trend .chart-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
+  .col-main>.p-trend .chart{flex:1;min-height:150px;max-height:440px;height:auto}
+  .col-main>.p-trend .tb-x .chart{min-height:172px}
+  .col-main .dev-list{grid-template-columns:repeat(auto-fill,minmax(360px,1fr));column-gap:40px}
+  .col-main .dev-name>small{white-space:nowrap}
+}
 </style>

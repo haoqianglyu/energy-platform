@@ -14,7 +14,7 @@ import { ref, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { linkFlows, view, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
-import { createKit, buildPlant, tankGauge } from '../../twin/models3d.js'
+import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
 import { buildScene, libStatus } from '../../twin/scene.js'
 import { kindShort, simStation } from '../../twin/sim.js'
@@ -80,11 +80,12 @@ function build() {
     for (const [id, x] of plant.devices) {
       if (x.d.type !== 'tank' || !x.d.has_points || !x.d.band) continue
       const g = tankGauge(S.kit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
-      g.sprite.scale.set(1.05, 2.1, 1)
-      g.sprite.position.set(x.p.x + x.size[0] / 2 + 0.85, 0.35 + x.size[2] * 0.5, x.p.z + 0.35)
+      const gw = 2.1 * g.aspect
+      g.sprite.scale.set(gw, 2.1, 1)
+      g.sprite.position.set(x.p.x + x.size[0] / 2 + 0.3 + gw / 2, 0.35 + x.size[2] * 0.5, x.p.z + 0.35)
       plant.root.add(g.sprite)
       S.tanks.push({ id, g })
-      x.box = x.box.clone().expandByPoint(new THREE.Vector3(g.sprite.position.x + 0.55, g.sprite.position.y + 1.05, g.sprite.position.z))
+      x.box = x.box.clone().expandByPoint(new THREE.Vector3(g.sprite.position.x + gw / 2, g.sprite.position.y + 1.05, g.sprite.position.z))
     }
     // 告警光圈 / 选中地环
     const halo = S.kit.geo('halo', () => new THREE.RingGeometry(0.92, 1, 64))
@@ -130,12 +131,12 @@ function buildV2() {
     const g = tankGauge(S.gaugeKit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
     // 放宿主右后方、留 150 mm 空隙（不和机器 / 软管挤）；全景时隐藏，罐压看标签（layoutLabels）
     const h = Math.max(0.2, unit * 0.22)
-    g.sprite.scale.set(h / 2, h, 1)
+    g.sprite.scale.set(h * g.aspect, h, 1)
     const hb = (x.host ? plant.devices.get(x.host).box : x.box)
-    g.sprite.position.set(hb.max.x + 0.15 + h / 4, hb.min.y + h * 0.5 + 0.02, hb.min.z)
+    g.sprite.position.set(hb.max.x + 0.15 + h * g.aspect / 2, hb.min.y + h * 0.5 + 0.02, hb.min.z)
     plant.root.add(g.sprite)
     S.tanks.push({ id, g })
-    x.box = x.box.clone().expandByPoint(new THREE.Vector3(g.sprite.position.x + h * 0.25, g.sprite.position.y + h / 2, g.sprite.position.z))
+    x.box = x.box.clone().expandByPoint(new THREE.Vector3(g.sprite.position.x + h * g.aspect / 2, g.sprite.position.y + h / 2, g.sprite.position.z))
   }
   // 告警 / 选中：设备包围盒线框（小件挂在墙上 / 导轨上，地环不合适）
   S.boxes = new Map()
@@ -545,7 +546,12 @@ function layoutLabels() {
     const cx = (c.x + 1) / 2 * S.W, cy = (1 - c.y) / 2 * S.H
     const top = tmpV.copy(sp.position).setY(sp.position.y + sp.scale.y / 2).project(S.camera)
     const hh = Math.abs(cy - (1 - top.y) / 2 * S.H)
-    placed.push([cx - hh / 2, cy - hh, cx + hh / 2, cy + hh])
+    // 屏上牌太小（字 < 12 px）只画色柱；带回差免得镜头推拉时来回闪
+    const compact = 2 * hh < GAUGE_FULL_PX - (t.compact ? 0 : 15)
+    t.compact = compact
+    t.g.setCompact(compact)
+    const hw = compact ? hh * 100 / 512 : hh * t.g.aspect
+    placed.push([cx - hw - 6, cy - hh - 6, cx + hw + 6, cy + hh + 6])   // 外扩 6 px：标签不贴着刻度牌
   }
   const lines = []
   for (const it of items) {
@@ -553,14 +559,16 @@ function layoutLabels() {
     let best = null, bestO = Infinity
     // 候选位置：默认在锚点上方；label_side = below / right 的（贴着层板下沿的气路件、带天线的网关）先试下方 / 右侧；都挤时再试另一侧
     const below = [[0, h + 24], [-90, h + 24], [90, h + 24], [0, h + 60]], right = [[w / 2 + 18, h / 2 + 10], [w / 2 + 18, h / 2 + 40], [w / 2 + 18, h / 2 - 20]]
-    const cands = it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below] : OFFS
+    // 两侧（与锚点同高）：上方几档都被相邻标签占住时（C-01 / C-02 这类斜排的机组）往旁边让，不压在一起
+    const side = [[-w / 2 - 16, h / 2 + 10], [w / 2 + 16, h / 2 + 10]]
+    const cands = it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]
     const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4, maxX = S.W - (R.right || 0) - w - 4
     for (const [dx, dy] of cands) {
       // 先夹回可见区（不进 KPI 条 / 底部字幕 / 侧边栏）再算重叠，免得夹回后叠在一起
       const x0 = Math.max(4, Math.min(maxX, it.ax + dx - w / 2)), y0 = Math.max(minY, Math.min(maxY, it.ay + dy - h - 10))
       const rect = [x0, y0, x0 + w, y0 + h]
       let o = Math.hypot(x0 + w / 2 - it.ax - dx, y0 + h + 10 - it.ay - dy) * 2   // 被夹回的位置略扣分
-      for (const q of placed) o += Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 4) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 4)
+      for (const q of placed) o += 4 * Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 8) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 8)   // 标签间至少留 8 px
       if (rect[1] < (R.top || 0) || rect[0] < 0 || rect[2] > S.W - (R.right || 0)) o += w * h * 0.5
       if (o < bestO) { bestO = o; best = rect }
       if (o === 0) break

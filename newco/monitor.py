@@ -113,9 +113,17 @@ def pick_bucket(span_s: float) -> int:
     return 3600
 
 
+COARSE_BUCKETS = (60, 300, 900, 3600)
+
+
+def coarsen_bucket(auto: int, want: int | None) -> int:
+    """客户端可要求更粗的粒度（手机 24 h 用 5 分钟平均）；不在白名单或比自动粒度细时忽略。"""
+    return want if want in COARSE_BUCKETS and want > auto else auto
+
+
 def bucket_label(b: int) -> str:
-    """图上标的聚合粒度：原始值 / 每 1 分钟平均 / 每 15 分钟平均 / 每 1 小时平均。"""
-    return "原始值" if b == 0 else {60: "每 1 分钟平均", 900: "每 15 分钟平均", 3600: "每 1 小时平均"}.get(b, f"每 {b} 秒平均")
+    """图上标的聚合粒度：原始值 / 每 1 分钟平均 / 每 5 分钟平均 / 每 15 分钟平均 / 每 1 小时平均。"""
+    return "原始值" if b == 0 else {60: "每 1 分钟平均", 300: "每 5 分钟平均", 900: "每 15 分钟平均", 3600: "每 1 小时平均"}.get(b, f"每 {b} 秒平均")
 
 
 def gap_threshold_ms(bucket_s: int, expected_interval_s: float | None) -> float:

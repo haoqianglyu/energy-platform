@@ -1169,14 +1169,15 @@ def _parse_range(range_: str | None, start: int | None, end: int | None) -> tupl
 @app.get("/api/history")
 def history(st: StationDep, points: str = Query(..., description="逗号分隔：device:key 或 site:p_total / site:p_tank / site:p_outlet"),
             range: str | None = Query(None, pattern="^(10m|1h|24h|7d|30d)$"),  # noqa: A002
-            start: int | None = Query(None, description="ms"), end: int | None = Query(None, description="ms")):
+            start: int | None = Query(None, description="ms"), end: int | None = Query(None, description="ms"),
+            bucket: int | None = Query(None, description="可选：要求更粗的粒度（秒，60/300/900/3600），只会变粗不会变细；手机 24 h 用 300")):
     """历史曲线：按范围自动选粒度（≤ 2 h 原始；≤ 2 天 1 min；≤ 10 天 15 min；更长 1 h），> 2 h 一律查 telemetry_1m 连续聚合。
     data = [[ms, 均值, 最小, 最大], ...]；缺数处插 [ms, null…] 断点，gaps = 缺数区间；虚拟总功率缺任一电表的格为 null。"""
     refs = [p.strip() for p in points.split(",") if p.strip()]
     if not refs or len(refs) > MAX_SERIES:
         raise HTTPException(400, f"1-{MAX_SERIES} points")
     t0, t1 = _parse_range(range, start, end)
-    bucket = monitor.pick_bucket((t1 - t0).total_seconds())
+    bucket = monitor.coarsen_bucket(monitor.pick_bucket((t1 - t0).total_seconds()), bucket)
     with pool.connection() as c:
         series = history_series(c, st, refs, t0, t1, bucket)
     tz = ZoneInfo(st["tz"])

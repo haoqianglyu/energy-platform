@@ -76,6 +76,13 @@ const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${x.v.l
 // 按像素宽度截断 / 换行（tw() 估算文字宽度）
 const fitText = (s, px) => { if (!s) return s; if (tw(s) <= px) return s; let t = s; while (t.length > 1 && tw(t + '…') > px) t = t.slice(0, -1); return t + '…' }
 const wrapName = (s, px) => { if (!s || tw(s) <= px) return [s]; let a = s; while (a.length > 1 && tw(a) > px) a = a.slice(0, -1); const b = s.slice(a.length); return [a, fitText(b, px)] }
+// 居中文字贴图边时往里挪，左右各留 ≥ 24px（Fable 10：CP-01 首字被左缘裁掉）
+const EDGE = 28
+const edgeDx = (x, s, px = 12) => {
+  const hw = tw(s, px) / 2, L = x.n.x - hw - EDGE, R = g.value.w - EDGE - (x.n.x + hw)
+  return L < 0 ? -L : R < 0 ? R : 0
+}
+const ctlNote = (x) => `${x.dev.tag} · 一期未接入（不读设定值）`
 const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
 // 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
 const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
@@ -358,7 +365,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <template v-else-if="x.dev.type === 'controller'">
           <rect class="tw-eq tw-ctl" x="-45" :y="o === 'h' ? -15 : -26" width="90" height="30" />
           <text class="tw-ctl-t" :y="o === 'h' ? 4 : -7" text-anchor="middle">{{ x.dev.name }}</text>
-          <text class="tw-nopt" :y="o === 'h' ? 30 : 22" text-anchor="middle">{{ x.dev.tag }} · 一期未接入（不读设定值）</text>
+          <text class="tw-nopt" :x="edgeDx(x, ctlNote(x))" :y="o === 'h' ? 30 : 22" text-anchor="middle">{{ ctlNote(x) }}</text>
         </template>
 
         <!-- 传感器 -->

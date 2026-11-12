@@ -46,6 +46,10 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(M.pick_bucket(86400), 60)
         self.assertEqual(M.pick_bucket(7 * 86400), 900)
         self.assertEqual(M.pick_bucket(30 * 86400), 3600)
+        self.assertEqual(M.coarsen_bucket(60, 300), 300)     # 手机 24 h
+        self.assertEqual(M.coarsen_bucket(900, 300), 900)    # 只变粗
+        self.assertEqual(M.coarsen_bucket(60, 7), 60)        # 白名单外忽略
+        self.assertEqual(M.coarsen_bucket(60, None), 60)
 
     def test_gaps(self):
         rows = [[0, 1.0], [1000, 1.0], [60000, 2.0], [61000, 2.0]]

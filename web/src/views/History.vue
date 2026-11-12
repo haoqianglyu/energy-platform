@@ -36,6 +36,7 @@ const mode = ref('split')          // split 分栏 / overlay 叠加
 const drawer = ref(false)
 const el = ref(null)
 let chart = null, ro = null, gen = 0
+const narrowMq = window.matchMedia('(max-width:600px)')
 
 const PALETTE = ['--q-pressure', '--q-power', '--q-flow', '--unload', '--waste-leak', '--series-1']
 const colorOf = (id) => cssVar(PALETTE[Math.max(0, selected.value.findIndex((s) => s.id === id)) % PALETTE.length])
@@ -99,6 +100,7 @@ async function load() {
   const r = rng.value
   const fixed = ['10m', '1h', '24h', '7d', '30d'].includes(r.key)
   const q = fixed ? { range: r.key } : r.key === 'custom' ? { start: r.start, end: r.end } : quickRange(r.key)   // 快捷项每次按当前时间重算
+  if (r.key === '24h' && narrowMq.matches) q.bucket = 300   // 手机 24 h：1 440 点挤在 ~330 px 里看不清，改 5 分钟平均
   router.replace({ query: { ...route.query, points: ids.join(','), range: r.key === 'custom' ? undefined : r.key } })
   try {
     const r = await getHistory(stationId.value, ids, q)
@@ -148,7 +150,7 @@ function draw() {
   const yAxis = [], unitAxis = {}
   panes.forEach((us, gi) => us.forEach((u, k) => {
     unitAxis[u.unit] = yAxis.length
-    yAxis.push({ type: 'value', gridIndex: gi, position: k === 0 ? 'left' : 'right', scale: u.unit !== 'kW', min: u.unit === 'kW' ? 0 : undefined,   // 功率轴从 0 起 name: u.unit || '（无单位）',
+    yAxis.push({ type: 'value', gridIndex: gi, position: k === 0 ? 'left' : 'right', scale: u.unit !== 'kW', min: u.unit === 'kW' ? 0 : undefined, name: u.unit || '（无单位）',   // 功率轴从 0 起
       nameLocation: 'end', nameGap: 10, nameTextStyle: { color: T.ink2, fontSize: 11, align: k === 0 ? 'right' : 'left', padding: k === 0 ? [0, 6, 0, 0] : [0, 0, 0, 6] },
       splitLine: { show: k === 0, lineStyle: { color: T.grid } }, axisLabel: { color: T.muted, fontFamily: T.mono, fontSize: 11 },
       axisLine: { show: false } })
@@ -221,8 +223,9 @@ const coverage = computed(() => {
 watch(stationId, async () => { res.value = null; await loadPoints(); load() })
 watch([selected, rng], () => load(), { deep: true })
 watch([split, theme], () => nextTick(() => { disposeChart(); draw() }))
-onMounted(async () => { await loadPoints(); load() })
-onBeforeUnmount(() => { gen++; pgen++; disposeChart() })
+const onNarrow = () => { if (rng.value.key === '24h') load() }
+onMounted(async () => { narrowMq.addEventListener('change', onNarrow); await loadPoints(); load() })
+onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', onNarrow); disposeChart() })
 </script>
 
 <template>
@@ -273,7 +276,7 @@ onBeforeUnmount(() => { gen++; pgen++; disposeChart() })
             <template v-if="statsOf(s).kwh != null">区间电量 <b>{{ fmtNum(statsOf(s).kwh, 'kWh') }} kWh</b></template></div>
           <div v-if="coverage">数据完整率<b>{{ coverage.pct.toFixed(1) }} %</b>{{ coverage.gap > 0 ? `缺 ${fmtAge(coverage.gap / 1000)}` : '' }}</div>
         </div>
-        <p class="note" style="margin-top:8px">聚合随范围自动选：≤ 2 h 原始值，≤ 2 天每 1 分钟平均，≤ 10 天每 15 分钟平均，更长每 1 小时平均（大范围查 1 分钟预聚合，不拉原始数据）。无数据的时段曲线断开、灰底标时长，不连线、不补 0。全站总功率 = 各电表之和，某一时刻缺任一块表就留空。区间电量 = 功率对时间积分（估算，以电能表为准）。</p>
+        <p class="note" style="margin-top:8px">聚合随范围自动选：≤ 2 h 原始值，≤ 2 天每 1 分钟平均（手机上 24 h 用每 5 分钟平均），≤ 10 天每 15 分钟平均，更长每 1 小时平均（大范围查 1 分钟预聚合，不拉原始数据）。无数据的时段曲线断开、灰底标时长，不连线、不补 0。全站总功率 = 各电表之和，某一时刻缺任一块表就留空。区间电量 = 功率对时间积分（估算，以电能表为准）。</p>
       </section>
     </div>
 
