@@ -346,3 +346,25 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 - 诊断：补传超过 2 h 的历史数据不会触发 `diag_hourly` 重算；告警规则写死在配置文件；诊断 / 告警后台任务目前只跑模拟站（实验台接入后再加）；企业微信推送未接。
 - 只有 HTTP + IP；域名、TLS、MQTT 8883 对外、dynamic-security 之后配。
 - 模拟器每次重启物理状态和电能表读数都会复位（电能计数按分段求差，不会算出负电量）。
+
+## 1 号冷站（模拟，st-chiller-01，11-12）
+
+方案 `../docs/platform-plan/冷站模拟方案.md`（Fable 内行审 `冷站-fable-review.md`、Codex 审 `冷站-codex-review.md`）。华东一厂下与 1 号空压站并列，验证「新场景 = 配置 + 模板 + 场景模块」。
+
+- 链路同空压站：`simulator-chiller`（`newco/sim_chiller.py`，15 个 Modbus 从站：机组控制器 ×2、变频器 ×6、电磁流量计 ×2、8CH 温度 / 压差、室外温湿度、电表 ×3）→
+  `collector-chiller`（gw-chiller-01，`config/site-chiller.yaml`）→ mosquitto → ingest → db。测点 86 个，5 s（电能 / 累计量 60 s，温湿度 10 s）。
+- 站点 / 设备 / 测点：`deploy/db/init/97-chiller-station.sql`（主机 / 泵 / 塔 `kind = other`，类型在 `device_type`）；点表模板 `config/pointmap.yaml`（chiller_ctrl / vfd_generic / emf_flowmeter / ai8ch_chw_temps / dtsu666_plant / rika_th_outdoor）。
+- 场景模块：`config/stations.yaml:modules`（`st-chiller-01: chiller`）；场景配置 `config/scenes/st-chiller-01.yaml`（refs 角色绑定、derived 派生测点公式、KPI、工况条、趋势、告警）；
+  引擎 `newco/scene.py`（受限表达式，不用 eval；缺数 → 空；比值类历史按 ∫分子 / ∫分母），冷站诊断发现 `newco/scene_chiller.py`（写 diag_result module = chiller）。
+  空压站规则（压力带 / 加卸载 / 压力低）对冷站不评估；平台规则（测点无数据、网关离线）照常。
+- 孪生：`config/twin/st-chiller-01.json`（由 `scripts/gen-twin-chiller.py` 生成），`views.2d` = 坐标式工艺图（`web/src/components/twin/TwinSchematic2D.vue`），`views.3d` 用模型库
+  （新增 `waterHeader` 分集水器、`airHandler` 空调箱；管道介质 chw_s / chw_r / cw_s / cw_r，冷冻水管带保温；`scene.rack` 管廊标高正交走管）。
+- 派生 KPI：冷站综合能效 EER = 制冷量 / 总进线功率，kW/RT = 3.517 / EER（< 0.70 优、0.70–0.85 良、> 0.85 待改进）；制冷量 = 1.163 × 流量 × 温差；主机 COP（估算，流量按专用泵频率分配）；
+  冷却塔逼近度 = 出水 − 湿球（Stull 2011）；输送系数 WTF；热平衡偏差。全站总功率只用总进线表（`device.rated.role = main`），不和主机分表相加。
+- 故意留的可诊断问题：① 冷冻泵下限 42 Hz → 部分负荷大流量小温差（夜间温差约 2–2.5 K）；② CT-2 逼近度 ×1.6（两塔同频，出水高约 2 K）；③ CH-1 冷凝器趋近温差 3.6 K（另一台 1.6 K）。
+- 故障注入：`docker compose exec simulator-chiller python -m newco.sim_chiller fault chiller_trip=ch-2`（或 `pump_trip=chwp-1`、`fan_trip=ct-1`、`sensor_open=chw_supply_c`、`silent=1`）；
+  `... fault clear` 恢复，`fault show` 查看。主机 / 泵故障告警立即开（严重），断线 / 中断走平台规则。
+- **预灌模拟历史**：`sh scripts/sim-history.sh fill st-chiller-01 --emit-s 30`（14 天，30 s 一点，`time_quality = SIM_BACKFILL`）。
+  **清除**：只删预灌的 `sh scripts/sim-history.sh purge st-chiller-01 --backfill-only --yes`；删某时刻之前本站全部模拟数据（含实时模拟、诊断、告警）
+  `sh scripts/sim-history.sh purge st-chiller-01 --before 2026-12-01T00:00+08:00 --yes`。不要冷站时：`.env` 的 COMPOSE_PROFILES 不变，`docker compose stop simulator-chiller collector-chiller`。
+- 权限：按组织授权。admin 全部；east（华东一厂 + 二厂）可见；**viewer 的范围是「华东一厂」整个分厂 → 也能看到冷站**（按工厂授权的现有逻辑，未改）。
