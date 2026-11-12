@@ -1,0 +1,153 @@
+# 孪生设备模板（站点配置 schema 2 的第 ② 层「测点绑定」以它为准）
+#
+# 思路同 Ignition UDT：画面组件（2D 卡片 / 3D 标签 / 侧栏）只认「模板的标准测点名」，不认具体测点；
+# 站点配置里把标准测点名绑到具体测点（device:key）。同一模板的设备换站、换测点不用改前端。
+#
+# 每个模板：
+#   type    孪生语义类型（决定 2D 图元、状态映射，见 newco/twin.py TYPES）；part = 只在 3D 里出现的无数据部件
+#   label   中文类型名
+#   model   3D 通用模型库类型 + 默认参数（web/src/twin/library/models.js，参数 mm）；null = 由宿主模型画（一体机的一部分）
+#   ports   管路接口名（拓扑 pipes 的端点必须在这里面；配置校验查「悬空管道」）
+#   points  标准测点：label / unit / dp / required（必绑，未绑 → 配置校验报「未绑测点」）/ ma（4–20 mA 量程，侧栏反算电流）
+#   extra_points  true = 允许绑定模板外的 key（如 LoRa 网关下挂节点的 RSSI，个数按现场）
+#
+# 版本：模板名带用途后缀，不带版本号；改已有模板的标准测点名 = 破坏性变更，要新建模板。
+
+compressor.oilfree:
+  type: compressor
+  label: 无油静音空压机（一体机，自带储气罐）
+  model: { type: oilFreeCompressor }
+  ports: [out]
+  parts: { tank: { ports: { in: null, out: out } } }   # 一体机内含储气罐：part_of 指向本机的 tank 资产由本模型画，tank.out = 本机 out
+  points:
+    p_kw: { label: 有功功率, unit: kW, dp: 3, required: true }
+    energy: { label: 有功总电能, unit: kWh, dp: 2 }
+
+tank.integrated:
+  type: tank
+  label: 储气罐（机组自带）
+  model: null
+  ports: [in, out]
+  points:
+    p: { label: 压力, unit: MPa(G), dp: 3, required: true }
+
+regulator.frl:
+  type: regulator
+  label: 调压过滤器
+  model: { type: regulatorFilter, params: { dn: 8 } }
+  ports: [in, out]
+  points: {}
+
+manifold.block:
+  type: header
+  label: 分气块
+  model: { type: manifold, params: { outlets: 4, dn: 8, inletDn: 8, valves: false, pitch: 26, section: 26 } }
+  ports: [in, out1, out2, out3, out4]
+  points:
+    p: { label: 压力, unit: MPa(G), dp: 3, required: true }
+
+valve.vent:
+  type: vent
+  label: 放气球阀
+  model: { type: ballValve, params: { dn: 8 } }
+  ports: [a, b]
+  points: {}
+
+panel.distribution:
+  type: panel
+  label: 配电箱（含导轨电表）
+  model: { type: distributionBox, params: { fill: none, rows: 1, door: open } }
+  ports: []
+  points:
+    p_total: { label: 有功功率, unit: kW, dp: 3, required: true }
+    u: { label: 电压, unit: V, dp: 1 }
+    i: { label: 电流, unit: A, dp: 2 }
+    pf_total: { label: 功率因数, unit: "", dp: 2 }
+    energy: { label: 有功总电能, unit: kWh, dp: 2 }
+
+module.ai8:
+  type: module
+  label: 8 路模拟量采集模块
+  model: { type: dinModule, params: { modules: 6, terminals: 10, leds: 3 } }
+  ports: []
+  points:
+    ch1: { label: CH1, unit: mA, dp: 2 }
+    ch2: { label: CH2, unit: mA, dp: 2 }
+    ch3: { label: CH3, unit: mA, dp: 2 }
+    ch4: { label: CH4, unit: mA, dp: 2 }
+    ch5: { label: CH5, unit: mA, dp: 2 }
+    ch6: { label: CH6, unit: mA, dp: 2 }
+    ch7: { label: CH7, unit: mA, dp: 2 }
+    ch8: { label: CH8, unit: mA, dp: 2 }
+
+th_sensor.din:
+  type: sensor
+  label: 导轨温湿度 + 大气压变送器（RS485）
+  model: { type: dinModule, params: { modules: 4, terminals: 4, leds: 2, screen: true } }
+  ports: []
+  points:
+    temp_c: { label: 环境温度, unit: °C, dp: 1, required: true }
+    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true }
+    p_atm_kpa: { label: 大气压, unit: kPa, dp: 1 }
+
+lora_node.rs485:
+  type: module
+  label: LoRaWAN 数传终端（RS485 → LoRa）
+  model: { type: wirelessSensor, params: { width: 103, height: 78, depth: 26, antenna: stub } }
+  ports: []
+  points:
+    temp_c: { label: 温度, unit: °C, dp: 1 }
+    rh_pct: { label: 湿度, unit: "%", dp: 0 }
+    p_atm_kpa: { label: 大气压, unit: kPa, dp: 1 }
+    rssi: { label: RSSI, unit: dBm, dp: 0 }
+
+th_sensor.lora:
+  type: sensor
+  label: LoRaWAN 无线温湿度
+  model: { type: wirelessSensor, params: { width: 81, height: 81, depth: 30 } }
+  ports: []
+  points:
+    temp_c: { label: 温度, unit: °C, dp: 1, required: true }
+    rh_pct: { label: 湿度, unit: "%", dp: 0, required: true }
+    battery: { label: 电量, unit: "%", dp: 0 }
+    rssi: { label: RSSI, unit: dBm, dp: 0 }
+
+gateway.sbc:
+  type: gateway
+  label: 采集网关（单板计算机）
+  model: { type: miniComputer }
+  ports: []
+  points: {}
+
+lora_gw.indoor:
+  type: lora_gw
+  label: LoRaWAN 网关（室内）
+  model: { type: loraGateway, params: { width: 186, height: 159, depth: 56, antennaLength: 190, pole: false } }
+  ports: []
+  points: {}
+  extra_points: true     # 每个下挂节点一个 RSSI 测点
+
+plug.smart:
+  type: plug
+  label: 智能插座（只读）
+  model: { type: smartPlug, params: { size: 60, depth: 40 } }
+  ports: []
+  points:
+    "on": { label: 插座, unit: "", dp: 0, required: true }
+
+# ---------------- 无数据部件（type: part，只在 3D 里出现；可用 select 把点选转给数据设备） ----------------
+shelf.pegboard: { type: part, label: 洞洞板货架, model: { type: pegboardShelf }, ports: [], points: {} }
+rail.din: { type: part, label: DIN 导轨, model: { type: dinRail }, ports: [], points: {} }
+duct.wire: { type: part, label: 线槽, model: { type: wireDuct, params: { width: 25, height: 25 } }, ports: [], points: {} }
+elec.rcd: { type: part, label: 漏电保护器, model: { type: rcd, params: { poles: 2 } }, ports: [], points: {} }
+elec.mcb: { type: part, label: 小型断路器, model: { type: mcb, params: { poles: 1 } }, ports: [], points: {} }
+elec.meter: { type: part, label: 导轨电表, model: { type: dinMeter, params: { modules: 2 } }, ports: [], points: {} }
+elec.psu: { type: part, label: 导轨开关电源, model: { type: dinPowerSupply }, ports: [], points: {} }
+elec.terminal: { type: part, label: 接线端子排, model: { type: terminalBlock }, ports: [], points: {} }
+elec.socket: { type: part, label: 明装插座, model: { type: wallSocket }, ports: [], points: {} }
+elec.strip: { type: part, label: 插线板, model: { type: powerStrip }, ports: [], points: {} }
+comm.usb485: { type: part, label: USB 转 RS485（隔离，导轨）, model: { type: dinModule, params: { modules: 2, terminals: 4, leds: 3 } }, ports: [], points: {} }
+net.switch: { type: part, label: 交换机, model: { type: networkSwitch }, ports: [], points: {} }
+inst.pt: { type: part, label: 压力变送器（4–20 mA）, model: { type: pressureTransmitter }, ports: [process], points: {} }
+inst.gauge: { type: part, label: 机械压力表, model: { type: pressureGauge, params: { diameter: 60, siphon: false, needleValve: false } }, ports: [process], points: {} }
+fit.silencer: { type: part, label: 消音器, model: { type: silencer }, ports: [process], points: {} }

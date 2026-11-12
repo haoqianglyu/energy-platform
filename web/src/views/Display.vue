@@ -1,7 +1,8 @@
 <script setup>
 // 展示模式（展厅大屏）：全屏 3D 孪生。按 fable-review-impl-v1 第 7 条：
 // - 默认并锁定深色（不改用户的主题偏好，退出后恢复）
-// - 顶部只留 4 个大号指标：总功率、管网压力、运行台数、年可省电费区间（估算）
+// - 顶部只留 4 个大号指标：总功率、管网压力、运行台数、年可省电费区间（估算）；启停式小机（实验台）换成
+//   今日用电、启停次数、平均充气时间、运行率（站点配置 views.display.kpis = start_stop）
 // - 站点 / 视图 / 退出收进右上角的角落菜单（悬停或聚焦才完整显示）；Esc 退出
 // - 自动巡航按「全景 → 空压机组 → 储气罐压力带 → 告警点」分镜停留，每镜底部一行字幕
 // - 模拟站：常驻「模拟数据」水印
@@ -47,9 +48,22 @@ const hdr = computed(() => {
   const t = layout.value?.devices.find((d) => d.type === 'header' && d.has_points)
   return t ? live.value?.devices?.[t.id]?.values?.find((v) => v.key === 'p') : null
 })
+// 启停式小机（实验台 0.6 kW）：「年可省电费」没有意义，改成今日用电 / 启停次数 / 平均充气时间 / 运行率（大站不变）
+const ssKpis = (s) => {
+  const x = s.start_stop || {}
+  const win = x.window_s ? `近 ${Math.round(x.window_s / 3600) || 1} h` : '近 1 h'
+  const num = (v, dp) => (v == null ? '—' : fmt(v, dp))
+  return [
+    { k: '今日用电', v: num(x.energy_today_kwh, x.energy_today_kwh != null && x.energy_today_kwh < 10 ? 2 : 1), u: 'kWh', kind: 'measured', q: 'power', note: '电表电能读数差（含 24 V 电源常驻负载）' },
+    { k: '启停次数', v: num(x.starts, 0), u: `次 · ${win}`, note: x.starts_per_h == null ? '' : `折合 ${fmt(x.starts_per_h, 1)} 次 / h` },
+    { k: '平均充气时间', v: num(x.avg_fill_s, 0), u: 's', note: x.fills ? `启机 → 停机压力，完整运行段 ${x.fills} 个` : '启机 → 停机压力（完整运行段）' },
+    { k: '运行率', v: num(x.run_pct, 1), u: `% · ${win}`, note: x.coverage_pct == null ? '' : `数据覆盖 ${fmt(x.coverage_pct, 0)}%` },
+  ]
+}
 const kpis = computed(() => {
   const s = live.value?.summary
   if (!s) return []
+  if (layout.value?.display?.kpis === 'start_stop') return ssKpis(s)
   const tk = s.total_kw
   const partial = tk && tk.value == null && tk.subtotal != null
   const w = s.waste
@@ -182,6 +196,7 @@ onBeforeUnmount(() => {
 .dsp-legend{position:absolute;left:24px;bottom:18px;background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);padding:8px 12px;border-radius:4px;backdrop-filter:blur(6px);max-width:calc(100% - 48px);z-index:6}
 .dsp-note{position:absolute;right:24px;bottom:18px;font-size:12px;color:var(--muted);z-index:6}
 .dsp .sim-wm{z-index:2}
+.dsp .sim-wm span{opacity:.028}
 /* 桌面：侧边栏右侧浮层。手机 / 横屏的抽屉定位在 TwinSidebar 里（这里不再覆盖，codex-review-v1 第 11 条） */
 @media (min-width:601px) and (min-height:501px){
   .dsp-side{position:absolute;top:var(--dsp-side-top,170px);right:18px;bottom:16px;height:auto;max-height:calc(100% - 186px);width:380px}

@@ -74,6 +74,8 @@ export function maskStale(live, ageMs) {
       total_kw: sm.total_kw && { ...sm.total_kw, value: null, subtotal: null },
       supply_est: sm.supply_est && { ...sm.supply_est, value: null },
       treatment_drop: sm.treatment_drop && { ...sm.treatment_drop, value: null, warn: false },
+      // 启停式小机大屏指标（今日用电 / 启停次数 / 充气时间 / 运行率）：断连后同样不再显示旧值
+      start_stop: sm.start_stop && Object.fromEntries(Object.keys(sm.start_stop).map((k) => [k, null])),
     },
   }
 }

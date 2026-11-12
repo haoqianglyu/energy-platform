@@ -5,5 +5,11 @@ export const NAV = [
   { path: '/report', name: 'report', title: '诊断报告', short: '报告' },
   { path: '/savings', name: 'savings', title: '节能对比', short: '对比' },
   { path: '/alarms', name: 'alarms', title: '告警', short: '告警' },
+  // 只给平台管理员：菜单不显示、路由守卫拦截；数据接口后端再校验一次（/api/admin/model-library → 403）
+  { path: '/library', name: 'library', title: '模型库', short: '模型库', roles: ['platform_admin'] },
 ]
+
+/** 当前用户能看到的菜单项 */
+export const canSee = (n, user) => !n.roles || !!user?.roles?.some((r) => n.roles.includes(r))
+export const navFor = (user) => NAV.filter((n) => canSee(n, user))
 

@@ -8,6 +8,7 @@ GET /api/stations                 当前用户可见的站点树（集团 → �
 GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
+GET /api/admin/model-library    设备模型库页数据（设备模板清单），只给平台管理员（其他 403）
 GET /api/stations/{id}/twin/layout 数字孪生静态布局（设备、工艺连接、坐标、测点映射）；/twin/live 状态 + 最新值
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
 POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
@@ -782,7 +783,10 @@ def _twin_layout(st: dict) -> dict:
         pstat = {f"{r[0]}:{r[1]}": r[2] for r in c.execute(
             "SELECT d.code, p.key, p.status FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}
-    raw, warning = twin.load_layout(st["code"], st["tenant_id"]), None
+    try:
+        raw, warning = twin.load_layout(st["code"], st["tenant_id"]), None
+    except twin.LayoutError as e:   # 组态配置校验有 error：不展示残缺布局，按本站设备清单生成默认布局
+        raw, warning = None, str(e)
     if raw is not None and (bad := twin.check_ownership(raw, devs, pstat)):
         # 布局引用了不属于本站的设备 / 测点：拒绝这份布局，按本站设备清单生成默认布局
         logging.getLogger("twin").warning("twin layout %s/%s rejected: %s", st["tenant_id"], st["code"], bad[:5])
@@ -795,6 +799,16 @@ def _twin_layout(st: dict) -> dict:
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay
+
+
+@app.get("/api/admin/model-library")
+def model_library(request: Request):
+    """设备模型库页（只给平台管理员）：设备模板清单（模板 → 3D 模型类型 + 默认参数、标准测点）。非管理员 403。"""
+    with pool.connection() as c:
+        if not _is_admin(c, request.state.user):
+            raise HTTPException(403, "model library is for platform admins only")
+    from . import twin_site
+    return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
 
 
 @app.get("/api/stations/{station}/twin/layout")
@@ -836,9 +850,17 @@ def _twin_live(st: dict) -> dict:
     gw_online = None if pending else bool(gw_age is not None and gw_age < ONLINE_S)
     today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
     dg = _cached(f"diag:{st['id']}", 5, lambda: _diag_and_alarms(st["id"], today))
+    ss = (dg["diag"] or {}).get("start_stop")
+    e_today = None
+    if ss is not None:   # 启停式小机：大屏要今日用电（电能表差值，和总览「今日用电」同一口径、同一缓存）
+        try:
+            e_today = _cached(f"slow:{st['id']}", 10, lambda: _slow_part(st["id"]))["e_today"]
+        except Exception:   # noqa: BLE001 — 今日用电拿不到不影响孪生实时数据
+            logging.getLogger("twin").exception("energy today for twin live")
     live = twin.build_live(lay, latest, gateway_online=gw_online, gateway_age_s=gw_age,
                            diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"],
-                           diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"))
+                           diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"),
+                           start_stop=ss, energy_today_kwh=e_today)
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
                 status="pending" if pending else "active")
     return live

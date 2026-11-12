@@ -536,8 +536,9 @@ export function tankGauge(kit, band, { title = '', colors = {} } = {}) {
       g.fillStyle = col === C.pressure ? C.ink : C.muted
       g.textAlign = left ? 'right' : 'left'; g.fillText(txt, left ? x0 - 14 : x0 + bw + 14, y(v) + 6); g.textAlign = 'left'
     }
-    tick(band.unload_mpa, `卸 ${band.unload_mpa.toFixed(2)}`, C.pressure, false)
-    tick(band.load_mpa, `加 ${band.load_mpa.toFixed(2)}`, C.pressure, false)
+    // 启停式小机：设定线叫「停机 / 启机」（band.unload_label / load_label），螺杆机叫「卸 / 加」
+    tick(band.unload_mpa, `${band.unload_label?.[0] || '卸'} ${band.unload_mpa.toFixed(2)}`, C.pressure, false)
+    tick(band.load_mpa, `${band.load_label?.[0] || '加'} ${band.load_mpa.toFixed(2)}`, C.pressure, false)
     tick(band.high_mpa, `${band.high_mpa.toFixed(2)}`, C.warn, true)
     tick(band.low_mpa, `${band.low_mpa.toFixed(2)}`, C.crit, true)
     if (p != null) { g.fillStyle = C.ink; g.beginPath(); g.moveTo(x0 - 4, y(p)); g.lineTo(x0 - 22, y(p) - 10); g.lineTo(x0 - 22, y(p) + 10); g.fill() }

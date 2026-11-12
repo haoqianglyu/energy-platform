@@ -1,68 +1,31 @@
 {
-  "version": 1,
+  "schema": "newco.twin.site/2",
   "station": "st-lab-01",
   "tenant": "t-demo",
   "title": "实验台空压站 · 工艺流程",
-  "note": "按实际采购设备布置（通用低模，不是一比一；3D 坐标约按 2.5 : 1 放大，便于看清小件）。气路：空压机（自带 12 L 罐）→ 6 m 弹簧气管 → 调压过滤器 AFR2000 → 分气块（PT-1、PT-2、机械压力表、球阀 + 消音器）。两只变送器都装在分气块上，调压阀全开时读数 ≈ 罐压（安装位置以现场为准）。",
-  "caption": "全景 · 实验台：空压机 → 调压过滤器 → 分气块（压力变送器 ×2）→ 球阀放气；配电箱、弱电导轨、树莓派、LoRa",
-  "models3d": "lab",
-  "floor": {
-    "size": [
-      10,
-      7
-    ],
-    "center": [
-      3.6,
-      0.2
-    ]
-  },
-  "devices": [
+  "note": "按到货清单逐件、按真实尺寸布置（单位 mm）。洞洞板货架 170 × 90 × 46 cm（两块背板）；配电箱 PZ30G 用 M6 螺栓固定在背板上；空压机（自带 12 L 罐的一体机）放地上，6 m 弹簧气管接到货架上的调压过滤器 → 铜对丝 → 分气块（PT-1、PT-2、Y60 压力表、球阀 + 消音器）。两只变送器都装在分气块上，调压阀全开时读数 ≈ 罐压。尺寸标「约」的以实物为准。",
+  "caption": "全景 · 实验台：空压机（12 L 罐一体机）→ 6 m 气管 → 调压过滤器 → 分气块（压力变送器 ×2）→ 球阀放气；配电箱、弱电导轨、树莓派、LoRa",
+  "assets": [
     {
       "id": "c1",
-      "type": "compressor",
-      "device": "dlx-c1",
+      "template": "compressor.oilfree",
       "tag": "C-01",
-      "pos": [
-        0,
-        0.6
-      ],
-      "size": [
-        1.2,
-        0.6,
-        1.15
-      ],
-      "points": {
-        "p_kw": "meter-c1:p_total",
-        "energy": "meter-c1:energy_imp_kwh"
-      },
+      "device": "dlx-c1",
       "meter_tag": "EM-01",
-      "alarm_subjects": [
-        "plug-c1"
-      ]
+      "alarm_subjects": ["plug-c1"],
+      "params": {"tankLength": 400, "tankDiameter": 190, "motors": 1},
+      "note": "600 W 12 L 无油静音一体机（电机泵在罐上方）；约 410 × 190 × 430 mm（以实物为准），放地上垫减震垫"
     },
     {
       "id": "v1",
-      "type": "tank",
+      "template": "tank.integrated",
+      "part_of": "c1",
+      "tag": "TK-01",
+      "name": "储气罐 · 罐压（12 L，机组自带）",
       "role": "wet",
-      "name": "储气罐（12 L，机组自带）",
-      "tag": "PT-1",
       "volume_m3": 0.012,
-      "pos": [
-        1.6,
-        0.6
-      ],
-      "size": [
-        0.55,
-        0.55,
-        0.9
-      ],
-      "points": {
-        "p": "ai8-lab:p_tank"
-      },
-      "alarm_subjects": [
-        "pt-1"
-      ],
-      "point_note": "PT-1 装在分气块入口；调压阀全开时 ≈ 罐压",
+      "alarm_subjects": ["pt-1"],
+      "point_note": "PT-1 装在分气块上；调压阀全开时 ≈ 罐压",
       "band": {
         "low_mpa": 0.45,
         "high_mpa": 0.85,
@@ -71,413 +34,407 @@
         "load_label": "启机",
         "unload_label": "停机",
         "low_note": "下限 0.45 MPa（告警阈值）",
-        "scale": [
-          0.3,
-          0.9
-        ]
+        "scale": [0.3, 0.9]
       }
     },
     {
       "id": "r1",
-      "type": "regulator",
-      "name": "调压过滤器",
+      "template": "regulator.frl",
       "tag": "FR-01",
-      "model": "AFR2000（带压力表）",
-      "pos": [
-        3.3,
-        -0.9
-      ],
-      "size": [
-        0.35,
-        0.3,
-        0.6
-      ],
-      "note": "缺省全开（≥ 0.8 MPa），表盘为机械压力表，无测点"
+      "name": "调压过滤器",
+      "model": "亚德客 AFR2000C1（附表附支架，PT1/4）",
+      "note": "缺省全开（≥ 0.8 MPa），表盘为机械压力表，无测点；M6 螺栓 + 支架固定在背板上",
+      "label_side": "below"
     },
     {
       "id": "m1",
-      "type": "header",
-      "name": "分气块",
+      "template": "manifold.block",
       "tag": "PT-2",
-      "pos": [
-        4.7,
-        -0.9
-      ],
-      "size": [
-        0.8,
-        0.25,
-        0.3
-      ],
-      "points": {
-        "p": "ai8-lab:p_outlet"
-      },
-      "alarm_subjects": [
-        "pt-2"
-      ],
-      "note": "1 进 4 出：PT-1、PT-2、Y-60 机械压力表、球阀 + 消音器"
+      "name": "分气块 · 出口压力",
+      "alarm_subjects": ["pt-2"],
+      "model": "1 进 4 出，2 分牙（M5 螺栓固定）",
+      "note": "出口：PT-1、PT-2、Y60 压力表、球阀 + 消音器；末端外六角堵头",
+      "label_side": "below"
     },
-    {
-      "id": "bv",
-      "type": "vent",
-      "name": "球阀 + 消音器（放气 = 模拟用气）",
-      "tag": "V-01",
-      "pos": [
-        6.0,
-        -0.9
-      ],
-      "size": [
-        0.35,
-        0.25,
-        0.4
-      ]
-    },
+    {"id": "bv", "template": "valve.vent", "tag": "V-01", "name": "球阀 + 消音器（放气 = 模拟用气）", "model": "正奇谊 2 分黄铜球阀 + CHJ 长头消音器 G1/4", "label_side": "below"},
     {
       "id": "pb",
-      "type": "panel",
-      "device": "meter-c1",
-      "name": "配电箱",
+      "template": "panel.distribution",
       "tag": "AP-01",
-      "pos": [
-        7.4,
-        -2.2
-      ],
-      "size": [
-        1.1,
-        0.3,
-        0.9,
-        1.7
-      ],
-      "model": "正泰 PZ30：漏保 NXBLE C10 · DDSU666 电表 · HDR-60-24 · 小空开",
-      "points": {
-        "p_total": "meter-c1:p_total",
-        "u": "meter-c1:u",
-        "i": "meter-c1:i",
-        "pf_total": "meter-c1:pf_total",
-        "energy": "meter-c1:energy_imp_kwh"
-      },
-      "values_meta": {
-        "p_total": {
-          "label": "有功功率",
-          "unit": "kW",
-          "dp": 3
-        },
-        "u": {
-          "label": "电压",
-          "unit": "V",
-          "dp": 1
-        },
-        "i": {
-          "label": "电流",
-          "unit": "A",
-          "dp": 2
-        },
-        "pf_total": {
-          "label": "功率因数",
-          "unit": "",
-          "dp": 2
-        },
-        "energy": {
-          "label": "有功总电能",
-          "unit": "kWh",
-          "dp": 2
-        }
-      }
+      "name": "配电箱",
+      "device": "meter-c1",
+      "model": "正泰 PZ30G 18 回路明装：漏保 NXBLE-63-2P C10 · DDSU666 电表 · 小空开 NXB-63 C6 · HDR-60-24 · UK2.5B 端子",
+      "params": {"width": 400, "height": 300, "depth": 100},
+      "note": "约 400 × 300 × 100 mm（以实物为准），M6 法兰螺栓固定在上背板；箱体右侧两只公牛 G59 明装五孔"
     },
     {
       "id": "ai8",
-      "type": "module",
-      "device": "ai8-lab",
-      "name": "8CH 模拟量模块",
+      "template": "module.ai8",
       "tag": "AI-01",
-      "pos": [
-        3.0,
-        -2.25
-      ],
-      "size": [
-        0.5,
-        0.2,
-        0.35,
-        2.5
-      ],
-      "model": "微雪 Modbus RTU Analog Input 8CH · 地址 1",
-      "points": {
-        "ch1": "ai8-lab:p_tank",
-        "ch2": "ai8-lab:p_outlet"
-      },
-      "alarm_subjects": [
-        "pt-1",
-        "pt-2"
-      ],
-      "values_meta": {
-        "ch1": {
-          "label": "CH1 · PT-1",
-          "unit": "mA",
-          "dp": 2,
-          "ma": [
-            0,
-            1.6
-          ]
-        },
-        "ch2": {
-          "label": "CH2 · PT-2",
-          "unit": "mA",
-          "dp": 2,
-          "ma": [
-            0,
-            1.6
-          ]
-        }
-      }
+      "name": "8CH 模拟量模块",
+      "device": "ai8-lab",
+      "alarm_subjects": ["pt-1", "pt-2"],
+      "model": "微雪 Modbus RTU Analog Input 8CH · 地址 1（导轨）"
     },
-    {
-      "id": "env",
-      "type": "sensor",
-      "device": "env-1",
-      "name": "温湿度 + 大气压",
-      "tag": "TE-1",
-      "pos": [
-        3.7,
-        -2.25
-      ],
-      "size": [
-        0.35,
-        0.2,
-        0.35,
-        2.5
-      ],
-      "model": "建大仁科 RS485 · 地址 2（出厂 1 / 4800，到货先改）",
-      "points": {
-        "temp_c": "env-1:temp_c",
-        "rh_pct": "env-1:rh_pct",
-        "p_atm_kpa": "env-1:p_atm_kpa"
-      },
-      "values_meta": {
-        "temp_c": {
-          "label": "环境温度",
-          "unit": "°C",
-          "dp": 1
-        },
-        "rh_pct": {
-          "label": "相对湿度",
-          "unit": "%",
-          "dp": 0
-        },
-        "p_atm_kpa": {
-          "label": "大气压",
-          "unit": "kPa",
-          "dp": 1
-        }
-      }
-    },
+    {"id": "env", "template": "th_sensor.din", "tag": "TE-1", "name": "温湿度 + 大气压", "device": "env-1", "model": "建大仁科 卡轨 RS485 · 地址 2（出厂 1 / 4800，到货先改）"},
     {
       "id": "uc",
-      "type": "module",
-      "device": "uc100-1",
-      "name": "UC100 + 温湿度 #2",
+      "template": "lora_node.rs485",
       "tag": "TE-2",
-      "pos": [
-        4.4,
-        -2.25
-      ],
-      "size": [
-        0.45,
-        0.2,
-        0.35,
-        2.5
-      ],
-      "model": "星纵 UC100（RS485 → LoRaWAN，30 s）读第二只建大仁科",
+      "name": "UC100 + 温湿度 #2",
+      "device": "uc100-1",
       "link": "lora",
-      "points": {
-        "temp_c": "uc100-1:temp_c",
-        "rh_pct": "uc100-1:rh_pct",
-        "p_atm_kpa": "uc100-1:p_atm_kpa",
-        "rssi": "uc100-1:rssi_dbm"
-      },
-      "values_meta": {
-        "temp_c": {
-          "label": "温度",
-          "unit": "°C",
-          "dp": 1
-        },
-        "rh_pct": {
-          "label": "湿度",
-          "unit": "%",
-          "dp": 0
-        },
-        "p_atm_kpa": {
-          "label": "大气压",
-          "unit": "kPa",
-          "dp": 1
-        },
-        "rssi": {
-          "label": "RSSI",
-          "unit": "dBm",
-          "dp": 0
-        }
-      }
+      "model": "星纵 UC100（RS485 → LoRaWAN，30 s）读第二只建大仁科（装在导轨上）"
     },
     {
       "id": "pi",
-      "type": "gateway",
-      "name": "树莓派 5 网关",
+      "template": "gateway.sbc",
       "tag": "GW-01",
-      "pos": [
-        5.2,
-        -1.95
-      ],
-      "size": [
-        0.4,
-        0.3,
-        0.25,
-        1.62
-      ],
-      "model": "采集网关：RS485 ×2（USB 隔离）+ LoRa 本地 MQTT + 插座 Wi-Fi → 云端 MQTT"
+      "name": "树莓派 5 网关",
+      "model": "采集网关：RS485 ×2（USB 隔离）+ LoRa 本地 MQTT + 插座 Wi-Fi → 云端 MQTT",
+      "params": {"width": 102, "depth": 76, "height": 52},
+      "note": "亚博海景房机箱（OLED + 风扇），放中层层板"
     },
     {
       "id": "lg",
-      "type": "lora_gw",
-      "device": "ug65-1",
-      "name": "LoRa 网关 UG65",
+      "template": "lora_gw.indoor",
       "tag": "LG-01",
-      "pos": [
-        5.9,
-        -1.95
-      ],
-      "size": [
-        0.45,
-        0.3,
-        0.45,
-        3.05
-      ],
+      "name": "LoRa 网关 UG65",
+      "device": "ug65-1",
       "model": "星纵 UG65 CN470 · 内置网络服务器 → MQTT",
-      "points": {
-        "em300": "em300-1:rssi_dbm",
-        "uc100": "uc100-1:rssi_dbm"
-      },
-      "values_meta": {
-        "em300": {
-          "label": "EM300-TH",
-          "unit": "dBm",
-          "dp": 0
-        },
-        "uc100": {
-          "label": "UC100",
-          "unit": "dBm",
-          "dp": 0
-        }
-      }
+      "note": "放货架顶层，天线朝上",
+      "label_side": "right"
     },
     {
       "id": "em",
-      "type": "sensor",
-      "device": "em300-1",
-      "name": "LoRa 温湿度 EM300-TH",
+      "template": "th_sensor.lora",
       "tag": "TE-3",
-      "pos": [
-        -1.2,
-        -2.6
-      ],
-      "size": [
-        0.3,
-        0.15,
-        0.3,
-        1.9
-      ],
-      "model": "星纵 EM300-TH CN470 · 电池 · 60 s",
+      "name": "LoRa 温湿度 EM300-TH",
+      "device": "em300-1",
       "link": "lora",
-      "points": {
-        "temp_c": "em300-1:temp_c",
-        "rh_pct": "em300-1:rh_pct",
-        "battery": "em300-1:battery_pct",
-        "rssi": "em300-1:rssi_dbm"
-      },
-      "values_meta": {
-        "temp_c": {
-          "label": "温度",
-          "unit": "°C",
-          "dp": 1
-        },
-        "rh_pct": {
-          "label": "湿度",
-          "unit": "%",
-          "dp": 0
-        },
-        "battery": {
-          "label": "电量",
-          "unit": "%",
-          "dp": 0
-        },
-        "rssi": {
-          "label": "RSSI",
-          "unit": "dBm",
-          "dp": 0
-        }
-      }
+      "model": "星纵 EM300-TH CN470 · 电池 · 60 s"
     },
     {
       "id": "pl",
-      "type": "plug",
-      "device": "plug-c1",
-      "name": "智能插座（空压机供电）",
+      "template": "plug.smart",
       "tag": "XS-01",
-      "pos": [
-        -1.2,
-        0.9
-      ],
-      "size": [
-        0.3,
-        0.2,
-        0.3,
-        0.45
-      ],
+      "name": "智能插座（空压机供电）",
+      "device": "plug-c1",
       "model": "小米智能插座 4 · 一期只读，不控制",
-      "points": {
-        "on": "plug-c1:power_on"
-      }
+      "note": "插在配电箱侧面下面那只 G59 插座上，空压机插头插它"
     },
     {
       "id": "shelf",
-      "type": "shelf",
+      "template": "shelf.pegboard",
+      "tag": "SH-01",
       "name": "洞洞板货架",
+      "label_mode": "none",
+      "params": {"width": 900, "depth": 460, "height": 1700, "levels": [100, 620, 1140, 1660], "boards": 2, "pegPitch": 25},
+      "note": "170 × 90 × 46 cm，背部洞洞板 2 块"
+    },
+    {"id": "rcd", "template": "elec.rcd", "tag": "QF-1", "name": "漏保 NXBLE-63-2P C10 30 mA", "select": "pb", "status_of": "pb", "short": "漏保"},
+    {"id": "meter", "template": "elec.meter", "tag": "EM-01", "name": "电表 DDSU666（RS485）", "select": "pb", "status_of": "pb", "short": "电表"},
+    {"id": "mcb", "template": "elec.mcb", "tag": "QF-2", "name": "小空开 NXB-63 1P C6（24 V 支路）", "select": "pb", "status_of": "pb", "short": "小空开"},
+    {
+      "id": "psu",
+      "template": "elec.psu",
+      "tag": "PS-1",
+      "name": "24 V 电源 HDR-60-24",
+      "select": "pb",
+      "status_of": "ai8",
+      "params": {"width": 52.5, "depth": 60, "height": 90},
+      "short": "24 V 电源"
+    },
+    {
+      "id": "tb",
+      "template": "elec.terminal",
+      "tag": "XT-1",
+      "name": "端子排 UK2.5B ×20（24 V 分配）",
+      "select": "pb",
+      "params": {"count": 20, "pitch": 5.2, "height": 42.5},
+      "short": "端子排"
+    },
+    {"id": "sock1", "template": "elec.socket", "tag": "XS-1", "name": "G59 五孔（空压机）", "select": "pl", "short": "插座（空压机）"},
+    {"id": "sock2", "template": "elec.socket", "tag": "XS-2", "name": "G59 五孔（备用）", "select": "pb", "short": "插座（备用）"},
+    {"id": "rail1", "template": "rail.din", "tag": "DIN-1", "name": "弱电导轨 C45 50 cm", "label_mode": "none", "params": {"length": 500}},
+    {"id": "duct", "template": "duct.wire", "tag": "WD-1", "name": "线槽 25 × 25", "label_mode": "none", "params": {"length": 600}},
+    {
+      "id": "th2",
+      "template": "th_sensor.din",
+      "tag": "TE-2a",
+      "name": "温湿度 #2（接 UC100）",
+      "select": "uc",
+      "status_of": "uc",
       "view": "3d",
-      "pos": [
-        4.4,
-        -2.3
+      "model": "建大仁科 卡轨 RS485（第二只，经 UC100 走 LoRa）",
+      "label_mode": "focus",
+      "short": "温湿度 #2"
+    },
+    {
+      "id": "usb1",
+      "template": "comm.usb485",
+      "tag": "RS-1",
+      "name": "USB 转 485 ①（电表 / 8CH / 温湿度）",
+      "select": "pi",
+      "status_of": "pi",
+      "short": "USB 转 485 ①"
+    },
+    {"id": "usb2", "template": "comm.usb485", "tag": "RS-2", "name": "USB 转 485 ②（备用）", "select": "pi", "status_of": "pi", "short": "USB 转 485 ②"},
+    {
+      "id": "sw",
+      "template": "net.switch",
+      "tag": "SW-1",
+      "name": "交换机 TL-SG2005",
+      "select": "pi",
+      "status_of": "pi",
+      "params": {"ports": 5, "width": 100, "depth": 98},
+      "short": "交换机"
+    },
+    {
+      "id": "strip",
+      "template": "elec.strip",
+      "tag": "PB-1",
+      "name": "插线板 GN-107（6 位 3 m）",
+      "select": "pi",
+      "status_of": "pi",
+      "params": {"outlets": 6},
+      "short": "插线板"
+    },
+    {"id": "pt1", "template": "inst.pt", "tag": "PT-1", "name": "变送器 PM300 · 罐压", "select": "v1", "label_mode": "focus", "short": "变送器 · 罐压"},
+    {"id": "pt2", "template": "inst.pt", "tag": "PT-2", "name": "变送器 PM300 · 出口", "select": "m1", "label_mode": "focus", "short": "变送器 · 出口"},
+    {"id": "pg", "template": "inst.gauge", "tag": "PG-1", "name": "Y60 压力表（对照）", "select": "m1", "short": "压力表"},
+    {"id": "sil", "template": "fit.silencer", "tag": "MU-1", "name": "消音器", "select": "bv", "label_mode": "none"}
+  ],
+  "topology": {
+    "pipes": [
+      {"id": "g0", "from": "c1:out", "to": "v1:in", "kind": "internal", "note": "机组内部：泵 → 自带 12 L 罐"},
+      {"id": "g1", "from": "v1:out", "to": "r1:in", "kind": "hose", "note": "6 m 弹簧气管（SP20 → PM20 快插）"},
+      {"id": "g2", "from": "r1:out", "to": "m1:in", "kind": "nipple", "length_mm": 22, "note": "CHJ 铜对丝 2 分"},
+      {"id": "g3", "from": "m1:out1", "to": "pt1:process", "kind": "direct"},
+      {"id": "g4", "from": "m1:out2", "to": "pt2:process", "kind": "direct"},
+      {"id": "g5", "from": "m1:out3", "to": "pg:process", "kind": "direct"},
+      {"id": "g6", "from": "m1:out4", "to": "bv:a", "kind": "direct"},
+      {"id": "g7", "from": "bv:b", "to": "sil:process", "kind": "direct"}
+    ],
+    "power": [
+      {"from": "pb", "to": "sock1", "kind": "ac", "note": "漏保 → 电表 → 插座支路"},
+      {"from": "pb", "to": "sock2", "kind": "ac"},
+      {"from": "sock1", "to": "pl", "kind": "ac"},
+      {"from": "pl", "to": "c1", "kind": "ac"},
+      {"from": "psu", "to": "tb", "kind": "dc24", "note": "HDR-60-24 → UK2.5B 短接条分配"},
+      {"from": "tb", "to": "ai8", "kind": "dc24"},
+      {"from": "tb", "to": "env", "kind": "dc24"},
+      {"from": "tb", "to": "th2", "kind": "dc24"},
+      {"from": "tb", "to": "uc", "kind": "dc24"},
+      {"from": "tb", "to": "pt1", "kind": "dc24", "note": "两线制 4–20 mA 回路 → 8CH CH1"},
+      {"from": "tb", "to": "pt2", "kind": "dc24", "note": "两线制 4–20 mA 回路 → 8CH CH2"},
+      {"from": "strip", "to": "pi", "kind": "ac_adapter"},
+      {"from": "strip", "to": "sw", "kind": "ac_adapter"},
+      {"from": "strip", "to": "lg", "kind": "ac_adapter"}
+    ],
+    "comm": [
+      {"id": "rs485-1", "kind": "rs485", "master": "pi", "via": "usb1", "members": ["pb", "ai8", "env"], "note": "电表 地址 3、8CH 地址 1、温湿度 地址 2；两端 120 Ω"},
+      {"id": "rs485-uc", "kind": "rs485", "master": "uc", "members": ["th2"]},
+      {"id": "lora", "kind": "lorawan", "master": "lg", "members": ["em", "uc"]},
+      {"id": "eth", "kind": "ethernet", "master": "sw", "members": ["pi", "lg"]}
+    ]
+  },
+  "bindings": {
+    "c1": {"p_kw": "meter-c1:p_total", "energy": "meter-c1:energy_imp_kwh"},
+    "v1": {"p": "ai8-lab:p_tank"},
+    "m1": {"p": "ai8-lab:p_outlet"},
+    "pb": {"p_total": "meter-c1:p_total", "u": "meter-c1:u", "i": "meter-c1:i", "pf_total": "meter-c1:pf_total", "energy": "meter-c1:energy_imp_kwh"},
+    "ai8": {
+      "ch1": {"point": "ai8-lab:p_tank", "label": "CH1 · PT-1", "ma": [0, 1.6]},
+      "ch2": {"point": "ai8-lab:p_outlet", "label": "CH2 · PT-2", "ma": [0, 1.6]}
+    },
+    "env": {"temp_c": "env-1:temp_c", "rh_pct": "env-1:rh_pct", "p_atm_kpa": "env-1:p_atm_kpa"},
+    "uc": {"temp_c": "uc100-1:temp_c", "rh_pct": "uc100-1:rh_pct", "p_atm_kpa": "uc100-1:p_atm_kpa", "rssi": "uc100-1:rssi_dbm"},
+    "lg": {
+      "em300": {"point": "em300-1:rssi_dbm", "label": "EM300-TH", "unit": "dBm", "dp": 0},
+      "uc100": {"point": "uc100-1:rssi_dbm", "label": "UC100", "unit": "dBm", "dp": 0}
+    },
+    "em": {"temp_c": "em300-1:temp_c", "rh_pct": "em300-1:rh_pct", "battery": "em300-1:battery_pct", "rssi": "em300-1:rssi_dbm"},
+    "pl": {"on": "plug-c1:power_on"},
+    "th2": {"temp_c": "uc100-1:temp_c", "rh_pct": "uc100-1:rh_pct", "p_atm_kpa": "uc100-1:p_atm_kpa"}
+  },
+  "views": {
+    "display": {"kpis": "start_stop"},
+    "2d": {},
+    "3d": {
+      "units": "mm",
+      "floor": {"size": [2600, 1700], "center": [250, 150], "grid": 100},
+      "place": {
+        "shelf": {"pos": [0, 0]},
+        "c1": {"pos": [760, 170], "rot": 0},
+        "pb": {"on": "shelf", "slot": "board", "at": [-170, 1240]},
+        "rcd": {"on": "pb", "slot": "rail1", "at": [-135]},
+        "meter": {"on": "pb", "slot": "rail1", "at": [-97]},
+        "mcb": {"on": "pb", "slot": "rail1", "at": [-68]},
+        "psu": {"on": "pb", "slot": "rail1", "at": [-30]},
+        "tb": {"on": "pb", "slot": "rail1", "at": [80]},
+        "sock1": {"on": "pb", "slot": "sideR", "at": [0, 30]},
+        "sock2": {"on": "pb", "slot": "sideR", "at": [0, 150]},
+        "pl": {"on": "sock1", "slot": "face", "at": [0, 13]},
+        "em": {"on": "shelf", "slot": "board", "at": [300, 1400]},
+        "rail1": {"on": "shelf", "slot": "board", "at": [-90, 1010]},
+        "ai8": {"on": "rail1", "slot": "rail", "at": [-180]},
+        "env": {"on": "rail1", "slot": "rail", "at": [-76]},
+        "th2": {"on": "rail1", "slot": "rail", "at": [4]},
+        "usb1": {"on": "rail1", "slot": "rail", "at": [72]},
+        "usb2": {"on": "rail1", "slot": "rail", "at": [114]},
+        "uc": {"on": "shelf", "slot": "board", "at": [300, 945]},
+        "duct": {"on": "shelf", "slot": "board", "at": [-60, 870]},
+        "pi": {"on": "shelf", "slot": "level1", "at": [-290, 70]},
+        "sw": {"on": "shelf", "slot": "level1", "at": [-140, 70]},
+        "strip": {"on": "shelf", "slot": "level1", "at": [190, -120]},
+        "lg": {"on": "shelf", "slot": "level3", "at": [230, -80]},
+        "r1": {"on": "shelf", "slot": "board", "at": [-40, 360], "standoff": 62}
+      },
+      "pipes": {
+        "g1": {
+          "lead": 120,
+          "od": 10,
+          "via": [[1040, 120, 300], [900, 14, 420], [560, 14, 400], [380, 70, 300], [250, 120, 150], [-100, 120, 40], [-300, 150, -80], [-330, 320, -150]]
+        }
+      },
+      "cables": [
+        {
+          "id": "k1",
+          "name": "空压机电源线 → 小米插座",
+          "kind": "power",
+          "from": "pl",
+          "to": "c1",
+          "via": [[150, 1300, -205], [420, 1280, -205], [458, 1255, -215], [458, 14, -215], [600, 14, 60], [690, 160, 140]]
+        },
+        {
+          "id": "k2",
+          "name": "配电箱进线（10 A 插头 → 墙插）",
+          "kind": "power",
+          "via": [[-305, 1300, -170], [-305, 1236, -195], [-420, 1215, -205], [-458, 1190, -215], [-458, 14, -215], [-650, 14, -260]]
+        },
+        {
+          "id": "k3",
+          "name": "RS485：电表 → USB 转 485 ①（屏蔽双绞）",
+          "kind": "rs485",
+          "via": [
+            [-267, 1300, -170],
+            [-267, 1236, -195],
+            [-420, 1212, -205],
+            [-458, 1185, -215],
+            [-458, 1070, -215],
+            [-420, 1050, -205],
+            [-18, 1050, -200],
+            [-18, 1030, -196]
+          ]
+        },
+        {
+          "id": "k4",
+          "name": "24 V：端子排 → 8CH / 温湿度 / UC100",
+          "kind": "dc24",
+          "via": [
+            [-90, 1290, -150],
+            [-90, 1236, -195],
+            [-420, 1218, -205],
+            [-458, 1195, -215],
+            [-458, 930, -215],
+            [-420, 890, -205],
+            [-270, 890, -200],
+            [-270, 960, -196]
+          ]
+        },
+        {"id": "k4b", "name": "24 V → UC100", "kind": "dc24", "via": [[-40, 890, -200], [250, 890, -200], [300, 950, -196]]},
+        {
+          "id": "k5",
+          "name": "4–20 mA：PT-1 / PT-2 → 8CH",
+          "kind": "signal",
+          "from": "pt1",
+          "via": [
+            [70, 540, -200],
+            [70, 560, -205],
+            [-420, 560, -205],
+            [-458, 600, -215],
+            [-458, 850, -215],
+            [-420, 882, -205],
+            [-280, 882, -200],
+            [-280, 958, -196]
+          ]
+        },
+        {
+          "id": "k6",
+          "name": "USB：树莓派 → USB 转 485 ①（经 0.5 m 延长线）",
+          "kind": "usb",
+          "from": "pi",
+          "via": [[-300, 640, -120], [-300, 645, -205], [-300, 875, -205], [-30, 875, -205], [-18, 955, -198]]
+        },
+        {"id": "k7", "name": "网线：交换机 → 树莓派", "kind": "eth", "from": "sw", "to": "pi", "via": [[-215, 655, 20]]},
+        {
+          "id": "k8",
+          "name": "网线：交换机 → UG65",
+          "kind": "eth",
+          "from": "sw",
+          "via": [[-140, 640, -150], [420, 640, -205], [458, 660, -215], [458, 1655, -215], [420, 1680, -205], [300, 1680, -120]]
+        },
+        {
+          "id": "k9",
+          "name": "插线板电源线 → 墙插",
+          "kind": "power",
+          "from": "strip",
+          "via": [[300, 640, -170], [420, 640, -205], [458, 620, -215], [458, 14, -215], [560, 14, -250]]
+        }
       ],
-      "size": [
-        4.6,
-        1.15,
-        4.25
-      ],
-      "note": "170 × 90 × 46 cm（按 2.5 : 1 放大）"
+      "shots": [
+        {
+          "id": "home",
+          "caption": "全景 · 实验台：空压机（12 L 罐一体机）放在货架右侧地上 → 6 m 气管 → 货架气路板；上背板配电箱，中背板弱电导轨，层板上树莓派 / 交换机 / UG65",
+          "dir": [0.55, 0.3, 1],
+          "show": ["c1", "v1", "pb", "ai8", "pi", "lg"]
+        },
+        {
+          "id": "shelf",
+          "title": "货架正面",
+          "targets": ["shelf", "pb", "rail1", "ai8", "env", "uc", "em", "pi", "sw", "strip", "lg", "r1", "m1", "bv"],
+          "labels": "compact",
+          "dir": [0.3, 0.2, 1],
+          "caption": "货架正面（170 × 90 × 46 cm，两块洞洞板）：上背板配电箱 + EM300；中背板弱电导轨 + UC100；中层层板树莓派 / 交换机 / 插线板；下背板气路板；顶层 UG65"
+        },
+        {
+          "id": "power",
+          "title": "配电箱",
+          "targets": ["pb", "rcd", "meter", "mcb", "psu", "tb", "sock1", "sock2", "pl"],
+          "dir": [0.25, 0.1, 1],
+          "caption": "配电箱 AP-01（PZ30G，螺栓固定在上背板）：漏保 QF-1 → 电表 EM-01 → 小空开 QF-2 → 24 V 电源 PS-1 → 端子排 XT-1；箱体右侧 G59 插座 + 小米插座 XS-01（空压机供电）"
+        },
+        {
+          "id": "rail",
+          "title": "弱电导轨",
+          "targets": ["ai8", "env", "th2", "usb1", "usb2", "uc", "rail1"],
+          "dir": [0, 0.1, 1],
+          "caption": "弱电导轨（C45 50 cm）：8CH AI-01 · 温湿度 TE-1 · 温湿度 #2 → UC100 · USB 转 485 ×2；右侧 UC100 走 LoRa"
+        },
+        {
+          "id": "net",
+          "title": "网关与网络",
+          "targets": ["pi", "sw", "strip"],
+          "dir": [0.15, 0.5, 1],
+          "caption": "中层层板：树莓派 5 网关 GW-01 · 交换机 SW-1 · 插线板 PB-1（网线 / USB 走背板）"
+        },
+        {
+          "id": "lora",
+          "title": "LoRa 无线",
+          "targets": ["lg", "em", "uc"],
+          "dir": [-0.3, 0.15, 1],
+          "caption": "LoRa 无线：顶层 UG65 网关 LG-01 · 上背板 EM300-TH（TE-3）· 中背板 UC100（TE-2，读温湿度 #2）"
+        },
+        {
+          "id": "gas",
+          "title": "气路板",
+          "targets": ["r1", "m1", "pt1", "pt2", "pg", "bv", "sil"],
+          "dir": [0.25, 0.02, 1],
+          "caption": "气路板：调压过滤器 FR-01 → 铜对丝 → 分气块（PT-1 罐压、PT-2 出口、Y60 压力表、球阀 + 消音器放气）"
+        },
+        {"id": "compressor", "title": "空压机", "targets": ["c1"], "dir": [0.5, 0.45, 1], "caption": "auto"}
+      ]
     }
-  ],
-  "links": [
-    [
-      "c1",
-      "v1"
-    ],
-    [
-      "v1",
-      "r1"
-    ],
-    [
-      "r1",
-      "m1"
-    ],
-    [
-      "m1",
-      "bv"
-    ]
-  ],
-  "signals": [
-    [
-      "pl",
-      "c1"
-    ],
-    [
-      "pb",
-      "pl"
-    ]
-  ]
+  }
 }

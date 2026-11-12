@@ -1,0 +1,279 @@
+"""孪生站点配置 schema 2 编译 + 校验（newco/twin_site.py），以及启停式小机大屏汇总（twin.build_live start_stop）。"""
+import json
+import unittest
+from pathlib import Path
+
+from newco import twin, twin_site
+
+TPL = {
+    "comp": {"type": "compressor", "label": "空压机", "model": {"type": "oilFreeCompressor"}, "ports": ["out"],
+             "parts": {"tank": {"ports": {"in": None, "out": "out"}}},
+             "points": {"p_kw": {"label": "功率", "unit": "kW", "dp": 3, "required": True}}},
+    "tank": {"type": "tank", "label": "罐", "model": None, "ports": ["in", "out"],
+             "points": {"p": {"label": "压力", "unit": "MPa", "dp": 3, "required": True, "ma": [4, 20]}}},
+    "reg": {"type": "regulator", "label": "调压过滤器", "model": {"type": "regulatorFilter", "params": {"dn": 8}},
+            "ports": ["in", "out"], "points": {}},
+    "nipple": {"type": "part", "label": "对丝", "model": {"type": "nipple"}, "ports": ["a", "b"], "points": {}},
+    "socket": {"type": "part", "label": "插座", "model": {"type": "wallSocket"}, "ports": [], "points": {}},
+    "panel": {"type": "panel", "label": "配电箱", "model": {"type": "distributionBox"}, "ports": [],
+              "points": {"e": {"label": "电能", "unit": "kWh"}}},
+    "lora": {"type": "lora_gw", "label": "LoRa 网关", "model": {"type": "loraGateway"}, "ports": [], "points": {},
+             "extra_points": True},
+}
+
+
+def site(**kw):
+    raw = {
+        "schema": twin_site.SCHEMA_V2, "station": "st-x",
+        "assets": [
+            {"id": "c1", "template": "comp", "name": "空压机", "rated_kw": 0.6, "params": {"len": 500}},
+            {"id": "v1", "template": "tank", "part_of": "c1"},
+            {"id": "r1", "template": "reg"},
+            {"id": "n1", "template": "nipple"},
+            {"id": "r2", "template": "reg"},
+            {"id": "pb", "template": "panel"},
+            {"id": "sk", "template": "socket"},
+        ],
+        "bindings": {"c1": {"p_kw": "meter:p"}, "v1": {"p": {"point": "ai:p1", "label": "罐压"}}},
+        "topology": {
+            "pipes": [{"from": "c1:out", "to": "r1:in", "kind": "hose"}, {"from": "r1:out", "to": "n1:a"},
+                      {"from": "n1:b", "to": "r2:in"}],
+            "power": [{"from": "pb", "to": "sk"}, {"from": "sk", "to": "c1"}],
+            "comm": [],
+        },
+        "views": {"3d": {"place": {"c1": {"pos": [1000, 0]}}}, "display": {"kpis": ["energy_today"]}},
+    }
+    raw.update(kw)
+    return raw
+
+
+def codes(out, level=None):
+    return [i["code"] for i in out["issues"] if level is None or i["level"] == level]
+
+
+class CompileTest(unittest.TestCase):
+    def test_basic_shape(self):
+        out = twin_site.compile_site(site(), TPL)
+        self.assertEqual(out["version"], 2)
+        ids = [d["id"] for d in out["devices"]]
+        self.assertEqual(ids, ["c1", "v1", "r1", "n1", "r2", "pb", "sk"])
+        c1 = out["devices"][0]
+        self.assertEqual(c1["points"], {"p_kw": "meter:p"})
+        self.assertEqual(c1["model3d"], {"type": "oilFreeCompressor", "params": {"len": 500}})   # 实例参数覆盖模板默认
+        self.assertEqual(c1["rated_kw"], 0.6)
+        self.assertIsNone(out["devices"][1]["model3d"])                     # 一体机内含件由宿主画
+        self.assertEqual(out["devices"][2]["model3d"]["params"], {"dn": 8})
+        self.assertEqual(out["devices"][3]["view"], "3d")                   # 部件不进 2D
+        self.assertEqual(out["scene"], {"place": {"c1": {"pos": [1000, 0]}}})
+        self.assertEqual(out["display"], {"kpis": ["energy_today"]})
+        self.assertNotIn("error", [i["level"] for i in out["issues"]])
+
+    def test_binding_meta(self):
+        out = twin_site.compile_site(site(), TPL)
+        v1 = next(d for d in out["devices"] if d["id"] == "v1")
+        self.assertEqual(v1["points"], {"p": "ai:p1"})
+        # 罐不是 sensor / panel 类，不带 values_meta；sensor 类才带（模板 meta + 绑定覆盖）
+        self.assertNotIn("values_meta", v1)
+        tpl = {**TPL, "tank": {**TPL["tank"], "type": "sensor"}}
+        v1 = next(d for d in twin_site.compile_site(site(), tpl)["devices"] if d["id"] == "v1")
+        self.assertEqual(v1["values_meta"]["p"], {"label": "罐压", "unit": "MPa", "dp": 3, "ma": [4, 20]})
+
+    def test_part_of_port_maps_to_host(self):
+        raw = site()
+        raw["topology"]["pipes"].append({"id": "tk", "from": "v1:out", "to": "r2:out"})
+        out = twin_site.compile_site(raw, TPL)
+        p = next(p for p in out["topology"]["pipes"] if p["id"] == "tk")
+        self.assertEqual((p["a"], p["pa"]), (["v1", "out"], ["c1", "out"]))
+        self.assertEqual(out["topology"]["pipes"][0]["id"], "p1")           # 没给 id 的按序号补
+
+    def test_links_skip_parts(self):
+        out = twin_site.compile_site(site(), TPL)
+        # c1 → r1 是数据设备之间；r1 → n1 → r2 经过部件，不出 2D 连线
+        self.assertEqual(out["links"], [["c1", "r1"]])
+        self.assertEqual(twin_site.compile_site(site(links=[["c1", "r2"]]), TPL)["links"], [["c1", "r2"]])
+
+    def test_signals_fold_through_parts(self):
+        out = twin_site.compile_site(site(), TPL)
+        self.assertEqual(out["signals"], [["pb", "c1"]])                   # 插座 sk 折叠掉
+        self.assertEqual(out["topology"]["power"][0]["kind"], "ac")
+
+
+class ValidateTest(unittest.TestCase):
+    def test_dup_and_unknown_template(self):
+        raw = site()
+        raw["assets"] += [{"id": "c1", "template": "comp"}, {"template": "comp"}, {"id": "zz", "template": "ufo"}]
+        out = twin_site.compile_site(raw, TPL)
+        self.assertEqual(codes(out, "error").count("dup_id"), 1)
+        self.assertIn("missing_id", codes(out, "error"))
+        self.assertIn("unknown_template", codes(out, "error"))
+        self.assertEqual(len(out["devices"]), 7)
+
+    def test_unknown_point_and_bad_binding(self):
+        out = twin_site.compile_site(site(bindings={"c1": {"p_kw": "m:p", "rpm": "m:r"}, "v1": {"p": {"label": "x"}}}), TPL)
+        errs = codes(out, "error")
+        self.assertIn("unknown_point", errs)
+        self.assertIn("bad_binding", errs)
+        self.assertIn("unbound_point", codes(out, "warn"))                 # v1.p 必绑没绑上
+
+    def test_extra_points_allowed(self):
+        raw = site(bindings={"c1": {"p_kw": "m:p"}, "v1": {"p": "a:p"}, "gw": {"rssi_em300": "ug65:rssi"}})
+        raw["assets"].append({"id": "gw", "template": "lora"})
+        out = twin_site.compile_site(raw, TPL)
+        self.assertEqual(codes(out, "error"), [])
+        self.assertEqual(next(d for d in out["devices"] if d["id"] == "gw")["points"], {"rssi_em300": "ug65:rssi"})
+
+    def test_unbound_required(self):
+        out = twin_site.compile_site(site(bindings={}), TPL)
+        self.assertEqual(codes(out, "warn").count("unbound_point"), 2)
+        self.assertEqual(codes(out, "error"), [])
+
+    def test_binding_to_unknown_device(self):
+        out = twin_site.compile_site(site(bindings={"c1": {"p_kw": "m:p"}, "v1": {"p": "a:p"}, "ghost": {"p": "x:y"}}), TPL)
+        self.assertEqual(codes(out, "error"), ["unknown_ref"])
+
+    def test_dangling_pipes(self):
+        raw = site()
+        raw["topology"]["pipes"] += [{"id": "half", "from": "r2:out"}, {"id": "badport", "from": "r2:out", "to": "c1:nope"},
+                                     {"id": "nodev", "from": "ghost:a", "to": "r2:out"}, {"id": "noport", "from": "r2", "to": "c1:out"}]
+        out = twin_site.compile_site(raw, TPL)
+        dang = [i["ref"] for i in out["issues"] if i["code"] == "dangling_pipe"]
+        self.assertEqual(dang, ["half", "badport", "nodev", "noport"])
+        self.assertEqual(len(out["topology"]["pipes"]), 3)
+
+    def test_open_port(self):
+        out = twin_site.compile_site(site(), TPL)
+        opened = sorted(i["msg"].split("：")[0] + ":" + i["msg"].split("接口 ")[1].split(" ")[0]
+                        for i in out["issues"] if i["code"] == "open_port")
+        self.assertEqual(opened, ["r2:out", "v1:in", "v1:out"])
+
+    def test_unknown_refs_in_topology_and_views(self):
+        raw = site()
+        raw["topology"]["power"].append({"from": "pb", "to": "ghost"})
+        raw["topology"]["comm"] = [{"id": "rs485-1", "master": "pb", "members": ["c1", "nobody"]}]
+        raw["views"]["3d"]["place"].update({"ghost2": {"at": [0, 0, 0]}, "r1": {"on": "shelf9"}})
+        raw["assets"].append({"id": "x1", "template": "reg", "select": "nowhere"})
+        out = twin_site.compile_site(raw, TPL)
+        refs = [i["ref"] for i in out["issues"] if i["code"] == "unknown_ref"]
+        self.assertEqual(sorted(refs), sorted(["x1", "pb", "rs485-1", "ghost2", "r1"]))
+        self.assertEqual(len(out["topology"]["power"]), 2)
+
+    def test_malformed_input_never_raises(self):
+        bad = site()
+        bad["assets"] += [None, 3, {"id": "q", "template": "reg", "params": [1]}]
+        bad["bindings"] = {"c1": {"p_kw": 5}, "v1": "x"}
+        bad["topology"]["pipes"] += [None, {"id": "p1", "from": "r2:out", "to": "c1:out"}]
+        bad["topology"]["power"] += ["x", {"from": None, "to": "c1"}]
+        bad["topology"]["comm"] = [{"id": "b", "master": None, "members": "x"}]
+        bad["views"]["3d"] = {"place": {"c1": {"pos": [1]}, "r1": 7, "r2": {"on": "c1"}}, "cables": [3, {"id": "k", "via": [[1, 2]]}],
+                              "shots": [{"id": "s", "dir": [0, 0, 0], "targets": ["ghost"]}], "pipes": {"zz": {}}}
+        out = twin_site.compile_site(bad, TPL)
+        errs = codes(out, "error")
+        for c in ("bad_type", "bad_binding", "unknown_ref", "bad_value", "dup_id"):
+            self.assertIn(c, errs)
+        self.assertEqual(out["scene"]["place"], {})            # 坏的摆放不下发
+        self.assertTrue(all(i.get("path") for i in out["issues"] if i["code"] == "bad_type"))
+
+    def test_pipe_rules(self):
+        raw = site()
+        raw["topology"]["pipes"] += [{"id": "x1", "from": "r2:out", "to": "r2:out"}, {"id": "x2", "from": "r2:out", "to": "c1:out"},
+                                     {"id": "x3", "from": "r2:out", "to": "v1:in", "kind": "bogus"}]
+        out = twin_site.compile_site(raw, TPL)
+        self.assertEqual([i["code"] for i in out["issues"] if i["level"] == "error"], ["self_loop", "port_conflict", "bad_value"])
+
+    def test_meta_validation(self):
+        out = twin_site.compile_site(site(bindings={"c1": {"p_kw": {"point": "m:p", "dp": "x"}}, "v1": {"p": {"point": "a:p", "ma": [0, 0]}}}), TPL)
+        self.assertEqual(codes(out, "error"), ["bad_value", "bad_value"])
+
+    def test_part_without_host(self):
+        raw = site()
+        raw["assets"].append({"id": "v9", "template": "tank"})
+        self.assertIn("bad_part_of", codes(twin_site.compile_site(raw, TPL), "error"))
+
+    def test_explicit_links_checked(self):
+        out = twin_site.compile_site(site(links=[["c1", "ghost"], ["c1", "r1"]], signals=[["pb"]]), TPL)
+        self.assertEqual(out["links"], [["c1", "r1"]])
+        self.assertEqual(out["signals"], [])
+        self.assertEqual(codes(out, "error").count("unknown_ref"), 2)
+
+    def test_mount_cycle(self):
+        raw = site()
+        raw["views"]["3d"]["place"] = {"r1": {"on": "r2", "slot": "a"}, "r2": {"on": "r1", "slot": "b"}}
+        self.assertIn("mount_cycle", codes(twin_site.compile_site(raw, TPL), "error"))
+
+    def test_unsupported_schema(self):
+        out = twin_site.compile_site(site(schema="newco.twin.site/3"), TPL)
+        self.assertEqual(codes(out, "error"), ["unsupported_schema"])
+        self.assertTrue(twin_site.is_site_config({"assets": []}))
+        self.assertFalse(twin_site.is_site_config({"version": 1, "devices": []}))
+
+    def test_load_layout_rejects_errors(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            raw = json.loads(Path("config/twin/st-lab-01.json").read_text(encoding="utf-8"))
+            raw["assets"][0]["template"] = "nope"
+            Path(d, "st-lab-01.json").write_text(json.dumps(raw), encoding="utf-8")
+            with self.assertRaises(twin.LayoutError) as cm:
+                twin.load_layout("st-lab-01", config_dir=Path(d))
+            self.assertIn("自动布局", str(cm.exception))
+            Path(d, "st-lab-01.json").write_text(json.dumps({**raw, "schema": "typo"}), encoding="utf-8")
+            with self.assertRaises(twin.LayoutError):
+                twin.load_layout("st-lab-01", config_dir=Path(d))
+
+    def test_is_v2(self):
+        self.assertTrue(twin_site.is_v2(site()))
+        self.assertFalse(twin_site.is_v2({"version": 1, "devices": []}))
+
+    def test_cli_rc(self):
+        self.assertEqual(twin_site.main(["config/twin/st-lab-01.json"]), 0)
+
+
+class LabSiteTest(unittest.TestCase):
+    """实验台真实配置：编译后无 error、2D 字段齐、经 load_layout 自动编译；旧格式三站不经编译。"""
+
+    def test_lab_compiles_clean(self):
+        raw = json.loads(Path("config/twin/st-lab-01.json").read_text(encoding="utf-8"))
+        self.assertTrue(twin_site.is_v2(raw))
+        out = twin_site.compile_site(raw)
+        self.assertEqual([i for i in out["issues"] if i["level"] == "error"], [])
+        ids = {d["id"] for d in out["devices"]}
+        for a, b in out["links"] + out["signals"]:
+            self.assertIn(a, ids)
+            self.assertIn(b, ids)
+
+    def test_load_layout_compiles_v2_only(self):
+        lab = twin.load_layout("st-lab-01")
+        self.assertEqual(lab["schema"], twin_site.SCHEMA_V2)
+        self.assertIn("scene", lab)
+        self.assertIn("issues", lab)
+        for code in ("st-demo-01", "st-demo-02", "st-demo-03"):
+            old = twin.load_layout(code)
+            self.assertNotIn("schema", old)
+            self.assertNotIn("issues", old)
+
+    def test_templates_well_formed(self):
+        for name, t in twin_site.load_templates().items():
+            self.assertIn(t["type"], twin.TYPES, name)
+            self.assertIn("label", t, name)
+            for p in t.get("points") or {}:
+                self.assertIsInstance(p, str)
+
+
+class StartStopSummaryTest(unittest.TestCase):
+    def test_summary_start_stop(self):
+        lay = twin.resolve_layout(twin.load_layout("st-lab-01"), [], {})
+        ss = {"window_s": 3600, "starts": 4, "starts_per_h": 4.0, "avg_fill_s": 86.2, "fills": 4, "run_pct": 9.5,
+              "coverage_pct": 100, "ignored": 1}
+        s = twin.build_live(lay, {}, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[],
+                            start_stop=ss, energy_today_kwh=0.21987)["summary"]["start_stop"]
+        self.assertEqual(s["energy_today_kwh"], 0.22)
+        self.assertEqual((s["starts"], s["avg_fill_s"], s["run_pct"], s["coverage_pct"]), (4, 86.2, 9.5, 100))
+        self.assertNotIn("ignored", s)
+        none = twin.build_live(lay, {}, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["summary"]
+        self.assertIsNone(none["start_stop"])
+        s2 = twin.build_live(lay, {}, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[],
+                             start_stop=ss)["summary"]["start_stop"]
+        self.assertIsNone(s2["energy_today_kwh"])
+
+
+if __name__ == "__main__":
+    unittest.main()

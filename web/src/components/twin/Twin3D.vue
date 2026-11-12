@@ -15,7 +15,8 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { linkFlows, view, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { createKit, buildPlant, tankGauge } from '../../twin/models3d.js'
-import { extendKitLab } from '../../twin/labModels3d.js'
+import { createLibrary } from '../../twin/library/models.js'
+import { buildScene, libStatus } from '../../twin/scene.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 import { cssVar } from '../../format.js'
 
@@ -33,6 +34,7 @@ const S = markRaw({
   renderer: null, scene: null, camera: null, controls: null, kit: null, plant: null, raf: 0, clock: new THREE.Clock(),
   ro: null, pick: [], tanks: [], halos: new Map(), selRing: null, colors: {}, labels: new Map(), offset: { x: 0, y: 0 },
   fly: null, idleUntil: 0, shot: -1, shotUntil: 0, shotList: [], lastWorst: 0, running: false, failed: false, W: 1, H: 1,
+  v2: false, lib: null, gaugeKit: null, boxes: new Map(), shotTargets: null, perf: { t: 0, n: 0, calm: 0 },
 })
 const HOLD_MS = 8000, IDLE_MS = 20000
 
@@ -60,9 +62,16 @@ function build() {
   try {
     clearPlant()
     S.colors = colors()
+    S.v2 = !!props.layout.scene
+    if (S.v2) return buildV2()
     S.kit = createKit({ dark: isDark(), flowColor: S.colors.flow })
-    if (props.layout.models3d === 'lab') extendKitLab(S.kit)   // 实验台：小型无油机、调压过滤器、分气块、导轨小件、货架
+    S.camera.near = 0.1; S.camera.far = 300; S.camera.updateProjectionMatrix()
+    S.controls.minDistance = 2.5; S.controls.maxDistance = 70
+    Object.assign(S.sun.shadow.camera, { left: -16, right: 16, top: 12, bottom: -12, near: 1, far: 45 })
+    S.sun.shadow.camera.updateProjectionMatrix(); S.sun.shadow.bias = -0.0004; S.sun.shadow.normalBias = 0
+    if (S.scene.fog) { S.scene.fog.near = 40; S.scene.fog.far = 95 }
     const plant = S.plant = buildPlant(props.layout, S.kit)
+    S.sun.target.position.copy(plant.center); S.sun.position.set(plant.center.x - 5, 16, plant.center.z + 10)
     S.scene.add(plant.root)
     S.pick = []
     plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.isOutline) S.pick.push(o) })
@@ -102,13 +111,87 @@ function build() {
   } catch (e) { fail(e) }
 }
 
+// ---------------- schema 2：通用模型库按站点配置拼装（twin/scene.js） ----------------
+const BOX_EDGES = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
+function buildV2() {
+  S.lib = createLibrary({ theme: isDark() ? 'dark' : 'light', flowColors: { air: S.colors.flow } })
+  const plant = S.plant = buildScene(props.layout, S.lib)
+  if (plant.issues.length) console.info('[twin3d] 场景提示', plant.issues)
+  S.scene.add(plant.root)
+  S.pick = []
+  plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.edge) S.pick.push(o) })
+  const unit = plant.size.y || 1                       // 场景尺度（实验台 ≈ 1.7 m，大站 ≈ 3–4 m）
+  // 储气罐刻度牌：按场景尺度缩放，放在罐右侧
+  S.tanks = []
+  const own = []
+  S.gaugeKit = { T: (t) => (own.push(t), t), M: (m) => (own.push(m), m), dispose: () => own.forEach((o) => o.dispose()) }
+  for (const [id, x] of plant.devices) {
+    if (x.d.type !== 'tank' || !x.d.has_points || !x.d.band) continue
+    const g = tankGauge(S.gaugeKit, x.d.band, { title: `${x.d.tag || ''} 罐压` })
+    // 放宿主右后方、留 150 mm 空隙（不和机器 / 软管挤）；全景时隐藏，罐压看标签（layoutLabels）
+    const h = Math.max(0.2, unit * 0.22)
+    g.sprite.scale.set(h / 2, h, 1)
+    const hb = (x.host ? plant.devices.get(x.host).box : x.box)
+    g.sprite.position.set(hb.max.x + 0.15 + h / 4, hb.min.y + h * 0.5 + 0.02, hb.min.z)
+    plant.root.add(g.sprite)
+    S.tanks.push({ id, g })
+    x.box = x.box.clone().expandByPoint(new THREE.Vector3(g.sprite.position.x + h * 0.25, g.sprite.position.y + h / 2, g.sprite.position.z))
+  }
+  // 告警 / 选中：设备包围盒线框（小件挂在墙上 / 导轨上，地环不合适）
+  S.boxes = new Map()
+  S.haloMats = { critical: new THREE.LineBasicMaterial({ color: S.colors.crit, transparent: true }), warning: new THREE.LineBasicMaterial({ color: S.colors.warn, transparent: true }),
+    info: new THREE.LineBasicMaterial({ color: S.colors.info, transparent: true }) }
+  S.selMat = new THREE.LineBasicMaterial({ color: S.colors.sel, transparent: true, opacity: 0.9 })
+  own.push(...Object.values(S.haloMats), S.selMat)
+  for (const [id, x] of plant.devices) {
+    if (x.d.type === 'part' && !x.d.has_points) continue
+    const m = new THREE.LineSegments(BOX_EDGES, S.haloMats.warning)
+    const b = x.box.clone().expandByScalar(Math.max(0.008, x.box.getSize(new THREE.Vector3()).length() * 0.04))
+    b.getCenter(m.position); b.getSize(m.scale)
+    m.visible = false; m.raycast = () => {}
+    plant.root.add(m)
+    S.halos.set(id, m)
+  }
+  S.selRing = new THREE.LineSegments(BOX_EDGES, S.selMat)
+  S.selRing.visible = false; S.selRing.raycast = () => {}
+  plant.root.add(S.selRing)
+  fitRig(plant)
+  buildLabels()
+  buildShots()
+  S.offset = { x: 0, y: 0 }
+  goHome(false)
+  applyLive()
+}
+/** 按场景尺度设相机 / 控制器 / 阴影 / 雾（实验台是 1.7 m 的货架，大站是几十米的站房） */
+function fitRig(plant) {
+  const d = Math.max(plant.size.x, plant.size.y, plant.size.z)
+  S.camera.near = Math.max(0.01, d * 0.004); S.camera.far = d * 60; S.camera.updateProjectionMatrix()
+  S.controls.minDistance = Math.max(0.12, d * 0.08); S.controls.maxDistance = d * 8
+  S.controls.target.copy(plant.center)
+  const sun = S.sun
+  if (sun) {
+    const r = d * 0.9
+    Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.1, far: d * 12 })
+    sun.shadow.camera.updateProjectionMatrix()
+    sun.shadow.bias = -0.0002; sun.shadow.normalBias = 0.002
+    sun.position.set(plant.center.x - d * 0.6, plant.center.y + d * 2.6, plant.center.z + d * 1.8)
+    sun.target.position.copy(plant.center)
+  }
+  if (S.scene.fog) { S.scene.fog.near = d * 6; S.scene.fog.far = d * 20 }
+}
+
 function clearPlant() {
   if (S.plant) S.scene?.remove(S.plant.root)
+  S.plant?.dispose?.()
+  S.gaugeKit?.dispose(); S.gaugeKit = null
+  S.lib?.dispose(); S.lib = null
   S.kit?.dispose()
   S.kit = null; S.plant = null; S.tanks = []; S.halos = new Map(); S.pick = []
   for (const l of S.labels.values()) l.el.remove()
   S.labels = new Map()
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
+  S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null
+  S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
 }
 
 // ---------------- 取景：view offset + 包围盒二分 ----------------
@@ -148,7 +231,7 @@ function frame(boxIn, dir) {
   let pos = null
   const save = { p: S.camera.position.clone(), q: S.camera.quaternion.clone(), off: { ...S.offset } }
   for (let pass = 0; pass < 3; pass++) {
-    let lo = 1, hi = 120
+    let lo = S.v2 ? 0.02 : 1, hi = S.v2 ? Math.max(4, S.controls.maxDistance) : 120
     for (let k = 0; k < 28; k++) {
       const mid = (lo + hi) / 2
       const r = projectBox(box, target.clone().addScaledVector(d, mid), target, off)
@@ -167,9 +250,13 @@ function frame(boxIn, dir) {
 }
 const DIR_HOME = new THREE.Vector3(-0.45, 0.72, 1)
 const allBoxes = () => [...S.plant.devices.values()].map((x) => x.box)
+const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+  const d = S.v2 && (props.layout.scene.shots || []).find((s) => s.id === 'home')?.dir
+  return d ? new THREE.Vector3(...d) : DIR_HOME
+}
 function goHome(animate = true) {
   if (!S.plant) return
-  const f = frame(allBoxes(), DIR_HOME)
+  const f = frame(allBoxes(), homeDir())
   S.homeDist = f.pos.distanceTo(f.target)
   animate ? startFly(f) : jump(f)
 }
@@ -180,7 +267,8 @@ function startFly(f, dur = 1.6) {
 function flyToDevice(id) {
   const x = S.plant?.devices.get(id)
   if (!x) return
-  const box = x.box.clone().expandByVector(new THREE.Vector3(x.size[0] * 0.7 + 0.6, 0.3, x.size[1] * 0.7 + 0.6))
+  const box = S.v2 ? x.box.clone().expandByScalar(Math.max(0.06, x.box.getSize(new THREE.Vector3()).length() * 0.45))
+    : x.box.clone().expandByVector(new THREE.Vector3(x.size[0] * 0.7 + 0.6, 0.3, x.size[1] * 0.7 + 0.6))
   const cur = S.camera.position.clone().sub(S.controls.target).setY(0)
   const dir = cur.lengthSq() < 0.01 ? DIR_HOME.clone() : cur.normalize().setY(0.85)
   startFly(frame(box, dir))
@@ -190,6 +278,23 @@ function flyToBox(box, dir) { startFly(frame(box, dir)) }
 // ---------------- 巡航分镜 ----------------
 function buildShots() {
   const P = S.plant
+  if (S.v2) {
+    const list = []
+    for (const sh of props.layout.scene.shots || []) {
+      const xs = (sh.targets || []).map((id) => P.devices.get(id)).filter(Boolean)
+      if (sh.id !== 'home' && !xs.length) continue
+      const dir = new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))
+      const cap = sh.caption === 'auto' ? captionComps : () => sh.caption || ''
+      if (sh.id === 'home' && Array.isArray(sh.show)) S.homeShow = new Set(sh.show)
+      list.push(sh.id === 'home'
+        ? { name: 'home', run: () => goHome(), caption: () => sh.caption || captionHome() }
+        : { name: sh.id, targets: new Set(sh.targets), compact: sh.labels === 'compact', run: () => flyToBox(xs.map((x) => x.box.clone().expandByScalar(0.015)), dir), caption: cap })
+    }
+    if (!list.some((s) => s.name === 'home')) list.unshift({ name: 'home', run: () => goHome(), caption: captionHome })
+    list.push({ name: 'alarm', run: () => { const id = worstAlarm(1); if (id) flyToDevice(id) }, caption: captionAlarm, when: () => !!worstAlarm(1) })
+    S.shotList = list
+    return
+  }
   const comps = [...P.devices.values()].filter((x) => x.d.type === 'compressor')
   const tank = [...P.devices.values()].find((x) => x.d.type === 'tank' && x.d.has_points)
   S.shotList = [
@@ -238,6 +343,8 @@ function nextShot(force) {
     if (!list[i].when || list[i].when()) break
   }
   S.shot = i
+  S.shotTargets = list[i].targets || null
+  S.shotCompact = !!list[i].compact
   S.shotUntil = performance.now() + HOLD_MS
   list[i].run()
   emitShot()
@@ -261,6 +368,7 @@ function cruiseTick(now) {
 // ---------------- 实时数据 → 场景 ----------------
 function applyLive() {
   if (!S.plant || !props.layout) return
+  if (S.v2) return applyLiveV2()
   const D = props.live?.devices || {}
   const C = S.colors
   for (const [id, x] of S.plant.devices) {
@@ -284,23 +392,82 @@ function applyLive() {
   applySelected()
 }
 
+function pval(D, id, key = 'p') {
+  const v = D[id]?.values?.find((x) => x.key === key)
+  return v && v.quality === 'GOOD' && typeof v.value === 'number' ? v.value : null
+}
+function upstreamTank(id, depth = 0) {
+  if (depth > 6) return null
+  for (const p of props.layout.topology?.pipes || []) {
+    if (p.b[0] !== id) continue
+    const up = S.plant.devices.get(p.a[0])
+    if (up?.d.type === 'tank' && up.d.has_points) return up.d.id
+    const r = upstreamTank(p.a[0], depth + 1)
+    if (r) return r
+  }
+  return null
+}
+function applyLiveV2() {
+  const D = props.live?.devices || {}
+  const P = S.plant
+  for (const [id, x] of P.devices) {
+    if (x.host) continue                                   // 一体机里的罐：灯在宿主上
+    const src = x.d.status_of || (x.d.type === 'part' ? null : id)
+    x.model.setStatus(src ? libStatus(D[src]?.state) : 'stop')
+  }
+  // 表盘：分气块上的 Y60 / 调压过滤器 / 空压机罐压表按压力测点转（0–1.6 MPa 表）
+  // 数据来源：压力表 = select 指向的设备；空压机 = 自己的内含罐（part_of）；调压过滤器 = 管路上游最近的罐。量程 params.range（MPa，默认 1.6）
+  for (const [id, x] of P.devices) {
+    if (x.host) continue
+    const t = x.d.model3d?.type
+    let src = null
+    if (t === 'pressureGauge') src = x.d.select || id
+    else if (t === 'oilFreeCompressor' || t === 'pistonCompressor') src = [...P.devices.values()].find((y) => y.host === id && y.d.type === 'tank')?.d.id
+    else if (t === 'regulatorFilter') src = upstreamTank(id)
+    const p = src ? pval(D, src) : null
+    if (p != null) x.model.setReading(p / (x.d.model3d.params?.range || 1.6))
+  }
+  const flows = linkFlows(props.layout, props.live)
+  for (const l of P.links) { const on = !!flows.get(l.key); for (const o of l.objs) { o.setStatus(on ? 'run' : 'stop'); o.setFlow(on) } }
+  for (const t of S.tanks) {
+    const pv = D[t.id]?.values?.find((x) => x.key === 'p')
+    t.g.update(pv?.quality === 'GOOD' ? pv.value : null, D[t.id]?.state)
+  }
+  for (const [id, h] of S.halos) {
+    const a = D[id]?.alarm
+    h.visible = !!a
+    if (a) h.material = S.haloMats[a.severity] || S.haloMats.info
+  }
+  for (const [id, lb] of S.labels) renderLabel(lb, D[lb.src || id])
+  applySelected()
+}
+
 function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]) }
 function buildLabels() {
   const layer = labelLayer.value
   if (!layer) return
-  const prio = { compressor: 5, tank: 4, header: 4, controller: 1, workshop: 1 }
+  const prio = { compressor: 5, tank: 4, header: 4, controller: 1, workshop: 1, part: 0 }
   for (const [id, x] of S.plant.devices) {
+    if (x.d.label_mode === 'none') continue
     const el = document.createElement('div')
     el.className = `tw3-lbl tw3-t-${x.d.type}`
-    el.addEventListener('click', (e) => { e.stopPropagation(); emit('select', id) })
+    const target = x.d.select || id
+    el.addEventListener('click', (e) => { e.stopPropagation(); emit('select', target) })
     layer.appendChild(el)
-    S.labels.set(id, { el, x, prio: prio[x.d.type] ?? 2, html: '', w: 0, h: 0, compact: null })
+    S.labels.set(id, { el, x, prio: prio[x.d.type] ?? 2, html: '', w: 0, h: 0, compact: null, part: x.d.type === 'part' || x.d.label_mode === 'focus', target,
+      src: S.v2 ? x.d.status_of : undefined, side: x.d.label_side })
   }
 }
 function renderLabel(lb, d) {
   const dev = lb.x.d
   const v = view(d)
   const pv = primaryValue(dev, d)
+  if (dev.type === 'part') {   // 无数据部件：只写位号 + 名称（点它选中所属的数据设备）
+    const html = `<span class="tw3-h"><b>${esc(dev.tag || '')}</b><span class="tw3-n"> ${esc(dev.short || dev.name)}</span></span>`
+    if (lb.html !== html) { lb.el.innerHTML = html; lb.html = html; lb.w = 0 }
+    lb.el.classList.add('tw3-part')
+    return
+  }
   const dot = dev.type === 'workshop' || !dev.has_points ? '' : `<i class="tw3-i tw3-i-${v.icon} tw3-c-${v.cls}"></i>`
   const head = dev.tag ? `<span class="tw3-h">${dot}<b>${esc(dev.tag)}</b><span class="tw3-n"> ${esc(dev.name)}</span></span>`
     : `<span class="tw3-h">${dot}<b>${esc(dev.name)}</b></span>`
@@ -323,8 +490,12 @@ function applySelected() {
   const x = id && S.plant?.devices.get(id)
   if (!S.selRing) return
   S.selRing.visible = !!x
-  if (x) { S.selRing.position.set(x.p.x, 0.016, x.p.z); S.selRing.scale.set(x.r + 0.12, x.r + 0.12, 1) }
-  for (const [did, y] of S.plant.devices) for (const o of y.model.outlines || []) o.material = did === id ? S.kit.mat.selEdge : S.kit.mat.edge
+  if (S.v2) {
+    if (x) { const b = x.box.clone().expandByScalar(Math.max(0.006, x.box.getSize(new THREE.Vector3()).length() * 0.03)); b.getCenter(S.selRing.position); b.getSize(S.selRing.scale) }
+  } else {
+    if (x) { S.selRing.position.set(x.p.x, 0.016, x.p.z); S.selRing.scale.set(x.r + 0.12, x.r + 0.12, 1) }
+    for (const [did, y] of S.plant.devices) for (const o of y.model.outlines || []) o.material = did === id ? S.kit.mat.selEdge : S.kit.mat.edge
+  }
   for (const [did, lb] of S.labels) lb.el.classList.toggle('tw3-sel', did === id)
 }
 
@@ -341,11 +512,22 @@ function layoutLabels() {
     const axp = (tmpV.x + 1) / 2 * S.W
     // 锚点被侧边栏挡住的设备不显示标签（不硬塞进可见区，避免和别的标签叠）
     const vis = tmpV.z < 1 && tmpV.x > -1.1 && tmpV.x < 1.1 && tmpV.y > -1.1 && tmpV.y < 1.1 && axp < S.W - ((props.insets || {}).right || 0) - 8
-    if (!vis) { lb.el.style.display = 'none'; continue }
-    lb.el.style.display = ''
     const dist = camPos.distanceTo(lb.x.anchor)
     const sel = props.selected === id
-    const compact = !sel && !lb.alarm && dist > homeDist * 0.62
+    let show = vis, focus = false
+    if (vis && S.v2) {
+      // schema 2：全景只放数据设备的短标签；分镜只放本镜头的设备（展开）；部件在分镜、选中所属设备或镜头很近时才出现
+      const near = dist < (S.plant.size.y || 1) * 0.42
+      if (sel || lb.alarm) show = true
+      else if (props.selected) show = lb.target === props.selected || (near && !lb.part)
+      else if (S.shotTargets) { show = S.shotTargets.has(id); focus = show && !S.shotCompact }
+      else if (near) show = true
+      else show = !lb.part && (!S.homeShow || S.homeShow.has(id))   // 全景：只显示 home 分镜 show 白名单里的设备
+      if (lb.part && props.selected && lb.target === props.selected) focus = true
+    }
+    if (!show) { lb.el.style.display = 'none'; continue }
+    lb.el.style.display = ''
+    const compact = !sel && !lb.alarm && !focus && dist > homeDist * 0.62
     if (compact !== lb.compact) { lb.el.classList.toggle('tw3-compact', compact); lb.compact = compact; lb.w = 0 }
     if (!lb.w) { lb.w = lb.el.offsetWidth; lb.h = lb.el.offsetHeight }
     items.push({ lb, id, ax: (tmpV.x + 1) / 2 * S.W, ay: (1 - tmpV.y) / 2 * S.H, p: (sel ? 100 : 0) + (lb.alarm ? 50 : 0) + lb.prio, depth: tmpV.z })
@@ -353,9 +535,11 @@ function layoutLabels() {
   items.sort((a, b) => b.p - a.p || a.depth - b.depth)
   const placed = []
   const R = props.insets || {}
-  // 储气罐刻度牌也是障碍物：标签不压在它上面
+  // 储气罐刻度牌也是障碍物：标签不压在它上面。schema 2：全景（镜头离得远）隐藏刻度牌，靠近 / 分镜 / 选中才出现
   for (const t of S.tanks) {
     const sp = t.g.sprite
+    if (S.v2) sp.visible = props.selected === t.id || camPos.distanceTo(S.controls.target) < homeDist * 0.75
+    if (!sp.visible) continue
     const c = tmpV.copy(sp.position).project(S.camera)
     if (c.z >= 1) continue
     const cx = (c.x + 1) / 2 * S.W, cy = (1 - c.y) / 2 * S.H
@@ -367,25 +551,23 @@ function layoutLabels() {
   for (const it of items) {
     const { w, h } = it.lb
     let best = null, bestO = Infinity
-    for (const [dx, dy] of OFFS) {
-      const x0 = it.ax + dx - w / 2, y0 = it.ay + dy - h - 10
+    // 候选位置：默认在锚点上方；label_side = below / right 的（贴着层板下沿的气路件、带天线的网关）先试下方 / 右侧；都挤时再试另一侧
+    const below = [[0, h + 24], [-90, h + 24], [90, h + 24], [0, h + 60]], right = [[w / 2 + 18, h / 2 + 10], [w / 2 + 18, h / 2 + 40], [w / 2 + 18, h / 2 - 20]]
+    const cands = it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below] : OFFS
+    const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4, maxX = S.W - (R.right || 0) - w - 4
+    for (const [dx, dy] of cands) {
+      // 先夹回可见区（不进 KPI 条 / 底部字幕 / 侧边栏）再算重叠，免得夹回后叠在一起
+      const x0 = Math.max(4, Math.min(maxX, it.ax + dx - w / 2)), y0 = Math.max(minY, Math.min(maxY, it.ay + dy - h - 10))
       const rect = [x0, y0, x0 + w, y0 + h]
-      let o = 0
+      let o = Math.hypot(x0 + w / 2 - it.ax - dx, y0 + h + 10 - it.ay - dy) * 2   // 被夹回的位置略扣分
       for (const q of placed) o += Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 4) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 4)
       if (rect[1] < (R.top || 0) || rect[0] < 0 || rect[2] > S.W - (R.right || 0)) o += w * h * 0.5
       if (o < bestO) { bestO = o; best = rect }
       if (o === 0) break
     }
-    // 不进 KPI 条 / 底部字幕 / 侧边栏区域：夹回可见区
-    const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4
-    if (best[1] < minY) { const d = minY - best[1]; best = [best[0], best[1] + d, best[2], best[3] + d] }
-    if (best[1] > maxY) { const d = best[1] - maxY; best = [best[0], best[1] - d, best[2], best[3] - d] }
-    const maxX = S.W - (R.right || 0) - w - 4
-    if (best[0] > maxX) { const d = best[0] - maxX; best = [best[0] - d, best[1], best[2] - d, best[3]] }
-    if (best[0] < 4) { const d = 4 - best[0]; best = [best[0] + d, best[1], best[2] + d, best[3]] }
     placed.push(best)
     it.lb.el.style.transform = `translate(${Math.round(best[0])}px,${Math.round(best[1])}px)`
-    const bx = (best[0] + best[2]) / 2, by = best[3]
+    const bx = (best[0] + best[2]) / 2, by = best[1] > it.ay ? best[1] : best[3]   // 标签在锚点下方时连到上沿
     if (Math.hypot(bx - it.ax, by - it.ay) > 16) lines.push(`<line x1="${it.ax.toFixed(1)}" y1="${it.ay.toFixed(1)}" x2="${Math.max(best[0] + 6, Math.min(best[2] - 6, it.ax)).toFixed(1)}" y2="${by.toFixed(1)}"/>`)
     lines.push(`<circle cx="${it.ax.toFixed(1)}" cy="${it.ay.toFixed(1)}" r="2.2"/>`)
   }
@@ -402,6 +584,8 @@ function loop() {
     const dt = Math.min(0.1, S.clock.getDelta())
     const t = S.clock.elapsedTime
     if (S.kit) S.kit.tex.flow.offset.y -= dt * 0.9 // 固定速度，只表示通断和方向
+    if (S.lib) S.lib.tick(dt, t)
+    adaptPixelRatio(dt)
     const pulse = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4))
     if (S.haloMats) { S.haloMats.critical.opacity = S.haloMats.warning.opacity = pulse; S.haloMats.info.opacity = 0.25 + pulse * 0.4 }
     if (S.fly) {
@@ -419,6 +603,23 @@ function loop() {
   } catch (e) { return fail(e) }
   S.raf = requestAnimationFrame(loop)
 }
+// 自适应分辨率：连续 2 s 平均帧时间 > 20 ms（< 50 fps）就把像素比降 0.25（最低 1）；很流畅（< 12 ms）再慢慢升回去
+// 建场景后前 3 s（shader 编译）不计；升回要连续 3 个窗口都不超过 20 ms（60 Hz 屏 rAF 本身就是 16.7 ms）
+function adaptPixelRatio(dt) {
+  const f = S.perf
+  if (performance.now() < (f.warmUntil || 0)) return
+  f.t += dt; f.n++
+  if (f.t < 2) return
+  const avg = f.t / f.n
+  f.t = 0; f.n = 0
+  const max = Math.min(window.devicePixelRatio || 1, 2)
+  let pr = S.renderer.getPixelRatio()
+  if (avg > 0.02) { f.calm = 0; if (pr <= 1) return; pr = Math.max(1, pr - 0.25) }
+  else if (++f.calm >= 3 && pr < max) { f.calm = 0; pr = Math.min(max, pr + 0.25) }
+  else return
+  S.renderer.setPixelRatio(pr)
+  S.renderer.setSize(S.W, S.H)
+}
 const start = () => { if (!S.raf && S.renderer && !document.hidden) { S.clock.getDelta(); S.raf = requestAnimationFrame(loop) } }
 const onVis = () => { if (!document.hidden) start() }
 
@@ -432,7 +633,8 @@ function onUp(e) {
   const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1)
   const ray = new THREE.Raycaster()
   ray.setFromCamera(ndc, S.camera)
-  const hit = ray.intersectObjects(S.pick, false)[0]
+  const shown = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true }   // LOD 隐藏的那一级不算
+  const hit = ray.intersectObjects(S.pick, false).find((h) => shown(h.object))
   emit('select', hit?.object.userData.id || null)
 }
 function onLost(e) { e.preventDefault(); fail(new Error('WebGL context lost')) }
@@ -469,8 +671,9 @@ function init() {
     controls.maxPolarAngle = Math.PI * 0.47
     controls.minDistance = 2.5
     controls.maxDistance = 70
-    controls.addEventListener('start', () => { S.idleUntil = performance.now() + IDLE_MS; S.fly = null; S.shotUntil = 0; S.shot = -1 })
-    Object.assign(S, { renderer, scene, camera, controls, failed: false })
+    controls.addEventListener('start', () => { S.idleUntil = performance.now() + IDLE_MS; S.fly = null; S.shotUntil = 0; S.shot = -1; S.shotTargets = null })
+    Object.assign(S, { renderer, scene, camera, controls, sun, failed: false })
+    scene.add(sun.target)
     applyTheme()
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
@@ -478,9 +681,8 @@ function init() {
     S.ro.observe(el)
     resize()
     build()
-    if (S.plant) {
+    if (S.plant && !S.v2) {
       sun.target.position.copy(S.plant.center)
-      scene.add(sun.target)
       const c = S.plant.center
       sun.position.set(c.x - 5, 16, c.z + 10)
     }
@@ -508,7 +710,7 @@ function resize() {
 function refit(animate = true) {
   if (!S.plant) return
   if (props.selected) return flyToDevice(props.selected)
-  const f = frame(allBoxes(), DIR_HOME)
+  const f = frame(allBoxes(), homeDir())
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
   animate ? startFly(f) : jump(f)
@@ -544,6 +746,8 @@ watch(() => props.cruise, (c) => { if (c) { S.shot = -1; S.shotUntil = 0 } })
 onMounted(init)
 onBeforeUnmount(dispose)
 defineExpose({ goHome, flyToDevice })
+// 开发 / 截图用：window.__twin3d.shot('power') 直接切分镜；线上构建不暴露
+if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S }
 </script>
 
 <template>
@@ -588,5 +792,7 @@ defineExpose({ goHome, flyToDevice })
 .tw3-al-warning i{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--st-warn)}
 .tw3-al-info i{border-radius:50%;border:2px solid var(--st-info)}
 .tw3-alarm{border-color:var(--st-warn)}
+.tw3-part{font-size:12px;padding:2px 7px;background:color-mix(in srgb,var(--panel) 82%,transparent)}
+.tw3-part b{font-weight:600}
 .tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>

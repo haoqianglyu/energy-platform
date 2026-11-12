@@ -11,10 +11,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from pathlib import Path
 
 import yaml
+
+from . import twin_site
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "twin"
 LAYOUT_VERSION = 1
@@ -33,9 +36,11 @@ STATE_LABEL = {
 }
 DRIVES = {"fixed": "定频", "vsd": "变频", "start_stop": "启停式"}
 TYPES = {"compressor", "tank", "filter", "dryer", "header", "workshop", "controller", "sensor",
-         # 11-12 实验台（通用图元先用，一比一建模以后再做）：调压过滤器、放气球阀、配电箱、采集模块、网关、LoRa 网关、插座、货架
-         "regulator", "vent", "panel", "module", "gateway", "lora_gw", "plug", "shelf"}
-NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf"}
+         # 11-12 实验台：调压过滤器、放气球阀、配电箱、采集模块、网关、LoRa 网关、插座、货架
+         "regulator", "vent", "panel", "module", "gateway", "lora_gw", "plug", "shelf",
+         # 11-13 schema 2：只在 3D 里出现的无数据部件（导轨器件、端子、交换机、插线板、货架…）
+         "part"}
+NO_POINT_TYPES = {"filter", "dryer", "controller", "regulator", "vent", "shelf", "part"}
 SEV_RANK = {"critical": 3, "warning": 2, "info": 1}
 
 
@@ -45,6 +50,14 @@ def _r(v, dp=3):
 
 # ---------------------------------------------------------------- 布局
 _SAFE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class LayoutError(ValueError):
+    """手写站点配置校验不通过（issues 里有 error）。"""
+
+    def __init__(self, msg: str, issues: list[dict]):
+        super().__init__(msg)
+        self.issues = issues
 
 
 def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR) -> dict | None:
@@ -61,6 +74,13 @@ def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_
             continue
         if raw.get("station") not in (None, code):
             continue
+        if twin_site.is_site_config(raw):   # 组态格式（schema 2）：编译成前端 / build_live 用的形状，附 topology / scene / issues
+            raw = twin_site.compile_site(raw)
+            errs = [i for i in raw["issues"] if i["level"] == "error"]
+            if errs:   # 有 error 的配置不进正常展示（不下发删掉坏项后的残缺布局）：api 回退自动布局并提示
+                for i in errs:
+                    logging.getLogger("twin").warning("twin site %s: %s", code, i["msg"])
+                raise LayoutError(f"站点配置有 {len(errs)} 处错误（如：{errs[0]['msg']}），已改用自动布局", errs)
         return raw
     return None
 
@@ -247,7 +267,7 @@ def machine_diag(drive: str, md: dict, window: dict) -> dict:
 
 def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool | None, gateway_age_s: float | None,
                diag_1h: dict | None, alarms: list[dict], stale_s: float = STALE_S, diag_at: str | None = None,
-               waste: dict | None = None) -> dict:
+               waste: dict | None = None, start_stop: dict | None = None, energy_today_kwh: float | None = None) -> dict:
     """动态部分。latest: "device:key" → (value, quality, age_s, status)；status = pending / active。
 
     质量码：只有 GOOD 且未超时的值才给 value；BAD / UNCERTAIN 等 value = None、quality 原样带回（codex 第 2 条）。
@@ -433,6 +453,12 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             "alarms_active": sum(1 for a in alarms if a.get("active")),
             "alarms_active_unacked": sum(1 for a in alarms if a.get("active") and not a.get("acked")),
             "worst_severity": next((k for k, v in SEV_RANK.items() if v == worst), None),
+            # 启停式小机（实验台）：大屏指标改用这组（年省电费对 0.6 kW 的机子没有意义）
+            "start_stop": None if not start_stop else {
+                "energy_today_kwh": _r(energy_today_kwh, 3), "window_s": start_stop.get("window_s"),
+                "starts": start_stop.get("starts"), "starts_per_h": start_stop.get("starts_per_h"),
+                "avg_fill_s": start_stop.get("avg_fill_s"), "fills": start_stop.get("fills"),
+                "run_pct": start_stop.get("run_pct"), "coverage_pct": start_stop.get("coverage_pct")},
         },
         "devices": devices,
     }
