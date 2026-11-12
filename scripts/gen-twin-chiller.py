@@ -68,20 +68,21 @@ LBL={"sh":{"at":[960,450],"anchor":"end"},"rh":{"at":[470,592],"anchor":"start"}
      "cwhr":{"at":[1132,306],"anchor":"start"},"cth":{"at":[600,20],"anchor":"start"},"fmcw":{"at":[1142,104],"anchor":"start"},
      "fmchw":{"at":[1130,600],"anchor":"middle"}}
 view2d={"size":[1400,640],"nodes":N,"bars":BARS,"pipes":R2,"labels":LBL,
-  "areas":[{"label":"屋面 / 室外 · 冷却塔","rect":[560,0,620,172]},{"label":"冷冻机房","rect":[440,180,720,440]}],
+  "areas":[{"label":"屋面 / 室外 · 冷却塔","rect":[560,0,620,172],"labelAt":[1170,16,"end"]},{"label":"冷冻机房","rect":[440,180,720,440]}],
+  "notes":[{"at":[1048,520],"text":"最小流量旁通（常闭）"}],
   "loops":[{"id":"chw","label":"冷冻水环路","medium":"chw_s","at":[40,340],"flow":"f_chw","values":[["t_chws","供水","℃",1],["t_chwr","回水","℃",1],["dt_chw","温差","K",1],["f_chw","流量","m³/h",0],["q_chw","制冷量","kW",0]]},
            {"id":"cw","label":"冷却水环路","medium":"cw_s","at":[40,500],"flow":"f_cw","values":[["t_cws","供水","℃",1],["t_cwr","回水","℃",1],["dt_cw","温差","K",1],["f_cw","流量","m³/h",0]]}]}
 # 3D（mm）
 place={"ch1":{"pos":[0,0]},"ch2":{"pos":[0,4200]},
- "chwp1":{"pos":[-3200,8200],"rot":0},"chwp2":{"pos":[-1200,8200],"rot":0},"cwp1":{"pos":[1600,8200],"rot":0},"cwp2":{"pos":[3600,8200],"rot":0},
+ "chwp1":{"pos":[-3600,8400],"rot":90},"chwp2":{"pos":[-1600,8400],"rot":90},"cwp1":{"pos":[1600,8400],"rot":90},"cwp2":{"pos":[3600,8400],"rot":90},
  "sh":{"pos":[-6800,600],"rot":90},"rh":{"pos":[-6800,5200],"rot":90},
  "cwhs":{"pos":[6800,8200],"rot":90},"cwhr":{"pos":[6800,2400],"rot":90},
  "zone":{"pos":[-12500,2800],"rot":90},"fmchw":{"pos":[-9800,5200],"y":1100},"fmcw":{"pos":[9200,-1800],"y":1100,"rot":90},
- "ct1":{"pos":[13500,1200],"rot":-90},"ct2":{"pos":[13500,6800],"rot":-90},"cth":{"pos":[17200,4000],"rot":90},
+ "ct1":{"pos":[13500,800],"rot":-90},"ct2":{"pos":[13500,7200],"rot":-90},"cth":{"pos":[17200,4000],"rot":90},
  "env":{"pos":[10200,-3600],"y":1700},"pm":{"pos":[-4200,-3400],"rot":0}}
 shots=[{"id":"home","caption":"全景 · 1 号冷站：机房内 2 台螺杆冷水机组、冷冻 / 冷却水泵成排、分集水器；室外区域 2 台横流冷却塔（两塔同频）","dir":[0.35,0.62,1]},
- {"id":"chillers","title":"冷水机组","targets":["ch1","ch2"],"dir":[0.45,0.35,1],"caption":"冷水机组 CH-1 / CH-2：1000 kW 螺杆机 ×2（2 用 0 备，演示简化），冷冻水 7 / 12 ℃、冷却水 32 / 37 ℃"},
- {"id":"pumps","title":"水泵","targets":["chwp1","chwp2","cwp1","cwp2"],"dir":[0.2,0.45,1],"caption":"水泵成排：冷冻泵 CHWP-1/2（下限 42 Hz，部分负荷时大流量小温差）· 冷却泵 CWP-1/2（按温差 5 K 变频）"},
+ {"id":"chillers","title":"冷水机组","targets":["ch1","ch2"],"dir":[0.35,0.95,0.8],"caption":"冷水机组 CH-1 / CH-2：1000 kW 螺杆机 ×2（2 用 0 备，演示简化），冷冻水 7 / 12 ℃、冷却水 32 / 37 ℃"},
+ {"id":"pumps","title":"水泵","targets":["chwp1","chwp2","cwp1","cwp2"],"dir":[0.15,0.7,1],"caption":"水泵成排：冷冻泵 CHWP-1/2（下限 42 Hz，部分负荷时大流量小温差）· 冷却泵 CWP-1/2（按温差 5 K 变频）"},
  {"id":"towers","title":"冷却塔","targets":["ct1","ct2","cth"],"dir":[-0.6,0.45,0.8],"caption":"冷却塔 CT-1 / CT-2：两塔同频运行，CT-2 出水比 CT-1 高约 2 K（逼近度偏高：填料结垢 / 布水不均待查）"},
  {"id":"headers","title":"分集水器","targets":["sh","rh","fmchw","zone"],"dir":[0.7,0.45,0.6],"caption":"分水器 SH / 集水器 RH + 冷冻水总管流量计 FM-1 → 空调末端（示意）"}]
 cfg={"schema":"newco.twin.site/2","station":"st-chiller-01","tenant":"t-demo","title":"1 号冷站 · 工艺流程",

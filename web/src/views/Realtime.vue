@@ -113,7 +113,7 @@ function openHistory(d) {
     <div v-if="err" class="err-line" role="alert">数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</div>
 
     <div v-if="data" class="rt-top">
-      <section class="strip c4" aria-label="工况">
+      <section class="strip" :class="proc.length > 4 ? 'c3' : 'c4'" aria-label="工况">
         <div v-for="x in proc" :key="x.k"><small><i v-if="x.c" class="tb-sw" :style="{ background: x.c }"></i>{{ x.k }}</small>
           <span><span class="num">{{ pendingSt ? '—' : x.v }}</span><span class="u">{{ x.u }}</span></span><span v-if="x.sub" class="sub">{{ x.sub }}</span></div>
       </section>

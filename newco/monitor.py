@@ -26,7 +26,8 @@ KEY_NAME = {
     "rssi_dbm": "信号强度 RSSI", "snr_db": "信噪比 SNR", "power_on": "通电状态",
 }
 # 卡片里默认展示的主要测点（其余折叠）；顺序即显示顺序
-PRIMARY_KEYS = ["p_tank", "p_outlet", "p_total", "i_a", "i", "u_a", "u", "pf_total", "energy_imp_kwh",
+# 冷站键（11-12）：主机看供 / 回水温度 + %RLA，泵 / 塔看频率，流量计看瞬时流量，采集模块看母管温度 / 压差（实时页卡片默认展开这些）
+PRIMARY_KEYS = ["p_tank", "p_outlet", "chw_supply_c", "chw_return_c", "cw_supply_c", "cw_return_c", "rla_pct", "dp_kpa", "flow_m3h", "p_total", "freq_hz", "i_a", "i", "u_a", "u", "pf_total", "energy_imp_kwh",
                 "temp_c", "rh_pct", "p_atm_kpa", "power_on", "battery_pct", "rssi_dbm"]
 BAD_OFFLINE = {"BAD_OPEN": "传感器断线（< 3.8 mA）", "BAD_OVER": "超量程（> 20.5 mA）", "BAD_COMM": "通讯失败",
                "BAD_CONFIG": "配置错误", "BAD": "读数无效"}

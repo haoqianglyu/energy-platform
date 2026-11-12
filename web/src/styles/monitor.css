@@ -43,6 +43,11 @@
 .strip{display:grid;border:1px solid var(--line);background:var(--panel)}
 .strip.c4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .strip.c5{grid-template-columns:repeat(5,minmax(0,1fr))}
+/* 冷站工况 6 项：3 列 × 2 行（11-12）；值不换行 */
+.strip.c3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.strip.c3>div:nth-child(n+4){border-top:1px solid var(--line)}
+.strip.c3>div:nth-child(3n+1){border-left:0}
+.strip.c3 .num{white-space:nowrap}
 .strip>div{padding:10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
 .strip>div+div{border-left:1px solid var(--line)}
 .strip small{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;white-space:nowrap}
@@ -202,7 +207,9 @@ table.rt-table{width:100%;border-collapse:collapse;font-size:13px}
 @media (max-width:600px){
   .page,[data-theme="light"] .page{padding:0 12px 16px;gap:12px}
   .strip.c4,.strip.c5{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .strip.c4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .strip.c4,.strip.c3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .strip.c3>div:nth-child(n+3){border-top:1px solid var(--line)}
+  .strip.c3>div:nth-child(even){border-left:1px solid var(--line)}
   .strip>div{padding:8px 10px}
   .strip>div+div{border-left:0}
   .strip.c5>div:nth-child(n+4),.strip.c4>div:nth-child(n+3){border-top:1px solid var(--line)}

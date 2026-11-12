@@ -166,6 +166,14 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
     if (emissive) m.emissive.set(pal[emissive])
     mat[name] = m
   }
+  // 水管按介质着色（11-12 冷站审）：冷冻水 = 铝皮保温偏蓝、冷却水 = 刷漆偏橙；供深回浅。静止时也能分辨介质，流光叠在同色底上
+  const TINT = { chw_s: ['alu', 0.5], chw_r: ['alu', 0.3], cw_s: ['pipe', 0.62], cw_r: ['pipe', 0.4] }
+  const tintCol = (md) => new THREE.Color(pal[TINT[md][0]]).lerp(new THREE.Color(FC[md]), TINT[md][1])
+  for (const md of Object.keys(TINT)) {
+    const m = own(new THREE.MeshStandardMaterial({ color: tintCol(md), metalness: 0.3, roughness: 0.5 }))
+    m.name = 'pipe_' + md; m.userData.tint = md
+    mat['pipe_' + md] = m
+  }
   mat.edge = own(new THREE.LineBasicMaterial({ color: pal.edge, transparent: true, opacity: pal.edgeOpacity }))
   const shadowTex = canvasTex(128, 128, (g, w, h) => {
     const r = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2)
@@ -184,7 +192,7 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
   // 流光：一张底色 + 一张自发光，沿管长滚动（周期 1050 mm）
   const flowTex = [], flowMat = {}
   for (const [medium, col] of Object.entries(FC)) {
-    const pipeHex = '#' + new THREE.Color(pal.pipe).getHexString()
+    const pipeHex = '#' + (TINT[medium] ? tintCol(medium) : new THREE.Color(pal.pipe)).getHexString()
     const streak = (glow) => canvasTex(8, 256, (g, w, h) => {
       g.fillStyle = glow ? '#000' : pipeHex; g.fillRect(0, 0, w, h)
       const gr = g.createLinearGradient(0, h * 0.62, 0, h * 0.12)
@@ -554,6 +562,7 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
       for (const m of Object.values(mat)) {
         if (m.userData.pk) m.color.set(pal[m.userData.pk])
         if (m.userData.ek) m.emissive.set(pal[m.userData.ek])
+        if (m.userData.tint) m.color.copy(tintCol(m.userData.tint))
       }
       mat.edge.color.set(pal.edge); mat.edge.opacity = pal.edgeOpacity
       mat.shadow.opacity = pal.shadow
@@ -1950,7 +1959,7 @@ def('pipe', { label: '管道（按路径）', cat: '管路附件', mount: 'path'
     const S = roundPath(path, p.bendRadius * od)
     // 冷冻水管带保温（铝皮外护，外径 + 2 × 50 mm）；冷却水管刷漆不保温
     const ins = p.medium === 'chw_s' || p.medium === 'chw_r'
-    B.flow(B.geo(k2('pipe', JSON.stringify(path), od, p.bendRadius, ins), () => sweepTube(S, od / 2 + (ins ? 50 : 0)), ins ? m.alu : m.pipe, { o: false }), p.medium)
+    B.flow(B.geo(k2('pipe', JSON.stringify(path), od, p.bendRadius, ins), () => sweepTube(S, od / 2 + (ins ? 50 : 0)), m['pipe_' + p.medium] || (ins ? m.alu : m.pipe), { o: false }), p.medium)
     const d0 = S[1].clone().sub(S[0]).normalize(), d1 = S[S.length - 1].clone().sub(S[S.length - 2]).normalize()
     const ends = [[S[0], d0.clone().negate(), 'a'], [S[S.length - 1], d1, 'b']]
     const ft = flangeT(p.dn)

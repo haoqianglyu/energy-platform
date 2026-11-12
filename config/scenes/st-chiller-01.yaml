@@ -70,7 +70,7 @@ derived:
   t_wb: { label: 室外湿球温度, unit: °C, dp: 1, expr: "wetbulb(t_db, rh)", basis: 由干球 + 相对湿度按 Stull (2011) 计算（常压，平均误差 < 0.3 K） }
   n_run: { label: 运行主机台数, unit: 台, dp: 0, expr: "on(run_ch1) + on(run_ch2)" }
   dt_cw: { label: 冷却水温差, unit: K, dp: 2, expr: "t_cwr - t_cws", basis: 冷却水回水母管 − 供水母管 }
-  q_cw: { label: 冷却水散热量, unit: kW, dp: 0, expr: "1.163 * f_cw * (t_cwr - t_cws)" }
+  q_cw: { label: 冷却水散热量, unit: kW, dp: 0, expr: "1.163 * f_cw * (t_cwr - t_cws)", basis: "1.163 × 冷却水总管流量(m³/h) × 冷却水温差(K)" }
   p_ch: { label: 主机功率合计, unit: kW, dp: 1, expr: "p_ch1 + p_ch2" }
   p_chwp: { label: 冷冻泵功率合计, unit: kW, dp: 1, expr: "p_chwp1 + p_chwp2", kind: estimated, basis: 变频器输出功率（变频器估算值） }
   p_cwp: { label: 冷却泵功率合计, unit: kW, dp: 1, expr: "p_cwp1 + p_cwp2", kind: estimated, basis: 变频器输出功率（变频器估算值） }

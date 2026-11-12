@@ -22,8 +22,21 @@ const pipes = computed(() => (props.layout.topology?.pipes || []).map((p) => {
   const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
   const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
   const on = !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running)
-  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m: p.medium, on, bypass: p.bypass, note: p.note }
+  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m: p.medium, on, bypass: p.bypass, note: p.note, over: crossesBar(pts) }
 }).filter(Boolean))
+// 管线中段穿过母管（不是接在母管上）→ 画在母管之上并带底色描边，读作「从母管前面跨过」，不会误读成接入
+function crossesBar(pts) {
+  for (const [[a, b], [c, d]] of Object.values(V.value.bars || {})) {
+    for (let i = 1; i < pts.length; i++) {
+      const [x1, y1] = pts[i - 1], [x2, y2] = pts[i]
+      if (x1 === x2 && b === d && x1 > Math.min(a, c) && x1 < Math.max(a, c) && b > Math.min(y1, y2) + 3 && b < Math.max(y1, y2) - 3) return true
+      if (y1 === y2 && a === c && y1 > Math.min(b, d) && y1 < Math.max(b, d) && a > Math.min(x1, x2) + 3 && a < Math.max(x1, x2) - 3) return true
+    }
+  }
+  return false
+}
+const pipesUnder = computed(() => pipes.value.filter((p) => !p.over))
+const pipesOver = computed(() => pipes.value.filter((p) => p.over))
 const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]) => {
   const dev = byId.value[id], d = D.value[id]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
@@ -50,67 +63,74 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 </script>
 
 <template>
-  <div class="tws-wrap">
-    <svg class="tws" :viewBox="`0 0 ${W} ${H}`" :style="{ minWidth: W * 0.62 + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
+  <div class="tsc-wrap">
+    <svg class="tsc" :viewBox="`0 0 ${W} ${H}`" :style="{ minWidth: W * 0.62 + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
-        <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :id="`tws-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
-          <path :class="`tws-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
+        <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+          <path :class="`tsc-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
         </marker>
       </defs>
-      <g v-for="a in V.areas || []" :key="a.label" class="tws-area">
+      <g v-for="a in V.areas || []" :key="a.label" class="tsc-area">
         <rect :x="a.rect[0]" :y="a.rect[1]" :width="a.rect[2]" :height="a.rect[3]" rx="6" />
-        <text :x="a.rect[0] + 10" :y="a.rect[1] + a.rect[3] - 8">{{ a.label }}</text>
+        <text v-if="a.labelAt" :x="a.labelAt[0]" :y="a.labelAt[1]" :text-anchor="a.labelAt[2] || 'start'">{{ a.label }}</text>
+        <text v-else :x="a.rect[0] + 10" :y="a.rect[1] + a.rect[3] - 8">{{ a.label }}</text>
       </g>
       <!-- 管道：先画一圈底色（交叉处像「从后面过」），再画介质色；运行中叠流向动画 -->
-      <g v-for="p in pipes" :key="p.id">
-        <path class="tws-under" :d="p.d" />
-        <path class="tws-pipe" :class="[`tws-${p.m}`, { 'tws-off': !p.on, 'tws-bp': p.bypass }]" :d="p.d" :marker-end="`url(#tws-a-${p.m})`"><title>{{ MED[p.m] }}{{ p.note ? '：' + p.note : '' }}</title></path>
-        <path v-if="p.on" class="tws-flow" :d="p.d" />
+      <g v-for="p in pipesUnder" :key="p.id">
+        <path class="tsc-under" :d="p.d" />
+        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on, 'tsc-bp': p.bypass }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.m] }}{{ p.note ? '：' + p.note : '' }}</title></path>
+        <path v-if="p.on" class="tsc-flow" :d="p.d" />
       </g>
-      <g v-for="b in bars" :key="b.id" class="tws-node" :class="{ 'tws-sel': selected === b.id }" role="button" tabindex="0" :aria-label="b.text" @click="sel(b.id)" @keydown="key($event, b.id)">
-        <line class="tws-hit" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
-        <line class="tws-bar" :class="[`tws-${b.m}`, { 'tws-bar-alarm': b.alarm }]" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
-        <text class="tws-lbl" :x="b.lb.at[0]" :y="b.lb.at[1]" :text-anchor="b.lb.anchor || 'start'">{{ b.text }}</text>
+      <g v-for="b in bars" :key="b.id" class="tsc-node" :class="{ 'tsc-sel': selected === b.id }" role="button" tabindex="0" :aria-label="b.text" @click="sel(b.id)" @keydown="key($event, b.id)">
+        <line class="tsc-hit" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
+        <line class="tsc-bar" :class="[`tsc-${b.m}`, { 'tsc-bar-alarm': b.alarm }]" :x1="b.a[0]" :y1="b.a[1]" :x2="b.b[0]" :y2="b.b[1]" />
+        <text class="tsc-lbl" :x="b.lb.at[0]" :y="b.lb.at[1]" :text-anchor="b.lb.anchor || 'start'">{{ b.text }}</text>
       </g>
-      <g v-for="x in nodes" :key="x.dev.id" class="tws-node" :class="[`tws-t-${x.dev.type}`, { 'tws-sel': selected === x.dev.id, 'tws-alarm': x.alarm }]"
+      <g v-for="p in pipesOver" :key="p.id">
+        <path class="tsc-under tsc-under-x" :d="p.d" />
+        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.m] }}{{ p.note ? '：' + p.note : '' }}</title></path>
+        <path v-if="p.on" class="tsc-flow" :d="p.d" />
+      </g>
+      <text v-for="t in V.notes || []" :key="t.text" class="tsc-note" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
+      <g v-for="x in nodes" :key="x.dev.id" class="tsc-node" :class="[`tsc-t-${x.dev.type}`, { 'tsc-sel': selected === x.dev.id, 'tsc-alarm': x.alarm }]"
          :transform="`translate(${x.x},${x.y})`" role="button" tabindex="0" :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.vw.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
         <template v-if="x.kind === 'pump'">
-          <circle class="tws-hit" r="30" />
-          <circle class="tws-pump" :class="`tws-c-${x.vw.cls}`" r="22" />
-          <path class="tws-pump-t" :class="`tws-c-${x.vw.cls}`" :transform="`rotate(${x.rot})`" d="M-9,-11 L13,0 L-9,11 Z" />
-          <text class="tws-tag" x="-32" y="-10" text-anchor="end">{{ x.dev.tag }}<tspan class="tws-st" :class="`tws-c-${x.vw.cls}`"> {{ stl(x.vw.label) }}</tspan></text>
-          <text class="tws-val" x="-32" y="6" text-anchor="end">{{ x.vals.map((v) => txt(v) + ' ' + (v.unit || '')).join(' · ') }}</text>
-          <text v-if="x.alarm" class="tws-al" x="-32" y="22" text-anchor="end">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
+          <circle class="tsc-hit" r="30" />
+          <circle class="tsc-pump" :class="`tsc-c-${x.vw.cls}`" r="22" />
+          <path class="tsc-pump-t" :class="`tsc-c-${x.vw.cls}`" :transform="`rotate(${x.rot})`" d="M-9,-11 L13,0 L-9,11 Z" />
+          <text class="tsc-tag" x="-32" y="-10" text-anchor="end">{{ x.dev.tag }}<tspan class="tsc-st" :class="`tsc-c-${x.vw.cls}`" dx="6">{{ stl(x.vw.label) }}</tspan></text>
+          <text class="tsc-val" x="-32" y="6" text-anchor="end">{{ x.vals.map((v) => txt(v) + ' ' + (v.unit || '')).join(' · ') }}</text>
+          <text v-if="x.alarm" class="tsc-al" x="-32" y="22" text-anchor="end">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
         </template>
         <template v-else-if="x.kind === 'fm'">
-          <circle class="tws-hit" r="22" />
-          <circle class="tws-fm" r="16" /><text class="tws-fm-t" y="4" text-anchor="middle">FM</text>
-          <text v-if="x.lb" class="tws-val" :x="x.lb.at[0] - x.x" :y="x.lb.at[1] - x.y" :text-anchor="x.lb.anchor">{{ x.dev.tag }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
+          <circle class="tsc-hit" r="22" />
+          <circle class="tsc-fm" r="16" /><text class="tsc-fm-t" y="4" text-anchor="middle">FM</text>
+          <text v-if="x.lb" class="tsc-val" :x="x.lb.at[0] - x.x" :y="x.lb.at[1] - x.y" :text-anchor="x.lb.anchor">{{ x.dev.tag }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
         </template>
         <template v-else>
-          <rect class="tws-card" :class="`tws-b-${x.vw.cls}`" :x="-x.w / 2" :y="-x.h / 2" :width="x.w" :height="x.h" rx="6" />
-          <text class="tws-tag" :x="-x.w / 2 + 10" :y="-x.h / 2 + 18">{{ x.dev.tag }}</text>
-          <text class="tws-st" :class="`tws-c-${x.vw.cls}`" :x="x.w / 2 - 10" :y="-x.h / 2 + 18" text-anchor="end">{{ stl(x.vw.label) }}</text>
-          <text class="tws-name" :x="-x.w / 2 + 10" :y="-x.h / 2 + 34">{{ x.dev.name }}</text>
+          <rect class="tsc-card" :class="`tsc-b-${x.vw.cls}`" :x="-x.w / 2" :y="-x.h / 2" :width="x.w" :height="x.h" rx="6" />
+          <text class="tsc-tag" :x="-x.w / 2 + 10" :y="-x.h / 2 + 18">{{ x.dev.tag }}</text>
+          <text class="tsc-st" :class="`tsc-c-${x.vw.cls}`" :x="x.w / 2 - 10" :y="-x.h / 2 + 18" text-anchor="end">{{ stl(x.vw.label) }}</text>
+          <text class="tsc-name" :x="-x.w / 2 + 10" :y="-x.h / 2 + 34">{{ x.dev.name }}</text>
           <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
-            <text class="tws-k" :x="-x.w / 2 + 10">{{ v.label }}<tspan v-if="v.kind === 'estimated'" class="tws-est"> 估</tspan></text>
-            <text class="tws-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tws-u">{{ v.unit }}</tspan></text>
+            <text class="tsc-k" :x="-x.w / 2 + 10">{{ v.label }}<tspan v-if="v.kind === 'estimated'" class="tsc-est"> 估</tspan></text>
+            <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
           </g>
-          <text v-if="x.alarm" class="tws-al" :x="-x.w / 2" :y="x.h / 2 + 14">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
+          <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2" :y="x.h / 2 + 14">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
         </template>
       </g>
-      <g v-for="lp in loops" :key="lp.id" class="tws-loop" :transform="`translate(${lp.at[0]},${lp.at[1]})`">
-        <rect class="tws-card" width="220" :height="22 + (lp.values.length) * 16" rx="6" />
-        <line :class="`tws-bar tws-${lp.medium}`" x1="10" y1="14" x2="34" y2="14" style="stroke-width:5" />
-        <text class="tws-tag" x="42" y="18">{{ lp.label }}</text>
+      <g v-for="lp in loops" :key="lp.id" class="tsc-loop" :transform="`translate(${lp.at[0]},${lp.at[1]})`">
+        <rect class="tsc-card" width="220" :height="32 + (lp.live?.values?.length ?? lp.values.length) * 16" rx="6" />
+        <line :class="`tsc-bar tsc-${lp.medium}`" x1="10" y1="14" x2="34" y2="14" style="stroke-width:5" />
+        <text class="tsc-tag" x="42" y="18">{{ lp.label }}</text>
         <g v-for="(v, i) in lp.live?.values || []" :key="v.key" :transform="`translate(0,${36 + i * 16})`">
-          <text class="tws-k" x="12">{{ v.name }}</text>
-          <text class="tws-val" x="208" text-anchor="end">{{ n(v.value, v.dp) }} <tspan class="tws-u">{{ v.unit }}</tspan></text>
+          <text class="tsc-k" x="12">{{ v.name }}</text>
+          <text class="tsc-val" x="208" text-anchor="end">{{ n(v.value, v.dp) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
         </g>
       </g>
-      <g class="tws-legend" :transform="`translate(40,${H - 22})`">
-        <g v-for="(m, i) in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :key="m" :transform="`translate(${i * 104},0)`">
-          <line :class="`tws-pipe tws-${m}`" x1="0" y1="0" x2="22" y2="0" /><text class="tws-k" x="28" y="4">{{ MED[m] }}</text>
+      <g class="tsc-legend" :transform="`translate(40,${H - 30})`">
+        <g v-for="(m, i) in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :key="m" :transform="`translate(${(i % 2) * 112},${Math.floor(i / 2) * 18})`">
+          <line :class="`tsc-pipe tsc-${m}`" x1="0" y1="0" x2="22" y2="0" /><text class="tsc-k" x="28" y="4">{{ MED[m] }}</text>
         </g>
       </g>
     </svg>
@@ -118,41 +138,43 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 </template>
 
 <style>
-.tws-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
-.tws{display:block;width:100%;height:auto}
-.tws text{font-family:var(--font-mono);font-size:12px}
-.tws .tws-chw_s{stroke:#2f86e8}.tws .tws-chw_r{stroke:#7db6ee}.tws .tws-cw_s{stroke:#e0802a}.tws .tws-cw_r{stroke:#e9b07a}
-.tws .tws-fill-chw_s{fill:#2f86e8}.tws .tws-fill-chw_r{fill:#7db6ee}.tws .tws-fill-cw_s{fill:#e0802a}.tws .tws-fill-cw_r{fill:#e9b07a}
-.tws .tws-under{fill:none;stroke:var(--panel);stroke-width:8}
-.tws .tws-pipe{fill:none;stroke-width:3.5;stroke-linejoin:round}
-.tws .tws-off{opacity:.45}
-.tws .tws-bp{stroke-dasharray:6 4;stroke-width:2}
-.tws .tws-flow{fill:none;stroke:#fff;stroke-opacity:.85;stroke-width:2;stroke-dasharray:2 16;stroke-linecap:round;animation:tws-flow 1.2s linear infinite}
-@keyframes tws-flow{to{stroke-dashoffset:-18}}
-@media (prefers-reduced-motion:reduce){.tws .tws-flow{animation:none}}
-.tws .tws-bar{stroke-width:12;stroke-linecap:round}
-.tws .tws-bar-alarm{stroke-dasharray:10 4}
-.tws .tws-hit{fill:transparent;stroke:transparent;stroke-width:24;cursor:pointer}
-.tws .tws-area rect{fill:color-mix(in srgb,var(--ink-2) 5%,transparent);stroke:var(--line);stroke-dasharray:5 4}
-.tws .tws-area text{font-family:var(--font-sans);fill:var(--muted)}
-.tws .tws-card{fill:var(--tw-sheet,var(--panel));stroke:var(--line);stroke-width:1.2}
-.tws .tws-b-good{stroke:var(--st-good)}.tws .tws-b-crit{stroke:var(--st-crit);stroke-width:2}.tws .tws-b-warn{stroke:var(--st-warn)}
-.tws .tws-pump{fill:var(--tw-sheet,var(--panel));stroke-width:2}
-.tws .tws-pump-t{fill:none;stroke-width:1.6}
-.tws .tws-c-good{fill:var(--st-good);stroke:var(--st-good)}.tws .tws-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
-.tws .tws-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}.tws .tws-c-off,.tws .tws-c-unknown,.tws .tws-c-none,.tws .tws-c-neutral{fill:var(--st-off);stroke:var(--st-off)}
-.tws circle.tws-pump{fill:var(--tw-sheet,var(--panel))}
-.tws text.tws-st{stroke:none;font-family:var(--font-sans);font-weight:500}
-.tws .tws-tag{fill:var(--ink-1);font-weight:600}
-.tws .tws-name,.tws .tws-k,.tws .tws-lbl{font-family:var(--font-sans);fill:var(--muted)}
-.tws .tws-lbl{fill:var(--ink-2)}
-.tws .tws-val{fill:var(--ink-1)}
-.tws .tws-u,.tws .tws-est{fill:var(--muted)}
-.tws .tws-al{font-family:var(--font-sans);fill:var(--st-crit);font-weight:600}
-.tws .tws-alarm .tws-card{stroke:var(--st-crit);stroke-width:2}
-.tws .tws-fm{fill:var(--tw-sheet,var(--panel));stroke:var(--ink-2);stroke-width:1.4}
-.tws .tws-fm-t{fill:var(--ink-2);font-size:11px}
-.tws .tws-sel .tws-card,.tws .tws-sel .tws-pump,.tws .tws-sel .tws-fm{stroke:var(--ink-1);stroke-width:2.5}
-.tws .tws-node{cursor:pointer;outline:none}
-.tws .tws-node:focus-visible .tws-card{stroke:var(--accent,var(--ink-1));stroke-width:2.5}
+.tsc-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+.tsc{display:block;width:100%;height:auto}
+.tsc text{font-family:var(--font-mono);font-size:12px}
+.tsc .tsc-chw_s{stroke:#2f86e8}.tsc .tsc-chw_r{stroke:#7db6ee}.tsc .tsc-cw_s{stroke:#e0802a}.tsc .tsc-cw_r{stroke:#e9b07a}
+.tsc .tsc-fill-chw_s{fill:#2f86e8}.tsc .tsc-fill-chw_r{fill:#7db6ee}.tsc .tsc-fill-cw_s{fill:#e0802a}.tsc .tsc-fill-cw_r{fill:#e9b07a}
+.tsc .tsc-under{fill:none;stroke:var(--panel);stroke-width:8}
+.tsc .tsc-under-x{stroke-width:10}
+.tsc .tsc-note{font-family:var(--font-sans);font-size:11px;fill:var(--muted)}
+.tsc .tsc-pipe{fill:none;stroke-width:3.5;stroke-linejoin:round}
+.tsc .tsc-off{opacity:.45}
+.tsc .tsc-bp{stroke-dasharray:6 4;stroke-width:2}
+.tsc .tsc-flow{fill:none;stroke:#fff;stroke-opacity:.85;stroke-width:2;stroke-dasharray:2 16;stroke-linecap:round;animation:tsc-flow 1.2s linear infinite}
+@keyframes tsc-flow{to{stroke-dashoffset:-18}}
+@media (prefers-reduced-motion:reduce){.tsc .tsc-flow{animation:none}}
+.tsc .tsc-bar{stroke-width:12;stroke-linecap:round}
+.tsc .tsc-bar-alarm{stroke-dasharray:10 4}
+.tsc .tsc-hit{fill:transparent;stroke:transparent;stroke-width:24;cursor:pointer}
+.tsc .tsc-area rect{fill:color-mix(in srgb,var(--ink-2) 5%,transparent);stroke:var(--line);stroke-dasharray:5 4}
+.tsc .tsc-area text{font-family:var(--font-sans);fill:var(--muted)}
+.tsc .tsc-card{fill:var(--tw-sheet,var(--panel));stroke:var(--line);stroke-width:1.2}
+.tsc .tsc-b-good{stroke:var(--st-good)}.tsc .tsc-b-crit{stroke:var(--st-crit);stroke-width:2}.tsc .tsc-b-warn{stroke:var(--st-warn)}
+.tsc .tsc-pump{fill:var(--tw-sheet,var(--panel));stroke-width:2}
+.tsc .tsc-pump-t{fill:none;stroke-width:1.6}
+.tsc .tsc-c-good{fill:var(--st-good);stroke:var(--st-good)}.tsc .tsc-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
+.tsc .tsc-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}.tsc .tsc-c-off,.tsc .tsc-c-unknown,.tsc .tsc-c-none,.tsc .tsc-c-neutral{fill:var(--st-off);stroke:var(--st-off)}
+.tsc circle.tsc-pump{fill:var(--tw-sheet,var(--panel))}
+.tsc text.tsc-st{stroke:none;font-family:var(--font-sans);font-weight:500}
+.tsc .tsc-tag{fill:var(--ink-1);font-weight:600}
+.tsc .tsc-name,.tsc .tsc-k,.tsc .tsc-lbl{font-family:var(--font-sans);fill:var(--muted)}
+.tsc .tsc-lbl{fill:var(--ink-2)}
+.tsc .tsc-val{fill:var(--ink-1)}
+.tsc .tsc-u,.tsc .tsc-est{fill:var(--muted)}
+.tsc .tsc-al{font-family:var(--font-sans);fill:var(--st-crit);font-weight:600}
+.tsc .tsc-alarm .tsc-card{stroke:var(--st-crit);stroke-width:2}
+.tsc .tsc-fm{fill:var(--tw-sheet,var(--panel));stroke:var(--ink-2);stroke-width:1.4}
+.tsc .tsc-fm-t{fill:var(--ink-2);font-size:11px}
+.tsc .tsc-sel .tsc-card,.tsc .tsc-sel .tsc-pump,.tsc .tsc-sel .tsc-fm{stroke:var(--ink-1);stroke-width:2.5}
+.tsc .tsc-node{cursor:pointer;outline:none}
+.tsc .tsc-node:focus-visible .tsc-card{stroke:var(--accent,var(--ink-1));stroke-width:2.5}
 </style>

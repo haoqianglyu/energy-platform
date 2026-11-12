@@ -9,6 +9,7 @@ import { getHistory } from '../api/client.js'
 import { stationId } from '../store.js'
 import { theme } from '../theme.js'
 import { cssVar } from '../format.js'
+import { axisLabel } from '../ranges.js'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 const props = defineProps({ trends: Array, notice: String })
@@ -30,10 +31,11 @@ async function load() {
     if (!charts[i]) charts[i] = echarts.init(el)
     const units = [...new Set(m.series.map((s) => s.unit))]
     charts[i].setOption({
-      animation: false, color: COLORS, grid: { left: 52, right: units.length > 1 ? 52 : 16, top: 30, bottom: 26 },
+      animation: false, color: COLORS, grid: { left: 52, right: units.length > 1 ? 52 : 16, top: 52, bottom: 26 },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14 },
       tooltip: { trigger: 'axis', valueFormatter: (v) => (v == null ? '—' : Number(v).toFixed(2)) },
-      xAxis: { type: 'time', axisLabel: { color: muted, fontSize: 12, hideOverlap: true }, axisLine: { lineStyle: { color: grid } } },
+      // 图例在最上一行，轴名（单位）在图例下方、网格上方，互不重叠；时间刻度同 TrendPair（24 h 显示时:分、7 天显示月-日）
+      xAxis: { type: 'time', axisLabel: { color: muted, fontSize: 12, hideOverlap: true, formatter: (v) => axisLabel(v, range.value === '7d' ? 7 * 86400e3 : 86400e3) }, axisLine: { lineStyle: { color: grid } } },
       yAxis: units.slice(0, 2).map((u, k) => ({ type: 'value', scale: true, name: u, nameTextStyle: { color: muted }, position: k ? 'right' : 'left',
         axisLabel: { color: muted, fontSize: 12 }, splitLine: { show: !k, lineStyle: { color: grid } } })),
       series: m.series.map((s, k) => ({ name: s.name + (s.device === 'calc' ? '' : ''), type: 'line', showSymbol: false, connectNulls: false,
@@ -54,7 +56,7 @@ watch([range, stationId, theme], () => { charts.forEach((c) => c?.dispose()); ch
 
 <template>
   <section class="panel p-trend p-scene-trend">
-    <div class="ph"><h2>趋势</h2><span class="ph-sub">{{ meta[0]?.bucket ? `每 ${meta[0].bucket}` : '' }}{{ notice ? ' · 模拟夏季工况' : '' }}</span>
+    <div class="ph"><h2>趋势</h2><span class="ph-sub">{{ meta[0]?.bucket ? (meta[0].bucket.startsWith('每') ? meta[0].bucket : `每 ${meta[0].bucket}`) : '' }}{{ notice ? ' · 模拟夏季工况' : '' }}</span>
       <div class="st-rng" role="group" aria-label="时间范围">
         <button v-for="r in ['24h', '7d']" :key="r" type="button" :class="{ on: range === r }" @click="range = r">{{ r === '24h' ? '24 小时' : '7 天' }}</button>
       </div>
@@ -71,5 +73,5 @@ watch([range, stationId, theme], () => { charts.forEach((c) => c?.dispose()); ch
 .p-scene-trend .st-rng button{min-height:32px;padding:0 10px;border:1px solid var(--line);background:transparent;color:var(--ink-2);border-radius:4px;font-size:13px;cursor:pointer}
 .p-scene-trend .st-rng button.on{background:var(--ink-1);color:var(--panel);border-color:var(--ink-1)}
 .p-scene-trend .st-title{font-size:13px;color:var(--ink-2);margin:10px 0 2px}
-.p-scene-trend .st-chart{height:220px;width:100%}
+.p-scene-trend .st-chart{height:240px;width:100%}
 </style>

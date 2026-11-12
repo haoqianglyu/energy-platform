@@ -146,6 +146,16 @@ export function linkFlows(layout, live) {
     L[d.id]?.values?.some((v) => v.key === 'p' && v.quality === 'GOOD' && v.value > 0.15))
   const main = anyDelivering || pressurized
   for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? !!L[a]?.delivering : main)
+  // 水系统（冷站，11-12）：按 topology.pipes 的介质找环路；环路有流量、两端的主机 / 泵 / 塔都在运行才算有流（同 2D 工艺图）
+  const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
+  for (const p of layout.topology?.pipes || []) {
+    const lp = LOOP[p.medium]
+    if (!lp || p.bypass) continue
+    const k = `${p.a[0]}>${p.b[0]}`
+    const ends = [p.a[0], p.b[0]].filter((id) => EQ.has(types[id]))
+    const on = !!live?.scene?.loops?.[lp]?.flow && ends.every((id) => L[id]?.running)
+    out.set(k, on)
+  }
   return out
 }
 
