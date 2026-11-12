@@ -1147,10 +1147,12 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
     if n == 1:
         rows = c.execute(
             "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, "
-            "  sum(avg * n_good) / nullif(sum(n_good), 0), min(min), max(max), sum(n_good) "
+            "  sum(avg * n_good) / nullif(sum(n_good), 0), min(min), max(max), count(*) FILTER (WHERE n_good > 0) "
             "FROM telemetry_1m WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
             {"b": bucket, "id": pt["ids"][0], "t0": t0, "t1": t1}).fetchall()
-        return [[t, v, lo, hi, None if ng is None else min(bucket, float(ng) * iv)] for t, v, lo, hi, ng in rows]
+        # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
+    # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
+    return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * 60)] for t, v, lo, hi, k in rows]
     rows = c.execute(
         "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
         "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
