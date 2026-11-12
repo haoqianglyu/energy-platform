@@ -139,7 +139,8 @@ function draw(raw, p, stepMs) {
     yAxis: { type: 'value', min: vals.length ? +(lo - (isPower.value ? 0 : pad)).toFixed(3) : null, max: vals.length ? +(hi + pad).toFixed(3) : null, splitNumber: 3,
       axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (x) => (p.unit === 'kW' ? x.toFixed(0) : x.toFixed(2)) },
       splitLine: { lineStyle: { color: k.grid } } },
-    series: [{ type: 'line', data: g.data, showSymbol: false, connectNulls: false, lineStyle: { width: 1.5, color }, itemStyle: { color },
+    // 有 visualMap 时不能给 lineStyle.color（会盖掉分段着色）
+    series: [{ type: 'line', data: g.data, showSymbol: false, connectNulls: false, lineStyle: visualMap ? { width: 1.5 } : { width: 1.5, color }, itemStyle: visualMap ? {} : { color },
       markArea: markArea.length ? { silent: true, data: markArea } : undefined,
       markLine: marks.length ? { symbol: 'none', silent: true, label: { color: k.ink2, fontSize: 11, fontFamily: k.mono, formatter: (m) => m.name, position: 'insideStartTop' },
         data: marks } : undefined }],
