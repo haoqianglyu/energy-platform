@@ -1,6 +1,7 @@
 {
   "version": 1,
   "station": "st-demo-03",
+  "tenant": "t-demo",
   "title": "3 号空压站（模拟）· 工艺流程",
   "note": "简版布局：只建结构，测点 pending（网关未部署）。没有坐标时前端按工艺顺序自动排。",
   "devices": [

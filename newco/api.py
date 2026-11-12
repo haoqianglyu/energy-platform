@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import auth, twin
-from .diag_task import Worker
+from .diag_task import Worker, load_yaml
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
 
@@ -396,21 +396,30 @@ def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, l
 # ---------- /api/overview ----------
 # 机组状态暂按电表功率阈值判定（第 3 周换成正式的状态判定 compressor_state）：
 #   P ≥ 60% 额定 → LOAD；5% ≤ P < 60% → UNLOAD；P < 5% → STOP；电表无有效数据 → UNKNOWN
-LOAD_RATIO, STOP_RATIO = 0.60, 0.05
+LOAD_RATIO, STOP_RATIO = twin.LOAD_RATIO, twin.STOP_RATIO   # 唯一来源：config/diag.yaml:state
 LAST_1H, LAST_24H = "now() - interval '1 hour'", "now() - interval '24 hours'"
 ONLINE_S = 15
 _cache: dict[str, tuple[float, object]] = {}
 _cache_lock = threading.Lock()
+_key_locks: dict[str, threading.Lock] = {}
 
 
 def _cached(key: str, ttl: float, fn):
+    """按 key 短缓存 + 合并并发：同一个 key 同时只有一个请求在查库，其余等它的结果（同站多块屏幕不会线性加查询）。
+    调用方必须先做完鉴权（key 只按站区分，不含用户）。"""
     with _cache_lock:
         hit = _cache.get(key)
         if hit and _time.monotonic() - hit[0] < ttl:
             return hit[1]
-    val = fn()
-    with _cache_lock:
-        _cache[key] = (_time.monotonic(), val)
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit and _time.monotonic() - hit[0] < ttl:
+                return hit[1]
+        val = fn()
+        with _cache_lock:
+            _cache[key] = (_time.monotonic(), val)
     return val
 
 
@@ -518,10 +527,37 @@ def _slow_part(station_id: int) -> dict:
     cover = min((s.get("good_s", 0) / 3600 * 100 for s in stats.values()), default=0)
     lrs = [s["load_s"] / (s["load_s"] + s["unload_s"]) * 100 for s in stats.values()
            if s and s["load_s"] + s["unload_s"] > 0]
-    return {"meta": meta, "stats": stats, "today": today, "e_today": e_today, "vs": vs,
+    trend = _hourly_trend(station_id, meta, tz)
+    return {"meta": meta, "stats": stats, "today": today, "e_today": e_today, "vs": vs, "trend": trend,
             "sp": {"value": round(60 * kwh / vol, 2) if vol > 0 else None, "estimate": True, "window_min": 60,
                    "outlet_mpa": None if outlet is None else round(outlet, 3), "coverage_pct": round(cover)},
             "load_rate": round(sum(lrs) / len(lrs), 1) if lrs else None}
+
+
+def _hourly_trend(station_id: int, meta: dict, tz, hours: int = 12) -> dict:
+    """KPI 小趋势线：近 hours 个整点小时（诊断任务写的 diag_hourly）每小时用电 kWh、加载率 %、比功率（估算）。
+    最后一个点是当前未满的小时，前端按「最后一个完整小时 vs 前几小时均值」画涨跌箭头。"""
+    fad = {m["code"]: float(m["rated"].get("fad_m3min", 0)) for m in meta["machines"]}
+    vsd = {m["code"] for m in meta["machines"] if m["rated"].get("drive") in ("vsd", "start_stop")}
+    with pool.connection() as c:
+        rows = c.execute(
+            "SELECT hour, subject, good_s, load_s, unload_s, kwh FROM diag_hourly WHERE station_id = %s "
+            "AND subject <> '_pressure' AND hour > now() - make_interval(hours => %s) ORDER BY hour",
+            (station_id, hours)).fetchall()
+    by: dict = {}
+    for hour, subj, good, ld, ul, kwh in rows:
+        h = by.setdefault(hour, {"kwh": 0.0, "lr": [], "vol": 0.0, "vkwh": 0.0, "good": 0.0})
+        h["kwh"] += float(kwh or 0)
+        h["good"] += float(good or 0)
+        if subj not in vsd:
+            if (ld or 0) + (ul or 0) > 0:
+                h["lr"].append(ld / (ld + ul) * 100)
+            h["vol"] += fad.get(subj, 0) * float(ld or 0) / 60
+            h["vkwh"] += float(kwh or 0)
+    pts = [{"t": h.astimezone(tz).isoformat(timespec="minutes"), "kwh": round(v["kwh"], 1),
+            "load_rate": round(sum(v["lr"]) / len(v["lr"]), 1) if v["lr"] else None,
+            "sp": round(60 * v["vkwh"] / v["vol"], 2) if v["vol"] > 0 else None} for h, v in sorted(by.items()) if v["good"] > 0]
+    return {"hours": pts, "note": "每小时（诊断小时聚合，最后一点为当前小时，未满）"}
 
 
 @app.get("/api/overview")
@@ -582,6 +618,7 @@ def overview(st: StationDep):
         "value": h1["sp"]["value"], "estimate": True, "window_min": 60, "outlet_mpa": h1["sp"]["outlet_mpa"],
         "coverage_pct": None if h1["coverage_pct"] is None else round(h1["coverage_pct"])}
     running = sum(1 for m in machines if m["state"] in ("LOAD", "UNLOAD"))
+    metered = sum(1 for m in meta["machines"] if m["p_pid"])
     return {
         "ts": now.isoformat(timespec="seconds"),
         # status = pending：测点都还没接入（没有任何数据），前端各卡片 / 曲线显示「等待接入」
@@ -598,12 +635,20 @@ def overview(st: StationDep):
             "devices": {"online": online, "total": len(machines), "running": running,
                         "stopped": sum(1 for m in machines if m["state"] == "STOP")},
             "alarms": {"unacked": sum(1 for a in alarms if not a["acked"]), "today": len(alarms),
+                       "active": sum(1 for a in alarms if a["active"]),
+                       "active_unacked": sum(1 for a in alarms if a["active"] and not a["acked"]),
                        "critical": sum(1 for a in alarms if a["severity"] == "critical")},
         },
+        "trend": slow.get("trend"),   # KPI 小趋势线：近 12 h 每小时用电 / 加载率 / 比功率（诊断小时聚合）
         "tank": {"p_mpa": None if p_tank is None else round(p_tank, 4),
                  "load_mpa": min((r["load_mpa"] for r in comps if "load_mpa" in r), default=None),
-                 "unload_mpa": max((r["unload_mpa"] for r in comps if "unload_mpa" in r), default=None)},
-        "total_kw": round(total_kw, 2) if online else None,
+                 "unload_mpa": max((r["unload_mpa"] for r in comps if "unload_mpa" in r), default=None),
+                 "setpoint_source": "manual"},
+        "header": {"p_mpa": None if p_out is None else round(p_out, 4)},
+        # 总功率：有电表的机组全部读到有效功率才给值；缺台数时给 null + 小计（codex 第 3 条）
+        "total_kw": round(total_kw, 2) if online and online >= metered else None,
+        "total_kw_partial": None if not online or online >= metered else {
+            "subtotal": round(total_kw, 2), "covered": online, "of": metered},
         "machines": machines,
         "waste": (diag_res or {}).get("waste"),   # 每年浪费估算（区间 + 假设）；诊断结果未出时为 null
         "diag": None if not diag_res else {"computed_at": diag_res["computed_at"], "version": diag_res["version"],
@@ -678,9 +723,15 @@ def _twin_layout(st: dict) -> dict:
         pstat = {f"{r[0]}:{r[1]}": r[2] for r in c.execute(
             "SELECT d.code, p.key, p.status FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}
-    raw = twin.load_layout(st["code"]) or twin.default_layout(st["code"], devs)
+    raw, warning = twin.load_layout(st["code"], st["tenant_id"]), None
+    if raw is not None and (bad := twin.check_ownership(raw, devs, pstat)):
+        # 布局引用了不属于本站的设备 / 测点：拒绝这份布局，按本站设备清单生成默认布局
+        logging.getLogger("twin").warning("twin layout %s/%s rejected: %s", st["tenant_id"], st["code"], bad[:5])
+        raw, warning = None, f"手写布局与本站设备不匹配（{len(bad)} 项），已改用自动布局"
+    raw = raw or twin.default_layout(st["code"], devs)
     lay = twin.resolve_layout(raw, devs, pstat)
-    lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"],
+    lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"], layout_warning=warning,
+               simulated=st["code"] in _SIM_STATIONS,
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay
@@ -692,9 +743,18 @@ def twin_layout(station: str, request: Request):
     return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
 
 
+# 模拟站（diag.yaml:sim_stations）：前端加常驻「模拟数据」水印，徽标写「模拟·实测通道」
+_SIM_STATIONS = set((load_yaml("diag.yaml").get("sim_stations") or {}).keys())
+
+
 @app.get("/api/stations/{station}/twin/live")
 def twin_live(station: str, request: Request):
+    """鉴权在前（按用户管辖范围），之后按站缓存 1 s 并合并并发：同站多块屏幕共用一次查询。"""
     st = _twin_station(request, station)
+    return _cached(f"twin-live:{st['id']}", 1.0, lambda: _twin_live(st))
+
+
+def _twin_live(st: dict) -> dict:
     lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
     refs = sorted({p["point"] for d in lay["devices"] for p in d["points"].values()})
     tz = ZoneInfo(st["tz"])
@@ -716,7 +776,8 @@ def twin_live(station: str, request: Request):
     today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
     dg = _cached(f"diag:{st['id']}", 5, lambda: _diag_and_alarms(st["id"], today))
     live = twin.build_live(lay, latest, gateway_online=gw_online, gateway_age_s=gw_age,
-                           diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"])
+                           diag_1h=(dg["diag"] or {}).get("1h"), alarms=dg["alarms"],
+                           diag_at=(dg["diag"] or {}).get("computed_at"), waste=(dg["diag"] or {}).get("waste"))
     live.update(ts=datetime.now(tz).isoformat(timespec="seconds"), station_id=st["id"],
                 status="pending" if pending else "active")
     return live

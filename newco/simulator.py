@@ -13,12 +13,20 @@
                 只剩泄漏 → 诊断的「泄漏 B：无用气时段法」可以在这里验证；时段两端线性过渡 ramp_min 分钟
   泄漏（真值）  leak_m3min_at_0_7 × P/0.7，每 10 s 日志里打出 leak= 便于和诊断结果对比
 
+  重启连续性  每次部署都会重启模拟器。以前重启后所有机组从 STOP、罐压从 p_init 开始，电能表回到 1000 kWh，
+                曲线上每次部署都出现几秒 0 kW（fable-review-impl-v1 第 1 条查到的「瞬间跌到 0」就是它）。现在：
+                - SIM_STATE_PATH 存在且不超过 1 h：恢复罐压、各机状态 / 卸载计时 / 变频转速、电能表读数
+                - 否则先按模拟时间预跑 warmup_s（缺省 900 s）再开始对外服务，机组处于正常的加 / 卸载循环
+                - 运行中每 2 s 落盘一次状态
+
 运行：python -m newco.simulator [config/site-sim.yaml]
-环境变量：SIM_SPEED（加速倍数，默认 1）；SIM_LEAK_M3MIN（覆盖 leak_m3min_at_0_7，例如做 0–30% 泄漏场景）
+环境变量：SIM_SPEED（加速倍数，默认 1）；SIM_LEAK_M3MIN（覆盖 leak_m3min_at_0_7，例如做 0–30% 泄漏场景）；
+          SIM_STATE_PATH（状态文件，缺省不落盘）
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import os
@@ -28,6 +36,7 @@ import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from functools import partial
+from pathlib import Path
 
 from pymodbus.constants import ExcCodes
 from pymodbus.server import StartAsyncTcpServer
@@ -184,6 +193,45 @@ class Plant:
             c.energy_kwh += c.power_kw(self.p) * dt / 3600.0  # 电能用不带噪声的功率累计
 
 
+STATE_MAX_AGE_S = 3600
+_C_FIELDS = ("state", "unload_t", "energy_kwh", "speed", "integ")
+
+
+def save_state(plant: Plant, path: Path) -> None:
+    data = {"saved_at": time.time(), "p": plant.p, "t": plant.t,
+            "comps": {c.id: {k: getattr(c, k) for k in _C_FIELDS if hasattr(c, k)} for c in plant.comps}}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data))
+    tmp.replace(path)
+
+
+def restore_state(plant: Plant, path: Path | None, now: float | None = None) -> bool:
+    """有新鲜的状态文件 → 恢复，返回 True；没有 / 过期 / 损坏 → False（调用方改为预跑）。"""
+    if path is None or not path.is_file():
+        return False
+    try:
+        data = json.loads(path.read_text())
+        if (now or time.time()) - float(data["saved_at"]) > STATE_MAX_AGE_S:
+            return False
+        plant.p = float(data["p"])
+        for c in plant.comps:
+            for k, v in (data["comps"].get(c.id) or {}).items():
+                if k in _C_FIELDS and hasattr(c, k):
+                    setattr(c, k, v)
+        return True
+    except Exception:  # noqa: BLE001  状态文件坏了就当没有
+        log.warning("state file %s unreadable, warming up instead", path)
+        return False
+
+
+def warm_up(plant: Plant, seconds: float, dt: float) -> None:
+    """按模拟时间预跑，让机组进入正常的加 / 卸载循环；预跑不推进墙钟（夜间时段判断不受影响）。"""
+    clock0 = plant.clock0
+    for _ in range(int(seconds / dt)):
+        plant.step(dt)
+    plant.clock0, plant.t = clock0, 0.0
+
+
 def meter_values(c: Compressor, p: float, rng: random.Random) -> dict[str, float]:
     """三相表测量值（三相基本平衡，带少量不平衡和噪声）。"""
     u = [230.0 * (1 + rng.gauss(0, 0.003)) for _ in range(3)]
@@ -229,11 +277,23 @@ async def physics_loop(site: Site, images: dict[int, list[int]]) -> None:
     plant = Plant(cfg, rng)
     speed = float(os.environ.get("SIM_SPEED", "1"))
     dt = cfg["step_s"]
+    state_path = Path(os.environ["SIM_STATE_PATH"]) if os.environ.get("SIM_STATE_PATH") else None
+    if restore_state(plant, state_path):
+        log.info("restored state from %s: P=%.3f %s", state_path, plant.p, " ".join(f"{c.id}:{c.state}" for c in plant.comps))
+    else:
+        warm_up(plant, float(cfg.get("warmup_s", 900)), dt)
+        log.info("warmed up %ss: P=%.3f %s", cfg.get("warmup_s", 900), plant.p, " ".join(f"{c.id}:{c.state}" for c in plant.comps))
+    write_registers(site, images, plant, rng)   # 对外服务前寄存器里已经是有效值（不会读到全 0）
     n = 0
     while True:
         plant.step(dt)
         write_registers(site, images, plant, rng)
         n += 1
+        if state_path and n % max(1, int(2 / dt)) == 0:
+            try:
+                save_state(plant, state_path)
+            except OSError as e:
+                log.warning("save state failed: %s", e)
         if n % int(10 / dt) == 0:
             log.info("t=%6.0fs P=%.3f MPa demand=%.1f leak=%.2f m3/min states=%s", plant.t, plant.p, plant.demand, plant.leak,
                      " ".join(f"{c.id}:{c.state}" + (f"@{c.speed:.0%}" if c.vsd else "") for c in plant.comps))
@@ -259,6 +319,7 @@ async def main() -> None:
     port = int(site.simulator.get("listen_port", 5020))
     log.info("simulator listening on :%d, units=%s", port, sorted(images))
     task = asyncio.create_task(physics_loop(site, images))
+    await asyncio.sleep(0)   # 先让物理模型预跑 / 恢复并写一次寄存器，再开始监听
     await StartAsyncTcpServer(context=devices, address=("0.0.0.0", port))
     task.cancel()
 

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "station": "st-demo-02",
+  "tenant": "t-demo",
   "title": "2 号空压站（模拟）· 工艺流程",
   "note": "手写布局（twin 一期）。2 台 75 kW 定频 + 1 台 55 kW 变频（恒压 0.67 MPa）。",
   "floor": { "size": [22, 14], "center": [7.8, 0] },

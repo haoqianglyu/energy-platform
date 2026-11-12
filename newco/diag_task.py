@@ -108,12 +108,12 @@ def machine_window(c, m: dict, t0: datetime, t1: datetime, cfg: dict) -> Machine
         "z AS (SELECT time, value, st, lag(st) OVER (ORDER BY time) AS prev FROM s WHERE st IS NOT NULL) "
         "SELECT count(*), count(*) FILTER (WHERE st = 1), count(*) FILTER (WHERE st = 2), count(*) FILTER (WHERE st = 0), "
         "  coalesce(sum(value), 0), coalesce(sum(value) FILTER (WHERE st = 2), 0), "
-        "  count(*) FILTER (WHERE prev = 1 AND st = 2) "
+        "  count(*) FILTER (WHERE prev = 1 AND st = 2), count(*) FILTER (WHERE prev = 0 AND st IN (1, 2)) "
         "FROM z WHERE time >= %(t0)s",
         {"lk": st["load_ratio"] * rkw, "sk": st["stop_ratio"] * rkw, "pid": m["p_pid"], "t0": t0, "t1": t1}).fetchone()
     agg.good_s, agg.load_s, agg.unload_s, agg.stop_s = (x * ss for x in row[:4])
     agg.kwh, agg.unload_kwh = row[4] * ss / 3600, row[5] * ss / 3600
-    agg.cycles = row[6]
+    agg.cycles, agg.starts = row[6], row[7]
     return agg
 
 

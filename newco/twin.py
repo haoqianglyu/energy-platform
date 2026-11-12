@@ -14,12 +14,17 @@ import json
 import re
 from pathlib import Path
 
+import yaml
+
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "twin"
 LAYOUT_VERSION = 1
 
-# 和 /api/overview 一致：P ≥ 60% 额定 → 加载；5% ≤ P < 60% → 卸载；< 5% → 停机（第 3 周换正式状态判定，加滞回）
-LOAD_RATIO, STOP_RATIO = 0.60, 0.05
+# 状态判定阈值只有一处：config/diag.yaml:state。孪生实时状态、/api/overview、诊断（加载率 / 加卸载次数 / 卸载电量）、
+# 告警（加卸载频繁）和侧栏曲线的加载 / 卸载着色都用这一套，保证三处数字一致（fable-review-impl-v1 第 1 条）。
+_STATE = yaml.safe_load((CONFIG_DIR.parent / "diag.yaml").read_text(encoding="utf-8"))["state"]
+LOAD_RATIO, STOP_RATIO = float(_STATE["load_ratio"]), float(_STATE["stop_ratio"])
 STALE_S = 15          # 最新有效数据超过 15 s → 离线（数据超时）
+DROP_WARN_MPA = 0.05  # 处理段压降（罐压 − 总管压力）超过它 → 提示滤芯可能堵塞
 
 STATE_LABEL = {
     "LOAD": "运行加载", "UNLOAD": "运行卸载", "RUN": "运行", "STOP": "停机", "OFFLINE": "离线",
@@ -36,14 +41,33 @@ def _r(v, dp=3):
 
 
 # ---------------------------------------------------------------- 布局
-def load_layout(code: str, config_dir: Path = CONFIG_DIR) -> dict | None:
-    """读 config/twin/{station code}.json；没有返回 None（api 会按设备清单生成一份默认布局）。"""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", code or ""):
+_SAFE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR) -> dict | None:
+    """按「租户 + 站码」找手写布局：先 config/twin/{tenant}/{code}.json，再 config/twin/{code}.json（文件里的
+    "tenant" 必须等于该租户）。站码只在租户内唯一，另一租户的同名站不会套用这份布局（codex-review-v1 第 6 条）。
+    没有返回 None（api 会按设备清单生成一份默认布局）。tenant=None 只给测试用。"""
+    if not _SAFE.fullmatch(code or "") or (tenant is not None and not _SAFE.fullmatch(tenant)):
         return None
-    f = config_dir / f"{code}.json"
-    if not f.is_file():
-        return None
-    return json.loads(f.read_text(encoding="utf-8"))
+    for f in ([config_dir / tenant / f"{code}.json"] if tenant else []) + [config_dir / f"{code}.json"]:
+        if not f.is_file():
+            continue
+        raw = json.loads(f.read_text(encoding="utf-8"))
+        if tenant is not None and f.parent == config_dir and raw.get("tenant") != tenant:
+            continue
+        if raw.get("station") not in (None, code):
+            continue
+        return raw
+    return None
+
+
+def check_ownership(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> list[str]:
+    """布局里引用的设备 / 测点必须属于本站（db_devices / point_status 都是按站查的）。返回不匹配项，空 = 通过。"""
+    codes = {d["code"] for d in db_devices}
+    bad = [f"device {d['device']}" for d in raw.get("devices", []) if d.get("device") and d["device"] not in codes]
+    bad += [f"point {r}" for d in raw.get("devices", []) for r in (d.get("points") or {}).values() if r not in point_status]
+    return bad
 
 
 def default_layout(code: str, db_devices: list[dict]) -> dict:
@@ -95,6 +119,8 @@ def resolve_layout(raw: dict, db_devices: list[dict], point_status: dict[str, st
             pts[key] = {"point": ref, "status": point_status.get(ref, "missing")}
         dev["points"] = pts
         dev["has_points"] = bool(pts)
+        if dev.get("band"):   # 压力带 / 加卸载设定值是人工录入的（联控柜一期只读，读不到设定值），前端要标出来
+            dev["band"] = {**dev["band"], "source": dev["band"].get("source", "manual")}
         # 告警关联：设备本身 + 测点所在设备（电表 / 采集模块）；压力规则按测点 key 关联
         subj = {d.get("device") or d["id"]} | {p.split(":", 1)[0] for p in (d.get("points") or {}).values()}
         dev["alarm_subjects"] = sorted(set(d.get("alarm_subjects") or []) | subj)
@@ -198,12 +224,36 @@ def device_alarms(dev: dict, alarms: list[dict]) -> list[dict]:
     return sorted(out, key=lambda a: -SEV_RANK.get(a.get("severity"), 0))
 
 
+def machine_diag(drive: str, md: dict, window: dict) -> dict:
+    """侧栏「诊断（近 1 h）」按机型给能支撑的指标（codex-review-v1 第 4 条）：
+    定频：加载率、加卸载次数、卸载电量；变频：运行率（没有加 / 卸载二态）；启停机：启停次数、运行率。
+    电量是功率 1 s 采样积分（不是电能表读数差），标「估算」（第 5 条）。"""
+    base = {"drive": drive, "kwh": md.get("kwh"), "kwh_basis": "有功功率 1 s 采样积分（未用电能表累计值）",
+            "coverage_pct": md.get("coverage_pct"), **window}
+    if drive == "vsd":
+        return {**base, "mode": "vsd", "run_pct": md.get("run_pct"), "sp": None,
+                "sp_note": md.get("sp_note") or "变频机没有性能曲线，不可估"}
+    if drive == "start_stop":
+        return {**base, "mode": "start_stop", "run_pct": md.get("run_pct"), "starts": md.get("starts"),
+                "starts_per_h": md.get("starts_per_h")}
+    return {**base, "mode": "load_unload", "load_rate_pct": md.get("load_unload_pct"),
+            "load_total_pct": md.get("load_total_pct"), "cycles": md.get("cycles"),
+            "cycles_per_h": md.get("cycles_per_h"), "unload_kwh": md.get("unload_kwh"),
+            "sp": md.get("sp"), "sp_note": md.get("sp_note")}
+
+
 def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool | None, gateway_age_s: float | None,
-               diag_1h: dict | None, alarms: list[dict], stale_s: float = STALE_S) -> dict:
-    """动态部分。latest: "device:key" → (value, quality, age_s, status)；status = pending / active。"""
+               diag_1h: dict | None, alarms: list[dict], stale_s: float = STALE_S, diag_at: str | None = None,
+               waste: dict | None = None) -> dict:
+    """动态部分。latest: "device:key" → (value, quality, age_s, status)；status = pending / active。
+
+    质量码：只有 GOOD 且未超时的值才给 value；BAD / UNCERTAIN 等 value = None、quality 原样带回（codex 第 2 条）。
+    总功率：任一台有电表的机组读不到有效功率 → 总功率不可用，另给 subtotal + 覆盖台数（codex 第 3 条）。"""
     mdiag = {m["id"]: m for m in (diag_1h or {}).get("machines", [])}
+    window = {"window_s": (diag_1h or {}).get("window_s"), "computed_at": diag_at,
+              "thresholds": {"load_ratio": LOAD_RATIO, "stop_ratio": STOP_RATIO}}
     devices: dict[str, dict] = {}
-    total_kw, n_kw, supply, supply_ok, flows = 0.0, 0, 0.0, True, []
+    total_kw, n_kw, n_meter, supply, supply_ok, flows = 0.0, 0, 0, 0.0, True, []
     states = []
 
     def pt(dev, key):
@@ -220,8 +270,10 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
         if ref is None:
             return None
         fresh = age is not None and age <= stale_s
-        return _val(key, label, value if fresh else None, unit, "measured", point=ref, dp=dp,
-                    quality=q if fresh else ("PENDING" if status == "pending" else "STALE"), age_s=age)
+        if not fresh:
+            q = "PENDING" if status == "pending" else "STALE"
+        return _val(key, label, value if fresh and q == "GOOD" else None, unit, "measured", point=ref, dp=dp,
+                    quality=q, age_s=age)
 
     for dev in layout["devices"]:
         t, alist = dev["type"], device_alarms(dev, alarms)
@@ -238,6 +290,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             d.update(st)
             if ref:
                 d["values"].append(mval(dev, "p_kw", "有功功率", "kW", 2))
+                n_meter += 1
             if st["state"] in ("LOAD", "UNLOAD", "RUN", "STOP"):
                 total_kw += p
                 n_kw += 1
@@ -258,10 +311,7 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                                     basis="由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"))
             md = mdiag.get(dev.get("device") or dev["id"])
             if md:
-                d["diag"] = {"load_rate_pct": md.get("load_unload_pct"), "load_total_pct": md.get("load_total_pct"),
-                             "cycles_per_h": md.get("cycles_per_h"), "kwh": md.get("kwh"),
-                             "unload_kwh": md.get("unload_kwh"), "sp": md.get("sp"), "sp_note": md.get("sp_note"),
-                             "coverage_pct": md.get("coverage_pct")}
+                d["diag"] = machine_diag(dev.get("drive", "fixed"), md, window)
             states.append(st["state"])
             if st["delivering"]:
                 flows.append(dev["id"])
@@ -289,8 +339,10 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 v = mval(dev, key, meta.get("label", key), meta.get("unit"), meta.get("dp", 1))
                 if v:
                     d["values"].append(v)
-            ok = any(v["value"] is not None for v in d["values"])
-            d.update(state="MEASURED" if ok else "OFFLINE", label="实测" if ok else "离线")
+            ok = any(v["value"] is not None and v["quality"] == "GOOD" for v in d["values"])
+            stale = all(v["quality"] in ("STALE", "PENDING") for v in d["values"])
+            d.update(state="MEASURED" if ok else "OFFLINE" if stale else "UNKNOWN",
+                     label="实测" if ok else "离线" if stale else "数据质量差")
         else:   # filter / dryer / controller / workshop：一期没有测点
             d.update(state="NO_POINT" if t != "workshop" else "NONE",
                      label=STATE_LABEL["NO_POINT"] if t != "workshop" else "")
@@ -306,15 +358,49 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
     for d in devices.values():
         d["values"] = [v for v in d["values"] if v is not None]
     worst = max((SEV_RANK.get(a["severity"], 0) for a in alarms if a.get("active")), default=0)
+    partial = n_kw < n_meter
+    total = _val("total_kw", "总功率", total_kw if n_kw and not partial else None, "kW", "measured", dp=2,
+                 covered=[n_kw, n_meter], subtotal=_r(total_kw, 2) if partial and n_kw else None,
+                 basis=f"{n_meter - n_kw} 台机组读不到有效功率，总功率不可用；小计只含 {n_kw} 台" if partial else None)
     return {
         "gateway": {"online": gateway_online, "age_s": _r(gateway_age_s, 1)},
         "summary": {
-            "total_kw": _val("total_kw", "总功率", total_kw if n_kw else None, "kW", "measured", dp=2),
+            "total_kw": total,
+            "treatment_drop": treatment_drop(layout, devices),
+            "waste": None if not waste else {
+                "kwh_wan": waste.get("kwh_wan"), "cny_wan": waste.get("cny_wan"),
+                "sample_days": waste.get("sample_days"), "estimate": True},
+            "alarms_unacked": sum(1 for a in alarms if not a.get("acked")),
             "supply_est": _val("supply_est", "供气量", supply_v, "m³/min", "estimated", dp=2),
             "running": sum(1 for s in states if s in ("LOAD", "UNLOAD", "RUN")),
             "delivering": len(flows), "compressors": len(states),
             "alarms_active": sum(1 for a in alarms if a.get("active")),
+            "alarms_active_unacked": sum(1 for a in alarms if a.get("active") and not a.get("acked")),
             "worst_severity": next((k for k, v in SEV_RANK.items() if v == worst), None),
         },
         "devices": devices,
     }
+
+
+def treatment_drop(layout: dict, devices: dict[str, dict]) -> dict | None:
+    """处理段压降 = 储气罐（湿罐，工艺上游第一个有压力测点的罐）− 总管压力，两端都是实测且 GOOD 才给值。
+    不加传感器就能多出的一条诊断：超过 drop_warn_mpa（缺省 0.05 MPa）提示过滤器滤芯可能堵塞（fable 第 10 条）。"""
+    def first(t):
+        for dev in layout["devices"]:
+            if dev["type"] == t and dev.get("has_points"):
+                v = next((x for x in devices.get(dev["id"], {}).get("values", []) if x and x["key"] == "p"), None)
+                return dev, v
+        return None, None
+    tk, tv = first("tank")
+    hd, hv = first("header")
+    if not tk or not hd:
+        return None
+    if not any(d["type"] in ("filter", "dryer") for d in layout["devices"]):
+        return None
+    warn = float(layout.get("drop_warn_mpa", DROP_WARN_MPA))
+    ok = tv and hv and tv["value"] is not None and hv["value"] is not None
+    v = round(tv["value"] - hv["value"], 3) if ok else None
+    return {"value": v, "unit": "MPa", "kind": "measured", "from": tk["id"], "to": hd["id"],
+            "from_tag": tk.get("tag"), "to_tag": hd.get("tag"), "threshold": warn,
+            "warn": v is not None and v > warn,
+            "basis": f"{tk.get('tag') or tk['id']} 罐压 − {hd.get('tag') or hd['id']} 总管压力（两端实测相减）"}

@@ -144,5 +144,117 @@ class LayoutLiveTest(unittest.TestCase):
         self.assertEqual(live["devices"]["v1"]["state"], "OFFLINE")     # 罐压测点没有数据
 
 
+class ReviewFixesTest(unittest.TestCase):
+    """codex-review-v1 / fable-review-impl-v1 修复项。"""
+
+    def test_bad_quality_masked(self):
+        lay = _layout()
+        latest = {"meter-c1:p_total": (36.0, "GOOD", 1.0, "active"), "meter-c2:p_total": (36.0, "GOOD", 1.0, "active"),
+                  "meter-c3:p_total": (0.0, "GOOD", 1.0, "active"),
+                  "ai8-01:p_tank": (0.61, "BAD", 1.0, "active"), "ai8-01:p_outlet": (0.59, "UNCERTAIN", 1.0, "active")}
+        dv = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["devices"]
+        tank = dv["v1"]["values"][0]
+        self.assertEqual((tank["value"], tank["quality"]), (None, "BAD"))      # BAD 不再作为读数显示
+        self.assertEqual(dv["v1"]["state"], "UNKNOWN")
+        self.assertIsNone(dv["hdr"]["values"][0]["value"])
+
+    def test_total_kw_partial(self):
+        lay = _layout()
+        latest = {"meter-c1:p_total": (36.0, "GOOD", 1.0, "active"), "meter-c2:p_total": (12.0, "GOOD", 1.0, "active"),
+                  "meter-c3:p_total": (30.0, "GOOD", 40.0, "active")}             # c3 超时
+        tot = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["summary"]["total_kw"]
+        self.assertIsNone(tot["value"])
+        self.assertEqual((tot["subtotal"], tot["covered"]), (48.0, [2, 3]))
+        latest["meter-c3:p_total"] = (0.0, "GOOD", 1.0, "active")
+        tot = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["summary"]["total_kw"]
+        self.assertEqual((tot["value"], tot["covered"]), (48.0, [3, 3]))
+
+    def test_drive_specific_diag(self):
+        md = {"load_unload_pct": 80.0, "cycles_per_h": 9.0, "cycles": 9, "kwh": 30.0, "unload_kwh": 2.0, "run_pct": 95.0,
+              "starts": 3, "starts_per_h": 3.0, "coverage_pct": 99.0}
+        fx = twin.machine_diag("fixed", md, {})
+        self.assertEqual((fx["mode"], fx["cycles_per_h"]), ("load_unload", 9.0))
+        vs = twin.machine_diag("vsd", md, {})
+        self.assertEqual(vs["mode"], "vsd")
+        self.assertNotIn("cycles_per_h", vs)
+        self.assertNotIn("unload_kwh", vs)
+        ss = twin.machine_diag("start_stop", md, {})
+        self.assertEqual((ss["mode"], ss["starts_per_h"]), ("start_stop", 3.0))
+        self.assertIn("积分", fx["kwh_basis"])                                 # 电量是积分估算，不是电表读数
+
+    def test_layout_tenant_isolation(self):
+        self.assertIsNotNone(twin.load_layout("st-demo-01", "t-demo"))
+        self.assertIsNone(twin.load_layout("st-demo-01", "t-other"))         # 别的租户同名站不套用
+        self.assertIsNone(twin.load_layout("st-demo-01", "../x"))
+
+    def test_ownership(self):
+        raw = twin.load_layout("st-demo-01", "t-demo")
+        devs = [{"code": c} for c in ("c1", "c2", "c3")]
+        pst = {f"meter-c{i}:{k}": "active" for i in (1, 2, 3) for k in ("p_total", "energy_imp_kwh")}
+        pst.update({"ai8-01:p_tank": "active", "ai8-01:p_outlet": "active"})
+        self.assertEqual(twin.check_ownership(raw, devs, pst), [])
+        self.assertTrue(twin.check_ownership(raw, devs[:2], pst))            # 少一台机
+        del pst["ai8-01:p_tank"]
+        self.assertIn("point ai8-01:p_tank", twin.check_ownership(raw, devs, pst))
+
+    def test_treatment_drop_and_setpoint_source(self):
+        lay = _layout()
+        v1 = next(d for d in lay["devices"] if d["id"] == "v1")
+        self.assertEqual(v1["band"]["source"], "manual")
+        latest = {"ai8-01:p_tank": (0.598, "GOOD", 1.0, "active"), "ai8-01:p_outlet": (0.540, "GOOD", 1.0, "active")}
+        drop = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["summary"]["treatment_drop"]
+        self.assertAlmostEqual(drop["value"], 0.058)
+        self.assertTrue(drop["warn"])
+        latest["ai8-01:p_outlet"] = (0.560, "GOOD", 1.0, "active")
+        drop = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])["summary"]["treatment_drop"]
+        self.assertFalse(drop["warn"])
+
+    def test_alarm_counts(self):
+        lay = _layout()
+        alarms = [{"rule": "x", "severity": "warning", "title": "a", "active": True, "acked": False},
+                  {"rule": "y", "severity": "info", "title": "b", "active": True, "acked": True},
+                  {"rule": "z", "severity": "critical", "title": "c", "active": False, "acked": False}]
+        s = twin.build_live(lay, {}, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=alarms)["summary"]
+        self.assertEqual((s["alarms_active"], s["alarms_unacked"], s["alarms_active_unacked"]), (2, 2, 1))
+
+    def test_thresholds_single_source(self):
+        import yaml
+        cfg = yaml.safe_load((twin.CONFIG_DIR.parent / "diag.yaml").read_text(encoding="utf-8"))["state"]
+        self.assertEqual((twin.LOAD_RATIO, twin.STOP_RATIO), (cfg["load_ratio"], cfg["stop_ratio"]))
+
+
+class SimulatorRestartTest(unittest.TestCase):
+    def _plant(self):
+        import random
+        import yaml
+        from newco.simulator import Plant
+        cfg = yaml.safe_load((twin.CONFIG_DIR.parent / "site-sim.yaml").read_text(encoding="utf-8"))["simulator"]
+        return Plant(cfg, random.Random(1))
+
+    def test_warm_up_leaves_stop(self):
+        from newco.simulator import warm_up
+        pl = self._plant()
+        self.assertTrue(all(c.state == "STOP" for c in pl.comps))
+        warm_up(pl, 900, 0.5)
+        self.assertTrue(any(c.state == "LOAD" for c in pl.comps))
+        self.assertEqual(pl.t, 0.0)
+
+    def test_save_restore(self):
+        import tempfile
+        from pathlib import Path
+        from newco.simulator import restore_state, save_state, warm_up
+        a = self._plant()
+        warm_up(a, 600, 0.5)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "s.json"
+            save_state(a, f)
+            b = self._plant()
+            self.assertTrue(restore_state(b, f))
+            self.assertEqual([c.state for c in a.comps], [c.state for c in b.comps])
+            self.assertAlmostEqual(a.p, b.p)
+            self.assertAlmostEqual(a.comps[0].energy_kwh, b.comps[0].energy_kwh)
+            self.assertFalse(restore_state(self._plant(), f, now=__import__("time").time() + 7200))   # 过期
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ class MachineAgg:
     kwh: float = 0                 # 只计这台机的电表
     unload_kwh: float = 0
     cycles: int = 0                # 加载 → 卸载 次数
+    starts: int = 0                # 停机 → 运行（加载或卸载）次数；启停机看这个（只在原始数据窗口里算，小时聚合不存）
 
 
 @dataclass
@@ -140,7 +141,9 @@ def window_metrics(machines: list[MachineAgg], p: PressureAgg, window_s: float, 
                     "kwh": r(m.kwh, 2), "unload_kwh": r(m.unload_kwh, 2),
                     "sp": r(specific_power(m.kwh, v), 2) if sp_ok else None,
                     "sp_note": None if sp_ok else "变频机不能用二态加载率估算，不可估",
-                    "cycles": m.cycles, "cycles_per_h": r(cycles_per_h(m.cycles, m.good_s), 1)})
+                    "cycles": m.cycles, "cycles_per_h": r(cycles_per_h(m.cycles, m.good_s), 1),
+                    "run_pct": r((m.load_s + m.unload_s) / m.good_s * 100 if m.good_s > 0 else None, 1),
+                    "starts": m.starts, "starts_per_h": r(cycles_per_h(m.starts, m.good_s), 1)})
         kwh += m.kwh
         unload_kwh += m.unload_kwh
         if sp_ok:
@@ -215,6 +218,7 @@ def waste_estimate(machines: list[MachineAgg], p_band_mpa: float | None, window_
     hi = sum(i["kwh_wan"][1] for i in items)
     return {
         "estimate": True,
+        "sample_days": round(days, 2),   # 外推用的数据天数；前端不足 7 天时降级显示「样本不足，仅示意」
         "kwh_wan": [round(lo, 2), round(hi, 2)],
         "cny_wan": [round(lo * price, 2), round(hi * price, 2)],
         "items": items,
@@ -262,8 +266,8 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
     if (c := R.get("cycles_high")):
         win = snap.get("window_s", 0)
         for m in snap.get("machines", []):
-            if win <= 0 or m["good_s"] < c["min_coverage"] * win or m.get("drive") == "vsd":
-                continue   # 变频机没有加/卸载，功率阈值判出的「次数」没有意义
+            if win <= 0 or m["good_s"] < c["min_coverage"] * win or m.get("drive") in ("vsd", "start_stop"):
+                continue   # 变频机 / 启停机没有加/卸载，功率阈值判出的「次数」没有意义
             per_h = cycles_per_h(m["cycles"], m["good_s"])
             if per_h is not None and per_h > c["threshold_per_h"]:
                 out[("cycles_high", m["id"])] = {

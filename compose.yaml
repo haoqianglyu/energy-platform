@@ -97,6 +97,10 @@ services:
     command: ["python", "-m", "newco.simulator", "config/site-sim.yaml"]
     environment:
       SIM_SPEED: ${SIM_SPEED:-1}
+      SIM_STATE_PATH: /data/sim-state.json   # 重启后接着跑（不从停机 / 初始罐压开始）
+    stop_grace_period: 3s
+    volumes:
+      - sim-state:/data
     mem_limit: 150m
 
   collector:
@@ -119,6 +123,10 @@ services:
     command: ["python", "-m", "newco.simulator", "config/site-sim-02.yaml"]
     environment:
       SIM_SPEED: ${SIM_SPEED:-1}
+      SIM_STATE_PATH: /data/sim-state.json   # 重启后接着跑（不从停机 / 初始罐压开始）
+    stop_grace_period: 3s
+    volumes:
+      - sim-02-state:/data
     mem_limit: 80m
 
   collector-02:
@@ -140,3 +148,5 @@ volumes:
   caddydata:
   collector-state:
   collector-02-state:
+  sim-state:
+  sim-02-state:
