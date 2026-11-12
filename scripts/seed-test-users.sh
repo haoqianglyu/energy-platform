@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
-for login in lab_manager sim_viewer east_manager; do
+for login in lab viewer east; do
   var=$(echo "$login" | tr 'a-z' 'A-Z')_PASSWORD
   PW=$(sed -n "s/^$var=//p" .env | tail -n 1)
   if [ -z "$PW" ] || [ "$PW" = "CHANGE_ME" ]; then

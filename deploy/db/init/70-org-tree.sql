@@ -18,7 +18,7 @@ WHERE tenant_id = 't-demo' AND parent_id IS NULL AND name IN ('模拟厂', '一�
 UPDATE station SET name = '1 号空压站（模拟）' WHERE tenant_id = 't-demo' AND code = 'st-demo-01';
 UPDATE users SET display_name = 'AI 节能示范项目管理员' WHERE login = 'demo-admin';
 UPDATE users SET display_name = '华东一厂（模拟）操作员' WHERE login = 'demo-operator';
-UPDATE users SET display_name = '华东一厂（模拟）只读' WHERE login = 'sim_viewer';
+UPDATE users SET display_name = '华东一厂（模拟）只读' WHERE login = 'viewer';
 
 -- ---------- 华东二厂（模拟）/ 2 号空压站（模拟） ----------
 INSERT INTO org_unit (tenant_id, parent_id, name, kind)
@@ -109,10 +109,10 @@ WHERE s.tenant_id = 't-demo' AND s.code = 'st-demo-03'
 ON CONFLICT (device_id, key) DO NOTHING;
 
 -- ---------- 账号 ----------
-INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'east_manager', '华东区负责人')
+INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'east', '华东区负责人')
 ON CONFLICT (login) DO NOTHING;
 
 INSERT INTO user_scopes (user_id, tenant_id, role, org_unit_id)
 SELECT u.id, 't-demo', 'site_manager', o.id FROM users u, org_unit o
-WHERE u.login = 'east_manager' AND o.tenant_id = 't-demo' AND o.name IN ('华东一厂（模拟）', '华东二厂（模拟）')
+WHERE u.login = 'east' AND o.tenant_id = 't-demo' AND o.name IN ('华东一厂（模拟）', '华东二厂（模拟）')
 ON CONFLICT DO NOTHING;

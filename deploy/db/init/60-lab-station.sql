@@ -85,15 +85,15 @@ ON CONFLICT (device_id, key) DO NOTHING;
 
 -- ---------- 测试账号（无密码哈希；seed-test-users.sh 写） ----------
 INSERT INTO users (tenant_id, login, display_name) VALUES
-  ('t-demo', 'lab_manager', '无锡实验室负责人'),
-  ('t-demo', 'sim_viewer',  '模拟厂只读')
+  ('t-demo', 'lab', '无锡实验室负责人'),
+  ('t-demo', 'viewer',  '模拟厂只读')
 ON CONFLICT (login) DO NOTHING;
 
 INSERT INTO user_scopes (user_id, tenant_id, role, org_unit_id)
 SELECT u.id, 't-demo', 'site_manager', o.id FROM users u, org_unit o
-WHERE u.login = 'lab_manager' AND o.tenant_id = 't-demo' AND o.name = '无锡实验室'
+WHERE u.login = 'lab' AND o.tenant_id = 't-demo' AND o.name = '无锡实验室'
 ON CONFLICT DO NOTHING;
 INSERT INTO user_scopes (user_id, tenant_id, role, org_unit_id)
 SELECT u.id, 't-demo', 'viewer', o.id FROM users u, org_unit o
-WHERE u.login = 'sim_viewer' AND o.tenant_id = 't-demo' AND o.name = '模拟厂'
+WHERE u.login = 'viewer' AND o.tenant_id = 't-demo' AND o.name = '模拟厂'
 ON CONFLICT DO NOTHING;

@@ -73,7 +73,7 @@ sh scripts/migrate.sh             # 已有数据卷补跑 40 以后的表结构�
   `scripts/seed-admin.sh`（deploy.sh 自动跑）在 api 镜像里算 argon2id 哈希后写库；只在 admin 尚无密码时写，明文不进 git。
 - 会话 cookie `newco_session`：HttpOnly、Secure、SameSite=Lax，12 h（`SESSION_HOURS`）。代码在 `newco/auth.py` + `newco/api.py`。
 - 失败限流计数在 api 进程内存（单副本；重启清零）；登录成功清该用户名的计数。
-- 测试账号 `lab_manager`（site_manager @ 无锡实验室）、`sim_viewer`（viewer @ 华东一厂（模拟））、`east_manager`（site_manager @ 华东一厂 + 华东二厂（模拟））：账号和管辖范围在 `60-lab-station.sql` / `70-org-tree.sql`，密码取 `.env` 的 `LAB_MANAGER_PASSWORD` / `SIM_VIEWER_PASSWORD` / `EAST_MANAGER_PASSWORD`（缺省时 `scripts/seed-test-users.sh` 生成随机值追加进 .env），只在账号无密码时写哈希。
+- 测试账号 `lab`（site_manager @ 无锡实验室）、`viewer`（viewer @ 华东一厂（模拟））、`east`（site_manager @ 华东一厂 + 华东二厂（模拟））：账号和管辖范围在 `60-lab-station.sql` / `70-org-tree.sql`，密码取 `.env` 的 `LAB_MANAGER_PASSWORD` / `SIM_VIEWER_PASSWORD` / `EAST_MANAGER_PASSWORD`（缺省时 `scripts/seed-test-users.sh` 生成随机值追加进 .env），只在账号无密码时写哈希。
 - 其他演示账号（platform-admin / demo-admin / demo-operator）仍无密码，不能登录。
 
 ## 诊断与告警（1a）
@@ -206,8 +206,8 @@ AI 节能示范项目 (t-demo，原「演示集团」)
          └─ env-1      建大仁科温湿度 + 大气压变送器（RS485）：temp_c、rh_pct、p_atm_kpa
 用户：platform-admin（platform_admin）、demo-admin（tenant_admin @ AI 节能示范项目）、
       demo-operator（operator @ 华东一厂（模拟）；viewer @ 1 号空压站（模拟））、
-      lab_manager（site_manager @ 无锡实验室）、sim_viewer（viewer @ 华东一厂（模拟））、
-      east_manager（site_manager @ 华东一厂（模拟）+ 华东二厂（模拟））、admin（platform_admin）
+      lab（site_manager @ 无锡实验室）、viewer（viewer @ 华东一厂（模拟））、
+      east（site_manager @ 华东一厂（模拟）+ 华东二厂（模拟））、admin（platform_admin）
 诊断 / 告警后台任务覆盖所有「有数据的站」（至少一个测点 active），每轮重新查，新站接入后自动纳入。
 ```
 
