@@ -38,7 +38,7 @@ function canvasTex(w, h, draw) {
  * 建一套模型工具。opts.dark：深 / 浅色调色板。opts.flowColor：管道气流箭头色（气量青）。
  * 返回 kit：mat（共享材质）、各设备构建函数、dispose()。
  */
-export function createKit({ dark = true, flowColor = '#1a9e93', palette = null } = {}) {
+export function createKit({ dark = true, flowColor = '#1a9e93', palette = null, flowStyle = 'chevron' } = {}) {
   const P = { ...(dark ? PALETTE.dark : PALETTE.light), ...palette } // palette：调用方覆盖个别颜色（登录页把品牌色条 / 屏幕改成中性灰）
   const geos = new Set(), mats = new Set(), texs = new Set()
   const G = (g) => (geos.add(g), g)
@@ -50,8 +50,8 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null }
 
   const std = (o) => M(new THREE.MeshStandardMaterial({ roughness: 0.78, metalness: 0.08, ...o }))
   const tex = {
-    grille: T(canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#3d444b'; g.fillRect(0, 0, w, h); g.fillStyle = '#16191c'; for (let y = 4; y < h; y += 8) g.fillRect(3, y, w - 6, 4) })),
-    louver: T(canvasTex(64, 64, (g, w, h) => { g.fillStyle = '#c7cdd2'; g.fillRect(0, 0, w, h); g.fillStyle = '#7f878e'; for (let x = 5; x < w; x += 8) g.fillRect(x, 4, 3, h - 8) })),
+    grille: T(canvasTex(64, 64, (g, w, h) => { g.fillStyle = P.grilleBg || '#3d444b'; g.fillRect(0, 0, w, h); g.fillStyle = P.grilleSlot || '#16191c'; for (let y = 4; y < h; y += 8) g.fillRect(3, y, w - 6, 4) })),
+    louver: T(canvasTex(64, 64, (g, w, h) => { g.fillStyle = P.louverBg || '#c7cdd2'; g.fillRect(0, 0, w, h); g.fillStyle = P.louverSlot || '#7f878e'; for (let x = 5; x < w; x += 8) g.fillRect(x, 4, 3, h - 8) })),
     shadow: T(canvasTex(128, 128, (g, w, h) => {
       const r = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2)
       r.addColorStop(0, 'rgba(0,0,0,0.75)'); r.addColorStop(0.55, 'rgba(0,0,0,0.35)'); r.addColorStop(1, 'rgba(0,0,0,0)')
@@ -64,11 +64,28 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null }
       for (let i = 0; i <= 10; i++) { const a = Math.PI * (0.75 + i * 0.15); g.beginPath(); g.moveTo(w / 2 + Math.cos(a) * 44, w / 2 + Math.sin(a) * 44); g.lineTo(w / 2 + Math.cos(a) * 54, w / 2 + Math.sin(a) * 54); g.stroke() }
       g.strokeStyle = '#c23b3b'; g.lineWidth = 4; g.beginPath(); g.moveTo(w / 2, w / 2); g.lineTo(w / 2 + 38, w / 2 - 22); g.stroke()
     })),
-    flow: T(canvasTex(64, 64, (g, w, h) => {
+    flow: T(flowStyle === 'streak' ? streakTex(false) : canvasTex(64, 64, (g, w, h) => {
       g.fillStyle = '#8d969e'; g.fillRect(0, 0, w, h)
       g.strokeStyle = flowColor; g.lineWidth = 9; g.lineCap = 'round'
       g.beginPath(); g.moveTo(8, 18); g.lineTo(w / 2, 44); g.lineTo(w - 8, 18); g.stroke()
     })),
+  }
+  // 'streak'：一段渐亮的流光（尾在上游、亮头在下游；画布顶 = 管段下游端），另配一张只有流光的自发光贴图，
+  // 保证流光在暗面也看得清（只是颜色本身，不做泛光）。周期 = 3 × 0.35 m。
+  function streakTex(glow) {
+    const pipeHex = '#' + new THREE.Color(P.pipe).getHexString()
+    return canvasTex(8, 256, (g, w, h) => {
+      g.fillStyle = glow ? '#000' : pipeHex; g.fillRect(0, 0, w, h)
+      const head = h * 0.12, tail = h * 0.62
+      const gr = g.createLinearGradient(0, tail, 0, head)
+      gr.addColorStop(0, glow ? 'rgba(0,0,0,0)' : pipeHex)
+      gr.addColorStop(0.75, flowColor); gr.addColorStop(1, glow ? '#fff' : flowColor)
+      g.fillStyle = gr; g.fillRect(0, head, w, tail - head)
+    })
+  }
+  if (flowStyle === 'streak') {
+    tex.flowGlow = T(streakTex(true))
+    for (const t of [tex.flow, tex.flowGlow]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 1 / 3) }
   }
   tex.grille.wrapS = tex.grille.wrapT = THREE.RepeatWrapping
   tex.louver.wrapS = tex.louver.wrapT = THREE.RepeatWrapping
@@ -81,7 +98,9 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null }
     dark: std({ color: P.dark, roughness: 0.7 }),
     steel: std({ color: P.steel, metalness: 0.45, roughness: 0.42 }),
     pipe: std({ color: P.pipe, metalness: 0.45, roughness: 0.4 }),
-    pipeFlow: std({ map: tex.flow, metalness: 0.3, roughness: 0.45 }),
+    pipeFlow: flowStyle === 'streak'
+      ? std({ map: tex.flow, emissive: new THREE.Color(flowColor), emissiveMap: tex.flowGlow, emissiveIntensity: 0.55, metalness: 0.15, roughness: 0.55 })
+      : std({ map: tex.flow, metalness: 0.3, roughness: 0.45 }),
     grille: std({ map: tex.grille, roughness: 0.85 }),
     louver: std({ map: tex.louver, roughness: 0.8 }),
     screen: M(new THREE.MeshStandardMaterial({ color: P.screen, emissive: 0x0f2a33, roughness: 0.3, metalness: 0 })),

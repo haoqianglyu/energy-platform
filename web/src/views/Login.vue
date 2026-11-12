@@ -67,21 +67,52 @@ const badUser = computed(() => errField.value === 'user' || errField.value === '
 const badPass = computed(() => errField.value === 'pass' || errField.value === 'both')
 const isDark = computed(() => theme.value === 'dark')
 
-// ---------- 演示数据（本地生成，1 s 一点，保留 4 分钟） ----------
+// ---------- 演示数据 + 演示状态机（本地生成，1 s 一步，保留 4 分钟） ----------
+// 3 台螺杆机：C3 停机；C1 / C2 每 20–40 s 随机切换一台加载 / 卸载（始终至少一台加载），压力越出加卸载带时提前切换。
+// 功率（单机加载 72 kW、卸载 20 kW、冷干机 4.2 kW）、产气（加载 12 m³/min）、总管压力、比功率、算式、面积图、
+// 3D 灯带 / 流光 / 刻度条都由这一个状态推出来，保证一致。
 const RM = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 const N = 240
-let seed = 20261111, k = 0, loadOfs = 0
+const KW = { load: 72, unload: 20, off: 0 }, QL = 12, DRYER = 4.2
+let seed = 20261111, k = 0
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+const sim = { st: { C1: 'load', C2: 'unload', C3: 'off' }, kw: { C1: 72, C2: 20, C3: 0 }, q: 12, p: 0.62, next: 30 }
+const states = ref({ ...sim.st })
+function toggle(force) {
+  const run = ['C1', 'C2'], loaded = run.filter((id) => sim.st[id] === 'load')
+  let id
+  if (force === 'unload') id = loaded[Math.floor(rnd() * loaded.length)]
+  else if (force === 'load') id = run.find((x) => sim.st[x] !== 'load')
+  else { id = run[Math.floor(rnd() * 2)]; if (sim.st[id] === 'load' && loaded.length === 1) id = run.find((x) => x !== id) }
+  if (!id) return
+  sim.st[id] = sim.st[id] === 'load' ? 'unload' : 'load'
+  sim.next = 20 + rnd() * 20
+}
 function gen() {
   k++
-  if (rnd() < 0.05) loadOfs = [-8, -4, 0, 4, 8][Math.floor(rnd() * 5)]
-  const base = 182 + 9 * Math.sin(k / 47) + 3 * Math.sin(k / 13) + (rnd() - 0.5) * 1.2
-  const save = 21 + 5 * Math.sin(k / 71 + 1) + (rnd() - 0.5) * 1.5
-  return [base, base - save + loadOfs * 0.35 + (rnd() - 0.5) * 2.4]
+  const nL = Object.values(sim.st).filter((x) => x === 'load').length
+  if (--sim.next <= 0) toggle()
+  else if (sim.p >= 0.648 && nL > 1) toggle('unload')
+  else if (sim.p <= 0.602 && nL < 2) toggle('load')
+  let kw = DRYER
+  for (const id in sim.st) {
+    const s = sim.st[id]
+    sim.kw[id] += (KW[s] + (s === 'load' ? (rnd() - 0.5) * 2.4 : s === 'unload' ? (rnd() - 0.5) * 0.6 : 0) - sim.kw[id]) * 0.45
+    kw += sim.kw[id]
+  }
+  const q = QL * Object.values(sim.st).filter((x) => x === 'load').length
+  sim.q += (q - sim.q) * 0.45
+  const demand = 18 + 1.2 * Math.sin(k / 41) + (rnd() - 0.5) * 0.4
+  sim.p = Math.min(0.66, Math.max(0.59, sim.p + (sim.q - demand) * 0.00025))
+  const base = 172 + 6 * Math.sin(k / 53) + 2 * Math.sin(k / 17) + (rnd() - 0.5) * 1.2
+  return [base, kw + (rnd() - 0.5) * 0.8]
 }
 const B = [], A = []
 for (let i = 0; i <= N; i++) { const [b, a] = gen(); B.push(b); A.push(a) }
-const base = ref(B[N]), act = ref(A[N]), total = ref(1284.62), press = ref(0.62), spec = ref(6.42)
+sim.next = 7 // 进页面后第一次切换来得早一点，之后每 20–40 s
+// 干罐上方压力刻度条（HTML）：量程 0.56–0.70，浅色带 = 加载 0.60 – 卸载 0.65
+const G_LO = 0.56, G_HI = 0.70, gPct = (v) => `${(Math.min(1, Math.max(0, (v - G_LO) / (G_HI - G_LO))) * 100).toFixed(2)}%`
+const base = ref(B[N]), act = ref(A[N]), total = ref(1284.62), press = ref(sim.p), spec = ref(A[N] / sim.q)
 const f1 = (v) => v.toFixed(1)
 const fTotal = computed(() => total.value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 function tick() {
@@ -89,7 +120,10 @@ function tick() {
   B.push(b); A.push(a); B.shift(); A.shift()
   base.value = b; act.value = a
   total.value += (b - a) / 3600
-  if (k % 3 === 0) { spec.value = 6.36 + rnd() * 0.12; press.value = Math.min(0.655, Math.max(0.598, press.value + (rnd() - 0.5) * 0.012)) }
+  press.value = sim.p
+  spec.value = a / Math.max(sim.q, 1)
+  states.value = { ...sim.st }
+  scene3d?.setDemo({ states: states.value })
   drawTrend()
 }
 
@@ -106,10 +140,10 @@ function drawTrend() {
   const g = cv.getContext('2d')
   g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H)
   g.font = `12px ${css('font-mono') || 'monospace'}`
-  const L = 34, R = W - 6, top = 6, bot = H - 4, lo = 148, hi = 200
+  const L = 34, R = W - 6, top = 6, bot = H - 4, lo = 80, hi = 200
   const X = (i) => L + (i * (R - L)) / N, Y = (v) => bot - ((v - lo) / (hi - lo)) * (bot - top)
   g.textBaseline = 'middle'; g.textAlign = 'right'; g.lineWidth = 1
-  for (const v of [160, 180, 200]) {
+  for (const v of [100, 150, 200]) {
     const y = Math.round(Y(v)) + 0.5
     g.strokeStyle = css('gridline'); g.beginPath(); g.moveTo(L, y); g.lineTo(R, y); g.stroke()
     g.fillStyle = css('muted'); g.fillText(v, L - 6, Math.max(y, top + 5))
@@ -158,7 +192,7 @@ async function boot() {
     loading = false
     if (unmounted || !wide.value || !stage.value) return
     scene3d = mountLoginScene(stage.value, {
-      dark: isDark.value, colors: sceneColors(), labels: lblEls.value,
+      dark: isDark.value, colors: sceneColors(), demo: { states: states.value }, onAnchors: placeLabels,
       onReady: () => { ready.value = true },
       onError: () => { scene3d = null; ready.value = false; useFallback() },
     })
@@ -175,7 +209,28 @@ function placePosterLabels() {
   if (!img || !st || !p?.labels || !img.naturalWidth) return
   const W = st.clientWidth, H = st.clientHeight, iw = img.naturalWidth, ih = img.naturalHeight
   const s = Math.min(W / iw, H / ih), ox = (W - iw * s) / 2, oy = (H - ih * s) / 2
-  p.labels.forEach((f, i) => { const el = lblEls.value[i]; if (el) el.style.transform = `translate(${ox + f[0] * iw * s}px,${oy + f[1] * ih * s}px) translate(-50%,calc(-100% - 22px))` })
+  placeLabels(p.labels.map((f) => [ox + f[0] * iw * s, oy + f[1] * ih * s]))
+}
+// 标签：从锚点拉一根引线错开摆放（不压管道 / 罐体），超出舞台时收回到安全边内。3D 每帧调用、海报模式按锚点比例调用。
+// 偏移按舞台宽度缩放，dy < 0 标签在引线上方，否则在下方。
+const LBL_OFS = [[0.05, 0.1], [-0.07, -0.1], [-0.07, 0.11]] // 总管压力（右下）、机组总功率（左上）、比功率（下方）
+const leadEls = ref([])
+const gaugeEl = ref(null)
+function placeLabels(pts) {
+  const st = stage.value
+  if (!st) return
+  if (gaugeEl.value && pts[3]) gaugeEl.value.style.transform = `translate(${pts[3][0].toFixed(1)}px,${pts[3][1].toFixed(1)}px) translate(-50%,-100%)`
+  const W = st.clientWidth, H = st.clientHeight, sc = Math.min(W, H * 1.8)
+  const sz = lblEls.value.map((el) => (el ? [el.offsetWidth, el.offsetHeight] : [0, 0]))
+  pts.forEach(([ax, ay], i) => {
+    const el = lblEls.value[i], ln = leadEls.value[i]
+    if (!el || !LBL_OFS[i]) return
+    const [w, h] = sz[i], up = LBL_OFS[i][1] < 0
+    const x = Math.min(W - w / 2 - 8, Math.max(w / 2 + 8, ax + LBL_OFS[i][0] * sc))
+    const y = up ? Math.min(H - 8, Math.max(h + 8, ay + LBL_OFS[i][1] * sc)) : Math.min(H - h - 8, Math.max(8, ay + LBL_OFS[i][1] * sc))
+    el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${up ? '-100%' : '0'})`
+    if (ln) { ln.setAttribute('d', `M${ax.toFixed(1)} ${ay.toFixed(1)}L${x.toFixed(1)} ${y.toFixed(1)}`); ln.nextElementSibling?.setAttribute('transform', `translate(${ax.toFixed(1)} ${ay.toFixed(1)})`) }
+  })
 }
 function useFallback() {
   fallback.value = true
@@ -250,6 +305,12 @@ onBeforeUnmount(() => {
           <span class="lp3-legend" aria-label="状态图例"><span><i></i>加载</span><span><i class="u"></i>卸载</span><span><i class="o"></i>停机</span></span></div>
         <div ref="stage" class="lp3-stage" :class="{ ready, fallback }">
           <img ref="posterImg" class="lp3-poster" :src="posterSrc" alt="" aria-hidden="true" decoding="async" @load="fallback && placePosterLabels()" />
+          <svg class="lp3-leads" aria-hidden="true"><g v-for="i in 3" :key="i"><path :ref="(el) => (leadEls[i - 1] = el)" /><circle r="2.5" /></g></svg>
+          <div ref="gaugeEl" class="lp3-gauge" aria-hidden="true">
+            <b>储气罐压力</b><div><span class="num">{{ press.toFixed(3) }}</span><small>MPa</small></div>
+            <div class="trk"><i class="band" :style="{ bottom: gPct(0.60), height: `calc(${gPct(0.65)} - ${gPct(0.60)})` }"></i><i class="fill" :style="{ height: gPct(press) }"></i>
+              <span class="tk" :style="{ bottom: gPct(0.65) }">卸 0.65</span><span class="tk" :style="{ bottom: gPct(0.60) }">加 0.60</span></div>
+          </div>
           <div :ref="(el) => (lblEls[0] = el)" class="lp3-lbl"><b>总管压力</b><span class="num">{{ press.toFixed(3) }}</span><small>MPa</small></div>
           <div :ref="(el) => (lblEls[1] = el)" class="lp3-lbl"><b>机组总功率</b><span class="num">{{ f1(act) }}</span><small>kW</small></div>
           <div :ref="(el) => (lblEls[2] = el)" class="lp3-lbl"><b>比功率</b><span class="num">{{ spec.toFixed(2) }}</span><small>kW/(m³/min)</small></div>
@@ -269,8 +330,12 @@ onBeforeUnmount(() => {
               <div class="lp3-input" :class="{ bad: badUser }"><input id="lp-u" ref="userInput" v-model="username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="请输入用户名" :disabled="busy" :aria-invalid="badUser" @input="clearErr('user')" /></div></div>
             <div class="fld"><label for="lp-p">密码</label>
               <div class="lp3-input" :class="{ bad: badPass }"><input id="lp-p" ref="passInput" v-model="password" name="password" :type="showPass ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入密码" :disabled="busy" :aria-invalid="badPass" @input="clearErr('pass')" />
-                <button type="button" class="lp3-peek" :aria-pressed="showPass" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">{{ showPass ? '隐藏' : '显示' }}</button></div></div>
-            <div class="lp3-opts"><label class="lp3-check"><input v-model="remember" type="checkbox" />记住我</label><span class="help">忘记密码请联系管理员</span></div>
+                <button type="button" class="lp3-peek" :aria-pressed="showPass" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />
+                    <path v-if="showPass" d="M4 4l16 16" />
+                  </svg></button></div></div>
+            <div class="lp3-opts"><label class="lp3-check"><input v-model="remember" type="checkbox" />记住我</label></div>
             <button class="lp3-btn" type="submit" :disabled="busy">{{ busy ? '登录中…' : '登录' }}</button>
           </form>
         </div>
@@ -344,9 +409,19 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-lbl b{display:block;font-weight:400;color:var(--muted);font-size:.75rem}
 .lp3-lbl .num{color:var(--ink-1);font-size:1.05rem}
 .lp3-lbl small{color:var(--muted);margin-left:.25em;font-size:.75rem}
-.lp3-lbl::after{content:"";position:absolute;left:50%;top:100%;width:1px;height:18px;background:var(--axisline)}
-.lp3-lbl::before{content:"";position:absolute;left:calc(50% - 2.5px);top:calc(100% + 17px);width:5px;height:5px;border-radius:50%;background:var(--ink-2)}
-.lp3-stage.ready .lp3-lbl,.lp3-stage.fallback .lp3-lbl{opacity:1}
+.lp3-leads{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;opacity:0;transition:opacity .4s}
+.lp3-leads path{stroke:var(--muted);stroke-width:1;fill:none}
+.lp3-leads circle{fill:var(--ink-2)}
+.lp3-stage.ready .lp3-lbl,.lp3-stage.fallback .lp3-lbl,.lp3-stage.ready .lp3-leads,.lp3-stage.fallback .lp3-leads,.lp3-stage.ready .lp3-gauge,.lp3-stage.fallback .lp3-gauge{opacity:1}
+/* 干罐压力刻度条：液柱 1 s 线性过渡（与演示数据 1 Hz 同步），读数与「总管压力」标签同一个值 */
+.lp3-gauge{position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;font-size:.75rem;line-height:1.3;color:var(--muted);background:var(--lbl-bg);border:1px solid var(--line);border-radius:var(--r);padding:.35em .6em .5em;opacity:0;transition:opacity .4s}
+.lp3-gauge b{display:block;font-weight:400}
+.lp3-gauge .num{color:var(--ink-1);font-size:1rem}
+.lp3-gauge small{margin-left:.25em}
+.lp3-gauge .trk{position:relative;width:8px;height:clamp(56px,9vh,96px);margin:.45em 0 .1em .2em;background:var(--soft);border-radius:1px}
+.lp3-gauge .band{position:absolute;left:-4px;right:-4px;background:var(--fill);border-top:1px solid var(--trace);border-bottom:1px solid var(--trace)}
+.lp3-gauge .fill{position:absolute;left:2px;right:2px;bottom:0;background:var(--trace);transition:height 1s linear}
+.lp3-gauge .tk{position:absolute;left:16px;transform:translateY(50%);font-family:var(--font-mono);font-size:.7rem}
 .lp3-trend{height:clamp(64px,11vh,132px);position:relative;margin-top:clamp(4px,1vh,10px)}
 .lp3-trend canvas{position:absolute;inset:0;width:100%;height:100%}
 .lp3-tmeta{display:flex;gap:1.4rem;font-size:.75rem;color:var(--muted);padding-top:4px;white-space:nowrap}
@@ -366,15 +441,15 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-input input:disabled{opacity:.6}
 .lp3-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
 .lp3-input.bad{border-color:var(--crit-line)}
-.lp3-peek{color:var(--ink-2);font-size:.85rem;padding:0 .85rem;height:100%;min-width:44px}
+.lp3-peek{color:var(--ink-2);padding:0 .7rem;height:100%;min-width:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r)}
 .lp3-peek:hover{color:var(--ink-1)}
-.lp3-opts{display:flex;justify-content:space-between;align-items:center;font-size:.85rem;gap:1rem}
+.lp3-peek:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
+.lp3-opts{display:flex;justify-content:flex-start;align-items:center;font-size:.85rem;gap:1rem}
 .lp3-check{display:inline-flex;align-items:center;gap:.5em;color:var(--ink-2);cursor:pointer;white-space:nowrap}
 .lp3-check input{appearance:none;width:14px;height:14px;border:1px solid var(--axisline);border-radius:2px;background:var(--field);display:grid;place-content:center;margin:0;cursor:pointer}
 .lp3-check input:checked{background:var(--accent);border-color:var(--accent)}
 .lp3-check input:checked::after{content:"";width:7px;height:4px;border-left:1.5px solid #fff;border-bottom:1.5px solid #fff;transform:translateY(-1px) rotate(-45deg)}
 .lp3-check input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.lp3-opts .help{color:var(--muted);white-space:nowrap}
 .lp3-btn{height:clamp(2.7rem,5.4vh,3.1rem);border-radius:var(--r);background:var(--accent);color:#fff;font-size:1rem;font-weight:500;letter-spacing:.3em;text-indent:.3em;transition:background .15s}
 .lp3-btn:hover:not(:disabled){background:var(--accent-hover)}
 .lp3-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -391,13 +466,14 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 /* <900 全部按手机规则（codex 1：601–899 也要 16px 输入 / 44px 点击区） */
 @media (max-width:899px),(max-height:500px){
   html:has(.lp3){font-size:15px}
-  .lp3-tag,.lp3-foot,.lp3-live,.lp3-opts,.lp3-check,.lp3-form .fld label,.lp3-alert,.lp3-theme button,.lp3-peek,.lp3-opts .help{font-size:14px}
+  .lp3-tag,.lp3-foot,.lp3-live,.lp3-opts,.lp3-check,.lp3-form .fld label,.lp3-alert,.lp3-theme button,.lp3-peek{font-size:14px}
   .lp3-input{height:46px}
   .lp3-input input{font-size:16px}
   .lp3-peek{min-width:52px}
   .lp3-btn{height:46px;font-size:16px}
   .lp3-check{min-height:44px;padding-right:8px}
-  .lp3-theme button{min-height:44px;padding:0 12px}
+  .lp3-theme button{min-height:32px;padding:0 12px;position:relative}
+  .lp3-theme button::after{content:"";position:absolute;left:0;right:0;top:-8px;bottom:-8px}
 }
 @media (max-width:600px){
   .lp3-head{padding:8px 16px 0;min-height:56px}
@@ -407,17 +483,16 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-eq{gap:6px;justify-content:space-between;flex-wrap:wrap;row-gap:8px}
   .lp3-term label .sw,.lp3-term .v .u{display:none}.lp3 .mu{display:inline}
   .lp3-term label{font-size:14px;gap:4px}
-  .lp3-term .v .num{font-size:24px;font-weight:400}
-  .lp3-op{font-size:18px;align-self:flex-end;padding-bottom:2px}
+  .lp3-term .v .num{font-size:clamp(24px,7.4vw,30px);font-weight:400}
+  .lp3-op{font-size:20px;align-self:flex-end;padding-bottom:2px}
   .lp3-term.total{flex-basis:100%;margin:0;display:flex;align-items:baseline;justify-content:space-between;border-top:1px dashed var(--line);padding-top:8px}
   .lp3-term.total label{margin:0;font-size:14px}
   .lp3-term.total .v .num{font-size:18px}.lp3-term.total .v .u{display:inline;font-size:14px}
   .lp3-aside{padding:18px 16px max(10px,env(safe-area-inset-bottom));background:var(--page)}
-  .lp3-login{margin:0}
-  .lp3-slogan{font-size:clamp(1.05rem,2.3vh,1.35rem);font-weight:600;color:var(--accent);letter-spacing:.08em;margin-bottom:clamp(10px,2.4vh,28px)}
-.lp3-login h1{font-size:20px}.lp3-login .sub{font-size:14px;margin:4px 0 16px}
+  .lp3-login{margin:auto 0}
+  .lp3-login h1{font-size:20px}.lp3-login .sub{font-size:14px;margin:4px 0 16px}
   .lp3-form{gap:12px}
-  .lp3-foot{margin-top:auto;padding-top:12px}
+  .lp3-foot{margin-top:16px;padding-top:0}
 }
 /* 横屏手机：左算式（竖排）+ 右表单 */
 @media (max-height:500px) and (orientation:landscape){
@@ -425,9 +500,10 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-head{grid-column:1/-1;padding:4px max(20px,env(safe-area-inset-right)) 0 max(20px,env(safe-area-inset-left));min-height:48px}
   .lp3-live{display:none}
   .lp3-eqbar{border-bottom:0;padding:6px 16px 8px max(20px,env(safe-area-inset-left));display:flex;flex-direction:column;justify-content:center}
-  .lp3-eq{flex-direction:column;align-items:stretch;gap:2px}
-  .lp3-op{display:none}
-  .lp3-term{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding:5px 0}
+  .lp3-eq{display:grid;grid-template-columns:1.3em minmax(0,1fr);align-items:baseline;gap:0}
+  .lp3-op{grid-column:1;display:block;align-self:center;font-size:20px;line-height:1;color:var(--muted)}
+  .lp3-term{grid-column:2;display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding:5px 0}
+  .lp3-term.total{grid-column:1/-1}
   .lp3-term label{margin:0;font-size:14px}
   .lp3-term .v .num{font-size:22px;font-weight:400}.lp3-term .v .u{font-size:14px}
   .lp3-term.total{margin:0;text-align:left;border-bottom:0}
@@ -440,6 +516,6 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-form .fld label{margin:0}
   .lp3-input{height:44px}.lp3-btn{height:44px}
   .lp3-opts{min-height:44px}
-  .lp3-foot{margin-top:4px}
+  .lp3-foot{margin-top:12px}
 }
 </style>
