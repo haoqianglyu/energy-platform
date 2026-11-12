@@ -1,4 +1,5 @@
 <script setup>
+import { ymdhms } from '../format.js'
 // 登录页（设计稿 C「工程图纸」）：整页是一张空压站工艺流程示意图，登录表单是右下角的标题栏。
 // 图上的跳动数值是前端生成的演示数据（不请求接口），读数旁直接标「演示数据」。
 // 登录逻辑沿用 auth.js 的 login()；「记住我」只在本机记住用户名（会话时长由后端决定）。
@@ -63,7 +64,7 @@ function clearErr(field) {
   if (errField.value === field || errField.value === 'both') errField.value = errField.value === 'both' ? (field === 'user' ? 'pass' : 'user') : ''
 }
 
-const today = (() => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` })()
+const today = ymdhms(Date.now()).slice(0, 10) // 按站点时区（北京时间）
 
 // ---------- 图纸：设备与演示读数 ----------
 const CMPS = [
