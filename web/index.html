@@ -11,6 +11,16 @@
     var t = null; try { t = localStorage.getItem('newco.theme') } catch (e) {}
     if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
     document.documentElement.dataset.theme = t
+    // 高延迟线路省往返：JS 还在下载时就并行发出登录状态查询（auth.js 首次 ensureUser 直接用）
+    try { window.__me = fetch('/api/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(function () { return null }) } catch (e) {}
+    // 登录页海报提前下载（只在桌面宽度、且是登录页 / 根路径时；URL 与 Login.vue 的 srcset 一致）
+    var h = location.hash
+    if ((h === '' || h === '#/' || h.indexOf('#/login') === 0) && matchMedia('(min-width:900px) and (min-height:501px)').matches) {
+      var l = document.createElement('link'), b = './login-poster-' + t
+      l.rel = 'preload'; l.as = 'image'; l.fetchPriority = 'high'
+      l.href = b + '.webp'; l.setAttribute('imagesrcset', b + '.webp 1x, ' + b + '@2x.webp 2x')
+      document.head.appendChild(l)
+    }
   })()
 </script>
 </head>

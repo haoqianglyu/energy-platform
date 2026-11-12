@@ -2,7 +2,9 @@
 // 登录页 v3（设计稿 design/mocks/login3.html）：顶部算式条「基线功率 − 实际功率 = 节电功率」+ 今日累计节电，
 // 左侧 3D 站房（复用 twin/models3d.js）+ 窄面积图，右侧登录表单。
 // - 所有数字都是前端本地生成的演示数据（登录前不请求任何需鉴权的接口），界面上标「演示数据」
-// - 3D：只在桌面宽度（≥900 × >500）且 WebGL 可用时动态 import（three 单独分包）；先显示 public/ 里的静态海报，首帧后淡入；
+// - 首屏只有 HTML + CSS + 本页小 JS + 海报（webp，按 DPR 选 1x / 2x，index.html 里提前 preload）；面积图是 canvas 自绘，不用 echarts。
+// - 3D：表单可用后空闲时（requestIdleCallback）才动态 import（three 单独分包）；只在桌面宽度（≥900 × >500）、WebGL 可用、
+//   且网络不是 saveData / 2g 时加载；8 s 内没出首帧就放弃，保留海报。先显示 public/ 里的静态海报，首帧后淡入；
 //   路由离开 dispose，页面隐藏停渲染；加载失败 / WebGL 丢失退回海报 + 按海报锚点放标签。手机不加载 3D 和海报。
 // - 登录逻辑沿用 auth.js 的 login()；「记住我」只在本机记住用户名；错误 / 限流提示文字来自 login()。
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
@@ -168,9 +170,29 @@ const wideMq = window.matchMedia('(min-width:900px) and (min-height:501px)')
 const wide = ref(wideMq.matches)
 const ready = ref(false)    // 3D 首帧已出
 const fallback = ref(false) // WebGL 不可用 / 加载失败：只用海报
-const posterSrc = computed(() => `${import.meta.env.BASE_URL}login-poster-${isDark.value ? 'dark' : 'light'}.webp`)
+// 1x = 1280 宽，2x = 1930 宽；URL 与 index.html 里的 preload 保持一致（改这里要一起改）
+const posterBase = computed(() => `${import.meta.env.BASE_URL}login-poster-${isDark.value ? 'dark' : 'light'}`)
+const posterSrc = computed(() => `${posterBase.value}.webp`)
+const posterSet = computed(() => `${posterBase.value}.webp 1x, ${posterBase.value}@2x.webp 2x`)
 const posterImg = ref(null)
-let scene3d = null, loading = false, unmounted = false, posterRO = null
+let scene3d = null, loading = false, unmounted = false, posterRO = null, idleId = 0, giveUp = 0
+const LOAD_TIMEOUT = 8000 // 3D 从开始加载到首帧超过 8 s 就放弃（高延迟丢包线路），保留海报
+// 省流量 / 2g 不加载 3D
+function slowNet() {
+  const c = navigator.connection
+  return !!c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))
+}
+// 表单先可用：3D 等浏览器空闲再开始加载（没有 requestIdleCallback 的浏览器用 setTimeout 兜底）
+function bootWhenIdle() {
+  if (idleId) return
+  const run = () => { idleId = 0; boot() }
+  idleId = window.requestIdleCallback ? -requestIdleCallback(run, { timeout: 2000 }) : setTimeout(run, 300)
+}
+function cancelIdle() {
+  if (idleId < 0) cancelIdleCallback(-idleId)
+  else if (idleId) clearTimeout(idleId)
+  idleId = 0
+}
 
 // 探测完立刻释放探测用的上下文（codex 3）
 function webglOK() {
@@ -185,20 +207,30 @@ const sceneColors = () => ({ good: css('good'), warn: css('warn'), off: css('off
 async function boot() {
   if (fallback.value && wide.value) return useFallback() // 降级后从窄屏切回：标签观察器重新绑到新舞台
   if (scene3d || loading || !wide.value) return
-  if (route.query.nogl === '1' || !webglOK()) return useFallback()
+  if (route.query.nogl === '1' || slowNet() || !webglOK()) return useFallback()
   loading = true
+  let timedOut = false
+  clearTimeout(giveUp)
+  giveUp = setTimeout(() => { // 下载太慢 / 首帧太慢：放弃 3D，保留海报（已挂上的场景也释放掉）
+    if (ready.value || unmounted) return
+    timedOut = true
+    console.warn('[login] 3D 加载超时，保留静态图')
+    disposeScene(); useFallback()
+  }, LOAD_TIMEOUT)
   try {
     const { mountLoginScene } = await import('./loginScene.js')
     loading = false
-    if (unmounted || !wide.value || !stage.value) return
+    if (timedOut || unmounted || !wide.value || !stage.value) return
     scene3d = mountLoginScene(stage.value, {
       dark: isDark.value, colors: sceneColors(), demo: { states: states.value }, onAnchors: placeLabels,
-      onReady: () => { ready.value = true },
-      onError: () => { scene3d = null; ready.value = false; useFallback() },
+      onReady: () => { clearTimeout(giveUp); if (!timedOut) ready.value = true },
+      onError: () => { clearTimeout(giveUp); scene3d = null; ready.value = false; useFallback() },
     })
     if (import.meta.env.DEV) window.__loginPoster = () => scene3d?.capture()
   } catch (e) {
     loading = false
+    clearTimeout(giveUp)
+    if (timedOut) return
     console.warn('[login] 3D 不可用，保留静态图', e)
     useFallback()
   }
@@ -243,8 +275,8 @@ function useFallback() {
 function disposeScene() { scene3d?.dispose(); scene3d = null; ready.value = false }
 const onWide = (e) => {
   wide.value = e.matches
-  if (e.matches) nextTick(boot)
-  else disposeScene() // 窄屏不留 WebGL 上下文
+  if (e.matches) nextTick(bootWhenIdle)
+  else { cancelIdle(); clearTimeout(giveUp); disposeScene() } // 窄屏不留 WebGL 上下文
   nextTick(() => { trendRO?.disconnect(); trendRO = null; if (trendCv.value) { trendRO = new ResizeObserver(drawTrend); trendRO.observe(trendCv.value) } drawTrend() })
 }
 
@@ -263,11 +295,12 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVis)
   if (trendCv.value) { trendRO = new ResizeObserver(drawTrend); trendRO.observe(trendCv.value) }
   drawTrend()
-  boot()
+  bootWhenIdle()
 })
 onBeforeUnmount(() => {
   unmounted = true
   clearInterval(timer)
+  cancelIdle(); clearTimeout(giveUp)
   wideMq.removeEventListener('change', onWide)
   document.removeEventListener('visibilitychange', onVis)
   trendRO?.disconnect(); posterRO?.disconnect()
@@ -304,7 +337,7 @@ onBeforeUnmount(() => {
         <div class="lp3-cap"><span class="ttl">空压站 · 演示站点 · 3 台螺杆机</span><span class="lp3-tag">演示数据</span>
           <span class="lp3-legend" aria-label="状态图例"><span><i></i>加载</span><span><i class="u"></i>卸载</span><span><i class="o"></i>停机</span></span></div>
         <div ref="stage" class="lp3-stage" :class="{ ready, fallback }">
-          <img ref="posterImg" class="lp3-poster" :src="posterSrc" alt="" aria-hidden="true" decoding="async" @load="fallback && placePosterLabels()" />
+          <img ref="posterImg" class="lp3-poster" :src="posterSrc" :srcset="posterSet" alt="" aria-hidden="true" fetchpriority="high" @load="fallback && placePosterLabels()" />
           <svg class="lp3-leads" aria-hidden="true"><g v-for="i in 3" :key="i"><path :ref="(el) => (leadEls[i - 1] = el)" /><circle r="2.5" /></g></svg>
           <div ref="gaugeEl" class="lp3-gauge" aria-hidden="true">
             <b>储气罐压力</b><div><span class="num">{{ press.toFixed(3) }}</span><small>MPa</small></div>

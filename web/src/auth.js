@@ -31,7 +31,10 @@ async function post(path, body) {
 export async function ensureUser() {
   if (user.value) return user.value
   try {
-    const res = await fetch(BASE + '/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    // index.html 在下载 JS 的同时已经发出了 /auth/me（window.__me），首次直接用它的结果，省一个往返
+    const early = !checked && BASE === '/api' ? window.__me : null
+    window.__me = null
+    const res = (early && (await early)) || await fetch(BASE + '/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) user.value = await res.json()
     else if (res.status !== 401 && DEV) user.value = devUser()
     else user.value = null
