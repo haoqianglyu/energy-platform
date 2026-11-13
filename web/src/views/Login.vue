@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
                 <button type="button" class="lp3-peek" :aria-pressed="showPass" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
                   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />
-                    <path v-if="showPass" d="M4 4l16 16" />
+                    <path v-if="!showPass" d="M4 4l16 16" />
                   </svg></button></div></div>
             <div class="lp3-opts"><label class="lp3-check"><input v-model="remember" type="checkbox" />记住我</label></div>
             <button class="lp3-btn" type="submit" :disabled="busy">{{ busy ? '登录中…' : '登录' }}</button>
