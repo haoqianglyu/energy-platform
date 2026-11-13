@@ -470,11 +470,14 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-form .fld label{display:block;font-size:.85rem;color:var(--ink-2);margin-bottom:.35rem}
 .lp3-input{display:flex;align-items:center;height:clamp(2.6rem,5.2vh,3rem);border:1px solid var(--field-line);background:var(--field);border-radius:var(--r);transition:border-color .15s,box-shadow .15s}
 .lp3-input input{flex:1;min-width:0;height:100%;border:0;background:transparent;font-size:1rem;padding:0 .85rem;outline:0}
+/* 浏览器自动填充会给 input 单独涂一层底色，和右边眼睛按钮出现色差 → 用内阴影盖回字段底色（11/13 他的反馈） */
+.lp3-input input:-webkit-autofill,.lp3-input input:-webkit-autofill:hover,.lp3-input input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 100px var(--field) inset;box-shadow:0 0 0 100px var(--field) inset;-webkit-text-fill-color:var(--ink-1);caret-color:var(--ink-1);transition:background-color 9999s 0s}
+.lp3-input input:autofill{box-shadow:0 0 0 100px var(--field) inset}
 .lp3-input input::placeholder{color:var(--muted);opacity:.85}
 .lp3-input input:disabled{opacity:.6}
 .lp3-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
 .lp3-input.bad{border-color:var(--crit-line)}
-.lp3-peek{color:var(--ink-2);padding:0 .7rem;height:100%;min-width:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r)}
+.lp3-peek{background:transparent;border:0;color:var(--ink-2);padding:0 .7rem;height:100%;min-width:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r)}
 .lp3-peek:hover{color:var(--ink-1)}
 .lp3-peek:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 .lp3-opts{display:flex;justify-content:flex-start;align-items:center;font-size:.85rem;gap:1rem}
