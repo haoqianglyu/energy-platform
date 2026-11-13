@@ -558,7 +558,7 @@ function layoutLabels() {
     let show = vis, focus = false
     if (vis && S.v2) {
       // schema 2：全景只放数据设备的短标签；分镜只放本镜头的设备（展开）；部件在分镜、选中所属设备或镜头很近时才出现
-      const near = dist < (S.plant.size.y || 1) * 0.42
+      const near = dist < (S.plant.size.y || 1) * (lb.near ? 0.46 : 0.40); lb.near = near
       if (sel || lb.alarm) show = true
       else if (props.selected) show = lb.target === props.selected || (near && !lb.part)
       else if (S.shotTargets) { show = S.shotTargets.has(id); focus = show && !S.shotCompact }
@@ -568,7 +568,7 @@ function layoutLabels() {
     }
     if (!show) { lb.el.style.display = 'none'; continue }
     lb.el.style.display = ''
-    const compact = !sel && !lb.alarm && !focus && dist > homeDist * 0.62
+    const compact = !sel && !lb.alarm && !focus && dist > homeDist * (lb.compact ? 0.58 : 0.66)   // 带回差，镜头在临界距离附近时不来回切
     if (compact !== lb.compact) { lb.el.classList.toggle('tw3-compact', compact); lb.compact = compact; lb.w = 0 }
     if (!lb.w) { lb.w = lb.el.offsetWidth; lb.h = lb.el.offsetHeight }
     items.push({ lb, id, ax: (tmpV.x + 1) / 2 * S.W, ay: (1 - tmpV.y) / 2 * S.H, p: (sel ? 100 : 0) + (lb.alarm ? 50 : 0) + lb.prio, depth: tmpV.z })
@@ -609,7 +609,12 @@ function layoutLabels() {
     const cands = [...(it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]), ...far]
     const skip = obstSkip(it.id)
     const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4, maxX = S.W - (R.right || 0) - w - 4
-    for (const [dx, dy] of cands) {
+    // 防闪（11/13 他的反馈：某些角度标签来回跳）：上一帧选中的位置优先试，换位置要多扣分，几个位置分数差不多时不来回切
+    const li = it.lb.lastCand
+    const order = li != null && li < cands.length ? [li, ...cands.keys()].filter((v, i, a) => a.indexOf(v) === i) : [...cands.keys()]
+    let bestI = -1
+    for (const ci of order) {
+      const [dx, dy] = cands[ci]
       // 先夹回可见区（不进 KPI 条 / 底部字幕 / 侧边栏）再算重叠，免得夹回后叠在一起
       const x0 = Math.max(4, Math.min(maxX, it.ax + dx - w / 2)), y0 = Math.max(minY, Math.min(maxY, it.ay + dy - h - 10))
       const rect = [x0, y0, x0 + w, y0 + h]
@@ -617,9 +622,11 @@ function layoutLabels() {
       for (const q of placed) o += 4 * Math.max(0, Math.min(rect[2], q[2]) - Math.max(rect[0], q[0]) + 8) * Math.max(0, Math.min(rect[3], q[3]) - Math.max(rect[1], q[1]) + 8)   // 标签间至少留 8 px
       for (const q of obs) if (!skip.has(q.id)) o += 2 * Math.max(0, Math.min(rect[2], q.r[2]) - Math.max(rect[0], q.r[0]) + 4) * Math.max(0, Math.min(rect[3], q.r[3]) - Math.max(rect[1], q.r[1]) + 4)   // 机身留 4 px
       if (rect[1] < (R.top || 0) || rect[0] < 0 || rect[2] > S.W - (R.right || 0)) o += w * h * 0.5
-      if (o < bestO) { bestO = o; best = rect }
+      if (ci !== li) o += 600 + w * h * 0.04   // 换位置的门槛
+      if (o < bestO) { bestO = o; best = rect; bestI = ci }
       if (o === 0) break
     }
+    it.lb.lastCand = bestI
     placed.push(best)
     it.lb.el.style.transform = `translate(${Math.round(best[0])}px,${Math.round(best[1])}px)`
     const bx = (best[0] + best[2]) / 2, by = best[1] > it.ay ? best[1] : best[3]   // 标签在锚点下方时连到上沿
