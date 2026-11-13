@@ -1,5 +1,8 @@
 import { createApp } from 'vue'
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHistory } from 'vue-router'
+
+// 旧的 #/xxx 链接（书签、展厅大屏）自动转成 /xxx（11/13 改为 history 路由，Shuai 建议）
+if (location.hash.startsWith('#/')) history.replaceState(null, '', location.hash.slice(1))
 import App from './App.vue'
 import Login from './views/Login.vue'
 import { ensureUser, setUnauthorizedHandler } from './auth.js'
@@ -22,11 +25,11 @@ const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, h
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
 const router = createRouter({
-  history: createWebHashHistory(),
+  history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: Login, meta: { title: '登录', public: true } },
     ...NAV.map((n) => ({ path: n.path, name: n.name, component: VIEWS[n.name] || Placeholder, meta: { title: n.title, nav: n } })),
-    // 展示模式：全屏孪生；#/display?station=1 可直接打开（展厅大屏开机自动打开）
+    // 展示模式：全屏孪生；/display?station=1 可直接打开（旧 #/display 也会自动跳转）（展厅大屏开机自动打开）
     { path: '/display', name: 'display', component: Display, meta: { title: '展示模式', fullscreen: true } },
     { path: '/:p(.*)*', redirect: '/' },
   ],

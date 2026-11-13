@@ -53,7 +53,7 @@ export default defineConfig(({ mode }) => {
   const target = env.VITE_API_TARGET
   return {
     plugins: [vue(), minifyThreeGlsl(), precompress()],
-    base: './',
+    base: '/',   // history 路由：深层路径（/realtime 等）刷新时资源要用绝对路径
     resolve: {
       // three 走源码 ESM（three/src/Three.js）：按模块 tree-shake，只打进实际用到的类（build/three.module.js 是整包）
       alias: [{ find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/src/Three.js', import.meta.url)) }],
