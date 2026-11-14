@@ -12,6 +12,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { login } from '../auth.js'
 import { theme, setThemePref } from '../theme.js'
 import POSTER from './login-poster.json'
+import BrandLogo from '../components/BrandLogo.vue'
+import { brand } from '../brand.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -312,7 +314,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootEl" class="lp3">
     <header class="lp3-head">
-      <div class="lp3-brand"><span class="lp3-logo" aria-hidden="true"></span><b>AI 能效管理平台</b></div>
+      <div class="lp3-brand"><BrandLogo :size="22" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
       <div class="lp3-hr"><span class="lp3-live"><i></i>演示站点 · 本地模拟</span>
         <div class="lp3-theme" role="group" aria-label="主题">
           <button type="button" :aria-pressed="isDark" @click="setThemePref('dark')"><span class="lp3-ic lp3-ic-d"></span>深色</button>
@@ -354,7 +356,7 @@ onBeforeUnmount(() => {
 
       <aside class="lp3-aside">
         <div class="lp3-login">
-          <p class="lp3-slogan">让每一度电都算得清</p>
+          <p class="lp3-slogan">{{ brand.slogan }}</p>
           <h1>登录</h1>
           <p class="sub">使用平台账号登录，查看本站实时能耗与节电。</p>
           <form class="lp3-form" :class="{ 'has-error': error }" novalidate @submit.prevent="submit">
@@ -372,7 +374,7 @@ onBeforeUnmount(() => {
             <button class="lp3-btn" type="submit" :disabled="busy">{{ busy ? '登录中…' : '登录' }}</button>
           </form>
         </div>
-        <span class="lp3-foot">AI 能效管理平台 · v0.1</span>
+        <span class="lp3-foot">{{ brand.name }} {{ brand.en }} · v0.1</span>
       </aside>
     </main>
   </div>
@@ -394,8 +396,6 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3{height:100vh;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--page);color:var(--ink-1);font-size:1rem;line-height:1.5;overflow:hidden}
 .lp3 button,.lp3 input{font:inherit;color:inherit}
 .lp3 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.lp3-logo{width:1.15rem;height:1.15rem;border:2px solid var(--ink-1);border-radius:1px;position:relative;flex-shrink:0;display:inline-block}
-.lp3-logo::after{content:"";position:absolute;inset:3px;background:var(--ink-1)}
 .lp3-tag{display:inline-block;font-size:.75rem;line-height:1.5;padding:0 .4em;border:1px solid var(--axisline);color:var(--ink-2);border-radius:var(--r);white-space:nowrap;vertical-align:middle;margin-left:.5em}
 .lp3-live{display:inline-flex;align-items:center;gap:.5em;font-size:.8rem;color:var(--ink-2);white-space:nowrap}
 .lp3-live i{width:6px;height:6px;border-radius:50%;background:var(--good)}
@@ -407,6 +407,8 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-head{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:clamp(12px,2.2vh,26px) clamp(20px,3vw,56px) 0}
 .lp3-brand{display:flex;align-items:center;gap:.65rem;white-space:nowrap}
 .lp3-brand b{font-weight:600;letter-spacing:.04em;font-size:1.05rem}
+.lp3-name{display:flex;align-items:baseline;gap:.6rem;min-width:0}
+.lp3-name small{color:var(--ink-2);font-size:.8rem;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis}
 .lp3-hr{display:flex;align-items:center;gap:1.4rem}
 /* 算式条 */
 .lp3-eqbar{padding:clamp(10px,2.4vh,30px) clamp(20px,3vw,56px) clamp(10px,2.2vh,26px);border-bottom:1px solid var(--line)}
@@ -515,6 +517,7 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-head{padding:8px 16px 0;min-height:56px}
   .lp3-live{display:none}
   .lp3-brand b{font-size:16px}
+  .lp3-name small{display:none}
   .lp3-eqbar{padding:10px 16px 12px}
   .lp3-eq{gap:6px;justify-content:space-between;flex-wrap:wrap;row-gap:8px}
   .lp3-term label .sw,.lp3-term .v .u{display:none}.lp3 .mu{display:inline}

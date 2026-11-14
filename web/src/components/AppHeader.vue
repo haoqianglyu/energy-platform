@@ -10,6 +10,8 @@ import ThemeToggle from './ThemeToggle.vue'
 import UserMenu from './UserMenu.vue'
 import ModeToggle from './ModeToggle.vue'
 import MobileMenu from './MobileMenu.vue'
+import BrandLogo from './BrandLogo.vue'
+import { brand } from '../brand.js'
 const nav = computed(() => navFor(user.value))
 const online = computed(() => overview.value?.gateway?.online)
 const pending = computed(() => overview.value?.site?.status === 'pending')
@@ -18,7 +20,7 @@ const simulated = computed(() => !!overview.value?.site?.simulated)
 
 <template>
   <header class="top">
-    <div class="brand"><span class="logo" aria-hidden="true"></span><b>AI 能效管理平台</b></div>
+    <div class="brand" :title="`${brand.name} ${brand.en} · ${brand.tagline}`"><BrandLogo /><b>{{ brand.name }}</b></div>
     <SiteSelector class="wide-only" />
     <nav class="tabs" aria-label="主导航">
       <router-link v-for="n in nav" :key="n.name" :to="n.path" active-class="" exact-active-class="on">{{ n.title }}<span v-if="n.planned" class="nav-plan" title="规划中：接入真实数据后上线">规划</span></router-link>

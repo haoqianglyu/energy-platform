@@ -1,0 +1,11 @@
+{
+  "name": "刻度云",
+  "short_name": "刻度云",
+  "description": "刻度云 KEDU · 工商业能源设备运维节能平台 · 让每一度电都算得清",
+  "lang": "zh-CN",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#0b0b0b",
+  "background_color": "#0b0b0b"
+}

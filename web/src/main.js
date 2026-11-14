@@ -11,6 +11,7 @@ import './theme.js'
 import './styles/base.css'
 import './styles/themes.css'
 import './styles/monitor.css'
+import { brand } from './brand.js'
 
 // 路由级拆分：登录页随入口包（首屏只要它）；登录后的页面按需加载（echarts / 孪生 / three 都在这些 chunk 里）
 const Overview = () => import('./views/Overview.vue')
@@ -50,7 +51,7 @@ setUnauthorizedHandler(() => {
   if (cur.name === 'login') return
   router.replace({ name: 'login', query: cur.fullPath === '/' ? {} : { redirect: cur.fullPath } })
 })
-router.afterEach((to) => { document.title = `${to.meta.title || ''} · AI 能效管理平台` })
+router.afterEach((to) => { document.title = to.meta.title ? `${to.meta.title} · ${brand.name}` : `${brand.name} · ${brand.tagline}` })
 
 // 菜单切换慢（无锡→香港，首次点开才下载该页代码）：
 // 1) 登录进来后空闲时把常用页面的代码预先下载好，点菜单就不用再等网络；

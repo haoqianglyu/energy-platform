@@ -13,7 +13,6 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 /* header */
 .top{display:flex;align-items:center;gap:20px;height:var(--top-h);padding:0 var(--gap);flex-shrink:0;position:relative;z-index:20}
 .brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
-.logo{width:18px;height:18px;display:inline-block;flex-shrink:0}
 .site{position:relative;white-space:nowrap}
 .site-btn{display:flex;align-items:center;gap:6px;color:inherit}
 .caret{font-size:10px;opacity:.7}
