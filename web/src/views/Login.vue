@@ -314,7 +314,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootEl" class="lp3">
     <header class="lp3-head">
-      <div class="lp3-brand"><BrandLogo :size="22" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
+      <div class="lp3-brand"><BrandLogo :size="28" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
       <div class="lp3-hr"><span class="lp3-live"><i></i>演示站点 · 本地模拟</span>
         <div class="lp3-theme" role="group" aria-label="主题">
           <button type="button" :aria-pressed="isDark" @click="setThemePref('dark')"><span class="lp3-ic lp3-ic-d"></span>深色</button>
