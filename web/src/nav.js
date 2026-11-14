@@ -9,6 +9,8 @@ export const NAV = [
   { path: '/alarms', name: 'alarms', title: '告警', short: '告警' },
   // 只给平台管理员：菜单不显示、路由守卫拦截；数据接口后端再校验一次（/api/admin/model-library → 403）
   { path: '/library', name: 'library', title: '模型库', short: '模型库', roles: ['platform_admin'] },
+  // 代理商管理（刻度云 → 代理商 → 站点）：只给平台管理员；接口 /api/admin/agents 后端再校验
+  { path: '/agents', name: 'agents', title: '代理商', short: '代理商', roles: ['platform_admin'] },
 ]
 
 /** 当前用户能看到的菜单项 */

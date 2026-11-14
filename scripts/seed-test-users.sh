@@ -5,8 +5,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 umask 077
+# agent_demo = 示例代理商管理员（99b-agent-org.sql 建，agent_admin @ 示例代理商（无锡））
 # ai-agent = AI 巡检的只读平台账号（99-agent.sql 建，viewer @ 实验台），密码 AGENT_API_PASSWORD 只注入 agent 容器
-for pair in lab:LAB_PASSWORD viewer:VIEWER_PASSWORD east:EAST_PASSWORD ai-agent:AGENT_API_PASSWORD; do
+for pair in lab:LAB_PASSWORD viewer:VIEWER_PASSWORD east:EAST_PASSWORD ai-agent:AGENT_API_PASSWORD agent_demo:AGENT_DEMO_PASSWORD; do
   login=${pair%%:*}; var=${pair#*:}
   PW=$(sed -n "s/^$var=//p" .env | tail -n 1)
   if [ -z "$PW" ] || [ "$PW" = "CHANGE_ME" ]; then

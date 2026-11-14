@@ -1,0 +1,213 @@
+"""代理商层（99b-agent-org.sql + api 可见范围 / 管理接口）数据库集成测试：经 api 的真实中间件和路由，以 newco_api 库账号跑。
+
+    TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_agent_org_db
+
+没设 TEST_DB_DSN 时跳过（scripts/test-db.sh 在服务器上建临时库跑）。
+回归：现有账号（viewer / lab / east / demo-admin / platform-admin）可见范围不变；agent_demo 只看到实验台 + 冷站，越权 403；
+管理接口只给平台管理员；api 库账号的行级权限只允许新建 agent_admin 授权。测试建的数据用完删除。
+"""
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+
+DSN = os.environ.get("TEST_DB_DSN")
+T0 = datetime(2026, 1, 5, 8, 0, tzinfo=timezone(timedelta(hours=8)))
+ALL = {"st-demo-01", "st-demo-02", "st-demo-03", "st-lab-01", "st-chiller-01"}
+EXPECT = {
+    "viewer": {"st-demo-01", "st-chiller-01"},            # 华东一厂（冷站挂在华东一厂下）
+    "lab": {"st-lab-01"},
+    "east": {"st-demo-01", "st-chiller-01", "st-demo-02"},
+    "demo-admin": ALL,
+    "platform-admin": ALL,
+    "agent_demo": {"st-lab-01", "st-chiller-01"},
+}
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class AgentOrgDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import api, auth
+        cls.psycopg, cls.api, cls.auth = psycopg, api, auth
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        # 测试库不跑 20-roles.sh（角色是集群级的，已存在），补上它对本库的基础授权（与 20-roles.sh 一致）
+        cls.su.execute("GRANT USAGE ON SCHEMA public TO newco_api")
+        cls.su.execute("GRANT SELECT ON tenant, org_unit, station, gateway, device, point, telemetry, ingest_batch, roles "
+                       "TO newco_api")
+        cls.clean()
+        # api 用 newco_api 身份连测试库（行级权限 / 列权限都按线上账号生效）
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig_pool, api.pool = api.pool, cls.pool
+        cls.client = TestClient(api.app)   # 不进 with：不跑 lifespan（不起诊断线程）
+        cls.tokens = {}
+        for login in [*EXPECT, "demo-operator"]:
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        cls.sid = dict(cls.su.execute("SELECT code, id FROM station WHERE tenant_id = 't-demo'").fetchall())
+
+    @classmethod
+    def clean(cls):
+        c = cls.su
+        c.execute("DELETE FROM users WHERE login LIKE 'zz-test-%'")
+        c.execute("UPDATE station SET agent_id = NULL WHERE agent_id IN (SELECT id FROM agent WHERE code LIKE 'zz-test-%')")
+        c.execute("DELETE FROM agent WHERE code LIKE 'zz-test-%'")
+        c.execute("DELETE FROM alarm WHERE subject = 'zz-test' AND started_at < '2026-02-01'")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.clean()
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)",
+                       ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+        cls.api.pool = cls._orig_pool
+        cls.pool.close()
+        cls.su.close()
+
+    def req(self, login, method, path, **kw):
+        self.client.cookies.clear()
+        return self.client.request(method, path, cookies={self.auth.COOKIE: self.tokens[login]}, **kw)
+
+    def visible(self, login):
+        r = self.req(login, "GET", "/api/stations")
+        self.assertEqual(r.status_code, 200, r.text)
+        return {s["code"] for s in r.json()["stations"]}
+
+    # ---------- 可见范围 ----------
+    def test_visible_stations_unchanged_and_agent(self):
+        for login, want in EXPECT.items():
+            with self.subTest(login=login):
+                self.assertEqual(self.visible(login), want)
+
+    def test_agent_demo_forbidden_elsewhere(self):
+        for code in ("st-demo-01", "st-demo-02", "st-demo-03"):
+            with self.subTest(code=code):
+                self.assertEqual(self.req("agent_demo", "GET", f"/api/points?station_id={code}").status_code, 403)
+                self.assertEqual(self.req("agent_demo", "GET", f"/api/points?station_id={self.sid[code]}").status_code, 403)
+        self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-lab-01").status_code, 200)
+        self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-chiller-01").status_code, 200)
+        for path in ("/api/admin/agents", "/api/admin/model-library"):
+            self.assertEqual(self.req("agent_demo", "GET", path).status_code, 403)
+        self.assertEqual(self.req("agent_demo", "POST", "/api/admin/agents", json={"code": "zz-test-x", "name": "x"}).status_code, 403)
+        self.assertEqual(self.req("agent_demo", "GET", "/api/alarms?station_id=st-demo-02").status_code, 403)
+
+    def test_me_agent_scope(self):
+        me = self.req("agent_demo", "GET", "/api/auth/me").json()
+        self.assertEqual(me["roles"], ["agent_admin"])
+        self.assertEqual(me["scopes"][0]["kind"], "agent")
+        self.assertIn("示例代理商（无锡）", me["scopes"][0]["label"])
+        v = self.req("viewer", "GET", "/api/auth/me").json()
+        self.assertEqual([s["kind"] for s in v["scopes"]], ["org_unit"])
+        self.assertNotIn("agent", v["scopes"][0])
+
+    def test_ack_roles(self):
+        ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at) "
+               "VALUES ('t-demo', %s, 'gateway_offline', 'zz-test', 'warning', 't', %s, %s) RETURNING id")
+        lab = self.su.execute(ins, (self.sid["st-lab-01"], T0, T0 + timedelta(minutes=5))).fetchone()[0]
+        chiller = self.su.execute(ins, (self.sid["st-chiller-01"], T0, T0 + timedelta(minutes=5))).fetchone()[0]
+        demo1 = self.su.execute(ins, (self.sid["st-demo-01"], T0, T0 + timedelta(minutes=5))).fetchone()[0]
+        self.assertEqual(self.req("viewer", "POST", f"/api/alarms/{chiller}/ack").status_code, 403)       # viewer 只看
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{demo1}/ack").status_code, 403)    # 不在代理商名下
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{lab}/ack").status_code, 200)
+        self.assertEqual(self.req("demo-operator", "POST", f"/api/alarms/{demo1}/ack").status_code, 200)  # 原有行为不变
+
+    # ---------- 管理接口 ----------
+    def test_admin_agents_crud(self):
+        for login in ("demo-admin", "viewer", "lab"):
+            self.assertEqual(self.req(login, "GET", "/api/admin/agents").status_code, 403)
+        r = self.req("platform-admin", "GET", "/api/admin/agents")
+        self.assertEqual(r.status_code, 200, r.text)
+        demo = next(a for a in r.json()["agents"] if a["code"] == "ag-wuxi-demo")
+        self.assertEqual({s["code"] for s in demo["stations"]}, {"st-lab-01", "st-chiller-01"})
+        self.assertEqual([u["login"] for u in demo["users"]], ["agent_demo"])
+        self.assertEqual(len(r.json()["stations"]), 5)
+
+        r = self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "测试代理商", "region": "苏州"})
+        self.assertEqual(r.status_code, 201, r.text)
+        aid = r.json()["id"]
+        self.assertEqual(self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "x"}).status_code, 409)
+        self.assertEqual(self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "Bad Code", "name": "x"}).status_code, 400)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/agents/{aid}", json={"name": "测试代理商（改名）"})
+        self.assertEqual((r.status_code, r.json()["name"], r.json()["region"]), (200, "测试代理商（改名）", "苏州"))
+        self.assertEqual(self.req("platform-admin", "PATCH", "/api/admin/agents/999999", json={"name": "x"}).status_code, 404)
+
+        st3 = self.sid["st-demo-03"]
+        self.assertEqual(self.req("platform-admin", "PUT", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 200)
+        self.assertEqual(self.req("platform-admin", "PUT", f"/api/admin/agents/{aid}/stations/999999").status_code, 404)
+        r = self.req("platform-admin", "POST", f"/api/admin/agents/{aid}/users",
+                     json={"login": "zz-test-u1", "display_name": "测试代理商管理员", "password": "pw-123456"})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/agents/{aid}/users",
+                                  json={"login": "zz-test-u1", "display_name": "x", "password": "pw-123456"}).status_code, 409)
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/agents/{aid}/users",
+                                  json={"login": "zz-test-u2", "display_name": "x", "password": "short"}).status_code, 422)
+        self.assertEqual(self.req("demo-admin", "POST", f"/api/admin/agents/{aid}/users",
+                                  json={"login": "zz-test-u3", "display_name": "x", "password": "pw-123456"}).status_code, 403)
+        # 新账号能用密码登录，只看到挂上的 3 号站；平台侧账号（tenant_id 空）
+        self.client.cookies.clear()
+        r = self.client.post("/api/auth/login", json={"username": "zz-test-u1", "password": "pw-123456"})
+        self.assertEqual(r.status_code, 200, r.text)
+        tok = r.cookies.get(self.auth.COOKIE)   # cookie 带 Secure，http 测试客户端不会自动回传
+        self.assertTrue(tok)
+        self.client.cookies.clear()
+        st = self.client.get("/api/stations", cookies={self.auth.COOKIE: tok}).json()
+        self.assertEqual({s["code"] for s in st["stations"]}, {"st-demo-03"})
+        self.assertIsNone(self.su.execute("SELECT tenant_id FROM users WHERE login = 'zz-test-u1'").fetchone()[0])
+        self.client.cookies.clear()
+        # 其他账号不受影响
+        self.assertEqual(self.visible("viewer"), EXPECT["viewer"])
+        # 移出：回到运营方直属
+        self.assertEqual(self.req("platform-admin", "DELETE", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 200)
+        self.assertEqual(self.req("platform-admin", "DELETE", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 404)
+        self.assertIsNone(self.su.execute("SELECT agent_id FROM station WHERE id = %s", (st3,)).fetchone()[0])
+
+    # ---------- 库层：约束 + api 账号的行级 / 列权限 ----------
+    def test_api_role_can_only_create_agent_admin(self):
+        errs = self.psycopg.errors
+        uid = self.su.execute("SELECT id FROM users WHERE login = 'lab'").fetchone()[0]
+        aid = self.su.execute("SELECT id FROM agent WHERE code = 'ag-wuxi-demo'").fetchone()[0]
+        bad = [
+            ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, NULL, 'platform_admin')", (uid,)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, 't-demo', 'operator', %s)",
+             (uid, self.sid["st-demo-02"])),
+        ]
+        with self.pool.connection() as c:
+            for sql, args in bad:
+                with self.subTest(sql=sql), self.assertRaises(errs.InsufficientPrivilege):
+                    c.execute(sql, args)
+            with self.assertRaises(errs.InsufficientPrivilege):   # 列权限：不能设租户 / 改密码 / 改角色
+                c.execute("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'zz-test-t', 'x')")
+            with self.assertRaises(errs.InsufficientPrivilege):
+                c.execute("UPDATE users SET password_hash = 'x' WHERE login = 'admin'")
+            with self.assertRaises(errs.InsufficientPrivilege):
+                c.execute("UPDATE user_scopes SET role = 'platform_admin' WHERE user_id = %s", (uid,))
+            with self.assertRaises(errs.InsufficientPrivilege):
+                c.execute("DELETE FROM user_scopes WHERE user_id = %s", (uid,))
+        # 约束：agent_admin 不能带租户 / 必须有代理商；其他角色不能带代理商
+        for sql, args in [
+            ("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, 't-demo', 'agent_admin', %s)", (uid, aid)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, NULL, 'agent_admin')", (uid,)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, 't-demo', 'viewer', %s)", (uid, aid)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'platform_admin', %s)", (uid, aid)),
+        ]:
+            with self.subTest(sql=sql), self.assertRaises(errs.CheckViolation):
+                self.su.execute(sql, args)
+
+    def test_migration_shape(self):
+        names = {r[0] for r in self.su.execute(
+            "SELECT conname FROM pg_constraint WHERE conrelid = 'user_scopes'::regclass AND contype = 'c'").fetchall()}
+        self.assertEqual(names, {"user_scopes_one_target", "user_scopes_platform_no_tenant", "user_scopes_platform_whole",
+                                 "user_scopes_agent_scope"})
+        n = self.su.execute("SELECT count(*) FROM user_scopes us JOIN users u ON u.id = us.user_id "
+                            "WHERE u.login = 'agent_demo'").fetchone()[0]
+        self.assertEqual(n, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

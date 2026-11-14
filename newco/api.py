@@ -1,7 +1,8 @@
 """api：查测点、时序、总览。只读数据库账号；所有数据接口按当前用户的管辖范围（user_scopes）过滤。
 
 站点参数：数据接口都接受 ?station_id=<站 id 或 code>（旧参数 ?station=<code> 仍可用），缺省 = 可见的第一个站；
-不在管辖范围内 → 403。platform_admin 看全部；tenant_admin 看本租户；其余角色看授予的 org_unit（含下级）或站。
+不在管辖范围内 → 403。platform_admin 看全部；tenant_admin 看本租户；agent_admin 看其代理商名下全部站（station.agent_id）；
+其余角色看授予的 org_unit（含下级）或站。
 
 GET /api/health
 GET /api/stations                 当前用户可见的站点树（集团 → 分厂 → 站）
@@ -9,6 +10,8 @@ GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
 GET /api/admin/model-library    设备模型库页数据（设备模板清单），只给平台管理员（其他 403）
+GET/POST /api/admin/agents、PATCH /api/admin/agents/{id}、PUT|DELETE /api/admin/agents/{id}/stations/{station_id}、
+POST /api/admin/agents/{id}/users   代理商管理（列表 / 新建 / 改名 / 挂站 / 移站 / 建代理商管理员账号），只给平台管理员
 GET /api/stations/{id}/twin/layout 数字孪生静态布局（设备、工艺连接、坐标、测点映射）；/twin/live 状态 + 最新值
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
 POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
@@ -44,6 +47,7 @@ from . import auth, twin
 from . import diag
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
+from psycopg import errors as pg_errors
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
 
@@ -105,14 +109,17 @@ async def require_login(request: Request, call_next):
 
 def _me(c, user: dict) -> dict:
     rows = c.execute(
-        "SELECT us.role, r.name, us.tenant_id, t.name, o.name, st.code, st.name FROM user_scopes us "
+        "SELECT us.role, r.name, us.tenant_id, t.name, o.name, st.code, st.name, ag.id, ag.name FROM user_scopes us "
         "JOIN roles r ON r.code = us.role LEFT JOIN tenant t ON t.id = us.tenant_id "
         "LEFT JOIN org_unit o ON o.id = us.org_unit_id LEFT JOIN station st ON st.id = us.station_id "
+        "LEFT JOIN agent ag ON ag.id = us.agent_id "
         "WHERE us.user_id = %s ORDER BY us.id", (user["id"],)).fetchall()
     scopes = []
-    for role, role_name, tid, tname, ou, st_code, st_name in rows:
+    for role, role_name, tid, tname, ou, st_code, st_name, ag_id, ag_name in rows:
         if role == "platform_admin":
             kind, label = "platform", "全部（整个平台）"
+        elif ag_id is not None:
+            kind, label = "agent", f"代理商「{ag_name}」名下全部站点"
         elif st_code:
             kind, label = "station", f"{tname} / {st_name}"
         elif ou:
@@ -120,7 +127,8 @@ def _me(c, user: dict) -> dict:
         else:
             kind, label = "tenant", f"{tname}（整个租户）"
         scopes.append({"role": role, "role_name": role_name, "kind": kind, "tenant_id": tid,
-                       "org_unit": ou, "station": st_code, "label": label})
+                       "org_unit": ou, "station": st_code, "label": label,
+                       **({"agent": {"id": ag_id, "name": ag_name}} if ag_id is not None else {})})
     return {"username": user["login"], "display_name": user["display_name"], "tenant_id": user["tenant_id"],
             "roles": sorted({s["role"] for s in scopes}), "scopes": scopes}
 
@@ -187,18 +195,20 @@ def health():
 # =====================================================================
 # 管辖范围（user_scopes）→ 可见站点
 # =====================================================================
-# 每个可见站 + 授予它的角色。org_unit_id = 该节点及所有下级；两者都空 = 整个租户；platform_admin = 整个平台。
+# 每个可见站 + 授予它的角色。org_unit_id = 该节点及所有下级；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
+# 都空 = 整个租户；platform_admin = 整个平台。
 SCOPE_SQL = """
-WITH RECURSIVE sc AS (SELECT role, tenant_id, org_unit_id, station_id FROM user_scopes WHERE user_id = %(u)s),
+WITH RECURSIVE sc AS (SELECT role, tenant_id, org_unit_id, station_id, agent_id FROM user_scopes WHERE user_id = %(u)s),
 ou AS (SELECT o.id, sc.role FROM org_unit o JOIN sc ON o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id
        UNION SELECT o.id, ou.role FROM org_unit o JOIN ou ON o.parent_id = ou.id)
 SELECT s.id, sc.role FROM station s JOIN sc ON sc.role = 'platform_admin'
 UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.role <> 'platform_admin' AND sc.org_unit_id IS NULL
-      AND sc.station_id IS NULL AND sc.tenant_id = s.tenant_id
+      AND sc.station_id IS NULL AND sc.agent_id IS NULL AND sc.tenant_id = s.tenant_id
 UNION SELECT s.id, ou.role FROM station s JOIN ou ON s.org_unit_id = ou.id
 UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.station_id = s.id AND sc.tenant_id = s.tenant_id
+UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.agent_id IS NOT NULL AND s.agent_id = sc.agent_id
 """
-ACK_ROLES = {"platform_admin", "tenant_admin", "site_manager", "operator"}   # viewer 只看，不能确认告警
+ACK_ROLES = {"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"}   # viewer 只看，不能确认告警
 
 
 def _visible(c, user: dict) -> dict[int, set[str]]:
@@ -853,6 +863,144 @@ def model_library(request: Request):
             raise HTTPException(403, "model library is for platform admins only")
     from . import twin_site
     return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
+
+
+# =====================================================================
+# 代理商管理（刻度云 → 代理商 → 站点；只给平台管理员，其他 403）
+# 写权限：api 库账号只有 agent 的增改、station.agent_id、users 建号（不能设 tenant_id）、user_scopes 新增，
+# 且行级权限限定 user_scopes 只能新增 agent_admin 授权（99b-agent-org.sql）。
+# =====================================================================
+AGENT_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
+LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,39}$")
+
+
+class AgentBody(BaseModel):
+    code: str = Field(min_length=2, max_length=40)
+    name: str = Field(min_length=1, max_length=100)
+    region: str = Field("", max_length=50)
+
+
+class AgentPatch(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    region: str | None = Field(None, max_length=50)
+
+
+class AgentUserBody(BaseModel):
+    login: str = Field(min_length=3, max_length=40)
+    display_name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _require_admin(c, request: Request) -> None:
+    if not _is_admin(c, request.state.user):
+        raise HTTPException(403, "platform admins only")
+
+
+def _agent_exists(c, agent_id: int) -> None:
+    if c.execute("SELECT 1 FROM agent WHERE id = %s", (agent_id,)).fetchone() is None:
+        raise HTTPException(404, f"agent {agent_id} not found")
+
+
+@app.get("/api/admin/agents")
+def admin_agents(request: Request):
+    """代理商列表（含名下站点、代理商管理员账号）+ 全部站点（供挂站选择，agent_id 空 = 运营方直属）。"""
+    with pool.connection() as c:
+        _require_admin(c, request)
+        agents = c.execute("SELECT id, code, name, region, created_at FROM agent ORDER BY id").fetchall()
+        sts = c.execute("SELECT s.id, s.code, s.name, s.agent_id, t.name, o.name FROM station s "
+                        "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id").fetchall()
+        users = c.execute("SELECT us.agent_id, u.login, u.display_name, u.status, u.last_login_at FROM user_scopes us "
+                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' ORDER BY u.id").fetchall()
+    sts.sort(key=lambda r: station_sort_key(r[1], r[0]))
+    stations = [{"id": r[0], "code": r[1], "name": r[2], "agent_id": r[3], "tenant": r[4], "org_unit": r[5]} for r in sts]
+    out = []
+    for aid, code, name, region, created in agents:
+        out.append({"id": aid, "code": code, "name": name, "region": region, "created_at": created.isoformat(timespec="seconds"),
+                    "stations": [x for x in stations if x["agent_id"] == aid],
+                    "users": [{"login": u[1], "display_name": u[2], "status": u[3],
+                               "last_login_at": u[4].isoformat(timespec="seconds") if u[4] else None}
+                              for u in users if u[0] == aid]})
+    return {"agents": out, "stations": stations}
+
+
+@app.post("/api/admin/agents", status_code=201)
+def admin_agent_create(body: AgentBody, request: Request):
+    code, name, region = body.code.strip(), body.name.strip(), body.region.strip()
+    if not AGENT_CODE_RE.match(code):
+        raise HTTPException(400, "code: 小写字母、数字、连字符，2–40 位")
+    if not name:
+        raise HTTPException(400, "name required")
+    with pool.connection() as c:
+        _require_admin(c, request)
+        try:
+            aid = c.execute("INSERT INTO agent (code, name, region) VALUES (%s, %s, %s) RETURNING id",
+                            (code, name, region)).fetchone()[0]
+        except pg_errors.UniqueViolation:
+            raise HTTPException(409, f"agent code {code} already exists") from None
+    return {"id": aid, "code": code, "name": name, "region": region}
+
+
+@app.patch("/api/admin/agents/{agent_id}")
+def admin_agent_update(agent_id: int, body: AgentPatch, request: Request):
+    name = body.name.strip() if body.name is not None else None
+    region = body.region.strip() if body.region is not None else None
+    if name == "":
+        raise HTTPException(400, "name required")
+    with pool.connection() as c:
+        _require_admin(c, request)
+        r = c.execute("UPDATE agent SET name = coalesce(%s, name), region = coalesce(%s, region) WHERE id = %s "
+                      "RETURNING id, code, name, region", (name, region, agent_id)).fetchone()
+    if r is None:
+        raise HTTPException(404, f"agent {agent_id} not found")
+    return {"id": r[0], "code": r[1], "name": r[2], "region": r[3]}
+
+
+@app.put("/api/admin/agents/{agent_id}/stations/{station_id}")
+def admin_agent_attach(agent_id: int, station_id: int, request: Request):
+    """把站挂到该代理商（原来挂在别的代理商下则改挂）。"""
+    with pool.connection() as c:
+        _require_admin(c, request)
+        _agent_exists(c, agent_id)
+        r = c.execute("UPDATE station SET agent_id = %s WHERE id = %s RETURNING id", (agent_id, station_id)).fetchone()
+    if r is None:
+        raise HTTPException(404, f"station {station_id} not found")
+    return {"station_id": station_id, "agent_id": agent_id}
+
+
+@app.delete("/api/admin/agents/{agent_id}/stations/{station_id}")
+def admin_agent_detach(agent_id: int, station_id: int, request: Request):
+    """把站移出该代理商（回到运营方直属）。"""
+    with pool.connection() as c:
+        _require_admin(c, request)
+        r = c.execute("UPDATE station SET agent_id = NULL WHERE id = %s AND agent_id = %s RETURNING id",
+                      (station_id, agent_id)).fetchone()
+    if r is None:
+        raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
+    return {"station_id": station_id, "agent_id": None}
+
+
+@app.post("/api/admin/agents/{agent_id}/users", status_code=201)
+def admin_agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
+    """给代理商建管理员账号（agent_admin，只授权该代理商）。平台侧账号：tenant_id 为空。"""
+    login, display = body.login.strip(), body.display_name.strip()
+    if not LOGIN_RE.match(login):
+        raise HTTPException(400, "login: 字母、数字、_ . -，3–40 位")
+    if not display:
+        raise HTTPException(400, "display_name required")
+    with pool.connection() as c:   # 先鉴权再算哈希（argon2 较慢，不给非管理员白白消耗）
+        _require_admin(c, request)
+        _agent_exists(c, agent_id)
+    pw_hash = auth.hash_password(body.password)
+    with pool.connection() as c:
+        try:
+            with c.transaction():
+                uid = c.execute("INSERT INTO users (login, display_name, password_hash) VALUES (%s, %s, %s) RETURNING id",
+                                (login, display, pw_hash)).fetchone()[0]
+                c.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)",
+                          (uid, agent_id))
+        except pg_errors.UniqueViolation:
+            raise HTTPException(409, f"login {login} already exists") from None
+    return {"login": login, "display_name": display, "role": "agent_admin", "agent_id": agent_id}
 
 
 @app.get("/api/stations/{station}/twin/layout")

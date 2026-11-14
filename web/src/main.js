@@ -18,12 +18,13 @@ const Overview = () => import('./views/Overview.vue')
 const Placeholder = () => import('./views/Placeholder.vue')
 const Display = () => import('./views/Display.vue')
 const ModelLibrary = () => import('./views/ModelLibrary.vue')
+const Agents = () => import('./views/Agents.vue')
 const Realtime = () => import('./views/Realtime.vue')
 const History = () => import('./views/History.vue')
 const Alarms = () => import('./views/Alarms.vue')
 const Planned = () => import('./views/Planned.vue')
 const Report = () => import('./views/Report.vue')
-const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned }
+const VIEWS = { overview: Overview, library: ModelLibrary, agents: Agents, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned }
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
 const router = createRouter({

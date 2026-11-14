@@ -1,7 +1,7 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { overview, now, refreshNow } from '../store.js'
-import { ackAlarm } from '../api/client.js'
+import { ackAlarm, getRuns } from '../api/client.js'
 import { fmt, range, hhmm, duration } from '../format.js'
 import TrendPair from '../components/TrendPair.vue'
 import SceneTrends from '../components/SceneTrends.vue'
@@ -41,6 +41,29 @@ const ssRows = computed(() => {
     { k: '启动冲击 / 常驻负载', v: fmt(x.peak_kw, 2), u: 'kW', note: `停机时电表 ${fmt((x.base_kw || 0) * 1000, 0)} W（24 V 电源等）` },
   ]
 })
+// 今日启停（与顶部 AI 巡检条同为「今日」口径）：/api/runs 今日 00:00（北京时间）至今的 starts，每分钟刷新一次。
+// 只对启停式小机（diag.start_stop）取；换站 / 跨日重新取，旧站的数不显示
+const todayRuns = ref(null)
+let runsTimer = null, runsGen = 0
+async function loadTodayRuns() {
+  const sid = stationId.value, my = ++runsGen
+  if (sid == null || !ss.value) { todayRuns.value = null; return }
+  const day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
+  try {
+    const r = await getRuns(sid, Date.parse(`${day}T00:00:00+08:00`), Date.now(), ss.value.machine)   // 与 diag.start_stop 同一台机
+    if (my === runsGen) todayRuns.value = { sid, day, starts: r.starts }
+  } catch { if (my === runsGen && todayRuns.value?.sid !== sid) todayRuns.value = null }
+}
+watch([stationId, () => !!ss.value], () => {
+  clearInterval(runsTimer); todayRuns.value = null; loadTodayRuns()
+  if (ss.value) runsTimer = setInterval(loadTodayRuns, 60e3)
+}, { immediate: true })
+onBeforeUnmount(() => clearInterval(runsTimer))
+const todayStarts = computed(() => {
+  const t = todayRuns.value
+  return t && t.sid === stationId.value && t.day === new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10) ? t.starts : null
+})
+
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '采集模块', sensor: '传感器', other: '其他' }
 const devices = computed(() => (o.value?.devices || []).map((d) => ({
   ...d, kindName: KIND[d.kind] || d.kind,
@@ -71,9 +94,9 @@ const kpis = computed(() => {
     k.energy_today_partial
       ? { label: '今日用电', value: '—', unit: 'kWh', sub: `缺表：${k.energy_today_partial.covered}/${k.energy_today_partial.of} 块电表有数据（小计 ${fmt(k.energy_today_partial.subtotal, 1)} kWh，不当全站）` }
       : { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...(ss.value ? {} : tr('kwh', true, 'var(--q-power)', '每小时用电')) },
-    // 启停式小机（实验台）不显示比功率（审查 E2），换成启停次数
+    // 启停式小机（实验台）不显示比功率（审查 E2），换成今日启停（与 AI 巡检条同口径，/api/runs 今日 starts）；副文字给近 1 h
     ss.value
-      ? { label: '启停次数', value: String(ss.value.starts ?? '—'), unit: '次', sub: `近 1 h · 折合 ${fmt(ss.value.starts_per_h, 1)} 次/h · 平均充气 ${fmt(ss.value.avg_fill_s, 0)} s` }
+      ? { label: '今日启停', value: String(todayStarts.value ?? '—'), unit: '次', sub: `近 1 h ${ss.value.starts ?? '—'} 次` }
       : { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--q-power)', '每小时比功率') },
     ss.value
       ? { label: '运行率', value: fmt(ss.value.run_pct, 0), unit: '%', sub: `近 1 h · 运行 ${Math.round((ss.value.run_s || 0) / 60)} min` }
