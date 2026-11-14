@@ -1,0 +1,258 @@
+"""云端 AI 巡检调度（compose 服务 agent：python -m newco.agent serve）。
+
+- 每 patrol_every_hours 小时（默认 3，从当地 0 点起：00:05、03:05 … 21:05）对 insight.sites 里的每个站巡检一次；每天 {daily_at}（默认 07:00）出前一日日报。
+- 先占位再跑：开始时插 status=running（调度产出按时段唯一，agent_insight_sched_uniq → 两个进程不会重复跑、不重复花钱），
+  结束后更新成 ok / failed / stale_data / skipped。已有记录（含失败）就不再跑 → 失败不重试，不会重试风暴；
+  进程重启后只补当前这一个时段（当前小时的巡检、昨天的日报），不补更早的；遗留 running 超过 10 分钟标 failed。
+- 单次整体超时 insight.run_timeout_s（默认 180 s）：运行器的 deadline 提前 10 s，工具 / 模型请求都按剩余时间收紧、
+  模型客户端不重试（max_retries=0）；守护线程到 180 s 整点判超时、通知运行器取消，迟到的结果丢弃。
+- 计量：每次运行记 tokens 和估算费用（超时 / 输出不合格 / 崩溃也记已花的）；每站当日已花费 ≥ daily_cap_cny（默认 10 元）→ 跳过并记 skipped。
+"""
+from __future__ import annotations
+
+import logging
+import signal
+import threading
+import time
+from datetime import date as date_cls, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from .insight import InsightRunner, RunOutcome, cost_cny
+from .tools import timeutil as tu
+
+log = logging.getLogger("agent.service")
+
+
+def patrol_slot(now: datetime, minute: int, every_h: int = 1) -> datetime:
+    """now 所在的（最近一个已到的）巡检时刻：从当地 0 点起每 every_h 小时的 HH:minute（3 h → 00:05、03:05 … 21:05）。"""
+    every_h = max(1, int(every_h))
+    t = now.replace(hour=now.hour - now.hour % every_h, minute=minute, second=0, microsecond=0)
+    return t if t <= now else t - timedelta(hours=every_h)
+
+
+def next_patrol(now: datetime, minute: int, every_h: int = 1) -> datetime:
+    return patrol_slot(now, minute, every_h) + timedelta(hours=max(1, int(every_h)))
+
+
+def daily_time(day: date_cls, hhmm: str, tz) -> datetime:
+    h, m = (int(x) for x in hhmm.split(":"))
+    return datetime(day.year, day.month, day.day, h, m, tzinfo=tz)
+
+
+class Service:
+    def __init__(self, cfg, runner_factory, store, now=tu.now, sleep=None):
+        """runner_factory() → InsightRunner（每次新建：线程池、HTTP 会话不跨任务共享，超时遗留的线程不影响下一次）。"""
+        self.cfg, self.ic = cfg, cfg.insight
+        self.make_runner, self.store, self.now = runner_factory, store, now
+        self.stop = threading.Event()
+        self.sleep = sleep or (lambda s: self.stop.wait(s))
+        self.grace_s = 10.0                  # 运行器的 deadline 比整体超时提前这么久，守护线程在整体超时整点判超时
+        self.attempted: set[tuple] = set()   # 本进程已尝试过的 (kind, site, 时段)：写库失败时也不会每分钟重跑
+
+    # ------------------------------------------------------------------ 一次任务
+    def run_job(self, site: str, kind: str, trigger: str, period_start: datetime, period_end: datetime,
+                fn_name: str, *args) -> tuple[int | None, RunOutcome]:
+        """先占位（status=running，调度时段唯一）再跑，结束后更新。抢不到占位（该时段已有记录）→ 不跑。"""
+        iid = self.store.claim(site, kind, trigger, period_start, period_end)
+        if iid is None:
+            log.info("%s %s %s 时段 %s 已有记录，跳过", site, kind, trigger, period_start.isoformat(timespec="minutes"))
+            return None, RunOutcome("skipped", {"site": site, "kind": kind, "status": "skipped", "summary": "该时段已有记录",
+                                                "findings": [], "basis": [], "tokens": 0, "cost_cny_est": 0})
+        out = None
+        try:
+            spent = self.store.spent_today(site)
+            if spent >= self.ic.daily_cap_cny:
+                out = RunOutcome("skipped", {"site": site, "kind": kind, "time": self.now().isoformat(timespec="seconds"),
+                                             "summary": f"今日 AI 费用估算已达软上限（{spent:.2f} / {self.ic.daily_cap_cny:g} 元），本次跳过",
+                                             "findings": [], "basis": [], "spent_today_cny": round(spent, 4),
+                                             "tokens": 0, "cost_cny_est": 0, "status": "skipped"})
+                log.warning("%s %s skipped: budget %.2f >= %.2f", site, kind, spent, self.ic.daily_cap_cny)
+            else:
+                out = self._execute(site, kind, fn_name, *args)
+        except Exception as e:  # noqa: BLE001  预算查询等出错：占位行也要收尾
+            log.exception("%s %s failed before run", site, kind)
+            out = self._failed(site, kind, f"内部错误：{type(e).__name__}: {e}", "内部错误", {}, None, 0.0)
+        finally:
+            if out is None:
+                out = self._failed(site, kind, "内部错误：未产出结果", "内部错误", {}, None, 0.0)
+            try:
+                self.store.finish(iid, out)
+            except Exception:  # noqa: BLE001  写不进去：留 running，10 分钟后由 reap_stale 标 failed
+                log.exception("%s %s id %s finish failed", site, kind, iid)
+                raise
+        log.info("%s %s %s → %s (id %s, %s tokens, ¥%s, %.1f s)", site, kind, trigger, out.status, iid,
+                 out.payload.get("tokens"), out.payload.get("cost_cny_est"), out.duration_s)
+        return iid, out
+
+    def _failed(self, site, kind, reason, error_kind, usage, model, duration_s) -> RunOutcome:
+        """失败结果：已发生的 token / 费用照记（usage 来自运行器的实时账本）。"""
+        u = {"prompt_tokens": int(usage.get("prompt_tokens") or 0), "completion_tokens": int(usage.get("completion_tokens") or 0),
+             "model_calls": int(usage.get("model_calls") or 0)}
+        return RunOutcome("failed", {"site": site, "kind": kind, "time": self.now().isoformat(timespec="seconds"),
+                                     "summary": f"{'巡检' if kind == 'patrol' else '日报'}未完成（{reason}）",
+                                     "findings": [], "basis": [], "status": "failed", "error_kind": error_kind,
+                                     "tokens": u["prompt_tokens"] + u["completion_tokens"], "usage": u, "model": model,
+                                     "cost_cny_est": cost_cny(u, self.ic), "duration_s": duration_s},
+                          usage=u, error=reason[:300], duration_s=duration_s)
+
+    def _execute(self, site: str, kind: str, fn_name: str, *args) -> RunOutcome:
+        """在线程里跑运行器；整体 run_timeout_s 到点就判超时（运行器自己的 deadline 提前 grace_s 收尾），
+        超时后通知运行器取消（不再发新的模型 / 工具请求），迟到的结果丢弃。"""
+        box: dict = {}
+        limit = self.ic.run_timeout_s
+        inner = max(limit / 2, limit - self.grace_s)
+
+        def work():
+            runner = None
+            try:
+                runner = self.make_runner()
+                box["runner"] = runner
+                box["out"] = getattr(runner, fn_name)(*args, deadline_s=inner)
+            except Exception as e:  # noqa: BLE001
+                log.exception("%s %s crashed", site, kind)
+                box["err"] = e
+            finally:
+                if runner is not None and hasattr(runner, "close"):
+                    try:
+                        runner.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+        t0 = time.monotonic()
+        th = threading.Thread(target=work, name=f"agent-{kind}-{site}", daemon=True)
+        th.start()
+        th.join(limit)
+        if not th.is_alive() and "out" in box:
+            return box["out"]
+        runner = box.get("runner")
+        usage = dict(getattr(runner, "usage", None) or {})
+        model = getattr(getattr(runner, "model", None), "name", None)
+        if th.is_alive():
+            if runner is not None and hasattr(runner, "cancel"):
+                try:
+                    runner.cancel()
+                except Exception:  # noqa: BLE001
+                    pass
+            return self._failed(site, kind, f"超时（> {limit:.0f} s）", "超时", usage, model, round(time.monotonic() - t0, 1))
+        err = box.get("err")
+        return self._failed(site, kind, f"内部错误：{type(err).__name__}: {err}", "内部错误", usage, model,
+                            round(time.monotonic() - t0, 1))
+
+    def patrol(self, site: str, trigger: str = "schedule", slot: datetime | None = None):
+        now = self.now()
+        slot = slot or now
+        return self.run_job(site, "patrol", trigger, slot - timedelta(hours=self.every_h), slot, "patrol", site, now)
+
+    @property
+    def every_h(self) -> int:
+        return max(1, int(getattr(self.ic, "patrol_every_hours", 1) or 1))
+
+    def daily(self, site: str, day: date_cls, trigger: str = "schedule"):
+        _, _, tz = self.store.station(site)
+        z = ZoneInfo(tz)
+        d0 = datetime(day.year, day.month, day.day, tzinfo=z)
+        return self.run_job(site, "daily_report", trigger, d0, d0 + timedelta(days=1), "daily_report", site, day)
+
+    # ------------------------------------------------------------------ 调度
+    def due_jobs(self, now: datetime) -> list[tuple]:
+        """当前该跑而还没有记录的任务：(kind, site, 时段键)。只看当前时段，不补更早的。"""
+        jobs = []
+        slot = patrol_slot(now, self.ic.patrol_minute, self.every_h)
+        if now - slot < timedelta(hours=self.every_h, minutes=-5):   # 已经快到下一个时段就不补了
+            for site in self.ic.sites:
+                if not self.store.exists(site, "patrol", slot - timedelta(hours=self.every_h)):
+                    jobs.append(("patrol", site, slot))
+        today = now.date()
+        if now >= daily_time(today, self.ic.daily_at, now.tzinfo):
+            y = today - timedelta(days=1)
+            for site in self.ic.sites:
+                _, _, tz = self.store.station(site)
+                d0 = datetime(y.year, y.month, y.day, tzinfo=ZoneInfo(tz))
+                if not self.store.exists(site, "daily_report", d0):
+                    jobs.append(("daily", site, y))
+        return jobs
+
+    def next_wake(self, now: datetime) -> datetime:
+        n1 = next_patrol(now, self.ic.patrol_minute, self.every_h)
+        d = daily_time(now.date(), self.ic.daily_at, now.tzinfo)
+        n2 = d if d > now else daily_time(now.date() + timedelta(days=1), self.ic.daily_at, now.tzinfo)
+        return min(n1, n2)
+
+    def tick(self) -> int:
+        n = 0
+        try:
+            if (k := self.store.reap_stale()):
+                log.warning("遗留 running %d 条（超过 10 分钟）→ failed", k)
+        except Exception:  # noqa: BLE001
+            log.exception("reap_stale failed")
+        for kind, site, key in self.due_jobs(self.now()):
+            if self.stop.is_set():
+                break
+            if (kind, site, key) in self.attempted:
+                continue
+            self.attempted.add((kind, site, key))
+            try:
+                if kind == "patrol":
+                    self.patrol(site, "schedule", key)
+                else:
+                    self.daily(site, key, "schedule")
+            except Exception:  # noqa: BLE001  一个站 / 一次任务出错不影响调度
+                log.exception("%s %s failed to run/record", kind, site)
+            n += 1
+        return n
+
+    def serve(self):
+        now = self.now()
+        log.info("agent 调度启动：站点 %s，每 %d 小时（0 点起）的 :%02d 巡检，下次 %s；每天 %s 日报，单次超时 %.0f s，每站日上限 %.1f 元",
+                 self.ic.sites, self.every_h, self.ic.patrol_minute,
+                 next_patrol(now, self.ic.patrol_minute, self.every_h).isoformat(timespec="minutes"),
+                 self.ic.daily_at, self.ic.run_timeout_s, self.ic.daily_cap_cny)
+        while not self.stop.is_set():
+            try:
+                self.tick()
+            except Exception:  # noqa: BLE001  库连不上等：等下一轮
+                log.exception("tick failed")
+            now = self.now()
+            wait = max(1.0, min(60.0, (self.next_wake(now) - now).total_seconds() + 1))
+            self.sleep(wait)
+        log.info("agent 调度退出")
+
+
+def insight_model(cfg):
+    """巡检 / 日报用的模型客户端：结构化输出那一轮要的 token 多一些（insight.max_tokens）。"""
+    from dataclasses import replace
+
+    from .llm import OpenAICompatModel
+    # max_retries=0：SDK 重试会让一次请求的耗时翻倍、突破整体超时；巡检失败就记 failed，下个时段再来
+    return OpenAICompatModel(replace(cfg.model, max_tokens=cfg.insight.max_tokens, max_retries=0))
+
+
+def build_service(cfg) -> Service:
+    from .llm import ModelError
+    from .store import Store
+    from .tools import build_registry
+    from .tools.platform_api import PlatformAPI
+
+    store = Store(cfg.insight)
+
+    def factory():
+        try:
+            model = insight_model(cfg)
+        except ModelError as e:   # 缺 key：照样跑（预取 + 判数据过期），到模型这步记 failed
+            log.error("%s", e)
+            model = None
+        api = PlatformAPI(cfg.platform)
+        r = InsightRunner(cfg, build_registry(cfg, api), model, store=store)
+        r.api = api          # close() 时关掉 HTTP 会话
+        return r
+
+    return Service(cfg, factory, store)
+
+
+def main_serve(cfg) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    svc = build_service(cfg)
+    signal.signal(signal.SIGTERM, lambda *_: svc.stop.set())
+    signal.signal(signal.SIGINT, lambda *_: svc.stop.set())
+    svc.serve()
+    return 0

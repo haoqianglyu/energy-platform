@@ -17,6 +17,7 @@ model:
 
 platform:
   base_url: https://iot.cosyhome.com.cn
+  base_url_env: NEWCO_PLATFORM_URL  # 设了就覆盖 base_url；云端 agent 容器 = http://api:8000（内网直连，不经公网）
   user_env: NEWCO_API_USER          # 只读账号即可（viewer / lab），admin 能看全部站
   password_env: NEWCO_API_PASSWORD
   timeout_s: 30
@@ -30,6 +31,21 @@ loop:
   max_context_chars: 40000         # 对话总字符超过此值 → 把较早的工具结果替换成摘要占位
   keep_recent_tool_results: 4      # 截断时最近 N 个工具结果保留原文
   first_turn_tool_choice: required # 每问第 1 轮强制调工具（百炼兼容模式支持 "required"，11-14 实测）；中转不支持时改 null
+
+# 云端 AI 巡检 + 日报（compose 服务 agent；newco/agent/insight.py、service.py）。11-14 决定：agent 先在云端跑，中转暂缓
+insight:
+  sites: [st-lab-01]               # 启用的站（一期只启用实验台；冷站 / 模拟站先不启用）。新增站还要给平台账号 ai-agent 授权（99-agent.sql）
+  tenant: t-demo                   # 站点所属租户（code 只在租户内唯一；写结果按 tenant + code 定位站）
+  patrol_every_hours: 3            # 每 3 小时巡检一次（从 0 点起 00:05、03:05 … 21:05；11-14 为省百炼免费额度从每小时改为 3 小时）
+  patrol_minute: 5                 # 整点后第 5 分钟
+  daily_at: "07:00"                # 每天 07:00 出前一日日报
+  run_timeout_s: 180               # 单次整体超时 3 分钟；失败记 failed，不重试
+  max_tokens: 2000
+  extra_tool_rounds: 1             # 预取之外允许模型再补查 1 轮工具
+  stale_after_s: 300               # 网关 > 5 min 无上报 → stale_data，不调模型
+  price_input_cny_per_m: 0.8       # qwen-plus 输入 元/百万 token（估算，以账单为准）
+  price_output_cny_per_m: 2.0      # 输出 元/百万 token
+  daily_cap_cny: 10                # 每站每日软上限（元）：当日已花费 ≥ 上限 → 跳过并记 skipped
 
 # 计算类工具的站点参数（只在这里配了的站能用计算工具；其余站只能查数）
 sites:

@@ -43,6 +43,7 @@ services:
       - ./deploy/db/init/95-telemetry-1m.sql:/docker-entrypoint-initdb.d/95-telemetry-1m.sql:ro
       - ./deploy/db/init/97-chiller-station.sql:/docker-entrypoint-initdb.d/97-chiller-station.sql:ro
       - ./deploy/db/init/98-llm.sql:/docker-entrypoint-initdb.d/98-llm.sql:ro
+      - ./deploy/db/init/99-agent.sql:/docker-entrypoint-initdb.d/99-agent.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -95,10 +96,34 @@ services:
       db: { condition: service_healthy }
     mem_limit: 300m
 
+  # 云端 AI 巡检 + 日报（newco/agent/service.py）：内置调度，每 3 小时（00:05、03:05 … 21:05，insight.patrol_every_hours）巡检启用的站、每天 07:00 出前一日日报（config/agent.yaml:insight）。
+  # 工具经内网直连 api:8000（不走公网），只读平台账号 ai-agent；结果写 agent_insight（库账号 newco_agent，只能写这张表）。
+  # 百炼 key 只注入这一个容器（llm-relay 暂缓）；不用 :? 必填插值——缺 key 时巡检记 failed，其他服务照常。
+  # 手动：docker compose exec agent python -m newco.agent patrol --site st-lab-01 --now ；daily --site st-lab-01 [--date 2026-11-14]
+  agent:
+    <<: *app
+    command: ["python", "-m", "newco.agent", "serve"]
+    environment:
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      NEWCO_PLATFORM_URL: http://api:8000
+      NEWCO_API_USER: ai-agent
+      NEWCO_API_PASSWORD: ${AGENT_API_PASSWORD:-}
+      DB_USER: newco_agent
+      DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
+      TZ: Asia/Shanghai
+    depends_on:
+      db: { condition: service_healthy }
+      api: { condition: service_started }
+    stop_grace_period: 5s
+    mem_limit: 200m
+
   # 大模型中转（薄版，newco/llm_relay.py）：网关令牌 → 百炼 qwen-plus。同一镜像、单进程（限额 / 并发计数在进程内存）。
+  # **暂缓（11-14 技术负责人决定）**：agent 先在云端跑，不部署中转。放在单独 profile llm-relay，默认不拉起；
+  # 要启用时把 llm-relay 加进服务器 .env 的 COMPOSE_PROFILES（migrate.sh 才会补跑 98-llm.sql）。
   # 百炼 key 只注入这一个容器；不用 :? 必填插值——缺 key 时只有 relay 回 502，其他服务照常。Caddy 把 /v1/* 转过来，不发布端口。
   llm-relay:
     <<: *app
+    profiles: [llm-relay]
     command: ["uvicorn", "newco.llm_relay:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
     environment:
       DB_USER: newco_llm

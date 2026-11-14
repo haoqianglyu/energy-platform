@@ -1,7 +1,11 @@
 """命令行：
   python -m newco.agent ask "实验台空压机今天运行怎么样？" [--verbose] [--trace out.json]
   python -m newco.agent chat [--verbose]        # 交互模式，保留上下文；/reset 清空，/quit 退出
-环境变量：DASHSCOPE_API_KEY（模型），NEWCO_API_USER / NEWCO_API_PASSWORD（平台只读账号）。
+  python -m newco.agent patrol --site st-lab-01 --now [--dry-run]     # 立即巡检一次（手动，记 trigger=manual）
+  python -m newco.agent daily --site st-lab-01 [--date 2026-11-14] [--dry-run]   # 出某天日报（缺省昨天）
+  python -m newco.agent serve                   # 调度（compose 服务 agent）：每 3 小时（00:05、03:05 …）巡检、每天 07:00 日报
+环境变量：DASHSCOPE_API_KEY（模型），NEWCO_API_USER / NEWCO_API_PASSWORD（平台只读账号），NEWCO_PLATFORM_URL（覆盖平台地址），
+DB_USER / DB_PASSWORD（写 agent_insight，patrol / daily 不带 --dry-run 时）。
 """
 from __future__ import annotations
 
@@ -61,8 +65,22 @@ def main(argv=None):
     a.add_argument("--trace", help="把完整事件轨迹写到 JSON 文件")
     c = sub.add_parser("chat", help="交互模式")
     c.add_argument("--verbose", "-v", action="store_true")
+    for name, hlp in (("patrol", "立即巡检一次"), ("daily", "生成某天日报")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("--site", required=True)
+        p.add_argument("--dry-run", action="store_true", help="只打印结果，不写库（不需要 DB 账号）")
+        if name == "patrol":
+            p.add_argument("--now", action="store_true", help="立即执行（手动触发；不占调度时段）")
+        else:
+            p.add_argument("--date", help="YYYY-MM-DD，缺省昨天")
+    sub.add_parser("serve", help="调度：每 N 小时巡检 + 每天日报")
     args = ap.parse_args(argv)
     cfg = config_mod.load(args.config)
+    if args.cmd == "serve":
+        from .service import main_serve
+        return main_serve(cfg)
+    if args.cmd in ("patrol", "daily"):
+        return run_insight(cfg, args)
     try:
         agent = make_agent(cfg)
     except ModelError as e:
@@ -102,3 +120,38 @@ def main(argv=None):
         print(r.answer + "\n")
         if args.verbose:
             print_summary(r)
+
+
+def run_insight(cfg, args) -> int:
+    """手动巡检 / 日报：结果打印成 JSON（stdout），不带 --dry-run 时写 agent_insight（trigger=manual）。"""
+    import logging
+    from datetime import date, timedelta
+
+    from .insight import InsightRunner
+    from .tools import timeutil as tu
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s", stream=sys.stderr)
+    if args.cmd == "patrol" and not args.now:
+        print("手动巡检要加 --now（定时巡检由 serve 调度）", file=sys.stderr)
+        return 2
+    from .service import insight_model
+    try:
+        model = insight_model(cfg)
+    except ModelError as e:
+        print(f"错误：{e}", file=sys.stderr)
+        return 2
+    day = date.fromisoformat(args.date) if getattr(args, "date", None) else tu.now().date() - timedelta(days=1)
+    if args.dry_run:
+        runner = InsightRunner(cfg, build_registry(cfg), model)
+        out = runner.patrol(args.site) if args.cmd == "patrol" else runner.daily_report(args.site, day)
+        iid = None
+    else:
+        from .service import Service
+        from .store import Store
+
+        store = Store(cfg.insight)
+        svc = Service(cfg, lambda: InsightRunner(cfg, build_registry(cfg), model, store=store), store)
+        iid, out = svc.patrol(args.site, "manual") if args.cmd == "patrol" else svc.daily(args.site, day, "manual")
+    print(json.dumps({"id": iid, "status": out.status, "error": out.error, **out.payload}, ensure_ascii=False, indent=1,
+                     default=str))
+    return 0 if out.status in ("ok", "stale_data") else 1

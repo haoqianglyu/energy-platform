@@ -1,0 +1,1091 @@
+"""云端 AI 巡检 + 日报（结构化输出）。
+
+流程（patrol / daily_report 相同）：
+1. 代码按固定清单预取工具结果（站点总览、告警、启停分析、泄漏、节能……），每个调用记一条 basis（查了什么、什么时段）。
+2. 把工具结果里的数字整理成「事实表」（F1、F2…：来源工具、字段、数值、单位）和「节省候选」（S1、S2…：只来自
+   estimate_saving / estimate_leak 的字段）。
+3. 模型只写文字（summary / title / cause / suggestion），发现的证据只能引用事实编号、节省只能引用候选编号；
+   可以再补查一轮工具（新结果同样进事实表）。
+4. 代码按编号把数值填回 evidence / saving（模型写的数不进结构化字段）；再把 summary / cause / suggestion 里出现的每个数字
+   和全部工具结果比对（容差按模型写的小数位；kW↔W、MPa↔kPa 换算算一致），对不上的让模型改一次，仍对不上就在
+   checks.unverified_numbers 里标出（前端显示「未核实」）。引用了不存在的编号 → 丢弃并记 checks.dropped_refs。
+
+patrol payload：{time, site, status(ok|failed|stale_data|skipped), summary, findings:[{key, title, level(待改进|提示|正常),
+  evidence:[{label, value, unit, source_tool, fact, range}], cause, suggestion,
+  saving:{name, kwh_per_year, cny_per_year, method, is_estimate, source_tool} | null, checks}],
+  basis:[{tool, label, range, ok, note}], tokens, usage, duration_s, model, cost_cny_est, checks, gateway}
+daily_report payload：{date, site, status, summary, timeline:[{time, event, kind}], findings, kpis:[{key, label, value, unit, sub}],
+  alarm_review:[{rule, title, count, severity, total_duration_s}], basis, markdown, …}（kpis / timeline / markdown 全由代码算）
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
+from dataclasses import dataclass, field
+from datetime import date as date_cls, datetime, timedelta
+from typing import Callable
+
+from .llm import ChatModel, ModelError
+from .tools import timeutil as tu
+from .tools.base import Registry, ToolError, redact
+
+LEVELS = ("待改进", "提示", "正常")
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+SUGGESTED_KEYS = {
+    "leak": "无用气时段掉压 / 泄漏", "stop_pressure_high": "停机压力偏高可下调", "starts_frequency": "启停频次",
+    "duty": "占空比 / 运行时长", "alarms": "告警情况", "data_quality": "数据缺失 / 网关 / 测点质量",
+    "pressure_low": "出口 / 罐压偏低", "energy": "用电量变化", "gateway": "网关在线",
+}
+
+# 字段名 → （中文名, 单位）。未列出的按后缀猜单位。
+KEY_META = {
+    "starts": ("启动次数", "次"), "starts_per_h_avg": ("平均每小时启动", "次/h"), "starts_per_h_max": ("单小时最多启动", "次/h"),
+    "frequent_threshold_per_h": ("启停频繁阈值", "次/h"), "run_time_min": ("运行时长", "min"), "duty_pct": ("占空比", "%"),
+    "avg_run_min": ("平均每次运行", "min"), "min_off_min": ("最短停机间隔", "min"), "median_off_min": ("停机间隔中位数", "min"),
+    "run_kw_median": ("运行功率中位数", "kW"), "idle_kw": ("常驻功率（24 V 仪表电源）", "kW"),
+    "energy_kwh": ("用电（功率积分，含常驻）", "kWh"), "energy_running_kwh": ("空压机用电（扣常驻）", "kWh"),
+    "data_coverage_pct": ("数据覆盖率", "%"), "data_step_s": ("数据粒度", "s"),
+    "leak_lpm_min": ("泄漏（取最平缓段）", "L/min"), "leak_lpm_median": ("泄漏（中位数）", "L/min"), "n_segments": ("保压段数", "段"),
+    "p_atm_kpa": ("大气压", "kPa"), "volume_l": ("储气容积", "L"), "fad_lpm_median": ("排气量（打压法）", "L/min"),
+    "kwh_per_m3_median": ("每方气耗电", "kWh/m³"), "leak_vs_capacity_pct": ("泄漏 / 运行时排气能力", "%"),
+    "leak_share_of_compressor_energy_pct": ("泄漏耗电占空压机耗电", "%"),
+    "compressor_kwh_per_year_actual": ("空压机年耗电（实测年化）", "kWh/年"),
+    "slope_mpa_per_min": ("掉压斜率", "MPa/min"), "p_avg": ("平均压力", "MPa"), "p_from": ("起始压力", "MPa"),
+    "p_to": ("结束压力", "MPa"), "minutes": ("时长", "min"), "leak_lpm": ("泄漏", "L/min"),
+    "compressor_kwh_in_window": ("窗口内空压机电量", "kWh"), "covered_h": ("覆盖小时", "h"),
+    "avg_compressor_kw": ("空压机平均功率（含停机）", "kW"), "compressor_kwh_per_year": ("空压机年耗电（实测年化）", "kWh/年"),
+    "compressor_cny_per_year": ("空压机年电费", "元/年"), "saving_pct": ("节电比例", "%"),
+    "saving_pct_of_compressor_energy": ("节电占空压机耗电", "%"), "kwh_per_year": ("年节电", "kWh/年"),
+    "cny_per_year": ("年节省电费", "元/年"), "price_cny_per_kwh": ("电价", "元/kWh"),
+    "energy_today_kwh": ("今日用电（电能表）", "kWh"), "energy_vs_yesterday_pct": ("较昨日同时段", "%"),
+    "p_mpa": ("储气罐压力（实时）", "MPa"), "load_mpa": ("启动 / 加载压力", "MPa"), "unload_mpa": ("停机 / 卸载压力", "MPa"),
+    "min_demand_mpa": ("末端最低需求压力", "MPa"), "high_mpa": ("压力上限", "MPa"),
+    "p5": ("压力 P5", "MPa"), "p50": ("压力中位数", "MPa"), "p95": ("压力 P95", "MPa"), "pmin": ("最低压力", "MPa"),
+    "pmax": ("最高压力", "MPa"), "kwh": ("用电", "kWh"), "p_kw": ("功率（实时）", "kW"), "run_h_today": ("今日运行", "h"),
+    "rated_kw": ("额定功率", "kW"), "age_s": ("距上次上报", "s"), "total": ("条数", "条"), "returned": ("返回条数", "条"),
+    "count": ("条数", "条"), "total_duration_s": ("累计时长", "s"), "duration_s": ("持续", "s"),
+    "active": ("进行中", "条"), "today": ("今日", "条"), "unacked": ("未确认", "条"), "critical": ("严重", "条"),
+    "active_unacked": ("进行中未确认", "条"), "start": ("启动压力", "MPa"), "stop": ("停机压力", "MPa"),
+    "min": ("最小", ""), "max": ("最大", ""), "avg": ("平均", ""), "n": ("样本数", "个"),
+}
+SUFFIX_UNITS = (("_kwh", "kWh"), ("_pct", "%"), ("_min", "min"), ("_mpa", "MPa"), ("_kw", "kW"), ("_lpm", "L/min"),
+                ("_s", "s"), ("_h", "h"), ("_cny", "元"), ("_kpa", "kPa"), ("_l", "L"))
+SKIP_KEYS = {"rows", "devices", "items", "runs", "points", "scene_kpis", "rows_format", "summary",
+             "site", "time", "window", "machine", "type", "method", "caveats", "site_notes", "formula", "basis"}
+# 按完整路径的名称（同名字段在不同位置含义不同）
+PATH_META = {
+    "summary.devices": ("设备数", "台"), "summary.devices_online": ("在线设备", "台"), "summary.points": ("测点数", "个"),
+    "summary.ok": ("数据正常的测点", "个"), "summary.stale": ("超时测点", "个"), "summary.offline": ("断线测点", "个"),
+    "summary.pending": ("未接入测点", "个"), "summary.over": ("越限测点", "个"),
+    "process.p_tank": ("储气罐压力（实时）", "MPa"), "process.p_outlet": ("出口压力（实时）", "MPa"),
+    "process.total_kw": ("总功率（实时）", "kW"), "process.running": ("运行台数", "台"), "process.machines": ("空压机台数", "台"),
+    "today.alarms.active": ("进行中告警", "条"), "today.alarms.today": ("今日告警", "条"), "today.alarms.unacked": ("未确认告警", "条"),
+    "today.alarms.critical": ("严重告警（今日 / 进行中）", "条"), "today.alarms.active_unacked": ("进行中未确认告警", "条"),
+    "counts.active": ("进行中告警", "条"), "counts.unacked": ("未确认告警", "条"), "counts.today": ("今日告警", "条"),
+    "counts.ended_unacked": ("已恢复未确认告警", "条"), "total": ("时段内告警总数", "条"), "returned": ("返回告警条数", "条"),
+}
+MAX_LIST = 8
+
+
+@dataclass
+class Fact:
+    id: str
+    tool: str
+    call: str          # 本次调用的中文标签（含时段），例如「启停分析 · 今日 00:00–10:05」
+    path: str
+    value: object      # 数 或 [下限, 上限]
+    unit: str
+    label: str
+    tag: str = ""      # 调用编号 C1、C2…（提示词里省篇幅）
+
+    def line(self) -> str:
+        v = self.value if not isinstance(self.value, list) else f"{self.value[0]}–{self.value[1]}"
+        return f"{self.id} {self.tag} {self.path} = {v}{(' ' + self.unit) if self.unit else ''}"
+
+
+@dataclass
+class Call:
+    tool: str
+    args: dict
+    label: str                      # 依据列表里显示的名字
+    range: str = ""                 # 依据列表里显示的时段
+    ok: bool = False
+    result: object = None
+    error: str | None = None
+    ms: int = 0
+    by_model: bool = False
+    tag: str = ""                   # C1、C2…（提示词里引用）
+
+
+@dataclass
+class RunOutcome:
+    status: str                     # ok | failed | stale_data | skipped
+    payload: dict
+    usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0})
+    error: str | None = None
+    duration_s: float = 0.0
+
+
+# ---------------------------------------------------------------------------------------------------- 事实表
+def _unit_for(key: str) -> str:
+    if key in KEY_META:
+        return KEY_META[key][1]
+    for suf, u in SUFFIX_UNITS:
+        if key.endswith(suf):
+            return u
+    return ""
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _elem_name(x, i) -> str:
+    if isinstance(x, dict):
+        for k in ("id", "name", "rule", "title", "start"):
+            if isinstance(x.get(k), str) and x[k]:
+                return x[k]
+    return str(i)
+
+
+def flatten(obj, prefix: str = "", depth: int = 0):
+    """数值叶子 → (路径, 末级字段名, 值)；[lo, hi] 两元数组当一个区间值。跳过大列表和纯文字字段。"""
+    if depth > 6:
+        return
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in SKIP_KEYS and not (k == "summary" and isinstance(v, dict) and prefix == ""):
+                continue
+            p = f"{prefix}.{k}" if prefix else k
+            if _is_num(v):
+                yield p, k, v
+            elif isinstance(v, list) and len(v) == 2 and all(_is_num(x) for x in v):
+                yield p, k, [v[0], v[1]]
+            elif isinstance(v, (dict, list)):
+                yield from flatten(v, p, depth + 1)
+    elif isinstance(obj, list):
+        for i, x in enumerate(obj[:MAX_LIST]):
+            yield from flatten(x, f"{prefix}[{_elem_name(x, i)}]", depth + 1)
+
+
+GENERIC_KEYS = {"count", "total_duration_s", "duration_s", "age_s", "min", "max", "avg", "n", "kwh", "total", "active",
+                "today", "unacked", "critical"}
+
+
+def _owner(path: str) -> str:
+    """路径里最近的「对象名」：by_rule.网关离线.count → 网关离线；gateways[gw-lab-01].age_s → gw-lab-01；diag.today.kwh → 今日。"""
+    parts = re.split(r"\.(?![^\[]*\])", path)[:-1]
+    for seg in reversed(parts):
+        if "[" in seg:
+            return seg.split("[", 1)[1].rstrip("]")
+        if seg in ("1h", "today"):
+            return {"1h": "近 1 h", "today": "今日"}[seg]
+        if seg not in ("by_rule", "stats", "counts", "alarms", "diag", "series", "active_by_severity", "pressure_mpa"):
+            return seg
+    return ""
+
+
+def facts_for(call: Call, start_index: int) -> list[Fact]:
+    out = []
+    r = slim(call.tool, call.result, call.label)
+    for path, key, v in flatten(r if isinstance(r, (dict, list)) else {}):
+        parent = path.rsplit(".", 1)[0] if "." in path else ""
+        if parent.endswith("starts_by_hour") or ".starts_by_hour" in path or path.startswith("starts_by_hour"):
+            label, unit = "该小时启动次数", "次"
+        elif path in PATH_META:
+            label, unit = PATH_META[path]
+        else:
+            label = KEY_META.get(key, (key, ""))[0]
+            unit = _unit_for(key)
+            if key in GENERIC_KEYS:   # 「条数 1 条」看不出是什么：带上所属的对象（告警类型 / 网关 / 测点）
+                owner = _owner(path)
+                if owner:
+                    label = f"{owner} {label}"
+            if call.tool == "get_history" and ".stats." in path:   # 统计值的单位跟测点
+                sid = path.split("[", 1)[1].split("]", 1)[0] if "[" in path else None
+                unit = next((x.get("unit") or "" for x in (r.get("series") or []) if x.get("id") == sid), unit)
+        out.append(Fact(f"F{start_index + len(out)}", call.tool, f"{call.label}{(' · ' + call.range) if call.range else ''}",
+                        path, v, unit, label, call.tag))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- 文字里的数字校验
+# 中文字符在 Python re 里也算 \w：边界只按 ASCII 字母数字判（「启停49次」里的 49 要抓到；F12 / S1 / meter-c1 里的不抓）
+_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+# 单位：(写法, 量纲, 换算到基准单位的系数)。长的写法在前（kWh/年 先于 kWh 先于 kW）
+UNITS = [("kWh/年", "energy", 1), ("kWh/m³", "spec", 1), ("kWh/m3", "spec", 1), ("kWh", "energy", 1), ("度", "energy", 1),
+         ("kW", "power", 1), ("W", "power", 0.001), ("MPa/min", "prate", 1), ("kPa/min", "prate", 0.001),
+         ("MPa", "pressure", 1), ("kPa", "pressure", 0.001), ("L/min", "flow", 1), ("m³/min", "flow", 1000),
+         ("次/h", "rate", 1), ("次/小时", "rate", 1), ("次", "count", 1), ("条", "count", 1), ("个", "count", 1),
+         ("台", "count", 1), ("段", "count", 1), ("小时", "time", 3600), ("分钟", "time", 60), ("秒", "time", 1),
+         ("min", "time", 60), ("h", "time", 3600), ("s", "time", 1), ("元/年", "money", 1), ("元/kWh", "price", 1),
+         ("元", "money", 1), ("%", "pct", 1), ("V", "volt", 1), ("L", "vol", 1), ("天", "day", 1), ("倍", "times", 1)]
+_UNIT_RE = "|".join(re.escape(u) for u, _, _ in UNITS)
+_TOKEN_RE = re.compile(rf"(?<![A-Za-z0-9_.,])([-−]?)({_NUM})(?![0-9])\s*(万|千)?\s*({_UNIT_RE})?(?![A-Za-z])")
+_UNIT_MAP = {u: (fam, k) for u, fam, k in UNITS}
+_TIME_RE = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}\s+\d{1,2}:\d{2}|\d{1,2}:\d{2}(?::\d{2})?"
+                      r"|\d{1,2}\s*月\s*\d{1,2}\s*日|\d{1,2}\s*日|\d{1,2}\s*[–~-]\s*\d{1,2}\s*点|\d{1,2}\s*点|\d{1,2}\s*时(?!间)"
+                      r"|[A-Za-z][A-Za-z0-9_]*-[A-Za-z0-9_-]+|[A-Za-z]+\d+[A-Za-z0-9]*")
+# 中文数字写的量（「四千元」「三成」「两倍」）：没法核对，一律标出来
+_CN_NUM_RE = re.compile(r"[零一二两三四五六七八九十百千万几]+\s*(?:元|度|kWh|%|倍|成)")
+# 不用核对的常数：近 1 h / 24 h、1 次
+FREE = {("time", 3600.0), ("time", 86400.0), ("count", 1.0), (None, 0.0), (None, 1.0)}
+
+
+@dataclass
+class Num:
+    text: str          # 原文（报错时显示）
+    value: float       # 绝对值（符号不核对）
+    family: str | None
+    factor: float      # 换算到基准单位
+    tol: float         # 按写出来的小数位：±半个末位
+    sig: int = 0       # 有效数字位数（同单位比对时不许把 12.4% 省成 12%）
+
+
+def tokens(text: str) -> list[Num]:
+    """文字里的数（去掉时间 / 日期 / 设备 code / 编号里的数字），带单位和量纲。"""
+    s = _TIME_RE.sub(" ", text or "")
+    out = []
+    for m in _TOKEN_RE.finditer(s):
+        sign, num, mult, unit = m.groups()
+        v = float(num.replace(",", ""))
+        dec = len(num.split(".")[1]) if "." in num else 0
+        tol = 0.5 * 10 ** (-dec) + 1e-9
+        k = {"万": 1e4, "千": 1e3}.get(mult or "", 1.0)
+        fam, f = _UNIT_MAP.get(unit, (None, 1.0)) if unit else (None, 1.0)
+        out.append(Num(m.group(0).strip(), v * k, fam, f, tol * k, sig_digits(num)))
+    out += [Num(m.group(0), float("nan"), "cn", 1.0, 0) for m in _CN_NUM_RE.finditer(text or "")]
+    return out
+
+
+def sig_digits(num) -> int:
+    """有效数字位数：'0.316' → 3，'12.4' → 3，'3,100' → 4，46 → 2。"""
+    if not isinstance(num, str):
+        num = repr(abs(float(num))) if isinstance(num, float) else str(abs(int(num)))
+        if num.endswith(".0"):
+            num = num[:-2]
+    d = re.sub(r"[^0-9]", "", num.split("e")[0]).lstrip("0")
+    return max(1, len(d))
+
+
+def numbers_in_text(text: str) -> list[str]:
+    return [n.text for n in tokens(text)]
+
+
+def _fact_family(unit: str) -> tuple[str | None, float]:
+    if not unit:
+        return None, 1.0
+    u = unit.split("（")[0].strip()
+    return _UNIT_MAP.get(u, (None, 1.0))
+
+
+@dataclass
+class Known:
+    value: float      # 绝对值
+    family: str | None
+    factor: float
+    sig: int = 3      # 已知值的有效数字位数
+
+
+def known_values(facts: list[Fact], calls: list[Call], savings: list[dict]) -> list[Known]:
+    """可以出现在文字里的数：事实表的值（带单位）+ 工具结果文字字段里写着的数（site_notes「14 W」、公式「6000 h」等，带它自己的单位）
+    + 节省候选。不含原始曲线行、字典键。"""
+    out: list[Known] = []
+    for f in facts:
+        fam, k = _fact_family(f.unit)
+        for v in (f.value if isinstance(f.value, list) else [f.value]):
+            out.append(Known(abs(float(v)), fam, k, sig_digits(v)))
+
+    def walk(x, key=""):
+        if isinstance(x, str):
+            out.extend(Known(n.value, n.family, n.factor, n.sig) for n in tokens(x) if n.family != "cn")
+        elif isinstance(x, dict):
+            for kk, v in x.items():
+                if kk not in ("rows", "data"):
+                    walk(v, kk)
+        elif isinstance(x, list):
+            for v in x[:50]:
+                walk(v, key)
+    for c in calls:
+        if c.ok:
+            walk(slim(c.tool, c.result, c.label))
+    for sv in savings:
+        for fld, unit in (("kwh_per_year", "kWh/年"), ("cny_per_year", "元/年"), ("pct", "%")):
+            v = sv.get(fld)
+            fam, k = _UNIT_MAP[unit]
+            for x in (v if isinstance(v, list) else [v] if v is not None else []):
+                out.append(Known(abs(float(x)), fam, k, sig_digits(x)))
+    return out
+
+
+def number_ok(n: Num, known: list[Known]) -> bool:
+    """同单位（不换算）：按写出的小数位容差，且有效数字不能比已知值少（最多要求 3 位）——12.4% 写成 12% 不算对，
+    0.31634 写成 0.316 算对。换算单位（s→分钟、kW→W）只按写出的小数位容差（换算后本来就要取整）。"""
+    if n.family == "cn":
+        return False
+    if (n.family, round(n.value * n.factor, 6)) in FREE:
+        return True
+    for k in known:
+        if n.family is None or k.family is None or n.factor == k.factor:
+            # 没写单位（或已知数没有单位）/ 同一单位：只认原值，不做换算
+            if (n.family is None or k.family is None or n.family == k.family) and abs(k.value - n.value) <= n.tol \
+                    and (n.sig >= min(3, k.sig) or abs(k.value - n.value) < 1e-9):
+                return True
+        elif n.family == k.family and abs(k.value * k.factor - n.value * n.factor) <= n.tol * n.factor + 1e-12:
+            return True
+    return False
+
+
+def unverified(text: str, known: list[Known]) -> list[str]:
+    return [n.text for n in tokens(text) if not number_ok(n, known)]
+
+
+# ---------------------------------------------------------------------------------------------------- 占位符：{F12} / {S1.kwh}
+_PH_RE = re.compile(r"\{\s*(F\d+|S\d+(?:\.(?:kwh|cny|pct))?)\s*\}")
+
+
+def _fmt_val(v) -> str:
+    if isinstance(v, list):
+        return f"{_fmt_val(v[0])}–{_fmt_val(v[1])}"
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e6:
+        return str(v)
+    return str(v)
+
+
+def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list) -> str:
+    """模型在文字里写 {F12}，代码换成「数值 单位」（模型后面又写了一遍单位就不重复）。编号不存在 → 删掉并记 bad。"""
+    out, pos = [], 0
+    for m in _PH_RE.finditer(text or ""):
+        out.append(text[pos:m.start()])
+        ref = m.group(1)
+        val = unit = None
+        if ref.startswith("F") and ref in by_id:
+            val, unit = by_id[ref].value, by_id[ref].unit
+        elif ref.startswith("S"):
+            sid, _, fld = ref.partition(".")
+            s = sv.get(sid)
+            if s is not None:
+                fld = fld or "kwh"
+                val = s.get({"kwh": "kwh_per_year", "cny": "cny_per_year", "pct": "pct"}[fld])
+                unit = {"kwh": "kWh/年", "cny": "元/年", "pct": "%"}[fld]
+        pos = m.end()
+        if val is None:
+            bad.append(ref)
+            continue
+        rest = text[pos:].lstrip()
+        dup = bool(unit) and rest.startswith(unit)
+        out.append(_fmt_val(val) + ("" if dup or not unit else (unit if unit == "%" else " " + unit)))
+    out.append((text or "")[pos:])
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------------------------------- 节省候选
+def saving_candidates(calls: list[Call]) -> list[dict]:
+    out = []
+    for c in calls:
+        if not c.ok or not isinstance(c.result, dict):
+            continue
+        if c.tool == "estimate_saving":
+            for m in c.result.get("measures") or []:
+                if m.get("kwh_per_year") is None:
+                    continue
+                out.append({"name": m.get("name"), "kwh_per_year": m.get("kwh_per_year"), "cny_per_year": m.get("cny_per_year"),
+                            "pct": m.get("saving_pct", m.get("saving_pct_of_compressor_energy")),
+                            "method": m.get("formula"), "note": m.get("side_effect"), "is_estimate": True,
+                            "source_tool": "estimate_saving"})
+        elif c.tool == "estimate_leak" and (lc := c.result.get("leak_cost_estimate")):
+            out.append({"name": "堵漏：泄漏年耗电（estimate_leak）", "kwh_per_year": lc.get("kwh_per_year"),
+                        "cny_per_year": lc.get("cny_per_year"),
+                        "pct": c.result.get("leak_share_of_compressor_energy_pct"), "method": lc.get("basis"),
+                        "is_estimate": True, "source_tool": "estimate_leak"})
+    for i, s in enumerate(out, 1):
+        s["id"] = f"S{i}"
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------- 提示词
+SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根据平台工具已经查好的数据，写一段给现场人员看的人话结论，并列出发现。
+
+硬规则：
+1. 你对站点没有记忆，只能依据下面给出的工具结果。数字只能来自工具结果：发现里的证据只能写事实编号（F…），节省只能写候选编号（S…），
+   不要在 JSON 里填数值字段。summary / title / cause / suggestion 里要写数字时，写占位符 {F12}（代码换成「数值 单位」，你不用再写单位），
+   节省写 {S1.kwh} / {S1.cny} / {S1.pct}；时间、日期可以直接写。不要直接写数字，更不许自己推算新数字。
+2. 站点知识（工具结果里的 site_notes）必须遵守：14 W 左右常驻负载是 24 V 仪表电源，必须常开，不得建议关闭；
+   启停式机的压力带就是压力开关启停压差，不是控制不稳；启停次数 / 占空比以启停分析（analyze_compressor_runs）为准。
+3. 节省只能引用 S 候选（按实测耗电折算）；没有候选的建议（加装流量计、复测等）saving 写 null，不编节省数。
+4. level 只能是「待改进」「提示」「正常」：待改进 = 有明确浪费或异常、值得处理；提示 = 可优化或需要留意；正常 = 查过了没问题（也要列出，最多 2 条）。
+5. 数据缺失 / 测点超时 / 网关离线时要指出，相关结论写「数据不足」，不要把缺数当正常。
+6. 只给建议，不操作设备；建议要具体到「做什么、怎么验证」。
+7. 不要自己做加减乘除得出新数字（例如「其余 11 条」「约 16 分钟」「降到 0.1 以下」都不行），也不要用中文数字写量（「四千元」「两倍」）。
+   同一条发现的证据不要重复引用同一个量（例如停机压力只引用一次）。
+8. 只输出一个 JSON 对象，不要输出其他文字、不要 markdown 代码块。"""
+
+FORMAT = """输出 JSON 格式（字段不能多也不能少）：
+{"summary": "2–4 句结论：先说整体是否正常，再说最值得处理的 1–2 件事（数字用 {F…} 占位，例如：今日启停 {F7}，占空比 {F9}）",
+ "findings": [{"key": "英文小写下划线，同一类问题每次用同一个 key（建议：%s）",
+               "title": "一句话标题（≤ 20 字）", "level": "待改进|提示|正常",
+               "evidence": [{"fact": "F12"}],
+               "cause": "原因（人话，≤ 80 字）", "suggestion": "建议（具体做法 + 怎么验证，≤ 100 字）",
+               "saving": "S1 或 null"}]}
+findings 最多 5 条，按重要性排序；evidence 每条 1–4 个事实编号。"""
+
+
+def _clip_json(obj, n: int) -> str:
+    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
+    return s if len(s) <= n else s[:n] + f"…[已截断，原 {len(s)} 字符]"
+
+
+def slim(tool: str, r, label: str = ""):
+    """回给模型前去掉对写结论没用、又很占篇幅的字段（结构化字段仍按完整结果填）。"""
+    if not isinstance(r, dict):
+        return r
+    if label == "站点配置":   # 日报：生成时刻的实时状态不代表那一天，只留设定和站点知识
+        return {k: r[k] for k in ("site", "pressure_settings", "machines", "site_notes", "start_stop_note") if k in r}
+    if tool == "get_alarms":
+        return {**{k: v for k, v in r.items() if k != "items"},
+                "items": [{k: a.get(k) for k in ("title", "rule", "severity", "start", "duration_s", "active", "desc")}
+                          for a in (r.get("items") or [])[:20]]}
+    if tool == "get_site_overview":
+        return {k: v for k, v in r.items() if k not in ("scene_kpis",)}
+    return r
+
+
+def build_user_prompt(task: str, calls: list[Call], facts: list[Fact], savings: list[dict], max_chars: int,
+                      extra: str = "") -> str:
+    parts = [task, ""]
+    for c in calls:
+        head = f"### {c.tag} {c.label}（{c.tool}{(' · ' + c.range) if c.range else ''}）"
+        parts.append(head)
+        parts.append(_clip_json(slim(c.tool, c.result, c.label), max_chars) if c.ok else f"调用失败：{c.error}")
+    parts += ["", "### 事实表（编号 调用 字段 = 值；证据只能引用这里的 F 编号）", *[f.line() for f in facts], "",
+              "### 节省候选（saving 只能引用这里的编号）"]
+    parts += [f"{s['id']} {s['name']}：{s['kwh_per_year']} kWh/年，{s['cny_per_year']} 元/年；依据 {s['method']}"
+              for s in savings] or ["（无）"]
+    if extra:
+        parts += ["", extra]
+    parts += ["", FORMAT % "、".join(f"{k}（{v}）" for k, v in SUGGESTED_KEYS.items())]
+    return "\n".join(parts)
+
+
+def parse_json(text: str) -> dict:
+    s = (text or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*|\s*```$", "", s)
+    i, j = s.find("{"), s.rfind("}")
+    if i < 0 or j <= i:
+        raise ValueError("回复里没有 JSON 对象")
+    v = json.loads(s[i:j + 1])
+    if not isinstance(v, dict):
+        raise ValueError("JSON 顶层不是对象")
+    return v
+
+
+# ---------------------------------------------------------------------------------------------------- 校验 + 填数
+COUNT_UNITS = {"条", "次", "个", "台", "段", "s", "次/h"}
+_REF_RE = re.compile(r"[（(]?(?<![A-Za-z0-9])[CFS]\d{1,3}(?![0-9A-Za-z])[）)]?")
+
+
+def _clean(text) -> str:
+    """去掉文字里漏出来的内部编号（F12 / S2 / C3）。"""
+    return re.sub(r"\s{2,}", " ", _REF_RE.sub("", str(text or ""))).strip()
+
+
+def check_shape(raw) -> None:
+    """模型输出的结构不对（findings 不是列表、summary 不是字符串…）→ ValueError（记 failed，费用照记）。"""
+    if not isinstance(raw, dict):
+        raise ValueError("输出不是 JSON 对象")
+    if not isinstance(raw.get("summary"), str):
+        raise ValueError("summary 不是字符串")
+    if not isinstance(raw.get("findings", []), list):
+        raise ValueError("findings 不是数组")
+
+
+def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[Call]) -> tuple[str, list[dict], dict]:
+    """模型输出 → summary / findings（数值由代码按编号填，文字里的 {F12} 也由代码替换）+ checks。"""
+    check_shape(raw)
+    by_id = {f.id: f for f in facts}
+    sv = {s["id"]: s for s in savings}
+    known = known_values(facts, calls, savings)
+    checks = {"dropped_refs": [], "unverified_numbers": {}}
+    bad_ph: list[str] = []
+
+    def text(v, n):
+        return _clean(fill_placeholders(str(v or ""), by_id, sv, bad_ph))[:n]
+    summary = text(raw.get("summary"), 400)
+    if (u := unverified(summary, known)):
+        checks["unverified_numbers"]["summary"] = u
+    findings, seen = [], set()
+    for i, f in enumerate((raw.get("findings") or [])[:5]):
+        if not isinstance(f, dict):
+            continue
+        key = str(f.get("key") or "").strip().lower()
+        if not KEY_RE.match(key):
+            key = f"finding_{i + 1}"
+        while key in seen:
+            key += "_2"
+        seen.add(key)
+        level = f.get("level") if f.get("level") in LEVELS else "提示"
+        ev = []
+        for e in (f.get("evidence") or [])[:6]:
+            ref = e.get("fact") if isinstance(e, dict) else e
+            fact = by_id.get(str(ref).strip()) if ref is not None else None
+            if fact is None:
+                checks["dropped_refs"].append(f"{key}:{ref}")
+                continue
+            label = fact.label      # 证据名称一律用事实表的（模型写的 label 可能夹带数字或张冠李戴）；时段见 range
+            # 物理量按「数值 + 单位」去重（同一个 0.8 MPa 从总览和启停分析各引用一次）；计数类（条 / 次 / s）按字段去重
+            sig = ((json.dumps(fact.value), fact.unit) if fact.unit and fact.unit not in COUNT_UNITS
+                   else (fact.path, json.dumps(fact.value), fact.unit))
+            if any(x["_sig"] == sig for x in ev):   # 同一个量从不同工具引用多次（停机压力 0.8 MPa ×3）只留一个
+                continue
+            ev.append({"_sig": sig, "label": str(label)[:40], "value": fact.value, "unit": fact.unit, "source_tool": fact.tool,
+                       "fact": fact.id, "path": fact.path, "range": fact.call})
+        for x in ev:
+            x.pop("_sig", None)
+        saving = None
+        sref = f.get("saving")
+        if sref not in (None, "", "null"):
+            s = sv.get(str(sref).strip())
+            if s is None:
+                checks["dropped_refs"].append(f"{key}:saving:{sref}")
+            else:
+                saving = {k: s.get(k) for k in ("name", "kwh_per_year", "cny_per_year", "pct", "method", "note",
+                                                "is_estimate", "source_tool")}
+        item = {"key": key, "title": text(f.get("title"), 40), "level": level, "evidence": ev,
+                "cause": text(f.get("cause"), 200), "suggestion": text(f.get("suggestion"), 240),
+                "saving": saving}
+        bad = {fld: u for fld in ("title", "cause", "suggestion") if (u := unverified(item[fld], known))}
+        item["checks"] = {"verified": not bad and (bool(ev) or level == "正常"),
+                          **({"unverified_numbers": bad} if bad else {}), **({"no_evidence": True} if not ev else {})}
+        if bad:
+            checks["unverified_numbers"][key] = bad
+        findings.append(item)
+    order = {lv: i for i, lv in enumerate(LEVELS)}
+    findings.sort(key=lambda x: order[x["level"]])
+    checks["dropped_refs"] += [f"text:{r}" for r in bad_ph]
+    return summary, findings, checks
+
+
+# ---------------------------------------------------------------------------------------------------- 运行器
+class InsightRunner:
+    """一次巡检 / 日报。registry = 只读工具；model = ChatModel；store 只在日报里读当天的巡检（可为 None）。"""
+
+    def __init__(self, cfg, registry: Registry, model: ChatModel | None, store=None,
+                 clock: Callable[[], float] = time.monotonic, now: Callable[[], datetime] = tu.now):
+        self.cfg, self.reg, self.model, self.store = cfg, registry, model, store
+        self.ic, self.lc = cfg.insight, cfg.loop
+        self.clock, self.now = clock, now
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="insight-tool")
+        self.usage: dict = {"prompt_tokens": 0, "completion_tokens": 0}   # 实时账本：超时 / 崩溃时调度从这里取已花的 token
+        self.cancelled = threading.Event()
+        self.site: str | None = None      # 本次任务的站：模型补查只能查这个站
+
+    def cancel(self):
+        """整体超时：不再发新的工具 / 模型请求；关掉 HTTP 会话让进行中的请求尽快失败。"""
+        self.cancelled.set()
+        for c in (getattr(getattr(self, "api", None), "client", None), getattr(self.model, "client", None)):
+            try:
+                if c is not None:
+                    c.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def close(self):
+        """任务结束：线程池不再接新活（超时遗留的工具线程跑完自己退出），HTTP 会话关掉。"""
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        if getattr(self, "api", None) is not None:
+            self.api.client.close()
+
+    # ---------------------------------------------------------------- 工具
+    def _run_calls(self, calls: list[Call], deadline: float):
+        futs = []
+        for c in calls:
+            if self.cancelled.is_set():
+                c.error = "已取消（整体超时）"
+                futs.append(None)
+                continue
+            errs = self.reg.validate(c.tool, c.args)
+            if errs:
+                c.error = "参数校验失败：" + "；".join(errs)
+                futs.append(None)
+                continue
+            futs.append((self.pool.submit(self._timed, c.tool, c.args), self.clock()))
+        for c, f in zip(calls, futs):
+            if f is None:
+                continue
+            fut, t_sub = f
+            budget = max(0.5, min(self.lc.tool_timeout_s - (self.clock() - t_sub), deadline - self.clock()))
+            try:
+                c.result, c.ms = fut.result(timeout=budget)
+                c.ok = True
+            except FutTimeout:
+                fut.cancel()
+                c.error = f"工具超时（>{budget:.0f} s）"
+            except ToolError as e:
+                c.error = redact(str(e))
+            except Exception as e:  # noqa: BLE001
+                c.error = redact(f"{type(e).__name__}: {e}")
+
+    def _extra_specs(self) -> list[dict]:
+        """模型补查可用的工具：只读、带 site 参数的（不给 list_sites）。site 参数说明改成只能填本站。"""
+        out = []
+        for sp in self.reg.specs():
+            fn = sp.get("function") or {}
+            props = ((fn.get("parameters") or {}).get("properties") or {})
+            if "site" not in props:
+                continue
+            sp = json.loads(json.dumps(sp))
+            sp["function"]["parameters"]["properties"]["site"] = {"type": "string", "enum": [self.site] if self.site else [],
+                                                                    "description": "只能是本次巡检的站"}
+            out.append(sp)
+        return out
+
+    def _extra_call_denied(self, name: str, args: dict) -> str | None:
+        """补查锁定本站：没写 site 就填本站；写了别的站或 all → 拒绝（不执行）。"""
+        tool = self.reg.tools.get(name) if hasattr(self.reg, "tools") else None
+        props = ((getattr(tool, "parameters", None) or {}).get("properties") or {}) if tool else {}
+        if tool is None or "site" not in props:
+            return f"补查不允许调用 {name}（只能查本站数据的只读工具）"
+        if getattr(tool, "kind", "read") != "read":
+            return f"补查不允许调用 {name}（非只读）"
+        site = args.get("site")
+        if site is None:
+            args["site"] = self.site
+        elif site != self.site:
+            return f"补查只能查本站 {self.site}，拒绝 site={site!r}"
+        return None
+
+    def _timed(self, name, args):
+        t = time.monotonic()
+        v = self.reg.run(name, args)
+        return v, round((time.monotonic() - t) * 1000)
+
+    # ---------------------------------------------------------------- 模型
+    def _complete(self, msgs, tools, deadline, usage, tool_choice=None):
+        remaining = deadline - self.clock()
+        if self.cancelled.is_set():
+            raise TimeoutError("整体超时，已取消")
+        if remaining < 5:
+            raise TimeoutError("整体超时，未拿到模型回复")
+        r = self.model.complete(msgs, tools, timeout_s=remaining, tool_choice=tool_choice)
+        usage["prompt_tokens"] += int(r.usage.get("prompt_tokens") or 0)
+        usage["completion_tokens"] += int(r.usage.get("completion_tokens") or 0)
+        usage["model_calls"] = usage.get("model_calls", 0) + 1
+        return r
+
+    def _ask_model(self, task: str, calls: list[Call], deadline: float, usage: dict, extra: str = ""):
+        """返回 (summary, findings, checks, facts)。模型可以补查 extra_tool_rounds 轮；数字对不上让它改一次。"""
+        if self.model is None:
+            raise ModelError("模型未配置")
+        facts: list[Fact] = []
+        for i, c in enumerate(calls, 1):
+            c.tag = f"C{i}"
+            if c.ok:
+                facts += facts_for(c, len(facts) + 1)
+        savings = saving_candidates(calls)
+        msgs = [{"role": "system", "content": SYSTEM},
+                {"role": "user", "content": build_user_prompt(task, calls, facts, savings, self.lc.max_tool_result_chars, extra)}]
+        tools = self._extra_specs() if self.ic.extra_tool_rounds > 0 else None
+        reply = None
+        for rnd in range(self.ic.extra_tool_rounds + 1):
+            reply = self._complete(msgs, tools if rnd < self.ic.extra_tool_rounds else None, deadline, usage)
+            if not reply.tool_calls:
+                break
+            new = []
+            for tc in reply.tool_calls[:4]:
+                try:
+                    args = json.loads(tc.arguments or "{}")
+                    if isinstance(args, str):
+                        args = json.loads(args)
+                except (json.JSONDecodeError, TypeError):
+                    args = None
+                args = args if isinstance(args, dict) else {}
+                c = Call(tc.name, args, label=f"补查 {tc.name}", range=_range_of(args), by_model=True)
+                if (why := self._extra_call_denied(tc.name, args)):
+                    c.error = why
+                new.append(c)
+            self._run_calls([c for c in new if c.error is None], deadline)
+            for i, c in enumerate(new, len(calls) + 1):
+                c.tag = f"C{i}"
+            calls.extend(new)
+            for c in new:
+                if c.ok:
+                    facts += facts_for(c, len(facts) + 1)
+            savings = saving_candidates(calls)
+            msgs = [msgs[0], {"role": "user", "content": build_user_prompt(task, calls, facts, savings,
+                                                                          self.lc.max_tool_result_chars, extra)}]
+            reply = None
+        if reply is None or reply.tool_calls:
+            reply = self._complete(msgs, None, deadline, usage)
+        try:
+            raw = parse_json(reply.content)
+            check_shape(raw)
+        except (ValueError, json.JSONDecodeError) as e:
+            msgs += [{"role": "assistant", "content": reply.content or ""},
+                     {"role": "user", "content": f"【系统】上面的输出不是合法 JSON（{e}）。请只输出一个符合格式的 JSON 对象。"}]
+            reply = self._complete(msgs, None, deadline, usage)
+            raw = parse_json(reply.content)   # 仍不合法 → 抛给上层记 failed（已花的 token 照记）
+        summary, findings, checks = materialize(raw, facts, savings, calls)
+        if checks["unverified_numbers"] and deadline - self.clock() > 20:
+            bad = "；".join(f"{k}: {', '.join(v if isinstance(v, list) else sum(v.values(), []))}"
+                           for k, v in checks["unverified_numbers"].items())
+            # 改写不带工具结果上下文（省一半 token）：只让它删掉 / 改写这些数字，别的不动
+            fix = [{"role": "system", "content": "你是编辑。只改写下面 JSON 里指定字段的文字，删掉指定的数字（改成不带这个数的说法），"
+                                                 "其余字段和编号原样保留，只输出 JSON。"},
+                   {"role": "user", "content": f"需要删掉的数字（工具结果里没有，可能是自己推算的）：{bad}\n\n{reply.content}"}]
+            try:
+                reply2 = self._complete(fix, None, deadline, usage)
+                raw2 = parse_json(reply2.content)
+                s2, f2, c2 = materialize(raw2, facts, savings, calls)
+                c2["repaired"] = True
+                summary, findings, checks = s2, f2, c2
+            except (ValueError, json.JSONDecodeError, ModelError, TimeoutError):
+                checks["repair_failed"] = True
+        return summary, findings, checks, facts
+
+    # ---------------------------------------------------------------- 巡检
+    def patrol(self, site: str, now: datetime | None = None, deadline_s: float | None = None) -> RunOutcome:
+        t0 = self.clock()
+        deadline = t0 + (deadline_s or self.ic.run_timeout_s)
+        now = now or self.now()
+        usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        self.site = site
+        every = max(1, int(getattr(self.ic, "patrol_every_hours", 1) or 1))
+        today = now.strftime("%Y-%m-%d 00:00")
+        hhmm = now.strftime("%H:%M")
+        calls = [Call("get_site_overview", {"site": site}, "站点总览", f"{hhmm} 实时")]
+        has_calc = site in (self.cfg.sites or {})
+        if has_calc:
+            calls += [Call("analyze_compressor_runs", {"site": site, "start": today}, "启停分析", f"今日 00:00–{hhmm}"),
+                      Call("analyze_compressor_runs", {"site": site, "hours": every}, "启停分析", f"近 {every} h")]
+        calls.append(Call("get_alarms", {"site": site, "hours": 24}, "告警记录",
+                          f"{tu.fmt(now - timedelta(hours=24))[5:]} – {now.strftime('%m-%d %H:%M')}"))
+        if has_calc:
+            calls += [Call("estimate_leak", {"site": site}, "泄漏估算", "最近一次无用气时段"),
+                      Call("estimate_saving", {"site": site}, "节能估算", "近 24 h 实测电量年化")]
+        base = {"time": now.isoformat(timespec="seconds"), "site": site, "kind": "patrol"}
+        self._run_calls(calls, deadline)
+        ov = calls[0]
+        if not ov.ok:
+            return self._done(RunOutcome("failed", {**base, "summary": f"巡检失败：站点总览查不到（{ov.error}）", "findings": [],
+                                                    "basis": _basis(calls)}, usage, error=ov.error), t0)
+        gw = _gateway_state(ov.result, self.ic.stale_after_s)
+        base["gateway"] = gw
+        if gw["stale"]:
+            msg = (f"网关 {gw['label']} 已 {_dur(gw['age_s'])}没有上报数据，本次巡检未分析（不调用模型）；"
+                   "数据恢复后下一次巡检会自动补上。" if gw["age_s"] is not None else
+                   f"网关 {gw['label']} 近 1 小时没有任何上报，本次巡检未分析（不调用模型）。")
+            return self._done(RunOutcome("stale_data", {**base, "summary": msg, "findings": [], "basis": _basis(calls)}, usage), t0)
+        task = (f"现在是 {now.strftime('%Y-%m-%d %H:%M')}（北京时间），对站点 {site} 做例行巡检（每 {every} 小时一次）。"
+                f"下面是本次巡检预先查好的工具结果（站点总览、今日和近 {every} h 启停分析、近 24 h 告警、泄漏、节能估算）。"
+                "如果确实还需要别的数据（例如某个测点的历史曲线），可以调用工具补查一次；否则直接输出 JSON。")
+        try:
+            summary, findings, checks, facts = self._ask_model(task, calls, deadline, usage)
+        except (ModelError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, json.JSONDecodeError) as e:
+            err = redact(f"{type(e).__name__}: {e}") if not isinstance(e, ModelError) else redact(str(e))
+            kind = "模型超时" if isinstance(e, TimeoutError) or "超时" in err else "模型调用失败" if isinstance(e, ModelError) else "模型输出不合格"
+            return self._done(RunOutcome("failed", {**base, "summary": f"巡检未完成（{kind}）", "findings": [],
+                                                    "basis": _basis(calls), "error_kind": kind}, usage, error=err), t0)
+        payload = {**base, "summary": summary, "findings": findings, "basis": _basis(calls), "checks": checks,
+                   "n_facts": len(facts)}
+        return self._done(RunOutcome("ok", payload, usage), t0)
+
+    # ---------------------------------------------------------------- 日报
+    def daily_report(self, site: str, day: date_cls, deadline_s: float | None = None) -> RunOutcome:
+        t0 = self.clock()
+        deadline = t0 + (deadline_s or self.ic.run_timeout_s)
+        usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
+        self.site = site
+        d0 = f"{day} 00:00"
+        d1 = f"{day + timedelta(days=1)} 00:00"
+        now = self.now()
+        end = d1 if tu.parse_local(d1) <= now else now.strftime("%Y-%m-%d %H:%M")
+        rng = f"{day.strftime('%m-%d')} 00:00–{end[-5:] if end != d1 else '24:00'}"
+        calls = [Call("get_site_overview", {"site": site}, "站点配置", f"{now.strftime('%m-%d %H:%M')} 读取"),
+                 Call("get_alarms", {"site": site, "start": d0, "end": end, "limit": 50}, "告警记录", rng)]
+        c_cfg = (self.cfg.sites or {}).get(site)
+        if c_cfg:
+            calls += [Call("analyze_compressor_runs", {"site": site, "start": d0, "end": end}, "启停分析", rng),
+                      Call("estimate_leak", {"site": site, "date": day.isoformat()}, "泄漏估算",
+                           f"{day.strftime('%m-%d')} {c_cfg.get('no_use_window', '')}"),
+                      Call("estimate_saving", {"site": site, "start": d0, "end": end}, "节能估算", f"{rng} 实测电量年化"),
+                      Call("get_history", {"site": site, "points": [c_cfg["pressure_point"]], "start": d0, "end": end,
+                                           "bucket": "1h", "max_rows": 24}, "罐压曲线", rng)]
+        self._run_calls(calls, deadline)
+        patrols = []
+        if self.store is not None:
+            try:
+                patrols = self.store.patrols_of_day(site, day)
+            except Exception as e:  # noqa: BLE001
+                patrols = []
+                calls.append(Call("agent_insight", {}, "当日巡检记录", rng, ok=False, error=redact(str(e))))
+        # 告警统计用数据库聚合（裁剪到当天 00:00–24:00，不受明细 limit 50 影响）；拿不到时退回明细（裁剪 + 标「明细可能不全」）
+        a_stats = None
+        if self.store is not None and hasattr(self.store, "alarm_stats"):
+            try:
+                a_stats = self.store.alarm_stats(site, tu.parse_local(d0), tu.parse_local(end))
+            except Exception as e:  # noqa: BLE001
+                calls.append(Call("alarm_stats", {}, "告警汇总（数据库）", rng, ok=False, error=redact(str(e))))
+        by = {c.label: c for c in calls}
+        kpis, alarm_review, gw_online = _daily_kpis(by, day, a_stats, tu.parse_local(d0), tu.parse_local(end))
+        timeline = _timeline(by, patrols, day)
+        base = {"date": day.isoformat(), "site": site, "kind": "daily_report", "range": rng, "kpis": kpis,
+                "alarm_review": alarm_review, "timeline": timeline, "gateway_online_pct": gw_online,
+                "patrols": {"total": len(patrols), "ok": sum(1 for p in patrols if p["status"] == "ok")}}
+        if not any(c.ok for c in calls if c.label == "启停分析") and c_cfg:
+            msg = "当日没有可用的运行数据（启停分析失败或无电表数据），日报只给告警统计。"
+            payload = {**base, "summary": msg, "findings": [], "basis": _basis(calls)}
+            payload["markdown"] = render_markdown(payload, site)
+            return self._done(RunOutcome("stale_data", payload, usage), t0)
+        pf = [f"{p['time'][11:16]} {f['level']} {f['title']}" for p in patrols if p["status"] == "ok"
+              for f in p.get("findings") or [] if f.get("level") != "正常"]
+        extra = ("当日 AI 巡检的发现（参考，按时间）：\n" + "\n".join(dict.fromkeys(pf))) if pf else "当日巡检没有待关注的发现。"
+        task = (f"为站点 {site} 写 {day.isoformat()} 的日报（统计区间 {rng}，北京时间）。下面是当天的工具结果；关键数字表格由代码生成，"
+                "你只需要写当天结论（summary）和发现与建议（findings）。「站点配置」只有设定值和站点知识，不代表当天状态；"
+                "当天的情况只看告警、启停分析、泄漏、罐压曲线。如需别的数据可补查一次工具；否则直接输出 JSON。")
+        try:
+            summary, findings, checks, facts = self._ask_model(task, calls, deadline, usage, extra)
+        except (ModelError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, json.JSONDecodeError) as e:
+            err = redact(f"{type(e).__name__}: {e}") if not isinstance(e, ModelError) else redact(str(e))
+            payload = {**base, "summary": "日报文字未生成（模型调用失败），下面的关键数字仍由平台计算。", "findings": [],
+                       "basis": _basis(calls)}
+            payload["markdown"] = render_markdown(payload, site)
+            return self._done(RunOutcome("failed", payload, usage, error=err), t0)
+        payload = {**base, "summary": summary, "findings": findings, "basis": _basis(calls), "checks": checks,
+                   "n_facts": len(facts)}
+        payload["markdown"] = render_markdown(payload, site)
+        return self._done(RunOutcome("ok", payload, usage), t0)
+
+    def _done(self, out: RunOutcome, t0: float) -> RunOutcome:
+        out.duration_s = round(self.clock() - t0, 1)
+        u = out.usage
+        out.payload.update({"tokens": u["prompt_tokens"] + u["completion_tokens"],
+                            "usage": {"prompt_tokens": u["prompt_tokens"], "completion_tokens": u["completion_tokens"],
+                                      "model_calls": u.get("model_calls", 0)},
+                            "duration_s": out.duration_s, "model": getattr(self.model, "name", None),
+                            "cost_cny_est": cost_cny(u, self.ic), "status": out.status})
+        return out
+
+
+def cost_cny(usage: dict, ic) -> float:
+    return round(usage.get("prompt_tokens", 0) / 1e6 * ic.price_input_cny_per_m
+                 + usage.get("completion_tokens", 0) / 1e6 * ic.price_output_cny_per_m, 5)
+
+
+# ---------------------------------------------------------------------------------------------------- 辅助
+def _range_of(args: dict) -> str:
+    if args.get("start"):
+        return f"{args['start']} – {args.get('end') or '现在'}"
+    if args.get("hours"):
+        return f"近 {args['hours']} h"
+    return ""
+
+
+def _dur(s: float | None) -> str:
+    if s is None:
+        return "—"
+    s = int(s)
+    return f"{s} 秒" if s < 120 else f"{s // 60} 分钟" if s < 7200 else f"{s // 3600} 小时 {s % 3600 // 60} 分钟"
+
+
+def _gateway_state(ov: dict, stale_after_s: float = 300) -> dict:
+    gws = ov.get("gateways") or []
+    ages = [g.get("age_s") for g in gws]
+    known = [a for a in ages if a is not None]
+    age = min(known) if known else None
+    stale = bool(gws) and (age is None or age > stale_after_s)
+    return {"ids": [g.get("id") for g in gws], "label": "、".join(str(g.get("id")) for g in gws) or "—",
+            "age_s": age, "online": any(g.get("online") for g in gws), "stale": stale}
+
+
+def _basis(calls: list[Call]) -> list[dict]:
+    out = []
+    for c in calls:
+        note = None
+        r = c.result if c.ok and isinstance(c.result, dict) else {}
+        if c.tool == "analyze_compressor_runs" and r:
+            note = f"启动 {r.get('starts')} 次 · 数据覆盖 {r.get('data_coverage_pct')}%"
+        elif c.tool == "get_alarms" and r:
+            note = f"{r.get('total')} 条"
+        elif c.tool == "estimate_leak" and r:
+            segs = r.get("decay_segments") or []
+            best = min(segs, key=lambda s: s.get("leak_lpm", 1e9)) if segs else None
+            note = f"保压段 {r.get('n_segments')} 段" + (f"，取 {best['start'][-5:]}–{best['end'][-5:]}" if best else "")
+        elif c.tool == "get_site_overview" and r:
+            gw = _gateway_state(r)
+            note = f"网关 {'在线' if gw['online'] else '离线'}"
+        out.append({"tool": c.tool, "label": c.label, "range": c.range, "ok": c.ok, "ms": c.ms,
+                    **({"note": note} if note else {}), **({"error": c.error} if c.error else {}),
+                    **({"by_model": True} if c.by_model else {})})
+    return out
+
+
+def _clipped_s(a: dict, t0: datetime | None, t1: datetime | None) -> float:
+    """告警持续时长裁剪到 [t0, t1)（跨日的只算当天那段；进行中的算到 t1）。没有区间 / 时间解析失败 → 原 duration_s。"""
+    try:
+        st = datetime.fromisoformat(a["start"])
+        en = datetime.fromisoformat(a["end"]) if a.get("end") else (st + timedelta(seconds=a.get("duration_s") or 0)
+                                                                     if not a.get("active") else t1)
+        if t0 is None or t1 is None or en is None:
+            raise ValueError
+        return max(0.0, (min(en, t1) - max(st, t0)).total_seconds())
+    except (KeyError, TypeError, ValueError):
+        return float(a.get("duration_s") or 0)
+
+
+def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: datetime | None = None,
+                t1: datetime | None = None) -> tuple[list[dict], list[dict], float | None]:
+    k = []
+    ar = by.get("启停分析")
+    r = ar.result if ar and ar.ok else None
+    if r:
+        idle_kwh = round(max(0.0, r["energy_kwh"] - r["energy_running_kwh"]), 3)
+        k += [{"key": "energy_kwh", "label": "用电", "value": r["energy_kwh"], "unit": "kWh",
+               "sub": f"空压机 {r['energy_running_kwh']} kWh + 常驻 {idle_kwh} kWh（{round(r['idle_kw'] * 1000)} W 仪表电源）",
+               "source_tool": "analyze_compressor_runs"},
+              {"key": "starts", "label": "启停次数", "value": r["starts"], "unit": "次",
+               "sub": f"平均 {r['starts_per_h_avg']} 次/h · 最多 {r['starts_per_h_max']} 次/h（阈值 {r['frequent_threshold_per_h']}）",
+               "source_tool": "analyze_compressor_runs"},
+              {"key": "duty_pct", "label": "占空比", "value": r["duty_pct"], "unit": "%",
+               "sub": f"运行 {r['run_time_min']} min" + (f" · 平均每次 {round(r['avg_run_min'] * 60)} s" if r.get("avg_run_min") else ""),
+               "source_tool": "analyze_compressor_runs"},
+              {"key": "data_coverage_pct", "label": "数据覆盖", "value": r["data_coverage_pct"], "unit": "%",
+               "sub": "1 s 原始数据有效时长 / 统计区间", "source_tool": "analyze_compressor_runs"}]
+    hc = by.get("罐压曲线")
+    if hc and hc.ok and (s := ((hc.result.get("series") or [{}])[0].get("stats") or {})) and s.get("avg") is not None:
+        k.append({"key": "p_tank_avg", "label": "平均罐压", "value": s.get("avg"), "unit": "MPa",
+                  "sub": f"最低 {s.get('min')} · 最高 {s.get('max')} MPa", "source_tool": "get_history"})
+    lk = by.get("泄漏估算")
+    if lk and lk.ok:
+        lr = lk.result
+        k.append({"key": "leak_lpm", "label": "泄漏（估算）", "value": lr.get("leak_lpm_min"), "unit": "L/min",
+                  "sub": f"{lr.get('window', '')} 保压段掉压法", "source_tool": "estimate_leak", "is_estimate": True})
+        if lr.get("leak_share_of_compressor_energy_pct") is not None:
+            k.append({"key": "leak_share_pct", "label": "泄漏耗电占比（估算）", "value": lr["leak_share_of_compressor_energy_pct"],
+                      "unit": "%", "sub": f"每方气耗电 {(lr.get('pumpup') or {}).get('kwh_per_m3_median')} kWh/m³（扣常驻）",
+                      "source_tool": "estimate_leak", "is_estimate": True})
+    al = by.get("告警记录")
+    review, gw_online = [], None
+    sev_cn = {"critical": "严重", "warning": "警告", "info": "提示"}
+    if a_stats is not None:
+        # 数据库聚合：条数 / 时长都按当天区间裁剪，不受明细条数上限影响
+        from ..alarm_names import RULE_NAME
+        review = [{"rule": RULE_NAME.get(x["rule"], x["rule"]), "rule_id": x["rule"], "title": RULE_NAME.get(x["rule"], x["rule"]),
+                   "count": x["count"], "severity": sev_cn.get(x["severity"], x["severity"]),
+                   "total_duration_s": x["total_duration_s"], "first": x["first"], "active": x["active"]}
+                  for x in a_stats["by_rule"]]
+        sev: dict = {}
+        for g in review:
+            sev[g["severity"]] = sev.get(g["severity"], 0) + g["count"]
+        active, total = a_stats["active"], a_stats["total"]
+        off, n_off, span = a_stats["gateway_offline_s"], a_stats["gateway_offline_n"], max(1.0, a_stats["span_s"])
+        src, note = "alarm_stats", ""
+    elif al and al.ok:
+        # 退回明细（dry-run 没有库）：时长裁剪到区间；明细被 limit 截断时标出来
+        items = al.result.get("items") or []
+        sev = {}
+        for a in items:
+            sev[a.get("severity")] = sev.get(a.get("severity"), 0) + 1
+            g = next((x for x in review if x["rule"] == a.get("rule")), None)
+            if g is None:
+                g = {"rule": a.get("rule"), "title": a.get("rule") or a.get("title"), "count": 0, "severity": a.get("severity"),
+                     "total_duration_s": 0, "first": a.get("start")}
+                review.append(g)
+            g["count"] += 1
+            g["total_duration_s"] += _clipped_s(a, t0, t1)
+        active = sum(1 for a in items if a.get("active"))
+        total = al.result.get("total")
+        gw_items = [a for a in items if a.get("rule") in ("网关离线", "gateway_offline")]
+        off, n_off = sum(_clipped_s(a, t0, t1) for a in gw_items), len(gw_items)
+        span = max(1.0, (t1 - t0).total_seconds()) if t0 and t1 else 86400.0
+        src = "get_alarms"
+        note = f" · 仅按前 {len(items)} 条明细统计" if total is not None and total > len(items) else ""
+    else:
+        return k, review, gw_online
+    k.append({"key": "alarms", "label": "告警", "value": total, "unit": "条",
+              "sub": " · ".join(f"{s} {n}" for s, n in sev.items()) + (" · 均已恢复" if total and not active else
+                                                                        f" · 进行中 {active}" if active else "") + note,
+              "source_tool": src})
+    gw_online = round(100 * max(0.0, 1 - min(off, span) / span), 1)
+    k.append({"key": "gateway_online_pct", "label": "网关在线率", "value": gw_online, "unit": "%",
+              "sub": (f"离线 {n_off} 次 · {round(off)} s" if n_off else "全天在线") + note, "source_tool": src})
+    return k, review, gw_online
+
+
+def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
+    ev = []
+    al = by.get("告警记录")
+    sev = {"严重": "严重", "警告": "警告", "提示": "提示"}
+    groups: dict[tuple, list] = {}   # 同一分钟同一类告警合并（网关离线时会同时报一串测点无数据）
+    for a in (al.result.get("items") or []) if al and al.ok else []:
+        st = a.get("start") or ""
+        if st.startswith(day.isoformat()):
+            groups.setdefault((st[11:16], a.get("rule"), a.get("severity")), []).append(a)
+    for (hm, rule, sv), items in groups.items():
+        a = items[0]
+        if len(items) == 1:
+            dur = f"，持续 {_dur(a.get('duration_s'))}" if a.get("duration_s") is not None and not a.get("active") else "（进行中）"
+            text = f"{sev.get(sv, sv)}告警：{a.get('title')}{dur}"
+        else:
+            text = f"{sev.get(sv, sv)}告警：{rule} × {len(items)}（{'、'.join(str(x.get('title')) for x in items[:4])}{'…' if len(items) > 4 else ''}）"
+        ev.append({"time": hm, "event": text, "kind": "alarm"})
+    ar = by.get("启停分析")
+    if ar and ar.ok and (ph := ar.result.get("starts_by_hour")):
+        h, n = max(ph.items(), key=lambda kv: kv[1])
+        hh = h[-5:-3]
+        ev.append({"time": f"{hh}:00", "event": f"{hh}–{int(hh) + 1:02d} 点启停最多，{n} 次", "kind": "stat"})
+    lk = by.get("泄漏估算")
+    if lk and lk.ok and (segs := lk.result.get("decay_segments")):
+        best = min(segs, key=lambda s: s.get("leak_lpm", 1e9))
+        ev.append({"time": best["start"][-5:], "event": f"保压段 {best['start'][-5:]}–{best['end'][-5:]} 掉压，推算泄漏 "
+                                                       f"{best.get('leak_lpm')} L/min", "kind": "stat"})
+    seen = set()
+    for p in sorted(patrols, key=lambda x: x["time"]):
+        if p["status"] != "ok":
+            ev.append({"time": p["time"][11:16], "event": f"巡检{'数据过期' if p['status'] == 'stale_data' else '未完成'}",
+                       "kind": "patrol"})
+            continue
+        for f in p.get("findings") or []:
+            if f.get("level") == "正常" or f["key"] in seen:
+                continue
+            seen.add(f["key"])
+            ev.append({"time": p["time"][11:16], "event": f"AI 巡检首次发现：{f.get('title')}（{f.get('level')}）", "kind": "patrol"})
+    ev.sort(key=lambda e: e["time"])
+    return ev
+
+
+def _fmt_v(v) -> str:
+    return f"{v[0]}–{v[1]}" if isinstance(v, list) else str(v)
+
+
+def render_markdown(p: dict, site: str) -> str:
+    """日报 markdown：全部字段来自 payload（数字是代码填的），给导出 / 推送用。"""
+    lines = [f"# {site} 日报 {p['date']}", "", f"统计区间 {p.get('range', '')} · 数字由平台计算，文字由 AI 撰写，建议需人工确认", "",
+             "## 结论", "", p.get("summary") or "—", "", "## 关键数字", "", "| 指标 | 数值 | 说明 |", "|---|---|---|"]
+    for k in p.get("kpis") or []:
+        lines.append(f"| {k['label']} | {_fmt_v(k['value'])} {k['unit']} | {k.get('sub', '')} |")
+    if p.get("timeline"):
+        lines += ["", "## 当天经过", ""] + [f"- {e['time']} {e['event']}" for e in p["timeline"]]
+    if p.get("findings"):
+        lines += ["", "## 发现与建议", ""]
+        for i, f in enumerate(p["findings"], 1):
+            lines.append(f"### {i:02d} [{f['level']}] {f['title']}")
+            if f.get("evidence"):
+                lines.append("- 依据：" + "；".join(f"{e['label']} {_fmt_v(e['value'])} {e['unit']}".strip() for e in f["evidence"]))
+            if f.get("cause"):
+                lines.append(f"- 原因：{f['cause']}")
+            if f.get("suggestion"):
+                lines.append(f"- 建议：{f['suggestion']}")
+            if (s := f.get("saving")):
+                lines.append(f"- 节省（估算）：{_fmt_v(s.get('kwh_per_year'))} kWh/年 ≈ {_fmt_v(s.get('cny_per_year'))} 元/年；{s.get('method') or ''}")
+            lines.append("")
+    if p.get("alarm_review"):
+        lines += ["## 告警回顾", "", "| 类型 | 条数 | 级别 | 累计持续 |", "|---|---|---|---|"]
+        lines += [f"| {a['title']} | {a['count']} | {a['severity']} | {a['total_duration_s']} s |" for a in p["alarm_review"]]
+    if p.get("basis"):
+        lines += ["", "## 依据", ""] + [f"- {b['label']}：{b['range']}{(' · ' + b['note']) if b.get('note') else ''}"
+                                         f"{'' if b['ok'] else '（失败：' + str(b.get('error')) + '）'}" for b in p["basis"]]
+    return "\n".join(lines).strip() + "\n"

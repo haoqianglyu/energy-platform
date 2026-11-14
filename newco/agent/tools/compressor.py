@@ -139,40 +139,61 @@ def build(api, sites: dict) -> list[Tool]:
         if not [r for r in kw if r[1] is not None]:
             raise ToolError("该时段没有电表功率数据")
         thr = float(c["run_kw_threshold"])
-        runs_all = runs_from_power(kw, thr, step)
-        runs = [r for r in runs_all if not r["in_progress"]]
         good = [r for r in kw if r[1] is not None]
         idle = median([r[1] for r in good if (r[3] if len(r) > 3 and r[3] is not None else r[1]) <= thr] or [0.0])
         run_avgs = [r[1] for r in good if (r[2] if len(r) > 2 and r[2] is not None else r[1]) > thr]
         run_kw = median(run_avgs) if run_avgs else float(c["rated_kw"])
-        run_s = run_seconds_by_energy(good, idle, run_kw, step)
-        covered_s = len(good) * step
-        kwh = sum(r[1] for r in good) * step / 3600
-        per_hour: dict[str, int] = {}
-        for r in runs:
-            h = tu.fmt_ms(r["start"])[:-3] + ":00"
-            per_hour[h] = per_hour.get(h, 0) + 1
-        offs = [(b["start"] - a["end"]) / 60000 for a, b in zip(runs, runs[1:])]
+        # 启停次数 / 运行时长 / 电量：平台 /api/runs（1 s 原始数据，和平台诊断、总览「今日启停」同一口径，11-14 统一）。
+        # 平台不支持（旧版本）或出错时退回按分钟格估（结果里标 basis）。
+        try:
+            rr = api.get("/api/runs", {"station_id": site, "start": tu.ms(t0), "end": tu.ms(t1),
+                                       "machine": c.get("compressor")})
+        except ToolError as e:
+            rr, rr_err = None, str(e)
+        if rr is not None:
+            runs = [{"start": r["start_ms"], "end": r["end_ms"]} for r in rr.get("runs") or []
+                    if not r.get("in_progress")]
+            starts_n, per_hour = int(rr["starts"]), dict(rr.get("starts_by_hour") or {})
+            run_s, covered_s, kwh = float(rr["run_s"]), float(rr["good_s"]), float(rr["kwh"])
+            in_progress = any(r.get("in_progress") for r in rr.get("runs") or [])
+            basis = (f"1 s 原始数据（平台 /api/runs）：功率 ≥ {rr['threshold_kw'] * 1000:.0f} W 为运行，启动 = 停机 → 运行跳变；"
+                     "与平台诊断 / 总览「今日启停」同一口径")
+            step_note = 1.0
+        else:
+            runs_all = runs_from_power(kw, thr, step)
+            runs = [r for r in runs_all if not r["in_progress"]]
+            in_progress = bool(runs_all and runs_all[0]["in_progress"])
+            run_s = run_seconds_by_energy(good, idle, run_kw, step)
+            covered_s = len(good) * step
+            kwh = sum(r[1] for r in good) * step / 3600
+            per_hour = {}
+            for r in runs:
+                h = tu.fmt_ms(r["start"])[:-3] + ":00"
+                per_hour[h] = per_hour.get(h, 0) + 1
+            starts_n = len(runs)
+            basis = f"按 {step:g} s 格估算（平台 /api/runs 不可用：{rr_err}），同一分钟内两次启动会算成一次"
+            step_note = step
+        offs = [(b["start"] - a["end"]) / 60000 for a, b in zip(runs, runs[1:]) if a.get("end") and b.get("start")]
         lim = c["frequent_starts_per_h"]
         n_h = max(covered_s / 3600, 1e-6)
         out = {
             "site": site, "machine": c.get("compressor"), "type": "启停式（压力开关）",
-            "window": f"{tu.fmt(t0)} ~ {tu.fmt(t1)}", "data_step_s": step, "data_coverage_pct": round(100 * covered_s / max(1, (t1 - t0).total_seconds()), 1),
-            "starts": len(runs), **({"running_at_window_start": True} if runs_all and runs_all[0]["in_progress"] else {}),
-            "starts_per_h_avg": round(len(runs) / n_h, 2),
+            "window": f"{tu.fmt(t0)} ~ {tu.fmt(t1)}", "data_step_s": step_note,
+            "data_coverage_pct": round(100 * covered_s / max(1, (t1 - t0).total_seconds()), 1),
+            "starts": starts_n, **({"running_at_window_start": True} if in_progress else {}),
+            "starts_per_h_avg": round(starts_n / n_h, 2),
             "starts_per_h_max": max(per_hour.values()) if per_hour else 0,
             "starts_by_hour": per_hour,
             "frequent_threshold_per_h": lim, "threshold_note": "agent 自用的建议阈值（实验台的平台告警 cycles_high 已停用，不会报警）",
             "frequent": bool(per_hour) and max(per_hour.values()) > lim,
             "run_time_min": round(run_s / 60, 1), "duty_pct": round(100 * run_s / max(1, covered_s), 1),
-            "avg_run_min": round(run_s / 60 / len(runs), 2) if runs else None,
+            "avg_run_min": round(run_s / 60 / starts_n, 2) if starts_n else None,
             "min_off_min": round(min(offs), 1) if offs else None, "median_off_min": round(median(offs), 1) if offs else None,
             "run_kw_median": round(run_kw, 3), "idle_kw": round(idle, 3),
             "idle_kw_note": "常驻功率 = 采集模块 / 传感器 / 仪表的 24 V 电源，必须常开，不属于空压机，不得建议关闭",
             "energy_kwh": round(kwh, 3), "energy_running_kwh": round(max(0.0, kwh - idle * covered_s / 3600), 3),
             "pressure_switch_mpa": {"start": c.get("start_mpa"), "stop": c.get("stop_mpa")},
-            "method": (f"功率 > {thr} kW 记为运行；启动次数 = 运行段个数（数据粒度 {step} s）；运行时长按能量折算"
-                       f"（(均值−常驻功率)/(运行功率−常驻功率)×格长）；常驻功率是电表后的 24 V 电源等，不属于空压机"),
+            "method": basis + "；常驻功率（中位数）是电表后的 24 V 电源等，不属于空压机",
         }
         if per_hour and max(per_hour.values()) > lim:
             out["note"] = f"有小时启动次数超过建议阈值 {lim} 次/h"

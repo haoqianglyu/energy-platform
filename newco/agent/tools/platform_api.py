@@ -18,7 +18,8 @@ class PlatformAPI:
         self.cfg = cfg
         self.user = os.environ.get(cfg.user_env)
         self.password = os.environ.get(cfg.password_env)
-        self.client = httpx.Client(base_url=cfg.base_url.rstrip("/"), timeout=cfg.timeout_s, transport=transport,
+        base = cfg.url() if hasattr(cfg, "url") else cfg.base_url
+        self.client = httpx.Client(base_url=base.rstrip("/"), timeout=cfg.timeout_s, transport=transport,
                                    headers={"User-Agent": "newco-agent/0.1"})
         self._lock = threading.Lock()
         self._logged_in = False
@@ -29,6 +30,11 @@ class PlatformAPI:
         r = self.client.post("/api/auth/login", json={"username": self.user, "password": self.password})
         if r.status_code != 200:
             raise ToolError(f"平台登录失败：HTTP {r.status_code}")
+        # 会话 cookie 带 Secure；内网直连 http://api:8000 时 cookie jar 不会回传 Secure cookie → 自己放进请求头
+        jar = dict(r.cookies.items()) or dict(self.client.cookies.items())
+        self.client.cookies.clear()
+        if jar:
+            self.client.headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
         self._logged_in = True
 
     def get(self, path: str, params: dict | None = None):

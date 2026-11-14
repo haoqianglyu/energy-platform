@@ -1,0 +1,288 @@
+"""api：AI 巡检 / 日报的只读接口 + 反馈，以及启停机运行段（1 s 原始数据，agent 工具和平台诊断同一口径）。
+
+GET  /api/sites/{site}/ai/latest            最新一次巡检（含失败 / 数据过期）+ 上次成功的巡检 + 今日发现计数 + 下次巡检时间
+GET  /api/sites/{site}/ai/patrols?date=      某天（站本地日期，缺省今天）的全部巡检，新的在前
+GET  /api/sites/{site}/ai/daily?date=        某天的日报（缺省 = 最近一份）+ 最近 30 份日报目录
+POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "useful"}：「有用 / 没用」，同一人同一条可改
+GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
+
+权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。
+结果由 compose 服务 agent 写 agent_insight（api 只读），反馈写 agent_feedback。
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import date as date_cls, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from . import api as A
+from . import diag
+from .diag_task import load_yaml, machine_window
+
+router = APIRouter()
+
+INSIGHT_COLS = ("SELECT id, kind, trigger, created_at, period_start, period_end, status, payload, tokens, cost_cny_est, "
+                "model, duration_s, error FROM agent_insight ")
+
+
+@contextmanager
+def limited(statement_ms: int = 10_000, lock_ms: int = 2_000):
+    """借一条连接，事务内 SET LOCAL statement_timeout / lock_timeout（只影响本次请求，不污染连接池里的连接）。"""
+    with A.pool.connection() as c, c.transaction():
+        c.execute(f"SET LOCAL statement_timeout = {int(statement_ms)}")
+        c.execute(f"SET LOCAL lock_timeout = {int(lock_ms)}")
+        yield c
+
+
+def _site(request: Request, site: str) -> dict:
+    return A.current_station(request, station_id=site, station=None)
+
+
+def _insight_cfg() -> dict:
+    try:
+        return (load_yaml("agent.yaml") or {}).get("insight") or {}
+    except OSError:
+        return {}
+
+
+def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
+    """下一个巡检时刻（站本地时间）：从 0 点起每 every_h 小时的 HH:minute（同 newco/agent/service.py next_patrol）。"""
+    every_h = max(1, int(every_h))
+    t = now.replace(hour=now.hour - now.hour % every_h, minute=minute, second=0, microsecond=0)
+    if t <= now:
+        t += timedelta(hours=every_h)
+    return t
+
+
+def _row(r, tz) -> dict:
+    iso = lambda t: t.astimezone(tz).isoformat(timespec="seconds") if t else None  # noqa: E731
+    return {"id": r[0], "kind": r[1], "trigger": r[2], "created_at": iso(r[3]), "period_start": iso(r[4]),
+            "period_end": iso(r[5]), "status": r[6], **(r[7] or {}), "tokens": r[8],
+            "cost_cny_est": float(r[9]) if r[9] is not None else None, "model": r[10], "duration_s": r[11],
+            "error": r[12]}
+
+
+def _attach_feedback(c, items: list[dict], user: dict) -> None:
+    ids = [i["id"] for i in items]
+    if not ids:
+        return
+    rows = c.execute("SELECT insight_id, finding_key, useful, user_id = %s FROM agent_feedback WHERE insight_id = ANY(%s)",
+                     (user["id"], ids)).fetchall()
+    by: dict[int, dict] = {i: {"mine": {}, "counts": {}} for i in ids}
+    for iid, key, useful, mine in rows:
+        fb = by[iid]
+        cnt = fb["counts"].setdefault(key, {"useful": 0, "not_useful": 0})
+        cnt["useful" if useful else "not_useful"] += 1
+        if mine:
+            fb["mine"][key] = useful
+    for i in items:
+        i["feedback"] = by[i["id"]]
+
+
+def _local_day(st: dict, d: str | None, default_offset_days: int = 0) -> tuple[date_cls, datetime, datetime]:
+    tz = ZoneInfo(st["tz"])
+    if d:
+        try:
+            day = date_cls.fromisoformat(d)
+        except ValueError:
+            raise HTTPException(400, "date 格式应为 YYYY-MM-DD") from None
+    else:
+        day = datetime.now(tz).date() + timedelta(days=default_offset_days)
+    t0 = datetime.combine(day, time(0), tz)
+    return day, t0, t0 + timedelta(days=1)
+
+
+def _today_counts(patrols: list[dict]) -> dict:
+    """今日发现：今天所有成功巡检里出现过的发现，按 key 去重、取最新一次的级别。待关注 = 待改进 + 提示。"""
+    latest_by_key: dict[str, dict] = {}
+    for p in sorted(patrols, key=lambda x: x["created_at"]):
+        if p["status"] != "ok":
+            continue
+        for f in p.get("findings") or []:
+            latest_by_key[f["key"]] = {"key": f["key"], "title": f.get("title"), "level": f.get("level"),
+                                       "last_seen": p["created_at"], "insight_id": p["id"]}
+    fs = list(latest_by_key.values())
+    return {"patrols": len(patrols), "ok": sum(1 for p in patrols if p["status"] == "ok"),
+            "failed": sum(1 for p in patrols if p["status"] == "failed"),
+            "stale_data": sum(1 for p in patrols if p["status"] == "stale_data"),
+            "attention": sum(1 for f in fs if f["level"] in ("待改进", "提示")),
+            "improve": sum(1 for f in fs if f["level"] == "待改进"),
+            "normal": sum(1 for f in fs if f["level"] == "正常"), "findings": fs}
+
+
+@router.get("/api/sites/{site}/ai/latest")
+def ai_latest(site: str, request: Request):
+    st = _site(request, site)
+    tz = ZoneInfo(st["tz"])
+    cfg = _insight_cfg()
+    now = datetime.now(tz)
+    _, t0, t1 = _local_day(st, None)
+    with limited() as c:
+        latest = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND status <> 'running' "
+                           "ORDER BY created_at DESC LIMIT 1", (st["id"],)).fetchone()
+        running = c.execute("SELECT id, created_at, trigger FROM agent_insight WHERE station_id = %s AND kind = 'patrol' "
+                            "AND status = 'running' ORDER BY created_at DESC LIMIT 1", (st["id"],)).fetchone()
+        last_ok = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND status = 'ok' "
+                            "ORDER BY created_at DESC LIMIT 1", (st["id"],)).fetchone()
+        today = [_row(r, tz) for r in c.execute(
+            INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND status <> 'running' AND created_at >= %s "
+            "AND created_at < %s ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
+        items = [x for x in (_row(latest, tz) if latest else None, _row(last_ok, tz) if last_ok else None) if x]
+        _attach_feedback(c, items, request.state.user)
+    lt = items[0] if latest else None
+    lo = items[-1] if last_ok else None
+    enabled = st["code"] in (cfg.get("sites") or [])
+    every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
+    minute = int(cfg.get("patrol_minute", 5))
+    return {"site": st["code"], "station_id": st["id"], "enabled": enabled, "now": now.isoformat(timespec="seconds"),
+            "latest": lt,
+            # 正在跑的一次（先占位再跑）：前端可显示「巡检中…」；结果出来前 latest 仍是上一次
+            "running": {"id": running[0], "started_at": running[1].astimezone(tz).isoformat(timespec="seconds"),
+                        "trigger": running[2]} if running else None,
+            # 最新一次不是成功（失败 / 数据过期 / 跳过）时前端显示「结果截至 上次成功时间」
+            "last_ok": lo if lt and lo and lo["id"] != lt["id"] else None,
+            "today": _today_counts(today),
+            "schedule": {"every": f"{every_h}h", "every_hours": every_h, "minute": minute,
+                         "daily_at": cfg.get("daily_at", "07:00")},
+            "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if enabled else None}
+
+
+@router.get("/api/sites/{site}/ai/patrols")
+def ai_patrols(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD，站本地日期，缺省今天")):
+    st = _site(request, site)
+    tz = ZoneInfo(st["tz"])
+    day, t0, t1 = _local_day(st, date)
+    with limited() as c:
+        items = [_row(r, tz) for r in c.execute(
+            INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND created_at >= %s AND created_at < %s "
+            "ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
+        _attach_feedback(c, items, request.state.user)
+    return {"site": st["code"], "date": day.isoformat(), "count": len(items), "items": items}
+
+
+@router.get("/api/sites/{site}/ai/daily")
+def ai_daily(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD；缺省 = 最近一份")):
+    st = _site(request, site)
+    tz = ZoneInfo(st["tz"])
+    with limited() as c:
+        if date:
+            _, t0, _ = _local_day(st, date)
+            r = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'daily_report' AND period_start = %s "
+                          "AND status <> 'running' ORDER BY created_at DESC LIMIT 1", (st["id"], t0)).fetchone()
+        else:
+            r = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'daily_report' AND status <> 'running' "
+                          "ORDER BY period_start DESC, created_at DESC LIMIT 1", (st["id"],)).fetchone()
+        report = _row(r, tz) if r else None
+        if report:
+            _attach_feedback(c, [report], request.state.user)
+        idx = c.execute(
+            "SELECT DISTINCT ON (period_start) period_start, status, jsonb_array_length(coalesce(payload->'findings', '[]')), "
+            "  (SELECT count(*) FROM jsonb_array_elements(coalesce(payload->'findings', '[]')) f "
+            "   WHERE f->>'level' IN ('待改进', '提示')) "
+            "FROM agent_insight WHERE station_id = %s AND kind = 'daily_report' AND status <> 'running' "
+            "ORDER BY period_start DESC, created_at DESC LIMIT 30", (st["id"],)).fetchall()
+    return {"site": st["code"], "date": date or (report or {}).get("date"), "report": report,
+            "index": [{"date": p.astimezone(tz).date().isoformat(), "status": s, "findings": n, "attention": a}
+                      for p, s, n, a in idx]}
+
+
+class FeedbackBody(BaseModel):
+    insight_id: int
+    finding_key: str = Field("", max_length=80, description="空串 = 对整条巡检 / 整份日报")
+    useful: bool
+
+
+@router.post("/api/sites/{site}/ai/feedback")
+def ai_feedback(site: str, body: FeedbackBody, request: Request):
+    st = _site(request, site)
+    user = request.state.user
+    with limited() as c:
+        r = c.execute("SELECT payload FROM agent_insight WHERE id = %s AND station_id = %s", (body.insight_id, st["id"])).fetchone()
+        if r is None:   # 不暴露别的站的 insight id 是否存在
+            raise HTTPException(404, "insight not found in this site")
+        keys = {f.get("key") for f in (r[0] or {}).get("findings") or []}
+        if body.finding_key and body.finding_key not in keys:
+            raise HTTPException(400, f"finding_key {body.finding_key!r} 不在这条结果里")
+        row = c.execute(
+            "INSERT INTO agent_feedback (insight_id, finding_key, user_id, user_login, useful) VALUES (%s, %s, %s, %s, %s) "
+            "ON CONFLICT (insight_id, finding_key, user_id) DO UPDATE SET useful = EXCLUDED.useful, updated_at = now() "
+            "RETURNING id, updated_at", (body.insight_id, body.finding_key, user["id"], user["login"], body.useful)).fetchone()
+    return {"ok": True, "id": row[0], "insight_id": body.insight_id, "finding_key": body.finding_key, "useful": body.useful,
+            "updated_at": row[1].isoformat(timespec="seconds")}
+
+
+# =====================================================================
+# 启停机运行段（1 s 原始数据）。口径与诊断 machine_window 的 starts 完全一致：GOOD 样本按时间排序，
+# 运行 = 功率 ≥ stop_ratio × 额定（实验台 0.6 kW × 5% = 30 W；24 V 电源常驻约 14 W 低于阈值），启动 = 相邻样本 停机 → 运行。
+# =====================================================================
+def runs_from_transitions(rows: list[tuple], t0_ms: int) -> list[dict]:
+    """rows = [(时间 ms, 本样本运行?, 上一样本运行? | None)]：窗口内第一条样本 + 之后每个跳变。
+    窗口前（cap 秒内）已在运行 → 从窗口起点开一段 in_progress（不算本窗口的启动）；窗口内首条就在运行而前面没数据 → 同样 in_progress。
+    最后一段没停 → open_end。"""
+    out, cur = [], None
+    for i, (t, on, prev) in enumerate(rows):
+        if i == 0 and prev is True:        # 窗口起点正在运行（窗口前已开始）
+            if on:
+                cur = {"start_ms": t0_ms, "end_ms": None, "in_progress": True}
+            else:
+                out.append({"start_ms": t0_ms, "end_ms": t, "in_progress": True})
+            continue
+        if i == 0 and prev is False and not on:
+            continue
+        if on and prev is False:
+            cur = {"start_ms": t, "end_ms": None}
+        elif on and prev is None:
+            cur = {"start_ms": t, "end_ms": None, "in_progress": True}
+        elif not on and cur is not None:
+            cur["end_ms"] = t
+            out.append(cur)
+            cur = None
+    if cur is not None:
+        cur["open_end"] = True
+        out.append(cur)
+    return out
+
+
+@router.get("/api/runs")
+def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int | None = Query(None, description="ms"),
+         machine: str | None = Query(None, description="空压机 code，缺省 = 本站第一台")):
+    t0, t1 = A._parse_range(None, start, end)
+    if (t1 - t0).total_seconds() > 7 * 86400 + 60:
+        raise HTTPException(400, "range too long (max 7 days)")
+    with limited(statement_ms=20_000) as c:
+        meta = A._station_meta(c, st["id"])
+        ms = [m for m in meta["machines"] if m["p_pid"] and (machine is None or m["code"] == machine)]
+        if not ms:
+            raise HTTPException(404, f"no metered compressor {machine or ''} in this station")
+        m = ms[0]
+        rated = float(m["rated"].get("rated_kw", 37))
+        thr = A.STOP_RATIO * rated
+        cap = diag.gap_cap_s(m.get("iv"))
+        cfg = {"state": {"load_ratio": A.LOAD_RATIO, "stop_ratio": A.STOP_RATIO}}
+        agg = machine_window(c, m, t0, t1, cfg)
+        # 向前多取 cap 秒判断窗口起点的状态；窗口内第一条样本无论是否跳变都取出来（窗口前已在运行、窗口内继续运行的段不能丢）
+        rows = c.execute(
+            "WITH s AS (SELECT time, value >= %(thr)s AS on_ FROM telemetry WHERE point_id = %(pid)s AND quality = 'GOOD' "
+            "  AND time >= %(t0)s - make_interval(secs => %(cap)s) AND time < %(t1)s), "
+            "z AS (SELECT time, on_, lag(on_) OVER (ORDER BY time) AS prev FROM s) "
+            "SELECT time, on_, prev FROM z WHERE time >= %(t0)s "
+            "  AND (prev IS DISTINCT FROM on_ OR time = (SELECT min(time) FROM s WHERE time >= %(t0)s)) ORDER BY time",
+            {"thr": thr, "pid": m["p_pid"], "t0": t0, "t1": t1, "cap": cap}).fetchall()
+    tz = ZoneInfo(st["tz"])
+    ms_ = lambda t: int(t.timestamp() * 1000)  # noqa: E731
+    out_runs = runs_from_transitions([(ms_(t), on, prev) for t, on, prev in rows], ms_(t0))
+    starts = [r for r in out_runs if not r.get("in_progress")]
+    by_hour: dict[str, int] = {}
+    for r in starts:
+        h = datetime.fromtimestamp(r["start_ms"] / 1000, tz).strftime("%m-%d %H:00")
+        by_hour[h] = by_hour.get(h, 0) + 1
+    return {"station_id": st["id"], "machine": m["code"], "drive": m["rated"].get("drive", "fixed"),
+            "start": t0.astimezone(tz).isoformat(timespec="seconds"), "end": t1.astimezone(tz).isoformat(timespec="seconds"),
+            "threshold_kw": round(thr, 4), "starts": agg.starts, "starts_by_hour": by_hour,
+            "run_s": round(agg.load_s + agg.unload_s, 1), "good_s": round(agg.good_s, 1), "kwh": round(agg.kwh, 4),
+            "runs": out_runs[:500], **({"runs_truncated": True} if len(out_runs) > 500 else {}),
+            "method": (f"1 s 原始功率（GOOD 样本，相邻样本时间差有界积分）；功率 ≥ {A.STOP_RATIO:.0%} 额定（{thr * 1000:.0f} W）为运行，"
+                       "启动 = 停机 → 运行的跳变；与平台诊断（diag_hourly / 总览今日启停）同一口径")}

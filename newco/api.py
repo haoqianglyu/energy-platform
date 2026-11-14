@@ -15,6 +15,7 @@ POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
 POST /api/auth/login              {"username","password"} → 设置会话 cookie；失败 401，限流 429
 POST /api/auth/logout             删除会话、清 cookie
 GET  /api/auth/me                 当前用户名、角色、管辖范围
+GET  /api/sites/{site}/ai/latest|patrols|daily、POST /api/sites/{site}/ai/feedback、GET /api/runs   见 newco/api_ai.py
 
 鉴权：除 /api/auth/login 和 /api/health 外，所有 /api/* 都要有效会话 cookie，否则 401（见 newco/auth.py）。
 
@@ -41,6 +42,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import auth, twin
 from . import diag
+from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
@@ -1297,13 +1299,6 @@ def _rule_text(rule: str, r: dict | None) -> str:
     return ""
 
 
-RULE_NAME = {"band_wide": "压力带偏宽", "cycles_high": "加卸载频繁", "pressure_low": "出口压力低", "point_stale": "测点无数据",
-             "gateway_offline": "网关离线", "lora_offline": "LoRa 离线", "sensor_open": "传感器断线 / 超量程", "plug_off": "插座断电",
-             # 冷站模块（config/scenes/st-chiller-01.yaml）
-             "chw_supply_high": "冷冻水供水温度过高", "chw_supply_low": "冷冻水供水过低（防冻）", "cw_supply_high": "冷却水进水温度过高",
-             "cw_supply_very_high": "冷却水进水严重过高", "chw_flow_low": "冷冻水流量过低", "dt_low": "冷冻水温差过小",
-             "approach_high": "冷却塔逼近度偏高", "tower_imbalance": "冷却塔出水不均", "heat_balance": "热平衡超限",
-             "equip_fault": "设备故障停机"}
 SEVERITIES = ("critical", "warning", "info")
 
 
@@ -1594,3 +1589,9 @@ def _scene_device_values(sc: dict, lay: dict, env: dict) -> dict[str, list[dict]
 
 def _derived_rows(c, st: dict, sc: dict, did: str, t0: datetime, t1: datetime, bucket: int) -> list[list]:
     return scene_mod.derived_series(c, st["id"], sc, did, t0, t1, bucket)
+
+
+# AI 巡检 / 日报接口 + 启停机运行段（newco/api_ai.py；放最后：它引用本模块里已定义的 pool / current_station 等）
+from . import api_ai  # noqa: E402
+
+app.include_router(api_ai.router)

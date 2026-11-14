@@ -30,6 +30,10 @@ class PlatformCfg:
     password_env: str = "NEWCO_API_PASSWORD"
     timeout_s: float = 30
     default_site: str = "st-lab-01"
+    base_url_env: str = "NEWCO_PLATFORM_URL"    # 设了就覆盖 base_url（云端 agent 容器：http://api:8000，内网直连不走公网）
+
+    def url(self) -> str:
+        return os.environ.get(self.base_url_env) or self.base_url
 
 
 @dataclass
@@ -44,11 +48,31 @@ class LoopCfg:
 
 
 @dataclass
+class InsightCfg:
+    """云端 AI 巡检 + 日报（newco/agent/insight.py、service.py）。"""
+    sites: list = field(default_factory=lambda: ["st-lab-01"])   # 启用的站（一期只有实验台；模拟站先不启用）
+    tenant: str = "t-demo"            # 站点所属租户（站 code 只在租户内唯一，写结果按 tenant + code 定位）
+    patrol_every_hours: int = 3       # 每几小时巡检一次（从当地 0 点起；3 → 00:05、03:05 … 21:05；11-14 为省百炼免费额度从 1 改 3）
+    patrol_minute: int = 5            # 巡检在整点后第几分钟
+    daily_at: str = "07:00"           # 每天这个时刻出前一日日报（站本地时间）
+    run_timeout_s: float = 180        # 单次巡检 / 日报整体超时
+    max_tokens: int = 2000            # 结构化输出那一轮的 max_tokens
+    extra_tool_rounds: int = 1        # 预取之外，允许模型再补查几轮工具
+    stale_after_s: float = 300        # 网关超过这么久没上报 → stale_data（不调模型）
+    price_input_cny_per_m: float = 0.8     # qwen-plus 输入 元 / 百万 token（估算，以账单为准）
+    price_output_cny_per_m: float = 2.0    # 输出
+    daily_cap_cny: float = 10.0       # 每站每日软上限：当天已花费 ≥ 上限 → 跳过并记录 skipped
+    db_user_env: str = "DB_USER"
+    db_password_env: str = "DB_PASSWORD"
+
+
+@dataclass
 class AgentCfg:
     model: ModelCfg
     platform: PlatformCfg
     loop: LoopCfg
     sites: dict
+    insight: InsightCfg = field(default_factory=InsightCfg)
 
 
 def _build(cls, raw: dict | None):
@@ -64,4 +88,5 @@ def load(path: str | os.PathLike | None = None) -> AgentCfg:
     p = Path(path or os.environ.get("NEWCO_AGENT_CONFIG") or DEFAULT_PATH)
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return AgentCfg(model=_build(ModelCfg, raw.get("model")), platform=_build(PlatformCfg, raw.get("platform")),
-                    loop=_build(LoopCfg, raw.get("loop")), sites=raw.get("sites") or {})
+                    loop=_build(LoopCfg, raw.get("loop")), sites=raw.get("sites") or {},
+                    insight=_build(InsightCfg, raw.get("insight")))

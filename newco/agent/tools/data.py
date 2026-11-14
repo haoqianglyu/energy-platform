@@ -112,7 +112,7 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
                     "machines": [_pick(m, "id", "kwh", "cycles", "starts", "run_pct", "load_unload_pct", "sp", "sp_note")
                                  for m in w.get("machines") or []]}
         if dg:
-            out.setdefault("diag", {})["note"] = "平台诊断（每 60 s 算一次）：cycles = 加卸载次数；比功率无流量计时为估算"
+            out.setdefault("diag", {})["note"] = "平台诊断（每 60 s 算一次）：cycles = 加卸载次数（启停机 = 1 s 原始数据的启动次数，同启停分析）；比功率无流量计时为估算"
         wa = ov.get("waste")
         if wa and wa.get("items"):
             out["waste_per_year"] = {"items": [{"name": i["name"], "method": i.get("method"), "kwh_wan": i.get("kwh_wan"),
@@ -205,9 +205,12 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
         return out
 
     # ------------------------------------------------------------------ get_alarms
-    def get_alarms(site: str, status: str = "all", hours: float = 24, severity: list[str] | None = None, limit: int = 30):
-        t0, _ = tu.resolve(hours=hours, max_days=90)
+    def get_alarms(site: str, status: str = "all", hours: float | None = None, severity: list[str] | None = None,
+                   limit: int = 30, start: str | None = None, end: str | None = None):
+        t0, t1 = tu.resolve(hours=hours if start is None else None, start=start, end=end, max_days=90)
         params = {"station_id": site, "status": status, "since": tu.ms(t0), "limit": limit}
+        if start is not None:   # 指定时段：与该时段有重叠的告警（开始 ≤ end，且结束 ≥ start 或仍未恢复）
+            params["until"] = tu.ms(t1)
         if severity:
             params["severity"] = ",".join(severity)
         d = api.get("/api/alarms", params)
@@ -221,7 +224,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
             b = by_rule.setdefault(a.get("rule_name"), {"count": 0, "total_duration_s": 0})
             b["count"] += 1
             b["total_duration_s"] += a.get("duration_s") or 0
-        return {"site": site, "since": tu.fmt(t0), "status_filter": status, "total": d.get("total"),
+        return {"site": site, "since": tu.fmt(t0), **({"until": tu.fmt(t1)} if start is not None else {}),
+                "status_filter": status, "total": d.get("total"),
                 "returned": len(items), "counts": d.get("counts"), "by_rule": by_rule, "items": items}
 
     obj = lambda props, req=(): {"type": "object", "properties": props, "required": list(req), "additionalProperties": False}  # noqa: E731
@@ -254,7 +258,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
              obj({"site": {**SITE_PROP, "description": SITE_PROP["description"] + "；或 all = 全部可见站"},
                   "status": {"type": "string", "enum": ["active", "history", "all", "unacked"],
                              "description": "active = 进行中，history = 已恢复，all = 全部（默认），unacked = 未确认"},
-                  "hours": {"type": "number", "minimum": 0.1, "maximum": 2160, "description": "往前看多少小时，默认 24"},
+                  "hours": {"type": "number", "minimum": 0.1, "maximum": 2160, "description": "往前看多少小时，默认 24；与 start/end 二选一"},
+                  "start": tu.TIME_PROPS["start"], "end": tu.TIME_PROPS["end"],
                   "severity": {"type": "array", "items": {"type": "string", "enum": ["critical", "warning", "info"]},
                                "description": "级别过滤：critical 严重 / warning 警告 / info 提示；不填 = 全部"},
                   "limit": {"type": "integer", "minimum": 1, "maximum": 50, "description": "最多返回条数，默认 30"}},

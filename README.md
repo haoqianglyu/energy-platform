@@ -419,7 +419,7 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 工具全部只读、经平台 HTTP API 取数（不直连数据库），只给建议、不动设备。配置 `config/agent.yaml`；换模型 / 改走平台中转只改 `model.base_url`。
 
 ```bash
-# 依赖：openai httpx pyyaml（不进 api 镜像）；Python ≥ 3.10
+# 依赖：openai httpx pyyaml（11-14 起 openai 进了镜像，云端 agent 服务要用）；Python ≥ 3.10
 export DASHSCOPE_API_KEY=$(security find-generic-password -s chitu-bailian-newco-agent-key -w)   # 百炼业务空间 newco-agent-dev，只授权 qwen-plus
 export NEWCO_API_USER=lab NEWCO_API_PASSWORD=…        # 平台账号（只读即可）
 python -m newco.agent ask "实验台空压机今天运行怎么样？" --verbose   # --verbose：每步工具调用 / 耗时 / token；--trace f.json 存轨迹
@@ -435,3 +435,43 @@ python -m unittest tests.test_agent                                   # 假模�
 | `tools/data.py` | list_sites、get_site_overview（/api/realtime + /api/overview）、get_realtime、get_history（/api/history，客户端再聚合 ≤ 120 行）、get_alarms |
 | `tools/compressor.py` | analyze_compressor_runs（启动次数 / 每小时 / 占空比 / 电量）、estimate_leak（夜间保压掉压法泄漏 + 打压法排气量与 kWh/m³ + 年泄漏电费 + 泄漏占空压机实际耗电比例）、estimate_saving（按实测耗电年化后算降停机压力 / 堵漏的节电，不用额定功率 × 小时）；参数和站点知识（`site_notes`，如 14 W 传感器电源不能关）在 `agent.yaml:sites`，目前只有 st-lab-01 |
 | `tools/base.py` | 注册表；参数 schema 必须 `additionalProperties: false`；`kind: control` 的工具执行前必须过 `SafetyGate.check`，默认 DenyAll（一期没有任何控制工具） |
+
+### 云端 AI 巡检 + 日报（compose 服务 `agent`，11-14）
+
+**决定（11-14 技术负责人）：agent 先在云端（杭州）跑，不上树莓派、暂不部署大模型中转 llm-relay。** 中转代码（`newco/llm_relay.py`、
+`98-llm.sql`）保留，compose 里放在单独 profile `llm-relay`，默认不拉起；`migrate.sh` 在 `COMPOSE_PROFILES` 不含 `llm-relay` 时跳过 98-llm.sql。
+
+- 调度（`newco/agent/service.py`）：每 **3 小时**（`insight.patrol_every_hours`，从 0 点起 00:05、03:05 … 21:05，11-14 为省百炼免费额度
+  从每小时改为 3 小时）对 `agent.yaml:insight.sites`（一期只有 st-lab-01）巡检；每天 **07:00** 出前一日日报。
+  **先占位再跑**：开始时插 `status=running`（调度产出每个时段唯一，`agent_insight_sched_uniq`）→ 两个进程不会重复跑 / 重复花钱，
+  失败也占位 → 不重试；重启后只补当前时段；遗留 running 超过 10 分钟标 failed。单次整体超时 180 s（运行器 170 s 收尾，
+  模型客户端 `max_retries=0`，到 180 s 守护线程判超时并取消）；超时 / 输出不合格 / 崩溃都记已花的 token 和费用。
+- 站点按 `insight.tenant` + code 定位（code 只在租户内唯一）；模型补查工具锁定本站（别的站 / all 拒绝，不给 list_sites）。
+- 数据库：agent 每条连接 `statement_timeout=10s`、`lock_timeout=3s`；AI 接口 / `/api/runs` 在事务里 `SET LOCAL`（10 s / 20 s）。
+- 取数：工具经内网直连 `http://api:8000`（`NEWCO_PLATFORM_URL`），只读平台账号 **ai-agent**（viewer，只授权 st-lab-01，`99-agent.sql`；
+  密码 `.env` 的 `AGENT_API_PASSWORD`，seed-test-users.sh 写哈希）。结果写 `agent_insight`，库账号 **newco_agent** 只能写这张表（`AGENT_DB_PASSWORD`）。
+  百炼 key（`DASHSCOPE_API_KEY`）只注入 agent 容器。
+- 结构化输出（`newco/agent/insight.py`）：代码预取固定一组工具（总览、今日 / 近 3 h 启停分析、24 h 告警、泄漏、节能）→ 数字整理成事实表 F1…、
+  节省候选 S1… → 模型只写 summary / title / cause / suggestion，证据引用 F 编号、节省引用 S 编号 → **数值由代码按编号从工具结果填**；
+  文字里的每个数字再和工具结果比对（容差按小数位；kW↔W、MPa↔kPa、s↔min 视为一致），对不上让模型改写一次（不带上下文），仍不对标
+  `checks.unverified_numbers`；同单位比对时有效数字不能比工具值少（最多要求 3 位：12.4% 写 12% 不算对）。网关 > 5 min 无上报 → `stale_data`（不调模型）。
+  日报的 kpis / timeline / 告警回顾 / markdown 全由代码算；告警条数、累计时长、网关在线率用 SQL 汇总当天告警（裁剪到 00:00–24:00，不受明细 50 条上限影响）。
+- 计量：每次记 tokens 和估算费用（qwen-plus 输入 0.8、输出 2 元 / 百万 token，`insight.price_*`）；每站当日 ≥ 10 元（`daily_cap_cny`）→ 跳过记 `skipped`。
+  实测一次巡检约 1.5 万 token、0.014 元，30 s 左右。
+- 接口（`newco/api_ai.py`，按 user_scopes 校验站点）：`GET /api/sites/{site}/ai/latest`（最新巡检 + 正在跑的 running + 上次成功 + 今日发现计数 + 下次巡检时间）、
+  `GET /api/sites/{site}/ai/patrols?date=`、`GET /api/sites/{site}/ai/daily?date=`（缺省最近一份 + 30 天目录）、
+  `POST /api/sites/{site}/ai/feedback {"insight_id", "finding_key", "useful"}`（finding_key 空 = 整条；同一人可改）。
+- 启停次数统一口径（11-14）：**以 1 s 原始数据为准**——功率 ≥ 5% 额定（实验台 30 W）为运行，启动 = 相邻有效样本 停机 → 运行。
+  平台 `diag_hourly.cycles` 对启停机存的就是这个（以前是「加载 → 卸载」次数，启停机只有停机那一秒恰好落在 5–60% 额定时才计到，偏少）；
+  agent 的 analyze_compressor_runs 改用 `GET /api/runs`（同一 SQL 口径；窗口前已在运行的段返回 `in_progress`，不算启动）。口径变更后回填
+  （每 24 h 一批各自提交，不长时间占锁；11-14 已回填过 14 天，不用再跑）：
+  `docker compose exec api python -m newco.diag_task rehour t-demo st-lab-01 14`。
+
+```bash
+docker compose exec agent python -m newco.agent patrol --site st-lab-01 --now      # 立即巡检（trigger=manual，不占调度时段）
+docker compose exec agent python -m newco.agent daily --site st-lab-01 --date 2026-11-14
+docker compose exec agent python -m newco.agent patrol --site st-lab-01 --now --dry-run   # 只打印，不写库
+docker compose logs -f agent                                                       # 调度日志：每次 status / tokens / 费用 / 耗时
+docker compose exec db psql -U postgres -d newco -c "SELECT id, kind, trigger, status, created_at, tokens, cost_cny_est FROM agent_insight ORDER BY id DESC LIMIT 10"
+SERVICES="api agent" sh scripts/deploy.sh                                          # 只重建 api + agent（不重启采集链路 ingest / mosquitto）
+```

@@ -169,6 +169,10 @@ def machine_window(c, m: dict, t0: datetime, t1: datetime, cfg: dict) -> Machine
     agg.good_s, agg.load_s, agg.unload_s, agg.stop_s = (float(x) for x in row[:4])
     agg.kwh, agg.unload_kwh = float(row[4]) / 3600, float(row[5]) / 3600
     agg.cycles, agg.starts = row[6], row[7]
+    if agg.drive == "start_stop":
+        # 启停机没有加卸载：cycles（加载 → 卸载）只在停机那一秒恰好落在 5–60% 额定时才计到，偶然、偏少（11-14 实测今日 28 vs 49）。
+        # 统一口径：启停机的 cycles = starts = 1 s 原始数据「停机（< 5% 额定）→ 运行」的次数；diag_hourly.cycles 对启停机也存这个
+        agg.cycles = agg.starts
     return agg
 
 
@@ -194,9 +198,13 @@ def _hour(t: datetime) -> datetime:
     return t.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
 
 
-def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime) -> int:
+def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | None = None,
+                   until: datetime | None = None) -> int:
+    """重算小时聚合。since 给定时从那一小时起全部重算（口径变更后回填用，见 rebuild_hourly）；until 给定时只算 until 之前开始的小时。"""
     last = c.execute("SELECT max(hour) FROM diag_hourly WHERE station_id = %s", (ctx["id"],)).fetchone()[0]
-    if last is not None:
+    if since is not None:
+        start = since
+    elif last is not None:
         start = max(last - timedelta(hours=1), now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
     else:
         pids = [m["p_pid"] for m in ctx["machines"] if m["p_pid"]]
@@ -207,7 +215,7 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime) -> int:
         start = first
     h, n = _hour(start), 0
     p_pid = pt(ctx, cfg.get("pressure_point", "ai8-01:p_tank"))
-    while h <= now:
+    while h <= now and (until is None or h < until):
         h1 = h + timedelta(hours=1)
         for m in ctx["machines"]:
             a = machine_window(c, m, h, min(h1, now), cfg)
@@ -245,6 +253,8 @@ def hourly_sum(c, ctx: dict, since: datetime) -> tuple[list[MachineAgg], float |
         if (r := rows.get(m["code"])):
             a.good_s, a.load_s, a.unload_s, a.stop_s = (float(x or 0) for x in r[1:5])
             a.kwh, a.unload_kwh, a.cycles = float(r[5] or 0), float(r[6] or 0), int(r[7] or 0)
+            if a.drive == "start_stop":   # 启停机的小时 cycles 存的就是启动次数（machine_window）
+                a.starts = a.cycles
         out.append(a)
     p = rows.get(PRESSURE)
     firsts = [r[9] for r in rows.values() if r[9] is not None]
@@ -612,3 +622,40 @@ class Worker:
 def _json(obj):
     from psycopg.types.json import Jsonb
     return Jsonb(obj)
+
+
+def rebuild_hourly(c, tenant: str, code: str, days: float, cfg: dict | None = None, batch_h: int = 24,
+                   log_fn=None) -> int:
+    """口径变更后回填某站最近 days 天的 diag_hourly（例如 11-14 启停机 cycles 改为 1 s 原始数据的启动次数）。
+    分批提交（默认每 24 小时一批、各自一个事务 + 诊断锁）：不长时间占锁 / 锁行，后台诊断任务在批与批之间照常跑。
+    c 必须是 autocommit 连接。返回重算的小时数。"""
+    cfg = cfg or load_yaml("diag.yaml")
+    now = datetime.now(timezone.utc)
+    h, total = _hour(now - timedelta(days=days)), 0
+    while h <= now:
+        h1 = h + timedelta(hours=batch_h)
+        with c.transaction():
+            c.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_DIAG,))
+            ctx = station_ctx(c, tenant, code)
+            n = refresh_hourly(c, ctx, cfg, datetime.now(timezone.utc), since=h, until=h1)
+        total += n
+        if log_fn:
+            log_fn(f"  {h.isoformat(timespec='minutes')} 起 {n} 小时已提交")
+        h = h1
+    return total
+
+
+if __name__ == "__main__":   # python -m newco.diag_task rehour t-demo st-lab-01 14   （在 api 容器里跑，用 api 库账号）
+    import os
+    import sys
+
+    from psycopg import connect
+    from psycopg.conninfo import make_conninfo
+
+    if len(sys.argv) != 5 or sys.argv[1] != "rehour":
+        sys.exit("用法：python -m newco.diag_task rehour <tenant> <station_code> <days>")
+    with connect(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
+                               user=os.environ.get("DB_USER", "newco_api"), password=os.environ.get("DB_PASSWORD", "")),
+                 autocommit=True) as conn:
+        n = rebuild_hourly(conn, sys.argv[2], sys.argv[3], float(sys.argv[4]), log_fn=print)
+        print(f"rehour {sys.argv[3]}: {n} 小时")

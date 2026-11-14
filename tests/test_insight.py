@@ -1,0 +1,671 @@
+"""云端 AI 巡检 / 日报单元测试：假模型 + 假工具（不需要网络、数据库、openai 包）。
+覆盖：数值由代码按事实编号填、文字数字校验 + 改写、编号不存在丢弃、数据过期不调模型、失败状态、超时、费用上限、调度。"""
+import json
+import re
+import threading
+import time
+import unittest
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, PlatformCfg
+from newco.agent.insight import (Call, Fact, InsightRunner, RunOutcome, cost_cny, facts_for, fill_placeholders,
+                                 known_values, materialize, numbers_in_text, saving_candidates, unverified)
+from newco.agent.llm import ModelError, ModelReply, ToolCall
+from newco.agent.service import Service, next_patrol, patrol_slot
+from newco.agent.tools.base import Registry, Tool, ToolError
+
+TZ = ZoneInfo("Asia/Shanghai")
+NOW = datetime(2026, 11, 14, 10, 5, 3, tzinfo=TZ)
+OBJ = {"type": "object", "properties": {}, "additionalProperties": True}
+
+
+def strict(props):
+    return {"type": "object", "properties": props, "additionalProperties": False}
+
+
+S = {"type": "string"}
+N = {"type": "number"}
+
+OVERVIEW = {"site": {"code": "st-lab-01"}, "gateways": [{"id": "gw-lab-01", "online": True, "age_s": 0.4}],
+            "summary": {"devices": 6, "devices_online": 6, "points": 23, "ok": 23, "stale": 0, "offline": 0},
+            "process": {"p_tank": 0.642, "p_outlet": 0.643, "total_kw": 0.014},
+            "pressure_settings": {"p_mpa": 0.642, "load_mpa": 0.5, "unload_mpa": 0.8, "min_demand_mpa": 0.45},
+            "today": {"energy_today_kwh": 0.91, "alarms": {"active": 0, "today": 12, "critical": 2}},
+            "site_notes": ["约 14 W 的 24 V 电源必须常开"]}
+RUNS_TODAY = {"site": "st-lab-01", "starts": 46, "starts_per_h_avg": 2.34, "starts_per_h_max": 5,
+              "starts_by_hour": {"11-14 09:00": 5, "11-14 08:00": 2}, "frequent_threshold_per_h": 12, "run_time_min": 63.6,
+              "duty_pct": 5.4, "avg_run_min": 1.38, "idle_kw": 0.014, "energy_kwh": 0.91, "energy_running_kwh": 0.64,
+              "data_coverage_pct": 99.9, "pressure_switch_mpa": {"start": 0.5, "stop": 0.8}}
+RUNS_1H = {**RUNS_TODAY, "starts": 3, "starts_by_hour": {"11-14 09:00": 3}}
+ALARMS = {"total": 2, "by_rule": {"网关离线": {"count": 1, "total_duration_s": 952}, "出口压力低": {"count": 1, "total_duration_s": 40}},
+          "items": [{"title": "出口压力低于下限", "rule": "出口压力低", "severity": "严重", "start": "2026-11-13T18:34:00+08:00",
+                     "duration_s": 40, "active": False},
+                    {"title": "网关 gw-lab-01 离线", "rule": "网关离线", "severity": "严重", "start": "2026-11-13T17:51:00+08:00",
+                     "duration_s": 952, "active": False}]}
+LEAK = {"leak_lpm_min": 0.316, "leak_lpm_median": 0.318, "n_segments": 3, "leak_share_of_compressor_energy_pct": 18.2,
+        "decay_segments": [{"start": "11-13 00:34", "end": "11-13 02:25", "leak_lpm": 0.316, "slope_mpa_per_min": -0.00258}],
+        "pumpup": {"kwh_per_m3_median": 0.299}, "window": "2026-11-13 00:30-05:30",
+        "leak_cost_estimate": {"kwh_per_year": 34.0, "cny_per_year": 25.5, "basis": "泄漏 0.316 L/min × 0.299 kWh/m³ × 6000 h"}}
+SAVING = {"baseline": {"compressor_kwh_per_year": 187.3},
+          "measures": [{"name": "压力开关停机压力 0.8 → 0.7 MPa", "saving_pct": [3.0, 4.0], "kwh_per_year": [5.6, 7.5],
+                        "cny_per_year": [4.2, 5.6], "formula": "年电量 187.3 kWh × 3–4%"}]}
+HIST = {"series": [{"id": "ai8-lab:p_tank", "stats": {"min": 0.41, "avg": 0.65, "max": 0.802, "n": 24}}]}
+
+
+def registry(overrides=None):
+    o = overrides or {}
+    reg = Registry()
+
+    def mk(name, val, props):
+        def fn(**kw):
+            v = o.get(name, val)
+            if callable(v):
+                return v(**kw)
+            if isinstance(v, Exception):
+                raise v
+            if name == "analyze_compressor_runs" and kw.get("hours") is not None:
+                return RUNS_1H
+            return v
+        reg.register(Tool(name, name, strict(props), fn))
+    mk("get_site_overview", OVERVIEW, {"site": S})
+    mk("analyze_compressor_runs", RUNS_TODAY, {"site": S, "start": S, "end": S, "hours": N})
+    mk("get_alarms", ALARMS, {"site": S, "hours": N, "start": S, "end": S, "limit": N})
+    mk("estimate_leak", LEAK, {"site": S, "date": S})
+    mk("estimate_saving", SAVING, {"site": S, "start": S, "end": S})
+    mk("get_history", HIST, {"site": S, "points": {"type": "array"}, "start": S, "end": S, "bucket": S, "max_rows": N})
+    return reg
+
+
+def cfg(**ic):
+    return AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(tool_timeout_s=2),
+                    sites={"st-lab-01": {"pressure_point": "ai8-lab:p_tank", "no_use_window": "00:30-05:30"}},
+                    insight=InsightCfg(**{"run_timeout_s": 30, **ic}))
+
+
+def fact_id(prompt: str, tag_label: str, path: str) -> str:
+    """在提示词里按「调用标签 + 字段」找事实编号（模拟模型读事实表）。"""
+    tag = next(tag for tag, lab in re.findall(r"^### (C\d+) (.+?)（", prompt, re.M) if lab == tag_label)   # 同名取第一个
+    m = re.search(rf"^(F\d+) {tag} {re.escape(path)} = ", prompt, re.M)
+    assert m, (tag_label, path)
+    return m.group(1)
+
+
+class FakeModel:
+    name = "fake-qwen"
+
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    def complete(self, messages, tools, *, timeout_s, tool_choice=None):
+        self.calls.append({"messages": messages, "tools": tools, "timeout_s": timeout_s})
+        r = self.replies.pop(0)
+        if callable(r):
+            r = r(messages)
+        if isinstance(r, Exception):
+            raise r
+        if isinstance(r, dict):
+            r = json.dumps(r, ensure_ascii=False)
+        return r if isinstance(r, ModelReply) else ModelReply(content=r, usage={"prompt_tokens": 1000, "completion_tokens": 200})
+
+
+def good_answer(messages, starts_text="46"):
+    p = messages[-1]["content"]
+    return {"summary": f"整体正常，今日启停 {starts_text} 次、占空比 5.4%；夜间漏气 0.316 L/min，占空压机耗电 18.2%，建议先查漏。",
+            "findings": [
+                {"key": "leak", "title": "无用气时段持续掉压", "level": "待改进",
+                 "evidence": [{"fact": fact_id(p, "泄漏估算", "leak_lpm_min"), "label": "推算泄漏"},
+                              {"fact": fact_id(p, "泄漏估算", "leak_share_of_compressor_energy_pct")}],
+                 "cause": "保压段罐压匀速下降 2.58 kPa/min，像持续小漏点。", "suggestion": "用检漏液查接头（S1）。", "saving": "S1"},
+                {"key": "starts_frequency", "title": "启停频次正常", "level": "正常",
+                 "evidence": [{"fact": fact_id(p, "启停分析", "starts")}, {"fact": "F9999"}],
+                 "cause": "最多 5 次/h，低于阈值 12 次/h。", "suggestion": "无需调整。", "saving": None}]}
+
+
+def known_of(*pairs, strings=()):
+    facts = [Fact(f"F{i}", "t", "c", f"p{i}", v, u, "x") for i, (v, u) in enumerate(pairs, 1)]
+    return known_values(facts, [Call("t", {}, "c", ok=True, result={"note": " ".join(strings)})], [])
+
+
+class NumberCheckTest(unittest.TestCase):
+    def test_numbers_in_text_skips_times_codes_and_ids(self):
+        self.assertEqual(numbers_in_text("今日启停46次，meter-c1 在 17:53 掉线，F12 引用，17–18 点最多，−8.1%"), ["46次", "−8.1%"])
+
+    def test_units_must_match(self):
+        known = known_of((0.31634, "L/min"), (0.014, "kW"), (952, "s"), (-0.00258, "MPa/min"), (49, "次"), (12.4, "%"))
+        for ok in ("泄漏 0.316 L/min", "常驻 14 W", "掉压 2.58 kPa/min", "离线约 16 分钟", "启停 49 次", "近 24 h"):
+            self.assertEqual(unverified(ok, known), [], ok)
+        for bad in ("每年可省 49 元", "泄漏占 14%", "节电 12%", "约四千元", "节电 100%", "年节省 3,100 元"):
+            self.assertNotEqual(unverified(bad, known), [], bad)
+
+    def test_placeholders_filled_by_code(self):
+        facts = {"F1": Fact("F1", "t", "c", "starts", 46, "次", "启动次数"), "F2": Fact("F2", "t", "c", "d", 5.4, "%", "占空比")}
+        bad = []
+        out = fill_placeholders("启停 {F1} 次，占空比 {F2}，{S1.cny}，{F99}", facts, {"S1": {"cny_per_year": 25.5}}, bad)
+        self.assertEqual(out, "启停 46 次，占空比 5.4%，25.5 元/年，")
+        self.assertEqual(bad, ["F99"])
+
+
+class MaterializeTest(unittest.TestCase):
+    def setUp(self):
+        self.calls = [Call("estimate_leak", {}, "泄漏估算", ok=True, result=LEAK, tag="C1"),
+                      Call("estimate_saving", {}, "节能估算", ok=True, result=SAVING, tag="C2")]
+        self.facts = facts_for(self.calls[0], 1)
+        self.facts += facts_for(self.calls[1], len(self.facts) + 1)
+        self.sv = saving_candidates(self.calls)
+
+    def fid(self, path):
+        return next(f.id for f in self.facts if f.path == path)
+
+    def test_values_filled_by_code_not_model(self):
+        raw = {"summary": "漏气 0.316 L/min。", "findings": [{
+            "key": "leak", "title": "漏气", "level": "待改进",
+            "evidence": [{"fact": self.fid("leak_lpm_min"), "label": "泄漏", "value": 999}],   # 模型填的 value 被忽略
+            "cause": "掉压", "suggestion": "查漏", "saving": "S1"}]}
+        summary, fs, checks = materialize(raw, self.facts, self.sv, self.calls)
+        ev = fs[0]["evidence"][0]
+        self.assertEqual((ev["value"], ev["unit"], ev["source_tool"]), (0.316, "L/min", "estimate_leak"))
+        self.assertEqual(fs[0]["saving"]["kwh_per_year"], 34.0)
+        self.assertEqual(fs[0]["saving"]["source_tool"], "estimate_leak")
+        self.assertTrue(fs[0]["saving"]["is_estimate"])
+        self.assertTrue(fs[0]["checks"]["verified"])
+        self.assertEqual(checks["unverified_numbers"], {})
+
+    def test_bad_refs_dropped_and_unverified_marked(self):
+        raw = {"summary": "漏气 0.5 L/min。", "findings": [{
+            "key": "Leak!", "title": "漏气", "level": "严重", "evidence": ["F999", self.fid("leak_lpm_min")],
+            "cause": "年损失 99 元", "suggestion": "查漏", "saving": "S9"}]}
+        summary, fs, checks = materialize(raw, self.facts, self.sv, self.calls)
+        f = fs[0]
+        self.assertEqual(f["key"], "finding_1")          # key 不合规 → 代码生成
+        self.assertEqual(f["level"], "提示")             # 级别不在白名单 → 提示
+        self.assertEqual(len(f["evidence"]), 1)
+        self.assertIsNone(f["saving"])
+        self.assertIn("finding_1:F999", checks["dropped_refs"])
+        self.assertIn("finding_1:saving:S9", checks["dropped_refs"])
+        self.assertEqual(checks["unverified_numbers"]["summary"], ["0.5 L/min"])
+        self.assertEqual(f["checks"]["unverified_numbers"], {"cause": ["99 元"]})
+        self.assertFalse(f["checks"]["verified"])
+
+    def test_duplicate_evidence_and_ref_leak_cleaned(self):
+        raw = {"summary": "见 S1。", "findings": [{"key": "leak", "title": "漏", "level": "提示",
+                                                  "evidence": [self.fid("leak_lpm_min"), self.fid("leak_lpm_min")],
+                                                  "cause": "（F3）掉压", "suggestion": "x", "saving": None}]}
+        summary, fs, _ = materialize(raw, self.facts, self.sv, self.calls)
+        self.assertEqual(summary, "见 。")
+        self.assertEqual(len(fs[0]["evidence"]), 1)
+        self.assertEqual(fs[0]["cause"], "掉压")
+
+
+class PatrolTest(unittest.TestCase):
+    def runner(self, model, reg=None, **ic):
+        return InsightRunner(cfg(**ic), reg or registry(), model, now=lambda: NOW)
+
+    def test_ok_numbers_from_tools(self):
+        m = FakeModel(lambda msgs: good_answer(msgs))
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        p = out.payload
+        leak = next(f for f in p["findings"] if f["key"] == "leak")
+        self.assertEqual([e["value"] for e in leak["evidence"]], [0.316, 18.2])
+        self.assertEqual(leak["saving"]["kwh_per_year"], 34.0)
+        self.assertNotIn("S1", leak["suggestion"])
+        self.assertEqual(leak["saving"]["source_tool"], "estimate_leak")
+        ok = next(f for f in p["findings"] if f["key"] == "starts_frequency")
+        self.assertEqual(ok["evidence"][0]["value"], 46)
+        self.assertIn("starts_frequency:F9999", p["checks"]["dropped_refs"])
+        self.assertEqual(p["findings"][0]["level"], "待改进")          # 按级别排序
+        self.assertEqual({b["label"] for b in p["basis"]}, {"站点总览", "启停分析", "告警记录", "泄漏估算", "节能估算"})
+        self.assertEqual(p["tokens"], 1200)
+        self.assertEqual(p["cost_cny_est"], cost_cny({"prompt_tokens": 1000, "completion_tokens": 200}, cfg().insight))
+        self.assertAlmostEqual(p["cost_cny_est"], 0.0012)
+        self.assertEqual(p["model"], "fake-qwen")
+        self.assertEqual(len(m.calls), 1)
+        self.assertIsNotNone(m.calls[0]["tools"])                      # 第一轮允许补查
+
+    def test_wrong_number_repaired(self):
+        prompts = []
+
+        def first(msgs):
+            prompts.append(msgs[-1]["content"])
+            return good_answer(msgs, "45")
+
+        def second(msgs):
+            self.assertIn("45", msgs[-1]["content"])            # 改写请求点名了 45
+            self.assertEqual(len(msgs), 2)                       # 不带工具结果上下文
+            return good_answer([{"content": prompts[0]}], "46")
+        m = FakeModel(first, second)
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok")
+        self.assertTrue(out.payload["checks"]["repaired"])
+        self.assertEqual(out.payload["checks"]["unverified_numbers"], {})
+        self.assertEqual(out.payload["tokens"], 2400)
+
+    def test_wrong_number_still_marked_when_repair_fails(self):
+        p0 = []
+
+        def first(msgs):
+            p0.append(msgs[-1]["content"])
+            return good_answer(msgs, "45")
+        m = FakeModel(first, lambda msgs: good_answer([{"content": p0[0]}], "45"))
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok")
+        self.assertEqual(out.payload["checks"]["unverified_numbers"]["summary"], ["45 次"])
+
+    def test_extra_tool_round(self):
+        def first(msgs):
+            return ModelReply(content=None, tool_calls=[ToolCall("t1", "get_history", json.dumps(
+                {"site": "st-lab-01", "points": ["ai8-lab:p_tank"], "start": "2026-11-14 00:00"}))],
+                usage={"prompt_tokens": 500, "completion_tokens": 20})
+
+        def second(msgs):
+            p = msgs[-1]["content"]
+            self.assertIn("补查 get_history", p)
+            ans = good_answer(msgs)
+            ans["findings"][0]["evidence"].append({"fact": fact_id(p, "补查 get_history", "series[ai8-lab:p_tank].stats.avg")})
+            return ans
+        m = FakeModel(first, second)
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        self.assertIsNone(m.calls[1]["tools"])                          # 第二轮不再给工具
+        ev = out.payload["findings"][0]["evidence"]
+        self.assertEqual(ev[-1]["value"], 0.65)
+        self.assertEqual(ev[-1]["source_tool"], "get_history")
+        self.assertTrue(any(b.get("by_model") for b in out.payload["basis"]))
+
+    def test_extra_tool_locked_to_site(self):
+        """补查只能查本站：别的站 / all 拒绝不执行；不写 site 自动填本站；工具清单里 site 只有本站。"""
+        seen = []
+
+        def hist(**kw):
+            seen.append(kw.get("site"))
+            return HIST
+
+        def first(msgs):
+            return ModelReply(content=None, tool_calls=[
+                ToolCall("t1", "get_alarms", json.dumps({"site": "all"})),
+                ToolCall("t2", "get_history", json.dumps({"site": "st-other", "points": ["x"]})),
+                ToolCall("t3", "get_history", json.dumps({"points": ["ai8-lab:p_tank"]}))],
+                usage={"prompt_tokens": 500, "completion_tokens": 20})
+        m = FakeModel(first, good_answer)
+        r = InsightRunner(cfg(), registry({"get_history": hist}), m, now=lambda: NOW)
+        out = r.patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        self.assertEqual(seen, ["st-lab-01"])
+        spec_sites = {t["function"]["name"]: t["function"]["parameters"]["properties"]["site"]["enum"]
+                      for t in m.calls[0]["tools"]}
+        self.assertTrue(all(v == ["st-lab-01"] for v in spec_sites.values()))
+        errs = [b.get("error") or "" for b in out.payload["basis"] if b.get("by_model")]
+        self.assertEqual(sum("只能查本站" in e for e in errs), 2)
+
+    def test_bad_shape_keeps_tokens(self):
+        m = FakeModel({"summary": "正常", "findings": 1}, {"summary": "正常", "findings": 1})
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "failed")
+        self.assertEqual(out.payload["tokens"], 2400)
+        self.assertGreater(out.payload["cost_cny_est"], 0)
+
+    def test_stale_data_skips_model(self):
+        ov = {**OVERVIEW, "gateways": [{"id": "gw-lab-01", "online": False, "age_s": 1400}]}
+        m = FakeModel()
+        out = self.runner(m, registry({"get_site_overview": ov})).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "stale_data")
+        self.assertIn("23 分钟", out.payload["summary"])
+        self.assertEqual(m.calls, [])
+        self.assertEqual(out.payload["tokens"], 0)
+
+    def test_overview_failure_is_failed(self):
+        out = self.runner(FakeModel(), registry({"get_site_overview": ToolError("平台接口 403")})).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "failed")
+        self.assertIn("403", out.error)
+
+    def test_model_error_failed_tokens_kept(self):
+        m = FakeModel(ModelError("模型接口返回 500"))
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "failed")
+        self.assertEqual(out.payload["error_kind"], "模型调用失败")
+        self.assertEqual(out.payload["findings"], [])
+
+    def test_invalid_json_twice_failed(self):
+        m = FakeModel("不是 JSON", "还是不是")
+        out = self.runner(m).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "failed")
+        self.assertEqual(out.payload["error_kind"], "模型输出不合格")
+        self.assertEqual(out.payload["tokens"], 2400)                  # 失败也计 token / 费用
+
+    def test_tool_timeout_marked_in_basis(self):
+        slow = lambda **kw: time.sleep(3) or LEAK  # noqa: E731
+        m = FakeModel(lambda msgs: {"summary": "整体正常。", "findings": []})
+        out = self.runner(m, registry({"estimate_leak": slow})).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok")
+        b = next(x for x in out.payload["basis"] if x["tool"] == "estimate_leak")
+        self.assertFalse(b["ok"])
+        self.assertIn("超时", b["error"])
+
+    def test_overall_deadline_before_model(self):
+        slow = lambda **kw: time.sleep(1.2) or OVERVIEW  # noqa: E731
+        m = FakeModel()
+        out = self.runner(m, registry({"get_site_overview": slow})).patrol("st-lab-01", NOW, deadline_s=3)
+        self.assertEqual(out.status, "failed")
+        self.assertEqual(out.payload["error_kind"], "模型超时")
+        self.assertEqual(m.calls, [])
+
+
+class DailyTest(unittest.TestCase):
+    def test_kpis_timeline_markdown_by_code(self):
+        class St:
+            def patrols_of_day(self, site, day):
+                return [{"time": "2026-11-13T10:05:02+08:00", "status": "ok",
+                         "findings": [{"key": "leak", "title": "夜间漏气", "level": "待改进"}]},
+                        {"time": "2026-11-13T11:05:02+08:00", "status": "failed", "findings": []}]
+        m = FakeModel(lambda msgs: {"summary": "13 日启停 46 次，夜间漏气 0.316 L/min。", "findings": []})
+        r = InsightRunner(cfg(), registry(), m, store=St(), now=lambda: NOW)
+        out = r.daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual(out.status, "ok", out.error)
+        p = out.payload
+        k = {x["key"]: x for x in p["kpis"]}
+        self.assertEqual(k["starts"]["value"], 46)
+        self.assertEqual(k["duty_pct"]["value"], 5.4)
+        self.assertEqual(k["energy_kwh"]["value"], 0.91)
+        self.assertEqual(k["alarms"]["value"], 2)
+        self.assertEqual(k["leak_lpm"]["value"], 0.316)
+        self.assertEqual(k["p_tank_avg"]["value"], 0.65)
+        self.assertEqual(k["gateway_online_pct"]["value"], round(100 * (1 - 952 / 86400), 1))
+        ev = [e["event"] for e in p["timeline"]]
+        self.assertTrue(any("出口压力低于下限" in e for e in ev))
+        self.assertTrue(any("AI 巡检首次发现：夜间漏气" in e for e in ev))
+        self.assertTrue(any("巡检未完成" in e for e in ev))
+        self.assertEqual([e["time"] for e in p["timeline"]], sorted(e["time"] for e in p["timeline"]))
+        self.assertIn("| 启停次数 | 46 次 |", p["markdown"])
+        self.assertEqual(p["date"], "2026-11-13")
+        self.assertIn("站点配置", m.calls[0]["messages"][-1]["content"])
+        al = next(c for c in p["basis"] if c["tool"] == "get_alarms")
+        self.assertEqual(al["range"], "11-13 00:00–24:00")
+
+
+class DailyAlarmTest(unittest.TestCase):
+    def test_alarm_duration_clipped_to_day_fallback(self):
+        """没有库时退回明细：跨日离线（前一天 23:00 → 当天 01:00）只算当天 1 h。"""
+        al = {"total": 1, "items": [{"title": "网关离线", "rule": "网关离线", "severity": "严重", "start": "2026-11-12T23:00:00+08:00",
+                                     "end": "2026-11-13T01:00:00+08:00", "duration_s": 7200, "active": False}]}
+        m = FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        r = InsightRunner(cfg(), registry({"get_alarms": al}), m, now=lambda: NOW)
+        out = r.daily_report("st-lab-01", date(2026, 11, 13))
+        k = {x["key"]: x for x in out.payload["kpis"]}
+        self.assertEqual(k["gateway_online_pct"]["value"], round(100 * (1 - 3600 / 86400), 1))
+        self.assertEqual(out.payload["alarm_review"][0]["total_duration_s"], 3600)
+
+    def test_alarm_stats_from_db(self):
+        """有库：用 SQL 聚合（不受明细 50 条上限影响）。"""
+        class St:
+            def patrols_of_day(self, site, day):
+                return []
+
+            def alarm_stats(self, site, t0, t1):
+                self.args = (t0, t1)
+                return {"total": 80, "active": 0, "span_s": 86400.0, "gateway_offline_s": 1800.0, "gateway_offline_n": 3,
+                        "by_rule": [{"rule": "gateway_offline", "severity": "critical", "count": 3, "total_duration_s": 1800,
+                                     "active": 0, "first": "2026-11-13T01:00:00+08:00"},
+                                    {"rule": "point_stale", "severity": "warning", "count": 77, "total_duration_s": 9000,
+                                     "active": 0, "first": "2026-11-13T01:00:00+08:00"}]}
+        st = St()
+        m = FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(cfg(), registry(), m, store=st, now=lambda: NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        k = {x["key"]: x for x in out.payload["kpis"]}
+        self.assertEqual(k["alarms"]["value"], 80)
+        self.assertEqual(k["gateway_online_pct"]["value"], round(100 * (1 - 1800 / 86400), 1))
+        self.assertEqual(out.payload["alarm_review"][0]["rule"], "网关离线")
+        self.assertEqual(st.args[0].isoformat(), "2026-11-13T00:00:00+08:00")
+        self.assertEqual(st.args[1].isoformat(), "2026-11-14T00:00:00+08:00")
+
+
+class FakeStore:
+    """模拟 agent_insight：claim 占位（调度时段唯一）→ finish 更新。"""
+    def __init__(self, spent=0.0):
+        self.spent, self.rows, self.lock, self.reaped = spent, [], threading.Lock(), 0
+
+    def station(self, site):
+        return 2, "t-demo", "Asia/Shanghai"
+
+    def spent_today(self, site, now=None):
+        return self.spent
+
+    def exists(self, site, kind, period_start):
+        return any(r["kind"] == kind and r["period_start"] == period_start and r["trigger"] == "schedule" for r in self.rows)
+
+    def claim(self, site, kind, trigger, ps, pe):
+        with self.lock:
+            if trigger == "schedule" and self.exists(site, kind, ps):
+                return None
+            self.rows.append({"kind": kind, "trigger": trigger, "period_start": ps, "period_end": pe, "status": "running",
+                              "out": None})
+            return len(self.rows)
+
+    def finish(self, iid, out):
+        r = self.rows[iid - 1]
+        r.update(status=out.status, out=out, tokens=out.payload.get("tokens"), cost=out.payload.get("cost_cny_est"))
+
+    def reap_stale(self, minutes=10):
+        self.reaped += 1
+        return 0
+
+
+class ServiceTest(unittest.TestCase):
+    def svc(self, store, runner, now=NOW, **ic):
+        return Service(cfg(**ic), lambda: runner, store, now=lambda: now)
+
+    def test_slots(self):
+        self.assertEqual(patrol_slot(NOW, 5), NOW.replace(minute=5, second=0))
+        self.assertEqual(patrol_slot(NOW.replace(minute=4), 5), NOW.replace(hour=9, minute=5, second=0))
+        self.assertEqual(next_patrol(NOW, 5), NOW.replace(hour=11, minute=5, second=0))
+
+    def test_budget_cap_skips(self):
+        st = FakeStore(spent=10.0)
+
+        class R:
+            def patrol(self, *a, **k):
+                raise AssertionError("超上限不应运行")
+        iid, out = self.svc(st, R()).patrol("st-lab-01")
+        self.assertEqual(out.status, "skipped")
+        self.assertEqual(st.rows[0]["status"], "skipped")
+        self.assertIn("软上限", out.payload["summary"])
+
+    def test_run_timeout_recorded_failed(self):
+        st = FakeStore()
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                time.sleep(3)
+                return RunOutcome("ok", {"tokens": 1})
+        s = self.svc(st, R(), run_timeout_s=0.2)
+        s.grace_s = 0.1                     # 运行器 deadline = 整体超时 − grace；守护线程在整体超时整点判超时
+        t = time.monotonic()
+        iid, out = s.run_job("st-lab-01", "patrol", "manual", NOW, NOW, "patrol", "st-lab-01", NOW)
+        self.assertEqual(out.status, "failed")
+        self.assertIn("超时", out.error)
+        self.assertEqual(st.rows[0]["status"], "failed")
+        self.assertLess(time.monotonic() - t, 0.6)
+
+    def test_crash_recorded_failed(self):
+        st = FakeStore()
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                raise RuntimeError("boom")
+        iid, out = self.svc(st, R()).patrol("st-lab-01")
+        self.assertEqual(out.status, "failed")
+        self.assertIn("boom", out.error)
+
+    def test_due_jobs_once_per_slot_no_retry(self):
+        st = FakeStore()
+        runs = []
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                runs.append(now)
+                return RunOutcome("failed", {"tokens": 0}, error="模型超时")
+
+            def daily_report(self, site, day, deadline_s):
+                runs.append(day)
+                return RunOutcome("ok", {"tokens": 0})
+        s = self.svc(st, R(), now=NOW, patrol_every_hours=1)
+        self.assertEqual(s.tick(), 2)       # 当前时段巡检 + 昨天日报（10:05 已过 07:00）
+        self.assertEqual(s.tick(), 0)       # 失败也占位：不重试
+        self.assertEqual({r["kind"] for r in st.rows}, {"patrol", "daily_report"})
+        self.assertEqual(runs[1], date(2026, 11, 13))
+        p = next(r for r in st.rows if r["kind"] == "patrol")
+        self.assertEqual(p["period_start"], NOW.replace(hour=9, minute=5, second=0))
+
+    def test_finish_failure_not_retried_every_minute(self):
+        st = FakeStore()
+        st.finish = lambda *a: (_ for _ in ()).throw(RuntimeError("db down"))
+        runs = []
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                runs.append(1)
+                return RunOutcome("ok", {"tokens": 0})
+
+            def daily_report(self, site, day, deadline_s):
+                runs.append(2)
+                return RunOutcome("ok", {"tokens": 0})
+        s = self.svc(st, R())
+        s.tick()
+        s.tick()
+        self.assertEqual(sorted(runs), [1, 2])
+        self.assertEqual(st.reaped, 2)            # 每轮先把遗留 running 标 failed
+
+    def test_claim_before_run_no_double_run(self):
+        """两个进程同一时段：占位抢不到的那个不跑（不花钱）。"""
+        st = FakeStore()
+        runs = []
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                runs.append(1)
+                self.seen = [r["status"] for r in st.rows]
+                return RunOutcome("ok", {"tokens": 0})
+        r = R()
+        a, b = self.svc(st, r), self.svc(st, r)
+        a.patrol("st-lab-01", "schedule", NOW.replace(minute=5, second=0))
+        iid, out = b.patrol("st-lab-01", "schedule", NOW.replace(minute=5, second=0))
+        self.assertEqual(runs, [1])
+        self.assertIsNone(iid)
+        self.assertEqual(r.seen, ["running"])     # 跑的时候已经占位
+        self.assertEqual(st.rows[0]["status"], "ok")
+
+    def test_timeout_keeps_spent_tokens(self):
+        st = FakeStore()
+
+        class R:
+            usage = {"prompt_tokens": 0, "completion_tokens": 0}
+            cancelled = False
+
+            def patrol(self, site, now, deadline_s):
+                self.usage.update(prompt_tokens=9000, completion_tokens=500, model_calls=1)
+                time.sleep(2)
+                return RunOutcome("ok", {"tokens": 1})
+
+            def cancel(self):
+                self.cancelled = True
+        r = R()
+        s = self.svc(st, r, run_timeout_s=0.3)
+        iid, out = s.patrol("st-lab-01")
+        self.assertEqual(out.status, "failed")
+        self.assertTrue(r.cancelled)
+        self.assertEqual(st.rows[0]["tokens"], 9500)
+        self.assertGreater(st.rows[0]["cost"], 0)
+
+    def test_three_hour_grid(self):
+        self.assertEqual(patrol_slot(NOW, 5, 3), NOW.replace(hour=9, minute=5, second=0))
+        self.assertEqual(patrol_slot(NOW.replace(hour=9, minute=4), 5, 3), NOW.replace(hour=6, minute=5, second=0))
+        self.assertEqual(patrol_slot(NOW.replace(hour=0, minute=2), 5, 3),
+                         (NOW - timedelta(days=1)).replace(hour=21, minute=5, second=0))
+        self.assertEqual(next_patrol(NOW, 5, 3), NOW.replace(hour=12, minute=5, second=0))
+        self.assertEqual(next_patrol(NOW.replace(hour=22, minute=0), 5, 3),
+                         (NOW + timedelta(days=1)).replace(hour=0, minute=5, second=0))
+        st = FakeStore()
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                return RunOutcome("ok", {"tokens": 0})
+
+            def daily_report(self, site, day, deadline_s):
+                return RunOutcome("ok", {"tokens": 0})
+        s = self.svc(st, R(), now=NOW.replace(hour=11, minute=30), patrol_every_hours=3)
+        s.tick()
+        p = next(r for r in st.rows if r["kind"] == "patrol")
+        self.assertEqual((p["period_start"], p["period_end"]),
+                         (NOW.replace(hour=6, minute=5, second=0), NOW.replace(hour=9, minute=5, second=0)))
+        self.assertEqual(s.next_wake(NOW.replace(hour=11, minute=30)), NOW.replace(hour=12, minute=5, second=0))
+
+    def test_before_daily_time_no_report(self):
+        st = FakeStore()
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                return RunOutcome("ok", {"tokens": 0})
+        s = self.svc(st, R(), now=NOW.replace(hour=6, minute=30), patrol_every_hours=1)
+        self.assertEqual([j[0] for j in s.due_jobs(s.now())], ["patrol"])
+        self.assertEqual(s.next_wake(NOW.replace(hour=6, minute=30)), NOW.replace(hour=7, minute=0, second=0))
+
+
+class ApiHelpersTest(unittest.TestCase):
+    def test_today_counts_dedup_by_key(self):
+        import newco.api  # noqa: F401  先导入 api（api_ai 挂在它上面）
+        from newco.api_ai import _today_counts, next_patrol_at
+        ps = [{"id": 1, "created_at": "2026-11-14T09:05", "status": "ok",
+               "findings": [{"key": "leak", "level": "待改进", "title": "a"}, {"key": "starts", "level": "正常", "title": "b"}]},
+              {"id": 2, "created_at": "2026-11-14T10:05", "status": "ok",
+               "findings": [{"key": "leak", "level": "提示", "title": "a2"}, {"key": "stop_pressure_high", "level": "提示", "title": "c"}]},
+              {"id": 3, "created_at": "2026-11-14T11:05", "status": "failed", "findings": []}]
+        c = _today_counts(ps)
+        self.assertEqual((c["attention"], c["normal"], c["improve"], c["failed"], c["patrols"]), (2, 1, 0, 1, 3))
+        self.assertEqual(next_patrol_at(NOW, 5), NOW.replace(hour=11, minute=5, second=0))
+        self.assertEqual(next_patrol_at(NOW, 5, 3), NOW.replace(hour=12, minute=5, second=0))
+        self.assertEqual(next_patrol_at(NOW.replace(hour=23, minute=0), 5, 3),
+                         (NOW + timedelta(days=1)).replace(hour=0, minute=5, second=0))
+
+    def test_runs_spanning_window_start_kept(self):
+        import newco.api  # noqa: F401
+        from newco.api_ai import runs_from_transitions
+        # 窗口前已在运行，窗口内 100 停、200 启、300 停、400 启（未停）
+        r = runs_from_transitions([(10, True, True), (100, False, True), (200, True, False), (300, False, True),
+                                   (400, True, False)], 0)
+        self.assertEqual(r, [{"start_ms": 0, "end_ms": 100, "in_progress": True}, {"start_ms": 200, "end_ms": 300},
+                             {"start_ms": 400, "end_ms": None, "open_end": True}])
+        # 窗口前已在运行、整窗一直在跑
+        self.assertEqual(runs_from_transitions([(5, True, True)], 0),
+                         [{"start_ms": 0, "end_ms": None, "in_progress": True, "open_end": True}])
+        # 第一条就是停机 → 运行跳变：算启动
+        self.assertEqual(runs_from_transitions([(5, True, False), (50, False, True)], 0), [{"start_ms": 5, "end_ms": 50}])
+        # 窗口前停机、首条也停机：没有段
+        self.assertEqual(runs_from_transitions([(5, False, False), (70, True, False)], 0),
+                         [{"start_ms": 70, "end_ms": None, "open_end": True}])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class InternalHttpCookieTest(unittest.TestCase):
+    def test_secure_cookie_sent_over_internal_http(self):
+        """云端 agent 走 http://api:8000：会话 cookie 带 Secure，cookie jar 不会回传，要自己放请求头。"""
+        import os
+
+        import httpx
+
+        from newco.agent.tools.platform_api import PlatformAPI
+        seen = []
+
+        def handler(req):
+            if req.url.path == "/api/auth/login":
+                return httpx.Response(200, json={}, headers={"set-cookie": "newco_session=tok123; Path=/; HttpOnly; Secure"})
+            seen.append(req.headers.get("cookie"))
+            return httpx.Response(200, json={"ok": 1})
+        os.environ["T_U"], os.environ["T_P"], os.environ["T_URL"] = "ai-agent", "pw", "http://api:8000"
+        api = PlatformAPI(PlatformCfg(base_url="https://x", user_env="T_U", password_env="T_P", base_url_env="T_URL"),
+                          transport=httpx.MockTransport(handler))
+        self.assertEqual(str(api.client.base_url), "http://api:8000")
+        self.assertEqual(api.get("/api/runs"), {"ok": 1})
+        self.assertEqual(seen, ["newco_session=tok123"])
