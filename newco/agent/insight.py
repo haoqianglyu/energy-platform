@@ -815,6 +815,7 @@ class InsightRunner:
                       Call("get_history", {"site": site, "points": [c_cfg["pressure_point"]], "start": d0, "end": end,
                                            "bucket": "1h", "max_rows": 24}, "罐压曲线", rng)]
         self._run_calls(calls, deadline)
+        _clip_alarm_result(next((c for c in calls if c.label == "告警记录"), None), tu.parse_local(d0), tu.parse_local(end))
         patrols = []
         if self.store is not None:
             try:
@@ -923,6 +924,25 @@ def _basis(calls: list[Call]) -> list[dict]:
     return out
 
 
+def _clip_alarm_result(call, t0: datetime, t1: datetime) -> None:
+    """日报：告警明细的持续时长裁剪到当天区间（跨日告警只算当天那段），by_rule 按裁剪后重算 → 模型事实表里的时长也是当天的。"""
+    if call is None or not call.ok or not isinstance(call.result, dict):
+        return
+    r = dict(call.result)
+    items, by_rule = [], {}
+    for a in r.get("items") or []:
+        a = {**a, "duration_s": round(_clipped_s(a, t0, t1))}
+        items.append(a)
+        b = by_rule.setdefault(a.get("rule"), {"count": 0, "total_duration_s": 0})
+        b["count"] += 1
+        b["total_duration_s"] += a["duration_s"]
+    r["items"] = items
+    if r.get("by_rule") is not None:
+        r["by_rule"] = by_rule
+        r["by_rule_note"] = "按返回的明细统计，时长已裁剪到统计区间"
+    call.result = r
+
+
 def _clipped_s(a: dict, t0: datetime | None, t1: datetime | None) -> float:
     """告警持续时长裁剪到 [t0, t1)（跨日的只算当天那段；进行中的算到 t1）。没有区间 / 时间解析失败 → 原 duration_s。"""
     try:
@@ -995,11 +1015,11 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
                      "total_duration_s": 0, "first": a.get("start")}
                 review.append(g)
             g["count"] += 1
-            g["total_duration_s"] += _clipped_s(a, t0, t1)
+            g["total_duration_s"] += a.get("duration_s") or 0     # daily_report 已按区间裁剪（_clip_alarm_result）
         active = sum(1 for a in items if a.get("active"))
         total = al.result.get("total")
         gw_items = [a for a in items if a.get("rule") in ("网关离线", "gateway_offline")]
-        off, n_off = sum(_clipped_s(a, t0, t1) for a in gw_items), len(gw_items)
+        off, n_off = sum(a.get("duration_s") or 0 for a in gw_items), len(gw_items)
         span = max(1.0, (t1 - t0).total_seconds()) if t0 and t1 else 86400.0
         src = "get_alarms"
         note = f" · 仅按前 {len(items)} 条明细统计" if total is not None and total > len(items) else ""

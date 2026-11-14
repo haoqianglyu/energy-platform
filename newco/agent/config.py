@@ -52,7 +52,7 @@ class InsightCfg:
     """云端 AI 巡检 + 日报（newco/agent/insight.py、service.py）。"""
     sites: list = field(default_factory=lambda: ["st-lab-01"])   # 启用的站（一期只有实验台；模拟站先不启用）
     tenant: str = "t-demo"            # 站点所属租户（站 code 只在租户内唯一，写结果按 tenant + code 定位）
-    patrol_every_hours: int = 3       # 每几小时巡检一次（从当地 0 点起；3 → 00:05、03:05 … 21:05；11-14 为省百炼免费额度从 1 改 3）
+    patrol_every_hours: int = 1       # 每几小时巡检一次（从当地 0 点起对齐；1 = 每小时 HH:05；3 → 00:05、03:05 … 21:05）
     patrol_minute: int = 5            # 巡检在整点后第几分钟
     daily_at: str = "07:00"           # 每天这个时刻出前一日日报（站本地时间）
     run_timeout_s: float = 180        # 单次巡检 / 日报整体超时

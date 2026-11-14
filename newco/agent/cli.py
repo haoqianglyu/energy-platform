@@ -3,7 +3,7 @@
   python -m newco.agent chat [--verbose]        # 交互模式，保留上下文；/reset 清空，/quit 退出
   python -m newco.agent patrol --site st-lab-01 --now [--dry-run]     # 立即巡检一次（手动，记 trigger=manual）
   python -m newco.agent daily --site st-lab-01 [--date 2026-11-14] [--dry-run]   # 出某天日报（缺省昨天）
-  python -m newco.agent serve                   # 调度（compose 服务 agent）：每 3 小时（00:05、03:05 …）巡检、每天 07:00 日报
+  python -m newco.agent serve                   # 调度（compose 服务 agent）：每小时 :05 巡检（insight.patrol_every_hours）、每天 07:00 日报
 环境变量：DASHSCOPE_API_KEY（模型），NEWCO_API_USER / NEWCO_API_PASSWORD（平台只读账号），NEWCO_PLATFORM_URL（覆盖平台地址），
 DB_USER / DB_PASSWORD（写 agent_insight，patrol / daily 不带 --dry-run 时）。
 """

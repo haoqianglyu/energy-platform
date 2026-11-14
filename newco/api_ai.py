@@ -219,11 +219,26 @@ def ai_feedback(site: str, body: FeedbackBody, request: Request):
 # 运行 = 功率 ≥ stop_ratio × 额定（实验台 0.6 kW × 5% = 30 W；24 V 电源常驻约 14 W 低于阈值），启动 = 相邻样本 停机 → 运行。
 # =====================================================================
 def runs_from_transitions(rows: list[tuple], t0_ms: int) -> list[dict]:
-    """rows = [(时间 ms, 本样本运行?, 上一样本运行? | None)]：窗口内第一条样本 + 之后每个跳变。
-    窗口前（cap 秒内）已在运行 → 从窗口起点开一段 in_progress（不算本窗口的启动）；窗口内首条就在运行而前面没数据 → 同样 in_progress。
-    最后一段没停 → open_end。"""
+    """rows = [(时间 ms, 本样本运行?, 上一样本运行? | None[, 与上一样本间隔超过 cap?, 上一样本时间 ms])]：
+    窗口内第一条样本 + 之后每个跳变 + 每个断数后的第一条样本。
+    - 窗口前（cap 秒内）已在运行 → 从窗口起点开一段 in_progress（不算本窗口的启动）；窗口内首条就在运行而前面没数据 → 同样 in_progress。
+    - 断数（相邻样本间隔 > cap）不跨缺数拼接：运行段在断数前最后一个样本处结束（gap_after）；断数后仍在运行的另起一段 after_gap
+      （和诊断 machine_window 一致：停机 → 运行才算启动，断数前后都在运行不算）。
+    - 最后一段没停 → open_end。"""
     out, cur = [], None
-    for i, (t, on, prev) in enumerate(rows):
+    for i, row in enumerate(rows):
+        t, on, prev = row[0], row[1], row[2]
+        gap, prev_t = (row[3], row[4]) if len(row) > 3 else (False, None)
+        if gap:
+            if cur is not None:
+                cur.update(end_ms=prev_t, gap_after=True)
+                out.append(cur)
+                cur = None
+            if on and prev is False:
+                cur = {"start_ms": t, "end_ms": None}
+            elif on:
+                cur = {"start_ms": t, "end_ms": None, "after_gap": True}
+            continue
         if i == 0 and prev is True:        # 窗口起点正在运行（窗口前已开始）
             if on:
                 cur = {"start_ms": t0_ms, "end_ms": None, "in_progress": True}
@@ -267,14 +282,16 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
         rows = c.execute(
             "WITH s AS (SELECT time, value >= %(thr)s AS on_ FROM telemetry WHERE point_id = %(pid)s AND quality = 'GOOD' "
             "  AND time >= %(t0)s - make_interval(secs => %(cap)s) AND time < %(t1)s), "
-            "z AS (SELECT time, on_, lag(on_) OVER (ORDER BY time) AS prev FROM s) "
-            "SELECT time, on_, prev FROM z WHERE time >= %(t0)s "
-            "  AND (prev IS DISTINCT FROM on_ OR time = (SELECT min(time) FROM s WHERE time >= %(t0)s)) ORDER BY time",
+            "z AS (SELECT time, on_, lag(on_) OVER (ORDER BY time) AS prev, lag(time) OVER (ORDER BY time) AS prev_t FROM s) "
+            "SELECT time, on_, prev, coalesce(time - prev_t > make_interval(secs => %(cap)s), false), prev_t FROM z "
+            "WHERE time >= %(t0)s AND (prev IS DISTINCT FROM on_ OR time - prev_t > make_interval(secs => %(cap)s) "
+            "  OR time = (SELECT min(time) FROM s WHERE time >= %(t0)s)) ORDER BY time",
             {"thr": thr, "pid": m["p_pid"], "t0": t0, "t1": t1, "cap": cap}).fetchall()
     tz = ZoneInfo(st["tz"])
     ms_ = lambda t: int(t.timestamp() * 1000)  # noqa: E731
-    out_runs = runs_from_transitions([(ms_(t), on, prev) for t, on, prev in rows], ms_(t0))
-    starts = [r for r in out_runs if not r.get("in_progress")]
+    out_runs = runs_from_transitions([(ms_(t), on, prev, gap, ms_(pt) if pt else None) for t, on, prev, gap, pt in rows],
+                                     ms_(t0))
+    starts = [r for r in out_runs if not r.get("in_progress") and not r.get("after_gap")]
     by_hour: dict[str, int] = {}
     for r in starts:
         h = datetime.fromtimestamp(r["start_ms"] / 1000, tz).strftime("%m-%d %H:00")

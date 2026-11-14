@@ -441,8 +441,7 @@ python -m unittest tests.test_agent                                   # 假模�
 **决定（11-14 技术负责人）：agent 先在云端（杭州）跑，不上树莓派、暂不部署大模型中转 llm-relay。** 中转代码（`newco/llm_relay.py`、
 `98-llm.sql`）保留，compose 里放在单独 profile `llm-relay`，默认不拉起；`migrate.sh` 在 `COMPOSE_PROFILES` 不含 `llm-relay` 时跳过 98-llm.sql。
 
-- 调度（`newco/agent/service.py`）：每 **3 小时**（`insight.patrol_every_hours`，从 0 点起 00:05、03:05 … 21:05，11-14 为省百炼免费额度
-  从每小时改为 3 小时）对 `agent.yaml:insight.sites`（一期只有 st-lab-01）巡检；每天 **07:00** 出前一日日报。
+- 调度（`newco/agent/service.py`）：每小时 **HH:05**（间隔可配 `insight.patrol_every_hours`，默认 1，从 0 点起对齐，如 3 → 00:05、03:05 … 21:05）对 `agent.yaml:insight.sites`（一期只有 st-lab-01）巡检；每天 **07:00** 出前一日日报。
   **先占位再跑**：开始时插 `status=running`（调度产出每个时段唯一，`agent_insight_sched_uniq`）→ 两个进程不会重复跑 / 重复花钱，
   失败也占位 → 不重试；重启后只补当前时段；遗留 running 超过 10 分钟标 failed。单次整体超时 180 s（运行器 170 s 收尾，
   模型客户端 `max_retries=0`，到 180 s 守护线程判超时并取消）；超时 / 输出不合格 / 崩溃都记已花的 token 和费用。
@@ -451,7 +450,7 @@ python -m unittest tests.test_agent                                   # 假模�
 - 取数：工具经内网直连 `http://api:8000`（`NEWCO_PLATFORM_URL`），只读平台账号 **ai-agent**（viewer，只授权 st-lab-01，`99-agent.sql`；
   密码 `.env` 的 `AGENT_API_PASSWORD`，seed-test-users.sh 写哈希）。结果写 `agent_insight`，库账号 **newco_agent** 只能写这张表（`AGENT_DB_PASSWORD`）。
   百炼 key（`DASHSCOPE_API_KEY`）只注入 agent 容器。
-- 结构化输出（`newco/agent/insight.py`）：代码预取固定一组工具（总览、今日 / 近 3 h 启停分析、24 h 告警、泄漏、节能）→ 数字整理成事实表 F1…、
+- 结构化输出（`newco/agent/insight.py`）：代码预取固定一组工具（总览、今日 / 近 N h（= 巡检间隔）启停分析、24 h 告警、泄漏、节能）→ 数字整理成事实表 F1…、
   节省候选 S1… → 模型只写 summary / title / cause / suggestion，证据引用 F 编号、节省引用 S 编号 → **数值由代码按编号从工具结果填**；
   文字里的每个数字再和工具结果比对（容差按小数位；kW↔W、MPa↔kPa、s↔min 视为一致），对不上让模型改写一次（不带上下文），仍不对标
   `checks.unverified_numbers`；同单位比对时有效数字不能比工具值少（最多要求 3 位：12.4% 写 12% 不算对）。网关 > 5 min 无上报 → `stale_data`（不调模型）。

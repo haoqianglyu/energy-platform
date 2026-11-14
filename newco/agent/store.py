@@ -86,6 +86,16 @@ class Store:
                 (outcome.status, Jsonb(json.loads(json.dumps(p, ensure_ascii=False, default=str))), int(p.get("tokens") or 0),
                  float(p.get("cost_cny_est") or 0), p.get("model"), outcome.duration_s, outcome.error, iid))
 
+    def add_usage(self, iid: int, tokens: int, cost: float, usage: dict) -> None:
+        """超时后迟到的模型回复：补记 token / 费用（只增不减，不改状态）。"""
+        from psycopg.types.json import Jsonb
+
+        with self._conn() as c:
+            c.execute("UPDATE agent_insight SET tokens = GREATEST(tokens, %s), cost_cny_est = GREATEST(cost_cny_est, %s), "
+                      "payload = payload || jsonb_build_object('tokens', GREATEST(tokens, %s), 'usage', %s::jsonb, "
+                      "  'late_usage', true) WHERE id = %s",
+                      (tokens, cost, tokens, Jsonb(usage), iid))
+
     def insert(self, site: str, kind: str, trigger: str, period_start: datetime, period_end: datetime, outcome) -> int | None:
         """一步写完（claim + finish）。调度产出同一时段已有记录 → 不写，返回 None。"""
         iid = self.claim(site, kind, trigger, period_start, period_end)

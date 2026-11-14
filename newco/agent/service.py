@@ -1,6 +1,6 @@
 """云端 AI 巡检调度（compose 服务 agent：python -m newco.agent serve）。
 
-- 每 patrol_every_hours 小时（默认 3，从当地 0 点起：00:05、03:05 … 21:05）对 insight.sites 里的每个站巡检一次；每天 {daily_at}（默认 07:00）出前一日日报。
+- 每 patrol_every_hours 小时（默认 1 = 每小时 HH:05；从当地 0 点起对齐，3 → 00:05、03:05 … 21:05）对 insight.sites 里的每个站巡检一次；每天 {daily_at}（默认 07:00）出前一日日报。
 - 先占位再跑：开始时插 status=running（调度产出按时段唯一，agent_insight_sched_uniq → 两个进程不会重复跑、不重复花钱），
   结束后更新成 ok / failed / stale_data / skipped。已有记录（含失败）就不再跑 → 失败不重试，不会重试风暴；
   进程重启后只补当前这一个时段（当前小时的巡检、昨天的日报），不补更早的；遗留 running 超过 10 分钟标 failed。
@@ -59,6 +59,7 @@ class Service:
             return None, RunOutcome("skipped", {"site": site, "kind": kind, "status": "skipped", "summary": "该时段已有记录",
                                                 "findings": [], "basis": [], "tokens": 0, "cost_cny_est": 0})
         out = None
+        finished = threading.Event()
         try:
             spent = self.store.spent_today(site)
             if spent >= self.ic.daily_cap_cny:
@@ -68,7 +69,7 @@ class Service:
                                              "tokens": 0, "cost_cny_est": 0, "status": "skipped"})
                 log.warning("%s %s skipped: budget %.2f >= %.2f", site, kind, spent, self.ic.daily_cap_cny)
             else:
-                out = self._execute(site, kind, fn_name, *args)
+                out = self._execute(site, kind, fn_name, *args, iid=iid, finished=finished)
         except Exception as e:  # noqa: BLE001  预算查询等出错：占位行也要收尾
             log.exception("%s %s failed before run", site, kind)
             out = self._failed(site, kind, f"内部错误：{type(e).__name__}: {e}", "内部错误", {}, None, 0.0)
@@ -76,13 +77,38 @@ class Service:
             if out is None:
                 out = self._failed(site, kind, "内部错误：未产出结果", "内部错误", {}, None, 0.0)
             try:
-                self.store.finish(iid, out)
-            except Exception:  # noqa: BLE001  写不进去：留 running，10 分钟后由 reap_stale 标 failed
-                log.exception("%s %s id %s finish failed", site, kind, iid)
-                raise
+                self._finish_retry(iid, out)
+            finally:
+                finished.set()
         log.info("%s %s %s → %s (id %s, %s tokens, ¥%s, %.1f s)", site, kind, trigger, out.status, iid,
                  out.payload.get("tokens"), out.payload.get("cost_cny_est"), out.duration_s)
         return iid, out
+
+    def _finish_retry(self, iid: int, out: RunOutcome, attempts: int = 3) -> None:
+        """写结果（已付费的结果不能因为库短暂抖动丢掉）：同一行重试几次，不重跑模型。仍失败 → 留 running，10 分钟后标 failed。"""
+        for i in range(attempts):
+            try:
+                self.store.finish(iid, out)
+                return
+            except Exception:  # noqa: BLE001
+                log.exception("id %s finish failed (attempt %d/%d)", iid, i + 1, attempts)
+                if i + 1 < attempts:
+                    self.sleep(2.0 * (i + 1))
+        raise RuntimeError(f"id {iid} 结果写库失败")
+
+    def _late_usage(self, iid, runner, finished: threading.Event) -> None:
+        """超时后迟到返回的模型请求也花了钱：等失败记录写完，再把运行器账本里的 token / 费用补记上（只增不减，状态仍是 failed）。"""
+        if iid is None or runner is None or not hasattr(self.store, "add_usage"):
+            return
+        finished.wait(60)
+        u = dict(getattr(runner, "usage", None) or {})
+        if not u.get("prompt_tokens") and not u.get("completion_tokens"):
+            return
+        try:
+            tokens = int(u.get("prompt_tokens") or 0) + int(u.get("completion_tokens") or 0)
+            self.store.add_usage(iid, tokens, cost_cny(u, self.ic), u)
+        except Exception:  # noqa: BLE001
+            log.exception("id %s late usage update failed", iid)
 
     def _failed(self, site, kind, reason, error_kind, usage, model, duration_s) -> RunOutcome:
         """失败结果：已发生的 token / 费用照记（usage 来自运行器的实时账本）。"""
@@ -95,7 +121,8 @@ class Service:
                                      "cost_cny_est": cost_cny(u, self.ic), "duration_s": duration_s},
                           usage=u, error=reason[:300], duration_s=duration_s)
 
-    def _execute(self, site: str, kind: str, fn_name: str, *args) -> RunOutcome:
+    def _execute(self, site: str, kind: str, fn_name: str, *args, iid: int | None = None,
+                 finished: threading.Event | None = None) -> RunOutcome:
         """在线程里跑运行器；整体 run_timeout_s 到点就判超时（运行器自己的 deadline 提前 grace_s 收尾），
         超时后通知运行器取消（不再发新的模型 / 工具请求），迟到的结果丢弃。"""
         box: dict = {}
@@ -117,6 +144,8 @@ class Service:
                         runner.close()
                     except Exception:  # noqa: BLE001
                         pass
+                if box.get("abandoned"):
+                    self._late_usage(iid, runner, finished or threading.Event())
 
         t0 = time.monotonic()
         th = threading.Thread(target=work, name=f"agent-{kind}-{site}", daemon=True)
@@ -128,6 +157,7 @@ class Service:
         usage = dict(getattr(runner, "usage", None) or {})
         model = getattr(getattr(runner, "model", None), "name", None)
         if th.is_alive():
+            box["abandoned"] = True
             if runner is not None and hasattr(runner, "cancel"):
                 try:
                     runner.cancel()

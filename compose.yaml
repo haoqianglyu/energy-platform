@@ -96,7 +96,7 @@ services:
       db: { condition: service_healthy }
     mem_limit: 300m
 
-  # 云端 AI 巡检 + 日报（newco/agent/service.py）：内置调度，每 3 小时（00:05、03:05 … 21:05，insight.patrol_every_hours）巡检启用的站、每天 07:00 出前一日日报（config/agent.yaml:insight）。
+  # 云端 AI 巡检 + 日报（newco/agent/service.py）：内置调度，每小时 :05（insight.patrol_every_hours 可改间隔）巡检启用的站、每天 07:00 出前一日日报（config/agent.yaml:insight）。
   # 工具经内网直连 api:8000（不走公网），只读平台账号 ai-agent；结果写 agent_insight（库账号 newco_agent，只能写这张表）。
   # 百炼 key 只注入这一个容器（llm-relay 暂缓）；不用 :? 必填插值——缺 key 时巡检记 failed，其他服务照常。
   # 手动：docker compose exec agent python -m newco.agent patrol --site st-lab-01 --now ；daily --site st-lab-01 [--date 2026-11-14]

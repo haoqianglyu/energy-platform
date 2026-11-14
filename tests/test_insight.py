@@ -394,6 +394,9 @@ class DailyAlarmTest(unittest.TestCase):
         k = {x["key"]: x for x in out.payload["kpis"]}
         self.assertEqual(k["gateway_online_pct"]["value"], round(100 * (1 - 3600 / 86400), 1))
         self.assertEqual(out.payload["alarm_review"][0]["total_duration_s"], 3600)
+        self.assertEqual(r.reg and out.payload["alarm_review"][0]["count"], 1)
+        prompt = m.calls[0]["messages"][-1]["content"]
+        self.assertNotIn('"duration_s":7200', prompt)           # 事实表里的时长也裁剪过
 
     def test_alarm_stats_from_db(self):
         """有库：用 SQL 聚合（不受明细 50 条上限影响）。"""
@@ -452,7 +455,7 @@ class FakeStore:
 
 class ServiceTest(unittest.TestCase):
     def svc(self, store, runner, now=NOW, **ic):
-        return Service(cfg(**ic), lambda: runner, store, now=lambda: now)
+        return Service(cfg(**ic), lambda: runner, store, now=lambda: now, sleep=lambda s: None)
 
     def test_slots(self):
         self.assertEqual(patrol_slot(NOW, 5), NOW.replace(minute=5, second=0))
@@ -576,6 +579,43 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(st.rows[0]["tokens"], 9500)
         self.assertGreater(st.rows[0]["cost"], 0)
 
+    def test_late_usage_recorded_after_timeout(self):
+        st = FakeStore()
+        st.add_usage = lambda iid, tokens, cost, u: st.rows[iid - 1].update(tokens=max(st.rows[iid - 1]["tokens"], tokens))
+
+        class R:
+            usage = {"prompt_tokens": 0, "completion_tokens": 0}
+
+            def patrol(self, site, now, deadline_s):
+                time.sleep(0.5)
+                self.usage.update(prompt_tokens=11000, completion_tokens=0)   # 迟到的回复
+                return RunOutcome("ok", {"tokens": 11000})
+        s = self.svc(st, R(), run_timeout_s=0.2)
+        iid, out = s.patrol("st-lab-01")
+        self.assertEqual(st.rows[0]["tokens"], 0)
+        deadline = time.monotonic() + 3
+        while st.rows[0]["tokens"] == 0 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual((st.rows[0]["tokens"], st.rows[0]["status"]), (11000, "failed"))
+
+    def test_finish_retried_same_row(self):
+        st = FakeStore()
+        real, n = st.finish, []
+
+        def flaky(iid, out):
+            n.append(1)
+            if len(n) < 2:
+                raise RuntimeError("db blip")
+            real(iid, out)
+        st.finish = flaky
+
+        class R:
+            def patrol(self, site, now, deadline_s):
+                return RunOutcome("ok", {"tokens": 5})
+        s = Service(cfg(), lambda: R(), st, now=lambda: NOW, sleep=lambda x: None)
+        iid, out = s.patrol("st-lab-01")
+        self.assertEqual((len(n), st.rows[0]["status"], len(st.rows)), (2, "ok", 1))
+
     def test_three_hour_grid(self):
         self.assertEqual(patrol_slot(NOW, 5, 3), NOW.replace(hour=9, minute=5, second=0))
         self.assertEqual(patrol_slot(NOW.replace(hour=9, minute=4), 5, 3), NOW.replace(hour=6, minute=5, second=0))
@@ -598,6 +638,8 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual((p["period_start"], p["period_end"]),
                          (NOW.replace(hour=6, minute=5, second=0), NOW.replace(hour=9, minute=5, second=0)))
         self.assertEqual(s.next_wake(NOW.replace(hour=11, minute=30)), NOW.replace(hour=12, minute=5, second=0))
+        self.assertEqual(self.svc(FakeStore(), R()).every_h, 1)     # 默认每小时
+        self.assertEqual(InsightCfg().patrol_every_hours, 1)
 
     def test_before_daily_time_no_report(self):
         st = FakeStore()
@@ -639,6 +681,11 @@ class ApiHelpersTest(unittest.TestCase):
                          [{"start_ms": 0, "end_ms": None, "in_progress": True, "open_end": True}])
         # 第一条就是停机 → 运行跳变：算启动
         self.assertEqual(runs_from_transitions([(5, True, False), (50, False, True)], 0), [{"start_ms": 5, "end_ms": 50}])
+        # 断数（10 → 3600 之间没样本）：不跨缺数拼接；断数后仍在运行另起 after_gap 段，不算启动
+        self.assertEqual(runs_from_transitions([(10, True, False, False, 9), (3600, True, True, True, 10),
+                                                (3700, False, True, False, 3699)], 0),
+                         [{"start_ms": 10, "end_ms": 10, "gap_after": True},
+                          {"start_ms": 3600, "end_ms": 3700, "after_gap": True}])
         # 窗口前停机、首条也停机：没有段
         self.assertEqual(runs_from_transitions([(5, False, False), (70, True, False)], 0),
                          [{"start_ms": 70, "end_ms": None, "open_end": True}])

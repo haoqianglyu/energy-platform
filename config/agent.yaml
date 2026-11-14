@@ -36,7 +36,7 @@ loop:
 insight:
   sites: [st-lab-01]               # 启用的站（一期只启用实验台；冷站 / 模拟站先不启用）。新增站还要给平台账号 ai-agent 授权（99-agent.sql）
   tenant: t-demo                   # 站点所属租户（code 只在租户内唯一；写结果按 tenant + code 定位站）
-  patrol_every_hours: 3            # 每 3 小时巡检一次（从 0 点起 00:05、03:05 … 21:05；11-14 为省百炼免费额度从每小时改为 3 小时）
+  patrol_every_hours: 1            # 每几小时巡检一次（从 0 点起对齐）：1 = 每小时 HH:05；要省额度可改 3（00:05、03:05 … 21:05）
   patrol_minute: 5                 # 整点后第 5 分钟
   daily_at: "07:00"                # 每天 07:00 出前一日日报
   run_timeout_s: 180               # 单次整体超时 3 分钟；失败记 failed，不重试

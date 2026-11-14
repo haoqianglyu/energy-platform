@@ -152,7 +152,7 @@ def build(api, sites: dict) -> list[Tool]:
             rr, rr_err = None, str(e)
         if rr is not None:
             runs = [{"start": r["start_ms"], "end": r["end_ms"]} for r in rr.get("runs") or []
-                    if not r.get("in_progress")]
+                    if not r.get("in_progress") and not r.get("after_gap")]
             starts_n, per_hour = int(rr["starts"]), dict(rr.get("starts_by_hour") or {})
             run_s, covered_s, kwh = float(rr["run_s"]), float(rr["good_s"]), float(rr["kwh"])
             in_progress = any(r.get("in_progress") for r in rr.get("runs") or [])
