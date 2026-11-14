@@ -42,6 +42,7 @@ services:
       - ./deploy/db/init/90-generic.sql:/docker-entrypoint-initdb.d/90-generic.sql:ro
       - ./deploy/db/init/95-telemetry-1m.sql:/docker-entrypoint-initdb.d/95-telemetry-1m.sql:ro
       - ./deploy/db/init/97-chiller-station.sql:/docker-entrypoint-initdb.d/97-chiller-station.sql:ro
+      - ./deploy/db/init/98-llm.sql:/docker-entrypoint-initdb.d/98-llm.sql:ro
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -93,6 +94,20 @@ services:
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m
+
+  # 大模型中转（薄版，newco/llm_relay.py）：网关令牌 → 百炼 qwen-plus。同一镜像、单进程（限额 / 并发计数在进程内存）。
+  # 百炼 key 只注入这一个容器；不用 :? 必填插值——缺 key 时只有 relay 回 502，其他服务照常。Caddy 把 /v1/* 转过来，不发布端口。
+  llm-relay:
+    <<: *app
+    command: ["uvicorn", "newco.llm_relay:app", "--host", "0.0.0.0", "--port", "8001", "--no-access-log"]
+    environment:
+      DB_USER: newco_llm
+      DB_PASSWORD: ${LLM_DB_PASSWORD:-}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      LLM_DAILY_CNY: ${LLM_DAILY_CNY:-}        # 临时覆盖每站每日上限（元），平时留空 = config/llm.yaml
+    depends_on:
+      db: { condition: service_healthy }
+    mem_limit: 150m
 
   caddy:
     build:   # 含前端构建（web/ → /srv/dist）；国内机在 .env 里设 NPM_REGISTRY（npmmirror）

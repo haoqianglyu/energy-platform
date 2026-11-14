@@ -1,0 +1,25 @@
+# 大模型中转 llm-relay 配置（薄版，技术负责人 11-14 审定；方案 docs/platform-plan/大模型中转方案.md v1.1 的子集）
+# 只用一个模型：请求里的 model 写什么都映射到 model（无代号路由 / 降级 / 站点覆盖）。改完重建镜像、重启 llm-relay 生效。
+# 百炼 key 不在这里：服务器 /opt/newco/.env 的 DASHSCOPE_API_KEY，只注入 llm-relay 容器。
+upstream:
+  # 百炼兼容模式，北京地域。启动时校验：https + 精确主机名 dashscope.aliyuncs.com + 路径 /compatible-mode/v1，不跟随重定向
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+model: qwen-plus
+# 估算费用用（元 / 百万 token）：百炼价目表 qwen-plus 北京、输入 ≤128k 档、非思考模式，2026-11-14 核对；以阿里云账单为准
+price_cny_per_mtok: { in: 0.8, out: 2.0 }
+max_out: 2000              # 单次输出 token 上限；请求里 max_tokens 超过它回 400（不悄悄改小）
+default_max_tokens: 1500   # 请求没写 max_tokens 时用它（也用于预占最坏花费）
+quota:
+  daily_cny: 10            # 每站每日金额软上限（站时区 0 点重置）；超限 429。临时调整：.env 设 LLM_DAILY_CNY 后重建 llm-relay
+enabled_stations: [st-lab-01]   # 只有这些站的网关令牌能用；站移出后已签令牌立即 403
+timeouts:
+  connect_s: 5
+  first_event_s: 40        # 流式：等上游第一个事件；非流式：并入 total_s
+  idle_s: 30               # 流式：两个事件之间
+  total_s: 90              # 整次调用（网关侧 SDK 超时要略大于它）
+limits:
+  max_body_kb: 256
+  max_messages: 80
+  global_concurrency: 8    # 全局对百炼最多并发；排队 5 s 仍满回 429
+  per_gateway_concurrency: 1
+  auth_fail_per_min: 20    # 同一 IP 每分钟鉴权失败超过这个数 → 429（不查库）

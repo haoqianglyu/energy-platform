@@ -2,12 +2,15 @@
 #   杭州（主）iot.cosyhome.com.cn / 121.196.41.234（阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
 # Caddy 自动签发 Let's Encrypt 证书（HTTP-01 / TLS-ALPN-01，证书在 caddydata 卷）。
 #   /api/*        → api
+#   /v1/*         → llm-relay（大模型中转，网关令牌鉴权；不压缩、不缓冲，SSE 流式逐事件下发；请求体 ≤ 256 KB）
 #   其他          → 前端构建产物（/srv/dist；SPA 回退到 index.html）
 #   /verify.html  → 第 1 周链路验证页
 # 直接用 IP 访问 http 会跳转到域名。
 {$SITE_DOMAIN} {
 	# 动态响应（/api）现压兜底；静态文件优先发构建时预压好的 .br / .gz（见 file_server precompressed）
-	encode zstd gzip
+	# /v1/*（大模型中转）不压缩：压缩缓冲会让 SSE「卡住再一次吐出」
+	@compressible not path /v1/*
+	encode @compressible zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
@@ -15,6 +18,14 @@
 	}
 	handle /api/* {
 		reverse_proxy api:8000
+	}
+	handle /v1/* {
+		request_body {
+			max_size 256KB
+		}
+		reverse_proxy llm-relay:8001 {
+			flush_interval -1
+		}
 	}
 	# 带 hash 的构建产物：一年强缓存；缺文件直接 404（不回退 index.html，免得旧 chunk 地址被当 HTML 永久缓存）
 	handle /assets/* {
