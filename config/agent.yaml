@@ -1,0 +1,49 @@
+# 现场能效 agent（newco/agent）配置。密钥一律不写这里，只写「从哪个环境变量读」。
+#
+# 换模型 / 接平台中转：只改 model.base_url（+ model.model / api_key_env），代码不动。
+#   百炼直连（一期开发）：https://dashscope.aliyuncs.com/compatible-mode/v1 + qwen-plus + DASHSCOPE_API_KEY
+#   平台中转（大模型中转方案 v1.1）：https://iot.cosyhome.com.cn/v1 + 代号 smart / fast + NEWCO_GW_TOKEN
+model:
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  model: qwen-plus
+  api_key_env: DASHSCOPE_API_KEY
+  temperature: 0.2
+  max_tokens: 1500
+  timeout_s: 60            # 单次模型请求
+  max_retries: 1           # SDK 自带重试（连接错误 / 429 / 5xx）
+  parallel_tool_calls: true
+  extra_body:              # 透传给兼容接口的厂商参数；中转白名单不认的字段这里要删
+    enable_thinking: false
+
+platform:
+  base_url: https://iot.cosyhome.com.cn
+  user_env: NEWCO_API_USER          # 只读账号即可（viewer / lab），admin 能看全部站
+  password_env: NEWCO_API_PASSWORD
+  timeout_s: 30
+  default_site: st-lab-01
+
+loop:
+  max_turns: 8              # 模型调用轮数上限（含最后的总结轮）
+  tool_timeout_s: 40        # 单个工具
+  total_timeout_s: 240      # 一次提问整体
+  max_tool_result_chars: 6000      # 单个工具结果回填给模型的上限（超出截断并注明）
+  max_context_chars: 40000         # 对话总字符超过此值 → 把较早的工具结果替换成摘要占位
+  keep_recent_tool_results: 4      # 截断时最近 N 个工具结果保留原文
+
+# 计算类工具的站点参数（只在这里配了的站能用计算工具；其余站只能查数）
+sites:
+  st-lab-01:
+    kind: start_stop_compressor     # 启停式（压力开关），不是加卸载
+    compressor: dlx-c1
+    power_point: meter-c1:p_total   # 电表后还有 24 V 电源约 14 W 常驻
+    pressure_point: ai8-lab:p_tank
+    atm_point: env-1:p_atm_kpa
+    rated_kw: 0.6
+    run_kw_threshold: 0.2           # 功率 > 此值算运行（常驻约 0.014 kW，运行 0.55–0.6 kW）
+    volume_l: 12.4                  # 储气罐 12 L（铭牌）+ 管路约 0.4 L（估算）
+    start_mpa: 0.5                  # 压力开关（铭牌约值）
+    stop_mpa: 0.8
+    frequent_starts_per_h: 12       # 与平台告警规则 cycles_high 同一阈值
+    no_use_window: "00:30-05:30"    # 无用气时段（站本地时间），保压掉压法用
+    price_cny_per_kwh: 0.75         # 与平台诊断同口径
+    hours_per_year: 6000

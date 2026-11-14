@@ -412,3 +412,25 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
   **清除**：只删预灌的 `sh scripts/sim-history.sh purge st-chiller-01 --backfill-only --yes`；删某时刻之前本站全部模拟数据（含实时模拟、诊断、告警）
   `sh scripts/sim-history.sh purge st-chiller-01 --before 2026-12-01T00:00+08:00 --yes`。不要冷站时：`.env` 的 COMPOSE_PROFILES 不变，`docker compose stop simulator-chiller collector-chiller`。
 - 权限：按组织授权。admin 全部；east（华东一厂 + 二厂）可见；**viewer 的范围是「华东一厂」整个分厂 → 也能看到冷站**（按工厂授权的现有逻辑，未改）。
+
+## 现场能效 agent（newco/agent，11-14 初版）
+
+自研轻量 agent（不用 LangChain / Agents SDK）：OpenAI 兼容 Chat Completions + tool calling 循环，模型默认百炼 qwen-plus，
+工具全部只读、经平台 HTTP API 取数（不直连数据库），只给建议、不动设备。配置 `config/agent.yaml`；换模型 / 改走平台中转只改 `model.base_url`。
+
+```bash
+# 依赖：openai httpx pyyaml（不进 api 镜像）；Python ≥ 3.10
+export DASHSCOPE_API_KEY=$(security find-generic-password -s chitu-bailian-newco-agent-key -w)   # 百炼业务空间 newco-agent-dev，只授权 qwen-plus
+export NEWCO_API_USER=lab NEWCO_API_PASSWORD=…        # 平台账号（只读即可）
+python -m newco.agent ask "实验台空压机今天运行怎么样？" --verbose   # --verbose：每步工具调用 / 耗时 / token；--trace f.json 存轨迹
+python -m newco.agent chat -v                                         # 交互模式（/reset、/quit）
+python scripts/agent-smoke.py out.md                                  # 5 个问题冒烟，输出 Markdown
+python -m unittest tests.test_agent                                   # 假模型 / 假 API 单元测试
+```
+
+| 模块 | 内容 |
+|---|---|
+| `loop.py` | 最大轮数（最后一轮 tool_choice=none 强制总结）、单工具超时、整体超时、错误 / 坏 JSON / schema 不符回填给模型、同参调用复用、单结果截断、上下文超限时旧工具结果换占位 → 再丢最早历史 |
+| `tools/data.py` | list_sites、get_site_overview（/api/realtime + /api/overview）、get_realtime、get_history（/api/history，客户端再聚合 ≤ 120 行）、get_alarms |
+| `tools/compressor.py` | analyze_compressor_runs（启动次数 / 每小时 / 占空比 / 电量）、estimate_leak（夜间保压掉压法泄漏 + 打压法排气量与 kWh/m³ + 年泄漏电费）；参数在 `agent.yaml:sites`，目前只有 st-lab-01 |
+| `tools/base.py` | 注册表；参数 schema 必须 `additionalProperties: false`；`kind: control` 的工具执行前必须过 `SafetyGate.check`，默认 DenyAll（一期没有任何控制工具） |
