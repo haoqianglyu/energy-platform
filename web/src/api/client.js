@@ -133,11 +133,3 @@ export const getAiPatrols = (site, date) => request(`${sp(site)}/patrols?${qs({ 
 
 // ---------- 代理商管理（只给平台管理员；后端非管理员 403）：直接 request()，错误由页面显示 ----------
 const jpost = (method, body) => ({ method, timeoutMs: 10000, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) })
-/** GET /api/admin/agents → {agents: [{id, code, name, region, stations, users}], stations: [{id, code, name, agent_id, tenant, org_unit}]} */
-export const getAgents = () => request('/admin/agents', { timeoutMs: 8000 })
-export const createAgent = (a) => request('/admin/agents', jpost('POST', a))
-export const updateAgent = (id, a) => request(`/admin/agents/${encodeURIComponent(id)}`, jpost('PATCH', a))
-export const attachStation = (id, sid) => request(`/admin/agents/${encodeURIComponent(id)}/stations/${encodeURIComponent(sid)}`, jpost('PUT'))
-export const detachStation = (id, sid) => request(`/admin/agents/${encodeURIComponent(id)}/stations/${encodeURIComponent(sid)}`, jpost('DELETE'))
-/** POST /api/admin/agents/{id}/users {login, display_name, password} → 新建 agent_admin 账号（只授权该代理商） */
-export const createAgentUser = (id, u) => request(`/admin/agents/${encodeURIComponent(id)}/users`, jpost('POST', u))
