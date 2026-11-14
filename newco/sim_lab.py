@@ -28,7 +28,7 @@
   meter_silent / ai8_silent / thp_silent: true   从站不应答（通信超时）
 
 运行：python -m newco.sim_lab [config/site-lab.yaml]
-环境：SIM_SPEED、SIM_STATE_PATH、SIM_FAULTS_PATH、MQTT_HOST/PORT、UG65_MQTT_USER、UG65_MQTT_PASSWORD
+环境：SIM_BIND（监听地址，缺省 0.0.0.0；树莓派上 127.0.0.1）、SIM_SPEED、SIM_STATE_PATH、SIM_FAULTS_PATH、MQTT_HOST/PORT、UG65_MQTT_USER、UG65_MQTT_PASSWORD
 """
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ async def plug_server(port: int, b: Bench):
             await writer.drain()
         finally:
             writer.close()
-    srv = await asyncio.start_server(handle, "0.0.0.0", port)
+    srv = await asyncio.start_server(handle, os.environ.get("SIM_BIND", "0.0.0.0"), port)
     log.info("plug http on :%d", port)
     return srv
 
@@ -431,7 +431,7 @@ async def main_async(path: str):
         await StartAsyncSerialServer(context=devices, port=lst["port"], framer=FramerType.RTU,
                                      baudrate=int(lst.get("baudrate", 9600)), bytesize=8, parity="N", stopbits=1)
     else:
-        await StartAsyncTcpServer(context=devices, address=("0.0.0.0", int(lst.get("port", 5021))), framer=FramerType.RTU)
+        await StartAsyncTcpServer(context=devices, address=(os.environ.get("SIM_BIND", "0.0.0.0"), int(lst.get("port", 5021))), framer=FramerType.RTU)
     task.cancel()
 
 

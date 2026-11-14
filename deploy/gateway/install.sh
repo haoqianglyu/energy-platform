@@ -1,0 +1,401 @@
+#!/bin/sh
+# 边缘网关一键安装（树莓派 5，Raspberry Pi OS Lite 64-bit，Bookworm / Trixie）。幂等：重复执行只补齐缺的、更新程序，
+# 不覆盖已有的配置和密码（要改配置加 --reconfigure）。
+#
+# 用法（在树莓派上，从程序包目录执行；开发机上用 deploy/gateway/push.sh 一步完成「拷程序 + 执行本脚本」）：
+#   sudo sh deploy/gateway/install.sh [选项]
+#     --gateway-id ID        缺省 gw-lab-01（= MQTT 账号）
+#     --site CODE            缺省 st-lab-01
+#     --site-config FILE     缺省 config/site-lab.yaml（相对程序目录）
+#     --driver sim|rtu       缺省 sim（本机跑实验台模拟器）；rtu = 读真串口
+#     --rtu-port DEV         缺省 /dev/rs485-a（udev 固定名，见 --map-rs485）
+#     --mqtt-host HOST       缺省 iot.cosyhome.com.cn
+#     --mqtt-port PORT       缺省 8883
+#     --ca-file FILE         MQTT 服务器 CA（缺省用系统 CA；测试用自签证书时才需要）
+#     --mqtt-password-stdin  从标准输入读 MQTT 密码（push.sh 用这个，密码不进命令行 / shell 历史）
+#     --pip-index URL        缺省 https://mirrors.aliyun.com/pypi/simple/
+#     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）
+#     --map-rs485            只做一件事：把现在插着的 FT232 USB 转 485 按序列号固定成 /dev/rs485-a、/dev/rs485-b
+#     --no-start             装好但不启动服务
+#
+# 装了什么：
+#   /opt/newco-gateway/app       程序（newco/ + config/），每次执行覆盖
+#   /opt/newco-gateway/venv      Python 虚拟环境（requirements-gateway.txt 变了才重装）
+#   /etc/newco-gateway/          config.yaml、mqtt-password（云端账号）、local-mqtt-password、sim.env（640 root:newco-gw）
+#   /var/lib/newco-gateway/      buffer.db（断网补传缓存）、模拟器状态
+#   systemd：newco-gateway.service（开机自启、崩溃 5 s 后重启）、newco-sim-lab.service（driver=sim 时）
+#   本机 mosquitto：只听 127.0.0.1:1883（模拟 / 真 UG65 的 LoRa 上行 → 网关），账号 gw-local、ug65-lab-01
+#   journald 上限 200 MB / 30 天（日志轮转）；timesyncd 用阿里云 / 腾讯 NTP；时区 Asia/Shanghai
+set -eu
+
+GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
+MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0
+PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --gateway-id) GW_ID=$2; shift ;;
+    --site) SITE=$2; shift ;;
+    --site-config) SITE_CONFIG=$2; shift ;;
+    --driver) DRIVER=$2; shift ;;
+    --rtu-port) RTU_PORT=$2; shift ;;
+    --mqtt-host) MQTT_HOST=$2; shift ;;
+    --mqtt-port) MQTT_PORT=$2; shift ;;
+    --ca-file) CA_FILE=$2; shift ;;
+    --mqtt-password-stdin) PW_STDIN=1 ;;
+    --pip-index) PIP_INDEX=$2; shift ;;
+    --reconfigure) RECONFIGURE=1 ;;
+    --map-rs485) MAP_ONLY=1 ;;
+    --no-start) START=0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    *) echo "未知参数 $1（--help 看用法）" >&2; exit 2 ;;
+  esac
+  shift
+done
+case "$DRIVER" in sim|rtu) ;; *) echo "--driver 只能是 sim 或 rtu" >&2; exit 2 ;; esac
+
+say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
+[ "$(id -u)" = 0 ] || { echo "要用 root 执行：sudo sh $0 ..." >&2; exit 1; }
+
+SRC=$(cd "$(dirname "$0")/../.." && pwd)
+PREFIX=/opt/newco-gateway; ETC=/etc/newco-gateway; VAR=/var/lib/newco-gateway; SVC_USER=newco-gw
+
+# ---------------------------------------------------------------- RS485 固定设备名
+map_rs485() {
+  rules=/etc/udev/rules.d/99-newco-rs485.rules
+  n=0; tmp=$(mktemp)
+  echo "# newco：FT232 USB 转 RS485 按序列号固定名字（install.sh --map-rs485 生成；改了插口不影响）" > "$tmp"
+  for dev in /dev/ttyUSB*; do
+    [ -e "$dev" ] || continue
+    serial=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_SERIAL_SHORT=//p')
+    vid=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_VENDOR_ID=//p')
+    pid=$(udevadm info -q property -n "$dev" | sed -n 's/^ID_MODEL_ID=//p')
+    [ -n "$serial" ] || { warn "$dev 没有序列号，跳过"; continue; }
+    name=rs485-$(echo abcdefgh | cut -c$((n + 1)))
+    echo "SUBSYSTEM==\"tty\", ATTRS{idVendor}==\"$vid\", ATTRS{idProduct}==\"$pid\", ATTRS{serial}==\"$serial\", SYMLINK+=\"$name\", GROUP=\"dialout\", MODE=\"0660\"" >> "$tmp"
+    say "$dev（$vid:$pid 序列号 $serial）→ /dev/$name"
+    n=$((n + 1))
+  done
+  if [ "$n" = 0 ]; then warn "没有发现 /dev/ttyUSB*（USB 转 485 没插？dmesg | tail 看看）"; rm -f "$tmp"; return 0; fi
+  install -m 644 "$tmp" "$rules"; rm -f "$tmp"
+  udevadm control --reload-rules && udevadm trigger --subsystem-match=tty
+  sleep 1; ls -l /dev/rs485-* 2>/dev/null || true
+  say "已写 $rules。请在两只转换器上贴标签（rs485-a / rs485-b，按上面的序列号）"
+}
+if [ "$MAP_ONLY" = 1 ]; then map_rs485; exit 0; fi
+
+# ---------------------------------------------------------------- 系统检查
+. /etc/os-release
+say "系统：$PRETTY_NAME，$(uname -m)，内核 $(uname -r)"
+[ "$(uname -m)" = aarch64 ] || warn "不是 64 位系统（$(uname -m)），建议用 Raspberry Pi OS Lite 64-bit"
+case "${VERSION_CODENAME:-}" in bookworm|trixie|forky) ;; *) warn "未验证的系统版本 ${VERSION_CODENAME:-?}（按 Bookworm 处理）" ;; esac
+[ -f "$SRC/newco/gateway.py" ] || { echo "在 $SRC 下没找到 newco/gateway.py：请从程序包目录执行" >&2; exit 1; }
+
+# ---------------------------------------------------------------- apt
+PKGS="python3 python3-venv python3-pip sqlite3 mosquitto mosquitto-clients ca-certificates"
+missing=""
+for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+if [ -n "$missing" ]; then
+  say "安装系统包：$missing"
+  apt-get update -q
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q $missing
+else
+  say "系统包已齐"
+fi
+
+# ---------------------------------------------------------------- 时区 / 对时
+if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Asia/Shanghai ]; then
+  timedatectl set-timezone Asia/Shanghai && say "时区设为 Asia/Shanghai"
+fi
+if systemctl list-unit-files chrony.service >/dev/null 2>&1 && systemctl is-enabled chrony >/dev/null 2>&1; then
+  mkdir -p /etc/chrony/sources.d
+  printf 'server ntp.aliyun.com iburst\nserver ntp.tencent.com iburst\npool cn.pool.ntp.org iburst\n' > /etc/chrony/sources.d/newco.sources
+  chronyc reload sources >/dev/null 2>&1 || systemctl restart chrony
+  say "chrony 加了阿里云 / 腾讯 NTP"
+else
+  mkdir -p /etc/systemd/timesyncd.conf.d
+  conf=/etc/systemd/timesyncd.conf.d/newco.conf
+  want='[Time]
+NTP=ntp.aliyun.com ntp.tencent.com ntp1.aliyun.com
+FallbackNTP=cn.pool.ntp.org 0.debian.pool.ntp.org'
+  if [ "$(cat "$conf" 2>/dev/null)" != "$want" ]; then
+    echo "$want" > "$conf"
+    systemctl restart systemd-timesyncd || true
+    say "timesyncd 改用阿里云 / 腾讯 NTP"
+  fi
+  timedatectl set-ntp true || true
+fi
+
+# ---------------------------------------------------------------- 日志轮转（journald）
+mkdir -p /etc/systemd/journald.conf.d
+jconf=/etc/systemd/journald.conf.d/newco.conf
+jwant='[Journal]
+SystemMaxUse=200M
+SystemMaxFileSize=20M
+MaxRetentionSec=30day'
+if [ "$(cat "$jconf" 2>/dev/null)" != "$jwant" ]; then
+  echo "$jwant" > "$jconf"; systemctl restart systemd-journald; say "journald：最多 200 MB / 30 天"
+fi
+
+# ---------------------------------------------------------------- 用户 / 目录
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  useradd --system --home-dir "$VAR" --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
+  say "建系统用户 $SVC_USER"
+fi
+usermod -a -G dialout "$SVC_USER"     # 读 /dev/ttyUSB*
+install -d -m 755 "$PREFIX"
+install -d -m 750 -o root -g "$SVC_USER" "$ETC"
+install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR"
+
+# ---------------------------------------------------------------- 程序
+say "安装程序到 $PREFIX/app"
+rm -rf "$PREFIX/app.new"
+mkdir -p "$PREFIX/app.new"
+cp -R "$SRC/newco" "$SRC/config" "$PREFIX/app.new/"
+cp "$SRC/requirements-gateway.txt" "$PREFIX/app.new/"
+find "$PREFIX/app.new" -name __pycache__ -type d -prune -exec rm -rf {} +
+OLD_HASH=$(cd "$PREFIX/app" 2>/dev/null && find newco config -type f | sort | xargs cat 2>/dev/null | sha256sum | cut -c1-12 || echo none)
+rm -rf "$PREFIX/app.old"; [ -d "$PREFIX/app" ] && mv "$PREFIX/app" "$PREFIX/app.old"
+mv "$PREFIX/app.new" "$PREFIX/app"
+NEW_HASH=$(cd "$PREFIX/app" && find newco config -type f | sort | xargs cat | sha256sum | cut -c1-12)
+[ "$OLD_HASH" = "$NEW_HASH" ] && CODE_CHANGED=0 || CODE_CHANGED=1
+say "程序版本 $NEW_HASH（$([ $CODE_CHANGED = 1 ] && echo 已更新 || echo 未变)）"
+
+REQ_HASH=$(sha256sum "$PREFIX/app/requirements-gateway.txt" | cut -c1-16)
+if [ ! -x "$PREFIX/venv/bin/python" ] || [ "$(cat "$PREFIX/venv/.req-hash" 2>/dev/null)" != "$REQ_HASH" ]; then
+  say "建 Python 虚拟环境并安装依赖（$PIP_INDEX）"
+  [ -x "$PREFIX/venv/bin/python" ] || python3 -m venv "$PREFIX/venv"
+  # PIP_CONFIG_FILE=/dev/null：不用 Raspberry Pi OS 自带的 piwheels 额外源（国内慢）
+  PIP_CONFIG_FILE=/dev/null "$PREFIX/venv/bin/pip" install -q --disable-pip-version-check -i "$PIP_INDEX" \
+    -r "$PREFIX/app/requirements-gateway.txt"
+  echo "$REQ_HASH" > "$PREFIX/venv/.req-hash"
+else
+  say "Python 依赖已是最新"
+fi
+"$PREFIX/venv/bin/python" -c "import paho.mqtt, pymodbus, yaml, serial" || { echo "依赖导入失败" >&2; exit 1; }
+"$PREFIX/venv/bin/python" -m compileall -q "$PREFIX/app/newco" >/dev/null   # 服务以只读文件系统运行，先编译好
+
+# ---------------------------------------------------------------- 密码
+umask 027
+rand() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+if [ "$PW_STDIN" = 1 ]; then
+  IFS= read -r pw || true
+  [ -n "$pw" ] || { echo "--mqtt-password-stdin：标准输入为空" >&2; exit 1; }
+  printf '%s' "$pw" > "$ETC/mqtt-password.tmp"; mv "$ETC/mqtt-password.tmp" "$ETC/mqtt-password"
+  say "已写云端 MQTT 密码（$ETC/mqtt-password）"
+elif [ ! -s "$ETC/mqtt-password" ]; then
+  if [ -t 0 ]; then
+    printf '云端 MQTT 密码（%s，服务器 .env 的 MQTT_GW_LAB_01_PASSWORD）：' "$GW_ID"; stty -echo; IFS= read -r pw; stty echo; echo
+    printf '%s' "$pw" > "$ETC/mqtt-password"
+  else
+    warn "还没有云端 MQTT 密码：写到 $ETC/mqtt-password 后 systemctl restart newco-gateway"
+    : > "$ETC/mqtt-password"
+  fi
+fi
+[ -s "$ETC/local-mqtt-password" ] || rand > "$ETC/local-mqtt-password"
+[ -s "$ETC/sim.env" ] || echo "UG65_MQTT_PASSWORD=$(rand)" > "$ETC/sim.env"
+chown root:"$SVC_USER" "$ETC/mqtt-password" "$ETC/local-mqtt-password" "$ETC/sim.env"
+chmod 640 "$ETC/mqtt-password" "$ETC/local-mqtt-password" "$ETC/sim.env"
+umask 022
+
+# ---------------------------------------------------------------- 本机 mosquitto（只听 127.0.0.1）
+say "配置本机 mosquitto（127.0.0.1:1883）"
+LOCAL_PW=$(cat "$ETC/local-mqtt-password")
+UG65_PW=$(sed -n 's/^UG65_MQTT_PASSWORD=//p' "$ETC/sim.env")
+tmpd=$(mktemp -d)
+cat > "$tmpd/newco.conf" <<EOF
+# newco 边缘网关（install.sh 生成）：LoRa 上行（UG65 / 模拟 UG65）→ 网关。只听本机；接真 UG65 时再加局域网 listener。
+listener 1883 127.0.0.1
+allow_anonymous false
+password_file /etc/mosquitto/newco.passwd
+acl_file /etc/mosquitto/newco.acl
+EOF
+cat > "$tmpd/newco.acl" <<EOF
+user gw-local
+topic read lora/+/uplink
+user ug65-lab-01
+topic write lora/ug65-lab-01/uplink
+EOF
+mosquitto_passwd -c -b "$tmpd/newco.passwd" gw-local "$LOCAL_PW" 2>/dev/null
+mosquitto_passwd -b "$tmpd/newco.passwd" ug65-lab-01 "$UG65_PW" 2>/dev/null
+mchanged=0
+# 密码文件每次生成的哈希加盐不同，不能直接比文件：按「账号 + 明文」的摘要判断要不要换
+PWH=$(printf 'gw-local:%s ug65-lab-01:%s' "$LOCAL_PW" "$UG65_PW" | sha256sum | cut -c1-16)
+if [ ! -f /etc/mosquitto/newco.passwd ] || [ "$(cat "$PREFIX/.local-pw-hash" 2>/dev/null)" != "$PWH" ]; then
+  install -m 600 -o mosquitto -g mosquitto "$tmpd/newco.passwd" /etc/mosquitto/newco.passwd; mchanged=1
+  echo "$PWH" > "$PREFIX/.local-pw-hash"
+fi
+if ! cmp -s "$tmpd/newco.acl" /etc/mosquitto/newco.acl; then
+  install -m 600 -o mosquitto -g mosquitto "$tmpd/newco.acl" /etc/mosquitto/newco.acl; mchanged=1
+fi
+if ! cmp -s "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; then install -m 644 "$tmpd/newco.conf" /etc/mosquitto/conf.d/newco.conf; mchanged=1; fi
+rm -rf "$tmpd"
+systemctl enable mosquitto >/dev/null 2>&1
+if [ "$mchanged" = 1 ] || ! systemctl is-active --quiet mosquitto; then systemctl restart mosquitto; fi
+systemctl is-active --quiet mosquitto || { journalctl -u mosquitto -n 20 --no-pager; echo "本机 mosquitto 没起来" >&2; exit 1; }
+
+# ---------------------------------------------------------------- 配置文件
+CFG=$ETC/config.yaml
+cat > "$CFG.new" <<EOF
+# 边缘网关配置（install.sh 生成；字段说明见程序包 deploy/gateway/config.example.yaml）
+# 改完：sudo systemctl restart newco-gateway
+gateway_id: $GW_ID
+site: $SITE
+site_config: $PREFIX/app/$SITE_CONFIG
+driver: $DRIVER                  # sim = 本机实验台模拟器；rtu = 真串口
+rtu:
+  port: $RTU_PORT
+mqtt:
+  host: $MQTT_HOST
+  port: $MQTT_PORT
+  tls: true
+  ca_file: "$CA_FILE"
+  username: $GW_ID
+  password_file: $ETC/mqtt-password
+  client_id: $GW_ID-edge
+local_broker:
+  host: 127.0.0.1
+  port: 1883
+  username: gw-local
+  password_file: $ETC/local-mqtt-password
+buffer:
+  path: $VAR/buffer.db
+  max_age_days: 7
+  max_mb: 1024
+  min_free_mb: 500
+uplink:
+  ack: app
+  ack_timeout_s: 30
+  backfill_rate: 200
+  batch_max: 60
+  max_inflight: 10
+time:
+  mode: auto
+  unsynced_hold_max_s: 900
+EOF
+if [ ! -f "$CFG" ]; then
+  mv "$CFG.new" "$CFG"; say "已写 $CFG"
+elif [ "$RECONFIGURE" = 1 ]; then
+  if ! cmp -s "$CFG" "$CFG.new" >/dev/null 2>&1; then
+    cp "$CFG" "$CFG.bak.$(date +%Y%m%d%H%M%S)"; mv "$CFG.new" "$CFG"; say "已重写 $CFG（旧的已备份）"
+  else rm -f "$CFG.new"; fi
+else
+  if ! cmp -s "$CFG" "$CFG.new" >/dev/null 2>&1; then
+    warn "$CFG 已存在且与本次参数不同，保留原文件（要按参数重写加 --reconfigure）："
+    diff "$CFG" "$CFG.new" | sed 's/^/    /' || true
+  fi
+  rm -f "$CFG.new"
+fi
+chown root:"$SVC_USER" "$CFG"; chmod 640 "$CFG"
+CUR_DRIVER=$(sed -n 's/^driver: *\([a-z]*\).*/\1/p' "$CFG")
+EFF_SITE_CONFIG=$(sed -n 's/^site_config: *\([^ #]*\).*/\1/p' "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
+
+# ---------------------------------------------------------------- systemd
+unit_changed=0
+write_unit() {  # $1 = 名字，内容从标准输入
+  t=$(mktemp); cat > "$t"
+  if ! cmp -s "$t" "/etc/systemd/system/$1"; then install -m 644 "$t" "/etc/systemd/system/$1"; unit_changed=1; fi
+  rm -f "$t"
+}
+write_unit newco-gateway.service <<EOF
+[Unit]
+Description=newco 边缘网关（采集 → 本地缓存 → MQTT/TLS 上云）
+Wants=network-online.target mosquitto.service
+After=network-online.target mosquitto.service time-sync.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=$SVC_USER
+Group=$SVC_USER
+SupplementaryGroups=dialout
+WorkingDirectory=$PREFIX/app
+Environment=PYTHONUNBUFFERED=1
+ExecStart=$PREFIX/venv/bin/python -m newco.gateway $CFG
+Restart=always
+RestartSec=5
+TimeoutStopSec=20
+# 加固：只有缓存目录可写
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=$VAR
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+write_unit newco-sim-lab.service <<EOF
+[Unit]
+Description=newco 实验台模拟器（RS485 从站 / 插座 / UG65 上行，只听 127.0.0.1；driver=sim 时用）
+After=network.target mosquitto.service
+Wants=mosquitto.service
+Before=newco-gateway.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=$SVC_USER
+Group=$SVC_USER
+WorkingDirectory=$PREFIX/app
+Environment=PYTHONUNBUFFERED=1 SIM_BIND=127.0.0.1 MQTT_HOST=127.0.0.1 MQTT_PORT=1883 UG65_MQTT_USER=ug65-lab-01
+Environment=SIM_STATE_PATH=$VAR/sim-state.json SIM_FAULTS_PATH=$VAR/faults.json
+EnvironmentFile=$ETC/sim.env
+ExecStart=$PREFIX/venv/bin/python -m newco.sim_lab $EFF_SITE_CONFIG
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=$VAR
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+# 便捷命令：newco-gw status | check | logs | fault ...
+cat > /usr/local/bin/newco-gw <<EOF
+#!/bin/sh
+# newco 边缘网关便捷命令（install.sh 生成）
+cd $PREFIX/app || exit 1
+case "\${1:-status}" in
+  status) sudo -u $SVC_USER $PREFIX/venv/bin/python -m newco.gateway status $CFG; systemctl --no-pager -o cat status newco-gateway | head -5 ;;
+  check)  sudo -u $SVC_USER $PREFIX/venv/bin/python -m newco.gateway check $CFG ;;
+  logs)   journalctl -u newco-gateway -u newco-sim-lab -f -n 50 ;;
+  fault)  shift; cd $PREFIX/app && sudo -u $SVC_USER env SIM_FAULTS_PATH=$VAR/faults.json $PREFIX/venv/bin/python -m newco.sim_lab fault "\$@" ;;
+  *) echo "用法：newco-gw status | check | logs | fault <k=v ...|clear|show>"; exit 2 ;;
+esac
+EOF
+chmod 755 /usr/local/bin/newco-gw
+[ "$unit_changed" = 1 ] && systemctl daemon-reload
+
+if [ "$CUR_DRIVER" = sim ]; then systemctl enable newco-sim-lab >/dev/null 2>&1
+else systemctl disable --now newco-sim-lab >/dev/null 2>&1 || true; fi
+systemctl enable newco-gateway >/dev/null 2>&1
+
+# 有 USB 转 485 且还没做固定名：顺手做
+if ls /dev/ttyUSB* >/dev/null 2>&1 && [ ! -f /etc/udev/rules.d/99-newco-rs485.rules ]; then map_rs485; fi
+
+# ---------------------------------------------------------------- 对时检查
+synced=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || echo unknown)
+say "当前时间 $(date '+%F %T %Z')，NTP 已同步：$synced"
+[ "$synced" = yes ] || warn "还没对上时：网关照常采集、先不上报（本地缓存），对上后按单调时钟校正时间再补传；树莓派无 RTC 电池，开机先用上次关机时间"
+
+# ---------------------------------------------------------------- 启动
+if [ "$START" = 1 ]; then
+  if [ "$CUR_DRIVER" = sim ]; then
+    if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || ! systemctl is-active --quiet newco-sim-lab; then systemctl restart newco-sim-lab; fi
+  fi
+  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
+    systemctl restart newco-gateway
+  fi
+  sleep 3
+  systemctl --no-pager -l status newco-gateway | head -12 || true
+  say "连通性自检："
+  /usr/local/bin/newco-gw check || warn "MQTT 连不上：看上面的错误（密码？8883 端口？服务器还没部署 TLS？）"
+else
+  say "已安装，未启动（--no-start）"
+fi
+say "完成。常用：newco-gw status（缓存积压）· newco-gw logs · sudo systemctl restart newco-gateway"

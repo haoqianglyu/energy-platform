@@ -1,0 +1,46 @@
+# 边缘网关配置（树莓派 /etc/newco-gateway/config.yaml；install.sh 按参数生成，可手改后 systemctl restart newco-gateway）
+# 缺省值见 newco/gateway.py 的 DEFAULTS；这里写出来的是常改的项。
+gateway_id: gw-lab-01                 # = MQTT 账号名 = 云端 gateway.id
+site: st-lab-01                       # 校验用：必须等于站点配置里的 gateway.site
+site_config: /opt/newco-gateway/app/config/site-lab.yaml   # 点表 / 站点配置（随程序发布）
+
+# 驱动预设：
+#   sim  本机跑 newco-sim-lab（实验台模拟器，127.0.0.1:5021 RTU-over-TCP、:5022 插座）+ 本机 mosquitto 收模拟 UG65 上行
+#        → 数据和云端 simulator-lab / collector-lab 一致（同一份代码、同一份 site-lab.yaml）
+#   rtu  真串口：rs485-a 读 rtu.port（/dev/rs485-a 是 udev 按 FT232 序列号做的固定名，也可直接写 /dev/ttyUSB0）；
+#        小米插座先不接；LoRa 仍从本机 mosquitto 收（UG65 推到这里）
+driver: sim
+rtu:
+  port: /dev/rs485-a
+
+mqtt:                                 # 云端 broker（杭州）
+  host: iot.cosyhome.com.cn
+  port: 8883
+  tls: true
+  ca_file: ""                         # 空 = 系统 CA（服务器用的是 Let's Encrypt 证书）
+  username: gw-lab-01
+  password_file: /etc/newco-gateway/mqtt-password
+  client_id: gw-lab-01-edge           # 和云端模拟网关（client_id gw-lab-01）不同，避免互踢
+
+local_broker:                         # 本机 mosquitto（只听 127.0.0.1；接 UG65 时再加局域网 listener）
+  host: 127.0.0.1
+  port: 1883
+  username: gw-local
+  password_file: /etc/newco-gateway/local-mqtt-password
+
+buffer:                               # 断网补传缓存
+  path: /var/lib/newco-gateway/buffer.db
+  max_age_days: 7                     # 先到为准：7 天 / 1 GB / 磁盘剩余 < 500 MB → 丢最旧的并记 gap
+  max_mb: 1024
+  min_free_mb: 500
+
+uplink:
+  ack: app                            # app = 等 ingest 入库后的应用层 ACK 才删缓存；puback = 只认 broker 收到（旧 ingest 兼容）
+  ack_timeout_s: 30                   # 发出后多久没确认就重发（原样，走 telemetry/backfill）
+  backfill_rate: 200                  # 补传限速（条/s）
+  batch_max: 60                       # 补传每批最多条数
+  max_inflight: 10                    # 补传在途（未确认）批次上限
+
+time:
+  mode: auto                          # auto（查内核 NTP 同步状态）/ assume_synced
+  unsynced_hold_max_s: 900            # 连上云端 15 min 仍未对时 → 带 UNSYNCED 标记照发

@@ -1,9 +1,22 @@
 """ingest：订阅 MQTT telemetry → 同一事务写 ingest_batch（去重）+ telemetry → 提交后才回 PUBACK。
 
 去重（方案 3.5）：ingest_batch 主键 (gateway, session, seq_from)。批次已存在就跳过写入，
-直接确认。所以 broker 重投、网关重发都不会产生重复行。
-MQTT 用 manual_ack：数据库提交之后才对 broker 回 PUBACK；ingest 在提交前崩溃，
-持久会话会在重连后重投（第 2 周再加发往网关的应用层 ACK 主题）。
+直接确认。所以 broker 重投、网关重发都不会产生重复行。另外按「测点 + 样本时间」去重：
+  - 实时主题 .../telemetry：内存里记每个测点最近写入的时间，同一时刻不重复写；推送型（LoRa）比已写入还旧的丢弃。
+  - 补传主题 .../telemetry/backfill（边缘网关断网补传、超时重发）：按批次时间范围查库，(point, time) 已存在的跳过。
+MQTT 用 manual_ack：数据库提交之后才对 broker 回 PUBACK；ingest 在提交前崩溃，持久会话会在重连后重投。
+应用层 ACK（方案 v2 §3.4）：提交后（或判定为重复后）向 v1/{tenant}/{site}/{gw}/ack 发
+  {"session", "acked": [[seq_from, seq_to]], "status": "ok" | "dup" | "rejected"}，
+边缘网关收到才删本地缓存。网关未登记 / 主题与登记不符、会话冲突时不回 ACK（网关继续缓存，之后重发）。
+
+安全校验（管理平台架构设计 §2.6 缺口 ③）：
+  - 主题里的 {tenant}/{site}/{gateway} 必须与库里登记一致；payload.gateway 必须等于主题里的网关。
+  - 设备必须归这个网关采（device.gateway_id = 网关），否则该设备的测点丢弃并告警（防止一个网关冒写别的网关的设备）。
+  - 网关 / 设备校验结果缓存 CACHE_TTL_S 秒后重查（网关迁站、换绑后最多这么久生效）。
+  - 同一网关同时只认一个采集会话（混跑保护）：另一个 session 在 SESSION_LOCK_S 内还在发实时数据时，新 session 的
+    批次不写、不回 ACK——防止云端模拟网关和树莓派同时写同一站点。旧会话停发 SESSION_LOCK_S 后新会话接管，
+    它积压的数据走补传，按 (测点, 时间) 去重，不会和旧会话已写入的时刻重叠。
+  - 样本时间比服务器时间超前 FUTURE_TOL_S 以上的整条样本丢弃（网关钟错）。
 """
 from __future__ import annotations
 
@@ -13,7 +26,7 @@ import os
 import sys
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 import paho.mqtt.client as mqtt
 import psycopg
@@ -21,26 +34,47 @@ from psycopg.conninfo import make_conninfo
 
 log = logging.getLogger("ingest")
 
-SUB_TOPICS = [("v1/+/+/+/telemetry", 1), ("v1/+/+/+/status", 1)]
+SUB_TOPICS = [("v1/+/+/+/telemetry", 1), ("v1/+/+/+/telemetry/backfill", 1), ("v1/+/+/+/status", 1)]
+CACHE_TTL_S = 120
+SESSION_LOCK_S = 30
+FUTURE_TOL_S = 300
 
 
 class BadMessage(Exception):
-    pass
+    """格式错误 / 越权：确认掉并回 ACK status=rejected（网关不再重发）。"""
+
+
+class NotRegistered(Exception):
+    """网关未登记或挂错站：不回应用层 ACK，网关继续缓存。"""
+
+
+class Conflict(Exception):
+    """同一网关另一个会话正在发数据（混跑）。"""
 
 
 class Store:
-    def __init__(self, conninfo: str):
+    def __init__(self, conninfo: str, clock=time.monotonic):
         self.conninfo = conninfo
+        self.clock = clock
         self.conn: psycopg.Connection | None = None
         self.point_ids: dict[tuple, int] = {}
         self.gateways: dict[str, tuple[str, str]] = {}
         self.unknown_devices: set[tuple] = set()
         self.last_ts: dict[int, datetime] = {}   # 每个测点最近写入的样本时间（推送型按样本时间去重）
+        self.sessions: dict[str, tuple[str, float]] = {}   # 网关 → (当前会话, 最近一次收到实时数据的时刻)
+        self.cache_at = clock()
 
     def _connect(self) -> psycopg.Connection:
         if self.conn is None or self.conn.closed:
             self.conn = psycopg.connect(self.conninfo, autocommit=True)
         return self.conn
+
+    def _expire(self) -> None:
+        if self.clock() - self.cache_at > CACHE_TTL_S:
+            self.point_ids.clear()
+            self.gateways.clear()
+            self.unknown_devices.clear()
+            self.cache_at = self.clock()
 
     def check_gateway(self, tenant: str, site: str, gw: str) -> None:
         """主题里的 {tenant}/{site}/{gateway} 必须和数据库登记一致（网关挂在哪个站）。"""
@@ -50,22 +84,37 @@ class Store:
             "SELECT g.tenant_id, s.code FROM gateway g JOIN station s ON s.id = g.station_id WHERE g.id = %s",
             (gw,)).fetchone()
         if row is None or tuple(row) != (tenant, site):
-            raise BadMessage(f"gateway {gw} not registered under {tenant}/{site} (db: {row})")
+            raise NotRegistered(f"gateway {gw} not registered under {tenant}/{site} (db: {row})")
         self.gateways[gw] = (tenant, site)
 
-    def point_id(self, tenant, site, dev, key, unit) -> int | None:
-        """按 tenant + 站 code + 设备 code 找设备，测点不存在则登记。设备未登记返回 None（丢弃该点并告警）。"""
-        k = (tenant, site, dev, key)
+    def check_session(self, gw: str, session: str, live: bool) -> None:
+        """混跑保护：同一网关只认一个正在发实时数据的会话。旧会话静默 SESSION_LOCK_S 后新会话接管。"""
+        now = self.clock()
+        cur = self.sessions.get(gw)
+        if cur is None or cur[0] == session or now - cur[1] > SESSION_LOCK_S:
+            if cur is not None and cur[0] != session and live:
+                log.warning("gateway %s: session %s takes over from %s", gw, session, cur[0])
+            if live or cur is None or cur[0] == session:
+                self.sessions[gw] = (session, now if live or cur is None else cur[1])
+            return
+        raise Conflict(f"gateway {gw}: session {session} conflicts with active session {cur[0]} "
+                       f"(seen {now - cur[1]:.0f}s ago) — two gateway instances share one identity")
+
+    def point_id(self, tenant, site, gw, dev, key, unit) -> int | None:
+        """按 tenant + 站 code + 设备 code 找设备，测点不存在则登记。设备未登记、或不归这个网关采 → None（丢弃该点并告警）。"""
+        k = (tenant, site, gw, dev, key)
         if k in self.point_ids:
             return self.point_ids[k]
+        if (tenant, site, gw, dev) in self.unknown_devices:
+            return None
         conn = self._connect()  # 测点登记单独提交，避免批次回滚后缓存里留下不存在的 id
         row = conn.execute(
-            "SELECT d.id FROM device d JOIN station s ON s.id = d.station_id "
+            "SELECT d.id, d.gateway_id FROM device d JOIN station s ON s.id = d.station_id "
             "WHERE s.tenant_id = %s AND s.code = %s AND d.code = %s", (tenant, site, dev)).fetchone()
-        if row is None:
-            if (tenant, site, dev) not in self.unknown_devices:
-                log.warning("device %s/%s/%s not registered, dropping its points", tenant, site, dev)
-                self.unknown_devices.add((tenant, site, dev))
+        if row is None or row[1] != gw:
+            log.warning("device %s/%s/%s %s, dropping its points from %s", tenant, site, dev,
+                        "not registered" if row is None else f"belongs to gateway {row[1]}", gw)
+            self.unknown_devices.add((tenant, site, gw, dev))
             return None
         conn.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s,%s,%s,%s) "
                      "ON CONFLICT DO NOTHING", (tenant, row[0], key, unit))
@@ -75,29 +124,67 @@ class Store:
         self.point_ids[k] = pid
         return pid
 
-    def write_batch(self, tenant: str, site: str, gw: str, msg: dict) -> str:
+    def existing(self, pids: set, t0: datetime, t1: datetime) -> set:
+        """pids = {(point_id, time)}。"""
+        """补传去重：库里已有的 (point_id, time)。"""
+        if not pids:
+            return set()
+        # 只查候选的 (point, time) 本身，不把时间范围内的全部历史读出来（Codex 审 3）
+        pts = sorted(pids)
+        rows = self._connect().execute(
+            "SELECT t.point_id, t.time FROM telemetry t JOIN unnest(%s::int[], %s::timestamptz[]) AS c(pid, ts) "
+            "ON t.point_id = c.pid AND t.time = c.ts WHERE t.time BETWEEN %s AND %s",
+            ([p for p, _ in pts], [t for _, t in pts], t0, t1)).fetchall()
+        return {(r[0], r[1]) for r in rows}
+
+    def write_batch(self, tenant: str, site: str, gw: str, msg: dict, backfill: bool = False) -> str:
         if msg.get("gateway") != gw:
             raise BadMessage(f"gateway mismatch topic={gw} payload={msg.get('gateway')}")
+        self._expire()
         self.check_gateway(tenant, site, gw)
         session = uuid.UUID(msg["session"])
         seq_from, seq_to = int(msg["seq_from"]), int(msg["seq_to"])
         check_seqs(msg, seq_from, seq_to)
-        rows, last = [], {}
+        self.check_session(gw, str(session), live=not backfill)
+        limit = datetime.now(timezone.utc) + timedelta(seconds=FUTURE_TOL_S)
+        cand, future = [], 0
         for s in msg["samples"]:
             ts = datetime.fromisoformat(s["ts"].replace("Z", "+00:00"))
+            if ts > limit:
+                future += 1
+                continue
             tq = s.get("time_quality", "UNSYNCED")
             push = s.get("time_source") == "ns"
             for p in s["points"]:
-                pid = self.point_id(tenant, site, p["d"], p["k"], p.get("u", ""))
-                if pid is None:
+                pid = self.point_id(tenant, site, gw, p["d"], p["k"], p.get("u", ""))
+                if pid is not None:
+                    cand.append((ts, tenant, pid, p["v"], p["q"], tq, push))
+        if future:
+            log.warning("gateway %s batch %d: %d samples ahead of server clock > %ds dropped", gw, seq_from, future,
+                        FUTURE_TOL_S)
+        rows, last, seen = [], {}, set()
+        if backfill and self._connect().execute(   # 已提交过的批次：直接判重，不做逐点查重
+                "SELECT 1 FROM ingest_batch WHERE gateway_id = %s AND session_uuid = %s AND seq_from = %s",
+                (gw, session, seq_from)).fetchone():
+            return "dup"
+        have = self.existing({(c[2], c[0]) for c in cand}, min(c[0] for c in cand), max(c[0] for c in cand)) \
+            if backfill and cand else set()
+        for ts, ten, pid, v, q, tq, push in cand:
+            if (pid, ts) in seen:
+                continue
+            if backfill:
+                # 补传：只按 (测点, 时间) 精确去重（不能用「比已写入的旧就丢」——补传的本来就比实时数据旧）
+                if (pid, ts) in have:
                     continue
+            else:
                 # 按样本时间去重：同一测点同一时刻只写一次；推送型（LoRa，时间 = 网络服务器接收时间）比已写入的还旧
-                # 说明是重发的旧观测，不当新数据写入（轮询型的历史补传以后走 backfill 主题，不受影响）
+                # 说明是重发的旧观测，不当新数据写入
                 prev = self.last_ts.get(pid)
                 if prev is not None and (ts == prev or (push and ts < prev)):
                     continue
-                rows.append((ts, tenant, pid, p["v"], p["q"], tq))
-                last[pid] = max(ts, last.get(pid, ts))
+            seen.add((pid, ts))
+            rows.append((ts, ten, pid, v, q, tq))
+            last[pid] = max(ts, last.get(pid, ts))
         conn = self._connect()
         with conn.transaction():
             cur = conn.execute(
@@ -128,12 +215,21 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     store = Store(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
                                 user=os.environ.get("DB_USER", "newco_ingest"), password=os.environ["DB_PASSWORD"]))
-    stats = {"ok": 0, "dup": 0, "bad": 0}
+    stats = {"ok": 0, "dup": 0, "bad": 0, "conflict": 0, "unregistered": 0}
     last_log = time.monotonic()
 
     def on_connect(c, userdata, flags, rc, props):
         log.info("mqtt connected rc=%s session_present=%s", rc, flags.session_present)
         c.subscribe(SUB_TOPICS)
+
+    def send_ack(c, tenant, site, gw, msg, status, reason=""):
+        try:
+            body = {"session": msg["session"], "acked": [[int(msg["seq_from"]), int(msg["seq_to"])]], "status": status}
+        except (KeyError, TypeError, ValueError):
+            return
+        if reason:
+            body["reason"] = reason[:200]
+        c.publish(f"v1/{tenant}/{site}/{gw}/ack", json.dumps(body, separators=(",", ":")), qos=1)
 
     def on_message(c, userdata, m):
         nonlocal last_log
@@ -142,21 +238,40 @@ def main() -> None:
             if len(parts) < 5 or parts[0] != "v1":
                 raise BadMessage(f"unexpected topic {m.topic}")
             _, tenant, site, gw, kind = parts[:5]
+            backfill = parts[5:] == ["backfill"]
             if kind == "status":
                 log.info("status %s: %s", gw, m.payload.decode(errors="replace"))
+            elif kind != "telemetry" or (len(parts) > 5 and not backfill):
+                raise BadMessage(f"unexpected topic {m.topic}")
             else:
-                for attempt in range(3):
-                    try:
-                        stats[store.write_batch(tenant, site, gw, json.loads(m.payload))] += 1
-                        break
-                    except psycopg.OperationalError as e:
-                        log.warning("db error (attempt %d): %s", attempt + 1, e)
-                        store.conn = None
-                        time.sleep(2 ** attempt)
-                else:
-                    # 数据库持续不可用：不回 PUBACK，直接退出，由 docker 重启；持久会话会重投
-                    log.error("db unavailable, exiting without ack")
-                    os._exit(1)
+                msg = None
+                try:
+                    msg = json.loads(m.payload)
+                    for attempt in range(3):
+                        try:
+                            res = store.write_batch(tenant, site, gw, msg, backfill=backfill)
+                            stats[res] += 1
+                            send_ack(c, tenant, site, gw, msg, res)
+                            break
+                        except psycopg.OperationalError as e:
+                            log.warning("db error (attempt %d): %s", attempt + 1, e)
+                            store.conn = None
+                            time.sleep(2 ** attempt)
+                    else:
+                        # 数据库持续不可用：不回 PUBACK，直接退出，由 docker 重启；持久会话会重投
+                        log.error("db unavailable, exiting without ack")
+                        os._exit(1)
+                except NotRegistered as e:
+                    stats["unregistered"] += 1   # 不回应用层 ACK：网关继续缓存，等登记修好后重发
+                    log.error("rejected (no ack) on %s: %s", m.topic, e)
+                except Conflict as e:
+                    stats["conflict"] += 1   # 不回应用层 ACK：这份数据留在网关缓存里，旧会话停发后走补传（按测点 + 时间去重）
+                    log.error("conflict (no ack) on %s: %s", m.topic, e)
+                except (BadMessage, ValueError, KeyError, TypeError) as e:
+                    stats["bad"] += 1
+                    log.error("bad message on %s: %s", m.topic, e)
+                    if isinstance(msg, dict) and msg.get("gateway") == gw:
+                        send_ack(c, tenant, site, gw, msg, "rejected", str(e))
         except (BadMessage, ValueError, KeyError, TypeError) as e:
             stats["bad"] += 1  # 格式错误的消息确认掉，避免毒消息反复重投
             log.error("bad message on %s: %s", m.topic, e)

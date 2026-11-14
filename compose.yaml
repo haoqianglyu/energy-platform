@@ -1,7 +1,7 @@
 # 第 1 周竖切：simulator → collector → mosquitto → ingest → timescaledb → api → caddy
 # 启动：服务器 .env 里 COMPOSE_PROFILES=sim,lab-sim（deploy.sh 首次自动写入）；sim = 1、2 号模拟站，lab-sim = 实验台模拟。
 #       实验台接真网关后把 lab-sim 去掉（README「模拟 → 真机」），deploy.sh 会检查 site-lab.yaml 的 data_source 防止误拉起。
-# 只有 caddy 对外发布 80 端口；数据库、MQTT 只在 compose 内网。
+# 对外：caddy 80/443、mosquitto 8883（TLS，边缘网关用）；数据库、MQTT 1883 只在 compose 内网。
 name: newco
 
 x-app: &app
@@ -61,10 +61,14 @@ services:
       MQTT_GW_LAB_01_PASSWORD: ${MQTT_GW_LAB_01_PASSWORD:?}
       MQTT_UG65_LAB_01_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
       MQTT_GW_CHILLER_01_PASSWORD: ${MQTT_GW_CHILLER_01_PASSWORD:?}
+      SITE_DOMAIN: ${SITE_DOMAIN:?}          # 8883 TLS 用 Caddy 为这个域名签的证书（entrypoint.sh）
     entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
+    # 8883 = MQTT over TLS，对外给边缘网关（树莓派）；1883 只在 compose 内网（不发布）
+    ports: ["8883:8883"]
     volumes:
       - ./deploy/mosquitto:/mosquitto/config:ro
       - mqttdata:/mosquitto/data
+      - caddydata:/caddydata:ro             # Caddy 的证书（只读）；续期后 entrypoint 的后台检查会重启 broker 换证书
     mem_limit: 64m
     logging: *logging
 

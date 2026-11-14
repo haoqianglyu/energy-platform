@@ -187,8 +187,35 @@ docker compose exec simulator-lab python -m newco.sim_lab fault clear           
 6. **清掉实验台全部模拟数据**（预灌的 14 天 + 实时模拟跑出来的，不能混进实测基线）：记下切换时刻，在服务器上
    `sh scripts/sim-history.sh purge st-lab-01 --before 2026-11-20T09:00+08:00 --yes`（删该时刻之前本站全部时序、诊断小时聚合 / 结果、告警，
    并补算 1 min 聚合）。只想删预灌部分：`sh scripts/sim-history.sh purge st-lab-01 --backfill-only --yes`。
-7. 树莓派上跑 `python -m newco.collector config/site-lab.yaml`（MQTT_HOST 指向云端），重新部署 api（读到 `data_source: field` 后
+7. 树莓派上跑边缘网关（`install.sh --driver rtu --reconfigure`，见「边缘网关」），重新部署 api（读到 `data_source: field` 后
    「模拟数据」标识自动消失；deploy.sh 会检查 COMPOSE_PROFILES 里已没有 lab-sim）。
+
+## 边缘网关（树莓派 5，gw-lab-01，11-14）
+
+`newco/gateway.py`（采集复用 collector 的驱动注册表 / 每总线线程 / `poll_loop`）+ `newco/buffer.py`（SQLite 缓存）+ `newco/timesync.py`。
+
+```
+点表 site-lab.yaml ─ 驱动（sim：本机 newco-sim-lab 127.0.0.1:5021/5022 + 本机 mosquitto 收模拟 UG65；rtu：/dev/rs485-a）
+  → 核心线程：seq 与采样同一事务写 buffer.db（WAL，synchronous=FULL）
+  → Uplink：实时 1 条 1 批走 .../telemetry；积压（断网期间）按 seq 连续 ≤ 60 条一批、200 条/s 走 .../telemetry/backfill
+  → MQTT over TLS（iot.cosyhome.com.cn:8883，账号 gw-lab-01，client_id gw-lab-01-edge）
+  → ingest 入库提交后发 .../ack {"session","acked":[[seq_from,seq_to]],"status"} → 网关删缓存；30 s 未确认原样重发
+```
+
+- **去重**：批次封好不再改，重发原样 → `ingest_batch (gateway, session, seq_from)`；补传主题另按 `(point, time)` 查库去重。
+- **容量**：7 天 / 1 GB / 磁盘剩余 < 500 MB 先到为准，丢最旧并记 `gap` 表（健康上报 `.../health` 每 30 s 带出积压、丢失区间、对时状态）。
+- **对时**：NTP 未同步（树莓派无 RTC 电池，开机用 fake-hwclock 的上次关机时间）时采样标 `UNSYNCED`、先不发；同步后按单调时钟校正本次开机的采样（`time_quality = CORRECTED`）再补传；
+  上一次开机的未同步采样无法校正，带 `UNSYNCED` 发；连上云端 15 min 仍未同步也带标记发。ingest 丢弃比服务器时间超前 5 min 以上的样本。
+- **ingest 新校验**（管理平台架构设计 §2.6 缺口 ③）：设备必须 `device.gateway_id = 该网关`（否则该设备测点丢弃并告警）；网关 / 设备校验缓存 120 s 过期重查；
+  同一网关只认一个正在发实时数据的会话（混跑保护，另一会话不写不回 ACK，旧会话静默 30 s 后接管）。网关未登记 / 挂错站不回 ACK（网关继续缓存）。
+- **服务器 MQTT 8883**：`deploy/mosquitto/entrypoint.sh` 从 caddydata 卷（只读）拷 `SITE_DOMAIN` 的 Let's Encrypt 证书，生成 `conf.d/tls.conf`（TLS ≥ 1.2，最多 200 连接）；
+  每小时比一次源证书，Caddy 续期（到期前约 30 天）后让 broker 退出由 docker 重启换证书（网关断线几秒，缓存补传）。账号 / ACL 两个 listener 共用（每网关一个账号，只能写自己的主题、读自己的 ack）。
+- **树莓派安装**：开发机 `sh deploy/gateway/push.sh newco-gw01`（rsync 程序 + 从杭州 .env 取密码经管道传入 + `install.sh`，幂等）。
+  装好后：`newco-gw status`（积压 / gap / 对时）、`newco-gw check`（试连云端）、`newco-gw logs`、`newco-gw fault plug_off=1`（模拟器故障注入）。
+  文件：`/opt/newco-gateway/{app,venv}`、`/etc/newco-gateway/config.yaml`（样例 `deploy/gateway/config.example.yaml`）、`/var/lib/newco-gateway/buffer.db`；
+  服务 `newco-gateway`、`newco-sim-lab`（driver=sim）、本机 `mosquitto`（只听 127.0.0.1）；journald 200 MB / 30 天。
+- 刷机清单、切换 / 回滚、下午测试计划：`../lab/树莓派上手清单.md`。
+- 测试：`tests/test_gateway.py`（缓存 / 封批 / 重发 / 容量 / 对时 / 发送调度 / 混跑保护）、`tests/test_ingest_db.py`（需 TEST_DB_DSN）。
 
 ## 数据监控（11-12）：实时监控 / 历史曲线 / 告警
 
@@ -245,7 +272,8 @@ newco/
   pointmap.py                点表加载、寄存器编解码、µA→mA→MPa 换算、质量码
   modbus_ro.py               只读 Modbus 驱动：功能码白名单写死 FC3/FC4
   simulator.py               模拟器（pymodbus server + 储气罐质量平衡模型）
-  collector.py               网关采集：轮询 → JSON → MQTT；session/seq 持久化
+  collector.py               网关采集：轮询 → JSON → MQTT；session/seq 持久化（云端模拟网关用）
+  gateway.py / buffer.py     边缘网关（树莓派）：采集 → SQLite 缓存 → MQTT/TLS，断网补传、应用层 ACK
   ingest.py                  MQTT → TimescaleDB，按批次去重
   api.py                     FastAPI
   diag.py                    诊断公式 / 浪费估算 / 告警条件（纯函数）
@@ -259,6 +287,7 @@ deploy/
   mosquitto/                 mosquitto.conf、acl、entrypoint.sh（启动时由环境变量生成密码文件）
   caddy/                     Caddyfile、Dockerfile（含前端构建）
 web/                         前端（Vue 3 + Vite，另见 web/README.md）；web/public/verify.html 为验证页
+deploy/gateway/               树莓派 install.sh / push.sh / config.example.yaml
 scripts/                     deploy.sh（开发机）、init-secrets.sh / migrate.sh / seed-admin.sh（服务器）
 tests/                       单元测试：编解码往返、4/12/20 mA 验收点、FC 白名单
 ```
@@ -355,11 +384,11 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 
 ## 已知限制（第 1 周有意不做）
 
-- 无本地缓存补传、无发往网关的应用层 ACK（第 2 周）；collector 断网时只在内存排队 1 小时。
+- 云端模拟网关（collector.py）仍无本地缓存，断网时只在内存排队 1 小时；边缘网关（gateway.py）有 SQLite 缓存 + 应用层 ACK（见「边缘网关」）。
 - 首次部署时，ingest 订阅建立之前 collector 发出的几条消息会丢（持久会话从 ingest 第一次连接后才开始排队）。
 - `/api/overview` 的机组状态暂按电表功率阈值判定（≥60% 额定为加载，<5% 为停机），角色（主机/调节/备用）按近 1 h 行为推断。
 - 诊断：补传超过 2 h 的历史数据不会触发 `diag_hourly` 重算；告警规则写死在配置文件；诊断 / 告警后台任务目前只跑模拟站（实验台接入后再加）；企业微信推送未接。
-- 只有 HTTP + IP；域名、TLS、MQTT 8883 对外、dynamic-security 之后配。
+- MQTT 账号仍是静态密码文件 + ACL（dynamic-security 之后配）。
 - 模拟器每次重启物理状态和电能表读数都会复位（电能计数按分段求差，不会算出负电量）。
 
 ## 1 号冷站（模拟，st-chiller-01，11-12）

@@ -193,24 +193,30 @@ class BusWorker(threading.Thread):
 
 
 class Core:
-    """核心：唯一分配 seq 的地方。"""
+    """核心：唯一分配 seq 的地方（直发模式：seq 存 STATE_PATH，消息直接发 MQTT；网关模式见 newco/gateway.py）。"""
 
     def __init__(self, site, state, publish, time_quality: str):
         self.site, self.state, self.publish, self.time_quality = site, state, publish, time_quality
         self.bid = boot_id()
         self.stats: dict = {}
 
+    def sample_tq(self, time_source: str) -> str:
+        if time_source == "ns":   # 网络服务器（UG65）时间：确认 UG65 已对时才算 SYNCED（方案 v3 修订 §3.1 / §3.5）
+            return "SYNCED" if self.site.gateway.get("ns_time_synced") else "UNSYNCED"
+        return self.time_quality
+
+    def make_sample(self, readings: list[Reading], ts_ns: int, mono_ns: int, time_source: str = "gateway") -> dict:
+        """不含 seq 的 sample（seq 由调用方分配）。"""
+        return {"ts": iso_ms(ts_ns), "mono_ns": mono_ns, "boot_id": self.bid,
+                "time_quality": self.sample_tq(time_source), "time_source": time_source,
+                "points": [{"d": r.d, "k": r.k, "v": r.v, "q": r.q, "u": r.u} for r in readings]}
+
     def emit(self, readings: list[Reading], ts_ns: int, mono_ns: int, time_source: str = "gateway") -> int:
         seq = self.state.take()
-        tq = self.time_quality
-        if time_source == "ns":   # 网络服务器（UG65）时间：确认 UG65 已对时才算 SYNCED（方案 v3 修订 §3.1 / §3.5）
-            tq = "SYNCED" if self.site.gateway.get("ns_time_synced") else "UNSYNCED"
         msg = {
             "v": 1, "gateway": self.site.gateway["id"], "session": self.state.session,
             "seq_from": seq, "seq_to": seq, "cfg_version": self.site.cfg_version,
-            "samples": [{"seq": seq, "ts": iso_ms(ts_ns), "mono_ns": mono_ns, "boot_id": self.bid,
-                         "time_quality": tq, "time_source": time_source,
-                         "points": [{"d": r.d, "k": r.k, "v": r.v, "q": r.q, "u": r.u} for r in readings]}],
+            "samples": [{"seq": seq, **self.make_sample(readings, ts_ns, mono_ns, time_source)}],
         }
         self.publish(msg)
         return seq
@@ -242,6 +248,68 @@ def build_drivers(site, push_q: queue.Queue, stats: dict, base_s: float):
         w = BusWorker(bid, drv, devs, queue.Queue(QUEUE_MAX), base_s, stats, err)
         workers.append(w)
     return workers, pushers
+
+
+def poll_loop(core, workers: list, results: queue.Queue, push_q: queue.Queue, pushers: list, interval: float,
+              should_stop) -> None:
+    """主循环：每拍触发各总线、收本拍结果、打成一个 sample 交给 core.emit；推送型读数每条自成一个 sample。"""
+    next_t = (time.time() // interval + 1) * interval
+    tick = int(next_t // interval)
+    while not should_stop():
+        time.sleep(max(0.0, min(next_t - time.time(), interval)))   # 时钟往回跳（对时）时最多睡一拍，不会卡住
+        if time.time() < next_t - 0.001:
+            if next_t - time.time() > 2 * interval:   # 墙钟往回跳了：重新对齐
+                next_t = (time.time() // interval + 1) * interval
+                tick = int(next_t // interval)
+            continue
+        ts_ns, mono_ns = time.time_ns(), time.monotonic_ns()
+        waiting = {w.bus_id for w in workers if w.trigger(tick)}
+        deadline = next_t + 0.8 * interval
+        pts: list[Reading] = []
+        while waiting:
+            try:
+                t, bus, rs = results.get(timeout=max(0.0, deadline - time.time()))
+            except queue.Empty:
+                core.stats["late"] = core.stats.get("late", 0) + len(waiting)
+                break
+            if t != tick:   # 上一拍迟到的结果：不补发旧值
+                core.stats["late"] = core.stats.get("late", 0) + 1
+                continue
+            pts += rs
+            waiting.discard(bus)
+        if pts:
+            seq = core.emit(pts, ts_ns, mono_ns)
+            if seq % 60 == 0:
+                log.info("seq=%d points=%d bad=%d stats=%s%s", seq, len(pts), sum(p.q != "GOOD" for p in pts), core.stats,
+                         "".join(f" {d.bus['id']}={d.stats}" for d in pushers if hasattr(d, "stats")))
+        while True:   # 推送型：每条上行自成一个 sample
+            try:
+                rs = push_q.get_nowait()
+            except queue.Empty:
+                break
+            t_ns = rs[0].ts_ns or time.time_ns()
+            core.emit(rs, t_ns, time.monotonic_ns(), rs[0].time_source)
+        next_t += interval
+        tick += 1
+        if next_t < time.time():  # 采集超时 / 墙钟往前跳：跳过错过的周期，不追帧
+            next_t = (time.time() // interval + 1) * interval
+            tick = int(next_t // interval)
+
+
+def stop_drivers(workers: list, pushers: list) -> None:
+    for w in workers:
+        w.stop = True
+        w.ev.set()
+    for d in pushers:
+        d.close()
+
+
+def start_workers(workers: list) -> queue.Queue:
+    results: queue.Queue = queue.Queue(QUEUE_MAX)
+    for w in workers:
+        w.out = results
+        w.start()
+    return results
 
 
 def main() -> None:
@@ -279,10 +347,7 @@ def main() -> None:
     core = Core(site, state, publish, time_quality)
     push_q: queue.Queue = queue.Queue(QUEUE_MAX)
     workers, pushers = build_drivers(site, push_q, core.stats, interval)
-    results: queue.Queue = queue.Queue(QUEUE_MAX)
-    for w in workers:
-        w.out = results
-        w.start()
+    results = start_workers(workers)
 
     stop = False
 
@@ -295,49 +360,10 @@ def main() -> None:
     log.info("collector %s cfg=%s session=%s interval=%.1fs buses=%s source=%s", gid, site.cfg_version, state.session,
              interval, {b: site.buses[b].get("driver") for b in site.buses}, site.data_source)
 
-    next_t = (time.time() // interval + 1) * interval
-    tick = int(next_t // interval)
-    while not stop:
-        time.sleep(max(0.0, next_t - time.time()))
-        ts_ns, mono_ns = time.time_ns(), time.monotonic_ns()
-        waiting = {w.bus_id for w in workers if w.trigger(tick)}
-        deadline = next_t + 0.8 * interval
-        pts: list[Reading] = []
-        while waiting:
-            try:
-                t, bus, rs = results.get(timeout=max(0.0, deadline - time.time()))
-            except queue.Empty:
-                core.stats["late"] = core.stats.get("late", 0) + len(waiting)
-                break
-            if t != tick:   # 上一拍迟到的结果：不补发旧值
-                core.stats["late"] = core.stats.get("late", 0) + 1
-                continue
-            pts += rs
-            waiting.discard(bus)
-        if pts:
-            seq = core.emit(pts, ts_ns, mono_ns)
-            if seq % 60 == 0:
-                log.info("seq=%d points=%d bad=%d stats=%s%s", seq, len(pts), sum(p.q != "GOOD" for p in pts), core.stats,
-                         "".join(f" {d.bus['id']}={d.stats}" for d in pushers if hasattr(d, "stats")))
-        while True:   # 推送型：每条上行自成一个 sample
-            try:
-                rs = push_q.get_nowait()
-            except queue.Empty:
-                break
-            t_ns = rs[0].ts_ns or time.time_ns()
-            core.emit(rs, t_ns, time.monotonic_ns(), rs[0].time_source)
-        next_t += interval
-        tick += 1
-        if next_t < time.time():  # 采集超时：跳过错过的周期，不追帧
-            next_t = (time.time() // interval + 1) * interval
-            tick = int(next_t // interval)
+    poll_loop(core, workers, results, push_q, pushers, interval, lambda: stop)
 
     log.info("stopping at seq=%d", state.st["next_seq"] - 1)
-    for w in workers:
-        w.stop = True
-        w.ev.set()
-    for d in pushers:
-        d.close()
+    stop_drivers(workers, pushers)
     try:  # 优雅退出：等最后一条 PUBACK，再发 offline
         if last[0] is not None:
             last[0].wait_for_publish(3)

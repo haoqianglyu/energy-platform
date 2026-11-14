@@ -1,0 +1,5 @@
+# 边缘网关（树莓派）只装这些；版本与 requirements.txt 一致。pyserial：Modbus RTU 读 /dev/ttyUSB*
+pymodbus==3.16.2
+pyserial==3.5
+paho-mqtt==2.2.0
+PyYAML==6.0.3
