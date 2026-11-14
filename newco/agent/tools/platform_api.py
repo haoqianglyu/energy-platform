@@ -10,7 +10,7 @@ import threading
 
 import httpx
 
-from .base import ToolError
+from .base import ToolError, redact
 
 
 class PlatformAPI:
@@ -52,6 +52,6 @@ class PlatformAPI:
                     detail = r.json().get("detail")
                 except ValueError:
                     detail = r.text[:200]
-                raise ToolError(f"平台接口 {path} 返回 HTTP {r.status_code}：{detail}")
+                raise ToolError(redact(f"平台接口 {path} 返回 HTTP {r.status_code}：{detail}"))
             return r.json()
         raise ToolError("平台会话失效，重登后仍 401")

@@ -25,7 +25,46 @@ def _pick(d: dict, *keys):
     return {k: d[k] for k in keys if k in d and d[k] is not None}
 
 
-def build(api: PlatformAPI) -> list[Tool]:
+START_STOP_NOTE = ("启停式机组：平台的 cycles（加卸载次数）和加载率（运行时内加载占比，启停机恒约 100%）是加卸载机口径，"
+                   "对启停机没有意义，已从本结果隐藏；启停次数、运行时长、占空比请调用 analyze_compressor_runs，以它为准。"
+                   "这里的 duty_pct = 运行时间占总时间的比例")
+
+
+def sanitize_start_stop(out: dict, ss_ids: set[str]) -> dict:
+    """对启停式机组去掉加卸载口径的字段（cycles / 加载率），run_pct 改名 duty_pct，避免和 analyze_compressor_runs 打架。"""
+    if not ss_ids:
+        return out
+    for m in out.get("machines") or []:
+        if m.get("id") in ss_ids:
+            for k in ("load_rate_1h_pct", "cycles_1h", "role"):    # role 按加载率推断，停机时显示「备用」，误导
+                m.pop(k, None)
+    all_ss = all(m.get("id") in ss_ids for m in out.get("machines") or [{}])
+    if all_ss:
+        (out.get("today") or {}).pop("load_rate_pct", None)
+        # 平台浪费估算按加卸载机口径（空载、压力带收窄到 0.05 MPa），对启停机不适用；节能量用 estimate_saving
+        out.pop("waste_per_year", None)
+    for win in ("1h", "today"):
+        w = (out.get("diag") or {}).get(win)
+        if not w:
+            continue
+        if all_ss:
+            w.pop("cycles", None)
+            w.pop("load_rate_pct", None)
+            (w.get("pressure_mpa") or {}).pop("band_mpa", None)   # 启停机的 p5–p95 就是压力开关压差，不是「带宽过宽」
+        for m in w.get("machines") or []:
+            if m.get("id") in ss_ids:
+                for k in ("cycles", "starts", "load_unload_pct"):
+                    m.pop(k, None)
+                if "run_pct" in m:
+                    m["duty_pct"] = m.pop("run_pct")
+    if out.get("diag"):
+        out["diag"]["note"] = "平台诊断（每 60 s 算一次）。" + START_STOP_NOTE
+    out["start_stop_note"] = START_STOP_NOTE
+    return out
+
+
+def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
+    sites = sites or {}
     # ------------------------------------------------------------------ list_sites
     def list_sites():
         d = api.get("/api/stations")
@@ -73,7 +112,7 @@ def build(api: PlatformAPI) -> list[Tool]:
                     "machines": [_pick(m, "id", "kwh", "cycles", "starts", "run_pct", "load_unload_pct", "sp", "sp_note")
                                  for m in w.get("machines") or []]}
         if dg:
-            out.setdefault("diag", {})["note"] = "平台诊断（每 60 s 算一次）：cycles = 加卸载/启停次数；比功率无流量计时为估算"
+            out.setdefault("diag", {})["note"] = "平台诊断（每 60 s 算一次）：cycles = 加卸载次数；比功率无流量计时为估算"
         wa = ov.get("waste")
         if wa and wa.get("items"):
             out["waste_per_year"] = {"items": [{"name": i["name"], "method": i.get("method"), "kwh_wan": i.get("kwh_wan"),
@@ -84,6 +123,13 @@ def build(api: PlatformAPI) -> list[Tool]:
             out["scene_kpis"] = [_pick(x, "label", "value", "unit", "sub", "basis") for x in sc.get("kpis") or []]
             if sc.get("notice"):
                 out["notice"] = sc["notice"]
+        sc_cfg = sites.get(site) or {}
+        ss_ids = {m.get("id") for m in ov.get("machines") or [] if m.get("drive") == "启停式"}
+        if sc_cfg.get("kind") == "start_stop_compressor" and sc_cfg.get("compressor"):
+            ss_ids.add(sc_cfg["compressor"])
+        sanitize_start_stop(out, ss_ids)
+        if sc_cfg.get("site_notes"):
+            out["site_notes"] = sc_cfg["site_notes"]
         return out
 
     # ------------------------------------------------------------------ get_realtime
@@ -184,8 +230,8 @@ def build(api: PlatformAPI) -> list[Tool]:
              obj({}), list_sites),
         Tool("get_site_overview",
              "某站点总览：网关在线、每台设备及其全部测点的最新值和数据质量（测点 id 格式 设备:key，可直接用于 get_realtime / get_history）、"
-             "空压机状态（STOP/LOAD/UNLOAD）和今日运行小时、压力设定（启停 / 加卸载压力）、今日电量、平台诊断（近 1 h / 今日的启停或加卸载次数、"
-             "加载率、压力分布、比功率估算）、平台每年浪费估算、今日告警计数。回答「现在状态如何」类问题先调这个。",
+             "空压机状态（STOP/LOAD/UNLOAD）和今日运行小时、压力设定（启停 / 加卸载压力）、今日电量、平台诊断（近 1 h / 今日的加卸载次数、"
+             "加载率、压力分布、比功率估算；启停式机组不给次数 / 加载率，用 analyze_compressor_runs）、平台每年浪费估算、今日告警计数。回答「现在状态如何」类问题先调这个。",
              obj({"site": SITE_PROP}, ["site"]), get_site_overview),
         Tool("get_realtime", "取指定测点的最新值（含时间、数据质量、是否越限）。points 不填返回本站全部测点。",
              obj({"site": SITE_PROP, "points": {"type": "array", "items": POINT_ID, "minItems": 1, "maxItems": 20,

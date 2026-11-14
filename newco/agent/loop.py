@@ -23,13 +23,15 @@ FINAL_NOTE = ("【系统】工具调用轮数已用完。请不要再调用工�
 TRUNC_MARK = "[较早的工具结果已截断以控制上下文长度"
 NO_TOOL_NOTE = ("【系统】你还没有调用任何工具，回答里的数字没有来源，不能作为最终回答。"
                 "请先调用工具查询（例如 get_site_overview / analyze_compressor_runs / estimate_leak / get_alarms），再基于工具结果回答。")
+NO_DATA_ANSWER = "未能查询到数据：模型没有调用任何查询工具，为避免给出没有依据的数字，本次不作答，请重试或换个问法。"
+LENGTH_NOTE = "【系统】上一条输出超过长度上限被截断，工具调用没有执行。请一次少调几个工具、参数写短一些重新调用。"
 FAKE_CITE_NOTE = "【系统】你的回答引用了本轮没有调用过的工具：{names}。请真正调用这些工具拿到数据后再回答，或删掉没有来源的内容。"
 
 
 @dataclass
 class RunResult:
     answer: str
-    stop: str                       # final | max_turns | timeout | model_error
+    stop: str                       # final | max_turns | length | no_tool | timeout | model_error
     events: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
     elapsed_s: float = 0.0
@@ -98,7 +100,9 @@ class Agent:
             self._truncate(msgs, n_fixed, emit)
             tm = self.clock()
             try:
-                reply = self.model.complete(msgs, tools, timeout_s=remaining, tool_choice="none" if last else None)
+                # 第 1 轮强制调工具（千问常先编数字再被打回，白等 10 s+）；cfg.first_turn_tool_choice = None 关闭
+                choice = "none" if last else (self.cfg.first_turn_tool_choice if turn == 1 else None)
+                reply = self.model.complete(msgs, tools, timeout_s=remaining, tool_choice=choice)
             except ModelError as e:
                 res.stop = "model_error"
                 res.answer = f"模型调用失败，未能完成分析：{e}"
@@ -110,6 +114,16 @@ class Agent:
             emit({"type": "model", "turn": turn, "ms": round((self.clock() - tm) * 1000), "usage": reply.usage,
                   "finish_reason": reply.finish_reason, "tool_calls": [c.name for c in reply.tool_calls],
                   "content": reply.content if reply.tool_calls else None})
+            if reply.finish_reason == "length":
+                # 输出被 max_tokens 截断：工具参数可能残缺，不执行；回答照给但标明不完整
+                emit({"type": "length", "turn": turn, "had_tool_calls": bool(reply.tool_calls)})
+                if reply.tool_calls and not last:
+                    msgs += [{"role": "assistant", "content": reply.content or ""}, {"role": "user", "content": LENGTH_NOTE}]
+                    continue
+                res.answer = ((reply.content or "").strip() + "\n\n（回答超出长度上限被截断，内容不完整）").strip()
+                res.stop = "length"
+                msgs.append({"role": "assistant", "content": res.answer})
+                break
             if not reply.tool_calls and not last and nudges < 1:
                 # 千问常见失败：不调工具直接编数字，还在回答里写「（get_xxx）」假装查过。打回一次。
                 called = {e["name"] for e in res.events if e.get("type") == "tool"}
@@ -121,6 +135,13 @@ class Agent:
                           "draft": (reply.content or "")[:300]})
                     msgs += [{"role": "assistant", "content": reply.content or ""}, {"role": "user", "content": note}]
                     continue
+            if not reply.tool_calls and not last and nudges >= 1 and not any(e.get("type") == "tool" for e in res.events):
+                # 打回后还是一个工具都不调：不输出没有来源的草稿
+                res.answer = NO_DATA_ANSWER
+                res.stop = "no_tool"
+                emit({"type": "no_tool_refused", "turn": turn, "draft": (reply.content or "")[:300]})
+                msgs.append({"role": "assistant", "content": res.answer})
+                break
             if not reply.tool_calls or last:
                 res.answer = (reply.content or "").strip() or "（模型没有给出回答）"
                 res.stop = "max_turns" if last else "final"
@@ -136,7 +157,7 @@ class Agent:
         res.elapsed_s = round(self.clock() - t0, 2)
         if keep_history:
             # 历史只保留到本问的最终回答；去掉 FINAL_NOTE（它是给本轮的指令）
-            drop = {i for i, m in enumerate(msgs) if m.get("content") in (FINAL_NOTE, NO_TOOL_NOTE)
+            drop = {i for i, m in enumerate(msgs) if m.get("content") in (FINAL_NOTE, NO_TOOL_NOTE, LENGTH_NOTE)
                     or (m["role"] == "user" and (m.get("content") or "").startswith("【系统】你的回答引用了"))}
             drop |= {i - 1 for i in drop if i > 0 and msgs[i - 1]["role"] == "assistant" and not msgs[i - 1].get("tool_calls")}
             self.history = [m for i, m in enumerate(msgs) if i >= n_fixed and i not in drop]
@@ -169,9 +190,10 @@ class Agent:
                       "chars": len(cache[key])})
                 jobs.append((c, args, "cached", cache[key]))
                 continue
-            jobs.append((c, args, self.pool.submit(self._timed, c.name, args), None))
+            jobs.append((c, args, self.pool.submit(self._timed, c.name, args), self.clock()))
         out = []
         for c, args, fut, ready in jobs:
+            submitted = ready if isinstance(ready, float) else None
             if fut == "cached":
                 out.append(ready)
                 continue
@@ -180,8 +202,9 @@ class Agent:
                       "ok": False, "error": json.loads(ready)["error"]})
                 out.append(ready)
                 continue
-            budget = max(0.5, min(self.cfg.tool_timeout_s, deadline - self.clock()))
-            t = self.clock()
+            # 单工具超时从提交时刻算（并发执行，排在后面的结果不能多等）
+            t = submitted if submitted is not None else self.clock()
+            budget = max(0.5, min(self.cfg.tool_timeout_s - (self.clock() - t), deadline - self.clock()))
             try:
                 val, ms = fut.result(timeout=budget)
                 content, truncated = self._clip(_dumps(val))
@@ -190,7 +213,7 @@ class Agent:
                 cache[c.name + _dumps(args)] = content
             except FutTimeout:
                 fut.cancel()
-                content = _dumps({"error": f"工具执行超时（>{budget:.0f} s），未拿到数据",
+                content = _dumps({"error": f"工具执行超时（>{self.cfg.tool_timeout_s:.0f} s），未拿到数据",
                                   "hint": "可缩小时间范围 / 减少测点后重试一次；仍失败就如实告诉用户查不到"})
                 emit({"type": "tool", "name": c.name, "args": args, "ms": round((self.clock() - t) * 1000),
                       "ok": False, "error": "timeout"})

@@ -194,6 +194,53 @@ class LoopTest(unittest.TestCase):
             Registry().register(Tool("x", "x", {"type": "object", "properties": {}}, lambda: 1))
 
 
+    def test_refuse_when_still_no_tool_after_nudge(self):
+        a, m = agent([final("编的 12 次"), final("还是编的 12 次")])
+        r = a.ask("q")
+        self.assertEqual(r.stop, "no_tool")
+        self.assertNotIn("12", r.answer)
+
+    def test_first_turn_tool_choice(self):
+        a, m = agent([tool_reply(call("echo", {"x": 1})), final()], first_turn_tool_choice="required")
+        a.ask("q")
+        self.assertEqual([c["tool_choice"] for c in m.calls], ["required", None])
+
+    def test_length_truncated_not_executed(self):
+        cut = ModelReply(content=None, tool_calls=[call("echo", '{"x": 1', "a")], finish_reason="length",
+                         usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2})
+        a, m = agent([cut, tool_reply(call("echo", {"x": 1})), ModelReply(content="半截", finish_reason="length", usage={})])
+        r = a.ask("q")
+        self.assertEqual(r.tool_calls, 1)
+        self.assertEqual(r.stop, "length")
+        self.assertIn("不完整", r.answer)
+
+
+class OverviewTest(unittest.TestCase):
+    def test_start_stop_hides_load_unload_fields(self):
+        from newco.agent.tools import data
+        out = {"machines": [{"id": "c1", "load_rate_1h_pct": 98, "cycles_1h": 4, "state": "STOP", "role": "备用"}],
+               "waste_per_year": {"items": [{"name": "压力带过宽"}]},
+               "today": {"energy_today_kwh": 1, "load_rate_pct": 99},
+               "diag": {"today": {"cycles": 24, "load_rate_pct": 99.2, "pressure_mpa": {"p50": 0.65, "band_mpa": 0.28},
+                                  "machines": [{"id": "c1", "cycles": 24, "starts": 0, "load_unload_pct": 99.2, "run_pct": 5.3}]}}}
+        data.sanitize_start_stop(out, {"c1"})
+        self.assertEqual(out["machines"][0], {"id": "c1", "state": "STOP"})
+        self.assertNotIn("load_rate_pct", out["today"])
+        self.assertEqual(out["diag"]["today"]["machines"][0], {"id": "c1", "duty_pct": 5.3})
+        self.assertNotIn("cycles", out["diag"]["today"])
+        self.assertIn("analyze_compressor_runs", out["start_stop_note"])
+        self.assertNotIn("waste_per_year", out)
+        self.assertEqual(out["diag"]["today"]["pressure_mpa"], {"p50": 0.65})
+
+
+class RedactTest(unittest.TestCase):
+    def test_redact(self):
+        import os
+        from newco.agent.tools.base import redact
+        os.environ["T_API_KEY"] = "abcdef123456"
+        self.assertEqual(redact("bad key abcdef123456 / sk-zzzzzzzzzzzz"), "bad key *** / sk-***")
+
+
 class SchemaTest(unittest.TestCase):
     def test_types(self):
         s = OBJ({"a": {"type": "array", "items": {"type": "string", "pattern": "^a"}, "maxItems": 2},
@@ -247,6 +294,32 @@ class CompressorCalcTest(unittest.TestCase):
         self.assertEqual(len(segs), 1)
         self.assertAlmostEqual(segs[0]["slope_mpa_per_min"], -0.003, places=6)
         self.assertAlmostEqual(compressor.leak_lpm(12.4, segs[0]["slope_mpa_per_min"], 0.1013), 0.367, places=3)
+
+    def test_runs_gap_and_in_progress(self):
+        # 第 0 格就在运行（窗口前已启动）、缺数切断运行段
+        rows = [[0, 0.6, 0.6, 0.6], [60000, 0.014, 0.014, 0.014], [120000, 0.6, 0.6, 0.6], [180000, None, None, None],
+                [240000, 0.6, 0.6, 0.6], [300000, 0.014, 0.014, 0.014]]
+        runs = compressor.runs_from_power(rows, 0.2, 60)
+        self.assertEqual(len(runs), 3)
+        self.assertTrue(runs[0]["in_progress"])
+        self.assertTrue(runs[1].get("gap_after"))
+        self.assertEqual(sum(not r["in_progress"] for r in runs), 2)
+
+    def test_step_seconds_raw(self):
+        rows = [[i * 10000, 0.1] for i in range(10)]
+        self.assertEqual(compressor.step_seconds(0, rows), 10.0)
+        self.assertEqual(compressor.step_seconds(60, rows), 60.0)
+
+    def test_saving_from_actual_not_rated(self):
+        a = compressor.annual_from_actual(0.6, 24, 6000)            # 24 h 空压机 0.6 kWh → 平均 25 W
+        self.assertAlmostEqual(a["avg_kw"], 0.025)
+        self.assertAlmostEqual(a["kwh_per_year"], 150)
+        m = compressor.saving_lower_stop_pressure(150, 0.1, 0.5, 0.8, (6, 8))
+        self.assertEqual(m["pct"], [3.0, 4.0])                      # 平均压力降 0.05 MPa → 3–4%
+        self.assertAlmostEqual(m["kwh_per_year"][1], 6.0)
+        self.assertAlmostEqual(m["starts_factor"], 1.5)
+        with self.assertRaises(ToolError):
+            compressor.saving_lower_stop_pressure(150, 0.28, 0.5, 0.8, (6, 8))
 
     def test_decay_split_by_run(self):
         p = [[i * 60000, 0.7] for i in range(30)]

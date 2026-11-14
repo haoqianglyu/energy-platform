@@ -4,7 +4,10 @@
   NEWCO_API_USER=admin NEWCO_API_PASSWORD=… python scripts/agent-smoke.py out.md
 """
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))   # 未安装项目时也能直接跑
 
 from newco.agent import config
 from newco.agent.cli import make_agent
@@ -22,6 +25,7 @@ def main(out):
     cfg = config.load()
     lines = []
     tot = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    failed = []
     for i, q in enumerate(QUESTIONS, 1):
         agent = make_agent(cfg)   # 每问独立上下文
         r = agent.ask(q)
@@ -42,10 +46,16 @@ def main(out):
             else:
                 lines.append(f"  - {e['type']}：{json.dumps({k: v for k, v in e.items() if k != 'type'}, ensure_ascii=False)[:200]}")
         lines += ["", "**回答：**", "", *[("> " + x) if x else ">" for x in r.answer.splitlines()], ""]
-        print(f"Q{i} done {r.elapsed_s}s {r.stop}", file=sys.stderr)
+        ok_tools = sum(1 for e in r.events if e["type"] == "tool" and e.get("ok"))
+        if r.stop != "final" or ok_tools == 0:
+            failed.append(f"Q{i}（stop={r.stop}，成功工具 {ok_tools} 次）")
+        print(f"Q{i} done {r.elapsed_s}s {r.stop} tools_ok={ok_tools}", file=sys.stderr)
     lines.insert(0, f"合计 tokens {tot['prompt_tokens']}+{tot['completion_tokens']}={tot['total_tokens']}\n")
+    if failed:
+        lines.insert(1, "**失败：** " + "；".join(failed) + "\n")
     open(out, "w", encoding="utf-8").write("\n".join(lines))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    sys.exit(main(sys.argv[1]))

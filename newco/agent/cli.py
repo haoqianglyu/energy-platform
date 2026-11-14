@@ -70,6 +70,8 @@ def main(argv=None):
         return 2
     cb = print_event if args.verbose else None
     if args.cmd == "ask":
+        if not args.verbose:
+            print("正在查询平台数据并分析…", file=sys.stderr, flush=True)
         r = agent.ask(args.question, on_event=cb)
         print(r.answer)
         if args.verbose:
@@ -94,6 +96,8 @@ def main(argv=None):
             agent.reset()
             print("（已清空）", file=sys.stderr)
             continue
+        if not args.verbose:
+            print("正在查询平台数据并分析…", file=sys.stderr, flush=True)
         r = agent.ask(q, on_event=cb, keep_history=True)
         print(r.answer + "\n")
         if args.verbose:

@@ -40,6 +40,7 @@ class LoopCfg:
     max_tool_result_chars: int = 6000
     max_context_chars: int = 40000
     keep_recent_tool_results: int = 4
+    first_turn_tool_choice: str | None = None    # "required" = 每问第 1 轮必须调工具
 
 
 @dataclass

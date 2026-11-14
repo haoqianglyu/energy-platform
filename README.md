@@ -426,11 +426,12 @@ python -m newco.agent ask "实验台空压机今天运行怎么样？" --verbose
 python -m newco.agent chat -v                                         # 交互模式（/reset、/quit）
 python scripts/agent-smoke.py out.md                                  # 5 个问题冒烟，输出 Markdown
 python -m unittest tests.test_agent                                   # 假模型 / 假 API 单元测试
+# 没装依赖时：uv run --no-project --with httpx --with pyyaml --with openai python scripts/agent-smoke.py out.md（失败题 → 退出码 1）
 ```
 
 | 模块 | 内容 |
 |---|---|
 | `loop.py` | 最大轮数（最后一轮 tool_choice=none 强制总结）、单工具超时、整体超时、错误 / 坏 JSON / schema 不符回填给模型、同参调用复用、单结果截断、上下文超限时旧工具结果换占位 → 再丢最早历史 |
 | `tools/data.py` | list_sites、get_site_overview（/api/realtime + /api/overview）、get_realtime、get_history（/api/history，客户端再聚合 ≤ 120 行）、get_alarms |
-| `tools/compressor.py` | analyze_compressor_runs（启动次数 / 每小时 / 占空比 / 电量）、estimate_leak（夜间保压掉压法泄漏 + 打压法排气量与 kWh/m³ + 年泄漏电费）；参数在 `agent.yaml:sites`，目前只有 st-lab-01 |
+| `tools/compressor.py` | analyze_compressor_runs（启动次数 / 每小时 / 占空比 / 电量）、estimate_leak（夜间保压掉压法泄漏 + 打压法排气量与 kWh/m³ + 年泄漏电费 + 泄漏占空压机实际耗电比例）、estimate_saving（按实测耗电年化后算降停机压力 / 堵漏的节电，不用额定功率 × 小时）；参数和站点知识（`site_notes`，如 14 W 传感器电源不能关）在 `agent.yaml:sites`，目前只有 st-lab-01 |
 | `tools/base.py` | 注册表；参数 schema 必须 `additionalProperties: false`；`kind: control` 的工具执行前必须过 `SafetyGate.check`，默认 DenyAll（一期没有任何控制工具） |

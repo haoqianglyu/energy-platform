@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from .tools.base import redact
+
 
 @dataclass
 class ToolCall:
@@ -62,11 +64,11 @@ class OpenAICompatModel(ChatModel):
         try:
             r = self.client.chat.completions.create(**kw)
         except openai.APITimeoutError as e:
-            raise ModelError(f"模型请求超时：{e}") from e
+            raise ModelError(redact(f"模型请求超时：{e}")) from e
         except openai.APIStatusError as e:   # 4xx / 5xx：带上状态码和厂商错误信息（不含 key）
-            raise ModelError(f"模型接口返回 {e.status_code}：{getattr(e, 'message', e)}") from e
+            raise ModelError(redact(f"模型接口返回 {e.status_code}：{getattr(e, 'message', e)}")) from e
         except openai.APIError as e:
-            raise ModelError(f"模型请求失败：{e}") from e
+            raise ModelError(redact(f"模型请求失败：{e}")) from e
         if not r.choices:
             raise ModelError("模型返回空 choices")
         ch = r.choices[0]

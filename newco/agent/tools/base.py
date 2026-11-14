@@ -7,10 +7,26 @@
 """
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
 from .. import schema as jsonschema
+
+
+_SECRET_ENV = re.compile(r"(KEY|TOKEN|PASSWORD|SECRET)$", re.I)
+_KEY_LIKE = re.compile(r"\b(sk-[A-Za-z0-9_\-]{8,})")
+
+
+def redact(text, limit: int = 400) -> str:
+    """错误信息对外（模型 / 回答 / trace）前脱敏：替换环境变量里的密钥值和 sk- 形式的 key，并限制长度。"""
+    s = str(text)
+    for k, v in os.environ.items():
+        if v and len(v) >= 6 and _SECRET_ENV.search(k):
+            s = s.replace(v, "***")
+    s = _KEY_LIKE.sub("sk-***", s)
+    return s if len(s) <= limit else s[:limit] + "…"
 
 
 class ToolError(Exception):

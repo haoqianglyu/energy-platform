@@ -9,6 +9,6 @@ from . import compressor, data
 def build_registry(cfg, api: PlatformAPI | None = None, gate: SafetyGate | None = None) -> Registry:
     api = api or PlatformAPI(cfg.platform)
     reg = Registry(gate or DenyAll())
-    for t in data.build(api) + compressor.build(api, cfg.sites):
+    for t in data.build(api, cfg.sites) + compressor.build(api, cfg.sites):
         reg.register(t)
     return reg
