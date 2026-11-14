@@ -115,3 +115,18 @@ export const getAlarms = (params) => request(`/alarms?${qs(params)}`, { timeoutM
 export const getAlarm = (id) => request(`/alarms/${encodeURIComponent(id)}`, { timeoutMs: 15000 })
 /** POST /api/alarms/ack {ids} → {acked, skipped} */
 export const ackAlarms = (ids) => request('/alarms/ack', { method: 'POST', body: JSON.stringify({ ids: ids.map(Number) }), headers: { 'Content-Type': 'application/json' } })
+
+// ---------- AI 巡检 / 日报（不回退模拟数据；接口 404 / 未启用由页面按 enabled 处理） ----------
+const sp = (site) => `/sites/${encodeURIComponent(site)}/ai`
+/** GET /api/sites/{site}/ai/latest → {enabled, latest, running, last_ok, today, schedule, next_patrol_at} */
+export const getAiLatest = (site) => request(`${sp(site)}/latest`, { timeoutMs: 8000 })
+/** GET /api/sites/{site}/ai/daily?date= → {report, index} */
+export const getAiDaily = (site, date) => request(`${sp(site)}/daily?${qs({ date })}`, { timeoutMs: 10000 })
+/** POST /api/sites/{site}/ai/feedback {insight_id, finding_key, useful}（finding_key "" = 整条） */
+export const postAiFeedback = (site, insightId, findingKey, useful) => request(`${sp(site)}/feedback`, {
+  method: 'POST', timeoutMs: 8000, headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ insight_id: insightId, finding_key: findingKey || '', useful }) })
+/** GET /api/runs?station_id=&start=&end= → {starts, starts_by_hour, runs, ...} */
+export const getRuns = (stationId, start, end) => request(`/runs?${qs({ station_id: stationId, start, end })}`, { timeoutMs: 15000 })
+/** GET /api/sites/{site}/ai/patrols?date= → {items: [巡检…]}（新的在前） */
+export const getAiPatrols = (site, date) => request(`${sp(site)}/patrols?${qs({ date })}`, { timeoutMs: 10000 })

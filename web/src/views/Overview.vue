@@ -9,6 +9,12 @@ import ProcessCard from '../components/twin/ProcessCard.vue'
 import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
 import { SHOW_MONEY } from '../config.js'
+import { stationId } from '../store.js'
+import AiBar from '../components/ai/AiBar.vue'
+import AiRead from '../components/ai/AiRead.vue'
+import { useAiLatest } from '../components/ai/useAi.js'
+import { patrolState, diagFindings, findingByKey, LEVEL_CLS } from '../ai.js'
+import '../styles/ai.css'
 
 const o = overview
 const STATE = { LOAD: '加载', UNLOAD: '卸载', RUN: '运行', STOP: '停机', UNKNOWN: '未知' }
@@ -117,6 +123,14 @@ const msum = computed(() => {
     { k: '总管压力', v: fmt(x.header?.p_mpa, 3), u: 'MPa', c: 'var(--q-pressure)' },
   ]
 })
+// AI 巡检：站点未启用（冷站等）→ 不显示巡检条，也不显示 AI 解读
+const ai = useAiLatest()
+const aiState = computed(() => patrolState(ai.data.value))
+const aiOn = computed(() => aiState.value.kind !== 'disabled')
+// 实验台（启停式小机）诊断发现：平台诊断数据生成，key 与 AI 发现一致，卡片下按 key 挂 AI 解读（匹配不到不显示）
+const diagF = computed(() => (pending.value ? [] : diagFindings(o.value)).map((f) => ({
+  ...f, sev: LEVEL_CLS[f.level] ?? '', ai: aiOn.value ? findingByKey(aiState.value.shown, f.key) : null })))
+const DIAG_CHART = { leak: 'site:p_tank', stop_pressure_high: 'site:p_tank', starts_frequency: 'site:p_total,site:p_tank' }
 async function ack(a) { await ackAlarm(a.id); refreshNow() }
 </script>
 
@@ -125,6 +139,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
     <div v-if="msum" class="m-sum" aria-label="实时摘要">
       <div v-for="m in msum" :key="m.k"><small><i class="tb-sw" :style="{ background: m.c }"></i>{{ m.k }}</small><span><span class="num">{{ m.v }}</span><span class="u">{{ m.u }}</span></span></div>
     </div>
+    <AiBar v-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
     <div v-if="sc?.notice" class="scene-notice" role="note"><i aria-hidden="true"></i>{{ sc.notice }}</div>
     <section class="kpis" aria-label="关键指标">
       <div v-for="k in kpis" :key="k.label" class="kpi">
@@ -176,7 +191,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
         <p class="dev-intro">{{ sc.findings_note }}</p>
       </section>
       <section v-if="!sc && !ss && (waste || pending)" class="panel p-waste">
-        <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">报告（规划中）</router-link></div>
+        <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">{{ aiOn ? '诊断报告 ›' : '报告（规划中）' }}</router-link></div>
         <div v-if="waste" :class="{ 'w-weak': waste.weak }">
           <div v-if="waste.weak" class="w-weak-tag" :title="`外推只用了 ${waste.sampleText} 数据，不足 7 天：没有覆盖周末、班次和季节变化`">样本不足，仅示意 · 已有 {{ waste.sampleText }} 数据（不足 7 天）</div>
           <div class="w-hero">
@@ -200,6 +215,20 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
           <div class="w-note">{{ waste.note }}</div>
         </div>
         <div v-else-if="pending" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
+      </section>
+
+      <section v-if="diagF.length" class="panel p-diag">
+        <div class="ph"><h2>诊断发现</h2><span class="tag-est">估算</span><span class="ph-sub">近 1 h · 自动识别</span><span v-if="aiOn" class="tag-confirm">AI 建议均需人工确认</span></div>
+        <article v-for="f in diagF" :key="f.key" class="fd">
+          <h3><span class="fd-sev" :class="f.sev">{{ f.level }}</span>{{ f.title }}</h3>
+          <ul class="ev">
+            <li v-for="(e, i) in f.evidence" :key="i"><template v-if="Array.isArray(e)">{{ e[0] }} <span class="aiv">{{ e[1] }}<small>{{ e[2] }}</small></span><template v-if="e[3]">，{{ e[3] }}</template></template><template v-else>{{ e }}</template></li>
+          </ul>
+          <AiRead v-if="f.ai" :site="stationId" :insight="aiState.shown" :finding="f.ai">
+            <template #foot><router-link class="ph-link" style="margin:0" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线 ›</router-link></template>
+          </AiRead>
+          <div v-if="!f.ai || (f.ai.level === '正常' && !f.ai.saving)" class="fd-foot"><router-link class="ph-link" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线 ›</router-link></div>
+        </article>
       </section>
 
       <section v-if="ss" class="panel p-ss">

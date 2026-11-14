@@ -21,7 +21,8 @@ const Realtime = () => import('./views/Realtime.vue')
 const History = () => import('./views/History.vue')
 const Alarms = () => import('./views/Alarms.vue')
 const Planned = () => import('./views/Planned.vue')
-const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Planned, savings: Planned }
+const Report = () => import('./views/Report.vue')
+const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned }
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
 const router = createRouter({
@@ -59,7 +60,7 @@ const prefetch = () => {
   if (prefetched) return
   prefetched = true
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 800))
-  idle(() => { [Overview, Realtime, History, Alarms, Planned].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 300)) })
+  idle(() => { [Overview, Realtime, History, Alarms, Report].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 300)) })
   setTimeout(() => idle(() => { Display().catch(() => {}) }), 4000)
 }
 const bar = document.createElement('div')
