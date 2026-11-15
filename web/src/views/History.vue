@@ -260,7 +260,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
               <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
               <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
-                <input type="checkbox" class="size-3.5 shrink-0 accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
+                <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
                 <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
             </template>
@@ -307,7 +307,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
               <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
               <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
-                <input type="checkbox" class="size-3.5 shrink-0 accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
+                <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
                 <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
             </template>

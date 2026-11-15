@@ -12,6 +12,7 @@ import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
 
 const props = defineProps({
+  selKey: { type: String, default: '' },
   alarms: { type: Array, default: () => [] }, now: Number, pending: Boolean,
   names: { type: Object, default: () => ({}) }, // 设备 code → 设备名（告警 subject 对照）
   bulkAck: Function,                            // async (alarms[]) => 失败的 id[]；返回 null = 取消（保留选中、不提示失败）
@@ -98,6 +99,8 @@ const table = useTable({
   enableRowSelection: (row) => !row.original.acked && row.original.can_ack !== false,
   initialState: { pagination: { pageIndex: 0, pageSize: props.pageSize }, sorting: props.defaultSort, rowSelection: {} },
 })
+// selKey 变化（切站 / 切状态 / 级别 / 时间）清空勾选，避免旧勾选在切回时重新进入批量确认；普通轮询不变
+watch(() => props.selKey, () => table.resetRowSelection(true))
 watch(filtered, () => { if (table.store.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0) })
 // 选中项：只算当前数据里仍未确认的（刷新后已确认 / 消失的自动剔除）
 const selected = computed(() => { const sel = table.store.state.rowSelection || {}; return props.alarms.filter((a) => sel[String(a.id)] && !a.acked) })
