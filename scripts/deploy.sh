@@ -24,7 +24,7 @@ case "$TARGET" in
       D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
       PREBUILT_WEB=1 ;;   # 杭州拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
   hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
-  *) echo "未知目标 $TARGET（cn | hk）" >&2; exit 2 ;;
+  *) echo "未知目标 ${TARGET}（cn | hk）" >&2; exit 2 ;;
 esac
 HOST=${HOST:-$D_HOST}
 SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
@@ -56,7 +56,7 @@ PROFILES=$(grep '^COMPOSE_PROFILES=' .env | tail -1 | cut -d= -f2- | tr -d "\"' 
 LAB_SRC=$(sed -n 's/^data_source: *\([a-z_]*\).*/\1/p' config/site-lab.yaml)
 case ",$PROFILES," in
   *,lab-sim,*) if [ "$LAB_SRC" != "simulated" ]; then
-      echo "中止：site-lab.yaml data_source=$LAB_SRC（真机），但 .env COMPOSE_PROFILES 仍含 lab-sim。先从 COMPOSE_PROFILES 去掉 lab-sim。" >&2; exit 1; fi ;;
+      echo "中止：site-lab.yaml data_source=${LAB_SRC}（真机），但 .env COMPOSE_PROFILES 仍含 lab-sim。先从 COMPOSE_PROFILES 去掉 lab-sim。" >&2; exit 1; fi ;;
 esac
 echo "profiles: $PROFILES · 实验台数据源: $LAB_SRC · RESTART_SIM=$RESTART_SIM · 重建: $SERVICES"
 docker compose build
