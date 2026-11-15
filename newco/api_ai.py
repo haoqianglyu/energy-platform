@@ -6,6 +6,7 @@ GET  /api/sites/{site}/ai/daily?date=        某天的日报（缺省 = 最近�
 POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "useful"}：「有用 / 没用」，同一人同一条可改
 GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
 
+年费许可：上面四个 AI / 日报接口在 LICENSE_ENFORCE=1 且站已停（suspended / archive_due）时返回 402 {"detail": {"code": "license_suspended", ...}}；/api/runs 是原始数据，不拦。
 权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。
 结果由 compose 服务 agent 写 agent_insight（api 只读），反馈写 agent_feedback。
 """
@@ -19,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import diag
+from . import diag, license
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -38,7 +39,11 @@ def limited(statement_ms: int = 10_000, lock_ms: int = 2_000):
 
 
 def _site(request: Request, site: str) -> dict:
-    return A.current_station(request, station_id=site, station=None)
+    """AI / 日报接口共用：先按权限取站，再过年费许可闸（LICENSE_ENFORCE=1 且已停 → 402 license_suspended）。"""
+    st = A.current_station(request, station_id=site, station=None)
+    with A.pool.connection() as c:
+        license.check(c, st["id"])
+    return st
 
 
 def _insight_cfg() -> dict:

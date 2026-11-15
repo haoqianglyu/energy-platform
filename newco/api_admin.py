@@ -21,10 +21,16 @@ POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": �
 POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
 GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
-POST   /api/admin/applications/{id}/approve    通过（平台）：approve_project_application 一次事务建客户 / 组织节点 / 站
+POST   /api/admin/applications/{id}/approve    通过（平台）：body 必须带 license_starts_on / license_ends_on；
+                                               approve_project_application（5 参数）一次事务建客户 / 组织节点 / 站 / 一条 paid 许可
 POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
 GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
 POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
+GET    /api/admin/licenses[?state=]          年费许可（第 13 段）：每个可见项目的当前许可；按能力表「年费许可」分范围，
+                                               客户侧只有状态、起止日期、剩余天数（§1.3 细则 4）
+GET    /api/admin/projects/{id}/license       当前许可；平台 / 代理商另带历史（每次续费 / 改期一行）
+POST   /api/admin/projects/{id}/license/renew    续费（平台）：body {"starts_on", "ends_on", "note"?, "confirm": 站码}，追加一行 paid
+POST   /api/admin/projects/{id}/license/end-date 改到期日（平台）：body {"ends_on", "note"?, "confirm": 站码}，追加一行（起始日沿用）
 GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
 权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
@@ -33,7 +39,7 @@ GET    /api/stations/{站码或 id}/access          谁能看这个站的数据�
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -42,7 +48,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import auth, authz, dedup
+from . import auth, authz, dedup, license
 from .audit import audit
 
 router = APIRouter()
@@ -799,6 +805,24 @@ class ReviewBody(BaseModel):
     confirm: str | None = None
 
 
+class ApproveBody(ReviewBody):
+    license_starts_on: date | None = None
+    license_ends_on: date | None = None
+
+
+class RenewBody(BaseModel):
+    starts_on: date
+    ends_on: date
+    note: str | None = Field(None, max_length=500)
+    confirm: str | None = None
+
+
+class EndDateBody(BaseModel):
+    ends_on: date
+    note: str | None = Field(None, max_length=500)
+    confirm: str | None = None
+
+
 class ChangeAgentBody(BaseModel):
     agent_id: int
     confirm: str | None = None
@@ -954,21 +978,30 @@ def application_withdraw(app_id: int, request: Request):
 
 
 @router.post("/api/admin/applications/{app_id}/approve")
-def application_approve(app_id: int, body: ReviewBody, request: Request):
-    """通过：只有平台管理员。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）。"""
+def application_approve(app_id: int, body: ApproveBody, request: Request):
+    """通过：只有平台管理员，必须带许可起止日期。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）、建一条 paid 许可。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_platform_admin()
         sc = _app_scope(P)
         d = _load_app(c, P, sc, app_id)
         comment = (body.comment or "").strip() or None
+        ls, le = body.license_starts_on, body.license_ends_on
+        if ls is None or le is None:
+            raise HTTPException(400, "license_starts_on / license_ends_on: 通过时要给年费许可起止日期")
+        if le < ls:
+            raise HTTPException(400, "license_ends_on: 到期日不能早于起始日")
         try:
             with c.transaction():
-                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_application(%s, %s, %s)",
-                                                    (app_id, P.user["id"], comment)).fetchone()
+                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_application(%s, %s, %s, %s, %s)",
+                                                    (app_id, P.user["id"], comment, ls, le)).fetchone()
+                audit(c, request, "license.create", "station", sid,
+                      {"station_code": scode, "kind": "paid", "starts_on": ls.isoformat(), "ends_on": le.isoformat()},
+                      station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
                 audit(c, request, "project.approve", "application", app_id,
                       {"project_name": d["project_name"], "customer_name": d["customer_name"], "station_code": scode,
-                       "tenant_reused": reused, "comment": comment}, station_id=sid, tenant_id=tid,
+                       "tenant_reused": reused, "comment": comment, "license_starts_on": ls.isoformat(),
+                       "license_ends_on": le.isoformat()}, station_id=sid, tenant_id=tid,
                       agent_id=d["agent_id"], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
             raise HTTPException(409, "报备单已审核或已撤回") from None
@@ -1006,8 +1039,10 @@ SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address)
        s.created_at, a.id, a.name, a.code, a.contact_name, a.contact_phone, a.is_direct, {A.PENDING_SQL},
        (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
         WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
-       (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id)
+       (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
+       l.license_id, l.kind, l.starts_on, l.ends_on, l.note
 FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
+LEFT JOIN station_license_state l ON l.station_id = s.id
 """
 
 
@@ -1019,12 +1054,18 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
     if sc.kind in ("platform", "agent"):   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
+    d["license"] = license.info(license.today(), _lic(r), customer=sc.kind not in ("platform", "agent"))
     return d
+
+
+def _lic(r) -> dict | None:
+    return None if r[18] is None else {"license_id": r[18], "kind": r[19], "starts_on": r[20], "ends_on": r[21], "note": r[22]}
 
 
 @router.get("/api/admin/projects")
 def projects_list(request: Request, agent_id: int | None = Query(None),
-                  status: str | None = Query(None, description="pending | online | offline")):
+                  status: str | None = Query(None, description="pending | online | offline"),
+                  license_state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("projects")
         cond, args = [], []
@@ -1039,6 +1080,8 @@ def projects_list(request: Request, agent_id: int | None = Query(None),
     out = [_project_json(r, sc) for r in rows]
     if status:
         out = [p for p in out if p["status"] == status]
+    if license_state:
+        out = [p for p in out if p["license"]["state"] == license_state]
     return {"projects": out}
 
 
@@ -1091,3 +1134,96 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
                   {"station_code": r[0], "from_agent_id": r[1], "from_agent_name": r[2], "to_agent_id": new[0],
                    "to_agent_name": new[1], "applications_moved": moved}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)
+
+
+# ---------------- 年费许可（第 13 段）：能力表「年费许可」——平台写、代理商本代理商只读、客户侧只读且裁字段 ----------------
+
+def _customer(sc: authz.AdminScope) -> bool:
+    return sc.kind not in ("platform", "agent")
+
+
+@router.get("/api/admin/licenses")
+def licenses_list(request: Request, state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope("licenses")
+        cond, args = "", []
+        if sc.station_ids is not None:
+            cond, args = "WHERE s.id = ANY(%s)", [list(sc.station_ids)]
+        rows = c.execute(f"SELECT s.id, s.code, s.name, s.tenant_id, t.name FROM station s JOIN tenant t ON t.id = s.tenant_id {cond}",
+                         args).fetchall()
+        lics = license.load(c, [r[0] for r in rows])
+    on = license.today()
+    rows.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
+    out = [{"station_id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]},
+            **license.info(on, lics[r[0]], customer=_customer(sc))} for r in rows]
+    if state:
+        out = [x for x in out if x["state"] == state]
+    return {"licenses": out, "enforced": license.enforce(), "today": on.isoformat()}
+
+
+def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
+    r = c.execute("SELECT id, code, name, tenant_id, agent_id FROM station WHERE id = %s", (station_id,)).fetchone()
+    if r is None:
+        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+    if not sc.sees_station(station_id):
+        raise HTTPException(403, "not your project")
+    on = license.today()
+    d = {"station_id": r[0], "code": r[1], "name": r[2], "enforced": license.enforce(),
+         **license.info(on, license.load(c, [station_id])[station_id], customer=_customer(sc))}
+    if not _customer(sc):
+        d["history"] = [{"id": h[0], "kind": h[1], "starts_on": h[2].isoformat(), "ends_on": h[3].isoformat() if h[3] else None,
+                         "note": h[4], "created_by": h[5], "created_at": _iso(h[6])} for h in c.execute(
+            "SELECT l.id, l.kind, l.starts_on, l.ends_on, l.note, u.display_name, l.created_at FROM station_license l "
+            "LEFT JOIN users u ON u.id = l.created_by WHERE l.station_id = %s ORDER BY l.id DESC", (station_id,)).fetchall()]
+    return d
+
+
+@router.get("/api/admin/projects/{station_id}/license")
+def license_detail(station_id: int, request: Request):
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        return _license_detail(c, P, P.require_admin_scope("licenses"), station_id)
+
+
+def _license_append(request: Request, station_id: int, action: str, starts_on: date | None, ends_on: date,
+                    note: str | None, confirm: str | None) -> dict:
+    """续费 / 改到期日：只追加一行 paid，不改旧行；状态视图取最新一行，所以下一次请求立即生效。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("licenses", write=True)
+        with c.transaction():
+            r = c.execute("SELECT code, tenant_id, agent_id FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
+            if r is None:
+                raise HTTPException(P.missing_status(), f"project {station_id} not found")
+            if not sc.sees_station(station_id):
+                raise HTTPException(403, "not your project")
+            if confirm != r[0]:
+                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+            cur = license.load(c, [station_id])[station_id]
+            if starts_on is None:   # 改到期日：沿用当前 paid 许可的起始日
+                if not cur or cur["kind"] != "paid":
+                    raise HTTPException(400, "当前没有付费许可，请用续费")
+                starts_on = cur["starts_on"]
+            if ends_on < starts_on:
+                raise HTTPException(400, "ends_on: 到期日不能早于起始日")
+            note = (note or "").strip() or None
+            lid = c.execute("INSERT INTO station_license (station_id, kind, starts_on, ends_on, note, created_by) "
+                            "VALUES (%s, 'paid', %s, %s, %s, %s) RETURNING id",
+                            (station_id, starts_on, ends_on, note, P.user["id"])).fetchone()[0]
+            on = license.today()
+            audit(c, request, action, "station", station_id,   # 客户可见类（license.*）：不写备注
+                  {"station_code": r[0], "license_id": lid, "starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat(),
+                   "from_state": license.state(on, cur), "from_ends_on": cur["ends_on"].isoformat() if cur and cur["ends_on"] else None,
+                   "to_state": license.state(on, {"kind": "paid", "ends_on": ends_on})},
+                  station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+        return _license_detail(c, P, sc, station_id)
+
+
+@router.post("/api/admin/projects/{station_id}/license/renew")
+def license_renew(station_id: int, body: RenewBody, request: Request):
+    return _license_append(request, station_id, "license.renew", body.starts_on, body.ends_on, body.note, body.confirm)
+
+
+@router.post("/api/admin/projects/{station_id}/license/end-date")
+def license_end_date(station_id: int, body: EndDateBody, request: Request):
+    return _license_append(request, station_id, "license.set_end", None, body.ends_on, body.note, body.confirm)

@@ -14,7 +14,8 @@ LOGINS = ("platform-admin", "demo-admin", "agent_demo", "viewer", "lab", "east",
 SIX = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
        "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}   # 六个角色各一个账号（demo-operator 另有一站 viewer）
 PW = "pw-t5-123456"
-CREDIT = "91320200MA1XXXXX0Y"   # 格式合法的统一社会信用代码（测试用）
+CREDIT = "91320200MA1XXXXX0Y"
+LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段：通过必须带许可起止日期   # 格式合法的统一社会信用代码（测试用）
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -645,8 +646,8 @@ class ProjectsDbTest(AdminDbTest):
         a = self.submit(credit_code=CREDIT)
         for who in ("agent_demo", *self.CUSTOMERS):                        # 审核只有平台
             with self.subTest(who=who):
-                self.assertEqual(self.req(who, "POST", f"/api/admin/applications/{a['id']}/approve", json={}).status_code, 403)
-        r = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={"comment": "资料齐全"})
+                self.assertEqual(self.req(who, "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).status_code, 403)
+        r = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={"comment": "资料齐全", **LIC})
         self.assertEqual(r.status_code, 200, r.text)
         out = r.json()
         self.assertEqual((out["status"], out["review_comment"]), ("approved", "资料齐全"))
@@ -656,10 +657,10 @@ class ProjectsDbTest(AdminDbTest):
         self.assertRegex(st[0], r"^st-[0-9a-f]{8}$")
         self.assertEqual(st[1:], (mine, "air_compressor", "320200", CREDIT, "zz-t5 客户甲", "factory"))
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve",
-                                  json={}).status_code, 409)                # 不能审两次
+                                  json=LIC).status_code, 409)                # 不能审两次
         # 同信用代码第二张通过 → 复用客户
         b = self.submit(project_name="zz-t5 二号站", credit_code=CREDIT, address="江苏省无锡市锡山区 zz-t5 路")
-        out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json={}).json()
+        out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json=LIC).json()
         self.assertEqual(out2["tenant_id"], out["tenant_id"])
         self.assertTrue(self.last_audit("project.approve", target_id=str(b["id"]))[10]["tenant_reused"])
         # 代理商能看到自己的项目和审核意见
@@ -673,7 +674,7 @@ class ProjectsDbTest(AdminDbTest):
         r = self.req("platform-admin", "POST", url, json={"comment": "地址不全", "confirm": "zz-t5 驳回站"})
         self.assertEqual(r.json()["status"], "rejected")
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{c['id']}").json()["review_comment"], "地址不全")
-        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{c['id']}/approve", json={}).status_code, 409)
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{c['id']}/approve", json=LIC).status_code, 409)
         # 撤回
         d = self.submit(project_name="zz-t5 撤回站", address="江苏省无锡市梁溪区 zz-t5 路")
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/applications/{d['id']}/withdraw").json()["status"], "withdrawn")
@@ -691,12 +692,12 @@ class ProjectsDbTest(AdminDbTest):
         try:
             c1.execute("SET ROLE newco_api")
             c2.execute("SET ROLE newco_api")
-            c1.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))   # 持锁未提交
+            c1.execute("SELECT * FROM approve_project_application(%s, %s, NULL, '2026-01-01', '2026-12-31')", (a["id"], reviewer))   # 持锁未提交
             err = []
 
             def second():
                 try:
-                    c2.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))
+                    c2.execute("SELECT * FROM approve_project_application(%s, %s, NULL, '2026-01-01', '2026-12-31')", (a["id"], reviewer))
                 except Exception as e:   # noqa: BLE001
                     err.append(e)
             t = threading.Thread(target=second)
@@ -716,7 +717,7 @@ class ProjectsDbTest(AdminDbTest):
     def test_change_agent_and_projects_scope(self):
         mine = self.demo_agent()
         a = self.submit()
-        sid = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={}).json()["station_id"]
+        sid = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).json()["station_id"]
         code = self.su.execute("SELECT code FROM station WHERE id = %s", (sid,)).fetchone()[0]
         other = self.new_agent("zz-t5-p2")["id"]
         url = f"/api/admin/projects/{sid}/agent"

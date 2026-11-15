@@ -101,6 +101,7 @@ services:
       SITE_DOMAIN: ${SITE_DOMAIN:-}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 年费许可总开关（newco/license.py）：0 = 只显示状态；1 = 已停的站 AI / 日报接口 402
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m
@@ -119,6 +120,7 @@ services:
       NEWCO_API_PASSWORD: ${AGENT_API_PASSWORD:-}
       DB_USER: newco_agent
       DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
+      LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 1 = 年费许可已停的站跳过巡检和日报
       TZ: Asia/Shanghai
     depends_on:
       db: { condition: service_healthy }
