@@ -6,7 +6,7 @@
     P.require_platform_admin("...")                         # 非平台管理员 403
     roles = P.require_station(sid_or_None, "...", ACK_ROLES)  # 对象不存在：平台管理员 404、其他人 403；越权 403
 授权范围：org_unit_id = 该节点及所有下级；station_id = 单站；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
-都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）。
+都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）；挂在已停用代理商上的授权也不生效。
 """
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ ACK_ROLES = frozenset({"platform_admin", "tenant_admin", "agent_admin", "site_ma
 SCOPE_SQL = """
 WITH RECURSIVE sc AS (
     SELECT id, role, tenant_id, org_unit_id, station_id, agent_id FROM user_scopes
-    WHERE user_id = %(u)s AND (expires_at IS NULL OR expires_at > now())),
+    WHERE user_id = %(u)s AND (expires_at IS NULL OR expires_at > now())
+      AND (agent_id IS NULL OR agent_id NOT IN (SELECT id FROM agent WHERE status = 'disabled'))),
 ou AS (SELECT o.id, sc.id AS scope_id FROM org_unit o JOIN sc ON o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id
        UNION SELECT o.id, ou.scope_id FROM org_unit o JOIN ou ON o.parent_id = ou.id),
 vis AS (
