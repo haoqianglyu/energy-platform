@@ -34,6 +34,7 @@ const filtered = computed(() => {
 })
 const anyFilter = computed(() => q.value || fProj.size || st.value)
 const SEG = [['', '全部'], ['offline', '离线'], ['online', '在线'], ['pending', '接入中']]
+const ok = computed(() => data.value && !loadErr.value)   // 加载失败时汇总不显示 0，免得读成「全部在线」
 const n = (k) => (k ? data.value?.counts[k] ?? 0 : data.value?.gateways.length ?? 0)
 const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
 </script>
@@ -54,12 +55,12 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
     <!-- 状态汇总兼筛选：离线数单独放大，它是这页要回答的问题 -->
     <div class="flex flex-col gap-4 rounded-lg border p-5 sm:flex-row sm:items-center sm:gap-8" data-testid="gw-summary">
       <div class="flex items-baseline gap-2">
-        <span class="text-4xl font-semibold tabular-nums" :class="n('offline') ? 'text-destructive' : ''">{{ data ? n('offline') : '—' }}</span>
-        <span class="text-sm text-muted-foreground">{{ data && !n('offline') ? '个离线，全部网关都在上报' : '个网关离线' }}</span>
+        <span class="text-4xl font-semibold tabular-nums" :class="ok && n('offline') ? 'text-destructive' : ''">{{ ok ? n('offline') : '—' }}</span>
+        <span class="text-sm text-muted-foreground"><template v-if="loadErr"><span class="text-destructive">{{ loadErr }}</span></template><template v-else>{{ data && !n('offline') ? '个离线，全部网关都在上报' : '个网关离线' }}</template></span>
       </div>
       <div class="flex flex-wrap gap-x-6 gap-y-1 text-sm sm:ml-auto">
-        <span v-for="k in ['online', 'pending']" :key="k" class="flex items-center gap-1.5 text-muted-foreground"><span class="size-1.5 rounded-full" :class="GW_DOT[k]" />{{ GW_STATUS[k] }} <span class="font-medium text-foreground tabular-nums">{{ data ? n(k) : '—' }}</span></span>
-        <span class="text-muted-foreground">共 <span class="font-medium text-foreground tabular-nums">{{ data ? n('') : '—' }}</span> 个</span>
+        <span v-for="k in ['online', 'pending']" :key="k" class="flex items-center gap-1.5 text-muted-foreground"><span class="size-1.5 rounded-full" :class="GW_DOT[k]" />{{ GW_STATUS[k] }} <span class="font-medium text-foreground tabular-nums">{{ ok ? n(k) : '—' }}</span></span>
+        <span class="text-muted-foreground">共 <span class="font-medium text-foreground tabular-nums">{{ ok ? n('') : '—' }}</span> 个</span>
       </div>
     </div>
 
@@ -103,7 +104,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
             <TableCell><button type="button" class="text-left hover:underline" @click="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
             <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">从未上报</span></TableCell>
-            <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 所在项目的设备`" @click="router.push({ path: '/devices', query: { project: g.project.id } })">{{ g.devices }}</button></TableCell>
+            <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click="router.push({ path: '/devices', query: { gateway: g.id } })">{{ g.devices }}</button></TableCell>
           </TableRow>
           <TableRow v-if="rows && !filtered.length"><TableCell :colspan="5" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</TableCell></TableRow>
         </TableBody>

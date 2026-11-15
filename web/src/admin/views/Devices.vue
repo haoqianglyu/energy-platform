@@ -17,6 +17,7 @@ const PAGE = 25
 const route = useRoute(), router = useRouter()
 const rows = ref(null), loadErr = ref(''), q = ref(''), page = ref(1), now = ref(Date.now())
 const fProj = reactive(new Set(route.query.project ? [+route.query.project] : [])), fKind = reactive(new Set())
+const fGw = ref(typeof route.query.gateway === 'string' ? route.query.gateway : '')   // 从网关状态页点设备数过来：只看这台网关
 async function load() { try { rows.value = await api.devices(); now.value = Date.now() } catch (e) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = [] } }
 onMounted(load)
 const count = (pred) => (rows.value || []).filter(pred).length
@@ -28,12 +29,13 @@ const facets = computed(() => {
 const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
   return (rows.value || []).filter((d) => (!k || [d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.project.name].some((v) => (v || '').toLowerCase().includes(k)))
-    && (!fProj.size || fProj.has(d.project.id)) && (!fKind.size || fKind.has(d.kind)))
+    && (!fProj.size || fProj.has(d.project.id)) && (!fKind.size || fKind.has(d.kind)) && (!fGw.value || d.gateway?.id === fGw.value))
 })
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)))
 const shown = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
-watch([q, () => fProj.size, () => fKind.size], () => { page.value = 1 })
-const anyFilter = computed(() => q.value || fProj.size || fKind.size)
+watch([q, () => fProj.size, () => fKind.size, fGw], () => { page.value = 1 })
+const anyFilter = computed(() => q.value || fProj.size || fKind.size || fGw.value)
+const lastText = (d) => (d.last_data_at ? ago(d.last_data_at, now.value) : d.points ? '7 天内没有数据' : '无测点')
 const fresh = (d) => freshness(d.last_data_at, now.value)
 const DOT = { fresh: 'bg-[var(--ui-success)]', stale: 'bg-[var(--ui-warning)]', none: 'bg-muted-foreground/40' }
 const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 0))
@@ -65,7 +67,12 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
         <Input v-model="q" placeholder="搜索设备、编码、型号或网关…" class="pl-8" data-testid="device-search" />
       </div>
       <FacetFilter v-for="fc in facets" :key="fc.key" :fkey="fc.key" :label="fc.label" :set="fc.set" :opts="fc.opts" />
-      <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="q = ''; fProj.clear(); fKind.clear()">重置<X /></Button>
+      <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="q = ''; fProj.clear(); fKind.clear(); fGw = ''">重置<X /></Button>
+    </div>
+
+    <div v-if="fGw" class="flex items-center gap-2 text-sm text-muted-foreground" data-testid="device-gw-filter">
+      <span>只看网关 <span class="font-mono text-foreground">{{ fGw }}</span> 下的设备</span>
+      <Button variant="link" size="sm" class="h-auto p-0" @click="fGw = ''; router.replace({ query: {} })">显示全部</Button>
     </div>
 
     <!-- 手机：每台设备一张卡片，不用横向滚动 -->
@@ -74,9 +81,10 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
       <div v-for="d in shown" v-else :key="d.id" class="flex flex-col gap-1 p-4 text-sm">
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ d.name }}</span><span class="shrink-0 text-xs text-muted-foreground">{{ d.kind_name }}</span></div>
         <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.model || '型号未填' }}</div>
+        <div class="text-xs text-muted-foreground"><span class="font-mono">{{ d.code }}</span> · 网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
         <div class="flex items-center justify-between text-xs text-muted-foreground">
-          <span>{{ d.points }} 个测点</span>
-          <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" />{{ d.last_data_at ? ago(d.last_data_at, now) : '没有数据' }}</span>
+          <span>{{ d.points ? `${d.points} 个测点` : '无测点' }}</span>
+          <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" />{{ lastText(d) }}</span>
         </div>
       </div>
       <div v-if="rows && !filtered.length" class="p-8 text-center text-sm text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : '还没有设备。网关接入并下发点表后，设备会出现在这里。') }}</div>
@@ -100,7 +108,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
             <TableCell class="whitespace-nowrap"><span v-if="d.gateway" class="font-mono text-xs">{{ d.gateway.id }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
             <TableCell class="text-right tabular-nums">{{ d.points || '—' }}</TableCell>
             <TableCell class="whitespace-nowrap" :title="stamp(d.last_data_at)">
-              <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" /><span :class="fresh(d) === 'none' && 'text-muted-foreground'">{{ d.last_data_at ? ago(d.last_data_at, now) : d.points ? '7 天内没有数据' : '无测点' }}</span></span>
+              <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" /><span :class="fresh(d) === 'none' && 'text-muted-foreground'">{{ lastText(d) }}</span></span>
             </TableCell>
           </TableRow>
           <TableRow v-if="rows && !filtered.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : '还没有设备。网关接入并下发点表后，设备会出现在这里。') }}</TableCell></TableRow>
