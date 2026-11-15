@@ -15,14 +15,14 @@ const editing = computed(() => !!props.agent)
 const CREDIT_RE = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 const blank = () => ({ name: '', code: '', region_codes: [], credit_code: '', contact_name: '', contact_phone: '', login: '', password: '', note: '' })
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref('')
-let submitted = false
+const submitted = ref(false)
 
 watch(() => props.open, (o) => {
   if (!o) return
   Object.assign(f, blank(), props.agent ? { ...props.agent, region_codes: [...props.agent.region_codes], credit_code: props.agent.credit_code || '',
     contact_name: props.agent.contact_name || '', contact_phone: props.agent.contact_phone || '', note: props.agent.note || '' } : {})
   for (const k of Object.keys(touched)) delete touched[k]
-  formErr.value = ''; submitted = false
+  formErr.value = ''; submitted.value = false
 })
 
 const errors = computed(() => {
@@ -40,12 +40,11 @@ const errors = computed(() => {
   }
   return e
 })
-const show = (k) => (submitted || touched[k]) && errors.value[k]
+const show = (k) => (submitted.value || touched[k]) && errors.value[k]
 const blur = (k) => { touched[k] = true }
-// 名称自动给编码建议（拼音不做，只在空时给个 agt- 前缀占位）
 
 async function submit() {
-  submitted = true; formErr.value = ''
+  submitted.value = true; formErr.value = ''
   if (Object.keys(errors.value).length) return
   const body = { name: f.name.trim(), region_codes: f.region_codes, credit_code: f.credit_code.trim().toUpperCase() || null,
     contact_name: f.contact_name.trim(), contact_phone: f.contact_phone.replace(/\s/g, ''), note: f.note.trim() || null }
