@@ -1,37 +1,53 @@
 <script setup>
+// 总览页（2026-11 shadcn 改版，设计稿 docs/design/shadcn/kanban.html + kd.css）。
+// 只换呈现：数据请求与轮询（store 的 overview 1 s、AI 巡检 60 s、今日启停 60 s、工艺图 / 曲线各自的刷新）都没变。
+// 三种站：实验台（启停式小机，diag.start_stop）/ 螺杆机站（浪费估算）/ 场景模块站（冷站，scene 下发 KPI / 趋势 / 诊断）。
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
-import { overview, now, refreshNow } from '../store.js'
+import { useRouter } from 'vue-router'
+import {
+  Zap, Power, Activity, Droplet, Gauge, TriangleAlert, Server, Percent, ChevronRight, ChevronDown, Calendar, Download, FileText, Thermometer, Snowflake, Cpu,
+} from '@lucide/vue'
+import { overview, now, refreshNow, stations, stationId } from '../store.js'
 import { ackAlarm, getRuns } from '../api/client.js'
-import { fmt, range, hhmm, duration } from '../format.js'
+import { fmt, range, hhmm, hms, duration, STATION_TZ } from '../format.js'
+import { quickRange } from '../ranges.js'
+import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import TrendPair from '../components/TrendPair.vue'
 import SceneTrends from '../components/SceneTrends.vue'
 import ProcessCard from '../components/twin/ProcessCard.vue'
 import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
 import { SHOW_MONEY } from '../config.js'
-import { stationId } from '../store.js'
 import AiBar from '../components/ai/AiBar.vue'
-import AiRead from '../components/ai/AiRead.vue'
+import AiRead from '../components/kd/AiRead.vue'
+import RollNumber from '../components/kd/RollNumber.vue'
+import FadeIn from '../components/kd/FadeIn.vue'
+import AlarmTable from '../components/kd/AlarmTable.vue'
+import StartsByHour from '../components/kd/StartsByHour.vue'
+import LevelBadge from '../components/kd/LevelBadge.vue'
+import Est from '../components/kd/Est.vue'
 import { useAiLatest } from '../components/ai/useAi.js'
-import { patrolState, diagFindings, findingByKey, LEVEL_CLS } from '../ai.js'
+import { patrolState, diagFindings, findingByKey, startsByHour, savingText } from '../ai.js'
 import '../styles/ai.css'
 
+const router = useRouter()
 const o = overview
 const STATE = { LOAD: '加载', UNLOAD: '卸载', RUN: '运行', STOP: '停机', UNKNOWN: '未知' }
-const SEV = { critical: '严重', warning: '警告', info: '提示' }
 // 本站测点都还没接入（实验台等新站）：各卡片和曲线显示「等待接入」，不显示 0 或报错
 const pending = computed(() => o.value?.site?.status === 'pending')
 // 模拟站（实验台模拟、华东模拟厂）：设备「已接入（模拟）」，数据来自模拟器但走真实采集链路
 const simulated = computed(() => !!o.value?.site?.simulated)
 // 启停式机（实验台无油机）诊断：diag.start_stop
 const ss = computed(() => o.value?.diag?.start_stop || null)
+const MAX_STARTS = 12   // 启停频次阈值（次/h），与 diagFindings 默认一致
 const ssRows = computed(() => {
   const x = ss.value
   if (!x) return []
   const t = x.sim_truth
   return [
+    { k: '启停次数', v: String(x.starts ?? '—'), u: '次', note: `折合 ${fmt(x.starts_per_h, 1)} 次/h · 阈值 ${MAX_STARTS} 次/h`, bar: x.starts_per_h != null ? Math.min(100, (x.starts_per_h / MAX_STARTS) * 100) : null },
     { k: '运行率', v: fmt(x.run_pct, 1), u: '%', note: `运行 ${Math.round((x.run_s || 0) / 60)} min / 近 1 h` },
-    { k: '启停次数', v: String(x.starts ?? '—'), u: '次', note: `折合 ${fmt(x.starts_per_h, 1)} 次/h` },
     { k: '平均充气时间', v: fmt(x.avg_fill_s, 0), u: 's', note: `0.50 → 0.80 MPa，完整运行段 ${x.fills} 个` },
     { k: '排气量（充气法）', v: fmt(x.fad_fill_lpm, 1), u: 'L/min', est: true, note: `V·ΔP/P_atm/t，下限${t ? ` · 模拟真值 ≈ ${t.fad_lpm_at_0_65} L/min` : ''}` },
     // 比功率对 0.6 kW 启停式小机没有对标意义（审查 E2，螺杆机的 3 倍），实验台不显示
@@ -42,16 +58,17 @@ const ssRows = computed(() => {
   ]
 })
 // 今日启停（与顶部 AI 巡检条同为「今日」口径）：/api/runs 今日 00:00（北京时间）至今的 starts，每分钟刷新一次。
-// 只对启停式小机（diag.start_stop）取；换站 / 跨日重新取，旧站的数不显示
+// 只对启停式小机（diag.start_stop）取；换站 / 跨日重新取，旧站的数不显示。同一请求的 starts_by_hour 画每小时启停柱图
 const todayRuns = ref(null)
 let runsTimer = null, runsGen = 0
+const cstDay = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
 async function loadTodayRuns() {
   const sid = stationId.value, my = ++runsGen
   if (sid == null || !ss.value) { todayRuns.value = null; return }
-  const day = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
+  const day = cstDay()
   try {
     const r = await getRuns(sid, Date.parse(`${day}T00:00:00+08:00`), Date.now(), ss.value.machine)   // 与 diag.start_stop 同一台机
-    if (my === runsGen) todayRuns.value = { sid, day, starts: r.starts }
+    if (my === runsGen) todayRuns.value = { sid, day, starts: r.starts, byHour: r.starts_by_hour || {} }
   } catch { if (my === runsGen && todayRuns.value?.sid !== sid) todayRuns.value = null }
 }
 watch([stationId, () => !!ss.value], () => {
@@ -59,54 +76,32 @@ watch([stationId, () => !!ss.value], () => {
   if (ss.value) runsTimer = setInterval(loadTodayRuns, 60e3)
 }, { immediate: true })
 onBeforeUnmount(() => clearInterval(runsTimer))
-const todayStarts = computed(() => {
+const runsToday = computed(() => {
   const t = todayRuns.value
-  return t && t.sid === stationId.value && t.day === new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10) ? t.starts : null
+  return t && t.sid === stationId.value && t.day === cstDay() ? t : null
+})
+const todayStarts = computed(() => runsToday.value?.starts ?? null)
+const nowHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: STATION_TZ, hour: '2-digit', hourCycle: 'h23' }).format(new Date()))
+const hourly = computed(() => {
+  const t = runsToday.value
+  if (!t) return null
+  const vals = startsByHour(t.byHour, t.day, nowHour())
+  const night = vals.slice(0, 7).reduce((a, v) => a + (v || 0), 0)
+  return { vals, total: t.starts, night }
 })
 
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '采集模块', sensor: '传感器', other: '其他' }
 const devices = computed(() => (o.value?.devices || []).map((d) => ({
   ...d, kindName: KIND[d.kind] || d.kind,
-  pts: d.points.map((p) => p.name + (p.unit ? `（${p.unit}）` : '')).join('、'),
   nPending: d.points.filter((p) => p.status === 'pending').length,
 })))
 
-// 场景模块站（冷站）：KPI / 趋势 / 诊断发现全部由 api 按场景配置下发（config/scenes/{站码}.yaml），这里只负责画
-const sc = computed(() => o.value?.scene || null)
-const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
-const kpis = computed(() => {
-  if (sc.value) return sc.value.kpis.map((x) => ({ ...x, value: x.value ?? '—' }))
-  const k = o.value?.kpis
-  if (!k) return []
-  const since = k.energy_today_since ? hhmm(k.energy_today_since) : '00:00'
-  const vs = k.energy_vs_yesterday_pct
-  if (pending.value) {
-    const p = o.value.site.points
-    return ['今日用电', '比功率', '加载率', '在线设备', '告警'].map((label) => ({
-      label, wait: true, est: label === '比功率', sub: `测点 ${p.pending}/${p.total} 未接入` }))
-  }
-  // 小趋势线：近 12 h 每小时（诊断小时聚合）；箭头 = 最后一个完整小时 vs 前 3 小时均值。
-  // 用电、比功率「降是好」→ 降显示绿；加载率升是好（空载少）
-  const H = o.value?.trend?.hours || []
-  const tr = (key, lower, color, name) => ({ spark: H.map((h) => h[key]), arrow: trendArrow(H, key, lower), color, sparkLabel: `${name}近 ${H.length} 小时趋势` })
-  const a = k.alarms
-  return [
-    k.energy_today_partial
-      ? { label: '今日用电', value: '—', unit: 'kWh', sub: `缺表：${k.energy_today_partial.covered}/${k.energy_today_partial.of} 块电表有数据（小计 ${fmt(k.energy_today_partial.subtotal, 1)} kWh，不当全站）` }
-      : { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段 ${vs == null ? '—' : (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%'}`, ...(ss.value ? {} : tr('kwh', true, 'var(--q-power)', '每小时用电')) },
-    // 启停式小机（实验台）不显示比功率（审查 E2），换成今日启停（与 AI 巡检条同口径，/api/runs 今日 starts）；副文字给近 1 h
-    ss.value
-      ? { label: '今日启停', value: String(todayStarts.value ?? '—'), unit: '次', sub: `近 1 h ${ss.value.starts ?? '—'} 次` }
-      : { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--q-power)', '每小时比功率') },
-    ss.value
-      ? { label: '运行率', value: fmt(ss.value.run_pct, 0), unit: '%', sub: `近 1 h · 运行 ${Math.round((ss.value.run_s || 0) / 60)} min` }
-      : { label: '加载率', value: fmt(k.load_rate_pct, 0), unit: '%', sub: '近 1 h · 运行机组平均', ...tr('load_rate', false, 'var(--ink-2)', '每小时加载率') },
-    { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
-    // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
-    { label: '告警', value: String(a.active ?? 0), unit: '条进行中', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
-  ]
-})
-
+// ---------- 页头 ----------
+const clean = (s) => String(s ?? '').replace(/\s*[（(]模拟[)）]\s*$/, '')
+const station = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value) || null)
+const siteName = computed(() => clean(o.value?.site?.name || station.value?.name || ''))
+const siteCode = computed(() => o.value?.site?.id || station.value?.code || '')
+const crumbs = computed(() => (o.value?.site?.path || station.value?.path || []).slice(1).map(clean))
 const machines = computed(() => (o.value?.machines || []).map((m) => {
   const cls = { LOAD: 'load', RUN: 'load', UNLOAD: 'unload', STOP: 'off' }[m.state] || 'off'
   let extra = `今日运行 ${fmt(m.run_h_today, 1)} h`
@@ -115,6 +110,108 @@ const machines = computed(() => (o.value?.machines || []).map((m) => {
   if (pending.value) return { ...m, role: null, cls: 'off', label: '等待接入', pct: 0, extra: '电表未接入' }
   return { ...m, cls, label: STATE[m.state] || m.state, pct: Math.min(100, ((m.p_kw || 0) / m.rated_kw) * 100), extra }
 }))
+// 一句话描述：机组 + 储气罐设定（启停式写「启 / 停」，加卸载写「加载 / 卸载」）；场景站写设备 / 测点数
+const siteDesc = computed(() => {
+  const x = o.value
+  if (!x) return ''
+  const ms = x.machines || []
+  const out = []
+  if (ms.length) {
+    const kw = (v) => fmt(v, v != null && v < 10 ? 1 : 0)
+    out.push(ms.length > 2 ? `${ms.length} 台空压机 · 额定合计 ${kw(ms.reduce((a, m) => a + (m.rated_kw || 0), 0))} kW` : ms.map((m) => `${m.name} ${kw(m.rated_kw)} kW`).join('、'))
+    const t = x.tank
+    if (t?.load_mpa != null && t?.unload_mpa != null) {
+      out.push(ss.value ? `启停式（${fmt(t.load_mpa, 2)} 启 / ${fmt(t.unload_mpa, 2)} 停 MPa）` : `加载 ${fmt(t.load_mpa, 2)} / 卸载 ${fmt(t.unload_mpa, 2)} MPa`)
+    }
+  } else {
+    if (x.devices?.length) out.push(`${x.devices.length} 台设备`)
+    if (x.site?.points?.total) out.push(`${x.site.points.total} 个测点`)
+  }
+  return out.join(' · ')
+})
+const live = computed(() => {
+  const x = o.value
+  if (!x) return { dot: 'bg-muted-foreground', text: '连接中' }
+  if (pending.value) return { dot: 'border border-muted-foreground bg-transparent', text: '等待接入' }
+  if (x.gateway?.online === false) return { dot: 'bg-destructive', text: `网关离线 · 数据截至 ${x.gateway.last_seen ? hms(x.gateway.last_seen) : '—'}` }
+  return { dot: 'bg-success', text: `实时 · 1 s 刷新 · ${hms(x.ts || now.value)}` }
+})
+// 时间范围（页头）：驱动曲线卡。空压站 → TrendPair（近 1 h / 24 h / 昨日 / 7 天，卡内还可选 10 min / 30 天 / 自定义）；场景站 → SceneTrends（24 h / 7 天）
+const trendRange = ref({ key: '1h' })
+const sceneRange = ref('24h')
+watch(stationId, () => { trendRange.value = { key: '1h' }; sceneRange.value = '24h' })
+const yday = () => quickRange('yesterday')
+const RANGE_TABS = [['1h', '近 1 h'], ['24h', '近 24 h'], ['yesterday', '昨日'], ['7d', '近 7 天']]
+const SCENE_TABS = [['24h', '近 24 h'], ['7d', '近 7 天']]
+const rangeTab = computed(() => {
+  if (sc.value) return sceneRange.value
+  const r = trendRange.value
+  if (r.key === 'custom') return r.start === yday().start && r.end === yday().end ? 'yesterday' : null
+  return r.key
+})
+function pickRange(k) {
+  if (sc.value) { sceneRange.value = k; return }
+  trendRange.value = k === 'yesterday' ? { key: 'custom', ...yday() } : { key: k }
+}
+const md = (ms) => new Intl.DateTimeFormat('zh-CN', { timeZone: STATION_TZ, month: 'numeric', day: 'numeric' }).format(new Date(ms))
+const dateText = computed(() => {
+  const r = sc.value ? { key: sceneRange.value } : trendRange.value
+  if (r.key === 'custom' && r.start) {
+    const a = md(r.start), b = md(r.end - 1)
+    return a === b ? a : `${a} – ${b}`
+  }
+  const span = { '10m': 600e3, '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3, '30d': 30 * 86400e3 }[r.key] || 0
+  const a = md(now.value - span), b = md(now.value)
+  return a === b ? b : `${a} – ${b}`
+})
+
+// ---------- KPI ----------
+// 场景模块站（冷站）：KPI / 趋势 / 诊断发现全部由 api 按场景配置下发（config/scenes/{站码}.yaml），这里只负责画
+const sc = computed(() => o.value?.scene || null)
+const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
+const ICON = {
+  今日用电: Zap, 今日启停: Power, 运行率: Activity, 比功率: Gauge, 加载率: Percent, 在线设备: Server, 告警: TriangleAlert,
+  泄漏估算: Droplet, 储气罐压力: Gauge, 冷站综合能效: Gauge, 冷站总功率: Zap, 冷冻水供水温度: Thermometer, 运行主机: Snowflake,
+}
+const kpis = computed(() => {
+  if (sc.value) return sc.value.kpis.map((x) => ({ ...x, value: x.value ?? '—' }))
+  const k = o.value?.kpis
+  if (!k) return []
+  const since = k.energy_today_since ? hhmm(k.energy_today_since) : '00:00'
+  const vs = k.energy_vs_yesterday_pct
+  if (pending.value) {
+    const p = o.value.site.points
+    return ['今日用电', '比功率', '加载率', '在线设备', '储气罐压力', '告警'].map((label) => ({
+      label, wait: true, est: label === '比功率', sub: `测点 ${p.pending}/${p.total} 未接入` }))
+  }
+  // 小趋势线：近 12 h 每小时（诊断小时聚合）；箭头 = 最后一个完整小时 vs 前 3 小时均值。
+  // 用电、比功率「降是好」→ 降显示绿；加载率升是好（空载少）
+  const H = o.value?.trend?.hours || []
+  const tr = (key, lower, color, name) => ({ spark: H.map((h) => h[key]), arrow: trendArrow(H, key, lower), color, sparkLabel: `${name}近 ${H.length} 小时趋势` })
+  const a = k.alarms
+  const x = ss.value
+  const tank = o.value.tank, hdr = o.value.header
+  const mState = machines.value.length === 1 ? `空压机${machines.value[0].label}` : machines.value.length ? `运行 ${k.devices.running} 台 · 停机 ${k.devices.stopped} 台` : ''
+  return [
+    k.energy_today_partial
+      ? { label: '今日用电', value: '—', unit: 'kWh', sub: `缺表：${k.energy_today_partial.covered}/${k.energy_today_partial.of} 块电表有数据（小计 ${fmt(k.energy_today_partial.subtotal, 1)} kWh，不当全站）` }
+      : { label: '今日用电', value: fmt(k.energy_today_kwh, k.energy_today_kwh != null && k.energy_today_kwh < 10 ? 2 : 0), unit: 'kWh', sub: `${since}–${hhmm(now.value)} · 较昨日同时段`, delta: vs == null ? null : { text: (vs >= 0 ? '+' : '−') + Math.abs(vs).toFixed(1) + '%', good: vs < 0 }, ...(x ? {} : tr('kwh', true, 'var(--ui-chart-2)', '每小时用电')) },
+    // 启停式小机（实验台）不显示比功率（审查 E2），换成今日启停（与 AI 巡检条同口径，/api/runs 今日 starts）；副文字给近 1 h
+    x
+      ? { label: '今日启停', value: String(todayStarts.value ?? '—'), unit: '次', sub: `近 1 h ${x.starts ?? '—'} 次 · 阈值 ${MAX_STARTS} 次/h` }
+      : { label: '比功率', est: true, value: fmt(k.sp?.value, 2), unit: 'kW/(m³/min)', sub: `近 ${(k.sp?.window_min ?? 60) % 60 === 0 ? (k.sp?.window_min ?? 60) / 60 + ' h' : k.sp.window_min + ' min'} · 排气 ${fmt(k.sp?.outlet_mpa, 2)} MPa · 覆盖率 ${fmt(k.sp?.coverage_pct, 0)}%`, ...tr('sp', true, 'var(--ui-chart-2)', '每小时比功率') },
+    x
+      ? { label: '运行率', value: fmt(x.run_pct, 1), unit: '%', sub: `近 1 h · 运行 ${Math.round((x.run_s || 0) / 60)} min` }
+      : { label: '加载率', value: fmt(k.load_rate_pct, 0), unit: '%', sub: '近 1 h · 运行机组平均', ...tr('load_rate', false, 'var(--ui-chart-1)', '每小时加载率') },
+    x
+      ? { label: '泄漏估算', est: true, value: x.leak ? fmt(x.leak.q_lpm, 2) : '—', unit: 'L/min', sub: x.leak ? `保压段压降法 · 占排气 ${fmt(x.leak.share_of_fad_pct, 1)}%` : '近 1 h 无足够长的保压段' }
+      : { label: '在线设备', value: String(k.devices.online), unit: `/ ${k.devices.total}`, sub: `运行 ${k.devices.running} · 停机 ${k.devices.stopped}` },
+    { label: '储气罐压力', value: fmt(tank?.p_mpa, 3), unit: 'MPa', sub: [hdr?.p_mpa != null ? `${x ? '出口' : '总管'} ${fmt(hdr.p_mpa, 3)} MPa` : '', mState].filter(Boolean).join(' · ') },
+    // 告警口径统一：活动（未恢复）/ 未确认（含已恢复未确认）。展示模式、3D、工艺图同一套数
+    { label: '告警', value: String(a.active ?? 0), unit: '条进行中', sub: `未确认 ${a.unacked} · 今日 ${a.today} · 严重 ${a.critical}`, alert: (a.active ?? 0) > 0 },
+  ]
+})
+const kpiCols = computed(() => Math.max(1, Math.min(6, kpis.value.length)))
 
 const waste = computed(() => {
   const w = o.value?.waste
@@ -128,22 +225,25 @@ const waste = computed(() => {
   return { ...w, max, ticks: Array.from({ length: max + 1 }, (_, i) => i), note, weak, sampleText }
 })
 const pct = (v) => (v / waste.value.max) * 100 + '%'
+const WICON = { unload: '空', leak: '漏', band: '压' }
+const WCOLOR = { unload: 'var(--waste-unload)', leak: 'var(--waste-leak)', band: 'var(--waste-band)' }
 
 const alarms = computed(() => o.value?.alarms || [])
 const alarmSum = computed(() => {
   const a = o.value?.kpis?.alarms
-  return a ? `活动 ${a.active ?? 0} · 未确认 ${a.unacked} · 今日 ${a.today}` : ''
+  return a ? `进行中 ${a.active ?? 0} · 未确认 ${a.unacked} · 今日 ${a.today}` : ''
 })
-const WICON = { unload: '空', leak: '漏', band: '压' }
+// 手机顶部固定摘要条（总功率 / 罐压 / 总管压力；场景站取 process 前 3 项）
+const QCOLOR = { 'var(--q-power)': 'var(--ui-chart-2)', 'var(--q-pressure)': 'var(--ui-chart-1)' }
 const msum = computed(() => {
   const x = o.value
   if (!x) return null
-  if (sc.value) return sc.value.process.slice(0, 3).map((m) => ({ k: m.label, v: m.value ?? '—', u: m.unit, c: m.color || 'var(--ink-2)' }))
+  if (sc.value) return sc.value.process.slice(0, 3).map((m) => ({ k: m.label, v: m.value ?? '—', u: m.unit, c: QCOLOR[m.color] || m.color || 'var(--ui-muted-foreground)' }))
   const p = x.total_kw_partial
   return [
-    { k: '总功率', v: x.total_kw != null ? fmt(x.total_kw, 1) : p ? `小计 ${fmt(p.subtotal, 1)}` : '—', u: 'kW', c: 'var(--q-power)' },
-    { k: '罐压', v: fmt(x.tank?.p_mpa, 3), u: 'MPa', c: 'var(--q-pressure)' },
-    { k: '总管压力', v: fmt(x.header?.p_mpa, 3), u: 'MPa', c: 'var(--q-pressure)' },
+    { k: '总功率', v: x.total_kw != null ? fmt(x.total_kw, 1) : p ? `小计 ${fmt(p.subtotal, 1)}` : '—', u: 'kW', c: 'var(--ui-chart-2)' },
+    { k: '罐压', v: fmt(x.tank?.p_mpa, 3), u: 'MPa', c: 'var(--ui-chart-1)' },
+    { k: '总管压力', v: fmt(x.header?.p_mpa, 3), u: 'MPa', c: 'var(--ui-chart-1)' },
   ]
 })
 // AI 巡检：站点未启用（冷站等）→ 不显示巡检条，也不显示 AI 解读
@@ -151,173 +251,250 @@ const ai = useAiLatest()
 const aiState = computed(() => patrolState(ai.data.value))
 const aiOn = computed(() => aiState.value.kind !== 'disabled')
 // 实验台（启停式小机）诊断发现：平台诊断数据生成，key 与 AI 发现一致，卡片下按 key 挂 AI 解读（匹配不到不显示）
-const diagF = computed(() => (pending.value ? [] : diagFindings(o.value)).map((f) => ({
-  ...f, sev: LEVEL_CLS[f.level] ?? '', ai: aiOn.value ? findingByKey(aiState.value.shown, f.key) : null })))
+const diagF = computed(() => (pending.value ? [] : diagFindings(o.value)).map((f) => {
+  const fa = aiOn.value ? findingByKey(aiState.value.shown, f.key) : null
+  return { ...f, ai: fa, sv: savingText(fa?.saving) }
+}))
 const DIAG_CHART = { leak: 'site:p_tank', stop_pressure_high: 'site:p_tank', starts_frequency: 'site:p_total,site:p_tank' }
+// 诊断发现卡：第一条默认展开，其余点标题展开（设计稿）
+const openF = ref(new Set())
+const firstF = computed(() => diagF.value[0]?.key)
+watch(firstF, (k) => { openF.value = new Set(k ? [k] : []) }, { immediate: true })
+const toggleF = (k) => { const s = new Set(openF.value); s.has(k) ? s.delete(k) : s.add(k); openF.value = s }
 async function ack(a) { await ackAlarm(a.id); refreshNow() }
+const goReport = (print) => router.push({ path: '/report', query: print ? { print: '1' } : {} })
+
+// 卡片外观（shadcn Card 的紧凑版：设计稿 kd.css .card / .card-h / .card-c）
+const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
+const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent [&_svg]:size-3'
 </script>
 
 <template>
-  <main class="ov-grid" :aria-busy="!o">
-    <div v-if="msum" class="m-sum" aria-label="实时摘要">
-      <div v-for="m in msum" :key="m.k"><small><i class="tb-sw" :style="{ background: m.c }"></i>{{ m.k }}</small><span><span class="num">{{ m.v }}</span><span class="u">{{ m.u }}</span></span></div>
-    </div>
-    <AiBar v-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
-    <div v-if="sc?.notice" class="scene-notice" role="note"><i aria-hidden="true"></i>{{ sc.notice }}</div>
-    <section class="kpis" aria-label="关键指标">
-      <div v-for="k in kpis" :key="k.label" class="kpi">
-        <div class="kpi-label">{{ k.label }}<span v-if="k.est" class="tag-est">估算</span><span v-if="k.grade" class="kpi-grade" :class="`g-${k.grade.tone}`" :title="'kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进'">{{ k.grade.name }}</span></div>
-        <div v-if="k.wait" class="kpi-value kpi-wait">等待接入</div>
-        <div v-else class="kpi-value"><i v-if="k.alert" class="ico-warn" aria-hidden="true"></i><span class="num">{{ k.value }}</span><span class="unit">{{ k.unit }}</span></div>
-        <div class="kpi-sub">{{ k.sub }}</div>
-        <div v-if="k.spark && !k.wait" class="kpi-trend">
-          <Spark :values="k.spark" :color="k.color" :label="k.sparkLabel" />
-          <span v-if="k.arrow" class="kpi-arrow" :class="k.arrow.good == null ? 'flat' : k.arrow.good ? 'good' : 'bad'"
-                :title="'最后一个完整小时 vs 前 3 小时均值' + (k.arrow.good == null ? '' : k.arrow.good ? '（向好）' : '（变差）')">
-            {{ k.arrow.dir === 'up' ? '▲' : k.arrow.dir === 'down' ? '▼' : '—' }} {{ Math.abs(k.arrow.pct).toFixed(1) }}%<small>/h</small></span>
-        </div>
+  <main class="ui-scope kd-ov flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-0" :aria-busy="!o">
+    <!-- 手机：顶部固定摘要条 -->
+    <div v-if="msum" class="sticky top-0 z-15 -mx-3 hidden border-b bg-background/95 px-3 py-2 backdrop-blur max-[600px]:flex" aria-label="实时摘要">
+      <div v-for="(m, i) in msum" :key="m.k" :class="cn('flex min-w-0 flex-1 flex-col gap-px', i && 'ml-2.5 border-l pl-2.5')">
+        <small class="flex items-center gap-1.5 text-xs text-muted-foreground"><i class="inline-block h-0.5 w-3 rounded-sm" :style="{ background: m.c }" />{{ m.k }}</small>
+        <span class="truncate"><span class="text-[17px] font-semibold tabular-nums">{{ m.v }}</span><span class="ml-0.5 text-xs text-muted-foreground">{{ m.u }}</span></span>
       </div>
+    </div>
+
+    <!-- 页头：面包屑 / 标题 + 站点码 / 描述；右侧实时状态、时间范围、日报 / 诊断报告 -->
+    <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
+      <div class="min-w-0">
+        <nav class="mb-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground max-[600px]:hidden" aria-label="位置">
+          <template v-for="c in crumbs" :key="c"><span>{{ c }}</span><ChevronRight class="size-3.5" /></template><span class="text-foreground">总览</span>
+        </nav>
+        <h1 class="flex flex-wrap items-center gap-2.5 text-2xl leading-tight font-semibold tracking-[-.02em] max-[600px]:text-xl">{{ siteName || '总览' }}
+          <span v-if="siteCode" class="inline-flex h-[22px] items-center rounded-md border px-2 font-mono text-xs font-medium tracking-normal">{{ siteCode }}</span></h1>
+        <p v-if="siteDesc" class="mt-1.5 text-sm text-muted-foreground">{{ siteDesc }}</p>
+      </div>
+      <div class="ml-auto flex flex-wrap items-center gap-2">
+        <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" role="status"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
+        <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
+          <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
+                  :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+        </div>
+        <span class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium whitespace-nowrap tabular-nums" title="曲线时间范围（北京时间）"><Calendar class="size-3.5 text-muted-foreground" />{{ dateText }}</span>
+        <template v-if="aiOn">
+          <Button variant="outline" size="sm" title="打开今日诊断报告并打印 / 导出 PDF" @click="goReport(true)"><Download class="size-3.5" />导出日报</Button>
+          <Button size="sm" @click="goReport(false)"><FileText class="size-3.5" />诊断报告</Button>
+        </template>
+      </div>
+    </div>
+
+    <AiBar v-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
+    <div v-if="sc?.notice" class="flex items-center gap-2 rounded-lg border border-l-[3px] border-l-warning bg-warning/7 px-3 py-2 text-[13px] text-muted-foreground" role="note">{{ sc.notice }}</div>
+
+    <!-- KPI：6 张卡（场景站按下发的个数） -->
+    <section class="grid gap-3 max-[1100px]:!grid-cols-3 max-[600px]:!grid-cols-2" :style="{ gridTemplateColumns: `repeat(${kpiCols}, minmax(0, 1fr))` }" aria-label="关键指标">
+      <FadeIn v-for="(k, i) in kpis" :key="k.label" :delay="i * 0.04" :class="cn(CARD, 'min-w-0 px-[18px] pb-3.5 pt-4 max-[600px]:px-3.5 max-[600px]:pt-3')">
+        <div class="flex items-center justify-between gap-2 text-[13px] font-medium">
+          <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ k.label }}</span><Est v-if="k.est" />
+            <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
+          <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : 'text-muted-foreground')" aria-hidden="true" />
+        </div>
+        <div v-if="k.wait" class="mt-2.5 text-xl leading-[1.4] font-medium text-muted-foreground">等待接入</div>
+        <div v-else class="mt-2.5 flex items-baseline gap-1 whitespace-nowrap">
+          <RollNumber :value="k.value" :class="cn('text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
+          <span class="truncate text-[13px] text-muted-foreground">{{ k.unit }}</span>
+        </div>
+        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
+        <div v-if="k.spark && !k.wait" class="mt-2 flex min-h-5 items-center gap-2">
+          <Spark :values="k.spark" :color="k.color" :label="k.sparkLabel" />
+          <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success' : 'text-destructive')"
+                :title="'最后一个完整小时 vs 前 3 小时均值' + (k.arrow.good == null ? '' : k.arrow.good ? '（向好）' : '（变差）')">
+            {{ k.arrow.dir === 'up' ? '▲' : k.arrow.dir === 'down' ? '▼' : '—' }} {{ Math.abs(k.arrow.pct).toFixed(1) }}%<small class="text-muted-foreground">/h</small></span>
+        </div>
+      </FadeIn>
     </section>
 
-    <!-- 工艺图卡片桌面上整行宽：按 1:1 显示，图上文字不小于 12px（以前挤在左栏里缩到约 9px） -->
-    <ProcessCard />
+    <div class="grid grid-cols-[minmax(0,1fr)_452px] items-start gap-4 max-[1280px]:grid-cols-[minmax(0,1fr)_400px] max-[1100px]:grid-cols-1 max-[600px]:gap-3">
+      <div class="flex min-w-0 flex-col gap-4 max-[600px]:gap-3">
+        <ProcessCard />
+        <SceneTrends v-if="sc" v-model:range="sceneRange" :trends="sc.trends" :notice="sc.notice" />
+        <TrendPair v-else v-model:range="trendRange" />
 
-    <!-- 桌面两栏同高（11-12 强哥）：接入清单放左栏曲线下方（多列），曲线卡伸高补齐到右栏（浪费估算 + 告警）高度 -->
-    <div class="col-main">
-      <SceneTrends v-if="sc" :trends="sc.trends" :notice="sc.notice" />
-      <TrendPair v-else />
-      <section v-if="pending || simulated" class="panel p-devs">
-        <div class="ph"><h2 style="white-space:nowrap">接入清单</h2><router-link class="ph-link" to="/realtime">实时监控 ›</router-link></div>
-        <p class="dev-intro">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p>
-        <ul class="dev-list">
-          <li v-for="d in devices" :key="d.code">
-            <div class="dev-name"><span>{{ d.name }}<small> · {{ d.model }}{{ d.points.length ? ` · ${d.points.length} 测点` : '' }}</small></span>
-              <small :class="{ 'dev-sim': simulated && d.points.length && !d.nPending }">{{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</small></div>
-            <!-- 每台设备一行（Fable 视觉审 4）：测点明细在实时监控页 -->
-          </li>
-        </ul>
-      </section>
-    </div>
-
-    <div class="col-side">
-      <!-- 浪费估算：实验台（启停式小机）不显示（全是 0 没有意义）；金额行按 config.js:SHOW_MONEY 开关 -->
-      <section v-if="sc" class="panel p-find">
-        <div class="ph"><h2>诊断发现</h2><span class="tag-est">估算</span><span class="ph-sub">近 24 h · 自动识别</span></div>
-        <p v-if="!sc.findings.length" class="dev-intro">数据积累中（需要至少 1 h 运行数据）</p>
-        <article v-for="f in sc.findings" :key="f.key" class="fd" :class="`fd-${f.severity}`">
-          <h3><span class="fd-sev">{{ FSEV[f.severity] || f.severity }}</span>{{ f.title }}</h3>
-          <ul><li v-for="e in f.evidence" :key="e">{{ e }}</li></ul>
-          <div v-if="f.estimate" class="fd-est"><span class="num">{{ f.estimate.kwh_yr[0] }}–{{ f.estimate.kwh_yr[1] }}</span> {{ f.estimate.unit }}<small>{{ f.estimate.basis }}</small></div>
-          <p v-if="f.suggestion" class="fd-sug">建议：{{ f.suggestion }}</p>
-          <router-link v-if="f.chart" class="ph-link" :to="{ path: '/history', query: { points: f.chart.join(','), range: '24h' } }">看曲线 ›</router-link>
-        </article>
-        <p class="dev-intro">{{ sc.findings_note }}</p>
-      </section>
-      <section v-if="!sc && !ss && (waste || pending)" class="panel p-waste">
-        <div class="ph"><h2>每年浪费估算</h2><span class="tag-est">估算</span><router-link class="ph-link" to="/report">{{ aiOn ? '诊断报告 ›' : '报告（规划中）' }}</router-link></div>
-        <div v-if="waste" :class="{ 'w-weak': waste.weak }">
-          <div v-if="waste.weak" class="w-weak-tag" :title="`外推只用了 ${waste.sampleText} 数据，不足 7 天：没有覆盖周末、班次和季节变化`">样本不足，仅示意 · 已有 {{ waste.sampleText }} 数据（不足 7 天）</div>
-          <div class="w-hero">
-            <div class="w-hero-k"><span class="num">{{ range(waste.kwh_wan) }}</span><span class="unit">万 kWh / 年</span></div>
-            <div v-if="SHOW_MONEY" class="w-hero-c">折合 <span class="num">{{ range(waste.cny_wan) }}</span> 万元 / 年</div>
-            <div v-if="waste.items.some((i) => i.unavailable)" class="w-hero-c w-excl">合计不含：{{ waste.items.filter((i) => i.unavailable).map((i) => i.name).join('、') }}（暂不可估）</div>
+        <section v-if="ss && hourly" :class="CARD">
+          <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="text-[15px] font-semibold leading-snug">每小时启停次数</h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">今日合计 {{ hourly.total ?? '—' }} 次 · 阈值 {{ MAX_STARTS }} 次/h<template v-if="hourly.night"> · 夜间 0–7 点仍有 {{ hourly.night }} 次启停 = 无人用气时在漏</template></p></div>
+            <router-link :class="cn(LINK, 'ml-auto')" :to="{ path: '/history', query: { points: 'site:p_total,site:p_tank', range: '24h' } }">历史曲线<ChevronRight /></router-link>
           </div>
-          <div class="w-rows">
-            <!-- 每项 2 行 × 4 列：[图标][标题 / 说明][数值][单位]；数值右对齐等宽数字、单位固定宽度左对齐，所有行数字右边缘对齐；
-                 同一行左右按基线对齐；说明文字对齐标题首字；金额行隐藏时说明仍占第 2 行 -->
-            <div v-for="r in waste.items" :key="r.key" class="w-row w-g" :class="[`w-${r.key}`, { 'w-na': r.unavailable }]" :title="r.unavailable ? `${r.name}：暂不可估` : `${r.name}：${range(r.kwh_wan)} 万 kWh` + (SHOW_MONEY ? `，${range(r.cny_wan)} 万元` : '')">
-              <span class="w-ico" aria-hidden="true">{{ WICON[r.key] }}</span>
-              <span class="w-t">{{ r.name }}</span>
-              <span class="num w-n">{{ r.unavailable ? '—' : range(r.kwh_wan) }}</span><span class="w-u">万 kWh</span>
-              <small class="w-d">{{ r.unavailable ? '暂不可估：' + r.method.replace(/.*（(.*)）/, '$1') : r.method }}</small>
-              <template v-if="SHOW_MONEY"><span class="num w-n w-n2">{{ r.unavailable ? '—' : range(r.cny_wan) }}</span><span class="w-u w-u2">万元</span></template>
-              <div class="w-bar" role="img" :aria-label="r.unavailable ? '暂不可估' : `区间 ${range(r.kwh_wan)} 万 kWh`"><span v-if="!r.unavailable" :style="{ left: pct(r.kwh_wan[0]), width: pct(r.kwh_wan[1] - r.kwh_wan[0]) }"></span></div>
-            </div>
-            <div class="w-axis" aria-hidden="true"><span v-for="t in waste.ticks" :key="t" class="num">{{ t }}{{ t === waste.max ? ' 万 kWh' : '' }}</span></div>
-          </div>
-          <div class="w-note">{{ waste.note }}</div>
-        </div>
-        <div v-else-if="pending" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
-      </section>
+          <div class="px-5 pb-4 pt-3 max-[600px]:px-4"><StartsByHour :values="hourly.vals" :threshold="MAX_STARTS" /></div>
+        </section>
 
-      <section v-if="diagF.length" class="panel p-diag">
-        <div class="ph"><h2>诊断发现</h2><span class="tag-est">估算</span><span class="ph-sub">近 1 h · 自动识别</span><span v-if="aiOn" class="tag-confirm">AI 建议均需人工确认</span></div>
-        <article v-for="f in diagF" :key="f.key" class="fd">
-          <h3><span class="fd-sev" :class="f.sev">{{ f.level }}</span>{{ f.title }}</h3>
-          <ul class="ev">
-            <li v-for="(e, i) in f.evidence" :key="i"><template v-if="Array.isArray(e)">{{ e[0] }} <span class="aiv">{{ e[1] }}<small>{{ e[2] }}</small></span><template v-if="e[3]">，{{ e[3] }}</template></template><template v-else>{{ e }}</template></li>
+        <section v-if="pending || simulated" :class="CARD">
+          <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="text-[15px] font-semibold leading-snug">接入清单</h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p></div>
+            <router-link :class="cn(LINK, 'ml-auto')" to="/realtime">实时监控<ChevronRight /></router-link>
+          </div>
+          <!-- 每台设备一格（Fable 视觉审 4）：测点明细在实时监控页 -->
+          <ul class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
+            <li v-for="d in devices" :key="d.code" class="min-w-0 rounded-lg border px-3 py-2.5 text-xs">
+              <div class="flex items-center gap-1.5 text-[12.5px] font-medium"><span class="truncate">{{ d.name }}</span>
+                <span :class="cn('ml-auto inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-normal', d.points.length && d.nPending ? 'text-warning-ink' : 'text-muted-foreground')">
+                  <span :class="cn('size-1.5 rounded-full', !d.points.length ? 'bg-muted-foreground' : d.nPending ? 'border border-muted-foreground' : simulated ? 'bg-warning' : 'bg-success')" />
+                  {{ d.points.length ? (d.nPending ? `${d.nPending} 个测点未接入` : simulated ? '已接入（模拟）' : '已接入') : d.kind === 'compressor' ? '由电表计量' : '经采集模块接入' }}</span></div>
+              <div class="mt-1 truncate font-mono text-[11.5px] text-muted-foreground">{{ d.model }}<template v-if="d.points.length"> · {{ d.points.length }} 测点</template></div>
+            </li>
           </ul>
-          <AiRead v-if="f.ai" :site="stationId" :insight="aiState.shown" :finding="f.ai">
-            <template #foot><router-link class="ph-link" style="margin:0" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线 ›</router-link></template>
-          </AiRead>
-          <div v-if="!f.ai || (f.ai.level === '正常' && !f.ai.saving)" class="fd-foot"><router-link class="ph-link" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线 ›</router-link></div>
-        </article>
-      </section>
+        </section>
+      </div>
 
-      <section v-if="ss" class="panel p-ss">
-        <div class="ph"><h2>启停机诊断</h2><span class="tag-est">估算</span><span class="ph-sub">近 1 h · 无油机启停式（无加卸载）</span></div>
-        <dl class="ss-list">
-          <div v-for="r in ssRows" :key="r.k" class="ss-row">
-            <dt>{{ r.k }}<span v-if="r.est" class="tag-est">估算</span></dt>
-            <dd class="vu"><span class="num">{{ r.v }}</span><small class="vu-u">{{ r.u }}</small></dd>
-            <dd class="ss-note">{{ r.note }}</dd>
+      <div class="flex min-w-0 flex-col gap-4 max-[600px]:gap-3">
+        <!-- 场景站（冷站）诊断发现：api 下发 -->
+        <section v-if="sc" :class="CARD">
+          <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">诊断发现<Est /></h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">近 24 h · 自动识别<template v-if="sc.findings.length"> · {{ sc.findings.length }} 条</template></p></div>
           </div>
-        </dl>
-        <ul class="ss-asm"><li v-for="a in ss.assumptions" :key="a">{{ a }}</li><li>P_atm：{{ ss.p_atm_source }}</li></ul>
-      </section>
+          <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
+            <p v-if="!sc.findings.length" class="text-[13px] text-muted-foreground">数据积累中（需要至少 1 h 运行数据）</p>
+            <article v-for="f in sc.findings" :key="f.key" class="rounded-[10px] border p-3.5">
+              <h3 class="flex items-start gap-2 text-sm font-semibold"><LevelBadge :level="FSEV[f.severity] || f.severity" class="mt-px" /><span class="min-w-0 leading-normal">{{ f.title }}</span></h3>
+              <ul class="mt-2.5 flex flex-col gap-1.5 text-[13px] leading-relaxed text-muted-foreground">
+                <li v-for="e in f.evidence" :key="e" class="flex items-baseline gap-2 before:size-1 before:shrink-0 before:-translate-y-0.5 before:rounded-full before:bg-muted-foreground">{{ e }}</li>
+              </ul>
+              <div v-if="f.estimate" class="mt-2.5 flex flex-wrap items-baseline gap-1.5"><span class="text-lg font-semibold tracking-tight tabular-nums">{{ f.estimate.kwh_yr[0] }}–{{ f.estimate.kwh_yr[1] }}</span><span class="text-xs text-muted-foreground">{{ f.estimate.unit }}</span><Est />
+                <span class="basis-full text-[11.5px] leading-normal text-muted-foreground">{{ f.estimate.basis }}</span></div>
+              <p v-if="f.suggestion" class="mt-2 text-[13px] leading-relaxed"><span class="text-muted-foreground">建议：</span>{{ f.suggestion }}</p>
+              <div v-if="f.chart" class="mt-2"><router-link :class="cn(LINK, '-ml-2')" :to="{ path: '/history', query: { points: f.chart.join(','), range: '24h' } }">看曲线<ChevronRight /></router-link></div>
+            </article>
+            <p v-if="sc.findings_note" class="text-xs text-muted-foreground">{{ sc.findings_note }}</p>
+          </div>
+        </section>
 
+        <!-- 每年浪费估算（螺杆机站）：实验台（启停式小机）不显示（全是 0 没有意义）；金额行按 config.js:SHOW_MONEY 开关 -->
+        <section v-if="!sc && !ss && (waste || pending)" :class="CARD">
+          <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">每年浪费估算<Est /></h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">按近期实测外推</p></div>
+            <router-link v-if="aiOn" :class="cn(LINK, 'ml-auto')" to="/report">诊断报告<ChevronRight /></router-link>
+            <span v-else class="ml-auto text-xs text-muted-foreground">报告（规划中）</span>
+          </div>
+          <div class="px-5 pb-4 pt-3 max-[600px]:px-4">
+            <template v-if="waste">
+              <div v-if="waste.weak" class="mb-2 inline-flex rounded-md border border-dashed px-2 py-0.5 text-xs" :title="`外推只用了 ${waste.sampleText} 数据，不足 7 天：没有覆盖周末、班次和季节变化`">样本不足，仅示意 · 已有 {{ waste.sampleText }} 数据（不足 7 天）</div>
+              <div class="flex flex-wrap items-baseline gap-1.5"><span :class="cn('font-semibold tracking-tight tabular-nums', waste.weak ? 'text-[22px] text-muted-foreground' : 'text-[28px]')">{{ range(waste.kwh_wan) }}</span><span class="text-[13px] text-muted-foreground">万 kWh / 年</span></div>
+              <div v-if="SHOW_MONEY" class="mt-0.5 text-[13px] text-muted-foreground">折合 <span class="font-medium text-foreground tabular-nums">{{ range(waste.cny_wan) }}</span> 万元 / 年</div>
+              <div v-if="waste.items.some((i) => i.unavailable)" class="mt-0.5 text-xs text-muted-foreground">合计不含：{{ waste.items.filter((i) => i.unavailable).map((i) => i.name).join('、') }}（暂不可估）</div>
+              <div class="mt-3 flex flex-col">
+                <!-- 每项：[图标][标题 / 说明][数值][单位] + 区间条；数值右对齐等宽数字 -->
+                <div v-for="r in waste.items" :key="r.key" class="grid grid-cols-[18px_minmax(0,1fr)_auto_4.4em] items-baseline gap-x-2 gap-y-0.5 border-t py-2.5 first:border-t-0"
+                     :title="r.unavailable ? `${r.name}：暂不可估` : `${r.name}：${range(r.kwh_wan)} 万 kWh` + (SHOW_MONEY ? `，${range(r.cny_wan)} 万元` : '')">
+                  <span class="inline-flex size-[18px] items-center justify-center self-center rounded-[4px] text-[11px] font-bold text-white" :style="{ background: WCOLOR[r.key] || 'var(--ui-chart-5)' }" aria-hidden="true">{{ WICON[r.key] }}</span>
+                  <span :class="cn('text-[13px]', r.unavailable && 'text-muted-foreground')">{{ r.name }}</span>
+                  <span :class="cn('justify-self-end text-[13px] font-medium tabular-nums', r.unavailable && 'text-muted-foreground')">{{ r.unavailable ? '—' : range(r.kwh_wan) }}</span><span class="text-xs whitespace-nowrap text-muted-foreground">万 kWh</span>
+                  <small class="col-start-2 text-xs leading-snug text-muted-foreground">{{ r.unavailable ? '暂不可估：' + r.method.replace(/.*（(.*)）/, '$1') : r.method }}</small>
+                  <template v-if="SHOW_MONEY"><span class="col-start-3 justify-self-end text-xs tabular-nums text-muted-foreground">{{ r.unavailable ? '—' : range(r.cny_wan) }}</span><span class="text-xs text-muted-foreground">万元</span></template>
+                  <div class="relative col-span-full mt-1.5 h-1.5 rounded-full bg-muted" role="img" :aria-label="r.unavailable ? '暂不可估' : `区间 ${range(r.kwh_wan)} 万 kWh`">
+                    <span v-if="!r.unavailable" class="absolute inset-y-0 rounded-full" :style="{ left: pct(r.kwh_wan[0]), width: pct(r.kwh_wan[1] - r.kwh_wan[0]), background: WCOLOR[r.key] || 'var(--ui-chart-1)' }" />
+                  </div>
+                </div>
+                <div class="mt-1 flex justify-between text-[11px] text-muted-foreground tabular-nums" aria-hidden="true"><span v-for="t in waste.ticks" :key="t">{{ t }}{{ t === waste.max ? ' 万 kWh' : '' }}</span></div>
+              </div>
+              <p class="mt-3 rounded-md bg-muted px-3 py-2 text-xs leading-normal text-muted-foreground">{{ waste.note }}</p>
+            </template>
+            <div v-else-if="pending" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
+          </div>
+        </section>
 
-      <section class="panel p-alarm">
-        <div class="ph"><h2>告警</h2><span class="ph-sub">{{ alarmSum }}</span><router-link class="ph-link" to="/alarms">全部告警 ›</router-link></div>
-        <div v-if="pending && !alarms.length" class="awaiting"><i aria-hidden="true"></i>等待接入</div>
-        <ul class="alarms">
-          <li v-for="a in alarms" :key="a.id" class="al" :class="{ 'al-acked': a.acked }">
-            <span class="al-time num">{{ hhmm(a.time) }}</span>
-            <span class="sev" :class="`sev-${a.severity}`"><i aria-hidden="true"></i>{{ SEV[a.severity] || a.severity }}</span>
-            <div class="al-body"><div class="al-title">{{ a.title }}</div><div class="al-desc">{{ a.desc }}</div></div>
-            <span class="al-ack"><template v-if="a.acked">已确认</template><button v-else type="button" @click="ack(a)">确认</button></span>
-          </li>
-        </ul>
-      </section>
+        <!-- 实验台诊断发现 + AI 解读 -->
+        <section v-if="diagF.length" :class="CARD">
+          <div class="flex flex-wrap items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">诊断发现<Est /></h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">近 1 h · 自动识别 · {{ diagF.length }} 条</p></div>
+            <span v-if="aiOn" class="ml-auto inline-flex h-[22px] items-center rounded-md border border-ai-line bg-ai-soft px-2 text-xs text-ai">AI 建议均需人工确认</span>
+          </div>
+          <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
+            <article v-for="f in diagF" :key="f.key" class="rounded-[10px] border">
+              <button type="button" class="flex w-full items-start gap-2 p-3.5 text-left text-sm font-semibold" :aria-expanded="openF.has(f.key)" @click="toggleF(f.key)">
+                <LevelBadge :level="f.level" class="mt-px" /><span class="min-w-0 flex-1 leading-normal">{{ f.title }}</span>
+                <span v-if="!openF.has(f.key) && f.sv" class="aiv shrink-0 font-normal">{{ f.sv.v }}<small>{{ f.sv.u }}</small></span>
+                <ChevronDown :class="cn('mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform', openF.has(f.key) && 'rotate-180')" />
+              </button>
+              <div v-if="openF.has(f.key)" class="-mt-1 px-3.5 pb-3.5">
+                <ul class="flex flex-col gap-1.5 text-[13px] leading-relaxed text-muted-foreground">
+                  <li v-for="(e, i) in f.evidence" :key="i" class="flex items-baseline gap-2 before:size-1 before:shrink-0 before:-translate-y-0.5 before:rounded-full before:bg-muted-foreground">
+                    <span><template v-if="Array.isArray(e)">{{ e[0] }} <span class="aiv">{{ e[1] }}<small>{{ e[2] }}</small></span><template v-if="e[3]">，{{ e[3] }}</template></template><template v-else>{{ e }}</template></span></li>
+                </ul>
+                <AiRead v-if="f.ai" :site="stationId" :insight="aiState.shown" :finding="f.ai">
+                  <template #foot><router-link :class="cn(LINK, '-ml-2')" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线<ChevronRight /></router-link></template>
+                </AiRead>
+                <div v-if="!f.ai || (f.ai.level === '正常' && !f.ai.saving)" class="mt-2"><router-link :class="cn(LINK, '-ml-2')" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线<ChevronRight /></router-link></div>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 启停机诊断（实验台） -->
+        <section v-if="ss" :class="CARD">
+          <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+            <div class="min-w-0"><h2 class="text-[15px] font-semibold leading-snug">启停机诊断</h2>
+              <p class="mt-0.5 text-[13px] text-muted-foreground">近 1 h · 无油机启停式（无加卸载）</p></div>
+            <Est class="ml-auto">部分估算</Est>
+          </div>
+          <div class="px-5 pb-4 pt-3 max-[600px]:px-4">
+            <dl class="flex flex-col">
+              <div v-for="r in ssRows" :key="r.k" class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 border-t py-2.5 first:border-t-0 first:pt-0">
+                <dt class="flex items-center gap-1.5 text-[13px]">{{ r.k }}<Est v-if="r.est" /></dt>
+                <dd class="text-right text-sm font-semibold whitespace-nowrap tabular-nums">{{ r.v }}<small class="ml-0.5 text-xs font-normal text-muted-foreground">{{ r.u }}</small></dd>
+                <dd v-if="r.bar != null" class="relative col-span-full mt-1.5 h-2 rounded-full bg-primary/15"><span class="absolute inset-y-0 left-0 rounded-full bg-primary" :style="{ width: r.bar + '%' }" /></dd>
+                <dd class="col-span-full text-xs leading-normal text-muted-foreground">{{ r.note }}</dd>
+              </div>
+            </dl>
+            <ul class="mt-2 flex flex-col gap-1 border-t pt-3 text-xs leading-normal text-muted-foreground">
+              <li v-for="a in ss.assumptions" :key="a">· {{ a }}</li><li>· P_atm：{{ ss.p_atm_source }}</li>
+            </ul>
+          </div>
+        </section>
+      </div>
     </div>
+
+    <!-- 告警表 -->
+    <section :class="CARD">
+      <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
+        <div class="min-w-0"><h2 class="text-[15px] font-semibold leading-snug">告警</h2>
+          <p class="mt-0.5 text-[13px] text-muted-foreground">{{ alarmSum }}</p></div>
+        <router-link :class="cn(LINK, 'ml-auto')" to="/alarms">全部告警<ChevronRight /></router-link>
+      </div>
+      <div class="overflow-x-auto px-5 pb-4 pt-3 max-[600px]:px-4">
+        <AlarmTable :alarms="alarms" :now="now" :pending="pending" @ack="ack" />
+      </div>
+    </section>
   </main>
 </template>
 
 <style>
-.scene-notice{grid-column:1/-1;display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid var(--line);border-left:3px solid var(--unload);border-radius:4px;font-size:13px;color:var(--ink-2);background:color-mix(in srgb,var(--unload) 7%,transparent)}
-.kpi-grade{margin-left:6px;padding:1px 6px;border-radius:3px;font-size:12px;border:1px solid currentColor}
-.kpi-grade.g-good{color:var(--st-good)}.kpi-grade.g-neutral{color:var(--ink-2)}.kpi-grade.g-warn{color:var(--st-warn)}
-.p-find .fd{padding:10px 0;border-top:1px solid var(--line)}
-.p-find .fd h3{margin:0 0 4px;font-size:14px;color:var(--ink-1);display:flex;gap:8px;align-items:center}
-.p-find .fd-sev{font-size:12px;padding:1px 6px;border-radius:3px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
-.p-find .fd-warn .fd-sev{color:var(--st-warn);border-color:var(--st-warn)}
-.p-find .fd-ok .fd-sev{color:var(--st-good);border-color:var(--st-good)}
-.p-find ul{margin:2px 0 6px;padding-left:18px;font-size:13px;line-height:1.6;color:var(--ink-2)}
-.p-find .fd-est{font-size:13px;color:var(--ink-2)}
-.p-find .fd-est .num{font-size:18px;color:var(--ink-1)}
-.p-find .fd-est small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
-.p-find .fd-sug{margin:6px 0 2px;font-size:13px;color:var(--ink-1);line-height:1.5}
-.p-ss .ss-list{margin:0}
-.p-ss .ss-row{display:grid;grid-template-columns:1fr auto;column-gap:10px;padding:6px 0}
-.p-ss .ss-row+.ss-row{border-top:1px solid var(--line)}
-.p-ss dt{color:var(--muted);font-size:13px}
-.p-ss dd{margin:0;text-align:right;white-space:nowrap}
-.p-ss dd .num{font-size:15px;color:var(--ink-1)}
-.p-ss .ss-note{grid-column:1/-1;text-align:left;white-space:normal;color:var(--muted);font-size:12px;line-height:1.5}
-.p-ss .ss-asm{margin:8px 0 0;padding-left:16px;color:var(--muted);font-size:12px;line-height:1.6}
-.p-ss .tag-est{margin-left:4px}
-.dev-sim{color:var(--unload)}
-@media (max-width:600px){.p-ss{order:3}.p-devs{order:6}}
-/* 桌面：两栏拉成同高，左栏曲线卡吃掉多余高度（图表随 ResizeObserver 重排）；接入清单在宽左栏里排多列 */
-@media (min-width:601px){
-  .ov-grid{align-items:stretch}
-  .col-main>.p-trend{flex:1 1 auto;display:flex;flex-direction:column}
-  .col-main>.p-trend>.tb{flex:1 1 150px;min-height:0}
-  .col-main>.p-trend>.tb-x{flex-grow:1.15}
-  .col-main>.p-trend .chart-wrap{flex:1;min-height:0;display:flex;flex-direction:column}
-  .col-main>.p-trend .chart{flex:1;min-height:150px;max-height:440px;height:auto}
-  .col-main>.p-trend .tb-x .chart{min-height:172px}
-  .col-main .dev-list{grid-template-columns:repeat(auto-fill,minmax(360px,1fr));column-gap:40px}
-  .col-main .dev-name>small{white-space:nowrap}
-}
+/* 曲线卡里的老时间范围选择（RangePicker，历史页 / 侧栏共用）：总览里换成 shadcn 分段样式 */
+/* ai.css 里诊断报告页的 .rp（页面网格）和 RangePicker 的 .rp 同名，ai.css 一起加载时会把这里撑成网格：在总览里还原 */
+.kd-ov .rp{display:inline-flex;flex-shrink:0;padding:0;gap:0}
+.kd-ov .rp .seg{height:32px;padding:3px;gap:0;flex-wrap:nowrap;border:0;border-radius:var(--ui-radius);background:var(--ui-muted)}
+.kd-ov .rp .seg button{display:inline-flex;align-items:center;min-height:0;height:100%;padding:0 9px;border-radius:calc(var(--ui-radius) - 2px);font-size:12.5px;font-weight:500;color:var(--ui-muted-foreground)}
+.kd-ov .rp .seg button:hover{color:var(--ui-foreground)}
+.kd-ov .rp .seg button.on{background:var(--ui-background);color:var(--ui-foreground);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
+:root[data-theme="dark"] .kd-ov .rp .seg button.on{background:color-mix(in srgb,var(--ui-input) 60%,transparent)}
+.kd-ov .rp-pop{background:var(--ui-popover);border-color:var(--ui-border);border-radius:var(--ui-radius)}
 </style>

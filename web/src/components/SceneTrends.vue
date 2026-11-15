@@ -13,25 +13,27 @@ import { axisLabel } from '../ranges.js'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer])
 const props = defineProps({ trends: Array, notice: String })
-const range = ref('24h')
+// 时间范围可由页面（总览页头）v-model:range 控制：'24h' / '7d'
+const range = defineModel('range', { default: '24h' })
 const els = ref([])
 const meta = ref([])
 let charts = [], timer = null, ro = null
-const COLORS = ['#7a5af0', '#2f86e8', '#7db6ee', '#e0802a', '#1a9e93']
+// 配色读 shadcn token（--ui-chart-1…5，深浅色跟 <html data-theme>）
+const COLORS = () => [1, 2, 3, 4, 5].map((i) => cssVar(`--ui-chart-${i}`))
 
 async function load() {
   const sid = stationId.value
   const out = await Promise.all((props.trends || []).map((t) => getHistory(sid, t.series, { range: range.value }).catch(() => null)))
   meta.value = out.map((r, i) => ({ title: props.trends[i].title, bucket: r?.bucket_label, series: r?.series || [] }))
   await nextTick()
-  const ink = cssVar('--ink-2'), grid = cssVar('--gridline'), muted = cssVar('--muted')
+  const ink = cssVar('--ui-muted-foreground'), grid = cssVar('--ui-chart-grid'), muted = cssVar('--ui-muted-foreground'), colors = COLORS()
   meta.value.forEach((m, i) => {
     const el = els.value[i]
     if (!el) return
     if (!charts[i]) charts[i] = echarts.init(el)
     const units = [...new Set(m.series.map((s) => s.unit))]
     charts[i].setOption({
-      animation: false, color: COLORS, grid: { left: 52, right: units.length > 1 ? 52 : 16, top: 52, bottom: 26 },
+      animation: false, color: colors, grid: { left: 52, right: units.length > 1 ? 52 : 16, top: 52, bottom: 26 },
       legend: { top: 0, left: 0, textStyle: { color: ink, fontSize: 12 }, itemWidth: 14 },
       tooltip: { trigger: 'axis', valueFormatter: (v) => (v == null ? '—' : Number(v).toFixed(2)) },
       // 图例在最上一行，轴名（单位）在图例下方、网格上方，互不重叠；时间刻度同 TrendPair（24 h 显示时:分、7 天显示月-日）
@@ -55,23 +57,22 @@ watch([range, stationId, theme], () => { charts.forEach((c) => c?.dispose()); ch
 </script>
 
 <template>
-  <section class="panel p-trend p-scene-trend">
-    <div class="ph"><h2>趋势</h2><span class="ph-sub">{{ meta[0]?.bucket ? (meta[0].bucket.startsWith('每') ? meta[0].bucket : `每 ${meta[0].bucket}`) : '' }}{{ notice ? ' · 模拟夏季工况' : '' }}</span>
-      <div class="st-rng" role="group" aria-label="时间范围">
-        <button v-for="r in ['24h', '7d']" :key="r" type="button" :class="{ on: range === r }" @click="range = r">{{ r === '24h' ? '24 小时' : '7 天' }}</button>
+  <section class="rounded-xl border bg-card text-card-foreground shadow-xs">
+    <div class="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 pt-4 max-[600px]:px-4">
+      <div class="min-w-0">
+        <h2 class="text-[15px] font-semibold leading-snug">趋势</h2>
+        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ range === '7d' ? '近 7 天' : '近 24 小时' }}{{ meta[0]?.bucket ? ` · ${meta[0].bucket.startsWith('每') ? meta[0].bucket : `每 ${meta[0].bucket}`}` : '' }}{{ notice ? ' · 模拟夏季工况' : '' }}</p>
+      </div>
+      <div class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="时间范围">
+        <button v-for="r in ['24h', '7d']" :key="r" type="button" :aria-pressed="range === r" @click="range = r"
+                :class="['inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium transition-colors', range === r ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground']">{{ r === '24h' ? '24 小时' : '7 天' }}</button>
       </div>
     </div>
-    <div v-for="(t, i) in trends" :key="t.title" class="st-block">
-      <div class="st-title">{{ t.title }}</div>
-      <div :ref="(el) => (els[i] = el)" class="st-chart"></div>
+    <div class="px-5 pb-4 pt-1 max-[600px]:px-4">
+      <div v-for="(t, i) in trends" :key="t.title" :class="i && 'mt-3 border-t border-dashed pt-3'">
+        <div class="mb-1 mt-2 text-xs font-medium text-muted-foreground">{{ t.title }}</div>
+        <div :ref="(el) => (els[i] = el)" class="h-[240px] w-full"></div>
+      </div>
     </div>
   </section>
 </template>
-
-<style>
-.p-scene-trend .st-rng{margin-left:auto;display:flex;gap:4px}
-.p-scene-trend .st-rng button{min-height:32px;padding:0 10px;border:1px solid var(--line);background:transparent;color:var(--ink-2);border-radius:4px;font-size:13px;cursor:pointer}
-.p-scene-trend .st-rng button.on{background:var(--ink-1);color:var(--panel);border-color:var(--ink-1)}
-.p-scene-trend .st-title{font-size:13px;color:var(--ink-2);margin:10px 0 2px}
-.p-scene-trend .st-chart{height:240px;width:100%}
-</style>

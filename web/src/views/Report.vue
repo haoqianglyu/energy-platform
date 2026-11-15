@@ -134,6 +134,20 @@ const basis = computed(() => (rep.value?.basis || []).filter((b) => b?.label))
 const genAt = computed(() => aiHhmm(rep.value?.created_at))
 const range = computed(() => rep.value?.range || (rep.value?.period_start ? `${aiHhmm(rep.value.period_start)}–${aiHhmm(rep.value.period_end)}` : ''))
 function exportPdf() { window.print() }
+// 总览「导出日报」：/report?print=1 → 日报和曲线取到后（最多等 4 s）弹打印，再把 print 参数去掉
+let printT = null
+watch(daily, (d) => {
+  if (!d || route.query.print !== '1') return
+  clearTimeout(printT)
+  const t0 = Date.now()
+  const go = () => {
+    if ((!hist.value || !runs.value) && Date.now() - t0 < 4000) { printT = setTimeout(go, 200); return }
+    const { print, ...q } = route.query
+    router.replace({ query: q })
+    setTimeout(exportPdf, 300)
+  }
+  printT = setTimeout(go, 200)
+})
 </script>
 
 <template>
