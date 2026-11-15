@@ -163,6 +163,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
          :transform="`translate(${x.n.x},${x.n.y})`" role="button" tabindex="0" :aria-label="label(x)" :aria-pressed="selected === x.dev.id"
          @click="sel(x.dev.id)" @keydown="onKey($event, x.dev.id)">
         <rect class="tw-hit" :x="-x.n.w / 2 + 3" :y="-x.n.h / 2 + 2" :width="x.n.w - 6" :height="x.n.h - 4" rx="4" />
+        <rect v-if="selected === x.dev.id" class="tw-glow" :style="{ stroke: ({ good: 'var(--st-good)', warn: 'var(--st-warn)', crit: 'var(--st-crit)' })[x.v.cls] || 'var(--st-off)' }" :x="-x.n.w / 2 + 0.75" :y="-x.n.h / 2 - 0.25" :width="x.n.w - 1.5" :height="x.n.h + 0.5" rx="6.25" />
         <!-- 告警框：告警色 + 图标 + 级别（框扩到包住全部标签） -->
         <g v-if="x.alarm" class="tw-halo" :class="`tw-sev-${x.alarm.severity}`">
           <rect :x="-x.n.w / 2 + 3" :y="-x.n.h / 2 + 2" :width="x.n.w - 6" :height="x.n.h - 4" rx="4" />
@@ -474,6 +475,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d .tw-node{cursor:pointer;outline:none}
 .tw2d .tw-hit{fill:transparent;stroke:none}
 .tw2d .tw-node:hover .tw-hit{fill:var(--track);opacity:.5}
+.tw2d .tw-glow{fill:none;stroke-width:3;stroke-opacity:.25;pointer-events:none}
 .tw2d .tw-node:focus-visible .tw-hit,.tw2d .tw-sel .tw-hit{stroke:var(--sel);stroke-width:1.5;fill:none}
 .tw2d .tw-halo rect{fill:none;stroke-width:1.5}
 .tw2d .tw-halo>rect{animation:tw-pulse 1.6s ease-in-out infinite}
