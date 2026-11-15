@@ -1,7 +1,7 @@
 <script setup>
 import { reactiveOmit } from "@vueuse/core";
 import { cn } from "@/lib/utils";
-import { DialogTitle, useForwardProps } from "reka-ui";
+import { DialogTitle, useForwardProps } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   asChild: { type: Boolean, required: false },

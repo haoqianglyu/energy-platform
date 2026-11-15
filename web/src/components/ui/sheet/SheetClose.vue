@@ -1,5 +1,5 @@
 <script setup>
-import { DialogClose } from "reka-ui";
+import { DialogClose } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   asChild: { type: Boolean, required: false },

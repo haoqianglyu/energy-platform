@@ -1,7 +1,7 @@
 <script setup>
 import { reactiveOmit } from "@vueuse/core";
 import { cn } from "@/lib/utils";
-import { TabsTrigger, useForwardProps } from "reka-ui";
+import { TabsTrigger, useForwardProps } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   value: { type: [String, Number], required: true },

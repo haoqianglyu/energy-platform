@@ -1,5 +1,5 @@
 <script setup>
-import { CollapsibleRoot, useForwardPropsEmits } from "reka-ui";
+import { CollapsibleRoot, useForwardPropsEmits } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   defaultOpen: { type: Boolean, required: false },

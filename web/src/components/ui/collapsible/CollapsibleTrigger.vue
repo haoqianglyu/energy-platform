@@ -1,5 +1,5 @@
 <script setup>
-import { CollapsibleTrigger } from "reka-ui";
+import { CollapsibleTrigger } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   asChild: { type: Boolean, required: false },

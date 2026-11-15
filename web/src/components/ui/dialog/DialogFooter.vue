@@ -1,6 +1,6 @@
 <script setup>
 import { cn } from "@/lib/utils";
-import { DialogClose } from "reka-ui";
+import { DialogClose } from "@animate-ui/vue/primitives/reka-ui";
 import { Button } from '@/components/ui/button';
 
 const props = defineProps({

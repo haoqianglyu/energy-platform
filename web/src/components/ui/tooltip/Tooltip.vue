@@ -1,5 +1,5 @@
 <script setup>
-import { TooltipRoot, useForwardPropsEmits } from "reka-ui";
+import { TooltipRoot, useForwardPropsEmits } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   defaultOpen: { type: Boolean, required: false },

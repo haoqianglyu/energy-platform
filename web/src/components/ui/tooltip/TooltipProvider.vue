@@ -1,5 +1,5 @@
 <script setup>
-import { TooltipProvider } from "reka-ui";
+import { TooltipProvider } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   delayDuration: { type: Number, required: false, default: 0 },

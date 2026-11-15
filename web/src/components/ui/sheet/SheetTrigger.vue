@@ -1,5 +1,5 @@
 <script setup>
-import { DialogTrigger } from "reka-ui";
+import { DialogTrigger } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   asChild: { type: Boolean, required: false },
