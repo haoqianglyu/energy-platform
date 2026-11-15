@@ -55,7 +55,7 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
           <button type="button" :class="cn(SEG, 'h-[26px]', modelValue.key === 'custom' ? SEG_ON : 'hover:text-foreground')" :aria-expanded="open" aria-haspopup="dialog" @click="pick('custom')">自定义</button>
         </span>
       </PopoverAnchor>
-      <PopoverContent align="end" :collision-padding="12" class="ui-scope flex w-[min(300px,calc(100vw-24px))] flex-col gap-2.5 p-3" role="dialog" aria-label="自定义时间范围" @interact-outside="(e) => e.target?.closest?.('.kd-range') && e.preventDefault()">
+      <PopoverContent align="end" :collision-padding="12" class="ui-scope z-[70] flex w-[min(300px,calc(100vw-24px))] flex-col gap-2.5 p-3" role="dialog" aria-label="自定义时间范围" @interact-outside="(e) => e.target?.closest?.('.kd-range') && e.preventDefault()">
         <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
         <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
         <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
@@ -64,7 +64,7 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
       </PopoverContent>
     </Popover>
     <Sheet v-if="narrow" :open="open" @update:open="(v) => { if (!v) open = false }">
-      <SheetContent side="bottom" class="ui-scope gap-0 rounded-t-xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <SheetContent side="bottom" class="ui-scope z-[70] gap-0 rounded-t-xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <SheetHeader class="p-0 pb-3"><SheetTitle>自定义时间范围</SheetTitle><SheetDescription>北京时间 · 最长 90 天</SheetDescription></SheetHeader>
         <div class="flex flex-col gap-3">
           <label class="flex items-center gap-2 text-sm text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-10 flex-1 font-mono text-base tabular-nums" /></label>
