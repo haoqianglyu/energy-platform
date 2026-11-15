@@ -41,8 +41,10 @@ const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale)
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
 const svgStyle = computed(() => {
   if (scroll.value) return { width: g.value.w * minS.value + 'px', maxWidth: 'none', height: 'auto', maxHeight: 'none' }
-  if (props.maxH && g.value) return { maxHeight: Math.max(props.maxH, g.value.h * minS.value) + 'px' }
-  return null
+  const st = props.maxH && g.value ? { maxHeight: Math.max(props.maxH, g.value.h * minS.value) + 'px' } : {}
+  // 竖排在较宽容器（768 平板）里限宽 480 居中，不拉成整屏大图
+  if (o.value === 'v' && !props.fit && width.value > 560) Object.assign(st, { maxWidth: '480px', marginInline: 'auto' })
+  return Object.keys(st).length ? st : null
 })
 const flows = computed(() => linkFlows(lay2.value, props.live))
 const D = computed(() => props.live?.devices || {})
@@ -86,6 +88,16 @@ const edgeDx = (x, s, px = 12) => {
 }
 const ctlNote = (x) => `${x.dev.tag} · 一期未接入（不读设定值）`
 const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : s)
+// 告警框标签按框宽截断（12 px：汉字 12、其他约 7）；连两个字的标题都放不下就只写级别
+const tw12 = (s) => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 12 : 7), 0)
+const haloText = (x) => {
+  const sev = SEV_NAME[x.alarm.severity]
+  if (o.value === 'v' && x.dev.type === 'compressor') return sev
+  const avail = x.n.w - 6 - 9 - 10 - 8, head = sev + ' · '
+  let t = short(x.alarm.title || '', o.value === 'h' ? 11 : x.dev.type === 'tank' ? 6 : 8)
+  while (t && tw12(head + t) > avail) t = t.length > 2 ? t.slice(0, -2) + '…' : ''
+  return t && t !== '…' ? head + t : sev
+}
 // 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
 const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
 const cardRows = (x) => (x.d?.values || []).slice(0, 4).map((v) => ({
@@ -158,7 +170,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
             <path v-if="x.alarm.severity === 'warning'" class="tw-halo-ic" d="M0,-6 L6,5 L-6,5 Z" />
             <rect v-else-if="x.alarm.severity === 'critical'" class="tw-halo-ic" x="-5" y="-5" width="10" height="10" />
             <circle v-else class="tw-halo-ic tw-halo-ring" r="5" />
-            <text class="tw-halo-t" x="10" y="4">{{ SEV_NAME[x.alarm.severity] }}<template v-if="!(o === 'v' && x.dev.type === 'compressor')"> · {{ short(x.alarm.title, o === 'h' ? 11 : x.dev.type === 'tank' ? 6 : 8) }}</template></text>
+            <text class="tw-halo-t" x="10" y="4"><title>{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</title>{{ haloText(x) }}</text>
           </g>
         </g>
 
@@ -209,10 +221,11 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <!-- 空压机 -->
         <template v-else-if="x.dev.type === 'compressor'">
           <template v-if="o === 'h'">
-            <rect class="tw-eq" x="-72" y="-11" width="30" height="22" />
-            <text class="tw-bub-t" x="-57" y="3">kWh</text>
-            <text class="tw-tag-s" x="-57" y="-16" text-anchor="middle">{{ x.dev.meter_tag || 'EM' }}</text>
-            <path class="tw-pipe-thin" d="M-42,0 H-30" />
+            <!-- 电表框离告警框左边线 ≥ 10 px（Fable 4c：黄框边线切「EM-02」） -->
+            <rect class="tw-eq" x="-64" y="-11" width="30" height="22" />
+            <text class="tw-bub-t" x="-49" y="3">kWh</text>
+            <text class="tw-tag-s" x="-49" y="-16" text-anchor="middle">{{ x.dev.meter_tag || 'EM' }}</text>
+            <path class="tw-pipe-thin" d="M-34,0 H-29" />
             <circle class="tw-eq" :class="`tw-eqc-${x.v.cls}`" r="28" />
             <path class="tw-eq-l" d="M-24,-14 L26,-7 M-24,14 L26,7" />
             <text class="tw-tag" y="45" text-anchor="middle">{{ x.dev.tag || x.dev.id }} · {{ kw(x.dev) }} {{ x.dev.drive_name }}</text>
