@@ -32,7 +32,8 @@ onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {
   const x = p.value; if (!x) return []
   return [['客户', x.tenant.name], ['地址', x.address || '—'], ['站房类型', x.station_type_name || '—'], ['站码', x.code, 'mono'],
-    ['所属代理商', x.agent.name], ['代理商联系人', x.agent.contact_name ? `${x.agent.contact_name} · ${inner.value ? x.agent.contact_phone : mask(x.agent.contact_phone)}` : '—'],
+    [inner.value ? '所属代理商' : '服务商', x.agent.name],
+    ...(x.agent.contact_name ? [[inner.value ? '代理商联系人' : '服务商联系人', `${x.agent.contact_name} · ${inner.value ? x.agent.contact_phone : mask(x.agent.contact_phone)}`]] : inner.value ? [['代理商联系人', '—']] : []),
     ...(inner.value ? [['所在市', x.city_code ? cityLabel(x.city_code) : '—'], ['创建时间', day(x.created_at)]] : [])]
 })
 </script>

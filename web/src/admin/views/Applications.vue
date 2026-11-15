@@ -1,7 +1,7 @@
 <script setup>
 // 报备单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
 // 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watchEffect } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, Copy } from '@lucide/vue'
 import { toast } from 'vue-sonner'
@@ -20,10 +20,14 @@ import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
 import { refreshPending } from '../pending.js'
+import { crumb } from '../crumb.js'
 import { APP_STATUS, appDot } from '../projects.js'
 
 const router = useRouter(), route = useRoute()
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
+// 面包屑 / 顶栏标题按角色：代理商是「我的报备」
+watchEffect(() => { crumb.value = platform.value ? '报备审核' : '我的报备' })
+onUnmounted(() => { crumb.value = '' })
 const rw = computed(() => can('projects', 'rw'))
 const rows = ref(null), loadErr = ref(''), tab = ref('pending'), cur = ref(null), drawer = ref(false)
 const act = ref(null), comment = ref(''), busy = ref(false), actErr = ref('')   // act: 'approve' | 'withdraw' | 'reject'
@@ -70,16 +74,16 @@ const field = (k, v) => ({ k, v })
     </div>
 
     <div v-if="platform" class="grid grid-cols-3 gap-4">
-      <Card v-for="c in [{ k: '待审核', v: pend.length, icon: Inbox }, { k: '其中跨区', v: pend.filter((a) => a.flags.cross_region).length, icon: MapPinned }, { k: '其中疑似重复', v: pend.filter(hasDup).length, icon: Copy }]" :key="c.k" class="gap-0 py-4">
+      <Card v-for="c in [{ k: '待审核', v: pend.length, icon: Inbox }, { k: '其中跨区', s: '跨区', v: pend.filter((a) => a.flags.cross_region).length, icon: MapPinned }, { k: '其中疑似重复', s: '疑似重复', v: pend.filter(hasDup).length, icon: Copy }]" :key="c.k" class="gap-0 py-4">
         <CardContent class="px-5">
-          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
+          <div class="flex items-center justify-between text-sm text-muted-foreground"><span class="max-sm:hidden">{{ c.k }}</span><span class="sm:hidden">{{ c.s || c.k }}</span><component :is="c.icon" class="size-4" /></div>
           <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
         </CardContent>
       </Card>
     </div>
 
     <Tabs v-model="tab">
-      <TabsList class="max-w-full overflow-x-auto">
+      <TabsList class="max-w-full justify-start overflow-x-auto">
         <TabsTrigger v-for="(t, k) in { pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回', all: '全部' }" :key="k" :value="k" :data-testid="`app-tab-${k}`">{{ t }}<span class="ml-1 text-xs tabular-nums text-muted-foreground">{{ rows ? n(k) : '' }}</span></TabsTrigger>
       </TabsList>
     </Tabs>
@@ -87,18 +91,19 @@ const field = (k, v) => ({ k, v })
     <div class="overflow-x-auto rounded-lg border">
       <Table>
         <TableHeader><TableRow>
-          <TableHead class="min-w-56">项目 / 客户</TableHead><TableHead v-if="platform">代理商</TableHead><TableHead>所在市</TableHead>
-          <TableHead class="min-w-40">提示</TableHead><TableHead>提交时间</TableHead><TableHead>状态</TableHead>
+          <TableHead class="min-w-56">项目 / 客户</TableHead><TableHead v-if="platform" class="max-sm:hidden">代理商</TableHead><TableHead class="max-sm:hidden">所在市</TableHead>
+          <TableHead class="min-w-40 max-sm:hidden">提示</TableHead><TableHead class="max-sm:hidden">提交时间</TableHead><TableHead class="max-sm:hidden">状态</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="a in shown" v-else :key="a.id" class="cursor-pointer" :class="cur?.id === a.id ? 'bg-muted/50' : ''" :data-testid="`app-row-${a.id}`" @click="open(a)">
-            <TableCell><div class="font-medium">{{ a.project_name }}</div><div class="text-xs text-muted-foreground">{{ a.customer_name }} · {{ a.station_type_name }}</div></TableCell>
-            <TableCell v-if="platform" class="whitespace-nowrap">{{ a.agent.name }}</TableCell>
-            <TableCell class="whitespace-nowrap">{{ cityLabel(a.city_code) }}</TableCell>
-            <TableCell><ProjectFlags :flags="a.flags" compact /><span v-if="!a.flags.cross_region && !hasDup(a)" class="text-muted-foreground">—</span></TableCell>
-            <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ fmt(a.created_at) }}</TableCell>
-            <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
+            <TableCell><div class="font-medium">{{ a.project_name }}</div><div class="text-xs text-muted-foreground">{{ a.customer_name }} · {{ a.station_type_name }}</div>
+              <div class="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden" data-testid="app-row-mobile-meta"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge><ProjectFlags :flags="a.flags" compact /><span class="text-xs text-muted-foreground">{{ platform ? a.agent.name + ' · ' : '' }}{{ cityLabel(a.city_code) }}</span></div></TableCell>
+            <TableCell v-if="platform" class="whitespace-nowrap max-sm:hidden">{{ a.agent.name }}</TableCell>
+            <TableCell class="whitespace-nowrap max-sm:hidden">{{ cityLabel(a.city_code) }}</TableCell>
+            <TableCell class="max-sm:hidden"><ProjectFlags :flags="a.flags" compact /><span v-if="!a.flags.cross_region && !hasDup(a)" class="text-muted-foreground">—</span></TableCell>
+            <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground max-sm:hidden">{{ fmt(a.created_at) }}</TableCell>
+            <TableCell class="max-sm:hidden"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
           </TableRow>
           <TableRow v-if="rows && !shown.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的报备' : '没有在审的报备') : '暂无记录') }}</TableCell></TableRow>
         </TableBody>
@@ -116,7 +121,7 @@ const field = (k, v) => ({ k, v })
           <div v-if="cur.flags.cross_region || hasDup(cur)" class="flex flex-col gap-3 rounded-lg border border-[var(--ui-warning)]/40 bg-[var(--ui-warning)]/8 p-4" data-testid="app-flags">
             <div v-if="cur.flags.cross_region" class="flex gap-2.5"><MapPinned class="mt-0.5 size-4 shrink-0 text-[var(--ui-warning-ink)]" /><div><div class="font-medium">跨区</div><p class="mt-0.5 text-muted-foreground">{{ crossText }}</p></div></div>
             <div v-if="hasDup(cur)" class="flex gap-2.5">
-              <Copy class="mt-0.5 size-4 shrink-0" :class="cur.flags.dup_level === 'strong' ? 'text-destructive' : 'text-[var(--ui-warning-ink)]'" />
+              <Copy class="mt-0.5 size-4 shrink-0 text-[var(--ui-warning-ink)]" />
               <div class="min-w-0 flex-1">
                 <div class="font-medium">{{ cur.flags.duplicates ? (cur.flags.dup_level === 'strong' ? '疑似重复：信用代码相同' : '疑似重复：地址相近') : cur.flags.duplicate_hint }}</div>
                 <p v-if="!cur.flags.duplicates" class="mt-0.5 text-muted-foreground">平台审核时会核对，不影响你提交。</p>
@@ -134,8 +139,8 @@ const field = (k, v) => ({ k, v })
           </div>
           <dl class="grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-2.5">
             <template v-for="r in [field('代理商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
-              field('站房类型', cur.station_type_name), field('联系人', [cur.contact_name, cur.contact_phone].filter(Boolean).join(' ') || '未填'), field('备注', cur.note || '—'),
-              field('提交', `${cur.submitted_by_login || '—'} · ${fmt(cur.created_at)}`)]" :key="r.k">
+              field('站房类型', cur.station_type_name), field('客户联系人', [cur.contact_name, cur.contact_phone].filter(Boolean).join(' ') || '未填'), field('备注', cur.note || '—'),
+              field('提交人', `${cur.submitted_by_login || '—'} · ${fmt(cur.created_at)}`)]" :key="r.k">
               <dt class="text-muted-foreground">{{ r.k }}</dt><dd class="min-w-0 break-words">{{ r.v }}</dd>
             </template>
             <template v-if="cur.station_id"><dt class="text-muted-foreground">项目</dt><dd><button type="button" class="inline-flex items-center gap-1 font-mono text-primary hover:underline" @click="router.push(`/projects/${cur.station_id}`)">{{ cur.station_code }}<ArrowUpRight class="size-3.5" /></button></dd></template>

@@ -538,7 +538,7 @@ const APP = (id, agent, customer, credit, address, city, project, type, contact,
 projDb.apps.push(
   APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320400', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
     { cross_region: true, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
-  APP(102, 6, '苏州吴中纺织集团', null, '江苏省苏州市吴中区木渎镇金枫南路 88 号', '320500', '木渎新厂空压站', 'air_compressor', '周海峰', '13800002261', 'pending',
+  APP(102, 6, '苏州吴中纺织集团', null, '江苏省苏州市吴中区木渎镇金枫南路 88 号', '320500', '木渎新厂空压站', 'air_compressor', '沈建国', '13900005512', 'pending',
     { cross_region: false, city_source: 'address', dup_level: 'weak', duplicates: [{ kind: 'station', id: 41, name: '苏州吴中纺织集团 / 木渎老厂区空压站', agent_id: 6, level: 'weak' }] }, '2026-11-14T16:05:00+08:00'),
   APP(103, 7, '宁波镇海石化配套', '91330211MA2GK06Q1R', '浙江省宁波市镇海区蛟川街道 66 号', '330200', '镇海冷站', 'chiller', '陈思远', '18600007730', 'pending',
     { cross_region: false, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-13T11:30:00+08:00'),
