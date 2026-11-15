@@ -9,6 +9,10 @@ import Login from './views/Login.vue'
 import Placeholder from './views/Placeholder.vue'
 import Forbidden from './views/Forbidden.vue'
 import Account from './views/Account.vue'
+import Agents from './views/Agents.vue'
+import AgentDetail from './views/AgentDetail.vue'
+
+const PAGES = { agents: Agents }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -20,7 +24,8 @@ export const router = createRouter({
     { path: '/forbidden', name: 'forbidden', component: Forbidden, meta: { title: '没有有效授权', bare: true } },
     { path: '/', component: AdminLayout, children: [
       { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
-      ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: Placeholder, meta: { title: n.title, nav: n, cap: n.cap } })),
+      ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name] || Placeholder, meta: { title: n.title, nav: n, cap: n.cap } })),
+      { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '代理商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
       // 我的账号：从用户菜单进入，不在侧栏
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },

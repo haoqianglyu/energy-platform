@@ -311,3 +311,108 @@ export function mockTwinLive() {
       hdr: { state: 'MEASURED', label: '实测', values: [pv(p - 0.02)] } },
   }
 }
+
+// ---------- 管理平台（第 6 段）：/api/admin/agents*、/api/admin/audit 的模拟（含写操作，状态存在内存里） ----------
+// 只在本地开发用（admin/api.js：DEV 且 localStorage['newco.adminMock'] = '1'）。字段与 newco/api_admin.py 一致。
+const AG = (id, code, name, codes, status, contact, phone, credit, created, projects, users, extra = {}) => ({
+  id, code, name, region: null, region_codes: codes, status, is_direct: false, contact_name: contact, contact_phone: phone,
+  credit_code: credit, note: null, created_at: created, updated_at: created, project_count: projects, user_count: users, ...extra })
+const adminDb = {
+  next: 100,
+  agents: [
+    AG(1, 'ag-direct', '刻度云直营', [], 'active', null, null, null, '2026-06-01T08:00:00+08:00', 4, 0, { is_direct: true, note: '未归属代理商的项目' }),
+    AG(2, 'agt-wuxi', '示例代理商（无锡）', ['320200', '320500'], 'active', '李明', '13900000512', '91320200MA1XYZ0512', '2026-09-18T10:12:00+08:00', 3, 2),
+    AG(3, 'agt-zibo', '鲁中压缩空气服务（淄博）', ['370300'], 'active', '王建国', '13800002716', null, '2026-10-02T09:00:00+08:00', 0, 1),
+    AG(4, 'agt-xiamen', '闽南工业运维（厦门）', ['350200', '350500'], 'active', '林志伟', '15900006620', '91350200MA2B6620XA', '2026-10-11T14:30:00+08:00', 1, 1),
+    AG(5, 'agt-hefei', '皖江绿能（合肥）', ['340100'], 'disabled', '吴静', '15500009183', null, '2026-08-21T11:00:00+08:00', 2, 1),
+    AG(6, 'agt-suzhou', '苏南节能科技（苏州）', ['320500', '320400', '321100'], 'active', '周海峰', '13800002261', '91320500MA1N2261XB', '2026-07-30T16:20:00+08:00', 7, 2),
+    AG(7, 'agt-ningbo', '浙东能效服务（宁波）', ['330200'], 'active', '陈思远', '18600007730', null, '2026-09-05T10:00:00+08:00', 5, 1),
+    AG(8, 'agt-shanghai', '沪西机电工程（上海）', ['310100'], 'active', '顾文斌', '13700004408', null, '2026-10-20T15:45:00+08:00', 4, 1),
+    AG(9, 'agt-shaoguan', '粤北能源管家（韶关）', ['440200', '441800'], 'active', '黄嘉欣', '13300005047', null, '2026-11-03T09:30:00+08:00', 1, 1),
+  ],
+  stations: {
+    1: [['lab-air', '实验台空压站', '刻度云实验室', '无锡实验室'], ['lab-chiller', '实验台冷站', '刻度云实验室', '无锡实验室']],
+    2: [['st-lab-01', '实验台空压站', '无锡实验室', '无锡实验室'], ['st-east-01c', '1 号冷站', '华东一厂', '华东一厂'], ['st-xs-02', '锡山机加车间空压站', '无锡锡山机械', '锡山']],
+  },
+  users: { 2: [[21, 'agent_demo', '李明', 'active', '2026-11-15T09:12:00+08:00'], [22, 'wx-ops', '张晓', 'active', null]] },
+  audit: [],
+}
+const ACT = [['agent.create', 'agent', 2, { code: 'agt-wuxi' }], ['agent.create_user', 'user', 21, { login: 'agent_demo', role: 'agent_admin' }],
+  ['agent.assign_station', 'station', 'st-east-01c', { station_name: '1 号冷站' }], ['agent.update', 'agent', 2, { after: { contact_phone: '13900000512' } }],
+  ['auth.login', 'user', 21, {}], ['agent.assign_station', 'station', 'st-xs-02', { station_name: '锡山机加车间空压站' }]]
+for (let i = 0; i < 26; i++) {
+  const [action, tt, tid, detail] = ACT[i % ACT.length]
+  adminDb.audit.push({ id: 1000 - i, at: new Date(Date.parse('2026-11-15T10:00:00+08:00') - i * 5.3 * 3600e3).toISOString(), actor_id: i % 3 ? 1 : 21,
+    actor_login: i % 3 ? 'admin' : 'agent_demo', actor_name: i % 3 ? '平台管理员' : '李明', action, target_type: tt, target_id: String(tid),
+    agent_id: 2, station_id: tt === 'station' ? tid : null, result: 'ok', ip: '10.0.0.' + (i + 2), detail })
+}
+const err = (status, detail) => ({ status, json: { detail } })
+const agentOf = (id) => adminDb.agents.find((a) => a.id === id)
+function adminAudit(action, tt, tid, agentId, detail, me) {
+  adminDb.audit.unshift({ id: ++adminDb.next + 5000, at: new Date().toISOString(), actor_id: 1, actor_login: me?.username || 'admin',
+    actor_name: me?.display_name || '平台管理员', action, target_type: tt, target_id: String(tid), agent_id: agentId, result: 'ok', ip: '127.0.0.1', detail })
+}
+const CREDIT = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
+
+/** 模拟 /api/admin/* 。me = GET /api/admin/me 的结果（决定范围与能否写）；返回 { status, json } */
+export function mockAdmin(method, path, body, me) {
+  const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
+  const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
+  const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
+  const see = (id) => platform || mine.has(id)
+  const write = () => cap?.access === 'rw' && platform
+  let m
+  if (p === '/admin/agents' && method === 'GET') {
+    if (!cap || cap.access === 'none') return err(403, 'forbidden')
+    return { status: 200, json: { agents: adminDb.agents.filter((a) => see(a.id)).map((a) => ({ ...a })) } }
+  }
+  if (p === '/admin/agents' && method === 'POST') {
+    if (!write()) return err(403, 'platform admin only')
+    if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母、数字、连字符，2–40 位')
+    if (adminDb.agents.some((a) => a.code === body.code)) return err(409, 'agent code already exists')
+    if (body.credit_code && !CREDIT.test(body.credit_code)) return err(400, 'credit_code: 统一社会信用代码应为 18 位')
+    if (body.credit_code && adminDb.agents.some((a) => a.credit_code === body.credit_code)) return err(409, 'agent credit_code already exists')
+    const a = AG(++adminDb.next, body.code, body.name, body.region_codes || [], 'active', body.contact_name || null, body.contact_phone || null,
+      body.credit_code || null, new Date().toISOString(), 0, 0, { note: body.note || null })
+    adminDb.agents.push(a); adminAudit('agent.create', 'agent', a.id, a.id, { code: a.code }, me)
+    return { status: 201, json: { ...a } }
+  }
+  if ((m = p.match(/^\/admin\/agents\/(\d+)(?:\/(disable|enable|users))?$/))) {
+    const a = agentOf(+m[1])
+    if (!a) return platform ? err(404, `agent ${m[1]} not found`) : err(403, 'not your agent')
+    if (!see(a.id)) return err(403, 'not your agent')
+    if (method === 'GET' && !m[2]) {
+      const sts = (adminDb.stations[a.id] || []).map(([code, name, tenant, org], i) => ({ id: a.id * 100 + i, code, name, tenant_id: 't' + a.id, tenant, org_unit: org, created_at: a.created_at }))
+      const us = (adminDb.users[a.id] || []).map(([id, login, display_name, status, last]) => ({ id, login, display_name, status, last_login_at: last }))
+      return { status: 200, json: { ...a, stations: sts, users: us } }
+    }
+    if (!write()) return err(403, 'platform admin only')
+    if (method === 'PATCH') {
+      if ('code' in body) return err(422, 'code 不能改')
+      if (body.credit_code && !CREDIT.test(body.credit_code)) return err(400, 'credit_code: 统一社会信用代码应为 18 位')
+      const before = Object.fromEntries(Object.keys(body).map((k) => [k, a[k]]))
+      Object.assign(a, body, { updated_at: new Date().toISOString() }); adminAudit('agent.update', 'agent', a.id, a.id, { before, after: body }, me)
+      return { status: 200, json: { ...a } }
+    }
+    if (m[2] === 'disable' || m[2] === 'enable') {
+      if (body?.confirm !== a.code) return err(400, 'confirm: 请求体要带 confirm，值等于代理商编码')
+      if (a.is_direct && m[2] === 'disable') return err(400, '直营不能停用')
+      a.status = m[2] === 'disable' ? 'disabled' : 'active'; adminAudit('agent.' + m[2], 'agent', a.id, a.id, { code: a.code }, me)
+      return { status: 200, json: { ...a } }
+    }
+    if (m[2] === 'users' && method === 'POST') {
+      if (Object.values(adminDb.users).flat().some((u) => u[1] === body.login)) return err(409, `login ${body.login} already exists`)
+      const id = ++adminDb.next; (adminDb.users[a.id] ||= []).push([id, body.login, body.display_name, 'active', null]); a.user_count++
+      adminAudit('agent.create_user', 'user', id, a.id, { login: body.login, role: 'agent_admin' }, me)
+      return { status: 201, json: { id, login: body.login, display_name: body.display_name, role: 'agent_admin', agent_id: a.id } }
+    }
+  }
+  if (p === '/admin/audit' && method === 'GET') {
+    let items = adminDb.audit.filter((it) => platform || mine.has(it.agent_id))
+    if (q.get('agent_id')) items = items.filter((it) => it.agent_id === +q.get('agent_id'))
+    if (q.get('action')) items = items.filter((it) => it.action.startsWith(q.get('action')))
+    const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)
+    return { status: 200, json: { items: items.slice((page - 1) * size, page * size), total: items.length, page, page_size: size } }
+  }
+  return err(404, 'Not Found')
+}
