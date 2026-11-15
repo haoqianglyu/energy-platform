@@ -1054,10 +1054,11 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
     d = {"id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]}, "address": r[5],
          "station_type": r[6], "station_type_name": STATION_TYPES.get(r[6]), "status": status, "online": bool(r[16]),
          "agent": {"name": r[10], "contact_name": r[12], "contact_phone": r[13]}}
-    if sc.kind in ("platform", "agent"):   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
+    priv = _privileged(sc, r[9])   # 按站判，混合角色时乙站仍按客户口径
+    if priv:   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
-    d["license"] = license.info(license.today(), _lic(r), customer=sc.kind not in ("platform", "agent"))
+    d["license"] = license.info(license.today(), _lic(r), customer=not priv)
     d["retention_days"] = r[23]   # 所属客户的原始数据保留天数（细则 5：客户侧也能看，只读）
     return d
 
@@ -1142,8 +1143,10 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
 
 # ---------------- 年费许可（第 13 段）：能力表「年费许可」——平台写、代理商本代理商只读、客户侧只读且裁字段 ----------------
 
-def _customer(sc: authz.AdminScope) -> bool:
-    return sc.kind not in ("platform", "agent")
+def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
+    """备注 / 历史 / 代理商内部字段按站判（Codex 关口 D）：平台，或该站属于自己管辖的代理商。
+    一个账号在甲站是代理商管理员、在乙站只是巡查员时，sc.kind 是 agent，但乙站仍按客户口径裁字段。"""
+    return sc.kind == "platform" or (sc.kind == "agent" and agent_id is not None and agent_id in (sc.agent_ids or ()))
 
 
 @router.get("/api/admin/licenses")
@@ -1153,13 +1156,13 @@ def licenses_list(request: Request, state: str | None = Query(None, description=
         cond, args = "", []
         if sc.station_ids is not None:
             cond, args = "WHERE s.id = ANY(%s)", [list(sc.station_ids)]
-        rows = c.execute(f"SELECT s.id, s.code, s.name, s.tenant_id, t.name FROM station s JOIN tenant t ON t.id = s.tenant_id {cond}",
+        rows = c.execute(f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.agent_id FROM station s JOIN tenant t ON t.id = s.tenant_id {cond}",
                          args).fetchall()
         lics = license.load(c, [r[0] for r in rows])
     on = license.today()
     rows.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
     out = [{"station_id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]},
-            **license.info(on, lics[r[0]], customer=_customer(sc))} for r in rows]
+            **license.info(on, lics[r[0]], customer=not _privileged(sc, r[5]))} for r in rows]
     if state:
         out = [x for x in out if x["state"] == state]
     return {"licenses": out, "enforced": license.enforce(), "today": on.isoformat()}
@@ -1173,8 +1176,8 @@ def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int
         raise HTTPException(403, "not your project")
     on = license.today()
     d = {"station_id": r[0], "code": r[1], "name": r[2], "enforced": license.enforce(),
-         **license.info(on, license.load(c, [station_id])[station_id], customer=_customer(sc))}
-    if not _customer(sc):
+         **license.info(on, license.load(c, [station_id])[station_id], customer=not _privileged(sc, r[4]))}
+    if _privileged(sc, r[4]):
         d["history"] = [{"id": h[0], "kind": h[1], "starts_on": h[2].isoformat(), "ends_on": h[3].isoformat() if h[3] else None,
                          "note": h[4], "created_by": h[5], "created_at": _iso(h[6])} for h in c.execute(
             "SELECT l.id, l.kind, l.starts_on, l.ends_on, l.note, u.display_name, l.created_at FROM station_license l "

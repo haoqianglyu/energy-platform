@@ -47,6 +47,7 @@ from . import audit as audit_mod, auth, authz, twin
 from . import diag, license
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
+import psycopg
 from psycopg import errors as pg_errors
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import ConnectionPool
@@ -332,7 +333,12 @@ def stations(request: Request):
         ous = {r[0]: {"id": r[0], "parent_id": r[1], "name": r[2], "kind": r[3], "tenant_id": r[4]} for r in c.execute(
             "SELECT id, parent_id, name, kind, tenant_id FROM org_unit WHERE tenant_id = ANY(%s) ORDER BY id",
             (tenants,)).fetchall()}
-        lics = license.load(c, [r[0] for r in rows])
+        try:   # 许可查询出错不能拖垮选站（实时 / 历史 / 告警都靠它）：降级为不带许可状态
+            with c.transaction():
+                lics = license.load(c, [r[0] for r in rows])
+        except psycopg.Error as e:
+            logging.getLogger("api").warning("stations: license lookup failed, omitting license state: %s", e)
+            lics = None
     on = license.today()
     tree, tnodes, onodes, flat = [], {}, {}, []
     sim = STATION_CFG["simulated"]
@@ -358,7 +364,7 @@ def stations(request: Request):
         is_sim = code in sim
         ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status,
                                         "online": online, "simulated": is_sim,
-                                        "license": license.info(on, lics.get(sid), customer=True)})
+                                        "license": license.info(on, lics.get(sid), customer=True) if lics is not None else None})
         o = ou
         while o:   # 祖先分厂：只要有一个非模拟站就不是「整厂模拟」
             if not is_sim:
@@ -366,7 +372,7 @@ def stations(request: Request):
             o = ous[o]["parent_id"]
         flat.append({"id": sid, "code": code, "name": name, "status": status, "online": online, "simulated": is_sim,
                      "path": [tname, *ou_path(ou), name], "roles": sorted(vis[sid]),
-                     "license": license.info(on, lics.get(sid), customer=True)})
+                     "license": license.info(on, lics.get(sid), customer=True) if lics is not None else None})
     default = next((x["id"] for x in flat if x["code"] == STATION_CFG["default"]), flat[0]["id"] if flat else None)
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce()}
