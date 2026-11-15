@@ -165,7 +165,8 @@ function draw() {
         <div class="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1"><h2 class="text-base font-semibold">告警列表</h2>
           <span class="text-[13px] text-muted-foreground">默认进行中置顶、其余按开始时间倒序；点表头在已加载的 {{ items.length }} 条内排序</span></div>
         <div v-if="!data && !err" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
-        <AlarmTable v-else :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" clickable
+        <!-- 列定义在 AlarmTable 建表时固定：站点列 / 隐藏列变化时用 key 重建 -->
+        <AlarmTable v-else :key="`${scope}|${hideCols.join()}`" :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" clickable
                     :selected-id="selId" :total="data?.total" :bulk-ack="bulkAck" @select="select" @ack="(a) => ack([a.id])">
           <template #toolbar>
             <select v-if="multi" v-model="scope" :class="SEL" aria-label="站点"><option value="current">当前站：{{ stName }}</option><option value="all">全部可见站点（{{ stations?.stations?.length }}）</option></select>

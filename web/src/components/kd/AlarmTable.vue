@@ -7,7 +7,7 @@ import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, Chevron
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
-import { cst } from '../../monitor.js'
+import { cst, fmtDur } from '../../monitor.js'
 import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
 
@@ -54,7 +54,8 @@ const durMs = (a) => {
   if (a.active) return (props.now || Date.now()) - t0
   return a.ended_at ? Date.parse(a.ended_at) - t0 : -1
 }
-const dur = (a) => { const ms = durMs(a); return ms < 0 ? '—' : duration(ms) }
+// 告警页列表带 duration_s：不足 1 min 时 duration() 显示「0 min」，改用 fmtDur（秒级）
+const dur = (a) => { if (a.duration_s != null) return fmtDur(a.duration_s); const ms = durMs(a); return ms < 0 ? '—' : duration(ms) }
 const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 const devName = (a) => (a.subject && props.names[a.subject]) || a.subject || '—'
 // 可排序表头：点一下切换升 / 降序
@@ -74,7 +75,7 @@ const columns = [
       return checkbox(rs.length > 0 && n === rs.length ? true : n ? 'mixed' : false, '全选本页未确认', !rs.length, () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) }) },
     cell: ({ row }) => checkbox(row.getIsSelected(), '选择', !row.getCanSelect(), () => row.toggleSelected(!row.getIsSelected())) },
   { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => { const a = row.original, t = cst(Date.parse(a.time))
-    return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at ? h('span', { class: 'block text-xs text-muted-foreground' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
+    return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at ? h('span', { class: 'block text-xs text-muted-foreground max-[600px]:ml-1 max-[600px]:inline' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
   { id: 'sev', header: sortHead('级别'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
   { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
