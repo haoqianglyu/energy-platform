@@ -1,17 +1,20 @@
 <script setup>
 import { computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, RouterLink } from 'vue-router'
 import { motion } from 'motion-v'
 import { Sun, Moon } from '@lucide/vue'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
-import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import AdminSidebar from './AdminSidebar.vue'
 import { theme, setThemePref } from '../../theme.js'
+import { crumb } from '../crumb.js'
 
 const route = useRoute()
-const title = computed(() => route.meta.title || '')
+// 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 代理商 / 某代理商名
+const parent = computed(() => (route.meta.nav && route.meta.nav.name !== route.name ? route.meta.nav : null))
+const title = computed(() => (parent.value && crumb.value) || route.meta.title || '')
 const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark')
 </script>
 
@@ -26,7 +29,11 @@ const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark'
           <BreadcrumbList>
             <BreadcrumbItem class="hidden md:block">管理平台</BreadcrumbItem>
             <BreadcrumbSeparator class="hidden md:block" />
-            <BreadcrumbItem><BreadcrumbPage>{{ title }}</BreadcrumbPage></BreadcrumbItem>
+            <template v-if="parent">
+              <BreadcrumbItem class="hidden md:block"><BreadcrumbLink as-child><RouterLink :to="parent.path">{{ parent.title }}</RouterLink></BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbSeparator class="hidden md:block" />
+            </template>
+            <BreadcrumbItem><BreadcrumbPage class="max-w-[50vw] truncate">{{ title }}</BreadcrumbPage></BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>
         <div class="ml-auto flex items-center gap-1">

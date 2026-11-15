@@ -33,7 +33,7 @@ router = APIRouter()
 
 AGENT_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
 LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,39}$")
-CITY_RE = re.compile(r"^\d{4}00$")                                  # 市级区划码（省级 xx0000 不算）
+CITY_RE = re.compile(r"^(\d{4}00|\d{2}90\d{2})$")   # 市级区划码，或省直辖县级市本身的码（xx90xx）；省级 xx0000 不算
 CREDIT_RE = re.compile(r"^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$")   # 统一社会信用代码（18 位，格式校验）
 PHONE_RE = re.compile(r"^1\d{10}$")
 PROFILE = ("name", "region", "region_codes", "contact_name", "contact_phone", "credit_code", "note")
@@ -80,7 +80,7 @@ def _clean(body: _Profile) -> dict:
         codes = list(dict.fromkeys(x.strip() for x in v["region_codes"]))
         bad = [x for x in codes if not CITY_RE.match(x) or x.endswith("0000")]
         if bad:
-            raise HTTPException(400, f"region_codes: 要市级区划码（6 位，末两位 00，不能是省级）：{', '.join(bad)}")
+            raise HTTPException(400, f"region_codes: 要市级区划码（6 位，末两位 00，或省直辖县级 xx90xx；不能是省级）：{', '.join(bad)}")
         v["region_codes"] = codes
     if v.get("credit_code"):
         v["credit_code"] = v["credit_code"].upper()

@@ -1,7 +1,7 @@
 <script setup>
 // 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
 // 一期不做「以代理商视角查看」、许可列、配额。
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, MapPin, User, CalendarDays, Pencil, Search } from '@lucide/vue'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -16,6 +16,7 @@ import AuditTable from '../components/AuditTable.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
+import { crumb } from '../crumb.js'
 
 const route = useRoute(), router = useRouter()
 const a = ref(null), err = ref(''), tab = ref('projects'), sq = ref('')
@@ -38,6 +39,8 @@ async function doStatus(confirm) {
   try { onSaved(await api.setAgentStatus(a.value.id, a.value.status !== 'active', confirm)); danger.open = false }
   catch (e) { danger.error = errText(e) } finally { danger.busy = false }
 }
+watch(() => a.value?.name, (n) => { crumb.value = n || '' }, { immediate: true })
+onUnmounted(() => { crumb.value = '' })
 </script>
 
 <template>

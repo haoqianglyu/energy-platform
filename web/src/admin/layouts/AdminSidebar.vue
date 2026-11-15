@@ -58,7 +58,7 @@ async function doLogout() {
         <SidebarGroupLabel>{{ g.label }}</SidebarGroupLabel>
         <SidebarMenu>
           <SidebarMenuItem v-for="it in g.items" :key="it.name">
-            <SidebarMenuButton as-child :is-active="route.name === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
+            <SidebarMenuButton as-child :is-active="(route.meta.nav?.name || route.name) === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
               <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
             </SidebarMenuButton>
           </SidebarMenuItem>

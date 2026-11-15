@@ -5,12 +5,12 @@ import { ensureMe, clearMe } from './me.js'
 import AdminLayout from './layouts/AdminLayout.vue'
 import Login from './views/Login.vue'
 
-// 占位页都很小，先静态引入。以后业务页变大了再按路由拆分。
-import Placeholder from './views/Placeholder.vue'
-import Forbidden from './views/Forbidden.vue'
-import Account from './views/Account.vue'
-import Agents from './views/Agents.vue'
-import AgentDetail from './views/AgentDetail.vue'
+// 业务页按路由拆包（登录页和骨架静态引入，首屏不用等）
+const Placeholder = () => import('./views/Placeholder.vue')
+const Forbidden = () => import('./views/Forbidden.vue')
+const Account = () => import('./views/Account.vue')
+const Agents = () => import('./views/Agents.vue')
+const AgentDetail = () => import('./views/AgentDetail.vue')
 
 const PAGES = { agents: Agents }
 
