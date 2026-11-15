@@ -79,6 +79,7 @@ function toggleGroup(dev) {
 
 let pgen = 0
 async function loadPoints() {
+  loading.value = false   // 作废中的曲线请求不再复位 loading：这里先复位，免得「重试」一直禁用
   const my = ++pgen
   gen++                       // 切站：旧站的曲线请求立即作废（Codex 14）
   groups.value = []

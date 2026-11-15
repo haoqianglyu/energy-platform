@@ -377,7 +377,7 @@ onBeforeUnmount(() => {
               <div :ref="setCell(it)" class="relative aspect-[1/0.86] w-full shrink-0"><Skeleton v-if="!shown.has(it.i)" class="absolute inset-3 rounded-lg" aria-hidden="true" /></div>
               <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-t px-3 pt-2 pb-2.5 text-[13px] max-[600px]:px-2 max-[600px]:text-xs">
                 <div class="truncate"><b class="font-medium">{{ it.label }}</b><span v-if="it.note" class="text-muted-foreground"> · {{ it.note }}</span></div>
-                <div class="font-mono text-xs text-muted-foreground">{{ it.fn }}()</div>
+                <div class="truncate font-mono text-xs text-muted-foreground" :title="`${it.fn}()`">{{ it.fn }}()</div>
                 <div class="flex items-center justify-between gap-x-1.5 gap-y-0.5 whitespace-nowrap text-xs leading-[18px] max-[600px]:flex-wrap text-muted-foreground tabular-nums">
                   <span class="truncate">{{ it.dims }}<span v-if="it.aux" class="opacity-70"> +{{ it.aux }}</span></span>
                   <span class="flex items-center gap-1"><span class="inline-flex h-[18px] items-center rounded-sm border border-current px-1 text-[11px] leading-none" :class="{ s: 'text-chart-4', m: 'text-chart-1', l: 'text-chart-2' }[it.tier]">{{ TIER[it.tier] }}</span><span :class="{ 'font-medium text-warning-ink': it.tris > it.budget }">▲ {{ it.tris.toLocaleString() }}</span></span>

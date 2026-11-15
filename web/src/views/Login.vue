@@ -553,7 +553,7 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 @reference "../styles/tailwind.css";
 /* 主题切换：和站内分段控件同款（模型库「状态」组：muted 底 + 选中项 background 浮起），配色走 --ui-* token */
 .lp3-theme{@apply inline-flex items-center gap-0.5 rounded-md border border-border bg-muted p-0.5}
-.lp3-tb{@apply inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
+.lp3 .lp3-tb{@apply inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
 .lp3-tb[aria-pressed=true]{@apply bg-background font-medium text-foreground shadow-xs}
 .lp3-slogan{color:var(--ui-primary)}
 @media (min-width:601px){.lp3-aside{background:color-mix(in oklab,var(--ui-muted) 55%,var(--ui-background))}}
