@@ -3,7 +3,7 @@
 // 未确认的可就地确认，也可勾选后批量确认（父组件传 bulkAck：逐条确认、结束后刷新一次，返回失败的 id）
 import { ref, computed, h, watch } from 'vue'
 import { FlexRender, useTable } from '@tanstack/vue-table'
-import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown } from '@lucide/vue'
+import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown, Minus } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -50,14 +50,16 @@ const sortHead = (label, right) => ({ column }) => {
   return h('button', { type: 'button', class: `-mx-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 hover:bg-accent hover:text-accent-foreground ${right ? 'float-right' : ''}`, onClick: column.getToggleSortingHandler(), 'aria-label': `按${label}排序` },
     [label, h(d === 'asc' ? ArrowUp : d === 'desc' ? ArrowDown : ChevronsUpDown, { class: `size-3.5 ${d ? '' : 'opacity-50'}` })])
 }
-const CB = 'size-4 cursor-pointer rounded-[4px] align-middle accent-primary disabled:cursor-not-allowed disabled:opacity-30'
+// 复选框：页面无 preflight、原生 checkbox 被全局样式隐掉，这里用 role=checkbox 的按钮画 shadcn 样式
+const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/30'
+const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: onToggle },
+  state === 'mixed' ? h(Minus, { class: 'size-3' }) : state ? h(Check, { class: 'size-3' }) : null)
 const pageSel = () => table.getRowModel().rows.filter((r) => r.getCanSelect())
 const columns = [
   { id: 'sel', enableSorting: false,
     header: () => { const rs = pageSel(); const n = rs.filter((r) => r.getIsSelected()).length
-      return h('input', { type: 'checkbox', class: CB, 'aria-label': '全选本页未确认', disabled: !rs.length, checked: rs.length > 0 && n === rs.length, indeterminate: n > 0 && n < rs.length,
-        onChange: () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) } }) },
-    cell: ({ row }) => h('input', { type: 'checkbox', class: CB, 'aria-label': '选择', disabled: !row.getCanSelect(), checked: row.getIsSelected(), onChange: (e) => row.toggleSelected(e.target.checked) }) },
+      return checkbox(rs.length > 0 && n === rs.length ? true : n ? 'mixed' : false, '全选本页未确认', !rs.length, () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) }) },
+    cell: ({ row }) => checkbox(row.getIsSelected(), '选择', !row.getCanSelect(), () => row.toggleSelected(!row.getIsSelected())) },
   { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => h('span', { class: 'tabular-nums' }, cst(Date.parse(row.original.time)).slice(5, 16)) },
   { id: 'sev', header: sortHead('级别'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
@@ -75,6 +77,7 @@ const table = useTable({
   get data() { return filtered.value },
   columns,
   getRowId: (a) => String(a.id),
+  enableSortingRemoval: false, // 点表头只在升 / 降之间切换
   enableRowSelection: (row) => !row.original.acked,
   initialState: { pagination: { pageIndex: 0, pageSize: 8 }, sorting: [{ id: 'time', desc: true }], rowSelection: {} },
 })
