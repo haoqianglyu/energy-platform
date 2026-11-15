@@ -43,6 +43,15 @@ export const api = {
   setUserStatus: (uid, on, confirm) => req('POST', `/admin/users/${uid}/${on ? 'enable' : 'disable'}`, { confirm }),
   resetPassword: (uid, confirm, password) => req('POST', `/admin/users/${uid}/reset-password`, { confirm, password }),
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
+  applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`).then((r) => r.applications),
+  application: (id) => req('GET', `/admin/applications/${id}`),
+  submitApplication: (b) => req('POST', '/admin/applications', b),
+  withdrawApplication: (id) => req('POST', `/admin/applications/${id}/withdraw`, {}),
+  approveApplication: (id, comment) => req('POST', `/admin/applications/${id}/approve`, { comment }),
+  rejectApplication: (id, comment, confirm) => req('POST', `/admin/applications/${id}/reject`, { comment, confirm }),
+  projects: (params = {}) => req('GET', `/admin/projects?${qs(params)}`).then((r) => r.projects),
+  project: (id) => req('GET', `/admin/projects/${id}`),
+  changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
 }
 
@@ -53,6 +62,7 @@ export function errText(e) {
   if (e?.status === 409 && /code/.test(d)) return '代理商编码已存在'
   if (e?.status === 409 && /login/.test(d)) return '登录名已被占用'
   if (e?.status === 409 && /limit|上限|50/.test(d)) return '该项目的有效授权已达上限（50 条）'
+  if (e?.status === 409 && /报备单|application is/.test(d)) return '这张报备单已被审核或撤回，请刷新'
   if (e?.status === 403) return '没有权限执行此操作'
   return d.replace(/^\w+: /, '') || '请求失败'
 }

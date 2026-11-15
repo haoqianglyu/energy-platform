@@ -13,8 +13,11 @@ const Account = () => import('./views/Account.vue')
 const Agents = () => import('./views/Agents.vue')
 const AgentDetail = () => import('./views/AgentDetail.vue')
 const Users = () => import('./views/Users.vue')
+const Projects = () => import('./views/Projects.vue')
+const ProjectDetail = () => import('./views/ProjectDetail.vue')
+const Applications = () => import('./views/Applications.vue')
 
-const PAGES = { agents: Agents, users: Users }
+const PAGES = { agents: Agents, users: Users, projects: Projects }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -28,6 +31,9 @@ export const router = createRouter({
       { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
       ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name] || Placeholder, meta: { title: n.title, nav: n, cap: n.cap } })),
       { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '代理商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
+      // 报备单：平台管理员 = 审核；代理商管理员 = 自己的报备（撤回）。客户侧（scope 不是 platform / agent）送回落地页
+      { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '报备审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
+      { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
       // 我的账号：从用户菜单进入，不在侧栏
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },
@@ -47,6 +53,7 @@ router.beforeEach(async (to) => {
   if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
   if (to.name === 'home' || to.name === 'forbidden') return home
   if (to.meta.cap && !can(m, to.meta.cap)) return home
+  if (to.meta.app && !['platform', 'agent'].includes(m?.caps?.projects?.scope)) return home
   return true
 })
 setUnauthorizedHandler(() => {

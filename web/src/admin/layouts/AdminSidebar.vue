@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
+  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -13,6 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
+import { pending, refreshPending } from '../pending.js'
 import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
@@ -32,6 +33,7 @@ function setFold(g, open) {
   try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded.value)) } catch { /* 隐私模式 */ }
 }
 const groups = computed(() => visibleGroups(me.value))
+watch(() => me.value?.username, () => refreshPending(), { immediate: true })
 const role = computed(() => roleLabel(me.value))
 const scope = computed(() => scopeLabel(me.value))
 const name = computed(() => user.value?.display_name || user.value?.username || '')
@@ -79,6 +81,7 @@ async function doLogout() {
                 <SidebarMenuButton as-child :is-active="activeName === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
                   <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
                 </SidebarMenuButton>
+                <SidebarMenuBadge v-if="it.name === 'projects' && pending" class="rounded-full bg-[var(--ui-warning)]/15 text-[11px] font-medium text-[var(--ui-warning-ink)] tabular-nums" :title="`${pending} 条报备待审核`" data-testid="nav-pending">{{ pending }}</SidebarMenuBadge>
               </SidebarMenuItem>
             </SidebarMenu>
           </CollapsibleContent>
