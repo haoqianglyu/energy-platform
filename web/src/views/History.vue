@@ -79,6 +79,7 @@ function toggleGroup(dev) {
 
 let pgen = 0
 async function loadPoints() {
+  loading.value = false   // 作废中的曲线请求不再复位 loading：这里先复位，免得「重试」一直禁用
   const my = ++pgen
   gen++                       // 切站：旧站的曲线请求立即作废（Codex 14）
   groups.value = []
@@ -98,9 +99,22 @@ async function loadPoints() {
     selected.value = []
     for (const p of pick) if (canAdd(selected.value, p).ok) selected.value.push({ id: p.id, name: p.name, unit: p.unit, device_name: p.device_name })
     open.value = new Set([...groups.value.slice(0, 2).map((g) => g.device), ...pick.map((p) => p.group)])
-  } catch (e) { err.value = `测点列表加载失败（${e.message}）` }
+  } catch (e) { err.value = `测点列表加载失败：${cnErr(e)}`; errRetry.value = loadPoints }
 }
 
+
+// 错误文案中文化：浏览器 / 网络层的英文原文不直接给用户看
+function cnErr(e) {
+  const m = String(e?.message || '')
+  if (/^HTTP 5\d\d/.test(m)) return '服务器暂时出错，请稍后重试'
+  if (/^HTTP 40[13]/.test(m)) return '没有权限或登录已过期，请重新登录'
+  if (/^HTTP 404/.test(m)) return '没有找到这些测点的数据'
+  if (/abort|timeout/i.test(m)) return '请求超时，请重试'
+  if (/fetch|network|load failed/i.test(m)) return '网络连接失败，请检查网络后重试'
+  return '请稍后重试'
+}
+const errRetry = ref(null)   // 出错时「重试」调哪个加载函数
+function retry() { const f = errRetry.value; err.value = ''; errRetry.value = null; f?.() }
 
 async function load() {
   if (stationId.value == null || !selected.value.length) { res.value = null; return }
@@ -120,7 +134,7 @@ async function load() {
     await nextTick()
     draw()
   } catch (e) {
-    if (my === gen) err.value = e.message === 'HTTP 400' ? '时间范围无效（最长 90 天）' : `加载失败（${e.message}）`
+    if (my === gen) { err.value = e.message === 'HTTP 400' ? '时间范围无效（最长 90 天）' : `历史曲线加载失败：${cnErr(e)}`; errRetry.value = e.message === 'HTTP 400' ? null : load }
   } finally { if (my === gen) loading.value = false }
 }
 
@@ -277,7 +291,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
             <button type="button" class="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button></span>
           <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
         </div>
-        <div v-if="err" class="my-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive" role="alert">{{ err }}</div>
+        <div v-if="err" class="my-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive" role="alert"><div class="flex flex-wrap items-center gap-x-3 gap-y-1.5"><span class="min-w-0 flex-1">{{ err }}</span><Button v-if="errRetry" variant="outline" size="sm" class="h-7 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" :disabled="loading" @click="retry">重试</Button></div></div>
         <div v-if="!selected.length" class="flex min-h-[300px] items-center justify-center text-muted-foreground">在左侧选择测点（最多 6 条）</div>
         <div v-show="selected.length" ref="el" :class="split ? 'h-[480px] max-[600px]:h-[420px]' : 'h-[420px] max-[600px]:h-[300px]'" role="img" :aria-label="`历史曲线：${selected.map((s) => s.name).join('、')}`"></div>
         <div v-if="res && series.length" class="mt-3 grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] overflow-hidden rounded-lg border" aria-label="统计">

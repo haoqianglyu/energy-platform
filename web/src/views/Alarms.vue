@@ -15,6 +15,7 @@ import { cssVar } from '../format.js'
 import { SEV, fmtNum, fmtDur, cst } from '../monitor.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { TriangleAlert, CircleAlert, Info, ChevronRight } from '@lucide/vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
@@ -96,9 +97,8 @@ function select(a) {
   selId.value = a.id
   if (window.innerWidth <= WIDE) nextTick(() => detailEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
-async function ack(ids, confirmMany = false) {
+async function ack(ids) {
   if (!ids.length) return
-  if (confirmMany && !window.confirm(`确认这 ${ids.length} 条告警？确认只表示「已看到」，不会关闭告警；会记录确认人和时间。`)) return
   busyAck.value = true
   try {
     const r = await ackAlarms(ids)
@@ -109,11 +109,15 @@ async function ack(ids, confirmMany = false) {
   } catch (e) { err.value = `确认失败（${e.message}）` } finally { busyAck.value = false }
 }
 
+// 批量二次确认：shadcn Dialog（模态；滚动锁走 base.css 8b 段修法，打开时页面不跳）。resolve(true/false)
+const bulkDlg = ref({ open: false, n: 0, resolve: null })
+function askBulk(n) { return new Promise((resolve) => { bulkDlg.value = { open: true, n, resolve } }) }
+function closeBulk(ok) { const r = bulkDlg.value.resolve; bulkDlg.value = { open: false, n: bulkDlg.value.n, resolve: null }; r?.(ok) }
 // 表格批量确认：二次确认；取消返回 null（保留选中），请求失败返回全部 id（保留选中）
 async function bulkAck(list) {
   const ids = list.map((a) => a.id)
   err.value = ''
-  if (!ids.length || !window.confirm(`确认这 ${ids.length} 条告警？确认只表示「已看到」，不会关闭告警；会记录确认人和时间。`)) return null
+  if (!ids.length || !(await askBulk(ids.length))) return null
   try { await ack(ids); return err.value.startsWith('确认失败') ? ids : [] } catch { return ids }
 }
 
@@ -167,7 +171,7 @@ function draw() {
         <div v-if="!data && !err" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
         <!-- 列定义在 AlarmTable 建表时固定：站点列 / 隐藏列变化时用 key 重建 -->
         <AlarmTable v-else :key="`${scope}|${hideCols.join()}`" :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" clickable :sel-key="`${stationId}|${status}|${[...sevs].join()}|${since}`"
-                    :selected-id="selId" :total="data?.total" :bulk-ack="bulkAck" @select="select" @ack="(a) => ack([a.id])">
+                    :selected-id="selId" :total="data?.total" :bulk-ack="bulkAck" :ack-busy="busyAck" @select="select" @ack="(a) => ack([a.id])">
           <template #toolbar>
             <select v-if="multi" v-model="scope" :class="SEL" aria-label="站点"><option value="current">当前站：{{ stName }}</option><option value="all">全部可见站点（{{ stations?.stations?.length }}）</option></select>
             <div class="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="级别">
@@ -179,7 +183,7 @@ function draw() {
           </template>
           <template #empty>
             <template v-if="status === 'active'">当前没有进行中的告警<template v-if="counts?.ended_unacked"> · {{ counts.ended_unacked }} 条已恢复待确认
-              <Button variant="outline" size="xs" class="ml-1" @click="status = 'unacked'">查看<ChevronRight /></Button></template></template>
+              <Button variant="outline" size="sm" class="ml-1 h-8 min-h-8" @click="status = 'unacked'">查看<ChevronRight /></Button></template></template>
             <template v-else>没有符合条件的告警</template>
           </template>
         </AlarmTable>
@@ -226,5 +230,17 @@ function draw() {
       </section>
     </div>
     <p class="text-xs leading-relaxed text-muted-foreground">防抖：「压力带偏宽」「加卸载频繁」条件需持续 5 min 才开告警，回落到恢复阈值以下（0.07 MPa / 10 次/h）并持续 2 min 才恢复；其余规则见详情「条件」。恢复后 10 min 内同一对象再次触发，重新打开原告警，不新增一条。确认只表示已看到，不关闭告警。时间为北京时间。</p>
+    <Dialog :open="bulkDlg.open" @update:open="(v) => { if (!v) closeBulk(false) }">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>确认 {{ bulkDlg.n }} 条告警？</DialogTitle>
+          <DialogDescription>确认只表示「已看到」，不会关闭告警；会记录确认人和时间。</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" @click="closeBulk(false)">取消</Button>
+          <Button @click="closeBulk(true)">确认 {{ bulkDlg.n }} 条</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </main>
 </template>

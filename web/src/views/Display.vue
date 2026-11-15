@@ -192,6 +192,10 @@ onBeforeUnmount(() => {
 .dsp-menu:hover .dsp-menu-btn,.dsp-menu.open .dsp-menu-btn,.dsp-menu-btn:focus-visible{opacity:1}
 .dsp-menu-pop{display:none;position:absolute;right:0;top:52px;width:300px;padding:12px;background:var(--ui-card);border:1px solid var(--ui-border);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.35);flex-direction:column;gap:10px}
 .dsp-menu.open .dsp-menu-pop,.dsp-menu:focus-within .dsp-menu-pop{display:flex}
+/* 站点按钮占满菜单宽：默认 max-width 240px 时分厂名被挤到只剩一个孤立的「·」 */
+.dsp-site{width:100%}
+.dsp-site .site-btn{width:100%;max-width:none}
+.dsp-site .sp-btn-org{flex:1 1 0}
 .dsp-clock{font-size:14px;color:var(--ui-foreground)}
 .dsp-alarms{font-size:12px;color:var(--ui-muted-foreground)}
 .dsp-menu .site{padding-left:0;border-left:0}

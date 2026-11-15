@@ -12,6 +12,7 @@ import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
 
 const props = defineProps({
+  ackBusy: { type: Boolean, default: undefined },   // 父组件的真实请求状态：二次确认对话框打开期间不显示「确认中…」
   selKey: { type: String, default: '' },
   alarms: { type: Array, default: () => [] }, now: Number, pending: Boolean,
   names: { type: Object, default: () => ({}) }, // 设备 code → 设备名（告警 subject 对照）
@@ -148,7 +149,7 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
       </DropdownMenu>
       <Button v-if="dirty" variant="ghost" size="sm" @click="reset">重置<X /></Button>
       <span v-if="failN" class="ml-auto text-[13px] text-destructive" role="status">{{ failN }} 条确认失败，已保留选中</span>
-      <Button v-if="selected.length && bulkAck" size="sm" :class="!failN && 'ml-auto'" :disabled="busy" @click="ackSelected"><Check />{{ busy ? '确认中…' : `确认所选 ${selected.length} 条` }}</Button>
+      <Button v-if="selected.length && bulkAck" size="sm" :class="!failN && 'ml-auto'" :disabled="busy" @click="ackSelected"><Check />{{ (ackBusy ?? busy) ? '确认中…' : `确认所选 ${selected.length} 条` }}</Button>
     </div>
     <!-- 窄屏：表格在卡片内横向滚动（Table 自带 overflow-auto 容器），不撑破卡片 -->
     <div class="overflow-hidden rounded-lg border max-[600px]:hidden">
