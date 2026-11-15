@@ -174,7 +174,7 @@ function draw() {
     const gapsArea = s.gaps.filter((g) => g[1] - g[0] > 0).map((g) => [{ xAxis: g[0], name: `无数据 ${fmtAge((g[1] - g[0]) / 1000)}` }, { xAxis: g[1] }])
     if (agg && !s.virtual) {   // 最小–最大淡色带：每个聚合格画一个矩形（custom series，不用堆叠面积——堆叠遇到空值会画成整块色块）
       const w = r.bucket_s * 1000
-      out.push({ type: 'custom', xAxisIndex: xi, yAxisIndex: yi, silent: true, z: 1, tooltip: { show: false },
+      out.push({ type: 'custom', xAxisIndex: xi, yAxisIndex: yi, silent: true, z: 1, tooltip: { confine: true, extraCssText: 'max-width:calc(100vw - 32px);white-space:normal',  show: false },
         data: s.data.filter((d) => d[2] != null && d[3] != null).map((d) => [d[0], d[2], d[3]]),
         encode: { x: 0, y: [1, 2] },
         renderItem: (params, api) => {
