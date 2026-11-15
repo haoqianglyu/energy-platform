@@ -51,6 +51,18 @@ class AdminDbTest(unittest.TestCase):
     @classmethod
     def clean(cls):
         c = cls.su
+        if c.execute("SELECT to_regclass('project_application')").fetchone()[0]:   # 第 10 段：报备单及其建出的站 / 组织 / 客户
+            made = c.execute("SELECT station_id, tenant_id FROM project_application WHERE customer_name LIKE 'zz-t5%' "
+                             "AND station_id IS NOT NULL").fetchall()
+            c.execute("DELETE FROM project_application WHERE customer_name LIKE 'zz-t5%' "
+                      "OR agent_id IN (SELECT id FROM agent WHERE code LIKE 'zz-t5-%')")
+            for sid, tid in made:
+                ou = c.execute("DELETE FROM station WHERE id = %s RETURNING org_unit_id", (sid,)).fetchone()
+                if ou:
+                    c.execute("DELETE FROM org_unit WHERE id = %s", (ou[0],))
+                if tid != "t-demo" and not c.execute("SELECT 1 FROM station WHERE tenant_id = %s", (tid,)).fetchone():
+                    c.execute("DELETE FROM org_unit WHERE tenant_id = %s", (tid,))
+                    c.execute("DELETE FROM tenant WHERE id = %s", (tid,))
         c.execute("DELETE FROM auth_session WHERE user_id IN (SELECT id FROM users WHERE login LIKE 'zz-t5-%')")
         c.execute("DELETE FROM user_scopes WHERE user_id IN (SELECT id FROM users WHERE login LIKE 'zz-t5-%') "
                   "OR granted_by IN (SELECT id FROM users WHERE login LIKE 'zz-t5-%')")
@@ -532,3 +544,182 @@ class AccountsDbTest(AdminDbTest):
 
 for _n in [n for n in vars(AdminDbTest) if n.startswith("test_")]:
     setattr(AccountsDbTest, _n, None)   # 只跑本类自己的用例，不重复跑父类的
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ProjectsDbTest(AdminDbTest):
+    """第 10 段：99f-project.sql + 报备 / 审核 / 换代理商 / 项目列表。"""
+    CUSTOMERS = ("demo-admin", "lab", "demo-operator", "viewer")
+
+    def submit(self, who="agent_demo", status=201, **kw):
+        body = {"customer_name": "zz-t5 客户甲", "address": "江苏省无锡市新吴区长江路 7 号 zz-t5", "project_name": "zz-t5 一号空压站",
+                "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", **kw}
+        r = self.req(who, "POST", "/api/admin/applications", json=body)
+        self.assertEqual(r.status_code, status, f"{who}: {r.text}")
+        return r.json()
+
+    def agent_id(self, code):
+        return self.su.execute("SELECT id FROM agent WHERE code = %s", (code,)).fetchone()[0]
+
+    def demo_agent(self):
+        return self.su.execute("SELECT agent_id FROM user_scopes WHERE role = 'agent_admin' AND user_id = "
+                               "(SELECT id FROM users WHERE login = 'agent_demo')").fetchone()[0]
+
+    def test_submit_scope_and_flags(self):
+        mine = self.demo_agent()
+        other = self.new_agent("zz-t5-p1")["id"]
+        a = self.submit(credit_code=CREDIT)                               # 只管一个代理商：可省 agent_id
+        self.assertEqual((a["agent_id"], a["status"], a["city_code"]), (mine, "pending", "320200"))
+        self.assertEqual(a["flags"]["city_source"], "address")
+        self.submit(agent_id=other, status=403)                           # 代理商管理员不能以别家提交
+        for who in self.CUSTOMERS:                                        # 客户侧：报备 / 列表 / 详情一律 403
+            with self.subTest(who=who):
+                self.submit(who, status=403)
+                self.assertEqual(self.req(who, "GET", "/api/admin/applications").status_code, 403)
+                self.assertEqual(self.req(who, "GET", f"/api/admin/applications/{a['id']}").status_code, 403)
+        direct = self.agent_id("ag-direct")
+        b = self.submit("platform-admin", agent_id=direct, credit_code=CREDIT, address="上海市浦东新区张江路 1 号",
+                        project_name="zz-t5 直营冷站", station_type="chiller")
+        self.assertFalse(b["flags"]["cross_region"])                      # 直营不判跨区
+        dups = b["flags"]["duplicates"]                                   # 平台看得到命中的是哪条在审报备
+        self.assertEqual((dups[0]["kind"], dups[0]["id"], dups[0]["level"]), ("application", a["id"], "strong"))
+        self.assertIn("zz-t5 客户甲", dups[0]["name"])
+        c = self.submit("platform-admin", agent_id=other, address="江苏省常州市武进区 zz-t5 路 1 号",
+                        project_name="zz-t5 跨区站")
+        self.assertTrue(c["flags"]["cross_region"])                       # 常州不在 无锡 / 苏州 里（按市判）
+        self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", status=400)   # 解析不出市且没选
+        d = self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", city_code="320200",
+                        project_name="zz-t5 手选市")
+        self.assertEqual((d["city_code"], d["flags"]["city_source"], d["flags"]["cross_region"]), ("320200", "manual", False))
+        # 代理商看自己的单子：被别家报备命中时只显示提示，不给对方名称
+        e = self.submit(address="江苏省无锡市新吴区长江路7号zz-t5 二期", project_name="zz-t5 二期", credit_code=CREDIT)
+        self.assertEqual(e["flags"]["duplicate_hint"], "与已有项目疑似重复")
+        self.assertNotIn("duplicates", e["flags"])
+        self.assertNotIn("直营冷站", self.req("agent_demo", "GET", f"/api/admin/applications/{e['id']}").text)
+        got = {x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications").json()["applications"]}
+        self.assertIn(a["id"], got)
+        self.assertNotIn(b["id"], got)
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{b['id']}").status_code, 403)
+        self.assertIsNotNone(self.last_audit("project.submit", target_id=str(a["id"])))
+
+    def test_approve_reject_withdraw(self):
+        mine = self.demo_agent()
+        a = self.submit(credit_code=CREDIT)
+        for who in ("agent_demo", *self.CUSTOMERS):                        # 审核只有平台
+            with self.subTest(who=who):
+                self.assertEqual(self.req(who, "POST", f"/api/admin/applications/{a['id']}/approve", json={}).status_code, 403)
+        r = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={"comment": "资料齐全"})
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        self.assertEqual((out["status"], out["review_comment"]), ("approved", "资料齐全"))
+        st = self.su.execute("SELECT s.code, s.agent_id, s.station_type, s.city_code, t.credit_code, t.name, o.kind "
+                             "FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id "
+                             "WHERE s.id = %s", (out["station_id"],)).fetchone()
+        self.assertRegex(st[0], r"^st-[0-9a-f]{8}$")
+        self.assertEqual(st[1:], (mine, "air_compressor", "320200", CREDIT, "zz-t5 客户甲", "factory"))
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve",
+                                  json={}).status_code, 409)                # 不能审两次
+        # 同信用代码第二张通过 → 复用客户
+        b = self.submit(project_name="zz-t5 二号站", credit_code=CREDIT, address="江苏省无锡市锡山区 zz-t5 路")
+        out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json={}).json()
+        self.assertEqual(out2["tenant_id"], out["tenant_id"])
+        self.assertTrue(self.last_audit("project.approve", target_id=str(b["id"]))[10]["tenant_reused"])
+        # 代理商能看到自己的项目和审核意见
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").json()["review_comment"], "资料齐全")
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{out['station_id']}").status_code, 200)
+        # 驳回：要意见 + confirm
+        c = self.submit(project_name="zz-t5 驳回站", address="江苏省无锡市滨湖区 zz-t5 路")
+        url = f"/api/admin/applications/{c['id']}/reject"
+        self.assertEqual(self.req("platform-admin", "POST", url, json={"confirm": "zz-t5 驳回站"}).status_code, 400)
+        self.assertEqual(self.req("platform-admin", "POST", url, json={"comment": "地址不全"}).status_code, 400)
+        r = self.req("platform-admin", "POST", url, json={"comment": "地址不全", "confirm": "zz-t5 驳回站"})
+        self.assertEqual(r.json()["status"], "rejected")
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{c['id']}").json()["review_comment"], "地址不全")
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{c['id']}/approve", json={}).status_code, 409)
+        # 撤回
+        d = self.submit(project_name="zz-t5 撤回站", address="江苏省无锡市梁溪区 zz-t5 路")
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/applications/{d['id']}/withdraw").json()["status"], "withdrawn")
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/applications/{d['id']}/withdraw").status_code, 409)
+        # api 账号不能绕过函数直接置 approved（CHECK 兜底）
+        with self.pool.connection() as conn, self.assertRaises(self.psycopg.errors.CheckViolation):
+            conn.execute("UPDATE project_application SET status = 'approved' WHERE id = %s", (d["id"],))
+
+    def test_approve_concurrent(self):
+        import threading
+        a = self.submit(project_name="zz-t5 并发站", address="江苏省无锡市惠山区 zz-t5 路")
+        reviewer = self.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0]
+        c1 = self.psycopg.connect(DSN)
+        c2 = self.psycopg.connect(DSN, autocommit=True)
+        try:
+            c1.execute("SET ROLE newco_api")
+            c2.execute("SET ROLE newco_api")
+            c1.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))   # 持锁未提交
+            err = []
+
+            def second():
+                try:
+                    c2.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))
+                except Exception as e:   # noqa: BLE001
+                    err.append(e)
+            t = threading.Thread(target=second)
+            t.start()
+            t.join(1.0)
+            self.assertTrue(t.is_alive())          # 第二个在等行锁
+            c1.commit()
+            t.join(10)
+            self.assertEqual(len(err), 1)
+            self.assertIsInstance(err[0], self.psycopg.errors.ObjectNotInPrerequisiteState)
+        finally:
+            c1.close()
+            c2.close()
+        self.assertEqual(self.su.execute("SELECT count(*) FROM project_application WHERE id = %s AND status = 'approved'",
+                                         (a["id"],)).fetchone()[0], 1)
+
+    def test_change_agent_and_projects_scope(self):
+        mine = self.demo_agent()
+        a = self.submit()
+        sid = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={}).json()["station_id"]
+        code = self.su.execute("SELECT code FROM station WHERE id = %s", (sid,)).fetchone()[0]
+        other = self.new_agent("zz-t5-p2")["id"]
+        url = f"/api/admin/projects/{sid}/agent"
+        for who in ("agent_demo", *self.CUSTOMERS):
+            with self.subTest(who=who):
+                self.assertEqual(self.req(who, "POST", url, json={"agent_id": other, "confirm": code}).status_code, 403)
+        self.assertEqual(self.req("platform-admin", "POST", url, json={"agent_id": other}).status_code, 400)   # 没 confirm
+        r = self.req("platform-admin", "POST", url, json={"agent_id": other, "confirm": code})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["agent"]["id"], other)
+        d = self.last_audit("project.change_agent", target_id=str(sid))[10]
+        self.assertEqual((d["from_agent_id"], d["to_agent_id"]), (mine, other))
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{sid}").status_code, 403)   # 原代理商立即看不到
+        self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]])
+        # 旧接口 PUT 挂站：从非直营代理商改挂也要 confirm（第 5 段遗留）
+        put = f"/api/admin/agents/{mine}/stations/{sid}"
+        self.assertEqual(self.req("platform-admin", "PUT", put).status_code, 400)
+        self.assertEqual(self.req("platform-admin", "PUT", put, json={"confirm": code}).status_code, 200)
+        # 项目列表范围：平台全部；代理商本代理商；客户侧本租户 / 本项目，字段裁剪
+        allp = {p["id"]: p for p in self.req("platform-admin", "GET", "/api/admin/projects").json()["projects"]}
+        self.assertIn(sid, allp)
+        self.assertIn("application_id", allp[sid])
+        ag = {p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]}
+        self.assertEqual(ag, {s for s, in self.su.execute("SELECT id FROM station WHERE agent_id = %s", (mine,)).fetchall()})
+        f = {p["id"] for p in self.req("platform-admin", "GET", f"/api/admin/projects?agent_id={mine}").json()["projects"]}
+        self.assertEqual(f, ag)
+        for who in self.CUSTOMERS:
+            with self.subTest(who=who):
+                r = self.req(who, "GET", "/api/admin/projects")
+                self.assertEqual(r.status_code, 200)
+                ps = r.json()["projects"]
+                self.assertNotIn(sid, [p["id"] for p in ps])                   # 新客户的站：别的租户看不到
+                for p in ps:
+                    self.assertNotIn("application_id", p)
+                    self.assertNotIn("city_code", p)
+                    self.assertEqual(set(p["agent"]), {"name", "contact_name", "contact_phone"})
+                    self.assertIn(p["status"], ("pending", "online", "offline"))
+                self.assertEqual(self.req(who, "GET", f"/api/admin/projects/{sid}").status_code, 403)
+        v = {p["id"] for p in self.req("viewer", "GET", "/api/admin/projects").json()["projects"]}
+        vis = set(self.req("viewer", "GET", "/api/stations").json()["stations"] and
+                  [s["id"] for s in self.req("viewer", "GET", "/api/stations").json()["stations"]])
+        self.assertEqual(v, vis)                                                # 巡查员 = 自己持有角色的站
+        self.assertEqual(self.req("platform-admin", "GET", "/api/admin/projects/99999999").status_code, 404)
+        self.assertEqual(self.req("viewer", "GET", "/api/admin/projects/99999999").status_code, 403)
