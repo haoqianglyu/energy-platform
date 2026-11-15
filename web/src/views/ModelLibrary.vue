@@ -15,6 +15,7 @@ import PageHeader from '../components/kd/PageHeader.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Separator } from '@/components/ui/separator'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ArrowLeft, Box, Play, DoorOpen, Waypoints, ShieldAlert } from '@lucide/vue'
@@ -50,6 +51,8 @@ const templates = ref({})
 const status = ref('cycle')
 const flowOn = ref(true), doorOn = ref(true), portsOn = ref(false)
 const cur = ref(null)
+const shown = ref(new Set())   // 已画过至少一帧的格子（没画前显示骨架，首屏以外滚动进来也不留空白）
+const dsec = ref(null)
 const stat = ref('')
 const items = ref([])            // 只放展示用的纯数据；three 对象挂在 raw 里
 const toolbar = ref(null), dview = ref(null), canvasEl = ref(null)
@@ -222,7 +225,10 @@ async function openDetail(i) {
   controls?.dispose()
   controls = new OrbitControls(dcam, el)
   controls.target.copy(r.center); controls.enableDamping = true; controls.update()
-  window.scrollTo({ top: 0 })
+  // 矮屏（宽屏但视口 < 760 高）：详情区改为贴着吸顶工具栏、占满剩余视口高，只在右栏内滚动，不再整页 + 右栏双重滚动
+  const sec = dsec.value, tb = toolbar.value
+  if (sec && window.innerHeight < 760 && window.innerWidth > 900) window.scrollTo({ top: Math.max(0, sec.getBoundingClientRect().top + scrollY - (tb?.offsetHeight || 0) - 12) })
+  else window.scrollTo({ top: 0 })
 }
 function closeDetail() { cur.value = null; controls?.dispose(); controls = null }
 const onKey = (e) => { if (e.key === 'Escape' && cur.value != null) closeDetail() }
@@ -251,7 +257,7 @@ function loop() {
   renderer.setScissorTest(false); renderer.clear(); renderer.setScissorTest(true)
   const clipTop = toolbar.value ? toolbar.value.getBoundingClientRect().bottom : 0
   if (cur.value != null && dview.value) { controls?.update(); draw(raw[cur.value].scene, dcam, dview.value, clipTop) }
-  else for (const r of raw) { const el = cellEls.get(r); if (el) draw(r.scene, r.cam, el, clipTop) }
+  else for (const r of raw) { const el = cellEls.get(r); if (el && draw(r.scene, r.cam, el, clipTop) && !r.shown) { r.shown = true; shown.value = new Set(shown.value).add(raw.indexOf(r)) } }
   frames++; fpsT += dt
   if (fpsT > 1) { fpsBox.value = `${Math.round(frames / fpsT)} fps · draw ${renderer.info.render.calls}`; frames = 0; fpsT = 0 }
 }
@@ -303,7 +309,7 @@ onBeforeUnmount(() => {
 <template>
   <main class="ui-scope relative flex min-w-0 flex-col px-6 pb-10 pt-5 text-sm text-foreground max-[600px]:px-3 max-[600px]:pt-3">
     <PageHeader :crumbs="['平台管理']" current="模型库" title="设备模型库" desc="通用 3D 设备模型陈列：点格子看详情、参数、接口与挂载点。仅平台管理员可见。">
-      <template #title><Badge variant="outline" class="gap-1 font-normal text-muted-foreground"><Box class="size-3" />平台管理员</Badge></template>
+      <template v-if="allowed === true" #title><Badge variant="outline" class="gap-1 font-normal text-muted-foreground"><Box class="size-3" />平台管理员</Badge></template>
     </PageHeader>
 
     <Card v-if="allowed === false" class="mt-5 max-w-xl gap-2 py-5" role="alert">
@@ -331,9 +337,9 @@ onBeforeUnmount(() => {
         <div class="ml-auto text-xs tabular-nums text-muted-foreground">{{ stat }} · {{ fpsBox }}</div>
       </div>
 
-      <section v-if="detail" class="mt-4 grid h-[calc(100vh-290px)] min-h-[420px] grid-cols-[1fr_360px] overflow-hidden rounded-xl border bg-card shadow-xs max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:grid-rows-[55vh_auto]">
+      <section v-if="detail" ref="dsec" class="mt-4 grid h-[calc(100dvh-290px)] min-h-[420px] [@media(max-height:759px)_and_(min-width:901px)]:h-[calc(100dvh-80px)] [@media(max-height:759px)_and_(min-width:901px)]:min-h-[340px] grid-cols-[1fr_360px] overflow-hidden rounded-xl border bg-card shadow-xs max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:grid-rows-[55vh_auto]">
         <div ref="dview" class="relative cursor-grab touch-none"><div class="absolute bottom-3.5 left-4 text-xs text-muted-foreground">拖动旋转 · 滚轮缩放 · 右键平移</div></div>
-        <aside class="overflow-auto border-l p-4 text-[13px] max-[900px]:border-t max-[900px]:border-l-0">
+        <aside class="min-h-0 overflow-auto overscroll-contain border-l p-4 text-[13px] max-[900px]:border-t max-[900px]:border-l-0">
           <Button type="button" variant="outline" size="sm" @click="closeDetail"><ArrowLeft />返回陈列（Esc）</Button>
           <h3 class="mt-4 text-base font-semibold">{{ detail.spec.label }}<small v-if="detail.it?.note" class="text-sm font-normal text-muted-foreground"> · {{ detail.it.note }}</small></h3>
           <div class="mt-0.5 font-mono text-xs text-muted-foreground">{{ detail.spec.fn }}(params) · mount={{ detail.info.mount }}</div>
@@ -364,17 +370,17 @@ onBeforeUnmount(() => {
         <p v-if="allowed == null" class="mt-5 text-xs text-muted-foreground">校验权限…</p>
         <template v-for="sec in sections" :key="sec.cat">
           <h2 class="mt-6 mb-2.5 flex items-center gap-2 text-sm font-semibold">{{ sec.cat }}<span class="text-xs font-normal text-muted-foreground tabular-nums">{{ sec.list.length }}</span></h2>
-          <div class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3 max-[600px]:grid-cols-2 max-[600px]:gap-2">
             <button v-for="it in sec.list" :key="it.i" type="button"
               class="flex cursor-pointer flex-col justify-start overflow-hidden rounded-xl border bg-card p-0 text-left text-card-foreground shadow-xs outline-none transition-colors hover:border-foreground/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               @click="openDetail(it.i)">
-              <div :ref="setCell(it)" class="aspect-[1/0.86] w-full shrink-0"></div>
-              <div class="flex flex-1 flex-col gap-0.5 border-t px-3 pt-2 pb-2.5 text-[13px]">
+              <div :ref="setCell(it)" class="relative aspect-[1/0.86] w-full shrink-0"><Skeleton v-if="!shown.has(it.i)" class="absolute inset-3 rounded-lg" aria-hidden="true" /></div>
+              <div class="flex min-w-0 flex-1 flex-col gap-0.5 border-t px-3 pt-2 pb-2.5 text-[13px] max-[600px]:px-2 max-[600px]:text-xs">
                 <div class="truncate"><b class="font-medium">{{ it.label }}</b><span v-if="it.note" class="text-muted-foreground"> · {{ it.note }}</span></div>
                 <div class="font-mono text-xs text-muted-foreground">{{ it.fn }}()</div>
-                <div class="flex justify-between gap-1.5 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                <div class="flex items-center justify-between gap-x-1.5 gap-y-0.5 whitespace-nowrap text-xs leading-[18px] max-[600px]:flex-wrap text-muted-foreground tabular-nums">
                   <span class="truncate">{{ it.dims }}<span v-if="it.aux" class="opacity-70"> +{{ it.aux }}</span></span>
-                  <span class="flex items-center gap-1"><span class="rounded-sm border border-current px-1 text-[11px] leading-4" :class="{ s: 'text-chart-4', m: 'text-chart-1', l: 'text-chart-2' }[it.tier]">{{ TIER[it.tier] }}</span><span :class="{ 'font-medium text-warning-ink': it.tris > it.budget }">▲ {{ it.tris.toLocaleString() }}</span></span>
+                  <span class="flex items-center gap-1"><span class="inline-flex h-[18px] items-center rounded-sm border border-current px-1 text-[11px] leading-none" :class="{ s: 'text-chart-4', m: 'text-chart-1', l: 'text-chart-2' }[it.tier]">{{ TIER[it.tier] }}</span><span :class="{ 'font-medium text-warning-ink': it.tris > it.budget }">▲ {{ it.tris.toLocaleString() }}</span></span>
                 </div>
                 <div v-if="it.refNote" class="text-xs text-muted-foreground">{{ it.refNote }}</div>
                 <div v-if="usedBy[it.type]" class="truncate text-xs text-muted-foreground">模板：{{ usedBy[it.type].map((u) => u.name).join('、') }}</div>
