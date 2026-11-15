@@ -43,7 +43,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, twin
+from . import auth, authz, twin
 from . import diag
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
@@ -96,6 +96,13 @@ def _session_user(token: str | None) -> dict | None:
     return None if r is None else {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
 
 
+# 写请求来源校验（计划 §1.2 G17）：管理域和看板域同属一个注册域，SameSite=Lax 挡不住子域之间的请求。
+# 白名单：ALLOWED_ORIGINS（逗号分隔，完整 origin）；缺省由 SITE_DOMAIN / ADMIN_DOMAIN 拼 https://…；
+# 另外始终放行同源（Origin 的 host 等于请求的 Host，经 Caddy 反代时 Host 原样透传）。
+ALLOWED_ORIGINS = auth.allowed_origins(os.environ)
+
+
+# 注册顺序：后注册的先执行。来源校验在登录校验之外层，未登录的伪造写请求也先被它拦下。
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     path = request.url.path
@@ -107,30 +114,12 @@ async def require_login(request: Request, call_next):
     return await call_next(request)
 
 
-def _me(c, user: dict) -> dict:
-    rows = c.execute(
-        "SELECT us.role, r.name, us.tenant_id, t.name, o.name, st.code, st.name, ag.id, ag.name FROM user_scopes us "
-        "JOIN roles r ON r.code = us.role LEFT JOIN tenant t ON t.id = us.tenant_id "
-        "LEFT JOIN org_unit o ON o.id = us.org_unit_id LEFT JOIN station st ON st.id = us.station_id "
-        "LEFT JOIN agent ag ON ag.id = us.agent_id "
-        "WHERE us.user_id = %s ORDER BY us.id", (user["id"],)).fetchall()
-    scopes = []
-    for role, role_name, tid, tname, ou, st_code, st_name, ag_id, ag_name in rows:
-        if role == "platform_admin":
-            kind, label = "platform", "全部（整个平台）"
-        elif ag_id is not None:
-            kind, label = "agent", f"代理商「{ag_name}」名下全部站点"
-        elif st_code:
-            kind, label = "station", f"{tname} / {st_name}"
-        elif ou:
-            kind, label = "org_unit", f"{tname} / {ou}（含下级）"
-        else:
-            kind, label = "tenant", f"{tname}（整个租户）"
-        scopes.append({"role": role, "role_name": role_name, "kind": kind, "tenant_id": tid,
-                       "org_unit": ou, "station": st_code, "label": label,
-                       **({"agent": {"id": ag_id, "name": ag_name}} if ag_id is not None else {})})
-    return {"username": user["login"], "display_name": user["display_name"], "tenant_id": user["tenant_id"],
-            "roles": sorted({s["role"] for s in scopes}), "scopes": scopes}
+@app.middleware("http")
+async def check_write_origin(request: Request, call_next):
+    bad = auth.write_request_problem(request.method, request.url.path, request.headers, ALLOWED_ORIGINS)
+    if bad:
+        return JSONResponse({"detail": bad[1]}, status_code=bad[0])
+    return await call_next(request)
 
 
 class LoginBody(BaseModel):
@@ -161,7 +150,7 @@ def login(body: LoginBody, request: Request):
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
                   (auth.token_hash(token), user["id"], auth.SESSION_HOURS * 3600, ip))
         c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
-        me = _me(c, user)
+        me = authz.load(c, user).me()
     resp = JSONResponse(me)
     resp.set_cookie(auth.COOKIE, token, max_age=int(auth.SESSION_HOURS * 3600), path="/",
                     httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
@@ -182,7 +171,7 @@ def logout(request: Request):
 @app.get("/api/auth/me")
 def me(request: Request):
     with pool.connection() as c:
-        return _me(c, request.state.user)
+        return authz.principal(c, request).me()
 
 
 @app.get("/api/health")
@@ -195,42 +184,18 @@ def health():
 # =====================================================================
 # 管辖范围（user_scopes）→ 可见站点
 # =====================================================================
-# 每个可见站 + 授予它的角色。org_unit_id = 该节点及所有下级；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
-# 都空 = 整个租户；platform_admin = 整个平台。
-SCOPE_SQL = """
-WITH RECURSIVE sc AS (SELECT role, tenant_id, org_unit_id, station_id, agent_id FROM user_scopes WHERE user_id = %(u)s),
-ou AS (SELECT o.id, sc.role FROM org_unit o JOIN sc ON o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id
-       UNION SELECT o.id, ou.role FROM org_unit o JOIN ou ON o.parent_id = ou.id)
-SELECT s.id, sc.role FROM station s JOIN sc ON sc.role = 'platform_admin'
-UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.role <> 'platform_admin' AND sc.org_unit_id IS NULL
-      AND sc.station_id IS NULL AND sc.agent_id IS NULL AND sc.tenant_id = s.tenant_id
-UNION SELECT s.id, ou.role FROM station s JOIN ou ON s.org_unit_id = ou.id
-UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.station_id = s.id AND sc.tenant_id = s.tenant_id
-UNION SELECT s.id, sc.role FROM station s JOIN sc ON sc.agent_id IS NOT NULL AND s.agent_id = sc.agent_id
-"""
-ACK_ROLES = {"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"}   # viewer 只看，不能确认告警
-
-
-def _visible(c, user: dict) -> dict[int, set[str]]:
-    """当前用户可见的站 id → 授予该站的角色集合。"""
-    out: dict[int, set[str]] = {}
-    for sid, role in c.execute(SCOPE_SQL, {"u": user["id"]}).fetchall():
-        out.setdefault(sid, set()).add(role)
-    return out
-
-
-def _is_admin(c, user: dict) -> bool:
-    return c.execute("SELECT EXISTS (SELECT 1 FROM user_scopes WHERE user_id = %s AND role = 'platform_admin')",
-                     (user["id"],)).fetchone()[0]
+# 判断逻辑都在 newco/authz.py（一次查 user_scopes 得到 Principal）。
+ACK_ROLES = authz.ACK_ROLES   # viewer 只看，不能确认告警
 
 
 def current_station(request: Request,
                     station_id: str | None = Query(None, description="站 id（数字）或站 code；缺省 = 可见的第一个站"),
                     station: str | None = Query(None, description="兼容旧参数：站 code")) -> dict:
     """解析并校验 station_id：不在当前用户管辖范围内 → 403。"""
-    user, want = request.state.user, station_id or station
+    want = station_id or station
     with pool.connection() as c:
-        vis = _visible(c, user)
+        P = authz.principal(c, request)
+        vis = P.stations
         if want is None:   # 缺省 = 默认站（config/stations.yaml，业主 11-12：实验台），不可见时取显式顺序里可见的第一个
             if not vis:
                 raise HTTPException(403, "no station in your scope")
@@ -239,11 +204,11 @@ def current_station(request: Request,
             row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (first,)).fetchone()
         elif want.isdigit():
             row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (int(want),)).fetchone()
-        else:  # code 只在租户内唯一：优先取可见站里的
-            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE code = %s "
-                            "ORDER BY id = ANY(%s) DESC, id LIMIT 1", (want, list(vis))).fetchone()
+        else:  # 站码全局唯一（99c-authz.sql 的 station_code_uniq），按码最多一行
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE code = %s",
+                            (want,)).fetchone()
         if row is None:
-            raise HTTPException(404 if _is_admin(c, user) else 403, f"station {want} not found or not in your scope")
+            raise HTTPException(P.missing_status(), f"station {want} not found or not in your scope")
     if row[0] not in vis:
         raise HTTPException(403, f"station {want} not in your scope")
     return {"id": row[0], "tenant_id": row[1], "code": row[2], "name": row[3], "tz": row[4], "roles": vis[row[0]]}
@@ -290,7 +255,7 @@ def stations(request: Request):
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
     """
     with pool.connection() as c:
-        vis = _visible(c, request.state.user)
+        vis = authz.principal(c, request).stations
         rows = c.execute(
             f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.org_unit_id, {PENDING_SQL}, "
             "  (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
@@ -811,12 +776,9 @@ def ack_alarm(alarm_id: int, request: Request):
     """确认告警（幂等：已确认的返回原确认时间和确认人）。告警所在站不在管辖范围 → 403；viewer 不能确认 → 403。"""
     with pool.connection() as c:
         a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (alarm_id,)).fetchone()
-        roles = _visible(c, request.state.user).get(a[0]) if a else None
-        if roles is None:   # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）
-            raise HTTPException(404 if a is None and _is_admin(c, request.state.user) else 403,
-                                f"alarm {alarm_id} not found or not in your scope")
-        if not roles & ACK_ROLES:
-            raise HTTPException(403, "viewer cannot acknowledge alarms")
+        # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）；viewer 不能确认 → 403
+        authz.principal(c, request).require_station(a[0] if a else None, f"alarm {alarm_id} not found or not in your scope",
+                                                    ACK_ROLES, "viewer cannot acknowledge alarms")
         row = c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
                         "acked_at = coalesce(acked_at, now()), updated_at = now() "
                         "WHERE id = %s RETURNING id, acked_at",
@@ -870,8 +832,7 @@ def _twin_layout(st: dict) -> dict:
 def model_library(request: Request):
     """设备模型库页（只给平台管理员）：设备模板清单（模板 → 3D 模型类型 + 默认参数、标准测点）。非管理员 403。"""
     with pool.connection() as c:
-        if not _is_admin(c, request.state.user):
-            raise HTTPException(403, "model library is for platform admins only")
+        authz.principal(c, request).require_platform_admin("model library is for platform admins only")
     from . import twin_site
     return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
 
@@ -903,8 +864,7 @@ class AgentUserBody(BaseModel):
 
 
 def _require_admin(c, request: Request) -> None:
-    if not _is_admin(c, request.state.user):
-        raise HTTPException(403, "platform admins only")
+    authz.principal(c, request).require_platform_admin("platform admins only")
 
 
 def _agent_exists(c, agent_id: int) -> None:
@@ -921,7 +881,8 @@ def admin_agents(request: Request):
         sts = c.execute("SELECT s.id, s.code, s.name, s.agent_id, t.name, o.name FROM station s "
                         "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id").fetchall()
         users = c.execute("SELECT us.agent_id, u.login, u.display_name, u.status, u.last_login_at FROM user_scopes us "
-                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' ORDER BY u.id").fetchall()
+                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' "
+                          "AND (us.expires_at IS NULL OR us.expires_at > now()) ORDER BY u.id").fetchall()
     sts.sort(key=lambda r: station_sort_key(r[1], r[0]))
     stations = [{"id": r[0], "code": r[1], "name": r[2], "agent_id": r[3], "tenant": r[4], "org_unit": r[5]} for r in sts]
     out = []
@@ -1465,7 +1426,7 @@ def _alarm_stations(request: Request, station_id: str | None) -> list[dict]:
     """station_id = 'all' → 全部可见站；否则同 current_station（越权 403）。"""
     if station_id == "all":
         with pool.connection() as c:
-            vis = _visible(c, request.state.user)
+            vis = authz.principal(c, request).stations
             rows = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = ANY(%s)", (list(vis),)).fetchall()
         return [{"id": r[0], "tenant_id": r[1], "code": r[2], "name": r[3], "tz": r[4], "roles": vis[r[0]]} for r in rows]
     return [current_station(request, station_id=station_id, station=None)]
@@ -1547,10 +1508,8 @@ def alarm_detail(alarm_id: int, request: Request):
     """告警详情 + 触发前后曲线（开始前 30 min 到 恢复后 10 min / 现在；至少开始后 30 min）。越权 403。"""
     with pool.connection() as c:
         r = c.execute(ALARM_COLS + "WHERE a.id = %s", (alarm_id,)).fetchone()
-        roles = _visible(c, request.state.user).get(r[1]) if r else None
-        if roles is None:
-            raise HTTPException(404 if r is None and _is_admin(c, request.state.user) else 403,
-                                f"alarm {alarm_id} not found or not in your scope")
+        roles = authz.principal(c, request).require_station(r[1] if r else None,
+                                                           f"alarm {alarm_id} not found or not in your scope")
         srow = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (r[1],)).fetchone()
         st = {"id": srow[0], "tenant_id": srow[1], "code": srow[2], "name": srow[3], "tz": srow[4], "roles": roles}
         tz = ZoneInfo(st["tz"])
@@ -1590,7 +1549,7 @@ def ack_many(body: AckBody, request: Request):
     """批量确认：逐条按管辖范围 / 角色校验，越权或 viewer 的条目跳过并列在 skipped。"""
     done, skipped = [], []
     with pool.connection() as c:
-        vis = _visible(c, request.state.user)
+        vis = authz.principal(c, request).stations
         for aid in body.ids:
             a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (aid,)).fetchone()
             roles = vis.get(a[0]) if a else None
