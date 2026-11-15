@@ -58,7 +58,7 @@ class AgentOrgDbTest(unittest.TestCase):
     def clean(cls):
         c = cls.su
         c.execute("DELETE FROM users WHERE login LIKE 'zz-test-%'")
-        c.execute("UPDATE station SET agent_id = NULL WHERE agent_id IN (SELECT id FROM agent WHERE code LIKE 'zz-test-%')")
+        c.execute("UPDATE station SET agent_id = NULL WHERE agent_id IN (SELECT id FROM agent WHERE code LIKE 'zz-test-%')")  # 触发器落回直营
         c.execute("DELETE FROM agent WHERE code LIKE 'zz-test-%'")
         c.execute("DELETE FROM alarm WHERE subject = 'zz-test' AND started_at < '2026-02-01'")
         c.execute("DELETE FROM user_scopes WHERE tenant_id = 'zz-test-t2'")
@@ -98,8 +98,10 @@ class AgentOrgDbTest(unittest.TestCase):
                 self.assertEqual(self.req("agent_demo", "GET", f"/api/points?station_id={self.sid[code]}").status_code, 403)
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-lab-01").status_code, 200)
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-chiller-01").status_code, 200)
-        for path in ("/api/admin/agents", "/api/admin/model-library"):
-            self.assertEqual(self.req("agent_demo", "GET", path).status_code, 403)
+        self.assertEqual(self.req("agent_demo", "GET", "/api/admin/model-library").status_code, 403)
+        # 第 5 段起代理商管理员能看代理商列表，但只有自己
+        r = self.req("agent_demo", "GET", "/api/admin/agents")
+        self.assertEqual([a["code"] for a in r.json()["agents"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "POST", "/api/admin/agents", json={"code": "zz-test-x", "name": "x"}).status_code, 403)
         self.assertEqual(self.req("agent_demo", "GET", "/api/alarms?station_id=st-demo-02").status_code, 403)
 
@@ -151,10 +153,12 @@ class AgentOrgDbTest(unittest.TestCase):
             self.assertEqual(self.req(login, "GET", "/api/admin/agents").status_code, 403)
         r = self.req("platform-admin", "GET", "/api/admin/agents")
         self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("stations", r.json())   # 第 5 段起列表不再带全部站
         demo = next(a for a in r.json()["agents"] if a["code"] == "ag-wuxi-demo")
+        self.assertEqual((demo["project_count"], demo["user_count"]), (2, 1))
+        demo = self.req("platform-admin", "GET", f"/api/admin/agents/{demo['id']}").json()
         self.assertEqual({s["code"] for s in demo["stations"]}, {"st-lab-01", "st-chiller-01"})
         self.assertEqual([u["login"] for u in demo["users"]], ["agent_demo"])
-        self.assertEqual(len(r.json()["stations"]), 5)
 
         r = self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "测试代理商", "region": "苏州"})
         self.assertEqual(r.status_code, 201, r.text)
@@ -193,7 +197,9 @@ class AgentOrgDbTest(unittest.TestCase):
         # 移出：回到运营方直属
         self.assertEqual(self.req("platform-admin", "DELETE", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 200)
         self.assertEqual(self.req("platform-admin", "DELETE", f"/api/admin/agents/{aid}/stations/{st3}").status_code, 404)
-        self.assertIsNone(self.su.execute("SELECT agent_id FROM station WHERE id = %s", (st3,)).fetchone()[0])
+        # 移出 = 移回直营（第 5 段起 station.agent_id 非空）
+        self.assertEqual(self.su.execute("SELECT a.code FROM station s JOIN agent a ON a.id = s.agent_id WHERE s.id = %s",
+                                         (st3,)).fetchone()[0], "ag-direct")
 
     # ---------- 库层：约束 + api 账号的行级 / 列权限 ----------
     def test_api_role_can_only_create_agent_admin(self):
@@ -324,7 +330,7 @@ class AgentOrgDbTest(unittest.TestCase):
         su = self.su
         su.execute("ALTER TABLE user_scopes ADD CONSTRAINT zz_test_keep CHECK (true)")   # 模拟后面文件加的 CHECK
         for _ in range(2):
-            for f in ("99b-agent-org.sql", "99c-authz.sql"):
+            for f in ("99b-agent-org.sql", "99c-authz.sql", "99d-audit-agent.sql"):
                 su.execute((INIT / f).read_text())
         names = {r[0] for r in su.execute(
             "SELECT conname FROM pg_constraint WHERE conrelid = 'user_scopes'::regclass AND contype = 'c'").fetchall()}

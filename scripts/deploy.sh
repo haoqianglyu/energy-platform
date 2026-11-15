@@ -5,7 +5,7 @@
 # 目标机（11-12 迁到杭州）：
 #   sh scripts/deploy.sh            # 默认 cn = 杭州 newco-cn（121.196.41.234，https://iot.cosyhome.com.cn），主
 #   sh scripts/deploy.sh hk         # hk = 香港 newco-hk（47.82.96.199，https://iot.haoqianglyu.com），备用，2026-12-12 到期不续
-#   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP 也可单独用环境变量覆盖
+#   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN 也可单独用环境变量覆盖
 # 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
 # 只部署已提交代码（不带工作区未提交改动）：git worktree add /tmp/newco-head HEAD && sh /tmp/newco-head/scripts/deploy.sh
 #
@@ -20,15 +20,17 @@
 set -eu
 TARGET=${1:-${TARGET:-cn}}
 case "$TARGET" in
-  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234
+  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234; D_ADMIN=controliot.cosyhome.com.cn
       D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
       PREBUILT_WEB=1 ;;   # 杭州拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
-  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
+  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
   *) echo "未知目标 ${TARGET}（cn | hk）" >&2; exit 2 ;;
 esac
 HOST=${HOST:-$D_HOST}
 SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
 SERVER_IP=${SERVER_IP:-$D_IP}
+# 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
+ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
 RESTART_SIM=${RESTART_SIM:-0}
 SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
@@ -42,7 +44,7 @@ else
 fi
 # shellcheck disable=SC2086
 rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv ./ "$HOST":/opt/newco/
-ssh "$HOST" "RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP $D_MIRRORS' sh -s" <<'REMOTE'
+ssh "$HOST" "RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco
 sh scripts/init-secrets.sh

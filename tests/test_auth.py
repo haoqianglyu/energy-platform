@@ -52,14 +52,14 @@ if __name__ == "__main__":
 
 class TestWriteOrigin(unittest.TestCase):
     """写请求来源校验（计划 §1.2 G17）：纯函数 + 经 api 中间件（被拒的请求在登录校验之前返回，不碰数据库）。"""
-    ALLOWED = auth.allowed_origins({"SITE_DOMAIN": "iot.example.com", "ADMIN_DOMAIN": "iotadmin.example.com"})
+    ALLOWED = auth.allowed_origins({"SITE_DOMAIN": "iot.example.com", "ADMIN_DOMAIN": "controliot.example.com"})
     JSON = {"content-type": "application/json", "content-length": "2", "host": "iot.example.com"}
 
     def check(self, method, headers, path="/api/alarms/ack"):
         return auth.write_request_problem(method, path, headers, self.ALLOWED)
 
     def test_allowed_origins_env(self):
-        self.assertEqual(self.ALLOWED, {"https://iot.example.com", "https://iotadmin.example.com"})
+        self.assertEqual(self.ALLOWED, {"https://iot.example.com", "https://controliot.example.com"})
         self.assertEqual(auth.allowed_origins({"ALLOWED_ORIGINS": " https://A.example.com/ ,http://localhost:5173",
                                                "SITE_DOMAIN": "ignored.example.com"}),
                          {"https://a.example.com", "http://localhost:5173"})
@@ -84,10 +84,10 @@ class TestWriteOrigin(unittest.TestCase):
         self.assertIsNone(self.check("POST", {"content-length": "0"}))
 
     def test_origin(self):
-        for o in ("https://iot.example.com", "https://iotadmin.example.com", "https://IOT.example.com/"):
+        for o in ("https://iot.example.com", "https://controliot.example.com", "https://IOT.example.com/"):
             self.assertIsNone(self.check("POST", {**self.JSON, "origin": o}), o)
         self.assertIsNone(self.check("POST", {"content-length": "0", "host": "10.0.0.1:8080", "origin": "http://10.0.0.1:8080"}))
-        for o in ("https://evil.example.com", "https://iot.example.com.evil.cn", "null", "http://iotadmin.example.com"):
+        for o in ("https://evil.example.com", "https://iot.example.com.evil.cn", "null", "http://controliot.example.com"):
             self.assertEqual(self.check("POST", {**self.JSON, "origin": o}), (403, "origin not allowed"), o)
         self.assertEqual(self.check("POST", {"origin": "https://evil.example.com"})[0], 403)   # 空体也要过 Origin
 

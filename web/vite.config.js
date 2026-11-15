@@ -52,6 +52,7 @@ function minifyThreeGlsl() {
 export default defineConfig(({ mode }) => {
   const env = { ...process.env, ...loadEnv(mode, process.cwd(), '') }
   const target = env.VITE_API_TARGET
+  const isAdmin = mode === 'admin'
   return {
     plugins: [vue(), tailwindcss(), minifyThreeGlsl(), precompress()],
     base: '/',   // history 路由：深层路径（/realtime 等）刷新时资源要用绝对路径
@@ -65,11 +66,18 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       host: true,
-      proxy: target ? { '/api': { target, changeOrigin: true } } : undefined,
+      // 后端只放行白名单 Origin 的写请求（newco/auth.py write_request_problem）；本地代理把浏览器的
+      // http://localhost:<port> 改写成目标站自己的 origin，否则本地登录 / 写操作会 403（只影响 dev server）
+      proxy: target ? { '/api': { target, changeOrigin: true, configure: (p) => p.on('proxyReq', (req) => { if (req.getHeader('origin')) req.setHeader('origin', new URL(target).origin) }) } } : undefined,
     },
     build: {
+      emptyOutDir: !isAdmin,   // 第二遍（admin）不清空 dist
       chunkSizeWarningLimit: 1200,
       rollupOptions: {
+        // 两个入口：看板 index.html、管理平台 admin.html（src/admin/）。分两遍构建（npm run build = 默认 + --mode admin），
+        // 两边不共享任何 chunk：看板的包与没有管理平台时逐字节相同（同一 rollup 构建会把共用的 auth.js / theme.js /
+        // preload 辅助拆成公共 chunk，看板首屏多请求、多字节）。管理平台在另一个域名，共享 chunk 本来也吃不到缓存。
+        input: fileURLToPath(new URL(isAdmin ? './admin.html' : './index.html', import.meta.url)),
         output: {
           manualChunks: (id) => {
             if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) return 'echarts'

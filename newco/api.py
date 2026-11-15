@@ -10,8 +10,7 @@ GET /api/points
 GET /api/series?points=meter-c1:p_total,ai8-01:p_tank&minutes=10
 GET /api/latest
 GET /api/admin/model-library    设备模型库页数据（设备模板清单），只给平台管理员（其他 403）
-GET/POST /api/admin/agents、PATCH /api/admin/agents/{id}、PUT|DELETE /api/admin/agents/{id}/stations/{station_id}、
-POST /api/admin/agents/{id}/users   代理商管理（列表 / 新建 / 改名 / 挂站 / 移站 / 建代理商管理员账号），只给平台管理员
+/api/admin/agents*、/api/admin/audit   代理商管理 + 操作日志，见 newco/api_admin.py（写操作都记审计，newco/audit.py）
 GET /api/stations/{id}/twin/layout 数字孪生静态布局（设备、工艺连接、坐标、测点映射）；/twin/live 状态 + 最新值
 GET /api/overview                 总览（含 diag 近 1 h / 今日指标、waste 每年浪费估算、今日 alarms）
 POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
@@ -43,7 +42,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, authz, twin
+from . import audit as audit_mod, auth, authz, twin
 from . import diag
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
@@ -135,22 +134,38 @@ def login(body: LoginBody, request: Request):
     if wait:
         return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
                             headers={"Retry-After": str(wait)})
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
                       "WHERE login = %s AND status = 'active'", (uname,)).fetchone()
         ok = auth.verify_password(r[4] if r else None, body.password)
         if not ok:
             limiter.fail(*keys)
+            audit_mod.audit(c, request, "auth.login_failed", "user", r[0] if r else None, {"login": uname[:100]},
+                            result="failed", actor={"id": r[0] if r else None, "login": uname[:100]},
+                            tenant_id=r[3] if r else None)
             return JSONResponse({"detail": "invalid username or password"}, status_code=401)
         limiter.reset(("user", uname.lower()))
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+        P = authz.load(c, user)
+        # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
+        dis = None if P.scopes else c.execute(
+            "SELECT min(a.id) FROM user_scopes us JOIN agent a ON a.id = us.agent_id "
+            "WHERE us.user_id = %s AND a.status = 'disabled'", (user["id"],)).fetchone()[0]
+        if dis is not None:
+            # 审计归到被停用的代理商（有效授权已为空，角色写进 detail），启用后其管理员能查到
+            audit_mod.audit(c, request, "auth.login_failed", "user", user["id"],
+                            {"login": uname[:100], "reason": "agent_disabled", "role": "agent_admin"},
+                            result="denied", actor=user, principal=P, agent_id=dis, tenant_id=user["tenant_id"])
+            return JSONResponse({"detail": "agent disabled"}, status_code=403)
         token = auth.new_token()
         c.execute("DELETE FROM auth_session WHERE expires_at < now()")
         c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
                   (auth.token_hash(token), user["id"], auth.SESSION_HOURS * 3600, ip))
         c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
-        me = authz.load(c, user).me()
+        audit_mod.audit(c, request, "auth.login", "user", user["id"], actor=user, principal=P,
+                        tenant_id=user["tenant_id"])
+        me = P.me()
     resp = JSONResponse(me)
     resp.set_cookie(auth.COOKIE, token, max_age=int(auth.SESSION_HOURS * 3600), path="/",
                     httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
@@ -161,8 +176,11 @@ def login(body: LoginBody, request: Request):
 def logout(request: Request):
     token = request.cookies.get(auth.COOKIE)
     if token:
-        with pool.connection() as c:
-            c.execute("DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(token),))
+        with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
+            n = c.execute("DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(token),)).rowcount
+            if n:
+                audit_mod.audit(c, request, "auth.logout", "user", request.state.user["id"],
+                                tenant_id=request.state.user.get("tenant_id"))
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth.COOKIE, path="/", httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
     return resp
@@ -774,7 +792,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
 @app.post("/api/alarms/{alarm_id}/ack")
 def ack_alarm(alarm_id: int, request: Request):
     """确认告警（幂等：已确认的返回原确认时间和确认人）。告警所在站不在管辖范围 → 403；viewer 不能确认 → 403。"""
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (alarm_id,)).fetchone()
         # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）；viewer 不能确认 → 403
         authz.principal(c, request).require_station(a[0] if a else None, f"alarm {alarm_id} not found or not in your scope",
@@ -783,6 +801,8 @@ def ack_alarm(alarm_id: int, request: Request):
                         "acked_at = coalesce(acked_at, now()), updated_at = now() "
                         "WHERE id = %s RETURNING id, acked_at",
                         (request.state.user["login"], alarm_id)).fetchone()
+        if row is not None:
+            audit_mod.audit(c, request, "alarm.ack", "alarm", alarm_id, station_id=a[0])
     if row is None:
         raise HTTPException(404, f"unknown alarm {alarm_id}")
     with _cache_lock:
@@ -837,142 +857,7 @@ def model_library(request: Request):
     return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
 
 
-# =====================================================================
-# 代理商管理（刻度云 → 代理商 → 站点；只给平台管理员，其他 403）
-# 写权限：api 库账号只有 agent 的增改、station.agent_id、users 建号（不能设 tenant_id）、user_scopes 新增，
-# 且行级权限限定 user_scopes 只能新增 agent_admin 授权（99b-agent-org.sql）。
-# =====================================================================
-AGENT_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
-LOGIN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,39}$")
-
-
-class AgentBody(BaseModel):
-    code: str = Field(min_length=2, max_length=40)
-    name: str = Field(min_length=1, max_length=100)
-    region: str = Field("", max_length=50)
-
-
-class AgentPatch(BaseModel):
-    name: str | None = Field(None, min_length=1, max_length=100)
-    region: str | None = Field(None, max_length=50)
-
-
-class AgentUserBody(BaseModel):
-    login: str = Field(min_length=3, max_length=40)
-    display_name: str = Field(min_length=1, max_length=100)
-    password: str = Field(min_length=8, max_length=200)
-
-
-def _require_admin(c, request: Request) -> None:
-    authz.principal(c, request).require_platform_admin("platform admins only")
-
-
-def _agent_exists(c, agent_id: int) -> None:
-    if c.execute("SELECT 1 FROM agent WHERE id = %s", (agent_id,)).fetchone() is None:
-        raise HTTPException(404, f"agent {agent_id} not found")
-
-
-@app.get("/api/admin/agents")
-def admin_agents(request: Request):
-    """代理商列表（含名下站点、代理商管理员账号）+ 全部站点（供挂站选择，agent_id 空 = 运营方直属）。"""
-    with pool.connection() as c:
-        _require_admin(c, request)
-        agents = c.execute("SELECT id, code, name, region, created_at FROM agent ORDER BY id").fetchall()
-        sts = c.execute("SELECT s.id, s.code, s.name, s.agent_id, t.name, o.name FROM station s "
-                        "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id").fetchall()
-        users = c.execute("SELECT us.agent_id, u.login, u.display_name, u.status, u.last_login_at FROM user_scopes us "
-                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' "
-                          "AND (us.expires_at IS NULL OR us.expires_at > now()) ORDER BY u.id").fetchall()
-    sts.sort(key=lambda r: station_sort_key(r[1], r[0]))
-    stations = [{"id": r[0], "code": r[1], "name": r[2], "agent_id": r[3], "tenant": r[4], "org_unit": r[5]} for r in sts]
-    out = []
-    for aid, code, name, region, created in agents:
-        out.append({"id": aid, "code": code, "name": name, "region": region, "created_at": created.isoformat(timespec="seconds"),
-                    "stations": [x for x in stations if x["agent_id"] == aid],
-                    "users": [{"login": u[1], "display_name": u[2], "status": u[3],
-                               "last_login_at": u[4].isoformat(timespec="seconds") if u[4] else None}
-                              for u in users if u[0] == aid]})
-    return {"agents": out, "stations": stations}
-
-
-@app.post("/api/admin/agents", status_code=201)
-def admin_agent_create(body: AgentBody, request: Request):
-    code, name, region = body.code.strip(), body.name.strip(), body.region.strip()
-    if not AGENT_CODE_RE.match(code):
-        raise HTTPException(400, "code: 小写字母、数字、连字符，2–40 位")
-    if not name:
-        raise HTTPException(400, "name required")
-    with pool.connection() as c:
-        _require_admin(c, request)
-        try:
-            aid = c.execute("INSERT INTO agent (code, name, region) VALUES (%s, %s, %s) RETURNING id",
-                            (code, name, region)).fetchone()[0]
-        except pg_errors.UniqueViolation:
-            raise HTTPException(409, f"agent code {code} already exists") from None
-    return {"id": aid, "code": code, "name": name, "region": region}
-
-
-@app.patch("/api/admin/agents/{agent_id}")
-def admin_agent_update(agent_id: int, body: AgentPatch, request: Request):
-    name = body.name.strip() if body.name is not None else None
-    region = body.region.strip() if body.region is not None else None
-    if name == "":
-        raise HTTPException(400, "name required")
-    with pool.connection() as c:
-        _require_admin(c, request)
-        r = c.execute("UPDATE agent SET name = coalesce(%s, name), region = coalesce(%s, region) WHERE id = %s "
-                      "RETURNING id, code, name, region", (name, region, agent_id)).fetchone()
-    if r is None:
-        raise HTTPException(404, f"agent {agent_id} not found")
-    return {"id": r[0], "code": r[1], "name": r[2], "region": r[3]}
-
-
-@app.put("/api/admin/agents/{agent_id}/stations/{station_id}")
-def admin_agent_attach(agent_id: int, station_id: int, request: Request):
-    """把站挂到该代理商（原来挂在别的代理商下则改挂）。"""
-    with pool.connection() as c:
-        _require_admin(c, request)
-        _agent_exists(c, agent_id)
-        r = c.execute("UPDATE station SET agent_id = %s WHERE id = %s RETURNING id", (agent_id, station_id)).fetchone()
-    if r is None:
-        raise HTTPException(404, f"station {station_id} not found")
-    return {"station_id": station_id, "agent_id": agent_id}
-
-
-@app.delete("/api/admin/agents/{agent_id}/stations/{station_id}")
-def admin_agent_detach(agent_id: int, station_id: int, request: Request):
-    """把站移出该代理商（回到运营方直属）。"""
-    with pool.connection() as c:
-        _require_admin(c, request)
-        r = c.execute("UPDATE station SET agent_id = NULL WHERE id = %s AND agent_id = %s RETURNING id",
-                      (station_id, agent_id)).fetchone()
-    if r is None:
-        raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
-    return {"station_id": station_id, "agent_id": None}
-
-
-@app.post("/api/admin/agents/{agent_id}/users", status_code=201)
-def admin_agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
-    """给代理商建管理员账号（agent_admin，只授权该代理商）。平台侧账号：tenant_id 为空。"""
-    login, display = body.login.strip(), body.display_name.strip()
-    if not LOGIN_RE.match(login):
-        raise HTTPException(400, "login: 字母、数字、_ . -，3–40 位")
-    if not display:
-        raise HTTPException(400, "display_name required")
-    with pool.connection() as c:   # 先鉴权再算哈希（argon2 较慢，不给非管理员白白消耗）
-        _require_admin(c, request)
-        _agent_exists(c, agent_id)
-    pw_hash = auth.hash_password(body.password)
-    with pool.connection() as c:
-        try:
-            with c.transaction():
-                uid = c.execute("INSERT INTO users (login, display_name, password_hash) VALUES (%s, %s, %s) RETURNING id",
-                                (login, display, pw_hash)).fetchone()[0]
-                c.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)",
-                          (uid, agent_id))
-        except pg_errors.UniqueViolation:
-            raise HTTPException(409, f"login {login} already exists") from None
-    return {"login": login, "display_name": display, "role": "agent_admin", "agent_id": agent_id}
+# 代理商管理接口（/api/admin/agents*、/api/admin/audit）在 newco/api_admin.py。
 
 
 @app.get("/api/stations/{station}/twin/layout")
@@ -1548,7 +1433,7 @@ class AckBody(BaseModel):
 def ack_many(body: AckBody, request: Request):
     """批量确认：逐条按管辖范围 / 角色校验，越权或 viewer 的条目跳过并列在 skipped。"""
     done, skipped = [], []
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         vis = authz.principal(c, request).stations
         for aid in body.ids:
             a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (aid,)).fetchone()
@@ -1559,6 +1444,7 @@ def ack_many(body: AckBody, request: Request):
             c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
                       "acked_at = coalesce(acked_at, now()), updated_at = now() WHERE id = %s",
                       (request.state.user["login"], aid))
+            audit_mod.audit(c, request, "alarm.ack", "alarm", aid, {"batch": True}, station_id=a[0])
             done.append(str(aid))
     with _cache_lock:
         for k in [k for k in _cache if k.startswith("diag:")]:
@@ -1711,5 +1597,7 @@ def _derived_rows(c, st: dict, sc: dict, did: str, t0: datetime, t1: datetime, b
 
 # AI 巡检 / 日报接口 + 启停机运行段（newco/api_ai.py；放最后：它引用本模块里已定义的 pool / current_station 等）
 from . import api_ai  # noqa: E402
+from . import api_admin  # noqa: E402
 
 app.include_router(api_ai.router)
+app.include_router(api_admin.router)

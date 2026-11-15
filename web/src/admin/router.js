@@ -1,0 +1,54 @@
+import { createRouter, createWebHistory } from 'vue-router'
+import { ensureUser, setUnauthorizedHandler } from '../auth.js'
+import { NAV, can, homePath } from './nav.js'
+import { ensureMe, clearMe } from './me.js'
+import AdminLayout from './layouts/AdminLayout.vue'
+import Login from './views/Login.vue'
+
+// 业务页按路由拆包（登录页和骨架静态引入，首屏不用等）
+const Placeholder = () => import('./views/Placeholder.vue')
+const Forbidden = () => import('./views/Forbidden.vue')
+const Account = () => import('./views/Account.vue')
+const Agents = () => import('./views/Agents.vue')
+const AgentDetail = () => import('./views/AgentDetail.vue')
+
+const PAGES = { agents: Agents }
+
+// 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
+// 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
+const viaFile = location.pathname.startsWith('/admin.html')
+export const router = createRouter({
+  history: createWebHistory(viaFile ? '/admin.html#' : '/'),   // '/admin.html#' = hash 模式（等价 createWebHashHistory）
+  routes: [
+    { path: '/login', name: 'login', component: Login, meta: { title: '登录', public: true } },
+    { path: '/forbidden', name: 'forbidden', component: Forbidden, meta: { title: '没有有效授权', bare: true } },
+    { path: '/', component: AdminLayout, children: [
+      { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
+      ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name] || Placeholder, meta: { title: n.title, nav: n, cap: n.cap } })),
+      { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '代理商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
+      // 我的账号：从用户菜单进入，不在侧栏
+      { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
+    ] },
+    { path: '/:p(.*)*', redirect: '/' },
+  ],
+})
+
+// 守卫只认 GET /api/admin/me（me.js）：没登录 → 登录页；一个可见菜单都没有 → /forbidden；
+// 访问没有能力（access = none）的页面 → 送回落地页（第一个可见菜单）
+router.beforeEach(async (to) => {
+  const u = await ensureUser()
+  const m = await ensureMe(u)
+  if (to.name === 'login') return u ? homePath(m) : true
+  if (!u) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
+  const home = homePath(m)
+  if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
+  if (to.name === 'home' || to.name === 'forbidden') return home
+  if (to.meta.cap && !can(m, to.meta.cap)) return home
+  return true
+})
+setUnauthorizedHandler(() => {
+  clearMe()
+  const cur = router.currentRoute.value
+  if (cur.name !== 'login') router.replace({ name: 'login', query: { redirect: cur.fullPath, expired: '1' } })
+})
+router.afterEach((to) => { document.title = `${to.meta.title ? to.meta.title + ' · ' : ''}刻度云管理平台` })

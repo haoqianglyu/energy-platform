@@ -3,7 +3,7 @@
 // 宽 ≤ 1300：站点 / 账号收进 MobileMenu；≤ 600：导航交给底栏 MobileTabbar
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Monitor, Sun, Moon, SunMoon, Bell, LogOut } from '@lucide/vue'
+import { Monitor, Sun, Moon, SunMoon, Bell, LogOut, ExternalLink } from '@lucide/vue'
 import { navFor } from '../nav.js'
 import { user, logout } from '../auth.js'
 import { overview, stationId } from '../store.js'
@@ -44,6 +44,9 @@ onMounted(() => { ro = new ResizeObserver(navCheck); if (navEl.value) ro.observe
 onBeforeUnmount(() => ro?.disconnect())
 watch(nav, () => nextTick(navCheck))
 async function doLogout() { await logout(); router.replace({ name: 'login' }) }
+// 平台管理员 / 代理商管理员：用户菜单里多一个「管理平台」外链（同 UserMenu；线上 /admin.html 由 Caddy 跳到管理子域）
+const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || '/admin.html'
+const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所有角色都能进管理平台（计划 §1.3），没有有效授权才不出
 </script>
 
 <template>
@@ -93,6 +96,10 @@ async function doLogout() { await logout(); router.replace({ name: 'login' }) }
             <span v-if="roleText" class="text-xs font-normal text-muted-foreground">{{ roleText }}</span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <template v-if="canAdmin">
+            <DropdownMenuItem as-child><a :href="ADMIN_URL" target="_blank" rel="noopener"><ExternalLink />管理平台 ↗</a></DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </template>
           <DropdownMenuItem @select="doLogout"><LogOut />退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

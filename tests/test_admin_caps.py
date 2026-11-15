@@ -1,0 +1,146 @@
+"""管理平台能力表（authz.ADMIN_CAPS / require_admin_scope / admin_me）与操作日志范围（api_admin.audit_scope）纯逻辑测试。
+期望矩阵按计划 §1.3（11-15 二改：租户管理员「用户与权限」可写；运维员 / 巡查员可看操作日志）独立抄写，逐格比对。
+库里的端到端结果见 tests/test_admin_db.py。"""
+import unittest
+
+from fastapi import HTTPException
+
+from newco import api, authz  # noqa: F401  先导入 api（api_admin 由它挂载，直接先导会循环导入）
+from newco import api_admin
+
+ROLES = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")
+W, R, N = "rw", "ro", None
+EXPECTED = {   # 列顺序同 ROLES
+    "agents":   (W, R, N, N, N, N),
+    "projects": (W, W, R, R, R, R),
+    "users":    (W, W, W, W, N, N),
+    "devices":  (R, R, R, R, R, R),
+    "gateways": (R, R, R, R, R, R),
+    "audit":    (R, R, R, R, R, R),
+    "licenses": (W, R, R, R, R, R),
+    "models":   (R, N, N, N, N, N),
+    "settings": (W, N, N, N, N, N),
+    "account":  (W, W, W, W, W, W),
+}
+KIND = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant",
+        "site_manager": "station", "operator": "station", "viewer": "station"}
+USER = {"id": 7, "login": "u", "display_name": "U", "tenant_id": "t-demo"}
+
+
+def row(role, tid="t-demo", st_code=None, ag_id=None, sids=()):
+    tid = None if role in ("platform_admin", "agent_admin") else tid
+    return (role, role + "-name", tid, "示例集团" if tid else None, None, st_code, st_code, ag_id,
+            "示例代理商" if ag_id else None, list(sids))
+
+
+def principal(role, sids=(1, 2)):
+    return authz.from_rows(USER, [row(role, ag_id=3 if role == "agent_admin" else None, sids=sids)])
+
+
+def status(fn):
+    try:
+        fn()
+    except HTTPException as e:
+        return e.status_code
+    return 200
+
+
+class CapsMatrixTest(unittest.TestCase):
+    def test_table_matches_plan(self):
+        self.assertEqual(set(authz.ADMIN_CAPS), set(EXPECTED))
+        for f, row_ in EXPECTED.items():
+            self.assertEqual({r: v for r, v in zip(ROLES, row_) if v}, authz.ADMIN_CAPS[f], f)
+
+    def test_every_cell_six_roles(self):
+        for f, row_ in EXPECTED.items():
+            for role, want in zip(ROLES, row_):
+                with self.subTest(feature=f, role=role):
+                    P = principal(role)
+                    self.assertEqual(P.admin_access(f), want)
+                    self.assertEqual(status(lambda: P.require_admin_scope(f)), 200 if want else 403)
+                    self.assertEqual(status(lambda: P.require_admin_scope(f, write=True)), 200 if want == W else 403)
+                    if want:
+                        sc = P.require_admin_scope(f)
+                        self.assertEqual(sc.kind, KIND[role])
+                        self.assertEqual(sc.station_ids, None if role == "platform_admin" else {1, 2})
+                        self.assertEqual(sc.agent_ids, {3} if role == "agent_admin" else set())
+                        self.assertEqual(sc.tenant_ids, {"t-demo"} if role == "tenant_admin" else set())
+
+    def test_unknown_feature_and_no_scopes_denied(self):
+        self.assertEqual(status(lambda: principal("platform_admin").require_admin_scope("nope")), 403)
+        P = authz.from_rows(USER, [])
+        for f in EXPECTED:
+            self.assertEqual(status(lambda: P.require_admin_scope(f)), 403)
+        self.assertEqual({v["access"] for v in P.admin_me()["caps"].values()}, {"none"})
+
+    def test_multi_role_per_feature(self):
+        """细则 9：甲站管理员 + 乙站巡查员 → 用户与权限只到甲站，项目 / 设备看甲乙两站。"""
+        P = authz.from_rows(USER, [row("site_manager", st_code="a", sids=[1]), row("viewer", st_code="b", sids=[2])])
+        self.assertEqual(P.require_admin_scope("users", write=True).station_ids, {1})
+        self.assertEqual(P.require_admin_scope("projects").station_ids, {1, 2})
+        self.assertEqual(P.require_admin_scope("devices").roles, {"site_manager", "viewer"})
+        self.assertFalse(P.require_admin_scope("users").sees_station(2))
+        self.assertTrue(principal("platform_admin").require_admin_scope("users").sees_station(99))
+
+    def test_admin_me_six_roles(self):
+        for role in ROLES:
+            with self.subTest(role=role):
+                me = principal(role).admin_me()
+                self.assertEqual((me["role"], me["role_name"]), (role, role + "-name"))
+                self.assertEqual(me["customer_side"], role in authz.CUSTOMER_ROLES)
+                for f, row_ in EXPECTED.items():
+                    want = row_[ROLES.index(role)]
+                    self.assertEqual(me["caps"][f]["access"], want or "none", f)
+                    scope = "self" if f == "account" else (KIND[role] if want else None)
+                    self.assertEqual(me["caps"][f]["scope"], scope, f)
+                self.assertIn("scopes", me)
+
+
+class AuditScopeTest(unittest.TestCase):
+    def test_six_roles(self):
+        for role in ROLES:
+            with self.subTest(role=role):
+                conds, args, strip = api_admin.audit_scope(principal(role), mine=False)
+                if role == "platform_admin":
+                    self.assertEqual((conds, args, strip), ([], {}, False))
+                elif role == "agent_admin":
+                    self.assertEqual((args["mine"], strip), ([3], False))
+                    self.assertNotIn("cust_like", args)
+                else:   # 客户侧四个角色：本范围的站 + 客户可见类，裁字段
+                    self.assertEqual(args["cust_sids"], [1, 2])
+                    self.assertEqual(args["cust_like"], ["user.%", "grant.%", "alarm.ack%", "license.%"])
+                    self.assertNotIn("mine", args)
+                    self.assertTrue(strip)
+                    self.assertIn("l.station_id = ANY(%(cust_sids)s)", conds[0])
+
+    def test_customer_whitelist_excludes_internal(self):
+        like = api_admin._like(api_admin.CUSTOMER_AUDIT_PREFIXES)
+        hit = lambda a: any(a.startswith(p[:-1]) for p in like)
+        for a in ("alarm.ack", "user.create", "grant.revoke", "license.renew"):
+            self.assertTrue(hit(a), a)
+        for a in ("project.review", "project.submit", "agent.attach_station", "agent.update", "agent.create_user",
+                  "auth.login", "auth.login_failed"):
+            self.assertFalse(hit(a), a)
+
+    def test_mine(self):
+        for role in ROLES:
+            with self.subTest(role=role):
+                conds, args, strip = api_admin.audit_scope(principal(role), mine=True)
+                self.assertEqual(args["me"], 7)
+                self.assertIn("l.actor_id = %(me)s", conds)
+                self.assertEqual(strip, role in authz.CUSTOMER_ROLES)
+        self.assertEqual(status(lambda: api_admin.audit_scope(authz.from_rows(USER, []), mine=True)), 403)
+
+    def test_customer_view(self):
+        it = {"id": 1, "actor_id": 9, "actor_login": "platform-admin", "actor_role": "platform_admin",
+              "actor_agent_id": None, "agent_id": 3, "ip": "1.2.3.4", "action": "alarm.ack"}
+        out = api_admin.customer_view(dict(it))
+        self.assertEqual((out["actor_login"], out["actor_id"]), ("刻度云平台运维", None))
+        for k in ("ip", "agent_id", "actor_agent_id"):
+            self.assertNotIn(k, out)
+        out = api_admin.customer_view({**it, "actor_role": "site_manager", "actor_login": "lab"})
+        self.assertEqual((out["actor_login"], out["actor_id"]), ("lab", 9))
+
+
+if __name__ == "__main__":
+    unittest.main()

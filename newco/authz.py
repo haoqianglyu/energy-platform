@@ -6,7 +6,7 @@
     P.require_platform_admin("...")                         # 非平台管理员 403
     roles = P.require_station(sid_or_None, "...", ACK_ROLES)  # 对象不存在：平台管理员 404、其他人 403；越权 403
 授权范围：org_unit_id = 该节点及所有下级；station_id = 单站；agent_id = 该代理商名下全部站（station.agent_id，可跨租户）；
-都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）。
+都空 = 整个租户；platform_admin = 整个平台。expires_at 非空且不晚于 now() 的授权不生效（撤销 = 把 expires_at 设为当前时间）；挂在已停用代理商上的授权也不生效。
 """
 from __future__ import annotations
 
@@ -15,12 +15,32 @@ from dataclasses import dataclass, field
 from fastapi import HTTPException
 
 ACK_ROLES = frozenset({"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"})  # viewer 只看
+ROLE_ORDER = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")   # 高 → 低
+CUSTOMER_ROLES = frozenset({"tenant_admin", "site_manager", "operator", "viewer"})
+
+# 管理平台能力表 = 计划 §1.3 角色 × 菜单矩阵（11-15 二改：租户管理员用户与权限可写；运维员 / 巡查员可看操作日志）：{功能: {角色: "rw" | "ro"}}。表里没有的格 = 403（默认拒绝）。
+# 范围（kind）不在表里，由角色决定：platform_admin = 全部；agent_admin = 本代理商；tenant_admin = 本租户；其余 = 本项目。
+_ALL_RO = {r: "ro" for r in ROLE_ORDER}
+ADMIN_CAPS: dict[str, dict[str, str]] = {
+    "agents":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 代理商：agent_admin 只有自己的档案页
+    "projects": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},          # 项目（审核 / 换代理商仍只给平台）
+    "users":    {"platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw"},  # 客户侧受限，见细则 2
+    "devices":  dict(_ALL_RO),                                                     # 设备台账：一期全部只读（细则 1）
+    "gateways": dict(_ALL_RO),                                                     # 网关状态
+    "audit":    dict(_ALL_RO),                                                     # 操作日志；客户侧只看本范围的客户可见类（细则 3）
+    "licenses": {**_ALL_RO, "platform_admin": "rw"},                               # 年费许可（项目列表 / 详情里）
+    "models":   {"platform_admin": "ro"},                                          # 模型库外链
+    "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）
+    "account":  {r: "rw" for r in ROLE_ORDER},                                     # 我的账号（本人）
+}
+_KIND_OF = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant"}   # 其余角色 → station
 
 # 每条生效授权一行：授权本身（me 要的显示字段）+ 它覆盖的站 id 数组。一次查询。
 SCOPE_SQL = """
 WITH RECURSIVE sc AS (
     SELECT id, role, tenant_id, org_unit_id, station_id, agent_id FROM user_scopes
-    WHERE user_id = %(u)s AND (expires_at IS NULL OR expires_at > now())),
+    WHERE user_id = %(u)s AND (expires_at IS NULL OR expires_at > now())
+      AND (agent_id IS NULL OR agent_id NOT IN (SELECT id FROM agent WHERE status = 'disabled'))),
 ou AS (SELECT o.id, sc.id AS scope_id FROM org_unit o JOIN sc ON o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id
        UNION SELECT o.id, ou.scope_id FROM org_unit o JOIN ou ON o.parent_id = ou.id),
 vis AS (
@@ -37,6 +57,22 @@ LEFT JOIN org_unit o ON o.id = sc.org_unit_id LEFT JOIN station st ON st.id = sc
 LEFT JOIN agent ag ON ag.id = sc.agent_id
 ORDER BY sc.id
 """
+
+
+@dataclass(frozen=True)
+class AdminScope:
+    """require_admin_scope 的结果。station_ids = None 表示不过滤（平台）；否则 = 持有「对该功能有所需权限的角色」的站（细则 9）。
+    kind 取所需权限角色里最宽的一种：platform > agent > tenant > station。"""
+    feature: str
+    access: str                         # "rw" | "ro"（该功能上的最高权限）
+    kind: str                           # platform | agent | tenant | station
+    station_ids: frozenset[int] | None
+    agent_ids: frozenset[int]
+    tenant_ids: frozenset[str]
+    roles: frozenset[str]               # 用户持有的、满足所需权限的角色
+
+    def sees_station(self, station_id: int | None) -> bool:
+        return station_id is not None and (self.station_ids is None or station_id in self.station_ids)
 
 
 @dataclass(frozen=True)
@@ -68,6 +104,54 @@ class Principal:
         if roles is not None and not got & roles:
             raise HTTPException(403, role_detail or detail)
         return got
+
+    def held_roles(self) -> frozenset[str]:
+        return frozenset(s["role"] for s in self.scopes)
+
+    def top_role(self) -> str:
+        held = self.held_roles()
+        return next((r for r in ROLE_ORDER if r in held), "")
+
+    def admin_access(self, feature: str) -> str | None:
+        """该功能上的最高权限 "rw" / "ro"；没有任何一格 → None。未知功能也是 None（默认拒绝）。"""
+        caps = ADMIN_CAPS.get(feature, {})
+        got = {caps[r] for r in self.held_roles() if r in caps}
+        return "rw" if "rw" in got else "ro" if got else None
+
+    def admin_scope(self, feature: str, write: bool = False) -> AdminScope | None:
+        caps = ADMIN_CAPS.get(feature, {})
+        need = {"rw"} if write else {"rw", "ro"}
+        roles = frozenset(r for r in self.held_roles() if caps.get(r) in need)
+        if not roles:
+            return None
+        kind = next(_KIND_OF.get(r, "station") for r in ROLE_ORDER if r in roles)
+        sids = None if "platform_admin" in roles else frozenset(
+            sid for sid, rs in self.stations.items() if rs & roles)
+        return AdminScope(feature=feature, access=self.admin_access(feature), kind=kind, station_ids=sids,
+                          agent_ids=self.agent_ids if "agent_admin" in roles else frozenset(),
+                          tenant_ids=frozenset(s["tenant_id"] for s in self.scopes
+                                               if s["role"] == "tenant_admin" and "tenant_admin" in roles and s["tenant_id"]),
+                          roles=roles)
+
+    def require_admin_scope(self, feature: str, write: bool = False, detail: str | None = None) -> AdminScope:
+        """管理平台接口的唯一断言：能力表里没有这一格 → 403；有则返回范围（列表查询拿它过滤）。"""
+        sc = self.admin_scope(feature, write)
+        if sc is None:
+            raise HTTPException(403, detail or f"no {'write' if write else 'read'} access to {feature}")
+        return sc
+
+    def admin_me(self) -> dict:
+        """GET /api/admin/me：前端菜单 / 按钮只认这个。caps[功能] = {access: rw | ro | none, scope: kind | None}。"""
+        top = self.top_role()
+        caps = {}
+        for f in ADMIN_CAPS:
+            sc = self.admin_scope(f)
+            caps[f] = {"access": sc.access if sc else "none", "scope": sc.kind if sc else None}
+        if self.scopes:   # 我的账号：只看本人
+            caps["account"]["scope"] = "self"
+        return {**self.me(), "role": top or None,
+                "role_name": next((s["role_name"] for s in self.scopes if s["role"] == top), None),
+                "customer_side": bool(top) and top in CUSTOMER_ROLES, "caps": caps}
 
     def me(self) -> dict:
         u = self.user
