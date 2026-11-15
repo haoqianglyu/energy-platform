@@ -11,8 +11,9 @@ const Forbidden = () => import('./views/Forbidden.vue')
 const Account = () => import('./views/Account.vue')
 const Agents = () => import('./views/Agents.vue')
 const AgentDetail = () => import('./views/AgentDetail.vue')
+const Users = () => import('./views/Users.vue')
 
-const PAGES = { agents: Agents }
+const PAGES = { agents: Agents, users: Users }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由

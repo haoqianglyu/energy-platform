@@ -102,7 +102,7 @@ async function ack(ids) {
   busyAck.value = true
   try {
     const r = await ackAlarms(ids)
-    if (r.skipped?.length) err.value = `${r.skipped.length} 条没有确认权限（只读账号不能确认）`
+    if (r.skipped?.length) err.value = `${r.skipped.length} 条没有确认权限（巡查员不能确认告警）`
     await load()
     if (selId.value) loadDetail()
     refreshNow()
@@ -222,7 +222,7 @@ function draw() {
           <p v-if="!detail.series?.length" class="text-xs text-muted-foreground">这条告警没有对应的测点曲线。</p>
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <Button v-if="!detail.acked && detail.can_ack" size="sm" :disabled="busyAck" @click="ack([detail.id])">确认告警</Button>
-            <span v-else-if="!detail.can_ack" class="text-[13px] text-muted-foreground">只读账号不能确认</span>
+            <span v-else-if="!detail.can_ack" class="text-[13px] text-muted-foreground">巡查员不能确认告警</span>
             <Button variant="outline" size="sm" as-child><router-link to="/realtime">查看实时监控</router-link></Button>
           </div>
         </template>

@@ -355,8 +355,97 @@ function adminAudit(action, tt, tid, agentId, detail, me) {
 const CREDIT = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 
 /** 模拟 /api/admin/* 。me = GET /api/admin/me 的结果（决定范围与能否写）；返回 { status, json } */
+
+// ---- 用户与权限（第 9 段，模拟数据；规则近似 authz.GRANTABLE / can_manage_user，后端才是最终裁决） ----
+const RN = { site_manager: '管理员', operator: '运维员', viewer: '巡查员', agent_admin: '代理商管理员', tenant_admin: '租户管理员' }
+const mStations = [
+  { id: 11, code: 'lab-air', name: '实验台空压站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台空压站'] },
+  { id: 12, code: 'lab-chiller', name: '实验台冷站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台冷站'] },
+  { id: 21, code: 'wx-hs-01', name: '惠山一号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '一号空压站'] },
+  { id: 22, code: 'wx-hs-02', name: '惠山二号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '二号空压站'] },
+  { id: 31, code: 'st-demo-01', name: '演示空压站', tenant: 'demo', agent: 1, path: ['刻度云演示', '演示空压站'] },
+]
+const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString()
+const usersDb = { next: 900, gnext: 5000, list: [
+  [101, 'lab', '陈立群', 'active', ago(2), [[11, 'site_manager'], [12, 'site_manager']]],
+  [102, 'east', '王海东', 'active', ago(20), [[11, 'operator'], [12, 'operator']]],
+  [103, 'viewer', '赵敏', 'active', ago(75), [[11, 'viewer', '2026-12-31T00:00:00+08:00']]],
+  [104, 'lab-night', '孙晓峰', 'disabled', ago(400), [[11, 'operator']]],
+  [105, 'li.na', '李娜', 'active', null, [[12, 'viewer']]],
+  [201, 'wx-zhou', '周建国', 'active', ago(5), [[21, 'site_manager'], [22, 'site_manager']]],
+  [202, 'wx-ops1', '吴磊', 'active', ago(9), [[21, 'operator']]],
+  [203, 'wx-qa', '郑雅文', 'active', ago(30), [[22, 'viewer'], [21, 'viewer']]],
+  [301, 'demo-op', '演示运维', 'active', ago(50), [[31, 'operator']]],
+  [401, 'agent_demo', '示例代理商管理员', 'active', ago(1), [[null, 'agent_admin', null, 2]]],
+].map(([id, login, display_name, status, last, gs]) => ({ id, login, display_name, status, last_login_at: last, phone: null,
+  grants: gs.map(([sid, role, exp, ag]) => ({ id: id * 10 + gs.findIndex((x) => x[0] === sid && x[1] === role), station_id: sid, role, expires_at: exp || null, agent_id: ag || null, granted_at: ago(900), granted_by: 'admin' })) })) }
+function myRoles(me, st) {
+  const out = new Set()
+  for (const s of me?.scopes || []) {
+    if (s.kind === 'platform') out.add('platform_admin')
+    else if (s.kind === 'agent' && s.agent?.id === st.agent) out.add('agent_admin')
+    else if (s.kind === 'tenant' && s.tenant_id === st.tenant) out.add('tenant_admin')
+    else if (s.kind === 'station' && s.station === st.code) out.add(s.role)
+  }
+  return [...out]
+}
+function canGrantM(me, role, sid) {
+  if (me?.caps?.users?.access !== 'rw') return false
+  const st = mStations.find((s) => s.id === sid); if (!st) return false
+  const r = myRoles(me, st)
+  if (r.includes('platform_admin') || r.includes('agent_admin') || r.includes('tenant_admin')) return ['site_manager', 'operator', 'viewer'].includes(role)
+  return r.includes('site_manager') && ['operator', 'viewer'].includes(role)
+}
+const live = (g) => !g.expires_at || new Date(g.expires_at) > new Date()
+function usersApi(method, p, body, me) {
+  const plat = me?.caps?.users?.scope === 'platform'
+  const vis = (sid) => plat || (sid != null && myRoles(me, mStations.find((s) => s.id === sid) || {}).length > 0)
+  const self = (u) => u.login === me?.username
+  const manageable = (u) => !self(u) && u.grants.filter(live).every((g) => g.station_id != null && canGrantM(me, g.role, g.station_id))
+  if (p === '/stations' && method === 'GET')
+    return { status: 200, json: { stations: mStations.filter((s) => vis(s.id)).map((s) => ({ ...s, roles: myRoles(me, s) })) } }
+  if (!me?.caps?.users || me.caps.users.access === 'none') return err(403, 'forbidden')
+  if (p === '/admin/users' && method === 'GET') {
+    const users = usersDb.list.map((u) => ({ ...u, manageable: manageable(u), grants: u.grants.filter(live).filter((g) => (g.agent_id ? plat || me.scopes.some((s) => s.agent?.id === g.agent_id) : vis(g.station_id)))
+      .map((g) => { const st = mStations.find((s) => s.id === g.station_id); return { ...g, role_name: RN[g.role], station_name: st?.name || null, station_code: st?.code || null, editable: !self(u) && (g.agent_id ? plat : canGrantM(me, g.role, g.station_id)) } }) }))
+      .filter((u) => u.grants.length)
+    return { status: 200, json: { users, max_grants_per_station: 50, role_names: { site_manager: RN.site_manager, operator: RN.operator, viewer: RN.viewer } } }
+  }
+  if (p === '/admin/users' && method === 'POST') {
+    if (!canGrantM(me, body.role, body.station_id)) return err(403, 'cannot grant this role here')
+    let u = usersDb.list.find((x) => x.login === body.login)
+    if (u && u.grants.some((g) => mStations.find((s) => s.id === g.station_id)?.tenant !== mStations.find((s) => s.id === body.station_id).tenant)) return err(409, `login ${body.login} already exists`)
+    const created = !u
+    if (!u) { u = { id: ++usersDb.next, login: body.login, display_name: body.display_name, phone: body.phone, status: 'active', last_login_at: null, grants: [] }; usersDb.list.push(u) }
+    const g = { id: ++usersDb.gnext, station_id: body.station_id, role: body.role, expires_at: body.expires_at, granted_at: new Date().toISOString(), granted_by: me.username }
+    u.grants.push(g); adminAudit('grant.create', 'user', u.id, null, { login: u.login, role: body.role }, me)
+    return { status: created ? 201 : 200, json: { id: u.id, login: u.login, created, grant: g } }
+  }
+  let m
+  if ((m = p.match(/^\/admin\/users\/(\d+)\/(grants|disable|enable|reset-password)$/)) && method === 'POST') {
+    const u = usersDb.list.find((x) => x.id === +m[1]); if (!u) return err(403, 'forbidden')
+    if (m[2] === 'grants') {
+      if (!canGrantM(me, body.role, body.station_id)) return err(403, 'cannot grant this role here')
+      const g = { id: ++usersDb.gnext, station_id: body.station_id, role: body.role, expires_at: body.expires_at, granted_at: new Date().toISOString(), granted_by: me.username }
+      u.grants.push(g); return { status: 201, json: g }
+    }
+    if (!manageable(u)) return err(403, 'user has grants outside your scope')
+    if (body?.confirm !== u.login) return err(400, 'confirm: 请求体要带 confirm，值等于登录名')
+    if (m[2] !== 'reset-password') u.status = m[2] === 'disable' ? 'disabled' : 'active'
+    return { status: 200, json: { id: u.id, login: u.login } }
+  }
+  if ((m = p.match(/^\/admin\/grants\/(\d+)\/revoke$/)) && method === 'POST') {
+    const u = usersDb.list.find((x) => x.grants.some((g) => g.id === +m[1])), g = u?.grants.find((x) => x.id === +m[1])
+    if (!g || self(u) || !canGrantM(me, g.role, g.station_id)) return err(403, 'forbidden')
+    if (body?.confirm !== u.login) return err(400, 'confirm: 请求体要带 confirm，值等于登录名')
+    g.expires_at = new Date(Date.now() - 1000).toISOString(); return { status: 200, json: { id: g.id, revoked: true } }
+  }
+  return null
+}
+
 export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
+  if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
   const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
   const see = (id) => platform || mine.has(id)

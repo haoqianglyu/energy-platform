@@ -527,7 +527,10 @@ def users_list(request: Request, station_id: int | None = Query(None)):
                             "granted_by": PLATFORM_LABEL if by_platform else r[17], "granted_at": _iso(r[19]),
                             "editable": r[0] != P.user["id"] and (P.can_grant(r[9], r[11]) if r[9] != "agent_admin"
                                                                   else P.is_platform_admin and not P.readonly)})
-    return {"users": list(users.values()), "max_grants_per_station": authz.MAX_GRANTS_PER_STATION}
+    with A.pool.connection() as c:
+        names = dict(c.execute("SELECT code, name FROM roles WHERE code = ANY(%s)", (list(authz.PROJECT_ROLES),)).fetchall())
+    return {"users": list(users.values()), "max_grants_per_station": authz.MAX_GRANTS_PER_STATION,
+            "role_names": names}   # 三个项目角色的显示名（前端角色选项和筛选只认它，不另写映射）
 
 
 @router.post("/api/admin/users", status_code=201)

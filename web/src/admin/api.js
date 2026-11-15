@@ -35,6 +35,13 @@ export const api = {
   updateAgent: (id, b) => req('PATCH', `/admin/agents/${id}`, b),
   setAgentStatus: (id, on, confirm) => req('POST', `/admin/agents/${id}/${on ? 'enable' : 'disable'}`, { confirm }),
   createAgentUser: (id, b) => req('POST', `/admin/agents/${id}/users`, b),
+  users: (stationId) => req('GET', `/admin/users${stationId ? `?station_id=${stationId}` : ''}`),
+  createUser: (b) => req('POST', '/admin/users', b),
+  addGrant: (uid, b) => req('POST', `/admin/users/${uid}/grants`, b),
+  revokeGrant: (gid, confirm) => req('POST', `/admin/grants/${gid}/revoke`, { confirm }),
+  setUserStatus: (uid, on, confirm) => req('POST', `/admin/users/${uid}/${on ? 'enable' : 'disable'}`, { confirm }),
+  resetPassword: (uid, confirm, password) => req('POST', `/admin/users/${uid}/reset-password`, { confirm, password }),
+  stations: () => req('GET', '/stations').then((r) => r.stations || []),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
 }
 
@@ -44,6 +51,7 @@ export function errText(e) {
   if (e?.status === 409 && /credit_code/.test(d)) return '该统一社会信用代码已被其他代理商使用'
   if (e?.status === 409 && /code/.test(d)) return '代理商编码已存在'
   if (e?.status === 409 && /login/.test(d)) return '登录名已被占用'
+  if (e?.status === 409 && /limit|上限|50/.test(d)) return '该项目的有效授权已达上限（50 条）'
   if (e?.status === 403) return '没有权限执行此操作'
   return d.replace(/^\w+: /, '') || '请求失败'
 }

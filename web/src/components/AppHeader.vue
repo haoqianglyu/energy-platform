@@ -3,7 +3,7 @@
 // 宽 ≤ 1300：站点 / 账号收进 MobileMenu；≤ 600：导航交给底栏 MobileTabbar
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Monitor, Sun, Moon, SunMoon, Bell, LogOut, ExternalLink } from '@lucide/vue'
+import { Monitor, Sun, Moon, SunMoon, Bell, LogOut, ExternalLink, KeyRound, UsersRound } from '@lucide/vue'
 import { navFor } from '../nav.js'
 import { user, logout } from '../auth.js'
 import { overview, stationId } from '../store.js'
@@ -17,6 +17,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import BrandLogo from './BrandLogo.vue'
 import MobileMenu from './MobileMenu.vue'
 import SiteSwitcher from './kd/SiteSwitcher.vue'
+import ChangePassword from './account/ChangePassword.vue'
+import StationAccess from './account/StationAccess.vue'
+import { ACCESS_ROLES } from './account/roles.js'
 
 const router = useRouter()
 const nav = computed(() => navFor(user.value))
@@ -47,6 +50,9 @@ async function doLogout() { await logout(); router.replace({ name: 'login' }) }
 // 平台管理员 / 代理商管理员：用户菜单里多一个「管理平台」外链（同 UserMenu；线上 /admin.html 由 Caddy 跳到管理子域）
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || '/admin.html'
 const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所有角色都能进管理平台（计划 §1.3），没有有效授权才不出
+// 修改密码：所有人；谁能看我的数据：只给管理员一类角色（运维员、巡查员看不到入口）
+const canAccess = computed(() => (user.value?.scopes || []).some((s) => ACCESS_ROLES.includes(s.role)))
+const pwOpen = ref(false), accessOpen = ref(false)
 </script>
 
 <template>
@@ -96,6 +102,9 @@ const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所�
             <span v-if="roleText" class="text-xs font-normal text-muted-foreground">{{ roleText }}</span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem v-if="canAccess" data-testid="menu-access" @select="accessOpen = true"><UsersRound />谁能看我的数据</DropdownMenuItem>
+          <DropdownMenuItem data-testid="menu-password" @select="pwOpen = true"><KeyRound />修改密码</DropdownMenuItem>
+          <DropdownMenuSeparator />
           <template v-if="canAdmin">
             <DropdownMenuItem as-child><a :href="ADMIN_URL" target="_blank" rel="noopener"><ExternalLink />管理平台 ↗</a></DropdownMenuItem>
             <DropdownMenuSeparator />
@@ -103,6 +112,8 @@ const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所�
           <DropdownMenuItem @select="doLogout"><LogOut />退出登录</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ChangePassword v-model:open="pwOpen" />
+      <StationAccess v-model:open="accessOpen" :station-id="stationId" :station-name="overview?.site?.name" :admin-url="ADMIN_URL" />
       <MobileMenu />
     </div>
   </header>
