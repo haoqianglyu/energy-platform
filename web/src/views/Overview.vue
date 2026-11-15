@@ -262,6 +262,29 @@ const firstF = computed(() => diagF.value[0]?.key)
 watch(firstF, (k) => { openF.value = new Set(k ? [k] : []) }, { immediate: true })
 const toggleF = (k) => { const s = new Set(openF.value); s.has(k) ? s.delete(k) : s.add(k); openF.value = s }
 async function ack(a) { await ackAlarm(a.id); refreshNow() }
+// 批量确认：逐条调 ackAlarm（失败时返回 false），全部结束后只刷新一次；返回失败的 id 给表格保留选中
+async function ackMany(list) {
+  const failed = []
+  for (const a of list) { if (!(await ackAlarm(a.id))) failed.push(a.id) }
+  refreshNow()
+  return failed
+}
+// 告警 subject（设备 code）→ 设备名
+const devNames = computed(() => Object.fromEntries([...(o.value?.devices || []), ...(o.value?.machines || [])].filter((d) => d.id || d.code).map((d) => [d.code || d.id, d.name])))
+
+// 诊断发现折叠：超过 3 条时默认只显示前 3 条（「待改进」排前），底部「查看全部」就地展开
+const FOLD_N = 3
+const LV_RANK = { 待改进: 0, 提示: 1, 正常: 2 }
+const allF = ref({ diag: false, sc: false })
+watch(stationId, () => { allF.value = { diag: false, sc: false } })
+function folded(list, lv, k) {
+  if (list.length <= FOLD_N) return list
+  const s = [...list].sort((a, b) => (LV_RANK[lv(a)] ?? 1) - (LV_RANK[lv(b)] ?? 1))
+  return allF.value[k] ? s : s.slice(0, FOLD_N)
+}
+const diagShown = computed(() => folded(diagF.value, (f) => f.level, 'diag'))
+const scShown = computed(() => folded(sc.value?.findings || [], (f) => FSEV[f.severity] || f.severity, 'sc'))
+const toggleAll = (k) => { allF.value = { ...allF.value, [k]: !allF.value[k] } }
 const goReport = (print) => router.push({ path: '/report', query: print ? { print: '1' } : {} })
 
 // 卡片外观（shadcn Card 的紧凑版：设计稿 kd.css .card / .card-h / .card-c）
@@ -373,7 +396,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           </div>
           <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
             <p v-if="!sc.findings.length" class="text-[13px] text-muted-foreground">数据积累中（需要至少 1 h 运行数据）</p>
-            <article v-for="f in sc.findings" :key="f.key" class="rounded-[10px] border p-3.5">
+            <article v-for="f in scShown" :key="f.key" class="rounded-[10px] border p-3.5">
               <h3 class="flex items-start gap-2 text-sm font-semibold"><LevelBadge :level="FSEV[f.severity] || f.severity" class="mt-px" /><span class="min-w-0 leading-normal">{{ f.title }}</span></h3>
               <ul class="mt-2.5 flex flex-col gap-1.5 text-[13px] leading-relaxed text-muted-foreground">
                 <li v-for="e in f.evidence" :key="e" class="flex items-baseline gap-2 before:size-1 before:shrink-0 before:-translate-y-0.5 before:rounded-full before:bg-muted-foreground">{{ e }}</li>
@@ -384,6 +407,10 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
               <div v-if="f.chart" class="mt-2"><router-link :class="cn(LINK, '-ml-2')" :to="{ path: '/history', query: { points: f.chart.join(','), range: '24h' } }">看曲线<ChevronRight /></router-link></div>
             </article>
             <p v-if="sc.findings_note" class="text-xs text-muted-foreground">{{ sc.findings_note }}</p>
+          </div>
+          <div v-if="sc.findings.length > FOLD_N" class="flex items-center border-t px-5 py-2 text-[13px] text-muted-foreground max-[600px]:px-4">
+            <span v-if="!allF.sc">另有 {{ sc.findings.length - FOLD_N }} 条</span>
+            <button type="button" :class="cn(LINK, 'ml-auto -mr-2')" :aria-expanded="allF.sc" @click="toggleAll('sc')">{{ allF.sc ? '收起' : `查看全部 ${sc.findings.length} 条` }}<ChevronRight :class="allF.sc && '-rotate-90'" /></button>
           </div>
         </section>
 
@@ -430,7 +457,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
             <span v-if="aiOn" class="ml-auto inline-flex h-[22px] items-center rounded-md border border-ai-line bg-ai-soft px-2 text-xs text-ai">AI 建议均需人工确认</span>
           </div>
           <div class="flex flex-col gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
-            <article v-for="f in diagF" :key="f.key" class="rounded-[10px] border">
+            <article v-for="f in diagShown" :key="f.key" class="rounded-[10px] border">
               <button type="button" class="flex w-full items-start gap-2 p-3.5 text-left text-sm font-semibold" :aria-expanded="openF.has(f.key)" @click="toggleF(f.key)">
                 <LevelBadge :level="f.level" class="mt-px" /><span class="min-w-0 flex-1 leading-normal">{{ f.title }}</span>
                 <span v-if="!openF.has(f.key) && f.sv" class="aiv shrink-0 font-normal">{{ f.sv.v }}<small>{{ f.sv.u }}</small></span>
@@ -447,6 +474,10 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
                 <div v-if="!f.ai || (f.ai.level === '正常' && !f.ai.saving)" class="mt-2"><router-link :class="cn(LINK, '-ml-2')" :to="{ path: '/history', query: { points: DIAG_CHART[f.key], range: '24h' } }">看曲线<ChevronRight /></router-link></div>
               </div>
             </article>
+          </div>
+          <div v-if="diagF.length > FOLD_N" class="flex items-center border-t px-5 py-2 text-[13px] text-muted-foreground max-[600px]:px-4">
+            <span v-if="!allF.diag">另有 {{ diagF.length - FOLD_N }} 条</span>
+            <button type="button" :class="cn(LINK, 'ml-auto -mr-2')" :aria-expanded="allF.diag" @click="toggleAll('diag')">{{ allF.diag ? '收起' : `查看全部 ${diagF.length} 条` }}<ChevronRight :class="allF.diag && '-rotate-90'" /></button>
           </div>
         </section>
 
@@ -482,7 +513,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <router-link :class="cn(LINK, 'ml-auto')" to="/alarms">全部告警<ChevronRight /></router-link>
       </div>
       <div class="overflow-x-auto px-5 pb-4 pt-3 max-[600px]:px-4">
-        <AlarmTable :alarms="alarms" :now="now" :pending="pending" @ack="ack" />
+        <AlarmTable :alarms="alarms" :now="now" :pending="pending" :names="devNames" :bulk-ack="ackMany" @ack="ack" />
       </div>
     </section>
   </main>

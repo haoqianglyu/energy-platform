@@ -1,8 +1,9 @@
 <script setup>
-// 总览告警表（@tanstack/vue-table v9 + shadcn Table）：搜索、级别 / 状态筛选、分页；未确认的可就地确认
+// 总览告警表（@tanstack/vue-table v9 + shadcn Table）：搜索、级别 / 状态筛选、时间 / 级别 / 持续排序、分页；
+// 未确认的可就地确认，也可勾选后批量确认（父组件传 bulkAck：逐条确认、结束后刷新一次，返回失败的 id）
 import { ref, computed, h, watch } from 'vue'
 import { FlexRender, useTable } from '@tanstack/vue-table'
-import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, ChevronLeft, ChevronRight } from '@lucide/vue'
+import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -10,7 +11,11 @@ import { cst } from '../../monitor.js'
 import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
 
-const props = defineProps({ alarms: { type: Array, default: () => [] }, now: Number, pending: Boolean })
+const props = defineProps({
+  alarms: { type: Array, default: () => [] }, now: Number, pending: Boolean,
+  names: { type: Object, default: () => ({}) }, // 设备 code → 设备名（告警 subject 对照）
+  bulkAck: Function,                            // async (alarms[]) => 失败的 id[]
+})
 const emit = defineEmits(['ack'])
 const SEV = { critical: { t: '严重', icon: TriangleAlert, cls: 'text-destructive' }, warning: { t: '警告', icon: CircleAlert, cls: 'text-warning' }, info: { t: '提示', icon: Info, cls: 'text-muted-foreground' } }
 const STATUS = { active: '进行中', unacked: '已恢复 · 未确认', acked: '已确认' }
@@ -31,31 +36,63 @@ const FILTERS = [
 ]
 const dirty = computed(() => q.value || sevSel.value.size || stSel.value.size)
 const reset = () => { q.value = ''; sevSel.value = new Set(); stSel.value = new Set() }
-const dur = (a) => {
+const durMs = (a) => {
   const t0 = Date.parse(a.time)
-  if (a.active) return `${duration((props.now || Date.now()) - t0)}`
-  return a.ended_at ? duration(Date.parse(a.ended_at) - t0) : '—'
+  if (a.active) return (props.now || Date.now()) - t0
+  return a.ended_at ? Date.parse(a.ended_at) - t0 : -1
 }
+const dur = (a) => { const ms = durMs(a); return ms < 0 ? '—' : duration(ms) }
+const SEV_RANK = { critical: 3, warning: 2, info: 1 }
+const devName = (a) => (a.subject && props.names[a.subject]) || a.subject || '—'
+// 可排序表头：点一下切换升 / 降序
+const sortHead = (label, right) => ({ column }) => {
+  const d = column.getIsSorted()
+  return h('button', { type: 'button', class: `-mx-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 hover:bg-accent hover:text-accent-foreground ${right ? 'float-right' : ''}`, onClick: column.getToggleSortingHandler(), 'aria-label': `按${label}排序` },
+    [label, h(d === 'asc' ? ArrowUp : d === 'desc' ? ArrowDown : ChevronsUpDown, { class: `size-3.5 ${d ? '' : 'opacity-50'}` })])
+}
+const CB = 'size-4 cursor-pointer rounded-[4px] align-middle accent-primary disabled:cursor-not-allowed disabled:opacity-30'
+const pageSel = () => table.getRowModel().rows.filter((r) => r.getCanSelect())
 const columns = [
-  { id: 'time', header: '时间', accessorFn: (a) => a.time, cell: ({ row }) => h('span', { class: 'tabular-nums' }, cst(Date.parse(row.original.time)).slice(5, 16)) },
-  { id: 'sev', header: '级别', accessorFn: (a) => a.severity, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
-  { id: 'title', header: '告警', accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
-  { id: 'dur', header: () => h('div', { class: 'text-right' }, '持续'), cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
-  { id: 'status', header: '状态', cell: ({ row }) => {
+  { id: 'sel', enableSorting: false,
+    header: () => { const rs = pageSel(); const n = rs.filter((r) => r.getIsSelected()).length
+      return h('input', { type: 'checkbox', class: CB, 'aria-label': '全选本页未确认', disabled: !rs.length, checked: rs.length > 0 && n === rs.length, indeterminate: n > 0 && n < rs.length,
+        onChange: () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) } }) },
+    cell: ({ row }) => h('input', { type: 'checkbox', class: CB, 'aria-label': '选择', disabled: !row.getCanSelect(), checked: row.getIsSelected(), onChange: (e) => row.toggleSelected(e.target.checked) }) },
+  { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => h('span', { class: 'tabular-nums' }, cst(Date.parse(row.original.time)).slice(5, 16)) },
+  { id: 'sev', header: sortHead('级别'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
+  { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
+  { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
+  { id: 'dur', header: sortHead('持续', true), sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
+  { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {
     const st = statusOf(row.original)
     if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success' }, [h(Check, { class: 'size-3' }), STATUS.acked])
     return h('span', { class: `inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium ${st === 'active' ? 'border-destructive/30 text-destructive' : ''}` }, [h('span', { class: `size-1.5 rounded-full ${st === 'active' ? 'bg-destructive' : 'bg-muted-foreground'}` }), STATUS[st]])
   } },
-  { id: 'act', header: '', cell: ({ row }) => (row.original.acked ? null : h(Button, { variant: 'outline', size: 'xs', onClick: () => emit('ack', row.original) }, () => '确认')) },
+  { id: 'act', header: '', enableSorting: false, cell: ({ row }) => (row.original.acked ? null : h(Button, { variant: 'outline', size: 'xs', onClick: () => emit('ack', row.original) }, () => '确认')) },
 ]
 const table = useTable({
   features,
   get data() { return filtered.value },
   columns,
-  initialState: { pagination: { pageIndex: 0, pageSize: 8 } },
+  getRowId: (a) => String(a.id),
+  enableRowSelection: (row) => !row.original.acked,
+  initialState: { pagination: { pageIndex: 0, pageSize: 8 }, sorting: [{ id: 'time', desc: true }], rowSelection: {} },
 })
 watch(filtered, () => { if (table.store.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0) })
-const WIDTH = { time: 'w-[120px]', sev: 'w-[84px]', dur: 'w-[110px]', status: 'w-[150px]', act: 'w-[72px]' }
+// 选中项：只算当前数据里仍未确认的（刷新后已确认 / 消失的自动剔除）
+const selected = computed(() => { const sel = table.store.state.rowSelection || {}; return props.alarms.filter((a) => sel[String(a.id)] && !a.acked) })
+const busy = ref(false)
+const failN = ref(0)
+async function ackSelected() {
+  if (!props.bulkAck || busy.value) return
+  busy.value = true; failN.value = 0
+  try {
+    const failed = new Set((await props.bulkAck(selected.value)).map(String))
+    failN.value = failed.size
+    table.setRowSelection(Object.fromEntries([...failed].map((id) => [id, true])))
+  } finally { busy.value = false }
+}
+const WIDTH = { sel: 'w-[36px]', time: 'w-[120px]', sev: 'w-[84px]', dev: 'w-[150px]', dur: 'w-[110px]', status: 'w-[150px]', act: 'w-[72px]' }
 </script>
 
 <template>
@@ -78,9 +115,12 @@ const WIDTH = { time: 'w-[120px]', sev: 'w-[84px]', dur: 'w-[110px]', status: 'w
         </DropdownMenuContent>
       </DropdownMenu>
       <Button v-if="dirty" variant="ghost" size="sm" @click="reset">重置<X /></Button>
+      <span v-if="failN" class="ml-auto text-[13px] text-destructive" role="status">{{ failN }} 条确认失败，已保留选中</span>
+      <Button v-if="selected.length && bulkAck" size="sm" :class="!failN && 'ml-auto'" :disabled="busy" @click="ackSelected"><Check />{{ busy ? '确认中…' : `确认所选 ${selected.length} 条` }}</Button>
     </div>
+    <!-- 窄屏：表格在卡片内横向滚动（Table 自带 overflow-auto 容器），不撑破卡片 -->
     <div class="overflow-hidden rounded-lg border">
-      <Table>
+      <Table class="min-w-[880px]">
         <TableHeader>
           <TableRow v-for="hg in table.getHeaderGroups()" :key="hg.id">
             <TableHead v-for="header in hg.headers" :key="header.id" :class="['h-10 text-[13px] text-muted-foreground', WIDTH[header.column.id]]">
@@ -90,7 +130,7 @@ const WIDTH = { time: 'w-[120px]', sev: 'w-[84px]', dur: 'w-[110px]', status: 'w
         </TableHeader>
         <TableBody>
           <template v-if="table.getRowModel().rows.length">
-            <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :class="row.original.acked && 'text-muted-foreground'">
+            <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :data-state="row.getIsSelected() ? 'selected' : undefined" :class="row.original.acked && 'text-muted-foreground'">
               <TableCell v-for="cell in row.getVisibleCells()" :key="cell.id" class="h-11 py-1.5 text-[13px]"><FlexRender :cell="cell" /></TableCell>
             </TableRow>
           </template>
