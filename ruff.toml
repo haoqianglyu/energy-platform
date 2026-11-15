@@ -1,0 +1,7 @@
+# 只开会导致运行出错的基础规则（语法错误、无效比较、break/return 位置、未定义名字）；
+# 风格类规则暂不开，避免大规模改代码。新规则逐步加，每次单独 PR。
+target-version = "py312"
+extend-exclude = ["web", ".venv", "runtime"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
