@@ -359,19 +359,25 @@ onBeforeUnmount(() => {
           <p class="lp3-slogan">{{ brand.slogan }}</p>
           <h1>登录</h1>
           <p class="sub">使用平台账号登录，查看本站实时能耗与节电。</p>
-          <form class="lp3-form" :class="{ 'has-error': error }" novalidate @submit.prevent="submit">
-            <div v-show="error" class="lp3-alert" role="alert" aria-live="assertive">{{ error }}</div>
-            <div class="fld"><label for="lp-u">用户名</label>
-              <div class="lp3-input" :class="{ bad: badUser }"><input id="lp-u" ref="userInput" v-model="username" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="请输入用户名" :disabled="busy" :aria-invalid="badUser" @input="clearErr('user')" /></div></div>
-            <div class="fld"><label for="lp-p">密码</label>
-              <div class="lp3-input" :class="{ bad: badPass }"><input id="lp-p" ref="passInput" v-model="password" name="password" :type="showPass ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入密码" :disabled="busy" :aria-invalid="badPass" @input="clearErr('pass')" />
-                <button type="button" class="lp3-peek" :aria-pressed="showPass" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <!-- 表单区换 shadcn 外观（第 10 段）：不引入 ui/button、ui/input 组件（会把 reka-ui / tailwind-merge / vueuse 拉进登录首屏），
+               同一套 Tailwind 类（抄自 components/ui/button default、input、checkbox、alert destructive）放在文件末尾 <style> 里 @apply，
+               不写进模板（长类名会进渲染函数，首屏 JS 涨 7%） -->
+          <form class="lp3-form ui-scope" :class="{ 'has-error': error }" novalidate @submit.prevent="submit">
+            <div v-show="error" data-testid="login-error" class="lp3-al" role="alert" aria-live="assertive">
+              <svg viewBox="0 0 24 24" width="16" height="16" class="shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></svg>{{ error }}</div>
+            <div class="fld"><label for="lp-u" class="lp3-lb">用户名</label>
+              <div class="lp3-input"><input id="lp-u" ref="userInput" v-model="username" class="lp3-fi px-3" name="username" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="请输入用户名" :disabled="busy" :aria-invalid="badUser" @input="clearErr('user')" /></div></div>
+            <div class="fld"><label for="lp-p" class="lp3-lb">密码</label>
+              <div class="lp3-input"><input id="lp-p" ref="passInput" v-model="password" class="lp3-fi pr-12 pl-3" name="password" :type="showPass ? 'text' : 'password'" autocomplete="current-password" placeholder="请输入密码" :disabled="busy" :aria-invalid="badPass" @input="clearErr('pass')" />
+                <button type="button" class="lp3-pk" :aria-pressed="showPass" :aria-label="showPass ? '隐藏密码' : '显示密码'" @click="showPass = !showPass">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" />
                     <path v-if="!showPass" d="M4 4l16 16" />
                   </svg></button></div></div>
-            <div class="lp3-opts"><label class="lp3-check"><input v-model="remember" type="checkbox" />记住我</label></div>
-            <button class="lp3-btn" type="submit" :disabled="busy">{{ busy ? '登录中…' : '登录' }}</button>
+            <div class="lp3-opts"><label class="lp3-check">
+              <input v-model="remember" type="checkbox" class="lp3-cb" />记住我</label></div>
+            <button class="lp3-btn" type="submit" :disabled="busy">
+              <svg v-if="busy" viewBox="0 0 24 24" width="16" height="16" class="animate-spin motion-reduce:animate-none" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56" /></svg>{{ busy ? '登录中…' : '登录' }}</button>
           </form>
         </div>
         <span class="lp3-foot">{{ brand.name }} {{ brand.en }} · v0.1</span>
@@ -469,30 +475,12 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-login h1{font-size:clamp(1.25rem,2.8vh,1.7rem);font-weight:600;letter-spacing:.03em;line-height:1.3}
 .lp3-login .sub{color:var(--ink-2);font-size:.88rem;margin:.35rem 0 clamp(14px,3vh,30px)}
 .lp3-form{display:flex;flex-direction:column;gap:clamp(.7rem,1.8vh,1.15rem)}
-.lp3-form .fld label{display:block;font-size:.85rem;color:var(--ink-2);margin-bottom:.35rem}
-.lp3-input{display:flex;align-items:center;height:clamp(2.6rem,5.2vh,3rem);border:1px solid var(--field-line);background:var(--field);border-radius:var(--r);transition:border-color .15s,box-shadow .15s}
-.lp3-input input{flex:1;min-width:0;height:100%;border:0;background:transparent;font-size:1rem;padding:0 .85rem;outline:0}
 /* 浏览器自动填充会给 input 单独涂一层底色，和右边眼睛按钮出现色差 → 用内阴影盖回字段底色（11/13 他的反馈） */
 .lp3-input input:-webkit-autofill,.lp3-input input:-webkit-autofill:hover,.lp3-input input:-webkit-autofill:focus{-webkit-box-shadow:0 0 0 100px var(--field) inset;box-shadow:0 0 0 100px var(--field) inset;-webkit-text-fill-color:var(--ink-1);caret-color:var(--ink-1);transition:background-color 9999s 0s}
 .lp3-input input:autofill{box-shadow:0 0 0 100px var(--field) inset}
-.lp3-input input::placeholder{color:var(--muted);opacity:.85}
-.lp3-input input:disabled{opacity:.6}
-.lp3-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus)}
-.lp3-input.bad{border-color:var(--crit-line)}
-.lp3-peek{background:transparent;border:0;color:var(--ink-2);padding:0 .7rem;height:100%;min-width:44px;display:inline-flex;align-items:center;justify-content:center;border-radius:var(--r)}
-.lp3-peek:hover{color:var(--ink-1)}
-.lp3-peek:focus-visible{outline:2px solid var(--accent);outline-offset:-4px}
 .lp3-opts{display:flex;justify-content:flex-start;align-items:center;font-size:.85rem;gap:1rem}
-.lp3-check{display:inline-flex;align-items:center;gap:.5em;color:var(--ink-2);cursor:pointer;white-space:nowrap}
-.lp3-check input{appearance:none;width:14px;height:14px;border:1px solid var(--axisline);border-radius:2px;background:var(--field);display:grid;place-content:center;margin:0;cursor:pointer}
-.lp3-check input:checked{background:var(--accent);border-color:var(--accent)}
-.lp3-check input:checked::after{content:"";width:7px;height:4px;border-left:1.5px solid #fff;border-bottom:1.5px solid #fff;transform:translateY(-1px) rotate(-45deg)}
-.lp3-check input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.lp3-btn{height:clamp(2.7rem,5.4vh,3.1rem);border-radius:var(--r);background:var(--accent);color:#fff;font-size:1rem;font-weight:500;letter-spacing:.3em;text-indent:.3em;transition:background .15s}
-.lp3-btn:hover:not(:disabled){background:var(--accent-hover)}
-.lp3-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.lp3-btn:disabled{opacity:.7;cursor:progress}
-.lp3-alert{display:flex;align-items:center;gap:.6em;font-size:.85rem;color:var(--crit);background:var(--crit-bg);border:1px solid var(--crit-line);border-radius:var(--r);padding:.5em .8em}
+.lp3-cb{appearance:none;display:grid;place-content:center;margin:0;cursor:pointer}
+.lp3-cb:checked::after{content:"";width:7px;height:4px;border-left:1.5px solid var(--ui-primary-foreground);border-bottom:1.5px solid var(--ui-primary-foreground);transform:translateY(-1px) rotate(-45deg)}
 .lp3-foot{font-size:.75rem;color:var(--muted);white-space:nowrap;margin-top:clamp(10px,2vh,20px)}
 @media (prefers-reduced-motion:reduce){.lp3 *{transition:none!important}}
 
@@ -504,11 +492,10 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 /* <900 全部按手机规则（codex 1：601–899 也要 16px 输入 / 44px 点击区） */
 @media (max-width:899px),(max-height:500px){
   html:has(.lp3){font-size:15px}
-  .lp3-tag,.lp3-foot,.lp3-live,.lp3-opts,.lp3-check,.lp3-form .fld label,.lp3-alert,.lp3-theme button,.lp3-peek{font-size:14px}
+  .lp3-tag,.lp3-foot,.lp3-live,.lp3-opts,.lp3-check,.lp3-form .fld label,.lp3-theme button{font-size:14px}
   .lp3-input{height:46px}
-  .lp3-input input{font-size:16px}
-  .lp3-peek{min-width:52px}
   .lp3-btn{height:46px;font-size:16px}
+  .lp3-input input{font-size:16px}
   .lp3-check{min-height:44px;padding-right:8px}
   .lp3-theme button{min-height:32px;padding:0 12px;position:relative}
   .lp3-theme button::after{content:"";position:absolute;left:0;right:0;top:-8px;bottom:-8px}
@@ -557,4 +544,18 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-opts{min-height:44px}
   .lp3-foot{margin-top:12px}
 }
+</style>
+
+<style>
+/* 表单区 shadcn 外观（第 10 段）：类抄自 components/ui，@apply 生成，不占 JS */
+@reference "../styles/tailwind.css";
+.lp3-form .fld{@apply grid gap-2}
+.lp3-lb{@apply text-sm leading-none font-medium text-foreground}
+.lp3-input{@apply relative h-10}
+.lp3-fi{@apply h-full w-full min-w-0 rounded-md border border-input bg-transparent text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40}
+.lp3-pk{@apply absolute inset-y-0 right-0 inline-flex min-w-11 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
+.lp3-al{@apply flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/7 px-3 py-2 text-[13px] text-destructive}
+.lp3-check{@apply inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground select-none}
+.lp3-cb{@apply size-4 shrink-0 rounded-[4px] border border-input bg-background shadow-xs outline-none checked:border-primary checked:bg-primary focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30}
+.lp3-btn{@apply inline-flex h-10 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium tracking-[.3em] indent-[.3em] whitespace-nowrap text-primary-foreground shadow-xs outline-none transition-all hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-progress disabled:opacity-70}
 </style>
