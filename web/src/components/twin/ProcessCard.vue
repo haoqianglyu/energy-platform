@@ -42,7 +42,7 @@ onBeforeUnmount(() => mq.removeEventListener('change', onMq))
 
 <style>
 .p-proc{flex-shrink:0}
-.grid>.p-proc{grid-column:1/-1}
+.ov-grid>.p-proc{grid-column:1/-1}
 
 .proc-body{position:relative;display:flex;flex-direction:column;gap:8px}
 .proc-stage{position:relative}

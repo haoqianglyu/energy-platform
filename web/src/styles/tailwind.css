@@ -1,0 +1,127 @@
+/* Tailwind v4 + shadcn-vue 底座（2026-11 接入，页面外观零变化）。
+   原则：
+   1. 不引入 Tailwind 的 preflight（全局重置）。只引 theme + utilities，且都放进 CSS 层（@layer）；
+      现有样式（base.css / themes.css / 各页 <style>）都不在层里 → 优先级永远高于 Tailwind，现有页面不受影响。
+      base.css 开头那几条元素级重置（* / a / ul / button）放进了最低的 legacy 层，否则会压掉组件的 p-* / bg-* 等工具类。
+   2. utilities 只扫描 shadcn 组件和 /dev/ui 页（source(none) + @source），不扫老页面，避免老页面里的同名 class（如 hidden / flex）被生成工具类。
+   3. 组件需要的重置只作用在 shadcn 组件（带 data-slot 属性）和 .ui-scope 容器内，见下方 @layer base。
+   4. 主题变量一律 --ui-* 前缀（现有 themes.css 已占用 --muted / --accent 等名字），暂不接管 themes.css。
+   5. 深色跟随现有开关：<html data-theme="dark">（theme.js 写入），dark: 变体也按它判断。
+   颜色是设计稿出来之前的默认值：primary 刻度云深青 #10556a，success / accent 绿 #2ca677，其余 zinc，圆角 0.5rem。 */
+
+@layer legacy, theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
+
+@source "../components/ui";
+@source "../views/dev";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ---------- 主题 token（浅色） ---------- */
+:root {
+  --ui-radius: 0.5rem;
+  --ui-background: oklch(1 0 0);
+  --ui-foreground: oklch(0.141 0.005 285.823);
+  --ui-card: oklch(1 0 0);
+  --ui-card-foreground: oklch(0.141 0.005 285.823);
+  --ui-popover: oklch(1 0 0);
+  --ui-popover-foreground: oklch(0.141 0.005 285.823);
+  --ui-primary: #10556a;                 /* 刻度云深青 */
+  --ui-primary-foreground: oklch(0.985 0 0);
+  --ui-secondary: oklch(0.967 0.001 286.375);
+  --ui-secondary-foreground: oklch(0.21 0.006 285.885);
+  --ui-muted: oklch(0.967 0.001 286.375);
+  --ui-muted-foreground: oklch(0.552 0.016 285.938);
+  /* shadcn 的 accent 用作悬停 / 选中底色（菜单项、ghost 按钮），所以给绿色的浅底；实心绿见 --ui-success */
+  --ui-accent: color-mix(in oklab, #2ca677 12%, white);
+  --ui-accent-foreground: #17603f;
+  --ui-success: #2ca677;
+  --ui-success-foreground: oklch(0.985 0 0);
+  --ui-destructive: oklch(0.577 0.245 27.325);
+  --ui-border: oklch(0.92 0.004 286.32);
+  --ui-input: oklch(0.92 0.004 286.32);
+  --ui-ring: #10556a;
+}
+
+/* ---------- 深色：跟随 <html data-theme="dark"> ---------- */
+:root[data-theme="dark"] {
+  --ui-background: oklch(0.141 0.005 285.823);
+  --ui-foreground: oklch(0.985 0 0);
+  --ui-card: oklch(0.21 0.006 285.885);
+  --ui-card-foreground: oklch(0.985 0 0);
+  --ui-popover: oklch(0.21 0.006 285.885);
+  --ui-popover-foreground: oklch(0.985 0 0);
+  --ui-primary: #4fa6bd;                 /* 深青在深底上太暗，提亮一档 */
+  --ui-primary-foreground: #06222b;
+  --ui-secondary: oklch(0.274 0.006 286.033);
+  --ui-secondary-foreground: oklch(0.985 0 0);
+  --ui-muted: oklch(0.274 0.006 286.033);
+  --ui-muted-foreground: oklch(0.705 0.015 286.067);
+  --ui-accent: color-mix(in oklab, #2ca677 22%, oklch(0.21 0.006 285.885));
+  --ui-accent-foreground: #b7ead3;
+  --ui-success: #2ca677;
+  --ui-success-foreground: oklch(0.985 0 0);
+  --ui-destructive: oklch(0.704 0.191 22.216);
+  --ui-border: oklch(1 0 0 / 10%);
+  --ui-input: oklch(1 0 0 / 15%);
+  --ui-ring: #4fa6bd;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--ui-radius) - 4px);
+  --radius-md: calc(var(--ui-radius) - 2px);
+  --radius-lg: var(--ui-radius);
+  --radius-xl: calc(var(--ui-radius) + 4px);
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-card: var(--ui-card);
+  --color-card-foreground: var(--ui-card-foreground);
+  --color-popover: var(--ui-popover);
+  --color-popover-foreground: var(--ui-popover-foreground);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-secondary: var(--ui-secondary);
+  --color-secondary-foreground: var(--ui-secondary-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-accent: var(--ui-accent);
+  --color-accent-foreground: var(--ui-accent-foreground);
+  --color-success: var(--ui-success);
+  --color-success-foreground: var(--ui-success-foreground);
+  --color-destructive: var(--ui-destructive);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-ring: var(--ui-ring);
+}
+
+/* ---------- 作用域重置（Tailwind preflight 的必要子集） ----------
+   只作用于 shadcn 组件（data-slot）及其内部、.ui-scope 容器内部；老页面没有这些属性 / class，零影响。
+   :where() 零特异性，工具类可随意覆盖。 */
+@layer base {
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *),
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::before,
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--ui-border);
+  }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    letter-spacing: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    appearance: none;
+  }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(button, [role="button"]) { cursor: pointer; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(table) { border-collapse: collapse; text-indent: 0; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(img, svg, video, canvas) { display: block; vertical-align: middle; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(ol, ul) { list-style: none; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: inherit; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::placeholder { color: var(--ui-muted-foreground); opacity: 1; }
+  :where([data-slot], .ui-scope) { outline-color: color-mix(in oklab, var(--ui-ring) 50%, transparent); }
+}

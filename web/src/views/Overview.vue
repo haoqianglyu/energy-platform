@@ -158,7 +158,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 </script>
 
 <template>
-  <main class="grid" :aria-busy="!o">
+  <main class="ov-grid" :aria-busy="!o">
     <div v-if="msum" class="m-sum" aria-label="实时摘要">
       <div v-for="m in msum" :key="m.k"><small><i class="tb-sw" :style="{ background: m.c }"></i>{{ m.k }}</small><span><span class="num">{{ m.v }}</span><span class="u">{{ m.u }}</span></span></div>
     </div>
@@ -310,7 +310,7 @@ async function ack(a) { await ackAlarm(a.id); refreshNow() }
 @media (max-width:600px){.p-ss{order:3}.p-devs{order:6}}
 /* 桌面：两栏拉成同高，左栏曲线卡吃掉多余高度（图表随 ResizeObserver 重排）；接入清单在宽左栏里排多列 */
 @media (min-width:601px){
-  .grid{align-items:stretch}
+  .ov-grid{align-items:stretch}
   .col-main>.p-trend{flex:1 1 auto;display:flex;flex-direction:column}
   .col-main>.p-trend>.tb{flex:1 1 150px;min-height:0}
   .col-main>.p-trend>.tb-x{flex-grow:1.15}

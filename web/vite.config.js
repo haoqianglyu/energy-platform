@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import tailwindcss from '@tailwindcss/vite'
 import { fileURLToPath } from 'node:url'
 import { readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -52,11 +53,15 @@ export default defineConfig(({ mode }) => {
   const env = { ...process.env, ...loadEnv(mode, process.cwd(), '') }
   const target = env.VITE_API_TARGET
   return {
-    plugins: [vue(), minifyThreeGlsl(), precompress()],
+    plugins: [vue(), tailwindcss(), minifyThreeGlsl(), precompress()],
     base: '/',   // history 路由：深层路径（/realtime 等）刷新时资源要用绝对路径
     resolve: {
       // three 走源码 ESM（three/src/Three.js）：按模块 tree-shake，只打进实际用到的类（build/three.module.js 是整包）
-      alias: [{ find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/src/Three.js', import.meta.url)) }],
+      alias: [
+        { find: /^three$/, replacement: fileURLToPath(new URL('./node_modules/three/src/Three.js', import.meta.url)) },
+        // shadcn-vue 约定的 @/ 别名（jsconfig.json 同步）；只匹配 '@/...'，不影响 @vue/* 等 scoped 包
+        { find: /^@\//, replacement: fileURLToPath(new URL('./src/', import.meta.url)) },
+      ],
     },
     server: {
       host: true,
