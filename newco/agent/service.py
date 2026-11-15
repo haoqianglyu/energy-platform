@@ -184,18 +184,41 @@ class Service:
         return self.run_job(site, "daily_report", trigger, d0, d0 + timedelta(days=1), "daily_report", site, day)
 
     # ------------------------------------------------------------------ 调度
+    def licensed_sites(self, now: datetime) -> list[str]:
+        """insight.sites 去掉年费许可已停（suspended / archive_due）的站；只在 LICENSE_ENFORCE=1 时生效。
+        每站每小时记一条日志；读许可失败时不拦（宁可多跑，不因查询故障停掉巡检）。"""
+        from .. import license
+        if not license.enforce():
+            return list(self.ic.sites)
+        out = []
+        for site in self.ic.sites:
+            try:
+                st = self.store.license_state(site)
+            except Exception as e:   # noqa: BLE001
+                log.warning("%s 读年费许可失败，照常巡检：%s", site, e)
+                st = "active"
+            if st in license.BLOCKED:
+                key = ("license", site, now.replace(minute=0, second=0, microsecond=0))
+                if key not in self.attempted:
+                    self.attempted.add(key)
+                    log.warning("%s 年费许可 %s，跳过 AI 巡检和日报（LICENSE_ENFORCE=1）", site, st)
+                continue
+            out.append(site)
+        return out
+
     def due_jobs(self, now: datetime) -> list[tuple]:
-        """当前该跑而还没有记录的任务：(kind, site, 时段键)。只看当前时段，不补更早的。"""
+        """当前该跑而还没有记录的任务：(kind, site, 时段键)。只看当前时段，不补更早的。年费许可已停的站跳过。"""
         jobs = []
+        sites = self.licensed_sites(now)
         slot = patrol_slot(now, self.ic.patrol_minute, self.every_h)
         if now - slot < timedelta(hours=self.every_h, minutes=-5):   # 已经快到下一个时段就不补了
-            for site in self.ic.sites:
+            for site in sites:
                 if not self.store.exists(site, "patrol", slot - timedelta(hours=self.every_h)):
                     jobs.append(("patrol", site, slot))
         today = now.date()
         if now >= daily_time(today, self.ic.daily_at, now.tzinfo):
             y = today - timedelta(days=1)
-            for site in self.ic.sites:
+            for site in sites:
                 _, _, tz = self.store.station(site)
                 d0 = datetime(y.year, y.month, y.day, tzinfo=ZoneInfo(tz))
                 if not self.store.exists(site, "daily_report", d0):

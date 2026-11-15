@@ -47,6 +47,13 @@ class Store:
             self._st[site] = row
         return self._st[site]
 
+    def license_state(self, site: str) -> str:
+        """年费许可状态（newco/license.py 口径）。每次都读库：续费后下一轮立即恢复。"""
+        from .. import license
+        sid = self.station(site)[0]
+        with self._conn() as c:
+            return license.state(license.today(), license.load(c, [sid]).get(sid))
+
     def exists(self, site: str, kind: str, period_start: datetime) -> bool:
         sid = self.station(site)[0]
         with self._conn() as c:

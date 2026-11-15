@@ -530,7 +530,7 @@ const projDb = { next: 200, snext: 60, stations: [
   PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),
   PS(51, 'st-3h8w1n6e', '北仑冷站', 'nb', 'chiller', '330200', 7, '2026-09-26T16:00:00+08:00', 'pending'),
-], apps: [] }
+], apps: [], retention: {} }
 const APP = (id, agent, customer, credit, address, city, project, type, contact, phone, status, flags, created, extra = {}) => ({
   id, agent_id: agent, submitted_by: agent === 2 ? 21 : 30 + agent, customer_name: customer, credit_code: credit, address, city_code: city, project_name: project,
   station_type: type, contact_name: contact, contact_phone: phone, note: null, status, flags, reviewed_by: null, reviewed_at: null, review_comment: null,
@@ -572,12 +572,69 @@ function appJson(a, platform) {
 function projJson(s, kind) {
   const a = agentOf(s.agent_id)
   const d = { id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant, name: TEN[s.tenant][0] }, address: s.address, station_type: s.station_type,
-    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
+    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', retention_days: projDb.retention[s.tenant] ?? 90, license: licInfo(s.id, kind !== 'platform' && kind !== 'agent'), agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
   if (kind === 'platform' || kind === 'agent') { Object.assign(d.agent, { id: a?.id, code: a?.code, is_direct: !!a?.is_direct }); Object.assign(d, { city_code: s.city_code, created_at: s.created_at, application_id: s.application_id || null }) }
   return d
 }
+// ---- 年费许可（第 13 段接口的模拟；规则照 newco/license.py）。日期相对今天，截图时各区间都有一条。
+const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const todayL = () => ymdOf(new Date())
+const shiftL = (n, from) => { const d = from ? new Date(`${from}T00:00:00`) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return ymdOf(d) }
+const daysTo = (s) => Math.round((new Date(`${s}T00:00:00`) - new Date(`${todayL()}T00:00:00`)) / 864e5)
+const LR = (id, sid, kind, starts, ends, note, by, at) => ({ id, station_id: sid, kind, starts_on: starts, ends_on: ends, note, created_by: by, created_at: at || `${starts}T09:00:00+08:00` })
+const licDb = { next: 20, rows: [
+  LR(1, 11, 'internal', '2026-06-01', null, '迁移时补的内部许可', null), LR(2, 12, 'internal', '2026-06-01', null, null, null),
+  LR(3, 11, 'paid', shiftL(-360), shiftL(5), '实验台空压站转外部试点，首年', '刻度云平台运维'),
+  LR(4, 21, 'paid', shiftL(-160), shiftL(205), '合同 KD-2026-021', '刻度云平台运维'),
+  LR(5, 22, 'paid', shiftL(-343), shiftL(22), null, '刻度云平台运维'),
+  LR(6, 31, 'internal', '2026-06-01', null, null, null),
+  LR(7, 41, 'paid', shiftL(-371), shiftL(-6), '客户在走付款流程', '刻度云平台运维'),
+  LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
+] }
+const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
+function licState(l) {
+  if (!l) return 'suspended'
+  if (l.kind === 'internal' || !l.ends_on) return 'active'
+  const d = daysTo(l.ends_on)
+  if (d > 30) return 'active'
+  if (d >= 0) return 'expiring'
+  if (d >= -15) return 'grace'
+  return shiftL(0, l.ends_on) < shiftL(-183) ? 'archive_due' : 'suspended'
+}
+function licInfo(sid, customer) {
+  const l = curLic(sid), st = licState(l), d = l?.ends_on ? daysTo(l.ends_on) : null
+  const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false }
+  if (!customer) Object.assign(o, { kind: l?.kind || null, note: l?.note || null, license_id: l?.id || null })
+  return o
+}
+function licensesApi(method, p, body, me, seesSt) {
+  const cap = me?.caps?.licenses
+  if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  const customer = !['platform', 'agent'].includes(cap.scope)
+  if (p === '/admin/licenses' && method === 'GET')
+    return { status: 200, json: { licenses: projDb.stations.filter(seesSt).map((s) => ({ station_id: s.id, code: s.code, name: s.name, ...licInfo(s.id, customer) })), enforced: false, today: todayL() } }
+  const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date)?$/)
+  const s = m && projDb.stations.find((x) => x.id === +m[1])
+  if (!s) return err(cap.scope === 'platform' ? 404 : 403, 'project not found')
+  if (!seesSt(s)) return err(403, 'not your project')
+  const detail = () => ({ station_id: s.id, code: s.code, name: s.name, enforced: false, ...licInfo(s.id, customer),
+    ...(customer ? {} : { history: licDb.rows.filter((r) => r.station_id === s.id).sort((a, b) => b.id - a.id).map(({ station_id, ...r }) => r) }) })
+  if (method === 'GET' && !m[2]) return { status: 200, json: detail() }
+  if (method === 'POST' && m[2]) {
+    if (cap.access !== 'rw' || cap.scope !== 'platform') return err(403, 'platform admin only')
+    if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
+    const cur = curLic(s.id), starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
+    if (!starts) return err(400, '当前没有付费许可，请用续费')
+    if (!body.ends_on || body.ends_on < starts) return err(400, 'ends_on: 到期日不能早于起始日')
+    const from = licState(cur)
+    licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString()))
+    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id)) }, me)
+    return { status: 200, json: detail() }
+  }
+  return err(404, 'Not Found')
+}
 function projectsApi(method, p, q, body, me) {
-  if (!/^\/admin\/(applications|projects)/.test(p)) return null
+  if (!/^\/admin\/(applications|projects|licenses|devices|gateways)/.test(p)) return null
   const cap = me?.caps?.projects, kind = cap?.scope
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
   const platform = kind === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
@@ -586,6 +643,7 @@ function projectsApi(method, p, q, body, me) {
   const seesSt = (s) => platform || (kind === 'agent' ? mine.has(s.agent_id) : myStations.has(s.code) || myTenants.has(s.tenant))
   const now = new Date().toISOString()
   let m
+  if (p === '/admin/licenses' || /^\/admin\/projects\/\d+\/license/.test(p)) return licensesApi(method, p, body, me, seesSt)
   if (p.startsWith('/admin/applications')) {
     if (!platform && kind !== 'agent') return err(403, 'project applications: platform / agent admins only')
     const load = (id) => { const a = projDb.apps.find((x) => x.id === +id); if (!a) return [null, err(platform ? 404 : 403, `application ${id} not found`)]; if (!platform && !mine.has(a.agent_id)) return [null, err(403, 'not your application')]; return [a] }
@@ -628,9 +686,13 @@ function projectsApi(method, p, q, body, me) {
         adminAudit('project.reject', 'application', a.id, a.agent_id, { project_name: a.project_name, comment: c }, me)
       }
       if (m[2] === 'approve') {
+        const ls = body?.license_starts_on, le = body?.license_ends_on
+        if (!ls || !le) return err(400, 'license_starts_on / license_ends_on: 通过时要给年费许可起止日期')
+        if (le < ls) return err(400, 'license_ends_on: 到期日不能早于起始日')
         const tenant = Object.entries(TEN).find(([, t]) => a.credit_code && t[1] === a.credit_code)?.[0] || (() => { const k = 't-' + Math.random().toString(36).slice(2, 10); TEN[k] = [a.customer_name, a.credit_code, a.address]; return k })()
         const sid = ++projDb.snext, code = 'st-' + Math.random().toString(36).slice(2, 10)
         projDb.stations.push(PS(sid, code, a.project_name, tenant, a.station_type, a.city_code, a.agent_id, now, 'pending', { address: a.address, application_id: a.id }))
+        licDb.rows.push(LR(++licDb.next, sid, 'paid', ls, le, null, me.display_name, now))
         Object.assign(a, { status: 'approved', reviewed_by: 1, reviewed_by_login: me.username, reviewed_at: now, review_comment: (body?.comment || '').trim() || null, tenant_id: tenant, station_id: sid, station_code: code, updated_at: now })
         adminAudit('project.approve', 'application', a.id, a.agent_id, { project_name: a.project_name, station_code: code }, me)
       }
@@ -638,10 +700,21 @@ function projectsApi(method, p, q, body, me) {
     }
     return err(404, 'Not Found')
   }
+  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt)
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/retention$/)) && method === 'PATCH') {
+    const s = projDb.stations.find((x) => x.id === +m[1])
+    if (!platform || cap.access !== 'rw') return err(403, 'platform admin only')
+    if (!s) return err(404, `project ${m[1]} not found`)
+    if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
+    if (!Number.isInteger(body.days) || body.days < 90 || body.days > 3650) return err(422, 'days: 90–3650')
+    projDb.retention[s.tenant] = body.days
+    return { status: 200, json: projJson(s, kind) }
+  }
   if (p === '/admin/projects' && method === 'GET') {
     let l = projDb.stations.filter(seesSt)
     if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => s.agent_id === +q.get('agent_id'))
     if (q.get('status')) l = l.filter((s) => s.status === q.get('status'))
+    if (q.get('license_state')) l = l.filter((s) => licState(curLic(s.id)) === q.get('license_state'))
     return { status: 200, json: { projects: l.map((s) => projJson(s, kind)) } }
   }
   if ((m = p.match(/^\/admin\/projects\/(\d+)(\/agent)?$/))) {
@@ -661,4 +734,46 @@ function projectsApi(method, p, q, body, me) {
     }
   }
   return err(404, 'Not Found')
+}
+
+// ---- 设备台账 / 网关状态（第 15 段接口的模拟）。按 projDb.stations 生成；运行站的网关几秒前上报，离线站的停在几小时前，接入中的从未上报。
+const DEV_KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }
+function ledgerRows() {
+  const now = Date.now(), iso = (ms) => (ms == null ? null : new Date(now - ms).toISOString())
+  const gws = [], devs = []
+  let did = 1000
+  for (const s of projDb.stations) {
+    const n = s.station_type === 'chiller' ? 1 : s.id === 21 ? 2 : 1
+    for (let g = 1; g <= n; g++) {
+      const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
+      const lag = s.status === 'pending' ? null : s.status === 'offline' ? (s.id === 22 ? 3.2 * 3600e3 : 2 * 86400e3 + 5 * 3600e3) : (s.id === 21 && g === 2 ? 47 * 60e3 : 4e3 + (s.id % 7) * 1e3)
+      gws.push({ id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
+        status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, _lag: lag })
+    }
+    const list = s.station_type === 'chiller'
+      ? [['ch1', '1# 冷水机组', 'other', '约克 YK-850', 14], ['ch2', '2# 冷水机组', 'other', '约克 YK-850', 14], ['m-ch', '冷站总电表', 'meter', '安科瑞 DTSD1352', 9], ['t-chw', '冷冻水温度', 'sensor', 'PT100 变送器', 2]]
+      : [['c1', '1# 空压机', 'compressor', '阿特拉斯 GA37', 0], ['c2', '2# 空压机', 'compressor', '阿特拉斯 GA37', 0], ['c3', '3# 空压机', 'compressor', '复盛 SA-37A', 0],
+         ['meter-c1', '1# 空压机电表', 'meter', '安科瑞 ADW300', 8], ['meter-c2', '2# 空压机电表', 'meter', '安科瑞 ADW300', 8], ['meter-c3', '3# 空压机电表', 'meter', '安科瑞 ADW300', 8],
+         ['ai-1', '压力露点模块', 'ai_module', '研华 ADAM-4117', 4], ['dp-1', '储气罐压力', 'sensor', '麦克 MPM489', 1]]
+    list.forEach(([code, name, kind, model, points], i) => {
+      const gw = gws.filter((g) => g.project.id === s.id)[n > 1 && i >= 4 ? 1 : 0]
+      gw.devices++
+      const lag = points && gw._lag != null && gw._lag < 7 * 86400e3 ? gw._lag + 1e3 : null
+      devs.push({ id: ++did + s.id * 100, code, name, kind, kind_name: DEV_KIND[kind], model, gateway: { id: gw.id, name: gw.name }, project: { id: s.id, code: s.code, name: s.name },
+        tenant_name: TEN[s.tenant][0], points, last_data_at: s.status === 'pending' ? null : lag == null ? null : iso(lag) })
+    })
+  }
+  return { gws: gws.map(({ _lag, ...g }) => g), devs }
+}
+function ledgerApi(method, p, q, me, seesSt) {
+  const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
+  if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  if (method !== 'GET') return err(405, 'Method Not Allowed')
+  const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id)), sid = q.get('station_id') && +q.get('station_id')
+  const inScope = (x) => ok.has(x.project.id) && (!sid || x.project.id === sid)
+  const { gws, devs } = ledgerRows()
+  if (p.endsWith('devices')) return { status: 200, json: { devices: devs.filter((d) => inScope(d) && (!q.get('kind') || d.kind === q.get('kind'))) } }
+  const l = gws.filter(inScope), counts = { online: 0, offline: 0, pending: 0 }
+  l.forEach((g) => counts[g.status]++)
+  return { status: 200, json: { gateways: q.get('status') ? l.filter((g) => g.status === q.get('status')) : l, counts, stale_s: 15 } }
 }

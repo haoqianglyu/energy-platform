@@ -187,3 +187,19 @@ class GrantMatrixTest(unittest.TestCase):
         pa = self.p({1: {"platform_admin"}}, ["platform_admin"])
         self.assertTrue(pa.can_manage_user(8, [("tenant_admin", None)]))
         self.assertFalse(pa.can_manage_user(8, [("platform_admin", None)]) or pa.can_manage_user(7, []))
+
+
+class PrivilegedLicenceFieldsTest(unittest.TestCase):
+    """关口 D（Codex 高）：许可备注 / 历史 / 代理商内部字段按站判，混合角色的乙站按客户口径。"""
+
+    def sc(self, kind, agent_ids=()):
+        return authz.AdminScope("licenses", "ro", kind, None if kind == "platform" else frozenset({1, 2}),
+                                frozenset(agent_ids), frozenset(), frozenset())
+
+    def test_per_station(self):
+        self.assertTrue(api_admin._privileged(self.sc("platform"), None))
+        self.assertTrue(api_admin._privileged(self.sc("agent", {3}), 3))
+        self.assertFalse(api_admin._privileged(self.sc("agent", {3}), 4))     # 甲站代理商管理员看乙站（只是巡查员）
+        self.assertFalse(api_admin._privileged(self.sc("agent", {3}), None))
+        for k in ("tenant", "station"):
+            self.assertFalse(api_admin._privileged(self.sc(k, {3}), 3))

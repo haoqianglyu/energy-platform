@@ -25,7 +25,8 @@ const route = useRoute()
 const router = useRouter()
 const enabled = ref(null)          // null = 还不知道
 const daily = shallowRef(null)
-const err = ref('')
+const err = ref(''), errCode = ref(null)
+import LicenseNote from '../components/LicenseNote.vue'
 const hist = shallowRef(null)
 const runs = shallowRef(null)
 const ymd = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: STATION_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t))
@@ -40,7 +41,7 @@ let gen = 0
 async function load() {
   const sid = stationId.value, my = ++gen
   if (sid == null) return
-  err.value = ''
+  err.value = ''; errCode.value = null
   try {
     if (enabled.value == null) {
       const l = await getAiLatest(sid)
@@ -52,7 +53,7 @@ async function load() {
     if (my !== gen) return
     daily.value = d
     loadCharts(sid, d.date || d.report?.date, my)
-  } catch (e) { if (my === gen) err.value = e.message }
+  } catch (e) { if (my === gen) { err.value = e.message; errCode.value = e.code || null } }
 }
 async function loadCharts(sid, day, my) {
   hist.value = null; runs.value = null
@@ -199,7 +200,8 @@ onBeforeUnmount(() => {
     </aside>
 
     <article class="min-w-0 max-w-[1120px]">
-      <p v-if="err" class="py-12 text-[13px] text-muted-foreground">日报没有取到（{{ err }}），稍后自动重试或刷新页面。</p>
+      <LicenseNote v-if="errCode === 'license_suspended'" what="日报" class="my-6" />
+      <p v-else-if="err" class="py-12 text-[13px] text-muted-foreground">日报没有取到（{{ err }}），稍后自动重试或刷新页面。</p>
       <div v-else-if="daily && !rep" class="my-6 rounded-lg border border-dashed px-6 py-10 text-center" role="status">
         <p class="text-sm font-medium">这一天还没有日报</p>
         <p class="mt-1.5 text-[13px] text-muted-foreground">日报每天 {{ daily?.schedule?.daily_at || '07:00' }} 起草，巡检有结果后生成。可以在左侧选别的日期。</p>

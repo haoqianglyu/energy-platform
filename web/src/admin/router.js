@@ -14,10 +14,12 @@ const Agents = () => import('./views/Agents.vue')
 const AgentDetail = () => import('./views/AgentDetail.vue')
 const Users = () => import('./views/Users.vue')
 const Projects = () => import('./views/Projects.vue')
+const Devices = () => import('./views/Devices.vue')
+const Gateways = () => import('./views/Gateways.vue')
 const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
 
-const PAGES = { agents: Agents, users: Users, projects: Projects }
+const PAGES = { agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由

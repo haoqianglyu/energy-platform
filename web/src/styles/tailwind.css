@@ -16,6 +16,9 @@
 @import "tw-animate-css";
 
 @source "../components/ui";
+@source "../license.js";
+@source "../components/LicenseBanner.vue";
+@source "../components/LicenseNote.vue";
 @source "../views/dev";
 /* 已迁移：全局外框（顶栏）+ 总览页（2026-11） */
 @source "../components/kd";
@@ -63,6 +66,8 @@
   --ui-success: #2ca677;
   --ui-success-foreground: #ffffff;
   --ui-warning: #d97706;
+  --ui-orange: #ea580c;
+  --ui-orange-ink: #c2410c;
   --ui-warning-ink: #b45309;
   --ui-destructive: #dc2626;
   --ui-border: #e4e4e7;
@@ -104,6 +109,8 @@
   --ui-success: #3cc48c;
   --ui-success-foreground: #04261a;
   --ui-warning: #f5a524;
+  --ui-orange: #fb923c;
+  --ui-orange-ink: #fdba74;
   --ui-warning-ink: #fbbf24;
   --ui-destructive: #f05252;
   --ui-border: rgb(255 255 255 / 10%);

@@ -12,7 +12,8 @@ const props = defineProps({ params: { type: Object, default: () => ({}) }, pageS
 const ACTIONS = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
   'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营',
   'auth.login': '登录', 'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警',
-  'project.submit': '提交报备', 'project.withdraw': '撤回报备', 'project.approve': '通过报备', 'project.reject': '驳回报备', 'project.change_agent': '换代理商' }
+  'project.submit': '提交报备', 'project.withdraw': '撤回报备', 'project.approve': '通过报备', 'project.reject': '驳回报备', 'project.change_agent': '换代理商',
+  'license.renew': '续费', 'license.set_end': '改到期日' }
 const page = ref(1), data = ref(null), err = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / props.pageSize)))
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')

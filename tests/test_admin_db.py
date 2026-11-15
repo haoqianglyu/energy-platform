@@ -14,7 +14,8 @@ LOGINS = ("platform-admin", "demo-admin", "agent_demo", "viewer", "lab", "east",
 SIX = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
        "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}   # 六个角色各一个账号（demo-operator 另有一站 viewer）
 PW = "pw-t5-123456"
-CREDIT = "91320200MA1XXXXX0Y"   # 格式合法的统一社会信用代码（测试用）
+CREDIT = "91320200MA1XXXXX0Y"
+LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段：通过必须带许可起止日期   # 格式合法的统一社会信用代码（测试用）
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -645,8 +646,8 @@ class ProjectsDbTest(AdminDbTest):
         a = self.submit(credit_code=CREDIT)
         for who in ("agent_demo", *self.CUSTOMERS):                        # 审核只有平台
             with self.subTest(who=who):
-                self.assertEqual(self.req(who, "POST", f"/api/admin/applications/{a['id']}/approve", json={}).status_code, 403)
-        r = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={"comment": "资料齐全"})
+                self.assertEqual(self.req(who, "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).status_code, 403)
+        r = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={"comment": "资料齐全", **LIC})
         self.assertEqual(r.status_code, 200, r.text)
         out = r.json()
         self.assertEqual((out["status"], out["review_comment"]), ("approved", "资料齐全"))
@@ -656,10 +657,10 @@ class ProjectsDbTest(AdminDbTest):
         self.assertRegex(st[0], r"^st-[0-9a-f]{8}$")
         self.assertEqual(st[1:], (mine, "air_compressor", "320200", CREDIT, "zz-t5 客户甲", "factory"))
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve",
-                                  json={}).status_code, 409)                # 不能审两次
+                                  json=LIC).status_code, 409)                # 不能审两次
         # 同信用代码第二张通过 → 复用客户
         b = self.submit(project_name="zz-t5 二号站", credit_code=CREDIT, address="江苏省无锡市锡山区 zz-t5 路")
-        out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json={}).json()
+        out2 = self.req("platform-admin", "POST", f"/api/admin/applications/{b['id']}/approve", json=LIC).json()
         self.assertEqual(out2["tenant_id"], out["tenant_id"])
         self.assertTrue(self.last_audit("project.approve", target_id=str(b["id"]))[10]["tenant_reused"])
         # 代理商能看到自己的项目和审核意见
@@ -673,7 +674,7 @@ class ProjectsDbTest(AdminDbTest):
         r = self.req("platform-admin", "POST", url, json={"comment": "地址不全", "confirm": "zz-t5 驳回站"})
         self.assertEqual(r.json()["status"], "rejected")
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{c['id']}").json()["review_comment"], "地址不全")
-        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{c['id']}/approve", json={}).status_code, 409)
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/applications/{c['id']}/approve", json=LIC).status_code, 409)
         # 撤回
         d = self.submit(project_name="zz-t5 撤回站", address="江苏省无锡市梁溪区 zz-t5 路")
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/applications/{d['id']}/withdraw").json()["status"], "withdrawn")
@@ -691,12 +692,12 @@ class ProjectsDbTest(AdminDbTest):
         try:
             c1.execute("SET ROLE newco_api")
             c2.execute("SET ROLE newco_api")
-            c1.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))   # 持锁未提交
+            c1.execute("SELECT * FROM approve_project_application(%s, %s, NULL, '2026-01-01', '2026-12-31')", (a["id"], reviewer))   # 持锁未提交
             err = []
 
             def second():
                 try:
-                    c2.execute("SELECT * FROM approve_project_application(%s, %s, NULL)", (a["id"], reviewer))
+                    c2.execute("SELECT * FROM approve_project_application(%s, %s, NULL, '2026-01-01', '2026-12-31')", (a["id"], reviewer))
                 except Exception as e:   # noqa: BLE001
                     err.append(e)
             t = threading.Thread(target=second)
@@ -716,7 +717,7 @@ class ProjectsDbTest(AdminDbTest):
     def test_change_agent_and_projects_scope(self):
         mine = self.demo_agent()
         a = self.submit()
-        sid = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json={}).json()["station_id"]
+        sid = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).json()["station_id"]
         code = self.su.execute("SELECT code FROM station WHERE id = %s", (sid,)).fetchone()[0]
         other = self.new_agent("zz-t5-p2")["id"]
         url = f"/api/admin/projects/{sid}/agent"
@@ -773,3 +774,292 @@ class ProjectsDbTest(AdminDbTest):
 for _name in dir(AdminDbTest):   # 第 5 段的用例不在这里重跑（本类各用例留下的审计行会干扰按行比对的范围测试）
     if _name.startswith("test_") and _name not in ProjectsDbTest.__dict__:
         setattr(ProjectsDbTest, _name, None)
+
+
+class LedgerDbTest(AdminDbTest):
+    """第 15 段：99h-retention.sql + 设备台账 / 网关状态只读列表 + 改保留天数。"""
+    test_six_roles_audit_scope = None   # 基类这条按固定 target_id 播种审计行（只追加表），同库重跑会撞上一次的行
+
+    def ids(self, who, path, key):
+        r = self.req(who, "GET", path)
+        self.assertEqual(r.status_code, 200, f"{who} {path}: {r.text}")
+        return {x["project"]["id"] for x in r.json()[key]}, r.json()
+
+    def test_devices_gateways_scope(self):
+        projects = {who: {p["id"] for p in self.req(who, "GET", "/api/admin/projects").json()["projects"]} for who in SIX}
+        all_dev, _ = self.ids("platform-admin", "/api/admin/devices", "devices")
+        self.assertTrue(all_dev)
+        for who in SIX:
+            for path, key in (("/api/admin/devices", "devices"), ("/api/admin/gateways", "gateways")):
+                seen, body = self.ids(who, path, key)
+                self.assertLessEqual(seen, projects[who], f"{who} {path} 越出项目范围")
+                for x in body[key]:
+                    self.assertNotIn("config", x)
+                    self.assertNotIn("token", x)
+            for m in ("POST", "PUT", "DELETE"):   # 一期没有任何写接口
+                self.assertIn(self.req(who, m, "/api/admin/devices").status_code, (403, 404, 405))   # 403 = 写请求来源校验先拦
+        _, body = self.ids("platform-admin", "/api/admin/devices?kind=meter", "devices")
+        self.assertTrue(all(d["kind"] == "meter" for d in body["devices"]))
+        _, g = self.ids("platform-admin", "/api/admin/gateways", "gateways")
+        self.assertEqual(sum(g["counts"].values()), len(g["gateways"]))
+        self.assertTrue(all(x["status"] in ("online", "offline", "pending") for x in g["gateways"]))
+        _, off = self.ids("platform-admin", "/api/admin/gateways?status=offline", "gateways")
+        self.assertEqual(len(off["gateways"]), g["counts"]["offline"])
+        sid = next(iter(projects["viewer"]))
+        seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={sid}", "devices")
+        self.assertLessEqual(seen, {sid})
+        other = next(iter(all_dev - projects["viewer"]), None)
+        if other is not None:   # 带别人的 station_id 也只得到空列表（范围先过滤）
+            seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={other}", "devices")
+            self.assertEqual(seen, set())
+
+    def test_retention(self):
+        st = self.su.execute("SELECT s.id, s.code, s.tenant_id FROM station s ORDER BY s.id LIMIT 1").fetchone()
+        try:
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/projects/{st[0]}").json()["retention_days"], 90)
+            url = f"/api/admin/projects/{st[0]}/retention"
+            for who in ("agent_demo", "demo-admin", "lab", "demo-operator", "viewer"):
+                self.assertEqual(self.req(who, "PATCH", url, json={"days": 180, "confirm": st[1]}).status_code, 403, who)
+            self.assertEqual(self.req("platform-admin", "PATCH", url, json={"days": 180}).status_code, 400)
+            self.assertEqual(self.req("platform-admin", "PATCH", url, json={"days": 89, "confirm": st[1]}).status_code, 422)
+            r = self.req("platform-admin", "PATCH", url, json={"days": 180, "confirm": st[1]})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["retention_days"], 180)
+            a = self.last_audit("tenant.retention")
+            self.assertEqual((a[8], a[9], a[10]["from_days"], a[10]["to_days"]), (st[0], st[2], 90, 180))
+            with self.assertRaises(self.psycopg.errors.CheckViolation):
+                self.su.execute("UPDATE tenant SET raw_retention_days = 30 WHERE id = %s", (st[2],))
+        finally:
+            self.su.execute("UPDATE tenant SET raw_retention_days = 90 WHERE id = %s", (st[2],))
+
+
+class AdminMatrixDbTest(AdminDbTest):
+    """第 16 段：六角色 × 全部 /api/admin/* 接口越权矩阵（§1.3）。每格断言「放行（≠403）」或「403」；
+    所有失败格收集起来一次报出，并把 角色 × 接口 → 实际状态码 打到 stdout。放行的写接口尽量带错的 confirm（400，不改数据）；
+    不得不改的用 zz-t5- 前缀，clean() 收拾。tenant_admin 列用非演示账号 zz-t5-mx-ta（demo-admin 在只读名单，另列 RO）。"""
+    test_six_roles_audit_scope = None   # 同 LedgerDbTest：基类这条同库重跑会撞上一次的审计行
+    COLS = (("P", "platform-admin"), ("AG", "agent_demo"), ("TA", "zz-t5-mx-ta"), ("SM", "lab"),
+            ("OP", "demo-operator"), ("VW", "viewer"), ("RO", "demo-admin"))
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        su = cls.su
+        cls.ag = dict(su.execute("SELECT code, id FROM agent").fetchall())
+        cls.B = su.execute("INSERT INTO agent (code, name) VALUES ('zz-t5-mxb', '矩阵代理商乙') RETURNING id").fetchone()[0]
+        cls.S, cls.D = cls.sid["st-lab-01"], cls.sid["st-demo-01"]   # S 属无锡示例代理商、lab 管；D 属直营（「项目 B」）
+
+        def user(login, role, station, tenant="t-demo"):
+            uid = su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (%s, %s, %s) RETURNING id",
+                             (tenant, login, login)).fetchone()[0]
+            gid = su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, %s, %s, %s) "
+                             "RETURNING id", (uid, tenant, role, station)).fetchone()[0]
+            return uid, gid
+        user("zz-t5-mx-ta", "tenant_admin", None)
+        cls.tokens["zz-t5-mx-ta"] = cls.session("zz-t5-mx-ta")
+        cls.U1, cls.g1 = user("zz-t5-mx-u1", "operator", cls.S)
+        cls.U2, cls.g2 = user("zz-t5-mx-u2", "operator", cls.D)
+
+        def submit(who, **kw):
+            body = {"customer_name": "zz-t5 矩阵客户", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5", "project_name": "zz-t5 矩阵站",
+                    "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", **kw}
+            cls.client.cookies.clear()
+            r = cls.client.request("POST", "/api/admin/applications", json=body, cookies={cls.auth.COOKIE: cls.tokens[who]})
+            assert r.status_code == 201, r.text
+            return r.json()["id"]
+        cls.A1 = submit("agent_demo", project_name="zz-t5 矩阵站甲")
+        cls.A2 = submit("platform-admin", agent_id=cls.ag["ag-direct"], project_name="zz-t5 矩阵直营站",
+                        address="上海市浦东新区张江路 9 号 zz-t5", station_type="chiller")
+
+    def test_matrix(self):
+        fails, table, rows = [], {}, []
+        cols = self.COLS
+        allow = ("放行", lambda s: s not in (401, 403, 422) and s < 500)
+        deny = ("403", lambda s: s == 403)
+        rej = ("400/403", lambda s: s in (400, 403))
+
+        def cell(row, col, who, method, path, want, body=None):
+            r = self.req(who, method, path, json=body) if method != "GET" else self.req(who, method, path)
+            good = want[1](r.status_code)
+            if row not in table:
+                table[row] = {}
+                rows.append(row)
+            table[row][col] = f"{r.status_code}" + ("" if good else "!")
+            if not good:
+                fails.append(f"{row} | {col}({who}) {method} {path}: expected {want[0]}, got {r.status_code} {r.text[:160]}")
+            return r
+
+        projects = {}
+        for col, who in cols:
+            r = self.req(who, "GET", "/api/admin/projects")
+            projects[col] = {p["id"] for p in r.json()["projects"]} if r.status_code == 200 else set()
+        own = {col: (self.S if self.S in ps else min(ps, default=self.S)) for col, ps in projects.items()}
+        code = {v: k for k, v in self.sid.items()}
+        S, D, B, A1, A2, U1, g1 = self.S, self.D, self.B, self.A1, self.A2, self.U1, self.g1
+        wuxi, direct = self.ag["ag-wuxi-demo"], self.ag["ag-direct"]
+        n = [0]
+
+        def login(col):
+            n[0] += 1
+            return f"zz-t5-mx-c{n[0]}-{col.lower()}"
+
+        R = {"P", "AG", "TA", "SM", "OP", "VW", "RO"}
+        # (行名, method, path(col), 放行的列, body(col))
+        spec = [
+            ("GET me", "GET", lambda c: "/api/admin/me", R, None),
+            ("GET agents", "GET", lambda c: "/api/admin/agents", {"P", "AG"}, None),
+            ("GET agents/{own}", "GET", lambda c: f"/api/admin/agents/{wuxi if c == 'AG' else B}", {"P", "AG"}, None),
+            ("POST agents", "POST", lambda c: "/api/admin/agents", {"P"}, lambda c: {"code": "zz-t5-mxb", "name": "重复"}),
+            ("PATCH agents/{id}", "PATCH", lambda c: f"/api/admin/agents/{B if c == 'P' else wuxi}", {"P"},
+             lambda c: {"note": "zz-t5 matrix"}),
+            ("POST agents/{id}/disable", "POST", lambda c: f"/api/admin/agents/{B}/disable", {"P"}, lambda c: {"confirm": "x"}),
+            ("POST agents/{id}/enable", "POST", lambda c: f"/api/admin/agents/{B}/enable", {"P"}, lambda c: {"confirm": "x"}),
+            ("PUT agents/{id}/stations/{s}", "PUT", lambda c: f"/api/admin/agents/{B}/stations/{S}", {"P"}, lambda c: {}),
+            ("DELETE agents/{id}/stations/{s}", "DELETE", lambda c: f"/api/admin/agents/{direct}/stations/{D}", {"P"},
+             lambda c: {}),
+            ("POST agents/{id}/users", "POST", lambda c: f"/api/admin/agents/{B}/users", {"P"},
+             lambda c: {"login": login(c), "display_name": "x", "password": PW}),
+            ("GET audit", "GET", lambda c: "/api/admin/audit", R, None),
+            ("GET users", "GET", lambda c: "/api/admin/users", {"P", "AG", "TA", "SM", "RO"}, None),
+            ("POST users", "POST", lambda c: "/api/admin/users", {"P", "AG", "TA", "SM"},
+             lambda c: {"login": login(c), "display_name": "x", "password": PW, "station_id": S, "role": "operator"}),
+            ("POST users/{id}/grants", "POST", lambda c: f"/api/admin/users/{U1}/grants", {"P", "AG", "TA", "SM"},
+             lambda c: {"station_id": S, "role": "operator"}),   # 已有同一授权 → 放行的列 409
+            ("PATCH grants/{id}", "PATCH", lambda c: f"/api/admin/grants/{g1}", {"P", "AG", "TA", "SM"},
+             lambda c: {"expires_at": None}),
+            ("POST grants/{id}/revoke", "POST", lambda c: f"/api/admin/grants/{g1}/revoke", {"P", "AG", "TA", "SM"},
+             lambda c: {"confirm": "x"}),
+            ("POST users/{id}/disable", "POST", lambda c: f"/api/admin/users/{U1}/disable", {"P", "AG", "TA", "SM"},
+             lambda c: {"confirm": "x"}),
+            ("POST users/{id}/enable", "POST", lambda c: f"/api/admin/users/{U1}/enable", {"P", "AG", "TA", "SM"},
+             lambda c: {"confirm": "x"}),
+            ("POST users/{id}/reset-password", "POST", lambda c: f"/api/admin/users/{U1}/reset-password",
+             {"P", "AG", "TA", "SM"}, lambda c: {"confirm": "x", "password": PW}),
+            ("GET stations/{own}/access", "GET", lambda c: f"/api/stations/{code[own[c]]}/access",
+             {"P", "AG", "TA", "SM", "RO"}, None),
+            ("POST applications", "POST", lambda c: "/api/admin/applications", {"P", "AG"},
+             lambda c: {"customer_name": "zz-t5 矩阵客户", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
+                        "project_name": f"zz-t5 矩阵新报备 {c}", "station_type": "air_compressor", "contact_name": "李四",
+                        "contact_phone": "13900000000", **({"agent_id": wuxi} if c == "P" else {})}),
+            ("GET applications", "GET", lambda c: "/api/admin/applications", {"P", "AG"}, None),
+            ("GET applications/{id}", "GET", lambda c: f"/api/admin/applications/{A1}", {"P", "AG"}, None),
+            ("POST applications/{id}/withdraw", "POST", lambda c: f"/api/admin/applications/{A1}/withdraw", {"P", "AG"},
+             lambda c: {}),
+            ("POST applications/{id}/approve", "POST", lambda c: f"/api/admin/applications/{A1}/approve", {"P"},
+             lambda c: {}),   # 不带许可日期 → 平台 400
+            ("POST applications/{id}/reject", "POST", lambda c: f"/api/admin/applications/{A1}/reject", {"P"},
+             lambda c: {"comment": "x", "confirm": "x"}),
+            ("GET projects", "GET", lambda c: "/api/admin/projects", R, None),
+            ("GET projects/{own}", "GET", lambda c: f"/api/admin/projects/{own[c]}", R, None),
+            ("POST projects/{s}/agent", "POST", lambda c: f"/api/admin/projects/{own[c]}/agent", {"P"},
+             lambda c: {"agent_id": B, "confirm": "x"}),
+            ("GET licenses", "GET", lambda c: "/api/admin/licenses", R, None),
+            ("GET projects/{own}/license", "GET", lambda c: f"/api/admin/projects/{own[c]}/license", R, None),
+            ("POST license/renew", "POST", lambda c: f"/api/admin/projects/{own[c]}/license/renew", {"P"},
+             lambda c: {"starts_on": "2027-01-01", "ends_on": "2027-12-31", "confirm": "x"}),
+            ("POST license/end-date", "POST", lambda c: f"/api/admin/projects/{own[c]}/license/end-date", {"P"},
+             lambda c: {"ends_on": "2027-12-31", "confirm": "x"}),
+            ("GET devices", "GET", lambda c: "/api/admin/devices", R, None),
+            ("GET gateways", "GET", lambda c: "/api/admin/gateways", R, None),
+            ("PATCH projects/{s}/retention", "PATCH", lambda c: f"/api/admin/projects/{own[c]}/retention", {"P"},
+             lambda c: {"days": 180, "confirm": "x"}),
+        ]
+        bodies = {}
+        for row, method, path, ok, body in spec:
+            for col, who in cols:
+                r = cell(row, col, who, method, path(col), allow if col in ok else deny, body(col) if body else None)
+                bodies[(row, col)] = r
+
+        def keys(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from keys(v)
+        for col, who in cols:   # 字段泄露：客户侧许可不带 note；设备 / 网关一律不带 config / token
+            for row in ("GET licenses", "GET projects/{own}/license"):
+                r = bodies[(row, col)]
+                if col not in ("P", "AG") and r.status_code == 200 and "note" in set(keys(r.json())):
+                    fails.append(f"leak | {col}({who}) {row}: 客户侧响应带 note")
+            for row in ("GET devices", "GET gateways"):
+                r = bodies[(row, col)]
+                if r.status_code == 200 and {"config", "token"} & set(keys(r.json())):
+                    fails.append(f"leak | {col}({who}) {row}: 带 config / token 字段")
+
+        all_st = projects["P"]
+        empty = ("403/空", None)
+        for col, who in cols:   # 范围外 station_id：空列表或 403
+            if col == "P":
+                continue
+            other = min(all_st - projects[col], default=None)
+            if other is None:
+                continue
+            for path, key in ((f"/api/admin/devices?station_id={other}", "devices"),
+                              (f"/api/admin/gateways?station_id={other}", "gateways"),
+                              (f"/api/admin/users?station_id={other}", "users")):
+                r = self.req(who, "GET", path)
+                good = r.status_code == 403 or (r.status_code == 200 and not r.json().get(key))
+                row = f"GET {path.split('?')[0][11:]}?station_id=范围外"
+                cell_ok = (empty[0], lambda s, g=good: g)
+                if row not in table:
+                    table[row] = {}
+                    rows.append(row)
+                table[row][col] = f"{r.status_code}" + ("" if good else "!")
+                if not good:
+                    fails.append(f"{row} | {col}({who}) {path}: expected {cell_ok[0]}, got {r.status_code} {r.text[:160]}")
+
+        # (a) 代理商甲碰代理商乙 / 直营的对象
+        for row, method, path, body in (
+                ("(a) GET agents/{B}", "GET", f"/api/admin/agents/{B}", None),
+                ("(a) GET agents/{direct}", "GET", f"/api/admin/agents/{direct}", None),
+                ("(a) PATCH agents/{B}", "PATCH", f"/api/admin/agents/{B}", {"note": "x"}),
+                ("(a) GET projects/{D}", "GET", f"/api/admin/projects/{D}", None),
+                ("(a) GET projects/{D}/license", "GET", f"/api/admin/projects/{D}/license", None),
+                ("(a) GET applications/{A2 direct}", "GET", f"/api/admin/applications/{A2}", None),
+                ("(a) POST applications/{A2}/withdraw", "POST", f"/api/admin/applications/{A2}/withdraw", {}),
+                ("(a) POST applications agent_id=direct", "POST", "/api/admin/applications",
+                 {"agent_id": direct, "customer_name": "zz-t5 越权", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
+                  "project_name": "zz-t5 越权", "station_type": "air_compressor", "contact_name": "李四",
+                  "contact_phone": "13900000000"}),
+                ("(a) POST users @D", "POST", "/api/admin/users",
+                 {"login": "zz-t5-mx-a1", "display_name": "x", "password": PW, "station_id": D, "role": "viewer"})):
+            cell(row, "AG", "agent_demo", method, path, deny, body)
+        for path, key in ((f"/api/admin/devices?station_id={D}", "devices"), (f"/api/admin/gateways?station_id={D}", "gateways"),
+                          (f"/api/admin/applications?agent_id={direct}", "applications"),
+                          (f"/api/admin/projects?agent_id={direct}", "projects"),
+                          (f"/api/admin/users?station_id={D}", "users")):
+            r = self.req("agent_demo", "GET", path)
+            good = r.status_code == 403 or (r.status_code == 200 and not r.json().get(key))
+            row = f"(a) GET {path[11:]}"
+            table[row] = {"AG": f"{r.status_code}" + ("" if good else "!")}
+            rows.append(row)
+            if not good:
+                fails.append(f"{row} | AG: expected 403 或空列表, got {r.status_code} {r.text[:200]}")
+
+        # (b) 项目 A（S）的管理员碰项目 B（D）的账号 / 授权；带正确 confirm，确认是权限挡住而不是 confirm
+        for row, method, path, body in (
+                ("(b) POST users @D", "POST", "/api/admin/users",
+                 {"login": "zz-t5-mx-b1", "display_name": "x", "password": PW, "station_id": D, "role": "operator"}),
+                ("(b) POST users/{U1}/grants @D", "POST", f"/api/admin/users/{U1}/grants", {"station_id": D, "role": "viewer"}),
+                ("(b) POST users/{U2}/grants @D", "POST", f"/api/admin/users/{self.U2}/grants", {"station_id": D, "role": "viewer"}),
+                ("(b) PATCH grants/{g2}", "PATCH", f"/api/admin/grants/{self.g2}", {"expires_at": None}),
+                ("(b) POST grants/{g2}/revoke", "POST", f"/api/admin/grants/{self.g2}/revoke", {"confirm": "zz-t5-mx-u2"}),
+                ("(b) POST users/{U2}/disable", "POST", f"/api/admin/users/{self.U2}/disable", {"confirm": "zz-t5-mx-u2"}),
+                ("(b) POST users/{U2}/reset-password", "POST", f"/api/admin/users/{self.U2}/reset-password",
+                 {"confirm": "zz-t5-mx-u2", "password": PW}),
+                ("(b) GET stations/{D}/access", "GET", f"/api/stations/{code[D]}/access", None)):
+            cell(row, "SM", "lab", method, path, deny, body)
+        # (c) 管理员授管理员 / 租户管理员 / 代理商管理员（在自己的站）；后两者角色校验先拦 → 400
+        for role, want in (("site_manager", deny), ("tenant_admin", rej), ("agent_admin", rej)):
+            cell(f"(c) POST users role={role} @S", "SM", "lab", "POST", "/api/admin/users",
+                 want, {"login": f"zz-t5-mx-c-{role[:2]}", "display_name": "x", "password": PW, "station_id": S, "role": role})
+            cell(f"(c) POST users/{{U1}}/grants role={role} @S", "SM", "lab", "POST", f"/api/admin/users/{U1}/grants",
+                 want, {"station_id": S, "role": role})
+
+        w = max(len(r) for r in rows)
+        print("\n" + "matrix".ljust(w) + " " + " ".join(c.rjust(4) for c, _ in cols))
+        for r in rows:
+            print(r.ljust(w) + " " + " ".join(table[r].get(c, "-").rjust(4) for c, _ in cols))
+        self.assertEqual(fails, [], "\n" + "\n".join(fails))

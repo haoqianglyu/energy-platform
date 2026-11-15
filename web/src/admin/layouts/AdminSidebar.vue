@@ -13,7 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
-import { pending, refreshPending } from '../pending.js'
+import { pending, expiring, offline, refreshPending } from '../pending.js'
 import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
@@ -81,7 +81,14 @@ async function doLogout() {
                 <SidebarMenuButton as-child :is-active="activeName === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
                   <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
                 </SidebarMenuButton>
-                <SidebarMenuBadge v-if="it.name === 'projects' && pending" class="rounded-full bg-[var(--ui-warning)]/15 text-[11px] font-medium text-[var(--ui-warning-ink)] tabular-nums" :title="`${pending} 条报备待审核`" data-testid="nav-pending">{{ pending }}</SidebarMenuBadge>
+                <SidebarMenuBadge v-if="it.name === 'projects' && (pending || expiring)" class="gap-1 text-[11px] font-medium tabular-nums" data-testid="nav-pending"
+                  :title="[pending && `${pending} 条报备待审核`, expiring && `${expiring} 个项目 30 天内到期`].filter(Boolean).join('，')">
+                  <span v-if="pending" class="rounded-full bg-[var(--ui-warning)]/15 px-1.5 text-[var(--ui-warning-ink)]">{{ pending }}</span>
+                  <span v-if="expiring" class="rounded-full border border-[var(--ui-warning)]/40 px-1.5 text-[var(--ui-warning-ink)]" data-testid="nav-expiring">{{ expiring }} 到期</span>
+                </SidebarMenuBadge>
+                <SidebarMenuBadge v-if="it.name === 'gateways' && offline" class="text-[11px] font-medium tabular-nums" data-testid="nav-offline" :title="`${offline} 个网关离线`">
+                  <span class="rounded-full bg-destructive/12 px-1.5 text-destructive">{{ offline }} 离线</span>
+                </SidebarMenuBadge>
               </SidebarMenuItem>
             </SidebarMenu>
           </CollapsibleContent>

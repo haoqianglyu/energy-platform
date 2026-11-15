@@ -20,6 +20,7 @@ import Spark from '../components/Spark.vue'
 import { trendArrow } from '../twin/state.js'
 import { SHOW_MONEY } from '../config.js'
 import AiBar from '../components/ai/AiBar.vue'
+import LicenseNote from '../components/LicenseNote.vue'
 import AiRead from '../components/kd/AiRead.vue'
 import RollNumber from '../components/kd/RollNumber.vue'
 import FadeIn from '../components/kd/FadeIn.vue'
@@ -319,7 +320,8 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       </template>
     </PageHeader>
 
-    <AiBar v-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
+    <LicenseNote v-if="ai.errorCode.value === 'license_suspended'" what="AI 巡检" class="mx-6 mb-3 max-[900px]:mx-3" />
+    <AiBar v-else-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
     <div v-if="sc?.notice" class="flex items-center gap-2 rounded-lg border border-l-[3px] border-l-warning bg-warning/7 px-3 py-2 text-[13px] text-muted-foreground" role="note">{{ sc.notice }}</div>
 
     <!-- KPI：6 张卡（场景站按下发的个数） -->
