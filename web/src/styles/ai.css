@@ -9,35 +9,9 @@
 .aiv.bad{background:none;border:1px dashed var(--st-warn);color:var(--ink-2)}
 .ai-unv{display:inline-block;margin-left:3px;font-size:11px;line-height:16px;padding:0 5px;border-radius:3px;color:var(--st-warn-ink);border:1px solid color-mix(in srgb,var(--st-warn) 60%,transparent);white-space:nowrap;vertical-align:1px;font-family:var(--font-sans);font-weight:400}
 
-.ai-mark{display:inline-flex;align-items:center;gap:5px;color:var(--ai);font-weight:600;white-space:nowrap}
-.ai-mark svg{width:14px;height:14px;flex-shrink:0}
-.tag-confirm{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:18px;padding:0 7px;border-radius:var(--ai-pill);color:var(--st-warn-ink);border:1px dashed color-mix(in srgb,var(--st-warn) 80%,transparent);white-space:nowrap;font-family:var(--font-sans);font-weight:400}
-.ai-fb{display:inline-flex;gap:6px;align-items:center}
-.ai-fb button{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:1px solid var(--line);border-radius:var(--ai-pill);color:var(--ink-2);font-size:12px;background:var(--panel);cursor:pointer}
-.ai-fb button svg{width:12px;height:12px}
-.ai-fb button:hover{border-color:var(--axisline);color:var(--ink-1)}
-.ai-fb button[aria-pressed="true"]{color:var(--ai);border-color:var(--ai);background:var(--ai-soft)}
-.ai-fb button:disabled{opacity:.6;cursor:default}
-.ai-fb .ai-fb-n{font-family:var(--font-mono);font-size:11px;color:var(--muted)}
-.ai-sep{color:var(--axisline);margin:0 6px}
-.ai-muted{color:var(--muted)}
-.fd-sev{font-size:12px;font-weight:400;padding:0 6px;line-height:18px;border-radius:3px;border:1px solid var(--line);color:var(--ink-2);white-space:nowrap}
-.fd-sev.w{color:var(--st-warn-ink);border-color:var(--st-warn)}
-.fd-sev.ok{color:var(--st-good);border-color:var(--st-good)}
-
 /* ===== AI 解读（诊断卡片下 / 巡检条就地展开） ===== */
 .air{margin-top:10px;padding:2px 0 2px 12px;border-left:2px solid var(--ai-line)}
-.air-h{display:flex;align-items:center;gap:8px;font-size:12px;margin-bottom:4px}
-.air-h .ai-muted{font-size:11px}
 .air dl{display:grid;grid-template-columns:36px 1fr;column-gap:8px;row-gap:5px;font-size:13px;line-height:1.65;margin:0}
 .air dt{color:var(--muted);font-size:12px;padding-top:1px}
 .air dd{color:var(--ink-1);margin:0}
 .air .ev{margin:0 0 4px;padding-left:16px;list-style:disc;color:var(--ink-2);font-size:12.5px;line-height:1.75}
-.ai-save{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
-.ai-save .big{font-family:var(--font-mono);font-size:17px;font-weight:500}
-.ai-save .u{color:var(--muted);font-size:12px}
-.ai-save .m{font-size:12px;color:var(--muted);flex-basis:100%}
-.air-1{display:flex;gap:8px;align-items:baseline;font-size:13px;color:var(--ink-1)}
-.air-1 .ai-mark{font-size:12px}
-.air-foot{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px}
-.air-foot .ai-fb{margin-left:auto}

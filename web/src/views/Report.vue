@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
                 <p v-if="b.note">{{ b.note }}</p>
                 <p v-if="b.error" class="text-destructive">出错：{{ b.error }}</p>
                 <p v-else-if="b.ok === false" class="text-warning-ink">这项数据没取到，相关结论仅供参考。</p>
-                <p v-if="b.tool" class="mt-1 font-mono text-[11px] text-muted-foreground/80">{{ b.tool }}</p>
+                <p v-if="b.tool" class="mt-1 font-mono print:hidden text-[11px] text-muted-foreground/80">{{ b.tool }}</p>
                 <p v-if="!b.note && !b.error && b.ok !== false && !b.tool">无更多说明。</p>
               </ToolContent>
             </Tool>

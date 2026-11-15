@@ -27,14 +27,14 @@ const props = defineProps({
   >
     <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       <DatabaseIcon class="size-3.5 shrink-0 text-muted-foreground" />
-      <span class="font-medium text-[12.5px] text-foreground">{{ props.title }}</span>
+      <span class="min-w-0 font-medium text-[12.5px] text-foreground">{{ props.title }}</span>
       <StatusBadge :state="props.state" />
       <span v-if="props.byModel" class="inline-flex h-[18px] items-center rounded-full border border-ai-line bg-ai-soft px-1.5 text-[11px] text-ai">AI 补查</span>
     </div>
     <div class="flex shrink-0 items-center gap-2">
       <span v-if="props.range" class="text-xs tabular-nums text-muted-foreground">{{ props.range }}</span>
       <ChevronDownIcon
-        class="size-4 text-muted-foreground transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+        class="size-4 text-muted-foreground transition-transform print:hidden group-data-[state=open]:rotate-180 motion-reduce:transition-none"
       />
     </div>
   </CollapsibleTrigger>

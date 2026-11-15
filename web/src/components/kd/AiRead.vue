@@ -1,5 +1,5 @@
 <script setup>
-// AI 解读（shadcn 版，逻辑同 ai/AiRead.vue；诊断报告页仍用老组件）：原因 / 建议 / 节省；「正常」且无节省只给一行
+// AI 解读（shadcn 版，原 ai/AiRead.vue 已删，总览与诊断报告都用本组件）：原因 / 建议 / 节省；「正常」且无节省只给一行
 import { computed } from 'vue'
 import { savingText, unverifiedFor, evText, aiHhmm, cleanEvidence } from '../../ai.js'
 import AiSpark from '../ai/AiSpark.vue'

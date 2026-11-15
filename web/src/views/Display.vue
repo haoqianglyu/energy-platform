@@ -78,13 +78,13 @@ const kpis = computed(() => {
     // 金额（年可省电费）按 config.js:SHOW_MONEY 开关；现阶段关闭，换成进行中告警（11-12 用户决定，避免演示时被追问口径）
     SHOW_MONEY
       ? { k: '年可省电费', v: w?.cny_wan ? `${fmt(w.cny_wan[0], 1)}–${fmt(w.cny_wan[1], 1)}` : '—', u: '万元', kind: 'estimated', weak,
-          note: weak ? `样本不足，仅示意（${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据）` : '空载 + 泄漏 + 压力带过宽' }
+          note: weak ? `样本不足，仅示意 · 已有 ${w.sample_days >= 1 ? w.sample_days.toFixed(1) + ' 天' : (w.sample_days * 24).toFixed(1) + ' h'}数据（不足 7 天）` : '空载 + 泄漏 + 压力带过宽' }
       : { k: '进行中告警', v: s.alarms_active == null ? '—' : String(s.alarms_active), u: '条', note: s.alarms_unacked ? `未确认 ${s.alarms_unacked}` : '' },
   ]
 })
 const alarmText = computed(() => {
   const s = live.value?.summary
-  return s ? `告警 活动 ${s.alarms_active} · 未确认 ${s.alarms_unacked}` : ''
+  return s ? `告警 进行中 ${s.alarms_active} · 未确认 ${s.alarms_unacked}` : ''
 })
 
 // 3D 取景要扣掉的遮挡区域：顶部指标条、底部字幕 / 图例、打开时的侧边栏
@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="dsp" :class="{ 'dsp-2d': !use3D, 'dsp-land': landscape }" :style="{ '--dsp-side-top': topH + 'px' }">
+  <div class="dsp ui-scope" :class="{ 'dsp-2d': !use3D, 'dsp-land': landscape }" :style="{ '--dsp-side-top': topH + 'px' }">
     <div class="dsp-stage">
       <Twin3D v-if="use3D && layout" :layout="layout" :live="live" :selected="sel" theme="dark" cruise :insets="insets"
               @select="pick" @error="glFailed = true" @shot="(s) => (caption = s?.caption || '')" />
@@ -164,42 +164,43 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
-.dsp{position:fixed;inset:0;background:#0b0f13;color:var(--ink-1);overflow:hidden}
+.dsp{position:fixed;inset:0;background:var(--ui-background);color:var(--ui-foreground);overflow:hidden;font-family:var(--ui-font-sans)}
+.dsp .num{font-variant-numeric:tabular-nums}   /* 第 12 段：配色 / 字体对齐 --ui-*，版式与字号层级不动 */
 .dsp-stage{position:absolute;inset:0}
 .dsp-2dwrap{position:absolute;inset:170px 24px 70px;display:flex;align-items:center;justify-content:center}
 .dsp-2dwrap .tw2d-wrap{height:100%}
 .dsp-err{position:absolute;inset:0;flex-wrap:wrap}
-.dsp-err button{padding:4px 12px;border:1px solid var(--axisline);border-radius:4px}
+.dsp-err button{padding:4px 12px;border:1px solid var(--ui-border);border-radius:4px}
 .dsp-top{position:absolute;top:0;left:0;right:72px;display:flex;align-items:flex-start;gap:28px;padding:18px 24px;pointer-events:none;z-index:6}
 .dsp-top>*{pointer-events:auto}
 .dsp-title{flex-shrink:0;min-width:200px}
 .dsp-name{font-size:22px;font-weight:600;letter-spacing:.04em}
-.dsp-path{font-size:13px;color:var(--ink-2);margin-top:3px}
+.dsp-path{font-size:13px;color:var(--ui-muted-foreground);margin-top:3px}
 .dsp-sim{position:static;margin-top:10px}
 .dsp-kpis{display:flex;gap:14px;flex:1;min-width:0;pointer-events:none}   /* 4 卡铺满标题和菜单之间（Fable 11） */
-.dsp-kpi{flex:1 1 0;min-width:0;background:color-mix(in srgb,var(--panel) 88%,transparent);border:1px solid var(--line);border-radius:4px;padding:10px 18px 12px;backdrop-filter:blur(6px)}
-.dsp-kpi small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink-2)}
+.dsp-kpi{flex:1 1 0;min-width:0;background:color-mix(in srgb,var(--ui-card) 88%,transparent);border:1px solid var(--ui-border);border-radius:var(--ui-radius);padding:10px 18px 12px;backdrop-filter:blur(6px)}
+.dsp-kpi small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ui-muted-foreground)}
 .dsp-kpi .num{font-size:48px;font-weight:500;line-height:1.1;letter-spacing:-0.02em}
-.dsp-u{font-size:16px;color:var(--muted);margin-left:6px}
-.dsp-kpi em{display:block;font-style:normal;font-size:12px;color:var(--muted);margin-top:2px}
-.dsp-weak .num{font-size:36px;color:var(--ink-2)}
-.dsp-weak em{color:var(--ink-1);border:1px dashed var(--axisline);padding:1px 6px;border-radius:3px;display:inline-block;margin-top:4px}
+.dsp-u{font-size:16px;color:var(--ui-muted-foreground);margin-left:6px}
+.dsp-kpi em{display:block;font-style:normal;font-size:12px;color:var(--ui-muted-foreground);margin-top:2px}
+.dsp-weak .num{font-size:36px;color:var(--ui-muted-foreground)}
+.dsp-weak em{color:var(--ui-foreground);border:1px dashed var(--ui-border);padding:1px 6px;border-radius:3px;display:inline-block;margin-top:4px}
 .dsp-banner{position:absolute;left:24px;right:24px;top:calc(100% - 140px);z-index:8}
 .dsp-menu{position:absolute;top:16px;right:16px;z-index:30}
-.dsp-menu-btn{width:44px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);border-radius:6px;background:color-mix(in srgb,var(--panel) 70%,transparent);opacity:.4;transition:opacity .2s}
-.dsp-menu-btn span{width:16px;height:1.5px;background:var(--ink-1)}
+.dsp-menu-btn{width:44px;height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--ui-border);border-radius:6px;background:color-mix(in srgb,var(--ui-card) 70%,transparent);opacity:.4;transition:opacity .2s}
+.dsp-menu-btn span{width:16px;height:1.5px;background:var(--ui-foreground)}
 .dsp-menu:hover .dsp-menu-btn,.dsp-menu.open .dsp-menu-btn,.dsp-menu-btn:focus-visible{opacity:1}
-.dsp-menu-pop{display:none;position:absolute;right:0;top:52px;width:300px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.35);flex-direction:column;gap:10px}
+.dsp-menu-pop{display:none;position:absolute;right:0;top:52px;width:300px;padding:12px;background:var(--ui-card);border:1px solid var(--ui-border);border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.35);flex-direction:column;gap:10px}
 .dsp-menu.open .dsp-menu-pop,.dsp-menu:focus-within .dsp-menu-pop{display:flex}
-.dsp-clock{font-size:14px;color:var(--ink-1)}
-.dsp-alarms{font-size:12px;color:var(--ink-2)}
+.dsp-clock{font-size:14px;color:var(--ui-foreground)}
+.dsp-alarms{font-size:12px;color:var(--ui-muted-foreground)}
 .dsp-menu .site{padding-left:0;border-left:0}
-.dsp-menu .site-btn{min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:6px;width:100%}
-.dsp-mbtn{min-height:40px;padding:0 12px;border:1px solid var(--line);border-radius:6px;text-align:left}
-.dsp-mbtn:hover{border-color:var(--ink-2)}
-.dsp-caption{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(1100px,calc(100% - 48px));padding:10px 20px;font-size:18px;line-height:1.4;color:var(--ink-1);background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);border-radius:6px;backdrop-filter:blur(6px);text-align:center;z-index:6}
-.dsp-legend{position:absolute;left:24px;bottom:18px;background:color-mix(in srgb,var(--panel) 86%,transparent);border:1px solid var(--line);padding:8px 12px;border-radius:4px;backdrop-filter:blur(6px);max-width:calc(100% - 48px);z-index:6}
-.dsp-note{position:absolute;right:24px;bottom:18px;font-size:12px;color:var(--muted);z-index:6}
+.dsp-menu .site-btn{min-height:40px;padding:0 10px;border:1px solid var(--ui-border);border-radius:6px;width:100%}
+.dsp-mbtn{min-height:40px;padding:0 12px;border:1px solid var(--ui-border);border-radius:6px;text-align:left}
+.dsp-mbtn:hover{border-color:var(--ui-muted-foreground)}
+.dsp-caption{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(1100px,calc(100% - 48px));padding:10px 20px;font-size:18px;line-height:1.4;color:var(--ui-foreground);background:color-mix(in srgb,var(--ui-card) 86%,transparent);border:1px solid var(--ui-border);border-radius:6px;backdrop-filter:blur(6px);text-align:center;z-index:6}
+.dsp-legend{position:absolute;left:24px;bottom:18px;background:color-mix(in srgb,var(--ui-card) 86%,transparent);border:1px solid var(--ui-border);padding:8px 12px;border-radius:4px;backdrop-filter:blur(6px);max-width:calc(100% - 48px);z-index:6}
+.dsp-note{position:absolute;right:24px;bottom:18px;font-size:12px;color:var(--ui-muted-foreground);z-index:6}
 .dsp .sim-wm{z-index:2}
 .dsp .sim-wm span{opacity:.028}
 /* 桌面：侧边栏右侧浮层。手机 / 横屏的抽屉定位在 TwinSidebar 里（这里不再覆盖，codex-review-v1 第 11 条） */
@@ -215,7 +216,7 @@ onBeforeUnmount(() => {
 /* 窄屏 / 手机：全屏 2D，页面滚动 */
 @media (max-width:759px),(max-height:499px){
   .dsp{overflow:auto}
-  .dsp-top{position:sticky;right:0;flex-direction:column;gap:8px;padding:10px 64px 8px 12px;background:#0b0f13;border-bottom:1px solid var(--line)}
+  .dsp-top{position:sticky;right:0;flex-direction:column;gap:8px;padding:10px 64px 8px 12px;background:var(--ui-background);border-bottom:1px solid var(--ui-border)}
   .dsp-name{font-size:16px}
   .dsp-path{display:none}
   .dsp-title{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
