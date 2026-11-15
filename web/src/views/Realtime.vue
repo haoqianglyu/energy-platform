@@ -135,8 +135,8 @@ function openHistory(d) {
     <div v-if="err" class="rounded-lg border border-destructive/40 border-l-4 border-l-destructive bg-destructive/8 px-3 py-2 text-[13px]" role="alert">数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</div>
 
     <div v-if="data" class="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-4 max-[1100px]:grid-cols-1 max-[600px]:gap-3">
-      <section :class="cn(CARD, 'overflow-hidden')" aria-label="工况">
-        <div :class="cn('-mr-px -mb-px grid', proc.length > 4 ? 'grid-cols-3' : 'grid-cols-4', 'max-[600px]:grid-cols-2')">
+      <section :class="cn(CARD, 'flex flex-col overflow-hidden')" aria-label="工况">
+        <div :class="cn('-mr-px -mb-px grid flex-1', proc.length > 4 ? 'grid-cols-3' : 'grid-cols-4', 'max-[600px]:grid-cols-2')">
           <div v-for="x in proc" :key="x.k" :class="CELL">
             <small class="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"><i v-if="x.c" class="size-2 shrink-0 rounded-[2px]" :style="{ background: x.c }" aria-hidden="true"></i>{{ x.k }}</small>
             <span class="whitespace-nowrap"><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ pendingSt ? '—' : x.v }}</span><span class="ml-1 text-xs text-muted-foreground">{{ x.u }}</span></span>
@@ -144,8 +144,8 @@ function openHistory(d) {
           </div>
         </div>
       </section>
-      <section :class="cn(CARD, 'overflow-hidden')" aria-label="数据质量汇总">
-        <div class="-mr-px -mb-px grid grid-cols-5 max-[600px]:grid-cols-3">
+      <section :class="cn(CARD, 'flex flex-col overflow-hidden')" aria-label="数据质量汇总">
+        <div class="-mr-px -mb-px grid flex-1 grid-cols-5 max-[600px]:grid-cols-3">
           <div :class="CELL"><small class="text-xs text-muted-foreground">设备在线</small><span><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ sum.devices_online }}</span><span class="ml-1 text-xs text-muted-foreground">/ {{ sum.devices }}</span></span></div>
           <div :class="CELL"><small class="flex items-center gap-1.5 text-xs text-muted-foreground"><i class="size-[7px] rounded-full bg-success" aria-hidden="true"></i>测点正常</small><span><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ sum.ok }}</span><span class="ml-1 text-xs text-muted-foreground">/ {{ sum.points }}</span></span></div>
           <div :class="CELL"><small class="flex items-center gap-1.5 text-xs text-muted-foreground"><QualityBadge q="stale" :class="!sum.stale && 'opacity-60 grayscale'" /></small><span :class="cn('font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg', sum.stale ? 'text-warning-ink' : 'text-muted-foreground')">{{ sum.stale }}</span></div>
@@ -183,7 +183,7 @@ function openHistory(d) {
           {{ d.status_text }}<template v-if="d.last_good"> · 最后有效数据 <span class="font-mono tabular-nums">{{ hms(d.last_good) }}</span>（{{ ago(d.last_good) }}）· 下面是最后值，仅供参考</template><template v-else> · 24 h 内没有有效数据</template>
         </div>
         <div class="flex flex-col px-4 pt-0.5 pb-1.5">
-          <div v-for="p in rows(d)" :key="p.key" class="grid min-h-9 grid-cols-[minmax(0,1fr)_112px_34px_62px_64px] items-center gap-x-2.5 border-b border-dashed py-1.5 last:border-b-0 max-[600px]:grid-cols-[minmax(0,1fr)_80px_30px_56px_50px] max-[600px]:gap-x-1.5">
+          <div v-for="p in rows(d)" :key="p.key" class="grid min-h-9 grid-cols-[minmax(0,1fr)_100px_34px_62px_52px] items-center gap-x-2.5 border-b border-dashed py-1.5 last:border-b-0 max-[600px]:grid-cols-[minmax(0,1fr)_80px_30px_56px_50px] max-[600px]:gap-x-1.5">
             <span :class="cn('min-w-0 text-[13px] leading-snug [overflow-wrap:anywhere]', p.q === 'offline' ? 'text-muted-foreground' : 'text-foreground/80')" :title="`${p.name}（${d.code}:${p.key}）· 预期 ${p.expected_interval_s} s 一次${p.measures ? ' · 测 ' + p.measures.name : ''}`">{{ p.name }}</span>
             <span class="text-right whitespace-nowrap"><span v-if="p.q === 'stale' || p.q === 'offline'" class="mr-1 text-[11px] text-muted-foreground max-[600px]:hidden">最后值</span><span v-if="p.over" class="text-xs font-semibold text-warning-ink" aria-hidden="true">{{ p.over === 'high' ? '▲' : '▼' }}</span><span :class="cn('font-mono text-base tabular-nums', p.over ? 'font-semibold text-warning-ink' : p.q === 'stale' || p.q === 'offline' ? 'text-muted-foreground' : 'text-foreground')">{{ fmtPoint(p) }}</span></span>
             <span class="text-xs whitespace-nowrap text-muted-foreground">{{ p.unit }}</span>
