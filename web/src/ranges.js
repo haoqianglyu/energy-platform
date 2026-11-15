@@ -31,6 +31,12 @@ export function bucketText(bucketS) {
   return `每 ${bucketS / 3600} 小时平均`
 }
 
+/** 短范围（/series）的标注：上报比聚合粒度稀时，桶里只有一个点 = 原始值，标实际点距 */
+export function seriesAggText(intervalS, stepS) {
+  if (stepS > (intervalS || 0) && stepS > 1) return `原始值（约 ${stepS < 60 ? stepS + ' s' : Math.round(stepS / 60) + ' min'} 一点）`
+  return bucketText(intervalS)
+}
+
 /** 时间轴刻度：≤ 10 min 带秒；≤ 2 天 时:分；更长 月-日（非零点再带时:分） */
 export function axisLabel(ms, spanMs) {
   const s = cst(ms)

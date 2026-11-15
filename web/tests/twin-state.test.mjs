@@ -1,7 +1,8 @@
 // node --test：数字孪生前端纯函数（状态 → 显示、管道通断、自动布局）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow } from '../src/twin/state.js'
+import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow, sampleStepS } from '../src/twin/state.js'
+import { seriesAggText } from '../src/ranges.js'
 
 const layout = {
   devices: [
@@ -112,4 +113,18 @@ test('手机：连续无测点处理设备压成一行（fable 第 9 条）', ()
   const ys = new Set(g.rows[0].ids.map((id) => g.nodes.get(id).y))
   assert.equal(ys.size, 1)
   assert.equal(layout2D(lay, 'h').rows.length, 0)          // 桌面横向不合并
+})
+
+test('sampleStepS / seriesAggText：低频测点按实际点距判断断档，高频不变', () => {
+  const lora = Array.from({ length: 59 }, (_, i) => [i * 60e3, -75])
+  assert.equal(sampleStepS(lora, 2), 60)
+  assert.equal(withGaps(lora, 60e3 * 3).gaps.length, 0)       // 修前按 2 s × 3 判断：58 段断档，每点孤立
+  assert.equal(withGaps(lora, 2e3 * 3).gaps.length, 58)
+  const fast = Array.from({ length: 600 }, (_, i) => [i * 2e3, 1])
+  assert.equal(sampleStepS(fast, 2), 2)
+  assert.equal(sampleStepS([], 2), 2)
+  assert.equal(seriesAggText(2, 2), '每 2 秒平均')
+  assert.equal(seriesAggText(1, 1), '原始值（1 s）')
+  assert.equal(seriesAggText(2, 60), '原始值（约 1 min 一点）')
+  assert.equal(seriesAggText(2, 30), '原始值（约 30 s 一点）')
 })

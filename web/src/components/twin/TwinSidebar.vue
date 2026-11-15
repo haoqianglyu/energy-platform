@@ -13,11 +13,11 @@ import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, 
 import { CanvasRenderer } from 'echarts/renderers'
 import { getSeries, getHistory } from '../../api/client.js'
 import RangePicker from '../RangePicker.vue'
-import { MINUTES, bucketText, axisLabel } from '../../ranges.js'
+import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps } from '../../twin/state.js'
+import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -88,6 +88,7 @@ function bindChart(node) {
 // 7 天 / 30 天 / 自定义查 /api/history（预聚合，图上标「每 15 分钟平均」等）
 const rng = ref({ key: '1h' })
 const bucketS = ref(2)
+const aggText = ref(bucketText(2))
 const span = ref(3600e3)
 const xr = ref(null)
 const diagWin = computed(() => rng.value.key === '1h' && isPower.value && !!win.value)
@@ -106,7 +107,10 @@ async function load() {
       data = (r.data || []).map(([t, val, q]) => [t, q && q !== 'GOOD' ? null : val])
       if (diagWin.value) data = data.filter(([t]) => t >= win.value.t0 && t <= win.value.t1)
       bucketS.value = r.interval_s || 2
-      step = bucketS.value * 1000
+      // 低频测点（LoRa 60 s、UC100 30 s、环境 10 s）按实际点距判断断档，否则每个点都被当成孤立点、整图空白
+      const stepS = sampleStepS(data, bucketS.value)
+      aggText.value = seriesAggText(bucketS.value, stepS)
+      step = stepS * 1000
       span.value = MINUTES[k] * 60e3
       xr.value = null
     } else {
@@ -115,7 +119,8 @@ async function load() {
       if (my !== gen || !chart) return
       data = (h.series?.[0]?.data || []).map((d) => [d[0], d[1]])
       bucketS.value = h.bucket_s
-      step = Math.max(1, h.bucket_s) * 1000
+      aggText.value = bucketText(h.bucket_s)
+      step = Math.max(1, sampleStepS(data, h.bucket_s)) * 1000
       span.value = h.end_ms - h.start_ms
       xr.value = { min: h.start_ms, max: Math.min(h.end_ms, Date.now()) }
     }
@@ -140,6 +145,8 @@ function draw(raw, p, stepMs) {
   const b = props.dev?.band
   const pres = p.unit?.startsWith('MPa')
   const vals = raw.map((x) => x[1]).filter((x) => x != null)
+  // 点少（低频测点 10 min 窗口只有 10 个点）时显示数据点，单点 / 被断档隔开的点也看得见
+  const sparse = vals.length <= 120
   const th = diag.value?.thresholds
   const rated = props.dev?.rated_kw
   const fixed = props.dev?.drive === 'fixed' || !props.dev?.drive
@@ -178,7 +185,7 @@ function draw(raw, p, stepMs) {
       axisLabel: { color: k.muted, fontSize: 12, fontFamily: k.mono, formatter: (x) => (p.unit === 'kW' && Math.abs(hi) >= 10 ? x.toFixed(0) : x.toFixed(2)) },
       splitLine: { lineStyle: { color: k.grid } } },
     // 有 visualMap 时不能给 lineStyle.color（会盖掉分段着色）
-    series: [{ type: 'line', data: g.data, showSymbol: false, connectNulls: false, lineStyle: visualMap ? { width: 1.5 } : { width: 1.5, color }, itemStyle: visualMap ? {} : { color },
+    series: [{ type: 'line', data: g.data, showSymbol: sparse, symbol: 'circle', symbolSize: 3, connectNulls: false, lineStyle: visualMap ? { width: 1.5 } : { width: 1.5, color }, itemStyle: visualMap ? {} : { color },
       markArea: markArea.length ? { silent: true, data: markArea } : undefined,
       markLine: marks.length ? { symbol: 'none', silent: true, label: { color: k.ink2, fontSize: 11, fontFamily: k.mono, formatter: (m) => m.name, position: 'insideStartTop' },
         data: marks } : undefined }],
@@ -239,7 +246,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
       <section v-if="chartPoint" class="tws-sec">
         <h3>{{ rangeTitle }} · {{ chartPoint.label }}<KindBadge kind="measured" /></h3>
-        <div class="tws-rng"><RangePicker v-model="rng" compact /><span class="tws-agg">{{ bucketText(bucketS) }}</span></div>
+        <div class="tws-rng"><RangePicker v-model="rng" compact /><span class="tws-agg">{{ aggText }}</span></div>
         <div class="tws-chart-wrap"><div ref="el" class="tws-chart"></div><div v-if="empty" class="tws-empty">暂无数据</div></div>
         <p v-if="isPower && diag?.thresholds" class="tws-legend">
           <span><i style="background:var(--q-power)"></i>{{ dev?.drive === 'fixed' ? '加载' : '运行' }}</span>
