@@ -9,7 +9,7 @@ const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前，12px）
 // - 联控柜一期不接入：不画信号线（以前的蓝虚线会被理解成已联控）
 // - 处理段上方：「处理段压降 xx MPa（两端实测相减）」，超过阈值提示滤芯可能堵塞
 // - 手机纵向：机组标题只留位号、功率另起一行；连续的无测点处理设备压成一行小图标
-// orient: 'auto'（容器宽 < 900 用纵向：768 平板横排会缩成缩略图，Fable 关口 A ③）| 'h' | 'v'
+// orient: 'auto'（容器宽 < 640 用纵向；非桌面（minScale=0）< 900 也用纵向：768 平板横排会缩成缩略图，Fable 关口 A ③）| 'h' | 'v'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
@@ -34,7 +34,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => ro?.disconnect())
 
-const o = computed(() => (props.orient === 'auto' ? (width.value < 900 ? 'v' : 'h') : props.orient))
+const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
 const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
 const g = computed(() => (lay2.value ? layout2D(lay2.value, o.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
@@ -158,7 +158,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
             <path v-if="x.alarm.severity === 'warning'" class="tw-halo-ic" d="M0,-6 L6,5 L-6,5 Z" />
             <rect v-else-if="x.alarm.severity === 'critical'" class="tw-halo-ic" x="-5" y="-5" width="10" height="10" />
             <circle v-else class="tw-halo-ic tw-halo-ring" r="5" />
-            <text class="tw-halo-t" x="10" y="4">{{ SEV_NAME[x.alarm.severity] }} · {{ short(x.alarm.title, o === 'h' ? 11 : x.dev.type === 'tank' ? 6 : 8) }}</text>
+            <text class="tw-halo-t" x="10" y="4">{{ SEV_NAME[x.alarm.severity] }}<template v-if="!(o === 'v' && x.dev.type === 'compressor')"> · {{ short(x.alarm.title, o === 'h' ? 11 : x.dev.type === 'tank' ? 6 : 8) }}</template></text>
           </g>
         </g>
 

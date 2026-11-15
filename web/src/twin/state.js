@@ -184,7 +184,7 @@ export function depths(layout) {
 const SIZE = {
   h: { compressor: [150, 160], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44],
     regulator: [96, 90], vent: [130, 70], panel: [236, 156], module: [236, 156], gateway: [236, 156], lora_gw: [236, 156], plug: [236, 156] },
-  v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
+  v: { compressor: [180, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
     regulator: [70, 190], vent: [56, 190], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
 }
 const PORT = {
