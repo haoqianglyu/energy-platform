@@ -21,12 +21,16 @@ export function rowActions(me, u, stations) {
   if (me?.caps?.users?.access !== 'rw') return []
   const out = []
   const live = (u.grants || []).filter((g) => g.editable)
-  if (u.status === 'active' && grantStations(me, stations).length && u.login !== me.username) out.push({ key: 'grant', label: '追加项目授权' })
-  for (const g of live) out.push({ key: 'expiry', grant: g, label: `修改 ${g.station_name || '组织'} 的到期日` })
-  for (const g of live) out.push({ key: 'revoke', grant: g, label: `撤销 ${g.station_name || '组织'} 的${g.role_name}授权`, danger: true })
+  if (u.status === 'active' && grantStations(me, stations).length && u.login !== me.username) out.push({ key: 'grant', label: '追加项目授权', section: 'top' })
+  // 授权按站分组：组标题 = 站名 · 角色，组内只放短项；只有账号级的重置密码 / 停用标红
+  for (const g of live) {
+    const group = `${g.station_name || '整个组织'} · ${g.role_name}`, section = `g${g.id}`
+    out.push({ key: 'expiry', grant: g, label: '改到期日', group, section })
+    out.push({ key: 'revoke', grant: g, label: '撤销授权', group, section })
+  }
   if (u.manageable) {
-    out.push({ key: 'reset', label: '重置密码', danger: true })
-    out.push(u.status === 'active' ? { key: 'disable', label: '停用账号', danger: true } : { key: 'enable', label: '启用账号' })
+    out.push({ key: 'reset', label: '重置密码', danger: true, section: 'account' })
+    out.push(u.status === 'active' ? { key: 'disable', label: '停用账号', danger: true, section: 'account' } : { key: 'enable', label: '启用账号', section: 'account' })
   }
   if (!live.length && !u.manageable) return []
   return out
