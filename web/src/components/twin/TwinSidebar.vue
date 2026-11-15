@@ -352,7 +352,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
       <section v-if="specs.length" class="tws-sec">
         <h3>参数</h3>
         <dl class="tws-specs">
-          <div v-for="s in specs" :key="s[0]" class="tws-spec" :class="{ 'tws-spec-stack': String(s[1] ?? '').length > 24 }">
+          <div v-for="s in specs" :key="s[0]" class="tws-spec" :class="{ 'tws-spec-stack': ['型号','说明','备注','安装位置'].includes(s[0]) || String(s[1] ?? '').length > 24 }">
             <dt>{{ s[0] }}</dt><dd>{{ s[1] }}<span v-if="s[2]" class="tws-src">{{ s[2] }}</span></dd>
           </div>
         </dl>
