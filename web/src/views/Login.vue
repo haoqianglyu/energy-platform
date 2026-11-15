@@ -400,7 +400,8 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   --accent:#2a78d6;--accent-hover:#1f6bc6;--focus:rgba(42,120,214,.22);--trace:#2a78d6;--fill:rgba(42,120,214,.09);
   --crit:#c62f2f;--crit-line:#d03b3b;--crit-bg:#fdf2f2;--good:#0ca30c;--warn:#d9940a;--off:#9c9b94;--r:6px;--lbl-bg:rgba(255,255,255,.9)}
 .lp3{height:100vh;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--page);color:var(--ink-1);font-size:1rem;line-height:1.5;overflow:hidden}
-.lp3 button,.lp3 input{font:inherit;color:inherit}
+.lp3 button,.lp3 input{font:inherit}
+.lp3 input,.lp3 button:not(.lp3-btn):not(.lp3-pk){color:inherit}
 .lp3 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .lp3-tag{display:inline-block;font-size:.75rem;line-height:1.5;padding:0 .4em;border:1px solid var(--axisline);color:var(--ink-2);border-radius:var(--r);white-space:nowrap;vertical-align:middle;margin-left:.5em}
 .lp3-live{display:inline-flex;align-items:center;gap:.5em;font-size:.8rem;color:var(--ink-2);white-space:nowrap}

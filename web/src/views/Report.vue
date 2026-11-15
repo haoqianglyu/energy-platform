@@ -153,7 +153,8 @@ onMounted(() => {
   mq = window.matchMedia('print'); mq.addEventListener('change', onMq)
   window.addEventListener('beforeprint', onBefore); window.addEventListener('afterprint', onAfter)
 })
-async function exportPdf() { onBefore(); await nextTick(); window.print() }
+// 重挂后的折叠内容带入场动画（opacity 0 起），等两帧再打印；打印媒体里另把动画关掉（见末尾 @media print）
+async function exportPdf() { onBefore(); await nextTick(); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); window.print() }
 // 总览「导出日报」：/report?print=1 → 日报和曲线取到后（最多等 4 s）弹打印，再把 print 参数去掉
 let printT = null, exportT = null
 watch(daily, (d) => {
@@ -367,5 +368,7 @@ onBeforeUnmount(() => {
   .rpt-sec,.rpt-sg,.rpt [data-basis]{break-inside:avoid}
   .rpt .tl-ev .b details summary small{display:none}
   body{background:#fff}
+  .rpt [data-slot=collapsible-content],.rpt [data-slot=collapsible-content] *{animation:none!important;opacity:1!important;transform:none!important}
+  .rpt [data-slot=collapsible-content]{height:auto!important;overflow:visible!important}
 }
 </style>
