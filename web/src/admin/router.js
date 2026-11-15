@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
-import { ensureUser, setUnauthorizedHandler } from '../auth.js'
+import { ensureUser, logout, setUnauthorizedHandler } from '../auth.js'
+import { hadSession, shouldDropOnClose, clearMark } from './session.js'
 import { NAV, can, homePath } from './nav.js'
 import { ensureMe, clearMe } from './me.js'
 import AdminLayout from './layouts/AdminLayout.vue'
@@ -36,10 +37,11 @@ export const router = createRouter({
 // 守卫只认 GET /api/admin/me（me.js）：没登录 → 登录页；一个可见菜单都没有 → /forbidden；
 // 访问没有能力（access = none）的页面 → 送回落地页（第一个可见菜单）
 router.beforeEach(async (to) => {
-  const u = await ensureUser()
+  let u = await ensureUser()
+  if (u && !u.mock && shouldDropOnClose()) { await logout(); clearMark(); u = null }   // 上次没勾「保持登录」
   const m = await ensureMe(u)
   if (to.name === 'login') return u ? homePath(m) : true
-  if (!u) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
+  if (!u) return { name: 'login', query: { ...(to.fullPath === '/' ? {} : { redirect: to.fullPath }), ...(hadSession() ? { expired: '1' } : {}) } }
   const home = homePath(m)
   if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
   if (to.name === 'home' || to.name === 'forbidden') return home
