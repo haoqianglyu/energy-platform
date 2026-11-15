@@ -116,6 +116,28 @@ class AgentOrgDbTest(unittest.TestCase):
         self.assertEqual(self.req("agent_demo", "POST", f"/api/alarms/{lab}/ack").status_code, 200)
         self.assertEqual(self.req("demo-operator", "POST", f"/api/alarms/{demo1}/ack").status_code, 200)  # 原有行为不变
 
+    def test_expired_scope_not_effective(self):
+        """授权 expires_at 设为过去 → 该账号看不到对应站，接口 403；未来 / 空 = 生效（99c-authz.sql）。"""
+        uid = self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'zz-test-exp', 'x') "
+                              "RETURNING id").fetchone()[0]
+        st2 = self.sid["st-demo-02"]
+        sc = self.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id, expires_at) "
+                             "VALUES (%s, 't-demo', 'operator', %s, now() + interval '1 day') RETURNING id", (uid, st2)).fetchone()[0]
+        tok = self.auth.new_token()
+        self.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')",
+                        (self.auth.token_hash(tok), uid))
+        self.tokens["zz-test-exp"] = tok
+        self.assertEqual(self.visible("zz-test-exp"), {"st-demo-02"})
+        self.assertEqual(self.req("zz-test-exp", "GET", f"/api/points?station_id={st2}").status_code, 200)
+        self.su.execute("UPDATE user_scopes SET expires_at = now() - interval '1 second' WHERE id = %s", (sc,))
+        self.assertEqual(self.visible("zz-test-exp"), set())
+        self.assertEqual(self.req("zz-test-exp", "GET", f"/api/points?station_id={st2}").status_code, 403)
+        self.assertEqual(self.req("zz-test-exp", "GET", "/api/points?station_id=st-demo-02").status_code, 403)
+        me = self.req("zz-test-exp", "GET", "/api/auth/me").json()
+        self.assertEqual((me["roles"], me["scopes"]), ([], []))
+        # 其他账号不受影响
+        self.assertEqual(self.visible("east"), EXPECT["east"])
+
     # ---------- 管理接口 ----------
     def test_admin_agents_crud(self):
         for login in ("demo-admin", "viewer", "lab"):
@@ -207,6 +229,9 @@ class AgentOrgDbTest(unittest.TestCase):
         n = self.su.execute("SELECT count(*) FROM user_scopes us JOIN users u ON u.id = us.user_id "
                             "WHERE u.login = 'agent_demo'").fetchone()[0]
         self.assertEqual(n, 1)
+        cols = {r[0] for r in self.su.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'user_scopes'").fetchall()}
+        self.assertLessEqual({"granted_by", "expires_at"}, cols)
 
 
 if __name__ == "__main__":
