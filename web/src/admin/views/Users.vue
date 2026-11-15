@@ -87,7 +87,7 @@ function created(r) { toast.success(r.created === false ? `${r.login} 已存在�
     <UserDrawer v-model:open="drawer" :stations="stations" :role-names="roleNames" @saved="created" />
     <GrantDialog :open="!!grantFor" :user="grantFor" :stations="stations" :role-names="roleNames" @update:open="(o) => !o && (grantFor = null)" @saved="toast.success('已追加授权'); load()" />
     <ExpiryDialog :open="!!expiryFor" :user="expiryFor?.user" :grant="expiryFor?.grant" @update:open="(o) => !o && (expiryFor = null)" @saved="(t) => { toast.success(t); load() }" />
-    <ConfirmDanger v-model:open="dz.open" :title="dzText.title" :description="dzText.desc" :expect="dz.user?.login || ''" expect-label="登录名"
+    <ConfirmDanger v-model:open="dz.open" @confirm="confirm" :title="dzText.title" :description="dzText.desc" :expect="dz.user?.login || ''" expect-label="登录名"
       :confirm-text="dzText.ok" :busy="dz.busy" :error="dz.error" :blocked="dz.kind === 'reset' && dz.password.length < 8">
       <label v-if="dz.kind === 'reset'" class="mb-2 flex flex-col gap-1.5">新密码（至少 8 位）<Input v-model="dz.password" class="font-mono" autocomplete="off" data-testid="reset-password" /></label>
     </ConfirmDanger>

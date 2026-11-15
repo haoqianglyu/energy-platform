@@ -137,7 +137,7 @@ def login(body: LoginBody, request: Request):
                             headers={"Retry-After": str(wait)})
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
-                      "WHERE login = %s AND status = 'active'", (uname,)).fetchone()
+                      "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
         ok = auth.verify_password(r[4] if r else None, body.password)
         if not ok:
             limiter.fail(*keys)
@@ -216,7 +216,13 @@ def change_password(body: PasswordBody, request: Request):
         raise HTTPException(400, "old password incorrect")
     pw_hash = auth.hash_password(body.new_password)
     with pool.connection() as c, c.transaction():
-        c.execute("UPDATE users SET password_hash = %s WHERE id = %s", (pw_hash, user["id"]))
+        # 只在哈希仍是刚才验过的那个、当前会话仍有效时才改（防止与管理员重置并发时覆盖新密码）
+        upd = c.execute("UPDATE users SET password_hash = %s WHERE id = %s AND password_hash = %s AND status = 'active' "
+                        "AND EXISTS (SELECT 1 FROM auth_session WHERE user_id = %s AND token_hash = %s AND expires_at > now())",
+                        (pw_hash, user["id"], r[0], user["id"],
+                         auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
+        if upd != 1:
+            raise HTTPException(409, "password changed concurrently, please sign in again")
         killed = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash <> %s",
                            (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
         audit_mod.audit(c, request, "auth.password", "user", user["id"], {"sessions_revoked": killed},
