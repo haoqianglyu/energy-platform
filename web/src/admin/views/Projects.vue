@@ -109,8 +109,8 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
     <div v-if="remind.length" class="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="license-remind">
       <span class="text-muted-foreground">年费许可：</span>
       <button v-for="r in remind" :key="r.k" type="button" :data-testid="`remind-${r.k}`" class="rounded-md px-1.5 py-0.5 underline-offset-4 hover:underline"
-        :class="[{ expiring: 'text-[var(--ui-warning-ink)]', grace: 'text-[color-mix(in_oklab,var(--ui-warning)_45%,var(--ui-destructive))]', suspended: 'text-destructive' }[r.k], fLic.size === 1 && fLic.has(r.k) && 'bg-accent']"
-        @click="only(r.k)">{{ r.n }} 个{{ LIC_LABEL[r.k] }}</button>
+        :class="[{ expiring: 'text-[var(--ui-warning-ink)]', grace: 'text-[var(--ui-orange-ink)]', suspended: 'text-destructive' }[r.k], fLic.size === 1 && fLic.has(r.k) && 'bg-accent']"
+        @click="only(r.k)">{{ LIC_LABEL[r.k] }} {{ r.n }} 个</button>
     </div>
 
     <div class="overflow-x-auto rounded-lg border">

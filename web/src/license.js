@@ -4,22 +4,22 @@
 export const LIC_LABEL = { active: '正常', expiring: '30 天内到期', grace: '宽限期', suspended: '已停服', archive_due: '待归档', internal: '内部' }
 export const LIC_KEYS = ['active', 'expiring', 'grace', 'suspended', 'archive_due', 'internal']
 export const licKey = (l) => (!l ? null : l.kind === 'internal' ? 'internal' : l.state)
-// 正常 = 中性，到期 = 暖色，宽限 = 橙（warning 与 destructive 混合，仍只用 --ui-* token），停服 = 红，内部 = 灰
-const ORANGE = 'color-mix(in_oklab,var(--ui-warning)_45%,var(--ui-destructive))'
+// 正常 = 中性，到期 = 暖色，宽限 = 橙（--ui-orange，深浅色各一值，与停服红拉开），停服 = 红，内部 = 灰
+// 类名必须写成完整字面量（不能用模板插值），tailwind.css 用 @source 扫描本文件
 export const LIC_BADGE = {
   active: 'text-foreground',
   expiring: 'border-[var(--ui-warning)]/50 bg-[var(--ui-warning)]/10 text-[var(--ui-warning-ink)]',
-  grace: `border-[${ORANGE}]/50 bg-[${ORANGE}]/12 text-[${ORANGE}]`,
+  grace: 'border-[var(--ui-orange)]/50 bg-[var(--ui-orange)]/12 text-[var(--ui-orange-ink)]',
   suspended: 'border-destructive/50 bg-destructive/10 text-destructive',
   archive_due: 'border-destructive/40 text-destructive',
   internal: 'border-dashed text-muted-foreground',
 }
-export const LIC_DOT = { active: 'bg-muted-foreground/60', expiring: 'bg-[var(--ui-warning)]', grace: `bg-[${ORANGE}]`, suspended: 'bg-destructive', archive_due: 'bg-destructive', internal: 'bg-muted-foreground/40' }
+export const LIC_DOT = { active: 'bg-muted-foreground/60', expiring: 'bg-[var(--ui-warning)]', grace: 'bg-[var(--ui-orange)]', suspended: 'bg-destructive', archive_due: 'bg-destructive', internal: 'bg-muted-foreground/40' }
 
 export const BANNER_TONE = {
   notice: 'border-[var(--ui-warning)]/35 bg-[var(--ui-warning)]/6 text-foreground [&_svg]:text-[var(--ui-warning-ink)]',
   urgent: 'border-[var(--ui-warning)]/70 bg-[var(--ui-warning)]/16 text-[var(--ui-warning-ink)]',
-  grace: `border-[${ORANGE}]/55 bg-[${ORANGE}]/12 text-[${ORANGE}]`,
+  grace: 'border-[var(--ui-orange)]/55 bg-[var(--ui-orange)]/12 text-[var(--ui-orange-ink)]',
   suspended: 'border-destructive/50 bg-destructive/10 text-destructive',
 }
 export const SUSPENDED_TEXT = '服务已到期，数据仍在采集，续费后立即恢复'
@@ -55,7 +55,7 @@ export function bannerFor(l, roles = []) {
   if (l.state === 'grace') return { tone: 'grace', title: '年费许可已到期，处于宽限期',
     text: `许可已于 ${end} 到期，宽限期到 ${addDays(end, GRACE_DAYS)}。之后报告和 AI 分析会暂停，实时数据和告警照常。` }
   if (l.state === 'suspended' || l.state === 'archive_due') return { tone: 'suspended', title: '服务已到期',
-    text: `${SUSPENDED_TEXT}。报告和 AI 分析已暂停，实时数据、历史和告警照常。` }
+    text: '数据仍在采集，续费后立即恢复。报告和 AI 分析已暂停，实时数据、历史和告警照常。' }
   return null
 }
 export const isLicenseSuspended = (e) => e?.code === 'license_suspended'
