@@ -51,6 +51,7 @@ services:
       - ./deploy/db/init/99f-project.sql:/docker-entrypoint-initdb.d/99f-project.sql:ro    # 项目报备与审核
       - ./deploy/db/init/99g-license.sql:/docker-entrypoint-initdb.d/99g-license.sql:ro    # 年费许可
       - ./deploy/db/init/99h-retention.sql:/docker-entrypoint-initdb.d/99h-retention.sql:ro    # 按客户数据保留天数
+      - ./deploy/db/init/99i-telemetry-retention.sql:/docker-entrypoint-initdb.d/99i-telemetry-retention.sql:ro    # 保留 / 压缩 / 1h·1d 聚合 / 重排
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

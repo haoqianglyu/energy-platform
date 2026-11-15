@@ -1209,21 +1209,29 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
                 "SELECT (extract(epoch FROM t) * 1000)::bigint, CASE WHEN count(v) = %(n)s THEN sum(v) END "
                 "FROM s GROUP BY t ORDER BY t", {"ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
         return [[t, v, None, None, None] for t, v in rows]
+    # 聚合源：≥ 1 天格查 telemetry_1d，≥ 1 h 格查 telemetry_1h（> 10 天 / > 180 天），否则 telemetry_1m；
+    # 1m 只留 25 个月，更早的窗口改查 1h。grain = 源表一格的秒数（有效时长 = 有数据的格数 × grain）
+    if bucket >= 86400:
+        tbl, grain = "telemetry_1d", 86400
+    elif bucket >= 3600 or t0 < datetime.now(timezone.utc) - timedelta(days=760):
+        tbl, grain = "telemetry_1h", 3600
+    else:
+        tbl, grain = "telemetry_1m", 60
     if n == 1:
         rows = c.execute(
             "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, "
             "  sum(avg * n_good) / nullif(sum(n_good), 0), min(min), max(max), count(*) FILTER (WHERE n_good > 0) "
-            "FROM telemetry_1m WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
+            f"FROM {tbl} WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
             {"b": bucket, "id": pt["ids"][0], "t0": t0, "t1": t1}).fetchall()
         # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
     # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
-    return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * 60)] for t, v, lo, hi, k in rows]
+    return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
     rows = c.execute(
         "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
-        "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+        f"  FROM {tbl} WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
         "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
-    return [[t, v, None, None, float(k) * 60] for t, v, k in rows]
+    return [[t, v, None, None, float(k) * grain] for t, v, k in rows]
 
 
 def _round(v, unit):
@@ -1269,7 +1277,7 @@ def _parse_range(range_: str | None, start: int | None, end: int | None) -> tupl
     if t1 <= t0:
         raise HTTPException(400, "end must be after start (and start must be in the past)")
     if (t1 - t0).total_seconds() > monitor.MAX_RANGE_S:
-        raise HTTPException(400, "range too long (max 90 days)")
+        raise HTTPException(400, f"range too long (max {monitor.MAX_RANGE_S // 86400} days)")
     return t0, t1
 
 
@@ -1278,7 +1286,7 @@ def history(st: StationDep, points: str = Query(..., description="逗号分隔�
             range: str | None = Query(None, pattern="^(10m|1h|24h|7d|30d)$"),  # noqa: A002
             start: int | None = Query(None, description="ms"), end: int | None = Query(None, description="ms"),
             bucket: int | None = Query(None, description="可选：要求更粗的粒度（秒，60/300/900/3600），只会变粗不会变细；手机 24 h 用 300")):
-    """历史曲线：按范围自动选粒度（≤ 2 h 原始；≤ 2 天 1 min；≤ 10 天 15 min；更长 1 h），> 2 h 一律查 telemetry_1m 连续聚合。
+    """历史曲线：按范围自动选粒度（≤ 2 h 原始；≤ 2 天 1 min；≤ 10 天 15 min；≤ 180 天 1 h；更长 1 天），> 2 h 查连续聚合（1m / 1h / 1d）。
     data = [[ms, 均值, 最小, 最大], ...]；缺数处插 [ms, null…] 断点，gaps = 缺数区间；虚拟总功率缺任一电表的格为 null。"""
     refs = [p.strip() for p in points.split(",") if p.strip()]
     if not refs or len(refs) > MAX_SERIES:
