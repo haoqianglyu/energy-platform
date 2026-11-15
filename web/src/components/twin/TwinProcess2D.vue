@@ -13,7 +13,7 @@ const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前，12px）
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
-import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d } from '../../twin/state.js'
+import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d, tw } from '../../twin/state.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 
 const props = defineProps({
@@ -53,7 +53,6 @@ const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
 }).filter((x) => x.n))
 const K = (kind) => kindShort(kind, simStation.value)
 const kw = (dev) => (dev.rated_kw ? `${dev.rated_kw} kW` : '')
-const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? px : px * 0.62), 0) // 文字宽度估算
 
 // 储气罐压力条（局部坐标，条高 H，中心 0）
 function tankBar(dev, d, H) {
