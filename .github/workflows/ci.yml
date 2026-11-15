@@ -9,7 +9,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # main 的 push 每次独立成组：同组排队中的运行会被新运行替换，直推那次 main-guard 就漏检了（Codex 二审）
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # main 的 push 不取消，否则被取消的那次 main-guard 会漏掉直推（Fable 审查）
 
 jobs:
