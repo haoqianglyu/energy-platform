@@ -20,6 +20,8 @@
 /* 已迁移：全局外框（顶栏）+ 总览页（2026-11） */
 @source "../components/kd";
 @source "../components/AppHeader.vue";
+@source "../components/MobileMenu.vue";
+@source "../components/MobileTabbar.vue";
 @source "../components/ai/AiBar.vue";
 @source "../components/twin/ProcessCard.vue";
 @source "../components/TrendPair.vue";
@@ -144,7 +146,8 @@
 }
 
 /* 新外框：整页底色跟 shadcn token（老页面的卡片仍用 themes.css 自己的 --panel） */
-.app { background: var(--ui-background); }
+/* 只给新样式总览换底色；旧内页保持 --page，等各自迁移时再换 */
+.app:has(main.ui-scope) { background: var(--ui-background); }
 .ui-scope { font-family: var(--ui-font-sans); }
 
 /* ---------- 作用域重置（Tailwind preflight 的必要子集） ----------

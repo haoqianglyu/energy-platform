@@ -313,7 +313,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <p v-if="siteDesc" class="mt-1.5 text-sm text-muted-foreground">{{ siteDesc }}</p>
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-2">
-        <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" role="status"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
+        <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
         <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
         <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
           <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"

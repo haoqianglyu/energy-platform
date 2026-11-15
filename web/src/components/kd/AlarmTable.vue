@@ -22,7 +22,8 @@ const STATUS = { active: '进行中', unacked: '已恢复 · 未确认', acked: 
 const q = ref('')
 const sevSel = ref(new Set())
 const stSel = ref(new Set())
-const statusOf = (a) => (a.acked ? 'acked' : a.active ? 'active' : 'unacked')
+// 仍在发生的告警即使已确认也算「进行中」（确认接口不改 active），与顶栏活动告警计数一致
+const statusOf = (a) => (a.active ? 'active' : a.acked ? 'acked' : 'unacked')
 const toggle = (r, k) => { const s = new Set(r.value); s.has(k) ? s.delete(k) : s.add(k); r.value = s }
 const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
@@ -77,6 +78,7 @@ const table = useTable({
   get data() { return filtered.value },
   columns,
   getRowId: (a) => String(a.id),
+  autoResetPageIndex: false, // 轮询每秒换数组，不能把翻页重置回第 1 页
   enableSortingRemoval: false, // 点表头只在升 / 降之间切换
   enableRowSelection: (row) => !row.original.acked,
   initialState: { pagination: { pageIndex: 0, pageSize: 8 }, sorting: [{ id: 'time', desc: true }], rowSelection: {} },

@@ -1,7 +1,7 @@
 <script setup>
 // 全局外框顶栏（shadcn 改版，设计稿 docs/design/shadcn/kanban.html）：品牌 + 站点切换 + 文字导航 + 右侧工具
 // 宽 ≤ 1300：站点 / 账号收进 MobileMenu；≤ 600：导航交给底栏 MobileTabbar
-import { computed } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Monitor, Sun, Moon, SunMoon, Bell, LogOut } from '@lucide/vue'
 import { navFor } from '../nav.js'
@@ -35,17 +35,27 @@ const uname = computed(() => user.value?.username || '')
 const roleText = computed(() => (user.value?.scopes || []).map((s) => `${s.role_name} · ${s.label}`).join('；'))
 const isOn = (n, isActive, isExactActive) => (n.path === '/' ? isExactActive : isActive)
 const goDisplay = () => router.push({ name: 'display', query: { station: stationId.value } })
+// 导航放不下（约 640–1000 宽）时右缘渐隐，提示可横滑；滑到底后去掉
+const navEl = ref(null)
+const navMore = ref(false)
+function navCheck() { const el = navEl.value; navMore.value = !!el && el.scrollWidth - el.clientWidth - el.scrollLeft > 1 }
+let ro
+onMounted(() => { ro = new ResizeObserver(navCheck); if (navEl.value) ro.observe(navEl.value); navCheck() })
+onBeforeUnmount(() => ro?.disconnect())
+watch(nav, () => nextTick(navCheck))
 async function doLogout() { await logout(); router.replace({ name: 'login' }) }
 </script>
 
 <template>
-  <header class="ui-scope relative z-20 flex h-14 min-w-0 shrink-0 items-center gap-4 border-b bg-background px-6 text-sm text-foreground max-[600px]:gap-2.5 max-[600px]:px-4">
+  <header class="ui-scope print:hidden relative z-20 flex h-14 min-w-0 shrink-0 items-center gap-4 border-b bg-background px-6 text-sm text-foreground max-[600px]:gap-2.5 max-[600px]:px-4">
     <router-link to="/" class="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[.02em]" :title="`${brand.name} ${brand.en} · ${brand.tagline}`">
       <BrandLogo :size="24" /><span>{{ brand.name }}</span>
     </router-link>
     <div class="h-4 w-px shrink-0 bg-border max-[1300px]:hidden" />
     <SiteSwitcher class="max-[1300px]:hidden" />
-    <nav class="ml-2 flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-[1300px]:ml-0 max-[600px]:hidden" aria-label="主导航">
+    <nav ref="navEl" @scroll.passive="navCheck"
+         :class="cn('ml-2 flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-[1300px]:ml-0 max-[600px]:hidden',
+                    navMore && '[mask-image:linear-gradient(to_right,#000_calc(100%-40px),transparent)]')" aria-label="主导航">
       <router-link v-for="n in nav" :key="n.name" v-slot="{ href, navigate, isActive, isExactActive }" :to="n.path" custom>
         <a :href="href" :aria-current="isOn(n, isActive, isExactActive) ? 'page' : undefined" @click="navigate"
            :class="cn('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors max-[1180px]:px-2',
