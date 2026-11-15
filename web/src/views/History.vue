@@ -16,6 +16,12 @@ import { cssVar } from '../format.js'
 import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst } from '../monitor.js'
 import { quickRange, bucketText, axisLabel as axisFmt } from '../ranges.js'
 import RangePicker from '../components/RangePicker.vue'
+import PageHeader from '../components/kd/PageHeader.vue'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
+import { ChevronRight, ChevronDown, X, Download, ListFilter } from '@lucide/vue'
+import { cn } from '@/lib/utils'
 
 echarts.use([LineChart, CustomChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, AxisPointerComponent, CanvasRenderer])
 
@@ -38,10 +44,15 @@ const el = ref(null)
 let chart = null, ro = null, gen = 0
 const narrowMq = window.matchMedia('(max-width:600px)')
 
-const PALETTE = ['--q-pressure', '--q-power', '--q-flow', '--unload', '--waste-leak', '--series-1']
+// 配色走 --ui-chart-*（明暗切换时 watch(theme) 重画）；第 6 条用前景色
+const PALETTE = ['--ui-chart-1', '--ui-chart-3', '--ui-chart-4', '--ui-chart-2', '--ui-chart-5', '--ui-foreground']
 const colorOf = (id) => cssVar(PALETTE[Math.max(0, selected.value.findIndex((s) => s.id === id)) % PALETTE.length])
 const swatch = (id) => `var(${PALETTE[Math.max(0, selected.value.findIndex((s) => s.id === id)) % PALETTE.length]})`
 
+const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.path?.slice(1) || [])
+const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
+const SEG = 'inline-flex h-[26px] items-center rounded-md px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors'
+const SEG_ON = 'bg-background text-foreground shadow-sm dark:bg-input/30'
 const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)
   return s ? s.path.slice(1).join(' / ') : ''
@@ -118,8 +129,8 @@ const units = computed(() => groupByUnit(series.value))
 const split = computed(() => mode.value === 'split' && units.value.length > 1)
 
 function tokens() {
-  return { ink2: cssVar('--ink-2'), muted: cssVar('--muted'), grid: cssVar('--gridline'), axis: cssVar('--axisline'),
-    mono: cssVar('--font-mono'), sans: cssVar('--font-sans'), gap: cssVar('--track'), panel: cssVar('--panel'), line: cssVar('--line'), ink1: cssVar('--ink-1') }
+  return { ink2: cssVar('--ui-muted-foreground'), muted: cssVar('--ui-muted-foreground'), grid: cssVar('--ui-chart-grid'), axis: cssVar('--ui-border'),
+    mono: cssVar('--ui-font-mono'), sans: cssVar('--ui-font-sans'), gap: cssVar('--ui-muted'), panel: cssVar('--ui-popover'), line: cssVar('--ui-border'), ink1: cssVar('--ui-popover-foreground') }
 }
 const axisTime = (ms, spanMs) => axisFmt(ms, spanMs)
 
@@ -229,74 +240,81 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
 </script>
 
 <template>
-  <main class="page">
-    <div class="pg-head">
-      <h1>历史曲线</h1><span class="pg-sub d-only">{{ stName }} · 北京时间</span><span class="sp"></span>
+  <main class="ui-scope mx-auto flex w-full max-w-[1600px] flex-col gap-4 px-6 pt-5 pb-8 max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-3">
+    <PageHeader :crumbs="crumbs" current="历史曲线" title="历史曲线" :desc="`${stName} · 北京时间`">
       <RangePicker v-model="rng" quick />
-      <button type="button" class="btn d-only" :disabled="!res" @click="exportCsv" :title="res ? `导出当前范围、当前粒度（${bucketText(res.bucket_s)}）的数据，时间为北京时间 +08:00，缺数留空` : ''">导出 CSV</button>
-    </div>
-    <div class="bar m-only">
-      <button type="button" class="btn" style="flex:1" @click="drawer = true">测点（已选 {{ selected.length }}）▾</button>
-      <button type="button" class="btn" :disabled="!res" @click="exportCsv">导出 CSV</button>
+      <Button variant="outline" size="sm" class="max-[600px]:hidden" :disabled="!res" :title="res ? `导出当前范围、当前粒度（${bucketText(res.bucket_s)}）的数据，时间为北京时间 +08:00，缺数留空` : ''" @click="exportCsv"><Download />导出 CSV</Button>
+    </PageHeader>
+    <div class="hidden gap-2 max-[1100px]:flex">
+      <Button variant="outline" class="h-10 flex-1 justify-between" aria-haspopup="dialog" @click="drawer = true"><span class="inline-flex items-center gap-2"><ListFilter />测点</span><span class="text-muted-foreground">已选 {{ selected.length }} / 6</span></Button>
+      <Button variant="outline" class="h-10 min-[601px]:hidden" :disabled="!res" @click="exportCsv"><Download />导出 CSV</Button>
     </div>
 
-    <div class="hist">
-      <section class="panel d-only" aria-label="测点">
-        <div class="ph"><h2>测点</h2><span class="ph-sub">已选 {{ selected.length }} / 6 · 最多 2 种单位</span></div>
-        <input v-model="search" class="sel pk-search" placeholder="搜索测点 / 设备" aria-label="搜索测点">
-        <div class="picker">
+    <div class="grid grid-cols-[290px_minmax(0,1fr)] items-start gap-4 max-[1100px]:grid-cols-1">
+      <section :class="cn(CARD, 'sticky top-4 p-4 max-[1100px]:hidden')" aria-label="测点">
+        <div class="mb-3 flex items-baseline gap-2"><h2 class="text-[15px] font-semibold">测点</h2><span class="text-xs text-muted-foreground">已选 {{ selected.length }} / 6 · 最多 2 种单位</span></div>
+        <Input v-model="search" placeholder="搜索测点 / 设备" aria-label="搜索测点" class="h-8 text-base sm:text-[13px]" />
+        <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1">
           <template v-for="g in filtered" :key="g.device">
-            <button type="button" class="dv" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">{{ open.has(g.device) || search ? '▾' : '▸' }} {{ g.name }}<small>{{ g.type_name }}</small></button>
+            <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
-              <label v-for="p in g.points" :key="p.id" :class="{ on: isOn(p.id), dis: !isOn(p.id) && why(p) }" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
-                <input type="checkbox" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
-                <span v-if="isOn(p.id)" class="sw" :style="{ background: swatch(p.id) }"></span>{{ p.name }}<small>{{ p.unit || '—' }}</small>
+              <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
+                <input type="checkbox" class="size-3.5 shrink-0 accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
+                <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
             </template>
           </template>
         </div>
       </section>
 
-      <section class="panel">
-        <div class="ph"><h2>{{ stName }}</h2><span class="ph-sub" v-if="res">{{ cst(res.start_ms).slice(0, 16) }} – {{ cst(res.end_ms).slice(0, 16) }}</span>
-          <span v-if="units.length > 1" class="seg" role="group" aria-label="多单位显示"><button type="button" :class="{ on: mode === 'split' }" @click="mode = 'split'">分栏</button><button type="button" :class="{ on: mode === 'overlay' }" @click="mode = 'overlay'">叠加双轴</button></span></div>
-        <div class="bar" style="margin-bottom:6px">
-          <div class="legend">
-            <span v-for="s in selected" :key="s.id"><i :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} {{ s.unit }}
-              <button type="button" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)">×</button></span>
-          </div><span class="sp"></span>
-          <span v-if="res" class="agg">聚合 <b>{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
+      <section :class="cn(CARD, 'min-w-0 p-5 max-[600px]:p-3.5')">
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2"><h2 class="text-[15px] font-semibold">{{ stName }}</h2><span v-if="res" class="font-mono text-xs text-muted-foreground tabular-nums">{{ cst(res.start_ms).slice(0, 16) }} – {{ cst(res.end_ms).slice(0, 16) }}</span>
+          <span v-if="units.length > 1" class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="多单位显示">
+            <button v-for="[k, l] in [['split', '分栏'], ['overlay', '叠加双轴']]" :key="k" type="button" :aria-pressed="mode === k" :class="cn(SEG, mode === k ? SEG_ON : 'hover:text-foreground')" @click="mode = k">{{ l }}</button></span></div>
+        <div class="mt-3 mb-1.5 flex flex-wrap items-center gap-2">
+          <span v-for="s in selected" :key="s.id" class="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/30"><i class="h-[3px] w-3 rounded-full" :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} <span class="text-muted-foreground">{{ s.unit }}</span>
+            <button type="button" class="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button></span>
+          <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
         </div>
-        <div v-if="err" class="err-line" role="alert">{{ err }}</div>
-        <div v-if="!selected.length" class="hist-empty">在左侧选择测点（最多 6 条）</div>
-        <div v-show="selected.length" ref="el" class="hchart" :class="{ two: split }" role="img" :aria-label="`历史曲线：${selected.map((s) => s.name).join('、')}`"></div>
-        <div v-if="res && series.length" class="statrow">
-          <div v-for="s in series" :key="s.id"><i :style="{ background: swatch(s.id) }"></i>{{ s.name }} 最小 / 均值 / 最大{{ res.bucket_s ? '（最小 / 最大为区间内原始极值）' : '' }}
-            <b>{{ fmtNum(statsOf(s).min, s.unit) }} / {{ fmtNum(statsOf(s).avg, s.unit) }} / {{ fmtNum(statsOf(s).max, s.unit) }} {{ s.unit }}</b>
-            <template v-if="statsOf(s).kwh != null">区间电量 <b>{{ fmtNum(statsOf(s).kwh, 'kWh') }} kWh</b></template></div>
-          <div v-if="coverage">数据完整率<b>{{ coverage.pct.toFixed(1) }} %</b>{{ coverage.gap > 0 ? `缺 ${fmtAge(coverage.gap / 1000)}` : '' }}</div>
+        <div v-if="err" class="my-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive" role="alert">{{ err }}</div>
+        <div v-if="!selected.length" class="flex min-h-[300px] items-center justify-center text-muted-foreground">在左侧选择测点（最多 6 条）</div>
+        <div v-show="selected.length" ref="el" :class="split ? 'h-[480px] max-[600px]:h-[420px]' : 'h-[420px] max-[600px]:h-[300px]'" role="img" :aria-label="`历史曲线：${selected.map((s) => s.name).join('、')}`"></div>
+        <div v-if="res && series.length" class="mt-3 grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] overflow-hidden rounded-lg border" aria-label="统计">
+          <div v-for="s in series" :key="s.id" class="-mr-px -mb-px flex flex-col gap-0.5 border-r border-b px-3.5 py-2.5">
+            <small class="flex items-center gap-1.5 text-xs text-muted-foreground"><i class="h-[3px] w-3 rounded-full" :style="{ background: swatch(s.id) }"></i>{{ s.name }} · 最小 / 均值 / 最大</small>
+            <span class="font-mono text-[15px] font-medium tabular-nums">{{ fmtNum(statsOf(s).min, s.unit) }} / {{ fmtNum(statsOf(s).avg, s.unit) }} / {{ fmtNum(statsOf(s).max, s.unit) }} <span class="text-xs font-normal text-muted-foreground">{{ s.unit }}</span></span>
+            <small v-if="statsOf(s).kwh != null" class="text-xs text-muted-foreground">区间电量 <b class="font-mono font-medium text-foreground tabular-nums">{{ fmtNum(statsOf(s).kwh, 'kWh') }} kWh</b></small>
+          </div>
+          <div v-if="coverage" class="-mr-px -mb-px flex flex-col gap-0.5 border-r border-b px-3.5 py-2.5">
+            <small class="text-xs text-muted-foreground">数据完整率</small>
+            <span class="font-mono text-[15px] font-medium tabular-nums">{{ coverage.pct.toFixed(1) }} %</span>
+            <small v-if="coverage.gap > 0" class="text-xs text-muted-foreground">缺 {{ fmtAge(coverage.gap / 1000) }}</small>
+          </div>
         </div>
-        <p class="note" style="margin-top:8px">聚合随范围自动选：≤ 2 h 原始值，≤ 2 天每 1 分钟平均（手机上 24 h 用每 5 分钟平均），≤ 10 天每 15 分钟平均，更长每 1 小时平均（大范围查 1 分钟预聚合，不拉原始数据）。无数据的时段曲线断开、灰底标时长，不连线、不补 0。全站总功率 = 各电表之和，某一时刻缺任一块表就留空。区间电量 = 功率对时间积分（估算，以电能表为准）。</p>
+        <p v-if="res?.bucket_s" class="mt-2 text-xs text-muted-foreground">最小 / 最大为区间内原始极值。</p>
+        <p class="mt-2 text-xs leading-relaxed text-muted-foreground">聚合随范围自动选：≤ 2 h 原始值，≤ 2 天每 1 分钟平均（手机上 24 h 用每 5 分钟平均），≤ 10 天每 15 分钟平均，更长每 1 小时平均（大范围查 1 分钟预聚合，不拉原始数据）。无数据的时段曲线断开、灰底标时长，不连线、不补 0。全站总功率 = 各电表之和，某一时刻缺任一块表就留空。区间电量 = 功率对时间积分（估算，以电能表为准）。</p>
       </section>
     </div>
 
-    <template v-if="drawer">
-      <div class="drawer-bg" @click="drawer = false"></div>
-      <div class="drawer" role="dialog" aria-label="选择测点">
-        <div class="bar" style="margin-bottom:8px"><b>测点</b><span class="pg-sub">已选 {{ selected.length }} / 6 · 最多 2 种单位</span><span class="sp"></span><button type="button" class="btn" @click="drawer = false">完成</button></div>
-        <input v-model="search" class="sel pk-search" placeholder="搜索测点 / 设备">
-        <div class="picker">
+    <Sheet v-model:open="drawer">
+      <SheetContent side="bottom" class="ui-scope max-h-[85vh] gap-0 rounded-t-xl p-4">
+        <SheetHeader class="p-0 pb-3"><SheetTitle>测点</SheetTitle><SheetDescription>已选 {{ selected.length }} / 6 · 最多 2 种单位</SheetDescription></SheetHeader>
+        <Input v-model="search" placeholder="搜索测点 / 设备" aria-label="搜索测点" class="h-8 text-base sm:text-[13px]" />
+        <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1 max-h-[55vh]">
           <template v-for="g in filtered" :key="g.device">
-            <button type="button" class="dv" @click="toggleGroup(g.device)">{{ open.has(g.device) || search ? '▾' : '▸' }} {{ g.name }}<small>{{ g.type_name }}</small></button>
+            <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
-              <label v-for="p in g.points" :key="p.id" :class="{ on: isOn(p.id), dis: !isOn(p.id) && why(p) }">
-                <input type="checkbox" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
-                <span v-if="isOn(p.id)" class="sw" :style="{ background: swatch(p.id) }"></span>{{ p.name }}<small>{{ p.unit || '—' }}</small>
+              <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
+                <input type="checkbox" class="size-3.5 shrink-0 accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
+                <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
             </template>
           </template>
         </div>
-      </div>
-    </template>
+        <Button class="mt-3 h-10" @click="drawer = false">完成</Button>
+      </SheetContent>
+    </Sheet>
   </main>
 </template>
