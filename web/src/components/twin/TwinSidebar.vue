@@ -303,7 +303,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
       <section v-if="chartPoint" class="tws-sec">
         <h3>{{ rangeTitle }} · {{ chartPoint.label }}<KindBadge kind="measured" /></h3>
-        <div class="tws-rng"><RangePicker v-model="rng" compact /><span class="tws-agg">{{ aggText }}</span></div>
+        <div class="tws-rng"><RangePicker v-model="rng" compact inline /><span class="tws-agg">{{ aggText }}</span></div>
         <div v-show="!boolBar" class="tws-chart-wrap"><div ref="el" class="tws-chart"></div><div v-if="empty" class="tws-empty">暂无数据</div></div>
         <div v-if="boolBar" class="tws-bool">
           <div class="tws-bool-bar" role="img" :aria-label="`${chartPoint.label}状态时间条`" @mouseleave="boolTip = null">
