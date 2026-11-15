@@ -774,3 +774,60 @@ class ProjectsDbTest(AdminDbTest):
 for _name in dir(AdminDbTest):   # 第 5 段的用例不在这里重跑（本类各用例留下的审计行会干扰按行比对的范围测试）
     if _name.startswith("test_") and _name not in ProjectsDbTest.__dict__:
         setattr(ProjectsDbTest, _name, None)
+
+
+class LedgerDbTest(AdminDbTest):
+    """第 15 段：99h-retention.sql + 设备台账 / 网关状态只读列表 + 改保留天数。"""
+    test_six_roles_audit_scope = None   # 基类这条按固定 target_id 播种审计行（只追加表），同库重跑会撞上一次的行
+
+    def ids(self, who, path, key):
+        r = self.req(who, "GET", path)
+        self.assertEqual(r.status_code, 200, f"{who} {path}: {r.text}")
+        return {x["project"]["id"] for x in r.json()[key]}, r.json()
+
+    def test_devices_gateways_scope(self):
+        projects = {who: {p["id"] for p in self.req(who, "GET", "/api/admin/projects").json()["projects"]} for who in SIX}
+        all_dev, _ = self.ids("platform-admin", "/api/admin/devices", "devices")
+        self.assertTrue(all_dev)
+        for who in SIX:
+            for path, key in (("/api/admin/devices", "devices"), ("/api/admin/gateways", "gateways")):
+                seen, body = self.ids(who, path, key)
+                self.assertLessEqual(seen, projects[who], f"{who} {path} 越出项目范围")
+                for x in body[key]:
+                    self.assertNotIn("config", x)
+                    self.assertNotIn("token", x)
+            for m in ("POST", "PUT", "DELETE"):   # 一期没有任何写接口
+                self.assertIn(self.req(who, m, "/api/admin/devices").status_code, (403, 404, 405))   # 403 = 写请求来源校验先拦
+        _, body = self.ids("platform-admin", "/api/admin/devices?kind=meter", "devices")
+        self.assertTrue(all(d["kind"] == "meter" for d in body["devices"]))
+        _, g = self.ids("platform-admin", "/api/admin/gateways", "gateways")
+        self.assertEqual(sum(g["counts"].values()), len(g["gateways"]))
+        self.assertTrue(all(x["status"] in ("online", "offline", "pending") for x in g["gateways"]))
+        _, off = self.ids("platform-admin", "/api/admin/gateways?status=offline", "gateways")
+        self.assertEqual(len(off["gateways"]), g["counts"]["offline"])
+        sid = next(iter(projects["viewer"]))
+        seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={sid}", "devices")
+        self.assertLessEqual(seen, {sid})
+        other = next(iter(all_dev - projects["viewer"]), None)
+        if other is not None:   # 带别人的 station_id 也只得到空列表（范围先过滤）
+            seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={other}", "devices")
+            self.assertEqual(seen, set())
+
+    def test_retention(self):
+        st = self.su.execute("SELECT s.id, s.code, s.tenant_id FROM station s ORDER BY s.id LIMIT 1").fetchone()
+        try:
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/projects/{st[0]}").json()["retention_days"], 90)
+            url = f"/api/admin/projects/{st[0]}/retention"
+            for who in ("agent_demo", "demo-admin", "lab", "demo-operator", "viewer"):
+                self.assertEqual(self.req(who, "PATCH", url, json={"days": 180, "confirm": st[1]}).status_code, 403, who)
+            self.assertEqual(self.req("platform-admin", "PATCH", url, json={"days": 180}).status_code, 400)
+            self.assertEqual(self.req("platform-admin", "PATCH", url, json={"days": 89, "confirm": st[1]}).status_code, 422)
+            r = self.req("platform-admin", "PATCH", url, json={"days": 180, "confirm": st[1]})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["retention_days"], 180)
+            a = self.last_audit("tenant.retention")
+            self.assertEqual((a[8], a[9], a[10]["from_days"], a[10]["to_days"]), (st[0], st[2], 90, 180))
+            with self.assertRaises(self.psycopg.errors.CheckViolation):
+                self.su.execute("UPDATE tenant SET raw_retention_days = 30 WHERE id = %s", (st[2],))
+        finally:
+            self.su.execute("UPDATE tenant SET raw_retention_days = 90 WHERE id = %s", (st[2],))

@@ -31,6 +31,9 @@ GET    /api/admin/licenses[?state=]          年费许可（第 13 段）：每�
 GET    /api/admin/projects/{id}/license       当前许可；平台 / 代理商另带历史（每次续费 / 改期一行）
 POST   /api/admin/projects/{id}/license/renew    续费（平台）：body {"starts_on", "ends_on", "note"?, "confirm": 站码}，追加一行 paid
 POST   /api/admin/projects/{id}/license/end-date 改到期日（平台）：body {"ends_on", "note"?, "confirm": 站码}，追加一行（起始日沿用）
+GET    /api/admin/devices[?station_id=&kind=]   设备台账（第 15 段）：按能力表「设备台账」分范围，全部只读；字段按细则 6
+GET    /api/admin/gateways[?station_id=&status=] 网关状态：在线 / 离线 / 接入中 + 最后上报时间（在线口径同 api._gateway_ages）
+PATCH  /api/admin/projects/{id}/retention     改所属客户的原始数据保留天数（平台）：body {"days" ≥ 90, "confirm": 站码}；审计 tenant.retention
 GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
 权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
@@ -1040,7 +1043,7 @@ SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address)
        (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
         WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
        (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
-       l.license_id, l.kind, l.starts_on, l.ends_on, l.note
+       l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days
 FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
 LEFT JOIN station_license_state l ON l.station_id = s.id
 """
@@ -1055,6 +1058,7 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
     d["license"] = license.info(license.today(), _lic(r), customer=sc.kind not in ("platform", "agent"))
+    d["retention_days"] = r[23]   # 所属客户的原始数据保留天数（细则 5：客户侧也能看，只读）
     return d
 
 
@@ -1227,3 +1231,92 @@ def license_renew(station_id: int, body: RenewBody, request: Request):
 @router.post("/api/admin/projects/{station_id}/license/end-date")
 def license_end_date(station_id: int, body: EndDateBody, request: Request):
     return _license_append(request, station_id, "license.set_end", None, body.ends_on, body.note, body.confirm)
+
+
+# ---------------- 设备台账 / 网关状态（第 15 段）：所有角色只读（细则 1），客户侧字段同看板（细则 6），不出连接参数 / 配置 ----------------
+
+DEVICE_KINDS = {"compressor": "空压机", "meter": "电表", "ai_module": "模拟量模块", "sensor": "传感器", "other": "其他"}
+
+
+def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None) -> None:
+    if sc.station_ids is not None:
+        cond.append("s.id = ANY(%s)")
+        args.append(list(sc.station_ids))
+    if station_id is not None:
+        cond.append("s.id = %s")
+        args.append(station_id)
+
+
+@router.get("/api/admin/devices")
+def devices_list(request: Request, station_id: int | None = Query(None), kind: str | None = Query(None)):
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope("devices")
+        cond, args = [], []
+        _scoped(sc, cond, args, station_id)
+        if kind:
+            cond.append("d.kind = %s")
+            args.append(kind)
+        # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空
+        rows = c.execute(
+            "SELECT d.id, d.code, d.name, d.kind, d.model, g.id, g.name, s.id, s.code, s.name, t.name, "
+            "(SELECT count(*) FROM point p WHERE p.device_id = d.id), "
+            "(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT x.time FROM telemetry x WHERE x.point_id = p.id "
+            "  AND x.time > now() - interval '7 days' ORDER BY x.time DESC LIMIT 1) lt WHERE p.device_id = d.id) "
+            "FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id "
+            "LEFT JOIN gateway g ON g.id = d.gateway_id " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
+    rows.sort(key=lambda r: (A.station_sort_key(r[8], r[7]), r[0]))
+    return {"devices": [{"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
+                         "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
+                         "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
+                         "points": r[11], "last_data_at": _iso(r[12])} for r in rows]}
+
+
+@router.get("/api/admin/gateways")
+def gateways_list(request: Request, station_id: int | None = Query(None),
+                  status: str | None = Query(None, description="online | offline | pending")):
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope("gateways")
+        cond, args = [], []
+        _scoped(sc, cond, args, station_id)
+        # 在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S；站还没有已接通的测点 = 接入中
+        rows = c.execute(
+            f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, {A.PENDING_SQL}, lb.t, extract(epoch FROM now() - lb.t), "
+            "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id) "
+            "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
+            "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
+            "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
+    rows.sort(key=lambda r: (A.station_sort_key(r[3], r[2]), r[0]))
+    out = [{"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]}, "tenant_name": r[5],
+            "status": "pending" if r[6] else ("online" if r[8] is not None and r[8] < A.monitor.STALE_MIN_S else "offline"),
+            "last_seen_at": _iso(r[7]), "devices": r[9]} for r in rows]
+    counts = {k: sum(1 for g in out if g["status"] == k) for k in ("online", "offline", "pending")}
+    if status:
+        out = [g for g in out if g["status"] == status]
+    return {"gateways": out, "counts": counts, "stale_s": A.monitor.STALE_MIN_S}
+
+
+class RetentionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: int = Field(ge=90, le=3650)
+    confirm: str | None = None
+
+
+@router.patch("/api/admin/projects/{station_id}/retention")
+def project_retention(station_id: int, body: RetentionBody, request: Request):
+    """改项目所属客户（租户）的原始数据保留天数：只有平台管理员，≥ 90，body {"days", "confirm": 站码}。同客户的其他项目一起生效。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        with c.transaction():
+            r = c.execute("SELECT s.code, s.tenant_id, t.raw_retention_days, s.agent_id FROM station s JOIN tenant t ON t.id = s.tenant_id "
+                          "WHERE s.id = %s FOR UPDATE OF t", (station_id,)).fetchone()
+            if r is None:
+                raise HTTPException(404, f"project {station_id} not found")
+            if body.confirm != r[0]:
+                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+            if body.days != r[2]:
+                c.execute("UPDATE tenant SET raw_retention_days = %s WHERE id = %s", (body.days, r[1]))
+                audit(c, request, "tenant.retention", "tenant", None,
+                      {"station_code": r[0], "tenant_id": r[1], "from_days": r[2], "to_days": body.days},
+                      station_id=station_id, tenant_id=r[1], agent_id=r[3], principal=P)
+        return _load_project(c, P, P.require_admin_scope("projects"), station_id)
