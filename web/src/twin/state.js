@@ -84,6 +84,20 @@ export function maskStale(live, ageMs) {
  * 时间序列断点：相邻两点间隔 > maxGapMs（或该点为 null）→ 在中间插一个 null，曲线断开而不是连成直线 / 掉到 0；
  * 同时返回断点区间（画灰底）。data: [[t, v], ...]，t 毫秒，按时间升序。
  */
+/**
+ * 曲线实际点距（秒）：取「接口声明的聚合粒度」和「相邻点时间差中位数」的较大者。
+ * LoRa / 环境传感器 10–60 s 才报一次，1 h 窗口按 2 s 分桶时每桶最多一个点；若按 2 s 判断断档，
+ * 每两个点之间都会被插空值，孤立点画不出线（11-15 侧栏空图）。1 s 高频测点中位数 = 粒度，不受影响。
+ */
+export function sampleStepS(data, intervalS = 0) {
+  const dts = []
+  for (let i = 1; i < (data?.length || 0); i++) { const d = data[i][0] - data[i - 1][0]; if (d > 0) dts.push(d) }
+  if (!dts.length) return intervalS || 0
+  dts.sort((a, b) => a - b)
+  const med = Math.round(dts[dts.length >> 1] / 1000)
+  return Math.max(intervalS || 0, med)
+}
+
 export function withGaps(data, maxGapMs) {
   const out = [], gaps = []
   let gapStart = null

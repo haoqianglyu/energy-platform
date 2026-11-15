@@ -1,7 +1,7 @@
 <script setup>
 // 总览页「工艺流程 · 实时」卡片（shadcn 外观）：2D 工艺图 / 3D 孪生切换（机组的加载率 / 加卸载次数等在点选侧边栏里）
 // 3D 只在桌面（≥ 1024 宽）且有 WebGL 时可选；three.js 单独分包，切到 3D 才加载；3D 出错自动退回 2D
-import { ref, computed, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { Layers, Box, ArrowUpRight } from '@lucide/vue'
 import { useTwin, webglAvailable } from '../../twin/useTwin.js'
 import { stationId } from '../../store.js'
@@ -16,6 +16,17 @@ const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
+// 侧栏是视口内 fixed 的右侧抽屉（手机 ≤600 是底部 Sheet，见 TwinSidebar 样式）：页面滚到哪都完整可见；
+// 滚动时跟随视口不关闭（边看曲线边对照工艺图是常见操作），换设备只换内容不跳位。
+// 非模态：不锁滚动；Esc / 点卡片外关闭（点工艺图里的其他设备 = 切换，不算外部）。
+const cardEl = ref(null)
+const onDocDown = (e) => { if (!e.target.closest?.('.tws') && !cardEl.value?.contains(e.target)) sel.value = null }
+const onDocKey = (e) => { if (e.key === 'Escape') sel.value = null }
+watch(sel, (v, o) => {
+  if (v && !o) { document.addEventListener('pointerdown', onDocDown, true); document.addEventListener('keydown', onDocKey) }
+  if (!v && o) { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey) }
+})
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onDocKey) })
 // 桌面（≥1024 宽）：工艺图不再缩小到 1:1 以下（12px 字就是屏幕 12px），站点设备多、放不下时卡片内横向滚动；
 // 手机 / 平板保持原来的行为（纵向图或等比缩放）
 const mq = window.matchMedia('(min-width:1024px)')
@@ -35,7 +46,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
 </script>
 
 <template>
-  <section class="rounded-xl border bg-card text-card-foreground shadow-xs">
+  <section ref="cardEl" class="rounded-xl border bg-card text-card-foreground shadow-xs">
     <div class="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 pt-4 max-[600px]:px-4">
       <div class="min-w-0">
         <h2 class="flex flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug">工艺流程
@@ -72,5 +83,5 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
 <style>
 .proc-err{flex-wrap:wrap}
 .proc-err button{padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:32px}
-.proc-side{position:absolute;top:0;right:0;z-index:5;max-height:min(600px,calc(100vh - 140px))}
+.proc-side{position:fixed;top:72px;right:16px;z-index:60;max-height:min(640px,calc(100vh - 92px))}
 </style>
