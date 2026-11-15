@@ -510,13 +510,3 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     </section>
   </main>
 </template>
-
-<style>
-/* 曲线卡里的老时间范围选择（RangePicker，历史页 / 侧栏共用）：总览里换成 shadcn 分段样式 */
-.kd-ov .rp .seg{height:32px;padding:3px;gap:0;flex-wrap:nowrap;border:0;border-radius:var(--ui-radius);background:var(--ui-muted)}
-.kd-ov .rp .seg button{display:inline-flex;align-items:center;min-height:0;height:100%;padding:0 9px;border-radius:calc(var(--ui-radius) - 2px);font-size:12.5px;font-weight:500;color:var(--ui-muted-foreground)}
-.kd-ov .rp .seg button:hover{color:var(--ui-foreground)}
-.kd-ov .rp .seg button.on{background:var(--ui-background);color:var(--ui-foreground);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
-:root[data-theme="dark"] .kd-ov .rp .seg button.on{background:color-mix(in srgb,var(--ui-input) 60%,transparent)}
-.kd-ov .rp-pop{background:var(--ui-popover);border-color:var(--ui-border);border-radius:var(--ui-radius)}
-</style>
