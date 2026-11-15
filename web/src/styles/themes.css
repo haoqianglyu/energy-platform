@@ -61,9 +61,6 @@
   [data-theme="dark"] .top{margin-bottom:12px}
   [data-theme="dark"] .site{border-left:0;padding-left:0;font-size:12px}
   [data-theme="dark"] .mc{padding:10px 12px}
-  [data-theme="dark"] .tabbar{background:var(--inset);border-top:1px solid var(--line)}
-  [data-theme="dark"] .tabbar>a{color:var(--muted)}
-  [data-theme="dark"] .tabbar>a.on{color:var(--ink-1);font-weight:600}
   [data-theme="dark"] .badge{background:var(--st-warn);color:#0b0b0b}
 }
 
@@ -124,8 +121,5 @@
   [data-theme="light"] .placeholder{padding:0 16px 16px}
   [data-theme="light"] .panel{padding:14px 16px}
   [data-theme="light"] .mc{padding:12px}
-  [data-theme="light"] .tabbar{background:rgba(255,255,255,.96);border-top:1px solid var(--line);backdrop-filter:blur(8px)}
-  [data-theme="light"] .tabbar>a{color:var(--muted)}
-  [data-theme="light"] .tabbar>a.on{color:var(--ink-1);font-weight:600}
   [data-theme="light"] .badge{background:var(--ink-1);color:#fff}
 }

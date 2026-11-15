@@ -165,7 +165,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 
         <!-- 通用卡片：配电箱 / 采集模块 / 树莓派 / LoRa 网关 / 插座 / 多读数传感器 -->
         <template v-if="x.card">
-          <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="5" />
+          <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="8" />
           <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
           <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(stLabel(x.v.label), 8))" :y="-x.n.h / 2 + 18" />
           <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(stLabel(x.v.label), 8) }}</text>
@@ -422,7 +422,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d .tw-bub{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.2}
 .tw2d .tw-bub-t{font-size:12px;fill:var(--ink-2);text-anchor:middle}
 .tw2d .tw-ctl{stroke:var(--tw-eq);stroke-dasharray:4 3}
-.tw2d .tw-card{fill:var(--tw-sheet);stroke:var(--line);stroke-width:1.2}
+.tw2d .tw-card{fill:var(--ui-card);stroke:var(--ui-border);stroke-width:1}
 .tw2d .tw-card.tw-eqc-crit{stroke:var(--st-crit)}
 .tw2d .tw-card.tw-eqc-good{stroke:var(--st-good)}
 .tw2d .tw-bad{fill:var(--st-crit)}
@@ -430,7 +430,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d .tw-k{fill:none;stroke:var(--axisline);stroke-width:1}
 .tw2d .tw-k-sim{stroke:var(--unload);stroke-dasharray:3 2}
 .tw2d .tw-k-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2);text-anchor:middle}
-.tw2d .tw-row-bg{fill:none;stroke:var(--line);stroke-dasharray:4 3}
+.tw2d .tw-row-bg{fill:none;stroke:var(--ui-border);stroke-dasharray:4 3}
 .tw2d .tw-drop path{fill:none;stroke:var(--ink-2);stroke-width:1}
 .tw2d .tw-drop-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
 .tw2d .tw-drop-warn path{stroke:var(--st-warn)}

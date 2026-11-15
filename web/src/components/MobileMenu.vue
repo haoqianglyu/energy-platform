@@ -5,15 +5,14 @@ import SiteSelector from './SiteSelector.vue'
 import ThemeToggle from './ThemeToggle.vue'
 import UserMenu from './UserMenu.vue'
 const open = ref(false)
+const ROWS = ['站点', '主题', '账号']
 </script>
 
 <template>
   <div class="mmenu">
-    <button type="button" class="mmenu-btn" :aria-expanded="open" aria-label="菜单" @click="open = !open"><span></span><span></span><span></span></button>
-    <div v-if="open" class="mmenu-sheet" role="dialog" aria-label="菜单">
-      <div class="mmenu-row"><small>站点</small><SiteSelector /></div>
-      <div class="mmenu-row"><small>主题</small><ThemeToggle /></div>
-      <div class="mmenu-row"><small>账号</small><UserMenu /></div>
+    <button type="button" class="ui-scope inline-flex size-10 flex-col items-center justify-center gap-1 rounded-md border bg-background shadow-xs hover:bg-accent dark:border-input dark:bg-input/30" :aria-expanded="open" aria-label="菜单" @click="open = !open"><span v-for="i in 3" :key="i" class="h-[1.5px] w-4 bg-foreground" /></button>
+    <div v-if="open" class="ui-scope absolute right-0 top-[calc(100%+6px)] z-40 flex w-[min(320px,calc(100vw-24px))] flex-col rounded-lg border bg-popover p-2 text-popover-foreground shadow-lg" role="dialog" aria-label="菜单">
+      <div v-for="(r, i) in ROWS" :key="r" :class="['mmenu-row', i && 'border-t']"><small class="text-xs text-muted-foreground">{{ r }}</small><SiteSelector v-if="i === 0" /><ThemeToggle v-else-if="i === 1" /><UserMenu v-else /></div>
     </div>
   </div>
 </template>
