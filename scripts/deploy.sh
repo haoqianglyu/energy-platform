@@ -32,7 +32,7 @@ SERVER_IP=${SERVER_IP:-$D_IP}
 RESTART_SIM=${RESTART_SIM:-0}
 SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
-echo "部署目标：$TARGET → ${HOST}（https://$SITE_DOMAIN，$SERVER_IP）"
+echo "部署目标：${TARGET} → ${HOST}（https://${SITE_DOMAIN}，${SERVER_IP}）"
 cd "$(dirname "$0")/.."
 if [ "$PREBUILT_WEB" = 1 ]; then
   (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build)
