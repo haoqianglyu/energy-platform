@@ -317,9 +317,9 @@ onBeforeUnmount(() => {
     <header class="lp3-head">
       <div class="lp3-brand"><BrandLogo :size="28" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
       <div class="lp3-hr"><span class="lp3-live"><i></i>演示站点 · 本地模拟</span>
-        <div class="lp3-theme" role="group" aria-label="主题">
-          <button type="button" :aria-pressed="isDark" @click="setThemePref('dark')"><span class="lp3-ic lp3-ic-d"></span>深色</button>
-          <button type="button" :aria-pressed="!isDark" @click="setThemePref('light')"><span class="lp3-ic"></span>浅色</button>
+        <div class="lp3-theme ui-scope" role="group" aria-label="主题">
+          <button type="button" class="lp3-tb" :aria-pressed="isDark" @click="setThemePref('dark')"><span class="lp3-ic lp3-ic-d"></span>深色</button>
+          <button type="button" class="lp3-tb" :aria-pressed="!isDark" @click="setThemePref('light')"><span class="lp3-ic"></span>浅色</button>
         </div>
       </div>
     </header>
@@ -404,14 +404,11 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   --crit:#c62f2f;--crit-line:#d03b3b;--crit-bg:#fdf2f2;--good:#0ca30c;--warn:#d9940a;--off:#9c9b94;--r:6px;--lbl-bg:rgba(255,255,255,.9)}
 .lp3{height:100vh;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--page);color:var(--ink-1);font-size:1rem;line-height:1.5;overflow:hidden}
 .lp3 button,.lp3 input{font:inherit}
-.lp3 input,.lp3 button:not(.lp3-btn):not(.lp3-pk){color:inherit}
+.lp3 input,.lp3 button:not(.lp3-btn):not(.lp3-pk):not(.lp3-tb){color:inherit}
 .lp3 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .lp3-tag{display:inline-block;font-size:.75rem;line-height:1.5;padding:0 .4em;border:1px solid var(--axisline);color:var(--ink-2);border-radius:var(--r);white-space:nowrap;vertical-align:middle;margin-left:.5em}
 .lp3-live{display:inline-flex;align-items:center;gap:.5em;font-size:.8rem;color:var(--ink-2);white-space:nowrap}
 .lp3-live i{width:6px;height:6px;border-radius:50%;background:var(--good)}
-.lp3-theme{display:inline-flex;border:1px solid var(--line);border-radius:var(--r);padding:2px;gap:2px;background:var(--panel)}
-.lp3-theme button{font-size:.8rem;color:var(--ink-2);padding:.2em .75em;border-radius:calc(var(--r) - 1px);display:inline-flex;align-items:center;gap:.45em}
-.lp3-theme button[aria-pressed=true]{background:var(--soft);color:var(--ink-1)}
 .lp3-ic{width:.7rem;height:.7rem;border-radius:50%;border:1.5px solid currentColor}
 .lp3-ic-d{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
 .lp3-head{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:clamp(12px,2.2vh,26px) clamp(20px,3vw,56px) 0}
@@ -519,7 +516,8 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   .lp3-term.total label{margin:0;font-size:14px}
   .lp3-term.total .v .num{font-size:18px}.lp3-term.total .v .u{display:inline;font-size:14px}
   .lp3-aside{padding:18px 16px max(10px,env(safe-area-inset-bottom));background:var(--page)}
-  .lp3-login{margin:auto 0}
+  .lp3-aside{padding-top:12px}
+  .lp3-login{margin:0 0 auto}   /* 表单贴着指标条，不再在剩余高度里垂直居中（手机上指标条下方留白过多） */
   .lp3-login h1{font-size:20px}.lp3-login .sub{font-size:14px;margin:4px 0 16px}
   .lp3-form{gap:12px}
   .lp3-foot{margin-top:16px;padding-top:0}
@@ -553,6 +551,12 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 <style>
 /* 表单区 shadcn 外观（第 10 段）：类抄自 components/ui，@apply 生成，不占 JS */
 @reference "../styles/tailwind.css";
+/* 主题切换：和站内分段控件同款（模型库「状态」组：muted 底 + 选中项 background 浮起），配色走 --ui-* token */
+.lp3-theme{@apply inline-flex items-center gap-0.5 rounded-md border border-border bg-muted p-0.5}
+.lp3-tb{@apply inline-flex h-7 items-center gap-1.5 rounded-[5px] px-2.5 text-[13px] text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
+.lp3-tb[aria-pressed=true]{@apply bg-background font-medium text-foreground shadow-xs}
+.lp3-slogan{color:var(--ui-primary)}
+@media (min-width:601px){.lp3-aside{background:color-mix(in oklab,var(--ui-muted) 55%,var(--ui-background))}}
 .lp3-form .fld{@apply grid gap-2}
 .lp3-lb{@apply text-sm leading-none font-medium text-foreground}
 .lp3-input{@apply relative h-10}

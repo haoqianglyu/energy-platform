@@ -221,7 +221,7 @@ onBeforeUnmount(() => {
 
         <section class="rpt-sec">
           <h2 class="rpt-h2">今日结论</h2>
-          <div class="rounded-lg border border-ai-line bg-ai-soft px-4 py-3">
+          <div class="rounded-lg border border-ai-line/70 bg-[color-mix(in_oklab,var(--ui-ai-soft)_40%,var(--ui-card))] px-4 py-3">
             <div class="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ai"><AiSpark class="size-3" />AI 撰写</div>
             <p class="m-0 text-[15px] leading-[1.85]"><AiText :text="rep.summary" :bad="unverifiedFor(rep, 'summary')" /></p>
           </div>
