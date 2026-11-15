@@ -47,7 +47,7 @@ CREATE INDEX IF NOT EXISTS project_application_credit_idx ON project_application
 GRANT SELECT ON project_application TO newco_api;
 GRANT INSERT (agent_id, submitted_by, customer_name, credit_code, address, city_code, project_name, station_type,
               contact_name, contact_phone, note, flags) ON project_application TO newco_api;
-GRANT UPDATE (status, reviewed_by, reviewed_at, review_comment, updated_at) ON project_application TO newco_api;
+GRANT UPDATE (agent_id, status, reviewed_by, reviewed_at, review_comment, updated_at) ON project_application TO newco_api;
 GRANT USAGE ON SEQUENCE project_application_id_seq TO newco_api;
 
 -- 审核通过：一次事务里 建或复用 tenant（按信用代码）→ 建「工厂」组织节点 → 建 station（站码系统生成、全局唯一、挂该代理商）→ 回写报备单。

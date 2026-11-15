@@ -256,6 +256,11 @@ def agent_enable(agent_id: int, body: ConfirmBody, request: Request):
     return _set_status(agent_id, body, request, "active")
 
 
+def _move_applications(c, station_id: int, agent_id: int) -> int:
+    """站换了代理商：已通过的报备单跟着改归属（原代理商读不到，新代理商打开项目详情不 403）。返回改了几张。"""
+    return c.execute("UPDATE project_application SET agent_id = %s, updated_at = now() WHERE station_id = %s AND status = 'approved'", (agent_id, station_id)).rowcount
+
+
 @router.put("/api/admin/agents/{agent_id}/stations/{station_id}")
 def agent_attach(agent_id: int, station_id: int, request: Request, body: ConfirmBody | None = None):
     """把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {"confirm": 站码}。"""
@@ -270,8 +275,9 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
             if r[0] != agent_id and not r[2] and (body is None or body.confirm != r[1]):
                 raise HTTPException(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
+            moved = _move_applications(c, station_id, agent_id)
             audit(c, request, "agent.attach_station", "station", station_id,
-                  {"from_agent_id": r[0], "to_agent_id": agent_id}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": r[0], "to_agent_id": agent_id, "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": agent_id}
 
 
@@ -288,8 +294,9 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
                           "WHERE id = %s AND agent_id = %s RETURNING agent_id", (station_id, agent_id)).fetchone()
             if r is None:
                 raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
+            moved = _move_applications(c, station_id, r[0])
             audit(c, request, "agent.detach_station", "station", station_id,
-                  {"from_agent_id": agent_id, "to_agent_id": r[0]}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": agent_id, "to_agent_id": r[0], "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": r[0]}
 
 
@@ -371,6 +378,7 @@ def audit_list(request: Request,
                agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
                target_type: str | None = Query(None, max_length=40),
                target_id: str | None = Query(None, max_length=80),
+               station_id: int | None = Query(None, description="关联项目（项目详情页用）"),
                action: str | None = Query(None, max_length=60),
                mine: bool = Query(False, description="只看本人的记录（我的账号）"),
                since: datetime | None = Query(None), until: datetime | None = Query(None),
@@ -384,8 +392,8 @@ def audit_list(request: Request,
                 raise HTTPException(400, "agent_id filter not available")
             args["ag"] = agent_id
             conds.append("(l.agent_id = %(ag)s OR l.actor_agent_id = %(ag)s)")
-        for k, v in (("target_type", target_type), ("target_id", target_id), ("action", action)):
-            if v:
+        for k, v in (("target_type", target_type), ("target_id", target_id), ("station_id", station_id), ("action", action)):
+            if v is not None and v != "":
                 args[k] = v
                 conds.append(f"l.{k} = %({k})s")
         if since:
@@ -470,16 +478,28 @@ def _active_grants(c, uid: int) -> list[tuple[str, int | None]]:
         (uid,)).fetchall()]
 
 
+GRANT_QUOTA_LOCK = 7201   # pg_advisory_xact_lock 的命名空间：(7201, station_id) = 该站授权配额锁
+
+
+def _lock_quota(c, station_id: int) -> None:
+    """事务内先取该站的配额锁再数有效授权，新增 / 恢复 / 并发都在这里排队；到上限 → 409。"""
+    c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (GRANT_QUOTA_LOCK, station_id))
+    n = c.execute("SELECT count(*) FROM user_scopes WHERE station_id = %s AND role = ANY(%s) "
+                  "AND (expires_at IS NULL OR expires_at > now())", (station_id, list(authz.PROJECT_ROLES))).fetchone()[0]
+    if n >= authz.MAX_GRANTS_PER_STATION:
+        raise HTTPException(409, f"每个项目最多 {authz.MAX_GRANTS_PER_STATION} 条有效授权")
+
+
 def _grant(c, request, P, uid: int, st, role: str, expires_at) -> dict:
-    """授一条项目角色（同一行已存在：仍有效 → 409；已撤销 / 过期 → 同一行改回，G6）。每项目有效授权上限 50。"""
+    """授一条项目角色（同一行已存在：仍有效 → 409；已撤销 / 过期 → 同一行改回，G6）。每项目有效授权上限 50。
+    先锁账号行（FOR SHARE，与停用 / 重置的 FOR UPDATE 排队），再取该站配额锁计数。"""
+    if c.execute("SELECT 1 FROM users WHERE id = %s FOR SHARE", (uid,)).fetchone() is None:
+        raise HTTPException(P.missing_status(), "user not found")
+    _lock_quota(c, st[0])
     r = c.execute("SELECT id, expires_at IS NULL OR expires_at > now() FROM user_scopes WHERE user_id = %s AND role = %s "
                   "AND station_id = %s FOR UPDATE", (uid, role, st[0])).fetchone()
     if r and r[1]:
         raise HTTPException(409, "already granted")
-    n = c.execute("SELECT count(*) FROM user_scopes WHERE station_id = %s AND role = ANY(%s) "
-                  "AND (expires_at IS NULL OR expires_at > now())", (st[0], list(authz.PROJECT_ROLES))).fetchone()[0]
-    if n >= authz.MAX_GRANTS_PER_STATION:
-        raise HTTPException(409, f"每个项目最多 {authz.MAX_GRANTS_PER_STATION} 条有效授权")
     if r:
         gid = r[0]
         c.execute("UPDATE user_scopes SET expires_at = %s, granted_by = %s WHERE id = %s", (expires_at, P.user["id"], gid))
@@ -606,9 +626,10 @@ def grant_create(user_id: int, body: GrantBody, request: Request):
 
 
 def _load_grant(c, P: authz.Principal, grant_id: int):
-    g = c.execute("SELECT us.id, us.user_id, us.role, us.station_id, us.expires_at, u.login, st.name FROM user_scopes us "
+    g = c.execute("SELECT us.id, us.user_id, us.role, us.station_id, us.expires_at, u.login, st.name, "
+                  "us.expires_at IS NULL OR us.expires_at > now() FROM user_scopes us "
                   "JOIN users u ON u.id = us.user_id LEFT JOIN station st ON st.id = us.station_id WHERE us.id = %s "
-                  "FOR UPDATE OF us", (grant_id,)).fetchone()
+                  "FOR UPDATE OF us FOR SHARE OF u", (grant_id,)).fetchone()
     if g is None:
         raise HTTPException(P.missing_status(), "grant not found")
     ok = (P.is_platform_admin and not P.readonly and g[2] != "platform_admin") if g[2] == "agent_admin" or g[3] is None \
@@ -626,7 +647,12 @@ def grant_update(grant_id: int, body: GrantPatch, request: Request):
         P = authz.principal(c, request)
         P.require_admin_scope("users", write=True)
         with c.transaction():
+            sid = c.execute("SELECT station_id FROM user_scopes WHERE id = %s", (grant_id,)).fetchone()
+            if sid and sid[0] is not None:   # 配额锁在行锁之前取（与 _grant 同序，避免死锁）
+                c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (GRANT_QUOTA_LOCK, sid[0]))
             g = _load_grant(c, P, grant_id)
+            if not g[7] and g[3] is not None and g[2] in authz.PROJECT_ROLES:   # 已撤销 / 过期 → 恢复也占配额（Codex 中6）
+                _lock_quota(c, g[3])
             c.execute("UPDATE user_scopes SET expires_at = %s, granted_by = %s WHERE id = %s", (expires_at, P.user["id"], grant_id))
             audit(c, request, "grant.update", "grant", grant_id, {"user_id": g[1], "login": g[5], "role": g[2],
                   "station_name": g[6], "before": _iso(g[4]), "after": _iso(expires_at)}, station_id=g[3], principal=P)
@@ -716,7 +742,9 @@ def station_access(station: str, request: Request):
                     UNION SELECT o.id, o.parent_id FROM org_unit o JOIN anc ON o.id = anc.parent_id)
             SELECT us.id, u.id, u.login, u.display_name, us.role, r.name, us.station_id, us.org_unit_id, us.agent_id,
                    ag.name, us.expires_at, gb.login,
-                   EXISTS (SELECT 1 FROM user_scopes p WHERE p.user_id = us.granted_by AND p.role = 'platform_admin')
+                   EXISTS (SELECT 1 FROM user_scopes p WHERE p.user_id = us.granted_by AND p.role = 'platform_admin'),
+                   (SELECT a2.name FROM user_scopes p JOIN agent a2 ON a2.id = p.agent_id
+                    WHERE p.user_id = us.granted_by AND p.role = 'agent_admin' ORDER BY p.agent_id = s.agent_id DESC, p.id LIMIT 1)
             FROM user_scopes us JOIN users u ON u.id = us.user_id AND u.status = 'active' JOIN roles r ON r.code = us.role
             LEFT JOIN agent ag ON ag.id = us.agent_id LEFT JOIN users gb ON gb.id = us.granted_by, s
             WHERE (us.expires_at IS NULL OR us.expires_at > now()) AND (ag.id IS NULL OR ag.status <> 'disabled')
@@ -725,6 +753,7 @@ def station_access(station: str, request: Request):
                    OR (us.tenant_id = s.tenant_id AND us.station_id IS NULL AND us.org_unit_id IS NULL AND us.agent_id IS NULL))
             ORDER BY array_position(%(order)s, us.role), u.id""", {"sid": sid, "order": list(authz.ROLE_ORDER)}).fetchall()
     out, platform = [], False
+    customer = not P.is_platform_admin and not P.agent_ids   # 客户侧：代理商管理员授的只显示代理商名称（Codex 低7）
     for g in rows:
         if g[4] == "platform_admin":
             if not platform:
@@ -735,7 +764,8 @@ def station_access(station: str, request: Request):
         scope = "station" if g[6] else "org_unit" if g[7] else "agent" if g[8] else "tenant"
         item = {"grant_id": g[0], "user_id": g[1], "login": g[2], "display_name": g[3], "role": g[4], "role_name": g[5],
                 "scope": scope, "expires_at": _iso(g[10]),
-                "granted_by": PLATFORM_LABEL if g[12] and not P.is_platform_admin else g[11]}
+                "granted_by": PLATFORM_LABEL if g[12] and not P.is_platform_admin
+                else g[13] if g[13] and customer else g[11]}
         if g[4] == "agent_admin":   # 代理商管理员只列名字
             item = {"role": g[4], "role_name": g[5], "display_name": g[3], "agent": g[9], "scope": scope,
                     "expires_at": _iso(g[10]), "granted_by": None}
@@ -1028,7 +1058,10 @@ def project_detail(station_id: int, request: Request):
         sc = P.require_admin_scope("projects")
         d = _load_project(c, P, sc, station_id)
         if d.get("application_id"):
-            d["application"] = _load_app(c, P, _app_scope(P), d["application_id"])
+            try:
+                d["application"] = _load_app(c, P, _app_scope(P), d["application_id"])
+            except HTTPException:   # 兜底：报备单不归自己时只是不带，不让整页 403
+                d["application"] = None
         return d
 
 
@@ -1053,7 +1086,8 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
             if r[1] == new[0]:
                 raise HTTPException(400, "已经属于该代理商")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
+            moved = _move_applications(c, station_id, new[0])
             audit(c, request, "project.change_agent", "station", station_id,
                   {"station_code": r[0], "from_agent_id": r[1], "from_agent_name": r[2], "to_agent_id": new[0],
-                   "to_agent_name": new[1]}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
+                   "to_agent_name": new[1], "applications_moved": moved}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)

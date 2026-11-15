@@ -527,6 +527,43 @@ class AccountsDbTest(AdminDbTest):
         finally:
             authz.MAX_GRANTS_PER_STATION = old
 
+    def test_grant_cap_restore(self):
+        from newco import authz
+        out = self.mk("zz-t5-sm", "zz-t5-cap2", "st-demo-01", "viewer")
+        gid = out["grant"]["id"]
+        self.assertEqual(self.req("zz-t5-sm", "POST", f"/api/admin/grants/{gid}/revoke", json={"confirm": "zz-t5-cap2"}).status_code, 200)
+        n = self.su.execute("SELECT count(*) FROM user_scopes WHERE station_id = %s AND role = ANY(%s) AND "
+                            "(expires_at IS NULL OR expires_at > now())", (self.sid["st-demo-01"], list(authz.PROJECT_ROLES))).fetchone()[0]
+        old, authz.MAX_GRANTS_PER_STATION = authz.MAX_GRANTS_PER_STATION, n
+        try:   # 改到期日恢复已撤销的授权也占配额
+            r = self.req("zz-t5-sm", "PATCH", f"/api/admin/grants/{gid}", json={"expires_at": "2099-01-01T00:00:00+08:00"})
+            self.assertEqual(r.status_code, 409, r.text)
+        finally:
+            authz.MAX_GRANTS_PER_STATION = old
+        r = self.req("zz-t5-sm", "PATCH", f"/api/admin/grants/{gid}", json={"expires_at": "2099-01-01T00:00:00+08:00"})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_readonly_login_writes(self):
+        for method, path, body in (("POST", "/api/alarms/ack", {"ids": [1]}), ("POST", "/api/alarms/1/ack", {}),
+                                   ("POST", "/api/sites/st-demo-01/ai/feedback", {}),
+                                   ("POST", "/api/admin/applications/1/approve", {}),
+                                   ("POST", "/api/admin/applications/1/reject", {}),
+                                   ("POST", "/api/admin/projects/1/agent", {"agent_id": 1}),
+                                   ("POST", "/api/admin/users", {}), ("PATCH", "/api/admin/grants/1", {})):
+            with self.subTest(path=path):
+                r = self.req("demo-admin", method, path, json=body)
+                self.assertEqual((r.status_code, r.json().get("detail")), (403, "read-only account"))
+        self.assertEqual(self.req("demo-admin", "GET", "/api/admin/projects").status_code, 200)
+
+    def test_access_agent_granter(self):
+        self.mk("agent_demo", "zz-t5-agv", "st-lab-01", "viewer")
+        name = self.su.execute("SELECT a.name FROM agent a JOIN user_scopes us ON us.agent_id = a.id JOIN users u ON u.id = us.user_id "
+                               "WHERE u.login = 'agent_demo' AND us.role = 'agent_admin'").fetchone()[0]
+        acc = self.req("lab", "GET", "/api/stations/st-lab-01/access").json()["access"]
+        self.assertEqual(next(a for a in acc if a.get("login") == "zz-t5-agv")["granted_by"], name)
+        acc = self.req("platform-admin", "GET", "/api/stations/st-lab-01/access").json()["access"]
+        self.assertEqual(next(a for a in acc if a.get("login") == "zz-t5-agv")["granted_by"], "agent_demo")
+
     def test_rls_floor(self):
         """api 库账号直接插 platform_admin / tenant_admin 仍被行级策略拒绝；改不了 platform_admin 行的到期。"""
         uid, pid = self.uid("zz-t5-sm"), self.uid("agent_demo")   # 平台侧账号过归属触发器，才看得到行级策略
@@ -693,11 +730,18 @@ class ProjectsDbTest(AdminDbTest):
         d = self.last_audit("project.change_agent", target_id=str(sid))[10]
         self.assertEqual((d["from_agent_id"], d["to_agent_id"]), (mine, other))
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/projects/{sid}").status_code, 403)   # 原代理商立即看不到
+        self.assertEqual(d["applications_moved"], 1)
+        self.assertEqual(self.su.execute("SELECT agent_id FROM project_application WHERE id = %s", (a["id"],)).fetchone()[0], other)
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").status_code, 403)   # 报备单跟着走
+        self.assertNotIn(a["id"], [x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications").json()["applications"]])
         self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]])
         # 旧接口 PUT 挂站：从非直营代理商改挂也要 confirm（第 5 段遗留）
         put = f"/api/admin/agents/{mine}/stations/{sid}"
         self.assertEqual(self.req("platform-admin", "PUT", put).status_code, 400)
         self.assertEqual(self.req("platform-admin", "PUT", put, json={"confirm": code}).status_code, 200)
+        r = self.req("agent_demo", "GET", f"/api/admin/projects/{sid}")             # 新代理商打开详情：200，带报备单
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["application"]["id"], a["id"])
         # 项目列表范围：平台全部；代理商本代理商；客户侧本租户 / 本项目，字段裁剪
         allp = {p["id"]: p for p in self.req("platform-admin", "GET", "/api/admin/projects").json()["projects"]}
         self.assertIn(sid, allp)

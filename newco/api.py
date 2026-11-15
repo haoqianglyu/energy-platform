@@ -111,6 +111,9 @@ async def require_login(request: Request, call_next):
         if user is None:
             return JSONResponse({"detail": "not authenticated"}, status_code=401)
         request.state.user = user
+        if (request.method not in ("GET", "HEAD", "OPTIONS") and user["login"] in authz.READONLY_LOGINS
+                and path != "/api/auth/logout"):   # 只读名单（演示账号）：所有写接口按只读处理（Codex 高2）
+            return JSONResponse({"detail": "read-only account"}, status_code=403)
     return await call_next(request)
 
 

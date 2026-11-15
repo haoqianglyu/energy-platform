@@ -87,7 +87,7 @@ const info = computed(() => {
           <p class="text-xs text-muted-foreground">开账号、撤销授权在「用户与权限」里操作。</p>
         </TabsContent>
 
-        <TabsContent v-if="can('audit')" value="logs" class="mt-4"><AuditTable v-if="tab === 'logs'" :params="{ target_type: 'station', target_id: String(p.id) }" /></TabsContent>
+        <TabsContent v-if="can('audit')" value="logs" class="mt-4"><AuditTable v-if="tab === 'logs'" :params="{ station_id: p.id }" /></TabsContent>
 
         <TabsContent v-if="platform" value="settings" class="mt-4">
           <div class="rounded-lg border border-destructive/40" data-testid="danger-zone">
