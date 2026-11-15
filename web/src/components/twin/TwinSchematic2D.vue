@@ -58,6 +58,8 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
 const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, live: props.live?.scene?.loops?.[lp.id] })))
 const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.value : fmtVal(v))
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
+// 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
+const un = (u) => (u === '℃' ? '°C' : u || '')
 const alShort = (x) => { const s = `${SEV_NAME[x.alarm.severity]} · ${x.alarm.title}`, n = Math.floor((x.w - 20) / 12); return s.length > n ? s.slice(0, n - 1) + '…' : s }
 const wrap = ref(null), over = ref(false)
 let ro = null
@@ -120,7 +122,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tsc-name" :x="-x.w / 2 + 10" :y="-x.h / 2 + 34">{{ x.dev.name }}</text>
           <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15) - (x.alarm ? 1 : 0))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
             <text class="tsc-k" :x="-x.w / 2 + 10">{{ v.label }}<tspan v-if="v.kind === 'estimated'" class="tsc-est"> 估</tspan></text>
-            <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
+            <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ un(v.unit) }}</tspan></text>
           </g>
           <!-- 告警写在卡内最后一行（卡外会压到相邻设备 / 管线，Fable 关口 A ②） -->
           <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2 + 10" :y="x.h / 2 - 9"><title>{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</title>{{ alShort(x) }}</text>
@@ -132,7 +134,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
         <text class="tsc-tag" x="42" y="18">{{ lp.label }}</text>
         <g v-for="(v, i) in lp.live?.values || []" :key="v.key" :transform="`translate(0,${36 + i * 16})`">
           <text class="tsc-k" x="12">{{ v.name }}</text>
-          <text class="tsc-val" x="208" text-anchor="end">{{ n(v.value, v.dp) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
+          <text class="tsc-val" x="208" text-anchor="end">{{ n(v.value, v.dp) }} <tspan class="tsc-u">{{ un(v.unit) }}</tspan></text>
         </g>
       </g>
       <g class="tsc-legend" :transform="`translate(40,${H - 30})`">
