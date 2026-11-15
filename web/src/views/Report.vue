@@ -230,7 +230,7 @@ onBeforeUnmount(() => {
         <section v-if="kpis.length" class="rpt-sec">
           <h2 class="rpt-h2">关键数字</h2>
           <div :class="['grid gap-px overflow-hidden rounded-lg border bg-border max-[900px]:grid-cols-2', kpis.length % 3 === 0 && kpis.length % 4 !== 0 ? 'grid-cols-3' : 'grid-cols-4']">
-            <div v-for="k in kpis" :key="k.key" class="min-w-0 bg-background px-4 py-3.5">
+            <div v-for="k in kpis" :key="k.key" class="min-w-0 bg-background px-4 py-3.5 max-[900px]:odd:last:col-span-2">
               <div class="flex items-center gap-1.5 text-xs text-muted-foreground">{{ k.label }}<Est v-if="k.is_estimate" /></div>
               <div class="mt-1 mb-0.5 font-mono text-[22px] font-medium tabular-nums">{{ k.v }}<small class="ml-1 font-sans text-xs font-normal text-muted-foreground">{{ k.unit }}</small></div>
               <p class="m-0 text-xs text-muted-foreground">{{ k.sub }}</p>

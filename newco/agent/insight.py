@@ -85,7 +85,8 @@ PATH_META = {
     "today.alarms.active": ("进行中告警", "条"), "today.alarms.today": ("今日告警", "条"), "today.alarms.unacked": ("未确认告警", "条"),
     "today.alarms.critical": ("严重告警（今日 / 进行中）", "条"), "today.alarms.active_unacked": ("进行中未确认告警", "条"),
     "counts.active": ("进行中告警", "条"), "counts.unacked": ("未确认告警", "条"), "counts.today": ("今日告警", "条"),
-    "counts.ended_unacked": ("已恢复未确认告警", "条"), "total": ("时段内告警总数", "条"), "returned": ("返回告警条数", "条"),
+    "counts.ended_unacked": ("已恢复未确认告警", "条"),
+    "day_counts.total": ("当日告警（报告日期时段内）", "条"), "day_counts.unacked": ("当日告警中仍未确认", "条"), "total": ("时段内告警总数", "条"), "returned": ("返回告警条数", "条"),
 }
 MAX_LIST = 8
 
@@ -708,6 +709,10 @@ class InsightRunner:
                     c.error = why
                 new.append(c)
             self._run_calls([c for c in new if c.error is None], deadline)
+            if getattr(self, "daily", False):   # 日报：补查 get_alarms 也不带全站「此刻」counts（未确认不限时段 / today 是生成日）
+                for c in new:
+                    if c.tool == "get_alarms" and c.ok and isinstance(c.result, dict) and "counts" in c.result:
+                        c.result = {k: v for k, v in c.result.items() if k != "counts"}
             for i, c in enumerate(new, len(calls) + 1):
                 c.tag = f"C{i}"
             calls.extend(new)
@@ -753,6 +758,7 @@ class InsightRunner:
         now = now or self.now()
         usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.site = site
+        self.daily = False
         every = max(1, int(getattr(self.ic, "patrol_every_hours", 1) or 1))
         today = now.strftime("%Y-%m-%d 00:00")
         hhmm = now.strftime("%H:%M")
@@ -799,6 +805,7 @@ class InsightRunner:
         deadline = t0 + (deadline_s or self.ic.run_timeout_s)
         usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.site = site
+        self.daily = True
         d0 = f"{day} 00:00"
         d1 = f"{day + timedelta(days=1)} 00:00"
         now = self.now()
@@ -815,7 +822,6 @@ class InsightRunner:
                       Call("get_history", {"site": site, "points": [c_cfg["pressure_point"]], "start": d0, "end": end,
                                            "bucket": "1h", "max_rows": 24}, "罐压曲线", rng)]
         self._run_calls(calls, deadline)
-        _clip_alarm_result(next((c for c in calls if c.label == "告警记录"), None), tu.parse_local(d0), tu.parse_local(end))
         patrols = []
         if self.store is not None:
             try:
@@ -830,6 +836,8 @@ class InsightRunner:
                 a_stats = self.store.alarm_stats(site, tu.parse_local(d0), tu.parse_local(end))
             except Exception as e:  # noqa: BLE001
                 calls.append(Call("alarm_stats", {}, "告警汇总（数据库）", rng, ok=False, error=redact(str(e))))
+        _clip_alarm_result(next((c for c in calls if c.label == "告警记录"), None), tu.parse_local(d0), tu.parse_local(end),
+                           a_stats)
         by = {c.label: c for c in calls}
         kpis, alarm_review, gw_online = _daily_kpis(by, day, a_stats, tu.parse_local(d0), tu.parse_local(end))
         timeline = _timeline(by, patrols, day)
@@ -924,11 +932,24 @@ def _basis(calls: list[Call]) -> list[dict]:
     return out
 
 
-def _clip_alarm_result(call, t0: datetime, t1: datetime) -> None:
-    """日报：告警明细的持续时长裁剪到当天区间（跨日告警只算当天那段），by_rule 按裁剪后重算 → 模型事实表里的时长也是当天的。"""
+def _clip_alarm_result(call, t0: datetime, t1: datetime, a_stats: dict | None = None) -> None:
+    """日报：告警明细的持续时长裁剪到当天区间（跨日告警只算当天那段），by_rule 按裁剪后重算 → 模型事实表里的时长也是当天的。
+
+    get_alarms 的 counts 是全站「此刻」计数（unacked 不限时段、today 是生成那天），放进日报会和「共 N 条」打架
+    （线上出现过「未确认 14 条 / 共 13 条」）→ 去掉，换成报告日期时段内的 day_counts：时段内告警数、其中仍未确认数。
+    a_stats（数据库聚合）有就用它，没有就从明细数（明细不全时标注）。"""
     if call is None or not call.ok or not isinstance(call.result, dict):
         return
     r = dict(call.result)
+    r.pop("counts", None)
+    raw_items = r.get("items") or []
+    if a_stats is not None and a_stats.get("unacked") is not None:
+        r["day_counts"] = {"total": a_stats["total"], "unacked": a_stats["unacked"]}
+    else:
+        total = r.get("total") if _is_num(r.get("total")) else len(raw_items)
+        r["day_counts"] = {"total": total, "unacked": sum(1 for a in raw_items if a.get("acked") is False)}
+        if len(raw_items) < total:
+            r["day_counts_note"] = f"未确认数按返回的 {len(raw_items)} 条明细统计，可能偏少"
     items, by_rule = [], {}
     for a in r.get("items") or []:
         a = {**a, "duration_s": round(_clipped_s(a, t0, t1))}
