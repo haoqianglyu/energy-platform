@@ -14,9 +14,20 @@ import { features } from './tableFeatures.js'
 const props = defineProps({
   alarms: { type: Array, default: () => [] }, now: Number, pending: Boolean,
   names: { type: Object, default: () => ({}) }, // 设备 code → 设备名（告警 subject 对照）
-  bulkAck: Function,                            // async (alarms[]) => 失败的 id[]
+  bulkAck: Function,                            // async (alarms[]) => 失败的 id[]；返回 null = 取消（保留选中、不提示失败）
+  // 告警页复用（第 5 段）：每页条数、是否显示前端级别 / 状态筛选（告警页由后端筛选）、站点列、隐藏列、默认排序（[] = 保持后端顺序）、
+  // 行可点（emit select，selectedId 高亮）、总数（后端分页时的 total）
+  pageSize: { type: Number, default: 8 },
+  filters: { type: Boolean, default: true },
+  showStation: Boolean,
+  hide: { type: Array, default: () => [] },
+  defaultSort: { type: Array, default: () => [{ id: 'time', desc: true }] },
+  clickable: Boolean,
+  selectedId: [String, Number],
+  total: Number,
 })
-const emit = defineEmits(['ack'])
+const emit = defineEmits(['ack', 'select'])
+const stop = (fn) => (e) => { e.stopPropagation(); fn() }
 const SEV = { critical: { t: '严重', icon: TriangleAlert, cls: 'text-destructive' }, warning: { t: '警告', icon: CircleAlert, cls: 'text-warning' }, info: { t: '提示', icon: Info, cls: 'text-muted-foreground' } }
 const STATUS = { active: '进行中', unacked: '已恢复 · 未确认', acked: '已确认' }
 const q = ref('')
@@ -38,6 +49,7 @@ const FILTERS = [
 const dirty = computed(() => q.value || sevSel.value.size || stSel.value.size)
 const reset = () => { q.value = ''; sevSel.value = new Set(); stSel.value = new Set() }
 const durMs = (a) => {
+  if (a.duration_s != null) return a.duration_s * 1000
   const t0 = Date.parse(a.time)
   if (a.active) return (props.now || Date.now()) - t0
   return a.ended_at ? Date.parse(a.ended_at) - t0 : -1
@@ -53,7 +65,7 @@ const sortHead = (label, right) => ({ column }) => {
 }
 // 复选框：页面无 preflight、原生 checkbox 被全局样式隐掉，这里用 role=checkbox 的按钮画 shadcn 样式
 const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/30'
-const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: onToggle },
+const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: stop(onToggle) },
   state === 'mixed' ? h(Minus, { class: 'size-3' }) : state ? h(Check, { class: 'size-3' }) : null)
 const pageSel = () => table.getRowModel().rows.filter((r) => r.getCanSelect())
 const columns = [
@@ -61,18 +73,20 @@ const columns = [
     header: () => { const rs = pageSel(); const n = rs.filter((r) => r.getIsSelected()).length
       return checkbox(rs.length > 0 && n === rs.length ? true : n ? 'mixed' : false, '全选本页未确认', !rs.length, () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) }) },
     cell: ({ row }) => checkbox(row.getIsSelected(), '选择', !row.getCanSelect(), () => row.toggleSelected(!row.getIsSelected())) },
-  { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => h('span', { class: 'tabular-nums' }, cst(Date.parse(row.original.time)).slice(5, 16)) },
+  { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => { const a = row.original, t = cst(Date.parse(a.time))
+    return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at ? h('span', { class: 'block text-xs text-muted-foreground' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
   { id: 'sev', header: sortHead('级别'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
   { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
+  ...(props.showStation ? [{ id: 'site', header: '站点', enableSorting: false, cell: ({ row }) => h('span', { class: 'text-muted-foreground' }, row.original.station_name || '—') }] : []),
   { id: 'dur', header: sortHead('持续', true), sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
   { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {
     const st = statusOf(row.original)
     if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success' }, [h(Check, { class: 'size-3' }), STATUS.acked])
     return h('span', { class: `inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium ${st === 'active' ? 'border-destructive/30 text-destructive' : ''}` }, [h('span', { class: `size-1.5 rounded-full ${st === 'active' ? 'bg-destructive' : 'bg-muted-foreground'}` }), STATUS[st]])
   } },
-  { id: 'act', header: '', enableSorting: false, cell: ({ row }) => (row.original.acked ? null : h(Button, { variant: 'outline', size: 'xs', onClick: () => emit('ack', row.original) }, () => '确认')) },
-]
+  { id: 'act', header: '', enableSorting: false, cell: ({ row }) => (row.original.acked || row.original.can_ack === false ? null : h(Button, { variant: 'outline', size: 'xs', onClick: stop(() => emit('ack', row.original)) }, () => '确认')) },
+].filter((c) => !props.hide.includes(c.id))
 const table = useTable({
   features,
   get data() { return filtered.value },
@@ -80,8 +94,8 @@ const table = useTable({
   getRowId: (a) => String(a.id),
   autoResetPageIndex: false, // 轮询每秒换数组，不能把翻页重置回第 1 页
   enableSortingRemoval: false, // 点表头只在升 / 降之间切换
-  enableRowSelection: (row) => !row.original.acked,
-  initialState: { pagination: { pageIndex: 0, pageSize: 8 }, sorting: [{ id: 'time', desc: true }], rowSelection: {} },
+  enableRowSelection: (row) => !row.original.acked && row.original.can_ack !== false,
+  initialState: { pagination: { pageIndex: 0, pageSize: props.pageSize }, sorting: props.defaultSort, rowSelection: {} },
 })
 watch(filtered, () => { if (table.store.state.pagination.pageIndex >= table.getPageCount()) table.setPageIndex(0) })
 // 选中项：只算当前数据里仍未确认的（刷新后已确认 / 消失的自动剔除）
@@ -92,26 +106,31 @@ async function ackSelected() {
   if (!props.bulkAck || busy.value) return
   busy.value = true; failN.value = 0
   try {
-    const failed = new Set((await props.bulkAck(selected.value)).map(String))
+    const res = await props.bulkAck(selected.value)
+    if (res == null) return
+    const failed = new Set(res.map(String))
     failN.value = failed.size
     table.setRowSelection(Object.fromEntries([...failed].map((id) => [id, true])))
   } finally { busy.value = false }
 }
-const WIDTH = { sel: 'w-[36px]', time: 'w-[120px] max-[900px]:w-[96px]', sev: 'w-[84px]', dev: 'w-[150px] max-[900px]:hidden', dur: 'w-[110px] max-[900px]:hidden', status: 'w-[150px] max-[900px]:w-[96px]', act: 'w-[72px]' }
+const WIDTH = { sel: 'w-[36px]', time: 'w-[120px] max-[900px]:w-[96px]', sev: 'w-[84px]', dev: 'w-[150px] max-[900px]:hidden', site: 'w-[110px] max-[900px]:hidden', dur: 'w-[110px] max-[900px]:hidden', status: 'w-[150px] max-[900px]:w-[96px]', act: 'w-[72px]' }
 // 窄屏（Fable 关口 A ④）：< 900 藏「设备 / 测点」「持续」两列，状态和「确认」始终可见；< 600 改卡片
-const HIDE = { dev: 'max-[900px]:hidden', dur: 'max-[900px]:hidden' }
+const HIDE = { dev: 'max-[900px]:hidden', dur: 'max-[900px]:hidden', site: 'max-[900px]:hidden' }
+const rowCls = (row) => [row.original.acked && 'text-muted-foreground', props.clickable && 'cursor-pointer', props.clickable && String(row.original.id) === String(props.selectedId) && 'bg-muted/70 hover:bg-muted/70']
+const pick = (row) => props.clickable && emit('select', row.original)
 const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id)
 </script>
 
 <template>
   <div>
     <div class="mb-3 flex flex-wrap items-center gap-2">
+      <slot name="toolbar" />
       <div class="relative w-[260px] max-[600px]:w-full">
         <Search class="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
         <input v-model="q" type="search" placeholder="搜索告警、测点或设备…" aria-label="搜索告警"
                class="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-[13px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/30" />
       </div>
-      <DropdownMenu v-for="f in FILTERS" :key="f.k">
+      <DropdownMenu v-for="f in (filters ? FILTERS : [])" :key="f.k">
         <DropdownMenuTrigger as-child>
           <Button variant="outline" size="sm" class="border-dashed"><CirclePlus />{{ f.label }}
             <template v-if="f.sel.value.size"><span class="mx-0.5 h-4 w-px bg-border" />
@@ -138,26 +157,27 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
         </TableHeader>
         <TableBody>
           <template v-if="table.getRowModel().rows.length">
-            <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :data-state="row.getIsSelected() ? 'selected' : undefined" :class="row.original.acked && 'text-muted-foreground'">
+            <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :data-state="row.getIsSelected() ? 'selected' : undefined" :class="rowCls(row)"
+                      :tabindex="clickable ? 0 : undefined" :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)">
               <TableCell v-for="cell in row.getVisibleCells()" :key="cell.id" :class="['h-11 py-1.5 text-[13px]', HIDE[cell.column.id]]"><FlexRender :cell="cell" /></TableCell>
             </TableRow>
           </template>
           <TableRow v-else>
-            <TableCell :colspan="columns.length" class="h-20 text-center text-muted-foreground">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</TableCell>
+            <TableCell :colspan="columns.length" class="h-20 text-center text-muted-foreground"><slot name="empty">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</slot></TableCell>
           </TableRow>
         </TableBody>
       </Table>
     </div>
     <!-- < 600：卡片（标题 / 说明、时间 · 级别 · 设备、状态 + 确认），不横向裁切 -->
     <ul class="hidden divide-y rounded-lg border max-[600px]:block">
-      <li v-for="row in table.getRowModel().rows" :key="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="row.original.acked && 'text-muted-foreground'">
+      <li v-for="row in table.getRowModel().rows" :key="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="rowCls(row)" :tabindex="clickable ? 0 : undefined" @click="pick(row)" @keydown.enter="pick(row)">
         <FlexRender :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
         <div class="min-w-0 flex-1">
           <FlexRender :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
           <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <FlexRender :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
             <FlexRender :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
-            <span>{{ devName(row.original) }}</span><span>· {{ dur(row.original) }}</span>
+            <span>{{ showStation ? row.original.station_name : devName(row.original) }}</span><span>· {{ dur(row.original) }}</span>
           </div>
           <div class="mt-1.5 flex items-center justify-between gap-2">
             <FlexRender :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
@@ -165,11 +185,11 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
           </div>
         </div>
       </li>
-      <li v-if="!table.getRowModel().rows.length" class="px-3 py-6 text-center text-[13px] text-muted-foreground">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</li>
+      <li v-if="!table.getRowModel().rows.length" class="px-3 py-6 text-center text-[13px] text-muted-foreground"><slot name="empty">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</slot></li>
     </ul>
     <div class="mt-3 flex items-center gap-4 text-[13px]">
-      <span class="mr-auto text-muted-foreground">{{ dirty ? `筛选后 ${filtered.length} 条 / ` : '' }}共 {{ alarms.length }} 条</span>
-      <span class="text-muted-foreground">每页 8 条</span>
+      <span class="mr-auto text-muted-foreground">{{ dirty ? `筛选后 ${filtered.length} 条 / ` : '' }}共 {{ total ?? alarms.length }} 条</span>
+      <span class="text-muted-foreground max-[600px]:hidden">每页 {{ pageSize }} 条</span>
       <span>第 {{ table.store.state.pagination.pageIndex + 1 }} / {{ Math.max(1, table.getPageCount()) }} 页</span>
       <span class="flex gap-1.5">
         <Button variant="outline" size="icon-xs" class="size-7" aria-label="上一页" :disabled="!table.getCanPreviousPage()" @click="table.previousPage()"><ChevronLeft /></Button>
