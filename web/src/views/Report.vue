@@ -152,7 +152,7 @@ watch(daily, (d) => {
 
 <template>
   <Planned v-if="enabled === false" />
-  <div v-else class="rp" :aria-busy="!daily && !err">
+  <div v-else class="rpt" :aria-busy="!daily && !err">
     <aside>
       <div class="rp-seg" role="tablist"><span class="on" role="tab" aria-selected="true">日报</span><span title="规划中">周报</span><span title="规划中">诊断报告</span></div>
       <p class="ai-muted" style="font-size:11px;margin:-8px 0 12px 2px">周报、诊断报告规划中</p>

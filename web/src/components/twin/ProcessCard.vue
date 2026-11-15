@@ -38,7 +38,8 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
   <section class="rounded-xl border bg-card text-card-foreground shadow-xs">
     <div class="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 pt-4 max-[600px]:px-4">
       <div class="min-w-0">
-        <h2 class="text-[15px] font-semibold leading-snug">工艺流程</h2>
+        <h2 class="flex flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug">工艺流程
+          <span v-if="layout?.simulated" class="inline-flex h-[22px] items-center rounded-md border border-dashed border-warning/70 px-2 text-xs font-normal text-warning-ink" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测">模拟数据</span></h2>
         <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 1 s 刷新 · 点设备看详情` }}</p>
       </div>
       <div class="ml-auto flex items-center gap-2">
@@ -55,7 +56,6 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
       <p v-if="glFailed" class="text-xs text-muted-foreground">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
       <div class="relative">
-        <span v-if="layout?.simulated" class="sim-mark proc-sim" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测"><i></i>模拟数据</span>
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border">
           <Twin3D :layout="layout" :live="live" :selected="sel" :theme="theme" @select="pick" @error="on3DError" />
         </div>
@@ -70,9 +70,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
 </template>
 
 <style>
-.proc-sim{top:0;right:0;z-index:2}
 .proc-err{flex-wrap:wrap}
 .proc-err button{padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:32px}
 .proc-side{position:absolute;top:0;right:0;z-index:5;max-height:min(600px,calc(100vh - 140px))}
-@media (max-width:600px){.proc-sim{position:static;margin-bottom:6px}}
 </style>

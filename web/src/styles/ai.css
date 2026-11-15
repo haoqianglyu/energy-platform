@@ -43,8 +43,8 @@
 .air-foot .ai-fb{margin-left:auto}
 
 /* ===== 日报页 ===== */
-.rp{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;padding:0 24px 32px;align-items:start}
-[data-theme="dark"] .rp{padding:0 12px 24px;gap:12px}
+.rpt{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;padding:0 24px 32px;align-items:start}
+[data-theme="dark"] .rpt{padding:0 12px 24px;gap:12px}
 .rp-seg{display:grid;grid-template-columns:auto auto 1fr;background:var(--soft,var(--track));border-radius:7px;padding:2px;margin-bottom:14px}
 .rp-seg span{white-space:nowrap;justify-content:center;padding:4px 12px;font-size:12px;color:var(--muted);border-radius:5px;display:flex;gap:5px;align-items:center}
 .rp-seg span.on{background:var(--panel);color:var(--ink-1);box-shadow:0 0 0 1px var(--line)}
@@ -133,7 +133,7 @@
 .tl-ev .b details summary small{color:var(--muted);margin-left:6px}
 
 @media (max-width:900px){
-  .rp{grid-template-columns:minmax(0,1fr);padding:0 12px 24px}
+  .rpt{grid-template-columns:minmax(0,1fr);padding:0 12px 24px}
   .rp-days{display:flex;gap:6px;overflow-x:auto}
   .rp-days button{white-space:nowrap;gap:6px}
   .rp-nums{grid-template-columns:repeat(2,1fr)}
@@ -145,8 +145,8 @@
 
 /* 导出 PDF：浏览器打印，只留正文 */
 @media print{
-  .top,.tabbar,.m-tabbar,.rp aside,.rp-h .act,.ai-fb,.nav-progress{display:none!important}
-  .rp{display:block;padding:0}
+  .top,.tabbar,.m-tabbar,.rpt aside,.rp-h .act,.ai-fb,.nav-progress{display:none!important}
+  .rpt{display:block;padding:0}
   .rp-sec{break-inside:avoid}
   body{background:#fff}
 }

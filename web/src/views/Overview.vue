@@ -136,12 +136,12 @@ const live = computed(() => {
   if (x.gateway?.online === false) return { dot: 'bg-destructive', text: `网关离线 · 数据截至 ${x.gateway.last_seen ? hms(x.gateway.last_seen) : '—'}` }
   return { dot: 'bg-success', text: `实时 · 1 s 刷新 · ${hms(x.ts || now.value)}` }
 })
-// 时间范围（页头）：驱动曲线卡。空压站 → TrendPair（近 1 h / 24 h / 昨日 / 7 天，卡内还可选 10 min / 30 天 / 自定义）；场景站 → SceneTrends（24 h / 7 天）
+// 时间范围（页头）：驱动曲线卡。空压站 → TrendPair（近 1 h / 24 h / 昨天 / 7 天，卡内还可选 10 min / 30 天 / 自定义）；场景站 → SceneTrends（24 h / 7 天）
 const trendRange = ref({ key: '1h' })
 const sceneRange = ref('24h')
 watch(stationId, () => { trendRange.value = { key: '1h' }; sceneRange.value = '24h' })
 const yday = () => quickRange('yesterday')
-const RANGE_TABS = [['1h', '近 1 h'], ['24h', '近 24 h'], ['yesterday', '昨日'], ['7d', '近 7 天']]
+const RANGE_TABS = [['1h', '近 1 h'], ['24h', '近 24 h'], ['yesterday', '昨天'], ['7d', '近 7 天']]
 const SCENE_TABS = [['24h', '近 24 h'], ['7d', '近 7 天']]
 const rangeTab = computed(() => {
   if (sc.value) return sceneRange.value
@@ -291,6 +291,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       </div>
       <div class="ml-auto flex flex-wrap items-center gap-2">
         <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" role="status"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
+        <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
         <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
           <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
                   :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
@@ -489,8 +490,6 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
 
 <style>
 /* 曲线卡里的老时间范围选择（RangePicker，历史页 / 侧栏共用）：总览里换成 shadcn 分段样式 */
-/* ai.css 里诊断报告页的 .rp（页面网格）和 RangePicker 的 .rp 同名，ai.css 一起加载时会把这里撑成网格：在总览里还原 */
-.kd-ov .rp{display:inline-flex;flex-shrink:0;padding:0;gap:0}
 .kd-ov .rp .seg{height:32px;padding:3px;gap:0;flex-wrap:nowrap;border:0;border-radius:var(--ui-radius);background:var(--ui-muted)}
 .kd-ov .rp .seg button{display:inline-flex;align-items:center;min-height:0;height:100%;padding:0 9px;border-radius:calc(var(--ui-radius) - 2px);font-size:12.5px;font-weight:500;color:var(--ui-muted-foreground)}
 .kd-ov .rp .seg button:hover{color:var(--ui-foreground)}
