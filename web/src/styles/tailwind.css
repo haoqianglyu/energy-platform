@@ -33,6 +33,9 @@
 /* 第 5 段：告警页 */
 @source "../views/Alarms.vue";
 @source "../views/Realtime.vue";
+@source "../views/Report.vue";
+@source "../views/Planned.vue";
+@source "../views/Placeholder.vue";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
