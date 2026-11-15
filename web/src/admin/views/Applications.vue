@@ -1,0 +1,181 @@
+<script setup>
+// 报备单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
+// 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
+import { ref, computed, onMounted } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
+import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, Copy } from '@lucide/vue'
+import { toast } from 'vue-sonner'
+import { Card, CardContent } from '@/components/ui/card'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import ProjectFlags from '../components/ProjectFlags.vue'
+import ApplicationDrawer from '../components/ApplicationDrawer.vue'
+import ConfirmDanger from '../components/ConfirmDanger.vue'
+import { api, errText } from '../api.js'
+import { me, can } from '../me.js'
+import { cityLabel } from '../regions.js'
+import { refreshPending } from '../pending.js'
+import { APP_STATUS, appDot } from '../projects.js'
+
+const router = useRouter(), route = useRoute()
+const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
+const rw = computed(() => can('projects', 'rw'))
+const rows = ref(null), loadErr = ref(''), tab = ref('pending'), cur = ref(null), drawer = ref(false)
+const act = ref(null), comment = ref(''), busy = ref(false), actErr = ref('')   // act: 'approve' | 'withdraw' | 'reject'
+async function load() { try { rows.value = await api.applications() } catch (e) { loadErr.value = errText(e); rows.value = [] } }
+onMounted(async () => { await load(); if (route.query.id) cur.value = rows.value.find((a) => a.id === +route.query.id) || null })
+const n = (s) => (rows.value || []).filter((a) => s === 'all' || a.status === s).length
+const shown = computed(() => (rows.value || []).filter((a) => tab.value === 'all' || a.status === tab.value))
+const pend = computed(() => (rows.value || []).filter((a) => a.status === 'pending'))
+const hasDup = (a) => !!(a.flags.duplicates?.length || a.flags.duplicate_hint)
+const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
+const agentCities = ref(new Map())
+async function open(a) {
+  cur.value = a
+  if (platform.value && a.flags.cross_region && !agentCities.value.size) agentCities.value = new Map((await api.agents().catch(() => [])).map((x) => [x.id, x.region_codes]))
+}
+const crossText = computed(() => {
+  const a = cur.value; if (!a?.flags.cross_region) return ''
+  const rc = agentCities.value.get(a.agent_id)
+  return `项目在${cityLabel(a.city_code)}，${platform.value ? `不在${a.agent.name}负责的${rc?.length ? rc.map(cityLabel).join('、') : '区域'}内` : '不在你负责的区域内'}。只提示，不拦。`
+})
+function ask(kind) { act.value = kind; comment.value = ''; actErr.value = '' }
+async function run(confirm) {
+  const a = cur.value; busy.value = true; actErr.value = ''
+  try {
+    const r = act.value === 'approve' ? await api.approveApplication(a.id, comment.value.trim() || null)
+      : act.value === 'reject' ? await api.rejectApplication(a.id, comment.value.trim(), confirm) : await api.withdrawApplication(a.id)
+    toast.success({ approve: `已通过，已建项目 ${r.station_code || ''}`, reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
+    const i = rows.value.findIndex((x) => x.id === a.id); rows.value[i] = r; cur.value = r; act.value = null; refreshPending()
+  } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
+}
+const goDup = (d) => { if (d.kind === 'station') router.push(`/projects/${d.id}`); else { const t = rows.value.find((x) => x.id === d.id); if (t) open(t) } }
+const field = (k, v) => ({ k, v })
+</script>
+
+<template>
+  <div class="flex flex-col gap-6" data-testid="applications-page">
+    <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/projects')"><ArrowLeft class="size-4" />项目</button>
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold tracking-tight">{{ platform ? '报备审核' : '我的报备' }}</h1>
+        <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成。' : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
+      </div>
+      <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>
+    </div>
+
+    <div v-if="platform" class="grid grid-cols-3 gap-4">
+      <Card v-for="c in [{ k: '待审核', v: pend.length, icon: Inbox }, { k: '其中跨区', v: pend.filter((a) => a.flags.cross_region).length, icon: MapPinned }, { k: '其中疑似重复', v: pend.filter(hasDup).length, icon: Copy }]" :key="c.k" class="gap-0 py-4">
+        <CardContent class="px-5">
+          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
+          <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
+        </CardContent>
+      </Card>
+    </div>
+
+    <Tabs v-model="tab">
+      <TabsList class="max-w-full overflow-x-auto">
+        <TabsTrigger v-for="(t, k) in { pending: '待审核', approved: '已通过', rejected: '已驳回', withdrawn: '已撤回', all: '全部' }" :key="k" :value="k" :data-testid="`app-tab-${k}`">{{ t }}<span class="ml-1 text-xs tabular-nums text-muted-foreground">{{ rows ? n(k) : '' }}</span></TabsTrigger>
+      </TabsList>
+    </Tabs>
+
+    <div class="overflow-x-auto rounded-lg border">
+      <Table>
+        <TableHeader><TableRow>
+          <TableHead class="min-w-56">项目 / 客户</TableHead><TableHead v-if="platform">代理商</TableHead><TableHead>所在市</TableHead>
+          <TableHead class="min-w-40">提示</TableHead><TableHead>提交时间</TableHead><TableHead>状态</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>
+          <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+          <TableRow v-for="a in shown" v-else :key="a.id" class="cursor-pointer" :class="cur?.id === a.id ? 'bg-muted/50' : ''" :data-testid="`app-row-${a.id}`" @click="open(a)">
+            <TableCell><div class="font-medium">{{ a.project_name }}</div><div class="text-xs text-muted-foreground">{{ a.customer_name }} · {{ a.station_type_name }}</div></TableCell>
+            <TableCell v-if="platform" class="whitespace-nowrap">{{ a.agent.name }}</TableCell>
+            <TableCell class="whitespace-nowrap">{{ cityLabel(a.city_code) }}</TableCell>
+            <TableCell><ProjectFlags :flags="a.flags" compact /><span v-if="!a.flags.cross_region && !hasDup(a)" class="text-muted-foreground">—</span></TableCell>
+            <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ fmt(a.created_at) }}</TableCell>
+            <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
+          </TableRow>
+          <TableRow v-if="rows && !shown.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的报备' : '没有在审的报备') : '暂无记录') }}</TableCell></TableRow>
+        </TableBody>
+      </Table>
+    </div>
+
+    <Sheet :open="!!cur" @update:open="(o) => !o && (cur = null)">
+      <SheetContent v-if="cur" class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="app-sheet">
+        <SheetHeader class="border-b px-6 py-4">
+          <div class="flex items-center gap-2"><Badge variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full" :class="appDot[cur.status]" />{{ APP_STATUS[cur.status] }}</Badge><span class="text-xs text-muted-foreground">报备单 #{{ cur.id }}</span></div>
+          <SheetTitle class="text-lg">{{ cur.project_name }}</SheetTitle>
+          <SheetDescription>{{ cur.customer_name }}</SheetDescription>
+        </SheetHeader>
+        <div class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5 text-sm">
+          <div v-if="cur.flags.cross_region || hasDup(cur)" class="flex flex-col gap-3 rounded-lg border border-[var(--ui-warning)]/40 bg-[var(--ui-warning)]/8 p-4" data-testid="app-flags">
+            <div v-if="cur.flags.cross_region" class="flex gap-2.5"><MapPinned class="mt-0.5 size-4 shrink-0 text-[var(--ui-warning-ink)]" /><div><div class="font-medium">跨区</div><p class="mt-0.5 text-muted-foreground">{{ crossText }}</p></div></div>
+            <div v-if="hasDup(cur)" class="flex gap-2.5">
+              <Copy class="mt-0.5 size-4 shrink-0" :class="cur.flags.dup_level === 'strong' ? 'text-destructive' : 'text-[var(--ui-warning-ink)]'" />
+              <div class="min-w-0 flex-1">
+                <div class="font-medium">{{ cur.flags.duplicates ? (cur.flags.dup_level === 'strong' ? '疑似重复：信用代码相同' : '疑似重复：地址相近') : cur.flags.duplicate_hint }}</div>
+                <p v-if="!cur.flags.duplicates" class="mt-0.5 text-muted-foreground">平台审核时会核对，不影响你提交。</p>
+                <div v-else class="mt-1.5 flex flex-col gap-1">
+                  <button v-for="d in cur.flags.duplicates" :key="d.kind + d.id" type="button" class="group flex items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-left hover:border-foreground/30" :data-testid="`dup-${d.kind}-${d.id}`" @click="goDup(d)">
+                    <span class="min-w-0 flex-1 truncate">{{ d.name }}</span>
+                    <span class="shrink-0 text-xs text-muted-foreground">{{ d.kind === 'station' ? '已有项目' : '另一张在审单' }}</span><ArrowUpRight class="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-if="cur.review_comment" class="rounded-lg border px-4 py-3" :class="cur.status === 'rejected' ? 'border-destructive/40 bg-destructive/5' : ''" data-testid="app-comment">
+            <div class="text-xs text-muted-foreground">审核意见 · {{ fmt(cur.reviewed_at) }}</div><p class="mt-1">{{ cur.review_comment }}</p>
+          </div>
+          <dl class="grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-2.5">
+            <template v-for="r in [field('代理商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
+              field('站房类型', cur.station_type_name), field('联系人', [cur.contact_name, cur.contact_phone].filter(Boolean).join(' ') || '未填'), field('备注', cur.note || '—'),
+              field('提交', `${cur.submitted_by_login || '—'} · ${fmt(cur.created_at)}`)]" :key="r.k">
+              <dt class="text-muted-foreground">{{ r.k }}</dt><dd class="min-w-0 break-words">{{ r.v }}</dd>
+            </template>
+            <template v-if="cur.station_id"><dt class="text-muted-foreground">项目</dt><dd><button type="button" class="inline-flex items-center gap-1 font-mono text-primary hover:underline" @click="router.push(`/projects/${cur.station_id}`)">{{ cur.station_code }}<ArrowUpRight class="size-3.5" /></button></dd></template>
+          </dl>
+        </div>
+        <SheetFooter v-if="cur.status === 'pending' && rw" class="flex-row justify-end gap-2 border-t px-6 py-3">
+          <template v-if="platform">
+            <Button variant="outline" class="text-destructive hover:text-destructive" data-testid="app-reject" @click="ask('reject')">驳回…</Button>
+            <Button data-testid="app-approve" @click="ask('approve')">通过</Button>
+          </template>
+          <Button v-else variant="outline" data-testid="app-withdraw" @click="ask('withdraw')">撤回报备</Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+
+    <Dialog :open="act === 'approve' || act === 'withdraw'" @update:open="(o) => !o && (act = null)">
+      <DialogContent class="sm:max-w-md" data-testid="app-act-dialog">
+        <DialogHeader>
+          <DialogTitle>{{ act === 'approve' ? `通过「${cur?.project_name}」？` : `撤回「${cur?.project_name}」？` }}</DialogTitle>
+          <DialogDescription>{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
+        </DialogHeader>
+        <template v-if="act === 'approve'">
+          <label for="approve-comment" class="text-sm">意见（选填）</label>
+          <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+        </template>
+        <p v-if="actErr" class="text-sm text-destructive">{{ actErr }}</p>
+        <DialogFooter>
+          <Button variant="outline" data-testid="act-cancel" @click="act = null">取消</Button>
+          <Button :disabled="busy" data-testid="act-ok" @click="run()">{{ busy ? '处理中…' : act === 'approve' ? '通过并建项目' : '撤回' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <ConfirmDanger v-if="cur" :open="act === 'reject'" :expect="cur.project_name" expect-label="项目名" :busy="busy" :error="actErr" :blocked="!comment.trim()"
+      :title="`驳回「${cur.project_name}」？`" description="驳回后代理商在「我的报备」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
+      @update:open="(o) => !o && (act = null)" @confirm="run">
+      <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
+      <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+    </ConfirmDanger>
+
+    <ApplicationDrawer v-model:open="drawer" @submitted="load" @view="(a) => { tab = 'pending'; open(rows.find((x) => x.id === a.id) || a) }" />
+  </div>
+</template>
