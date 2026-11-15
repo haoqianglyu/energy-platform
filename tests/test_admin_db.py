@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 
 DSN = os.environ.get("TEST_DB_DSN")
 T0 = datetime(2026, 1, 6, 8, 0, tzinfo=timezone(timedelta(hours=8)))
-LOGINS = ("platform-admin", "demo-admin", "agent_demo", "viewer", "lab")
+LOGINS = ("platform-admin", "demo-admin", "agent_demo", "viewer", "lab", "east", "demo-operator")
+SIX = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
+       "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}   # 六个角色各一个账号（demo-operator 另有一站 viewer）
 PW = "pw-t5-123456"
 CREDIT = "91320200MA1XXXXX0Y"   # 格式合法的统一社会信用代码（测试用）
 
@@ -157,7 +159,7 @@ class AdminDbTest(unittest.TestCase):
         self.assertEqual(self.req("agent_demo", "PATCH", f"/api/admin/agents/{a['id']}", json={"name": "x"}).status_code, 403)
         for who in ("demo-admin", "viewer"):
             self.assertEqual(self.req(who, "GET", "/api/admin/agents").status_code, 403)
-            self.assertEqual(self.req(who, "GET", "/api/admin/audit").status_code, 403)
+            self.assertEqual(self.req(who, "GET", "/api/admin/audit").status_code, 200)   # 5b：客户侧也能看（本范围）
 
     # ---------- 每类事件一条审计，字段齐全 ----------
     def test_audit_events(self):
@@ -265,6 +267,91 @@ class AdminDbTest(unittest.TestCase):
             self.assertTrue(it["actor_agent_id"] == demo_ag or it["agent_id"] == demo_ag
                             or it["station_id"] in (self.sid["st-lab-01"], self.sid["st-chiller-01"]), it)
         self.assertEqual(self.req("agent_demo", "GET", "/api/admin/audit", params={"agent_id": a["id"]}).json()["total"], 0)
+
+
+    # ---------- 第 5b 段：六个角色 × 管理平台接口（§1.3 矩阵） ----------
+    def test_six_roles_me_and_agents(self):
+        from tests.test_admin_caps import EXPECTED, KIND, ROLES
+        demo_ag = self.su.execute("SELECT id FROM agent WHERE code = 'ag-wuxi-demo'").fetchone()[0]
+        for login, role in SIX.items():
+            with self.subTest(login=login):
+                me = self.req(login, "GET", "/api/admin/me")
+                self.assertEqual(me.status_code, 200, me.text)
+                me = me.json()
+                self.assertEqual(me["role"], role)
+                for f, row_ in EXPECTED.items():
+                    want = row_[ROLES.index(role)]
+                    if login == "demo-operator" and f in ("users",):
+                        want = None   # operator + viewer 都没有这一格
+                    self.assertEqual(me["caps"][f]["access"], want or "none", f)
+                    if want and f != "account":
+                        self.assertEqual(me["caps"][f]["scope"], KIND[role], f)
+                platform_side = role in ("platform_admin", "agent_admin")
+                for path in ("/api/admin/agents", f"/api/admin/agents/{demo_ag}"):
+                    self.assertEqual(self.req(login, "GET", path).status_code, 200 if platform_side else 403, path)
+                self.assertEqual(self.req(login, "PATCH", f"/api/admin/agents/{demo_ag}", json={}).status_code,
+                                 200 if role == "platform_admin" else 403)
+                self.assertEqual(self.req(login, "POST", "/api/admin/agents", json={"code": "zz-t5-x", "name": "x"}).status_code,
+                                 403 if role != "platform_admin" else 201)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/admin/me").status_code, 401)
+
+    def test_six_roles_audit_scope(self):
+        from newco import authz
+        sid, demo_ag = self.sid, self.su.execute("SELECT id FROM agent WHERE code = 'ag-wuxi-demo'").fetchone()[0]
+        uid = dict(self.su.execute("SELECT login, id FROM users WHERE login = ANY(%s)", (list(SIX),)).fetchall())
+        seeds = [("alarm.ack", sid["st-lab-01"], "platform-admin", "platform_admin"),
+                 ("user.create", sid["st-lab-01"], "lab", "site_manager"),
+                 ("agent.attach_station", sid["st-lab-01"], "platform-admin", "platform_admin"),
+                 ("project.review", sid["st-lab-01"], "platform-admin", "platform_admin"),
+                 ("alarm.ack", sid["st-demo-01"], "demo-operator", "operator"),
+                 ("license.renew", sid["st-demo-03"], "platform-admin", "platform_admin"),
+                 ("auth.login", None, "viewer", "viewer"),
+                 ("auth.login", None, "demo-operator", "operator")]
+        ids = {}
+        for action, st, who, role in seeds:
+            r = self.su.execute("INSERT INTO audit_log (actor_id, actor_login, actor_role, action, target_type, target_id, "
+                                "station_id, agent_id, tenant_id, ip, detail) SELECT %s, %s, %s, %s, 'zz', 'zz-t5b', %s, "
+                                "s.agent_id, s.tenant_id, '9.9.9.9', '{}' FROM (SELECT 1) one LEFT JOIN station s ON s.id = %s "
+                                "RETURNING id, agent_id", (uid[who], who, role, action, st, st, )).fetchone()
+            ids[r[0]] = (action, st, who, r[1])
+        cust_ok = ("user.", "grant.", "alarm.ack", "license.")
+        for login, role in SIX.items():
+            with self.subTest(login=login):
+                P = authz.load(self.su, {"id": uid[login], "login": login, "display_name": "", "tenant_id": None})
+                if role == "platform_admin":
+                    want = set(ids)
+                elif role == "agent_admin":
+                    ag_st = {x[0] for x in self.su.execute("SELECT id FROM station WHERE agent_id = %s", (demo_ag,)).fetchall()}
+                    want = {i for i, (a, st, w, ag) in ids.items() if ag == demo_ag or st in ag_st}
+                else:
+                    want = {i for i, (a, st, w, ag) in ids.items() if st in P.stations and a.startswith(cust_ok)}
+                r = self.req(login, "GET", "/api/admin/audit", params={"target_id": "zz-t5b", "page_size": 200})
+                self.assertEqual(r.status_code, 200, r.text)
+                items = r.json()["items"]
+                self.assertEqual({i["id"] for i in items}, want)
+                if role in authz.CUSTOMER_ROLES:
+                    self.assertTrue(all(i["action"] not in ("agent.attach_station", "project.review", "auth.login") for i in items))
+                    for i in items:
+                        self.assertFalse({"ip", "agent_id", "actor_agent_id"} & set(i), i)
+                        if i["actor_role"] == "platform_admin":
+                            self.assertEqual((i["actor_login"], i["actor_id"]), ("刻度云平台运维", None))
+                    self.assertEqual(self.req(login, "GET", "/api/admin/audit", params={"agent_id": demo_ag}).status_code, 400)
+                else:
+                    self.assertTrue(all("ip" in i for i in items))
+                # 我的账号：本人的登录 / 告警确认
+                r = self.req(login, "GET", "/api/admin/audit", params={"mine": 1, "target_id": "zz-t5b"})
+                self.assertEqual(r.status_code, 200, r.text)
+                mine = {i for i, (a, st, w, ag) in ids.items() if w == login and a.startswith(("auth.", "alarm.ack"))}
+                self.assertEqual({i["id"] for i in r.json()["items"]}, mine)
+        # 具体口径：lab（无锡实验室管理员）看到本站告警确认和账号操作，看不到本站的换代理商 / 报备审核和别的站
+        lab = {i["action"] for i in self.req("lab", "GET", "/api/admin/audit", params={"target_id": "zz-t5b"}).json()["items"]}
+        self.assertEqual(lab, {"alarm.ack", "user.create"})
+
+    def test_auth_audit_has_tenant(self):
+        tok = self.session("viewer")
+        self.req("viewer", "POST", "/api/auth/logout", tok=tok)
+        self.assertEqual(self.last_audit("auth.logout")[9], "t-demo")
 
 
 if __name__ == "__main__":

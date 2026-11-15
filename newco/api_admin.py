@@ -1,5 +1,6 @@
 """管理平台接口（第 5 段：代理商 + 操作审计）。名词：agent = 代理商（agent 表 / agent_admin），不是 AI 巡检。
 
+GET    /api/admin/me                           当前用户在管理平台的能力：caps[功能] = {access: rw | ro | none, scope}（前端菜单只认它）
 GET    /api/admin/agents                       代理商列表（档案字段 + 项目数 + 账号数）；平台管理员看全部，代理商管理员只看自己
 GET    /api/admin/agents/{id}                  代理商详情 + 名下项目（站）+ 代理商管理员账号
 POST   /api/admin/agents                       新建（平台管理员）
@@ -8,9 +9,11 @@ POST   /api/admin/agents/{id}/disable|enable   停用 / 启用，body {"confirm"
 PUT    /api/admin/agents/{id}/stations/{sid}   把站挂到该代理商
 DELETE /api/admin/agents/{id}/stations/{sid}   把站移回直营（ag-direct）
 POST   /api/admin/agents/{id}/users            给代理商建管理员账号（agent_admin）
-GET    /api/admin/audit                        操作日志：平台管理员看全部；代理商管理员只看自己代理商范围内的
+GET    /api/admin/audit                        操作日志（计划 §1.3 细则 3）：平台管理员全部；代理商管理员本代理商范围；
+                                               客户侧四个角色只看本项目 / 本租户站上的「客户可见类」动作，去掉 ip / 代理商字段；
+                                               ?mine=1 = 本人的登录 / 退出 / 告警确认记录（我的账号，所有角色）
 
-权限一律走 authz；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
+权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
 名下项目不动（站的 agent_id 不变，数据照常采集）。
 """
 from __future__ import annotations
@@ -117,18 +120,23 @@ def _get_agent(c, agent_id: int) -> dict:
 
 
 def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
-    """平台管理员：不存在 404；代理商管理员：只能看自己的，其他一律 403（不暴露别的 id 是否存在）。"""
-    if not P.is_platform_admin and agent_id not in P.agent_ids:
+    """能力表「代理商」一格（客户侧 403）；平台管理员：不存在 404；代理商管理员：只能看自己的，其他一律 403。"""
+    sc = P.require_admin_scope("agents")
+    if sc.kind != "platform" and agent_id not in sc.agent_ids:
         raise HTTPException(403, "not your agent")
+
+
+@router.get("/api/admin/me")
+def admin_me(request: Request):
+    with A.pool.connection() as c:
+        return authz.principal(c, request).admin_me()
 
 
 @router.get("/api/admin/agents")
 def agents_list(request: Request):
     with A.pool.connection() as c:
-        P = authz.principal(c, request)
-        if not P.is_platform_admin and not P.agent_ids:
-            raise HTTPException(403, "admins only")
-        where, args = ("", ()) if P.is_platform_admin else ("WHERE a.id = ANY(%s) ", (list(P.agent_ids),))
+        sc = authz.principal(c, request).require_admin_scope("agents")
+        where, args = ("", ()) if sc.kind == "platform" else ("WHERE a.id = ANY(%s) ", (list(sc.agent_ids),))
         rows = c.execute(AGENT_SQL + where + "ORDER BY a.is_direct DESC, a.id", args).fetchall()
     return {"agents": [_agent_json(r) for r in rows]}
 
@@ -282,25 +290,64 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
 
 
 # ---------- 操作日志 ----------
+# 客户可见类动作（§1.3 细则 3）：账号 / 授权（第 8 段起用 user.* / grant.* 命名）、告警确认、许可（第 13 段 license.*）。
+# 报备审核（project.*）、换代理商 / 代理商档案（agent.*）不在里面。新增动作要客户可见就加前缀，默认不可见。
+CUSTOMER_AUDIT_PREFIXES = ("user.", "grant.", "alarm.ack", "license.")
+MINE_AUDIT_PREFIXES = ("auth.", "alarm.ack")        # 我的账号：本人的登录 / 退出 / 改密（auth.*）和告警确认
+CUSTOMER_HIDDEN_FIELDS = ("ip", "actor_agent_id", "agent_id")
+PLATFORM_ACTOR_LABEL = "刻度云平台运维"
+
+
+def _like(prefixes) -> list[str]:
+    return [p + "%" for p in prefixes]
+
+
+def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
+    """操作日志的范围条件（纯逻辑，单测直接测）→ (SQL 条件, 参数, 是否按客户侧裁字段)。没有权限 → 403。"""
+    if mine:
+        P.require_admin_scope("account")
+        return (["l.actor_id = %(me)s", "l.action LIKE ANY(%(mine_like)s)"],
+                {"me": P.user["id"], "mine_like": _like(MINE_AUDIT_PREFIXES)}, not P.is_platform_admin and not P.agent_ids)
+    sc = P.require_admin_scope("audit")
+    if sc.kind == "platform":
+        return [], {}, False
+    parts, args = [], {}
+    if sc.agent_ids:
+        args["mine"] = list(sc.agent_ids)
+        parts.append("(l.actor_agent_id = ANY(%(mine)s) OR l.agent_id = ANY(%(mine)s) OR "
+                     "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)))")
+    cust = sorted(sid for sid, rs in P.stations.items() if rs & sc.roles & authz.CUSTOMER_ROLES)
+    if sc.roles & authz.CUSTOMER_ROLES:
+        args.update(cust_sids=cust, cust_like=_like(CUSTOMER_AUDIT_PREFIXES))
+        parts.append("(l.station_id = ANY(%(cust_sids)s) AND l.action LIKE ANY(%(cust_like)s))")
+    return ["(" + " OR ".join(parts) + ")"], args, not sc.agent_ids
+
+
+def customer_view(it: dict) -> dict:
+    """客户侧看到的行：去掉 ip / 代理商字段；操作人是平台管理员时只显示「刻度云平台运维」。"""
+    for k in CUSTOMER_HIDDEN_FIELDS:
+        it.pop(k, None)
+    if it.get("actor_role") == "platform_admin":
+        it["actor_login"], it["actor_id"] = PLATFORM_ACTOR_LABEL, None
+    return it
+
+
 @router.get("/api/admin/audit")
 def audit_list(request: Request,
                agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
                target_type: str | None = Query(None, max_length=40),
                target_id: str | None = Query(None, max_length=80),
                action: str | None = Query(None, max_length=60),
+               mine: bool = Query(False, description="只看本人的记录（我的账号）"),
                since: datetime | None = Query(None), until: datetime | None = Query(None),
                page: int = Query(1, ge=1, le=10_000), page_size: int = Query(50, ge=1, le=200)):
-    """平台管理员看全部；代理商管理员只看本代理商范围：操作人属于本代理商、或对象关联本代理商、或关联站当前在本代理商名下。"""
+    """范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
-        if not P.is_platform_admin and not P.agent_ids:
-            raise HTTPException(403, "admins only")
-        conds, args = [], {}
-        if not P.is_platform_admin:
-            args["mine"] = list(P.agent_ids)
-            conds.append("(l.actor_agent_id = ANY(%(mine)s) OR l.agent_id = ANY(%(mine)s) OR "
-                         "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)))")
+        conds, args, strip = audit_scope(P, mine)
         if agent_id is not None:
+            if strip:
+                raise HTTPException(400, "agent_id filter not available")
             args["ag"] = agent_id
             conds.append("(l.agent_id = %(ag)s OR l.actor_agent_id = %(ag)s)")
         for k, v in (("target_type", target_type), ("target_id", target_id), ("action", action)):
@@ -324,4 +371,6 @@ def audit_list(request: Request,
     items = [dict(zip(keys, r)) for r in rows]
     for it in items:
         it["at"] = _iso(it["at"])
+        if strip:
+            customer_view(it)
     return {"items": items, "total": total, "page": page, "page_size": page_size}

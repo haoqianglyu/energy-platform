@@ -141,7 +141,8 @@ def login(body: LoginBody, request: Request):
         if not ok:
             limiter.fail(*keys)
             audit_mod.audit(c, request, "auth.login_failed", "user", r[0] if r else None, {"login": uname[:100]},
-                            result="failed", actor={"id": r[0] if r else None, "login": uname[:100]})
+                            result="failed", actor={"id": r[0] if r else None, "login": uname[:100]},
+                            tenant_id=r[3] if r else None)
             return JSONResponse({"detail": "invalid username or password"}, status_code=401)
         limiter.reset(("user", uname.lower()))
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
@@ -150,7 +151,7 @@ def login(body: LoginBody, request: Request):
         if not P.scopes and c.execute("SELECT 1 FROM user_scopes us JOIN agent a ON a.id = us.agent_id "
                                       "WHERE us.user_id = %s AND a.status = 'disabled'", (user["id"],)).fetchone():
             audit_mod.audit(c, request, "auth.login_failed", "user", user["id"], {"login": uname[:100], "reason": "agent_disabled"},
-                            result="denied", actor=user, principal=P)
+                            result="denied", actor=user, principal=P, tenant_id=user["tenant_id"])
             return JSONResponse({"detail": "agent disabled"}, status_code=403)
         token = auth.new_token()
         c.execute("DELETE FROM auth_session WHERE expires_at < now()")
@@ -158,7 +159,8 @@ def login(body: LoginBody, request: Request):
                   "VALUES (%s, %s, now() + make_interval(secs => %s), %s)",
                   (auth.token_hash(token), user["id"], auth.SESSION_HOURS * 3600, ip))
         c.execute("UPDATE users SET last_login_at = now() WHERE id = %s", (user["id"],))
-        audit_mod.audit(c, request, "auth.login", "user", user["id"], actor=user, principal=P)
+        audit_mod.audit(c, request, "auth.login", "user", user["id"], actor=user, principal=P,
+                        tenant_id=user["tenant_id"])
         me = P.me()
     resp = JSONResponse(me)
     resp.set_cookie(auth.COOKIE, token, max_age=int(auth.SESSION_HOURS * 3600), path="/",
@@ -173,7 +175,8 @@ def logout(request: Request):
         with pool.connection() as c:
             n = c.execute("DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(token),)).rowcount
             if n:
-                audit_mod.audit(c, request, "auth.logout", "user", request.state.user["id"])
+                audit_mod.audit(c, request, "auth.logout", "user", request.state.user["id"],
+                                tenant_id=request.state.user.get("tenant_id"))
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth.COOKIE, path="/", httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
     return resp

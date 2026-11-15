@@ -12,7 +12,7 @@ import json
 
 from . import auth, authz
 
-ROLE_ORDER = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")
+ROLE_ORDER = authz.ROLE_ORDER
 
 INSERT_SQL = """
 INSERT INTO audit_log (actor_id, actor_login, actor_role, actor_agent_id, action, target_type, target_id,
