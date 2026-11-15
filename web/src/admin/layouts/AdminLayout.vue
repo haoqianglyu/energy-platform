@@ -10,10 +10,13 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import AdminSidebar from './AdminSidebar.vue'
 import { theme, setThemePref } from '../../theme.js'
 import { crumb } from '../crumb.js'
+import { me } from '../me.js'
 
 const route = useRoute()
 // 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 代理商 / 某代理商名
 const parent = computed(() => (route.meta.nav && route.meta.nav.name !== route.name ? route.meta.nav : null))
+// 只有平台范围才有列表可回（代理商管理员进 /agents 会被送回自己的详情），其他人只显示文字
+const parentLink = computed(() => parent.value && me.value?.caps?.[parent.value.cap]?.scope === 'platform')
 const title = computed(() => (parent.value && crumb.value) || route.meta.title || '')
 const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark')
 </script>
@@ -30,7 +33,7 @@ const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark'
             <BreadcrumbItem class="hidden md:block">管理平台</BreadcrumbItem>
             <BreadcrumbSeparator class="hidden md:block" />
             <template v-if="parent">
-              <BreadcrumbItem class="hidden md:block"><BreadcrumbLink as-child><RouterLink :to="parent.path">{{ parent.title }}</RouterLink></BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbItem class="hidden md:block"><BreadcrumbLink v-if="parentLink" as-child><RouterLink :to="parent.path">{{ parent.title }}</RouterLink></BreadcrumbLink><template v-else>{{ parent.title }}</template></BreadcrumbItem>
               <BreadcrumbSeparator class="hidden md:block" />
             </template>
             <BreadcrumbItem><BreadcrumbPage class="max-w-[50vw] truncate">{{ title }}</BreadcrumbPage></BreadcrumbItem>
