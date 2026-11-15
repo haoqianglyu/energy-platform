@@ -11,6 +11,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createLibrary, SPECS, STATUSES, STATUS_LABEL } from '../twin/library/models.js'
 import { theme } from '../theme.js'
 import { getModelLibrary } from '../api/client.js'
+import PageHeader from '../components/kd/PageHeader.vue'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { ArrowLeft, Box, Play, DoorOpen, Waypoints, ShieldAlert } from '@lucide/vue'
 
 const VARIANTS = [
   ['ballValve', { actuator: 'electric', dn: 50, ends: 'flange' }, '电动 · DN50 法兰'],
@@ -294,65 +301,83 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="mlib">
-    <div v-if="allowed === false" class="panel mlib-deny" role="alert">
-      <h2>无权限</h2><p>设备模型库只对平台管理员开放。</p>
-    </div>
+  <main class="ui-scope relative flex min-w-0 flex-col px-6 pb-10 pt-5 text-sm text-foreground max-[600px]:px-3 max-[600px]:pt-3">
+    <PageHeader :crumbs="['平台管理']" current="模型库" title="设备模型库" desc="通用 3D 设备模型陈列：点格子看详情、参数、接口与挂载点。仅平台管理员可见。">
+      <template #title><Badge variant="outline" class="gap-1 font-normal text-muted-foreground"><Box class="size-3" />平台管理员</Badge></template>
+    </PageHeader>
+
+    <Card v-if="allowed === false" class="mt-5 max-w-xl gap-2 py-5" role="alert">
+      <CardContent class="flex items-start gap-3">
+        <ShieldAlert class="mt-0.5 size-5 shrink-0 text-destructive" />
+        <div><h2 class="text-base font-semibold">无权限</h2><p class="mt-1 text-muted-foreground">设备模型库只对平台管理员开放。</p></div>
+      </CardContent>
+    </Card>
     <template v-else>
-      <canvas ref="canvasEl" class="mlib-canvas" aria-hidden="true"></canvas>
-      <div ref="toolbar" class="mlib-bar">
-        <h1>设备模型库</h1>
-        <div class="mlib-grp">状态
-          <button v-for="s in ['cycle', ...STATUSES]" :key="s" type="button" :class="{ on: status === s }" @click="setStatus(s)">{{ s === 'cycle' ? '循环' : STATUS_LABEL[s] }}</button>
+      <canvas ref="canvasEl" class="pointer-events-none fixed inset-0 z-10 block h-screen w-screen" aria-hidden="true"></canvas>
+      <div ref="toolbar" class="sticky top-0 z-[12] -mx-6 mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-background/95 px-6 py-2.5 backdrop-blur max-[600px]:-mx-3 max-[600px]:px-3">
+        <div class="flex items-center gap-2 text-[13px] text-muted-foreground">状态
+          <div class="inline-flex items-center gap-0.5 rounded-md border bg-muted p-0.5" role="group" aria-label="状态">
+            <Button v-for="s in ['cycle', ...STATUSES]" :key="s" type="button" variant="ghost" size="xs" :aria-pressed="status === s"
+              class="h-7 px-2.5 text-[13px] font-normal text-muted-foreground hover:bg-background/60 aria-pressed:bg-background aria-pressed:font-medium aria-pressed:text-foreground aria-pressed:shadow-xs"
+              @click="setStatus(s)">{{ s === 'cycle' ? '循环' : STATUS_LABEL[s] }}</Button>
+          </div>
         </div>
-        <div class="mlib-grp">
-          <button type="button" :class="{ on: flowOn }" @click="flowOn = !flowOn">流光</button>
-          <button type="button" :class="{ on: doorOn }" @click="doorOn = !doorOn">开门</button>
-          <button type="button" :class="{ on: portsOn }" @click="portsOn = !portsOn">接口点</button>
+        <div class="flex items-center gap-1.5">
+          <Button type="button" variant="outline" size="sm" :aria-pressed="flowOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 aria-pressed:text-primary" @click="flowOn = !flowOn"><Play />流光</Button>
+          <Button type="button" variant="outline" size="sm" :aria-pressed="doorOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 aria-pressed:text-primary" @click="doorOn = !doorOn"><DoorOpen />开门</Button>
+          <Button type="button" variant="outline" size="sm" :aria-pressed="portsOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 aria-pressed:text-primary" @click="portsOn = !portsOn"><Waypoints />接口点</Button>
         </div>
-        <div class="mlib-axis">尺寸 = 本体 宽 × 深 × 高 mm（附件另注）· ▲ 面数 / 预算：<span class="t-s">小 ≤400</span> <span class="t-m">中 ≤1500</span> <span class="t-l">大 ≤3000</span></div>
-        <div class="mlib-stat num">{{ stat }} · {{ fpsBox }}</div>
+        <div class="text-xs text-muted-foreground">尺寸 = 本体 宽 × 深 × 高 mm（附件另注）· ▲ 面数 / 预算：<span class="text-chart-4">小 ≤400</span> <span class="text-chart-1">中 ≤1500</span> <span class="text-chart-2">大 ≤3000</span></div>
+        <div class="ml-auto text-xs tabular-nums text-muted-foreground">{{ stat }} · {{ fpsBox }}</div>
       </div>
 
-      <section v-if="detail" class="mlib-detail">
-        <div ref="dview" class="mlib-dview"><div class="mlib-hint">拖动旋转 · 滚轮缩放 · 右键平移</div></div>
-        <aside class="mlib-dside">
-          <button type="button" class="mlib-back" @click="closeDetail">← 返回陈列（Esc）</button>
-          <h3>{{ detail.spec.label }}<small v-if="detail.it?.note"> · {{ detail.it.note }}</small></h3>
-          <div class="mono">{{ detail.spec.fn }}(params) · mount={{ detail.info.mount }}</div>
-          <p>{{ detail.spec.desc }}</p>
-          <div class="mlib-sz">本体 {{ detail.it?.dims }}<template v-if="detail.info.aux">（+{{ detail.info.aux }}）</template> · ▲ {{ detail.info.tris.toLocaleString() }} / {{ TIER[detail.info.tier] }}件预算 {{ detail.info.budget.toLocaleString() }} · 灯 {{ detail.lamps }}</div>
-          <h4>平台设备模板</h4>
-          <p v-if="!detail.used.length" class="mlib-muted">还没有设备模板用到这个模型</p>
-          <ul v-else class="mlib-used"><li v-for="u in detail.used" :key="u.name"><code>{{ u.name }}</code> {{ u.label }}</li></ul>
-          <h4>参数（mm）</h4>
-          <table><thead><tr><th>键</th><th>当前</th><th>范围</th></tr></thead>
-            <tbody><tr v-for="p in detail.params" :key="p.k"><td class="mono">{{ p.k }}</td><td class="mono">{{ p.v }}</td><td>{{ p.range }}</td></tr></tbody></table>
-          <h4>接口 ports（mm，相对原点）</h4>
-          <table><tbody>
-            <tr v-for="p in detail.ports" :key="p.name"><td class="mono">{{ p.name }}</td><td class="mono">{{ p.pos }}</td><td>{{ p.dn }}</td></tr>
-            <tr v-if="!detail.ports.length"><td colspan="3">—</td></tr></tbody></table>
+      <section v-if="detail" class="mt-4 grid h-[calc(100vh-290px)] min-h-[420px] grid-cols-[1fr_360px] overflow-hidden rounded-xl border bg-card shadow-xs max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:grid-rows-[55vh_auto]">
+        <div ref="dview" class="relative cursor-grab touch-none"><div class="absolute bottom-3.5 left-4 text-xs text-muted-foreground">拖动旋转 · 滚轮缩放 · 右键平移</div></div>
+        <aside class="overflow-auto border-l p-4 text-[13px] max-[900px]:border-t max-[900px]:border-l-0">
+          <Button type="button" variant="outline" size="sm" @click="closeDetail"><ArrowLeft />返回陈列（Esc）</Button>
+          <h3 class="mt-4 text-base font-semibold">{{ detail.spec.label }}<small v-if="detail.it?.note" class="text-sm font-normal text-muted-foreground"> · {{ detail.it.note }}</small></h3>
+          <div class="mt-0.5 font-mono text-xs text-muted-foreground">{{ detail.spec.fn }}(params) · mount={{ detail.info.mount }}</div>
+          <p class="mt-2 text-muted-foreground">{{ detail.spec.desc }}</p>
+          <div class="mt-3 rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground tabular-nums">本体 {{ detail.it?.dims }}<template v-if="detail.info.aux">（+{{ detail.info.aux }}）</template> · ▲ {{ detail.info.tris.toLocaleString() }} / {{ TIER[detail.info.tier] }}件预算 {{ detail.info.budget.toLocaleString() }} · 灯 {{ detail.lamps }}</div>
+          <Separator class="my-4" />
+          <h4 class="mb-1.5 text-[13px] font-medium">平台设备模板</h4>
+          <p v-if="!detail.used.length" class="text-xs text-muted-foreground">还没有设备模板用到这个模型</p>
+          <ul v-else class="flex flex-col gap-1 text-muted-foreground"><li v-for="u in detail.used" :key="u.name"><code class="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">{{ u.name }}</code> {{ u.label }}</li></ul>
+          <h4 class="mt-5 mb-1.5 text-[13px] font-medium">参数（mm）</h4>
+          <Table class="text-xs">
+            <TableHeader><TableRow><TableHead class="h-8 px-1.5">键</TableHead><TableHead class="h-8 px-1.5">当前</TableHead><TableHead class="h-8 px-1.5">范围</TableHead></TableRow></TableHeader>
+            <TableBody><TableRow v-for="p in detail.params" :key="p.k"><TableCell class="px-1.5 py-1 font-mono">{{ p.k }}</TableCell><TableCell class="px-1.5 py-1 font-mono whitespace-normal break-all">{{ p.v }}</TableCell><TableCell class="px-1.5 py-1 whitespace-normal text-muted-foreground">{{ p.range }}</TableCell></TableRow></TableBody>
+          </Table>
+          <h4 class="mt-5 mb-1.5 text-[13px] font-medium">接口 ports（mm，相对原点）</h4>
+          <Table class="text-xs"><TableBody>
+            <TableRow v-for="p in detail.ports" :key="p.name"><TableCell class="px-1.5 py-1 font-mono">{{ p.name }}</TableCell><TableCell class="px-1.5 py-1 font-mono">{{ p.pos }}</TableCell><TableCell class="px-1.5 py-1 text-muted-foreground">{{ p.dn }}</TableCell></TableRow>
+            <TableRow v-if="!detail.ports.length"><TableCell colspan="3" class="px-1.5 py-1 text-muted-foreground">—</TableCell></TableRow>
+          </TableBody></Table>
           <template v-if="detail.slots.length">
-            <h4>挂载点 slots（编辑器吸附用）</h4>
-            <table><tbody><tr v-for="s in detail.slots" :key="s.name"><td class="mono">{{ s.name }}</td><td>{{ s.kind }}</td><td class="mono">{{ s.size }}</td></tr></tbody></table>
+            <h4 class="mt-5 mb-1.5 text-[13px] font-medium">挂载点 slots（编辑器吸附用）</h4>
+            <Table class="text-xs"><TableBody><TableRow v-for="s in detail.slots" :key="s.name"><TableCell class="px-1.5 py-1 font-mono">{{ s.name }}</TableCell><TableCell class="px-1.5 py-1">{{ s.kind }}</TableCell><TableCell class="px-1.5 py-1 font-mono">{{ s.size }}</TableCell></TableRow></TableBody></Table>
           </template>
         </aside>
       </section>
 
-      <div v-show="!detail" class="mlib-main">
-        <p v-if="allowed == null" class="mlib-muted">校验权限…</p>
+      <div v-show="!detail">
+        <p v-if="allowed == null" class="mt-5 text-xs text-muted-foreground">校验权限…</p>
         <template v-for="sec in sections" :key="sec.cat">
-          <h2>{{ sec.cat }}</h2>
-          <div class="mlib-grid">
-            <button v-for="it in sec.list" :key="it.i" type="button" class="mlib-cell" @click="openDetail(it.i)">
-              <div :ref="setCell(it)" class="mlib-view"></div>
-              <div class="mlib-cap">
-                <b>{{ it.label }}</b><span v-if="it.note" class="mlib-note"> · {{ it.note }}</span>
-                <div class="mono mlib-fn">{{ it.fn }}()</div>
-                <div class="mlib-sz"><span>{{ it.dims }}<span v-if="it.aux" class="mlib-muted"> +{{ it.aux }}</span></span>
-                  <span><span class="tier" :class="`t-${it.tier}`">{{ TIER[it.tier] }}</span><span :class="{ over: it.tris > it.budget }">▲ {{ it.tris.toLocaleString() }}</span></span></div>
-                <div v-if="it.refNote" class="mlib-muted">{{ it.refNote }}</div>
-                <div v-if="usedBy[it.type]" class="mlib-tpl">模板：{{ usedBy[it.type].map((u) => u.name).join('、') }}</div>
+          <h2 class="mt-6 mb-2.5 flex items-center gap-2 text-sm font-semibold">{{ sec.cat }}<span class="text-xs font-normal text-muted-foreground tabular-nums">{{ sec.list.length }}</span></h2>
+          <div class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-3">
+            <button v-for="it in sec.list" :key="it.i" type="button"
+              class="flex cursor-pointer flex-col justify-start overflow-hidden rounded-xl border bg-card p-0 text-left text-card-foreground shadow-xs outline-none transition-colors hover:border-foreground/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              @click="openDetail(it.i)">
+              <div :ref="setCell(it)" class="aspect-[1/0.86] w-full shrink-0"></div>
+              <div class="flex flex-1 flex-col gap-0.5 border-t px-3 pt-2 pb-2.5 text-[13px]">
+                <div class="truncate"><b class="font-medium">{{ it.label }}</b><span v-if="it.note" class="text-muted-foreground"> · {{ it.note }}</span></div>
+                <div class="font-mono text-xs text-muted-foreground">{{ it.fn }}()</div>
+                <div class="flex justify-between gap-1.5 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                  <span class="truncate">{{ it.dims }}<span v-if="it.aux" class="opacity-70"> +{{ it.aux }}</span></span>
+                  <span class="flex items-center gap-1"><span class="rounded-sm border border-current px-1 text-[11px] leading-4" :class="{ s: 'text-chart-4', m: 'text-chart-1', l: 'text-chart-2' }[it.tier]">{{ TIER[it.tier] }}</span><span :class="{ 'font-medium text-warning-ink': it.tris > it.budget }">▲ {{ it.tris.toLocaleString() }}</span></span>
+                </div>
+                <div v-if="it.refNote" class="text-xs text-muted-foreground">{{ it.refNote }}</div>
+                <div v-if="usedBy[it.type]" class="truncate text-xs text-muted-foreground">模板：{{ usedBy[it.type].map((u) => u.name).join('、') }}</div>
               </div>
             </button>
           </div>
@@ -361,47 +386,3 @@ onBeforeUnmount(() => {
     </template>
   </main>
 </template>
-
-<style>
-.mlib{padding:0 var(--gap) 40px;position:relative}
-.mlib-canvas{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:10;display:block}
-.mlib-bar{position:sticky;top:0;z-index:12;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;padding:10px 0;background:color-mix(in srgb,var(--page) 94%,transparent);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
-.mlib-bar h1{font-size:16px;font-weight:600;margin:0 6px 0 0}
-.mlib-grp{display:flex;align-items:center;gap:4px;color:var(--ink-2);font-size:13px}
-.mlib button{font:inherit;color:var(--ink-1)}
-.mlib-grp button{min-height:32px;padding:0 10px;background:var(--panel);border:1px solid var(--line);border-radius:4px}
-.mlib-grp button.on{border-color:var(--q-flow,#1a9e93);color:var(--q-flow,#1a9e93)}
-.mlib-axis{font-size:12px;color:var(--muted)}
-.mlib-stat{margin-left:auto;font-size:12px;color:var(--ink-2)}
-.mlib h2{font-size:14px;font-weight:600;color:var(--ink-2);margin:22px 0 10px;letter-spacing:.04em}
-.mlib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
-.mlib-cell{display:block;text-align:left;padding:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer}
-.mlib-cell:hover,.mlib-cell:focus-visible{border-color:var(--ink-2)}
-.mlib-view{width:100%;aspect-ratio:1/0.86}
-.mlib-cap{padding:6px 10px 9px;border-top:1px solid var(--line);font-size:13px}
-.mlib-note{color:var(--ink-2)}
-.mlib-fn{color:var(--muted)}
-.mlib .mono{font-family:var(--font-mono);font-size:12px}
-.mlib-sz{color:var(--ink-2);font-size:12px;display:flex;justify-content:space-between;gap:6px;white-space:nowrap}
-.mlib-sz>span:first-child{overflow:hidden;text-overflow:ellipsis}
-.mlib .over{color:var(--st-warn)}
-.mlib-muted{color:var(--muted);font-size:12px}
-.mlib-tpl{color:var(--ink-2);font-size:12px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.mlib .tier{display:inline-block;font-size:11px;padding:0 4px;border-radius:3px;margin-right:4px;border:1px solid currentColor}
-.mlib .t-s{color:#3f8fd8}.mlib .t-m{color:#1a9e93}.mlib .t-l{color:#9a7bd0}
-.mlib-detail{display:grid;grid-template-columns:1fr 360px;height:calc(100vh - var(--top-h,48px) - 70px);min-height:420px;margin-top:10px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--panel)}
-.mlib-dview{position:relative;cursor:grab;touch-action:none}
-.mlib-hint{position:absolute;left:16px;bottom:14px;color:var(--muted);font-size:12px}
-.mlib-dside{border-left:1px solid var(--line);padding:16px;overflow:auto;font-size:13px}
-.mlib-dside h3{margin:12px 0 4px;font-size:16px}
-.mlib-dside h3 small{font-weight:400;color:var(--ink-2)}
-.mlib-dside h4{margin:16px 0 6px;font-size:13px;color:var(--ink-2)}
-.mlib-dside p{color:var(--ink-2);margin:6px 0 12px}
-.mlib-back{min-height:36px;padding:0 12px;border:1px solid var(--line);border-radius:4px;background:var(--panel)}
-.mlib-used{margin:0;padding-left:18px;color:var(--ink-2)}
-.mlib table{border-collapse:collapse;width:100%;font-size:12px}
-.mlib td,.mlib th{border-bottom:1px solid var(--line);padding:4px;text-align:left;vertical-align:top}
-.mlib th{color:var(--muted);font-weight:500}
-.mlib-deny{margin-top:24px;padding:20px}
-@media (max-width:900px){.mlib-detail{grid-template-columns:1fr;grid-template-rows:55vh auto;height:auto}.mlib-dside{border-left:0;border-top:1px solid var(--line)}}
-</style>

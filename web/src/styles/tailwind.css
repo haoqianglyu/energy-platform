@@ -36,6 +36,7 @@
 @source "../views/Report.vue";
 @source "../views/Planned.vue";
 @source "../views/Placeholder.vue";
+@source "../views/ModelLibrary.vue";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
