@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class RegionsTest(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "web/src/admin/regions.js").exists(), "没有前端源码（服务器测试容器只挂 newco / tests）")
     def test_same_as_frontend(self):
         js = (ROOT / "web/src/admin/regions.js").read_text(encoding="utf-8")
         self.assertEqual(re.search(r"const RAW = `(.*?)`", js, re.S).group(1).strip(), regions.RAW.strip())

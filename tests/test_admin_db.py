@@ -582,8 +582,9 @@ class ProjectsDbTest(AdminDbTest):
                         project_name="zz-t5 直营冷站", station_type="chiller")
         self.assertFalse(b["flags"]["cross_region"])                      # 直营不判跨区
         dups = b["flags"]["duplicates"]                                   # 平台看得到命中的是哪条在审报备
-        self.assertEqual((dups[0]["kind"], dups[0]["id"], dups[0]["level"]), ("application", a["id"], "strong"))
-        self.assertIn("zz-t5 客户甲", dups[0]["name"])
+        hit = next(x for x in dups if x["kind"] == "application" and x["id"] == a["id"])
+        self.assertEqual(hit["level"], "strong")
+        self.assertIn("zz-t5 客户甲", hit["name"])
         c = self.submit("platform-admin", agent_id=other, address="江苏省常州市武进区 zz-t5 路 1 号",
                         project_name="zz-t5 跨区站")
         self.assertTrue(c["flags"]["cross_region"])                       # 常州不在 无锡 / 苏州 里（按市判）
@@ -723,3 +724,8 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(v, vis)                                                # 巡查员 = 自己持有角色的站
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/projects/99999999").status_code, 404)
         self.assertEqual(self.req("viewer", "GET", "/api/admin/projects/99999999").status_code, 403)
+
+
+for _name in dir(AdminDbTest):   # 第 5 段的用例不在这里重跑（本类各用例留下的审计行会干扰按行比对的范围测试）
+    if _name.startswith("test_") and _name not in ProjectsDbTest.__dict__:
+        setattr(ProjectsDbTest, _name, None)
