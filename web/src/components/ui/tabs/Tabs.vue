@@ -1,7 +1,7 @@
 <script setup>
 import { reactiveOmit } from "@vueuse/core";
 import { cn } from "@/lib/utils";
-import { TabsRoot, useForwardPropsEmits } from "reka-ui";
+import { TabsRoot, useForwardPropsEmits } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   defaultValue: { type: null, required: false },

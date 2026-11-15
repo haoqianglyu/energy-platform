@@ -212,3 +212,8 @@ html,body{overflow-x:clip}
 }
 /* 手机页头：展示模式图标按钮常驻后，「网关在线」只留状态点（文字仍在无障碍树里），菜单按钮不被挤出屏幕 */
 @media (max-width:440px){.top .meta{gap:8px}.top .live{font-size:0;gap:0}}
+/* 模态 Dialog / Sheet 的滚动锁（reka useBodyScrollLock 给 body 写 overflow:hidden）：
+   html,body{height:100%} + html overflow-x:clip 下，body 的 hidden 不会传给视口，body 自己被裁成一屏高，
+   scrollY 被夹到 0、关掉后也回不去（同 b0a03d4）。锁住期间改由 html 锁视口滚动，body 不再限高。 */
+html:has(> body[style*="overflow: hidden"]){overflow:hidden}
+body[style*="overflow: hidden"]{height:auto;min-height:100%}

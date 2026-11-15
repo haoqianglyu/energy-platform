@@ -1,5 +1,5 @@
 <script setup>
-import { TooltipTrigger } from "reka-ui";
+import { TooltipTrigger } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   reference: { type: null, required: false },

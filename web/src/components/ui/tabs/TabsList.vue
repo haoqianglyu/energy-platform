@@ -1,7 +1,7 @@
 <script setup>
 import { reactiveOmit } from "@vueuse/core";
 import { cn } from "@/lib/utils";
-import { TabsList } from "reka-ui";
+import { TabsList } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   loop: { type: Boolean, required: false },

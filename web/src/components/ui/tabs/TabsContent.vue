@@ -1,7 +1,7 @@
 <script setup>
 import { reactiveOmit } from "@vueuse/core";
 import { cn } from "@/lib/utils";
-import { TabsContent } from "reka-ui";
+import { TabsContent } from "@animate-ui/vue/primitives/reka-ui";
 
 const props = defineProps({
   value: { type: [String, Number], required: true },
