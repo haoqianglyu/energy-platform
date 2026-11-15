@@ -98,8 +98,10 @@ class AgentOrgDbTest(unittest.TestCase):
                 self.assertEqual(self.req("agent_demo", "GET", f"/api/points?station_id={self.sid[code]}").status_code, 403)
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-lab-01").status_code, 200)
         self.assertEqual(self.req("agent_demo", "GET", "/api/points?station_id=st-chiller-01").status_code, 200)
-        for path in ("/api/admin/agents", "/api/admin/model-library"):
-            self.assertEqual(self.req("agent_demo", "GET", path).status_code, 403)
+        self.assertEqual(self.req("agent_demo", "GET", "/api/admin/model-library").status_code, 403)
+        # 第 5 段起代理商管理员能看代理商列表，但只有自己
+        r = self.req("agent_demo", "GET", "/api/admin/agents")
+        self.assertEqual([a["code"] for a in r.json()["agents"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "POST", "/api/admin/agents", json={"code": "zz-test-x", "name": "x"}).status_code, 403)
         self.assertEqual(self.req("agent_demo", "GET", "/api/alarms?station_id=st-demo-02").status_code, 403)
 
