@@ -8,8 +8,8 @@
 #   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN 也可单独用环境变量覆盖
 # 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
 #
-# 只从 main 部署（Fable 审查，11-15）：开头检查 ① 当前分支是 main ② 工作区干净（含未跟踪文件，rsync 会把它们一起传上去）
-# ③ git fetch 后 HEAD == origin/main。任一不满足就中止。紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh（会打醒目警告，
+# 只从 main 部署（Fable 审查，11-15）：开头检查 ① 当前分支是 main（或 detached HEAD，例如快照 worktree）② 工作区干净
+# （含未跟踪文件，rsync 会把它们一起传上去）③ git fetch 成功且 HEAD == origin/main。任一不满足就中止（fetch 失败也算）。紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh（会打醒目警告，
 # 并在部署记录里标 override）。部署成功后往服务器 /opt/newco/DEPLOYED 追加一行「时间 SHA 分支 目标 [override]」，回滚时按它找版本。
 #
 # 模拟服务（审查 E9，11-12）：
@@ -23,16 +23,27 @@
 set -eu
 cd "$(dirname "$0")/.."
 ALLOW_NON_MAIN=${ALLOW_NON_MAIN:-0}
-git fetch --quiet origin main
-DEPLOY_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-DEPLOY_SHA=$(git rev-parse HEAD)
 GUARD_FAIL=''
-[ "$DEPLOY_BRANCH" = main ] || GUARD_FAIL="${GUARD_FAIL}  - 当前分支是 ${DEPLOY_BRANCH}，不是 main
+# 显式 refspec：单分支克隆 / 自定义 remote.origin.fetch 时也一定更新 origin/main；fetch 失败记为检查不通过（Codex 审查 4、7）
+if git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main && ORIGIN_MAIN=$(git rev-parse --verify --quiet refs/remotes/origin/main); then :; else
+  ORIGIN_MAIN=''
+  GUARD_FAIL="${GUARD_FAIL}  - git fetch origin main 失败，无法确认 origin/main
 "
-[ -z "$(git status --porcelain)" ] || GUARD_FAIL="${GUARD_FAIL}  - 工作区不干净（有未提交或未跟踪的文件，git status 查看）
+fi
+DEPLOY_SHA=$(git rev-parse HEAD)
+# 分支名会拼进远端 shell 命令：只保留安全字符，防注入（Codex 审查 2）
+DEPLOY_BRANCH=$(git rev-parse --abbrev-ref HEAD | tr -c 'A-Za-z0-9._/\n-' '_')
+# detached HEAD（快照 worktree）也允许，只要 SHA 等于 origin/main（Codex 审查 8）
+case "$DEPLOY_BRANCH" in main|HEAD) ;; *) GUARD_FAIL="${GUARD_FAIL}  - 当前分支是 ${DEPLOY_BRANCH}，不是 main
+" ;; esac
+# --untracked-files=all：不受 status.showUntrackedFiles 配置影响；status 本身失败也算不干净（Codex 审查 3）
+DIRTY=$(git status --porcelain --untracked-files=all 2>&1) || DIRTY="git status 失败：${DIRTY}"
+[ -z "$DIRTY" ] || GUARD_FAIL="${GUARD_FAIL}  - 工作区不干净（有未提交或未跟踪的文件，git status 查看）
 "
-[ "$DEPLOY_SHA" = "$(git rev-parse origin/main)" ] || GUARD_FAIL="${GUARD_FAIL}  - HEAD ${DEPLOY_SHA} 不等于 origin/main $(git rev-parse origin/main)（先 git pull / 合并 PR）
+if [ -n "$ORIGIN_MAIN" ] && [ "$DEPLOY_SHA" != "$ORIGIN_MAIN" ]; then
+  GUARD_FAIL="${GUARD_FAIL}  - HEAD ${DEPLOY_SHA} 不等于 origin/main ${ORIGIN_MAIN}（先 git pull / 合并 PR）
 "
+fi
 DEPLOY_NOTE=''
 if [ -n "$GUARD_FAIL" ]; then
   if [ "$ALLOW_NON_MAIN" = 1 ]; then
@@ -42,7 +53,7 @@ if [ -n "$GUARD_FAIL" ]; then
     printf '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n\n' >&2
     sleep 5
     DEPLOY_NOTE=override
-    [ -z "$(git status --porcelain)" ] || DEPLOY_NOTE=override,dirty
+    [ -z "$DIRTY" ] || DEPLOY_NOTE=override,dirty
   else
     printf '中止：只允许从最新的 main 部署：\n%s紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh\n' "$GUARD_FAIL" >&2
     exit 1
@@ -64,6 +75,11 @@ ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
 RESTART_SIM=${RESTART_SIM:-0}
 SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
+# 这些值会拼进远端 shell 命令：只允许安全字符（Codex 审查 2）
+case "$RESTART_SIM" in 0|1) ;; *) echo "RESTART_SIM 只能是 0 或 1" >&2; exit 2 ;; esac
+for v in "$SITE_DOMAIN" "$SERVER_IP" "$ADMIN_DOMAIN"; do
+  case "$v" in ''|*[!A-Za-z0-9.:-]*) echo "域名 / IP 含非法字符：$v" >&2; exit 2 ;; esac
+done
 echo "部署目标：${TARGET} → ${HOST}（https://${SITE_DOMAIN}，${SERVER_IP}） · ${DEPLOY_BRANCH}@${DEPLOY_SHA}"
 if [ "$PREBUILT_WEB" = 1 ]; then
   (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build)

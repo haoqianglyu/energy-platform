@@ -68,7 +68,9 @@ jobs:
           echo "TEST_DB_DSN=postgresql://postgres:${CI_PG_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
           echo "TEST_INGEST_DSN=postgresql://newco_ingest:${INGEST_DB_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
       - name: Unit + DB integration tests
+        shell: bash
         run: |
+          set -o pipefail   # 否则 tee 会吞掉 unittest 的失败退出码（Codex 审查 1）
           python -m unittest discover -s tests -v 2>&1 | tee /tmp/unittest.log
           # 库测试不许静默跳过：有 TEST_DB_DSN 还跳过说明环境没配好
           if grep -q "TEST_DB_DSN 未设置" /tmp/unittest.log; then
@@ -109,15 +111,17 @@ jobs:
           tar -xzf "$tgz" gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Scan git history
-        run: gitleaks git --redact --verbose --exit-code 1 .
+        # -m：连合并提交（含冲突解决）引入的内容一起扫（Codex 审查 10）
+        run: gitleaks git --redact --verbose --exit-code 1 --log-opts="--all --full-history -m" .
 
   main-guard:
-    # push 到 main 时检查：新增的每个 first-parent 提交必须是合并提交，或属于已合并到 main 的 PR（squash / rebase 合并）。
+    # push 到 main 时检查：新增的每个 first-parent 提交都必须对应一个已合并到 main 的 PR（合并提交 / squash / rebase 都查，
+    # 手工造的合并提交不算）。
     # 否则就是绕过 PR 的直推，报红。本地另有 scripts/hooks/pre-push 拦截。
     name: main-guard
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: read
@@ -136,13 +140,33 @@ jobs:
           if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$BEFORE" "$AFTER"; then
             echo "::error::main 被强推（$BEFORE 不是 $AFTER 的祖先）"; exit 1
           fi
+          # 合并提交也必须对应已合并 PR（Codex 审查 5）：先查 commit→PR 关联，再按 merge_commit_sha 匹配最近关闭的 PR 兜底。
+          # 关联可能有延迟：空结果 / API 失败按 0,10,20,40,60 秒退避重试（Codex 审查 6），最后区分「无法确认」和「直推」
+          find_pr() {
+            gh api "repos/$REPO/commits/$1/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .number] | join(",")'
+          }
+          find_pr_by_merge_sha() {
+            gh api "repos/$REPO/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" \
+              --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$1\") | .number] | join(\",\")"
+          }
           fail=0
           for sha in $(git rev-list --first-parent "$BEFORE..$AFTER"); do
-            nparents=$(( $(git rev-list --parents -n 1 "$sha" | wc -w) - 1 ))
-            if [ "$nparents" -gt 1 ]; then echo "ok  $sha 合并提交"; continue; fi
-            prs=$(gh api "repos/$REPO/commits/$sha/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .number] | join(",")')
+            prs=''
+            for wait in 0 10 20 40 60; do
+              sleep "$wait"
+              api_err=0
+              prs=$(find_pr "$sha") || api_err=1
+              case "$prs" in *[!0-9,]*) prs=''; api_err=1 ;; esac   # gh 出错时会把错误 JSON 打到 stdout，不能当成 PR 号
+              if [ -z "$prs" ]; then prs=$(find_pr_by_merge_sha "$sha") || api_err=1; fi
+              case "$prs" in *[!0-9,]*) prs=''; api_err=1 ;; esac
+              if [ -n "$prs" ]; then break; fi
+            done
             if [ -n "$prs" ]; then echo "ok  $sha 来自 PR #$prs"; continue; fi
-            echo "::error::直推到 main 的提交（不是合并提交，也不属于任何已合并 PR）：$(git log -1 --format='%h %an %s' "$sha")"
+            if [ "$api_err" = 1 ]; then
+              echo "::error::无法确认（GitHub API 重试后仍失败）：$(git log -1 --format='%h %an %s' "$sha")"
+            else
+              echo "::error::直推到 main 的提交（不属于任何已合并 PR）：$(git log -1 --format='%h %an %s' "$sha")"
+            fi
             fail=1
           done
           exit $fail
