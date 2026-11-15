@@ -24,6 +24,7 @@ import AiRead from '../components/kd/AiRead.vue'
 import RollNumber from '../components/kd/RollNumber.vue'
 import FadeIn from '../components/kd/FadeIn.vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
+import PageHeader from '../components/kd/PageHeader.vue'
 import StartsByHour from '../components/kd/StartsByHour.vue'
 import LevelBadge from '../components/kd/LevelBadge.vue'
 import Est from '../components/kd/Est.vue'
@@ -303,29 +304,20 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     </div>
 
     <!-- 页头：面包屑 / 标题 + 站点码 / 描述；右侧实时状态、时间范围、日报 / 诊断报告 -->
-    <div class="flex flex-wrap items-end gap-x-4 gap-y-3">
-      <div class="min-w-0">
-        <nav class="mb-1.5 flex flex-wrap items-center gap-1.5 text-[13px] text-muted-foreground max-[600px]:hidden" aria-label="位置">
-          <template v-for="c in crumbs" :key="c"><span>{{ c }}</span><ChevronRight class="size-3.5" /></template><span class="text-foreground">总览</span>
-        </nav>
-        <h1 class="flex flex-wrap items-center gap-2.5 text-2xl leading-tight font-semibold tracking-[-.02em] max-[600px]:text-xl">{{ siteName || '总览' }}
-          <span v-if="siteCode" class="inline-flex h-[22px] items-center rounded-md border px-2 font-mono text-xs font-medium tracking-normal">{{ siteCode }}</span></h1>
-        <p v-if="siteDesc" class="mt-1.5 text-sm text-muted-foreground">{{ siteDesc }}</p>
+    <PageHeader :crumbs="crumbs" current="总览" :title="siteName || '总览'" :desc="siteDesc">
+      <template #title><span v-if="siteCode" class="inline-flex h-[22px] items-center rounded-md border px-2 font-mono text-xs font-medium tracking-normal">{{ siteCode }}</span></template>
+      <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
+      <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
+      <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
+        <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
       </div>
-      <div class="ml-auto flex flex-wrap items-center gap-2">
-        <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
-        <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
-        <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
-          <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
-                  :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
-        </div>
-        <span class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium whitespace-nowrap tabular-nums" title="曲线时间范围（北京时间）"><Calendar class="size-3.5 text-muted-foreground" />{{ dateText }}</span>
-        <template v-if="aiOn">
-          <Button variant="outline" size="sm" title="打开今日诊断报告并打印 / 导出 PDF" @click="goReport(true)"><Download class="size-3.5" />导出日报</Button>
-          <Button size="sm" @click="goReport(false)"><FileText class="size-3.5" />诊断报告</Button>
-        </template>
-      </div>
-    </div>
+      <span class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium whitespace-nowrap tabular-nums" title="曲线时间范围（北京时间）"><Calendar class="size-3.5 text-muted-foreground" />{{ dateText }}</span>
+      <template v-if="aiOn">
+        <Button variant="outline" size="sm" title="打开今日诊断报告并打印 / 导出 PDF" @click="goReport(true)"><Download class="size-3.5" />导出日报</Button>
+        <Button size="sm" @click="goReport(false)"><FileText class="size-3.5" />诊断报告</Button>
+      </template>
+    </PageHeader>
 
     <AiBar v-if="aiOn" :ai="ai.data.value" :patrols="ai.patrols.value" :site="stationId" @open="ai.loadPatrols()" />
     <div v-if="sc?.notice" class="flex items-center gap-2 rounded-lg border border-l-[3px] border-l-warning bg-warning/7 px-3 py-2 text-[13px] text-muted-foreground" role="note">{{ sc.notice }}</div>
@@ -518,13 +510,3 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     </section>
   </main>
 </template>
-
-<style>
-/* 曲线卡里的老时间范围选择（RangePicker，历史页 / 侧栏共用）：总览里换成 shadcn 分段样式 */
-.kd-ov .rp .seg{height:32px;padding:3px;gap:0;flex-wrap:nowrap;border:0;border-radius:var(--ui-radius);background:var(--ui-muted)}
-.kd-ov .rp .seg button{display:inline-flex;align-items:center;min-height:0;height:100%;padding:0 9px;border-radius:calc(var(--ui-radius) - 2px);font-size:12.5px;font-weight:500;color:var(--ui-muted-foreground)}
-.kd-ov .rp .seg button:hover{color:var(--ui-foreground)}
-.kd-ov .rp .seg button.on{background:var(--ui-background);color:var(--ui-foreground);box-shadow:0 1px 2px rgb(0 0 0 / .08)}
-:root[data-theme="dark"] .kd-ov .rp .seg button.on{background:color-mix(in srgb,var(--ui-input) 60%,transparent)}
-.kd-ov .rp-pop{background:var(--ui-popover);border-color:var(--ui-border);border-radius:var(--ui-radius)}
-</style>

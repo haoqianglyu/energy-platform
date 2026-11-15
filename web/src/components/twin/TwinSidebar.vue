@@ -307,8 +307,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-src{margin-left:8px;font-size:12px;color:var(--muted);border:1px dashed var(--axisline);padding:0 5px;border-radius:3px;white-space:nowrap}
 /* 单位固定宽度、左对齐：同一表里数字右边缘对齐（11-12） */
 .tws-rng{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px}
-.tws-rng .rp{margin-left:0}
-.tws-rng .seg button{padding:3px 6px}
+.tws-rng .kd-range{margin-left:0}
 .tws-agg{font-size:12px;color:var(--muted)}
 .tws-u{display:inline-block;width:6.2em;text-align:left;color:var(--muted);font-size:12px;margin-left:4px;vertical-align:baseline}
 .tws-x{display:block;color:var(--muted);font-size:12px}
