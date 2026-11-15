@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import AdminSidebar from './AdminSidebar.vue'
 import { theme, setThemePref } from '../../theme.js'
+import { Toaster } from '@/components/ui/sonner'
 import { crumb } from '../crumb.js'
 import { me } from '../me.js'
 
@@ -49,5 +50,6 @@ const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark'
         <router-view />
       </motion.main>
     </SidebarInset>
+    <Toaster :theme="theme" position="bottom-right" :duration="3500" rich-colors />
   </SidebarProvider>
 </template>

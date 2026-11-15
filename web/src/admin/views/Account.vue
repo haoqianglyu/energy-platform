@@ -1,5 +1,5 @@
 <script setup>
-// 我的账号：本人信息 + 本人操作记录（GET /api/admin/audit?mine=1，分页）。改密码按计划后续段（第 8 段 auth.password）再加。
+// 我的账号：本人信息 + 本人操作记录（GET /api/admin/audit?mine=1，分页）。「修改密码」用共用组件 components/account/ChangePassword.vue（看板用户菜单同一个）。
 import { ref, computed, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -7,12 +7,14 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import ChangePassword from '@/components/account/ChangePassword.vue'
 import { me } from '../me.js'
 import { roleLabel } from '../nav.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const PAGE_SIZE = 20
 const ACTIONS = { 'auth.login': '登录', 'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'auth.password': '修改密码', 'alarm.ack': '确认告警' }
+const pwOpen = ref(false)
 const page = ref(1), data = ref(null), err = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / PAGE_SIZE)))
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')
@@ -27,6 +29,7 @@ async function load() {
   } catch (e) { err.value = `操作记录加载失败（${e.message}）`; data.value = { items: [], total: 0 } }
 }
 watch(page, load, { immediate: true })
+const watchReload = () => { page.value === 1 ? load() : (page.value = 1) }   // 改密后刷新记录（auth.password）
 </script>
 
 <template>
@@ -37,7 +40,10 @@ watch(page, load, { immediate: true })
     </div>
 
     <Card data-testid="account-info">
-      <CardHeader><CardTitle class="text-base">账号信息</CardTitle></CardHeader>
+      <CardHeader class="flex flex-row items-start justify-between gap-4">
+        <CardTitle class="text-base">账号信息</CardTitle>
+        <Button variant="outline" size="sm" data-testid="pw-open" @click="pwOpen = true">修改密码</Button>
+      </CardHeader>
       <CardContent>
         <dl class="grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[7rem_1fr]">
           <dt class="text-muted-foreground">登录名</dt><dd class="font-mono">{{ me?.username }}</dd>
@@ -82,5 +88,6 @@ watch(page, load, { immediate: true })
         </template>
       </CardContent>
     </Card>
+    <ChangePassword v-model:open="pwOpen" @done="watchReload()" />
   </div>
 </template>

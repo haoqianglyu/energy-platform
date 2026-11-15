@@ -1,3 +1,4 @@
+import { PROVINCES } from '../admin/regions.js'
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
 // 储气罐压力呈 0.65–0.75 MPa 锯齿。按 1 s 步长推演，用墙钟时间驱动，刷新页面后曲线连续（种子固定）。
@@ -355,8 +356,104 @@ function adminAudit(action, tt, tid, agentId, detail, me) {
 const CREDIT = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 
 /** 模拟 /api/admin/* 。me = GET /api/admin/me 的结果（决定范围与能否写）；返回 { status, json } */
+
+// ---- 用户与权限（第 9 段，模拟数据；规则近似 authz.GRANTABLE / can_manage_user，后端才是最终裁决） ----
+const RN = { site_manager: '管理员', operator: '运维员', viewer: '巡查员', agent_admin: '代理商管理员', tenant_admin: '租户管理员' }
+const mStations = [
+  { id: 11, code: 'lab-air', name: '实验台空压站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台空压站'] },
+  { id: 12, code: 'lab-chiller', name: '实验台冷站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台冷站'] },
+  { id: 21, code: 'wx-hs-01', name: '惠山一号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '一号空压站'] },
+  { id: 22, code: 'wx-hs-02', name: '惠山二号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '二号空压站'] },
+  { id: 31, code: 'st-demo-01', name: '演示空压站', tenant: 'demo', agent: 1, path: ['刻度云演示', '演示空压站'] },
+]
+const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString()
+const usersDb = { next: 900, gnext: 5000, list: [
+  [101, 'lab', '陈立群', 'active', ago(2), [[11, 'site_manager'], [12, 'site_manager']]],
+  [102, 'east', '王海东', 'active', ago(20), [[11, 'operator'], [12, 'operator']]],
+  [103, 'viewer', '赵敏', 'active', ago(75), [[11, 'viewer', '2026-12-31T00:00:00+08:00']]],
+  [104, 'lab-night', '孙晓峰', 'disabled', ago(400), [[11, 'operator']]],
+  [105, 'li.na', '李娜', 'active', null, [[12, 'viewer']]],
+  [201, 'wx-zhou', '周建国', 'active', ago(5), [[21, 'site_manager'], [22, 'site_manager']]],
+  [202, 'wx-ops1', '吴磊', 'active', ago(9), [[21, 'operator']]],
+  [203, 'wx-qa', '郑雅文', 'active', ago(30), [[22, 'viewer'], [21, 'viewer']]],
+  [301, 'demo-op', '演示运维', 'active', ago(50), [[31, 'operator']]],
+  [401, 'agent_demo', '示例代理商管理员', 'active', ago(1), [[null, 'agent_admin', null, 2]]],
+].map(([id, login, display_name, status, last, gs]) => ({ id, login, display_name, status, last_login_at: last, phone: null,
+  grants: gs.map(([sid, role, exp, ag]) => ({ id: id * 10 + gs.findIndex((x) => x[0] === sid && x[1] === role), station_id: sid, role, expires_at: exp || null, agent_id: ag || null, granted_at: ago(900), granted_by: 'admin' })) })) }
+function myRoles(me, st) {
+  const out = new Set()
+  for (const s of me?.scopes || []) {
+    if (s.kind === 'platform') out.add('platform_admin')
+    else if (s.kind === 'agent' && s.agent?.id === st.agent) out.add('agent_admin')
+    else if (s.kind === 'tenant' && s.tenant_id === st.tenant) out.add('tenant_admin')
+    else if (s.kind === 'station' && s.station === st.code) out.add(s.role)
+  }
+  return [...out]
+}
+function canGrantM(me, role, sid) {
+  if (me?.caps?.users?.access !== 'rw') return false
+  const st = mStations.find((s) => s.id === sid); if (!st) return false
+  const r = myRoles(me, st)
+  if (r.includes('platform_admin') || r.includes('agent_admin') || r.includes('tenant_admin')) return ['site_manager', 'operator', 'viewer'].includes(role)
+  return r.includes('site_manager') && ['operator', 'viewer'].includes(role)
+}
+const live = (g) => !g.expires_at || new Date(g.expires_at) > new Date()
+function usersApi(method, p, body, me) {
+  const plat = me?.caps?.users?.scope === 'platform'
+  const vis = (sid) => plat || (sid != null && myRoles(me, mStations.find((s) => s.id === sid) || {}).length > 0)
+  const self = (u) => u.login === me?.username
+  const manageable = (u) => !self(u) && u.grants.filter(live).every((g) => g.station_id != null && canGrantM(me, g.role, g.station_id))
+  if (p === '/stations' && method === 'GET')
+    return { status: 200, json: { stations: mStations.filter((s) => vis(s.id)).map((s) => ({ ...s, roles: myRoles(me, s) })) } }
+  if (!me?.caps?.users || me.caps.users.access === 'none') return err(403, 'forbidden')
+  if (p === '/admin/users' && method === 'GET') {
+    const users = usersDb.list.map((u) => ({ ...u, manageable: manageable(u), grants: u.grants.filter(live).filter((g) => (g.agent_id ? plat || me.scopes.some((s) => s.agent?.id === g.agent_id) : vis(g.station_id)))
+      .map((g) => { const st = mStations.find((s) => s.id === g.station_id); return { ...g, role_name: RN[g.role], station_name: st?.name || null, station_code: st?.code || null, editable: !self(u) && (g.agent_id ? plat : canGrantM(me, g.role, g.station_id)) } }) }))
+      .filter((u) => u.grants.length)
+    return { status: 200, json: { users, max_grants_per_station: 50, role_names: { site_manager: RN.site_manager, operator: RN.operator, viewer: RN.viewer } } }
+  }
+  if (p === '/admin/users' && method === 'POST') {
+    if (!canGrantM(me, body.role, body.station_id)) return err(403, 'cannot grant this role here')
+    let u = usersDb.list.find((x) => x.login === body.login)
+    if (u && u.grants.some((g) => mStations.find((s) => s.id === g.station_id)?.tenant !== mStations.find((s) => s.id === body.station_id).tenant)) return err(409, `login ${body.login} already exists`)
+    const created = !u
+    if (!u) { u = { id: ++usersDb.next, login: body.login, display_name: body.display_name, phone: body.phone, status: 'active', last_login_at: null, grants: [] }; usersDb.list.push(u) }
+    const g = { id: ++usersDb.gnext, station_id: body.station_id, role: body.role, expires_at: body.expires_at, granted_at: new Date().toISOString(), granted_by: me.username }
+    u.grants.push(g); adminAudit('grant.create', 'user', u.id, null, { login: u.login, role: body.role }, me)
+    return { status: created ? 201 : 200, json: { id: u.id, login: u.login, created, grant: g } }
+  }
+  let m
+  if ((m = p.match(/^\/admin\/users\/(\d+)\/(grants|disable|enable|reset-password)$/)) && method === 'POST') {
+    const u = usersDb.list.find((x) => x.id === +m[1]); if (!u) return err(403, 'forbidden')
+    if (m[2] === 'grants') {
+      if (!canGrantM(me, body.role, body.station_id)) return err(403, 'cannot grant this role here')
+      const g = { id: ++usersDb.gnext, station_id: body.station_id, role: body.role, expires_at: body.expires_at, granted_at: new Date().toISOString(), granted_by: me.username }
+      u.grants.push(g); return { status: 201, json: g }
+    }
+    if (!manageable(u)) return err(403, 'user has grants outside your scope')
+    if (body?.confirm !== u.login) return err(400, 'confirm: 请求体要带 confirm，值等于登录名')
+    if (m[2] !== 'reset-password') u.status = m[2] === 'disable' ? 'disabled' : 'active'
+    return { status: 200, json: { id: u.id, login: u.login } }
+  }
+  if ((m = p.match(/^\/admin\/grants\/(\d+)$/)) && method === 'PATCH') {
+    const u = usersDb.list.find((x) => x.grants.some((g) => g.id === +m[1])), g = u?.grants.find((x) => x.id === +m[1])
+    if (!g || !live(g) || self(u) || !canGrantM(me, g.role, g.station_id)) return err(403, 'cannot change this grant')
+    if (body.expires_at && new Date(body.expires_at) <= new Date()) return err(400, 'expires_at: 必须晚于现在（撤销用 revoke）')
+    g.expires_at = body.expires_at; return { status: 200, json: { id: g.id, expires_at: g.expires_at } }
+  }
+  if ((m = p.match(/^\/admin\/grants\/(\d+)\/revoke$/)) && method === 'POST') {
+    const u = usersDb.list.find((x) => x.grants.some((g) => g.id === +m[1])), g = u?.grants.find((x) => x.id === +m[1])
+    if (!g || self(u) || !canGrantM(me, g.role, g.station_id)) return err(403, 'forbidden')
+    if (body?.confirm !== u.login) return err(400, 'confirm: 请求体要带 confirm，值等于登录名')
+    g.expires_at = new Date(Date.now() - 1000).toISOString(); return { status: 200, json: { id: g.id, revoked: true } }
+  }
+  return null
+}
+
 export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
+  { const r = projectsApi(method, p, q, body, me); if (r) return r }
+  if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
   const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
   const see = (id) => platform || mine.has(id)
@@ -411,8 +508,157 @@ export function mockAdmin(method, path, body, me) {
     let items = adminDb.audit.filter((it) => platform || mine.has(it.agent_id))
     if (q.get('agent_id')) items = items.filter((it) => it.agent_id === +q.get('agent_id'))
     if (q.get('action')) items = items.filter((it) => it.action.startsWith(q.get('action')))
+    if (q.get('target_type')) items = items.filter((it) => it.target_type === q.get('target_type') && (!q.get('target_id') || it.target_id === q.get('target_id')))
     const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)
     return { status: 200, json: { items: items.slice((page - 1) * size, page * size), total: items.length, page, page_size: size } }
+  }
+  return err(404, 'Not Found')
+}
+
+// ── 第 11 段：项目报备 / 审核 / 项目列表（结构照 newco/api_admin.py _app_json / _project_json）──
+const STYPE = { air_compressor: '空压站', chiller: '冷站', other: '其他' }
+const DUP_HIDDEN = '与已有项目疑似重复'
+const TEN = { lab: ['刻度云实验室', null, '江苏省无锡市新吴区菱湖大道 200 号'], wx: ['无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号'],
+  demo: ['刻度云演示', null, '江苏省无锡市滨湖区太湖新城'], sz: ['苏州吴中纺织集团', '91320506MA1Q7HT21C', '江苏省苏州市吴中区木渎镇金枫南路 88 号'],
+  nb: ['宁波北仑港机械', '91330206MA2CL4N70E', '浙江省宁波市北仑区新碶街道明州路 501 号'] }
+const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], ...extra })
+const projDb = { next: 200, snext: 60, stations: [
+  PS(11, 'lab-air', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
+  PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
+  PS(21, 'wx-hs-01', '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
+  PS(22, 'wx-hs-02', '惠山二号空压站', 'wx', 'air_compressor', '320200', 2, '2026-10-08T14:20:00+08:00', 'offline', { application_id: 105 }),
+  PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
+  PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),
+  PS(51, 'st-3h8w1n6e', '北仑冷站', 'nb', 'chiller', '330200', 7, '2026-09-26T16:00:00+08:00', 'pending'),
+], apps: [] }
+const APP = (id, agent, customer, credit, address, city, project, type, contact, phone, status, flags, created, extra = {}) => ({
+  id, agent_id: agent, submitted_by: agent === 2 ? 21 : 30 + agent, customer_name: customer, credit_code: credit, address, city_code: city, project_name: project,
+  station_type: type, contact_name: contact, contact_phone: phone, note: null, status, flags, reviewed_by: null, reviewed_at: null, review_comment: null,
+  tenant_id: null, station_id: null, created_at: created, updated_at: created, submitted_by_login: agent === 2 ? 'agent_demo' : `agt${agent}-admin`, reviewed_by_login: null, ...extra })
+projDb.apps.push(
+  APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320400', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
+    { cross_region: true, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
+  APP(102, 6, '苏州吴中纺织集团', null, '江苏省苏州市吴中区木渎镇金枫南路 88 号', '320500', '木渎新厂空压站', 'air_compressor', '沈建国', '13900005512', 'pending',
+    { cross_region: false, city_source: 'address', dup_level: 'weak', duplicates: [{ kind: 'station', id: 41, name: '苏州吴中纺织集团 / 木渎老厂区空压站', agent_id: 6, level: 'weak' }] }, '2026-11-14T16:05:00+08:00'),
+  APP(103, 7, '宁波镇海石化配套', '91330211MA2GK06Q1R', '浙江省宁波市镇海区蛟川街道 66 号', '330200', '镇海冷站', 'chiller', '陈思远', '18600007730', 'pending',
+    { cross_region: false, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-13T11:30:00+08:00'),
+  APP(104, 2, '江阴澄星化工', null, '江苏省无锡市江阴市澄江街道', '320200', '澄星空压站', 'air_compressor', '马超', '13961600031', 'rejected',
+    { cross_region: false, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-02T10:00:00+08:00',
+    { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-11-03T15:00:00+08:00', review_comment: '客户已与直营签约，请勿重复报备。' }),
+  APP(105, 2, '无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号', '320200', '惠山二号空压站', 'air_compressor', '何伟', '13771500022', 'approved',
+    { cross_region: false, city_source: 'address', dup_level: 'strong', duplicates: [{ kind: 'station', id: 21, name: '无锡惠山精密机械有限公司 / 惠山一号空压站', agent_id: 2, level: 'strong' }] }, '2026-10-06T09:00:00+08:00',
+    { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-10-08T14:20:00+08:00', tenant_id: 'wx', station_id: 22, station_code: 'wx-hs-02' }),
+)
+const CITIES = PROVINCES.flatMap((p) => (p.cities || p.children || []).map((c) => ({ ...c, prov: p.name })))
+const resolveCity = (addr) => { const a = addr || ''; return CITIES.find((c) => { const n = c.name.replace(/市$/, ''); return n.length >= 2 && a.includes(n) && !a.includes(n + '区') })?.code || null }
+const normAddr = (s) => (s || '').replace(/[\s,，。.、（）()#-]/g, '').replace(/省|市|区|县/g, '')
+function findDups(credit, address, exclude) {
+  const cands = projDb.stations.map((s) => ({ kind: 'station', id: s.id, name: `${TEN[s.tenant][0]} / ${s.name}`, credit: TEN[s.tenant][1], address: s.address, agent_id: s.agent_id }))
+    .concat(projDb.apps.filter((a) => a.status === 'pending' && a.id !== exclude).map((a) => ({ kind: 'application', id: a.id, name: `${a.customer_name} / ${a.project_name}`, credit: a.credit_code, address: a.address, agent_id: a.agent_id })))
+  const na = normAddr(address), out = []
+  for (const c of cands) {
+    const nb = normAddr(c.address)
+    const lv = credit && c.credit === credit ? 'strong' : na.length >= 6 && nb.length >= 6 && (na === nb || na.includes(nb) || nb.includes(na)) ? 'weak' : null
+    if (lv) out.push({ kind: c.kind, id: c.id, name: c.name, agent_id: c.agent_id, level: lv })
+  }
+  return out.sort((a, b) => (a.level !== 'strong') - (b.level !== 'strong'))
+}
+const agentBrief = (id) => { const a = agentOf(id); return { id, name: a?.name, code: a?.code } }
+function appJson(a, platform) {
+  const d = { ...a, agent: agentBrief(a.agent_id), station_type_name: STYPE[a.station_type], flags: { ...a.flags } }
+  if (!platform) { const dups = d.flags.duplicates || []; delete d.flags.duplicates; d.flags.duplicate_hint = dups.length ? DUP_HIDDEN : null; delete d.reviewed_by_login }
+  return JSON.parse(JSON.stringify(d))
+}
+function projJson(s, kind) {
+  const a = agentOf(s.agent_id)
+  const d = { id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant, name: TEN[s.tenant][0] }, address: s.address, station_type: s.station_type,
+    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
+  if (kind === 'platform' || kind === 'agent') { Object.assign(d.agent, { id: a?.id, code: a?.code, is_direct: !!a?.is_direct }); Object.assign(d, { city_code: s.city_code, created_at: s.created_at, application_id: s.application_id || null }) }
+  return d
+}
+function projectsApi(method, p, q, body, me) {
+  if (!/^\/admin\/(applications|projects)/.test(p)) return null
+  const cap = me?.caps?.projects, kind = cap?.scope
+  if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  const platform = kind === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
+  const myStations = new Set((me?.scopes || []).filter((s) => s.kind === 'station').map((s) => s.station))
+  const myTenants = new Set((me?.scopes || []).filter((s) => s.kind === 'tenant').map((s) => s.tenant_id))
+  const seesSt = (s) => platform || (kind === 'agent' ? mine.has(s.agent_id) : myStations.has(s.code) || myTenants.has(s.tenant))
+  const now = new Date().toISOString()
+  let m
+  if (p.startsWith('/admin/applications')) {
+    if (!platform && kind !== 'agent') return err(403, 'project applications: platform / agent admins only')
+    const load = (id) => { const a = projDb.apps.find((x) => x.id === +id); if (!a) return [null, err(platform ? 404 : 403, `application ${id} not found`)]; if (!platform && !mine.has(a.agent_id)) return [null, err(403, 'not your application')]; return [a] }
+    if (p === '/admin/applications' && method === 'GET') {
+      let l = projDb.apps.filter((a) => platform || mine.has(a.agent_id))
+      if (q.get('status')) l = l.filter((a) => a.status === q.get('status'))
+      if (q.get('agent_id')) l = l.filter((a) => a.agent_id === +q.get('agent_id'))
+      return { status: 200, json: { applications: l.sort((a, b) => b.id - a.id).map((a) => appJson(a, platform)) } }
+    }
+    if (p === '/admin/applications' && method === 'POST') {
+      if (cap.access !== 'rw') return err(403, 'forbidden')
+      if (!STYPE[body.station_type]) return err(400, 'station_type: air_compressor / chiller / other')
+      for (const k of ['customer_name', 'address', 'project_name']) if (!(body[k] || '').trim()) return err(400, `${k} required`)
+      const credit = (body.credit_code || '').trim().toUpperCase() || null
+      if (credit && !CREDIT.test(credit)) return err(400, 'credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）')
+      if (body.contact_phone && !/^1\d{10}$/.test(body.contact_phone)) return err(400, 'contact_phone: 11 位手机号')
+      const parsed = resolveCity(body.address), city = parsed || (body.city_code && !body.city_code.endsWith('0000') ? body.city_code : null)
+      if (!city) return err(400, 'city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）')
+      const aid = platform ? body.agent_id : mine.size === 1 ? [...mine][0] : body.agent_id
+      if (!platform && !mine.has(aid)) return err(403, '只能以自己的代理商提交')
+      const ag = agentOf(aid); if (!ag) return err(400, 'agent_id required'); if (ag.status !== 'active') return err(400, '代理商已停用，不能报备')
+      const dups = findDups(credit, body.address)
+      const a = APP(++projDb.next, aid, body.customer_name.trim(), credit, body.address.trim(), city, body.project_name.trim(), body.station_type, body.contact_name || null, body.contact_phone || null, 'pending',
+        { cross_region: !ag.is_direct && !ag.region_codes.includes(city), city_source: parsed ? 'address' : 'manual', dup_level: dups[0]?.level || null, duplicates: dups }, now,
+        { note: body.note || null, submitted_by_login: me.username })
+      projDb.apps.push(a); adminAudit('project.submit', 'application', a.id, aid, { project_name: a.project_name, customer_name: a.customer_name }, me)
+      return { status: 201, json: appJson(a, platform) }
+    }
+    if ((m = p.match(/^\/admin\/applications\/(\d+)$/)) && method === 'GET') { const [a, e] = load(m[1]); return e || { status: 200, json: appJson(a, platform) } }
+    if ((m = p.match(/^\/admin\/applications\/(\d+)\/(withdraw|approve|reject)$/)) && method === 'POST') {
+      const [a, e] = load(m[1]); if (e) return e
+      if (m[2] !== 'withdraw' && !platform) return err(403, 'platform admin only')
+      if (m[2] === 'withdraw' && cap.access !== 'rw') return err(403, 'forbidden')
+      if (a.status !== 'pending') return err(409, m[2] === 'withdraw' ? `application is ${a.status}` : '报备单已审核或已撤回')
+      if (m[2] === 'withdraw') { a.status = 'withdrawn'; a.updated_at = now; adminAudit('project.withdraw', 'application', a.id, a.agent_id, { project_name: a.project_name }, me) }
+      if (m[2] === 'reject') {
+        const c = (body?.comment || '').trim(); if (!c) return err(400, 'comment: 驳回要填意见')
+        if (body?.confirm !== a.project_name) return err(400, 'confirm: 请求体要带 confirm，值等于项目名')
+        Object.assign(a, { status: 'rejected', reviewed_by: 1, reviewed_by_login: me.username, reviewed_at: now, review_comment: c, updated_at: now })
+        adminAudit('project.reject', 'application', a.id, a.agent_id, { project_name: a.project_name, comment: c }, me)
+      }
+      if (m[2] === 'approve') {
+        const tenant = Object.entries(TEN).find(([, t]) => a.credit_code && t[1] === a.credit_code)?.[0] || (() => { const k = 't-' + Math.random().toString(36).slice(2, 10); TEN[k] = [a.customer_name, a.credit_code, a.address]; return k })()
+        const sid = ++projDb.snext, code = 'st-' + Math.random().toString(36).slice(2, 10)
+        projDb.stations.push(PS(sid, code, a.project_name, tenant, a.station_type, a.city_code, a.agent_id, now, 'pending', { address: a.address, application_id: a.id }))
+        Object.assign(a, { status: 'approved', reviewed_by: 1, reviewed_by_login: me.username, reviewed_at: now, review_comment: (body?.comment || '').trim() || null, tenant_id: tenant, station_id: sid, station_code: code, updated_at: now })
+        adminAudit('project.approve', 'application', a.id, a.agent_id, { project_name: a.project_name, station_code: code }, me)
+      }
+      return { status: 200, json: appJson(a, platform) }
+    }
+    return err(404, 'Not Found')
+  }
+  if (p === '/admin/projects' && method === 'GET') {
+    let l = projDb.stations.filter(seesSt)
+    if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => s.agent_id === +q.get('agent_id'))
+    if (q.get('status')) l = l.filter((s) => s.status === q.get('status'))
+    return { status: 200, json: { projects: l.map((s) => projJson(s, kind)) } }
+  }
+  if ((m = p.match(/^\/admin\/projects\/(\d+)(\/agent)?$/))) {
+    const s = projDb.stations.find((x) => x.id === +m[1])
+    if (!s) return err(platform ? 404 : 403, `project ${m[1]} not found`)
+    if (!seesSt(s)) return err(403, 'not your project')
+    if (method === 'GET' && !m[2]) { const d = projJson(s, kind); if (d.application_id) d.application = appJson(projDb.apps.find((a) => a.id === d.application_id), platform); return { status: 200, json: d } }
+    if (method === 'POST' && m[2]) {
+      if (!platform) return err(403, 'platform admin only')
+      const to = agentOf(body?.agent_id); if (!to) return err(404, `agent ${body?.agent_id} not found`)
+      if (to.status !== 'active') return err(400, '不能换到已停用的代理商')
+      if (body.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
+      if (to.id === s.agent_id) return err(400, '已经属于该代理商')
+      const from = agentOf(s.agent_id); s.agent_id = to.id
+      adminAudit('project.change_agent', 'station', s.id, to.id, { station_code: s.code, from_agent_name: from?.name, to_agent_name: to.name }, me)
+      return { status: 200, json: projJson(s, kind) }
+    }
   }
   return err(404, 'Not Found')
 }

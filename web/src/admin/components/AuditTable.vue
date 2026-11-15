@@ -11,12 +11,13 @@ import { api } from '../api.js'
 const props = defineProps({ params: { type: Object, default: () => ({}) }, pageSize: { type: Number, default: 10 } })
 const ACTIONS = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
   'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营',
-  'auth.login': '登录', 'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警' }
+  'auth.login': '登录', 'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警',
+  'project.submit': '提交报备', 'project.withdraw': '撤回报备', 'project.approve': '通过报备', 'project.reject': '驳回报备', 'project.change_agent': '换代理商' }
 const page = ref(1), data = ref(null), err = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / props.pageSize)))
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')
 // 对象列：优先名称，其次登录名 / 编码；都没有时写「代理商 12」这类中文类型 + id，不露 agent #12
-const TYPE = { agent: '代理商', user: '账号', alarm: '告警', station: '项目' }
+const TYPE = { application: '报备单', agent: '代理商', user: '账号', alarm: '告警', station: '项目' }
 const d = (it, k) => it.detail?.[k] || it.detail?.after?.[k] || it.detail?.before?.[k]
 const target = (it) => it.detail?.station_name || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
   (it.target_type ? `${TYPE[it.target_type] || it.target_type} ${it.target_id}` : '—')

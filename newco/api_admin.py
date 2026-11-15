@@ -11,7 +11,21 @@ DELETE /api/admin/agents/{id}/stations/{sid}   把站移回直营（ag-direct）
 POST   /api/admin/agents/{id}/users            给代理商建管理员账号（agent_admin）
 GET    /api/admin/audit                        操作日志（计划 §1.3 细则 3）：平台管理员全部；代理商管理员本代理商范围；
                                                客户侧四个角色只看本项目 / 本租户站上的「客户可见类」动作，去掉 ip / 代理商字段；
-                                               ?mine=1 = 本人的登录 / 退出 / 告警确认记录（我的账号，所有角色）
+                                               ?mine=1 = 本人的登录 / 退出 / 改密 / 告警确认记录（我的账号，所有角色）
+GET    /api/admin/users[?station_id=]          账号列表（第 8 段）：按能力表「用户与权限」分范围；授权带 editable，账号带 manageable
+POST   /api/admin/users                        建账号并授一个项目角色；登录名已在同租户 → 只追加授权（200）；别的租户 → 409
+POST   /api/admin/users/{id}/grants            给已有账号追加项目授权
+PATCH  /api/admin/grants/{id}                  改授权到期日
+POST   /api/admin/grants/{id}/revoke           撤销（expires_at = now），body {"confirm": 登录名}
+POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": 登录名[, "password"]}；清掉该账号全部会话
+POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
+GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
+POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
+POST   /api/admin/applications/{id}/approve    通过（平台）：approve_project_application 一次事务建客户 / 组织节点 / 站
+POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
+GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
+POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
+GET    /api/stations/{站码或 id}/access          谁能看这个站的数据（平台合并一行「刻度云平台运维」）
 
 权限一律走 authz 的能力表（ADMIN_CAPS / require_admin_scope）；只有平台能写的操作用 require_platform_admin；每个写操作记一条审计（newco/audit.py）。停用代理商：清掉其管理员的会话，authz 也不再认停用代理商的授权；
 名下项目不动（站的 agent_id 不变，数据照常采集）。
@@ -22,11 +36,13 @@ import re
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from psycopg import errors as pg_errors
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import auth, authz
+from . import auth, authz, dedup
 from .audit import audit
 
 router = APIRouter()
@@ -204,7 +220,8 @@ def agent_update(agent_id: int, body: AgentPatch, request: Request):
                 with c.transaction():
                     c.execute(f"UPDATE agent SET {sets}, updated_at = now() WHERE id = %s", (*v.values(), agent_id))
                     audit(c, request, "agent.update", "agent", agent_id,
-                          {"before": {k: old[k] for k in v}, "after": v}, agent_id=agent_id)
+                          {"name": old["name"], "code": old["code"], "before": {k: old[k] for k in v}, "after": v},
+                          agent_id=agent_id)
             except pg_errors.UniqueViolation:
                 raise HTTPException(409, "agent credit_code already exists") from None
         return _get_agent(c, agent_id)
@@ -239,19 +256,28 @@ def agent_enable(agent_id: int, body: ConfirmBody, request: Request):
     return _set_status(agent_id, body, request, "active")
 
 
+def _move_applications(c, station_id: int, agent_id: int) -> int:
+    """站换了代理商：已通过的报备单跟着改归属（原代理商读不到，新代理商打开项目详情不 403）。返回改了几张。"""
+    return c.execute("UPDATE project_application SET agent_id = %s, updated_at = now() WHERE station_id = %s AND status = 'approved'", (agent_id, station_id)).rowcount
+
+
 @router.put("/api/admin/agents/{agent_id}/stations/{station_id}")
-def agent_attach(agent_id: int, station_id: int, request: Request):
-    """把站挂到该代理商（原来挂在别的代理商下则改挂）。"""
+def agent_attach(agent_id: int, station_id: int, request: Request, body: ConfirmBody | None = None):
+    """把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {"confirm": 站码}。"""
     with A.pool.connection() as c:
         authz.principal(c, request).require_platform_admin()
         _get_agent(c, agent_id)
         with c.transaction():
-            r = c.execute("SELECT s.agent_id FROM station s WHERE s.id = %s FOR UPDATE", (station_id,)).fetchone()
+            r = c.execute("SELECT s.agent_id, s.code, a.is_direct FROM station s JOIN agent a ON a.id = s.agent_id "
+                          "WHERE s.id = %s FOR UPDATE OF s", (station_id,)).fetchone()
             if r is None:
                 raise HTTPException(404, f"station {station_id} not found")
+            if r[0] != agent_id and not r[2] and (body is None or body.confirm != r[1]):
+                raise HTTPException(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
+            moved = _move_applications(c, station_id, agent_id)
             audit(c, request, "agent.attach_station", "station", station_id,
-                  {"from_agent_id": r[0], "to_agent_id": agent_id}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": r[0], "to_agent_id": agent_id, "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": agent_id}
 
 
@@ -268,8 +294,9 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
                           "WHERE id = %s AND agent_id = %s RETURNING agent_id", (station_id, agent_id)).fetchone()
             if r is None:
                 raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
+            moved = _move_applications(c, station_id, r[0])
             audit(c, request, "agent.detach_station", "station", station_id,
-                  {"from_agent_id": agent_id, "to_agent_id": r[0]}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": agent_id, "to_agent_id": r[0], "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": r[0]}
 
 
@@ -351,6 +378,7 @@ def audit_list(request: Request,
                agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
                target_type: str | None = Query(None, max_length=40),
                target_id: str | None = Query(None, max_length=80),
+               station_id: int | None = Query(None, description="关联项目（项目详情页用）"),
                action: str | None = Query(None, max_length=60),
                mine: bool = Query(False, description="只看本人的记录（我的账号）"),
                since: datetime | None = Query(None), until: datetime | None = Query(None),
@@ -364,8 +392,8 @@ def audit_list(request: Request,
                 raise HTTPException(400, "agent_id filter not available")
             args["ag"] = agent_id
             conds.append("(l.agent_id = %(ag)s OR l.actor_agent_id = %(ag)s)")
-        for k, v in (("target_type", target_type), ("target_id", target_id), ("action", action)):
-            if v:
+        for k, v in (("target_type", target_type), ("target_id", target_id), ("station_id", station_id), ("action", action)):
+            if v is not None and v != "":
                 args[k] = v
                 conds.append(f"l.{k} = %({k})s")
         if since:
@@ -390,3 +418,676 @@ def audit_list(request: Request,
         if strip:
             customer_view(it)
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+# ---------- 账号与授权（第 8 段；§1.3 细则 2；G4–G6、G15） ----------
+# 谁能授什么 = authz.GRANTABLE / Principal.can_grant；停用 / 启用 / 重置密码 = Principal.can_manage_user。
+# 审计动作名：user.create / user.disable / user.enable / user.reset_password；grant.create / grant.update / grant.revoke
+# （客户可见类，按 station_id 分到各项目；一个账号挂多个站时每站一行）。
+PLATFORM_LABEL = PLATFORM_ACTOR_LABEL
+
+
+class _Expiry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expires_at: datetime | None = None
+
+
+class GrantBody(_Expiry):
+    station_id: int
+    role: str = Field(max_length=20)
+
+
+class UserCreateBody(GrantBody):
+    login: str = Field(min_length=3, max_length=40)
+    display_name: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=8, max_length=200)
+    phone: str | None = Field(None, max_length=20)
+
+
+class GrantPatch(_Expiry):
+    pass
+
+
+class ResetBody(ConfirmBody):
+    password: str = Field(min_length=8, max_length=200)
+
+
+def _future(t: datetime | None) -> datetime | None:
+    if t is not None:
+        if t.tzinfo is None:
+            raise HTTPException(400, "expires_at: 要带时区（ISO 8601，例如 2027-01-01T00:00:00+08:00）")
+        if t <= datetime.now(t.tzinfo):
+            raise HTTPException(400, "expires_at: 必须晚于现在（撤销用 revoke）")
+    return t
+
+
+def _station_row(c, station_id: int):
+    return c.execute("SELECT id, code, name, tenant_id, agent_id FROM station WHERE id = %s", (station_id,)).fetchone()
+
+
+def _check_grant(P: authz.Principal, role: str, station_id: int | None, exists: bool = True) -> None:
+    if not exists:
+        raise HTTPException(P.missing_status(), "station not found")
+    if not P.can_grant(role, station_id):
+        raise HTTPException(403, f"cannot grant {role} here")
+
+
+def _active_grants(c, uid: int) -> list[tuple[str, int | None]]:
+    return [(r[0], r[1]) for r in c.execute(
+        "SELECT role, station_id FROM user_scopes WHERE user_id = %s AND (expires_at IS NULL OR expires_at > now())",
+        (uid,)).fetchall()]
+
+
+GRANT_QUOTA_LOCK = 7201   # pg_advisory_xact_lock 的命名空间：(7201, station_id) = 该站授权配额锁
+
+
+def _lock_quota(c, station_id: int) -> None:
+    """事务内先取该站的配额锁再数有效授权，新增 / 恢复 / 并发都在这里排队；到上限 → 409。"""
+    c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (GRANT_QUOTA_LOCK, station_id))
+    n = c.execute("SELECT count(*) FROM user_scopes WHERE station_id = %s AND role = ANY(%s) "
+                  "AND (expires_at IS NULL OR expires_at > now())", (station_id, list(authz.PROJECT_ROLES))).fetchone()[0]
+    if n >= authz.MAX_GRANTS_PER_STATION:
+        raise HTTPException(409, f"每个项目最多 {authz.MAX_GRANTS_PER_STATION} 条有效授权")
+
+
+def _grant(c, request, P, uid: int, st, role: str, expires_at) -> dict:
+    """授一条项目角色（同一行已存在：仍有效 → 409；已撤销 / 过期 → 同一行改回，G6）。每项目有效授权上限 50。
+    先锁账号行（FOR SHARE，与停用 / 重置的 FOR UPDATE 排队），再取该站配额锁计数。"""
+    if c.execute("SELECT 1 FROM users WHERE id = %s FOR SHARE", (uid,)).fetchone() is None:
+        raise HTTPException(P.missing_status(), "user not found")
+    _lock_quota(c, st[0])
+    r = c.execute("SELECT id, expires_at IS NULL OR expires_at > now() FROM user_scopes WHERE user_id = %s AND role = %s "
+                  "AND station_id = %s FOR UPDATE", (uid, role, st[0])).fetchone()
+    if r and r[1]:
+        raise HTTPException(409, "already granted")
+    if r:
+        gid = r[0]
+        c.execute("UPDATE user_scopes SET expires_at = %s, granted_by = %s WHERE id = %s", (expires_at, P.user["id"], gid))
+    else:
+        gid = c.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id, granted_by, expires_at) "
+                        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                        (uid, st[3], role, st[0], P.user["id"], expires_at)).fetchone()[0]
+    audit(c, request, "grant.create", "grant", gid, {"user_id": uid, "role": role, "station_name": st[2],
+          "expires_at": _iso(expires_at), "reactivated": bool(r)}, station_id=st[0], principal=P)
+    return {"id": gid, "user_id": uid, "role": role, "station_id": st[0], "expires_at": _iso(expires_at)}
+
+
+def _clean_login(login: str) -> str:
+    login = login.strip()
+    if not LOGIN_RE.match(login):
+        raise HTTPException(400, "login: 字母、数字、_ . -，3–40 位")
+    return login
+
+
+@router.get("/api/admin/users")
+def users_list(request: Request, station_id: int | None = Query(None)):
+    """账号列表：平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。
+    每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("users")
+        if station_id is not None and not sc.sees_station(station_id):
+            raise HTTPException(403, "station not in your scope")
+        conds, args = ["(us.expires_at IS NULL OR us.expires_at > now())"], {}
+        if sc.station_ids is not None:
+            args.update(sids=list(sc.station_ids), ags=list(sc.agent_ids))
+            conds.append("(us.station_id = ANY(%(sids)s) OR us.agent_id = ANY(%(ags)s) OR (us.role = 'tenant_admin' AND "
+                         "us.tenant_id IN (SELECT tenant_id FROM station WHERE id = ANY(%(sids)s))))")
+        if station_id is not None:
+            args["sid"] = station_id
+            conds.append("us.station_id = %(sid)s")
+        rows = c.execute(
+            "SELECT u.id, u.login, u.display_name, u.phone, u.status, u.tenant_id, u.last_login_at, u.created_at, "
+            "us.id, us.role, r.name, us.station_id, st.code, st.name, us.org_unit_id, us.agent_id, us.expires_at, "
+            "gb.login, EXISTS (SELECT 1 FROM user_scopes p WHERE p.user_id = us.granted_by AND p.role = 'platform_admin'), us.created_at "
+            "FROM user_scopes us JOIN users u ON u.id = us.user_id JOIN roles r ON r.code = us.role "
+            "LEFT JOIN station st ON st.id = us.station_id LEFT JOIN users gb ON gb.id = us.granted_by "
+            f"WHERE {' AND '.join(conds)} ORDER BY u.id, us.id", args).fetchall()
+        uids = sorted({r[0] for r in rows})
+        allg: dict[int, list] = {}
+        for uid, role, sid in c.execute("SELECT user_id, role, station_id FROM user_scopes WHERE user_id = ANY(%s) "
+                                        "AND (expires_at IS NULL OR expires_at > now())", (uids,)).fetchall():
+            allg.setdefault(uid, []).append((role, sid))
+    users: dict[int, dict] = {}
+    for r in rows:
+        u = users.setdefault(r[0], {"id": r[0], "login": r[1], "display_name": r[2], "phone": r[3], "status": r[4],
+                                    "tenant_id": r[5], "last_login_at": _iso(r[6]), "created_at": _iso(r[7]),
+                                    "manageable": P.can_manage_user(r[0], allg.get(r[0], [])), "grants": []})
+        by_platform = r[18] and not P.is_platform_admin
+        u["grants"].append({"id": r[8], "role": r[9], "role_name": r[10], "station_id": r[11], "station_code": r[12],
+                            "station_name": r[13], "org_unit_id": r[14], "agent_id": r[15], "expires_at": _iso(r[16]),
+                            "granted_by": PLATFORM_LABEL if by_platform else r[17], "granted_at": _iso(r[19]),
+                            "editable": r[0] != P.user["id"] and (P.can_grant(r[9], r[11]) if r[9] != "agent_admin"
+                                                                  else P.is_platform_admin and not P.readonly)})
+    with A.pool.connection() as c:
+        names = dict(c.execute("SELECT code, name FROM roles WHERE code = ANY(%s)", (list(authz.PROJECT_ROLES),)).fetchall())
+    return {"users": list(users.values()), "max_grants_per_station": authz.MAX_GRANTS_PER_STATION,
+            "role_names": names}   # 三个项目角色的显示名（前端角色选项和筛选只认它，不另写映射）
+
+
+@router.post("/api/admin/users", status_code=201)
+def user_create(body: UserCreateBody, request: Request):
+    """建账号并授权（账号 tenant_id = 该站的租户）。同一登录名已存在：同租户 → 只追加授权（200）；别的租户 / 平台侧 → 409。"""
+    login, display = _clean_login(body.login), body.display_name.strip()
+    phone = (body.phone or "").strip() or None
+    if not display:
+        raise HTTPException(400, "display_name required")
+    if phone and not PHONE_RE.match(phone):
+        raise HTTPException(400, "phone: 11 位手机号")
+    if body.role not in authz.PROJECT_ROLES:
+        raise HTTPException(400, f"role: 只能是 {' / '.join(authz.PROJECT_ROLES)}")
+    expires_at = _future(body.expires_at)
+    with A.pool.connection() as c:   # 先鉴权再算哈希
+        P = authz.principal(c, request)
+        P.require_admin_scope("users", write=True)
+        st = _station_row(c, body.station_id)
+        _check_grant(P, body.role, body.station_id, st is not None)
+        old = c.execute("SELECT id, tenant_id FROM users WHERE login = %s", (login,)).fetchone()
+    pw_hash = None if old else auth.hash_password(body.password)
+    with A.pool.connection() as c:
+        try:
+            with c.transaction():
+                if old:
+                    if old[1] != st[3]:
+                        raise HTTPException(409, f"login {login} already exists")
+                    uid, created = old[0], False
+                else:
+                    uid = c.execute("INSERT INTO users (tenant_id, login, display_name, password_hash, phone, created_by) "
+                                    "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
+                                    (st[3], login, display, pw_hash, phone, P.user["id"])).fetchone()[0]
+                    created = True
+                    audit(c, request, "user.create", "user", uid, {"login": login, "display_name": display,
+                          "station_name": st[2]}, station_id=st[0], principal=P)
+                g = _grant(c, request, P, uid, st, body.role, expires_at)
+        except pg_errors.UniqueViolation:
+            raise HTTPException(409, f"login {login} already exists") from None
+    out = {"id": uid, "login": login, "created": created, "grant": g}
+    return out if created else JSONResponse(out, status_code=200)
+
+
+@router.post("/api/admin/users/{user_id}/grants", status_code=201)
+def grant_create(user_id: int, body: GrantBody, request: Request):
+    """给已有账号追加项目授权（同租户的账号才行）。"""
+    if body.role not in authz.PROJECT_ROLES:
+        raise HTTPException(400, f"role: 只能是 {' / '.join(authz.PROJECT_ROLES)}")
+    expires_at = _future(body.expires_at)
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope("users", write=True)
+        st = _station_row(c, body.station_id)
+        _check_grant(P, body.role, body.station_id, st is not None)
+        u = c.execute("SELECT tenant_id FROM users WHERE id = %s", (user_id,)).fetchone()
+        if u is None:
+            raise HTTPException(P.missing_status(), "user not found")
+        if u[0] != st[3]:
+            raise HTTPException(409, "account belongs to another tenant")
+        with c.transaction():
+            return _grant(c, request, P, user_id, st, body.role, expires_at)
+
+
+def _load_grant(c, P: authz.Principal, grant_id: int):
+    g = c.execute("SELECT us.id, us.user_id, us.role, us.station_id, us.expires_at, u.login, st.name, "
+                  "us.expires_at IS NULL OR us.expires_at > now() FROM user_scopes us "
+                  "JOIN users u ON u.id = us.user_id LEFT JOIN station st ON st.id = us.station_id WHERE us.id = %s "
+                  "FOR UPDATE OF us FOR SHARE OF u", (grant_id,)).fetchone()
+    if g is None:
+        raise HTTPException(P.missing_status(), "grant not found")
+    ok = (P.is_platform_admin and not P.readonly and g[2] != "platform_admin") if g[2] == "agent_admin" or g[3] is None \
+        else P.can_grant(g[2], g[3])
+    if not ok or g[1] == P.user["id"]:
+        raise HTTPException(403, "cannot change this grant")
+    return g
+
+
+@router.patch("/api/admin/grants/{grant_id}")
+def grant_update(grant_id: int, body: GrantPatch, request: Request):
+    """改到期日（null = 长期）。已撤销的授权要重新授权走 POST grants。"""
+    expires_at = _future(body.expires_at)
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope("users", write=True)
+        with c.transaction():
+            sid = c.execute("SELECT station_id FROM user_scopes WHERE id = %s", (grant_id,)).fetchone()
+            if sid and sid[0] is not None:   # 配额锁在行锁之前取（与 _grant 同序，避免死锁）
+                c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (GRANT_QUOTA_LOCK, sid[0]))
+            g = _load_grant(c, P, grant_id)
+            if not g[7] and g[3] is not None and g[2] in authz.PROJECT_ROLES:   # 已撤销 / 过期 → 恢复也占配额（Codex 中6）
+                _lock_quota(c, g[3])
+            c.execute("UPDATE user_scopes SET expires_at = %s, granted_by = %s WHERE id = %s", (expires_at, P.user["id"], grant_id))
+            audit(c, request, "grant.update", "grant", grant_id, {"user_id": g[1], "login": g[5], "role": g[2],
+                  "station_name": g[6], "before": _iso(g[4]), "after": _iso(expires_at)}, station_id=g[3], principal=P)
+    return {"id": grant_id, "expires_at": _iso(expires_at)}
+
+
+@router.post("/api/admin/grants/{grant_id}/revoke")
+def grant_revoke(grant_id: int, body: ConfirmBody, request: Request):
+    """撤销 = expires_at 设为现在（不删行，G6），立即生效。body confirm = 该账号登录名（G15）。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope("users", write=True)
+        with c.transaction():
+            g = _load_grant(c, P, grant_id)
+            if body.confirm != g[5]:
+                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于该账号登录名")
+            c.execute("UPDATE user_scopes SET expires_at = now(), granted_by = %s WHERE id = %s", (P.user["id"], grant_id))
+            audit(c, request, "grant.revoke", "grant", grant_id, {"user_id": g[1], "login": g[5], "role": g[2],
+                  "station_name": g[6]}, station_id=g[3], principal=P)
+    return {"id": grant_id, "revoked": True}
+
+
+def _manage_user(user_id: int, request: Request, confirm: str | None, action: str, apply) -> dict:
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope("users", write=True)
+        with c.transaction():
+            u = c.execute("SELECT id, login, status FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
+            if u is None:
+                raise HTTPException(P.missing_status(), "user not found")
+            grants = _active_grants(c, user_id)
+            if not P.can_manage_user(user_id, grants):
+                raise HTTPException(403, "cannot manage this account")
+            if confirm != u[1]:
+                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于该账号登录名")
+            detail = apply(c, u)
+            killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user_id,)).rowcount if action != "user.enable" else 0
+            for sid in sorted({s for _, s in grants if s is not None}) or [None]:   # 每个项目一行，各自的管理员都能查到
+                audit(c, request, action, "user", user_id, {"login": u[1], **detail, "sessions_revoked": killed},
+                      station_id=sid, principal=P)
+    return {"id": user_id, "login": u[1], **detail}
+
+
+@router.post("/api/admin/users/{user_id}/disable")
+def user_disable(user_id: int, body: ConfirmBody, request: Request):
+    def go(c, u):
+        c.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (u[0],))
+        return {"before": u[2], "after": "disabled"}
+    return _manage_user(user_id, request, body.confirm, "user.disable", go)
+
+
+@router.post("/api/admin/users/{user_id}/enable")
+def user_enable(user_id: int, body: ConfirmBody, request: Request):
+    def go(c, u):
+        c.execute("UPDATE users SET status = 'active' WHERE id = %s", (u[0],))
+        return {"before": u[2], "after": "active"}
+    return _manage_user(user_id, request, body.confirm, "user.enable", go)
+
+
+@router.post("/api/admin/users/{user_id}/reset-password")
+def user_reset_password(user_id: int, body: ResetBody, request: Request):
+    pw_hash = auth.hash_password(body.password)
+
+    def go(c, u):
+        c.execute("UPDATE users SET password_hash = %s WHERE id = %s", (pw_hash, u[0]))
+        return {}
+    return _manage_user(user_id, request, body.confirm, "user.reset_password", go)
+
+
+ACCESS_ROLES = frozenset({"platform_admin", "agent_admin", "tenant_admin", "site_manager"})
+
+
+@router.get("/api/stations/{station}/access")
+def station_access(station: str, request: Request):
+    """谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 代理商级），平台管理员合并成一行「刻度云平台运维」，
+    代理商管理员只列名字。站的管理员、租户管理员、代理商管理员、平台管理员可调。station = 站码或 id。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        by_id = station.isdigit() and len(station) <= 18
+        r = c.execute(f"SELECT id FROM station WHERE {'id' if by_id else 'code'} = %s",
+                      (int(station) if by_id else station,)).fetchone()
+        sid = r[0] if r else None
+        P.require_station(sid, "station not found", ACCESS_ROLES, "no access to the access list")
+        rows = c.execute("""
+            WITH RECURSIVE s AS (SELECT id, tenant_id, org_unit_id, agent_id FROM station WHERE id = %(sid)s),
+            anc AS (SELECT o.id, o.parent_id FROM org_unit o JOIN s ON o.id = s.org_unit_id
+                    UNION SELECT o.id, o.parent_id FROM org_unit o JOIN anc ON o.id = anc.parent_id)
+            SELECT us.id, u.id, u.login, u.display_name, us.role, r.name, us.station_id, us.org_unit_id, us.agent_id,
+                   ag.name, us.expires_at, gb.login,
+                   EXISTS (SELECT 1 FROM user_scopes p WHERE p.user_id = us.granted_by AND p.role = 'platform_admin'),
+                   (SELECT a2.name FROM user_scopes p JOIN agent a2 ON a2.id = p.agent_id
+                    WHERE p.user_id = us.granted_by AND p.role = 'agent_admin' ORDER BY p.agent_id = s.agent_id DESC, p.id LIMIT 1)
+            FROM user_scopes us JOIN users u ON u.id = us.user_id AND u.status = 'active' JOIN roles r ON r.code = us.role
+            LEFT JOIN agent ag ON ag.id = us.agent_id LEFT JOIN users gb ON gb.id = us.granted_by, s
+            WHERE (us.expires_at IS NULL OR us.expires_at > now()) AND (ag.id IS NULL OR ag.status <> 'disabled')
+              AND (us.role = 'platform_admin' OR us.station_id = s.id OR us.agent_id = s.agent_id
+                   OR us.org_unit_id IN (SELECT id FROM anc)
+                   OR (us.tenant_id = s.tenant_id AND us.station_id IS NULL AND us.org_unit_id IS NULL AND us.agent_id IS NULL))
+            ORDER BY array_position(%(order)s, us.role), u.id""", {"sid": sid, "order": list(authz.ROLE_ORDER)}).fetchall()
+    out, platform = [], False
+    customer = not P.is_platform_admin and not P.agent_ids   # 客户侧：代理商管理员授的只显示代理商名称（Codex 低7）
+    for g in rows:
+        if g[4] == "platform_admin":
+            if not platform:
+                out.append({"role": "platform_admin", "role_name": PLATFORM_LABEL, "display_name": PLATFORM_LABEL,
+                            "scope": "platform", "expires_at": None, "granted_by": None})
+            platform = True
+            continue
+        scope = "station" if g[6] else "org_unit" if g[7] else "agent" if g[8] else "tenant"
+        item = {"grant_id": g[0], "user_id": g[1], "login": g[2], "display_name": g[3], "role": g[4], "role_name": g[5],
+                "scope": scope, "expires_at": _iso(g[10]),
+                "granted_by": PLATFORM_LABEL if g[12] and not P.is_platform_admin
+                else g[13] if g[13] and customer else g[11]}
+        if g[4] == "agent_admin":   # 代理商管理员只列名字
+            item = {"role": g[4], "role_name": g[5], "display_name": g[3], "agent": g[9], "scope": scope,
+                    "expires_at": _iso(g[10]), "granted_by": None}
+        out.append(item)
+    return {"station_id": sid, "access": out}
+
+
+# ---------- 项目报备与审核（第 10 段，计划 §1.2 G1 / G7–G9，§1.3 细则 5）。项目 = station ----------
+# 报备单只给平台管理员和代理商管理员（客户侧四个角色：报备 / 审核 / 换代理商一律 403）。
+# 代理商管理员看自己代理商的单子：状态、审核意见、跨区标记都能看；查重命中只显示「与已有项目疑似重复」，不给别家项目名称。
+STATION_TYPES = {"air_compressor": "空压站", "chiller": "冷站", "other": "其他"}
+DUP_HIDDEN_LABEL = "与已有项目疑似重复"
+
+
+class ApplicationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: int | None = None                       # 平台管理员必填（可代直营）；代理商管理员只管一个代理商时可省
+    customer_name: str = Field(min_length=1, max_length=100)
+    credit_code: str | None = Field(None, max_length=18)
+    address: str = Field(min_length=4, max_length=200)
+    city_code: str | None = Field(None, max_length=6)   # 地址解析不出市时由提交人选；解析得出时以解析结果为准
+    project_name: str = Field(min_length=1, max_length=100)
+    station_type: str
+    contact_name: str | None = Field(None, max_length=50)
+    contact_phone: str | None = Field(None, max_length=20)
+    note: str | None = Field(None, max_length=500)
+
+
+class ReviewBody(BaseModel):
+    comment: str | None = Field(None, max_length=500)
+    confirm: str | None = None
+
+
+class ChangeAgentBody(BaseModel):
+    agent_id: int
+    confirm: str | None = None
+
+
+def _app_scope(P: authz.Principal, write: bool = False) -> authz.AdminScope:
+    sc = P.require_admin_scope("projects", write=write)
+    if sc.kind not in ("platform", "agent"):
+        raise HTTPException(403, "project applications: platform / agent admins only")
+    return sc
+
+
+APP_COLS = ("id", "agent_id", "submitted_by", "customer_name", "credit_code", "address", "city_code", "project_name",
+            "station_type", "contact_name", "contact_phone", "note", "status", "flags", "reviewed_by", "reviewed_at",
+            "review_comment", "tenant_id", "station_id", "created_at", "updated_at")
+APP_SQL = (f"SELECT {', '.join('p.' + k for k in APP_COLS)}, a.name, a.code, su.login, ru.login, s.code "
+           "FROM project_application p JOIN agent a ON a.id = p.agent_id LEFT JOIN users su ON su.id = p.submitted_by "
+           "LEFT JOIN users ru ON ru.id = p.reviewed_by LEFT JOIN station s ON s.id = p.station_id ")
+
+
+def _app_json(r, platform: bool) -> dict:
+    d = dict(zip(APP_COLS, r))
+    for k in ("reviewed_at", "created_at", "updated_at"):
+        d[k] = _iso(d[k])
+    d.update(agent={"id": d["agent_id"], "name": r[-5], "code": r[-4]}, submitted_by_login=r[-3],
+             reviewed_by_login=r[-2], station_code=r[-1], station_type_name=STATION_TYPES.get(d["station_type"]))
+    flags = dict(d["flags"] or {})
+    if not platform:   # 代理商：查重只给强弱和条数，不给命中对象
+        dups = flags.pop("duplicates", [])
+        flags["duplicate_hint"] = DUP_HIDDEN_LABEL if dups else None
+        d.pop("reviewed_by_login")
+    d["flags"] = flags
+    return d
+
+
+def _load_app(c, P: authz.Principal, sc: authz.AdminScope, app_id: int, lock: bool = False) -> dict:
+    r = c.execute(APP_SQL + "WHERE p.id = %s" + (" FOR UPDATE OF p" if lock else ""), (app_id,)).fetchone()
+    if r is None:
+        raise HTTPException(P.missing_status(), f"application {app_id} not found")
+    d = _app_json(r, sc.kind == "platform")
+    if sc.kind != "platform" and d["agent_id"] not in sc.agent_ids:
+        raise HTTPException(403, "not your application")
+    return d
+
+
+def _dup_candidates(c, exclude_app: int | None = None) -> list[dict]:
+    rows = c.execute("SELECT s.id, s.name, t.name, t.credit_code, coalesce(s.address, t.address), s.agent_id "
+                     "FROM station s JOIN tenant t ON t.id = s.tenant_id").fetchall()
+    out = [{"kind": "station", "id": r[0], "name": f"{r[2]} / {r[1]}", "credit_code": r[3], "address": r[4],
+            "agent_id": r[5]} for r in rows]
+    rows = c.execute("SELECT id, customer_name, project_name, credit_code, address, agent_id FROM project_application "
+                     "WHERE status = 'pending' AND id IS DISTINCT FROM %s", (exclude_app,)).fetchall()
+    out += [{"kind": "application", "id": r[0], "name": f"{r[1]} / {r[2]}", "credit_code": r[3], "address": r[4],
+             "agent_id": r[5]} for r in rows]
+    return out
+
+
+@router.post("/api/admin/applications", status_code=201)
+def application_submit(body: ApplicationBody, request: Request):
+    if body.station_type not in STATION_TYPES:
+        raise HTTPException(400, f"station_type: {' / '.join(STATION_TYPES)}")
+    v = {k: (getattr(body, k).strip() if isinstance(getattr(body, k), str) else getattr(body, k))
+         for k in ApplicationBody.model_fields}
+    v = {k: (x or None) if isinstance(x, str) else x for k, x in v.items()}
+    for k in ("customer_name", "address", "project_name"):
+        if not v[k]:
+            raise HTTPException(400, f"{k} required")
+    if v["credit_code"]:
+        v["credit_code"] = v["credit_code"].upper()
+        if not CREDIT_RE.match(v["credit_code"]):
+            raise HTTPException(400, "credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）")
+    if v["contact_phone"] and not PHONE_RE.match(v["contact_phone"]):
+        raise HTTPException(400, "contact_phone: 11 位手机号")
+    parsed = dedup.resolve_city(v["address"])
+    if parsed:
+        city, source = parsed, "address"
+    elif v["city_code"] and CITY_RE.match(v["city_code"]) and not v["city_code"].endswith("0000"):
+        city, source = dedup.normalize_city(v["city_code"]), "manual"
+    else:
+        raise HTTPException(400, "city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）")
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = _app_scope(P, write=True)
+        aid = v["agent_id"]
+        if sc.kind != "platform":
+            if aid is None and len(sc.agent_ids) == 1:
+                aid = next(iter(sc.agent_ids))
+            if aid not in sc.agent_ids:
+                raise HTTPException(403, "只能以自己的代理商提交")
+        if aid is None:
+            raise HTTPException(400, "agent_id required")
+        ag = c.execute("SELECT region_codes, is_direct, status FROM agent WHERE id = %s", (aid,)).fetchone()
+        if ag is None:
+            raise HTTPException(P.missing_status(), f"agent {aid} not found")
+        if ag[2] != "active":
+            raise HTTPException(400, "代理商已停用，不能报备")
+        dups = dedup.find_duplicates(v["credit_code"], v["address"], _dup_candidates(c))
+        flags = {"cross_region": dedup.cross_region(city, ag[0], ag[1]), "city_source": source,
+                 "dup_level": dups[0]["level"] if dups else None, "duplicates": dups}
+        cols = ("agent_id", "submitted_by", "customer_name", "credit_code", "address", "city_code", "project_name",
+                "station_type", "contact_name", "contact_phone", "note", "flags")
+        vals = (aid, P.user["id"], v["customer_name"], v["credit_code"], v["address"], city, v["project_name"],
+                v["station_type"], v["contact_name"], v["contact_phone"], v["note"], Jsonb(flags))
+        with c.transaction():
+            app_id = c.execute(f"INSERT INTO project_application ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+                               "RETURNING id", vals).fetchone()[0]
+            audit(c, request, "project.submit", "application", app_id,
+                  {"project_name": v["project_name"], "customer_name": v["customer_name"], "city_code": city,
+                   "cross_region": flags["cross_region"], "dup_level": flags["dup_level"]}, agent_id=aid, principal=P)
+        return _load_app(c, P, sc, app_id)
+
+
+@router.get("/api/admin/applications")
+def applications_list(request: Request, status: str | None = Query(None), agent_id: int | None = Query(None)):
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = _app_scope(P)
+        cond, args = [], []
+        if sc.kind != "platform":
+            cond.append("p.agent_id = ANY(%s)")
+            args.append(list(sc.agent_ids))
+        if status:
+            cond.append("p.status = %s")
+            args.append(status)
+        if agent_id is not None:
+            cond.append("p.agent_id = %s")
+            args.append(agent_id)
+        rows = c.execute(APP_SQL + ("WHERE " + " AND ".join(cond) if cond else "") + " ORDER BY p.id DESC", args).fetchall()
+    return {"applications": [_app_json(r, sc.kind == "platform") for r in rows]}
+
+
+@router.get("/api/admin/applications/{app_id}")
+def application_detail(app_id: int, request: Request):
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        return _load_app(c, P, _app_scope(P), app_id)
+
+
+@router.post("/api/admin/applications/{app_id}/withdraw")
+def application_withdraw(app_id: int, request: Request):
+    """撤回：提交方（本代理商管理员或平台管理员）把在审的单子收回。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = _app_scope(P, write=True)
+        with c.transaction():
+            d = _load_app(c, P, sc, app_id, lock=True)
+            if d["status"] != "pending":
+                raise HTTPException(409, f"application is {d['status']}")
+            c.execute("UPDATE project_application SET status = 'withdrawn', updated_at = now() WHERE id = %s", (app_id,))
+            audit(c, request, "project.withdraw", "application", app_id, {"project_name": d["project_name"]},
+                  agent_id=d["agent_id"], principal=P)
+        return _load_app(c, P, sc, app_id)
+
+
+@router.post("/api/admin/applications/{app_id}/approve")
+def application_approve(app_id: int, body: ReviewBody, request: Request):
+    """通过：只有平台管理员。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        sc = _app_scope(P)
+        d = _load_app(c, P, sc, app_id)
+        comment = (body.comment or "").strip() or None
+        try:
+            with c.transaction():
+                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_application(%s, %s, %s)",
+                                                    (app_id, P.user["id"], comment)).fetchone()
+                audit(c, request, "project.approve", "application", app_id,
+                      {"project_name": d["project_name"], "customer_name": d["customer_name"], "station_code": scode,
+                       "tenant_reused": reused, "comment": comment}, station_id=sid, tenant_id=tid,
+                      agent_id=d["agent_id"], principal=P)
+        except pg_errors.ObjectNotInPrerequisiteState:
+            raise HTTPException(409, "报备单已审核或已撤回") from None
+        except pg_errors.UniqueViolation:
+            raise HTTPException(409, "同信用代码的客户正在被另一张单子创建，请重试") from None
+        return _load_app(c, P, sc, app_id)
+
+
+@router.post("/api/admin/applications/{app_id}/reject")
+def application_reject(app_id: int, body: ReviewBody, request: Request):
+    """驳回：只有平台管理员；必须填意见，body {"comment", "confirm": 项目名}。"""
+    comment = (body.comment or "").strip()
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        sc = _app_scope(P)
+        d = _load_app(c, P, sc, app_id)
+        if not comment:
+            raise HTTPException(400, "comment: 驳回要填意见")
+        if body.confirm != d["project_name"]:
+            raise HTTPException(400, "confirm: 请求体要带 confirm，值等于项目名")
+        with c.transaction():
+            r = c.execute("UPDATE project_application SET status = 'rejected', reviewed_by = %s, reviewed_at = now(), "
+                          "review_comment = %s, updated_at = now() WHERE id = %s AND status = 'pending' RETURNING id",
+                          (P.user["id"], comment, app_id)).fetchone()
+            if r is None:
+                raise HTTPException(409, "报备单已审核或已撤回")
+            audit(c, request, "project.reject", "application", app_id,
+                  {"project_name": d["project_name"], "comment": comment}, agent_id=d["agent_id"], principal=P)
+        return _load_app(c, P, sc, app_id)
+
+
+PROJECT_SQL = f"""
+SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address), s.station_type, s.city_code,
+       s.created_at, a.id, a.name, a.code, a.contact_name, a.contact_phone, a.is_direct, {A.PENDING_SQL},
+       (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
+        WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
+       (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id)
+FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
+"""
+
+
+def _project_json(r, sc: authz.AdminScope) -> dict:
+    status = "pending" if r[15] else ("online" if r[16] else "offline")   # 接入中 / 运行 / 离线
+    d = {"id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]}, "address": r[5],
+         "station_type": r[6], "station_type_name": STATION_TYPES.get(r[6]), "status": status, "online": bool(r[16]),
+         "agent": {"name": r[10], "contact_name": r[12], "contact_phone": r[13]}}
+    if sc.kind in ("platform", "agent"):   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
+        d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
+        d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
+    return d
+
+
+@router.get("/api/admin/projects")
+def projects_list(request: Request, agent_id: int | None = Query(None),
+                  status: str | None = Query(None, description="pending | online | offline")):
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope("projects")
+        cond, args = [], []
+        if sc.station_ids is not None:
+            cond.append("s.id = ANY(%s)")
+            args.append(list(sc.station_ids))
+        if agent_id is not None and sc.kind in ("platform", "agent"):   # 客户侧没有代理商筛选
+            cond.append("s.agent_id = %s")
+            args.append(agent_id)
+        rows = c.execute(PROJECT_SQL + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
+    rows.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
+    out = [_project_json(r, sc) for r in rows]
+    if status:
+        out = [p for p in out if p["status"] == status]
+    return {"projects": out}
+
+
+def _load_project(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
+    r = c.execute(PROJECT_SQL + "WHERE s.id = %s", (station_id,)).fetchone()
+    if r is None:
+        raise HTTPException(P.missing_status(), f"project {station_id} not found")
+    if not sc.sees_station(station_id):
+        raise HTTPException(403, "not your project")
+    return _project_json(r, sc)
+
+
+@router.get("/api/admin/projects/{station_id}")
+def project_detail(station_id: int, request: Request):
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("projects")
+        d = _load_project(c, P, sc, station_id)
+        if d.get("application_id"):
+            try:
+                d["application"] = _load_app(c, P, _app_scope(P), d["application_id"])
+            except HTTPException:   # 兜底：报备单不归自己时只是不带，不让整页 403
+                d["application"] = None
+        return d
+
+
+@router.post("/api/admin/projects/{station_id}/agent")
+def project_change_agent(station_id: int, body: ChangeAgentBody, request: Request):
+    """换代理商：只有平台管理员，body {"agent_id", "confirm": 站码}。只改 station.agent_id；原代理商管理员立即看不到。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        new = c.execute("SELECT id, name, status FROM agent WHERE id = %s", (body.agent_id,)).fetchone()
+        if new is None:
+            raise HTTPException(404, f"agent {body.agent_id} not found")
+        if new[2] != "active":
+            raise HTTPException(400, "不能换到已停用的代理商")
+        with c.transaction():
+            r = c.execute("SELECT s.code, s.agent_id, a.name, s.tenant_id FROM station s JOIN agent a ON a.id = s.agent_id "
+                          "WHERE s.id = %s FOR UPDATE OF s", (station_id,)).fetchone()
+            if r is None:
+                raise HTTPException(404, f"project {station_id} not found")
+            if body.confirm != r[0]:
+                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+            if r[1] == new[0]:
+                raise HTTPException(400, "已经属于该代理商")
+            c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
+            moved = _move_applications(c, station_id, new[0])
+            audit(c, request, "project.change_agent", "station", station_id,
+                  {"station_code": r[0], "from_agent_id": r[1], "from_agent_name": r[2], "to_agent_id": new[0],
+                   "to_agent_name": new[1], "applications_moved": moved}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
+        return _load_project(c, P, P.require_admin_scope("projects"), station_id)

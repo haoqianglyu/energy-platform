@@ -1,25 +1,39 @@
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, watch, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ArrowUpRight, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
+import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
+  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
 } from '@/components/ui/sidebar'
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
+import { pending, refreshPending } from '../pending.js'
 import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
 
 const ICONS = { building: Building2, folder: Folder, users: Users, drive: HardDrive, router: Router, box: Box, scroll: ScrollText, settings: Settings }
 const route = useRoute(), router = useRouter()
-const { isMobile, setOpenMobile } = useSidebar()
+const { isMobile, setOpenMobile, state } = useSidebar()
+// 菜单分组可各自折叠：折叠状态记在 localStorage；当前页面所在的组强制展开；侧栏收成图标栏时全部展开（只剩图标）
+const FOLD_KEY = 'newco.admin.navFolded'
+const folded = ref((() => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {} } catch { return {} } })())
+const activeName = computed(() => route.meta.nav?.name || route.name)
+const hasActive = (g) => g.items.some((it) => it.name === activeName.value)
+const isOpen = (g) => state.value === 'collapsed' || hasActive(g) || !folded.value[g.label]
+function setFold(g, open) {
+  if (hasActive(g) && !open) return
+  folded.value = { ...folded.value, [g.label]: !open }
+  try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded.value)) } catch { /* 隐私模式 */ }
+}
 const groups = computed(() => visibleGroups(me.value))
+watch(() => me.value?.username, () => refreshPending(), { immediate: true })
 const role = computed(() => roleLabel(me.value))
 const scope = computed(() => scopeLabel(me.value))
 const name = computed(() => user.value?.display_name || user.value?.username || '')
@@ -54,16 +68,25 @@ async function doLogout() {
     </SidebarHeader>
 
     <SidebarContent>
-      <SidebarGroup v-for="g in groups" :key="g.label">
-        <SidebarGroupLabel>{{ g.label }}</SidebarGroupLabel>
-        <SidebarMenu>
-          <SidebarMenuItem v-for="it in g.items" :key="it.name">
-            <SidebarMenuButton as-child :is-active="(route.meta.nav?.name || route.name) === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
-              <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarGroup>
+      <Collapsible v-for="g in groups" :key="g.label" as-child :open="isOpen(g)" @update:open="setFold(g, $event)">
+        <SidebarGroup :data-testid="`nav-group-${g.label}`">
+          <SidebarGroupLabel as-child>
+            <CollapsibleTrigger class="group/fold w-full cursor-pointer select-none hover:text-sidebar-foreground" :disabled="hasActive(g)" :aria-label="`${g.label}：${isOpen(g) ? '收起' : '展开'}`">
+              {{ g.label }}<ChevronRight class="ml-auto transition-transform duration-200 group-data-[state=open]/fold:rotate-90" :class="hasActive(g) && 'opacity-0'" />
+            </CollapsibleTrigger>
+          </SidebarGroupLabel>
+          <CollapsibleContent>
+            <SidebarMenu>
+              <SidebarMenuItem v-for="it in g.items" :key="it.name">
+                <SidebarMenuButton as-child :is-active="activeName === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
+                  <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
+                </SidebarMenuButton>
+                <SidebarMenuBadge v-if="it.name === 'projects' && pending" class="rounded-full bg-[var(--ui-warning)]/15 text-[11px] font-medium text-[var(--ui-warning-ink)] tabular-nums" :title="`${pending} 条报备待审核`" data-testid="nav-pending">{{ pending }}</SidebarMenuBadge>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </CollapsibleContent>
+        </SidebarGroup>
+      </Collapsible>
     </SidebarContent>
 
     <SidebarFooter>

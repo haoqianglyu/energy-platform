@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import AgentDrawer from '../components/AgentDrawer.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import AuditTable from '../components/AuditTable.vue'
+import UsersTable from '../components/UsersTable.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
@@ -26,6 +27,10 @@ const isPlatform = computed(() => me.value?.caps?.agents?.scope === 'platform')
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '—')
 const day = (t) => (t ? t.slice(0, 10) : '—')
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '从未登录')
+// 账号页签复用用户与权限的表格：取 /api/admin/users 里挂在本代理商上的授权（角色名取接口 role_name）
+const allUsers = ref(null)
+watch(tab, (t) => { if (t === 'users' && !allUsers.value) api.users().then((r) => { allUsers.value = r.users }).catch(() => { allUsers.value = [] }) })
+const agentUsers = computed(() => (allUsers.value || []).map((u) => ({ ...u, grants: u.grants.filter((g) => g.agent_id === a.value?.id) })).filter((u) => u.grants.length))
 const stations = computed(() => { const k = sq.value.trim().toLowerCase(); return (a.value?.stations || []).filter((s) => !k || [s.name, s.code, s.tenant].some((v) => (v || '').toLowerCase().includes(k))) })
 
 async function load() {
@@ -95,21 +100,9 @@ onUnmounted(() => { crumb.value = '' })
           </div>
         </TabsContent>
 
-        <TabsContent value="users" class="mt-4">
-          <div class="overflow-x-auto rounded-lg border">
-            <Table>
-              <TableHeader><TableRow><TableHead>账号</TableHead><TableHead>角色</TableHead><TableHead>状态</TableHead><TableHead>最近登录</TableHead></TableRow></TableHeader>
-              <TableBody>
-                <TableRow v-for="u in a.users" :key="u.id">
-                  <TableCell><div class="font-medium">{{ u.display_name }}</div><div class="font-mono text-xs text-muted-foreground">{{ u.login }}</div></TableCell>
-                  <TableCell>代理商管理员</TableCell>
-                  <TableCell><Badge :variant="u.status === 'active' ? 'secondary' : 'outline'">{{ u.status === 'active' ? '启用' : '停用' }}</Badge></TableCell>
-                  <TableCell class="tabular-nums text-muted-foreground">{{ fmt(u.last_login_at) }}</TableCell>
-                </TableRow>
-                <TableRow v-if="!a.users.length"><TableCell colspan="4" class="h-20 text-center text-muted-foreground">还没有代理商管理员账号</TableCell></TableRow>
-              </TableBody>
-            </Table>
-          </div>
+        <TabsContent value="users" class="mt-4 flex flex-col gap-2">
+          <UsersTable v-if="tab === 'users'" :users="agentUsers" :actions="false" empty="还没有代理商管理员账号" />
+          <p class="text-xs text-muted-foreground">停用、重置密码在「用户与权限」里操作。</p>
         </TabsContent>
 
         <TabsContent value="logs" class="mt-4"><AuditTable v-if="tab === 'logs'" :params="{ agent_id: a.id }" /></TabsContent>

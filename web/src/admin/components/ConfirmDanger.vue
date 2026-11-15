@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
 const props = defineProps({ open: Boolean, title: String, description: String, expect: { type: String, required: true },
-  expectLabel: { type: String, default: '编码' }, confirmText: { type: String, default: '确认' }, busy: Boolean, error: String })
+  expectLabel: { type: String, default: '编码' }, confirmText: { type: String, default: '确认' }, busy: Boolean, error: String, blocked: Boolean })
 const emit = defineEmits(['update:open', 'confirm'])
 const typed = ref('')
 watch(() => props.open, (o) => { if (o) typed.value = '' })
@@ -20,13 +20,14 @@ watch(() => props.open, (o) => { if (o) typed.value = '' })
         <DialogDescription>{{ description }}</DialogDescription>
       </DialogHeader>
       <div class="flex flex-col gap-2 text-sm">
+        <slot />
         <label for="confirm-input">请输入{{ expectLabel }} <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ expect }}</code> 以确认</label>
         <Input id="confirm-input" v-model="typed" autocomplete="off" :placeholder="expect" @keydown.enter="typed === expect && !busy && emit('confirm', typed)" />
         <p v-if="error" class="text-destructive">{{ error }}</p>
       </div>
       <DialogFooter>
         <Button variant="outline" data-testid="confirm-cancel" @click="emit('update:open', false)">取消</Button>
-        <Button variant="destructive" :disabled="typed !== expect || busy" data-testid="confirm-ok" @click="emit('confirm', typed)">{{ busy ? '处理中…' : confirmText }}</Button>
+        <Button variant="destructive" :disabled="typed !== expect || busy || blocked" data-testid="confirm-ok" @click="emit('confirm', typed)">{{ busy ? '处理中…' : confirmText }}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

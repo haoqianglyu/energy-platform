@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 
 from fastapi import HTTPException
@@ -33,6 +34,22 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）
     "account":  {r: "rw" for r in ROLE_ORDER},                                     # 我的账号（本人）
 }
+# 只读账号：能力表里的 rw 一律降成 ro（含本人改密）。演示账号 demo-admin 的密码是公开的（§1.3 细则 2 末句），
+# 开放账号写接口后不能让它建账号 / 改密。逗号分隔，可用 ADMIN_READONLY_LOGINS 覆盖（设为空 = 不限制）。
+READONLY_LOGINS = frozenset(x.strip() for x in os.environ.get("ADMIN_READONLY_LOGINS", "demo-admin").split(",") if x.strip())
+
+# 谁能授什么（第 8 段 + §1.3 细则 2，11-15 二改）：{授权人持有的角色: 可授的角色}。表里没有 = 不能授（默认拒绝）。
+# 范围：platform_admin 任意站；其余角色只能在「自己持有该角色」的站上授（agent_admin = station.agent_id 属于自己的站，
+# tenant_admin = 本租户的站，site_manager = 自己是管理员的站）。agent_admin 授权不挂站，只有平台能授。
+PROJECT_ROLES = ("site_manager", "operator", "viewer")
+GRANTABLE: dict[str, frozenset[str]] = {
+    "platform_admin": frozenset({"agent_admin", *PROJECT_ROLES}),
+    "agent_admin":    frozenset(PROJECT_ROLES),
+    "tenant_admin":   frozenset(PROJECT_ROLES),
+    "site_manager":   frozenset({"operator", "viewer"}),
+}
+MAX_GRANTS_PER_STATION = 50   # 每个项目的有效项目角色授权上限（防滥建，§1.3 细则 2）
+
 _KIND_OF = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant"}   # 其余角色 → station
 
 # 每条生效授权一行：授权本身（me 要的显示字段）+ 它覆盖的站 id 数组。一次查询。
@@ -105,6 +122,31 @@ class Principal:
             raise HTTPException(403, role_detail or detail)
         return got
 
+    @property
+    def readonly(self) -> bool:
+        return self.user.get("login") in READONLY_LOGINS
+
+    def can_grant(self, role: str, station_id: int | None) -> bool:
+        """能否在该站上授 / 撤 / 改该角色（station_id = None 只对 agent_admin 这类不挂站的授权有意义）。"""
+        if self.readonly:
+            return False
+        for held in self.held_roles():
+            if role not in GRANTABLE.get(held, ()):
+                continue
+            if held == "platform_admin" or (station_id is not None and held in self.stations.get(station_id, ())):
+                return True
+        return False
+
+    def can_manage_user(self, target_id: int, grants: list[tuple[str, int | None]]) -> bool:
+        """停用 / 启用 / 重置密码：不能对自己；对方有 platform_admin 一律不行；平台管理员其余都行；
+        其他人要求对方 **全部有效授权** 都挂在站上、且每一条自己都能授（细则 2 第 4 条：账号在别的项目还有用，不能替别人停掉）。
+        grants = 对方的有效授权 [(role, station_id)]；没有有效授权的账号只有平台能管。"""
+        if self.readonly or target_id == self.user.get("id") or any(r == "platform_admin" for r, _ in grants):
+            return False
+        if self.is_platform_admin:
+            return True
+        return bool(grants) and all(sid is not None and self.can_grant(r, sid) for r, sid in grants)
+
     def held_roles(self) -> frozenset[str]:
         return frozenset(s["role"] for s in self.scopes)
 
@@ -116,11 +158,15 @@ class Principal:
         """该功能上的最高权限 "rw" / "ro"；没有任何一格 → None。未知功能也是 None（默认拒绝）。"""
         caps = ADMIN_CAPS.get(feature, {})
         got = {caps[r] for r in self.held_roles() if r in caps}
+        if self.readonly:
+            got = {"ro"} if got else got
         return "rw" if "rw" in got else "ro" if got else None
 
     def admin_scope(self, feature: str, write: bool = False) -> AdminScope | None:
         caps = ADMIN_CAPS.get(feature, {})
         need = {"rw"} if write else {"rw", "ro"}
+        if write and self.readonly:
+            return None
         roles = frozenset(r for r in self.held_roles() if caps.get(r) in need)
         if not roles:
             return None
