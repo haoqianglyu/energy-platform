@@ -124,8 +124,9 @@ class DbMonitorTest(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertAlmostEqual(rows[0][1], 10.0 + 29.5, delta=0.01)
         self.assertEqual(rows[0][4], 3600)
-        rows = _series_rows(self.c, {"ids": [pid], "unit": "kW"}, t - timedelta(days=1), t + timedelta(days=1), 86400)
-        self.assertEqual(sum(1 for r in rows if r[1] is not None), 1)
+        rows = _series_rows(self.c, {"ids": [pid], "unit": "kW"}, t, t + timedelta(days=1), 86400)
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0][1], 10.0 + 59.5, delta=0.01)
         f, l = self.c.execute("SELECT first_v, last_v FROM telemetry_1h WHERE point_id = %s AND bucket = %s", (pid, t)).fetchone()
         self.assertEqual((f, l), (10.0, 69.0))
 
