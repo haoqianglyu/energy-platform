@@ -23,6 +23,7 @@
 @source "../components/MobileMenu.vue";
 @source "../components/MobileTabbar.vue";
 @source "../components/ai/AiBar.vue";
+@source "../components/ai-elements";
 @source "../components/twin/ProcessCard.vue";
 @source "../components/TrendPair.vue";
 @source "../components/RangePicker.vue";

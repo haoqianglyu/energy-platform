@@ -12,6 +12,9 @@ import AiRead from '../kd/AiRead.vue'
 import AiFeedback from '../kd/AiFeedback.vue'
 import LevelBadge from '../kd/LevelBadge.vue'
 import Est from '../kd/Est.vue'
+import { usePreferredReducedMotion } from '@vueuse/core'
+import { Tool, ToolHeader, ToolContent } from '@/components/ai-elements/tool'
+import { Shimmer } from '@/components/ai-elements/shimmer'
 
 const props = defineProps({ ai: Object, patrols: Array, site: [String, Number] })
 const emit = defineEmits(['open'])
@@ -58,6 +61,9 @@ const t = (x) => aiHhmm(x)
 const dur = computed(() => (shown.value?.duration_s ? `巡检用时 ${Math.round(shown.value.duration_s)} s` : ''))
 const every = computed(() => props.ai?.schedule?.every_hours > 1 ? `每 ${props.ai.schedule.every_hours} 小时` : '每小时')
 const basis = computed(() => (shown.value?.basis || []).filter((b) => b && b.label))
+// 依据三态：出错 / 未取到（ok=false）/ 已取到；不引入 AI SDK 的状态枚举
+const basisState = (b) => (b.error ? 'error' : b.ok === false ? 'missing' : 'ok')
+const reduce = usePreferredReducedMotion()
 </script>
 
 <template>
@@ -67,7 +73,7 @@ const basis = computed(() => (shown.value?.basis || []).filter((b) => b && b.lab
     <button type="button" class="flex min-h-[52px] w-full items-center gap-3 py-2 pl-[18px] pr-3 text-left max-[900px]:flex-wrap max-[900px]:gap-x-3 max-[900px]:gap-y-1.5" :aria-expanded="open" @click="toggle">
       <span class="inline-flex shrink-0 items-center gap-1.5 font-semibold text-ai [&_svg]:size-3.5"><AiSpark />AI 巡检</span>
       <span class="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 whitespace-nowrap text-muted-foreground max-[900px]:min-w-0 max-[900px]:shrink">
-        <template v-if="st.kind === 'running'"><span class="inline-flex items-center gap-1.5 text-ai"><i class="size-[7px] animate-pulse rounded-full bg-ai motion-reduce:animate-none" aria-hidden="true" />巡检中（{{ st.since }} 开始）</span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template></template>
+        <template v-if="st.kind === 'running'"><span class="inline-flex items-center gap-1.5 text-ai"><i class="size-[7px] animate-pulse rounded-full bg-ai motion-reduce:animate-none" aria-hidden="true" /><template v-if="reduce === 'reduce'">巡检中（{{ st.since }} 开始）</template><Shimmer v-else as="span" :duration="2.5">巡检中（{{ st.since }} 开始）</Shimmer></span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template></template>
         <template v-else-if="warn"><span class="inline-flex h-5 items-center gap-1.5 rounded-full border border-warning/60 px-2 text-warning-ink"><i class="size-[7px] rounded-full bg-warning" aria-hidden="true" />{{ st.reason }}</span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template><template v-if="st.next"> · {{ st.next }} 重试</template></template>
         <template v-else-if="st.kind === 'none'">还没有巡检结果<template v-if="st.next"> · 下次 {{ st.next }}</template></template>
         <template v-else><b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b> 巡检</template>
@@ -98,8 +104,8 @@ const basis = computed(() => (shown.value?.basis || []).filter((b) => b && b.lab
               <span class="text-right text-xs text-muted-foreground">{{ openKey === f.key ? '收起 ‹' : '看解读 ›' }}</span>
             </button>
             <div v-if="openKey === f.key" class="mb-3 ml-0.5 border-l-2 border-ai-line pl-3">
-              <AiRead v-if="f.d" :site="site" :insight="f.d.ins" :finding="f.d.f" label="AI 解读" show-evidence />
-              <p v-else class="py-1.5 text-[13px] text-muted-foreground">正在取这条发现的详情…</p>
+              <AiRead v-if="f.d" :site="site" :insight="f.d.ins" :finding="f.d.f" label="AI 解读" show-evidence evidence-open />
+              <p v-else class="py-1.5 text-[13px] text-muted-foreground"><template v-if="reduce === 'reduce'">正在取这条发现的详情…</template><Shimmer v-else as="span" :duration="2.5">正在取这条发现的详情…</Shimmer></p>
             </div>
           </li>
         </ul>
@@ -107,9 +113,19 @@ const basis = computed(() => (shown.value?.basis || []).filter((b) => b && b.lab
       </div>
       <div class="min-w-0">
         <h5 class="mb-2 text-xs font-medium text-muted-foreground">依据（巡检时查了这些数据）</h5>
-        <ul class="text-[12.5px] text-muted-foreground">
-          <li v-for="(b, i) in basis" :key="i" class="grid grid-cols-[72px_1fr] gap-2.5 border-t py-[7px] first:border-t-0"><b class="font-medium text-foreground">{{ b.label }}</b><span :class="b.ok === false && 'text-warning-ink'"><span class="tabular-nums">{{ b.range }}</span><template v-if="b.note"> · {{ b.note }}</template><template v-if="b.ok === false"> · 未取到</template></span></li>
-        </ul>
+        <div class="flex flex-col gap-1.5 text-[12.5px] text-muted-foreground">
+          <Tool v-for="(b, i) in basis" :key="i" :default-open="basisState(b) !== 'ok'"
+                :class="basisState(b) !== 'ok' && 'border-warning/60'" data-basis>
+            <ToolHeader :title="b.label" :range="b.range" :state="basisState(b)" :by-model="!!b.by_model" />
+            <ToolContent class="border-t px-2.5 py-2 text-xs leading-relaxed text-muted-foreground">
+              <p v-if="b.note">{{ b.note }}</p>
+              <p v-if="b.error" class="text-destructive">出错：{{ b.error }}</p>
+              <p v-else-if="b.ok === false" class="text-warning-ink">这项数据巡检时没取到，相关结论仅供参考。</p>
+              <p v-if="b.tool" class="mt-1 font-mono text-[11px] text-muted-foreground/80">{{ b.tool }}</p>
+              <p v-if="!b.note && !b.error && b.ok !== false && !b.tool">无更多说明。</p>
+            </ToolContent>
+          </Tool>
+        </div>
       </div>
       <div class="col-span-full mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
         <span><span class="aiv">0.316</span> 等宽带底 = 平台计算 / 估算的字段</span><span>·</span><span>正文由 AI 撰写</span>
