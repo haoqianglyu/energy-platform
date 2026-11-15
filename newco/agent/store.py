@@ -134,15 +134,16 @@ class Store:
         with self._conn() as c:
             rows = c.execute(
                 f"SELECT rule, severity, count(*), coalesce(sum({clip}), 0), count(*) FILTER (WHERE ended_at IS NULL), "
-                f"  min(started_at), min(title) FROM alarm WHERE {where} GROUP BY rule, severity ORDER BY min(started_at)",
+                f"  min(started_at), min(title), count(*) FILTER (WHERE acked_at IS NULL) FROM alarm WHERE {where} GROUP BY rule, severity ORDER BY min(started_at)",
                 args).fetchall()
             gw = c.execute(
                 f"SELECT subject, coalesce(sum({clip}), 0), count(*) FROM alarm WHERE {where} AND rule = 'gateway_offline' "
                 "GROUP BY subject", args).fetchall()
         tz = ZoneInfo(self.station(site)[2])
         by_rule = [{"rule": r, "severity": sv, "count": n, "total_duration_s": round(float(d)), "active": a,
-                    "first": f.astimezone(tz).isoformat(timespec="seconds"), "sample_title": t}
-                   for r, sv, n, d, a, f, t in rows]
-        return {"total": sum(x["count"] for x in by_rule), "active": sum(x["active"] for x in by_rule), "by_rule": by_rule,
+                    "first": f.astimezone(tz).isoformat(timespec="seconds"), "sample_title": t, "unacked": u}
+                   for r, sv, n, d, a, f, t, u in rows]
+        return {"total": sum(x["count"] for x in by_rule), "active": sum(x["active"] for x in by_rule),
+                "unacked": sum(x["unacked"] for x in by_rule), "by_rule": by_rule,
                 "gateway_offline_s": max((float(d) for _, d, _ in gw), default=0.0),
                 "gateway_offline_n": sum(n for _, _, n in gw), "span_s": (t1 - t0).total_seconds()}

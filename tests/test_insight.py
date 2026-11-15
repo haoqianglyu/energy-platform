@@ -422,6 +422,42 @@ class DailyAlarmTest(unittest.TestCase):
         self.assertEqual(st.args[1].isoformat(), "2026-11-14T00:00:00+08:00")
 
 
+class DailyAlarmCountTest(unittest.TestCase):
+    """日报告警计数只给报告日期口径：不带 get_alarms 的全站 counts（未确认不限时段、today 是生成那天）。"""
+    AL = {"total": 2, "counts": {"active": 0, "unacked": 14, "today": 0, "ended_unacked": 14},
+          "items": [{"title": "a", "rule": "网关离线", "severity": "严重", "start": "2026-11-13T01:00:00+08:00",
+                     "end": "2026-11-13T01:10:00+08:00", "duration_s": 600, "active": False, "acked": False},
+                    {"title": "b", "rule": "出口压力低", "severity": "严重", "start": "2026-11-13T02:00:00+08:00",
+                     "end": "2026-11-13T02:01:00+08:00", "duration_s": 60, "active": False, "acked": True}]}
+
+    def _prompt(self, store=None):
+        m = FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        r = InsightRunner(cfg(), registry({"get_alarms": self.AL}), m, store=store, now=lambda: NOW)
+        r.daily_report("st-lab-01", date(2026, 11, 13))
+        return m.calls[0]["messages"][-1]["content"]
+
+    def test_fallback_counts_from_items(self):
+        p = self._prompt()
+        self.assertNotIn("counts.unacked", p.replace("day_counts.unacked", ""))
+        self.assertNotIn("counts.today", p)
+        self.assertNotIn('"unacked":14', p.replace(" ", ""))
+        self.assertIn("day_counts.total = 2", p)
+        self.assertIn("day_counts.unacked = 1", p)
+
+    def test_db_counts_preferred(self):
+        class St:
+            def patrols_of_day(self, site, day):
+                return []
+
+            def alarm_stats(self, site, t0, t1):
+                return {"total": 13, "active": 0, "unacked": 13, "span_s": 86400.0, "gateway_offline_s": 0.0,
+                        "gateway_offline_n": 0, "by_rule": []}
+        p = self._prompt(St())
+        self.assertIn("day_counts.total = 13", p)
+        self.assertIn("day_counts.unacked = 13", p)
+        self.assertNotIn("day_counts_note", p)
+
+
 class FakeStore:
     """模拟 agent_insight：claim 占位（调度时段唯一）→ finish 更新。"""
     def __init__(self, spent=0.0):

@@ -67,6 +67,7 @@ class StoreDbTest(unittest.TestCase):
         self.assertEqual(s["gateway_offline_s"], 7200.0)
         by = {x["rule"]: x for x in s["by_rule"]}
         self.assertEqual((by["point_stale"]["count"], by["point_stale"]["total_duration_s"]), (60, 3600))
+        self.assertEqual(s["unacked"], 62)
 
     def test_station_scoped_by_tenant(self):
         from newco.agent.store import Store
