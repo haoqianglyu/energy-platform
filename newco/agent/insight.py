@@ -709,6 +709,10 @@ class InsightRunner:
                     c.error = why
                 new.append(c)
             self._run_calls([c for c in new if c.error is None], deadline)
+            if getattr(self, "daily", False):   # 日报：补查 get_alarms 也不带全站「此刻」counts（未确认不限时段 / today 是生成日）
+                for c in new:
+                    if c.tool == "get_alarms" and c.ok and isinstance(c.result, dict) and "counts" in c.result:
+                        c.result = {k: v for k, v in c.result.items() if k != "counts"}
             for i, c in enumerate(new, len(calls) + 1):
                 c.tag = f"C{i}"
             calls.extend(new)
@@ -754,6 +758,7 @@ class InsightRunner:
         now = now or self.now()
         usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.site = site
+        self.daily = False
         every = max(1, int(getattr(self.ic, "patrol_every_hours", 1) or 1))
         today = now.strftime("%Y-%m-%d 00:00")
         hhmm = now.strftime("%H:%M")
@@ -800,6 +805,7 @@ class InsightRunner:
         deadline = t0 + (deadline_s or self.ic.run_timeout_s)
         usage = self.usage = {"prompt_tokens": 0, "completion_tokens": 0}
         self.site = site
+        self.daily = True
         d0 = f"{day} 00:00"
         d1 = f"{day + timedelta(days=1)} 00:00"
         now = self.now()

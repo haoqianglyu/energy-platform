@@ -444,6 +444,17 @@ class DailyAlarmCountTest(unittest.TestCase):
         self.assertIn("day_counts.total = 2", p)
         self.assertIn("day_counts.unacked = 1", p)
 
+    def test_model_followup_alarms_drop_counts(self):
+        """模型补查 get_alarms：结果里的全站 counts 也要去掉（Codex 复现过补查后又写出「未确认 14 条」）。"""
+        args = json.dumps({"site": "st-lab-01", "start": "2026-11-13 00:00", "end": "2026-11-14 00:00"})
+        m = FakeModel(lambda msgs: ModelReply(content=None, tool_calls=[ToolCall("t1", "get_alarms", args)]),
+                      lambda msgs: {"summary": "正常。", "findings": []})
+        InsightRunner(cfg(), registry({"get_alarms": self.AL}), m, now=lambda: NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        last = m.calls[-1]["messages"]
+        txt = "".join(str(x.get("content") or "") for x in last if isinstance(x, dict)).replace(" ", "")
+        self.assertIn("补查get_alarms", txt)
+        self.assertNotIn('"unacked":14', txt)
+
     def test_db_counts_preferred(self):
         class St:
             def patrols_of_day(self, site, day):
