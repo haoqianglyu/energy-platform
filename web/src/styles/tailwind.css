@@ -66,6 +66,11 @@
   --ui-warning-ink: #b45309;
   --ui-destructive: #dc2626;
   --ui-border: #e4e4e7;
+  /* 浮层（设备抽屉）：比卡片高一级；标题区再高半级 */
+  --ui-surface-overlay: #ffffff;
+  --ui-surface-overlay-head: #ffffff;
+  --ui-border-strong: rgb(0 0 0 / 12%);
+  --ui-shadow-overlay: -8px 0 24px rgb(15 23 42 / 12%);
   --ui-input: #e4e4e7;
   --ui-ring: #10556a;
   --ui-ai: #5b52d6;
@@ -102,6 +107,10 @@
   --ui-warning-ink: #fbbf24;
   --ui-destructive: #f05252;
   --ui-border: rgb(255 255 255 / 10%);
+  --ui-surface-overlay: #1a1f26;
+  --ui-surface-overlay-head: #20262e;
+  --ui-border-strong: rgb(255 255 255 / 14%);
+  --ui-shadow-overlay: -16px 0 40px rgb(0 0 0 / 60%);
   --ui-input: rgb(255 255 255 / 15%);
   --ui-ring: #5cb8cc;
   --ui-ai: #a49dff;
@@ -143,6 +152,8 @@
   --color-warning-ink: var(--ui-warning-ink);
   --color-destructive: var(--ui-destructive);
   --color-border: var(--ui-border);
+  --color-border-strong: var(--ui-border-strong);
+  --color-surface-overlay: var(--ui-surface-overlay);
   --color-input: var(--ui-input);
   --color-ring: var(--ui-ring);
   --color-ai: var(--ui-ai);

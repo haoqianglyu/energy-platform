@@ -70,6 +70,56 @@ const range2 = (r) => (r ? `${fmt(r[0], 2)}–${fmt(r[1], 2)}` : '')
 const el = ref(null)
 let chart = null, chartEl = null, timer = null, gen = 0, ro = null
 const empty = ref(false)
+// ---------- 布尔量（通电 / 断电）：不画数值曲线，画状态时间条 ----------
+// 判定：测点元数据（type / unit / 二值枚举）或 值集合只有 0 / 1（且无物理单位，避免把一直为 0 的功率当成布尔量）
+const BOOL_UNITS = new Set(['bool', 'boolean', 'on/off', '开关'])
+function isBoolPt(p, data) {
+  const t = String(p.type || p.dtype || p.data_type || '').toLowerCase()
+  if (t === 'bool' || t === 'boolean' || typeof p.value === 'boolean') return true
+  if (BOOL_UNITS.has(String(p.unit || '').toLowerCase())) return true
+  const en = p.enum || p.labels
+  if (Array.isArray(en) && en.length === 2) return true
+  if (p.unit) return false
+  const vs = data.map((x) => x[1]).filter((x) => x != null)
+  return vs.length > 0 && vs.every((x) => x === 0 || x === 1 || x === true || x === false)
+}
+const boolBar = ref(null)
+const boolTip = ref(null)
+const boolLabels = computed(() => {
+  const en = chartPoint.value?.enum || chartPoint.value?.labels
+  return Array.isArray(en) && en.length === 2 ? { off: en[0], on: en[1] } : { off: '断电', on: '通电' }
+})
+const durText = (ms) => {
+  const m = Math.round(ms / 60e3)
+  return m < 1 ? `${Math.round(ms / 1e3)} s` : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+}
+function buildBool(raw, stepMs, x0, x1) {
+  const pts = raw.filter(([t]) => t >= x0 && t <= x1).map(([t, v]) => [t, v == null ? null : (v === true || Number(v) >= 0.5 ? 1 : 0)])
+  const gapMs = stepMs * 3, segs = []
+  const push = (a, b, s) => { if (b <= a) return; const L = segs[segs.length - 1]; if (L && L.s === s && L.b >= a) L.b = b; else segs.push({ a, b, s }) }
+  if (!pts.length) push(x0, x1, null)
+  else {
+    const f = pts[0]
+    push(x0, f[0], f[0] - x0 > gapMs ? null : f[1])
+    pts.forEach(([t, s], i) => {
+      const e = i + 1 < pts.length ? pts[i + 1][0] : x1
+      if (s == null) return push(t, e, null)
+      if (e - t > gapMs) { const m = Math.min(e, t + stepMs); push(t, m, s); push(m, e, null) } else push(t, e, s)
+    })
+  }
+  const W = x1 - x0 || 1, L = boolLabels.value
+  const tf = (t) => (W > 86400e3 ? cst(t).slice(5, 16) : hhmm(t))
+  let on = 0, off = 0
+  for (const g of segs) {
+    if (g.s === 1) on += g.b - g.a; else if (g.s === 0) off += g.b - g.a
+    g.l = ((g.a - x0) / W) * 100; g.w = ((g.b - g.a) / W) * 100
+    g.tip = `${g.s == null ? '无数据' : g.s ? L.on : L.off} ${tf(g.a)}–${tf(g.b)}，持续 ${durText(g.b - g.a)}`
+  }
+  const known = pts.filter((x) => x[1] != null)
+  let sw = 0
+  for (let i = 1; i < known.length; i++) if (known[i][1] !== known[i - 1][1]) sw++
+  return { segs, onPct: on + off ? (on / (on + off)) * 100 : null, sw, t0: tf(x0), t1: tf(x1), na: segs.some((g) => g.s == null) }
+}
 const gapN = ref(0)
 
 function bindChart(node) {
@@ -125,6 +175,12 @@ async function load() {
       xr.value = { min: h.start_ms, max: Math.min(h.end_ms, Date.now()) }
     }
     empty.value = !data.some((x) => x[1] != null)
+    if (isBoolPt(p, data)) {
+      const x1 = xr.value ? xr.value.max : Date.now()
+      boolBar.value = buildBool(data, step, xr.value ? xr.value.min : x1 - span.value, x1)
+      return
+    }
+    boolBar.value = null
     draw(data, p, step)
   } catch (e) { console.warn('[twin series]', e.message) }
 }
@@ -201,6 +257,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
 <template>
   <aside class="tws" role="dialog" aria-modal="false" :aria-label="`${dev?.name} 详情`" @keydown="onKey">
+    <div class="tws-stbar" :class="`tws-stbar-${v.cls || 'none'}`" aria-hidden="true"></div>
     <div class="tws-grip" aria-hidden="true"></div>
     <header class="tws-head">
       <div>
@@ -247,7 +304,22 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
       <section v-if="chartPoint" class="tws-sec">
         <h3>{{ rangeTitle }} · {{ chartPoint.label }}<KindBadge kind="measured" /></h3>
         <div class="tws-rng"><RangePicker v-model="rng" compact /><span class="tws-agg">{{ aggText }}</span></div>
-        <div class="tws-chart-wrap"><div ref="el" class="tws-chart"></div><div v-if="empty" class="tws-empty">暂无数据</div></div>
+        <div v-show="!boolBar" class="tws-chart-wrap"><div ref="el" class="tws-chart"></div><div v-if="empty" class="tws-empty">暂无数据</div></div>
+        <div v-if="boolBar" class="tws-bool">
+          <div class="tws-bool-bar" role="img" :aria-label="`${chartPoint.label}状态时间条`" @mouseleave="boolTip = null">
+            <div v-for="(g, i) in boolBar.segs" :key="i" class="tws-bool-seg" :class="`tws-bool-${g.s == null ? 'na' : g.s ? 'on' : 'off'}`"
+                 :style="{ left: g.l + '%', width: g.w + '%' }" @mouseenter="boolTip = g"></div>
+          </div>
+          <div v-if="boolTip" class="tws-bool-tip" :style="{ left: Math.min(Math.max(boolTip.l + boolTip.w / 2, 22), 78) + '%' }">{{ boolTip.tip }}</div>
+          <div class="tws-bool-ax"><span>{{ boolBar.t0 }}</span><span>{{ boolBar.t1 }}</span></div>
+          <p class="tws-legend">
+            <span><i class="tws-bool-on"></i>{{ boolLabels.on }}</span>
+            <span><i class="tws-bool-off"></i>{{ boolLabels.off }}</span>
+            <span><i class="tws-bool-na"></i>无数据</span>
+          </p>
+          <p class="tws-bool-sum">{{ boolLabels.on }}占比 <b>{{ boolBar.onPct == null ? '—' : fmt(boolBar.onPct, 0) + '%' }}</b> · 切换 <b>{{ boolBar.sw }}</b> 次</p>
+        </div>
+        <p v-else-if="!isPower && gapN" class="tws-legend"><span><i class="tws-gap"></i>无数据 {{ gapN }} 处</span></p>
         <p v-if="isPower && diag?.thresholds" class="tws-legend">
           <span><i style="background:var(--q-power)"></i>{{ dev?.drive === 'fixed' ? '加载' : '运行' }}</span>
           <span v-if="dev?.drive === 'fixed'"><i style="background:var(--unload)"></i>卸载（{{ Math.round(diag.thresholds.stop_ratio * 100) }}–{{ Math.round(diag.thresholds.load_ratio * 100) }}% 额定）</span>
@@ -279,18 +351,24 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
       <section v-if="specs.length" class="tws-sec">
         <h3>参数</h3>
-        <table class="tws-vals tws-specs"><tr v-for="s in specs" :key="s[0]"><th>{{ s[0] }}</th><td colspan="2">{{ s[1] }}<span v-if="s[2]" class="tws-src">{{ s[2] }}</span></td></tr></table>
+        <dl class="tws-specs">
+          <div v-for="s in specs" :key="s[0]" class="tws-spec" :class="{ 'tws-spec-stack': String(s[1] ?? '').length > 24 }">
+            <dt>{{ s[0] }}</dt><dd>{{ s[1] }}<span v-if="s[2]" class="tws-src">{{ s[2] }}</span></dd>
+          </div>
+        </dl>
       </section>
     </div>
   </aside>
 </template>
 
 <style>
-.tws{display:flex;flex-direction:column;width:360px;max-width:100%;max-height:100%;background:var(--panel);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.22);color:var(--ink-1);font-size:13px;z-index:40}
-[data-theme="light"] .tws{border-radius:10px}
-[data-theme="dark"] .tws{border-radius:2px}
+/* 抽屉：比卡片高一级的浮层底 + 左边界 + 左向阴影，贴右边缘通高，只留左上 / 左下圆角（非模态，不加遮罩） */
+.tws{display:flex;flex-direction:column;width:360px;max-width:100%;max-height:100%;overflow:hidden;background:var(--ui-surface-overlay,var(--panel));border:0;border-left:1px solid var(--ui-border-strong,var(--line));box-shadow:var(--ui-shadow-overlay,0 12px 32px rgba(0,0,0,.22));border-radius:12px 0 0 12px;color:var(--ink-1);font-size:13px;z-index:40}
+/* 顶部 2px 状态色条：与设备状态同色（通电 / 在线绿，告警黄 / 红，离线灰） */
+.tws-stbar{flex:0 0 2px;height:2px;background:var(--st-off)}
+.tws-stbar-good{background:var(--st-good)}.tws-stbar-warn{background:var(--st-warn)}.tws-stbar-crit{background:var(--st-crit)}
 .tws-grip{display:none}
-.tws-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 8px 10px 16px;border-bottom:1px solid var(--line)}
+.tws-head{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 8px 10px 16px;background:var(--ui-surface-overlay-head,var(--panel));border-bottom:1px solid var(--ui-border-strong,var(--line))}
 .tws-name{font-weight:600;font-size:14px}
 .tws-sub{color:var(--muted);font-size:12px;margin-top:2px}
 .tws-close{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2);font-size:14px;flex-shrink:0;border-radius:4px}
@@ -310,7 +388,12 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-vals th{text-align:left;font-weight:400;color:var(--ink-2);padding:6px 8px 6px 0;vertical-align:top;font-size:13px}
 .tws-vals td{padding:6px 0;text-align:right;vertical-align:top;white-space:nowrap}
 .tws-vals td:last-child{width:1%;padding-left:8px}
-.tws-specs td{text-align:left;white-space:normal;color:var(--ink-1)}
+.tws-specs{margin:0}
+.tws-spec{display:flex;gap:8px;padding:6px 0;font-size:13px;line-height:1.5}
+.tws-spec dt{flex:0 0 auto;min-width:4.5em;white-space:nowrap;color:var(--ink-2);font-weight:400}
+.tws-spec dd{flex:1 1 auto;min-width:0;margin:0;text-align:left;color:var(--ink-1);white-space:normal;overflow-wrap:break-word;word-break:normal}
+.tws-spec-stack{flex-direction:column;gap:2px}
+.tws-spec-stack dt{flex-basis:auto;width:auto}
 .tws-src{margin-left:8px;font-size:12px;color:var(--muted);border:1px dashed var(--axisline);padding:0 5px;border-radius:3px;white-space:nowrap}
 /* 单位固定宽度、左对齐：同一表里数字右边缘对齐（11-12） */
 .tws-rng{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 6px}
@@ -331,6 +414,19 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-legend span{display:inline-flex;align-items:center;gap:5px}
 .tws-legend i{display:inline-block;width:12px;height:3px;border-radius:2px}
 .tws-legend .tws-gap{height:10px;width:12px;background:var(--track);border:1px solid var(--axisline)}
+.tws-bool{position:relative;padding-top:4px}
+.tws-bool-bar{position:relative;height:24px;border-radius:3px;overflow:hidden;background:var(--track)}
+.tws-bool-seg{position:absolute;top:0;bottom:0}
+.tws-bool-on{background:var(--st-good)}
+.tws-bool-off{background:var(--st-off);opacity:.55}
+.tws-bool-na{background:repeating-linear-gradient(135deg,var(--axisline) 0 2px,transparent 2px 6px)}
+.tws-bool-seg:hover{filter:brightness(1.15)}
+.tws-legend i.tws-bool-on,.tws-legend i.tws-bool-off,.tws-legend i.tws-bool-na{height:10px;width:14px;border-radius:2px}
+.tws-legend i.tws-bool-na{border:1px solid var(--axisline)}
+.tws-bool-tip{position:absolute;top:-24px;transform:translateX(-50%);white-space:nowrap;padding:2px 8px;font-size:12px;border-radius:4px;background:var(--chart-surface,var(--panel));border:1px solid var(--axisline);color:var(--ink-1);pointer-events:none;z-index:2}
+.tws-bool-ax{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-family:var(--font-mono);margin-top:2px}
+.tws-bool-sum{font-size:12px;color:var(--ink-2);margin-top:4px}
+.tws-bool-sum b{color:var(--ink-1);font-weight:600;font-variant-numeric:tabular-nums}
 .tws-alarms{display:flex;flex-direction:column;gap:8px}
 .tws-alarms li{display:flex;gap:8px;padding:8px 10px;border-left:3px solid var(--st-off);background:var(--track);font-size:13px}
 .tws-alarms small{color:var(--muted);font-size:12px}
@@ -340,7 +436,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-sev-info{border-left-color:var(--st-info)!important}
 /* 手机：底部抽屉 */
 @media (max-width:600px){
-  .tws{position:fixed!important;top:auto!important;left:0!important;right:0!important;bottom:0!important;width:auto;height:auto!important;max-height:72vh!important;border-radius:14px 14px 0 0!important;border-bottom:0;box-shadow:0 -10px 30px rgba(0,0,0,.3);padding-bottom:env(safe-area-inset-bottom)}
+  .tws{position:fixed!important;top:auto!important;left:0!important;right:0!important;bottom:0!important;width:auto;height:auto!important;max-height:72vh!important;border-radius:14px 14px 0 0!important;border-left:0;border-top:1px solid var(--ui-border-strong,var(--line));box-shadow:0 -10px 30px rgba(0,0,0,.3);padding-bottom:env(safe-area-inset-bottom)}
   .tws-grip{display:block;width:40px;height:4px;border-radius:2px;background:var(--axisline);margin:8px auto 0}
   .tws-head{padding-top:6px}
 }

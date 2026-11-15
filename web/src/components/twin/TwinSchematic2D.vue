@@ -111,7 +111,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 <template>
   <div>
   <div v-if="infoNodes.length || loops.length" class="tsc-info">
-    <Card v-for="x in infoNodes" :key="x.dev.id" role="button" tabindex="0" class="tsc-ic gap-1 px-3 py-2.5 text-left" :class="{ 'tsc-ic-sel': selected === x.dev.id, 'tsc-ic-al': x.alarm }"
+    <Card v-for="x in infoNodes" :key="x.dev.id" role="button" tabindex="0" class="tsc-ic gap-1 px-3 py-2.5 text-left" :class="{ 'tsc-ic-sel': selected === x.dev.id, 'tsc-ic-al': x.alarm }" :style="{ '--glow': clsColor(x.vw.cls) }"
           :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.vw.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
       <div class="flex items-baseline justify-between gap-2">
         <span class="font-mono text-[13px] font-semibold">{{ x.dev.tag }}</span>
@@ -169,6 +169,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
          :transform="`translate(${x.x},${x.y})`" role="button" tabindex="0" :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.vw.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
         <template v-if="x.kind === 'pump'">
           <circle class="tsc-hit" r="30" />
+          <circle v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" r="24.75" />
           <circle class="tsc-pump" :class="`tsc-c-${x.vw.cls}`" r="22" />
           <path class="tsc-pump-t" :class="`tsc-c-${x.vw.cls}`" :transform="`rotate(${x.rot})`" d="M-9,-11 L13,0 L-9,11 Z" />
           <text class="tsc-tag" x="-32" y="-10" text-anchor="end">{{ x.dev.tag }}<tspan class="tsc-st" :class="`tsc-c-${x.vw.cls}`" dx="6">{{ stl(x.vw.label) }}</tspan></text>
@@ -177,10 +178,11 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
         </template>
         <template v-else-if="x.kind === 'fm'">
           <circle class="tsc-hit" r="22" />
-          <circle class="tsc-fm" r="16" /><text class="tsc-fm-t" y="4" text-anchor="middle">FM</text>
+          <circle v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" r="18.75" /><circle class="tsc-fm" r="16" /><text class="tsc-fm-t" y="4" text-anchor="middle">FM</text>
           <text v-if="x.lb" class="tsc-val" :x="x.lb.at[0] - x.x" :y="x.lb.at[1] - x.y" :text-anchor="x.lb.anchor">{{ x.dev.tag }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
         </template>
         <template v-else>
+          <rect v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" :x="-x.w / 2 - 2.75" :y="-x.h / 2 - 2.75" :width="x.w + 5.5" :height="x.h + 5.5" rx="8.75" />
           <rect class="tsc-card" :class="`tsc-b-${x.vw.cls}`" :x="-x.w / 2" :y="-x.h / 2" :width="x.w" :height="x.h" rx="6" />
           <text class="tsc-tag" :x="-x.w / 2 + 10" :y="-x.h / 2 + 18">{{ x.dev.tag }}</text>
           <text class="tsc-st" :class="`tsc-c-${x.vw.cls}`" :x="x.w / 2 - 10" :y="-x.h / 2 + 18" text-anchor="end">{{ stl(x.vw.label) }}</text>
@@ -212,7 +214,9 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 @media (max-width:600px){.tsc-info{grid-template-columns:repeat(2,minmax(0,1fr))}.tsc-info .tsc-ic{padding-inline:10px}}
 .tsc-info .tsc-ic{font-family:var(--font-sans);cursor:default}
 .tsc-info [role=button].tsc-ic{cursor:pointer}
-.tsc-info .tsc-ic-sel{outline:2px solid var(--ui-foreground,var(--ink-1));outline-offset:-1px}
+.tsc-info .tsc-ic-sel{outline:2px solid var(--ui-foreground,var(--ink-1));outline-offset:-1px;box-shadow:0 0 0 3px color-mix(in srgb,var(--glow) 25%,transparent)}
+/* 被点设备：保留描边，外加 3px 25% 状态色外发光（SVG 用外圈描边模拟 box-shadow 0 0 0 3px） */
+.tsc-glow{fill:none;stroke-width:3;stroke-opacity:.25;pointer-events:none}
 .tsc-info .tsc-ic-al{border-color:var(--st-crit)}
 .tsc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin-top:6px;font-size:12px;color:var(--muted)}
 .tsc-legend i{display:inline-block;width:22px;height:3.5px;border-radius:2px;margin-right:6px;vertical-align:middle}
