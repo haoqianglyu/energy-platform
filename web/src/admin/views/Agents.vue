@@ -64,9 +64,10 @@ const day = (t) => (t ? t.slice(0, 10) : '—')
 
 function openNew() { drawer.agent = null; drawer.open = true }
 function openEdit(a) { drawer.agent = a; drawer.open = true }
-function onSaved(a) {
-  const i = rows.value.findIndex((x) => x.id === a.id)
-  if (i >= 0) rows.value[i] = { ...rows.value[i], ...a }; else rows.value.unshift(a)
+async function onSaved(a) {
+  // 重新拉列表：新建时管理员账号是第二个请求，账号数 / 统计卡要以后端为准
+  await load()
+  if (!rows.value.some((x) => x.id === a.id)) rows.value.unshift(a)
   flash.value = a.id; setTimeout(() => { if (flash.value === a.id) flash.value = null }, 2400)
 }
 function askStatus(a) { Object.assign(danger, { open: true, agent: a, busy: false, error: '' }) }

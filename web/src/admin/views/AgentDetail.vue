@@ -103,7 +103,7 @@ onUnmounted(() => { crumb.value = '' })
                 <TableRow v-for="u in a.users" :key="u.id">
                   <TableCell><div class="font-medium">{{ u.display_name }}</div><div class="font-mono text-xs text-muted-foreground">{{ u.login }}</div></TableCell>
                   <TableCell>代理商管理员</TableCell>
-                  <TableCell><Badge :variant="u.status === 'active' ? 'secondary' : 'outline'">{{ u.status === 'active' ? '正常' : '停用' }}</Badge></TableCell>
+                  <TableCell><Badge :variant="u.status === 'active' ? 'secondary' : 'outline'">{{ u.status === 'active' ? '启用' : '停用' }}</Badge></TableCell>
                   <TableCell class="tabular-nums text-muted-foreground">{{ fmt(u.last_login_at) }}</TableCell>
                 </TableRow>
                 <TableRow v-if="!a.users.length"><TableCell colspan="4" class="h-20 text-center text-muted-foreground">还没有代理商管理员账号</TableCell></TableRow>

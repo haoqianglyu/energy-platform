@@ -15,7 +15,11 @@ const ACTIONS = { 'agent.create': '新建代理商', 'agent.update': '修改代�
 const page = ref(1), data = ref(null), err = ref('')
 const pages = computed(() => Math.max(1, Math.ceil((data.value?.total || 0) / props.pageSize)))
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')
-const target = (it) => it.detail?.station_name || it.detail?.login || it.detail?.code || (it.target_type ? `${it.target_type} #${it.target_id}` : '—')
+// 对象列：优先名称，其次登录名 / 编码；都没有时写「代理商 12」这类中文类型 + id，不露 agent #12
+const TYPE = { agent: '代理商', user: '账号', alarm: '告警', station: '项目' }
+const d = (it, k) => it.detail?.[k] || it.detail?.after?.[k] || it.detail?.before?.[k]
+const target = (it) => it.detail?.station_name || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
+  (it.target_type ? `${TYPE[it.target_type] || it.target_type} ${it.target_id}` : '—')
 
 async function load() {
   err.value = ''
