@@ -390,7 +390,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-vals td:last-child{width:1%;padding-left:8px}
 .tws-specs{margin:0}
 .tws-spec{display:flex;gap:8px;padding:6px 0;font-size:13px;line-height:1.5}
-.tws-spec dt{flex:0 0 4.5em;width:4.5em;white-space:nowrap;color:var(--ink-2);font-weight:400}
+.tws-spec dt{flex:0 0 auto;min-width:4.5em;white-space:nowrap;color:var(--ink-2);font-weight:400}
 .tws-spec dd{flex:1 1 auto;min-width:0;margin:0;text-align:left;color:var(--ink-1);white-space:normal;overflow-wrap:break-word;word-break:normal}
 .tws-spec-stack{flex-direction:column;gap:2px}
 .tws-spec-stack dt{flex-basis:auto;width:auto}
