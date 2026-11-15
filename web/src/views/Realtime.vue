@@ -95,7 +95,7 @@ function toggle(code) {
   s.has(code) ? s.delete(code) : s.add(code)
   expanded.value = s
 }
-const ago = (iso) => (iso ? fmtAge((Date.now() - Date.parse(iso)) / 1000) + '前' : '')
+const ago = (iso) => (iso ? fmtAge(Math.max(0, (Date.now() - Date.parse(iso)) / 1000)) + '前' : '')
 const limText = (p) => {
   if (!p.over || !p.limit) return ''
   return p.over === 'high' ? `高于上限 ${p.limit.high} ${p.unit}` : `低于下限 ${p.limit.low} ${p.unit}`
