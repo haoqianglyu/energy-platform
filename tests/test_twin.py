@@ -229,7 +229,12 @@ class SimulatorRestartTest(unittest.TestCase):
         import yaml
         from newco.simulator import Plant
         cfg = yaml.safe_load((twin.CONFIG_DIR.parent / "site-sim.yaml").read_text(encoding="utf-8"))["simulator"]
-        return Plant(cfg, random.Random(1))
+        pl = Plant(cfg, random.Random(1))
+        # 钉到白天（10:00 站点时区）：clock0 默认取墙钟，落在 night 低用气时段（00:00–06:00）时预跑后
+        # 不会有机组加载，测试结果随运行时刻变化（CI 跑在 UTC，北京时间夜里即 UTC 16–22 点必挂）。
+        from datetime import datetime
+        pl.clock0 = datetime(2026, 1, 5, 10, 0, tzinfo=pl.tz).timestamp()
+        return pl
 
     def test_warm_up_leaves_stop(self):
         from newco.simulator import warm_up

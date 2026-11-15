@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build && vite build --mode admin",
     "preview": "vite preview",
-    "test": "node --test tests/"
+    "test": "node --test 'tests/*.test.mjs'"
   },
   "dependencies": {
     "@animate-ui/vue": "^2.4.3",
