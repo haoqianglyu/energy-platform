@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>刻度云 · 管理平台</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32">
+<script>
+  // 与看板 index.html 相同：首帧前定主题（同一个 localStorage 键），并提前发出登录状态查询
+  (function () {
+    var t = null; try { t = localStorage.getItem('newco.theme') } catch (e) {}
+    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    document.documentElement.dataset.theme = t
+    try { window.__me = fetch('/api/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(function () { return null }) } catch (e) {}
+  })()
+</script>
+</head>
+<body>
+<div id="app"></div>
+<script type="module" src="/src/admin/main.js"></script>
+</body>
+</html>

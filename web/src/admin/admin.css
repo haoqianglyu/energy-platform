@@ -1,0 +1,40 @@
+/* 管理平台样式入口：复用看板的 Tailwind 底座和 --ui-* token（同一份 tailwind.css），只多扫描 src/admin/，
+   并补 shadcn sidebar 需要的 --ui-sidebar-* token。这份 CSS 只进管理平台的包，看板的 CSS 不受影响。 */
+@import "../styles/tailwind.css";
+@source "./";
+
+:root {
+  --ui-sidebar: #fafafa;
+  --ui-sidebar-foreground: #09090b;
+  --ui-sidebar-primary: #10556a;
+  --ui-sidebar-primary-foreground: #ffffff;
+  --ui-sidebar-accent: #f0f0f2;
+  --ui-sidebar-accent-foreground: #18181b;
+  --ui-sidebar-border: #e4e4e7;
+  --ui-sidebar-ring: #10556a;
+}
+:root[data-theme="dark"] {
+  --ui-sidebar: #0f0f11;
+  --ui-sidebar-foreground: #fafafa;
+  --ui-sidebar-primary: #5cb8cc;
+  --ui-sidebar-primary-foreground: #04262f;
+  --ui-sidebar-accent: #1f1f23;
+  --ui-sidebar-accent-foreground: #fafafa;
+  --ui-sidebar-border: rgb(255 255 255 / 10%);
+  --ui-sidebar-ring: #5cb8cc;
+}
+@theme inline {
+  --color-sidebar: var(--ui-sidebar);
+  --color-sidebar-foreground: var(--ui-sidebar-foreground);
+  --color-sidebar-primary: var(--ui-sidebar-primary);
+  --color-sidebar-primary-foreground: var(--ui-sidebar-primary-foreground);
+  --color-sidebar-accent: var(--ui-sidebar-accent);
+  --color-sidebar-accent-foreground: var(--ui-sidebar-accent-foreground);
+  --color-sidebar-border: var(--ui-sidebar-border);
+  --color-sidebar-ring: var(--ui-sidebar-ring);
+}
+
+/* 没有 preflight：只给页面本身做最小重置 */
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--ui-sidebar); color: var(--ui-foreground); font-family: var(--ui-font-sans); -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
