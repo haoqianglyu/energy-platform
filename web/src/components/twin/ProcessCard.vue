@@ -83,5 +83,5 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
 <style>
 .proc-err{flex-wrap:wrap}
 .proc-err button{padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:32px}
-.proc-side{position:fixed;top:56px;right:0;bottom:0;z-index:60;height:calc(100vh - 56px);height:calc(100dvh - 56px);max-height:none}
+.proc-side{position:fixed;top:56px;right:0;bottom:0;z-index:60;height:calc(100vh - 56px);height:calc(100dvh - 56px);max-height:none;overscroll-behavior:contain}
 </style>
