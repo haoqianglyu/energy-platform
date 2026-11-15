@@ -55,7 +55,7 @@ router.beforeEach(async (to) => {
 setUnauthorizedHandler(() => {
   const cur = router.currentRoute.value
   if (cur.name === 'login') return
-  router.replace({ name: 'login', query: cur.fullPath === '/' ? {} : { redirect: cur.fullPath } })
+  router.replace({ name: 'login', query: { ...(cur.fullPath === '/' ? {} : { redirect: cur.fullPath }), expired: '1' } }) // expired → 登录页提示「登录已过期」
 })
 router.afterEach((to) => { document.title = to.meta.title ? `${to.meta.title} · ${brand.name}` : `${brand.name} · ${brand.tagline}` })
 

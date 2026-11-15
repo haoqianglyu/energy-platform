@@ -1,5 +1,5 @@
 <script setup>
-// 有用 / 没用（shadcn 按钮版，逻辑同 ai/AiFeedback.vue）：POST /api/sites/{site}/ai/feedback
+// 有用 / 没用（shadcn 按钮版，原 ai/AiFeedback.vue 已删）：POST /api/sites/{site}/ai/feedback
 import { ref, watch } from 'vue'
 import { ThumbsUp, ThumbsDown } from '@lucide/vue'
 import { postAiFeedback } from '../../api/client.js'

@@ -16,7 +16,7 @@ const m = computed(() => META[props.state] || META.ok);
 
 <template>
   <Badge
-    class="h-5 gap-1 rounded-full px-1.5 text-[11px] font-normal"
+    class="h-5 shrink-0 gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-normal"
     :class="props.state === 'ok' ? '' : props.state === 'error' ? 'text-destructive' : 'text-warning-ink'"
     variant="secondary"
   >

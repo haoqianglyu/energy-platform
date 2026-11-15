@@ -88,7 +88,7 @@ const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id 
           <svg class="h-auto w-full" v-else viewBox="0 0 520 340" aria-hidden="true">
             <g fill="none" stroke="var(--ui-border)" stroke-dasharray="4 3"><rect x="16" y="14" width="300" height="150" rx="4" /><rect x="332" y="14" width="172" height="150" rx="4" /><rect x="16" y="176" width="488" height="150" rx="4" /></g>
             <g fill="var(--ui-muted-foreground)" font-size="12"><text x="28" y="34">措施清单</text><text x="344" y="34">投资 · 年节电 · 回收期</text><text x="28" y="196">改造前后对比（同工况基线，峰谷电价）</text></g>
-            <g v-for="i in 5" :key="i"><rect :x="28" :y="40 + i * 22" width="13" height="13" rx="2" fill="none" stroke="var(--ui-border)" /><rect :x="50" :y="43 + i * 22" :width="200 - i * 24" height="8" rx="3" fill="var(--ui-muted)" /></g>
+            <g v-for="i in 5" :key="i"><rect :x="28" :y="32 + i * 22" width="13" height="13" rx="2" fill="none" stroke="var(--ui-border)" /><rect :x="50" :y="35 + i * 22" :width="200 - i * 24" height="8" rx="3" fill="var(--ui-muted)" /></g>
             <text x="344" y="80" font-size="24" fill="var(--ui-muted-foreground)" font-family="var(--ui-font-mono)">— 个月</text>
             <rect x="344" y="100" width="130" height="8" rx="3" fill="var(--ui-muted)" /><rect x="344" y="118" width="100" height="8" rx="3" fill="var(--ui-muted)" />
             <path d="M30 300 L80 250 L130 270 L180 232 L230 262 L260 244" fill="none" stroke="var(--ui-muted-foreground)" stroke-width="1.5" />

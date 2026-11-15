@@ -27,6 +27,7 @@ const password = ref('')
 const remember = ref(true)
 const showPass = ref(false)
 const error = ref('')
+const expired = computed(() => route.query.expired === '1') // 会话失效被踢回（main.js 401 处理）
 const errField = ref('') // 'user' | 'pass' | 'both' | ''
 const busy = ref(false)
 const userInput = ref(null)
@@ -363,6 +364,8 @@ onBeforeUnmount(() => {
                同一套 Tailwind 类（抄自 components/ui/button default、input、checkbox、alert destructive）放在文件末尾 <style> 里 @apply，
                不写进模板（长类名会进渲染函数，首屏 JS 涨 7%） -->
           <form class="lp3-form ui-scope" :class="{ 'has-error': error }" novalidate @submit.prevent="submit">
+            <div v-if="expired && !error" data-testid="login-expired" class="lp3-info" role="status">
+              <svg viewBox="0 0 24 24" width="16" height="16" class="shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>登录已过期，请重新登录</div>
             <div v-show="error" data-testid="login-error" class="lp3-al" role="alert" aria-live="assertive">
               <svg viewBox="0 0 24 24" width="16" height="16" class="shrink-0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 8v4M12 16h.01" /></svg>{{ error }}</div>
             <div class="fld"><label for="lp-u" class="lp3-lb">用户名</label>
@@ -555,6 +558,7 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-input{@apply relative h-10}
 .lp3-fi{@apply h-full w-full min-w-0 rounded-md border border-input bg-transparent text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40}
 .lp3-pk{@apply absolute inset-y-0 right-0 inline-flex min-w-11 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
+.lp3-info{@apply flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink}
 .lp3-al{@apply flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/7 px-3 py-2 text-[13px] text-destructive}
 .lp3-check{@apply inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground select-none}
 .lp3-cb{@apply size-4 shrink-0 rounded-[4px] border border-input bg-background shadow-xs outline-none checked:border-primary checked:bg-primary focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30}
