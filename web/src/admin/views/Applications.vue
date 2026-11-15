@@ -148,33 +148,34 @@ const field = (k, v) => ({ k, v })
           </template>
           <Button v-else variant="outline" data-testid="app-withdraw" @click="ask('withdraw')">撤回报备</Button>
         </SheetFooter>
+        <!-- 放在 SheetContent 里：嵌套挂载，确认框才会叠在抽屉遮罩之上 -->
+        <Dialog :open="act === 'approve' || act === 'withdraw'" @update:open="(o) => !o && (act = null)">
+          <DialogContent class="sm:max-w-md" data-testid="app-act-dialog">
+            <DialogHeader>
+              <DialogTitle>{{ act === 'approve' ? `通过「${cur?.project_name}」？` : `撤回「${cur?.project_name}」？` }}</DialogTitle>
+              <DialogDescription>{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
+            </DialogHeader>
+            <template v-if="act === 'approve'">
+              <label for="approve-comment" class="text-sm">意见（选填）</label>
+              <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+            </template>
+            <p v-if="actErr" class="text-sm text-destructive">{{ actErr }}</p>
+            <DialogFooter>
+              <Button variant="outline" data-testid="act-cancel" @click="act = null">取消</Button>
+              <Button :disabled="busy" data-testid="act-ok" @click="run()">{{ busy ? '处理中…' : act === 'approve' ? '通过并建项目' : '撤回' }}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+        <ConfirmDanger v-if="cur" :open="act === 'reject'" :expect="cur.project_name" expect-label="项目名" :busy="busy" :error="actErr" :blocked="!comment.trim()"
+          :title="`驳回「${cur.project_name}」？`" description="驳回后代理商在「我的报备」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
+          @update:open="(o) => !o && (act = null)" @confirm="run">
+          <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
+          <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+        </ConfirmDanger>
       </SheetContent>
     </Sheet>
 
-    <Dialog :open="act === 'approve' || act === 'withdraw'" @update:open="(o) => !o && (act = null)">
-      <DialogContent class="sm:max-w-md" data-testid="app-act-dialog">
-        <DialogHeader>
-          <DialogTitle>{{ act === 'approve' ? `通过「${cur?.project_name}」？` : `撤回「${cur?.project_name}」？` }}</DialogTitle>
-          <DialogDescription>{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
-        </DialogHeader>
-        <template v-if="act === 'approve'">
-          <label for="approve-comment" class="text-sm">意见（选填）</label>
-          <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
-        </template>
-        <p v-if="actErr" class="text-sm text-destructive">{{ actErr }}</p>
-        <DialogFooter>
-          <Button variant="outline" data-testid="act-cancel" @click="act = null">取消</Button>
-          <Button :disabled="busy" data-testid="act-ok" @click="run()">{{ busy ? '处理中…' : act === 'approve' ? '通过并建项目' : '撤回' }}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-
-    <ConfirmDanger v-if="cur" :open="act === 'reject'" :expect="cur.project_name" expect-label="项目名" :busy="busy" :error="actErr" :blocked="!comment.trim()"
-      :title="`驳回「${cur.project_name}」？`" description="驳回后代理商在「我的报备」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
-      @update:open="(o) => !o && (act = null)" @confirm="run">
-      <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
-      <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
-    </ConfirmDanger>
 
     <ApplicationDrawer v-model:open="drawer" @submitted="load" @view="(a) => { tab = 'pending'; open(rows.find((x) => x.id === a.id) || a) }" />
   </div>
