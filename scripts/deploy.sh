@@ -7,7 +7,10 @@
 #   sh scripts/deploy.sh hk         # hk = 香港 newco-hk（47.82.96.199，https://iot.haoqianglyu.com），备用，2026-12-12 到期不续
 #   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN 也可单独用环境变量覆盖
 # 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
-# 只部署已提交代码（不带工作区未提交改动）：git worktree add /tmp/newco-head HEAD && sh /tmp/newco-head/scripts/deploy.sh
+#
+# 只从 main 部署（Fable 审查，11-15）：开头检查 ① 当前分支是 main ② 工作区干净（含未跟踪文件，rsync 会把它们一起传上去）
+# ③ git fetch 后 HEAD == origin/main。任一不满足就中止。紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh（会打醒目警告，
+# 并在部署记录里标 override）。部署成功后往服务器 /opt/newco/DEPLOYED 追加一行「时间 SHA 分支 目标 [override]」，回滚时按它找版本。
 #
 # 模拟服务（审查 E9，11-12）：
 # - 起哪些模拟由服务器 /opt/newco/.env 的 COMPOSE_PROFILES 决定（首次自动写 sim,lab-sim）：
@@ -18,6 +21,33 @@
 #   镜像更新后要重建才会用上新代码。只想动其中几个：SERVICES="api agent" sh scripts/deploy.sh（例如不想重启采集链路 ingest / mosquitto）
 # - 互斥检查：config/site-lab.yaml 的 data_source 不是 simulated 而 COMPOSE_PROFILES 里还有 lab-sim → 中止（防止模拟网关和真网关抢同一个 MQTT 身份）
 set -eu
+cd "$(dirname "$0")/.."
+ALLOW_NON_MAIN=${ALLOW_NON_MAIN:-0}
+git fetch --quiet origin main
+DEPLOY_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+DEPLOY_SHA=$(git rev-parse HEAD)
+GUARD_FAIL=''
+[ "$DEPLOY_BRANCH" = main ] || GUARD_FAIL="${GUARD_FAIL}  - 当前分支是 ${DEPLOY_BRANCH}，不是 main
+"
+[ -z "$(git status --porcelain)" ] || GUARD_FAIL="${GUARD_FAIL}  - 工作区不干净（有未提交或未跟踪的文件，git status 查看）
+"
+[ "$DEPLOY_SHA" = "$(git rev-parse origin/main)" ] || GUARD_FAIL="${GUARD_FAIL}  - HEAD ${DEPLOY_SHA} 不等于 origin/main $(git rev-parse origin/main)（先 git pull / 合并 PR）
+"
+DEPLOY_NOTE=''
+if [ -n "$GUARD_FAIL" ]; then
+  if [ "$ALLOW_NON_MAIN" = 1 ]; then
+    printf '\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n' >&2
+    printf '!!! 警告：ALLOW_NON_MAIN=1，绕过 main 部署检查，部署的不是 origin/main：\n%s' "$GUARD_FAIL" >&2
+    printf '!!! 只用于紧急修复；事后补 PR 合进 main 并从 main 重新部署。5 秒后继续，Ctrl-C 取消。\n' >&2
+    printf '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n\n' >&2
+    sleep 5
+    DEPLOY_NOTE=override
+    [ -z "$(git status --porcelain)" ] || DEPLOY_NOTE=override,dirty
+  else
+    printf '中止：只允许从最新的 main 部署：\n%s紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh\n' "$GUARD_FAIL" >&2
+    exit 1
+  fi
+fi
 TARGET=${1:-${TARGET:-cn}}
 case "$TARGET" in
   cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234; D_ADMIN=controliot.cosyhome.com.cn
@@ -34,8 +64,7 @@ ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
 RESTART_SIM=${RESTART_SIM:-0}
 SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
-echo "部署目标：${TARGET} → ${HOST}（https://${SITE_DOMAIN}，${SERVER_IP}）"
-cd "$(dirname "$0")/.."
+echo "部署目标：${TARGET} → ${HOST}（https://${SITE_DOMAIN}，${SERVER_IP}） · ${DEPLOY_BRANCH}@${DEPLOY_SHA}"
 if [ "$PREBUILT_WEB" = 1 ]; then
   (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run build)
   DIST_EXCLUDE=''
@@ -43,8 +72,8 @@ else
   DIST_EXCLUDE='--exclude web/dist'
 fi
 # shellcheck disable=SC2086
-rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv ./ "$HOST":/opt/newco/
-ssh "$HOST" "RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN $D_MIRRORS' sh -s" <<'REMOTE'
+rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED ./ "$HOST":/opt/newco/
+ssh "$HOST" "DEPLOY_SHA=$DEPLOY_SHA DEPLOY_BRANCH='$DEPLOY_BRANCH' DEPLOY_TARGET=$TARGET DEPLOY_NOTE=$DEPLOY_NOTE RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco
 sh scripts/init-secrets.sh
@@ -71,4 +100,7 @@ sh scripts/seed-test-users.sh
 docker compose up -d --no-deps $SERVICES
 if [ "$RESTART_SIM" = 1 ]; then docker compose up -d; else docker compose up -d --no-recreate; fi
 docker compose ps --format '{{.Name}} {{.Status}}'
+# 部署记录（回滚用）：走到这里说明上面每一步都成功（set -e）。rsync 已排除 /DEPLOYED，不会被 --delete 删掉
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+echo "已记录到 /opt/newco/DEPLOYED：$DEPLOY_SHA"
 REMOTE

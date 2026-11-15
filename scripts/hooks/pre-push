@@ -1,0 +1,15 @@
+#!/bin/sh
+# 禁止直接 push 到 main：所有改动走分支 + PR（CI 绿、评审过再在 GitHub 上合并）。
+# 安装（每个克隆执行一次）：git config core.hooksPath scripts/hooks
+# 远端 main 的直推另由 CI 的 main-guard job 检查报红；紧急情况 git push --no-verify 可绕过本钩子（会被 CI 记红）。
+set -eu
+z40=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref _remote_sha; do
+  [ "$local_sha" = "$z40" ] && continue   # 删除远端分支不拦
+  case "$remote_ref" in
+    refs/heads/main)
+      echo "pre-push: 拒绝直接 push 到 main（${local_ref} → ${remote_ref}）。请推到分支并开 PR：gh pr create" >&2
+      exit 1 ;;
+  esac
+done
+exit 0

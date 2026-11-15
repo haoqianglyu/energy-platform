@@ -16,6 +16,21 @@ jobs:
   python:
     name: python-tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      # 版本与 compose.yaml 的 db 服务一致（升级时两处一起改）
+      db:
+        image: timescale/timescaledb:2.31.0-pg16
+        env:
+          # 仅用于启动容器；第一步就改成本次运行随机生成的密码。不是任何真实密钥
+          POSTGRES_PASSWORD: ci-bootstrap-${{ github.run_id }}
+          NO_TS_TUNE: "true"
+        ports:
+          - 5432:5432
+        # 走 TCP 探活：镜像初始化期间的临时实例只监听 socket，TCP 通了才是正式实例
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,12 +42,115 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-gateway.txt
-      - name: Unit tests (DB tests skip without TEST_DB_DSN)
-        run: python -m unittest discover -s tests
+      - name: Generate ephemeral DB credentials
+        run: |
+          for v in CI_PG_PASSWORD INGEST_DB_PASSWORD API_DB_PASSWORD; do
+            pw=$(openssl rand -hex 24)
+            echo "::add-mask::$pw"
+            echo "$v=$pw" >> "$GITHUB_ENV"
+          done
+      - name: Init test DB newco_test (same order as scripts/test-db.sh, plus 20-roles.sh)
+        env:
+          DB_CONTAINER: ${{ job.services.db.id }}
+        run: |
+          PSQL="docker exec -i $DB_CONTAINER psql -q -v ON_ERROR_STOP=1 -U postgres"
+          # 密码经标准输入传入，不出现在命令行参数里
+          printf "ALTER USER postgres PASSWORD '%s';\n" "$CI_PG_PASSWORD" | $PSQL -d postgres
+          $PSQL -d postgres -c "CREATE DATABASE newco_test"
+          $PSQL -d newco_test < deploy/db/init/10-schema.sql > /dev/null
+          # test-db.sh 在服务器上跑时角色已存在（集群级）；CI 是全新实例，要先建 newco_ingest / newco_api
+          docker exec -i -e POSTGRES_USER=postgres -e POSTGRES_DB=newco_test \
+            -e INGEST_DB_PASSWORD -e API_DB_PASSWORD "$DB_CONTAINER" bash < deploy/db/init/20-roles.sh
+          for f in deploy/db/init/30-seed.sql deploy/db/init/[4-9]*.sql; do
+            echo "init: $f"
+            $PSQL -d newco_test < "$f" > /dev/null
+          done
+          echo "TEST_DB_DSN=postgresql://postgres:${CI_PG_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
+          echo "TEST_INGEST_DSN=postgresql://newco_ingest:${INGEST_DB_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
+      - name: Unit + DB integration tests
+        run: |
+          python -m unittest discover -s tests -v 2>&1 | tee /tmp/unittest.log
+          # 库测试不许静默跳过：有 TEST_DB_DSN 还跳过说明环境没配好
+          if grep -q "TEST_DB_DSN 未设置" /tmp/unittest.log; then
+            echo "::error::DB tests were skipped although TEST_DB_DSN is set"; exit 1
+          fi
+          tail -n 3 /tmp/unittest.log
+
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff==0.14.0
+      - run: ruff check --output-format github .   # 规则见 ruff.toml（只开会导致运行出错的基础规则）
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 扫全部历史
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base=https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}
+          tgz=gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz
+          curl -sSfLO "$base/$tgz"
+          curl -sSfLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          sha256sum --check --ignore-missing "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          tar -xzf "$tgz" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Scan git history
+        run: gitleaks git --redact --verbose --exit-code 1 .
+
+  main-guard:
+    # push 到 main 时检查：新增的每个 first-parent 提交必须是合并提交，或属于已合并到 main 的 PR（squash / rebase 合并）。
+    # 否则就是绕过 PR 的直推，报红。本地另有 scripts/hooks/pre-push 拦截。
+    name: main-guard
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject direct pushes to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$BEFORE" = 0000000000000000000000000000000000000000 ]; then echo "main 新建，跳过"; exit 0; fi
+          if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null || ! git merge-base --is-ancestor "$BEFORE" "$AFTER"; then
+            echo "::error::main 被强推（$BEFORE 不是 $AFTER 的祖先）"; exit 1
+          fi
+          fail=0
+          for sha in $(git rev-list --first-parent "$BEFORE..$AFTER"); do
+            nparents=$(( $(git rev-list --parents -n 1 "$sha" | wc -w) - 1 ))
+            if [ "$nparents" -gt 1 ]; then echo "ok  $sha 合并提交"; continue; fi
+            prs=$(gh api "repos/$REPO/commits/$sha/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main") | .number] | join(",")')
+            if [ -n "$prs" ]; then echo "ok  $sha 来自 PR #$prs"; continue; fi
+            echo "::error::直推到 main 的提交（不是合并提交，也不属于任何已合并 PR）：$(git log -1 --format='%h %an %s' "$sha")"
+            fail=1
+          done
+          exit $fail
 
   web:
     name: web-build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: web
