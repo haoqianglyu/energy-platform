@@ -143,7 +143,7 @@ class LicenseDbTest(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
-        cls.su.execute("DELETE FROM station_license WHERE note LIKE 'zz-t13%' OR station_id = %s AND created_by IS NOT NULL",
+        cls.su.execute("DELETE FROM station_license WHERE note LIKE 'zz-t13%%' OR station_id = %s AND created_by IS NOT NULL",
                        (cls.sid,))
         cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([cls.auth.token_hash(t) for t in cls.tok.values()],))
         cls.api.pool = cls._orig_pool
