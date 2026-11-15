@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}   # main 的 push 不取消，否则被取消的那次 main-guard 会漏掉直推（Fable 审查）
 
 jobs:
   python:
