@@ -8,6 +8,9 @@
 """
 from __future__ import annotations
 
+import copy
+import threading
+import time as _time
 from datetime import datetime, timedelta
 from statistics import median
 
@@ -109,6 +112,9 @@ def saving_lower_stop_pressure(annual_kwh: float, drop_mpa: float, start_mpa: fl
             "starts_factor": band0 / band1, "new_stop_mpa": round(stop_mpa - drop_mpa, 3), "band_mpa": [round(band0, 3), round(band1, 3)]}
 
 
+ANALYZE_TTL_S = 60
+
+
 def build(api, sites: dict) -> list[Tool]:
     def cfg_for(site):
         c = sites.get(site)
@@ -131,7 +137,28 @@ def build(api, sites: dict) -> list[Tool]:
         out, _ = _analyze(site, hours, start, end)
         return out
 
+    # 同一次巡检里 analyze_compressor_runs / estimate_leak / estimate_saving 会并发各算一遍同一窗口（estimate_saving 内部还算两遍），
+    # 每遍都要平台 /api/runs 扫 24 h 的 1 s 原始数据（冷态约 10 s，11-15 节能估算超时的根因）。
+    # 相对窗口（只给 hours）按 (site, hours) 合并：60 s 内复用，并发时只有一个在查，其余等结果。绝对窗口照常各算各的。
+    memo: dict = {}
+    memo_lock = threading.Lock()
+    key_locks: dict = {}
+
     def _analyze(site, hours, start, end):
+        if start is not None or end is not None or hours is None:
+            return _analyze_raw(site, hours, start, end)
+        key = (site, float(hours))
+        with memo_lock:
+            lk = key_locks.setdefault(key, threading.Lock())
+        with lk:
+            hit = memo.get(key)
+            if hit and _time.monotonic() - hit[0] < ANALYZE_TTL_S:
+                return copy.deepcopy(hit[1])
+            val = _analyze_raw(site, hours, start, end)
+            memo[key] = (_time.monotonic(), val)
+            return copy.deepcopy(val)
+
+    def _analyze_raw(site, hours, start, end):
         c = cfg_for(site)
         t0, t1 = tu.resolve(hours, start, end, max_days=7)
         series, step, _ = hist(site, [c["power_point"], c["pressure_point"]], t0, t1)

@@ -545,9 +545,14 @@ def _machine_stats(c, m: dict, today_start: datetime) -> dict:
                       "AND station_id = (SELECT d.station_id FROM point p JOIN device d ON d.id = p.device_id WHERE p.id = %s)",
                       (m["code"], today_start.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0), m["p_pid"])).fetchone()[0]
     rated = float(m["rated"].get("rated_kw", 37))
+    # 最近一次运行时刻：先在 1 min 连续聚合里找最后一个有运行（GOOD 最大值 ≥ 停机阈值）的分钟，再只在那 1 分钟原始数据里取精确时刻。
+    # 以前直接扫 24 h 原始数据：telemetry 按时间顺序写入，单个测点的行散在整个 chunk 里，冷态要读上 GB（11-15 总览 1 号站冷态 125 s）
     last_run = c.execute(
-        f"SELECT max(time) FROM ({_state_sql(m['p_pid'], rated, LAST_24H)}) s "
-        "WHERE st IN (1, 2)").fetchone()[0]
+        "WITH b AS (SELECT max(bucket) AS b FROM telemetry_1m WHERE point_id = %(pid)s AND bucket > now() - interval '24 hours' "
+        "  AND max >= %(thr)s) "
+        "SELECT max(t.time) FROM b, telemetry t WHERE t.point_id = %(pid)s AND t.quality = 'GOOD' AND t.value >= %(thr)s "
+        "  AND t.time >= b.b AND t.time < b.b + interval '1 minute' AND t.time > now() - interval '24 hours'",
+        {"pid": int(m["p_pid"]), "thr": STOP_RATIO * rated}).fetchone()[0]
     return {"load_s": h.load_s, "unload_s": h.unload_s, "good_s": h.good_s, "kwh_1h": h.kwh, "cycles_1h": h.cycles,
             "run_h_today": float(run_s) / 3600.0, "last_run": last_run}
 
@@ -564,19 +569,25 @@ def _energy(c, meters: list[tuple[int, float]], start, end) -> dict:
         return {"kwh": None, "first_t": None, "missing": []}
     ids = [m[0] for m in meters]
     rated = [float(m[1] or 0) for m in meters]
+    # 查 1 min 连续聚合（每分钟 GOOD 读数的最大值 = 该分钟末的计数器读数），不扫原始数据：telemetry 按时间顺序写入，
+    # 单个测点一天的 1 s 行散在整个 chunk（约 1.5 GB）里，冷态今日 + 昨日 3 块表要读几 GB（11-15 总览 1 号站冷态 125 s）。
+    # 相邻分钟差的上限按分钟间隔 dt 算（同原来的物理上限）；分钟内的回退 / 跳变看不到，按分钟粒度处理，差值误差 < 1 分钟电量。
     rows = c.execute(
         "WITH r AS (SELECT * FROM unnest(%(ids)s::int[], %(rated)s::float8[]) AS r(pid, kw)), "
         "s AS ("
-        "  SELECT r.pid, r.kw, b.time, b.value FROM r CROSS JOIN LATERAL (SELECT time, value FROM telemetry "
-        "    WHERE point_id = r.pid AND quality = 'GOOD' AND time < %(t0)s AND time > %(t0)s - interval '10 minutes' "
-        "    ORDER BY time DESC LIMIT 1) b "
-        "  UNION ALL SELECT r.pid, r.kw, t.time, t.value FROM r JOIN telemetry t ON t.point_id = r.pid "
-        "    AND t.quality = 'GOOD' AND t.time >= %(t0)s AND t.time <= %(t1)s), "
+        "  SELECT r.pid, r.kw, b.bucket AS time, b.max AS value, false AS inside FROM r CROSS JOIN LATERAL ("
+        "    SELECT bucket, max FROM telemetry_1m WHERE point_id = r.pid AND max IS NOT NULL "
+        "    AND bucket < date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') "
+        "    AND bucket >= date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') - interval '10 minutes' "
+        "    ORDER BY bucket DESC LIMIT 1) b "
+        "  UNION ALL SELECT r.pid, r.kw, t.bucket, t.max, true FROM r JOIN telemetry_1m t ON t.point_id = r.pid "
+        "    AND t.max IS NOT NULL AND t.bucket >= date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') "
+        "    AND t.bucket <= %(t1)s), "
         "d AS (SELECT pid, kw, time, value - lag(value) OVER w AS d, "
         "        extract(epoch FROM time - lag(time) OVER w) AS dt FROM s WINDOW w AS (PARTITION BY pid ORDER BY time)) "
         "SELECT r.pid, (SELECT sum(d) FROM d WHERE d.pid = r.pid AND d >= 0 "
         "    AND d <= greatest(0.05, d.kw * d.dt / 3600.0 * 1.5)), "
-        "  (SELECT min(time) FROM s WHERE s.pid = r.pid), (SELECT count(*) FROM s WHERE s.pid = r.pid AND s.time >= %(t0)s) "
+        "  (SELECT min(time) FROM s WHERE s.pid = r.pid), (SELECT count(*) FROM s WHERE s.pid = r.pid AND s.inside) "
         "FROM r", {"ids": ids, "rated": rated, "t0": start, "t1": end}).fetchall()
     missing = [r[0] for r in rows if not r[3] or r[1] is None]   # 窗口内没读数，或没有一个有效差分（Codex 3）
     vals = [float(r[1]) for r in rows if r[1] is not None]

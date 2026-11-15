@@ -329,3 +329,38 @@ class CompressorCalcTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnalyzeMemoTest(unittest.TestCase):
+    """同一相对窗口（hours=24）的计算并发 / 60 s 内只查一次平台（11-15 节能估算冷态超时）。"""
+
+    def test_relative_window_fetched_once(self):
+        import threading
+        from newco.agent.tools import compressor, timeutil as tu
+        calls = []
+
+        class Api:
+            def get(self, path, params):
+                calls.append(path)
+                if path == "/api/history":
+                    t = tu.ms(tu.now()) - 3600_000
+                    return {"bucket_s": 60, "series": [{"id": "m:p", "data": [[t + 60_000 * k, 0.6 if k % 10 else 0.014, 0.014, 0.6]
+                                                                                for k in range(60)]},
+                                                        {"id": "a:p", "data": [[t, 0.7, 0.6, 0.8]]}]}
+                return {"starts": 1, "starts_by_hour": {}, "runs": [], "threshold_kw": 0.03, "run_s": 60, "good_s": 3600,
+                        "kwh": 0.01}
+
+        cfg = {"power_point": "m:p", "pressure_point": "a:p", "run_kw_threshold": 0.1, "rated_kw": 0.6, "frequent_starts_per_h": 12}
+        tools = {t.name: t for t in compressor.build(Api(), {"s1": cfg})}
+        fn = tools["analyze_compressor_runs"].fn
+        ths = [threading.Thread(target=fn, args=("s1",), kwargs={"hours": 24}) for _ in range(3)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+        n = len(calls)
+        a = fn("s1", hours=24)
+        a["mutated"] = True
+        self.assertNotIn("mutated", fn("s1", hours=24))     # 返回副本，调用方改了不影响缓存
+        self.assertEqual(len(calls), n)
+        self.assertEqual(calls.count("/api/history"), 1)
+        fn("s1", start=tu.fmt(tu.now() - __import__("datetime").timedelta(hours=2)))   # 绝对窗口不走缓存
+        self.assertGreater(len(calls), n)
