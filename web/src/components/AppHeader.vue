@@ -82,7 +82,7 @@ async function doLogout() { await logout(); router.replace({ name: 'login' }) }
         <router-link to="/alarms" :aria-label="activeAlarms ? `告警：${activeAlarms} 条进行中` : '告警'" :title="activeAlarms ? `${activeAlarms} 条进行中` : '告警'">
           <Bell /><span v-if="activeAlarms" class="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-destructive" /></router-link>
       </Button>
-      <DropdownMenu>
+      <DropdownMenu :modal="false">
         <DropdownMenuTrigger as-child>
           <button type="button" class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/50 max-[1300px]:hidden" :title="roleText" aria-label="账号菜单">
             {{ uname.slice(0, 1).toUpperCase() }}</button>

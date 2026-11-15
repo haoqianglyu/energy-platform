@@ -49,7 +49,7 @@ watch(open, (v) => { if (!v) q.value = '' })
 </script>
 
 <template>
-  <DropdownMenu v-model:open="open">
+  <DropdownMenu v-model:open="open" :modal="false">
     <DropdownMenuTrigger as-child>
       <button type="button" :title="current ? `${current.path?.map(clean).join(' / ')} · ${status(current).text}` : ''"
               v-bind="$attrs"
