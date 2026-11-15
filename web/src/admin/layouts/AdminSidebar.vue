@@ -13,7 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
-import { pending, expiring, refreshPending } from '../pending.js'
+import { pending, expiring, offline, refreshPending } from '../pending.js'
 import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
@@ -85,6 +85,9 @@ async function doLogout() {
                   :title="[pending && `${pending} 条报备待审核`, expiring && `${expiring} 个项目 30 天内到期`].filter(Boolean).join('，')">
                   <span v-if="pending" class="rounded-full bg-[var(--ui-warning)]/15 px-1.5 text-[var(--ui-warning-ink)]">{{ pending }}</span>
                   <span v-if="expiring" class="rounded-full border border-[var(--ui-warning)]/40 px-1.5 text-[var(--ui-warning-ink)]" data-testid="nav-expiring">{{ expiring }} 到期</span>
+                </SidebarMenuBadge>
+                <SidebarMenuBadge v-if="it.name === 'gateways' && offline" class="text-[11px] font-medium tabular-nums" data-testid="nav-offline" :title="`${offline} 个网关离线`">
+                  <span class="rounded-full bg-destructive/12 px-1.5 text-destructive">{{ offline }} 离线</span>
                 </SidebarMenuBadge>
               </SidebarMenuItem>
             </SidebarMenu>

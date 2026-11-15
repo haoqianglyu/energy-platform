@@ -530,7 +530,7 @@ const projDb = { next: 200, snext: 60, stations: [
   PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),
   PS(51, 'st-3h8w1n6e', '北仑冷站', 'nb', 'chiller', '330200', 7, '2026-09-26T16:00:00+08:00', 'pending'),
-], apps: [] }
+], apps: [], retention: {} }
 const APP = (id, agent, customer, credit, address, city, project, type, contact, phone, status, flags, created, extra = {}) => ({
   id, agent_id: agent, submitted_by: agent === 2 ? 21 : 30 + agent, customer_name: customer, credit_code: credit, address, city_code: city, project_name: project,
   station_type: type, contact_name: contact, contact_phone: phone, note: null, status, flags, reviewed_by: null, reviewed_at: null, review_comment: null,
@@ -572,7 +572,7 @@ function appJson(a, platform) {
 function projJson(s, kind) {
   const a = agentOf(s.agent_id)
   const d = { id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant, name: TEN[s.tenant][0] }, address: s.address, station_type: s.station_type,
-    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', license: licInfo(s.id, kind !== 'platform' && kind !== 'agent'), agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
+    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', retention_days: projDb.retention[s.tenant] ?? 90, license: licInfo(s.id, kind !== 'platform' && kind !== 'agent'), agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
   if (kind === 'platform' || kind === 'agent') { Object.assign(d.agent, { id: a?.id, code: a?.code, is_direct: !!a?.is_direct }); Object.assign(d, { city_code: s.city_code, created_at: s.created_at, application_id: s.application_id || null }) }
   return d
 }
@@ -634,7 +634,7 @@ function licensesApi(method, p, body, me, seesSt) {
   return err(404, 'Not Found')
 }
 function projectsApi(method, p, q, body, me) {
-  if (!/^\/admin\/(applications|projects|licenses)/.test(p)) return null
+  if (!/^\/admin\/(applications|projects|licenses|devices|gateways)/.test(p)) return null
   const cap = me?.caps?.projects, kind = cap?.scope
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
   const platform = kind === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
@@ -700,6 +700,16 @@ function projectsApi(method, p, q, body, me) {
     }
     return err(404, 'Not Found')
   }
+  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt)
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/retention$/)) && method === 'PATCH') {
+    const s = projDb.stations.find((x) => x.id === +m[1])
+    if (!platform || cap.access !== 'rw') return err(403, 'platform admin only')
+    if (!s) return err(404, `project ${m[1]} not found`)
+    if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
+    if (!Number.isInteger(body.days) || body.days < 90 || body.days > 3650) return err(422, 'days: 90–3650')
+    projDb.retention[s.tenant] = body.days
+    return { status: 200, json: projJson(s, kind) }
+  }
   if (p === '/admin/projects' && method === 'GET') {
     let l = projDb.stations.filter(seesSt)
     if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => s.agent_id === +q.get('agent_id'))
@@ -724,4 +734,46 @@ function projectsApi(method, p, q, body, me) {
     }
   }
   return err(404, 'Not Found')
+}
+
+// ---- 设备台账 / 网关状态（第 15 段接口的模拟）。按 projDb.stations 生成；运行站的网关几秒前上报，离线站的停在几小时前，接入中的从未上报。
+const DEV_KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }
+function ledgerRows() {
+  const now = Date.now(), iso = (ms) => (ms == null ? null : new Date(now - ms).toISOString())
+  const gws = [], devs = []
+  let did = 1000
+  for (const s of projDb.stations) {
+    const n = s.station_type === 'chiller' ? 1 : s.id === 21 ? 2 : 1
+    for (let g = 1; g <= n; g++) {
+      const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
+      const lag = s.status === 'pending' ? null : s.status === 'offline' ? (s.id === 22 ? 3.2 * 3600e3 : 2 * 86400e3 + 5 * 3600e3) : (s.id === 21 && g === 2 ? 47 * 60e3 : 4e3 + (s.id % 7) * 1e3)
+      gws.push({ id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
+        status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, _lag: lag })
+    }
+    const list = s.station_type === 'chiller'
+      ? [['ch1', '1# 冷水机组', 'other', '约克 YK-850', 14], ['ch2', '2# 冷水机组', 'other', '约克 YK-850', 14], ['m-ch', '冷站总电表', 'meter', '安科瑞 DTSD1352', 9], ['t-chw', '冷冻水温度', 'sensor', 'PT100 变送器', 2]]
+      : [['c1', '1# 空压机', 'compressor', '阿特拉斯 GA37', 0], ['c2', '2# 空压机', 'compressor', '阿特拉斯 GA37', 0], ['c3', '3# 空压机', 'compressor', '复盛 SA-37A', 0],
+         ['meter-c1', '1# 空压机电表', 'meter', '安科瑞 ADW300', 8], ['meter-c2', '2# 空压机电表', 'meter', '安科瑞 ADW300', 8], ['meter-c3', '3# 空压机电表', 'meter', '安科瑞 ADW300', 8],
+         ['ai-1', '压力露点模块', 'ai_module', '研华 ADAM-4117', 4], ['dp-1', '储气罐压力', 'sensor', '麦克 MPM489', 1]]
+    list.forEach(([code, name, kind, model, points], i) => {
+      const gw = gws.filter((g) => g.project.id === s.id)[n > 1 && i >= 4 ? 1 : 0]
+      gw.devices++
+      const lag = points && gw._lag != null && gw._lag < 7 * 86400e3 ? gw._lag + 1e3 : null
+      devs.push({ id: ++did + s.id * 100, code, name, kind, kind_name: DEV_KIND[kind], model, gateway: { id: gw.id, name: gw.name }, project: { id: s.id, code: s.code, name: s.name },
+        tenant_name: TEN[s.tenant][0], points, last_data_at: s.status === 'pending' ? null : lag == null ? null : iso(lag) })
+    })
+  }
+  return { gws: gws.map(({ _lag, ...g }) => g), devs }
+}
+function ledgerApi(method, p, q, me, seesSt) {
+  const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
+  if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  if (method !== 'GET') return err(405, 'Method Not Allowed')
+  const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id)), sid = q.get('station_id') && +q.get('station_id')
+  const inScope = (x) => ok.has(x.project.id) && (!sid || x.project.id === sid)
+  const { gws, devs } = ledgerRows()
+  if (p.endsWith('devices')) return { status: 200, json: { devices: devs.filter((d) => inScope(d) && (!q.get('kind') || d.kind === q.get('kind'))) } }
+  const l = gws.filter(inScope), counts = { online: 0, offline: 0, pending: 0 }
+  l.forEach((g) => counts[g.status]++)
+  return { status: 200, json: { gateways: q.get('status') ? l.filter((g) => g.status === q.get('status')) : l, counts, stale_s: 15 } }
 }

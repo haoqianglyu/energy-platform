@@ -8,6 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Input } from '@/components/ui/input'
+import ConfirmDanger from '../components/ConfirmDanger.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
@@ -25,6 +27,13 @@ const p = ref(null), err = ref(''), tab = ref('info'), change = ref(false), user
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.projects?.scope))
 const mask = (s) => (s && s.length === 11 ? `${s.slice(0, 3)} **** ${s.slice(7)}` : s || '—')
+const retEdit = ref(false), retDays = ref(90), retAsk = ref(false), retBusy = ref(false), retErr = ref('')
+const retOk = computed(() => Number.isInteger(+retDays.value) && +retDays.value >= 90 && +retDays.value <= 3650 && +retDays.value !== p.value?.retention_days)
+function retStart() { retDays.value = p.value.retention_days; retErr.value = ''; retEdit.value = true }
+async function retSave(confirm) {
+  retBusy.value = true; retErr.value = ''
+  try { p.value = await api.setRetention(p.value.id, +retDays.value, confirm); retAsk.value = false; retEdit.value = false } catch (e) { retErr.value = errText(e) } finally { retBusy.value = false }
+}
 const day = (t) => (t ? t.slice(0, 10) : '—')
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
 watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; tab.value = 'info'; load() } }, { immediate: true })
@@ -73,7 +82,24 @@ const info = computed(() => {
         <TabsContent value="info" class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
           <dl class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 rounded-lg border p-5 text-sm">
             <template v-for="[k, v, m] in info" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words" :class="m === 'mono' && 'font-mono'">{{ v }}</dd></template>
+            <dt class="text-muted-foreground">数据保留</dt>
+            <dd class="min-w-0" data-testid="retention">
+              <div v-if="!retEdit" class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span>原始数据保留 <span class="tabular-nums">{{ p.retention_days ?? 90 }}</span> 天</span>
+                <Button v-if="platform" variant="link" size="sm" class="h-auto p-0" data-testid="retention-edit" @click="retStart">修改</Button>
+              </div>
+              <form v-else class="flex flex-wrap items-center gap-2" @submit.prevent="retOk && (retAsk = true)">
+                <Input v-model="retDays" type="number" min="90" max="3650" step="1" class="h-8 w-24 tabular-nums" aria-label="保留天数" data-testid="retention-input" />
+                <span class="text-muted-foreground">天</span>
+                <Button size="sm" class="h-8" type="submit" :disabled="!retOk" data-testid="retention-save">保存</Button>
+                <Button size="sm" variant="ghost" class="h-8" type="button" @click="retEdit = false">取消</Button>
+                <span v-if="+retDays < 90" class="w-full text-xs text-destructive">不能少于 90 天</span>
+              </form>
+              <p class="mt-1 text-xs text-muted-foreground">按客户「{{ p.tenant.name }}」设置，对其名下全部项目生效。当前全平台统一 90 天，此配置在按客户清理任务上线后生效。</p>
+            </dd>
           </dl>
+          <ConfirmDanger v-model:open="retAsk" :title="`把原始数据保留改为 ${retDays} 天？`" :description="`客户「${p.tenant.name}」名下全部项目一起改，会记一条操作日志。`"
+            :expect="p.code" expect-label="站码" confirm-text="确认修改" :busy="retBusy" :error="retErr" @confirm="retSave" />
           <div class="flex flex-col gap-4">
           <LicenseCard v-if="can('licenses')" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
           <div v-if="p.application" class="flex flex-col gap-2 rounded-lg border p-5 text-sm" data-testid="project-application">
