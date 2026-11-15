@@ -149,7 +149,7 @@ const CFG_P = {
     const l = tank.value?.load_mpa, u = tank.value?.unload_mpa
     if (l == null || u == null) return []
     return [[{ yAxis: l, name: `加载 ${fmt(l, 2)} – 卸载 ${fmt(u, 2)}（人工录入）`, itemStyle: { color: k.band },
-      label: { show: true, position: 'insideTopLeft', color: k.ink2, fontFamily: k.mono, fontSize: 11 } }, { yAxis: u }]]
+      label: { show: false } }, { yAxis: u }]]
   },
 }
 const CFG_W = { el: elW, name: '总功率', unit: 'kW', dp: 1, axisDp: 0, showX: true, color: 'power', gapMs: () => stepMs() * 3 }
@@ -275,7 +275,7 @@ watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa, tank.value?.min_deman
       <div class="mb-1 flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
         <span class="inline-flex flex-wrap items-center gap-x-3.5 gap-y-1">
           <span class="inline-flex items-center gap-1.5"><i class="inline-block h-0.5 w-3 rounded-sm bg-chart-1" />储气罐压力 MPa</span>
-          <span v-if="tank?.load_mpa != null && tank?.unload_mpa != null" class="inline-flex items-center gap-1.5"><i class="inline-block size-2.5 rounded-[2px] bg-[var(--ui-chart-band)]" />加载–卸载 {{ fmt(tank.load_mpa, 2) }}–{{ fmt(tank.unload_mpa, 2) }}</span>
+          <span v-if="tank?.load_mpa != null && tank?.unload_mpa != null" class="inline-flex items-center gap-1.5"><i class="inline-block size-2.5 rounded-[2px] bg-[var(--ui-chart-band)]" />加载–卸载 {{ fmt(tank.load_mpa, 2) }}–{{ fmt(tank.unload_mpa, 2) }}（人工录入）</span>
           <span v-if="tank?.min_demand_mpa != null" class="inline-flex items-center gap-1.5"><i class="inline-block w-3 border-t-[1.5px] border-dashed border-destructive" />末端最低需求 {{ fmt(tank.min_demand_mpa, 2) }}</span>
         </span>
         <span class="whitespace-nowrap"><b class="text-sm font-semibold text-foreground tabular-nums">{{ tankNow }}</b> MPa</span>

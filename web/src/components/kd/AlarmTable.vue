@@ -97,7 +97,10 @@ async function ackSelected() {
     table.setRowSelection(Object.fromEntries([...failed].map((id) => [id, true])))
   } finally { busy.value = false }
 }
-const WIDTH = { sel: 'w-[36px]', time: 'w-[120px]', sev: 'w-[84px]', dev: 'w-[150px]', dur: 'w-[110px]', status: 'w-[150px]', act: 'w-[72px]' }
+const WIDTH = { sel: 'w-[36px]', time: 'w-[120px] max-[900px]:w-[96px]', sev: 'w-[84px]', dev: 'w-[150px] max-[900px]:hidden', dur: 'w-[110px] max-[900px]:hidden', status: 'w-[150px] max-[900px]:w-[96px]', act: 'w-[72px]' }
+// 窄屏（Fable 关口 A ④）：< 900 藏「设备 / 测点」「持续」两列，状态和「确认」始终可见；< 600 改卡片
+const HIDE = { dev: 'max-[900px]:hidden', dur: 'max-[900px]:hidden' }
+const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id)
 </script>
 
 <template>
@@ -124,8 +127,8 @@ const WIDTH = { sel: 'w-[36px]', time: 'w-[120px]', sev: 'w-[84px]', dev: 'w-[15
       <Button v-if="selected.length && bulkAck" size="sm" :class="!failN && 'ml-auto'" :disabled="busy" @click="ackSelected"><Check />{{ busy ? '确认中…' : `确认所选 ${selected.length} 条` }}</Button>
     </div>
     <!-- 窄屏：表格在卡片内横向滚动（Table 自带 overflow-auto 容器），不撑破卡片 -->
-    <div class="overflow-hidden rounded-lg border">
-      <Table class="min-w-[880px]">
+    <div class="overflow-hidden rounded-lg border max-[600px]:hidden">
+      <Table class="min-w-[880px] max-[900px]:min-w-0">
         <TableHeader>
           <TableRow v-for="hg in table.getHeaderGroups()" :key="hg.id">
             <TableHead v-for="header in hg.headers" :key="header.id" :class="['h-10 text-[13px] text-muted-foreground', WIDTH[header.column.id]]">
@@ -136,7 +139,7 @@ const WIDTH = { sel: 'w-[36px]', time: 'w-[120px]', sev: 'w-[84px]', dev: 'w-[15
         <TableBody>
           <template v-if="table.getRowModel().rows.length">
             <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :data-state="row.getIsSelected() ? 'selected' : undefined" :class="row.original.acked && 'text-muted-foreground'">
-              <TableCell v-for="cell in row.getVisibleCells()" :key="cell.id" class="h-11 py-1.5 text-[13px]"><FlexRender :cell="cell" /></TableCell>
+              <TableCell v-for="cell in row.getVisibleCells()" :key="cell.id" :class="['h-11 py-1.5 text-[13px]', HIDE[cell.column.id]]"><FlexRender :cell="cell" /></TableCell>
             </TableRow>
           </template>
           <TableRow v-else>
@@ -145,6 +148,25 @@ const WIDTH = { sel: 'w-[36px]', time: 'w-[120px]', sev: 'w-[84px]', dev: 'w-[15
         </TableBody>
       </Table>
     </div>
+    <!-- < 600：卡片（标题 / 说明、时间 · 级别 · 设备、状态 + 确认），不横向裁切 -->
+    <ul class="hidden divide-y rounded-lg border max-[600px]:block">
+      <li v-for="row in table.getRowModel().rows" :key="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="row.original.acked && 'text-muted-foreground'">
+        <FlexRender :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
+        <div class="min-w-0 flex-1">
+          <FlexRender :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
+          <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <FlexRender :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
+            <FlexRender :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
+            <span>{{ devName(row.original) }}</span><span>· {{ dur(row.original) }}</span>
+          </div>
+          <div class="mt-1.5 flex items-center justify-between gap-2">
+            <FlexRender :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
+            <FlexRender :render="cellOf(row, 'act').column.columnDef.cell" :props="cellOf(row, 'act').getContext()" />
+          </div>
+        </div>
+      </li>
+      <li v-if="!table.getRowModel().rows.length" class="px-3 py-6 text-center text-[13px] text-muted-foreground">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</li>
+    </ul>
     <div class="mt-3 flex items-center gap-4 text-[13px]">
       <span class="mr-auto text-muted-foreground">{{ dirty ? `筛选后 ${filtered.length} 条 / ` : '' }}共 {{ alarms.length }} 条</span>
       <span class="text-muted-foreground">每页 8 条</span>

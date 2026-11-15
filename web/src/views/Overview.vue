@@ -331,7 +331,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
     <div v-if="sc?.notice" class="flex items-center gap-2 rounded-lg border border-l-[3px] border-l-warning bg-warning/7 px-3 py-2 text-[13px] text-muted-foreground" role="note">{{ sc.notice }}</div>
 
     <!-- KPI：6 张卡（场景站按下发的个数） -->
-    <section class="grid gap-3 max-[1100px]:!grid-cols-3 max-[600px]:!grid-cols-2" :style="{ gridTemplateColumns: `repeat(${kpiCols}, minmax(0, 1fr))` }" aria-label="关键指标">
+    <section class="grid gap-3 max-[1180px]:!grid-cols-3 max-[600px]:!grid-cols-2" :style="{ gridTemplateColumns: `repeat(${kpiCols}, minmax(0, 1fr))` }" aria-label="关键指标">
       <FadeIn v-for="(k, i) in kpis" :key="k.label" :delay="i * 0.04" :class="cn(CARD, 'min-w-0 px-[18px] pb-3.5 pt-4 max-[600px]:px-3.5 max-[600px]:pt-3')">
         <div class="flex items-center justify-between gap-2 text-[13px] font-medium">
           <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ k.label }}</span><Est v-if="k.est" />
@@ -339,9 +339,9 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : 'text-muted-foreground')" aria-hidden="true" />
         </div>
         <div v-if="k.wait" class="mt-2.5 text-xl leading-[1.4] font-medium text-muted-foreground">等待接入</div>
-        <div v-else class="mt-2.5 flex items-baseline gap-1 whitespace-nowrap">
+        <div v-else class="mt-2.5 flex flex-wrap items-baseline gap-x-1">
           <RollNumber :value="k.value" :class="cn('text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
-          <span class="truncate text-[13px] text-muted-foreground">{{ k.unit }}</span>
+          <span class="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{{ k.unit }}</span>
         </div>
         <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
         <div v-if="k.spark && !k.wait" class="mt-2 flex min-h-5 items-center gap-2">

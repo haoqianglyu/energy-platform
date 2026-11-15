@@ -2,7 +2,7 @@
 // 坐标式 2D 工艺图（通用）：站点配置 views.2d 给出节点坐标、母管（bars）、管路折线（pipes，按拓扑 id）、区域框、环路摘要。
 // 用于有环路的站（冷站：冷冻水 / 冷却水）；没有 views.2d 的站仍走自动排布（TwinProcess2D）。
 // 管道按介质着色：冷冻供深蓝 / 冷冻回浅蓝、冷却供橙 / 冷却回浅橙；环路有流量且两端设备在运行时叠流向动画。
-import { computed } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { view, fmtVal, SEV_NAME } from '../../twin/state.js'
 import { simStation } from '../../twin/sim.js'
 
@@ -58,13 +58,19 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
 const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, live: props.live?.scene?.loops?.[lp.id] })))
 const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.value : fmtVal(v))
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
+const alShort = (x) => { const s = `${SEV_NAME[x.alarm.severity]} · ${x.alarm.title}`, n = Math.floor((x.w - 20) / 12); return s.length > n ? s.slice(0, n - 1) + '…' : s }
+const wrap = ref(null), over = ref(false)
+let ro = null
+onMounted(() => { ro = new ResizeObserver(([e]) => { over.value = e.contentRect.width < W.value * 11 / 12 - 1 }); if (wrap.value) ro.observe(wrap.value) })
+onBeforeUnmount(() => ro?.disconnect())
 const sel = (id) => emit('select', id)
 const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
 </script>
 
 <template>
-  <div class="tsc-wrap">
-    <svg class="tsc" :viewBox="`0 0 ${W} ${H}`" :style="{ minWidth: W * 0.62 + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
+  <div>
+  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over }">
+    <svg class="tsc" :viewBox="`0 0 ${W} ${H}`" :style="{ minWidth: W * 11 / 12 + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
         <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
           <path :class="`tsc-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
@@ -112,11 +118,12 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tsc-tag" :x="-x.w / 2 + 10" :y="-x.h / 2 + 18">{{ x.dev.tag }}</text>
           <text class="tsc-st" :class="`tsc-c-${x.vw.cls}`" :x="x.w / 2 - 10" :y="-x.h / 2 + 18" text-anchor="end">{{ stl(x.vw.label) }}</text>
           <text class="tsc-name" :x="-x.w / 2 + 10" :y="-x.h / 2 + 34">{{ x.dev.name }}</text>
-          <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
+          <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15) - (x.alarm ? 1 : 0))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
             <text class="tsc-k" :x="-x.w / 2 + 10">{{ v.label }}<tspan v-if="v.kind === 'estimated'" class="tsc-est"> 估</tspan></text>
             <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
           </g>
-          <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2" :y="x.h / 2 + 14">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
+          <!-- 告警写在卡内最后一行（卡外会压到相邻设备 / 管线，Fable 关口 A ②） -->
+          <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2 + 10" :y="x.h / 2 - 9"><title>{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</title>{{ alShort(x) }}</text>
         </template>
       </g>
       <g v-for="lp in loops" :key="lp.id" class="tsc-loop" :transform="`translate(${lp.at[0]},${lp.at[1]})`">
@@ -135,17 +142,21 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </g>
     </svg>
   </div>
+  <p v-if="over" class="tsc-hint">← 横向滑动查看全图（保证图内文字 ≥ 11 px）→</p>
+  </div>
 </template>
 
 <style>
 .tsc-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tsc{display:block;width:100%;height:auto}
+.tsc-scroll{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+.tsc-hint{margin:4px 0 0;font-size:12px;color:var(--muted);text-align:center}
 .tsc text{font-family:var(--font-mono);font-size:12px}
 .tsc .tsc-chw_s{stroke:#2f86e8}.tsc .tsc-chw_r{stroke:#7db6ee}.tsc .tsc-cw_s{stroke:#e0802a}.tsc .tsc-cw_r{stroke:#e9b07a}
 .tsc .tsc-fill-chw_s{fill:#2f86e8}.tsc .tsc-fill-chw_r{fill:#7db6ee}.tsc .tsc-fill-cw_s{fill:#e0802a}.tsc .tsc-fill-cw_r{fill:#e9b07a}
 .tsc .tsc-under{fill:none;stroke:var(--panel);stroke-width:8}
 .tsc .tsc-under-x{stroke-width:10}
-.tsc .tsc-note{font-family:var(--font-sans);font-size:11px;fill:var(--muted)}
+.tsc .tsc-note{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
 .tsc .tsc-pipe{fill:none;stroke-width:3.5;stroke-linejoin:round}
 .tsc .tsc-off{opacity:.45}
 .tsc .tsc-bp{stroke-dasharray:6 4;stroke-width:2}
@@ -173,7 +184,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc .tsc-al{font-family:var(--font-sans);fill:var(--st-crit);font-weight:600}
 .tsc .tsc-alarm .tsc-card{stroke:var(--st-crit);stroke-width:2}
 .tsc .tsc-fm{fill:var(--tw-sheet,var(--panel));stroke:var(--ink-2);stroke-width:1.4}
-.tsc .tsc-fm-t{fill:var(--ink-2);font-size:11px}
+.tsc .tsc-fm-t{fill:var(--ink-2);font-size:12px}
 .tsc .tsc-sel .tsc-card,.tsc .tsc-sel .tsc-pump,.tsc .tsc-sel .tsc-fm{stroke:var(--ink-1);stroke-width:2.5}
 .tsc .tsc-node{cursor:pointer;outline:none}
 .tsc .tsc-node:focus-visible .tsc-card{stroke:var(--accent,var(--ink-1));stroke-width:2.5}
