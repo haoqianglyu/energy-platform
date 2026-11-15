@@ -8,3 +8,7 @@ BEGIN
     END IF;
 END $$;
 GRANT UPDATE (raw_retention_days) ON tenant TO newco_api;   -- 只有这一列；接口层限平台管理员
+
+-- 关口 D（Fable）：网关状态页 / 侧栏离线角标按网关取最近上报，原来只有 (ts_recv) 索引，生产 86 万行 EXPLAIN 1.8 s。
+-- CONCURRENTLY 不阻塞入库写入（本文件不在事务里）；IF NOT EXISTS 可重复执行。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS ingest_batch_gateway_recv_idx ON ingest_batch (gateway_id, ts_recv DESC);
