@@ -111,7 +111,8 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
         <input v-model="q" type="search" placeholder="搜索告警、测点或设备…" aria-label="搜索告警"
                class="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-[13px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/30" />
       </div>
-      <DropdownMenu v-for="f in FILTERS" :key="f.k">
+      <!-- 非模态：模态菜单会给 body 加 overflow:hidden，而 base.css 里 html,body{height:100%} + html{overflow-x:clip} 让 body 自己裁成一屏高，页面被甩回顶部、菜单跑出视口 -->
+      <DropdownMenu v-for="f in FILTERS" :key="f.k" :modal="false">
         <DropdownMenuTrigger as-child>
           <Button variant="outline" size="sm" class="border-dashed"><CirclePlus />{{ f.label }}
             <template v-if="f.sel.value.size"><span class="mx-0.5 h-4 w-px bg-border" />
