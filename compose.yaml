@@ -93,6 +93,10 @@ services:
       DB_PASSWORD: ${API_DB_PASSWORD:?}
       SESSION_HOURS: ${SESSION_HOURS:-12}     # 会话有效期
       COOKIE_SECURE: ${COOKIE_SECURE:-1}      # 线上走 HTTPS，cookie 带 Secure
+      # 写请求 Origin 白名单（newco/auth.py write_request_problem）：缺省 = https://SITE_DOMAIN、https://ADMIN_DOMAIN；同源始终放行
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m

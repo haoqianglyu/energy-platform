@@ -23,14 +23,15 @@ CREATE INDEX IF NOT EXISTS station_agent_idx ON station (agent_id) WHERE agent_i
 ALTER TABLE user_scopes ADD COLUMN IF NOT EXISTS agent_id bigint REFERENCES agent(id);
 
 -- ---------- user_scopes 约束：10-schema.sql 里三个 CHECK 是自动命名的（user_scopes_check / _check1 / _check2），
--- 按定义查出来全部删掉，按新规则以固定名字重建（每次都删了重建，可重复执行）。
-DO $$
-DECLARE r record;
-BEGIN
-  FOR r IN SELECT conname FROM pg_constraint WHERE conrelid = 'user_scopes'::regclass AND contype = 'c' LOOP
-    EXECUTE format('ALTER TABLE user_scopes DROP CONSTRAINT %I', r.conname);
-  END LOOP;
-END $$;
+-- 删掉它们和本文件自己的四个固定名字，按新规则重建（每次都删了重建，可重复执行）。
+-- 只删这 7 个认识的名字：后面的文件（99c 起）加的 CHECK 不受每次部署重跑的影响。
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_check;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_check1;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_check2;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_one_target;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_platform_no_tenant;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_platform_whole;
+ALTER TABLE user_scopes DROP CONSTRAINT IF EXISTS user_scopes_agent_scope;
 -- 范围三选一（或都空）：org_unit / station / agent
 ALTER TABLE user_scopes ADD CONSTRAINT user_scopes_one_target CHECK (num_nonnulls(org_unit_id, station_id, agent_id) <= 1);
 -- 平台侧角色（platform_admin / agent_admin）不属于租户；租户内角色必须有租户

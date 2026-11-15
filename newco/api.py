@@ -96,6 +96,13 @@ def _session_user(token: str | None) -> dict | None:
     return None if r is None else {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
 
 
+# 写请求来源校验（计划 §1.2 G17）：管理域和看板域同属一个注册域，SameSite=Lax 挡不住子域之间的请求。
+# 白名单：ALLOWED_ORIGINS（逗号分隔，完整 origin）；缺省由 SITE_DOMAIN / ADMIN_DOMAIN 拼 https://…；
+# 另外始终放行同源（Origin 的 host 等于请求的 Host，经 Caddy 反代时 Host 原样透传）。
+ALLOWED_ORIGINS = auth.allowed_origins(os.environ)
+
+
+# 注册顺序：后注册的先执行。来源校验在登录校验之外层，未登录的伪造写请求也先被它拦下。
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     path = request.url.path
@@ -104,6 +111,14 @@ async def require_login(request: Request, call_next):
         if user is None:
             return JSONResponse({"detail": "not authenticated"}, status_code=401)
         request.state.user = user
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def check_write_origin(request: Request, call_next):
+    bad = auth.write_request_problem(request.method, request.url.path, request.headers, ALLOWED_ORIGINS)
+    if bad:
+        return JSONResponse({"detail": bad[1]}, status_code=bad[0])
     return await call_next(request)
 
 
@@ -189,9 +204,9 @@ def current_station(request: Request,
             row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (first,)).fetchone()
         elif want.isdigit():
             row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (int(want),)).fetchone()
-        else:  # code 只在租户内唯一：优先取可见站里的
-            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE code = %s "
-                            "ORDER BY id = ANY(%s) DESC, id LIMIT 1", (want, list(vis))).fetchone()
+        else:  # 站码全局唯一（99c-authz.sql 的 station_code_uniq），按码最多一行
+            row = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE code = %s",
+                            (want,)).fetchone()
         if row is None:
             raise HTTPException(P.missing_status(), f"station {want} not found or not in your scope")
     if row[0] not in vis:

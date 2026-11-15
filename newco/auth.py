@@ -102,6 +102,45 @@ def client_ip(request) -> str:
     return request.client.host if request.client else "?"
 
 
+# ---------- 写请求来源校验（计划 §1.2 G17） ----------
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def allowed_origins(env) -> frozenset[str]:
+    """ALLOWED_ORIGINS（逗号分隔的完整 origin，如 https://a.example.com）优先；缺省由 SITE_DOMAIN / ADMIN_DOMAIN 拼 https://…"""
+    raw = (env.get("ALLOWED_ORIGINS") or "").strip()
+    if raw:
+        items = raw.split(",")
+    else:
+        items = [f"https://{d.strip()}" for d in (env.get("SITE_DOMAIN"), env.get("ADMIN_DOMAIN")) if d and d.strip()]
+    return frozenset(o.strip().rstrip("/").lower() for o in items if o.strip())
+
+
+def write_request_problem(method: str, path: str, headers, allowed: frozenset[str]) -> tuple[int, str] | None:
+    """非 GET 的 /api/*：Content-Type 必须是 JSON（415）；Origin 存在时必须在白名单或与 Host 同源（403）。
+    没有请求体（无 Content-Length 或为 0、无 Transfer-Encoding）且没带 Content-Type 的请求不要求 JSON 头
+    （现有前端「单条确认告警」就是空体 POST）；这类请求只靠 Origin 校验——浏览器跨源发 POST 一律带 Origin。
+    返回 None = 放行。"""
+    if method.upper() in SAFE_METHODS or not path.startswith("/api/"):
+        return None
+    origin = headers.get("origin")
+    if origin is not None:
+        o = origin.strip().rstrip("/").lower()
+        host = (headers.get("host") or "").strip().lower()
+        same = bool(host) and o.split("://", 1)[-1] == host and o.startswith(("http://", "https://"))
+        if not same and o not in allowed:
+            return 403, "origin not allowed"
+    ctype = headers.get("content-type")
+    if ctype is None:
+        bodiless = headers.get("transfer-encoding") is None and (headers.get("content-length") or "0").strip() == "0"
+        if bodiless:
+            return None
+        return 415, "Content-Type must be application/json"
+    if ctype.split(";", 1)[0].strip().lower() != "application/json":
+        return 415, "Content-Type must be application/json"
+    return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["hash"]:
         pw = sys.stdin.read()
