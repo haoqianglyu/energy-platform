@@ -20,7 +20,7 @@
 set -eu
 TARGET=${1:-${TARGET:-cn}}
 case "$TARGET" in
-  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234; D_ADMIN=iotadmin.cosyhome.com.cn
+  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234; D_ADMIN=controliot.cosyhome.com.cn
       D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
       PREBUILT_WEB=1 ;;   # 杭州拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
   hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
