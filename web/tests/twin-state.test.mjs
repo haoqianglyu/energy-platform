@@ -1,7 +1,7 @@
 // node --test：数字孪生前端纯函数（状态 → 显示、管道通断、自动布局）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow, sampleStepS } from '../src/twin/state.js'
+import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow, sampleStepS, meanStepS } from '../src/twin/state.js'
 import { seriesAggText } from '../src/ranges.js'
 
 const layout = {
@@ -127,4 +127,22 @@ test('sampleStepS / seriesAggText：低频测点按实际点距判断断档，�
   assert.equal(seriesAggText(1, 1), '原始值（1 s）')
   assert.equal(seriesAggText(2, 60), '原始值（约 1 min 一点）')
   assert.equal(seriesAggText(2, 30), '原始值（约 30 s 一点）')
+})
+
+test('seriesAggText：冷站 4/6 s 交替点距时文字稳定，接近粒度不切换', () => {
+  // 冷站约 5 s 一点、按 2 s 分桶：点距 4 / 6 交替，中位数随窗口在 4、6 间跳（修前文字来回跳）
+  const mk = (first) => { const out = [[0, 1]]; for (let i = 1; i < 720; i++) out.push([out[i - 1][0] + ((i % 2) ^ first ? 4e3 : 6e3), 1]); return out }
+  const a = mk(0), b = mk(1)
+  assert.notEqual(sampleStepS(a, 2), sampleStepS(b, 2))       // 中位数确实在跳
+  assert.equal(seriesAggText(2, meanStepS(a)), '原始值（约 5 s 一点）')
+  assert.equal(seriesAggText(2, meanStepS(b)), '原始值（约 5 s 一点）')
+  // 点距只比粒度略稀（2–3 s 抖动）：仍按聚合粒度标注
+  assert.equal(seriesAggText(2, 3), '每 2 秒平均')
+  assert.equal(seriesAggText(2, 2.6), '每 2 秒平均')
+  assert.equal(seriesAggText(1, 1), '原始值（1 s）')
+  // 低频：断档不拉高平均点距
+  const lora = Array.from({ length: 50 }, (_, i) => [i * 60e3 + (i >= 25 ? 1200e3 : 0), -75])
+  assert.equal(Math.round(meanStepS(lora)), 60)
+  assert.equal(seriesAggText(2, meanStepS(lora)), '原始值（约 1 min 一点）')
+  assert.equal(seriesAggText(2, 10), '原始值（约 10 s 一点）')
 })

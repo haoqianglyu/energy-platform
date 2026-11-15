@@ -17,7 +17,7 @@ import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS } from '../../twin/state.js'
+import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -109,7 +109,7 @@ async function load() {
       bucketS.value = r.interval_s || 2
       // 低频测点（LoRa 60 s、UC100 30 s、环境 10 s）按实际点距判断断档，否则每个点都被当成孤立点、整图空白
       const stepS = sampleStepS(data, bucketS.value)
-      aggText.value = seriesAggText(bucketS.value, stepS)
+      aggText.value = seriesAggText(bucketS.value, meanStepS(data))
       step = stepS * 1000
       span.value = MINUTES[k] * 60e3
       xr.value = null

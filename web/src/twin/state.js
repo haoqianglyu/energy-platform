@@ -98,6 +98,20 @@ export function sampleStepS(data, intervalS = 0) {
   return Math.max(intervalS || 0, med)
 }
 
+/**
+ * 粒度文字用的「平均点距」（秒，未取整）：剔除 > 3 × 中位数的断档后取平均。
+ * 冷站约 5 s 一点、按 2 s 分桶后相邻点距在 4 / 6 s 间交替，中位数每次刷新在 4、6 间跳；平均值稳定在 5。
+ */
+export function meanStepS(data) {
+  const dts = []
+  for (let i = 1; i < (data?.length || 0); i++) { const d = data[i][0] - data[i - 1][0]; if (d > 0) dts.push(d) }
+  if (!dts.length) return 0
+  const sorted = [...dts].sort((a, b) => a - b)
+  const lim = sorted[sorted.length >> 1] * 3
+  const kept = dts.filter((d) => d <= lim)
+  return kept.reduce((a, b) => a + b, 0) / kept.length / 1000
+}
+
 export function withGaps(data, maxGapMs) {
   const out = [], gaps = []
   let gapStart = null

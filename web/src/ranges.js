@@ -31,9 +31,16 @@ export function bucketText(bucketS) {
   return `每 ${bucketS / 3600} 小时平均`
 }
 
-/** 短范围（/series）的标注：上报比聚合粒度稀时，桶里只有一个点 = 原始值，标实际点距 */
+/**
+ * 短范围（/series）的标注：上报比聚合粒度稀时，桶里只有一个点 = 原始值，标实际点距。
+ * stepS 传平均点距（meanStepS）。达到粒度约 2 倍才切换，避免点距在粒度附近抖动时文字来回跳。
+ */
 export function seriesAggText(intervalS, stepS) {
-  if (stepS > (intervalS || 0) && stepS > 1) return `原始值（约 ${stepS < 60 ? stepS + ' s' : Math.round(stepS / 60) + ' min'} 一点）`
+  const iv = intervalS || 0
+  if (stepS >= Math.max(2 * iv, 2) - 0.25) {
+    const s = Math.max(Math.round(stepS), 2 * iv)
+    return `原始值（约 ${s < 60 ? s + ' s' : Math.round(s / 60) + ' min'} 一点）`
+  }
   return bucketText(intervalS)
 }
 
