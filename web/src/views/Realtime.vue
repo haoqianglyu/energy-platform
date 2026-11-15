@@ -10,6 +10,11 @@ import { hms } from '../format.js'
 import { Q, fmtNum, fmtPoint, fmtAge, filterDevices } from '../monitor.js'
 import { useTwin } from '../twin/useTwin.js'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
+import { cn } from '@/lib/utils'
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
+import { ChevronRight, ChevronDown, ChevronUp } from '@lucide/vue'
+import PageHeader from '../components/kd/PageHeader.vue'
+import QualityBadge from '../components/kd/QualityBadge.vue'
 
 const router = useRouter()
 const data = ref(null)
@@ -40,6 +45,9 @@ const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)
   return s ? s.path.slice(1).join(' / ') : data.value?.station?.name || ''
 })
+const curSt = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value))
+const crumbs = computed(() => curSt.value?.path?.slice(1) || [])
+const simSt = computed(() => !!curSt.value && (curSt.value.simulated ?? /（模拟）$/.test(curSt.value.name || '')))
 const devs = computed(() => data.value?.devices || [])
 const types = computed(() => {
   const m = new Map()
@@ -67,6 +75,16 @@ const proc = computed(() => {
     { k: '运行台数', v: String(p.running), u: `/ ${p.machines}`, sub: '按电表功率推断' },
   ]
 })
+// 呈现（Tailwind，样式随 --ui-* token）
+const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
+const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/30 max-[600px]:h-10'
+const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary'
+const CELL = 'flex min-w-0 flex-col gap-0.5 border-r border-b px-3.5 py-2.5 max-[600px]:px-2.5 max-[600px]:py-2'
+const LNK = 'inline-flex h-9 items-center gap-0.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground max-[600px]:h-10'
+// 设备状态：左侧色条 + 状态字颜色
+const DC = { warn: 'shadow-[inset_3px_0_0_var(--ui-warning)]', offline: 'shadow-[inset_3px_0_0_var(--ui-destructive)]', pending: 'border-dashed' }
+const DST = { ok: 'font-normal text-muted-foreground', warn: 'text-warning-ink', offline: 'text-destructive', pending: 'font-normal text-muted-foreground' }
+const MACH = { LOAD: 'rounded-full bg-success', RUN: 'rounded-full bg-success', UNLOAD: 'rounded-full border-2 border-warning', STOP: 'rounded-[1px] bg-muted-foreground/60' }
 const STATE = { LOAD: '加载', UNLOAD: '卸载', RUN: '运行', STOP: '停机' }
 const DRIVE = { fixed: '定频', vsd: '变频', start_stop: '启停式' }
 
@@ -103,94 +121,110 @@ function openHistory(d) {
 </script>
 
 <template>
-  <main class="page" :aria-busy="!data">
-    <div class="pg-head">
-      <h1>实时监控</h1><span class="pg-sub d-only">{{ stName }} · 2 s 刷新 · 北京时间</span>
-      <span class="sp"></span>
-      <span class="pg-sub">{{ gw }}</span>
-      <span class="pg-sub" v-if="data">更新 <b class="num">{{ hms(data.ts) }}</b></span>
-    </div>
-    <div v-if="err" class="err-line" role="alert">数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</div>
+  <main class="ui-scope flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-0" :aria-busy="!data">
+    <PageHeader :crumbs="crumbs" current="实时监控" title="实时监控">
+      <template #title>
+        <QualityBadge v-if="simSt" q="sim" title="模拟站：数据来自模拟器" />
+        <QualityBadge v-if="pendingSt" q="pending" label="等待接入" title="测点已建好，网关上报后自动接入" />
+      </template>
+      <template #desc><span class="max-[600px]:hidden">{{ stName }} · </span>2 s 刷新 · 北京时间</template>
+      <span v-if="gw" class="text-xs text-muted-foreground">{{ gw }}</span>
+      <span v-if="data" class="text-xs text-muted-foreground">更新 <b class="font-mono font-medium text-foreground tabular-nums">{{ hms(data.ts) }}</b></span>
+    </PageHeader>
 
-    <div v-if="data" class="rt-top">
-      <section class="strip" :class="proc.length > 4 ? 'c3' : 'c4'" aria-label="工况">
-        <div v-for="x in proc" :key="x.k"><small><i v-if="x.c" class="tb-sw" :style="{ background: x.c }"></i>{{ x.k }}</small>
-          <span><span class="num">{{ pendingSt ? '—' : x.v }}</span><span class="u">{{ x.u }}</span></span><span v-if="x.sub" class="sub">{{ x.sub }}</span></div>
-      </section>
-      <section class="strip c5" aria-label="数据质量汇总">
-        <div><small>设备在线</small><span><span class="num">{{ sum.devices_online }}</span><span class="u">/ {{ sum.devices }}</span></span></div>
-        <div><small><span class="q q-ok"><i></i></span>测点正常</small><span><span class="num">{{ sum.ok }}</span><span class="u">/ {{ sum.points }}</span></span></div>
-        <div :class="sum.stale ? 's-warn' : 's-zero'"><small><span class="q q-stale"><i></i></span>超时</small><span class="num">{{ sum.stale }}</span></div>
-        <div :class="sum.offline ? 's-off' : 's-zero'"><small><span class="q q-off"><i></i></span>断线</small><span class="num">{{ sum.offline }}</span></div>
-        <div :class="sum.over ? 's-warn' : 's-zero'"><small><span class="over">▲▼</span>越限</small><span class="num">{{ sum.over }}</span></div>
-      </section>
-    </div>
+    <div v-if="err" class="rounded-lg border border-destructive/40 border-l-4 border-l-destructive bg-destructive/8 px-3 py-2 text-[13px]" role="alert">数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</div>
 
-    <div v-if="data" class="bar scroll-x" role="toolbar" aria-label="筛选">
-      <button type="button" class="chip abn" :class="{ on: abnormal }" :aria-pressed="abnormal" @click="abnormal = !abnormal">只看异常 <b>{{ nAbn }}</b></button>
-      <button type="button" class="chip" :class="{ on: type === 'all' }" @click="type = 'all'">全部 <b>{{ devs.length }}</b></button>
-      <button v-for="[t, n] in types" :key="t" type="button" class="chip" :class="{ on: type === t }" @click="type = t">{{ t }} <b>{{ n }}</b></button>
-      <span class="sp d-only"></span>
-      <span class="seg d-only"><button type="button" :class="{ on: view === 'cards' }" @click="view = 'cards'">卡片</button><button type="button" :class="{ on: view === 'table' }" @click="view = 'table'">列表</button></span>
-    </div>
-
-    <div v-if="data" class="grp"><h2>{{ stName }}</h2><small>{{ pendingSt ? '测点已建好，网关上报后自动接入' : '异常设备排在前面 · 断线 / 超时显示最后一次有效值' }}</small></div>
-
-    <div v-if="data && !shown.length" class="awaiting">{{ abnormal ? '没有异常设备' : '本站没有可显示的设备' }}</div>
-
-    <div v-if="data && view === 'cards'" class="devgrid">
-      <article v-for="d in shown" :key="d.code" class="dc" :class="`dc-${d.status}`">
-        <div class="dc-h">
-          <div class="nm"><b>{{ d.name }}</b><small>{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}<template v-if="d.last_good && d.status !== 'offline'"> · 更新 <span class="num">{{ hms(d.last_good) }}</span></template></small></div>
-          <div class="dc-st">
-            <span class="dst">{{ d.status_text }}</span>
-            <span v-if="d.machine" class="mach" :class="`mach-${d.machine.state || 'none'}`" :title="`所计量的空压机：${d.machine.name}（${d.machine.rated_kw} kW ${DRIVE[d.machine.drive] || ''}），状态按电表功率推断`">
-              <i v-if="d.machine.state" aria-hidden="true"></i>{{ d.machine.name.replace(/（.*）/, '') }} · {{ STATE[d.machine.state] || '未知' }}</span>
+    <div v-if="data" class="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-4 max-[1100px]:grid-cols-1 max-[600px]:gap-3">
+      <section :class="cn(CARD, 'overflow-hidden')" aria-label="工况">
+        <div :class="cn('-mr-px -mb-px grid', proc.length > 4 ? 'grid-cols-3' : 'grid-cols-4', 'max-[600px]:grid-cols-2')">
+          <div v-for="x in proc" :key="x.k" :class="CELL">
+            <small class="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"><i v-if="x.c" class="size-2 shrink-0 rounded-[2px]" :style="{ background: x.c }" aria-hidden="true"></i>{{ x.k }}</small>
+            <span class="whitespace-nowrap"><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ pendingSt ? '—' : x.v }}</span><span class="ml-1 text-xs text-muted-foreground">{{ x.u }}</span></span>
+            <span v-if="x.sub" class="text-xs text-muted-foreground">{{ x.sub }}</span>
           </div>
         </div>
-        <div v-if="d.status === 'offline'" class="dc-banner" role="status">
-          {{ d.status_text }}<template v-if="d.last_good"> · 最后有效数据 <span class="num">{{ hms(d.last_good) }}</span>（{{ ago(d.last_good) }}）· 下面是最后值，仅供参考</template><template v-else> · 24 h 内没有有效数据</template>
+      </section>
+      <section :class="cn(CARD, 'overflow-hidden')" aria-label="数据质量汇总">
+        <div class="-mr-px -mb-px grid grid-cols-5 max-[600px]:grid-cols-3">
+          <div :class="CELL"><small class="text-xs text-muted-foreground">设备在线</small><span><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ sum.devices_online }}</span><span class="ml-1 text-xs text-muted-foreground">/ {{ sum.devices }}</span></span></div>
+          <div :class="CELL"><small class="flex items-center gap-1.5 text-xs text-muted-foreground"><i class="size-[7px] rounded-full bg-success" aria-hidden="true"></i>测点正常</small><span><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ sum.ok }}</span><span class="ml-1 text-xs text-muted-foreground">/ {{ sum.points }}</span></span></div>
+          <div :class="CELL"><small class="flex items-center gap-1.5 text-xs text-muted-foreground"><QualityBadge q="stale" :class="!sum.stale && 'opacity-60 grayscale'" /></small><span :class="cn('font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg', sum.stale ? 'text-warning-ink' : 'text-muted-foreground')">{{ sum.stale }}</span></div>
+          <div :class="CELL"><small class="flex items-center gap-1.5 text-xs text-muted-foreground"><QualityBadge q="offline" :class="!sum.offline && 'opacity-60 grayscale'" /></small><span :class="cn('font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg', sum.offline ? 'text-destructive' : 'text-muted-foreground')">{{ sum.offline }}</span></div>
+          <div :class="CELL"><small class="flex h-[22px] items-center gap-1.5 text-xs text-muted-foreground"><span :class="cn('text-xs font-semibold text-warning-ink', !sum.over && 'opacity-60 grayscale')" aria-hidden="true">▲▼</span>越限</small><span :class="cn('font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg', sum.over ? 'text-warning-ink' : 'text-muted-foreground')">{{ sum.over }}</span></div>
         </div>
-        <div class="pts">
-          <div v-for="p in rows(d)" :key="p.key" class="pt" :class="[`p-${p.q}`, { 'p-over': p.over }]">
-            <span class="k" :title="`${p.name}（${d.code}:${p.key}）· 预期 ${p.expected_interval_s} s 一次${p.measures ? ' · 测 ' + p.measures.name : ''}`">{{ p.name }}</span>
-            <span class="v"><span v-if="p.q === 'stale' || p.q === 'offline'" class="last">最后值</span><span v-if="p.over" class="over" aria-hidden="true">{{ p.over === 'high' ? '▲' : '▼' }}</span><span class="num">{{ fmtPoint(p) }}</span></span><span class="u">{{ p.unit }}</span>
-            <span class="t">{{ p.q === 'ok' ? '' : p.time ? hms(p.time) : '—' }}</span>
-            <span class="qq"><span class="q" :class="Q[p.q].cls" :title="p.reason || Q[p.q].name" :aria-label="Q[p.q].name"><i aria-hidden="true"></i><template v-if="p.q !== 'ok'">{{ Q[p.q].name }}</template></span></span>
-            <span v-if="p.over" class="lim">{{ limText(p) }}（越限只提示，不是告警阈值）</span>
-            <span v-else-if="p.q === 'stale' && d.status !== 'offline'" class="why">{{ p.reason }}（预期 {{ p.expected_interval_s }} s 一次）</span>
-            <span v-else-if="p.q === 'offline' && d.status !== 'offline'" class="why">断线：{{ p.reason }}</span>
+      </section>
+    </div>
+
+    <div v-if="data" class="flex flex-wrap items-center gap-2 max-[600px]:-mx-3 max-[600px]:flex-nowrap max-[600px]:overflow-x-auto max-[600px]:px-3 max-[600px]:pb-0.5 max-[600px]:[scrollbar-width:none]" role="toolbar" aria-label="筛选">
+      <button type="button" :class="cn(CHIP, abnormal && 'border-warning bg-warning/12 text-warning-ink hover:bg-warning/20 dark:bg-warning/12')" :aria-pressed="abnormal" @click="abnormal = !abnormal">只看异常 <b class="font-mono font-medium tabular-nums">{{ nAbn }}</b></button>
+      <button type="button" :class="cn(CHIP, type === 'all' && CHIP_ON)" :aria-pressed="type === 'all'" @click="type = 'all'">全部 <b class="font-mono font-medium tabular-nums">{{ devs.length }}</b></button>
+      <button v-for="[t, n] in types" :key="t" type="button" :class="cn(CHIP, type === t && CHIP_ON)" :aria-pressed="type === t" @click="type = t">{{ t }} <b class="font-mono font-medium tabular-nums">{{ n }}</b></button>
+      <div class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-[600px]:hidden" role="group" aria-label="视图">
+        <button v-for="[k, l] in [['cards', '卡片'], ['table', '列表']]" :key="k" type="button" :aria-pressed="view === k" @click="view = k"
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', view === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+      </div>
+    </div>
+
+    <div v-if="data" class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1"><h2 class="text-[15px] font-semibold">{{ stName }}</h2><small class="text-xs text-muted-foreground">{{ pendingSt ? '测点已建好，网关上报后自动接入' : '异常设备排在前面 · 断线 / 超时显示最后一次有效值' }}</small></div>
+
+    <div v-if="data && !shown.length" :class="cn(CARD, 'px-5 py-10 text-center text-muted-foreground')">{{ abnormal ? '没有异常设备' : '本站没有可显示的设备' }}</div>
+
+    <div v-if="data && view === 'cards'" class="grid grid-cols-[repeat(auto-fill,minmax(min(100%,380px),1fr))] items-start gap-4 max-[600px]:gap-2.5">
+      <article v-for="d in shown" :key="d.code" :class="cn(CARD, 'flex min-w-0 flex-col', DC[d.status])">
+        <div class="flex items-start gap-2.5 border-b px-4 pt-3 pb-2.5">
+          <div class="min-w-0 flex-1"><b class="block text-sm font-semibold">{{ d.name }}</b><small class="mt-0.5 block text-xs text-muted-foreground">{{ d.type_name }}{{ d.model ? ' · ' + d.model : '' }}<template v-if="d.last_good && d.status !== 'offline'"> · 更新 <span class="font-mono tabular-nums">{{ hms(d.last_good) }}</span></template></small></div>
+          <div class="flex flex-col items-end gap-1 text-right">
+            <span :class="cn('text-xs font-semibold whitespace-nowrap', DST[d.status])">{{ d.status_text }}</span>
+            <span v-if="d.machine" class="inline-flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground" :title="`所计量的空压机：${d.machine.name}（${d.machine.rated_kw} kW ${DRIVE[d.machine.drive] || ''}），状态按电表功率推断`">
+              <i v-if="d.machine.state" :class="cn('inline-block size-2', MACH[d.machine.state])" aria-hidden="true"></i>{{ d.machine.name.replace(/（.*）/, '') }} · {{ STATE[d.machine.state] || '未知' }}</span>
           </div>
         </div>
-        <div class="dc-foot">
-          <button type="button" class="lnk" @click="detail(d)">详情 ›</button>
-          <button type="button" class="lnk" @click="openHistory(d)">历史曲线 ›</button>
-          <span class="sp"></span>
-          <button v-if="hidden(d) > 0 || expanded.has(d.code)" type="button" class="lnk" @click="toggle(d.code)">{{ expanded.has(d.code) ? '收起' : `另有 ${hidden(d)} 个测点 · 展开` }}</button>
+        <div v-if="d.status === 'offline'" class="mx-4 mt-2.5 rounded-md border border-destructive/40 bg-destructive/8 px-2.5 py-1.5 text-xs leading-normal" role="status">
+          {{ d.status_text }}<template v-if="d.last_good"> · 最后有效数据 <span class="font-mono tabular-nums">{{ hms(d.last_good) }}</span>（{{ ago(d.last_good) }}）· 下面是最后值，仅供参考</template><template v-else> · 24 h 内没有有效数据</template>
+        </div>
+        <div class="flex flex-col px-4 pt-0.5 pb-1.5">
+          <div v-for="p in rows(d)" :key="p.key" class="grid min-h-9 grid-cols-[minmax(0,1fr)_112px_34px_62px_64px] items-center gap-x-2.5 border-b border-dashed py-1.5 last:border-b-0 max-[600px]:grid-cols-[minmax(0,1fr)_80px_30px_56px_50px] max-[600px]:gap-x-1.5">
+            <span :class="cn('min-w-0 text-[13px] leading-snug [overflow-wrap:anywhere]', p.q === 'offline' ? 'text-muted-foreground' : 'text-foreground/80')" :title="`${p.name}（${d.code}:${p.key}）· 预期 ${p.expected_interval_s} s 一次${p.measures ? ' · 测 ' + p.measures.name : ''}`">{{ p.name }}</span>
+            <span class="text-right whitespace-nowrap"><span v-if="p.q === 'stale' || p.q === 'offline'" class="mr-1 text-[11px] text-muted-foreground max-[600px]:hidden">最后值</span><span v-if="p.over" class="text-xs font-semibold text-warning-ink" aria-hidden="true">{{ p.over === 'high' ? '▲' : '▼' }}</span><span :class="cn('font-mono text-base tabular-nums', p.over ? 'font-semibold text-warning-ink' : p.q === 'stale' || p.q === 'offline' ? 'text-muted-foreground' : 'text-foreground')">{{ fmtPoint(p) }}</span></span>
+            <span class="text-xs whitespace-nowrap text-muted-foreground">{{ p.unit }}</span>
+            <span class="text-right font-mono text-xs text-muted-foreground tabular-nums max-[600px]:text-[11px]">{{ p.q === 'ok' ? '' : p.time ? hms(p.time) : '—' }}</span>
+            <span class="flex justify-end"><QualityBadge :q="p.q" compact :title="p.reason || Q[p.q].name" /></span>
+            <span v-if="p.over" class="col-span-full pt-0.5 text-xs text-warning-ink">{{ limText(p) }}（越限只提示，不是告警阈值）</span>
+            <span v-else-if="p.q === 'stale' && d.status !== 'offline'" class="col-span-full text-xs text-muted-foreground">{{ p.reason }}（预期 {{ p.expected_interval_s }} s 一次）</span>
+            <span v-else-if="p.q === 'offline' && d.status !== 'offline'" class="col-span-full text-xs text-muted-foreground">断线：{{ p.reason }}</span>
+          </div>
+        </div>
+        <div class="mt-auto flex items-center gap-1 border-t px-2 py-1">
+          <button type="button" :class="LNK" @click="detail(d)">详情<ChevronRight class="size-3.5" /></button>
+          <button type="button" :class="LNK" @click="openHistory(d)">历史曲线<ChevronRight class="size-3.5" /></button>
+          <button v-if="hidden(d) > 0 || expanded.has(d.code)" type="button" :class="cn(LNK, 'ml-auto')" :aria-expanded="expanded.has(d.code)" @click="toggle(d.code)">
+            <template v-if="expanded.has(d.code)">收起<ChevronUp class="size-3.5" /></template><template v-else>另有 {{ hidden(d) }} 个测点 · 展开<ChevronDown class="size-3.5" /></template></button>
         </div>
       </article>
     </div>
 
-    <section v-if="data && view === 'table'" class="panel">
-      <table class="rt-table">
-        <thead><tr><th>设备</th><th>测点</th><th class="r">值</th><th class="ucol">单位</th><th>更新时间</th><th>质量</th><th>说明</th></tr></thead>
-        <tbody>
+    <section v-if="data && view === 'table'" :class="cn(CARD, 'overflow-hidden')">
+      <Table class="text-[13px]">
+        <TableHeader><TableRow>
+          <TableHead class="w-[180px]">设备</TableHead><TableHead>测点</TableHead><TableHead class="w-[112px] text-right">值</TableHead><TableHead class="w-[52px] pl-0">单位</TableHead><TableHead class="w-[88px]">更新时间</TableHead><TableHead class="w-[90px]">质量</TableHead><TableHead>说明</TableHead>
+        </TableRow></TableHeader>
+        <TableBody>
           <template v-for="d in shown" :key="d.code">
-            <tr v-for="p in d.points" :key="d.code + p.key" :class="`p-${p.q}`">
-              <td>{{ d.name }}</td><td :title="`${d.code}:${p.key}`">{{ p.name }}</td>
-              <td class="r num" :style="p.over ? 'color:var(--unload);font-weight:600' : ''">{{ p.over === 'high' ? '▲ ' : p.over === 'low' ? '▼ ' : '' }}{{ fmtPoint(p) }}</td>
-              <td class="ucol">{{ p.unit }}</td><td class="num">{{ p.time ? hms(p.time) : '—' }}</td>
-              <td><span class="q" :class="Q[p.q].cls"><i aria-hidden="true"></i>{{ Q[p.q].name }}</span></td>
-              <td class="pg-sub">{{ p.over ? limText(p) : p.reason }}</td>
-            </tr>
+            <TableRow v-for="p in d.points" :key="d.code + p.key" :class="p.q === 'offline' && 'text-muted-foreground'">
+              <TableCell>{{ d.name }}</TableCell><TableCell :title="`${d.code}:${p.key}`">{{ p.name }}</TableCell>
+              <TableCell :class="cn('text-right font-mono tabular-nums', p.over && 'font-semibold text-warning-ink')">{{ p.over === 'high' ? '▲ ' : p.over === 'low' ? '▼ ' : '' }}{{ fmtPoint(p) }}</TableCell>
+              <TableCell class="pl-0 text-muted-foreground">{{ p.unit }}</TableCell><TableCell class="font-mono tabular-nums">{{ p.time ? hms(p.time) : '—' }}</TableCell>
+              <TableCell><QualityBadge :q="p.q" /></TableCell>
+              <TableCell class="text-xs text-muted-foreground">{{ p.over ? limText(p) : p.reason }}</TableCell>
+            </TableRow>
           </template>
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </section>
 
-    <p v-if="data" class="note">数据质量：<b>正常</b> = 预期周期内收到有效值；<b>超时</b> = 超过 max(15 s, 3 × 预期周期) 没有新值；<b>断线</b> = 网关离线、设备超过 max(60 s, 3 × 预期周期) 无应答（与告警「测点无数据」同一阈值）、4–20 mA 断线（&lt; 3.8 mA）或通讯失败；<b>越限</b>（▲▼）= 有效值超出该测点上下限，只是提示（压力上限 = 最高卸载设定 + 0.05 MPa，下限 = 出口压力告警下限；功率上限 = 额定 × 1.15）。时间为北京时间。</p>
-    <div v-if="!data && !err" class="awaiting"><i aria-hidden="true"></i>加载中</div>
+    <p v-if="data" class="text-xs leading-relaxed text-muted-foreground [&_b]:font-medium [&_b]:text-foreground/80">数据质量：<b>正常</b> = 预期周期内收到有效值；<b>超时</b> = 超过 max(15 s, 3 × 预期周期) 没有新值；<b>断线</b> = 网关离线、设备超过 max(60 s, 3 × 预期周期) 无应答（与告警「测点无数据」同一阈值）、4–20 mA 断线（&lt; 3.8 mA）或通讯失败；<b>越限</b>（▲▼）= 有效值超出该测点上下限，只是提示（压力上限 = 最高卸载设定 + 0.05 MPa，下限 = 出口压力告警下限；功率上限 = 额定 × 1.15）。时间为北京时间。</p>
+    <div v-if="!data && !err" :class="cn(CARD, 'px-5 py-10 text-center text-muted-foreground')">加载中</div>
 
-    <TwinSidebar v-if="selDev" class="rt-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
+    <TwinSidebar v-if="selDev" class="fixed top-[72px] right-4 z-60 max-h-[calc(100vh-92px)] max-[600px]:static" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </main>
 </template>

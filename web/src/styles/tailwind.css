@@ -29,6 +29,7 @@
 @source "../views/Overview.vue";
 /* 第 5 段：告警页 */
 @source "../views/Alarms.vue";
+@source "../views/Realtime.vue";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
