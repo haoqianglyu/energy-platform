@@ -1,0 +1,29 @@
+// GET /api/admin/me 的缓存（菜单、守卫、按钮显隐都读这里）。与 auth.js 的 user 绑定：换账号 / 退出就重取。
+import { ref } from 'vue'
+import * as nav from './nav.js'
+
+const BASE = import.meta.env.VITE_API_BASE || '/api'
+export const me = ref(null)
+
+/** 路由守卫用：u = auth.js 的 user（null = 未登录） */
+export async function ensureMe(u) {
+  if (!u) return (me.value = null)
+  if (me.value && me.value.username === u.username) return me.value
+  try {
+    const res = await fetch(BASE + '/admin/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+    if (res.ok && (res.headers.get('content-type') || '').includes('json')) me.value = await res.json()
+    else me.value = u.mock ? devMe(u) : { ...u, role: null, role_name: null, caps: {}, scopes: [] }
+  } catch {
+    me.value = u.mock ? devMe(u) : { ...u, role: null, role_name: null, caps: {}, scopes: [] }
+  }
+  return me.value
+}
+export const clearMe = () => { me.value = null }
+
+/** 组件里用：can('users', 'rw') */
+export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
+
+// 本地开发后端不可用时（auth.js devUser）：按平台管理员给全部能力
+const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
+  scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
+  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['account', { access: 'rw', scope: 'self' }]])) })

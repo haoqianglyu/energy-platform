@@ -1,7 +1,6 @@
 <script setup>
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { homePath } from '../nav.js'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { DASHBOARD_URL } from '../links.js'
@@ -15,7 +14,7 @@ async function submit() {
   const e = await login(username.value.trim(), password.value)
   busy.value = false
   if (e) { err.value = e; return }
-  const r = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : homePath(user.value)
+  const r = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/') ? route.query.redirect : '/'   // 守卫按 /api/admin/me 改写成落地页
   router.replace(r)
 }
 </script>

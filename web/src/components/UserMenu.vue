@@ -7,9 +7,9 @@ const router = useRouter()
 const open = ref(false)
 const root = ref(null)
 const name = computed(() => user.value?.username || '')
-// 平台管理员 / 代理商管理员：菜单里多一个「管理平台」外链（线上看板域名的 /admin.html 由 Caddy 跳到管理子域）
+// 有任何有效授权：菜单里多一个「管理平台」外链（线上看板域名的 /admin.html 由 Caddy 跳到管理子域）
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || '/admin.html'
-const canAdmin = computed(() => (user.value?.roles || []).some((r) => r === 'platform_admin' || r === 'agent_admin'))
+const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所有角色都能进管理平台（计划 §1.3），没有有效授权才不出
 const roleText = computed(() => (user.value?.scopes || []).map((s) => `${s.role_name} · ${s.label}`).join('；'))
 const onDoc = (e) => { if (root.value && !root.value.contains(e.target)) open.value = false }
 onMounted(() => document.addEventListener('click', onDoc))

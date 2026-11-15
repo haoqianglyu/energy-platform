@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ArrowUpRight, LogOut, LayoutDashboard } from '@lucide/vue'
+import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ArrowUpRight, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
@@ -11,14 +11,17 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { visibleGroups, roleLabel } from '../nav.js'
+import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
+import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
 
 const ICONS = { building: Building2, folder: Folder, users: Users, drive: HardDrive, router: Router, box: Box, scroll: ScrollText, settings: Settings }
 const route = useRoute(), router = useRouter()
 const { isMobile, setOpenMobile } = useSidebar()
-const groups = computed(() => visibleGroups(user.value))
+const groups = computed(() => visibleGroups(me.value))
+const role = computed(() => roleLabel(me.value))
+const scope = computed(() => scopeLabel(me.value))
 const name = computed(() => user.value?.display_name || user.value?.username || '')
 const initial = computed(() => (user.value?.username || '?').slice(0, 1).toUpperCase())
 // 手机抽屉：点了菜单就收起
@@ -43,6 +46,11 @@ async function doLogout() {
           </SidebarMenuButton>
         </SidebarMenuItem>
       </SidebarMenu>
+      <!-- 当前身份：角色名 + 范围（只读 /api/admin/me） -->
+      <div class="mx-2 rounded-md border bg-background px-2.5 py-2 group-data-[collapsible=icon]:hidden" data-testid="whoami">
+        <div class="truncate text-xs font-medium">{{ role }}</div>
+        <div v-if="scope" class="truncate text-xs text-muted-foreground" :title="scope">{{ scope }}</div>
+      </div>
     </SidebarHeader>
 
     <SidebarContent>
@@ -70,13 +78,14 @@ async function doLogout() {
             <DropdownMenuTrigger as-child>
               <SidebarMenuButton size="lg" class="data-[state=open]:bg-sidebar-accent" data-testid="user-menu">
                 <Avatar class="size-8 rounded-lg"><AvatarFallback class="rounded-lg">{{ initial }}</AvatarFallback></Avatar>
-                <span class="grid flex-1 text-left leading-tight"><span class="truncate text-sm font-semibold">{{ user?.username }}</span><span class="truncate text-xs text-muted-foreground">{{ roleLabel(user) }}</span></span>
+                <span class="grid flex-1 text-left leading-tight"><span class="truncate text-sm font-semibold">{{ user?.username }}</span><span class="truncate text-xs text-muted-foreground">{{ role }}</span></span>
                 <ChevronsUpDown class="ml-auto size-4 text-muted-foreground" />
               </SidebarMenuButton>
             </DropdownMenuTrigger>
             <DropdownMenuContent class="min-w-56 rounded-lg" :side="isMobile ? 'bottom' : 'right'" align="end" :side-offset="4">
-              <DropdownMenuLabel class="font-normal"><div class="text-sm font-medium">{{ name }}</div><div class="text-xs text-muted-foreground">{{ roleLabel(user) }}</div></DropdownMenuLabel>
+              <DropdownMenuLabel class="font-normal"><div class="text-sm font-medium">{{ name }}</div><div class="text-xs text-muted-foreground">{{ role }}</div></DropdownMenuLabel>
               <DropdownMenuSeparator />
+              <DropdownMenuItem as-child data-testid="menu-account"><router-link to="/account"><UserRound />我的账号</router-link></DropdownMenuItem>
               <DropdownMenuItem as-child><a :href="DASHBOARD_URL"><LayoutDashboard />打开看板</a></DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem @select="doLogout"><LogOut />退出登录</DropdownMenuItem>

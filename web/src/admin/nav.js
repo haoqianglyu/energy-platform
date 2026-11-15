@@ -1,32 +1,48 @@
-// 管理平台菜单与权限（纯数据，tests/admin-nav.test.mjs 覆盖）。
-// 只有平台管理员、代理商管理员能进；代理商管理员只看「项目 / 用户与权限 / 操作日志」。
+// 管理平台菜单与能力判断（纯数据 / 纯函数，tests/admin-nav.test.mjs 覆盖）。
+// 菜单和按钮只认 GET /api/admin/me 的 caps（后端 newco/authz.py ADMIN_CAPS），这里不写任何角色列表。
+// caps[功能] = { access: 'rw' | 'ro' | 'none', scope: 'platform' | 'agent' | 'tenant' | 'station' | 'self' | null }
 // 注意：这里的 agent = 代理商（agent_admin），与 AI 巡检（newco/agent/）无关。
-export const ADMIN_ROLES = ['platform_admin', 'agent_admin']
-const ALL = ADMIN_ROLES
-const PA = ['platform_admin']
 
 export const NAV_GROUPS = [
   { label: '运营', items: [
-    { name: 'agents', path: '/agents', title: '代理商', icon: 'building', roles: PA, desc: '管理代理商及其名下项目与账号。' },
-    { name: 'projects', path: '/projects', title: '项目', icon: 'folder', roles: ALL, desc: '项目报备、审核与归属。' },
-    { name: 'users', path: '/users', title: '用户与权限', icon: 'users', roles: ALL, desc: '账号、角色与可见范围。' },
+    { name: 'agents', path: '/agents', title: '代理商', icon: 'building', cap: 'agents', desc: '管理代理商及其名下项目与账号。', action: '新建代理商' },
+    { name: 'projects', path: '/projects', title: '项目', icon: 'folder', cap: 'projects', desc: '项目报备、审核与归属。', action: '报备项目' },
+    { name: 'users', path: '/users', title: '用户与权限', icon: 'users', cap: 'users', desc: '账号、角色与可见范围。', action: '新建账号' },
   ] },
   { label: '设备', items: [
-    { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', roles: PA, desc: '全平台设备台账（一期只读）。' },
-    { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', roles: PA, desc: '边缘网关在线状态（一期只读）。' },
-    { name: 'models', path: '/models', title: '模型库', icon: 'box', roles: PA, desc: '设备型号库一期仍在看板维护。' },
+    { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。' },
+    { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
+    { name: 'models', path: '/models', title: '模型库', icon: 'box', cap: 'models', desc: '设备型号库一期仍在看板维护。' },
   ] },
   { label: '系统', items: [
-    { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', roles: ALL, desc: '管理操作审计记录。' },
-    { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', roles: PA, desc: '平台级配置。' },
+    { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },
+    { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', cap: 'settings', desc: '平台级配置。', action: '保存设置' },
   ] },
 ]
 export const NAV = NAV_GROUPS.flatMap((g) => g.items)
 
-const roleSet = (u) => new Set(u?.roles || [])
-export const isAdmin = (u) => { const r = roleSet(u); return ADMIN_ROLES.some((x) => r.has(x)) }
-export const canSee = (item, u) => { const r = roleSet(u); return item.roles.some((x) => r.has(x)) }
-export const visibleGroups = (u) => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canSee(i, u)) })).filter((g) => g.items.length)
-/** 登录后的落地页：能看到的第一个菜单；没有管理权限 → /forbidden */
-export const homePath = (u) => (isAdmin(u) ? visibleGroups(u)[0].items[0].path : '/forbidden')
-export const roleLabel = (u) => (roleSet(u).has('platform_admin') ? '平台管理员' : roleSet(u).has('agent_admin') ? '代理商管理员' : '无管理权限')
+/** can(me, 功能, 'ro' | 'rw')：'ro' = 能看（rw 也算），'rw' = 能写 */
+export const can = (me, feature, level = 'ro') => {
+  const a = me?.caps?.[feature]?.access
+  return level === 'rw' ? a === 'rw' : a === 'rw' || a === 'ro'
+}
+export const visibleGroups = (me) => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => can(me, i.cap)) })).filter((g) => g.items.length)
+/** 落地页：能看到的第一个菜单；没有任何有效授权（scopes 空）或一个菜单都看不到 → /forbidden */
+export const homePath = (me) => (me?.scopes?.length ? visibleGroups(me)[0]?.items[0]?.path : null) || '/forbidden'
+export const roleLabel = (me) => me?.role_name || '无有效授权'
+
+// 一条授权的简短范围名：代理商名 / 租户名 / 组织节点 / 站名
+const short = (s) => {
+  if (s.kind === 'platform') return '全部项目'
+  if (s.kind === 'agent') return s.agent?.name || s.label
+  if (s.kind === 'tenant') return s.label.replace(/（整个租户）$/, '')
+  const tail = s.label.split(' / ').pop()
+  return s.kind === 'org_unit' ? tail.replace(/（含下级）$/, '') : tail
+}
+/** 侧栏顶部的范围：最高角色的授权；多于一条时「A 等 N 个」 */
+export const scopeLabel = (me) => {
+  const ss = (me?.scopes || []).filter((s) => s.role === me.role)
+  if (!ss.length) return ''
+  const names = [...new Set(ss.map(short))]
+  return names.length > 1 ? `${names[0]} 等 ${names.length} 个` : names[0]
+}

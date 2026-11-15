@@ -46,7 +46,7 @@ watch(nav, () => nextTick(navCheck))
 async function doLogout() { await logout(); router.replace({ name: 'login' }) }
 // 平台管理员 / 代理商管理员：用户菜单里多一个「管理平台」外链（同 UserMenu；线上 /admin.html 由 Caddy 跳到管理子域）
 const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || '/admin.html'
-const canAdmin = computed(() => (user.value?.roles || []).some((r) => r === 'platform_admin' || r === 'agent_admin'))
+const canAdmin = computed(() => (user.value?.scopes || []).length > 0)   // 所有角色都能进管理平台（计划 §1.3），没有有效授权才不出
 </script>
 
 <template>
