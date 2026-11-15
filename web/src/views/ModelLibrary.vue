@@ -337,7 +337,7 @@ onBeforeUnmount(() => {
         <div class="ml-auto text-xs tabular-nums text-muted-foreground">{{ stat }} · {{ fpsBox }}</div>
       </div>
 
-      <section v-if="detail" ref="dsec" class="mt-4 grid h-[calc(100dvh-290px)] min-h-[420px] [@media(max-height:759px)_and_(min-width:901px)]:h-[calc(100dvh-80px)] [@media(max-height:759px)_and_(min-width:901px)]:min-h-[340px] grid-cols-[1fr_360px] overflow-hidden rounded-xl border bg-card shadow-xs max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:grid-rows-[55vh_auto]">
+      <section v-if="detail" ref="dsec" class="mt-4 grid h-[calc(100dvh-290px)] min-h-[420px] [@media(max-height:759px)_and_(min-width:901px)]:h-[calc(100dvh-104px)] [@media(max-height:759px)_and_(min-width:901px)]:min-h-[340px] grid-cols-[1fr_360px] overflow-hidden rounded-xl border bg-card shadow-xs max-[900px]:h-auto max-[900px]:grid-cols-1 max-[900px]:grid-rows-[55vh_auto]">
         <div ref="dview" class="relative cursor-grab touch-none"><div class="absolute bottom-3.5 left-4 text-xs text-muted-foreground">拖动旋转 · 滚轮缩放 · 右键平移</div></div>
         <aside class="min-h-0 overflow-auto overscroll-contain border-l p-4 text-[13px] max-[900px]:border-t max-[900px]:border-l-0">
           <Button type="button" variant="outline" size="sm" @click="closeDetail"><ArrowLeft />返回陈列（Esc）</Button>
