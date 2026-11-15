@@ -18,11 +18,18 @@ const route = useRoute(), router = useRouter()
 const username = ref(''), password = ref(''), keep = ref(false)
 const err = ref(''), busy = ref(false), showPw = ref(false)
 const expired = ref(!!route.query.expired)
-const pwInput = ref(null)
+const pwInput = ref(null), userInput = ref(null)
 const isDark = computed(() => theme.value === 'dark')
 const year = new Date().getFullYear()
 
-onMounted(() => clearMark())   // 回到登录页 = 本机不再算「登录着」，之后未登录不再提示过期
+onMounted(() => {
+  clearMark()   // 回到登录页 = 本机不再算「登录着」，之后未登录不再提示过期
+  // 只在桌面（精确指针 + 宽屏）自动聚焦用户名；手机上自动聚焦会立刻弹键盘、挡住半屏
+  if (matchMedia('(pointer:fine) and (min-width:768px)').matches) {
+    const el = userInput.value?.$el ?? userInput.value
+    el?.focus?.()
+  }
+})
 
 async function submit() {
   if (busy.value) return
@@ -45,7 +52,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="ui-scope al-shell min-h-dvh bg-background text-foreground" :style="{ colorScheme: isDark ? 'dark' : 'light' }">
+  <div :class="{ 'al-dark': isDark }" class="ui-scope al-shell min-h-dvh bg-background text-foreground" :style="{ colorScheme: isDark ? 'dark' : 'light' }">
     <svg width="0" height="0" class="absolute" aria-hidden="true">
       <filter id="al-duo-light" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0" />
         <feComponentTransfer><feFuncR type="table" tableValues="0.063 1" /><feFuncG type="table" tableValues="0.333 1" /><feFuncB type="table" tableValues="0.416 1" /></feComponentTransfer></filter>
@@ -84,7 +91,7 @@ async function submit() {
 
           <div class="mt-[22px] flex flex-col gap-1.5">
             <label for="u" class="text-[13.5px] font-medium">用户名</label>
-            <Input id="u" v-model="username" class="al-input" autocomplete="username" spellcheck="false" autocapitalize="off" autofocus
+            <Input id="u" ref="userInput" v-model="username" class="al-input" autocomplete="username" spellcheck="false" autocapitalize="off"
                    :disabled="busy" :aria-invalid="!!err || undefined" aria-describedby="al-err" />
           </div>
           <div class="mt-[18px] flex flex-col gap-1.5">
@@ -154,6 +161,8 @@ const ThemeSeg = {
 
 /* 输入框：比通用 Input 高、边框更实（登录页是唯一的主操作） */
 .al-input{height:44px;padding-left:12px;font-size:15px;border-color:color-mix(in srgb,var(--ui-muted-foreground) 70%,transparent);background:var(--ui-background);box-shadow:none}
+/* 深色下边框再亮一点（Fable 建议）：低对比屏上也能看清框 */
+.al-dark .al-input:not([aria-invalid="true"]):not(:focus-visible){border-color:color-mix(in srgb,var(--ui-muted-foreground) 88%,transparent)}
 .al-input:focus-visible{border-color:var(--ui-ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-ring) 22%,transparent)}
 .al-input[aria-invalid="true"]{border-color:var(--ui-destructive)}
 .al-input[aria-invalid="true"]:focus-visible{box-shadow:0 0 0 3px color-mix(in srgb,var(--ui-destructive) 18%,transparent)}
