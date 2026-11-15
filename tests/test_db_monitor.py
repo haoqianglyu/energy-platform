@@ -112,6 +112,23 @@ class DbMonitorTest(unittest.TestCase):
         self.assertAlmostEqual(rows[0][1], 45.0, delta=0.01)
         self.assertEqual((rows[0][2], rows[0][3]), (40.0, 50.0))
 
+    def test_history_long_range_from_1h_1d(self):
+        """> 10 天查 telemetry_1h、> 180 天查 telemetry_1d（99i）；first_v / last_v 给电量计数器算 last − first。"""
+        from newco.api import _series_rows
+        t = T0 + timedelta(days=3)
+        pid = self.pid[(1, "p_total")]
+        self.put(pid, [(t + timedelta(seconds=60 * k), 10.0 + k) for k in range(120)])   # 2 h，每分钟 1 点
+        for v in ("telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
+        rows = _series_rows(self.c, {"ids": [pid], "unit": "kW"}, t, t + timedelta(hours=2), 3600)
+        self.assertEqual(len(rows), 2)
+        self.assertAlmostEqual(rows[0][1], 10.0 + 29.5, delta=0.01)
+        self.assertEqual(rows[0][4], 3600)
+        rows = _series_rows(self.c, {"ids": [pid], "unit": "kW"}, t - timedelta(days=1), t + timedelta(days=1), 86400)
+        self.assertEqual(sum(1 for r in rows if r[1] is not None), 1)
+        f, l = self.c.execute("SELECT first_v, last_v FROM telemetry_1h WHERE point_id = %s AND bucket = %s", (pid, t)).fetchone()
+        self.assertEqual((f, l), (10.0, 69.0))
+
 
 if __name__ == "__main__":
     unittest.main()

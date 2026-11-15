@@ -101,9 +101,10 @@ def limits_for(key: str, device: dict, station_code: str, cfg: dict, rules: dict
 
 
 # ---------------- 历史曲线 ----------------
-# 粒度：≤ 2 h 原始（1 s 级）；≤ 2 天 1 min；≤ 10 天 15 min；更长 1 h。大范围一律走 telemetry_1m 连续聚合，不拉原始
-BUCKETS = [(2 * 3600, 0), (2 * 86400, 60), (10 * 86400, 900), (None, 3600)]
-MAX_RANGE_S = 90 * 86400          # 原始数据保留 90 天
+# 粒度：≤ 2 h 原始（1 s 级）；≤ 2 天 1 min；≤ 10 天 15 min（telemetry_1m）；≤ 180 天 1 h（telemetry_1h）；更长 1 天（telemetry_1d）。
+# 大范围一律走连续聚合，不拉原始。保留：原始 90 天、1m 25 个月、1h / 1d 永久（99i-telemetry-retention.sql）
+BUCKETS = [(2 * 3600, 0), (2 * 86400, 60), (10 * 86400, 900), (180 * 86400, 3600), (None, 86400)]
+MAX_RANGE_S = 3 * 366 * 86400     # 1h / 1d 聚合永久保留；曲线最长 3 年
 
 
 def pick_bucket(span_s: float) -> int:
@@ -111,7 +112,7 @@ def pick_bucket(span_s: float) -> int:
     for lim, b in BUCKETS:
         if lim is None or span_s <= lim:
             return b
-    return 3600
+    return 86400
 
 
 COARSE_BUCKETS = (60, 300, 900, 3600)
@@ -124,7 +125,7 @@ def coarsen_bucket(auto: int, want: int | None) -> int:
 
 def bucket_label(b: int) -> str:
     """图上标的聚合粒度：原始值 / 每 1 分钟平均 / 每 5 分钟平均 / 每 15 分钟平均 / 每 1 小时平均。"""
-    return "原始值" if b == 0 else {60: "每 1 分钟平均", 300: "每 5 分钟平均", 900: "每 15 分钟平均", 3600: "每 1 小时平均"}.get(b, f"每 {b} 秒平均")
+    return "原始值" if b == 0 else {60: "每 1 分钟平均", 300: "每 5 分钟平均", 900: "每 15 分钟平均", 3600: "每 1 小时平均", 86400: "每 1 天平均"}.get(b, f"每 {b} 秒平均")
 
 
 def gap_threshold_ms(bucket_s: int, expected_interval_s: float | None) -> float:
