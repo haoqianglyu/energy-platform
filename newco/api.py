@@ -134,7 +134,7 @@ def login(body: LoginBody, request: Request):
     if wait:
         return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
                             headers={"Retry-After": str(wait)})
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
                       "WHERE login = %s AND status = 'active'", (uname,)).fetchone()
         ok = auth.verify_password(r[4] if r else None, body.password)
@@ -148,10 +148,14 @@ def login(body: LoginBody, request: Request):
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
         P = authz.load(c, user)
         # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
-        if not P.scopes and c.execute("SELECT 1 FROM user_scopes us JOIN agent a ON a.id = us.agent_id "
-                                      "WHERE us.user_id = %s AND a.status = 'disabled'", (user["id"],)).fetchone():
-            audit_mod.audit(c, request, "auth.login_failed", "user", user["id"], {"login": uname[:100], "reason": "agent_disabled"},
-                            result="denied", actor=user, principal=P, tenant_id=user["tenant_id"])
+        dis = None if P.scopes else c.execute(
+            "SELECT min(a.id) FROM user_scopes us JOIN agent a ON a.id = us.agent_id "
+            "WHERE us.user_id = %s AND a.status = 'disabled'", (user["id"],)).fetchone()[0]
+        if dis is not None:
+            # 审计归到被停用的代理商（有效授权已为空，角色写进 detail），启用后其管理员能查到
+            audit_mod.audit(c, request, "auth.login_failed", "user", user["id"],
+                            {"login": uname[:100], "reason": "agent_disabled", "role": "agent_admin"},
+                            result="denied", actor=user, principal=P, agent_id=dis, tenant_id=user["tenant_id"])
             return JSONResponse({"detail": "agent disabled"}, status_code=403)
         token = auth.new_token()
         c.execute("DELETE FROM auth_session WHERE expires_at < now()")
@@ -172,7 +176,7 @@ def login(body: LoginBody, request: Request):
 def logout(request: Request):
     token = request.cookies.get(auth.COOKIE)
     if token:
-        with pool.connection() as c:
+        with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
             n = c.execute("DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(token),)).rowcount
             if n:
                 audit_mod.audit(c, request, "auth.logout", "user", request.state.user["id"],
@@ -788,7 +792,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
 @app.post("/api/alarms/{alarm_id}/ack")
 def ack_alarm(alarm_id: int, request: Request):
     """确认告警（幂等：已确认的返回原确认时间和确认人）。告警所在站不在管辖范围 → 403；viewer 不能确认 → 403。"""
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (alarm_id,)).fetchone()
         # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）；viewer 不能确认 → 403
         authz.principal(c, request).require_station(a[0] if a else None, f"alarm {alarm_id} not found or not in your scope",
@@ -1429,7 +1433,7 @@ class AckBody(BaseModel):
 def ack_many(body: AckBody, request: Request):
     """批量确认：逐条按管辖范围 / 角色校验，越权或 viewer 的条目跳过并列在 skipped。"""
     done, skipped = [], []
-    with pool.connection() as c:
+    with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         vis = authz.principal(c, request).stations
         for aid in body.ids:
             a = c.execute("SELECT station_id FROM alarm WHERE id = %s", (aid,)).fetchone()

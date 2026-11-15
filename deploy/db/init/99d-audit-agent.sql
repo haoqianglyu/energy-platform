@@ -58,7 +58,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS agent_credit_code_uniq ON agent (credit_code) 
 
 INSERT INTO agent (code, name, is_direct, note) VALUES ('ag-direct', '刻度云直营', true, '平台运营方直属项目')
 ON CONFLICT (code) DO NOTHING;
-UPDATE agent SET is_direct = true WHERE code = 'ag-direct' AND NOT is_direct;
+-- 已有编码为 ag-direct 的普通代理商（旧接口可以建）：不自动提升为直营（会把未归属站连同其管理员授权一起送过去），中止等人工处理
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM agent WHERE code = 'ag-direct' AND NOT is_direct) THEN
+    RAISE EXCEPTION '已有编码 ag-direct 的普通代理商，不能自动设为直营；请先改掉它的编码或确认后手工 UPDATE is_direct';
+  END IF;
+END $$;
 
 -- 直营不能停用、不能改编码、不能取消直营标记（应用层也拦，这里兜底）
 CREATE OR REPLACE FUNCTION agent_direct_guard() RETURNS trigger LANGUAGE plpgsql AS $$

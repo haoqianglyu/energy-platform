@@ -119,6 +119,15 @@ def _get_agent(c, agent_id: int) -> dict:
     return _agent_json(r)
 
 
+def _hide_note(d: dict) -> dict:
+    """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）。"""
+    if isinstance(d, dict):
+        d.pop("note", None)
+        for k in ("before", "after", "changes"):
+            _hide_note(d.get(k))
+    return d
+
+
 def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
     """能力表「代理商」一格（客户侧 403）；平台管理员：不存在 404；代理商管理员：只能看自己的，其他一律 403。"""
     sc = P.require_admin_scope("agents")
@@ -138,7 +147,7 @@ def agents_list(request: Request):
         sc = authz.principal(c, request).require_admin_scope("agents")
         where, args = ("", ()) if sc.kind == "platform" else ("WHERE a.id = ANY(%s) ", (list(sc.agent_ids),))
         rows = c.execute(AGENT_SQL + where + "ORDER BY a.is_direct DESC, a.id", args).fetchall()
-    return {"agents": [_agent_json(r) for r in rows]}
+    return {"agents": [_agent_json(r) if sc.kind == "platform" else _hide_note(_agent_json(r)) for r in rows]}
 
 
 @router.get("/api/admin/agents/{agent_id}")
@@ -147,6 +156,8 @@ def agent_detail(agent_id: int, request: Request):
         P = authz.principal(c, request)
         _can_see_agent(P, agent_id)
         out = _get_agent(c, agent_id)
+        if not P.is_platform_admin:
+            _hide_note(out)
         sts = c.execute("SELECT s.id, s.code, s.name, t.id, t.name, o.name, s.created_at FROM station s "
                         "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id "
                         "WHERE s.agent_id = %s", (agent_id,)).fetchall()
@@ -314,8 +325,11 @@ def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
     parts, args = [], {}
     if sc.agent_ids:
         args["mine"] = list(sc.agent_ids)
-        parts.append("(l.actor_agent_id = ANY(%(mine)s) OR l.agent_id = ANY(%(mine)s) OR "
-                     "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)))")
+        # 有对象的记录按对象所属代理商放行；操作人所属代理商只用于没有对象归属的记录（登录 / 退出等），
+        # 否则同时管 A、B 的账号在 B 上的操作会被只管 A 的人看到（Codex 关口 B 第 1 条）
+        parts.append("(l.agent_id = ANY(%(mine)s) OR "
+                     "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)) OR "
+                     "(l.agent_id IS NULL AND l.station_id IS NULL AND l.actor_agent_id = ANY(%(mine)s)))")
     cust = sorted(sid for sid, rs in P.stations.items() if rs & sc.roles & authz.CUSTOMER_ROLES)
     if sc.roles & authz.CUSTOMER_ROLES:
         args.update(cust_sids=cust, cust_like=_like(CUSTOMER_AUDIT_PREFIXES))
@@ -371,6 +385,8 @@ def audit_list(request: Request,
     items = [dict(zip(keys, r)) for r in rows]
     for it in items:
         it["at"] = _iso(it["at"])
+        if not P.is_platform_admin:
+            _hide_note(it["detail"])
         if strip:
             customer_view(it)
     return {"items": items, "total": total, "page": page, "page_size": page_size}

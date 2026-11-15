@@ -85,9 +85,9 @@
 			rewrite / /admin.html
 			rewrite /index.html /admin.html
 			try_files {path} /admin.html
-			@html path /admin.html
+			@html path *.html
 			header @html Cache-Control "no-cache"
-			@static not path /admin.html
+			@static not path *.html
 			header @static Cache-Control "public, max-age=86400"
 			file_server {
 				precompressed br gzip
