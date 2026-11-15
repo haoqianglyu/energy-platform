@@ -1,12 +1,16 @@
 <script setup>
-// 总览页「工艺流程 · 实时」卡片：2D 工艺图（机组的加载率 / 加卸载次数等在点选侧边栏里）
-import { ref, computed, onBeforeUnmount } from 'vue'
-import { useTwin } from '../../twin/useTwin.js'
+// 总览页「工艺流程 · 实时」卡片（shadcn 外观）：2D 工艺图 / 3D 孪生切换（机组的加载率 / 加卸载次数等在点选侧边栏里）
+// 3D 只在桌面（≥ 1024 宽）且有 WebGL 时可选；three.js 单独分包，切到 3D 才加载；3D 出错自动退回 2D
+import { ref, computed, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { Layers, Box, ArrowUpRight } from '@lucide/vue'
+import { useTwin, webglAvailable } from '../../twin/useTwin.js'
 import { stationId } from '../../store.js'
+import { theme } from '../../theme.js'
 import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
 
+const Twin3D = defineAsyncComponent(() => import('./Twin3D.vue'))
 const { layout, live, error, stale, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
@@ -19,37 +23,54 @@ const desktop = ref(mq.matches)
 const onMq = (e) => { desktop.value = e.matches }
 mq.addEventListener('change', onMq)
 onBeforeUnmount(() => mq.removeEventListener('change', onMq))
+
+const gl = webglAvailable()
+const view = ref('2d')
+const glFailed = ref(false)
+const can3D = computed(() => gl && desktop.value && !glFailed.value)
+const use3D = computed(() => view.value === '3d' && can3D.value)
+function on3DError() { glFailed.value = true; view.value = '2d' }
+const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
+  on ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground']
 </script>
 
 <template>
-  <section class="panel p-proc">
-    <div class="ph"><h2>工艺流程</h2><span class="ph-sub">{{ pending ? '等待接入 · 设备显示离线（未接入）' : '实时 · 1 s 刷新 · 点设备看详情' }}</span>
-      <router-link class="mode-btn mode-btn-sm" :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"><svg class="mode-ic" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.2 17 6v8L10 17.8 3 14V6z" /><path d="M3 6l7 3.8L17 6M10 9.8v8" /></svg>展示模式</router-link></div>
-    <div class="proc-body">
+  <section class="rounded-xl border bg-card text-card-foreground shadow-xs">
+    <div class="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 pt-4 max-[600px]:px-4">
+      <div class="min-w-0">
+        <h2 class="flex flex-wrap items-center gap-2 text-[15px] font-semibold leading-snug">工艺流程
+          <span v-if="layout?.simulated" class="inline-flex h-[22px] items-center rounded-md border border-dashed border-warning/70 px-2 text-xs font-normal text-warning-ink" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测">模拟数据</span></h2>
+        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 1 s 刷新 · 点设备看详情` }}</p>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        <div v-if="can3D" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="视图">
+          <button type="button" :class="seg(view === '2d')" :aria-pressed="view === '2d'" @click="view = '2d'"><Layers />流程图</button>
+          <button type="button" :class="seg(view === '3d')" :aria-pressed="view === '3d'" @click="view = '3d'"><Box />3D 孪生</button>
+        </div>
+        <router-link :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"
+                     class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">展示模式<ArrowUpRight /></router-link>
+      </div>
+    </div>
+    <div class="relative flex flex-col gap-2 px-5 pb-4 pt-3 max-[600px]:px-4">
       <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
-      <div class="proc-stage">
-        <span v-if="layout?.simulated" class="sim-mark proc-sim" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测"><i></i>模拟数据</span>
-        <TwinProcess2D v-if="layout" :layout="layout" :live="live" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
+      <p v-if="glFailed" class="text-xs text-muted-foreground">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
+      <div class="relative">
+        <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border">
+          <Twin3D :layout="layout" :live="live" :selected="sel" :theme="theme" @select="pick" @error="on3DError" />
+        </div>
+        <TwinProcess2D v-else-if="layout" :layout="layout" :live="live" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>
         <div v-else class="awaiting"><i aria-hidden="true"></i>加载中</div>
       </div>
-      <TwinLegend class="proc-legend" compact :water="!!layout?.view2d" />
+      <TwinLegend class="border-t pt-2" compact :water="!!layout?.view2d" />
       <TwinSidebar v-if="selDev" class="proc-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
     </div>
   </section>
 </template>
 
 <style>
-.p-proc{flex-shrink:0}
-.grid>.p-proc{grid-column:1/-1}
-
-.proc-body{position:relative;display:flex;flex-direction:column;gap:8px}
-.proc-stage{position:relative}
-.proc-sim{top:0;right:0}
 .proc-err{flex-wrap:wrap}
 .proc-err button{padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:32px}
-.proc-legend{padding-top:6px;border-top:1px solid var(--line)}
-.proc-side{position:absolute;top:0;right:0;max-height:min(600px,calc(100vh - 140px))}
-@media (max-width:600px){.proc-stage .proc-sim{position:static;margin-bottom:6px}}
+.proc-side{position:absolute;top:0;right:0;z-index:5;max-height:min(600px,calc(100vh - 140px))}
 </style>

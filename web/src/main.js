@@ -1,3 +1,5 @@
+// 必须最先引入：声明 CSS 层顺序（legacy < theme < base < components < utilities），见 styles/tailwind.css
+import './styles/tailwind.css'
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
@@ -23,6 +25,8 @@ const History = () => import('./views/History.vue')
 const Alarms = () => import('./views/Alarms.vue')
 const Planned = () => import('./views/Planned.vue')
 const Report = () => import('./views/Report.vue')
+// /dev/ui：shadcn-vue 组件陈列（隐藏路由，菜单无入口；开发环境任何人、线上仅平台管理员）
+const UiShowcase = () => import('./views/dev/UiShowcase.vue')
 const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned }
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
@@ -33,6 +37,7 @@ const router = createRouter({
     ...NAV.map((n) => ({ path: n.path, name: n.name, component: VIEWS[n.name] || Placeholder, meta: { title: n.title, nav: n } })),
     // 展示模式：全屏孪生；/display?station=1 可直接打开（旧 #/display 也会自动跳转）（展厅大屏开机自动打开）
     { path: '/display', name: 'display', component: Display, meta: { title: '展示模式', fullscreen: true } },
+    { path: '/dev/ui', name: 'dev-ui', component: UiShowcase, meta: { title: 'UI 组件', devOnly: true } },
     { path: '/:p(.*)*', redirect: '/' },
   ],
 })
@@ -42,6 +47,7 @@ router.beforeEach(async (to) => {
   if (to.name === 'login' && u) return '/'
   if (to.meta.public) return true
   if (!u) return { name: 'login', query: to.fullPath === '/' ? {} : { redirect: to.fullPath } }
+  if (to.meta.devOnly && !import.meta.env.DEV && !u.roles?.includes('platform_admin')) return '/'
   if (to.meta.nav && !canSee(to.meta.nav, u)) return '/'   // 角色不够（如模型库只给平台管理员）：回总览
   return true
 })

@@ -1,0 +1,1 @@
+<template><span class="inline-flex h-[18px] shrink-0 items-center rounded-full border px-1.5 text-[11px] leading-none font-normal whitespace-nowrap text-muted-foreground"><slot>估算</slot></span></template>

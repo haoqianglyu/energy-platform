@@ -1,0 +1,180 @@
+/* Tailwind v4 + shadcn-vue 底座（2026-11 接入，页面外观零变化）。
+   原则：
+   1. 不引入 Tailwind 的 preflight（全局重置）。只引 theme + utilities，且都放进 CSS 层（@layer）；
+      现有样式（base.css / themes.css / 各页 <style>）都不在层里 → 优先级永远高于 Tailwind，现有页面不受影响。
+      base.css 开头那几条元素级重置（* / a / ul / button）放进了最低的 legacy 层，否则会压掉组件的 p-* / bg-* 等工具类。
+   2. utilities 只扫描 shadcn 组件和 /dev/ui 页（source(none) + @source），不扫老页面，避免老页面里的同名 class（如 hidden / flex）被生成工具类。
+   3. 组件需要的重置只作用在 shadcn 组件（带 data-slot 属性）和 .ui-scope 容器内，见下方 @layer base。
+   4. 主题变量一律 --ui-* 前缀（现有 themes.css 已占用 --muted / --accent 等名字），暂不接管 themes.css。
+   5. 深色跟随现有开关：<html data-theme="dark">（theme.js 写入），dark: 变体也按它判断。
+   颜色按设计稿 docs/design/shadcn/kd.css：primary 深青 #10556a，success 绿 #2ca677，中性 zinc，圆角 0.625rem。 */
+
+@layer legacy, theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
+
+@source "../components/ui";
+@source "../views/dev";
+/* 已迁移：全局外框（顶栏）+ 总览页（2026-11） */
+@source "../components/kd";
+@source "../components/AppHeader.vue";
+@source "../components/MobileMenu.vue";
+@source "../components/MobileTabbar.vue";
+@source "../components/ai/AiBar.vue";
+@source "../components/twin/ProcessCard.vue";
+@source "../components/TrendPair.vue";
+@source "../components/SceneTrends.vue";
+@source "../views/Overview.vue";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ---------- 主题 token：设计稿 docs/design/shadcn/kd.css（与 shadcn token 一一对应），加 --ui- 前缀 ----------
+   中性色 zinc；primary = 品牌深青；success = 品牌绿（只用于在线 / 正常 / 品牌点缀）；AI 紫只用于 AI 标识、细线、图标 */
+:root {
+  --ui-radius: 0.625rem;
+  --ui-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --ui-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --ui-background: #ffffff;
+  --ui-foreground: #09090b;
+  --ui-card: #ffffff;
+  --ui-card-foreground: #09090b;
+  --ui-popover: #ffffff;
+  --ui-popover-foreground: #09090b;
+  --ui-primary: #10556a;
+  --ui-primary-foreground: #ffffff;
+  --ui-secondary: #f4f4f5;
+  --ui-secondary-foreground: #18181b;
+  --ui-muted: #f4f4f5;
+  --ui-muted-foreground: #71717a;
+  --ui-accent: #f4f4f5;
+  --ui-accent-foreground: #18181b;
+  --ui-success: #2ca677;
+  --ui-success-foreground: #ffffff;
+  --ui-warning: #d97706;
+  --ui-warning-ink: #b45309;
+  --ui-destructive: #dc2626;
+  --ui-border: #e4e4e7;
+  --ui-input: #e4e4e7;
+  --ui-ring: #10556a;
+  --ui-ai: #5b52d6;
+  --ui-ai-line: #dcd9f6;
+  --ui-ai-soft: #f7f6fe;
+  --ui-chart-1: #10556a;
+  --ui-chart-2: #2ca677;
+  --ui-chart-3: #d97706;
+  --ui-chart-4: #2f86e8;
+  --ui-chart-5: #8b8b94;
+  --ui-chart-band: rgba(16, 85, 106, .10);
+  --ui-chart-grid: #f0f0f2;
+}
+
+/* ---------- 深色：跟随 <html data-theme="dark"> ---------- */
+:root[data-theme="dark"] {
+  --ui-background: #09090b;
+  --ui-foreground: #fafafa;
+  --ui-card: #111113;
+  --ui-card-foreground: #fafafa;
+  --ui-popover: #18181b;
+  --ui-popover-foreground: #fafafa;
+  --ui-primary: #5cb8cc;
+  --ui-primary-foreground: #04262f;
+  --ui-secondary: #27272a;
+  --ui-secondary-foreground: #fafafa;
+  --ui-muted: #27272a;
+  --ui-muted-foreground: #a1a1aa;
+  --ui-accent: #27272a;
+  --ui-accent-foreground: #fafafa;
+  --ui-success: #3cc48c;
+  --ui-success-foreground: #04261a;
+  --ui-warning: #f5a524;
+  --ui-warning-ink: #fbbf24;
+  --ui-destructive: #f05252;
+  --ui-border: rgb(255 255 255 / 10%);
+  --ui-input: rgb(255 255 255 / 15%);
+  --ui-ring: #5cb8cc;
+  --ui-ai: #a49dff;
+  --ui-ai-line: #34325c;
+  --ui-ai-soft: #131220;
+  --ui-chart-1: #5cb8cc;
+  --ui-chart-2: #3cc48c;
+  --ui-chart-3: #f5a524;
+  --ui-chart-4: #6aa8f0;
+  --ui-chart-5: #a1a1aa;
+  --ui-chart-band: rgba(92, 184, 204, .13);
+  --ui-chart-grid: #1c1c20;
+}
+
+@theme inline {
+  --radius-sm: calc(var(--ui-radius) - 4px);
+  --radius-md: calc(var(--ui-radius) - 2px);
+  --radius-lg: var(--ui-radius);
+  --radius-xl: calc(var(--ui-radius) + 4px);
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+  --color-background: var(--ui-background);
+  --color-foreground: var(--ui-foreground);
+  --color-card: var(--ui-card);
+  --color-card-foreground: var(--ui-card-foreground);
+  --color-popover: var(--ui-popover);
+  --color-popover-foreground: var(--ui-popover-foreground);
+  --color-primary: var(--ui-primary);
+  --color-primary-foreground: var(--ui-primary-foreground);
+  --color-secondary: var(--ui-secondary);
+  --color-secondary-foreground: var(--ui-secondary-foreground);
+  --color-muted: var(--ui-muted);
+  --color-muted-foreground: var(--ui-muted-foreground);
+  --color-accent: var(--ui-accent);
+  --color-accent-foreground: var(--ui-accent-foreground);
+  --color-success: var(--ui-success);
+  --color-success-foreground: var(--ui-success-foreground);
+  --color-warning: var(--ui-warning);
+  --color-warning-ink: var(--ui-warning-ink);
+  --color-destructive: var(--ui-destructive);
+  --color-border: var(--ui-border);
+  --color-input: var(--ui-input);
+  --color-ring: var(--ui-ring);
+  --color-ai: var(--ui-ai);
+  --color-ai-line: var(--ui-ai-line);
+  --color-ai-soft: var(--ui-ai-soft);
+  --color-chart-1: var(--ui-chart-1);
+  --color-chart-2: var(--ui-chart-2);
+  --color-chart-3: var(--ui-chart-3);
+  --color-chart-4: var(--ui-chart-4);
+  --color-chart-5: var(--ui-chart-5);
+}
+
+/* 新外框：整页底色跟 shadcn token（老页面的卡片仍用 themes.css 自己的 --panel） */
+/* 只给新样式总览换底色；旧内页保持 --page，等各自迁移时再换 */
+.app:has(main.ui-scope) { background: var(--ui-background); }
+.ui-scope { font-family: var(--ui-font-sans); }
+
+/* ---------- 作用域重置（Tailwind preflight 的必要子集） ----------
+   只作用于 shadcn 组件（data-slot）及其内部、.ui-scope 容器内部；老页面没有这些属性 / class，零影响。
+   :where() 零特异性，工具类可随意覆盖。 */
+@layer base {
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *),
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::before,
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--ui-border);
+  }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(button, input, select, textarea) {
+    font: inherit;
+    color: inherit;
+    letter-spacing: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    appearance: none;
+  }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(button, [role="button"]) { cursor: pointer; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(table) { border-collapse: collapse; text-indent: 0; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(img, svg, video, canvas) { display: block; vertical-align: middle; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(ol, ul) { list-style: none; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *):is(h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: inherit; }
+  :where([data-slot], [data-slot] *, .ui-scope, .ui-scope *)::placeholder { color: var(--ui-muted-foreground); opacity: 1; }
+  :where([data-slot], .ui-scope) { outline-color: color-mix(in oklab, var(--ui-ring) 50%, transparent); }
+}

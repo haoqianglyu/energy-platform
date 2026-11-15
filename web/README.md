@@ -100,6 +100,13 @@ npm run build                                 # 产物在 web/dist/
 确认告警（1a 无鉴权，后端记确认时间；幂等）。返回 `{ "id": "4", "acked": true, "acked_at": "..." }`，未知 id 返回 404。
 前端 `ackAlarm(id)` 调这个接口后立刻刷新 overview；模拟数据模式下仍只在前端记录。
 
+## UI 底座：Tailwind v4 + shadcn-vue（2026-11，页面外观未变）
+
+- 组件在 `src/components/ui/`（`npx shadcn-vue@latest add <名字>` 添加，JS 版，`components.json`）；`cn()` 在 `src/lib/utils.js`；`@/` = `src/`。陈列页 `/dev/ui`（菜单无入口，开发环境或平台管理员可进）。
+- 样式优先级：`src/styles/tailwind.css` 声明层顺序 `legacy < theme < base < components < utilities`，**不引 preflight**；老样式不在层里，永远优先。所以老的全局 class 不能和 Tailwind 工具类同名（`tests/tailwind-collision.test.mjs` 会拦，`.grid` 已改名 `.ov-grid`）。
+- 主题变量一律 `--ui-*`（`--muted` / `--accent` 等老名字被 themes.css 占用）；`dark:` 跟随 `<html data-theme="dark">`。CLI 新加的组件如果直接写 `var(--popover)` 之类，要改成 `var(--ui-popover)`。
+- Tailwind 只扫描 `components/ui` 和 `views/dev`；迁移某个页面时在 tailwind.css 里加对应 `@source`，并给页面根加 `.ui-scope`（作用域重置）。
+
 ## 目录
 
 ```

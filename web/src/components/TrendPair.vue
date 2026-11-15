@@ -21,7 +21,8 @@ echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, Mark
 
 // 时间范围（11-12 统一）：10 min / 1 h / 24 h 走原来的整段 + 2 s 增量刷新（行为不变）；7 天 / 30 天 / 自定义查
 // /api/history（1 min 预聚合上再 time_bucket：7 天每 15 分钟、30 天每 1 小时平均），7 / 30 天每 60 s 整段刷新
-const rng = ref({ key: '1h' })
+// 时间范围可由页面（总览页头）v-model:range 控制；不传时组件自管，默认近 1 小时
+const rng = defineModel('range', { default: () => ({ key: '1h' }) })
 const minutes = computed(() => MINUTES[rng.value.key] || null)
 const hist = ref(null)          // 历史模式：{ start_ms, end_ms, bucket_s }
 const bucketS = ref(2)
@@ -49,11 +50,12 @@ const spanMs = () => (hist.value ? hist.value.end_ms - hist.value.start_ms : (mi
 
 const toXY = (r) => (r?.data || []).map(([t, v, q]) => [t, q && q !== 'GOOD' ? null : v])
 
+// 配色读 shadcn token（tailwind.css 的 --ui-*，深浅色跟 <html data-theme>）：压力 chart-1、功率 chart-2、启停区间 chart-band
 function tokens() {
   return {
-    surface: cssVar('--chart-surface'), ink1: cssVar('--ink-1'), ink2: cssVar('--ink-2'), muted: cssVar('--muted'),
-    grid: cssVar('--gridline'), axis: cssVar('--axisline'), mono: cssVar('--font-mono'), sans: cssVar('--font-sans'),
-    pressure: cssVar('--q-pressure'), band: cssVar('--q-pressure-band'), power: cssVar('--q-power'), crit: cssVar('--st-crit'), gap: cssVar('--track'),
+    surface: cssVar('--ui-popover'), ink1: cssVar('--ui-foreground'), ink2: cssVar('--ui-muted-foreground'), muted: cssVar('--ui-muted-foreground'),
+    grid: cssVar('--ui-chart-grid'), axis: cssVar('--ui-border'), mono: cssVar('--ui-font-mono'), sans: cssVar('--ui-font-sans'),
+    pressure: cssVar('--ui-chart-1'), band: cssVar('--ui-chart-band'), power: cssVar('--ui-chart-2'), crit: cssVar('--ui-destructive'), gap: cssVar('--ui-muted'),
   }
 }
 
@@ -147,7 +149,7 @@ const CFG_P = {
     const l = tank.value?.load_mpa, u = tank.value?.unload_mpa
     if (l == null || u == null) return []
     return [[{ yAxis: l, name: `加载 ${fmt(l, 2)} – 卸载 ${fmt(u, 2)}（人工录入）`, itemStyle: { color: k.band },
-      label: { show: true, position: 'insideTopLeft', color: k.ink2, fontFamily: k.mono, fontSize: 11 } }, { yAxis: u }]]
+      label: { show: false } }, { yAxis: u }]]
   },
 }
 const CFG_W = { el: elW, name: '总功率', unit: 'kW', dp: 1, axisDp: 0, showX: true, color: 'power', gapMs: () => stepMs() * 3 }
@@ -261,22 +263,33 @@ watch(() => [tank.value?.load_mpa, tank.value?.unload_mpa, tank.value?.min_deman
 </script>
 
 <template>
-  <section class="panel p-trend">
-    <div class="ph">
-      <h2>储气罐压力 · 总功率</h2><span class="ph-sub">{{ subtitle }}</span>
+  <section class="rounded-xl border bg-card text-card-foreground shadow-xs">
+    <div class="flex flex-wrap items-start gap-x-4 gap-y-2 px-5 pt-4 max-[600px]:px-4">
+      <div class="min-w-0">
+        <h2 class="text-[15px] font-semibold leading-snug">储气罐压力 · 总功率</h2>
+        <p class="mt-0.5 text-[13px] text-muted-foreground">{{ subtitle }}</p>
+      </div>
       <RangePicker v-model="rng" compact />
     </div>
-    <div class="tb">
-      <div class="tb-head"><span class="tb-title"><i class="tb-sw" style="background:var(--q-pressure)"></i>储气罐压力</span><span class="tb-now"><span class="num">{{ tankNow }}</span> MPa</span></div>
+    <div class="px-5 pb-4 pt-3 max-[600px]:px-4">
+      <div class="mb-1 flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+        <span class="inline-flex flex-wrap items-center gap-x-3.5 gap-y-1">
+          <span class="inline-flex items-center gap-1.5"><i class="inline-block h-0.5 w-3 rounded-sm bg-chart-1" />储气罐压力 MPa</span>
+          <span v-if="tank?.load_mpa != null && tank?.unload_mpa != null" class="inline-flex items-center gap-1.5"><i class="inline-block size-2.5 rounded-[2px] bg-[var(--ui-chart-band)]" />加载–卸载 {{ fmt(tank.load_mpa, 2) }}–{{ fmt(tank.unload_mpa, 2) }}（人工录入）</span>
+          <span v-if="tank?.min_demand_mpa != null" class="inline-flex items-center gap-1.5"><i class="inline-block w-3 border-t-[1.5px] border-dashed border-destructive" />末端最低需求 {{ fmt(tank.min_demand_mpa, 2) }}</span>
+        </span>
+        <span class="whitespace-nowrap"><b class="text-sm font-semibold text-foreground tabular-nums">{{ tankNow }}</b> MPa</span>
+      </div>
       <div class="chart-wrap">
-        <div class="chart" ref="elP" role="img" :aria-label="`储气罐压力曲线，当前 ${tankNow} MPa`"></div>
+        <div ref="elP" class="h-[200px] w-full max-[600px]:h-[160px]" role="img" :aria-label="`储气罐压力曲线，当前 ${tankNow} MPa`"></div>
         <div v-if="emptyP && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>
       </div>
-    </div>
-    <div class="tb tb-x">
-      <div class="tb-head"><span class="tb-title"><i class="tb-sw" style="background:var(--q-power)"></i>{{ powerTitle }}</span><span class="tb-now"><span class="num">{{ powerNow }}</span> kW</span></div>
+      <div class="mb-1 mt-3 flex items-baseline justify-between gap-3 border-t border-dashed pt-3 text-xs text-muted-foreground">
+        <span class="inline-flex items-center gap-1.5"><i class="inline-block h-0.5 w-3 rounded-sm bg-chart-2" />{{ powerTitle }} kW</span>
+        <span class="whitespace-nowrap"><b class="text-sm font-semibold text-foreground tabular-nums">{{ powerNow }}</b> kW</span>
+      </div>
       <div class="chart-wrap">
-        <div class="chart" ref="elW" role="img" :aria-label="`总功率曲线，当前 ${powerNow} kW`"></div>
+        <div ref="elW" class="h-[150px] w-full max-[600px]:h-[130px]" role="img" :aria-label="`总功率曲线，当前 ${powerNow} kW`"></div>
         <div v-if="emptyW && (pending || overview)" class="awaiting"><i aria-hidden="true"></i>{{ pending ? '等待接入' : '暂无数据' }}</div>
       </div>
     </div>

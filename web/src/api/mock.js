@@ -223,7 +223,17 @@ export function mockOverview() {
         { key: 'leak', name: '泄漏', method: '无用气时段法', kwh_wan: [2.6, 3.8], cny_wan: [2.0, 2.9] },
         { key: 'band', name: '压力带过宽', method: '每降 0.1 MPa 约 6–8%', kwh_wan: [1.1, 1.6], cny_wan: [0.8, 1.2] },
       ],
+      sample_days: 14,
       assumptions: { price_cny_per_kwh: PRICE, price_note: '峰谷加权', hours_per_year: 6000, extrapolation: '按近 14 天外推', coverage_pct: 92, flowmeter: false },
+    },
+    // 近 12 小时逐时趋势（KPI 小趋势线 / 涨跌箭头用；与后端 trend.hours 同结构）
+    trend: {
+      hours: Array.from({ length: 12 }, (_, i) => ({
+        t: new Date((Math.floor(nowMs / 3600e3) - 11 + i) * 3600e3).toISOString(),
+        kwh: 95 + 18 * Math.sin(i / 2) + i,
+        load_rate: 62 + 9 * Math.sin(i / 3 + 1),
+        sp: 7.1 + 0.25 * Math.cos(i / 2),
+      })),
     },
     alarms,
   }

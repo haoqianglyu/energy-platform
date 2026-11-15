@@ -2,7 +2,8 @@
 // 坐标式 2D 工艺图（通用）：站点配置 views.2d 给出节点坐标、母管（bars）、管路折线（pipes，按拓扑 id）、区域框、环路摘要。
 // 用于有环路的站（冷站：冷冻水 / 冷却水）；没有 views.2d 的站仍走自动排布（TwinProcess2D）。
 // 管道按介质着色：冷冻供深蓝 / 冷冻回浅蓝、冷却供橙 / 冷却回浅橙；环路有流量且两端设备在运行时叠流向动画。
-import { computed } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { Card } from '@/components/ui/card'
 import { view, fmtVal, SEV_NAME } from '../../twin/state.js'
 import { simStation } from '../../twin/sim.js'
 
@@ -53,23 +54,95 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
   const kind = dev.type === 'pump' ? 'pump' : small ? 'fm' : 'card'
   const [w, h] = SIZE[dev.type] || [200, 90]
   const vals = (d.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault')
-  return { dev, d, x, y, rot, kind, w, h, vw, vals, lb: V.value.labels?.[dev.id], alarm: d.alarm }
+  return { dev, d, x, y, rot, kind, w, h, vw, vals, lb: V.value.labels?.[dev.id], alarm: d.alarm, info: kind === 'card' && INFO.has(dev.type) }
 }))
+// 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
+const INFO = new Set(['sensor', 'panel'])
+const infoNodes = computed(() => nodes.value.filter((x) => x.info))
+const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
+// 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估
+const bb = ref(null)
+const content = ref(null)
+const VB = computed(() => {
+  if (bb.value) return bb.value
+  const x0 = Math.max(0, Math.min(...(V.value.areas || []).map((a) => a.rect[0]), W.value) - 140)
+  return [x0, 0, W.value - x0, H.value]
+})
+function measure() {
+  try {
+    const b = content.value?.getBBox()
+    if (b && b.width > 0) bb.value = [Math.floor(b.x - 12), Math.floor(b.y - 8), Math.ceil(b.width + 24), Math.ceil(b.height + 16)]
+  } catch { /* 未渲染 */ }
+}
 const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, live: props.live?.scene?.loops?.[lp.id] })))
 const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.value : fmtVal(v))
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
+// 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
+const un = (u) => (u === '℃' ? '°C' : u || '')
+const alShort = (x) => { const s = `${SEV_NAME[x.alarm.severity]} · ${x.alarm.title}`, n = Math.floor((x.w - 20) / 12); return s.length > n ? s.slice(0, n - 1) + '…' : s }
+const minW = computed(() => VB.value[2] * 11 / 12)
+const wrap = ref(null), over = ref(false), scrolled = ref(false)
+let ro = null, aimed = false
+// 放不下需横滑时，初始位置让第一台告警设备整台露出（默认视图要看得到告警）
+function aim() {
+  const el = wrap.value
+  if (aimed || !el || !over.value) return
+  const a = flowNodes.value.find((x) => x.alarm && x.kind === 'card')
+  if (!a) return
+  aimed = true
+  const k = el.scrollWidth / VB.value[2], right = (a.x + a.w / 2 - VB.value[0]) * k
+  if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
+}
+const onScroll = () => { scrolled.value = (wrap.value?.scrollLeft || 0) > 4 }
+onMounted(() => {
+  measure()
+  ro = new ResizeObserver(([e]) => { over.value = e.contentRect.width < minW.value - 1; nextTick(aim) })
+  if (wrap.value) ro.observe(wrap.value)
+})
+watch(() => props.layout, () => nextTick(measure))
+watch(() => !!props.live, () => nextTick(() => { measure(); aim() }))
+onBeforeUnmount(() => ro?.disconnect())
+const clsColor = (c) => ({ good: 'var(--st-good)', crit: 'var(--st-crit)', warn: 'var(--st-warn)' }[c] || 'var(--st-off)')
+const MED_COLOR = { chw_s: '#2f86e8', chw_r: '#7db6ee', cw_s: '#e0802a', cw_r: '#e9b07a' }
 const sel = (id) => emit('select', id)
 const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel(id) } }
 </script>
 
 <template>
-  <div class="tsc-wrap">
-    <svg class="tsc" :viewBox="`0 0 ${W} ${H}`" :style="{ minWidth: W * 0.62 + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
+  <div>
+  <div v-if="infoNodes.length || loops.length" class="tsc-info">
+    <Card v-for="x in infoNodes" :key="x.dev.id" role="button" tabindex="0" class="tsc-ic gap-1 px-3 py-2.5 text-left" :class="{ 'tsc-ic-sel': selected === x.dev.id, 'tsc-ic-al': x.alarm }"
+          :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.vw.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
+      <div class="flex items-baseline justify-between gap-2">
+        <span class="font-mono text-[13px] font-semibold">{{ x.dev.tag }}</span>
+        <span class="text-xs font-medium" :style="{ color: clsColor(x.vw.cls) }">{{ stl(x.vw.label) }}</span>
+      </div>
+      <div class="truncate text-xs text-muted-foreground">{{ x.dev.name }}</div>
+      <div v-for="v in x.vals.slice(0, 4)" :key="v.key" class="flex justify-between gap-2 text-xs">
+        <span class="truncate text-muted-foreground">{{ v.label }}<span v-if="v.kind === 'estimated'"> 估</span></span>
+        <span class="whitespace-nowrap font-mono">{{ txt(v) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
+      </div>
+      <div v-if="x.alarm" class="truncate text-xs font-semibold" style="color:var(--st-crit)" :title="x.alarm.title">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</div>
+    </Card>
+    <Card v-for="lp in loops" :key="lp.id" class="tsc-ic gap-1 px-3 py-2.5">
+      <div class="flex items-center gap-2">
+        <span class="tsc-lp-bar" :style="{ background: MED_COLOR[lp.medium] }" />
+        <span class="text-[13px] font-semibold">{{ lp.label }}</span>
+      </div>
+      <div v-for="v in lp.live?.values || []" :key="v.key" class="flex justify-between gap-2 text-xs">
+        <span class="text-muted-foreground">{{ v.name }}</span>
+        <span class="whitespace-nowrap font-mono">{{ n(v.value, v.dp) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
+      </div>
+    </Card>
+  </div>
+  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
+    <svg class="tsc" :viewBox="VB.join(' ')" :style="{ minWidth: minW + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
         <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
           <path :class="`tsc-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
         </marker>
       </defs>
+      <g ref="content">
       <g v-for="a in V.areas || []" :key="a.label" class="tsc-area">
         <rect :x="a.rect[0]" :y="a.rect[1]" :width="a.rect[2]" :height="a.rect[3]" rx="6" />
         <text v-if="a.labelAt" :x="a.labelAt[0]" :y="a.labelAt[1]" :text-anchor="a.labelAt[2] || 'start'">{{ a.label }}</text>
@@ -92,7 +165,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
         <path v-if="p.on" class="tsc-flow" :d="p.d" />
       </g>
       <text v-for="t in V.notes || []" :key="t.text" class="tsc-note" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
-      <g v-for="x in nodes" :key="x.dev.id" class="tsc-node" :class="[`tsc-t-${x.dev.type}`, { 'tsc-sel': selected === x.dev.id, 'tsc-alarm': x.alarm }]"
+      <g v-for="x in flowNodes" :key="x.dev.id" class="tsc-node" :class="[`tsc-t-${x.dev.type}`, { 'tsc-sel': selected === x.dev.id, 'tsc-alarm': x.alarm }]"
          :transform="`translate(${x.x},${x.y})`" role="button" tabindex="0" :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.vw.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">
         <template v-if="x.kind === 'pump'">
           <circle class="tsc-hit" r="30" />
@@ -112,40 +185,45 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text class="tsc-tag" :x="-x.w / 2 + 10" :y="-x.h / 2 + 18">{{ x.dev.tag }}</text>
           <text class="tsc-st" :class="`tsc-c-${x.vw.cls}`" :x="x.w / 2 - 10" :y="-x.h / 2 + 18" text-anchor="end">{{ stl(x.vw.label) }}</text>
           <text class="tsc-name" :x="-x.w / 2 + 10" :y="-x.h / 2 + 34">{{ x.dev.name }}</text>
-          <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
+          <g v-for="(v, i) in x.vals.slice(0, Math.floor((x.h - 44) / 15) - (x.alarm ? 1 : 0))" :key="v.key" :transform="`translate(0,${-x.h / 2 + 50 + i * 15})`">
             <text class="tsc-k" :x="-x.w / 2 + 10">{{ v.label }}<tspan v-if="v.kind === 'estimated'" class="tsc-est"> 估</tspan></text>
-            <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
+            <text class="tsc-val" :x="x.w / 2 - 10" text-anchor="end">{{ txt(v) }} <tspan class="tsc-u">{{ un(v.unit) }}</tspan></text>
           </g>
-          <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2" :y="x.h / 2 + 14">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
+          <!-- 告警写在卡内最后一行（卡外会压到相邻设备 / 管线，Fable 关口 A ②） -->
+          <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2 + 10" :y="x.h / 2 - 9"><title>{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</title>{{ alShort(x) }}</text>
         </template>
       </g>
-      <g v-for="lp in loops" :key="lp.id" class="tsc-loop" :transform="`translate(${lp.at[0]},${lp.at[1]})`">
-        <rect class="tsc-card" width="220" :height="32 + (lp.live?.values?.length ?? lp.values.length) * 16" rx="6" />
-        <line :class="`tsc-bar tsc-${lp.medium}`" x1="10" y1="14" x2="34" y2="14" style="stroke-width:5" />
-        <text class="tsc-tag" x="42" y="18">{{ lp.label }}</text>
-        <g v-for="(v, i) in lp.live?.values || []" :key="v.key" :transform="`translate(0,${36 + i * 16})`">
-          <text class="tsc-k" x="12">{{ v.name }}</text>
-          <text class="tsc-val" x="208" text-anchor="end">{{ n(v.value, v.dp) }} <tspan class="tsc-u">{{ v.unit }}</tspan></text>
-        </g>
-      </g>
-      <g class="tsc-legend" :transform="`translate(40,${H - 30})`">
-        <g v-for="(m, i) in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :key="m" :transform="`translate(${(i % 2) * 112},${Math.floor(i / 2) * 18})`">
-          <line :class="`tsc-pipe tsc-${m}`" x1="0" y1="0" x2="22" y2="0" /><text class="tsc-k" x="28" y="4">{{ MED[m] }}</text>
-        </g>
       </g>
     </svg>
+  </div>
+  <div class="tsc-legend">
+    <span v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :key="m"><i :style="{ background: MED_COLOR[m] }" />{{ MED[m] }}</span>
+    <span v-if="over" class="tsc-hint">← 横向滑动查看全图 →</span>
+  </div>
   </div>
 </template>
 
 <style>
 .tsc-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tsc{display:block;width:100%;height:auto}
+.tsc-scroll{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
+.tsc-scrolled{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}
+.tsc-info{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px;margin-bottom:10px}
+@media (max-width:600px){.tsc-info{grid-template-columns:repeat(2,minmax(0,1fr))}.tsc-info .tsc-ic{padding-inline:10px}}
+.tsc-info .tsc-ic{font-family:var(--font-sans);cursor:default}
+.tsc-info [role=button].tsc-ic{cursor:pointer}
+.tsc-info .tsc-ic-sel{outline:2px solid var(--ui-foreground,var(--ink-1));outline-offset:-1px}
+.tsc-info .tsc-ic-al{border-color:var(--st-crit)}
+.tsc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;margin-top:6px;font-size:12px;color:var(--muted)}
+.tsc-legend i{display:inline-block;width:22px;height:3.5px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.tsc-hint{margin-left:auto}
+.tsc-lp-bar{display:inline-block;width:24px;height:6px;border-radius:3px;flex:none}
 .tsc text{font-family:var(--font-mono);font-size:12px}
 .tsc .tsc-chw_s{stroke:#2f86e8}.tsc .tsc-chw_r{stroke:#7db6ee}.tsc .tsc-cw_s{stroke:#e0802a}.tsc .tsc-cw_r{stroke:#e9b07a}
 .tsc .tsc-fill-chw_s{fill:#2f86e8}.tsc .tsc-fill-chw_r{fill:#7db6ee}.tsc .tsc-fill-cw_s{fill:#e0802a}.tsc .tsc-fill-cw_r{fill:#e9b07a}
 .tsc .tsc-under{fill:none;stroke:var(--panel);stroke-width:8}
 .tsc .tsc-under-x{stroke-width:10}
-.tsc .tsc-note{font-family:var(--font-sans);font-size:11px;fill:var(--muted)}
+.tsc .tsc-note{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
 .tsc .tsc-pipe{fill:none;stroke-width:3.5;stroke-linejoin:round}
 .tsc .tsc-off{opacity:.45}
 .tsc .tsc-bp{stroke-dasharray:6 4;stroke-width:2}
@@ -173,7 +251,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc .tsc-al{font-family:var(--font-sans);fill:var(--st-crit);font-weight:600}
 .tsc .tsc-alarm .tsc-card{stroke:var(--st-crit);stroke-width:2}
 .tsc .tsc-fm{fill:var(--tw-sheet,var(--panel));stroke:var(--ink-2);stroke-width:1.4}
-.tsc .tsc-fm-t{fill:var(--ink-2);font-size:11px}
+.tsc .tsc-fm-t{fill:var(--ink-2);font-size:12px}
 .tsc .tsc-sel .tsc-card,.tsc .tsc-sel .tsc-pump,.tsc .tsc-sel .tsc-fm{stroke:var(--ink-1);stroke-width:2.5}
 .tsc .tsc-node{cursor:pointer;outline:none}
 .tsc .tsc-node:focus-visible .tsc-card{stroke:var(--accent,var(--ink-1));stroke-width:2.5}

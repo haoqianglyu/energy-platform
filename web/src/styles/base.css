@@ -1,11 +1,16 @@
 /* 结构样式：两套主题共用。颜色、圆角、密度在 themes.css 里按 [data-theme] 覆盖。 */
+/* 元素级重置放在最低的 legacy 层（层顺序见 tailwind.css）：对老页面效果不变（这些选择器本来就是最低特异性），
+   但不再压过 shadcn 组件的 Tailwind 工具类（p-* / bg-* / border 等）。 */
+@layer legacy{
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%}
-body{font-family:var(--font-sans);background:var(--page);color:var(--ink-1);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none;cursor:pointer}
 ul{list-style:none}
 button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
-:focus-visible{outline:2px solid var(--series-1);outline-offset:2px}
+}
+html,body{height:100%}
+body{font-family:var(--font-sans);background:var(--page);color:var(--ink-1);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
+/* shadcn 组件（data-slot）用自己的 focus ring；:where 不增加特异性 */
+:focus-visible:where(:not([data-slot])){outline:2px solid var(--series-1);outline-offset:2px}
 /* 所有数字等宽 */
 .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-0.01em}
 .app{min-height:100vh;display:flex;flex-direction:column}
@@ -37,20 +42,10 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .awaiting i{width:7px;height:7px;border-radius:50%;border:1.5px solid currentColor}
 .chart-wrap{position:relative}
 .chart-wrap .awaiting{position:absolute;inset:0;min-height:0;pointer-events:none}
-.dev-list{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-.dev-list li{display:grid;gap:4px}
-.dev-name{display:flex;justify-content:space-between;gap:8px;color:var(--ink-1);font-size:13px}
-.dev-name small{color:var(--muted);font-size:11px}
 .dev-pts{color:var(--muted);font-size:12px;line-height:1.5}
 .theme-btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line);color:var(--ink-2);font-size:12px}
 .theme-btn:hover{color:var(--ink-1);border-color:var(--axisline)}
 .theme-btn svg{width:14px;height:14px}
-
-/* grid */
-/* 页面按内容自然增高（以前固定一屏高，工艺图变高后把下面的曲线挤成重叠，fable-review-impl-v1 第 2 条） */
-.grid{flex:none;display:grid;gap:var(--gap);padding:0 var(--gap) var(--gap);grid-template-columns:minmax(0,1fr) var(--side-w);grid-template-rows:auto auto;align-items:start}
-.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
-.col-main,.col-side{display:flex;flex-direction:column;gap:var(--gap);min-height:0}
 .panel{display:flex;flex-direction:column;min-height:0}
 .ph{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .ph h2{font-size:inherit;font-weight:inherit}
@@ -59,10 +54,6 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .seg button{padding:3px 10px;white-space:nowrap}
 .tag-est{display:inline-block;margin-left:6px;vertical-align:1px;white-space:nowrap}
 .unit{margin-left:4px}
-
-/* kpi */
-.kpi-value{display:flex;align-items:baseline;white-space:nowrap}
-.ico-warn{display:inline-block;width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:11px solid var(--st-warn);margin-right:8px;align-self:center}
 
 /* machines */
 .machines{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--gap)}
@@ -78,60 +69,14 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .state-load i{background:var(--st-good);border-radius:50%}
 .state-unload i{border:2px solid var(--st-warn);border-radius:50%}
 .state-off i{background:var(--st-off);border-radius:1px}
-
-/* trend：上下两张独立小图，各自固定高度，共用时间轴；当前值在各自标题行右侧 */
-.p-trend{flex:none}
-.tb{display:flex;flex-direction:column}
-.tb-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-height:22px}
-.tb-head .tb-title{display:inline-flex;align-items:center;gap:8px}
 .tb-sw{display:inline-block;width:14px;height:2px;border-radius:1px}
 .chart{height:150px}
-.tb-x .chart{height:172px}
-
-/* alarms */
-.p-alarm{flex:none}
-.alarms{overflow:auto;min-height:0;max-height:440px}
-.al{display:grid;grid-template-columns:auto auto 1fr auto;gap:10px;align-items:start}
 .sev{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
 .sev i{display:inline-block;width:8px;height:8px}
 .sev-warning i{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--st-warn)}
 .sev-info i{border-radius:50%;border:1.5px solid var(--muted)}
 .sev-critical i{background:var(--st-crit)}
-.al-acked .al-title{opacity:.8}
-.al-ack{white-space:nowrap}
-
-/* waste */
-.w-hero-k{display:flex;align-items:baseline;flex-wrap:wrap}
-.w-rows{display:flex;flex-direction:column}
-.w-row{display:grid;grid-template-columns:1fr auto;grid-template-areas:"n v" "b b";column-gap:12px;row-gap:6px}
-.w-name{grid-area:n}.w-val{grid-area:v;text-align:right;white-space:nowrap}.w-bar{grid-area:b}
-.w-name small{display:block}
-.w-bar{position:relative;height:6px;border-radius:3px;background:var(--track)}
-.w-bar span{position:absolute;top:0;bottom:0;border-radius:3px;background:var(--series-1)}
-.w-unload .w-bar span{background:var(--waste-unload)}
-.w-band .w-bar span{background:var(--waste-band)}
-.w-leak .w-bar span{background:repeating-linear-gradient(135deg,var(--waste-leak) 0 4px,color-mix(in srgb,var(--waste-leak) 70%,transparent) 4px 6px)}
-.w-ico{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-right:6px;vertical-align:-4px;border-radius:4px;font-size:11px;font-weight:700;color:#fff}
-.w-unload .w-ico{background:var(--waste-unload)}.w-band .w-ico{background:var(--waste-band)}.w-leak .w-ico{background:var(--waste-leak)}
-.w-weak .w-hero-k .num{font-size:22px!important;color:var(--ink-2)}
-.w-weak-tag{display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;padding:2px 8px;font-size:12px;color:var(--ink-1);border:1px dashed var(--axisline);border-radius:4px}
-/* KPI 小趋势线 + 涨跌箭头（「降是好」的指标降显示绿） */
-.kpi-trend{display:flex;align-items:center;gap:8px;margin-top:6px;min-height:20px}
 .kpi-spark{width:84px;height:20px;flex-shrink:0}
-.kpi-arrow{display:inline-flex;align-items:center;gap:3px;font-size:12px;font-family:var(--font-mono);white-space:nowrap}
-.kpi-arrow.good{color:var(--st-good)}.kpi-arrow.bad{color:var(--st-crit)}.kpi-arrow.flat{color:var(--muted)}
-.kpi-arrow small{color:var(--muted);font-family:var(--font-sans)}
-/* 手机：顶部固定摘要条（总功率 / 罐压 / 总管压力） */
-.m-sum{display:none}
-@media (max-width:600px){
-  .m-sum{display:flex;position:sticky;top:0;z-index:15;order:0;gap:0;margin:0 -12px;padding:8px 12px;background:color-mix(in srgb,var(--page) 94%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-  .m-sum>div{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0}
-  .m-sum>div+div{padding-left:10px;border-left:1px solid var(--line);margin-left:10px}
-  .m-sum small{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:5px}
-  .m-sum .num{font-size:17px;color:var(--ink-1)}
-  .m-sum .u{font-size:12px;color:var(--muted);margin-left:3px}
-}
-.w-axis{display:flex;justify-content:space-between}
 
 /* placeholder pages */
 .placeholder{padding:0 var(--gap) var(--gap)}
@@ -152,7 +97,7 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
   .meta{gap:10px}
   .theme-label{display:none}
   .theme-btn{padding:0 7px}
-  .grid{display:flex;flex-direction:column;align-items:stretch;height:auto;min-height:0;padding:0 12px 16px;gap:12px}
+  .ov-grid{display:flex;flex-direction:column;align-items:stretch;height:auto;min-height:0;padding:0 12px 16px;gap:12px}
   .col-main,.col-side{display:contents}
   .kpis{order:1;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   .kpi{min-width:0}
@@ -165,8 +110,6 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
   .tabbar{display:flex;position:sticky;bottom:0;height:64px;padding-bottom:10px;z-index:10}
   .tabbar>a{flex:1;display:flex;align-items:center;justify-content:center;position:relative;font-size:12px}
   .badge{margin-left:4px;font-size:10px;padding:0 5px;border-radius:8px;line-height:15px}
-  .more-sheet{position:absolute;right:8px;bottom:calc(100% + 6px);display:flex;flex-direction:column;min-width:140px;padding:6px;background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.2)}
-  .more-sheet a{padding:10px 12px;font-size:14px}
   .seg button{padding:3px 7px}
   .ph-sub{display:none}
   .placeholder{padding:0 12px 16px}
@@ -198,7 +141,6 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 .login-error{min-height:20px;margin:-2px 0 10px;font-size:12px;color:var(--st-crit)}
 .login-btn{height:40px;font-size:14px;font-weight:600}
 .login-btn:disabled{opacity:.6;cursor:default}
-.kpi-value.kpi-wait{font-size:20px;line-height:34px;color:var(--muted);font-weight:500}
 
 /* 数据 / 展示模式切换：主按钮（强调色描边 + 图标），悬停填充 */
 .mode-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 14px 0 11px;flex-shrink:0;white-space:nowrap;
@@ -217,17 +159,9 @@ button{font:inherit;cursor:pointer;color:inherit;background:none;border:0}
 [data-theme="light"] .mode-btn-back:hover{background:var(--track)}
 .top .mode-icon{display:none}
 @media (max-width:600px){.top .mode-full{display:none}.top .mode-icon{display:inline-flex}}
-/* 卡片右上角的小号版本（总览工艺流程「展示模式」） */
-.mode-btn-sm{margin-left:auto;height:28px;padding:0 10px 0 8px;font-size:12px;gap:5px;border-radius:5px}
-.mode-btn-sm .mode-ic{width:15px;height:15px}
 /* 窄屏菜单 */
 .mmenu{display:none;position:relative}
-.mmenu-btn{width:40px;height:40px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border:1px solid var(--line);border-radius:6px}
-.mmenu-btn span{width:16px;height:1.5px;background:var(--ink-1)}
-.mmenu-sheet{position:absolute;right:0;top:calc(100% + 6px);width:min(320px,calc(100vw - 24px));padding:8px;background:var(--panel);border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.25);z-index:40;display:flex;flex-direction:column;border-radius:8px}
 .mmenu-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:4px 6px;white-space:normal}
-.mmenu-row+.mmenu-row{border-top:1px solid var(--line)}
-.mmenu-row small{color:var(--muted);font-size:12px}
 .mmenu-row .site{order:0;padding-left:0;border-left:0}
 .mmenu-row .site-btn,.mmenu-row .theme-btn,.mmenu-row .user-btn{min-height:40px}
 .mmenu-row .site-pop{left:auto;right:0;max-width:calc(100vw - 40px)}
@@ -269,32 +203,9 @@ html,body{overflow-x:clip}
 .sim-wm span{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(-18deg);font-size:min(9vw,120px);font-weight:800;letter-spacing:.2em;color:var(--ink-1);opacity:.045;white-space:nowrap}
 .twin-banner{display:flex;align-items:center;gap:8px;padding:6px 10px;font-size:12px;color:var(--ink-1);border:1px solid var(--st-crit);border-left-width:4px;background:color-mix(in srgb,var(--st-crit) 10%,var(--panel))}
 .twin-banner button{margin-left:auto;padding:3px 10px;border:1px solid var(--axisline);border-radius:4px;font-size:12px;min-height:28px}
-
-/* 数值 + 单位列（11-12）：数字右对齐、等宽数字，单位放固定宽度列左对齐 → 同一列表里所有数字右边缘对齐 */
-.vu{display:inline-grid;grid-template-columns:auto var(--vu-w,4.2em);column-gap:4px;align-items:baseline;justify-items:end;white-space:nowrap}
-.vu .num{font-variant-numeric:tabular-nums;text-align:right}
-.vu .vu-u{justify-self:start;text-align:left;color:var(--muted);font-size:12px}
-.w-val.vu{line-height:1.5}
-.w-na .w-name{color:var(--ink-2)}
-.w-na .num{color:var(--muted)}
-.w-excl{font-size:12px;color:var(--muted)}
-.p-ss dd.vu{--vu-w:6.4em}
-/* 浪费拆分卡：2 行 × 4 列网格（见 Overview.vue 注释） */
-.w-row.w-g{display:grid;grid-template-columns:18px minmax(0,1fr) auto 4.4em;grid-template-areas:none;grid-template-rows:auto auto auto;column-gap:8px;row-gap:3px;align-items:baseline}
-.w-g .w-ico{grid-column:1;grid-row:1;align-self:center;margin:0}
-.w-g .w-t{grid-column:2;grid-row:1;font-size:13px;color:var(--ink-1)}
-.w-g .w-n{grid-column:3;grid-row:1;justify-self:end;text-align:right;font-variant-numeric:tabular-nums;font-size:13px;color:var(--ink-1)}
-.w-g .w-u{grid-column:4;grid-row:1;justify-self:start;font-size:12px;color:var(--muted);white-space:nowrap}
-.w-g .w-d{grid-column:2;grid-row:2;font-size:12px;color:var(--muted);line-height:1.4}
-.w-g .w-n2{grid-row:2}
-.w-g .w-u2{grid-row:2}
-.w-g .w-bar{grid-area:3 / 1 / 4 / -1;margin-top:4px}
-.w-na .w-t{color:var(--ink-2)}
 /* Fable 视觉审：重连中用琥珀（红色只给真断线）；接入清单说明另起一行；浪费卡假设两套主题都是灰底块；手机底栏贴底 */
 .recon-badge{background:var(--st-warn);color:#0b0b0b}
 .recon-badge i{background:#0b0b0b}
-.dev-intro{font-size:12px;color:var(--muted);margin:-6px 0 10px;line-height:1.5}
-[data-theme="dark"] .w-note{background:var(--inset);padding:10px 12px;border-top:0;border-radius:2px}
 @media (max-width:600px){
   .tabbar{position:fixed!important;left:0;right:0;bottom:0;height:calc(64px + env(safe-area-inset-bottom));padding-bottom:calc(10px + env(safe-area-inset-bottom))}
   .app{padding-bottom:calc(72px + env(safe-area-inset-bottom))}

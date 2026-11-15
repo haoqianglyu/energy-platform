@@ -182,9 +182,9 @@ export function depths(layout) {
 
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
 const SIZE = {
-  h: { compressor: [150, 124], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44],
+  h: { compressor: [150, 160], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44],
     regulator: [96, 90], vent: [130, 70], panel: [236, 156], module: [236, 156], gateway: [236, 156], lora_gw: [236, 156], plug: [236, 156] },
-  v: { compressor: [150, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
+  v: { compressor: [180, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
     regulator: [70, 190], vent: [56, 190], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
 }
 const PORT = {
@@ -200,9 +200,29 @@ const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小�
  * 返回 { w, h, nodes: Map(id → {x, y, w, h, depth?, extra?}), links: [{a, b, d}], extras: [id], orient }
  * 深度（工艺顺序）→ 沿工艺方向排列；同一深度多台（并联空压机）横向排开。工艺外设备（联控柜、传感器）另起一排。
  */
+// 文字宽度估算（12px 字号：中文 1em，ASCII 0.62em）；TwinProcess2D 画卡片时用同一把尺
+export const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? px : px * 0.62), 0)
+// 通用卡片需要的高度（与 TwinProcess2D 卡片排版对应）：名称首行基线 41、续行 +15；读数首行基线 64、每行 +16、最多 4 行；
+// 末行基线到卡底留 17（字下沿 4 + 内边距 8 + 卡框外缩 5）。读数行数按 values_meta 计，没有元数据的按 4 行留足。
+const CARD_ROWS_MAX = 4
+export function cardNeedH(d, w) {
+  const n = Object.keys(d.values_meta || {}).length
+  const rows = Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
+  const lines = d.name && tw(d.name) > w - 28 ? 2 : 1
+  return 64 + (lines - 1) * 15 + (rows - 1) * 16 + 17
+}
+
 export function layout2D(layout, orient = 'h') {
   const S = SIZE[orient]
-  const sz = (d) => S[isCard(d) ? 'panel' : d.type] || [80, 60]
+  // 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
+  const sz = (d, w) => {
+    const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
+    if (!isCard(d)) return s
+    const hi = orient === 'h' ? 1 : 0
+    const need = cardNeedH(d, w ?? s[orient === 'h' ? 0 : 1])
+    if (need <= s[hi]) return s
+    return hi ? [s[0], need] : [need, s[1]]
+  }
   const dmap = depths(layout)
   const raw = []
   for (const d of layout.devices) if (dmap.has(d.id)) (raw[dmap.get(d.id)] ||= []).push(d)
@@ -261,7 +281,7 @@ export function layout2D(layout, orient = 'h') {
     }
   } else {
     for (const id of extras) {
-      const [a] = sz(layout.devices.find((x) => x.id === id))
+      const [a] = sz(layout.devices.find((x) => x.id === id), lenAcross - PAD * 2)
       nodes.set(id, { x: lenAcross / 2, y: lenAlong + extra + a / 2, w: lenAcross - PAD * 2, h: a, extra: true })
       extra += a + 8
     }

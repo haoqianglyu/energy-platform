@@ -134,11 +134,25 @@ const basis = computed(() => (rep.value?.basis || []).filter((b) => b?.label))
 const genAt = computed(() => aiHhmm(rep.value?.created_at))
 const range = computed(() => rep.value?.range || (rep.value?.period_start ? `${aiHhmm(rep.value.period_start)}–${aiHhmm(rep.value.period_end)}` : ''))
 function exportPdf() { window.print() }
+// 总览「导出日报」：/report?print=1 → 日报和曲线取到后（最多等 4 s）弹打印，再把 print 参数去掉
+let printT = null
+watch(daily, (d) => {
+  if (!d || route.query.print !== '1') return
+  clearTimeout(printT)
+  const t0 = Date.now()
+  const go = () => {
+    if ((!hist.value || !runs.value) && Date.now() - t0 < 4000) { printT = setTimeout(go, 200); return }
+    const { print, ...q } = route.query
+    router.replace({ query: q })
+    setTimeout(exportPdf, 300)
+  }
+  printT = setTimeout(go, 200)
+})
 </script>
 
 <template>
   <Planned v-if="enabled === false" />
-  <div v-else class="rp" :aria-busy="!daily && !err">
+  <div v-else class="rpt" :aria-busy="!daily && !err">
     <aside>
       <div class="rp-seg" role="tablist"><span class="on" role="tab" aria-selected="true">日报</span><span title="规划中">周报</span><span title="规划中">诊断报告</span></div>
       <p class="ai-muted" style="font-size:11px;margin:-8px 0 12px 2px">周报、诊断报告规划中</p>

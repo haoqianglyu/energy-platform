@@ -1,13 +1,17 @@
 <script setup>
-// 总览顶部 AI 巡检条（设计稿 A-overview）：
+// 总览顶部 AI 巡检条（设计稿 A-overview；2026-11 换 shadcn 外观，设计稿 docs/design/shadcn/kanban.html）：
 // 收起 = 一句话结论 + 今日计数 + 上次 / 下次时间；展开 = 结论、今日发现（就地展开原因 / 建议 / 节省）、依据、有用 / 没用。
 // 边界态：巡检中（running）/ 网关离线 / 巡检失败 / 数据过期 → 显示上次成功结果并标「结果截至 …」+ 原因；不转圈等 AI。
 import { computed, ref } from 'vue'
-import { patrolState, savingText, aiHhmm, LEVEL_CLS, unverifiedFor } from '../../ai.js'
-import AiMark from './AiMark.vue'
+import { patrolState, savingText, aiHhmm, unverifiedFor } from '../../ai.js'
+import { ChevronDown } from '@lucide/vue'
+import { cn } from '@/lib/utils'
+import AiSpark from './AiSpark.vue'
 import AiText from './AiText.vue'
-import AiRead from './AiRead.vue'
-import AiFeedback from './AiFeedback.vue'
+import AiRead from '../kd/AiRead.vue'
+import AiFeedback from '../kd/AiFeedback.vue'
+import LevelBadge from '../kd/LevelBadge.vue'
+import Est from '../kd/Est.vue'
 
 const props = defineProps({ ai: Object, patrols: Array, site: [String, Number] })
 const emit = defineEmits(['open'])
@@ -16,7 +20,6 @@ const st = computed(() => patrolState(props.ai))
 const shown = computed(() => st.value.shown)
 const today = computed(() => props.ai?.today || {})
 const ORDER = { 待改进: 0, 提示: 1, 正常: 2 }
-const SEV = (lv) => LEVEL_CLS[lv] ?? ''
 function detail(f) {
   const s = shown.value
   const fromShown = s?.findings?.find((x) => x.key === f.key)
@@ -49,7 +52,8 @@ const headline = computed(() => {
 const openKey = ref(null)
 function toggle() { open.value = !open.value; if (open.value) emit('open') }
 function toggleF(f) { openKey.value = openKey.value === f.key ? null : f.key; if (!f.d) emit('open') }
-const cls = computed(() => ({ offline: 'is-offline', failed: 'is-fail', stale: 'is-stale' })[st.value.kind] || '')
+// 网关离线 / 巡检失败 / 数据过期：左侧细线变琥珀色 + 顶部虚线
+const warn = computed(() => ['offline', 'failed', 'stale'].includes(st.value.kind))
 const t = (x) => aiHhmm(x)
 const dur = computed(() => (shown.value?.duration_s ? `巡检用时 ${Math.round(shown.value.duration_s)} s` : ''))
 const every = computed(() => props.ai?.schedule?.every_hours > 1 ? `每 ${props.ai.schedule.every_hours} 小时` : '每小时')
@@ -57,56 +61,61 @@ const basis = computed(() => (shown.value?.basis || []).filter((b) => b && b.lab
 </script>
 
 <template>
-  <section class="aib" :class="cls" aria-label="AI 巡检">
-    <button type="button" class="aib-row" :aria-expanded="open" @click="toggle">
-      <AiMark label="AI 巡检" />
-      <span class="aib-meta">
-        <template v-if="st.kind === 'running'"><span class="running"><i aria-hidden="true"></i>巡检中（{{ st.since }} 开始）</span><template v-if="shown"><span class="ai-sep">|</span>结果截至 <b class="num">{{ t(shown.created_at) }}</b></template></template>
-        <template v-else-if="st.kind === 'offline' || st.kind === 'failed' || st.kind === 'stale'"><span class="stale"><i aria-hidden="true"></i>{{ st.reason }}</span><template v-if="shown"><span class="ai-sep">|</span>结果截至 <b class="num">{{ t(shown.created_at) }}</b></template><template v-if="st.next"> · {{ st.next }} 重试</template></template>
+  <section aria-label="AI 巡检"
+           :class="cn('relative overflow-hidden rounded-xl border bg-card text-[13px] text-card-foreground shadow-xs before:absolute before:inset-y-0 before:left-0 before:w-[3px] before:bg-ai',
+                      warn && 'border-t-2 border-t-warning [border-top-style:dashed] before:bg-warning')">
+    <button type="button" class="flex min-h-[52px] w-full items-center gap-3 py-2 pl-[18px] pr-3 text-left max-[900px]:flex-wrap max-[900px]:gap-x-3 max-[900px]:gap-y-1.5" :aria-expanded="open" @click="toggle">
+      <span class="inline-flex shrink-0 items-center gap-1.5 font-semibold text-ai [&_svg]:size-3.5"><AiSpark />AI 巡检</span>
+      <span class="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1 whitespace-nowrap text-muted-foreground max-[900px]:min-w-0 max-[900px]:shrink">
+        <template v-if="st.kind === 'running'"><span class="inline-flex items-center gap-1.5 text-ai"><i class="size-[7px] animate-pulse rounded-full bg-ai motion-reduce:animate-none" aria-hidden="true" />巡检中（{{ st.since }} 开始）</span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template></template>
+        <template v-else-if="warn"><span class="inline-flex h-5 items-center gap-1.5 rounded-full border border-warning/60 px-2 text-warning-ink"><i class="size-[7px] rounded-full bg-warning" aria-hidden="true" />{{ st.reason }}</span><template v-if="shown"><span class="h-3.5 w-px bg-border" />结果截至 <b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b></template><template v-if="st.next"> · {{ st.next }} 重试</template></template>
         <template v-else-if="st.kind === 'none'">还没有巡检结果<template v-if="st.next"> · 下次 {{ st.next }}</template></template>
-        <template v-else><b class="num">{{ t(shown.created_at) }}</b> 巡检</template>
-        <template v-if="shown && list.length"><span class="ai-sep">|</span>今日发现 <span class="cnt"><i class="w" aria-hidden="true"></i><b>{{ nImprove }}</b> 待改进</span><span class="cnt"><i class="n" aria-hidden="true"></i>{{ nNote }} 提示</span><span class="cnt"><i class="ok" aria-hidden="true"></i>{{ nOk }} 正常</span></template>
+        <template v-else><b class="font-semibold text-foreground tabular-nums">{{ t(shown.created_at) }}</b> 巡检</template>
+        <template v-if="shown && list.length"><span class="h-3.5 w-px bg-border" />今日发现
+          <span class="inline-flex items-center gap-1.5"><i class="size-1.5 rounded-full bg-warning" aria-hidden="true" /><b class="font-semibold text-foreground">{{ nImprove }}</b> 待改进</span>
+          <span class="inline-flex items-center gap-1.5"><i class="size-1.5 rounded-full bg-muted-foreground" aria-hidden="true" /><b class="font-semibold text-foreground">{{ nNote }}</b> 提示</span>
+          <span class="inline-flex items-center gap-1.5"><i class="size-1.5 rounded-full bg-success" aria-hidden="true" /><b class="font-semibold text-foreground">{{ nOk }}</b> 正常</span></template>
       </span>
-      <span class="aib-sum">
-        <span v-if="open || !shown" class="ai-muted">{{ every }}自动巡检一次<template v-if="st.next"> · 下次 {{ st.next }}</template></span>
+      <span class="min-w-0 flex-1 truncate max-[900px]:order-5 max-[900px]:basis-full max-[900px]:whitespace-normal">
+        <span v-if="open || !shown" class="text-muted-foreground">{{ every }}自动巡检一次<template v-if="st.next"> · 下次 {{ st.next }}</template></span>
         <AiText v-else :text="headline" :bad="unverifiedFor(shown, 'summary')" />
       </span>
-      <span class="aib-tog">{{ open ? '收起' : '结论与依据' }} <i aria-hidden="true">{{ open ? '▲' : '▼' }}</i></span>
+      <span class="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium shadow-xs dark:border-input dark:bg-input/30">{{ open ? '收起' : '结论与依据' }}<ChevronDown :class="cn('size-3 transition-transform', open && 'rotate-180')" /></span>
     </button>
 
-    <div v-if="open && shown" class="aib-body">
-      <div>
-        <h5>结论<template v-if="st.asOf"> · 结果截至 {{ st.asOf }}</template></h5>
-        <div class="aib-text"><p><AiText :text="shown.summary" :bad="unverifiedFor(shown, 'summary')" /></p></div>
-        <h5>今日发现 <span class="tag-confirm">建议，需人工确认</span></h5>
-        <ul v-if="list.length" class="ai-flist">
-          <li v-for="f in list" :key="f.key">
-            <button type="button" class="ai-fhead" :aria-expanded="openKey === f.key" @click="toggleF(f)">
-              <span class="fd-sev" :class="SEV(f.level)">{{ f.level }}</span>
-              <span class="t">{{ f.title }}</span>
-              <span><span v-if="f.sv" class="aiv">{{ f.sv.v }}<small>{{ f.sv.u }}</small></span></span>
-              <span><span v-if="f.sv?.est" class="tag-est">估算</span></span>
-              <span class="go">{{ openKey === f.key ? '收起 ‹' : '看解读 ›' }}</span>
+    <div v-if="open && shown" class="grid grid-cols-[minmax(0,1fr)_380px] gap-x-8 border-t py-4 pl-[18px] pr-5 max-[1100px]:grid-cols-1 max-[1100px]:gap-y-4">
+      <div class="min-w-0">
+        <h5 class="mb-2 text-xs font-medium text-muted-foreground">结论<template v-if="st.asOf"> · 结果截至 {{ st.asOf }}</template></h5>
+        <p class="text-sm leading-[1.85]"><AiText :text="shown.summary" :bad="unverifiedFor(shown, 'summary')" /></p>
+        <h5 class="mb-1 mt-4 flex items-center gap-2 text-xs font-medium text-muted-foreground">今日发现 <span class="inline-flex h-[18px] items-center rounded-full border border-ai-line bg-ai-soft px-1.5 text-[11px] font-normal text-ai">建议，需人工确认</span></h5>
+        <ul v-if="list.length">
+          <li v-for="f in list" :key="f.key" class="border-t first:border-t-0">
+            <button type="button" class="grid min-h-[38px] w-full grid-cols-[58px_minmax(0,1fr)_auto_auto_72px] items-center gap-2.5 py-1.5 text-left max-[600px]:grid-cols-[58px_minmax(0,1fr)_60px]" :aria-expanded="openKey === f.key" @click="toggleF(f)">
+              <LevelBadge :level="f.level" class="justify-self-start" />
+              <span class="truncate">{{ f.title }}</span>
+              <span class="max-[600px]:hidden"><span v-if="f.sv" class="aiv">{{ f.sv.v }}<small>{{ f.sv.u }}</small></span></span>
+              <span class="max-[600px]:hidden"><Est v-if="f.sv?.est" /></span>
+              <span class="text-right text-xs text-muted-foreground">{{ openKey === f.key ? '收起 ‹' : '看解读 ›' }}</span>
             </button>
-            <div v-if="openKey === f.key" class="ai-fopen">
+            <div v-if="openKey === f.key" class="mb-3 ml-0.5 border-l-2 border-ai-line pl-3">
               <AiRead v-if="f.d" :site="site" :insight="f.d.ins" :finding="f.d.f" label="AI 解读" show-evidence />
-              <p v-else class="ai-empty">正在取这条发现的详情…</p>
+              <p v-else class="py-1.5 text-[13px] text-muted-foreground">正在取这条发现的详情…</p>
             </div>
           </li>
         </ul>
-        <p v-else class="ai-empty">今天的巡检没有发现需要关注的事。</p>
+        <p v-else class="py-1.5 text-[13px] text-muted-foreground">今天的巡检没有发现需要关注的事。</p>
       </div>
-      <div>
-        <h5>依据（巡检时查了这些数据）</h5>
-        <ul class="ai-basis">
-          <li v-for="(b, i) in basis" :key="i"><b>{{ b.label }}</b><span :class="{ bad: b.ok === false }"><span class="num">{{ b.range }}</span><template v-if="b.note"> · {{ b.note }}</template><template v-if="b.ok === false"> · 未取到</template></span></li>
+      <div class="min-w-0">
+        <h5 class="mb-2 text-xs font-medium text-muted-foreground">依据（巡检时查了这些数据）</h5>
+        <ul class="text-[12.5px] text-muted-foreground">
+          <li v-for="(b, i) in basis" :key="i" class="grid grid-cols-[72px_1fr] gap-2.5 border-t py-[7px] first:border-t-0"><b class="font-medium text-foreground">{{ b.label }}</b><span :class="b.ok === false && 'text-warning-ink'"><span class="tabular-nums">{{ b.range }}</span><template v-if="b.note"> · {{ b.note }}</template><template v-if="b.ok === false"> · 未取到</template></span></li>
         </ul>
       </div>
-      <div class="aib-foot">
-        <span><span class="aiv">0.316</span> 等宽带底 = 平台计算 / 估算的字段</span><span class="ai-sep">·</span><span>正文由 AI 撰写</span>
-        <template v-if="dur"><span class="ai-sep">·</span><span>{{ dur }}</span></template>
-        <template v-if="st.next"><span class="ai-sep">·</span><span>下次 {{ st.next }}</span></template>
-        <AiFeedback :site="site" :insight="shown" fkey="" />
+      <div class="col-span-full mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t pt-3 text-xs text-muted-foreground">
+        <span><span class="aiv">0.316</span> 等宽带底 = 平台计算 / 估算的字段</span><span>·</span><span>正文由 AI 撰写</span>
+        <template v-if="dur"><span>·</span><span>{{ dur }}</span></template>
+        <template v-if="st.next"><span>·</span><span>下次 {{ st.next }}</span></template>
+        <span class="ml-auto"><AiFeedback :site="site" :insight="shown" fkey="" /></span>
       </div>
     </div>
   </section>
