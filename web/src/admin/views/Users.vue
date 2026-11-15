@@ -9,13 +9,14 @@ import { Skeleton } from '@/components/ui/skeleton'
 import UsersTable from '../components/UsersTable.vue'
 import UserDrawer from '../components/UserDrawer.vue'
 import GrantDialog from '../components/GrantDialog.vue'
+import ExpiryDialog from '../components/ExpiryDialog.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { filterUsers, grantStations, PROJECT_ROLES } from '../users.js'
 
 const data = ref(null), stations = ref([]), err = ref(''), role = ref(''), q = ref(''), notice = ref('')
-const drawer = ref(false), grantFor = ref(null)
+const drawer = ref(false), grantFor = ref(null), expiryFor = ref(null)
 const dz = reactive({ open: false, busy: false, error: '', kind: '', user: null, grant: null, password: '' })
 const rw = computed(() => can('users', 'rw'))
 const canCreate = computed(() => rw.value && grantStations(me.value, stations.value).length > 0)
@@ -39,6 +40,7 @@ const TEXT = {
 const dzText = computed(() => (dz.kind ? TEXT[dz.kind](dz.user, dz.grant) : {}))
 function act(a, u) {
   if (a.key === 'grant') { grantFor.value = u; return }
+  if (a.key === 'expiry') { expiryFor.value = { user: u, grant: a.grant }; return }
   Object.assign(dz, { open: true, busy: false, error: '', kind: a.key, user: u, grant: a.grant || null, password: '' })
 }
 async function confirm(typed) {
@@ -84,6 +86,7 @@ function created(r) { notice.value = r.created === false ? `${r.login} 已存在
 
     <UserDrawer v-model:open="drawer" :stations="stations" :role-names="roleNames" @saved="created" />
     <GrantDialog :open="!!grantFor" :user="grantFor" :stations="stations" :role-names="roleNames" @update:open="(o) => !o && (grantFor = null)" @saved="notice = '已追加授权'; load()" />
+    <ExpiryDialog :open="!!expiryFor" :user="expiryFor?.user" :grant="expiryFor?.grant" @update:open="(o) => !o && (expiryFor = null)" @saved="(t) => { notice = t; load() }" />
     <ConfirmDanger v-model:open="dz.open" :title="dzText.title" :description="dzText.desc" :expect="dz.user?.login || ''" expect-label="登录名"
       :confirm-text="dzText.ok" :busy="dz.busy" :error="dz.error" :blocked="dz.kind === 'reset' && dz.password.length < 8">
       <label v-if="dz.kind === 'reset'" class="mb-2 flex flex-col gap-1.5">新密码（至少 8 位）<Input v-model="dz.password" class="font-mono" autocomplete="off" data-testid="reset-password" /></label>

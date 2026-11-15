@@ -22,6 +22,7 @@ export function rowActions(me, u, stations) {
   const out = []
   const live = (u.grants || []).filter((g) => g.editable)
   if (u.status === 'active' && grantStations(me, stations).length && u.login !== me.username) out.push({ key: 'grant', label: '追加项目授权' })
+  for (const g of live) out.push({ key: 'expiry', grant: g, label: `修改 ${g.station_name || '组织'} 的到期日` })
   for (const g of live) out.push({ key: 'revoke', grant: g, label: `撤销 ${g.station_name || '组织'} 的${g.role_name}授权`, danger: true })
   if (u.manageable) {
     out.push({ key: 'reset', label: '重置密码', danger: true })

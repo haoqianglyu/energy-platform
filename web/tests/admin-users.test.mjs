@@ -28,9 +28,9 @@ test('运维员 / 巡查员 / 只读账号：没有写按钮', () => {
 test('动不了的行没有「更多」菜单；能管的行有撤销 / 重置 / 停用', () => {
   const me = fixtureMe('site_manager')
   assert.deepEqual(rowActions(me, u({ manageable: false, grants: [{ ...u().grants[0], editable: false, role: 'site_manager' }] }), ST), [])
-  assert.deepEqual(rowActions(me, u(), ST).map((a) => a.key), ['grant', 'revoke', 'reset', 'disable'])
-  assert.deepEqual(rowActions(me, u({ manageable: false }), ST).map((a) => a.key), ['grant', 'revoke'])
-  assert.deepEqual(rowActions(me, u({ status: 'disabled' }), ST).map((a) => a.key), ['revoke', 'reset', 'enable'])
+  assert.deepEqual(rowActions(me, u(), ST).map((a) => a.key), ['grant', 'expiry', 'revoke', 'reset', 'disable'])
+  assert.deepEqual(rowActions(me, u({ manageable: false }), ST).map((a) => a.key), ['grant', 'expiry', 'revoke'])
+  assert.deepEqual(rowActions(me, u({ status: 'disabled' }), ST).map((a) => a.key), ['expiry', 'revoke', 'reset', 'enable'])
 })
 test('按角色和关键字筛选', () => {
   const list = [u(), u({ id: 2, login: 'op', grants: [{ role: 'operator', station_name: '冷站' }] })]

@@ -38,6 +38,7 @@ export const api = {
   users: (stationId) => req('GET', `/admin/users${stationId ? `?station_id=${stationId}` : ''}`),
   createUser: (b) => req('POST', '/admin/users', b),
   addGrant: (uid, b) => req('POST', `/admin/users/${uid}/grants`, b),
+  updateGrant: (gid, expires_at) => req('PATCH', `/admin/grants/${gid}`, { expires_at }),
   revokeGrant: (gid, confirm) => req('POST', `/admin/grants/${gid}/revoke`, { confirm }),
   setUserStatus: (uid, on, confirm) => req('POST', `/admin/users/${uid}/${on ? 'enable' : 'disable'}`, { confirm }),
   resetPassword: (uid, confirm, password) => req('POST', `/admin/users/${uid}/reset-password`, { confirm, password }),

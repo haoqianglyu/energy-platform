@@ -434,6 +434,12 @@ function usersApi(method, p, body, me) {
     if (m[2] !== 'reset-password') u.status = m[2] === 'disable' ? 'disabled' : 'active'
     return { status: 200, json: { id: u.id, login: u.login } }
   }
+  if ((m = p.match(/^\/admin\/grants\/(\d+)$/)) && method === 'PATCH') {
+    const u = usersDb.list.find((x) => x.grants.some((g) => g.id === +m[1])), g = u?.grants.find((x) => x.id === +m[1])
+    if (!g || !live(g) || self(u) || !canGrantM(me, g.role, g.station_id)) return err(403, 'cannot change this grant')
+    if (body.expires_at && new Date(body.expires_at) <= new Date()) return err(400, 'expires_at: 必须晚于现在（撤销用 revoke）')
+    g.expires_at = body.expires_at; return { status: 200, json: { id: g.id, expires_at: g.expires_at } }
+  }
   if ((m = p.match(/^\/admin\/grants\/(\d+)\/revoke$/)) && method === 'POST') {
     const u = usersDb.list.find((x) => x.grants.some((g) => g.id === +m[1])), g = u?.grants.find((x) => x.id === +m[1])
     if (!g || self(u) || !canGrantM(me, g.role, g.station_id)) return err(403, 'forbidden')
