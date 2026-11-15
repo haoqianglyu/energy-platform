@@ -47,6 +47,7 @@ services:
       - ./deploy/db/init/99b-agent-org.sql:/docker-entrypoint-initdb.d/99b-agent-org.sql:ro   # 代理商层
       - ./deploy/db/init/99c-authz.sql:/docker-entrypoint-initdb.d/99c-authz.sql:ro   # 授权到期 / 归属触发器 / 站码唯一
       - ./deploy/db/init/99d-audit-agent.sql:/docker-entrypoint-initdb.d/99d-audit-agent.sql:ro   # 审计表 / 代理商档案 / 直营
+      - ./deploy/db/init/99e-accounts.sql:/docker-entrypoint-initdb.d/99e-accounts.sql:ro   # 账号与授权
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

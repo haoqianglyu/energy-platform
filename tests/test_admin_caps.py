@@ -144,3 +144,46 @@ class AuditScopeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GrantMatrixTest(unittest.TestCase):
+    """第 8 段：authz.GRANTABLE / can_grant / can_manage_user（纯逻辑；库测试见 tests/test_admin_db.AccountsDbTest）。"""
+    def p(self, stations, scopes, uid=7, login="u", agents=()):
+        from newco import authz
+        return authz.Principal(user={"id": uid, "login": login, "display_name": "U", "tenant_id": "t-demo"},
+                               stations={k: frozenset(v) for k, v in stations.items()},
+                               is_platform_admin="platform_admin" in scopes, agent_ids=frozenset(agents),
+                               scopes=[{"role": r, "tenant_id": "t-demo"} for r in scopes])
+
+    def test_cells(self):
+        sm = self.p({1: {"site_manager"}, 2: {"viewer"}}, ["site_manager", "viewer"])
+        self.assertTrue(sm.can_grant("operator", 1) and sm.can_grant("viewer", 1))
+        self.assertFalse(sm.can_grant("site_manager", 1))       # 管理员授管理员
+        self.assertFalse(sm.can_grant("operator", 2))           # 别的项目（只是巡查员）
+        self.assertFalse(sm.can_grant("tenant_admin", 1) or sm.can_grant("agent_admin", None))
+        ta = self.p({1: {"tenant_admin"}, 3: {"tenant_admin"}}, ["tenant_admin"])
+        self.assertTrue(all(ta.can_grant(r, 3) for r in ("site_manager", "operator", "viewer")))
+        self.assertFalse(ta.can_grant("tenant_admin", 3) or ta.can_grant("site_manager", 9))
+        ag = self.p({5: {"agent_admin"}}, ["agent_admin"], agents=[1])
+        self.assertTrue(ag.can_grant("site_manager", 5))
+        self.assertFalse(ag.can_grant("site_manager", 6) or ag.can_grant("agent_admin", None))   # 代理商甲给乙的站
+        pa = self.p({1: {"platform_admin"}}, ["platform_admin"])
+        self.assertTrue(pa.can_grant("agent_admin", None) and pa.can_grant("viewer", 99))
+        self.assertFalse(pa.can_grant("platform_admin", None) or pa.can_grant("tenant_admin", 1))
+        for r in ("operator", "viewer"):
+            self.assertFalse(self.p({1: {r}}, [r]).can_grant("viewer", 1))
+        demo = self.p({1: {"tenant_admin"}}, ["tenant_admin"], login="demo-admin")   # 只读演示账号
+        self.assertFalse(demo.can_grant("viewer", 1))
+        self.assertIsNone(demo.admin_scope("users", write=True))
+        self.assertEqual(demo.admin_access("users"), "ro")
+
+    def test_manage_user(self):
+        sm = self.p({1: {"site_manager"}}, ["site_manager"])
+        self.assertTrue(sm.can_manage_user(8, [("operator", 1), ("viewer", 1)]))
+        self.assertFalse(sm.can_manage_user(8, [("operator", 1), ("viewer", 2)]))   # 别的项目也有授权
+        self.assertFalse(sm.can_manage_user(8, [("site_manager", 1)]))
+        self.assertFalse(sm.can_manage_user(8, [("operator", None)]))              # 组织 / 租户级授权
+        self.assertFalse(sm.can_manage_user(8, []) or sm.can_manage_user(7, [("viewer", 1)]))   # 无授权 / 自己
+        pa = self.p({1: {"platform_admin"}}, ["platform_admin"])
+        self.assertTrue(pa.can_manage_user(8, [("tenant_admin", None)]))
+        self.assertFalse(pa.can_manage_user(8, [("platform_admin", None)]) or pa.can_manage_user(7, []))

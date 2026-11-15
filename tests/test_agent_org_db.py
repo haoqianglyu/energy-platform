@@ -210,17 +210,20 @@ class AgentOrgDbTest(unittest.TestCase):
         bad = [
             ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, NULL, 'platform_admin')", (pid,)),
             ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'tenant_admin')", (uid,)),
-            ("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, 't-demo', 'operator', %s)",
-             (uid, self.sid["st-demo-02"])),
+            # 第 8 段（99e）起项目角色可插，但必须带 station_id；组织节点 / 整租户级仍不行
+            ("INSERT INTO user_scopes (user_id, tenant_id, role, org_unit_id) "
+             "VALUES (%s, 't-demo', 'operator', (SELECT org_unit_id FROM station WHERE code = 'st-demo-02'))", (uid,)),
+            ("INSERT INTO user_scopes (user_id, tenant_id, role) VALUES (%s, 't-demo', 'viewer')", (uid,)),
         ]
         with self.pool.connection() as c:
             for sql, args in bad:
                 with self.subTest(sql=sql), self.assertRaises(errs.InsufficientPrivilege):
                     c.execute(sql, args)
-            with self.assertRaises(errs.InsufficientPrivilege):   # 列权限：不能设租户 / 改密码 / 改角色
-                c.execute("INSERT INTO users (tenant_id, login, display_name) VALUES ('t-demo', 'zz-test-t', 'x')")
+            # 列权限：第 8 段（99e）起可建租户账号、改密码哈希（应用层判谁能做）；仍不能改登录名 / 租户 / 角色、不能删
             with self.assertRaises(errs.InsufficientPrivilege):
-                c.execute("UPDATE users SET password_hash = 'x' WHERE login = 'admin'")
+                c.execute("UPDATE users SET login = 'x' WHERE login = 'admin'")
+            with self.assertRaises(errs.InsufficientPrivilege):
+                c.execute("UPDATE users SET tenant_id = NULL WHERE login = 'admin'")
             with self.assertRaises(errs.InsufficientPrivilege):
                 c.execute("UPDATE user_scopes SET role = 'platform_admin' WHERE user_id = %s", (uid,))
             with self.assertRaises(errs.InsufficientPrivilege):

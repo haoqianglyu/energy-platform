@@ -17,6 +17,7 @@ POST /api/alarms/{id}/ack         告警确认（记确认时间和确认人）
 POST /api/auth/login              {"username","password"} → 设置会话 cookie；失败 401，限流 429
 POST /api/auth/logout             删除会话、清 cookie
 GET  /api/auth/me                 当前用户名、角色、管辖范围
+POST /api/auth/password           本人改密码 {"old_password","new_password"}；清掉本人其他会话
 GET  /api/sites/{site}/ai/latest|patrols|daily、POST /api/sites/{site}/ai/feedback、GET /api/runs   见 newco/api_ai.py
 
 鉴权：除 /api/auth/login 和 /api/health 外，所有 /api/* 都要有效会话 cookie，否则 401（见 newco/auth.py）。
@@ -184,6 +185,43 @@ def logout(request: Request):
     resp = JSONResponse({"ok": True})
     resp.delete_cookie(auth.COOKIE, path="/", httponly=True, secure=auth.COOKIE_SECURE, samesite="lax")
     return resp
+
+
+class PasswordBody(BaseModel):
+    old_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@app.post("/api/auth/password")
+def change_password(body: PasswordBody, request: Request):
+    """本人改密码（旧密码 + 新密码，至少 8 位）。成功后清掉本人的其他会话，当前会话保留。只读演示账号 403。
+    旧密码错与登录失败共用限流（按账号）。首登强制改密暂不做（决定 4）。"""
+    user = request.state.user
+    if user["login"] in authz.READONLY_LOGINS:
+        raise HTTPException(403, "read-only account")
+    key = ("user", user["login"].lower())
+    wait = limiter.retry_after(key)
+    if wait:
+        return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
+                            headers={"Retry-After": str(wait)})
+    if body.new_password == body.old_password:
+        raise HTTPException(400, "new password must differ")
+    with pool.connection() as c:
+        r = c.execute("SELECT password_hash FROM users WHERE id = %s", (user["id"],)).fetchone()
+    if not auth.verify_password(r[0] if r else None, body.old_password):
+        limiter.fail(key)
+        with pool.connection() as c, c.transaction():
+            audit_mod.audit(c, request, "auth.password", "user", user["id"], {"reason": "bad_old_password"},
+                            result="failed", tenant_id=user.get("tenant_id"))
+        raise HTTPException(400, "old password incorrect")
+    pw_hash = auth.hash_password(body.new_password)
+    with pool.connection() as c, c.transaction():
+        c.execute("UPDATE users SET password_hash = %s WHERE id = %s", (pw_hash, user["id"]))
+        killed = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash <> %s",
+                           (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
+        audit_mod.audit(c, request, "auth.password", "user", user["id"], {"sessions_revoked": killed},
+                        tenant_id=user.get("tenant_id"))
+    return {"ok": True, "sessions_revoked": killed}
 
 
 @app.get("/api/auth/me")
