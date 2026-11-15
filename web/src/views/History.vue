@@ -134,7 +134,7 @@ async function load() {
     await nextTick()
     draw()
   } catch (e) {
-    if (my === gen) { err.value = e.message === 'HTTP 400' ? '时间范围无效（最长 90 天）' : `历史曲线加载失败：${cnErr(e)}`; errRetry.value = e.message === 'HTTP 400' ? null : load }
+    if (my === gen) { err.value = e.message === 'HTTP 400' ? '时间范围无效（最长 3 年）' : `历史曲线加载失败：${cnErr(e)}`; errRetry.value = e.message === 'HTTP 400' ? null : load }
   } finally { if (my === gen) loading.value = false }
 }
 

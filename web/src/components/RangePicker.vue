@@ -36,7 +36,7 @@ function pick(key) {
 function apply() {
   const s = inputToMs(from.value), e = inputToMs(to.value)
   if (!s || !e || e <= s) { errMsg.value = '结束时间要晚于开始时间'; return }
-  if (e - s > 90 * 86400e3) { errMsg.value = '最长 90 天'; return }
+  if (e - s > 1095 * 86400e3) { errMsg.value = '最长 3 年'; return }
   errMsg.value = ''
   open.value = false
   emit('update:modelValue', { key: 'custom', start: s, end: e })
@@ -59,7 +59,7 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
         <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
         <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
         <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
-        <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 90 天</span>
+        <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 3 年</span>
           <Button variant="ghost" size="sm" @click="open = false">取消</Button><Button size="sm" @click="apply">确定</Button></div>
       </PopoverContent>
     </Popover>
@@ -68,12 +68,12 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
       <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-8 min-w-0 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
       <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-8 min-w-0 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
       <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
-      <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 90 天</span>
+      <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 3 年</span>
         <Button variant="ghost" size="sm" @click="open = false">取消</Button><Button size="sm" @click="apply">确定</Button></div>
     </div>
     <Sheet v-if="narrow && !inline" :open="open" @update:open="(v) => { if (!v) open = false }">
       <SheetContent side="bottom" class="ui-scope z-[70] gap-0 rounded-t-xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <SheetHeader class="p-0 pb-3"><SheetTitle>自定义时间范围</SheetTitle><SheetDescription>北京时间 · 最长 90 天</SheetDescription></SheetHeader>
+        <SheetHeader class="p-0 pb-3"><SheetTitle>自定义时间范围</SheetTitle><SheetDescription>北京时间 · 最长 3 年</SheetDescription></SheetHeader>
         <div class="flex flex-col gap-3">
           <label class="flex items-center gap-2 text-sm text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-10 flex-1 font-mono text-base tabular-nums" /></label>
           <label class="flex items-center gap-2 text-sm text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-10 flex-1 font-mono text-base tabular-nums" /></label>
