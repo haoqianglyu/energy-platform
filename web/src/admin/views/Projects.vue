@@ -14,6 +14,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import ApplicationDrawer from '../components/ApplicationDrawer.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
+import LicenseBadge from '../components/LicenseBadge.vue'
+import { LIC_LABEL, LIC_KEYS, licKey } from '../../license.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { pending } from '../pending.js'
@@ -24,7 +26,7 @@ const scope = computed(() => me.value?.caps?.projects?.scope)
 const platform = computed(() => scope.value === 'platform'), agentSide = computed(() => scope.value === 'agent')
 const canApply = computed(() => can('projects', 'rw') && (platform.value || agentSide.value))
 const rows = ref(null), loadErr = ref(''), q = ref('')
-const fStatus = reactive(new Set()), fAgent = reactive(new Set()), fType = reactive(new Set())
+const fStatus = reactive(new Set()), fAgent = reactive(new Set()), fType = reactive(new Set()), fLic = reactive(new Set())
 const drawer = ref(false), change = ref(null)
 
 async function load() { try { rows.value = await api.projects() } catch (e) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = [] } }
@@ -33,6 +35,7 @@ const count = (pred) => (rows.value || []).filter(pred).length
 const facets = computed(() => {
   const r = rows.value || [], out = [
     { key: 'status', label: '状态', set: fStatus, opts: Object.entries(STATUS).map(([v, t]) => ({ v, t, n: count((p) => p.status === v) })) },
+    { key: 'lic', label: '许可', set: fLic, opts: LIC_KEYS.map((v) => ({ v, t: LIC_LABEL[v], n: count((p) => licKey(p.license) === v) })).filter((o) => o.n || fLic.has(o.v)) },
     { key: 'type', label: '站房类型', set: fType, opts: [...new Map(r.map((p) => [p.station_type, p.station_type_name])).entries()].map(([v, t]) => ({ v, t, n: count((p) => p.station_type === v) })) }]
   if (platform.value) out.splice(1, 0, { key: 'agent', label: '代理商', set: fAgent, opts: [...new Map(r.map((p) => [p.agent.id, p.agent.name])).entries()].map(([v, t]) => ({ v, t, n: count((p) => p.agent.id === v) })) })
   return out
@@ -40,12 +43,15 @@ const facets = computed(() => {
 const filtered = computed(() => {
   const k = q.value.trim().toLowerCase()
   return (rows.value || []).filter((p) => (!k || [p.name, p.code, p.tenant.name, p.agent.name, p.address].some((v) => (v || '').toLowerCase().includes(k)))
-    && (!fStatus.size || fStatus.has(p.status)) && (!fAgent.size || fAgent.has(p.agent.id)) && (!fType.size || fType.has(p.station_type)))
+    && (!fStatus.size || fStatus.has(p.status)) && (!fAgent.size || fAgent.has(p.agent.id)) && (!fType.size || fType.has(p.station_type)) && (!fLic.size || fLic.has(licKey(p.license))))
 })
-const anyFilter = computed(() => q.value || fStatus.size || fAgent.size || fType.size)
+const anyFilter = computed(() => q.value || fStatus.size || fAgent.size || fType.size || fLic.size)
+// 站内提醒：列表上方一行，点一下只看该状态（30 天内到期 / 宽限期 / 已停服）
+const remind = computed(() => ['expiring', 'grace', 'suspended'].map((k) => ({ k, n: count((p) => licKey(p.license) === k) })).filter((x) => x.n))
+const only = (k) => { const on = fLic.size === 1 && fLic.has(k); fLic.clear(); if (!on) fLic.add(k) }
 const toggle = (set, v) => (set.has(v) ? set.delete(v) : set.add(v))
 const day = (t) => (t ? t.slice(0, 10) : '—')
-const cols = computed(() => 4 + (agentSide.value ? 0 : 1) + (platform.value || agentSide.value ? 1 : 0) + 1)
+const cols = computed(() => 5 + (agentSide.value ? 0 : 1) + (platform.value || agentSide.value ? 1 : 0) + 1)
 function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (i >= 0) rows.value[i] = { ...rows.value[i], ...p } }
 </script>
 
@@ -97,7 +103,14 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
           <button v-if="fc.set.size" type="button" class="mt-1 w-full border-t px-2 pt-1.5 pb-1 text-center text-sm hover:bg-accent" @click="fc.set.clear()">清除筛选</button>
         </PopoverContent>
       </Popover>
-      <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="q = ''; fStatus.clear(); fAgent.clear(); fType.clear()">重置<X /></Button>
+      <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="q = ''; fStatus.clear(); fAgent.clear(); fType.clear(); fLic.clear()">重置<X /></Button>
+    </div>
+
+    <div v-if="remind.length" class="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" data-testid="license-remind">
+      <span class="text-muted-foreground">年费许可：</span>
+      <button v-for="r in remind" :key="r.k" type="button" :data-testid="`remind-${r.k}`" class="rounded-md px-1.5 py-0.5 underline-offset-4 hover:underline"
+        :class="[{ expiring: 'text-[var(--ui-warning-ink)]', grace: 'text-[color-mix(in_oklab,var(--ui-warning)_45%,var(--ui-destructive))]', suspended: 'text-destructive' }[r.k], fLic.size === 1 && fLic.has(r.k) && 'bg-accent']"
+        @click="only(r.k)">{{ r.n }} 个{{ LIC_LABEL[r.k] }}</button>
     </div>
 
     <div class="overflow-x-auto rounded-lg border">
@@ -105,7 +118,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
         <TableHeader>
           <TableRow>
             <TableHead class="min-w-52">项目</TableHead><TableHead class="min-w-40">客户</TableHead>
-            <TableHead v-if="!agentSide">{{ platform ? '代理商' : '服务商' }}</TableHead><TableHead>站房类型</TableHead><TableHead>状态</TableHead>
+            <TableHead v-if="!agentSide">{{ platform ? '代理商' : '服务商' }}</TableHead><TableHead>站房类型</TableHead><TableHead>状态</TableHead><TableHead>年费许可</TableHead>
             <TableHead v-if="platform || agentSide">创建时间</TableHead><TableHead class="w-10" />
           </TableRow>
         </TableHeader>
@@ -119,6 +132,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
             </TableCell>
             <TableCell class="whitespace-nowrap">{{ p.station_type_name }}</TableCell>
             <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge></TableCell>
+            <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /></TableCell>
             <TableCell v-if="platform || agentSide" class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
             <TableCell @click.stop>
               <DropdownMenu :modal="false">

@@ -12,6 +12,8 @@ import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
+import LicenseCard from '../components/LicenseCard.vue'
+import { refreshPending } from '../pending.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
@@ -72,12 +74,15 @@ const info = computed(() => {
           <dl class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 rounded-lg border p-5 text-sm">
             <template v-for="[k, v, m] in info" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words" :class="m === 'mono' && 'font-mono'">{{ v }}</dd></template>
           </dl>
+          <div class="flex flex-col gap-4">
+          <LicenseCard v-if="can('licenses')" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
           <div v-if="p.application" class="flex flex-col gap-2 rounded-lg border p-5 text-sm" data-testid="project-application">
             <div class="font-medium">报备单 #{{ p.application.id }}</div>
             <p class="text-muted-foreground">{{ p.application.submitted_by_login }} 于 {{ day(p.application.created_at) }} 提交，{{ day(p.application.reviewed_at) }} 通过。</p>
             <ProjectFlags :flags="p.application.flags" />
             <p v-if="p.application.review_comment" class="text-muted-foreground">意见：{{ p.application.review_comment }}</p>
             <Button variant="outline" size="sm" class="mt-1 w-fit" @click="router.push({ path: '/projects/applications', query: { id: p.application.id } })">查看报备单<ArrowUpRight /></Button>
+          </div>
           </div>
         </TabsContent>
 

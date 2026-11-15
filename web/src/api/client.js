@@ -5,6 +5,7 @@
 //     线上构建 → 不回退到模拟数据（避免看到假数据），抛错，页头显示「连接中断」，下一轮轮询自动重试。
 import { ref } from 'vue'
 import { notifyUnauthorized } from '../auth.js'
+import { SUSPENDED_TEXT } from '../license.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const TIMEOUT_MS = 2500
@@ -25,7 +26,12 @@ async function request(path, init = {}) {
   try {
     const res = await fetch(BASE + path, { credentials: 'same-origin', ...init, signal: ctl.signal, headers: { Accept: 'application/json', ...(init.headers || {}) } })
     if (res.status === 401) { notifyUnauthorized(); throw new Unauthorized('HTTP 401') }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    if (!res.ok) {
+      // 402 = 年费许可停服（newco/license.py）：带上 code，页面显示到期说明而不是报错
+      const j = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
+      const code = typeof j?.detail === 'object' ? j.detail.code : null
+      throw Object.assign(new Error(code === 'license_suspended' ? SUSPENDED_TEXT : `HTTP ${res.status}`), { status: res.status, code })
+    }
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()
   } catch (e) {
@@ -46,7 +52,7 @@ async function call(livePath, mockFn, timeoutMs) {
     dataSource.value = 'live'
     return data
   } catch (e) {
-    if (e instanceof Unauthorized) throw e
+    if (e instanceof Unauthorized || e?.status === 402) throw e
     if (!MOCK_ENABLED) { dataSource.value = 'error'; throw e }
     if (dataSource.value !== 'mock') console.info('[api] 后端不可用，改用模拟数据（仅本地开发）：', e.message)
     dataSource.value = 'mock'

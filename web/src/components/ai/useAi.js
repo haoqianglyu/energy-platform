@@ -7,7 +7,7 @@ import { getAiLatest, getAiPatrols } from '../../api/client.js'
 export function useAiLatest(everyMs = 60000) {
   const data = shallowRef(null)
   const patrols = shallowRef(null)     // 今天全部巡检（展开时才拉；今日发现里来自更早巡检的那几条要用）
-  const error = ref('')
+  const error = ref(''), errorCode = ref(null)
   let gen = 0
   async function load() {
     const sid = stationId.value, my = ++gen
@@ -17,8 +17,8 @@ export function useAiLatest(everyMs = 60000) {
       if (my !== gen) return
       if (data.value?.latest?.id !== d.latest?.id) patrols.value = null
       data.value = d
-      error.value = ''
-    } catch (e) { if (my === gen) error.value = e.message }
+      error.value = ''; errorCode.value = null
+    } catch (e) { if (my === gen) { error.value = e.message; errorCode.value = e.code || null } }
   }
   async function loadPatrols() {
     const sid = stationId.value
@@ -28,5 +28,5 @@ export function useAiLatest(everyMs = 60000) {
   watch(stationId, () => { data.value = null; patrols.value = null; load() }, { immediate: true })
   const t = setInterval(load, everyMs)
   onUnmounted(() => { clearInterval(t); gen++ })
-  return { data, patrols, error, load, loadPatrols }
+  return { data, patrols, error, errorCode, load, loadPatrols }
 }
