@@ -296,6 +296,22 @@ class AgentOrgDbTest(unittest.TestCase):
                    (uid["lab"], self.sid["st-demo-02"]))
         self.assertEqual(self.visible("lab"), EXPECT["lab"])
 
+    def test_scope_owner_trigger_locks_user_row(self):
+        """归属触发器对账号行取 FOR SHARE：另一事务正在改该账号（持行锁）时，新增授权必须等它提交，
+        不能读旧租户后交错提交（关口 A Codex 3）。外键只取 KEY SHARE，不会等。"""
+        import psycopg
+        a = psycopg.connect(DSN)            # 事务 A：改账号（不提交）
+        b = psycopg.connect(DSN, autocommit=True)
+        try:
+            a.execute("UPDATE users SET display_name = display_name WHERE login = 'lab'")
+            b.execute("SET lock_timeout = '300ms'")
+            with self.assertRaises(self.psycopg.errors.LockNotAvailable):
+                b.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) "
+                          "SELECT id, 't-demo', 'viewer', %s FROM users WHERE login = 'lab'", (self.sid["st-demo-02"],))
+        finally:
+            a.rollback(); a.close(); b.close()
+        self.assertEqual(self.visible("lab"), EXPECT["lab"])
+
     def test_station_code_global_unique(self):
         ou2, _ = self._other_tenant_station()
         with self.assertRaises(self.psycopg.errors.UniqueViolation):

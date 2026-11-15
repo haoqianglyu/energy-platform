@@ -43,7 +43,8 @@ CREATE OR REPLACE FUNCTION user_scopes_owner_chk() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE ut text; msg text;
 BEGIN
-  SELECT u.tenant_id INTO ut FROM users u WHERE u.id = NEW.user_id;
+  -- FOR SHARE：与并发的「改账号租户」（UPDATE users 取行锁）互斥，防止两个事务各自读到旧租户后交错提交（关口 A Codex 3）
+  SELECT u.tenant_id INTO ut FROM users u WHERE u.id = NEW.user_id FOR SHARE;
   IF NOT FOUND THEN
     RETURN NEW;   -- 账号不存在：交给外键报错
   END IF;

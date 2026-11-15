@@ -61,7 +61,10 @@ esac
 echo "profiles: $PROFILES · 实验台数据源: $LAB_SRC · RESTART_SIM=$RESTART_SIM · 重建: $SERVICES"
 docker compose build
 docker compose up -d --wait db
-sh scripts/migrate.sh && sh scripts/seed-admin.sh && sh scripts/seed-test-users.sh
+# 分成三行：set -e 不管 a && b 链里前面命令的失败，迁移失败时必须停在这里，不能带着缺约束的库重建业务服务（关口 A Codex 1）
+sh scripts/migrate.sh
+sh scripts/seed-admin.sh
+sh scripts/seed-test-users.sh
 # shellcheck disable=SC2086
 docker compose up -d --no-deps $SERVICES
 if [ "$RESTART_SIM" = 1 ]; then docker compose up -d; else docker compose up -d --no-recreate; fi

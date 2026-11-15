@@ -881,7 +881,8 @@ def admin_agents(request: Request):
         sts = c.execute("SELECT s.id, s.code, s.name, s.agent_id, t.name, o.name FROM station s "
                         "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id").fetchall()
         users = c.execute("SELECT us.agent_id, u.login, u.display_name, u.status, u.last_login_at FROM user_scopes us "
-                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' ORDER BY u.id").fetchall()
+                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' "
+                          "AND (us.expires_at IS NULL OR us.expires_at > now()) ORDER BY u.id").fetchall()
     sts.sort(key=lambda r: station_sort_key(r[1], r[0]))
     stations = [{"id": r[0], "code": r[1], "name": r[2], "agent_id": r[3], "tenant": r[4], "org_unit": r[5]} for r in sts]
     out = []
