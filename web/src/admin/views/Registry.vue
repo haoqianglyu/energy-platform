@@ -130,7 +130,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
     </div>
 
     <!-- 状态计数兼筛选：点哪个就筛哪个 -->
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-3" data-testid="asset-counts">
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-3" data-testid="asset-counts">
       <button v-for="k in tiles" :key="k" type="button" :aria-pressed="f.status === k"
         class="ac-stat rounded-lg border bg-card px-4 py-3" :data-ac="TILE[k][3] ? undefined : tone(k)" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
         <div class="flex items-center justify-between gap-2 text-sm" :class="f.status === k ? 'font-medium text-foreground' : 'text-muted-foreground'">
