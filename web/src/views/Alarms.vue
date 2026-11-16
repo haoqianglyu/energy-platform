@@ -48,6 +48,8 @@ const apiParams = (p) => {
   return { ...rest, station_id: sc === 'all' ? 'all' : stationId.value, since: (p.status || 'active') === 'active' ? null : sinceDate(sn || '7') }
 }
 // 游标分页（列表分页规范 §6 第 1、2 项）：服务端排序 / 筛选 / 搜索；默认进行中置顶；跳到日期保持倒序（§3.4，anchorDir=desc）
+// 宽屏自动选中的那一条：不写进地址栏（Fable 建议）。?id= 只表示用户点过 / 键盘选过 / 深链指定的那一条
+let autoId = null
 const list = useServerList({
   mode: 'cursor', url: true, router, route, pageSize: 20, poll: 10000, debounce: { q: 300 },
   filters: { status: 'active', scope: 'current', severity: [], since: '7', q: '' },
@@ -58,7 +60,7 @@ const list = useServerList({
     const r = await getAlarms(apiParams(p))
     if (sid !== stationId.value) return r      // 换站期间旧站的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
     extra.value = { counts: r.counts, stations: r.stations }
-    if (!selId.value && r.items.length && wide.value) selId.value = r.items[0].id
+    if (!selId.value && r.items.length && wide.value) { autoId = r.items[0].id; selId.value = autoId }   // 自动选中只做默认展示，不写 ?id=
     return r
   },
 })
@@ -110,6 +112,7 @@ watch(selId, (id) => {
   loadDetail()
   // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条。
   // 走 list.setQuery：和列表自己的地址栏写入串行，同一 tick 里两边各自 replace 不会用旧 query 互相覆盖
+  if (id != null && id === autoId) return
   list.setQuery({ id })
 })
 onMounted(() => { loadDetail(); timer = setInterval(() => { pollCounts(); if (detail.value?.active) loadDetail() }, 10000) })
@@ -123,6 +126,7 @@ async function edge(d) {
   if (list.items[0]?.id === before) return   // 没翻成（加载中 / 失败回滚）：不动选中
   const a = d > 0 ? list.items[0] : list.items[list.items.length - 1]
   if (!a) return
+  autoId = null
   selId.value = a.id
   nextTick(() => listEl.value?.querySelector(`[data-alarm-rows] [data-row-id="${CSS.escape(String(a.id))}"]`)?.focus())
 }
@@ -140,7 +144,7 @@ const SEL = 'h-8 gap-1.5 px-2.5 text-[13px] max-[600px]:w-full'
 const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/[0.13]'
 const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary [&_svg]:text-current'
 function toggleSev(s) { sevs.value = sevs.value.includes(s) ? sevs.value.filter((x) => x !== s) : [...sevs.value, s] }
-function select(a) { selId.value = a.id }
+function select(a) { autoId = null; selId.value = a.id; list.setQuery({ id: a.id }) }   // 点的正是自动选中那条时 selId 不变、watch 不触发：显式写
 // Sheet 非模态：点列表里的行是切换，不算「点外面关闭」；点页面其它地方才关
 function refocusRow() { listEl.value?.querySelector(`[data-alarm-rows] [aria-current="true"]`)?.focus() }
 function sheetOutside(e) { const t = e.target; if (listEl.value?.contains(t) || t?.closest?.('[data-reka-popper-content-wrapper], [role=listbox], [role=menu]')) e.preventDefault() }

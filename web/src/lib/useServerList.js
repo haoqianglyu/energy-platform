@@ -118,7 +118,7 @@ export function useServerList(opts) {
     }
     sort.value = query.sort || defSort
     const ps = Number(query.page_size)
-    pageSize.value = PAGE_SIZES.includes(ps) || (ps >= 1 && ps <= 100 && Number.isInteger(ps)) ? ps : defSize
+    pageSize.value = PAGE_SIZES.includes(ps) || ps === defSize ? ps : defSize   // 只认分页条给的档位（和本列表默认值）；?page_size=1 这类回落默认
     const pg = Number(query.page)
     page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1   // 第 3 条：不是正整数按 1
     anchor.value = mode === 'cursor' && isDate(query.anchor) ? query.anchor : null
