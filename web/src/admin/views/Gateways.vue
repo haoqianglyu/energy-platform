@@ -24,9 +24,10 @@ const router = useRouter(), route = useRoute()
 const now = ref(Date.now()), meta = ref(null)
 // 服务端页码分页（列表分页规范第 11 项）：状态页签 / 搜索 / 项目 / 排序 / 页码进请求和地址栏（运营概览跳过来带 ?status=offline）。
 // 汇总和页签数量来自 counts：只受可见范围和项目筛选影响，不随状态页签和搜索变
+let gseq = 0   // counts 只认最后一次请求（快速切项目时旧响应不覆盖页签数字）
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', status: '', station_id: '' },
-  fetch: async (p) => { const r = await api.gateways(p); meta.value = { counts: r.counts, stale_s: r.stale_s }; if (!p.station_id) offline.value = r.counts.offline; now.value = Date.now(); return r } })
+  fetch: async (p) => { const my = ++gseq; const r = await api.gateways(p); if (my === gseq) { meta.value = { counts: r.counts, stale_s: r.stale_s }; if (!p.station_id) offline.value = r.counts.offline; now.value = Date.now() } return r } })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const busy = computed(() => list.loading)

@@ -83,7 +83,7 @@ onUnmounted(() => { crumb.value = '' })
 
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
-          <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ projs.total ?? a.project_count ?? '—' }}</Badge></TabsTrigger>
+          <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.project_count ?? projs.total ?? '—' }}</Badge></TabsTrigger>
           <TabsTrigger value="users" data-testid="tab-users">账号 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.user_count }}</Badge></TabsTrigger>
           <TabsTrigger value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
           <TabsTrigger v-if="rw" value="settings" data-testid="tab-settings">设置</TabsTrigger>

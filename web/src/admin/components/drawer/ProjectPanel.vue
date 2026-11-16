@@ -49,7 +49,7 @@ watch(() => p.value?.id, async (id) => {
       </dl>
       <div class="flex flex-wrap gap-2">
         <Button as-child variant="outline" size="sm"><a :href="dashboardUrl(`/?station=${p.id}`)" target="_blank" rel="noopener" data-testid="drawer-dashboard"><MonitorPlay />打开看板</a></Button>
-        <Button v-if="can('devices')" as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { project: p.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
+        <Button v-if="can('devices')" as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { station_id: p.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
       <RecentLogs v-if="can('audit')" :params="{ station_id: p.id }" />
     </template>

@@ -1700,7 +1700,8 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, d.model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
-       s.code AS scode, s.name AS sname, t.name AS tname
+       s.code AS scode, s.name AS sname, t.name AS tname,
+       concat_ws(' ', g.name, d.gateway_id) AS gtext
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id) x"""
 # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
 _DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
@@ -1744,7 +1745,7 @@ def devices_list(request: Request,
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
                 "kind": listing.multi_condition("x.kind", kd_f, args, "f_kind"),
                 "gateway_id": listing.multi_condition("x.gid", gw_f, args, "f_gw"),
-                "q": listing.search_condition(("x.name", "x.code", "x.model", "x.gname", "x.gid"), qv, args)}
+                "q": listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args)}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
                     f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",

@@ -166,6 +166,10 @@ class ListP6DbTest(unittest.TestCase):
             self.assertEqual(self.get("/api/admin/devices", page_size=1, gateway_id=g[0])["total"], g[1])
         self.assertEqual(len(self.get("/api/admin/devices", page_size=100, sort="-last_seen_at")["items"]), min(n, 100))
         self.get("/api/admin/devices", 400, kind="bogus")
+        r = self.su.execute("SELECT d.id, d.code, d.gateway_id FROM device d WHERE d.code IS NOT NULL AND d.gateway_id IS NOT NULL LIMIT 1").fetchone()
+        if r:   # q 按设备编码、网关编号各搜一次（q 曾因列数超限 500）
+            self.assertIn(r[0], [x["id"] for x in self.get("/api/admin/devices", page_size=100, q=r[1].upper())["items"]])
+            self.assertIn(r[0], self.walk("/api/admin/devices", 50, q=r[2]))
 
     # ---------- 站点 brief ----------
     def test_stations_brief(self):

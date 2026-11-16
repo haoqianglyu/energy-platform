@@ -27,9 +27,9 @@ const ST = { fresh: ['数据正常', 'bg-[var(--ui-success)]'], stale: ['没有�
         <dt class="text-muted-foreground">类别</dt><dd>{{ d.kind_name || '—' }}</dd>
         <dt class="text-muted-foreground">型号</dt><dd>{{ d.model || '型号未填' }}</dd>
         <dt class="text-muted-foreground">所属项目</dt>
-        <dd><RouterLink v-if="can('projects')" :to="{ path: '/projects', query: { open: d.project.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ d.project.name }}</RouterLink><span v-else>{{ d.project.name }}</span></dd>
+        <dd><RouterLink v-if="can('projects')" :to="`/projects/${d.project.id}`" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ d.project.name }}</RouterLink><span v-else>{{ d.project.name }}</span></dd>
         <dt class="text-muted-foreground">所属网关</dt>
-        <dd><template v-if="d.gateway"><RouterLink v-if="can('gateways')" :to="{ path: '/gateways', query: { open: d.gateway.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-gateway">{{ d.gateway.name }}</RouterLink><span v-else>{{ d.gateway.name }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
+        <dd><template v-if="d.gateway"><RouterLink v-if="can('gateways')" :to="{ path: '/gateways', query: { q: d.gateway.id, open: d.gateway.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-gateway">{{ d.gateway.name }}</RouterLink><span v-else>{{ d.gateway.name }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
         <dt class="text-muted-foreground">测点</dt><dd class="tabular-nums">{{ d.points ? `${d.points} 个` : '无测点' }}</dd>
         <dt class="text-muted-foreground">最近上报</dt>
         <dd><template v-if="d.last_data_at">{{ ago(d.last_data_at, now) }}<div class="text-xs tabular-nums text-muted-foreground">{{ stamp(d.last_data_at) }}</div></template><span v-else class="text-muted-foreground">{{ d.points ? '7 天内没有数据' : '—' }}</span></dd>

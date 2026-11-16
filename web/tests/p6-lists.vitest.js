@@ -98,10 +98,10 @@ describe('设备台账', () => {
 })
 
 describe('代理商详情 · 项目页签', () => {
-  test('按 agent_id 服务端分页（每页 10），徽标用 total，搜索发请求', async () => {
+  test('按 agent_id 服务端分页（每页 10），徽标用 project_count（搜索时不变），搜索发请求', async () => {
     const { w } = await setup('/agents/9')
     expect(api.projects.mock.calls[0][0]).toMatchObject({ agent_id: '9', page: 1, page_size: 10 })
-    expect(w.find('[data-testid="tab-projects"]').text()).toContain('45')
+    expect(w.find('[data-testid="tab-projects"]').text()).toContain('12')
     expect(w.findAll('[data-testid^="agent-project-st-"]').length).toBe(10)
     await w.find('[data-testid="agent-project-search"]').setValue('二号'); await new Promise((r) => setTimeout(r, 350)); await settle()
     expect(last(api.projects)).toMatchObject({ agent_id: '9', q: '二号', page: 1 })
