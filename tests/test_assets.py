@@ -178,10 +178,10 @@ class AssetsDbTest(unittest.TestCase):
         mine, other, stock = self.new(), self.new(), self.new()
         self.req("platform-admin", "POST", "/api/admin/assets/allocate", json={"asset_ids": [mine["id"]], "agent_id": self.agent_a, "confirm": True})
         self.req("platform-admin", "POST", "/api/admin/assets/allocate", json={"asset_ids": [other["id"]], "agent_id": self.agent_b, "confirm": True})
-        seen = {a["id"] for a in self.req("agent_demo", "GET", "/api/admin/assets", params={"limit": 500, "q": "zz-"}).json()["assets"]}
+        seen = {a["id"] for a in self.req("agent_demo", "GET", "/api/admin/assets", params={"page_size": 100, "q": "zz-"}).json()["items"]}
         self.assertIn(mine["id"], seen)
         self.assertFalse({other["id"], stock["id"]} & seen)
-        allv = self.req("agent_demo", "GET", "/api/admin/assets", params={"limit": 500}).json()["assets"]
+        allv = self.req("agent_demo", "GET", "/api/admin/assets", params={"page_size": 100}).json()["items"]
         self.assertTrue(all(a["agent"] and a["agent"]["id"] == self.agent_a for a in allv))
         for path in (f"/api/admin/assets/{other['id']}", f"/api/admin/assets/{stock['id']}"):
             self.assertEqual(self.req("agent_demo", "GET", path).status_code, 404)
@@ -207,11 +207,11 @@ class AssetsDbTest(unittest.TestCase):
                     self.assertEqual(self.req(who, "POST", f"/api/admin/assets/{mine['id']}/repair", json={}).status_code, 403)
 
     def test_online_filter_and_draft_model(self):
-        on = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "online", "limit": 500}).json()["assets"]
-        off = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "offline", "limit": 500}).json()["assets"]
+        on = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "online", "page_size": 100}).json()["items"]
+        off = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "offline", "page_size": 100}).json()["items"]
         self.assertTrue(all(a["online"] is True for a in on) and all(a["online"] is False for a in off))
         self.assertTrue(all(a["status"] == "installed" for a in on + off))
-        stock = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "in_stock", "limit": 5}).json()["assets"]
+        stock = self.req("platform-admin", "GET", "/api/admin/assets", params={"status": "in_stock", "page_size": 5}).json()["items"]
         self.assertTrue(all(a["online"] is None for a in stock))
         draft = self.su.execute("SELECT id FROM device_model WHERE status = 'draft' LIMIT 1").fetchone()
         if draft:

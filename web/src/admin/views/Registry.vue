@@ -38,15 +38,17 @@ let seq = 0
 async function load() {
   const my = ++seq
   try {
-    const r = await api.assets({ status: f.status || null, category: f.category || null, agent_id: f.agent_id, batch_id: f.batch_id, q: f.q.trim() || null, limit: PAGE, offset: (page.value - 1) * PAGE })
+    const r = await api.assets({ status: f.status || null, category: f.category || null, agent_id: f.agent_id, batch_id: f.batch_id, q: f.q.trim() || null, page: page.value, page_size: PAGE })
     if (my !== seq) return
-    rows.value = r.assets; total.value = r.total; now.value = Date.now(); loadErr.value = ''
+    rows.value = r.items; total.value = r.total; now.value = Date.now(); loadErr.value = ''
   } catch (e) { if (my === seq) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = []; total.value = 0 } }
 }
 async function loadCounts() {
+  // 生命周期状态的数量一次 facets 拿到（规范 §3.6）；「在线」是算出来的，单独取 total
   const ks = tiles.value
-  const rs = await Promise.all(ks.map((s) => api.assets({ status: s, limit: 1 }).then((r) => r.total).catch(() => null)))
-  counts.value = Object.fromEntries(ks.map((k, i) => [k, rs[i]]))
+  const [fc, on] = await Promise.all([api.assets({ facets: 'status', page_size: 1 }).then((r) => r.facets?.status || {}).catch(() => null),
+    api.assets({ status: 'online', page_size: 1 }).then((r) => r.total).catch(() => null)])
+  counts.value = Object.fromEntries(ks.map((k) => [k, k === 'online' ? on : (fc ? fc[k] || 0 : null)]))
 }
 onMounted(async () => {
   load(); loadCounts()

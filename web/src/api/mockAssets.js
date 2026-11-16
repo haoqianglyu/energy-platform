@@ -70,8 +70,15 @@ export function assetsApi(method, p, q, body, me, agents) {
     else if (st) l = l.filter((a) => a.status === st)
     for (const [k, f] of [['category', (a) => a.category.code], ['brand_id', (a) => String(a.brand.id)], ['model_id', (a) => String(a.model.id)], ['agent_id', (a) => String(a.agent?.id)], ['batch_id', (a) => String(a.batch_id)]]) if (g(k)) l = l.filter((a) => f(a) === g(k))
     if (kw) l = l.filter((a) => a.sn.toLowerCase().includes(kw) || a.asset_code.toLowerCase().includes(kw))
-    const off = +(g('offset') || 0), lim = +(g('limit') || 100)
-    return ok({ assets: l.slice(off, off + lim).map(out), total: l.length })
+    // 页码分页，形状同接口（列表分页规范 §3.2）；facets=status 不应用 status 自己的筛选
+    const size = Math.min(+(g('page_size') || g('limit') || 20), 100), page = +(g('page') || 0) || Math.floor(+(g('offset') || 0) / size) + 1
+    const res = { items: l.slice((page - 1) * size, page * size).map(out), page, page_size: size, total: l.length }
+    if ((g('facets') || '').split(',').includes('status')) {
+      const fs = {}
+      for (const a of db.list.filter((a) => visible(me, a))) fs[a.status] = (fs[a.status] || 0) + 1
+      res.facets = { status: fs }
+    }
+    return ok(res)
   }
   if ((m = p.match(/^\/admin\/assets\/(\d+)$/)) && method === 'GET') {
     const a = db.list.find((x) => x.id === +m[1]); if (!a || !visible(me, a)) return err(404, '设备不存在或不在你的范围内')
@@ -97,8 +104,8 @@ export function assetsApi(method, p, q, body, me, agents) {
   if (p === '/admin/assets/import' && method === 'POST') {
     const x = onlyPlat(); if (x) return x
     if (body.rows.length > 2000) return err(422, 'rows: 最多 2000 行')
-    const ms = models(), brands = modelsApi('GET', '/admin/models/brands', null, null, PLAT).json.brands
-    const cats = modelsApi('GET', '/admin/models/categories', null, null, PLAT).json.categories
+    const ms = models(), brands = modelsApi('GET', '/admin/models/brands', null, null, PLAT).json.items
+    const cats = modelsApi('GET', '/admin/models/categories', null, null, PLAT).json.items
     const errs = [], seen = new Map(), hit = []
     body.rows.forEach((r, i) => {
       const n = i + 1, e = (field, message) => errs.push({ row: n, field, message })

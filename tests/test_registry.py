@@ -316,8 +316,8 @@ class RegistryDbTest(unittest.TestCase):
         self.assertEqual(r, [])
         # 计数和详情同一可见条件（关口 E Codex 建议）：类别 / 品牌 model_count = 代理商列表里看得见的型号数；用法 / 版本数 = 详情里的
         ms = self.req("agent_demo", "GET", "/api/admin/models").json()["models"]
-        for path, key, field in (("/api/admin/models/categories", "categories", "category_code"),
-                                 ("/api/admin/models/brands", "brands", "brand_id")):
+        for path, key, field in (("/api/admin/models/categories", "items", "category_code"),
+                                 ("/api/admin/models/brands", "items", "brand_id")):
             for x in self.req("agent_demo", "GET", path).json()[key]:
                 with self.subTest(path=path, x=x.get("code")):
                     ident = x["code"] if field == "category_code" else x["id"]

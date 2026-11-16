@@ -13,3 +13,6 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_log_at_id_idx ON audit_log (at DES
 CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_log_station_at_idx ON audit_log (station_id, at DESC, id DESC);
 CREATE INDEX CONCURRENTLY IF NOT EXISTS audit_log_actor_at_idx ON audit_log (actor_id, at DESC, id DESC);
 DROP INDEX CONCURRENTLY IF EXISTS audit_log_at_idx;
+
+-- P4 设备库默认排序（录入时间倒序，再按 id 倒序）
+CREATE INDEX CONCURRENTLY IF NOT EXISTS device_asset_created_idx ON device_asset (created_at DESC, id DESC);

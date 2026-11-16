@@ -75,8 +75,8 @@ class CategoryOut(BaseModel):
 
 
 class CategoriesOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"categories": CategoryOut.model_config["json_schema_extra"]["examples"]}]})
-    categories: list[CategoryOut] = _F("类别，按排序")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": CategoryOut.model_config["json_schema_extra"]["examples"]}]})
+    items: list[CategoryOut] = _F("类别，按排序（字典，不分页）")
 
 
 class CategoryBody(BaseModel):
@@ -114,8 +114,8 @@ class BrandOut(BaseModel):
 
 
 class BrandsOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"brands": BrandOut.model_config["json_schema_extra"]["examples"]}]})
-    brands: list[BrandOut] = _F("品牌，按编码")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": BrandOut.model_config["json_schema_extra"]["examples"]}]})
+    items: list[BrandOut] = _F("品牌，按编码（字典，不分页）")
 
 
 class BrandBody(BaseModel):
@@ -344,7 +344,7 @@ def categories_list(request: Request):
     with A.pool.connection() as c:
         sc = _scope(c, request)
         rows = c.execute(CAT_SQL + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code", {"full": _full(sc)}).fetchall()
-    return {"categories": [dict(zip(_CAT_COLS, r)) for r in rows]}
+    return {"items": [dict(zip(_CAT_COLS, r)) for r in rows]}
 
 
 @router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
@@ -354,7 +354,7 @@ def brands_list(request: Request):
     with A.pool.connection() as c:
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code", {"full": _full(sc)}).fetchall()
-    return {"brands": [dict(zip(_BRAND_COLS, r)) for r in rows]}
+    return {"items": [dict(zip(_BRAND_COLS, r)) for r in rows]}
 
 
 @router.get("/api/admin/models", tags=[T.MODELS], response_model=ModelsOut, summary="型号列表",

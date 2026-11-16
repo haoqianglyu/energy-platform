@@ -137,7 +137,7 @@ export function modelsApi(method, p, q, body, me) {
   if (method !== 'GET' && !full) return err(403, 'forbidden')
   let m
   if (p === '/admin/models/categories') {
-    if (method === 'GET') return ok({ categories: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map(catOut) })
+    if (method === 'GET') return ok({ items: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map(catOut) })
     if (!/^[a-z][a-z0-9_]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 下划线，2–40 位')
     if (cat(body.code)) return err(409, `类别编码 ${body.code} 已存在`)
     const c = { group_name: '', legacy_kind: 'other', sort: 0, ...body, status: 'active' }; db.categories.push(c); return ok(catOut(c), 201)
@@ -150,7 +150,7 @@ export function modelsApi(method, p, q, body, me) {
     Object.assign(c, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(catOut(c))
   }
   if (p === '/admin/models/brands') {
-    if (method === 'GET') return ok({ brands: db.brands.filter((b) => full || b.status === 'active').sort((a, b) => a.code.localeCompare(b.code)).map(brandOut) })
+    if (method === 'GET') return ok({ items: db.brands.filter((b) => full || b.status === 'active').sort((a, b) => a.code.localeCompare(b.code)).map(brandOut) })
     if (!/^[a-z][a-z0-9_-]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位')
     const d = brandDup([body.code, body.name, ...(body.aliases || [])]); if (d) return err(409, d)
     const b = { id: ++db.seq.brand, code: body.code, name: body.name, aliases: body.aliases || [], status: 'active' }; db.brands.push(b); return ok(brandOut(b), 201)

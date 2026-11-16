@@ -98,9 +98,13 @@ class AssetOut(BaseModel):
 
 
 class AssetsOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"assets": [_ASSET_EX], "total": 1}]})
-    assets: list[AssetOut] = _F("设备（按登记时间倒序，分页）")
-    total: int = _F("筛选后的总数")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [_ASSET_EX], "page": 1, "page_size": 20, "total": 1,
+                                                              "facets": {"status": {"installed": 1}}}]})
+    items: list[AssetOut] = _F("设备（本页）")
+    page: int = _F("当前页码，从 1 开始")
+    page_size: int = _F("每页条数")
+    total: int = _F("筛选后的总数（精确；翻到超出末尾时照样是真实总数）")
+    facets: dict[str, dict[str, int]] | None = Field(None, description="只在请求带 facets 时出现：维度 → 取值 → 条数")
 
 
 class EventOut(BaseModel):
@@ -314,8 +318,33 @@ UNIQUE_MSG = {"device_asset_model_id_sn_key": "同一型号下这个 SN 已登�
 
 
 # ---------- 读 ----------
-@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut, summary="设备库列表",
-            responses=_errs((400, "筛选参数取值不对")), openapi_extra=_doc())
+ASSET_FROM = ("device_asset a JOIN device_model m ON m.id = a.model_id JOIN device_category c ON c.code = m.category_code "
+              "JOIN device_brand b ON b.id = m.brand_id")
+# 在线 / 离线筛选：在线是算出来的，只能把整段 ASSET_SQL 包一层再筛；前面补几列不重名的排序列。
+_ONLINE_SQL = ASSET_SQL.replace("SELECT ", "SELECT a.id AS _aid, a.created_at AS _created_at, a.asset_code AS _asset_code, "
+                                "a.sn AS _sn, a.warranty_until AS _warranty_until, ", 1)
+_SORT_COLS = (("asset_code", "str"), ("sn", "str"), ("warranty_until", "str"))
+ASSET_SORT_DEFAULT = "-created_at"
+ASSET_FACETS = ("status", "category")
+
+
+def _asset_sorts(pre: str, idcol: str) -> listing.Sorts:
+    """pre = 列前缀（"a." 直接查；"x._" 在线筛选的外层）。warranty_until 可空，空值排在最后，再按 id 定序。"""
+    out: listing.Sorts = {"-created_at": (listing.SortKey(f"{pre}created_at", True, "time"), listing.SortKey(idcol, True))}
+    for name, kind in _SORT_COLS:
+        expr = f"{pre}{name}"
+        for desc in (False, True):
+            e = f"({expr} IS NULL), {expr}" if name == "warranty_until" else expr
+            out[("-" if desc else "") + name] = (listing.SortKey(e, desc, kind), listing.SortKey(idcol, desc))
+    return out
+
+
+ASSET_SORTS = _asset_sorts("a.", "a.id")
+ASSET_SORTS_ONLINE = _asset_sorts("x._", "x._aid")
+
+
+@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut, response_model_exclude_none=True,
+            summary="设备库列表", responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def assets_list(request: Request,
                 status: str | None = Query(None, description="in_stock / allocated / installed / repair / scrapped，"
                                                               "或运行状态 online / offline（只在已安装里算）"),
@@ -325,32 +354,58 @@ def assets_list(request: Request,
                 agent_id: int | None = Query(None, description="代理商 id（平台管理员用；代理商只看得到自己的）"),
                 batch_id: int | None = Query(None, description="导入批次 id"),
                 q: str | None = Query(None, max_length=80, description="SN 或资产编码（包含匹配，不分大小写）"),
-                limit: int = Query(100, ge=1, le=500, description="每页条数"),
-                offset: int = Query(0, ge=0, description="偏移")):
-    """设备库：一行一台实物。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。
-    「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。"""
+                sort: str | None = Query(None, description="排序：-created_at（默认，录入时间倒序）、asset_code、sn、warranty_until，"
+                                                            "前加 - 为倒序"),
+                facets: str | None = Query(None, description="要计数的维度，逗号分隔：status（5 个生命周期状态）、category。"
+                                                              "每个维度不应用自己的筛选"),
+                page: int | None = Query(None, ge=1, le=listing.PAGE_MAX, description="页码，从 1 开始。超过最后一页返回空 items 和真实 total"),
+                page_size: int | None = Query(None, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
+                limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="已废弃，page_size 的别名；超过 100 按 100"),
+                offset: int | None = Query(None, ge=0, deprecated=True, description="已废弃；没传 page 时按 offset ÷ 每页条数 换算页码")):
+    """设备库：一行一台实物，页码分页。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。
+    「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。
+    在线状态只对当前页的行计算；按 online / offline 筛选时要先给符合其他条件的所有已安装设备算一遍，成本随已安装数增长。"""
     if status is not None and status not in (*STATUSES, "online", "offline"):
-        raise ApiError(400, "status: in_stock / allocated / installed / repair / scrapped / online / offline", "bad_request")
+        raise ApiError(400, "status: in_stock / allocated / installed / repair / scrapped / online / offline", "invalid_filter")
+    online = status in ("online", "offline")
+    sname = listing.parse_sort(sort, ASSET_SORTS, ASSET_SORT_DEFAULT)
+    wanted = listing.parse_facets(facets, ASSET_FACETS)
+    ps = page_size or min(limit or listing.PAGE_SIZE_DEFAULT, listing.PAGE_SIZE_MAX)
+    params = listing.PageParams(page or ((offset or 0) // ps + 1), ps)
+    q = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        cond, args = [], {"win": ONLINE_WINDOW_S}
-        _vis(sc, cond, args)
-        for col, v in (("a.status", status if status in STATUSES else None), ("c.code", category), ("b.id", brand_id),
-                       ("m.id", model_id), ("a.agent_id", agent_id), ("a.batch_id", batch_id)):
+        base, args = [], {"win": ONLINE_WINDOW_S}
+        _vis(sc, base, args)
+        filt: dict[str, str | None] = {}
+        for dim, col, v in (("status", "a.status", status if status in STATUSES else None), ("category", "c.code", category),
+                            ("brand", "b.id", brand_id), ("model", "m.id", model_id), ("agent", "a.agent_id", agent_id),
+                            ("batch", "a.batch_id", batch_id)):
             if v is not None:
-                k = col.replace(".", "_")
-                cond.append(f"{col} = %({k})s")
-                args[k] = v
-        if status in ("online", "offline"):
-            cond.append("a.status = 'installed'")
-        if q:
-            cond.append("(a.sn ILIKE %(q)s OR a.asset_code ILIKE %(q)s)")
-            args["q"] = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        sql = ASSET_SQL + (" WHERE " + " AND ".join(cond) if cond else "")
-        outer = {"online": " WHERE online", "offline": " WHERE NOT online"}.get(status, "")
-        rows = c.execute(f"SELECT *, count(*) OVER () FROM ({sql}) x{outer} ORDER BY 26 DESC, 1 DESC "
-                         "LIMIT %(limit)s OFFSET %(offset)s", {**args, "limit": limit, "offset": offset}).fetchall()
-    return {"assets": [_row(r) for r in rows], "total": rows[0][-1] if rows else 0}
+                args[f"f_{dim}"] = v
+                filt[dim] = f"{col} = %(f_{dim})s"
+        if online:
+            filt["status"] = "a.status = 'installed'"
+        sq = listing.search_condition(("a.sn", "a.asset_code"), q, args)
+        if sq:
+            filt["q"] = sq
+        conds = [*base, *filt.values()]
+        if online:
+            inner = _ONLINE_SQL + listing._where(conds)
+            res = listing.fetch_page(c, cols="x._aid", from_sql=f"({inner}) x", conds=["x.online" if status == "online" else "NOT x.online"],
+                                     args=args, keys=ASSET_SORTS_ONLINE[sname], params=params, row=lambda r: r[0])
+        else:
+            res = listing.fetch_page(c, cols="a.id", from_sql=ASSET_FROM, conds=conds, args=args, keys=ASSET_SORTS[sname],
+                                     params=params, row=lambda r: r[0])
+        ids = res["items"]
+        rows = {}
+        if ids:
+            rows = {r[0]: _row(r) for r in c.execute(ASSET_SQL + " WHERE a.id = ANY(%(ids)s)", {"ids": ids, "win": ONLINE_WINDOW_S})}
+        res["items"] = [rows[i] for i in ids if i in rows]
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql=ASSET_FROM, base=base, filters=filt,
+                                                 dims={"status": "a.status", "category": "c.code"}, wanted=wanted, args=args)
+    return res
 
 
 EVENT_SORTS: listing.Sorts = {
