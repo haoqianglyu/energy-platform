@@ -266,7 +266,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
     </div>
 
     <div class="grid grid-cols-[290px_minmax(0,1fr)] items-start gap-4 max-[1100px]:grid-cols-1">
-      <section :class="cn(CARD, 'sticky top-4 p-4 max-[1100px]:hidden')" aria-label="测点">
+      <section :class="cn(CARD, 'kd-sticky-aside p-4 max-[1100px]:hidden')" aria-label="测点">
         <div class="mb-3 flex items-baseline gap-2"><h2 class="text-[15px] font-semibold">测点</h2><span class="text-xs text-muted-foreground">已选 {{ selected.length }} / 6 · 最多 2 种单位</span></div>
         <Input v-model="search" placeholder="搜索测点 / 设备" aria-label="搜索测点" class="h-8 text-base sm:text-[13px]" />
         <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1">

@@ -411,3 +411,23 @@
 /* 手机上页面若有横向溢出，iOS Safari 会整体左移，侧栏贴边被切（技术负责人截图）：管理平台和看板都不允许横向滚动 */
 /* 只设 body：body 的 overflow 会传到视口；html 保持 visible，reka 打开弹层时给 body 写的 overflow:hidden 才能锁住背景滚动（fable 复审） */
 body { overflow-x: clip; }
+
+/* 跟随视口的侧栏（告警详情 / 总览右栏 / 历史选点栏 / 报告左导航）：sticky 顶到「顶栏实际高度 + 16px」，最高一屏、超出内部滚动。
+   --kd-topbar-h = 滚动时仍固定在视口顶部的顶栏高度。实测 AppHeader（h-14 = 56px）在文档流里随页面滚走、不 sticky，
+   所以是 0；以后顶栏改 sticky，只改这一个变量。默认 ≤ 1100 侧栏堆叠时取消 sticky；data-stack="900" 的（报告左导航）到 ≤ 900 才取消。 */
+:root { --kd-topbar-h: 0px; }
+.kd-sticky-aside {
+  --kd-aside-top: calc(var(--kd-topbar-h) + 16px);
+  position: sticky; top: var(--kd-aside-top);
+  max-height: calc(100vh - var(--kd-aside-top) - 16px); max-height: calc(100dvh - var(--kd-aside-top) - 16px);
+  overflow-y: auto; scrollbar-width: thin;
+}
+@media (max-width: 1100px) { .kd-sticky-aside:not([data-stack="900"]) { position: static; max-height: none; overflow: visible; } }
+@media (max-width: 900px) { .kd-sticky-aside[data-stack="900"] { position: static; max-height: none; overflow: visible; } }
+@media print { .kd-sticky-aside { position: static; max-height: none; overflow: visible; } }
+/* 表格贴右的操作列（告警表「确认」）：sticky + 实底色，行 hover / 选中时叠同样的浅色，横滚时不透出下面的列 */
+.kd-sticky-end { position: sticky; right: 0; background-color: var(--color-card); background-image: linear-gradient(var(--kd-row-tint, transparent), var(--kd-row-tint, transparent)); }
+/* 实底色会盖住行的 focus 外框：聚焦行在贴右单元格上用 inset 阴影把上 / 下 / 右三条边补回来 */
+tr:focus-visible > .kd-sticky-end { box-shadow: inset 0 2px 0 var(--series-1), inset 0 -2px 0 var(--series-1), inset -2px 0 0 var(--series-1); }
+tr:hover > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 50%, transparent); }
+tr[data-state="selected"] > .kd-sticky-end, tr[aria-current="true"] > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 70%, transparent); }

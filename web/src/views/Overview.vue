@@ -385,7 +385,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         </section>
       </div>
 
-      <div class="flex min-w-0 flex-col gap-4 max-[600px]:gap-3">
+      <div class="kd-sticky-aside flex min-w-0 flex-col gap-4 max-[600px]:gap-3">
         <!-- 场景站（冷站）诊断发现：api 下发 -->
         <section v-if="sc" :class="CARD">
           <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
