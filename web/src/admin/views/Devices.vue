@@ -57,7 +57,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
       <Card v-for="c in [{ k: '设备', v: rows?.length, icon: Cpu, tone: 'device', sub: `${new Set((rows || []).map((d) => d.project.id)).size} 个项目` },
         { k: '测点', v: points, icon: Gauge, sub: '已配置的采集点' },
         { k: '数据正常', v: count((d) => fresh(d) === 'fresh'), icon: Activity, tone: 'success', st: 1, sub: '5 分钟内有数据' },
-        { k: '没有新数据', v: count((d) => d.points && fresh(d) !== 'fresh'), icon: CircleOff, tone: 'warning', st: 1, sub: '有测点但 5 分钟内没有数据' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
+        { k: '没有新数据', v: count((d) => d.points && fresh(d) !== 'fresh'), icon: CircleOff, tone: 'warning', st: 1, sub: '有测点但 5 分钟内没有数据' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="!c.tone ? undefined : !c.st || (rows && c.v) ? c.tone : 'none'">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>

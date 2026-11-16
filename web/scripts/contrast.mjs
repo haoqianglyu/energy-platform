@@ -68,6 +68,8 @@ export const PAIRS = [
   ['title-icon-fg', 'title-icon-bg', 3], ['title-icon-bg', 'background', 3, ['light', 'warm']],
   // 浅色侧栏选中改青底青字
   ['sidebar-accent-foreground', 'sidebar-accent', 4.5],
+  // 豁免：数量为 0 的状态统计卡顶部色条用 border 灰（对卡片约 1.2:1），不进表。它是装饰性占位：数量、标签都是文字，
+  // 色条不承载信息，1.4.11 不要求 3:1；和卡片边框同色，正是要它「不像一种状态」（加色稿 tokens.md §1 / §3，2026-11-15）
   // 对象色：细色条对卡片、图标对图标块（soft 透明的叠在卡片上算）
   ...['agent', 'project', 'account', 'device', 'gateway', 'alarm'].flatMap((o) => [[`obj-${o}`, 'card', 3], [`obj-${o}`, `obj-${o}-soft`, 3]]),
 ]

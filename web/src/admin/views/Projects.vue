@@ -89,7 +89,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <Card v-for="c in [{ k: '项目', v: rows?.length, icon: FolderClosed, tone: 'project', sub: platform ? `${new Set((rows || []).map((p) => p.agent.id)).size} 个代理商` : '可见范围内' },
         { k: '运行', v: count((p) => p.status === 'online'), icon: Activity, tone: 'success', st: 1, sub: '近 30 秒有数据' }, { k: '离线', v: count((p) => p.status === 'offline'), icon: WifiOff, tone: 'destructive', st: 1, sub: '网关已接入但无数据' },
-        { k: '接入中', v: count((p) => p.status === 'pending'), icon: Cable, tone: 'warning', st: 1, sub: '已建站，网关未接通' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
+        { k: '接入中', v: count((p) => p.status === 'pending'), icon: Cable, tone: 'warning', st: 1, sub: '已建站，网关未接通' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="!c.tone ? undefined : !c.st || (rows && c.v) ? c.tone : 'none'">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
