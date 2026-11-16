@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import AuditTable from '../components/AuditTable.vue'
-import DatePicker from '@/components/form/DatePicker.vue'
+import DateRangePicker from '@/components/form/DateRangePicker.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 
@@ -59,6 +59,10 @@ onMounted(async () => {
 const stationNames = computed(() => Object.fromEntries(stations.value.map((s) => [s.id, s.name])))
 const anyFilter = computed(() => f.value.range !== '30d' || f.value.category || f.value.result || f.value.actor || f.value.project || f.value.agent)
 function reset() { actorInput.value = ''; f.value = { range: '30d', from: '', to: '', category: '', result: '', actor: '', project: '', agent: '' } }
+// 自定义范围：一个范围选择器；刚切到「自定义」且还没选过日期时直接展开日历
+const custom = computed({ get: () => ({ from: f.value.from, to: f.value.to }), set: (v) => { f.value.from = v.from; f.value.to = v.to } })
+const rangeOpen = ref(false)
+function pickRange(k) { f.value.range = k; if (k === 'custom' && !f.value.from && !f.value.to) rangeOpen.value = true }
 const ALL = '__all'
 const sel = (k) => computed({ get: () => f.value[k] || ALL, set: (v) => { f.value[k] = v === ALL ? '' : String(v) } })
 const cat = sel('category'), res = sel('result'), proj = sel('project'), ag = sel('agent')
@@ -86,12 +90,9 @@ async function doExport() {
       <div class="flex flex-wrap items-center gap-2">
         <div class="inline-flex h-9 items-center rounded-md border p-0.5" role="group" aria-label="时间范围">
           <button v-for="[k, label] in RANGES" :key="k" type="button" class="h-full rounded px-2.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
-            :class="f.range === k && 'bg-muted font-medium text-foreground'" :aria-pressed="f.range === k" :data-testid="`logs-range-${k}`" @click="f.range = k">{{ label }}</button>
+            :class="f.range === k && 'bg-muted font-medium text-foreground'" :aria-pressed="f.range === k" :data-testid="`logs-range-${k}`" @click="pickRange(k)">{{ label }}</button>
         </div>
-        <template v-if="f.range === 'custom'">
-          <DatePicker v-model="f.from" clearable :max="f.to || undefined" placeholder="开始日期" class="w-[9.5rem]" aria-label="开始日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-from" /><span class="text-sm text-muted-foreground">至</span>
-          <DatePicker v-model="f.to" clearable :min="f.from || undefined" placeholder="结束日期" class="w-[9.5rem]" aria-label="结束日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-to" />
-        </template>
+        <DateRangePicker v-if="f.range === 'custom'" v-model="custom" v-model:open="rangeOpen" :max="bjToday()" aria-label="自定义日期范围" data-testid="logs-from" />
       </div>
       <div class="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
         <div class="relative col-span-2 w-full sm:w-56">
