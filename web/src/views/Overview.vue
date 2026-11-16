@@ -172,6 +172,8 @@ const dateText = computed(() => {
 const sc = computed(() => o.value?.scene || null)
 const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
 // 类别色只点在 KPI 图标上（暖色 / 深色；冷浅色仍是 muted），数字不染色
+// 加色稿 §5：告警 / 在线设备的图标和管理平台同一对象色；告警数字保持正文色，级别看状态徽标
+const KOBJ = { 告警: 'alarm', 在线设备: 'device' }
 const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure' }
 const ICON = {
   今日用电: Zap, 今日启停: Power, 运行率: Activity, 比功率: Gauge, 加载率: Percent, 在线设备: Server, 告警: TriangleAlert,
@@ -332,11 +334,11 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
         <div class="flex items-center justify-between gap-2 text-[13px] font-medium">
           <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ k.label }}</span><Est v-if="k.est" />
             <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success-ink' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
-          <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : KCAT[k.label] ? '' : 'text-muted-foreground')" :style="!k.alert && KCAT[k.label] ? { color: `var(--ui-kpi-icon-${KCAT[k.label]})` } : null" aria-hidden="true" />
+          <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', KOBJ[k.label] || KCAT[k.label] ? '' : 'text-muted-foreground')" :style="KOBJ[k.label] ? { color: `var(--ui-obj-${KOBJ[k.label]})` } : KCAT[k.label] ? { color: `var(--ui-kpi-icon-${KCAT[k.label]})` } : null" aria-hidden="true" />
         </div>
         <div v-if="k.wait" class="mt-2.5 text-xl leading-[1.4] font-medium text-muted-foreground">等待接入</div>
         <div v-else class="mt-2.5 flex flex-wrap items-baseline gap-x-1">
-          <RollNumber :value="k.value" :class="cn('font-serif text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
+          <RollNumber :value="k.value" :class="cn('font-serif text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]')" />
           <span class="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{{ k.unit }}</span>
         </div>
         <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success-ink' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>

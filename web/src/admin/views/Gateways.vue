@@ -1,9 +1,10 @@
 <script setup>
 // 网关状态（第 15 段）：在线 / 离线 / 接入中 + 最后上报时间，只读。在线口径同后端 api._gateway_ages（stale_s 秒内有上报）。
 // 不出网关的连接参数和配置（§1.3 细则 6）；一期没有远程控制，没有重启 / 下发之类的按钮。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { Search, X, RotateCw } from '@lucide/vue'
+import { Search, X, RotateCw, Router } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import FacetFilter from '../components/FacetFilter.vue'
 import { api, errText } from '../api.js'
 import { offline } from '../pending.js'
-import { GW_STATUS, GW_DOT, ago, stamp } from '../ledger.js'
+import { GW_STATUS, GW_DOT, GW_TONE, ago, stamp } from '../ledger.js'
 import GatewayPanel from '../components/drawer/GatewayPanel.vue'
 import { useListDrawer } from '../drawer.js'
 
@@ -51,7 +52,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
   <div class="flex flex-col gap-6" data-testid="gateways-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">网关状态</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />网关状态</h1>
         <p class="mt-1 text-sm text-muted-foreground">各项目边缘网关最近一次上报数据的时间。超过 {{ data?.stale_s ?? 15 }} 秒没有新数据即算离线。</p>
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">
@@ -61,13 +62,18 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
     </div>
 
     <!-- 状态汇总兼筛选：离线数单独放大，它是这页要回答的问题 -->
-    <div class="flex flex-col gap-4 rounded-lg border p-5 sm:flex-row sm:items-center sm:gap-8" data-testid="gw-summary">
+    <div class="ac-stat flex flex-col gap-4 rounded-lg border p-5 sm:flex-row sm:items-center sm:gap-8" data-ac="gateway" data-testid="gw-summary">
       <div class="flex items-baseline gap-2">
+        <span class="ac-ico mr-1 self-center"><Router /></span>
         <span class="text-4xl font-semibold tabular-nums" :class="ok && n('offline') ? 'text-destructive' : ''">{{ ok ? n('offline') : '—' }}</span>
         <span class="text-sm text-muted-foreground"><template v-if="loadErr"><span class="text-destructive">{{ loadErr }}</span></template><template v-else>{{ data && !n('offline') ? '个离线，全部网关都在上报' : '个网关离线' }}</template></span>
       </div>
-      <div class="flex flex-wrap gap-x-6 gap-y-1 text-sm sm:ml-auto">
-        <span v-for="k in ['online', 'pending']" :key="k" class="flex items-center gap-1.5 text-muted-foreground"><span class="size-1.5 rounded-full" :class="GW_DOT[k]" />{{ GW_STATUS[k] }} <span class="font-medium text-foreground tabular-nums">{{ ok ? n(k) : '—' }}</span></span>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm sm:ml-auto">
+        <!-- 分段条：只画数量 > 0 的段，状态色 -->
+        <div v-if="ok && n('')" class="ac-seg w-40" role="img" :aria-label="`在线 ${n('online')} · 接入中 ${n('pending')} · 离线 ${n('offline')}`" data-testid="gw-seg-bar">
+          <i v-for="k in ['online', 'pending', 'offline'].filter((x) => n(x))" :key="k" :data-ac="GW_TONE[k]" :style="{ flex: n(k) }" />
+        </div>
+        <span v-for="k in ['online', 'pending']" :key="k" class="flex items-center gap-1.5 text-muted-foreground"><span class="ac-dot" :data-ac="ok && n(k) ? GW_TONE[k] : 'none'" />{{ GW_STATUS[k] }} <span class="font-medium text-foreground tabular-nums">{{ ok ? n(k) : '—' }}</span></span>
         <span class="text-muted-foreground">共 <span class="font-medium text-foreground tabular-nums">{{ ok ? n('') : '—' }}</span> 个</span>
       </div>
     </div>
@@ -76,7 +82,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
       <div class="inline-flex h-9 items-center rounded-md border p-0.5" role="tablist" aria-label="按状态筛选">
         <button v-for="[k, t] in SEG" :key="k" type="button" role="tab" :aria-selected="st === k" :data-testid="`gw-seg-${k || 'all'}`"
           class="h-full rounded-[5px] px-2.5 text-sm transition-colors" :class="st === k ? 'bg-secondary font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'" @click="st = k">
-          {{ t }}<span class="ml-1 text-xs tabular-nums opacity-70">{{ n(k) }}</span>
+          {{ t }}<span v-if="k" class="ac-dot ml-1.5" :data-ac="n(k) ? GW_TONE[k] : 'none'" /><span class="ml-1 text-xs tabular-nums opacity-70">{{ n(k) }}</span>
         </button>
       </div>
       <div class="relative w-full sm:w-72">
@@ -92,7 +98,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
       <div v-for="g in filtered" v-else :key="g.id" v-bind="rowAttrs(g)" role="button" class="flex cursor-pointer flex-col gap-1 p-4 text-sm hover:bg-muted/50" :data-testid="`gw-card-${g.id}`">
         <div class="flex items-center justify-between gap-3">
           <span class="font-medium">{{ g.name }}</span>
-          <Badge variant="outline" class="gap-1.5" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge>
+          <span class="ac-badge" :data-ac="GW_TONE[g.status]">{{ GW_STATUS[g.status] }}</span>
         </div>
         <div class="text-xs text-muted-foreground">{{ g.project.name }}</div>
         <div class="text-xs text-muted-foreground">最后上报 {{ g.last_seen_at ? `${ago(g.last_seen_at, now)}（${stamp(g.last_seen_at)}）` : '从未' }}</div>
@@ -110,7 +116,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
           <TableRow v-for="g in filtered" v-else :key="g.id" v-bind="rowAttrs(g)" class="cursor-pointer" :data-testid="`gw-row-${g.id}`">
             <TableCell><div class="font-medium">{{ g.name }}</div></TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
-            <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge></TableCell>
+            <TableCell><span class="ac-badge" :data-ac="GW_TONE[g.status]">{{ GW_STATUS[g.status] }}</span></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">从未上报</span></TableCell>
             <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click.stop="router.push({ path: '/devices', query: { gateway: g.id } })">{{ g.devices }}</button></TableCell>
           </TableRow>

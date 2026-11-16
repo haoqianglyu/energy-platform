@@ -1,6 +1,7 @@
 <script setup>
 // 模型库（第 17 段）：设备模板与标准测点的只读清单（GET /api/admin/model-library，只给平台管理员）。
 // 模板以 config/twin/templates.yaml 为准，这里不能增删改；3D 展示在看板的「模型库」页，管理平台不打包 three.js。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { Search, X, ChevronRight, ExternalLink } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -44,7 +45,7 @@ const LIB = dashboardUrl('/library')
   <div class="flex flex-col gap-6" data-testid="models-page">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">模型库</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />模型库</h1>
         <p class="mt-1 max-w-2xl text-sm text-muted-foreground">孪生画面用到的设备模板与标准测点。模板在代码仓库里维护，这里只读。</p>
       </div>
       <Button as="a" :href="LIB" target="_blank" rel="noopener" variant="outline" data-testid="models-open-dashboard"><ExternalLink />在看板打开 3D 模型库</Button>

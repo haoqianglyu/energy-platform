@@ -1,6 +1,7 @@
 <script setup>
 // 平台设置（第 17 段，只给平台管理员）：一期只有「服务联系方式」能改（platform_setting 表，立即生效）；
 // 其余是运行中进程的实际值，只读展示，并写明改法（改 .env 重启 / 随版本发布 / 库脚本）。保存前弹框列出原值 → 新值，记 settings.update。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed } from 'vue'
 import { toast } from 'vue-sonner'
 import { Save, Undo2 } from '@lucide/vue'
@@ -52,7 +53,7 @@ async function save() {
 <template>
   <div class="flex flex-col gap-6" data-testid="settings-page">
     <div>
-      <h1 class="font-serif text-2xl font-semibold tracking-tight">平台设置</h1>
+      <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />平台设置</h1>
       <p class="mt-1 text-sm text-muted-foreground">服务联系方式可在这里修改，保存后立即生效。其余为服务当前实际运行的值，只能查看，改法见各项说明。</p>
     </div>
     <p v-if="loadErr" class="text-sm text-destructive">{{ loadErr }}</p>

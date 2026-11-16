@@ -1,6 +1,7 @@
 <script setup>
 // 操作日志（第 17 段）：范围由后端 audit_scope 决定（平台全部 / 代理商本代理商 / 客户侧本项目的客户可见类动作），
 // 这里的筛选只会在范围内再收窄。筛选都同步到地址栏；导出 CSV 用同一组筛选（跨度 ≤ 92 天、≤ 5000 条，超出后端报错不截断）。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -75,7 +76,7 @@ async function doExport() {
   <div class="flex flex-col gap-6" data-testid="logs-page">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">操作日志</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />操作日志</h1>
         <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ inner ? '管理平台上的写操作、登录与告警确认记录，只追加，不能修改或删除。' : '你负责的项目上的账号、授权、告警确认和许可记录。平台运维人员的操作统一显示为「刻度云平台运维」。' }}</p>
       </div>
       <Button variant="outline" :disabled="exporting || !total" data-testid="logs-export" @click="doExport"><Download />{{ exporting ? '导出中…' : '导出 CSV' }}</Button>

@@ -1,6 +1,7 @@
 <script setup>
 // 用户与权限（计划第 9 段、§1.3 细则 2）：平台全部；代理商管理员 = 本代理商名下项目；租户管理员 = 本租户；
 // 管理员 = 自己是管理员的站，只能建 / 授运维员、巡查员。只读（can('users','rw') 为假，如演示账号）整页没有写按钮。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { Search, Plus } from '@lucide/vue'
 import { toast } from 'vue-sonner'
@@ -61,7 +62,7 @@ function created(r) { toast.success(r.created === false ? `${r.login} 已存在�
   <div class="flex flex-col gap-6">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">用户与权限</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />用户与权限</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ rw ? '谁能看哪个项目、以什么角色。撤销和停用立即生效。' : '谁能看哪个项目、以什么角色。当前账号只能查看。' }}</p>
       </div>
       <Button v-if="canCreate" data-testid="user-new" @click="drawer = true"><Plus />新建账号</Button>
