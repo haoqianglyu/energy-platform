@@ -11,6 +11,7 @@ from newco import api_admin
 ROLES = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")
 W, R, N = "rw", "ro", None
 EXPECTED = {   # 列顺序同 ROLES
+    "overview": (R, R, N, N, N, N),
     "agents":   (W, R, N, N, N, N),
     "projects": (W, W, R, R, R, R),
     "users":    (W, W, W, W, N, N),

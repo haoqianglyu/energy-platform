@@ -1,6 +1,7 @@
 /* 管理平台样式入口：复用看板的 Tailwind 底座和 --ui-* token（同一份 tailwind.css），只多扫描 src/admin/，
    并补 shadcn sidebar 需要的 --ui-sidebar-* token。这份 CSS 只进管理平台的包，看板的 CSS 不受影响。 */
 @import "../styles/tailwind.css";
+@import "../styles/chart-tokens.css";   /* 运营概览图表：--series-1 / --st-* / --gridline / --track */
 @source "./";
 
 :root {

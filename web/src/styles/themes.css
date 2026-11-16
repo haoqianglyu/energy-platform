@@ -10,8 +10,7 @@
   --font-mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
   --page:#0a0d10;--panel:#11161b;--chart-surface:#11161b;--inset:#0d1115;--line:#222a32;
   --ink-1:#e8eaec;--ink-2:#a3abb3;--muted:#7a838b;
-  --gridline:#1e252c;--axisline:#36404a;--series-1:#3987e5;--track:#1d242b;--meter:#7a838b;
-  --st-good:#0ca30c;--st-warn:#fab219;--st-crit:#d03b3b;--st-off:#6b747c;--st-info:#8d98a5;
+  --meter:#7a838b;
   /* 物理量色（dataviz validate_palette.js --mode dark --pairs all 全部通过）：压力蓝 / 功率紫 / 气量青 */
   --q-pressure:#4a95ee;--q-pressure-band:rgba(74,149,238,.16);--q-power:#9445cc;--q-flow:#1a9e93;
   /* 浪费三项：空载 = 卸载琥珀（和功率曲线卸载段一致）/ 压力带 = 压力蓝 / 泄漏 = 品红（同上验证通过） */
@@ -71,8 +70,7 @@
   --font-mono:"Geist Mono","SF Mono",ui-monospace,Menlo,monospace;
   --page:#ffffff;--panel:#ffffff;--chart-surface:#ffffff;--soft:#f6f6f5;--line:#ebebe9;
   --ink-1:#0b0b0b;--ink-2:#52514e;--muted:#6f6e69;
-  --gridline:#efeeea;--axisline:#d6d5ce;--series-1:#2a78d6;--track:#f0efec;--meter:#b5b4ad;
-  --st-good:#0ca30c;--st-warn:#fab219;--st-crit:#d03b3b;--st-off:#8f8e87;--st-info:#6f7a86;
+  --meter:#b5b4ad;
   --q-pressure:#4592e4;--q-pressure-band:rgba(69,146,228,.13);--q-power:#7b2bb0;--q-flow:#008f80;
   --unload:#d99000;--waste-unload:#d99000;--waste-band:#4592e4;--waste-leak:#c2418a;
   --sel:#0b0b0b;
@@ -129,8 +127,7 @@
   --font-sans:"Inter","PingFang SC","Helvetica Neue",system-ui,sans-serif;
   --page:#f4f0e8;--panel:#fbf9f4;--chart-surface:#fbf9f4;--soft:#ece6da;--line:#e3dccd;
   --ink-1:#2b2620;--ink-2:#4a453c;--muted:#6b6456;
-  --gridline:#e9e3d7;--axisline:#cfc6b3;--series-1:#10556a;--track:#ece6da;--meter:#b3a990;
-  --st-good:#1f8f63;--st-warn:#c9631c;--st-crit:#b8322a;--st-off:#8c8579;--st-info:#5d6875;
+  --meter:#b3a990;
   /* 物理量 = 类别色：压力湖青、功率黄铜；卸载段用中性参考色（不占状态色）；浪费三项：空载 = 电量、压力带 = 压力、泄漏 = 雾蓝 */
   --q-pressure:#1e94ae;--q-pressure-band:rgb(30 148 174/.09);--q-power:#957b09;--q-flow:#1e94ae;
   --unload:#8c8579;--waste-unload:#957b09;--waste-band:#1e94ae;--waste-leak:#627ac3;

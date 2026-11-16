@@ -1,7 +1,7 @@
 <script setup>
 import { computed, watch, ref, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, X, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
+import { Gauge, Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, X, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
@@ -21,7 +21,7 @@ import { DASHBOARD_URL } from '../links.js'
 import { loadFolded, saveFolded, setOpen, unfoldFor } from '../navFold.js'
 import { user, logout } from '../../auth.js'
 
-const ICONS = { building: Building2, folder: Folder, users: Users, drive: HardDrive, router: Router, box: Box, scroll: ScrollText, settings: Settings }
+const ICONS = { gauge: Gauge, building: Building2, folder: Folder, users: Users, drive: HardDrive, router: Router, box: Box, scroll: ScrollText, settings: Settings }
 const route = useRoute(), router = useRouter()
 const { isMobile, setOpenMobile, state } = useSidebar()
 // 菜单分组可各自折叠（含当前页所在的组），状态记在 localStorage；侧栏收成图标栏时全部展开（只剩图标）

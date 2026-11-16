@@ -2,7 +2,7 @@
    --ai 只用于 AI 标签、细线、图标，不用于数字；数字一律 .aiv（等宽、墨色、细底）= 平台计算；AI 写的解释是正文无衬线。 */
 :root:is([data-theme="light"],[data-theme="warm"]){--ai:#4f46c8;--ai-soft:#f5f4fd;--ai-line:#dcd9f6;--vbg:#f3f3f1;--st-warn-ink:#9a6700;--ai-r:10px;--ai-rs:6px;--ai-pill:999px}
 :root[data-theme="dark"]{--ai:#9d97ff;--ai-soft:#15172a;--ai-line:#2d2f55;--vbg:#1a2128;--st-warn-ink:#fab219;--ai-r:2px;--ai-rs:2px;--ai-pill:2px}
-:root[data-theme="warm"]{--ai:#5b4fb8;--ai-soft:#f1eff7;--ai-line:#d9d4ee;--vbg:#ece6da;--st-warn-ink:#9a4a12}
+:root[data-theme="warm"]{--ai:#5b4fb8;--ai-soft:#f1eff7;--ai-line:#d9d4ee;--vbg:#ece6da;--st-warn-ink:#8a6200}
 
 /* 平台计算的数值：嵌在 AI 正文里也能一眼区分 */
 .aiv{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:.94em;color:var(--ink-1);background:var(--vbg);padding:0 4px;border-radius:3px;white-space:nowrap;font-weight:500}

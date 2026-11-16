@@ -465,6 +465,7 @@ function usersApi(method, p, body, me) {
 
 export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
+  if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
@@ -638,6 +639,30 @@ function licensesApi(method, p, body, me, seesSt) {
     return { status: 200, json: detail() }
   }
   return err(404, 'Not Found')
+}
+// 运营概览（GET /api/admin/overview）：列表数字从同一份模拟数据算（点过去筛出来的条数一致），趋势用确定性伪随机凑 30 天
+function overviewApi(me) {
+  if (!['platform', 'agent'].includes(me?.caps?.overview?.scope)) return err(403, 'no read access to overview')
+  const get = (p) => projectsApi('GET', p, new URLSearchParams(), null, me).json
+  const projects = get('/admin/projects').projects, gw = get('/admin/gateways'), apps = get('/admin/applications').applications
+  const rnd = (i) => { const x = Math.sin(i * 12.9898 + projects.length * 78.233) * 43758.5453; return x - Math.floor(x) }
+  const day = (k) => { const d = new Date(Date.now() - k * 86400000); return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) }
+  const k = projects.length / 7
+  const days = Array.from({ length: 30 }, (_, i) => ({ date: day(29 - i), critical: Math.round(rnd(i) * 3 * k * (i > 20 && i < 24 ? 3 : 1)),
+    warning: Math.round((2 + rnd(i + 40) * 9) * k), info: Math.round((4 + rnd(i + 80) * 12) * k) }))
+  const top = projects.map((p, i) => ({ station_id: p.id, code: p.code, name: p.name, count: Math.round(8 + rnd(i + 120) * 60) })).sort((a, b) => b.count - a.count).slice(0, 5)
+  const lic = (st) => projects.filter((p) => p.license?.kind !== 'internal' && p.license?.state === st)
+  const soonest = projects.filter((p) => p.license?.ends_on && p.license.kind !== 'internal' && p.license.days_left >= 0)
+    .sort((a, b) => a.license.ends_on.localeCompare(b.license.ends_on)).slice(0, 5)
+    .map((p) => ({ station_id: p.id, code: p.code, name: p.name, expires_at: p.license.ends_on, days_left: p.license.days_left }))
+  const total = gw.gateways.length
+  return { status: 200, json: { generated_at: new Date().toISOString(),
+    summary: { applications_pending: apps.filter((a) => a.status === 'pending').length, gateways_offline: gw.counts.offline,
+      licenses_expiring_30d: lic('expiring').length, alarms_critical_active: Math.round(2 * k) },
+    alarms: { from: days[0].date, to: days[29].date, days, top },
+    gateways: { days: Array.from({ length: 7 }, (_, i) => ({ date: day(6 - i), online_rate: !total || i === 2 ? null : Math.min(1, 0.9 + rnd(i + 200) * 0.1) })), offline: gw.counts.offline, total },
+    licenses: { expiring: lic('expiring').length, grace: lic('grace').length, suspended: lic('suspended').length, soonest },
+    projects: { by_status: ['pending', 'online', 'offline'].map((status) => ({ status, count: projects.filter((p) => p.status === status).length })) } } }
 }
 function projectsApi(method, p, q, body, me) {
   if (!/^\/admin\/(applications|projects|licenses|devices|gateways)/.test(p)) return null

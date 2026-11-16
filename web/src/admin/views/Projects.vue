@@ -2,7 +2,7 @@
 // 项目（= 站）列表。按 §1.3：平台管理员全部 + 代理商筛选 + 换代理商；代理商管理员本代理商（没有代理商列）、可报备；
 // 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉代理商 id / 编码、区划码、创建时间、报备单。
 import { ref, reactive, computed, watch, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { FolderClosed, Activity, WifiOff, Cable, Search, CirclePlus, Check, MoreHorizontal, Plus, X, ClipboardList, Eye } from '@lucide/vue'
 import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -30,6 +30,16 @@ const canApply = computed(() => can('projects', 'rw') && (platform.value || agen
 const rows = ref(null), loadErr = ref(''), q = ref('')
 const fStatus = reactive(new Set()), fAgent = reactive(new Set()), fType = reactive(new Set()), fLic = reactive(new Set())
 const drawer = ref(false), change = ref(null)
+// 运营概览跳过来带 ?status= / ?license_state=（逗号分隔），初始化成筛选
+const route = useRoute()
+const Q_OK = { status: new Set(Object.keys(STATUS)), license_state: new Set(LIC_KEYS) }   // 白名单：未知值不变成看不见的筛选
+function fromQuery() {
+  for (const [k, set] of [['status', fStatus], ['license_state', fLic]]) {
+    set.clear(); String(route.query[k] || '').split(',').filter((v) => Q_OK[k].has(v)).forEach((v) => set.add(v))
+  }
+}
+fromQuery()
+watch(() => [route.query.status, route.query.license_state], fromQuery)   // 同一路由只改 query（组件复用）也同步；去掉参数 = 清空
 
 async function load() { try { rows.value = await api.projects() } catch (e) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = [] } }
 onMounted(load)
