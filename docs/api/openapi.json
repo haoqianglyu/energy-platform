@@ -1713,6 +1713,18 @@
         "type": "object"
       },
       "BusOut": {
+        "examples": [
+          {
+            "code": "rs485-a",
+            "devices": 3,
+            "driver": "modbus_rtu",
+            "params": {
+              "baudrate": 9600,
+              "link": "serial",
+              "port": "/dev/rs485-a"
+            }
+          }
+        ],
         "properties": {
           "code": {
             "description": "总线编码（= 配置包 buses[].id）",
@@ -2096,6 +2108,17 @@
         "type": "object"
       },
       "ConfigOut": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "created": true,
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "created_by": "张工",
+            "id": 12,
+            "note": "加 2 号机电表",
+            "seq": 3
+          }
+        ],
         "properties": {
           "cfg_version": {
             "description": "内容哈希前 12 位",
@@ -2166,6 +2189,24 @@
         "type": "object"
       },
       "ConfigPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "cfg_version": "a1b2c3d4e5f6",
+                "created": true,
+                "created_at": "2026-11-16T10:00:00+08:00",
+                "created_by": "张工",
+                "id": 12,
+                "note": "加 2 号机电表",
+                "seq": 3
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
         "properties": {
           "items": {
             "description": "本页的行",
@@ -2201,6 +2242,14 @@
         "type": "object"
       },
       "ConfigRef": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "id": 12,
+            "seq": 3
+          }
+        ],
         "properties": {
           "cfg_version": {
             "description": "内容哈希前 12 位",
@@ -2332,6 +2381,28 @@
         "type": "object"
       },
       "DeviceCfgOut": {
+        "examples": [
+          {
+            "asset_code": "AS-000057",
+            "asset_id": 57,
+            "bus": "rs485-a",
+            "code": "meter-c2",
+            "conn": {
+              "unit_id": 4
+            },
+            "gateway_id": "gw-7k3m9q",
+            "id": 101,
+            "kind": "meter",
+            "managed_by": "db",
+            "model_id": 12,
+            "name": "2 号机电表",
+            "overrides": {},
+            "params": {},
+            "profile_id": 31,
+            "sn": "EM-2025-0412",
+            "status": "active"
+          }
+        ],
         "properties": {
           "asset_code": {
             "anyOf": [
@@ -2488,6 +2559,35 @@
         "type": "object"
       },
       "DeviceCfgPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "asset_code": "AS-000057",
+                "asset_id": 57,
+                "bus": "rs485-a",
+                "code": "meter-c2",
+                "conn": {
+                  "unit_id": 4
+                },
+                "gateway_id": "gw-7k3m9q",
+                "id": 101,
+                "kind": "meter",
+                "managed_by": "db",
+                "model_id": 12,
+                "name": "2 号机电表",
+                "overrides": {},
+                "params": {},
+                "profile_id": 31,
+                "sn": "EM-2025-0412",
+                "status": "active"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
         "properties": {
           "items": {
             "description": "本页的行",
@@ -2623,6 +2723,13 @@
         "type": "object"
       },
       "DraftCheck": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "errors": [],
+            "ok": true
+          }
+        ],
         "properties": {
           "cfg_version": {
             "anyOf": [
@@ -2922,6 +3029,36 @@
         "type": "object"
       },
       "GatewayConfigOut": {
+        "examples": [
+          {
+            "buses": [
+              {
+                "code": "rs485-a",
+                "devices": 3,
+                "driver": "modbus_rtu",
+                "params": {
+                  "baudrate": 9600,
+                  "link": "serial",
+                  "port": "/dev/rs485-a"
+                }
+              }
+            ],
+            "config_source": "db",
+            "draft": {
+              "cfg_version": "a1b2c3d4e5f6",
+              "errors": [],
+              "ok": true
+            },
+            "id": "gw-7k3m9q",
+            "latest": {
+              "cfg_version": "a1b2c3d4e5f6",
+              "created_at": "2026-11-16T10:00:00+08:00",
+              "id": 12,
+              "seq": 3
+            },
+            "project_id": 3
+          }
+        ],
         "properties": {
           "buses": {
             "description": "总线（每个网关最多 16 条，不分页）",
@@ -3975,6 +4112,11 @@
         "type": "object"
       },
       "OkOut": {
+        "examples": [
+          {
+            "ok": true
+          }
+        ],
         "properties": {
           "ok": {
             "description": "成功",
@@ -8920,6 +9062,7 @@
     },
     "/api/admin/gateways/{gateway_id}/configs": {
       "get": {
+        "description": "网关已提交的配置版本（不可变），页码分页，默认新在前。",
         "operationId": "gateway_configs",
         "parameters": [
           {
@@ -11183,6 +11326,7 @@
     },
     "/api/admin/projects/{station_id}/config-devices": {
       "get": {
+        "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。",
         "operationId": "config_devices",
         "parameters": [
           {

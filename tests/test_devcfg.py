@@ -15,6 +15,43 @@ SITES = sorted((ROOT / "config").glob("site-*.yaml"))
 DSN = os.environ.get("TEST_DB_DSN")
 
 
+class StationFlagsTest(unittest.TestCase):
+    """api 读 station.module / simulated：库里有值用库，NULL 回落 YAML（第 7 段遗留 ④）。"""
+
+    def setUp(self):
+        self._v = dict(api._flags)
+        self.addCleanup(api._flags.update, self._v)
+
+    def _with(self, v: dict):
+        import time
+        api._flags.update(at=time.monotonic(), v=v)
+
+    def test_yaml_fallback(self):
+        self._with({})
+        for code in ("st-lab-01", "st-chiller-01"):
+            self.assertEqual(api.station_simulated(code), code in api.STATION_CFG["simulated"])
+            self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+
+    def test_db_wins(self):
+        yaml_sim = api.STATION_CFG["simulated"]
+        code = next(iter(yaml_sim)) if yaml_sim else "st-lab-01"
+        self._with({code: ("chiller", code not in yaml_sim)})
+        self.assertEqual(api.station_simulated(code), code not in yaml_sim)
+        self.assertEqual(api.station_module(code), "chiller")
+        self._with({code: (None, None)})   # 两列都 NULL → YAML
+        self.assertEqual(api.station_simulated(code), code in yaml_sim)
+        self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+        self._with({code: (None, False)})  # 只有一列有值：simulated 用库，module 回落 YAML
+        self.assertFalse(api.station_simulated(code))
+        self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+
+    def test_db_unavailable_falls_back(self):
+        api.station_flags_reset()
+        api._flags["v"] = {}
+        with self.assertLogs("api", "WARNING"):
+            self.assertEqual(api.station_simulated("st-lab-01"), "st-lab-01" in api.STATION_CFG["simulated"])
+
+
 class DevcfgPureTest(unittest.TestCase):
     def test_migration_mounted_and_guarded(self):
         s = (ROOT / "deploy" / "db" / "init" / "99u-project-device-config.sql").read_text(encoding="utf-8")
@@ -180,9 +217,8 @@ class DevcfgDbTest(unittest.TestCase):
 
     def test_assign_flow(self):
         bus = f"b{self.tag}"
-        r = self.req("agent_demo", "POST", f"/api/admin/gateways/{self.gid}/buses", json={"code": bus, "driver": "modbus_rtu"})
-        self.assertEqual(r.status_code, 403)   # 总线：代理商有 devices 写，但网关可见性……见下
-        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{self.gid}/buses",
+        # 总线：本项目代理商有 devices 写、网关在自己项目下 → 可以加
+        r = self.req("agent_demo", "POST", f"/api/admin/gateways/{self.gid}/buses",
                      json={"code": bus, "driver": "modbus_rtu", "params": {"link": "tcp", "host": "sim", "port": 5021}})
         self.assertEqual(r.status_code, 201, r.text)
         a1, a2, a3 = self.asset(self.agent_a), self.asset(self.agent_a), self.asset(self.agent_b)

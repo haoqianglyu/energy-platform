@@ -165,6 +165,7 @@ def _asset_event(c, P, aid: int, action: str, frm: str | None, to: str, sid: int
 
 # ---------- 模型 ----------
 class BusOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"code": "rs485-a", "driver": "modbus_rtu", "params": {"link": "serial", "port": "/dev/rs485-a", "baudrate": 9600}, "devices": 3}]})
     code: str = _F("总线编码（= 配置包 buses[].id）")
     driver: str = _F("驱动：modbus_rtu / modbus_tcp / lorawan_ug65 / miot_plug")
     params: dict[str, Any] = _F("驱动参数（串口、主机、主题等；密码只写环境变量名）")
@@ -172,6 +173,7 @@ class BusOut(BaseModel):
 
 
 class ConfigRef(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00"}]})
     id: int = _F("版本 id")
     seq: int = _F("序号（每个网关单调递增）")
     cfg_version: str = _F("内容哈希前 12 位")
@@ -179,12 +181,14 @@ class ConfigRef(BaseModel):
 
 
 class DraftCheck(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True, "errors": [], "cfg_version": "a1b2c3d4e5f6"}]})
     ok: bool = _F("草稿能否提交成版本")
     errors: list[str] = _F("问题清单（指到设备 / 总线 / 地址）")
     cfg_version: str | None = _F("草稿拼出的配置包哈希；和最新版本相同 = 没有未提交的变更")
 
 
 class GatewayConfigOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": "gw-7k3m9q", "config_source": "db", "project_id": 3, "buses": [{"code": "rs485-a", "driver": "modbus_rtu", "params": {"link": "serial", "port": "/dev/rs485-a", "baudrate": 9600}, "devices": 3}], "draft": {"ok": True, "errors": [], "cfg_version": "a1b2c3d4e5f6"}, "latest": {"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00"}, "desired_config_id": None}]})
     id: str = _F("网关编号")
     config_source: str = _F("yaml = 只读（YAML 管理）；db = 管理平台编辑")
     project_id: int = _F("项目 id")
@@ -208,6 +212,7 @@ class BusPatch(BaseModel):
 
 
 class DeviceCfgOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 101, "code": "meter-c2", "name": "2 号机电表", "kind": "meter", "status": "active", "managed_by": "db", "asset_id": 57, "asset_code": "AS-000057", "sn": "EM-2025-0412", "model_id": 12, "gateway_id": "gw-7k3m9q", "bus": "rs485-a", "conn": {"unit_id": 4}, "params": {}, "overrides": {}, "profile_id": 31}]})
     id: int = _F("项目设备 id（device.id）")
     code: str = _F("位号")
     name: str = _F("名称")
@@ -227,7 +232,7 @@ class DeviceCfgOut(BaseModel):
 
 
 class DeviceCfgPage(listing.Page[DeviceCfgOut]):
-    pass
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [{"id": 101, "code": "meter-c2", "name": "2 号机电表", "kind": "meter", "status": "active", "managed_by": "db", "asset_id": 57, "asset_code": "AS-000057", "sn": "EM-2025-0412", "model_id": 12, "gateway_id": "gw-7k3m9q", "bus": "rs485-a", "conn": {"unit_id": 4}, "params": {}, "overrides": {}, "profile_id": 31}], "page": 1, "page_size": 20, "total": 1}]})
 
 
 class CustomerAsset(BaseModel):
@@ -280,6 +285,7 @@ class SubmitBody(BaseModel):
 
 
 class ConfigOut(ConfigRef):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00", "note": "加 2 号机电表", "rollback_of": None, "created_by": "张工", "created": True}]})
     note: str = _F("说明")
     rollback_of: int | None = _F("回滚来源版本 id")
     created_by: str | None = _F("提交人")
@@ -287,10 +293,11 @@ class ConfigOut(ConfigRef):
 
 
 class ConfigPage(listing.Page[ConfigOut]):
-    pass
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [{"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00", "note": "加 2 号机电表", "rollback_of": None, "created_by": "张工", "created": True}], "page": 1, "page_size": 20, "total": 1}]})
 
 
 class OkOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True}]})
     ok: bool = _F("成功")
 
 
@@ -410,6 +417,7 @@ def config_devices(station_id: Annotated[int, Path(description="项目（站）i
                    q: str | None = Query(None, max_length=80, description="位号或名称（包含匹配，不分大小写）"),
                    sort: str | None = Query(None, description="排序：code（默认）、created_at，前加 - 为倒序"),
                    params: listing.PageParams = Depends(listing.page_params)):
+    """项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, False)
         _station(c, sc, station_id)
@@ -634,6 +642,7 @@ def _cfg_row(r, created: bool = True) -> dict:
 def gateway_configs(gateway_id: Annotated[str, Path(description="网关编号")], request: Request,
                     sort: str | None = Query(None, description="-seq（默认，新在前）/ seq"),
                     params: listing.PageParams = Depends(listing.page_params)):
+    """网关已提交的配置版本（不可变），页码分页，默认新在前。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, False)
         g = _gateway(c, sc, gateway_id)
