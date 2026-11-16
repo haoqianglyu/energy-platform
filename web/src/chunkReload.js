@@ -8,13 +8,20 @@ export const isChunkError = (e) => !!e && CHUNK_RE.test(String(e.message || e))
 
 export function installChunkReload(router, { storage, location = globalThis.location, now = Date.now, windowMs = 10000 } = {}) {
   const store = () => { try { return storage || globalThis.sessionStorage } catch { return null } }   // 禁用存储时读 sessionStorage 本身会抛
-  router.onError((err, to) => {
+  router.onError((err, to, from) => {
     if (!isChunkError(err)) return
     const s = store()
-    let last = 0
+    let last = 0, saved = false
     try { last = Number(s?.getItem(KEY)) || 0 } catch { /* 隐私模式 */ }
     if (now() - last < windowMs) return
-    try { s?.setItem(KEY, String(now())) } catch { /* 隐私模式 */ }
-    location.assign(to ? router.resolve(to.fullPath).href : location.href)
+    try { s?.setItem(KEY, String(now())); saved = s?.getItem(KEY) === String(now()) } catch { /* 隐私模式 */ }
+    // 记不下时间戳就防不了循环：只在点菜单（已有当前页）时重载；首屏加载失败不重载，免得无限刷新（codex）
+    if (!saved && !from?.name) return
+    const href = to ? router.resolve(to.fullPath).href : location.href
+    // hash 路由（/admin.html#/x）只改 # 后面不会重新加载文档 → 先改地址再强制 reload（fable）
+    const doc = (h) => { const u = new URL(h, location.href); return u.origin + u.pathname + u.search }
+    const sameDoc = doc(href) === doc(location.href)
+    location.assign(href)
+    if (sameDoc) location.reload()
   })
 }

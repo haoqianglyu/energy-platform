@@ -77,12 +77,14 @@ async function run(W) {
   if (narrow) await page.keyboard.press('Escape')
   await sidebarWorks('/agents', 'date popover open → sidebar')
   // 8 发版后旧标签页：没加载过的页面分包 404（这次的根因）→ 应整页跳到目标页
-  // 从页面加载起就 404（预取也拿不到），点菜单 → 分包失败 → 应整页重载；重载后（第 2 次 load）放行 = 拿到了新版
-  let loads = 0
-  page.on('load', () => { loads++ })
-  await page.route(/\/assets\/(Devices|Gateways)-[^/]*\.js$/, (r) => (loads >= 2 ? r.fallback() : r.fulfill({ status: 404, body: '' })))
+  // 从页面加载起就 404（预取也拿不到），点菜单 → 分包失败 → 应整页重载；重载后（第 2 次文档请求）放行 = 拿到了新版
+  let docs = 0   // 按文档请求计数（先于新文档的分包请求），不用 load 事件，免得和重载后的 import 抢先后（fable）
+  page.on('request', (q) => { if (q.isNavigationRequest() && q.frame() === page.mainFrame()) docs++ })
+  await page.route(/\/assets\/(Devices|Gateways)-[^/]*\.js$/, (r) => (docs >= 2 ? r.fallback() : r.fulfill({ status: 404, body: '' })))
   await go('/agents')
   await sidebarWorks('/devices', 'stale chunk after deploy')
+  // 只看 URL 不够：重载后目标页要真的渲染出来（codex）
+  if (!(await page.locator('main [data-testid$="-page"]').first().waitFor({ timeout: 10000 }).then(() => true, () => false))) { failed++; console.log(`FAIL @${W} stale chunk: /devices did not render after reload`) }
   await b.close()
 }
 

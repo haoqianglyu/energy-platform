@@ -67,7 +67,7 @@ setUnauthorizedHandler(() => {
   const cur = router.currentRoute.value
   if (cur.name !== 'login') router.replace({ name: 'login', query: { redirect: cur.fullPath, expired: '1' } })
 })
-router.afterEach((to) => { document.title = `${to.meta.title ? to.meta.title + ' · ' : ''}刻度云管理平台`; if (to.name && to.name !== 'login') prefetch() })
+router.afterEach((to) => { document.title = `${to.meta.title ? to.meta.title + ' · ' : ''}刻度云管理平台`; if (to.name && to.name !== 'login' && to.name !== 'forbidden') prefetch() })
 // 发版后旧标签页：没加载过的页面分包已 404，跳转会被静默中止（菜单点不动、刷新才好）→ 整页跳到目标页
 installChunkReload(router)
 // 登录后空闲时把各页分包预先下载：点菜单不用再等网络，发版后已开着的页面也少踩上面那种 404
