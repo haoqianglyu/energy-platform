@@ -54,7 +54,9 @@ const list = useServerList({
   sort: null, timeSort: { desc: '-started_at', asc: 'started_at' }, anchorDir: 'desc',
   fetch: async (p) => {
     if (stationId.value == null) return { items: [], next_cursor: null }
+    const sid = stationId.value
     const r = await getAlarms(apiParams(p))
+    if (sid !== stationId.value) return r      // 换站期间旧站的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
     extra.value = { counts: r.counts, stations: r.stations }
     if (!selId.value && r.items.length && wide.value) selId.value = r.items[0].id
     return r
@@ -116,7 +118,9 @@ function latest() { newer.value = false; list.latest() }
 // ↑↓ 到本页头尾：翻服务端页，落到新页的第一行 / 最后一行
 async function edge(d) {
   if (d > 0 ? !list.hasNext : !list.hasPrev) return
+  const before = list.items[0]?.id
   await (d > 0 ? list.next() : list.prev())
+  if (list.items[0]?.id === before) return   // 没翻成（加载中 / 失败回滚）：不动选中
   const a = d > 0 ? list.items[0] : list.items[list.items.length - 1]
   if (!a) return
   selId.value = a.id

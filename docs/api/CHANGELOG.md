@@ -6,7 +6,7 @@
 ## 2026-11-17 · 列表分页 P2：告警游标分页
 
 - `GET /api/alarms` 改为游标分页（列表分页规范 §3）：新增 `cursor`、`page_size`（默认 20，上限 100）、`with_total`、`anchor`、`sort`（`active` 默认 / `-started_at` / `started_at` / `-severity`）、`q`（标题、对象）。响应新增 `page_size`、`next_cursor`；`total` / `total_capped` 只在 `with_total=1` 时出现。
-- 兼容：`limit` 作为 `page_size` 的别名（超过 100 按 100，标 deprecated）；`offset` 继续可用（deprecated，不返回 `next_cursor`）；`since` / `until` 纯数字仍按毫秒，另接受 ISO 8601 / `YYYY-MM-DD`；没带 `cursor` 也没带 `with_total` 的旧式请求照旧返回精确 `total`。
+- 兼容：`limit`（deprecated）：不带 `cursor` / `anchor` 时按旧语义走 offset 分页、保留原条数（≤ 500，不返回 `next_cursor`）；与 `cursor` 同用时作为 `page_size` 别名（超过 100 按 100）；`offset` 继续可用（deprecated，不返回 `next_cursor`）；`since` / `until` 纯数字仍按毫秒，另接受 ISO 8601 / `YYYY-MM-DD`；没带 `cursor` 也没带 `with_total` 的旧式请求照旧返回精确 `total`。
 - **不兼容**：`severity` 里不认识的值不再悄悄丢掉，返回 400 `invalid_filter`；不带 `limit` 时默认每页从 200 条变为 20 条。
 
 ## 未发布

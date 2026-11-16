@@ -1424,8 +1424,11 @@ def _alarm_time(raw: str | None, name: str) -> datetime | None:
     if raw is None or raw.strip() == "":
         return None
     s = raw.strip()
-    if s.isdigit():
-        return datetime.fromtimestamp(int(s) / 1000, timezone.utc)
+    if s.isascii() and s.isdigit():
+        try:
+            return datetime.fromtimestamp(int(s) / 1000, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            raise ApiError(400, f"{name} out of range", "invalid_time_range")
     return listing.parse_time(s)[0]
 
 
@@ -1439,12 +1442,14 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
            sort: str | None = Query(None, description="active（默认：进行中置顶，再按开始时间倒序）/ -started_at / started_at / -severity"),
            q: str | None = Query(None, description="搜索标题、对象（设备 / 测点），不分大小写包含匹配"),
            lp: listing.CursorParams = Depends(listing.cursor_params),
-           limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="旧参数，等同 page_size（超过 100 按 100）"),
+           limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）"),
            offset: int | None = Query(None, ge=0, deprecated=True, description="旧参数，不能和 cursor / anchor 同用；用了不返回 next_cursor")):
     """告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。
     当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。"""
     if limit is not None:
         lp = dataclasses.replace(lp, page_size=min(limit, listing.PAGE_SIZE_MAX))
+        if offset is None and not lp.cursor and not lp.anchor:
+            offset = 0   # 旧式 limit 请求走 offset 分支、保留原条数（≤500）：截到 100 会让 limit=200&offset=200 的旧客户端漏数据（Codex 审查 2）
     sname = listing.parse_sort(sort, ALARM_SORTS, "active")
     if lp.anchor and sname not in ALARM_TIME_SORTS:
         raise ApiError(400, "anchor only works with sort=-started_at or started_at", "invalid_anchor")
@@ -1459,8 +1464,9 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
     ids = [s["id"] for s in sts]
     tz = ZoneInfo("Asia/Shanghai")
     today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-    args: dict = {"ids": ids}
-    conds = ["a.station_id = ANY(%(ids)s)",
+    # 单站用等值条件：= ANY(数组) 规划器不当常量，ORDER BY 用不上 (station_id, started_at, id) 索引（Fable 审查 2）
+    args: dict = {"sid": ids[0]} if len(ids) == 1 else {"ids": ids}
+    conds = ["a.station_id = %(sid)s" if len(ids) == 1 else "a.station_id = ANY(%(ids)s)",
              {"active": "a.ended_at IS NULL", "history": "a.ended_at IS NOT NULL", "unacked": "a.acked_at IS NULL"}.get(status),
              listing.multi_condition("a.severity", sevs, args, "sev"),
              listing.search_condition(["a.title", "a.subject"], qq, args)]
@@ -1468,17 +1474,17 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
         conds.append("(a.started_at >= %(since)s OR a.ended_at IS NULL OR a.ended_at >= %(since)s)")
         args["since"] = t_since
     if t_until is not None:
-        conds.append("a.started_at <= %(until)s" if until.strip().isdigit() else "a.started_at < %(until)s")
+        conds.append("a.started_at <= %(until)s" if until.strip().isascii() and until.strip().isdigit() else "a.started_at < %(until)s")
         args["until"] = t_until
     keys = ALARM_SORTS[sname]
-    if sname == "active" and status in ("active", "history"):   # 页签内「是否进行中」是常量：去掉这一位，ORDER BY 能直接走 (station_id, started_at, id) 索引
+    if sname == "active" and status in ("active", "history"):   # 页签内「是否进行中」是常量：去掉这一位，单站时 ORDER BY 能直接走 (station_id, started_at, id) 索引
         keys = keys[1:]
     cols = ALARM_COLS.removeprefix("SELECT ").removesuffix(" FROM alarm a ")
     legacy = not lp.cursor and not lp.with_total
     with pool.connection() as c:
         if offset is not None:
             rows = c.execute(f"SELECT {cols} FROM alarm a{listing._where(conds)} ORDER BY {listing.order_by(keys)} "
-                             "LIMIT %(_l)s OFFSET %(_o)s", {**args, "_l": lp.page_size, "_o": offset}).fetchall()
+                             "LIMIT %(_l)s OFFSET %(_o)s", {**args, "_l": limit or lp.page_size, "_o": offset}).fetchall()
             page = {"items": rows, "page_size": lp.page_size, "next_cursor": None}
         else:
             page = listing.fetch_cursor(c, cols=cols, from_sql="alarm a", conds=conds, args=args, sort=sname, keys=keys, params=lp)

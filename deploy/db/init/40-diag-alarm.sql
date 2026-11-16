@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS alarm (
     FOREIGN KEY (tenant_id, station_id) REFERENCES station (tenant_id, id)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS alarm_open_uniq ON alarm (station_id, rule, subject) WHERE ended_at IS NULL;
-CREATE INDEX IF NOT EXISTS alarm_station_start_idx ON alarm (station_id, started_at DESC);
+-- (station_id, started_at) 索引已由 99t-list-indexes.sql 的 alarm_station_start_id_idx 取代；不要在这里再建（每次部署会锁表重建、再被 99t 删掉）
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON diag_hourly, diag_result TO newco_api;
 GRANT SELECT, INSERT, UPDATE ON alarm TO newco_api;

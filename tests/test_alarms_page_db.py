@@ -117,7 +117,8 @@ class AlarmPageDbTest(unittest.TestCase):
         n = self.su.execute("SELECT count(*) FROM alarm WHERE rule = %s AND (started_at >= to_timestamp(%s / 1000.0) "
                             "OR ended_at IS NULL OR ended_at >= to_timestamp(%s / 1000.0))", (RULE, ms, ms)).fetchone()[0]
         self.assertEqual(d["total"], n)   # 旧式请求照旧返回精确 total
-        self.assertEqual(len(self.get(status="all", limit=500)["items"]), 100)   # limit 超过 100 按 100
+        big = self.get(status="all", limit=500)
+        self.assertEqual(len(big["items"]), min(500, big["total"]))   # 旧式 limit 保留原条数（走 offset 分支），不截到 100
         a, b = self.get(status="all", limit=20, offset=0), self.get(status="all", limit=20, offset=20)
         self.assertFalse({x["id"] for x in a["items"]} & {x["id"] for x in b["items"]})
 

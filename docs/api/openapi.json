@@ -8109,7 +8109,7 @@
           },
           {
             "deprecated": true,
-            "description": "旧参数，等同 page_size（超过 100 按 100）",
+            "description": "旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -8125,7 +8125,7 @@
                 }
               ],
               "deprecated": true,
-              "description": "旧参数，等同 page_size（超过 100 按 100）",
+              "description": "旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）",
               "title": "Limit"
             }
           },
