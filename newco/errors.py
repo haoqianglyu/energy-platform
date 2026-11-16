@@ -77,7 +77,7 @@ def body(detail, code: str, **extra) -> dict:
 def response(status: int, detail, code: str | None = None, headers: dict | None = None, **extra) -> JSONResponse:
     """直接返回错误响应（中间件、登录等不走异常的地方用）。"""
     code = code or default_code(status)
-    if code in CODES and CODES[code][0] != status:
+    if CODES.get(code, (None,))[0] != status:
         raise ValueError(f"error code {code!r} is not registered for HTTP {status}")
     return JSONResponse(body(detail, code, **extra), status_code=status, headers=headers)
 

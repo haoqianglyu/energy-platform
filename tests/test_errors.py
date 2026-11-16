@@ -81,6 +81,15 @@ class Handlers(unittest.TestCase):
         self.assertEqual(r.json(), {"detail": "too many failed attempts", "code": "too_many_attempts", "retry_after_s": 42})
         self.assertEqual(r.headers["Retry-After"], "42")
 
+    def test_500_from_middleware(self):
+        # 真实 app：中间件里（查会话时）出错也返回带 code 的 JSON，异常照常抛出记日志
+        c = TestClient(app, raise_server_exceptions=False)
+        with mock.patch.object(api, "_session_user", side_effect=RuntimeError("db down")):
+            r = c.get("/api/stations")
+        self.assertEqual((r.status_code, r.json()), (500, {"detail": "Internal Server Error", "code": "internal_error"}))
+        with mock.patch.object(api, "_session_user", side_effect=RuntimeError("db down")), self.assertRaises(RuntimeError):
+            TestClient(app).get("/api/stations")
+
     def test_404_unknown_path(self):
         r = self.c.get("/no-such-path")
         self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
@@ -153,6 +162,7 @@ class Mini(unittest.TestCase):
     def test_405(self):
         r = self.c.post("/conflict")
         self.assertEqual((r.status_code, r.json()["code"]), (405, "method_not_allowed"))
+        self.assertEqual(r.headers.get("allow"), "GET")
 
 
 class Coverage(unittest.TestCase):
@@ -166,6 +176,27 @@ class Coverage(unittest.TestCase):
                 used[int(m.group(1))] += 1
         self.assertTrue(used)
         self.assertEqual(set(used) - set(errors.DEFAULT_CODE), set())
+
+    def test_literal_codes_match_status(self):
+        # 多数 ApiError 分支要连库才走到：静态核对字面量的「状态码 + 码」，写错不会等到线上变 500
+        import ast
+        import pathlib
+        n = 0
+        for f in pathlib.Path(api.__file__).parent.glob("*.py"):
+            for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Call):
+                    continue
+                fn = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+                if fn not in ("ApiError", "response") or not node.args or not isinstance(node.args[0], ast.Constant):
+                    continue
+                code = next((k.value for k in node.keywords if k.arg == "code"), None)
+                if code is None and len(node.args) >= 3:
+                    code = node.args[2]
+                if isinstance(code, ast.Constant):
+                    n += 1
+                    self.assertEqual(errors.CODES.get(code.value, (None,))[0], node.args[0].value,
+                                     f"{f.name}:{node.lineno} {code.value}")
+        self.assertGreater(n, 30)
 
 
 if __name__ == "__main__":

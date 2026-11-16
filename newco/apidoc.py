@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 
 from fastapi.openapi.utils import get_openapi
@@ -167,8 +168,8 @@ def build_openapi(app, audience: str = "internal", public_paths=frozenset()) -> 
     if not comps["schemas"]:
         del comps["schemas"]
     if paths:   # 公共错误响应只在有接口引用时带上
-        comps.setdefault("schemas", {})["ErrorResponse"] = errors.ERROR_SCHEMA
-        comps["responses"] = errors.COMMON_RESPONSES
+        comps.setdefault("schemas", {})["ErrorResponse"] = copy.deepcopy(errors.ERROR_SCHEMA)
+        comps["responses"] = copy.deepcopy(errors.COMMON_RESPONSES)
     comps["securitySchemes"] = SESSION_SCHEME
     spec["security"] = [{"session": []}]
     spec["x-tagGroups"] = [{"name": g["name"], "tags": list(g["tags"])} for g in groups]
