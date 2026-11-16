@@ -2,7 +2,7 @@
 // DateRangePicker 的双月范围日历（懒加载：日历和 @internationalized/date 不进首屏包）。
 // 只在起止两端都选好时 emit('select', { from, to })（'YYYY-MM-DD'）；只点了起点不提交。
 import { ref, computed } from 'vue'
-import { parseDate, today, getLocalTimeZone } from '@internationalized/date'
+import { parseDate, today } from '@internationalized/date'
 import { RangeCalendarRoot, RangeCalendarGrid, RangeCalendarGridHead, RangeCalendarGridBody, RangeCalendarGridRow, RangeCalendarHeadCell, RangeCalendarCell, RangeCalendarCellTrigger, RangeCalendarPrev, RangeCalendarNext } from 'reka-ui'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { buttonVariants } from '@/components/ui/button'
@@ -13,7 +13,7 @@ const emit = defineEmits(['select'])
 const p = (s) => { try { return s ? parseDate(s) : undefined } catch { return undefined } }
 const value = computed(() => ({ start: p(props.from), end: p(props.to) }))
 // 双月时右边一月是结束日（或上限 / 今天）所在月，左边是前一月
-const anchor = p(props.to) || p(props.max) || p(props.from) || today(getLocalTimeZone())
+const anchor = p(props.to) || p(props.max) || p(props.from) || today('Asia/Shanghai')
 const placeholder = ref(anchor.set({ day: 1 }).subtract({ months: props.months - 1 }))
 function onUpdate(v) { if (v?.start && v?.end) emit('select', { from: v.start.toString(), to: v.end.toString() }) }
 const NAV = cn(buttonVariants({ variant: 'ghost' }), 'size-7 p-0 text-muted-foreground hover:text-foreground')
@@ -21,7 +21,7 @@ const NAV = cn(buttonVariants({ variant: 'ghost' }), 'size-7 p-0 text-muted-fore
 
 <template>
   <RangeCalendarRoot v-slot="{ grid, weekDays }" v-model:placeholder="placeholder" :model-value="value" :min-value="p(min)" :max-value="p(max)" :number-of-months="months"
-    locale="zh-CN" calendar-label="选择日期范围" :week-starts-on="1" weekday-format="narrow" fixed-weeks initial-focus prevent-deselect paged-navigation
+    locale="zh-CN" calendar-label="选择日期范围" :week-starts-on="1" weekday-format="narrow" fixed-weeks prevent-deselect paged-navigation
     :class="cn('relative p-3', months === 1 && 'w-full')" data-slot="range-calendar" @update:model-value="onUpdate">
     <div class="absolute inset-x-3 top-3 flex justify-between">
       <RangeCalendarPrev :class="NAV" aria-label="上个月"><ChevronLeft class="size-4" /></RangeCalendarPrev>
