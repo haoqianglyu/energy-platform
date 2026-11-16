@@ -55,3 +55,28 @@ test('hash 路由（/admin.html#/x）：只改 # 不会重载 → 改地址后�
   handler(new TypeError('Failed to fetch dynamically imported module: x'), { fullPath: '/devices' })
   assert.deepEqual(went, ['/admin.html#/devices', 'RELOAD'])
 })
+
+test('页面内懒加载（vite:preloadError）：原地整页刷新，10 s 内只一次；路由已认领时不再刷新', () => {
+  const data = new Map(), went = [], ls = {}
+  let clock = 50000, handler
+  const target = { addEventListener: (n, f) => { ls[n] = f } }
+  installChunkReload({ onError: (f) => { handler = f }, resolve: (p) => ({ href: p }) },
+    { target, defer: (f) => f(), now: () => clock, storage: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) },
+      location: { href: 'https://a.test/', assign: (u) => went.push(u), reload: () => went.push('RELOAD') } })
+  ls['vite:preloadError']({})
+  assert.deepEqual(went, ['RELOAD'])
+  clock += 3000; ls['vite:preloadError']({})
+  assert.deepEqual(went, ['RELOAD'])
+  clock += 20000
+  handler(new TypeError('Failed to fetch dynamically imported module: x'), { fullPath: '/logs' }, { name: 'home' })
+  ls['vite:preloadError']({})   // 同一次失败的路由分包：路由先认领，这里不再原地刷新
+  assert.deepEqual(went, ['RELOAD', '/logs'])
+})
+
+test('vite:preloadError：存储不可用时不刷新（防无限刷新）', () => {
+  const went = [], ls = {}
+  const bad = { getItem: () => { throw new Error('x') }, setItem: () => { throw new Error('x') } }
+  installChunkReload({ onError: () => {} }, { target: { addEventListener: (n, f) => { ls[n] = f } }, defer: (f) => f(), storage: bad, location: { href: 'https://a.test/', reload: () => went.push('RELOAD') } })
+  ls['vite:preloadError']({})
+  assert.deepEqual(went, [])
+})
