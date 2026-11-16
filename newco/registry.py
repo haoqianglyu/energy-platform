@@ -234,6 +234,8 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
             break
         suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
         model_no = base[:80 - len(suf)] + suf
+    else:
+        raise RuntimeError(f"占位型号 {base} 在类别 {category} 下消歧 99 次仍冲突")
     if r and r[1] == category:
         return r[0], r[1]
     return c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
@@ -243,7 +245,8 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
 def _legacy_gw_sn(gid: str) -> str:
     """网关回填 SN：网关 id 全局唯一，放得下就原样用；太长截断后补 id 的摘要，截断也不撞（Codex 复审必修 2）。"""
     sn = f"LEGACY-GW-{gid}"
-    return sn if len(sn) <= 80 else f"LEGACY-GW-{gid[:50]}-{hashlib.sha256(gid.encode()).hexdigest()[:16]}"
+    # 过长的走另一个前缀 LEGACY-GWH-（第 10 位是 H，原样分支那里永远是 -），两个分支的输出不会重叠（Codex 复审 2）
+    return sn if len(sn) <= 80 else f"LEGACY-GWH-{gid[:50]}-{hashlib.sha256(gid.encode()).hexdigest()[:16]}"
 
 
 def backfill_assets(c) -> dict:

@@ -289,6 +289,8 @@ class AssetsDbTest(unittest.TestCase):
         a, b = "g" * 90 + "1", "g" * 90 + "2"
         self.assertNotEqual(registry._legacy_gw_sn(a), registry._legacy_gw_sn(b))
         self.assertTrue(all(len(registry._legacy_gw_sn(x)) <= 80 for x in (a, b)))
+        short = "g" * 50 + "-" + registry._legacy_gw_sn(a).rsplit("-", 1)[1]
+        self.assertNotEqual(registry._legacy_gw_sn(a), registry._legacy_gw_sn(short))
         with self.pool.connection() as c, c.transaction():
             brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
             name = f"ZZ-SAME-{self.tag}"
@@ -298,6 +300,12 @@ class AssetsDbTest(unittest.TestCase):
             self.assertEqual([m[1] for m in (m1, m2, m3)], ["compressor", "pump", "cooling_tower"])
             self.assertEqual(len({m[0] for m in (m1, m2, m3)}), 3)
             self.assertEqual(registry._draft_model(c, brand, "pump", name), m2)
+            # 第二次命中仍是别的类别：X 属 compressor、X（chiller）先被 cooling_tower 占了 → chiller 要继续消歧
+            n2 = f"ZZ-TWO-{self.tag}"
+            registry._draft_model(c, brand, "compressor", n2)
+            c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status) VALUES ('cooling_tower', %s, %s, 'draft')",
+                      (brand, f"{n2}（chiller）"))
+            self.assertEqual(registry._draft_model(c, brand, "chiller", n2)[1], "chiller")
 
     def test_hw_limits_pending_sn_and_no_point_online(self):
         long = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid, "sn": "zz-hw", "hw": {"mac": "x" * 65}})
