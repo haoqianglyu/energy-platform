@@ -15,6 +15,7 @@ import { cssVar } from '../format.js'
 import { SEV, fmtNum, fmtDur, cst } from '../monitor.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { TriangleAlert, CircleAlert, Info, ChevronRight } from '@lucide/vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
@@ -86,7 +87,7 @@ const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id 
 const SEVI = { critical: { icon: TriangleAlert, cls: 'text-destructive' }, warning: { icon: CircleAlert, cls: 'text-warning' }, info: { icon: Info, cls: 'text-muted-foreground' } }
 const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
 const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent [&_svg]:size-3'
-const SEL = 'h-8 rounded-md border border-input bg-transparent px-2 text-[13px] shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/30 max-[600px]:w-full'
+const SEL = 'h-8 gap-1.5 px-2.5 text-[13px] max-[600px]:w-full'
 const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/30'
 const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary [&_svg]:text-current'
 const WIDE = 1280 // 宽于此左右分栏，否则详情排在列表下方
@@ -173,13 +174,13 @@ function draw() {
         <AlarmTable v-else :key="`${scope}|${hideCols.join()}`" :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" clickable :sel-key="`${stationId}|${status}|${[...sevs].join()}|${since}`"
                     :selected-id="selId" :total="data?.total" :bulk-ack="bulkAck" :ack-busy="busyAck" @select="select" @ack="(a) => ack([a.id])">
           <template #toolbar>
-            <select v-if="multi" v-model="scope" :class="SEL" aria-label="站点"><option value="current">当前站：{{ stName }}</option><option value="all">全部可见站点（{{ stations?.stations?.length }}）</option></select>
+            <Select v-if="multi" v-model="scope"><SelectTrigger size="sm" :class="SEL" aria-label="站点"><SelectValue /></SelectTrigger><SelectContent position="popper" class="z-[80]"><SelectItem value="current">当前站：{{ stName }}</SelectItem><SelectItem value="all">全部可见站点（{{ stations?.stations?.length }}）</SelectItem></SelectContent></Select>
             <div class="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="级别">
               <button type="button" :aria-pressed="!sevs.length" :class="cn(CHIP, !sevs.length && CHIP_ON)" @click="sevs = []">全部级别</button>
               <button v-for="k in ['critical', 'warning', 'info']" :key="k" type="button" :aria-pressed="sevs.includes(k)" :class="cn(CHIP, sevs.includes(k) && CHIP_ON)" @click="toggleSev(k)">
                 <component :is="SEVI[k].icon" :class="cn('size-3.5', SEVI[k].cls)" />{{ SEV[k] }}<b v-if="counts && status === 'active'" class="font-semibold tabular-nums">{{ counts.active_by_severity[k] }}</b></button>
             </div>
-            <select v-if="status !== 'active'" v-model="since" :class="SEL" aria-label="时间"><option v-for="[k, l] in SINCE" :key="k" :value="k">{{ l }}</option></select>
+            <Select v-if="status !== 'active'" v-model="since"><SelectTrigger size="sm" :class="SEL" aria-label="时间"><SelectValue /></SelectTrigger><SelectContent position="popper" class="z-[80]"><SelectItem v-for="[k, l] in SINCE" :key="k" :value="k">{{ l }}</SelectItem></SelectContent></Select>
           </template>
           <template #empty>
             <template v-if="status === 'active'">当前没有进行中的告警<template v-if="counts?.ended_unacked"> · {{ counts.ended_unacked }} 条已恢复待确认

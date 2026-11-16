@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import AuditTable from '../components/AuditTable.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 
@@ -87,8 +88,8 @@ async function doExport() {
             :class="f.range === k && 'bg-muted font-medium text-foreground'" :aria-pressed="f.range === k" :data-testid="`logs-range-${k}`" @click="f.range = k">{{ label }}</button>
         </div>
         <template v-if="f.range === 'custom'">
-          <Input v-model="f.from" type="date" class="w-auto" aria-label="开始日期" data-testid="logs-from" /><span class="text-sm text-muted-foreground">至</span>
-          <Input v-model="f.to" type="date" class="w-auto" :min="f.from" aria-label="结束日期" data-testid="logs-to" />
+          <DatePicker v-model="f.from" :max="f.to || undefined" placeholder="开始日期" class="w-[9.5rem]" aria-label="开始日期" data-testid="logs-from" /><span class="text-sm text-muted-foreground">至</span>
+          <DatePicker v-model="f.to" :min="f.from || undefined" placeholder="结束日期" class="w-[9.5rem]" aria-label="结束日期" data-testid="logs-to" />
         </template>
       </div>
       <div class="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">

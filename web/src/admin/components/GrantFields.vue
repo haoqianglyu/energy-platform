@@ -3,6 +3,8 @@
 import { computed, watch } from 'vue'
 import { me } from '../me.js'
 import { grantStations, grantableRoles } from '../users.js'
+import Combobox from '@/components/form/Combobox.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
 
 const props = defineProps({ stations: Array, roleNames: Object, exclude: Array })
 const model = defineModel({ type: Object, required: true })   // { station_id, role, expires }
@@ -11,15 +13,14 @@ const roles = computed(() => grantableRoles(me.value, opts.value.find((s) => s.i
 watch(opts, (o) => { if (!o.some((s) => s.id === model.value.station_id)) model.value.station_id = o[0]?.id ?? null }, { immediate: true })
 watch(roles, (r) => { if (!r.includes(model.value.role)) model.value.role = r.includes('viewer') ? 'viewer' : r[0] || null }, { immediate: true })
 const today = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
-const field = 'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30'
+const stationOpts = computed(() => opts.value.map((s) => { const p = s.path || [s.name]; return { value: s.id, group: p.length > 1 ? p[0] : '', label: (p.length > 1 ? p.slice(1) : p).join(' / ') } }))
+const plus = (m) => { const d = new Date(Date.now() + 8 * 3600000); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10) }
 </script>
 
 <template>
   <div class="flex flex-col gap-4 text-sm">
     <label class="flex flex-col gap-1.5">项目
-      <select v-model.number="model.station_id" :class="field" data-testid="f-station">
-        <option v-for="s in opts" :key="s.id" :value="s.id">{{ (s.path || [s.name]).join(' / ') }}</option>
-      </select>
+      <Combobox v-model="model.station_id" :options="stationOpts" placeholder="选择项目…" search-placeholder="搜索客户 / 站点 / 电站…" empty="没有匹配的项目" data-testid="f-station" />
       <span v-if="!opts.length" class="text-xs text-destructive">没有可以授权的项目</span>
     </label>
     <fieldset class="flex flex-col gap-1.5">
@@ -32,7 +33,7 @@ const field = 'h-9 w-full rounded-md border border-input bg-transparent px-3 tex
       </div>
     </fieldset>
     <label class="flex flex-col gap-1.5">到期日<span class="text-xs text-muted-foreground">可选；留空 = 长期有效，到期当天 0 点起失效</span>
-      <input v-model="model.expires" type="date" :min="today" :class="field" data-testid="f-expires" />
+      <DatePicker v-model="model.expires" :min="today" placeholder="长期有效" :shortcuts="[{ label: '长期有效', value: '' }, { label: '+3 个月', value: plus(3) }, { label: '+1 年', value: plus(12) }]" data-testid="f-expires" />
     </label>
   </div>
 </template>

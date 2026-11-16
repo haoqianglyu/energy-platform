@@ -3,6 +3,7 @@
 import { ref, watch, computed } from 'vue'
 import { toast } from 'vue-sonner'
 import ConfirmDanger from './ConfirmDanger.vue'
+import Combobox from '@/components/form/Combobox.vue'
 import { api, errText } from '../api.js'
 
 const props = defineProps({ open: Boolean, project: { type: Object, default: null } })
@@ -29,10 +30,7 @@ async function go(confirm) {
     description="换完立即生效：原代理商的管理员马上看不到这个项目，项目上的客户账号和数据不变。"
     @update:open="emit('update:open', $event)" @confirm="go">
     <label for="change-agent-to" class="text-sm">换到</label>
-    <select id="change-agent-to" v-model="to" data-testid="change-agent-to" class="h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30">
-      <option value="" disabled>选择代理商…</option>
-      <option v-for="a in opts" :key="a.id" :value="a.id">{{ a.name }}</option>
-    </select>
+    <Combobox id="change-agent-to" v-model="to" :options="opts.map((a) => ({ value: a.id, label: a.name }))" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" data-testid="change-agent-to" />
     <p class="text-xs text-muted-foreground">现在属于 {{ project.agent?.name }}</p>
   </ConfirmDanger>
 </template>

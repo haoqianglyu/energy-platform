@@ -7,6 +7,7 @@ import { RefreshCw, CalendarCog } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import DatePicker from '@/components/form/DatePicker.vue'
 import LicenseBadge from './LicenseBadge.vue'
 import ConfirmDanger from './ConfirmDanger.vue'
 import { api, errText } from '../api.js'
@@ -81,8 +82,8 @@ const day = (t) => (t ? t.slice(0, 10) : '—')
       :description="act === 'renew' ? '追加一条付费许可，下一次请求就按新日期算，停服的项目立即恢复。' : `起始日沿用 ${l.starts_on}；改早了可能立即进入宽限期或停服。`"
       @update:open="(o) => !o && (act = null)" @confirm="run">
       <div class="grid grid-cols-2 gap-3">
-        <label v-if="act === 'renew'" class="flex flex-col gap-1.5"><span class="text-muted-foreground">起始日</span><Input v-model="starts" type="date" data-testid="renew-start" /></label>
-        <label class="flex flex-col gap-1.5" :class="act !== 'renew' && 'col-span-2'"><span class="text-muted-foreground">{{ act === 'renew' ? '新到期日' : '到期日' }}</span><Input v-model="ends" type="date" :min="act === 'renew' ? starts : l.starts_on" data-testid="renew-end" /></label>
+        <label v-if="act === 'renew'" class="flex flex-col gap-1.5"><span class="text-muted-foreground">起始日</span><DatePicker v-model="starts" data-testid="renew-start" /></label>
+        <label class="flex flex-col gap-1.5" :class="act !== 'renew' && 'col-span-2'"><span class="text-muted-foreground">{{ act === 'renew' ? '新到期日' : '到期日' }}</span><DatePicker v-model="ends" :min="act === 'renew' ? starts : l.starts_on" :shortcuts="(act === 'renew' ? starts : l.starts_on) ? [{ label: '+1 年', value: plusYear(act === 'renew' ? starts : l.starts_on) }] : []" data-testid="renew-end" /></label>
         <label class="col-span-2 flex flex-col gap-1.5"><span class="text-muted-foreground">备注（选填，客户看不到）</span><Input v-model="note" maxlength="200" placeholder="如合同号" data-testid="renew-note" /></label>
       </div>
     </ConfirmDanger>

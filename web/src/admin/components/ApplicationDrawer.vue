@@ -8,6 +8,7 @@ import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetT
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import ProjectFlags from './ProjectFlags.vue'
+import Combobox from '@/components/form/Combobox.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { PROVINCES, cityLabel } from '../regions.js'
@@ -84,10 +85,7 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
       <form v-else id="application-form" class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" novalidate @submit.prevent="submit">
         <div v-if="platform" :class="field">
           <label for="ap-agent" :class="lab">代理商 <span :class="req">*</span></label>
-          <select id="ap-agent" v-model="f.agent_id" :class="sel" :aria-invalid="!!show('agent_id') || undefined" data-testid="ap-agent" @blur="blur('agent_id')">
-            <option value="" disabled>选择代理商…</option>
-            <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.name }}</option>
-          </select>
+          <Combobox id="ap-agent" v-model="f.agent_id" :options="agents.map((a) => ({ value: a.id, label: a.name }))" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" data-testid="ap-agent" @blur="blur('agent_id')" />
           <p v-if="show('agent_id')" class="text-sm text-destructive">{{ show('agent_id') }}</p>
         </div>
         <div class="flex items-center gap-3 text-sm font-medium">客户<span class="h-px flex-1 bg-border" /></div>
@@ -110,8 +108,8 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
         <div :class="field">
           <span :class="lab">所在省市</span>
           <div class="grid grid-cols-2 gap-2">
-            <select v-model="f.prov" :class="sel" aria-label="省" data-testid="ap-prov" @change="f.city_code = ''"><option value="">省…</option><option v-for="p in PROVINCES" :key="p.code" :value="p.code">{{ p.name }}</option></select>
-            <select v-model="f.city_code" :class="sel" aria-label="市" :disabled="!f.prov" :aria-invalid="touched.city && !f.city_code || undefined" data-testid="ap-city"><option value="">市…</option><option v-for="c in cities" :key="c.code" :value="c.code">{{ c.name }}</option></select>
+            <Combobox v-model="f.prov" :options="PROVINCES.map((p) => ({ value: p.code, label: p.name }))" placeholder="省…" search-placeholder="搜索省份…" aria-label="省" data-testid="ap-prov" @change="f.city_code = ''" />
+            <Combobox v-model="f.city_code" :options="cities.map((c) => ({ value: c.code, label: c.name }))" placeholder="市…" search-placeholder="搜索城市…" aria-label="市" :disabled="!f.prov" :invalid="touched.city && !f.city_code" data-testid="ap-city" />
           </div>
           <p class="text-xs text-muted-foreground">地址里写明了市可以不选；以地址为准。</p>
         </div>
