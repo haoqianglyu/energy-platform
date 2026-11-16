@@ -754,7 +754,7 @@ function init() {
 }
 function applyTheme() {
   if (!S.scene) return
-  const bg = new THREE.Color(isDark() ? 0x0b0f13 : 0xeef0f2)
+  const bg = new THREE.Color(isDark() ? 0x0b0f13 : props.theme === 'warm' ? 0xefeae0 : 0xeef0f2)
   S.scene.background = bg
   S.scene.fog = new THREE.Fog(bg, 40, 95)
 }

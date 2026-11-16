@@ -331,7 +331,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       <FadeIn v-for="(k, i) in kpis" :key="k.label" :delay="i * 0.04" :class="cn(CARD, 'min-w-0 px-[18px] pb-3.5 pt-4 max-[600px]:px-3.5 max-[600px]:pt-3')">
         <div class="flex items-center justify-between gap-2 text-[13px] font-medium">
           <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ k.label }}</span><Est v-if="k.est" />
-            <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
+            <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success-ink' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
           <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : KCAT[k.label] ? '' : 'text-muted-foreground')" :style="!k.alert && KCAT[k.label] ? { color: `var(--ui-kpi-icon-${KCAT[k.label]})` } : null" aria-hidden="true" />
         </div>
         <div v-if="k.wait" class="mt-2.5 text-xl leading-[1.4] font-medium text-muted-foreground">等待接入</div>
@@ -339,10 +339,10 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           <RollNumber :value="k.value" :class="cn('font-serif text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
           <span class="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{{ k.unit }}</span>
         </div>
-        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
+        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success-ink' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
         <div v-if="k.spark && !k.wait" class="mt-2 flex min-h-5 items-center gap-2">
           <Spark :values="k.spark" :color="k.color" :label="k.sparkLabel" />
-          <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success' : 'text-destructive')"
+          <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success-ink' : 'text-destructive')"
                 :title="'最后一个完整小时 vs 前 3 小时均值' + (k.arrow.good == null ? '' : k.arrow.good ? '（向好）' : '（变差）')">
             {{ k.arrow.dir === 'up' ? '▲' : k.arrow.dir === 'down' ? '▼' : '—' }} {{ Math.abs(k.arrow.pct).toFixed(1) }}%<small class="text-muted-foreground">/h</small></span>
         </div>

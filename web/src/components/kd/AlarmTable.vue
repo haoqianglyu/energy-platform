@@ -85,7 +85,7 @@ const columns = [
   { id: 'dur', header: sortHead('持续', true), sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
   { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {
     const st = statusOf(row.original)
-    if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success' }, [h(Check, { class: 'size-3' }), STATUS.acked])
+    if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success-ink' }, [h(Check, { class: 'size-3' }), STATUS.acked])
     return h('span', { class: `inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium ${st === 'active' ? 'border-destructive/30 text-destructive' : ''}` }, [h('span', { class: `size-1.5 rounded-full ${st === 'active' ? 'bg-destructive' : 'bg-muted-foreground'}` }), STATUS[st]])
   } },
   { id: 'act', header: '', enableSorting: false, cell: ({ row }) => (row.original.acked || row.original.can_ack === false ? null : h(Button, { variant: 'outline', size: 'xs', onClick: stop(() => emit('ack', row.original)) }, () => '确认')) },

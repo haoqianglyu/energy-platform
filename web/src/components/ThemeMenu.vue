@@ -3,7 +3,7 @@
 // 下面再选「跟随系统时的浅色」（暖色 / 浅色，默认暖色）
 import { computed } from 'vue'
 import { Sun, SunDim, Moon, SunMoon } from '@lucide/vue'
-import { themePref, theme, setThemePref, THEME_OPTIONS, lightVariant, setLightVariant, LIGHT_VARIANTS } from '../theme.js'
+import { themePref, theme, autoTheme, setThemePref, THEME_OPTIONS, lightVariant, setLightVariant, LIGHT_VARIANTS } from '../theme.js'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 
@@ -12,7 +12,8 @@ const ICONS = { light: Sun, warm: SunDim, dark: Moon, auto: SunMoon }
 const current = computed(() => THEME_OPTIONS.find((o) => o.value === themePref.value))
 // 跟随系统时图标用半日半月，手动选择时直接显示所选
 const icon = computed(() => ICONS[themePref.value === 'auto' ? 'auto' : theme.value])
-const sysText = computed(() => THEME_OPTIONS.find((o) => o.value === theme.value)?.label || '浅色')
+// 提示 = 选「跟随系统」后会变成什么（matchMedia 实时结果 + 浅色变体），不是当前主题
+const sysText = computed(() => `现在是${THEME_OPTIONS.find((o) => o.value === autoTheme.value)?.label}`)
 </script>
 
 <template>

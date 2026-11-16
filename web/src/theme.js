@@ -25,7 +25,9 @@ mq.addEventListener('change', (e) => { systemDark.value = e.matches })
 
 // 展示模式锁定深色：forced 优先于用户偏好，但不改写偏好（退出展示模式后恢复）
 const forced = ref(null)
-export const theme = computed(() => forced.value || (themePref.value === 'auto' ? (systemDark.value ? 'dark' : lightVariant.value) : themePref.value))
+// 跟随系统时实际会用的主题（菜单「跟随系统」右侧的提示用它，不能用当前主题：手动选了浅色时系统可能是深色）
+export const autoTheme = computed(() => (systemDark.value ? 'dark' : lightVariant.value))
+export const theme = computed(() => forced.value || (themePref.value === 'auto' ? autoTheme.value : themePref.value))
 export function forceTheme(v) { forced.value = v || null }
 watch(theme, () => apply())
 

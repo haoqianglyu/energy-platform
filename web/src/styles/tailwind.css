@@ -182,7 +182,8 @@
   --ui-kpi-icon-leak: var(--ui-cat-leak);
 }
 /* 暖色：卡片、按钮、分段控件不用阴影（只有菜单 / 弹层 / 抽屉保留），不在 @layer 里，压过工具类 */
-:root[data-theme="warm"] :is([data-slot="card"], [data-slot="button"], [data-slot="input"], .shadow-xs) { box-shadow: none; }
+/* 只清 --tw-shadow，不动 --tw-ring-shadow：focus-visible:ring-* 仍然可见 */
+:root[data-theme="warm"] :is([data-slot="card"], .shadow-xs) { --tw-shadow: 0 0 #0000; }
 
 /* ---------- 深色：跟随 <html data-theme="dark"> ---------- */
 :root[data-theme="dark"] {
@@ -305,7 +306,7 @@
   src: url("/fonts/source-serif-4-500-600-sub.woff2") format("woff2");
   unicode-range: U+0020-007E, U+00B0, U+00B3, U+00D7, U+2013, U+2014;
 }
-.font-serif { font-variant-numeric: lining-nums; }
+:root[data-theme="warm"] .font-serif:not(.tabular-nums) { font-variant-numeric: lining-nums; }
 
 /* 新外框：整页底色跟 shadcn token（老页面的卡片仍用 themes.css 自己的 --panel） */
 /* 只给新样式总览换底色；旧内页保持 --page，等各自迁移时再换 */
