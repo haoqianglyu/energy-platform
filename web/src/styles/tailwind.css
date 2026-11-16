@@ -79,7 +79,7 @@
   --ui-surface-overlay-head: #ffffff;
   --ui-border-strong: rgb(0 0 0 / 12%);
   --ui-shadow-overlay: -8px 0 24px rgb(15 23 42 / 12%);
-  --ui-input: #e4e4e7;
+  --ui-input: #8b8b94; /* 输入框 / 复选框边：WCAG 1.4.11 ≥ 3:1（原 #e4e4e7 只有 1.27） */
   --ui-ring: #10556a;
   --ui-ai: #5b52d6;
   --ui-ai-line: #dcd9f6;
@@ -155,7 +155,7 @@
   --ui-surface-overlay: #fbf9f4;
   --ui-surface-overlay-head: #f4f0e8;
   --ui-shadow-overlay: -8px 0 24px rgb(60 48 24 / 14%);
-  --ui-input: #8f846e;
+  --ui-input: #857a64; /* 原 #8f846e 在 muted 底上 2.97，压暗一档 */
   --ui-ring: #10556a;
   --ui-ai: #5b4fb8;
   --ui-ai-line: #d9d4ee;
@@ -213,7 +213,7 @@
   --ui-surface-overlay-head: #20262e;
   --ui-border-strong: rgb(255 255 255 / 14%);
   --ui-shadow-overlay: -16px 0 40px rgb(0 0 0 / 60%);
-  --ui-input: rgb(255 255 255 / 15%);
+  --ui-input: rgb(255 255 255 / 35%); /* 原 15% 只有 1.5:1 */
   --ui-ring: #5cb8cc;
   --ui-ai: #a49dff;
   --ui-ai-line: #34325c;

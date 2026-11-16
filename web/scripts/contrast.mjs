@@ -50,8 +50,11 @@ export const PAIRS = [
   ['destructive-ink', 'destructive-soft', 4.5, ['warm', 'dark']], ['primary', 'primary-soft', 4.5, ['warm', 'dark']],
   ['muted-foreground', 'primary-soft', 4.5, ['warm', 'dark']], ['#ffffff', 'destructive', 4.5, ['warm']], ['#ffffff', 'primary-hover', 4.5, ['warm']],
   ['info', 'card', 4.5, ['warm']], ['info', 'muted', 4.5, ['warm']],
-  // 非文字（WCAG 1.4.11 ≥ 3:1）。冷浅色的 input 边框 / 品牌绿 chart-2 是历史值，不在暖色之外加门槛
-  ['ring', 'card', 3], ['ring', 'background', 3], ['input', 'card', 3, ['warm']], ['input', 'background', 3, ['warm']],
+  // 非文字（WCAG 1.4.11 ≥ 3:1）。输入框 / 复选框边是控件边界，三套主题都查
+  ['ring', 'card', 3], ['ring', 'background', 3], ['input', 'card', 3], ['input', 'background', 3], ['input', 'muted', 3],
+  // 豁免：冷浅色的状态绿 success（#2ca677）和图表序列 chart-1..5（chart-2 同为品牌绿，约 2.9:1）只查暖色 / 深色。
+  // 原因：曲线和序列都配了图例、轴标签和数值行，颜色不单独承载信息（1.4.11 只要求「理解内容所必需」的图形部分 ≥ 3:1）；
+  // 状态绿旁边一律带文字 / 图标。冷浅色是历史配色，按技术负责人 2026-11-15 的决定保持不动。
   ['success', 'card', 3, ['warm', 'dark']], ['warning', 'card', 3], ['destructive', 'card', 3],
   ...[1, 2, 3, 4, 5].map((i) => [`chart-${i}`, 'card', 3, ['warm', 'dark']]),
   ...['pressure', 'energy', 'cycles', 'load', 'leak'].map((c) => [`cat-${c}`, 'card', 3, ['warm', 'dark']]),

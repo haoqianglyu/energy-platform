@@ -40,7 +40,7 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
   <Popover :open="open" :modal="false" @update:open="onOpen">
     <PopoverAnchor as-child>
       <button ref="triggerEl" :id="id" type="button" role="combobox" :aria-expanded="open" aria-haspopup="listbox" :aria-controls="listId" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
-        :class="cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50', props.class)"
+        :class="cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/[0.13] dark:hover:bg-input/[0.21]', props.class)"
         @click="onOpen(!open)" @keydown.down.prevent="onOpen(true)">
         <span v-if="selected" class="min-w-0 flex-1 truncate"><span v-if="selected.group" class="text-muted-foreground">{{ selected.group }} / </span>{{ selected.label }}</span>
         <span v-else class="flex-1 truncate text-muted-foreground">{{ placeholder }}</span>

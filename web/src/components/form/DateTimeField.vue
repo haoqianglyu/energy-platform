@@ -24,7 +24,7 @@ function commitTime() {
   <div :class="cn('flex min-w-0 flex-1 items-center gap-1.5', props.class)">
     <DatePicker :model-value="date()" class="h-full min-w-0 flex-1" :aria-label="`${label}日期`" @update:model-value="setDate" />
     <input v-model="time" inputmode="numeric" maxlength="5" placeholder="00:00" :aria-label="`${label}时间`"
-      class="h-full w-[4.25rem] shrink-0 rounded-md border border-input bg-transparent px-2 text-center font-mono text-base tabular-nums shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm dark:bg-input/30"
+      class="h-full w-[4.25rem] shrink-0 rounded-md border border-input bg-transparent px-2 text-center font-mono text-base tabular-nums shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:text-sm dark:bg-input/[0.13]"
       @change="commitTime" @keydown.enter="commitTime" />
   </div>
 </template>

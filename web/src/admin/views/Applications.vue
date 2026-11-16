@@ -173,7 +173,7 @@ import { todayYmd, plusYear } from '../../license.js'
                 <p class="col-span-2 text-xs" :class="licOk ? 'text-muted-foreground' : 'text-destructive'">{{ licOk ? `共 ${Math.round((new Date(licEnd) - new Date(licStart)) / 864e5) + 1} 天。到期前 30 天、7 天在站内提醒，过期后 15 天宽限期。` : '到期日不能早于起始日' }}</p>
               </fieldset>
               <label for="approve-comment" class="text-sm">意见（选填）</label>
-              <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+              <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
             </template>
             <p v-if="actErr" class="text-sm text-destructive">{{ actErr }}</p>
             <DialogFooter>
@@ -187,7 +187,7 @@ import { todayYmd, plusYear } from '../../license.js'
           :title="`驳回「${cur.project_name}」？`" description="驳回后代理商在「我的报备」里看到你的意见；要改了再报，得重新提交。" confirm-text="驳回"
           @update:open="(o) => !o && (act = null)" @confirm="run">
           <label for="reject-comment">驳回意见 <span class="text-destructive">*</span></label>
-          <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+          <textarea id="reject-comment" v-model="comment" rows="3" maxlength="500" placeholder="说明原因，代理商会看到" data-testid="reject-comment" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
         </ConfirmDanger>
       </SheetContent>
     </Sheet>

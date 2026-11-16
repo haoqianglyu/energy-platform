@@ -313,7 +313,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
         <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
-                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>
       </div>
       <span class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium whitespace-nowrap tabular-nums" title="曲线时间范围（北京时间）"><Calendar class="size-3.5 text-muted-foreground" />{{ dateText }}</span>
       <template v-if="aiOn">

@@ -67,7 +67,7 @@ const sortHead = (label, right) => ({ column }) => {
     [label, h(d === 'asc' ? ArrowUp : d === 'desc' ? ArrowDown : ChevronsUpDown, { class: `size-3.5 ${d ? '' : 'opacity-50'}` })])
 }
 // 复选框：页面无 preflight、原生 checkbox 被全局样式隐掉，这里用 role=checkbox 的按钮画 shadcn 样式
-const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/30'
+const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/[0.13]'
 const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: stop(onToggle) },
   state === 'mixed' ? h(Minus, { class: 'size-3' }) : state ? h(Check, { class: 'size-3' }) : null)
 const pageSel = () => table.getRowModel().rows.filter((r) => r.getCanSelect())
@@ -133,7 +133,7 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
       <div class="relative w-[260px] max-[600px]:w-full">
         <Search class="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
         <input v-model="q" type="search" placeholder="搜索告警、测点或设备…" aria-label="搜索告警"
-               class="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-[13px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/30" />
+               class="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-[13px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/[0.13]" />
       </div>
       <!-- 非模态：模态菜单会给 body 加 overflow:hidden，而 base.css 里 html,body{height:100%} + html{overflow-x:clip} 让 body 自己裁成一屏高，页面被甩回顶部、菜单跑出视口 -->
       <DropdownMenu v-for="f in (filters ? FILTERS : [])" :key="f.k" :modal="false">

@@ -21,7 +21,7 @@ const onMq = (e) => { narrow.value = e.matches }
 onMounted(() => narrowMq.addEventListener('change', onMq))
 onBeforeUnmount(() => narrowMq.removeEventListener('change', onMq))
 const SEG = 'inline-flex h-full items-center rounded-md px-2 text-[12.5px] font-medium whitespace-nowrap transition-colors'
-const SEG_ON = 'bg-background text-foreground shadow-sm dark:bg-input/30'
+const SEG_ON = 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]'
 
 function pick(key) {
   if (key === 'custom') {

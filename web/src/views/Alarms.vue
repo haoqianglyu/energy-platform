@@ -88,7 +88,7 @@ const SEVI = { critical: { icon: TriangleAlert, cls: 'text-destructive' }, warni
 const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
 const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent [&_svg]:size-3'
 const SEL = 'h-8 gap-1.5 px-2.5 text-[13px] max-[600px]:w-full'
-const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/30'
+const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/[0.13]'
 const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary [&_svg]:text-current'
 const WIDE = 1280 // 宽于此左右分栏，否则详情排在列表下方
 const hhmmss = (iso) => (iso ? iso.slice(11, 19) : '')
@@ -160,7 +160,7 @@ function draw() {
       <template v-if="counts" #desc>进行中 <b class="font-semibold text-foreground tabular-nums">{{ counts.active }}</b> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b></template>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="状态">
         <button v-for="[k, l] in STATUS" :key="k" type="button" :aria-pressed="status === k" @click="status = k"
-                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', status === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', status === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>
       </div>
     </PageHeader>
     <div v-if="err" class="rounded-lg border border-destructive/30 bg-destructive/7 px-3 py-2 text-[13px] text-destructive" role="alert">{{ err }}</div>

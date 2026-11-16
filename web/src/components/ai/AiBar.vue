@@ -86,7 +86,7 @@ const reduce = usePreferredReducedMotion()
         <span v-if="open || !shown" class="text-muted-foreground">{{ every }}自动巡检一次<template v-if="st.next"> · 下次 {{ st.next }}</template></span>
         <span v-else class="font-serif"><AiText :text="headline" :bad="unverifiedFor(shown, 'summary')" /></span>
       </span>
-      <span class="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium shadow-xs dark:border-input dark:bg-input/30">{{ open ? '收起' : '结论与依据' }}<ChevronDown :class="cn('size-3 transition-transform', open && 'rotate-180')" /></span>
+      <span class="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border bg-background px-2 text-xs font-medium shadow-xs dark:border-input dark:bg-input/[0.13]">{{ open ? '收起' : '结论与依据' }}<ChevronDown :class="cn('size-3 transition-transform', open && 'rotate-180')" /></span>
     </button>
 
     <div v-if="open && shown" class="grid grid-cols-[minmax(0,1fr)_380px] gap-x-8 border-t py-4 pl-[18px] pr-5 max-[1100px]:grid-cols-1 max-[1100px]:gap-y-4">

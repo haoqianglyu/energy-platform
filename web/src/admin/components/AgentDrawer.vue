@@ -129,7 +129,7 @@ const field = 'flex flex-col gap-1.5', lab = 'text-sm font-medium', req = 'text-
         <div :class="field">
           <label for="ag-note" :class="lab">备注</label>
           <textarea id="ag-note" v-model="f.note" rows="3" maxlength="500" placeholder="平台对接人、合同编号等，仅平台管理员可见"
-            class="min-h-16 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30" />
+            class="min-h-16 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
         </div>
         <p v-if="formErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="form-error">{{ formErr }}</p>
       </form>
