@@ -26,7 +26,7 @@ function init(agents) {
   let k = 0
   for (const m of ms) for (let j = 0; j < 3; j++) {
     const st = plan[k++ % plan.length], agent = st === 'in_stock' ? null : ag(k % 3 ? 2 : 6), inst = st === 'installed'
-    const a = { id: db.seq + 1, asset_code: code(m.category_code), sn: `${m.model_no.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase()}${String(23110500 + k * 37)}`, sn_source: 'vendor', ownership: 'platform',
+    const a = { id: db.seq + 1, asset_code: code(m.category_code), sn: `${m.model_no.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase()}${String(23110500 + k * 37)}${k % 7 === 1 ? '-2026Q3-BATCH0007-UNIT' + String(k).padStart(4, '0') : ''}`,   // 少数长 SN（≥ 30 字符）：e2e registry-layout 用来复现撑宽 sn_source: 'vendor', ownership: 'platform',
       status: st, online: inst ? k % 5 !== 1 : null, last_data_at: inst ? iso(k % 5 === 1 ? 26 * H : 40e3 + k * 1000) : null,
       model: { id: m.id, model_no: m.model_no, name: m.name }, category: { code: m.category_code, name: m.category_name }, brand: { id: m.brand_id, name: m.brand_name },
       agent, project: inst ? PROJ[agent?.id === 2 ? 0 : 1] : null, device_id: inst ? 100 + k : null, gateway_id: null, hw: {}, mfg_date: '2026-08-1' + (k % 9), warranty_until: '2028-08-1' + (k % 9),
