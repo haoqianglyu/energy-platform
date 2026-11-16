@@ -3,6 +3,16 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P3：流水类游标分页
+
+- `GET /api/admin/audit` 改为游标分页：新增 `cursor`、`anchor`、`with_total`、`sort`（`-at` 默认 / `at`）。响应 `{items, page_size, next_cursor}`，`with_total=1` 加 `total` / `total_capped`。`page_size` 默认 20，上限 100（超过按 100，不报错；> 200 仍是 422）。
+- 兼容：`page`（deprecated）：`page > 1` 且不带 `cursor` / `anchor` / `with_total` 时走旧的 offset 分页，返回 `{items, total, page, page_size}`（`next_cursor` 为 null）；不带 `cursor` / `anchor` / `with_total` 的请求另返回精确 `total` 和 `page: 1`。
+- 新增 `GET /api/admin/assets/{id}/events`：设备履历游标分页（`sort` = `-at` 默认 / `at`，`anchor`），不给 total。`GET /api/admin/assets/{id}` 的 `events` 从最近 200 条改为最近 20 条，新增 `events_next_cursor`（接着翻 /events）。
+- `GET /api/sites/{site}/ai/patrols`：带 `cursor` / `anchor` / `since` / `until` / `sort`（`-created_at` 默认 / `created_at`）/ `page_size` / `with_total` 任一参数时走游标分页，响应 `{site, items, page_size, next_cursor}`；同时带 `date` 时等于当天起止。只带 `date` 或不带参数时形状 `{site, date, count, items}` 不变。
+- 新增 `GET /api/sites/{site}/ai/reports`：日报目录游标分页（`sort` = `-date` 默认 / `date`，`anchor`），每行 `{id, date, status, findings, attention}`。`/ai/daily` 的 `index` 保留到前端切换后再删。
+- 索引（`99t-list-indexes.sql`）：`audit_log (at DESC, id DESC)`、`(station_id, at DESC, id DESC)`、`(actor_id, at DESC, id DESC)`，删 `audit_log_at_idx`（99d 不再建）。
+- **不兼容**：`GET /api/admin/audit` 不带 `page_size` 时默认从 50 条变为 20 条；`page_size` 上限 200 → 100（超过按 100）；`GET /api/admin/assets/{id}` 的 `events` 只带 20 条。
+
 ## 2026-11-17 · 列表分页 P2：告警游标分页
 
 - `GET /api/alarms` 改为游标分页（列表分页规范 §3）：新增 `cursor`、`page_size`（默认 20，上限 100）、`with_total`、`anchor`、`sort`（`active` 默认 / `-started_at` / `started_at` / `-severity`）、`q`（标题、对象）。响应新增 `page_size`、`next_cursor`；`total` / `total_capped` 只在 `with_total=1` 时出现。

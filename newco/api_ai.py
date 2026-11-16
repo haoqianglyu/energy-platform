@@ -2,7 +2,9 @@
 
 GET  /api/sites/{site}/ai/latest            最新一次巡检（含失败 / 数据过期）+ 上次成功的巡检 + 今日发现计数 + 下次巡检时间
 GET  /api/sites/{site}/ai/patrols?date=      某天（站本地日期，缺省今天）的全部巡检，新的在前
+  带 cursor / anchor / since / until / sort / page_size / with_total 任一参数时走游标分页（列表分页规范 §3）
 GET  /api/sites/{site}/ai/daily?date=        某天的日报（缺省 = 最近一份）+ 最近 30 份日报目录
+GET  /api/sites/{site}/ai/reports            日报目录，游标分页（报告日期倒序 / 正序，anchor）
 POST /api/sites/{site}/ai/feedback           {"insight_id", "finding_key"?, "useful"}：「有用 / 没用」，同一人同一条可改
 GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原始功率「停机 → 运行」跳变（≤ 7 天）
 
@@ -13,16 +15,17 @@ GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原
 from __future__ import annotations
 
 from contextlib import contextmanager
+from typing import Annotated
 from datetime import date as date_cls, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Query, Request
-from .apidoc import T
+from fastapi import APIRouter, HTTPException, Path, Query, Request
+from .apidoc import T, perm
 from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import diag, license
+from . import diag, license, listing
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -157,17 +160,106 @@ def ai_latest(site: str, request: Request):
             "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if enabled else None}
 
 
+PATROL_SORTS: listing.Sorts = {
+    "-created_at": (listing.SortKey("created_at", True, "time"), listing.SortKey("id", True)),
+    "created_at": (listing.SortKey("created_at", False, "time"), listing.SortKey("id", False)),
+}
+_PATROL_CURSOR_ARGS = ("cursor", "anchor", "since", "until", "sort", "page_size", "with_total")
+
+
 @router.get("/api/sites/{site}/ai/patrols", tags=[T.AI])
-def ai_patrols(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD，站本地日期，缺省今天")):
+def ai_patrols(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD，站本地日期，缺省今天"),
+               sort: str | None = Query(None, description="游标模式：-created_at（默认，新的在前）/ created_at（最早在前）"),
+               since: str | None = Query(None, max_length=40, description="游标模式：[since, until) 时间范围，ISO 8601 或 YYYY-MM-DD"),
+               until: str | None = Query(None, max_length=40),
+               cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，原样传回 next_cursor"),
+               page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
+               with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）"),
+               anchor: str | None = Query(None, max_length=40, description="跳到日期，和 cursor 互斥；只写日期按北京时间当天 00:00")):
+    """只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。
+    带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。"""
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
-    day, t0, t1 = _local_day(st, date)
+    if not any(k in request.query_params for k in _PATROL_CURSOR_ARGS):
+        day, t0, t1 = _local_day(st, date)
+        with limited() as c:
+            items = [_row(r, tz) for r in c.execute(
+                INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND created_at >= %s AND created_at < %s "
+                "ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
+            _attach_feedback(c, items, request.state.user)
+        return {"site": st["code"], "date": day.isoformat(), "count": len(items), "items": items}
+    s = listing.parse_sort(sort, PATROL_SORTS, "-created_at")
+    a, b = listing.time_range(since, until)
+    if date:
+        _, t0, t1 = _local_day(st, date)
+        a, b = max(a, t0) if a else t0, min(b, t1) if b else t1
+    args = {"sid": st["id"], "since": a, "until": b}
+    conds = ["station_id = %(sid)s", "kind = 'patrol'", "created_at >= %(since)s" if a else None,
+             "created_at < %(until)s" if b else None]
     with limited() as c:
-        items = [_row(r, tz) for r in c.execute(
-            INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND created_at >= %s AND created_at < %s "
-            "ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
-        _attach_feedback(c, items, request.state.user)
-    return {"site": st["code"], "date": day.isoformat(), "count": len(items), "items": items}
+        out = listing.fetch_cursor(c, cols=INSIGHT_COLS[len("SELECT "):-len(" FROM agent_insight ")], from_sql="agent_insight",
+                                   conds=conds, args=args, sort=s, keys=PATROL_SORTS[s],
+                                   params=listing.CursorParams(cursor or None, page_size, with_total, anchor or None))
+        out["items"] = [_row(r, tz) for r in out["items"]]
+        _attach_feedback(c, out["items"], request.state.user)
+    return {"site": st["code"], **out}
+
+
+REPORT_SORTS: listing.Sorts = {
+    "-date": (listing.SortKey("r.period_start", True, "time"), listing.SortKey("r.kid", True)),
+    "date": (listing.SortKey("r.period_start", False, "time"), listing.SortKey("r.kid", False)),
+}
+# 同一天重跑过的只取最新一份（同 /ai/daily 的 index）。游标末键用当天最早一份的 id（kid）：重跑会换掉 r.id，kid 不变，翻页途中重跑不重复、不漏
+REPORT_FROM = ("(SELECT DISTINCT ON (period_start) id, min(id) OVER (PARTITION BY period_start) AS kid, period_start, status, payload FROM agent_insight "
+               "WHERE station_id = %(sid)s AND kind = 'daily_report' AND status <> 'running' "
+               "ORDER BY period_start DESC, created_at DESC) r")
+REPORT_COLS = ("r.period_start, r.status, jsonb_array_length(coalesce(r.payload->'findings', '[]')), "
+               "(SELECT count(*) FROM jsonb_array_elements(coalesce(r.payload->'findings', '[]')) f "
+               " WHERE f->>'level' IN ('待改进', '提示')), r.id")
+
+
+class ReportIndexItem(BaseModel):
+    id: int = Field(description="日报 id（agent_insight.id）")
+    date: str = Field(description="报告日期 YYYY-MM-DD（站本地）")
+    status: str = Field(description="ok / failed / stale_data / skipped")
+    findings: int = Field(description="发现条数")
+    attention: int = Field(description="待关注条数（待改进 + 提示）")
+
+
+class ReportPageOut(BaseModel):
+    model_config = {"json_schema_extra": {"examples": [{"site": "st-lab-01", "items": [
+        {"id": 812, "date": "2026-11-15", "status": "ok", "findings": 4, "attention": 1}], "page_size": 20,
+        "next_cursor": "eyJ2IjoxLC4uLn0"}]}}
+    site: str = Field(description="站 code")
+    items: list[ReportIndexItem] = Field(description="本页日报目录，同一天重跑过的只取最新一份")
+    page_size: int = Field(description="每页条数")
+    next_cursor: str | None = Field(description="下一页游标，原样传回；null = 没有下一页")
+    total: int | None = Field(None, description="只在 with_total=1 时出现；封顶 10000")
+    total_capped: bool | None = Field(None, description="只在 with_total=1 时出现；true = 实际超过 10000 份")
+
+
+@router.get("/api/sites/{site}/ai/reports", tags=[T.AI], response_model=ReportPageOut, response_model_exclude_unset=True,
+            summary="日报目录（游标分页）",
+            responses={400: {"description": "sort / cursor / anchor 不合法"}, 402: {"description": "年费许可已停（license_suspended）"},
+                       403: {"description": "没有该站权限"}, 404: {"description": "站不存在"}},
+            openapi_extra={**perm.station(), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+def ai_reports(site: Annotated[str, Path(description="站 code 或 id")], request: Request,
+               sort: str | None = Query(None, description="-date（默认，新的在前）/ date（最早在前）"),
+               cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，原样传回 next_cursor"),
+               page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
+               with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）"),
+               anchor: str | None = Query(None, max_length=40, description="跳到日期（报告日期），和 cursor 互斥；只写日期按北京时间当天 00:00")):
+    """日报目录，游标分页（列表分页规范 §3）。每行 {id, date, status, findings, attention}，同 /ai/daily 的 index；
+    取某一份的正文用 /ai/daily?date=。"""
+    st = _site(request, site)
+    tz = ZoneInfo(st["tz"])
+    s = listing.parse_sort(sort, REPORT_SORTS, "-date")
+    with limited() as c:
+        out = listing.fetch_cursor(c, cols=REPORT_COLS, from_sql=REPORT_FROM, conds=[], args={"sid": st["id"]}, sort=s,
+                                   keys=REPORT_SORTS[s], params=listing.CursorParams(cursor or None, page_size, with_total, anchor or None))
+    out["items"] = [{"id": i, "date": p.astimezone(tz).date().isoformat(), "status": st_, "findings": n, "attention": at}
+                    for p, st_, n, at, i in out["items"]]
+    return {"site": st["code"], **out}
 
 
 @router.get("/api/sites/{site}/ai/daily", tags=[T.AI])

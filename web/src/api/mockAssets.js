@@ -2,10 +2,12 @@
 // 平台管理员看全部；代理商管理员只看本代理商名下（看不到在库的和别家的）；录入 / 导入 / 分配 / 收回 / 报废只给平台。
 import { modelsApi } from './mockModels.js'
 import { ASSET_STATUS } from '../admin/assets.js'
+import { mockList, MockListError } from '../lib/listing.js'
 
 const PLAT = { caps: { models: { access: 'rw', scope: 'platform' } } }
 const err = (status, detail) => ({ status, json: { detail } })
 const ok = (json, status = 200) => ({ status, json })
+const EV_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 const H = 3600e3, iso = (ms) => new Date(Date.now() - ms).toISOString()
 const db = { list: null, events: [], seq: 0, ev: 0, batch: 0 }
 const PRE = { power_meter: 'EM', ai_module: 'AI', pressure_sensor: 'PS', th_sensor: 'TH', flow_meter: 'FM', lora_node: 'LN', lora_gateway: 'LG', edge_gateway: 'GW', compressor: 'AC', chiller: 'CH', pump: 'PU' }
@@ -75,7 +77,14 @@ export function assetsApi(method, p, q, body, me, agents) {
     const a = db.list.find((x) => x.id === +m[1]); if (!a || !visible(me, a)) return err(404, '设备不存在或不在你的范围内')
     const mine = myAgent(me)
     const es = db.events.filter((e) => e.asset_id === a.id && (plat(me) || e.agent_id === mine)).sort((x, y) => (x.at < y.at ? 1 : -1))
-    return ok({ ...out(a), events: es.map(({ asset_id, ...e }) => e) })
+    return ok({ ...out(a), events: es.slice(0, 20).map(({ asset_id, ...e }) => e) })   // 详情只带最近 20 条，全量走 /events
+  }
+  if ((m = p.match(/^\/admin\/assets\/(\d+)\/events$/)) && method === 'GET') {   // 设备履历，游标分页（列表分页规范 §6 第 6 项）
+    const a = db.list.find((x) => x.id === +m[1]); if (!a || !visible(me, a)) return err(404, '设备不存在或不在你的范围内')
+    const mine = myAgent(me)
+    const es = db.events.filter((e) => e.asset_id === a.id && (plat(me) || e.agent_id === mine)).map(({ asset_id, ...e }) => e)
+    try { const r = mockList(es, Object.fromEntries(q), EV_LIST); delete r.total; delete r.total_capped; return ok(r) }
+    catch (e) { if (e instanceof MockListError) return err(400, { code: e.code, message: e.message }); throw e }
   }
   if (p === '/admin/assets' && method === 'POST') {
     const x = onlyPlat(); if (x) return x
