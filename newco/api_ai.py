@@ -17,6 +17,7 @@ from datetime import date as date_cls, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from .apidoc import T
 from pydantic import BaseModel, Field
 
 from . import api as A
@@ -118,7 +119,7 @@ def _today_counts(patrols: list[dict]) -> dict:
             "normal": sum(1 for f in fs if f["level"] == "正常"), "findings": fs}
 
 
-@router.get("/api/sites/{site}/ai/latest")
+@router.get("/api/sites/{site}/ai/latest", tags=[T.AI])
 def ai_latest(site: str, request: Request):
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
@@ -155,7 +156,7 @@ def ai_latest(site: str, request: Request):
             "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if enabled else None}
 
 
-@router.get("/api/sites/{site}/ai/patrols")
+@router.get("/api/sites/{site}/ai/patrols", tags=[T.AI])
 def ai_patrols(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD，站本地日期，缺省今天")):
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
@@ -168,7 +169,7 @@ def ai_patrols(site: str, request: Request, date: str | None = Query(None, descr
     return {"site": st["code"], "date": day.isoformat(), "count": len(items), "items": items}
 
 
-@router.get("/api/sites/{site}/ai/daily")
+@router.get("/api/sites/{site}/ai/daily", tags=[T.AI])
 def ai_daily(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD；缺省 = 最近一份")):
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
@@ -200,7 +201,7 @@ class FeedbackBody(BaseModel):
     useful: bool
 
 
-@router.post("/api/sites/{site}/ai/feedback")
+@router.post("/api/sites/{site}/ai/feedback", tags=[T.AI])
 def ai_feedback(site: str, body: FeedbackBody, request: Request):
     st = _site(request, site)
     user = request.state.user
@@ -266,7 +267,7 @@ def runs_from_transitions(rows: list[tuple], t0_ms: int) -> list[dict]:
     return out
 
 
-@router.get("/api/runs")
+@router.get("/api/runs", tags=[T.AI])
 def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int | None = Query(None, description="ms"),
          machine: str | None = Query(None, description="空压机 code，缺省 = 本站第一台")):
     t0, t1 = A._parse_range(None, start, end)

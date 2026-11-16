@@ -20,6 +20,8 @@ from . import api as A
 from . import auth, authz, license
 from .audit import audit
 
+from .apidoc import T
+
 router = APIRouter()
 
 # 可编辑项：key → (中文名, 最大长度, 校验)
@@ -89,14 +91,14 @@ class SettingsBody(BaseModel):
     confirm: bool | None = None
 
 
-@router.get("/api/admin/settings")
+@router.get("/api/admin/settings", tags=[T.SETTINGS])
 def settings_get(request: Request):
     with A.pool.connection() as c:
         authz.principal(c, request).require_admin_scope("settings")
         return _payload(c)
 
 
-@router.put("/api/admin/settings")
+@router.put("/api/admin/settings", tags=[T.SETTINGS])
 def settings_put(body: SettingsBody, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -131,7 +133,7 @@ def settings_put(body: SettingsBody, request: Request):
         return _payload(c)
 
 
-@router.get("/api/admin/settings/public")
+@router.get("/api/admin/settings/public", tags=[T.SETTINGS])
 def settings_public(request: Request):
     with A.pool.connection() as c:
         authz.principal(c, request).require_admin_scope("account")

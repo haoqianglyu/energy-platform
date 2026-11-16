@@ -48,6 +48,7 @@ import re
 from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from .apidoc import T
 from fastapi.responses import JSONResponse, Response
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
@@ -164,13 +165,13 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
         raise HTTPException(403, "not your agent")
 
 
-@router.get("/api/admin/me")
+@router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
         return authz.principal(c, request).admin_me()
 
 
-@router.get("/api/admin/agents")
+@router.get("/api/admin/agents", tags=[T.AGENTS])
 def agents_list(request: Request):
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("agents")
@@ -179,7 +180,7 @@ def agents_list(request: Request):
     return {"agents": [_agent_json(r) if sc.kind == "platform" else _hide_note(_agent_json(r)) for r in rows]}
 
 
-@router.get("/api/admin/agents/{agent_id}")
+@router.get("/api/admin/agents/{agent_id}", tags=[T.AGENTS])
 def agent_detail(agent_id: int, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -201,7 +202,7 @@ def agent_detail(agent_id: int, request: Request):
     return out
 
 
-@router.post("/api/admin/agents", status_code=201)
+@router.post("/api/admin/agents", status_code=201, tags=[T.AGENTS])
 def agent_create(body: AgentBody, request: Request):
     code = body.code.strip()
     if not AGENT_CODE_RE.match(code):
@@ -221,7 +222,7 @@ def agent_create(body: AgentBody, request: Request):
         return _get_agent(c, aid)
 
 
-@router.patch("/api/admin/agents/{agent_id}")
+@router.patch("/api/admin/agents/{agent_id}", tags=[T.AGENTS])
 def agent_update(agent_id: int, body: AgentPatch, request: Request):
     v = _clean(body)
     with A.pool.connection() as c:
@@ -259,12 +260,12 @@ def _set_status(agent_id: int, body: ConfirmBody, request: Request, status: str)
         return _get_agent(c, agent_id)
 
 
-@router.post("/api/admin/agents/{agent_id}/disable")
+@router.post("/api/admin/agents/{agent_id}/disable", tags=[T.AGENTS])
 def agent_disable(agent_id: int, body: ConfirmBody, request: Request):
     return _set_status(agent_id, body, request, "disabled")
 
 
-@router.post("/api/admin/agents/{agent_id}/enable")
+@router.post("/api/admin/agents/{agent_id}/enable", tags=[T.AGENTS])
 def agent_enable(agent_id: int, body: ConfirmBody, request: Request):
     return _set_status(agent_id, body, request, "active")
 
@@ -274,7 +275,7 @@ def _move_applications(c, station_id: int, agent_id: int) -> int:
     return c.execute("UPDATE project_application SET agent_id = %s, updated_at = now() WHERE station_id = %s AND status = 'approved'", (agent_id, station_id)).rowcount
 
 
-@router.put("/api/admin/agents/{agent_id}/stations/{station_id}")
+@router.put("/api/admin/agents/{agent_id}/stations/{station_id}", tags=[T.AGENTS])
 def agent_attach(agent_id: int, station_id: int, request: Request, body: ConfirmBody | None = None):
     """把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {"confirm": 站码}。"""
     with A.pool.connection() as c:
@@ -294,7 +295,7 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
     return {"station_id": station_id, "agent_id": agent_id}
 
 
-@router.delete("/api/admin/agents/{agent_id}/stations/{station_id}")
+@router.delete("/api/admin/agents/{agent_id}/stations/{station_id}", tags=[T.AGENTS])
 def agent_detach(agent_id: int, station_id: int, request: Request):
     """把站移出该代理商 = 移回直营。站不在该代理商下 → 404；本来就在直营 → 400。"""
     with A.pool.connection() as c:
@@ -313,7 +314,7 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
     return {"station_id": station_id, "agent_id": r[0]}
 
 
-@router.post("/api/admin/agents/{agent_id}/users", status_code=201)
+@router.post("/api/admin/agents/{agent_id}/users", status_code=201, tags=[T.AGENTS])
 def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
     """给代理商建管理员账号（agent_admin，只授权该代理商）。平台侧账号：tenant_id 为空。"""
     login, display = body.login.strip(), body.display_name.strip()
@@ -416,7 +417,7 @@ def customer_view(it: dict) -> dict:
     return it
 
 
-@router.get("/api/admin/audit")
+@router.get("/api/admin/audit", tags=[T.AUDIT])
 def audit_list(request: Request,
                agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
                target_type: str | None = Query(None, max_length=40),
@@ -478,7 +479,7 @@ def csv_cell(v) -> str:
     return "'" + s if s[:1] in ("=", "+", "-", "@") else s
 
 
-@router.get("/api/admin/audit/export")
+@router.get("/api/admin/audit/export", tags=[T.AUDIT])
 def audit_export(request: Request,
                  since: datetime = Query(..., description="必填；跨度不超过 92 天"), until: datetime | None = Query(None),
                  agent_id: int | None = Query(None), station_id: int | None = Query(None),
@@ -633,7 +634,7 @@ def _clean_login(login: str) -> str:
     return login
 
 
-@router.get("/api/admin/users")
+@router.get("/api/admin/users", tags=[T.USERS])
 def users_list(request: Request, station_id: int | None = Query(None)):
     """账号列表：平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。
     每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。"""
@@ -679,7 +680,7 @@ def users_list(request: Request, station_id: int | None = Query(None)):
             "role_names": names}   # 三个项目角色的显示名（前端角色选项和筛选只认它，不另写映射）
 
 
-@router.post("/api/admin/users", status_code=201)
+@router.post("/api/admin/users", status_code=201, tags=[T.USERS])
 def user_create(body: UserCreateBody, request: Request):
     """建账号并授权（账号 tenant_id = 该站的租户）。同一登录名已存在：同租户 → 只追加授权（200）；别的租户 / 平台侧 → 409。"""
     login, display = _clean_login(body.login), body.display_name.strip()
@@ -719,7 +720,7 @@ def user_create(body: UserCreateBody, request: Request):
     return out if created else JSONResponse(out, status_code=200)
 
 
-@router.post("/api/admin/users/{user_id}/grants", status_code=201)
+@router.post("/api/admin/users/{user_id}/grants", status_code=201, tags=[T.USERS])
 def grant_create(user_id: int, body: GrantBody, request: Request):
     """给已有账号追加项目授权（同租户的账号才行）。"""
     if body.role not in authz.PROJECT_ROLES:
@@ -753,7 +754,7 @@ def _load_grant(c, P: authz.Principal, grant_id: int):
     return g
 
 
-@router.patch("/api/admin/grants/{grant_id}")
+@router.patch("/api/admin/grants/{grant_id}", tags=[T.USERS])
 def grant_update(grant_id: int, body: GrantPatch, request: Request):
     """改到期日（null = 长期）。已撤销的授权要重新授权走 POST grants。"""
     expires_at = _future(body.expires_at)
@@ -773,7 +774,7 @@ def grant_update(grant_id: int, body: GrantPatch, request: Request):
     return {"id": grant_id, "expires_at": _iso(expires_at)}
 
 
-@router.post("/api/admin/grants/{grant_id}/revoke")
+@router.post("/api/admin/grants/{grant_id}/revoke", tags=[T.USERS])
 def grant_revoke(grant_id: int, body: ConfirmBody, request: Request):
     """撤销 = expires_at 设为现在（不删行，G6），立即生效。body confirm = 该账号登录名（G15）。"""
     with A.pool.connection() as c:
@@ -810,7 +811,7 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
     return {"id": user_id, "login": u[1], **detail}
 
 
-@router.post("/api/admin/users/{user_id}/disable")
+@router.post("/api/admin/users/{user_id}/disable", tags=[T.USERS])
 def user_disable(user_id: int, body: ConfirmBody, request: Request):
     def go(c, u):
         c.execute("UPDATE users SET status = 'disabled' WHERE id = %s", (u[0],))
@@ -818,7 +819,7 @@ def user_disable(user_id: int, body: ConfirmBody, request: Request):
     return _manage_user(user_id, request, body.confirm, "user.disable", go)
 
 
-@router.post("/api/admin/users/{user_id}/enable")
+@router.post("/api/admin/users/{user_id}/enable", tags=[T.USERS])
 def user_enable(user_id: int, body: ConfirmBody, request: Request):
     def go(c, u):
         c.execute("UPDATE users SET status = 'active' WHERE id = %s", (u[0],))
@@ -826,7 +827,7 @@ def user_enable(user_id: int, body: ConfirmBody, request: Request):
     return _manage_user(user_id, request, body.confirm, "user.enable", go)
 
 
-@router.post("/api/admin/users/{user_id}/reset-password")
+@router.post("/api/admin/users/{user_id}/reset-password", tags=[T.USERS])
 def user_reset_password(user_id: int, body: ResetBody, request: Request):
     pw_hash = auth.hash_password(body.password)
 
@@ -839,7 +840,7 @@ def user_reset_password(user_id: int, body: ResetBody, request: Request):
 ACCESS_ROLES = frozenset({"platform_admin", "agent_admin", "tenant_admin", "site_manager"})
 
 
-@router.get("/api/stations/{station}/access")
+@router.get("/api/stations/{station}/access", tags=[T.USERS])
 def station_access(station: str, request: Request):
     """谁能看我的数据：该站当前有效的全部授权（含租户 / 组织节点 / 代理商级），平台管理员合并成一行「刻度云平台运维」，
     代理商管理员只列名字。站的管理员、租户管理员、代理商管理员、平台管理员可调。station = 站码或 id。"""
@@ -988,7 +989,7 @@ def _dup_candidates(c, exclude_app: int | None = None) -> list[dict]:
     return out
 
 
-@router.post("/api/admin/applications", status_code=201)
+@router.post("/api/admin/applications", status_code=201, tags=[T.APPS])
 def application_submit(body: ApplicationBody, request: Request):
     if body.station_type not in STATION_TYPES:
         raise HTTPException(400, f"station_type: {' / '.join(STATION_TYPES)}")
@@ -1043,7 +1044,7 @@ def application_submit(body: ApplicationBody, request: Request):
         return _load_app(c, P, sc, app_id)
 
 
-@router.get("/api/admin/applications")
+@router.get("/api/admin/applications", tags=[T.APPS])
 def applications_list(request: Request, status: str | None = Query(None), agent_id: int | None = Query(None)):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -1062,14 +1063,14 @@ def applications_list(request: Request, status: str | None = Query(None), agent_
     return {"applications": [_app_json(r, sc.kind == "platform") for r in rows]}
 
 
-@router.get("/api/admin/applications/{app_id}")
+@router.get("/api/admin/applications/{app_id}", tags=[T.APPS])
 def application_detail(app_id: int, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         return _load_app(c, P, _app_scope(P), app_id)
 
 
-@router.post("/api/admin/applications/{app_id}/withdraw")
+@router.post("/api/admin/applications/{app_id}/withdraw", tags=[T.APPS])
 def application_withdraw(app_id: int, request: Request):
     """撤回：提交方（本代理商管理员或平台管理员）把在审的单子收回。"""
     with A.pool.connection() as c:
@@ -1085,7 +1086,7 @@ def application_withdraw(app_id: int, request: Request):
         return _load_app(c, P, sc, app_id)
 
 
-@router.post("/api/admin/applications/{app_id}/approve")
+@router.post("/api/admin/applications/{app_id}/approve", tags=[T.APPS])
 def application_approve(app_id: int, body: ApproveBody, request: Request):
     """通过：只有平台管理员，必须带许可起止日期。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）、建一条 paid 许可。"""
     with A.pool.connection() as c:
@@ -1118,7 +1119,7 @@ def application_approve(app_id: int, body: ApproveBody, request: Request):
         return _load_app(c, P, sc, app_id)
 
 
-@router.post("/api/admin/applications/{app_id}/reject")
+@router.post("/api/admin/applications/{app_id}/reject", tags=[T.APPS])
 def application_reject(app_id: int, body: ReviewBody, request: Request):
     """驳回：只有平台管理员；必须填意见，body {"comment", "confirm": 项目名}。"""
     comment = (body.comment or "").strip()
@@ -1172,7 +1173,7 @@ def _lic(r) -> dict | None:
     return None if r[18] is None else {"license_id": r[18], "kind": r[19], "starts_on": r[20], "ends_on": r[21], "note": r[22]}
 
 
-@router.get("/api/admin/projects")
+@router.get("/api/admin/projects", tags=[T.PROJECTS])
 def projects_list(request: Request, agent_id: int | None = Query(None),
                   status: str | None = Query(None, description="pending | online | offline"),
                   license_state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
@@ -1204,7 +1205,7 @@ def _load_project(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) 
     return _project_json(r, sc)
 
 
-@router.get("/api/admin/projects/{station_id}")
+@router.get("/api/admin/projects/{station_id}", tags=[T.PROJECTS])
 def project_detail(station_id: int, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -1218,7 +1219,7 @@ def project_detail(station_id: int, request: Request):
         return d
 
 
-@router.post("/api/admin/projects/{station_id}/agent")
+@router.post("/api/admin/projects/{station_id}/agent", tags=[T.PROJECTS])
 def project_change_agent(station_id: int, body: ChangeAgentBody, request: Request):
     """换代理商：只有平台管理员，body {"agent_id", "confirm": 站码}。只改 station.agent_id；原代理商管理员立即看不到。"""
     with A.pool.connection() as c:
@@ -1254,7 +1255,7 @@ def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
     return sc.kind == "platform" or (sc.kind == "agent" and agent_id is not None and agent_id in (sc.agent_ids or ()))
 
 
-@router.get("/api/admin/licenses")
+@router.get("/api/admin/licenses", tags=[T.LICENSES])
 def licenses_list(request: Request, state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("licenses")
@@ -1290,7 +1291,7 @@ def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int
     return d
 
 
-@router.get("/api/admin/projects/{station_id}/license")
+@router.get("/api/admin/projects/{station_id}/license", tags=[T.LICENSES])
 def license_detail(station_id: int, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -1331,12 +1332,12 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
         return _license_detail(c, P, sc, station_id)
 
 
-@router.post("/api/admin/projects/{station_id}/license/renew")
+@router.post("/api/admin/projects/{station_id}/license/renew", tags=[T.LICENSES])
 def license_renew(station_id: int, body: RenewBody, request: Request):
     return _license_append(request, station_id, "license.renew", body.starts_on, body.ends_on, body.note, body.confirm)
 
 
-@router.post("/api/admin/projects/{station_id}/license/end-date")
+@router.post("/api/admin/projects/{station_id}/license/end-date", tags=[T.LICENSES])
 def license_end_date(station_id: int, body: EndDateBody, request: Request):
     return _license_append(request, station_id, "license.set_end", None, body.ends_on, body.note, body.confirm)
 
@@ -1355,7 +1356,7 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
         args.append(station_id)
 
 
-@router.get("/api/admin/devices")
+@router.get("/api/admin/devices", tags=[T.DEVICES])
 def devices_list(request: Request, station_id: int | None = Query(None), kind: str | None = Query(None)):
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
@@ -1379,7 +1380,7 @@ def devices_list(request: Request, station_id: int | None = Query(None), kind: s
                          "points": r[11], "last_data_at": _iso(r[12])} for r in rows]}
 
 
-@router.get("/api/admin/gateways")
+@router.get("/api/admin/gateways", tags=[T.DEVICES])
 def gateways_list(request: Request, station_id: int | None = Query(None),
                   status: str | None = Query(None, description="online | offline | pending")):
     with A.pool.connection() as c:
@@ -1409,7 +1410,7 @@ class RetentionBody(BaseModel):
     confirm: str | None = None
 
 
-@router.patch("/api/admin/projects/{station_id}/retention")
+@router.patch("/api/admin/projects/{station_id}/retention", tags=[T.PROJECTS])
 def project_retention(station_id: int, body: RetentionBody, request: Request):
     """改项目所属客户（租户）的原始数据保留天数：只有平台管理员，≥ 90，body {"days", "confirm": 站码}。同客户的其他项目一起生效。"""
     with A.pool.connection() as c:
