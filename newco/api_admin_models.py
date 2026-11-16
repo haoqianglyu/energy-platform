@@ -570,7 +570,7 @@ def _refs_active(c, category_code: str | None, brand_id: int | None):
              responses=_errs((400, "类别 / 品牌不存在或已停用"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
 def model_create(body: ModelBody, request: Request):
     """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，
-    再把型号改成 active 才能录入设备。"""
+    发布第一版点表时型号自动启用（同一事务记审计），之后才能录入设备。"""
     v = body.model_dump()
     v["model_no"] = registry.norm_model_no(v["model_no"])
     with A.pool.connection() as c:
@@ -707,11 +707,11 @@ def variant_update(model_id: Annotated[int, Path(description="型号 id")], vari
 
 
 @router.post("/api/admin/models/{model_id}/profiles", status_code=201, tags=[T.MODELS], response_model=ProfileOut,
-             summary="导入点表草稿", responses=_errs((404, "型号或用法不存在"), (409, "型号已停产 / 用法已停用")),
+             summary="导入点表草稿", responses=_errs((404, "型号或用法不存在"), (409, "型号已停产 / 用法已停用"), (422, "transport 不支持")),
              openapi_extra=_doc(True))
 def profile_create(model_id: Annotated[int, Path(description="型号 id")], body: ProfileBody, request: Request):
     """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1
-    （对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
+    （对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存（transport 不支持例外，直接 422），响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_admin_scope(FEATURE, True)

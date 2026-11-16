@@ -28,27 +28,41 @@ export function brandDupHint(brands, names, exceptId = null) {
 }
 /** 422 / 发布失败的 detail（「点表校验不通过：a；b」或数组）→ 问题清单 */
 export const splitProblems = (d) => (Array.isArray(d) ? d.map(String) : String(d || '').replace(/^点表校验不通过[:：]\s*/, '').split(/[；;]\s*/).filter(Boolean))
+// 没发布过就停用的草稿 = 作废
+export const profileStatus = (p) => (p.status === 'retired' && !p.published_at ? '已作废' : PROFILE_STATUS[p.status])
 export const hex = (n) => (n == null || n === '' ? '' : '0x' + Number(n).toString(16).toUpperCase().padStart(4, '0'))
 
-// 草稿内容的形状检查：后端不论校验过没过都保存草稿，详情页要能显示「格式有误」而不是 .map / .join 报错
+// 草稿内容的形状检查：后端不论校验过没过都保存草稿，详情页要能显示「格式有误」而不是 .map / .join / 字符串化报错
+// （JSON 里可能出现 {"toString": null} 这种对象，模板里拼字符串、查字典、Number() 都会抛，所以叶子字段一律要求是原始值）
 const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
-const isPair = (x) => Array.isArray(x) && x.length === 2
+const isPrim = (x) => x == null || ['string', 'number', 'boolean'].includes(typeof x)
+const isPair = (x) => Array.isArray(x) && x.length === 2 && x.every((v) => typeof v === 'number')
+const show = (x) => { try { return typeof x === 'string' ? x : JSON.stringify(x) ?? '?' } catch { return '?' } }
+const NESTED = { range: 1, convert: 1, bounds: 1 }
+function leaves(o, where, out) {
+  for (const [k, v] of Object.entries(o)) if (!NESTED[k] && !isPrim(v)) out.push(`${where} 的 ${k} 要是文字或数字`)
+}
 export function contentProblems(c) {
   if (!isObj(c)) return ['点表内容要是一个 JSON 对象']
   const out = []
+  for (const k of ['transport', 'decoder']) if (!isPrim(c[k])) out.push(`${k} 要是文字`)
+  if (c.byte_order != null && !(typeof c.byte_order === 'string' || (isObj(c.byte_order) && Object.values(c.byte_order).every(isPrim)))) out.push('byte_order 格式不对')
   if (c.polls != null && !Array.isArray(c.polls)) out.push('polls 要是数组')
-  else (c.polls || []).forEach((p, i) => { if (!isObj(p)) out.push(`polls[${i}] 要是对象`) })
+  else (c.polls || []).forEach((p, i) => { if (!isObj(p)) out.push(`polls[${i}] 要是对象`); else leaves(p, `polls[${i}]`, out) })
   if (c.points != null && !Array.isArray(c.points)) out.push('points 要是数组')
   else (c.points || []).forEach((p, i) => {
     if (!isObj(p)) return out.push(`points[${i}] 要是对象`)
-    if (p.range != null && !isPair(p.range)) out.push(`points[${i}]（${p.key ?? '?'}）的 range 要是 [下限, 上限]`)
-    if (p.convert != null && (!isObj(p.convert) || (p.convert.in != null && !isPair(p.convert.in)) || (p.convert.out != null && !isPair(p.convert.out)))) out.push(`points[${i}]（${p.key ?? '?'}）的 convert 格式不对`)
+    const w = `points[${i}]（${show(p.key)}）`
+    leaves(p, w, out)
+    if (p.range != null && !isPair(p.range)) out.push(`${w}的 range 要是 [下限, 上限]`)
+    if (p.convert != null && (!isObj(p.convert) || !isPrim(p.convert.kind) || (p.convert.in != null && !isPair(p.convert.in)) || (p.convert.out != null && !isPair(p.convert.out)))) out.push(`${w}的 convert 格式不对`)
   })
   if (c.alarms != null && !Array.isArray(c.alarms)) out.push('alarms 要是数组')
   else (c.alarms || []).forEach((a, i) => {
     if (!isObj(a)) return out.push(`alarms[${i}] 要是对象`)
-    if (a.bounds != null && !isPair(a.bounds)) out.push(`alarms[${i}]（${a.code ?? '?'}）的 bounds 要是 [下限, 上限]`)
+    const w = `alarms[${i}]（${show(a.code)}）`
+    leaves(a, w, out)
+    if (a.bounds != null && !isPair(a.bounds)) out.push(`${w}的 bounds 要是 [下限, 上限]`)
   })
-  if (c.byte_order != null && typeof c.byte_order !== 'string' && !isObj(c.byte_order)) out.push('byte_order 格式不对')
   return out
 }

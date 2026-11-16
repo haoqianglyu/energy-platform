@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { contentProblems } from '../src/admin/models.js'
+import { contentProblems, profileStatus } from '../src/admin/models.js'
 import { modelsApi } from '../src/api/mockModels.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
@@ -11,6 +11,12 @@ test('二期第 2 段：草稿内容形状不对时列出问题，不抛异常',
   assert.deepEqual(contentProblems({ points: {}, alarms: [{ code: 'x', bounds: 5 }] }), ['points 要是数组', 'alarms[0]（x）的 bounds 要是 [下限, 上限]'])
   assert.deepEqual(contentProblems([]), ['点表内容要是一个 JSON 对象'])
   assert.ok(contentProblems({ points: [{ key: 'k', convert: { kind: 'ma_linear', in: 4 } }] })[0].includes('convert'))
+  // Codex 复审：{"toString": null} 这种对象不能让检查本身抛异常；range 里不是数字也算错
+  const evil = JSON.parse('{"points":[{"key":{"toString":null},"range":"0-1","addr":{"toString":null}},{"key":"p","range":[{"toString":null},1]}],"alarms":[{"code":{"toString":null}}]}')
+  const errs = contentProblems(evil)
+  assert.ok(errs.some((e) => e.includes('的 key 要是文字或数字')) && errs.some((e) => e.includes('的 addr')), errs.join('|'))
+  assert.ok(errs.some((e) => e.startsWith('points[1]（p）的 range')) && errs.some((e) => e.startsWith('alarms[0]')), errs.join('|'))
+  assert.deepEqual([profileStatus({ status: 'retired', published_at: null }), profileStatus({ status: 'retired', published_at: 'x' })], ['已作废', '已停用'])
 })
 
 test('二期第 2 段（模拟后端）：发布第一版点表时草稿型号一起启用；transport 非法 → 422；草稿可作废', () => {

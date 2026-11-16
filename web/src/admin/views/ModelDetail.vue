@@ -4,7 +4,7 @@
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Trash2 } from '@lucide/vue'
+import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus } from '../models.js'
 import { keyLabel } from '../pointKeys.js'
 
 const route = useRoute(), router = useRouter()
@@ -89,7 +89,7 @@ async function doAct() {
   const p = prof.value
   try {
     if (act.kind === 'publish') await api.publishProfile(p.id); else await api.retireProfile(p.id)   // 作废草稿 = 停用草稿
-    act.open = false; toast.success(`v${p.version} ${ACT[act.kind][1]}`); await load(true)
+    act.open = false; toast.success(`v${p.version} ${ACT[act.kind][1]}` + (act.kind === 'publish' && d.value.model.status === 'draft' ? '，型号已启用' : '')); await load(true)
   } catch (e) { if (e.status === 422) act.problems = splitProblems(e.message); else act.err = errText(e) } finally { act.busy = false }
 }
 const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
@@ -144,7 +144,7 @@ const field = 'flex flex-col gap-1.5'
             <li v-for="p in versions" :key="p.id" class="shrink-0">
               <button type="button" class="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors" :class="p.id === pid ? 'border-foreground/30 bg-accent' : 'border-transparent hover:bg-accent/60'" :aria-current="p.id === pid || undefined" :data-testid="`ver-${p.version}`" @click="pid = p.id">
                 <span class="font-mono tabular-nums">v{{ p.version }}</span>
-                <span class="ac-badge" :data-ac="PROFILE_TONE[p.status]">{{ PROFILE_STATUS[p.status] }}</span>
+                <span class="ac-badge" :data-ac="PROFILE_TONE[p.status]">{{ profileStatus(p) }}</span>
                 <span class="ml-auto hidden text-xs text-muted-foreground tabular-nums lg:inline">{{ when(p.published_at || p.created_at) }}</span>
               </button>
             </li>
@@ -155,12 +155,12 @@ const field = 'flex flex-col gap-1.5'
         <div v-if="prof" class="flex min-w-0 flex-col gap-5" data-testid="profile">
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2"><h3 class="font-mono text-lg font-semibold">v{{ prof.version }}</h3><span class="ac-badge" :data-ac="PROFILE_TONE[prof.status]">{{ PROFILE_STATUS[prof.status] }}</span>
+              <div class="flex flex-wrap items-center gap-2"><h3 class="font-mono text-lg font-semibold">v{{ prof.version }}</h3><span class="ac-badge" :data-ac="PROFILE_TONE[prof.status]">{{ profileStatus(prof) }}</span>
                 <Badge variant="secondary" class="font-normal">{{ TRANSPORT[prof.transport] || prof.transport }}</Badge></div>
               <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
             </div>
             <div v-if="rw" class="flex gap-2">
-              <Button v-if="prof.status === 'draft'" variant="outline" data-testid="void" @click="ask('void')"><Trash2 />作废草稿</Button>
+              <Button v-if="prof.status === 'draft'" variant="outline" data-testid="void" @click="ask('void')"><Ban />作废草稿</Button>
               <Button v-if="prof.status === 'draft'" :disabled="!!prof.errors?.length || !!shapeErrs.length" data-testid="publish" @click="ask('publish')">发布</Button>
               <Button v-else-if="prof.status === 'published'" variant="outline" data-testid="retire" @click="ask('retire')">停用</Button>
             </div>
@@ -250,7 +250,7 @@ const field = 'flex flex-col gap-1.5'
               <button type="button" role="radio" :aria-checked="pd.from === 'blank'" :class="segBtn(pd.from === 'blank')" data-testid="draft-from-blank" @click="pd.from = 'blank'">从空白开始</button>
             </div>
             <select v-if="pd.from === 'copy'" v-model="pd.src" class="h-9 rounded-md border border-input bg-transparent px-2 text-sm dark:bg-input/[0.13]" aria-label="复制哪个版本" data-testid="draft-src">
-              <option v-for="p in versions" :key="p.id" :value="p.id">v{{ p.version }}（{{ PROFILE_STATUS[p.status] }}）</option>
+              <option v-for="p in versions" :key="p.id" :value="p.id">v{{ p.version }}（{{ profileStatus(p) }}）</option>
             </select>
           </div>
           <textarea v-model="pd.text" spellcheck="false" rows="16" aria-label="点表 JSON" data-testid="draft-json"
@@ -268,7 +268,7 @@ const field = 'flex flex-col gap-1.5'
       <DialogContent class="sm:max-w-md" data-testid="act-dialog">
         <DialogHeader>
           <DialogTitle>{{ ACT[act.kind]?.[0] }} v{{ prof?.version }}？</DialogTitle>
-          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。型号是草稿的话会一起启用。' : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
+          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。' + (d?.model.status === 'draft' ? '这个型号现在是草稿，发布后会一起启用，代理商就能看到。' : '') : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
         </DialogHeader>
         <div v-if="act.problems.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert" data-testid="publish-problems">
           <p class="font-medium text-destructive">校验没通过，没有发布：</p>

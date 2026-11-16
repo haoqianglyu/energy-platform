@@ -4347,7 +4347,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，\n再把型号改成 active 才能录入设备。",
+        "description": "新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，\n发布第一版点表时型号自动启用（同一事务记审计），之后才能录入设备。",
         "operationId": "model_create",
         "requestBody": {
           "content": {
@@ -5129,7 +5129,7 @@
     },
     "/api/admin/models/{model_id}/profiles": {
       "post": {
-        "description": "把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1\n（对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。",
+        "description": "把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1\n（对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存（transport 不支持例外，直接 422），响应里的 errors 列出问题；发布时再校验一次，不过不让发。",
         "operationId": "profile_create",
         "parameters": [
           {

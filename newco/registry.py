@@ -149,7 +149,7 @@ NORM_SQL = "lower(regexp_replace({}, '[[:space:]_-]+', '', 'g'))"   # 和 device
 
 def import_models(c, templates: dict[str, dict]) -> dict:
     """同一 (品牌, 型号) 的模板 → 一个型号（active，verify=manual）；每个模板 → 该型号下的一个用法（variant，按模板名对上）
-    + 已发布的点表版本。幂等：只和该用法最新的已发布版本比内容，相同就不新增；变了 → 追加新版本（A→B→A 也会出 v3）。
+    + 已发布的点表版本。幂等：和该用法发布过的任一版本（含已停用）内容相同就不新增，停用的版本重新部署不会复活；A→B→A 不出 v3（YAML 要回到旧内容，请在界面发布）。
     整个导入持事务级咨询锁串行，版本号分配另对用法行加锁（和接口建草稿互斥）。返回计数。"""
     out = {"models": 0, "variants": 0, "profiles": 0, "unchanged": 0}
     problems = {name: validate_profile(template_content(td)) for name, td in templates.items()}
