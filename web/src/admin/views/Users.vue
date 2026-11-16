@@ -61,7 +61,7 @@ function created(r) { toast.success(r.created === false ? `${r.login} 已存在�
   <div class="flex flex-col gap-6">
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">用户与权限</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">用户与权限</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ rw ? '谁能看哪个项目、以什么角色。撤销和停用立即生效。' : '谁能看哪个项目、以什么角色。当前账号只能查看。' }}</p>
       </div>
       <Button v-if="canCreate" data-testid="user-new" @click="drawer = true"><Plus />新建账号</Button>

@@ -60,7 +60,7 @@ onUnmounted(() => { crumb.value = '' })
           <span class="flex size-14 shrink-0 items-center justify-center rounded-xl text-xl font-medium" :class="a.is_direct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'">{{ a.name.slice(0, 1) }}</span>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="text-2xl font-semibold tracking-tight">{{ a.name }}</h1>
+              <h1 class="font-serif text-2xl font-semibold tracking-tight">{{ a.name }}</h1>
               <Badge variant="outline" class="gap-1.5" data-testid="agent-status"><span class="size-1.5 rounded-full" :class="a.status === 'active' ? 'bg-[var(--ui-success)]' : 'bg-muted-foreground'" />{{ a.status === 'active' ? '启用' : '停用' }}</Badge>
               <Badge v-if="a.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge>
             </div>

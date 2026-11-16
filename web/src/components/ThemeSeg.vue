@@ -1,8 +1,8 @@
 <script setup>
-// 主题分段切换（管理平台登录页、看板窄屏菜单）：浅色 / 深色 / 跟随系统
-import { Sun, Moon, SunMoon } from '@lucide/vue'
+// 主题分段切换（管理平台登录页、看板窄屏菜单）：浅色 / 暖色 / 深色 / 跟随系统（「跟随系统时的浅色」在顶栏主题菜单里选）
+import { Sun, SunDim, Moon, SunMoon } from '@lucide/vue'
 import { themePref, setThemePref, THEME_OPTIONS } from '../theme.js'
-const ICONS = { light: Sun, dark: Moon, auto: SunMoon }
+const ICONS = { light: Sun, warm: SunDim, dark: Moon, auto: SunMoon }
 // compact：窄屏（≤480）只留图标，文字转给读屏和 title
 defineProps({ compact: Boolean })
 </script>

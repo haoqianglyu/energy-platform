@@ -115,10 +115,10 @@ body{font-family:var(--font-sans);background:var(--page);color:var(--ink-1);font
 .mode-btn-c{width:36px;height:36px;padding:0}
 .mode-btn-back{color:var(--ink-1);border-color:var(--axisline);background:transparent}
 .mode-btn-back:hover{background:var(--track);color:var(--ink-1);box-shadow:none}
-[data-theme="light"] .mode-btn{background:color-mix(in srgb,var(--series-1) 7%,#fff)}
-[data-theme="light"] .mode-btn:hover{background:var(--series-1)}
-[data-theme="light"] .mode-btn-back{background:transparent}
-[data-theme="light"] .mode-btn-back:hover{background:var(--track)}
+:is([data-theme="light"],[data-theme="warm"]) .mode-btn{background:color-mix(in srgb,var(--series-1) 7%,#fff)}
+:is([data-theme="light"],[data-theme="warm"]) .mode-btn:hover{background:var(--series-1)}
+:is([data-theme="light"],[data-theme="warm"]) .mode-btn-back{background:transparent}
+:is([data-theme="light"],[data-theme="warm"]) .mode-btn-back:hover{background:var(--track)}
 @media (max-width:600px){.top .mode-full{display:none}}
 /* 窄屏菜单 */
 .mmenu{display:none;position:relative}

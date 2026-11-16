@@ -16,7 +16,7 @@ const tip = computed(() => props.title || (props.kind === 'measured' && simStati
 
 <style>
 .tw-kb{display:inline-flex;align-items:center;font-size:12px;line-height:16px;padding:0 5px;border:1px solid var(--axisline);color:var(--ink-2);white-space:nowrap;font-weight:400;letter-spacing:0;font-family:var(--font-sans)}
-[data-theme="light"] .tw-kb{border-radius:999px;padding:0 7px}
+:is([data-theme="light"],[data-theme="warm"]) .tw-kb{border-radius:999px;padding:0 7px}
 [data-theme="dark"] .tw-kb{border-radius:2px}
 .tw-kb-estimated{border-style:dashed}
 .tw-kb-illustrative{border-style:dotted;font-style:italic;color:var(--muted)}

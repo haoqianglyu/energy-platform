@@ -72,7 +72,7 @@ import { todayYmd, plusYear } from '../../license.js'
     <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/projects')"><ArrowLeft class="size-4" />项目</button>
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">{{ platform ? '报备审核' : '我的报备' }}</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">{{ platform ? '报备审核' : '我的报备' }}</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成。' : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
       </div>
       <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>
@@ -82,7 +82,7 @@ import { todayYmd, plusYear } from '../../license.js'
       <Card v-for="c in [{ k: '待审核', v: pend.length, icon: Inbox }, { k: '其中跨区', s: '跨区', v: pend.filter((a) => a.flags.cross_region).length, icon: MapPinned }, { k: '其中疑似重复', s: '疑似重复', v: pend.filter(hasDup).length, icon: Copy }]" :key="c.k" class="gap-0 py-4">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground"><span class="max-sm:hidden">{{ c.k }}</span><span class="sm:hidden">{{ c.s || c.k }}</span><component :is="c.icon" class="size-4" /></div>
-          <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
+          <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
         </CardContent>
       </Card>
     </div>

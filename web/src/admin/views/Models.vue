@@ -44,7 +44,7 @@ const LIB = dashboardUrl('/library')
   <div class="flex flex-col gap-6" data-testid="models-page">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">模型库</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">模型库</h1>
         <p class="mt-1 max-w-2xl text-sm text-muted-foreground">孪生画面用到的设备模板与标准测点。模板在代码仓库里维护，这里只读。</p>
       </div>
       <Button as="a" :href="LIB" target="_blank" rel="noopener" variant="outline" data-testid="models-open-dashboard"><ExternalLink />在看板打开 3D 模型库</Button>

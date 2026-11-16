@@ -46,7 +46,7 @@ function colors() {
     sel: c('--sel', '#ffffff'), flow: cssVar('--q-flow') || '#1a9e93',
   }
 }
-const isDark = () => props.theme !== 'light'
+const isDark = () => props.theme === 'dark'
 
 function fail(e) {
   if (S.failed) return
@@ -827,7 +827,7 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-leaders circle{fill:var(--ink-1);opacity:.85}
 .tw3-labels{position:absolute;inset:0;pointer-events:none}
 .tw3-lbl{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;font-size:12px;line-height:1.35;color:var(--ink-1);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);padding:4px 8px;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.25);user-select:none;will-change:transform}
-[data-theme="light"] .tw3-lbl{border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .tw3-lbl{border-radius:6px}
 [data-theme="dark"] .tw3-lbl{border-radius:3px}
 .tw3-lbl b{font-family:var(--font-mono);font-weight:600;color:var(--ink-1)}
 .tw3-h{display:inline-flex;align-items:center;gap:5px;font-size:12px}

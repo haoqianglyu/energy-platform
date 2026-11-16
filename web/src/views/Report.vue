@@ -209,7 +209,7 @@ onBeforeUnmount(() => {
       <template v-else-if="rep">
         <header class="flex flex-wrap items-end gap-4 border-b pb-4">
           <div class="min-w-0">
-            <h1 class="m-0 text-[22px] font-semibold tracking-tight">{{ stationName }} · 日报 {{ date }}</h1>
+            <h1 class="m-0 font-serif text-[22px] font-semibold tracking-tight">{{ stationName }} · 日报 {{ date }}</h1>
             <div class="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span class="inline-flex h-5 items-center gap-1 rounded-full border border-ai-line bg-ai-soft px-2 text-ai"><AiSpark class="size-3" />AI 起草</span>
               <span v-if="range">统计区间 <span class="font-mono tabular-nums">{{ range }}</span></span><span aria-hidden="true">·</span>

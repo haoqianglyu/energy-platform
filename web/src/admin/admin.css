@@ -18,10 +18,20 @@
   --ui-sidebar-foreground: #fafafa;
   --ui-sidebar-primary: #5cb8cc;
   --ui-sidebar-primary-foreground: #04262f;
-  --ui-sidebar-accent: #1f1f23;
-  --ui-sidebar-accent-foreground: #fafafa;
+  --ui-sidebar-accent: rgb(92 184 204 / .12);
+  --ui-sidebar-accent-foreground: #8fd3e2;
   --ui-sidebar-border: rgb(255 255 255 / 10%);
   --ui-sidebar-ring: #5cb8cc;
+}
+:root[data-theme="warm"] {
+  --ui-sidebar: #efeae0;
+  --ui-sidebar-foreground: #1e1c18;
+  --ui-sidebar-primary: #10556a;
+  --ui-sidebar-primary-foreground: #ffffff;
+  --ui-sidebar-accent: #e2ebe8;
+  --ui-sidebar-accent-foreground: #10556a;
+  --ui-sidebar-border: #e3dccd;
+  --ui-sidebar-ring: #10556a;
 }
 @theme inline {
   --color-sidebar: var(--ui-sidebar);

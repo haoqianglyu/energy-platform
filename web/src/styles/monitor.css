@@ -1,10 +1,10 @@
 /* 数据监控三页（实时监控 / 历史曲线 / 告警）+ 规划中页。设计稿 design/monitoring/，Fable 审稿修订 v2。 */
 .page{padding:0 var(--gap) var(--gap);display:flex;flex-direction:column;gap:var(--gap)}
-[data-theme="light"] .page{padding:0 24px 20px}
+:is([data-theme="light"],[data-theme="warm"]) .page{padding:0 24px 20px}
 .sp{flex:1}
 .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sel{min-height:32px;padding:0 10px;border:1px solid var(--line);background:var(--panel);color:var(--ink-1);font:inherit;font-size:12px}
-[data-theme="light"] .sel{border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .sel{border-radius:6px}
 .note{font-size:12px;color:var(--muted);line-height:1.6}
 .note b{color:var(--ink-2);font-weight:500}
 
@@ -33,7 +33,7 @@
   .split{grid-template-columns:1fr}
 }
 @media (max-width:600px){
-  .page,[data-theme="light"] .page{padding:0 12px 16px;gap:12px}
+  .page,:is([data-theme="light"],[data-theme="warm"]) .page{padding:0 12px 16px;gap:12px}
   .sel,.btn{min-height:40px}
   .hist{grid-template-columns:1fr}
   .d-only{display:none!important}

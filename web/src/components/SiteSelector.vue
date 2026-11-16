@@ -157,7 +157,7 @@ onBeforeUnmount(() => { document.removeEventListener('click', onDoc); document.r
 
 <style>
 [data-theme="dark"]{--sp-sec:#8b949e}
-[data-theme="light"]{--sp-sec:#6b7280}
+:is([data-theme="light"],[data-theme="warm"]){--sp-sec:#6b7280}
 .site{position:relative;white-space:nowrap}
 .site .site-btn{display:flex;align-items:center;gap:6px;max-width:240px;min-width:0;color:var(--ink-1)}
 .sp-btn-name{font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -170,7 +170,7 @@ onBeforeUnmount(() => { document.removeEventListener('click', onDoc); document.r
 
 .sp-panel{position:absolute;top:calc(100% + 6px);left:0;width:320px;max-height:min(480px,70vh);overflow-y:auto;overscroll-behavior:contain;
   background:var(--panel);border:1px solid var(--line);box-shadow:0 8px 24px rgba(0,0,0,.22);z-index:45;color:var(--ink-1);white-space:normal;padding-bottom:4px}
-[data-theme="light"] .sp-panel{border-radius:8px}
+:is([data-theme="light"],[data-theme="warm"]) .sp-panel{border-radius:8px}
 [data-theme="dark"] .sp-panel{border-radius:2px}
 .sp-head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 6px;font-size:12px;font-weight:500;color:var(--sp-sec)}
 .sp-tenant{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
