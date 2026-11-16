@@ -1,0 +1,148 @@
+"""统一错误格式（接口文档计划 §6、第 2 段）：错误码登记表 + ApiError + 三个全局异常处理器。
+
+格式：在原有 `detail` 之外加一个顶层 `code`，`detail` 的形状不变（多数是字符串；402 是对象；422 是列表）。
+
+    {"detail": "station 7 not in your scope", "code": "out_of_scope"}
+
+- `code` 给程序判断用，稳定的小写英文加下划线，定了就不改；`detail` 给人看，文字可以改。
+- 登记表 CODES 是唯一来源：文档里的错误码表、每个接口的错误码一栏、测试，都从它来。
+  规则：只加不改，不删；一个码只对应一个状态码。
+- 没指定码的旧代码（`raise HTTPException(400, "...")`），由处理器按状态码补默认码（DEFAULT_CODE）。
+- 中转服务 `/v1/*`（llm_relay）用自己的 OpenAI 兼容格式，不经过这里。
+"""
+from __future__ import annotations
+
+import logging
+
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+log = logging.getLogger(__name__)
+
+# 码 → (状态码, 含义, 调用方怎么办)。顺序即文档里错误码表的顺序。
+CODES: dict[str, tuple[int, str, str]] = {
+    "bad_request": (400, "400 的默认码，参数业务校验不通过", "按 detail 修正后重试"),
+    "confirm_required": (400, "危险操作缺少 confirm 或值不对", "请求体带上要求的确认值（站码、登录名等）"),
+    "invalid_time_range": (400, "起止时间不合法或跨度超限", "缩小时间范围"),
+    "too_many_points": (400, "测点或曲线数量超限", "减少数量"),
+    "not_authenticated": (401, "没有有效会话", "跳登录页"),
+    "invalid_credentials": (401, "用户名或密码错", "提示重新输入"),
+    "license_suspended": (402, "项目年费许可到期；detail 是对象，detail.code 同为 license_suspended", "显示到期说明，联系代理商续费"),
+    "forbidden": (403, "403 的默认码，角色没有这项能力", "不要重试"),
+    "out_of_scope": (403, "对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个）", "不要重试"),
+    "readonly_account": (403, "只读演示账号调写接口", "提示「演示账号不能修改」"),
+    "origin_not_allowed": (403, "写请求的 Origin 不在白名单", "检查调用来源"),
+    "agent_disabled": (403, "所属代理商已停用，不能登录", "联系平台"),
+    "not_found": (404, "对象或路径不存在（对象不存在只有平台管理员会看到 404）", "—"),
+    "method_not_allowed": (405, "路径存在但不支持这个 HTTP 方法", "换成文档里写的方法"),
+    "conflict": (409, "409 的默认码，状态冲突", "刷新后重试"),
+    "already_exists": (409, "编码、登录名、信用代码重复，或授权已存在", "换一个值"),
+    "state_changed": (409, "对象已被别人处理（报备单已审核、密码被并发修改）", "刷新"),
+    "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权）", "—"),
+    "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
+    "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
+    "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),
+    "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
+}
+
+# 状态码 → 默认码（旧代码没指定码时用）。表外的状态码补 http_<状态码>，不进登记表。
+DEFAULT_CODE: dict[int, str] = {
+    400: "bad_request", 401: "not_authenticated", 402: "license_suspended", 403: "forbidden",
+    404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type",
+    422: "validation_failed", 429: "too_many_attempts", 500: "internal_error",
+}
+
+
+def default_code(status: int) -> str:
+    return DEFAULT_CODE.get(status, f"http_{status}")
+
+
+class ApiError(HTTPException):
+    """带错误码的 HTTPException。码必须已登记，且与状态码一致（写错在开发期就报出来）。"""
+
+    def __init__(self, status_code: int, detail, code: str, headers: dict | None = None):
+        if CODES.get(code, (None,))[0] != status_code:
+            raise ValueError(f"error code {code!r} is not registered for HTTP {status_code}")
+        super().__init__(status_code, detail, headers=headers)
+        self.code = code
+
+
+def body(detail, code: str, **extra) -> dict:
+    return {"detail": detail, "code": code, **extra}
+
+
+def response(status: int, detail, code: str | None = None, headers: dict | None = None, **extra) -> JSONResponse:
+    """直接返回错误响应（中间件、登录等不走异常的地方用）。"""
+    code = code or default_code(status)
+    if CODES.get(code, (None,))[0] != status:
+        raise ValueError(f"error code {code!r} is not registered for HTTP {status}")
+    return JSONResponse(body(detail, code, **extra), status_code=status, headers=headers)
+
+
+def _code_of(exc: StarletteHTTPException) -> str:
+    code = getattr(exc, "code", None)
+    if code:
+        return code
+    d = exc.detail
+    if isinstance(d, dict) and CODES.get(d.get("code"), (None,))[0] == exc.status_code:
+        return d["code"]   # 旧写法：detail 对象里自带登记过的码（如 402）
+    return default_code(exc.status_code)
+
+
+async def http_exception_handler(request, exc: StarletteHTTPException):
+    headers = getattr(exc, "headers", None)
+    if exc.status_code in (204, 304):   # 与 Starlette 默认一致：这两个状态码不能带响应体
+        return Response(status_code=exc.status_code, headers=headers)
+    return JSONResponse(body(exc.detail, _code_of(exc)), status_code=exc.status_code, headers=headers)
+
+
+async def validation_exception_handler(request, exc: RequestValidationError):
+    return JSONResponse(body(jsonable_encoder(exc.errors()), "validation_failed"), status_code=422)
+
+
+async def unhandled_exception_handler(request, exc: Exception):
+    # Starlette 发完这个响应后仍会把异常抛出去记日志，这里不重复记
+    return JSONResponse(body("Internal Server Error", "internal_error"), status_code=500)
+
+
+def install(app) -> None:
+    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, validation_exception_handler)
+    app.add_exception_handler(Exception, unhandled_exception_handler)
+
+
+# ---- OpenAPI：公共错误响应 ----
+
+ERROR_SCHEMA = {
+    "type": "object",
+    "title": "ErrorResponse",
+    "required": ["detail", "code"],
+    "properties": {
+        "detail": {"description": "给人看的说明。多数是字符串；402 是对象（含 code、state、ends_on、message）；422 是列表（每项含 loc、msg、type）。文字可能调整，程序不要按它判断。"},
+        "code": {"type": "string", "enum": list(CODES), "description": "错误码，给程序判断用，定了就不改。见文档开头的错误码表。"},
+        "retry_after_s": {"type": "integer", "description": "只在 429 时出现：还要等多少秒（同 Retry-After 响应头）。"},
+    },
+}
+
+
+def _resp(desc: str, example: dict) -> dict:
+    return {"description": desc, "content": {"application/json": {
+        "schema": {"$ref": "#/components/schemas/ErrorResponse"}, "example": example}}}
+
+
+COMMON_RESPONSES = {
+    "NotAuthenticated": _resp("未登录或会话过期（not_authenticated）", body("not authenticated", "not_authenticated")),
+    "Forbidden": _resp("没有权限（forbidden / out_of_scope / readonly_account / origin_not_allowed）",
+                       body("read-only account", "readonly_account")),
+    "ValidationFailed": _resp("请求参数或请求体校验失败（validation_failed）", body(
+        [{"type": "missing", "loc": ["body", "username"], "msg": "Field required"}], "validation_failed")),
+}
+
+
+def code_table() -> str:
+    rows = ["| 状态码 | 错误码 | 含义 | 调用方怎么办 |", "|---|---|---|---|"]
+    rows += [f"| {s} | `{c}` | {m} | {a} |" for c, (s, m, a) in CODES.items()]
+    return "\n".join(rows)

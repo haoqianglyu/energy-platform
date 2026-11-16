@@ -1,5 +1,58 @@
 {
   "components": {
+    "responses": {
+      "Forbidden": {
+        "content": {
+          "application/json": {
+            "example": {
+              "code": "readonly_account",
+              "detail": "read-only account"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "没有权限（forbidden / out_of_scope / readonly_account / origin_not_allowed）"
+      },
+      "NotAuthenticated": {
+        "content": {
+          "application/json": {
+            "example": {
+              "code": "not_authenticated",
+              "detail": "not authenticated"
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "未登录或会话过期（not_authenticated）"
+      },
+      "ValidationFailed": {
+        "content": {
+          "application/json": {
+            "example": {
+              "code": "validation_failed",
+              "detail": [
+                {
+                  "loc": [
+                    "body",
+                    "username"
+                  ],
+                  "msg": "Field required",
+                  "type": "missing"
+                }
+              ]
+            },
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        },
+        "description": "请求参数或请求体校验失败（validation_failed）"
+      }
+    },
     "schemas": {
       "AckBody": {
         "properties": {
@@ -478,6 +531,51 @@
         "title": "EndDateBody",
         "type": "object"
       },
+      "ErrorResponse": {
+        "properties": {
+          "code": {
+            "description": "错误码，给程序判断用，定了就不改。见文档开头的错误码表。",
+            "enum": [
+              "bad_request",
+              "confirm_required",
+              "invalid_time_range",
+              "too_many_points",
+              "not_authenticated",
+              "invalid_credentials",
+              "license_suspended",
+              "forbidden",
+              "out_of_scope",
+              "readonly_account",
+              "origin_not_allowed",
+              "agent_disabled",
+              "not_found",
+              "method_not_allowed",
+              "conflict",
+              "already_exists",
+              "state_changed",
+              "limit_reached",
+              "unsupported_media_type",
+              "validation_failed",
+              "too_many_attempts",
+              "internal_error"
+            ],
+            "type": "string"
+          },
+          "detail": {
+            "description": "给人看的说明。多数是字符串；402 是对象（含 code、state、ends_on、message）；422 是列表（每项含 loc、msg、type）。文字可能调整，程序不要按它判断。"
+          },
+          "retry_after_s": {
+            "description": "只在 429 时出现：还要等多少秒（同 Retry-After 响应头）。",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "ErrorResponse",
+        "type": "object"
+      },
       "FeedbackBody": {
         "properties": {
           "finding_key": {
@@ -552,19 +650,6 @@
           }
         },
         "title": "GrantPatch",
-        "type": "object"
-      },
-      "HTTPValidationError": {
-        "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "title": "Detail",
-            "type": "array"
-          }
-        },
-        "title": "HTTPValidationError",
         "type": "object"
       },
       "LoginBody": {
@@ -828,39 +913,6 @@
         ],
         "title": "UserCreateBody",
         "type": "object"
-      },
-      "ValidationError": {
-        "properties": {
-          "loc": {
-            "items": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "integer"
-                }
-              ]
-            },
-            "title": "Location",
-            "type": "array"
-          },
-          "msg": {
-            "title": "Message",
-            "type": "string"
-          },
-          "type": {
-            "title": "Error Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "loc",
-          "msg",
-          "type"
-        ],
-        "title": "ValidationError",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -873,7 +925,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -890,6 +942,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Agents List",
@@ -918,15 +976,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Create",
@@ -958,15 +1015,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Detail",
@@ -1006,15 +1062,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Update",
@@ -1056,15 +1111,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Disable",
@@ -1106,15 +1160,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Enable",
@@ -1156,15 +1209,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Detach",
@@ -1221,15 +1273,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent Attach",
@@ -1272,15 +1323,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agent User Create",
@@ -1335,15 +1385,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Applications List",
@@ -1372,15 +1421,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Application Submit",
@@ -1412,15 +1460,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Application Detail",
@@ -1463,15 +1510,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Application Approve",
@@ -1514,15 +1560,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Application Reject",
@@ -1555,15 +1600,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Application Withdraw",
@@ -1801,15 +1845,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Audit List",
@@ -1996,15 +2039,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Audit Export",
@@ -2059,15 +2101,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Devices List",
@@ -2124,15 +2165,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Gateways List",
@@ -2175,15 +2215,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Grant Update",
@@ -2226,15 +2265,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Grant Revoke",
@@ -2275,15 +2313,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Licenses List",
@@ -2303,6 +2340,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Admin Me",
@@ -2323,6 +2366,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Model Library",
@@ -2397,15 +2446,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Projects List",
@@ -2437,15 +2485,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Project Detail",
@@ -2488,15 +2535,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Project Change Agent",
@@ -2528,15 +2574,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "License Detail",
@@ -2578,15 +2623,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "License End Date",
@@ -2628,15 +2672,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "License Renew",
@@ -2679,15 +2722,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Project Retention",
@@ -2707,6 +2749,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Settings Get",
@@ -2735,15 +2783,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Settings Put",
@@ -2763,6 +2810,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Settings Public",
@@ -2802,15 +2855,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Users List",
@@ -2840,15 +2892,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "User Create",
@@ -2890,15 +2941,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "User Disable",
@@ -2940,15 +2990,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "User Enable",
@@ -2991,15 +3040,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Grant Create",
@@ -3041,15 +3089,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "User Reset Password",
@@ -3195,15 +3242,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Alarms",
@@ -3235,15 +3281,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ack Many",
@@ -3276,15 +3321,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Alarm Detail",
@@ -3317,15 +3361,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ack Alarm",
@@ -3357,14 +3400,7 @@
             "description": "Successful Response"
           },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "security": [],
@@ -3385,6 +3421,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Logout",
@@ -3404,6 +3446,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Me",
@@ -3435,15 +3483,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Change Password",
@@ -3605,15 +3652,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "History",
@@ -3673,15 +3719,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "History Points",
@@ -3740,15 +3785,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Latest",
@@ -3807,15 +3851,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Overview",
@@ -3874,15 +3917,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Points",
@@ -3978,15 +4020,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Point Series",
@@ -4046,15 +4087,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Realtime",
@@ -4160,15 +4200,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Runs",
@@ -4250,15 +4289,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Series",
@@ -4308,15 +4346,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ai Daily",
@@ -4358,15 +4395,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ai Feedback",
@@ -4398,15 +4434,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ai Latest",
@@ -4456,15 +4491,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Ai Patrols",
@@ -4485,6 +4519,12 @@
               }
             },
             "description": "Successful Response"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "summary": "Stations",
@@ -4517,15 +4557,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Station Access",
@@ -4557,15 +4596,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Twin Layout",
@@ -4598,15 +4636,14 @@
             },
             "description": "Successful Response"
           },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Twin Live",

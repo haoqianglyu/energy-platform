@@ -110,7 +110,9 @@ def missing_items(op: dict, spec: dict) -> list[str]:
         miss.append("响应")
     if not _has_example(spec, media) or (body is not None and not _has_example(spec, body)):
         miss.append("示例")
-    errs = [v for c, v in responses.items() if c[0] in "45" and c != "422"]
+    # 公共错误响应（$ref 到 components/responses，apidoc 统一挂的）不算该接口写了错误码
+    errs = [v for c, v in responses.items() if c[0] in "45" and c != "422"
+            and not str(v.get("$ref", "")).startswith("#/components/responses/")]
     if not errs or any(not (v.get("description") or "").strip() for v in errs):
         miss.append("错误码")
     if not (isinstance(op.get("x-rate-limit"), str) and op["x-rate-limit"].strip()):

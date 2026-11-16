@@ -46,6 +46,8 @@ from starlette.concurrency import run_in_threadpool
 from . import audit as audit_mod, auth, authz, twin
 from . import diag, license
 from .apidoc import T, operation_id
+from . import errors
+from .errors import ApiError
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
 import psycopg
@@ -80,6 +82,7 @@ async def lifespan(_app):
 # operationId = 处理函数名（接口文档计划 §4.2）；只影响文档。文档入口三项保持关闭
 app = FastAPI(title="newco api", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
               generate_unique_id_function=operation_id)
+errors.install(app)   # 所有错误响应带顶层 code（接口文档计划 §6）
 
 
 # =====================================================================
@@ -113,11 +116,11 @@ async def require_login(request: Request, call_next):
     if path.startswith("/api/") and path not in PUBLIC_PATHS:
         user = await run_in_threadpool(_session_user, request.cookies.get(auth.COOKIE))
         if user is None:
-            return JSONResponse({"detail": "not authenticated"}, status_code=401)
+            return errors.response(401, "not authenticated", "not_authenticated")
         request.state.user = user
         if (request.method not in ("GET", "HEAD", "OPTIONS") and user["login"] in authz.READONLY_LOGINS
                 and path != "/api/auth/logout"):   # 只读名单（演示账号）：所有写接口按只读处理（Codex 高2）
-            return JSONResponse({"detail": "read-only account"}, status_code=403)
+            return errors.response(403, "read-only account", "readonly_account")
     return await call_next(request)
 
 
@@ -125,7 +128,7 @@ async def require_login(request: Request, call_next):
 async def check_write_origin(request: Request, call_next):
     bad = auth.write_request_problem(request.method, request.url.path, request.headers, ALLOWED_ORIGINS)
     if bad:
-        return JSONResponse({"detail": bad[1]}, status_code=bad[0])
+        return errors.response(bad[0], bad[1], "origin_not_allowed" if bad[0] == 403 else "unsupported_media_type")
     return await call_next(request)
 
 
@@ -140,8 +143,8 @@ def login(body: LoginBody, request: Request):
     keys = (("ip", ip), ("user", uname.lower()))
     wait = limiter.retry_after(*keys)
     if wait:
-        return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
-                            headers={"Retry-After": str(wait)})
+        return errors.response(429, "too many failed attempts", "too_many_attempts", retry_after_s=wait,
+                               headers={"Retry-After": str(wait)})
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
                       "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
@@ -151,7 +154,7 @@ def login(body: LoginBody, request: Request):
             audit_mod.audit(c, request, "auth.login_failed", "user", r[0] if r else None, {"login": uname[:100]},
                             result="failed", actor={"id": r[0] if r else None, "login": uname[:100]},
                             tenant_id=r[3] if r else None)
-            return JSONResponse({"detail": "invalid username or password"}, status_code=401)
+            return errors.response(401, "invalid username or password", "invalid_credentials")
         limiter.reset(("user", uname.lower()))
         user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
         P = authz.load(c, user)
@@ -164,7 +167,7 @@ def login(body: LoginBody, request: Request):
             audit_mod.audit(c, request, "auth.login_failed", "user", user["id"],
                             {"login": uname[:100], "reason": "agent_disabled", "role": "agent_admin"},
                             result="denied", actor=user, principal=P, agent_id=dis, tenant_id=user["tenant_id"])
-            return JSONResponse({"detail": "agent disabled"}, status_code=403)
+            return errors.response(403, "agent disabled", "agent_disabled")
         token = auth.new_token()
         c.execute("DELETE FROM auth_session WHERE expires_at < now()")
         c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at, ip) "
@@ -205,12 +208,12 @@ def change_password(body: PasswordBody, request: Request):
     旧密码错与登录失败共用限流（按账号）。首登强制改密暂不做（决定 4）。"""
     user = request.state.user
     if user["login"] in authz.READONLY_LOGINS:
-        raise HTTPException(403, "read-only account")
+        raise ApiError(403, "read-only account", code="readonly_account")
     key = ("user", user["login"].lower())
     wait = limiter.retry_after(key)
     if wait:
-        return JSONResponse({"detail": "too many failed attempts", "retry_after_s": wait}, status_code=429,
-                            headers={"Retry-After": str(wait)})
+        return errors.response(429, "too many failed attempts", "too_many_attempts", retry_after_s=wait,
+                               headers={"Retry-After": str(wait)})
     if body.new_password == body.old_password:
         raise HTTPException(400, "new password must differ")
     with pool.connection() as c:
@@ -229,7 +232,7 @@ def change_password(body: PasswordBody, request: Request):
                         (pw_hash, user["id"], r[0], user["id"],
                          auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
         if upd != 1:
-            raise HTTPException(409, "password changed concurrently, please sign in again")
+            raise ApiError(409, "password changed concurrently, please sign in again", code="state_changed")
         killed = c.execute("DELETE FROM auth_session WHERE user_id = %s AND token_hash <> %s",
                            (user["id"], auth.token_hash(request.cookies.get(auth.COOKIE) or ""))).rowcount
         audit_mod.audit(c, request, "auth.password", "user", user["id"], {"sessions_revoked": killed},
@@ -395,7 +398,7 @@ def series(st: StationDep, points: str = Query(..., description="逗号分隔的
            minutes: int = Query(10, ge=1, le=60)):
     wanted = [p.strip() for p in points.split(",") if p.strip()]
     if not wanted or len(wanted) > 10:
-        raise HTTPException(400, "1-10 points")
+        raise ApiError(400, "1-10 points", code="too_many_points")
     out = {}
     with pool.connection() as c:
         for w in wanted:
@@ -1272,15 +1275,15 @@ def _parse_range(range_: str | None, start: int | None, end: int | None) -> tupl
             t0 = datetime.fromtimestamp(start / 1000, timezone.utc)
             t1 = datetime.fromtimestamp(end / 1000, timezone.utc) if end is not None else now
         except (OverflowError, OSError, ValueError):
-            raise HTTPException(400, "bad start / end") from None
+            raise ApiError(400, "bad start / end", code="invalid_time_range") from None
     else:
         t1 = now
         t0 = now - timedelta(seconds=RANGES.get(range_ or "24h", 86400))
     t1 = min(t1, now + timedelta(minutes=1))   # 先截到现在，再校验顺序（Codex 18：未来范围会变成负跨度）
     if t1 <= t0:
-        raise HTTPException(400, "end must be after start (and start must be in the past)")
+        raise ApiError(400, "end must be after start (and start must be in the past)", code="invalid_time_range")
     if (t1 - t0).total_seconds() > monitor.MAX_RANGE_S:
-        raise HTTPException(400, f"range too long (max {monitor.MAX_RANGE_S // 86400} days)")
+        raise ApiError(400, f"range too long (max {monitor.MAX_RANGE_S // 86400} days)", code="invalid_time_range")
     return t0, t1
 
 
@@ -1293,7 +1296,7 @@ def history(st: StationDep, points: str = Query(..., description="逗号分隔�
     data = [[ms, 均值, 最小, 最大], ...]；缺数处插 [ms, null…] 断点，gaps = 缺数区间；虚拟总功率缺任一电表的格为 null。"""
     refs = [p.strip() for p in points.split(",") if p.strip()]
     if not refs or len(refs) > MAX_SERIES:
-        raise HTTPException(400, f"1-{MAX_SERIES} points")
+        raise ApiError(400, f"1-{MAX_SERIES} points", code="too_many_points")
     t0, t1 = _parse_range(range, start, end)
     bucket = monitor.coarsen_bucket(monitor.pick_bucket((t1 - t0).total_seconds()), bucket)
     with pool.connection() as c:

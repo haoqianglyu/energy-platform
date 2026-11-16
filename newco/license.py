@@ -17,7 +17,7 @@ import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException
+from .errors import ApiError
 
 log = logging.getLogger(__name__)
 TZ = ZoneInfo("Asia/Shanghai")
@@ -105,6 +105,6 @@ def check(c, station_id: int) -> None:
     lic = load(c, [station_id]).get(station_id)
     st = state(today(), lic)
     if st in BLOCKED:
-        raise HTTPException(402, {"code": ERROR_CODE, "state": st,
+        raise ApiError(402, {"code": ERROR_CODE, "state": st,
                                   "ends_on": lic["ends_on"].isoformat() if lic and lic.get("ends_on") else None,
-                                  "message": "项目年费许可已到期，AI 巡检和报告已暂停；实时数据、历史曲线和告警照常。请联系代理商续费。"})
+                                  "message": "项目年费许可已到期，AI 巡检和报告已暂停；实时数据、历史曲线和告警照常。请联系代理商续费。"}, ERROR_CODE)

@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from fastapi import HTTPException
+from .errors import ApiError
 
 ACK_ROLES = frozenset({"platform_admin", "tenant_admin", "agent_admin", "site_manager", "operator"})  # viewer 只看
 ROLE_ORDER = ("platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator", "viewer")   # 高 → 低
@@ -110,16 +110,17 @@ class Principal:
 
     def require_platform_admin(self, detail: str = "platform admins only") -> None:
         if not self.is_platform_admin:
-            raise HTTPException(403, detail)
+            raise ApiError(403, detail, "forbidden")
 
     def require_station(self, station_id: int | None, detail: str, roles=None, role_detail: str | None = None) -> frozenset[str]:
         """station_id = 对象所在站（None = 对象不存在）。不存在 → 管理员 404 / 其他 403；不可见 → 403；
         给了 roles 时还要求该站上至少有其中一个角色，否则 403。返回该站上的角色集合。"""
         got = self.roles(station_id)
         if got is None:
-            raise HTTPException(self.missing_status() if station_id is None else 403, detail)
+            s = self.missing_status() if station_id is None else 403
+            raise ApiError(s, detail, "not_found" if s == 404 else "out_of_scope")
         if roles is not None and not got & roles:
-            raise HTTPException(403, role_detail or detail)
+            raise ApiError(403, role_detail or detail, "forbidden")
         return got
 
     @property
@@ -183,7 +184,7 @@ class Principal:
         """管理平台接口的唯一断言：能力表里没有这一格 → 403；有则返回范围（列表查询拿它过滤）。"""
         sc = self.admin_scope(feature, write)
         if sc is None:
-            raise HTTPException(403, detail or f"no {'write' if write else 'read'} access to {feature}")
+            raise ApiError(403, detail or f"no {'write' if write else 'read'} access to {feature}", "forbidden")
         return sc
 
     def admin_me(self) -> dict:
