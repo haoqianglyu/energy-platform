@@ -5,6 +5,8 @@
 -- 本段只给 device / gateway 加 asset_id、model_id、managed_by；总线、地址、点表版本、覆盖等列在第 7 段加。
 -- 整体一个事务（Codex 必修 7）：重跑时 DROP / CREATE TRIGGER 之间没有无守卫窗口，中断即整体回滚。
 BEGIN;
+-- ALTER device / gateway 要强表锁：最多等 5 秒，拿不到就失败重来，不长时间堵住 ingest（关口 E Codex 建议）
+SET LOCAL lock_timeout = '5s';
 
 -- 类别：资产编码前缀（KD-<前缀>-<6 位>）。显式列、种子写死，不按编码推导（避免 PS 撞号、改名漂移）。暂定，按 Fable。
 ALTER TABLE device_category ADD COLUMN IF NOT EXISTS code_prefix text;

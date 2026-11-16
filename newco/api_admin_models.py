@@ -283,13 +283,19 @@ def _iso(v):
 
 
 CAT_SQL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
-           "(SELECT count(*) FROM device_model m WHERE m.category_code = c.code) FROM device_category c")
+           "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
+           "AND (%(full)s OR (m.status = 'active' AND b.status = 'active'))) FROM device_category c")   # 代理商只数看得见的（关口 E Codex 建议）
 BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
-             "(SELECT count(*) FROM device_model m WHERE m.brand_id = b.id) FROM device_brand b")
+             "(SELECT count(*) FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.brand_id = b.id "
+             "AND (%(full)s OR (m.status = 'active' AND c.status = 'active'))) FROM device_brand b")
 MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
-             "m.twin_template, m.note, (SELECT max(version) FROM model_profile p WHERE p.model_id = m.id AND p.status = 'published'), "
-             "(SELECT count(*) FROM model_profile p WHERE p.model_id = m.id AND (%(full)s OR p.status = 'published')), "
-             "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (%(full)s OR v.status = 'active')) "
+             "m.twin_template, m.note, (SELECT max(p.version) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+             "WHERE p.model_id = m.id AND p.status = 'published' AND (%(full)s OR v.status = 'active')), "
+             # 代理商的计数和详情同一可见条件：启用的用法下已发布的版本；有已发布版本的启用用法（关口 E Codex 建议）
+             "(SELECT count(*) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id WHERE p.model_id = m.id "
+             "AND (%(full)s OR (p.status = 'published' AND v.status = 'active'))), "
+             "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (%(full)s OR (v.status = 'active' AND EXISTS "
+             "(SELECT 1 FROM model_profile p WHERE p.variant_id = v.id AND p.status = 'published')))) "
              "FROM device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
 PROFILE_SQL = ("SELECT p.id, p.model_id, p.version, p.transport, p.content, p.content_hash, p.status, p.note, p.created_at, "
                "p.published_at, p.variant_id, v.code FROM model_profile p JOIN model_variant v ON v.id = p.variant_id")
@@ -310,14 +316,14 @@ def _profile(r) -> dict:
 
 
 def _category(c, code: str) -> dict:
-    r = c.execute(CAT_SQL + " WHERE c.code = %s", (code,)).fetchone()
+    r = c.execute(CAT_SQL + " WHERE c.code = %(code)s", {"code": code, "full": True}).fetchone()
     if not r:
         raise ApiError(404, "category not found", "not_found")
     return dict(zip(_CAT_COLS, r))
 
 
 def _brand(c, bid: int) -> dict:
-    r = c.execute(BRAND_SQL + " WHERE b.id = %s", (bid,)).fetchone()
+    r = c.execute(BRAND_SQL + " WHERE b.id = %(id)s", {"id": bid, "full": True}).fetchone()
     if not r:
         raise ApiError(404, "brand not found", "not_found")
     return dict(zip(_BRAND_COLS, r))
@@ -337,7 +343,7 @@ def categories_list(request: Request):
     """型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        rows = c.execute(CAT_SQL + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code").fetchall()
+        rows = c.execute(CAT_SQL + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code", {"full": _full(sc)}).fetchall()
     return {"categories": [dict(zip(_CAT_COLS, r)) for r in rows]}
 
 
@@ -347,7 +353,7 @@ def brands_list(request: Request):
     """型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code").fetchall()
+        rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code", {"full": _full(sc)}).fetchall()
     return {"brands": [dict(zip(_BRAND_COLS, r)) for r in rows]}
 
 
