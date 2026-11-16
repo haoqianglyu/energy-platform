@@ -71,10 +71,11 @@ a { color: inherit; text-decoration: none; }
 .ac-title-ico svg { width: 18px; height: 18px; }
 .ac-stat { position: relative; overflow: hidden; }
 .ac-stat[data-ac]:not([data-ac="none"])::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--ac); }
-.ac-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--ac-soft, var(--ui-muted)); color: var(--ac, var(--ui-muted-foreground)); }
+.ac-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ac, var(--ui-muted-foreground))); }
 .ac-ico svg { width: 16px; height: 16px; }
 .ac-badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ui-muted-foreground)); }
-.ac-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ac, var(--ui-muted-foreground)); }
+/* 状态图标块 / 徽标圆点在 soft 底上用 ink（浅色 warning #d97706 对 warning-soft 只有 2.90:1；ink 对 soft 已由 contrast.mjs 保证 ≥ 4.5） */
+.ac-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ac-ink, var(--ac, var(--ui-muted-foreground))); }
 .ac-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; vertical-align: middle; background: var(--ac, var(--ui-muted-foreground)); }
-.ac-seg { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--ui-muted); }
+.ac-seg { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; } /* 段间 2px 露出卡片底（dataviz：surface gap），段色对卡片 ≥ 3 已查 */
 .ac-seg > i { display: block; height: 100%; background: var(--ac); }
