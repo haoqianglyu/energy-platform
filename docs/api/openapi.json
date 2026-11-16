@@ -7579,7 +7579,7 @@
             "description": "网关不存在"
           },
           "409": {
-            "description": "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用，或并发重置冲突"
+            "description": "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

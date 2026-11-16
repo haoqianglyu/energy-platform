@@ -289,6 +289,13 @@ class GatewayRegistryDbTest(unittest.TestCase):
             self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 409)
         self.assertEqual(self.q("SELECT count(*) FROM gateway_credential WHERE gateway_id = %s", gid), 0)
 
+    def test_legacy_static_rejects_credentials(self):
+        """老网关同名静态账号在 broker 合并时优先，库里签发的密码不会生效 → 409，不写凭据。"""
+        for gid in sorted(AG.LEGACY_STATIC):
+            r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid})
+            self.assertEqual(r.status_code, 409, (gid, r.text))
+        self.assertEqual(self.q("SELECT count(*) FROM gateway_credential WHERE gateway_id = ANY(%s)", sorted(AG.LEGACY_STATIC)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -252,7 +252,7 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
 @router.post("/api/admin/gateways/{gateway_id}/credentials", tags=[T.DEVICES], summary="生成 / 重置 MQTT 账号（下载开通包）",
              response_class=Response,
              responses={**_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
-                                (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用，或并发重置冲突")),
+                                (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突")),
                         200: {"description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
                                              "平台只存哈希；响应头 X-Credential-Action = issued | reset",
                               "content": {"application/zip": {"schema": {"type": "string", "format": "binary",
@@ -273,6 +273,9 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
             P = authz.principal(c, request)
             sc = _platform(c, request)
             gw = _get(c, sc, gateway_id, lock=True)
+            if gateway_id in LEGACY_STATIC:
+                # broker 合并时同名静态账号优先、库段跳过：这里签发的密码永远不会生效，旧 .env 密码也不会失效
+                raise ApiError(409, "老网关仍用 .env 静态账号，先从 .env / entrypoint 摘掉静态账号再生成", "conflict")
             if gw["lifecycle"] == "disabled":
                 raise ApiError(409, "网关已停用，先启用再生成账号", "state_changed")
             tenant = c.execute("SELECT tenant_id FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
