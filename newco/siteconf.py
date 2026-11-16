@@ -1,0 +1,379 @@
+"""项目设备配置：配置包拼装、校验、import-site、等价性检查（二期第 7 段，计划 §2.3、§2.5、§2.6 第 4 步）。
+
+配置包（gateway_config.content）自包含：内联完整点表（templates，按 key 去重），设备用 key 引用；
+profiles 是溯源字段（参与哈希，不参与等价性比对）。网关拿到包不需要查型号库，回滚也可重现。
+
+用法：
+  python -m newco.siteconf import-site [--publish-missing] [config/site-*.yaml ...]   导入 buses / devices（幂等）
+  python -m newco.siteconf check-site  [config/site-*.yaml ...]                       库拼包 vs load_site()，差异为零才退出 0
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+import yaml
+from psycopg.types.json import Jsonb
+
+from . import pointmap
+from .registry import HEADER, load_templates, template_content
+
+CONFIG = Path(__file__).resolve().parent.parent / "config"
+PACK_SCHEMA = 1
+
+# 每种驱动的设备地址 / 连接字段（进 device.conn）；其余设备字段（name、rssi0 这类）进 device.params。
+DRIVER_CONN = {"modbus_rtu": ("unit_id",), "modbus_tcp": ("unit_id",), "lorawan_ug65": ("dev_eui",),
+               "miot_plug": ("host", "port", "token_env")}
+# 同一总线上不能撞的地址字段
+ADDR_KEY = {"modbus_rtu": "unit_id", "modbus_tcp": "unit_id", "lorawan_ug65": "dev_eui", "miot_plug": "host"}
+OVERRIDE_KEYS = ("params", "points", "byte_order")              # 实例覆盖白名单（§2.3）
+POINT_OVERRIDE_KEYS = ("scale", "range", "interval_s", "disabled")
+RESERVED_TEMPLATE_KEYS = ("points", "polls", "transport", "byte_order", "interval_s")
+SITE_KEYS = ("gateway", "simulator", "data_source")
+MAX_BUSES, MAX_DEVICES = 16, 200
+
+
+class SiteImportError(Exception):
+    pass
+
+
+# ---------- 纯函数 ----------
+def split_device(d: dict, driver: str) -> tuple[dict, dict, dict]:
+    """站点 YAML 的一条 devices[] → (conn, params, overrides)。"""
+    ck = DRIVER_CONN.get(driver, ("unit_id",))
+    conn = {k: d[k] for k in ck if k in d}
+    ov = {"byte_order": d["byte_order"]} if d.get("byte_order") is not None else {}
+    params = {k: v for k, v in d.items() if k not in ("id", "bus", "template", "byte_order") and k not in ck}
+    return conn, params, ov
+
+
+def check_conn(driver: str, conn: dict) -> list[str]:
+    errs = []
+    allowed = DRIVER_CONN.get(driver)
+    if allowed is None:
+        return [f"驱动 {driver} 不认识"]
+    extra = sorted(set(conn) - set(allowed))
+    if extra:
+        errs.append(f"驱动 {driver} 的地址参数只认 {' / '.join(allowed)}，多了 {extra}")
+    key = ADDR_KEY[driver]
+    v = conn.get(key)
+    if v is None:
+        errs.append(f"驱动 {driver} 缺地址参数 {key}")
+    elif key == "unit_id" and (not isinstance(v, int) or isinstance(v, bool) or not 0 <= v <= 247):
+        errs.append(f"unit_id 必须是 0–247 的整数，现在是 {v!r}")
+    elif key == "dev_eui" and not (isinstance(v, str) and len(v) == 16 and all(ch in "0123456789abcdefABCDEF" for ch in v)):
+        errs.append(f"dev_eui 必须是 16 位十六进制，现在是 {v!r}")
+    elif key == "host" and not (isinstance(v, str) and 0 < len(v) <= 253):
+        errs.append("host 必须是非空字符串")
+    return errs
+
+
+def check_overrides(ov, content: dict | None) -> list[str]:
+    """白名单外的项 → 错误（接口返回 422）。content 给了就再核对测点 key 存在。"""
+    if not isinstance(ov, dict):
+        return ["overrides 必须是对象"]
+    errs = []
+    extra = sorted(set(ov) - set(OVERRIDE_KEYS))
+    if extra:
+        errs.append(f"覆盖只允许 {' / '.join(OVERRIDE_KEYS)}，多了 {extra}（加测点、改地址和类型要出新点表版本）")
+    if "byte_order" in ov:
+        try:
+            pointmap.parse_byte_order(ov["byte_order"])
+        except Exception:   # noqa: BLE001
+            errs.append(f"byte_order 不认识：{ov['byte_order']!r}")
+    if "params" in ov:
+        if not isinstance(ov["params"], dict):
+            errs.append("overrides.params 必须是对象")
+        else:
+            bad = sorted(set(ov["params"]) & set(RESERVED_TEMPLATE_KEYS + HEADER))
+            if bad:
+                errs.append(f"overrides.params 不能改 {bad}")
+    if "points" in ov:
+        pts = ov["points"]
+        if not isinstance(pts, dict):
+            return errs + ["overrides.points 必须是 {测点 key: {...}}"]
+        keys = {p.get("key") for p in (content or {}).get("points", [])} if content else None
+        for k, po in pts.items():
+            if keys is not None and k not in keys:
+                errs.append(f"测点 {k} 不在点表里")
+            if not isinstance(po, dict):
+                errs.append(f"测点 {k} 的覆盖必须是对象")
+                continue
+            extra = sorted(set(po) - set(POINT_OVERRIDE_KEYS))
+            if extra:
+                errs.append(f"测点 {k} 的覆盖只允许 {' / '.join(POINT_OVERRIDE_KEYS)}，多了 {extra}")
+            if "scale" in po and (not isinstance(po["scale"], (int, float)) or isinstance(po["scale"], bool) or po["scale"] == 0):
+                errs.append(f"测点 {k} 的 scale 必须是非零数")
+            if "interval_s" in po and (not isinstance(po["interval_s"], (int, float)) or not 0.1 <= po["interval_s"] <= 86400):
+                errs.append(f"测点 {k} 的 interval_s 必须在 0.1–86400")
+            if "disabled" in po and not isinstance(po["disabled"], bool):
+                errs.append(f"测点 {k} 的 disabled 必须是布尔")
+            if "range" in po and not (isinstance(po["range"], list) and len(po["range"]) == 2
+                                      and all(isinstance(x, (int, float)) for x in po["range"]) and po["range"][0] < po["range"][1]):
+                errs.append(f"测点 {k} 的 range 必须是 [下限, 上限]")
+    return errs
+
+
+def apply_overrides(content: dict, ov: dict) -> dict:
+    """点表内容套实例覆盖（params、points）。byte_order 留在设备上由 site_from_docs 套用（和 YAML 一致）。"""
+    out = copy.deepcopy(content)
+    out.update(ov.get("params") or {})
+    pts = ov.get("points") or {}
+    new_pts = []
+    for p in out.get("points", []):
+        po = pts.get(p.get("key")) or {}
+        if po.get("disabled"):
+            continue
+        p = dict(p)
+        if "scale" in po:
+            p["scale"] = po["scale"]
+        if "interval_s" in po:
+            p["expected_interval_s"] = po["interval_s"]
+        if "range" in po:
+            p["range"] = po["range"]
+        new_pts.append(p)
+    out["points"] = new_pts
+    return out
+
+
+def pack_version(pack: dict) -> str:
+    raw = json.dumps(pack, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def site_from_pack(pack: dict) -> pointmap.Site:
+    return pointmap.site_from_docs(pack, {"templates": pack["templates"]}, pack_version(pack))
+
+
+def address_conflicts(devices: list[dict], drivers: dict[str, str]) -> list[str]:
+    seen: dict[tuple, str] = {}
+    errs = []
+    for d in devices:
+        key = ADDR_KEY.get(drivers.get(d["bus"], ""))
+        if key is None or d.get(key) is None:
+            continue
+        k = (d["bus"], key, str(d[key]).lower())
+        if k in seen:
+            errs.append(f"总线 {d['bus']} 上地址 {key}={d[key]} 被 {seen[k]}、{d['id']} 同时使用")
+        else:
+            seen[k] = d["id"]
+    return errs
+
+
+def normalize(site: pointmap.Site) -> dict:
+    """等价性比对口径：去掉 cfg_version（两边哈希基础不同，单独断言）；点表 params 去掉映射头（型号库入库时剥掉了）；设备按 id 排序。"""
+    d = asdict(site)
+    d.pop("cfg_version")
+    for dev in d["devices"]:
+        dev["template"]["params"] = {k: v for k, v in dev["template"]["params"].items() if k not in HEADER}
+    d["devices"].sort(key=lambda x: x["id"])
+    return d
+
+
+def diff(a, b, path: str = "") -> list[str]:
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for k in sorted(set(a) | set(b), key=str):
+            if k not in a:
+                out.append(f"{path}.{k}: 只在库里")
+            elif k not in b:
+                out.append(f"{path}.{k}: 只在 YAML 里")
+            else:
+                out += diff(a[k], b[k], f"{path}.{k}")
+        return out
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and type(a) is type(b):
+        if len(a) != len(b):
+            return [f"{path}: 长度 {len(a)} ≠ {len(b)}"]
+        return [x for i, (u, v) in enumerate(zip(a, b)) for x in diff(u, v, f"{path}[{i}]")]
+    return [] if a == b and type(a) is type(b) else [f"{path}: YAML={a!r} 库={b!r}"]
+
+
+# ---------- 库 ----------
+def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
+    """从库拼一个网关的配置包。返回 (配置包, 问题清单)；网关不存在 → (None, [...])。"""
+    g = c.execute("SELECT g.id, g.tenant_id, s.code, g.site_params FROM gateway g JOIN station s ON s.id = g.station_id "
+                  "WHERE g.id = %s", (gateway_id,)).fetchone()
+    if not g:
+        return None, [f"网关 {gateway_id} 不存在"]
+    gid, tenant, scode, sp = g
+    errs: list[str] = []
+    buses = c.execute("SELECT code, driver, params FROM gateway_bus WHERE gateway_id = %s ORDER BY code", (gid,)).fetchall()
+    drivers = {code: drv for code, drv, _ in buses}
+    rows = c.execute(
+        "SELECT d.code, b.code, b.driver, d.conn, d.params, d.overrides, d.profile_id, p.content, p.status, v.source_template, "
+        "       p.model_id, p.version "
+        "FROM device d JOIN gateway_bus b ON b.id = d.bus_id "
+        "LEFT JOIN model_profile p ON p.id = d.profile_id LEFT JOIN model_variant v ON v.id = p.variant_id "
+        "WHERE b.gateway_id = %s AND d.status = 'active' ORDER BY d.code", (gid,)).fetchall()
+    if len(buses) > MAX_BUSES:
+        errs.append(f"总线超过 {MAX_BUSES} 条")
+    if len(rows) > MAX_DEVICES:
+        errs.append(f"设备超过 {MAX_DEVICES} 台")
+    templates, profiles, devices = {}, {}, []
+    for code, bus, drv, conn, params, ov, pid, content, pst, src, mid, ver in rows:
+        if pid is None:
+            errs.append(f"设备 {code} 没有钉点表版本")
+            continue
+        if pst != "published":
+            errs.append(f"设备 {code} 钉的点表版本 {pid} 不是已发布（{pst}）")
+        errs += [f"设备 {code}：{e}" for e in check_conn(drv, conn) + check_overrides(ov, content)]
+        key = src or f"profile-{pid}"
+        if ov.get("params") or ov.get("points"):
+            key = f"{key}@{code}"
+        templates[key] = apply_overrides(content, ov)
+        profiles[key] = {"profile_id": pid, "model_id": mid, "version": ver}
+        d = {"id": code, "bus": bus, "template": key, **params, **conn}
+        if ov.get("byte_order") is not None:
+            d["byte_order"] = ov["byte_order"]
+        devices.append(d)
+    errs += address_conflicts(devices, drivers)
+    gw = dict((sp or {}).get("gateway") or {})
+    gw.update(id=gid, tenant=tenant, site=scode)
+    pack = {"schema": PACK_SCHEMA, "gateway": gw, "data_source": (sp or {}).get("data_source", "field"),
+            "simulator": (sp or {}).get("simulator") or {},
+            "buses": [{"id": code, "driver": drv, **params} for code, drv, params in buses],
+            "templates": templates, "profiles": profiles, "devices": devices}
+    if not errs:
+        try:
+            site_from_pack(pack)
+        except Exception as e:   # noqa: BLE001
+            errs.append(f"配置包加载失败：{type(e).__name__}: {e}")
+    return pack, errs
+
+
+def _profile_for(c, template: str, tds: dict, publish_missing: bool) -> tuple[int | None, str | None]:
+    r = c.execute("SELECT p.id FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+                  "WHERE v.source_template = %s AND p.status = 'published' ORDER BY p.version DESC LIMIT 1", (template,)).fetchone()
+    if r:
+        return r[0], None
+    if publish_missing and template in tds:
+        want = template_content(tds[template])
+        for pid, content in c.execute("SELECT p.id, p.content FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+                                      "WHERE v.source_template = %s AND p.status = 'draft' ORDER BY p.version DESC",
+                                      (template,)).fetchall():
+            if content == json.loads(json.dumps(want, default=str)):
+                c.execute("UPDATE model_profile SET status = 'published', published_at = now() WHERE id = %s", (pid,))
+                return pid, None
+    return None, f"模板 {template} 没有已发布的点表版本"
+
+
+def import_site(c, path: str | Path, publish_missing: bool = False, stations: dict | None = None) -> dict:
+    """导入一份站点 YAML 的 buses / devices 到库（幂等）。设备保持 managed_by = yaml，网关保持 config_source = yaml（Fable Q8）。
+    任何一台设备找不到已发布点表 → 整站回滚（Fable Q4）。"""
+    path = Path(path)
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    tds = load_templates(path.parent / doc["pointmap"])
+    gwd = doc["gateway"]
+    st = stations if stations is not None else yaml.safe_load((path.parent / "stations.yaml").read_text(encoding="utf-8"))
+    out = {"gateway": gwd["id"], "buses": 0, "devices": 0, "created": 0}
+    with c.transaction():
+        c.execute("SET LOCAL lock_timeout = '5s'")
+        g = c.execute("SELECT g.id, g.tenant_id, g.station_id, s.code, g.config_source FROM gateway g JOIN station s ON s.id = g.station_id "
+                      "WHERE g.id = %s FOR UPDATE OF g", (gwd["id"],)).fetchone()
+        if not g:
+            raise SiteImportError(f"网关 {gwd['id']} 不在库里")
+        gid, tenant, sid, scode, src = g
+        if scode != gwd.get("site"):
+            raise SiteImportError(f"网关 {gid} 在库里属于 {scode}，YAML 写的是 {gwd.get('site')}")
+        if src != "yaml":
+            raise SiteImportError(f"网关 {gid} 已由管理平台管理（config_source = {src}），不能再从 YAML 导入")
+        sp = {k: doc[k] for k in SITE_KEYS if k in doc}
+        c.execute("UPDATE gateway SET site_params = %s WHERE id = %s AND site_params IS DISTINCT FROM %s", (Jsonb(sp), gid, Jsonb(sp)))
+        bus_ids, drivers = {}, {}
+        for b in doc["buses"]:
+            drv = pointmap.bus_driver(b)
+            params = {k: v for k, v in b.items() if k not in ("id", "driver")}
+            bus_ids[b["id"]] = c.execute(
+                "INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, %s, %s, %s) "
+                "ON CONFLICT (gateway_id, code) DO UPDATE SET driver = EXCLUDED.driver, params = EXCLUDED.params, updated_at = now() "
+                "WHERE (gateway_bus.driver, gateway_bus.params) IS DISTINCT FROM (EXCLUDED.driver, EXCLUDED.params) "
+                "RETURNING id", (gid, b["id"], drv, Jsonb(params))).fetchone() \
+                or c.execute("SELECT id FROM gateway_bus WHERE gateway_id = %s AND code = %s", (gid, b["id"])).fetchone()
+            bus_ids[b["id"]] = bus_ids[b["id"]][0]
+            drivers[b["id"]] = drv
+            out["buses"] += 1
+        missing, codes = [], []
+        for d in doc["devices"]:
+            codes.append(d["id"])
+            pid, err = _profile_for(c, d["template"], tds, publish_missing)
+            if err:
+                missing.append(f"{d['id']}：{err}")
+                continue
+            conn, params, ov = split_device(d, drivers[d["bus"]])
+            row = c.execute("SELECT id, managed_by FROM device WHERE station_id = %s AND code = %s FOR UPDATE", (sid, d["id"])).fetchone()
+            if row and row[1] != "yaml":
+                raise SiteImportError(f"设备 {d['id']} 已由管理平台管理，不能再从 YAML 导入")
+            if not row:
+                kind = c.execute("SELECT c.legacy_kind FROM model_profile p JOIN device_model m ON m.id = p.model_id "
+                                 "JOIN device_category c ON c.code = m.category_code WHERE p.id = %s", (pid,)).fetchone()
+                row = c.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id, managed_by) "
+                                "VALUES (%s, %s, %s, %s, %s, %s, 'yaml') RETURNING id, managed_by",
+                                (tenant, sid, d["id"], str(d.get("name") or d["id"]), kind[0] if kind else "other", gid)).fetchone()
+                out["created"] += 1
+            c.execute("UPDATE device SET gateway_id = %s, bus_id = %s, conn = %s, params = %s, overrides = %s, profile_id = %s, "
+                      "status = 'active' WHERE id = %s AND (gateway_id, bus_id, conn, params, overrides, profile_id, status) "
+                      "IS DISTINCT FROM (%s, %s, %s, %s, %s, %s, 'active')",
+                      (gid, bus_ids[d["bus"]], Jsonb(conn), Jsonb(params), Jsonb(ov), pid, row[0],
+                       gid, bus_ids[d["bus"]], Jsonb(conn), Jsonb(params), Jsonb(ov), pid))
+            out["devices"] += 1
+        if missing:
+            raise SiteImportError("；".join(missing))
+        # YAML 里已经没有的设备从总线上摘掉、YAML 里没有的总线删掉（YAML 是这些网关的唯一来源）
+        c.execute("UPDATE device SET bus_id = NULL FROM gateway_bus b WHERE b.id = device.bus_id AND b.gateway_id = %s "
+                  "AND NOT (device.code = ANY(%s))", (gid, codes))
+        c.execute("DELETE FROM gateway_bus WHERE gateway_id = %s AND NOT (code = ANY(%s))", (gid, list(bus_ids)))
+        module = (st.get("modules") or {}).get(scode)
+        sim = scode in (st.get("simulated") or [])
+        c.execute("UPDATE station SET module = %s, simulated = %s WHERE id = %s AND (module, simulated) IS DISTINCT FROM (%s, %s)",
+                  (module, sim, sid, module, sim))
+    return out
+
+
+def check_site(c, path: str | Path) -> list[str]:
+    """库拼包 vs load_site()；返回差异清单（空 = 等价）。"""
+    y = pointmap.load_site(path)
+    pack, errs = build_pack(c, y.gateway["id"])
+    if errs:
+        return errs
+    return diff(normalize(y), normalize(site_from_pack(pack)))
+
+
+def site_files(args: list[str]) -> list[Path]:
+    return [Path(a) for a in args] if args else sorted(CONFIG.glob("site-*.yaml"))
+
+
+def main(argv=None) -> int:
+    import psycopg
+
+    from .registry import _dsn
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] not in ("import-site", "check-site"):
+        print(__doc__)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    pub = "--publish-missing" in rest
+    files = site_files([a for a in rest if not a.startswith("--")])
+    rc = 0
+    with psycopg.connect(_dsn(), autocommit=True) as c:
+        for f in files:
+            try:
+                if cmd == "import-site":
+                    print(f"{f.name}: {import_site(c, f, publish_missing=pub)}")
+                else:
+                    d = check_site(c, f)
+                    print(f"{f.name}: {'差异为零' if not d else f'{len(d)} 处差异'}")
+                    for x in d[:50]:
+                        print(f"  {x}")
+                    rc = rc or (1 if d else 0)
+            except SiteImportError as e:
+                print(f"{f.name}: 失败：{e}", file=sys.stderr)
+                rc = 1
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

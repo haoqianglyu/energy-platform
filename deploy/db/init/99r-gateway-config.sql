@@ -1,6 +1,6 @@
 -- 二期第 6 段：网关登记（设备与告警管理计划 §2.4、§4.5）。可重复执行，只增不减，整体一个事务。
 -- 本段：gateway 加 status / config_source / desired_config_id / caps，网关凭据表 gateway_credential。
--- 配置版本 gateway_config / 下发记录 gateway_config_push 在第 7 段追加到本文件（desired_config_id 的外键届时再加）。
+-- 配置版本 gateway_config 见 99u（第 7 段，含 desired_config_id 外键）；下发记录 gateway_config_push 在第 11 段。
 BEGIN;
 -- ALTER gateway 要强表锁：最多等 5 秒，拿不到就失败重来，不长时间堵住 ingest
 SET LOCAL lock_timeout = '5s';

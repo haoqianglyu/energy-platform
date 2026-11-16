@@ -1,0 +1,670 @@
+"""二期第 7 段：项目设备配置（计划 §2.3、§2.5、§3.3、§3.4）。整组接口由 PROJECT_DEVICE_CONFIG=1 打开，默认关（关时 404）。
+
+GET    /api/admin/gateways/{id}/device-config           网关的配置草稿：总线、草稿校验结果、最新版本
+POST   /api/admin/gateways/{id}/buses                   加总线
+PATCH  /api/admin/gateways/{id}/buses/{code}            改总线参数
+DELETE /api/admin/gateways/{id}/buses/{code}            删总线（还有设备挂着 → 409）
+GET    /api/admin/projects/{id}/config-devices          项目设备（页码分页）
+POST   /api/admin/projects/{id}/config-devices          配入（设备库已分配的设备；或一步登记客户设备）
+PATCH  /api/admin/config-devices/{id}                   改名称 / 总线 / 地址 / 覆盖 / 点表版本
+POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired）
+POST   /api/admin/config-devices/{id}/replace           原位更换（行不变、曲线连续）
+GET    /api/admin/gateways/{id}/configs                 配置版本（页码分页）
+POST   /api/admin/gateways/{id}/configs                 提交版本（只拼包、校验、落库；下发在第 11 段）
+
+权限：P.require_admin_scope("devices", write)；平台管理员全部、代理商管理员本代理商名下项目；客户侧一律 403（看不到连接参数和配置内容）。
+YAML 管理的网关（config_source = yaml）和设备（managed_by = yaml）上的写操作一律 409（Fable 第 7 段 Q7、Q8）。
+"""
+from __future__ import annotations
+
+import os
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from psycopg import errors as pg_errors
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from . import api as A
+from . import authz, listing, siteconf
+from .apidoc import T, perm
+from .audit import audit
+from .errors import ApiError
+
+FEATURE = "devices"
+router = APIRouter()
+RATE = "无单独限流（走全局会话鉴权）。"
+Code = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
+
+
+def _F(desc: str, **kw):
+    return Field(description=desc, **kw)
+
+
+def _doc(write: bool = False) -> dict:
+    return {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+
+
+def _errs(*extra: tuple[int, str]) -> dict:
+    out = {401: {"description": "未登录或会话过期"}, 403: {"description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"},
+           404: {"description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"}}
+    out.update({c: {"description": d} for c, d in extra})
+    return out
+
+
+def enabled() -> bool:
+    return os.environ.get("PROJECT_DEVICE_CONFIG", "0") == "1"
+
+
+def _scope(c, request, write: bool) -> authz.AdminScope:
+    if not enabled():
+        raise ApiError(404, "项目设备配置未开启", "not_found")
+    sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
+    if sc.kind not in ("platform", "agent"):
+        raise ApiError(403, "项目设备配置只给平台和代理商管理员", "forbidden")
+    return sc
+
+
+def _station(c, sc, sid: int, lock: bool = False) -> tuple:
+    r = c.execute("SELECT id, tenant_id, code, agent_id FROM station WHERE id = %s" + (" FOR SHARE" if lock else ""), (sid,)).fetchone()
+    if not r or not sc.sees_station(r[0]):
+        raise ApiError(404, "项目不存在", "not_found")
+    return r
+
+
+def _gateway(c, sc, gid: str, lock: bool = False) -> tuple:
+    r = c.execute("SELECT id, station_id, config_source, tenant_id FROM gateway WHERE id = %s" + (" FOR UPDATE" if lock else ""),
+                  (gid,)).fetchone()
+    if not r or not sc.sees_station(r[1]):
+        raise ApiError(404, "网关不存在", "not_found")
+    return r
+
+
+def _writable_gw(g: tuple):
+    if g[2] != "db":
+        raise ApiError(409, f"网关 {g[0]} 由 YAML 管理（config_source = yaml），只读；改 YAML 后跑 import-site", "yaml_managed")
+
+
+def _device(c, sc, did: int) -> dict:
+    r = c.execute("SELECT d.id, d.station_id, d.code, d.managed_by, d.status, d.asset_id, d.gateway_id, d.bus_id, d.profile_id, "
+                  "       d.overrides, d.model_id, s.agent_id, d.tenant_id, d.kind "
+                  "FROM device d JOIN station s ON s.id = d.station_id WHERE d.id = %s FOR UPDATE OF d", (did,)).fetchone()
+    if not r or not sc.sees_station(r[1]):
+        raise ApiError(404, "项目设备不存在", "not_found")
+    d = dict(zip(("id", "station_id", "code", "managed_by", "status", "asset_id", "gateway_id", "bus_id", "profile_id",
+                  "overrides", "model_id", "agent_id", "tenant_id", "kind"), r))
+    if d["managed_by"] != "db":
+        raise ApiError(409, f"设备 {d['code']} 由 YAML 管理，只读", "yaml_managed")
+    if d["status"] != "active":
+        raise ApiError(409, "设备已移出项目", "state_changed")
+    return d
+
+
+def _guard(fn):
+    try:
+        return fn()
+    except pg_errors.CheckViolation as e:
+        raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+    except pg_errors.UniqueViolation as e:
+        raise ApiError(409, f"和已有记录冲突（{e.diag.constraint_name}）", "already_exists") from None
+
+
+def _bus(c, gid: str, code: str | None) -> tuple | None:
+    if code is None:
+        return None
+    r = c.execute("SELECT id, driver FROM gateway_bus WHERE gateway_id = %s AND code = %s", (gid, code)).fetchone()
+    if not r:
+        raise ApiError(422, f"网关 {gid} 上没有总线 {code}", "config_invalid")
+    return r
+
+
+def _profile(c, model_id: int, profile_id: int | None) -> tuple | None:
+    """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。"""
+    if profile_id is not None:
+        r = c.execute("SELECT id, content FROM model_profile WHERE id = %s AND model_id = %s AND status = 'published'",
+                      (profile_id, model_id)).fetchone()
+        if not r:
+            raise ApiError(422, "点表版本不属于该型号或未发布", "config_invalid")
+        return r
+    return c.execute("SELECT id, content FROM model_profile WHERE model_id = %s AND status = 'published' "
+                     "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id,)).fetchone()
+
+
+def _check_cfg(driver: str | None, conn: dict, ov: dict, content: dict | None):
+    errs = siteconf.check_overrides(ov, content)
+    if errs:
+        raise ApiError(422, "；".join(errs), "override_not_allowed")
+    if driver is not None:
+        errs = siteconf.check_conn(driver, conn)
+        if errs:
+            raise ApiError(422, "；".join(errs), "config_invalid")
+    elif conn:
+        raise ApiError(422, "没选总线不能填地址参数", "config_invalid")
+
+
+def _addr_conflict(c, bus_id: int | None, driver: str | None, conn: dict, self_id: int | None):
+    key = siteconf.ADDR_KEY.get(driver or "")
+    if bus_id is None or key is None:
+        return
+    r = c.execute("SELECT code FROM device WHERE bus_id = %s AND status = 'active' AND lower(conn->>%s) = lower(%s) "
+                  "AND id IS DISTINCT FROM %s LIMIT 1", (bus_id, key, str(conn.get(key)), self_id)).fetchone()
+    if r:
+        raise ApiError(422, f"同一总线上 {key}={conn.get(key)} 已被设备 {r[0]} 占用", "config_invalid")
+
+
+def _precreate_points(c, tenant: str, did: int, content: dict | None):
+    for p in (content or {}).get("points", []):
+        c.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, %s, %s) ON CONFLICT (device_id, key) DO NOTHING",
+                  (tenant, did, p["key"], p.get("unit", "")))
+
+
+def _asset_event(c, P, aid: int, action: str, frm: str | None, to: str, sid: int, did: int | None, agent, detail: dict):
+    c.execute("INSERT INTO device_asset_event (asset_id, action, from_status, to_status, agent_id, station_id, device_id, actor_id, detail) "
+              "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)", (aid, action, frm, to, agent, sid, did, P.user["id"], Jsonb(detail)))
+
+
+# ---------- 模型 ----------
+class BusOut(BaseModel):
+    code: str = _F("总线编码（= 配置包 buses[].id）")
+    driver: str = _F("驱动：modbus_rtu / modbus_tcp / lorawan_ug65 / miot_plug")
+    params: dict[str, Any] = _F("驱动参数（串口、主机、主题等；密码只写环境变量名）")
+    devices: int = _F("挂在这条总线上的在用设备数")
+
+
+class ConfigRef(BaseModel):
+    id: int = _F("版本 id")
+    seq: int = _F("序号（每个网关单调递增）")
+    cfg_version: str = _F("内容哈希前 12 位")
+    created_at: str = _F("提交时间")
+
+
+class DraftCheck(BaseModel):
+    ok: bool = _F("草稿能否提交成版本")
+    errors: list[str] = _F("问题清单（指到设备 / 总线 / 地址）")
+    cfg_version: str | None = _F("草稿拼出的配置包哈希；和最新版本相同 = 没有未提交的变更")
+
+
+class GatewayConfigOut(BaseModel):
+    id: str = _F("网关编号")
+    config_source: str = _F("yaml = 只读（YAML 管理）；db = 管理平台编辑")
+    project_id: int = _F("项目 id")
+    buses: list[BusOut] = _F("总线（每个网关最多 16 条，不分页）")
+    draft: DraftCheck = _F("草稿校验")
+    latest: ConfigRef | None = _F("最新提交的版本")
+    desired_config_id: int | None = _F("期望版本 id（下发在第 11 段）")
+
+
+class BusBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"code": "rs485-b", "driver": "modbus_rtu",
+                                                                                "params": {"link": "serial", "port": "/dev/rs485-b", "baudrate": 9600}}]})
+    code: Code = _F("总线编码")
+    driver: Literal["modbus_rtu", "modbus_tcp", "lorawan_ug65", "miot_plug"] = _F("驱动")
+    params: dict[str, Any] = _F("驱动参数", default_factory=dict)
+
+
+class BusPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"params": {"link": "tcp", "host": "simulator-lab", "port": 5021}}]})
+    params: dict[str, Any] = _F("驱动参数（整体替换）")
+
+
+class DeviceCfgOut(BaseModel):
+    id: int = _F("项目设备 id（device.id）")
+    code: str = _F("位号")
+    name: str = _F("名称")
+    kind: str = _F("旧分类 kind")
+    status: str = _F("active / retired")
+    managed_by: str = _F("yaml（只读）/ db")
+    asset_id: int | None = _F("设备库资产 id")
+    asset_code: str | None = _F("资产编码")
+    sn: str | None = _F("SN")
+    model_id: int | None = _F("型号 id")
+    gateway_id: str | None = _F("网关")
+    bus: str | None = _F("总线编码")
+    conn: dict[str, Any] = _F("地址参数")
+    params: dict[str, Any] = _F("其余实例参数")
+    overrides: dict[str, Any] = _F("实例覆盖（白名单：params、points.{scale,range,interval_s,disabled}、byte_order）")
+    profile_id: int | None = _F("钉住的点表版本 id")
+
+
+class DeviceCfgPage(listing.Page[DeviceCfgOut]):
+    pass
+
+
+class CustomerAsset(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"model_id": 12, "sn": "AC-2023-0081"}]})
+    model_id: int = _F("型号 id")
+    sn: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] | None = _F("SN（选填）", default=None)
+
+
+class AssignBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"asset_id": 57, "code": "meter-c2", "name": "2 号机电表",
+                                                                                "gateway_id": "gw-7k3m9q", "bus": "rs485-a", "conn": {"unit_id": 4}}]})
+    asset_id: int | None = _F("设备库里已分配给本项目代理商的设备；和 customer 二选一", default=None)
+    customer: CustomerAsset | None = _F("登记客户原有设备（一步进设备库并配入本项目）", default=None)
+    code: Code = _F("位号（站内唯一）")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] = _F("名称")
+    gateway_id: str | None = _F("采集网关（被测设备不填）", default=None)
+    bus: Code | None = _F("总线编码", default=None)
+    conn: dict[str, Any] = _F("地址参数（按驱动）", default_factory=dict)
+    params: dict[str, Any] = _F("其余实例参数", default_factory=dict)
+    overrides: dict[str, Any] = _F("实例覆盖", default_factory=dict)
+    profile_id: int | None = _F("点表版本；不填取型号最新已发布", default=None)
+
+
+class DevicePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"conn": {"unit_id": 4}, "overrides": {"byte_order": "CDAB", "points": {"p_kw": {"scale": 0.001}}}}]})
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)] | None = _F("名称", default=None)
+    bus: Code | None = _F("总线编码", default=None)
+    conn: dict[str, Any] | None = _F("地址参数（整体替换）", default=None)
+    params: dict[str, Any] | None = _F("其余实例参数（整体替换）", default=None)
+    overrides: dict[str, Any] | None = _F("实例覆盖（整体替换）", default=None)
+    profile_id: int | None = _F("点表版本（同型号已发布）", default=None)
+
+
+class RemoveBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "meter-c2", "reason": ""}]})
+    confirm: str = _F("输入位号确认")
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（客户设备移出即报废，必填）", default="")
+
+
+class ReplaceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"asset_id": 58, "old_to": "repair", "reason": "通讯故障"}]})
+    asset_id: int = _F("换上的设备（已分配给本项目代理商、同类别）")
+    old_to: Literal["repair", "scrapped"] = _F("换下的设备去向：repair 维修中（默认）/ scrapped 报废", default="repair")
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（报废必填）", default="")
+
+
+class SubmitBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"note": "加 2 号机电表"}]})
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("说明", default="")
+
+
+class ConfigOut(ConfigRef):
+    note: str = _F("说明")
+    rollback_of: int | None = _F("回滚来源版本 id")
+    created_by: str | None = _F("提交人")
+    created: bool = _F("true = 新建；false = 内容和最新版本相同，没有新建", default=True)
+
+
+class ConfigPage(listing.Page[ConfigOut]):
+    pass
+
+
+class OkOut(BaseModel):
+    ok: bool = _F("成功")
+
+
+# ---------- 总线 ----------
+def _gw_out(c, g) -> dict:
+    buses = [{"code": r[0], "driver": r[1], "params": r[2], "devices": r[3]} for r in c.execute(
+        "SELECT b.code, b.driver, b.params, (SELECT count(*) FROM device d WHERE d.bus_id = b.id AND d.status = 'active') "
+        "FROM gateway_bus b WHERE b.gateway_id = %s ORDER BY b.code", (g[0],))]
+    pack, errs = siteconf.build_pack(c, g[0])
+    lt = c.execute("SELECT id, seq, cfg_version, created_at FROM gateway_config WHERE gateway_id = %s ORDER BY seq DESC LIMIT 1",
+                   (g[0],)).fetchone()
+    des = c.execute("SELECT desired_config_id FROM gateway WHERE id = %s", (g[0],)).fetchone()[0]
+    return {"id": g[0], "config_source": g[2], "project_id": g[1], "buses": buses,
+            "draft": {"ok": not errs, "errors": errs, "cfg_version": siteconf.pack_version(pack) if pack else None},
+            "latest": {"id": lt[0], "seq": lt[1], "cfg_version": lt[2], "created_at": lt[3].isoformat()} if lt else None,
+            "desired_config_id": des}
+
+
+@router.get("/api/admin/gateways/{gateway_id}/device-config", tags=[T.DEVICES], response_model=GatewayConfigOut,
+            summary="网关配置草稿", responses=_errs(), openapi_extra=_doc())
+def gateway_device_config(gateway_id: Annotated[str, Path(description="网关编号")], request: Request):
+    """总线、草稿校验（拼包 + 白名单 + 地址冲突）、最新版本。YAML 管理的网关也能看（只读）。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, False)
+        return _gw_out(c, _gateway(c, sc, gateway_id))
+
+
+@router.post("/api/admin/gateways/{gateway_id}/buses", status_code=201, tags=[T.DEVICES], response_model=OkOut, summary="加总线",
+             responses=_errs((409, "YAML 管理的网关，或编码已存在"), (422, "参数不对")), openapi_extra=_doc(True))
+def bus_create(gateway_id: Annotated[str, Path(description="网关编号")], body: BusBody, request: Request):
+    """审计 device_config.bus_create。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                g = _gateway(c, sc, gateway_id, lock=True)
+                _writable_gw(g)
+                if c.execute("SELECT count(*) FROM gateway_bus WHERE gateway_id = %s", (g[0],)).fetchone()[0] >= siteconf.MAX_BUSES:
+                    raise ApiError(422, f"每个网关最多 {siteconf.MAX_BUSES} 条总线", "config_invalid")
+                c.execute("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, %s, %s, %s)",
+                          (g[0], body.code, body.driver, Jsonb(body.params)))
+                audit(c, request, "device_config.bus_create", "gateway", g[0], body.model_dump())
+        _guard(go)
+    return {"ok": True}
+
+
+@router.patch("/api/admin/gateways/{gateway_id}/buses/{code}", tags=[T.DEVICES], response_model=OkOut, summary="改总线参数",
+              responses=_errs((409, "YAML 管理的网关")), openapi_extra=_doc(True))
+def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code: Annotated[str, Path(description="总线编码")],
+              body: BusPatch, request: Request):
+    """审计 device_config.bus_update。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                g = _gateway(c, sc, gateway_id, lock=True)
+                _writable_gw(g)
+                r = c.execute("UPDATE gateway_bus SET params = %s, updated_at = now() WHERE gateway_id = %s AND code = %s RETURNING id",
+                              (Jsonb(body.params), g[0], code)).fetchone()
+                if not r:
+                    raise ApiError(404, "总线不存在", "not_found")
+                audit(c, request, "device_config.bus_update", "gateway", g[0], {"code": code, "params": body.params})
+        _guard(go)
+    return {"ok": True}
+
+
+@router.delete("/api/admin/gateways/{gateway_id}/buses/{code}", tags=[T.DEVICES], response_model=OkOut, summary="删总线",
+               responses=_errs((409, "YAML 管理的网关，或还有设备挂着")), openapi_extra=_doc(True))
+def bus_delete(gateway_id: Annotated[str, Path(description="网关编号")], code: Annotated[str, Path(description="总线编码")],
+               request: Request):
+    """还有设备（含已移出的）引用这条总线 → 409。审计 device_config.bus_delete。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                g = _gateway(c, sc, gateway_id, lock=True)
+                _writable_gw(g)
+                b = _bus(c, g[0], code)
+                if c.execute("SELECT 1 FROM device WHERE bus_id = %s LIMIT 1", (b[0],)).fetchone():
+                    raise ApiError(409, "这条总线上还有设备，先改到别的总线或移出", "state_changed")
+                c.execute("DELETE FROM gateway_bus WHERE id = %s", (b[0],))
+                audit(c, request, "device_config.bus_delete", "gateway", g[0], {"code": code})
+        _guard(go)
+    return {"ok": True}
+
+
+# ---------- 项目设备 ----------
+DEV_COLS = ("d.id, d.code, d.name, d.kind, d.status, d.managed_by, d.asset_id, a.asset_code, a.sn, d.model_id, d.gateway_id, b.code, "
+            "d.conn, d.params, d.overrides, d.profile_id")
+DEV_FROM = "device d LEFT JOIN device_asset a ON a.id = d.asset_id LEFT JOIN gateway_bus b ON b.id = d.bus_id"
+DEV_SORTS: listing.Sorts = {
+    "code": (listing.SortKey("d.code", False, "str"), listing.SortKey("d.id", False)),
+    "-code": (listing.SortKey("d.code", True, "str"), listing.SortKey("d.id", True)),
+    "-created_at": (listing.SortKey("d.created_at", True, "time"), listing.SortKey("d.id", True)),
+    "created_at": (listing.SortKey("d.created_at", False, "time"), listing.SortKey("d.id", False)),
+}
+DEV_KEYS = ("id", "code", "name", "kind", "status", "managed_by", "asset_id", "asset_code", "sn", "model_id", "gateway_id", "bus",
+            "conn", "params", "overrides", "profile_id")
+
+
+def _dev_row(r) -> dict:
+    return dict(zip(DEV_KEYS, r))
+
+
+def _dev_out(c, did: int) -> dict:
+    return _dev_row(c.execute(f"SELECT {DEV_COLS} FROM {DEV_FROM} WHERE d.id = %s", (did,)).fetchone())
+
+
+@router.get("/api/admin/projects/{station_id}/config-devices", tags=[T.DEVICES], response_model=DeviceCfgPage,
+            summary="项目设备（配置视图）", responses=_errs((400, "筛选或排序不对")), openapi_extra=_doc())
+def config_devices(station_id: Annotated[int, Path(description="项目（站）id")], request: Request,
+                   gateway_id: str | None = Query(None, max_length=40, description="网关编号"),
+                   status: Literal["active", "retired"] | None = Query(None, description="active 在用 / retired 已移出；不传 = 全部"),
+                   q: str | None = Query(None, max_length=80, description="位号或名称（包含匹配，不分大小写）"),
+                   sort: str | None = Query(None, description="排序：code（默认）、created_at，前加 - 为倒序"),
+                   params: listing.PageParams = Depends(listing.page_params)):
+    with A.pool.connection() as c:
+        sc = _scope(c, request, False)
+        _station(c, sc, station_id)
+        args: dict = {"sid": station_id, "gid": gateway_id, "st": status}
+        conds = ["d.station_id = %(sid)s", "d.gateway_id = %(gid)s" if gateway_id else None, "d.status = %(st)s" if status else None,
+                 listing.search_condition(("d.code", "d.name"), listing.parse_q(q), args)]
+        sname = listing.parse_sort(sort, DEV_SORTS, "code")
+        return listing.fetch_page(c, cols=DEV_COLS, from_sql=DEV_FROM, conds=conds, args=args, keys=DEV_SORTS[sname], params=params,
+                                  row=_dev_row)
+
+
+@router.post("/api/admin/projects/{station_id}/config-devices", status_code=201, tags=[T.DEVICES], response_model=DeviceCfgOut,
+             summary="配入设备", responses=_errs((409, "设备不是已分配给本项目代理商、已装到别处、网关由 YAML 管理、位号重复"),
+                                                  (422, "覆盖有白名单外的项、地址缺失或冲突、点表版本不对")), openapi_extra=_doc(True))
+def config_device_assign(station_id: Annotated[int, Path(description="项目（站）id")], body: AssignBody, request: Request):
+    """§3.3：设备库状态「已分配 → 已安装」，建 device 行（managed_by = db），按点表预建测点。客户设备一步登记并配入（ownership = customer）。
+    记两条：设备库履历 install、审计 device_config.assign。"""
+    if (body.asset_id is None) == (body.customer is None):
+        raise ApiError(422, "asset_id 和 customer 必须二选一", "validation_failed")
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+        P = authz.principal(c, request)
+
+        def go():
+            with c.transaction():
+                s = _station(c, sc, station_id, lock=True)
+                if body.asset_id is not None:
+                    a = c.execute("SELECT id, model_id, status, agent_id FROM device_asset WHERE id = %s FOR UPDATE", (body.asset_id,)).fetchone()
+                    if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
+                        raise ApiError(404, "设备库里没有这台设备", "not_found")
+                    if a[2] != "allocated":
+                        raise ApiError(409, f"这台设备当前状态是 {a[2]}，只有「已分配」的能配入（已装到别的项目的要先移出）", "asset_unavailable")
+                    if a[3] != s[3]:
+                        raise ApiError(409, "这台设备没有分配给本项目的代理商", "asset_unavailable")
+                    model_id = a[1]
+                else:
+                    if not c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'active'", (body.customer.model_id,)).fetchone():
+                        raise ApiError(422, "型号不存在或未启用", "config_invalid")
+                    model_id = body.customer.model_id
+                kind = c.execute("SELECT c.legacy_kind FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.id = %s",
+                                 (model_id,)).fetchone()[0]
+                prof = _profile(c, model_id, body.profile_id)
+                bus = None
+                if body.gateway_id is not None:
+                    g = _gateway(c, sc, body.gateway_id, lock=True)
+                    if g[1] != station_id:
+                        raise ApiError(422, "网关不在本项目", "config_invalid")
+                    _writable_gw(g)
+                    if body.bus is None:
+                        raise ApiError(422, "选了网关就要选总线", "config_invalid")
+                    if prof is None:
+                        raise ApiError(422, "这个型号没有已发布的点表，不能接到网关上采集", "config_invalid")
+                    bus = _bus(c, g[0], body.bus)
+                elif body.bus is not None:
+                    raise ApiError(422, "选总线要先选网关", "config_invalid")
+                _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None)
+                _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
+                did = c.execute(
+                    "INSERT INTO device (tenant_id, station_id, code, name, kind, model_id, gateway_id, bus_id, conn, params, overrides, "
+                    "profile_id, managed_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db') RETURNING id",
+                    (s[1], station_id, body.code, body.name, kind, model_id, body.gateway_id, bus[0] if bus else None, Jsonb(body.conn),
+                     Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None)).fetchone()[0]
+                if body.asset_id is not None:
+                    aid = body.asset_id
+                    c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
+                              (station_id, did, aid))
+                    _asset_event(c, P, aid, "install", "allocated", "installed", station_id, did, s[3], {"device_code": body.code})
+                else:
+                    sn = body.customer.sn or None
+                    aid = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, created_by) "
+                                    "VALUES (%s, coalesce(%s, 'PENDING-' || gen_random_uuid()), %s, 'customer', 'installed', %s, %s, %s, %s) "
+                                    "RETURNING id", (model_id, sn, "vendor" if sn else "platform", s[3], station_id, did, P.user["id"])).fetchone()[0]
+                    if not sn:
+                        c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (aid,))
+                    _asset_event(c, P, aid, "register", None, "installed", station_id, did, s[3], {"device_code": body.code, "customer": True})
+                c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (aid, did))
+                _precreate_points(c, s[1], did, prof[1] if prof else None)
+                audit(c, request, "device_config.assign", "device", did, {"station_id": station_id, "asset_id": aid, "code": body.code})
+                return did
+        did = _guard(go)
+        return _dev_out(c, did)
+
+
+@router.patch("/api/admin/config-devices/{device_id}", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="改项目设备配置",
+              responses=_errs((409, "YAML 管理的设备 / 网关，或已移出"), (422, "覆盖白名单外、地址缺失或冲突、点表版本不对")), openapi_extra=_doc(True))
+def config_device_patch(device_id: Annotated[int, Path(description="项目设备 id")], body: DevicePatch, request: Request):
+    """只改草稿（device 行）；要生效得「提交版本」再下发。审计 device_config.update。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+
+        def go():
+            with c.transaction():
+                d = _device(c, sc, device_id)
+                cur = c.execute("SELECT d.name, b.code, d.conn, d.params, d.overrides FROM device d LEFT JOIN gateway_bus b ON b.id = d.bus_id "
+                                "WHERE d.id = %s", (device_id,)).fetchone()
+                name = body.name if body.name is not None else cur[0]
+                conn = body.conn if body.conn is not None else cur[2]
+                dparams = body.params if body.params is not None else cur[3]
+                ov = body.overrides if body.overrides is not None else cur[4]
+                bus_code = body.bus if body.bus is not None else cur[1]
+                bus = None
+                if d["gateway_id"]:
+                    g = _gateway(c, sc, d["gateway_id"], lock=True)
+                    _writable_gw(g)
+                    bus = _bus(c, g[0], bus_code)
+                elif body.bus is not None:
+                    raise ApiError(422, "设备没接网关，不能选总线", "config_invalid")
+                prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"]) \
+                    if d["model_id"] else None
+                _check_cfg(bus[1] if bus else None, conn, ov, prof[1] if prof else None)
+                _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)
+                c.execute("UPDATE device SET name = %s, bus_id = %s, conn = %s, params = %s, overrides = %s, profile_id = %s WHERE id = %s",
+                          (name, bus[0] if bus else None, Jsonb(conn), Jsonb(dparams), Jsonb(ov), prof[0] if prof else None, device_id))
+                _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
+                audit(c, request, "device_config.update", "device", device_id, body.model_dump(exclude_none=True))
+        _guard(go)
+        return _dev_out(c, device_id)
+
+
+@router.post("/api/admin/config-devices/{device_id}/remove", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="移出项目",
+             responses=_errs((400, "confirm 不对，或客户设备没填原因"), (409, "YAML 管理")), openapi_extra=_doc(True))
+def config_device_remove(device_id: Annotated[int, Path(description="项目设备 id")], body: RemoveBody, request: Request):
+    """device.status = retired（行、测点、历史保留）；平台硬件回到「已分配」，客户设备移出即报废（§3.3，不能挪到别的项目）。
+    设备库履历 remove / scrap，审计 device_config.remove。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+        P = authz.principal(c, request)
+
+        def go():
+            with c.transaction():
+                d = _device(c, sc, device_id)
+                if body.confirm != d["code"]:
+                    raise ApiError(400, "confirm 要填这台设备的位号", "confirm_required")
+                if d["gateway_id"]:
+                    _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
+                if d["asset_id"]:
+                    own = c.execute("SELECT ownership FROM device_asset WHERE id = %s FOR UPDATE", (d["asset_id"],)).fetchone()[0]
+                    to = "scrapped" if own == "customer" else "allocated"
+                    if to == "scrapped" and not body.reason:
+                        raise ApiError(400, "客户设备移出即报废，要填原因", "confirm_required")
+                    c.execute("UPDATE device_asset SET status = %s, station_id = NULL, device_id = NULL WHERE id = %s", (to, d["asset_id"]))
+                    _asset_event(c, P, d["asset_id"], "remove" if to == "allocated" else "scrap", "installed", to, d["station_id"], device_id,
+                                 d["agent_id"], {"device_code": d["code"], "reason": body.reason})
+                c.execute("UPDATE device SET status = 'retired', bus_id = NULL, asset_id = NULL WHERE id = %s", (device_id,))
+                audit(c, request, "device_config.remove", "device", device_id, {"asset_id": d["asset_id"], "reason": body.reason})
+        _guard(go)
+        return _dev_out(c, device_id)
+
+
+@router.post("/api/admin/config-devices/{device_id}/replace", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="原位更换",
+             responses=_errs((409, "新设备不可用、不同类别、YAML 管理"), (422, "新型号点表不兼容（覆盖 / 地址）")), openapi_extra=_doc(True))
+def config_device_replace(device_id: Annotated[int, Path(description="项目设备 id")], body: ReplaceBody, request: Request):
+    """§3.4：device 行不变（曲线连续），换 asset_id；同类别（同 kind）才算更换，跨类别走移出 + 配入（Fable Q6）。
+    型号变了 → 重钉新型号最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。两条设备库履历 + 审计 device_config.replace。"""
+    if body.old_to == "scrapped" and not body.reason:
+        raise ApiError(400, "报废要填原因", "confirm_required")
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+        P = authz.principal(c, request)
+
+        def go():
+            with c.transaction():
+                d = _device(c, sc, device_id)
+                if d["gateway_id"]:
+                    _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
+                old = c.execute("SELECT id, ownership FROM device_asset WHERE id = %s FOR UPDATE", (d["asset_id"],)).fetchone() if d["asset_id"] else None
+                a = c.execute("SELECT a.id, a.model_id, a.status, a.agent_id, c.legacy_kind FROM device_asset a JOIN device_model m ON m.id = a.model_id "
+                              "JOIN device_category c ON c.code = m.category_code WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
+                if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
+                    raise ApiError(404, "设备库里没有这台设备", "not_found")
+                if a[2] != "allocated" or a[3] != d["agent_id"]:
+                    raise ApiError(409, "新设备必须是「已分配」给本项目代理商的", "asset_unavailable")
+                if a[4] != d["kind"]:
+                    raise ApiError(409, "不同类别不算更换：先移出再配入", "asset_unavailable")
+                dropped: list[str] = []
+                prof_id = d["profile_id"]
+                if a[1] != d["model_id"]:
+                    prof = _profile(c, a[1], None)
+                    if d["bus_id"] is not None and prof is None:
+                        raise ApiError(422, "新型号没有已发布的点表，不能接在网关上", "config_invalid")
+                    prof_id = prof[0] if prof else None
+                    ov = dict(d["overrides"])
+                    keys = {p["key"] for p in (prof[1] if prof else {}).get("points", [])}
+                    pts = {k: v for k, v in (ov.get("points") or {}).items() if k in keys}
+                    dropped = sorted(set(ov.get("points") or {}) - set(pts))
+                    if "points" in ov:
+                        ov["points"] = pts
+                    c.execute("UPDATE device SET model_id = %s, profile_id = %s, overrides = %s WHERE id = %s", (a[1], prof_id, Jsonb(ov), device_id))
+                    _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
+                if old:
+                    to = "scrapped" if old[1] == "customer" and body.old_to == "scrapped" else "repair"
+                    c.execute("UPDATE device_asset SET status = 'repair', station_id = NULL, device_id = NULL WHERE id = %s", (old[0],))
+                    if body.old_to == "scrapped":
+                        c.execute("UPDATE device_asset SET status = 'scrapped' WHERE id = %s", (old[0],))
+                        to = "scrapped"
+                    _asset_event(c, P, old[0], "replace", "installed", to, d["station_id"], device_id, d["agent_id"],
+                                 {"device_code": d["code"], "replaced_by": a[0], "reason": body.reason})
+                c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s",
+                          (d["station_id"], device_id, a[0]))
+                _asset_event(c, P, a[0], "replace", "allocated", "installed", d["station_id"], device_id, d["agent_id"],
+                             {"device_code": d["code"], "replaces": old[0] if old else None, "dropped_overrides": dropped})
+                c.execute("UPDATE device SET asset_id = %s WHERE id = %s", (a[0], device_id))
+                audit(c, request, "device_config.replace", "device", device_id,
+                      {"old_asset_id": old[0] if old else None, "new_asset_id": a[0], "old_to": body.old_to, "dropped_overrides": dropped})
+        _guard(go)
+        return _dev_out(c, device_id)
+
+
+# ---------- 配置版本 ----------
+CFG_COLS = "g.id, g.seq, g.cfg_version, g.created_at, g.note, g.rollback_of, u.login"
+CFG_FROM = "gateway_config g LEFT JOIN users u ON u.id = g.created_by"
+CFG_SORTS: listing.Sorts = {"-seq": (listing.SortKey("g.seq", True),), "seq": (listing.SortKey("g.seq", False),)}
+
+
+def _cfg_row(r, created: bool = True) -> dict:
+    return {"id": r[0], "seq": r[1], "cfg_version": r[2], "created_at": r[3].isoformat(), "note": r[4], "rollback_of": r[5],
+            "created_by": r[6], "created": created}
+
+
+@router.get("/api/admin/gateways/{gateway_id}/configs", tags=[T.DEVICES], response_model=ConfigPage, summary="配置版本列表",
+            responses=_errs((400, "排序不对")), openapi_extra=_doc())
+def gateway_configs(gateway_id: Annotated[str, Path(description="网关编号")], request: Request,
+                    sort: str | None = Query(None, description="-seq（默认，新在前）/ seq"),
+                    params: listing.PageParams = Depends(listing.page_params)):
+    with A.pool.connection() as c:
+        sc = _scope(c, request, False)
+        g = _gateway(c, sc, gateway_id)
+        sname = listing.parse_sort(sort, CFG_SORTS, "-seq")
+        return listing.fetch_page(c, cols=CFG_COLS, from_sql=CFG_FROM, conds=["g.gateway_id = %(gid)s"], args={"gid": g[0]},
+                                  keys=CFG_SORTS[sname], params=params, row=_cfg_row)
+
+
+@router.post("/api/admin/gateways/{gateway_id}/configs", status_code=201, tags=[T.DEVICES], response_model=ConfigOut, summary="提交版本",
+             responses=_errs((409, "YAML 管理的网关"), (422, "草稿校验不通过（detail 列出问题）")), openapi_extra=_doc(True))
+def gateway_config_submit(gateway_id: Annotated[str, Path(description="网关编号")], body: SubmitBody, request: Request):
+    """把该网关下的总线 + 设备 + 点表版本展开成配置包，校验通过后落成一条不可变的 gateway_config（seq + 1）。
+    内容和最新版本相同 → 不新建，返回最新版本（created = false）。不下发（第 11 段）。审计 device_config.submit。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, True)
+        P = authz.principal(c, request)
+
+        def go():
+            with c.transaction():
+                g = _gateway(c, sc, gateway_id, lock=True)
+                _writable_gw(g)
+                pack, errs = siteconf.build_pack(c, g[0])
+                if errs:
+                    raise ApiError(422, errs, "config_invalid")
+                ver = siteconf.pack_version(pack)
+                lt = c.execute(f"SELECT {CFG_COLS} FROM {CFG_FROM} WHERE g.gateway_id = %s ORDER BY g.seq DESC LIMIT 1", (g[0],)).fetchone()
+                if lt and lt[2] == ver:
+                    return _cfg_row(lt, created=False)
+                r = c.execute("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content, note, created_by) "
+                              "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id", (g[0], (lt[1] if lt else 0) + 1, ver, Jsonb(pack), body.note,
+                                                                              P.user["id"])).fetchone()
+                audit(c, request, "device_config.submit", "gateway", g[0], {"config_id": r[0], "cfg_version": ver})
+                return _cfg_row(c.execute(f"SELECT {CFG_COLS} FROM {CFG_FROM} WHERE g.id = %s", (r[0],)).fetchone())
+        return _guard(go)
