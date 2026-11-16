@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 import uuid
 import zipfile
@@ -112,6 +114,72 @@ class MqttAuthPureTest(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in d.iterdir()), ["acl", "passwd"])   # 没有残留临时文件
             with mock.patch.dict(os.environ, {"MQTT_DB_AUTH": "0"}):
                 self.assertIsNone(mqttauth.refresh(C([])))
+        finally:
+            shutil.rmtree(d)
+
+    def test_refresh_retries_then_records_status(self):
+        """B：失败自动重试（共 3 次），成功清状态；3 次都失败记 last_error，返回 error + broker_sync，不抛。"""
+        calls = []
+
+        def flaky(n_fail):
+            def f(_c, _d=None):
+                calls.append(1)
+                if len(calls) <= n_fail:
+                    raise OSError("No space left on device")
+                return {"passwd": 0, "acl": 0, "dir": "x"}
+            return f
+        with mock.patch.dict(os.environ, {"MQTT_DB_AUTH": "1"}), mock.patch.object(mqttauth, "BACKOFF_S", (0, 0)):
+            with mock.patch.object(mqttauth, "write_files", flaky(2)):
+                r = mqttauth.refresh(object())
+            self.assertEqual((len(calls), r["broker_sync"]["ok"]), (3, True))
+            self.assertIsNotNone(r["broker_sync"]["last_ok_at"])
+            calls.clear()
+            with mock.patch.object(mqttauth, "write_files", flaky(99)):
+                r = mqttauth.refresh(object())
+            self.assertEqual((len(calls), r["error"], r["broker_sync"]["ok"]), (3, True, False))
+            self.assertIn("No space left", mqttauth.sync_status()["last_error"])
+
+    @unittest.skipUnless(shutil.which("sh") and shutil.which("cmp"), "需要 sh / cmp")
+    def test_entrypoint_merge_keeps_old_on_cp_failure(self):
+        """C：merge_auth 里 cp 失败 / 磁盘满截断（cp 返回 0 但只写了一半）→ 返回 1，已装的 passwd / acl 原样，没有残留临时文件。"""
+        src = (MOSQ / "entrypoint.sh").read_text(encoding="utf-8")
+        fns = src[src.index("put_file() {"):src.index('install_auth "$f" "$MOSQ/config/acl"')] + \
+            src[src.index("gen_ok() {"):src.index("gen_sig() {")]
+        d = Path(tempfile.mkdtemp())
+        try:
+            mosq, gen, binp = d / "mosq", d / "gen", d / "bin"
+            for x in (mosq / "config", mosq / "data", gen, binp):
+                x.mkdir(parents=True)
+            shutil.copy(MOSQ / "acl.static", mosq / "config" / "acl.static")
+            (mosq / "passwd.static").write_text("ingest:$7$101$c2FsdA==$aGFzaA==\n")
+            (mosq / "passwd").write_text("OLD-PASSWD\n")
+            (mosq / "acl").write_text("OLD-ACL\n")
+            pw, acl = mqttauth.render([{**LEGACY[0], "id": "gw-new-01", "secret_hash": mqttauth.hash_password("a")}])
+            (gen / "passwd").write_text(pw)
+            (gen / "acl").write_text(acl)
+            real_cp = shutil.which("cp")
+            # 假 cp：FAKE_CP=fail 直接失败；=trunc 只写一半还返回 0（模拟磁盘满截断）；只对 *.new / .merge 目标生效时用 FAKE_ON
+            (binp / "cp").write_text(f"""#!/bin/sh
+case "$2" in *$FAKE_ON*) ;; *) exec {real_cp} "$@";; esac
+[ "$FAKE_CP" = fail ] && {{ echo "cp: No space left on device" >&2; exit 1; }}
+[ "$FAKE_CP" = trunc ] && {{ head -c $(( $(wc -c < "$1") / 2 )) "$1" > "$2"; exit 0; }}
+exec {real_cp} "$@"
+""")
+            (binp / "cp").chmod(0o755)
+            pre = f'MOSQ="{mosq}"; f="$MOSQ/passwd.static"; LASTGOOD="$MOSQ/data/authgen"\n'
+            for mode in ("fail", "trunc"):
+                for on in (".new", ".merge", "passwd"):
+                    env = {**os.environ, "PATH": f"{binp}:{os.environ['PATH']}", "FAKE_CP": mode, "FAKE_ON": on}
+                    r = subprocess.run(["sh", "-c", pre + fns + f'merge_auth "{gen}"'], capture_output=True, text=True, env=env)
+                    self.assertEqual(r.returncode, 1, (mode, on, r.stderr))
+                    self.assertEqual(((mosq / "passwd").read_text(), (mosq / "acl").read_text()), ("OLD-PASSWD\n", "OLD-ACL\n"), (mode, on))
+                    self.assertEqual(sorted(p.name for p in mosq.iterdir()), ["acl", "config", "data", "passwd", "passwd.static"], (mode, on))
+            r = subprocess.run(["sh", "-c", pre + fns + f'merge_auth "{gen}"'], capture_output=True, text=True,
+                               env={**os.environ, "PATH": f"{binp}:{os.environ['PATH']}", "FAKE_CP": "", "FAKE_ON": "@none@"})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("gw-new-01:$7$", (mosq / "passwd").read_text())
+            self.assertIn("user gw-new-01", (mosq / "acl").read_text())
+            self.assertEqual((mosq / "data" / "authgen" / "passwd").read_text(), pw)
         finally:
             shutil.rmtree(d)
 
@@ -271,6 +339,46 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/enable", json={"confirm_id": gid}).json()["lifecycle"], "active")
         acts = [r[0] for r in self.su.execute("SELECT action FROM audit_log WHERE target_id = %s ORDER BY id", (gid,)).fetchall()]
         self.assertEqual(acts, ["gateway.register", "gateway.credential.issue", "gateway.credential.reset", "gateway.disable", "gateway.enable"])
+
+    def test_refresh_serialized_by_advisory_lock(self):
+        """A：refresh 在事务里先拿 advisory 锁再读库。另一事务持锁时改了库，refresh 等锁、读到提交后的新状态。"""
+        gid = self.register()["id"]
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 200)
+        self.assertIn(gid, (self.dir / "passwd").read_text())
+        import psycopg
+        with psycopg.connect(DSN) as holder:
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (mqttauth.LOCK_KEY,))
+            holder.execute("UPDATE gateway SET status = 'disabled' WHERE id = %s", (gid,))
+            t = threading.Thread(target=mqttauth.refresh, args=(self.pool,))
+            t.start()
+            time.sleep(0.8)
+            self.assertTrue(t.is_alive(), "refresh 应在等锁")
+            self.assertIn(gid, (self.dir / "passwd").read_text())
+            holder.commit()
+        t.join(10)
+        self.assertFalse(t.is_alive())
+        self.assertNotIn(gid, (self.dir / "passwd").read_text())
+        self.su.execute("UPDATE gateway SET status = 'active' WHERE id = %s", (gid,))
+        mqttauth.refresh(self.pool)
+
+    def test_sync_failure_surfaces(self):
+        """B：写文件持续失败 → 签发仍 200 + zip，X-Broker-Sync: failed；停用 200，broker_sync.ok = false；详情带状态；恢复后 ok。"""
+        gid = self.register()["id"]
+        boom = mock.patch.object(mqttauth, "_write_atomic", side_effect=OSError("No space left on device"))
+        with boom, mock.patch.object(mqttauth, "BACKOFF_S", (0, 0)), mock.patch.object(mqttauth, "RETRY_LATER_S", 3600):
+            r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid})
+            self.assertEqual((r.status_code, r.headers["x-broker-sync"]), (200, "failed"))
+            r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/disable", json={"confirm_id": gid})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIs(r.json()["broker_sync"]["ok"], False)
+            self.assertIn("No space left", r.json()["broker_sync"]["last_error"])
+            self.assertIs(self.req("platform-admin", "GET", f"/api/admin/gateways/{gid}").json()["broker_sync"]["ok"], False)
+            self.assertNotIn("broker_sync", self.req("demo-admin", "GET", f"/api/admin/gateways/{gid}").text)
+        if mqttauth._retry_timer:
+            mqttauth._retry_timer.cancel()
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/enable", json={"confirm_id": gid})
+        self.assertIs(r.json()["broker_sync"]["ok"], True)
+        self.assertIn(gid, (self.dir / "passwd").read_text())
 
     def test_register_rejects(self):
         other = self.q("SELECT m.id FROM device_model m WHERE m.category_code <> 'edge_gateway' AND m.status = 'active' ORDER BY m.id LIMIT 1")

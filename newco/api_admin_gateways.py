@@ -87,6 +87,13 @@ class CredentialOut(BaseModel):
     revoked_at: str | None = _F("吊销时间；空 = 当前有效")
 
 
+class BrokerSync(BaseModel):
+    ok: bool | None = _F("最近一次重写 passwd / acl 是否成功；null = 本进程还没写过")
+    last_ok_at: str | None = _F("最近一次成功时间")
+    last_error: str | None = _F("最近一次失败原因（重试 3 次后）")
+    last_error_at: str | None = _F("最近一次失败时间")
+
+
 class GatewayOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "id": "gw-7k3m9q", "name": "1 号站房网关", "lifecycle": "active", "lifecycle_name": "已开通", "config_source": "yaml",
@@ -104,6 +111,8 @@ class GatewayOut(BaseModel):
     created_at: str = _F("登记时间")
     credentials: list[CredentialOut] | None = _F("最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回", default=None)
     mqtt_db_auth: bool | None = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 代理商管理员", default=None)
+    broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。"
+                                        "停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试", default=None)
 
 
 class RegisterBody(BaseModel):
@@ -138,6 +147,8 @@ def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False) -> dict:
                          "ORDER BY k.issued_at DESC, k.id DESC LIMIT 10", (gid,)).fetchall()
         out["credentials"] = [{"id": x[0], "issued_at": _iso(x[1]), "issued_by": x[2], "revoked_at": _iso(x[3])} for x in rows]
         out["mqtt_db_auth"] = mqttauth.enabled()
+        if out["mqtt_db_auth"]:
+            out["broker_sync"] = mqttauth.sync_status()
     return out
 
 
@@ -254,7 +265,7 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
              responses={**_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
                                 (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突")),
                         200: {"description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
-                                             "平台只存哈希；响应头 X-Credential-Action = issued | reset",
+                                             "平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）",
                               "content": {"application/zip": {"schema": {"type": "string", "format": "binary",
                                                                          "description": "zip 压缩包：config.yaml、mqtt-password、README.txt"},
                                                               "example": "<zip 二进制>"}}}},
@@ -294,10 +305,11 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
                   {"credential_id": cid, "revoked": [r[0] for r in old]},
                   station_id=gw["project"]["id"], tenant_id=tenant, principal=P)
             data = provision_zip(gw, tenant, password, mqtt, issued_at)
-    mqttauth.refresh(A.pool)
+    sync = mqttauth.refresh(A.pool)   # 失败也 200 + zip（明文只此一次，不能丢），用响应头告诉前端没同步上
     return Response(data, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="newco-{gateway_id}-provision.zip"',
-        "Cache-Control": "no-store", "X-Credential-Action": action})
+        "Cache-Control": "no-store", "X-Credential-Action": action,
+        "X-Broker-Sync": "failed" if sync and sync.get("error") else "ok"})
 
 
 def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: str):
@@ -321,7 +333,9 @@ def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: st
             audit(c, request, "gateway." + action, "gateway", gateway_id, {"from": gw["lifecycle"], "to": to},
                   station_id=gw["project"]["id"], principal=P)
             out = _get(c, sc, gateway_id)
-    mqttauth.refresh(A.pool)
+    sync = mqttauth.refresh(A.pool)
+    if sync and "broker_sync" in sync and "broker_sync" in out:
+        out["broker_sync"] = sync["broker_sync"]   # 始终 200，前端看 broker_sync.ok（按 Fable：不用 202 传信号）
     return out
 
 

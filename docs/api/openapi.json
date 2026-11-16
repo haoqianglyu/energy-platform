@@ -1493,6 +1493,66 @@
         "title": "BrandsOut",
         "type": "object"
       },
+      "BrokerSync": {
+        "properties": {
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次失败原因（重试 3 次后）",
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次失败时间",
+            "title": "Last Error At"
+          },
+          "last_ok_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次成功时间",
+            "title": "Last Ok At"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次重写 passwd / acl 是否成功；null = 本进程还没写过",
+            "title": "Ok"
+          }
+        },
+        "required": [
+          "ok",
+          "last_ok_at",
+          "last_error",
+          "last_error_at"
+        ],
+        "title": "BrokerSync",
+        "type": "object"
+      },
       "CategoriesOut": {
         "examples": [
           {
@@ -2182,6 +2242,17 @@
               }
             ],
             "description": "绑定的设备库资产"
+          },
+          "broker_sync": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrokerSync"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试"
           },
           "config_source": {
             "description": "采集配置来源：yaml（网关本机 YAML，现状）/ db（管理平台下发，第 11 段起）",
@@ -7564,7 +7635,7 @@
                 }
               }
             },
-            "description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，平台只存哈希；响应头 X-Credential-Action = issued | reset"
+            "description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）"
           },
           "400": {
             "description": "confirm_id 和网关编号不一致"

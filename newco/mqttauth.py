@@ -14,6 +14,7 @@ mosquitto 侧（deploy/mosquitto/entrypoint.sh）每 5 秒看一次：变了 →
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import base64
 import hashlib
 import logging
@@ -22,6 +23,8 @@ import re
 import secrets
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 log = logging.getLogger("newco.mqttauth")
@@ -135,29 +138,105 @@ def load(c) -> list[dict]:
     return [{"id": r[0], "tenant_id": r[1], "station_code": r[2], "secret_hash": r[3]} for r in c.execute(GW_SQL).fetchall()]
 
 
+LOCK_KEY = 0x6E65_7763_6D71_7461 & 0x7FFF_FFFF_FFFF_FFFF   # pg_advisory_xact_lock 固定键（"newcmqta"）：全库只一个重写者
+RETRIES = 3
+BACKOFF_S = (0.2, 1.0)          # 第 1 / 2 次失败后各等多久再试
+RETRY_LATER_S = 60              # 3 次都失败后，后台每隔多久再全量重写一次，直到成功
+
+
 def write_files(c, directory: Path | None = None) -> dict:
-    """从库生成并写两份文件。先全部校验再写；任一步失败抛异常，卷上的旧文件不动。"""
+    """从库生成并写两份文件。先全部校验再写；任一步失败抛异常，卷上的旧文件不动。
+    串行化：在一个事务里先拿 advisory 事务锁，再读库、写文件，锁到事务结束才放。两个并发 refresh 时，后拿到锁的
+    一定读到更新的库状态并最后落盘，不会出现「新状态先写、旧状态后写盖掉」（Codex 审 PR #33）。"""
     d = directory or out_dir()
-    passwd, acl = render(load(c))
-    n_pw, n_acl = validate("passwd", passwd), validate("acl", acl)
-    d.mkdir(parents=True, exist_ok=True)
-    _write_atomic(d / "acl", acl)        # 先 acl 后 passwd：中间被读到时最多是「有 ACL 没密码」，连不上，不会越权
-    _write_atomic(d / "passwd", passwd)
+    with c.transaction() if hasattr(c, "transaction") else _nullctx():
+        c.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+        passwd, acl = render(load(c))
+        n_pw, n_acl = validate("passwd", passwd), validate("acl", acl)
+        d.mkdir(parents=True, exist_ok=True)
+        _write_atomic(d / "acl", acl)        # 先 acl 后 passwd：中间被读到时最多是「有 ACL 没密码」，连不上，不会越权
+        _write_atomic(d / "passwd", passwd)
     return {"passwd": n_pw, "acl": n_acl, "dir": str(d)}
 
 
+class _nullctx:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
+# 同步状态（进程内；网关详情和 /api/health 读它）。启动时 lifespan 会先 refresh 一次把它初始化。
+_status_lock = threading.Lock()
+_status = {"ok": None, "last_ok_at": None, "last_error": None, "last_error_at": None}
+_retry_timer: threading.Timer | None = None
+
+
+def _now() -> str:
+    return dt.datetime.now(dt.timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def sync_status() -> dict:
+    with _status_lock:
+        return dict(_status)
+
+
+def _record(ok: bool, err: str | None = None):
+    with _status_lock:
+        _status["ok"] = ok
+        if ok:
+            _status["last_ok_at"] = _now()
+        else:
+            _status["last_error"], _status["last_error_at"] = err, _now()
+
+
+def _schedule_retry(pool_or_conn):
+    """3 次都失败：后台每 RETRY_LATER_S 秒全量重写一次直到成功（停用没同步出去 = 被停的网关还能连，不能挂到下次变更）。
+    只对连接池做（单个连接不跨线程用）。"""
+    global _retry_timer
+    if not hasattr(pool_or_conn, "connection"):
+        return
+    with _status_lock:
+        if _retry_timer is not None and _retry_timer.is_alive():
+            return
+        _retry_timer = threading.Timer(RETRY_LATER_S, _retry_later, args=(pool_or_conn,))
+        _retry_timer.daemon = True
+        _retry_timer.start()
+
+
+def _retry_later(pool):
+    global _retry_timer
+    with _status_lock:
+        _retry_timer = None
+    if _status["ok"] is False:
+        refresh(pool)
+
+
 def refresh(pool_or_conn) -> dict | None:
-    """api 写接口提交后调用：开关关着不做；失败只记日志（凭据已入库，下一次变更或重启会再生成）。"""
+    """api 写接口提交后调用：开关关着不做。失败自动重试（共 RETRIES 次，退避 BACKOFF_S），还失败记进同步状态、
+    排后台重试，返回 {"error": True, "broker_sync": ...}，不抛（凭据已入库，不能让已提交的登记 / 停用报 500）。"""
     if not enabled():
         return None
-    try:
-        if hasattr(pool_or_conn, "connection"):
-            with pool_or_conn.connection() as c:
-                return write_files(c)
-        return write_files(pool_or_conn)
-    except Exception:   # noqa: BLE001  生成失败不能让已提交的登记 / 停用报 500
-        log.exception("mqttauth: 生成 broker 账号文件失败，broker 沿用上一份")
-        return {"error": True}
+    err = None
+    for i in range(RETRIES):
+        try:
+            if hasattr(pool_or_conn, "connection"):
+                with pool_or_conn.connection() as c:
+                    res = write_files(c)
+            else:
+                res = write_files(pool_or_conn)
+            _record(True)
+            return {**res, "broker_sync": sync_status()}
+        except Exception as e:   # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"[:300]
+            log.warning("mqttauth: 生成 broker 账号文件失败（第 %d/%d 次）：%s", i + 1, RETRIES, err)
+            if i < RETRIES - 1:
+                time.sleep(BACKOFF_S[min(i, len(BACKOFF_S) - 1)])
+    log.error("mqttauth: 重试 %d 次仍失败，broker 沿用上一份；%ds 后后台再试", RETRIES, RETRY_LATER_S)
+    _record(False, err)
+    _schedule_retry(pool_or_conn)
+    return {"error": True, "broker_sync": sync_status()}
 
 
 def main(argv=None) -> int:
