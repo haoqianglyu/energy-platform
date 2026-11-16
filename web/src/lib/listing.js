@@ -99,3 +99,15 @@ export function mockList(rows, params = {}, cfg) {
   if (params.with_total) Object.assign(res, { total: Math.min(total, 10000), total_capped: total > 10000 })
   return res
 }
+
+// 时间序列表按北京时间日期插分隔行（规范 §7.2）：相邻两条跨天时在后一条前插 { day: 'YYYY-MM-DD' }。
+export function withDaySeparators(items, field) {
+  const out = []
+  let prev = null
+  for (const r of items) {
+    const d = new Date(Date.parse(r[field]) + 8 * 3600e3).toISOString().slice(0, 10)
+    if (prev && d !== prev) out.push({ day: d })
+    out.push({ row: r }); prev = d
+  }
+  return out
+}

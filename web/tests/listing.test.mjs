@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive, nextTick, effectScope } from 'vue'
-import { pagerSlots, parseJump, digitsOnly, pagerShow, mockList, fmtTotal } from '../src/lib/listing.js'
+import { pagerSlots, parseJump, digitsOnly, pagerShow, mockList, fmtTotal, withDaySeparators } from '../src/lib/listing.js'
 import { useServerList } from '../src/lib/useServerList.js'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -157,13 +157,15 @@ test('useServerList jumpTo / latest / oldest', async () => {
   assert.equal(list.atLatest, true)
   list.next?.(); await settle()
   list.jumpTo('2026-11-10'); await settle()
-  assert.deepEqual([calls.at(-1).sort, calls.at(-1).anchor, calls.at(-1).cursor, list.page], ['-at', '2026-11-10', undefined, 1])
-  assert.equal(route.query.anchor, '2026-11-10')
+  assert.deepEqual([calls.at(-1).sort, calls.at(-1).anchor, calls.at(-1).cursor, list.page], ['at', '2026-11-10', undefined, 1])   // 默认跳转后正序
+  assert.deepEqual([route.query.anchor, route.query.sort], ['2026-11-10', 'at'])
   list.filters.x = undefined
   list.oldest(); await settle()
   assert.deepEqual([calls.at(-1).sort, calls.at(-1).anchor, list.ascending, list.atLatest], ['at', undefined, true, false])
   list.jumpTo('2026-11-03'); await settle()
-  assert.equal(calls.at(-1).sort, 'at')   // 已是时间序：保留方向
+  assert.equal(calls.at(-1).sort, 'at')
+  list.sort = '-at'; await settle()       // 手动换回倒序：保留 anchor
+  assert.deepEqual([calls.at(-1).sort, calls.at(-1).anchor, list.anchor], ['-at', '2026-11-03', '2026-11-03'])
   list.sort = '-kind'; await settle()     // 换成非时间序 → 清 anchor
   assert.equal(list.anchor, null)
   list.latest(); await settle()
@@ -185,4 +187,18 @@ test('useServerList 8：轮询只在第一页、没有 anchor 时', async () => 
   await new Promise((r) => setTimeout(r, 50))
   assert.equal(calls.length, n3)
   scope.stop()
+})
+
+test('useServerList anchorDir=desc（告警）：跳转后保持倒序，sort 仍写进地址栏', async () => {
+  const { list, calls, route } = harness({ mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' }, anchorDir: 'desc' })
+  await settle()
+  list.jumpTo('2026-11-03'); await settle()
+  assert.deepEqual([calls.at(-1).sort, calls.at(-1).anchor, list.ascending, route.query.sort], ['-at', '2026-11-03', false, '-at'])
+  list.latest(); await settle()
+  assert.deepEqual([list.anchor, route.query.sort, route.query.anchor], [null, undefined, undefined])
+})
+
+test('withDaySeparators：跨天插分隔行（北京时间）', () => {
+  const r = withDaySeparators([{ at: '2026-11-03T15:00:00Z' }, { at: '2026-11-03T15:59:00Z' }, { at: '2026-11-03T16:00:00Z' }], 'at')
+  assert.deepEqual(r.map((x) => x.day ?? 'r'), ['r', 'r', '2026-11-04', 'r'])
 })

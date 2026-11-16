@@ -1,6 +1,6 @@
 <script setup>
 // 分页条（列表分页规范 §7.2）。页码列表：页码按钮（7 格折叠）、首页 / 末页、跳页、每页条数；
-// 游标列表：最新 / 上一页 / 下一页 / 最早 + 跳到日期。容器宽度 < 640px 折叠成两行（按容器不按屏幕）。
+// 游标列表：最新 / 上一页 / 下一页（正序时显示「更早 / 更晚」）/ 最早 + 跳到日期。容器宽度 < 640px 折叠成两行（按容器不按屏幕）。
 import { computed, ref, useTemplateRef } from 'vue'
 import { useElementSize } from '@vueuse/core'
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, X } from '@lucide/vue'
@@ -49,11 +49,11 @@ const btn = 'h-10 sm:h-8 min-w-10 sm:min-w-8 px-2 tabular-nums'
       </label>
       <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span v-if="totalText" class="tabular-nums text-foreground/80" data-testid="pager-total">{{ totalText }}</span>
-        <span v-if="cursor && L.anchor" class="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">
-          从 {{ anchorLabel }} 起
-          <button type="button" class="-mr-1 rounded p-0.5 hover:bg-accent" aria-label="清除日期，回到最新" @click="L.latest()"><X class="size-3" /></button>
+        <span v-if="cursor && L.anchor" class="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-xs text-secondary-foreground" data-testid="pager-anchor">
+          从 {{ anchorLabel }} 起 · {{ L.ascending ? '最早在前' : '最晚在前' }}
+          <button type="button" class="-mr-1 rounded p-0.5 hover:bg-accent" aria-label="清除日期和方向，回到最新" @click="L.latest()"><X class="size-3" /></button>
         </span>
-        <span v-if="cursor && L.ascending" class="rounded-md bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">最早在前</span>
+        <span v-else-if="cursor && L.ascending" class="rounded-md bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">最早在前</span>
         <span v-if="!embedded" class="inline-flex items-center gap-2">
           <span v-if="totalText" aria-hidden="true">·</span>每页
           <Select v-model="sizeStr">
@@ -98,8 +98,8 @@ const btn = 'h-10 sm:h-8 min-w-10 sm:min-w-8 px-2 tabular-nums'
     <!-- 游标分页 -->
     <div v-if="cursor" class="flex items-center gap-1" :class="narrow ? 'order-1 justify-between' : ''">
       <Button variant="ghost" size="sm" class="h-10 sm:h-8 px-3" :disabled="L.atLatest" data-testid="pager-latest" @click="L.latest()">最新</Button>
-      <Button variant="ghost" size="sm" :class="btn" :disabled="!L.hasPrev" aria-label="上一页" title="上一页" data-testid="pager-prev" @click="L.prev()"><ChevronLeft /></Button>
-      <Button variant="ghost" size="sm" :class="btn" :disabled="!L.hasNext" aria-label="下一页" title="下一页" data-testid="pager-next" @click="L.next()"><ChevronRight /></Button>
+      <Button variant="ghost" size="sm" :class="btn" :disabled="!L.hasPrev" :aria-label="L.ascending ? '更早' : '上一页'" :title="L.ascending ? '更早' : '上一页'" data-testid="pager-prev" @click="L.prev()"><ChevronLeft /><span v-if="L.ascending">更早</span></Button>
+      <Button variant="ghost" size="sm" :class="btn" :disabled="!L.hasNext" :aria-label="L.ascending ? '更晚' : '下一页'" :title="L.ascending ? '更晚' : '下一页'" data-testid="pager-next" @click="L.next()"><span v-if="L.ascending">更晚</span><ChevronRight /></Button>
       <Button v-if="!embedded" variant="ghost" size="sm" class="h-10 sm:h-8 px-3" :disabled="L.ascending && L.page === 1 && !L.anchor" data-testid="pager-oldest" @click="L.oldest()">最早</Button>
       <label v-if="!narrow" class="ml-3 inline-flex items-center gap-1.5">
         <span>跳到日期</span>

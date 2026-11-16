@@ -8,7 +8,7 @@ const enc = (v) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v))
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
 export function useServerList(opts) {
-  const { fetch, mode = 'page', facets: facetDims = [], url = false, debounce = {}, poll = 0, timeSort = null } = opts
+  const { fetch, mode = 'page', facets: facetDims = [], url = false, debounce = {}, poll = 0, timeSort = null, anchorDir = 'asc' } = opts
   const defFilters = clone(opts.filters), defSort = opts.sort ?? null, defSize = opts.pageSize ?? 20
   const router = url ? opts.router : null, route = url ? opts.route : null
 
@@ -19,6 +19,7 @@ export function useServerList(opts) {
   const selected = ref(new Set())
   let cursors = [null], needFirst = true, ctrl = null, seq = 0, qTimer = null, pollTimer = null, lastQuery = null, muted = false
 
+  const anchorSort = () => (anchorDir === 'desc' ? timeSort?.desc : timeSort?.asc)   // 跳到日期后的方向，按列表配置（规范 §3.4）
   const isTimeSort = (s) => !!timeSort && (s === timeSort.desc || s === timeSort.asc)
   const pages = computed(() => (mode === 'page' ? Math.max(1, Math.ceil((total.value || 0) / pageSize.value)) : null))
   const hasPrev = computed(() => page.value > 1)
@@ -71,7 +72,7 @@ export function useServerList(opts) {
   function toQuery() {
     const q = {}
     for (const [k, v] of Object.entries(filters)) if (!same(v, defFilters[k]) && enc(v) !== '') q[k] = enc(v)
-    if (sort.value !== defSort && sort.value) q.sort = sort.value
+    if (sort.value && (sort.value !== defSort || anchor.value)) q.sort = sort.value   // 带 anchor 时方向显式写进地址栏
     if (mode === 'page' && page.value > 1) q.page = String(page.value)
     if (pageSize.value !== defSize) q.page_size = String(pageSize.value)
     if (anchor.value) q.anchor = anchor.value
@@ -98,7 +99,7 @@ export function useServerList(opts) {
     const pg = Number(query.page)
     page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1   // 第 3 条：不是正整数按 1
     anchor.value = mode === 'cursor' && isDate(query.anchor) ? query.anchor : null
-    if (anchor.value && !isTimeSort(sort.value)) sort.value = timeSort?.desc ?? sort.value   // 带 anchor 进来：同 jumpTo，换成时间倒序
+    if (anchor.value && !isTimeSort(sort.value)) sort.value = anchorSort() ?? sort.value   // 带 anchor 但没写时间方向：按列表配置
     if (anchor.value && !isTimeSort(sort.value)) anchor.value = null
     cursors = [null]
     needFirst = true
@@ -174,7 +175,7 @@ export function useServerList(opts) {
     if (!date) return latest()
     if (!isDate(date)) return
     anchor.value = date
-    if (!isTimeSort(sort.value)) setSortSilently(timeSort?.desc ?? sort.value)
+    setSortSilently(anchorSort() ?? sort.value)   // 每次跳转都换成列表配置的方向；之后手动换方向保留 anchor
     return restart()
   }
   function latest() { anchor.value = null; setSortSilently(defSort); return restart() }

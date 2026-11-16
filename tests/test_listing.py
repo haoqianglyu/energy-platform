@@ -205,11 +205,11 @@ class Fetch(unittest.TestCase):
         self.assertEqual(day(d[0]), "2026-11-10")
         d = first(anchor="2026-11-04")
         self.assertEqual([day(i) for i in d], ["2026-11-04"] * 3)
-        self.assertEqual(ts[d[0]].hour, 23)
+        self.assertEqual(ts[d[0]].astimezone(BJ).hour, 23)
         self.assertEqual(day(first(anchor="2026-11-05")[0]), "2026-11-04")   # 当天没数据 → 沿方向下一条
         a = self.cur("t", 3, anchor="2026-11-05")["items"]                   # 正序从 00:00 起
         self.assertEqual(day(a[0]), "2026-11-06")
-        self.assertEqual(ts[self.cur("t", 1, anchor="2026-11-06")["items"][0]].hour, 1)
+        self.assertEqual(ts[self.cur("t", 1, anchor="2026-11-06")["items"][0]].astimezone(BJ).hour, 1)
         self.assertEqual(first(anchor="2026-10-01"), [])
         r = self.cur(anchor="2026-11-04", with_total=True)
         self.assertEqual((r["total"], r["total_capped"]), (self.n, False))   # anchor 不改变 total

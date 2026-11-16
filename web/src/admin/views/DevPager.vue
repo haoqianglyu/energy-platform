@@ -5,7 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Input } from '@/components/ui/input'
 import ListPager from '@/components/list/ListPager.vue'
 import { useServerList } from '@/lib/useServerList.js'
-import { mockList } from '@/lib/listing.js'
+import { mockList, withDaySeparators } from '@/lib/listing.js'
 import { setThemePref } from '../../theme.js'
 
 const route = useRoute(), router = useRouter()
@@ -19,7 +19,11 @@ const pageList = useServerList({
   filters: { q: '' }, debounce: { q: 300 }, url: true, router, route,
 })
 const curCfg = { mode: 'cursor', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] }, defaultSort: '-at' }
-const curList = useServerList({ fetch: (p) => delay(mockList(logs, p, curCfg)), mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' } })
+const TS = { desc: '-at', asc: 'at' }
+const curList = useServerList({ fetch: (p) => delay(mockList(logs, p, curCfg)), mode: 'cursor', sort: '-at', timeSort: TS })   // 操作日志类：跳转后正序
+const alarmList = useServerList({ fetch: (p) => delay(mockList(logs, p, curCfg)), mode: 'cursor', sort: '-at', timeSort: TS, anchorDir: 'desc' })   // 告警：跳转后倒序
+const curRows = computed(() => withDaySeparators(curList.items, 'at'))
+const alarmRows = computed(() => withDaySeparators(alarmList.items, 'at'))
 const embList = useServerList({ fetch: (p) => delay(mockList(devices.slice(0, 64), p, { sorts: { id: [['id', false]] }, defaultSort: 'id' })), pageSize: 10 })
 const fmt = (s) => new Date(s).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 const theme = ref(document.documentElement.dataset.theme || 'light')
@@ -40,9 +44,24 @@ const themes = computed(() => [['light', '浅色'], ['warm', '暖色'], ['dark',
         <ListPager :list="pageList" />
       </section>
       <section class="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        <h2 class="font-medium">游标分页 · 告警（640 条，约 16 天）</h2>
-        <ul class="divide-y divide-border text-sm" :class="curList.loading && 'opacity-60'"><li v-for="r in curList.items" :key="r.id" class="flex justify-between py-1.5"><span>{{ r.title }} #{{ r.id }}</span><span class="tabular-nums text-muted-foreground">{{ fmt(r.at) }}</span></li></ul>
+        <h2 class="font-medium">游标分页 · 操作日志（640 条，约 16 天；跳到日期后最早在前）</h2>
+        <ul class="divide-y divide-border text-sm" :class="curList.loading && 'opacity-60'">
+          <template v-for="x in curRows" :key="x.day ?? x.row.id">
+            <li v-if="x.day" class="bg-muted/50 px-1 py-1 text-xs text-muted-foreground tabular-nums" data-testid="day-sep">{{ x.day }}</li>
+            <li v-else class="flex justify-between py-1.5"><span>{{ x.row.title }} #{{ x.row.id }}</span><span class="tabular-nums text-muted-foreground">{{ fmt(x.row.at) }}</span></li>
+          </template>
+        </ul>
         <ListPager :list="curList" />
+      </section>
+      <section class="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
+        <h2 class="font-medium">游标分页 · 告警（跳到日期后仍最晚在前）</h2>
+        <ul class="divide-y divide-border text-sm" :class="alarmList.loading && 'opacity-60'">
+          <template v-for="x in alarmRows" :key="x.day ?? x.row.id">
+            <li v-if="x.day" class="bg-muted/50 px-1 py-1 text-xs text-muted-foreground tabular-nums">{{ x.day }}</li>
+            <li v-else class="flex justify-between py-1.5"><span>{{ x.row.title }} #{{ x.row.id }}</span><span class="tabular-nums text-muted-foreground">{{ fmt(x.row.at) }}</span></li>
+          </template>
+        </ul>
+        <ListPager :list="alarmList" />
       </section>
       <section class="flex max-w-md flex-col gap-3 rounded-xl border border-border bg-card p-4">
         <h2 class="font-medium">嵌入表（详情页，每页 10）</h2>
