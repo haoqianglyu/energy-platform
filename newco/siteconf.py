@@ -20,7 +20,7 @@ import yaml
 from psycopg.types.json import Jsonb
 
 from . import pointmap
-from .registry import HEADER, load_templates, template_content
+from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, template_content, transport_of
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
 PACK_SCHEMA = 1
@@ -193,6 +193,10 @@ def diff(a, b, path: str = "") -> list[str]:
 
 
 # ---------- 库 ----------
+DEVICE_RESERVED = frozenset({"id", "bus", "template", "byte_order"})
+BUS_RESERVED = frozenset({"id", "driver"})
+
+
 def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
     """从库拼一个网关的配置包。返回 (配置包, 问题清单)；网关不存在 → (None, [...])。"""
     g = c.execute("SELECT g.id, g.tenant_id, s.code, g.site_params FROM gateway g JOIN station s ON s.id = g.station_id "
@@ -203,6 +207,10 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
     errs: list[str] = []
     buses = c.execute("SELECT code, driver, params FROM gateway_bus WHERE gateway_id = %s ORDER BY code", (gid,)).fetchall()
     drivers = {code: drv for code, drv, _ in buses}
+    for code, _, params in buses:
+        bad = sorted(set(params or {}) & BUS_RESERVED)
+        if bad:
+            errs.append(f"总线 {code}：params 不能含保留字段 {', '.join(bad)}")
     rows = c.execute(
         "SELECT d.code, b.code, b.driver, d.conn, d.params, d.overrides, d.profile_id, p.content, p.status, v.source_template, "
         "       p.model_id, p.version "
@@ -218,15 +226,22 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
         if pid is None:
             errs.append(f"设备 {code} 没有钉点表版本")
             continue
-        if pst != "published":
-            errs.append(f"设备 {code} 钉的点表版本 {pid} 不是已发布（{pst}）")
+        if pst == "draft":   # 停用的旧版本：已钉住的设备不受影响（与点表停用接口约定一致）
+            errs.append(f"设备 {code} 钉的点表版本 {pid} 还是草稿")
+        if drv not in TRANSPORT_BUS_DRIVERS.get(transport_of(content or {}), ()):
+            errs.append(f"设备 {code}：点表协议 {transport_of(content or {})} 不能挂到 {drv} 总线")
+        bad = sorted(set(params) & DEVICE_RESERVED)
+        if bad:
+            errs.append(f"设备 {code}：params 不能含保留字段 {', '.join(bad)}")
         errs += [f"设备 {code}：{e}" for e in check_conn(drv, conn) + check_overrides(ov, content)]
         key = src or f"profile-{pid}"
+        if key in profiles and profiles[key]["profile_id"] != pid:
+            key = f"{key}#v{ver}"   # 同一用法钉了不同版本：带版本区分，避免后者静默覆盖前者
         if ov.get("params") or ov.get("points"):
             key = f"{key}@{code}"
         templates[key] = apply_overrides(content, ov)
         profiles[key] = {"profile_id": pid, "model_id": mid, "version": ver}
-        d = {"id": code, "bus": bus, "template": key, **params, **conn}
+        d = {**params, **conn, "id": code, "bus": bus, "template": key}
         if ov.get("byte_order") is not None:
             d["byte_order"] = ov["byte_order"]
         devices.append(d)
@@ -235,7 +250,7 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
     gw.update(id=gid, tenant=tenant, site=scode)
     pack = {"schema": PACK_SCHEMA, "gateway": gw, "data_source": (sp or {}).get("data_source", "field"),
             "simulator": (sp or {}).get("simulator") or {},
-            "buses": [{"id": code, "driver": drv, **params} for code, drv, params in buses],
+            "buses": [{**(params or {}), "id": code, "driver": drv} for code, drv, params in buses],
             "templates": templates, "profiles": profiles, "devices": devices}
     if not errs:
         try:
@@ -246,7 +261,17 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
 
 
 def _profile_for(c, template: str, tds: dict, publish_missing: bool) -> tuple[int | None, str | None]:
-    r = c.execute("SELECT p.id FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+    if template in tds:
+        # 按内容钉版本（不取最新）：YAML 改回旧内容、或界面上另发了新版本时，仍钉到与 YAML 等价的那一版
+        want = json.loads(json.dumps(template_content(tds[template]), default=str))
+        for pid, content in c.execute("SELECT p.id, p.content FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+                                      "WHERE v.source_template = %s AND p.status = 'published' ORDER BY p.version DESC",
+                                      (template,)).fetchall():
+            if content == want:
+                return pid, None
+        if not publish_missing:
+            return None, f"模板 {template} 没有与 YAML 内容一致的已发布点表版本"
+    r = None if template in tds else c.execute("SELECT p.id FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
                   "WHERE v.source_template = %s AND p.status = 'published' ORDER BY p.version DESC LIMIT 1", (template,)).fetchone()
     if r:
         return r[0], None
@@ -327,7 +352,11 @@ def import_site(c, path: str | Path, publish_missing: bool = False, stations: di
                   "AND NOT (device.code = ANY(%s))", (gid, codes))
         c.execute("DELETE FROM gateway_bus WHERE gateway_id = %s AND NOT (code = ANY(%s))", (gid, list(bus_ids)))
         module = (st.get("modules") or {}).get(scode)
-        sim = scode in (st.get("simulated") or [])
+        # 与 api._station_cfg() 同口径：登记在 site_configs 的站按站点 YAML 的 data_source 判断
+        if scode in (st.get("site_configs") or {}):
+            sim = doc.get("data_source") == "simulated"
+        else:
+            sim = scode in (st.get("simulated") or [])
         c.execute("UPDATE station SET module = %s, simulated = %s WHERE id = %s AND (module, simulated) IS DISTINCT FROM (%s, %s)",
                   (module, sim, sid, module, sim))
     return out

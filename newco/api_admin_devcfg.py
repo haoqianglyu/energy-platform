@@ -65,9 +65,21 @@ def _scope(c, request, write: bool) -> authz.AdminScope:
     return sc
 
 
+def _visible(c, sc, sid: int | None, agent_id=...) -> bool:
+    """代理商管理员只看名下项目：混合角色账号（别处只是客户/查看者）合并进来的站不算（Codex P1）。"""
+    if not sc.sees_station(sid):
+        return False
+    if sc.kind != "agent":
+        return True
+    if agent_id is ...:
+        r = c.execute("SELECT agent_id FROM station WHERE id = %s", (sid,)).fetchone()
+        agent_id = r[0] if r else None
+    return agent_id in sc.agent_ids
+
+
 def _station(c, sc, sid: int, lock: bool = False) -> tuple:
     r = c.execute("SELECT id, tenant_id, code, agent_id FROM station WHERE id = %s" + (" FOR SHARE" if lock else ""), (sid,)).fetchone()
-    if not r or not sc.sees_station(r[0]):
+    if not r or not _visible(c, sc, r[0], r[3]):
         raise ApiError(404, "项目不存在", "not_found")
     return r
 
@@ -75,7 +87,7 @@ def _station(c, sc, sid: int, lock: bool = False) -> tuple:
 def _gateway(c, sc, gid: str, lock: bool = False) -> tuple:
     r = c.execute("SELECT id, station_id, config_source, tenant_id FROM gateway WHERE id = %s" + (" FOR UPDATE" if lock else ""),
                   (gid,)).fetchone()
-    if not r or not sc.sees_station(r[1]):
+    if not r or not _visible(c, sc, r[1]):
         raise ApiError(404, "网关不存在", "not_found")
     return r
 
@@ -89,7 +101,7 @@ def _device(c, sc, did: int) -> dict:
     r = c.execute("SELECT d.id, d.station_id, d.code, d.managed_by, d.status, d.asset_id, d.gateway_id, d.bus_id, d.profile_id, "
                   "       d.overrides, d.model_id, s.agent_id, d.tenant_id, d.kind "
                   "FROM device d JOIN station s ON s.id = d.station_id WHERE d.id = %s FOR UPDATE OF d", (did,)).fetchone()
-    if not r or not sc.sees_station(r[1]):
+    if not r or not _visible(c, sc, r[1]):
         raise ApiError(404, "项目设备不存在", "not_found")
     d = dict(zip(("id", "station_id", "code", "managed_by", "status", "asset_id", "gateway_id", "bus_id", "profile_id",
                   "overrides", "model_id", "agent_id", "tenant_id", "kind"), r))
@@ -118,11 +130,13 @@ def _bus(c, gid: str, code: str | None) -> tuple | None:
     return r
 
 
-def _profile(c, model_id: int, profile_id: int | None) -> tuple | None:
+def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None) -> tuple | None:
     """点表版本：给了就核对属于该型号且已发布；没给取该型号最新已发布（§3.3 第 2 步）。被测设备（型号没有点表）→ None。"""
     if profile_id is not None:
-        r = c.execute("SELECT id, content FROM model_profile WHERE id = %s AND model_id = %s AND status = 'published'",
-                      (profile_id, model_id)).fetchone()
+        # keep：设备已钉住的版本，停用后仍可沿用（只改名称等不应被阻断）
+        r = c.execute("SELECT id, content FROM model_profile WHERE id = %s AND model_id = %s "
+                      "AND (status = 'published' OR (id = %s AND status <> 'draft'))",
+                      (profile_id, model_id, keep)).fetchone()
         if not r:
             raise ApiError(422, "点表版本不属于该型号或未发布", "config_invalid")
         return r
@@ -525,7 +539,7 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
                     bus = _bus(c, g[0], bus_code)
                 elif body.bus is not None:
                     raise ApiError(422, "设备没接网关，不能选总线", "config_invalid")
-                prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"]) \
+                prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"], keep=d["profile_id"]) \
                     if d["model_id"] else None
                 _check_cfg(bus[1] if bus else None, conn, ov, prof[1] if prof else None)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)

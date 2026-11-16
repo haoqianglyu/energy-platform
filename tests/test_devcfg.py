@@ -4,6 +4,8 @@
 """
 import os
 import unittest
+
+from psycopg.types.json import Jsonb
 import uuid
 from pathlib import Path
 
@@ -189,6 +191,24 @@ class DevcfgDbTest(unittest.TestCase):
         with self.pool.connection() as c:
             for f in SITES:
                 self.assertEqual(siteconf.check_site(c, f), [], f.name)
+
+    def test_import_keeps_simulated_flag(self):
+        """import-site 写入的 station.simulated 与 api._station_cfg() 同口径（实验台按 site YAML 的 data_source）。"""
+        for f in SITES:
+            code = pointmap.load_site(f).gateway["site"]
+            got = self.q("SELECT simulated FROM station WHERE code = %s", code)[0]
+            self.assertEqual(got, code in api.STATION_CFG["simulated"], code)
+
+    def test_reserved_params_rejected(self):
+        """总线 params 不能覆盖 id / driver（Codex P2）。"""
+        bid = self.q("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, 'zz-bad', 'modbus_tcp', %s) RETURNING id",
+                     self.gid, Jsonb({"driver": "lorawan_ug65", "host": "x", "port": 1}))[0]
+        try:
+            with self.pool.connection() as c:
+                _, errs = siteconf.build_pack(c, self.gid)
+            self.assertTrue(any("保留字段" in e for e in errs), errs)
+        finally:
+            self.su.execute("DELETE FROM gateway_bus WHERE id = %s", (bid,))
 
     def test_import_idempotent(self):
         with self.pool.connection() as c:
