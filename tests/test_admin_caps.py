@@ -21,6 +21,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "licenses": (W, R, R, R, R, R),
     "models":   (W, R, N, N, N, N),
     "settings": (W, N, N, N, N, N),
+    "twin_models": (R, N, N, N, N, N),
     "account":  (W, W, W, W, W, W),
 }
 KIND = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant",

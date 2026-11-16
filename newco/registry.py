@@ -37,7 +37,15 @@ def template_content(td: dict) -> dict:
 
 
 def validate_profile(content) -> list[str]:
-    """发布前校验，返回问题清单（空 = 通过）。每条都指出是哪个测点 / 地址。"""
+    """发布前校验，返回问题清单（空 = 通过）。每条都指出是哪个测点 / 地址。
+    形状不对（addr 是字符串、key 是列表……）时不抛异常，统一成一条错误：型号详情对每个版本都调它，抛了就整页 500。"""
+    try:
+        return _validate_profile(content)
+    except Exception as e:   # noqa: BLE001
+        return [f"点表结构错误：{type(e).__name__}: {e}"]
+
+
+def _validate_profile(content) -> list[str]:
     if not isinstance(content, dict):
         return ["点表内容必须是对象"]
     errs: list[str] = []

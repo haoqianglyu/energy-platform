@@ -70,6 +70,13 @@ class RegistryPureTest(unittest.TestCase):
         c = self._base()
         c["driver"] = "bacnet"
         self.assertTrue(any("driver" in e for e in registry.validate_profile(c)))
+        # 形状不对不抛异常（型号详情对每个版本都调校验，抛了就 500）
+        for mut in (lambda c: c["points"][0].update(addr="0"), lambda c: c["points"][0].update(key=[]),
+                    lambda c: c["points"][0].update(type=[]), lambda c: c.update(polls=[None]),
+                    lambda c: c.update(alarms=[{"key": [], "op": ">"}])):
+            c = self._base()
+            mut(c)
+            self.assertTrue(registry.validate_profile(c))
 
 
 ROLES6 = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
@@ -190,6 +197,21 @@ class RegistryDbTest(unittest.TestCase):
         self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"status": "active"})
         d = self.req("agent_demo", "GET", f"/api/admin/models/{mid}").json()
         self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
+        # 草稿能作废；全部已发布版本停用后型号身份仍锁定
+        draft = self.su.execute("SELECT id FROM model_profile WHERE model_id = %s AND status = 'draft'", (mid,)).fetchone()[0]
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{draft}/retire", json={"confirm": True})
+        self.assertEqual(r.json()["status"], "retired", r.text)
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/retire", json={"confirm": True})
+        self.assertEqual(r.json()["status"], "retired", r.text)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
+        self.assertEqual(r.status_code, 409, r.text)
+        # 代理商看详情和列表同一可见条件：品牌停用 → 404
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (bid,))
+        try:
+            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/models/{mid}").status_code, 200)
+        finally:
+            self.su.execute("UPDATE device_brand SET status = 'active' WHERE id = %s", (bid,))
 
     def test_six_roles(self):
         bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]

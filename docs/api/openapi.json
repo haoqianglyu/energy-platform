@@ -4623,7 +4623,7 @@
     },
     "/api/admin/models/profiles/{profile_id}/retire": {
       "post": {
-        "description": "停用一个已发布版本：新设备不能再选它；已钉住它的设备不受影响。",
+        "description": "停用一个版本：已发布的停用后新设备不能再选它，已钉住它的设备不受影响；草稿停用 = 作废（例如导入了坏点表）。",
         "operationId": "profile_retire",
         "parameters": [
           {
@@ -4672,7 +4672,7 @@
             "description": "点表版本不存在"
           },
           "409": {
-            "description": "不是已发布状态"
+            "description": "已是停用状态"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

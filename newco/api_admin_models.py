@@ -279,7 +279,7 @@ def _brand(c, bid: int) -> dict:
 
 
 def _model(c, mid: int, full: bool = True) -> dict:
-    r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active'"),
+    r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active' AND c.status = 'active' AND b.status = 'active'"),   # 和列表同一可见条件
                   {"id": mid, "full": full}).fetchone()
     if not r:
         raise ApiError(404, "model not found", "not_found")
@@ -561,7 +561,8 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         ident = [k for k in ("category_code", "brand_id", "model_no") if k in v]
         if ident and None in (v[k] for k in ident):
             raise ApiError(400, f"{ident[0]} 不能为空", "bad_request")
-        if ident and old["latest_version"] is not None:
+        if ident and c.execute("SELECT 1 FROM model_profile WHERE model_id = %s AND published_at IS NOT NULL LIMIT 1",
+                               (model_id,)).fetchone():   # 曾发布过就永久锁定（全部停用后也不放开）
             raise ApiError(409, "型号已有发布的点表版本，不能改类别 / 品牌 / 厂家型号", "conflict")
         _refs_active(c, v.get("category_code"), v.get("brand_id"))
         if not v:
@@ -625,7 +626,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
         P.require_admin_scope(FEATURE, True)
         r = _get_profile(c, pid)
         status = r[6]
-        if (to, status) not in (("published", "draft"), ("retired", "published")):
+        if (to, status) not in (("published", "draft"), ("retired", "published"), ("retired", "draft")):   # 草稿也能作废
             raise ApiError(409, f"点表版本当前是 {status}，不能改成 {to}", "state_changed")
         if to == "published":
             errs = registry.validate_profile(r[4])
@@ -653,9 +654,9 @@ def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id
 
 
 @router.post("/api/admin/models/profiles/{profile_id}/retire", tags=[T.MODELS], response_model=ProfileOut,
-             summary="停用点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是已发布状态")),
+             summary="停用点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "已是停用状态")),
              openapi_extra=_doc(True))
 def profile_retire(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
-    """停用一个已发布版本：新设备不能再选它；已钉住它的设备不受影响。"""
+    """停用一个版本：已发布的停用后新设备不能再选它，已钉住它的设备不受影响；草稿停用 = 作废（例如导入了坏点表）。"""
     return _set_profile_status(profile_id, body, request, "retired")
 
