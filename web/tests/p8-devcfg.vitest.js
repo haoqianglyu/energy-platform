@@ -167,6 +167,21 @@ describe('添加设备', () => {
     await set('model-q', 'M13'); await new Promise((r) => setTimeout(r, 350)); await settle()
     expect(spy.mock.calls.at(-1)[0]).toMatchObject({ q: 'M13', category: 'power_meter' })
   })
+  test('12 客户原有设备：选到型号、填好位号就能配入，配入后关对话框；缺项就地列出', async () => {
+    dlgApi([])
+    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
+    expect($('add-missing').textContent).toContain('具体设备')
+    $('mode-customer').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle(); const st = w.vm.$.setupState
+    expect($('add-missing').textContent).toContain('型号')
+    st.cat = 'power_meter'; await settle(); st.brand = String(MODELS[0].brand_id); await settle(); st.model = String(MODELS[0].id); await settle()
+    expect($('dev-name').value).toBe(MODELS[0].name)
+    expect($('add-missing').textContent).toBe('还差：位号、从站地址（1–247）'); expect($('add-save').disabled).toBe(true)
+    await set('dev-code', 'meter-c2'); await set('dev-unit', '300'); expect($('add-missing').textContent).toContain('从站地址')
+    await set('dev-unit', '9'); expect($('add-missing')).toBeFalsy(); expect($('add-save').disabled).toBe(false)
+    $('add-save').click(); await settle()
+    expect(api.assignDevice.mock.calls[0][1]).toMatchObject({ code: 'meter-c2', gateway_id: 'gw-1', bus: 'b1', conn: { unit_id: 9 }, customer: { model_id: MODELS[0].id, sn: null } })
+    expect(w.emitted('saved')).toHaveLength(1); expect(w.emitted('update:open').at(-1)).toEqual([false])
+  })
   test('6 级联：先发的反查晚到，不覆盖后一次的结果', async () => {
     dlgApi([A(1, 'EM-1', 12), A(2, 'EM-2', 13)]); const slow = defer(); let n = 0
     api.models = () => (++n === 1 ? slow.p : Promise.resolve(page(MODELS)))

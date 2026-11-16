@@ -31,7 +31,16 @@ const modelOpts = computed(() => models.value.filter((x) => String(x.brand_id) =
 const chosen = computed(() => models.value.find((x) => String(x.id) === model.value))
 const modelsMore = computed(() => modelsTotal.value > models.value.length)
 const assetsMore = computed(() => assetsTotal.value > assets.value.length)
-const ready = computed(() => code.value.trim() && name.value.trim() && (mode.value === 'library' ? asset.value : model.value) && (!props.gateway || (bus.value && (!needUnit.value || unit.value !== ''))))
+// 还缺什么就地列出来，按钮灰着时不让人猜
+const missing = computed(() => {
+  const m = []
+  if (mode.value === 'library' ? !asset.value : !model.value) m.push(mode.value === 'library' ? '具体设备' : '型号')
+  if (!code.value.trim()) m.push('位号'); if (!name.value.trim()) m.push('名称')
+  if (props.gateway && !bus.value) m.push('总线')
+  if (needUnit.value && !(Number.isInteger(+unit.value) && +unit.value >= 1 && +unit.value <= 247 && unit.value !== '')) m.push('从站地址（1–247）')
+  return m
+})
+const ready = computed(() => !missing.value.length)
 
 // 名称自动带出：用户没手改过（空，或还是上次自动填的）就跟着型号 / SN 反查走
 function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
@@ -156,6 +165,7 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
         </template>
       </div>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="add-error">{{ err }}</p>
+      <p v-if="!err && missing.length" class="text-xs text-muted-foreground" data-testid="add-missing">还差：{{ missing.join('、') }}</p>
       <DialogFooter>
         <Button variant="ghost" @click="open = false">取消</Button>
         <Button :disabled="!ready || busy" data-testid="add-save" @click="save">配入草稿</Button>
