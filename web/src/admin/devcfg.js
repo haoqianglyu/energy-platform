@@ -22,9 +22,16 @@ export function flatten(o, pre = '', out = {}) {
   return out
 }
 
-/** 两版差异：[{path, kind: added|removed|changed, from, to}]，按路径排序 */
+/** 设备引用的模板就地展开成 devices[位号].template（有覆盖时后端把模板分叉成新键名，不展开会整张点表显示成删 + 增） */
+export function inlineTemplates(c) {
+  if (!c || typeof c !== 'object' || !c.templates || !Array.isArray(c.devices)) return c
+  const { templates, ...rest } = c
+  return { ...rest, devices: c.devices.map((d) => (typeof d?.template === 'string' && templates[d.template] ? { ...d, template: templates[d.template] } : d)) }
+}
+
+/** 两版差异：[{path, kind: added|removed|changed, from, to}]，按路径排序；点表行按 key 对齐，只出改了的字段 */
 export function diffConfigs(a, b) {
-  const x = flatten(a || {}), y = flatten(b || {}), rows = []
+  const x = flatten(inlineTemplates(a) || {}), y = flatten(inlineTemplates(b) || {}), rows = []
   for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
     if (!(k in x)) rows.push({ path: k, kind: 'added', from: null, to: y[k] })
     else if (!(k in y)) rows.push({ path: k, kind: 'removed', from: x[k], to: null })
@@ -33,21 +40,46 @@ export function diffConfigs(a, b) {
   return rows.sort((p, q) => p.path.localeCompare(q.path))
 }
 
-/** 编辑表单 → overrides：空值、和点表一致的项都去掉（覆盖只存差异） */
-export function buildOverrides({ ct_ratio, byte_order, points }, profilePoints = []) {
-  const ov = {}, base = Object.fromEntries(profilePoints.map((p) => [p.key, p]))
-  if (ct_ratio !== '' && ct_ratio != null) ov.params = { ct_ratio: +ct_ratio }
-  if (byte_order) ov.byte_order = byte_order
-  const pts = {}
+/** 编辑表单 → overrides：空值、和点表一致的项都去掉（覆盖只存差异）；表单没管到的原覆盖（如 range、其它 params、点表外的点）原样保留 */
+export function buildOverrides({ ct_ratio, byte_order, points }, profilePoints = [], orig = {}, { ct = true } = {}) {
+  const ov = JSON.parse(JSON.stringify(orig || {})), base = Object.fromEntries(profilePoints.map((p) => [p.key, p]))
+  const params = { ...(ov.params || {}) }
+  if (ct) { delete params.ct_ratio; if (ct_ratio !== '' && ct_ratio != null) params.ct_ratio = +ct_ratio }
+  if (Object.keys(params).length) ov.params = params; else delete ov.params
+  if (byte_order) ov.byte_order = byte_order; else delete ov.byte_order
+  const pts = { ...(ov.points || {}) }
   for (const [k, v] of Object.entries(points || {})) {
-    const o = {}
+    const o = { ...(pts[k] || {}) }
+    delete o.scale; delete o.interval_s; delete o.disabled
     if (v.scale !== '' && v.scale != null && +v.scale !== (base[k]?.scale ?? 1)) o.scale = +v.scale
     if (v.interval_s !== '' && v.interval_s != null) o.interval_s = +v.interval_s
     if (v.disabled) o.disabled = true
-    if (Object.keys(o).length) pts[k] = o
+    if (Object.keys(o).length) pts[k] = o; else delete pts[k]
   }
-  if (Object.keys(pts).length) ov.points = pts
+  if (Object.keys(pts).length) ov.points = pts; else delete ov.points
   return ov
+}
+
+/** 只认最新一次请求：wrap(fn) 返回的函数在被更新的调用超过后，旧调用的结果 resolve 成 STALE（调用方丢弃） */
+export const STALE = Symbol('stale')
+export function latestOnly(fn) {
+  let seq = 0
+  return async (...a) => { const my = ++seq; const r = await fn(...a); return my === seq ? r : STALE }
+}
+
+/** 只有 Modbus 总线要从站地址 unit_id */
+export const isModbus = (driver) => TRANSPORT_BUS.modbus.includes(driver)
+
+/** CT 变比只给电表 / 点表声明了 ct_ratio 参数的设备（或已经覆盖过的） */
+export const METER_KINDS = ['meter', 'power_meter']
+export const hasCt = (dev, content) => METER_KINDS.includes(dev?.kind) || 'ct_ratio' in (content?.params || {}) || dev?.overrides?.params?.ct_ratio != null
+export const ctError = (v) => (v === '' || v == null ? '' : !(+v > 0) ? 'CT 变比要大于 0' : '')
+
+/** SN 反查：SN / 资产编码精确匹配（不分大小写）；没有精确的就把包含匹配的结果当候选 */
+export function matchSn(rows, k) {
+  const t = String(k || '').trim().toLowerCase()
+  const exact = rows.filter((x) => [x.sn, x.asset_code].some((v) => String(v || '').toLowerCase() === t))
+  return exact.length === 1 ? { hit: exact[0], candidates: [] } : { hit: null, candidates: exact.length ? exact : rows }
 }
 
 export const ovCount = (ov) => Object.keys(ov?.points || {}).length + Object.keys(ov?.params || {}).length + (ov?.byte_order ? 1 : 0)

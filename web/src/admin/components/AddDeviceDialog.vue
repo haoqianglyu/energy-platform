@@ -9,61 +9,97 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, errText } from '../api.js'
-import { DRIVER } from '../devcfg.js'
+import { DRIVER, latestOnly, STALE, isModbus, matchSn } from '../devcfg.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ project: { type: Object, required: true }, gateway: { type: String, default: '' }, buses: { type: Array, default: () => [] } })
 const emit = defineEmits(['saved'])
 
-const mode = ref('library'), cats = ref([]), models = ref([]), assets = ref([])
-const cat = ref(''), brand = ref(''), model = ref(''), asset = ref('')
-const sn = ref(''), snMsg = ref(''), snBusy = ref(false), filling = ref(false)
-const code = ref(''), name = ref(''), bus = ref(''), unit = ref(''), custSn = ref('')
+const MODEL_N = 100, ASSET_N = 50
+const mode = ref('library'), cats = ref([]), models = ref([]), modelsTotal = ref(0), assets = ref([]), assetsTotal = ref(0)
+const cat = ref(''), brand = ref(''), model = ref(''), asset = ref(''), modelQ = ref(''), assetQ = ref('')
+const sn = ref(''), snMsg = ref(''), snBusy = ref(false), filling = ref(false), cands = ref([])
+const code = ref(''), name = ref(''), bus = ref(''), unit = ref(''), custSn = ref(''), autoName = ref('')
 const busy = ref(false), err = ref('')
 const agentId = computed(() => props.project.agent?.id)
+const needUnit = computed(() => !!props.gateway && isModbus(props.buses.find((b) => b.code === bus.value)?.driver))
 
 const brands = computed(() => {
   const m = new Map(); for (const x of models.value) m.set(String(x.brand_id), x.brand_name); return [...m].map(([id, n]) => ({ id, name: n }))
 })
 const modelOpts = computed(() => models.value.filter((x) => String(x.brand_id) === brand.value))
-const chosen = computed(() => modelOpts.value.find((x) => String(x.id) === model.value))
-const ready = computed(() => code.value.trim() && name.value.trim() && (mode.value === 'library' ? asset.value : model.value) && (!props.gateway || (bus.value && unit.value !== '')))
+const chosen = computed(() => models.value.find((x) => String(x.id) === model.value))
+const modelsMore = computed(() => modelsTotal.value > models.value.length)
+const assetsMore = computed(() => assetsTotal.value > assets.value.length)
+const ready = computed(() => code.value.trim() && name.value.trim() && (mode.value === 'library' ? asset.value : model.value) && (!props.gateway || (bus.value && (!needUnit.value || unit.value !== ''))))
+
+// 名称自动带出：用户没手改过（空，或还是上次自动填的）就跟着型号 / SN 反查走
+function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
+
+// 级联请求只认最新一次：换类别 / 型号 / 搜索词时旧响应丢弃
+const fetchModels = latestOnly((category, q) => api.models({ category, ...(q ? { q } : {}), page_size: MODEL_N }))
+const fetchAssets = latestOnly((model_id, q) => api.assets({ model_id, status: 'allocated', agent_id: agentId.value, ...(q ? { q } : {}), page_size: ASSET_N }))
+async function loadModels() {
+  const c = cat.value; if (!c) { models.value = []; modelsTotal.value = 0; return }
+  const r = await fetchModels(c, modelQ.value.trim()); if (r === STALE) return
+  models.value = r.items; modelsTotal.value = r.total ?? r.items.length
+}
+async function loadAssets() {
+  const m = model.value; if (!m || mode.value !== 'library') { assets.value = []; assetsTotal.value = 0; return }
+  const r = await fetchAssets(+m, assetQ.value.trim()); if (r === STALE) return
+  assets.value = r.items; assetsTotal.value = r.total ?? r.items.length
+}
+let tq = 0
+const debounced = (fn) => () => { clearTimeout(tq); tq = setTimeout(fn, 300) }
 
 watch(open, async (o) => {
   if (!o) return
-  [cat, brand, model, asset, sn, snMsg, code, name, unit, custSn, err].forEach((r) => (r.value = ''))
+  [cat, brand, model, asset, sn, snMsg, code, name, unit, custSn, err, modelQ, assetQ, autoName].forEach((r) => (r.value = '')); cands.value = []
   bus.value = props.buses[0]?.code || ''
   if (!cats.value.length) cats.value = (await api.modelCategories().catch(() => [])).filter((c) => c.status !== 'disabled')
 })
-watch(cat, async (c) => { if (filling.value) return; brand.value = ''; models.value = c ? (await api.models({ category: c, page_size: 100 })).items : [] })
+watch(cat, () => { if (filling.value) return; brand.value = ''; modelQ.value = ''; loadModels() })
+watch(modelQ, debounced(() => { if (!filling.value) loadModels() }))
 watch(brand, () => { if (!filling.value) model.value = '' })
-watch([model, mode], async ([m]) => {
-  if (!filling.value) asset.value = ''
-  assets.value = m && mode.value === 'library' ? (await api.assets({ model_id: m, status: 'allocated', agent_id: agentId.value, page_size: 50 })).items : []
-  if (chosen.value && !name.value) name.value = chosen.value.name
+watch([model, mode], async () => {
+  if (filling.value) return
+  asset.value = ''; assetQ.value = ''
+  if (chosen.value) autoFill(chosen.value.name)
+  await loadAssets()
 })
+watch(assetQ, debounced(() => { if (!filling.value) loadAssets() }))
 
-// SN 反查：只认已分配给本项目代理商的；查到就把四级都填上
+async function fill(a) {
+  filling.value = true; cands.value = []
+  try {
+    cat.value = a.category.code; modelQ.value = ''; assetQ.value = ''
+    const ms = await fetchModels(a.category.code, ''); if (ms === STALE) return
+    models.value = ms.items; modelsTotal.value = ms.total ?? ms.items.length
+    if (!ms.items.some((x) => x.id === a.model.id)) models.value = [...ms.items, { id: a.model.id, brand_id: a.brand.id, brand_name: a.brand.name, model_no: a.model.model_no, name: a.model.name }]
+    brand.value = String(a.brand.id); model.value = String(a.model.id)
+    const as = await fetchAssets(a.model.id, ''); if (as === STALE) return
+    assets.value = as.items.some((x) => x.id === a.id) ? as.items : [a, ...as.items]; assetsTotal.value = as.total ?? as.items.length
+    asset.value = String(a.id); autoFill(a.model.name)
+    snMsg.value = `已定位：${a.category.name} · ${a.brand.name} · ${a.model.model_no}`
+  } finally { setTimeout(() => (filling.value = false)) }
+}
+
+// SN 反查：只认已分配给本项目代理商的；SN / 资产编码精确匹配才自动填，否则列候选让人挑
 async function lookup() {
   const k = sn.value.trim(); if (!k) return
-  snBusy.value = true; snMsg.value = ''
+  snBusy.value = true; snMsg.value = ''; cands.value = []
   try {
-    const r = (await api.assets({ q: k, agent_id: agentId.value, page_size: 5 })).items
-    const a = r.find((x) => x.status === 'allocated')
-    if (!a) { snMsg.value = r.length ? `找到 ${r[0].sn}，但状态不是「已分配」，不能配入` : '本代理商名下没有这个 SN'; return }
-    filling.value = true
-    cat.value = a.category.code
-    models.value = (await api.models({ category: a.category.code, page_size: 100 })).items
-    brand.value = String(a.brand.id); model.value = String(a.model.id)
-    assets.value = (await api.assets({ model_id: a.model.id, status: 'allocated', agent_id: agentId.value, page_size: 50 })).items
-    asset.value = String(a.id); name.value = name.value || a.model.name
-    snMsg.value = `已定位：${a.category.name} · ${a.brand.name} · ${a.model.model_no}`
-  } catch (e) { snMsg.value = errText(e) } finally { snBusy.value = false; setTimeout(() => (filling.value = false)) }
+    const r = (await api.assets({ q: k, agent_id: agentId.value, page_size: 20 })).items
+    const { hit, candidates } = matchSn(r, k)
+    if (hit) { if (hit.status !== 'allocated') snMsg.value = `找到 ${hit.sn}，但状态不是「已分配」，不能配入`; else await fill(hit); return }
+    if (!candidates.length) { snMsg.value = '本代理商名下没有这个 SN'; return }
+    cands.value = candidates; snMsg.value = `没有完全一致的 SN，找到 ${candidates.length} 个相近的，点一个选用`
+  } catch (e) { snMsg.value = errText(e) } finally { snBusy.value = false }
 }
 
 async function save() {
   busy.value = true; err.value = ''
-  const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, conn: { unit_id: +unit.value } } : {}),
+  const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(needUnit.value ? { conn: { unit_id: +unit.value } } : {}) } : {}),
     ...(mode.value === 'library' ? { asset_id: +asset.value } : { customer: { model_id: +model.value, sn: custSn.value.trim() || null } }) }
   try { const d = await api.assignDevice(props.project.id, body); emit('saved', d); open.value = false } catch (e) { err.value = errText(e) } finally { busy.value = false }
 }
@@ -84,6 +120,10 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
         <Button type="submit" variant="outline" :disabled="snBusy || !sn.trim()" data-testid="sn-lookup"><Search />查找</Button>
       </form>
       <p v-if="snMsg" class="-mt-2 text-xs text-muted-foreground" data-testid="sn-msg">{{ snMsg }}</p>
+      <ul v-if="cands.length" class="-mt-1 flex max-h-40 flex-col overflow-y-auto rounded-md border text-sm" data-testid="sn-cands">
+        <li v-for="a in cands" :key="a.id"><button type="button" class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50" :disabled="a.status !== 'allocated'" data-testid="sn-cand" @click="fill(a)">
+          <span class="truncate font-mono text-xs">{{ a.sn }}</span><span class="truncate text-xs text-muted-foreground">{{ a.model?.model_no }} · {{ a.asset_code }}</span><span v-if="a.status !== 'allocated'" class="ml-auto shrink-0 text-xs text-muted-foreground">未分配</span></button></li>
+      </ul>
 
       <div class="grid gap-3 sm:grid-cols-2">
         <div><span :class="label">类别</span>
@@ -94,10 +134,14 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
             <SelectContent><SelectItem v-for="b in brands" :key="b.id" :value="b.id">{{ b.name }}</SelectItem></SelectContent></Select></div>
         <div><span :class="label">型号</span>
           <Select v-model="model" :disabled="!brand"><SelectTrigger class="w-full" data-testid="pick-model"><SelectValue placeholder="选型号" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="m in modelOpts" :key="m.id" :value="String(m.id)">{{ m.model_no }} · {{ m.name }}</SelectItem></SelectContent></Select></div>
+            <SelectContent><SelectItem v-for="m in modelOpts" :key="m.id" :value="String(m.id)">{{ m.model_no }} · {{ m.name }}</SelectItem></SelectContent></Select>
+          <Input v-if="cat && (modelsMore || modelQ)" v-model="modelQ" class="mt-1.5 h-8 text-xs" placeholder="搜型号、名称、品牌" aria-label="搜索型号" data-testid="model-q" />
+          <p v-if="modelsMore" class="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="models-more">型号太多（共 {{ modelsTotal }} 个，只列前 {{ models.length }} 个），输入关键词缩小范围</p></div>
         <div v-if="mode === 'library'"><span :class="label">具体设备（本代理商已分配）</span>
           <Select v-model="asset" :disabled="!model"><SelectTrigger class="w-full" data-testid="pick-asset"><SelectValue :placeholder="model && !assets.length ? '没有已分配的设备' : '选设备'" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)"><span class="font-mono">{{ a.sn }}</span><span class="text-muted-foreground"> · {{ a.asset_code }}</span></SelectItem></SelectContent></Select></div>
+            <SelectContent><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)"><span class="font-mono">{{ a.sn }}</span><span class="text-muted-foreground"> · {{ a.asset_code }}</span></SelectItem></SelectContent></Select>
+          <Input v-if="model && (assetsMore || assetQ)" v-model="assetQ" class="mt-1.5 h-8 font-mono text-xs" placeholder="搜 SN 或资产编码" aria-label="搜索设备" data-testid="asset-q" />
+          <p v-if="assetsMore" class="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="assets-more">设备太多（共 {{ assetsTotal }} 台，只列前 {{ assets.length }} 台），输入 SN 缩小范围</p></div>
         <div v-else><span :class="label">SN（选填）</span><Input v-model="custSn" class="font-mono" placeholder="铭牌上的 SN" /></div>
       </div>
 
@@ -108,7 +152,7 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
           <div><span :class="label">总线（{{ gateway }}）</span>
             <Select v-model="bus"><SelectTrigger class="w-full" data-testid="pick-bus"><SelectValue placeholder="选总线" /></SelectTrigger>
               <SelectContent><SelectItem v-for="b in buses" :key="b.code" :value="b.code">{{ b.code }} · {{ DRIVER[b.driver] || b.driver }}</SelectItem></SelectContent></Select></div>
-          <div><span :class="label">从站地址 unit_id</span><Input v-model="unit" type="number" min="1" max="247" class="tabular-nums" placeholder="1–247" data-testid="dev-unit" /></div>
+          <div v-if="needUnit"><span :class="label">从站地址 unit_id</span><Input v-model="unit" type="number" min="1" max="247" class="tabular-nums" placeholder="1–247" data-testid="dev-unit" /></div>
         </template>
       </div>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="add-error">{{ err }}</p>

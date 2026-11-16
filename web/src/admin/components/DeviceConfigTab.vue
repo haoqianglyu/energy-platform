@@ -11,12 +11,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Checkbox } from '@/components/ui/checkbox'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, isModbus, hasCt, ctError } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -28,15 +29,20 @@ const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: 
   fetch: (q) => (q.gateway_id ? api.configDevices(props.project.id, q) : empty()) })
 const vers = useServerList({ mode: 'page', pageSize: 5, filters: { gw: '' }, fetch: ({ gw, ...q }) => (gw ? api.gatewayConfigs(gw, q) : empty()) })
 
+// 切网关时旧网关的在途响应不能盖掉新网关（只认最新一次请求）
+const fetchCfg = latestOnly((g) => api.gatewayConfig(g).then((r) => ({ r }), (e) => ({ e })))
 async function loadCfg() {
-  try { cfg.value = await api.gatewayConfig(gid.value); err.value = '' } catch (e) { if (e.status === 404) off.value = true; else err.value = errText(e) }
+  const g = gid.value, x = await fetchCfg(g)
+  if (x === STALE || g !== gid.value) return false
+  if (x.e) { if (x.e.status === 404) off.value = true; else err.value = errText(x.e); return false }
+  cfg.value = x.r; err.value = ''; return true
 }
 watch(() => props.project.id, async (sid) => {
   gws.value = null; off.value = false
   try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = [] }
   gid.value = gws.value[0]?.id || ''
 }, { immediate: true })
-watch(gid, async (g) => { cfg.value = null; if (!g) return; await loadCfg(); devs.filters.gateway_id = g; vers.filters.gw = g })
+watch(gid, async (g) => { cfg.value = null; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
 const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')
 const day = (t) => (t ? t.replace('T', ' ').slice(0, 16) : '—')
@@ -44,20 +50,32 @@ const day = (t) => (t ? t.replace('T', ' ').slice(0, 16) : '—')
 // ---- 添加 ----
 const adding = ref(false)
 // ---- 点表覆盖 ----
-const edit = ref(null), points = ref([]), form = ref({}), eBusy = ref(false), eErr = ref('')
+const edit = ref(null), points = ref([]), form = ref({}), eBusy = ref(false), eErr = ref(''), eLoading = ref(false), eContent = ref(null)
+const busDriver = (d) => cfg.value?.buses?.find((b) => b.code === d?.bus)?.driver
+const eModbus = computed(() => !!edit.value?.bus && isModbus(busDriver(edit.value)))
+const eCt = computed(() => !!edit.value && hasCt(edit.value, eContent.value))
+const ctErr = computed(() => (eCt.value ? ctError(form.value.ct_ratio) : ''))
+const fetchModel = latestOnly((id) => api.model(id))
+let eSeq = 0   // 连开两台设备时，前一台的点表晚到不能填进后一台的表单
 async function openEdit(d) {
-  eErr.value = ''; points.value = []
+  const my = ++eSeq
+  eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
   form.value = { unit_id: d.conn?.unit_id ?? '', ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
   edit.value = d
   try {
-    const m = d.model_id ? await api.model(d.model_id) : null, pf = m?.profiles?.find((x) => x.id === d.profile_id)
+    const m = d.model_id ? await fetchModel(d.model_id) : null
+    if (m === STALE || my !== eSeq) return
+    const pf = m?.profiles?.find((x) => x.id === d.profile_id)
+    eContent.value = pf?.content || null
     points.value = pf?.content?.points || []
     for (const p of points.value) { const o = d.overrides?.points?.[p.key] || {}; form.value.points[p.key] = { scale: o.scale ?? '', interval_s: o.interval_s ?? '', disabled: !!o.disabled } }
-  } catch (e) { eErr.value = errText(e) }
+    eLoading.value = false
+  } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
 async function saveEdit() {
+  if (eLoading.value || ctErr.value) return
   eBusy.value = true; eErr.value = ''
-  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value), ...(d.bus ? { conn: { ...d.conn, unit_id: +form.value.unit_id } } : {}) }
+  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eModbus.value ? { conn: { ...d.conn, unit_id: +form.value.unit_id } } : {}) }
   try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${d.code} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
 }
 // ---- 提交 ----
@@ -144,23 +162,22 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <section class="flex flex-col gap-2" data-testid="versions">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-sm font-medium">配置版本</h3>
-          <span class="text-xs text-muted-foreground">勾两版对比；下发在后续版本上线</span>
+          <span class="text-xs text-muted-foreground">下发在后续版本上线</span>
           <Button size="sm" variant="outline" class="ml-auto" :disabled="pick.length !== 2 || dBusy" data-testid="compare" @click="compare(...pick)"><GitCompare />对比所选</Button>
         </div>
         <div class="overflow-x-auto rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead class="w-px" /><TableHead>版本</TableHead><TableHead>哈希</TableHead><TableHead>说明</TableHead><TableHead>提交人</TableHead><TableHead>时间</TableHead><TableHead>状态</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead class="w-px whitespace-nowrap text-xs" data-testid="pick-hint">勾两版对比</TableHead><TableHead>版本</TableHead><TableHead>哈希</TableHead><TableHead>说明</TableHead><TableHead>提交人</TableHead><TableHead>时间</TableHead></TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="v in vers.items" :key="v.id" :data-seq="v.seq">
-                <TableCell><input type="checkbox" class="size-4 accent-primary" :checked="pick.includes(v.seq)" :aria-label="`选第 ${v.seq} 版`" @change="togglePick(v.seq)" /></TableCell>
-                <TableCell class="tabular-nums">第 {{ v.seq }} 版</TableCell>
+                <TableCell class="text-center"><Checkbox :model-value="pick.includes(v.seq)" :aria-label="`选第 ${v.seq} 版`" data-testid="ver-pick" @update:model-value="togglePick(v.seq)" /></TableCell>
+                <TableCell class="whitespace-nowrap tabular-nums">第 {{ v.seq }} 版<Badge v-if="v.id === cfg?.latest?.id" class="ml-2" data-testid="ver-latest">最新</Badge></TableCell>
                 <TableCell class="font-mono text-xs">{{ v.cfg_version }}</TableCell>
                 <TableCell class="max-w-56 truncate">{{ v.note || '—' }}</TableCell>
                 <TableCell class="whitespace-nowrap">{{ v.created_by || '—' }}</TableCell>
                 <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(v.created_at) }}</TableCell>
-                <TableCell><Badge variant="outline" class="gap-1.5" data-testid="ver-status"><span class="size-1.5 rounded-full" :class="v.id === cfg?.latest?.id ? 'bg-primary' : 'bg-muted-foreground/50'" />已提交</Badge></TableCell>
               </TableRow>
-              <TableRow v-if="vers.loaded && !vers.items.length"><TableCell colspan="7" class="py-8 text-center text-sm text-muted-foreground">还没有提交过版本</TableCell></TableRow>
+              <TableRow v-if="vers.loaded && !vers.items.length"><TableCell colspan="6" class="py-8 text-center text-sm text-muted-foreground">还没有提交过版本</TableCell></TableRow>
             </TableBody>
           </Table>
         </div>
@@ -174,12 +191,14 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
         <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label v-if="edit?.bus" class="text-xs text-muted-foreground">从站地址 unit_id<Input v-model="form.unit_id" type="number" class="mt-1.5 tabular-nums" /></label>
-          <label class="text-xs text-muted-foreground">CT 变比<Input v-model="form.ct_ratio" type="number" min="1" class="mt-1.5 tabular-nums" placeholder="不覆盖" data-testid="ct-input" /></label>
+          <label v-if="eModbus" class="text-xs text-muted-foreground">从站地址 unit_id<Input v-model="form.unit_id" type="number" class="mt-1.5 tabular-nums" /></label>
+          <label v-if="eCt" class="text-xs text-muted-foreground">CT 变比<Input v-model="form.ct_ratio" type="number" min="0" step="any" class="mt-1.5 tabular-nums" placeholder="不覆盖" data-testid="ct-input" :aria-invalid="!!ctErr" />
+            <span v-if="ctErr" class="mt-1 block text-destructive" data-testid="ct-error">{{ ctErr }}</span></label>
           <label class="text-xs text-muted-foreground">字节序
             <Select v-model="form.byte_order"><SelectTrigger class="mt-1.5 w-full"><SelectValue placeholder="按点表" /></SelectTrigger>
               <SelectContent><SelectItem v-for="o in ['ABCD', 'CDAB', 'BADC', 'DCBA']" :key="o" :value="o">{{ o }}</SelectItem></SelectContent></Select></label>
         </div>
+        <Skeleton v-if="eLoading && !eErr" class="h-24 w-full" data-testid="points-loading" />
         <div v-if="points.length" class="overflow-x-auto rounded-md border">
           <Table>
             <TableHeader><TableRow><TableHead>测点</TableHead><TableHead>单位</TableHead><TableHead>点表倍率</TableHead><TableHead>覆盖倍率</TableHead><TableHead>周期 s</TableHead><TableHead>停采</TableHead></TableRow></TableHeader>
@@ -195,7 +214,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
           </Table>
         </div>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || !!ctErr" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 
