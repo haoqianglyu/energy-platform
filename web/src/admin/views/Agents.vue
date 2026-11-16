@@ -142,7 +142,7 @@ async function doStatus(confirm) {
                 <span class="flex size-8 shrink-0 items-center justify-center rounded-md text-sm font-medium" :class="a.is_direct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'">{{ a.name.slice(0, 1) }}</span>
                 <div class="min-w-0">
                   <div class="flex items-center gap-2 font-medium">{{ a.name }}<Badge v-if="a.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></div>
-                  <div class="text-xs text-muted-foreground">{{ a.contact_name ? `${a.contact_name} · ${mask(a.contact_phone)}` : a.code }}</div>
+                  <div v-if="a.contact_name" class="text-xs text-muted-foreground">{{ a.contact_name }} · {{ mask(a.contact_phone) }}</div>
                 </div>
               </div>
             </TableCell>

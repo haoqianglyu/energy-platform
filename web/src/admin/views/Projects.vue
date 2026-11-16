@@ -125,7 +125,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="cols"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="p in filtered" v-else :key="p.id" class="cursor-pointer" :data-testid="`project-row-${p.code}`" @click="router.push(`/projects/${p.id}`)">
-            <TableCell><div class="font-medium">{{ p.name }}</div><div class="font-mono text-xs text-muted-foreground">{{ p.code }}</div></TableCell>
+            <TableCell><div class="font-medium">{{ p.name }}</div></TableCell>
             <TableCell><div class="max-w-64 truncate">{{ p.tenant.name }}</div><div class="max-w-64 truncate text-xs text-muted-foreground">{{ p.address }}</div></TableCell>
             <TableCell v-if="!agentSide" class="whitespace-nowrap">
               <span class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></span>

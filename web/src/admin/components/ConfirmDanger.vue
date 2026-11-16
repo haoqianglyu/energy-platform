@@ -4,6 +4,7 @@ import { ref, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import CopyCode from './CopyCode.vue'
 
 const props = defineProps({ open: Boolean, title: String, description: String, expect: { type: String, required: true },
   expectLabel: { type: String, default: '编码' }, confirmText: { type: String, default: '确认' }, busy: Boolean, error: String, blocked: Boolean })
@@ -21,7 +22,7 @@ watch(() => props.open, (o) => { if (o) typed.value = '' })
       </DialogHeader>
       <div class="flex flex-col gap-2 text-sm">
         <slot />
-        <label for="confirm-input">请输入{{ expectLabel }} <code class="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ expect }}</code> 以确认</label>
+        <div class="flex flex-wrap items-center gap-x-1 gap-y-1"><label for="confirm-input">请输入{{ expectLabel }}</label><span class="inline-flex items-center gap-0.5 rounded bg-muted py-0.5 pl-1.5 pr-0.5"><code class="font-mono text-foreground" data-testid="confirm-expect">{{ expect }}</code><CopyCode :value="expect" :label="expectLabel" /></span><span>以确认</span></div>
         <Input id="confirm-input" v-model="typed" autocomplete="off" :placeholder="expect" @keydown.enter="typed === expect && !busy && emit('confirm', typed)" />
         <p v-if="error" class="text-destructive">{{ error }}</p>
       </div>

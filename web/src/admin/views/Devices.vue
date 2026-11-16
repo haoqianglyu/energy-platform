@@ -81,7 +81,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
       <div v-for="d in shown" v-else :key="d.id" class="flex flex-col gap-1 p-4 text-sm">
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ d.name }}</span><span class="shrink-0 text-xs text-muted-foreground">{{ d.kind_name }}</span></div>
         <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.model || '型号未填' }}</div>
-        <div class="text-xs text-muted-foreground"><span class="font-mono">{{ d.code }}</span> · 网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
+        <div class="text-xs text-muted-foreground">网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
         <div class="flex items-center justify-between text-xs text-muted-foreground">
           <span>{{ d.points ? `${d.points} 个测点` : '无测点' }}</span>
           <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" />{{ lastText(d) }}</span>
@@ -101,7 +101,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="d in shown" v-else :key="d.id" :data-testid="`device-row-${d.project.code}-${d.code}`">
-            <TableCell><div class="font-medium">{{ d.name }}</div><div class="font-mono text-xs text-muted-foreground">{{ d.code }}</div></TableCell>
+            <TableCell><div class="font-medium">{{ d.name }}</div></TableCell>
             <TableCell class="whitespace-nowrap">{{ d.kind_name }}</TableCell>
             <TableCell class="whitespace-nowrap text-muted-foreground">{{ d.model || '—' }}</TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click="router.push(`/projects/${d.project.id}`)">{{ d.project.name }}</button></TableCell>
