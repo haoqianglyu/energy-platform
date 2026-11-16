@@ -13,6 +13,15 @@ export const STATUS_FILTERS = [['', '全部'], ['in_stock', '在库'], ['allocat
 export const runState = (a) => (a.online === true ? 'on' : a.online === false ? 'off' : 'na')
 export const RUN = { on: ['在线', 'bg-[var(--ui-success)]'], off: ['离线', 'bg-destructive'], na: ['—', 'bg-muted-foreground/40'] }
 
+/** 迁移回填的设备挂在「未登记」品牌下（registry.py _draft_model），型号号是「未登记网关」这类占位：
+ *  列表上不显示占位型号号，主行写类别名、副行写「型号未登记」 */
+export const PLACEHOLDER_BRAND = '未登记'
+export function modelLabel(a) {
+  const cat = a?.category?.name || ''
+  if (a?.brand?.name === PLACEHOLDER_BRAND) return { main: cat || '未登记设备', sub: '型号未登记', title: '迁移回填的设备，品牌和型号还没登记，可在编辑里补录', placeholder: true }
+  return { main: `${a?.brand?.name ?? ''} ${a?.model?.model_no ?? ''}`.trim(), sub: cat, title: '', placeholder: false }
+}
+
 // ---------- 导入文件 ----------
 export const MAX_IMPORT = 2000
 /** 表头 → 接口字段。中文、英文都认，忽略大小写和空格 */

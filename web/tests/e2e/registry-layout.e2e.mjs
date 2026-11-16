@@ -1,0 +1,95 @@
+// 端到端：设备库切 8 个状态标签，页面宽度不变、没有横向溢出（回归 ui/registry-layout：长 SN / 型号 / 项目名不换行把 flex 容器撑宽，右边被裁）。
+// 同时检查型号库、设备台账、网关状态、运营概览没有横向溢出。只读，不提交任何写操作。不在 CI 跑，发版前后手动跑：
+//   BASE=https://controliot.cosyhome.com.cn ADMIN_USER=admin ADMIN_PW=... PLAYWRIGHT=/path/to/node_modules/playwright [LOCAL_DIST=web/dist] [SHOTS=/tmp/shots] node tests/e2e/registry-layout.e2e.mjs
+// 组合：1280 / 1440 / 1920 × 侧栏展开 / 折叠 × 浅 / 暖 / 深，外加 390 手机；失败时退出码 1。
+import { createRequire } from 'node:module'
+import { readFile, mkdir } from 'node:fs/promises'
+import { join, extname } from 'node:path'
+const require = createRequire(import.meta.url)
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright')
+const BASE = process.env.BASE || 'http://localhost:4173'
+const SHOTS = process.env.SHOTS || ''
+const TABS = ['all', 'in_stock', 'allocated', 'installed', 'online', 'offline', 'repair', 'scrapped']
+const PAGES = ['/models', '/devices', '/gateways', '/overview']
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+let failed = 0
+const fail = (m) => { failed++; console.log('FAIL ' + m) }
+
+// LOCAL_DIST：前端用本地构建、接口仍走 BASE，发版前就能在真实数据上验证
+async function localDist(ctx) {
+  if (!process.env.LOCAL_DIST) return
+  const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' }
+  await ctx.route((u) => u.origin === new URL(BASE).origin && !u.pathname.startsWith('/api/'), async (r) => {
+    const u = new URL(r.request().url()), file = u.pathname.startsWith('/assets/') || u.pathname.startsWith('/fonts/') ? u.pathname : (extname(u.pathname) ? u.pathname : '/admin.html')
+    try { await r.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'text/html', body: await readFile(join(process.env.LOCAL_DIST, file)) }) } catch { await r.fulfill({ status: 404, body: '' }) }
+  })
+}
+// 文档和 <main> 的宽度：scrollWidth > clientWidth 就是有横向溢出
+const widths = (page) => page.evaluate(() => {
+  const d = document.documentElement, m = document.querySelector('main[data-slot=sidebar-inset]') || document.querySelector('main')
+  return { doc: d.scrollWidth, docClient: d.clientWidth, main: m.scrollWidth, mainClient: m.clientWidth }
+})
+const settle = async (page) => { await page.waitForLoadState('networkidle').catch(() => {}); await sleep(350) }
+
+async function main() {
+  const b = await chromium.launch({ channel: process.env.CH || undefined })
+  // 登录一次，存下会话给各组合复用
+  const lc = await b.newContext({ viewport: { width: 1440, height: 900 } }); await localDist(lc)
+  const lp = await lc.newPage()
+  await lp.goto(BASE + '/login'); await lp.waitForSelector('input[type=password]')
+  await lp.locator('input:not([type=password]):not([type=checkbox])').first().fill(process.env.ADMIN_USER || 'admin')
+  await lp.locator('input[type=password]').fill(process.env.ADMIN_PW); await lp.keyboard.press('Enter')
+  await lp.waitForURL((u) => !u.pathname.startsWith('/login'), { timeout: 15000 })
+  const state = await lc.storageState(); await lc.close()
+  if (SHOTS) await mkdir(SHOTS, { recursive: true })
+
+  const combos = []
+  for (const W of [1280, 1440, 1920]) for (const side of ['open', 'collapsed']) for (const theme of ['light', 'warm', 'dark']) combos.push({ W, side, theme })
+  combos.push({ W: 390, side: 'open', theme: 'warm' })
+  for (const { W, side, theme } of combos) {
+    const tag = `${W}-${side}-${theme}`
+    const ctx = await b.newContext({ viewport: { width: W, height: 900 }, storageState: state }); await localDist(ctx)
+    // 新上下文没有登录页写的 sessionStorage 标记，会被当成「关了浏览器」退出登录；补上（同 session.js）
+    await ctx.addInitScript((t) => { try { localStorage.setItem('newco.theme', t); sessionStorage.setItem('newco.admin.alive', '1') } catch {} }, theme)
+    const page = await ctx.newPage()
+    await page.goto(BASE + '/registry'); await page.waitForSelector('[data-testid=registry-page]'); await settle(page)
+    if (side === 'collapsed') { await page.getByTestId('sidebar-trigger').first().click(); await sleep(400) }
+    let ref = null
+    for (const t of TABS) {
+      const tab = page.getByTestId(`st-${t}`)
+      if (!(await tab.count())) continue
+      await tab.click(); await settle(page)
+      const w = await widths(page)
+      if (w.doc > w.docClient) fail(`${tag} 设备库[${t}] 文档横向溢出 ${w.doc}>${w.docClient}`)
+      if (w.main > w.mainClient) fail(`${tag} 设备库[${t}] main 横向溢出 ${w.main}>${w.mainClient}`)
+      if (!ref) ref = w
+      else if (w.doc !== ref.doc || w.main !== ref.main) fail(`${tag} 设备库[${t}] 宽度变了 doc ${ref.doc}→${w.doc} main ${ref.main}→${w.main}`)
+      // 统计卡选中态和标签同步
+      const pressed = await page.locator('[data-testid=asset-counts] [aria-pressed=true]').count()
+      if (pressed > 1) fail(`${tag} 设备库[${t}] 选中了 ${pressed} 张统计卡`)
+      if (SHOTS && (t === 'installed' || (t === 'all' && W !== 1440))) await page.screenshot({ path: join(SHOTS, `registry-${tag}-${t}.png`) })
+    }
+    // 线上复现：直接打开 ?status=offline 与 ?status=online（在线列表 SN、代理商名更长，曾把整页撑宽），两者 scrollWidth 必须一致
+    const byUrl = {}
+    for (const st of ['offline', 'online']) {
+      await page.goto(BASE + '/registry?status=' + st); await page.waitForSelector('[data-testid=registry-page]'); await settle(page)
+      if (side === 'collapsed' && (await page.locator('[data-state=expanded][data-collapsible]').count())) { await page.getByTestId('sidebar-trigger').first().click(); await sleep(400) }
+      byUrl[st] = await widths(page)
+    }
+    if (byUrl.offline.doc !== byUrl.online.doc || byUrl.offline.main !== byUrl.online.main || byUrl.online.doc > byUrl.online.docClient)
+      fail(`${tag} ?status=offline vs online 宽度不同：doc ${byUrl.offline.doc}/${byUrl.online.doc} main ${byUrl.offline.main}/${byUrl.online.main}`)
+    console.log(`ok   ${tag} 设备库 8 个标签 doc=${ref?.doc} main=${ref?.main}`)
+    if (W !== 390 && theme === 'warm') for (const p of PAGES) {
+      await page.goto(BASE + p); await settle(page)
+      if (side === 'collapsed' && (await page.locator('[data-state=expanded][data-collapsible]').count())) { await page.getByTestId('sidebar-trigger').first().click(); await sleep(400) }
+      const w = await widths(page)
+      if (w.doc > w.docClient || w.main > w.mainClient) fail(`${tag} ${p} 横向溢出 doc ${w.doc}/${w.docClient} main ${w.main}/${w.mainClient}`)
+      else console.log(`ok   ${tag} ${p}`)
+    }
+    await ctx.close()
+  }
+  await b.close()
+  console.log(failed ? `\n${failed} 项失败` : '\n全部通过')
+  process.exit(failed ? 1 : 0)
+}
+main().catch((e) => { console.error(e); process.exit(1) })

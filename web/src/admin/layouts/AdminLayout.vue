@@ -23,7 +23,7 @@ const title = computed(() => (parent.value && crumb.value) || route.meta.title |
 <template>
   <SidebarProvider class="ui-scope">
     <AdminSidebar />
-    <SidebarInset>
+    <SidebarInset class="min-w-0">
       <header class="flex h-14 shrink-0 items-center gap-2 border-b px-4">
         <SidebarTrigger class="-ml-1" data-testid="sidebar-trigger" />
         <Separator orientation="vertical" class="mr-2 data-[orientation=vertical]:h-4" />
@@ -42,7 +42,7 @@ const title = computed(() => (parent.value && crumb.value) || route.meta.title |
           <ThemeMenu size="icon-sm" />
         </div>
       </header>
-      <motion.main :key="route.name" class="flex-1 p-4 md:p-6" :initial="{ opacity: 0, y: 4 }" :animate="{ opacity: 1, y: 0 }" :transition="{ duration: 0.18, ease: 'easeOut' }">
+      <motion.main :key="route.name" class="w-full min-w-0 flex-1 p-4 md:p-6" :initial="{ opacity: 0, y: 4 }" :animate="{ opacity: 1, y: 0 }" :transition="{ duration: 0.18, ease: 'easeOut' }">
         <router-view />
       </motion.main>
     </SidebarInset>
