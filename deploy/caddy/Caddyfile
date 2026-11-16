@@ -71,7 +71,7 @@
 	}
 	redir /go/dashboard https://{$SITE_DOMAIN}/ 302
 	@goDash path_regexp goDash ^/go/dashboard/(.*)$
-	redir @goDash https://{$SITE_DOMAIN}/{re.goDash.1} 302
+	redir @goDash https://{$SITE_DOMAIN}/{re.goDash.1}?{query} 302
 	handle /assets/* {
 		root * /srv/dist
 		@exists file

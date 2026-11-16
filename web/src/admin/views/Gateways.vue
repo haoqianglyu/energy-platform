@@ -13,6 +13,8 @@ import FacetFilter from '../components/FacetFilter.vue'
 import { api, errText } from '../api.js'
 import { offline } from '../pending.js'
 import { GW_STATUS, GW_DOT, ago, stamp } from '../ledger.js'
+import GatewayPanel from '../components/drawer/GatewayPanel.vue'
+import { useListDrawer } from '../drawer.js'
 
 const router = useRouter()
 const data = ref(null), loadErr = ref(''), q = ref(''), busy = ref(false), now = ref(Date.now()), st = ref('')
@@ -33,6 +35,8 @@ const filtered = computed(() => {
     && (!fProj.size || fProj.has(g.project.id)) && (!st.value || g.status === st.value))
 })
 const anyFilter = computed(() => q.value || fProj.size || st.value)
+// 点行开右侧抽屉（?open=<网关编号>）；一期没有网关详情页
+const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(filtered, { all: rows })
 const SEG = [['', '全部'], ['offline', '离线'], ['online', '在线'], ['pending', '接入中']]
 const ok = computed(() => data.value && !loadErr.value)   // 加载失败时汇总不显示 0，免得读成「全部在线」
 const n = (k) => (k ? data.value?.counts[k] ?? 0 : data.value?.gateways.length ?? 0)
@@ -81,7 +85,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
 
     <div class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="gw-cards">
       <template v-if="!rows"><div v-for="i in 3" :key="i" class="p-4"><Skeleton class="h-10 w-full" /></div></template>
-      <div v-for="g in filtered" v-else :key="g.id" class="flex flex-col gap-1 p-4 text-sm">
+      <div v-for="g in filtered" v-else :key="g.id" v-bind="rowAttrs(g)" role="button" class="flex cursor-pointer flex-col gap-1 p-4 text-sm hover:bg-muted/50" :data-testid="`gw-card-${g.id}`">
         <div class="flex items-center justify-between gap-3">
           <span class="font-medium">{{ g.name }}</span>
           <Badge variant="outline" class="gap-1.5" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge>
@@ -99,16 +103,17 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell :colspan="5"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="g in filtered" v-else :key="g.id" :data-testid="`gw-row-${g.id}`">
+          <TableRow v-for="g in filtered" v-else :key="g.id" v-bind="rowAttrs(g)" class="cursor-pointer" :data-testid="`gw-row-${g.id}`">
             <TableCell><div class="font-medium">{{ g.name }}</div></TableCell>
-            <TableCell><button type="button" class="text-left hover:underline" @click="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
+            <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
             <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">从未上报</span></TableCell>
-            <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click="router.push({ path: '/devices', query: { gateway: g.id } })">{{ g.devices }}</button></TableCell>
+            <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click.stop="router.push({ path: '/devices', query: { gateway: g.id } })">{{ g.devices }}</button></TableCell>
           </TableRow>
           <TableRow v-if="rows && !filtered.length"><TableCell :colspan="5" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>
+    <GatewayPanel :gateway="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" />
   </div>
 </template>
