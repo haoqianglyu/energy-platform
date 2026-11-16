@@ -54,7 +54,7 @@ a { color: inherit; text-decoration: none; }
 /* ---------- 加色稿组件（docs/design/accent-pass/tokens.md §3）----------
    data-ac = 对象（agent/project/account/device/gateway/alarm）或状态（success/warning/destructive/info/ai）。
    data-ac="none"（如数量为 0 的状态卡）一律退回 muted：图标块灰、圆点灰；统计卡色条保留、同样粗细、退回 border 灰。
-   不带 data-ac 的统计卡（不统计对象或状态，如「测点」）没有色条。不整卡上色、不用渐变。 */
+   测点归设备（obj-device）；不带 data-ac 的统计卡没有色条，子集卡（如「其中跨区」）只把 data-ac 写在 .ac-ico 上：有图标色、无色条。不整卡上色、不用渐变。 */
 [data-ac="agent"] { --ac: var(--ui-obj-agent); --ac-soft: var(--ui-obj-agent-soft); }
 [data-ac="project"] { --ac: var(--ui-obj-project); --ac-soft: var(--ui-obj-project-soft); }
 [data-ac="account"] { --ac: var(--ui-obj-account); --ac-soft: var(--ui-obj-account-soft); }

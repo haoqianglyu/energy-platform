@@ -174,7 +174,7 @@ const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
 // 类别色只点在 KPI 图标上（暖色 / 深色；冷浅色仍是 muted），数字不染色
 // 加色稿 §5：告警 / 在线设备的图标和管理平台同一对象色；告警数字保持正文色，级别看状态徽标
 const KOBJ = { 告警: 'alarm', 在线设备: 'device' }
-const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure' }
+const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure', 冷站综合能效: 'energy', 冷站总功率: 'energy', 冷冻水供水温度: 'pressure', 运行主机: 'load' }
 const ICON = {
   今日用电: Zap, 今日启停: Power, 运行率: Activity, 比功率: Gauge, 加载率: Percent, 在线设备: Server, 告警: TriangleAlert,
   泄漏估算: Droplet, 储气罐压力: Gauge, 冷站综合能效: Gauge, 冷站总功率: Zap, 冷冻水供水温度: Thermometer, 运行主机: Snowflake,
