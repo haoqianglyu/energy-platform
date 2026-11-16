@@ -43,6 +43,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-gateway.txt
+      - name: OpenAPI snapshot up to date (no DB)
+        # 接口文档计划 §8 第 1 道：代码生成的 openapi.json 必须等于仓库里的快照
+        run: python scripts/export-openapi.py --check
       - name: Generate ephemeral DB credentials
         run: |
           for v in CI_PG_PASSWORD INGEST_DB_PASSWORD API_DB_PASSWORD; do

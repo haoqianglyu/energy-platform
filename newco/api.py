@@ -45,6 +45,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin
 from . import diag, license
+from .apidoc import T, operation_id
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
 import psycopg
@@ -76,7 +77,9 @@ async def lifespan(_app):
 
 
 # 公网可访问的验证页，不开 /docs
-app = FastAPI(title="newco api", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+# operationId = 处理函数名（接口文档计划 §4.2）；只影响文档。文档入口三项保持关闭
+app = FastAPI(title="newco api", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None,
+              generate_unique_id_function=operation_id)
 
 
 # =====================================================================
@@ -131,7 +134,7 @@ class LoginBody(BaseModel):
     password: str = Field(min_length=1, max_length=200)
 
 
-@app.post("/api/auth/login")
+@app.post("/api/auth/login", tags=[T.AUTH])
 def login(body: LoginBody, request: Request):
     ip, uname = auth.client_ip(request), body.username.strip()
     keys = (("ip", ip), ("user", uname.lower()))
@@ -177,7 +180,7 @@ def login(body: LoginBody, request: Request):
     return resp
 
 
-@app.post("/api/auth/logout")
+@app.post("/api/auth/logout", tags=[T.AUTH])
 def logout(request: Request):
     token = request.cookies.get(auth.COOKIE)
     if token:
@@ -196,7 +199,7 @@ class PasswordBody(BaseModel):
     new_password: str = Field(min_length=8, max_length=200)
 
 
-@app.post("/api/auth/password")
+@app.post("/api/auth/password", tags=[T.AUTH])
 def change_password(body: PasswordBody, request: Request):
     """本人改密码（旧密码 + 新密码，至少 8 位）。成功后清掉本人的其他会话，当前会话保留。只读演示账号 403。
     旧密码错与登录失败共用限流（按账号）。首登强制改密暂不做（决定 4）。"""
@@ -234,13 +237,13 @@ def change_password(body: PasswordBody, request: Request):
     return {"ok": True, "sessions_revoked": killed}
 
 
-@app.get("/api/auth/me")
+@app.get("/api/auth/me", tags=[T.AUTH])
 def me(request: Request):
     with pool.connection() as c:
         return authz.principal(c, request).me()
 
 
-@app.get("/api/health")
+@app.get("/api/health", tags=[T.SYSTEM])
 def health():
     with pool.connection() as c:
         c.execute("SELECT 1")
@@ -310,7 +313,7 @@ PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.devi
                "WHERE d.station_id = s.id AND p.status = 'active')")
 
 
-@app.get("/api/stations")
+@app.get("/api/stations", tags=[T.STATIONS])
 def stations(request: Request):
     """当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。
 
@@ -378,7 +381,7 @@ def stations(request: Request):
             "tree": tree, "stations": flat, "license_enforced": license.enforce()}
 
 
-@app.get("/api/points")
+@app.get("/api/points", tags=[T.STATIONS])
 def points(st: StationDep):
     with pool.connection() as c:
         rows = c.execute(
@@ -387,7 +390,7 @@ def points(st: StationDep):
     return [{"id": r[0], "device": r[1], "key": r[2], "unit": r[3], "name": r[4], "status": r[5]} for r in rows]
 
 
-@app.get("/api/series")
+@app.get("/api/series", tags=[T.STATIONS])
 def series(st: StationDep, points: str = Query(..., description="逗号分隔的 device:key"),
            minutes: int = Query(10, ge=1, le=60)):
     wanted = [p.strip() for p in points.split(",") if p.strip()]
@@ -410,7 +413,7 @@ def series(st: StationDep, points: str = Query(..., description="逗号分隔的
     return {"minutes": minutes, "station_id": st["id"], "series": out}
 
 
-@app.get("/api/latest")
+@app.get("/api/latest", tags=[T.STATIONS])
 def latest(st: StationDep):
     with pool.connection() as c:
         rows = c.execute(
@@ -453,7 +456,7 @@ def _bucket_s(minutes: int) -> int:
     return 1 if minutes <= 10 else 2 if minutes <= 60 else 60
 
 
-@app.get("/api/points/{point_id}/series")
+@app.get("/api/points/{point_id}/series", tags=[T.STATIONS])
 def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440), since: int | None = None):
     with pool.connection() as c:
         if point_id in SITE_POINTS:
@@ -704,7 +707,7 @@ def _hourly_trend(station_id: int, meta: dict, tz, hours: int = 12) -> dict:
     return {"hours": pts, "note": "每小时（诊断小时聚合，最后一点为当前小时，未满）"}
 
 
-@app.get("/api/overview")
+@app.get("/api/overview", tags=[T.OVERVIEW])
 def overview(st: StationDep):
     if _scene(st):   # 场景模块站（冷站）：KPI / 工况 / 诊断发现由场景配置驱动
         return _scene_overview(st)
@@ -847,7 +850,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
         "rule": r[7], "subject": r[8]} for r in rows]}
 
 
-@app.post("/api/alarms/{alarm_id}/ack")
+@app.post("/api/alarms/{alarm_id}/ack", tags=[T.ALARMS])
 def ack_alarm(alarm_id: int, request: Request):
     """确认告警（幂等：已确认的返回原确认时间和确认人）。告警所在站不在管辖范围 → 403；viewer 不能确认 → 403。"""
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
@@ -906,7 +909,7 @@ def _twin_layout(st: dict) -> dict:
     return lay
 
 
-@app.get("/api/admin/model-library")
+@app.get("/api/admin/model-library", tags=[T.DEVICES])
 def model_library(request: Request):
     """设备模型库页（只给平台管理员）：设备模板清单（模板 → 3D 模型类型 + 默认参数、标准测点）。非管理员 403。"""
     with pool.connection() as c:
@@ -918,7 +921,7 @@ def model_library(request: Request):
 # 代理商管理接口（/api/admin/agents*、/api/admin/audit）在 newco/api_admin.py。
 
 
-@app.get("/api/stations/{station}/twin/layout")
+@app.get("/api/stations/{station}/twin/layout", tags=[T.TWIN])
 def twin_layout(station: str, request: Request):
     st = _twin_station(request, station)
     return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
@@ -927,7 +930,7 @@ def twin_layout(station: str, request: Request):
 # 模拟站（config/stations.yaml + 站点配置 data_source）：前端加常驻「模拟数据」水印，徽标写「模拟·实测通道」
 
 
-@app.get("/api/stations/{station}/twin/live")
+@app.get("/api/stations/{station}/twin/live", tags=[T.TWIN])
 def twin_live(station: str, request: Request):
     """鉴权在前（按用户管辖范围），之后按站缓存 1 s 并合并并发：同站多块屏幕共用一次查询。"""
     st = _twin_station(request, station)
@@ -1134,7 +1137,7 @@ def _realtime(st: dict) -> dict:
     }
 
 
-@app.get("/api/realtime")
+@app.get("/api/realtime", tags=[T.REALTIME])
 def realtime(st: StationDep):
     """实时监控：本站按设备分组的测点最新值 + 数据质量（正常 / 超时 / 断线 / 未接入）+ 越限 + 工况摘要。
     鉴权在前，结果按站缓存 1 s（多块屏幕共用一次查询）。"""
@@ -1281,7 +1284,7 @@ def _parse_range(range_: str | None, start: int | None, end: int | None) -> tupl
     return t0, t1
 
 
-@app.get("/api/history")
+@app.get("/api/history", tags=[T.REALTIME])
 def history(st: StationDep, points: str = Query(..., description="逗号分隔：device:key 或 site:p_total / site:p_tank / site:p_outlet"),
             range: str | None = Query(None, pattern="^(10m|1h|24h|7d|30d)$"),  # noqa: A002
             start: int | None = Query(None, description="ms"), end: int | None = Query(None, description="ms"),
@@ -1302,7 +1305,7 @@ def history(st: StationDep, points: str = Query(..., description="逗号分隔�
             "series": series}
 
 
-@app.get("/api/history/points")
+@app.get("/api/history/points", tags=[T.REALTIME])
 def history_points(st: StationDep):
     """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。"""
     with pool.connection() as c:
@@ -1400,7 +1403,7 @@ ALARM_COLS = ("SELECT a.id, a.station_id, a.rule, a.subject, a.severity, a.title
               "a.ended_at, a.acked_at, a.acked_by, a.updated_at FROM alarm a ")
 
 
-@app.get("/api/alarms")
+@app.get("/api/alarms", tags=[T.ALARMS])
 def alarms(request: Request, station_id: str | None = Query(None, description="站 id / code，或 all = 全部可见站"),
            station: str | None = None,
            status: str = Query("active", pattern="^(active|history|all|unacked)$"),
@@ -1454,7 +1457,7 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
             "items": [_alarm_json(r, tz, names, rules_by, roles) for r in rows]}
 
 
-@app.get("/api/alarms/{alarm_id}")
+@app.get("/api/alarms/{alarm_id}", tags=[T.ALARMS])
 def alarm_detail(alarm_id: int, request: Request):
     """告警详情 + 触发前后曲线（开始前 30 min 到 恢复后 10 min / 现在；至少开始后 30 min）。越权 403。"""
     with pool.connection() as c:
@@ -1495,7 +1498,7 @@ class AckBody(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=200)
 
 
-@app.post("/api/alarms/ack")
+@app.post("/api/alarms/ack", tags=[T.ALARMS])
 def ack_many(body: AckBody, request: Request):
     """批量确认：逐条按管辖范围 / 角色校验，越权或 viewer 的条目跳过并列在 skipped。"""
     done, skipped = [], []
