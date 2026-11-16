@@ -4,7 +4,7 @@
 // 不引 three.js，首屏只有这一张图。右侧是共用表单。
 import { ref, computed, nextTick, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Eye, EyeOff, ArrowUpRight, CircleAlert, ClockAlert, Sun, Moon } from '@lucide/vue'
+import { Eye, EyeOff, ArrowUpRight, CircleAlert, ClockAlert } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import logo from '@/assets/brand/v2-small.svg?url'
@@ -69,7 +69,7 @@ async function submit() {
           <span class="text-[17px] font-semibold tracking-[.02em]">刻度云</span>
           <span class="border-l border-border pl-2.5 text-sm leading-none text-muted-foreground">管理平台</span>
         </div>
-        <div class="al-m-only"><ThemeSeg /></div>
+        <div class="al-m-only"><ThemeSeg class="al-seg" compact /></div>
       </div>
       <p class="al-line text-[15px] text-muted-foreground"><b class="text-primary">让每一度电都算得清</b><span>项目、账号与设备在这里管理。</span></p>
       <div class="al-scene" aria-hidden="true">
@@ -79,7 +79,7 @@ async function submit() {
     </section>
 
     <section class="al-panel border-border bg-card text-card-foreground">
-      <div class="al-top"><ThemeSeg /></div>
+      <div class="al-top"><ThemeSeg class="al-seg" /></div>
       <main class="al-main">
         <form class="w-full" novalidate @submit.prevent="submit">
           <h1 class="text-[22px] font-semibold leading-[1.3] tracking-[.01em]">登录管理平台</h1>

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watch, ref } from 'vue'
+import { computed, watch, ref, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, X, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
@@ -26,15 +26,19 @@ const route = useRoute(), router = useRouter()
 const { isMobile, setOpenMobile, state } = useSidebar()
 // 菜单分组可各自折叠（含当前页所在的组），状态记在 localStorage；侧栏收成图标栏时全部展开（只剩图标）
 // 当前组被折叠：组标题高亮并带上当前页名；跳到新页面时目标页所在的组自动展开
-const folded = ref(loadFolded(globalThis.localStorage))
+// 禁用存储的浏览器里读 localStorage 本身就会抛 SecurityError，取 storage 也放进保护
+const store = () => { try { return globalThis.localStorage } catch { return null } }
+const folded = ref(loadFolded(store()))
 const activeName = computed(() => route.meta.nav?.name || route.name)
 const activeItem = (g) => g.items.find((it) => it.name === activeName.value)
-const isOpen = (g) => state.value === 'collapsed' || !folded.value[g.label]
+const iconBar = computed(() => state.value === 'collapsed' && !isMobile.value)   // 手机抽屉里不算图标栏
+const isOpen = (g) => iconBar.value || !folded.value[g.label]
 const showCurrent = (g) => !isOpen(g) && !!activeItem(g)
-function save(next) { folded.value = next; saveFolded(globalThis.localStorage, next) }
+function save(next) { folded.value = next; saveFolded(store(), next) }
 const setFold = (g, open) => save(setOpen(folded.value, g.label, open))
 const groups = computed(() => visibleGroups(me.value))
-watch(activeName, (n) => { const next = unfoldFor(folded.value, groups.value, n); if (next !== folded.value) save(next) })
+// 任何一次跳页（含列表 → 详情、同组内跳转）都检查目标页所在的组
+watch(() => route.fullPath, () => { const next = unfoldFor(folded.value, groups.value, activeName.value); if (next !== folded.value) save(next) })
 watch(() => me.value?.username, () => refreshPending(), { immediate: true })
 const role = computed(() => roleLabel(me.value))
 const scope = computed(() => scopeLabel(me.value))
@@ -43,7 +47,12 @@ const initial = computed(() => (user.value?.username || '?').slice(0, 1).toUpper
 // 左下角「看板平台」卡片可关闭，关闭后记住；用户菜单里的「打开看板」入口一直在
 const CARD_KEY = 'newco.admin.dashCardClosed'
 const cardClosed = ref((() => { try { return localStorage.getItem(CARD_KEY) === '1' } catch { return false } })())
-function closeCard() { cardClosed.value = true; try { localStorage.setItem(CARD_KEY, '1') } catch { /* 隐私模式 */ } }
+function closeCard() {
+  cardClosed.value = true
+  try { localStorage.setItem(CARD_KEY, '1') } catch { /* 隐私模式 */ }
+  // 按钮随卡片移除，焦点交给用户菜单（「打开看板」入口在那里）
+  nextTick(() => document.querySelector('[data-testid=user-menu]')?.focus())
+}
 // 手机抽屉：点了菜单就收起
 watch(() => route.fullPath, () => { if (isMobile.value) setOpenMobile(false) })
 
@@ -78,7 +87,8 @@ async function doLogout() {
         <SidebarGroup :data-testid="`nav-group-${g.label}`">
           <SidebarGroupLabel as-child>
             <CollapsibleTrigger class="group/fold w-full cursor-pointer select-none hover:text-sidebar-foreground data-[current=true]:bg-sidebar-accent data-[current=true]:text-sidebar-accent-foreground"
-                                :data-current="showCurrent(g)" :aria-label="`${g.label}${showCurrent(g) ? `（当前页：${activeItem(g).title}）` : ''}：${isOpen(g) ? '收起' : '展开'}`">
+                                :data-current="showCurrent(g)" :aria-label="`${g.label}${showCurrent(g) ? `（当前页：${activeItem(g).title}）` : ''}`"
+                                :tabindex="iconBar ? -1 : undefined" :aria-hidden="iconBar || undefined">
               <span class="shrink-0" :class="showCurrent(g) && 'font-semibold'">{{ g.label }}</span>
               <span v-if="showCurrent(g)" class="ml-2 inline-flex min-w-0 items-center gap-1.5 font-normal" data-testid="nav-fold-current">
                 <span class="size-1.5 shrink-0 rounded-full bg-sidebar-primary" /><span class="truncate">{{ activeItem(g).title }}</span>

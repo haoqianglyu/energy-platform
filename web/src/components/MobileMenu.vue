@@ -13,7 +13,7 @@ const ROWS = ['站点', '主题', '账号']
   <div class="mmenu">
     <button type="button" class="ui-scope inline-flex size-8 items-center justify-center rounded-md border bg-background text-foreground shadow-xs hover:bg-accent dark:border-input dark:bg-input/30" :aria-expanded="open" aria-label="菜单" @click="open = !open"><Menu class="size-4" aria-hidden="true" /></button>
     <div v-if="open" class="ui-scope absolute right-0 top-[calc(100%+6px)] z-40 flex w-[min(320px,calc(100vw-24px))] flex-col rounded-lg border bg-popover p-2 text-popover-foreground shadow-lg" role="dialog" aria-label="菜单">
-      <div v-for="(r, i) in ROWS" :key="r" :class="['mmenu-row', i && 'border-t']"><small class="text-xs text-muted-foreground">{{ r }}</small><SiteSelector v-if="i === 0" /><ThemeSeg v-else-if="i === 1" /><UserMenu v-else /></div>
+      <div v-for="(r, i) in ROWS" :key="r" :class="['mmenu-row', i && 'border-t']"><small class="text-xs text-muted-foreground">{{ r }}</small><SiteSelector v-if="i === 0" /><ThemeSeg v-else-if="i === 1" class="[&_button]:h-9" /><UserMenu v-else /></div>
     </div>
   </div>
 </template>
