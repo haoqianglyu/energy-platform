@@ -19,7 +19,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "gateways": (R, R, R, R, R, R),
     "audit":    (R, R, R, R, R, R),
     "licenses": (W, R, R, R, R, R),
-    "models":   (R, N, N, N, N, N),
+    "models":   (W, R, N, N, N, N),
     "settings": (W, N, N, N, N, N),
     "account":  (W, W, W, W, W, W),
 }

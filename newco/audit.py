@@ -59,6 +59,10 @@ ACTION_LABELS = {
     "user.create": "新建账号", "user.disable": "停用账号", "user.enable": "启用账号", "user.reset_password": "重置密码",
     "grant.create": "新增授权", "grant.update": "修改授权有效期", "grant.revoke": "撤销授权",
     "tenant.retention": "改数据保留天数", "settings.update": "修改平台设置", "audit.export": "导出操作日志",
+    "model.category_create": "新建设备类别", "model.category_update": "修改设备类别", "model.category_delete": "删除设备类别",
+    "model.brand_create": "新建品牌", "model.brand_update": "修改品牌", "model.brand_delete": "删除品牌",
+    "model.create": "新建型号", "model.update": "修改型号", "model.profile_create": "导入点表草稿",
+    "model.profile_publish": "发布点表版本", "model.profile_retire": "停用点表版本",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",

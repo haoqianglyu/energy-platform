@@ -359,7 +359,7 @@ def _like(prefixes) -> list[str]:
 # 操作日志页的「类别」筛选（第 17 段）：类别 → 动作前缀，服务端固定；未知类别 400。客户侧下拉只给 CUSTOMER_CATEGORIES。
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
                     "agent": ("agent.",), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
-                    "settings": ("settings.",), "audit": ("audit.",)}
+                    "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",)}
 CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "license")
 
 

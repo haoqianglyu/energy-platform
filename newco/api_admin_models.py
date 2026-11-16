@@ -1,0 +1,661 @@
+"""型号库接口（设备与告警管理计划第 1 段，§2.1、§6.2 第一行）。能力表 ADMIN_CAPS["models"]：平台管理员写全部；
+代理商管理员只读，且只看已启用的类别 / 品牌 / 型号和已发布的点表版本（配设备时要选）；客户侧四个角色 403。
+
+GET    /api/admin/models/categories              类别列表
+POST   /api/admin/models/categories              新建类别
+PATCH  /api/admin/models/categories/{code}       改类别；被型号引用（locked）后只能改名称 / 分组 / 排序，改编码等 → 409
+DELETE /api/admin/models/categories/{code}       删类别；locked → 409
+GET    /api/admin/models/brands                  品牌列表
+POST   /api/admin/models/brands                  新建品牌；名称 / 别名和已有品牌撞上 → 409（防「正泰 / CHINT」录成两条）
+PATCH  /api/admin/models/brands/{id}             改品牌；locked 后不能改编码
+DELETE /api/admin/models/brands/{id}             删品牌；locked → 409
+GET    /api/admin/models[?category=&brand_id=&status=]   型号列表
+POST   /api/admin/models                         新建型号（草稿）
+GET    /api/admin/models/{id}                    型号详情 + 点表版本
+PATCH  /api/admin/models/{id}                    改型号；有已发布点表后不能改类别 / 品牌 / 型号字符串
+POST   /api/admin/models/{id}/profiles           导入点表（JSON）→ 新草稿版本，返回校验结果
+POST   /api/admin/models/profiles/{id}/publish   发布；校验不过 → 422 并列出问题；发布后内容不可改（库层触发器兜底）
+POST   /api/admin/models/profiles/{id}/retire    停用一个已发布版本（已钉住它的设备不受影响）
+"""
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Path, Query, Request
+from psycopg import errors as pg_errors
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+from . import api as A
+from . import authz, registry
+from .apidoc import T, perm
+from .audit import audit
+from .errors import ApiError
+
+router = APIRouter()
+FEATURE = "models"
+RATE = "无单独限流（走全局会话鉴权）。"
+CAT_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+BRAND_RE = re.compile(r"^[a-z][a-z0-9_-]{1,39}$")
+
+
+def _F(desc: str, **kw):
+    return Field(description=desc, **kw)
+
+
+def _doc(write: bool = False) -> dict:
+    return {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+
+
+def _errs(*extra: tuple[int, str]) -> dict:
+    out = {401: {"description": "未登录或会话过期"},
+           403: {"description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"}}
+    out.update({c: {"description": d} for c, d in extra})
+    return out
+
+
+# ---------- 模型 ----------
+class CategoryOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "code": "power_meter", "name": "电表", "group_name": "电气", "role": "acq", "legacy_kind": "meter", "sort": 50,
+        "status": "active", "locked": True, "model_count": 3}]})
+    code: str = _F("类别编码（沿用 device_types.DEVICE_TYPES 的键）")
+    name: str = _F("中文名")
+    group_name: str = _F("分组：冷站 / 空压站 / 电气 / 网关 / 传感器")
+    role: str = _F("asset 被测设备 / acq 采集设备 / gateway 网关")
+    legacy_kind: str = _F("映射到 device.kind 的旧值")
+    sort: int = _F("排序")
+    status: str = _F("active / disabled")
+    locked: bool = _F("已被型号引用：只能改名称、分组、排序")
+    model_count: int = _F("引用它的型号数")
+
+
+class CategoriesOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"categories": CategoryOut.model_config["json_schema_extra"]["examples"]}]})
+    categories: list[CategoryOut] = _F("类别，按排序")
+
+
+class CategoryBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
+        {"code": "air_dryer", "name": "冷干机", "group_name": "空压站", "role": "asset", "legacy_kind": "other", "sort": 15}]})
+    code: str = _F("类别编码：小写字母开头，字母 / 数字 / 下划线，2–40 位", max_length=40)
+    name: str = _F("中文名", min_length=1, max_length=40)
+    group_name: str = _F("分组", default="", max_length=20)
+    role: Literal["asset", "acq", "gateway"] = _F("角色")
+    legacy_kind: Literal["compressor", "meter", "ai_module", "sensor", "other"] = _F("device.kind 旧值", default="other")
+    sort: int = _F("排序", default=0, ge=0, le=100000)
+
+
+class CategoryPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "电能表", "sort": 55}]})
+    code: str | None = _F("新编码（只有未锁定的类别能改）", default=None, max_length=40)
+    name: str | None = _F("中文名", default=None, min_length=1, max_length=40)
+    group_name: str | None = _F("分组", default=None, max_length=20)
+    role: Literal["asset", "acq", "gateway"] | None = _F("角色（锁定后不能改）", default=None)
+    legacy_kind: Literal["compressor", "meter", "ai_module", "sensor", "other"] | None = _F("device.kind 旧值（锁定后不能改）", default=None)
+    sort: int | None = _F("排序", default=None, ge=0, le=100000)
+    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后不能改）", default=None)
+
+
+class BrandOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 1, "code": "chint", "name": "正泰", "aliases": ["CHINT", "CHNT"], "status": "active", "locked": True, "model_count": 3}]})
+    id: int = _F("品牌 id")
+    code: str = _F("品牌编码")
+    name: str = _F("名称")
+    aliases: list[str] = _F("别名（查重用）")
+    status: str = _F("active / disabled")
+    locked: bool = _F("已被型号引用：不能改编码、不能删")
+    model_count: int = _F("引用它的型号数")
+
+
+class BrandsOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"brands": BrandOut.model_config["json_schema_extra"]["examples"]}]})
+    brands: list[BrandOut] = _F("品牌，按编码")
+
+
+class BrandBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
+        {"code": "delixi", "name": "德力西", "aliases": ["DELIXI"]}]})
+    code: str = _F("品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位", max_length=40)
+    name: str = _F("名称", min_length=1, max_length=40)
+    aliases: list[str] = _F("别名", default_factory=list, max_length=20)
+
+
+class BrandPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"aliases": ["CHINT", "CHNT", "正泰电器"]}]})
+    code: str | None = _F("新编码（只有未锁定的品牌能改）", default=None, max_length=40)
+    name: str | None = _F("名称", default=None, min_length=1, max_length=40)
+    aliases: list[str] | None = _F("别名（整组替换）", default=None, max_length=20)
+    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后不能改）", default=None)
+
+
+class ModelOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 3, "category_code": "power_meter", "category_name": "电表", "brand_id": 1, "brand_name": "正泰",
+        "model_no": "DDSU666", "name": "DDSU666.004 单相导轨电表", "rated": {}, "status": "active", "verify": "manual",
+        "twin_template": None, "note": "", "latest_version": 1, "profile_count": 1}]})
+    id: int = _F("型号 id")
+    category_code: str = _F("类别编码")
+    category_name: str = _F("类别名")
+    brand_id: int = _F("品牌 id")
+    brand_name: str = _F("品牌名")
+    model_no: str = _F("厂家型号")
+    name: str = _F("显示名")
+    rated: dict = _F("额定参数")
+    status: str = _F("draft 草稿 / active 启用 / retired 停产")
+    verify: str = _F("核对方式：manual 按手册 / capture 抓包 / field 现场")
+    twin_template: str | None = _F("3D 图元模板名（config/twin/templates.yaml），可空")
+    note: str = _F("备注")
+    latest_version: int | None = _F("最新已发布点表版本号；没有为空")
+    profile_count: int = _F("点表版本数（代理商只计已发布的）")
+
+
+class ModelsOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"models": ModelOut.model_config["json_schema_extra"]["examples"]}]})
+    models: list[ModelOut] = _F("型号")
+
+
+class ProfileOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 9, "model_id": 3, "version": 1, "driver": "modbus", "content": {"polls": [], "points": []},
+        "content_hash": "9f2c…", "status": "published", "note": "", "created_at": "2026-11-16T10:00:00+08:00",
+        "published_at": "2026-11-16T10:00:00+08:00", "errors": []}]})
+    id: int = _F("点表版本 id")
+    model_id: int = _F("型号 id")
+    version: int = _F("版本号（每个型号从 1 递增）")
+    driver: str = _F("驱动：modbus / lorawan / miot")
+    content: dict = _F("点表内容（pointmap.yaml 模板结构，另可带 range / params / alarms）")
+    content_hash: str = _F("内容哈希（sha256）")
+    status: str = _F("draft / published / retired")
+    note: str = _F("备注")
+    created_at: str = _F("创建时间")
+    published_at: str | None = _F("发布时间")
+    errors: list[str] = _F("当前内容的校验问题（空 = 可发布）")
+
+
+class ModelDetailOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "model": ModelOut.model_config["json_schema_extra"]["examples"][0],
+        "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}]})
+    model: ModelOut = _F("型号")
+    profiles: list[ProfileOut] = _F("点表版本，新的在前（代理商只看已发布的）")
+
+
+class ModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
+        {"category_code": "power_meter", "brand_id": 1, "model_no": "DTSU666-H", "name": "DTSU666-H 三相导轨电表"}]})
+    category_code: str = _F("类别编码（须启用）", max_length=40)
+    brand_id: int = _F("品牌 id（须启用）")
+    model_no: str = _F("厂家型号", min_length=1, max_length=80)
+    name: str = _F("显示名", default="", max_length=80)
+    rated: dict = _F("额定参数", default_factory=dict)
+    verify: Literal["manual", "capture", "field"] = _F("核对方式", default="manual")
+    twin_template: str | None = _F("3D 图元模板名", default=None, max_length=60)
+    note: str = _F("备注", default="", max_length=500)
+
+
+class ModelPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"status": "active"}]})
+    category_code: str | None = _F("类别（有已发布点表后不能改）", default=None, max_length=40)
+    brand_id: int | None = _F("品牌（有已发布点表后不能改）", default=None)
+    model_no: str | None = _F("厂家型号（有已发布点表后不能改）", default=None, min_length=1, max_length=80)
+    name: str | None = _F("显示名", default=None, max_length=80)
+    rated: dict | None = _F("额定参数", default=None)
+    status: Literal["draft", "active", "retired"] | None = _F("状态", default=None)
+    verify: Literal["manual", "capture", "field"] | None = _F("核对方式", default=None)
+    twin_template: str | None = _F("3D 图元模板名", default=None, max_length=60)
+    note: str | None = _F("备注", default=None, max_length=500)
+
+
+class ProfileBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "content": {"polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
+                    "points": [{"key": "flow_m3h", "addr": 0, "type": "float32", "unit": "m³/h", "range": [0, 500]}]},
+        "note": "按手册 V2.1"}]})
+    content: dict = _F("点表内容（JSON）")
+    note: str = _F("备注", default="", max_length=500)
+
+
+class ConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": True}]})
+    confirm: StrictBool = _F("必须为 true：发布 / 停用不可撤销")
+
+
+class DeletedOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"deleted": "air_dryer"}]})
+    deleted: str = _F("被删对象的编码")
+
+
+# ---------- 读 ----------
+def _scope(c, request, write=False) -> authz.AdminScope:
+    return authz.principal(c, request).require_admin_scope(FEATURE, write)
+
+
+def _full(sc) -> bool:
+    return sc.kind == "platform"
+
+
+def _iso(v):
+    return v.isoformat(timespec="seconds") if v else None
+
+
+CAT_SQL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
+           "(SELECT count(*) FROM device_model m WHERE m.category_code = c.code) FROM device_category c")
+BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
+             "(SELECT count(*) FROM device_model m WHERE m.brand_id = b.id) FROM device_brand b")
+MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
+             "m.twin_template, m.note, (SELECT max(version) FROM model_profile p WHERE p.model_id = m.id AND p.status = 'published'), "
+             "(SELECT count(*) FROM model_profile p WHERE p.model_id = m.id AND (%(full)s OR p.status = 'published')) "
+             "FROM device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
+PROFILE_SQL = ("SELECT id, model_id, version, driver, content, content_hash, status, note, created_at, published_at "
+               "FROM model_profile")
+_CAT_COLS = ("code", "name", "group_name", "role", "legacy_kind", "sort", "status", "locked", "model_count")
+_BRAND_COLS = ("id", "code", "name", "aliases", "status", "locked", "model_count")
+_MODEL_COLS = ("id", "category_code", "category_name", "brand_id", "brand_name", "model_no", "name", "rated", "status",
+               "verify", "twin_template", "note", "latest_version", "profile_count")
+
+
+def _profile(r) -> dict:
+    d = dict(zip(("id", "model_id", "version", "driver", "content", "content_hash", "status", "note"), r[:8]))
+    d.update(created_at=_iso(r[8]), published_at=_iso(r[9]), errors=registry.validate_profile(r[4]))
+    return d
+
+
+def _category(c, code: str) -> dict:
+    r = c.execute(CAT_SQL + " WHERE c.code = %s", (code,)).fetchone()
+    if not r:
+        raise ApiError(404, "category not found", "not_found")
+    return dict(zip(_CAT_COLS, r))
+
+
+def _brand(c, bid: int) -> dict:
+    r = c.execute(BRAND_SQL + " WHERE b.id = %s", (bid,)).fetchone()
+    if not r:
+        raise ApiError(404, "brand not found", "not_found")
+    return dict(zip(_BRAND_COLS, r))
+
+
+def _model(c, mid: int, full: bool = True) -> dict:
+    r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active'"),
+                  {"id": mid, "full": full}).fetchone()
+    if not r:
+        raise ApiError(404, "model not found", "not_found")
+    return dict(zip(_MODEL_COLS, r))
+
+
+@router.get("/api/admin/models/categories", tags=[T.MODELS], response_model=CategoriesOut, summary="类别列表",
+            responses=_errs(), openapi_extra=_doc())
+def categories_list(request: Request):
+    """型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request)
+        rows = c.execute(CAT_SQL + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code").fetchall()
+    return {"categories": [dict(zip(_CAT_COLS, r)) for r in rows]}
+
+
+@router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
+            responses=_errs(), openapi_extra=_doc())
+def brands_list(request: Request):
+    """型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request)
+        rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code").fetchall()
+    return {"brands": [dict(zip(_BRAND_COLS, r)) for r in rows]}
+
+
+@router.get("/api/admin/models", tags=[T.MODELS], response_model=ModelsOut, summary="型号列表",
+            responses=_errs((400, "status 取值不对")), openapi_extra=_doc())
+def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选"),
+                brand_id: int | None = Query(None, description="按品牌 id 筛选"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired（代理商只有 active）")):
+    """型号列表，按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。"""
+    if status is not None and status not in ("draft", "active", "retired"):
+        raise ApiError(400, "status: draft / active / retired", "bad_request")
+    with A.pool.connection() as c:
+        sc = _scope(c, request)
+        full = _full(sc)
+        conds, args = [], {"full": full}
+        if not full:
+            conds.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active'")
+        for col, v in (("m.category_code", category), ("m.brand_id", brand_id), ("m.status", status)):
+            if v is not None:
+                conds.append(f"{col} = %({col[2:]})s")
+                args[col[2:]] = v
+        rows = c.execute(MODEL_SQL + (" WHERE " + " AND ".join(conds) if conds else "") +
+                         " ORDER BY c.sort, b.code, m.model_no", args).fetchall()
+    return {"models": [dict(zip(_MODEL_COLS, r)) for r in rows]}
+
+
+# ---------- 类别（写） ----------
+def _cat_check(c, code: str):
+    if not CAT_RE.match(code):
+        raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，2–40 位", "bad_request")
+
+
+@router.post("/api/admin/models/categories", status_code=201, tags=[T.MODELS], response_model=CategoryOut,
+             summary="新建类别", responses=_errs((400, "编码格式不对"), (409, "编码已存在")), openapi_extra=_doc(True))
+def category_create(body: CategoryBody, request: Request):
+    """新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。"""
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        _cat_check(c, body.code)
+        v = body.model_dump()
+        try:
+            with c.transaction():
+                c.execute("INSERT INTO device_category (code, name, group_name, role, legacy_kind, sort) "
+                          "VALUES (%(code)s, %(name)s, %(group_name)s, %(role)s, %(legacy_kind)s, %(sort)s)", v)
+                audit(c, request, "model.category_create", "device_category", None, v)
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "category code already exists", "already_exists") from None
+        return _category(c, body.code)
+
+
+LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind", "status")
+
+
+@router.patch("/api/admin/models/categories/{code}", tags=[T.MODELS], response_model=CategoryOut, summary="修改类别",
+              responses=_errs((400, "编码格式不对"), (404, "类别不存在"), (409, "已被型号引用，不能改编码 / 角色 / 状态；或新编码已存在")),
+              openapi_extra=_doc(True))
+def category_update(code: Annotated[str, Path(description="类别编码")], body: CategoryPatch, request: Request):
+    """改类别。被型号引用后（locked）只能改名称、分组、排序；改编码、角色、旧 kind、状态 → 409（库层触发器另有兜底）。"""
+    v = body.model_dump(exclude_unset=True, exclude_none=True)
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _category(c, code)
+        if "code" in v:
+            _cat_check(c, v["code"])
+            if v["code"] == code:
+                v.pop("code")
+        if old["locked"] and any(k in v and v[k] != old[k] for k in LOCKED_CAT_FIELDS):
+            raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序", "conflict")
+        if not v:
+            return old
+        sets = ", ".join(f"{k} = %({k})s" for k in v)
+        try:
+            with c.transaction():
+                c.execute(f"UPDATE device_category SET {sets}, updated_at = now() WHERE code = %(_old)s", {**v, "_old": code})
+                audit(c, request, "model.category_update", "device_category", None,
+                      {"code": code, "before": {k: old[k] for k in v}, "after": v})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "category code already exists", "already_exists") from None
+        except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):
+            raise ApiError(409, f"类别 {code} 已被型号引用，不能改编码", "conflict") from None
+        return _category(c, v.get("code", code))
+
+
+@router.delete("/api/admin/models/categories/{code}", tags=[T.MODELS], response_model=DeletedOut, summary="删除类别",
+               responses=_errs((404, "类别不存在"), (409, "已被型号引用")), openapi_extra=_doc(True))
+def category_delete(code: Annotated[str, Path(description="类别编码")], request: Request):
+    """删除未被引用的类别。被型号引用过（locked）→ 409，只能停用。"""
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _category(c, code)
+        if old["locked"]:
+            raise ApiError(409, f"类别 {code} 已被型号引用，不能删除", "conflict")
+        try:
+            with c.transaction():
+                c.execute("DELETE FROM device_category WHERE code = %s", (code,))
+                audit(c, request, "model.category_delete", "device_category", None, {"code": code, "name": old["name"]})
+        except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):
+            raise ApiError(409, f"类别 {code} 已被型号引用，不能删除", "conflict") from None
+    return {"deleted": code}
+
+
+# ---------- 品牌（写） ----------
+def _norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").casefold()
+    return re.sub(r"[\s\-_.·()（）]+", "", s)
+
+
+def _aliases(xs: list[str]) -> list[str]:
+    out = []
+    for x in xs:
+        x = x.strip()
+        if not x or len(x) > 40:
+            raise ApiError(400, "aliases: 每个别名 1–40 字", "bad_request")
+        if _norm(x) not in {_norm(y) for y in out}:
+            out.append(x)
+    return out
+
+
+def _brand_dup(c, names: list[str], except_id: int | None = None):
+    """名称 / 别名 / 编码按归一化（大小写、全半角、空格和连字符）比对，撞上已有品牌 → 409，提示是哪一个。"""
+    want = {_norm(n) for n in names if n}
+    for bid, code, name, aliases in c.execute("SELECT id, code, name, aliases FROM device_brand").fetchall():
+        if bid == except_id:
+            continue
+        hit = want & {_norm(code), _norm(name), *(_norm(a) for a in aliases)}
+        if hit:
+            raise ApiError(409, f"和已有品牌「{name}」（{code}）重名：{'、'.join(sorted(hit))}", "already_exists")
+
+
+@router.post("/api/admin/models/brands", status_code=201, tags=[T.MODELS], response_model=BrandOut, summary="新建品牌",
+             responses=_errs((400, "编码或别名格式不对"), (409, "编码 / 名称 / 别名和已有品牌重复")), openapi_extra=_doc(True))
+def brand_create(body: BrandBody, request: Request):
+    """新建品牌。名称、别名、编码按大小写 / 全半角 / 空格不敏感的方式和已有品牌的名称、别名、编码查重，撞上 → 409 并说明撞了哪个。"""
+    if not BRAND_RE.match(body.code):
+        raise ApiError(400, "code: 小写字母开头，字母、数字、连字符、下划线，2–40 位", "bad_request")
+    aliases = _aliases(body.aliases)
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        _brand_dup(c, [body.code, body.name.strip(), *aliases])
+        v = {"code": body.code, "name": body.name.strip(), "aliases": aliases}
+        try:
+            with c.transaction():
+                bid = c.execute("INSERT INTO device_brand (code, name, aliases) VALUES (%(code)s, %(name)s, %(aliases)s) "
+                                "RETURNING id", v).fetchone()[0]
+                audit(c, request, "model.brand_create", "device_brand", bid, v)
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "brand code already exists", "already_exists") from None
+        return _brand(c, bid)
+
+
+@router.patch("/api/admin/models/brands/{brand_id}", tags=[T.MODELS], response_model=BrandOut, summary="修改品牌",
+              responses=_errs((400, "编码或别名格式不对"), (404, "品牌不存在"), (409, "已被引用不能改编码 / 状态；或和已有品牌重复")),
+              openapi_extra=_doc(True))
+def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: BrandPatch, request: Request):
+    """改品牌名称、别名；未锁定时可改编码和状态。被型号引用后（locked）改编码 / 状态 → 409。改名称 / 别名同样查重。"""
+    v = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "code" in v and not BRAND_RE.match(v["code"]):
+        raise ApiError(400, "code: 小写字母开头，字母、数字、连字符、下划线，2–40 位", "bad_request")
+    if "aliases" in v:
+        v["aliases"] = _aliases(v["aliases"])
+    if "name" in v:
+        v["name"] = v["name"].strip()
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _brand(c, brand_id)
+        v = {k: x for k, x in v.items() if x != old[k]}
+        if old["locked"] and any(k in v for k in ("code", "status")):
+            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能改编码或状态", "conflict")
+        if not v:
+            return old
+        _brand_dup(c, [v.get("code", ""), v.get("name", ""), *v.get("aliases", [])], except_id=brand_id)
+        sets = ", ".join(f"{k} = %({k})s" for k in v)
+        try:
+            with c.transaction():
+                c.execute(f"UPDATE device_brand SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": brand_id})
+                audit(c, request, "model.brand_update", "device_brand", brand_id,
+                      {"code": old["code"], "before": {k: old[k] for k in v}, "after": v})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "brand code already exists", "already_exists") from None
+        except pg_errors.RestrictViolation:
+            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能改编码", "conflict") from None
+        return _brand(c, brand_id)
+
+
+@router.delete("/api/admin/models/brands/{brand_id}", tags=[T.MODELS], response_model=DeletedOut, summary="删除品牌",
+               responses=_errs((404, "品牌不存在"), (409, "已被型号引用")), openapi_extra=_doc(True))
+def brand_delete(brand_id: Annotated[int, Path(description="品牌 id")], request: Request):
+    """删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用前先迁走型号。"""
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _brand(c, brand_id)
+        if old["locked"]:
+            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能删除", "conflict")
+        try:
+            with c.transaction():
+                c.execute("DELETE FROM device_brand WHERE id = %s", (brand_id,))
+                audit(c, request, "model.brand_delete", "device_brand", brand_id, {"code": old["code"], "name": old["name"]})
+        except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):
+            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能删除", "conflict") from None
+    return {"deleted": old["code"]}
+
+
+# ---------- 型号 ----------
+def _refs_active(c, category_code: str | None, brand_id: int | None):
+    if category_code is not None and not c.execute(
+            "SELECT 1 FROM device_category WHERE code = %s AND status = 'active'", (category_code,)).fetchone():
+        raise ApiError(400, f"类别 {category_code} 不存在或已停用", "bad_request")
+    if brand_id is not None and not c.execute(
+            "SELECT 1 FROM device_brand WHERE id = %s AND status = 'active'", (brand_id,)).fetchone():
+        raise ApiError(400, f"品牌 {brand_id} 不存在或已停用", "bad_request")
+
+
+@router.post("/api/admin/models", status_code=201, tags=[T.MODELS], response_model=ModelOut, summary="新建型号",
+             responses=_errs((400, "类别 / 品牌不存在或已停用"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
+def model_create(body: ModelBody, request: Request):
+    """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一。建好后导入点表、发布，再把型号改成 active 才能录入设备。"""
+    v = body.model_dump()
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope(FEATURE, True)
+        _refs_active(c, body.category_code, body.brand_id)
+        try:
+            with c.transaction():
+                mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
+                                "note, created_by) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
+                                "%(verify)s, %(twin_template)s, %(note)s, %(uid)s) RETURNING id",
+                                {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"]}).fetchone()[0]
+                audit(c, request, "model.create", "device_model", mid, v)
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "该品牌下已有这个型号", "already_exists") from None
+        return _model(c, mid)
+
+
+@router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
+            responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
+def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
+    """型号 + 全部点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号和已发布的版本。"""
+    with A.pool.connection() as c:
+        full = _full(_scope(c, request))
+        m = _model(c, model_id, full)
+        rows = c.execute(PROFILE_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'published'") +
+                         " ORDER BY version DESC", (model_id,)).fetchall()
+    return {"model": m, "profiles": [_profile(r) for r in rows]}
+
+
+@router.patch("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelOut, summary="修改型号",
+              responses=_errs((400, "类别 / 品牌不存在或已停用"), (404, "型号不存在"),
+                              (409, "有已发布点表后改类别 / 品牌 / 型号；或同品牌型号重复")), openapi_extra=_doc(True))
+def model_update(model_id: Annotated[int, Path(description="型号 id")], body: ModelPatch, request: Request):
+    """改型号。有已发布的点表版本后，类别、品牌、厂家型号不能再改（已配置的设备钉在它上面）→ 409。记审计 model.update。"""
+    v = body.model_dump(exclude_unset=True)
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _model(c, model_id)
+        v = {k: x for k, x in v.items() if x != old[k]}
+        ident = [k for k in ("category_code", "brand_id", "model_no") if k in v]
+        if ident and None in (v[k] for k in ident):
+            raise ApiError(400, f"{ident[0]} 不能为空", "bad_request")
+        if ident and old["latest_version"] is not None:
+            raise ApiError(409, "型号已有发布的点表版本，不能改类别 / 品牌 / 厂家型号", "conflict")
+        _refs_active(c, v.get("category_code"), v.get("brand_id"))
+        if not v:
+            return old
+        args = {**v, "_id": model_id}
+        if "rated" in v:
+            args["rated"] = Jsonb(v["rated"] or {})
+        if v.get("note", "") is None or v.get("name", "") is None:
+            raise ApiError(400, "name / note 不能为 null", "bad_request")
+        sets = ", ".join(f"{k} = %({k})s" for k in v)
+        try:
+            with c.transaction():
+                c.execute(f"UPDATE device_model SET {sets}, updated_at = now() WHERE id = %(_id)s", args)
+                audit(c, request, "model.update", "device_model", model_id,
+                      {"model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "该品牌下已有这个型号", "already_exists") from None
+        return _model(c, model_id)
+
+
+# ---------- 点表版本 ----------
+def _get_profile(c, pid: int):
+    r = c.execute(PROFILE_SQL + " WHERE id = %s", (pid,)).fetchone()
+    if not r:
+        raise ApiError(404, "profile not found", "not_found")
+    return r
+
+
+@router.post("/api/admin/models/{model_id}/profiles", status_code=201, tags=[T.MODELS], response_model=ProfileOut,
+             summary="导入点表草稿", responses=_errs((404, "型号不存在"), (409, "型号已停产")), openapi_extra=_doc(True))
+def profile_create(model_id: Annotated[int, Path(description="型号 id")], body: ProfileBody, request: Request):
+    """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成该型号的新草稿版本，版本号 = 现有最大 + 1。
+    不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope(FEATURE, True)
+        m = _model(c, model_id)
+        if m["status"] == "retired":
+            raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
+        content = registry.template_content(body.content)
+        try:
+            with c.transaction():
+                pid, ver = c.execute(
+                    "INSERT INTO model_profile (model_id, version, driver, content, note, created_by) "
+                    "SELECT %(m)s, COALESCE(max(version), 0) + 1, %(d)s, %(c)s, %(n)s, %(u)s FROM model_profile WHERE model_id = %(m)s "
+                    "RETURNING id, version",
+                    {"m": model_id, "d": registry.driver_of(content), "c": Jsonb(content), "n": body.note,
+                     "u": P.user["id"]}).fetchone()
+                audit(c, request, "model.profile_create", "model_profile", pid,
+                      {"model_id": model_id, "model_no": m["model_no"], "version": ver})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "并发导入，版本号冲突，请重试", "state_changed") from None
+        return _profile(_get_profile(c, pid))
+
+
+def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) -> dict:
+    if body.confirm is not True:
+        raise ApiError(400, "confirm: 必须为 true", "confirm_required")
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope(FEATURE, True)
+        r = _get_profile(c, pid)
+        status = r[6]
+        if (to, status) not in (("published", "draft"), ("retired", "published")):
+            raise ApiError(409, f"点表版本当前是 {status}，不能改成 {to}", "state_changed")
+        if to == "published":
+            errs = registry.validate_profile(r[4])
+            if errs:
+                raise ApiError(422, "点表校验不通过：" + "；".join(errs), "validation_failed")
+        try:
+            with c.transaction():
+                c.execute("UPDATE model_profile SET status = %s" +
+                          (", published_at = now(), published_by = %s" if to == "published" else "") + " WHERE id = %s",
+                          (to, P.user["id"], pid) if to == "published" else (to, pid))
+                audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid,
+                      {"model_id": r[1], "version": r[2], "content_hash": r[5]})
+        except pg_errors.CheckViolation as e:
+            raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+        return _profile(_get_profile(c, pid))
+
+
+@router.post("/api/admin/models/profiles/{profile_id}/publish", tags=[T.MODELS], response_model=ProfileOut,
+             summary="发布点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是草稿")),
+             openapi_extra=_doc(True))
+def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
+    """发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。
+    发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。"""
+    return _set_profile_status(profile_id, body, request, "published")
+
+
+@router.post("/api/admin/models/profiles/{profile_id}/retire", tags=[T.MODELS], response_model=ProfileOut,
+             summary="停用点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是已发布状态")),
+             openapi_extra=_doc(True))
+def profile_retire(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
+    """停用一个已发布版本：新设备不能再选它；已钉住它的设备不受影响。"""
+    return _set_profile_status(profile_id, body, request, "retired")
+

@@ -118,7 +118,7 @@ class Admin17DbTest(base.AdminDbTest):
     def test_model_library_scope(self):
         for who in SIX:
             r = self.req(who, "GET", "/api/admin/model-library")
-            self.assertEqual(r.status_code, 200 if who == "platform-admin" else 403, who)
+            self.assertEqual(r.status_code, 200 if who in ("platform-admin", "agent_demo") else 403, who)   # 二期第 1 段：代理商只读型号库
         from newco import twin_site
         self.assertEqual(len(self.req("platform-admin", "GET", "/api/admin/model-library").json()["templates"]),
                          len(twin_site.load_templates()))

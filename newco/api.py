@@ -1671,7 +1671,9 @@ def _derived_rows(c, st: dict, sc: dict, did: str, t0: datetime, t1: datetime, b
 from . import api_ai  # noqa: E402
 from . import api_admin  # noqa: E402
 from . import api_settings  # noqa: E402
+from . import api_admin_models  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
 app.include_router(api_settings.router)
+app.include_router(api_admin_models.router)
