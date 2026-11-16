@@ -1,9 +1,9 @@
 <script setup>
 // 可搜索的下拉（Popover + Command）。options: [{ value, label, group?, hint? }]；有 group 时分组显示，触发器显示「group / label」。
 // 非模态（:modal="false"），弹层 portal 到 body、z-[80]，放在 Dialog / Sheet 里不会被裁切或压在遮罩下。
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, useId } from 'vue'
 import { Check, ChevronsUpDown } from '@lucide/vue'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { cn } from '@/lib/utils'
 
@@ -16,6 +16,13 @@ const props = defineProps({
 })
 const emit = defineEmits(['blur', 'change'])
 const open = ref(false)
+// 无障碍：不用 PopoverTrigger（它会把 aria-haspopup 改成 dialog、aria-controls 指向弹层 dialog、并覆盖 id）。
+// 触发按钮 role=combobox + aria-haspopup=listbox + aria-expanded + aria-controls → 列表；搜索框同样 aria-controls → 列表（aria-activedescendant 由 reka 维护）。
+const uid = useId()
+const listId = `${uid}-listbox`
+const triggerEl = ref(null)
+// 点触发按钮本身不算「点外面」，交给 toggle 处理，避免关了又开。
+function onOutside(e) { if (triggerEl.value?.contains(e.target)) e.preventDefault() }
 const selected = computed(() => props.options.find((o) => o.value === model.value))
 const groups = computed(() => {
   const m = new Map()
@@ -28,20 +35,20 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
 
 <template>
   <Popover :open="open" :modal="false" @update:open="onOpen">
-    <PopoverTrigger as-child>
-      <button :id="id" type="button" role="combobox" :aria-expanded="open" aria-haspopup="listbox" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
+    <PopoverAnchor as-child>
+      <button ref="triggerEl" :id="id" type="button" role="combobox" :aria-expanded="open" aria-haspopup="listbox" :aria-controls="listId" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
         :class="cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50', props.class)"
-        @keydown.down.prevent="open = true">
+        @click="onOpen(!open)" @keydown.down.prevent="open = true">
         <span v-if="selected" class="min-w-0 flex-1 truncate"><span v-if="selected.group" class="text-muted-foreground">{{ selected.group }} / </span>{{ selected.label }}</span>
         <span v-else class="flex-1 truncate text-muted-foreground">{{ placeholder }}</span>
         <ChevronsUpDown class="size-4 shrink-0 opacity-50" />
       </button>
-    </PopoverTrigger>
-    <PopoverContent align="start" :collision-padding="12" data-slot="combobox-content"
+    </PopoverAnchor>
+    <PopoverContent align="start" :collision-padding="12" data-slot="combobox-content" role="presentation" @interact-outside="onOutside"
       :class="cn('z-[80] w-(--reka-popover-trigger-width) min-w-[15rem] max-w-[calc(100vw-24px)] p-0', contentClass)">
       <Command :model-value="model">
-        <CommandInput :placeholder="searchPlaceholder" />
-        <CommandList class="max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-3rem))]">
+        <CommandInput :placeholder="searchPlaceholder" role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="listId" :aria-label="searchPlaceholder" />
+        <CommandList :id="listId" :aria-labelledby="id || undefined" class="max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-3rem))]">
           <CommandEmpty>{{ empty }}</CommandEmpty>
           <CommandGroup v-if="clearText && model !== '' && model != null"><CommandItem value="__clear" class="text-muted-foreground" @select="choose({ value: '' })">{{ clearText }}</CommandItem></CommandGroup>
           <CommandGroup v-for="[g, items] in groups" :key="g" :heading="g || undefined">

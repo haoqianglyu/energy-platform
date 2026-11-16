@@ -34,7 +34,7 @@ const plus = (m) => plusMonths(m)
       </div>
     </fieldset>
     <label class="flex flex-col gap-1.5">到期日<span class="text-xs text-muted-foreground">可选；留空 = 长期有效，到期当天 0 点起失效</span>
-      <DatePicker v-model="model.expires" :min="today" placeholder="长期有效" :shortcuts="[{ label: '长期有效', value: '' }, { label: '+3 个月', value: plus(3) }, { label: '+1 年', value: plus(12) }]" data-testid="f-expires" />
+      <DatePicker v-model="model.expires" clearable clear-label="改为长期有效" :min="today" placeholder="长期有效" :shortcuts="[{ label: '长期有效', value: '' }, { label: '+3 个月', value: plus(3) }, { label: '+1 年', value: plus(12) }]" data-testid="f-expires" />
     </label>
   </div>
 </template>

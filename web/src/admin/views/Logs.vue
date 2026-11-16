@@ -88,8 +88,8 @@ async function doExport() {
             :class="f.range === k && 'bg-muted font-medium text-foreground'" :aria-pressed="f.range === k" :data-testid="`logs-range-${k}`" @click="f.range = k">{{ label }}</button>
         </div>
         <template v-if="f.range === 'custom'">
-          <DatePicker v-model="f.from" :max="f.to || undefined" placeholder="开始日期" class="w-[9.5rem]" aria-label="开始日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-from" /><span class="text-sm text-muted-foreground">至</span>
-          <DatePicker v-model="f.to" :min="f.from || undefined" placeholder="结束日期" class="w-[9.5rem]" aria-label="结束日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-to" />
+          <DatePicker v-model="f.from" clearable :max="f.to || undefined" placeholder="开始日期" class="w-[9.5rem]" aria-label="开始日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-from" /><span class="text-sm text-muted-foreground">至</span>
+          <DatePicker v-model="f.to" clearable :min="f.from || undefined" placeholder="结束日期" class="w-[9.5rem]" aria-label="结束日期" :shortcuts="[{ label: '不限', value: '' }]" data-testid="logs-to" />
         </template>
       </div>
       <div class="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
