@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 from fastapi.openapi.utils import get_openapi
 
-from . import auth, authz
+from . import auth, authz, errors
 
 API_TITLE = "刻度云 接口文档"
 # 文档版本：接口有破坏性变更时升主版本，新增接口 / 字段升次版本（计划 §7.3）。不用提交号，保证导出结果确定。
@@ -75,7 +75,23 @@ GUIDE = """\
 ## 对象不存在时的状态码
 
 平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。
-"""
+
+## 错误格式
+
+所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），
+`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。
+429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。
+
+```json
+{"detail": "read-only account", "code": "readonly_account"}
+```
+
+## 错误码表
+
+错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码
+（`bad_request`、`forbidden`、`conflict` 等）处理。
+
+""" + errors.code_table() + "\n"
 
 SESSION_SCHEME = {
     "session": {
@@ -124,9 +140,15 @@ def build_openapi(app, audience: str = "internal", public_paths=frozenset()) -> 
     for path, item in spec.get("paths", {}).items():
         ops = {m: op for m, op in item.items() if set(op.get("tags", [])) & keep}
         if ops:
-            if path in public_paths:
-                for op in ops.values():
+            for op in ops.values():
+                rs = op.setdefault("responses", {})
+                if path in public_paths:
                     op["security"] = []
+                else:   # 公共错误响应（第 2 段）：登录校验和只读 / 来源校验对所有非公开接口生效
+                    rs.setdefault("401", {"$ref": "#/components/responses/NotAuthenticated"})
+                    rs.setdefault("403", {"$ref": "#/components/responses/Forbidden"})
+                if "422" in rs:
+                    rs["422"] = {"$ref": "#/components/responses/ValidationFailed"}
             paths[path] = ops
     spec["paths"] = paths
     # 只保留筛选后仍被引用到的模型（接入版不带内部模型）
@@ -144,6 +166,9 @@ def build_openapi(app, audience: str = "internal", public_paths=frozenset()) -> 
     comps["schemas"] = {k: v for k, v in schemas.items() if k in keep_s}
     if not comps["schemas"]:
         del comps["schemas"]
+    if paths:   # 公共错误响应只在有接口引用时带上
+        comps.setdefault("schemas", {})["ErrorResponse"] = errors.ERROR_SCHEMA
+        comps["responses"] = errors.COMMON_RESPONSES
     comps["securitySchemes"] = SESSION_SCHEME
     spec["security"] = [{"session": []}]
     spec["x-tagGroups"] = [{"name": g["name"], "tags": list(g["tags"])} for g in groups]

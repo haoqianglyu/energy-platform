@@ -5,6 +5,7 @@
 
 ## 未发布
 
+- 2026-11-15 第 2 段：所有错误响应加顶层 `code`（`detail` 形状不变）；新增 `ErrorResponse` 模型和公共 401 / 403 / 422 响应（`components/responses`），422 不再引用 `HTTPValidationError`；阅读指引加「错误格式」和由 `newco/errors.py` 生成的错误码表。状态码不变。
 - 新增 4 个接口（管理平台第 17 段）：`GET /api/admin/audit/export`、`GET/PUT /api/admin/settings`、`GET /api/admin/settings/public`；新分组「平台设置」。`GET /api/admin/audit` 新增 `category` / `result` / `actor` 筛选与 `action_name` 字段。八项文档未补，暂入豁免清单。
 
 ## 0.1.0

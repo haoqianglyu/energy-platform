@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from .apidoc import T
+from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
@@ -272,7 +273,7 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
          machine: str | None = Query(None, description="空压机 code，缺省 = 本站第一台")):
     t0, t1 = A._parse_range(None, start, end)
     if (t1 - t0).total_seconds() > 7 * 86400 + 60:
-        raise HTTPException(400, "range too long (max 7 days)")
+        raise ApiError(400, "range too long (max 7 days)", code="invalid_time_range")
     with limited(statement_ms=20_000) as c:
         meta = A._station_meta(c, st["id"])
         ms = [m for m in meta["machines"] if m["p_pid"] and (machine is None or m["code"] == machine)]

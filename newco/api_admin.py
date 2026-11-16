@@ -49,6 +49,7 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from .apidoc import T
+from .errors import ApiError
 from fastapi.responses import JSONResponse, Response
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
@@ -218,7 +219,7 @@ def agent_create(body: AgentBody, request: Request):
                 audit(c, request, "agent.create", "agent", aid, {"code": code, **v}, agent_id=aid)
         except pg_errors.UniqueViolation as e:
             what = "credit_code" if "credit_code" in str(e) else "code"
-            raise HTTPException(409, f"agent {what} already exists") from None
+            raise ApiError(409, f"agent {what} already exists", code="already_exists") from None
         return _get_agent(c, aid)
 
 
@@ -237,7 +238,7 @@ def agent_update(agent_id: int, body: AgentPatch, request: Request):
                           {"name": old["name"], "code": old["code"], "before": {k: old[k] for k in v}, "after": v},
                           agent_id=agent_id)
             except pg_errors.UniqueViolation:
-                raise HTTPException(409, "agent credit_code already exists") from None
+                raise ApiError(409, "agent credit_code already exists", code="already_exists") from None
         return _get_agent(c, agent_id)
 
 
@@ -246,7 +247,7 @@ def _set_status(agent_id: int, body: ConfirmBody, request: Request, status: str)
         authz.principal(c, request).require_platform_admin()
         a = _get_agent(c, agent_id)
         if body.confirm != a["code"]:
-            raise HTTPException(400, "confirm: 请求体要带 confirm，值等于代理商编码")
+            raise ApiError(400, "confirm: 请求体要带 confirm，值等于代理商编码", code="confirm_required")
         if a["is_direct"] and status == "disabled":
             raise HTTPException(400, "直营不能停用")
         with c.transaction():
@@ -287,7 +288,7 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
             if r is None:
                 raise HTTPException(404, f"station {station_id} not found")
             if r[0] != agent_id and not r[2] and (body is None or body.confirm != r[1]):
-                raise HTTPException(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码")
+                raise ApiError(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码", code="confirm_required")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
             moved = _move_applications(c, station_id, agent_id)
             audit(c, request, "agent.attach_station", "station", station_id,
@@ -337,7 +338,7 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
                 audit(c, request, "agent.create_user", "user", uid, {"login": login, "display_name": display,
                       "role": "agent_admin"}, agent_id=agent_id, principal=P)
         except pg_errors.UniqueViolation:
-            raise HTTPException(409, f"login {login} already exists") from None
+            raise ApiError(409, f"login {login} already exists", code="already_exists") from None
     return {"id": uid, "login": login, "display_name": display, "role": "agent_admin", "agent_id": agent_id}
 
 
@@ -447,7 +448,7 @@ def _audit_where(P: authz.Principal, *, mine: bool, agent_id, target_type, targe
     full = audit_full_view(P, mine)
     since, until = _aware(since), _aware(until)
     if since and until and until <= since:
-        raise HTTPException(400, "until 必须晚于 since")
+        raise ApiError(400, "until 必须晚于 since", code="invalid_time_range")
     audit_filters(conds, args, strip, category=category, result=result, actor=actor, full_sql=full)
     if agent_id is not None:
         if strip:
@@ -535,9 +536,9 @@ def audit_export(request: Request,
     since, until = _aware(since), _aware(until)
     end = until or datetime.now(license.TZ)
     if end <= since:
-        raise HTTPException(400, "until 必须晚于 since")
+        raise ApiError(400, "until 必须晚于 since", code="invalid_time_range")
     if (end - since).total_seconds() > EXPORT_MAX_DAYS * 86400:
-        raise HTTPException(400, f"导出时间跨度不能超过 {EXPORT_MAX_DAYS} 天")
+        raise ApiError(400, f"导出时间跨度不能超过 {EXPORT_MAX_DAYS} 天", code="invalid_time_range")
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         where, args, strip, full = _audit_where(P, mine=False, agent_id=agent_id, target_type=target_type, target_id=target_id,
@@ -642,7 +643,7 @@ def _lock_quota(c, station_id: int) -> None:
     n = c.execute("SELECT count(*) FROM user_scopes WHERE station_id = %s AND role = ANY(%s) "
                   "AND (expires_at IS NULL OR expires_at > now())", (station_id, list(authz.PROJECT_ROLES))).fetchone()[0]
     if n >= authz.MAX_GRANTS_PER_STATION:
-        raise HTTPException(409, f"每个项目最多 {authz.MAX_GRANTS_PER_STATION} 条有效授权")
+        raise ApiError(409, f"每个项目最多 {authz.MAX_GRANTS_PER_STATION} 条有效授权", code="limit_reached")
 
 
 def _grant(c, request, P, uid: int, st, role: str, expires_at) -> dict:
@@ -654,7 +655,7 @@ def _grant(c, request, P, uid: int, st, role: str, expires_at) -> dict:
     r = c.execute("SELECT id, expires_at IS NULL OR expires_at > now() FROM user_scopes WHERE user_id = %s AND role = %s "
                   "AND station_id = %s FOR UPDATE", (uid, role, st[0])).fetchone()
     if r and r[1]:
-        raise HTTPException(409, "already granted")
+        raise ApiError(409, "already granted", code="already_exists")
     if r:
         gid = r[0]
         c.execute("UPDATE user_scopes SET expires_at = %s, granted_by = %s WHERE id = %s", (expires_at, P.user["id"], gid))
@@ -744,7 +745,7 @@ def user_create(body: UserCreateBody, request: Request):
             with c.transaction():
                 if old:
                     if old[1] != st[3]:
-                        raise HTTPException(409, f"login {login} already exists")
+                        raise ApiError(409, f"login {login} already exists", code="already_exists")
                     uid, created = old[0], False
                 else:
                     uid = c.execute("INSERT INTO users (tenant_id, login, display_name, password_hash, phone, created_by) "
@@ -755,7 +756,7 @@ def user_create(body: UserCreateBody, request: Request):
                           "station_name": st[2]}, station_id=st[0], principal=P)
                 g = _grant(c, request, P, uid, st, body.role, expires_at)
         except pg_errors.UniqueViolation:
-            raise HTTPException(409, f"login {login} already exists") from None
+            raise ApiError(409, f"login {login} already exists", code="already_exists") from None
     out = {"id": uid, "login": login, "created": created, "grant": g}
     return out if created else JSONResponse(out, status_code=200)
 
@@ -823,7 +824,7 @@ def grant_revoke(grant_id: int, body: ConfirmBody, request: Request):
         with c.transaction():
             g = _load_grant(c, P, grant_id)
             if body.confirm != g[5]:
-                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于该账号登录名")
+                raise ApiError(400, "confirm: 请求体要带 confirm，值等于该账号登录名", code="confirm_required")
             c.execute("UPDATE user_scopes SET expires_at = now(), granted_by = %s WHERE id = %s", (P.user["id"], grant_id))
             audit(c, request, "grant.revoke", "grant", grant_id, {"user_id": g[1], "login": g[5], "role": g[2],
                   "station_name": g[6]}, station_id=g[3], principal=P)
@@ -842,7 +843,7 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
             if not P.can_manage_user(user_id, grants):
                 raise HTTPException(403, "cannot manage this account")
             if confirm != u[1]:
-                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于该账号登录名")
+                raise ApiError(400, "confirm: 请求体要带 confirm，值等于该账号登录名", code="confirm_required")
             detail = apply(c, u)
             killed = c.execute("DELETE FROM auth_session WHERE user_id = %s", (user_id,)).rowcount if action != "user.enable" else 0
             for sid in sorted({s for _, s in grants if s is not None}) or [None]:   # 每个项目一行，各自的管理员都能查到
@@ -1119,7 +1120,7 @@ def application_withdraw(app_id: int, request: Request):
         with c.transaction():
             d = _load_app(c, P, sc, app_id, lock=True)
             if d["status"] != "pending":
-                raise HTTPException(409, f"application is {d['status']}")
+                raise ApiError(409, f"application is {d['status']}", code="state_changed")
             c.execute("UPDATE project_application SET status = 'withdrawn', updated_at = now() WHERE id = %s", (app_id,))
             audit(c, request, "project.withdraw", "application", app_id, {"project_name": d["project_name"]},
                   agent_id=d["agent_id"], principal=P)
@@ -1153,7 +1154,7 @@ def application_approve(app_id: int, body: ApproveBody, request: Request):
                        "license_ends_on": le.isoformat()}, station_id=sid, tenant_id=tid,
                       agent_id=d["agent_id"], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
-            raise HTTPException(409, "报备单已审核或已撤回") from None
+            raise ApiError(409, "报备单已审核或已撤回", code="state_changed") from None
         except pg_errors.UniqueViolation:
             raise HTTPException(409, "同信用代码的客户正在被另一张单子创建，请重试") from None
         return _load_app(c, P, sc, app_id)
@@ -1171,13 +1172,13 @@ def application_reject(app_id: int, body: ReviewBody, request: Request):
         if not comment:
             raise HTTPException(400, "comment: 驳回要填意见")
         if body.confirm != d["project_name"]:
-            raise HTTPException(400, "confirm: 请求体要带 confirm，值等于项目名")
+            raise ApiError(400, "confirm: 请求体要带 confirm，值等于项目名", code="confirm_required")
         with c.transaction():
             r = c.execute("UPDATE project_application SET status = 'rejected', reviewed_by = %s, reviewed_at = now(), "
                           "review_comment = %s, updated_at = now() WHERE id = %s AND status = 'pending' RETURNING id",
                           (P.user["id"], comment, app_id)).fetchone()
             if r is None:
-                raise HTTPException(409, "报备单已审核或已撤回")
+                raise ApiError(409, "报备单已审核或已撤回", code="state_changed")
             audit(c, request, "project.reject", "application", app_id,
                   {"project_name": d["project_name"], "comment": comment}, agent_id=d["agent_id"], principal=P)
         return _load_app(c, P, sc, app_id)
@@ -1276,7 +1277,7 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
             if r is None:
                 raise HTTPException(404, f"project {station_id} not found")
             if body.confirm != r[0]:
-                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+                raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             if r[1] == new[0]:
                 raise HTTPException(400, "已经属于该代理商")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
@@ -1351,7 +1352,7 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
             if not sc.sees_station(station_id):
                 raise HTTPException(403, "not your project")
             if confirm != r[0]:
-                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+                raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             cur = license.load(c, [station_id])[station_id]
             if starts_on is None:   # 改到期日：沿用当前 paid 许可的起始日
                 if not cur or cur["kind"] != "paid":
@@ -1462,7 +1463,7 @@ def project_retention(station_id: int, body: RetentionBody, request: Request):
             if r is None:
                 raise HTTPException(404, f"project {station_id} not found")
             if body.confirm != r[0]:
-                raise HTTPException(400, "confirm: 请求体要带 confirm，值等于站码")
+                raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             if body.days != r[2]:
                 c.execute("UPDATE tenant SET raw_retention_days = %s WHERE id = %s", (body.days, r[1]))
                 audit(c, request, "tenant.retention", "tenant", None,

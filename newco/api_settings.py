@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from fastapi import APIRouter, HTTPException, Request
+from .errors import ApiError
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, StrictBool
 
@@ -104,7 +105,7 @@ def settings_put(body: SettingsBody, request: Request):
         P = authz.principal(c, request)
         P.require_admin_scope("settings", write=True)
         if body.confirm is not True:
-            raise HTTPException(400, "confirm: 请求体要带 confirm: true")
+            raise ApiError(400, "confirm: 请求体要带 confirm: true", code="confirm_required")
         clean, errs = {}, []
         for k, v in body.values.items():
             if k not in EDITABLE:
