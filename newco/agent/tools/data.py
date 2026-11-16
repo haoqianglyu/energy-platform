@@ -208,7 +208,7 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
     def get_alarms(site: str, status: str = "all", hours: float | None = None, severity: list[str] | None = None,
                    limit: int = 30, start: str | None = None, end: str | None = None):
         t0, t1 = tu.resolve(hours=hours if start is None else None, start=start, end=end, max_days=90)
-        params = {"station_id": site, "status": status, "since": tu.ms(t0), "limit": limit}
+        params = {"station_id": site, "status": status, "since": tu.ms(t0), "page_size": max(1, min(int(limit), 100))}
         if start is not None:   # 指定时段：与该时段有重叠的告警（开始 ≤ end，且结束 ≥ start 或仍未恢复）
             params["until"] = tu.ms(t1)
         if severity:

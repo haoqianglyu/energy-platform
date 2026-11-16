@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P2：告警游标分页
+
+- `GET /api/alarms` 改为游标分页（列表分页规范 §3）：新增 `cursor`、`page_size`（默认 20，上限 100）、`with_total`、`anchor`、`sort`（`active` 默认 / `-started_at` / `started_at` / `-severity`）、`q`（标题、对象）。响应新增 `page_size`、`next_cursor`；`total` / `total_capped` 只在 `with_total=1` 时出现。
+- 兼容：`limit` 作为 `page_size` 的别名（超过 100 按 100，标 deprecated）；`offset` 继续可用（deprecated，不返回 `next_cursor`）；`since` / `until` 纯数字仍按毫秒，另接受 ISO 8601 / `YYYY-MM-DD`；没带 `cursor` 也没带 `with_total` 的旧式请求照旧返回精确 `total`。
+- **不兼容**：`severity` 里不认识的值不再悄悄丢掉，返回 400 `invalid_filter`；不带 `limit` 时默认每页从 200 条变为 20 条。
+
 ## 未发布
 
 - 2026-11-16 列表分页 P1：阅读指引加「分页约定」一节；错误码表新增 `invalid_sort`、`invalid_filter`、`invalid_cursor`、`invalid_anchor`（400）。只是文档与公共件（`newco/listing.py`），没有接口挂上，接口路径、参数、响应都不变。

@@ -32,6 +32,7 @@ import re
 import os
 import threading
 import time as _time
+import dataclasses
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -48,6 +49,7 @@ from . import diag, license
 from .apidoc import T, operation_id
 from . import errors
 from .errors import ApiError
+from . import listing
 from .alarm_names import RULE_NAME  # 规则中文名（agent 日报也用，放在独立模块）
 from .diag_task import Worker, load_yaml, machine_window
 import psycopg
@@ -1406,41 +1408,82 @@ ALARM_COLS = ("SELECT a.id, a.station_id, a.rule, a.subject, a.severity, a.title
               "a.ended_at, a.acked_at, a.acked_by, a.updated_at FROM alarm a ")
 
 
+_SEV_RANK = "(CASE a.severity WHEN 'critical' THEN 3 WHEN 'warning' THEN 2 ELSE 1 END)"
+_A_ID, _A_T = listing.SortKey("a.id", True, "int"), "a.started_at"
+ALARM_SORTS: listing.Sorts = {   # 规范 §4：默认进行中置顶；时间正序 / 倒序（可跳日期）；严重级
+    "active": (listing.SortKey("(a.ended_at IS NULL)", True, "bool"), listing.SortKey(_A_T, True, "time"), _A_ID),
+    "-started_at": (listing.SortKey(_A_T, True, "time"), _A_ID),
+    "started_at": (listing.SortKey(_A_T, False, "time"), listing.SortKey("a.id", False, "int")),
+    "-severity": (listing.SortKey(_SEV_RANK, True, "int"), listing.SortKey(_A_T, True, "time"), _A_ID),
+}
+ALARM_TIME_SORTS = ("-started_at", "started_at")
+
+
+def _alarm_time(raw: str | None, name: str) -> datetime | None:
+    """since / until：纯数字按毫秒（旧式，AI 工具 / 旧链接兼容），否则 ISO 8601 或 YYYY-MM-DD（北京时间）。"""
+    if raw is None or raw.strip() == "":
+        return None
+    s = raw.strip()
+    if s.isdigit():
+        return datetime.fromtimestamp(int(s) / 1000, timezone.utc)
+    return listing.parse_time(s)[0]
+
+
 @app.get("/api/alarms", tags=[T.ALARMS])
 def alarms(request: Request, station_id: str | None = Query(None, description="站 id / code，或 all = 全部可见站"),
            station: str | None = None,
            status: str = Query("active", pattern="^(active|history|all|unacked)$"),
-           severity: str | None = Query(None, description="逗号分隔 critical,warning,info"),
-           since: int | None = Query(None, description="开始时间下限 ms"), until: int | None = Query(None, description="ms"),
-           limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0)):
-    """告警列表（当前 = 未恢复；历史 = 已恢复；unacked = 未确认，含已恢复未确认）+ 计数（独立查询，不从列表里数，审查 E6）。
-    排序：活动置顶，其余按开始时间倒序。"""
+           severity: str | None = Query(None, description="逗号分隔 critical,warning,info；不认识的值 400 invalid_filter"),
+           since: str | None = Query(None, description="与该时刻之后有重叠的告警（开始 ≥ since，或仍未恢复，或恢复 ≥ since）。ISO 8601 / YYYY-MM-DD；纯数字按毫秒（旧式）"),
+           until: str | None = Query(None, description="开始时间上限（ISO 为半开 <；纯数字毫秒为 ≤，旧式）"),
+           sort: str | None = Query(None, description="active（默认：进行中置顶，再按开始时间倒序）/ -started_at / started_at / -severity"),
+           q: str | None = Query(None, description="搜索标题、对象（设备 / 测点），不分大小写包含匹配"),
+           lp: listing.CursorParams = Depends(listing.cursor_params),
+           limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="旧参数，等同 page_size（超过 100 按 100）"),
+           offset: int | None = Query(None, ge=0, deprecated=True, description="旧参数，不能和 cursor / anchor 同用；用了不返回 next_cursor")):
+    """告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。
+    当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。"""
+    if limit is not None:
+        lp = dataclasses.replace(lp, page_size=min(limit, listing.PAGE_SIZE_MAX))
+    sname = listing.parse_sort(sort, ALARM_SORTS, "active")
+    if lp.anchor and sname not in ALARM_TIME_SORTS:
+        raise ApiError(400, "anchor only works with sort=-started_at or started_at", "invalid_anchor")
+    if offset is not None and (lp.cursor or lp.anchor):
+        raise ApiError(400, "offset cannot be combined with cursor / anchor", "invalid_cursor")
+    sevs = listing.parse_multi(severity, "severity", allowed=SEVERITIES)
+    qq = listing.parse_q(q)
+    t_since, t_until = _alarm_time(since, "since"), _alarm_time(until, "until")
+    if t_since and t_until and t_until <= t_since:
+        raise ApiError(400, "until must be later than since", "invalid_time_range")
     sts = _alarm_stations(request, station_id or station)   # 先解析站（会借自己的连接），再借查询连接：避免一个请求同时占两条（Codex 1）
     ids = [s["id"] for s in sts]
+    tz = ZoneInfo("Asia/Shanghai")
+    today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    args: dict = {"ids": ids}
+    conds = ["a.station_id = ANY(%(ids)s)",
+             {"active": "a.ended_at IS NULL", "history": "a.ended_at IS NOT NULL", "unacked": "a.acked_at IS NULL"}.get(status),
+             listing.multi_condition("a.severity", sevs, args, "sev"),
+             listing.search_condition(["a.title", "a.subject"], qq, args)]
+    if t_since is not None:
+        conds.append("(a.started_at >= %(since)s OR a.ended_at IS NULL OR a.ended_at >= %(since)s)")
+        args["since"] = t_since
+    if t_until is not None:
+        conds.append("a.started_at <= %(until)s" if until.strip().isdigit() else "a.started_at < %(until)s")
+        args["until"] = t_until
+    keys = ALARM_SORTS[sname]
+    if sname == "active" and status in ("active", "history"):   # 页签内「是否进行中」是常量：去掉这一位，ORDER BY 能直接走 (station_id, started_at, id) 索引
+        keys = keys[1:]
+    cols = ALARM_COLS.removeprefix("SELECT ").removesuffix(" FROM alarm a ")
+    legacy = not lp.cursor and not lp.with_total
     with pool.connection() as c:
-        tz = ZoneInfo("Asia/Shanghai")
-        today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-        where, args = ["a.station_id = ANY(%(ids)s)"], {"ids": ids, "lim": limit, "off": offset}
-        if status == "active":
-            where.append("a.ended_at IS NULL")
-        elif status == "history":
-            where.append("a.ended_at IS NOT NULL")
-        elif status == "unacked":
-            where.append("a.acked_at IS NULL")
-        sevs = [s for s in (severity or "").split(",") if s in SEVERITIES]
-        if sevs:
-            where.append("a.severity = ANY(%(sev)s)")
-            args["sev"] = sevs
-        if since is not None:
-            where.append("(a.started_at >= %(since)s OR a.ended_at IS NULL OR a.ended_at >= %(since)s)")
-            args["since"] = datetime.fromtimestamp(since / 1000, timezone.utc)
-        if until is not None:
-            where.append("a.started_at <= %(until)s")
-            args["until"] = datetime.fromtimestamp(until / 1000, timezone.utc)
-        w = " AND ".join(where)
-        total = c.execute(f"SELECT count(*) FROM alarm a WHERE {w}", args).fetchone()[0]
-        rows = c.execute(ALARM_COLS + f"WHERE {w} ORDER BY (a.ended_at IS NULL) DESC, a.started_at DESC "
-                         "LIMIT %(lim)s OFFSET %(off)s", args).fetchall()
+        if offset is not None:
+            rows = c.execute(f"SELECT {cols} FROM alarm a{listing._where(conds)} ORDER BY {listing.order_by(keys)} "
+                             "LIMIT %(_l)s OFFSET %(_o)s", {**args, "_l": lp.page_size, "_o": offset}).fetchall()
+            page = {"items": rows, "page_size": lp.page_size, "next_cursor": None}
+        else:
+            page = listing.fetch_cursor(c, cols=cols, from_sql="alarm a", conds=conds, args=args, sort=sname, keys=keys, params=lp)
+        if legacy:
+            page["total"] = c.execute(f"SELECT count(*) FROM alarm a{listing._where(conds)}", args).fetchone()[0]
         cnt = c.execute(
             "SELECT count(*) FILTER (WHERE ended_at IS NULL), count(*) FILTER (WHERE acked_at IS NULL), "
             "  count(*) FILTER (WHERE started_at >= %(today)s), "
@@ -1454,10 +1497,10 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
     rules_by = {s["id"]: rules_for(raw, s["code"]) for s in sts}
     names = {s["id"]: s["name"] for s in sts}
     roles = {s["id"]: s["roles"] for s in sts}
-    return {"stations": [{"id": s["id"], "code": s["code"], "name": s["name"]} for s in sts], "total": total,
+    return {**page, "stations": [{"id": s["id"], "code": s["code"], "name": s["name"]} for s in sts],
             "counts": {"active": cnt[0], "unacked": cnt[1], "today": cnt[2],
                        "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6]},
-            "items": [_alarm_json(r, tz, names, rules_by, roles) for r in rows]}
+            "items": [_alarm_json(r, tz, names, rules_by, roles) for r in page["items"]]}
 
 
 @app.get("/api/alarms/{alarm_id}", tags=[T.ALARMS])
