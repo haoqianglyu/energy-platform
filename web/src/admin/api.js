@@ -9,7 +9,7 @@ export class ApiError extends Error {
   constructor(status, detail) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail }
 }
 
-async function req(method, path, body) {
+async function req(method, path, body, signal) {
   if (useMock()) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
@@ -20,7 +20,7 @@ async function req(method, path, body) {
   const res = await fetch(BASE + path, {
     method, credentials: 'same-origin',
     headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
   if (!res.ok) throw new ApiError(res.status, typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${res.status}`)
@@ -60,7 +60,7 @@ export const api = {
   projects: (params = {}) => req('GET', `/admin/projects?${qs(params)}`).then((r) => r.projects),
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
-  audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
+  audit: (params, opts) => req('GET', `/admin/audit?${qs(params)}`, undefined, opts?.signal),
   assetEvents: (id, params) => req('GET', `/admin/assets/${id}/events?${qs(params)}`),
   // 设备库（/api/admin/assets*，二期第 3 / 4 段）
   assets: (params = {}) => req('GET', `/admin/assets?${qs(params)}`),

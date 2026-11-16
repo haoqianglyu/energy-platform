@@ -41,7 +41,7 @@ async function run() {
   try {
     const id = a.value.id
     if (dl.k === 'repair') await api.repairAsset(id, dl.note.trim()); else if (dl.k === 'return') await api.returnAsset(id, dl.note.trim()); else await api.scrapAsset(id, dl.note.trim(), dl.sn.trim())
-    dl.open = false; toast.success({ repair: '已报修', return: '已修好', scrap: '已报废' }[dl.k]); await load()
+    dl.open = false; toast.success({ repair: '已报修', return: '已修好', scrap: '已报废' }[dl.k]); await load(); ev.latest()   // 履历是独立列表，操作后一并刷新
   } catch (e) { dl.err = errText(e) } finally { dl.busy = false }
 }
 const TXT = { repair: ['报修', '设备进入「维修中」，修好后回到原来的状态。'], return: ['修好', '设备回到报修前的状态（在库或已分配）。'], scrap: ['报废', '报废后不能恢复，也不能再配进项目。'] }

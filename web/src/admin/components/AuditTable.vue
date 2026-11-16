@@ -14,7 +14,7 @@ import { api } from '../api.js'
 const props = defineProps({ params: { type: Object, default: () => ({}) }, pageSize: { type: Number, default: 10 },
   full: Boolean, url: Boolean, hideActor: Boolean, stationNames: { type: Object, default: () => ({}) }, showIp: Boolean })
 const emit = defineEmits(['loaded'])
-const err = ref(''), open = ref(new Set())
+const open = ref(new Set())
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')
 // 对象列：优先名称，其次登录名 / 编码；都没有时写「代理商 12」这类中文类型 + id，不露 agent #12
 const TYPE = { application: '报备单', agent: '代理商', user: '账号', alarm: '告警', station: '项目', settings: '平台设置', audit: '操作日志', grant: '授权', tenant: '客户' }
@@ -35,13 +35,12 @@ const detailText = (it) => (it.detail && Object.keys(it.detail).length ? JSON.st
 // 游标分页（列表分页规范 §4、§7）：筛选由父组件经 params 传入，进请求不在前端过滤；params 变化 → 回第一页（anchor 保留）。
 // full + url：操作日志页顶层，sort / anchor / page_size 写地址栏；详情页里的嵌入表（代理商 / 项目详情、我的账号）不写地址栏。
 const list = useServerList({
-  fetch: async (p, { signal }) => {
-    try { const r = await api.audit({ ...props.params, ...p }); err.value = ''; return r }
-    catch (e) { if (e?.name !== 'AbortError') err.value = `操作日志加载失败（${e.message}）`; throw e }
-  },
+  fetch: (p, { signal }) => api.audit({ ...props.params, ...p }, { signal }),
   mode: 'cursor', sort: '-at', pageSize: props.pageSize, timeSort: { desc: '-at', asc: 'at' },
   url: props.url, router: props.url ? useRouter() : null, route: props.url ? useRoute() : null,
 })
+// 错误提示跟 useServerList 的 error 走：只认最后一次请求，晚到的旧请求失败不会显示
+const err = computed(() => (list.error ? `操作日志加载失败（${list.error.message}）` : ''))
 const data = computed(() => (list.loaded || list.error ? { items: list.items, total: list.total } : null))
 const rows = computed(() => (list.ascending ? withDaySeparators(list.items, 'at') : list.items.map((row) => ({ row }))))
 watch(() => JSON.stringify(props.params), () => list.first())

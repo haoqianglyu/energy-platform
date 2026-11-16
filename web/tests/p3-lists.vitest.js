@@ -5,10 +5,10 @@ import { h, nextTick, ref } from 'vue'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
-const api = vi.hoisted(() => ({ audit: null, assetEvents: null, asset: null, reports: null }))
+const api = vi.hoisted(() => ({ audit: null, assetEvents: null, asset: null, reports: null, repair: null }))
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
-  return { ...m, api: { ...m.api, audit: (...a) => api.audit(...a), assetEvents: (...a) => api.assetEvents(...a), asset: (...a) => api.asset(...a), stations: async () => [], agents: async () => [] } }
+  return { ...m, api: { ...m.api, audit: (...a) => api.audit(...a), assetEvents: (...a) => api.assetEvents(...a), asset: (...a) => api.asset(...a), repairAsset: (...a) => api.repair(...a), stations: async () => [], agents: async () => [] } }
 })
 vi.mock('../src/api/client.js', async (orig) => {
   const m = await orig()
@@ -22,9 +22,11 @@ import AuditTable from '../src/admin/components/AuditTable.vue'
 import AssetDetail from '../src/admin/views/AssetDetail.vue'
 import Report from '../src/views/Report.vue'
 
+// 取请求参数：跳过末尾的 { signal } 选项
+function arg(a) { return [...a].reverse().find((x) => x && typeof x === 'object' && !('signal' in x)) }
 // 游标假接口：cursor 就是偏移量
 const fake = (rows) => vi.fn(async (...a) => {
-  const p = a.at(-1), size = Number(p.page_size || 20), from = p.cursor ? Number(p.cursor) : 0
+  const p = arg(a), size = Number(p.page_size || 20), from = p.cursor ? Number(p.cursor) : 0
   return { items: rows.slice(from, from + size), page_size: size, next_cursor: from + size < rows.length ? String(from + size) : null, ...(p.with_total ? { total: rows.length } : {}) }
 })
 const AUD = Array.from({ length: 45 }, (_, i) => ({ id: 100 - i, at: new Date(Date.UTC(2026, 10, 15, 12) - i * 5 * 3600e3).toISOString(), actor_login: 'admin', actor_role: 'platform_admin', action: 'auth.login', action_name: `登录 ${i + 1}`, result: 'ok', detail: {} }))
@@ -41,11 +43,11 @@ async function setup(path, routes) {
   return { w, router, q: () => router.currentRoute.value.query }
 }
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
-const last = (fn) => fn.mock.calls.at(-1).at(-1)
+const last = (fn) => arg(fn.mock.calls.at(-1))
 
 beforeEach(() => {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
-  api.audit = fake(AUD); api.assetEvents = fake(EVS); api.reports = fake(REPS)
+  api.repair = vi.fn(async () => ({})); api.audit = fake(AUD); api.assetEvents = fake(EVS); api.reports = fake(REPS)
   me.value = { ...fixtureMe('platform_admin'), username: 'admin' }
   api.asset = async (id) => mockAdmin('GET', `/admin/assets/${id}`, undefined, me.value).json
 })
@@ -107,7 +109,39 @@ describe('嵌入表（详情页 / 我的账号）', () => {
   })
 })
 
+describe('错误提示只认最后一次请求', () => {
+  test('改筛选后，旧请求晚到的失败不显示「加载失败」；请求带 signal', async () => {
+    let rejectFirst
+    const ok = fake(AUD)
+    api.audit = vi.fn().mockImplementationOnce(() => new Promise((_, rej) => { rejectFirst = rej })).mockImplementation(ok)
+    const w = mount(AuditTable, { props: { params: { action: 'a' } }, attachTo: document.body }); mounted.push(w)
+    await settle()
+    expect(api.audit.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal)
+    await w.setProps({ params: { action: 'b' } }); await settle()
+    rejectFirst(new Error('boom')); await settle()
+    expect(w.text()).toContain('登录 1')
+    expect(w.text()).not.toContain('加载失败')
+  })
+})
+
 describe('设备履历（AssetDetail）', () => {
+  test('报修成功后履历重新请求', async () => {
+    // 弹窗动画：happy-dom 的 Animation.cancel 会抛 AbortError（未处理），这条用例里让 motion 走 JS 动画
+    const anim = Element.prototype.animate; Element.prototype.animate = undefined
+    try {
+    const a0 = mockAdmin('GET', '/admin/assets?limit=100', undefined, me.value).json.assets.find((x) => ['in_stock', 'allocated'].includes(x.status))
+    const { w } = await setup(`/assets/${a0.id}`, [{ path: '/assets/:id', name: 'asset', component: AssetDetail }])
+    const n = api.assetEvents.mock.calls.length
+    const btn = (t) => [...document.body.querySelectorAll('button')].filter((b) => b.textContent.trim() === t)
+    btn('报修')[0].click(); await settle()
+    btn('报修').at(-1).click(); await settle()
+    expect(api.repair).toHaveBeenCalled()
+    expect(api.assetEvents.mock.calls.length).toBeGreaterThan(n)
+    expect(last(api.assetEvents).cursor).toBeUndefined()
+    void w
+    } finally { Element.prototype.animate = anim }
+  })
+
   test('超过 20 条能翻到最早一条', async () => {
     const a0 = mockAdmin('GET', '/admin/assets?limit=1', undefined, me.value).json.assets[0]
     const { w } = await setup(`/assets/${a0.id}`, [{ path: '/assets/:id', name: 'asset', component: AssetDetail }])

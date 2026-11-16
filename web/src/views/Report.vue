@@ -38,7 +38,7 @@ const date = computed(() => route.query.date || daily.value?.date || rep.value?.
 // 日报目录：游标分页（GET /ai/reports，报告日期倒序，每页 30 份）；接口出错时退回 /ai/daily 带的最近 30 份 index
 let repSid = null
 const reports = useServerList({ fetch: (p) => (repSid == null ? Promise.resolve({ items: [], next_cursor: null }) : getAiReports(repSid, p)),
-  mode: 'cursor', sort: '-date', pageSize: 30, timeSort: { desc: '-date', asc: 'date' } })
+  mode: 'cursor', sort: '-date', pageSize: 30, timeSort: { desc: '-date', asc: 'date' }, anchorDir: 'desc' })   // 日期侧栏跳日期后仍是新的在前
 const days = computed(() => (reports.error ? daily.value?.index || [] : reports.items).map((it) => dayLabel(it, today.value)))
 const stationName = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value)?.name || overview.value?.site?.name || '')
 const isDraft = computed(() => date.value === today.value)

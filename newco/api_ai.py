@@ -175,7 +175,7 @@ def ai_patrols(site: str, request: Request, date: str | None = Query(None, descr
                cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，原样传回 next_cursor"),
                page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
                with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）"),
-               anchor: str | None = Query(None, max_length=40, description="跳到日期，和 cursor 互斥")):
+               anchor: str | None = Query(None, max_length=40, description="跳到日期，和 cursor 互斥；只写日期按北京时间当天 00:00")):
     """只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。
     带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。"""
     st = _site(request, site)
@@ -206,11 +206,11 @@ def ai_patrols(site: str, request: Request, date: str | None = Query(None, descr
 
 
 REPORT_SORTS: listing.Sorts = {
-    "-date": (listing.SortKey("r.period_start", True, "time"), listing.SortKey("r.id", True)),
-    "date": (listing.SortKey("r.period_start", False, "time"), listing.SortKey("r.id", False)),
+    "-date": (listing.SortKey("r.period_start", True, "time"), listing.SortKey("r.kid", True)),
+    "date": (listing.SortKey("r.period_start", False, "time"), listing.SortKey("r.kid", False)),
 }
-# 同一天重跑过的只取最新一份（同 /ai/daily 的 index）
-REPORT_FROM = ("(SELECT DISTINCT ON (period_start) id, period_start, status, payload FROM agent_insight "
+# 同一天重跑过的只取最新一份（同 /ai/daily 的 index）。游标末键用当天最早一份的 id（kid）：重跑会换掉 r.id，kid 不变，翻页途中重跑不重复、不漏
+REPORT_FROM = ("(SELECT DISTINCT ON (period_start) id, min(id) OVER (PARTITION BY period_start) AS kid, period_start, status, payload FROM agent_insight "
                "WHERE station_id = %(sid)s AND kind = 'daily_report' AND status <> 'running' "
                "ORDER BY period_start DESC, created_at DESC) r")
 REPORT_COLS = ("r.period_start, r.status, jsonb_array_length(coalesce(r.payload->'findings', '[]')), "
@@ -238,7 +238,7 @@ class ReportPageOut(BaseModel):
     total_capped: bool | None = Field(None, description="只在 with_total=1 时出现；true = 实际超过 10000 份")
 
 
-@router.get("/api/sites/{site}/ai/reports", tags=[T.AI], response_model=ReportPageOut, response_model_exclude_none=False,
+@router.get("/api/sites/{site}/ai/reports", tags=[T.AI], response_model=ReportPageOut, response_model_exclude_unset=True,
             summary="日报目录（游标分页）",
             responses={400: {"description": "sort / cursor / anchor 不合法"}, 402: {"description": "年费许可已停（license_suspended）"},
                        403: {"description": "没有该站权限"}, 404: {"description": "站不存在"}},
@@ -248,7 +248,7 @@ def ai_reports(site: Annotated[str, Path(description="站 code 或 id")], reques
                cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，原样传回 next_cursor"),
                page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
                with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）"),
-               anchor: str | None = Query(None, max_length=40, description="跳到日期（报告日期），和 cursor 互斥")):
+               anchor: str | None = Query(None, max_length=40, description="跳到日期（报告日期），和 cursor 互斥；只写日期按北京时间当天 00:00")):
     """日报目录，游标分页（列表分页规范 §3）。每行 {id, date, status, findings, attention}，同 /ai/daily 的 index；
     取某一份的正文用 /ai/daily?date=。"""
     st = _site(request, site)

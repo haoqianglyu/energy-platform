@@ -148,6 +148,21 @@ class ListP3DbTest(unittest.TestCase):
         asc = self.get(f"/api/sites/{self.site}/ai/reports", sort="date", anchor="2026-08-10", page_size=3)
         self.assertEqual([r["date"] for r in asc["items"]], ["2026-08-10", "2026-08-11", "2026-08-12"])
 
+    def test_reports_rerun_mid_walk(self):
+        # 翻页途中某天重跑（换了最新一份的 id），下一页不重复、不漏；没带 with_total 时没有 total 键
+        url = f"/api/sites/{self.site}/ai/reports"
+        p1 = self.get(url, sort="date", anchor="2026-08-05", page_size=2)
+        self.assertEqual([r["date"] for r in p1["items"]], ["2026-08-05", "2026-08-06"])
+        self.assertNotIn("total", p1)
+        self.assertNotIn("total_capped", p1)
+        tz_t = self.su.execute("SELECT tenant_id FROM station WHERE id = %s", (self.sid,)).fetchone()[0]
+        d = datetime(2026, 8, 6, tzinfo=BJ)
+        self.su.execute("INSERT INTO agent_insight (tenant_id, station_id, site, kind, trigger, created_at, period_start, "
+                        "period_end, status, payload) VALUES (%s, %s, %s, 'daily_report', 'manual', %s, %s, %s, 'ok', '{}')",
+                        (tz_t, self.sid, self.site, d + timedelta(days=1, minutes=30), d, d + timedelta(days=1)))
+        p2 = self.get(url, sort="date", cursor=p1["next_cursor"], page_size=2)
+        self.assertEqual([r["date"] for r in p2["items"]], ["2026-08-07", "2026-08-08"])
+
     def test_patrols_date_compat_and_cursor(self):
         d = self.get(f"/api/sites/{self.site}/ai/patrols", date="2026-09-10")
         self.assertEqual((set(d), d["count"]), ({"site", "date", "count", "items"}, 3))

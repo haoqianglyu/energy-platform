@@ -5919,7 +5919,7 @@
           },
           {
             "deprecated": true,
-            "description": "已废弃：页码（offset 分页）。改用 cursor",
+            "description": "已废弃：页码（offset 分页）。改用 cursor；和 cursor / anchor / with_total 同传时被忽略",
             "in": "query",
             "name": "page",
             "required": false,
@@ -5935,7 +5935,7 @@
                 }
               ],
               "deprecated": true,
-              "description": "已废弃：页码（offset 分页）。改用 cursor",
+              "description": "已废弃：页码（offset 分页）。改用 cursor；和 cursor / anchor / with_total 同传时被忽略",
               "title": "Page"
             }
           },
@@ -9961,7 +9961,7 @@
             }
           },
           {
-            "description": "跳到日期，和 cursor 互斥",
+            "description": "跳到日期，和 cursor 互斥；只写日期按北京时间当天 00:00",
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -9975,7 +9975,7 @@
                   "type": "null"
                 }
               ],
-              "description": "跳到日期，和 cursor 互斥",
+              "description": "跳到日期，和 cursor 互斥；只写日期按北京时间当天 00:00",
               "title": "Anchor"
             }
           }
@@ -10085,7 +10085,7 @@
             }
           },
           {
-            "description": "跳到日期（报告日期），和 cursor 互斥",
+            "description": "跳到日期（报告日期），和 cursor 互斥；只写日期按北京时间当天 00:00",
             "in": "query",
             "name": "anchor",
             "required": false,
@@ -10099,7 +10099,7 @@
                   "type": "null"
                 }
               ],
-              "description": "跳到日期（报告日期），和 cursor 互斥",
+              "description": "跳到日期（报告日期），和 cursor 互斥；只写日期按北京时间当天 00:00",
               "title": "Anchor"
             }
           }

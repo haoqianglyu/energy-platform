@@ -513,7 +513,7 @@ def audit_list(request: Request,
                anchor: str | None = Query(None, max_length=40, description="跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥"),
                with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）和 total_capped；只在第一页带"),
                page: int | None = Query(None, ge=1, le=10_000, deprecated=True,
-                                        description="已废弃：页码（offset 分页）。改用 cursor"),
+                                        description="已废弃：页码（offset 分页）。改用 cursor；和 cursor / anchor / with_total 同传时被忽略"),
                page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=200, description="每页条数，默认 20，上限 100（超过按 100）")):
     """范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。
     游标分页（列表分页规范 §3）：响应 {items, page_size, next_cursor}，with_total=1 加 total / total_capped。
