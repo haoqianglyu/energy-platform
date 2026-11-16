@@ -279,12 +279,6 @@ def agent_detail(agent_id: int, request: Request):
         out = _get_agent(c, agent_id)
         if not P.is_platform_admin:
             _hide_note(out)
-        sts = c.execute("SELECT s.id, s.code, s.name, t.id, t.name, o.name, s.created_at FROM station s "
-                        "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id "
-                        "WHERE s.agent_id = %s", (agent_id,)).fetchall()
-    sts.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
-    out["stations"] = [{"id": r[0], "code": r[1], "name": r[2], "tenant_id": r[3], "tenant": r[4], "org_unit": r[5],
-                        "created_at": _iso(r[6])} for r in sts]
     return out
 
 
@@ -1422,27 +1416,105 @@ def _lic(r) -> dict | None:
     return None if r[18] is None else {"license_id": r[18], "kind": r[19], "starts_on": r[20], "ends_on": r[21], "note": r[22]}
 
 
+_ONLINE_SQL = ("(SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
+               "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes')")
+# 许可状态的 SQL 版（同 license.state，逐状态比对见 tests/test_list_p6_db.py）；%(_today)s = license.today()
+LIC_STATE_SQL = (
+    "CASE WHEN l.license_id IS NULL THEN 'suspended' WHEN l.kind = 'internal' THEN 'active' "
+    f"WHEN l.ends_on - %(_today)s::date > {license.REMIND_DAYS} THEN 'active' "
+    "WHEN l.ends_on >= %(_today)s::date THEN 'expiring' "
+    f"WHEN %(_today)s::date - l.ends_on <= {license.GRACE_DAYS} THEN 'grace' "
+    f"WHEN (l.ends_on + interval '{license.ARCHIVE_MONTHS} months')::date < %(_today)s::date THEN 'archive_due' "
+    "ELSE 'suspended' END")
+# 项目 / 许可列表共用的外层：状态、许可状态都是计算列，外层再筛（规范 §6 第 8、9 项）
+PROJECT_FROM = f"""(SELECT s.id, s.code, s.name, s.agent_id, s.station_type, s.created_at, t.name AS tname,
+       coalesce(s.address, t.address) AS addr,
+       CASE WHEN {A.PENDING_SQL} THEN 'pending' WHEN coalesce({_ONLINE_SQL}, false) THEN 'online' ELSE 'offline' END AS st,
+       {LIC_STATE_SQL} AS lic_state, l.ends_on AS lic_end
+FROM station s JOIN tenant t ON t.id = s.tenant_id LEFT JOIN station_license_state l ON l.station_id = s.id) x"""
+# 配置里的站序（config/stations.yaml order），不在表里的排最后，再按 id
+_ORD = "coalesce(array_position(%(_order)s::text[], x.code), 2147483647)"
+_LIC_END = "coalesce(x.lic_end, 'infinity'::date)"
+PROJECT_SORTS = {
+    "default": (_SK(_ORD), _SK("x.id")),
+    "name": (_SK("x.name", kind="str"), _SK("x.id")), "-name": (_SK("x.name", True, "str"), _SK("x.id", True)),
+    "created_at": (_SK("x.created_at", kind="time"), _SK("x.id")), "-created_at": (_SK("x.created_at", True, "time"), _SK("x.id", True)),
+    "license_end": (_SK(_LIC_END, kind="time"), _SK("x.id")), "-license_end": (_SK(_LIC_END, True, "time"), _SK("x.id", True)),
+}
+PROJECT_FACETS = ("status", "license_state", "station_type")
+LICENSE_SORTS = {"default": PROJECT_SORTS["default"], "ends_on": PROJECT_SORTS["license_end"], "-ends_on": PROJECT_SORTS["-license_end"]}
+
+
+def _station_order() -> list[str]:
+    o = A.STATION_CFG["order"]
+    return sorted(o, key=o.get)
+
+
+def _int_multi(raw: str | None, name: str) -> list[int] | None:
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        v = list(dict.fromkeys(int(x) for x in raw.split(",")))
+    except ValueError:
+        raise ApiError(400, f"{name}: comma-separated integers", "invalid_filter") from None
+    if len(v) > 20:
+        raise ApiError(400, f"{name}: at most 20 values", "invalid_filter")
+    return v
+
+
 @router.get("/api/admin/projects", tags=[T.PROJECTS])
-def projects_list(request: Request, agent_id: int | None = Query(None),
-                  status: str | None = Query(None, description="pending | online | offline"),
-                  license_state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
+def projects_list(request: Request,
+                  q: str | None = Query(None, description="搜索项目名、站码、客户名、地址（不分大小写的包含匹配）"),
+                  agent_id: str | None = Query(None, description="代理商 id，逗号分隔多值（客户侧忽略）"),
+                  status: str | None = Query(None, description="pending / online / offline，逗号分隔多值"),
+                  license_state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due，逗号分隔多值"),
+                  station_type: str | None = Query(None, description="站房类型编码，逗号分隔多值"),
+                  view: str | None = Query(None, description="brief = 只要下拉用的精简字段（id、code、name，内部口径另带 agent_id）"),
+                  sort: str | None = Query(None, description="default（配置里的站序，再按 id）/ name / -name / created_at / -created_at / license_end / -license_end"),
+                  facets: str | None = Query(None, description="逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选"),
+                  params: listing.PageParams = Depends(listing.page_params)):
+    """项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。"""
+    st_f = listing.parse_multi(status, "status", allowed=("pending", "online", "offline"))
+    ls_f = listing.parse_multi(license_state, "license_state", allowed=license.STATES)
+    ty_f = listing.parse_multi(station_type, "station_type", allowed=tuple(STATION_TYPES))
+    ag_f = _int_multi(agent_id, "agent_id")
+    if view not in (None, "", "brief"):
+        raise ApiError(400, "view: only 'brief'", "invalid_filter")
+    sname = listing.parse_sort(sort, PROJECT_SORTS, "default")
+    wanted = listing.parse_facets(facets, PROJECT_FACETS)
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("projects")
-        cond, args = [], []
+        args: dict = {"_today": license.today(), "_order": _station_order()}
+        base = []
         if sc.station_ids is not None:
-            cond.append("s.id = ANY(%s)")
-            args.append(list(sc.station_ids))
-        if agent_id is not None and sc.kind in ("platform", "agent"):   # 客户侧没有代理商筛选
-            cond.append("s.agent_id = %s")
-            args.append(agent_id)
-        rows = c.execute(PROJECT_SQL + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
-    rows.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
-    out = [_project_json(r, sc) for r in rows]
-    if status:
-        out = [p for p in out if p["status"] == status]
-    if license_state:
-        out = [p for p in out if p["license"]["state"] == license_state]
-    return {"projects": out}
+            args["vis"] = list(sc.station_ids)
+            base.append("x.id = ANY(%(vis)s)")
+        if ag_f and sc.kind in ("platform", "agent"):   # 客户侧没有代理商筛选
+            args["f_agent"] = ag_f
+            base.append("x.agent_id = ANY(%(f_agent)s)")
+        filt = {"status": listing.multi_condition("x.st", st_f, args, "f_st"),
+                "license_state": listing.multi_condition("x.lic_state", ls_f, args, "f_ls"),
+                "station_type": listing.multi_condition("x.station_type", ty_f, args, "f_ty"),
+                "q": listing.search_condition(("x.name", "x.code", "x.tname", "x.addr"), qv, args)}
+        res = listing.fetch_page(c, cols="x.id", from_sql=PROJECT_FROM, conds=[*base, *filt.values()], args=args,
+                                 keys=PROJECT_SORTS[sname], params=params, row=lambda r: r[0])
+        pid = res["items"]
+        if not pid:
+            res["items"] = []
+        elif view == "brief":
+            rows = {r[0]: r for r in c.execute("SELECT id, code, name, agent_id FROM station WHERE id = ANY(%s)", (pid,))}
+            res["items"] = [{"id": r[0], "code": r[1], "name": r[2], **({"agent_id": r[3]} if _privileged(sc, r[3]) else {})}
+                            for r in (rows.get(i) for i in pid) if r]
+        else:
+            vis = "" if sc.station_ids is None else " AND s.id = ANY(%s)"   # 第二次查询重套可见范围（同 P4 _vis）
+            rows = {r[0]: r for r in c.execute(PROJECT_SQL + "WHERE s.id = ANY(%s)" + vis,
+                                               (pid, *([list(sc.station_ids)] if vis else [])))}
+            res["items"] = [_project_json(rows[i], sc) for i in pid if i in rows]
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql=PROJECT_FROM, base=base, filters=filt, wanted=wanted, args=args,
+                                                 dims={"status": "x.st", "license_state": "x.lic_state", "station_type": "x.station_type"})
+    return res
 
 
 def _load_project(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
@@ -1506,22 +1578,43 @@ def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
 
 
 @router.get("/api/admin/licenses", tags=[T.LICENSES])
-def licenses_list(request: Request, state: str | None = Query(None, description="active | expiring | grace | suspended | archive_due")):
+def licenses_list(request: Request,
+                  state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due，逗号分隔多值"),
+                  q: str | None = Query(None, description="搜索项目名、站码、客户名"),
+                  sort: str | None = Query(None, description="default（同项目列表的站序）/ ends_on / -ends_on"),
+                  facets: str | None = Query(None, description="state = 各许可状态的数量（不应用 state 筛选）"),
+                  params: listing.PageParams = Depends(listing.page_params)):
+    """许可列表，页码分页；许可状态复用项目列表的 SQL 计算列。另带 enforced（总开关）和 today。"""
+    st_f = listing.parse_multi(state, "state", allowed=license.STATES)
+    sname = listing.parse_sort(sort, LICENSE_SORTS, "default")
+    wanted = listing.parse_facets(facets, ("state",))
+    qv = listing.parse_q(q)
+    on = license.today()
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("licenses")
-        cond, args = "", []
+        args: dict = {"_today": on, "_order": _station_order()}
+        base = []
         if sc.station_ids is not None:
-            cond, args = "WHERE s.id = ANY(%s)", [list(sc.station_ids)]
-        rows = c.execute(f"SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.agent_id FROM station s JOIN tenant t ON t.id = s.tenant_id {cond}",
-                         args).fetchall()
-        lics = license.load(c, [r[0] for r in rows])
-    on = license.today()
-    rows.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
-    out = [{"station_id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]},
-            **license.info(on, lics[r[0]], customer=not _privileged(sc, r[5]))} for r in rows]
-    if state:
-        out = [x for x in out if x["state"] == state]
-    return {"licenses": out, "enforced": license.enforce(), "today": on.isoformat()}
+            args["vis"] = list(sc.station_ids)
+            base.append("x.id = ANY(%(vis)s)")
+        filt = {"state": listing.multi_condition("x.lic_state", st_f, args, "f_ls"),
+                "q": listing.search_condition(("x.name", "x.code", "x.tname"), qv, args)}
+        res = listing.fetch_page(c, cols="x.id", from_sql=PROJECT_FROM, conds=[*base, *filt.values()], args=args,
+                                 keys=LICENSE_SORTS[sname], params=params, row=lambda r: r[0])
+        pid = res["items"]
+        vis = "" if sc.station_ids is None else " AND s.id = ANY(%s)"
+        rows = {r[0]: r for r in c.execute("SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.agent_id FROM station s "
+                                           "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s)" + vis,
+                                           (pid, *([list(sc.station_ids)] if vis else [])))} if pid else {}
+        lics = license.load(c, list(rows)) if rows else {}
+        res["items"] = [{"station_id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]},
+                         **license.info(on, lics[r[0]], customer=not _privileged(sc, r[5]))}
+                        for r in (rows.get(i) for i in pid) if r]
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql=PROJECT_FROM, base=base, filters=filt, wanted=wanted, args=args,
+                                                 dims={"state": "x.lic_state"})
+    res.update(enforced=license.enforce(), today=on.isoformat())
+    return res
 
 
 def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
@@ -1606,28 +1699,65 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
         args.append(station_id)
 
 
+DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, d.model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
+       s.code AS scode, s.name AS sname, t.name AS tname,
+       concat_ws(' ', g.name, d.gateway_id) AS gtext
+FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id) x"""
+# 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
+_DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
+             "AND y.time > now() - interval '7 days' ORDER BY y.time DESC LIMIT 1) lt WHERE p.device_id = x.id)")
+_DEV_LAST_K = f"coalesce({_DEV_LAST}, '-infinity'::timestamptz)"
+_DORD = "coalesce(array_position(%(_order)s::text[], x.scode), 2147483647)"
+DEVICE_SORTS = {
+    "default": (_SK(_DORD), _SK("x.sid"), _SK("coalesce(x.code, '')", kind="str"), _SK("x.id")),
+    "name": (_SK("coalesce(x.name, '')", kind="str"), _SK("x.id")), "-name": (_SK("coalesce(x.name, '')", True, "str"), _SK("x.id", True)),
+    "last_seen_at": (_SK(_DEV_LAST_K, kind="time"), _SK("x.id")), "-last_seen_at": (_SK(_DEV_LAST_K, True, "time"), _SK("x.id", True)),
+}
+
+
+def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
+    if sc.station_ids is None:
+        return []
+    args["vis"] = list(sc.station_ids)
+    return [f"{col} = ANY(%(vis)s)"]
+
+
 @router.get("/api/admin/devices", tags=[T.DEVICES])
-def devices_list(request: Request, station_id: int | None = Query(None), kind: str | None = Query(None)):
+def devices_list(request: Request,
+                 q: str | None = Query(None, description="搜索名称、编码、型号、网关名 / 网关编号"),
+                 station_id: str | None = Query(None, description="项目（站）id，逗号分隔多值"),
+                 kind: str | None = Query(None, description="设备类型，逗号分隔多值"),
+                 gateway_id: str | None = Query(None, description="网关编号，逗号分隔多值"),
+                 sort: str | None = Query(None, description="default（项目站序、设备编码）/ name / -name / last_seen_at / -last_seen_at"),
+                 facets: str | None = Query(None, description="逗号分隔：kind,station_id。每个维度不应用自己的筛选"),
+                 params: listing.PageParams = Depends(listing.page_params)):
+    """设备台账，页码分页。最近数据时间只对当前页的行算（按它排序时例外）。"""
+    st_f = _int_multi(station_id, "station_id")
+    kd_f = listing.parse_multi(kind, "kind", allowed=tuple(DEVICE_KINDS))
+    gw_f = listing.parse_multi(gateway_id, "gateway_id")
+    sname = listing.parse_sort(sort, DEVICE_SORTS, "default")
+    wanted = listing.parse_facets(facets, ("kind", "station_id"))
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
-        cond, args = [], []
-        _scoped(sc, cond, args, station_id)
-        if kind:
-            cond.append("d.kind = %s")
-            args.append(kind)
-        # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空
-        rows = c.execute(
-            "SELECT d.id, d.code, d.name, d.kind, d.model, g.id, g.name, s.id, s.code, s.name, t.name, "
-            "(SELECT count(*) FROM point p WHERE p.device_id = d.id), "
-            "(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT x.time FROM telemetry x WHERE x.point_id = p.id "
-            "  AND x.time > now() - interval '7 days' ORDER BY x.time DESC LIMIT 1) lt WHERE p.device_id = d.id) "
-            "FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id "
-            "LEFT JOIN gateway g ON g.id = d.gateway_id " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
-    rows.sort(key=lambda r: (A.station_sort_key(r[8], r[7]), r[0]))
-    return {"devices": [{"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
-                         "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
-                         "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
-                         "points": r[11], "last_data_at": _iso(r[12])} for r in rows]}
+        args: dict = {"_order": _station_order()}
+        base = _scope_x(sc, args)
+        filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
+                "kind": listing.multi_condition("x.kind", kd_f, args, "f_kind"),
+                "gateway_id": listing.multi_condition("x.gid", gw_f, args, "f_gw"),
+                "q": listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args)}
+        res = listing.fetch_page(
+            c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
+                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
+            from_sql=DEVICE_FROM, conds=[*base, *filt.values()], args=args, keys=DEVICE_SORTS[sname], params=params,
+            row=lambda r: {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
+                           "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
+                           "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
+                           "points": r[11], "last_data_at": _iso(r[12])})
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
+                                                 dims={"kind": "x.kind", "station_id": "x.sid"})
+    return res
 
 
 def _gateway_rows(c, cond: list, args: list) -> list[dict]:
@@ -1645,18 +1775,50 @@ def _gateway_rows(c, cond: list, args: list) -> list[dict]:
              "last_seen_at": _iso(r[7]), "devices": r[9]} for r in rows]
 
 
+# 网关状态的 SQL 版（同 _gateway_rows 的口径，比对见 tests/test_list_p6_db.py）；%(_stale)s = monitor.STALE_MIN_S
+GATEWAY_FROM = f"""(SELECT g.id, g.name, s.id AS sid, s.code AS scode, s.name AS sname, t.name AS tname, lb.t,
+       CASE WHEN {A.PENDING_SQL} THEN 'pending'
+            WHEN lb.t IS NOT NULL AND extract(epoch FROM now() - lb.t) < %(_stale)s THEN 'online' ELSE 'offline' END AS st
+FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id
+LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id
+  AND b.ts_recv > now() - interval '30 days') lb ON true) x"""
+_GW_ST = "CASE x.st WHEN 'offline' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END"
+_GW_LAST = "coalesce(x.t, '-infinity'::timestamptz)"
+GATEWAY_SORTS = {
+    "default": (_SK(_GW_ST), _SK(_DORD), _SK("x.sid"), _SK("x.id", kind="str")),
+    "last_seen_at": (_SK(_GW_LAST, kind="time"), _SK("x.id", kind="str")),
+    "-last_seen_at": (_SK(_GW_LAST, True, "time"), _SK("x.id", True, "str")),
+}
+
+
 @router.get("/api/admin/gateways", tags=[T.DEVICES])
 def gateways_list(request: Request, station_id: int | None = Query(None),
-                  status: str | None = Query(None, description="online | offline | pending")):
+                  status: str | None = Query(None, description="online / offline / pending，逗号分隔多值"),
+                  q: str | None = Query(None, description="搜索网关编号、名称、项目名、站码"),
+                  sort: str | None = Query(None, description="default（离线在前、接入中、在线，再按项目站序）/ last_seen_at / -last_seen_at"),
+                  params: listing.PageParams = Depends(listing.page_params)):
+    """网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。"""
+    st_f = listing.parse_multi(status, "status", allowed=("online", "offline", "pending"))
+    sname = listing.parse_sort(sort, GATEWAY_SORTS, "default")
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("gateways")
-        cond, args = [], []
-        _scoped(sc, cond, args, station_id)
-        out = _gateway_rows(c, cond, args)
-    counts = {k: sum(1 for g in out if g["status"] == k) for k in ("online", "offline", "pending")}
-    if status:
-        out = [g for g in out if g["status"] == status]
-    return {"gateways": out, "counts": counts, "stale_s": A.monitor.STALE_MIN_S}
+        args: dict = {"_order": _station_order(), "_stale": A.monitor.STALE_MIN_S}
+        base = _scope_x(sc, args)
+        if station_id is not None:
+            args["f_sid"] = station_id
+            base.append("x.sid = %(f_sid)s")
+        filt = [listing.multi_condition("x.st", st_f, args, "f_st"),
+                listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args)]
+        res = listing.fetch_page(
+            c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id)",
+            from_sql=GATEWAY_FROM, conds=[*base, *filt], args=args, keys=GATEWAY_SORTS[sname], params=params,
+            row=lambda r: {"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
+                           "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})
+        n = dict(listing.facet_counts(c, from_sql=GATEWAY_FROM, base=base, filters={}, dims={"status": "x.st"},
+                                      wanted=["status"], args=args)["status"])
+    res.update(counts={k: n.get(k, 0) for k in ("online", "offline", "pending")}, stale_s=A.monitor.STALE_MIN_S)
+    return res
 
 
 class RetentionBody(BaseModel):

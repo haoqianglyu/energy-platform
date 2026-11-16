@@ -319,7 +319,8 @@ PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.devi
 
 
 @app.get("/api/stations", tags=[T.STATIONS])
-def stations(request: Request):
+def stations(request: Request, q: str | None = Query(None, description="只要站名或站码包含它的站（不分大小写）"),
+             view: str | None = Query(None, description="brief = 只返回 {items: [{id, code, name, tenant}]}，按站序")):
     """当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。
 
     返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,
@@ -337,6 +338,13 @@ def stations(request: Request):
             "   WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes') FROM station s "
             "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s)", (list(vis),)).fetchall()
         rows.sort(key=lambda r: (r[3], station_sort_key(r[1], r[0])))
+        if view not in (None, "", "brief"):
+            raise ApiError(400, "view: only 'brief'", "invalid_filter")
+        qv = listing.parse_q(q)
+        if qv:
+            rows = [r for r in rows if qv.lower() in (r[2] or "").lower() or qv.lower() in (r[1] or "").lower()]
+        if view == "brief":
+            return {"items": [{"id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]}} for r in rows]}
         tenants = sorted({r[3] for r in rows})
         ous = {r[0]: {"id": r[0], "parent_id": r[1], "name": r[2], "kind": r[3], "tenant_id": r[4]} for r in c.execute(
             "SELECT id, parent_id, name, kind, tenant_id FROM org_unit WHERE tenant_id = ANY(%s) ORDER BY id",

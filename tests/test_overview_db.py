@@ -84,10 +84,10 @@ class OverviewDbTest(unittest.TestCase):
             self.client.cookies.clear()
             return self.client.get(path, cookies={self.auth.COOKIE: self.tokens["platform-admin"]}).json()
         d = self.get("platform-admin").json()
-        self.assertEqual(d["summary"]["gateways_offline"], len(n("/api/admin/gateways?status=offline")["gateways"]))
-        self.assertEqual(d["summary"]["licenses_expiring_30d"], len(n("/api/admin/projects?license_state=expiring")["projects"]))
+        self.assertEqual(d["summary"]["gateways_offline"], n("/api/admin/gateways?status=offline")["total"])
+        self.assertEqual(d["summary"]["licenses_expiring_30d"], n("/api/admin/projects?license_state=expiring")["total"])
         for row in d["projects"]["by_status"]:
-            self.assertEqual(row["count"], len(n(f"/api/admin/projects?status={row['status']}")["projects"]))
+            self.assertEqual(row["count"], n(f"/api/admin/projects?status={row['status']}")["total"])
 
     def test_agent_scoped(self):
         self.assertTrue(self.agent_sids, "种子数据里 agent_demo 应有名下站")

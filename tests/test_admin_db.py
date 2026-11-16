@@ -554,7 +554,7 @@ class AccountsDbTest(AdminDbTest):
             with self.subTest(path=path):
                 r = self.req("demo-admin", method, path, json=body)
                 self.assertEqual((r.status_code, r.json().get("detail")), (403, "read-only account"))
-        self.assertEqual(self.req("demo-admin", "GET", "/api/admin/projects").status_code, 200)
+        self.assertEqual(self.req("demo-admin", "GET", "/api/admin/projects?page_size=100").status_code, 200)
 
     def test_access_agent_granter(self):
         self.mk("agent_demo", "zz-t5-agv", "st-lab-01", "viewer")
@@ -735,7 +735,7 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(self.su.execute("SELECT agent_id FROM project_application WHERE id = %s", (a["id"],)).fetchone()[0], other)
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").status_code, 403)   # 报备单跟着走
         self.assertNotIn(a["id"], [x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications", params={"page_size": 100}).json()["items"]])
-        self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]])
+        self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects?page_size=100").json()["items"]])
         # 旧接口 PUT 挂站：从非直营代理商改挂也要 confirm（第 5 段遗留）
         put = f"/api/admin/agents/{mine}/stations/{sid}"
         self.assertEqual(self.req("platform-admin", "PUT", put).status_code, 400)
@@ -744,18 +744,18 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["application"]["id"], a["id"])
         # 项目列表范围：平台全部；代理商本代理商；客户侧本租户 / 本项目，字段裁剪
-        allp = {p["id"]: p for p in self.req("platform-admin", "GET", "/api/admin/projects").json()["projects"]}
+        allp = {p["id"]: p for p in self.req("platform-admin", "GET", "/api/admin/projects?page_size=100").json()["items"]}
         self.assertIn(sid, allp)
         self.assertIn("application_id", allp[sid])
-        ag = {p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]}
+        ag = {p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects?page_size=100").json()["items"]}
         self.assertEqual(ag, {s for s, in self.su.execute("SELECT id FROM station WHERE agent_id = %s", (mine,)).fetchall()})
-        f = {p["id"] for p in self.req("platform-admin", "GET", f"/api/admin/projects?agent_id={mine}").json()["projects"]}
+        f = {p["id"] for p in self.req("platform-admin", "GET", f"/api/admin/projects?agent_id={mine}&page_size=100").json()["items"]}
         self.assertEqual(f, ag)
         for who in self.CUSTOMERS:
             with self.subTest(who=who):
-                r = self.req(who, "GET", "/api/admin/projects")
+                r = self.req(who, "GET", "/api/admin/projects?page_size=100")
                 self.assertEqual(r.status_code, 200)
-                ps = r.json()["projects"]
+                ps = r.json()["items"]
                 self.assertNotIn(sid, [p["id"] for p in ps])                   # 新客户的站：别的租户看不到
                 for p in ps:
                     self.assertNotIn("application_id", p)
@@ -763,7 +763,7 @@ class ProjectsDbTest(AdminDbTest):
                     self.assertEqual(set(p["agent"]), {"name", "contact_name", "contact_phone"})
                     self.assertIn(p["status"], ("pending", "online", "offline"))
                 self.assertEqual(self.req(who, "GET", f"/api/admin/projects/{sid}").status_code, 403)
-        v = {p["id"] for p in self.req("viewer", "GET", "/api/admin/projects").json()["projects"]}
+        v = {p["id"] for p in self.req("viewer", "GET", "/api/admin/projects?page_size=100").json()["items"]}
         vis = set(self.req("viewer", "GET", "/api/stations").json()["stations"] and
                   [s["id"] for s in self.req("viewer", "GET", "/api/stations").json()["stations"]])
         self.assertEqual(v, vis)                                                # 巡查员 = 自己持有角色的站
@@ -781,16 +781,17 @@ class LedgerDbTest(AdminDbTest):
     test_six_roles_audit_scope = None   # 基类这条按固定 target_id 播种审计行（只追加表），同库重跑会撞上一次的行
 
     def ids(self, who, path, key):
+        path += ("&" if "?" in path else "?") + "page_size=100"
         r = self.req(who, "GET", path)
         self.assertEqual(r.status_code, 200, f"{who} {path}: {r.text}")
         return {x["project"]["id"] for x in r.json()[key]}, r.json()
 
     def test_devices_gateways_scope(self):
-        projects = {who: {p["id"] for p in self.req(who, "GET", "/api/admin/projects").json()["projects"]} for who in SIX}
-        all_dev, _ = self.ids("platform-admin", "/api/admin/devices", "devices")
+        projects = {who: {p["id"] for p in self.req(who, "GET", "/api/admin/projects?page_size=100").json()["items"]} for who in SIX}
+        all_dev, _ = self.ids("platform-admin", "/api/admin/devices", "items")
         self.assertTrue(all_dev)
         for who in SIX:
-            for path, key in (("/api/admin/devices", "devices"), ("/api/admin/gateways", "gateways")):
+            for path, key in (("/api/admin/devices", "items"), ("/api/admin/gateways", "items")):
                 seen, body = self.ids(who, path, key)
                 self.assertLessEqual(seen, projects[who], f"{who} {path} 越出项目范围")
                 for x in body[key]:
@@ -798,19 +799,19 @@ class LedgerDbTest(AdminDbTest):
                     self.assertNotIn("token", x)
             for m in ("POST", "PUT", "DELETE"):   # 一期没有任何写接口
                 self.assertIn(self.req(who, m, "/api/admin/devices").status_code, (403, 404, 405))   # 403 = 写请求来源校验先拦
-        _, body = self.ids("platform-admin", "/api/admin/devices?kind=meter", "devices")
-        self.assertTrue(all(d["kind"] == "meter" for d in body["devices"]))
-        _, g = self.ids("platform-admin", "/api/admin/gateways", "gateways")
-        self.assertEqual(sum(g["counts"].values()), len(g["gateways"]))
-        self.assertTrue(all(x["status"] in ("online", "offline", "pending") for x in g["gateways"]))
-        _, off = self.ids("platform-admin", "/api/admin/gateways?status=offline", "gateways")
-        self.assertEqual(len(off["gateways"]), g["counts"]["offline"])
+        _, body = self.ids("platform-admin", "/api/admin/devices?kind=meter", "items")
+        self.assertTrue(all(d["kind"] == "meter" for d in body["items"]))
+        _, g = self.ids("platform-admin", "/api/admin/gateways", "items")
+        self.assertEqual(sum(g["counts"].values()), len(g["items"]))
+        self.assertTrue(all(x["status"] in ("online", "offline", "pending") for x in g["items"]))
+        _, off = self.ids("platform-admin", "/api/admin/gateways?status=offline", "items")
+        self.assertEqual(len(off["items"]), g["counts"]["offline"])
         sid = next(iter(projects["viewer"]))
-        seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={sid}", "devices")
+        seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={sid}", "items")
         self.assertLessEqual(seen, {sid})
         other = next(iter(all_dev - projects["viewer"]), None)
         if other is not None:   # 带别人的 station_id 也只得到空列表（范围先过滤）
-            seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={other}", "devices")
+            seen, _ = self.ids("viewer", f"/api/admin/devices?station_id={other}", "items")
             self.assertEqual(seen, set())
 
     def test_retention(self):
@@ -891,8 +892,8 @@ class AdminMatrixDbTest(AdminDbTest):
 
         projects = {}
         for col, who in cols:
-            r = self.req(who, "GET", "/api/admin/projects")
-            projects[col] = {p["id"] for p in r.json()["projects"]} if r.status_code == 200 else set()
+            r = self.req(who, "GET", "/api/admin/projects?page_size=100")
+            projects[col] = {p["id"] for p in r.json()["items"]} if r.status_code == 200 else set()
         own = {col: (self.S if self.S in ps else min(ps, default=self.S)) for col, ps in projects.items()}
         code = {v: k for k, v in self.sid.items()}
         S, D, B, A1, A2, U1, g1 = self.S, self.D, self.B, self.A1, self.A2, self.U1, self.g1
@@ -996,11 +997,11 @@ class AdminMatrixDbTest(AdminDbTest):
             other = min(all_st - projects[col], default=None)
             if other is None:
                 continue
-            for path, key in ((f"/api/admin/devices?station_id={other}", "devices"),
-                              (f"/api/admin/gateways?station_id={other}", "gateways"),
-                              (f"/api/admin/users?station_id={other}", "users")):
+            for path, key in ((f"/api/admin/devices?station_id={other}", "items"),
+                              (f"/api/admin/gateways?station_id={other}", "items"),
+                              (f"/api/admin/users?station_id={other}", "items")):
                 r = self.req(who, "GET", path)
-                good = r.status_code == 403 or (r.status_code == 200 and not r.json().get(key))
+                good = r.status_code == 403 or (r.status_code == 200 and key in r.json() and not r.json()[key])
                 row = f"GET {path.split('?')[0][11:]}?station_id=范围外"
                 cell_ok = (empty[0], lambda s, g=good: g)
                 if row not in table:
@@ -1026,12 +1027,12 @@ class AdminMatrixDbTest(AdminDbTest):
                 ("(a) POST users @D", "POST", "/api/admin/users",
                  {"login": "zz-t5-mx-a1", "display_name": "x", "password": PW, "station_id": D, "role": "viewer"})):
             cell(row, "AG", "agent_demo", method, path, deny, body)
-        for path, key in ((f"/api/admin/devices?station_id={D}", "devices"), (f"/api/admin/gateways?station_id={D}", "gateways"),
-                          (f"/api/admin/applications?agent_id={direct}", "applications"),
-                          (f"/api/admin/projects?agent_id={direct}", "projects"),
-                          (f"/api/admin/users?station_id={D}", "users")):
+        for path, key in ((f"/api/admin/devices?station_id={D}", "items"), (f"/api/admin/gateways?station_id={D}", "items"),
+                          (f"/api/admin/applications?agent_id={direct}", "items"),
+                          (f"/api/admin/projects?agent_id={direct}", "items"),
+                          (f"/api/admin/users?station_id={D}", "items")):
             r = self.req("agent_demo", "GET", path)
-            good = r.status_code == 403 or (r.status_code == 200 and not r.json().get(key))
+            good = r.status_code == 403 or (r.status_code == 200 and key in r.json() and not r.json()[key])
             row = f"(a) GET {path[11:]}"
             table[row] = {"AG": f"{r.status_code}" + ("" if good else "!")}
             rows.append(row)

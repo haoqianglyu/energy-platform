@@ -33,13 +33,13 @@ const link = 'underline-offset-4 hover:underline'
         <dt class="text-muted-foreground">归属</dt><dd>{{ OWNERSHIP[a.ownership] || a.ownership }}</dd>
         <dt class="text-muted-foreground">代理商</dt><dd :class="!a.agent && 'text-muted-foreground'">{{ a.agent?.name || '未分配（在平台库里）' }}</dd>
         <dt class="text-muted-foreground">所在项目</dt>
-        <dd><template v-if="a.project"><RouterLink v-if="can('projects')" :to="{ path: '/projects', query: { open: a.project.id } }" :class="link" data-testid="drawer-project">{{ a.project.name }}</RouterLink><span v-else>{{ a.project.name }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
+        <dd><template v-if="a.project"><RouterLink v-if="can('projects')" :to="`/projects/${a.project.id}`" :class="link" data-testid="drawer-project">{{ a.project.name }}</RouterLink><span v-else>{{ a.project.name }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
         <template v-if="a.status === 'installed'"><dt class="text-muted-foreground">最近数据</dt>
           <dd><template v-if="a.last_data_at">{{ ago(a.last_data_at, now) }}<div class="text-xs tabular-nums text-muted-foreground">{{ stamp(a.last_data_at) }}</div></template><span v-else class="text-muted-foreground">—</span></dd></template>
         <dt class="text-muted-foreground">质保到期</dt><dd class="tabular-nums" :class="!a.warranty_until && 'text-muted-foreground'">{{ a.warranty_until || '—' }}</dd>
       </dl>
       <div v-if="a.device_id && can('devices')" class="flex flex-wrap gap-2 text-sm">
-        <RouterLink :to="{ path: '/devices', query: { project: a.project?.id } }" :class="[link, 'text-muted-foreground']" data-testid="drawer-ledger">在设备台账里看这个项目的设备 →</RouterLink>
+        <RouterLink :to="{ path: '/devices', query: { station_id: a.project?.id } }" :class="[link, 'text-muted-foreground']" data-testid="drawer-ledger">在设备台账里看这个项目的设备 →</RouterLink>
       </div>
       <section class="flex flex-col gap-3" aria-label="最近履历">
         <h3 class="text-sm font-semibold">最近履历</h3>

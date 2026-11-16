@@ -21,7 +21,7 @@ const g = computed(() => props.gateway)
     <template v-if="g">
       <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-3 text-sm" data-testid="drawer-fields">
         <dt class="text-muted-foreground">所属项目</dt>
-        <dd><RouterLink v-if="can('projects')" :to="{ path: '/projects', query: { open: g.project.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ g.project.name }}</RouterLink><span v-else>{{ g.project.name }}</span>
+        <dd><RouterLink v-if="can('projects')" :to="`/projects/${g.project.id}`" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ g.project.name }}</RouterLink><span v-else>{{ g.project.name }}</span>
           <div v-if="g.tenant_name" class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></dd>
         <dt class="text-muted-foreground">在线状态</dt><dd>{{ GW_STATUS[g.status] }}</dd>
         <dt class="text-muted-foreground">最近上报</dt>
@@ -29,7 +29,7 @@ const g = computed(() => props.gateway)
         <dt class="text-muted-foreground">设备</dt><dd class="tabular-nums">{{ g.devices }} 台</dd>
       </dl>
       <div v-if="can('devices')" class="flex flex-wrap gap-2">
-        <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
+        <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway_id: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
     </template>
   </ListDrawer>

@@ -204,7 +204,7 @@ class LicenseDbTest(unittest.TestCase):
         self.assertNotIn("note", a[0])
 
     def test_4_customer_view_and_privileges(self):
-        lic = self.req("lab", "GET", "/api/admin/licenses").json()["licenses"]
+        lic = self.req("lab", "GET", "/api/admin/licenses").json()["items"]
         self.assertTrue(lic)
         self.assertFalse({"note", "kind", "license_id"} & set(lic[0]))
         d = self.req("lab", "GET", f"/api/admin/projects/{self.sid}/license").json()

@@ -22,9 +22,10 @@ import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
 import { crumb } from '../crumb.js'
+import { STATUS, TONE } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
-const a = ref(null), err = ref(''), tab = ref('projects'), sq = ref('')
+const a = ref(null), err = ref(''), tab = ref('projects')
 const drawer = ref(false), danger = reactive({ open: false, busy: false, error: '' })
 const rw = computed(() => can('agents', 'rw'))
 const isPlatform = computed(() => me.value?.caps?.agents?.scope === 'platform')
@@ -35,7 +36,9 @@ const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) :
 // 服务端分页（列表分页规范第 19 项）：/api/admin/users?agent_id= 只回挂在本代理商上的授权，嵌入表每页 10
 const users = useServerList({ mode: 'page', pageSize: 10, filters: { agent_id: String(route.params.id) }, fetch: (p) => api.users(p) })
 watch(() => route.params.id, (id) => { if (id) users.filters.agent_id = String(id) })
-const stations = computed(() => { const k = sq.value.trim().toLowerCase(); return (a.value?.stations || []).filter((s) => !k || [s.name, s.code, s.tenant].some((v) => (v || '').toLowerCase().includes(k))) })
+// 项目页签（列表分页规范第 19 项）：详情不再带 stations，改用 /api/admin/projects?agent_id= 服务端分页，搜索发请求，嵌入表每页 10
+const projs = useServerList({ mode: 'page', pageSize: 10, debounce: { q: 300 }, filters: { agent_id: String(route.params.id), q: '' }, fetch: (p) => api.projects(p) })
+watch(() => route.params.id, (id) => { if (id) Object.assign(projs.filters, { agent_id: String(id), q: '' }) })
 
 async function load() {
   err.value = ''
@@ -80,28 +83,30 @@ onUnmounted(() => { crumb.value = '' })
 
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
-          <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.stations.length }}</Badge></TabsTrigger>
+          <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.project_count ?? projs.total ?? '—' }}</Badge></TabsTrigger>
           <TabsTrigger value="users" data-testid="tab-users">账号 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.user_count }}</Badge></TabsTrigger>
           <TabsTrigger value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
           <TabsTrigger v-if="rw" value="settings" data-testid="tab-settings">设置</TabsTrigger>
         </TabsList>
 
         <TabsContent value="projects" class="mt-4 flex flex-col gap-3">
-          <div class="relative w-full sm:w-80"><Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" /><Input v-model="sq" placeholder="搜索项目…" class="pl-8" /></div>
-          <div class="overflow-x-auto rounded-lg border">
+          <div class="relative w-full sm:w-80"><Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" /><Input v-model="projs.filters.q" placeholder="搜索项目、站码或客户…" class="pl-8" data-testid="agent-project-search" /></div>
+          <div class="overflow-x-auto rounded-lg border" :class="projs.loading && projs.loaded ? 'opacity-60' : ''">
             <Table>
-              <TableHeader><TableRow><TableHead>项目 / 站点</TableHead><TableHead>客户</TableHead><TableHead>组织</TableHead><TableHead>挂入时间</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>项目 / 站点</TableHead><TableHead>客户</TableHead><TableHead>状态</TableHead><TableHead>创建时间</TableHead></TableRow></TableHeader>
               <TableBody>
-                <TableRow v-for="s in stations" :key="s.id">
-                  <TableCell><div class="font-medium">{{ s.name }}</div></TableCell>
-                  <TableCell>{{ s.tenant }}</TableCell>
-                  <TableCell class="text-muted-foreground">{{ s.org_unit }}</TableCell>
+                <template v-if="!projs.loaded && !projs.error"><TableRow v-for="i in 3" :key="i"><TableCell colspan="4"><Skeleton class="h-7 w-full" /></TableCell></TableRow></template>
+                <TableRow v-for="s in projs.items" v-else :key="s.id" class="cursor-pointer" :data-testid="`agent-project-${s.code}`" @click="router.push(`/projects/${s.id}`)">
+                  <TableCell><div class="font-medium">{{ s.name }}</div><div class="font-mono text-xs text-muted-foreground">{{ s.code }}</div></TableCell>
+                  <TableCell><div class="max-w-64 truncate">{{ s.tenant?.name }}</div></TableCell>
+                  <TableCell><span class="ac-badge" :data-ac="TONE[s.status]">{{ STATUS[s.status] }}</span></TableCell>
                   <TableCell class="tabular-nums text-muted-foreground">{{ day(s.created_at) }}</TableCell>
                 </TableRow>
-                <TableRow v-if="!stations.length"><TableCell colspan="4" class="h-20 text-center text-muted-foreground">{{ sq ? '没有匹配的项目' : '名下还没有项目' }}</TableCell></TableRow>
+                <TableRow v-if="(projs.loaded || projs.error) && !projs.items.length"><TableCell colspan="4" class="h-20 text-center text-muted-foreground">{{ projs.error ? `加载失败（${errText(projs.error)}）` : projs.filters.q ? '没有匹配的项目' : '名下还没有项目' }}</TableCell></TableRow>
               </TableBody>
             </Table>
           </div>
+          <ListPager :list="projs" embedded />
         </TabsContent>
 
         <TabsContent value="users" class="mt-4 flex flex-col gap-2">

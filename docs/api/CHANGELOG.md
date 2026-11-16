@@ -3,6 +3,16 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P6：项目、许可、网关、设备台账页码分页
+
+- `GET /api/admin/projects` 改为页码分页：`q`（项目名、站码、客户名、地址）、`status`（pending / online / offline）、`license_state`（active / expiring / grace / suspended / archive_due；内部许可算 active）、`agent_id`、`station_type` 均可逗号多值；`view=brief`（id、code、name，内部口径另带 agent_id）；`sort`（`default` 配置里的站序再按 id / `name` / `created_at` / `license_end`，可带 `-`）；`facets=status,license_state,station_type`。状态和许可状态改为 SQL 计算列（与 `license.state` 逐状态比对见 `tests/test_list_p6_db.py`）。响应 `{items, page, page_size, total, facets?}`。
+- `GET /api/admin/licenses` 改为页码分页：`state` 多值、`q`、`sort`（`default` / `ends_on` / `-ends_on`）、`facets=state`。响应 `{items, page, page_size, total, facets?, enforced, today}`。
+- `GET /api/admin/gateways` 改为页码分页：`station_id`（单值）、`status` 多值、`q`（网关编号、名称、项目名、站码）、`sort`（`default` 离线 → 接入中 → 在线再按站序 / `last_seen_at`，可带 `-`）。`counts` 只受可见范围和 `station_id` 影响，与 `status` / `q` 无关（同改造前），`stale_s` 保留。
+- `GET /api/admin/devices` 改为页码分页：`q`（名称、编码、型号、网关）、`station_id` / `kind` / `gateway_id` 多值、`sort`（`default` 站序 + 设备编码 / `name` / `last_seen_at`，可带 `-`；按 `last_seen_at` 排序时要给所有设备算最近数据时间）、`facets=kind,station_id`（`station_id` 维度的键是站 id 字符串）。
+- `GET /api/stations` 新增 `q`（站名、站码包含匹配）和 `view=brief`（返回 `{items: [{id, code, name, tenant}]}`，按站序）；不带时形状不变。
+- **不兼容**：`projects` / `licenses` / `gateways` / `devices` 键名 → `items`，不带 `page_size` 时默认 20 条；未知 `status` / `license_state` / `kind` / `station_type` 返回 400 `invalid_filter`；`GET /api/admin/agents/{id}` 不再带 `stations`（项目页签改用 `/api/admin/projects?agent_id=`，`project_count` 保留）。暂无外部调用方。
+- 前端调用方（已同步）：项目列表、网关状态、设备台账改为服务端分页（筛选 / 搜索 / 排序 / 页码进地址栏）；侧栏网关角标用 `page_size=1` 读 `counts.offline`、许可角标用 `state=expiring&page_size=1` 读 `total`；项目抽屉网关数读 `total`、设备数另取 `devices?station_id=&page_size=1` 的 `total`；代理商详情项目页签改用 `projects?agent_id=` 嵌入分页（每页 10）。设备台账旧链接 `?gateway=` / `?project=` 前端转成 `gateway_id` / `station_id`。代理商下拉（换代理商、报备、日志、设备库）改为远程搜索，不再按显示名本地过滤。
+
 ## 2026-11-17 · 列表分页 P5：代理商、报备单、账号页码分页
 
 - `GET /api/admin/agents` 改为页码分页：`q`（名称、编码、联系人、电话）、`status`、`province`（省级码，多值）、`ids`（≤ 100）、`view=brief`、`sort`（`default` 直营在前再按创建时间倒序 / `name` / `created_at` / `project_count`，可带 `-`）、`facets=status,province`、`summary=1`（统计卡）。响应 `{items, page, page_size, total, facets?, summary?}`。

@@ -23,7 +23,9 @@ let gen = 0
 watch(() => p.value?.id, async (id) => {
   const my = ++gen; gw.value = null; flags.value = null
   if (!id) return
-  if (can('gateways')) api.gateways({ station_id: id }).then((r) => { if (my === gen) gw.value = { online: r.counts.online, total: r.gateways.length, devices: r.gateways.reduce((s, g) => s + (g.devices || 0), 0) } }).catch(() => {})
+  // 网关数 = counts 之和（不受分页影响）；设备数另取一次 page_size=1 的 total（设备台账没权限时不显示）
+  if (can('gateways')) Promise.all([api.gateways({ station_id: id, page_size: 1 }), can('devices') ? api.devices({ station_id: id, page_size: 1 }).then((r) => r.total, () => null) : null])
+    .then(([r, devices]) => { if (my === gen) gw.value = { online: r.counts.online, total: r.total, devices } }).catch(() => {})
   if (['platform', 'agent'].includes(scope.value)) api.project(id).then((d) => { if (my === gen) flags.value = d.application?.flags || null }).catch(() => {})
 }, { immediate: true })
 </script>
@@ -43,11 +45,11 @@ watch(() => p.value?.id, async (id) => {
         <dt class="text-muted-foreground">站房类型</dt><dd>{{ p.station_type_name || '—' }}</dd>
         <dt class="text-muted-foreground">年费许可</dt><dd class="flex flex-wrap items-center gap-2"><LicenseBadge :lic="p.license" days /><span v-if="p.license?.ends_on" class="text-xs tabular-nums text-muted-foreground">到 {{ p.license.ends_on }}</span></dd>
         <template v-if="can('gateways')"><dt class="text-muted-foreground">网关</dt>
-          <dd class="tabular-nums" data-testid="drawer-gw">{{ gw ? (gw.total ? `${gw.online} / ${gw.total} 在线` : '还没有网关') : '…' }}<span v-if="gw?.total" class="ml-2 text-muted-foreground">设备 {{ gw.devices }} 台</span></dd></template>
+          <dd class="tabular-nums" data-testid="drawer-gw">{{ gw ? (gw.total ? `${gw.online} / ${gw.total} 在线` : '还没有网关') : '…' }}<span v-if="gw?.total && gw.devices != null" class="ml-2 text-muted-foreground">设备 {{ gw.devices }} 台</span></dd></template>
       </dl>
       <div class="flex flex-wrap gap-2">
         <Button as-child variant="outline" size="sm"><a :href="dashboardUrl(`/?station=${p.id}`)" target="_blank" rel="noopener" data-testid="drawer-dashboard"><MonitorPlay />打开看板</a></Button>
-        <Button v-if="can('devices')" as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { project: p.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
+        <Button v-if="can('devices')" as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { station_id: p.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
       <RecentLogs v-if="can('audit')" :params="{ station_id: p.id }" />
     </template>

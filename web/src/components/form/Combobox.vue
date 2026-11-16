@@ -12,9 +12,9 @@ const model = defineModel({ type: null })
 const props = defineProps({
   options: { type: Array, default: () => [] }, placeholder: { type: String, default: '请选择…' },
   searchPlaceholder: { type: String, default: '输入搜索…' }, empty: { type: String, default: '没有匹配项' },
-  clearText: String, groupInTrigger: { type: Boolean, default: true }, disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
+  clearText: String, remote: Boolean, groupInTrigger: { type: Boolean, default: true }, disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
 })
-const emit = defineEmits(['blur', 'change', 'search'])   // search：搜索框输入（远程搜索用；本地过滤照常）
+const emit = defineEmits(['blur', 'change', 'search'])   // search：搜索框输入（远程搜索用）；remote = 选项由服务端按搜索词筛，本地不再按显示名过滤
 const open = ref(false)
 // 无障碍：用 PopoverAnchor + 手动开关（PopoverTrigger 默认 aria-haspopup=dialog、aria-controls 指向弹层 dialog），ARIA 与回焦都自己管。
 // 触发按钮 role=combobox + aria-haspopup=listbox + aria-expanded + aria-controls → 列表；搜索框同样 aria-controls → 列表（aria-activedescendant 由 reka 维护）。
@@ -49,7 +49,7 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => { emit('search', '')
     </PopoverAnchor>
     <PopoverContent align="start" :collision-padding="12" data-slot="combobox-content" role="presentation" :aria-label="searchPlaceholder" @interact-outside="onOutside" @close-auto-focus="onCloseFocus"
       :class="cn('z-[80] w-(--reka-popover-trigger-width) min-w-[15rem] max-w-[calc(100vw-24px)] p-0', contentClass)">
-      <Command :model-value="model">
+      <Command :model-value="model" :should-filter="!remote">
         <CommandInput :placeholder="searchPlaceholder" role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="listId" :aria-label="searchPlaceholder" @input="(e) => emit('search', e.target.value)" />
         <CommandList :id="listId" :aria-labelledby="id || undefined" class="max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-3rem))]">
           <CommandEmpty>{{ empty }}</CommandEmpty>

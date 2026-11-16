@@ -87,7 +87,7 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
       <form v-else id="application-form" class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" novalidate @submit.prevent="submit">
         <div v-if="platform" :class="field">
           <label for="ap-agent" :class="lab">代理商 <span :class="req">*</span></label>
-          <Combobox id="ap-agent" v-model="f.agent_id" :options="agentOpts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" data-testid="ap-agent" @search="ag.search" @blur="blur('agent_id')" />
+          <Combobox id="ap-agent" v-model="f.agent_id" :options="agentOpts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" remote data-testid="ap-agent" @search="ag.search" @blur="blur('agent_id')" />
           <p v-if="show('agent_id')" class="text-sm text-destructive">{{ show('agent_id') }}</p>
         </div>
         <div class="flex items-center gap-3 text-sm font-medium">客户<span class="h-px flex-1 bg-border" /></div>

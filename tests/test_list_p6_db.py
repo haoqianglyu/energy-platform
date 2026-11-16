@@ -1,0 +1,183 @@
+"""列表分页 P6（项目、许可、网关、设备台账、站点 brief）数据库测试。没设 TEST_DB_DSN 时跳过（服务器临时库跑）。
+许可状态 SQL 与 license.state 逐状态比对（含边界日、月末）；项目状态 / 网关状态 SQL 与原 Python 结果比对；
+网关 counts 与筛选无关；配置里的站序仍然生效；逐页翻到底每行恰好一次；facets 不应用本维度；代理商详情不再带 stations。"""
+import os
+import unittest
+from datetime import date, timedelta
+
+DSN = os.environ.get("TEST_DB_DSN")
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ListP6DbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import api, api_admin, auth, license
+        cls.api, cls.adm, cls.auth, cls.lic = api, api_admin, auth, license
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.su.execute("GRANT USAGE ON SCHEMA public TO newco_api")
+        cls.su.execute("GRANT SELECT ON tenant, org_unit, station, gateway, device, point, telemetry, ingest_batch, roles "
+                       "TO newco_api")
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.client = TestClient(api.app)
+        cls.tok = auth.new_token()
+        n = cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
+                           "FROM users WHERE login = 'platform-admin'", (auth.token_hash(cls.tok),)).rowcount
+        assert n == 1, "临时库里没有 platform-admin"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (cls.auth.token_hash(cls.tok),))
+        cls.api.pool = cls._orig
+        cls.pool.close()
+        cls.su.close()
+
+    def get(self, path, _code=200, **p):
+        self.client.cookies.clear()
+        r = self.client.get(path, params=p, cookies={self.auth.COOKIE: self.tok})
+        self.assertEqual(r.status_code, _code, r.text)
+        return r.json()
+
+    def walk(self, path, size, key="id", **p):
+        seen, page = [], 1
+        while True:
+            d = self.get(path, page=page, page_size=size, **p)
+            if not d["items"]:
+                break
+            seen += [x[key] for x in d["items"]]
+            page += 1
+        self.assertEqual(len(seen), len(set(seen)), f"{path}: 有重复")
+        self.assertEqual(len(seen), d["total"])
+        return seen
+
+    # ---------- 许可状态：SQL 与 license.state 逐个比对 ----------
+    def test_license_state_sql_matches_python(self):
+        sql = f"SELECT {self.adm.LIC_STATE_SQL} FROM (VALUES (%(id)s::bigint, %(kind)s::text, %(end)s::date)) l(license_id, kind, ends_on)"
+        seen = set()
+        for today in (date(2026, 11, 16), date(2026, 8, 31), date(2027, 2, 28), date(2027, 3, 1), date(2028, 2, 29)):
+            cases = [(None, None, None), (1, "internal", None), (1, "internal", today - timedelta(days=400))]
+            cases += [(1, k, today + timedelta(days=dd)) for k in ("paid", "trial") for dd in range(-200, 45)]
+            for lid, kind, end in cases:
+                want = self.lic.state(today, None if lid is None else {"kind": kind, "ends_on": end})
+                got = self.su.execute(sql, {"id": lid, "kind": kind, "end": end, "_today": today}).fetchone()[0]
+                self.assertEqual(got, want, f"today={today} kind={kind} ends_on={end}")
+                seen.add(want)
+        self.assertEqual(seen, set(self.lic.STATES))   # 五种状态都覆盖到（正常、即将到期、宽限、停用、待归档）
+
+    # ---------- 项目 ----------
+    def test_projects_status_and_license_filters_match_python(self):
+        allp = self.get("/api/admin/projects", page_size=100)
+        self.assertEqual(len(allp["items"]), allp["total"])
+        for dim, vals, get in (("status", ("pending", "online", "offline"), lambda p: p["status"]),
+                               ("license_state", self.lic.STATES, lambda p: p["license"]["state"])):
+            facet = self.get("/api/admin/projects", page_size=1, facets=dim, **{dim: vals[0]})["facets"][dim]
+            for v in vals:
+                with self.subTest(dim=dim, v=v):
+                    want = {p["id"] for p in allp["items"] if get(p) == v}   # 行里的值仍由 Python（license.info）算
+                    got = self.get("/api/admin/projects", page_size=100, **{dim: v})
+                    self.assertEqual({p["id"] for p in got["items"]}, want)
+                    self.assertEqual(facet.get(v, 0), len(want))           # facets 不应用本维度
+        two = self.get("/api/admin/projects", page_size=100, status="online,offline")
+        self.assertEqual(two["total"], sum(1 for p in allp["items"] if p["status"] != "pending"))
+
+    def test_projects_station_order_and_paging(self):
+        allp = self.get("/api/admin/projects", page_size=100)["items"]
+        want = sorted(allp, key=lambda p: self.api.station_sort_key(p["code"], p["id"]))
+        self.assertEqual([p["id"] for p in allp], [p["id"] for p in want])   # 配置里的站序仍然生效
+        self.assertEqual(self.walk("/api/admin/projects", 2), [p["id"] for p in allp])
+        beyond = self.get("/api/admin/projects", page=999, page_size=20)
+        self.assertEqual((beyond["items"], beyond["total"]), ([], len(allp)))
+        names = [p["name"] for p in self.get("/api/admin/projects", page_size=100, sort="name")["items"]]
+        self.assertEqual(len(names), len(allp))
+        p0 = allp[0]
+        hit = self.get("/api/admin/projects", page_size=100, q=p0["code"].upper())["items"]
+        self.assertIn(p0["id"], [p["id"] for p in hit])
+        brief = self.get("/api/admin/projects", page_size=100, view="brief")["items"]
+        self.assertEqual({tuple(sorted(b)) for b in brief}, {("agent_id", "code", "id", "name")})
+        self.get("/api/admin/projects", 400, status="bogus")
+        self.get("/api/admin/projects", 400, sort="bogus")
+        self.get("/api/admin/projects", 400, agent_id="x")
+
+    def test_agent_detail_projects_tab(self):
+        ag = self.get("/api/admin/agents", page_size=100)["items"]
+        a = max(ag, key=lambda x: x["project_count"])
+        d = self.get(f"/api/admin/agents/{a['id']}")
+        self.assertNotIn("stations", d)
+        want = {r[0] for r in self.su.execute("SELECT id FROM station WHERE agent_id = %s", (a["id"],))}
+        got = self.walk("/api/admin/projects", 1, agent_id=str(a["id"]))
+        self.assertEqual(set(got), want)
+        self.assertEqual(len(got), d["project_count"])
+
+    # ---------- 许可 ----------
+    def test_licenses_list(self):
+        allp = self.get("/api/admin/projects", page_size=100)["items"]
+        d = self.get("/api/admin/licenses", page_size=100, facets="state", state="active")
+        self.assertIn("enforced", d)
+        self.assertIn("today", d)
+        allp_state = {p["id"]: p["license"]["state"] for p in allp}
+        for s in self.lic.STATES:
+            got = {x["station_id"] for x in self.get("/api/admin/licenses", page_size=100, state=s)["items"]}
+            self.assertEqual(got, {i for i, v in allp_state.items() if v == s}, s)
+            self.assertEqual(d["facets"]["state"].get(s, 0), len(got))
+        self.assertEqual(self.walk("/api/admin/licenses", 2, key="station_id"), [p["id"] for p in allp])
+        ends = [x["ends_on"] or "9999" for x in self.get("/api/admin/licenses", page_size=100, sort="ends_on")["items"]]
+        self.assertEqual(ends, sorted(ends))
+
+    # ---------- 网关 ----------
+    def test_gateways_status_counts_and_order(self):
+        with self.pool.connection() as c:
+            py = {g["id"]: g["status"] for g in self.adm._gateway_rows(c, [], [])}   # 原 Python 口径
+        base = self.get("/api/admin/gateways", page_size=100)
+        self.assertEqual({g["id"]: g["status"] for g in base["items"]}, py)
+        self.assertEqual(base["counts"], {k: sum(1 for v in py.values() if v == k) for k in ("online", "offline", "pending")})
+        rank = {"offline": 0, "pending": 1, "online": 2}
+        ranks = [rank[g["status"]] for g in base["items"]]
+        self.assertEqual(ranks, sorted(ranks))   # 离线在前
+        for s in ("online", "offline", "pending"):
+            d = self.get("/api/admin/gateways", page_size=100, status=s)
+            self.assertEqual(d["counts"], base["counts"])   # counts 与筛选无关
+            self.assertEqual(d["total"], base["counts"][s])
+            self.assertTrue(all(g["status"] == s for g in d["items"]))
+        self.assertEqual(self.get("/api/admin/gateways", page_size=1, q="zz-no-such")["counts"], base["counts"])
+        self.walk("/api/admin/gateways", 1)
+        if base["items"]:
+            sid = base["items"][0]["project"]["id"]
+            d = self.get("/api/admin/gateways", page_size=100, station_id=sid)
+            self.assertEqual(sum(d["counts"].values()), d["total"])
+            self.assertTrue(all(g["project"]["id"] == sid for g in d["items"]))
+
+    # ---------- 设备台账 ----------
+    def test_devices_list(self):
+        n = self.su.execute("SELECT count(*) FROM device").fetchone()[0]
+        ids = self.walk("/api/admin/devices", 3)
+        self.assertEqual(len(ids), n)
+        d = self.get("/api/admin/devices", page_size=100, facets="kind,station_id", kind="meter")
+        self.assertTrue(all(x["kind"] == "meter" for x in d["items"]))
+        want = dict(self.su.execute("SELECT kind, count(*) FROM device GROUP BY 1").fetchall())
+        self.assertEqual(d["facets"]["kind"], {k: v for k, v in want.items()})   # 不应用 kind 自己的筛选
+        g = self.su.execute("SELECT gateway_id, count(*) FROM device WHERE gateway_id IS NOT NULL GROUP BY 1 LIMIT 1").fetchone()
+        if g:
+            self.assertEqual(self.get("/api/admin/devices", page_size=1, gateway_id=g[0])["total"], g[1])
+        self.assertEqual(len(self.get("/api/admin/devices", page_size=100, sort="-last_seen_at")["items"]), min(n, 100))
+        self.get("/api/admin/devices", 400, kind="bogus")
+        r = self.su.execute("SELECT d.id, d.code, d.gateway_id FROM device d WHERE d.code IS NOT NULL AND d.gateway_id IS NOT NULL LIMIT 1").fetchone()
+        if r:   # q 按设备编码、网关编号各搜一次（q 曾因列数超限 500）
+            self.assertIn(r[0], [x["id"] for x in self.get("/api/admin/devices", page_size=100, q=r[1].upper())["items"]])
+            self.assertIn(r[0], self.walk("/api/admin/devices", 50, q=r[2]))
+
+    # ---------- 站点 brief ----------
+    def test_stations_brief(self):
+        full = self.get("/api/stations")["stations"]
+        b = self.get("/api/stations", view="brief")["items"]
+        self.assertEqual([x["id"] for x in b], [x["id"] for x in full])
+        code = full[0]["code"]
+        hit = self.get("/api/stations", view="brief", q=code.upper())["items"]
+        self.assertIn(full[0]["id"], [x["id"] for x in hit])
+        self.assertTrue(all(code.lower() in (x["code"] + x["name"]).lower() for x in hit))
+        self.assertIn("tree", self.get("/api/stations", q=code))

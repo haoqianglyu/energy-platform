@@ -182,7 +182,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <Input v-model="f.q" placeholder="搜索 SN 或资产编码…" class="pl-8" data-testid="asset-search" />
         </div>
         <Combobox v-model="f.category" :options="catFilterOpts" placeholder="全部类别" search-placeholder="搜索类别…" clear-text="全部类别" class="w-full sm:w-44" data-testid="f-cat" />
-        <Combobox v-if="isPlat" v-model="agentSel" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" data-testid="f-agent" @search="ag.search" />
+        <Combobox v-if="isPlat" v-model="agentSel" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" remote data-testid="f-agent" @search="ag.search" />
         <span v-if="f.batch_id" class="flex items-center gap-1 rounded-md border px-2 py-1 text-sm" data-testid="f-batch">导入批次 #{{ f.batch_id }}<button type="button" aria-label="去掉批次筛选" @click="f.batch_id = ''"><X class="size-3.5" /></button></span>
         <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="reset">重置<X /></Button>
       </div>
@@ -240,7 +240,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <DialogDescription>{{ bd.kind === 'allocate' ? '分配后代理商才能把这些设备配进自己的项目。' : '收回后设备回到平台库。已装进项目的要先移出。' }}</DialogDescription></DialogHeader>
         <p class="text-sm">将处理 <b class="tabular-nums" data-testid="batch-n">{{ eligible.length }}</b> 台<template v-if="eligible.length < sel.size">；另有 {{ sel.size - eligible.length }} 台不是「{{ bd.kind === 'allocate' ? '在库' : '已分配' }}」，会跳过</template>。</p>
         <div v-if="bd.kind === 'allocate'" :class="field"><label :class="label" for="bd-agent">代理商</label>
-          <Combobox id="bd-agent" v-model="bd.agent" :options="bdOpts" placeholder="选择代理商" search-placeholder="搜索代理商…" data-testid="bd-agent" @search="ag.search" /></div>
+          <Combobox id="bd-agent" v-model="bd.agent" :options="bdOpts" placeholder="选择代理商" search-placeholder="搜索代理商…" remote data-testid="bd-agent" @search="ag.search" /></div>
         <p v-if="bd.err" class="text-sm text-destructive" role="alert">{{ bd.err }}</p>
         <DialogFooter><Button variant="outline" @click="bd.open = false">取消</Button>
           <Button :disabled="!eligible.length || (bd.kind === 'allocate' && bd.agent == null) || bd.busy" data-testid="bd-confirm" @click="doBatch">{{ bd.busy ? '提交中…' : bd.kind === 'allocate' ? `分配 ${eligible.length} 台` : `收回 ${eligible.length} 台` }}</Button></DialogFooter>
