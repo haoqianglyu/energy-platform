@@ -74,6 +74,11 @@ a { color: inherit; text-decoration: none; }
 .ac-stat[data-ac]::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--ac); }
 /* 数量为 0：色条退回 border 灰（装饰性占位，不承载信息，不适用 1.4.11 的 3:1，见 scripts/contrast.mjs） */
 .ac-stat[data-ac="none"]::before { background: var(--ui-border); }
+/* 可点的统计卡（兼筛选）：选中 = 品牌青 1px 边 + 1px 内描边（primary 表示「当前位置」），不整卡上色；色条是 ::before，压在内描边上面 */
+.ac-stat[aria-pressed] { cursor: pointer; text-align: left; transition: border-color .15s, box-shadow .15s; }
+.ac-stat[aria-pressed="false"]:hover { border-color: color-mix(in srgb, var(--ui-foreground) 30%, var(--ui-border)); }
+.ac-stat[aria-pressed="true"] { border-color: var(--ui-primary); box-shadow: inset 0 0 0 1px var(--ui-primary); }
+.ac-stat[aria-pressed]:focus-visible { outline: 2px solid var(--ui-ring); outline-offset: 3px; }
 .ac-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ac, var(--ui-muted-foreground))); }
 .ac-ico svg { width: 16px; height: 16px; }
 .ac-badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ui-muted-foreground)); }

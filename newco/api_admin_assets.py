@@ -232,7 +232,7 @@ SELECT a.id, a.asset_code, a.sn, a.sn_source, a.ownership, a.status, m.id, m.mod
        CASE WHEN a.status <> 'installed' THEN NULL
             WHEN a.gateway_id IS NULL AND coalesce(dl.n, 0) = 0 THEN NULL   -- 没有测点的设备（如电源）：无从判断
             ELSE coalesce(now() - coalesce(dl.t, gl.t) < make_interval(secs => greatest(%(win)s, 3 * coalesce(dl.iv, 0))), false)
-       END AS online
+       END AS online, b.code
 FROM device_asset a
 JOIN device_model m ON m.id = a.model_id JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id
 LEFT JOIN agent ag ON ag.id = a.agent_id LEFT JOIN station s ON s.id = a.station_id
@@ -248,7 +248,7 @@ LEFT JOIN LATERAL (SELECT max(ib.ts_recv) AS t FROM ingest_batch ib
 def _row(r) -> dict:
     return {"id": r[0], "asset_code": r[1], "sn": r[2], "sn_source": r[3], "ownership": r[4], "status": r[5],
             "status_name": STATUS_NAMES[r[5]], "model": {"id": r[6], "model_no": r[7], "name": r[8]},
-            "category": {"code": r[9], "name": r[10]}, "brand": {"id": r[11], "name": r[12]},
+            "category": {"code": r[9], "name": r[10]}, "brand": {"id": r[11], "name": r[12], "code": r[29]},
             "agent": {"id": r[13], "name": r[14]} if r[13] else None,
             "project": {"id": r[15], "code": r[16], "name": r[17]} if r[15] else None,
             "device_id": r[18], "gateway_id": r[19], "hw": r[20] or {}, "mfg_date": _iso(r[21]), "warranty_until": _iso(r[22]),

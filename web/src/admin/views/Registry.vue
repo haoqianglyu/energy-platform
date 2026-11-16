@@ -4,7 +4,7 @@
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Upload, Search, X, ChevronLeft, ChevronRight, Send, Undo2 } from '@lucide/vue'
+import { Plus, Upload, Search, X, ChevronLeft, ChevronRight, Send, Undo2, Warehouse, Handshake, PlugZap, Wifi, Wrench } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,7 +18,7 @@ import { api, errText } from '../api.js'
 import { can, me } from '../me.js'
 import { ago } from '../ledger.js'
 import { useListDrawer } from '../drawer.js'
-import { ASSET_STATUS, ASSET_TONE, STATUS_FILTERS, runState, RUN } from '../assets.js'
+import { ASSET_STATUS, ASSET_TONE, STATUS_FILTERS, runState, RUN, modelLabel } from '../assets.js'
 
 const PAGE = 50
 const route = useRoute(), router = useRouter()
@@ -28,6 +28,10 @@ const f = reactive({ status: typeof route.query.status === 'string' ? route.quer
 const cats = ref([]), brands = ref([]), models = ref([]), agents = ref([])
 const counts = ref({})
 const tiles = computed(() => (isPlat.value ? ['in_stock', 'allocated', 'installed', 'online', 'repair'] : ['allocated', 'installed', 'online', 'repair']))
+// 统计卡加色（tokens.md §2.1 / §3）：在库、已分配是盘点 → 设备橄榄；已安装、维修中是状态色；
+// 在线是已安装的子集，只给图标块上色、不画色条（同一状态一排只画一次）。数量为 0 一律退回灰。
+const TILE = { in_stock: ['在库', 'device', Warehouse], allocated: ['已分配', 'device', Handshake], installed: ['已安装', 'success', PlugZap], online: ['在线', 'success', Wifi, true], repair: ['维修中', 'warning', Wrench] }
+const tone = (k) => (counts.value[k] ? TILE[k][1] : 'none')
 // 代理商看不到在库的设备，「在库」页签对他永远是空的
 const statusTabs = computed(() => STATUS_FILTERS.filter(([v]) => isPlat.value || v !== 'in_stock'))
 let seq = 0
@@ -113,24 +117,26 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
 </script>
 
 <template>
-  <div class="flex flex-col gap-6" data-testid="registry-page">
+  <div class="flex w-full min-w-0 flex-col gap-6" data-testid="registry-page">
     <div class="flex flex-wrap items-start justify-between gap-4">
-      <div>
+      <div class="min-w-0">
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />设备库</h1>
         <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ isPlat ? '每一台实物按 SN 登记一次，分配给代理商后才能配进项目。' : '分配到本代理商名下的设备。配进项目在项目详情里做。' }}</p>
       </div>
-      <div v-if="isPlat" class="flex gap-2">
+      <div v-if="isPlat" class="flex flex-wrap gap-2">
         <Button variant="outline" data-testid="asset-import" @click="imp = true"><Upload />批量导入</Button>
         <Button data-testid="asset-new" @click="openEntry"><Plus />录入设备</Button>
       </div>
     </div>
 
     <!-- 状态计数兼筛选：点哪个就筛哪个 -->
-    <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-testid="asset-counts">
-      <button v-for="k in tiles" :key="k" type="button"
-        class="rounded-lg border px-4 py-3 text-left transition-colors hover:bg-muted/50" :class="f.status === k && 'border-foreground/30 bg-muted/60'" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
-        <div class="flex items-center gap-1.5 text-sm text-muted-foreground"><span class="size-1.5 rounded-full" :class="k === 'online' ? RUN.on[1] : k === 'repair' ? 'bg-[var(--ui-warning)]' : 'bg-muted-foreground/40'" />{{ k === 'online' ? '在线' : ASSET_STATUS[k] }}</div>
-        <div class="mt-0.5 font-serif text-2xl font-semibold tabular-nums">{{ counts[k] ?? '—' }}</div>
+    <div class="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-3" data-testid="asset-counts">
+      <button v-for="k in tiles" :key="k" type="button" :aria-pressed="f.status === k"
+        class="ac-stat rounded-lg border bg-card px-4 py-3 max-sm:last:odd:col-span-2" :data-ac="TILE[k][3] ? undefined : tone(k)" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
+        <div class="flex items-center justify-between gap-2 text-sm" :class="f.status === k ? 'font-medium text-foreground' : 'text-muted-foreground'">
+          <span class="truncate">{{ TILE[k][0] }}</span><span class="ac-ico -my-1" :data-ac="TILE[k][3] ? tone(k) : undefined"><component :is="TILE[k][2]" /></span>
+        </div>
+        <div class="mt-1 font-serif text-2xl font-semibold tabular-nums">{{ counts[k] ?? '—' }}</div>
       </button>
     </div>
 
@@ -156,7 +162,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
       <div v-for="a in rows" v-else :key="a.id" v-bind="rowAttrs(a)" role="button" class="flex cursor-pointer gap-3 p-4 text-sm hover:bg-muted/50 data-[state=selected]:bg-muted" :data-testid="`asset-card-${a.id}`">
         <input v-if="isPlat" type="checkbox" class="appearance-auto mt-1 size-4 shrink-0 accent-primary" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" @click.stop="toggle(a.id)" />
         <div class="flex min-w-0 flex-1 flex-col gap-1">
-          <div class="flex items-baseline justify-between gap-3"><span class="truncate font-medium">{{ a.brand.name }} {{ a.model.model_no }}</span><span class="ac-badge shrink-0" :data-ac="ASSET_TONE[a.status]">{{ ASSET_STATUS[a.status] }}</span></div>
+          <div class="flex items-baseline justify-between gap-3"><span class="min-w-0 truncate font-medium" :title="modelLabel(a).title || modelLabel(a).main">{{ modelLabel(a).main }}<span v-if="modelLabel(a).placeholder" class="ml-1.5 text-xs font-normal text-muted-foreground">型号未登记</span></span><span class="ac-badge shrink-0" :data-ac="ASSET_TONE[a.status]">{{ ASSET_STATUS[a.status] }}</span></div>
           <div class="truncate font-mono text-xs text-muted-foreground">{{ a.sn }}</div>
           <div class="flex items-center justify-between gap-3 text-xs text-muted-foreground"><span class="truncate">{{ a.project?.name || a.agent?.name || '平台库' }}</span>
             <span v-if="runState(a) !== 'na'" class="flex shrink-0 items-center gap-1.5"><span class="size-1.5 rounded-full" :class="RUN[runState(a)][1]" />{{ RUN[runState(a)][0] }}</span></div>
@@ -165,21 +171,21 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
       <div v-if="rows && !rows.length" class="p-8 text-center text-sm text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : isPlat ? '还没有登记设备。点「录入设备」或「批量导入」。' : '还没有分配到本代理商的设备。') }}</div>
     </div>
 
-    <div class="hidden overflow-x-auto rounded-lg border md:block">
-      <Table>
+    <div class="hidden min-w-0 overflow-x-auto rounded-lg border md:block" data-testid="asset-table-wrap">
+      <Table class="min-w-[760px] table-fixed">
         <TableHeader><TableRow>
-          <TableHead v-if="isPlat" class="w-10"><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="allOn" aria-label="全选本页" data-testid="sel-all" @change="toggleAll" /></TableHead>
-          <TableHead class="min-w-52">型号</TableHead><TableHead>SN</TableHead><TableHead>状态</TableHead><TableHead v-if="isPlat">代理商</TableHead><TableHead class="min-w-36">所在项目</TableHead><TableHead class="min-w-24">运行</TableHead>
+          <TableHead v-if="isPlat" class="w-11"><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="allOn" aria-label="全选本页" data-testid="sel-all" @change="toggleAll" /></TableHead>
+          <TableHead class="w-[24%]">型号</TableHead><TableHead class="w-[30%]">SN</TableHead><TableHead class="w-24">状态</TableHead><TableHead v-if="isPlat" class="w-[15%]">代理商</TableHead><TableHead>所在项目</TableHead><TableHead class="w-20">运行</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 8" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="a in rows" v-else :key="a.id" v-bind="rowAttrs(a)" class="cursor-pointer" :data-testid="`asset-row-${a.id}`">
             <TableCell v-if="isPlat" @click.stop><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" :data-testid="`sel-${a.id}`" @change="toggle(a.id)" /></TableCell>
-            <TableCell><div class="font-medium">{{ a.brand.name }} {{ a.model.model_no }}</div><div class="text-xs text-muted-foreground">{{ a.category.name }}</div></TableCell>
-            <TableCell class="font-mono text-xs whitespace-nowrap">{{ a.sn }}</TableCell>
+            <TableCell :title="modelLabel(a).title || `${modelLabel(a).main}（${modelLabel(a).sub}）`"><div class="truncate font-medium">{{ modelLabel(a).main }}</div><div class="truncate text-xs text-muted-foreground">{{ modelLabel(a).sub }}</div></TableCell>
+            <TableCell class="truncate font-mono text-xs" :title="a.sn">{{ a.sn }}</TableCell>
             <TableCell><span class="ac-badge" :data-ac="ASSET_TONE[a.status]">{{ ASSET_STATUS[a.status] }}</span></TableCell>
-            <TableCell v-if="isPlat" class="whitespace-nowrap" :class="!a.agent && 'text-muted-foreground'">{{ a.agent?.name || '—' }}</TableCell>
-            <TableCell :class="!a.project && 'text-muted-foreground'">{{ a.project?.name || '—' }}</TableCell>
+            <TableCell v-if="isPlat" class="truncate" :class="!a.agent && 'text-muted-foreground'" :title="a.agent?.name || ''">{{ a.agent?.name || '—' }}</TableCell>
+            <TableCell class="truncate" :class="!a.project && 'text-muted-foreground'" :title="a.project?.name || ''">{{ a.project?.name || '—' }}</TableCell>
             <TableCell class="whitespace-nowrap"><span v-if="runState(a) !== 'na'" class="flex items-center gap-1.5" :title="a.last_data_at ? `最近数据 ${ago(a.last_data_at, now)}` : ''"><span class="size-1.5 rounded-full" :class="RUN[runState(a)][1]" />{{ RUN[runState(a)][0] }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
           </TableRow>
           <TableRow v-if="rows && !rows.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : isPlat ? '还没有登记设备。点「录入设备」或「批量导入」。' : '还没有分配到本代理商的设备。') }}</TableCell></TableRow>
