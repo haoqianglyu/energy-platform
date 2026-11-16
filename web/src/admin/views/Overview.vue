@@ -146,7 +146,7 @@ const reload = async () => { await load() }
             <li v-for="t in top" :key="t.station_id">
               <a :href="alarmsUrl({ station: t.station_id, status: 'all', since: '30' })" target="_blank" rel="noopener" class="group block rounded-md px-1.5 py-1 hover:bg-muted" :data-testid="`ov-top-${t.code}`">
                 <div class="flex items-baseline justify-between gap-2 text-sm"><span class="truncate">{{ t.name }}</span><span class="tabular-nums text-muted-foreground">{{ t.count }}</span></div>
-                <div class="mt-1 h-1.5 rounded-full bg-muted"><div class="h-full rounded-full bg-[var(--ui-obj-alarm)]" :style="{ width: `${(t.count / topMax) * 100}%` }" /></div>
+                <div class="mt-1 h-1.5 rounded-full bg-muted"><div class="h-full rounded-full bg-muted-foreground/70" :style="{ width: `${(t.count / topMax) * 100}%` }" /></div>
               </a>
             </li>
             <li v-if="data && !top.length" class="text-sm text-muted-foreground">近 30 天没有告警</li>
