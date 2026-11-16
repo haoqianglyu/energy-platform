@@ -510,9 +510,12 @@
         "properties": {
           "hw": {
             "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
-            "description": "硬件身份：mac / dev_eui / rpi_serial",
+            "description": "硬件身份：mac / dev_eui / rpi_serial（每项 ≤ 64 字）",
+            "maxProperties": 3,
             "title": "Hw",
             "type": "object"
           },
@@ -755,7 +758,7 @@
                 "type": "null"
               }
             ],
-            "description": "运行状态：已安装才有值（true 在线 / false 离线），其余为 null",
+            "description": "运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null",
             "title": "Online"
           },
           "ownership": {
@@ -1006,7 +1009,7 @@
                 "type": "null"
               }
             ],
-            "description": "运行状态：已安装才有值（true 在线 / false 离线），其余为 null",
+            "description": "运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null",
             "title": "Online"
           },
           "ownership": {
@@ -1836,7 +1839,7 @@
       "EventOut": {
         "properties": {
           "action": {
-            "description": "create / import / backfill / allocate / recall / install / remove / replace / repair / return / scrap / register",
+            "description": "create / import / backfill / allocate / recall / transfer（随项目换代理商）/ install / remove / replace / repair / return / scrap / register",
             "title": "Action",
             "type": "string"
           },
@@ -1861,7 +1864,7 @@
                 "type": "null"
               }
             ],
-            "description": "当时的代理商",
+            "description": "当时的代理商（代理商管理员看时，别家的显示为 null）",
             "title": "Agent Id"
           },
           "at": {
@@ -5000,7 +5003,7 @@
     },
     "/api/admin/assets/recall": {
       "post": {
-        "description": "平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall，一条审计 asset.recall。",
+        "description": "平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原代理商各一条（各家只看到自己的）。",
         "operationId": "assets_recall",
         "requestBody": {
           "content": {

@@ -3,6 +3,8 @@
 -- 回填（现有设备 / 网关 → device_asset）不在这里做：有模板的设备要对上 import-models 导入的型号，
 -- 由 python -m newco.registry backfill-assets 在 import-models 之后执行（deploy.sh；幂等）。暂定，按 Fable。
 -- 本段只给 device / gateway 加 asset_id、model_id、managed_by；总线、地址、点表版本、覆盖等列在第 7 段加。
+-- 整体一个事务（Codex 必修 7）：重跑时 DROP / CREATE TRIGGER 之间没有无守卫窗口，中断即整体回滚。
+BEGIN;
 
 -- 类别：资产编码前缀（KD-<前缀>-<6 位>）。显式列、种子写死，不按编码推导（避免 PS 撞号、改名漂移）。暂定，按 Fable。
 ALTER TABLE device_category ADD COLUMN IF NOT EXISTS code_prefix text;
@@ -85,8 +87,7 @@ CREATE TABLE IF NOT EXISTS device_asset_event (
     asset_id    bigint NOT NULL REFERENCES device_asset(id),
     at          timestamptz NOT NULL DEFAULT now(),
     actor_id    bigint REFERENCES users(id),
-    action      text NOT NULL CHECK (action IN ('create', 'import', 'backfill', 'allocate', 'recall', 'install', 'remove',
-                                                'replace', 'repair', 'return', 'scrap', 'register')),
+    action      text NOT NULL,
     from_status text,
     to_status   text NOT NULL,
     agent_id    bigint,
@@ -94,6 +95,17 @@ CREATE TABLE IF NOT EXISTS device_asset_event (
     device_id   bigint,
     detail      jsonb NOT NULL DEFAULT '{}'
 );
+-- 动作清单单独命名约束，以后加动作时可重放（drop + add）
+ALTER TABLE device_asset_event DROP CONSTRAINT IF EXISTS device_asset_event_action_check;
+ALTER TABLE device_asset_event ADD CONSTRAINT device_asset_event_action_check CHECK (action IN (
+    'create', 'import', 'backfill', 'allocate', 'recall', 'transfer', 'install', 'remove', 'replace', 'repair', 'return', 'scrap', 'register'));
+-- 硬件身份长度上限（接口每项 ≤ 64 字、最多 3 项；库里兜底）
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'device_asset_hw_len_chk') THEN
+        ALTER TABLE device_asset ADD CONSTRAINT device_asset_hw_len_chk CHECK (jsonb_typeof(hw) = 'object' AND octet_length(hw::text) <= 512);
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS device_asset_event_asset_idx ON device_asset_event (asset_id, at DESC, id DESC);
 
 -- 项目设备 / 网关指向资产。这一列非空 = 「添加过的设备」
@@ -116,6 +128,23 @@ CREATE UNIQUE INDEX IF NOT EXISTS gateway_asset_id_key ON gateway (asset_id) WHE
 --   installed → allocated（移出）/ repair（只供「更换」在同一事务里用）；repair → allocated / in_stock / scrapped；
 --   客户设备另有 installed → scrapped、repair → installed；scrapped 终态。
 --   INSERT 只能是 in_stock（平台硬件）或 installed。资产编码、归属不能改。
+-- 已安装的绑定一致性：设备行 / 网关必须在同一个站，代理商必须等于站当前的代理商
+CREATE OR REPLACE FUNCTION device_asset_check_binding(n device_asset) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF n.status <> 'installed' THEN
+        RETURN;
+    END IF;
+    IF n.device_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM device WHERE id = n.device_id AND station_id = n.station_id) THEN
+        RAISE EXCEPTION '设备行 % 不在项目 % 里', n.device_id, n.station_id USING ERRCODE = 'check_violation';
+    END IF;
+    IF n.gateway_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM gateway WHERE id = n.gateway_id AND station_id = n.station_id) THEN
+        RAISE EXCEPTION '网关 % 不在项目 % 里', n.gateway_id, n.station_id USING ERRCODE = 'check_violation';
+    END IF;
+    IF n.agent_id IS DISTINCT FROM (SELECT agent_id FROM station WHERE id = n.station_id) THEN
+        RAISE EXCEPTION '已安装设备的代理商必须等于项目当前的代理商' USING ERRCODE = 'check_violation';
+    END IF;
+END $$;
+
 CREATE OR REPLACE FUNCTION device_asset_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     ok boolean;
@@ -125,6 +154,7 @@ BEGIN
         IF NEW.status NOT IN ('in_stock', 'installed') THEN
             RAISE EXCEPTION '新登记的设备只能是在库或已安装，不能是 %', NEW.status USING ERRCODE = 'check_violation';
         END IF;
+        PERFORM device_asset_check_binding(NEW);
         IF NEW.asset_code IS NULL THEN
             SELECT coalesce(c.code_prefix, upper(left(c.code, 2))) INTO pfx
               FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.id = NEW.model_id;
@@ -147,7 +177,17 @@ BEGIN
         END IF;
     ELSIF OLD.status = 'scrapped' THEN
         RAISE EXCEPTION '已报废的设备不能再修改' USING ERRCODE = 'check_violation';
+    ELSE
+        -- 状态不变时不能偷换归属 / 绑定（Codex 必修 6）：代理商只在已安装（随项目换代理商）时可改，站点 / 设备行 / 网关只随状态迁移改
+        IF NEW.agent_id IS DISTINCT FROM OLD.agent_id AND NEW.status <> 'installed' THEN
+            RAISE EXCEPTION '状态「%」下不能直接改代理商（走分配 / 收回）', NEW.status USING ERRCODE = 'check_violation';
+        END IF;
+        IF NEW.station_id IS DISTINCT FROM OLD.station_id OR NEW.device_id IS DISTINCT FROM OLD.device_id
+           OR NEW.gateway_id IS DISTINCT FROM OLD.gateway_id THEN
+            RAISE EXCEPTION '不改状态不能改绑定的项目 / 设备 / 网关（走移出 / 配入 / 更换）' USING ERRCODE = 'check_violation';
+        END IF;
     END IF;
+    PERFORM device_asset_check_binding(NEW);
     NEW.updated_at := now();
     RETURN NEW;
 END $$;
@@ -169,3 +209,5 @@ GRANT SELECT, INSERT ON device_asset_event, asset_import_batch TO newco_api;
 GRANT UPDATE (asset_id, model_id) ON device TO newco_api;
 GRANT UPDATE (asset_id) ON gateway TO newco_api;
 GRANT USAGE ON SEQUENCE device_asset_id_seq, device_asset_event_id_seq, asset_import_batch_id_seq TO newco_api;
+
+COMMIT;

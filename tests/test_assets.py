@@ -95,6 +95,10 @@ class AssetsDbTest(unittest.TestCase):
         self.assertEqual(q("SELECT count(*) FROM gateway WHERE asset_id IS NULL"), 0)
         n_dev, n_gw = q("SELECT count(*) FROM device"), q("SELECT count(*) FROM gateway")
         print(f"\n[backfill] device={n_dev} gateway={n_gw} first_run={self.bf}")
+        unk = self.su.execute("SELECT a.sn, a.ownership FROM device_asset a JOIN device_model m ON m.id = a.model_id "
+                              "WHERE m.category_code = 'unknown' ORDER BY a.sn").fetchall()
+        print(f"[backfill] 未分类 {len(unk)} 台：{unk}")
+        self.assertTrue(all(o == "platform" for _, o in unk))   # 未分类不归 customer（否则改不了类别）
         before = q("SELECT count(*) FROM device_asset WHERE sn_source = 'legacy'")
         self.assertEqual(before, n_dev + n_gw)
         self.su.execute(SQL.read_text(encoding="utf-8"))
@@ -225,6 +229,74 @@ class AssetsDbTest(unittest.TestCase):
         self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (m,))
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
         self.assertEqual(r.status_code, 409, r.text)
+
+
+    # ---------- 复审补：越权 / 换代理商 / 履历裁剪 ----------
+    def test_change_agent_moves_assets(self):
+        """必修 1：项目换代理商，装在项目里的设备 agent_id 同事务跟着走，写履历 transfer + 审计；原代理商立即看不到。"""
+        sid, code, orig = self.su.execute(
+            "SELECT s.id, s.code, s.agent_id FROM station s JOIN device_asset a ON a.station_id = s.id "
+            "WHERE s.agent_id = %s GROUP BY s.id LIMIT 1", (self.agent_a,)).fetchone()
+        aid = self.su.execute("SELECT min(id) FROM device_asset WHERE station_id = %s", (sid,)).fetchone()[0]
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{aid}").status_code, 200)
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{sid}/agent", json={"agent_id": self.agent_b, "confirm": code})
+        self.assertEqual(r.status_code, 200, r.text[:300])
+        try:
+            self.assertEqual(self.su.execute("SELECT count(*) FROM device_asset WHERE station_id = %s AND agent_id IS DISTINCT FROM %s",
+                                             (sid, self.agent_b)).fetchone()[0], 0)
+            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{aid}").status_code, 404)
+            ev = self.su.execute("SELECT agent_id, detail->>'prev_agent_id' FROM device_asset_event WHERE asset_id = %s AND action = 'transfer' "
+                                 "ORDER BY id DESC LIMIT 1", (aid,)).fetchone()
+            self.assertEqual(ev, (self.agent_b, str(self.agent_a)))
+            au = self.su.execute("SELECT agent_id FROM audit_log WHERE action = 'asset.transfer' AND station_id = %s ORDER BY id DESC LIMIT 1",
+                                 (sid,)).fetchone()
+            self.assertEqual(au, (self.agent_b,))
+        finally:
+            r = self.req("platform-admin", "POST", f"/api/admin/projects/{sid}/agent", json={"agent_id": orig, "confirm": code})
+            self.assertEqual(r.status_code, 200, r.text[:300])
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{aid}").status_code, 200)
+
+    def test_recall_across_agents_audit_split(self):
+        """必修 2：一次收回跨两个代理商 → 每家一条审计，只带自己的设备 id。"""
+        x, y = self.new(), self.new()
+        for a, ag in ((x, self.agent_a), (y, self.agent_b)):
+            self.req("platform-admin", "POST", "/api/admin/assets/allocate", json={"asset_ids": [a["id"]], "agent_id": ag, "confirm": True})
+        r = self.req("platform-admin", "POST", "/api/admin/assets/recall", json={"asset_ids": [x["id"], y["id"]], "confirm": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        rows = self.su.execute("SELECT agent_id, detail->'asset_ids' FROM audit_log WHERE action = 'asset.recall' "
+                               "AND (detail->'asset_ids' @> %s::jsonb OR detail->'asset_ids' @> %s::jsonb) ORDER BY agent_id",
+                               (f"[{x['id']}]", f"[{y['id']}]")).fetchall()
+        self.assertEqual(sorted(rows), sorted([(self.agent_a, [x["id"]]), (self.agent_b, [y["id"]])]))
+
+    def test_escalation_history_filter_and_fields(self):
+        """越权三条：代理商看履历只见本代理商名下期间；agent_id 筛选不能看别家；别家 id 不出现在履历里。"""
+        a = self.new()
+        aid = a["id"]
+        for path, body in (("allocate", {"agent_id": self.agent_b}), ("recall", {}), ("allocate", {"agent_id": self.agent_a})):
+            r = self.req("platform-admin", "POST", f"/api/admin/assets/{path}", json={"asset_ids": [aid], "confirm": True, **body})
+            self.assertEqual(r.status_code, 200, r.text)
+        ev = self.req("agent_demo", "GET", f"/api/admin/assets/{aid}").json()["events"]
+        self.assertEqual([e["action"] for e in ev], ["allocate"])
+        self.assertTrue(all(e["agent_id"] in (self.agent_a, None) and e["detail"].get("prev_agent_id") in (None, self.agent_a) for e in ev))
+        full = self.req("platform-admin", "GET", f"/api/admin/assets/{aid}").json()["events"]
+        self.assertEqual([e["action"] for e in full], ["allocate", "recall", "allocate", "create"])
+        r = self.req("agent_demo", "GET", "/api/admin/assets", params={"agent_id": self.agent_b}).json()
+        self.assertEqual(r["total"], 0)
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{aid}/scrap", json={"reason": "x", "confirm_sn": a["sn"]}).status_code, 403)
+
+    def test_hw_limits_pending_sn_and_no_point_online(self):
+        long = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid, "sn": "zz-hw", "hw": {"mac": "x" * 65}})
+        self.assertEqual(long.status_code, 422)
+        extra = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid, "hw": {"foo": "1"}})
+        self.assertEqual(extra.status_code, 422)
+        p1 = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid})
+        p2 = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid})
+        self.assertEqual((p1.status_code, p2.status_code), (201, 201), p2.text)
+        self.assertEqual((p1.json()["sn"], p1.json()["sn_source"]), (p1.json()["asset_code"], "platform"))
+        r = self.su.execute("SELECT a.id FROM device_asset a WHERE a.status = 'installed' AND a.device_id IS NOT NULL "
+                            "AND NOT EXISTS (SELECT 1 FROM point p WHERE p.device_id = a.device_id) LIMIT 1").fetchone()
+        if r:
+            self.assertIsNone(self.req("platform-admin", "GET", f"/api/admin/assets/{r[0]}").json()["online"])
 
 
 if __name__ == "__main__":

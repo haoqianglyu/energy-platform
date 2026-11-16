@@ -18,12 +18,13 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
 from . import authz
@@ -41,6 +42,7 @@ STATUSES = ("in_stock", "allocated", "installed", "repair", "scrapped")
 STATUS_NAMES = {"in_stock": "在库", "allocated": "已分配", "installed": "已安装", "repair": "维修中", "scrapped": "已报废"}
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HW_KEYS = ("mac", "dev_eui", "rpi_serial")
+HwValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
 def _F(desc: str, **kw):
@@ -77,7 +79,7 @@ class AssetOut(BaseModel):
     ownership: str = _F("platform 我们卖的硬件 / customer 客户原有设备")
     status: str = _F("in_stock / allocated / installed / repair / scrapped")
     status_name: str = _F("状态中文名")
-    online: bool | None = _F("运行状态：已安装才有值（true 在线 / false 离线），其余为 null")
+    online: bool | None = _F("运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null")
     last_data_at: str | None = _F("最近数据时间（已安装才有）")
     model: dict = _F("型号 {id, model_no, name}")
     category: dict = _F("类别 {code, name}")
@@ -105,10 +107,10 @@ class EventOut(BaseModel):
     id: int = _F("履历 id")
     at: str = _F("时间")
     actor: str | None = _F("操作人显示名；回填为 null")
-    action: str = _F("create / import / backfill / allocate / recall / install / remove / replace / repair / return / scrap / register")
+    action: str = _F("create / import / backfill / allocate / recall / transfer（随项目换代理商）/ install / remove / replace / repair / return / scrap / register")
     from_status: str | None = _F("前状态")
     to_status: str = _F("后状态")
-    agent_id: int | None = _F("当时的代理商")
+    agent_id: int | None = _F("当时的代理商（代理商管理员看时，别家的显示为 null）")
     station_id: int | None = _F("当时的项目")
     detail: dict = _F("详情")
 
@@ -127,7 +129,7 @@ class AssetBody(BaseModel):
     sn: str | None = _F("序列号；铭牌看不清就留空，用资产编码代替（sn_source = platform）", default=None, max_length=80)
     mfg_date: str | None = _F("出厂日期 YYYY-MM-DD", default=None)
     warranty_until: str | None = _F("质保到期 YYYY-MM-DD", default=None)
-    hw: dict[str, str] = _F("硬件身份：mac / dev_eui / rpi_serial", default_factory=dict)
+    hw: dict[str, HwValue] = _F("硬件身份：mac / dev_eui / rpi_serial（每项 ≤ 64 字）", default_factory=dict, max_length=len(HW_KEYS))
     note: str = _F("备注", default="", max_length=200)
 
 
@@ -228,14 +230,15 @@ SELECT a.id, a.asset_code, a.sn, a.sn_source, a.ownership, a.status, m.id, m.mod
        ag.id, ag.name, s.id, s.code, s.name, a.device_id, a.gateway_id, a.hw, a.mfg_date, a.warranty_until, a.batch_id, a.note,
        a.created_at, a.updated_at, coalesce(dl.t, gl.t) AS last_t,
        CASE WHEN a.status <> 'installed' THEN NULL
+            WHEN a.gateway_id IS NULL AND coalesce(dl.n, 0) = 0 THEN NULL   -- 没有测点的设备（如电源）：无从判断
             ELSE coalesce(now() - coalesce(dl.t, gl.t) < make_interval(secs => greatest(%(win)s, 3 * coalesce(dl.iv, 0))), false)
        END AS online
 FROM device_asset a
 JOIN device_model m ON m.id = a.model_id JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id
 LEFT JOIN agent ag ON ag.id = a.agent_id LEFT JOIN station s ON s.id = a.station_id
-LEFT JOIN LATERAL (SELECT max(lt.time) AS t, max(p.expected_interval_s) AS iv FROM point p
-    CROSS JOIN LATERAL (SELECT x.time FROM telemetry x WHERE x.point_id = p.id AND x.time > now() - interval '7 days'
-                        ORDER BY x.time DESC LIMIT 1) lt
+LEFT JOIN LATERAL (SELECT max(lt.time) AS t, max(p.expected_interval_s) AS iv, count(p.id) AS n FROM point p
+    LEFT JOIN LATERAL (SELECT x.time FROM telemetry x WHERE x.point_id = p.id AND x.time > now() - interval '7 days'
+                       ORDER BY x.time DESC LIMIT 1) lt ON true
     WHERE a.status = 'installed' AND p.device_id = a.device_id) dl ON true
 LEFT JOIN LATERAL (SELECT max(ib.ts_recv) AS t FROM ingest_batch ib
     WHERE a.status = 'installed' AND ib.gateway_id = a.gateway_id AND ib.ts_recv > now() - interval '30 days') gl ON true
@@ -255,10 +258,10 @@ def _row(r) -> dict:
 
 def _get(c, sc, aid: int, lock: bool = False) -> dict:
     """读一台（带范围）。lock = 先锁行再读。范围外和不存在一样 404（不泄露别家设备是否存在）。"""
-    if lock:
-        c.execute("SELECT 1 FROM device_asset WHERE id = %s FOR UPDATE", (aid,))
     cond, args = ["a.id = %(id)s"], {"id": aid, "win": ONLINE_WINDOW_S}
     _vis(sc, cond, args)
+    if lock:   # 先按范围锁（Codex 建议）：别家的行不参与锁等待
+        c.execute("SELECT 1 FROM device_asset a WHERE " + " AND ".join(cond) + " FOR UPDATE", args)
     r = c.execute(ASSET_SQL + " WHERE " + " AND ".join(cond), args).fetchone()
     if not r:
         raise ApiError(404, "asset not found", "not_found")
@@ -289,8 +292,15 @@ def _guard_db(fn):
         return fn()
     except pg_errors.CheckViolation as e:
         raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
-    except pg_errors.UniqueViolation:
-        raise ApiError(409, "同一型号下这个 SN 已登记过", "already_exists") from None
+    except pg_errors.UniqueViolation as e:
+        raise ApiError(409, UNIQUE_MSG.get(e.diag.constraint_name or "", f"和已有记录冲突（{e.diag.constraint_name}）"),
+                       "already_exists") from None
+
+
+UNIQUE_MSG = {"device_asset_model_id_sn_key": "同一型号下这个 SN 已登记过",
+              "device_asset_asset_code_key": "资产编码撞号，请重试",
+              "device_asset_device_key": "这个项目设备已绑定了另一台资产", "device_asset_gateway_key": "这个网关已绑定了另一台资产",
+              "device_asset_id_key": "这台资产已绑定到另一个项目设备", "gateway_asset_id_key": "这台资产已绑定到另一个网关"}
 
 
 # ---------- 读 ----------
@@ -340,12 +350,29 @@ def asset_detail(asset_id: Annotated[int, Path(description="资产 id")], reques
     with A.pool.connection() as c:
         sc = _scope(c, request)
         a = _get(c, sc, asset_id)
+        cond, args = "", [asset_id]
+        if sc.kind != "platform":   # 代理商只看本代理商名下期间的条目（进来的那条 + 名下期间 + 转走 / 收回的那条）
+            cond, args = (" AND (e.agent_id = ANY(%s) OR (e.detail->>'prev_agent_id')::bigint = ANY(%s))",
+                          [asset_id, list(sc.agent_ids), list(sc.agent_ids)])
         ev = c.execute("SELECT e.id, e.at, u.display_name, e.action, e.from_status, e.to_status, e.agent_id, e.station_id, e.detail "
-                       "FROM device_asset_event e LEFT JOIN users u ON u.id = e.actor_id WHERE e.asset_id = %s "
-                       "ORDER BY e.at DESC, e.id DESC LIMIT 200", (asset_id,)).fetchall()
-    a["events"] = [{"id": r[0], "at": _iso(r[1]), "actor": r[2], "action": r[3], "from_status": r[4], "to_status": r[5],
-                    "agent_id": r[6], "station_id": r[7], "detail": r[8] or {}} for r in ev]
+                       "FROM device_asset_event e LEFT JOIN users u ON u.id = e.actor_id WHERE e.asset_id = %s" + cond +
+                       " ORDER BY e.at DESC, e.id DESC LIMIT 200", args).fetchall()
+    mine = None if sc.kind == "platform" else set(sc.agent_ids)
+    a["events"] = [_ev_row(r, mine) for r in ev]
     return a
+
+
+def _ev_row(r, mine: set | None) -> dict:
+    """mine = 代理商自己的 id 集合（平台为 None）：别家的 agent_id / prev_agent_id 抹掉。"""
+    detail = dict(r[8] or {})
+    agent = r[6]
+    if mine is not None:
+        if agent not in mine:
+            agent = None
+        if detail.get("prev_agent_id") not in mine:
+            detail.pop("prev_agent_id", None)
+    return {"id": r[0], "at": _iso(r[1]), "actor": r[2], "action": r[3], "from_status": r[4], "to_status": r[5],
+            "agent_id": agent, "station_id": r[7], "detail": detail}
 
 
 # ---------- 录入 / 导入 ----------
@@ -380,7 +407,7 @@ def asset_create(body: AssetBody, request: Request):
             with c.transaction():
                 r = c.execute("INSERT INTO device_asset (model_id, sn, sn_source, hw, mfg_date, warranty_until, note, created_by) "
                               "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, asset_code",
-                              (body.model_id, sn or "PENDING", "vendor" if sn else "platform", Jsonb(body.hw), mfg, wty,
+                              (body.model_id, sn or f"PENDING-{uuid.uuid4().hex}", "vendor" if sn else "platform", Jsonb(body.hw), mfg, wty,
                                body.note, P.user["id"])).fetchone()
                 if not sn:
                     c.execute("UPDATE device_asset SET sn = asset_code WHERE id = %s", (r[0],))
@@ -469,6 +496,11 @@ def assets_import(body: ImportBody, request: Request):
 
         def go():
             with c.transaction():
+                mids = sorted({x[1] for x in ok})   # 校验后型号可能被停产（Codex 建议）：事务内锁住复核
+                live = c.execute("SELECT count(*) FROM (SELECT 1 FROM device_model WHERE id = ANY(%s) AND status = 'active' FOR SHARE) t",
+                                 (mids,)).fetchone()[0]
+                if live != len(mids):
+                    raise ApiError(409, "导入期间有型号被停用，请重新 dry_run", "state_changed")
                 bid = c.execute("INSERT INTO asset_import_batch (filename, rows, created_by) VALUES (%s, %s, %s) RETURNING id",
                                 (body.filename, len(ok), P.user["id"])).fetchone()[0]
                 cols = list(zip(*[x[1:] for x in ok]))
@@ -505,8 +537,11 @@ def _batch_move(c, request, sc, ids: list[int], frm: str, to: str, action: str, 
                       "SELECT t.id, %s, %s, %s, %s, %s, jsonb_build_object('prev_agent_id', t.ag) "
                       "FROM unnest(%s::bigint[], %s::bigint[]) AS t(id, ag)",
                       (P.user["id"], action, frm, to, agent_id, ids, [r[3] for r in rows]))
-            audit(c, request, f"asset.{action}", "device_asset", None, {"asset_ids": ids, "agent_id": agent_id or rows[0][3]},
-                  agent_id=agent_id or rows[0][3])
+            groups: dict[int, list[int]] = {}   # 收回可能跨多个代理商：每家一条审计，只放行给那一家（Fable 必修 2）
+            for r in rows:
+                groups.setdefault(agent_id or r[3], []).append(r[0])
+            for ag, gids in groups.items():
+                audit(c, request, f"asset.{action}", "device_asset", None, {"asset_ids": gids, "agent_id": ag}, agent_id=ag)
     _guard_db(go)
     return {"changed": len(ids), "asset_ids": ids}
 
@@ -532,7 +567,7 @@ def assets_allocate(body: AllocateBody, request: Request):
              responses=_errs((400, "缺 confirm"), (404, "设备不存在"), (409, "有设备不是已分配（已安装的要先移出项目）")),
              openapi_extra=_doc(True))
 def assets_recall(body: RecallBody, request: Request):
-    """平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall，一条审计 asset.recall。"""
+    """平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原代理商各一条（各家只看到自己的）。"""
     if body.confirm is not True:
         raise ApiError(400, "confirm: 必须为 true", "confirm_required")
     with A.pool.connection() as c:
@@ -601,3 +636,27 @@ def asset_scrap(asset_id: Annotated[int, Path(description="资产 id")], body: S
         return "scrapped"
     return _single(asset_id, request, "scrap", True, check, {"reason": body.reason})
 
+
+
+# ---------- 项目换代理商：设备跟着走（Fable 必修 1）----------
+def move_station_assets(c, request, station_id: int, to_agent: int) -> int:
+    """项目换代理商（换代理商 / 挂到代理商 / 移回直营三处共用，调用方已在事务里且锁了 station 行）：
+    该项目里已安装的设备 agent_id 同事务改成新代理商，逐台履历 transfer（prev_agent_id = 原代理商），
+    审计 asset.transfer 按原代理商各一条、放行给新代理商。返回改了几台。"""
+    rows = c.execute("UPDATE device_asset a SET agent_id = %s FROM device_asset o WHERE o.id = a.id AND a.station_id = %s "
+                     "AND a.agent_id IS DISTINCT FROM %s RETURNING a.id, o.agent_id, a.device_id",
+                     (to_agent, station_id, to_agent)).fetchall()
+    if not rows:
+        return 0
+    uid = (getattr(request.state, "user", None) or {}).get("id")
+    c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, station_id, device_id, detail) "
+              "SELECT t.id, %s, 'transfer', 'installed', 'installed', %s, %s, t.d, jsonb_build_object('prev_agent_id', t.ag) "
+              "FROM unnest(%s::bigint[], %s::bigint[], %s::bigint[]) AS t(id, ag, d)",
+              (uid, to_agent, station_id, [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows]))
+    groups: dict = {}
+    for r in rows:
+        groups.setdefault(r[1], []).append(r[0])
+    for prev, gids in groups.items():
+        audit(c, request, "asset.transfer", "station", station_id,
+              {"asset_ids": gids, "from_agent_id": prev, "to_agent_id": to_agent}, station_id=station_id, agent_id=to_agent)
+    return len(rows)

@@ -277,6 +277,12 @@ def _move_applications(c, station_id: int, agent_id: int) -> int:
     return c.execute("UPDATE project_application SET agent_id = %s, updated_at = now() WHERE station_id = %s AND status = 'approved'", (agent_id, station_id)).rowcount
 
 
+def _move_assets(c, request, station_id: int, agent_id: int) -> int:
+    """站换了代理商：设备库里装在这个站的设备 agent_id 同事务跟着走（设备库第 3 段，Fable 必修 1）。"""
+    from .api_admin_assets import move_station_assets   # 延迟导入：api_admin_assets 依赖 api 先加载
+    return move_station_assets(c, request, station_id, agent_id)
+
+
 @router.put("/api/admin/agents/{agent_id}/stations/{station_id}", tags=[T.AGENTS])
 def agent_attach(agent_id: int, station_id: int, request: Request, body: ConfirmBody | None = None):
     """把站挂到该代理商。原来挂在另一个非直营代理商下 = 换代理商，body 要带 {"confirm": 站码}。"""
@@ -292,8 +298,10 @@ def agent_attach(agent_id: int, station_id: int, request: Request, body: Confirm
                 raise ApiError(400, "confirm: 站已属于另一个代理商，换代理商要带 confirm，值等于站码", code="confirm_required")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agent_id, station_id))
             moved = _move_applications(c, station_id, agent_id)
+            assets = _move_assets(c, request, station_id, agent_id)
             audit(c, request, "agent.attach_station", "station", station_id,
-                  {"from_agent_id": r[0], "to_agent_id": agent_id, "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": r[0], "to_agent_id": agent_id, "applications_moved": moved, "assets_moved": assets},
+                  station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": agent_id}
 
 
@@ -311,8 +319,10 @@ def agent_detach(agent_id: int, station_id: int, request: Request):
             if r is None:
                 raise HTTPException(404, f"station {station_id} is not under agent {agent_id}")
             moved = _move_applications(c, station_id, r[0])
+            assets = _move_assets(c, request, station_id, r[0])
             audit(c, request, "agent.detach_station", "station", station_id,
-                  {"from_agent_id": agent_id, "to_agent_id": r[0], "applications_moved": moved}, station_id=station_id, agent_id=agent_id)
+                  {"from_agent_id": agent_id, "to_agent_id": r[0], "applications_moved": moved, "assets_moved": assets},
+                  station_id=station_id, agent_id=agent_id)
     return {"station_id": station_id, "agent_id": r[0]}
 
 
@@ -1283,9 +1293,10 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
                 raise HTTPException(400, "已经属于该代理商")
             c.execute("UPDATE station SET agent_id = %s WHERE id = %s", (new[0], station_id))
             moved = _move_applications(c, station_id, new[0])
+            assets = _move_assets(c, request, station_id, new[0])
             audit(c, request, "project.change_agent", "station", station_id,
                   {"station_code": r[0], "from_agent_id": r[1], "from_agent_name": r[2], "to_agent_id": new[0],
-                   "to_agent_name": new[1], "applications_moved": moved}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
+                   "to_agent_name": new[1], "applications_moved": moved, "assets_moved": assets}, station_id=station_id, tenant_id=r[3], agent_id=new[0], principal=P)
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)
 
 
