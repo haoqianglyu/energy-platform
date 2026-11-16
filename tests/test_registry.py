@@ -1,0 +1,229 @@
+"""二期第 1 段：型号库（99p-model-library.sql + newco/registry.py + newco/api_admin_models.py）。
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（scripts/test-db.sh / CI 建临时库）。
+"""
+import copy
+import os
+import re
+import unittest
+from pathlib import Path
+
+from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
+from newco import registry
+from newco.device_types import DEVICE_TYPES
+
+ROOT = Path(__file__).resolve().parent.parent
+SQL = ROOT / "deploy" / "db" / "init" / "99p-model-library.sql"
+DSN = os.environ.get("TEST_DB_DSN")
+
+
+def seed_categories() -> set[str]:
+    s = SQL.read_text(encoding="utf-8")
+    block = s.split("INSERT INTO device_category", 1)[1].split("ON CONFLICT", 1)[0]
+    return set(re.findall(r"\('([a-z_]+)',", block))
+
+
+class RegistryPureTest(unittest.TestCase):
+    def test_device_types_in_seed(self):
+        self.assertLessEqual(set(DEVICE_TYPES), seed_categories())
+        self.assertIn("edge_gateway", seed_categories())
+
+    def test_all_templates_valid_and_mapped(self):
+        tpl = registry.load_templates()
+        self.assertGreaterEqual(len(tpl), 14)
+        cats = seed_categories()
+        pairs = set()
+        for name, td in tpl.items():
+            with self.subTest(template=name):
+                self.assertEqual(registry.validate_profile(registry.template_content(td)), [])
+                self.assertIn(td["type"], cats)
+                self.assertTrue(td.get("brand") and td.get("model"))
+                pairs.add((td["brand"], td["model"]))
+                self.assertNotIn("brand", registry.template_content(td))
+        self.assertEqual(len(pairs), len(tpl), "同品牌下厂家型号必须唯一")
+
+    def _base(self):
+        return copy.deepcopy(registry.template_content(registry.load_templates()["ddsu666"]))
+
+    def test_unknown_key_named(self):
+        c = self._base()
+        c["points"][0]["key"] = "volt_x"
+        errs = registry.validate_profile(c)
+        self.assertTrue(any("volt_x" in e and "KEYS" in e for e in errs), errs)
+
+    def test_unit_overlap_alarm_range(self):
+        c = self._base()
+        c["points"][0]["unit"] = "kV"
+        c["points"][1]["addr"] = c["points"][0]["addr"] + 1
+        c["points"][2]["range"] = [5, 1]
+        c["alarms"] = [{"code": "x_high", "key": "nope", "op": ">", "threshold": 1}]
+        errs = "\n".join(registry.validate_profile(c))
+        for want in ("单位", "重叠", "range", "x_high"):
+            self.assertIn(want, errs)
+
+    def test_bad_shapes(self):
+        self.assertTrue(registry.validate_profile([]))
+        self.assertTrue(registry.validate_profile({"points": []}))
+        c = self._base()
+        c["points"][0]["addr"] = 0x9999
+        self.assertTrue(any("polls" in e for e in registry.validate_profile(c)))
+        c = self._base()
+        c["driver"] = "bacnet"
+        self.assertTrue(any("driver" in e for e in registry.validate_profile(c)))
+        # 形状不对不抛异常（型号详情对每个版本都调校验，抛了就 500）
+        for mut in (lambda c: c["points"][0].update(addr="0"), lambda c: c["points"][0].update(key=[]),
+                    lambda c: c["points"][0].update(type=[]), lambda c: c.update(polls=[None]),
+                    lambda c: c.update(alarms=[{"key": [], "op": ">"}])):
+            c = self._base()
+            mut(c)
+            self.assertTrue(registry.validate_profile(c))
+
+
+ROLES6 = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
+          "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class RegistryDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        cls.psycopg, cls.auth = psycopg, auth
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.client = TestClient(api.app)
+        cls.tokens = {}
+        for login in ROLES6:
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        with cls.pool.connection() as c:   # 用 api 账号导入：同时验证 GRANT 够用
+            cls.first = registry.import_models(c, registry.load_templates())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)",
+                       ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+        api.pool = cls._orig
+        cls.pool.close()
+        cls.su.close()
+
+    def req(self, who, method, path, **kw):
+        self.client.cookies.clear()
+        return self.client.request(method, path, cookies={self.auth.COOKIE: self.tokens[who]}, **kw)
+
+    def snapshot(self):
+        q = lambda sql: self.su.execute(sql).fetchall()   # noqa: E731
+        return (q("SELECT code, name, locked FROM device_category ORDER BY code"),
+                q("SELECT code, name, aliases FROM device_brand ORDER BY code"),
+                q("SELECT id, source_template, status FROM device_model ORDER BY id"),
+                q("SELECT id, model_id, version, content_hash, status FROM model_profile ORDER BY id"))
+
+    def test_migration_twice_and_import_idempotent(self):
+        before = self.snapshot()
+        self.su.execute(SQL.read_text(encoding="utf-8"))
+        self.su.execute(SQL.read_text(encoding="utf-8"))
+        self.assertEqual(self.snapshot(), before)
+        with self.pool.connection() as c:
+            again = registry.import_models(c, registry.load_templates())
+        self.assertEqual((again["models"], again["profiles"]), (0, 0))
+        self.assertEqual(self.snapshot(), before)
+        n = self.su.execute("SELECT count(*) FROM device_model WHERE source_template IS NOT NULL").fetchone()[0]
+        self.assertEqual(n, len(registry.load_templates()))
+
+    def test_locked_category_brand_409_and_db_guard(self):
+        r = self.req("platform-admin", "PATCH", "/api/admin/models/categories/power_meter", json={"code": "meter_x"})
+        self.assertEqual(r.status_code, 409, r.text)
+        r = self.req("platform-admin", "DELETE", "/api/admin/models/categories/power_meter")
+        self.assertEqual(r.status_code, 409, r.text)
+        bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'chint'").fetchone()[0]
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/brands/{bid}", json={"code": "chint-x"})
+        self.assertEqual(r.status_code, 409, r.text)
+        r = self.req("platform-admin", "PATCH", "/api/admin/models/categories/power_meter", json={"name": "电能表"})
+        self.assertEqual((r.status_code, r.json()["name"]), (200, "电能表"), r.text)
+        self.req("platform-admin", "PATCH", "/api/admin/models/categories/power_meter", json={"name": "电表"})
+        with self.assertRaises(self.psycopg.errors.RestrictViolation):
+            self.su.execute("UPDATE device_category SET code = 'meter_x' WHERE code = 'power_meter'")
+        with self.assertRaises(self.psycopg.errors.RestrictViolation):
+            self.su.execute("DELETE FROM device_brand WHERE code = 'chint'")
+
+    def test_published_profile_immutable_in_db(self):
+        pid = self.su.execute("SELECT id FROM model_profile WHERE status = 'published' LIMIT 1").fetchone()[0]
+        with self.assertRaises(self.psycopg.errors.CheckViolation):
+            self.su.execute("UPDATE model_profile SET content = '{}'::jsonb WHERE id = %s", (pid,))
+        with self.assertRaises(self.psycopg.errors.CheckViolation):
+            self.su.execute("UPDATE model_profile SET status = 'draft' WHERE id = %s", (pid,))
+
+    def test_brand_alias_dup_and_flow(self):
+        self.su.execute("DELETE FROM device_brand WHERE code LIKE 'zz-%'")
+        r = self.req("platform-admin", "POST", "/api/admin/models/brands", json={"code": "zz-chnt", "name": "c h n t"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertIn("正泰", r.json()["detail"])
+        r = self.req("platform-admin", "POST", "/api/admin/models/brands", json={"code": "zz-delixi", "name": "德力西zz", "aliases": ["ZZDLX"]})
+        self.assertEqual(r.status_code, 201, r.text)
+        bid = r.json()["id"]
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-1"})
+        self.assertEqual(r.status_code, 201, r.text)
+        mid = r.json()["id"]
+        bad = {"polls": [{"fc": 3, "start": 0, "count": 4}],
+               "points": [{"key": "flow_m3h", "addr": 0, "type": "float32", "unit": "m³/h"},
+                          {"key": "flow_zz", "addr": 2, "type": "float32", "unit": "m³"}]}
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"content": bad})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertTrue(any("flow_zz" in e for e in r.json()["errors"]))
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{r.json()['id']}/publish", json={"confirm": True})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn("flow_zz", r.text)
+        bad["points"][1]["key"] = "vol_total_m3"
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"content": bad})
+        self.assertEqual((r.status_code, r.json()["version"], r.json()["errors"]), (201, 2, []), r.text)
+        pid = r.json()["id"]
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
+        self.assertEqual(r.json()["status"], "published", r.text)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(self.su.execute("SELECT locked FROM device_brand WHERE id = %s", (bid,)).fetchone()[0], True)
+        act = self.su.execute("SELECT action FROM audit_log WHERE action LIKE 'model.%%' ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(act, "model.profile_publish")
+        # 代理商：草稿型号看不到（404），改成 active 后只看到已发布版本
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
+        self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"status": "active"})
+        d = self.req("agent_demo", "GET", f"/api/admin/models/{mid}").json()
+        self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
+        # 草稿能作废；全部已发布版本停用后型号身份仍锁定
+        draft = self.su.execute("SELECT id FROM model_profile WHERE model_id = %s AND status = 'draft'", (mid,)).fetchone()[0]
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{draft}/retire", json={"confirm": True})
+        self.assertEqual(r.json()["status"], "retired", r.text)
+        r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/retire", json={"confirm": True})
+        self.assertEqual(r.json()["status"], "retired", r.text)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
+        self.assertEqual(r.status_code, 409, r.text)
+        # 代理商看详情和列表同一可见条件：品牌停用 → 404
+        self.su.execute("UPDATE device_brand SET status = 'disabled' WHERE id = %s", (bid,))
+        try:
+            self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/models/{mid}").status_code, 200)
+        finally:
+            self.su.execute("UPDATE device_brand SET status = 'active' WHERE id = %s", (bid,))
+
+    def test_six_roles(self):
+        bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        for who, role in ROLES6.items():
+            with self.subTest(role=role):
+                read = self.req(who, "GET", "/api/admin/models").status_code
+                cats = self.req(who, "GET", "/api/admin/models/categories").status_code
+                write = self.req(who, "PATCH", f"/api/admin/models/brands/{bid}", json={"name": "通用（映射表）"}).status_code
+                want_r = 200 if role in ("platform_admin", "agent_admin") else 403
+                self.assertEqual((read, cats), (want_r, want_r))
+                self.assertEqual(write, 200 if role == "platform_admin" else 403)
+        ms = self.req("agent_demo", "GET", "/api/admin/models").json()["models"]
+        self.assertTrue(ms and all(m["status"] == "active" for m in ms))
+        r = self.req("agent_demo", "GET", "/api/admin/models", params={"status": "draft"}).json()["models"]
+        self.assertEqual(r, [])

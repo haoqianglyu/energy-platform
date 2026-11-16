@@ -453,6 +453,526 @@
         "title": "ApproveBody",
         "type": "object"
       },
+      "BrandBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "aliases": [
+              "DELIXI"
+            ],
+            "code": "delixi",
+            "name": "德力西"
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "description": "别名",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Aliases",
+            "type": "array"
+          },
+          "code": {
+            "description": "品牌编码：小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位",
+            "maxLength": 40,
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "description": "名称",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "BrandBody",
+        "type": "object"
+      },
+      "BrandOut": {
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT"
+            ],
+            "code": "chint",
+            "id": 1,
+            "locked": true,
+            "model_count": 3,
+            "name": "正泰",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "description": "别名（查重用）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "code": {
+            "description": "品牌编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "品牌 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "locked": {
+            "description": "已被型号引用：不能改编码、不能删",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "model_count": {
+            "description": "引用它的型号数",
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "description": "active / disabled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "aliases",
+          "status",
+          "locked",
+          "model_count"
+        ],
+        "title": "BrandOut",
+        "type": "object"
+      },
+      "BrandPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT",
+              "正泰电器"
+            ]
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "别名（整组替换）",
+            "title": "Aliases"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新编码（只有未锁定的品牌能改）",
+            "title": "Code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用（锁定后不能改）",
+            "title": "Status"
+          }
+        },
+        "title": "BrandPatch",
+        "type": "object"
+      },
+      "BrandsOut": {
+        "examples": [
+          {
+            "brands": [
+              {
+                "aliases": [
+                  "CHINT",
+                  "CHNT"
+                ],
+                "code": "chint",
+                "id": 1,
+                "locked": true,
+                "model_count": 3,
+                "name": "正泰",
+                "status": "active"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "brands": {
+            "description": "品牌，按编码",
+            "items": {
+              "$ref": "#/components/schemas/BrandOut"
+            },
+            "title": "Brands",
+            "type": "array"
+          }
+        },
+        "required": [
+          "brands"
+        ],
+        "title": "BrandsOut",
+        "type": "object"
+      },
+      "CategoriesOut": {
+        "examples": [
+          {
+            "categories": [
+              {
+                "code": "power_meter",
+                "group_name": "电气",
+                "legacy_kind": "meter",
+                "locked": true,
+                "model_count": 3,
+                "name": "电表",
+                "role": "acq",
+                "sort": 50,
+                "status": "active"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "categories": {
+            "description": "类别，按排序",
+            "items": {
+              "$ref": "#/components/schemas/CategoryOut"
+            },
+            "title": "Categories",
+            "type": "array"
+          }
+        },
+        "required": [
+          "categories"
+        ],
+        "title": "CategoriesOut",
+        "type": "object"
+      },
+      "CategoryBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "code": "air_dryer",
+            "group_name": "空压站",
+            "legacy_kind": "other",
+            "name": "冷干机",
+            "role": "asset",
+            "sort": 15
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "类别编码：小写字母开头，字母 / 数字 / 下划线，2–40 位",
+            "maxLength": 40,
+            "title": "Code",
+            "type": "string"
+          },
+          "group_name": {
+            "default": "",
+            "description": "分组",
+            "maxLength": 20,
+            "title": "Group Name",
+            "type": "string"
+          },
+          "legacy_kind": {
+            "default": "other",
+            "description": "device.kind 旧值",
+            "enum": [
+              "compressor",
+              "meter",
+              "ai_module",
+              "sensor",
+              "other"
+            ],
+            "title": "Legacy Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "中文名",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "description": "角色",
+            "enum": [
+              "asset",
+              "acq",
+              "gateway"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "sort": {
+            "default": 0,
+            "description": "排序",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Sort",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "role"
+        ],
+        "title": "CategoryBody",
+        "type": "object"
+      },
+      "CategoryOut": {
+        "examples": [
+          {
+            "code": "power_meter",
+            "group_name": "电气",
+            "legacy_kind": "meter",
+            "locked": true,
+            "model_count": 3,
+            "name": "电表",
+            "role": "acq",
+            "sort": 50,
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "类别编码（沿用 device_types.DEVICE_TYPES 的键）",
+            "title": "Code",
+            "type": "string"
+          },
+          "group_name": {
+            "description": "分组：冷站 / 空压站 / 电气 / 网关 / 传感器",
+            "title": "Group Name",
+            "type": "string"
+          },
+          "legacy_kind": {
+            "description": "映射到 device.kind 的旧值",
+            "title": "Legacy Kind",
+            "type": "string"
+          },
+          "locked": {
+            "description": "已被型号引用：只能改名称、分组、排序",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "model_count": {
+            "description": "引用它的型号数",
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "中文名",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "description": "asset 被测设备 / acq 采集设备 / gateway 网关",
+            "title": "Role",
+            "type": "string"
+          },
+          "sort": {
+            "description": "排序",
+            "title": "Sort",
+            "type": "integer"
+          },
+          "status": {
+            "description": "active / disabled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "group_name",
+          "role",
+          "legacy_kind",
+          "sort",
+          "status",
+          "locked",
+          "model_count"
+        ],
+        "title": "CategoryOut",
+        "type": "object"
+      },
+      "CategoryPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "电能表",
+            "sort": 55
+          }
+        ],
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新编码（只有未锁定的类别能改）",
+            "title": "Code"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分组",
+            "title": "Group Name"
+          },
+          "legacy_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "compressor",
+                  "meter",
+                  "ai_module",
+                  "sensor",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "device.kind 旧值（锁定后不能改）",
+            "title": "Legacy Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "中文名",
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asset",
+                  "acq",
+                  "gateway"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "角色（锁定后不能改）",
+            "title": "Role"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "排序",
+            "title": "Sort"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用（锁定后不能改）",
+            "title": "Status"
+          }
+        },
+        "title": "CategoryPatch",
+        "type": "object"
+      },
       "ChangeAgentBody": {
         "properties": {
           "agent_id": {
@@ -477,21 +997,23 @@
         "title": "ChangeAgentBody",
         "type": "object"
       },
-      "ConfirmBody": {
+      "DeletedOut": {
+        "examples": [
+          {
+            "deleted": "air_dryer"
+          }
+        ],
         "properties": {
-          "confirm": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confirm"
+          "deleted": {
+            "description": "被删对象的编码",
+            "title": "Deleted",
+            "type": "string"
           }
         },
-        "title": "ConfirmBody",
+        "required": [
+          "deleted"
+        ],
+        "title": "DeletedOut",
         "type": "object"
       },
       "EndDateBody": {
@@ -672,6 +1194,446 @@
           "password"
         ],
         "title": "LoginBody",
+        "type": "object"
+      },
+      "ModelBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "brand_id": 1,
+            "category_code": "power_meter",
+            "model_no": "DTSU666-H",
+            "name": "DTSU666-H 三相导轨电表"
+          }
+        ],
+        "properties": {
+          "brand_id": {
+            "description": "品牌 id（须启用）",
+            "title": "Brand Id",
+            "type": "integer"
+          },
+          "category_code": {
+            "description": "类别编码（须启用）",
+            "maxLength": 40,
+            "title": "Category Code",
+            "type": "string"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Model No",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "显示名",
+            "maxLength": 80,
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "description": "备注",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "额定参数",
+            "title": "Rated",
+            "type": "object"
+          },
+          "twin_template": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "3D 图元模板名",
+            "title": "Twin Template"
+          },
+          "verify": {
+            "default": "manual",
+            "description": "核对方式",
+            "enum": [
+              "manual",
+              "capture",
+              "field"
+            ],
+            "title": "Verify",
+            "type": "string"
+          }
+        },
+        "required": [
+          "category_code",
+          "brand_id",
+          "model_no"
+        ],
+        "title": "ModelBody",
+        "type": "object"
+      },
+      "ModelDetailOut": {
+        "examples": [
+          {
+            "model": {
+              "brand_id": 1,
+              "brand_name": "正泰",
+              "category_code": "power_meter",
+              "category_name": "电表",
+              "id": 3,
+              "latest_version": 1,
+              "model_no": "DDSU666",
+              "name": "DDSU666.004 单相导轨电表",
+              "note": "",
+              "profile_count": 1,
+              "rated": {},
+              "status": "active",
+              "verify": "manual"
+            },
+            "profiles": [
+              {
+                "content": {
+                  "points": [],
+                  "polls": []
+                },
+                "content_hash": "9f2c…",
+                "created_at": "2026-11-16T10:00:00+08:00",
+                "driver": "modbus",
+                "errors": [],
+                "id": 9,
+                "model_id": 3,
+                "note": "",
+                "published_at": "2026-11-16T10:00:00+08:00",
+                "status": "published",
+                "version": 1
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/ModelOut",
+            "description": "型号"
+          },
+          "profiles": {
+            "description": "点表版本，新的在前（代理商只看已发布的）",
+            "items": {
+              "$ref": "#/components/schemas/ProfileOut"
+            },
+            "title": "Profiles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "profiles"
+        ],
+        "title": "ModelDetailOut",
+        "type": "object"
+      },
+      "ModelOut": {
+        "examples": [
+          {
+            "brand_id": 1,
+            "brand_name": "正泰",
+            "category_code": "power_meter",
+            "category_name": "电表",
+            "id": 3,
+            "latest_version": 1,
+            "model_no": "DDSU666",
+            "name": "DDSU666.004 单相导轨电表",
+            "note": "",
+            "profile_count": 1,
+            "rated": {},
+            "status": "active",
+            "verify": "manual"
+          }
+        ],
+        "properties": {
+          "brand_id": {
+            "description": "品牌 id",
+            "title": "Brand Id",
+            "type": "integer"
+          },
+          "brand_name": {
+            "description": "品牌名",
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "category_code": {
+            "description": "类别编码",
+            "title": "Category Code",
+            "type": "string"
+          },
+          "category_name": {
+            "description": "类别名",
+            "title": "Category Name",
+            "type": "string"
+          },
+          "id": {
+            "description": "型号 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新已发布点表版本号；没有为空",
+            "title": "Latest Version"
+          },
+          "model_no": {
+            "description": "厂家型号",
+            "title": "Model No",
+            "type": "string"
+          },
+          "name": {
+            "description": "显示名",
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "profile_count": {
+            "description": "点表版本数（代理商只计已发布的）",
+            "title": "Profile Count",
+            "type": "integer"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "额定参数",
+            "title": "Rated",
+            "type": "object"
+          },
+          "status": {
+            "description": "draft 草稿 / active 启用 / retired 停产",
+            "title": "Status",
+            "type": "string"
+          },
+          "twin_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "3D 图元模板名（config/twin/templates.yaml），可空",
+            "title": "Twin Template"
+          },
+          "verify": {
+            "description": "核对方式：manual 按手册 / capture 抓包 / field 现场",
+            "title": "Verify",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "category_code",
+          "category_name",
+          "brand_id",
+          "brand_name",
+          "model_no",
+          "name",
+          "rated",
+          "status",
+          "verify",
+          "twin_template",
+          "note",
+          "latest_version",
+          "profile_count"
+        ],
+        "title": "ModelOut",
+        "type": "object"
+      },
+      "ModelPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "brand_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "品牌（有已发布点表后不能改）",
+            "title": "Brand Id"
+          },
+          "category_code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "类别（有已发布点表后不能改）",
+            "title": "Category Code"
+          },
+          "model_no": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "厂家型号（有已发布点表后不能改）",
+            "title": "Model No"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "显示名",
+            "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "备注",
+            "title": "Note"
+          },
+          "rated": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "额定参数",
+            "title": "Rated"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "draft",
+                  "active",
+                  "retired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "状态",
+            "title": "Status"
+          },
+          "twin_template": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "3D 图元模板名",
+            "title": "Twin Template"
+          },
+          "verify": {
+            "anyOf": [
+              {
+                "enum": [
+                  "manual",
+                  "capture",
+                  "field"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "核对方式",
+            "title": "Verify"
+          }
+        },
+        "title": "ModelPatch",
+        "type": "object"
+      },
+      "ModelsOut": {
+        "examples": [
+          {
+            "models": [
+              {
+                "brand_id": 1,
+                "brand_name": "正泰",
+                "category_code": "power_meter",
+                "category_name": "电表",
+                "id": 3,
+                "latest_version": 1,
+                "model_no": "DDSU666",
+                "name": "DDSU666.004 单相导轨电表",
+                "note": "",
+                "profile_count": 1,
+                "rated": {},
+                "status": "active",
+                "verify": "manual"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "models": {
+            "description": "型号",
+            "items": {
+              "$ref": "#/components/schemas/ModelOut"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models"
+        ],
+        "title": "ModelsOut",
         "type": "object"
       },
       "OvAlarmDay": {
@@ -1106,6 +2068,159 @@
         "title": "PasswordBody",
         "type": "object"
       },
+      "ProfileBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "content": {
+              "points": [
+                {
+                  "addr": 0,
+                  "key": "flow_m3h",
+                  "range": [
+                    0,
+                    500
+                  ],
+                  "type": "float32",
+                  "unit": "m³/h"
+                }
+              ],
+              "polls": [
+                {
+                  "count": 2,
+                  "fc": 3,
+                  "interval_s": 5,
+                  "start": 0
+                }
+              ]
+            },
+            "note": "按手册 V2.1"
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "点表内容（JSON）",
+            "title": "Content",
+            "type": "object"
+          },
+          "note": {
+            "default": "",
+            "description": "备注",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "ProfileBody",
+        "type": "object"
+      },
+      "ProfileOut": {
+        "examples": [
+          {
+            "content": {
+              "points": [],
+              "polls": []
+            },
+            "content_hash": "9f2c…",
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "driver": "modbus",
+            "errors": [],
+            "id": 9,
+            "model_id": 3,
+            "note": "",
+            "published_at": "2026-11-16T10:00:00+08:00",
+            "status": "published",
+            "version": 1
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "点表内容（pointmap.yaml 模板结构，另可带 range / params / alarms）",
+            "title": "Content",
+            "type": "object"
+          },
+          "content_hash": {
+            "description": "内容哈希（sha256）",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "创建时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "driver": {
+            "description": "驱动：modbus / lorawan / miot",
+            "title": "Driver",
+            "type": "string"
+          },
+          "errors": {
+            "description": "当前内容的校验问题（空 = 可发布）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "id": {
+            "description": "点表版本 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "发布时间",
+            "title": "Published At"
+          },
+          "status": {
+            "description": "draft / published / retired",
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "description": "版本号（每个型号从 1 递增）",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "version",
+          "driver",
+          "content",
+          "content_hash",
+          "status",
+          "note",
+          "created_at",
+          "published_at",
+          "errors"
+        ],
+        "title": "ProfileOut",
+        "type": "object"
+      },
       "RenewBody": {
         "properties": {
           "confirm": {
@@ -1323,6 +2438,43 @@
         ],
         "title": "UserCreateBody",
         "type": "object"
+      },
+      "newco__api_admin__ConfirmBody": {
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          }
+        },
+        "title": "ConfirmBody",
+        "type": "object"
+      },
+      "newco__api_admin_models__ConfirmBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm": true
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "description": "必须为 true：发布 / 停用不可撤销",
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "ConfirmBody",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -1506,7 +2658,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
+                "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
               }
             }
           },
@@ -1555,7 +2707,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
+                "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
               }
             }
           },
@@ -1663,7 +2815,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/ConfirmBody"
+                    "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
                   },
                   {
                     "type": "null"
@@ -2660,7 +3812,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
+                "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
               }
             }
           },
@@ -2788,6 +3940,957 @@
         "tags": [
           "设备与网关"
         ]
+      }
+    },
+    "/api/admin/models": {
+      "get": {
+        "description": "型号列表，按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。",
+        "operationId": "models_list",
+        "parameters": [
+          {
+            "description": "按类别编码筛选",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按类别编码筛选",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "按品牌 id 筛选",
+            "in": "query",
+            "name": "brand_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按品牌 id 筛选",
+              "title": "Brand Id"
+            }
+          },
+          {
+            "description": "按状态筛选：draft / active / retired（代理商只有 active）",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按状态筛选：draft / active / retired（代理商只有 active）",
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "status 取值不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "型号列表",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一。建好后导入点表、发布，再把型号改成 active 才能录入设备。",
+        "operationId": "model_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "类别 / 品牌不存在或已停用"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "409": {
+            "description": "同品牌下型号已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建型号",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/brands": {
+      "get": {
+        "description": "型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的。",
+        "operationId": "brands_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          }
+        },
+        "summary": "品牌列表",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "新建品牌。名称、别名、编码按大小写 / 全半角 / 空格不敏感的方式和已有品牌的名称、别名、编码查重，撞上 → 409 并说明撞了哪个。",
+        "operationId": "brand_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "编码或别名格式不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "409": {
+            "description": "编码 / 名称 / 别名和已有品牌重复"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建品牌",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/brands/{brand_id}": {
+      "delete": {
+        "description": "删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用前先迁走型号。",
+        "operationId": "brand_delete",
+        "parameters": [
+          {
+            "description": "品牌 id",
+            "in": "path",
+            "name": "brand_id",
+            "required": true,
+            "schema": {
+              "description": "品牌 id",
+              "title": "Brand Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "品牌不存在"
+          },
+          "409": {
+            "description": "已被型号引用"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删除品牌",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "改品牌名称、别名；未锁定时可改编码和状态。被型号引用后（locked）改编码 / 状态 → 409。改名称 / 别名同样查重。",
+        "operationId": "brand_update",
+        "parameters": [
+          {
+            "description": "品牌 id",
+            "in": "path",
+            "name": "brand_id",
+            "required": true,
+            "schema": {
+              "description": "品牌 id",
+              "title": "Brand Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "编码或别名格式不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "品牌不存在"
+          },
+          "409": {
+            "description": "已被引用不能改编码 / 状态；或和已有品牌重复"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改品牌",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/categories": {
+      "get": {
+        "description": "型号库的类别码表，按排序。平台管理员看全部；代理商管理员只看已启用的。",
+        "operationId": "categories_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          }
+        },
+        "summary": "类别列表",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "新建一个设备类别。新类别不在标准 key 字典的设备类型里时，点表照样按 KEYS 校验测点。记审计 model.category_create。",
+        "operationId": "category_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "编码格式不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "409": {
+            "description": "编码已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建类别",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/categories/{code}": {
+      "delete": {
+        "description": "删除未被引用的类别。被型号引用过（locked）→ 409，只能停用。",
+        "operationId": "category_delete",
+        "parameters": [
+          {
+            "description": "类别编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "类别编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "类别不存在"
+          },
+          "409": {
+            "description": "已被型号引用"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删除类别",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "改类别。被型号引用后（locked）只能改名称、分组、排序；改编码、角色、旧 kind、状态 → 409（库层触发器另有兜底）。",
+        "operationId": "category_update",
+        "parameters": [
+          {
+            "description": "类别编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "类别编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CategoryPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "编码格式不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "类别不存在"
+          },
+          "409": {
+            "description": "已被型号引用，不能改编码 / 角色 / 状态；或新编码已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改类别",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/profiles/{profile_id}/publish": {
+      "post": {
+        "description": "发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。\n发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。",
+        "operationId": "profile_publish",
+        "parameters": [
+          {
+            "description": "点表版本 id",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "description": "点表版本 id",
+              "title": "Profile Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_models__ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "点表版本不存在"
+          },
+          "409": {
+            "description": "不是草稿"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "发布点表版本",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/profiles/{profile_id}/retire": {
+      "post": {
+        "description": "停用一个版本：已发布的停用后新设备不能再选它，已钉住它的设备不受影响；草稿停用 = 作废（例如导入了坏点表）。",
+        "operationId": "profile_retire",
+        "parameters": [
+          {
+            "description": "点表版本 id",
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "description": "点表版本 id",
+              "title": "Profile Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_admin_models__ConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "点表版本不存在"
+          },
+          "409": {
+            "description": "已是停用状态"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "停用点表版本",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}": {
+      "get": {
+        "description": "型号 + 全部点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号和已发布的版本。",
+        "operationId": "model_detail",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "型号不存在（代理商看非启用型号也是 404）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "型号详情",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "改型号。有已发布的点表版本后，类别、品牌、厂家型号不能再改（已配置的设备钉在它上面）→ 409。记审计 model.update。",
+        "operationId": "model_update",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "类别 / 品牌不存在或已停用"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "型号不存在"
+          },
+          "409": {
+            "description": "有已发布点表后改类别 / 品牌 / 型号；或同品牌型号重复"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改型号",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/profiles": {
+      "post": {
+        "description": "把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成该型号的新草稿版本，版本号 = 现有最大 + 1。\n不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。",
+        "operationId": "profile_create",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "型号不存在"
+          },
+          "409": {
+            "description": "型号已停产"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "导入点表草稿",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/overview": {
@@ -3375,7 +5478,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
+                "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
               }
             }
           },
@@ -3424,7 +5527,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ConfirmBody"
+                "$ref": "#/components/schemas/newco__api_admin__ConfirmBody"
               }
             }
           },
@@ -5173,6 +7276,10 @@
       "name": "设备与网关"
     },
     {
+      "description": "类别、品牌、型号与点表版本（导入、校验、发布）",
+      "name": "型号库"
+    },
+    {
       "description": "审计记录查询与导出",
       "name": "操作日志"
     },
@@ -5206,6 +7313,7 @@
         "项目",
         "年费许可",
         "设备与网关",
+        "型号库",
         "操作日志",
         "平台设置"
       ]

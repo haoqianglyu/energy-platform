@@ -13,7 +13,7 @@ export const NAV_GROUPS = [
   { label: '设备', items: [
     { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。' },
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
-    { name: 'models', path: '/models', title: '模型库', icon: 'box', cap: 'models', desc: '设备模板与标准测点（只读），3D 展示在看板。' },
+    { name: 'models', path: '/models', title: '模型库', icon: 'box', cap: 'twin_models', desc: '设备模板与标准测点（只读），3D 展示在看板。' },
   ] },
   { label: '系统', items: [
     { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },

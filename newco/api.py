@@ -916,7 +916,7 @@ def _twin_layout(st: dict) -> dict:
 def model_library(request: Request):
     """设备模型库页（只给平台管理员）：设备模板清单（模板 → 3D 模型类型 + 默认参数、标准测点）。非管理员 403。"""
     with pool.connection() as c:
-        authz.principal(c, request).require_admin_scope("models")   # 能力表：只有平台管理员（第 17 段）
+        authz.principal(c, request).require_admin_scope("twin_models")   # 能力表：只有平台管理员（第 17 段；二期起和型号库 models 分开）
     from . import twin_site
     return {"templates": twin_site.load_templates(), "schema": twin_site.SCHEMA_V2}
 
@@ -1671,7 +1671,9 @@ def _derived_rows(c, st: dict, sc: dict, did: str, t0: datetime, t1: datetime, b
 from . import api_ai  # noqa: E402
 from . import api_admin  # noqa: E402
 from . import api_settings  # noqa: E402
+from . import api_admin_models  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
 app.include_router(api_settings.router)
+app.include_router(api_admin_models.router)

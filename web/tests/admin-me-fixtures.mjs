@@ -2,16 +2,16 @@
 // tests/admin-nav.test.mjs 和截图脚本共用。
 const RO = 'ro', RW = 'rw', NO = 'none'
 const KIND = { platform_admin: 'platform', agent_admin: 'agent', tenant_admin: 'tenant' }
-// 功能顺序：agents projects users devices gateways audit licenses models settings account overview
+// 功能顺序：agents projects users devices gateways audit licenses models settings account overview twin_models
 const MATRIX = {
-  platform_admin: [RW, RW, RW, RO, RO, RO, RW, RO, RW, RW, RO],
-  agent_admin:    [RO, RW, RW, RO, RO, RO, RO, NO, NO, RW, RO],
-  tenant_admin:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO],
-  site_manager:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO],
-  operator:       [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO],
-  viewer:         [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO],
+  platform_admin: [RW, RW, RW, RO, RO, RO, RW, RW, RW, RW, RO, RO],
+  agent_admin:    [RO, RW, RW, RO, RO, RO, RO, RO, NO, RW, RO, NO],
+  tenant_admin:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO],
+  site_manager:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO],
+  operator:       [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO],
+  viewer:         [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO],
 }
-const FEATURES = ['agents', 'projects', 'users', 'devices', 'gateways', 'audit', 'licenses', 'models', 'settings', 'account', 'overview']
+const FEATURES = ['agents', 'projects', 'users', 'devices', 'gateways', 'audit', 'licenses', 'models', 'settings', 'account', 'overview', 'twin_models']
 const NAMES = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const SCOPES = {
   platform_admin: [{ kind: 'platform', tenant_id: null, label: '全部（整个平台）' }],
