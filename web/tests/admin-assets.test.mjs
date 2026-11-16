@@ -44,6 +44,9 @@ test('modelLabel：回填占位型号显示类别 + 「型号未登记」，正�
   const ph = modelLabel({ brand: { name: '未登记' }, model: { model_no: '未登记网关' }, category: { name: '边缘网关' } })
   assert.equal(ph.main, '边缘网关'); assert.equal(ph.sub, '型号未登记'); assert.ok(ph.placeholder)
   assert.equal(modelLabel({ brand: { name: '未登记' }, model: { model_no: 'x' }, category: null }).main, '未登记设备')
+  // 按编码判断：占位品牌改了名仍识别；别的品牌恰好叫「未登记」但编码不同则不算
+  assert.ok(modelLabel({ brand: { name: '待补录', code: 'unregistered' }, model: { model_no: '未登记网关' }, category: { name: '边缘网关' } }).placeholder)
+  assert.equal(modelLabel({ brand: { name: '未登记', code: 'acme' }, model: { model_no: 'X1' }, category: { name: '电表' } }).placeholder, false)
   const ok = modelLabel({ brand: { name: '格力' }, model: { model_no: 'LH-200' }, category: { name: '冷水机组' } })
   assert.deepEqual([ok.main, ok.sub, ok.placeholder], ['格力 LH-200', '冷水机组', false])
 })

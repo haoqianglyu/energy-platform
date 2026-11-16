@@ -132,7 +132,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
     <!-- 状态计数兼筛选：点哪个就筛哪个 -->
     <div class="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-3" data-testid="asset-counts">
       <button v-for="k in tiles" :key="k" type="button" :aria-pressed="f.status === k"
-        class="ac-stat rounded-lg border bg-card px-4 py-3" :data-ac="TILE[k][3] ? undefined : tone(k)" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
+        class="ac-stat rounded-lg border bg-card px-4 py-3 max-sm:last:odd:col-span-2" :data-ac="TILE[k][3] ? undefined : tone(k)" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
         <div class="flex items-center justify-between gap-2 text-sm" :class="f.status === k ? 'font-medium text-foreground' : 'text-muted-foreground'">
           <span class="truncate">{{ TILE[k][0] }}</span><span class="ac-ico -my-1" :data-ac="TILE[k][3] ? tone(k) : undefined"><component :is="TILE[k][2]" /></span>
         </div>
@@ -175,7 +175,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
       <Table class="min-w-[760px] table-fixed">
         <TableHeader><TableRow>
           <TableHead v-if="isPlat" class="w-11"><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="allOn" aria-label="全选本页" data-testid="sel-all" @change="toggleAll" /></TableHead>
-          <TableHead class="w-[24%]">型号</TableHead><TableHead class="w-[22%]">SN</TableHead><TableHead class="w-24">状态</TableHead><TableHead v-if="isPlat" class="w-[16%]">代理商</TableHead><TableHead>所在项目</TableHead><TableHead class="w-20">运行</TableHead>
+          <TableHead class="w-[24%]">型号</TableHead><TableHead class="w-[30%]">SN</TableHead><TableHead class="w-24">状态</TableHead><TableHead v-if="isPlat" class="w-[15%]">代理商</TableHead><TableHead>所在项目</TableHead><TableHead class="w-20">运行</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 8" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
