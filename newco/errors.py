@@ -44,6 +44,8 @@ CODES: dict[str, tuple[int, str, str]] = {
     "method_not_allowed": (405, "路径存在但不支持这个 HTTP 方法", "换成文档里写的方法"),
     "conflict": (409, "409 的默认码，状态冲突", "刷新后重试"),
     "already_exists": (409, "编码、登录名、信用代码重复，或授权已存在", "换一个值"),
+    "station_type_disabled": (409, "报备选的站房类型已停用", "刷新后重选站房类型"),
+    "last_active": (409, "要停用的是最后一个启用的站房类型", "先启用或新建另一个类型再停用"),
     "state_changed": (409, "对象已被别人处理（报备单已审核、密码被并发修改）", "刷新"),
     "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权）", "—"),
     "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
