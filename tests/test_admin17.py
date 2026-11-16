@@ -1,0 +1,176 @@
+"""第 17 段：模型库 / 平台设置 / 操作日志顶层页（筛选 + 导出）。
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（同 tests/test_admin_db.py，scripts/test-db.sh / CI 建临时库）。
+"""
+import csv
+import io
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+
+from newco import api  # noqa: F401  先加载 api（api_admin 与 api 互相引用）
+from newco import api_admin, api_settings, audit
+
+from tests.test_admin_db import SIX, AdminDbTest
+
+DSN = os.environ.get("TEST_DB_DSN")
+BJ = timezone(timedelta(hours=8))
+
+
+class AuditFilterTest(unittest.TestCase):
+    def run_f(self, customer=False, **kw):
+        conds, args = [], {}
+        api_admin.audit_filters(conds, args, customer, **{"category": None, "result": None, "actor": None, **kw})
+        return conds, args
+
+    def test_category(self):
+        conds, args = self.run_f(category="license")
+        self.assertEqual(args["cat_like"], ["license.%"])
+        self.assertIn("LIKE ANY", conds[0])
+        with self.assertRaises(HTTPException) as e:
+            self.run_f(category="nope")
+        self.assertEqual(e.exception.status_code, 400)
+        self.assertTrue(set(api_admin.CUSTOMER_CATEGORIES) <= set(api_admin.AUDIT_CATEGORIES))
+
+    def test_result(self):
+        self.assertEqual(self.run_f(result="fail")[1]["result"], "fail")
+        with self.assertRaises(HTTPException):
+            self.run_f(result="maybe")
+
+    def test_actor_escape_and_customer_mask(self):
+        conds, args = self.run_f(actor=" Ad%m_ ")
+        self.assertEqual(args["actor_like"], "%ad\\%m\\_%")
+        self.assertEqual(len(conds), 1)
+        conds, _ = self.run_f(customer=True, actor="admin")
+        self.assertIn("l.actor_role <> 'platform_admin'", conds)
+        self.assertEqual(self.run_f(actor="  "), ([], {}))
+
+    def test_csv_cell(self):
+        for v, want in (("=1+1", "'=1+1"), ("+86", "'+86"), ("-x", "'-x"), ("@a", "'@a"), ("ok", "ok"), (None, ""), (3, "3")):
+            self.assertEqual(api_admin.csv_cell(v), want)
+        self.assertEqual(api_admin.csv_cell({"a": "中"}), '{"a": "中"}')
+
+    def test_labels(self):
+        self.assertEqual(audit.action_name("settings.update"), "修改平台设置")
+        self.assertEqual(audit.action_name("x.unknown"), "x.unknown")
+
+
+class SettingsPureTest(unittest.TestCase):
+    def test_readonly_whitelist_no_secrets(self):
+        items = api_settings.readonly_items()
+        keys = {i["key"] for i in items}
+        self.assertIn("LICENSE_ENFORCE", keys)
+        self.assertFalse(keys & set(api_settings.EDITABLE))
+        text = repr(items).lower()
+        for bad in ("password", "secret", "token", "dsn"):
+            self.assertNotIn(bad, text)
+        for k, v in os.environ.items():   # 环境里任何像密钥的值都不能出现在只读项里
+            if any(s in k.upper() for s in ("PASSWORD", "SECRET", "TOKEN", "KEY", "DSN")) and len(v) >= 6:
+                self.assertNotIn(v, repr(items), k)
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class Admin17DbTest(AdminDbTest):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.su.execute("DELETE FROM platform_setting")
+
+    def test_model_library_scope(self):
+        for who in SIX:
+            r = self.req(who, "GET", "/api/admin/model-library")
+            self.assertEqual(r.status_code, 200 if who == "platform-admin" else 403, who)
+        from newco import twin_site
+        self.assertEqual(len(self.req("platform-admin", "GET", "/api/admin/model-library").json()["templates"]),
+                         len(twin_site.load_templates()))
+
+    def test_settings_scope_and_update(self):
+        for who in SIX:
+            self.assertEqual(self.req(who, "GET", "/api/admin/settings").status_code, 200 if who == "platform-admin" else 403, who)
+            self.assertEqual(self.req(who, "PUT", "/api/admin/settings", json={"values": {"support.phone": "1"}, "confirm": True}).status_code,
+                             200 if who == "platform-admin" else 403, who)
+            self.assertEqual(self.req(who, "GET", "/api/admin/settings/public").status_code, 200, who)
+        self.su.execute("DELETE FROM platform_setting")
+        url = "/api/admin/settings"
+        n0 = self.su.execute("SELECT count(*) FROM audit_log WHERE action = 'settings.update'").fetchone()[0]
+        self.assertEqual(self.req("platform-admin", "PUT", url, json={"values": {"LICENSE_ENFORCE": "0"}, "confirm": True}).status_code, 400)
+        self.assertEqual(self.req("platform-admin", "PUT", url, json={"values": {"support.phone": "0510-1234"}}).status_code, 400)
+        self.assertEqual(self.req("platform-admin", "PUT", url,
+                                  json={"values": {"support.phone": "0510", "support.email": "a@b@c"}, "confirm": True}).status_code, 400)
+        self.assertEqual(self.su.execute("SELECT count(*) FROM platform_setting").fetchone()[0], 0)
+        r = self.req("platform-admin", "PUT", url, json={"values": {"support.phone": " 0510-8888 8888 "}, "confirm": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        phone = next(i for i in self.req("platform-admin", "GET", url).json()["editable"] if i["key"] == "support.phone")
+        self.assertEqual((phone["value"], phone["updated_by"]), ("0510-8888 8888", "platform-admin"))
+        a = self.last_audit("settings.update")
+        self.assertEqual(a[10], {"before": {"support.phone": ""}, "after": {"support.phone": "0510-8888 8888"}})
+        self.req("platform-admin", "PUT", url, json={"values": {"support.phone": "0510-8888 8888"}, "confirm": True})
+        n1 = self.su.execute("SELECT count(*) FROM audit_log WHERE action = 'settings.update'").fetchone()[0]
+        self.assertEqual(n1 - n0, 1)   # 值没变不再记
+        self.assertEqual(self.req("viewer", "GET", "/api/admin/settings/public").json()["support"]["phone"], "0510-8888 8888")
+        # 只读账号（demo-admin 默认在 ADMIN_READONLY_LOGINS 里）就算有平台管理员授权也不能写：这里只验证非平台角色 403（上面）
+        body = self.req("platform-admin", "GET", url).text
+        for k, v in os.environ.items():
+            if any(s in k.upper() for s in ("PASSWORD", "SECRET", "TOKEN", "DSN")) and len(v) >= 6:
+                self.assertNotIn(v, body, k)
+        self.su.execute("DELETE FROM platform_setting")
+
+    def test_migration_idempotent(self):
+        sql = open(os.path.join(os.path.dirname(__file__), "..", "deploy", "db", "init", "99j-settings.sql"), encoding="utf-8").read()
+        self.su.execute(sql)
+        self.su.execute(sql)
+
+    def test_audit_filters_and_export(self):
+        since = (datetime.now(BJ) - timedelta(days=30)).isoformat()
+        for who in SIX:
+            r = self.req(who, "GET", "/api/admin/audit", params={"since": since, "page_size": 1})
+            self.assertEqual(r.status_code, 200, who)
+            total = r.json()["total"]
+            e = self.req(who, "GET", "/api/admin/audit/export", params={"since": since})
+            self.assertEqual(e.status_code, 200, f"{who}: {e.text[:200]}")
+            self.assertTrue(e.content.startswith("﻿".encode()))
+            rows = list(csv.reader(io.StringIO(e.content.decode("utf-8-sig"))))
+            self.assertEqual(len(rows) - 1, total, who)
+            self.assertEqual("IP" in rows[0], who in ("platform-admin", "agent_demo"), who)
+            for x in r.json()["items"]:
+                self.assertIn("action_name", x)
+        self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit?category=zzz").status_code, 400)
+        self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit?result=x").status_code, 400)
+        r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "auth", "page_size": 200})
+        self.assertTrue(all(x["action"].startswith("auth.") for x in r.json()["items"]))
+        r = self.req("platform-admin", "GET", "/api/admin/audit", params={"result": "ok", "page_size": 200})
+        self.assertTrue(all(x["result"] == "ok" for x in r.json()["items"]))
+        # 客户侧按平台管理员真实登录名搜：0 行
+        self.req("platform-admin", "PUT", "/api/admin/settings", json={"values": {"support.hours": "zz-t17"}, "confirm": True})
+        self.assertEqual(self.req("viewer", "GET", "/api/admin/audit", params={"actor": "platform-admin"}).json()["total"], 0)
+        self.su.execute("DELETE FROM platform_setting")
+        old = (datetime.now(BJ) - timedelta(days=100)).isoformat()
+        self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit/export", params={"since": old}).status_code, 400)
+        self.assertEqual(self.req("platform-admin", "GET", "/api/admin/audit/export").status_code, 422)
+        a = self.last_audit("audit.export")
+        self.assertIn("rows", a[10])
+
+    def test_export_row_cap(self):
+        orig = api_admin.EXPORT_MAX_ROWS
+        api_admin.EXPORT_MAX_ROWS = 0
+        try:
+            since = (datetime.now(BJ) - timedelta(days=30)).isoformat()
+            r = self.req("platform-admin", "GET", "/api/admin/audit/export", params={"since": since})
+            self.assertEqual(r.status_code, 400)
+        finally:
+            api_admin.EXPORT_MAX_ROWS = orig
+
+    def test_export_formula_escape(self):
+        self.su.execute("INSERT INTO audit_log (actor_login, actor_role, action, target_type, target_id, detail, result) "
+                        "VALUES ('=cmd', 'platform_admin', 'agent.update', 'agent', '=1+1', '{}', 'ok')")
+        r = self.req("platform-admin", "GET", "/api/admin/audit/export",
+                     params={"since": (datetime.now(BJ) - timedelta(hours=1)).isoformat(), "actor": "=cmd"})
+        rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+        self.assertEqual((rows[1][1], rows[1][6]), ("'=cmd", "'=1+1"))
+
+
+for _name in dir(AdminDbTest):   # 只跑本类自己的用例
+    if _name.startswith("test_") and _name not in Admin17DbTest.__dict__:
+        setattr(Admin17DbTest, _name, None)
