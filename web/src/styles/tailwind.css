@@ -350,8 +350,9 @@
 [data-sheet-content] > * { min-height: 0; }
 [data-sheet-content] > :is(form, [data-sheet-body]) { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
 [data-sheet-content] > :is([data-slot="sheet-header"], [data-slot="sheet-footer"], header, footer) { flex-shrink: 0; }
-[data-sheet-content] > [data-slot="sheet-footer"] { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+@media (max-width: 767.98px) { [data-sheet-content] > [data-slot="sheet-footer"] { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); } }
 [data-sheet-content][data-side="left"] { padding-left: env(safe-area-inset-left); }
 [data-sheet-content][data-mobile="true"] [data-slot="sidebar-footer"] { padding-bottom: max(0.5rem, env(safe-area-inset-bottom)); }
 /* 手机上页面若有横向溢出，iOS Safari 会整体左移，侧栏贴边被切（技术负责人截图）：管理平台和看板都不允许横向滚动 */
-html, body { overflow-x: clip; }
+/* 只设 body：body 的 overflow 会传到视口；html 保持 visible，reka 打开弹层时给 body 写的 overflow:hidden 才能锁住背景滚动（fable 复审） */
+body { overflow-x: clip; }
