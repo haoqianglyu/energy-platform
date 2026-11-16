@@ -6619,25 +6619,47 @@
     },
     "/api/admin/devices": {
       "get": {
+        "description": "设备台账，页码分页。最近数据时间只对当前页的行算（按它排序时例外）。",
         "operationId": "devices_list",
         "parameters": [
           {
+            "description": "搜索名称、编码、型号、网关名 / 网关编号",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索名称、编码、型号、网关名 / 网关编号",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "项目（站）id，逗号分隔多值",
             "in": "query",
             "name": "station_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "项目（站）id，逗号分隔多值",
               "title": "Station Id"
             }
           },
           {
+            "description": "设备类型，逗号分隔多值",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -6650,7 +6672,90 @@
                   "type": "null"
                 }
               ],
+              "description": "设备类型，逗号分隔多值",
               "title": "Kind"
+            }
+          },
+          {
+            "description": "网关编号，逗号分隔多值",
+            "in": "query",
+            "name": "gateway_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "网关编号，逗号分隔多值",
+              "title": "Gateway Id"
+            }
+          },
+          {
+            "description": "default（项目站序、设备编码）/ name / -name / last_seen_at / -last_seen_at",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（项目站序、设备编码）/ name / -name / last_seen_at / -last_seen_at",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "逗号分隔：kind,station_id。每个维度不应用自己的筛选",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "逗号分隔：kind,station_id。每个维度不应用自己的筛选",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -6681,6 +6786,7 @@
     },
     "/api/admin/gateways": {
       "get": {
+        "description": "网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。",
         "operationId": "gateways_list",
         "parameters": [
           {
@@ -6700,7 +6806,7 @@
             }
           },
           {
-            "description": "online | offline | pending",
+            "description": "online / offline / pending，逗号分隔多值",
             "in": "query",
             "name": "status",
             "required": false,
@@ -6713,8 +6819,72 @@
                   "type": "null"
                 }
               ],
-              "description": "online | offline | pending",
+              "description": "online / offline / pending，逗号分隔多值",
               "title": "Status"
+            }
+          },
+          {
+            "description": "搜索网关编号、名称、项目名、站码",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索网关编号、名称、项目名、站码",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "default（离线在前、接入中、在线，再按项目站序）/ last_seen_at / -last_seen_at",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（离线在前、接入中、在线，再按项目站序）/ last_seen_at / -last_seen_at",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -6845,10 +7015,11 @@
     },
     "/api/admin/licenses": {
       "get": {
+        "description": "许可列表，页码分页；许可状态复用项目列表的 SQL 计算列。另带 enforced（总开关）和 today。",
         "operationId": "licenses_list",
         "parameters": [
           {
-            "description": "active | expiring | grace | suspended | archive_due",
+            "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
             "in": "query",
             "name": "state",
             "required": false,
@@ -6861,8 +7032,90 @@
                   "type": "null"
                 }
               ],
-              "description": "active | expiring | grace | suspended | archive_due",
+              "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
               "title": "State"
+            }
+          },
+          {
+            "description": "搜索项目名、站码、客户名",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索项目名、站码、客户名",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "default（同项目列表的站序）/ ends_on / -ends_on",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（同项目列表的站序）/ ends_on / -ends_on",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "state = 各许可状态的数量（不应用 state 筛选）",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "state = 各许可状态的数量（不应用 state 筛选）",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -8167,26 +8420,47 @@
     },
     "/api/admin/projects": {
       "get": {
+        "description": "项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。",
         "operationId": "projects_list",
         "parameters": [
           {
+            "description": "搜索项目名、站码、客户名、地址（不分大小写的包含匹配）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索项目名、站码、客户名、地址（不分大小写的包含匹配）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "代理商 id，逗号分隔多值（客户侧忽略）",
             "in": "query",
             "name": "agent_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "代理商 id，逗号分隔多值（客户侧忽略）",
               "title": "Agent Id"
             }
           },
           {
-            "description": "pending | online | offline",
+            "description": "pending / online / offline，逗号分隔多值",
             "in": "query",
             "name": "status",
             "required": false,
@@ -8199,12 +8473,12 @@
                   "type": "null"
                 }
               ],
-              "description": "pending | online | offline",
+              "description": "pending / online / offline，逗号分隔多值",
               "title": "Status"
             }
           },
           {
-            "description": "active | expiring | grace | suspended | archive_due",
+            "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
             "in": "query",
             "name": "license_state",
             "required": false,
@@ -8217,8 +8491,108 @@
                   "type": "null"
                 }
               ],
-              "description": "active | expiring | grace | suspended | archive_due",
+              "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
               "title": "License State"
+            }
+          },
+          {
+            "description": "站房类型编码，逗号分隔多值",
+            "in": "query",
+            "name": "station_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "站房类型编码，逗号分隔多值",
+              "title": "Station Type"
+            }
+          },
+          {
+            "description": "brief = 只要下拉用的精简字段（id、code、name，内部口径另带 agent_id）",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "brief = 只要下拉用的精简字段（id、code、name，内部口径另带 agent_id）",
+              "title": "View"
+            }
+          },
+          {
+            "description": "default（配置里的站序，再按 id）/ name / -name / created_at / -created_at / license_end / -license_end",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（配置里的站序，再按 id）/ name / -name / created_at / -created_at / license_end / -license_end",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -10822,6 +11196,44 @@
       "get": {
         "description": "当前用户可见的站点树：集团（tenant）→ org_unit（多级）→ 站。只包含可见站及其祖先节点。\n\n返回 {default_station_id, tenant, tree: [{type: tenant, id, name, children: [{type: org_unit, id, name, kind,\nsimulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。\n- 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）\n- status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）\n- license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked}（newco/license.py，客户口径不带备注）\n- simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟",
         "operationId": "stations",
+        "parameters": [
+          {
+            "description": "只要站名或站码包含它的站（不分大小写）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只要站名或站码包含它的站（不分大小写）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "brief = 只返回 {items: [{id, code, name, tenant}]}，按站序",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "brief = 只返回 {items: [{id, code, name, tenant}]}，按站序",
+              "title": "View"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -10836,6 +11248,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Stations",

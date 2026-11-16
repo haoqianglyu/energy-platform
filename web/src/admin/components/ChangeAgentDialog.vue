@@ -16,7 +16,8 @@ watch(() => props.open, async (o) => {
   to.value = ''; error.value = ''
   ag.search('')
 })
-const opts = ag.options(to, (a) => ({ value: a.id, label: a.name }), (a) => a.id !== props.project?.agent?.id)
+// 远程搜索（remote）：后端按名称 / 编码 / 联系人命中，选项不再按显示名本地过滤；编码作提示，按编码搜到的也看得出为什么命中
+const opts = ag.options(to, (a) => ({ value: a.id, label: a.name, hint: a.code }), (a) => a.id !== props.project?.agent?.id)
 async function go(confirm) {
   busy.value = true; error.value = ''
   try {
@@ -32,7 +33,7 @@ async function go(confirm) {
     description="换完立即生效：原代理商的管理员马上看不到这个项目，项目上的客户账号和数据不变。"
     @update:open="emit('update:open', $event)" @confirm="go">
     <label for="change-agent-to" class="text-sm">换到</label>
-    <Combobox id="change-agent-to" v-model="to" :options="opts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" data-testid="change-agent-to" @search="ag.search" />
+    <Combobox id="change-agent-to" v-model="to" :options="opts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" remote data-testid="change-agent-to" @search="ag.search" />
     <p class="text-xs text-muted-foreground">现在属于 {{ project.agent?.name }}</p>
   </ConfirmDanger>
 </template>

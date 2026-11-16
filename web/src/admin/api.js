@@ -42,22 +42,23 @@ export const api = {
   revokeGrant: (gid, confirm) => req('POST', `/admin/grants/${gid}/revoke`, { confirm }),
   setUserStatus: (uid, on, confirm) => req('POST', `/admin/users/${uid}/${on ? 'enable' : 'disable'}`, { confirm }),
   resetPassword: (uid, confirm, password) => req('POST', `/admin/users/${uid}/reset-password`, { confirm, password }),
-  devices: (params = {}) => req('GET', `/admin/devices?${qs(params)}`).then((r) => r.devices),
-  gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),
+  devices: (params = {}) => req('GET', `/admin/devices?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
+  gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),   // 页码分页 {items, page, page_size, total, counts, stale_s}；counts 不受 status / q 影响
   overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
+  stationsBrief: (params = {}) => req('GET', `/stations?${qs({ ...params, view: 'brief' })}`).then((r) => r.items || []),   // 下拉用 {id, code, name, tenant}
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}
   application: (id) => req('GET', `/admin/applications/${id}`),
   submitApplication: (b) => req('POST', '/admin/applications', b),
   withdrawApplication: (id) => req('POST', `/admin/applications/${id}/withdraw`, {}),
   approveApplication: (id, comment, license_starts_on, license_ends_on) => req('POST', `/admin/applications/${id}/approve`, { comment, license_starts_on, license_ends_on }),
-  licenses: () => req('GET', '/admin/licenses'),
+  licenses: (params = {}) => req('GET', `/admin/licenses?${qs(params)}`),   // 页码分页 {items, page, page_size, total, enforced, today, facets?}
   projectLicense: (id) => req('GET', `/admin/projects/${id}/license`),
   renewLicense: (id, b) => req('POST', `/admin/projects/${id}/license/renew`, b),
   setLicenseEnd: (id, b) => req('POST', `/admin/projects/${id}/license/end-date`, b),
   rejectApplication: (id, comment, confirm) => req('POST', `/admin/applications/${id}/reject`, { comment, confirm }),
-  projects: (params = {}) => req('GET', `/admin/projects?${qs(params)}`).then((r) => r.projects),
+  projects: (params = {}) => req('GET', `/admin/projects?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}；下拉用 view=brief
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params, opts) => req('GET', `/admin/audit?${qs(params)}`, undefined, opts?.signal),

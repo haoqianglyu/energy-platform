@@ -157,7 +157,10 @@ class AgentOrgDbTest(unittest.TestCase):
         demo = next(a for a in r.json()["items"] if a["code"] == "ag-wuxi-demo")
         self.assertEqual((demo["project_count"], demo["user_count"]), (2, 1))
         demo = self.req("platform-admin", "GET", f"/api/admin/agents/{demo['id']}").json()
-        self.assertEqual({s["code"] for s in demo["stations"]}, {"st-lab-01", "st-chiller-01"})
+        self.assertNotIn("stations", demo)   # P6：项目页签改用 /api/admin/projects?agent_id=
+        ps = self.req("platform-admin", "GET", f"/api/admin/projects?agent_id={demo['id']}").json()
+        self.assertEqual({s["code"] for s in ps["items"]}, {"st-lab-01", "st-chiller-01"})
+        self.assertEqual(ps["total"], demo["project_count"])
         self.assertNotIn("users", demo)   # P5：账号页签改用 /api/admin/users?agent_id=
         r = self.req("platform-admin", "GET", f"/api/admin/users?agent_id={demo['id']}").json()
         self.assertEqual([u["login"] for u in r["items"]], ["agent_demo"])

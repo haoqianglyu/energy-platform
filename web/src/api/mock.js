@@ -375,6 +375,14 @@ function mPage(rows, { facet = {} } = {}) {
   if (MQ.get('facets')) out.facets = Object.fromEntries(Object.entries(facet).map(([d, [all, key]]) => [d, all.reduce((o, r) => { for (const k of [].concat(key(r))) o[k] = (o[k] || 0) + 1; return o }, {})]))
   return out
 }
+// 多维筛选 + facets（每个维度不应用自己的筛选，同后端 listing.facet_counts）。dims: 参数名 → 取值函数（可返回数组）
+function mFilter(rows, q, dims) {
+  const sel = Object.fromEntries(Object.keys(dims).map((d) => [d, q.get(d) ? q.get(d).split(',') : null]))
+  const pass = (r, skip) => Object.entries(dims).every(([d, f]) => d === skip || !sel[d] || [].concat(f(r)).some((v) => sel[d].includes(String(v))))
+  const facet = Object.fromEntries(Object.entries(dims).map(([d, f]) => [d, [rows.filter((r) => pass(r, d)), f]]))
+  return { rows: rows.filter((r) => pass(r)), facet }
+}
+const mSort = (rows, q, table, def) => { const k = q.get('sort') || def, f = table[k.replace(/^-/, '')]; if (!f && k !== def) return null; if (!f) return rows; const d = k.startsWith('-') ? -1 : 1; return [...rows].sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : 0) * d || a.id - b.id }) }
 const mQ = (...vals) => { const k = (MQ.get('q') || '').trim().toLowerCase(); return !k || vals.some((v) => (v || '').toLowerCase().includes(k)) }
 
 function adminAudit(action, tt, tid, agentId, detail, me) {
@@ -432,7 +440,11 @@ function usersApi(method, p, body, me) {
   const self = (u) => u.login === me?.username
   const manageable = (u) => !self(u) && u.grants.filter(live).every((g) => g.station_id != null && canGrantM(me, g.role, g.station_id))
   if (p === '/stations' && method === 'GET')
-    return { status: 200, json: { stations: mStations.filter((s) => vis(s.id)).map((s) => ({ ...s, roles: myRoles(me, s) })) } }
+  {
+    const l = mStations.filter((s) => vis(s.id) && mQ(s.name, s.code))
+    if (MQ.get('view') === 'brief') return { status: 200, json: { items: l.map((s) => ({ id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant ?? s.tenant_id ?? null, name: s.tenant_name ?? null } })) } }
+    return { status: 200, json: { stations: l.map((s) => ({ ...s, roles: myRoles(me, s) })) } }
+  }
   if (!me?.caps?.users || me.caps.users.access === 'none') return err(403, 'forbidden')
   if (p === '/admin/users' && method === 'GET') {
     const users = usersDb.list.map((u) => ({ ...u, manageable: manageable(u), grants: u.grants.filter(live).filter((g) => (g.agent_id ? plat || me.scopes.some((s) => s.agent?.id === g.agent_id) : vis(g.station_id)))
@@ -521,9 +533,7 @@ export function mockAdmin(method, path, body, me) {
     if (!a) return platform ? err(404, `agent ${m[1]} not found`) : err(403, 'not your agent')
     if (!see(a.id)) return err(403, 'not your agent')
     if (method === 'GET' && !m[2]) {
-      const sts = (adminDb.stations[a.id] || []).map(([code, name, tenant, org], i) => ({ id: a.id * 100 + i, code, name, tenant_id: 't' + a.id, tenant, org_unit: org, created_at: a.created_at }))
-      const us = (adminDb.users[a.id] || []).map(([id, login, display_name, status, last]) => ({ id, login, display_name, status, last_login_at: last }))
-      return { status: 200, json: { ...a, stations: sts, users: us } }
+      return { status: 200, json: { ...a } }   // 项目页签改用 /admin/projects?agent_id=（列表分页规范第 19 项）
     }
     if (!write()) return err(403, 'platform admin only')
     if (method === 'PATCH') {
@@ -647,7 +657,12 @@ function licensesApi(method, p, body, me, seesSt) {
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
   const customer = !['platform', 'agent'].includes(cap.scope)
   if (p === '/admin/licenses' && method === 'GET')
-    return { status: 200, json: { licenses: projDb.stations.filter(seesSt).map((s) => ({ station_id: s.id, code: s.code, name: s.name, ...licInfo(s.id, customer) })), enforced: false, today: todayL() } }
+  {
+    const all = projDb.stations.filter(seesSt).filter((s) => mQ(s.name, s.code, TEN[s.tenant][0])).map((s) => ({ id: s.id, station_id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant, name: TEN[s.tenant][0] }, ...licInfo(s.id, customer) }))
+    const { rows, facet } = mFilter(all, MQ, { state: (x) => x.state })
+    const sorted = mSort(rows, MQ, { ends_on: (x) => x.ends_on || '9999' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
+    return { status: 200, json: { ...mPage(sorted.map(({ id, ...x }) => x), { facet }), enforced: false, today: todayL() } }
+  }
   const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date)?$/)
   const s = m && projDb.stations.find((x) => x.id === +m[1])
   if (!s) return err(cap.scope === 'platform' ? 404 : 403, 'project not found')
@@ -671,8 +686,8 @@ function licensesApi(method, p, body, me, seesSt) {
 // 运营概览（GET /api/admin/overview）：列表数字从同一份模拟数据算（点过去筛出来的条数一致），趋势用确定性伪随机凑 30 天
 function overviewApi(me) {
   if (!['platform', 'agent'].includes(me?.caps?.overview?.scope)) return err(403, 'no read access to overview')
-  const get = (p) => projectsApi('GET', p, new URLSearchParams(), null, me).json
-  const projects = get('/admin/projects').projects, gw = get('/admin/gateways'), apps = projDb.apps
+  const get = (p) => projectsApi('GET', p, new URLSearchParams('_all=1'), null, me).json
+  const projects = get('/admin/projects').items, gw = get('/admin/gateways'), apps = projDb.apps
   const rnd = (i) => { const x = Math.sin(i * 12.9898 + projects.length * 78.233) * 43758.5453; return x - Math.floor(x) }
   const day = (k) => { const d = new Date(Date.now() - k * 86400000); return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) }
   const k = projects.length / 7
@@ -683,7 +698,7 @@ function overviewApi(me) {
   const soonest = projects.filter((p) => p.license?.ends_on && p.license.kind !== 'internal' && p.license.days_left >= 0)
     .sort((a, b) => a.license.ends_on.localeCompare(b.license.ends_on)).slice(0, 5)
     .map((p) => ({ station_id: p.id, code: p.code, name: p.name, expires_at: p.license.ends_on, days_left: p.license.days_left }))
-  const total = gw.gateways.length
+  const total = gw.items.length
   return { status: 200, json: { generated_at: new Date().toISOString(),
     summary: { applications_pending: apps.filter((a) => a.status === 'pending').length, gateways_offline: gw.counts.offline,
       licenses_expiring_30d: lic('expiring').length, alarms_critical_active: Math.round(2 * k) },
@@ -773,10 +788,14 @@ function projectsApi(method, p, q, body, me) {
   }
   if (p === '/admin/projects' && method === 'GET') {
     let l = projDb.stations.filter(seesSt)
-    if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => s.agent_id === +q.get('agent_id'))
-    if (q.get('status')) l = l.filter((s) => s.status === q.get('status'))
-    if (q.get('license_state')) l = l.filter((s) => licState(curLic(s.id)) === q.get('license_state'))
-    return { status: 200, json: { projects: l.map((s) => projJson(s, kind)) } }
+    if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
+    if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有代理商筛选
+    l = l.filter((s) => mQ(s.name, s.code, TEN[s.tenant][0], s.address))
+    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id)), station_type: (s) => s.station_type })
+    const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
+    if (!sorted) return err(400, 'invalid_sort')
+    const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))
+    return { status: 200, json: mPage(items, { facet: Object.fromEntries(Object.entries(facet).map(([d, [r, f]]) => [d, [r, f]])) }) }
   }
   if ((m = p.match(/^\/admin\/projects\/(\d+)(\/agent)?$/))) {
     const s = projDb.stations.find((x) => x.id === +m[1])
@@ -830,13 +849,24 @@ function ledgerApi(method, p, q, me, seesSt) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
   if (method !== 'GET') return err(405, 'Method Not Allowed')
-  const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id)), sid = q.get('station_id') && +q.get('station_id')
-  const inScope = (x) => ok.has(x.project.id) && (!sid || x.project.id === sid)
+  const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id))
   const { gws, devs } = ledgerRows()
-  if (p.endsWith('devices')) return { status: 200, json: { devices: devs.filter((d) => inScope(d) && (!q.get('kind') || d.kind === q.get('kind'))) } }
-  const l = gws.filter(inScope), counts = { online: 0, offline: 0, pending: 0 }
+  if (p.endsWith('devices')) {
+    const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id))
+    const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
+    const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
+    return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }
+  }
+  // counts 只受可见范围和 station_id 影响（同后端），不受 status / q 影响
+  const sid = q.get('station_id') && +q.get('station_id'), l = gws.filter((g) => ok.has(g.project.id) && (!sid || g.project.id === sid)), counts = { online: 0, offline: 0, pending: 0 }
   l.forEach((g) => counts[g.status]++)
-  return { status: 200, json: { gateways: q.get('status') ? l.filter((g) => g.status === q.get('status')) : l, counts, stale_s: 15 } }
+  if (q.get('_all')) return { status: 200, json: { items: l, counts, stale_s: 15 } }
+  const ORDER = { offline: 0, pending: 1, online: 2 }, st = q.get('status')?.split(',')
+  const rows = l.filter((g) => (!st || st.includes(g.status)) && mQ(g.name, g.id, g.project.name, g.project.code)).map((g, i) => ({ ...g, _i: i }))
+  const k = q.get('sort') || 'default', d = k.startsWith('-') ? -1 : 1
+  if (!['default', 'last_seen_at', '-last_seen_at'].includes(k)) return err(400, 'invalid_sort')
+  rows.sort(k === 'default' ? (a, b) => ORDER[a.status] - ORDER[b.status] || a._i - b._i : (a, b) => ((a.last_seen_at || '') < (b.last_seen_at || '') ? -1 : (a.last_seen_at || '') > (b.last_seen_at || '') ? 1 : 0) * d || a._i - b._i)
+  return { status: 200, json: { ...mPage(rows.map(({ _i, ...g }) => g)), counts, stale_s: 15 } }
 }
 
 // ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──

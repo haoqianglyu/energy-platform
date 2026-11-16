@@ -20,6 +20,8 @@ const props = defineProps({
   as: { type: null, required: false },
   name: { type: String, required: false },
   required: { type: Boolean, required: false },
+  // false = 不在本地按文字过滤（远程搜索：选项已由服务端按搜索词筛过，可能命中的是编码 / 联系人等不显示的字段）
+  shouldFilter: { type: Boolean, required: false, default: true },
   class: {
     type: [Boolean, null, String, Object, Array],
     required: false,
@@ -34,7 +36,7 @@ const emits = defineEmits([
   "leave",
 ]);
 
-const delegatedProps = reactiveOmit(props, "class");
+const delegatedProps = reactiveOmit(props, "class", "shouldFilter");
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 
@@ -55,6 +57,12 @@ const filterState = reactive({
 });
 
 function filterItems() {
+  if (!props.shouldFilter && filterState.search) {
+    filterState.filtered.groups = new Set(allGroups.value.keys());
+    for (const id of allItems.value.keys()) filterState.filtered.items.set(id, 1);
+    filterState.filtered.count = allItems.value.size;
+    return;
+  }
   if (!filterState.search) {
     filterState.filtered.count = allItems.value.size;
     // Do nothing, each item will know to show itself because search is empty

@@ -118,7 +118,7 @@ async function doExport() {
           <SelectContent><SelectItem :value="ALL">全部项目</SelectItem><SelectItem v-for="s in stations" :key="s.id" :value="String(s.id)">{{ s.name }}</SelectItem></SelectContent>
         </Select>
         <Combobox v-if="scope === 'platform'" :model-value="ag === ALL ? null : Number(ag)" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商"
-          class="w-full sm:w-48" data-testid="logs-agent" @update:model-value="(v) => (ag = v == null || v === '' ? ALL : String(v))" @search="agOpt.search" />
+          class="w-full sm:w-48" remote data-testid="logs-agent" @update:model-value="(v) => (ag = v == null || v === '' ? ALL : String(v))" @search="agOpt.search" />
         <Button v-if="anyFilter" variant="ghost" size="sm" class="col-span-2 h-9 sm:col-span-1" data-testid="logs-reset" @click="reset">重置<X /></Button>
       </div>
     </div>
