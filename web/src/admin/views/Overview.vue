@@ -1,6 +1,7 @@
 <script setup>
 // 运营概览：平台管理员 / 代理商管理员的落地页（能力 overview）。一行待办 + 四块：告警 30 天、网关在线率 7 天、年费、项目状态。
 // ECharts 只在这一页按需加载（tree-shake 后的 core + Bar/Line），不进管理平台首屏。颜色读 CSS 变量，换主题重绘。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { RotateCw, ArrowUpRight } from '@lucide/vue'
@@ -108,7 +109,7 @@ const reload = async () => { await load() }
   <div class="flex flex-col gap-6" data-testid="overview-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">运营概览</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />运营概览</h1>
         <p class="mt-1 text-sm text-muted-foreground">需要处理的事，和近 30 天的告警、网关、年费与项目状态。</p>
       </div>
       <Button variant="outline" size="sm" class="h-9" :disabled="busy" data-testid="ov-refresh" @click="reload"><RotateCw :class="busy && 'animate-spin'" />刷新</Button>
@@ -145,7 +146,7 @@ const reload = async () => { await load() }
             <li v-for="t in top" :key="t.station_id">
               <a :href="alarmsUrl({ station: t.station_id, status: 'all', since: '30' })" target="_blank" rel="noopener" class="group block rounded-md px-1.5 py-1 hover:bg-muted" :data-testid="`ov-top-${t.code}`">
                 <div class="flex items-baseline justify-between gap-2 text-sm"><span class="truncate">{{ t.name }}</span><span class="tabular-nums text-muted-foreground">{{ t.count }}</span></div>
-                <div class="mt-1 h-1.5 rounded-full bg-[var(--track,#f0efec)]"><div class="h-full rounded-full bg-[var(--series-1)]" :style="{ width: `${(t.count / topMax) * 100}%` }" /></div>
+                <div class="mt-1 h-1.5 rounded-full bg-muted"><div class="h-full rounded-full bg-muted-foreground" :style="{ width: `${(t.count / topMax) * 100}%` }" /></div>
               </a>
             </li>
             <li v-if="data && !top.length" class="text-sm text-muted-foreground">近 30 天没有告警</li>

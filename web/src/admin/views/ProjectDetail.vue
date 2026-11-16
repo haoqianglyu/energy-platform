@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, MapPin, Building2, CalendarDays, ArrowUpRight, Eye } from '@lucide/vue'
@@ -59,7 +60,7 @@ const info = computed(() => {
       <div class="flex flex-wrap items-start justify-between gap-4">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <h1 class="font-serif text-2xl font-semibold tracking-tight">{{ p.name }}</h1>
+            <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ p.name }}</h1>
             <Badge variant="outline" class="gap-1.5" data-testid="project-status"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge>
             <Badge v-if="!can('projects', 'rw') || !inner" variant="outline" class="gap-1 text-muted-foreground"><Eye class="size-3" />只读</Badge>
           </div>

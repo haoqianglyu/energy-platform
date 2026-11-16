@@ -1,6 +1,7 @@
 <script setup>
 // 报备单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
 // 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted, onUnmounted, watchEffect, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, Copy } from '@lucide/vue'
@@ -72,7 +73,7 @@ import { todayYmd, plusYear } from '../../license.js'
     <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/projects')"><ArrowLeft class="size-4" />项目</button>
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">{{ platform ? '报备审核' : '我的报备' }}</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ platform ? '报备审核' : '我的报备' }}</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成。' : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
       </div>
       <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>

@@ -46,8 +46,8 @@ export const PAIRS = [
   ['sidebar-accent-foreground', 'sidebar-accent', 4.5], ['sidebar-foreground', 'sidebar', 4.5],
   ['warning-ink', 'card', 4.5], ['success-ink', 'card', 4.5], ['destructive-ink', 'card', 4.5],
   ['ai', 'ai-soft', 4.5], ['ai', 'card', 4.5],
-  ['success-ink', 'success-soft', 4.5, ['warm', 'dark']], ['warning-ink', 'warning-soft', 4.5, ['warm', 'dark']],
-  ['destructive-ink', 'destructive-soft', 4.5, ['warm', 'dark']], ['primary', 'primary-soft', 4.5, ['warm', 'dark']],
+  ['success-ink', 'success-soft', 4.5], ['warning-ink', 'warning-soft', 4.5],
+  ['destructive-ink', 'destructive-soft', 4.5], ['primary', 'primary-soft', 4.5, ['warm', 'dark']],
   ['muted-foreground', 'primary-soft', 4.5, ['warm', 'dark']], ['#ffffff', 'destructive', 4.5, ['warm']], ['#ffffff', 'primary-hover', 4.5, ['warm']],
   ['info', 'card', 4.5, ['warm']], ['info', 'muted', 4.5, ['warm']],
   // 暖色选中 / hover 底（2026-11-15 去冷色）：侧栏选中项、列表选中项都是暖灰褐底 + 墨褐字
@@ -59,9 +59,17 @@ export const PAIRS = [
   // 豁免：冷浅色的状态绿 success（#2ca677）和图表序列 chart-1..5（chart-2 同为品牌绿，约 2.9:1）只查暖色 / 深色。
   // 原因：曲线和序列都配了图例、轴标签和数值行，颜色不单独承载信息（1.4.11 只要求「理解内容所必需」的图形部分 ≥ 3:1）；
   // 状态绿旁边一律带文字 / 图标。冷浅色是历史配色，按技术负责人 2026-11-15 的决定保持不动。
-  ['success', 'card', 3, ['warm', 'dark']], ['warning', 'card', 3], ['destructive', 'card', 3],
-  ...[1, 2, 3, 4, 5].map((i) => [`chart-${i}`, 'card', 3, ['warm', 'dark']]),
-  ...['pressure', 'energy', 'cycles', 'load', 'leak'].map((c) => [`cat-${c}`, 'card', 3, ['warm', 'dark']]),
+  // 加色稿（docs/design/accent-pass/tokens.md §6.2，2026-11-15）：浅色 success 改 #1f8f63、图表序列改类别色后，原先冷浅色的豁免取消，三套主题都查
+  ['success', 'card', 3], ['warning', 'card', 3], ['destructive', 'card', 3], ['info', 'card', 3], ['ai', 'card', 3],
+  ['success', 'muted', 3], ['info', 'info-soft', 4.5],
+  ...[1, 2, 3, 4, 5].map((i) => [`chart-${i}`, 'card', 3]),
+  ...['pressure', 'energy', 'cycles', 'load', 'leak'].map((c) => [`cat-${c}`, 'card', 3]),
+  // 标题图标块：图标对块 ≥ 3；浅色 / 暖色是实底，块对页面底也 ≥ 3（深色是 16% 透明底，不作为独立图形）
+  ['title-icon-fg', 'title-icon-bg', 3], ['title-icon-bg', 'background', 3, ['light', 'warm']],
+  // 浅色侧栏选中改青底青字
+  ['sidebar-accent-foreground', 'sidebar-accent', 4.5],
+  // 对象色：细色条对卡片、图标对图标块（soft 透明的叠在卡片上算）
+  ...['agent', 'project', 'account', 'device', 'gateway', 'alarm'].flatMap((o) => [[`obj-${o}`, 'card', 3], [`obj-${o}`, `obj-${o}-soft`, 3]]),
 ]
 
 export function check() {

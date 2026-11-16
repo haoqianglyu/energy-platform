@@ -1,6 +1,7 @@
 <script setup>
 // 项目（= 站）列表。按 §1.3：平台管理员全部 + 代理商筛选 + 换代理商；代理商管理员本代理商（没有代理商列）、可报备；
 // 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉代理商 id / 编码、区划码、创建时间、报备单。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { FolderClosed, Activity, WifiOff, Cable, Search, CirclePlus, Check, MoreHorizontal, Plus, X, ClipboardList, Eye } from '@lucide/vue'
@@ -19,7 +20,7 @@ import { LIC_LABEL, LIC_KEYS, licKey } from '../../license.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { pending } from '../pending.js'
-import { STATUS, dot } from '../projects.js'
+import { STATUS, dot, TONE } from '../projects.js'
 import ProjectPanel from '../components/drawer/ProjectPanel.vue'
 import { useListDrawer } from '../drawer.js'
 
@@ -73,7 +74,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
   <div class="flex flex-col gap-6" data-testid="projects-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">项目</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />项目</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '全部项目。新项目先由代理商报备，平台审核通过后建站。' : agentSide ? '你名下的项目。新项目先报备，平台审核通过后出现在这里。' : '你能查看的项目。项目信息由代理商和平台维护。' }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -86,11 +87,11 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
     </div>
 
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      <Card v-for="c in [{ k: '项目', v: rows?.length, icon: FolderClosed, sub: platform ? `${new Set((rows || []).map((p) => p.agent.id)).size} 个代理商` : '可见范围内' },
-        { k: '运行', v: count((p) => p.status === 'online'), icon: Activity, sub: '近 30 秒有数据' }, { k: '离线', v: count((p) => p.status === 'offline'), icon: WifiOff, sub: '网关已接入但无数据' },
-        { k: '接入中', v: count((p) => p.status === 'pending'), icon: Cable, sub: '已建站，网关未接通' }]" :key="c.k" class="gap-0 py-4">
+      <Card v-for="c in [{ k: '项目', v: rows?.length, icon: FolderClosed, tone: 'project', sub: platform ? `${new Set((rows || []).map((p) => p.agent.id)).size} 个代理商` : '可见范围内' },
+        { k: '运行', v: count((p) => p.status === 'online'), icon: Activity, tone: 'success', st: 1, sub: '近 30 秒有数据' }, { k: '离线', v: count((p) => p.status === 'offline'), icon: WifiOff, tone: 'destructive', st: 1, sub: '网关已接入但无数据' },
+        { k: '接入中', v: count((p) => p.status === 'pending'), icon: Cable, tone: 'warning', st: 1, sub: '已建站，网关未接通' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
         <CardContent class="px-5">
-          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
+          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>
@@ -145,7 +146,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
               <span class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></span>
             </TableCell>
             <TableCell class="whitespace-nowrap">{{ p.station_type_name }}</TableCell>
-            <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge></TableCell>
+            <TableCell><span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span></TableCell>
             <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /></TableCell>
             <TableCell v-if="platform || agentSide" class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
             <TableCell @click.stop>

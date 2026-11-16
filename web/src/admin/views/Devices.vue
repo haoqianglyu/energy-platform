@@ -1,6 +1,7 @@
 <script setup>
 // 设备台账（第 15 段）：跨项目只读列表。范围按能力表「设备台账」（平台全部 / 代理商本代理商 / 客户侧本租户、本项目），
 // 字段按 §1.3 细则 6（与看板一致，不出连接参数和配置）。一期没有远程控制，这页没有任何写按钮。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Cpu, Gauge, Activity, CircleOff, Search, X, ChevronLeft, ChevronRight } from '@lucide/vue'
@@ -48,17 +49,17 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
 <template>
   <div class="flex flex-col gap-6" data-testid="devices-page">
     <div>
-      <h1 class="font-serif text-2xl font-semibold tracking-tight">设备台账</h1>
+      <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />设备台账</h1>
       <p class="mt-1 text-sm text-muted-foreground">各项目网关上报的设备与测点。设备由实施人员在网关配置里维护，这里只能查看。</p>
     </div>
 
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      <Card v-for="c in [{ k: '设备', v: rows?.length, icon: Cpu, sub: `${new Set((rows || []).map((d) => d.project.id)).size} 个项目` },
+      <Card v-for="c in [{ k: '设备', v: rows?.length, icon: Cpu, tone: 'device', sub: `${new Set((rows || []).map((d) => d.project.id)).size} 个项目` },
         { k: '测点', v: points, icon: Gauge, sub: '已配置的采集点' },
-        { k: '数据正常', v: count((d) => fresh(d) === 'fresh'), icon: Activity, sub: '5 分钟内有数据' },
-        { k: '没有新数据', v: count((d) => d.points && fresh(d) !== 'fresh'), icon: CircleOff, sub: '有测点但 5 分钟内没有数据' }]" :key="c.k" class="gap-0 py-4">
+        { k: '数据正常', v: count((d) => fresh(d) === 'fresh'), icon: Activity, tone: 'success', st: 1, sub: '5 分钟内有数据' },
+        { k: '没有新数据', v: count((d) => d.points && fresh(d) !== 'fresh'), icon: CircleOff, tone: 'warning', st: 1, sub: '有测点但 5 分钟内没有数据' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
         <CardContent class="px-5">
-          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
+          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>

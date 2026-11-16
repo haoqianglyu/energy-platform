@@ -1,6 +1,7 @@
 <script setup>
 // 代理商列表（平台管理员）。代理商管理员按矩阵「只有自己的档案页，没有列表和按钮」：直接跳到自己的详情。
 // 写按钮只认 can('agents', 'rw')（GET /api/admin/me）。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Building2, FolderClosed, Users, Search, CirclePlus, Check, MoreHorizontal, Plus, ChevronLeft, ChevronRight, X } from '@lucide/vue'
@@ -86,7 +87,7 @@ async function doStatus(confirm) {
   <div class="flex flex-col gap-6" data-testid="agents-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="font-serif text-2xl font-semibold tracking-tight">代理商</h1>
+        <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />代理商</h1>
         <p class="mt-1 text-sm text-muted-foreground">管理代理商及其名下项目与账号。代理商管理员只能看到分配给自己的项目。</p>
       </div>
       <Button v-if="rw" data-testid="agent-new" @click="openNew"><Plus />新建代理商</Button>
@@ -94,11 +95,11 @@ async function doStatus(confirm) {
 
     <div class="grid gap-4 sm:grid-cols-3">
       <Card v-for="c in [
-        { k: '代理商', v: stats.n, icon: Building2, sub: `启用 ${stats.on} · 停用 ${stats.off}` },
-        { k: '名下项目', v: stats.projects, icon: FolderClosed, sub: `其中直营 ${stats.direct}` },
-        { k: '代理商账号', v: stats.users, icon: Users, sub: '代理商管理员（有效）' }]" :key="c.k" class="gap-0 py-4">
+        { k: '代理商', v: stats.n, icon: Building2, tone: 'agent', sub: `启用 ${stats.on} · 停用 ${stats.off}` },
+        { k: '名下项目', v: stats.projects, icon: FolderClosed, tone: 'project', sub: `其中直营 ${stats.direct}` },
+        { k: '代理商账号', v: stats.users, icon: Users, tone: 'account', sub: '代理商管理员（有效）' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
         <CardContent class="px-5">
-          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
+          <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>
@@ -154,7 +155,7 @@ async function doStatus(confirm) {
             <TableCell class="text-right tabular-nums">{{ a.project_count }}</TableCell>
             <TableCell class="text-right tabular-nums">{{ a.user_count }}</TableCell>
             <TableCell>
-              <Badge variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full" :class="a.status === 'active' ? 'bg-[var(--ui-success)]' : 'bg-muted-foreground'" />{{ STATUS[a.status] || a.status }}</Badge>
+              <span class="ac-badge" :data-ac="a.status === 'active' ? 'success' : 'info'">{{ STATUS[a.status] || a.status }}</span>
             </TableCell>
             <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(a.created_at) }}</TableCell>
             <TableCell @click.stop>

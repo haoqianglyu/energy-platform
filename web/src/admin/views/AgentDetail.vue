@@ -1,6 +1,7 @@
 <script setup>
 // 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
 // 一期不做「以代理商视角查看」、许可列、配额。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, MapPin, User, CalendarDays, Pencil, Search } from '@lucide/vue'
@@ -60,7 +61,7 @@ onUnmounted(() => { crumb.value = '' })
           <span class="flex size-14 shrink-0 items-center justify-center rounded-xl text-xl font-medium" :class="a.is_direct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'">{{ a.name.slice(0, 1) }}</span>
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2">
-              <h1 class="font-serif text-2xl font-semibold tracking-tight">{{ a.name }}</h1>
+              <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ a.name }}</h1>
               <Badge variant="outline" class="gap-1.5" data-testid="agent-status"><span class="size-1.5 rounded-full" :class="a.status === 'active' ? 'bg-[var(--ui-success)]' : 'bg-muted-foreground'" />{{ a.status === 'active' ? '启用' : '停用' }}</Badge>
               <Badge v-if="a.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge>
             </div>

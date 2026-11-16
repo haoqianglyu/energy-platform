@@ -57,7 +57,7 @@ defineExpose({ reload: load })
       <div v-if="full" class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="audit-cards">
         <button v-for="it in data.items" :key="it.id" type="button" class="flex flex-col gap-1 p-4 text-left text-sm" :aria-expanded="open.has(it.id)" @click="toggle(it.id)">
           <span class="flex items-baseline justify-between gap-3"><span class="flex items-center gap-1 font-medium"><ChevronRight class="size-3.5 shrink-0 text-muted-foreground transition-transform" :class="open.has(it.id) && 'rotate-90'" />{{ it.action_name || it.action }}</span>
-            <Badge :variant="it.result === 'ok' ? 'secondary' : 'destructive'">{{ it.result === 'ok' ? '成功' : '失败' }}</Badge></span>
+            <span class="ac-badge" :data-ac="it.result === 'ok' ? 'success' : 'destructive'">{{ it.result === 'ok' ? '成功' : '失败' }}</span></span>
           <span class="text-xs text-muted-foreground">{{ [who(it), target(it)].join(' · ') }}</span>
           <span class="text-xs text-muted-foreground tabular-nums">{{ [fmt(it.at), project(it) !== '—' ? project(it) : ''].filter(Boolean).join(' · ') }}</span>
           <template v-if="open.has(it.id)">
@@ -86,7 +86,7 @@ defineExpose({ reload: load })
                 <TableCell class="text-muted-foreground">{{ target(it) }}</TableCell>
                 <TableCell v-if="full" class="whitespace-nowrap text-muted-foreground">{{ project(it) }}</TableCell>
                 <TableCell v-if="full && showIp" class="font-mono text-xs whitespace-nowrap text-muted-foreground">{{ it.ip || '—' }}</TableCell>
-                <TableCell class="text-right"><Badge :variant="it.result === 'ok' ? 'secondary' : 'destructive'">{{ it.result === 'ok' ? '成功' : '失败' }}</Badge></TableCell>
+                <TableCell class="text-right"><span class="ac-badge" :data-ac="it.result === 'ok' ? 'success' : 'destructive'">{{ it.result === 'ok' ? '成功' : '失败' }}</span></TableCell>
               </TableRow>
               <TableRow v-if="full && open.has(it.id)" class="bg-muted/30 hover:bg-muted/30" :data-testid="`audit-detail-${it.id}`">
                 <TableCell :colspan="cols" class="py-3">

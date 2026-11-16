@@ -1,5 +1,6 @@
 <script setup>
 // 我的账号：本人信息 + 本人操作记录（GET /api/admin/audit?mine=1，分页）。「修改密码」用共用组件 components/account/ChangePassword.vue（看板用户菜单同一个）。
+import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch } from 'vue'
 import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card'
@@ -35,7 +36,7 @@ const watchReload = () => { page.value === 1 ? load() : (page.value = 1) }   // 
 <template>
   <div class="flex flex-col gap-6">
     <div>
-      <h1 class="font-serif text-2xl font-semibold tracking-tight">我的账号</h1>
+      <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />我的账号</h1>
       <p class="mt-1 text-sm text-muted-foreground">本人的账号信息与操作记录。</p>
     </div>
 

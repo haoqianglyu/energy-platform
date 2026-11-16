@@ -9,8 +9,8 @@
   --ui-sidebar-foreground: #09090b;
   --ui-sidebar-primary: #10556a;
   --ui-sidebar-primary-foreground: #ffffff;
-  --ui-sidebar-accent: #f0f0f2;
-  --ui-sidebar-accent-foreground: #18181b;
+  --ui-sidebar-accent: #e7f0f2;            /* 加色稿：浅色选中 = 青浅底 + 青字，与深色一致（暖色不动） */
+  --ui-sidebar-accent-foreground: #10556a;
   --ui-sidebar-border: #e4e4e7;
   --ui-sidebar-ring: #10556a;
 }
@@ -50,3 +50,32 @@
 html, body { margin: 0; min-height: 100%; }
 body { background: var(--ui-sidebar); color: var(--ui-foreground); font-family: var(--ui-font-sans); -webkit-font-smoothing: antialiased; }
 a { color: inherit; text-decoration: none; }
+
+/* ---------- 加色稿组件（docs/design/accent-pass/tokens.md §3）----------
+   data-ac = 对象（agent/project/account/device/gateway/alarm）或状态（success/warning/destructive/info/ai）。
+   不带 data-ac（如数量为 0 的状态卡）一律退回 muted：图标块灰、无色条、圆点灰。不整卡上色、不用渐变。 */
+[data-ac="agent"] { --ac: var(--ui-obj-agent); --ac-soft: var(--ui-obj-agent-soft); }
+[data-ac="project"] { --ac: var(--ui-obj-project); --ac-soft: var(--ui-obj-project-soft); }
+[data-ac="account"] { --ac: var(--ui-obj-account); --ac-soft: var(--ui-obj-account-soft); }
+[data-ac="device"] { --ac: var(--ui-obj-device); --ac-soft: var(--ui-obj-device-soft); }
+[data-ac="gateway"] { --ac: var(--ui-obj-gateway); --ac-soft: var(--ui-obj-gateway-soft); }
+[data-ac="alarm"] { --ac: var(--ui-obj-alarm); --ac-soft: var(--ui-obj-alarm-soft); }
+[data-ac="success"] { --ac: var(--ui-success); --ac-soft: var(--ui-success-soft); --ac-ink: var(--ui-success-ink); }
+[data-ac="warning"] { --ac: var(--ui-warning); --ac-soft: var(--ui-warning-soft); --ac-ink: var(--ui-warning-ink); }
+[data-ac="destructive"] { --ac: var(--ui-destructive); --ac-soft: var(--ui-destructive-soft); --ac-ink: var(--ui-destructive-ink); }
+[data-ac="info"] { --ac: var(--ui-info); --ac-soft: var(--ui-info-soft); --ac-ink: var(--ui-info); }
+[data-ac="ai"] { --ac: var(--ui-ai); --ac-soft: var(--ui-ai-soft); --ac-ink: var(--ui-ai); }
+/* 显式「无色」：圆点 / 徽标在有对象色的卡片里也不继承卡片的 --ac */
+[data-ac="none"] { --ac: var(--ui-muted-foreground); --ac-soft: var(--ui-muted); --ac-ink: var(--ui-muted-foreground); }
+.ac-title-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; background: var(--ui-title-icon-bg); color: var(--ui-title-icon-fg); }
+.ac-title-ico svg { width: 18px; height: 18px; }
+.ac-stat { position: relative; overflow: hidden; }
+.ac-stat[data-ac]:not([data-ac="none"])::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--ac); }
+.ac-ico { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ac, var(--ui-muted-foreground))); }
+.ac-ico svg { width: 16px; height: 16px; }
+.ac-badge { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 12px; font-weight: 500; white-space: nowrap; background: var(--ac-soft, var(--ui-muted)); color: var(--ac-ink, var(--ui-muted-foreground)); }
+/* 状态图标块 / 徽标圆点在 soft 底上用 ink（浅色 warning #d97706 对 warning-soft 只有 2.90:1；ink 对 soft 已由 contrast.mjs 保证 ≥ 4.5） */
+.ac-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ac-ink, var(--ac, var(--ui-muted-foreground))); }
+.ac-dot { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; vertical-align: middle; background: var(--ac, var(--ui-muted-foreground)); }
+.ac-seg { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; } /* 段间 2px 露出卡片底（dataviz：surface gap），段色对卡片 ≥ 3 已查 */
+.ac-seg > i { display: block; height: 100%; background: var(--ac); }

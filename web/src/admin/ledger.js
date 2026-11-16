@@ -1,5 +1,6 @@
 // 设备台账 / 网关状态共用的显示口径（第 15 段）。一期只读：这里没有任何写操作。
 export const GW_STATUS = { online: '在线', offline: '离线', pending: '接入中' }
+export const GW_TONE = { online: 'success', offline: 'destructive', pending: 'warning' }  // 加色稿状态色
 export const GW_DOT = { online: 'bg-[var(--ui-success)]', offline: 'bg-destructive', pending: 'bg-[var(--ui-warning)]' }
 /** 相对时间：「12 秒前」「3 分钟前」「5 小时前」「4 天前」；空 = 「从未」 */
 export function ago(t, now = Date.now()) {
