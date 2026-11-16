@@ -12,9 +12,9 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
-import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import ProjectFlags from '../components/ProjectFlags.vue'
+import DatePicker from '@/components/form/DatePicker.vue'
 import ApplicationDrawer from '../components/ApplicationDrawer.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
@@ -168,8 +168,8 @@ import { todayYmd, plusYear } from '../../license.js'
             <template v-if="act === 'approve'">
               <fieldset class="grid grid-cols-2 gap-3 rounded-lg border p-3" data-testid="approve-license">
                 <legend class="px-1 text-sm font-medium">年费许可</legend>
-                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">起始日</span><Input v-model="licStart" type="date" data-testid="lic-start" /></label>
-                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">到期日</span><Input v-model="licEnd" type="date" :min="licStart" data-testid="lic-end" :aria-invalid="!licOk || undefined" /></label>
+                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">起始日</span><DatePicker v-model="licStart" data-testid="lic-start" /></label>
+                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">到期日</span><DatePicker v-model="licEnd" :min="licStart" :invalid="!licOk" data-testid="lic-end" /></label>
                 <p class="col-span-2 text-xs" :class="licOk ? 'text-muted-foreground' : 'text-destructive'">{{ licOk ? `共 ${Math.round((new Date(licEnd) - new Date(licStart)) / 864e5) + 1} 天。到期前 30 天、7 天在站内提醒，过期后 15 天宽限期。` : '到期日不能早于起始日' }}</p>
               </fieldset>
               <label for="approve-comment" class="text-sm">意见（选填）</label>

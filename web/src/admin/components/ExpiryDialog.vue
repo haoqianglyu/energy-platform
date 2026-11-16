@@ -3,6 +3,8 @@
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import DatePicker from '@/components/form/DatePicker.vue'
+import { plusMonths } from '@/components/form/dates.js'
 import { api, errText } from '../api.js'
 
 const props = defineProps({ open: Boolean, user: Object, grant: Object })
@@ -16,7 +18,7 @@ watch(() => props.open, (o) => {
   forever.value = !props.grant?.expires_at; date.value = props.grant?.expires_at ? day(props.grant.expires_at) : ''; err.value = ''
 })
 const changed = computed(() => (forever.value ? !!props.grant?.expires_at : !!date.value && date.value !== (props.grant?.expires_at && day(props.grant.expires_at))))
-const field = 'h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30'
+const plus = (m) => plusMonths(m)
 
 async function save() {
   busy.value = true; err.value = ''
@@ -42,7 +44,7 @@ async function save() {
             <input v-model="forever" type="radio" :value="o.v" class="sr-only" />{{ o.t }}
           </label>
         </div>
-        <input v-model="date" type="date" :min="min" v-if="!forever" :class="field" aria-label="到期日" data-testid="expiry-date" />
+        <DatePicker v-if="!forever" v-model="date" :min="min" :shortcuts="[{ label: '+3 个月', value: plus(3) }, { label: '+1 年', value: plus(12) }]" aria-label="到期日" data-testid="expiry-date" />
       </div>
       <p v-if="err" class="text-sm text-destructive" role="alert">{{ err }}</p>
       <DialogFooter>

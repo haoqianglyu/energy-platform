@@ -5,7 +5,7 @@ import { ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import DateTimeField from '@/components/form/DateTimeField.vue'
 import { cn } from '@/lib/utils'
 import { RANGE_OPTS, SHORT_OPTS, QUICK_OPTS, quickRange, inputToMs, msToInput } from '../ranges.js'
 
@@ -56,8 +56,8 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
         </span>
       </PopoverAnchor>
       <PopoverContent align="end" :collision-padding="12" class="ui-scope z-[70] flex w-[min(300px,calc(100vw-24px))] flex-col gap-2.5 p-3" role="dialog" aria-label="自定义时间范围" @interact-outside="(e) => e.target?.closest?.('.kd-range') && e.preventDefault()">
-        <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
-        <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-8 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <DateTimeField v-model="from" label="开始" class="h-8" /></label>
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <DateTimeField v-model="to" label="结束" class="h-8" /></label>
         <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
         <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 3 年</span>
           <Button variant="ghost" size="sm" @click="open = false">取消</Button><Button size="sm" @click="apply">确定</Button></div>
@@ -65,8 +65,8 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
     </Popover>
     <!-- inline：在容器内原地展开（设备抽屉里用，避免弹层溢出抽屉） -->
     <div v-if="inline && open" class="flex flex-col gap-2.5 rounded-lg border bg-muted/40 p-3" role="group" aria-label="自定义时间范围">
-      <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-8 min-w-0 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
-      <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-8 min-w-0 flex-1 font-mono text-base tabular-nums sm:text-xs" /></label>
+      <label class="flex items-center gap-2 text-xs text-muted-foreground">从 <DateTimeField v-model="from" label="开始" class="h-8" /></label>
+      <label class="flex items-center gap-2 text-xs text-muted-foreground">到 <DateTimeField v-model="to" label="结束" class="h-8" /></label>
       <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
       <div class="flex items-center gap-1.5"><span class="mr-auto text-xs text-muted-foreground">北京时间 · 最长 3 年</span>
         <Button variant="ghost" size="sm" @click="open = false">取消</Button><Button size="sm" @click="apply">确定</Button></div>
@@ -75,8 +75,8 @@ watch(() => props.modelValue, (v) => { if (v.key === 'custom' && v.start) { from
       <SheetContent side="bottom" class="ui-scope z-[70] gap-0 rounded-t-xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
         <SheetHeader class="p-0 pb-3"><SheetTitle>自定义时间范围</SheetTitle><SheetDescription>北京时间 · 最长 3 年</SheetDescription></SheetHeader>
         <div class="flex flex-col gap-3">
-          <label class="flex items-center gap-2 text-sm text-muted-foreground">从 <Input v-model="from" type="datetime-local" class="h-10 flex-1 font-mono text-base tabular-nums" /></label>
-          <label class="flex items-center gap-2 text-sm text-muted-foreground">到 <Input v-model="to" type="datetime-local" class="h-10 flex-1 font-mono text-base tabular-nums" /></label>
+          <label class="flex items-center gap-2 text-sm text-muted-foreground">从 <DateTimeField v-model="from" label="开始" class="h-10" /></label>
+          <label class="flex items-center gap-2 text-sm text-muted-foreground">到 <DateTimeField v-model="to" label="结束" class="h-10" /></label>
           <p v-if="errMsg" class="text-xs text-destructive" role="alert">{{ errMsg }}</p>
           <div class="grid grid-cols-2 gap-2 pt-1"><Button variant="outline" class="h-10" @click="open = false">取消</Button><Button class="h-10" @click="apply">确定</Button></div>
         </div>
