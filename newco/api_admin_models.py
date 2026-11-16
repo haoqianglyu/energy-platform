@@ -3,17 +3,19 @@
 
 GET    /api/admin/models/categories              类别列表
 POST   /api/admin/models/categories              新建类别
-PATCH  /api/admin/models/categories/{code}       改类别；被型号引用（locked）后只能改名称 / 分组 / 排序，改编码等 → 409
+PATCH  /api/admin/models/categories/{code}       改类别；被型号引用（locked）后只能改名称 / 分组 / 排序 / 启停，改编码等 → 409
 DELETE /api/admin/models/categories/{code}       删类别；locked → 409
 GET    /api/admin/models/brands                  品牌列表
 POST   /api/admin/models/brands                  新建品牌；名称 / 别名和已有品牌撞上 → 409（防「正泰 / CHINT」录成两条）
-PATCH  /api/admin/models/brands/{id}             改品牌；locked 后不能改编码
+PATCH  /api/admin/models/brands/{id}             改品牌；locked 后不能改编码（可停用 / 启用）
 DELETE /api/admin/models/brands/{id}             删品牌；locked → 409
 GET    /api/admin/models[?category=&brand_id=&status=]   型号列表
 POST   /api/admin/models                         新建型号（草稿）
-GET    /api/admin/models/{id}                    型号详情 + 点表版本
+GET    /api/admin/models/{id}                    型号详情 + 点表用法（variant）+ 点表版本
+POST   /api/admin/models/{id}/variants           新建点表用法（同一硬件的另一份点表）
+PATCH  /api/admin/models/{id}/variants/{vid}     改用法名称 / 备注 / 停用
 PATCH  /api/admin/models/{id}                    改型号；有已发布点表后不能改类别 / 品牌 / 型号字符串
-POST   /api/admin/models/{id}/profiles           导入点表（JSON）→ 新草稿版本，返回校验结果
+POST   /api/admin/models/{id}/profiles           导入点表（JSON，指定 variant_id）→ 该用法的新草稿版本，返回校验结果
 POST   /api/admin/models/profiles/{id}/publish   发布；校验不过 → 422 并列出问题；发布后内容不可改（库层触发器兜底）
 POST   /api/admin/models/profiles/{id}/retire    停用一个已发布版本（已钉住它的设备不受影响）
 """
@@ -68,7 +70,7 @@ class CategoryOut(BaseModel):
     legacy_kind: str = _F("映射到 device.kind 的旧值")
     sort: int = _F("排序")
     status: str = _F("active / disabled")
-    locked: bool = _F("已被型号引用：只能改名称、分组、排序")
+    locked: bool = _F("已被型号引用：只能改名称、分组、排序、启停")
     model_count: int = _F("引用它的型号数")
 
 
@@ -96,7 +98,7 @@ class CategoryPatch(BaseModel):
     role: Literal["asset", "acq", "gateway"] | None = _F("角色（锁定后不能改）", default=None)
     legacy_kind: Literal["compressor", "meter", "ai_module", "sensor", "other"] | None = _F("device.kind 旧值（锁定后不能改）", default=None)
     sort: int | None = _F("排序", default=None, ge=0, le=100000)
-    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后不能改）", default=None)
+    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后也能改）", default=None)
 
 
 class BrandOut(BaseModel):
@@ -129,7 +131,7 @@ class BrandPatch(BaseModel):
     code: str | None = _F("新编码（只有未锁定的品牌能改）", default=None, max_length=40)
     name: str | None = _F("名称", default=None, min_length=1, max_length=40)
     aliases: list[str] | None = _F("别名（整组替换）", default=None, max_length=20)
-    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后不能改）", default=None)
+    status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后也能改）", default=None)
 
 
 class ModelOut(BaseModel):
@@ -151,6 +153,7 @@ class ModelOut(BaseModel):
     note: str = _F("备注")
     latest_version: int | None = _F("最新已发布点表版本号；没有为空")
     profile_count: int = _F("点表版本数（代理商只计已发布的）")
+    variant_count: int = _F("点表用法数（代理商只计启用的）")
 
 
 class ModelsOut(BaseModel):
@@ -160,13 +163,15 @@ class ModelsOut(BaseModel):
 
 class ProfileOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{
-        "id": 9, "model_id": 3, "version": 1, "driver": "modbus", "content": {"polls": [], "points": []},
-        "content_hash": "9f2c…", "status": "published", "note": "", "created_at": "2026-11-16T10:00:00+08:00",
-        "published_at": "2026-11-16T10:00:00+08:00", "errors": []}]})
+        "id": 9, "model_id": 3, "variant_id": 4, "variant_code": "default", "version": 1, "transport": "modbus",
+        "content": {"polls": [], "points": []}, "content_hash": "9f2c…", "status": "published", "note": "",
+        "created_at": "2026-11-16T10:00:00+08:00", "published_at": "2026-11-16T10:00:00+08:00", "errors": []}]})
     id: int = _F("点表版本 id")
     model_id: int = _F("型号 id")
-    version: int = _F("版本号（每个型号从 1 递增）")
-    driver: str = _F("驱动：modbus / lorawan / miot")
+    variant_id: int = _F("点表用法 id")
+    variant_code: str = _F("点表用法编码")
+    version: int = _F("版本号（每个用法从 1 递增）")
+    transport: str = _F("点表协议：modbus / lorawan / miot（RTU / TCP 是总线的事）")
     content: dict = _F("点表内容（pointmap.yaml 模板结构，另可带 range / params / alarms）")
     content_hash: str = _F("内容哈希（sha256）")
     status: str = _F("draft / published / retired")
@@ -176,12 +181,46 @@ class ProfileOut(BaseModel):
     errors: list[str] = _F("当前内容的校验问题（空 = 可发布）")
 
 
+class VariantOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 4, "model_id": 3, "code": "plant_lite", "name": "冷站精简点表", "note": "", "source_template": "dtsu666_plant",
+        "status": "active"}]})
+    id: int = _F("点表用法 id")
+    model_id: int = _F("型号 id")
+    code: str = _F("用法编码（型号内唯一；只有一种用法的型号是 default）")
+    name: str = _F("显示名")
+    note: str = _F("备注")
+    source_template: str | None = _F("来自 pointmap.yaml 的模板名（YAML 管理）；手工建的为空")
+    status: str = _F("active / retired")
+
+
+class VariantDetailOut(VariantOut):
+    profiles: list[ProfileOut] = _F("该用法的点表版本，新的在前（代理商只看已发布的）")
+
+
 class ModelDetailOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{
         "model": ModelOut.model_config["json_schema_extra"]["examples"][0],
+        "variants": [{**VariantOut.model_config["json_schema_extra"]["examples"][0],
+                      "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}],
         "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}]})
     model: ModelOut = _F("型号")
-    profiles: list[ProfileOut] = _F("点表版本，新的在前（代理商只看已发布的）")
+    variants: list[VariantDetailOut] = _F("点表用法及其版本（代理商只看启用且有已发布版本的）")
+    profiles: list[ProfileOut] = _F("全部点表版本（扁平），新的在前（代理商只看已发布的）")
+
+
+class VariantBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"code": "plant_lite", "name": "冷站精简点表"}]})
+    code: str = _F("用法编码：小写字母开头，字母 / 数字 / 下划线，1–40 位", max_length=40)
+    name: str = _F("显示名", default="", max_length=60)
+    note: str = _F("备注", default="", max_length=500)
+
+
+class VariantPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "冷站精简点表（12 点）"}]})
+    name: str | None = _F("显示名", default=None, max_length=60)
+    note: str | None = _F("备注", default=None, max_length=500)
+    status: Literal["active", "retired"] | None = _F("启用 / 停用（停用后不能再建草稿，已发布版本不受影响）", default=None)
 
 
 class ModelBody(BaseModel):
@@ -214,7 +253,8 @@ class ProfileBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "content": {"polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
                     "points": [{"key": "flow_m3h", "addr": 0, "type": "float32", "unit": "m³/h", "range": [0, 500]}]},
-        "note": "按手册 V2.1"}]})
+        "note": "按手册 V2.1", "variant_id": 4}]})
+    variant_id: int = _F("点表用法 id（须属于该型号且启用）")
     content: dict = _F("点表内容（JSON）")
     note: str = _F("备注", default="", max_length=500)
 
@@ -248,19 +288,24 @@ BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
              "(SELECT count(*) FROM device_model m WHERE m.brand_id = b.id) FROM device_brand b")
 MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
              "m.twin_template, m.note, (SELECT max(version) FROM model_profile p WHERE p.model_id = m.id AND p.status = 'published'), "
-             "(SELECT count(*) FROM model_profile p WHERE p.model_id = m.id AND (%(full)s OR p.status = 'published')) "
+             "(SELECT count(*) FROM model_profile p WHERE p.model_id = m.id AND (%(full)s OR p.status = 'published')), "
+             "(SELECT count(*) FROM model_variant v WHERE v.model_id = m.id AND (%(full)s OR v.status = 'active')) "
              "FROM device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
-PROFILE_SQL = ("SELECT id, model_id, version, driver, content, content_hash, status, note, created_at, published_at "
-               "FROM model_profile")
+PROFILE_SQL = ("SELECT p.id, p.model_id, p.version, p.transport, p.content, p.content_hash, p.status, p.note, p.created_at, "
+               "p.published_at, p.variant_id, v.code FROM model_profile p JOIN model_variant v ON v.id = p.variant_id")
+VARIANT_SQL = "SELECT id, model_id, code, name, note, source_template, status FROM model_variant"
+_VARIANT_COLS = ("id", "model_id", "code", "name", "note", "source_template", "status")
+VARIANT_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _CAT_COLS = ("code", "name", "group_name", "role", "legacy_kind", "sort", "status", "locked", "model_count")
 _BRAND_COLS = ("id", "code", "name", "aliases", "status", "locked", "model_count")
 _MODEL_COLS = ("id", "category_code", "category_name", "brand_id", "brand_name", "model_no", "name", "rated", "status",
-               "verify", "twin_template", "note", "latest_version", "profile_count")
+               "verify", "twin_template", "note", "latest_version", "profile_count", "variant_count")
 
 
 def _profile(r) -> dict:
-    d = dict(zip(("id", "model_id", "version", "driver", "content", "content_hash", "status", "note"), r[:8]))
-    d.update(created_at=_iso(r[8]), published_at=_iso(r[9]), errors=registry.validate_profile(r[4]))
+    d = dict(zip(("id", "model_id", "version", "transport", "content", "content_hash", "status", "note"), r[:8]))
+    d.update(created_at=_iso(r[8]), published_at=_iso(r[9]), variant_id=r[10], variant_code=r[11],
+             errors=registry.validate_profile(r[4]))
     return d
 
 
@@ -353,14 +398,14 @@ def category_create(body: CategoryBody, request: Request):
         return _category(c, body.code)
 
 
-LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind", "status")
+LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind")   # 停用 / 启用不受锁定限制
 
 
 @router.patch("/api/admin/models/categories/{code}", tags=[T.MODELS], response_model=CategoryOut, summary="修改类别",
-              responses=_errs((400, "编码格式不对"), (404, "类别不存在"), (409, "已被型号引用，不能改编码 / 角色 / 状态；或新编码已存在")),
+              responses=_errs((400, "编码格式不对"), (404, "类别不存在"), (409, "已被型号引用，不能改编码 / 角色；或新编码已存在")),
               openapi_extra=_doc(True))
 def category_update(code: Annotated[str, Path(description="类别编码")], body: CategoryPatch, request: Request):
-    """改类别。被型号引用后（locked）只能改名称、分组、排序；改编码、角色、旧 kind、状态 → 409（库层触发器另有兜底）。"""
+    """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind → 409（库层触发器另有兜底）。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     with A.pool.connection() as c:
         _scope(c, request, True)
@@ -370,7 +415,7 @@ def category_update(code: Annotated[str, Path(description="类别编码")], body
             if v["code"] == code:
                 v.pop("code")
         if old["locked"] and any(k in v and v[k] != old[k] for k in LOCKED_CAT_FIELDS):
-            raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序", "conflict")
+            raise ApiError(409, f"类别 {code} 已被型号引用，只能改名称、分组、排序和启停", "conflict")
         if not v:
             return old
         sets = ", ".join(f"{k} = %({k})s" for k in v)
@@ -454,10 +499,10 @@ def brand_create(body: BrandBody, request: Request):
 
 
 @router.patch("/api/admin/models/brands/{brand_id}", tags=[T.MODELS], response_model=BrandOut, summary="修改品牌",
-              responses=_errs((400, "编码或别名格式不对"), (404, "品牌不存在"), (409, "已被引用不能改编码 / 状态；或和已有品牌重复")),
+              responses=_errs((400, "编码或别名格式不对"), (404, "品牌不存在"), (409, "已被引用不能改编码；或和已有品牌重复")),
               openapi_extra=_doc(True))
 def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: BrandPatch, request: Request):
-    """改品牌名称、别名；未锁定时可改编码和状态。被型号引用后（locked）改编码 / 状态 → 409。改名称 / 别名同样查重。"""
+    """改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重。"""
     v = body.model_dump(exclude_unset=True, exclude_none=True)
     if "code" in v and not BRAND_RE.match(v["code"]):
         raise ApiError(400, "code: 小写字母开头，字母、数字、连字符、下划线，2–40 位", "bad_request")
@@ -469,8 +514,8 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
         _scope(c, request, True)
         old = _brand(c, brand_id)
         v = {k: x for k, x in v.items() if x != old[k]}
-        if old["locked"] and any(k in v for k in ("code", "status")):
-            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能改编码或状态", "conflict")
+        if old["locked"] and "code" in v:
+            raise ApiError(409, f"品牌 {old['code']} 已被型号引用，不能改编码", "conflict")
         if not v:
             return old
         _brand_dup(c, [v.get("code", ""), v.get("name", ""), *v.get("aliases", [])], except_id=brand_id)
@@ -490,7 +535,7 @@ def brand_update(brand_id: Annotated[int, Path(description="品牌 id")], body: 
 @router.delete("/api/admin/models/brands/{brand_id}", tags=[T.MODELS], response_model=DeletedOut, summary="删除品牌",
                responses=_errs((404, "品牌不存在"), (409, "已被型号引用")), openapi_extra=_doc(True))
 def brand_delete(brand_id: Annotated[int, Path(description="品牌 id")], request: Request):
-    """删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用前先迁走型号。"""
+    """删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用。"""
     with A.pool.connection() as c:
         _scope(c, request, True)
         old = _brand(c, brand_id)
@@ -506,6 +551,12 @@ def brand_delete(brand_id: Annotated[int, Path(description="品牌 id")], reques
 
 
 # ---------- 型号 ----------
+def _same_no(c, brand_id: int, model_no: str) -> str:
+    r = c.execute(f"SELECT model_no FROM device_model WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
+                  f"{registry.NORM_SQL.format('%s')}", (brand_id, model_no)).fetchone()
+    return r[0] if r else model_no
+
+
 def _refs_active(c, category_code: str | None, brand_id: int | None):
     if category_code is not None and not c.execute(
             "SELECT 1 FROM device_category WHERE code = %s AND status = 'active'", (category_code,)).fetchone():
@@ -518,8 +569,10 @@ def _refs_active(c, category_code: str | None, brand_id: int | None):
 @router.post("/api/admin/models", status_code=201, tags=[T.MODELS], response_model=ModelOut, summary="新建型号",
              responses=_errs((400, "类别 / 品牌不存在或已停用"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
 def model_create(body: ModelBody, request: Request):
-    """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一。建好后导入点表、发布，再把型号改成 active 才能录入设备。"""
+    """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，
+    再把型号改成 active 才能录入设备。"""
     v = body.model_dump()
+    v["model_no"] = registry.norm_model_no(v["model_no"])
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_admin_scope(FEATURE, True)
@@ -532,20 +585,30 @@ def model_create(body: ModelBody, request: Request):
                                 {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"]}).fetchone()[0]
                 audit(c, request, "model.create", "device_model", mid, v)
         except pg_errors.UniqueViolation:
-            raise ApiError(409, "该品牌下已有这个型号", "already_exists") from None
+            raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'])}", "already_exists") from None
         return _model(c, mid)
 
 
 @router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
             responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
-    """型号 + 全部点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号和已发布的版本。"""
+    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。"""
     with A.pool.connection() as c:
         full = _full(_scope(c, request))
         m = _model(c, model_id, full)
-        rows = c.execute(PROFILE_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'published'") +
-                         " ORDER BY version DESC", (model_id,)).fetchall()
-    return {"model": m, "profiles": [_profile(r) for r in rows]}
+        rows = c.execute(PROFILE_SQL + " WHERE p.model_id = %s" + ("" if full else " AND p.status = 'published'") +
+                         " ORDER BY p.published_at DESC NULLS FIRST, p.created_at DESC, p.id DESC", (model_id,)).fetchall()
+        vrows = c.execute(VARIANT_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'active'") +
+                          " ORDER BY (code <> 'default'), id", (model_id,)).fetchall()
+    profiles = [_profile(r) for r in rows]
+    variants = []
+    for r in vrows:
+        v = dict(zip(_VARIANT_COLS, r))
+        v["profiles"] = sorted((p for p in profiles if p["variant_id"] == v["id"]), key=lambda p: -p["version"])
+        if full or v["profiles"]:
+            variants.append(v)
+    seen = {v["id"] for v in variants}
+    return {"model": m, "variants": variants, "profiles": [p for p in profiles if p["variant_id"] in seen]}
 
 
 @router.patch("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelOut, summary="修改型号",
@@ -554,6 +617,8 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
 def model_update(model_id: Annotated[int, Path(description="型号 id")], body: ModelPatch, request: Request):
     """改型号。有已发布的点表版本后，类别、品牌、厂家型号不能再改（已配置的设备钉在它上面）→ 409。记审计 model.update。"""
     v = body.model_dump(exclude_unset=True)
+    if v.get("model_no") is not None:
+        v["model_no"] = registry.norm_model_no(v["model_no"])
     with A.pool.connection() as c:
         _scope(c, request, True)
         old = _model(c, model_id)
@@ -585,17 +650,68 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
 
 # ---------- 点表版本 ----------
 def _get_profile(c, pid: int):
-    r = c.execute(PROFILE_SQL + " WHERE id = %s", (pid,)).fetchone()
+    r = c.execute(PROFILE_SQL + " WHERE p.id = %s", (pid,)).fetchone()
     if not r:
         raise ApiError(404, "profile not found", "not_found")
     return r
 
 
+def _variant(c, model_id: int, vid: int, lock: bool = False) -> dict:
+    r = c.execute(VARIANT_SQL + " WHERE id = %s AND model_id = %s" + (" FOR UPDATE" if lock else ""), (vid, model_id)).fetchone()
+    if not r:
+        raise ApiError(404, "variant not found", "not_found")
+    return dict(zip(_VARIANT_COLS, r))
+
+
+@router.post("/api/admin/models/{model_id}/variants", status_code=201, tags=[T.MODELS], response_model=VariantOut,
+             summary="新建点表用法", responses=_errs((400, "编码格式不对"), (404, "型号不存在"), (409, "型号已停产或编码已存在")),
+             openapi_extra=_doc(True))
+def variant_create(model_id: Annotated[int, Path(description="型号 id")], body: VariantBody, request: Request):
+    """同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。"""
+    if not VARIANT_RE.match(body.code):
+        raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        m = _model(c, model_id)
+        if m["status"] == "retired":
+            raise ApiError(409, "型号已停产，不能再加用法", "conflict")
+        try:
+            with c.transaction():
+                vid = c.execute("INSERT INTO model_variant (model_id, code, name, note) VALUES (%s, %s, %s, %s) RETURNING id",
+                                (model_id, body.code, body.name.strip(), body.note)).fetchone()[0]
+                audit(c, request, "model.variant_create", "model_variant", vid,
+                      {"model_id": model_id, "model_no": m["model_no"], "code": body.code, "name": body.name})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, f"该型号已有用法 {body.code}", "already_exists") from None
+        return _variant(c, model_id, vid)
+
+
+@router.patch("/api/admin/models/{model_id}/variants/{variant_id}", tags=[T.MODELS], response_model=VariantOut,
+              summary="修改点表用法", responses=_errs((404, "型号或用法不存在")), openapi_extra=_doc(True))
+def variant_update(model_id: Annotated[int, Path(description="型号 id")], variant_id: Annotated[int, Path(description="用法 id")],
+                   body: VariantPatch, request: Request):
+    """改用法的名称、备注或启停。编码不能改（项目配置按 用法 + 版本 钉住）。停用后不能再建草稿，已发布的版本不受影响。"""
+    v = body.model_dump(exclude_unset=True, exclude_none=True)
+    with A.pool.connection() as c:
+        _scope(c, request, True)
+        old = _variant(c, model_id, variant_id)
+        v = {k: x for k, x in v.items() if x != old[k]}
+        if not v:
+            return old
+        sets = ", ".join(f"{k} = %({k})s" for k in v)
+        with c.transaction():
+            c.execute(f"UPDATE model_variant SET {sets}, updated_at = now() WHERE id = %(_id)s", {**v, "_id": variant_id})
+            audit(c, request, "model.variant_update", "model_variant", variant_id,
+                  {"model_id": model_id, "code": old["code"], "before": {k: old[k] for k in v}, "after": v})
+        return _variant(c, model_id, variant_id)
+
+
 @router.post("/api/admin/models/{model_id}/profiles", status_code=201, tags=[T.MODELS], response_model=ProfileOut,
-             summary="导入点表草稿", responses=_errs((404, "型号不存在"), (409, "型号已停产")), openapi_extra=_doc(True))
+             summary="导入点表草稿", responses=_errs((404, "型号或用法不存在"), (409, "型号已停产 / 用法已停用")),
+             openapi_extra=_doc(True))
 def profile_create(model_id: Annotated[int, Path(description="型号 id")], body: ProfileBody, request: Request):
-    """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成该型号的新草稿版本，版本号 = 现有最大 + 1。
-    不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
+    """把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1
+    （对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_admin_scope(FEATURE, True)
@@ -603,18 +719,18 @@ def profile_create(model_id: Annotated[int, Path(description="型号 id")], body
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
         content = registry.template_content(body.content)
-        try:
-            with c.transaction():
-                pid, ver = c.execute(
-                    "INSERT INTO model_profile (model_id, version, driver, content, note, created_by) "
-                    "SELECT %(m)s, COALESCE(max(version), 0) + 1, %(d)s, %(c)s, %(n)s, %(u)s FROM model_profile WHERE model_id = %(m)s "
-                    "RETURNING id, version",
-                    {"m": model_id, "d": registry.driver_of(content), "c": Jsonb(content), "n": body.note,
-                     "u": P.user["id"]}).fetchone()
-                audit(c, request, "model.profile_create", "model_profile", pid,
-                      {"model_id": model_id, "model_no": m["model_no"], "version": ver})
-        except pg_errors.UniqueViolation:
-            raise ApiError(409, "并发导入，版本号冲突，请重试", "state_changed") from None
+        with c.transaction():
+            var = _variant(c, model_id, body.variant_id, lock=True)
+            if var["status"] != "active":
+                raise ApiError(409, f"用法 {var['code']} 已停用，不能再加点表版本", "conflict")
+            pid, ver = c.execute(
+                "INSERT INTO model_profile (model_id, variant_id, version, transport, content, note, created_by) "
+                "SELECT %(m)s, %(v)s, COALESCE(max(version), 0) + 1, %(d)s, %(c)s, %(n)s, %(u)s FROM model_profile "
+                "WHERE variant_id = %(v)s RETURNING id, version",
+                {"m": model_id, "v": var["id"], "d": registry.transport_of(content), "c": Jsonb(content), "n": body.note,
+                 "u": P.user["id"]}).fetchone()
+            audit(c, request, "model.profile_create", "model_profile", pid,
+                  {"model_id": model_id, "model_no": m["model_no"], "variant": var["code"], "version": ver})
         return _profile(_get_profile(c, pid))
 
 
@@ -638,7 +754,7 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                           (", published_at = now(), published_by = %s" if to == "published" else "") + " WHERE id = %s",
                           (to, P.user["id"], pid) if to == "published" else (to, pid))
                 audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid,
-                      {"model_id": r[1], "version": r[2], "content_hash": r[5]})
+                      {"model_id": r[1], "variant": r[11], "version": r[2], "content_hash": r[5]})
         except pg_errors.CheckViolation as e:
             raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
         return _profile(_get_profile(c, pid))

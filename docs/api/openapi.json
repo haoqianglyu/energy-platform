@@ -630,7 +630,7 @@
                 "type": "null"
               }
             ],
-            "description": "启用 / 停用（锁定后不能改）",
+            "description": "启用 / 停用（锁定后也能改）",
             "title": "Status"
           }
         },
@@ -810,7 +810,7 @@
             "type": "string"
           },
           "locked": {
-            "description": "已被型号引用：只能改名称、分组、排序",
+            "description": "已被型号引用：只能改名称、分组、排序、启停",
             "title": "Locked",
             "type": "boolean"
           },
@@ -966,7 +966,7 @@
                 "type": "null"
               }
             ],
-            "description": "启用 / 停用（锁定后不能改）",
+            "description": "启用 / 停用（锁定后也能改）",
             "title": "Status"
           }
         },
@@ -1304,14 +1304,47 @@
                 },
                 "content_hash": "9f2c…",
                 "created_at": "2026-11-16T10:00:00+08:00",
-                "driver": "modbus",
                 "errors": [],
                 "id": 9,
                 "model_id": 3,
                 "note": "",
                 "published_at": "2026-11-16T10:00:00+08:00",
                 "status": "published",
+                "transport": "modbus",
+                "variant_code": "default",
+                "variant_id": 4,
                 "version": 1
+              }
+            ],
+            "variants": [
+              {
+                "code": "plant_lite",
+                "id": 4,
+                "model_id": 3,
+                "name": "冷站精简点表",
+                "note": "",
+                "profiles": [
+                  {
+                    "content": {
+                      "points": [],
+                      "polls": []
+                    },
+                    "content_hash": "9f2c…",
+                    "created_at": "2026-11-16T10:00:00+08:00",
+                    "errors": [],
+                    "id": 9,
+                    "model_id": 3,
+                    "note": "",
+                    "published_at": "2026-11-16T10:00:00+08:00",
+                    "status": "published",
+                    "transport": "modbus",
+                    "variant_code": "default",
+                    "variant_id": 4,
+                    "version": 1
+                  }
+                ],
+                "source_template": "dtsu666_plant",
+                "status": "active"
               }
             ]
           }
@@ -1322,16 +1355,25 @@
             "description": "型号"
           },
           "profiles": {
-            "description": "点表版本，新的在前（代理商只看已发布的）",
+            "description": "全部点表版本（扁平），新的在前（代理商只看已发布的）",
             "items": {
               "$ref": "#/components/schemas/ProfileOut"
             },
             "title": "Profiles",
             "type": "array"
+          },
+          "variants": {
+            "description": "点表用法及其版本（代理商只看启用且有已发布版本的）",
+            "items": {
+              "$ref": "#/components/schemas/VariantDetailOut"
+            },
+            "title": "Variants",
+            "type": "array"
           }
         },
         "required": [
           "model",
+          "variants",
           "profiles"
         ],
         "title": "ModelDetailOut",
@@ -1436,6 +1478,11 @@
             "description": "3D 图元模板名（config/twin/templates.yaml），可空",
             "title": "Twin Template"
           },
+          "variant_count": {
+            "description": "点表用法数（代理商只计启用的）",
+            "title": "Variant Count",
+            "type": "integer"
+          },
           "verify": {
             "description": "核对方式：manual 按手册 / capture 抓包 / field 现场",
             "title": "Verify",
@@ -1456,7 +1503,8 @@
           "twin_template",
           "note",
           "latest_version",
-          "profile_count"
+          "profile_count",
+          "variant_count"
         ],
         "title": "ModelOut",
         "type": "object"
@@ -2094,7 +2142,8 @@
                 }
               ]
             },
-            "note": "按手册 V2.1"
+            "note": "按手册 V2.1",
+            "variant_id": 4
           }
         ],
         "properties": {
@@ -2110,9 +2159,15 @@
             "maxLength": 500,
             "title": "Note",
             "type": "string"
+          },
+          "variant_id": {
+            "description": "点表用法 id（须属于该型号且启用）",
+            "title": "Variant Id",
+            "type": "integer"
           }
         },
         "required": [
+          "variant_id",
           "content"
         ],
         "title": "ProfileBody",
@@ -2127,13 +2182,15 @@
             },
             "content_hash": "9f2c…",
             "created_at": "2026-11-16T10:00:00+08:00",
-            "driver": "modbus",
             "errors": [],
             "id": 9,
             "model_id": 3,
             "note": "",
             "published_at": "2026-11-16T10:00:00+08:00",
             "status": "published",
+            "transport": "modbus",
+            "variant_code": "default",
+            "variant_id": 4,
             "version": 1
           }
         ],
@@ -2152,11 +2209,6 @@
           "created_at": {
             "description": "创建时间",
             "title": "Created At",
-            "type": "string"
-          },
-          "driver": {
-            "description": "驱动：modbus / lorawan / miot",
-            "title": "Driver",
             "type": "string"
           },
           "errors": {
@@ -2199,8 +2251,23 @@
             "title": "Status",
             "type": "string"
           },
+          "transport": {
+            "description": "点表协议：modbus / lorawan / miot（RTU / TCP 是总线的事）",
+            "title": "Transport",
+            "type": "string"
+          },
+          "variant_code": {
+            "description": "点表用法编码",
+            "title": "Variant Code",
+            "type": "string"
+          },
+          "variant_id": {
+            "description": "点表用法 id",
+            "title": "Variant Id",
+            "type": "integer"
+          },
           "version": {
-            "description": "版本号（每个型号从 1 递增）",
+            "description": "版本号（每个用法从 1 递增）",
             "title": "Version",
             "type": "integer"
           }
@@ -2208,8 +2275,10 @@
         "required": [
           "id",
           "model_id",
+          "variant_id",
+          "variant_code",
           "version",
-          "driver",
+          "transport",
           "content",
           "content_hash",
           "status",
@@ -2437,6 +2506,241 @@
           "password"
         ],
         "title": "UserCreateBody",
+        "type": "object"
+      },
+      "VariantBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "code": "plant_lite",
+            "name": "冷站精简点表"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "用法编码：小写字母开头，字母 / 数字 / 下划线，1–40 位",
+            "maxLength": 40,
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "description": "显示名",
+            "maxLength": 60,
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "description": "备注",
+            "maxLength": 500,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "VariantBody",
+        "type": "object"
+      },
+      "VariantDetailOut": {
+        "examples": [
+          {
+            "code": "plant_lite",
+            "id": 4,
+            "model_id": 3,
+            "name": "冷站精简点表",
+            "note": "",
+            "source_template": "dtsu666_plant",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "用法编码（型号内唯一；只有一种用法的型号是 default）",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "点表用法 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "显示名",
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "profiles": {
+            "description": "该用法的点表版本，新的在前（代理商只看已发布的）",
+            "items": {
+              "$ref": "#/components/schemas/ProfileOut"
+            },
+            "title": "Profiles",
+            "type": "array"
+          },
+          "source_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来自 pointmap.yaml 的模板名（YAML 管理）；手工建的为空",
+            "title": "Source Template"
+          },
+          "status": {
+            "description": "active / retired",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "code",
+          "name",
+          "note",
+          "source_template",
+          "status",
+          "profiles"
+        ],
+        "title": "VariantDetailOut",
+        "type": "object"
+      },
+      "VariantOut": {
+        "examples": [
+          {
+            "code": "plant_lite",
+            "id": 4,
+            "model_id": 3,
+            "name": "冷站精简点表",
+            "note": "",
+            "source_template": "dtsu666_plant",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "用法编码（型号内唯一；只有一种用法的型号是 default）",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "点表用法 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "显示名",
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "source_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来自 pointmap.yaml 的模板名（YAML 管理）；手工建的为空",
+            "title": "Source Template"
+          },
+          "status": {
+            "description": "active / retired",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "code",
+          "name",
+          "note",
+          "source_template",
+          "status"
+        ],
+        "title": "VariantOut",
+        "type": "object"
+      },
+      "VariantPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "冷站精简点表（12 点）"
+          }
+        ],
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "显示名",
+            "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "备注",
+            "title": "Note"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "retired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用（停用后不能再建草稿，已发布版本不受影响）",
+            "title": "Status"
+          }
+        },
+        "title": "VariantPatch",
         "type": "object"
       },
       "newco__api_admin__ConfirmBody": {
@@ -4043,7 +4347,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一。建好后导入点表、发布，再把型号改成 active 才能录入设备。",
+        "description": "新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，\n再把型号改成 active 才能录入设备。",
         "operationId": "model_create",
         "requestBody": {
           "content": {
@@ -4194,7 +4498,7 @@
     },
     "/api/admin/models/brands/{brand_id}": {
       "delete": {
-        "description": "删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用前先迁走型号。",
+        "description": "删除未被引用的品牌。被型号引用过（locked）→ 409，只能停用。",
         "operationId": "brand_delete",
         "parameters": [
           {
@@ -4252,7 +4556,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改品牌名称、别名；未锁定时可改编码和状态。被型号引用后（locked）改编码 / 状态 → 409。改名称 / 别名同样查重。",
+        "description": "改品牌名称、别名、启停；未锁定时可改编码。被型号引用后（locked）改编码 → 409。改名称 / 别名同样查重。",
         "operationId": "brand_update",
         "parameters": [
           {
@@ -4301,7 +4605,7 @@
             "description": "品牌不存在"
           },
           "409": {
-            "description": "已被引用不能改编码 / 状态；或和已有品牌重复"
+            "description": "已被引用不能改编码；或和已有品牌重复"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -4477,7 +4781,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "改类别。被型号引用后（locked）只能改名称、分组、排序；改编码、角色、旧 kind、状态 → 409（库层触发器另有兜底）。",
+        "description": "改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind → 409（库层触发器另有兜底）。",
         "operationId": "category_update",
         "parameters": [
           {
@@ -4526,7 +4830,7 @@
             "description": "类别不存在"
           },
           "409": {
-            "description": "已被型号引用，不能改编码 / 角色 / 状态；或新编码已存在"
+            "description": "已被型号引用，不能改编码 / 角色；或新编码已存在"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -4696,7 +5000,7 @@
     },
     "/api/admin/models/{model_id}": {
       "get": {
-        "description": "型号 + 全部点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号和已发布的版本。",
+        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。",
         "operationId": "model_detail",
         "parameters": [
           {
@@ -4825,7 +5129,7 @@
     },
     "/api/admin/models/{model_id}/profiles": {
       "post": {
-        "description": "把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成该型号的新草稿版本，版本号 = 现有最大 + 1。\n不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。",
+        "description": "把一份点表（JSON，结构同 pointmap.yaml 的一个模板）存成某个用法的新草稿版本，版本号 = 该用法现有最大 + 1\n（对用法行加锁，和 import-models 互斥）。不论校验是否通过都保存，响应里的 errors 列出问题；发布时再校验一次，不过不让发。",
         "operationId": "profile_create",
         "parameters": [
           {
@@ -4868,16 +5172,167 @@
             "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
           },
           "404": {
-            "description": "型号不存在"
+            "description": "型号或用法不存在"
           },
           "409": {
-            "description": "型号已停产"
+            "description": "型号已停产 / 用法已停用"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "导入点表草稿",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/variants": {
+      "post": {
+        "description": "同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。",
+        "operationId": "variant_create",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariantBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "编码格式不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "型号不存在"
+          },
+          "409": {
+            "description": "型号已停产或编码已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建点表用法",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/variants/{variant_id}": {
+      "patch": {
+        "description": "改用法的名称、备注或启停。编码不能改（项目配置按 用法 + 版本 钉住）。停用后不能再建草稿，已发布的版本不受影响。",
+        "operationId": "variant_update",
+        "parameters": [
+          {
+            "description": "型号 id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号 id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "用法 id",
+            "in": "path",
+            "name": "variant_id",
+            "required": true,
+            "schema": {
+              "description": "用法 id",
+              "title": "Variant Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VariantPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VariantOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "型号或用法不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改点表用法",
         "tags": [
           "型号库"
         ],

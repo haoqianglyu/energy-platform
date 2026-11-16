@@ -5,8 +5,10 @@ templates:
   # 正泰 DTSU666 三相电子式电能表（类）。寄存器值为 float32，乘以 scale 得工程值。
   dtsu666:
     type: power_meter
-    brand: chint                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: chint                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "DTSU666"
+    variant: default
+    variant_name: "全点表"
     byte_order: { word: big, byte: big }   # ABCD；TBD 真机核验
     polls:
       - { fc: 3, start: 0x2000, count: 50 }   # 0x2000–0x2031：电压/电流/功率/功率因数
@@ -35,8 +37,10 @@ templates:
   # 4–20 mA → 0–1.6 MPa 表压。µA → mA 先除 1000（方案 3.3）。
   ai8ch_pressure:
     type: ai_module
-    brand: waveshare                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "Modbus RTU Analog Input 8CH · 压力 0–1.6 MPa"
+    brand: waveshare                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "Modbus RTU Analog Input 8CH"
+    variant: pressure_1m6
+    variant_name: "压力 0–1.6 MPa"
     polls:
       - { fc: 4, start: 0x0000, count: 8 }
     points:
@@ -55,8 +59,9 @@ templates:
   # 0x2008 是保留地址（不是视在功率），不读。字节序默认 ABCD（高字在前，按说明书），站点 YAML 可按实例改成 CDAB。
   ddsu666:
     type: power_meter
-    brand: chint                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "DDSU666.004"
+    brand: chint                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "DDSU666"
+    model_name: "DDSU666.004 单相导轨电表"
     manual: "DDSU666.004 使用说明书（Modbus 寄存器表）"
     byte_order: ABCD
     polls:
@@ -76,8 +81,10 @@ templates:
   # 通道模式寄存器（FC3 0x1000 起，3 = 4–20 mA）只在调试时核对，平台不读、不写。断线 < 3.8 mA → BAD_OPEN（阈值待实测）。
   waveshare_ai8ch:
     type: ai_module
-    brand: waveshare                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "Modbus RTU Analog Input 8CH · 实验台压力双通道"
+    brand: waveshare                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "Modbus RTU Analog Input 8CH"
+    variant: bench_pressure_2ch
+    variant_name: "实验台压力双通道"
     manual: "Waveshare Modbus RTU Analog Input 8CH wiki"
     polls:
       - { fc: 4, start: 0x0000, count: 8, interval_s: 1 }
@@ -92,7 +99,7 @@ templates:
   # 0x0000 湿度 ×10、0x0001 温度 ×10（有符号）、0x0002 大气压 kPa ×10 —— 「待核对」（大气压地址各型号不同，以说明书为准）。
   rika_thp:
     type: th_sensor
-    brand: rika                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: rika                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "RS485 温湿度大气压变送器"
     manual: "建大仁科 RS485 温湿度大气压变送器说明书（待核对）"
     verify: true
@@ -107,7 +114,7 @@ templates:
   # 解码后字段名按星纵解码器常见输出（待抓包核对）；rssi / snr 取 UG65 的 rxInfo。
   em300_th:
     type: th_sensor
-    brand: milesight                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: milesight                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "EM300-TH"
     transport: lorawan
     decoder: milesight_em300      # object 缺失时按 TLV 原始帧自己解（01 75 电量；03 67 温度 int16 LE ×0.1；04 68 湿度 ×0.5）
@@ -123,8 +130,11 @@ templates:
   # 解码器输出 modbus_chn_1..3 为原始寄存器值（×0.1 换算在这里做）。30 s 一条。字段名待核对。
   uc100_rika_thp:
     type: th_sensor
-    brand: milesight                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "UC100 + 仁科温湿度大气压"
+    brand: milesight                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "UC100"
+    category: lora_node
+    variant: rika_thp
+    variant_name: "仁科温湿度大气压"
     transport: lorawan
     decoder: milesight_uc100
     report_interval_s: 30
@@ -139,7 +149,7 @@ templates:
   # 真机走局域网 miIO / MIoT（需要设备 token），开关属性 siid=2 piid=1（待核对：按插座 4 的 MIoT spec 确认）。
   xiaomi_plug4:
     type: smart_plug
-    brand: xiaomi                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: xiaomi                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "智能插座 4"
     transport: miot
     interval_s: 10
@@ -154,7 +164,7 @@ templates:
   # 冷水机组控制器（螺杆机，经 BMS / Modbus 网关）：状态、负载率、蒸发器 / 冷凝器进出水温度、出水设定
   chiller_ctrl:
     type: chiller
-    brand: generic                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: generic                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "冷水机组控制器 Modbus 映射"
     manual: "通用冷水机组 Modbus 映射表（各品牌经网关映射）"
     polls:
@@ -179,7 +189,7 @@ templates:
   # 通用变频器（水泵 / 冷却塔风机）：运行、故障、输出频率、输出功率、累计电能
   vfd_generic:
     type: vfd
-    brand: generic                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: generic                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "变频器 Modbus 映射"
     manual: "通用变频器 Modbus 映射（各品牌按手册映射）"
     polls:
@@ -195,7 +205,7 @@ templates:
   # 电磁流量计（RS485 / Modbus，float32 ABCD）：瞬时流量 m³/h、正向累计 m³
   emf_flowmeter:
     type: flow_meter
-    brand: generic                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: generic                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "电磁流量计 Modbus"
     byte_order: ABCD
     polls:
@@ -208,8 +218,10 @@ templates:
   # 8CH 模拟量模块（同微雪 8CH 硬件）接 PT100 温度变送器（4–20 mA ↔ 0–50 °C）+ 一只差压变送器（0–250 kPa）
   ai8ch_chw_temps:
     type: ai_module
-    brand: waveshare                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "Modbus RTU Analog Input 8CH · 冷站温度 / 压差"
+    brand: waveshare                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "Modbus RTU Analog Input 8CH"
+    variant: chw_temp_dp
+    variant_name: "冷站温度 / 压差"
     polls:
       - { fc: 4, start: 0x0000, count: 8, interval_s: 5 }
     points:
@@ -231,8 +243,10 @@ templates:
   # 冷站用三相表（DTSU666 类）：只读常用量，5 s 一次（冷站惯性大，1 s 没必要），电能 60 s
   dtsu666_plant:
     type: power_meter
-    brand: chint                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
-    model: "DTSU666 · 冷站精简点表"
+    brand: chint                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
+    model: "DTSU666"
+    variant: plant_lite
+    variant_name: "冷站精简点表"
     byte_order: { word: big, byte: big }
     polls:
       - { fc: 3, start: 0x2000, count: 44, interval_s: 5 }
@@ -247,7 +261,7 @@ templates:
   # 室外温湿度（建大仁科百叶箱款，RS485）：同 rika_thp 寄存器格式，10 s
   rika_th_outdoor:
     type: th_sensor
-    brand: rika                    # 型号库映射（二期第 1 段）：品牌编码 + 厂家型号
+    brand: rika                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
     model: "RS485 温湿度变送器（百叶箱）"
     polls:
       - { fc: 3, start: 0x0000, count: 2, interval_s: 10 }
