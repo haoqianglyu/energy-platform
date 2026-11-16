@@ -192,7 +192,7 @@ def _load_templates(doc: dict) -> dict[str, Template]:
             missing = set(pts) - covered
             if missing:
                 raise ValueError(f"template {name}: points not covered by any poll: {missing}")
-        params = {k: v for k, v in td.items() if k not in ("byte_order", "points", "polls", "transport", "interval_s")}
+        params = {k: v for k, v in td.items() if k not in ("byte_order", "points", "polls", "transport", "interval_s", "variant", "variant_name", "category", "model_name")}
         out[name] = Template(name=name, word_order=word, byte_order=byte, polls=polls, points=pts,
                              transport=transport, params=params, interval_s=td.get("interval_s"))
     return out

@@ -12,7 +12,7 @@ const model = defineModel({ type: null })
 const props = defineProps({
   options: { type: Array, default: () => [] }, placeholder: { type: String, default: '请选择…' },
   searchPlaceholder: { type: String, default: '输入搜索…' }, empty: { type: String, default: '没有匹配项' },
-  clearText: String, disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
+  clearText: String, groupInTrigger: { type: Boolean, default: true }, disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
 })
 const emit = defineEmits(['blur', 'change'])
 const open = ref(false)
@@ -42,7 +42,7 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
       <button ref="triggerEl" :id="id" type="button" role="combobox" :aria-expanded="open" aria-haspopup="listbox" :aria-controls="listId" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
         :class="cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/[0.13] dark:hover:bg-input/[0.21]', props.class)"
         @click="onOpen(!open)" @keydown.down.prevent="onOpen(true)">
-        <span v-if="selected" class="min-w-0 flex-1 truncate"><span v-if="selected.group" class="text-muted-foreground">{{ selected.group }} / </span>{{ selected.label }}</span>
+        <span v-if="selected" class="min-w-0 flex-1 truncate"><span v-if="selected.group && groupInTrigger" class="text-muted-foreground">{{ selected.group }} / </span>{{ selected.label }}</span>
         <span v-else class="flex-1 truncate text-muted-foreground">{{ placeholder }}</span>
         <ChevronsUpDown class="size-4 shrink-0 opacity-50" />
       </button>

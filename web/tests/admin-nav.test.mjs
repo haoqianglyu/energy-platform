@@ -11,12 +11,12 @@ test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
   assert.deepEqual(titles(m), NAV.map((i) => i.title))
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '平台设置'])
+  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '型号库', '平台设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
-test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备 / 网关 / 日志只读', () => {
+test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备 / 网关 / 型号库 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '操作日志'])
+  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '型号库', '操作日志'])
   assert.equal(homePath(m), '/overview')
   assert.deepEqual(writable(m), ['项目', '用户与权限'])
   assert.equal(scopeLabel(m), '示例代理商（无锡）')
@@ -60,4 +60,24 @@ test('没有任何有效授权 → 无权限页', () => {
 test('第 17 段：三个占位菜单已有页面，平台设置不再带「保存设置」按钮', () => {
   for (const n of ['models', 'logs', 'settings']) assert.ok(NAV.find((x) => x.name === n), n)
   assert.ok(!NAV.some((x) => x.action === '保存设置'))
+})
+
+test('二期第 2 段：型号库菜单认 models 能力（代理商只读），3D 图元库仍是看板的 twin_models', () => {
+  const n = NAV.find((x) => x.name === 'models')
+  assert.deepEqual([n.title, n.cap, n.path], ['型号库', 'models', '/models'])
+  assert.ok(can(fixtureMe('platform_admin'), 'models', 'rw'))
+  assert.ok(can(fixtureMe('agent_admin'), 'models') && !can(fixtureMe('agent_admin'), 'models', 'rw'))
+  for (const r of ['tenant_admin', 'site_manager', 'operator', 'viewer']) assert.ok(!can(fixtureMe(r), 'models'), r)
+  assert.ok(!NAV.some((x) => x.cap === 'twin_models'))
+})
+
+test('型号库：品牌别名查重（去空格、忽略大小写）和校验问题拆分', async () => {
+  const { brandDupHint, splitProblems } = await import('../src/admin/models.js')
+  const brands = [{ id: 1, code: 'chint', name: '正泰', aliases: ['CHINT', 'CHNT'] }, { id: 2, code: 'rika', name: '建大仁科', aliases: ['仁科'] }]
+  assert.equal(brandDupHint(brands, ['chnt']), '与已有品牌「正泰」（别名 CHNT）重复')
+  assert.equal(brandDupHint(brands, [' Ch int ']), '与已有品牌「正泰」（别名 CHINT）重复')
+  assert.equal(brandDupHint(brands, ['正泰']), '与已有品牌「正泰」重复')
+  assert.equal(brandDupHint(brands, ['正泰'], 1), '')
+  assert.equal(brandDupHint(brands, ['施耐德']), '')
+  assert.deepEqual(splitProblems('点表校验不通过：a 不对；b 重叠'), ['a 不对', 'b 重叠'])
 })

@@ -37,10 +37,30 @@ class RegistryPureTest(unittest.TestCase):
             with self.subTest(template=name):
                 self.assertEqual(registry.validate_profile(registry.template_content(td)), [])
                 self.assertIn(td["type"], cats)
+                self.assertIn(td.get("category") or td["type"], cats)
                 self.assertTrue(td.get("brand") and td.get("model"))
-                pairs.add((td["brand"], td["model"]))
-                self.assertNotIn("brand", registry.template_content(td))
-        self.assertEqual(len(pairs), len(tpl), "同品牌下厂家型号必须唯一")
+                self.assertNotIn("·", td["model"], "型号号写真实厂家型号，用法放 variant")
+                pairs.add((td["brand"], td["model"], td.get("variant") or "default"))
+                for h in registry.HEADER:
+                    self.assertNotIn(h, registry.template_content(td))
+        self.assertEqual(len(pairs), len(tpl), "同品牌 + 型号 + 用法必须唯一")
+        registry.check_headers(tpl)
+
+    def test_variants_grouping(self):
+        tpl = registry.load_templates()
+        by = {}
+        for name, td in tpl.items():
+            by.setdefault((td["brand"], td["model"]), []).append(td.get("variant") or "default")
+        self.assertEqual(len(by[("waveshare", "Modbus RTU Analog Input 8CH")]), 3)
+        self.assertEqual(sorted(by[("chint", "DTSU666")]), ["default", "plant_lite"])
+        self.assertEqual(len(by), 11)
+        dup = {"a": dict(tpl["dtsu666"]), "b": dict(tpl["dtsu666"], model=" dtsu666 ")}
+        with self.assertRaises(ValueError):
+            registry.check_headers(dup)
+        bad_cat = {"a": dict(tpl["dtsu666"]), "b": dict(tpl["dtsu666_plant"], category="ai_module")}
+        with self.assertRaises(ValueError):
+            registry.check_headers(bad_cat)
+        self.assertEqual(registry.norm_model_no("  DTSU666   H "), "DTSU666 H")
 
     def _base(self):
         return copy.deepcopy(registry.template_content(registry.load_templates()["ddsu666"]))
@@ -68,8 +88,8 @@ class RegistryPureTest(unittest.TestCase):
         c["points"][0]["addr"] = 0x9999
         self.assertTrue(any("polls" in e for e in registry.validate_profile(c)))
         c = self._base()
-        c["driver"] = "bacnet"
-        self.assertTrue(any("driver" in e for e in registry.validate_profile(c)))
+        c["transport"] = "bacnet"
+        self.assertTrue(any("transport" in e for e in registry.validate_profile(c)))
         # 形状不对不抛异常（型号详情对每个版本都调校验，抛了就 500）
         for mut in (lambda c: c["points"][0].update(addr="0"), lambda c: c["points"][0].update(key=[]),
                     lambda c: c["points"][0].update(type=[]), lambda c: c.update(polls=[None]),
@@ -123,8 +143,9 @@ class RegistryDbTest(unittest.TestCase):
         q = lambda sql: self.su.execute(sql).fetchall()   # noqa: E731
         return (q("SELECT code, name, locked FROM device_category ORDER BY code"),
                 q("SELECT code, name, aliases FROM device_brand ORDER BY code"),
-                q("SELECT id, source_template, status FROM device_model ORDER BY id"),
-                q("SELECT id, model_id, version, content_hash, status FROM model_profile ORDER BY id"))
+                q("SELECT id, model_no, status FROM device_model ORDER BY id"),
+                q("SELECT id, model_id, code, source_template FROM model_variant ORDER BY id"),
+                q("SELECT id, model_id, variant_id, version, content_hash, status FROM model_profile ORDER BY id"))
 
     def test_migration_twice_and_import_idempotent(self):
         before = self.snapshot()
@@ -135,8 +156,62 @@ class RegistryDbTest(unittest.TestCase):
             again = registry.import_models(c, registry.load_templates())
         self.assertEqual((again["models"], again["profiles"]), (0, 0))
         self.assertEqual(self.snapshot(), before)
-        n = self.su.execute("SELECT count(*) FROM device_model WHERE source_template IS NOT NULL").fetchone()[0]
+        n = self.su.execute("SELECT count(*) FROM model_variant WHERE source_template IS NOT NULL "
+                            "AND source_template NOT LIKE 'zz%'").fetchone()[0]   # 其他用例导入的 zz_* 不算
         self.assertEqual(n, len(registry.load_templates()))
+
+    def test_variants_one_model_many_profiles(self):
+        q = lambda sql: self.su.execute(sql).fetchone()[0]   # noqa: E731
+        self.assertEqual(q("SELECT count(DISTINCT m.id) FROM device_model m JOIN model_variant v ON v.model_id = m.id "
+                           "WHERE v.source_template IS NOT NULL AND v.source_template NOT LIKE 'zz%'"), 11)
+        mid = q("SELECT m.id FROM device_model m JOIN device_brand b ON b.id = m.brand_id "
+                "WHERE b.code = 'waveshare' AND m.model_no = 'Modbus RTU Analog Input 8CH'")
+        d = self.req("platform-admin", "GET", f"/api/admin/models/{mid}").json()
+        self.assertEqual(sorted(v["code"] for v in d["variants"]), ["bench_pressure_2ch", "chw_temp_dp", "pressure_1m6"])
+        self.assertTrue(all(v["profiles"] and v["profiles"][0]["version"] == 1 for v in d["variants"]))
+        self.assertEqual(d["model"]["variant_count"], 3)
+        self.assertEqual(q("SELECT count(*) FROM model_variant v JOIN device_model m ON m.id = v.model_id "
+                           "WHERE m.model_no = 'DTSU666' AND v.code NOT LIKE 'zz%'"), 2)
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").json()["model"]["variant_count"], 3)
+
+    def test_import_compares_any_published_version(self):
+        base = registry.load_templates()["dtsu666"]
+        a = dict(base, brand="generic", model="ZZ-IMPORT", variant="zz_abc")   # 单独的型号，不污染 DTSU666 的用法数
+        b = dict(a, interval_s=17)
+        tpl = lambda td: {"zz_abc_tpl": td}   # noqa: E731
+        vers = lambda: [r[0] for r in self.su.execute(   # noqa: E731
+            "SELECT p.version FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
+            "WHERE v.source_template = 'zz_abc_tpl' ORDER BY 1").fetchall()]
+        for td in (a, b, a):
+            with self.pool.connection() as c:
+                registry.import_models(c, tpl(td))
+        self.assertEqual(vers(), [1, 2], "A→B→A：A 和 v1 相同，不再出 v3")
+        self.su.execute("UPDATE model_profile p SET status = 'retired' FROM model_variant v "
+                        "WHERE v.id = p.variant_id AND v.source_template = 'zz_abc_tpl' AND p.version = 1")
+        with self.pool.connection() as c:   # 停用的版本重新部署也不复活
+            self.assertEqual(registry.import_models(c, tpl(a))["profiles"], 0)
+            self.assertEqual(registry.import_models(c, tpl(b))["profiles"], 0)
+        self.assertEqual(vers(), [1, 2])
+
+    def test_locked_can_disable_and_no_delete_grant(self):
+        bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'chint'").fetchone()[0]
+        for path in ("/api/admin/models/categories/power_meter", f"/api/admin/models/brands/{bid}"):
+            r = self.req("platform-admin", "PATCH", path, json={"status": "disabled"})
+            self.assertEqual((r.status_code, r.json().get("status")), (200, "disabled"), r.text)
+            r = self.req("platform-admin", "PATCH", path, json={"status": "active"})
+            self.assertEqual((r.status_code, r.json().get("status")), (200, "active"), r.text)
+        for tbl in ("device_model", "model_variant", "model_profile"):
+            self.assertFalse(self.su.execute("SELECT has_table_privilege('newco_api', %s, 'DELETE')", (tbl,)).fetchone()[0], tbl)
+
+    def test_variant_write_roles(self):
+        mid = self.su.execute("SELECT id FROM device_model WHERE model_no = 'DDSU666'").fetchone()[0]
+        for who in ROLES6:
+            if who == "platform-admin":
+                continue
+            with self.subTest(who=who):
+                for code in ("zz_x", "BAD CODE"):   # 坏编码也先鉴权 → 403
+                    r = self.req(who, "POST", f"/api/admin/models/{mid}/variants", json={"code": code})
+                    self.assertEqual(r.status_code, 403, r.text)
 
     def test_locked_category_brand_409_and_db_guard(self):
         r = self.req("platform-admin", "PATCH", "/api/admin/models/categories/power_meter", json={"code": "meter_x"})
@@ -172,29 +247,41 @@ class RegistryDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-1"})
         self.assertEqual(r.status_code, 201, r.text)
         mid = r.json()["id"]
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "flow_meter", "brand_id": bid, "model_no": " zz_1 "})
+        self.assertEqual(r.status_code, 409, r.text)   # 归一后撞 ZZ-1
+        self.assertIn("ZZ-1", r.json()["detail"])
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default", "name": "全点表"})
+        self.assertEqual(r.status_code, 201, r.text)
+        vid = r.json()["id"]
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default"}).status_code, 409)
         bad = {"polls": [{"fc": 3, "start": 0, "count": 4}],
                "points": [{"key": "flow_m3h", "addr": 0, "type": "float32", "unit": "m³/h"},
                           {"key": "flow_zz", "addr": 2, "type": "float32", "unit": "m³"}]}
-        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"content": bad})
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": bad})
         self.assertEqual(r.status_code, 201, r.text)
         self.assertTrue(any("flow_zz" in e for e in r.json()["errors"]))
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{r.json()['id']}/publish", json={"confirm": True})
         self.assertEqual(r.status_code, 422, r.text)
         self.assertIn("flow_zz", r.text)
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles",
+                     json={"variant_id": vid, "content": dict(bad, transport="rtu")})
+        self.assertEqual(r.status_code, 422, r.text)   # 不撞 CHECK 变 500
+        self.assertIn("rtu", r.text)
         bad["points"][1]["key"] = "vol_total_m3"
-        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"content": bad})
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": bad})
         self.assertEqual((r.status_code, r.json()["version"], r.json()["errors"]), (201, 2, []), r.text)
         pid = r.json()["id"]
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)   # 草稿型号代理商看不到
         r = self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
         self.assertEqual(r.json()["status"], "published", r.text)
+        # 发布即启用型号，同一事务记两条审计
+        self.assertEqual(self.su.execute("SELECT status FROM device_model WHERE id = %s", (mid,)).fetchone()[0], "active")
+        acts = self.su.execute("SELECT action, target_id FROM audit_log WHERE action LIKE 'model.%%' ORDER BY id DESC LIMIT 2").fetchall()
+        self.assertEqual(sorted(a for a, _ in acts), ["model.profile_publish", "model.update"])
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"model_no": "ZZ-2"})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(self.su.execute("SELECT locked FROM device_brand WHERE id = %s", (bid,)).fetchone()[0], True)
-        act = self.su.execute("SELECT action FROM audit_log WHERE action LIKE 'model.%%' ORDER BY id DESC LIMIT 1").fetchone()[0]
-        self.assertEqual(act, "model.profile_publish")
-        # 代理商：草稿型号看不到（404），改成 active 后只看到已发布版本
-        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/models/{mid}").status_code, 404)
-        self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"status": "active"})
+        # 代理商：型号已随发布启用，只看到已发布版本
         d = self.req("agent_demo", "GET", f"/api/admin/models/{mid}").json()
         self.assertEqual([p["status"] for p in d["profiles"]], ["published"])
         # 草稿能作废；全部已发布版本停用后型号身份仍锁定

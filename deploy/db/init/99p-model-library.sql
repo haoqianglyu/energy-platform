@@ -2,6 +2,17 @@
 -- 文件名：计划原定 99j，但 99j / 99k 已被一期（平台设置、运营概览）占用；设备线改用 99p–99r，告警线 99m–99o 不变。
 -- 点表数据（config/pointmap.yaml → 型号 + v1）由 python -m newco.registry import-models 导入（SQL 读不了 YAML），deploy.sh 在迁移后调用。
 
+-- 第 2 段改结构（未部署过，可直接改）：一个型号可有多个点表用法（model_variant），点表版本挂在用法下；
+-- 驱动列改名 transport（点表协议层 modbus / lorawan / miot，总线驱动名属于 site 配置）；型号号归一后唯一。
+-- 旧结构（model_profile 没有 variant_id）的库：删掉型号 / 版本两张表重建，数据由 import-models 重灌。
+DO $$
+BEGIN
+    IF to_regclass('model_profile') IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM information_schema.columns WHERE table_name = 'model_profile' AND column_name = 'variant_id') THEN
+        DROP TABLE IF EXISTS model_profile, model_variant, device_model CASCADE;
+    END IF;
+END $$;
+
 -- 类别：编码沿用 newco/device_types.py 的 DEVICE_TYPES 键。被型号引用后 locked：只能改名称 / 分组 / 排序，不能改编码、不能删。
 CREATE TABLE IF NOT EXISTS device_category (
     code        text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{1,39}$'),
@@ -32,27 +43,45 @@ CREATE TABLE IF NOT EXISTS device_model (
     id            bigserial PRIMARY KEY,
     category_code text NOT NULL REFERENCES device_category(code) ON UPDATE RESTRICT ON DELETE RESTRICT,
     brand_id      bigint NOT NULL REFERENCES device_brand(id) ON DELETE RESTRICT,
-    model_no      text NOT NULL CHECK (length(model_no) BETWEEN 1 AND 80),
+    model_no      text NOT NULL CHECK (length(model_no) BETWEEN 1 AND 80 AND model_no = btrim(model_no)),
     name          text NOT NULL DEFAULT '',
     rated         jsonb NOT NULL DEFAULT '{}',
     status        text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'retired')),
     verify        text NOT NULL DEFAULT 'manual' CHECK (verify IN ('manual', 'capture', 'field')),
     twin_template text,
-    source_template text UNIQUE,   -- 从 pointmap.yaml 导入时的模板名（导入幂等的依据；手工建的为空）
     note          text NOT NULL DEFAULT '',
     created_by    bigint REFERENCES users(id),
     created_at    timestamptz NOT NULL DEFAULT now(),
-    updated_at    timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (brand_id, model_no)
+    updated_at    timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS device_model_category_idx ON device_model (category_code);
+-- 同一品牌下型号号唯一：忽略大小写、空白、连字符、下划线（不去「.」，免得误并规格后缀）
+CREATE UNIQUE INDEX IF NOT EXISTS device_model_brand_no_key
+    ON device_model (brand_id, lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')));
+
+-- 点表用法：同一硬件的不同点表（微雪 8CH 接压力 / 接温度；DTSU666 全点表 / 精简点表）。只有一种用法的型号就一条 default。
+-- 第 3 段设备资产只引用型号；第 7 段项目配置引用 用法 + 版本。
+CREATE TABLE IF NOT EXISTS model_variant (
+    id              bigserial PRIMARY KEY,
+    model_id        bigint NOT NULL REFERENCES device_model(id) ON DELETE RESTRICT,
+    code            text NOT NULL DEFAULT 'default' CHECK (code ~ '^[a-z][a-z0-9_]{0,39}$'),
+    name            text NOT NULL DEFAULT '',
+    note            text NOT NULL DEFAULT '',
+    source_template text UNIQUE,   -- 从 pointmap.yaml 导入时的模板名（导入幂等的依据；手工建的为空）
+    status          text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'retired')),
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (model_id, code),
+    UNIQUE (id, model_id)
+);
 
 -- 点表版本：整份 jsonb。published 之后内容不可改（触发器兜底）；改 = 新版本。
 CREATE TABLE IF NOT EXISTS model_profile (
     id           bigserial PRIMARY KEY,
     model_id     bigint NOT NULL REFERENCES device_model(id) ON DELETE RESTRICT,
-    version      int NOT NULL CHECK (version >= 1),
-    driver       text NOT NULL,
+    variant_id   bigint NOT NULL,
+    version      int NOT NULL CHECK (version >= 1),   -- 每个用法各自从 1 递增
+    transport    text NOT NULL CHECK (transport IN ('modbus', 'lorawan', 'miot')),
     content      jsonb NOT NULL,
     content_hash text NOT NULL DEFAULT '',
     status       text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'published', 'retired')),
@@ -61,7 +90,8 @@ CREATE TABLE IF NOT EXISTS model_profile (
     created_at   timestamptz NOT NULL DEFAULT now(),
     published_by bigint REFERENCES users(id),
     published_at timestamptz,
-    UNIQUE (model_id, version)
+    UNIQUE (variant_id, version),
+    FOREIGN KEY (variant_id, model_id) REFERENCES model_variant (id, model_id) ON DELETE RESTRICT
 );
 
 -- ---------- 触发器 ----------
@@ -107,8 +137,8 @@ BEGIN
         RETURN OLD;
     END IF;
     IF TG_OP = 'UPDATE' THEN
-        IF OLD.status <> 'draft' AND (NEW.content IS DISTINCT FROM OLD.content OR NEW.driver IS DISTINCT FROM OLD.driver
-                OR NEW.version <> OLD.version OR NEW.model_id <> OLD.model_id) THEN
+        IF OLD.status <> 'draft' AND (NEW.content IS DISTINCT FROM OLD.content OR NEW.transport IS DISTINCT FROM OLD.transport
+                OR NEW.version <> OLD.version OR NEW.model_id <> OLD.model_id OR NEW.variant_id <> OLD.variant_id) THEN
             RAISE EXCEPTION '点表版本 % v% 已发布，内容不能改（改 = 新版本）', OLD.model_id, OLD.version USING ERRCODE = 'check_violation';
         END IF;
         IF NEW.status <> OLD.status AND NOT ((OLD.status = 'draft' AND NEW.status IN ('published', 'retired'))
@@ -152,6 +182,7 @@ INSERT INTO device_brand (code, name, aliases) VALUES
     ('unregistered', '未登记',           '{}')
 ON CONFLICT (code) DO NOTHING;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON device_category, device_brand, device_model TO newco_api;
-GRANT SELECT, INSERT, UPDATE ON model_profile TO newco_api;   -- 不给 DELETE：草稿也不删（留痕）
-GRANT USAGE ON SEQUENCE device_brand_id_seq, device_model_id_seq, model_profile_id_seq TO newco_api;
+GRANT SELECT, INSERT, UPDATE, DELETE ON device_category, device_brand TO newco_api;   -- 未被引用的类别 / 品牌可删
+GRANT SELECT, INSERT, UPDATE ON device_model, model_variant, model_profile TO newco_api;   -- 不给 DELETE：只停用不删（留痕）
+REVOKE DELETE ON device_model, model_variant, model_profile FROM newco_api;
+GRANT USAGE ON SEQUENCE device_brand_id_seq, device_model_id_seq, model_variant_id_seq, model_profile_id_seq TO newco_api;
