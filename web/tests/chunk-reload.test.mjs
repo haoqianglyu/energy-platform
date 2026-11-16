@@ -56,6 +56,8 @@ test('hash 路由（/admin.html#/x）：只改 # 不会重载 → 改地址后�
   assert.deepEqual(went, ['/admin.html#/devices', 'RELOAD'])
 })
 
+const EV = { payload: new TypeError('Failed to fetch dynamically imported module: https://a.test/assets/echarts-abc.js') }
+
 test('页面内懒加载（vite:preloadError）：原地整页刷新，10 s 内只一次；路由已认领时不再刷新', () => {
   const data = new Map(), went = [], ls = {}
   let clock = 50000, handler
@@ -63,13 +65,13 @@ test('页面内懒加载（vite:preloadError）：原地整页刷新，10 s 内�
   installChunkReload({ onError: (f) => { handler = f }, resolve: (p) => ({ href: p }) },
     { target, defer: (f) => f(), now: () => clock, storage: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) },
       location: { href: 'https://a.test/', assign: (u) => went.push(u), reload: () => went.push('RELOAD') } })
-  ls['vite:preloadError']({})
+  ls['vite:preloadError'](EV)
   assert.deepEqual(went, ['RELOAD'])
-  clock += 3000; ls['vite:preloadError']({})
+  clock += 3000; ls['vite:preloadError'](EV)
   assert.deepEqual(went, ['RELOAD'])
   clock += 20000
   handler(new TypeError('Failed to fetch dynamically imported module: x'), { fullPath: '/logs' }, { name: 'home' })
-  ls['vite:preloadError']({})   // 同一次失败的路由分包：路由先认领，这里不再原地刷新
+  ls['vite:preloadError'](EV)   // 同一次失败的路由分包：路由先认领，这里不再原地刷新
   assert.deepEqual(went, ['RELOAD', '/logs'])
 })
 
@@ -77,6 +79,25 @@ test('vite:preloadError：存储不可用时不刷新（防无限刷新）', () 
   const went = [], ls = {}
   const bad = { getItem: () => { throw new Error('x') }, setItem: () => { throw new Error('x') } }
   installChunkReload({ onError: () => {} }, { target: { addEventListener: (n, f) => { ls[n] = f } }, defer: (f) => f(), storage: bad, location: { href: 'https://a.test/', reload: () => went.push('RELOAD') } })
-  ls['vite:preloadError']({})
+  ls['vite:preloadError'](EV)
   assert.deepEqual(went, [])
+})
+
+test('vite:preloadError：真实时序（事件先派发 → router.onError → 定时器），非分包错误不管，同一分包失败只刷一次', () => {
+  const data = new Map(), went = [], ls = {}, q = []
+  let clock = 1e6, handler
+  installChunkReload({ onError: (f) => { handler = f }, resolve: (p) => ({ href: p }) },
+    { target: { addEventListener: (n, f) => { ls[n] = f } }, defer: (f) => q.push(f), now: () => clock,
+      storage: { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v) },
+      location: { href: 'https://a.test/', assign: (u) => went.push(u), reload: () => went.push('RELOAD') } })
+  const flush = () => { while (q.length) q.shift()() }
+  ls['vite:preloadError']({ payload: new ReferenceError('x is not defined') }); flush()
+  assert.deepEqual(went, [])                                   // 模块执行异常：不刷新
+  ls['vite:preloadError'](EV); handler(EV.payload, { fullPath: '/logs' }, { name: 'home' }); flush()
+  assert.deepEqual(went, ['/logs'])                            // 路由分包：路由先认领，只跳一次
+  clock += 20000; data.delete('newco.chunkReloadAt')
+  ls['vite:preloadError'](EV); flush()
+  assert.deepEqual(went, ['/logs', 'RELOAD'])                  // 页面内懒加载：原地刷新
+  clock += 60000; ls['vite:preloadError'](EV); flush()
+  assert.deepEqual(went, ['/logs', 'RELOAD'])                  // 刷新后同一分包还失败：不再刷（防慢失败无限刷新）
 })
