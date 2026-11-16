@@ -72,7 +72,7 @@ const LIB = dashboardUrl('/library')
           <template v-for="t in filtered" v-else :key="t.name">
             <TableRow class="cursor-pointer" :data-testid="`model-row-${t.name}`" :aria-expanded="open.has(t.name)" @click="toggle(t.name)">
               <TableCell class="pr-0"><ChevronRight class="size-4 text-muted-foreground transition-transform duration-150" :class="open.has(t.name) && 'rotate-90'" /></TableCell>
-              <TableCell class="whitespace-normal"><div class="font-medium">{{ t.label }}</div><div class="font-mono text-xs text-muted-foreground">{{ t.name }}<span class="font-sans sm:hidden"> · {{ typeName(t.type) }}</span></div></TableCell>
+              <TableCell class="whitespace-normal"><div class="font-medium">{{ t.label }}</div><div class="text-xs text-muted-foreground sm:hidden">{{ typeName(t.type) }}</div></TableCell>
               <TableCell class="hidden whitespace-nowrap sm:table-cell">{{ typeName(t.type) }}</TableCell>
               <TableCell class="hidden whitespace-nowrap md:table-cell"><span v-if="t.model" class="font-mono text-xs">{{ t.model }}</span><span v-else class="text-muted-foreground">由宿主模型画</span></TableCell>
               <TableCell class="text-right whitespace-nowrap tabular-nums">{{ t.pts.length || '—' }}</TableCell>
