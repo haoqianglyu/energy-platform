@@ -98,7 +98,12 @@ watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], asyn
   if (list.atLatest || stationId.value == null) return
   try { const t = await topStarted(); if (my === tgen) baseTop = t } catch { /* 下次变化再取 */ }
 })
-watch(stationId, () => { dgen++; selId.value = null; detail.value = null; list.first() })
+// 站点从 null 变成第一个值是 store 初始化（页面挂载后 getStations 才回来），不是换站：保留 ?id= 深链的选中，只补拉列表。
+// 之前一律清选中，?id=42 打开后被清掉、fetch 又自动选第一条，地址栏变成 id=1
+watch(stationId, (v, old) => {
+  if (old == null) { list.first(); return }
+  dgen++; selId.value = null; detail.value = null; list.first()
+})
 watch(selId, (id) => {
   loadDetail()
   // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条。
