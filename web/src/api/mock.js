@@ -1,5 +1,6 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
+import { assetsApi } from './mockAssets.js'
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
 // 储气罐压力呈 0.65–0.75 MPa 锯齿。按 1 s 步长推演，用墙钟时间驱动，刷新页面后曲线连续（种子固定）。
@@ -468,6 +469,7 @@ export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
+  { const r = assetsApi(method, p, q, body, me, adminDb.agents); if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'

@@ -11,14 +11,14 @@ test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
   assert.deepEqual(titles(m), NAV.map((i) => i.title))
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '型号库', '平台设置'])
+  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '设备库', '型号库', '平台设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
 test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备 / 网关 / 型号库 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '型号库', '操作日志'])
+  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备库', '设备台账', '网关状态', '型号库', '操作日志'])
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['项目', '用户与权限'])
+  assert.deepEqual(writable(m), ['项目', '用户与权限', '设备库'])
   assert.equal(scopeLabel(m), '示例代理商（无锡）')
 })
 test('租户管理员：用户与权限可写（11-15 二改），其余只读', () => {

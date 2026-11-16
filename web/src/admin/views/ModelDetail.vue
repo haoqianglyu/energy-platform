@@ -4,7 +4,8 @@
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban } from '@lucide/vue'
+import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban, Pencil, Lock } from '@lucide/vue'
+import Combobox from '@/components/form/Combobox.vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -49,6 +50,23 @@ const pollText = computed(() => (c.value.polls || []).map((p) => `FC${String(p.f
 const byteOrder = computed(() => { const b = c.value.byte_order; return !b ? '' : typeof b === 'string' ? b : `字 ${b.word === 'big' ? '高前' : '低前'} / 字节 ${b.byte === 'big' ? '高前' : '低前'}` })
 const dur = (s) => (s == null ? '—' : s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`)
 const when = (t) => (t ? new Date(t).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '')
+
+// ---------- 编辑型号（第 2 段遗留：建好后没有编辑入口）。有发布过的点表后类别 / 品牌 / 型号号锁定。暂定，按 Fable ----------
+const me_ = reactive({ open: false, busy: false, err: '', f: {}, cats: [], brands: [] })
+async function openEdit() {
+  const m = d.value.model
+  Object.assign(me_, { open: true, busy: false, err: '', f: { category_code: m.category_code, brand_id: m.brand_id, model_no: m.model_no, name: m.name || '', verify: m.verify, status: m.status, twin_template: m.twin_template || '', note: m.note || '' } })
+  const [c, b] = await Promise.all([api.modelCategories(), api.modelBrands()]); me_.cats = c; me_.brands = b
+}
+const editCats = computed(() => me_.cats.filter((c) => c.status === 'active' || c.code === me_.f.category_code).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
+const editBrands = computed(() => me_.brands.filter((b) => b.status === 'active' || b.id === me_.f.brand_id).map((b) => ({ value: b.id, label: b.name, hint: b.code })))
+async function saveEdit() {
+  me_.busy = true; me_.err = ''
+  const m = d.value.model, f = me_.f, n = { ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template.trim() || null, note: f.note.trim() }
+  const diff = Object.fromEntries(Object.entries(n).filter(([k, v]) => v !== (m[k] ?? (k === 'twin_template' ? null : ''))))
+  try { if (Object.keys(diff).length) await api.updateModel(m.id, diff); me_.open = false; toast.success('型号已保存'); await load(true) } catch (e) { me_.err = errText(e) } finally { me_.busy = false }
+}
+const ST_HINT = { draft: '草稿不能用来录入设备。', active: '启用后可以录入这个型号的设备。', retired: '停产后不能再录入这个型号的新设备，已登记、已装上的不受影响。' }
 
 // ---------- 新增用法 ----------
 const vd = reactive({ open: false, busy: false, err: '', f: {} })
@@ -113,6 +131,7 @@ const field = 'flex flex-col gap-1.5'
           </div>
           <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
         </div>
+        <Button v-if="rw" variant="outline" data-testid="model-edit" @click="openEdit"><Pencil />编辑型号</Button>
       </div>
       <dl class="grid max-w-3xl grid-cols-[6rem_1fr] gap-x-4 gap-y-2 text-sm">
         <dt class="text-muted-foreground">核实方式</dt><dd>{{ VERIFY[d.model.verify] || d.model.verify }}</dd>
@@ -183,7 +202,15 @@ const field = 'flex flex-col gap-1.5'
               <h4 id="pt-h" class="text-sm font-semibold">点表 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.points || []).length }} 个测点</span></h4>
               <p class="text-xs text-muted-foreground"><template v-if="pollText.length">轮询 {{ pollText.join('；') }}</template><template v-if="byteOrder">。{{ byteOrder }}</template><template v-if="c.decoder">{{ pollText.length ? '。' : '' }}解码器 <span class="font-mono">{{ c.decoder }}</span></template></p>
             </div>
-            <div class="overflow-x-auto rounded-lg border">
+            <ul class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="points-cards">
+              <li v-for="(p, i) in c.points || []" :key="i" class="flex flex-col gap-1 px-4 py-3 text-sm">
+                <div class="flex items-baseline justify-between gap-3"><span class="font-mono text-xs">{{ p.key }}</span><span class="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{{ isLora ? p.field : `${hex(p.addr)} · ${p.type}` }}</span></div>
+                <div class="text-xs" :class="keyLabel(p.key) ? 'text-muted-foreground' : 'text-destructive'">{{ keyLabel(p.key) || '不在标准测点字典里' }}</div>
+                <div class="flex flex-wrap gap-x-3 text-xs tabular-nums"><span v-if="scaleText(p)">{{ scaleText(p) }}</span><span v-if="p.unit">{{ p.unit }}</span><span v-if="Array.isArray(p.range)" class="text-muted-foreground">量程 {{ p.range.join(' – ') }}</span></div>
+                <div v-if="p.note" class="text-xs text-muted-foreground">{{ p.note }}</div>
+              </li>
+            </ul>
+            <div class="hidden overflow-x-auto rounded-lg border md:block">
               <Table data-testid="points">
                 <TableHeader><TableRow>
                   <TableHead class="min-w-40">测点</TableHead><TableHead>{{ isLora ? '字段' : '地址' }}</TableHead><TableHead v-if="!isLora">类型</TableHead><TableHead>换算</TableHead><TableHead>单位</TableHead><TableHead class="hidden md:table-cell">量程</TableHead><TableHead class="hidden lg:table-cell">备注</TableHead>
@@ -277,6 +304,27 @@ const field = 'flex flex-col gap-1.5'
         <p v-if="act.err" class="text-sm text-destructive" role="alert">{{ act.err }}</p>
         <DialogFooter><Button variant="outline" @click="act.open = false">{{ act.problems.length ? '关闭' : '取消' }}</Button>
           <Button v-if="!act.problems.length" :variant="act.kind === 'publish' ? 'default' : 'destructive'" :disabled="act.busy" data-testid="act-confirm" @click="doAct">{{ act.busy ? '处理中…' : ACT[act.kind]?.[0] }}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog :open="me_.open" :modal="false" @update:open="(o) => !me_.busy && (me_.open = o)">
+      <DialogContent class="sm:max-w-lg" data-testid="model-edit-dialog">
+        <DialogHeader><DialogTitle>编辑型号</DialogTitle><DialogDescription>改名称、核实方式、状态、3D 图元和备注。</DialogDescription></DialogHeader>
+        <p v-if="d?.model.locked" class="flex items-start gap-1.5 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="edit-locked"><Lock class="mt-0.5 size-3 shrink-0" />已经发布过点表：类别、品牌、型号号不能再改（已登记的设备钉在它们上面）。</p>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-cat">类别</label><Combobox id="me-cat" v-model="me_.f.category_code" :options="editCats" :disabled="d?.model.locked" search-placeholder="搜索类别…" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-brand">品牌</label><Combobox id="me-brand" v-model="me_.f.brand_id" :options="editBrands" :disabled="d?.model.locked" search-placeholder="搜索品牌…" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-no">型号号</label><Input id="me-no" v-model="me_.f.model_no" maxlength="80" class="font-mono" :disabled="d?.model.locked" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-name">名称</label><Input id="me-name" v-model="me_.f.name" maxlength="80" data-testid="me-name" /></div>
+          <div class="flex flex-col gap-1.5 sm:col-span-2"><span class="text-sm font-medium">状态</span>
+            <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in MODEL_STATUS" :key="v" type="button" role="radio" :aria-checked="me_.f.status === v" :class="segBtn(me_.f.status === v)" :data-testid="`me-st-${v}`" @click="me_.f.status = v">{{ t }}</button></div>
+            <p class="text-xs" :class="me_.f.status === 'retired' ? 'text-[var(--ui-warning)]' : 'text-muted-foreground'">{{ ST_HINT[me_.f.status] }}</p></div>
+          <div class="flex flex-col gap-1.5 sm:col-span-2"><span class="text-sm font-medium">核实方式</span>
+            <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in VERIFY" :key="v" type="button" role="radio" :aria-checked="me_.f.verify === v" :class="segBtn(me_.f.verify === v)" @click="me_.f.verify = v">{{ t }}</button></div></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-twin">3D 图元模板</label><Input id="me-twin" v-model="me_.f.twin_template" maxlength="60" class="font-mono" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-note">备注</label><Input id="me-note" v-model="me_.f.note" maxlength="500" /></div>
+        </div>
+        <p v-if="me_.err" class="text-sm text-destructive" role="alert">{{ me_.err }}</p>
+        <DialogFooter><Button variant="outline" @click="me_.open = false">取消</Button><Button :disabled="!me_.f.model_no?.trim() || me_.busy" data-testid="me-save" @click="saveEdit">{{ me_.busy ? '保存中…' : '保存' }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>

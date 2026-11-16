@@ -11,6 +11,7 @@ export const NAV_GROUPS = [
     { name: 'users', path: '/users', title: '用户与权限', icon: 'users', cap: 'users', desc: '账号、角色与可见范围。', action: '新建账号' },
   ] },
   { label: '设备', items: [
+    { name: 'registry', path: '/registry', title: '设备库', icon: 'package', cap: 'registry', desc: '按 SN 登记的每一台实物：录入、导入、分配给代理商、报修和报废。只有登记过的设备才能配进项目。', action: '录入设备' },
     { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。' },
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
     { name: 'models', path: '/models', title: '型号库', icon: 'box', cap: 'models', desc: '设备类别、品牌、型号与点表版本；录入设备时按 类别 → 品牌 → 型号 选。' },

@@ -20,11 +20,13 @@ const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
 const Models = () => import('./views/Models.vue')
 const ModelDetail = () => import('./views/ModelDetail.vue')
+const Registry = () => import('./views/Registry.vue')
+const AssetDetail = () => import('./views/AssetDetail.vue')
 const Logs = () => import('./views/Logs.vue')
 const Settings = () => import('./views/Settings.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 
-const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings }
+const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, registry: Registry, logs: Logs, settings: Settings }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -43,6 +45,7 @@ export const router = createRouter({
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       // 我的账号：从用户菜单进入，不在侧栏
+      { path: 'registry/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '设备详情', cap: 'registry', nav: NAV.find((n) => n.name === 'registry') } },
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },
     { path: '/:p(.*)*', redirect: '/' },
