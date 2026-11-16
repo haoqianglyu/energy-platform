@@ -1,6 +1,8 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
 import { assetsApi } from './mockAssets.js'
+import { mockList, MockListError } from '../lib/listing.js'
+const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
 // 储气罐压力呈 0.65–0.75 MPa 锯齿。按 1 s 步长推演，用墙钟时间驱动，刷新页面后曲线连续（种子固定）。
@@ -918,7 +920,11 @@ function seg17Api(method, p, q, body, me, platform, mine) {
       adminAudit('audit.export', 'audit', '', null, { rows: items.length }, me)
       return { status: 200, json: {}, text: '﻿' + [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\n') }
     }
-    const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)
+    if (!q.get('page')) {   // 游标分页（P3）：不带 page 的请求按 cursor / anchor / sort / with_total 走
+      try { return { status: 200, json: mockList(items.map(view), Object.fromEntries(q), AUDIT_LIST) } }
+      catch (e) { if (e instanceof MockListError) return err(400, { code: e.code, message: e.message }); throw e }
+    }
+    const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)   // 旧式 page（已废弃）
     return { status: 200, json: { items: items.slice((page - 1) * size, page * size).map(view), total: items.length, page, page_size: size } }
   }
   return null

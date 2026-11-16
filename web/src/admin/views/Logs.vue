@@ -42,7 +42,9 @@ const params = computed(() => ({ ...span.value, category: f.value.category || nu
   station_id: f.value.project || null, agent_id: scope.value === 'platform' ? f.value.agent || null : null }))
 watch(f, (v) => {
   const q = Object.fromEntries(Object.entries(v).filter(([k, x]) => x && !(k === 'range' && x === '30d') && !(['from', 'to'].includes(k) && v.range !== 'custom')))
-  router.replace({ query: q })
+  // 列表自己的地址栏参数（sort / anchor / page_size，useServerList 写）保留，不被筛选覆盖
+  const keep = Object.fromEntries(Object.entries(route.query).filter(([k]) => ['sort', 'anchor', 'page_size'].includes(k)))
+  router.replace({ query: { ...keep, ...q } })
 }, { deep: true })
 // 地址栏 → 筛选：同一路由内改 query（前进后退、点站内链接）时控件、请求和导出跟着变
 watch(() => route.query, (q) => {
@@ -119,6 +121,6 @@ async function doExport() {
       </div>
     </div>
 
-    <AuditTable full :page-size="20" :params="params" :station-names="stationNames" :show-ip="inner" @loaded="(d) => (total = d.total)" />
+    <AuditTable full url :page-size="20" :params="params" :station-names="stationNames" :show-ip="inner" @loaded="(d) => (total = d.total)" />
   </div>
 </template>

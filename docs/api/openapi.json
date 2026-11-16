@@ -684,12 +684,24 @@
             "title": "Device Id"
           },
           "events": {
-            "description": "履历，新的在前",
+            "description": "最近 20 条履历，新的在前",
             "items": {
               "$ref": "#/components/schemas/EventOut"
             },
             "title": "Events",
             "type": "array"
+          },
+          "events_next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "更早的履历：把它作为 cursor 传给 GET /api/admin/assets/{id}/events；null = 没有更多",
+            "title": "Events Next Cursor"
           },
           "gateway_id": {
             "anyOf": [
@@ -841,7 +853,8 @@
           "note",
           "created_at",
           "updated_at",
-          "events"
+          "events",
+          "events_next_cursor"
         ],
         "title": "AssetDetailOut",
         "type": "object"
@@ -1929,6 +1942,59 @@
           "detail"
         ],
         "title": "EventOut",
+        "type": "object"
+      },
+      "EventPageOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "action": "allocate",
+                "actor": "平台管理员",
+                "agent_id": 2,
+                "at": "2026-11-16T10:05:00+08:00",
+                "detail": {},
+                "from_status": "in_stock",
+                "id": 31,
+                "to_status": "allocated"
+              }
+            ],
+            "page_size": 20
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页履历",
+            "items": {
+              "$ref": "#/components/schemas/EventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一页游标，原样传回；null = 没有下一页",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page_size",
+          "next_cursor"
+        ],
+        "title": "EventPageOut",
         "type": "object"
       },
       "FeedbackBody": {
@@ -3454,6 +3520,126 @@
           "ends_on"
         ],
         "title": "RenewBody",
+        "type": "object"
+      },
+      "ReportIndexItem": {
+        "properties": {
+          "attention": {
+            "description": "待关注条数（待改进 + 提示）",
+            "title": "Attention",
+            "type": "integer"
+          },
+          "date": {
+            "description": "报告日期 YYYY-MM-DD（站本地）",
+            "title": "Date",
+            "type": "string"
+          },
+          "findings": {
+            "description": "发现条数",
+            "title": "Findings",
+            "type": "integer"
+          },
+          "id": {
+            "description": "日报 id（agent_insight.id）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "description": "ok / failed / stale_data / skipped",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "date",
+          "status",
+          "findings",
+          "attention"
+        ],
+        "title": "ReportIndexItem",
+        "type": "object"
+      },
+      "ReportPageOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "attention": 1,
+                "date": "2026-11-15",
+                "findings": 4,
+                "id": 812,
+                "status": "ok"
+              }
+            ],
+            "next_cursor": "eyJ2IjoxLC4uLn0",
+            "page_size": 20,
+            "site": "st-lab-01"
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页日报目录，同一天重跑过的只取最新一份",
+            "items": {
+              "$ref": "#/components/schemas/ReportIndexItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一页游标，原样传回；null = 没有下一页",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "site": {
+            "description": "站 code",
+            "title": "Site",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在 with_total=1 时出现；封顶 10000",
+            "title": "Total"
+          },
+          "total_capped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在 with_total=1 时出现；true = 实际超过 10000 份",
+            "title": "Total Capped"
+          }
+        },
+        "required": [
+          "site",
+          "items",
+          "page_size",
+          "next_cursor"
+        ],
+        "title": "ReportPageOut",
         "type": "object"
       },
       "ResetBody": {
@@ -5068,7 +5254,7 @@
     },
     "/api/admin/assets/{asset_id}": {
       "get": {
-        "description": "一台设备的档案和履历（只追加，新的在前）。范围同列表；范围外的按不存在处理。",
+        "description": "一台设备的档案和最近 20 条履历（只追加，新的在前）；更早的用 events_next_cursor 翻 /events。范围同列表；范围外的按不存在处理。",
         "operationId": "asset_detail",
         "parameters": [
           {
@@ -5108,6 +5294,137 @@
           }
         },
         "summary": "设备详情与履历",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/{asset_id}/events": {
+      "get": {
+        "description": "一台设备的履历，游标分页（列表分页规范 §3），不给 total。范围和字段裁剪同设备详情。",
+        "operationId": "asset_events",
+        "parameters": [
+          {
+            "description": "资产 id",
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "description": "资产 id",
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "-at（默认，新的在前）/ at（最早在前）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-at（默认，新的在前）/ at（最早在前）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应（或设备详情 events_next_cursor）原样传回",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应（或设备详情 events_next_cursor）原样传回",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+              "title": "Anchor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "sort / cursor / anchor 不合法"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在或不在你的范围内"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "设备履历（游标分页）",
         "tags": [
           "设备库"
         ],
@@ -5339,7 +5656,7 @@
     },
     "/api/admin/audit": {
       "get": {
-        "description": "范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。",
+        "description": "范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。\n游标分页（列表分页规范 §3）：响应 {items, page_size, next_cursor}，with_total=1 加 total / total_capped。\n兼容：不带 cursor / anchor / with_total 的请求另返回精确 total 和 page；带 page（>1，已废弃）且不带 cursor / anchor 时走 offset 分页，不给 next_cursor。",
         "operationId": "audit_list",
         "parameters": [
           {
@@ -5533,23 +5850,103 @@
             }
           },
           {
+            "description": "-at（默认，时间倒序）/ at（时间正序）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-at（默认，时间倒序）/ at（时间正序）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应的 next_cursor 原样传回",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应的 next_cursor 原样传回",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+              "title": "Anchor"
+            }
+          },
+          {
+            "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+              "title": "With Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "已废弃：页码（offset 分页）。改用 cursor",
             "in": "query",
             "name": "page",
             "required": false,
             "schema": {
-              "default": 1,
-              "maximum": 10000,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "已废弃：页码（offset 分页）。改用 cursor",
+              "title": "Page"
             }
           },
           {
+            "description": "每页条数，默认 20，上限 100（超过按 100）",
             "in": "query",
             "name": "page_size",
             "required": false,
             "schema": {
-              "default": 50,
+              "default": 20,
+              "description": "每页条数，默认 20，上限 100（超过按 100）",
               "maximum": 200,
               "minimum": 1,
               "title": "Page Size",
@@ -9434,6 +9831,7 @@
     },
     "/api/sites/{site}/ai/patrols": {
       "get": {
+        "description": "只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。\n带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。",
         "operationId": "ai_patrols",
         "parameters": [
           {
@@ -9462,6 +9860,124 @@
               "description": "YYYY-MM-DD，站本地日期，缺省今天",
               "title": "Date"
             }
+          },
+          {
+            "description": "游标模式：-created_at（默认，新的在前）/ created_at（最早在前）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "游标模式：-created_at（默认，新的在前）/ created_at（最早在前）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "游标模式：[since, until) 时间范围，ISO 8601 或 YYYY-MM-DD",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "游标模式：[since, until) 时间范围，ISO 8601 或 YYYY-MM-DD",
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "description": "不透明游标，原样传回 next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，原样传回 next_cursor",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "1 = 返回 total（封顶 10000）",
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 返回 total（封顶 10000）",
+              "title": "With Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "跳到日期，和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期，和 cursor 互斥",
+              "title": "Anchor"
+            }
           }
         ],
         "responses": {
@@ -9487,6 +10003,155 @@
         "tags": [
           "AI 巡检与运行记录"
         ]
+      }
+    },
+    "/api/sites/{site}/ai/reports": {
+      "get": {
+        "description": "日报目录，游标分页（列表分页规范 §3）。每行 {id, date, status, findings, attention}，同 /ai/daily 的 index；\n取某一份的正文用 /ai/daily?date=。",
+        "operationId": "ai_reports",
+        "parameters": [
+          {
+            "description": "站 code 或 id",
+            "in": "path",
+            "name": "site",
+            "required": true,
+            "schema": {
+              "description": "站 code 或 id",
+              "title": "Site",
+              "type": "string"
+            }
+          },
+          {
+            "description": "-date（默认，新的在前）/ date（最早在前）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-date（默认，新的在前）/ date（最早在前）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "不透明游标，原样传回 next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，原样传回 next_cursor",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "1 = 返回 total（封顶 10000）",
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 返回 total（封顶 10000）",
+              "title": "With Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "跳到日期（报告日期），和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期（报告日期），和 cursor 互斥",
+              "title": "Anchor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "sort / cursor / anchor 不合法"
+          },
+          "401": {
+            "$ref": "#/components/responses/NotAuthenticated"
+          },
+          "402": {
+            "description": "年费许可已停（license_suspended）"
+          },
+          "403": {
+            "description": "没有该站权限"
+          },
+          "404": {
+            "description": "站不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "日报目录（游标分页）",
+        "tags": [
+          "AI 巡检与运行记录"
+        ],
+        "x-permission": {
+          "kind": "station",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；只能访问自己有权限的站（以实际授权为准）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/stations": {

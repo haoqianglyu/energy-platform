@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
     ip              text NOT NULL DEFAULT '',
     result          text NOT NULL DEFAULT 'ok' CHECK (result IN ('ok', 'failed', 'denied'))
 );
-CREATE INDEX IF NOT EXISTS audit_log_at_idx ON audit_log (at DESC);
+-- audit_log_at_idx 已由 99t 的 audit_log_at_id_idx (at DESC, id DESC) 替换，这里不再建
 CREATE INDEX IF NOT EXISTS audit_log_agent_idx ON audit_log (agent_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_actor_agent_idx ON audit_log (actor_agent_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_target_idx ON audit_log (target_type, target_id, at DESC);

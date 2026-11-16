@@ -57,7 +57,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import auth, authz, dedup, license
+from . import auth, authz, dedup, license, listing
 from . import audit as audit_labels
 from .audit import audit
 
@@ -488,6 +488,14 @@ def customer_view(it: dict) -> dict:
     return it
 
 
+AUDIT_SORTS: listing.Sorts = {
+    "-at": (listing.SortKey("l.at", True, "time"), listing.SortKey("l.id", True)),
+    "at": (listing.SortKey("l.at", False, "time"), listing.SortKey("l.id", False)),
+}
+AUDIT_COLS = ("l.id, l.at, l.actor_id, l.actor_login, l.actor_role, l.actor_agent_id, l.action, "
+              "l.target_type, l.target_id, l.agent_id, l.station_id, l.tenant_id, l.detail, l.ip, l.result")
+
+
 @router.get("/api/admin/audit", tags=[T.AUDIT])
 def audit_list(request: Request,
                agent_id: int | None = Query(None, description="关联代理商（对象所属或操作人所属）"),
@@ -500,21 +508,41 @@ def audit_list(request: Request,
                category: str | None = Query(None, max_length=20, description="类别（AUDIT_CATEGORIES）"),
                result: str | None = Query(None, max_length=10, description="ok / fail"),
                actor: str | None = Query(None, max_length=40, description="操作人登录名（包含，不分大小写）"),
-               page: int = Query(1, ge=1, le=10_000), page_size: int = Query(50, ge=1, le=200)):
-    """范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。"""
+               sort: str | None = Query(None, description="-at（默认，时间倒序）/ at（时间正序）"),
+               cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，取上一次响应的 next_cursor 原样传回"),
+               anchor: str | None = Query(None, max_length=40, description="跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥"),
+               with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）和 total_capped；只在第一页带"),
+               page: int | None = Query(None, ge=1, le=10_000, deprecated=True,
+                                        description="已废弃：页码（offset 分页）。改用 cursor"),
+               page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=200, description="每页条数，默认 20，上限 100（超过按 100）")):
+    """范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。
+    游标分页（列表分页规范 §3）：响应 {items, page_size, next_cursor}，with_total=1 加 total / total_capped。
+    兼容：不带 cursor / anchor / with_total 的请求另返回精确 total 和 page；带 page（>1，已废弃）且不带 cursor / anchor 时走 offset 分页，不给 next_cursor。"""
+    page_size = min(page_size, listing.PAGE_SIZE_MAX)
+    s = listing.parse_sort(sort, AUDIT_SORTS, "-at")
+    keys = AUDIT_SORTS[s]
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         where, args, strip, full = _audit_where(P, mine=mine, agent_id=agent_id, target_type=target_type, target_id=target_id,
                                                 station_id=station_id, action=action, since=since, until=until,
                                                 category=category, result=result, actor=actor)
-        total = c.execute(f"SELECT count(*) FROM audit_log l {where}", args).fetchone()[0]
-        rows = c.execute(f"SELECT l.id, l.at, l.actor_id, l.actor_login, l.actor_role, l.actor_agent_id, l.action, "
-                         f"l.target_type, l.target_id, l.agent_id, l.station_id, l.tenant_id, l.detail, l.ip, l.result, {full} "
-                         f"FROM audit_log l {where} ORDER BY l.at DESC, l.id DESC LIMIT %(lim)s OFFSET %(off)s",
-                         {**args, "lim": page_size, "off": (page - 1) * page_size}).fetchall()
-    keys = ("id", "at", "actor_id", "actor_login", "actor_role", "actor_agent_id", "action", "target_type", "target_id",
-            "agent_id", "station_id", "tenant_id", "detail", "ip", "result", "_full")
-    items = [dict(zip(keys, r)) for r in rows]
+        cond = where[len("WHERE "):] if where else None
+        cols = f"{AUDIT_COLS}, {full}"
+        legacy = not cursor and not anchor and not with_total
+        if legacy and page and page > 1:
+            total = c.execute(f"SELECT count(*) FROM audit_log l {where}", args).fetchone()[0]
+            rows = c.execute(f"SELECT {cols} FROM audit_log l {where} ORDER BY {listing.order_by(keys)} "
+                             "LIMIT %(lim)s OFFSET %(off)s", {**args, "lim": page_size, "off": (page - 1) * page_size}).fetchall()
+            out = {"items": rows, "page_size": page_size, "next_cursor": None, "total": total, "page": page}
+        else:
+            out = listing.fetch_cursor(c, cols=cols, from_sql="audit_log l", conds=[cond], args=args, sort=s, keys=keys,
+                                       params=listing.CursorParams(cursor, page_size, with_total, anchor))
+            if legacy:
+                out["total"] = c.execute(f"SELECT count(*) FROM audit_log l {where}", args).fetchone()[0]
+                out["page"] = 1
+    names = ("id", "at", "actor_id", "actor_login", "actor_role", "actor_agent_id", "action", "target_type", "target_id",
+             "agent_id", "station_id", "tenant_id", "detail", "ip", "result", "_full")
+    items = [dict(zip(names, r)) for r in out["items"]]
     for it in items:
         it["at"] = _iso(it["at"])
         it["action_name"] = audit_labels.action_name(it["action"])
@@ -522,7 +550,8 @@ def audit_list(request: Request,
             _hide_note(it["detail"])
         if not it.pop("_full"):
             customer_view(it)
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    out["items"] = items
+    return out
 
 
 EXPORT_MAX_ROWS = 5000

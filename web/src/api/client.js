@@ -128,6 +128,8 @@ const sp = (site) => `/sites/${encodeURIComponent(site)}/ai`
 export const getAiLatest = (site) => request(`${sp(site)}/latest`, { timeoutMs: 8000 })
 /** GET /api/sites/{site}/ai/daily?date= → {report, index} */
 export const getAiDaily = (site, date) => request(`${sp(site)}/daily?${qs({ date })}`, { timeoutMs: 10000 })
+/** GET /api/sites/{site}/ai/reports?cursor=&anchor=&sort=-date|date&page_size= → {items: [{date, status, findings, attention}], page_size, next_cursor}（游标分页） */
+export const getAiReports = (site, params) => request(`${sp(site)}/reports?${qs(params)}`, { timeoutMs: 10000 })
 /** POST /api/sites/{site}/ai/feedback {insight_id, finding_key, useful}（finding_key "" = 整条） */
 export const postAiFeedback = (site, insightId, findingKey, useful) => request(`${sp(site)}/feedback`, {
   method: 'POST', timeoutMs: 8000, headers: { 'Content-Type': 'application/json' },

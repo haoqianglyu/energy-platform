@@ -61,6 +61,7 @@ export const api = {
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
+  assetEvents: (id, params) => req('GET', `/admin/assets/${id}/events?${qs(params)}`),
   // 设备库（/api/admin/assets*，二期第 3 / 4 段）
   assets: (params = {}) => req('GET', `/admin/assets?${qs(params)}`),
   asset: (id) => req('GET', `/admin/assets/${id}`),

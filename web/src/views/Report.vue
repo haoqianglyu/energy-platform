@@ -5,10 +5,12 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { overview, stationId, stations } from '../store.js'
-import { getAiLatest, getAiDaily, getHistory, getRuns, POINT } from '../api/client.js'
+import { getAiLatest, getAiDaily, getAiReports, getHistory, getRuns, POINT } from '../api/client.js'
 import { dayLabel, startsByHour, groupTimeline, savingText, unverifiedFor, LEVEL_CLS, evText, aiHhmm, cleanEvidence } from '../ai.js'
 import { STATION_TZ } from '../format.js'
 import Planned from './Planned.vue'
+import ListPager from '@/components/list/ListPager.vue'
+import { useServerList } from '@/lib/useServerList.js'
 import AiSpark from '../components/ai/AiSpark.vue'
 import AiText from '../components/ai/AiText.vue'
 import AiRead from '../components/kd/AiRead.vue'
@@ -33,7 +35,11 @@ const ymd = (t) => new Intl.DateTimeFormat('en-CA', { timeZone: STATION_TZ, year
 const today = ref(ymd(Date.now()))
 const rep = computed(() => daily.value?.report || null)
 const date = computed(() => route.query.date || daily.value?.date || rep.value?.date || null)
-const days = computed(() => (daily.value?.index || []).map((it) => dayLabel(it, today.value)))
+// 日报目录：游标分页（GET /ai/reports，报告日期倒序，每页 30 份）；接口出错时退回 /ai/daily 带的最近 30 份 index
+let repSid = null
+const reports = useServerList({ fetch: (p) => (repSid == null ? Promise.resolve({ items: [], next_cursor: null }) : getAiReports(repSid, p)),
+  mode: 'cursor', sort: '-date', pageSize: 30, timeSort: { desc: '-date', asc: 'date' } })
+const days = computed(() => (reports.error ? daily.value?.index || [] : reports.items).map((it) => dayLabel(it, today.value)))
 const stationName = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value)?.name || overview.value?.site?.name || '')
 const isDraft = computed(() => date.value === today.value)
 
@@ -49,6 +55,7 @@ async function load() {
       enabled.value = !!l.enabled
     }
     if (!enabled.value) return
+    if (repSid !== sid) { repSid = sid; reports.latest() }
     const d = await getAiDaily(sid, route.query.date || undefined)
     if (my !== gen) return
     daily.value = d
@@ -197,6 +204,7 @@ onBeforeUnmount(() => {
             <span>{{ d.label }}</span><small class="text-[11px] font-normal text-muted-foreground">{{ d.sub }}</small></button>
         </li>
       </ul>
+      <ListPager :list="reports" embedded class="mt-2" data-testid="report-pager" />
     </aside>
 
     <article class="min-w-0 max-w-[1120px]">

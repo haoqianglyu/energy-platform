@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
-from . import authz
+from . import authz, listing
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -119,7 +119,17 @@ class AssetDetailOut(AssetOut):
     model_config = ConfigDict(json_schema_extra={"examples": [{**_ASSET_EX, "events": [
         {"id": 31, "at": "2026-11-16T10:05:00+08:00", "actor": "平台管理员", "action": "allocate", "from_status": "in_stock",
          "to_status": "allocated", "agent_id": 2, "station_id": None, "detail": {}}]}]})
-    events: list[EventOut] = _F("履历，新的在前")
+    events: list[EventOut] = _F("最近 20 条履历，新的在前")
+    events_next_cursor: str | None = _F("更早的履历：把它作为 cursor 传给 GET /api/admin/assets/{id}/events；null = 没有更多")
+
+
+class EventPageOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [
+        {"id": 31, "at": "2026-11-16T10:05:00+08:00", "actor": "平台管理员", "action": "allocate", "from_status": "in_stock",
+         "to_status": "allocated", "agent_id": 2, "station_id": None, "detail": {}}], "page_size": 20, "next_cursor": None}]})
+    items: list[EventOut] = _F("本页履历")
+    page_size: int = _F("每页条数")
+    next_cursor: str | None = _F("下一页游标，原样传回；null = 没有下一页")
 
 
 class AssetBody(BaseModel):
@@ -343,23 +353,54 @@ def assets_list(request: Request,
     return {"assets": [_row(r) for r in rows], "total": rows[0][-1] if rows else 0}
 
 
+EVENT_SORTS: listing.Sorts = {
+    "-at": (listing.SortKey("e.at", True, "time"), listing.SortKey("e.id", True)),
+    "at": (listing.SortKey("e.at", False, "time"), listing.SortKey("e.id", False)),
+}
+EVENT_COLS = "e.id, e.at, u.display_name, e.action, e.from_status, e.to_status, e.agent_id, e.station_id, e.detail"
+EVENT_FROM = "device_asset_event e LEFT JOIN users u ON u.id = e.actor_id"
+
+
+def _events(c, sc, asset_id: int, sort: str, params: listing.CursorParams) -> dict:
+    """一台设备的履历（游标分页）。代理商只看本代理商名下期间的条目（进来的那条 + 名下期间 + 转走 / 收回的那条）。"""
+    args: dict = {"aid": asset_id}
+    conds = ["e.asset_id = %(aid)s"]
+    if sc.kind != "platform":
+        args["ags"] = list(sc.agent_ids)
+        conds.append("(e.agent_id = ANY(%(ags)s) OR (e.detail->>'prev_agent_id')::bigint = ANY(%(ags)s))")
+    out = listing.fetch_cursor(c, cols=EVENT_COLS, from_sql=EVENT_FROM, conds=conds, args=args, sort=sort,
+                               keys=EVENT_SORTS[sort], params=params)
+    mine = None if sc.kind == "platform" else set(sc.agent_ids)
+    out["items"] = [_ev_row(r, mine) for r in out["items"]]
+    return out
+
+
 @router.get("/api/admin/assets/{asset_id}", tags=[T.ASSETS], response_model=AssetDetailOut, summary="设备详情与履历",
             responses=_errs((404, "设备不存在或不在你的范围内")), openapi_extra=_doc())
 def asset_detail(asset_id: Annotated[int, Path(description="资产 id")], request: Request):
-    """一台设备的档案和履历（只追加，新的在前）。范围同列表；范围外的按不存在处理。"""
+    """一台设备的档案和最近 20 条履历（只追加，新的在前）；更早的用 events_next_cursor 翻 /events。范围同列表；范围外的按不存在处理。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
         a = _get(c, sc, asset_id)
-        cond, args = "", [asset_id]
-        if sc.kind != "platform":   # 代理商只看本代理商名下期间的条目（进来的那条 + 名下期间 + 转走 / 收回的那条）
-            cond, args = (" AND (e.agent_id = ANY(%s) OR (e.detail->>'prev_agent_id')::bigint = ANY(%s))",
-                          [asset_id, list(sc.agent_ids), list(sc.agent_ids)])
-        ev = c.execute("SELECT e.id, e.at, u.display_name, e.action, e.from_status, e.to_status, e.agent_id, e.station_id, e.detail "
-                       "FROM device_asset_event e LEFT JOIN users u ON u.id = e.actor_id WHERE e.asset_id = %s" + cond +
-                       " ORDER BY e.at DESC, e.id DESC LIMIT 200", args).fetchall()
-    mine = None if sc.kind == "platform" else set(sc.agent_ids)
-    a["events"] = [_ev_row(r, mine) for r in ev]
+        ev = _events(c, sc, asset_id, "-at", listing.CursorParams(page_size=20))
+    a["events"], a["events_next_cursor"] = ev["items"], ev["next_cursor"]
     return a
+
+
+@router.get("/api/admin/assets/{asset_id}/events", tags=[T.ASSETS], response_model=EventPageOut, summary="设备履历（游标分页）",
+            responses=_errs((400, "sort / cursor / anchor 不合法"), (404, "设备不存在或不在你的范围内")), openapi_extra=_doc())
+def asset_events(asset_id: Annotated[int, Path(description="资产 id")], request: Request,
+                 sort: str | None = Query(None, description="-at（默认，新的在前）/ at（最早在前）"),
+                 cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，取上一次响应（或设备详情 events_next_cursor）原样传回"),
+                 page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
+                 anchor: str | None = Query(None, max_length=40, description="跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥")):
+    """一台设备的履历，游标分页（列表分页规范 §3），不给 total。范围和字段裁剪同设备详情。"""
+    s = listing.parse_sort(sort, EVENT_SORTS, "-at")
+    with A.pool.connection() as c:
+        sc = _scope(c, request)
+        _get(c, sc, asset_id)
+        out = _events(c, sc, asset_id, s, listing.CursorParams(cursor or None, page_size, False, anchor or None))
+    return out
 
 
 def _ev_row(r, mine: set | None) -> dict:

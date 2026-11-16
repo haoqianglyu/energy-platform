@@ -11,6 +11,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import CopyCode from '../components/CopyCode.vue'
 import AssetTimeline from '../components/AssetTimeline.vue'
+import ListPager from '@/components/list/ListPager.vue'
+import { useServerList } from '@/lib/useServerList.js'
 import { api, errText } from '../api.js'
 import { can, me } from '../me.js'
 import { ago, stamp } from '../ledger.js'
@@ -21,6 +23,10 @@ const a = ref(null), loadErr = ref('')
 // 切换设备时先清掉旧的，并丢弃晚到的旧请求结果
 let seq = 0
 async function load(fresh) { const my = ++seq, id = route.params.id; if (fresh) a.value = null; try { const r = await api.asset(id); if (my === seq) { a.value = r; loadErr.value = '' } } catch (e) { if (my === seq) loadErr.value = errText(e) } }
+// 履历：游标分页（GET /api/admin/assets/{id}/events，新的在前；详情接口只带最近 20 条，这里不用）。换设备 → 回到最新
+const ev = useServerList({ fetch: (p) => (route.params.id ? api.assetEvents(route.params.id, p) : Promise.resolve({ items: [], next_cursor: null })),
+  mode: 'cursor', sort: '-at', pageSize: 20, timeSort: { desc: '-at', asc: 'at' } })
+watch(() => route.params.id, (id, old) => { if (id && old && id !== old) ev.latest() })
 watch(() => route.params.id, () => route.name === 'asset' && load(true), { immediate: true })
 const rw = computed(() => can('registry', 'rw')), plat = computed(() => rw.value && me.value?.caps?.registry?.scope === 'platform')
 const acts = computed(() => !a.value ? [] : [
@@ -76,7 +82,7 @@ const TXT = { repair: ['报修', '设备进入「维修中」，修好后回到�
           <dt class="text-muted-foreground">登记时间</dt><dd class="tabular-nums">{{ stamp(a.created_at) }}</dd>
           <template v-if="a.note"><dt class="text-muted-foreground">备注</dt><dd class="break-words">{{ a.note }}</dd></template>
         </dl>
-        <section class="flex flex-col gap-3" aria-labelledby="ev-h"><h2 id="ev-h" class="text-base font-semibold">履历</h2><AssetTimeline :events="a.events" /></section>
+        <section class="flex flex-col gap-3" aria-labelledby="ev-h"><h2 id="ev-h" class="text-base font-semibold">履历</h2><AssetTimeline :events="ev.loaded || ev.error ? ev.items : null" /><p v-if="ev.error" class="text-sm text-destructive">履历加载失败（{{ errText(ev.error) }}）</p><ListPager :list="ev" embedded /></section>
       </div>
     </template>
 
