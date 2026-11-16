@@ -18,7 +18,7 @@ const pageList = useServerList({
   fetch: (p) => delay(mockList(devices, p, { sorts: { id: [['id', false]] }, defaultSort: 'id', search: ['name'], filters: { status: 'status' }, facets: ['status'] })),
   filters: { q: '' }, debounce: { q: 300 }, url: true, router, route,
 })
-const curCfg = { mode: 'cursor', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] }, defaultSort: '-at' }
+const curCfg = { mode: 'cursor', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] }, defaultSort: '-at', timeField: 'at' }
 const TS = { desc: '-at', asc: 'at' }
 const curList = useServerList({ fetch: (p) => delay(mockList(logs, p, curCfg)), mode: 'cursor', sort: '-at', timeSort: TS })   // 操作日志类：跳转后正序
 const alarmList = useServerList({ fetch: (p) => delay(mockList(logs, p, curCfg)), mode: 'cursor', sort: '-at', timeSort: TS, anchorDir: 'desc' })   // 告警：跳转后倒序

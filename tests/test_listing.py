@@ -77,7 +77,7 @@ class Pure(unittest.TestCase):
         self.assertEqual(L.anchor_condition("2026-11-10", TIME_ASC, a), "t >= %(_anchor)s")
         self.assertEqual(a["_anchor"], datetime(2026, 11, 10, tzinfo=BJ))
         for raw, keys in (("2026-11-10", ACTIVE_FIRST), ("11/10", TIME_DESC), ("2026-11-10T08:00:00", TIME_DESC),
-                          ("2026-13-01", TIME_DESC)):
+                          ("2026-13-01", TIME_DESC), ("9999-12-31", TIME_DESC)):
             self.assertEqual(_code(L.anchor_condition, raw, keys, {}), "invalid_anchor", raw)
 
     def test_time_range(self):

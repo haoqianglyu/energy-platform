@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { reactive, nextTick, effectScope } from 'vue'
-import { pagerSlots, parseJump, digitsOnly, pagerShow, mockList, fmtTotal, withDaySeparators } from '../src/lib/listing.js'
+import { pagerSlots, parseJump, digitsOnly, pagerShow, mockList, fmtTotal, withDaySeparators, isDate } from '../src/lib/listing.js'
 import { useServerList } from '../src/lib/useServerList.js'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -201,4 +201,30 @@ test('useServerList anchorDir=desc（告警）：跳转后保持倒序，sort �
 test('withDaySeparators：跨天插分隔行（北京时间）', () => {
   const r = withDaySeparators([{ at: '2026-11-03T15:00:00Z' }, { at: '2026-11-03T15:59:00Z' }, { at: '2026-11-03T16:00:00Z' }], 'at')
   assert.deepEqual(r.map((x) => x.day ?? 'r'), ['r', 'r', '2026-11-04', 'r'])
+})
+
+test('useServerList 游标：加载中连点下一页只翻一页；失败回滚页号', async () => {
+  const { list, calls } = harness({ mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' }, pageSize: 10 })
+  await settle()
+  const n = calls.length
+  list.next(); list.next(); await settle()
+  assert.deepEqual([list.page, calls.length - n], [2, 1])
+  assert.ok(calls.at(-1).cursor)
+})
+
+test('审查修复：null 筛选、键顺序、空列表退第 1 页、isDate、mockList 时间范围', async () => {
+  const a = harness({ mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' }, filters: { agent_id: null } })
+  await settle()
+  assert.equal(a.calls[0].agent_id, undefined)
+  const b = harness({ mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' }, pageSize: 10, filters: { kind: [] }, query: { sort: 'at', kind: 'a' } })
+  await settle()
+  b.list.next(); await settle()
+  b.route.query = { kind: 'a', sort: 'at', open: '1' }; await settle()
+  assert.equal(b.list.page, 2)
+  const c = harness({ query: { page: '4' } })
+  c.setRows([]); await settle()
+  assert.equal(c.list.page, 1)
+  assert.equal(isDate('2026-02-31'), false)
+  const r = mockList([{ id: 1, at: '2026-11-01T02:00:00Z' }, { id: 2, at: '2026-11-03T02:00:00Z' }], { sort: '-at', since: '2026-11-02', with_total: 1 }, { ...CCFG, timeField: 'at' })
+  assert.deepEqual([r.items.map((x) => x.id), r.total], [[2], 1])
 })

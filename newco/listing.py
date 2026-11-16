@@ -223,6 +223,8 @@ def anchor_condition(raw: str, keys: Sequence[SortKey], args: dict, name: str = 
     col = keys[0].expr
     if keys[0].desc:
         if date_only:
+            if t.date() == date.max:
+                raise _bad("invalid_anchor", "anchor out of range")
             args[name] = t + timedelta(days=1)
             return f"{col} < %({name})s"
         args[name] = t

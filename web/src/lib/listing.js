@@ -31,7 +31,7 @@ export function pagerShow({ mode, embedded, total, pages, page, hasNext, anchor,
   return pages > 1 ? 'full' : 'info'
 }
 
-export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00' + BJ))
+export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s   // 2026-02-31 不算
 export function todayBJ(now = Date.now()) { return new Date(now + 8 * 3600e3).toISOString().slice(0, 10) }
 export function fmtTotal(total, capped) { return total == null ? '' : capped ? '1 万+ 条' : `共 ${total} 条` }
 
@@ -57,6 +57,11 @@ export function mockList(rows, params = {}, cfg) {
     if (raw == null || raw === '') continue
     const set = new Set(String(raw).split(','))
     conds[p] = (r) => set.has(String(r[field]))
+  }
+  if (cfg.timeField && (params.since || params.until)) {   // 时间范围 [since, until)，同后端 time_range
+    const ms = (s) => Date.parse(isDate(s) ? s + 'T00:00:00' + BJ : s)
+    const a = params.since ? ms(params.since) : -Infinity, b = params.until ? ms(params.until) : Infinity
+    conds.__time = (r) => { const v = Date.parse(r[cfg.timeField]); return v >= a && v < b }
   }
   const q = String(params.q ?? '').trim().toLowerCase()
   const qOk = (r) => !q || search.some((f) => String(r[f] ?? '').toLowerCase().includes(q))
@@ -105,7 +110,9 @@ export function withDaySeparators(items, field) {
   const out = []
   let prev = null
   for (const r of items) {
-    const d = new Date(Date.parse(r[field]) + 8 * 3600e3).toISOString().slice(0, 10)
+    const ms = Date.parse(r?.[field])
+    if (Number.isNaN(ms)) { out.push({ row: r }); continue }
+    const d = new Date(ms + 8 * 3600e3).toISOString().slice(0, 10)
     if (prev && d !== prev) out.push({ day: d })
     out.push({ row: r }); prev = d
   }

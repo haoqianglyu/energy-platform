@@ -3,13 +3,15 @@
 import { reactive, ref, shallowRef, computed, watch, onScopeDispose, getCurrentScope } from 'vue'
 import { isDate, PAGE_SIZES } from './listing.js'
 
-const clone = (o) => JSON.parse(JSON.stringify(o ?? {}))
+const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)))   // 保留 null（筛选默认值可以是 null）
 const enc = (v) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v))
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o)
+const norm = (o) => (isObj(o) ? Object.keys(o).sort().map((k) => [k, o[k]]) : o)   // 查询对象比较不受键顺序影响
+const same = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b))
 
 export function useServerList(opts) {
   const { fetch, mode = 'page', facets: facetDims = [], url = false, debounce = {}, poll = 0, timeSort = null, anchorDir = 'asc' } = opts
-  const defFilters = clone(opts.filters), defSort = opts.sort ?? null, defSize = opts.pageSize ?? 20
+  const defFilters = clone(opts.filters) ?? {}, defSort = opts.sort ?? null, defSize = opts.pageSize ?? 20
   const router = url ? opts.router : null, route = url ? opts.route : null
 
   const filters = reactive(clone(defFilters))
@@ -50,7 +52,7 @@ export function useServerList(opts) {
     try {
       const r = await fetch(p, { signal: ac.signal })
       if (my !== seq) return
-      if (mode === 'page' && r.items.length === 0 && r.total > 0 && page.value > 1) {   // 第 6 条：当前页被删空 → 退到最后一页
+      if (mode === 'page' && r.items.length === 0 && r.total != null && page.value > 1) {   // 第 6 条：当前页被删空 → 退到最后一页（0 条退到第 1 页）
         total.value = r.total
         page.value = Math.max(1, Math.ceil(r.total / pageSize.value))
         writeUrl()
@@ -88,6 +90,7 @@ export function useServerList(opts) {
     router.replace({ query: { ...rest, ...q } })
   }
   function readUrl(query) {
+    clearTimeout(qTimer)   // 地址栏导航优先于还没触发的搜索防抖
     muted = true
     for (const k of Object.keys(defFilters)) {
       const raw = query[k], d = defFilters[k]
@@ -99,7 +102,7 @@ export function useServerList(opts) {
     const pg = Number(query.page)
     page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1   // 第 3 条：不是正整数按 1
     anchor.value = mode === 'cursor' && isDate(query.anchor) ? query.anchor : null
-    if (anchor.value && !isTimeSort(sort.value)) sort.value = anchorSort() ?? sort.value   // 带 anchor 但没写时间方向：按列表配置
+    if (anchor.value && (!query.sort || !isTimeSort(sort.value))) sort.value = anchorSort() ?? sort.value   // 带 anchor 但没写时间方向：按列表配置
     if (anchor.value && !isTimeSort(sort.value)) anchor.value = null
     cursors = [null]
     needFirst = true
@@ -148,9 +151,11 @@ export function useServerList(opts) {
   function next() {
     if (!hasNext.value) return
     if (mode === 'page') return goto(page.value + 1)
+    if (loading.value || !cursors[page.value]) return   // 上一页还没回来 / 没有下一页游标：不翻，免得退回成首页请求
+    const from = page.value
     page.value++
     selected.value = new Set()
-    return go()
+    return go().then(() => { if (error.value && page.value === from + 1) page.value = from })   // 失败回滚页号
   }
   function prev() {
     if (!hasPrev.value) return
