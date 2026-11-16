@@ -116,6 +116,8 @@ sh scripts/seed-test-users.sh
 docker compose up -d --no-deps $SERVICES
 # 型号库：pointmap.yaml 模板 → 型号 + 点表版本（设备与告警管理计划 §2.6 第 2 步；幂等，内容没变不新增）。api 没在这次重建里也照样用运行中的容器
 docker compose exec -T api python -m newco.registry import-models || echo "警告：import-models 失败（见上方输出），型号库未更新；服务已按新版本运行" >&2
+# 设备库回填：现有设备 / 网关 → device_asset（§2.6 第 3 步；幂等）。要在 import-models 之后（有模板的设备要对上型号）；失败或仍有未登记的就停
+docker compose exec -T api python -m newco.registry backfill-assets || { echo "错误：backfill-assets 失败或仍有未登记的设备 / 网关（见上方输出）" >&2; exit 1; }
 if [ "$RESTART_SIM" = 1 ]; then docker compose up -d; else docker compose up -d --no-recreate; fi
 docker compose ps --format '{{.Name}} {{.Status}}'
 # 部署记录（回滚用）：走到这里说明上面每一步都成功（set -e）。rsync 已排除 /DEPLOYED，不会被 --delete 删掉

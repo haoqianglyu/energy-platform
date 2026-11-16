@@ -21,7 +21,7 @@ EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 5,
     "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 3,
-    "型号库": 17, "操作日志": 2, "平台设置": 3,
+    "型号库": 17, "设备库": 9, "操作日志": 2, "平台设置": 3,
 }
 
 # 必填项豁免清单（§8 第 2 道）：还没写全 §5 八项的接口。只许变短，第 6 段结束时清空。
@@ -137,7 +137,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 84)
+        self.assertEqual(len(ops), 93)
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")
