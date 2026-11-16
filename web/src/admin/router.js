@@ -19,6 +19,7 @@ const Gateways = () => import('./views/Gateways.vue')
 const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
 const Models = () => import('./views/Models.vue')
+const ModelDetail = () => import('./views/ModelDetail.vue')
 const Logs = () => import('./views/Logs.vue')
 const Settings = () => import('./views/Settings.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
@@ -40,6 +41,7 @@ export const router = createRouter({
       // 报备单：平台管理员 = 审核；代理商管理员 = 自己的报备（撤回）。客户侧（scope 不是 platform / agent）送回落地页
       { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '报备审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },
       { path: 'projects/:id(\\d+)', name: 'project', component: ProjectDetail, meta: { title: '项目详情', cap: 'projects', nav: NAV.find((n) => n.name === 'projects') } },
+      { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       // 我的账号：从用户菜单进入，不在侧栏
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },
@@ -76,5 +78,5 @@ function prefetch() {
   if (prefetched) return
   prefetched = true
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 800))
-  idle(() => { [...Object.values(PAGES), AgentDetail, ProjectDetail, Applications, Account].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 200)) })
+  idle(() => { [...Object.values(PAGES), AgentDetail, ProjectDetail, Applications, ModelDetail, Account].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 200)) })
 }

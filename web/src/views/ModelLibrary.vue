@@ -1,5 +1,5 @@
 <script setup>
-// 设备模型库（只给平台管理员）：通用 3D 模型库（twin/library → web/src/twin/library/models.js）的陈列页搬进平台。
+// 3D 图元库（原「模型库」，二期改名，免得和管理平台的「型号库」混；只给平台管理员）：通用 3D 模型库（twin/library → web/src/twin/library/models.js）的陈列页搬进平台。
 // - 权限：路由守卫按角色拦（nav.js roles），数据接口 /api/admin/model-library 后端再校验 platform_admin（非管理员 403）。
 // - 主题：跟平台深 / 浅色走（lib.setTheme），不再有自己的主题按钮。
 // - 一个 WebGL 画布 fixed 盖在页面上（pointer-events: none），按每个格子的位置 scissor 渲染；
@@ -308,14 +308,14 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="ui-scope relative flex min-w-0 flex-col px-6 pb-10 pt-5 text-sm text-foreground max-[600px]:px-3 max-[600px]:pt-3">
-    <PageHeader :crumbs="['平台管理']" current="模型库" title="设备模型库" desc="通用 3D 设备模型陈列：点格子看详情、参数、接口与挂载点。仅平台管理员可见。">
+    <PageHeader :crumbs="['平台管理']" current="3D 图元库" title="3D 图元库" desc="通用 3D 设备模型陈列：点格子看详情、参数、接口与挂载点。仅平台管理员可见。">
       <template v-if="allowed === true" #title><Badge variant="outline" class="gap-1 font-normal text-muted-foreground"><Box class="size-3" />平台管理员</Badge></template>
     </PageHeader>
 
     <Card v-if="allowed === false" class="mt-5 max-w-xl gap-2 py-5" role="alert">
       <CardContent class="flex items-start gap-3">
         <ShieldAlert class="mt-0.5 size-5 shrink-0 text-destructive" />
-        <div><h2 class="text-base font-semibold">无权限</h2><p class="mt-1 text-muted-foreground">设备模型库只对平台管理员开放。</p></div>
+        <div><h2 class="text-base font-semibold">无权限</h2><p class="mt-1 text-muted-foreground">3D 图元库只对平台管理员开放。</p></div>
       </CardContent>
     </Card>
     <template v-else>

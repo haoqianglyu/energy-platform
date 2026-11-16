@@ -1,0 +1,271 @@
+<script setup>
+// 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），发布前后端再校验一次。
+// 写入口只对 can('models','rw') 显示；代理商管理员只读，接口只给已发布版本。
+import TitleIcon from '../components/TitleIcon.vue'
+import { ref, reactive, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2 } from '@lucide/vue'
+import { toast } from 'vue-sonner'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { api, errText } from '../api.js'
+import { can } from '../me.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex } from '../models.js'
+import { keyLabel } from '../pointKeys.js'
+
+const route = useRoute(), router = useRouter()
+const rw = computed(() => can('models', 'rw'))
+const d = ref(null), loadErr = ref('')
+const vid = ref(null), pid = ref(null)
+async function load(keep) {
+  loadErr.value = ''
+  try {
+    d.value = await api.model(route.params.id)
+    const vs = d.value.variants
+    if (!vs.some((v) => v.id === vid.value)) vid.value = vs[0]?.id ?? null
+    if (!keep || !d.value.profiles.some((p) => p.id === pid.value)) pid.value = pickDefault()
+  } catch (e) { loadErr.value = errText(e) }
+}
+const variant = computed(() => d.value?.variants.find((v) => v.id === vid.value) || null)
+const versions = computed(() => [...(variant.value?.profiles || [])].sort((a, b) => b.version - a.version))
+// 默认看最新的已发布版本，没有就看最新一版
+function pickDefault() { const v = versions.value; return (v.find((p) => p.status === 'published') || v[0])?.id ?? null }
+const prof = computed(() => versions.value.find((p) => p.id === pid.value) || null)
+watch(vid, () => { if (!versions.value.some((p) => p.id === pid.value)) pid.value = pickDefault() })
+watch(() => route.params.id, () => route.name === 'model' && load())
+load()
+
+const c = computed(() => prof.value?.content || {})
+const isLora = computed(() => (prof.value?.transport || 'modbus') !== 'modbus')
+const fmtNum = (n) => (n == null ? '' : String(+(+n).toPrecision(6)))
+const scaleText = (p) => p.convert?.kind === 'ma_linear' ? `${p.convert.in?.join('–')} mA → ${p.convert.out?.join('–')}` : p.scale != null && p.scale !== 1 ? `× ${fmtNum(p.scale)}` : ''
+const pollText = computed(() => (c.value.polls || []).map((p) => `FC${String(p.fc).padStart(2, '0')} ${hex(p.start)} × ${p.count}${p.interval_s ? `，${p.interval_s} s` : ''}`))
+const byteOrder = computed(() => { const b = c.value.byte_order; return !b ? '' : typeof b === 'string' ? b : `字 ${b.word === 'big' ? '高前' : '低前'} / 字节 ${b.byte === 'big' ? '高前' : '低前'}` })
+const dur = (s) => (s == null ? '—' : s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`)
+const when = (t) => (t ? new Date(t).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '')
+
+// ---------- 新增用法 ----------
+const vd = reactive({ open: false, busy: false, err: '', f: {} })
+const openVariant = () => Object.assign(vd, { open: true, busy: false, err: '', f: { code: '', name: '', note: '' } })
+async function saveVariant() {
+  vd.busy = true; vd.err = ''
+  try { const v = await api.createVariant(d.value.model.id, { code: vd.f.code.trim(), name: vd.f.name.trim() || vd.f.code.trim(), note: vd.f.note.trim() }); vd.open = false; toast.success(`已新增用法「${v.name}」`); vid.value = v.id; await load(true) }
+  catch (e) { vd.err = errText(e) } finally { vd.busy = false }
+}
+
+// ---------- 新建草稿：复制已有版本 / 从空白开始，JSON 文本框编辑 ----------
+const BLANK = { polls: [{ fc: 3, start: 0, count: 2, interval_s: 5 }], points: [{ key: '', addr: 0, type: 'uint16', unit: '' }], alarms: [] }
+const pd = reactive({ open: false, busy: false, err: '', from: 'copy', src: null, text: '', note: '', problems: [] })
+const pretty = (o) => JSON.stringify(o, null, 2)
+function openDraft() {
+  const src = prof.value?.id ?? versions.value[0]?.id ?? null
+  Object.assign(pd, { open: true, busy: false, err: '', problems: [], from: src ? 'copy' : 'blank', src, note: '' })
+  fillDraft()
+}
+function fillDraft() { const s = versions.value.find((p) => p.id === pd.src); pd.text = pretty(pd.from === 'copy' && s ? s.content : BLANK) }
+watch(() => [pd.from, pd.src], () => pd.open && fillDraft())
+const parsed = computed(() => { try { const o = JSON.parse(pd.text); return o && typeof o === 'object' && !Array.isArray(o) ? { o } : { e: '要是一个 JSON 对象（{ … }）' } } catch (e) { return { e: e.message } } })
+async function saveDraft() {
+  pd.busy = true; pd.err = ''
+  try { const p = await api.createProfile(d.value.model.id, { variant_id: vid.value, content: parsed.value.o, note: pd.note.trim() }); pd.open = false; toast.success(`已新建草稿 v${p.version}`); await load(true); pid.value = p.id }
+  catch (e) { pd.err = errText(e) } finally { pd.busy = false }
+}
+
+// ---------- 发布 / 停用 ----------
+const act = reactive({ open: false, busy: false, kind: '', problems: [], err: '' })
+const ask = (kind) => Object.assign(act, { open: true, busy: false, kind, problems: [], err: '' })
+async function doAct() {
+  act.busy = true; act.err = ''; act.problems = []
+  const p = prof.value
+  try {
+    if (act.kind === 'publish') await api.publishProfile(p.id); else await api.retireProfile(p.id)
+    act.open = false; toast.success(act.kind === 'publish' ? `v${p.version} 已发布` : `v${p.version} 已停用`); await load(true)
+  } catch (e) { if (e.status === 422) act.problems = splitProblems(e.message); else act.err = errText(e) } finally { act.busy = false }
+}
+const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
+const label = 'text-sm font-medium'
+const field = 'flex flex-col gap-1.5'
+</script>
+
+<template>
+  <div class="flex flex-col gap-6" data-testid="model-detail">
+    <button type="button" class="flex w-fit items-center gap-1 text-sm text-muted-foreground hover:text-foreground" @click="router.push('/models')"><ArrowLeft class="size-4" />型号库</button>
+    <p v-if="loadErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">加载失败：{{ loadErr }}</p>
+    <div v-else-if="!d" class="flex flex-col gap-3"><Skeleton class="h-14 w-96 max-w-full" /><Skeleton class="h-64 w-full" /></div>
+    <template v-else>
+      <!-- 型号头 -->
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight break-all"><TitleIcon />{{ d.model.model_no }}</h1>
+            <span class="ac-badge" :data-ac="MODEL_TONE[d.model.status]" data-testid="model-status">{{ MODEL_STATUS[d.model.status] }}</span>
+            <Badge v-if="!rw" variant="outline" class="gap-1 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3" />只读</Badge>
+          </div>
+          <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }} 的{{ d.model.category_name }}</p>
+        </div>
+      </div>
+      <dl class="grid max-w-3xl grid-cols-[6rem_1fr] gap-x-4 gap-y-2 text-sm">
+        <dt class="text-muted-foreground">核实方式</dt><dd>{{ VERIFY[d.model.verify] || d.model.verify }}</dd>
+        <dt class="text-muted-foreground">3D 图元</dt><dd :class="d.model.twin_template ? 'font-mono' : 'text-muted-foreground'">{{ d.model.twin_template || '未关联' }}</dd>
+        <template v-if="d.model.note"><dt class="text-muted-foreground">备注</dt><dd class="min-w-0 break-words">{{ d.model.note }}</dd></template>
+      </dl>
+
+      <!-- 点表用法 -->
+      <section class="flex flex-col gap-3" aria-labelledby="var-h">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="var-h" class="text-base font-semibold">点表用法</h2>
+          <Button v-if="rw" variant="outline" size="sm" data-testid="variant-new" @click="openVariant"><Plus />新增用法</Button>
+        </div>
+        <p v-if="!d.variants.length" class="rounded-lg border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">{{ rw ? '还没有点表用法。同一个型号接法不同（比如采集模块接压力还是温度），就分成几种用法，各自出点表。' : '这个型号还没有已发布的点表。' }}</p>
+        <div v-else class="flex flex-wrap gap-1 rounded-lg bg-muted p-1 w-fit max-w-full" role="tablist" data-testid="variants">
+          <button v-for="v in d.variants" :key="v.id" type="button" role="tab" :aria-selected="v.id === vid" :class="segBtn(v.id === vid)" :data-testid="`variant-${v.code}`" @click="vid = v.id">
+            {{ v.name }}<span class="ml-1.5 font-mono text-xs text-muted-foreground">{{ v.code }}</span>
+          </button>
+        </div>
+      </section>
+
+      <div v-if="variant" class="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
+        <!-- 版本 -->
+        <nav class="flex flex-col gap-2" aria-label="点表版本">
+          <div class="flex items-center justify-between"><span class="text-sm font-medium">版本</span>
+            <Button v-if="rw && d.model.status !== 'retired'" variant="ghost" size="sm" class="h-7 px-2" data-testid="draft-new" @click="openDraft"><FilePlus2 />新建草稿</Button></div>
+          <p v-if="!versions.length" class="text-sm text-muted-foreground">还没有版本。</p>
+          <ol class="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0">
+            <li v-for="p in versions" :key="p.id" class="shrink-0">
+              <button type="button" class="flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left text-sm transition-colors" :class="p.id === pid ? 'border-foreground/30 bg-accent' : 'border-transparent hover:bg-accent/60'" :aria-current="p.id === pid || undefined" :data-testid="`ver-${p.version}`" @click="pid = p.id">
+                <span class="font-mono tabular-nums">v{{ p.version }}</span>
+                <span class="ac-badge" :data-ac="PROFILE_TONE[p.status]">{{ PROFILE_STATUS[p.status] }}</span>
+                <span class="ml-auto hidden text-xs text-muted-foreground tabular-nums lg:inline">{{ when(p.published_at || p.created_at) }}</span>
+              </button>
+            </li>
+          </ol>
+        </nav>
+
+        <!-- 选中的版本 -->
+        <div v-if="prof" class="flex min-w-0 flex-col gap-5" data-testid="profile">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2"><h3 class="font-mono text-lg font-semibold">v{{ prof.version }}</h3><span class="ac-badge" :data-ac="PROFILE_TONE[prof.status]">{{ PROFILE_STATUS[prof.status] }}</span>
+                <Badge variant="secondary" class="font-normal">{{ TRANSPORT[prof.transport] || prof.transport }}</Badge></div>
+              <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
+            </div>
+            <div v-if="rw" class="flex gap-2">
+              <Button v-if="prof.status === 'draft'" data-testid="publish" @click="ask('publish')">发布</Button>
+              <Button v-else-if="prof.status === 'published'" variant="outline" data-testid="retire" @click="ask('retire')">停用</Button>
+            </div>
+          </div>
+
+          <div v-if="prof.status === 'draft' && prof.errors?.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert" data-testid="draft-errors">
+            <p class="flex items-center gap-1.5 font-medium text-destructive"><CircleAlert class="size-4" />这个草稿有 {{ prof.errors.length }} 处问题，改好前不能发布</p>
+            <ul class="mt-1.5 list-disc space-y-0.5 pl-5 font-mono text-xs text-foreground/80"><li v-for="e in prof.errors" :key="e">{{ e }}</li></ul>
+            <p class="mt-2 text-xs text-muted-foreground">草稿内容不能直接改：点「新建草稿」复制这一版，改好后发布新的那一版。</p>
+          </div>
+
+          <!-- 点表 -->
+          <section class="flex flex-col gap-2" aria-labelledby="pt-h">
+            <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <h4 id="pt-h" class="text-sm font-semibold">点表 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.points || []).length }} 个测点</span></h4>
+              <p class="text-xs text-muted-foreground"><template v-if="pollText.length">轮询 {{ pollText.join('；') }}</template><template v-if="byteOrder">。{{ byteOrder }}</template><template v-if="c.decoder">解码器 <span class="font-mono">{{ c.decoder }}</span></template></p>
+            </div>
+            <div class="overflow-x-auto rounded-lg border">
+              <Table data-testid="points">
+                <TableHeader><TableRow>
+                  <TableHead class="min-w-40">测点</TableHead><TableHead>{{ isLora ? '字段' : '地址' }}</TableHead><TableHead v-if="!isLora">类型</TableHead><TableHead>换算</TableHead><TableHead>单位</TableHead><TableHead class="hidden md:table-cell">量程</TableHead><TableHead class="hidden lg:table-cell">备注</TableHead>
+                </TableRow></TableHeader>
+                <TableBody>
+                  <TableRow v-for="(p, i) in c.points || []" :key="i">
+                    <TableCell class="whitespace-normal"><div class="font-mono text-xs">{{ p.key }}</div><div class="text-xs" :class="keyLabel(p.key) ? 'text-muted-foreground' : 'text-destructive'">{{ keyLabel(p.key) || '不在标准测点字典里' }}</div></TableCell>
+                    <TableCell class="font-mono text-xs tabular-nums">{{ isLora ? p.field : hex(p.addr) }}</TableCell>
+                    <TableCell v-if="!isLora" class="font-mono text-xs">{{ p.type }}</TableCell>
+                    <TableCell class="whitespace-nowrap text-xs tabular-nums">{{ scaleText(p) || '—' }}</TableCell>
+                    <TableCell class="text-xs">{{ p.unit || '—' }}</TableCell>
+                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ p.range ? p.range.join(' – ') : '—' }}</TableCell>
+                    <TableCell class="hidden whitespace-normal text-xs text-muted-foreground lg:table-cell">{{ p.note || '' }}</TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </section>
+
+          <!-- 默认告警 -->
+          <section class="flex flex-col gap-2" aria-labelledby="al-h" data-testid="alarms">
+            <h4 id="al-h" class="text-sm font-semibold">默认告警 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.alarms || []).length }} 条</span></h4>
+            <p v-if="!(c.alarms || []).length" class="text-sm text-muted-foreground">这一版没有带默认告警。项目里可以另配规则。</p>
+            <div v-else class="overflow-x-auto rounded-lg border">
+              <Table>
+                <TableHeader><TableRow><TableHead class="min-w-36">规则</TableHead><TableHead>触发</TableHead><TableHead>恢复</TableHead><TableHead>级别</TableHead><TableHead class="hidden md:table-cell">项目可调范围</TableHead></TableRow></TableHeader>
+                <TableBody>
+                  <TableRow v-for="a in c.alarms" :key="a.code">
+                    <TableCell class="whitespace-normal"><div class="font-mono text-xs">{{ a.code }}</div><div class="text-xs text-muted-foreground">{{ keyLabel(a.key) || a.key }}</div></TableCell>
+                    <TableCell class="whitespace-nowrap text-xs tabular-nums"><span class="font-mono">{{ a.key }} {{ a.op }} {{ a.threshold }}</span><div class="text-muted-foreground">持续 {{ dur(a.min_duration_s) }}</div></TableCell>
+                    <TableCell class="whitespace-nowrap text-xs tabular-nums"><template v-if="a.clear != null"><span class="font-mono">回到 {{ a.clear }}</span><div class="text-muted-foreground">持续 {{ dur(a.clear_after_s) }}</div></template><span v-else class="text-muted-foreground">—</span></TableCell>
+                    <TableCell><span class="ac-badge" :data-ac="SEVERITY[a.severity]?.[1] || 'none'">{{ SEVERITY[a.severity]?.[0] || a.severity }}</span></TableCell>
+                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ a.bounds ? a.bounds.join(' – ') : '不可调' }}</TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </template>
+
+    <!-- 新增用法 -->
+    <Dialog :open="vd.open" :modal="false" @update:open="(o) => !vd.busy && (vd.open = o)">
+      <DialogContent class="sm:max-w-md" data-testid="variant-dialog">
+        <DialogHeader><DialogTitle>新增点表用法</DialogTitle><DialogDescription>同一个型号的不同接法各算一种用法，版本号按用法各自递增。</DialogDescription></DialogHeader>
+        <div class="flex flex-col gap-4">
+          <div :class="field"><label :class="label" for="vd-code">编码</label><Input id="vd-code" v-model="vd.f.code" maxlength="40" placeholder="小写字母开头，如 pressure_1m6" class="font-mono" /></div>
+          <div :class="field"><label :class="label" for="vd-name">名称</label><Input id="vd-name" v-model="vd.f.name" maxlength="40" placeholder="如 压力 0–1.6 MPa" /></div>
+        </div>
+        <p v-if="vd.err" class="text-sm text-destructive" role="alert">{{ vd.err }}</p>
+        <DialogFooter><Button variant="outline" @click="vd.open = false">取消</Button><Button :disabled="!vd.f.code.trim() || vd.busy" @click="saveVariant">{{ vd.busy ? '提交中…' : '新增' }}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- 新建草稿 -->
+    <Dialog :open="pd.open" :modal="false" @update:open="(o) => !pd.busy && (pd.open = o)">
+      <DialogContent class="sm:max-w-2xl" data-testid="draft-dialog">
+        <DialogHeader><DialogTitle>新建草稿：{{ variant?.name }}</DialogTitle><DialogDescription>草稿保存后是 v{{ (versions[0]?.version || 0) + 1 }}，发布时后端校验测点 key、单位和地址重叠。</DialogDescription></DialogHeader>
+        <div class="flex flex-col gap-3">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup" aria-label="起点">
+              <button type="button" role="radio" :aria-checked="pd.from === 'copy'" :disabled="!versions.length" :class="[segBtn(pd.from === 'copy'), !versions.length && 'opacity-50']" data-testid="draft-from-copy" @click="pd.from = 'copy'"><Copy class="mr-1 inline size-3.5" />复制已有版本</button>
+              <button type="button" role="radio" :aria-checked="pd.from === 'blank'" :class="segBtn(pd.from === 'blank')" data-testid="draft-from-blank" @click="pd.from = 'blank'">从空白开始</button>
+            </div>
+            <select v-if="pd.from === 'copy'" v-model="pd.src" class="h-9 rounded-md border border-input bg-transparent px-2 text-sm dark:bg-input/[0.13]" aria-label="复制哪个版本" data-testid="draft-src">
+              <option v-for="p in versions" :key="p.id" :value="p.id">v{{ p.version }}（{{ PROFILE_STATUS[p.status] }}）</option>
+            </select>
+          </div>
+          <textarea v-model="pd.text" spellcheck="false" rows="16" aria-label="点表 JSON" data-testid="draft-json"
+            class="min-h-64 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" :aria-invalid="!!parsed.e || undefined" />
+          <p v-if="parsed.e" class="flex items-center gap-1 text-xs text-destructive"><CircleAlert class="size-3.5 shrink-0" />JSON 格式不对：{{ parsed.e }}</p>
+          <div :class="field"><label :class="label" for="pd-note">改了什么</label><Input id="pd-note" v-model="pd.note" maxlength="200" placeholder="如 电能改 60 s 一次" data-testid="draft-note" /></div>
+        </div>
+        <p v-if="pd.err" class="text-sm text-destructive" role="alert">{{ pd.err }}</p>
+        <DialogFooter><Button variant="outline" @click="pd.open = false">取消</Button><Button :disabled="!!parsed.e || pd.busy" data-testid="draft-save" @click="saveDraft">{{ pd.busy ? '保存中…' : '保存草稿' }}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <!-- 发布 / 停用确认 -->
+    <Dialog :open="act.open" :modal="false" @update:open="(o) => !act.busy && (act.open = o)">
+      <DialogContent class="sm:max-w-md" data-testid="act-dialog">
+        <DialogHeader>
+          <DialogTitle>{{ act.kind === 'publish' ? `发布 v${prof?.version}？` : `停用 v${prof?.version}？` }}</DialogTitle>
+          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。型号是草稿的话会一起启用。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
+        </DialogHeader>
+        <div v-if="act.problems.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert" data-testid="publish-problems">
+          <p class="font-medium text-destructive">校验没通过，没有发布：</p>
+          <ul class="mt-1 list-disc space-y-0.5 pl-5 font-mono text-xs"><li v-for="e in act.problems" :key="e">{{ e }}</li></ul>
+        </div>
+        <p v-if="act.err" class="text-sm text-destructive" role="alert">{{ act.err }}</p>
+        <DialogFooter><Button variant="outline" @click="act.open = false">{{ act.problems.length ? '关闭' : '取消' }}</Button>
+          <Button v-if="!act.problems.length" :variant="act.kind === 'retire' ? 'destructive' : 'default'" :disabled="act.busy" data-testid="act-confirm" @click="doAct">{{ act.busy ? '处理中…' : act.kind === 'publish' ? '发布' : '停用' }}</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+</template>

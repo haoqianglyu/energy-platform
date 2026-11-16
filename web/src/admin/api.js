@@ -23,7 +23,7 @@ async function req(method, path, body) {
     body: body !== undefined ? JSON.stringify(body) : undefined,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, json?.detail && typeof json.detail === 'string' ? json.detail : `HTTP ${res.status}`)
+  if (!res.ok) throw new ApiError(res.status, typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${res.status}`)
   return json
 }
 
@@ -61,7 +61,24 @@ export const api = {
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
-  modelLibrary: () => req('GET', '/admin/model-library'),
+  // 型号库（/api/admin/models*，第 2 段）
+  modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.categories),
+  createCategory: (b) => req('POST', '/admin/models/categories', b),
+  updateCategory: (code, b) => req('PATCH', `/admin/models/categories/${code}`, b),
+  deleteCategory: (code) => req('DELETE', `/admin/models/categories/${code}`),
+  modelBrands: () => req('GET', '/admin/models/brands').then((r) => r.brands),
+  createBrand: (b) => req('POST', '/admin/models/brands', b),
+  updateBrand: (id, b) => req('PATCH', `/admin/models/brands/${id}`, b),
+  deleteBrand: (id) => req('DELETE', `/admin/models/brands/${id}`),
+  models: (params = {}) => req('GET', `/admin/models?${qs(params)}`).then((r) => r.models),
+  model: (id) => req('GET', `/admin/models/${id}`),
+  createModel: (b) => req('POST', '/admin/models', b),
+  updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),
+  createVariant: (id, b) => req('POST', `/admin/models/${id}/variants`, b),
+  updateVariant: (id, vid, b) => req('PATCH', `/admin/models/${id}/variants/${vid}`, b),
+  createProfile: (id, b) => req('POST', `/admin/models/${id}/profiles`, b),
+  publishProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/publish`, { confirm: true }),
+  retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),

@@ -1,0 +1,226 @@
+// 本地模拟：型号库接口（/api/admin/models*，契约见 newco/api_admin_models.py + 第 2 段更正）。
+// 代理商（models = ro）只看启用的类别 / 品牌 / 型号和已发布的版本；写操作一律 403。校验规则是后端 registry 的简化版。
+import { KEYS } from '../admin/pointKeys.js'
+
+const T0 = '2026-11-16T10:00:00+08:00'
+const err = (status, detail) => ({ status, json: { detail } })
+const ok = (json, status = 200) => ({ status, json })
+const CATS = [['compressor', '空压机', '空压站', 'asset', 'compressor'], ['pressure_sensor', '压力变送器', '传感器', 'acq', 'sensor'], ['th_sensor', '温湿度传感器', '传感器', 'acq', 'sensor'],
+  ['flow_meter', '流量计', '传感器', 'acq', 'sensor'], ['power_meter', '电表', '电气', 'acq', 'meter'], ['ai_module', '采集模块', '电气', 'acq', 'ai_module'], ['smart_plug', '智能插座', '电气', 'acq', 'other'],
+  ['power_supply', '电源', '电气', 'asset', 'other'], ['vfd', '变频器', '电气', 'acq', 'other'], ['chiller', '冷机', '冷站', 'asset', 'other'], ['pump', '水泵', '冷站', 'asset', 'other'],
+  ['cooling_tower', '冷却塔', '冷站', 'asset', 'other'], ['lora_node', 'LoRa 采集节点', '网关', 'acq', 'other'], ['lora_gateway', 'LoRa 网关', '网关', 'gateway', 'other'], ['edge_gateway', '边缘网关', '网关', 'gateway', 'other']]
+const db = {
+  categories: CATS.map(([code, name, group_name, role, legacy_kind], i) => ({ code, name, group_name, role, legacy_kind, sort: (i + 1) * 10, status: 'active' })),
+  brands: [[1, 'chint', '正泰', ['CHINT', 'CHNT']], [2, 'waveshare', '微雪', ['Waveshare']], [3, 'rika', '建大仁科', ['RIKA', '仁科']], [4, 'milesight', '星纵物联', ['Milesight', '星纵']],
+    [5, 'xiaomi', '小米', ['Xiaomi', 'MI']], [6, 'generic', '通用（映射表）', []], [7, 'unregistered', '未登记', []], [8, 'atlascopco', '阿特拉斯·科普柯', ['Atlas Copco', '阿特拉斯']]]
+    .map(([id, code, name, aliases]) => ({ id, code, name, aliases, status: 'active' })),
+  models: [], variants: [], profiles: [], seq: { model: 0, variant: 0, profile: 0, brand: 8 },
+}
+db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
+const ma = (out) => ({ kind: 'ma_linear', raw_div: 1000, in: [4, 20], out, bad_open_ma: 3.8, bad_over_ma: 20.5 })
+const P = (key, addr, type, unit, x = {}) => ({ key, addr, type, unit, ...x })
+const F = (key, field, unit, x = {}) => ({ key, field, unit, ...x })
+const DTSU = { byte_order: { word: 'big', byte: 'big' }, polls: [{ fc: 3, start: 0x2000, count: 50 }, { fc: 3, start: 0x2044, count: 2 }, { fc: 3, start: 0x401E, count: 2 }],
+  points: [['u_ab', 0x2000, 0.1, 'V'], ['u_bc', 0x2002, 0.1, 'V'], ['u_ca', 0x2004, 0.1, 'V'], ['u_a', 0x2006, 0.1, 'V'], ['u_b', 0x2008, 0.1, 'V'], ['u_c', 0x200A, 0.1, 'V'],
+    ['i_a', 0x200C, 0.001, 'A'], ['i_b', 0x200E, 0.001, 'A'], ['i_c', 0x2010, 0.001, 'A'], ['p_total', 0x2012, 0.0001, 'kW', [0, 500]], ['p_a', 0x2014, 0.0001, 'kW'], ['p_b', 0x2016, 0.0001, 'kW'],
+    ['p_c', 0x2018, 0.0001, 'kW'], ['q_total', 0x201A, 0.0001, 'kvar'], ['pf_total', 0x202A, 0.001, '', [0, 1]], ['freq', 0x2044, 0.01, 'Hz', [45, 55]], ['energy_imp_kwh', 0x401E, 1, 'kWh']]
+    .map(([k, a, s, u, r]) => P(k, a, 'float32', u, { scale: s, ...(r ? { range: r } : {}) })) }
+const DTSU_ALARMS = [
+  { code: 'pf_low', type: 'threshold', key: 'pf_total', op: '<', threshold: 0.85, clear: 0.88, min_duration_s: 900, clear_after_s: 300, severity: 'minor', bounds: [0.7, 0.95] },
+  { code: 'freq_abnormal', type: 'threshold', key: 'freq', op: '>', threshold: 50.5, clear: 50.2, min_duration_s: 60, clear_after_s: 120, severity: 'major', bounds: [50.2, 51] },
+  { code: 'overload', type: 'threshold', key: 'p_total', op: '>', threshold: 450, clear: 420, min_duration_s: 300, clear_after_s: 300, severity: 'critical', bounds: [300, 500] }]
+const AI8 = (pts, iv) => ({ polls: [{ fc: 4, start: 0, count: 8, ...(iv ? { interval_s: iv } : {}) }], points: pts })
+const RIKA3 = { polls: [{ fc: 3, start: 0, count: 3, interval_s: 10 }], points: [P('rh_pct', 0, 'uint16', '%', { scale: 0.1, range: [0, 100] }), P('temp_c', 1, 'int16', '°C', { scale: 0.1, range: [-40, 80] }), P('p_atm_kpa', 2, 'uint16', 'kPa', { scale: 0.1 })] }
+const LORA = (pts, s) => ({ transport: 'lorawan', decoder: s, points: pts })
+// [品牌, 类别, model_no, name, status, verify, twin, note, [[variant code, name, source_template, [[status, content, note, errorsExpected?]...]]]]
+const SEED = [
+  [2, 'ai_module', 'Modbus RTU Analog Input 8CH', '8 路模拟量采集模块（4–20 mA）', 'active', 'capture', 'ai_module', '同一块硬件按接的变送器分三种点表用法。', [
+    ['pressure_1m6', '压力 0–1.6 MPa', 'ai8ch_pressure', [['published', AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] })])]]],
+    ['bench_pressure_2ch', '实验台压力双通道', 'waveshare_ai8ch', [['published', { ...AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]) }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]) })], 1),
+      alarms: [{ code: 'tank_low', type: 'threshold', key: 'p_tank', op: '<', threshold: 0.55, clear: 0.6, min_duration_s: 30, clear_after_s: 60, severity: 'major', bounds: [0.4, 0.7] }] }]]],
+    ['chw_temp_dp', '冷站温度 / 压差', 'ai8ch_chw_temps', [['published', AI8([['chw_supply_c', '分水器'], ['chw_return_c', '集水器'], ['cw_supply_c', '冷却水供水母管'], ['cw_return_c', '冷却水回水母管'], ['tower1_out_c', 'CT-1 出水'], ['tower2_out_c', 'CT-2 出水']]
+      .map(([k, n], i) => P(k, i, 'uint16', '°C', { note: n, convert: ma([0, 50]) })).concat([P('dp_kpa', 6, 'uint16', 'kPa', { note: '最不利环路', convert: ma([0, 250]) })]), 5)]]]]],
+  [1, 'power_meter', 'DTSU666', '三相电子式电能表', 'active', 'manual', 'meter', '地址按手册，真机到货后抓包核对。', [
+    ['default', '全点表', 'dtsu666', [['retired', DTSU, '首版'], ['published', { ...DTSU, alarms: DTSU_ALARMS }, '加默认告警：功率因数低、频率异常、过载'], ['draft', { ...DTSU, polls: DTSU.polls.map((p) => ({ ...p, interval_s: p.start === 0x401E ? 60 : 1 })), alarms: DTSU_ALARMS }, '电能改 60 s 一次']]],
+    ['plant_lite', '冷站精简点表', 'dtsu666_plant', [['published', { byte_order: DTSU.byte_order, polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }, { fc: 3, start: 0x401E, count: 2, interval_s: 60 }], points: DTSU.points.filter((p) => ['u_ab', 'i_a', 'p_total', 'pf_total', 'energy_imp_kwh'].includes(p.key)) }],
+      ['draft', { polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }], points: [P('u_ab', 0x2000, 'float32', 'V', { scale: 0.1 }), P('i_a', 0x2000, 'float32', 'A', { scale: 0.001 }), P('p_totl', 0x2012, 'float32', 'kW'), P('pf_total', 0x202A, 'float32', '%')],
+        alarms: [{ code: 'i_high', type: 'threshold', key: 'i_b', op: '>', threshold: 80, clear: 75, min_duration_s: 60, severity: 'major' }] }, '从 Excel 转过来的，没核对']]]]],
+  [1, 'power_meter', 'DDSU666.004', 'DDSU666 单相导轨电表', 'active', 'manual', 'meter', '', [
+    ['default', '全点表', 'ddsu666', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0x2000, count: 16, interval_s: 1 }, { fc: 3, start: 0x4000, count: 2, interval_s: 60 }],
+      points: [['u', 0x2000, 'V'], ['i', 0x2002, 'A'], ['p_total', 0x2004, 'kW'], ['q_total', 0x2006, 'kvar'], ['pf_total', 0x200A, ''], ['freq', 0x200E, 'Hz'], ['energy_imp_kwh', 0x4000, 'kWh']].map(([k, a, u]) => P(k, a, 'float32', u)) }]]]]],
+  [4, 'th_sensor', 'EM300-TH', 'LoRaWAN 温湿度传感器', 'active', 'capture', 'sensor', '', [
+    ['default', '默认', 'em300_th', [['published', LORA([F('temp_c', 'temperature', '°C'), F('rh_pct', 'humidity', '%'), F('battery_pct', 'battery', '%'), F('rssi_dbm', '_rssi', 'dBm'), F('snr_db', '_snr', 'dB')], 'milesight_em300')]]]]],
+  [4, 'lora_node', 'UC100', 'RS485 → LoRaWAN 采集器', 'active', 'field', null, '一个用法对应一种下挂的 485 设备。', [
+    ['rika_thp', '下挂仁科温湿度大气压', 'uc100_rika_thp', [['published', LORA([F('rh_pct', 'modbus_chn_1', '%', { scale: 0.1 }), F('temp_c', 'modbus_chn_2', '°C', { scale: 0.1 }), F('p_atm_kpa', 'modbus_chn_3', 'kPa', { scale: 0.1 }), F('rssi_dbm', '_rssi', 'dBm'), F('snr_db', '_snr', 'dB')], 'milesight_uc100')]]]]],
+  [5, 'smart_plug', '智能插座 4', '小米智能插座 4（Wi-Fi）', 'active', 'manual', null, '一期只读开关状态，不下发控制。', [
+    ['default', '默认', 'xiaomi_plug4', [['published', { transport: 'miot', points: [F('power_on', 'switch_on', '', { note: '1 = 通电，0 = 断电' })] }]]]]],
+  [3, 'th_sensor', 'RS485 温湿度大气压变送器', '仁科卡轨温湿度大气压', 'active', 'manual', 'sensor', '大气压地址各型号不同，待核对说明书。', [['default', '默认', 'rika_thp', [['published', RIKA3]]]]],
+  [3, 'th_sensor', 'RS485 温湿度变送器（百叶箱）', '仁科室外温湿度', 'active', 'manual', 'sensor', '', [['default', '默认', 'rika_th_outdoor', [['published', { polls: [{ fc: 3, start: 0, count: 2, interval_s: 10 }], points: RIKA3.points.slice(0, 2) }]]]]],
+  [6, 'chiller', '冷水机组控制器 Modbus 映射', '螺杆机控制器（经 BMS 网关）', 'active', 'manual', 'chiller', '各品牌经网关映射到这张通用表。', [
+    ['default', '通用映射', 'chiller_ctrl', [['published', { polls: [{ fc: 3, start: 0, count: 14, interval_s: 5 }, { fc: 3, start: 0x20, count: 4, interval_s: 60 }],
+      points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('rla_pct', 2, 'uint16', '%', { scale: 0.1, range: [0, 110] }), ...['chw_supply_c', 'chw_return_c', 'cw_supply_c', 'cw_return_c', 'chw_sp_c', 'evap_sat_c', 'cond_sat_c', 'discharge_c'].map((k, i) => P(k, 3 + i, 'int16', '°C', { scale: 0.1 })),
+        P('fault_code', 0x0B, 'uint16', ''), P('run_hours', 0x20, 'float32', 'h'), P('starts', 0x22, 'float32', '次')],
+      alarms: [{ code: 'discharge_high', type: 'threshold', key: 'discharge_c', op: '>', threshold: 110, clear: 105, min_duration_s: 60, clear_after_s: 120, severity: 'critical', bounds: [90, 120] },
+        { code: 'chw_supply_high', type: 'threshold', key: 'chw_supply_c', op: '>', threshold: 12, clear: 10, min_duration_s: 600, clear_after_s: 300, severity: 'major', bounds: [9, 15] }] }]]]]],
+  [6, 'vfd', '变频器 Modbus 映射', '通用变频器（水泵 / 风机）', 'active', 'manual', null, '', [['default', '通用映射', 'vfd_generic', [['published', { polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }, { fc: 3, start: 0x10, count: 2, interval_s: 60 }],
+    points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('freq_hz', 2, 'uint16', 'Hz', { scale: 0.01, range: [0, 50] }), P('p_total', 3, 'uint16', 'kW', { scale: 0.1 }), P('energy_imp_kwh', 0x10, 'float32', 'kWh')] }]]]]],
+  [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],
+  [8, 'compressor', 'GA37 VSD+', '螺杆空压机 37 kW 变频', 'draft', 'manual', 'compressor', '客户原有设备，没有通信口，只当被测设备。', []],
+]
+const hash = (o) => { const s = JSON.stringify(o); let h = [0x811c9dc5, 0x1234567, 0x9e3779b9, 0x85ebca6b]; for (let i = 0; i < s.length; i++) h = h.map((x, j) => Math.imul(x ^ s.charCodeAt(i), 16777619 + j * 2)); return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('').repeat(2) }
+const day = (n) => new Date(Date.parse(T0) - n * 86400e3).toISOString()
+for (const [bid, cat, model_no, name, status, verify, twin, note, vars] of SEED) {
+  const mid = ++db.seq.model
+  db.models.push({ id: mid, category_code: cat, brand_id: bid, model_no, name, rated: {}, status, verify, twin_template: twin, note })
+  for (const [code, vname, src, profs] of vars) {
+    const vid = ++db.seq.variant
+    db.variants.push({ id: vid, model_id: mid, code, name: vname, note: '', source_template: src, status: 'active' })
+    profs.forEach(([st, content, pnote = ''], i) => {
+      const at = day(40 - mid * 2 - i * 7)
+      db.profiles.push({ id: ++db.seq.profile, model_id: mid, variant_id: vid, version: i + 1, transport: content.transport || 'modbus', content, content_hash: hash(content), status: st, note: pnote,
+        created_at: at, published_at: st === 'draft' ? null : at })
+    })
+  }
+}
+
+const hex = (n) => '0x' + Number(n).toString(16).toUpperCase().padStart(4, '0')
+const WIDTH = { float32: 2, uint32: 2, int32: 2 }
+/** 后端 registry.validate_profile 的简化版：key 在 KEYS、单位一致、地址不重叠、告警引用的 key 在本点表 */
+export function validate(c) {
+  const out = []
+  if (!c || typeof c !== 'object' || !Array.isArray(c.points) || !c.points.length) return ['points: 至少一个测点']
+  const used = new Map(), keys = new Set()
+  c.points.forEach((p, i) => {
+    const at = `points[${i}]`
+    if (!KEYS[p.key]) { out.push(`${at}.key: ${p.key} 不在标准测点字典里`); return }
+    if (keys.has(p.key)) out.push(`${at}.key: ${p.key} 重复`)
+    keys.add(p.key)
+    if ((p.unit ?? '') !== KEYS[p.key][0]) out.push(`${at}.unit: ${p.key} 的单位应为「${KEYS[p.key][0] || '无'}」，填的是「${p.unit ?? ''}」`)
+    if (p.addr != null) for (let a = p.addr; a < p.addr + (WIDTH[p.type] || 1); a++) {
+      if (used.has(a)) out.push(`${at}.addr: ${hex(a)} 和 ${used.get(a)} 重叠`)
+      else used.set(a, p.key)
+    }
+  })
+  ;(c.alarms || []).forEach((a, i) => { if (!keys.has(a.key)) out.push(`alarms[${i}].key: ${a.key} 不在本点表里`) })
+  return [...new Set(out)]
+}
+
+const cat = (code) => db.categories.find((c) => c.code === code)
+const brand = (id) => db.brands.find((b) => b.id === id)
+const catOut = (c) => { const n = db.models.filter((m) => m.category_code === c.code).length; return { ...c, locked: n > 0, model_count: n } }
+const brandOut = (b) => { const n = db.models.filter((m) => m.brand_id === b.id).length; return { ...b, aliases: [...b.aliases], locked: n > 0, model_count: n } }
+const profOut = (p) => ({ ...p, content: JSON.parse(JSON.stringify(p.content)), variant_code: db.variants.find((v) => v.id === p.variant_id)?.code, errors: p.status === 'draft' ? validate(p.content) : [] })
+const modelOut = (m, full) => {
+  const ps = db.profiles.filter((p) => p.model_id === m.id && (full || p.status === 'published'))
+  const pub = ps.filter((p) => p.status === 'published')
+  const vs = db.variants.filter((v) => v.model_id === m.id && (full || ps.some((p) => p.variant_id === v.id)))
+  const b = brand(m.brand_id)
+  return { ...m, category_name: cat(m.category_code)?.name, brand_code: b?.code, brand_name: b?.name, latest_version: pub.length ? Math.max(...pub.map((p) => p.version)) : null,
+    profile_count: ps.length, variant_count: vs.length, locked: db.profiles.some((p) => p.model_id === m.id && p.published_at) }
+}
+const norm = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/[\s\-_.·()（）]+/g, '')
+function brandDup(names, exceptId) {
+  const want = new Set(names.filter(Boolean).map(norm))
+  for (const b of db.brands) {
+    if (b.id === exceptId) continue
+    const hit = [b.code, b.name, ...b.aliases].filter((x) => want.has(norm(x)))
+    if (hit.length) return `和已有品牌「${b.name}」（${b.code}）重名：${hit.join('、')}`
+  }
+  return null
+}
+
+export function modelsApi(method, p, q, body, me) {
+  if (!p.startsWith('/admin/models')) return null
+  const acc = me?.caps?.models?.access
+  if (!acc || acc === 'none') return err(403, 'forbidden')
+  const full = acc === 'rw' && me?.caps?.models?.scope === 'platform'
+  if (method !== 'GET' && !full) return err(403, 'forbidden')
+  let m
+  if (p === '/admin/models/categories') {
+    if (method === 'GET') return ok({ categories: db.categories.filter((c) => full || c.status === 'active').sort((a, b) => a.sort - b.sort).map(catOut) })
+    if (!/^[a-z][a-z0-9_]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 下划线，2–40 位')
+    if (cat(body.code)) return err(409, `类别编码 ${body.code} 已存在`)
+    const c = { group_name: '', legacy_kind: 'other', sort: 0, ...body, status: 'active' }; db.categories.push(c); return ok(catOut(c), 201)
+  }
+  if ((m = p.match(/^\/admin\/models\/categories\/([a-z0-9_]+)$/))) {
+    const c = cat(m[1]); if (!c) return err(404, 'category not found')
+    const o = catOut(c)
+    if (method === 'DELETE') { if (o.locked) return err(409, '类别已被型号引用，不能删'); db.categories.splice(db.categories.indexOf(c), 1); return ok({ deleted: c.code }) }
+    if (o.locked && ['code', 'role', 'legacy_kind'].some((k) => body[k] != null && body[k] !== c[k])) return err(409, '类别已被型号引用：只能改名称、分组、排序和启用状态')
+    Object.assign(c, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(catOut(c))
+  }
+  if (p === '/admin/models/brands') {
+    if (method === 'GET') return ok({ brands: db.brands.filter((b) => full || b.status === 'active').sort((a, b) => a.code.localeCompare(b.code)).map(brandOut) })
+    if (!/^[a-z][a-z0-9_-]{1,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 连字符 / 下划线，2–40 位')
+    const d = brandDup([body.code, body.name, ...(body.aliases || [])]); if (d) return err(409, d)
+    const b = { id: ++db.seq.brand, code: body.code, name: body.name, aliases: body.aliases || [], status: 'active' }; db.brands.push(b); return ok(brandOut(b), 201)
+  }
+  if ((m = p.match(/^\/admin\/models\/brands\/(\d+)$/))) {
+    const b = brand(+m[1]); if (!b) return err(404, 'brand not found')
+    if (method === 'DELETE') { if (brandOut(b).locked) return err(409, '品牌已被型号引用，不能删'); db.brands.splice(db.brands.indexOf(b), 1); return ok({ deleted: b.code }) }
+    if (brandOut(b).locked && body.code && body.code !== b.code) return err(409, '品牌已被型号引用，不能改编码')
+    const d = brandDup([body.code, body.name, ...(body.aliases || [])], b.id); if (d) return err(409, d)
+    Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(brandOut(b))
+  }
+  if (p === '/admin/models') {
+    if (method === 'GET') {
+      const k = (q.get('q') || '').toLowerCase()
+      return ok({ models: db.models.filter((x) => full || (x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active'))
+        .filter((x) => (!q.get('category') || x.category_code === q.get('category')) && (!q.get('brand_id') || x.brand_id === +q.get('brand_id')) && (!q.get('status') || x.status === q.get('status')))
+        .filter((x) => !k || [x.model_no, x.name].some((s) => s.toLowerCase().includes(k))).map((x) => modelOut(x, full)) })
+    }
+    if (!cat(body.category_code) || cat(body.category_code).status !== 'active') return err(400, 'category_code: 类别不存在或已停用')
+    if (!brand(body.brand_id) || brand(body.brand_id).status !== 'active') return err(400, 'brand_id: 品牌不存在或已停用')
+    if (!(body.model_no || '').trim()) return err(400, 'model_no: 必填')
+    if (db.models.some((x) => x.brand_id === body.brand_id && x.model_no.toLowerCase() === body.model_no.trim().toLowerCase())) return err(409, `该品牌下已有型号 ${body.model_no}`)
+    const x = { id: ++db.seq.model, rated: {}, verify: 'manual', twin_template: null, note: '', name: '', ...body, model_no: body.model_no.trim(), status: 'draft' }
+    db.models.push(x); return ok(modelOut(x, true), 201)
+  }
+  if ((m = p.match(/^\/admin\/models\/(\d+)$/))) {
+    const x = db.models.find((y) => y.id === +m[1])
+    if (!x || (!full && modelOut(x, false) && !(x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active'))) return err(404, 'model not found')
+    if (method === 'GET') {
+      const ps = db.profiles.filter((y) => y.model_id === x.id && (full || y.status === 'published')).sort((a, b) => b.id - a.id).map(profOut)
+      const vs = db.variants.filter((v) => v.model_id === x.id && (full || ps.some((y) => y.variant_id === v.id))).map((v) => ({ ...v, profiles: ps.filter((y) => y.variant_id === v.id) }))
+      return ok({ model: modelOut(x, full), variants: vs, profiles: ps })
+    }
+    const ident = ['category_code', 'brand_id', 'model_no'].filter((k) => body[k] != null && body[k] !== x[k])
+    if (ident.length && modelOut(x, true).locked) return err(409, '已有发布过的点表：类别、品牌、型号号不能改')
+    Object.assign(x, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))); return ok(modelOut(x, true))
+  }
+  if ((m = p.match(/^\/admin\/models\/(\d+)\/variants$/)) && method === 'POST') {
+    const x = db.models.find((y) => y.id === +m[1]); if (!x) return err(404, 'model not found')
+    if (!/^[a-z][a-z0-9_]{0,39}$/.test(body.code || '')) return err(400, 'code: 小写字母开头，字母 / 数字 / 下划线，1–40 位')
+    if (db.variants.some((v) => v.model_id === x.id && v.code === body.code)) return err(409, `本型号已有用法 ${body.code}`)
+    const v = { id: ++db.seq.variant, model_id: x.id, code: body.code, name: body.name || body.code, note: body.note || '', source_template: null, status: 'active' }
+    db.variants.push(v); return ok({ ...v }, 201)
+  }
+  if ((m = p.match(/^\/admin\/models\/(\d+)\/variants\/(\d+)$/)) && method === 'PATCH') {
+    const v = db.variants.find((y) => y.id === +m[2] && y.model_id === +m[1]); if (!v) return err(404, 'variant not found')
+    Object.assign(v, Object.fromEntries(Object.entries(body).filter(([, x]) => x != null))); return ok({ ...v })
+  }
+  if ((m = p.match(/^\/admin\/models\/(\d+)\/profiles$/)) && method === 'POST') {
+    const x = db.models.find((y) => y.id === +m[1]); if (!x) return err(404, 'model not found')
+    if (x.status === 'retired') return err(409, '型号已停产，不能再加点表')
+    const v = db.variants.find((y) => y.id === body.variant_id && y.model_id === x.id); if (!v) return err(400, 'variant_id: 不是本型号的用法')
+    if (!body.content || typeof body.content !== 'object' || Array.isArray(body.content)) return err(422, 'content: 要是一个 JSON 对象')
+    const version = Math.max(0, ...db.profiles.filter((y) => y.variant_id === v.id).map((y) => y.version)) + 1
+    const pr = { id: ++db.seq.profile, model_id: x.id, variant_id: v.id, version, transport: body.content.transport || 'modbus', content: body.content, content_hash: hash(body.content), status: 'draft', note: body.note || '', created_at: new Date().toISOString(), published_at: null }
+    db.profiles.push(pr); return ok(profOut(pr), 201)
+  }
+  if ((m = p.match(/^\/admin\/models\/profiles\/(\d+)\/(publish|retire)$/)) && method === 'POST') {
+    const pr = db.profiles.find((y) => y.id === +m[1]); if (!pr) return err(404, 'profile not found')
+    if (body?.confirm !== true) return err(400, 'confirm: 请求体要带 confirm: true')
+    if (m[2] === 'publish') {
+      if (pr.status !== 'draft') return err(409, `点表版本当前是 ${pr.status}，不能改成 published`)
+      const e = validate(pr.content); if (e.length) return err(422, '点表校验不通过：' + e.join('；'))
+      Object.assign(pr, { status: 'published', published_at: new Date().toISOString() })
+      const mo = db.models.find((y) => y.id === pr.model_id); if (mo.status === 'draft') mo.status = 'active'
+    } else {
+      if (pr.status === 'retired') return err(409, '点表版本当前是 retired，不能改成 retired')
+      pr.status = 'retired'
+    }
+    return ok(profOut(pr))
+  }
+  return err(404, 'not found')
+}
