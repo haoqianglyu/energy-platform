@@ -21,7 +21,7 @@ EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 6,
     "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 3,
-    "型号库": 17, "设备库": 10, "操作日志": 2, "平台设置": 3,
+    "型号库": 22, "设备库": 10, "操作日志": 2, "平台设置": 3,
 }
 
 # 必填项豁免清单（§8 第 2 道）：还没写全 §5 八项的接口。只许变短，第 6 段结束时清空。
@@ -122,7 +122,7 @@ def missing_items(op: dict, spec: dict) -> list[str]:
 
 # 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
 # 字典类接口（不分页，§3.7）登记在这里。P2 起各段改造的接口按此执行。
-PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list"})   # 字典类（规范 §3.7）：不分页
+PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list", "station_types_list"})   # 字典类（规范 §3.7）：不分页
 
 
 def pagination_missing(op: dict, spec: dict) -> bool:

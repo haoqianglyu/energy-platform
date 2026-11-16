@@ -74,6 +74,11 @@ export const api = {
   returnAsset: (id, note) => req('POST', `/admin/assets/${id}/return`, { note }),
   scrapAsset: (id, reason, confirm_sn) => req('POST', `/admin/assets/${id}/scrap`, { reason, confirm_sn }),
   // 型号库（/api/admin/models*，第 2 段）
+  // 站房类型字典（P7，/api/admin/station-types）：代理商只拿到启用的
+  stationTypes: () => req('GET', '/admin/station-types').then((r) => r.items),
+  createStationType: (b) => req('POST', '/admin/station-types', b),
+  updateStationType: (code, b) => req('PATCH', `/admin/station-types/${code}`, b),
+  setStationTypeStatus: (code, on) => req('POST', `/admin/station-types/${code}/${on ? 'enable' : 'disable'}`),
   modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.items),
   createCategory: (b) => req('POST', '/admin/models/categories', b),
   updateCategory: (code, b) => req('PATCH', `/admin/models/categories/${code}`, b),

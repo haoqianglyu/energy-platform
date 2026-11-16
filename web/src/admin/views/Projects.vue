@@ -36,18 +36,21 @@ const canApply = computed(() => can('projects', 'rw') && (platform.value || agen
 const drawer = ref(false), change = ref(null)
 // 服务端页码分页（列表分页规范第 8 项）：搜索 / 状态 / 许可 / 代理商 / 站房类型 / 排序 / 页码都进请求和地址栏。
 // 运营概览跳过来带 ?status= / ?license_state=（逗号分隔），由 useServerList 从地址栏读进筛选；统计卡和提醒来自 facets
+// 站房类型（P7）：名称、停用标记、排序随 facets 返回（facet_labels），客户侧不用调字典接口
+const typeLabels = ref({})
+const typeName = (v) => typeLabels.value[v]?.name || list.items.find((p) => p.station_type === v)?.station_type_name || v
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', status: [], license_state: [], agent_id: '', station_type: [] }, facets: ['status', 'license_state', 'station_type'],
-  fetch: (p) => api.projects(p) })
+  fetch: async (p) => { const r = await api.projects(p); if (r.facet_labels) typeLabels.value = r.facet_labels.station_type || {}; return r } })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const LIC_STATES = LIC_KEYS.filter((k) => k !== 'internal')   // 接口的 license_state 只有这五种（内部许可算 active）
-const STYPE = { air_compressor: '空压站', chiller: '冷站', other: '其他' }   // P7 改读站房类型字典
 const fc = (d) => list.facets?.[d] || {}
 const facetDefs = computed(() => [
   { key: 'status', label: '状态', opts: Object.entries(STATUS).map(([v, t]) => ({ v, t, n: fc('status')[v] || 0 })) },
   { key: 'license_state', label: '许可', opts: LIC_STATES.map((v) => ({ v, t: LIC_LABEL[v], n: fc('license_state')[v] || 0 })).filter((o) => o.n || list.filters.license_state.includes(o.v)) },
-  { key: 'station_type', label: '站房类型', opts: Object.keys({ ...STYPE, ...fc('station_type') }).map((v) => ({ v, t: STYPE[v] || v, n: fc('station_type')[v] || 0 })).filter((o) => o.n || list.filters.station_type.includes(o.v)) }])
+  { key: 'station_type', label: '站房类型', opts: [...new Set([...Object.keys(fc('station_type')), ...list.filters.station_type])].sort((a, b) => (typeLabels.value[a]?.sort ?? 1e9) - (typeLabels.value[b]?.sort ?? 1e9) || a.localeCompare(b))
+    .map((v) => ({ v, t: typeName(v) + (typeLabels.value[v]?.status === 'disabled' ? '（已停用）' : ''), n: fc('station_type')[v] || 0 })) }])
 // 代理商筛选（只有平台管理员）：远程搜索下拉，单选
 const ag = useAgentOptions()
 const agentOpts = ag.options(computed(() => list.filters.agent_id), (a) => ({ value: String(a.id), label: a.name, hint: a.code }))
