@@ -13,7 +13,9 @@ from fastapi import HTTPException
 from newco import api  # noqa: F401  先加载 api（api_admin 与 api 互相引用）
 from newco import api_admin, api_settings, audit
 
-from tests.test_admin_db import SIX, AdminDbTest
+from tests import test_admin_db as base   # 不能 import 类名：会被 discover 在本模块再跑一遍父类全部用例
+
+SIX = base.SIX
 
 DSN = os.environ.get("TEST_DB_DSN")
 BJ = timezone(timedelta(hours=8))
@@ -35,7 +37,9 @@ class AuditFilterTest(unittest.TestCase):
         self.assertTrue(set(api_admin.CUSTOMER_CATEGORIES) <= set(api_admin.AUDIT_CATEGORIES))
 
     def test_result(self):
-        self.assertEqual(self.run_f(result="fail")[1]["result"], "fail")
+        conds, args = self.run_f(result="fail")
+        self.assertEqual(args["fail_results"], ["failed", "denied"])   # 库里没有 'fail' 这个值
+        self.assertEqual(self.run_f(result="ok")[0], ["l.result = 'ok'"])
         with self.assertRaises(HTTPException):
             self.run_f(result="maybe")
 
@@ -46,9 +50,35 @@ class AuditFilterTest(unittest.TestCase):
         conds, _ = self.run_f(customer=True, actor="admin")
         self.assertIn("l.actor_role <> 'platform_admin'", conds)
         self.assertEqual(self.run_f(actor="  "), ([], {}))
+        conds, _ = self.run_f(actor="admin", full_sql="(l.agent_id = ANY(%(mine)s))")   # 混合角色：客户侧那部分行照样屏蔽
+        self.assertIn("((l.agent_id = ANY(%(mine)s)) OR l.actor_role <> 'platform_admin')", conds)
+        self.assertEqual(len(self.run_f(actor="admin", full_sql="TRUE")[0]), 1)
+
+    def test_full_view_mixed_roles(self):
+        from tests.test_admin_caps import USER, principal, row
+        from newco import authz
+        self.assertEqual(api_admin.audit_full_view(principal("platform_admin"), False), "TRUE")
+        self.assertEqual(api_admin.audit_full_view(principal("agent_admin"), False), "TRUE")
+        self.assertEqual(api_admin.audit_full_view(principal("viewer"), False), "FALSE")
+        mixed = authz.from_rows(USER, [row("agent_admin", ag_id=3, sids=(1,)), row("viewer", sids=(2,))])
+        _, args, strip = api_admin.audit_scope(mixed, False)
+        self.assertFalse(strip)
+        self.assertIn("%(mine)s", api_admin.audit_full_view(mixed, False))
+        self.assertIn("mine", args)
+
+    def test_naive_dates_and_order(self):
+        naive = datetime(2026, 11, 1)
+        self.assertEqual(api_admin._aware(naive).utcoffset(), timedelta(hours=8))
+        from tests.test_admin_caps import principal
+        with self.assertRaises(HTTPException) as e:
+            api_admin._audit_where(principal("platform_admin"), mine=False, agent_id=None, target_type=None, target_id=None,
+                                   station_id=None, action=None, since=datetime(2026, 11, 2, tzinfo=BJ), until=naive,
+                                   category=None, result=None, actor=None)
+        self.assertEqual(e.exception.status_code, 400)
 
     def test_csv_cell(self):
-        for v, want in (("=1+1", "'=1+1"), ("+86", "'+86"), ("-x", "'-x"), ("@a", "'@a"), ("ok", "ok"), (None, ""), (3, "3")):
+        for v, want in (("=1+1", "'=1+1"), ("+86", "'+86"), ("-x", "'-x"), ("@a", "'@a"), ("ok", "ok"), (None, ""), (3, "3"),
+                        ("\t=1+1", "'\t=1+1"), ("\r=1", "'\r=1"), ("\n@x", "'\n@x")):
             self.assertEqual(api_admin.csv_cell(v), want)
         self.assertEqual(api_admin.csv_cell({"a": "中"}), '{"a": "中"}')
 
@@ -58,6 +88,13 @@ class AuditFilterTest(unittest.TestCase):
 
 
 class SettingsPureTest(unittest.TestCase):
+    def test_confirm_strict_bool(self):
+        from pydantic import ValidationError
+        for bad in (1, "true", "yes"):
+            with self.assertRaises(ValidationError):
+                api_settings.SettingsBody(values={}, confirm=bad)
+        self.assertIs(api_settings.SettingsBody(values={}, confirm=True).confirm, True)
+
     def test_readonly_whitelist_no_secrets(self):
         items = api_settings.readonly_items()
         keys = {i["key"] for i in items}
@@ -72,7 +109,7 @@ class SettingsPureTest(unittest.TestCase):
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
-class Admin17DbTest(AdminDbTest):
+class Admin17DbTest(base.AdminDbTest):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
@@ -171,12 +208,7 @@ class Admin17DbTest(AdminDbTest):
         self.assertEqual((rows[1][1], rows[1][6]), ("'=cmd", "'=1+1"))
 
 
-for _name in dir(AdminDbTest):   # 只跑本类自己的用例
+for _name in dir(base.AdminDbTest):   # 只跑本类自己的用例
     if _name.startswith("test_") and _name not in Admin17DbTest.__dict__:
         setattr(Admin17DbTest, _name, None)
 
-
-# Admin17DbTest 继承 AdminDbTest 只为复用建库 / 登录夹具；父类的用例不再跑第二遍（会读到第一遍留下的审计行）
-for _n in dir(AdminDbTest):
-    if _n.startswith("test_") and _n not in Admin17DbTest.__dict__:
-        setattr(Admin17DbTest, _n, None)

@@ -1820,7 +1820,7 @@
     },
     "/api/admin/audit/export": {
       "get": {
-        "description": "操作日志导出 CSV（第 17 段）：范围、字段裁剪和列表完全一样；最多 5000 行，超出 400 不截断；每次导出记 audit.export。",
+        "description": "操作日志导出 CSV（第 17 段）：范围、筛选、字段裁剪和列表完全一样；最多 5000 行，超出 400 不截断；每次导出记 audit.export。",
         "operationId": "audit_export",
         "parameters": [
           {
@@ -1882,6 +1882,57 @@
                 }
               ],
               "title": "Station Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
             }
           },
           {

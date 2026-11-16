@@ -50,6 +50,6 @@ const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark'
         <router-view />
       </motion.main>
     </SidebarInset>
-    <Toaster :theme="theme" position="bottom-right" :duration="3500" rich-colors />
+    <Toaster :theme="theme" position="top-right" :duration="3500" rich-colors />
   </SidebarProvider>
 </template>

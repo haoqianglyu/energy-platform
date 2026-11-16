@@ -14,7 +14,7 @@ import re
 
 from fastapi import APIRouter, HTTPException, Request
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 
 from . import api as A
 from . import auth, authz, license
@@ -27,7 +27,7 @@ router = APIRouter()
 # 可编辑项：key → (中文名, 最大长度, 校验)
 _PHONE = re.compile(r"^[0-9+\- ]*$")
 EDITABLE = {
-    "support.name": ("服务商名称", 40, None),
+    "support.name": ("联系人称呼", 40, None),
     "support.phone": ("服务电话", 20, lambda v: bool(_PHONE.match(v)) or "只能填数字、+、- 和空格"),
     "support.email": ("服务邮箱", 100, lambda v: not v or v.count("@") == 1 or "邮箱格式不对"),
     "support.hours": ("服务时间", 40, None),
@@ -50,7 +50,7 @@ def readonly_items() -> list[dict]:
     origins = sorted(A.ALLOWED_ORIGINS) if A.ALLOWED_ORIGINS else []
     items = [
         _ro("年费许可", "LICENSE_ENFORCE", "到期停服", on, "开启" if on else "关闭（只提醒，不停服）", "env", "restart",
-            "改服务器 .env 后重启 api"),
+            "打开后，过期超过宽限期的项目会停报告和 AI"),
         _ro("年费许可", "license.remind_days", "到期提醒", 30, "到期前 30 天", "code", "release", "license.py / 99g 视图 / 看板三处一致，随版本发布改"),
         _ro("年费许可", "license.urgent_days", "紧急提醒", 7, "到期前 7 天", "code", "release"),
         _ro("年费许可", "license.grace_days", "宽限期", 15, "到期后 15 天", "code", "release", "宽限期内照常使用，过后停服"),
@@ -88,7 +88,7 @@ def _payload(c) -> dict:
 class SettingsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     values: dict[str, str]
-    confirm: bool | None = None
+    confirm: StrictBool | None = None   # 只认 JSON 的 true；1 / "true" / "yes" → 422
 
 
 @router.get("/api/admin/settings", tags=[T.SETTINGS])
@@ -120,6 +120,8 @@ def settings_put(body: SettingsBody, request: Request):
         if errs:
             raise HTTPException(400, "；".join(errs))
         with c.transaction():
+            # 串行化并发保存：先拿事务级咨询锁再读旧值，否则两个请求读到同一份旧值，审计的 before 会错（Codex 第 17 段 3）
+            c.execute("SELECT pg_advisory_xact_lock(hashtext('platform_setting'))")
             cur = _load(c)
             before = {k: cur.get(k, {}).get("value", "") for k in clean}
             changed = {k: v for k, v in clean.items() if before[k] != v}

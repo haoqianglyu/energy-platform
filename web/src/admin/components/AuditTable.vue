@@ -21,14 +21,24 @@ const ROLE = { platform_admin: '平台管理员', agent_admin: '代理商管理�
 const d = (it, k) => it.detail?.[k] || it.detail?.after?.[k] || it.detail?.before?.[k]
 const target = (it) => it.detail?.station_name || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
   (it.target_type ? `${TYPE[it.target_type] || it.target_type}${it.target_id ? ' ' + it.target_id : ''}` : '—')
-const project = (it) => (it.station_id ? props.stationNames[it.station_id] || it.detail?.station_name || `项目 ${it.station_id}` : '—')
-const cols = computed(() => (props.full ? 7 + (props.showIp ? 1 : 0) : 5))
+const project = (it) => (it.station_id && !(it.target_type === 'station' && String(it.target_id) === String(it.station_id)) ? props.stationNames[it.station_id] || it.detail?.station_name || `项目 ${it.station_id}` : '—')
+const cols = computed(() => (props.full ? 8 + (props.showIp ? 1 : 0) : 5))
+// 客户侧展开：详情按中文键值列出，不给原始 JSON 和动作码 / 对象 ID
+const KEY = { station_name: '项目', name: '名称', login: '登录名', role: '角色', display_name: '姓名', end_date: '到期日', ends_on: '到期日', from_ends_on: '原到期日', license_ends_on: '许可到期日', starts_on: '开始日', start_date: '开始日', months: '续费月数',
+  expires_at: '授权到期', reason: '原因', note: '备注', before: '修改前', after: '修改后', count: '数量', rows: '行数', phone: '电话', code: '编码' }
+const kv = (it) => Object.entries(it.detail || {}).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object' || (v && typeof v === 'object' && Object.keys(v).length))
+  .map(([k, v]) => [KEY[k] || k, typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${KEY[a] || a}：${b}`).join('，') : ROLE[v] || String(v)])
+const who = (it) => (it.actor_name || it.actor_login || '—') + (ROLE[it.actor_role] && it.actor_login !== '刻度云平台运维' ? `（${ROLE[it.actor_role]}）` : '')
 const detailText = (it) => (it.detail && Object.keys(it.detail).length ? JSON.stringify(it.detail, null, 2) : '')
 
+let gen = 0   // 只认最后一次请求：筛选切换快时，慢回来的旧响应不能覆盖新结果
 async function load() {
-  err.value = ''
-  try { data.value = await api.audit({ ...props.params, page: page.value, page_size: size.value }) }
-  catch (e) { err.value = `操作日志加载失败（${e.message}）`; data.value = { items: [], total: 0 } }
+  const my = ++gen
+  let res, e2 = ''
+  try { res = await api.audit({ ...props.params, page: page.value, page_size: size.value }) }
+  catch (e) { e2 = `操作日志加载失败（${e.message}）`; res = { items: [], total: 0 } }
+  if (my !== gen) return
+  err.value = e2; data.value = res
   open.value = new Set(); emit('loaded', data.value)
 }
 watch(() => JSON.stringify(props.params), () => { if (page.value !== 1) page.value = 1; else load() })
@@ -46,24 +56,30 @@ defineExpose({ reload: load })
       <!-- 操作日志页的手机视图：一条一张卡片，点开看详情 -->
       <div v-if="full" class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="audit-cards">
         <button v-for="it in data.items" :key="it.id" type="button" class="flex flex-col gap-1 p-4 text-left text-sm" :aria-expanded="open.has(it.id)" @click="toggle(it.id)">
-          <span class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ it.action_name || it.action }}</span>
+          <span class="flex items-baseline justify-between gap-3"><span class="flex items-center gap-1 font-medium"><ChevronRight class="size-3.5 shrink-0 text-muted-foreground transition-transform" :class="open.has(it.id) && 'rotate-90'" />{{ it.action_name || it.action }}</span>
             <Badge :variant="it.result === 'ok' ? 'secondary' : 'destructive'">{{ it.result === 'ok' ? '成功' : '失败' }}</Badge></span>
-          <span class="text-xs text-muted-foreground">{{ it.actor_name || it.actor_login || '—' }}<template v-if="ROLE[it.actor_role] && it.actor_login !== '刻度云平台运维'">（{{ ROLE[it.actor_role] }}）</template> · {{ target(it) }}</span>
-          <span class="text-xs text-muted-foreground tabular-nums">{{ fmt(it.at) }}<template v-if="it.station_id"> · {{ project(it) }}</template></span>
-          <pre v-if="open.has(it.id) && detailText(it)" class="mt-1 overflow-x-auto rounded-md bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap break-all">{{ detailText(it) }}</pre>
+          <span class="text-xs text-muted-foreground">{{ [who(it), target(it)].join(' · ') }}</span>
+          <span class="text-xs text-muted-foreground tabular-nums">{{ [fmt(it.at), project(it) !== '—' ? project(it) : ''].filter(Boolean).join(' · ') }}</span>
+          <template v-if="open.has(it.id)">
+            <span v-if="showIp" class="mt-1 text-xs text-muted-foreground">动作码 <span class="font-mono text-foreground">{{ it.action }}</span><template v-if="it.ip"> · IP <span class="font-mono">{{ it.ip }}</span></template></span>
+            <pre v-if="showIp && detailText(it)" class="mt-1 overflow-x-auto rounded-md border bg-muted/40 p-2 font-mono text-xs whitespace-pre-wrap break-all">{{ detailText(it) }}</pre>
+            <dl v-else-if="kv(it).length" class="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs"><template v-for="[k, v] in kv(it)" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="break-all">{{ v }}</dd></template></dl>
+            <span v-else class="mt-1 text-xs text-muted-foreground">没有更多详情</span>
+          </template>
         </button>
         <div v-if="!data.items.length" class="p-8 text-center text-sm text-muted-foreground">没有符合条件的记录</div>
       </div>
       <div class="overflow-x-auto rounded-lg border" :class="full && 'hidden md:block'">
         <Table>
           <TableHeader><TableRow>
-            <TableHead class="w-44">时间</TableHead><TableHead>操作人</TableHead><TableHead v-if="full">角色</TableHead><TableHead>操作</TableHead><TableHead>对象</TableHead>
+            <TableHead v-if="full" class="w-8 pr-0"><span class="sr-only">展开</span></TableHead><TableHead class="w-44">时间</TableHead><TableHead>操作人</TableHead><TableHead v-if="full">角色</TableHead><TableHead>操作</TableHead><TableHead>对象</TableHead>
             <TableHead v-if="full">项目</TableHead><TableHead v-if="full && showIp">IP</TableHead><TableHead class="w-20 text-right">结果</TableHead>
           </TableRow></TableHeader>
           <TableBody>
             <template v-for="it in data.items" :key="it.id">
               <TableRow :class="full && 'cursor-pointer'" :aria-expanded="full ? open.has(it.id) : undefined" :data-testid="`audit-row-${it.id}`" @click="toggle(it.id)">
-                <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ fmt(it.at) }}</TableCell>
+                <TableCell v-if="full" class="w-8 pr-0"><ChevronRight class="size-4 text-muted-foreground transition-transform" :class="open.has(it.id) && 'rotate-90'" /></TableCell>
+                <TableCell class="whitespace-nowrap tabular-nums">{{ fmt(it.at) }}</TableCell>
                 <TableCell class="whitespace-nowrap">{{ it.actor_name || it.actor_login || '—' }}</TableCell>
                 <TableCell v-if="full" class="whitespace-nowrap text-muted-foreground">{{ it.actor_login === '刻度云平台运维' ? '—' : ROLE[it.actor_role] || '—' }}</TableCell>
                 <TableCell class="whitespace-nowrap">{{ it.action_name || it.action }}</TableCell>
@@ -75,8 +91,9 @@ defineExpose({ reload: load })
               <TableRow v-if="full && open.has(it.id)" class="bg-muted/30 hover:bg-muted/30" :data-testid="`audit-detail-${it.id}`">
                 <TableCell :colspan="cols" class="py-3">
                   <div class="flex flex-col gap-1 text-xs text-muted-foreground">
-                    <span>动作码 <span class="font-mono text-foreground">{{ it.action }}</span><template v-if="it.target_type"> · 对象 <span class="font-mono text-foreground">{{ it.target_type }}{{ it.target_id ? ' ' + it.target_id : '' }}</span></template></span>
-                    <pre v-if="detailText(it)" class="mt-1 max-w-3xl overflow-x-auto rounded-md bg-background p-3 font-mono whitespace-pre-wrap break-all text-foreground">{{ detailText(it) }}</pre>
+                    <span v-if="showIp">动作码 <span class="font-mono text-foreground">{{ it.action }}</span><template v-if="it.target_type"> · 对象 <span class="font-mono text-foreground">{{ it.target_type }}{{ it.target_id ? ' ' + it.target_id : '' }}</span></template></span>
+                    <pre v-if="showIp && detailText(it)" class="mt-1 max-w-3xl overflow-x-auto rounded-md border bg-background p-3 font-mono whitespace-pre-wrap break-all text-foreground">{{ detailText(it) }}</pre>
+                    <dl v-else-if="!showIp && kv(it).length" class="grid max-w-3xl grid-cols-[auto_1fr] gap-x-4 gap-y-1"><template v-for="[k, v] in kv(it)" :key="k"><dt>{{ k }}</dt><dd class="break-all text-foreground">{{ v }}</dd></template></dl>
                     <span v-else>没有更多详情</span>
                   </div>
                 </TableCell>

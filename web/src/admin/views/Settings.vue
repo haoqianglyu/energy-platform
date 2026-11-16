@@ -19,7 +19,7 @@ function apply(d) { data.value = d; form.value = Object.fromEntries(d.editable.m
 async function load() { try { apply(await api.settings()) } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } }
 load()
 const PH = { 'support.name': '如：刻度云客户服务', 'support.phone': '如：400-820-1234', 'support.email': '如：service@example.com', 'support.hours': '如：工作日 9:00–18:00' }
-const HINT = { 'support.phone': '数字、+、- 和空格', 'support.email': '留空则不显示' }
+const HINT = { 'support.phone': '数字、+、- 和空格' }
 const check = (k, v) => {
   v = (v || '').trim()
   if (k === 'support.phone' && !/^[0-9+\- ]*$/.test(v)) return '只能填数字、+、- 和空格'
@@ -74,10 +74,10 @@ async function save() {
           </label>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/30 px-5 py-3 text-sm">
-          <span class="min-w-0 text-muted-foreground">客户看到：<span class="text-foreground" data-testid="support-preview">{{ preview ? `续费请联系服务商：${preview}` : '（不显示）' }}</span></span>
+          <span class="min-w-0 text-muted-foreground">客户看到：<span class="text-foreground" data-testid="support-preview">{{ preview || '（不显示）' }}</span></span>
           <div v-if="rw" class="flex gap-2">
             <Button v-if="changes.length" variant="ghost" size="sm" @click="apply(data)"><Undo2 />撤销修改</Button>
-            <Button size="sm" :disabled="!changes.length || invalid" data-testid="settings-save" @click="saveErr = ''; asking = true"><Save />保存{{ changes.length ? `（${changes.length} 项）` : '' }}</Button>
+            <Button size="sm" :disabled="!changes.length || invalid" data-testid="settings-save" @click="saveErr = ''; asking = true"><Save />保存设置{{ changes.length ? `（${changes.length} 项）` : '' }}</Button>
           </div>
         </div>
       </section>
@@ -101,7 +101,7 @@ async function save() {
       </section>
     </template>
 
-    <Dialog :open="asking" @update:open="(o) => !busy && (asking = o)">
+    <Dialog :open="asking" :modal="false" @update:open="(o) => !busy && (asking = o)">
       <DialogContent class="sm:max-w-md" data-testid="settings-confirm">
         <DialogHeader>
           <DialogTitle>保存服务联系方式</DialogTitle>
@@ -110,7 +110,7 @@ async function save() {
         <ul class="flex flex-col divide-y rounded-md border text-sm">
           <li v-for="c in changes" :key="c.key" class="grid grid-cols-[5.5rem_1fr] gap-x-3 gap-y-0.5 px-3 py-2.5">
             <span class="row-span-2 text-muted-foreground">{{ c.label }}</span>
-            <span class="break-all text-muted-foreground line-through decoration-muted-foreground/50">{{ c.value || '（空）' }}</span>
+            <span class="break-all text-muted-foreground" :class="c.value && 'line-through decoration-muted-foreground/50'">{{ c.value || '未填' }}</span>
             <span class="break-all font-medium">{{ c.next || '（清空）' }}</span>
           </li>
         </ul>

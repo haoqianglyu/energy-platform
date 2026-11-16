@@ -20,8 +20,9 @@ const catOpts = computed(() => Object.entries(CATS).filter(([k]) => inner.value 
 const RANGES = [['today', '今天', 0], ['7d', '近 7 天', 6], ['30d', '近 30 天', 29], ['custom', '自定义']]
 
 const str = (v) => (typeof v === 'string' ? v : '')
-const f = ref({ range: str(route.query.range) || '30d', from: str(route.query.from), to: str(route.query.to), category: str(route.query.category),
-  result: str(route.query.result), actor: str(route.query.actor), project: str(route.query.project), agent: str(route.query.agent) })
+const fromQuery = (q) => ({ range: str(q.range) || '30d', from: str(q.from), to: str(q.to), category: str(q.category),
+  result: str(q.result), actor: str(q.actor), project: str(q.project), agent: str(q.agent) })
+const f = ref(fromQuery(route.query))
 const actorInput = ref(f.value.actor)
 let t = null
 watch(actorInput, (v) => { clearTimeout(t); t = setTimeout(() => { f.value.actor = v.trim().slice(0, 40) }, 300) })
@@ -41,6 +42,12 @@ watch(f, (v) => {
   const q = Object.fromEntries(Object.entries(v).filter(([k, x]) => x && !(k === 'range' && x === '30d') && !(['from', 'to'].includes(k) && v.range !== 'custom')))
   router.replace({ query: q })
 }, { deep: true })
+// 地址栏 → 筛选：同一路由内改 query（前进后退、点站内链接）时控件、请求和导出跟着变
+watch(() => route.query, (q) => {
+  const n = fromQuery(q)
+  if (n.range !== 'custom') { n.from = f.value.range === 'custom' ? '' : f.value.from; n.to = f.value.range === 'custom' ? '' : f.value.to }
+  if (JSON.stringify(n) !== JSON.stringify(f.value)) { f.value = n; actorInput.value = n.actor }
+})
 
 const stations = ref([]), agents = ref([])
 onMounted(async () => {
@@ -68,7 +75,7 @@ async function doExport() {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">操作日志</h1>
-        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">{{ inner ? '管理平台上的写操作、登录与告警确认记录，只追加，不能修改或删除。' : '你负责的项目上的账号、授权、告警确认和许可记录。平台运维人员的操作统一显示为「刻度云平台运维」。' }}</p>
+        <p class="mt-1 max-w-3xl text-sm text-muted-foreground">{{ inner ? '管理平台上的写操作、登录与告警确认记录，只追加，不能修改或删除。' : '你负责的项目上的账号、授权、告警确认和许可记录。平台运维人员的操作统一显示为「刻度云平台运维」。' }}</p>
       </div>
       <Button variant="outline" :disabled="exporting || !total" data-testid="logs-export" @click="doExport"><Download />{{ exporting ? '导出中…' : '导出 CSV' }}</Button>
     </div>
@@ -84,28 +91,28 @@ async function doExport() {
           <Input v-model="f.to" type="date" class="w-auto" :min="f.from" aria-label="结束日期" data-testid="logs-to" />
         </template>
       </div>
-      <div class="flex flex-wrap items-center gap-2">
-        <div class="relative w-full sm:w-56">
+      <div class="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
+        <div class="relative col-span-2 w-full sm:w-56">
           <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input v-model="actorInput" maxlength="40" placeholder="操作人登录名…" class="pl-8" data-testid="logs-actor" />
         </div>
         <Select v-model="cat">
-          <SelectTrigger class="w-32" data-testid="logs-category"><SelectValue placeholder="类别" /></SelectTrigger>
+          <SelectTrigger class="w-full sm:w-32" data-testid="logs-category"><SelectValue placeholder="类别" /></SelectTrigger>
           <SelectContent><SelectItem :value="ALL">全部类别</SelectItem><SelectItem v-for="[k, label] in catOpts" :key="k" :value="k">{{ label }}</SelectItem></SelectContent>
         </Select>
         <Select v-model="res">
-          <SelectTrigger class="w-28" data-testid="logs-result"><SelectValue placeholder="结果" /></SelectTrigger>
+          <SelectTrigger class="w-full sm:w-28" data-testid="logs-result"><SelectValue placeholder="结果" /></SelectTrigger>
           <SelectContent><SelectItem :value="ALL">全部结果</SelectItem><SelectItem value="ok">成功</SelectItem><SelectItem value="fail">失败</SelectItem></SelectContent>
         </Select>
         <Select v-if="stations.length > 1" v-model="proj">
-          <SelectTrigger class="w-44" data-testid="logs-project"><SelectValue placeholder="项目" /></SelectTrigger>
+          <SelectTrigger class="w-full sm:w-44" data-testid="logs-project"><SelectValue placeholder="项目" /></SelectTrigger>
           <SelectContent><SelectItem :value="ALL">全部项目</SelectItem><SelectItem v-for="s in stations" :key="s.id" :value="String(s.id)">{{ s.name }}</SelectItem></SelectContent>
         </Select>
         <Select v-if="scope === 'platform' && agents.length" v-model="ag">
-          <SelectTrigger class="w-48" data-testid="logs-agent"><SelectValue placeholder="代理商" /></SelectTrigger>
+          <SelectTrigger class="w-full sm:w-48" data-testid="logs-agent"><SelectValue placeholder="代理商" /></SelectTrigger>
           <SelectContent><SelectItem :value="ALL">全部代理商</SelectItem><SelectItem v-for="a in agents" :key="a.id" :value="String(a.id)">{{ a.name }}</SelectItem></SelectContent>
         </Select>
-        <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" data-testid="logs-reset" @click="reset">重置<X /></Button>
+        <Button v-if="anyFilter" variant="ghost" size="sm" class="col-span-2 h-9 sm:col-span-1" data-testid="logs-reset" @click="reset">重置<X /></Button>
       </div>
     </div>
 

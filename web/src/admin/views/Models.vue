@@ -45,7 +45,7 @@ const LIB = dashboardUrl('/library')
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-2xl font-semibold tracking-tight">模型库</h1>
-        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">孪生画面用到的设备模板与标准测点。模板随版本发布维护（config/twin/templates.yaml），这里只能查看；3D 模型在看板里预览。</p>
+        <p class="mt-1 max-w-2xl text-sm text-muted-foreground">孪生画面用到的设备模板与标准测点。模板在代码仓库里维护，这里只读。</p>
       </div>
       <Button as="a" :href="LIB" target="_blank" rel="noopener" variant="outline" data-testid="models-open-dashboard"><ExternalLink />在看板打开 3D 模型库</Button>
     </div>
@@ -64,23 +64,25 @@ const LIB = dashboardUrl('/library')
         <TableHeader>
           <TableRow>
             <TableHead class="w-8" /><TableHead class="sm:min-w-56">模板</TableHead><TableHead class="hidden sm:table-cell">类型</TableHead><TableHead class="hidden md:table-cell">3D 模型</TableHead>
-            <TableHead class="text-right">标准测点</TableHead><TableHead class="hidden text-right md:table-cell">接口</TableHead>
+            <TableHead class="text-right">标准测点</TableHead><TableHead class="hidden text-right sm:table-cell">必绑</TableHead><TableHead class="hidden text-right md:table-cell">接口</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+          <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <template v-for="t in filtered" v-else :key="t.name">
             <TableRow class="cursor-pointer" :data-testid="`model-row-${t.name}`" :aria-expanded="open.has(t.name)" @click="toggle(t.name)">
               <TableCell class="pr-0"><ChevronRight class="size-4 text-muted-foreground transition-transform duration-150" :class="open.has(t.name) && 'rotate-90'" /></TableCell>
               <TableCell class="whitespace-normal"><div class="font-medium">{{ t.label }}</div><div class="font-mono text-xs text-muted-foreground">{{ t.name }}<span class="font-sans sm:hidden"> · {{ typeName(t.type) }}</span></div></TableCell>
               <TableCell class="hidden whitespace-nowrap sm:table-cell">{{ typeName(t.type) }}</TableCell>
               <TableCell class="hidden whitespace-nowrap md:table-cell"><span v-if="t.model" class="font-mono text-xs">{{ t.model }}</span><span v-else class="text-muted-foreground">由宿主模型画</span></TableCell>
-              <TableCell class="text-right whitespace-nowrap tabular-nums">{{ t.pts.length || '—' }}<span v-if="t.req" class="hidden text-muted-foreground sm:inline">（必绑 {{ t.req }}）</span></TableCell>
+              <TableCell class="text-right whitespace-nowrap tabular-nums">{{ t.pts.length || '—' }}</TableCell>
+              <TableCell class="hidden text-right tabular-nums sm:table-cell" :class="!t.req && 'text-muted-foreground'">{{ t.req || '—' }}</TableCell>
               <TableCell class="hidden text-right tabular-nums md:table-cell">{{ t.ports || '—' }}</TableCell>
             </TableRow>
             <TableRow v-if="open.has(t.name)" class="bg-muted/30 hover:bg-muted/30" :data-testid="`model-points-${t.name}`">
               <TableCell />
-              <TableCell :colspan="5" class="max-w-0 py-3">
+              <TableCell :colspan="6" class="max-w-0 py-3">
+                <p class="mb-2 text-xs text-muted-foreground md:hidden">3D 模型 <span class="font-mono text-foreground">{{ t.model || '由宿主模型画' }}</span> · 接口 <span class="tabular-nums text-foreground">{{ t.ports || 0 }}</span><template v-if="t.req"> · 必绑 {{ t.req }}</template></p>
                 <p v-if="!t.pts.length" class="text-sm text-muted-foreground">没有标准测点（纯管路部件，只在画面里出现）。</p>
                 <div v-else class="overflow-x-auto"><table class="w-full max-w-2xl text-sm">
                   <thead class="text-xs text-muted-foreground"><tr><th class="py-1 pr-4 text-left font-normal">测点名</th><th class="py-1 pr-4 text-left font-normal">中文名</th><th class="py-1 pr-4 text-left font-normal">单位</th><th class="py-1 pr-4 text-right font-normal">小数位</th><th class="py-1 text-left font-normal">必绑</th></tr></thead>
@@ -95,7 +97,7 @@ const LIB = dashboardUrl('/library')
               </TableCell>
             </TableRow>
           </template>
-          <TableRow v-if="rows && !filtered.length"><TableCell :colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || '没有符合条件的模板' }}</TableCell></TableRow>
+          <TableRow v-if="rows && !filtered.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || '没有符合条件的模板' }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>

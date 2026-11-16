@@ -10,9 +10,11 @@ export function loadSupport(force = false) {
   return pending
 }
 export const setSupport = (s) => { support.value = s }
-/** 一行文字：「服务商 · 电话 · 邮箱（时间）」；全空 → '' */
+/** 一行文字（§17.2，许可卡片 / 无授权页 / 设置页预览共用）：「平台客服：称呼 电话 邮箱 · 服务时间」；四项全空 → '' */
 export const supportLine = (s) => {
   if (!s) return ''
-  const main = [s.name, s.phone, s.email].filter(Boolean).join('，')
-  return main ? main + (s.hours ? `（${s.hours}）` : '') : s.hours || ''
+  const main = [s.name, s.phone, s.email].map((x) => (x || '').trim()).filter(Boolean).join(' ')
+  const hours = (s.hours || '').trim()
+  if (!main && !hours) return ''
+  return '平台客服：' + [main, hours].filter(Boolean).join(' · ')
 }

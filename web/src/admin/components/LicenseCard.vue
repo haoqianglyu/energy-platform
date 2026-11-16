@@ -73,7 +73,7 @@ const day = (t) => (t ? t.slice(0, 10) : '—')
           </li>
         </ol>
       </details>
-      <p v-if="!inner" class="text-xs text-muted-foreground">续费请联系服务商<template v-if="contact">：<span class="text-foreground" data-testid="lic-support">{{ contact }}</span></template>。到期前 30 天、7 天会在看板提醒管理员。</p>
+      <p v-if="!inner" class="text-xs text-muted-foreground">续费请联系服务商。<template v-if="contact"><span class="text-foreground" data-testid="lic-support">{{ contact }}</span>。</template>到期前 30 天、7 天会在看板提醒管理员。</p>
     </template>
 
     <ConfirmDanger v-if="l" :open="!!act" :expect="project.code" expect-label="站码" :busy="busy" :error="actErr" :blocked="!valid"

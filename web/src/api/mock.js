@@ -813,11 +813,11 @@ const TPL = {
 }
 const settingsDb = { 'support.name': ['刻度云客户服务', '2026-11-10T09:20:00+08:00', 'admin'], 'support.phone': ['400-820-1234', '2026-11-11T09:20:00+08:00', 'admin'],
   'support.email': ['', null, null], 'support.hours': ['工作日 9:00–18:00', '2026-11-10T09:20:00+08:00', 'admin'] }
-const EDIT = { 'support.name': ['服务商名称', 40], 'support.phone': ['服务电话', 20], 'support.email': ['服务邮箱', 100], 'support.hours': ['服务时间', 40] }
+const EDIT = { 'support.name': ['联系人称呼', 40], 'support.phone': ['服务电话', 20], 'support.email': ['服务邮箱', 100], 'support.hours': ['服务时间', 40] }
 const RO = (group, key, label, value, display, source, effect, note = '') => ({ group, key, label, value, display, source, effect, note })
 const settingsJson = () => ({
   editable: Object.entries(EDIT).map(([key, [label, max_len]]) => ({ key, label, max_len, value: settingsDb[key][0], updated_at: settingsDb[key][1], updated_by: settingsDb[key][2] })),
-  readonly: [RO('年费许可', 'LICENSE_ENFORCE', '到期停服', false, '关闭（只提醒，不停服）', 'env', 'restart', '改服务器 .env 后重启 api'),
+  readonly: [RO('年费许可', 'LICENSE_ENFORCE', '到期停服', false, '关闭（只提醒，不停服）', 'env', 'restart', '打开后，过期超过宽限期的项目会停报告和 AI'),
     RO('年费许可', 'license.remind_days', '到期提醒', 30, '到期前 30 天', 'code', 'release', 'license.py / 99g 视图 / 看板三处一致，随版本发布改'),
     RO('年费许可', 'license.urgent_days', '紧急提醒', 7, '到期前 7 天', 'code', 'release'),
     RO('年费许可', 'license.grace_days', '宽限期', 15, '到期后 15 天', 'code', 'release', '宽限期内照常使用，过后停服'),
@@ -867,7 +867,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
     const cat = q.get('category')
     if (cat && !CATS[cat]) return err(400, `category: 未知类别 ${cat}`)
     if (cat) items = items.filter((it) => it.action.startsWith(CATS[cat]))
-    if (q.get('result')) items = items.filter((it) => it.result === q.get('result'))
+    if (q.get('result')) items = items.filter((it) => (q.get('result') === 'fail' ? it.result !== 'ok' : it.result === q.get('result')))
     if (q.get('actor')) items = items.filter((it) => (it.actor_login || '').toLowerCase().includes(q.get('actor').toLowerCase()) && !(cust && it.actor_role === 'platform_admin'))
     if (q.get('since')) items = items.filter((it) => it.at >= new Date(q.get('since')).toISOString())
     if (q.get('until')) items = items.filter((it) => it.at < new Date(q.get('until')).toISOString())
