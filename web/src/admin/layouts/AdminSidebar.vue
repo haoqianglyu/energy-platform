@@ -1,7 +1,7 @@
 <script setup>
-import { computed, watch, ref } from 'vue'
+import { computed, watch, ref, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
+import { Building2, Folder, Users, HardDrive, Router, Box, ScrollText, Settings, ChevronsUpDown, ChevronRight, ArrowUpRight, X, LogOut, LayoutDashboard, UserRound } from '@lucide/vue'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
   SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar,
@@ -12,32 +12,47 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import BrandLogo from '../../components/BrandLogo.vue'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
 import { pending, expiring, offline, refreshPending } from '../pending.js'
 import { me } from '../me.js'
 import { DASHBOARD_URL } from '../links.js'
+import { loadFolded, saveFolded, setOpen, unfoldFor } from '../navFold.js'
 import { user, logout } from '../../auth.js'
 
 const ICONS = { building: Building2, folder: Folder, users: Users, drive: HardDrive, router: Router, box: Box, scroll: ScrollText, settings: Settings }
 const route = useRoute(), router = useRouter()
 const { isMobile, setOpenMobile, state } = useSidebar()
-// 菜单分组可各自折叠：折叠状态记在 localStorage；当前页面所在的组强制展开；侧栏收成图标栏时全部展开（只剩图标）
-const FOLD_KEY = 'newco.admin.navFolded'
-const folded = ref((() => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {} } catch { return {} } })())
+// 菜单分组可各自折叠（含当前页所在的组），状态记在 localStorage；侧栏收成图标栏时全部展开（只剩图标）
+// 当前组被折叠：组标题高亮并带上当前页名；跳到新页面时目标页所在的组自动展开
+// 禁用存储的浏览器里读 localStorage 本身就会抛 SecurityError，取 storage 也放进保护
+const store = () => { try { return globalThis.localStorage } catch { return null } }
+const folded = ref(loadFolded(store()))
 const activeName = computed(() => route.meta.nav?.name || route.name)
-const hasActive = (g) => g.items.some((it) => it.name === activeName.value)
-const isOpen = (g) => state.value === 'collapsed' || hasActive(g) || !folded.value[g.label]
-function setFold(g, open) {
-  if (hasActive(g) && !open) return
-  folded.value = { ...folded.value, [g.label]: !open }
-  try { localStorage.setItem(FOLD_KEY, JSON.stringify(folded.value)) } catch { /* 隐私模式 */ }
-}
+const activeItem = (g) => g.items.find((it) => it.name === activeName.value)
+const iconBar = computed(() => state.value === 'collapsed' && !isMobile.value)   // 手机抽屉里不算图标栏
+const isOpen = (g) => iconBar.value || !folded.value[g.label]
+const showCurrent = (g) => !isOpen(g) && !!activeItem(g)
+function save(next) { folded.value = next; saveFolded(store(), next) }
+const setFold = (g, open) => save(setOpen(folded.value, g.label, open))
 const groups = computed(() => visibleGroups(me.value))
+// 任何一次跳页（含列表 → 详情、同组内跳转）都检查目标页所在的组
+watch(() => route.fullPath, () => { const next = unfoldFor(folded.value, groups.value, activeName.value); if (next !== folded.value) save(next) })
 watch(() => me.value?.username, () => refreshPending(), { immediate: true })
 const role = computed(() => roleLabel(me.value))
 const scope = computed(() => scopeLabel(me.value))
 const name = computed(() => user.value?.display_name || user.value?.username || '')
 const initial = computed(() => (user.value?.username || '?').slice(0, 1).toUpperCase())
+// 左下角「看板平台」卡片可关闭，关闭后记住；用户菜单里的「打开看板」入口一直在
+const CARD_KEY = 'newco.admin.dashCardClosed'
+const cardClosed = ref((() => { try { return localStorage.getItem(CARD_KEY) === '1' } catch { return false } })())
+function closeCard() {
+  cardClosed.value = true
+  try { localStorage.setItem(CARD_KEY, '1') } catch { /* 隐私模式 */ }
+  // 按钮随卡片移除，焦点交给用户菜单（「打开看板」入口在那里）
+  nextTick(() => document.querySelector('[data-testid=user-menu]')?.focus())
+}
 // 手机抽屉：点了菜单就收起
 watch(() => route.fullPath, () => { if (isMobile.value) setOpenMobile(false) })
 
@@ -54,7 +69,7 @@ async function doLogout() {
         <SidebarMenuItem>
           <SidebarMenuButton size="lg" as-child>
             <router-link to="/">
-              <span class="flex aspect-square size-8 items-center justify-center rounded-lg border bg-background"><img src="/favicon.svg" alt="" class="size-5"></span>
+              <span class="flex aspect-square size-8 shrink-0 items-center justify-center" data-testid="admin-logo"><BrandLogo :size="30" /></span>
               <span class="grid flex-1 text-left leading-tight"><span class="truncate text-sm font-semibold">刻度云</span><span class="truncate text-xs text-muted-foreground">管理平台</span></span>
             </router-link>
           </SidebarMenuButton>
@@ -71,8 +86,14 @@ async function doLogout() {
       <Collapsible v-for="g in groups" :key="g.label" as-child :open="isOpen(g)" @update:open="setFold(g, $event)">
         <SidebarGroup :data-testid="`nav-group-${g.label}`">
           <SidebarGroupLabel as-child>
-            <CollapsibleTrigger class="group/fold w-full cursor-pointer select-none hover:text-sidebar-foreground" :disabled="hasActive(g)" :aria-label="`${g.label}：${isOpen(g) ? '收起' : '展开'}`">
-              {{ g.label }}<ChevronRight class="ml-auto transition-transform duration-200 group-data-[state=open]/fold:rotate-90" :class="hasActive(g) && 'opacity-0'" />
+            <CollapsibleTrigger class="group/fold w-full cursor-pointer select-none hover:text-sidebar-foreground data-[current=true]:bg-sidebar-accent data-[current=true]:text-sidebar-accent-foreground"
+                                :data-current="showCurrent(g)" :aria-label="`${g.label}${showCurrent(g) ? `（当前页：${activeItem(g).title}）` : ''}`"
+                                :tabindex="iconBar ? -1 : undefined" :aria-hidden="iconBar || undefined">
+              <span class="shrink-0" :class="showCurrent(g) && 'font-semibold'">{{ g.label }}</span>
+              <span v-if="showCurrent(g)" class="ml-2 inline-flex min-w-0 items-center gap-1.5 font-normal" data-testid="nav-fold-current">
+                <span class="size-1.5 shrink-0 rounded-full bg-sidebar-primary" /><span class="truncate">{{ activeItem(g).title }}</span>
+              </span>
+              <ChevronRight class="ml-auto shrink-0 transition-transform duration-200 group-data-[state=open]/fold:rotate-90" />
             </CollapsibleTrigger>
           </SidebarGroupLabel>
           <CollapsibleContent>
@@ -97,8 +118,14 @@ async function doLogout() {
     </SidebarContent>
 
     <SidebarFooter>
-      <div class="rounded-lg border bg-background p-3 text-xs group-data-[collapsible=icon]:hidden">
-        <div class="text-[13px] font-semibold">看板平台</div>
+      <div v-if="!cardClosed" class="relative rounded-lg border bg-background p-3 text-xs group-data-[collapsible=icon]:hidden" data-testid="dash-card">
+        <Tooltip>
+          <TooltipTrigger as-child>
+            <Button variant="ghost" size="icon" class="absolute top-1.5 right-1.5 size-6 text-muted-foreground hover:text-foreground" aria-label="关闭" data-testid="dash-card-close" @click="closeCard"><X class="size-3.5" /></Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">关闭（用户菜单里仍可打开看板）</TooltipContent>
+        </Tooltip>
+        <div class="pr-6 text-[13px] font-semibold">看板平台</div>
         <div class="mt-1 mb-2.5 text-muted-foreground">去现场看板查看实时数据和 AI 巡检</div>
         <Button as="a" :href="DASHBOARD_URL" variant="outline" size="sm" class="h-7 w-full text-xs">打开看板<ArrowUpRight class="size-3" /></Button>
       </div>

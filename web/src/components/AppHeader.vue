@@ -3,12 +3,11 @@
 // 宽 ≤ 1300：站点 / 账号收进 MobileMenu；≤ 600：导航交给底栏 MobileTabbar
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { Monitor, Sun, Moon, SunMoon, Bell, LogOut, ExternalLink, KeyRound, UsersRound } from '@lucide/vue'
+import { Monitor, Bell, LogOut, ExternalLink, KeyRound, UsersRound } from '@lucide/vue'
 import { navFor } from '../nav.js'
 import { user, logout } from '../auth.js'
 import { overview, stationId } from '../store.js'
 import { dataSource } from '../api/client.js'
-import { themePref, theme, cycleTheme } from '../theme.js'
 import { brand } from '../brand.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -16,6 +15,7 @@ import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import BrandLogo from './BrandLogo.vue'
 import MobileMenu from './MobileMenu.vue'
+import ThemeMenu from './ThemeMenu.vue'
 import SiteSwitcher from './kd/SiteSwitcher.vue'
 import ChangePassword from './account/ChangePassword.vue'
 import StationAccess from './account/StationAccess.vue'
@@ -31,9 +31,6 @@ const gw = computed(() => (pending.value ? { text: '等待接入', dot: 'border 
   : online.value === false ? { text: '网关离线', dot: 'bg-destructive' }
     : online.value ? { text: '网关在线', dot: 'bg-success shadow-[0_0_0_3px_color-mix(in_srgb,var(--ui-success)_22%,transparent)]' }
       : { text: '连接中', dot: 'bg-muted-foreground' }))
-const themeLabel = computed(() => ({ auto: '跟随系统', light: '浅色', dark: '深色' })[themePref.value])
-const themeNext = computed(() => ({ auto: '浅色', light: '深色', dark: '跟随系统' })[themePref.value])
-const themeIcon = computed(() => (themePref.value === 'auto' ? SunMoon : theme.value === 'dark' ? Moon : Sun))
 const uname = computed(() => user.value?.username || '')
 const roleText = computed(() => (user.value?.scopes || []).map((s) => `${s.role_name} · ${s.label}`).join('；'))
 const isOn = (n, isActive, isExactActive) => (n.path === '/' ? isExactActive : isActive)
@@ -85,8 +82,7 @@ const pwOpen = ref(false), accessOpen = ref(false)
         <span :class="cn('size-1.5 rounded-full', gw.dot)" aria-hidden="true" /><span class="max-[440px]:sr-only">{{ gw.text }}</span></span>
       <Button variant="outline" size="sm" class="max-[600px]:size-8 max-[600px]:px-0" aria-label="展示模式" title="进入展示模式：全屏 3D 孪生（大屏 / 展厅）" @click="goDisplay">
         <Monitor class="size-3.5" /><span class="max-[600px]:hidden">展示模式</span></Button>
-      <Button variant="ghost" size="icon-sm" :title="`主题：${themeLabel}（点击切换为${themeNext}）`" :aria-label="`主题：${themeLabel}，点击切换为${themeNext}`" @click="cycleTheme">
-        <component :is="themeIcon" /></Button>
+      <ThemeMenu />
       <Button as-child variant="ghost" size="icon-sm" class="relative max-[1300px]:hidden">
         <router-link to="/alarms" :aria-label="activeAlarms ? `告警：${activeAlarms} 条进行中` : '告警'" :title="activeAlarms ? `${activeAlarms} 条进行中` : '告警'">
           <Bell /><span v-if="activeAlarms" class="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-destructive" /></router-link>

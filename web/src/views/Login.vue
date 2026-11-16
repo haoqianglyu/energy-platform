@@ -10,7 +10,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { login } from '../auth.js'
-import { theme, setThemePref } from '../theme.js'
+import { theme, themePref, setThemePref, THEME_OPTIONS } from '../theme.js'
 import POSTER from './login-poster.json'
 import BrandLogo from '../components/BrandLogo.vue'
 import { brand } from '../brand.js'
@@ -318,8 +318,7 @@ onBeforeUnmount(() => {
       <div class="lp3-brand"><BrandLogo :size="28" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
       <div class="lp3-hr"><span class="lp3-live"><i></i>演示站点 · 本地模拟</span>
         <div class="lp3-theme ui-scope" role="group" aria-label="主题">
-          <button type="button" class="lp3-tb" :aria-pressed="isDark" @click="setThemePref('dark')"><span class="lp3-ic lp3-ic-d"></span>深色</button>
-          <button type="button" class="lp3-tb" :aria-pressed="!isDark" @click="setThemePref('light')"><span class="lp3-ic"></span>浅色</button>
+          <button v-for="o in THEME_OPTIONS" :key="o.value" type="button" class="lp3-tb" :aria-pressed="themePref === o.value" :data-testid="`theme-${o.value}`" @click="setThemePref(o.value)"><span :class="['lp3-ic', `lp3-ic-${o.value}`]"></span>{{ o.label }}</button>
         </div>
       </div>
     </header>
@@ -410,7 +409,8 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-live{display:inline-flex;align-items:center;gap:.5em;font-size:.8rem;color:var(--ink-2);white-space:nowrap}
 .lp3-live i{width:6px;height:6px;border-radius:50%;background:var(--good)}
 .lp3-ic{width:.7rem;height:.7rem;border-radius:50%;border:1.5px solid currentColor}
-.lp3-ic-d{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
+.lp3-ic-dark{background:currentColor}
+.lp3-ic-auto{background:linear-gradient(90deg,currentColor 50%,transparent 50%)}
 .lp3-head{display:flex;justify-content:space-between;align-items:center;gap:1rem;padding:clamp(12px,2.2vh,26px) clamp(20px,3vw,56px) 0}
 .lp3-brand{display:flex;align-items:center;gap:.65rem;white-space:nowrap}
 .lp3-brand b{font-weight:600;letter-spacing:.04em;font-size:1.05rem}
