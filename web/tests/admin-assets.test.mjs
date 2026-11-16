@@ -10,7 +10,7 @@ test('parseCsv：引号、逗号、换行、BOM、CRLF', () => {
 
 test('tableToRows：中英文表头、类别中文名换编码、空行跳过且行号对得上文件', () => {
   const cats = [{ code: 'power_meter', name: '电表' }]
-  const t = [['类别', '品牌', 'Model', 'SN', '出厂日期', '备注'], ['电表', '正泰', 'DTSU666', 2311050123, new Date(2026, 8, 1), ''], ['', '', '', '', '', ''], ['power_meter', 'CHINT', 'DTSU666', 'B2', '2026/9/2', 'x']]
+  const t = [['类别', '品牌', 'Model', 'SN', '出厂日期', '备注'], ['电表', '正泰', 'DTSU666', 2311050123, new Date(Date.UTC(2026, 8, 1)), ''], ['', '', '', '', '', ''], ['power_meter', 'CHINT', 'DTSU666', 'B2', '2026/9/2', 'x']]
   const { rows, lines, problems } = tableToRows(t, cats)
   assert.deepEqual(problems, [])
   assert.deepEqual(lines, [2, 4])
@@ -36,3 +36,5 @@ test('fileLineMsg：接口的数据行序号换成文件行号', () => {
   assert.equal(fileLineMsg('和第 9 行 SN 重复', [2]), '和第 9 行 SN 重复')
   assert.equal(fileLineMsg(null, [2]), '')
 })
+
+test('parseCsv：引号没闭合报错', () => { assert.throws(() => parseCsv('a,b\n"x,1\n2,3\n'), /没闭合/) })

@@ -27,6 +27,9 @@ const rows = ref(null), total = ref(0), loadErr = ref(''), page = ref(1), now = 
 const f = reactive({ status: typeof route.query.status === 'string' ? route.query.status : '', category: '', agent_id: null, batch_id: route.query.batch ? +route.query.batch : null, q: '' })
 const cats = ref([]), brands = ref([]), models = ref([]), agents = ref([])
 const counts = ref({})
+const tiles = computed(() => (isPlat.value ? ['in_stock', 'allocated', 'installed', 'online', 'repair'] : ['allocated', 'installed', 'online', 'repair']))
+// 代理商看不到在库的设备，「在库」页签对他永远是空的
+const statusTabs = computed(() => STATUS_FILTERS.filter(([v]) => isPlat.value || v !== 'in_stock'))
 let seq = 0
 async function load() {
   const my = ++seq
@@ -37,7 +40,7 @@ async function load() {
   } catch (e) { if (my === seq) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = []; total.value = 0 } }
 }
 async function loadCounts() {
-  const ks = ['in_stock', 'allocated', 'installed', 'online', 'repair']
+  const ks = tiles.value
   const rs = await Promise.all(ks.map((s) => api.assets({ status: s, limit: 1 }).then((r) => r.total).catch(() => null)))
   counts.value = Object.fromEntries(ks.map((k, i) => [k, rs[i]]))
 }
@@ -48,9 +51,10 @@ onMounted(async () => {
   if (isPlat.value) agents.value = await api.agents().catch(() => [])
 })
 let qt
-watch(() => f.q, () => { clearTimeout(qt); qt = setTimeout(() => { page.value = 1; load() }, 250) })
+watch(() => f.q, () => { clearTimeout(qt); qt = setTimeout(() => { page.value = 1; sel.clear(); load() }, 250) })
 watch(() => [f.status, f.category, f.agent_id, f.batch_id], () => { page.value = 1; sel.clear(); load(); router.replace({ query: { ...route.query, status: f.status || undefined, batch: f.batch_id || undefined } }) })
-watch(page, load)
+// 勾选只在当前页内有效：翻页就清掉，免得批量栏的台数和实际处理的对不上
+watch(page, () => { sel.clear(); load() })
 const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE)))
 const anyFilter = computed(() => f.status || f.category || f.agent_id || f.batch_id || f.q)
 const reset = () => Object.assign(f, { status: '', category: '', agent_id: null, batch_id: null, q: '' })
@@ -89,7 +93,7 @@ const entryBrands = computed(() => brands.value.filter((b) => live.value.some((m
   .map((b) => ({ value: b.id, label: b.name, hint: `${live.value.filter((m) => m.category_code === ed.f.category && m.brand_id === b.id).length} 个型号` })))
 const entryModels = computed(() => live.value.filter((m) => m.category_code === ed.f.category && m.brand_id === ed.f.brand_id).map((m) => ({ value: m.id, label: m.model_no, hint: m.name })))
 watch(() => ed.f.category, () => { if (!entryBrands.value.some((o) => o.value === ed.f.brand_id)) ed.f.brand_id = null })
-watch(() => ed.f.brand_id, () => { if (!entryModels.value.some((o) => o.value === ed.f.model_id)) ed.f.model_id = entryModels.value.length === 1 ? entryModels.value[0].value : null })
+watch(() => [ed.f.category, ed.f.brand_id], () => { if (!entryModels.value.some((o) => o.value === ed.f.model_id)) ed.f.model_id = entryModels.value.length === 1 ? entryModels.value[0].value : null })
 const entryOk = computed(() => ed.f.model_id != null && (ed.f.noSn || ed.f.sn.trim()))
 async function saveEntry() {
   ed.busy = true; ed.err = ''
@@ -97,7 +101,7 @@ async function saveEntry() {
   try {
     const a = await api.createAsset({ model_id: x.model_id, sn: x.noSn ? null : x.sn.trim(), mfg_date: x.mfg_date || null, warranty_until: x.warranty_until || null, hw, note: x.note.trim() })
     ed.open = false; toast.success(`已录入 ${a.model.model_no}，资产编码 ${a.asset_code}`)
-    f.status = ''; await load(); loadCounts(); router.replace({ query: { ...route.query, open: String(a.id) } })
+    Object.assign(f, { status: '', category: '', agent_id: null, batch_id: null, q: '' }); page.value = 1; await load(); loadCounts(); router.replace({ query: { ...route.query, open: String(a.id) } })
   } catch (e) { ed.err = errText(e) } finally { ed.busy = false }
 }
 
@@ -123,7 +127,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
 
     <!-- 状态计数兼筛选：点哪个就筛哪个 -->
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" data-testid="asset-counts">
-      <button v-for="k in (isPlat ? ['in_stock', 'allocated', 'installed', 'online', 'repair'] : ['allocated', 'installed', 'online', 'repair'])" :key="k" type="button"
+      <button v-for="k in tiles" :key="k" type="button"
         class="rounded-lg border px-4 py-3 text-left transition-colors hover:bg-muted/50" :class="f.status === k && 'border-foreground/30 bg-muted/60'" :data-testid="`count-${k}`" @click="f.status = f.status === k ? '' : k">
         <div class="flex items-center gap-1.5 text-sm text-muted-foreground"><span class="size-1.5 rounded-full" :class="k === 'online' ? RUN.on[1] : k === 'repair' ? 'bg-[var(--ui-warning)]' : 'bg-muted-foreground/40'" />{{ k === 'online' ? '在线' : ASSET_STATUS[k] }}</div>
         <div class="mt-0.5 font-serif text-2xl font-semibold tabular-nums">{{ counts[k] ?? '—' }}</div>
@@ -132,7 +136,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
 
     <div class="flex flex-col gap-3">
       <div class="-mx-1 flex gap-1 overflow-x-auto px-1"><div class="flex gap-1 rounded-lg bg-muted p-1" role="tablist" aria-label="按状态筛选">
-        <button v-for="[v, t] in STATUS_FILTERS" :key="v" type="button" role="tab" :aria-selected="f.status === v" :class="segBtn(f.status === v)" :data-testid="`st-${v || 'all'}`" @click="f.status = v">{{ t }}</button>
+        <button v-for="[v, t] in statusTabs" :key="v" type="button" role="tab" :aria-selected="f.status === v" :class="segBtn(f.status === v)" :data-testid="`st-${v || 'all'}`" @click="f.status = v">{{ t }}</button>
       </div></div>
       <div class="flex flex-wrap items-center gap-2">
         <div class="relative w-full sm:w-72">
@@ -150,7 +154,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
     <div class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="asset-cards">
       <template v-if="!rows"><div v-for="i in 4" :key="i" class="p-4"><Skeleton class="h-10 w-full" /></div></template>
       <div v-for="a in rows" v-else :key="a.id" v-bind="rowAttrs(a)" role="button" class="flex cursor-pointer gap-3 p-4 text-sm hover:bg-muted/50 data-[state=selected]:bg-muted" :data-testid="`asset-card-${a.id}`">
-        <input v-if="isPlat" type="checkbox" class="mt-1 size-4 shrink-0 accent-primary" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" @click.stop="toggle(a.id)" />
+        <input v-if="isPlat" type="checkbox" class="appearance-auto mt-1 size-4 shrink-0 accent-primary" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" @click.stop="toggle(a.id)" />
         <div class="flex min-w-0 flex-1 flex-col gap-1">
           <div class="flex items-baseline justify-between gap-3"><span class="truncate font-medium">{{ a.brand.name }} {{ a.model.model_no }}</span><span class="ac-badge shrink-0" :data-ac="ASSET_TONE[a.status]">{{ ASSET_STATUS[a.status] }}</span></div>
           <div class="truncate font-mono text-xs text-muted-foreground">{{ a.sn }}</div>
@@ -164,13 +168,13 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
     <div class="hidden overflow-x-auto rounded-lg border md:block">
       <Table>
         <TableHeader><TableRow>
-          <TableHead v-if="isPlat" class="w-10"><input type="checkbox" class="size-4 accent-primary align-middle" :checked="allOn" aria-label="全选本页" data-testid="sel-all" @change="toggleAll" /></TableHead>
+          <TableHead v-if="isPlat" class="w-10"><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="allOn" aria-label="全选本页" data-testid="sel-all" @change="toggleAll" /></TableHead>
           <TableHead class="min-w-52">型号</TableHead><TableHead>SN</TableHead><TableHead>状态</TableHead><TableHead v-if="isPlat">代理商</TableHead><TableHead class="min-w-36">所在项目</TableHead><TableHead class="min-w-24">运行</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 8" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="a in rows" v-else :key="a.id" v-bind="rowAttrs(a)" class="cursor-pointer" :data-testid="`asset-row-${a.id}`">
-            <TableCell v-if="isPlat" @click.stop><input type="checkbox" class="size-4 accent-primary align-middle" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" :data-testid="`sel-${a.id}`" @change="toggle(a.id)" /></TableCell>
+            <TableCell v-if="isPlat" @click.stop><input type="checkbox" class="appearance-auto size-4 accent-primary align-middle" :checked="sel.has(a.id)" :aria-label="`选中 ${a.sn}`" :data-testid="`sel-${a.id}`" @change="toggle(a.id)" /></TableCell>
             <TableCell><div class="font-medium">{{ a.brand.name }} {{ a.model.model_no }}</div><div class="text-xs text-muted-foreground">{{ a.category.name }}</div></TableCell>
             <TableCell class="font-mono text-xs whitespace-nowrap">{{ a.sn }}</TableCell>
             <TableCell><span class="ac-badge" :data-ac="ASSET_TONE[a.status]">{{ ASSET_STATUS[a.status] }}</span></TableCell>
@@ -220,7 +224,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <div :class="field"><label :class="label" for="ed-brand">品牌</label><Combobox id="ed-brand" v-model="ed.f.brand_id" :options="entryBrands" :disabled="!ed.f.category" :placeholder="ed.f.category ? '选择品牌' : '先选类别'" search-placeholder="搜索品牌…" data-testid="ed-brand" /></div>
           <div :class="field"><label :class="label" for="ed-model">型号</label><Combobox id="ed-model" v-model="ed.f.model_id" :options="entryModels" :disabled="ed.f.brand_id == null" :placeholder="ed.f.brand_id != null ? '选择型号' : '先选品牌'" search-placeholder="搜索型号…" data-testid="ed-model" /></div>
           <div :class="field" class="sm:col-span-2"><label :class="label" for="ed-sn">SN</label><Input id="ed-sn" v-model="ed.f.sn" maxlength="80" :disabled="ed.f.noSn" placeholder="铭牌上的序列号" class="font-mono" data-testid="ed-sn" />
-            <label class="flex items-center gap-2 text-xs text-muted-foreground"><input v-model="ed.f.noSn" type="checkbox" class="size-3.5 accent-primary" />铭牌看不清，用资产编码代替</label></div>
+            <label class="flex items-center gap-2 text-xs text-muted-foreground"><input v-model="ed.f.noSn" type="checkbox" class="appearance-auto size-3.5 accent-primary" />铭牌看不清，用资产编码代替</label></div>
           <div :class="field"><label :class="label" for="ed-mfg">出厂日期</label><Input id="ed-mfg" v-model="ed.f.mfg_date" type="date" /></div>
           <div :class="field"><label :class="label" for="ed-wu">质保到期</label><Input id="ed-wu" v-model="ed.f.warranty_until" type="date" /></div>
           <div :class="field"><label :class="label" for="ed-mac">MAC <span class="font-normal text-muted-foreground">（可空）</span></label><Input id="ed-mac" v-model="ed.f.mac" maxlength="64" class="font-mono" /></div>

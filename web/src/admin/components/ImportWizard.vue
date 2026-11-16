@@ -25,10 +25,11 @@ async function pick(e) {
   const f = e.target.files?.[0]; e.target.value = ''
   if (!f) return
   file.value = f; report.value = null; err.value = ''; busy.value = '正在读取文件…'
-  try {
-    parsed.value = tableToRows(await readTable(f), props.cats)
-    if (!parsed.value.problems.length) { busy.value = '正在逐行检查…'; report.value = await api.importAssets({ dry_run: true, filename: f.name, rows: parsed.value.rows }) }
-  } catch (x) { err.value = `读不了这个文件（${errText(x)}）。请用 xlsx 或 UTF-8 编码的 csv。`; parsed.value = null } finally { busy.value = '' }
+  try { parsed.value = tableToRows(await readTable(f), props.cats) }
+  catch (x) { err.value = `读不了这个文件（${errText(x)}）。请用 xlsx 或 UTF-8 编码的 csv。`; parsed.value = null; busy.value = ''; return }
+  // 文件读出来了，接口出错（断网、无权限、字段超长 422）就照实说，不再说成文件格式不对
+  try { if (!parsed.value.problems.length) { busy.value = '正在逐行检查…'; report.value = await api.importAssets({ dry_run: true, filename: f.name, rows: parsed.value.rows }) } }
+  catch (x) { err.value = `检查没做完（${errText(x)}）`; } finally { busy.value = '' }
 }
 async function go() {
   busy.value = '正在导入…'; err.value = ''

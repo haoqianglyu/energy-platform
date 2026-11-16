@@ -33,8 +33,9 @@ function init(agents) {
     ev(a, 'create', null, 'in_stock', '平台管理员', {}, a.created_at)
     if (agent) ev(a, 'allocate', 'in_stock', 'allocated', '平台管理员', { agent_id: agent.id }, iso((38 - k) * 24 * H))
     if (inst || st === 'repair' || st === 'scrapped') ev(a, 'install', 'allocated', 'installed', '代理商管理员', { station_id: (inst ? a.project : PROJ[0]).id }, iso((30 - k) * 24 * H))
-    if (st === 'repair') ev(a, 'repair', 'installed', 'repair', '代理商管理员', { note: '485 口不通，返厂' }, iso(3 * 24 * H))
-    if (st === 'scrapped') ev(a, 'scrap', 'installed', 'scrapped', '平台管理员', { reason: '雷击烧毁' }, iso(2 * 24 * H))
+    if (st === 'repair' || st === 'scrapped') ev(a, 'remove', 'installed', 'allocated', '代理商管理员', { station_id: PROJ[0].id }, iso(4 * 24 * H))
+    if (st === 'repair') ev(a, 'repair', 'allocated', 'repair', '代理商管理员', { note: '485 口不通，返厂' }, iso(3 * 24 * H))
+    if (st === 'scrapped') ev(a, 'scrap', 'allocated', 'scrapped', '平台管理员', { reason: '雷击烧毁' }, iso(2 * 24 * H))
   }
 }
 const plat = (me) => me?.caps?.registry?.scope === 'platform'

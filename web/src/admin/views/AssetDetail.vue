@@ -18,8 +18,10 @@ import { ASSET_STATUS, ASSET_TONE, OWNERSHIP, SN_SOURCE, runState, RUN } from '.
 
 const route = useRoute(), router = useRouter()
 const a = ref(null), loadErr = ref('')
-async function load() { try { a.value = await api.asset(route.params.id); loadErr.value = '' } catch (e) { loadErr.value = errText(e) } }
-watch(() => route.params.id, () => route.name === 'asset' && load(), { immediate: true })
+// 切换设备时先清掉旧的，并丢弃晚到的旧请求结果
+let seq = 0
+async function load(fresh) { const my = ++seq, id = route.params.id; if (fresh) a.value = null; try { const r = await api.asset(id); if (my === seq) { a.value = r; loadErr.value = '' } } catch (e) { if (my === seq) loadErr.value = errText(e) } }
+watch(() => route.params.id, () => route.name === 'asset' && load(true), { immediate: true })
 const rw = computed(() => can('registry', 'rw')), plat = computed(() => rw.value && me.value?.caps?.registry?.scope === 'platform')
 const acts = computed(() => !a.value ? [] : [
   rw.value && ['in_stock', 'allocated'].includes(a.value.status) && { k: 'repair', t: '报修', icon: Wrench },

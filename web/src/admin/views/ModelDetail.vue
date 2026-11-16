@@ -113,6 +113,8 @@ async function doAct() {
 const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
 const label = 'text-sm font-medium'
 const field = 'flex flex-col gap-1.5'
+// 发布过点表（含已停用的版本）就锁类别 / 品牌 / 型号号。后端 ModelOut 不带 locked，从版本列表推（mock 带 locked 时也认）
+const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || (d.value.profiles || []).some((p) => p.published_at)))
 </script>
 
 <template>
@@ -309,11 +311,11 @@ const field = 'flex flex-col gap-1.5'
     <Dialog :open="me_.open" :modal="false" @update:open="(o) => !me_.busy && (me_.open = o)">
       <DialogContent class="sm:max-w-lg" data-testid="model-edit-dialog">
         <DialogHeader><DialogTitle>编辑型号</DialogTitle><DialogDescription>改名称、核实方式、状态、3D 图元和备注。</DialogDescription></DialogHeader>
-        <p v-if="d?.model.locked" class="flex items-start gap-1.5 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="edit-locked"><Lock class="mt-0.5 size-3 shrink-0" />已经发布过点表：类别、品牌、型号号不能再改（已登记的设备钉在它们上面）。</p>
+        <p v-if="idLocked" class="flex items-start gap-1.5 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground" data-testid="edit-locked"><Lock class="mt-0.5 size-3 shrink-0" />已经发布过点表：类别、品牌、型号号不能再改（已登记的设备钉在它们上面）。</p>
         <div class="grid gap-4 sm:grid-cols-2">
-          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-cat">类别</label><Combobox id="me-cat" v-model="me_.f.category_code" :options="editCats" :disabled="d?.model.locked" search-placeholder="搜索类别…" /></div>
-          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-brand">品牌</label><Combobox id="me-brand" v-model="me_.f.brand_id" :options="editBrands" :disabled="d?.model.locked" search-placeholder="搜索品牌…" /></div>
-          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-no">型号号</label><Input id="me-no" v-model="me_.f.model_no" maxlength="80" class="font-mono" :disabled="d?.model.locked" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-cat">类别</label><Combobox id="me-cat" v-model="me_.f.category_code" :options="editCats" :disabled="idLocked" search-placeholder="搜索类别…" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-brand">品牌</label><Combobox id="me-brand" v-model="me_.f.brand_id" :options="editBrands" :disabled="idLocked" search-placeholder="搜索品牌…" /></div>
+          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-no">型号号</label><Input id="me-no" v-model="me_.f.model_no" maxlength="80" class="font-mono" :disabled="idLocked" /></div>
           <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-name">名称</label><Input id="me-name" v-model="me_.f.name" maxlength="80" data-testid="me-name" /></div>
           <div class="flex flex-col gap-1.5 sm:col-span-2"><span class="text-sm font-medium">状态</span>
             <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in MODEL_STATUS" :key="v" type="button" role="radio" :aria-checked="me_.f.status === v" :class="segBtn(me_.f.status === v)" :data-testid="`me-st-${v}`" @click="me_.f.status = v">{{ t }}</button></div>

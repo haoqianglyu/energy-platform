@@ -14,7 +14,7 @@ const props = defineProps({ asset: Object, now: Number, narrow: Boolean })
 defineEmits(['close', 'step'])
 const a = computed(() => props.asset)
 const events = ref(null)
-watch(() => a.value?.id, async (id) => { events.value = null; if (id == null) return; try { const d = await api.asset(id); if (a.value?.id === id) events.value = d.events } catch { events.value = [] } }, { immediate: true })
+watch(() => a.value?.id, async (id) => { events.value = null; if (id == null) return; try { const d = await api.asset(id); if (a.value?.id === id) events.value = d.events } catch { if (a.value?.id === id) events.value = [] } }, { immediate: true })
 const link = 'underline-offset-4 hover:underline'
 </script>
 

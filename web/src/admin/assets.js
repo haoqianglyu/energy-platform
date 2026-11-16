@@ -36,6 +36,8 @@ export function parseCsv(text) {
     else if (ch === '\n' || ch === '\r') { if (ch === '\r' && s[i + 1] === '\n') i++; row.push(cell); out.push(row); row = []; cell = '' }
     else cell += ch
   }
+  // 引号没闭合会把后面的行都吞进一个单元格，宁可报错也不静默少导
+  if (q) throw new Error('CSV 里有没闭合的引号')
   if (cell !== '' || row.length) { row.push(cell); out.push(row) }
   return out
 }
@@ -44,7 +46,8 @@ const pad = (n) => String(n).padStart(2, '0')
 /** 单元格 → 字符串。Excel 日期（Date 对象）按本地日期转 YYYY-MM-DD；2026/9/1 这类写法也归一 */
 export function cellText(v, isDate) {
   if (v == null) return ''
-  if (v instanceof Date) return isNaN(v) ? '' : `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`
+  // read-excel-file 给的日期是 UTC 零点，按 UTC 取年月日，UTC 以西的时区也不会少一天
+  if (v instanceof Date) return isNaN(v) ? '' : `${v.getUTCFullYear()}-${pad(v.getUTCMonth() + 1)}-${pad(v.getUTCDate())}`
   let s = String(v).trim()
   if (isDate) { const m = s.match(/^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/); if (m) s = `${m[1]}-${pad(m[2])}-${pad(m[3])}` }
   return s
@@ -76,12 +79,15 @@ export function tableToRows(table, cats = []) {
     if (o.note == null) o.note = ''
     rows.push(o); lines.push(i + 2)
   })
+  rows.forEach((o, i) => { for (const [k, n] of Object.entries(MAX_LEN)) if ((o[k] || '').length > n) problems.push(`第 ${lines[i]} 行「${FIELD_NAME[k]}」超过 ${n} 个字`) })
   if (!miss.length && !rows.length) problems.push('文件里没有数据行')
   if (rows.length > MAX_IMPORT) problems.push(`一次最多导入 ${MAX_IMPORT} 行，这个文件有 ${rows.length} 行，请拆成几个文件`)
   return { rows, lines, problems }
 }
 
 /** 接口报错里的「第 N 行」是数据行序号（从 1 起），换成文件行号，和报告的「文件行」列对齐 */
+/** 接口字段长度上限（后端 ImportRow），超了整包 422；前端先逐行查出来 */
+export const MAX_LEN = { category: 40, brand: 80, model: 80, sn: 80, mac: 40, dev_eui: 40, note: 200 }
 export const fileLineMsg = (msg, lines) => String(msg ?? '').replace(/第 ?(\d+) ?行/g, (x, n) => (lines?.[n - 1] ? `第 ${lines[n - 1]} 行` : x))
 
 /** 下载用的 CSV 模板（带 BOM，Excel 直接打开不乱码） */
