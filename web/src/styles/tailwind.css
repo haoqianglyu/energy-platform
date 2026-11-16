@@ -45,6 +45,7 @@
 @source "../views/ModelLibrary.vue";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+@custom-variant warm (&:where([data-theme="warm"], [data-theme="warm"] *));
 
 /* ---------- 主题 token：设计稿 docs/design/shadcn/kd.css（与 shadcn token 一一对应），加 --ui- 前缀 ----------
    中性色 zinc；primary = 品牌深青；success = 品牌绿（只用于在线 / 正常 / 品牌点缀）；AI 紫只用于 AI 标识、细线、图标 */
@@ -120,12 +121,12 @@
   --ui-font-serif: "Source Serif 4", "Source Han Serif SC", "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", sans-serif;
   --ui-background: #f4f0e8;
   --ui-paper-2: #efeae0;
-  --ui-foreground: #1e1c18;
+  --ui-foreground: #2b2620;
   --ui-text-2: #4a453c;
   --ui-card: #fbf9f4;
-  --ui-card-foreground: #1e1c18;
+  --ui-card-foreground: #2b2620;
   --ui-popover: #fffdf8;
-  --ui-popover-foreground: #1e1c18;
+  --ui-popover-foreground: #2b2620;
   --ui-primary: #10556a;
   --ui-primary-hover: #0c4757;
   --ui-primary-foreground: #ffffff;
@@ -133,11 +134,11 @@
   --ui-primary-line: #bfd3cf;
   --ui-brand-green: #2ca677;
   --ui-secondary: #ece6da;
-  --ui-secondary-foreground: #2a2620;
+  --ui-secondary-foreground: #2b2620;
   --ui-muted: #ece6da;
   --ui-muted-foreground: #6b6456;
   --ui-accent: #e9e3d6;
-  --ui-accent-foreground: #1e1c18;
+  --ui-accent-foreground: #2b2620;
   --ui-success: #1f8f63;
   --ui-success-ink: #18704c;
   --ui-success-soft: #e4efe7;

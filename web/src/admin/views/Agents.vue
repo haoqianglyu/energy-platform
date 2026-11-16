@@ -140,7 +140,7 @@ async function doStatus(confirm) {
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="a in shown" v-else :key="a.id" v-bind="rowAttrs(a)" class="cursor-pointer transition-colors" :class="flash === a.id ? 'bg-primary/10' : ''" :data-testid="`agent-row-${a.code}`">
+          <TableRow v-for="a in shown" v-else :key="a.id" v-bind="rowAttrs(a)" class="cursor-pointer transition-colors" :class="flash === a.id ? 'bg-primary/10 warm:bg-accent' : ''" :data-testid="`agent-row-${a.code}`">
             <TableCell>
               <div class="flex items-center gap-3">
                 <span class="flex size-8 shrink-0 items-center justify-center rounded-md text-sm font-medium" :class="a.is_direct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'">{{ a.name.slice(0, 1) }}</span>

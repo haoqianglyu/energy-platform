@@ -489,7 +489,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
               <div v-for="r in ssRows" :key="r.k" class="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 border-t py-2.5 first:border-t-0 first:pt-0">
                 <dt class="flex items-center gap-1.5 text-[13px]">{{ r.k }}<Est v-if="r.est" /></dt>
                 <dd class="text-right text-sm font-semibold whitespace-nowrap tabular-nums">{{ r.v }}<small class="ml-0.5 text-xs font-normal text-muted-foreground">{{ r.u }}</small></dd>
-                <dd v-if="r.bar != null" class="relative col-span-full mt-1.5 h-2 rounded-full bg-primary/15"><span class="absolute inset-y-0 left-0 rounded-full bg-primary" :style="{ width: r.bar + '%' }" /></dd>
+                <dd v-if="r.bar != null" class="relative col-span-full mt-1.5 h-2 rounded-full bg-primary/15 warm:bg-muted"><span class="absolute inset-y-0 left-0 rounded-full bg-primary" :style="{ width: r.bar + '%' }" /></dd>
                 <dd class="col-span-full text-xs leading-normal text-muted-foreground">{{ r.note }}</dd>
               </div>
             </dl>

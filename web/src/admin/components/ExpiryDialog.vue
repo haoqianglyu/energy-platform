@@ -40,7 +40,7 @@ async function save() {
         <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="有效期">
           <label v-for="o in [{ v: true, t: '长期有效', id: 'expiry-forever' }, { v: false, t: '指定到期日', id: 'expiry-dated' }]" :key="o.id" :data-testid="o.id"
             :class="['flex cursor-pointer items-center justify-center rounded-md border px-3 py-2 transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50',
-              forever === o.v ? 'border-primary bg-primary/5 font-medium text-foreground' : 'text-muted-foreground hover:bg-muted']">
+              forever === o.v ? 'border-primary bg-primary/5 warm:bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted']">
             <input v-model="forever" type="radio" :value="o.v" class="sr-only" />{{ o.t }}
           </label>
         </div>
