@@ -193,7 +193,7 @@ def diff(a, b, path: str = "") -> list[str]:
 
 
 # ---------- 库 ----------
-DEVICE_RESERVED = frozenset({"id", "bus", "template", "byte_order"})
+DEVICE_RESERVED = frozenset({"id", "bus", "template", "byte_order", "driver"})
 BUS_RESERVED = frozenset({"id", "driver"})
 
 

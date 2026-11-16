@@ -289,3 +289,87 @@ class DevcfgDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a1)[0], "allocated")
         r = self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status=active&gateway_id={self.gid}")
         self.assertEqual(r.json()["total"], 1)
+
+    # ---- 第 8 段顺手修：保留字段、协议兼容在写接口当场 422；版本内容 A→B→A、按版本区分 ----
+
+    def gw(self):
+        gid = f"gw-y{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, '测试网关', 'pending', 'db')",
+                        (gid, self.tenant, self.sid))
+        self.addCleanup(lambda: self.su.execute("UPDATE device SET status = 'retired', bus_id = NULL WHERE gateway_id = %s", (gid,)))
+        return gid
+
+    def bus(self, gid, driver="modbus_rtu", params=None):
+        code = f"b{uuid.uuid4().hex[:5]}"
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/buses",
+                     json={"code": code, "driver": driver, "params": params or {"link": "tcp", "host": "sim", "port": 5021}})
+        self.assertEqual(r.status_code, 201, r.text)
+        return code
+
+    def assign(self, gid, bus, unit, **kw):
+        return self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                        json={"asset_id": self.asset(self.agent_a), "code": f"w{uuid.uuid4().hex[:6]}", "name": "测试电表", "gateway_id": gid,
+                              "bus": bus, "conn": {"unit_id": unit}, **kw})
+
+    def test_reserved_rejected_at_write(self):
+        gid = self.gw()
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/buses",
+                     json={"code": "zz-r", "driver": "modbus_tcp", "params": {"driver": "lorawan_ug65", "host": "x", "port": 1}})
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
+        self.assertIn("保留字段", r.json()["detail"])
+        bus = self.bus(gid)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/gateways/{gid}/buses/{bus}", json={"params": {"id": "x"}})
+        self.assertEqual(r.status_code, 422, r.text)
+        for k in ("id", "bus", "template", "driver"):
+            r = self.assign(gid, bus, 1, params={k: "x"})
+            self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
+        r = self.assign(gid, bus, 1)
+        self.assertEqual(r.status_code, 201, r.text)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{r.json()['id']}", json={"params": {"template": "x"}})
+        self.assertEqual(r.status_code, 422, r.text)
+
+    def test_protocol_incompatible(self):
+        gid = self.gw()
+        bus = self.bus(gid, "lorawan_ug65", {"host": "ug65", "port": 1883})
+        r = self.assign(gid, bus, 1)
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
+        self.assertIn("协议", r.json()["detail"])
+
+    def test_a_b_a_and_detail(self):
+        gid = self.gw()
+        bus = self.bus(gid)
+        r = self.assign(gid, bus, 1)
+        did = r.json()["id"]
+        sub = lambda: self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/configs", json={}).json()   # noqa: E731
+        a = sub()
+        self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{did}", json={"overrides": {"params": {"ct_ratio": 40}}})
+        b = sub()
+        self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{did}", json={"overrides": {}})
+        a2 = sub()
+        self.assertEqual([x["seq"] for x in (a, b, a2)], [1, 2, 3])
+        self.assertNotEqual(a["cfg_version"], b["cfg_version"])
+        self.assertEqual(a["cfg_version"], a2["cfg_version"])
+        d1 = self.req("agent_demo", "GET", f"/api/admin/gateways/{gid}/configs/1").json()
+        d3 = self.req("agent_demo", "GET", f"/api/admin/gateways/{gid}/configs/3").json()
+        self.assertEqual(d1["content"], d3["content"])
+        self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/gateways/{gid}/configs/9").status_code, 404)
+        self.assertEqual(self.req("demo-admin", "GET", f"/api/admin/gateways/{gid}/configs/1").status_code, 403)
+
+    def test_split_by_profile_version(self):
+        """同一型号两台设备钉不同点表版本 → 配置包里两份模板，带版本区分。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        p1 = self.q("SELECT id FROM model_profile WHERE model_id = %s AND status = 'published' ORDER BY id LIMIT 1", self.mid)[0]
+        p2 = self.q("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at) "
+                    "SELECT model_id, variant_id, (SELECT max(version) + 1 FROM model_profile WHERE model_id = %s), transport, content, 'published', now() "
+                    "FROM model_profile WHERE id = %s RETURNING id", self.mid, p1)[0]
+        try:
+            self.assertEqual(self.assign(gid, bus, 1, profile_id=p1).status_code, 201)
+            self.assertEqual(self.assign(gid, bus, 2, profile_id=p2).status_code, 201)
+            with self.pool.connection() as c:
+                pack, errs = siteconf.build_pack(c, gid)
+            self.assertEqual(errs, [])
+            self.assertEqual(sorted(v["profile_id"] for v in pack["profiles"].values()), sorted([p1, p2]))
+            self.assertEqual(len({d["template"] for d in pack["devices"]}), 2)
+        finally:
+            pass

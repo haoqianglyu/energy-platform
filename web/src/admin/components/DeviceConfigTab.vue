@@ -1,0 +1,231 @@
+<script setup>
+// 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
+// YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
+import { ref, computed, watch } from 'vue'
+import { Plus, FileCheck2, GitCompare, Lock, Settings2 } from '@lucide/vue'
+import { toast } from 'vue-sonner'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
+import AddDeviceDialog from './AddDeviceDialog.vue'
+import { api, errText } from '../api.js'
+import { me } from '../me.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount } from '../devcfg.js'
+
+const props = defineProps({ project: { type: Object, required: true } })
+const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
+const yaml = computed(() => cfg.value?.config_source === 'yaml')
+const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
+const dirty = computed(() => cfg.value && cfg.value.draft.cfg_version !== cfg.value.latest?.cfg_version)
+const empty = () => Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })
+const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: 'active', q: '' }, debounce: { q: 300 },
+  fetch: (q) => (q.gateway_id ? api.configDevices(props.project.id, q) : empty()) })
+const vers = useServerList({ mode: 'page', pageSize: 5, filters: { gw: '' }, fetch: ({ gw, ...q }) => (gw ? api.gatewayConfigs(gw, q) : empty()) })
+
+async function loadCfg() {
+  try { cfg.value = await api.gatewayConfig(gid.value); err.value = '' } catch (e) { if (e.status === 404) off.value = true; else err.value = errText(e) }
+}
+watch(() => props.project.id, async (sid) => {
+  gws.value = null; off.value = false
+  try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = [] }
+  gid.value = gws.value[0]?.id || ''
+}, { immediate: true })
+watch(gid, async (g) => { cfg.value = null; if (!g) return; await loadCfg(); devs.filters.gateway_id = g; vers.filters.gw = g })
+const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
+const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')
+const day = (t) => (t ? t.replace('T', ' ').slice(0, 16) : '—')
+
+// ---- 添加 ----
+const adding = ref(false)
+// ---- 点表覆盖 ----
+const edit = ref(null), points = ref([]), form = ref({}), eBusy = ref(false), eErr = ref('')
+async function openEdit(d) {
+  eErr.value = ''; points.value = []
+  form.value = { unit_id: d.conn?.unit_id ?? '', ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
+  edit.value = d
+  try {
+    const m = d.model_id ? await api.model(d.model_id) : null, pf = m?.profiles?.find((x) => x.id === d.profile_id)
+    points.value = pf?.content?.points || []
+    for (const p of points.value) { const o = d.overrides?.points?.[p.key] || {}; form.value.points[p.key] = { scale: o.scale ?? '', interval_s: o.interval_s ?? '', disabled: !!o.disabled } }
+  } catch (e) { eErr.value = errText(e) }
+}
+async function saveEdit() {
+  eBusy.value = true; eErr.value = ''
+  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value), ...(d.bus ? { conn: { ...d.conn, unit_id: +form.value.unit_id } } : {}) }
+  try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${d.code} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
+}
+// ---- 提交 ----
+const submitting = ref(false), note = ref(''), sBusy = ref(false), sErr = ref('')
+async function submit() {
+  sBusy.value = true; sErr.value = ''
+  try {
+    const r = await api.submitGatewayConfig(gid.value, note.value.trim())
+    submitting.value = false; note.value = ''
+    toast.success(r.created ? `已提交第 ${r.seq} 版` : '内容和最新版本相同，没有新建版本'); refresh()
+  } catch (e) { sErr.value = Array.isArray(e.detail) ? e.detail.join('；') : errText(e) } finally { sBusy.value = false }
+}
+// ---- 两版差异 ----
+const pick = ref([]), diff = ref(null), dBusy = ref(false)
+const togglePick = (s) => { pick.value = pick.value.includes(s) ? pick.value.filter((x) => x !== s) : [...pick.value.slice(-1), s] }
+async function compare(a, b) {
+  dBusy.value = true
+  try {
+    const [x, y] = await Promise.all([api.gatewayConfigAt(gid.value, Math.min(a, b)), api.gatewayConfigAt(gid.value, Math.max(a, b))])
+    diff.value = { a: x, b: y, rows: diffConfigs(x.content, y.content) }
+  } catch (e) { toast.error(errText(e)) } finally { dBusy.value = false }
+}
+const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], removed: ['删除', 'text-destructive'], changed: ['修改', 'text-amber-700 dark:text-amber-400'] }
+</script>
+
+<template>
+  <div class="flex flex-col gap-5" data-testid="devcfg">
+    <p v-if="off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-off">项目设备配置功能还没在这个环境开启（PROJECT_DEVICE_CONFIG）。</p>
+    <p v-else-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">加载失败：{{ err }}</p>
+    <Skeleton v-else-if="!gws" class="h-40 w-full" />
+    <p v-else-if="!gws.length" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
+    <template v-else>
+      <div class="flex flex-wrap items-center gap-3">
+        <Select v-if="gws.length > 1" v-model="gid"><SelectTrigger class="w-64 max-w-full" data-testid="pick-gateway"><SelectValue /></SelectTrigger>
+          <SelectContent><SelectItem v-for="g in gws" :key="g.id" :value="g.id">{{ g.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ g.id }}</span></SelectItem></SelectContent></Select>
+        <span v-else class="text-sm"><span class="font-medium">{{ gws[0].name }}</span><span class="ml-2 font-mono text-xs text-muted-foreground">{{ gws[0].id }}</span></span>
+        <template v-if="cfg">
+          <Badge v-if="yaml" variant="outline" class="gap-1 text-muted-foreground" data-testid="yaml-badge"><Lock class="size-3" />YAML 管理 · 只读</Badge>
+          <Badge v-else-if="!cfg.draft.ok" variant="outline" class="gap-1.5"><span class="size-1.5 rounded-full bg-destructive" />草稿有 {{ cfg.draft.errors.length }} 个问题</Badge>
+          <Badge v-else-if="dirty" variant="outline" class="gap-1.5" data-testid="draft-dirty"><span class="size-1.5 rounded-full bg-amber-500" />有未提交的变更</Badge>
+          <Badge v-else variant="outline" class="gap-1.5 text-muted-foreground" data-testid="draft-clean"><span class="size-1.5 rounded-full bg-emerald-500" />与第 {{ cfg.latest?.seq }} 版一致</Badge>
+        </template>
+        <div v-if="editable" class="ml-auto flex gap-2">
+          <Button variant="outline" data-testid="add-device" @click="adding = true"><Plus />添加设备</Button>
+          <Button :disabled="!dirty || !cfg.draft.ok" data-testid="submit-version" @click="submitting = true"><FileCheck2 />提交版本</Button>
+        </div>
+      </div>
+      <p v-if="yaml" class="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground" data-testid="yaml-note">这个网关的总线和设备由站点 YAML 管理，这里只能查看。要改，改 YAML 后在服务器上跑 <span class="font-mono">import-site</span>。</p>
+      <ul v-if="cfg && !cfg.draft.ok" class="list-disc rounded-md border border-destructive/40 bg-destructive/5 py-2 pl-8 pr-4 text-sm text-destructive"><li v-for="e in cfg.draft.errors" :key="e">{{ e }}</li></ul>
+
+      <section v-if="cfg" class="flex flex-wrap gap-2" aria-label="总线">
+        <div v-for="b in cfg.buses" :key="b.code" class="min-w-0 rounded-md border px-3 py-2 text-sm">
+          <div class="flex items-baseline gap-2"><span class="font-mono font-medium">{{ b.code }}</span><span class="text-xs text-muted-foreground">{{ DRIVER[b.driver] || b.driver }}</span></div>
+          <div class="mt-0.5 truncate font-mono text-xs text-muted-foreground">{{ b.params.port || b.params.host }}{{ b.params.baudrate ? ` · ${b.params.baudrate}` : b.params.port && b.params.host ? `:${b.params.port}` : '' }} · {{ b.devices }} 台</div>
+        </div>
+      </section>
+
+      <section class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-sm font-medium">设备</h3>
+          <Input v-model="devs.filters.q" placeholder="位号或名称" class="ml-auto h-8 w-48 max-w-full" aria-label="搜索设备" />
+          <Select v-model="devs.filters.status"><SelectTrigger class="h-8 w-28"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="active">在用</SelectItem><SelectItem value="retired">已移出</SelectItem></SelectContent></Select>
+        </div>
+        <div class="overflow-x-auto rounded-lg border">
+          <Table data-testid="devcfg-devices">
+            <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>SN</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="d in devs.items" :key="d.id" :data-code="d.code">
+                <TableCell class="font-mono">{{ d.code }}</TableCell>
+                <TableCell class="max-w-48 truncate">{{ d.name }}</TableCell>
+                <TableCell class="max-w-40 truncate font-mono text-xs text-muted-foreground">{{ d.sn || d.asset_code || '—' }}</TableCell>
+                <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
+                <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio ? ` · CT ${d.overrides.params.ct_ratio}` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
+                <TableCell><Button v-if="editable && d.status === 'active' && d.managed_by !== 'yaml'" size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button></TableCell>
+              </TableRow>
+              <TableRow v-if="devs.loaded && !devs.items.length"><TableCell colspan="6" class="py-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</TableCell></TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <ListPager :list="devs" embedded />
+      </section>
+
+      <section class="flex flex-col gap-2" data-testid="versions">
+        <div class="flex flex-wrap items-center gap-2">
+          <h3 class="text-sm font-medium">配置版本</h3>
+          <span class="text-xs text-muted-foreground">勾两版对比；下发在后续版本上线</span>
+          <Button size="sm" variant="outline" class="ml-auto" :disabled="pick.length !== 2 || dBusy" data-testid="compare" @click="compare(...pick)"><GitCompare />对比所选</Button>
+        </div>
+        <div class="overflow-x-auto rounded-lg border">
+          <Table>
+            <TableHeader><TableRow><TableHead class="w-px" /><TableHead>版本</TableHead><TableHead>哈希</TableHead><TableHead>说明</TableHead><TableHead>提交人</TableHead><TableHead>时间</TableHead><TableHead>状态</TableHead></TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="v in vers.items" :key="v.id" :data-seq="v.seq">
+                <TableCell><input type="checkbox" class="size-4 accent-primary" :checked="pick.includes(v.seq)" :aria-label="`选第 ${v.seq} 版`" @change="togglePick(v.seq)" /></TableCell>
+                <TableCell class="tabular-nums">第 {{ v.seq }} 版</TableCell>
+                <TableCell class="font-mono text-xs">{{ v.cfg_version }}</TableCell>
+                <TableCell class="max-w-56 truncate">{{ v.note || '—' }}</TableCell>
+                <TableCell class="whitespace-nowrap">{{ v.created_by || '—' }}</TableCell>
+                <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(v.created_at) }}</TableCell>
+                <TableCell><Badge variant="outline" class="gap-1.5" data-testid="ver-status"><span class="size-1.5 rounded-full" :class="v.id === cfg?.latest?.id ? 'bg-primary' : 'bg-muted-foreground/50'" />已提交</Badge></TableCell>
+              </TableRow>
+              <TableRow v-if="vers.loaded && !vers.items.length"><TableCell colspan="7" class="py-8 text-center text-sm text-muted-foreground">还没有提交过版本</TableCell></TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <ListPager :list="vers" embedded />
+      </section>
+    </template>
+
+    <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${d.code} 已配入草稿`); refresh() }" />
+
+    <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && (edit = null)">
+      <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
+        <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
+        <div class="grid gap-3 sm:grid-cols-3">
+          <label v-if="edit?.bus" class="text-xs text-muted-foreground">从站地址 unit_id<Input v-model="form.unit_id" type="number" class="mt-1.5 tabular-nums" /></label>
+          <label class="text-xs text-muted-foreground">CT 变比<Input v-model="form.ct_ratio" type="number" min="1" class="mt-1.5 tabular-nums" placeholder="不覆盖" data-testid="ct-input" /></label>
+          <label class="text-xs text-muted-foreground">字节序
+            <Select v-model="form.byte_order"><SelectTrigger class="mt-1.5 w-full"><SelectValue placeholder="按点表" /></SelectTrigger>
+              <SelectContent><SelectItem v-for="o in ['ABCD', 'CDAB', 'BADC', 'DCBA']" :key="o" :value="o">{{ o }}</SelectItem></SelectContent></Select></label>
+        </div>
+        <div v-if="points.length" class="overflow-x-auto rounded-md border">
+          <Table>
+            <TableHeader><TableRow><TableHead>测点</TableHead><TableHead>单位</TableHead><TableHead>点表倍率</TableHead><TableHead>覆盖倍率</TableHead><TableHead>周期 s</TableHead><TableHead>停采</TableHead></TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="p in points" :key="p.key">
+                <TableCell class="font-mono text-xs">{{ p.key }}</TableCell><TableCell class="text-xs">{{ p.unit || '—' }}</TableCell>
+                <TableCell class="tabular-nums text-xs text-muted-foreground">{{ p.scale ?? 1 }}</TableCell>
+                <TableCell><Input v-model="form.points[p.key].scale" type="number" step="any" class="h-7 w-24 tabular-nums" /></TableCell>
+                <TableCell><Input v-model="form.points[p.key].interval_s" type="number" min="1" class="h-7 w-20 tabular-nums" /></TableCell>
+                <TableCell><input v-model="form.points[p.key].disabled" type="checkbox" class="size-4 accent-primary" :aria-label="`停采 ${p.key}`" /></TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
+        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog v-model:open="submitting" :modal="false">
+      <DialogContent class="sm:max-w-md" data-testid="submit-dialog">
+        <DialogHeader><DialogTitle>提交第 {{ (cfg?.latest?.seq || 0) + 1 }} 版</DialogTitle><DialogDescription>把 {{ gid }} 当前草稿落成不可变版本。本期只提交，不下发到网关。</DialogDescription></DialogHeader>
+        <Input v-model="note" maxlength="200" placeholder="说明（选填），如：2 号机电表 CT 改 60" data-testid="submit-note" />
+        <p v-if="sErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{{ sErr }}</p>
+        <DialogFooter><Button variant="ghost" @click="submitting = false">取消</Button><Button :disabled="sBusy" data-testid="submit-confirm" @click="submit">提交</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="!!diff" :modal="false" @update:open="(o) => !o && (diff = null)">
+      <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-3xl" data-testid="diff-dialog">
+        <DialogHeader><DialogTitle>第 {{ diff?.a.seq }} 版 → 第 {{ diff?.b.seq }} 版</DialogTitle>
+          <DialogDescription><span class="font-mono">{{ diff?.a.cfg_version }}</span> → <span class="font-mono">{{ diff?.b.cfg_version }}</span> · {{ diff?.rows.length ? `${diff.rows.length} 处不同` : '内容相同' }}</DialogDescription></DialogHeader>
+        <div v-if="diff?.rows.length" class="overflow-x-auto rounded-md border">
+          <Table>
+            <TableHeader><TableRow><TableHead>位置</TableHead><TableHead class="w-14" /><TableHead>第 {{ diff.a.seq }} 版</TableHead><TableHead>第 {{ diff.b.seq }} 版</TableHead></TableRow></TableHeader>
+            <TableBody>
+              <TableRow v-for="r in diff.rows" :key="r.path" data-testid="diff-row">
+                <TableCell class="max-w-72 break-all font-mono text-xs">{{ r.path }}</TableCell>
+                <TableCell class="text-xs" :class="KIND[r.kind][1]">{{ KIND[r.kind][0] }}</TableCell>
+                <TableCell class="max-w-48 break-all font-mono text-xs text-muted-foreground">{{ r.from ?? '—' }}</TableCell>
+                <TableCell class="max-w-48 break-all font-mono text-xs">{{ r.to ?? '—' }}</TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+      </DialogContent>
+    </Dialog>
+  </div>
+</template>

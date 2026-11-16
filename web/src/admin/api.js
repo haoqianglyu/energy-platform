@@ -96,6 +96,15 @@ export const api = {
   createProfile: (id, b) => req('POST', `/admin/models/${id}/profiles`, b),
   publishProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/publish`, { confirm: true }),
   retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
+  // 项目设备配置（/api/admin/*，二期第 7 / 8 段；PROJECT_DEVICE_CONFIG 关时 404，客户侧 403）
+  gatewayConfig: (gid) => req('GET', `/admin/gateways/${gid}/device-config`),
+  configDevices: (sid, params = {}) => req('GET', `/admin/projects/${sid}/config-devices?${qs(params)}`),   // 页码分页
+  assignDevice: (sid, b) => req('POST', `/admin/projects/${sid}/config-devices`, b),
+  updateConfigDevice: (id, b) => req('PATCH', `/admin/config-devices/${id}`, b),
+  removeConfigDevice: (id, confirm, reason = '') => req('POST', `/admin/config-devices/${id}/remove`, { confirm, reason }),
+  gatewayConfigs: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/configs?${qs(params)}`),   // 页码分页，新在前
+  gatewayConfigAt: (gid, seq) => req('GET', `/admin/gateways/${gid}/configs/${seq}`),
+  submitGatewayConfig: (gid, note) => req('POST', `/admin/gateways/${gid}/configs`, { note }),
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),

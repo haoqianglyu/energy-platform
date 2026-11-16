@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 二期第 8 段：项目设备配置前端（含第 7 段遗留）
+
+- 新接口 `GET /api/admin/gateways/{id}/configs/{seq}`：版本详情（配置包全文 `content`），前端拿两版做差异；客户侧 403，开关关时 404。
+- 保留字段改为写接口当场 422（`config_invalid`）：总线 params 不能含 `id` / `driver`（加总线、改总线），设备 params 不能含 `id` / `bus` / `template` / `byte_order` / `driver`（配入、改配置）；点表协议与总线驱动不兼容（配入、改配置换总线、更换换型号）同样当场 422。原先只在拼包 / 提交版本时报。无不兼容变更。
+
 ## 2026-11-17 · 二期第 7 段：项目设备配置后端
 
 - 迁移 `99u-project-device-config.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_bus`（总线）、`gateway_config`（配置版本，`UNIQUE (gateway_id, seq)`，触发器禁止改删）；`device` 加 `bus_id` / `conn` / `params` / `overrides` / `profile_id` / `status`（active / retired）；`gateway` 加 `site_params`、`desired_config_id` 外键；`station` 加 `module` / `simulated`。
