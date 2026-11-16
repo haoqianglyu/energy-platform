@@ -254,7 +254,8 @@ def me(request: Request):
 def health():
     with pool.connection() as c:
         c.execute("SELECT 1")
-    return {"ok": True}
+    from . import mqttauth   # 只报布尔：/api/health 无需登录，错误详情看网关详情
+    return {"ok": True, "broker_sync_ok": mqttauth.sync_status()["ok"]}
 
 
 # =====================================================================

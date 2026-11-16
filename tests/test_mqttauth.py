@@ -331,7 +331,8 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertIn("topic read lora/ug65-lab-01/uplink", (self.dir / "acl").read_text())
 
     def test_register_serialized_with_move_to_direct(self):
-        """登记读项目 FOR SHARE：另一事务把项目移回直营（未提交）时登记等它；提交后登记读到直营 → 409，资产不落到旧代理商。"""
+        """登记读项目 FOR SHARE：另一事务把项目移回直营（未提交）时登记等它；提交后登记读到直营（触发器把 NULL 补成直营代理商），
+        在库资产分配给直营而不是旧代理商。"""
         import psycopg
         aid = self.asset()
         mover = psycopg.connect(DSN)
@@ -345,8 +346,11 @@ class GatewayRegistryDbTest(unittest.TestCase):
             self.assertTrue(th.is_alive(), "登记没有等项目行锁")
             mover.commit()
             th.join(10)
-            self.assertEqual(res["r"].status_code, 409, res["r"].text)
-            self.assertEqual(self.q("SELECT status || '/' || coalesce(agent_id::text, '-') FROM device_asset WHERE id = %s", aid), "in_stock/-")
+            self.assertEqual(res["r"].status_code, 201, res["r"].text)
+            direct = self.q("SELECT id FROM agent WHERE is_direct")
+            self.assertNotEqual(direct, self.agent)
+            self.assertEqual(self.q("SELECT status || '/' || coalesce(agent_id::text, '-') FROM device_asset WHERE id = %s", aid),
+                             f"installed/{direct}")
         finally:
             mover.rollback()
             mover.close()

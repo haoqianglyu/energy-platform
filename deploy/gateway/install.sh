@@ -55,12 +55,17 @@ while [ $# -gt 0 ]; do
   shift
 done
 if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
-  BUNDLE=$(cd "$BUNDLE" && pwd) || { echo "开通包目录 $BUNDLE 不存在" >&2; exit 2; }
+  BUNDLE=$(cd "$BUNDLE" 2>/dev/null && pwd) || { echo "开通包目录不存在" >&2; exit 2; }
   for f in config.yaml site.yaml mqtt-password; do [ -s "$BUNDLE/$f" ] || { echo "开通包 $BUNDLE 缺 $f" >&2; exit 2; }; done
   bget() { sed -n "s/^$1: *\"\{0,1\}\([^\" #]*\).*/\1/p" "$BUNDLE/config.yaml" | head -1; }
   GW_ID=$(bget gateway_id); SITE=$(bget site); DRIVER=$(bget driver); [ -n "$DRIVER" ] || DRIVER=rtu
   [ -n "$GW_ID" ] && [ -n "$SITE" ] || { echo "开通包 config.yaml 缺 gateway_id / site" >&2; exit 2; }
   [ "$PW_STDIN" = 0 ] || { echo "--bundle 和 --mqtt-password-stdin 不能同时用（密码在包里）" >&2; exit 2; }
+  # 已装过别的网关：不带 --reconfigure 会保留旧 config.yaml，此时再换密码 = 旧编号配新密码、网关掉线。动密码前就拦下。
+  OLD_GW=$(sed -n 's/^gateway_id: *"\{0,1\}\([^" #]*\).*/\1/p' /etc/newco-gateway/config.yaml 2>/dev/null | head -1)
+  if [ -n "$OLD_GW" ] && [ "$OLD_GW" != "$GW_ID" ] && [ "$RECONFIGURE" = 0 ]; then
+    echo "本机已装网关 $OLD_GW，开通包是 $GW_ID；换网关要加 --reconfigure（旧配置和密码会备份）" >&2; exit 2
+  fi
 fi
 case "$DRIVER" in sim|rtu) ;; *) echo "--driver 只能是 sim 或 rtu" >&2; exit 2 ;; esac
 
@@ -190,6 +195,7 @@ fi
 umask 027
 rand() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 if [ -n "$BUNDLE" ]; then
+  [ -s "$ETC/mqtt-password" ] && ! cmp -s "$BUNDLE/mqtt-password" "$ETC/mqtt-password" && cp -p "$ETC/mqtt-password" "$ETC/mqtt-password.bak.$(date +%Y%m%d%H%M%S)"
   install -m 640 "$BUNDLE/mqtt-password" "$ETC/mqtt-password.tmp"; mv "$ETC/mqtt-password.tmp" "$ETC/mqtt-password"
   say "已写云端 MQTT 密码（开通包 → $ETC/mqtt-password）"
 elif [ "$PW_STDIN" = 1 ]; then
