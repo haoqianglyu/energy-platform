@@ -71,19 +71,21 @@ def _has_example(spec: dict, media: dict) -> bool:
     return "example" in sch or bool(sch.get("examples"))
 
 
-def _schema_documented(spec: dict, schema) -> bool:
-    """对象：每个字段有说明；数组：元素合格；其他非空类型：本身有说明或类型。"""
+def _schema_documented(spec: dict, schema, depth: int = 0) -> bool:
+    """递归：对象每个字段有说明且字段本身合格；数组看元素；悬空引用不合格。"""
+    if depth > 12:
+        return True   # 自引用模型，到此为止
     sch = _resolve(spec, schema)
     if not isinstance(sch, dict) or not sch:
         return False
     if sch.get("type") == "array":
-        return _schema_documented(spec, sch.get("items"))
+        return _schema_documented(spec, sch.get("items"), depth + 1)
     if "properties" in sch:
-        return all((_resolve(spec, v) or {}).get("description") or v.get("description")
-                   for v in sch["properties"].values())
+        return all(((_resolve(spec, v) or {}).get("description") or v.get("description"))
+                   and _schema_documented(spec, v, depth + 1) for v in sch["properties"].values())
     if "anyOf" in sch or "oneOf" in sch:
-        return all(_schema_documented(spec, x) for x in sch.get("anyOf", sch.get("oneOf")))
-    return "type" in sch
+        return all(_schema_documented(spec, x, depth + 1) for x in sch.get("anyOf", sch.get("oneOf")))
+    return "type" in sch or "enum" in sch or "const" in sch
 
 
 def missing_items(op: dict, spec: dict) -> list[str]:
@@ -169,7 +171,7 @@ class OpenAPISnapshot(unittest.TestCase):
         self.assertEqual([g["name"] for g in spec["x-tagGroups"]], ["开放接口（预留）"])
 
     def test_required_items(self):
-        bad = {op["operationId"]: missing_items(op) for _, _, op in _ops(self.spec)
+        bad = {op["operationId"]: missing_items(op, self.spec) for _, _, op in _ops(self.spec)
                if op["operationId"] not in EXEMPT and missing_items(op, self.spec)}
         self.assertEqual(bad, {}, "以下接口缺 §5 必填项（补全，不要加进豁免清单）")
 
@@ -222,6 +224,14 @@ class MissingItemsChecker(unittest.TestCase):
         m = missing_items(self._op(responses=r, requestBody=body), self.SPEC)
         for item in ("响应", "参数", "错误码", "示例"):
             self.assertIn(item, m)
+
+    def test_nested_field_checked(self):
+        spec = {"components": {"schemas": dict(self.SPEC["components"]["schemas"], Wrap={
+            "type": "object", "properties": {"inner": {"$ref": "#/components/schemas/Bare", "description": "内层"},
+                                             "gone": {"$ref": "#/components/schemas/Nope", "description": "悬空"}}})}}
+        r = {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Wrap"}, "example": {}}}},
+             "403": {"description": "无权限"}}
+        self.assertIn("响应", missing_items(self._op(responses=r), spec))
 
 
 class BuiltinDocsClosed(unittest.TestCase):

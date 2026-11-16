@@ -190,7 +190,7 @@ class _Perm:
         # 范围与 authz.admin_scope 一致：account = 本人；其余按角色，且只在实际持有该角色的授权范围内
         scope = (lambda r: "仅本人") if feature == "account" else (lambda r: SCOPE_NAMES[r])
         parts = [f"{ROLE_NAMES[r]}（{scope(r)}）" for r in roles]
-        text = ("可调用：" + "、".join(parts)) if parts else "可调用：无"
+        text = ("可调用：" + "、".join(parts) + "；范围以该角色的实际有效授权为准") if parts else "可调用：无"
         if write:
             text += "。" + _RO_NOTE
         return _extra("admin", roles, text + "。", feature=feature, write=write)
@@ -199,7 +199,7 @@ class _Perm:
         """看板站点接口：持有该站授权的角色；roles 缺省 = 所有角色。write = 非 GET（中间件对只读账号一律 403）。"""
         roles = _ordered(roles if roles is not None else authz.ROLE_ORDER)
         parts = [f"{ROLE_NAMES[r]}（{SCOPE_NAMES[r]}）" for r in roles]
-        text = "可调用：" + "、".join(parts) + "；只能访问自己有权限的站"
+        text = "可调用：" + "、".join(parts) + "；只能访问自己有权限的站（以实际授权为准）"
         return _extra("station", roles, text + ("。" + _RO_NOTE if write else "") + "。", write=write)
 
     def platform(self, write: bool = False) -> dict:
