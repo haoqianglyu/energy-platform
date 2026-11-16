@@ -25,13 +25,13 @@ import re
 import unicodedata
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import api as A
-from . import authz, registry
+from . import authz, listing, registry
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -157,8 +157,13 @@ class ModelOut(BaseModel):
 
 
 class ModelsOut(BaseModel):
-    model_config = ConfigDict(json_schema_extra={"examples": [{"models": ModelOut.model_config["json_schema_extra"]["examples"]}]})
-    models: list[ModelOut] = _F("型号")
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": ModelOut.model_config["json_schema_extra"]["examples"],
+                                                              "page": 1, "page_size": 20, "total": 1, "facets": {"status": {"active": 1}}}]})
+    items: list[ModelOut] = _F("型号（本页）")
+    page: int = _F("当前页码，从 1 开始")
+    page_size: int = _F("每页条数")
+    total: int = _F("筛选后的总数（精确；翻到超出末尾时照样是真实总数）")
+    facets: dict[str, dict[str, int]] | None = _F("按 facets 参数返回的各维度计数", default=None)
 
 
 class ProfileOut(BaseModel):
@@ -357,27 +362,58 @@ def brands_list(request: Request):
     return {"items": [dict(zip(_BRAND_COLS, r)) for r in rows]}
 
 
+MODEL_FROM = ("device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
+MODEL_SORTS: listing.Sorts = {
+    "default": (listing.SortKey("c.sort"), listing.SortKey("b.code", kind="str"), listing.SortKey("m.model_no", kind="str"),
+                listing.SortKey("m.id")),
+    "model_no": (listing.SortKey("m.model_no", kind="str"), listing.SortKey("m.id")),
+    "-id": (listing.SortKey("m.id", True),),
+}
+MODEL_FACETS = ("category", "brand", "status")
+
+
 @router.get("/api/admin/models", tags=[T.MODELS], response_model=ModelsOut, summary="型号列表",
-            responses=_errs((400, "status 取值不对")), openapi_extra=_doc())
-def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选"),
-                brand_id: int | None = Query(None, description="按品牌 id 筛选"),
-                status: str | None = Query(None, description="按状态筛选：draft / active / retired（代理商只有 active）")):
-    """型号列表，按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。"""
-    if status is not None and status not in ("draft", "active", "retired"):
-        raise ApiError(400, "status: draft / active / retired", "bad_request")
+            responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
+def models_list(request: Request, category: str | None = Query(None, description="按类别编码筛选，逗号分隔多值"),
+                brand_id: str | None = Query(None, description="按品牌 id 筛选，逗号分隔多值"),
+                status: str | None = Query(None, description="按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）"),
+                q: str | None = Query(None, description="搜索型号、名称、品牌名（不分大小写的包含匹配）"),
+                sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
+                facets: str | None = Query(None, description="逗号分隔：category,brand,status。每个维度不应用自己的筛选"),
+                params: listing.PageParams = Depends(listing.page_params)):
+    """型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。"""
+    cats_f = listing.parse_multi(category, "category")
+    brands_f = listing.parse_multi(brand_id, "brand_id", cast=int)
+    status_f = listing.parse_multi(status, "status", allowed=("draft", "active", "retired"))
+    sname = listing.parse_sort(sort, MODEL_SORTS, "default")
+    wanted = listing.parse_facets(facets, MODEL_FACETS)
+    q = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = _scope(c, request)
         full = _full(sc)
-        conds, args = [], {"full": full}
+        base, args = [], {"full": full}
         if not full:
-            conds.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active'")
-        for col, v in (("m.category_code", category), ("m.brand_id", brand_id), ("m.status", status)):
+            base.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active'")
+        filt: dict[str, str | None] = {}
+        for dim, col, v in (("category", "m.category_code", cats_f), ("brand", "m.brand_id", brands_f), ("status", "m.status", status_f)):
             if v is not None:
-                conds.append(f"{col} = %({col[2:]})s")
-                args[col[2:]] = v
-        rows = c.execute(MODEL_SQL + (" WHERE " + " AND ".join(conds) if conds else "") +
-                         " ORDER BY c.sort, b.code, m.model_no", args).fetchall()
-    return {"models": [dict(zip(_MODEL_COLS, r)) for r in rows]}
+                args[f"f_{dim}"] = v
+                filt[dim] = f"{col} = ANY(%(f_{dim})s)"
+        sq = listing.search_condition(("m.model_no", "m.name", "b.name"), q, args)
+        if sq:
+            filt["q"] = sq
+        res = listing.fetch_page(c, cols="m.id", from_sql=MODEL_FROM, conds=[*base, *filt.values()], args=args,
+                                 keys=MODEL_SORTS[sname], params=params, row=lambda r: r[0])
+        ids = res["items"]
+        rows = {}
+        if ids:
+            rows = {r[0]: dict(zip(_MODEL_COLS, r)) for r in c.execute(MODEL_SQL + " WHERE m.id = ANY(%(ids)s)", {"ids": ids, "full": full})}
+        res["items"] = [rows[i] for i in ids if i in rows]
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql=MODEL_FROM, base=base, filters=filt,
+                                                 dims={"category": "m.category_code", "brand": "m.brand_id", "status": "m.status"},
+                                                 wanted=wanted, args=args)
+    return res
 
 
 # ---------- 类别（写） ----------

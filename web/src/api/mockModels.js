@@ -1,5 +1,6 @@
 // 本地模拟：型号库接口（/api/admin/models*，契约见 newco/api_admin_models.py + 第 2 段更正）。
 // 代理商（models = ro）只看启用的类别 / 品牌 / 型号和已发布的版本；写操作一律 403。校验规则是后端 registry 的简化版。
+import { mockList, MockListError } from '../lib/listing.js'
 import { KEYS } from '../admin/pointKeys.js'
 
 const T0 = '2026-11-16T10:00:00+08:00'
@@ -129,6 +130,8 @@ function brandDup(names, exceptId) {
   return null
 }
 
+const MODEL_LIST = { mode: 'page', defaultSort: 'default', search: ['model_no', 'name', 'brand_name'], filters: { category: 'category_code', brand: 'brand_id', status: 'status' }, facets: ['category', 'brand', 'status'],
+  sorts: { default: [['category_code', false], ['brand_name', false], ['model_no', false], ['id', false]], model_no: [['model_no', false], ['id', false]], '-id': [['id', true]] } }
 export function modelsApi(method, p, q, body, me) {
   if (!p.startsWith('/admin/models')) return null
   const acc = me?.caps?.models?.access
@@ -163,11 +166,11 @@ export function modelsApi(method, p, q, body, me) {
     Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(brandOut(b))
   }
   if (p === '/admin/models') {
-    if (method === 'GET') {
-      const k = (q.get('q') || '').toLowerCase()
-      return ok({ models: db.models.filter((x) => full || (x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active'))
-        .filter((x) => (!q.get('category') || x.category_code === q.get('category')) && (!q.get('brand_id') || x.brand_id === +q.get('brand_id')) && (!q.get('status') || x.status === q.get('status')))
-        .filter((x) => !k || [x.model_no, x.name].some((s) => s.toLowerCase().includes(k))).map((x) => modelOut(x, full)) })
+    if (method === 'GET') {   // 同后端：页码分页 + facets（brand 维度对应 brand_id 参数）
+      const prm = Object.fromEntries(q || [])
+      if (prm.brand_id != null) { prm.brand = prm.brand_id; delete prm.brand_id }
+      const rows = db.models.filter((x) => full || (x.status === 'active' && cat(x.category_code)?.status === 'active' && brand(x.brand_id)?.status === 'active')).map((x) => modelOut(x, full))
+      try { return ok(mockList(rows, prm, MODEL_LIST)) } catch (e) { if (e instanceof MockListError) return err(400, e.message); throw e }
     }
     if (!cat(body.category_code) || cat(body.category_code).status !== 'active') return err(400, 'category_code: 类别不存在或已停用')
     if (!brand(body.brand_id) || brand(body.brand_id).status !== 'active') return err(400, 'brand_id: 品牌不存在或已停用')

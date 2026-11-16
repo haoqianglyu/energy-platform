@@ -81,7 +81,7 @@ export const api = {
   createBrand: (b) => req('POST', '/admin/models/brands', b),
   updateBrand: (id, b) => req('PATCH', `/admin/models/brands/${id}`, b),
   deleteBrand: (id) => req('DELETE', `/admin/models/brands/${id}`),
-  models: (params = {}) => req('GET', `/admin/models?${qs(params)}`).then((r) => r.models),
+  models: (params = {}) => req('GET', `/admin/models?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
   model: (id) => req('GET', `/admin/models/${id}`),
   createModel: (b) => req('POST', '/admin/models', b),
   updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),

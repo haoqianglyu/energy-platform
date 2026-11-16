@@ -343,7 +343,7 @@ ASSET_SORTS = _asset_sorts("a.", "a.id")
 ASSET_SORTS_ONLINE = _asset_sorts("x._", "x._aid")
 
 
-@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut, response_model_exclude_none=True,
+@router.get("/api/admin/assets", tags=[T.ASSETS], response_model=AssetsOut,
             summary="设备库列表", responses=_errs((400, "筛选、排序或 facets 取值不对")), openapi_extra=_doc())
 def assets_list(request: Request,
                 status: str | None = Query(None, description="in_stock / allocated / installed / repair / scrapped，"

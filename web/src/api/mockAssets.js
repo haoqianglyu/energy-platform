@@ -13,7 +13,7 @@ const db = { list: null, events: [], seq: 0, ev: 0, batch: 0 }
 const PRE = { power_meter: 'EM', ai_module: 'AI', pressure_sensor: 'PS', th_sensor: 'TH', flow_meter: 'FM', lora_node: 'LN', lora_gateway: 'LG', edge_gateway: 'GW', compressor: 'AC', chiller: 'CH', pump: 'PU' }
 const code = (cat) => `KD-${PRE[cat] || 'XX'}-${(++db.seq * 7919 + 100000).toString(36).toUpperCase().slice(-6)}`
 const PROJ = [{ id: 21, code: 'st-huishan-01', name: '惠山一号空压站' }, { id: 11, code: 'st-lab-01', name: '实验台空压站' }]
-function models() { return modelsApi('GET', '/admin/models', new URLSearchParams(), null, PLAT).json.models }
+function models() { return modelsApi('GET', '/admin/models', new URLSearchParams({ page_size: '100' }), null, PLAT).json.items }
 function ev(a, action, from, to, actor, detail = {}, at) {
   db.events.push({ id: ++db.ev, asset_id: a.id, at: at || new Date().toISOString(), actor, action, from_status: from, to_status: to, agent_id: a.agent?.id ?? null, station_id: a.project?.id ?? null, detail })
 }

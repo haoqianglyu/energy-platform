@@ -19,6 +19,8 @@ import Combobox from '@/components/form/Combobox.vue'
 import FacetFilter from '../components/FacetFilter.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
 import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint } from '../models.js'
 
@@ -26,43 +28,53 @@ const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
 const TABS = ['models', 'brands', 'categories']
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'models')
-watch(tab, (t) => router.replace({ query: t === 'models' ? {} : { tab: t } }))
 
-const models = ref(null), brands = ref(null), cats = ref(null), loadErr = ref('')
+// 型号页签：服务端页码分页（列表分页规范第 14 项），筛选 / 页码进地址栏；数量来自 facets
+const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
+  filters: { q: '', category: [], brand_id: [], status: [] }, facets: rw.value ? ['category', 'brand', 'status'] : ['category', 'brand'],
+  fetch: (p) => api.models(p) })
+watch(tab, (t) => list.setQuery({ tab: t === 'models' ? null : t }))
+const brands = ref(null), cats = ref(null), dictErr = ref('')
+const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : dictErr.value))
 async function load() {
-  loadErr.value = ''
-  try { [models.value, brands.value, cats.value] = await Promise.all([api.models(), api.modelBrands(), api.modelCategories()]) }
-  catch (e) { loadErr.value = `加载失败（${errText(e)}）`; models.value ||= []; brands.value ||= []; cats.value ||= [] }
+  dictErr.value = ''
+  try { [brands.value, cats.value] = await Promise.all([api.modelBrands(), api.modelCategories()]) }
+  catch (e) { dictErr.value = `加载失败（${errText(e)}）`; brands.value ||= []; cats.value ||= [] }
 }
 load()
 
-// ---------- 型号页签 ----------
-const q = ref(''), fCat = reactive(new Set()), fBrand = reactive(new Set()), fStatus = reactive(new Set())
+// FacetFilter 要一个 Set；这里包一层，读写落到 list.filters 的数组上（值一律按字符串存，同地址栏）
+const arrSet = (k) => ({
+  has: (v) => list.filters[k].includes(String(v)), add: (v) => { list.filters[k] = [...list.filters[k], String(v)] },
+  delete: (v) => { list.filters[k] = list.filters[k].filter((x) => x !== String(v)) }, clear: () => { list.filters[k] = [] },
+  get size() { return list.filters[k].length }, [Symbol.iterator]: () => list.filters[k][Symbol.iterator](),
+})
+const fCat = arrSet('category'), fBrand = arrSet('brand_id'), fStatus = arrSet('status')
 const facets = computed(() => {
-  const r = models.value || [], n = (f) => r.filter(f).length
-  const used = (k) => [...new Set(r.map((m) => m[k]))]
+  const fc = list.facets || {}, n = (d, v) => fc[d]?.[String(v)] || 0
   return [
-    { key: 'category', label: '类别', set: fCat, opts: (cats.value || []).filter((c) => used('category_code').includes(c.code)).map((c) => ({ v: c.code, t: c.name, n: n((m) => m.category_code === c.code) })) },
-    { key: 'brand', label: '品牌', set: fBrand, opts: (brands.value || []).filter((b) => used('brand_id').includes(b.id)).map((b) => ({ v: b.id, t: b.name, n: n((m) => m.brand_id === b.id) })) },
-    ...(rw.value ? [{ key: 'status', label: '状态', set: fStatus, opts: Object.entries(MODEL_STATUS).map(([v, t]) => ({ v, t, n: n((m) => m.status === v) })) }] : []),
+    { key: 'category', label: '类别', set: fCat, opts: (cats.value || []).filter((c) => n('category', c.code) || fCat.has(c.code)).map((c) => ({ v: c.code, t: c.name, n: n('category', c.code) })) },
+    { key: 'brand', label: '品牌', set: fBrand, opts: (brands.value || []).filter((b) => n('brand', b.id) || fBrand.has(b.id)).map((b) => ({ v: b.id, t: b.name, n: n('brand', b.id) })) },
+    ...(rw.value ? [{ key: 'status', label: '状态', set: fStatus, opts: Object.entries(MODEL_STATUS).map(([v, t]) => ({ v, t, n: n('status', v) })) }] : []),
   ]
 })
-const filtered = computed(() => {
-  const k = q.value.trim().toLowerCase()
-  return (models.value || []).filter((m) => (!k || [m.model_no, m.name, m.brand_name].some((s) => (s || '').toLowerCase().includes(k)))
-    && (!fCat.size || fCat.has(m.category_code)) && (!fBrand.size || fBrand.has(m.brand_id)) && (!fStatus.size || fStatus.has(m.status)))
-})
-const anyFilter = computed(() => q.value || fCat.size || fBrand.size || fStatus.size)
-const resetFilter = () => { q.value = ''; fCat.clear(); fBrand.clear(); fStatus.clear() }
+const anyFilter = computed(() => list.filters.q || fCat.size || fBrand.size || fStatus.size)
+const resetFilter = () => Object.assign(list.filters, { q: '', category: [], brand_id: [], status: [] })
 
 // ---------- 新建型号：类别 → 品牌级联 ----------
 const md = reactive({ open: false, busy: false, err: '', f: {} })
 const openModel = () => Object.assign(md, { open: true, busy: false, err: '', f: { category_code: '', brand_id: null, model_no: '', name: '', verify: 'manual', twin_template: '', note: '' } })
 const catOpts = computed(() => (cats.value || []).filter((c) => c.status === 'active').map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: c.code })))
 // 品牌：本类别下已有型号的排前面一组，其余品牌在下面一组
+const mdBrandN = ref({})
+watch(() => md.f.category_code, async (cc) => {
+  mdBrandN.value = {}
+  if (!cc) return
+  const r = await api.models({ category: cc, facets: 'brand', page_size: 1 }).catch(() => null)
+  if (cc === md.f.category_code) mdBrandN.value = r?.facets?.brand || {}
+})
 const brandOpts = computed(() => {
-  const cc = md.f.category_code, inCat = new Map()
-  for (const m of models.value || []) if (m.category_code === cc) inCat.set(m.brand_id, (inCat.get(m.brand_id) || 0) + 1)
+  const inCat = new Map(Object.entries(mdBrandN.value).map(([k, n]) => [+k, n]))
   const act = (brands.value || []).filter((b) => b.status === 'active')
   return [...act.filter((b) => inCat.has(b.id)).map((b) => ({ value: b.id, label: b.name, group: '本类别已有型号', hint: `${inCat.get(b.id)} 个型号` })),
     ...act.filter((b) => !inCat.has(b.id)).map((b) => ({ value: b.id, label: b.name, group: inCat.size ? '其他品牌' : '全部品牌', hint: b.code }))]
@@ -152,7 +164,7 @@ const field = 'flex flex-col gap-1.5'
 
     <Tabs v-model="tab">
       <TabsList class="max-w-full overflow-x-auto">
-        <TabsTrigger value="models" data-testid="tab-models">型号 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ models?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="models" data-testid="tab-models">型号 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ list.total ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
       </TabsList>
@@ -162,7 +174,7 @@ const field = 'flex flex-col gap-1.5'
         <div class="flex flex-wrap items-center gap-2">
           <div class="relative w-full sm:w-80">
             <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input v-model="q" placeholder="搜索型号、名称或品牌…" class="pl-8" data-testid="models-search" />
+            <Input v-model="list.filters.q" placeholder="搜索型号、名称或品牌…" class="pl-8" data-testid="models-search" />
           </div>
           <FacetFilter v-for="fc in facets" :key="fc.key" :fkey="fc.key" :label="fc.label" :set="fc.set" :opts="fc.opts" />
           <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="resetFilter">重置<X /></Button>
@@ -176,8 +188,8 @@ const field = 'flex flex-col gap-1.5'
               </TableRow>
             </TableHeader>
             <TableBody>
-              <template v-if="!models"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-              <TableRow v-for="m in filtered" v-else :key="m.id" class="cursor-pointer" tabindex="0" :data-testid="`model-row-${m.id}`" @click="router.push(`/models/${m.id}`)" @keydown.enter="router.push(`/models/${m.id}`)">
+              <template v-if="!list.loaded && !list.error"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+              <TableRow v-for="m in list.items" v-else :key="m.id" class="cursor-pointer" tabindex="0" :data-testid="`model-row-${m.id}`" @click="router.push(`/models/${m.id}`)" @keydown.enter="router.push(`/models/${m.id}`)">
                 <TableCell class="whitespace-normal">
                   <div class="font-medium">{{ m.model_no }}</div>
                   <div class="text-xs text-muted-foreground">{{ m.name }}<span class="md:hidden"> · {{ m.brand_name }} · {{ m.category_name }}</span></div>
@@ -189,11 +201,11 @@ const field = 'flex flex-col gap-1.5'
                 <TableCell><span class="ac-badge" :data-ac="MODEL_TONE[m.status]">{{ MODEL_STATUS[m.status] }}</span></TableCell>
                 <TableCell class="hidden whitespace-nowrap text-muted-foreground lg:table-cell">{{ VERIFY[m.verify] || m.verify }}</TableCell>
               </TableRow>
-              <TableRow v-if="models && !filtered.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
+              <TableRow v-if="(list.loaded || list.error) && !list.items.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的型号' : rw ? '还没有型号。点「新建型号」录第一个。' : '平台还没有启用的型号') }}</TableCell></TableRow>
             </TableBody>
           </Table>
         </div>
-        <div class="text-sm text-muted-foreground">共 {{ filtered.length }} 个型号</div>
+        <ListPager :list="list" />
       </TabsContent>
 
       <!-- 品牌 -->

@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P4：设备库与型号库页码分页
+
+- `GET /api/admin/assets` 改为页码分页：`page` / `page_size`（默认 20，上限 100）、`sort`（`-created_at` 默认 / `asset_code` / `sn` / `warranty_until`，可带 `-`）、`facets=status,category`。响应 `{items, page, page_size, total, facets?}`，翻到超出末尾时 `items` 为空、`total` 仍是真实总数。`limit`（> 100 按 100）/ `offset` 保留为废弃别名。
+- `GET /api/admin/models` 改为页码分页：`page` / `page_size`、`q`（型号、名称、品牌名）、`sort`（`default` 类别 → 品牌 → 型号 / `model_no` / `-id`）、`facets=category,brand,status`；`category` / `brand_id` / `status` 支持逗号分隔多值。响应 `{items, page, page_size, total, facets?}`。
+- `GET /api/admin/models/categories`、`/brands` 是字典，不分页（`test_openapi` 的豁免清单登记）。
+- 索引（`99t-list-indexes.sql`）：`device_asset (created_at DESC, id DESC)`。
+- **不兼容**：`GET /api/admin/assets` 的键名 `assets` → `items`，不带 `page_size` 时默认 20 条；`GET /api/admin/models` 的键名 `models` → `items`，不再一次返回全部（默认 20 条，最多 100 条一页）；`status` 取值不对的错误码从 `bad_request` 变为 `invalid_filter`；`/api/admin/models/categories` 的 `categories`、`/brands` 的 `brands` 键名改为 `items`。前端（设备库、型号库、录入级联）已同步，暂无外部调用方。
+
 ## 2026-11-17 · 列表分页 P3：流水类游标分页
 
 - `GET /api/admin/audit` 改为游标分页：新增 `cursor`、`anchor`、`with_total`、`sort`（`-at` 默认 / `at`）。响应 `{items, page_size, next_cursor}`，`with_total=1` 加 `total` / `total_capped`。`page_size` 默认 20，上限 100（超过按 100，不报错；> 200 仍是 422）。
