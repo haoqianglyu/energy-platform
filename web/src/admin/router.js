@@ -7,7 +7,6 @@ import AdminLayout from './layouts/AdminLayout.vue'
 import Login from './views/Login.vue'
 
 // 业务页按路由拆包（登录页和骨架静态引入，首屏不用等）
-const Placeholder = () => import('./views/Placeholder.vue')
 const Forbidden = () => import('./views/Forbidden.vue')
 const Account = () => import('./views/Account.vue')
 const Agents = () => import('./views/Agents.vue')
@@ -18,8 +17,11 @@ const Devices = () => import('./views/Devices.vue')
 const Gateways = () => import('./views/Gateways.vue')
 const ProjectDetail = () => import('./views/ProjectDetail.vue')
 const Applications = () => import('./views/Applications.vue')
+const Models = () => import('./views/Models.vue')
+const Logs = () => import('./views/Logs.vue')
+const Settings = () => import('./views/Settings.vue')
 
-const PAGES = { agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways }
+const PAGES = { agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -31,7 +33,7 @@ export const router = createRouter({
     { path: '/forbidden', name: 'forbidden', component: Forbidden, meta: { title: '没有有效授权', bare: true } },
     { path: '/', component: AdminLayout, children: [
       { path: '', name: 'home', redirect: () => '/forbidden' },   // 守卫里改写成落地页
-      ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name] || Placeholder, meta: { title: n.title, nav: n, cap: n.cap } })),
+      ...NAV.map((n) => ({ path: n.path.slice(1), name: n.name, component: PAGES[n.name], meta: { title: n.title, nav: n, cap: n.cap } })),
       { path: 'agents/:id(\\d+)', name: 'agent', component: AgentDetail, meta: { title: '代理商详情', cap: 'agents', nav: NAV.find((n) => n.name === 'agents') } },
       // 报备单：平台管理员 = 审核；代理商管理员 = 自己的报备（撤回）。客户侧（scope 不是 platform / agent）送回落地页
       { path: 'projects/applications', name: 'applications', component: Applications, meta: { title: '报备审核', cap: 'projects', app: true, nav: NAV.find((n) => n.name === 'projects') } },

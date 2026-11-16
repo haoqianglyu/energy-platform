@@ -348,6 +348,19 @@ for (let i = 0; i < 26; i++) {
     agent_id: 2, station_id: tt === 'station' ? tid : null, result: 'ok', ip: '10.0.0.' + (i + 2), detail })
 }
 const err = (status, detail) => ({ status, json: { detail } })
+// 第 17 段：客户可见的许可 / 授权 / 告警 / 账号记录（station_id 对应 projDb 的站 id；操作人有平台管理员，客户侧会被打码）
+;[['license.renew', 11, 'admin', 'platform_admin', { station_name: '实验台空压站', ends_on: '2027-11-30' }, 2],
+  ['grant.create', 11, 'lab', 'site_manager', { login: 'viewer', role: 'viewer', station_name: '实验台空压站' }, 9],
+  ['alarm.ack', 11, 'east', 'operator', { station_name: '实验台空压站', alarm: '排气压力低' }, 20],
+  ['license.set_end', 21, 'admin', 'platform_admin', { station_name: '惠山一号空压站', ends_on: '2027-03-31' }, 30],
+  ['user.reset_password', 12, 'lab', 'site_manager', { login: 'east' }, 44],
+  ['license.renew', 12, 'admin', 'platform_admin', { station_name: '实验台冷站', ends_on: '2027-06-30', note: '合同 KD-2026-031' }, 70],
+  ['auth.login_failed', null, 'wx-ops', 'agent_admin', { reason: '密码错误' }, 3, 'fail'],
+  ['settings.update', null, 'admin', 'platform_admin', { before: { 'support.phone': '' }, after: { 'support.phone': '400-820-1234' } }, 96]]
+  .forEach(([action, sid, login, role, detail, hrs, result = 'ok'], i) => adminDb.audit.push({ id: 2000 + i, at: new Date(Date.parse('2026-11-15T10:00:00+08:00') - hrs * 3600e3).toISOString(),
+    actor_id: 1, actor_login: login, actor_role: role, action, target_type: sid ? 'station' : action.split('.')[0], target_id: sid ? String(sid) : null,
+    agent_id: sid === 21 ? 2 : sid ? 1 : null, station_id: sid, result, ip: '10.0.1.' + (i + 2), detail }))
+adminDb.audit.sort((a, b) => b.at.localeCompare(a.at))
 const agentOf = (id) => adminDb.agents.find((a) => a.id === id)
 function adminAudit(action, tt, tid, agentId, detail, me) {
   adminDb.audit.unshift({ id: ++adminDb.next + 5000, at: new Date().toISOString(), actor_id: 1, actor_login: me?.username || 'admin',
@@ -504,14 +517,7 @@ export function mockAdmin(method, path, body, me) {
       return { status: 201, json: { id, login: body.login, display_name: body.display_name, role: 'agent_admin', agent_id: a.id } }
     }
   }
-  if (p === '/admin/audit' && method === 'GET') {
-    let items = adminDb.audit.filter((it) => platform || mine.has(it.agent_id))
-    if (q.get('agent_id')) items = items.filter((it) => it.agent_id === +q.get('agent_id'))
-    if (q.get('action')) items = items.filter((it) => it.action.startsWith(q.get('action')))
-    if (q.get('target_type')) items = items.filter((it) => it.target_type === q.get('target_type') && (!q.get('target_id') || it.target_id === q.get('target_id')))
-    const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)
-    return { status: 200, json: { items: items.slice((page - 1) * size, page * size), total: items.length, page, page_size: size } }
-  }
+  { const r = seg17Api(method, p, q, body, me, platform, mine); if (r) return r }
   return err(404, 'Not Found')
 }
 
@@ -776,4 +782,115 @@ function ledgerApi(method, p, q, me, seesSt) {
   const l = gws.filter(inScope), counts = { online: 0, offline: 0, pending: 0 }
   l.forEach((g) => counts[g.status]++)
   return { status: 200, json: { gateways: q.get('status') ? l.filter((g) => g.status === q.get('status')) : l, counts, stale_s: 15 } }
+}
+
+// ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──
+const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
+  'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
+  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备',
+  'license.renew': '续费', 'license.set_end': '改到期日', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
+  'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
+const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.' }
+const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
+const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
+const TPL = {
+  'compressor.oilfree': { type: 'compressor', label: '无油静音空压机（一体机，自带储气罐）', model: { type: 'oilFreeCompressor' }, ports: ['out'],
+    points: { p_kw: { label: '有功功率', unit: 'kW', dp: 3, required: true }, energy: { label: '有功总电能', unit: 'kWh', dp: 2 } } },
+  'compressor.screw': { type: 'compressor', label: '螺杆空压机', model: { type: 'screwCompressor', params: { kw: 37 } }, ports: ['out'],
+    points: { p_kw: { label: '有功功率', unit: 'kW', dp: 2, required: true }, p_out: { label: '排气压力', unit: 'MPa(G)', dp: 3, required: true }, t_out: { label: '排气温度', unit: '℃', dp: 1 }, run: { label: '运行状态', unit: '', dp: 0 } } },
+  'tank.integrated': { type: 'tank', label: '储气罐（机组自带）', model: null, ports: ['in', 'out'], points: { p: { label: '压力', unit: 'MPa(G)', dp: 3, required: true } } },
+  'tank.vertical': { type: 'tank', label: '立式储气罐', model: { type: 'airTank', params: { volume: 1 } }, ports: ['in', 'out'], points: { p: { label: '压力', unit: 'MPa(G)', dp: 3, required: true } } },
+  'dryer.refrigerated': { type: 'dryer', label: '冷冻式干燥机', model: { type: 'refDryer' }, ports: ['in', 'out'], points: { p_kw: { label: '有功功率', unit: 'kW', dp: 2 }, dew: { label: '压力露点', unit: '℃', dp: 1 } } },
+  'regulator.frl': { type: 'regulator', label: '调压过滤器', model: { type: 'regulatorFilter', params: { dn: 8 } }, ports: ['in', 'out'], points: {} },
+  'manifold.block': { type: 'header', label: '分气块', model: { type: 'manifold', params: { outlets: 4 } }, ports: ['in', 'out1', 'out2', 'out3', 'out4'], points: { p: { label: '压力', unit: 'MPa(G)', dp: 3, required: true } } },
+  'flowmeter.thermal': { type: 'flowmeter', label: '热式流量计', model: { type: 'flowMeter', params: { dn: 50 } }, ports: ['in', 'out'],
+    points: { q: { label: '瞬时流量', unit: 'm³/min', dp: 2, required: true }, total: { label: '累计流量', unit: 'm³', dp: 0 } } },
+  'valve.vent': { type: 'vent', label: '放气球阀', model: { type: 'ballValve', params: { dn: 8 } }, ports: ['a', 'b'], points: {} },
+  'panel.distribution': { type: 'panel', label: '配电箱（含导轨电表）', model: { type: 'distributionBox' }, ports: [], points: {} },
+  'chiller.screw': { type: 'chiller', label: '螺杆冷水机组', model: { type: 'screwChiller' }, ports: ['chw_in', 'chw_out', 'cw_in', 'cw_out'],
+    points: { p_kw: { label: '有功功率', unit: 'kW', dp: 1, required: true }, t_chw_out: { label: '冷冻水出水温度', unit: '℃', dp: 1, required: true }, t_chw_in: { label: '冷冻水回水温度', unit: '℃', dp: 1 } } },
+  'gateway.lora': { type: 'gateway', label: 'LoRa 网关', model: { type: 'loraGateway' }, ports: [], extra_points: true, points: { rssi: { label: '信号强度', unit: 'dBm', dp: 0 } } },
+}
+const settingsDb = { 'support.name': ['刻度云客户服务', '2026-11-10T09:20:00+08:00', 'admin'], 'support.phone': ['400-820-1234', '2026-11-11T09:20:00+08:00', 'admin'],
+  'support.email': ['', null, null], 'support.hours': ['工作日 9:00–18:00', '2026-11-10T09:20:00+08:00', 'admin'] }
+const EDIT = { 'support.name': ['服务商名称', 40], 'support.phone': ['服务电话', 20], 'support.email': ['服务邮箱', 100], 'support.hours': ['服务时间', 40] }
+const RO = (group, key, label, value, display, source, effect, note = '') => ({ group, key, label, value, display, source, effect, note })
+const settingsJson = () => ({
+  editable: Object.entries(EDIT).map(([key, [label, max_len]]) => ({ key, label, max_len, value: settingsDb[key][0], updated_at: settingsDb[key][1], updated_by: settingsDb[key][2] })),
+  readonly: [RO('年费许可', 'LICENSE_ENFORCE', '到期停服', false, '关闭（只提醒，不停服）', 'env', 'restart', '改服务器 .env 后重启 api'),
+    RO('年费许可', 'license.remind_days', '到期提醒', 30, '到期前 30 天', 'code', 'release', 'license.py / 99g 视图 / 看板三处一致，随版本发布改'),
+    RO('年费许可', 'license.urgent_days', '紧急提醒', 7, '到期前 7 天', 'code', 'release'),
+    RO('年费许可', 'license.grace_days', '宽限期', 15, '到期后 15 天', 'code', 'release', '宽限期内照常使用，过后停服'),
+    RO('年费许可', 'license.archive_months', '停服后归档', 6, '停服 6 个月后', 'code', 'release'),
+    RO('数据保留', 'raw_retention_days.default', '原始数据（默认）', 90, '90 天', 'db', 'db', '按客户单独设置：项目详情 → 数据保留'),
+    ...[['telemetry_1m', '1 分钟聚合', '25 个月'], ['telemetry_1h_1d', '1 小时 / 1 天聚合', '永久'], ['audit_log', '操作日志', '永久，只追加'], ['agent_insight_patrol', 'AI 小时巡检', '1 年'],
+      ['llm_call', '大模型调用记录', '180 天'], ['ingest_batch', '入库批次', '30 天']].map(([k, l, v]) => RO('数据保留', 'retention.' + k, l, v, v, 'db', 'db', '以库脚本为准')),
+    RO('账号与安全', 'SESSION_HOURS', '登录有效期', 12, '12 小时', 'env', 'restart'),
+    RO('账号与安全', 'ADMIN_READONLY_LOGINS', '只读账号', ['demo-ro'], 'demo-ro', 'env', 'restart', '这些账号在管理平台只能看，不能写'),
+    RO('账号与安全', 'ALLOWED_ORIGINS', '允许的写请求来源', [], '同源', 'env', 'restart'),
+    RO('账号与安全', 'COOKIE_SECURE', '登录 Cookie 仅 HTTPS', true, '是', 'env', 'restart'),
+    RO('账号与安全', 'MAX_GRANTS_PER_STATION', '每个项目授权上限', 50, '50 个', 'code', 'release')],
+})
+const csvCell = (v) => { const s = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); const t = /^[=+\-@]/.test(s) ? "'" + s : s; return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t }
+
+function seg17Api(method, p, q, body, me, platform, mine) {
+  const cap = (f) => me?.caps?.[f]?.access
+  if (p === '/admin/model-library' && method === 'GET') return cap('models') && cap('models') !== 'none' ? { status: 200, json: { templates: TPL, schema: 2 } } : err(403, 'forbidden')
+  if (p === '/admin/settings/public' && method === 'GET') return { status: 200, json: { support: Object.fromEntries(Object.keys(EDIT).map((k) => [k.split('.')[1], settingsDb[k][0]])) } }
+  if (p === '/admin/settings' && method === 'GET') return cap('settings') && cap('settings') !== 'none' ? { status: 200, json: settingsJson() } : err(403, 'forbidden')
+  if (p === '/admin/settings' && method === 'PUT') {
+    if (cap('settings') !== 'rw') return err(403, 'forbidden')
+    if (body?.confirm !== true) return err(400, 'confirm: 请求体要带 confirm: true')
+    const errs = [], clean = {}
+    for (const [k, v0] of Object.entries(body.values || {})) {
+      const v = (v0 || '').trim()
+      if (!EDIT[k]) { errs.push(`${k}: 不能在界面上修改`); continue }
+      if (v.length > EDIT[k][1]) errs.push(`${EDIT[k][0]}: 最多 ${EDIT[k][1]} 个字`)
+      else if (k === 'support.phone' && !/^[0-9+\- ]*$/.test(v)) errs.push('服务电话: 只能填数字、+、- 和空格')
+      else if (k === 'support.email' && v && v.split('@').length !== 2) errs.push('服务邮箱: 邮箱格式不对')
+      clean[k] = v
+    }
+    if (errs.length) return err(400, errs.join('；'))
+    const changed = Object.fromEntries(Object.entries(clean).filter(([k, v]) => settingsDb[k][0] !== v))
+    if (Object.keys(changed).length) {
+      const before = Object.fromEntries(Object.keys(changed).map((k) => [k, settingsDb[k][0]]))
+      for (const [k, v] of Object.entries(changed)) settingsDb[k] = [v, new Date().toISOString(), me?.username || 'admin']
+      adminAudit('settings.update', 'settings', '', null, { before, after: changed }, me); adminDb.audit[0].actor_role = me?.role
+    }
+    return { status: 200, json: settingsJson() }
+  }
+  if ((p === '/admin/audit' || p === '/admin/audit/export') && method === 'GET') {
+    const role = me?.role, cust = !platform && !mine.size
+    const sids = new Set((me?.scopes || []).map((s) => s.station).filter(Boolean).map((c) => projDb.stations.find((x) => x.code === c)?.id).filter(Boolean))
+    if (role === 'tenant_admin') projDb.stations.filter((x) => x.tenant === me.scopes[0]?.tenant_id).forEach((x) => sids.add(x.id))
+    let items = adminDb.audit.filter((it) => platform || (mine.size ? mine.has(it.agent_id) : sids.has(it.station_id) && CUST_PREFIX.some((x) => it.action.startsWith(x))))
+    const cat = q.get('category')
+    if (cat && !CATS[cat]) return err(400, `category: 未知类别 ${cat}`)
+    if (cat) items = items.filter((it) => it.action.startsWith(CATS[cat]))
+    if (q.get('result')) items = items.filter((it) => it.result === q.get('result'))
+    if (q.get('actor')) items = items.filter((it) => (it.actor_login || '').toLowerCase().includes(q.get('actor').toLowerCase()) && !(cust && it.actor_role === 'platform_admin'))
+    if (q.get('since')) items = items.filter((it) => it.at >= new Date(q.get('since')).toISOString())
+    if (q.get('until')) items = items.filter((it) => it.at < new Date(q.get('until')).toISOString())
+    if (q.get('agent_id')) items = items.filter((it) => it.agent_id === +q.get('agent_id'))
+    if (q.get('station_id')) items = items.filter((it) => it.station_id === +q.get('station_id'))
+    if (q.get('action')) items = items.filter((it) => it.action.startsWith(q.get('action')))
+    if (q.get('target_type')) items = items.filter((it) => it.target_type === q.get('target_type') && (!q.get('target_id') || it.target_id === q.get('target_id')))
+    const view = (it) => {
+      const r = { ...it, actor_role: it.actor_role || (it.actor_login === 'agent_demo' ? 'agent_admin' : 'platform_admin'), action_name: ACTION_NAME[it.action] || it.action }
+      if (cust) { delete r.ip; delete r.agent_id; if (r.actor_role === 'platform_admin') { r.actor_login = '刻度云平台运维'; r.actor_name = null } }
+      return r
+    }
+    if (p.endsWith('/export')) {
+      if (!q.get('since')) return err(422, 'since: 必填')
+      const names = Object.fromEntries(projDb.stations.map((x) => [x.id, x.name]))
+      const head = ['时间', '操作人', '角色', '操作', '动作码', '对象类型', '对象', '项目', '结果', ...(cust ? [] : ['IP']), '详情']
+      const lines = items.map(view).map((r) => [new Date(r.at).toLocaleString('zh-CN', { hour12: false }), r.actor_login, ROLE_NAME[r.actor_role], r.action_name, r.action, r.target_type, r.target_id,
+        names[r.station_id], r.result === 'ok' ? '成功' : '失败', ...(cust ? [] : [r.ip]), r.detail])
+      adminAudit('audit.export', 'audit', '', null, { rows: items.length }, me)
+      return { status: 200, json: {}, text: '﻿' + [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\n') }
+    }
+    const page = +(q.get('page') || 1), size = +(q.get('page_size') || 50)
+    return { status: 200, json: { items: items.slice((page - 1) * size, page * size).map(view), total: items.length, page, page_size: size } }
+  }
+  return null
 }

@@ -60,6 +60,31 @@ export const api = {
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
+  modelLibrary: () => req('GET', '/admin/model-library'),
+  settings: () => req('GET', '/admin/settings'),
+  saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
+  supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
+  exportAudit,
+}
+
+/** 操作日志导出 CSV（GET /api/admin/audit/export）：拿到文件后触发浏览器下载；超限等错误抛 ApiError（detail 是后端原话） */
+async function exportAudit(params) {
+  const path = `/admin/audit/export?${qs(params)}`
+  let blob, name = `操作日志-${new Date().toISOString().slice(0, 10)}.csv`
+  if (useMock()) {
+    const { mockAdmin } = await import('../api/mock.js')
+    const r = mockAdmin('GET', path, undefined, me.value)
+    if (r.status >= 400) throw new ApiError(r.status, r.json.detail)
+    blob = new Blob([r.text], { type: 'text/csv;charset=utf-8' })
+  } else {
+    const res = await fetch(BASE + path, { credentials: 'same-origin' })
+    if (!res.ok) { const j = await res.json().catch(() => null); throw new ApiError(res.status, typeof j?.detail === 'string' ? j.detail : `HTTP ${res.status}`) }
+    const cd = res.headers.get('content-disposition') || '', m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="([^"]+)"/i)
+    if (m) name = decodeURIComponent(m[1])
+    blob = await res.blob()
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name })
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
 /** 把后端错误翻成一句中文（字段名前缀「credit_code: …」原样保留后半句） */

@@ -174,3 +174,9 @@ class Admin17DbTest(AdminDbTest):
 for _name in dir(AdminDbTest):   # 只跑本类自己的用例
     if _name.startswith("test_") and _name not in Admin17DbTest.__dict__:
         setattr(Admin17DbTest, _name, None)
+
+
+# Admin17DbTest 继承 AdminDbTest 只为复用建库 / 登录夹具；父类的用例不再跑第二遍（会读到第一遍留下的审计行）
+for _n in dir(AdminDbTest):
+    if _n.startswith("test_") and _n not in Admin17DbTest.__dict__:
+        setattr(Admin17DbTest, _n, None)

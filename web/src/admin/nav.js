@@ -12,11 +12,11 @@ export const NAV_GROUPS = [
   { label: '设备', items: [
     { name: 'devices', path: '/devices', title: '设备台账', icon: 'drive', cap: 'devices', desc: '设备台账（一期只读）。' },
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
-    { name: 'models', path: '/models', title: '模型库', icon: 'box', cap: 'models', desc: '设备型号库一期仍在看板维护。' },
+    { name: 'models', path: '/models', title: '模型库', icon: 'box', cap: 'models', desc: '设备模板与标准测点（只读），3D 展示在看板。' },
   ] },
   { label: '系统', items: [
     { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },
-    { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', cap: 'settings', desc: '平台级配置。', action: '保存设置' },
+    { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', cap: 'settings', desc: '服务联系方式与平台运行参数。' },
   ] },
 ]
 export const NAV = NAV_GROUPS.flatMap((g) => g.items)
