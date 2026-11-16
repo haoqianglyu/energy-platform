@@ -110,9 +110,12 @@ class OverviewDbTest(unittest.TestCase):
         day = date(2000, 1, 1)
         with self.pool.connection() as c:   # newco_api 账号：验证授权
             n1 = self.ov.write_snapshot(c, day)
+            t1 = self.su.execute("SELECT max(taken_at) FROM admin_daily_snapshot WHERE day = %s", (day,)).fetchone()[0]
             n2 = self.ov.write_snapshot(c, day)
         self.assertEqual(n1, len(self.all_sids))
-        self.assertEqual(n2, n1)
+        self.assertEqual(n2, 0)   # 当天先写的为准（DO NOTHING），重写不覆盖
+        t2 = self.su.execute("SELECT max(taken_at) FROM admin_daily_snapshot WHERE day = %s", (day,)).fetchone()[0]
+        self.assertEqual(t1, t2)
         rows = self.su.execute("SELECT count(*), count(DISTINCT station_id) FROM admin_daily_snapshot WHERE day = %s",
                                (day,)).fetchone()
         self.assertEqual(rows, (len(self.all_sids), len(self.all_sids)))
