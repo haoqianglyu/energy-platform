@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 二期第 6 段：网关登记、库生成 broker 账号
+
+- 迁移 `99r-gateway-config.sql`（可重复执行、整文件事务、已挂 compose）：`gateway` 加 `status`（pending / active / disabled；现有 4 个有静态账号的网关 = active，`gw-sim-03` = pending）、`config_source`（缺省 yaml）、`desired_config_id`、`caps`；新表 `gateway_credential`（只存 mosquitto `$7$` 哈希，只能吊销一次、不能删）。
+- 新接口（分组「设备与网关」，能力 `gateways`，平台管理员改为 rw，其他角色仍只读）：`GET /api/admin/gateways/{id}`（详情；平台 / 代理商另带最近 10 条凭据记录，不含哈希）、`POST /api/admin/gateways`（登记：绑定 edge_gateway 类别、在库或已分配的资产，生成 `gw-<6 位>`）、`POST /{id}/credentials`（生成 / 重置账号，直接返回开通包 zip，明文只此一次，`Cache-Control: no-store`）、`POST /{id}/disable`、`POST /{id}/enable`。写接口只给平台管理员、要 `confirm_id` = 网关编号，审计 `gateway.register` / `gateway.credential.issue` / `.reset` / `gateway.disable` / `gateway.enable`（不含密码）。
+- 新错误码：`not_enabled`（409，`MQTT_DB_AUTH=0`）、`not_configured`（409，缺 `MQTT_PUBLIC_URL`）。
+- 新环境变量（缺省关）：`MQTT_DB_AUTH`（api 写共享卷 `mqttauth`，mosquitto 每 5 秒合并 + SIGHUP）、`MQTT_PUBLIC_URL`。无不兼容变更。
+- `tests/test_openapi.py`：非 JSON 响应按第一个媒体类型检查说明和示例。
+
 ## 2026-11-17 · 列表分页 P7：站房类型字典
 
 - 新表 `station_type`（迁移 `99s-station-type.sql`，可重复执行）：种子为原写死的 `air_compressor` 空压站 / `chiller` 冷站 / `other` 其他。`station.station_type`、`project_application.station_type` 加外键（`ON UPDATE / DELETE RESTRICT`），取代报备单上写死的 CHECK；迁移遇到字典以外的值会中止并列出。

@@ -1,0 +1,371 @@
+"""网关登记接口（设备与告警管理计划第 6 段，§2.4、§4.5、§6.2 网关行）。能力表 ADMIN_CAPS["gateways"]：
+本段写接口只给平台管理员（登记、生成 / 重置账号、停用、启用）；代理商管理员和客户侧只读（详情里不给凭据和账号信息）。
+代理商的「提交版本 / 下发 / 回滚」在第 11 段，届时 agent_admin 才升为 rw。
+
+GET  /api/admin/gateways/{id}               网关详情（生命周期状态、配置来源、绑定的设备库资产；内部账号另带最近 10 条凭据签发记录）
+POST /api/admin/gateways                    登记网关（平台）：绑定一台 edge_gateway 类别、在库或已分配的资产，生成 gw-<6 位> 编号
+POST /api/admin/gateways/{id}/credentials   生成 / 重置 MQTT 账号（平台；MQTT_DB_AUTH=1 才可用）：直接返回开通包 zip，明文只此一次
+POST /api/admin/gateways/{id}/disable       停用（平台）：从生成的 passwd / acl 里摘掉，凭据不吊销
+POST /api/admin/gateways/{id}/enable        启用（平台）：有有效凭据（或是 .env 静态账号的老网关）→ active，否则 → pending
+
+列表仍是 api_admin.gateways_list（页码分页，P6）。凭据历史数量小，放详情里限 10 条，不单开列表接口（暂定，按 Fable）。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import os
+import secrets
+import zipfile
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Path, Request
+from fastapi.responses import Response
+from psycopg import errors as pg_errors
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import api as A
+from . import authz, mqttauth
+from .apidoc import T, perm
+from .audit import audit
+from .errors import ApiError
+
+router = APIRouter()
+FEATURE = "gateways"
+RATE = "无单独限流（走全局会话鉴权）。"
+GW_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz"   # 小写 Crockford base32：不含 i l o u
+# .env 静态账号的老网关（和 99r 迁移里设 active 的四个一致）：没有库里的凭据，启用时也回到 active
+LEGACY_STATIC = frozenset({"gw-sim-01", "gw-sim-02", "gw-lab-01", "gw-chiller-01"})
+LIFECYCLE_NAMES = {"pending": "已登记未开通", "active": "已开通", "disabled": "已停用"}
+GwId = Path(..., pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$", description="网关编号（= MQTT 账号名）")
+
+
+def _F(desc: str, **kw):
+    return Field(description=desc, **kw)
+
+
+def _doc(write: bool = False) -> dict:
+    return {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+
+
+def _errs(*extra: tuple[int, str]) -> dict:
+    out = {401: {"description": "未登录或会话过期"},
+           403: {"description": "没有「网关」能力；登记、生成 / 重置账号、停用、启用只给平台管理员"}}
+    out.update({c: {"description": d} for c, d in extra})
+    return out
+
+
+def _iso(t):
+    return t.isoformat() if t is not None else None
+
+
+def _platform(c, request) -> authz.AdminScope:
+    sc = authz.principal(c, request).require_admin_scope(FEATURE, True)
+    if sc.kind != "platform":
+        raise ApiError(403, "只有平台管理员能登记网关、生成或重置账号、停用 / 启用", "forbidden")
+    return sc
+
+
+# ---------- 模型 ----------
+class Ref(BaseModel):
+    id: int | None = _F("id")
+    code: str | None = _F("编码")
+    name: str | None = _F("名称")
+
+
+class AssetRef(BaseModel):
+    id: int = _F("设备库资产 id")
+    asset_code: str = _F("资产编码")
+    sn: str | None = _F("SN")
+
+
+class CredentialOut(BaseModel):
+    id: int = _F("凭据 id（不含哈希和明文）")
+    issued_at: str = _F("签发时间")
+    issued_by: str | None = _F("签发人登录名")
+    revoked_at: str | None = _F("吊销时间；空 = 当前有效")
+
+
+class BrokerSync(BaseModel):
+    ok: bool | None = _F("最近一次重写 passwd / acl 是否成功；null = 本进程还没写过")
+    last_ok_at: str | None = _F("最近一次成功时间")
+    last_error: str | None = _F("最近一次失败原因（重试 3 次后）")
+    last_error_at: str | None = _F("最近一次失败时间")
+
+
+class GatewayOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": "gw-7k3m9q", "name": "1 号站房网关", "lifecycle": "active", "lifecycle_name": "已开通", "config_source": "yaml",
+        "project": {"id": 3, "code": "st-demo-02", "name": "2 号站"}, "asset": {"id": 57, "asset_code": "KD-GW-8M2Q4T", "sn": "RPI5-0042"},
+        "created_at": "2026-11-16T21:30:00+08:00",
+        "credentials": [{"id": 4, "issued_at": "2026-11-16T21:31:00+08:00", "issued_by": "platform-admin", "revoked_at": None}],
+        "mqtt_db_auth": True}]})
+    id: str = _F("网关编号（= MQTT 账号名）")
+    name: str = _F("名称")
+    lifecycle: str = _F("生命周期：pending 已登记未开通 / active 已开通 / disabled 已停用（在线与否见列表的 status）")
+    lifecycle_name: str = _F("生命周期中文名")
+    config_source: str = _F("采集配置来源：yaml（网关本机 YAML，现状）/ db（管理平台下发，第 11 段起）")
+    project: Ref = _F("所在项目")
+    asset: AssetRef | None = _F("绑定的设备库资产")
+    created_at: str = _F("登记时间")
+    credentials: list[CredentialOut] | None = _F("最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回", default=None)
+    mqtt_db_auth: bool | None = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 代理商管理员", default=None)
+    broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。"
+                                        "停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试", default=None)
+
+
+class RegisterBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"station_id": 3, "asset_id": 57, "name": "1 号站房网关"}]})
+    station_id: int = _F("项目（站）id")
+    asset_id: int = _F("设备库里的网关资产 id：类别 edge_gateway，在库或已分配给该项目的代理商")
+    name: str = _F("名称", min_length=1, max_length=60)
+
+
+class ConfirmBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm_id": "gw-7k3m9q"}]})
+    confirm_id: str = _F("输入网关编号确认（危险操作）", max_length=64)
+
+
+GW_SQL = """SELECT g.id, g.name, g.status, g.config_source, s.id, s.code, s.name, a.id, a.asset_code, a.sn, g.created_at
+FROM gateway g JOIN station s ON s.id = g.station_id LEFT JOIN device_asset a ON a.id = g.asset_id WHERE g.id = %(id)s"""
+
+
+def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False) -> dict:
+    """读一个网关（带范围）。范围外和不存在一样 404。"""
+    if lock:
+        c.execute("SELECT 1 FROM gateway WHERE id = %s FOR UPDATE", (gid,))
+    r = c.execute(GW_SQL, {"id": gid}).fetchone()
+    if not r or (sc.station_ids is not None and r[4] not in sc.station_ids):
+        raise ApiError(404, "gateway not found", "not_found")
+    out = {"id": r[0], "name": r[1], "lifecycle": r[2], "lifecycle_name": LIFECYCLE_NAMES[r[2]], "config_source": r[3],
+           "project": {"id": r[4], "code": r[5], "name": r[6]},
+           "asset": {"id": r[7], "asset_code": r[8], "sn": r[9]} if r[7] else None, "created_at": _iso(r[10])}
+    if sc.kind in ("platform", "agent"):   # 客户侧看不到 MQTT 账号信息（§6.2 细则 2）
+        rows = c.execute("SELECT k.id, k.issued_at, u.login, k.revoked_at FROM gateway_credential k "
+                         "LEFT JOIN users u ON u.id = k.issued_by WHERE k.gateway_id = %s "
+                         "ORDER BY k.issued_at DESC, k.id DESC LIMIT 10", (gid,)).fetchall()
+        out["credentials"] = [{"id": x[0], "issued_at": _iso(x[1]), "issued_by": x[2], "revoked_at": _iso(x[3])} for x in rows]
+        out["mqtt_db_auth"] = mqttauth.enabled()
+        if out["mqtt_db_auth"]:
+            out["broker_sync"] = mqttauth.sync_status()
+    return out
+
+
+def _confirm(body: ConfirmBody, gid: str):
+    if body.confirm_id != gid:
+        raise ApiError(400, "confirm_id: 要输入网关编号确认", "confirm_required")
+
+
+# ---------- 读 ----------
+@router.get("/api/admin/gateways/{gateway_id}", tags=[T.DEVICES], response_model=GatewayOut, response_model_exclude_unset=True,
+            summary="网关详情", responses=_errs((404, "网关不存在或不在可见范围")), openapi_extra=_doc())
+def gateway_detail(request: Request, gateway_id: str = GwId):
+    """生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。"""
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope(FEATURE)
+        return _get(c, sc, gateway_id)
+
+
+# ---------- 写 ----------
+def _new_id(c) -> str:
+    for _ in range(20):
+        gid = "gw-" + "".join(secrets.choice(GW_ALPHABET) for _ in range(6))
+        if not c.execute("SELECT 1 FROM gateway WHERE id = %s", (gid,)).fetchone():
+            return gid
+    raise ApiError(409, "网关编号撞号，请重试", "already_exists")
+
+
+@router.post("/api/admin/gateways", status_code=201, tags=[T.DEVICES], response_model=GatewayOut,
+             response_model_exclude_unset=True, summary="登记网关",
+             responses=_errs((404, "项目或资产不存在"), (409, "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，或已绑定别的网关")),
+             openapi_extra=_doc(True))
+def gateway_register(body: RegisterBody, request: Request):
+    """登记一台网关：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，生成编号 gw-<6 位>，
+    状态 pending（还没有 MQTT 账号）、配置来源 yaml。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            P = authz.principal(c, request)
+            sc = _platform(c, request)
+            # FOR SHARE：与「项目移回直营 / 换代理商」（先 UPDATE station 再迁资产）串行，不会读到旧代理商把资产留在那边（Codex 审 PR #33）
+            st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s FOR SHARE", (body.station_id,)).fetchone()
+            if not st:
+                raise ApiError(404, "project not found", "not_found")
+            a = c.execute("SELECT a.id, a.status, a.agent_id, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
+                          "WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
+            if not a:
+                raise ApiError(404, "asset not found", "not_found")
+            if a[3] != "edge_gateway":
+                raise ApiError(409, "这台资产不是网关类别（edge_gateway）", "state_changed")
+            if a[1] not in ("in_stock", "allocated"):
+                raise ApiError(409, "只有在库或已分配的资产能登记成网关", "state_changed")
+            if st[2] is None or (a[1] == "allocated" and a[2] != st[2]):
+                raise ApiError(409, "资产已分配给别的代理商，和项目的代理商不一致", "state_changed")
+            gid = _new_id(c)
+            try:
+                c.execute("INSERT INTO gateway (id, tenant_id, station_id, name, asset_id, status, config_source) "
+                          "VALUES (%s, %s, %s, %s, %s, 'pending', 'yaml')", (gid, st[1], st[0], body.name.strip(), a[0]))
+                if a[1] == "in_stock":   # 状态机：在库 → 已分配（项目的代理商）→ 已安装
+                    c.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (st[2], a[0]))
+                    c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, detail) "
+                              "VALUES (%s, %s, 'allocate', 'in_stock', 'allocated', %s, %s)",
+                              (a[0], P.user["id"], st[2], json.dumps({"via": "gateway.register"})))
+                c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, gateway_id = %s WHERE id = %s", (st[0], gid, a[0]))
+                c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, station_id, detail) "
+                          "VALUES (%s, %s, 'install', 'allocated', 'installed', %s, %s, %s)",
+                          (a[0], P.user["id"], st[2], st[0], json.dumps({"gateway_id": gid})))
+            except pg_errors.UniqueViolation as e:
+                raise ApiError(409, f"资产已绑定别的网关（{e.diag.constraint_name}）", "already_exists") from None
+            except pg_errors.CheckViolation as e:
+                raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
+            audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip()},
+                  station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)
+            out = _get(c, sc, gid)
+    return out
+
+
+def _public_mqtt() -> tuple[str, int, bool]:
+    url = os.environ.get("MQTT_PUBLIC_URL", "").strip()
+    if not url:
+        raise ApiError(409, "服务端没有配置 MQTT_PUBLIC_URL（网关连接的云端地址），不能生成开通包", "not_configured")
+    u = urlsplit(url)
+    if u.scheme not in ("mqtt", "mqtts") or not u.hostname:
+        raise ApiError(409, "MQTT_PUBLIC_URL 格式不对（要 mqtts://主机:端口）", "not_configured")
+    tls = u.scheme == "mqtts"
+    return u.hostname, u.port or (8883 if tls else 1883), tls
+
+
+SITE_PATH = "/etc/newco-gateway/site.yaml"
+POINTMAP_PATH = "/opt/newco-gateway/app/config/pointmap.yaml"   # install.sh 装的程序目录
+
+
+def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bool], issued_at: dt.datetime) -> bytes:
+    """开通包：config.yaml（gateway.py 可直接读）、site.yaml（站点骨架）、mqtt-password、README.txt。不落盘，只在这一次响应里。
+    `sudo sh deploy/gateway/install.sh --bundle <解压目录>` 装到 /etc/newco-gateway/（Codex 审 PR #33：原包缺 site_config 起不来）。"""
+    host, port, tls = mqtt
+    q = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731  JSON 字符串是合法的 YAML 标量
+    cfg = "\n".join([
+        f"# 刻度云网关开通包 · {gw['id']} · {issued_at.isoformat()}",
+        "# 安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>（config.yaml / site.yaml / mqtt-password 装到 /etc/newco-gateway/）",
+        f"gateway_id: {q(gw['id'])}", f"site: {q(gw['project']['code'])}", f"tenant: {q(tenant)}",
+        f"site_config: {SITE_PATH}   # 站点配置（总线 / 设备）；本包带空骨架，现场按实物补，或等第 11 段云端下发",
+        "driver: rtu                    # rtu = 读真串口；实验台模拟改 sim",
+        f"config_source: {'cloud' if gw['config_source'] == 'db' else 'local'}   # 云端下发在第 11 / 12 段上线前一律 local",
+        "mqtt:", f"  host: {q(host)}", f"  port: {port}", f"  tls: {'true' if tls else 'false'}", '  ca_file: ""',
+        f"  username: {q(gw['id'])}", "  password_file: /etc/newco-gateway/mqtt-password",
+        f"  client_id: {q(gw['id'] + '-edge')}", ""])
+    site = "\n".join([
+        f"# 网关 {gw['id']} 站点配置骨架（开通包生成）：还没有总线和设备，网关能连云、报 status / health；采集点按实物补 buses / devices",
+        f"pointmap: {POINTMAP_PATH}", "data_source: field", "",
+        f"gateway: {{ id: {q(gw['id'])}, tenant: {q(tenant)}, site: {q(gw['project']['code'])}, poll_interval_s: 1 }}", "",
+        "buses: []", "devices: []", ""])
+    readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
+              "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n\n"
+              "- config.yaml：网关配置（gateway_id / site_config / 云端 MQTT），装到 /etc/newco-gateway/config.yaml\n"
+              "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"
+              "- mqtt-password：MQTT 密码明文，平台不保存明文，丢了只能在管理平台「重置账号」重新生成（旧密码随即失效）\n"
+              "- 平台配置签名公钥：第 11 段（配置下发）上线后随开通包下发，本包暂不含\n")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text, mode in (("config.yaml", cfg, 0o644), ("site.yaml", site, 0o644), ("mqtt-password", password + "\n", 0o600), ("README.txt", readme, 0o644)):
+            zi = zipfile.ZipInfo(name, date_time=issued_at.timetuple()[:6])
+            zi.external_attr = (0o100000 | mode) << 16
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(zi, text)
+    return buf.getvalue()
+
+
+@router.post("/api/admin/gateways/{gateway_id}/credentials", tags=[T.DEVICES], summary="生成 / 重置 MQTT 账号（下载开通包）",
+             response_class=Response,
+             responses={**_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
+                                (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突")),
+                        200: {"description": "开通包 zip（config.yaml、site.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
+                                             "平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）",
+                              "content": {"application/zip": {"schema": {"type": "string", "format": "binary",
+                                                                         "description": "zip 压缩包：config.yaml、site.yaml、mqtt-password、README.txt"},
+                                                              "example": "<zip 二进制>"}}}},
+             openapi_extra=_doc(True))
+def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = GwId):
+    """服务端随机生成 32 字节密码，库里只存 mosquitto `$7$` 哈希，明文只出现在这次返回的开通包里（不落盘、不能重下，丢了就再重置）。
+    已有有效凭据时先吊销再签发（= 重置，旧密码在 broker 重载后失效）。pending 的网关首次生成后转 active。
+    提交后立即重写共享卷上的 passwd / acl，mosquitto 5 秒内合并并重载。审计 `gateway.credential.issue` / `.reset`，不含密码。"""
+    _confirm(body, gateway_id)
+    if not mqttauth.enabled():
+        raise ApiError(409, "库生成账号未开启（MQTT_DB_AUTH=0），网关仍用 .env 静态账号", "not_enabled")
+    mqtt = _public_mqtt()
+    password = mqttauth.new_password()
+    with A.pool.connection() as c:
+        with c.transaction():
+            P = authz.principal(c, request)
+            sc = _platform(c, request)
+            gw = _get(c, sc, gateway_id, lock=True)
+            if gateway_id in LEGACY_STATIC:
+                # broker 合并时同名静态账号优先、库段跳过：这里签发的密码永远不会生效，旧 .env 密码也不会失效
+                raise ApiError(409, "老网关仍用 .env 静态账号，先从 .env / entrypoint 摘掉静态账号再生成", "conflict")
+            if gw["lifecycle"] == "disabled":
+                raise ApiError(409, "网关已停用，先启用再生成账号", "state_changed")
+            tenant = c.execute("SELECT tenant_id FROM gateway WHERE id = %s", (gateway_id,)).fetchone()[0]
+            old = c.execute("UPDATE gateway_credential SET revoked_at = now(), revoked_by = %s "
+                            "WHERE gateway_id = %s AND revoked_at IS NULL RETURNING id", (P.user["id"], gateway_id)).fetchall()
+            try:
+                cid, issued_at = c.execute(
+                    "INSERT INTO gateway_credential (gateway_id, secret_hash, issued_by) VALUES (%s, %s, %s) RETURNING id, issued_at",
+                    (gateway_id, mqttauth.hash_password(password), P.user["id"])).fetchone()
+            except pg_errors.UniqueViolation:
+                raise ApiError(409, "同时有另一次重置，请刷新后再试", "state_changed") from None
+            if gw["lifecycle"] == "pending":
+                c.execute("UPDATE gateway SET status = 'active' WHERE id = %s", (gateway_id,))
+            action = "reset" if old else "issued"
+            audit(c, request, "gateway.credential." + ("reset" if old else "issue"), "gateway", gateway_id,
+                  {"credential_id": cid, "revoked": [r[0] for r in old]},
+                  station_id=gw["project"]["id"], tenant_id=tenant, principal=P)
+            data = provision_zip(gw, tenant, password, mqtt, issued_at)
+    sync = mqttauth.refresh(A.pool)   # 失败也 200 + zip（明文只此一次，不能丢），用响应头告诉前端没同步上
+    return Response(data, media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="newco-{gateway_id}-provision.zip"',
+        "Cache-Control": "no-store", "X-Credential-Action": action,
+        "X-Broker-Sync": "failed" if sync and sync.get("error") else "ok"})
+
+
+def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: str):
+    _confirm(body, gateway_id)
+    with A.pool.connection() as c:
+        with c.transaction():
+            P = authz.principal(c, request)
+            sc = _platform(c, request)
+            gw = _get(c, sc, gateway_id, lock=True)
+            if action == "disable":
+                if gw["lifecycle"] == "disabled":
+                    raise ApiError(409, "网关已经是停用状态", "state_changed")
+                to = "disabled"
+            else:
+                if gw["lifecycle"] != "disabled":
+                    raise ApiError(409, "网关不是停用状态", "state_changed")
+                has = c.execute("SELECT 1 FROM gateway_credential WHERE gateway_id = %s AND revoked_at IS NULL",
+                                (gateway_id,)).fetchone()
+                to = "active" if has or gateway_id in LEGACY_STATIC else "pending"
+            c.execute("UPDATE gateway SET status = %s WHERE id = %s", (to, gateway_id))
+            audit(c, request, "gateway." + action, "gateway", gateway_id, {"from": gw["lifecycle"], "to": to},
+                  station_id=gw["project"]["id"], principal=P)
+            out = _get(c, sc, gateway_id)
+    sync = mqttauth.refresh(A.pool)
+    if sync and "broker_sync" in sync and "broker_sync" in out:
+        out["broker_sync"] = sync["broker_sync"]   # 始终 200，前端看 broker_sync.ok（按 Fable：不用 202 传信号）
+    return out
+
+
+@router.post("/api/admin/gateways/{gateway_id}/disable", tags=[T.DEVICES], response_model=GatewayOut,
+             response_model_exclude_unset=True, summary="停用网关",
+             responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"), (409, "已经停用")), openapi_extra=_doc(True))
+def gateway_disable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
+    """停用：从生成的 passwd 和 acl 里摘掉（broker 重载后连不上；.env 静态账号的老网关只摘 ACL，能连但不能发布）。
+    凭据不吊销，重新启用后原密码可用；要换密码走重置。审计 `gateway.disable`。"""
+    return _set_status(gateway_id, body, request, "disable")
+
+
+@router.post("/api/admin/gateways/{gateway_id}/enable", tags=[T.DEVICES], response_model=GatewayOut,
+             response_model_exclude_unset=True, summary="启用网关",
+             responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"), (409, "不是停用状态")), openapi_extra=_doc(True))
+def gateway_enable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
+    """启用：有有效凭据（或是 .env 静态账号的老网关）→ active，否则回到 pending（等生成账号）。审计 `gateway.enable`。"""
+    return _set_status(gateway_id, body, request, "enable")

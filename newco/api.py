@@ -71,6 +71,8 @@ pool = ConnectionPool(
 async def lifespan(_app):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
     pool.open()
+    from . import mqttauth
+    mqttauth.refresh(pool)   # 库生成的 broker 账号文件：启动时重写一次（MQTT_DB_AUTH=0 时不做）
     worker = Worker(pool) if os.environ.get("DIAG_WORKER", "1") != "0" else None
     if worker:
         worker.start()
@@ -252,7 +254,8 @@ def me(request: Request):
 def health():
     with pool.connection() as c:
         c.execute("SELECT 1")
-    return {"ok": True}
+    from . import mqttauth   # 只报布尔：/api/health 无需登录，错误详情看网关详情
+    return {"ok": True, "broker_sync_ok": mqttauth.sync_status()["ok"]}
 
 
 # =====================================================================
@@ -1731,6 +1734,7 @@ from . import api_settings  # noqa: E402
 from . import api_admin_models  # noqa: E402
 from . import api_station_types  # noqa: E402
 from . import api_admin_assets  # noqa: E402
+from . import api_admin_gateways  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1738,3 +1742,4 @@ app.include_router(api_settings.router)
 app.include_router(api_admin_models.router)
 app.include_router(api_station_types.router)
 app.include_router(api_admin_assets.router)
+app.include_router(api_admin_gateways.router)

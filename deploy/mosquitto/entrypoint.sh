@@ -9,7 +9,7 @@ CADDY_DATA=${CADDY_DATA:-/caddydata}
 MOSQ_CONF=${MOSQ_CONF:-$MOSQ/config/mosquitto.conf}
 : "${MQTT_INGEST_PASSWORD:?}" "${MQTT_GATEWAY_PASSWORD:?}" "${MQTT_GW_SIM_02_PASSWORD:?}" "${MQTT_GW_LAB_01_PASSWORD:?}" "${MQTT_UG65_LAB_01_PASSWORD:?}" "${MQTT_GW_CHILLER_01_PASSWORD:?}"
 umask 077
-f=$MOSQ/passwd
+f=$MOSQ/passwd.static   # 静态段：.env 来的账号。MQTT_DB_AUTH=1 时再和库生成段合并成 $MOSQ/passwd（见下）
 rm -f "$f"
 mosquitto_passwd -c -b "$f" ingest "$MQTT_INGEST_PASSWORD"
 mosquitto_passwd -b "$f" gw-sim-01 "$MQTT_GATEWAY_PASSWORD"
@@ -18,9 +18,121 @@ mosquitto_passwd -b "$f" gw-lab-01 "$MQTT_GW_LAB_01_PASSWORD"
 mosquitto_passwd -b "$f" ug65-lab-01 "$MQTT_UG65_LAB_01_PASSWORD"
 mosquitto_passwd -b "$f" gw-chiller-01 "$MQTT_GW_CHILLER_01_PASSWORD"
 # ACL 也拷一份到容器内并收紧权限（挂载的文件属主是宿主机用户，mosquitto 2.x 会告警，以后版本会拒绝加载）
-cp "$MOSQ/config/acl" "$MOSQ/acl"
-chown mosquitto:mosquitto "$f" "$MOSQ/acl" 2>/dev/null || true
-chmod 600 "$f" "$MOSQ/acl"
+# 注意：函数常在 if / && 里调用，那里 set -e 不生效，所以每一步都显式 `|| return 1`（Codex 审 PR #33）。
+put_file() {   # $1 = 源，$2 = 目标：拷成同目录临时文件 → 和源逐字节比对（防磁盘满截断）→ 权限 → 原子改名。失败删临时文件，目标不动
+  t="$(dirname "$2")/.$(basename "$2").new"
+  rm -f "$t"
+  if cp "$1" "$t" && [ -s "$t" ] && cmp -s "$1" "$t" && chmod 600 "$t"; then
+    chown mosquitto:mosquitto "$t" 2>/dev/null || true
+    mv -f "$t" "$2" && return 0
+  fi
+  rm -f "$t"; echo "entrypoint: WARNING 写 $2 失败（拷贝 / 校验 / 改名），保留旧文件" >&2; return 1
+}
+install_auth() {   # $1 = passwd 源，$2 = acl 源：两份都先落成临时文件并校验，全部成功才依次改名，broker 不会读到半份
+  for x in passwd acl; do rm -f "$MOSQ/.$x.new"; done
+  for pair in "$1:passwd" "$2:acl"; do
+    s=${pair%:*}; t="$MOSQ/.${pair##*:}.new"
+    cp "$s" "$t" && [ -s "$t" ] && cmp -s "$s" "$t" && chmod 600 "$t" \
+      || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new"; echo "entrypoint: WARNING 拷贝 $s 失败或不完整，保留旧文件" >&2; return 1; }
+    chown mosquitto:mosquitto "$t" 2>/dev/null || true
+  done
+  # 两次改名之间失败要回滚：先留一份旧 acl，passwd 改名失败就换回去，磁盘上不留「新 ACL + 旧 passwd」（Codex 审 PR #33 r2）
+  rm -f "$MOSQ/.acl.old"
+  if [ -f "$MOSQ/acl" ]; then cp -p "$MOSQ/acl" "$MOSQ/.acl.old" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }; fi
+  mv -f "$MOSQ/.acl.new" "$MOSQ/acl" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }
+  if ! mv -f "$MOSQ/.passwd.new" "$MOSQ/passwd"; then
+    rm -f "$MOSQ/.passwd.new"
+    if [ ! -f "$MOSQ/.acl.old" ] || mv -f "$MOSQ/.acl.old" "$MOSQ/acl"; then
+      echo "entrypoint: WARNING 改名 passwd 失败，acl 已回滚到旧版" >&2
+    else
+      echo "entrypoint: ERROR 改名 passwd 失败且 acl 回滚失败，旧 acl 留在 $MOSQ/.acl.old，磁盘上是新 acl + 旧 passwd（不发 SIGHUP，内存里仍是旧版）" >&2
+    fi
+    return 1
+  fi
+  rm -f "$MOSQ/.acl.old"
+}
+install_auth "$f" "$MOSQ/config/acl"   # 缺省（MQTT_DB_AUTH=0）：和以前完全一样，静态账号 + 静态 acl
+
+# ---- 库生成的网关账号（二期第 6 段，计划 §4.5）----
+# api 把 passwd / acl 两份生成文件写到共享卷 $MQTT_AUTH_GEN（只读挂进来）。每 MQTT_AUTH_CHECK_S 秒看一次，变了就：
+# 校验（头尾标记、条数、每行格式）→ 和静态段合并（静态 passwd + acl.static；同名账号静态优先，库段那行跳过）→
+# 原子改名 → SIGHUP（mosquitto 重读密码和 ACL，不断开已有连接）。校验不过沿用上一份；最近一份合格的生成文件
+# 留在 $MOSQ/data/authgen（持久卷），broker 重启时生成卷坏了也能用它；都没有时退回静态 acl（= 旧行为）。
+GEN=${MQTT_AUTH_GEN:-/mosquitto/gen}
+LASTGOOD=$MOSQ/data/authgen
+gen_ok() {   # $1 = 目录，$2 = passwd | acl
+  g="$1/$2"
+  [ -s "$g" ] || return 1
+  n=$(sed -n '1s/^# newco-mqttauth v1 n=\([0-9][0-9]*\)$/\1/p' "$g")
+  [ -n "$n" ] && [ "$(tail -n 1 "$g")" = "# end" ] || return 1
+  body=$(sed '1d;$d' "$g" | grep -v '^$' || true)
+  if [ "$2" = passwd ]; then
+    bad=$(printf '%s\n' "$body" | grep -v '^$' | grep -cvE '^[a-z0-9][a-z0-9._-]{0,63}:\$7\$[0-9]+\$[A-Za-z0-9+/]+=*\$[A-Za-z0-9+/]+=*$' || true)
+    cnt=$(printf '%s\n' "$body" | grep -c ':' || true)
+    dup=$(printf '%s\n' "$body" | grep ':' | cut -d: -f1 | sort | uniq -d | wc -l)
+  else
+    bad=$(printf '%s\n' "$body" | grep -v '^$' | grep -cvE '^(user [a-z0-9][a-z0-9._-]{0,63}|topic (read|write) [A-Za-z0-9._/+-]+)$' || true)
+    cnt=$(printf '%s\n' "$body" | grep -c '^user ' || true)
+    dup=$(printf '%s\n' "$body" | grep '^user ' | sort | uniq -d | wc -l)
+  fi
+  [ "$bad" -eq 0 ] && [ "$cnt" -eq "$n" ] && [ "$dup" -eq 0 ]
+}
+merge_auth() {   # $1 = 生成文件目录。成功 → 装上合并结果并存一份到 $LASTGOOD，返回 0；任一步失败 → 已装的文件不动，返回 1（调用方不发 SIGHUP）
+  src=$1
+  gen_ok "$src" passwd && gen_ok "$src" acl || return 1
+  m=$MOSQ/.merge
+  rm -rf "$m" && mkdir -p "$m" || return 1
+  cp "$f" "$m/passwd" || { rm -rf "$m"; return 1; }
+  cut -d: -f1 "$f" > "$m/static-users" || { rm -rf "$m"; return 1; }
+  { sed '1d;$d' "$src/passwd" | grep ':' || true; } > "$m/gen-lines" || { rm -rf "$m"; return 1; }
+  : > "$m/gen-kept" || { rm -rf "$m"; return 1; }
+  while IFS= read -r line; do
+    if grep -qxF "${line%%:*}" "$m/static-users"; then echo "entrypoint: 库段账号 ${line%%:*} 和静态账号同名，跳过库段" >&2
+    else printf '%s\n' "$line" >> "$m/gen-kept" || { rm -rf "$m"; return 1; }; fi
+  done < "$m/gen-lines"
+  cat "$m/gen-kept" >> "$m/passwd" || { rm -rf "$m"; return 1; }
+  { cat "$MOSQ/config/acl.static" && echo && sed '1d;$d' "$src/acl"; } > "$m/acl" || { rm -rf "$m"; return 1; }
+  # 合并结果自检（防磁盘满 / 截断）：静态账号和保留的库段账号逐行都在，行数对得上；acl 的 user 段数 = 静态 + 生成
+  ok=1
+  while IFS= read -r u; do grep -q "^$u:" "$m/passwd" || ok=0; done < "$m/static-users"
+  while IFS= read -r line; do grep -qxF "$line" "$m/passwd" || ok=0; done < "$m/gen-kept"
+  [ "$(wc -l < "$m/passwd")" -eq $(( $(wc -l < "$f") + $(wc -l < "$m/gen-kept") )) ] || ok=0
+  [ "$(grep -c '^user ' "$m/acl")" -eq $(( $(grep -c '^user ' "$MOSQ/config/acl.static") + $(grep -c '^user ' "$src/acl") )) ] || ok=0
+  grep -qx 'user ingest' "$m/acl" || ok=0
+  [ "$ok" = 1 ] || { echo "entrypoint: WARNING 合并结果自检不过（可能磁盘满），保留旧文件" >&2; rm -rf "$m"; return 1; }
+  install_auth "$m/passwd" "$m/acl" || { rm -rf "$m"; return 1; }
+  rm -rf "$m"
+  if [ "$src" != "$LASTGOOD" ]; then   # 存档失败不影响已装上的结果（仍返回 0 让 broker 重载），只告警
+    mkdir -p "$LASTGOOD" && put_file "$src/acl" "$LASTGOOD/acl" && put_file "$src/passwd" "$LASTGOOD/passwd" \
+      || echo "entrypoint: WARNING 存档 $LASTGOOD 失败，下次重启可能用不上这一份" >&2
+  fi
+  return 0
+}
+gen_sig() { cat "$GEN/passwd" "$GEN/acl" 2>/dev/null | cksum; }
+if [ "${MQTT_DB_AUTH:-0}" = 1 ]; then
+  # 先取签名再合并：合并期间 api 又写了新文件 → 签名对不上，轮询第一轮就会再合并一次，不会漏（Codex 审 PR #33）
+  last=$(gen_sig); badsig=""
+  if merge_auth "$GEN"; then echo "entrypoint: 已合并库生成的网关账号（$GEN）"
+  else
+    badsig=$last; last=""   # 启动时没合并上：清空 last，让轮询继续重试（可能只是磁盘一时满），同一份的告警只报一次
+    if merge_auth "$LASTGOOD"; then echo "entrypoint: WARNING 生成文件不合格，沿用上一份（$LASTGOOD）" >&2
+    else echo "entrypoint: WARNING 没有合格的库生成文件，只用静态账号和静态 acl" >&2; fi
+  fi
+  (
+    while sleep "${MQTT_AUTH_CHECK_S:-5}"; do
+      now=$(gen_sig)
+      [ "$now" = "$last" ] && continue
+      if merge_auth "$GEN"; then
+        last=$now; badsig=""
+        echo "entrypoint: 网关账号文件有变化，已合并，通知 broker 重载（SIGHUP）"
+        kill -HUP $$
+      elif [ "$now" != "$badsig" ]; then
+        badsig=$now   # 变量别叫 bad：gen_ok 里也用 bad，会被覆盖。不 SIGHUP，broker 继续用旧文件；last 不更新，下一轮还会重试；同一份只报一次
+        echo "entrypoint: WARNING 生成文件不合格或合并失败（空、截断、格式不对、磁盘满），沿用上一份" >&2
+      fi
+    done
+  ) &
+fi
 
 # ---- 8883 TLS ----
 mkdir -p "$MOSQ/conf.d" "$MOSQ/certs"

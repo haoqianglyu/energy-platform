@@ -1,0 +1,15 @@
+# 静态 ACL 段（MQTT_DB_AUTH=1 时用）：不是 gateway 表里的账号，和库生成的网关段合并成 /mosquitto/acl。
+# MQTT_DB_AUTH=0（缺省）时仍用同目录的 acl（完整静态文件）。两边对现有网关逐行等价，见 tests/test_mqttauth.py。
+user ingest
+topic read v1/+/+/+/telemetry
+topic read v1/+/+/+/telemetry/backfill
+topic read v1/+/+/+/status
+topic read v1/+/+/+/health
+topic read v1/+/+/+/event
+topic write v1/+/+/+/ack
+
+# 网关账号一律不写在这里（含额外订阅，如 gw-lab-01 读 UG65 的 LoRa 上行 → gateway.extra_read_topics），停用时才能撤干净。
+
+# 模拟的星纵 UG65（内置 NS）：只能写自己的上行主题
+user ug65-lab-01
+topic write lora/ug65-lab-01/uplink

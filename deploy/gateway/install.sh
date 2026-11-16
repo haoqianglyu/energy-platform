@@ -14,6 +14,8 @@
 #     --ca-file FILE         MQTT 服务器 CA（缺省用系统 CA；测试用自签证书时才需要）
 #     --mqtt-password-stdin  从标准输入读 MQTT 密码（push.sh 用这个，密码不进命令行 / shell 历史）
 #     --pip-index URL        缺省 https://mirrors.aliyun.com/pypi/simple/
+#     --bundle DIR           用管理平台下载的开通包（解压目录）：config.yaml / site.yaml / mqtt-password 直接装，
+#                            忽略 --gateway-id / --site / --site-config / --driver / --mqtt-*（以包里为准）
 #     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）
 #     --map-rs485            只做一件事：把现在插着的 FT232 USB 转 485 按序列号固定成 /dev/rs485-a、/dev/rs485-b
 #     --no-start             装好但不启动服务
@@ -29,7 +31,7 @@
 set -eu
 
 GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
-MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0
+MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0; BUNDLE=""
 PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,6 +44,7 @@ while [ $# -gt 0 ]; do
     --mqtt-port) MQTT_PORT=$2; shift ;;
     --ca-file) CA_FILE=$2; shift ;;
     --mqtt-password-stdin) PW_STDIN=1 ;;
+    --bundle) BUNDLE=$2; shift ;;
     --pip-index) PIP_INDEX=$2; shift ;;
     --reconfigure) RECONFIGURE=1 ;;
     --map-rs485) MAP_ONLY=1 ;;
@@ -51,6 +54,19 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
+  BUNDLE=$(cd "$BUNDLE" 2>/dev/null && pwd) || { echo "开通包目录不存在" >&2; exit 2; }
+  for f in config.yaml site.yaml mqtt-password; do [ -s "$BUNDLE/$f" ] || { echo "开通包 $BUNDLE 缺 $f" >&2; exit 2; }; done
+  bget() { sed -n "s/^$1: *\"\{0,1\}\([^\" #]*\).*/\1/p" "$BUNDLE/config.yaml" | head -1; }
+  GW_ID=$(bget gateway_id); SITE=$(bget site); DRIVER=$(bget driver); [ -n "$DRIVER" ] || DRIVER=rtu
+  [ -n "$GW_ID" ] && [ -n "$SITE" ] || { echo "开通包 config.yaml 缺 gateway_id / site" >&2; exit 2; }
+  [ "$PW_STDIN" = 0 ] || { echo "--bundle 和 --mqtt-password-stdin 不能同时用（密码在包里）" >&2; exit 2; }
+  # 已装过别的网关：不带 --reconfigure 会保留旧 config.yaml，此时再换密码 = 旧编号配新密码、网关掉线。动密码前就拦下。
+  OLD_GW=$(sed -n 's/^gateway_id: *"\{0,1\}\([^" #]*\).*/\1/p' /etc/newco-gateway/config.yaml 2>/dev/null | head -1)
+  if [ -n "$OLD_GW" ] && [ "$OLD_GW" != "$GW_ID" ] && [ "$RECONFIGURE" = 0 ]; then
+    echo "本机已装网关 $OLD_GW，开通包是 $GW_ID；换网关要加 --reconfigure（旧配置和密码会备份）" >&2; exit 2
+  fi
+fi
 case "$DRIVER" in sim|rtu) ;; *) echo "--driver 只能是 sim 或 rtu" >&2; exit 2 ;; esac
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
@@ -178,7 +194,11 @@ fi
 # ---------------------------------------------------------------- 密码
 umask 027
 rand() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-if [ "$PW_STDIN" = 1 ]; then
+if [ -n "$BUNDLE" ]; then
+  [ -s "$ETC/mqtt-password" ] && ! cmp -s "$BUNDLE/mqtt-password" "$ETC/mqtt-password" && cp -p "$ETC/mqtt-password" "$ETC/mqtt-password.bak.$(date +%Y%m%d%H%M%S)"
+  install -m 640 "$BUNDLE/mqtt-password" "$ETC/mqtt-password.tmp"; mv "$ETC/mqtt-password.tmp" "$ETC/mqtt-password"
+  say "已写云端 MQTT 密码（开通包 → $ETC/mqtt-password）"
+elif [ "$PW_STDIN" = 1 ]; then
   IFS= read -r pw || true
   [ -n "$pw" ] || { echo "--mqtt-password-stdin：标准输入为空" >&2; exit 1; }
   printf '%s' "$pw" > "$ETC/mqtt-password.tmp"; mv "$ETC/mqtt-password.tmp" "$ETC/mqtt-password"
@@ -273,6 +293,13 @@ time:
   mode: auto
   unsynced_hold_max_s: 900
 EOF
+if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 原样用（保留 / --reconfigure 规则同下），site.yaml 没有才装
+  cp "$BUNDLE/config.yaml" "$CFG.new"
+  if [ ! -f "$ETC/site.yaml" ] || [ "$RECONFIGURE" = 1 ]; then
+    [ -f "$ETC/site.yaml" ] && cp "$ETC/site.yaml" "$ETC/site.yaml.bak.$(date +%Y%m%d%H%M%S)"
+    install -m 640 -g "$SVC_USER" "$BUNDLE/site.yaml" "$ETC/site.yaml"; say "已写 $ETC/site.yaml"
+  fi
+fi
 if [ ! -f "$CFG" ]; then
   mv "$CFG.new" "$CFG"; say "已写 $CFG"
 elif [ "$RECONFIGURE" = 1 ]; then
@@ -388,7 +415,7 @@ if [ "$START" = 1 ]; then
   if [ "$CUR_DRIVER" = sim ]; then
     if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || ! systemctl is-active --quiet newco-sim-lab; then systemctl restart newco-sim-lab; fi
   fi
-  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
+  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ -n "$BUNDLE" ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
     systemctl restart newco-gateway
   fi
   sleep 3
