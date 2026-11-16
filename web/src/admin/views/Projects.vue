@@ -38,10 +38,11 @@ const drawer = ref(false), change = ref(null)
 // 运营概览跳过来带 ?status= / ?license_state=（逗号分隔），由 useServerList 从地址栏读进筛选；统计卡和提醒来自 facets
 // 站房类型（P7）：名称、停用标记、排序随 facets 返回（facet_labels），客户侧不用调字典接口
 const typeLabels = ref({})
+let lblSeq = 0
 const typeName = (v) => typeLabels.value[v]?.name || list.items.find((p) => p.station_type === v)?.station_type_name || v
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', status: [], license_state: [], agent_id: '', station_type: [] }, facets: ['status', 'license_state', 'station_type'],
-  fetch: async (p) => { const r = await api.projects(p); if (r.facet_labels) typeLabels.value = r.facet_labels.station_type || {}; return r } })
+  fetch: async (p) => { const my = ++lblSeq; const r = await api.projects(p); if (my === lblSeq && r.facet_labels) typeLabels.value = r.facet_labels.station_type || {}; return r } })   // 只认最后一次请求的 labels（同 useServerList 的请求序号）
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const LIC_STATES = LIC_KEYS.filter((k) => k !== 'internal')   // 接口的 license_state 只有这五种（内部许可算 active）

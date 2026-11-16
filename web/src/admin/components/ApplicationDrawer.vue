@@ -22,6 +22,8 @@ const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address: '', prov: '', city_code: '', project_name: '', station_type: '', contact_name: '', contact_phone: '', note: '' })
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref(''), submitted = ref(false), done = ref(null)
 const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
+// 平台管理员拿到的是全部类型（含停用），报备只能选启用的
+const activeOnly = (xs) => (xs || []).filter((t) => !t.status || t.status === 'active')
 const agentOpts = ag.options(computed(() => f.agent_id), (a) => ({ value: a.id, label: a.name }))
 watch(() => props.open, async (o) => {
   if (!o) return
@@ -29,7 +31,7 @@ watch(() => props.open, async (o) => {
   formErr.value = ''; submitted.value = false; done.value = null
   if (platform.value) ag.search('')
   typesErr.value = ''
-  try { types.value = await api.stationTypes(); if (!f.station_type) f.station_type = types.value[0]?.code || '' }
+  try { types.value = activeOnly(await api.stationTypes()); if (!f.station_type) f.station_type = types.value[0]?.code || '' }
   catch (e) { types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
 })
 const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities || [])
@@ -58,6 +60,11 @@ async function submit() {
     done.value = await api.submitApplication(b); emit('submitted', done.value); refreshPending()
   } catch (e) {
     formErr.value = /city_code/.test(e?.detail || '') ? '地址里认不出所在市，请在「所在省市」里选一下' : errText(e)
+    if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
+      try { types.value = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      if (!types.value?.some((t) => t.code === f.station_type)) f.station_type = types.value?.[0]?.code || ''
+      formErr.value = '所选站房类型已停用，可选类型已刷新，请重选后再提交'
+    }
     if (/city_code/.test(e?.detail || '')) touched.city = true
   } finally { busy.value = false }
 }

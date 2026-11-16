@@ -11,10 +11,10 @@ CREATE TABLE IF NOT EXISTS station_type (
 );
 COMMENT ON TABLE station_type IS '站房类型字典（只是显示用的分类，不决定工艺图 / 场景）';
 
--- 种子 = 原 STATION_TYPES 三行；已存在的行不覆盖（界面上改过的名称 / 排序保留）
-INSERT INTO station_type (code, name, sort) VALUES
-    ('air_compressor', '空压站', 10), ('chiller', '冷站', 20), ('other', '其他', 30)
-ON CONFLICT (code) DO NOTHING;
+-- 种子 = 原 STATION_TYPES 三行，只在字典为空（首次建表）时写入：重跑不覆盖界面上改过的名称 / 排序，也不会把改过编码的种子按旧编码补回来
+INSERT INTO station_type (code, name, sort)
+SELECT * FROM (VALUES ('air_compressor', '空压站', 10), ('chiller', '冷站', 20), ('other', '其他', 30)) v(code, name, sort)
+WHERE NOT EXISTS (SELECT 1 FROM station_type);
 
 -- 加外键前先查有没有字典以外的值：有就中止并列出（人工决定归到 other 还是新增类型，不自动造脏字典项）
 DO $$
@@ -32,11 +32,11 @@ END $$;
 ALTER TABLE project_application DROP CONSTRAINT IF EXISTS project_application_type_chk;   -- 外键取代写死的 CHECK
 DO $$
 BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'station_station_type_fk') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'station_station_type_fk' AND conrelid = 'station'::regclass) THEN
         ALTER TABLE station ADD CONSTRAINT station_station_type_fk FOREIGN KEY (station_type)
             REFERENCES station_type (code) ON UPDATE RESTRICT ON DELETE RESTRICT;
     END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_application_station_type_fk') THEN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'project_application_station_type_fk' AND conrelid = 'project_application'::regclass) THEN
         ALTER TABLE project_application ADD CONSTRAINT project_application_station_type_fk FOREIGN KEY (station_type)
             REFERENCES station_type (code) ON UPDATE RESTRICT ON DELETE RESTRICT;
     END IF;

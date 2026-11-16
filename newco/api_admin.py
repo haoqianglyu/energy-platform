@@ -1242,6 +1242,7 @@ def application_submit(body: ApplicationBody, request: Request):
         vals = (aid, P.user["id"], v["customer_name"], v["credit_code"], v["address"], city, v["project_name"],
                 v["station_type"], v["contact_name"], v["contact_phone"], v["note"], Jsonb(flags))
         with c.transaction():
+            api_station_types.require_active(c, v["station_type"], lock=True)   # 事务内再查一次并锁到提交（防并发停用 / 改编码）
             app_id = c.execute(f"INSERT INTO project_application ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
                                "RETURNING id", vals).fetchone()[0]
             audit(c, request, "project.submit", "application", app_id,

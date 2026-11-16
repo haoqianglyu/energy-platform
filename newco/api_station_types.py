@@ -100,14 +100,15 @@ def _get(c, code: str) -> dict:
 
 
 def _check_code(code: str):
-    if not CODE_RE.match(code):
+    if not CODE_RE.fullmatch(code):
         raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，2–40 位", "bad_request")
 
 
 # ---------- 给报备 / 项目列表用 ----------
-def require_active(c, code: str) -> None:
-    """报备提交：类型须在字典里（否则 400）且启用（否则 409 station_type_disabled）。"""
-    r = c.execute("SELECT status FROM station_type WHERE code = %s", (code,)).fetchone()
+def require_active(c, code: str, lock: bool = False) -> None:
+    """报备提交：类型须在字典里（否则 400）且启用（否则 409 station_type_disabled）。
+    lock=True 在写入事务里用：FOR SHARE 锁住这一行到提交，与并发的停用 / 改编码串行（停用提交后这里读到 disabled → 409）。"""
+    r = c.execute("SELECT status FROM station_type WHERE code = %s" + (" FOR SHARE" if lock else ""), (code,)).fetchone()
     if r is None:
         codes = [x[0] for x in c.execute("SELECT code FROM station_type WHERE status = 'active' ORDER BY sort, code")]
         raise ApiError(400, f"station_type: {' / '.join(codes)}", "bad_request")
@@ -201,12 +202,12 @@ def _set_status(request: Request, code: str, status: str) -> dict:
     with A.pool.connection() as c:
         _scope(c, request, True)
         with c.transaction():
+            c.execute("SELECT pg_advisory_xact_lock(hashtext('station_type.status'))")   # 启用 / 停用整体串行，避免两人同时停用不同类型时互锁
             r = c.execute("SELECT status FROM station_type WHERE code = %s FOR UPDATE", (code,)).fetchone()
             if r is None:
                 raise ApiError(404, "station type not found", "not_found")
             if r[0] != status:
                 if status == "disabled":
-                    c.execute("SELECT code FROM station_type WHERE status = 'active' FOR UPDATE")   # 串行化「至少一个启用」的判断
                     n = c.execute("SELECT count(*) FROM station_type WHERE status = 'active' AND code <> %s", (code,)).fetchone()[0]
                     if n == 0:
                         raise ApiError(409, "至少保留一个启用的站房类型", "last_active")

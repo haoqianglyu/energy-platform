@@ -17,6 +17,7 @@ import { me } from '../src/admin/me.js'
 import Models from '../src/admin/views/Models.vue'
 import Projects from '../src/admin/views/Projects.vue'
 import ApplicationDrawer from '../src/admin/components/ApplicationDrawer.vue'
+import { errText, ApiError } from '../src/admin/api.js'
 
 const ST = [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active', project_count: 3, locked: true },
   { code: 'boiler', name: '锅炉房', sort: 40, status: 'disabled', project_count: 0, locked: false }]
@@ -80,5 +81,14 @@ describe('项目筛选', () => {
     const def = w.vm.$.setupState.facetDefs.find((d) => d.key === 'station_type')
     expect(def.opts.map((o) => [o.v, o.t, o.n])).toEqual([['air_compressor', '空压站', 1], ['boiler', '锅炉房（已停用）', 2]])
     expect(api.stationTypes).not.toHaveBeenCalled()
+  })
+})
+
+describe('站房类型报错文案', () => {
+  test('重复编码、锁定、最后一个启用不被代理商 / 报备单的关键词翻译误伤', () => {
+    expect(errText(new ApiError(409, 'station type code already exists', 'already_exists'))).toBe('站房类型编码已存在')
+    expect(errText(new ApiError(409, '站房类型 a50 已被项目或报备单引用，编码不能改，只能改名称、排序和停用', 'conflict'))).toMatch(/^站房类型 a50 已被/)
+    expect(errText(new ApiError(409, '至少保留一个启用的站房类型', 'last_active'))).toBe('至少保留一个启用的站房类型')
+    expect(errText(new ApiError(409, 'agent code already exists', 'already_exists'))).toBe('代理商编码已存在')
   })
 })

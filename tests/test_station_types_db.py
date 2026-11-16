@@ -85,6 +85,17 @@ class StationTypesDbTest(unittest.TestCase):
                             "('station_station_type_fk', 'project_application_station_type_fk')").fetchone()[0]
         self.assertEqual(n, 2)
         self.assertEqual(self.su.execute("SELECT count(*) FROM pg_constraint WHERE conname = 'project_application_type_chk'").fetchone()[0], 0)
+        # 未被引用的种子改了编码后再跑迁移：不按旧编码补回来
+        free = self.su.execute("SELECT code FROM station_type t WHERE code IN ('chiller', 'other') AND NOT EXISTS "
+                               "(SELECT 1 FROM station s WHERE s.station_type = t.code) AND NOT EXISTS "
+                               "(SELECT 1 FROM project_application p WHERE p.station_type = t.code) ORDER BY code LIMIT 1").fetchone()
+        self.assertIsNotNone(free, "临时库里没有未被引用的种子类型")
+        self.su.execute("UPDATE station_type SET code = 'zz_p7_renamed' WHERE code = %s", (free[0],))
+        try:
+            self.su.execute(sql)
+            self.assertIsNone(self.su.execute("SELECT 1 FROM station_type WHERE code = %s", (free[0],)).fetchone())
+        finally:
+            self.su.execute("UPDATE station_type SET code = %s WHERE code = 'zz_p7_renamed'", (free[0],))
         seeds = dict(self.su.execute("SELECT code, name FROM station_type WHERE code IN ('air_compressor', 'chiller', 'other')").fetchall())
         self.assertEqual(seeds, {"air_compressor": "空压站", "chiller": "冷站", "other": "其他"})
 
