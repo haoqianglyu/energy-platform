@@ -29,3 +29,26 @@ export function brandDupHint(brands, names, exceptId = null) {
 /** 422 / 发布失败的 detail（「点表校验不通过：a；b」或数组）→ 问题清单 */
 export const splitProblems = (d) => (Array.isArray(d) ? d.map(String) : String(d || '').replace(/^点表校验不通过[:：]\s*/, '').split(/[；;]\s*/).filter(Boolean))
 export const hex = (n) => (n == null || n === '' ? '' : '0x' + Number(n).toString(16).toUpperCase().padStart(4, '0'))
+
+// 草稿内容的形状检查：后端不论校验过没过都保存草稿，详情页要能显示「格式有误」而不是 .map / .join 报错
+const isObj = (x) => x != null && typeof x === 'object' && !Array.isArray(x)
+const isPair = (x) => Array.isArray(x) && x.length === 2
+export function contentProblems(c) {
+  if (!isObj(c)) return ['点表内容要是一个 JSON 对象']
+  const out = []
+  if (c.polls != null && !Array.isArray(c.polls)) out.push('polls 要是数组')
+  else (c.polls || []).forEach((p, i) => { if (!isObj(p)) out.push(`polls[${i}] 要是对象`) })
+  if (c.points != null && !Array.isArray(c.points)) out.push('points 要是数组')
+  else (c.points || []).forEach((p, i) => {
+    if (!isObj(p)) return out.push(`points[${i}] 要是对象`)
+    if (p.range != null && !isPair(p.range)) out.push(`points[${i}]（${p.key ?? '?'}）的 range 要是 [下限, 上限]`)
+    if (p.convert != null && (!isObj(p.convert) || (p.convert.in != null && !isPair(p.convert.in)) || (p.convert.out != null && !isPair(p.convert.out)))) out.push(`points[${i}]（${p.key ?? '?'}）的 convert 格式不对`)
+  })
+  if (c.alarms != null && !Array.isArray(c.alarms)) out.push('alarms 要是数组')
+  else (c.alarms || []).forEach((a, i) => {
+    if (!isObj(a)) return out.push(`alarms[${i}] 要是对象`)
+    if (a.bounds != null && !isPair(a.bounds)) out.push(`alarms[${i}]（${a.code ?? '?'}）的 bounds 要是 [下限, 上限]`)
+  })
+  if (c.byte_order != null && typeof c.byte_order !== 'string' && !isObj(c.byte_order)) out.push('byte_order 格式不对')
+  return out
+}

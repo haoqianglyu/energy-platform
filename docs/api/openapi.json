@@ -4854,7 +4854,7 @@
     },
     "/api/admin/models/profiles/{profile_id}/publish": {
       "post": {
-        "description": "发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。\n发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。",
+        "description": "发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。\n发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。",
         "operationId": "profile_publish",
         "parameters": [
           {

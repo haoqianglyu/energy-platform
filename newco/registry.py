@@ -188,9 +188,10 @@ def import_models(c, templates: dict[str, dict]) -> dict:
                 out["variants"] += 1
             vid = v[0]
             content = json.dumps(template_content(td), ensure_ascii=False)
-            last = c.execute("SELECT content = %s::jsonb FROM model_profile WHERE variant_id = %s AND status = 'published' "
-                             "ORDER BY version DESC LIMIT 1", (content, vid)).fetchone()
-            if last and last[0]:
+            # 和这个用法发布过的任一版本（含已停用）相同就不再发：停用的版本重新部署不会复活
+            same = c.execute("SELECT 1 FROM model_profile WHERE variant_id = %s AND published_at IS NOT NULL "
+                             "AND content = %s::jsonb LIMIT 1", (vid, content)).fetchone()
+            if same:
                 out["unchanged"] += 1
                 continue
             c.execute("INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at, note) "

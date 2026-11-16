@@ -204,6 +204,7 @@ export function modelsApi(method, p, q, body, me) {
     if (x.status === 'retired') return err(409, '型号已停产，不能再加点表')
     const v = db.variants.find((y) => y.id === body.variant_id && y.model_id === x.id); if (!v) return err(400, 'variant_id: 不是本型号的用法')
     if (!body.content || typeof body.content !== 'object' || Array.isArray(body.content)) return err(422, 'content: 要是一个 JSON 对象')
+    if (body.content.transport != null && !['modbus', 'lorawan', 'miot'].includes(body.content.transport)) return err(422, `transport ${JSON.stringify(body.content.transport)} 不支持（modbus / lorawan / miot）`)
     const version = Math.max(0, ...db.profiles.filter((y) => y.variant_id === v.id).map((y) => y.version)) + 1
     const pr = { id: ++db.seq.profile, model_id: x.id, variant_id: v.id, version, transport: body.content.transport || 'modbus', content: body.content, content_hash: hash(body.content), status: 'draft', note: body.note || '', created_at: new Date().toISOString(), published_at: null }
     db.profiles.push(pr); return ok(profOut(pr), 201)

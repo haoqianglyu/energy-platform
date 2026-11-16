@@ -668,10 +668,10 @@ def _variant(c, model_id: int, vid: int, lock: bool = False) -> dict:
              openapi_extra=_doc(True))
 def variant_create(model_id: Annotated[int, Path(description="型号 id")], body: VariantBody, request: Request):
     """同一硬件的另一份点表（例如采集模块接压力 / 接温度、电表全点表 / 精简点表）。建好后在它下面导入点表草稿再发布。"""
-    if not VARIANT_RE.match(body.code):
-        raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
     with A.pool.connection() as c:
-        _scope(c, request, True)
+        _scope(c, request, True)   # 先鉴权：代理商传坏编码也是 403，不是 400
+        if not VARIANT_RE.match(body.code):
+            raise ApiError(400, "code: 小写字母开头，字母、数字、下划线，1–40 位", "bad_request")
         m = _model(c, model_id)
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加用法", "conflict")
@@ -719,6 +719,9 @@ def profile_create(model_id: Annotated[int, Path(description="型号 id")], body
         if m["status"] == "retired":
             raise ApiError(409, "型号已停产，不能再加点表版本", "conflict")
         content = registry.template_content(body.content)
+        tr = content.get("transport")
+        if tr is not None and tr not in registry.TRANSPORTS:   # 列上有 CHECK，撞上去是 500；这里先挡成 422
+            raise ApiError(422, f"transport {tr!r} 不支持（{' / '.join(registry.TRANSPORTS)}）", "validation_failed")
         with c.transaction():
             var = _variant(c, model_id, body.variant_id, lock=True)
             if var["status"] != "active":
@@ -755,17 +758,24 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
                           (to, P.user["id"], pid) if to == "published" else (to, pid))
                 audit(c, request, f"model.profile_{'publish' if to == 'published' else 'retire'}", "model_profile", pid,
                       {"model_id": r[1], "variant": r[11], "version": r[2], "content_hash": r[5]})
+                if to == "published":   # 草稿型号发布第一版点表即启用（同一事务、同样记审计），代理商才看得到
+                    act = c.execute("UPDATE device_model SET status = 'active', updated_at = now() "
+                                    "WHERE id = %s AND status = 'draft' RETURNING model_no", (r[1],)).fetchone()
+                    if act:
+                        audit(c, request, "model.update", "device_model", r[1],
+                              {"model_no": act[0], "before": {"status": "draft"}, "after": {"status": "active"},
+                               "reason": f"发布点表 {r[11]} v{r[2]}"})
         except pg_errors.CheckViolation as e:
             raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
         return _profile(_get_profile(c, pid))
 
 
 @router.post("/api/admin/models/profiles/{profile_id}/publish", tags=[T.MODELS], response_model=ProfileOut,
-             summary="发布点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是草稿")),
+             summary="发布点表版本", responses=_errs((400, "缺 confirm"), (404, "点表版本不存在"), (409, "不是草稿"), (422, "点表校验不通过")),
              openapi_extra=_doc(True))
 def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
     """发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。
-    发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。"""
+    发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。"""
     return _set_profile_status(profile_id, body, request, "published")
 
 

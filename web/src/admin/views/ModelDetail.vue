@@ -4,7 +4,7 @@
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2 } from '@lucide/vue'
+import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Trash2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems } from '../models.js'
 import { keyLabel } from '../pointKeys.js'
 
 const route = useRoute(), router = useRouter()
@@ -39,10 +39,12 @@ watch(vid, () => { if (!versions.value.some((p) => p.id === pid.value)) pid.valu
 watch(() => route.params.id, () => route.name === 'model' && load())
 load()
 
-const c = computed(() => prof.value?.content || {})
+// 内容形状不对（polls 不是数组、range 不是数组……）就不渲染表格，改成列出问题，免得整页报错
+const shapeErrs = computed(() => (prof.value ? contentProblems(prof.value.content) : []))
+const c = computed(() => (shapeErrs.value.length ? {} : prof.value?.content || {}))
 const isLora = computed(() => (prof.value?.transport || 'modbus') !== 'modbus')
 const fmtNum = (n) => (n == null ? '' : String(+(+n).toPrecision(6)))
-const scaleText = (p) => p.convert?.kind === 'ma_linear' ? `${p.convert.in?.join('–')} mA → ${p.convert.out?.join('–')}` : p.scale != null && p.scale !== 1 ? `× ${fmtNum(p.scale)}` : ''
+const scaleText = (p) => p.convert?.kind === 'ma_linear' ? `${Array.isArray(p.convert.in) ? p.convert.in.join('–') : '?'} mA → ${Array.isArray(p.convert.out) ? p.convert.out.join('–') : '?'}` : p.scale != null && p.scale !== 1 ? `× ${fmtNum(p.scale)}` : ''
 const pollText = computed(() => (c.value.polls || []).map((p) => `FC${String(p.fc).padStart(2, '0')} ${hex(p.start)} × ${p.count}${p.interval_s ? `，${p.interval_s} s` : ''}`))
 const byteOrder = computed(() => { const b = c.value.byte_order; return !b ? '' : typeof b === 'string' ? b : `字 ${b.word === 'big' ? '高前' : '低前'} / 字节 ${b.byte === 'big' ? '高前' : '低前'}` })
 const dur = (s) => (s == null ? '—' : s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`)
@@ -81,12 +83,13 @@ async function saveDraft() {
 // ---------- 发布 / 停用 ----------
 const act = reactive({ open: false, busy: false, kind: '', problems: [], err: '' })
 const ask = (kind) => Object.assign(act, { open: true, busy: false, kind, problems: [], err: '' })
+const ACT = { publish: ['发布', '已发布'], retire: ['停用', '已停用'], void: ['作废', '已作废'] }
 async function doAct() {
   act.busy = true; act.err = ''; act.problems = []
   const p = prof.value
   try {
-    if (act.kind === 'publish') await api.publishProfile(p.id); else await api.retireProfile(p.id)
-    act.open = false; toast.success(act.kind === 'publish' ? `v${p.version} 已发布` : `v${p.version} 已停用`); await load(true)
+    if (act.kind === 'publish') await api.publishProfile(p.id); else await api.retireProfile(p.id)   // 作废草稿 = 停用草稿
+    act.open = false; toast.success(`v${p.version} ${ACT[act.kind][1]}`); await load(true)
   } catch (e) { if (e.status === 422) act.problems = splitProblems(e.message); else act.err = errText(e) } finally { act.busy = false }
 }
 const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
@@ -157,7 +160,8 @@ const field = 'flex flex-col gap-1.5'
               <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
             </div>
             <div v-if="rw" class="flex gap-2">
-              <Button v-if="prof.status === 'draft'" :disabled="!!prof.errors?.length" data-testid="publish" @click="ask('publish')">发布</Button>
+              <Button v-if="prof.status === 'draft'" variant="outline" data-testid="void" @click="ask('void')"><Trash2 />作废草稿</Button>
+              <Button v-if="prof.status === 'draft'" :disabled="!!prof.errors?.length || !!shapeErrs.length" data-testid="publish" @click="ask('publish')">发布</Button>
               <Button v-else-if="prof.status === 'published'" variant="outline" data-testid="retire" @click="ask('retire')">停用</Button>
             </div>
           </div>
@@ -168,8 +172,13 @@ const field = 'flex flex-col gap-1.5'
             <p class="mt-2 text-xs text-muted-foreground">草稿保存后内容不能再改：点「新建草稿」复制这一版，改好后发布新的那一版。</p>
           </div>
 
+          <div v-if="shapeErrs.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert" data-testid="content-shape-errors">
+            <p class="flex items-center gap-1.5 font-medium text-destructive"><CircleAlert class="size-4" />内容格式有误，点表和告警没法显示</p>
+            <ul class="mt-1.5 list-disc space-y-0.5 pl-5 font-mono text-xs text-foreground/80"><li v-for="e in shapeErrs" :key="e">{{ e }}</li></ul>
+          </div>
+
           <!-- 点表 -->
-          <section class="flex flex-col gap-2" aria-labelledby="pt-h">
+          <section v-if="!shapeErrs.length" class="flex flex-col gap-2" aria-labelledby="pt-h">
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <h4 id="pt-h" class="text-sm font-semibold">点表 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.points || []).length }} 个测点</span></h4>
               <p class="text-xs text-muted-foreground"><template v-if="pollText.length">轮询 {{ pollText.join('；') }}</template><template v-if="byteOrder">。{{ byteOrder }}</template><template v-if="c.decoder">{{ pollText.length ? '。' : '' }}解码器 <span class="font-mono">{{ c.decoder }}</span></template></p>
@@ -186,7 +195,7 @@ const field = 'flex flex-col gap-1.5'
                     <TableCell v-if="!isLora" class="font-mono text-xs">{{ p.type }}</TableCell>
                     <TableCell class="whitespace-nowrap text-xs tabular-nums">{{ scaleText(p) || '—' }}</TableCell>
                     <TableCell class="text-xs">{{ p.unit || '—' }}</TableCell>
-                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ p.range ? p.range.join(' – ') : '—' }}</TableCell>
+                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ Array.isArray(p.range) ? p.range.join(' – ') : '—' }}</TableCell>
                     <TableCell class="hidden whitespace-normal text-xs text-muted-foreground lg:table-cell">{{ p.note || '' }}</TableCell>
                   </TableRow>
                 </TableBody>
@@ -195,7 +204,7 @@ const field = 'flex flex-col gap-1.5'
           </section>
 
           <!-- 默认告警 -->
-          <section class="flex flex-col gap-2" aria-labelledby="al-h" data-testid="alarms">
+          <section v-if="!shapeErrs.length" class="flex flex-col gap-2" aria-labelledby="al-h" data-testid="alarms">
             <h4 id="al-h" class="text-sm font-semibold">默认告警 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.alarms || []).length }} 条</span></h4>
             <p v-if="!(c.alarms || []).length" class="text-sm text-muted-foreground">这一版没有带默认告警。项目里可以另配规则。</p>
             <div v-else class="overflow-x-auto rounded-lg border">
@@ -207,7 +216,7 @@ const field = 'flex flex-col gap-1.5'
                     <TableCell class="whitespace-nowrap text-xs tabular-nums"><span class="font-mono">{{ a.key }} {{ a.op }} {{ a.threshold }}</span><div class="text-muted-foreground">持续 {{ dur(a.min_duration_s) }}</div></TableCell>
                     <TableCell class="whitespace-nowrap text-xs tabular-nums"><template v-if="a.clear != null"><span class="font-mono">回到 {{ a.clear }}</span><div class="text-muted-foreground">持续 {{ dur(a.clear_after_s) }}</div></template><span v-else class="text-muted-foreground">—</span></TableCell>
                     <TableCell><span class="ac-badge" :data-ac="SEVERITY[a.severity]?.[1] || 'none'">{{ SEVERITY[a.severity]?.[0] || a.severity }}</span></TableCell>
-                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ a.bounds ? a.bounds.join(' – ') : '不可调' }}</TableCell>
+                    <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ Array.isArray(a.bounds) ? a.bounds.join(' – ') : '不可调' }}</TableCell>
                   </TableRow>
                 </TableBody>
               </Table>
@@ -258,8 +267,8 @@ const field = 'flex flex-col gap-1.5'
     <Dialog :open="act.open" :modal="false" @update:open="(o) => !act.busy && (act.open = o)">
       <DialogContent class="sm:max-w-md" data-testid="act-dialog">
         <DialogHeader>
-          <DialogTitle>{{ act.kind === 'publish' ? `发布 v${prof?.version}？` : `停用 v${prof?.version}？` }}</DialogTitle>
-          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。型号是草稿的话会一起启用。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
+          <DialogTitle>{{ ACT[act.kind]?.[0] }} v{{ prof?.version }}？</DialogTitle>
+          <DialogDescription>{{ act.kind === 'publish' ? '发布后内容不能再改，新录入的设备可以选这一版。型号是草稿的话会一起启用。' : act.kind === 'void' ? '作废后这一版不能再发布，版本号不回收。要改内容请另建草稿。' : '停用后新设备不能再选这一版，已经在用的设备不受影响。' }}</DialogDescription>
         </DialogHeader>
         <div v-if="act.problems.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm" role="alert" data-testid="publish-problems">
           <p class="font-medium text-destructive">校验没通过，没有发布：</p>
@@ -267,7 +276,7 @@ const field = 'flex flex-col gap-1.5'
         </div>
         <p v-if="act.err" class="text-sm text-destructive" role="alert">{{ act.err }}</p>
         <DialogFooter><Button variant="outline" @click="act.open = false">{{ act.problems.length ? '关闭' : '取消' }}</Button>
-          <Button v-if="!act.problems.length" :variant="act.kind === 'retire' ? 'destructive' : 'default'" :disabled="act.busy" data-testid="act-confirm" @click="doAct">{{ act.busy ? '处理中…' : act.kind === 'publish' ? '发布' : '停用' }}</Button></DialogFooter>
+          <Button v-if="!act.problems.length" :variant="act.kind === 'publish' ? 'default' : 'destructive'" :disabled="act.busy" data-testid="act-confirm" @click="doAct">{{ act.busy ? '处理中…' : ACT[act.kind]?.[0] }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>
