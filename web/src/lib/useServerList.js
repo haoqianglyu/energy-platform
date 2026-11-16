@@ -219,7 +219,7 @@ export function useServerList(opts) {
   return reactive({
     items, total, totalCapped, facets, loading, loaded, error, page, pages, pageSize, hasPrev, hasNext,
     filters, sort, anchor, atLatest, ascending, selected, mode, ready,
-    next, prev, first, last, goto, setPageSize, reload: load, jumpTo, latest, oldest, setQuery,
+    next, prev, first, last, goto, setPageSize, reload: () => { needFirst = true; return load() }, jumpTo, latest, oldest, setQuery,
     get initial() { return loading.value && !loaded.value },
   })
 }

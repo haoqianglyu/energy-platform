@@ -77,6 +77,8 @@ const toggle = (id) => (sel.has(id) ? sel.delete(id) : sel.add(id))
 const allOn = computed(() => !!rows.value?.length && rows.value.every((a) => sel.has(a.id)))
 const toggleAll = () => (allOn.value ? sel.clear() : rows.value.forEach((a) => sel.add(a.id)))
 const bd = reactive({ open: false, kind: 'allocate', agent: null, busy: false, err: '' })
+// 批量分配框单独一组选项：保留已选的 bd.agent（不随筛选栏搜索结果变）
+const bdOpts = ag.options(computed(() => bd.agent), (a) => ({ value: a.id, label: a.name }), (a) => !a.is_direct && a.status === 'active')
 const eligible = computed(() => selRows.value.filter((a) => a.status === (bd.kind === 'allocate' ? 'in_stock' : 'allocated')))
 const openBatch = (kind) => Object.assign(bd, { open: true, kind, agent: null, busy: false, err: '' })
 async function doBatch() {
@@ -238,7 +240,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <DialogDescription>{{ bd.kind === 'allocate' ? '分配后代理商才能把这些设备配进自己的项目。' : '收回后设备回到平台库。已装进项目的要先移出。' }}</DialogDescription></DialogHeader>
         <p class="text-sm">将处理 <b class="tabular-nums" data-testid="batch-n">{{ eligible.length }}</b> 台<template v-if="eligible.length < sel.size">；另有 {{ sel.size - eligible.length }} 台不是「{{ bd.kind === 'allocate' ? '在库' : '已分配' }}」，会跳过</template>。</p>
         <div v-if="bd.kind === 'allocate'" :class="field"><label :class="label" for="bd-agent">代理商</label>
-          <Combobox id="bd-agent" v-model="bd.agent" :options="agentOpts.filter((o) => !o.hint)" placeholder="选择代理商" search-placeholder="搜索代理商…" data-testid="bd-agent" @search="ag.search" /></div>
+          <Combobox id="bd-agent" v-model="bd.agent" :options="bdOpts" placeholder="选择代理商" search-placeholder="搜索代理商…" data-testid="bd-agent" @search="ag.search" /></div>
         <p v-if="bd.err" class="text-sm text-destructive" role="alert">{{ bd.err }}</p>
         <DialogFooter><Button variant="outline" @click="bd.open = false">取消</Button>
           <Button :disabled="!eligible.length || (bd.kind === 'allocate' && bd.agent == null) || bd.busy" data-testid="bd-confirm" @click="doBatch">{{ bd.busy ? '提交中…' : bd.kind === 'allocate' ? `分配 ${eligible.length} 台` : `收回 ${eligible.length} 台` }}</Button></DialogFooter>
