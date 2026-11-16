@@ -1,7 +1,7 @@
 <script setup>
 // 总览告警表（@tanstack/vue-table v9 + shadcn Table）：搜索、级别 / 状态筛选、时间 / 级别 / 持续排序、分页；
 // 未确认的可就地确认，也可勾选后批量确认（父组件传 bulkAck：逐条确认、结束后刷新一次，返回失败的 id）
-import { ref, computed, h, watch } from 'vue'
+import { ref, computed, h, watch, nextTick } from 'vue'
 import { FlexRender, useTable } from '@tanstack/vue-table'
 import { Search, CirclePlus, X, TriangleAlert, Info, CircleAlert, Check, ChevronLeft, ChevronRight, ArrowUp, ArrowDown, ChevronsUpDown, Minus } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -118,11 +118,28 @@ async function ackSelected() {
     table.setRowSelection(Object.fromEntries([...failed].map((id) => [id, true])))
   } finally { busy.value = false }
 }
-const WIDTH = { sel: 'w-[36px]', time: 'w-[120px] max-[900px]:w-[96px]', sev: 'w-[84px]', dev: 'w-[150px] max-[900px]:hidden', site: 'w-[110px] max-[900px]:hidden', dur: 'w-[110px] max-[900px]:hidden', status: 'w-[150px] max-[900px]:w-[96px]', act: 'w-[72px]' }
-// 窄屏（Fable 关口 A ④）：< 900 藏「设备 / 测点」「持续」两列，状态和「确认」始终可见；< 600 改卡片
-const HIDE = { dev: 'max-[900px]:hidden', dur: 'max-[900px]:hidden', site: 'max-[900px]:hidden' }
+// table-fixed 列宽；「告警」列吃剩余宽度。按表格容器宽度（@container，不看视口）收列：卡片窄于 860 藏「设备 / 测点」「持续」「站点」，
+// 时间 / 状态收窄；「确认」列 sticky 贴右（.kd-sticky-end 带底色），极窄时横向滚动只兜底、确认始终可见。< 600 视口改卡片
+const WIDTH = { sel: 'w-[40px]', time: 'w-[112px] @max-[860px]:w-[96px]', sev: 'w-[76px]', dev: 'w-[150px]', site: 'w-[110px]', dur: 'w-[80px]', status: 'w-[136px] @max-[860px]:w-[104px]', act: 'w-[72px]' }
+const HIDE = { dev: '@max-[860px]:hidden', dur: '@max-[860px]:hidden', site: '@max-[860px]:hidden', act: 'kd-sticky-end' }
 const rowCls = (row) => [row.original.acked && 'text-muted-foreground', props.clickable && 'cursor-pointer', props.clickable && String(row.original.id) === String(props.selectedId) && 'bg-muted/70 hover:bg-muted/70']
 const pick = (row) => props.clickable && emit('select', row.original)
+// ↑↓：焦点在列表行上时切换上一条 / 下一条（选中 + 焦点跟过去）；到本页头尾自动翻页
+function step(e, d) {
+  if (!props.clickable) return
+  e.preventDefault()
+  const rows = table.getRowModel().rows
+  let i = rows.findIndex((r) => String(r.original.id) === String(props.selectedId))
+  if (i < 0) i = rows.findIndex((r) => r.id === e.currentTarget?.dataset.rowId)
+  let j = i + d
+  if (j < 0 && table.getCanPreviousPage()) { table.previousPage(); j = table.getRowModel().rows.length - 1 }
+  else if (j >= rows.length && table.getCanNextPage()) { table.nextPage(); j = 0 }
+  const next = table.getRowModel().rows[Math.max(0, Math.min(j, table.getRowModel().rows.length - 1))]
+  if (!next) return
+  emit('select', next.original)
+  const box = e.currentTarget?.closest('[data-alarm-rows]')
+  nextTick(() => box?.querySelector(`[data-row-id="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: false }))
+}
 const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id)
 </script>
 
@@ -151,20 +168,21 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
       <span v-if="failN" class="ml-auto text-[13px] text-destructive" role="status">{{ failN }} 条确认失败，已保留选中</span>
       <Button v-if="selected.length && bulkAck" size="sm" :class="!failN && 'ml-auto'" :disabled="busy" @click="ackSelected"><Check />{{ (ackBusy ?? busy) ? '确认中…' : `确认所选 ${selected.length} 条` }}</Button>
     </div>
-    <!-- 窄屏：表格在卡片内横向滚动（Table 自带 overflow-auto 容器），不撑破卡片 -->
-    <div class="overflow-hidden rounded-lg border max-[600px]:hidden">
-      <Table class="min-w-[880px] max-[900px]:min-w-0">
+    <!-- @container：列按卡片宽度收；Table 自带 overflow-auto 容器只做极窄时的兜底横滚 -->
+    <div class="@container overflow-hidden rounded-lg border max-[600px]:hidden">
+      <Table class="table-fixed min-w-[520px]">
         <TableHeader>
           <TableRow v-for="hg in table.getHeaderGroups()" :key="hg.id">
-            <TableHead v-for="header in hg.headers" :key="header.id" :class="['h-10 text-[13px] text-muted-foreground', WIDTH[header.column.id]]">
+            <TableHead v-for="header in hg.headers" :key="header.id" :class="['h-10 text-[13px] text-muted-foreground', WIDTH[header.column.id], HIDE[header.column.id]]">
               <FlexRender v-if="!header.isPlaceholder" :header="header" />
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody data-alarm-rows>
           <template v-if="table.getRowModel().rows.length">
             <TableRow v-for="row in table.getRowModel().rows" :key="row.id" :data-state="row.getIsSelected() ? 'selected' : undefined" :class="rowCls(row)"
-                      :tabindex="clickable ? 0 : undefined" :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)">
+                      :data-row-id="row.id"
+                      :tabindex="clickable ? 0 : undefined" :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)" @keydown.up="step($event, -1)" @keydown.down="step($event, 1)">
               <TableCell v-for="cell in row.getVisibleCells()" :key="cell.id" :class="['h-11 py-1.5 text-[13px]', HIDE[cell.column.id]]"><FlexRender :cell="cell" /></TableCell>
             </TableRow>
           </template>
@@ -175,8 +193,9 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
       </Table>
     </div>
     <!-- < 600：卡片（标题 / 说明、时间 · 级别 · 设备、状态 + 确认），不横向裁切 -->
-    <ul class="hidden divide-y rounded-lg border max-[600px]:block">
-      <li v-for="row in table.getRowModel().rows" :key="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="rowCls(row)" :tabindex="clickable ? 0 : undefined" @click="pick(row)" @keydown.enter="pick(row)">
+    <ul data-alarm-rows class="hidden divide-y rounded-lg border max-[600px]:block">
+      <li v-for="row in table.getRowModel().rows" :key="row.id" :data-row-id="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="rowCls(row)" :tabindex="clickable ? 0 : undefined"
+          :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)" @keydown.up="step($event, -1)" @keydown.down="step($event, 1)">
         <FlexRender :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
         <div class="min-w-0 flex-1">
           <FlexRender :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />

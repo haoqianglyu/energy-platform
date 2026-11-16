@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
 <template>
   <Planned v-if="enabled === false" />
   <div v-else class="rpt ui-scope grid grid-cols-[220px_minmax(0,1fr)] items-start gap-6 px-6 pb-8 text-foreground max-[900px]:grid-cols-1 max-[900px]:px-3 max-[900px]:pb-6" :aria-busy="!daily && !err">
-    <aside class="rpt-aside min-w-0">
+    <aside class="rpt-aside kd-sticky-aside min-w-0" data-stack="900">
       <Tabs model-value="daily" class="mb-1.5">
         <TabsList class="grid w-full grid-cols-[auto_auto_1fr]">
           <TabsTrigger value="daily" class="text-xs">日报</TabsTrigger>
