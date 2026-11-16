@@ -4,10 +4,10 @@
 """
 import os
 import unittest
-
-from psycopg.types.json import Jsonb
 import uuid
 from pathlib import Path
+
+from psycopg.types.json import Jsonb
 
 from newco import api  # noqa: F401  先加载 api（api_admin_devcfg 由它挂载）
 from newco import pointmap, registry, siteconf

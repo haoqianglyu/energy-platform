@@ -265,7 +265,8 @@ def _profile_for(c, template: str, tds: dict, publish_missing: bool) -> tuple[in
         # 按内容钉版本（不取最新）：YAML 改回旧内容、或界面上另发了新版本时，仍钉到与 YAML 等价的那一版
         want = json.loads(json.dumps(template_content(tds[template]), default=str))
         for pid, content in c.execute("SELECT p.id, p.content FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
-                                      "WHERE v.source_template = %s AND p.status = 'published' ORDER BY p.version DESC",
+                                      "WHERE v.source_template = %s AND p.status <> 'draft' "   # 已停用的在用版本也认（Fable 复审）
+                                      "ORDER BY (p.status = 'published') DESC, p.version DESC",
                                       (template,)).fetchall():
             if content == want:
                 return pid, None
