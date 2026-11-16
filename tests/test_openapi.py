@@ -120,6 +120,21 @@ def missing_items(op: dict, spec: dict) -> list[str]:
     return miss
 
 
+# 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
+# 字典类接口（不分页，§3.7）登记在这里。P2 起各段改造的接口按此执行。
+PAGINATION_EXEMPT = frozenset()
+
+
+def pagination_missing(op: dict, spec: dict) -> bool:
+    responses = op.get("responses", {})
+    ok = next((responses[c] for c in sorted(responses) if c.startswith("2")), None)
+    sch = _resolve(spec, (ok or {}).get("content", {}).get("application/json", {}).get("schema")) or {}
+    if "items" not in (sch.get("properties") or {}):
+        return False
+    names = {p.get("name") for p in op.get("parameters", [])}
+    return "page_size" not in names or not names & {"page", "cursor"}
+
+
 class OpenAPISnapshot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -145,6 +160,22 @@ class OpenAPISnapshot(unittest.TestCase):
         self.assertEqual(dict(Counter(op["tags"][0] for _, _, op in ops)), EXPECTED_TAG_COUNTS)
         grouped = [t for g in self.spec["x-tagGroups"] for t in g["tags"]]
         self.assertEqual(sorted(grouped), sorted(apidoc.TAGS), "每个分组恰好属于一个大组")
+
+    def test_list_endpoints_declare_pagination(self):
+        bad = sorted(op["operationId"] for _, m, op in _ops(self.spec)
+                     if m == "get" and op["operationId"] not in PAGINATION_EXEMPT and pagination_missing(op, self.spec))
+        self.assertEqual(bad, [], "返回 items 的列表接口要声明 page_size 和 page / cursor（列表分页规范 §6），字典类登记豁免")
+        ids = {op["operationId"] for _, _, op in _ops(self.spec)}
+        self.assertEqual(sorted(PAGINATION_EXEMPT - ids), [], "分页豁免清单里有不存在的接口")
+
+    def test_pagination_rule_selftest(self):
+        resp = {"200": {"content": {"application/json": {"schema": {"type": "object", "properties": {"items": {}}}}}}}
+        p = lambda *n: [{"name": x} for x in n]   # noqa: E731
+        self.assertTrue(pagination_missing({"responses": resp, "parameters": p("limit", "offset")}, {}))
+        self.assertTrue(pagination_missing({"responses": resp, "parameters": p("page")}, {}))
+        self.assertFalse(pagination_missing({"responses": resp, "parameters": p("page", "page_size")}, {}))
+        self.assertFalse(pagination_missing({"responses": resp, "parameters": p("cursor", "page_size")}, {}))
+        self.assertFalse(pagination_missing({"responses": {"200": {}}, "parameters": []}, {}))
 
     def test_operation_id_is_function_name_and_unique(self):
         ids = [op["operationId"] for _, _, op in _ops(self.spec)]

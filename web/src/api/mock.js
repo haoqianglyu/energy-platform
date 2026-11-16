@@ -923,3 +923,4 @@ function seg17Api(method, p, q, body, me, platform, mine) {
   }
   return null
 }
+export { mockList, MockListError } from '../lib/listing.js'   // 模拟数据公共函数（列表分页规范 §7.3）

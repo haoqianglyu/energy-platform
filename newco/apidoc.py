@@ -80,6 +80,20 @@ GUIDE = """\
 
 平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。
 
+## 分页约定
+
+列表接口分两种分页，参数名统一（列表分页规范 §3）：
+
+- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；
+  超过最后一页返回空 `items` 和正确的 `total`。
+- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；
+  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。
+  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。
+- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。
+- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。
+- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；
+  `page` / `page_size` 越界是 422。
+
 ## 错误格式
 
 所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），

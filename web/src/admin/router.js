@@ -48,6 +48,8 @@ export const router = createRouter({
       { path: 'registry/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '设备详情', cap: 'registry', nav: NAV.find((n) => n.name === 'registry') } },
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },
+    // 列表分页 P1 演示页：只在开发构建注册（生产构建整段被摇掉）
+    ...(import.meta.env.DEV ? [{ path: '/dev/pager', name: 'dev-pager', component: () => import('./views/DevPager.vue'), meta: { title: '分页条演示', public: true, bare: true } }] : []),
     { path: '/:p(.*)*', redirect: '/' },
   ],
 })
