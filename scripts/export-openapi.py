@@ -24,8 +24,8 @@ SNAPSHOT = ROOT / "docs" / "api" / "openapi.json"
 
 def render(audience: str = "internal") -> str:
     from newco import apidoc
-    from newco.api import app
-    spec = apidoc.build_openapi(app, audience)
+    from newco.api import PUBLIC_PATHS, app
+    spec = apidoc.build_openapi(app, audience, public_paths=PUBLIC_PATHS)
     return json.dumps(spec, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
 
 
@@ -44,7 +44,7 @@ def main(argv=None) -> int:
             return 0
         diff = difflib.unified_diff(old.splitlines(), text.splitlines(), "快照", "代码生成", lineterm="", n=2)
         sys.stdout.write("\n".join(list(diff)[:200]) + "\n")
-        print(f"::error::OpenAPI 快照与代码不一致。本地运行 python scripts/export-openapi.py，把 {SNAPSHOT.relative_to(ROOT)} 一起提交",
+        print(f"::error::OpenAPI 快照与代码不一致。本地运行 python scripts/export-openapi.py，把 {out} 一起提交",
               file=sys.stderr)
         return 1
     out.parent.mkdir(parents=True, exist_ok=True)

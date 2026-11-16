@@ -69,7 +69,7 @@ GUIDE = """\
 
 - 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。
 - 请求带 `Origin` 时必须同源或在白名单内，否则 403。
-- 演示账号 `demo-admin` 只读，所有写接口一律 403。
+- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。
 
 ## 对象不存在时的状态码
 
@@ -89,8 +89,23 @@ def operation_id(route) -> str:
     return route.name
 
 
-def build_openapi(app, audience: str = "internal") -> dict:
-    """从 app 的路由生成 OpenAPI 文档。结果只取决于代码，不连数据库、不读环境，连续两次生成逐字节相同。"""
+def _refs(node, out: set[str]) -> None:
+    if isinstance(node, dict):
+        r = node.get("$ref")
+        if isinstance(r, str) and r.startswith("#/components/schemas/"):
+            out.add(r.rsplit("/", 1)[1])
+        for v in node.values():
+            _refs(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            _refs(v, out)
+
+
+def build_openapi(app, audience: str = "internal", public_paths=frozenset()) -> dict:
+    """从 app 的路由生成 OpenAPI 文档。结果只取决于代码，不连数据库、不读环境，连续两次生成逐字节相同。
+
+    public_paths：不需要登录的路径（传 api.PUBLIC_PATHS），这些接口标 security: []。
+    """
     if audience not in AUDIENCES:
         raise ValueError(f"unknown audience {audience!r}, expected one of {AUDIENCES}")
     groups = [g for g in TAG_GROUPS if audience in g["audiences"]]
@@ -108,9 +123,27 @@ def build_openapi(app, audience: str = "internal") -> dict:
     for path, item in spec.get("paths", {}).items():
         ops = {m: op for m, op in item.items() if set(op.get("tags", [])) & keep}
         if ops:
+            if path in public_paths:
+                for op in ops.values():
+                    op["security"] = []
             paths[path] = ops
     spec["paths"] = paths
-    spec.setdefault("components", {})["securitySchemes"] = SESSION_SCHEME
+    # 只保留筛选后仍被引用到的模型（接入版不带内部模型）
+    schemas = spec.get("components", {}).get("schemas", {})
+    keep_s: set[str] = set()
+    _refs(paths, keep_s)
+    while True:
+        more: set[str] = set()
+        for name in keep_s:
+            _refs(schemas.get(name, {}), more)
+        if more <= keep_s:
+            break
+        keep_s |= more
+    comps = spec.setdefault("components", {})
+    comps["schemas"] = {k: v for k, v in schemas.items() if k in keep_s}
+    if not comps["schemas"]:
+        del comps["schemas"]
+    comps["securitySchemes"] = SESSION_SCHEME
     spec["security"] = [{"session": []}]
     spec["x-tagGroups"] = [{"name": g["name"], "tags": list(g["tags"])} for g in groups]
     return spec
@@ -140,6 +173,9 @@ def _ordered(roles) -> list[str]:
     return [r for r in authz.ROLE_ORDER if r in roles]
 
 
+_RO_NOTE = "只读账号（演示账号）不可调用"
+
+
 def _extra(kind: str, roles: list[str], text: str, **more) -> dict:
     return {"x-permission": {"kind": kind, "roles": roles, "text": text, **more}}
 
@@ -151,21 +187,30 @@ class _Perm:
             raise ValueError(f"unknown admin feature {feature!r}")
         caps = authz.ADMIN_CAPS[feature]
         roles = _ordered(r for r, c in caps.items() if c == "rw" or not write)
-        parts = [f"{ROLE_NAMES[r]}（{SCOPE_NAMES[r]}）" for r in roles]
+        # 范围与 authz.admin_scope 一致：account = 本人；其余按角色，且只在实际持有该角色的授权范围内
+        scope = (lambda r: "仅本人") if feature == "account" else (lambda r: SCOPE_NAMES[r])
+        parts = [f"{ROLE_NAMES[r]}（{scope(r)}）" for r in roles]
         text = ("可调用：" + "、".join(parts)) if parts else "可调用：无"
         if write:
-            text += "。只读账号（演示账号）不可调用"
+            text += "。" + _RO_NOTE
         return _extra("admin", roles, text + "。", feature=feature, write=write)
 
-    def station(self, roles=None) -> dict:
-        """看板站点接口：持有该站授权的角色；roles 缺省 = 所有角色。"""
+    def station(self, roles=None, write: bool = False) -> dict:
+        """看板站点接口：持有该站授权的角色；roles 缺省 = 所有角色。write = 非 GET（中间件对只读账号一律 403）。"""
         roles = _ordered(roles if roles is not None else authz.ROLE_ORDER)
         parts = [f"{ROLE_NAMES[r]}（{SCOPE_NAMES[r]}）" for r in roles]
-        return _extra("station", roles, "可调用：" + "、".join(parts) + "；只能访问自己有权限的站。")
+        text = "可调用：" + "、".join(parts) + "；只能访问自己有权限的站"
+        return _extra("station", roles, text + ("。" + _RO_NOTE if write else "") + "。", write=write)
 
-    def login(self) -> dict:
+    def platform(self, write: bool = False) -> dict:
+        """只限平台管理员（处理函数调 require_platform_admin 的接口，不按能力表）。"""
+        text = "可调用：平台管理员（全平台）" + ("。" + _RO_NOTE if write else "") + "。"
+        return _extra("platform", ["platform_admin"], text, write=write)
+
+    def login(self, write: bool = False) -> dict:
         """任何已登录账号。"""
-        return _extra("login", list(authz.ROLE_ORDER), "任何已登录账号。")
+        text = "任何已登录账号" + ("。" + _RO_NOTE if write else "") + "。"
+        return _extra("login", list(authz.ROLE_ORDER), text, write=write)
 
     def public(self) -> dict:
         """不需要登录。"""

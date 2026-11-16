@@ -35,6 +35,8 @@ user_reset_password station_access application_submit applications_list applicat
 application_approve application_reject projects_list project_detail project_change_agent project_retention
 licenses_list license_detail license_renew license_end_date devices_list gateways_list model_library audit_list
 """.split())
+# 豁免数上限：每段补完接口后把它调小到 len(EXEMPT)，防止新接口直接塞进清单（§8「只许变短」）
+MAX_EXEMPT = 62
 
 
 def _load_export():
@@ -48,12 +50,43 @@ def _ops(spec):
     return [(path, m, op) for path, item in spec["paths"].items() for m, op in item.items() if m in METHODS]
 
 
-def _has_example(schema_holder: dict) -> bool:
-    return bool(schema_holder.get("example") or schema_holder.get("examples")
-                or (schema_holder.get("schema") or {}).get("examples"))
+_MISSING = object()
 
 
-def missing_items(op: dict) -> list[str]:
+def _resolve(spec: dict, node):
+    """解析 #/components/schemas/X 引用；悬空引用返回 None。"""
+    seen = 0
+    while isinstance(node, dict) and "$ref" in node and seen < 20:
+        name = node["$ref"].rsplit("/", 1)[-1]
+        node = spec.get("components", {}).get("schemas", {}).get(name)
+        seen += 1
+    return node
+
+
+def _has_example(spec: dict, media: dict) -> bool:
+    """按键是否存在判断（false / 0 / [] 也是合法示例）。"""
+    if "example" in media or media.get("examples"):
+        return True
+    sch = _resolve(spec, media.get("schema")) or {}
+    return "example" in sch or bool(sch.get("examples"))
+
+
+def _schema_documented(spec: dict, schema) -> bool:
+    """对象：每个字段有说明；数组：元素合格；其他非空类型：本身有说明或类型。"""
+    sch = _resolve(spec, schema)
+    if not isinstance(sch, dict) or not sch:
+        return False
+    if sch.get("type") == "array":
+        return _schema_documented(spec, sch.get("items"))
+    if "properties" in sch:
+        return all((_resolve(spec, v) or {}).get("description") or v.get("description")
+                   for v in sch["properties"].values())
+    if "anyOf" in sch or "oneOf" in sch:
+        return all(_schema_documented(spec, x) for x in sch.get("anyOf", sch.get("oneOf")))
+    return "type" in sch
+
+
+def missing_items(op: dict, spec: dict) -> list[str]:
     """§5 的八项，返回缺的项名。"""
     miss = []
     s = op.get("summary") or ""
@@ -61,20 +94,23 @@ def missing_items(op: dict) -> list[str]:
         miss.append("摘要")
     if not (op.get("description") or "").strip():
         miss.append("说明")
-    if "x-permission" not in op:
+    if not ((op.get("x-permission") or {}).get("text") or "").strip():
         miss.append("权限")
-    if any(not p.get("description") for p in op.get("parameters", [])):
+    body = (op.get("requestBody") or {}).get("content", {}).get("application/json")
+    if any(not p.get("description") for p in op.get("parameters", [])) or (
+            body is not None and not _schema_documented(spec, body.get("schema"))):
         miss.append("参数")
     responses = op.get("responses", {})
     ok = next((responses[c] for c in sorted(responses) if c.startswith("2")), None)
-    content = (ok or {}).get("content", {}).get("application/json", {})
-    if not (content.get("schema") or {}).get("$ref") and not (content.get("schema") or {}).get("properties"):
+    media = (ok or {}).get("content", {}).get("application/json", {})
+    if not _schema_documented(spec, media.get("schema")):
         miss.append("响应")
-    if not _has_example(content):
+    if not _has_example(spec, media) or (body is not None and not _has_example(spec, body)):
         miss.append("示例")
-    if not any(c[0] in "45" for c in responses if c != "422"):
+    errs = [v for c, v in responses.items() if c[0] in "45" and c != "422"]
+    if not errs or any(not (v.get("description") or "").strip() for v in errs):
         miss.append("错误码")
-    if "x-rate-limit" not in op:
+    if not (isinstance(op.get("x-rate-limit"), str) and op["x-rate-limit"].strip()):
         miss.append("限流")
     return miss
 
@@ -108,8 +144,20 @@ class OpenAPISnapshot(unittest.TestCase):
     def test_operation_id_is_function_name_and_unique(self):
         ids = [op["operationId"] for _, _, op in _ops(self.spec)]
         self.assertEqual(len(ids), len(set(ids)))
-        names = {r.name for r in app.routes if getattr(r, "include_in_schema", False)}
-        self.assertEqual(set(ids), names)
+        # 逐接口对应：(路径, 方法) → 处理函数名
+        want = {(r.path, m.lower()): r.endpoint.__name__ for r in app.routes
+                if getattr(r, "include_in_schema", False) for m in getattr(r, "methods", ())}
+        got = {(p, m): op["operationId"] for p, m, op in _ops(self.spec)}
+        self.assertEqual(got, want)
+
+    def test_public_ops_have_no_security(self):
+        from newco.api import PUBLIC_PATHS
+        for p, m, op in _ops(self.spec):
+            if p in PUBLIC_PATHS:
+                self.assertEqual(op.get("security"), [], f"{m.upper()} {p} 不需要登录")
+            else:
+                self.assertNotIn("security", op, f"{m.upper()} {p} 应继承全局会话鉴权")
+        self.assertEqual(self.spec["security"], [{"session": []}])
 
     def test_security_scheme(self):
         self.assertEqual(self.spec["components"]["securitySchemes"]["session"]["in"], "cookie")
@@ -117,18 +165,63 @@ class OpenAPISnapshot(unittest.TestCase):
     def test_integrator_audience_has_no_internal_ops(self):
         spec = json.loads(self.export.render("integrator"))
         self.assertEqual(spec["paths"], {})
+        self.assertNotIn("schemas", spec["components"], "接入版不许带内部模型")
         self.assertEqual([g["name"] for g in spec["x-tagGroups"]], ["开放接口（预留）"])
 
     def test_required_items(self):
         bad = {op["operationId"]: missing_items(op) for _, _, op in _ops(self.spec)
-               if op["operationId"] not in EXEMPT and missing_items(op)}
+               if op["operationId"] not in EXEMPT and missing_items(op, self.spec)}
         self.assertEqual(bad, {}, "以下接口缺 §5 必填项（补全，不要加进豁免清单）")
 
     def test_exemptions_not_stale(self):
         ids = {op["operationId"]: op for _, _, op in _ops(self.spec)}
         self.assertEqual(EXEMPT - set(ids), set(), "豁免清单里有不存在的接口")
-        done = sorted(i for i in EXEMPT if not missing_items(ids[i]))
+        done = sorted(i for i in EXEMPT if not missing_items(ids[i], self.spec))
         self.assertEqual(done, [], "这些接口已写全，从豁免清单删掉")
+        self.assertLessEqual(len(EXEMPT), MAX_EXEMPT, "豁免清单只许变短")
+
+
+class MissingItemsChecker(unittest.TestCase):
+    """missing_items 自身的正反例（Codex 审查：空扩展字段、悬空引用、数组响应、假值示例）。"""
+    SPEC = {"components": {"schemas": {
+        "Out": {"type": "object", "properties": {"id": {"type": "integer", "description": "编号"}}, "examples": [{"id": 0}]},
+        "Body": {"type": "object", "properties": {"x": {"type": "string", "description": "说明"}}, "example": False},
+        "Bare": {"type": "object", "properties": {"x": {"type": "string"}}},
+    }}}
+    GOOD = {
+        "summary": "查询编号", "description": "返回编号。", "x-permission": {"text": "任何已登录账号。"},
+        "x-rate-limit": "无", "parameters": [{"name": "q", "description": "关键字"}],
+        "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Body"}}}},
+        "responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Out"}}}},
+                      "403": {"description": "无权限"}},
+    }
+
+    def _op(self, **kw):
+        import copy
+        op = copy.deepcopy(self.GOOD)
+        op.update(kw)
+        return op
+
+    def test_good(self):
+        self.assertEqual(missing_items(self.GOOD, self.SPEC), [])
+
+    def test_array_response_ok(self):
+        r = {"200": {"content": {"application/json": {"schema": {"type": "array", "items": {"$ref": "#/components/schemas/Out"}},
+                                                        "example": []}}}, "403": {"description": "无权限"}}
+        self.assertEqual(missing_items(self._op(responses=r), self.SPEC), [])
+
+    def test_empty_extensions(self):
+        m = missing_items(self._op(**{"x-permission": {}, "x-rate-limit": None}), self.SPEC)
+        self.assertIn("权限", m)
+        self.assertIn("限流", m)
+
+    def test_dangling_ref_and_bare_body(self):
+        r = {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Nope"}}}},
+             "400": {"description": ""}}
+        body = {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Bare"}}}}
+        m = missing_items(self._op(responses=r, requestBody=body), self.SPEC)
+        for item in ("响应", "参数", "错误码", "示例"):
+            self.assertIn(item, m)
 
 
 class BuiltinDocsClosed(unittest.TestCase):
@@ -150,6 +243,14 @@ class PermHelper(unittest.TestCase):
     def test_admin_read_includes_ro(self):
         x = apidoc.perm.admin("agents")["x-permission"]
         self.assertEqual(set(x["roles"]), set(authz.ADMIN_CAPS["agents"]))
+
+    def test_account_scope_is_self(self):
+        self.assertIn("仅本人", apidoc.perm.admin("account", write=True)["x-permission"]["text"])
+
+    def test_write_notes_readonly(self):
+        self.assertIn("只读账号", apidoc.perm.station(write=True)["x-permission"]["text"])
+        self.assertIn("只读账号", apidoc.perm.login(write=True)["x-permission"]["text"])
+        self.assertEqual(apidoc.perm.platform()["x-permission"]["roles"], ["platform_admin"])
 
     def test_station_roles(self):
         x = apidoc.perm.station(roles=authz.ACK_ROLES)["x-permission"]
