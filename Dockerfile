@@ -9,5 +9,5 @@ COPY newco ./newco
 COPY config ./config
 COPY tests ./tests
 # 非 root 运行；/data 给 collector 存会话状态（命名卷会继承这里的属主）
-RUN useradd -u 10001 -m app && mkdir -p /data && chown app:app /data
+RUN useradd -u 10001 -m app && mkdir -p /data /var/lib/newco/mqttauth && chown app:app /data /var/lib/newco/mqttauth
 USER app

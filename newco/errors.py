@@ -47,6 +47,8 @@ CODES: dict[str, tuple[int, str, str]] = {
     "station_type_disabled": (409, "报备选的站房类型已停用", "刷新后重选站房类型"),
     "last_active": (409, "要停用的是最后一个启用的站房类型", "先启用或新建另一个类型再停用"),
     "state_changed": (409, "对象已被别人处理（报备单已审核、密码被并发修改）", "刷新"),
+    "not_enabled": (409, "功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号）", "联系平台管理员开启后再试"),
+    "not_configured": (409, "服务端缺少必要配置（如 MQTT_PUBLIC_URL）", "联系平台管理员补配置"),
     "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权）", "—"),
     "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),

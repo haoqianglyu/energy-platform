@@ -20,7 +20,7 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 6,
-    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 3,
+    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 8,
     "型号库": 22, "设备库": 10, "操作日志": 2, "平台设置": 3,
 }
 
@@ -105,7 +105,9 @@ def missing_items(op: dict, spec: dict) -> list[str]:
         miss.append("参数")
     responses = op.get("responses", {})
     ok = next((responses[c] for c in sorted(responses) if c.startswith("2")), None)
-    media = (ok or {}).get("content", {}).get("application/json", {})
+    content = (ok or {}).get("content", {})
+    # 非 JSON 响应（如开通包 zip）：取声明的第一个媒体类型，同样要有说明和示例
+    media = content.get("application/json") or next(iter(content.values()), {})
     if not _schema_documented(spec, media.get("schema")):
         miss.append("响应")
     if not _has_example(spec, media) or (body is not None and not _has_example(spec, body)):
@@ -152,7 +154,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 100)
+        self.assertEqual(len(ops), 105)
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")

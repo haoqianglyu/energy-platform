@@ -56,6 +56,7 @@ services:
       - ./deploy/db/init/99k-admin-overview.sql:/docker-entrypoint-initdb.d/99k-admin-overview.sql:ro    # 运营概览每日快照 + 告警开始时间索引
       - ./deploy/db/init/99p-model-library.sql:/docker-entrypoint-initdb.d/99p-model-library.sql:ro    # 型号库（二期第 1 段）
       - ./deploy/db/init/99q-device-registry.sql:/docker-entrypoint-initdb.d/99q-device-registry.sql:ro    # 设备库（二期第 3 段）
+      - ./deploy/db/init/99r-gateway-config.sql:/docker-entrypoint-initdb.d/99r-gateway-config.sql:ro    # 网关登记 / 凭据（二期第 6 段）
       - ./deploy/db/init/99s-station-type.sql:/docker-entrypoint-initdb.d/99s-station-type.sql:ro    # 站房类型字典（列表分页 P7）
       - ./deploy/db/init/99t-list-indexes.sql:/docker-entrypoint-initdb.d/99t-list-indexes.sql:ro    # 列表分页索引（告警游标）
     shm_size: 256m
@@ -78,12 +79,14 @@ services:
       MQTT_UG65_LAB_01_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
       MQTT_GW_CHILLER_01_PASSWORD: ${MQTT_GW_CHILLER_01_PASSWORD:?}
       SITE_DOMAIN: ${SITE_DOMAIN:?}          # 8883 TLS 用 Caddy 为这个域名签的证书（entrypoint.sh）
+      MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}       # 1 = 合并 api 从库生成的网关账号 / ACL（共享卷 mqttauth，二期第 6 段）；缺省关
     entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
     # 8883 = MQTT over TLS，对外给边缘网关（树莓派）；1883 只在 compose 内网（不发布）
     ports: ["8883:8883"]
     volumes:
       - ./deploy/mosquitto:/mosquitto/config:ro
       - mqttdata:/mosquitto/data
+      - mqttauth:/mosquitto/gen:ro          # api 从库生成的 passwd / acl（MQTT_DB_AUTH=1 时合并）
       - caddydata:/caddydata:ro             # Caddy 的证书（只读）；续期后 entrypoint 的后台检查会重启 broker 换证书
     mem_limit: 64m
     logging: *logging
@@ -111,6 +114,10 @@ services:
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 年费许可总开关（newco/license.py）：0 = 只显示状态；1 = 已停的站 AI / 日报接口 402
+      MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}         # 1 = 网关账号由库生成（登记 / 生成账号后写共享卷 mqttauth）；0 = 不写卷、生成账号接口 409
+      MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
+    volumes:
+      - mqttauth:/var/lib/newco/mqttauth
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m
@@ -286,6 +293,7 @@ services:
     mem_limit: 80m
 
 volumes:
+  mqttauth:
   pgdata:
   mqttdata:
   caddydata:
