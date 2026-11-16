@@ -329,9 +329,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="flex items-center gap-1.5">
-          <Button type="button" variant="outline" size="sm" :aria-pressed="flowOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary" @click="flowOn = !flowOn"><Play />流光</Button>
-          <Button type="button" variant="outline" size="sm" :aria-pressed="doorOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary" @click="doorOn = !doorOn"><DoorOpen />开门</Button>
-          <Button type="button" variant="outline" size="sm" :aria-pressed="portsOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary" @click="portsOn = !portsOn"><Waypoints />接口点</Button>
+          <Button type="button" variant="outline" size="sm" :aria-pressed="flowOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary warm:aria-pressed:text-foreground" @click="flowOn = !flowOn"><Play />流光</Button>
+          <Button type="button" variant="outline" size="sm" :aria-pressed="doorOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary warm:aria-pressed:text-foreground" @click="doorOn = !doorOn"><DoorOpen />开门</Button>
+          <Button type="button" variant="outline" size="sm" :aria-pressed="portsOn" class="font-normal aria-pressed:border-primary/50 aria-pressed:bg-primary/5 warm:aria-pressed:bg-accent aria-pressed:text-primary warm:aria-pressed:text-foreground" @click="portsOn = !portsOn"><Waypoints />接口点</Button>
         </div>
         <div class="text-xs text-muted-foreground">尺寸 = 本体 宽 × 深 × 高 mm（附件另注）· ▲ 面数 / 预算：<span class="text-chart-4">小 ≤400</span> <span class="text-chart-1">中 ≤1500</span> <span class="text-chart-2">大 ≤3000</span></div>
         <div class="ml-auto text-xs tabular-nums text-muted-foreground">{{ stat }} · {{ fpsBox }}</div>
