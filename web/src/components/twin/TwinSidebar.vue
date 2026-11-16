@@ -264,7 +264,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
       <div>
         <div class="tws-name">{{ dev?.tag ? dev.tag + ' · ' : '' }}{{ dev?.name }}</div>
         <div class="tws-sub">{{ TYPE_NAME[dev?.type] || dev?.type }}{{ dev?.drive_name ? ' · ' + dev.drive_name : '' }}</div>
-        <div v-if="dev?.id" class="tws-sub tws-code">编码 <span class="tws-code-v" data-testid="tws-code">{{ dev.id }}</span><CopyCode :value="String(dev.id)" label="设备编码" /></div>
+        <div v-if="dev?.device" class="tws-sub tws-code">编码 <span class="tws-code-v" data-testid="tws-code">{{ dev.device }}</span><CopyCode :value="String(dev.device)" label="设备编码" /></div>
       </div>
       <button type="button" class="tws-close" aria-label="关闭详情" @click="emit('close')">✕</button>
     </header>

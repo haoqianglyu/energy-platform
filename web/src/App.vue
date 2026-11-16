@@ -5,6 +5,8 @@ import { user } from './auth.js'
 const AppHeader = defineAsyncComponent(() => import('./components/AppHeader.vue'))
 const LicenseBanner = defineAsyncComponent(() => import('./components/LicenseBanner.vue'))
 const MobileTabbar = defineAsyncComponent(() => import('./components/MobileTabbar.vue'))
+// 复制编码等提示（CopyCode 用 toast）：登录后才加载
+const Toaster = defineAsyncComponent(() => import('@/components/ui/sonner').then((m) => m.Toaster))
 // 只在登录后轮询；退出 / 会话失效时停掉并清空数据
 let store = null
 watch(user, async (u) => {
@@ -23,4 +25,5 @@ watch(user, async (u) => {
     <router-view />
     <MobileTabbar />
   </div>
+  <Toaster v-if="user" position="top-center" :duration="2500" rich-colors />
 </template>

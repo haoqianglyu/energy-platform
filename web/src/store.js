@@ -51,6 +51,11 @@ async function loadStations() {
   if (fromUrl) localStorage.setItem(STATION_KEY, String(fromUrl.id))
   const pick = fromUrl || list.find((s) => s.id === saved) || list.find((s) => s.id === stations.value.default_station_id) || list[0]
   stationId.value = pick ? pick.id : null
+  // 用完就从地址栏去掉，不然切到别的站再刷新又被拉回来（fable）；大屏页自己同步 station 参数，不动
+  if (want && !location.pathname.startsWith('/display')) {
+    const u = new URL(location.href); u.searchParams.delete('station')
+    history.replaceState(history.state, '', u.pathname + u.search + u.hash)
+  }
 }
 
 export function selectStation(id) {
