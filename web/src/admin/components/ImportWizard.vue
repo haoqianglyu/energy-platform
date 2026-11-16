@@ -7,7 +7,7 @@ import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { api, errText } from '../api.js'
-import { parseCsv, tableToRows, TEMPLATE_CSV, FIELD_NAME, MAX_IMPORT } from '../assets.js'
+import { parseCsv, tableToRows, fileLineMsg, TEMPLATE_CSV, FIELD_NAME, MAX_IMPORT } from '../assets.js'
 
 const open = defineModel('open', { type: Boolean })
 const props = defineProps({ cats: { type: Array, default: () => [] } })
@@ -17,8 +17,9 @@ watch(open, (v) => { if (v) { file.value = parsed.value = report.value = null; e
 const step = computed(() => (report.value && !report.value.errors.length ? 3 : report.value || parsed.value?.problems.length ? 2 : 1))
 async function readTable(f) {
   if (/\.csv$/i.test(f.name)) return parseCsv(await f.text())
-  const { default: readXlsx } = await import('read-excel-file/browser')
-  return readXlsx(f)
+  // v9 起默认导出返回全部工作表 [{ sheet, data }]；readSheet 只读第一个表，返回二维数组
+  const { readSheet } = await import('read-excel-file/browser')
+  return readSheet(f)
 }
 async function pick(e) {
   const f = e.target.files?.[0]; e.target.value = ''
@@ -38,6 +39,7 @@ const line = (r) => parsed.value?.lines[r - 1] ?? r + 1
 const raw = (e) => parsed.value?.rows[e.row - 1]?.[e.field] ?? ''
 function template() { const u = URL.createObjectURL(new Blob([TEMPLATE_CSV], { type: 'text/csv;charset=utf-8' })); Object.assign(document.createElement('a'), { href: u, download: '设备导入模板.csv' }).click(); setTimeout(() => URL.revokeObjectURL(u), 1000) }
 const STEPS = ['选择文件', '检查结果', '导入']
+const XLSX_TEMPLATE = `${import.meta.env.BASE_URL}templates/asset-import-template.xlsx`
 </script>
 
 <template>
@@ -54,7 +56,9 @@ const STEPS = ['选择文件', '检查结果', '导入']
         <input ref="input" type="file" accept=".xlsx,.csv" class="hidden" data-testid="import-file" @change="pick" />
         <Button variant="outline" :disabled="!!busy" @click="input.click()"><FileSpreadsheet />{{ file ? '重新选择文件' : '选择文件' }}</Button>
         <span v-if="file" class="min-w-0 truncate text-sm text-muted-foreground" data-testid="import-filename">{{ file.name }}</span>
-        <Button variant="link" size="sm" class="ml-auto" @click="template"><Download />下载模板（CSV）</Button>
+        <span class="ml-auto flex items-center gap-1 text-sm text-muted-foreground"><Download class="size-4" />下载模板
+          <Button as="a" variant="link" size="sm" class="h-auto px-1 text-primary" :href="XLSX_TEMPLATE" download="设备导入模板.xlsx" data-testid="tpl-xlsx">Excel</Button>
+          <Button variant="link" size="sm" class="h-auto px-1 text-primary" data-testid="tpl-csv" @click="template">CSV</Button></span>
       </div>
       <p v-if="busy" class="text-sm text-muted-foreground">{{ busy }}</p>
       <ul v-if="parsed?.problems.length" class="list-disc rounded-md border border-destructive/40 bg-destructive/10 py-2 pr-3 pl-7 text-sm text-destructive" role="alert" data-testid="import-problems"><li v-for="p in parsed.problems" :key="p">{{ p }}</li></ul>
@@ -64,9 +68,9 @@ const STEPS = ['选择文件', '检查结果', '导入']
           共 <b class="tabular-nums">{{ report.total }}</b> 行，<b class="tabular-nums">{{ report.valid }}</b> 行可以导入<template v-if="report.errors.length">，<b class="tabular-nums text-destructive" data-testid="import-bad">{{ report.total - report.valid }}</b> 行有问题。改好文件后重新选择</template>。
         </div>
         <div v-if="report.errors.length" class="max-h-64 overflow-auto rounded-lg border">
-          <table class="w-full text-sm" data-testid="import-errors">
-            <thead class="sticky top-0 bg-muted text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium">文件行</th><th class="px-3 py-2 font-medium">列</th><th class="px-3 py-2 font-medium">填的是</th><th class="px-3 py-2 font-medium">问题</th></tr></thead>
-            <tbody class="divide-y"><tr v-for="(e, i) in report.errors" :key="i"><td class="px-3 py-2 tabular-nums">{{ line(e.row) }}</td><td class="px-3 py-2 whitespace-nowrap">{{ FIELD_NAME[e.field] || e.field }}</td><td class="max-w-40 truncate px-3 py-2 font-mono text-xs">{{ raw(e) || '（空）' }}</td><td class="px-3 py-2">{{ e.message }}</td></tr></tbody>
+          <table class="w-full min-w-[34rem] text-sm" data-testid="import-errors">
+            <thead class="sticky top-0 bg-muted text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium whitespace-nowrap">文件行</th><th class="px-3 py-2 font-medium">列</th><th class="px-3 py-2 font-medium">填的是</th><th class="px-3 py-2 font-medium">问题</th></tr></thead>
+            <tbody class="divide-y"><tr v-for="(e, i) in report.errors" :key="i"><td class="px-3 py-2 tabular-nums">{{ line(e.row) }}</td><td class="px-3 py-2 whitespace-nowrap">{{ FIELD_NAME[e.field] || e.field }}</td><td class="max-w-40 truncate px-3 py-2 font-mono text-xs">{{ raw(e) || '（空）' }}</td><td class="px-3 py-2">{{ fileLineMsg(e.message, parsed?.lines) }}</td></tr></tbody>
           </table>
         </div>
       </div>

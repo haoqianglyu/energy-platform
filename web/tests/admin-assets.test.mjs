@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseCsv, tableToRows, cellText, runState, MAX_IMPORT } from '../src/admin/assets.js'
+import { fileLineMsg } from '../src/admin/assets.js'
 
 test('parseCsv：引号、逗号、换行、BOM、CRLF', () => {
   assert.deepEqual(parseCsv('﻿a,b\r\n"x,1","he said ""hi"""\r\n"多\n行",z'), [['a', 'b'], ['x,1', 'he said "hi"'], ['多\n行', 'z']])
@@ -28,4 +29,10 @@ test('cellText / runState', () => {
   assert.equal(cellText(' 2026.1.5 ', true), '2026-01-05')
   assert.equal(cellText(null), '')
   assert.deepEqual([runState({ online: true }), runState({ online: false }), runState({ online: null })], ['on', 'off', 'na'])
+})
+
+test('fileLineMsg：接口的数据行序号换成文件行号', () => {
+  assert.equal(fileLineMsg('SN 和第 3 行重复', [2, 3, 5, 6]), 'SN 和第 5 行重复')
+  assert.equal(fileLineMsg('和第 9 行 SN 重复', [2]), '和第 9 行 SN 重复')
+  assert.equal(fileLineMsg(null, [2]), '')
 })

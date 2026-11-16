@@ -81,5 +81,8 @@ export function tableToRows(table, cats = []) {
   return { rows, lines, problems }
 }
 
+/** 接口报错里的「第 N 行」是数据行序号（从 1 起），换成文件行号，和报告的「文件行」列对齐 */
+export const fileLineMsg = (msg, lines) => String(msg ?? '').replace(/第 ?(\d+) ?行/g, (x, n) => (lines?.[n - 1] ? `第 ${lines[n - 1]} 行` : x))
+
 /** 下载用的 CSV 模板（带 BOM，Excel 直接打开不乱码） */
 export const TEMPLATE_CSV = '﻿类别,品牌,型号,SN,出厂日期,质保到期,MAC,DevEUI,备注\n电表,正泰,DTSU666,2311050123,2026-09-01,2028-09-01,,,11 月到货\n'

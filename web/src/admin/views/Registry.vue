@@ -102,7 +102,8 @@ async function saveEntry() {
 }
 
 const imp = ref(false)
-function imported(bid) { f.batch_id = bid; loadCounts() }
+// 导入完只看这一批：清掉别的筛选（否则停在「在线」之类的筛选上会显示 0 台）
+function imported(bid) { Object.assign(f, { status: '', category: '', agent_id: null, q: '', batch_id: bid }); loadCounts() }
 const segBtn = (on) => ['h-8 shrink-0 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
 const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
 </script>
