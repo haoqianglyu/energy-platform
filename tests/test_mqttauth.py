@@ -335,9 +335,12 @@ class GatewayRegistryDbTest(unittest.TestCase):
         在库资产分配给直营而不是旧代理商。"""
         import psycopg
         aid = self.asset()
+        # 种子里 st-demo-02 本来就在直营下：先挂到一个临时普通代理商，再由 mover 移回直营
+        old_ag = self.q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-gw-ag-{uuid.uuid4().hex[:6]}", "网关并发测试代理")
         mover = psycopg.connect(DSN)
         res = {}
         try:
+            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (old_ag, self.sid))
             mover.execute("UPDATE station SET agent_id = NULL WHERE id = %s", (self.sid,))
             th = threading.Thread(target=lambda: res.update(r=self.req("platform-admin", "POST", "/api/admin/gateways",
                                                                         json={"station_id": self.sid, "asset_id": aid, "name": "并发"})))
@@ -348,7 +351,7 @@ class GatewayRegistryDbTest(unittest.TestCase):
             th.join(10)
             self.assertEqual(res["r"].status_code, 201, res["r"].text)
             direct = self.q("SELECT id FROM agent WHERE is_direct")
-            self.assertNotEqual(direct, self.agent)
+            self.assertNotEqual(direct, old_ag)
             self.assertEqual(self.q("SELECT status || '/' || coalesce(agent_id::text, '-') FROM device_asset WHERE id = %s", aid),
                              f"installed/{direct}")
         finally:

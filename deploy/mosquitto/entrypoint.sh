@@ -41,9 +41,13 @@ install_auth() {   # $1 = passwd 源，$2 = acl 源：两份都先落成临时�
   if [ -f "$MOSQ/acl" ]; then cp -p "$MOSQ/acl" "$MOSQ/.acl.old" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }; fi
   mv -f "$MOSQ/.acl.new" "$MOSQ/acl" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }
   if ! mv -f "$MOSQ/.passwd.new" "$MOSQ/passwd"; then
-    [ -f "$MOSQ/.acl.old" ] && mv -f "$MOSQ/.acl.old" "$MOSQ/acl"
-    rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.old"
-    echo "entrypoint: WARNING 改名 passwd 失败，acl 已回滚到旧版" >&2; return 1
+    rm -f "$MOSQ/.passwd.new"
+    if [ ! -f "$MOSQ/.acl.old" ] || mv -f "$MOSQ/.acl.old" "$MOSQ/acl"; then
+      echo "entrypoint: WARNING 改名 passwd 失败，acl 已回滚到旧版" >&2
+    else
+      echo "entrypoint: ERROR 改名 passwd 失败且 acl 回滚失败，旧 acl 留在 $MOSQ/.acl.old，磁盘上是新 acl + 旧 passwd（不发 SIGHUP，内存里仍是旧版）" >&2
+    fi
+    return 1
   fi
   rm -f "$MOSQ/.acl.old"
 }
