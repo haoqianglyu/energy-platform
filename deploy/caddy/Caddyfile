@@ -70,6 +70,8 @@
 		reverse_proxy api:8000
 	}
 	redir /go/dashboard https://{$SITE_DOMAIN}/ 302
+	@goDash path_regexp goDash ^/go/dashboard/(.*)$
+	redir @goDash https://{$SITE_DOMAIN}/{re.goDash.1} 302
 	handle /assets/* {
 		root * /srv/dist
 		@exists file

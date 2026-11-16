@@ -9,6 +9,9 @@ export const me = ref(null)
 export async function ensureMe(u) {
   if (!u) return (me.value = null)
   if (me.value && me.value.username === u.username) return me.value
+  // 本地开发 + 模拟数据：localStorage['newco.adminMockRole'] = 'viewer' 等 → 用 tests/admin-me-fixtures.mjs 的样例（截图各角色用）
+  const mockRole = import.meta.env.DEV && u.mock && localStorage.getItem('newco.adminMockRole')
+  if (mockRole) { const { fixtureMe } = await import('../../tests/admin-me-fixtures.mjs'); return (me.value = { ...fixtureMe(mockRole), username: u.username }) }
   try {
     const res = await fetch(BASE + '/admin/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     if (res.ok && (res.headers.get('content-type') || '').includes('json')) me.value = await res.json()

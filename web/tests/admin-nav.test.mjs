@@ -56,3 +56,8 @@ test('没有任何有效授权 → 无权限页', () => {
   assert.equal(can(null, 'projects'), false)
   assert.equal(roleLabel(null), '无有效授权')
 })
+
+test('第 17 段：三个占位菜单已有页面，平台设置不再带「保存设置」按钮', () => {
+  for (const n of ['models', 'logs', 'settings']) assert.ok(NAV.find((x) => x.name === n), n)
+  assert.ok(!NAV.some((x) => x.action === '保存设置'))
+})

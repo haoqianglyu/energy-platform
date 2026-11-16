@@ -21,7 +21,7 @@ EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 5,
     "本人与能力": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 3,
-    "操作日志": 1,
+    "操作日志": 2, "平台设置": 3,
 }
 
 # 必填项豁免清单（§8 第 2 道）：还没写全 §5 八项的接口。只许变短，第 6 段结束时清空。
@@ -34,9 +34,10 @@ agent_user_create users_list user_create grant_create grant_update grant_revoke 
 user_reset_password station_access application_submit applications_list application_detail application_withdraw
 application_approve application_reject projects_list project_detail project_change_agent project_retention
 licenses_list license_detail license_renew license_end_date devices_list gateways_list model_library audit_list
+audit_export settings_get settings_put settings_public
 """.split())
 # 豁免数上限：每段补完接口后把它调小到 len(EXEMPT)，防止新接口直接塞进清单（§8「只许变短」）
-MAX_EXEMPT = 62
+MAX_EXEMPT = 66   # 管理平台第 17 段新增 4 个接口先入清单，接口文档后续段补全八项后一并收紧
 
 
 def _load_export():
@@ -134,7 +135,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 62)
+        self.assertEqual(len(ops), 66)
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")

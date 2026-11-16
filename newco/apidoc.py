@@ -39,7 +39,8 @@ _TAGS: dict[str, tuple[str, str]] = {
     "PROJECTS":  ("项目", "项目列表与详情、更换代理商、数据保留天数"),
     "LICENSES":  ("年费许可", "年费许可状态、续费与到期日"),
     "DEVICES":   ("设备与网关", "设备台账、网关状态、模型库"),
-    "AUDIT":     ("操作日志", "审计记录查询"),
+    "AUDIT":     ("操作日志", "审计记录查询与导出"),
+    "SETTINGS":  ("平台设置", "服务联系方式与只读运行参数"),
 }
 
 T = SimpleNamespace(**{k: v[0] for k, v in _TAGS.items()})
@@ -51,7 +52,7 @@ AUDIENCES = ("internal", "integrator")
 TAG_GROUPS: list[dict] = [
     {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.AI],
      "audiences": ["internal"]},
-    {"name": "管理平台", "tags": [T.ADMIN_ME, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.AUDIT],
+    {"name": "管理平台", "tags": [T.ADMIN_ME, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.AUDIT, T.SETTINGS],
      "audiences": ["internal"]},
     {"name": "开放接口（预留）", "tags": [], "audiences": ["internal", "integrator"]},
 ]

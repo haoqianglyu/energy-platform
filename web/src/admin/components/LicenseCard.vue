@@ -11,6 +11,7 @@ import LicenseBadge from './LicenseBadge.vue'
 import ConfirmDanger from './ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
+import { support, loadSupport, supportLine } from '../support.js'
 import { daysText, addDays, plusYear, todayYmd, LIC_LABEL, licKey } from '../../license.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
@@ -21,6 +22,8 @@ const platformRw = computed(() => can('licenses', 'rw') && me.value?.caps?.licen
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.licenses?.scope))
 async function load() { err.value = ''; try { l.value = await api.projectLicense(props.project.id) } catch (e) { err.value = errText(e) } }
 watch(() => props.project.id, load, { immediate: true })
+loadSupport()
+const contact = computed(() => supportLine(support.value))
 const KIND = { paid: '付费', internal: '内部' }
 const rows = computed(() => {
   const x = l.value; if (!x) return []
@@ -70,7 +73,7 @@ const day = (t) => (t ? t.slice(0, 10) : '—')
           </li>
         </ol>
       </details>
-      <p v-if="!inner" class="text-xs text-muted-foreground">续费请联系服务商。到期前 30 天、7 天会在看板提醒管理员。</p>
+      <p v-if="!inner" class="text-xs text-muted-foreground">续费请联系服务商。<template v-if="contact"><span class="text-foreground" data-testid="lic-support">{{ contact }}</span>。</template>到期前 30 天、7 天会在看板提醒管理员。</p>
     </template>
 
     <ConfirmDanger v-if="l" :open="!!act" :expect="project.code" expect-label="站码" :busy="busy" :error="actErr" :blocked="!valid"

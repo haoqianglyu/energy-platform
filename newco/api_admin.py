@@ -41,18 +41,22 @@ GET    /api/stations/{站码或 id}/access          谁能看这个站的数据�
 """
 from __future__ import annotations
 
+import csv
+import io
+import json
 import re
 from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from .apidoc import T
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
 from . import auth, authz, dedup, license
+from . import audit as audit_labels
 from .audit import audit
 
 router = APIRouter()
@@ -350,6 +354,46 @@ def _like(prefixes) -> list[str]:
     return [p + "%" for p in prefixes]
 
 
+# 操作日志页的「类别」筛选（第 17 段）：类别 → 动作前缀，服务端固定；未知类别 400。客户侧下拉只给 CUSTOMER_CATEGORIES。
+AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
+                    "agent": ("agent.",), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
+                    "settings": ("settings.",), "audit": ("audit.",)}
+CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "license")
+
+
+def _esc_like(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+AUDIT_FAIL_RESULTS = ("failed", "denied")   # 「失败」= 库里的 failed + denied（99d 的 CHECK）
+
+
+def audit_filters(conds: list, args: dict, customer: bool, *, category: str | None, result: str | None, actor: str | None,
+                  full_sql: str | None = None) -> None:
+    """类别 / 结果 / 操作人三个筛选（纯逻辑，单测直接测）：只往 conds 里追加 AND 条件，不会放宽范围。
+    full_sql：按行判定「这一行是否按平台 / 代理商侧完整展示」的 SQL（混合角色用，见 audit_full_view）。"""
+    if category:
+        if category not in AUDIT_CATEGORIES:
+            raise HTTPException(400, f"category: 未知类别 {category}")
+        args["cat_like"] = _like(AUDIT_CATEGORIES[category])
+        conds.append("l.action LIKE ANY(%(cat_like)s)")
+    if result:
+        if result not in ("ok", "fail"):
+            raise HTTPException(400, "result: 只能是 ok 或 fail")
+        if result == "ok":
+            conds.append("l.result = 'ok'")
+        else:
+            args["fail_results"] = list(AUDIT_FAIL_RESULTS)
+            conds.append("l.result = ANY(%(fail_results)s)")
+    if actor and actor.strip():
+        args["actor_like"] = "%" + _esc_like(actor.strip().lower()) + "%"
+        conds.append("lower(l.actor_login) LIKE %(actor_like)s")
+        if customer:   # 客户侧看到的平台操作人是「刻度云平台运维」，不能靠搜登录名反推出真实账号
+            conds.append("l.actor_role <> 'platform_admin'")
+        elif full_sql and full_sql != "TRUE":   # 混合角色：按客户侧展示的那些行同样不许按平台操作人登录名命中
+            conds.append(f"({full_sql} OR l.actor_role <> 'platform_admin')")
+
+
 def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
     """操作日志的范围条件（纯逻辑，单测直接测）→ (SQL 条件, 参数, 是否按客户侧裁字段)。没有权限 → 403。"""
     if mine:
@@ -374,6 +418,55 @@ def audit_scope(P: authz.Principal, mine: bool) -> tuple[list[str], dict, bool]:
     return ["(" + " OR ".join(parts) + ")"], args, not sc.agent_ids
 
 
+def audit_full_view(P: authz.Principal, mine: bool) -> str:
+    """按行判定是否完整展示（不裁 ip / 不脱敏平台操作人）的 SQL 表达式，配合 audit_scope 已放进 args 的参数用。
+    代理商管理员同时是别家客户侧角色时，只有经代理商范围看到的行才完整展示，经客户侧范围看到的行照客户侧裁（Codex 第 17 段 1）。"""
+    if mine:
+        return "TRUE" if (P.is_platform_admin or P.agent_ids) else "FALSE"
+    sc = P.require_admin_scope("audit")
+    if sc.kind == "platform":
+        return "TRUE"
+    if not sc.agent_ids:
+        return "FALSE"
+    if not (sc.roles & authz.CUSTOMER_ROLES):
+        return "TRUE"
+    return ("(l.agent_id = ANY(%(mine)s) OR "
+            "l.station_id IN (SELECT id FROM station WHERE agent_id = ANY(%(mine)s)) OR "
+            "(l.agent_id IS NULL AND l.station_id IS NULL AND l.actor_agent_id = ANY(%(mine)s)))")
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    """不带时区的时间按北京时间理解（日期 / 本地时间输入），避免与带时区的时间相减时 500。"""
+    return dt.replace(tzinfo=license.TZ) if dt is not None and dt.tzinfo is None else dt
+
+
+def _audit_where(P: authz.Principal, *, mine: bool, agent_id, target_type, target_id, station_id, action,
+                 since, until, category, result, actor) -> tuple[str, dict, bool, str]:
+    """列表和导出共用的 WHERE（范围 + 全部筛选）→ (where, args, 纯客户侧, 按行完整展示 SQL)。"""
+    conds, args, strip = audit_scope(P, mine)
+    full = audit_full_view(P, mine)
+    since, until = _aware(since), _aware(until)
+    if since and until and until <= since:
+        raise HTTPException(400, "until 必须晚于 since")
+    audit_filters(conds, args, strip, category=category, result=result, actor=actor, full_sql=full)
+    if agent_id is not None:
+        if strip:
+            raise HTTPException(400, "agent_id filter not available")
+        args["ag"] = agent_id
+        conds.append("(l.agent_id = %(ag)s OR l.actor_agent_id = %(ag)s)")
+    for k, v in (("target_type", target_type), ("target_id", target_id), ("station_id", station_id), ("action", action)):
+        if v is not None and v != "":
+            args[k] = v
+            conds.append(f"l.{k} = %({k})s")
+    if since:
+        args["since"] = since
+        conds.append("l.at >= %(since)s")
+    if until:
+        args["until"] = until
+        conds.append("l.at < %(until)s")
+    return ("WHERE " + " AND ".join(conds)) if conds else "", args, strip, full
+
+
 def customer_view(it: dict) -> dict:
     """客户侧看到的行：去掉 ip / 代理商字段；操作人是平台管理员时只显示「刻度云平台运维」。"""
     for k in CUSTOMER_HIDDEN_FIELDS:
@@ -392,42 +485,94 @@ def audit_list(request: Request,
                action: str | None = Query(None, max_length=60),
                mine: bool = Query(False, description="只看本人的记录（我的账号）"),
                since: datetime | None = Query(None), until: datetime | None = Query(None),
+               category: str | None = Query(None, max_length=20, description="类别（AUDIT_CATEGORIES）"),
+               result: str | None = Query(None, max_length=10, description="ok / fail"),
+               actor: str | None = Query(None, max_length=40, description="操作人登录名（包含，不分大小写）"),
                page: int = Query(1, ge=1, le=10_000), page_size: int = Query(50, ge=1, le=200)):
     """范围见 audit_scope；筛选条件叠加在范围之上（AND），不会放宽范围。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
-        conds, args, strip = audit_scope(P, mine)
-        if agent_id is not None:
-            if strip:
-                raise HTTPException(400, "agent_id filter not available")
-            args["ag"] = agent_id
-            conds.append("(l.agent_id = %(ag)s OR l.actor_agent_id = %(ag)s)")
-        for k, v in (("target_type", target_type), ("target_id", target_id), ("station_id", station_id), ("action", action)):
-            if v is not None and v != "":
-                args[k] = v
-                conds.append(f"l.{k} = %({k})s")
-        if since:
-            args["since"] = since
-            conds.append("l.at >= %(since)s")
-        if until:
-            args["until"] = until
-            conds.append("l.at < %(until)s")
-        where = ("WHERE " + " AND ".join(conds)) if conds else ""
+        where, args, strip, full = _audit_where(P, mine=mine, agent_id=agent_id, target_type=target_type, target_id=target_id,
+                                                station_id=station_id, action=action, since=since, until=until,
+                                                category=category, result=result, actor=actor)
         total = c.execute(f"SELECT count(*) FROM audit_log l {where}", args).fetchone()[0]
         rows = c.execute(f"SELECT l.id, l.at, l.actor_id, l.actor_login, l.actor_role, l.actor_agent_id, l.action, "
-                         f"l.target_type, l.target_id, l.agent_id, l.station_id, l.tenant_id, l.detail, l.ip, l.result "
+                         f"l.target_type, l.target_id, l.agent_id, l.station_id, l.tenant_id, l.detail, l.ip, l.result, {full} "
                          f"FROM audit_log l {where} ORDER BY l.at DESC, l.id DESC LIMIT %(lim)s OFFSET %(off)s",
                          {**args, "lim": page_size, "off": (page - 1) * page_size}).fetchall()
     keys = ("id", "at", "actor_id", "actor_login", "actor_role", "actor_agent_id", "action", "target_type", "target_id",
-            "agent_id", "station_id", "tenant_id", "detail", "ip", "result")
+            "agent_id", "station_id", "tenant_id", "detail", "ip", "result", "_full")
     items = [dict(zip(keys, r)) for r in rows]
     for it in items:
         it["at"] = _iso(it["at"])
+        it["action_name"] = audit_labels.action_name(it["action"])
         if not P.is_platform_admin:
             _hide_note(it["detail"])
-        if strip:
+        if not it.pop("_full"):
             customer_view(it)
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+EXPORT_MAX_ROWS = 5000
+EXPORT_MAX_DAYS = 92
+
+
+def csv_cell(v) -> str:
+    """CSV 单元格：防公式注入（= + - @ 以及制表 / 回车 / 换行开头的前面加单引号，OWASP CSV Injection）。"""
+    s = "" if v is None else (v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str) if isinstance(v, (dict, list)) else str(v))
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") else s
+
+
+@router.get("/api/admin/audit/export", tags=[T.AUDIT])
+def audit_export(request: Request,
+                 since: datetime = Query(..., description="必填；跨度不超过 92 天"), until: datetime | None = Query(None),
+                 agent_id: int | None = Query(None), station_id: int | None = Query(None),
+                 target_type: str | None = Query(None, max_length=40), target_id: str | None = Query(None, max_length=80),
+                 action: str | None = Query(None, max_length=60),
+                 category: str | None = Query(None, max_length=20), result: str | None = Query(None, max_length=10),
+                 actor: str | None = Query(None, max_length=40)):
+    """操作日志导出 CSV（第 17 段）：范围、筛选、字段裁剪和列表完全一样；最多 5000 行，超出 400 不截断；每次导出记 audit.export。"""
+    since, until = _aware(since), _aware(until)
+    end = until or datetime.now(license.TZ)
+    if end <= since:
+        raise HTTPException(400, "until 必须晚于 since")
+    if (end - since).total_seconds() > EXPORT_MAX_DAYS * 86400:
+        raise HTTPException(400, f"导出时间跨度不能超过 {EXPORT_MAX_DAYS} 天")
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        where, args, strip, full = _audit_where(P, mine=False, agent_id=agent_id, target_type=target_type, target_id=target_id,
+                                                station_id=station_id, action=action, since=since, until=until,
+                                                category=category, result=result, actor=actor)
+        # 一次取 上限+1 行：行数和内容出自同一条查询，不会因计数与取数之间有新写入而超限（Codex 第 17 段）
+        rows = c.execute(f"SELECT l.at, l.actor_id, l.actor_login, l.actor_role, l.action, l.target_type, l.target_id, "
+                         f"s.name, l.result, l.ip, l.detail, {full} FROM audit_log l LEFT JOIN station s ON s.id = l.station_id "
+                         f"{where} ORDER BY l.at DESC, l.id DESC LIMIT %(lim)s", {**args, "lim": EXPORT_MAX_ROWS + 1}).fetchall()
+        if len(rows) > EXPORT_MAX_ROWS:
+            total = c.execute(f"SELECT count(*) FROM audit_log l {where}", args).fetchone()[0]
+            raise HTTPException(400, f"符合条件的记录有 {total} 条，超过单次导出上限 {EXPORT_MAX_ROWS} 条，请缩小时间范围或加筛选")
+        audit(c, request, "audit.export", "audit", None,
+              {"filters": {k: v for k, v in {"since": since, "until": until, "agent_id": agent_id, "station_id": station_id,
+                                              "target_type": target_type, "target_id": target_id, "action": action,
+                                              "category": category, "result": result, "actor": actor}.items() if v is not None},
+               "rows": len(rows)}, principal=P)
+    head = ["时间", "操作人", "角色", "操作", "动作码", "对象类型", "对象", "项目", "结果", *([] if strip else ["IP"]), "详情"]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(head)
+    for at, actor_id, login, role, act, tt, tid, sname, res, ip, detail, row_full in rows:
+        if not P.is_platform_admin:
+            _hide_note(detail)
+        if not row_full:   # 混合角色：经客户侧范围看到的行照客户侧裁
+            ip = None
+            if role == "platform_admin":
+                login = PLATFORM_ACTOR_LABEL
+        line = [at.astimezone(license.TZ).strftime("%Y-%m-%d %H:%M:%S"), login, audit_labels.ROLE_LABELS.get(role, role),
+                audit_labels.action_name(act), act, tt, tid, sname, "成功" if res == "ok" else "失败",
+                *([] if strip else [ip]), detail or {}]
+        w.writerow([csv_cell(v) for v in line])
+    name = f"audit-{since.astimezone(license.TZ):%Y%m%d}-{end.astimezone(license.TZ):%Y%m%d}.csv"
+    return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
 # ---------- 账号与授权（第 8 段；§1.3 细则 2；G4–G6、G15） ----------

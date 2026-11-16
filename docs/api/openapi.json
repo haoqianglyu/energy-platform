@@ -736,6 +736,34 @@
         "title": "ReviewBody",
         "type": "object"
       },
+      "SettingsBody": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "values": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "values"
+        ],
+        "title": "SettingsBody",
+        "type": "object"
+      },
       "UserCreateBody": {
         "additionalProperties": false,
         "properties": {
@@ -1683,6 +1711,63 @@
             }
           },
           {
+            "description": "类别（AUDIT_CATEGORIES）",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "类别（AUDIT_CATEGORIES）",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "ok / fail",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 10,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ok / fail",
+              "title": "Result"
+            }
+          },
+          {
+            "description": "操作人登录名（包含，不分大小写）",
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "操作人登录名（包含，不分大小写）",
+              "title": "Actor"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
@@ -1728,6 +1813,201 @@
           }
         },
         "summary": "Audit List",
+        "tags": [
+          "操作日志"
+        ]
+      }
+    },
+    "/api/admin/audit/export": {
+      "get": {
+        "description": "操作日志导出 CSV（第 17 段）：范围、筛选、字段裁剪和列表完全一样；最多 5000 行，超出 400 不截断；每次导出记 audit.export。",
+        "operationId": "audit_export",
+        "parameters": [
+          {
+            "description": "必填；跨度不超过 92 天",
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "description": "必填；跨度不超过 92 天",
+              "format": "date-time",
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Agent Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Station Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Type"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 10,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Actor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Audit Export",
         "tags": [
           "操作日志"
         ]
@@ -2413,6 +2693,81 @@
         "summary": "Project Retention",
         "tags": [
           "项目"
+        ]
+      }
+    },
+    "/api/admin/settings": {
+      "get": {
+        "operationId": "settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settings Get",
+        "tags": [
+          "平台设置"
+        ]
+      },
+      "put": {
+        "operationId": "settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Settings Put",
+        "tags": [
+          "平台设置"
+        ]
+      }
+    },
+    "/api/admin/settings/public": {
+      "get": {
+        "operationId": "settings_public",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Settings Public",
+        "tags": [
+          "平台设置"
         ]
       }
     },
@@ -4328,8 +4683,12 @@
       "name": "设备与网关"
     },
     {
-      "description": "审计记录查询",
+      "description": "审计记录查询与导出",
       "name": "操作日志"
+    },
+    {
+      "description": "服务联系方式与只读运行参数",
+      "name": "平台设置"
     }
   ],
   "x-tagGroups": [
@@ -4356,7 +4715,8 @@
         "项目",
         "年费许可",
         "设备与网关",
-        "操作日志"
+        "操作日志",
+        "平台设置"
       ]
     },
     {

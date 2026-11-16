@@ -44,3 +44,26 @@ def audit(c, request, action: str, target_type: str = "", target_id=None, detail
         "tenant_id": tenant_id, "detail": json.dumps(detail or {}, ensure_ascii=False, default=str),
         "ip": auth.client_ip(request), "result": result}).fetchone()
     return row[0]
+
+
+# 动作中文名（第 17 段：操作日志页和 CSV 导出共用；前端不再自带一份）。没收录的动作原样显示动作码。
+ACTION_LABELS = {
+    "agent.create": "新建代理商", "agent.update": "修改代理商档案", "agent.disable": "停用代理商", "agent.enable": "启用代理商",
+    "agent.create_user": "新建代理商管理员", "agent.assign_station": "分配项目", "agent.unassign_station": "项目移回直营",
+    "agent.attach_station": "分配项目", "agent.detach_station": "项目移回直营",
+    "auth.login": "登录", "auth.logout": "退出登录", "auth.login_failed": "登录失败", "auth.password": "修改密码",
+    "alarm.ack": "确认告警",
+    "project.submit": "提交报备", "project.withdraw": "撤回报备", "project.approve": "通过报备", "project.reject": "驳回报备",
+    "project.change_agent": "换代理商",
+    "license.create": "新建许可", "license.renew": "续费", "license.set_end": "改到期日",
+    "user.create": "新建账号", "user.disable": "停用账号", "user.enable": "启用账号", "user.reset_password": "重置密码",
+    "grant.create": "新增授权", "grant.update": "修改授权有效期", "grant.revoke": "撤销授权",
+    "tenant.retention": "改数据保留天数", "settings.update": "修改平台设置", "audit.export": "导出操作日志",
+}
+
+ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",
+               "site_manager": "管理员", "operator": "运维员", "viewer": "巡查员"}
+
+
+def action_name(action: str) -> str:
+    return ACTION_LABELS.get(action, action)
