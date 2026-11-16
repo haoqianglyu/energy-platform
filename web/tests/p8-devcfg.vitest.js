@@ -54,7 +54,7 @@ describe('纯函数', () => {
     const r = [{ sn: 'EM-1', asset_code: 'A1' }, { sn: 'EM-10', asset_code: 'A2' }]
     expect(matchSn(r, 'em-1').hit.sn).toBe('EM-1'); expect(matchSn(r, 'EM').hit).toBe(null); expect(matchSn(r, 'EM').candidates).toHaveLength(2)
     expect(isModbus('modbus_rtu')).toBe(true); expect(isModbus('lorawan_ug65')).toBe(false)
-    expect(hasCt({ kind: 'power_meter' })).toBe(true); expect(hasCt({ kind: 'pump' }, { params: { ct_ratio: 1 } })).toBe(true); expect(hasCt({ kind: 'pump' }, {})).toBe(false)
+    expect(hasCt({ kind: 'power_meter' })).toBe(false); expect(hasCt({ kind: 'pump' }, { params: { ct_ratio: 1 } })).toBe(false); expect(hasCt({ kind: 'pump', overrides: { params: { ct_ratio: 40 } } })).toBe(true)
     expect(ctError(0)).toMatch('大于 0'); expect(ctError(-5)).toMatch('大于 0'); expect(ctError(60)).toBe(''); expect(ctError('')).toBe('')
   })
 })
@@ -94,22 +94,29 @@ describe('设备配置页签', () => {
     expect(body.conn).toEqual({ dev_eui: '24e124128c147502' })
     expect(body.overrides).toEqual({ params: { ct_ratio: 40, pt_ratio: 10 }, points: { i_a: { range: [0, 100] } } })
   })
-  test('5 Modbus 带 unit_id；10 CT 0 / 负数挡住', async () => {
+  test('5 Modbus 带 unit_id；10 CT 暂不参与换算：已有值只读、保存原样保留、可清除', async () => {
     tabApi()
     const w = await mountIt(DeviceConfigTab, { project: { id: 1 } })
+    expect(w.text()).toContain('CT 40（暂未参与采集换算）')
     $('edit-device').click(); await settle()
-        await set('ct-input', '0'); await settle(); expect($('ct-error')).toBeTruthy(); expect($('override-save').disabled).toBe(true)
-    await set('ct-input', '-3'); await settle(); expect($('override-save').disabled).toBe(true)
-    await set('ct-input', '60'); await settle(); expect($('ct-error')).toBeFalsy()
+    expect($('ct-input')).toBeFalsy(); expect($('ct-value').textContent).toBe('40'); expect($('ct-note').textContent).toMatch('暂未参与采集换算')
     $('override-save').click(); await settle()
-    const [, body] = api.updateConfigDevice.mock.calls[0]
-    expect(body.conn).toEqual({ unit_id: 4 }); expect(body.overrides.params).toEqual({ ct_ratio: 60, pt_ratio: 10 })
-  })
-  test('10 非电表、点表没声明 CT：不显示 CT 变比', async () => {
-    const dev = tabApi({ kind: 'pump' }); dev.overrides = {}
-    const w = await mountIt(DeviceConfigTab, { project: { id: 1 } })
+    let [, body] = api.updateConfigDevice.mock.calls[0]
+    expect(body.conn).toEqual({ unit_id: 4 }); expect(body.overrides.params).toEqual({ ct_ratio: 40, pt_ratio: 10 })
     $('edit-device').click(); await settle()
-    expect($('ct-input')).toBeFalsy()
+    $('ct-clear').click(); await settle(); expect($('ct-value').textContent).toMatch('已清除')
+    $('override-save').click(); await settle()
+    ;[, body] = api.updateConfigDevice.mock.calls.at(-1)
+    expect(body.overrides.params).toEqual({ pt_ratio: 10 })
+  })
+  test('10 没覆盖过 CT 的设备（电表也一样）：不给设 CT 变比', async () => {
+    for (const kind of ['pump', 'power_meter']) {
+      const dev = tabApi({ kind }); dev.overrides = {}
+      const w = await mountIt(DeviceConfigTab, { project: { id: 1 } })
+      $('edit-device').click(); await settle()
+      expect($('ct-input')).toBeFalsy(); expect($('ct-readonly')).toBeFalsy()
+      w.unmount(); document.body.innerHTML = ''
+    }
   })
   test('8 版本表：看得见的勾选框 + 表头提示；只有最新版标「最新」，没有「已提交」列', async () => {
     tabApi()

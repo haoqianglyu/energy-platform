@@ -137,8 +137,8 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
       </form>
       <p v-if="snMsg" class="-mt-2 text-xs text-muted-foreground" data-testid="sn-msg">{{ snMsg }}</p>
       <ul v-if="cands.length" class="-mt-1 flex max-h-40 flex-col overflow-y-auto rounded-md border text-sm" data-testid="sn-cands">
-        <li v-for="a in cands" :key="a.id"><button type="button" class="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50" :disabled="a.status !== 'allocated'" data-testid="sn-cand" @click="fill(a)">
-          <span class="truncate font-mono text-xs">{{ a.sn }}</span><span class="truncate text-xs text-muted-foreground">{{ a.model?.model_no }} · {{ a.asset_code }}</span><span v-if="a.status !== 'allocated'" class="ml-auto shrink-0 text-xs text-muted-foreground">未分配</span></button></li>
+        <li v-for="a in cands" :key="a.id"><button type="button" class="grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 px-3 py-1.5 text-left hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50" :disabled="a.status !== 'allocated'" data-testid="sn-cand" @click="fill(a)">
+          <span class="break-all font-mono text-xs">{{ a.sn }}</span><span class="text-xs text-muted-foreground">{{ a.status !== 'allocated' ? '未分配' : '' }}</span><span class="col-span-2 truncate text-xs text-muted-foreground">{{ a.model?.model_no }} · {{ a.asset_code }}</span></button></li>
       </ul>
 
       <div class="grid gap-3 sm:grid-cols-2">

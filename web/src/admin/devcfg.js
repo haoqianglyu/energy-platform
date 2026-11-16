@@ -112,9 +112,10 @@ export function buildConn(driver, vals = {}) {
   return out
 }
 
-/** CT 变比只给电表 / 点表声明了 ct_ratio 参数的设备（或已经覆盖过的） */
-export const METER_KINDS = ['meter', 'power_meter']
-export const hasCt = (dev, content) => METER_KINDS.includes(dev?.kind) || 'ct_ratio' in (content?.params || {}) || dev?.overrides?.params?.ct_ratio != null
+/** CT 变比暂不参与采集换算（解码只乘 scale；点表还没有「受 CT 影响」的声明，留到采集 / 点表 schema 段）。
+ *  所以本段不让新设 CT：只有已经覆盖过 ct_ratio 的设备显示只读值，允许清除，保存时原样保留。 */
+export const CT_NOTE = '暂未参与采集换算'
+export const hasCt = (dev) => dev?.overrides?.params?.ct_ratio != null
 export const ctError = (v) => (v === '' || v == null ? '' : !(+v > 0) ? 'CT 变比要大于 0' : '')
 
 /** SN 反查：SN / 资产编码精确匹配（不分大小写）；没有精确的就把包含匹配的结果当候选 */

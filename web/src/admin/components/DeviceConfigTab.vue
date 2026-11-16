@@ -17,7 +17,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, ctError, connFields, connErrors, buildConn } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -63,8 +63,7 @@ const busDriver = (d) => cfg.value?.buses?.find((b) => b.code === d?.bus)?.drive
 const eFields = computed(() => (edit.value?.bus ? connFields(busDriver(edit.value)) : []))
 const eConnErrs = computed(() => (edit.value?.bus ? connErrors(busDriver(edit.value), form.value.conn) : {}))
 const eConnBad = computed(() => Object.keys(eConnErrs.value).length > 0)
-const eCt = computed(() => !!edit.value && hasCt(edit.value, eContent.value))
-const ctErr = computed(() => (eCt.value ? ctError(form.value.ct_ratio) : ''))
+const eCt = computed(() => !!edit.value && hasCt(edit.value))
 const fetchModel = latestOnly((id) => api.model(id))
 let eSeq = 0   // 连开两台设备时，前一台的点表晚到不能填进后一台的表单
 async function openEdit(d) {
@@ -84,7 +83,7 @@ async function openEdit(d) {
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
 async function saveEdit() {
-  if (eLoading.value || ctErr.value || eConnBad.value) return
+  if (eLoading.value || eConnBad.value) return
   eBusy.value = true; eErr.value = ''
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
   try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${d.code} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
@@ -162,7 +161,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell class="max-w-48 truncate">{{ d.name }}</TableCell>
                 <TableCell class="max-w-40 truncate font-mono text-xs text-muted-foreground">{{ d.sn || d.asset_code || '—' }}</TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
-                <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio ? ` · CT ${d.overrides.params.ct_ratio}` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
+                <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><Button v-if="editable && d.status === 'active' && d.managed_by !== 'yaml'" size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button></TableCell>
               </TableRow>
               <TableRow v-if="devs.loaded && !devs.items.length"><TableCell colspan="6" class="py-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</TableCell></TableRow>
@@ -207,8 +206,10 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
           <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
             :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
             <span v-if="eConnErrs[f.key]" class="mt-1 block text-destructive" :data-testid="`edit-conn-error-${f.key}`">{{ eConnErrs[f.key] }}</span></label>
-          <label v-if="eCt" class="text-xs text-muted-foreground">CT 变比<Input v-model="form.ct_ratio" type="number" min="0" step="any" class="mt-1.5 tabular-nums" placeholder="不覆盖" data-testid="ct-input" :aria-invalid="!!ctErr" />
-            <span v-if="ctErr" class="mt-1 block text-destructive" data-testid="ct-error">{{ ctErr }}</span></label>
+          <div v-if="eCt" class="text-xs text-muted-foreground" data-testid="ct-readonly">CT 变比
+            <div class="mt-1.5 flex h-9 items-center gap-2"><span class="tabular-nums text-foreground" data-testid="ct-value">{{ form.ct_ratio === '' ? '已清除（保存后生效）' : form.ct_ratio }}</span>
+              <Button v-if="form.ct_ratio !== ''" variant="ghost" size="sm" data-testid="ct-clear" @click="form.ct_ratio = ''">清除</Button></div>
+            <span class="mt-1 block" data-testid="ct-note">{{ CT_NOTE }}，只读</span></div>
           <label class="text-xs text-muted-foreground">字节序
             <Select v-model="form.byte_order"><SelectTrigger class="mt-1.5 w-full"><SelectValue placeholder="按点表" /></SelectTrigger>
               <SelectContent><SelectItem v-for="o in ['ABCD', 'CDAB', 'BADC', 'DCBA']" :key="o" :value="o">{{ o }}</SelectItem></SelectContent></Select></label>
@@ -229,7 +230,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
           </Table>
         </div>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || !!ctErr || eConnBad" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 
