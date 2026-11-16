@@ -186,6 +186,11 @@ class AssetsDbTest(unittest.TestCase):
         for path in (f"/api/admin/assets/{other['id']}", f"/api/admin/assets/{stock['id']}"):
             self.assertEqual(self.req("agent_demo", "GET", path).status_code, 404)
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{other['id']}/repair", json={}).status_code, 404)
+        # Fable（关口 E）：代理商报修只限本代理商名下、已分配未安装的。已安装 → 409；在库的不归任何代理商，看不到 → 404
+        inst = self.su.execute("SELECT id FROM device_asset WHERE agent_id = %s AND status = 'installed' LIMIT 1", (self.agent_a,)).fetchone()
+        self.assertIsNotNone(inst, "测试库里应有回填到代理商甲名下的已安装设备")
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{inst[0]}/repair", json={}).status_code, 409)
+        self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{stock['id']}/repair", json={}).status_code, 404)
         for method, path, body in (
                 ("POST", "/api/admin/assets/allocate", {"asset_ids": [stock["id"]], "agent_id": self.agent_a, "confirm": True}),
                 ("POST", "/api/admin/assets/recall", {"asset_ids": [mine["id"]], "confirm": True}),

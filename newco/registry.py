@@ -258,6 +258,7 @@ def backfill_assets(c) -> dict:
     kind = sensor 且没有 device_type 的按测点 key 判压力 / 温湿度 / 流量，判不出才归 unknown。"""
     out = {"expected": 0, "created": 0, "skipped": 0}
     with c.transaction():
+        c.execute("SET LOCAL lock_timeout = '5s'")   # 拿不到锁就失败（deploy 记 backfill-failed），不长时间堵住 ingest（关口 E Codex 建议）
         # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
         c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
         c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")

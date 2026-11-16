@@ -115,11 +115,15 @@ sh scripts/seed-test-users.sh
 # shellcheck disable=SC2086
 docker compose up -d --no-deps $SERVICES
 # 型号库：pointmap.yaml 模板 → 型号 + 点表版本（设备与告警管理计划 §2.6 第 2 步；幂等，内容没变不新增）。api 没在这次重建里也照样用运行中的容器
-MODELS_OK=1
-docker compose exec -T api python -m newco.registry import-models || { MODELS_OK=0; echo "警告：import-models 失败（见上方输出），型号库未更新、本次不做设备库回填（避免有模板的设备对不上型号被固化成占位型号）；服务已按新版本运行" >&2; }
+# 失败就停（关口 E Codex 必修 2）：不做回填（避免有模板的设备对不上型号被固化成占位型号），记 import-models-failed、非零退出
+if ! docker compose exec -T api python -m newco.registry import-models; then
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET import-models-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+  echo "错误：import-models 失败（见上方输出），型号库未更新、未做设备库回填；服务已按新版本运行；已记录到 /opt/newco/DEPLOYED（import-models-failed）" >&2
+  exit 1
+fi
 # 设备库回填：现有设备 / 网关 → device_asset（§2.6 第 3 步；幂等）。要在 import-models 之后（有模板的设备要对上型号）；失败或仍有未登记的就停
 # 失败时服务已按新版本在跑：先写部署记录（标 backfill-failed，回滚时知道这次上过线），再停
-if [ "$MODELS_OK" = 1 ] && ! docker compose exec -T api python -m newco.registry backfill-assets; then
+if ! docker compose exec -T api python -m newco.registry backfill-assets; then
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET backfill-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
   echo "错误：backfill-assets 失败或仍有未登记的设备 / 网关（见上方输出）；已记录到 /opt/newco/DEPLOYED（backfill-failed）" >&2
   exit 1

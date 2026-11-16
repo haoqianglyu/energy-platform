@@ -314,3 +314,85 @@ class RegistryDbTest(unittest.TestCase):
         self.assertTrue(ms and all(m["status"] == "active" for m in ms))
         r = self.req("agent_demo", "GET", "/api/admin/models", params={"status": "draft"}).json()["models"]
         self.assertEqual(r, [])
+        # 计数和详情同一可见条件（关口 E Codex 建议）：类别 / 品牌 model_count = 代理商列表里看得见的型号数；用法 / 版本数 = 详情里的
+        ms = self.req("agent_demo", "GET", "/api/admin/models").json()["models"]
+        for path, key, field in (("/api/admin/models/categories", "categories", "category_code"),
+                                 ("/api/admin/models/brands", "brands", "brand_id")):
+            for x in self.req("agent_demo", "GET", path).json()[key]:
+                with self.subTest(path=path, x=x.get("code")):
+                    ident = x["code"] if field == "category_code" else x["id"]
+                    self.assertEqual(x["model_count"], sum(1 for m in ms if m[field] == ident))
+        for m in ms:
+            d = self.req("agent_demo", "GET", f"/api/admin/models/{m['id']}").json()
+            with self.subTest(model=m["id"]):
+                self.assertEqual((m["variant_count"], m["profile_count"]), (len(d["variants"]), len(d["profiles"])))
+                self.assertEqual(m["latest_version"], max((p["version"] for p in d["profiles"]), default=None))
+
+
+@unittest.skipUnless(DSN, "需要 TEST_DB_DSN")
+class RegistryUpgradeDbTest(unittest.TestCase):
+    """关口 E Codex 必修 1：旧结构（model_profile 没有 variant_id）升级。在独立 schema 里造旧表，跑 99p：
+    中途失败整体回滚、旧表原样；有外部依赖或有数据就中止；正常时重建成新结构。"""
+
+    def setUp(self):
+        import uuid
+
+        import psycopg
+        self.schema = f"zz_up_{uuid.uuid4().hex[:8]}"
+        self.c = psycopg.connect(DSN, autocommit=True)
+        self.c.execute(f"CREATE SCHEMA {self.schema}")
+        self.c.execute(f"SET search_path = {self.schema}, public")
+        self.c.execute("CREATE TABLE device_model (id bigserial PRIMARY KEY, model_no text NOT NULL)")
+        self.c.execute("CREATE TABLE model_profile (id bigserial PRIMARY KEY, model_id bigint REFERENCES device_model(id), driver text)")
+
+    def tearDown(self):
+        if self.c.info.transaction_status != 0:   # 0 = IDLE
+            self.c.execute("ROLLBACK")
+        self.c.execute(f"DROP SCHEMA {self.schema} CASCADE")
+        self.c.close()
+
+    def cols(self, table):
+        return {r[0] for r in self.c.execute("SELECT column_name FROM information_schema.columns "
+                                             "WHERE table_schema = %s AND table_name = %s", (self.schema, table)).fetchall()}
+
+    def run_sql(self, sql):
+        try:
+            self.c.execute(sql)
+        except Exception as e:   # noqa: BLE001
+            self.c.execute("ROLLBACK")
+            return str(e)
+        return None
+
+    def assert_old_intact(self):
+        self.assertEqual(self.cols("model_profile"), {"id", "model_id", "driver"})
+        self.assertEqual(self.cols("device_model"), {"id", "model_no"})
+        self.assertEqual(self.cols("device_category"), set())   # 新建的类别表也随事务回滚
+
+    def test_midway_failure_rolls_back(self):
+        sql = SQL.read_text(encoding="utf-8")
+        self.assertEqual(sql.rstrip().rsplit("\n", 1)[-1], "COMMIT;")
+        self.assertTrue(sql.lstrip("-").find("BEGIN;") > 0)
+        err = self.run_sql(sql.rstrip()[:-len("COMMIT;")] + "SELECT 1 / 0;\nCOMMIT;\n")   # 授权之后、提交之前失败
+        self.assertIn("division by zero", err or "")
+        self.assert_old_intact()
+
+    def test_foreign_dependency_aborts(self):
+        self.c.execute("CREATE TABLE other_ref (model_id bigint REFERENCES device_model(id))")
+        self.assertIn("中止", self.run_sql(SQL.read_text(encoding="utf-8")) or "")
+        self.assert_old_intact()
+        self.c.execute("DROP TABLE other_ref")
+        self.c.execute("CREATE VIEW other_view AS SELECT model_no FROM device_model")
+        self.assertIn("中止", self.run_sql(SQL.read_text(encoding="utf-8")) or "")
+        self.assert_old_intact()
+
+    def test_old_data_aborts(self):
+        self.c.execute("INSERT INTO device_model (model_no) VALUES ('手工建的')")
+        self.assertIn("中止", self.run_sql(SQL.read_text(encoding="utf-8")) or "")
+        self.assert_old_intact()
+
+    def test_empty_old_tables_rebuilt(self):
+        self.assertIsNone(self.run_sql(SQL.read_text(encoding="utf-8")))
+        self.assertIn("variant_id", self.cols("model_profile"))
+        self.assertIn("transport", self.cols("model_profile"))
+        self.assertIn("model_no", self.cols("device_model"))
+        self.assertIsNone(self.run_sql(SQL.read_text(encoding="utf-8")))   # 新结构上重跑不动

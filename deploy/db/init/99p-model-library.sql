@@ -5,11 +5,36 @@
 -- 第 2 段改结构（未部署过，可直接改）：一个型号可有多个点表用法（model_variant），点表版本挂在用法下；
 -- 驱动列改名 transport（点表协议层 modbus / lorawan / miot，总线驱动名属于 site 配置）；型号号归一后唯一。
 -- 旧结构（model_profile 没有 variant_id）的库：删掉型号 / 版本两张表重建，数据由 import-models 重灌。
+-- 整文件一个事务（关口 E Codex 必修 1）：DROP 之后建表 / 触发器 / 授权任一步失败，整体回滚，旧表原样留着。
+-- 锁等待最多 5 秒（采集在跑时宁可迁移失败重来，也不长时间堵住 ingest）。
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 DO $$
+DECLARE
+    old regclass[];
+    n   bigint;
 BEGIN
     IF to_regclass('model_profile') IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM information_schema.columns WHERE table_name = 'model_profile' AND column_name = 'variant_id') THEN
-        DROP TABLE IF EXISTS model_profile, model_variant, device_model CASCADE;
+            SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('model_profile') AND attname = 'variant_id' AND NOT attisdropped) THEN
+        -- 只认和 model_profile 同一 schema 的三张表（不按 search_path 去别的 schema 找）
+        SELECT array_agg(oid::regclass) INTO old FROM pg_class
+         WHERE relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('model_profile'))
+           AND relname IN ('model_profile', 'model_variant', 'device_model') AND relkind = 'r';
+        -- 删之前查预期外的依赖：三张表以外的外键、视图 / 规则引用它们，就中止（不让 CASCADE 静默删掉别人的约束）
+        IF EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND confrelid = ANY (old) AND NOT conrelid = ANY (old))
+           OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid
+                      WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass AND d.refobjid = ANY (old) AND NOT r.ev_class = ANY (old)) THEN
+            RAISE EXCEPTION '99p: 旧型号库表被三张表以外的对象引用（外键或视图），中止重建，请人工核对';
+        END IF;
+        -- 旧表里有数据也中止：旧版有手工建型号 / 点表的接口，import-models 重灌不回来（生产旧表为空）
+        n := 0;
+        FOR i IN 1 .. cardinality(old) LOOP
+            EXECUTE format('SELECT %s + count(*) FROM %s', n, old[i]) INTO n;
+        END LOOP;
+        IF n > 0 THEN
+            RAISE EXCEPTION '99p: 旧型号库表里有 % 行数据，重建会丢，中止，请人工核对', n;
+        END IF;
+        EXECUTE 'DROP TABLE ' || array_to_string(old::text[], ', ');   -- 不加 CASCADE：上面已确认没有外部依赖
     END IF;
 END $$;
 
@@ -186,3 +211,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON device_category, device_brand TO newco_a
 GRANT SELECT, INSERT, UPDATE ON device_model, model_variant, model_profile TO newco_api;   -- 不给 DELETE：只停用不删（留痕）
 REVOKE DELETE ON device_model, model_variant, model_profile FROM newco_api;
 GRANT USAGE ON SEQUENCE device_brand_id_seq, device_model_id_seq, model_variant_id_seq, model_profile_id_seq TO newco_api;
+
+COMMIT;
