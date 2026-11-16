@@ -86,7 +86,7 @@ watch([model, mode], async () => {
 watch(assetQ, debounced(() => { if (!filling.value) loadAssets() }))
 
 async function fill(a) {
-  filling.value = true; cands.value = []
+  filling.value = true; cands.value = []; asset.value = ''; assets.value = []; assetsTotal.value = 0   // 回填期间不能提交旧实物
   try {
     cat.value = a.category.code; modelQ.value = ''; assetQ.value = ''
     const ms = await fetchModels(a.category.code, ''); if (ms === STALE) return
@@ -178,7 +178,7 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
       <p v-if="!err && missing.length" class="text-xs text-muted-foreground" data-testid="add-missing">还差：{{ missing.join('、') }}</p>
       <DialogFooter>
         <Button variant="ghost" @click="open = false">取消</Button>
-        <Button :disabled="!ready || busy" data-testid="add-save" @click="save">配入草稿</Button>
+        <Button :disabled="!ready || busy || filling" data-testid="add-save" @click="save">配入草稿</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

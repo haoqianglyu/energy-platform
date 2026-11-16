@@ -102,12 +102,15 @@ async function submit() {
 }
 // ---- 两版差异 ----
 const togglePick = (s) => { pick.value = pick.value.includes(s) ? pick.value.filter((x) => x !== s) : [...pick.value.slice(-1), s] }
+let cSeq = 0
 async function compare(a, b) {
+  const g = gid.value, my = ++cSeq   // 固定发起时的网关；切网关或再点一次后，旧回包丢掉
   dBusy.value = true
   try {
-    const [x, y] = await Promise.all([api.gatewayConfigAt(gid.value, Math.min(a, b)), api.gatewayConfigAt(gid.value, Math.max(a, b))])
+    const [x, y] = await Promise.all([api.gatewayConfigAt(g, Math.min(a, b)), api.gatewayConfigAt(g, Math.max(a, b))])
+    if (g !== gid.value || my !== cSeq) return
     diff.value = { a: x, b: y, rows: diffConfigs(x.content, y.content) }
-  } catch (e) { toast.error(errText(e)) } finally { dBusy.value = false }
+  } catch (e) { if (g === gid.value && my === cSeq) toast.error(errText(e)) } finally { if (my === cSeq) dBusy.value = false }
 }
 const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], removed: ['删除', 'text-destructive'], changed: ['修改', 'text-amber-700 dark:text-amber-400'] }
 </script>
@@ -237,7 +240,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <Dialog v-model:open="submitting" :modal="false">
       <DialogContent class="sm:max-w-md" data-testid="submit-dialog">
         <DialogHeader><DialogTitle>提交第 {{ (cfg?.latest?.seq || 0) + 1 }} 版</DialogTitle><DialogDescription>把 {{ gid }} 当前草稿落成不可变版本。本期只提交，不下发到网关。</DialogDescription></DialogHeader>
-        <Input v-model="note" maxlength="200" placeholder="说明（选填），如：2 号机电表 CT 改 60" data-testid="submit-note" />
+        <Input v-model="note" maxlength="200" placeholder="说明（选填），如：新增 2 号机电表" data-testid="submit-note" />
         <p v-if="sErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{{ sErr }}</p>
         <DialogFooter><Button variant="ghost" @click="submitting = false">取消</Button><Button :disabled="sBusy" data-testid="submit-confirm" @click="submit">提交</Button></DialogFooter>
       </DialogContent>

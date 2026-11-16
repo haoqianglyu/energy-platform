@@ -116,7 +116,6 @@ export function buildConn(driver, vals = {}) {
  *  所以本段不让新设 CT：只有已经覆盖过 ct_ratio 的设备显示只读值，允许清除，保存时原样保留。 */
 export const CT_NOTE = '暂未参与采集换算'
 export const hasCt = (dev) => dev?.overrides?.params?.ct_ratio != null
-export const ctError = (v) => (v === '' || v == null ? '' : !(+v > 0) ? 'CT 变比要大于 0' : '')
 
 /** SN 反查：SN / 资产编码精确匹配（不分大小写）；没有精确的就把包含匹配的结果当候选 */
 export function matchSn(rows, k) {

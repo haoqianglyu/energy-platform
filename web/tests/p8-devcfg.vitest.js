@@ -13,7 +13,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 import { me } from '../src/admin/me.js'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
-import { buildOverrides, diffConfigs, latestOnly, STALE, hasCt, ctError, matchSn, isModbus } from '../src/admin/devcfg.js'
+import { buildOverrides, diffConfigs, latestOnly, STALE, hasCt, matchSn, isModbus } from '../src/admin/devcfg.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const defer = () => { let res; const p = new Promise((r) => (res = r)); return { p, res } }
@@ -55,7 +55,6 @@ describe('纯函数', () => {
     expect(matchSn(r, 'em-1').hit.sn).toBe('EM-1'); expect(matchSn(r, 'EM').hit).toBe(null); expect(matchSn(r, 'EM').candidates).toHaveLength(2)
     expect(isModbus('modbus_rtu')).toBe(true); expect(isModbus('lorawan_ug65')).toBe(false)
     expect(hasCt({ kind: 'power_meter' })).toBe(false); expect(hasCt({ kind: 'pump' }, { params: { ct_ratio: 1 } })).toBe(false); expect(hasCt({ kind: 'pump', overrides: { params: { ct_ratio: 40 } } })).toBe(true)
-    expect(ctError(0)).toMatch('大于 0'); expect(ctError(-5)).toMatch('大于 0'); expect(ctError(60)).toBe(''); expect(ctError('')).toBe('')
   })
 })
 
@@ -237,5 +236,40 @@ describe('Fable 必修', () => {
     expect(_ce('lorawan_ug65', { dev_eui: 'zz' }).dev_eui).toMatch('16 位'); expect(_ce('lorawan_ug65', { dev_eui: '24E124128C147502' })).toEqual({})
     expect(Object.keys(_ce('miot_plug', {}))).toEqual(['host']); expect(_ce('miot_plug', { host: '10.0.0.3', port: '70000' }).port).toMatch('65535')
     expect(_bc('miot_plug', { host: ' 10.0.0.3 ', port: '', token_env: '' })).toEqual({ host: '10.0.0.3' })
+  })
+})
+
+// Codex 第 3 轮必改：对比请求钉住网关 + 序号丢旧回包；SN 回填先清旧实物、回填完前不能配入
+describe('Codex 第 3 轮必改', () => {
+  const V = (seq, ver) => ({ seq, cfg_version: ver, content: { schema: 1, devices: [] } })
+  test('对比：再点一次后，先发的慢回包不覆盖后一次结果', async () => {
+    tabApi(); const slow = defer(); let n = 0
+    api.gatewayConfigAt = vi.fn((g, s) => (++n <= 2 ? slow.p.then(() => V(s, `old-${s}`)) : Promise.resolve(V(s, `new-${s}`))))
+    const w = await mountIt(DeviceConfigTab, { project: { id: 1 } }); const st = w.vm.$.setupState
+    const first = st.compare(1, 2); await st.compare(1, 2); await settle()
+    expect(st.diff.a.cfg_version).toBe('new-1'); expect(st.dBusy).toBe(false)
+    slow.res(); await first; await settle()
+    expect(st.diff.a.cfg_version).toBe('new-1'); expect(st.dBusy).toBe(false)
+  })
+  test('对比：发起后切网关，旧网关的回包丢掉，请求钉在发起时的网关', async () => {
+    tabApi(); const slow = defer()
+    api.gatewayConfigAt = vi.fn((g, s) => slow.p.then(() => V(s, `${g}-${s}`)))
+    const w = await mountIt(DeviceConfigTab, { project: { id: 1 } }); const st = w.vm.$.setupState
+    const p = st.compare(1, 2); await settle()
+    await w.setProps({ project: { id: 2 } }); await settle(); expect(st.gid).toBe('gw-2')
+    slow.res(); await p; await settle()
+    expect(api.gatewayConfigAt.mock.calls.map((c) => c[0])).toEqual(['gw-1', 'gw-1'])
+    expect(st.diff).toBe(null)
+  })
+  test('SN 回填：先清掉上一次选的实物，回填完之前「配入草稿」不可点', async () => {
+    dlgApi([A(1, 'EM-1', 12), A(2, 'EM-2', 13)])
+    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }]); const st = w.vm.$.setupState
+    await lookup(w, 'EM-1'); await set('dev-code', 'meter-c2'); await set('dev-unit', '9')
+    expect(st.asset).toBe('1'); expect($('add-save').disabled).toBe(false)
+    const slow = defer(); api.models = () => slow.p
+    await lookup(w, 'EM-2')
+    expect(st.asset).toBe(''); expect($('add-save').disabled).toBe(true)
+    slow.res(page(MODELS)); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
+    expect(st.asset).toBe('2'); expect($('add-save').disabled).toBe(false)
   })
 })
