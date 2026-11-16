@@ -385,13 +385,16 @@ def assets_list(request: Request,
                 args[f"f_{dim}"] = v
                 filt[dim] = f"{col} = %(f_{dim})s"
         if online:
-            filt["status"] = "a.status = 'installed'"
+            # 在线条件也放进 status 维度的筛选：category facet 才会只数在线（或离线）的；status facet 不应用自己的筛选，不受影响
+            pred = "x.online" if status == "online" else "NOT x.online"
+            inst = listing._where([*base, "a.status = 'installed'"])
+            filt["status"] = f"a.status = 'installed' AND a.id IN (SELECT x._aid FROM ({_ONLINE_SQL}{inst}) x WHERE {pred})"
         sq = listing.search_condition(("a.sn", "a.asset_code"), q, args)
         if sq:
             filt["q"] = sq
         conds = [*base, *filt.values()]
         if online:
-            inner = _ONLINE_SQL + listing._where(conds)
+            inner = _ONLINE_SQL + listing._where([*base, *(v for k, v in filt.items() if k != "status"), "a.status = 'installed'"])
             res = listing.fetch_page(c, cols="x._aid", from_sql=f"({inner}) x", conds=["x.online" if status == "online" else "NOT x.online"],
                                      args=args, keys=ASSET_SORTS_ONLINE[sname], params=params, row=lambda r: r[0])
         else:
@@ -400,7 +403,8 @@ def assets_list(request: Request,
         ids = res["items"]
         rows = {}
         if ids:
-            rows = {r[0]: _row(r) for r in c.execute(ASSET_SQL + " WHERE a.id = ANY(%(ids)s)", {"ids": ids, "win": ONLINE_WINDOW_S})}
+            # 补全行时重新套上可见范围：两次查询之间设备被转给别的代理商，不能把新归属的详情给原代理商看
+            rows = {r[0]: _row(r) for r in c.execute(ASSET_SQL + listing._where(["a.id = ANY(%(ids)s)", *base]), {**args, "ids": ids})}
         res["items"] = [rows[i] for i in ids if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=ASSET_FROM, base=base, filters=filt,

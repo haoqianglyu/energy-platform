@@ -116,7 +116,8 @@ async function loadEntryModels(fresh) {
   ent.models = r?.items || []; ent.mTotal = r?.total || 0
   if (fresh) { x.model_id = ent.models.length === 1 && ent.mTotal === 1 ? ent.models[0].id : null; ent.picked = x.model_id != null ? ent.models[0] : null }
 }
-watch(() => [ed.f.category, ed.f.brand_id], () => { ent.mq = ''; loadEntryModels(true) })
+// 换类别 / 品牌：立刻清掉旧型号和选项（请求回来前不能用旧型号提交），并取消残留的搜索防抖
+watch(() => [ed.f.category, ed.f.brand_id], () => { clearTimeout(mqt); Object.assign(ent, { mq: '', models: [], mTotal: 0, picked: null }); ed.f.model_id = null; loadEntryModels(true) })
 function onModelSearch(t) { if (t === ent.mq) return; ent.mq = t; clearTimeout(mqt); mqt = setTimeout(() => loadEntryModels(false), 250) }
 watch(() => ed.f.model_id, (id) => { if (id != null) ent.picked = ent.models.find((m) => m.id === id) || ent.picked })
 // 已选的型号不在当前搜索结果里时也留在选项里，触发按钮才显示得出名字
