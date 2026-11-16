@@ -4219,7 +4219,176 @@
   "paths": {
     "/api/admin/agents": {
       "get": {
+        "description": "代理商列表，页码分页。平台管理员看全部；代理商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。",
         "operationId": "agents_list",
+        "parameters": [
+          {
+            "description": "搜索名称、编码、联系人、联系电话（不分大小写的包含匹配）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索名称、编码、联系人、联系电话（不分大小写的包含匹配）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "active / disabled，逗号分隔多值",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active / disabled，逗号分隔多值",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "省级区划码（如 330000），逗号分隔多值；负责区域里有该省任一城市即命中",
+            "in": "query",
+            "name": "province",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "省级区划码（如 330000），逗号分隔多值；负责区域里有该省任一城市即命中",
+              "title": "Province"
+            }
+          },
+          {
+            "description": "按 id 取指定行，逗号分隔，最多 100 个（下拉回显已选项用）",
+            "in": "query",
+            "name": "ids",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "按 id 取指定行，逗号分隔，最多 100 个（下拉回显已选项用）",
+              "title": "Ids"
+            }
+          },
+          {
+            "description": "brief = 只要下拉用的精简字段（id、code、name、status、is_direct、region_codes）",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "brief = 只要下拉用的精简字段（id、code、name、status、is_direct、region_codes）",
+              "title": "View"
+            }
+          },
+          {
+            "description": "default（直营在前，再按创建时间倒序）/ name / -name / created_at / -created_at / project_count / -project_count",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（直营在前，再按创建时间倒序）/ name / -name / created_at / -created_at / project_count / -project_count",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "逗号分隔：status,province。每个维度不应用自己的筛选",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "逗号分隔：status,province。每个维度不应用自己的筛选",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）",
+            "in": "query",
+            "name": "summary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）",
+              "title": "Summary",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -4234,6 +4403,9 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
           }
         },
         "summary": "Agents List",
@@ -4627,9 +4799,11 @@
     },
     "/api/admin/applications": {
       "get": {
+        "description": "报备单列表，页码分页。平台管理员看全部；代理商管理员只看本代理商的。侧栏待审核角标用 status=pending&page_size=1 读 total。",
         "operationId": "applications_list",
         "parameters": [
           {
+            "description": "pending / approved / rejected / withdrawn，逗号分隔多值",
             "in": "query",
             "name": "status",
             "required": false,
@@ -4642,23 +4816,120 @@
                   "type": "null"
                 }
               ],
+              "description": "pending / approved / rejected / withdrawn，逗号分隔多值",
               "title": "Status"
             }
           },
           {
+            "description": "代理商 id，逗号分隔多值",
             "in": "query",
             "name": "agent_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "代理商 id，逗号分隔多值",
               "title": "Agent Id"
+            }
+          },
+          {
+            "description": "搜索项目名、客户名（不分大小写的包含匹配）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索项目名、客户名（不分大小写的包含匹配）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "-id（默认，新提交在前）/ created_at / -created_at",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-id（默认，新提交在前）/ created_at / -created_at",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "status = 各状态的单数（不应用 status 筛选）",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "status = 各状态的单数（不应用 status 筛选）",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "1 = 另带 summary：待审核数、其中跨区、其中疑似重复（只看可见范围，不受筛选影响）",
+            "in": "query",
+            "name": "summary",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 另带 summary：待审核数、其中跨区、其中疑似重复（只看可见范围，不受筛选影响）",
+              "title": "Summary",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -8340,10 +8611,11 @@
     },
     "/api/admin/users": {
       "get": {
-        "description": "账号列表：平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。\n每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。",
+        "description": "账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。\n每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。",
         "operationId": "users_list",
         "parameters": [
           {
+            "description": "只看在这个站上有授权的账号，grants 也只带这个站的",
             "in": "query",
             "name": "station_id",
             "required": false,
@@ -8356,7 +8628,144 @@
                   "type": "null"
                 }
               ],
+              "description": "只看在这个站上有授权的账号，grants 也只带这个站的",
               "title": "Station Id"
+            }
+          },
+          {
+            "description": "只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "角色编码，逗号分隔多值：账号有任一可见授权是该角色即命中",
+            "in": "query",
+            "name": "role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "角色编码，逗号分隔多值：账号有任一可见授权是该角色即命中",
+              "title": "Role"
+            }
+          },
+          {
+            "description": "active / disabled，逗号分隔多值",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active / disabled，逗号分隔多值",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "搜索登录名、姓名（不分大小写的包含匹配）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索登录名、姓名（不分大小写的包含匹配）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "id（默认）/ login / -login / last_login_at / -last_login_at（从未登录的算最早）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "id（默认）/ login / -login / last_login_at / -last_login_at（从未登录的算最早）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "role = 每个角色的账号数（不应用 role 筛选）；同时另给 total_all（不带 role 筛选的账号数）",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "role = 每个角色的账号数（不应用 role 筛选）；同时另给 total_all（不带 role 筛选的账号数）",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
