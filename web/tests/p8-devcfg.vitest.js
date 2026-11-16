@@ -78,17 +78,20 @@ describe('设备配置页签', () => {
     slow.res(CFG('gw-1', 'bus-old')); await settle()
     expect(w.text()).toContain('bus-new'); expect(w.text()).not.toContain('bus-old')
   })
-  test('3 点表没加载完不能保存；2 保存合并原覆盖；5 非 Modbus 不带 conn', async () => {
+  test('3 点表没加载完不能保存；2 保存合并原覆盖；5 非 Modbus 按驱动要 dev_eui', async () => {
     const m = defer(); tabApi({ driver: 'lorawan_ug65', model: () => m.p })
     const w = await mountIt(DeviceConfigTab, { project: { id: 1 } })
     $('edit-device').click(); await settle()
     expect($('override-save').disabled).toBe(true); expect($('points-loading')).toBeTruthy()
     m.res({ profiles: [{ id: 31, content: { points: [{ key: 'i_a', scale: 0.001 }] } }] }); await settle()
-    expect($('override-save').disabled).toBe(false)
     expect(w.text()).not.toContain('从站地址')
+    await set('edit-conn-dev_eui', ''); await settle()
+    expect($('override-save').disabled).toBe(true); expect($('edit-conn-error-dev_eui').textContent).toMatch('必填')
+    await set('edit-conn-dev_eui', '24e124128c147502'); await settle()
+    expect($('override-save').disabled).toBe(false)
     $('override-save').click(); await settle()
     const [, body] = api.updateConfigDevice.mock.calls[0]
-    expect(body.conn).toBeUndefined()
+    expect(body.conn).toEqual({ dev_eui: '24e124128c147502' })
     expect(body.overrides).toEqual({ params: { ct_ratio: 40, pt_ratio: 10 }, points: { i_a: { range: [0, 100] } } })
   })
   test('5 Modbus 带 unit_id；10 CT 0 / 负数挡住', async () => {
@@ -146,13 +149,23 @@ describe('添加设备', () => {
     await set('dev-name', '2 号机电表')
     await lookup(w, 'EM-1'); expect($('dev-name').value).toBe('2 号机电表')
   })
-  test('5 非 Modbus 总线不填也不提交 unit_id；Modbus 提交', async () => {
+  test('Fable② 编辑侧清空从站地址不能保存，就地提示', async () => {
+    tabApi({ driver: 'modbus_rtu', model: () => Promise.resolve({ profiles: [{ id: 31, content: { points: [] } }] }) })
+    await mountIt(DeviceConfigTab, { project: { id: 1 } })
+    $('edit-device').click(); await settle()
+    await set('edit-conn-unit_id', ''); await settle()
+    expect($('override-save').disabled).toBe(true); expect($('edit-conn-error-unit_id').textContent).toMatch('必填')
+    await set('edit-conn-unit_id', '0'); await settle(); expect($('edit-conn-error-unit_id').textContent).toMatch('1–247')
+  })
+  test('5 非 Modbus 总线不要 unit_id、要 dev_eui；Modbus 提交 unit_id', async () => {
     dlgApi([A(1, 'EM-1', 12)])
     let w = await dlg([{ code: 'lora', driver: 'lorawan_ug65' }])
     await lookup(w, 'EM-1'); expect($('dev-unit')).toBeFalsy()
     await set('dev-code', 'm1'); await settle()
+    expect($('add-save').disabled).toBe(true); expect($('add-missing').textContent).toContain('DevEUI')
+    await set('dev-conn-dev_eui', '24E124128C147502'); await settle()
     $('add-save').click(); await settle()
-    expect(api.assignDevice.mock.calls[0][1]).not.toHaveProperty('conn')
+    expect(api.assignDevice.mock.calls[0][1].conn).toEqual({ dev_eui: '24E124128C147502' })
     w.unmount(); mounted.length = 0; document.body.innerHTML = ''
     w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
     await lookup(w, 'EM-1'); await set('dev-code', 'm1'); await set('dev-unit', '7'); await settle()
@@ -189,5 +202,33 @@ describe('添加设备', () => {
     await set('sn-input', 'EM-1'); $('sn-input').form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle()
     await lookup(w, 'EM-2'); slow.res(page(MODELS)); await settle()
     expect($('sn-msg').textContent).toContain('M13'); expect($('dev-name').value).toBe('型号13电表')
+  })
+})
+
+// Fable 复审必修：后端形状的配置包、编辑侧地址校验、非 Modbus 总线的地址字段
+import { inlineTemplates as _inl, diffConfigs as _diff, connErrors as _ce, buildConn as _bc, connFields as _cf } from '../src/admin/devcfg.js'
+describe('Fable 必修', () => {
+  // 照 newco/siteconf.py build_pack：templates 是套过覆盖的点表（params 并到顶层），profiles 是溯源，两者同 key
+  const pts = Array.from({ length: 13 }, (_, i) => ({ key: `p${i}`, addr: i, scale: 1 }))
+  const base = (key, tpl) => ({ schema: 1, gateway: { id: 'gw-1', tenant: 't', site: 's' }, data_source: 'field', simulator: {},
+    buses: [{ id: 'b1', driver: 'modbus_rtu', link: 'serial', port: '/dev/x' }],
+    templates: { [key]: tpl, 'profile-9': { points: [] } }, profiles: { [key]: { profile_id: 31, model_id: 5, version: 2 }, 'profile-9': { profile_id: 9, model_id: 1, version: 1 } },
+    devices: [{ id: 'meter-c2', bus: 'b1', unit_id: 4, template: key }, { id: 'pump-1', bus: 'b1', unit_id: 5, template: 'profile-9' }] })
+  test('后端形状包改一个 CT 只出 1 行', () => {
+    const a = base('profile-31', { transport: 'modbus', points: pts }), b = base('profile-31@meter-c2', { transport: 'modbus', ct_ratio: 60, points: pts })
+    expect(_diff(a, b)).toEqual([{ path: 'devices[meter-c2].template.ct_ratio', kind: 'added', from: null, to: '60' }])
+    const x = _inl(a)
+    expect(x.devices[0].profile).toEqual({ profile_id: 31, model_id: 5, version: 2 }); expect(x.templates).toBeUndefined(); expect(x.profiles).toBeUndefined()
+  })
+  test('编辑侧：清空 / 0 / 248 的从站地址不能存', () => {
+    expect(_ce('modbus_rtu', { unit_id: '' }).unit_id).toMatch('必填'); expect(_ce('modbus_tcp', { unit_id: 0 }).unit_id).toMatch('1–247')
+    expect(_ce('modbus_rtu', { unit_id: '248' }).unit_id).toMatch('1–247'); expect(_ce('modbus_rtu', { unit_id: '12' })).toEqual({})
+    expect(_bc('modbus_rtu', { unit_id: '12', dev_eui: 'x' })).toEqual({ unit_id: 12 })
+  })
+  test('非 Modbus：LoRaWAN 要 dev_eui、米家要 host', () => {
+    expect(_cf('lorawan_ug65').map((f) => f.key)).toEqual(['dev_eui']); expect(_ce('lorawan_ug65', {}).dev_eui).toMatch('必填')
+    expect(_ce('lorawan_ug65', { dev_eui: 'zz' }).dev_eui).toMatch('16 位'); expect(_ce('lorawan_ug65', { dev_eui: '24E124128C147502' })).toEqual({})
+    expect(Object.keys(_ce('miot_plug', {}))).toEqual(['host']); expect(_ce('miot_plug', { host: '10.0.0.3', port: '70000' }).port).toMatch('65535')
+    expect(_bc('miot_plug', { host: ' 10.0.0.3 ', port: '', token_env: '' })).toEqual({ host: '10.0.0.3' })
   })
 })

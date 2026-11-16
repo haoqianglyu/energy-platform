@@ -22,11 +22,23 @@ export function flatten(o, pre = '', out = {}) {
   return out
 }
 
-/** 设备引用的模板就地展开成 devices[位号].template（有覆盖时后端把模板分叉成新键名，不展开会整张点表显示成删 + 增） */
+/** 设备引用的点表就地展开（照 newco/siteconf.py build_pack 的包形状）：templates[key] 是套过覆盖的点表 → devices[位号].template，
+ *  profiles[key] 是溯源（profile_id / model_id / version）→ devices[位号].profile。两个表都按设备上的 key 对齐；
+ *  有覆盖时后端把 key 分叉成 `key@位号`，不展开会整张点表 + 溯源都显示成删 + 增 */
 export function inlineTemplates(c) {
-  if (!c || typeof c !== 'object' || !c.templates || !Array.isArray(c.devices)) return c
-  const { templates, ...rest } = c
-  return { ...rest, devices: c.devices.map((d) => (typeof d?.template === 'string' && templates[d.template] ? { ...d, template: templates[d.template] } : d)) }
+  if (!c || typeof c !== 'object' || !Array.isArray(c.devices) || !(c.templates || c.profiles)) return c
+  const { templates = {}, profiles = {}, ...rest } = c
+  const used = new Set(c.devices.map((d) => d?.template).filter((k) => typeof k === 'string'))
+  const left = (t) => Object.fromEntries(Object.entries(t || {}).filter(([k]) => !used.has(k)))   // 没设备引用的键原样留着，不吞掉
+  const out = { ...rest, devices: c.devices.map((d) => {
+    const k = d?.template
+    if (typeof k !== 'string') return d
+    return { ...d, ...(templates[k] ? { template: templates[k] } : {}), ...(profiles[k] ? { profile: profiles[k] } : {}) }
+  }) }
+  const lt = left(c.templates), lp = left(c.profiles)
+  if (Object.keys(lt).length) out.templates = lt
+  if (Object.keys(lp).length) out.profiles = lp
+  return out
 }
 
 /** 两版差异：[{path, kind: added|removed|changed, from, to}]，按路径排序；点表行按 key 对齐，只出改了的字段 */
@@ -69,6 +81,36 @@ export function latestOnly(fn) {
 
 /** 只有 Modbus 总线要从站地址 unit_id */
 export const isModbus = (driver) => TRANSPORT_BUS.modbus.includes(driver)
+
+/** 各总线驱动的设备地址字段（照 newco/siteconf.py DRIVER_CONN / ADDR_KEY / check_conn）：required 的缺了后端 422 */
+const UNIT = { key: 'unit_id', label: '从站地址 unit_id', placeholder: '1–247', type: 'number', required: true }
+export const CONN_FIELDS = {
+  modbus_rtu: [UNIT], modbus_tcp: [UNIT],
+  lorawan_ug65: [{ key: 'dev_eui', label: 'DevEUI', placeholder: '16 位十六进制，如 24e124128c147502', required: true }],
+  miot_plug: [{ key: 'host', label: '插座 IP / 主机名', placeholder: '如 192.168.10.31', required: true },
+    { key: 'port', label: '端口', placeholder: '选填', type: 'number' },
+    { key: 'token_env', label: 'token 环境变量名', placeholder: '选填，默认 PLUG_TOKEN' }],
+}
+export const connFields = (driver) => CONN_FIELDS[driver] || []
+const blank = (v) => v === '' || v == null || (typeof v === 'string' && !v.trim())
+/** 单个地址字段的问题（空串 = 没问题）；必填的空值也算问题 */
+export function connError(f, v) {
+  if (blank(v)) return f.required ? `${f.label}必填` : ''
+  const s = String(v).trim()
+  if (f.key === 'unit_id') return /^\d+$/.test(s) && +s >= 1 && +s <= 247 ? '' : '从站地址要是 1–247 的整数'
+  if (f.key === 'dev_eui') return /^[0-9a-fA-F]{16}$/.test(s) ? '' : 'DevEUI 要是 16 位十六进制'
+  if (f.key === 'host') return s.length <= 253 ? '' : '主机名太长'
+  if (f.key === 'port') return /^\d+$/.test(s) && +s >= 1 && +s <= 65535 ? '' : '端口要是 1–65535'
+  return ''
+}
+/** 表单值 → {字段: 问题}，只列有问题的 */
+export const connErrors = (driver, vals = {}) => Object.fromEntries(connFields(driver).map((f) => [f.key, connError(f, vals[f.key])]).filter(([, e]) => e))
+/** 表单值 → conn：数字字段转数，空的选填字段不带；原 conn 里本驱动不认的键丢掉（后端多了也 422） */
+export function buildConn(driver, vals = {}) {
+  const out = {}
+  for (const f of connFields(driver)) { const v = vals[f.key]; if (blank(v)) continue; out[f.key] = f.type === 'number' ? +v : String(v).trim() }
+  return out
+}
 
 /** CT 变比只给电表 / 点表声明了 ct_ratio 参数的设备（或已经覆盖过的） */
 export const METER_KINDS = ['meter', 'power_meter']

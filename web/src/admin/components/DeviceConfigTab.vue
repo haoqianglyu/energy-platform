@@ -17,7 +17,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, isModbus, hasCt, ctError } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, ctError, connFields, connErrors, buildConn } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -37,12 +37,19 @@ async function loadCfg() {
   if (x.e) { if (x.e.status === 404) off.value = true; else err.value = errText(x.e); return false }
   cfg.value = x.r; err.value = ''; return true
 }
-watch(() => props.project.id, async (sid) => {
-  gws.value = null; off.value = false
-  try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = [] }
-  gid.value = gws.value[0]?.id || ''
-}, { immediate: true })
-watch(gid, async (g) => { cfg.value = null; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
+async function loadGws(sid = props.project.id) {
+  gws.value = null; off.value = false; err.value = ''
+  try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = []; return }
+  if (!gws.value.some((g) => g.id === gid.value)) gid.value = gws.value[0]?.id || ''
+  else if (!cfg.value) loadCfg().then((ok) => { if (ok) { devs.filters.gateway_id = gid.value; vers.filters.gw = gid.value } })
+}
+watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
+// 加载失败可重试：网关列表没拿到就重拉列表，拿到了就只重拉当前网关的配置
+const retry = () => loadGws()
+const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
+// 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
+watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+  devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
 const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')
 const day = (t) => (t ? t.replace('T', ' ').slice(0, 16) : '—')
@@ -52,7 +59,10 @@ const adding = ref(false)
 // ---- 点表覆盖 ----
 const edit = ref(null), points = ref([]), form = ref({}), eBusy = ref(false), eErr = ref(''), eLoading = ref(false), eContent = ref(null)
 const busDriver = (d) => cfg.value?.buses?.find((b) => b.code === d?.bus)?.driver
-const eModbus = computed(() => !!edit.value?.bus && isModbus(busDriver(edit.value)))
+// 地址字段按总线驱动给（Modbus unit_id / LoRaWAN dev_eui / 米家 host…），编辑侧和添加侧同一套校验，空值不让存
+const eFields = computed(() => (edit.value?.bus ? connFields(busDriver(edit.value)) : []))
+const eConnErrs = computed(() => (edit.value?.bus ? connErrors(busDriver(edit.value), form.value.conn) : {}))
+const eConnBad = computed(() => Object.keys(eConnErrs.value).length > 0)
 const eCt = computed(() => !!edit.value && hasCt(edit.value, eContent.value))
 const ctErr = computed(() => (eCt.value ? ctError(form.value.ct_ratio) : ''))
 const fetchModel = latestOnly((id) => api.model(id))
@@ -60,12 +70,13 @@ let eSeq = 0   // 连开两台设备时，前一台的点表晚到不能填进�
 async function openEdit(d) {
   const my = ++eSeq
   eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
-  form.value = { unit_id: d.conn?.unit_id ?? '', ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
+  form.value = { conn: { ...(d.conn || {}) }, ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
   edit.value = d
   try {
     const m = d.model_id ? await fetchModel(d.model_id) : null
     if (m === STALE || my !== eSeq) return
     const pf = m?.profiles?.find((x) => x.id === d.profile_id)
+    if (d.model_id && !pf) { eErr.value = `钉住的点表版本 #${d.profile_id ?? '—'} 不在可用版本里（可能已停用），先别保存，换个版本再配`; return }
     eContent.value = pf?.content || null
     points.value = pf?.content?.points || []
     for (const p of points.value) { const o = d.overrides?.points?.[p.key] || {}; form.value.points[p.key] = { scale: o.scale ?? '', interval_s: o.interval_s ?? '', disabled: !!o.disabled } }
@@ -73,23 +84,24 @@ async function openEdit(d) {
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
 async function saveEdit() {
-  if (eLoading.value || ctErr.value) return
+  if (eLoading.value || ctErr.value || eConnBad.value) return
   eBusy.value = true; eErr.value = ''
-  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eModbus.value ? { conn: { ...d.conn, unit_id: +form.value.unit_id } } : {}) }
+  const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
   try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${d.code} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
 }
 // ---- 提交 ----
+const submitGw = ref('')
 const submitting = ref(false), note = ref(''), sBusy = ref(false), sErr = ref('')
 async function submit() {
   sBusy.value = true; sErr.value = ''
   try {
-    const r = await api.submitGatewayConfig(gid.value, note.value.trim())
+    const g = gid.value; if (submitGw.value && submitGw.value !== g) { sErr.value = '网关已切换，请重新打开提交'; return }
+    const r = await api.submitGatewayConfig(g, note.value.trim())
     submitting.value = false; note.value = ''
     toast.success(r.created ? `已提交第 ${r.seq} 版` : '内容和最新版本相同，没有新建版本'); refresh()
   } catch (e) { sErr.value = Array.isArray(e.detail) ? e.detail.join('；') : errText(e) } finally { sBusy.value = false }
 }
 // ---- 两版差异 ----
-const pick = ref([]), diff = ref(null), dBusy = ref(false)
 const togglePick = (s) => { pick.value = pick.value.includes(s) ? pick.value.filter((x) => x !== s) : [...pick.value.slice(-1), s] }
 async function compare(a, b) {
   dBusy.value = true
@@ -104,7 +116,8 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
 <template>
   <div class="flex flex-col gap-5" data-testid="devcfg">
     <p v-if="off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-off">项目设备配置功能还没在这个环境开启（PROJECT_DEVICE_CONFIG）。</p>
-    <p v-else-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">加载失败：{{ err }}</p>
+    <div v-else-if="err" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="devcfg-error">
+      <span class="min-w-0 flex-1">加载失败：{{ err }}</span><Button size="sm" variant="outline" data-testid="devcfg-retry" @click="retry">重试</Button></div>
     <Skeleton v-else-if="!gws" class="h-40 w-full" />
     <p v-else-if="!gws.length" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
     <template v-else>
@@ -120,7 +133,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </template>
         <div v-if="editable" class="ml-auto flex gap-2">
           <Button variant="outline" data-testid="add-device" @click="adding = true"><Plus />添加设备</Button>
-          <Button :disabled="!dirty || !cfg.draft.ok" data-testid="submit-version" @click="submitting = true"><FileCheck2 />提交版本</Button>
+          <Button :disabled="!dirty || !cfg.draft.ok" data-testid="submit-version" @click="submitGw = gid; submitting = true"><FileCheck2 />提交版本</Button>
         </div>
       </div>
       <p v-if="yaml" class="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground" data-testid="yaml-note">这个网关的总线和设备由站点 YAML 管理，这里只能查看。要改，改 YAML 后在服务器上跑 <span class="font-mono">import-site</span>。</p>
@@ -191,7 +204,9 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
         <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
         <div class="grid gap-3 sm:grid-cols-3">
-          <label v-if="eModbus" class="text-xs text-muted-foreground">从站地址 unit_id<Input v-model="form.unit_id" type="number" class="mt-1.5 tabular-nums" /></label>
+          <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
+            :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
+            <span v-if="eConnErrs[f.key]" class="mt-1 block text-destructive" :data-testid="`edit-conn-error-${f.key}`">{{ eConnErrs[f.key] }}</span></label>
           <label v-if="eCt" class="text-xs text-muted-foreground">CT 变比<Input v-model="form.ct_ratio" type="number" min="0" step="any" class="mt-1.5 tabular-nums" placeholder="不覆盖" data-testid="ct-input" :aria-invalid="!!ctErr" />
             <span v-if="ctErr" class="mt-1 block text-destructive" data-testid="ct-error">{{ ctErr }}</span></label>
           <label class="text-xs text-muted-foreground">字节序
@@ -214,7 +229,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
           </Table>
         </div>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || !!ctErr" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || !!ctErr || eConnBad" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

@@ -9,7 +9,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api, errText } from '../api.js'
-import { DRIVER, latestOnly, STALE, isModbus, matchSn } from '../devcfg.js'
+import { DRIVER, latestOnly, STALE, matchSn, connFields, connErrors, buildConn } from '../devcfg.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ project: { type: Object, required: true }, gateway: { type: String, default: '' }, buses: { type: Array, default: () => [] } })
@@ -19,10 +19,14 @@ const MODEL_N = 100, ASSET_N = 50
 const mode = ref('library'), cats = ref([]), models = ref([]), modelsTotal = ref(0), assets = ref([]), assetsTotal = ref(0)
 const cat = ref(''), brand = ref(''), model = ref(''), asset = ref(''), modelQ = ref(''), assetQ = ref('')
 const sn = ref(''), snMsg = ref(''), snBusy = ref(false), filling = ref(false), cands = ref([])
-const code = ref(''), name = ref(''), bus = ref(''), unit = ref(''), custSn = ref(''), autoName = ref('')
+const code = ref(''), name = ref(''), bus = ref(''), conn = ref({}), custSn = ref(''), autoName = ref('')
 const busy = ref(false), err = ref('')
 const agentId = computed(() => props.project.agent?.id)
-const needUnit = computed(() => !!props.gateway && isModbus(props.buses.find((b) => b.code === bus.value)?.driver))
+// 地址字段跟着总线驱动走：Modbus 要 unit_id、LoRaWAN 要 dev_eui、米家插座要 host（照 siteconf.check_conn）
+const busDrv = computed(() => (props.gateway ? props.buses.find((b) => b.code === bus.value)?.driver : null))
+const cFields = computed(() => connFields(busDrv.value))
+const cErrs = computed(() => connErrors(busDrv.value, conn.value))
+watch(bus, () => { conn.value = {} })
 
 const brands = computed(() => {
   const m = new Map(); for (const x of models.value) m.set(String(x.brand_id), x.brand_name); return [...m].map(([id, n]) => ({ id, name: n }))
@@ -37,7 +41,7 @@ const missing = computed(() => {
   if (mode.value === 'library' ? !asset.value : !model.value) m.push(mode.value === 'library' ? '具体设备' : '型号')
   if (!code.value.trim()) m.push('位号'); if (!name.value.trim()) m.push('名称')
   if (props.gateway && !bus.value) m.push('总线')
-  if (needUnit.value && !(Number.isInteger(+unit.value) && +unit.value >= 1 && +unit.value <= 247 && unit.value !== '')) m.push('从站地址（1–247）')
+  for (const f of cFields.value) if (cErrs.value[f.key]) m.push(f.key === 'unit_id' ? '从站地址（1–247）' : f.key === 'dev_eui' ? 'DevEUI（16 位十六进制）' : f.label)
   return m
 })
 const ready = computed(() => !missing.value.length)
@@ -50,11 +54,14 @@ const fetchModels = latestOnly((category, q) => api.models({ category, ...(q ? {
 const fetchAssets = latestOnly((model_id, q) => api.assets({ model_id, status: 'allocated', agent_id: agentId.value, ...(q ? { q } : {}), page_size: ASSET_N }))
 async function loadModels() {
   const c = cat.value; if (!c) { models.value = []; modelsTotal.value = 0; return }
+  // 新请求在途时旧选项先清掉，不然能选到上一个类别的型号（只认最新回包管不到这段空窗）
+  if (!filling.value) { models.value = []; modelsTotal.value = 0 }
   const r = await fetchModels(c, modelQ.value.trim()); if (r === STALE) return
   models.value = r.items; modelsTotal.value = r.total ?? r.items.length
 }
 async function loadAssets() {
   const m = model.value; if (!m || mode.value !== 'library') { assets.value = []; assetsTotal.value = 0; return }
+  if (!filling.value) { assets.value = []; assetsTotal.value = 0; asset.value = '' }   // 换型号期间不能选到旧型号的实物
   const r = await fetchAssets(+m, assetQ.value.trim()); if (r === STALE) return
   assets.value = r.items; assetsTotal.value = r.total ?? r.items.length
 }
@@ -63,8 +70,8 @@ const debounced = (fn) => () => { clearTimeout(tq); tq = setTimeout(fn, 300) }
 
 watch(open, async (o) => {
   if (!o) return
-  [cat, brand, model, asset, sn, snMsg, code, name, unit, custSn, err, modelQ, assetQ, autoName].forEach((r) => (r.value = '')); cands.value = []
-  bus.value = props.buses[0]?.code || ''
+  [cat, brand, model, asset, sn, snMsg, code, name, custSn, err, modelQ, assetQ, autoName].forEach((r) => (r.value = '')); cands.value = []
+  bus.value = props.buses[0]?.code || ''; conn.value = {}
   if (!cats.value.length) cats.value = (await api.modelCategories().catch(() => [])).filter((c) => c.status !== 'disabled')
 })
 watch(cat, () => { if (filling.value) return; brand.value = ''; modelQ.value = ''; loadModels() })
@@ -108,7 +115,7 @@ async function lookup() {
 
 async function save() {
   busy.value = true; err.value = ''
-  const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(needUnit.value ? { conn: { unit_id: +unit.value } } : {}) } : {}),
+  const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
     ...(mode.value === 'library' ? { asset_id: +asset.value } : { customer: { model_id: +model.value, sn: custSn.value.trim() || null } }) }
   try { const d = await api.assignDevice(props.project.id, body); emit('saved', d); open.value = false } catch (e) { err.value = errText(e) } finally { busy.value = false }
 }
@@ -161,7 +168,10 @@ const label = 'mb-1.5 block text-xs text-muted-foreground'
           <div><span :class="label">总线（{{ gateway }}）</span>
             <Select v-model="bus"><SelectTrigger class="w-full" data-testid="pick-bus"><SelectValue placeholder="选总线" /></SelectTrigger>
               <SelectContent><SelectItem v-for="b in buses" :key="b.code" :value="b.code">{{ b.code }} · {{ DRIVER[b.driver] || b.driver }}</SelectItem></SelectContent></Select></div>
-          <div v-if="needUnit"><span :class="label">从站地址 unit_id</span><Input v-model="unit" type="number" min="1" max="247" class="tabular-nums" placeholder="1–247" data-testid="dev-unit" /></div>
+          <div v-for="f in cFields" :key="f.key"><span :class="label">{{ f.label }}</span>
+            <Input v-model="conn[f.key]" :type="f.type || 'text'" :class="f.type === 'number' ? 'tabular-nums' : 'font-mono'" :placeholder="f.placeholder" :data-testid="f.key === 'unit_id' ? 'dev-unit' : `dev-conn-${f.key}`"
+              :aria-invalid="conn[f.key] != null && conn[f.key] !== '' && !!cErrs[f.key]" />
+            <span v-if="conn[f.key] != null && conn[f.key] !== '' && cErrs[f.key]" class="mt-1 block text-xs text-destructive">{{ cErrs[f.key] }}</span></div>
         </template>
       </div>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="add-error">{{ err }}</p>

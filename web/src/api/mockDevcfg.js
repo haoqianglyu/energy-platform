@@ -2,7 +2,7 @@
 // /api/admin/config-devices/{id}）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
 import { modelRows, profileRows } from './mockModels.js'
-import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS } from '../admin/devcfg.js'
+import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 const ok = (json, status = 200) => ({ status, json })
@@ -15,22 +15,37 @@ const writes = (me) => sees(me) && me.caps.devices.access === 'rw'
 const pub = (mid) => profileRows().filter((p) => p.model_id === mid && p.status === 'published').sort((a, b) => b.id - a.id)
 const transport = (c) => c?.transport || 'modbus'
 
+// 包形状照 newco/siteconf.py build_pack：templates[key] = 点表套覆盖（params 并进点表顶层、停采的点去掉、interval_s → expected_interval_s），
+// profiles[key] = 溯源；key 用 profile-{id}，同 key 钉了不同版本带 #v版本，有 params / points 覆盖再带 @位号
+function applyOv(content, ov) {
+  const out = { ...clone(content), ...clone(ov.params || {}) }, pts = ov.points || {}
+  out.points = (content.points || []).filter((x) => !pts[x.key]?.disabled).map((x) => {
+    const o = pts[x.key] || {}, y = { ...x }
+    if ('scale' in o) y.scale = o.scale
+    if ('interval_s' in o) y.expected_interval_s = o.interval_s
+    if ('range' in o) y.range = o.range
+    return y
+  })
+  return out
+}
 function pack(g) {
-  const devs = db.devs.filter((d) => d.gateway_id === g.id && d.status === 'active' && d.bus), templates = {}, errors = []
+  const devs = db.devs.filter((d) => d.gateway_id === g.id && d.status === 'active' && d.bus).sort((a, b) => a.code.localeCompare(b.code)), templates = {}, profiles = {}, errors = []
   const devices = devs.map((d) => {
     const p = profileRows().find((x) => x.id === d.profile_id), drv = g.buses.find((b) => b.code === d.bus)?.driver
     if (!p) { errors.push(`设备 ${d.code} 没有钉点表版本`); return null }
     if (!(TRANSPORT_BUS[transport(p.content)] || []).includes(drv)) errors.push(`设备 ${d.code}：点表协议 ${transport(p.content)} 不能挂到 ${drv} 总线`)
     let key = `profile-${p.id}`
-    const pts = d.overrides.points || {}, hasOv = Object.keys(pts).length || Object.keys(d.overrides.params || {}).length
-    if (hasOv) key += `@${d.code}`
-    templates[key] = { ...clone(p.content), ...(d.overrides.params ? { params: d.overrides.params } : {}),
-      points: (p.content.points || []).map((x) => ({ ...x, ...(pts[x.key] || {}) })) }
-    return { ...d.params, ...d.conn, id: d.code, bus: d.bus, template: key, ...(d.overrides.byte_order ? { byte_order: d.overrides.byte_order } : {}) }
+    if (profiles[key] && profiles[key].profile_id !== p.id) key += `#v${p.version}`
+    const ov = d.overrides || {}
+    if (Object.keys(ov.points || {}).length || Object.keys(ov.params || {}).length) key += `@${d.code}`
+    templates[key] = applyOv(p.content, ov)
+    profiles[key] = { profile_id: p.id, model_id: p.model_id, version: p.version }
+    return { ...d.params, ...d.conn, id: d.code, bus: d.bus, template: key, ...(ov.byte_order != null ? { byte_order: ov.byte_order } : {}) }
   }).filter(Boolean)
   const seen = {}
-  for (const x of devices) { const k = `${x.bus}:${x.unit_id ?? x.dev_eui ?? x.did}`; if (seen[k]) errors.push(`总线 ${x.bus} 地址 ${k.split(':')[1]} 重复：${seen[k]}、${x.id}`); seen[k] = x.id }
-  const content = { schema: 1, gateway: { id: g.id }, buses: g.buses.map((b) => ({ ...b.params, id: b.code, driver: b.driver })), templates, devices }
+  for (const x of devices) { const k = `${x.bus}:${String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()}`; if (seen[k]) errors.push(`总线 ${x.bus} 地址 ${k.split(':')[1]} 重复：${seen[k]}、${x.id}`); seen[k] = x.id }
+  const content = { schema: 1, gateway: { id: g.id, tenant: g.tenant || 'newco', site: g.site || `S${g.project_id}` }, data_source: 'field', simulator: {},
+    buses: g.buses.map((b) => ({ ...b.params, id: b.code, driver: b.driver })), templates, profiles, devices }
   return { content, errors, ver: hash(content) }
 }
 
@@ -42,7 +57,9 @@ function seed(sid, gwsOf) {
   gws.forEach((gw, gi) => {
     const g = { id: gw.id, project_id: sid, config_source: yaml ? 'yaml' : 'db', desired_config_id: null, configs: [],
       buses: [{ code: 'rs485-a', driver: 'modbus_rtu', params: { link: 'serial', port: '/dev/rs485-a', baudrate: 9600 } },
-        { code: 'tcp-1', driver: 'modbus_tcp', params: { link: 'tcp', host: '192.168.10.20', port: 502 } }] }
+        { code: 'tcp-1', driver: 'modbus_tcp', params: { link: 'tcp', host: '192.168.10.20', port: 502 } },
+        { code: 'lora-1', driver: 'lorawan_ug65', params: { link: 'mqtt', host: '192.168.10.5', port: 1883 } },
+        { code: 'miot-1', driver: 'miot_plug', params: { link: 'miio' } }] }
     db.gws.set(g.id, g)
     ;(gi === 0 ? [0, 1, 2, 3] : [4]).forEach((k) => {
       const m = ms[k % ms.length]; if (!m) return
@@ -73,7 +90,7 @@ function checkCfg(g, busCode, conn, ov, params, profileId) {
   for (const k of Object.keys(ov || {})) if (!['params', 'points', 'byte_order'].includes(k)) extra.push(k)
   for (const [k, v] of Object.entries(ov?.points || {})) { if (!keys.has(k)) extra.push(`points.${k}（点表里没有）`); for (const f of Object.keys(v)) if (!POINT_OV_KEYS.includes(f)) extra.push(`points.${k}.${f}`) }
   if (extra.length) return err(422, `覆盖里有白名单外的项：${extra.join('、')}`, 'override_not_allowed')
-  if (bus && bus.driver.startsWith('modbus') && !(Number.isInteger(+conn?.unit_id) && +conn.unit_id >= 1 && +conn.unit_id <= 247)) return err(422, 'unit_id 要在 1–247', 'config_invalid')
+  if (bus) { const e = Object.values(connErrors(bus.driver, conn || {})); if (e.length) return err(422, e.join('；'), 'config_invalid') }
   return null
 }
 
