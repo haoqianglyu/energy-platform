@@ -3,6 +3,7 @@
 //   BASE=https://controliot.cosyhome.com.cn ADMIN_USER=admin ADMIN_PW=... PLAYWRIGHT=/path/to/node_modules/playwright [LOCAL_DIST=web/dist] [SHOTS=/tmp/shots] node tests/e2e/registry-layout.e2e.mjs
 // 本地模拟数据（npx vite 起 dev server，不连后端）：MOCK=1 BASE=http://localhost:5173 node tests/e2e/registry-layout.e2e.mjs
 //   dev server 的回退页是看板 index.html，管理端要从 /admin.html# 进（hash 路由）；模拟数据不发 /api 请求，所以跳过列表接口检查（模拟数据里也带长 SN）。
+// 项目详情「设备配置」页签（二期第 8 段）：DEVCFG_PROJECT=<项目 id>，模拟数据默认 21（惠山一号，两条总线 + 版本表）；暖色各宽度与 390 都查横向溢出。
 // 组合：1280 / 1440 / 1920 × 侧栏展开 / 折叠 × 浅 / 暖 / 深，外加 390 手机；失败时退出码 1。
 import { createRequire } from 'node:module'
 import { readFile, mkdir } from 'node:fs/promises'
@@ -119,6 +120,13 @@ async function main() {
       const w = await widths(page)
       if (w.doc > w.docClient || w.main > w.mainClient) fail(`${tag} ${p} 横向溢出 doc ${w.doc}/${w.docClient} main ${w.main}/${w.mainClient}`)
       else console.log(`ok   ${tag} ${p}`)
+    }
+    const DP = process.env.DEVCFG_PROJECT || (MOCK ? '21' : '')
+    if (DP && (theme === 'warm' || W === 390)) {
+      await page.goto(url('/projects/' + DP)); await page.getByTestId('tab-devcfg').click(); await page.getByTestId('devcfg').waitFor(); await settle(page)
+      const w = await widths(page)
+      if (w.doc > w.docClient || w.main > w.mainClient) fail(`${tag} 设备配置页签 横向溢出 doc ${w.doc}/${w.docClient} main ${w.main}/${w.mainClient}`)
+      else console.log(`ok   ${tag} 设备配置页签`)
     }
     await ctx.close()
   }

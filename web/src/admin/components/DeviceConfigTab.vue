@@ -91,7 +91,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <p v-else-if="!gws.length" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
     <template v-else>
       <div class="flex flex-wrap items-center gap-3">
-        <Select v-if="gws.length > 1" v-model="gid"><SelectTrigger class="w-64 max-w-full" data-testid="pick-gateway"><SelectValue /></SelectTrigger>
+        <Select v-if="gws.length > 1" v-model="gid"><SelectTrigger class="w-80 max-w-full" data-testid="pick-gateway"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem v-for="g in gws" :key="g.id" :value="g.id">{{ g.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ g.id }}</span></SelectItem></SelectContent></Select>
         <span v-else class="text-sm"><span class="font-medium">{{ gws[0].name }}</span><span class="ml-2 font-mono text-xs text-muted-foreground">{{ gws[0].id }}</span></span>
         <template v-if="cfg">
@@ -217,10 +217,10 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             <TableHeader><TableRow><TableHead>位置</TableHead><TableHead class="w-14" /><TableHead>第 {{ diff.a.seq }} 版</TableHead><TableHead>第 {{ diff.b.seq }} 版</TableHead></TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="r in diff.rows" :key="r.path" data-testid="diff-row">
-                <TableCell class="max-w-72 break-all font-mono text-xs">{{ r.path }}</TableCell>
+                <TableCell class="max-w-72 whitespace-normal break-all font-mono text-xs">{{ r.path }}</TableCell>
                 <TableCell class="text-xs" :class="KIND[r.kind][1]">{{ KIND[r.kind][0] }}</TableCell>
-                <TableCell class="max-w-48 break-all font-mono text-xs text-muted-foreground">{{ r.from ?? '—' }}</TableCell>
-                <TableCell class="max-w-48 break-all font-mono text-xs">{{ r.to ?? '—' }}</TableCell>
+                <TableCell class="max-w-48 whitespace-normal break-all font-mono text-xs text-muted-foreground">{{ r.from ?? '—' }}</TableCell>
+                <TableCell class="max-w-48 whitespace-normal break-all font-mono text-xs">{{ r.to ?? '—' }}</TableCell>
               </TableRow>
             </TableBody>
           </Table>

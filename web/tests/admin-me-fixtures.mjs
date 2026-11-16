@@ -5,7 +5,7 @@ const KIND = { platform_admin: 'platform', agent_admin: 'agent', tenant_admin: '
 // 功能顺序：agents projects users devices gateways audit licenses models settings account overview twin_models registry
 const MATRIX = {
   platform_admin: [RW, RW, RW, RO, RO, RO, RW, RW, RW, RW, RO, RO, RW],
-  agent_admin:    [RO, RW, RW, RO, RO, RO, RO, RO, NO, RW, RO, NO, RW],
+  agent_admin:    [RO, RW, RW, RW, RO, RO, RO, RO, NO, RW, RO, NO, RW],
   tenant_admin:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO],
   site_manager:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO],
   operator:       [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO],
