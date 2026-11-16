@@ -20,6 +20,8 @@ BEGIN
         SELECT array_agg(oid::regclass) INTO old FROM pg_class
          WHERE relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = to_regclass('model_profile'))
            AND relname IN ('model_profile', 'model_variant', 'device_model') AND relkind = 'r';
+        -- 先拿排他锁再查（关口 E Codex 复审必修）：否则计数之后、DROP 之前别的连接提交的新行会被一起删掉
+        EXECUTE 'LOCK TABLE ' || array_to_string(old::text[], ', ') || ' IN ACCESS EXCLUSIVE MODE';
         -- 删之前查预期外的依赖：三张表以外的外键、视图 / 规则引用它们，就中止（不让 CASCADE 静默删掉别人的约束）
         IF EXISTS (SELECT 1 FROM pg_constraint WHERE contype = 'f' AND confrelid = ANY (old) AND NOT conrelid = ANY (old))
            OR EXISTS (SELECT 1 FROM pg_depend d JOIN pg_rewrite r ON r.oid = d.objid

@@ -371,7 +371,8 @@ class RegistryUpgradeDbTest(unittest.TestCase):
     def test_midway_failure_rolls_back(self):
         sql = SQL.read_text(encoding="utf-8")
         self.assertEqual(sql.rstrip().rsplit("\n", 1)[-1], "COMMIT;")
-        self.assertTrue(sql.lstrip("-").find("BEGIN;") > 0)
+        stmts = [ln for ln in sql.splitlines() if ln.strip() and not ln.lstrip().startswith("--")]
+        self.assertEqual(stmts[0], "BEGIN;")   # 第一条语句就开事务（psql 逐句执行时 DROP 也在事务里）
         err = self.run_sql(sql.rstrip()[:-len("COMMIT;")] + "SELECT 1 / 0;\nCOMMIT;\n")   # 授权之后、提交之前失败
         self.assertIn("division by zero", err or "")
         self.assert_old_intact()
@@ -396,3 +397,23 @@ class RegistryUpgradeDbTest(unittest.TestCase):
         self.assertIn("transport", self.cols("model_profile"))
         self.assertIn("model_no", self.cols("device_model"))
         self.assertIsNone(self.run_sql(SQL.read_text(encoding="utf-8")))   # 新结构上重跑不动
+
+    def test_concurrent_insert_before_drop_aborts(self):
+        """Codex 复审必修：别的连接先插了一行没提交，迁移拿锁要等它；它提交后迁移看到数据就中止，不删掉刚写的行。"""
+        import threading
+        import time
+
+        import psycopg
+        w = psycopg.connect(DSN)
+        w.execute(f"SET search_path = {self.schema}, public")
+        w.execute("INSERT INTO device_model (model_no) VALUES ('并发写入')")   # 未提交，持 ROW EXCLUSIVE
+        out = {}
+        t = threading.Thread(target=lambda: out.setdefault("err", self.run_sql(SQL.read_text(encoding="utf-8"))))
+        t.start()
+        time.sleep(1)
+        w.commit()
+        w.close()
+        t.join(15)
+        self.assertIn("中止", out.get("err") or "")
+        self.assertEqual(self.c.execute("SELECT model_no FROM device_model").fetchall(), [("并发写入",)])
+        self.assert_old_intact()
