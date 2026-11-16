@@ -59,15 +59,18 @@ async function saveVariant() {
 
 // ---------- 新建草稿：复制已有版本 / 从空白开始，JSON 文本框编辑 ----------
 const BLANK = { polls: [{ fc: 3, start: 0, count: 2, interval_s: 5 }], points: [{ key: '', addr: 0, type: 'uint16', unit: '' }], alarms: [] }
-const pd = reactive({ open: false, busy: false, err: '', from: 'copy', src: null, text: '', note: '', problems: [] })
+const pd = reactive({ open: false, busy: false, err: '', from: 'copy', src: null, text: '', base: '', note: '', problems: [] })
 const pretty = (o) => JSON.stringify(o, null, 2)
 function openDraft() {
   const src = prof.value?.id ?? versions.value[0]?.id ?? null
   Object.assign(pd, { open: true, busy: false, err: '', problems: [], from: src ? 'copy' : 'blank', src, note: '' })
   fillDraft()
 }
-function fillDraft() { const s = versions.value.find((p) => p.id === pd.src); pd.text = pretty(pd.from === 'copy' && s ? s.content : BLANK) }
-watch(() => [pd.from, pd.src], () => pd.open && fillDraft())
+function fillDraft() { const s = versions.value.find((p) => p.id === pd.src); pd.text = pd.base = pretty(pd.from === 'copy' && s ? s.content : BLANK) }
+const dirty = computed(() => pd.open && pd.text !== pd.base)
+// 改过 JSON 再切起点 / 源版本、按 Esc：先确认；点框外不关，免得整段丢失
+watch(() => [pd.from, pd.src], (n, o) => { if (!pd.open) return; if (dirty.value && !window.confirm('切换会覆盖已改的 JSON，继续？')) { [pd.from, pd.src] = o; return } fillDraft() })
+function guardClose(e) { if (dirty.value && !window.confirm('放弃已改的 JSON？')) e.preventDefault() }
 const parsed = computed(() => { try { const o = JSON.parse(pd.text); return o && typeof o === 'object' && !Array.isArray(o) ? { o } : { e: '要是一个 JSON 对象（{ … }）' } } catch (e) { return { e: e.message } } })
 async function saveDraft() {
   pd.busy = true; pd.err = ''
@@ -105,7 +108,7 @@ const field = 'flex flex-col gap-1.5'
             <span class="ac-badge" :data-ac="MODEL_TONE[d.model.status]" data-testid="model-status">{{ MODEL_STATUS[d.model.status] }}</span>
             <Badge v-if="!rw" variant="outline" class="gap-1 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3" />只读</Badge>
           </div>
-          <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }} 的{{ d.model.category_name }}</p>
+          <p class="mt-1 text-sm text-muted-foreground">{{ d.model.name }}<template v-if="d.model.name">，</template>{{ d.model.brand_name }}的{{ d.model.category_name }}</p>
         </div>
       </div>
       <dl class="grid max-w-3xl grid-cols-[6rem_1fr] gap-x-4 gap-y-2 text-sm">
@@ -128,9 +131,9 @@ const field = 'flex flex-col gap-1.5'
         </div>
       </section>
 
-      <div v-if="variant" class="grid gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
+      <div v-if="variant" class="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[13rem_minmax(0,1fr)]">
         <!-- 版本 -->
-        <nav class="flex flex-col gap-2" aria-label="点表版本">
+        <nav class="flex min-w-0 flex-col gap-2" aria-label="点表版本">
           <div class="flex items-center justify-between"><span class="text-sm font-medium">版本</span>
             <Button v-if="rw && d.model.status !== 'retired'" variant="ghost" size="sm" class="h-7 px-2" data-testid="draft-new" @click="openDraft"><FilePlus2 />新建草稿</Button></div>
           <p v-if="!versions.length" class="text-sm text-muted-foreground">还没有版本。</p>
@@ -154,22 +157,22 @@ const field = 'flex flex-col gap-1.5'
               <p class="mt-1 text-sm text-muted-foreground">{{ prof.note || '没有说明' }}<template v-if="prof.published_at">。{{ when(prof.published_at) }} 发布</template></p>
             </div>
             <div v-if="rw" class="flex gap-2">
-              <Button v-if="prof.status === 'draft'" data-testid="publish" @click="ask('publish')">发布</Button>
+              <Button v-if="prof.status === 'draft'" :disabled="!!prof.errors?.length" data-testid="publish" @click="ask('publish')">发布</Button>
               <Button v-else-if="prof.status === 'published'" variant="outline" data-testid="retire" @click="ask('retire')">停用</Button>
             </div>
           </div>
 
           <div v-if="prof.status === 'draft' && prof.errors?.length" class="rounded-md border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm" role="alert" data-testid="draft-errors">
-            <p class="flex items-center gap-1.5 font-medium text-destructive"><CircleAlert class="size-4" />这个草稿有 {{ prof.errors.length }} 处问题，改好前不能发布</p>
+            <p class="flex items-center gap-1.5 font-medium text-destructive"><CircleAlert class="size-4" />这一版有 {{ prof.errors.length }} 处校验问题，不能发布</p>
             <ul class="mt-1.5 list-disc space-y-0.5 pl-5 font-mono text-xs text-foreground/80"><li v-for="e in prof.errors" :key="e">{{ e }}</li></ul>
-            <p class="mt-2 text-xs text-muted-foreground">草稿内容不能直接改：点「新建草稿」复制这一版，改好后发布新的那一版。</p>
+            <p class="mt-2 text-xs text-muted-foreground">草稿保存后内容不能再改：点「新建草稿」复制这一版，改好后发布新的那一版。</p>
           </div>
 
           <!-- 点表 -->
           <section class="flex flex-col gap-2" aria-labelledby="pt-h">
             <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
               <h4 id="pt-h" class="text-sm font-semibold">点表 <span class="font-normal text-muted-foreground tabular-nums">{{ (c.points || []).length }} 个测点</span></h4>
-              <p class="text-xs text-muted-foreground"><template v-if="pollText.length">轮询 {{ pollText.join('；') }}</template><template v-if="byteOrder">。{{ byteOrder }}</template><template v-if="c.decoder">解码器 <span class="font-mono">{{ c.decoder }}</span></template></p>
+              <p class="text-xs text-muted-foreground"><template v-if="pollText.length">轮询 {{ pollText.join('；') }}</template><template v-if="byteOrder">。{{ byteOrder }}</template><template v-if="c.decoder">{{ pollText.length ? '。' : '' }}解码器 <span class="font-mono">{{ c.decoder }}</span></template></p>
             </div>
             <div class="overflow-x-auto rounded-lg border">
               <Table data-testid="points">
@@ -229,7 +232,7 @@ const field = 'flex flex-col gap-1.5'
 
     <!-- 新建草稿 -->
     <Dialog :open="pd.open" :modal="false" @update:open="(o) => !pd.busy && (pd.open = o)">
-      <DialogContent class="sm:max-w-2xl" data-testid="draft-dialog">
+      <DialogContent class="sm:max-w-2xl" data-testid="draft-dialog" @interact-outside="(e) => e.preventDefault()" @escape-key-down="guardClose">
         <DialogHeader><DialogTitle>新建草稿：{{ variant?.name }}</DialogTitle><DialogDescription>草稿保存后是 v{{ (versions[0]?.version || 0) + 1 }}，发布时后端校验测点 key、单位和地址重叠。</DialogDescription></DialogHeader>
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
