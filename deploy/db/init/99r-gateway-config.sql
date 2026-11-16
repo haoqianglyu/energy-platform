@@ -9,6 +9,8 @@ ALTER TABLE gateway ADD COLUMN IF NOT EXISTS status text;
 ALTER TABLE gateway ADD COLUMN IF NOT EXISTS config_source text NOT NULL DEFAULT 'yaml';
 ALTER TABLE gateway ADD COLUMN IF NOT EXISTS desired_config_id bigint;
 ALTER TABLE gateway ADD COLUMN IF NOT EXISTS caps jsonb NOT NULL DEFAULT '{}'::jsonb;
+-- 网关额外订阅（如 LoRa NS 上行），和 v1 主题一起由库生成 ACL；停用即一并撤销（原 acl.static 里 gw-lab-01 的静态读权限迁到这里，Codex 审 PR #33）
+ALTER TABLE gateway ADD COLUMN IF NOT EXISTS extra_read_topics text[] NOT NULL DEFAULT '{}';
 -- 现有网关：静态 acl / .env 里有账号的 4 个 = active；gw-sim-03（「未部署」，没有账号）和其他 = pending。暂定，按 Fable。
 -- 只填空值：重跑不会把后来停用 / 启用过的状态改回去
 UPDATE gateway SET status = CASE WHEN id IN ('gw-sim-01', 'gw-sim-02', 'gw-lab-01', 'gw-chiller-01') THEN 'active' ELSE 'pending' END
@@ -23,6 +25,11 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'gateway_config_source_chk') THEN
         ALTER TABLE gateway ADD CONSTRAINT gateway_config_source_chk CHECK (config_source IN ('yaml', 'db'));
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'gateway_extra_read_chk') THEN
+        ALTER TABLE gateway ADD CONSTRAINT gateway_extra_read_chk CHECK (cardinality(extra_read_topics) <= 16
+            AND array_position(extra_read_topics, NULL) IS NULL
+            AND array_to_string(extra_read_topics, ' ') ~ '^(lora/[a-z0-9][a-z0-9._-]{0,63}/uplink( |$))*$');
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'gateway_caps_chk') THEN
         ALTER TABLE gateway ADD CONSTRAINT gateway_caps_chk CHECK (jsonb_typeof(caps) = 'object' AND pg_column_size(caps) <= 4096);
     END IF;
@@ -33,6 +40,8 @@ BEGIN
 END $$;
 
 -- 网关凭据：只存 mosquitto $7$ 哈希，明文只在生成时出现在开通包里一次。重置 = 旧行写 revoked_at + 插新行。
+UPDATE gateway SET extra_read_topics = ARRAY['lora/ug65-lab-01/uplink'] WHERE id = 'gw-lab-01' AND extra_read_topics = '{}';
+
 CREATE TABLE IF NOT EXISTS gateway_credential (
     id          bigserial PRIMARY KEY,
     gateway_id  text NOT NULL REFERENCES gateway(id),

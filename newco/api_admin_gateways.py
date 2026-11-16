@@ -187,7 +187,8 @@ def gateway_register(body: RegisterBody, request: Request):
         with c.transaction():
             P = authz.principal(c, request)
             sc = _platform(c, request)
-            st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s", (body.station_id,)).fetchone()
+            # FOR SHARE：与「项目移回直营 / 换代理商」（先 UPDATE station 再迁资产）串行，不会读到旧代理商把资产留在那边（Codex 审 PR #33）
+            st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s FOR SHARE", (body.station_id,)).fetchone()
             if not st:
                 raise ApiError(404, "project not found", "not_found")
             a = c.execute("SELECT a.id, a.status, a.agent_id, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
@@ -234,25 +235,39 @@ def _public_mqtt() -> tuple[str, int, bool]:
     return u.hostname, u.port or (8883 if tls else 1883), tls
 
 
+SITE_PATH = "/etc/newco-gateway/site.yaml"
+POINTMAP_PATH = "/opt/newco-gateway/app/config/pointmap.yaml"   # install.sh 装的程序目录
+
+
 def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bool], issued_at: dt.datetime) -> bytes:
-    """开通包：config.yaml（install.sh 用）、mqtt-password、README.txt。不落盘，只在这一次响应里。"""
+    """开通包：config.yaml（gateway.py 可直接读）、site.yaml（站点骨架）、mqtt-password、README.txt。不落盘，只在这一次响应里。
+    `sudo sh deploy/gateway/install.sh --bundle <解压目录>` 装到 /etc/newco-gateway/（Codex 审 PR #33：原包缺 site_config 起不来）。"""
     host, port, tls = mqtt
     q = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731  JSON 字符串是合法的 YAML 标量
     cfg = "\n".join([
         f"# 刻度云网关开通包 · {gw['id']} · {issued_at.isoformat()}",
-        "# 交给 deploy/gateway/install.sh；mqtt-password 放到 /etc/newco-gateway/mqtt-password（600）",
+        "# 安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>（config.yaml / site.yaml / mqtt-password 装到 /etc/newco-gateway/）",
         f"gateway_id: {q(gw['id'])}", f"site: {q(gw['project']['code'])}", f"tenant: {q(tenant)}",
+        f"site_config: {SITE_PATH}   # 站点配置（总线 / 设备）；本包带空骨架，现场按实物补，或等第 11 段云端下发",
+        "driver: rtu                    # rtu = 读真串口；实验台模拟改 sim",
         f"config_source: {'cloud' if gw['config_source'] == 'db' else 'local'}   # 云端下发在第 11 / 12 段上线前一律 local",
         "mqtt:", f"  host: {q(host)}", f"  port: {port}", f"  tls: {'true' if tls else 'false'}", '  ca_file: ""',
         f"  username: {q(gw['id'])}", "  password_file: /etc/newco-gateway/mqtt-password",
         f"  client_id: {q(gw['id'] + '-edge')}", ""])
+    site = "\n".join([
+        f"# 网关 {gw['id']} 站点配置骨架（开通包生成）：还没有总线和设备，网关能连云、报 status / health；采集点按实物补 buses / devices",
+        f"pointmap: {POINTMAP_PATH}", "data_source: field", "",
+        f"gateway: {{ id: {q(gw['id'])}, tenant: {q(tenant)}, site: {q(gw['project']['code'])}, poll_interval_s: 1 }}", "",
+        "buses: []", "devices: []", ""])
     readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
-              "- config.yaml：网关配置，install.sh 读取\n"
+              "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n\n"
+              "- config.yaml：网关配置（gateway_id / site_config / 云端 MQTT），装到 /etc/newco-gateway/config.yaml\n"
+              "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"
               "- mqtt-password：MQTT 密码明文，平台不保存明文，丢了只能在管理平台「重置账号」重新生成（旧密码随即失效）\n"
               "- 平台配置签名公钥：第 11 段（配置下发）上线后随开通包下发，本包暂不含\n")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, text, mode in (("config.yaml", cfg, 0o644), ("mqtt-password", password + "\n", 0o600), ("README.txt", readme, 0o644)):
+        for name, text, mode in (("config.yaml", cfg, 0o644), ("site.yaml", site, 0o644), ("mqtt-password", password + "\n", 0o600), ("README.txt", readme, 0o644)):
             zi = zipfile.ZipInfo(name, date_time=issued_at.timetuple()[:6])
             zi.external_attr = (0o100000 | mode) << 16
             zi.compress_type = zipfile.ZIP_DEFLATED
@@ -264,10 +279,10 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
              response_class=Response,
              responses={**_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
                                 (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突")),
-                        200: {"description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
+                        200: {"description": "开通包 zip（config.yaml、site.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
                                              "平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）",
                               "content": {"application/zip": {"schema": {"type": "string", "format": "binary",
-                                                                         "description": "zip 压缩包：config.yaml、mqtt-password、README.txt"},
+                                                                         "description": "zip 压缩包：config.yaml、site.yaml、mqtt-password、README.txt"},
                                                               "example": "<zip 二进制>"}}}},
              openapi_extra=_doc(True))
 def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = GwId):

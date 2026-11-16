@@ -36,6 +36,7 @@ USER_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 SEG_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")    # 主题段：不能含 / + # 和空白
 HASH_RE = re.compile(r"^\$7\$[0-9]+\$[A-Za-z0-9+/]+=*\$[A-Za-z0-9+/]+=*$")
 ACL_LINE_RE = re.compile(r"^(user [a-z0-9][a-z0-9._-]{0,63}|topic (read|write) [A-Za-z0-9._/+-]+)$")
+EXTRA_READ_RE = re.compile(r"^lora/[a-z0-9][a-z0-9._-]{0,63}/uplink$")   # 和库约束 gateway_extra_read_chk 同规则
 UPLINK = ("telemetry", "telemetry/backfill", "status", "health", "event")
 
 
@@ -72,11 +73,16 @@ def acl_lines(gw: dict) -> list[str]:
         if not SEG_RE.match(gw.get(k) or ""):
             raise ValueError(f"{k} 不能用作主题段: {gw.get(k)!r}")
     base = f"v1/{gw['tenant_id']}/{gw['station_code']}/{gw['id']}"
-    return [f"user {gw['id']}", *(f"topic write {base}/{t}" for t in UPLINK), f"topic read {base}/ack"]
+    extra = list(gw.get("extra_read_topics") or [])
+    for t in extra:
+        if not EXTRA_READ_RE.match(t):
+            raise ValueError(f"网关 {gw['id']} 的额外订阅主题不合规: {t!r}")
+    return [f"user {gw['id']}", *(f"topic write {base}/{t}" for t in UPLINK), f"topic read {base}/ack",
+            *(f"topic read {t}" for t in extra)]
 
 
 def render(gateways: list[dict]) -> tuple[str, str]:
-    """gateways：[{id, tenant_id, station_code, secret_hash?}]，调用方已筛好 status = active。返回 (passwd, acl)。"""
+    """gateways：[{id, tenant_id, station_code, secret_hash?, extra_read_topics?}]，调用方已筛好 status = active。返回 (passwd, acl)。"""
     gws = sorted(gateways, key=lambda g: g["id"])
     acl, pw = [], []
     for g in gws:
@@ -130,12 +136,12 @@ def _write_atomic(path: Path, text: str):
 
 GW_SQL = """SELECT g.id, g.tenant_id, s.code,
        (SELECT k.secret_hash FROM gateway_credential k WHERE k.gateway_id = g.id AND k.revoked_at IS NULL
-        ORDER BY k.issued_at DESC, k.id DESC LIMIT 1)
+        ORDER BY k.issued_at DESC, k.id DESC LIMIT 1), g.extra_read_topics
 FROM gateway g JOIN station s ON s.id = g.station_id WHERE g.status = 'active' ORDER BY g.id"""
 
 
 def load(c) -> list[dict]:
-    return [{"id": r[0], "tenant_id": r[1], "station_code": r[2], "secret_hash": r[3]} for r in c.execute(GW_SQL).fetchall()]
+    return [{"id": r[0], "tenant_id": r[1], "station_code": r[2], "secret_hash": r[3], "extra_read_topics": r[4]} for r in c.execute(GW_SQL).fetchall()]
 
 
 LOCK_KEY = 0x6E65_7763_6D71_7461 & 0x7FFF_FFFF_FFFF_FFFF   # pg_advisory_xact_lock 固定键（"newcmqta"）：全库只一个重写者

@@ -7629,13 +7629,13 @@
               "application/zip": {
                 "example": "<zip 二进制>",
                 "schema": {
-                  "description": "zip 压缩包：config.yaml、mqtt-password、README.txt",
+                  "description": "zip 压缩包：config.yaml、site.yaml、mqtt-password、README.txt",
                   "format": "binary",
                   "type": "string"
                 }
               }
             },
-            "description": "开通包 zip（config.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）"
+            "description": "开通包 zip（config.yaml、site.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）"
           },
           "400": {
             "description": "confirm_id 和网关编号不一致"

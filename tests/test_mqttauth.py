@@ -26,7 +26,7 @@ SQL = ROOT / "deploy" / "db" / "init" / "99r-gateway-config.sql"
 DSN = os.environ.get("TEST_DB_DSN")
 LEGACY = [{"id": "gw-sim-01", "tenant_id": "t-demo", "station_code": "st-demo-01"},
           {"id": "gw-sim-02", "tenant_id": "t-demo", "station_code": "st-demo-02"},
-          {"id": "gw-lab-01", "tenant_id": "t-demo", "station_code": "st-lab-01"},
+          {"id": "gw-lab-01", "tenant_id": "t-demo", "station_code": "st-lab-01", "extra_read_topics": ["lora/ug65-lab-01/uplink"]},
           {"id": "gw-chiller-01", "tenant_id": "t-demo", "station_code": "st-chiller-01"}]
 
 
@@ -74,7 +74,7 @@ class MqttAuthPureTest(unittest.TestCase):
         self.assertEqual(acl_by_user(merged), acl_by_user((MOSQ / "acl").read_text(encoding="utf-8")))
         for g in LEGACY:   # 每个网关的 6 行和旧文件同序
             old = (MOSQ / "acl").read_text(encoding="utf-8").split(f"user {g['id']}\n", 1)[1].splitlines()[:6]
-            self.assertEqual(mqttauth.acl_lines(g)[1:], old)
+            self.assertEqual(mqttauth.acl_lines(g)[1:7], old)
 
     def test_render_validate_and_reject(self):
         h = mqttauth.hash_password("x")
@@ -106,10 +106,10 @@ class MqttAuthPureTest(unittest.TestCase):
 
                 def fetchall(self):
                     return self.rows
-            mqttauth.write_files(C([("gw-sim-01", "t-demo", "st-demo-01", mqttauth.hash_password("a"))]), d)
+            mqttauth.write_files(C([("gw-sim-01", "t-demo", "st-demo-01", mqttauth.hash_password("a"), [])]), d)
             before = (d / "passwd").read_text(), (d / "acl").read_text()
             with self.assertRaises(ValueError):
-                mqttauth.write_files(C([("gw-bad", "t-demo", "st/x", None)]), d)
+                mqttauth.write_files(C([("gw-bad", "t-demo", "st/x", None, [])]), d)
             self.assertEqual(((d / "passwd").read_text(), (d / "acl").read_text()), before)
             self.assertEqual(sorted(p.name for p in d.iterdir()), ["acl", "passwd"])   # 没有残留临时文件
             with mock.patch.dict(os.environ, {"MQTT_DB_AUTH": "0"}):
@@ -209,7 +209,7 @@ exec {real_cp} "$@"
         gw = {"id": "gw-abc123", "name": "测试", "config_source": "yaml", "project": {"id": 1, "code": "st-demo-01", "name": "x"}}
         data = AG.provision_zip(gw, "t-demo", "s3cret", ("iot.example.com", 8883, True), dt.datetime(2026, 11, 16, 12, 0))
         z = zipfile.ZipFile(io.BytesIO(data))
-        self.assertEqual(sorted(z.namelist()), ["README.txt", "config.yaml", "mqtt-password"])
+        self.assertEqual(sorted(z.namelist()), ["README.txt", "config.yaml", "mqtt-password", "site.yaml"])
         self.assertEqual(z.read("mqtt-password").decode(), "s3cret\n")
         self.assertEqual((z.getinfo("mqtt-password").external_attr >> 16) & 0o777, 0o600)
         import yaml
@@ -217,6 +217,26 @@ exec {real_cp} "$@"
         self.assertEqual((cfg["gateway_id"], cfg["site"], cfg["config_source"], cfg["mqtt"]["username"], cfg["mqtt"]["port"]),
                          ("gw-abc123", "st-demo-01", "local", "gw-abc123", 8883))
         self.assertNotIn("s3cret", z.read("config.yaml").decode())
+        # 包里的 config.yaml + site.yaml 能直接被 gateway.py 读起来（路径换到临时目录，Codex 审 PR #33）
+        from newco import gateway as G
+        with tempfile.TemporaryDirectory() as d:
+            site = z.read("site.yaml").decode().replace(AG.POINTMAP_PATH, str(ROOT / "config" / "pointmap.yaml"))
+            Path(d, "site.yaml").write_text(site)
+            Path(d, "config.yaml").write_text(z.read("config.yaml").decode().replace(AG.SITE_PATH, f"{d}/site.yaml"))
+            c = G.load_config(f"{d}/config.yaml")
+            self.assertEqual((c["site_config"], c["driver"]), (f"{d}/site.yaml", "rtu"))
+            s = G.build_site(c)
+            self.assertEqual((s.gateway["id"], s.gateway["site"], s.gateway["tenant"], s.buses, s.devices), ("gw-abc123", "st-demo-01", "t-demo", {}, []))
+
+    def test_extra_read_topics(self):
+        """额外订阅随网关段生成（停用 = 不在 active 列表里 = 一并撤销）；acl.static 不再含任何网关账号。"""
+        self.assertIn("topic read lora/ug65-lab-01/uplink", mqttauth.acl_lines(LEGACY[2]))
+        self.assertNotIn("lora/ug65-lab-01/uplink", mqttauth.render([g for g in LEGACY if g["id"] != "gw-lab-01"])[1])
+        static = acl_by_user((MOSQ / "acl.static").read_text(encoding="utf-8"))
+        self.assertFalse(set(static) & {g["id"] for g in LEGACY})
+        for bad in ("lora/#", "v1/t/s/g/ack", "lora/x/uplink extra"):
+            with self.assertRaises(ValueError):
+                mqttauth.acl_lines({**LEGACY[2], "extra_read_topics": [bad]})
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -293,6 +313,44 @@ class GatewayRegistryDbTest(unittest.TestCase):
         _, gen = mqttauth.render(rows)
         merged = (MOSQ / "acl.static").read_text(encoding="utf-8") + "\n" + gen
         self.assertEqual(acl_by_user(merged), acl_by_user((MOSQ / "acl").read_text(encoding="utf-8")))
+
+    def test_disable_lab_revokes_lora_read(self):
+        """停用 gw-lab-01：库生成的 LoRa 额外读权限一并从 acl 消失；启用回来（Codex 审 PR #33 第 5 条）。"""
+        self.assertEqual(self.q("SELECT extra_read_topics FROM gateway WHERE id = 'gw-lab-01'"), ["lora/ug65-lab-01/uplink"])
+        with self.assertRaises(Exception):
+            self.su.execute("UPDATE gateway SET extra_read_topics = ARRAY['lora/#'] WHERE id = 'gw-lab-01'")
+        try:
+            r = self.req("platform-admin", "POST", "/api/admin/gateways/gw-lab-01/disable", json={"confirm_id": "gw-lab-01"})
+            self.assertEqual(r.status_code, 200, r.text)
+            acl = (self.dir / "acl").read_text()
+            self.assertNotIn("lora/ug65-lab-01/uplink", acl)
+            self.assertNotIn("user gw-lab-01", acl)
+        finally:
+            self.assertEqual(self.req("platform-admin", "POST", "/api/admin/gateways/gw-lab-01/enable",
+                                      json={"confirm_id": "gw-lab-01"}).status_code, 200)
+        self.assertIn("topic read lora/ug65-lab-01/uplink", (self.dir / "acl").read_text())
+
+    def test_register_serialized_with_move_to_direct(self):
+        """登记读项目 FOR SHARE：另一事务把项目移回直营（未提交）时登记等它；提交后登记读到直营 → 409，资产不落到旧代理商。"""
+        import psycopg
+        aid = self.asset()
+        mover = psycopg.connect(DSN)
+        res = {}
+        try:
+            mover.execute("UPDATE station SET agent_id = NULL WHERE id = %s", (self.sid,))
+            th = threading.Thread(target=lambda: res.update(r=self.req("platform-admin", "POST", "/api/admin/gateways",
+                                                                        json={"station_id": self.sid, "asset_id": aid, "name": "并发"})))
+            th.start()
+            time.sleep(1.0)
+            self.assertTrue(th.is_alive(), "登记没有等项目行锁")
+            mover.commit()
+            th.join(10)
+            self.assertEqual(res["r"].status_code, 409, res["r"].text)
+            self.assertEqual(self.q("SELECT status || '/' || coalesce(agent_id::text, '-') FROM device_asset WHERE id = %s", aid), "in_stock/-")
+        finally:
+            mover.rollback()
+            mover.close()
+            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent, self.sid))
 
     def test_register_issue_reset_disable(self):
         gw = self.register()
