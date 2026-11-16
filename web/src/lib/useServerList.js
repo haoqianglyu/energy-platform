@@ -129,6 +129,14 @@ export function useServerList(opts) {
     selected.value = new Set()
     muted = false
     lastQuery = toQuery()
+    // 地址栏里的列表参数被归一化过（如 ?page_size=1 → 20、坏 page / anchor）：把规范值写回去，
+    // 否则旧值一直留着，之后页面写 ?id= 时 route.query 变化会被当成外部导航，重置到第一页（Fable 审查 PR #32）
+    const mine = Object.fromEntries(Object.entries(query).filter(([k]) => OWN().includes(k)))
+    if (router && !same(mine, lastQuery)) {
+      const q = lastQuery
+      sent.push(q)
+      replaceQuery((cur) => ({ ...Object.fromEntries(Object.entries(cur).filter(([k]) => !OWN().includes(k))), ...q }))
+    }
   }
 
   // ---- 变化 → 回第一页 ----

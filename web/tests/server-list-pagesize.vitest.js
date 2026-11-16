@@ -38,4 +38,23 @@ describe('useServerList · 地址栏 page_size', () => {
     expect(fetch.mock.calls.at(-1)[0].page_size).toBe(20)
     scope.stop()
   })
+
+  test('?page_size=1 回落后把地址栏改成规范值；之后页面写 ?id= 不重置页码、不清勾选', async () => {
+    const { list, fetch, scope, route } = make({ page_size: '1', keep: 'x' })
+    await list.ready
+    await new Promise((r) => setTimeout(r, 0))
+    expect(route.query).toEqual({ keep: 'x' })   // page_size=1 被清掉，非列表参数保留
+    fetch.mockImplementation(async (p) => ({ items: [{ id: 1 }], page: p.page, page_size: p.page_size, total: 100 }))
+    await list.reload()
+    await list.goto(3)
+    list.selected = new Set([1])
+    const n = fetch.mock.calls.length
+    await list.setQuery({ id: 5 })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(list.page).toBe(3)
+    expect(list.selected.size).toBe(1)
+    expect(fetch.mock.calls.length).toBe(n)
+    expect(route.query).toEqual({ keep: 'x', page: '3', id: '5' })
+    scope.stop()
+  })
 })

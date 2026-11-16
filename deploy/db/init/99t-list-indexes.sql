@@ -38,3 +38,16 @@ DROP INDEX CONCURRENTLY IF EXISTS audit_log_at_idx;
 
 -- P4 设备库默认排序（录入时间倒序，再按 id 倒序）
 CREATE INDEX CONCURRENTLY IF NOT EXISTS device_asset_created_idx ON device_asset (created_at DESC, id DESC);
+
+-- 收尾：本文件建的索引都必须是 VALID（不替代旧索引的那几个若留下 INVALID，IF NOT EXISTS 会一直跳过而不报错）
+DO $$
+DECLARE bad text;
+BEGIN
+    SELECT string_agg(c.relname, ', ') INTO bad FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+    WHERE NOT i.indisvalid AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY (ARRAY[
+        'alarm_station_start_id_idx', 'alarm_active_station_start_idx', 'alarm_unacked_station_start_idx', 'alarm_start_id_idx',
+        'audit_log_at_id_idx', 'audit_log_station_at_idx', 'audit_log_actor_at_idx', 'device_asset_created_idx']);
+    IF bad IS NOT NULL THEN
+        RAISE EXCEPTION '99t: 以下索引是 INVALID：%（先 DROP INDEX CONCURRENTLY 再重跑本文件）', bad;
+    END IF;
+END $$;
