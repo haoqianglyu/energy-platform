@@ -150,7 +150,7 @@ class AdminDbTest(unittest.TestCase):
                          (["320200", "320500"], CREDIT, "active", False))
         r = self.req("platform-admin", "GET", "/api/admin/agents")
         self.assertEqual(r.status_code, 200)
-        rows = r.json()["agents"]
+        rows = r.json()["items"]
         self.assertTrue(rows[0]["is_direct"])   # 直营置顶
         self.assertNotIn("stations", r.json())
         mine = next(x for x in rows if x["code"] == "zz-t5-a")
@@ -170,7 +170,7 @@ class AdminDbTest(unittest.TestCase):
                                   json={"code": "zz-t5-b", "name": "b", "credit_code": CREDIT}).status_code, 409)
         # 代理商管理员：列表只有自己；看别人的详情 403；不能写
         r = self.req("agent_demo", "GET", "/api/admin/agents")
-        self.assertEqual([x["code"] for x in r.json()["agents"]], ["ag-wuxi-demo"])
+        self.assertEqual([x["code"] for x in r.json()["items"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/agents/{a['id']}").status_code, 403)
         self.assertEqual(self.req("agent_demo", "PATCH", f"/api/admin/agents/{a['id']}", json={"name": "x"}).status_code, 403)
         for who in ("demo-admin", "viewer"):
@@ -478,7 +478,7 @@ class AccountsDbTest(AdminDbTest):
 
     def test_users_list_scope(self):
         self.mk("zz-t5-sm", "zz-t5-l1", "st-demo-01", "viewer")
-        got = {u["login"]: u for u in self.req("zz-t5-sm", "GET", "/api/admin/users").json()["users"]}
+        got = {u["login"]: u for u in self.req("zz-t5-sm", "GET", "/api/admin/users", params={"page_size": 100}).json()["items"]}
         self.assertIn("zz-t5-l1", got)
         self.assertTrue(got["zz-t5-l1"]["manageable"])
         self.assertFalse(got["zz-t5-sm"]["manageable"])            # 自己
@@ -635,7 +635,7 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(e["flags"]["duplicate_hint"], "与已有项目疑似重复")
         self.assertNotIn("duplicates", e["flags"])
         self.assertNotIn("直营冷站", self.req("agent_demo", "GET", f"/api/admin/applications/{e['id']}").text)
-        got = {x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications").json()["applications"]}
+        got = {x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications", params={"page_size": 100}).json()["items"]}
         self.assertIn(a["id"], got)
         self.assertNotIn(b["id"], got)
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{b['id']}").status_code, 403)
@@ -734,7 +734,7 @@ class ProjectsDbTest(AdminDbTest):
         self.assertEqual(d["applications_moved"], 1)
         self.assertEqual(self.su.execute("SELECT agent_id FROM project_application WHERE id = %s", (a["id"],)).fetchone()[0], other)
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{a['id']}").status_code, 403)   # 报备单跟着走
-        self.assertNotIn(a["id"], [x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications").json()["applications"]])
+        self.assertNotIn(a["id"], [x["id"] for x in self.req("agent_demo", "GET", "/api/admin/applications", params={"page_size": 100}).json()["items"]])
         self.assertNotIn(sid, [p["id"] for p in self.req("agent_demo", "GET", "/api/admin/projects").json()["projects"]])
         # 旧接口 PUT 挂站：从非直营代理商改挂也要 confirm（第 5 段遗留）
         put = f"/api/admin/agents/{mine}/stations/{sid}"

@@ -101,7 +101,7 @@ class AgentOrgDbTest(unittest.TestCase):
         self.assertEqual(self.req("agent_demo", "GET", "/api/admin/model-library").status_code, 403)   # 旧 3D 图元模板页；新型号库走 /api/admin/models
         # 第 5 段起代理商管理员能看代理商列表，但只有自己
         r = self.req("agent_demo", "GET", "/api/admin/agents")
-        self.assertEqual([a["code"] for a in r.json()["agents"]], ["ag-wuxi-demo"])
+        self.assertEqual([a["code"] for a in r.json()["items"]], ["ag-wuxi-demo"])
         self.assertEqual(self.req("agent_demo", "POST", "/api/admin/agents", json={"code": "zz-test-x", "name": "x"}).status_code, 403)
         self.assertEqual(self.req("agent_demo", "GET", "/api/alarms?station_id=st-demo-02").status_code, 403)
 
@@ -154,11 +154,13 @@ class AgentOrgDbTest(unittest.TestCase):
         r = self.req("platform-admin", "GET", "/api/admin/agents")
         self.assertEqual(r.status_code, 200, r.text)
         self.assertNotIn("stations", r.json())   # 第 5 段起列表不再带全部站
-        demo = next(a for a in r.json()["agents"] if a["code"] == "ag-wuxi-demo")
+        demo = next(a for a in r.json()["items"] if a["code"] == "ag-wuxi-demo")
         self.assertEqual((demo["project_count"], demo["user_count"]), (2, 1))
         demo = self.req("platform-admin", "GET", f"/api/admin/agents/{demo['id']}").json()
         self.assertEqual({s["code"] for s in demo["stations"]}, {"st-lab-01", "st-chiller-01"})
-        self.assertEqual([u["login"] for u in demo["users"]], ["agent_demo"])
+        self.assertNotIn("users", demo)   # P5：账号页签改用 /api/admin/users?agent_id=
+        r = self.req("platform-admin", "GET", f"/api/admin/users?agent_id={demo['id']}").json()
+        self.assertEqual([u["login"] for u in r["items"]], ["agent_demo"])
 
         r = self.req("platform-admin", "POST", "/api/admin/agents", json={"code": "zz-test-a", "name": "测试代理商", "region": "苏州"})
         self.assertEqual(r.status_code, 201, r.text)

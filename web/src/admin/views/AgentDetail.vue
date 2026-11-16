@@ -16,6 +16,8 @@ import ConfirmDanger from '../components/ConfirmDanger.vue'
 import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
@@ -30,9 +32,9 @@ const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}
 const day = (t) => (t ? t.slice(0, 10) : '—')
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '从未登录')
 // 账号页签复用用户与权限的表格：取 /api/admin/users 里挂在本代理商上的授权（角色名取接口 role_name）
-const allUsers = ref(null)
-watch(tab, (t) => { if (t === 'users' && !allUsers.value) api.users().then((r) => { allUsers.value = r.users }).catch(() => { allUsers.value = [] }) })
-const agentUsers = computed(() => (allUsers.value || []).map((u) => ({ ...u, grants: u.grants.filter((g) => g.agent_id === a.value?.id) })).filter((u) => u.grants.length))
+// 服务端分页（列表分页规范第 19 项）：/api/admin/users?agent_id= 只回挂在本代理商上的授权，嵌入表每页 10
+const users = useServerList({ mode: 'page', pageSize: 10, filters: { agent_id: String(route.params.id) }, fetch: (p) => api.users(p) })
+watch(() => route.params.id, (id) => { if (id) users.filters.agent_id = String(id) })
 const stations = computed(() => { const k = sq.value.trim().toLowerCase(); return (a.value?.stations || []).filter((s) => !k || [s.name, s.code, s.tenant].some((v) => (v || '').toLowerCase().includes(k))) })
 
 async function load() {
@@ -79,7 +81,7 @@ onUnmounted(() => { crumb.value = '' })
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
           <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.stations.length }}</Badge></TabsTrigger>
-          <TabsTrigger value="users" data-testid="tab-users">账号 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.users.length }}</Badge></TabsTrigger>
+          <TabsTrigger value="users" data-testid="tab-users">账号 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.user_count }}</Badge></TabsTrigger>
           <TabsTrigger value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
           <TabsTrigger v-if="rw" value="settings" data-testid="tab-settings">设置</TabsTrigger>
         </TabsList>
@@ -103,7 +105,8 @@ onUnmounted(() => { crumb.value = '' })
         </TabsContent>
 
         <TabsContent value="users" class="mt-4 flex flex-col gap-2">
-          <UsersTable v-if="tab === 'users'" :users="agentUsers" :actions="false" empty="还没有代理商管理员账号" />
+          <UsersTable v-if="tab === 'users'" :users="users.items" :actions="false" empty="还没有代理商管理员账号" />
+          <ListPager v-if="tab === 'users'" :list="users" embedded />
           <p class="text-xs text-muted-foreground">停用、重置密码在「用户与权限」里操作。</p>
         </TabsContent>
 

@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import Combobox from '@/components/form/Combobox.vue'
+import { useAgentOptions } from '../agentOptions.js'
 import AssetPanel from '../components/drawer/AssetPanel.vue'
 import ImportWizard from '../components/ImportWizard.vue'
 import { api, errText } from '../api.js'
@@ -35,7 +36,8 @@ const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 watch(() => list.items, () => { now.value = Date.now() })
 const load = () => list.reload()
-const cats = ref([]), brands = ref([]), agents = ref([])
+const cats = ref([]), brands = ref([])
+const ag = useAgentOptions()   // 代理商下拉远程搜索（列表分页规范第 7 项）
 const counts = ref({})
 const tiles = computed(() => (isPlat.value ? ['in_stock', 'allocated', 'installed', 'online', 'repair'] : ['allocated', 'installed', 'online', 'repair']))
 // 统计卡加色（tokens.md §2.1 / §3）：在库、已分配是盘点 → 设备橄榄；已安装、维修中是状态色；
@@ -56,14 +58,14 @@ onMounted(async () => {
   loadCounts()
   const [c, b] = await Promise.all([api.modelCategories(), api.modelBrands()].map((p) => p.catch(() => [])))
   cats.value = c; brands.value = b
-  if (isPlat.value) agents.value = await api.agents().catch(() => [])
+  if (isPlat.value) { ag.search(''); ag.ensure(agentSel.value) }
 })
 // 勾选只在当前页内有效：翻页 / 改筛选 / 改每页条数就清掉，免得批量栏的台数和实际处理的对不上
 watch(() => [list.page, list.pageSize, JSON.stringify(list.filters)], () => sel.clear())
 const anyFilter = computed(() => f.status || f.category || f.agent_id || f.batch_id || f.q)
 const reset = () => Object.assign(f, { ...F0 })
 const catFilterOpts = computed(() => cats.value.map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
-const agentOpts = computed(() => agents.value.filter((a) => !a.is_direct).map((a) => ({ value: a.id, label: a.name, hint: a.status === 'active' ? '' : '已停用' })))
+const agentOpts = ag.options(computed(() => agentSel.value), (a) => ({ value: a.id, label: a.name, hint: a.status === 'active' ? '' : '已停用' }), (a) => !a.is_direct)
 
 // 点行开抽屉（?open=<id>）
 const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(rows)
@@ -82,7 +84,7 @@ async function doBatch() {
   try {
     const ids = eligible.value.map((a) => a.id)
     if (bd.kind === 'allocate') await api.allocateAssets(ids, bd.agent); else await api.recallAssets(ids)
-    const n = agents.value.find((a) => a.id === bd.agent)?.name
+    const n = ag.byId(bd.agent)?.name
     toast.success(bd.kind === 'allocate' ? `已把 ${ids.length} 台分配给「${n}」` : `已收回 ${ids.length} 台`); bd.open = false; sel.clear(); load(); loadCounts()
   } catch (e) { bd.err = errText(e) } finally { bd.busy = false }
 }
@@ -178,7 +180,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <Input v-model="f.q" placeholder="搜索 SN 或资产编码…" class="pl-8" data-testid="asset-search" />
         </div>
         <Combobox v-model="f.category" :options="catFilterOpts" placeholder="全部类别" search-placeholder="搜索类别…" clear-text="全部类别" class="w-full sm:w-44" data-testid="f-cat" />
-        <Combobox v-if="isPlat" v-model="agentSel" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" data-testid="f-agent" />
+        <Combobox v-if="isPlat" v-model="agentSel" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" data-testid="f-agent" @search="ag.search" />
         <span v-if="f.batch_id" class="flex items-center gap-1 rounded-md border px-2 py-1 text-sm" data-testid="f-batch">导入批次 #{{ f.batch_id }}<button type="button" aria-label="去掉批次筛选" @click="f.batch_id = ''"><X class="size-3.5" /></button></span>
         <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="reset">重置<X /></Button>
       </div>
@@ -236,7 +238,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <DialogDescription>{{ bd.kind === 'allocate' ? '分配后代理商才能把这些设备配进自己的项目。' : '收回后设备回到平台库。已装进项目的要先移出。' }}</DialogDescription></DialogHeader>
         <p class="text-sm">将处理 <b class="tabular-nums" data-testid="batch-n">{{ eligible.length }}</b> 台<template v-if="eligible.length < sel.size">；另有 {{ sel.size - eligible.length }} 台不是「{{ bd.kind === 'allocate' ? '在库' : '已分配' }}」，会跳过</template>。</p>
         <div v-if="bd.kind === 'allocate'" :class="field"><label :class="label" for="bd-agent">代理商</label>
-          <Combobox id="bd-agent" v-model="bd.agent" :options="agentOpts.filter((o) => !o.hint)" placeholder="选择代理商" search-placeholder="搜索代理商…" data-testid="bd-agent" /></div>
+          <Combobox id="bd-agent" v-model="bd.agent" :options="agentOpts.filter((o) => !o.hint)" placeholder="选择代理商" search-placeholder="搜索代理商…" data-testid="bd-agent" @search="ag.search" /></div>
         <p v-if="bd.err" class="text-sm text-destructive" role="alert">{{ bd.err }}</p>
         <DialogFooter><Button variant="outline" @click="bd.open = false">取消</Button>
           <Button :disabled="!eligible.length || (bd.kind === 'allocate' && bd.agent == null) || bd.busy" data-testid="bd-confirm" @click="doBatch">{{ bd.busy ? '提交中…' : bd.kind === 'allocate' ? `分配 ${eligible.length} 台` : `收回 ${eligible.length} 台` }}</Button></DialogFooter>
