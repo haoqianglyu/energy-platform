@@ -1,0 +1,198 @@
+// 服务端列表状态（列表分页规范 §7.1）。管理平台和看板共用。
+// 筛选 / 排序 / 每页条数变化 → 回到第一页、丢游标、清勾选；只认最后一次请求；状态同步地址栏（游标不进，anchor 进）。
+import { reactive, ref, shallowRef, computed, watch, onScopeDispose, getCurrentScope } from 'vue'
+import { isDate, PAGE_SIZES } from './listing.js'
+
+const clone = (o) => JSON.parse(JSON.stringify(o ?? {}))
+const enc = (v) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v))
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+
+export function useServerList(opts) {
+  const { fetch, mode = 'page', facets: facetDims = [], url = false, debounce = {}, poll = 0, timeSort = null } = opts
+  const defFilters = clone(opts.filters), defSort = opts.sort ?? null, defSize = opts.pageSize ?? 20
+  const router = url ? opts.router : null, route = url ? opts.route : null
+
+  const filters = reactive(clone(defFilters))
+  const sort = ref(defSort), pageSize = ref(defSize), page = ref(1), anchor = ref(null)
+  const items = shallowRef([]), total = ref(null), totalCapped = ref(false), facets = ref(null)
+  const loading = ref(false), loaded = ref(false), error = ref(null), nextCursor = ref(null)
+  const selected = ref(new Set())
+  let cursors = [null], needFirst = true, ctrl = null, seq = 0, qTimer = null, pollTimer = null, lastQuery = null, muted = false
+
+  const isTimeSort = (s) => !!timeSort && (s === timeSort.desc || s === timeSort.asc)
+  const pages = computed(() => (mode === 'page' ? Math.max(1, Math.ceil((total.value || 0) / pageSize.value)) : null))
+  const hasPrev = computed(() => page.value > 1)
+  const hasNext = computed(() => (mode === 'page' ? page.value < pages.value : !!nextCursor.value))
+  const ascending = computed(() => !!timeSort && sort.value === timeSort.asc)
+  const atLatest = computed(() => !anchor.value && !ascending.value && page.value === 1 && sort.value === defSort)
+
+  function params() {
+    const p = {}
+    for (const [k, v] of Object.entries(filters)) { const s = enc(v); if (s !== '') p[k] = s }
+    if (sort.value) p.sort = sort.value
+    p.page_size = pageSize.value
+    if (mode === 'page') p.page = page.value
+    else {
+      const c = cursors[page.value - 1]
+      if (c) p.cursor = c
+      else { if (anchor.value) p.anchor = anchor.value; p.with_total = 1 }   // 第 7 条：with_total 只在第一页带
+    }
+    if (needFirst && facetDims.length) p.facets = facetDims.join(',')
+    return p
+  }
+
+  async function load() {
+    ctrl?.abort()
+    const my = ++seq, ac = (ctrl = new AbortController()), p = params(), withFacets = !!p.facets
+    loading.value = true
+    error.value = null
+    try {
+      const r = await fetch(p, { signal: ac.signal })
+      if (my !== seq) return
+      if (mode === 'page' && r.items.length === 0 && r.total > 0 && page.value > 1) {   // 第 6 条：当前页被删空 → 退到最后一页
+        total.value = r.total
+        page.value = Math.max(1, Math.ceil(r.total / pageSize.value))
+        writeUrl()
+        return load()
+      }
+      items.value = r.items
+      if ('total' in r) { total.value = r.total ?? null; totalCapped.value = !!r.total_capped }
+      if (withFacets) { facets.value = r.facets ?? null; needFirst = false }
+      if (mode === 'cursor') { nextCursor.value = r.next_cursor ?? null; cursors[page.value] = r.next_cursor ?? null }
+      loaded.value = true
+    } catch (e) {
+      if (my === seq && e?.name !== 'AbortError') error.value = e
+    } finally {
+      if (my === seq) loading.value = false
+    }
+  }
+
+  // ---- 地址栏 ----
+  function toQuery() {
+    const q = {}
+    for (const [k, v] of Object.entries(filters)) if (!same(v, defFilters[k]) && enc(v) !== '') q[k] = enc(v)
+    if (sort.value !== defSort && sort.value) q.sort = sort.value
+    if (mode === 'page' && page.value > 1) q.page = String(page.value)
+    if (pageSize.value !== defSize) q.page_size = String(pageSize.value)
+    if (anchor.value) q.anchor = anchor.value
+    return q
+  }
+  const OWN = () => [...Object.keys(defFilters), 'sort', 'page', 'page_size', 'anchor']
+  function writeUrl() {
+    if (!router) return
+    const q = toQuery()
+    if (same(q, lastQuery)) return
+    lastQuery = q
+    const rest = Object.fromEntries(Object.entries(route.query || {}).filter(([k]) => !OWN().includes(k)))
+    router.replace({ query: { ...rest, ...q } })
+  }
+  function readUrl(query) {
+    muted = true
+    for (const k of Object.keys(defFilters)) {
+      const raw = query[k], d = defFilters[k]
+      filters[k] = raw == null ? clone(d) : Array.isArray(d) ? String(raw).split(',').filter(Boolean) : typeof d === 'number' ? Number(raw) : String(raw)
+    }
+    sort.value = query.sort || defSort
+    const ps = Number(query.page_size)
+    pageSize.value = PAGE_SIZES.includes(ps) || (ps >= 1 && ps <= 100 && Number.isInteger(ps)) ? ps : defSize
+    const pg = Number(query.page)
+    page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1   // 第 3 条：不是正整数按 1
+    anchor.value = mode === 'cursor' && isDate(query.anchor) ? query.anchor : null
+    if (anchor.value && !isTimeSort(sort.value)) sort.value = timeSort?.desc ?? sort.value   // 带 anchor 进来：同 jumpTo，换成时间倒序
+    if (anchor.value && !isTimeSort(sort.value)) anchor.value = null
+    cursors = [null]
+    needFirst = true
+    selected.value = new Set()
+    muted = false
+    lastQuery = toQuery()
+  }
+
+  // ---- 变化 → 回第一页 ----
+  function reset() {
+    page.value = 1
+    cursors = [null]
+    nextCursor.value = null
+    needFirst = true
+    selected.value = new Set()
+    if (anchor.value && !isTimeSort(sort.value)) anchor.value = null   // 第 1 条：anchor 保留，只有换成非时间序时清掉
+  }
+  const go = () => { writeUrl(); return load() }
+  const slow = Object.keys(debounce)
+  const fastKey = () => JSON.stringify([Object.entries(filters).filter(([k]) => !slow.includes(k)), sort.value, pageSize.value])
+  const slowKey = () => JSON.stringify(slow.map((k) => filters[k]))
+  watch(fastKey, () => { if (muted) return; clearTimeout(qTimer); reset(); go() }, { flush: 'sync' })
+  watch(slowKey, () => {
+    if (muted) return
+    clearTimeout(qTimer)
+    qTimer = setTimeout(() => { reset(); go() }, Math.max(...slow.map((k) => debounce[k])))
+  }, { flush: 'sync' })
+  if (route) watch(() => route.query, (q) => {
+    const mine = Object.fromEntries(Object.entries(q || {}).filter(([k]) => OWN().includes(k)))
+    if (same(mine, lastQuery)) return
+    readUrl(q || {})
+    load()
+  })
+
+  // ---- 翻页与跳转 ----
+  const goto = (n) => {
+    if (mode !== 'page') return
+    const x = Math.trunc(Number(n))
+    if (!Number.isFinite(x)) return
+    const t = Math.min(Math.max(1, x), pages.value)
+    if (t === page.value) return
+    page.value = t
+    selected.value = new Set()
+    return go()
+  }
+  function next() {
+    if (!hasNext.value) return
+    if (mode === 'page') return goto(page.value + 1)
+    page.value++
+    selected.value = new Set()
+    return go()
+  }
+  function prev() {
+    if (!hasPrev.value) return
+    if (mode === 'page') return goto(page.value - 1)
+    page.value--   // 第 4 条：用记住的游标重新请求
+    selected.value = new Set()
+    return go()
+  }
+  function first() {
+    if (mode === 'page') return goto(1)
+    page.value = 1
+    cursors = [null]
+    selected.value = new Set()
+    return go()
+  }
+  const last = () => goto(pages.value)
+  function setPageSize(n) { pageSize.value = Number(n) }
+  function setSortSilently(s) { muted = true; sort.value = s; muted = false }
+  function restart() { reset(); return go() }
+  function jumpTo(date) {
+    if (mode !== 'cursor') return
+    if (!date) return latest()
+    if (!isDate(date)) return
+    anchor.value = date
+    if (!isTimeSort(sort.value)) setSortSilently(timeSort?.desc ?? sort.value)
+    return restart()
+  }
+  function latest() { anchor.value = null; setSortSilently(defSort); return restart() }
+  function oldest() { anchor.value = null; setSortSilently(timeSort?.asc ?? defSort); return restart() }
+
+  // ---- 轮询：只在第一页、没有 anchor 时（第 8 条）----
+  if (poll > 0) {
+    pollTimer = setInterval(() => { if (page.value === 1 && !anchor.value && !loading.value) load() }, poll)
+  }
+  if (getCurrentScope()) onScopeDispose(() => { clearInterval(pollTimer); clearTimeout(qTimer); ctrl?.abort() })
+
+  if (route) readUrl(route.query || {})
+  const ready = load()
+
+  return reactive({
+    items, total, totalCapped, facets, loading, loaded, error, page, pages, pageSize, hasPrev, hasNext,
+    filters, sort, anchor, atLatest, ascending, selected, mode, ready,
+    next, prev, first, last, goto, setPageSize, reload: load, jumpTo, latest, oldest,
+    get initial() { return loading.value && !loaded.value },
+  })
+}
