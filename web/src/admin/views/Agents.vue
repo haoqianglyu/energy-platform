@@ -97,7 +97,7 @@ async function doStatus(confirm) {
       <Card v-for="c in [
         { k: '代理商', v: stats.n, icon: Building2, tone: 'agent', sub: `启用 ${stats.on} · 停用 ${stats.off}` },
         { k: '名下项目', v: stats.projects, icon: FolderClosed, tone: 'project', sub: `其中直营 ${stats.direct}` },
-        { k: '代理商账号', v: stats.users, icon: Users, tone: 'account', sub: '代理商管理员（有效）' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="c.tone && (!c.st || (rows && c.v)) ? c.tone : undefined">
+        { k: '代理商账号', v: stats.users, icon: Users, tone: 'account', sub: '代理商管理员（有效）' }]" :key="c.k" class="ac-stat gap-0 py-4" :data-ac="!c.tone ? undefined : !c.st || (rows && c.v) ? c.tone : 'none'">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<span class="ac-ico -my-1"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
