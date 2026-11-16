@@ -15,6 +15,7 @@ import './styles/chart-tokens.css'
 import './styles/themes.css'
 import './styles/monitor.css'
 import { brand } from './brand.js'
+import { installChunkReload } from './chunkReload.js'
 
 // 路由级拆分：登录页随入口包（首屏只要它）；登录后的页面按需加载（echarts / 孪生 / three 都在这些 chunk 里）
 const Overview = () => import('./views/Overview.vue')
@@ -77,6 +78,7 @@ document.body.appendChild(bar)
 router.beforeEach((to, from) => { if (from.name) bar.classList.add('on') })
 router.afterEach((to) => { bar.classList.remove('on'); if (to.name && to.name !== 'login') prefetch() })
 router.onError(() => bar.classList.remove('on'))
+installChunkReload(router)   // 发版后旧标签页：旧分包 404 时整页跳到目标页，而不是停在原页
 const st = document.createElement('style')
 st.textContent = '.nav-progress{position:fixed;top:0;left:0;height:2px;width:0;z-index:9999;background:var(--accent,#2f80ed);opacity:0;transition:width 0s,opacity .2s}.nav-progress.on{width:85%;opacity:1;transition:width 2.5s cubic-bezier(.1,.6,.2,1),opacity .1s}'
 document.head.appendChild(st)
