@@ -36,8 +36,16 @@ install_auth() {   # $1 = passwd 源，$2 = acl 源：两份都先落成临时�
       || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new"; echo "entrypoint: WARNING 拷贝 $s 失败或不完整，保留旧文件" >&2; return 1; }
     chown mosquitto:mosquitto "$t" 2>/dev/null || true
   done
-  mv -f "$MOSQ/.acl.new" "$MOSQ/acl" || return 1
-  mv -f "$MOSQ/.passwd.new" "$MOSQ/passwd" || return 1
+  # 两次改名之间失败要回滚：先留一份旧 acl，passwd 改名失败就换回去，磁盘上不留「新 ACL + 旧 passwd」（Codex 审 PR #33 r2）
+  rm -f "$MOSQ/.acl.old"
+  if [ -f "$MOSQ/acl" ]; then cp -p "$MOSQ/acl" "$MOSQ/.acl.old" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }; fi
+  mv -f "$MOSQ/.acl.new" "$MOSQ/acl" || { rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.new" "$MOSQ/.acl.old"; return 1; }
+  if ! mv -f "$MOSQ/.passwd.new" "$MOSQ/passwd"; then
+    [ -f "$MOSQ/.acl.old" ] && mv -f "$MOSQ/.acl.old" "$MOSQ/acl"
+    rm -f "$MOSQ/.passwd.new" "$MOSQ/.acl.old"
+    echo "entrypoint: WARNING 改名 passwd 失败，acl 已回滚到旧版" >&2; return 1
+  fi
+  rm -f "$MOSQ/.acl.old"
 }
 install_auth "$f" "$MOSQ/config/acl"   # 缺省（MQTT_DB_AUTH=0）：和以前完全一样，静态账号 + 静态 acl
 

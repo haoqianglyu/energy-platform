@@ -415,7 +415,7 @@ if [ "$START" = 1 ]; then
   if [ "$CUR_DRIVER" = sim ]; then
     if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || ! systemctl is-active --quiet newco-sim-lab; then systemctl restart newco-sim-lab; fi
   fi
-  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
+  if [ "$CODE_CHANGED" = 1 ] || [ "$unit_changed" = 1 ] || [ "$PW_STDIN" = 1 ] || [ -n "$BUNDLE" ] || [ "$RECONFIGURE" = 1 ] || ! systemctl is-active --quiet newco-gateway; then
     systemctl restart newco-gateway
   fi
   sleep 3

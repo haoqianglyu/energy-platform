@@ -215,8 +215,9 @@ def _retry_later(pool):
     global _retry_timer
     with _status_lock:
         _retry_timer = None
-    if _status["ok"] is False:
-        refresh(pool)
+    # 无条件重写：别的线程拿着旧库状态的成功可能在本次失败之后才记成 ok=True，按状态判断会漏掉重试（Codex 审 PR #33 r2）。
+    # 多写一次是幂等的，成功后状态自然更正。
+    refresh(pool)
 
 
 def refresh(pool_or_conn) -> dict | None:
