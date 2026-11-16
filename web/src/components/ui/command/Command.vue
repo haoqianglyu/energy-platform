@@ -85,12 +85,8 @@ function filterItems() {
   filterState.filtered.count = itemCount;
 }
 
-watch(
-  () => filterState.search,
-  () => {
-    filterItems();
-  },
-);
+// 选项异步换掉（远程搜索）时也要重算，否则新到的匹配项留在隐藏状态
+watch([() => filterState.search, allItems, allGroups], () => filterItems(), { deep: true });
 
 provideCommandContext({ allItems, allGroups, filterState });
 </script>

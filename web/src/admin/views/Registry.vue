@@ -4,7 +4,7 @@
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Upload, Search, X, ChevronLeft, ChevronRight, Send, Undo2, Warehouse, Handshake, PlugZap, Wifi, Wrench } from '@lucide/vue'
+import { Plus, Upload, Search, X, Send, Undo2, Warehouse, Handshake, PlugZap, Wifi, Wrench } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -18,14 +18,24 @@ import { api, errText } from '../api.js'
 import { can, me } from '../me.js'
 import { ago } from '../ledger.js'
 import { useListDrawer } from '../drawer.js'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import { ASSET_STATUS, ASSET_TONE, STATUS_FILTERS, runState, RUN, modelLabel } from '../assets.js'
 
-const PAGE = 50
 const route = useRoute(), router = useRouter()
 const isPlat = computed(() => me.value?.caps?.registry?.scope === 'platform' && can('registry', 'rw'))
-const rows = ref(null), total = ref(0), loadErr = ref(''), page = ref(1), now = ref(Date.now())
-const f = reactive({ status: typeof route.query.status === 'string' ? route.query.status : '', category: '', agent_id: null, batch_id: route.query.batch ? +route.query.batch : null, q: '' })
-const cats = ref([]), brands = ref([]), models = ref([]), agents = ref([])
+const now = ref(Date.now())
+// 服务端页码分页（列表分页规范 P4）：筛选 / 页码 / 每页条数进地址栏，切筛选回第一页
+const F0 = { status: '', category: '', agent_id: '', batch_id: '', q: '' }
+const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 250 }, filters: F0, fetch: (p) => api.assets(p) })
+if (route.query.batch && !route.query.batch_id) list.filters.batch_id = String(route.query.batch)   // 旧链接 ?batch=
+const f = list.filters
+const agentSel = computed({ get: () => (f.agent_id ? +f.agent_id : null), set: (v) => { f.agent_id = v == null ? '' : String(v) } })
+const rows = computed(() => (list.loaded || list.error ? list.items : null))
+const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
+watch(() => list.items, () => { now.value = Date.now() })
+const load = () => list.reload()
+const cats = ref([]), brands = ref([]), agents = ref([])
 const counts = ref({})
 const tiles = computed(() => (isPlat.value ? ['in_stock', 'allocated', 'installed', 'online', 'repair'] : ['allocated', 'installed', 'online', 'repair']))
 // 统计卡加色（tokens.md §2.1 / §3）：在库、已分配是盘点 → 设备橄榄；已安装、维修中是状态色；
@@ -34,34 +44,24 @@ const TILE = { in_stock: ['在库', 'device', Warehouse], allocated: ['已分配
 const tone = (k) => (counts.value[k] ? TILE[k][1] : 'none')
 // 代理商看不到在库的设备，「在库」页签对他永远是空的
 const statusTabs = computed(() => STATUS_FILTERS.filter(([v]) => isPlat.value || v !== 'in_stock'))
-let seq = 0
-async function load() {
-  const my = ++seq
-  try {
-    const r = await api.assets({ status: f.status || null, category: f.category || null, agent_id: f.agent_id, batch_id: f.batch_id, q: f.q.trim() || null, limit: PAGE, offset: (page.value - 1) * PAGE })
-    if (my !== seq) return
-    rows.value = r.assets; total.value = r.total; now.value = Date.now(); loadErr.value = ''
-  } catch (e) { if (my === seq) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = []; total.value = 0 } }
-}
 async function loadCounts() {
+  // 生命周期状态的数量一次 facets 拿到（规范 §3.6）。「在线」是算出来的、且是「已安装」的子集，不并进 facets=status
+  // （P4 Fable 决定：保持单独请求，数字和点卡片后列表同一条 WHERE；变慢时再做独立的 facets=online 维度）
   const ks = tiles.value
-  const rs = await Promise.all(ks.map((s) => api.assets({ status: s, limit: 1 }).then((r) => r.total).catch(() => null)))
-  counts.value = Object.fromEntries(ks.map((k, i) => [k, rs[i]]))
+  const [fc, on] = await Promise.all([api.assets({ facets: 'status', page_size: 1 }).then((r) => r.facets?.status || {}).catch(() => null),
+    api.assets({ status: 'online', page_size: 1 }).then((r) => r.total).catch(() => null)])
+  counts.value = Object.fromEntries(ks.map((k) => [k, k === 'online' ? on : (fc ? fc[k] || 0 : null)]))
 }
 onMounted(async () => {
-  load(); loadCounts()
-  const [c, b, m] = await Promise.all([api.modelCategories(), api.modelBrands(), api.models()].map((p) => p.catch(() => [])))
-  cats.value = c; brands.value = b; models.value = m
+  loadCounts()
+  const [c, b] = await Promise.all([api.modelCategories(), api.modelBrands()].map((p) => p.catch(() => [])))
+  cats.value = c; brands.value = b
   if (isPlat.value) agents.value = await api.agents().catch(() => [])
 })
-let qt
-watch(() => f.q, () => { clearTimeout(qt); qt = setTimeout(() => { page.value = 1; sel.clear(); load() }, 250) })
-watch(() => [f.status, f.category, f.agent_id, f.batch_id], () => { page.value = 1; sel.clear(); load(); router.replace({ query: { ...route.query, status: f.status || undefined, batch: f.batch_id || undefined } }) })
-// 勾选只在当前页内有效：翻页就清掉，免得批量栏的台数和实际处理的对不上
-watch(page, () => { sel.clear(); load() })
-const pages = computed(() => Math.max(1, Math.ceil(total.value / PAGE)))
+// 勾选只在当前页内有效：翻页 / 改筛选 / 改每页条数就清掉，免得批量栏的台数和实际处理的对不上
+watch(() => [list.page, list.pageSize, JSON.stringify(list.filters)], () => sel.clear())
 const anyFilter = computed(() => f.status || f.category || f.agent_id || f.batch_id || f.q)
-const reset = () => Object.assign(f, { status: '', category: '', agent_id: null, batch_id: null, q: '' })
+const reset = () => Object.assign(f, { ...F0 })
 const catFilterOpts = computed(() => cats.value.map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
 const agentOpts = computed(() => agents.value.filter((a) => !a.is_direct).map((a) => ({ value: a.id, label: a.name, hint: a.status === 'active' ? '' : '已停用' })))
 
@@ -89,15 +89,43 @@ async function doBatch() {
 
 // ---------- 单台录入：类别 → 品牌 → 型号 级联 ----------
 const ed = reactive({ open: false, busy: false, err: '', f: {} })
-const openEntry = () => Object.assign(ed, { open: true, busy: false, err: '', f: { category: '', brand_id: null, model_id: null, sn: '', noSn: false, mfg_date: '', warranty_until: '', mac: '', dev_eui: '', note: '' } })
-const live = computed(() => models.value.filter((m) => m.status === 'active'))
-const entryCats = computed(() => cats.value.filter((c) => c.status === 'active' && live.value.some((m) => m.category_code === c.code))
-  .map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: `${live.value.filter((m) => m.category_code === c.code).length} 个型号` })))
-const entryBrands = computed(() => brands.value.filter((b) => live.value.some((m) => m.category_code === ed.f.category && m.brand_id === b.id))
-  .map((b) => ({ value: b.id, label: b.name, hint: `${live.value.filter((m) => m.category_code === ed.f.category && m.brand_id === b.id).length} 个型号` })))
-const entryModels = computed(() => live.value.filter((m) => m.category_code === ed.f.category && m.brand_id === ed.f.brand_id).map((m) => ({ value: m.id, label: m.model_no, hint: m.name })))
-watch(() => ed.f.category, () => { if (!entryBrands.value.some((o) => o.value === ed.f.brand_id)) ed.f.brand_id = null })
-watch(() => [ed.f.category, ed.f.brand_id], () => { if (!entryModels.value.some((o) => o.value === ed.f.model_id)) ed.f.model_id = entryModels.value.length === 1 ? entryModels.value[0].value : null })
+// 级联按需请求（型号可能上百个）：类别 / 品牌只列有已启用型号的（数量来自 facets），型号按类别 + 品牌取，搜索走服务端
+const ent = reactive({ catN: {}, brandN: {}, models: [], mTotal: 0, mq: '', picked: null })
+function openEntry() {
+  Object.assign(ed, { open: true, busy: false, err: '', f: { category: '', brand_id: null, model_id: null, sn: '', noSn: false, mfg_date: '', warranty_until: '', mac: '', dev_eui: '', note: '' } })
+  Object.assign(ent, { catN: {}, brandN: {}, models: [], mTotal: 0, mq: '', picked: null })
+  api.models({ status: 'active', facets: 'category', page_size: 1 }).then((r) => { ent.catN = r.facets?.category || {} }).catch(() => {})
+}
+const entryCats = computed(() => cats.value.filter((c) => c.status === 'active' && ent.catN[c.code])
+  .map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: `${ent.catN[c.code]} 个型号` })))
+watch(() => ed.f.category, async (cc) => {
+  ent.brandN = {}
+  if (!cc) { ed.f.brand_id = null; return }
+  const r = await api.models({ status: 'active', category: cc, facets: 'brand', page_size: 1 }).catch(() => null)
+  if (cc !== ed.f.category) return
+  ent.brandN = r?.facets?.brand || {}
+  if (ed.f.brand_id != null && !ent.brandN[ed.f.brand_id]) ed.f.brand_id = null
+})
+const entryBrands = computed(() => brands.value.filter((b) => ent.brandN[b.id]).map((b) => ({ value: b.id, label: b.name, hint: `${ent.brandN[b.id]} 个型号` })))
+let mseq = 0, mqt
+async function loadEntryModels(fresh) {
+  const my = ++mseq, x = ed.f
+  if (!x.category || x.brand_id == null) { Object.assign(ent, { models: [], mTotal: 0 }); x.model_id = null; return }
+  const r = await api.models({ status: 'active', category: x.category, brand_id: x.brand_id, q: ent.mq.trim() || null, sort: 'model_no', page_size: 100 }).catch(() => null)
+  if (my !== mseq) return
+  ent.models = r?.items || []; ent.mTotal = r?.total || 0
+  if (fresh) { x.model_id = ent.models.length === 1 && ent.mTotal === 1 ? ent.models[0].id : null; ent.picked = x.model_id != null ? ent.models[0] : null }
+}
+// 换类别 / 品牌：立刻清掉旧型号和选项（请求回来前不能用旧型号提交），并取消残留的搜索防抖
+watch(() => [ed.f.category, ed.f.brand_id], () => { clearTimeout(mqt); Object.assign(ent, { mq: '', models: [], mTotal: 0, picked: null }); ed.f.model_id = null; loadEntryModels(true) })
+function onModelSearch(t) { if (t === ent.mq) return; ent.mq = t; clearTimeout(mqt); mqt = setTimeout(() => loadEntryModels(false), 250) }
+watch(() => ed.f.model_id, (id) => { if (id != null) ent.picked = ent.models.find((m) => m.id === id) || ent.picked })
+// 已选的型号不在当前搜索结果里时也留在选项里，触发按钮才显示得出名字
+const entryModels = computed(() => {
+  const ms = ent.picked && ent.picked.id === ed.f.model_id && !ent.models.some((m) => m.id === ent.picked.id) ? [ent.picked, ...ent.models] : ent.models
+  return ms.map((m) => ({ value: m.id, label: m.model_no, hint: m.name }))
+})
+const modelEmpty = computed(() => (ent.mTotal > ent.models.length ? `只列前 ${ent.models.length} 个，输入型号缩小范围` : '没有匹配项'))
 const entryOk = computed(() => ed.f.model_id != null && (ed.f.noSn || ed.f.sn.trim()))
 async function saveEntry() {
   ed.busy = true; ed.err = ''
@@ -105,13 +133,13 @@ async function saveEntry() {
   try {
     const a = await api.createAsset({ model_id: x.model_id, sn: x.noSn ? null : x.sn.trim(), mfg_date: x.mfg_date || null, warranty_until: x.warranty_until || null, hw, note: x.note.trim() })
     ed.open = false; toast.success(`已录入 ${a.model.model_no}，资产编码 ${a.asset_code}`)
-    Object.assign(f, { status: '', category: '', agent_id: null, batch_id: null, q: '' }); page.value = 1; await load(); loadCounts(); router.replace({ query: { ...route.query, open: String(a.id) } })
+    Object.assign(f, { ...F0 }); await load(); loadCounts(); list.setQuery({ open: String(a.id) })
   } catch (e) { ed.err = errText(e) } finally { ed.busy = false }
 }
 
 const imp = ref(false)
 // 导入完只看这一批：清掉别的筛选（否则停在「在线」之类的筛选上会显示 0 台）
-function imported(bid) { Object.assign(f, { status: '', category: '', agent_id: null, q: '', batch_id: bid }); loadCounts() }
+function imported(bid) { Object.assign(f, { ...F0, batch_id: String(bid) }); loadCounts() }
 const segBtn = (on) => ['h-8 shrink-0 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
 const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
 </script>
@@ -150,8 +178,8 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
           <Input v-model="f.q" placeholder="搜索 SN 或资产编码…" class="pl-8" data-testid="asset-search" />
         </div>
         <Combobox v-model="f.category" :options="catFilterOpts" placeholder="全部类别" search-placeholder="搜索类别…" clear-text="全部类别" class="w-full sm:w-44" data-testid="f-cat" />
-        <Combobox v-if="isPlat" v-model="f.agent_id" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" data-testid="f-agent" />
-        <span v-if="f.batch_id" class="flex items-center gap-1 rounded-md border px-2 py-1 text-sm" data-testid="f-batch">导入批次 #{{ f.batch_id }}<button type="button" aria-label="去掉批次筛选" @click="f.batch_id = null"><X class="size-3.5" /></button></span>
+        <Combobox v-if="isPlat" v-model="agentSel" :options="agentOpts" placeholder="全部代理商" search-placeholder="搜索代理商…" clear-text="全部代理商" class="w-full sm:w-56" data-testid="f-agent" />
+        <span v-if="f.batch_id" class="flex items-center gap-1 rounded-md border px-2 py-1 text-sm" data-testid="f-batch">导入批次 #{{ f.batch_id }}<button type="button" aria-label="去掉批次筛选" @click="f.batch_id = ''"><X class="size-3.5" /></button></span>
         <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="reset">重置<X /></Button>
       </div>
     </div>
@@ -192,14 +220,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
         </TableBody>
       </Table>
     </div>
-    <div class="flex items-center justify-between text-sm text-muted-foreground">
-      <span data-testid="asset-total">共 {{ total }} 台</span>
-      <div v-if="pages > 1" class="flex items-center gap-2">
-        <span class="tabular-nums">{{ page }} / {{ pages }}</span>
-        <Button variant="outline" size="icon" class="size-8" aria-label="上一页" :disabled="page <= 1" @click="page--"><ChevronLeft /></Button>
-        <Button variant="outline" size="icon" class="size-8" aria-label="下一页" :disabled="page >= pages" @click="page++"><ChevronRight /></Button>
-      </div>
-    </div>
+    <ListPager :list="list" />
 
     <!-- 批量栏 -->
     <div v-if="isPlat && sel.size" class="ui-scope sticky bottom-4 z-30 mx-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border bg-background px-3 py-2 shadow-lg" data-testid="batch-bar">
@@ -228,7 +249,7 @@ const label = 'text-sm font-medium', field = 'flex flex-col gap-1.5'
         <div class="grid gap-4 sm:grid-cols-3">
           <div :class="field"><label :class="label" for="ed-cat">类别</label><Combobox id="ed-cat" v-model="ed.f.category" :options="entryCats" placeholder="选择类别" search-placeholder="搜索类别…" :group-in-trigger="false" data-testid="ed-cat" /></div>
           <div :class="field"><label :class="label" for="ed-brand">品牌</label><Combobox id="ed-brand" v-model="ed.f.brand_id" :options="entryBrands" :disabled="!ed.f.category" :placeholder="ed.f.category ? '选择品牌' : '先选类别'" search-placeholder="搜索品牌…" data-testid="ed-brand" /></div>
-          <div :class="field"><label :class="label" for="ed-model">型号</label><Combobox id="ed-model" v-model="ed.f.model_id" :options="entryModels" :disabled="ed.f.brand_id == null" :placeholder="ed.f.brand_id != null ? '选择型号' : '先选品牌'" search-placeholder="搜索型号…" data-testid="ed-model" /></div>
+          <div :class="field"><label :class="label" for="ed-model">型号</label><Combobox id="ed-model" v-model="ed.f.model_id" :options="entryModels" :empty="modelEmpty" :disabled="ed.f.brand_id == null" :placeholder="ed.f.brand_id != null ? '选择型号' : '先选品牌'" search-placeholder="搜索型号…" data-testid="ed-model" @search="onModelSearch" /></div>
           <div :class="field" class="sm:col-span-2"><label :class="label" for="ed-sn">SN</label><Input id="ed-sn" v-model="ed.f.sn" maxlength="80" :disabled="ed.f.noSn" placeholder="铭牌上的序列号" class="font-mono" data-testid="ed-sn" />
             <label class="flex items-center gap-2 text-xs text-muted-foreground"><input v-model="ed.f.noSn" type="checkbox" class="appearance-auto size-3.5 accent-primary" />铭牌看不清，用资产编码代替</label></div>
           <div :class="field"><label :class="label" for="ed-mfg">出厂日期</label><Input id="ed-mfg" v-model="ed.f.mfg_date" type="date" /></div>

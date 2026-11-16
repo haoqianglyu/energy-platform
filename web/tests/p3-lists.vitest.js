@@ -129,7 +129,7 @@ describe('设备履历（AssetDetail）', () => {
     // 弹窗动画：happy-dom 的 Animation.cancel 会抛 AbortError（未处理），这条用例里让 motion 走 JS 动画
     const anim = Element.prototype.animate; Element.prototype.animate = undefined
     try {
-    const a0 = mockAdmin('GET', '/admin/assets?limit=100', undefined, me.value).json.assets.find((x) => ['in_stock', 'allocated'].includes(x.status))
+    const a0 = mockAdmin('GET', '/admin/assets?limit=100', undefined, me.value).json.items.find((x) => ['in_stock', 'allocated'].includes(x.status))
     const { w } = await setup(`/assets/${a0.id}`, [{ path: '/assets/:id', name: 'asset', component: AssetDetail }])
     const n = api.assetEvents.mock.calls.length
     const btn = (t) => [...document.body.querySelectorAll('button')].filter((b) => b.textContent.trim() === t)
@@ -143,7 +143,7 @@ describe('设备履历（AssetDetail）', () => {
   })
 
   test('超过 20 条能翻到最早一条', async () => {
-    const a0 = mockAdmin('GET', '/admin/assets?limit=1', undefined, me.value).json.assets[0]
+    const a0 = mockAdmin('GET', '/admin/assets?limit=1', undefined, me.value).json.items[0]
     const { w } = await setup(`/assets/${a0.id}`, [{ path: '/assets/:id', name: 'asset', component: AssetDetail }])
     expect(last(api.assetEvents)).toMatchObject({ sort: '-at', page_size: 20 })
     expect(api.assetEvents.mock.calls.at(-1)[0]).toBe(String(a0.id))

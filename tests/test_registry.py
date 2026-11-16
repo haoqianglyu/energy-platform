@@ -310,14 +310,14 @@ class RegistryDbTest(unittest.TestCase):
                 want_r = 200 if role in ("platform_admin", "agent_admin") else 403
                 self.assertEqual((read, cats), (want_r, want_r))
                 self.assertEqual(write, 200 if role == "platform_admin" else 403)
-        ms = self.req("agent_demo", "GET", "/api/admin/models").json()["models"]
+        ms = self.req("agent_demo", "GET", "/api/admin/models", params={"page_size": 100}).json()["items"]
         self.assertTrue(ms and all(m["status"] == "active" for m in ms))
-        r = self.req("agent_demo", "GET", "/api/admin/models", params={"status": "draft"}).json()["models"]
+        r = self.req("agent_demo", "GET", "/api/admin/models", params={"status": "draft"}).json()["items"]
         self.assertEqual(r, [])
         # 计数和详情同一可见条件（关口 E Codex 建议）：类别 / 品牌 model_count = 代理商列表里看得见的型号数；用法 / 版本数 = 详情里的
-        ms = self.req("agent_demo", "GET", "/api/admin/models").json()["models"]
-        for path, key, field in (("/api/admin/models/categories", "categories", "category_code"),
-                                 ("/api/admin/models/brands", "brands", "brand_id")):
+        ms = self.req("agent_demo", "GET", "/api/admin/models", params={"page_size": 100}).json()["items"]
+        for path, key, field in (("/api/admin/models/categories", "items", "category_code"),
+                                 ("/api/admin/models/brands", "items", "brand_id")):
             for x in self.req("agent_demo", "GET", path).json()[key]:
                 with self.subTest(path=path, x=x.get("code")):
                     ident = x["code"] if field == "category_code" else x["id"]

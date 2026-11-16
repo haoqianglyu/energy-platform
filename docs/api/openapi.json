@@ -1112,7 +1112,12 @@
       "AssetsOut": {
         "examples": [
           {
-            "assets": [
+            "facets": {
+              "status": {
+                "installed": 1
+              }
+            },
+            "items": [
               {
                 "agent": {
                   "id": 2,
@@ -1147,26 +1152,58 @@
                 "warranty_until": "2028-09-01"
               }
             ],
+            "page": 1,
+            "page_size": 20,
             "total": 1
           }
         ],
         "properties": {
-          "assets": {
-            "description": "设备（按登记时间倒序，分页）",
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在请求带 facets 时出现：维度 → 取值 → 条数",
+            "title": "Facets"
+          },
+          "items": {
+            "description": "设备（本页）",
             "items": {
               "$ref": "#/components/schemas/AssetOut"
             },
-            "title": "Assets",
+            "title": "Items",
             "type": "array"
           },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
           "total": {
-            "description": "筛选后的总数",
+            "description": "筛选后的总数（精确；翻到超出末尾时照样是真实总数）",
             "title": "Total",
             "type": "integer"
           }
         },
         "required": [
-          "assets",
+          "items",
+          "page",
+          "page_size",
           "total"
         ],
         "title": "AssetsOut",
@@ -1391,7 +1428,7 @@
       "BrandsOut": {
         "examples": [
           {
-            "brands": [
+            "items": [
               {
                 "aliases": [
                   "CHINT",
@@ -1408,17 +1445,17 @@
           }
         ],
         "properties": {
-          "brands": {
-            "description": "品牌，按编码",
+          "items": {
+            "description": "品牌，按编码（字典，不分页）",
             "items": {
               "$ref": "#/components/schemas/BrandOut"
             },
-            "title": "Brands",
+            "title": "Items",
             "type": "array"
           }
         },
         "required": [
-          "brands"
+          "items"
         ],
         "title": "BrandsOut",
         "type": "object"
@@ -1426,7 +1463,7 @@
       "CategoriesOut": {
         "examples": [
           {
-            "categories": [
+            "items": [
               {
                 "code": "power_meter",
                 "group_name": "电气",
@@ -1442,17 +1479,17 @@
           }
         ],
         "properties": {
-          "categories": {
-            "description": "类别，按排序",
+          "items": {
+            "description": "类别，按排序（字典，不分页）",
             "items": {
               "$ref": "#/components/schemas/CategoryOut"
             },
-            "title": "Categories",
+            "title": "Items",
             "type": "array"
           }
         },
         "required": [
-          "categories"
+          "items"
         ],
         "title": "CategoriesOut",
         "type": "object"
@@ -2785,7 +2822,12 @@
       "ModelsOut": {
         "examples": [
           {
-            "models": [
+            "facets": {
+              "status": {
+                "active": 1
+              }
+            },
+            "items": [
               {
                 "brand_id": 1,
                 "brand_name": "正泰",
@@ -2801,21 +2843,60 @@
                 "status": "active",
                 "verify": "manual"
               }
-            ]
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
           }
         ],
         "properties": {
-          "models": {
-            "description": "型号",
+          "facets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按 facets 参数返回的各维度计数",
+            "title": "Facets"
+          },
+          "items": {
+            "description": "型号（本页）",
             "items": {
               "$ref": "#/components/schemas/ModelOut"
             },
-            "title": "Models",
+            "title": "Items",
             "type": "array"
+          },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "筛选后的总数（精确；翻到超出末尾时照样是真实总数）",
+            "title": "Total",
+            "type": "integer"
           }
         },
         "required": [
-          "models"
+          "items",
+          "page",
+          "page_size",
+          "total"
         ],
         "title": "ModelsOut",
         "type": "object"
@@ -4823,7 +4904,7 @@
     },
     "/api/admin/assets": {
       "get": {
-        "description": "设备库：一行一台实物。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。\n「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。",
+        "description": "设备库：一行一台实物，页码分页。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。\n「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。\n在线状态只对当前页的行计算；按 online / offline 筛选时要先给符合其他条件的所有已安装设备算一遍，成本随已安装数增长。",
         "operationId": "assets_list",
         "parameters": [
           {
@@ -4954,30 +5035,122 @@
             }
           },
           {
-            "description": "每页条数",
+            "description": "排序：-created_at（默认，录入时间倒序）、asset_code、sn、warranty_until，前加 - 为倒序",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "排序：-created_at（默认，录入时间倒序）、asset_code、sn、warranty_until，前加 - 为倒序",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "要计数的维度，逗号分隔：status（5 个生命周期状态）、category。每个维度不应用自己的筛选",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "要计数的维度，逗号分隔：status（5 个生命周期状态）、category。每个维度不应用自己的筛选",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和真实 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 10000,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和真实 total",
+              "title": "Page"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "每页条数，1–100，默认 20",
+              "title": "Page Size"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "已废弃，page_size 的别名；超过 100 按 100",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 100,
-              "description": "每页条数",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "已废弃，page_size 的别名；超过 100 按 100",
+              "title": "Limit"
             }
           },
           {
-            "description": "偏移",
+            "deprecated": true,
+            "description": "已废弃；没传 page 时按 offset ÷ 每页条数 换算页码",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
-              "default": 0,
-              "description": "偏移",
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "已废弃；没传 page 时按 offset ÷ 每页条数 换算页码",
+              "title": "Offset"
             }
           }
         ],
@@ -4993,7 +5166,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "筛选参数取值不对"
+            "description": "筛选、排序或 facets 取值不对"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -6500,11 +6673,11 @@
     },
     "/api/admin/models": {
       "get": {
-        "description": "型号列表，按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。",
+        "description": "型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。",
         "operationId": "models_list",
         "parameters": [
           {
-            "description": "按类别编码筛选",
+            "description": "按类别编码筛选，逗号分隔多值",
             "in": "query",
             "name": "category",
             "required": false,
@@ -6517,30 +6690,30 @@
                   "type": "null"
                 }
               ],
-              "description": "按类别编码筛选",
+              "description": "按类别编码筛选，逗号分隔多值",
               "title": "Category"
             }
           },
           {
-            "description": "按品牌 id 筛选",
+            "description": "按品牌 id 筛选，逗号分隔多值",
             "in": "query",
             "name": "brand_id",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "按品牌 id 筛选",
+              "description": "按品牌 id 筛选，逗号分隔多值",
               "title": "Brand Id"
             }
           },
           {
-            "description": "按状态筛选：draft / active / retired（代理商只有 active）",
+            "description": "按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）",
             "in": "query",
             "name": "status",
             "required": false,
@@ -6553,8 +6726,90 @@
                   "type": "null"
                 }
               ],
-              "description": "按状态筛选：draft / active / retired（代理商只有 active）",
+              "description": "按状态筛选：draft / active / retired，逗号分隔多值（代理商只有 active）",
               "title": "Status"
+            }
+          },
+          {
+            "description": "搜索型号、名称、品牌名（不分大小写的包含匹配）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索型号、名称、品牌名（不分大小写的包含匹配）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "逗号分隔：category,brand,status。每个维度不应用自己的筛选",
+            "in": "query",
+            "name": "facets",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "逗号分隔：category,brand,status。每个维度不应用自己的筛选",
+              "title": "Facets"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
             }
           }
         ],
@@ -6570,7 +6825,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "status 取值不对"
+            "description": "筛选、排序或 facets 取值不对"
           },
           "401": {
             "description": "未登录或会话过期"

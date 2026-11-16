@@ -23,7 +23,7 @@ test('二期第 2 段（模拟后端）：发布第一版点表时草稿型号�
   const me = fixtureMe('platform_admin')
   const body = (r) => r.json
   const status = (r) => r.status
-  const m = body(modelsApi('POST', '/admin/models', new URLSearchParams(), { category_code: 'flow_meter', brand_id: body(modelsApi('GET', '/admin/models/brands', new URLSearchParams(), null, me)).brands[0].id, model_no: 'ZZ-MOCK-1' }, me))
+  const m = body(modelsApi('POST', '/admin/models', new URLSearchParams(), { category_code: 'flow_meter', brand_id: body(modelsApi('GET', '/admin/models/brands', new URLSearchParams(), null, me)).items[0].id, model_no: 'ZZ-MOCK-1' }, me))
   assert.equal(m.status, 'draft')
   const v = body(modelsApi('POST', `/admin/models/${m.id}/variants`, new URLSearchParams(), { code: 'default', name: '默认' }, me))
   const content = { polls: [{ fc: 3, start: 0, count: 2 }], points: [{ key: 'flow_m3h', addr: 0, type: 'float32', unit: 'm³/h' }] }

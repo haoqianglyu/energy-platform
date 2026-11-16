@@ -122,7 +122,7 @@ def missing_items(op: dict, spec: dict) -> list[str]:
 
 # 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
 # 字典类接口（不分页，§3.7）登记在这里。P2 起各段改造的接口按此执行。
-PAGINATION_EXEMPT = frozenset()
+PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list"})   # 字典类（规范 §3.7）：不分页
 
 
 def pagination_missing(op: dict, spec: dict) -> bool:

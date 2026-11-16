@@ -73,15 +73,15 @@ export const api = {
   returnAsset: (id, note) => req('POST', `/admin/assets/${id}/return`, { note }),
   scrapAsset: (id, reason, confirm_sn) => req('POST', `/admin/assets/${id}/scrap`, { reason, confirm_sn }),
   // 型号库（/api/admin/models*，第 2 段）
-  modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.categories),
+  modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.items),
   createCategory: (b) => req('POST', '/admin/models/categories', b),
   updateCategory: (code, b) => req('PATCH', `/admin/models/categories/${code}`, b),
   deleteCategory: (code) => req('DELETE', `/admin/models/categories/${code}`),
-  modelBrands: () => req('GET', '/admin/models/brands').then((r) => r.brands),
+  modelBrands: () => req('GET', '/admin/models/brands').then((r) => r.items),
   createBrand: (b) => req('POST', '/admin/models/brands', b),
   updateBrand: (id, b) => req('PATCH', `/admin/models/brands/${id}`, b),
   deleteBrand: (id) => req('DELETE', `/admin/models/brands/${id}`),
-  models: (params = {}) => req('GET', `/admin/models?${qs(params)}`).then((r) => r.models),
+  models: (params = {}) => req('GET', `/admin/models?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
   model: (id) => req('GET', `/admin/models/${id}`),
   createModel: (b) => req('POST', '/admin/models', b),
   updateModel: (id, b) => req('PATCH', `/admin/models/${id}`, b),
