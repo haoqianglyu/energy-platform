@@ -2,13 +2,12 @@
 import { computed } from 'vue'
 import { useRoute, RouterLink } from 'vue-router'
 import { motion } from 'motion-v'
-import { Sun, Moon } from '@lucide/vue'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
 import { Separator } from '@/components/ui/separator'
-import { Button } from '@/components/ui/button'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb'
 import AdminSidebar from './AdminSidebar.vue'
-import { theme, setThemePref } from '../../theme.js'
+import { theme } from '../../theme.js'
+import ThemeMenu from '../../components/ThemeMenu.vue'
 import { Toaster } from '@/components/ui/sonner'
 import { crumb } from '../crumb.js'
 import { me } from '../me.js'
@@ -19,7 +18,6 @@ const parent = computed(() => (route.meta.nav && route.meta.nav.name !== route.n
 // 只有平台范围才有列表可回（代理商管理员进 /agents 会被送回自己的详情），其他人只显示文字
 const parentLink = computed(() => parent.value && me.value?.caps?.[parent.value.cap]?.scope === 'platform')
 const title = computed(() => (parent.value && crumb.value) || route.meta.title || '')
-const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark')
 </script>
 
 <template>
@@ -41,9 +39,7 @@ const toggleTheme = () => setThemePref(theme.value === 'dark' ? 'light' : 'dark'
           </BreadcrumbList>
         </Breadcrumb>
         <div class="ml-auto flex items-center gap-1">
-          <Button variant="ghost" size="icon" class="size-8" :aria-label="theme === 'dark' ? '切换到浅色' : '切换到深色'" data-testid="theme" @click="toggleTheme">
-            <Moon v-if="theme === 'dark'" class="size-4" /><Sun v-else class="size-4" />
-          </Button>
+          <ThemeMenu size="icon-sm" />
         </div>
       </header>
       <motion.main :key="route.name" class="flex-1 p-4 md:p-6" :initial="{ opacity: 0, y: 4 }" :animate="{ opacity: 1, y: 0 }" :transition="{ duration: 0.18, ease: 'easeOut' }">

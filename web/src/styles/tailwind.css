@@ -24,6 +24,8 @@
 @source "../components/kd";
 @source "../components/AppHeader.vue";
 @source "../components/MobileMenu.vue";
+@source "../components/ThemeMenu.vue";
+@source "../components/ThemeSeg.vue";
 @source "../components/MobileTabbar.vue";
 @source "../components/ai/AiBar.vue";
 @source "../components/ai-elements";

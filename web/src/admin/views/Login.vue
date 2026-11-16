@@ -11,7 +11,8 @@ import logo from '@/assets/brand/v2-small.svg?url'
 import logoRev from '@/assets/brand/v2-small-rev.svg?url'
 import { DASHBOARD_URL } from '../links.js'
 import { login } from '../../auth.js'
-import { theme, setThemePref } from '../../theme.js'
+import { theme } from '../../theme.js'
+import ThemeSeg from '../../components/ThemeSeg.vue'
 import { markLogin, clearMark } from '../session.js'
 
 const route = useRoute(), router = useRouter()
@@ -124,20 +125,6 @@ async function submit() {
     </section>
   </div>
 </template>
-
-<script>
-import { h } from 'vue'
-// 深浅色分段切换（与看板同款）：写同一个 newco.theme 偏好
-const ThemeSeg = {
-  setup() {
-    return () => h('div', { class: 'al-seg inline-flex rounded-lg border border-border bg-background p-0.5', role: 'group', 'aria-label': '主题' },
-      [['light', Sun, '浅色'], ['dark', Moon, '深色']].map(([v, I, t]) => h('button', {
-        type: 'button', 'aria-pressed': theme.value === v, onClick: () => setThemePref(v),
-        class: 'inline-flex items-center gap-[5px] rounded-md px-[9px] text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
-      }, [h(I, { class: 'size-[13px]' }), t])))
-  },
-}
-</script>
 
 <style scoped>
 .al-shell{display:grid;grid-template-columns:1fr 480px;font-variant-numeric:tabular-nums}
