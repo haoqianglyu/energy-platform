@@ -1,0 +1,117 @@
+// 告警页（Alarms.vue）真实挂载：真 vue-router（内存历史）+ 真 useServerList + 真 ListPager，只 mock 接口。
+// 复现 P2 两个 bug：A 翻页 / 跳日期 / 切状态不发请求、地址栏不变；B ?id=42 打开后被站点初始化改成 id=1
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { h, nextTick } from 'vue'
+import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+
+const api = vi.hoisted(() => ({ getAlarms: null, getAlarm: null, ackAlarms: null }))
+vi.mock('../src/api/client.js', async (orig) => {
+  const m = await orig()
+  return { ...m, getAlarms: (...a) => api.getAlarms(...a), getAlarm: (...a) => api.getAlarm(...a), ackAlarms: (...a) => api.ackAlarms(...a), getStations: async () => ({ stations: [{ id: 7, name: '一号站', path: ['x', '一号站'] }], default_station_id: 7 }) }
+})
+import { stationId, stations } from '../src/store.js'
+import Alarms from '../src/views/Alarms.vue'
+
+const ROWS = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `告警 ${i + 1}`, severity: 'warning', started_at: new Date(Date.UTC(2026, 10, 15, 12) - i * 3600e3).toISOString(), active: false, acked: false, can_ack: true, duration_s: 600, station_name: '一号站', ended_at: new Date(Date.UTC(2026, 10, 15, 13) - i * 3600e3).toISOString() }))
+function fakeAlarms(p) {
+  const size = Number(p.page_size || 20), from = p.cursor ? Number(p.cursor) : 0
+  const items = ROWS.slice(from, from + size)
+  return { items, next_cursor: from + size < ROWS.length ? String(from + size) : null, ...(p.cursor ? {} : { total: ROWS.length }), counts: { active_by_severity: { critical: 0, warning: 0, info: 0 }, ended_unacked: 0 }, stations: [] }
+}
+
+async function setup(url, { stationLater = true } = {}) {
+  stationId.value = stationLater ? null : 7
+  stations.value = { stations: [{ id: 7, name: '一号站', path: ['x', '一号站'] }], default_station_id: 7 }
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/alarms', component: Alarms }] })
+  const replace = vi.spyOn(router, 'replace')
+  router.push(url)
+  await router.isReady()
+  const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })
+  mounted.push(w)
+  await flushPromises()
+  if (stationLater) { stationId.value = 7; await flushPromises() }   // 和 store.loadStations 一样：页面挂载后站点才就绪
+  await flushPromises()
+  return { w, router, replace, q: () => router.currentRoute.value.query }
+}
+const calls = () => api.getAlarms.mock.calls.map((c) => c[0]).filter((p) => p.page_size !== 1)   // 去掉「有新告警」基准查询
+const settle = async () => { for (let i = 0; i < 5; i++) { await flushPromises(); await nextTick() } }
+
+beforeEach(() => {
+  window.matchMedia = (q) => ({ matches: /min-width: 1101px/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  api.getAlarms = vi.fn(async (p) => fakeAlarms(p))
+  api.getAlarm = vi.fn(async (id) => ({ ...(ROWS[Number(id) - 1] || ROWS[0]), id: Number(id) }))
+  api.ackAlarms = vi.fn(async () => ({}))
+})
+const mounted = []
+afterEach(() => { while (mounted.length) { try { mounted.pop().unmount() } catch { /* 已卸载 */ } } document.body.innerHTML = '' })
+
+describe('告警页 · 地址栏与请求', () => {
+  test('B：?id=42 打开，站点初始化后仍是 id=42，不被改成第一条', async () => {
+    const { q, w } = await setup('/alarms?id=42')
+    await settle()
+    expect(q().id).toBe('42')
+    expect(api.getAlarm).toHaveBeenLastCalledWith('42')
+    w.unmount()
+  })
+
+  test('A：点下一页发带 cursor 的请求；上一页 / 首页回到第一页', async () => {
+    const { w } = await setup('/alarms?status=history')
+    const n0 = calls().length
+    await w.get('[data-testid="pager-next"]').trigger('click')
+    await settle()
+    expect(calls().length).toBe(n0 + 1)
+    expect(calls().at(-1).cursor).toBe('20')
+    expect(w.text()).toContain('告警 21')
+    await w.get('[data-testid="pager-next"]').trigger('click')
+    await settle()
+    expect(calls().at(-1).cursor).toBe('40')
+    await w.get('[data-testid="pager-prev"]').trigger('click')
+    await settle()
+    expect(calls().at(-1).cursor).toBe('20')
+    w.unmount()
+  })
+
+  test('A：跳到日期 → 请求带 anchor、地址栏写 anchor + sort', async () => {
+    const { w, q } = await setup('/alarms?status=history')
+    const el = w.get('[data-testid="pager-date"]')
+    el.element.value = '2026-11-14'
+    await el.trigger('change')
+    await settle()
+    expect(calls().at(-1)).toMatchObject({ anchor: '2026-11-14', sort: '-started_at' })
+    expect(q()).toMatchObject({ anchor: '2026-11-14', sort: '-started_at', status: 'history' })
+    w.unmount()
+  })
+
+  test('A：切「全部」→ 请求 status=all、地址栏 status=all；选中行写 ?id= 不覆盖列表参数', async () => {
+    const { w, q } = await setup('/alarms')
+    const btn = w.findAll('button[aria-pressed]').find((b) => b.text() === '全部')
+    await btn.trigger('click')
+    await settle()
+    expect(calls().at(-1).status).toBe('all')
+    expect(q().status).toBe('all')
+    expect(q().id).toBeTruthy()   // 宽屏自动选第一条
+    // 再翻一页、再切回「历史」：每一步都要发请求
+    await w.get('[data-testid="pager-next"]').trigger('click'); await settle()
+    expect(calls().at(-1).cursor).toBe('20')
+    await w.findAll('button[aria-pressed]').find((b) => b.text() === '历史').trigger('click'); await settle()
+    expect(calls().at(-1)).toMatchObject({ status: 'history' })
+    expect(calls().at(-1).cursor).toBeUndefined()
+    expect(q().status).toBe('history')
+    w.unmount()
+  })
+})
+
+describe('告警页 · 详情缺时间字段', () => {
+  test('A 根因：详情没有 ended_at / acked_at 时不抛渲染错误，翻页照常发请求', async () => {
+    api.getAlarm = vi.fn(async (id) => ({ ...ROWS[0], id: Number(id), ended_at: null, acked: true, acked_at: null }))
+    const errs = []
+    const { w } = await setup('/alarms?status=history')
+    w.vm.$.appContext.config.errorHandler = (e) => errs.push(e)
+    await w.get('[data-testid="pager-next"]').trigger('click')
+    await settle()
+    expect(calls().at(-1).cursor).toBe('20')
+    expect(w.text()).toContain('告警 21')
+    expect(errs).toEqual([])
+  })
+})

@@ -86,8 +86,28 @@ export function useServerList(opts) {
     const q = toQuery()
     if (same(q, lastQuery)) return
     lastQuery = q
-    const rest = Object.fromEntries(Object.entries(route.query || {}).filter(([k]) => !OWN().includes(k)))
-    router.replace({ query: { ...rest, ...q } })
+    sent.push(q)
+    replaceQuery((cur) => ({ ...Object.fromEntries(Object.entries(cur).filter(([k]) => !OWN().includes(k))), ...q }))
+  }
+  // 所有地址栏写入串成一条链：上一次 replace 落地（route.query 已更新）后再按最新地址栏算下一次，
+  // 页面自己的参数（如告警的 ?id=）和列表参数同一 tick 写入时不会互相用旧 query 覆盖
+  let navTail = null
+  let sent = []   // 本实例排队中的列表参数快照：较早的 replace 落地时不能当成外部导航（Codex 审查 4：否则回滚筛选、丢搜索词）
+  function replaceQuery(build) {
+    const run = () => router.replace({ query: build(route.query || {}) })
+    const p = (navTail ? navTail.then(run, run) : Promise.resolve().then(run)).catch(() => {})
+    navTail = p
+    p.then(() => { if (navTail === p) { navTail = null; sent = [] } })
+    return p
+  }
+  // 页面自有的地址栏参数（不属于列表）：值为 null / undefined 时删掉
+  function setQuery(extra) {
+    if (!router) return Promise.resolve()
+    return replaceQuery((cur) => {
+      const q = { ...cur }
+      for (const [k, v] of Object.entries(extra)) { if (v == null || v === '') delete q[k]; else q[k] = String(v) }
+      return q
+    })
   }
   function readUrl(query) {
     clearTimeout(qTimer)   // 地址栏导航优先于还没触发的搜索防抖
@@ -133,6 +153,7 @@ export function useServerList(opts) {
   if (route) watch(() => route.query, (q) => {
     const mine = Object.fromEntries(Object.entries(q || {}).filter(([k]) => OWN().includes(k)))
     if (same(mine, lastQuery)) return
+    if (navTail && sent.some((s) => same(s, mine))) return   // 自己更早的一次写入刚落地，后面还有排队的
     readUrl(q || {})
     load()
   })
@@ -198,7 +219,7 @@ export function useServerList(opts) {
   return reactive({
     items, total, totalCapped, facets, loading, loaded, error, page, pages, pageSize, hasPrev, hasNext,
     filters, sort, anchor, atLatest, ascending, selected, mode, ready,
-    next, prev, first, last, goto, setPageSize, reload: load, jumpTo, latest, oldest,
+    next, prev, first, last, goto, setPageSize, reload: load, jumpTo, latest, oldest, setQuery,
     get initial() { return loading.value && !loaded.value },
   })
 }

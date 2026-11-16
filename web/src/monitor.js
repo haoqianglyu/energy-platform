@@ -59,6 +59,7 @@ export function canAdd(selected, pt, maxN = 6) {
 /** 时间（ms）→ 北京时间 'YYYY-MM-DD HH:mm:ss'，CSV 里再带 +08:00 */
 const F = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 export function cst(ms) {
+  if (ms == null || ms === '' || !Number.isFinite(new Date(ms).getTime())) return '—'   // 缺字段（如未恢复 / 未确认没有时间）不让整块渲染抛错
   const o = {}
   for (const p of F.formatToParts(new Date(ms))) o[p.type] = p.value
   return `${o.year}-${o.month}-${o.day} ${o.hour}:${o.minute}:${o.second}`

@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { cst, fmtDur } from '../../monitor.js'
 import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
+import ListPager from '../list/ListPager.vue'
 
 const props = defineProps({
   ackBusy: { type: Boolean, default: undefined },   // 父组件的真实请求状态：二次确认对话框打开期间不显示「确认中…」
@@ -27,8 +28,10 @@ const props = defineProps({
   clickable: Boolean,
   selectedId: [String, Number],
   total: Number,
+  // 告警页（列表分页 P2）：useServerList 实例。传了就是受控模式：搜索 / 排序 / 翻页都交给服务端，表格不再自己筛、排、切片
+  server: Object,
 })
-const emit = defineEmits(['ack', 'select'])
+const emit = defineEmits(['ack', 'select', 'edge'])
 const stop = (fn) => (e) => { e.stopPropagation(); fn() }
 const SEV = { critical: { t: '严重', icon: TriangleAlert, cls: 'text-destructive' }, warning: { t: '警告', icon: CircleAlert, cls: 'text-warning' }, info: { t: '提示', icon: Info, cls: 'text-muted-foreground' } }
 const STATUS = { active: '进行中', unacked: '已恢复 · 未确认', acked: '已确认' }
@@ -39,6 +42,7 @@ const stSel = ref(new Set())
 const statusOf = (a) => (a.active ? 'active' : a.acked ? 'acked' : 'unacked')
 const toggle = (r, k) => { const s = new Set(r.value); s.has(k) ? s.delete(k) : s.add(k); r.value = s }
 const filtered = computed(() => {
+  if (props.server) return props.alarms
   const k = q.value.trim().toLowerCase()
   return props.alarms.filter((a) => (!sevSel.value.size || sevSel.value.has(a.severity)) && (!stSel.value.size || stSel.value.has(statusOf(a)))
     && (!k || [a.title, a.desc, a.subject, a.rule].some((x) => String(x || '').toLowerCase().includes(k))))
@@ -48,7 +52,8 @@ const FILTERS = [
   { k: 'sev', label: '级别', sel: sevSel, opts: [['critical', '严重'], ['warning', '警告'], ['info', '提示']] },
   { k: 'st', label: '状态', sel: stSel, opts: [['active', '进行中'], ['unacked', '已恢复 · 未确认'], ['acked', '已确认']] },
 ]
-const dirty = computed(() => q.value || sevSel.value.size || stSel.value.size)
+const search = computed({ get: () => (props.server ? props.server.filters.q : q.value), set: (v) => { if (props.server) props.server.filters.q = v; else q.value = v } })
+const dirty = computed(() => !props.server && (q.value || sevSel.value.size || stSel.value.size))
 const reset = () => { q.value = ''; sevSel.value = new Set(); stSel.value = new Set() }
 const durMs = (a) => {
   if (a.duration_s != null) return a.duration_s * 1000
@@ -66,6 +71,15 @@ const sortHead = (label, right) => ({ column }) => {
   return h('button', { type: 'button', class: `-mx-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 hover:bg-accent hover:text-accent-foreground ${right ? 'float-right' : ''}`, onClick: column.getToggleSortingHandler(), 'aria-label': `按${label}排序` },
     [label, h(d === 'asc' ? ArrowUp : d === 'desc' ? ArrowDown : ChevronsUpDown, { class: `size-3.5 ${d ? '' : 'opacity-50'}` })])
 }
+// 受控模式表头：只开放服务端排序白名单里的列（时间倒 / 正序、严重级），带 aria-sort
+const SRV = { time: ['-started_at', 'started_at'], sev: ['-severity'] }
+const srvHead = (label, id) => () => {
+  const s = props.server.sort, [d0, d1] = SRV[id], on = s === d0 || s === d1
+  const next = id === 'time' ? (s === d0 ? d1 : d0) : on ? null : d0
+  const Icon = !on ? ChevronsUpDown : s === d1 ? ArrowUp : ArrowDown
+  return h('button', { type: 'button', class: '-mx-1.5 inline-flex h-7 items-center gap-1 rounded-md px-1.5 hover:bg-accent hover:text-accent-foreground', 'aria-sort': on ? (s === d1 ? 'ascending' : 'descending') : 'none',
+    'aria-label': `按${label}排序`, 'data-sort': id, onClick: () => { props.server.sort = next } }, [label, h(Icon, { class: `size-3.5 ${on ? '' : 'opacity-50'}` })])
+}
 // 复选框：页面无 preflight、原生 checkbox 被全局样式隐掉，这里用 role=checkbox 的按钮画 shadcn 样式
 const CB = 'inline-flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input align-middle shadow-xs outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-30 aria-checked:border-primary aria-checked:bg-primary aria-checked:text-primary-foreground aria-[checked=mixed]:border-primary aria-[checked=mixed]:bg-primary aria-[checked=mixed]:text-primary-foreground dark:bg-input/[0.13]'
 const checkbox = (state, label, disabled, onToggle) => h('button', { type: 'button', role: 'checkbox', class: CB, 'aria-label': label, 'aria-checked': state === 'mixed' ? 'mixed' : String(!!state), disabled, onClick: stop(onToggle) },
@@ -76,13 +90,13 @@ const columns = [
     header: () => { const rs = pageSel(); const n = rs.filter((r) => r.getIsSelected()).length
       return checkbox(rs.length > 0 && n === rs.length ? true : n ? 'mixed' : false, '全选本页未确认', !rs.length, () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) }) },
     cell: ({ row }) => checkbox(row.getIsSelected(), '选择', !row.getCanSelect(), () => row.toggleSelected(!row.getIsSelected())) },
-  { id: 'time', header: sortHead('时间'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => { const a = row.original, t = cst(Date.parse(a.time))
+  { id: 'time', header: props.server ? srvHead('时间', 'time') : sortHead('时间'), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => { const a = row.original, t = cst(Date.parse(a.time))
     return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at ? h('span', { class: 'block text-xs text-muted-foreground max-[600px]:ml-1 max-[600px]:inline' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
-  { id: 'sev', header: sortHead('级别'), sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
+  { id: 'sev', header: props.server ? srvHead('级别', 'sev') : sortHead('级别'), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
   { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
   ...(props.showStation ? [{ id: 'site', header: '站点', enableSorting: false, cell: ({ row }) => h('span', { class: 'text-muted-foreground' }, row.original.station_name || '—') }] : []),
-  { id: 'dur', header: sortHead('持续', true), sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
+  { id: 'dur', header: props.server ? () => h('span', { class: 'float-right' }, '持续') : sortHead('持续', true), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: durMs, cell: ({ row }) => h('div', { class: 'text-right tabular-nums' }, dur(row.original)) },
   { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {
     const st = statusOf(row.original)
     if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success-ink' }, [h(Check, { class: 'size-3' }), STATUS.acked])
@@ -98,7 +112,7 @@ const table = useTable({
   autoResetPageIndex: false, // 轮询每秒换数组，不能把翻页重置回第 1 页
   enableSortingRemoval: false, // 点表头只在升 / 降之间切换
   enableRowSelection: (row) => !row.original.acked && row.original.can_ack !== false,
-  initialState: { pagination: { pageIndex: 0, pageSize: props.pageSize }, sorting: props.defaultSort, rowSelection: {} },
+  initialState: { pagination: { pageIndex: 0, pageSize: props.server ? 1000 : props.pageSize }, sorting: props.server ? [] : props.defaultSort, rowSelection: {} },
 })
 // selKey 变化（切站 / 切状态 / 级别 / 时间）清空勾选，避免旧勾选在切回时重新进入批量确认；普通轮询不变
 watch(() => props.selKey, () => table.resetRowSelection(true))
@@ -134,6 +148,7 @@ function step(e, d) {
   let i = rows.findIndex((r) => r.id === e.currentTarget?.dataset.rowId)
   if (i < 0) i = rows.findIndex((r) => String(r.original.id) === String(props.selectedId))
   let j = i + d
+  if (props.server && (j < 0 || j >= rows.length)) { emit('edge', d); return }   // 受控模式：到本页头尾由父组件翻服务端页
   if (j < 0 && table.getCanPreviousPage()) { table.previousPage(); j = table.getRowModel().rows.length - 1 }
   else if (j >= rows.length && table.getCanNextPage()) { table.nextPage(); j = 0 }
   const next = table.getRowModel().rows[Math.max(0, Math.min(j, table.getRowModel().rows.length - 1))]
@@ -151,7 +166,7 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
       <slot name="toolbar" />
       <div class="relative w-[260px] max-[600px]:w-full">
         <Search class="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
-        <input v-model="q" type="search" placeholder="搜索告警、测点或设备…" aria-label="搜索告警"
+        <input v-model="search" type="search" placeholder="搜索告警、测点或设备…" aria-label="搜索告警"
                class="h-8 w-full rounded-md border border-input bg-transparent pl-8 pr-2 text-[13px] shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30 dark:bg-input/[0.13]" />
       </div>
       <!-- 非模态：模态菜单会给 body 加 overflow:hidden，而 base.css 里 html,body{height:100%} + html{overflow-x:clip} 让 body 自己裁成一屏高，页面被甩回顶部、菜单跑出视口 -->
@@ -198,23 +213,24 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
     <ul data-alarm-rows class="hidden divide-y rounded-lg border max-[600px]:block">
       <li v-for="row in table.getRowModel().rows" :key="row.id" :data-row-id="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="rowCls(row)" :tabindex="clickable ? 0 : undefined"
           :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)" @keydown.up="step($event, -1)" @keydown.down="step($event, 1)">
-        <FlexRender :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
+        <FlexRender v-if="cellOf(row, 'sel')" :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
         <div class="min-w-0 flex-1">
-          <FlexRender :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
+          <FlexRender v-if="cellOf(row, 'title')" :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
           <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <FlexRender :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
-            <FlexRender :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
+            <FlexRender v-if="cellOf(row, 'time')" :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
+            <FlexRender v-if="cellOf(row, 'sev')" :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
             <span>{{ showStation ? row.original.station_name : devName(row.original) }}</span><span>· {{ dur(row.original) }}</span>
           </div>
           <div class="mt-1.5 flex items-center justify-between gap-2">
-            <FlexRender :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
-            <FlexRender :render="cellOf(row, 'act').column.columnDef.cell" :props="cellOf(row, 'act').getContext()" />
+            <FlexRender v-if="cellOf(row, 'status')" :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
+            <FlexRender v-if="cellOf(row, 'act')" :render="cellOf(row, 'act').column.columnDef.cell" :props="cellOf(row, 'act').getContext()" />
           </div>
         </div>
       </li>
       <li v-if="!table.getRowModel().rows.length" class="px-3 py-6 text-center text-[13px] text-muted-foreground"><slot name="empty">{{ pending && !alarms.length ? '等待接入' : alarms.length ? '没有符合筛选条件的告警' : '暂无告警' }}</slot></li>
     </ul>
-    <div class="mt-3 flex items-center gap-4 text-[13px]">
+    <ListPager v-if="server" :list="server" class="mt-3" />
+    <div v-else class="mt-3 flex items-center gap-4 text-[13px]">
       <span class="mr-auto text-muted-foreground">{{ dirty ? `筛选后 ${filtered.length} 条 / ` : '' }}共 {{ total ?? alarms.length }} 条</span>
       <span class="text-muted-foreground max-[600px]:hidden">每页 {{ pageSize }} 条</span>
       <span>第 {{ table.store.state.pagination.pageIndex + 1 }} / {{ Math.max(1, table.getPageCount()) }} 页</span>

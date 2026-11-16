@@ -7969,7 +7969,7 @@
     },
     "/api/alarms": {
       "get": {
-        "description": "告警列表（当前 = 未恢复；历史 = 已恢复；unacked = 未确认，含已恢复未确认）+ 计数（独立查询，不从列表里数，审查 E6）。\n排序：活动置顶，其余按开始时间倒序。",
+        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
         "operationId": "alarms",
         "parameters": [
           {
@@ -8018,7 +8018,7 @@
             }
           },
           {
-            "description": "逗号分隔 critical,warning,info",
+            "description": "逗号分隔 critical,warning,info；不认识的值 400 invalid_filter",
             "in": "query",
             "name": "severity",
             "required": false,
@@ -8031,67 +8031,187 @@
                   "type": "null"
                 }
               ],
-              "description": "逗号分隔 critical,warning,info",
+              "description": "逗号分隔 critical,warning,info；不认识的值 400 invalid_filter",
               "title": "Severity"
             }
           },
           {
-            "description": "开始时间下限 ms",
+            "description": "与该时刻之后有重叠的告警（开始 ≥ since，或仍未恢复，或恢复 ≥ since）。ISO 8601 / YYYY-MM-DD；纯数字按毫秒（旧式）",
             "in": "query",
             "name": "since",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "type": "integer"
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "开始时间下限 ms",
+              "description": "与该时刻之后有重叠的告警（开始 ≥ since，或仍未恢复，或恢复 ≥ since）。ISO 8601 / YYYY-MM-DD；纯数字按毫秒（旧式）",
               "title": "Since"
             }
           },
           {
-            "description": "ms",
+            "description": "开始时间上限（ISO 为半开 <；纯数字毫秒为 ≤，旧式）",
             "in": "query",
             "name": "until",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "开始时间上限（ISO 为半开 <；纯数字毫秒为 ≤，旧式）",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "active（默认：进行中置顶，再按开始时间倒序）/ -started_at / started_at / -severity",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active（默认：进行中置顶，再按开始时间倒序）/ -started_at / started_at / -severity",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "搜索标题、对象（设备 / 测点），不分大小写包含匹配",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索标题、对象（设备 / 测点），不分大小写包含匹配",
+              "title": "Q"
+            }
+          },
+          {
+            "deprecated": true,
+            "description": "旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
                   "type": "integer"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "ms",
-              "title": "Until"
+              "deprecated": true,
+              "description": "旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）",
+              "title": "Limit"
             }
           },
           {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 200,
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
+            "deprecated": true,
+            "description": "旧参数，不能和 cursor / anchor 同用；用了不返回 next_cursor",
             "in": "query",
             "name": "offset",
             "required": false,
             "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "deprecated": true,
+              "description": "旧参数，不能和 cursor / anchor 同用；用了不返回 next_cursor",
+              "title": "Offset"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应的 next_cursor 原样传回；不传 = 第一页",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应的 next_cursor 原样传回；不传 = 第一页",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+              "title": "With Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "跳到日期的起点（ISO 8601 或 YYYY-MM-DD，北京时间）。只在纯时间排序下可用，和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期的起点（ISO 8601 或 YYYY-MM-DD，北京时间）。只在纯时间排序下可用，和 cursor 互斥",
+              "title": "Anchor"
             }
           }
         ],

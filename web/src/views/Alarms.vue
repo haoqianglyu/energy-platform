@@ -2,13 +2,14 @@
 // 告警：当前（未恢复）/ 未确认 / 历史 / 全部 + 站点（默认跟随页头所选站，可选全部可见站）/ 级别 / 时间筛选；确认（单条 + 批量，
 // 批量二次确认）；详情带触发前后曲线（开始前 30 min 到恢复后 10 min）。计数来自后端独立 count 查询，页头、底栏、列表同一套。
 // 防抖规则（最短持续时间 + 滞回 + 10 min 内复发合并）在详情「规则」行写明。设计稿 design/monitoring/alarms.html + Fable 修订 v2。
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
 import { stationId, stations, refreshNow } from '../store.js'
 import { getAlarms, getAlarm, ackAlarms } from '../api/client.js'
 import { SEV, cst } from '../monitor.js'
 import { cn } from '@/lib/utils'
+import { useServerList } from '@/lib/useServerList.js'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -24,42 +25,49 @@ const STATUS = [['active', '当前'], ['unacked', '未确认'], ['history', '历
 const SINCE = [['1', '今天'], ['7', '近 7 天'], ['30', '近 30 天']]
 // 管理平台运营概览跳过来带 ?status=all&since=30&severity=critical&scope=all（station 由 store.js 处理）
 const Q = route.query
-const status = ref(['active', 'unacked', 'history', 'all'].includes(Q.status) ? Q.status : 'active')
-const scope = ref(Q.scope === 'all' ? 'all' : 'current')          // current = 页头所选站；all = 全部可见站
-const sevs = ref(String(Q.severity || '').split(',').filter((v) => ['critical', 'warning', 'info'].includes(v)))
-const since = ref(['1', '7', '30'].includes(Q.since) ? Q.since : '7')
-const data = ref(null)
-const err = ref('')
 const selId = ref(route.query.id ? String(route.query.id) : null)
 const detail = ref(null)
 const busyAck = ref(false)
-const offset = ref(0)
-const LIMIT = 100
 const listEl = ref(null)
+const extra = ref(null)          // 列表响应里的 counts / stations（与分页无关）
+const newer = ref(false)         // 不在最新页时有新告警：提示「回到最新」
+// 离开最新页那一刻、当前筛选下最晚一条告警的开始时间。只比「有没有开始得更晚的告警」：
+// 告警恢复 / 被确认只会让条数变少，不改开始时间，不会误报（之前比 today / active 计数会误报、跨零点会漏报）
+let baseTop = null, tgen = 0
 // > 1100 左右分栏、详情 sticky 跟随视口；≤ 1100 详情改非模态右侧 Sheet（< 600 全宽），列表仍可点、可 ↑↓ 切换
 const wide = useMediaQuery('(min-width: 1101px)')
 const phone = useMediaQuery('(max-width: 600px)')   // 全宽 Sheet 盖住列表：焦点进详情，Esc / 关闭按钮回列表
-let timer = null, gen = 0, dgen = 0
+let timer = null, dgen = 0
 
 const multi = computed(() => (stations.value?.stations || []).length > 1)
 const stName = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.name || '')
-function sinceMs() {
-  const d = new Date()
-  const today = Date.parse(cst(d.getTime()).slice(0, 10) + 'T00:00:00+08:00')
-  return today - (Number(since.value) - 1) * 86400000
+// 「近 N 天」= 北京时间今天 00:00 往前 N-1 天，按日期传（规范 §3.1：只写日期 = 北京时间当天 00:00）
+const sinceDate = (n) => cst(Date.now() - (Number(n) - 1) * 86400000).slice(0, 10)
+const apiParams = (p) => {
+  const { scope: sc, since: sn, ...rest } = p
+  return { ...rest, station_id: sc === 'all' ? 'all' : stationId.value, since: (p.status || 'active') === 'active' ? null : sinceDate(sn || '7') }
 }
-async function load() {
-  if (stationId.value == null) return
-  const my = ++gen
-  try {
-    const r = await getAlarms({ station_id: scope.value === 'all' ? 'all' : stationId.value, status: status.value,
-      severity: sevs.value.join(','), since: status.value === 'active' ? null : sinceMs(), limit: LIMIT, offset: offset.value })
-    if (my !== gen) return
-    data.value = r
-    err.value = ''
+// 游标分页（列表分页规范 §6 第 1、2 项）：服务端排序 / 筛选 / 搜索；默认进行中置顶；跳到日期保持倒序（§3.4，anchorDir=desc）
+const list = useServerList({
+  mode: 'cursor', url: true, router, route, pageSize: 20, poll: 10000, debounce: { q: 300 },
+  filters: { status: 'active', scope: 'current', severity: [], since: '7', q: '' },
+  sort: null, timeSort: { desc: '-started_at', asc: 'started_at' }, anchorDir: 'desc',
+  fetch: async (p) => {
+    if (stationId.value == null) return { items: [], next_cursor: null }
+    const sid = stationId.value
+    const r = await getAlarms(apiParams(p))
+    if (sid !== stationId.value) return r      // 换站期间旧站的在途响应：不写计数、不自动选中（列表本身由 useServerList 的 seq 丢弃）
+    extra.value = { counts: r.counts, stations: r.stations }
     if (!selId.value && r.items.length && wide.value) selId.value = r.items[0].id
-  } catch (e) { if (my === gen) err.value = `告警加载失败（${e.message}）` }
-}
+    return r
+  },
+})
+const status = computed({ get: () => list.filters.status, set: (v) => { list.filters.status = v } })
+const scope = computed({ get: () => list.filters.scope, set: (v) => { list.filters.scope = v } })
+const sevs = computed({ get: () => list.filters.severity, set: (v) => { list.filters.severity = v } })
+const since = computed({ get: () => list.filters.since, set: (v) => { list.filters.since = v } })
+const err = computed(() => ackErr.value || (list.error ? `告警加载失败（${list.error.message}）` : ''))
+const ackErr = ref('')
 async function loadDetail() {
   const id = selId.value
   const my = ++dgen          // 先作废旧请求，再判断（Codex 15：清空选择后旧详情不能回填）
@@ -70,18 +78,57 @@ async function loadDetail() {
     detail.value = d
   } catch (e) { if (my === dgen) detail.value = { error: e.message } }
 }
-watch([status, scope, sevs, since], () => { offset.value = 0; load() }, { deep: true })
-watch(stationId, () => { dgen++; selId.value = null; detail.value = null; offset.value = 0; load() })
+// 不在最新页（翻页 / 跳日期 / 正序）时列表不动，只刷新计数；有新告警时提示回到最新（规范 §6 第 2 项、§9 第 7 条）
+async function topStarted() {
+  const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), sort: '-started_at', page_size: 1 })
+  extra.value = { counts: r.counts, stations: r.stations }
+  return r.items[0]?.started_at ?? ''
+}
+async function pollCounts() {
+  if (list.atLatest || stationId.value == null || baseTop == null || newer.value) return
+  const my = tgen
+  try {
+    const t = await topStarted()
+    if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
+  } catch { /* 计数刷新失败不打扰，下一轮再试 */ }
+}
+// 离开最新页 / 不在最新页时换筛选或换站：重新取基准；回到最新页清提示
+watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], async () => {
+  const my = ++tgen
+  newer.value = false
+  baseTop = null
+  if (list.atLatest || stationId.value == null) return
+  try { const t = await topStarted(); if (my === tgen) baseTop = t } catch { /* 下次变化再取 */ }
+})
+// 站点从 null 变成第一个值是 store 初始化（页面挂载后 getStations 才回来），不是换站：保留 ?id= 深链的选中，只补拉列表。
+// 之前一律清选中，?id=42 打开后被清掉、fetch 又自动选第一条，地址栏变成 id=1
+watch(stationId, (v, old) => {
+  if (old == null) { list.first(); return }
+  dgen++; selId.value = null; detail.value = null; list.first()
+})
 watch(selId, (id) => {
   loadDetail()
-  // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条
-  if (String(route.query.id ?? '') !== String(id ?? '')) router.replace({ query: { ...route.query, id: id ?? undefined } })
+  // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条。
+  // 走 list.setQuery：和列表自己的地址栏写入串行，同一 tick 里两边各自 replace 不会用旧 query 互相覆盖
+  list.setQuery({ id })
 })
-onMounted(() => { load(); loadDetail(); timer = setInterval(() => { load(); if (detail.value?.active) loadDetail() }, 10000) })
-onBeforeUnmount(() => { clearInterval(timer); gen++; dgen++ })
+onMounted(() => { loadDetail(); timer = setInterval(() => { pollCounts(); if (detail.value?.active) loadDetail() }, 10000) })
+onBeforeUnmount(() => { clearInterval(timer); dgen++ })
+function latest() { newer.value = false; list.latest() }
+// ↑↓ 到本页头尾：翻服务端页，落到新页的第一行 / 最后一行
+async function edge(d) {
+  if (d > 0 ? !list.hasNext : !list.hasPrev) return
+  const before = list.items[0]?.id
+  await (d > 0 ? list.next() : list.prev())
+  if (list.items[0]?.id === before) return   // 没翻成（加载中 / 失败回滚）：不动选中
+  const a = d > 0 ? list.items[0] : list.items[list.items.length - 1]
+  if (!a) return
+  selId.value = a.id
+  nextTick(() => listEl.value?.querySelector(`[data-alarm-rows] [data-row-id="${CSS.escape(String(a.id))}"]`)?.focus())
+}
 
-const items = computed(() => data.value?.items || [])
-const counts = computed(() => data.value?.counts)
+const items = computed(() => list.items || [])
+const counts = computed(() => extra.value?.counts)
 // 复用总览告警表：列表字段 started_at → time；没有 subject 的列表不显示「设备 / 测点」列
 const rows = computed(() => items.value.map((a) => ({ ...a, time: a.started_at })))
 // 整页都不能确认（巡查员）时不留空的 sticky「确认」列
@@ -102,11 +149,11 @@ async function ack(ids) {
   busyAck.value = true
   try {
     const r = await ackAlarms(ids)
-    if (r.skipped?.length) err.value = `${r.skipped.length} 条没有确认权限（巡查员不能确认告警）`
-    await load()
+    if (r.skipped?.length) ackErr.value = `${r.skipped.length} 条没有确认权限（巡查员不能确认告警）`
+    await list.reload()
     if (selId.value) loadDetail()
     refreshNow()
-  } catch (e) { err.value = `确认失败（${e.message}）` } finally { busyAck.value = false }
+  } catch (e) { ackErr.value = `确认失败（${e.message}）` } finally { busyAck.value = false }
 }
 
 // 批量二次确认：shadcn Dialog（模态；滚动锁走 base.css 8b 段修法，打开时页面不跳）。resolve(true/false)
@@ -116,9 +163,9 @@ function closeBulk(ok) { const r = bulkDlg.value.resolve; bulkDlg.value = { open
 // 表格批量确认：二次确认；取消返回 null（保留选中），请求失败返回全部 id（保留选中）
 async function bulkAck(list) {
   const ids = list.map((a) => a.id)
-  err.value = ''
+  ackErr.value = ''
   if (!ids.length || !(await askBulk(ids.length))) return null
-  try { await ack(ids); return err.value.startsWith('确认失败') ? ids : [] } catch { return ids }
+  try { await ack(ids); return ackErr.value.startsWith('确认失败') ? ids : [] } catch { return ids }
 }
 
 </script>
@@ -137,11 +184,12 @@ async function bulkAck(list) {
     <div class="grid items-start gap-4 min-[1101px]:grid-cols-[minmax(0,1fr)_360px] min-[1281px]:grid-cols-[minmax(0,1fr)_400px]">
       <section ref="listEl" :class="cn(CARD, 'min-w-0 p-4 max-[600px]:p-3')" aria-label="告警列表" @keydown.esc="!wide && (selId = null)">
         <div class="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1"><h2 class="text-base font-semibold">告警列表</h2>
-          <span class="text-[13px] text-muted-foreground">默认进行中置顶、其余按开始时间倒序；点表头在已加载的 {{ items.length }} 条内排序</span></div>
-        <div v-if="!data && !err" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
+          <span class="text-[13px] text-muted-foreground">默认进行中置顶、其余按开始时间倒序；点「时间」「级别」表头按全部告警排序</span>
+          <Button v-if="newer" size="sm" variant="outline" class="ml-auto h-7" data-testid="alarm-newer" @click="latest">有新告警，回到最新</Button></div>
+        <div v-if="list.initial" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
         <!-- 列定义在 AlarmTable 建表时固定：站点列 / 隐藏列变化时用 key 重建 -->
-        <AlarmTable v-else :key="`${scope}|${hideCols.join()}`" :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" clickable :sel-key="`${stationId}|${status}|${[...sevs].join()}|${since}`"
-                    :selected-id="selId" :total="data?.total" :bulk-ack="bulkAck" :ack-busy="busyAck" @select="select" @ack="(a) => ack([a.id])">
+        <AlarmTable v-else :key="`${scope}|${hideCols.join()}`" :alarms="rows" :page-size="20" :filters="false" :show-station="scope === 'all'" :hide="hideCols" :default-sort="[]" :server="list" clickable :sel-key="`${stationId}|${status}|${[...sevs].join()}|${since}`"
+                    :selected-id="selId" :bulk-ack="bulkAck" :ack-busy="busyAck" @select="select" @edge="edge" @ack="(a) => ack([a.id])">
           <template #toolbar>
             <Select v-if="multi" v-model="scope"><SelectTrigger size="sm" :class="SEL" aria-label="站点"><SelectValue /></SelectTrigger><SelectContent position="popper" class="z-[80]"><SelectItem value="current">当前站：{{ stName }}</SelectItem><SelectItem value="all">全部可见站点（{{ stations?.stations?.length }}）</SelectItem></SelectContent></Select>
             <div class="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="级别">
@@ -157,11 +205,6 @@ async function bulkAck(list) {
             <template v-else>没有符合条件的告警</template>
           </template>
         </AlarmTable>
-        <div v-if="data && data.total > LIMIT" class="mt-3 flex items-center justify-center gap-3 border-t pt-3 text-[13px] text-muted-foreground">
-          <Button variant="outline" size="sm" :disabled="offset === 0" @click="offset -= LIMIT; load()">上一批</Button>
-          <span class="tabular-nums">第 {{ offset + 1 }}–{{ Math.min(offset + LIMIT, data.total) }} 条 / 共 {{ data.total }} 条</span>
-          <Button variant="outline" size="sm" :disabled="offset + LIMIT >= data.total" @click="offset += LIMIT; load()">下一批</Button>
-        </div>
       </section>
 
       <!-- 宽屏：详情 sticky 跟随视口（.kd-sticky-aside：顶到顶栏下方 16px、最高一屏、内部可滚），选下面的行不用再往上拉 -->

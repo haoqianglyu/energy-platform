@@ -13,4 +13,4 @@ CREATE TABLE IF NOT EXISTS admin_daily_snapshot (
 GRANT SELECT, INSERT, UPDATE ON admin_daily_snapshot TO newco_api;   -- 不给 DELETE
 
 -- 运营概览按开始时间聚合 30 天告警（平台管理员不带站条件），原有索引只有 (station_id, started_at)
-CREATE INDEX IF NOT EXISTS alarm_started_at_idx ON alarm (started_at);
+-- 该用途已由 99t-list-indexes.sql 的 alarm_start_id_idx (started_at DESC, id DESC) 覆盖；不要在这里再建旧索引 alarm_started_at_idx
