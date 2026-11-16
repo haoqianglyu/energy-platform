@@ -265,13 +265,13 @@ def _profile_for(c, template: str, tds: dict, publish_missing: bool) -> tuple[in
         # 按内容钉版本（不取最新）：YAML 改回旧内容、或界面上另发了新版本时，仍钉到与 YAML 等价的那一版
         want = json.loads(json.dumps(template_content(tds[template]), default=str))
         for pid, content in c.execute("SELECT p.id, p.content FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
-                                      "WHERE v.source_template = %s AND p.status <> 'draft' "   # 已停用的在用版本也认（Fable 复审）
+                                      "WHERE v.source_template = %s AND (p.status = 'published' OR p.published_at IS NOT NULL) "   # 曾发布后停用的在用版本也认（复审）
                                       "ORDER BY (p.status = 'published') DESC, p.version DESC",
                                       (template,)).fetchall():
             if content == want:
                 return pid, None
         if not publish_missing:
-            return None, f"模板 {template} 没有与 YAML 内容一致的已发布点表版本"
+            return None, f"模板 {template} 没有与 YAML 内容一致的已发布（或曾发布后停用）点表版本"
     r = None if template in tds else c.execute("SELECT p.id FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
                   "WHERE v.source_template = %s AND p.status = 'published' ORDER BY p.version DESC LIMIT 1", (template,)).fetchone()
     if r:
