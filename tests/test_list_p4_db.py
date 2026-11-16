@@ -38,6 +38,9 @@ class ListP4DbTest(unittest.TestCase):
         m0 = cls.su.execute("SELECT m.id, m.category_code FROM device_model m WHERE m.brand_id <> %s ORDER BY m.id LIMIT 1",
                             (cls.brand,)).fetchone() or (cls.models[0], cls.cat)
         cls.asset_cat = m0[1]
+        b2 = cls.su.execute("INSERT INTO device_brand (code, name) VALUES ('zzp4b', 'ZZ 四段乙') RETURNING id").fetchone()[0]
+        cls.su.execute("INSERT INTO device_model (category_code, brand_id, model_no, status) VALUES (%s, %s, 'ZZP4B-000', 'draft')",
+                       (cls.cat, b2))   # 第二个品牌，品牌维度至少 2 个品牌才成立
         cls.assets = [cls.su.execute("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id",
                                      (m0[0], f"ZZP4-SN-{i:03d}")).fetchone()[0] for i in range(N_ASSETS)]
         cls.ev_at = [datetime(2020, 1, 1, tzinfo=BJ) + timedelta(hours=i) for i in range(N_EVENTS)]
