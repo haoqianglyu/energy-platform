@@ -31,7 +31,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "gateways": dict(_ALL_RO),                                                     # 网关状态
     "audit":    dict(_ALL_RO),                                                     # 操作日志；客户侧只看本范围的客户可见类（细则 3）
     "licenses": {**_ALL_RO, "platform_admin": "rw"},                               # 年费许可（项目列表 / 详情里）
-    "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）：代理商只读已启用的
+    "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：代理商只读已启用的
     "registry": {"platform_admin": "rw", "agent_admin": "rw"},                     # 设备库（二期第 3 段）：代理商写受限（本代理商名下，接口里判）
     "twin_models": {"platform_admin": "ro"},                                       # 旧「模型库」页（3D 图元模板清单）：仍只给平台管理员
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）

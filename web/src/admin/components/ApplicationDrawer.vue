@@ -19,19 +19,25 @@ const props = defineProps({ open: Boolean })
 const emit = defineEmits(['update:open', 'submitted', 'view'])
 const CREDIT_RE = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
-const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address: '', prov: '', city_code: '', project_name: '', station_type: 'air_compressor', contact_name: '', contact_phone: '', note: '' })
+const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address: '', prov: '', city_code: '', project_name: '', station_type: '', contact_name: '', contact_phone: '', note: '' })
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref(''), submitted = ref(false), done = ref(null)
 const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
+// 平台管理员拿到的是全部类型（含停用），报备只能选启用的
+const activeOnly = (xs) => (xs || []).filter((t) => !t.status || t.status === 'active')
 const agentOpts = ag.options(computed(() => f.agent_id), (a) => ({ value: a.id, label: a.name }))
 watch(() => props.open, async (o) => {
   if (!o) return
   Object.assign(f, blank()); for (const k of Object.keys(touched)) delete touched[k]
   formErr.value = ''; submitted.value = false; done.value = null
   if (platform.value) ag.search('')
+  typesErr.value = ''
+  try { types.value = activeOnly(await api.stationTypes()); if (!f.station_type) f.station_type = types.value[0]?.code || '' }
+  catch (e) { types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
 })
 const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities || [])
 const errors = computed(() => {
   const e = {}, credit = f.credit_code.trim().toUpperCase(), phone = f.contact_phone.replace(/\s/g, '')
+  if (!f.station_type) e.station_type = '请选择站房类型'
   if (platform.value && !f.agent_id) e.agent_id = '请选择代理商'
   if (!f.customer_name.trim()) e.customer_name = '请填写客户名称'
   if (credit && credit.length !== 18) e.credit_code = `应为 18 位，当前 ${credit.length} 位`
@@ -54,12 +60,19 @@ async function submit() {
     done.value = await api.submitApplication(b); emit('submitted', done.value); refreshPending()
   } catch (e) {
     formErr.value = /city_code/.test(e?.detail || '') ? '地址里认不出所在市，请在「所在省市」里选一下' : errText(e)
+    if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
+      try { types.value = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      if (!types.value?.some((t) => t.code === f.station_type)) f.station_type = types.value?.[0]?.code || ''
+      formErr.value = '所选站房类型已停用，可选类型已刷新，请重选后再提交'
+    }
     if (/city_code/.test(e?.detail || '')) touched.city = true
   } finally { busy.value = false }
 }
 const field = 'flex flex-col gap-1.5', lab = 'text-sm font-medium', req = 'text-destructive'
 const sel = 'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/[0.13]'
-const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
+// 站房类型从字典读（P7）：只列启用的，按排序；默认选第一个
+const types = ref(null), typesErr = ref('')
+const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
 </script>
 
 <template>
@@ -128,6 +141,8 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
             <button v-for="[v, t] in TYPES" :key="v" type="button" role="radio" :aria-checked="f.station_type === v" :data-testid="`ap-type-${v}`"
               class="h-9 rounded-md border text-sm transition-colors" :class="f.station_type === v ? 'border-primary bg-primary/8 warm:bg-accent font-medium text-foreground' : 'border-input text-foreground hover:bg-accent'" @click="f.station_type = v">{{ t }}</button>
           </div>
+          <p v-if="typesErr" class="text-sm text-destructive" role="alert">{{ typesErr }}</p>
+          <p v-else-if="types && !TYPES.length" class="text-sm text-muted-foreground">没有启用的站房类型，请联系平台管理员。</p>
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
           <div :class="field">

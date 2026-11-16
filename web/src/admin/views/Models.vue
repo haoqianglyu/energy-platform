@@ -26,7 +26,7 @@ import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint } from '.
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
-const TABS = ['models', 'brands', 'categories']
+const TABS = ['models', 'brands', 'categories', 'station_types']
 const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'models')
 
 // 型号页签：服务端页码分页（列表分页规范第 14 项），筛选 / 页码进地址栏；数量来自 facets
@@ -42,6 +42,26 @@ async function load() {
   catch (e) { dictErr.value = `加载失败（${errText(e)}）`; brands.value ||= []; cats.value ||= [] }
 }
 load()
+// 站房类型（P7）：项目报备用的分类字典。被项目或报备单引用后编码锁定，只能改名称、排序和停用
+const stypes = ref(null)
+const loadTypes = async () => { try { stypes.value = await api.stationTypes() } catch (e) { stypes.value ||= []; dictErr.value = `加载失败（${errText(e)}）` } }
+loadTypes()
+const td = reactive({ open: false, busy: false, err: '', code0: null, locked: false, f: {} })
+const openType = (t) => Object.assign(td, { open: true, busy: false, err: '', code0: t?.code ?? null, locked: !!t?.locked,
+  f: { code: t?.code || '', name: t?.name || '', sort: t?.sort ?? ((stypes.value || []).reduce((a, x) => Math.max(a, x.sort), 0) + 10) } })
+async function saveType() {
+  td.busy = true; td.err = ''
+  const f = { code: td.f.code.trim(), name: td.f.name.trim(), sort: +td.f.sort || 0 }
+  try {
+    if (td.code0) await api.updateStationType(td.code0, td.locked || f.code === td.code0 ? { name: f.name, sort: f.sort } : f)
+    else await api.createStationType(f)
+    td.open = false; toast.success(td.code0 ? '站房类型已保存' : `已新建站房类型「${f.name}」`); await loadTypes()
+  } catch (e) { td.err = errText(e) } finally { td.busy = false }
+}
+async function toggleType(t) {
+  const on = t.status !== 'active'
+  try { await api.setStationTypeStatus(t.code, on); toast.success(`站房类型「${t.name}」已${on ? '启用' : '停用'}`); await loadTypes() } catch (e) { toast.error(errText(e)) }
+}
 
 // FacetFilter 要一个 Set；这里包一层，读写落到 list.filters 的数组上（值一律按字符串存，同地址栏）
 const arrSet = (k) => ({
@@ -156,6 +176,7 @@ const field = 'flex flex-col gap-1.5'
         <template v-if="rw">
           <Button v-if="tab === 'models'" data-testid="model-new" @click="openModel"><Plus />新建型号</Button>
           <Button v-else-if="tab === 'brands'" data-testid="brand-new" @click="openBrand()"><Plus />新建品牌</Button>
+          <Button v-else-if="tab === 'station_types'" data-testid="stype-new" @click="openType()"><Plus />新建站房类型</Button>
           <Button v-else data-testid="cat-new" @click="openCat()"><Plus />新建类别</Button>
         </template>
         <Badge v-else variant="outline" class="h-9 gap-1.5 px-3 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3.5" />只读</Badge>
@@ -167,6 +188,7 @@ const field = 'flex flex-col gap-1.5'
         <TabsTrigger value="models" data-testid="tab-models">型号 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ list.total ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger value="station_types" data-testid="tab-station-types">站房类型 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ stypes?.length ?? '–' }}</Badge></TabsTrigger>
       </TabsList>
 
       <!-- 型号 -->
@@ -270,7 +292,53 @@ const field = 'flex flex-col gap-1.5'
         </div>
         <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Lock class="size-3" />已被型号引用的类别不能改编码和角色、不能删除，可以改名称、分组、排序和停用。</p>
       </TabsContent>
+      <!-- 站房类型（P7） -->
+      <TabsContent value="station_types" class="mt-4 flex flex-col gap-3">
+        <div class="overflow-x-auto rounded-lg border">
+          <Table>
+            <TableHeader><TableRow><TableHead class="min-w-36">站房类型</TableHead><TableHead>编码</TableHead><TableHead class="text-right">排序</TableHead><TableHead v-if="rw" class="text-right">项目数</TableHead><TableHead>状态</TableHead><TableHead v-if="rw" class="w-10" /></TableRow></TableHeader>
+            <TableBody>
+              <template v-if="!stypes"><TableRow v-for="i in 3" :key="i"><TableCell :colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+              <TableRow v-for="t in stypes" v-else :key="t.code" :data-testid="`stype-row-${t.code}`">
+                <TableCell><span class="flex items-center gap-1.5 font-medium">{{ t.name }}<Lock v-if="t.locked" class="size-3.5 text-muted-foreground" aria-label="已被项目或报备单引用（锁定）" /></span></TableCell>
+                <TableCell class="font-mono text-xs">{{ t.code }}</TableCell>
+                <TableCell class="text-right tabular-nums text-muted-foreground">{{ t.sort }}</TableCell>
+                <TableCell v-if="rw" class="text-right tabular-nums" :class="!t.project_count && 'text-muted-foreground'">{{ t.project_count }}</TableCell>
+                <TableCell><span class="ac-badge" :data-ac="ON_TONE[t.status]">{{ t.status === 'active' ? '启用' : '停用' }}</span></TableCell>
+                <TableCell v-if="rw">
+                  <DropdownMenu :modal="false">
+                    <DropdownMenuTrigger as-child><Button variant="ghost" size="icon" class="size-8" aria-label="操作" :data-testid="`stype-menu-${t.code}`"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem @select="openType(t)">编辑</DropdownMenuItem>
+                      <DropdownMenuItem :data-testid="`stype-toggle-${t.code}`" @select="toggleType(t)">{{ t.status === 'active' ? '停用' : '启用' }}</DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TableCell>
+              </TableRow>
+            </TableBody>
+          </Table>
+        </div>
+        <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Lock class="size-3" />{{ rw ? '报备项目时按站房类型分类，只用于显示和筛选，不决定工艺图。被项目或报备单引用后编码不能改，可以改名称、排序和停用；停用后新报备选不到，已有项目照常显示。' : '报备项目时可选的站房类型，由平台维护。' }}</p>
+      </TabsContent>
     </Tabs>
+
+    <!-- 新建 / 编辑站房类型 -->
+    <Dialog :open="td.open" :modal="false" @update:open="(o) => !td.busy && (td.open = o)">
+      <DialogContent class="sm:max-w-md" data-testid="stype-dialog">
+        <DialogHeader><DialogTitle>{{ td.code0 ? '编辑站房类型' : '新建站房类型' }}</DialogTitle><DialogDescription>站房类型是项目的显示分类，新增类型不会带来新的工艺图或场景。</DialogDescription></DialogHeader>
+        <div class="grid gap-4 sm:grid-cols-2">
+          <div :class="field"><label :class="label" for="td-name">名称</label><Input id="td-name" v-model="td.f.name" maxlength="40" placeholder="如 锅炉房" data-testid="td-name" /></div>
+          <div :class="field"><label :class="label" for="td-code">编码</label><Input id="td-code" v-model="td.f.code" maxlength="40" placeholder="如 boiler" class="font-mono" :disabled="td.locked" data-testid="td-code" /></div>
+          <div :class="field"><label :class="label" for="td-sort">排序</label><Input id="td-sort" v-model="td.f.sort" type="number" min="0" class="tabular-nums" /></div>
+          <p v-if="td.locked" class="self-end text-xs text-muted-foreground sm:pb-2">已被项目或报备单引用，编码不能改。</p>
+        </div>
+        <p v-if="td.err" class="text-sm text-destructive" role="alert">{{ td.err }}</p>
+        <DialogFooter>
+          <Button variant="outline" @click="td.open = false">取消</Button>
+          <Button :disabled="!td.f.name.trim() || !td.f.code.trim() || td.busy" data-testid="td-save" @click="saveType">{{ td.busy ? '保存中…' : '保存' }}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <!-- 新建型号 -->
     <Dialog :open="md.open" :modal="false" @update:open="(o) => !md.busy && (md.open = o)">

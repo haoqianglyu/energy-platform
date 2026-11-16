@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P7：站房类型字典
+
+- 新表 `station_type`（迁移 `99s-station-type.sql`，可重复执行）：种子为原写死的 `air_compressor` 空压站 / `chiller` 冷站 / `other` 其他。`station.station_type`、`project_application.station_type` 加外键（`ON UPDATE / DELETE RESTRICT`），取代报备单上写死的 CHECK；迁移遇到字典以外的值会中止并列出。
+- 新接口（分组「型号库」，能力沿用 `models`）：`GET /api/admin/station-types`（字典，不分页，`{items}`；平台管理员看全部并带 `project_count` / `locked`，代理商管理员只看启用的、不带这两个字段，客户侧 403）、`POST /api/admin/station-types`、`PATCH /api/admin/station-types/{code}`（被项目或报备单引用后改编码 → 409 `conflict`）、`POST /{code}/enable`、`POST /{code}/disable`（最后一个启用的 → 409 `last_active`）。写接口只给平台管理员，记审计 `station_type.create` / `update` / `enable` / `disable`，操作日志类别加「站房类型」。不提供删除。
+- `POST /api/admin/applications`：`station_type` 改读字典，不在字典里 → 400 `bad_request`，已停用 → 409 `station_type_disabled`（新错误码）。
+- `GET /api/admin/projects`：`station_type` 筛选值改按字典校验（停用的仍可筛，未知值仍是 400 `invalid_filter`）；带 `facets=station_type` 时另给 `facet_labels.station_type`（`{code: {name, status, sort}}`，客户侧不能调字典接口，靠它显示筛选项名称和「已停用」）。项目、报备单的 `station_type_name` 改为联表字典。
+- 新错误码：`station_type_disabled`（409）、`last_active`（409）。
+- 前端调用方（已同步）：型号库新增「站房类型」页签；报备抽屉的类型单选、项目筛选和列表的类型名改读字典 / `facet_labels`。无不兼容变更。
+
 ## 2026-11-17 · 列表分页 P6：项目、许可、网关、设备台账页码分页
 
 - `GET /api/admin/projects` 改为页码分页：`q`（项目名、站码、客户名、地址）、`status`（pending / online / offline）、`license_state`（active / expiring / grace / suspended / archive_due；内部许可算 active）、`agent_id`、`station_type` 均可逗号多值；`view=brief`（id、code、name，内部口径另带 agent_id）；`sort`（`default` 配置里的站序再按 id / `name` / `created_at` / `license_end`，可带 `-`）；`facets=status,license_state,station_type`。状态和许可状态改为 SQL 计算列（与 `license.state` 逐状态比对见 `tests/test_list_p6_db.py`）。响应 `{items, page, page_size, total, facets?}`。

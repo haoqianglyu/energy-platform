@@ -57,7 +57,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import auth, authz, dedup, license, listing
+from . import api_station_types, auth, authz, dedup, license, listing
 from . import audit as audit_labels
 from .audit import audit
 
@@ -447,7 +447,8 @@ def _like(prefixes) -> list[str]:
 # 操作日志页的「类别」筛选（第 17 段）：类别 → 动作前缀，服务端固定；未知类别 400。客户侧下拉只给 CUSTOMER_CATEGORIES。
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
                     "agent": ("agent.",), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
-                    "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",)}
+                    "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
+                    "station_type": ("station_type.",)}
 CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "license")
 
 
@@ -1097,7 +1098,6 @@ def station_access(station: str, request: Request):
 # ---------- 项目报备与审核（第 10 段，计划 §1.2 G1 / G7–G9，§1.3 细则 5）。项目 = station ----------
 # 报备单只给平台管理员和代理商管理员（客户侧四个角色：报备 / 审核 / 换代理商一律 403）。
 # 代理商管理员看自己代理商的单子：状态、审核意见、跨区标记都能看；查重命中只显示「与已有项目疑似重复」，不给别家项目名称。
-STATION_TYPES = {"air_compressor": "空压站", "chiller": "冷站", "other": "其他"}
 DUP_HIDDEN_LABEL = "与已有项目疑似重复"
 
 
@@ -1153,9 +1153,10 @@ def _app_scope(P: authz.Principal, write: bool = False) -> authz.AdminScope:
 APP_COLS = ("id", "agent_id", "submitted_by", "customer_name", "credit_code", "address", "city_code", "project_name",
             "station_type", "contact_name", "contact_phone", "note", "status", "flags", "reviewed_by", "reviewed_at",
             "review_comment", "tenant_id", "station_id", "created_at", "updated_at")
-APP_SQL = (f"SELECT {', '.join('p.' + k for k in APP_COLS)}, a.name, a.code, su.login, ru.login, s.code "
+APP_SQL = (f"SELECT {', '.join('p.' + k for k in APP_COLS)}, stt.name, a.name, a.code, su.login, ru.login, s.code "
            "FROM project_application p JOIN agent a ON a.id = p.agent_id LEFT JOIN users su ON su.id = p.submitted_by "
-           "LEFT JOIN users ru ON ru.id = p.reviewed_by LEFT JOIN station s ON s.id = p.station_id ")
+           "LEFT JOIN users ru ON ru.id = p.reviewed_by LEFT JOIN station s ON s.id = p.station_id "
+           "LEFT JOIN station_type stt ON stt.code = p.station_type ")
 
 
 def _app_json(r, platform: bool) -> dict:
@@ -1163,7 +1164,7 @@ def _app_json(r, platform: bool) -> dict:
     for k in ("reviewed_at", "created_at", "updated_at"):
         d[k] = _iso(d[k])
     d.update(agent={"id": d["agent_id"], "name": r[-5], "code": r[-4]}, submitted_by_login=r[-3],
-             reviewed_by_login=r[-2], station_code=r[-1], station_type_name=STATION_TYPES.get(d["station_type"]))
+             reviewed_by_login=r[-2], station_code=r[-1], station_type_name=r[len(APP_COLS)])
     flags = dict(d["flags"] or {})
     if not platform:   # 代理商：查重只给强弱和条数，不给命中对象
         dups = flags.pop("duplicates", [])
@@ -1197,8 +1198,6 @@ def _dup_candidates(c, exclude_app: int | None = None) -> list[dict]:
 
 @router.post("/api/admin/applications", status_code=201, tags=[T.APPS])
 def application_submit(body: ApplicationBody, request: Request):
-    if body.station_type not in STATION_TYPES:
-        raise HTTPException(400, f"station_type: {' / '.join(STATION_TYPES)}")
     v = {k: (getattr(body, k).strip() if isinstance(getattr(body, k), str) else getattr(body, k))
          for k in ApplicationBody.model_fields}
     v = {k: (x or None) if isinstance(x, str) else x for k, x in v.items()}
@@ -1221,6 +1220,7 @@ def application_submit(body: ApplicationBody, request: Request):
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = _app_scope(P, write=True)
+        api_station_types.require_active(c, v["station_type"])
         aid = v["agent_id"]
         if sc.kind != "platform":
             if aid is None and len(sc.agent_ids) == 1:
@@ -1242,6 +1242,7 @@ def application_submit(body: ApplicationBody, request: Request):
         vals = (aid, P.user["id"], v["customer_name"], v["credit_code"], v["address"], city, v["project_name"],
                 v["station_type"], v["contact_name"], v["contact_phone"], v["note"], Jsonb(flags))
         with c.transaction():
+            api_station_types.require_active(c, v["station_type"], lock=True)   # 事务内再查一次并锁到提交（防并发停用 / 改编码）
             app_id = c.execute(f"INSERT INTO project_application ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))}) "
                                "RETURNING id", vals).fetchone()[0]
             audit(c, request, "project.submit", "application", app_id,
@@ -1392,16 +1393,16 @@ SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address)
        (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
         WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
        (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
-       l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days
+       l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days, stt.name
 FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
-LEFT JOIN station_license_state l ON l.station_id = s.id
+LEFT JOIN station_license_state l ON l.station_id = s.id LEFT JOIN station_type stt ON stt.code = s.station_type
 """
 
 
 def _project_json(r, sc: authz.AdminScope) -> dict:
     status = "pending" if r[15] else ("online" if r[16] else "offline")   # 接入中 / 运行 / 离线
     d = {"id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]}, "address": r[5],
-         "station_type": r[6], "station_type_name": STATION_TYPES.get(r[6]), "status": status, "online": bool(r[16]),
+         "station_type": r[6], "station_type_name": r[24], "status": status, "online": bool(r[16]),
          "agent": {"name": r[10], "contact_name": r[12], "contact_phone": r[13]}}
     priv = _privileged(sc, r[9])   # 按站判，混合角色时乙站仍按客户口径
     if priv:   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
@@ -1476,7 +1477,7 @@ def projects_list(request: Request,
     """项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。"""
     st_f = listing.parse_multi(status, "status", allowed=("pending", "online", "offline"))
     ls_f = listing.parse_multi(license_state, "license_state", allowed=license.STATES)
-    ty_f = listing.parse_multi(station_type, "station_type", allowed=tuple(STATION_TYPES))
+    ty_f = listing.parse_multi(station_type, "station_type")   # 编码对照字典在连接里校验
     ag_f = _int_multi(agent_id, "agent_id")
     if view not in (None, "", "brief"):
         raise ApiError(400, "view: only 'brief'", "invalid_filter")
@@ -1485,6 +1486,8 @@ def projects_list(request: Request,
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("projects")
+        if ty_f:
+            api_station_types.check_codes(c, ty_f)
         args: dict = {"_today": license.today(), "_order": _station_order()}
         base = []
         if sc.station_ids is not None:
@@ -1514,6 +1517,8 @@ def projects_list(request: Request,
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=PROJECT_FROM, base=base, filters=filt, wanted=wanted, args=args,
                                                  dims={"status": "x.st", "license_state": "x.lic_state", "station_type": "x.station_type"})
+            if "station_type" in res["facets"]:   # 客户侧不能调字典接口：筛选项的名称 / 停用标记随 facets 给（P7 Fable 决定）
+                res["facet_labels"] = {"station_type": api_station_types.labels(c, res["facets"]["station_type"], ty_f)}
     return res
 
 

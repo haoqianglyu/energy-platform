@@ -351,7 +351,7 @@ for (let i = 0; i < 26; i++) {
     actor_login: i % 3 ? 'admin' : 'agent_demo', actor_name: i % 3 ? '平台管理员' : '李明', action, target_type: tt, target_id: String(tid),
     agent_id: 2, station_id: tt === 'station' ? tid : null, result: 'ok', ip: '10.0.0.' + (i + 2), detail })
 }
-const err = (status, detail) => ({ status, json: { detail } })
+const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 // 第 17 段：客户可见的许可 / 授权 / 告警 / 账号记录（station_id 对应 projDb 的站 id；操作人有平台管理员，客户侧会被打码）
 ;[['license.renew', 11, 'admin', 'platform_admin', { station_name: '实验台空压站', ends_on: '2027-11-30' }, 2],
   ['grant.create', 11, 'lab', 'site_manager', { login: 'viewer', role: 'viewer', station_name: '实验台空压站' }, 9],
@@ -561,7 +561,8 @@ export function mockAdmin(method, path, body, me) {
 }
 
 // ── 第 11 段：项目报备 / 审核 / 项目列表（结构照 newco/api_admin.py _app_json / _project_json）──
-const STYPE = { air_compressor: '空压站', chiller: '冷站', other: '其他' }
+const STYPES = [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }, { code: 'chiller', name: '冷站', sort: 20, status: 'active' }, { code: 'other', name: '其他', sort: 30, status: 'active' }]
+const STYPE = new Proxy({}, { get: (_, k) => STYPES.find((t) => t.code === k)?.name })   // 名称随字典改动
 const DUP_HIDDEN = '与已有项目疑似重复'
 const TEN = { lab: ['刻度云实验室', null, '江苏省无锡市新吴区菱湖大道 200 号'], wx: ['无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号'],
   demo: ['刻度云演示', null, '江苏省无锡市滨湖区太湖新城'], sz: ['苏州吴中纺织集团', '91320506MA1Q7HT21C', '江苏省苏州市吴中区木渎镇金枫南路 88 号'],
@@ -708,7 +709,7 @@ function overviewApi(me) {
     projects: { by_status: ['pending', 'online', 'offline'].map((status) => ({ status, count: projects.filter((p) => p.status === status).length })) } } }
 }
 function projectsApi(method, p, q, body, me) {
-  if (!/^\/admin\/(applications|projects|licenses|devices|gateways)/.test(p)) return null
+  if (!/^\/admin\/(applications|projects|licenses|devices|gateways|station-types)/.test(p)) return null
   const cap = me?.caps?.projects, kind = cap?.scope
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
   const platform = kind === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
@@ -731,7 +732,9 @@ function projectsApi(method, p, q, body, me) {
     }
     if (p === '/admin/applications' && method === 'POST') {
       if (cap.access !== 'rw') return err(403, 'forbidden')
-      if (!STYPE[body.station_type]) return err(400, 'station_type: air_compressor / chiller / other')
+      const stt = STYPES.find((t) => t.code === body.station_type)
+      if (!stt) return err(400, `station_type: ${STYPES.filter((t) => t.status === 'active').map((t) => t.code).join(' / ')}`)
+      if (stt.status !== 'active') return { status: 409, json: { detail: `站房类型 ${stt.code} 已停用，请刷新后重选`, code: 'station_type_disabled' } }
       for (const k of ['customer_name', 'address', 'project_name']) if (!(body[k] || '').trim()) return err(400, `${k} required`)
       const credit = (body.credit_code || '').trim().toUpperCase() || null
       if (credit && !CREDIT.test(credit)) return err(400, 'credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）')
@@ -786,6 +789,33 @@ function projectsApi(method, p, q, body, me) {
     projDb.retention[s.tenant] = body.days
     return { status: 200, json: projJson(s, kind) }
   }
+  // 站房类型字典（P7）：平台全部 + 引用数；代理商只读启用的；客户 403
+  if (p === '/admin/station-types' || (m = p.match(/^\/admin\/station-types\/([a-z0-9_]+)(\/enable|\/disable)?$/))) {
+    const sc = me?.caps?.models
+    if (!sc || !['ro', 'rw'].includes(sc.access)) return err(403, 'forbidden')
+    const full = kind === 'platform', refs = (c) => projDb.stations.filter((s) => s.station_type === c).length
+    const row = (t) => (full ? { ...t, project_count: refs(t.code), locked: refs(t.code) > 0 || projDb.apps.some((a) => a.station_type === t.code) } : { ...t })
+    if (method === 'GET') return { status: 200, json: { items: STYPES.filter((t) => full || t.status === 'active').sort((a, b) => a.sort - b.sort || a.code.localeCompare(b.code)).map(row) } }
+    if (sc.access !== 'rw') return err(403, 'forbidden')
+    const RE = /^[a-z][a-z0-9_]{1,39}$/
+    if (method === 'POST' && !m) {
+      if (!RE.test(body.code || '')) return err(400, 'code: 小写字母开头，字母、数字、下划线，2–40 位')
+      if (STYPES.some((t) => t.code === body.code)) return err(409, 'station type code already exists', 'already_exists')
+      const t = { code: body.code, name: (body.name || '').trim(), sort: +body.sort || 0, status: 'active' }; STYPES.push(t); return { status: 201, json: row(t) }
+    }
+    const t = STYPES.find((x) => x.code === m[1])
+    if (!t) return err(404, 'station type not found')
+    if (method === 'POST') {
+      const on = m[2] === '/enable'
+      if (!on && t.status === 'active' && !STYPES.some((x) => x !== t && x.status === 'active')) return err(409, '至少保留一个启用的站房类型', 'last_active')
+      t.status = on ? 'active' : 'disabled'; return { status: 200, json: row(t) }
+    }
+    if (method === 'PATCH') {
+      if (body.code && body.code !== t.code) { if (!RE.test(body.code)) return err(400, 'code: 格式不对'); if (row({ ...t }).locked ?? true) return err(409, `站房类型 ${t.code} 已被项目或报备单引用，编码不能改`, 'conflict'); if (STYPES.some((x) => x.code === body.code)) return err(409, 'station type code already exists', 'already_exists'); t.code = body.code }
+      if (body.name != null) t.name = body.name.trim(); if (body.sort != null) t.sort = +body.sort
+      return { status: 200, json: row(t) }
+    }
+  }
   if (p === '/admin/projects' && method === 'GET') {
     let l = projDb.stations.filter(seesSt)
     if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
@@ -795,7 +825,9 @@ function projectsApi(method, p, q, body, me) {
     const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
     if (!sorted) return err(400, 'invalid_sort')
     const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))
-    return { status: 200, json: mPage(items, { facet: Object.fromEntries(Object.entries(facet).map(([d, [r, f]]) => [d, [r, f]])) }) }
+    const out = mPage(items, { facet: Object.fromEntries(Object.entries(facet).map(([d, [r, f]]) => [d, [r, f]])) })
+    if (out.facets?.station_type) out.facet_labels = { station_type: Object.fromEntries(STYPES.map((t) => [t.code, { name: t.name, status: t.status, sort: t.sort }])) }
+    return { status: 200, json: out }
   }
   if ((m = p.match(/^\/admin\/projects\/(\d+)(\/agent)?$/))) {
     const s = projDb.stations.find((x) => x.id === +m[1])
@@ -875,7 +907,7 @@ const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改
   'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备',
   'license.renew': '续费', 'license.set_end': '改到期日', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
-const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.' }
+const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
 const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const TPL = {

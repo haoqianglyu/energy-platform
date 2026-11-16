@@ -137,7 +137,7 @@ class ListP5DbTest(unittest.TestCase):
         app = lambda: self.su.execute(
             "INSERT INTO project_application (agent_id, submitted_by, customer_name, address, city_code, project_name, station_type, flags) "
             "VALUES (%s, %s, 'ZZ 客户', '浙江省杭州市西湖区', '330100', 'ZZ 换代理项目', %s, '{}') RETURNING id",
-            (a_old, uid, next(iter(api_admin.STATION_TYPES)))).fetchone()[0]
+            (a_old, uid, "air_compressor")).fetchone()[0]
 
         def mine():
             self.client.cookies.clear()

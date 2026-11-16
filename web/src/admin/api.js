@@ -6,7 +6,7 @@ const BASE = import.meta.env.VITE_API_BASE || '/api'
 const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('newco.adminMock') === '1'
 
 export class ApiError extends Error {
-  constructor(status, detail) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail }
+  constructor(status, detail, code) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code }
 }
 
 async function req(method, path, body, signal) {
@@ -14,7 +14,7 @@ async function req(method, path, body, signal) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, r.json.detail)
+    if (r.status >= 400) throw new ApiError(r.status, r.json.detail, r.json.code)
     return r.json
   }
   const res = await fetch(BASE + path, {
@@ -23,7 +23,7 @@ async function req(method, path, body, signal) {
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${res.status}`)
+  if (!res.ok) throw new ApiError(res.status, typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${res.status}`, json?.code)
   return json
 }
 
@@ -74,6 +74,11 @@ export const api = {
   returnAsset: (id, note) => req('POST', `/admin/assets/${id}/return`, { note }),
   scrapAsset: (id, reason, confirm_sn) => req('POST', `/admin/assets/${id}/scrap`, { reason, confirm_sn }),
   // 型号库（/api/admin/models*，第 2 段）
+  // 站房类型字典（P7，/api/admin/station-types）：代理商只拿到启用的
+  stationTypes: () => req('GET', '/admin/station-types').then((r) => r.items),
+  createStationType: (b) => req('POST', '/admin/station-types', b),
+  updateStationType: (code, b) => req('PATCH', `/admin/station-types/${code}`, b),
+  setStationTypeStatus: (code, on) => req('POST', `/admin/station-types/${code}/${on ? 'enable' : 'disable'}`),
   modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.items),
   createCategory: (b) => req('POST', '/admin/models/categories', b),
   updateCategory: (code, b) => req('PATCH', `/admin/models/categories/${code}`, b),
@@ -120,6 +125,7 @@ async function exportAudit(params) {
 /** 把后端错误翻成一句中文（字段名前缀「credit_code: …」原样保留后半句） */
 export function errText(e) {
   const d = e?.detail || e?.message || ''
+  if (/station type|站房类型/.test(d)) return /already exists/.test(d) ? '站房类型编码已存在' : d   // 站房类型的报错原话就是中文，别被下面按关键词的翻译误伤
   if (e?.status === 409 && /credit_code/.test(d)) return '该统一社会信用代码已被其他代理商使用'
   if (e?.status === 409 && /code/.test(d)) return '代理商编码已存在'
   if (e?.status === 409 && /login/.test(d)) return '登录名已被占用'
