@@ -29,13 +29,13 @@ async function req(method, path, body, signal) {
 
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')).toString()
 export const api = {
-  agents: () => req('GET', '/admin/agents').then((r) => r.agents),
+  agents: (params = {}) => req('GET', `/admin/agents?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}；下拉用 view=brief
   agent: (id) => req('GET', `/admin/agents/${id}`),
   createAgent: (b) => req('POST', '/admin/agents', b),
   updateAgent: (id, b) => req('PATCH', `/admin/agents/${id}`, b),
   setAgentStatus: (id, on, confirm) => req('POST', `/admin/agents/${id}/${on ? 'enable' : 'disable'}`, { confirm }),
   createAgentUser: (id, b) => req('POST', `/admin/agents/${id}/users`, b),
-  users: (stationId) => req('GET', `/admin/users${stationId ? `?station_id=${stationId}` : ''}`),
+  users: (params = {}) => req('GET', `/admin/users?${qs(params)}`),     // 按账号分页 {items, page, page_size, total, facets?, total_all?, role_names, ...}
   createUser: (b) => req('POST', '/admin/users', b),
   addGrant: (uid, b) => req('POST', `/admin/users/${uid}/grants`, b),
   updateGrant: (gid, expires_at) => req('PATCH', `/admin/grants/${gid}`, { expires_at }),
@@ -47,7 +47,7 @@ export const api = {
   overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
-  applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`).then((r) => r.applications),
+  applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}
   application: (id) => req('GET', `/admin/applications/${id}`),
   submitApplication: (b) => req('POST', '/admin/applications', b),
   withdrawApplication: (id) => req('POST', `/admin/applications/${id}/withdraw`, {}),

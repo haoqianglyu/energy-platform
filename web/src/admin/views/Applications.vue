@@ -3,6 +3,8 @@
 // 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted, onUnmounted, watchEffect, watch } from 'vue'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, Copy } from '@lucide/vue'
 import { toast } from 'vue-sonner'
@@ -31,19 +33,31 @@ const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 watchEffect(() => { crumb.value = platform.value ? '报备审核' : '我的报备' })
 onUnmounted(() => { crumb.value = '' })
 const rw = computed(() => can('projects', 'rw'))
-const rows = ref(null), loadErr = ref(''), tab = ref('pending'), cur = ref(null), drawer = ref(false)
+// 服务端页码分页（列表分页规范第 13 项）：状态页签 / 页码进请求和地址栏；页签数量来自 facets=status，统计卡来自 summary
+const sum = ref({})
+const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, filters: { status: 'pending' }, facets: ['status'],
+  fetch: async (p) => { const r = await api.applications({ ...p, status: p.status === 'all' ? null : p.status, ...(p.facets && platform.value ? { summary: 1 } : {}) }); if (r.summary) sum.value = r.summary; return r } })
+const rows = computed(() => (list.loaded || list.error ? list.items : null))
+const loadErr = computed(() => (list.error ? errText(list.error) : ''))
+const tab = computed({ get: () => list.filters.status || 'all', set: (v) => { list.filters.status = v } })
+const cur = ref(null), drawer = ref(false)
 const act = ref(null), comment = ref(''), busy = ref(false), actErr = ref('')   // act: 'approve' | 'withdraw' | 'reject'
-async function load() { try { rows.value = await api.applications() } catch (e) { loadErr.value = errText(e); rows.value = [] } }
-onMounted(async () => { await load(); if (route.query.id) cur.value = rows.value.find((a) => a.id === +route.query.id) || null })
-const n = (s) => (rows.value || []).filter((a) => s === 'all' || a.status === s).length
-const shown = computed(() => (rows.value || []).filter((a) => tab.value === 'all' || a.status === tab.value))
-const pend = computed(() => (rows.value || []).filter((a) => a.status === 'pending'))
+function load() {
+  list.reload()
+  if (platform.value) api.applications({ page_size: 1, summary: 1 }).then((r) => { sum.value = r.summary }).catch(() => {})
+}
+// ?id= 打开某一单：走详情接口，不在列表里找（那一单可能不在当前页）
+onMounted(() => { if (route.query.id) api.application(+route.query.id).then(open).catch(() => {}) })
+const n = (s) => { const f = list.facets?.status || {}; return s === 'all' ? Object.values(f).reduce((x, y) => x + y, 0) : f[s] || 0 }
 const hasDup = (a) => !!(a.flags.duplicates?.length || a.flags.duplicate_hint)
 const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 const agentCities = ref(new Map())
 async function open(a) {
   cur.value = a
-  if (platform.value && a.flags.cross_region && !agentCities.value.size) agentCities.value = new Map((await api.agents().catch(() => [])).map((x) => [x.id, x.region_codes]))
+  if (platform.value && a.flags.cross_region && !agentCities.value.has(a.agent_id)) {
+    const r = await api.agents({ view: 'brief', ids: a.agent_id }).catch(() => ({ items: [] }))
+    agentCities.value = new Map([...agentCities.value, ...r.items.map((x) => [x.id, x.region_codes])])
+  }
 }
 const crossText = computed(() => {
   const a = cur.value; if (!a?.flags.cross_region) return ''
@@ -60,10 +74,10 @@ async function run(confirm) {
     const r = act.value === 'approve' ? await api.approveApplication(a.id, comment.value.trim() || null, licStart.value, licEnd.value)
       : act.value === 'reject' ? await api.rejectApplication(a.id, comment.value.trim(), confirm) : await api.withdrawApplication(a.id)
     toast.success({ approve: `已通过，已建项目 ${r.station_code || ''}`, reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
-    const i = rows.value.findIndex((x) => x.id === a.id); rows.value[i] = r; cur.value = r; act.value = null; refreshPending()
+    cur.value = r; act.value = null; refreshPending(); load()
   } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
 }
-const goDup = (d) => { if (d.kind === 'station') router.push(`/projects/${d.id}`); else { const t = rows.value.find((x) => x.id === d.id); if (t) open(t) } }
+const goDup = (d) => { if (d.kind === 'station') router.push(`/projects/${d.id}`); else api.application(d.id).then(open).catch(() => {}) }
 const field = (k, v) => ({ k, v })
 import { todayYmd, plusYear } from '../../license.js'
 </script>
@@ -80,7 +94,7 @@ import { todayYmd, plusYear } from '../../license.js'
     </div>
 
     <div v-if="platform" class="grid grid-cols-3 gap-4">
-      <Card v-for="c in [{ k: '待审核', v: pend.length, icon: Inbox, bar: 1 }, { k: '其中跨区', s: '跨区', v: pend.filter((a) => a.flags.cross_region).length, icon: MapPinned }, { k: '其中疑似重复', s: '疑似重复', v: pend.filter(hasDup).length, icon: Copy }]" :key="c.k" :class="['gap-0 py-4', c.bar && 'ac-stat']" :data-ac="c.bar ? (rows && c.v ? 'warning' : 'none') : undefined">
+      <Card v-for="c in [{ k: '待审核', v: sum.pending ?? 0, icon: Inbox, bar: 1 }, { k: '其中跨区', s: '跨区', v: sum.pending_cross_region ?? 0, icon: MapPinned }, { k: '其中疑似重复', s: '疑似重复', v: sum.pending_duplicate ?? 0, icon: Copy }]" :key="c.k" :class="['gap-0 py-4', c.bar && 'ac-stat']" :data-ac="c.bar ? (rows && c.v ? 'warning' : 'none') : undefined">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground"><span class="max-sm:hidden">{{ c.k }}</span><span class="sm:hidden">{{ c.s || c.k }}</span><span class="ac-ico -my-1" :data-ac="rows && c.v ? 'warning' : 'none'"><component :is="c.icon" /></span></div>
           <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
@@ -102,7 +116,7 @@ import { todayYmd, plusYear } from '../../license.js'
         </TableRow></TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell colspan="6"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="a in shown" v-else :key="a.id" class="cursor-pointer" :class="cur?.id === a.id ? 'bg-muted/50' : ''" :data-testid="`app-row-${a.id}`" @click="open(a)">
+          <TableRow v-for="a in rows" v-else :key="a.id" class="cursor-pointer" :class="cur?.id === a.id ? 'bg-muted/50' : ''" :data-testid="`app-row-${a.id}`" @click="open(a)">
             <TableCell><div class="font-medium">{{ a.project_name }}</div><div class="text-xs text-muted-foreground">{{ a.customer_name }} · {{ a.station_type_name }}</div>
               <div class="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden" data-testid="app-row-mobile-meta"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge><ProjectFlags :flags="a.flags" compact /><span class="text-xs text-muted-foreground">{{ platform ? a.agent.name + ' · ' : '' }}{{ cityLabel(a.city_code) }}</span></div></TableCell>
             <TableCell v-if="platform" class="whitespace-nowrap max-sm:hidden">{{ a.agent.name }}</TableCell>
@@ -111,10 +125,11 @@ import { todayYmd, plusYear } from '../../license.js'
             <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground max-sm:hidden">{{ fmt(a.created_at) }}</TableCell>
             <TableCell class="max-sm:hidden"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
           </TableRow>
-          <TableRow v-if="rows && !shown.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的报备' : '没有在审的报备') : '暂无记录') }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell colspan="6" class="h-24 text-center text-muted-foreground">{{ loadErr || (tab === 'pending' ? (platform ? '没有待审核的报备' : '没有在审的报备') : '暂无记录') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>
+    <ListPager :list="list" />
 
     <Sheet :open="!!cur" @update:open="(o) => !o && (cur = null)">
       <SheetContent v-if="cur" class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="app-sheet">
@@ -194,6 +209,6 @@ import { todayYmd, plusYear } from '../../license.js'
     </Sheet>
 
 
-    <ApplicationDrawer v-model:open="drawer" @submitted="load" @view="(a) => { tab = 'pending'; open(rows.find((x) => x.id === a.id) || a) }" />
+    <ApplicationDrawer v-model:open="drawer" @submitted="load" @view="(a) => { tab = 'pending'; open(a) }" />
   </div>
 </template>

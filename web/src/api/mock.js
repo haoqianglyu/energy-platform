@@ -366,6 +366,17 @@ const err = (status, detail) => ({ status, json: { detail } })
     agent_id: sid === 21 ? 2 : sid ? 1 : null, station_id: sid, result, ip: '10.0.1.' + (i + 2), detail }))
 adminDb.audit.sort((a, b) => b.at.localeCompare(a.at))
 const agentOf = (id) => adminDb.agents.find((a) => a.id === id)
+// P5 列表分页：模拟数据也按页返回（筛选 / 搜索 / facets / summary 只做页面用到的那几样）
+let MQ = new URLSearchParams()
+const mMulti = (k) => (MQ.get(k) ? MQ.get(k).split(',') : null)
+function mPage(rows, { facet = {} } = {}) {
+  const size = Math.min(Math.max(1, Number(MQ.get('page_size')) || 20), 100), page = Math.max(1, Number(MQ.get('page')) || 1)
+  const out = { items: rows.slice((page - 1) * size, page * size), page, page_size: size, total: rows.length }
+  if (MQ.get('facets')) out.facets = Object.fromEntries(Object.entries(facet).map(([d, [all, key]]) => [d, all.reduce((o, r) => { for (const k of [].concat(key(r))) o[k] = (o[k] || 0) + 1; return o }, {})]))
+  return out
+}
+const mQ = (...vals) => { const k = (MQ.get('q') || '').trim().toLowerCase(); return !k || vals.some((v) => (v || '').toLowerCase().includes(k)) }
+
 function adminAudit(action, tt, tid, agentId, detail, me) {
   adminDb.audit.unshift({ id: ++adminDb.next + 5000, at: new Date().toISOString(), actor_id: 1, actor_login: me?.username || 'admin',
     actor_name: me?.display_name || '平台管理员', action, target_type: tt, target_id: String(tid), agent_id: agentId, result: 'ok', ip: '127.0.0.1', detail })
@@ -426,8 +437,11 @@ function usersApi(method, p, body, me) {
   if (p === '/admin/users' && method === 'GET') {
     const users = usersDb.list.map((u) => ({ ...u, manageable: manageable(u), grants: u.grants.filter(live).filter((g) => (g.agent_id ? plat || me.scopes.some((s) => s.agent?.id === g.agent_id) : vis(g.station_id)))
       .map((g) => { const st = mStations.find((s) => s.id === g.station_id); return { ...g, role_name: RN[g.role], station_name: st?.name || null, station_code: st?.code || null, editable: !self(u) && (g.agent_id ? plat : canGrantM(me, g.role, g.station_id)) } }) }))
-      .filter((u) => u.grants.length)
-    return { status: 200, json: { users, max_grants_per_station: 50, role_names: { site_manager: RN.site_manager, operator: RN.operator, viewer: RN.viewer } } }
+      .map((u) => ({ ...u, grants: u.grants.filter((g) => (!MQ.get('station_id') || g.station_id === +MQ.get('station_id')) && (!MQ.get('agent_id') || g.agent_id === +MQ.get('agent_id'))) }))
+      .filter((u) => u.grants.length && mQ(u.login, u.display_name))
+    const rl = mMulti('role'), out = mPage(users.filter((u) => !rl || u.grants.some((g) => rl.includes(g.role))), { facet: { role: [users, (u) => [...new Set(u.grants.map((g) => g.role))]] } })
+    if (out.facets) out.total_all = users.length
+    return { status: 200, json: { ...out, max_grants_per_station: 50, role_names: { site_manager: RN.site_manager, operator: RN.operator, viewer: RN.viewer } } }
   }
   if (p === '/admin/users' && method === 'POST') {
     if (!canGrantM(me, body.role, body.station_id)) return err(403, 'cannot grant this role here')
@@ -468,6 +482,7 @@ function usersApi(method, p, body, me) {
 }
 
 export function mockAdmin(method, path, body, me) {
+  MQ = new URLSearchParams(path.split('?')[1] || '')
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
@@ -481,7 +496,14 @@ export function mockAdmin(method, path, body, me) {
   let m
   if (p === '/admin/agents' && method === 'GET') {
     if (!cap || cap.access === 'none') return err(403, 'forbidden')
-    return { status: 200, json: { agents: adminDb.agents.filter((a) => see(a.id)).map((a) => ({ ...a })) } }
+    const vis = adminDb.agents.filter((a) => see(a.id)), st = mMulti('status'), pv = mMulti('province'), ids = mMulti('ids')
+    const base = vis.filter((a) => (!ids || ids.includes(String(a.id))) && mQ(a.name, a.code, a.contact_name, a.contact_phone))
+    const byPv = (a) => !pv || a.region_codes.some((c) => pv.includes(c.slice(0, 2) + '0000')), bySt = (a) => !st || st.includes(a.status)
+    const rows = base.filter((a) => byPv(a) && bySt(a)).sort((a, b) => (b.is_direct - a.is_direct) || (b.created_at || '').localeCompare(a.created_at || ''))
+    const out = mPage(rows.map((a) => ({ ...a })), { facet: { status: [base.filter(byPv), (a) => a.status], province: [base.filter(bySt), (a) => [...new Set(a.region_codes.map((c) => c.slice(0, 2) + '0000'))]] } })
+    if (MQ.get('summary')) out.summary = { agents: vis.length, active: vis.filter((a) => a.status === 'active').length, disabled: vis.filter((a) => a.status !== 'active').length,
+      projects: vis.reduce((x, a) => x + a.project_count, 0), direct_projects: vis.find((a) => a.is_direct)?.project_count || 0, users: vis.reduce((x, a) => x + a.user_count, 0) }
+    return { status: 200, json: out }
   }
   if (p === '/admin/agents' && method === 'POST') {
     if (!write()) return err(403, 'platform admin only')
@@ -650,7 +672,7 @@ function licensesApi(method, p, body, me, seesSt) {
 function overviewApi(me) {
   if (!['platform', 'agent'].includes(me?.caps?.overview?.scope)) return err(403, 'no read access to overview')
   const get = (p) => projectsApi('GET', p, new URLSearchParams(), null, me).json
-  const projects = get('/admin/projects').projects, gw = get('/admin/gateways'), apps = get('/admin/applications').applications
+  const projects = get('/admin/projects').projects, gw = get('/admin/gateways'), apps = projDb.apps
   const rnd = (i) => { const x = Math.sin(i * 12.9898 + projects.length * 78.233) * 43758.5453; return x - Math.floor(x) }
   const day = (k) => { const d = new Date(Date.now() - k * 86400000); return d.toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) }
   const k = projects.length / 7
@@ -686,9 +708,11 @@ function projectsApi(method, p, q, body, me) {
     const load = (id) => { const a = projDb.apps.find((x) => x.id === +id); if (!a) return [null, err(platform ? 404 : 403, `application ${id} not found`)]; if (!platform && !mine.has(a.agent_id)) return [null, err(403, 'not your application')]; return [a] }
     if (p === '/admin/applications' && method === 'GET') {
       let l = projDb.apps.filter((a) => platform || mine.has(a.agent_id))
-      if (q.get('status')) l = l.filter((a) => a.status === q.get('status'))
-      if (q.get('agent_id')) l = l.filter((a) => a.agent_id === +q.get('agent_id'))
-      return { status: 200, json: { applications: l.sort((a, b) => b.id - a.id).map((a) => appJson(a, platform)) } }
+      if (q.get('agent_id')) l = l.filter((a) => q.get('agent_id').split(',').includes(String(a.agent_id)))
+      const all = l.sort((a, b) => b.id - a.id), st = q.get('status')?.split(','), pend = all.filter((a) => a.status === 'pending')
+      const out = mPage(all.filter((a) => !st || st.includes(a.status)).map((a) => appJson(a, platform)), { facet: { status: [all, (a) => a.status] } })
+      if (q.get('summary')) out.summary = { pending: pend.length, pending_cross_region: pend.filter((a) => a.flags.cross_region).length, pending_duplicate: pend.filter((a) => a.flags.duplicates?.length).length }
+      return { status: 200, json: out }
     }
     if (p === '/admin/applications' && method === 'POST') {
       if (cap.access !== 'rw') return err(403, 'forbidden')

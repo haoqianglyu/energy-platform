@@ -48,7 +48,7 @@ import json
 import re
 from datetime import date, datetime
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from .apidoc import T, perm
 from .errors import ApiError
 from fastapi.responses import JSONResponse, Response
@@ -173,13 +173,102 @@ def admin_me(request: Request):
         return authz.principal(c, request).admin_me()
 
 
+_PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"
+_SK = listing.SortKey
+AGENT_SORTS = {
+    "default": (_SK("a.is_direct", True, "bool"), _SK("a.created_at", True, "time"), _SK("a.id", True)),
+    "name": (_SK("a.name", kind="str"), _SK("a.id")), "-name": (_SK("a.name", True, "str"), _SK("a.id", True)),
+    "created_at": (_SK("a.created_at", kind="time"), _SK("a.id")), "-created_at": (_SK("a.created_at", True, "time"), _SK("a.id", True)),
+    "project_count": (_SK(_PC), _SK("a.id")), "-project_count": (_SK(_PC, True), _SK("a.id", True)),
+}
+AGENT_FACETS = ("status", "province")
+_PROV_RE = re.compile(r"^\d{2}0000$")
+_PROV_EXPR = "EXISTS (SELECT 1 FROM unnest(a.region_codes) rc WHERE left(rc, 2) || '0000' = ANY(%(f_province)s))"
+
+
+def _parse_ids(raw: str | None) -> list[int] | None:
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        ids = list(dict.fromkeys(int(x) for x in raw.split(",")))
+    except ValueError:
+        raise ApiError(400, "ids: comma-separated integers", "invalid_filter") from None
+    if len(ids) > 100:
+        raise ApiError(400, "ids: at most 100", "invalid_filter")
+    return ids
+
+
 @router.get("/api/admin/agents", tags=[T.AGENTS])
-def agents_list(request: Request):
+def agents_list(request: Request,
+                q: str | None = Query(None, description="搜索名称、编码、联系人、联系电话（不分大小写的包含匹配）"),
+                status: str | None = Query(None, description="active / disabled，逗号分隔多值"),
+                province: str | None = Query(None, description="省级区划码（如 330000），逗号分隔多值；负责区域里有该省任一城市即命中"),
+                ids: str | None = Query(None, description="按 id 取指定行，逗号分隔，最多 100 个（下拉回显已选项用）"),
+                view: str | None = Query(None, description="brief = 只要下拉用的精简字段（id、code、name、status、is_direct、region_codes）"),
+                sort: str | None = Query(None, description="default（直营在前，再按创建时间倒序）/ name / -name / created_at / -created_at / project_count / -project_count"),
+                facets: str | None = Query(None, description="逗号分隔：status,province。每个维度不应用自己的筛选"),
+                summary: bool = Query(False, description="1 = 另带 summary（可见范围内的代理商数、启用 / 停用数、名下项目数、直营项目数、代理商账号数；不受筛选影响）"),
+                params: listing.PageParams = Depends(listing.page_params)):
+    """代理商列表，页码分页。平台管理员看全部；代理商管理员只看自己那一家（前端用 page_size=1 取到后跳详情）。"""
+    status_f = listing.parse_multi(status, "status", allowed=("active", "disabled"))
+    prov_f = listing.parse_multi(province, "province")
+    if prov_f and any(not _PROV_RE.match(x) for x in prov_f):
+        raise ApiError(400, "province: 6 位省级区划码（末四位 0000）", "invalid_filter")
+    ids_f = _parse_ids(ids)
+    if view not in (None, "", "brief"):
+        raise ApiError(400, "view: only 'brief'", "invalid_filter")
+    sname = listing.parse_sort(sort, AGENT_SORTS, "default")
+    wanted = listing.parse_facets(facets, AGENT_FACETS)
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("agents")
-        where, args = ("", ()) if sc.kind == "platform" else ("WHERE a.id = ANY(%s) ", (list(sc.agent_ids),))
-        rows = c.execute(AGENT_SQL + where + "ORDER BY a.is_direct DESC, a.id", args).fetchall()
-    return {"agents": [_agent_json(r) if sc.kind == "platform" else _hide_note(_agent_json(r)) for r in rows]}
+        base, args = [], {}
+        if sc.kind != "platform":
+            args["vis"] = list(sc.agent_ids)
+            base.append("a.id = ANY(%(vis)s)")
+        if ids_f is not None:
+            args["ids"] = ids_f
+            base.append("a.id = ANY(%(ids)s)")
+        filt: dict[str, str | None] = {}
+        if status_f:
+            args["f_status"] = status_f
+            filt["status"] = "a.status = ANY(%(f_status)s)"
+        if prov_f:
+            args["f_province"] = prov_f
+            filt["province"] = _PROV_EXPR
+        sq = listing.search_condition(("a.name", "a.code", "a.contact_name", "a.contact_phone"), qv, args)
+        if sq:
+            filt["q"] = sq
+        res = listing.fetch_page(c, cols="a.id", from_sql="agent a", conds=[*base, *filt.values()], args=args,
+                                 keys=AGENT_SORTS[sname], params=params, row=lambda r: r[0])
+        pid = res["items"]
+        if not pid:
+            res["items"] = []
+        elif view == "brief":
+            rows = {r[0]: {"id": r[0], "code": r[1], "name": r[2], "status": r[3], "is_direct": r[4], "region_codes": list(r[5] or [])}
+                    for r in c.execute("SELECT id, code, name, status, is_direct, region_codes FROM agent WHERE id = ANY(%s)", (pid,))}
+            res["items"] = [rows[i] for i in pid if i in rows]
+        else:
+            rows = {r[0]: _agent_json(r) for r in c.execute(AGENT_SQL + "WHERE a.id = ANY(%s)", (pid,))}
+            res["items"] = [rows[i] if sc.kind == "platform" else _hide_note(rows[i]) for i in pid if i in rows]
+        if wanted:
+            res["facets"] = {}
+            if "status" in wanted:
+                res["facets"].update(listing.facet_counts(c, from_sql="agent a", base=base, filters=filt,
+                                                          dims={"status": "a.status"}, wanted=["status"], args=args))
+            if "province" in wanted:
+                others = [v for k, v in filt.items() if k != "province"]
+                rows = c.execute("SELECT pv, count(*) FROM agent a, LATERAL (SELECT DISTINCT left(rc, 2) || '0000' AS pv "
+                                 f"FROM unnest(a.region_codes) rc) x{listing._where([*base, *others])} GROUP BY 1", args).fetchall()
+                res["facets"]["province"] = {k: n for k, n in rows}
+        if summary:
+            r = c.execute("SELECT count(*), count(*) FILTER (WHERE status = 'active'), count(*) FILTER (WHERE status <> 'active'), "
+                          "coalesce(sum(pc), 0), coalesce(sum(pc) FILTER (WHERE is_direct), 0), coalesce(sum(uc), 0) FROM ("
+                          f"SELECT a.status, a.is_direct, {_PC} AS pc, (SELECT count(DISTINCT us.user_id) FROM user_scopes us "
+                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' AND us.agent_id = a.id AND u.status = 'active' "
+                          f"AND (us.expires_at IS NULL OR us.expires_at > now())) AS uc FROM agent a{listing._where(base)}) x", args).fetchone()
+            res["summary"] = dict(zip(("agents", "active", "disabled", "projects", "direct_projects", "users"), (int(v) for v in r)))
+    return res
 
 
 @router.get("/api/admin/agents/{agent_id}", tags=[T.AGENTS])
@@ -193,14 +282,9 @@ def agent_detail(agent_id: int, request: Request):
         sts = c.execute("SELECT s.id, s.code, s.name, t.id, t.name, o.name, s.created_at FROM station s "
                         "JOIN tenant t ON t.id = s.tenant_id JOIN org_unit o ON o.id = s.org_unit_id "
                         "WHERE s.agent_id = %s", (agent_id,)).fetchall()
-        users = c.execute("SELECT u.id, u.login, u.display_name, u.status, u.last_login_at FROM user_scopes us "
-                          "JOIN users u ON u.id = us.user_id WHERE us.role = 'agent_admin' AND us.agent_id = %s "
-                          "AND (us.expires_at IS NULL OR us.expires_at > now()) ORDER BY u.id", (agent_id,)).fetchall()
     sts.sort(key=lambda r: A.station_sort_key(r[1], r[0]))
     out["stations"] = [{"id": r[0], "code": r[1], "name": r[2], "tenant_id": r[3], "tenant": r[4], "org_unit": r[5],
                         "created_at": _iso(r[6])} for r in sts]
-    out["users"] = [{"id": u[0], "login": u[1], "display_name": u[2], "status": u[3], "last_login_at": _iso(u[4])}
-                    for u in users]
     return out
 
 
@@ -715,15 +799,35 @@ def _clean_login(login: str) -> str:
     return login
 
 
+USER_SORTS = {
+    "id": (_SK("u.id"),), "login": (_SK("u.login", kind="str"), _SK("u.id")), "-login": (_SK("u.login", True, "str"), _SK("u.id", True)),
+    "last_login_at": (_SK("COALESCE(u.last_login_at, '-infinity'::timestamptz)", kind="time"), _SK("u.id")),
+    "-last_login_at": (_SK("COALESCE(u.last_login_at, '-infinity'::timestamptz)", True, "time"), _SK("u.id", True)),
+}
+
+
 @router.get("/api/admin/users", tags=[T.USERS])
-def users_list(request: Request, station_id: int | None = Query(None)):
-    """账号列表：平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。
+def users_list(request: Request, station_id: int | None = Query(None, description="只看在这个站上有授权的账号，grants 也只带这个站的"),
+               agent_id: int | None = Query(None, description="只看挂在这个代理商上的授权（代理商管理员），grants 也只带这些"),
+               role: str | None = Query(None, description="角色编码，逗号分隔多值：账号有任一可见授权是该角色即命中"),
+               status: str | None = Query(None, description="active / disabled，逗号分隔多值"),
+               q: str | None = Query(None, description="搜索登录名、姓名（不分大小写的包含匹配）"),
+               sort: str | None = Query(None, description="id（默认）/ login / -login / last_login_at / -last_login_at（从未登录的算最早）"),
+               facets: str | None = Query(None, description="role = 每个角色的账号数（不应用 role 筛选）；同时另给 total_all（不带 role 筛选的账号数）"),
+               params: listing.PageParams = Depends(listing.page_params)):
+    """账号列表：按账号分页（一个账号有几条授权都只占一行）。平台全部；其他人 = 授权挂在自己范围内的站上的账号（另带本租户的租户管理员、本代理商的代理商管理员，只读）。
     每条授权带 editable（能否改到期 / 撤销），每个账号带 manageable（能否停用 / 重置密码）。"""
+    status_f = listing.parse_multi(status, "status", allowed=("active", "disabled"))
+    sname = listing.parse_sort(sort, USER_SORTS, "id")
+    wanted = listing.parse_facets(facets, ("role",))
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = P.require_admin_scope("users")
         if station_id is not None and not sc.sees_station(station_id):
             raise HTTPException(403, "station not in your scope")
+        role_codes = tuple(r[0] for r in c.execute("SELECT code FROM roles ORDER BY code").fetchall())
+        role_f = listing.parse_multi(role, "role", allowed=role_codes)
         conds, args = ["(us.expires_at IS NULL OR us.expires_at > now())"], {}
         if sc.station_ids is not None:
             args.update(sids=list(sc.station_ids), ags=list(sc.agent_ids))
@@ -732,6 +836,32 @@ def users_list(request: Request, station_id: int | None = Query(None)):
         if station_id is not None:
             args["sid"] = station_id
             conds.append("us.station_id = %(sid)s")
+        if agent_id is not None:
+            args["aid"] = agent_id
+            conds.append("us.agent_id = %(aid)s")
+        gx = lambda extra=(): f"EXISTS (SELECT 1 FROM user_scopes us WHERE us.user_id = u.id AND {' AND '.join([*conds, *extra])})"
+        filt: dict[str, str] = {}
+        if role_f:
+            args["f_role"] = role_f
+            filt["role"] = gx(["us.role = ANY(%(f_role)s)"])
+        if status_f:
+            args["f_status"] = status_f
+            filt["status"] = "u.status = ANY(%(f_status)s)"
+        sq = listing.search_condition(("u.login", "u.display_name"), qv, args)
+        if sq:
+            filt["q"] = sq
+        page = listing.fetch_page(c, cols="u.id", from_sql="users u", conds=[gx(), *filt.values()], args=args,
+                                  keys=USER_SORTS[sname], params=params, row=lambda r: r[0])
+        pids = page["items"]
+        extra = {}
+        if "role" in wanted:
+            others = [v for k, v in filt.items() if k != "role"]
+            extra["facets"] = {"role": {r: n for r, n in c.execute(
+                f"SELECT us.role, count(DISTINCT u.id) FROM users u JOIN user_scopes us ON us.user_id = u.id "
+                f"WHERE {' AND '.join([*conds, *others])} GROUP BY 1", args).fetchall()}}
+            extra["total_all"] = c.execute(f"SELECT count(*) FROM users u{listing._where([gx(), *others])}", args).fetchone()[0]
+        args["pids"] = pids
+        conds.append("u.id = ANY(%(pids)s)")
         rows = c.execute(
             "SELECT u.id, u.login, u.display_name, u.phone, u.status, u.tenant_id, u.last_login_at, u.created_at, "
             "us.id, us.role, r.name, us.station_id, st.code, st.name, us.org_unit_id, us.agent_id, us.expires_at, "
@@ -745,6 +875,7 @@ def users_list(request: Request, station_id: int | None = Query(None)):
                                         "AND (expires_at IS NULL OR expires_at > now())", (uids,)).fetchall():
             allg.setdefault(uid, []).append((role, sid))
     users: dict[int, dict] = {}
+    rows.sort(key=lambda r: pids.index(r[0]))
     for r in rows:
         u = users.setdefault(r[0], {"id": r[0], "login": r[1], "display_name": r[2], "phone": r[3], "status": r[4],
                                     "tenant_id": r[5], "last_login_at": _iso(r[6]), "created_at": _iso(r[7]),
@@ -757,7 +888,7 @@ def users_list(request: Request, station_id: int | None = Query(None)):
                                                                   else P.is_platform_admin and not P.readonly)})
     with A.pool.connection() as c:
         names = dict(c.execute("SELECT code, name FROM roles WHERE code = ANY(%s)", (list(authz.PROJECT_ROLES),)).fetchall())
-    return {"users": list(users.values()), "max_grants_per_station": authz.MAX_GRANTS_PER_STATION,
+    return {**page, "items": list(users.values()), **extra, "max_grants_per_station": authz.MAX_GRANTS_PER_STATION,
             "role_names": names}   # 三个项目角色的显示名（前端角色选项和筛选只认它，不另写映射）
 
 
@@ -1125,23 +1256,60 @@ def application_submit(body: ApplicationBody, request: Request):
         return _load_app(c, P, sc, app_id)
 
 
+APP_SORTS = {"-id": (_SK("p.id", True),), "created_at": (_SK("p.created_at", kind="time"), _SK("p.id")),
+             "-created_at": (_SK("p.created_at", True, "time"), _SK("p.id", True))}
+APP_STATUSES = ("pending", "approved", "rejected", "withdrawn")
+PENDING = "p.status = 'pending'"
+_APP_DUP = "(jsonb_typeof(p.flags->'duplicates') = 'array' AND jsonb_array_length(p.flags->'duplicates') > 0)"
+
+
 @router.get("/api/admin/applications", tags=[T.APPS])
-def applications_list(request: Request, status: str | None = Query(None), agent_id: int | None = Query(None)):
+def applications_list(request: Request, status: str | None = Query(None, description="pending / approved / rejected / withdrawn，逗号分隔多值"),
+                      agent_id: str | None = Query(None, description="代理商 id，逗号分隔多值"),
+                      q: str | None = Query(None, description="搜索项目名、客户名（不分大小写的包含匹配）"),
+                      sort: str | None = Query(None, description="-id（默认，新提交在前）/ created_at / -created_at"),
+                      facets: str | None = Query(None, description="status = 各状态的单数（不应用 status 筛选）"),
+                      summary: bool = Query(False, description="1 = 另带 summary：待审核数、其中跨区、其中疑似重复（只看可见范围，不受筛选影响）"),
+                      params: listing.PageParams = Depends(listing.page_params)):
+    """报备单列表，页码分页。平台管理员看全部；代理商管理员只看本代理商的。侧栏待审核角标用 status=pending&page_size=1 读 total。"""
+    status_f = listing.parse_multi(status, "status", allowed=APP_STATUSES)
+    agent_f = listing.parse_multi(agent_id, "agent_id", cast=int)
+    sname = listing.parse_sort(sort, APP_SORTS, "-id")
+    wanted = listing.parse_facets(facets, ("status",))
+    qv = listing.parse_q(q)
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = _app_scope(P)
-        cond, args = [], []
+        base, args = [], {}
         if sc.kind != "platform":
-            cond.append("p.agent_id = ANY(%s)")
-            args.append(list(sc.agent_ids))
-        if status:
-            cond.append("p.status = %s")
-            args.append(status)
-        if agent_id is not None:
-            cond.append("p.agent_id = %s")
-            args.append(agent_id)
-        rows = c.execute(APP_SQL + ("WHERE " + " AND ".join(cond) if cond else "") + " ORDER BY p.id DESC", args).fetchall()
-    return {"applications": [_app_json(r, sc.kind == "platform") for r in rows]}
+            args["vis"] = list(sc.agent_ids)
+            base.append("p.agent_id = ANY(%(vis)s)")
+        filt: dict[str, str] = {}
+        if status_f:
+            args["f_status"] = status_f
+            filt["status"] = "p.status = ANY(%(f_status)s)"
+        if agent_f:
+            args["f_agent"] = agent_f
+            filt["agent"] = "p.agent_id = ANY(%(f_agent)s)"
+        sq = listing.search_condition(("p.project_name", "p.customer_name"), qv, args)
+        if sq:
+            filt["q"] = sq
+        res = listing.fetch_page(c, cols="p.id", from_sql="project_application p", conds=[*base, *filt.values()], args=args,
+                                 keys=APP_SORTS[sname], params=params, row=lambda r: r[0])
+        pid = res["items"]
+        # 补全行时重新套上可见范围（同 P4 设备库）：两次查询之间项目换了代理商，报备单跟着转走，不能再给原代理商看
+        rows = {r[0]: _app_json(r, sc.kind == "platform")
+                for r in c.execute(APP_SQL + listing._where(["p.id = ANY(%(ids)s)", *base]), {**args, "ids": pid})} if pid else {}
+        res["items"] = [rows[i] for i in pid if i in rows]
+        if wanted:
+            res["facets"] = listing.facet_counts(c, from_sql="project_application p", base=base, filters=filt,
+                                                 dims={"status": "p.status"}, wanted=wanted, args=args)
+        if summary:
+            r = c.execute("SELECT count(*), count(*) FILTER (WHERE p.flags->>'cross_region' = 'true'), "
+                          f"count(*) FILTER (WHERE {_APP_DUP}) FROM project_application p"
+                          f"{listing._where([*base, PENDING])}", args).fetchone()
+            res["summary"] = {"pending": r[0], "pending_cross_region": r[1], "pending_duplicate": r[2]}
+    return res
 
 
 @router.get("/api/admin/applications/{app_id}", tags=[T.APPS])

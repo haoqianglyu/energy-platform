@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import ProjectFlags from './ProjectFlags.vue'
 import Combobox from '@/components/form/Combobox.vue'
 import { api, errText } from '../api.js'
+import { useAgentOptions } from '../agentOptions.js'
 import { me } from '../me.js'
 import { PROVINCES, cityLabel } from '../regions.js'
 import { refreshPending } from '../pending.js'
@@ -20,12 +21,13 @@ const CREDIT_RE = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address: '', prov: '', city_code: '', project_name: '', station_type: 'air_compressor', contact_name: '', contact_phone: '', note: '' })
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref(''), submitted = ref(false), done = ref(null)
-const agents = ref([])
+const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
+const agentOpts = ag.options(computed(() => f.agent_id), (a) => ({ value: a.id, label: a.name }))
 watch(() => props.open, async (o) => {
   if (!o) return
   Object.assign(f, blank()); for (const k of Object.keys(touched)) delete touched[k]
   formErr.value = ''; submitted.value = false; done.value = null
-  if (platform.value && !agents.value.length) agents.value = (await api.agents().catch(() => [])).filter((a) => a.status === 'active')
+  if (platform.value) ag.search('')
 })
 const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities || [])
 const errors = computed(() => {
@@ -85,7 +87,7 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
       <form v-else id="application-form" class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5" novalidate @submit.prevent="submit">
         <div v-if="platform" :class="field">
           <label for="ap-agent" :class="lab">代理商 <span :class="req">*</span></label>
-          <Combobox id="ap-agent" v-model="f.agent_id" :options="agents.map((a) => ({ value: a.id, label: a.name }))" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" data-testid="ap-agent" @blur="blur('agent_id')" />
+          <Combobox id="ap-agent" v-model="f.agent_id" :options="agentOpts" placeholder="选择代理商…" search-placeholder="搜索代理商…" empty="没有匹配的代理商" :invalid="!!show('agent_id')" data-testid="ap-agent" @search="ag.search" @blur="blur('agent_id')" />
           <p v-if="show('agent_id')" class="text-sm text-destructive">{{ show('agent_id') }}</p>
         </div>
         <div class="flex items-center gap-3 text-sm font-medium">客户<span class="h-px flex-1 bg-border" /></div>

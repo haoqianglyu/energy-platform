@@ -3,6 +3,9 @@
 // 管理员 = 自己是管理员的站，只能建 / 授运维员、巡查员。只读（can('users','rw') 为假，如演示账号）整页没有写按钮。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import { Search, Plus } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
@@ -15,23 +18,26 @@ import ExpiryDialog from '../components/ExpiryDialog.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
-import { filterUsers, grantStations, PROJECT_ROLES } from '../users.js'
+import { grantStations, PROJECT_ROLES } from '../users.js'
 
-const data = ref(null), stations = ref([]), err = ref(''), role = ref(''), q = ref('')
+// 服务端按账号分页（列表分页规范第 10 项）：角色页签 / 搜索 / 页码进请求和地址栏；页签数量来自 facets=role + total_all
+const route = useRoute(), router = useRouter()
+let useq = 0
+const meta = ref({}), stations = ref([])
+const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
+  filters: { q: '', role: '' }, facets: ['role'],
+  // 只认最后一次请求（同 P3 操作日志）：旧搜索的响应晚到时不能把「全部」计数改回旧值
+  fetch: async (p) => { const my = ++useq; const r = await api.users(p); if (my === useq) meta.value = { role_names: r.role_names, total_all: r.total_all ?? meta.value.total_all }; return r } })
+const err = computed(() => (list.error ? `账号列表加载失败（${errText(list.error)}）` : ''))
 const drawer = ref(false), grantFor = ref(null), expiryFor = ref(null)
 const dz = reactive({ open: false, busy: false, error: '', kind: '', user: null, grant: null, password: '' })
 const rw = computed(() => can('users', 'rw'))
 const canCreate = computed(() => rw.value && grantStations(me.value, stations.value).length > 0)
-const roleNames = computed(() => data.value?.role_names || {})
-const users = computed(() => filterUsers(data.value?.users, role.value, q.value))
-const counts = computed(() => Object.fromEntries(PROJECT_ROLES.map((r) => [r, (data.value?.users || []).filter((u) => u.grants.some((g) => g.role === r)).length])))
+const roleNames = computed(() => meta.value.role_names || {})
+const counts = computed(() => list.facets?.role || {})
 
-async function load() {
-  err.value = ''
-  try { [data.value, stations.value] = await Promise.all([api.users(), api.stations().catch(() => [])]) }
-  catch (e) { err.value = `账号列表加载失败（${errText(e)}）`; data.value = { users: [] } }
-}
-onMounted(load)
+onMounted(() => { api.stations().then((s) => { stations.value = s }).catch(() => {}) })
+const load = () => list.reload()
 
 const TEXT = {
   revoke: (u, g) => ({ title: '撤销授权', desc: `撤销后 ${u.display_name} 立即看不到「${g.station_name}」的数据（${g.role_name}）。账号本身和其他项目的授权不受影响。`, ok: '撤销授权' }),
@@ -70,20 +76,23 @@ function created(r) { toast.success(r.created === false ? `${r.login} 已存在�
 
     <div class="flex flex-wrap items-center gap-3">
       <div class="inline-flex rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="按角色筛选">
-        <button v-for="r in ['', ...PROJECT_ROLES]" :key="r" type="button" role="tab" :aria-selected="role === r" :data-testid="`role-${r || 'all'}`"
-          :class="['rounded-md px-3 py-1.5 transition-colors', role === r ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']" @click="role = r">
-          {{ r ? roleNames[r] || r : '全部' }}<span class="ml-1.5 tabular-nums text-muted-foreground">{{ r ? counts[r] : data?.users.length ?? '' }}</span>
+        <button v-for="r in ['', ...PROJECT_ROLES]" :key="r" type="button" role="tab" :aria-selected="list.filters.role === r" :data-testid="`role-${r || 'all'}`"
+          :class="['rounded-md px-3 py-1.5 transition-colors', list.filters.role === r ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']" @click="list.filters.role = r">
+          {{ r ? roleNames[r] || r : '全部' }}<span class="ml-1.5 tabular-nums text-muted-foreground">{{ list.facets ? (r ? counts[r] || 0 : meta.total_all ?? '') : '' }}</span>
         </button>
       </div>
       <div class="relative ml-auto w-full sm:w-64">
         <Search class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input v-model="q" class="pl-8" placeholder="搜索姓名、登录名、项目" aria-label="搜索账号" />
+        <Input v-model="list.filters.q" class="pl-8" placeholder="搜索姓名、登录名" aria-label="搜索账号" />
       </div>
     </div>
 
     <p v-if="err" class="text-sm text-destructive">{{ err }}</p>
-    <div v-if="!data" class="flex flex-col gap-2"><Skeleton v-for="i in 5" :key="i" class="h-12 w-full" /></div>
-    <UsersTable v-else :users="users" :stations="stations" :empty="q || role ? '没有符合条件的账号' : '还没有账号'" @act="act" />
+    <div v-if="!list.loaded && !list.error" class="flex flex-col gap-2"><Skeleton v-for="i in 5" :key="i" class="h-12 w-full" /></div>
+    <template v-else>
+      <UsersTable :users="list.items" :stations="stations" :empty="list.filters.q || list.filters.role ? '没有符合条件的账号' : '还没有账号'" :class="list.loading ? 'opacity-60' : ''" @act="act" />
+      <ListPager :list="list" />
+    </template>
 
     <UserDrawer v-model:open="drawer" :stations="stations" :role-names="roleNames" @saved="created" />
     <GrantDialog :open="!!grantFor" :user="grantFor" :stations="stations" :role-names="roleNames" @update:open="(o) => !o && (grantFor = null)" @saved="toast.success('已追加授权'); load()" />

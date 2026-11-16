@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 列表分页 P5：代理商、报备单、账号页码分页
+
+- `GET /api/admin/agents` 改为页码分页：`q`（名称、编码、联系人、电话）、`status`、`province`（省级码，多值）、`ids`（≤ 100）、`view=brief`、`sort`（`default` 直营在前再按创建时间倒序 / `name` / `created_at` / `project_count`，可带 `-`）、`facets=status,province`、`summary=1`（统计卡）。响应 `{items, page, page_size, total, facets?, summary?}`。
+- `GET /api/admin/users` 改为按账号分页：`station_id`、`agent_id`（新增，grants 只带挂在该代理商上的）、`role`、`status`、`q`（登录名、姓名）、`sort`、`facets=role`（另给 `total_all`）。一个账号无论几条授权只占一行。
+- `GET /api/admin/applications` 改为页码分页：`status` / `agent_id` 多值、`q`（项目名、客户名）、`sort`、`facets=status`、`summary=1`（待审核 / 跨区 / 疑似重复）。侧栏角标用 `status=pending&page_size=1` 读 `total`。
+- `GET /api/admin/agents/{id}` 不再带 `users`（账号页签改用 `/api/admin/users?agent_id=`）；`stations` 暂留到 P6（项目列表分页后再改）。
+- **不兼容**：三个接口的键名 `agents` / `users` / `applications` → `items`，不带 `page_size` 时默认 20 条；未知 `status` / `role` 返回 400 `invalid_filter`。前端（代理商、账号、报备审核、代理商 / 项目详情账号页签、5 处代理商下拉）已同步，暂无外部调用方。
+
 ## 2026-11-17 · 列表分页 P4：设备库与型号库页码分页
 
 - `GET /api/admin/assets` 改为页码分页：`page` / `page_size`（默认 20，上限 100）、`sort`（`-created_at` 默认 / `asset_code` / `sn` / `warranty_until`，可带 `-`）、`facets=status,category`。响应 `{items, page, page_size, total, facets?}`，翻到超出末尾时 `items` 为空、`total` 仍是真实总数。`limit`（> 100 按 100）/ `offset` 保留为废弃别名。

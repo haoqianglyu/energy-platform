@@ -14,6 +14,8 @@ import ConfirmDanger from '../components/ConfirmDanger.vue'
 import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
+import { useServerList } from '@/lib/useServerList.js'
+import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
 import LicenseCard from '../components/LicenseCard.vue'
@@ -39,7 +41,9 @@ async function retSave(confirm) {
 const day = (t) => (t ? t.slice(0, 10) : '—')
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
 watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; tab.value = 'info'; load() } }, { immediate: true })
-watch(tab, (t) => { if (t === 'users' && !users.value) api.users(p.value.id).then((r) => { users.value = r.users.map((u) => ({ ...u, grants: u.grants.filter((g) => g.station_id === p.value.id) })).filter((u) => u.grants.length) }).catch(() => { users.value = [] }) })
+// 账号页签：/api/admin/users?station_id= 服务端分页（只回这个站上的授权），嵌入表每页 10；切到页签才开始取
+const ulist = useServerList({ mode: 'page', pageSize: 10, filters: { station_id: '' }, fetch: (q) => (q.station_id ? api.users(q) : Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })) })
+watch(tab, (t) => { if (t === 'users' && p.value) { users.value = true; ulist.filters.station_id = String(p.value.id) } })
 watch(() => p.value?.name, (n) => { crumb.value = n || '' }, { immediate: true })
 onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {
@@ -115,7 +119,8 @@ const info = computed(() => {
         </TabsContent>
 
         <TabsContent v-if="can('users')" value="users" class="mt-4 flex flex-col gap-2">
-          <UsersTable v-if="users" :users="users" :actions="false" empty="这个项目还没有客户账号" />
+          <UsersTable v-if="users" :users="ulist.items" :actions="false" empty="这个项目还没有客户账号" />
+          <ListPager v-if="users" :list="ulist" embedded />
           <Skeleton v-else class="h-32 w-full" />
           <p class="text-xs text-muted-foreground">开账号、撤销授权在「用户与权限」里操作。</p>
         </TabsContent>

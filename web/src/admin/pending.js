@@ -15,5 +15,5 @@ export async function refreshPending() {
   if (lic && ['platform', 'agent'].includes(lic.scope)) api.licenses().then((r) => { expiring.value = r.licenses.filter((l) => l.state === 'expiring').length }).catch(() => {})
   else expiring.value = 0
   if (me.value?.caps?.projects?.scope !== 'platform') return (pending.value = 0)
-  try { pending.value = (await api.applications({ status: 'pending' })).length } catch { /* 角标不影响页面 */ }
+  try { pending.value = (await api.applications({ status: 'pending', page_size: 1 })).total } catch { /* 角标不影响页面 */ }
 }
