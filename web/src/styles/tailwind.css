@@ -420,12 +420,14 @@ body { overflow-x: clip; }
   --kd-aside-top: calc(var(--kd-topbar-h) + 16px);
   position: sticky; top: var(--kd-aside-top);
   max-height: calc(100vh - var(--kd-aside-top) - 16px); max-height: calc(100dvh - var(--kd-aside-top) - 16px);
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  overflow-y: auto; scrollbar-width: thin;
 }
 @media (max-width: 1100px) { .kd-sticky-aside:not([data-stack="900"]) { position: static; max-height: none; overflow: visible; } }
 @media (max-width: 900px) { .kd-sticky-aside[data-stack="900"] { position: static; max-height: none; overflow: visible; } }
 @media print { .kd-sticky-aside { position: static; max-height: none; overflow: visible; } }
 /* 表格贴右的操作列（告警表「确认」）：sticky + 实底色，行 hover / 选中时叠同样的浅色，横滚时不透出下面的列 */
-.kd-sticky-end { position: sticky; right: 0; z-index: 1; background-color: var(--color-card); background-image: linear-gradient(var(--kd-row-tint, transparent), var(--kd-row-tint, transparent)); }
+.kd-sticky-end { position: sticky; right: 0; background-color: var(--color-card); background-image: linear-gradient(var(--kd-row-tint, transparent), var(--kd-row-tint, transparent)); }
+/* 实底色会盖住行的 focus 外框：聚焦行在贴右单元格上用 inset 阴影把上 / 下 / 右三条边补回来 */
+tr:focus-visible > .kd-sticky-end { box-shadow: inset 0 2px 0 var(--series-1), inset 0 -2px 0 var(--series-1), inset -2px 0 0 var(--series-1); }
 tr:hover > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 50%, transparent); }
 tr[data-state="selected"] > .kd-sticky-end, tr[aria-current="true"] > .kd-sticky-end { --kd-row-tint: color-mix(in oklab, var(--color-muted) 70%, transparent); }

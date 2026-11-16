@@ -118,19 +118,21 @@ async function ackSelected() {
     table.setRowSelection(Object.fromEntries([...failed].map((id) => [id, true])))
   } finally { busy.value = false }
 }
-// table-fixed 列宽；「告警」列吃剩余宽度。按表格容器宽度（@container，不看视口）收列：卡片窄于 860 藏「设备 / 测点」「持续」「站点」，
-// 时间 / 状态收窄；「确认」列 sticky 贴右（.kd-sticky-end 带底色），极窄时横向滚动只兜底、确认始终可见。< 600 视口改卡片
-const WIDTH = { sel: 'w-[40px]', time: 'w-[112px] @max-[860px]:w-[96px]', sev: 'w-[76px]', dev: 'w-[150px]', site: 'w-[110px]', dur: 'w-[80px]', status: 'w-[136px] @max-[860px]:w-[104px]', act: 'w-[72px]' }
-const HIDE = { dev: '@max-[860px]:hidden', dur: '@max-[860px]:hidden', site: '@max-[860px]:hidden', act: 'kd-sticky-end' }
+// table-fixed 列宽；「告警」列吃剩余宽度。按表格容器宽度（@container，不看视口）收列：卡片窄于 920 藏「设备 / 测点」「持续」「站点」，
+// 时间收窄（状态固定 136px，1280 下徽标不截断）；「确认」列 sticky 贴右（.kd-sticky-end 带底色），极窄时横向滚动只兜底、确认始终可见。< 600 视口改卡片
+const WIDTH = { sel: 'w-[40px]', time: 'w-[112px] @max-[920px]:w-[96px]', sev: 'w-[76px]', dev: 'w-[150px]', site: 'w-[110px]', dur: 'w-[80px]', status: 'w-[136px]', act: 'w-[72px]' }
+// 阈值 = 其余列固定宽合计 + 「告警」列至少 240px：不带站点列 666 + 240 ≈ 920；带站点列再加 110 ≈ 1040
+const HIDE = { dev: '@max-[920px]:hidden', dur: '@max-[920px]:hidden', site: '@max-[1040px]:hidden', act: 'kd-sticky-end' }
 const rowCls = (row) => [row.original.acked && 'text-muted-foreground', props.clickable && 'cursor-pointer', props.clickable && String(row.original.id) === String(props.selectedId) && 'bg-muted/70 hover:bg-muted/70']
 const pick = (row) => props.clickable && emit('select', row.original)
 // ↑↓：焦点在列表行上时切换上一条 / 下一条（选中 + 焦点跟过去）；到本页头尾自动翻页
 function step(e, d) {
-  if (!props.clickable) return
+  if (!props.clickable || e.target !== e.currentTarget) return   // 行内按钮 / 复选框上的方向键不接管
   e.preventDefault()
   const rows = table.getRowModel().rows
-  let i = rows.findIndex((r) => String(r.original.id) === String(props.selectedId))
-  if (i < 0) i = rows.findIndex((r) => r.id === e.currentTarget?.dataset.rowId)
+  // 以当前焦点行为起点（Tab 到别的行再按 ↓ 从那行往下），找不到再退回选中行
+  let i = rows.findIndex((r) => r.id === e.currentTarget?.dataset.rowId)
+  if (i < 0) i = rows.findIndex((r) => String(r.original.id) === String(props.selectedId))
   let j = i + d
   if (j < 0 && table.getCanPreviousPage()) { table.previousPage(); j = table.getRowModel().rows.length - 1 }
   else if (j >= rows.length && table.getCanNextPage()) { table.nextPage(); j = 0 }

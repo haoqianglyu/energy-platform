@@ -38,6 +38,7 @@ const LIMIT = 100
 const listEl = ref(null)
 // > 1100 左右分栏、详情 sticky 跟随视口；≤ 1100 详情改非模态右侧 Sheet（< 600 全宽），列表仍可点、可 ↑↓ 切换
 const wide = useMediaQuery('(min-width: 1101px)')
+const phone = useMediaQuery('(max-width: 600px)')   // 全宽 Sheet 盖住列表：焦点进详情，Esc / 关闭按钮回列表
 let timer = null, gen = 0, dgen = 0
 
 const multi = computed(() => (stations.value?.stations || []).length > 1)
@@ -83,7 +84,8 @@ const items = computed(() => data.value?.items || [])
 const counts = computed(() => data.value?.counts)
 // 复用总览告警表：列表字段 started_at → time；没有 subject 的列表不显示「设备 / 测点」列
 const rows = computed(() => items.value.map((a) => ({ ...a, time: a.started_at })))
-const hideCols = computed(() => (items.value.some((a) => a.subject) ? [] : ['dev']))
+// 整页都不能确认（巡查员）时不留空的 sticky「确认」列
+const hideCols = computed(() => [...(items.value.some((a) => a.subject) ? [] : ['dev']), ...(items.value.length && items.value.every((a) => a.can_ack === false) ? ['act'] : [])])
 const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.path?.slice(1) || [])
 const SEVI = { critical: { icon: TriangleAlert, cls: 'text-destructive' }, warning: { icon: CircleAlert, cls: 'text-warning' }, info: { icon: Info, cls: 'text-muted-foreground' } }
 const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
@@ -93,7 +95,8 @@ const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-prim
 function toggleSev(s) { sevs.value = sevs.value.includes(s) ? sevs.value.filter((x) => x !== s) : [...sevs.value, s] }
 function select(a) { selId.value = a.id }
 // Sheet 非模态：点列表里的行是切换，不算「点外面关闭」；点页面其它地方才关
-function sheetOutside(e) { if (listEl.value?.contains(e.target)) e.preventDefault() }
+function refocusRow() { listEl.value?.querySelector(`[data-alarm-rows] [aria-current="true"]`)?.focus() }
+function sheetOutside(e) { const t = e.target; if (listEl.value?.contains(t) || t?.closest?.('[data-reka-popper-content-wrapper], [role=listbox], [role=menu]')) e.preventDefault() }
 async function ack(ids) {
   if (!ids.length) return
   busyAck.value = true
@@ -132,7 +135,7 @@ async function bulkAck(list) {
     <div v-if="err" class="rounded-lg border border-destructive/30 bg-destructive/7 px-3 py-2 text-[13px] text-destructive" role="alert">{{ err }}</div>
 
     <div class="grid items-start gap-4 min-[1101px]:grid-cols-[minmax(0,1fr)_360px] min-[1281px]:grid-cols-[minmax(0,1fr)_400px]">
-      <section ref="listEl" :class="cn(CARD, 'min-w-0 p-4 max-[600px]:p-3')" aria-label="告警列表">
+      <section ref="listEl" :class="cn(CARD, 'min-w-0 p-4 max-[600px]:p-3')" aria-label="告警列表" @keydown.esc="!wide && (selId = null)">
         <div class="mb-3 flex flex-wrap items-baseline gap-x-2.5 gap-y-1"><h2 class="text-base font-semibold">告警列表</h2>
           <span class="text-[13px] text-muted-foreground">默认进行中置顶、其余按开始时间倒序；点表头在已加载的 {{ items.length }} 条内排序</span></div>
         <div v-if="!data && !err" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
@@ -171,8 +174,9 @@ async function bulkAck(list) {
       </section>
     </div>
     <!-- ≤ 1100：非模态右侧 Sheet（< 600 全宽），不挡列表、不锁滚动；焦点留在列表，↑↓ 照样切换。高度 / 安全区 / 内部滚动走 tailwind.css 的 [data-sheet-content] 规则 -->
-    <Sheet v-if="!wide" :open="!!selId" :modal="false" @update:open="(v) => { if (!v) selId = null }">
-      <SheetContent side="right" class="w-[400px] gap-0 p-0 sm:max-w-[400px] max-[600px]:w-full max-[600px]:max-w-none" @interact-outside="sheetOutside" @open-auto-focus.prevent>
+    <!-- v-if 跟着选中项挂 / 卸：非模态时 animate-ui 的退出计数等不到 Overlay，关闭后 Content 会残留屏外、关闭按钮还在 Tab 顺序里 -->
+    <Sheet v-if="!wide && selId" :open="true" :modal="false" @update:open="(v) => { if (!v) selId = null }">
+      <SheetContent side="right" class="w-[400px] gap-0 p-0 sm:max-w-[400px] max-[600px]:w-full max-[600px]:max-w-none" @interact-outside="sheetOutside" @open-auto-focus="(e) => { if (!phone) e.preventDefault() }" @close-auto-focus.prevent="refocusRow">
         <SheetHeader class="border-b px-4 py-3 pr-12"><SheetTitle class="text-base">告警详情</SheetTitle>
           <SheetDescription class="text-xs">↑↓ 切换上一条 / 下一条，Esc 关闭</SheetDescription></SheetHeader>
         <div data-sheet-body class="flex-1 p-4 max-[600px]:p-3 max-[600px]:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
