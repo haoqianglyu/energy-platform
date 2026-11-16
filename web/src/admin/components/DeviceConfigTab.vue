@@ -48,7 +48,7 @@ watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
 const retry = () => loadGws()
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
-watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
 const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')

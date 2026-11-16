@@ -272,4 +272,35 @@ describe('Codex 第 3 轮必改', () => {
     slow.res(page(MODELS)); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
     expect(st.asset).toBe('2'); expect($('add-save').disabled).toBe(false)
   })
+  test('Codex 第 4 轮：旧对比先回、新对比还在等，忙状态不被旧请求提前清掉', async () => {
+    tabApi(); const a = defer(), b = defer(); let n = 0
+    api.gatewayConfigAt = vi.fn((g, s) => { const k = ++n; return (k <= 2 ? a.p : b.p).then(() => V(s, `v${k}-${s}`)) })
+    const w = await mountIt(DeviceConfigTab, { project: { id: 1 } }); const st = w.vm.$.setupState
+    const p1 = st.compare(1, 2); const p2 = st.compare(1, 2)
+    a.res(); await p1; await settle(); expect(st.dBusy).toBe(true); expect(st.diff).toBe(null)
+    b.res(); await p2; await settle(); expect(st.dBusy).toBe(false); expect(st.diff.a.cfg_version).toBe('v3-1')
+  })
+  test('Codex 第 4 轮：对比未回就切网关，新网关立刻能对比；A→B→A 后旧请求也不回写', async () => {
+    tabApi(); const slow = defer()
+    api.gatewayConfigAt = vi.fn(() => slow.p)
+    const w = await mountIt(DeviceConfigTab, { project: { id: 1 } }); const st = w.vm.$.setupState
+    const p = st.compare(1, 2); await settle(); expect(st.dBusy).toBe(true)
+    await w.setProps({ project: { id: 2 } }); await settle(); expect(st.gid).toBe('gw-2'); expect(st.dBusy).toBe(false)
+    await w.setProps({ project: { id: 1 } }); await settle(); expect(st.gid).toBe('gw-1')
+    slow.res(V(1, 'old')); await p; await settle()
+    expect(st.diff).toBe(null); expect(st.dBusy).toBe(false)
+  })
+  test('Codex 第 4 轮：A 回填未完又查 B，A 的晚到回包不重新选中 A、不解除禁用', async () => {
+    const rows = [A(1, 'EM-1', 12), A(2, 'EM-2', 13)]; dlgApi(rows)
+    const base = api.assets, slowA = defer(); api.assets = (p) => (p.model_id === 12 ? slowA.p : base(p))
+    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }]); const st = w.vm.$.setupState
+    await set('dev-code', 'meter-c2'); await set('dev-unit', '9')
+    await lookup(w, 'EM'); $$('sn-cand')[0].click(); await settle()
+    const slowB = defer(); api.models = () => slowB.p
+    await lookup(w, 'EM-2')
+    slowA.res(page([rows[0]])); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
+    expect(st.asset).toBe(''); expect($('add-save').disabled).toBe(true)
+    slowB.res(page(MODELS)); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
+    expect(st.asset).toBe('2'); expect($('add-save').disabled).toBe(false)
+  })
 })

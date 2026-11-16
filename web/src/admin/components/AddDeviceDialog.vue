@@ -85,19 +85,21 @@ watch([model, mode], async () => {
 })
 watch(assetQ, debounced(() => { if (!filling.value) loadAssets() }))
 
+let fSeq = 0
 async function fill(a) {
+  const my = ++fSeq   // 回填整程隔离：后一次回填开始后，前一次的回包不再写状态、也不解除 filling
   filling.value = true; cands.value = []; asset.value = ''; assets.value = []; assetsTotal.value = 0   // 回填期间不能提交旧实物
   try {
     cat.value = a.category.code; modelQ.value = ''; assetQ.value = ''
-    const ms = await fetchModels(a.category.code, ''); if (ms === STALE) return
+    const ms = await fetchModels(a.category.code, ''); if (ms === STALE || my !== fSeq) return
     models.value = ms.items; modelsTotal.value = ms.total ?? ms.items.length
     if (!ms.items.some((x) => x.id === a.model.id)) models.value = [...ms.items, { id: a.model.id, brand_id: a.brand.id, brand_name: a.brand.name, model_no: a.model.model_no, name: a.model.name }]
     brand.value = String(a.brand.id); model.value = String(a.model.id)
-    const as = await fetchAssets(a.model.id, ''); if (as === STALE) return
+    const as = await fetchAssets(a.model.id, ''); if (as === STALE || my !== fSeq) return
     assets.value = as.items.some((x) => x.id === a.id) ? as.items : [a, ...as.items]; assetsTotal.value = as.total ?? as.items.length
     asset.value = String(a.id); autoFill(a.model.name)
     snMsg.value = `已定位：${a.category.name} · ${a.brand.name} · ${a.model.model_no}`
-  } finally { setTimeout(() => (filling.value = false)) }
+  } finally { setTimeout(() => { if (my === fSeq) filling.value = false }) }
 }
 
 // SN 反查：只认已分配给本项目代理商的；SN / 资产编码精确匹配才自动填，否则列候选让人挑
