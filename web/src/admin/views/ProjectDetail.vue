@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Input } from '@/components/ui/input'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
+import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
@@ -66,7 +67,7 @@ const info = computed(() => {
             <span class="flex items-center gap-1"><Building2 class="size-3.5" />{{ p.tenant.name }}</span>
             <span v-if="p.address" class="flex items-center gap-1"><MapPin class="size-3.5" />{{ p.address }}</span>
             <span v-if="p.created_at" class="flex items-center gap-1"><CalendarDays class="size-3.5" />创建于 {{ day(p.created_at) }}</span>
-            <span class="font-mono">{{ p.code }}</span>
+            <span class="flex items-center gap-0.5"><span class="font-mono" data-testid="header-code">{{ p.code }}</span><CopyCode :value="p.code" label="站码" /></span>
           </div>
         </div>
       </div>

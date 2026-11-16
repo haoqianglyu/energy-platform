@@ -100,7 +100,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 4" :key="i"><TableCell :colspan="5"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="g in filtered" v-else :key="g.id" :data-testid="`gw-row-${g.id}`">
-            <TableCell><div class="font-medium">{{ g.name }}</div><div class="font-mono text-xs text-muted-foreground">{{ g.id }}</div></TableCell>
+            <TableCell><div class="font-medium">{{ g.name }}</div></TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
             <TableCell><Badge variant="outline" class="gap-1.5 whitespace-nowrap" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge></TableCell>
             <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">从未上报</span></TableCell>

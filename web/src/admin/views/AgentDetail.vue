@@ -12,6 +12,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import AgentDrawer from '../components/AgentDrawer.vue'
 import ConfirmDanger from '../components/ConfirmDanger.vue'
+import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
 import { api, errText } from '../api.js'
@@ -67,7 +68,7 @@ onUnmounted(() => { crumb.value = '' })
               <span class="flex items-center gap-1"><MapPin class="size-3.5" />{{ a.region_codes.length ? a.region_codes.map(cityLabel).join('、') : '未设负责区域' }}</span>
               <span v-if="a.contact_name" class="flex items-center gap-1"><User class="size-3.5" />联系人 {{ a.contact_name }} · {{ mask(a.contact_phone) }}</span>
               <span class="flex items-center gap-1"><CalendarDays class="size-3.5" />创建于 {{ day(a.created_at) }}</span>
-              <span class="font-mono">{{ a.code }}</span>
+              <span class="flex items-center gap-0.5"><span class="font-mono" data-testid="header-code">{{ a.code }}</span><CopyCode :value="a.code" /></span>
             </div>
           </div>
         </div>
@@ -89,7 +90,7 @@ onUnmounted(() => { crumb.value = '' })
               <TableHeader><TableRow><TableHead>项目 / 站点</TableHead><TableHead>客户</TableHead><TableHead>组织</TableHead><TableHead>挂入时间</TableHead></TableRow></TableHeader>
               <TableBody>
                 <TableRow v-for="s in stations" :key="s.id">
-                  <TableCell><div class="font-medium">{{ s.name }}</div><div class="font-mono text-xs text-muted-foreground">{{ s.code }}</div></TableCell>
+                  <TableCell><div class="font-medium">{{ s.name }}</div></TableCell>
                   <TableCell>{{ s.tenant }}</TableCell>
                   <TableCell class="text-muted-foreground">{{ s.org_unit }}</TableCell>
                   <TableCell class="tabular-nums text-muted-foreground">{{ day(s.created_at) }}</TableCell>
