@@ -20,6 +20,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "audit":    (R, R, R, R, R, R),
     "licenses": (W, R, R, R, R, R),
     "models":   (W, R, N, N, N, N),
+    "registry": (W, W, N, N, N, N),
     "settings": (W, N, N, N, N, N),
     "twin_models": (R, N, N, N, N, N),
     "account":  (W, W, W, W, W, W),

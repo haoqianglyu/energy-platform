@@ -13,6 +13,7 @@ lora_node）、model_name（型号显示名）。同一硬件的多份点表 = �
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -202,6 +203,107 @@ def import_models(c, templates: dict[str, dict]) -> dict:
     return out
 
 
+# ---------- 设备库回填（第 3 段，计划 §2.6 第 3 步）----------
+KIND_CATEGORY = {"compressor": "compressor", "meter": "power_meter", "ai_module": "ai_module"}   # sensor 按测点判，other 归 unknown
+
+
+def _sensor_category(keys: list[str]) -> str:
+    """kind = sensor 且没有 device_type 的旧设备：按测点 key 判类别；判不出（没测点 / 混合）归 unknown。"""
+    ks = {k.lower() for k in keys or ()}
+    if not ks:
+        return "unknown"
+    if all(k.startswith("p_") or "press" in k for k in ks):
+        return "pressure_sensor"
+    if all(k.startswith(("temp", "t_", "rh", "hum", "dew", "p_atm")) for k in ks) and any(k.startswith(("temp", "t_", "rh", "hum")) for k in ks):
+        return "th_sensor"
+    if all("flow" in k or k.startswith(("q_", "vol")) for k in ks):
+        return "flow_meter"
+    return "unknown"
+
+
+def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, str]:
+    """「未登记」品牌下按型号号找草稿型号，没有就建（待人工归并）。同品牌型号号归一唯一，所以先按归一值查。
+    返回 (型号 id, 类别)：命中已有型号时以型号的类别为准（Fable 建议）。"""
+    model_no = (model_no.strip() or "未登记")[:80].strip()
+    q = ("SELECT id, category_code FROM device_model WHERE brand_id = %s AND "
+         "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g'))")
+    base = model_no
+    for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
+        r = c.execute(q, (brand_id, model_no)).fetchone()
+        if not r or r[1] == category:
+            break
+        suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
+        model_no = base[:80 - len(suf)] + suf
+    else:
+        raise RuntimeError(f"占位型号 {base} 在类别 {category} 下消歧 99 次仍冲突")
+    if r and r[1] == category:
+        return r[0], r[1]
+    return c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
+                     "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0], category
+
+
+def _legacy_gw_sn(gid: str) -> str:
+    """网关回填 SN：网关 id 全局唯一，放得下就原样用；太长截断后补 id 的摘要，截断也不撞（Codex 复审必修 2）。"""
+    sn = f"LEGACY-GW-{gid}"
+    # 过长的走另一个前缀 LEGACY-GWH-（第 10 位是 H，原样分支那里永远是 -），两个分支的输出不会重叠（Codex 复审 2）
+    return sn if len(sn) <= 80 else f"LEGACY-GWH-{gid[:50]}-{hashlib.sha256(gid.encode()).hexdigest()[:16]}"
+
+
+def backfill_assets(c) -> dict:
+    """现有 device / gateway 各建一条 device_asset（sn = LEGACY-<站码>-<设备码>-D<设备 id>（网关 LEGACY-GW-<网关 id>，过长补摘要；保证唯一），sn_source = legacy，状态已安装，
+    代理商 = station.agent_id），device.asset_id / gateway.asset_id 指过去。幂等：只处理 asset_id 为空的行。
+    有模板的设备按 model_variant.source_template 对上型号；没有的在「未登记」品牌下建草稿型号。
+    归属：类别 role = asset（空压机、冷机这类被测设备）→ customer，其余 → platform（§8 第 1 项）；
+    未分类（unknown）一律 platform——归 customer 的话移出即报废、回不了在库，改类别的口子就没了（Fable 建议）。
+    kind = sensor 且没有 device_type 的按测点 key 判压力 / 温湿度 / 流量，判不出才归 unknown。"""
+    out = {"expected": 0, "created": 0, "skipped": 0}
+    with c.transaction():
+        # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
+        c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
+        c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
+        brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
+        cats = dict(c.execute("SELECT code, role FROM device_category").fetchall())
+        tpl = dict(c.execute("SELECT source_template, model_id FROM model_variant WHERE source_template IS NOT NULL").fetchall())
+        pkeys = dict(c.execute("SELECT device_id, array_agg(key ORDER BY key) FROM point GROUP BY device_id").fetchall())
+        out["expected"] = c.execute("SELECT (SELECT count(*) FROM device) + (SELECT count(*) FROM gateway)").fetchone()[0]
+        devs = c.execute("SELECT d.id, d.code, d.kind, d.device_type, d.template, coalesce(d.model, ''), s.id, s.code, s.agent_id "
+                         "FROM device d JOIN station s ON s.id = d.station_id WHERE d.asset_id IS NULL ORDER BY d.id FOR UPDATE OF d").fetchall()
+        for did, code, kind, dtype, template, model_txt, sid, scode, agent in devs:
+            tcat = c.execute("SELECT category_code FROM device_model WHERE id = %s", (tpl[template],)).fetchone()[0] \
+                if template and template in tpl else None
+            if tcat and (dtype not in cats or dtype == tcat):
+                mid, cat = tpl[template], tcat
+            else:   # 设备自身类别和模板型号的类别不同（如水泵 / 冷却塔用 vfd_generic 采集）：以实物类别为准，建占位型号（Codex 必修 2）
+                cat = dtype if dtype in cats else (_sensor_category(pkeys.get(did)) if kind == "sensor"
+                                                   else KIND_CATEGORY.get(kind, "unknown"))
+                mid, cat = _draft_model(c, brand, cat, model_txt or f"未登记-{cat}")
+            aid = c.execute(
+                "INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, device_id, note) "
+                "VALUES (%s, %s, 'legacy', %s, 'installed', %s, %s, %s, '回填') RETURNING id",
+                (mid, f"LEGACY-{scode}-{code}"[:80 - len(str(did)) - 2] + f"-D{did}", "customer" if cats.get(cat) == "asset" and cat != "unknown" else "platform",
+                 agent, sid, did)).fetchone()[0]
+            c.execute("UPDATE device SET asset_id = %s, model_id = %s WHERE id = %s", (aid, mid, did))
+            c.execute("INSERT INTO device_asset_event (asset_id, action, to_status, agent_id, station_id, device_id, detail) "
+                      "VALUES (%s, 'backfill', 'installed', %s, %s, %s, %s)",
+                      (aid, agent, sid, did, json.dumps({"template": template, "device_code": code})))
+            out["created"] += 1
+        gws = c.execute("SELECT g.id, s.id, s.code, s.agent_id FROM gateway g JOIN station s ON s.id = g.station_id "
+                        "WHERE g.asset_id IS NULL ORDER BY g.id FOR UPDATE OF g").fetchall()
+        if gws:
+            mid = _draft_model(c, brand, "edge_gateway", "未登记网关")[0]
+        for gid, sid, scode, agent in gws:
+            aid = c.execute(
+                "INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, gateway_id, note) "
+                "VALUES (%s, %s, 'legacy', 'platform', 'installed', %s, %s, %s, '回填') RETURNING id",
+                (mid, _legacy_gw_sn(gid), agent, sid, gid)).fetchone()[0]
+            c.execute("UPDATE gateway SET asset_id = %s WHERE id = %s", (aid, gid))
+            c.execute("INSERT INTO device_asset_event (asset_id, action, to_status, agent_id, station_id, detail) "
+                      "VALUES (%s, 'backfill', 'installed', %s, %s, %s)", (aid, agent, sid, json.dumps({"gateway_id": gid})))
+            out["created"] += 1
+        out["skipped"] = out["expected"] - out["created"]
+    return out
+
+
 def _dsn() -> str:
     if os.environ.get("REGISTRY_DSN"):
         return os.environ["REGISTRY_DSN"]
@@ -216,9 +318,16 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     im = sub.add_parser("import-models", help="把 pointmap.yaml 的模板导入型号库（幂等）")
     im.add_argument("--file", type=Path, default=POINTMAP)
+    sub.add_parser("backfill-assets", help="现有设备和网关回填进设备库（幂等，要先 import-models）")
     a = ap.parse_args(argv)
     import psycopg
     with psycopg.connect(_dsn(), autocommit=True) as c:
+        if a.cmd == "backfill-assets":
+            res = backfill_assets(c)
+            left = c.execute("SELECT (SELECT count(*) FROM device WHERE asset_id IS NULL) + "
+                             "(SELECT count(*) FROM gateway WHERE asset_id IS NULL)").fetchone()[0]
+            print(f"backfill-assets: 应建 {res['expected']} · 本次新建 {res['created']} · 已有跳过 {res['skipped']} · 仍未登记 {left}")
+            return 1 if left else 0
         res = import_models(c, load_templates(a.file))
     print(f"import-models: 新型号 {res['models']} · 新用法 {res['variants']} · 新点表版本 {res['profiles']} · 未变 {res['unchanged']}")
     return 0

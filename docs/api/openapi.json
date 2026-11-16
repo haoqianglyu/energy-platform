@@ -294,6 +294,48 @@
         "title": "AgentUserBody",
         "type": "object"
       },
+      "AllocateBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "agent_id": 2,
+            "asset_ids": [
+              12,
+              13
+            ],
+            "confirm": true
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "description": "目标代理商 id",
+            "title": "Agent Id",
+            "type": "integer"
+          },
+          "asset_ids": {
+            "description": "要分配的设备（都必须是在库的平台硬件）",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Asset Ids",
+            "type": "array"
+          },
+          "confirm": {
+            "description": "必须为 true",
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asset_ids",
+          "agent_id",
+          "confirm"
+        ],
+        "title": "AllocateBody",
+        "type": "object"
+      },
       "ApplicationBody": {
         "additionalProperties": false,
         "properties": {
@@ -451,6 +493,702 @@
           }
         },
         "title": "ApproveBody",
+        "type": "object"
+      },
+      "AssetBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "hw": {},
+            "mfg_date": "2026-09-01",
+            "model_id": 3,
+            "note": "",
+            "sn": "2311050123",
+            "warranty_until": "2028-09-01"
+          }
+        ],
+        "properties": {
+          "hw": {
+            "additionalProperties": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "description": "硬件身份：mac / dev_eui / rpi_serial（每项 ≤ 64 字）",
+            "maxProperties": 3,
+            "title": "Hw",
+            "type": "object"
+          },
+          "mfg_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "出厂日期 YYYY-MM-DD",
+            "title": "Mfg Date"
+          },
+          "model_id": {
+            "description": "型号 id（必须是已启用型号）",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "note": {
+            "default": "",
+            "description": "备注",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "sn": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "序列号；铭牌看不清就留空，用资产编码代替（sn_source = platform）",
+            "title": "Sn"
+          },
+          "warranty_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "质保到期 YYYY-MM-DD",
+            "title": "Warranty Until"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "AssetBody",
+        "type": "object"
+      },
+      "AssetDetailOut": {
+        "examples": [
+          {
+            "agent": {
+              "id": 2,
+              "name": "无锡示例代理"
+            },
+            "asset_code": "KD-EM-7Q3K9D",
+            "batch_id": 4,
+            "brand": {
+              "id": 1,
+              "name": "正泰"
+            },
+            "category": {
+              "code": "power_meter",
+              "name": "电表"
+            },
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "events": [
+              {
+                "action": "allocate",
+                "actor": "平台管理员",
+                "agent_id": 2,
+                "at": "2026-11-16T10:05:00+08:00",
+                "detail": {},
+                "from_status": "in_stock",
+                "id": 31,
+                "to_status": "allocated"
+              }
+            ],
+            "hw": {},
+            "id": 12,
+            "mfg_date": "2026-09-01",
+            "model": {
+              "id": 3,
+              "model_no": "DTSU666",
+              "name": "三相导轨电表"
+            },
+            "note": "",
+            "ownership": "platform",
+            "sn": "2311050123",
+            "sn_source": "vendor",
+            "status": "allocated",
+            "status_name": "已分配",
+            "updated_at": "2026-11-16T10:05:00+08:00",
+            "warranty_until": "2028-09-01"
+          }
+        ],
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属代理商 {id, name}；在库为 null",
+            "title": "Agent"
+          },
+          "asset_code": {
+            "description": "平台资产编码 KD-<类别前缀>-<6 位>，终身不变",
+            "title": "Asset Code",
+            "type": "string"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "导入批次 id",
+            "title": "Batch Id"
+          },
+          "brand": {
+            "additionalProperties": true,
+            "description": "品牌 {id, name}",
+            "title": "Brand",
+            "type": "object"
+          },
+          "category": {
+            "additionalProperties": true,
+            "description": "类别 {code, name}",
+            "title": "Category",
+            "type": "object"
+          },
+          "created_at": {
+            "description": "登记时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已安装时项目里的设备行 id",
+            "title": "Device Id"
+          },
+          "events": {
+            "description": "履历，新的在前",
+            "items": {
+              "$ref": "#/components/schemas/EventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "gateway_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "网关类资产对应的网关 id",
+            "title": "Gateway Id"
+          },
+          "hw": {
+            "additionalProperties": true,
+            "description": "硬件身份：mac / dev_eui / rpi_serial",
+            "title": "Hw",
+            "type": "object"
+          },
+          "id": {
+            "description": "资产 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_data_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近数据时间（已安装才有）",
+            "title": "Last Data At"
+          },
+          "mfg_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "出厂日期",
+            "title": "Mfg Date"
+          },
+          "model": {
+            "additionalProperties": true,
+            "description": "型号 {id, model_no, name}",
+            "title": "Model",
+            "type": "object"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null",
+            "title": "Online"
+          },
+          "ownership": {
+            "description": "platform 我们卖的硬件 / customer 客户原有设备",
+            "title": "Ownership",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已安装时所在项目 {id, code, name}",
+            "title": "Project"
+          },
+          "sn": {
+            "description": "序列号（同一型号内唯一）",
+            "title": "Sn",
+            "type": "string"
+          },
+          "sn_source": {
+            "description": "vendor 铭牌 / platform 铭牌看不清用资产编码代替 / legacy 回填生成",
+            "title": "Sn Source",
+            "type": "string"
+          },
+          "status": {
+            "description": "in_stock / allocated / installed / repair / scrapped",
+            "title": "Status",
+            "type": "string"
+          },
+          "status_name": {
+            "description": "状态中文名",
+            "title": "Status Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "最后修改时间",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "warranty_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "质保到期",
+            "title": "Warranty Until"
+          }
+        },
+        "required": [
+          "id",
+          "asset_code",
+          "sn",
+          "sn_source",
+          "ownership",
+          "status",
+          "status_name",
+          "online",
+          "last_data_at",
+          "model",
+          "category",
+          "brand",
+          "agent",
+          "project",
+          "device_id",
+          "gateway_id",
+          "hw",
+          "mfg_date",
+          "warranty_until",
+          "batch_id",
+          "note",
+          "created_at",
+          "updated_at",
+          "events"
+        ],
+        "title": "AssetDetailOut",
+        "type": "object"
+      },
+      "AssetOut": {
+        "examples": [
+          {
+            "agent": {
+              "id": 2,
+              "name": "无锡示例代理"
+            },
+            "asset_code": "KD-EM-7Q3K9D",
+            "batch_id": 4,
+            "brand": {
+              "id": 1,
+              "name": "正泰"
+            },
+            "category": {
+              "code": "power_meter",
+              "name": "电表"
+            },
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "hw": {},
+            "id": 12,
+            "mfg_date": "2026-09-01",
+            "model": {
+              "id": 3,
+              "model_no": "DTSU666",
+              "name": "三相导轨电表"
+            },
+            "note": "",
+            "ownership": "platform",
+            "sn": "2311050123",
+            "sn_source": "vendor",
+            "status": "allocated",
+            "status_name": "已分配",
+            "updated_at": "2026-11-16T10:05:00+08:00",
+            "warranty_until": "2028-09-01"
+          }
+        ],
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "归属代理商 {id, name}；在库为 null",
+            "title": "Agent"
+          },
+          "asset_code": {
+            "description": "平台资产编码 KD-<类别前缀>-<6 位>，终身不变",
+            "title": "Asset Code",
+            "type": "string"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "导入批次 id",
+            "title": "Batch Id"
+          },
+          "brand": {
+            "additionalProperties": true,
+            "description": "品牌 {id, name}",
+            "title": "Brand",
+            "type": "object"
+          },
+          "category": {
+            "additionalProperties": true,
+            "description": "类别 {code, name}",
+            "title": "Category",
+            "type": "object"
+          },
+          "created_at": {
+            "description": "登记时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已安装时项目里的设备行 id",
+            "title": "Device Id"
+          },
+          "gateway_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "网关类资产对应的网关 id",
+            "title": "Gateway Id"
+          },
+          "hw": {
+            "additionalProperties": true,
+            "description": "硬件身份：mac / dev_eui / rpi_serial",
+            "title": "Hw",
+            "type": "object"
+          },
+          "id": {
+            "description": "资产 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_data_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近数据时间（已安装才有）",
+            "title": "Last Data At"
+          },
+          "mfg_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "出厂日期",
+            "title": "Mfg Date"
+          },
+          "model": {
+            "additionalProperties": true,
+            "description": "型号 {id, model_no, name}",
+            "title": "Model",
+            "type": "object"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "online": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "运行状态：已安装且有测点（或是网关）才有值（true 在线 / false 离线），其余为 null",
+            "title": "Online"
+          },
+          "ownership": {
+            "description": "platform 我们卖的硬件 / customer 客户原有设备",
+            "title": "Ownership",
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已安装时所在项目 {id, code, name}",
+            "title": "Project"
+          },
+          "sn": {
+            "description": "序列号（同一型号内唯一）",
+            "title": "Sn",
+            "type": "string"
+          },
+          "sn_source": {
+            "description": "vendor 铭牌 / platform 铭牌看不清用资产编码代替 / legacy 回填生成",
+            "title": "Sn Source",
+            "type": "string"
+          },
+          "status": {
+            "description": "in_stock / allocated / installed / repair / scrapped",
+            "title": "Status",
+            "type": "string"
+          },
+          "status_name": {
+            "description": "状态中文名",
+            "title": "Status Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "最后修改时间",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "warranty_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "质保到期",
+            "title": "Warranty Until"
+          }
+        },
+        "required": [
+          "id",
+          "asset_code",
+          "sn",
+          "sn_source",
+          "ownership",
+          "status",
+          "status_name",
+          "online",
+          "last_data_at",
+          "model",
+          "category",
+          "brand",
+          "agent",
+          "project",
+          "device_id",
+          "gateway_id",
+          "hw",
+          "mfg_date",
+          "warranty_until",
+          "batch_id",
+          "note",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AssetOut",
+        "type": "object"
+      },
+      "AssetsOut": {
+        "examples": [
+          {
+            "assets": [
+              {
+                "agent": {
+                  "id": 2,
+                  "name": "无锡示例代理"
+                },
+                "asset_code": "KD-EM-7Q3K9D",
+                "batch_id": 4,
+                "brand": {
+                  "id": 1,
+                  "name": "正泰"
+                },
+                "category": {
+                  "code": "power_meter",
+                  "name": "电表"
+                },
+                "created_at": "2026-11-16T10:00:00+08:00",
+                "hw": {},
+                "id": 12,
+                "mfg_date": "2026-09-01",
+                "model": {
+                  "id": 3,
+                  "model_no": "DTSU666",
+                  "name": "三相导轨电表"
+                },
+                "note": "",
+                "ownership": "platform",
+                "sn": "2311050123",
+                "sn_source": "vendor",
+                "status": "allocated",
+                "status_name": "已分配",
+                "updated_at": "2026-11-16T10:05:00+08:00",
+                "warranty_until": "2028-09-01"
+              }
+            ],
+            "total": 1
+          }
+        ],
+        "properties": {
+          "assets": {
+            "description": "设备（按登记时间倒序，分页）",
+            "items": {
+              "$ref": "#/components/schemas/AssetOut"
+            },
+            "title": "Assets",
+            "type": "array"
+          },
+          "total": {
+            "description": "筛选后的总数",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "assets",
+          "total"
+        ],
+        "title": "AssetsOut",
+        "type": "object"
+      },
+      "BatchOut": {
+        "examples": [
+          {
+            "asset_ids": [
+              12,
+              13
+            ],
+            "changed": 2
+          }
+        ],
+        "properties": {
+          "asset_ids": {
+            "description": "改动的设备",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Asset Ids",
+            "type": "array"
+          },
+          "changed": {
+            "description": "改了几台",
+            "title": "Changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed",
+          "asset_ids"
+        ],
+        "title": "BatchOut",
         "type": "object"
       },
       "BrandBody": {
@@ -1098,6 +1836,97 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EventOut": {
+        "properties": {
+          "action": {
+            "description": "create / import / backfill / allocate / recall / transfer（随项目换代理商）/ install / remove / replace / repair / return / scrap / register",
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "操作人显示名；回填为 null",
+            "title": "Actor"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当时的代理商（代理商管理员看时，别家的显示为 null）",
+            "title": "Agent Id"
+          },
+          "at": {
+            "description": "时间",
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "description": "详情",
+            "title": "Detail",
+            "type": "object"
+          },
+          "from_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "前状态",
+            "title": "From Status"
+          },
+          "id": {
+            "description": "履历 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当时的项目",
+            "title": "Station Id"
+          },
+          "to_status": {
+            "description": "后状态",
+            "title": "To Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "action",
+          "from_status",
+          "to_status",
+          "agent_id",
+          "station_id",
+          "detail"
+        ],
+        "title": "EventOut",
+        "type": "object"
+      },
       "FeedbackBody": {
         "properties": {
           "finding_key": {
@@ -1172,6 +2001,243 @@
           }
         },
         "title": "GrantPatch",
+        "type": "object"
+      },
+      "ImportBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "dry_run": true,
+            "filename": "11月到货.xlsx",
+            "rows": [
+              {
+                "brand": "正泰",
+                "category": "power_meter",
+                "mfg_date": "2026-09-01",
+                "model": "DTSU666",
+                "sn": "2311050123"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "dry_run": {
+            "description": "true = 只校验出报告；false = 真导入（有任一行错误就整批不写，422）",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "filename": {
+            "default": "",
+            "description": "原文件名（记入批次）",
+            "maxLength": 200,
+            "title": "Filename",
+            "type": "string"
+          },
+          "rows": {
+            "description": "前端解析好的行（Excel / CSV 不上传）",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            },
+            "maxItems": 2000,
+            "minItems": 1,
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dry_run",
+          "rows"
+        ],
+        "title": "ImportBody",
+        "type": "object"
+      },
+      "ImportError_": {
+        "properties": {
+          "field": {
+            "description": "出错的列",
+            "title": "Field",
+            "type": "string"
+          },
+          "message": {
+            "description": "原因",
+            "title": "Message",
+            "type": "string"
+          },
+          "row": {
+            "description": "行号（从 1 开始，不含表头）",
+            "title": "Row",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row",
+          "field",
+          "message"
+        ],
+        "title": "ImportError_",
+        "type": "object"
+      },
+      "ImportOut": {
+        "examples": [
+          {
+            "created": 0,
+            "dry_run": true,
+            "errors": [
+              {
+                "field": "sn",
+                "message": "SN 在库里已存在",
+                "row": 2
+              }
+            ],
+            "total": 3,
+            "valid": 2
+          }
+        ],
+        "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "真导入成功时的批次 id",
+            "title": "Batch Id"
+          },
+          "created": {
+            "description": "新建的设备数",
+            "title": "Created",
+            "type": "integer"
+          },
+          "dry_run": {
+            "description": "是否只校验",
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "errors": {
+            "description": "逐行错误",
+            "items": {
+              "$ref": "#/components/schemas/ImportError_"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "total": {
+            "description": "总行数",
+            "title": "Total",
+            "type": "integer"
+          },
+          "valid": {
+            "description": "没有错误的行数",
+            "title": "Valid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "total",
+          "valid",
+          "errors",
+          "batch_id",
+          "created"
+        ],
+        "title": "ImportOut",
+        "type": "object"
+      },
+      "ImportRow": {
+        "additionalProperties": false,
+        "properties": {
+          "brand": {
+            "description": "品牌（编码、名称或别名都认）",
+            "maxLength": 80,
+            "title": "Brand",
+            "type": "string"
+          },
+          "category": {
+            "description": "类别编码",
+            "maxLength": 40,
+            "title": "Category",
+            "type": "string"
+          },
+          "dev_eui": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "LoRa DevEUI",
+            "title": "Dev Eui"
+          },
+          "mac": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MAC",
+            "title": "Mac"
+          },
+          "mfg_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "出厂日期 YYYY-MM-DD",
+            "title": "Mfg Date"
+          },
+          "model": {
+            "description": "型号号",
+            "maxLength": 80,
+            "title": "Model",
+            "type": "string"
+          },
+          "note": {
+            "default": "",
+            "description": "备注",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "sn": {
+            "description": "序列号",
+            "maxLength": 80,
+            "title": "Sn",
+            "type": "string"
+          },
+          "warranty_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "质保到期 YYYY-MM-DD",
+            "title": "Warranty Until"
+          }
+        },
+        "required": [
+          "category",
+          "brand",
+          "model",
+          "sn"
+        ],
+        "title": "ImportRow",
         "type": "object"
       },
       "LoginBody": {
@@ -1682,6 +2748,25 @@
           "models"
         ],
         "title": "ModelsOut",
+        "type": "object"
+      },
+      "NoteBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "note": "485 口不通，返厂"
+          }
+        ],
+        "properties": {
+          "note": {
+            "default": "",
+            "description": "说明（写进履历）",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "NoteBody",
         "type": "object"
       },
       "OvAlarmDay": {
@@ -2290,6 +3375,40 @@
         "title": "ProfileOut",
         "type": "object"
       },
+      "RecallBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "asset_ids": [
+              12
+            ],
+            "confirm": true
+          }
+        ],
+        "properties": {
+          "asset_ids": {
+            "description": "要收回的设备（都必须是已分配、未安装的）",
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Asset Ids",
+            "type": "array"
+          },
+          "confirm": {
+            "description": "必须为 true",
+            "title": "Confirm",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "asset_ids",
+          "confirm"
+        ],
+        "title": "RecallBody",
+        "type": "object"
+      },
       "RenewBody": {
         "properties": {
           "confirm": {
@@ -2413,6 +3532,36 @@
           }
         },
         "title": "ReviewBody",
+        "type": "object"
+      },
+      "ScrapBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm_sn": "2311050123",
+            "reason": "雷击烧毁"
+          }
+        ],
+        "properties": {
+          "confirm_sn": {
+            "description": "输入这台设备的 SN（或资产编码）确认",
+            "maxLength": 80,
+            "title": "Confirm Sn",
+            "type": "string"
+          },
+          "reason": {
+            "description": "报废原因（必填）",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "confirm_sn"
+        ],
+        "title": "ScrapBody",
         "type": "object"
       },
       "SettingsBody": {
@@ -3480,6 +4629,708 @@
         "tags": [
           "项目报备"
         ]
+      }
+    },
+    "/api/admin/assets": {
+      "get": {
+        "description": "设备库：一行一台实物。平台管理员看全部；代理商管理员只看分配给本代理商的（看不到在库的和别家的）。\n「在线」不是存的状态：已安装且最近数据在窗口内（默认 300 秒，测点采集周期更长时取 3 倍周期），网关看最近一批的接收时间。",
+        "operationId": "assets_list",
+        "parameters": [
+          {
+            "description": "in_stock / allocated / installed / repair / scrapped，或运行状态 online / offline（只在已安装里算）",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "in_stock / allocated / installed / repair / scrapped，或运行状态 online / offline（只在已安装里算）",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "类别编码",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "类别编码",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "品牌 id",
+            "in": "query",
+            "name": "brand_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "品牌 id",
+              "title": "Brand Id"
+            }
+          },
+          {
+            "description": "型号 id",
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "型号 id",
+              "title": "Model Id"
+            }
+          },
+          {
+            "description": "代理商 id（平台管理员用；代理商只看得到自己的）",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "代理商 id（平台管理员用；代理商只看得到自己的）",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "导入批次 id",
+            "in": "query",
+            "name": "batch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "导入批次 id",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "description": "SN 或资产编码（包含匹配，不分大小写）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "SN 或资产编码（包含匹配，不分大小写）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "每页条数",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "description": "每页条数",
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "偏移",
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "偏移",
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "筛选参数取值不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "设备库列表",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "平台管理员录入一台平台硬件，状态「在库」。SN 留空时用资产编码代替（sn_source = platform）。记履历 create 和审计 asset.create。",
+        "operationId": "asset_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssetBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "型号不存在"
+          },
+          "409": {
+            "description": "型号未启用，或同型号下 SN 已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "单台录入",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/allocate": {
+      "post": {
+        "description": "平台管理员把「在库」的平台硬件分配给一个代理商：单事务，逐台写履历 allocate，一条审计 asset.allocate。有一台不在库就整批不动。",
+        "operationId": "assets_allocate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllocateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备或代理商不存在"
+          },
+          "409": {
+            "description": "有设备不在库，或代理商已停用"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "分配给代理商",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/import": {
+      "post": {
+        "description": "平台管理员批量录入。前端把 Excel / CSV 解析成 JSON 行提交。dry_run = true 只出逐行报告（型号不存在或未启用、\nSN 在文件内重复、SN 在库里已存在、日期格式不对）；没有错误行时再用 dry_run = false 提交：单事务，全部成功或全部不写，\n状态都是「在库」，记批次、逐台履历 import 和一条审计 asset.import。",
+        "operationId": "assets_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "批量导入",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/recall": {
+      "post": {
+        "description": "平台管理员把「已分配」且没装进项目的设备收回在库：单事务，逐台履历 recall；审计 asset.recall 按原代理商各一条（各家只看到自己的）。",
+        "operationId": "assets_recall",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecallBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "缺 confirm"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在"
+          },
+          "409": {
+            "description": "有设备不是已分配（已安装的要先移出项目）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "从代理商收回",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/{asset_id}": {
+      "get": {
+        "description": "一台设备的档案和履历（只追加，新的在前）。范围同列表；范围外的按不存在处理。",
+        "operationId": "asset_detail",
+        "parameters": [
+          {
+            "description": "资产 id",
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "description": "资产 id",
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在或不在你的范围内"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "设备详情与履历",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/{asset_id}/repair": {
+      "post": {
+        "description": "在库 / 已分配的设备转「维修中」。代理商管理员只能报修本代理商名下、已分配（未安装）的设备。已安装的先移出项目或走「更换」（第 7 段）。",
+        "operationId": "asset_repair",
+        "parameters": [
+          {
+            "description": "资产 id",
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "description": "资产 id",
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在或不在你的范围内"
+          },
+          "409": {
+            "description": "已安装（先移出或走更换）、已在维修或已报废"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "报修",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/{asset_id}/return": {
+      "post": {
+        "description": "「维修中」的设备修好：有归属代理商的回「已分配」（原代理商），没有的回「在库」。代理商管理员限本代理商名下的。",
+        "operationId": "asset_return",
+        "parameters": [
+          {
+            "description": "资产 id",
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "description": "资产 id",
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在或不在你的范围内"
+          },
+          "409": {
+            "description": "不在维修中"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修好",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/assets/{asset_id}/scrap": {
+      "post": {
+        "description": "平台管理员报废一台设备：终态，不可撤销。要填原因并输入这台设备的 SN（或资产编码）确认。\n已安装的平台硬件必须先移出项目。已报废的 SN 不能再导入成新设备。",
+        "operationId": "asset_scrap",
+        "parameters": [
+          {
+            "description": "资产 id",
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "description": "资产 id",
+              "title": "Asset Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScrapBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备库」能力（客户侧四个角色）；录入 / 导入 / 分配 / 收回 / 报废只给平台管理员；代理商只能动本代理商名下的设备"
+          },
+          "404": {
+            "description": "设备不存在"
+          },
+          "409": {
+            "description": "已安装（先移出项目）或已报废"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "报废",
+        "tags": [
+          "设备库"
+        ],
+        "x-permission": {
+          "feature": "registry",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/audit": {
@@ -7735,6 +9586,10 @@
       "name": "型号库"
     },
     {
+      "description": "按 SN 登记的实物设备：录入、批量导入、分配、收回、报修、报废与履历",
+      "name": "设备库"
+    },
+    {
       "description": "审计记录查询与导出",
       "name": "操作日志"
     },
@@ -7769,6 +9624,7 @@
         "年费许可",
         "设备与网关",
         "型号库",
+        "设备库",
         "操作日志",
         "平台设置"
       ]

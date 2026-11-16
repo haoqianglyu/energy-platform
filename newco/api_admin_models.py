@@ -748,6 +748,10 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
         if (to, status) not in (("published", "draft"), ("retired", "published"), ("retired", "draft")):   # 草稿也能作废
             raise ApiError(409, f"点表版本当前是 {status}，不能改成 {to}", "state_changed")
         if to == "published":
+            st = c.execute("SELECT m.status, v.status FROM device_model m JOIN model_variant v ON v.model_id = m.id "
+                           "WHERE v.id = %s", (r[10],)).fetchone()
+            if st and (st[0] == "retired" or st[1] == "retired"):   # 第 2 段遗留：停产型号 / 已停用用法下的旧草稿不能再发布
+                raise ApiError(409, "型号已停产或该用法已停用，草稿不能发布", "state_changed")
             errs = registry.validate_profile(r[4])
             if errs:
                 raise ApiError(422, "点表校验不通过：" + "；".join(errs), "validation_failed")
