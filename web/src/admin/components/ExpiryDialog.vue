@@ -4,6 +4,7 @@ import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import DatePicker from '@/components/form/DatePicker.vue'
+import { plusMonths } from '@/components/form/dates.js'
 import { api, errText } from '../api.js'
 
 const props = defineProps({ open: Boolean, user: Object, grant: Object })
@@ -17,7 +18,7 @@ watch(() => props.open, (o) => {
   forever.value = !props.grant?.expires_at; date.value = props.grant?.expires_at ? day(props.grant.expires_at) : ''; err.value = ''
 })
 const changed = computed(() => (forever.value ? !!props.grant?.expires_at : !!date.value && date.value !== (props.grant?.expires_at && day(props.grant.expires_at))))
-const plus = (m) => { const d = new Date(Date.now() + 8 * 3600000); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10) }
+const plus = (m) => plusMonths(m)
 
 async function save() {
   busy.value = true; err.value = ''

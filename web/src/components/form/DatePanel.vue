@@ -12,5 +12,5 @@ const value = computed(() => p(props.modelValue))
 
 <template>
   <Calendar :model-value="value" :min-value="p(min)" :max-value="p(max)" :default-placeholder="value || p(min)" locale="zh-CN" calendar-label="选择日期" :week-starts-on="1" weekday-format="narrow"
-    initial-focus class="p-2" @update:model-value="(v) => v && emit('update:modelValue', v.toString())" />
+    initial-focus prevent-deselect class="p-2" @update:model-value="(v) => v && emit('update:modelValue', v.toString())" />
 </template>

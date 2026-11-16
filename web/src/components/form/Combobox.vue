@@ -12,7 +12,7 @@ const model = defineModel({ type: null })
 const props = defineProps({
   options: { type: Array, default: () => [] }, placeholder: { type: String, default: '请选择…' },
   searchPlaceholder: { type: String, default: '输入搜索…' }, empty: { type: String, default: '没有匹配项' },
-  disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
+  clearText: String, disabled: Boolean, invalid: Boolean, id: String, class: null, contentClass: null,
 })
 const emit = defineEmits(['blur', 'change'])
 const open = ref(false)
@@ -22,7 +22,7 @@ const groups = computed(() => {
   for (const o of props.options) { const g = o.group ?? ''; if (!m.has(g)) m.set(g, []); m.get(g).push(o) }
   return [...m]
 })
-function choose(o) { model.value = o.value; open.value = false; emit('change', o.value) }
+function choose(o) { const changed = o.value !== model.value; model.value = o.value; open.value = false; if (changed) emit('change', o.value) }
 function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
 </script>
 
@@ -43,6 +43,7 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
         <CommandInput :placeholder="searchPlaceholder" />
         <CommandList class="max-h-[min(18rem,calc(var(--reka-popover-content-available-height)-3rem))]">
           <CommandEmpty>{{ empty }}</CommandEmpty>
+          <CommandGroup v-if="clearText && model !== '' && model != null"><CommandItem value="__clear" class="text-muted-foreground" @select="choose({ value: '' })">{{ clearText }}</CommandItem></CommandGroup>
           <CommandGroup v-for="[g, items] in groups" :key="g" :heading="g || undefined">
             <CommandItem v-for="o in items" :key="o.value" :value="o.value" :data-testid="`opt-${o.value}`" @select="choose(o)">
               <span class="min-w-0 flex-1 truncate">{{ o.label }}<span v-if="o.group" class="sr-only"> {{ o.group }}</span></span>

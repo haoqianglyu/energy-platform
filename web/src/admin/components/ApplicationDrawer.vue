@@ -108,8 +108,8 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
         <div :class="field">
           <span :class="lab">所在省市</span>
           <div class="grid grid-cols-2 gap-2">
-            <Combobox v-model="f.prov" :options="PROVINCES.map((p) => ({ value: p.code, label: p.name }))" placeholder="省…" search-placeholder="搜索省份…" aria-label="省" data-testid="ap-prov" @change="f.city_code = ''" />
-            <Combobox v-model="f.city_code" :options="cities.map((c) => ({ value: c.code, label: c.name }))" placeholder="市…" search-placeholder="搜索城市…" aria-label="市" :disabled="!f.prov" :invalid="touched.city && !f.city_code" data-testid="ap-city" />
+            <Combobox v-model="f.prov" :options="PROVINCES.map((p) => ({ value: p.code, label: p.name }))" placeholder="省…" clear-text="不选省" search-placeholder="搜索省份…" aria-label="省" data-testid="ap-prov" @change="f.city_code = ''" />
+            <Combobox v-model="f.city_code" :options="cities.map((c) => ({ value: c.code, label: c.name }))" placeholder="市…" clear-text="不选市" search-placeholder="搜索城市…" aria-label="市" :disabled="!f.prov" :invalid="touched.city && !f.city_code" data-testid="ap-city" />
           </div>
           <p class="text-xs text-muted-foreground">地址里写明了市可以不选；以地址为准。</p>
         </div>

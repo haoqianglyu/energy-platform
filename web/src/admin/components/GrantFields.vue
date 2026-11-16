@@ -5,6 +5,7 @@ import { me } from '../me.js'
 import { grantStations, grantableRoles } from '../users.js'
 import Combobox from '@/components/form/Combobox.vue'
 import DatePicker from '@/components/form/DatePicker.vue'
+import { plusMonths } from '@/components/form/dates.js'
 
 const props = defineProps({ stations: Array, roleNames: Object, exclude: Array })
 const model = defineModel({ type: Object, required: true })   // { station_id, role, expires }
@@ -14,7 +15,7 @@ watch(opts, (o) => { if (!o.some((s) => s.id === model.value.station_id)) model.
 watch(roles, (r) => { if (!r.includes(model.value.role)) model.value.role = r.includes('viewer') ? 'viewer' : r[0] || null }, { immediate: true })
 const today = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
 const stationOpts = computed(() => opts.value.map((s) => { const p = s.path || [s.name]; return { value: s.id, group: p.length > 1 ? p[0] : '', label: (p.length > 1 ? p.slice(1) : p).join(' / ') } }))
-const plus = (m) => { const d = new Date(Date.now() + 8 * 3600000); d.setUTCMonth(d.getUTCMonth() + m); return d.toISOString().slice(0, 10) }
+const plus = (m) => plusMonths(m)
 </script>
 
 <template>
