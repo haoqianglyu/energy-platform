@@ -25,11 +25,12 @@
 }
 :root[data-theme="warm"] {
   --ui-sidebar: #efeae0;
-  --ui-sidebar-foreground: #1e1c18;
+  --ui-sidebar-foreground: #2b2620;
   --ui-sidebar-primary: #10556a;
   --ui-sidebar-primary-foreground: #ffffff;
-  --ui-sidebar-accent: #e2ebe8;
-  --ui-sidebar-accent-foreground: #10556a;
+  /* 选中项：比 paper-2 深一档的暖灰褐底 + 墨褐字，图标跟字色；不用品牌青（青只留给按钮 / 链接 / 品牌标） */
+  --ui-sidebar-accent: #ddd5c6;
+  --ui-sidebar-accent-foreground: #2b2620;
   --ui-sidebar-border: #e3dccd;
   --ui-sidebar-ring: #10556a;
 }

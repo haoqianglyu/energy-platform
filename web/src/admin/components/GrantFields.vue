@@ -28,7 +28,7 @@ const plus = (m) => plusMonths(m)
       <legend class="mb-1.5">角色</legend>
       <div class="grid gap-2" :class="roles.length > 2 ? 'grid-cols-3' : 'grid-cols-2'">
         <label v-for="r in roles" :key="r" :class="['flex cursor-pointer items-center justify-center rounded-md border px-3 py-2 transition-colors has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50',
-          model.role === r ? 'border-primary bg-primary/5 font-medium text-foreground' : 'text-muted-foreground hover:bg-muted']" :data-testid="`f-role-${r}`">
+          model.role === r ? 'border-primary bg-primary/5 warm:bg-accent font-medium text-foreground' : 'text-muted-foreground hover:bg-muted']" :data-testid="`f-role-${r}`">
           <input v-model="model.role" type="radio" :value="r" class="sr-only" />{{ roleNames?.[r] || r }}
         </label>
       </div>

@@ -50,7 +50,11 @@ export const PAIRS = [
   ['destructive-ink', 'destructive-soft', 4.5, ['warm', 'dark']], ['primary', 'primary-soft', 4.5, ['warm', 'dark']],
   ['muted-foreground', 'primary-soft', 4.5, ['warm', 'dark']], ['#ffffff', 'destructive', 4.5, ['warm']], ['#ffffff', 'primary-hover', 4.5, ['warm']],
   ['info', 'card', 4.5, ['warm']], ['info', 'muted', 4.5, ['warm']],
+  // 暖色选中 / hover 底（2026-11-15 去冷色）：侧栏选中项、列表选中项都是暖灰褐底 + 墨褐字
+  ['sidebar-foreground', 'sidebar-accent', 4.5, ['warm']], ['foreground', 'accent', 4.5, ['warm']], ['foreground', 'muted', 4.5, ['warm']],
   // 非文字（WCAG 1.4.11 ≥ 3:1）。输入框 / 复选框边是控件边界，三套主题都查
+  // 侧栏选中底只靠底色区分（没有指示条），和侧栏底至少 1.2:1；未选中项的 muted 图标在 hover 底上 ≥ 3:1
+  ['sidebar-accent', 'sidebar', 1.2, ['warm']], ['muted-foreground', 'sidebar-accent', 3, ['warm']],
   ['ring', 'card', 3], ['ring', 'background', 3], ['input', 'card', 3], ['input', 'background', 3], ['input', 'muted', 3],
   // 豁免：冷浅色的状态绿 success（#2ca677）和图表序列 chart-1..5（chart-2 同为品牌绿，约 2.9:1）只查暖色 / 深色。
   // 原因：曲线和序列都配了图例、轴标签和数值行，颜色不单独承载信息（1.4.11 只要求「理解内容所必需」的图形部分 ≥ 3:1）；

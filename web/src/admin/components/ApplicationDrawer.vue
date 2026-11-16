@@ -124,7 +124,7 @@ const TYPES = [['air_compressor', '空压站'], ['chiller', '冷站']]
           <span :class="lab">站房类型 <span :class="req">*</span></span>
           <div class="grid grid-cols-2 gap-2" role="radiogroup" aria-label="站房类型">
             <button v-for="[v, t] in TYPES" :key="v" type="button" role="radio" :aria-checked="f.station_type === v" :data-testid="`ap-type-${v}`"
-              class="h-9 rounded-md border text-sm transition-colors" :class="f.station_type === v ? 'border-primary bg-primary/8 font-medium text-foreground' : 'border-input text-foreground hover:bg-accent'" @click="f.station_type = v">{{ t }}</button>
+              class="h-9 rounded-md border text-sm transition-colors" :class="f.station_type === v ? 'border-primary bg-primary/8 warm:bg-accent font-medium text-foreground' : 'border-input text-foreground hover:bg-accent'" @click="f.station_type = v">{{ t }}</button>
           </div>
         </div>
         <div class="grid gap-4 sm:grid-cols-2">

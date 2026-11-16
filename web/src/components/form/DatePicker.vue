@@ -31,7 +31,7 @@ function set(v) { model.value = v ?? ''; open.value = false }
     </PopoverTrigger>
     <PopoverContent align="start" :collision-padding="12" class="z-[80] w-auto p-0" data-slot="date-picker-content" data-testid="date-pop">
       <div v-if="shortcuts?.length" class="flex flex-wrap gap-1 border-b p-2">
-        <button v-for="s in shortcuts" :key="s.label" type="button" :class="cn('rounded-md border px-2 py-1 text-xs transition-colors hover:bg-accent', (s.value ?? '') === model && 'border-primary bg-primary/5 font-medium')" @click="set(s.value)">{{ s.label }}</button>
+        <button v-for="s in shortcuts" :key="s.label" type="button" :class="cn('rounded-md border px-2 py-1 text-xs transition-colors hover:bg-accent', (s.value ?? '') === model && 'border-primary bg-primary/5 warm:bg-accent font-medium')" @click="set(s.value)">{{ s.label }}</button>
       </div>
       <Suspense><DatePanel :model-value="model" :min="min" :max="max" @update:model-value="set" />
         <template #fallback><div class="h-[288px] w-[252px]" /></template></Suspense>

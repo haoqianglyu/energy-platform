@@ -91,7 +91,7 @@ async function doLogout() {
                                 :tabindex="iconBar ? -1 : undefined" :aria-hidden="iconBar || undefined">
               <span class="shrink-0" :class="showCurrent(g) && 'font-semibold'">{{ g.label }}</span>
               <span v-if="showCurrent(g)" class="ml-2 inline-flex min-w-0 items-center gap-1.5 font-normal" data-testid="nav-fold-current">
-                <span class="size-1.5 shrink-0 rounded-full bg-sidebar-primary" /><span class="truncate">{{ activeItem(g).title }}</span>
+                <span class="size-1.5 shrink-0 rounded-full bg-sidebar-primary warm:bg-sidebar-accent-foreground" /><span class="truncate">{{ activeItem(g).title }}</span>
               </span>
               <ChevronRight class="ml-auto shrink-0 transition-transform duration-200 group-data-[state=open]/fold:rotate-90" />
             </CollapsibleTrigger>
@@ -99,7 +99,7 @@ async function doLogout() {
           <CollapsibleContent>
             <SidebarMenu>
               <SidebarMenuItem v-for="it in g.items" :key="it.name">
-                <SidebarMenuButton as-child :is-active="activeName === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary [&>svg]:text-muted-foreground">
+                <SidebarMenuButton as-child :is-active="activeName === it.name" :tooltip="it.title" class="data-[active=true]:[&>svg]:text-sidebar-primary warm:data-[active=true]:[&>svg]:text-sidebar-accent-foreground [&>svg]:text-muted-foreground">
                   <router-link :to="it.path"><component :is="ICONS[it.icon]" /><span>{{ it.title }}</span></router-link>
                 </SidebarMenuButton>
                 <SidebarMenuBadge v-if="it.name === 'projects' && (pending || expiring)" class="gap-1 text-[11px] font-medium tabular-nums" data-testid="nav-pending"

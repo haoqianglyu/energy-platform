@@ -128,11 +128,11 @@
 :root[data-theme="warm"]{
   --font-sans:"Inter","PingFang SC","Helvetica Neue",system-ui,sans-serif;
   --page:#f4f0e8;--panel:#fbf9f4;--chart-surface:#fbf9f4;--soft:#ece6da;--line:#e3dccd;
-  --ink-1:#1e1c18;--ink-2:#4a453c;--muted:#6b6456;
+  --ink-1:#2b2620;--ink-2:#4a453c;--muted:#6b6456;
   --gridline:#e9e3d7;--axisline:#cfc6b3;--series-1:#10556a;--track:#ece6da;--meter:#b3a990;
   --st-good:#1f8f63;--st-warn:#c9631c;--st-crit:#b8322a;--st-off:#8c8579;--st-info:#5d6875;
   /* 物理量 = 类别色：压力湖青、功率黄铜；卸载段用中性参考色（不占状态色）；浪费三项：空载 = 电量、压力带 = 压力、泄漏 = 雾蓝 */
   --q-pressure:#1e94ae;--q-pressure-band:rgb(30 148 174/.09);--q-power:#957b09;--q-flow:#1e94ae;
   --unload:#8c8579;--waste-unload:#957b09;--waste-band:#1e94ae;--waste-leak:#627ac3;
-  --sel:#1e1c18;
+  --sel:#2b2620;
 }
