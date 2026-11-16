@@ -57,7 +57,7 @@ const XLSX_TEMPLATE = `${import.meta.env.BASE_URL}templates/asset-import-templat
         <Button variant="outline" :disabled="!!busy" @click="input.click()"><FileSpreadsheet />{{ file ? '重新选择文件' : '选择文件' }}</Button>
         <span v-if="file" class="min-w-0 truncate text-sm text-muted-foreground" data-testid="import-filename">{{ file.name }}</span>
         <span class="ml-auto flex items-center gap-1 text-sm text-muted-foreground"><Download class="size-4" />下载模板
-          <Button as="a" variant="link" size="sm" class="h-auto px-1 text-primary" :href="XLSX_TEMPLATE" download="设备导入模板.xlsx" data-testid="tpl-xlsx">Excel</Button>
+          <Button as="a" variant="link" size="sm" class="h-auto px-1 !text-primary" :href="XLSX_TEMPLATE" download="设备导入模板.xlsx" data-testid="tpl-xlsx">Excel</Button>
           <Button variant="link" size="sm" class="h-auto px-1 text-primary" data-testid="tpl-csv" @click="template">CSV</Button></span>
       </div>
       <p v-if="busy" class="text-sm text-muted-foreground">{{ busy }}</p>
@@ -68,9 +68,9 @@ const XLSX_TEMPLATE = `${import.meta.env.BASE_URL}templates/asset-import-templat
           共 <b class="tabular-nums">{{ report.total }}</b> 行，<b class="tabular-nums">{{ report.valid }}</b> 行可以导入<template v-if="report.errors.length">，<b class="tabular-nums text-destructive" data-testid="import-bad">{{ report.total - report.valid }}</b> 行有问题。改好文件后重新选择</template>。
         </div>
         <div v-if="report.errors.length" class="max-h-64 overflow-auto rounded-lg border">
-          <table class="w-full min-w-[34rem] text-sm" data-testid="import-errors">
-            <thead class="sticky top-0 bg-muted text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium whitespace-nowrap">文件行</th><th class="px-3 py-2 font-medium">列</th><th class="px-3 py-2 font-medium">填的是</th><th class="px-3 py-2 font-medium">问题</th></tr></thead>
-            <tbody class="divide-y"><tr v-for="(e, i) in report.errors" :key="i"><td class="px-3 py-2 tabular-nums">{{ line(e.row) }}</td><td class="px-3 py-2 whitespace-nowrap">{{ FIELD_NAME[e.field] || e.field }}</td><td class="max-w-40 truncate px-3 py-2 font-mono text-xs">{{ raw(e) || '（空）' }}</td><td class="px-3 py-2">{{ fileLineMsg(e.message, parsed?.lines) }}</td></tr></tbody>
+          <table class="w-full text-sm" data-testid="import-errors">
+            <thead class="sticky top-0 bg-muted text-left text-xs text-muted-foreground"><tr><th class="px-3 py-2 font-medium whitespace-nowrap">文件行</th><th class="px-3 py-2 font-medium">列</th><th class="hidden px-3 py-2 font-medium sm:table-cell">填的是</th><th class="px-3 py-2 font-medium">问题</th></tr></thead>
+            <tbody class="divide-y"><tr v-for="(e, i) in report.errors" :key="i"><td class="px-3 py-2 whitespace-nowrap tabular-nums">{{ line(e.row) }}</td><td class="px-3 py-2 whitespace-nowrap">{{ FIELD_NAME[e.field] || e.field }}</td><td class="hidden max-w-40 truncate px-3 py-2 font-mono text-xs sm:table-cell">{{ raw(e) || '（空）' }}</td><td class="px-3 py-2">{{ fileLineMsg(e.message, parsed?.lines) }}</td></tr></tbody>
           </table>
         </div>
       </div>
