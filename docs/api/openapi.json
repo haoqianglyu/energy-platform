@@ -2107,6 +2107,101 @@
         "title": "ChangeAgentBody",
         "type": "object"
       },
+      "ConfigDetail": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "content": {
+              "buses": [],
+              "devices": [],
+              "profiles": {},
+              "schema": 1,
+              "templates": {}
+            },
+            "created": true,
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "created_by": "张工",
+            "id": 12,
+            "note": "加 2 号机电表",
+            "seq": 3
+          }
+        ],
+        "properties": {
+          "cfg_version": {
+            "description": "内容哈希前 12 位",
+            "title": "Cfg Version",
+            "type": "string"
+          },
+          "content": {
+            "additionalProperties": true,
+            "description": "配置包全文（不可变；前端拿两版做差异）",
+            "title": "Content",
+            "type": "object"
+          },
+          "created": {
+            "default": true,
+            "description": "true = 新建；false = 内容和最新版本相同，没有新建",
+            "title": "Created",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "提交时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提交人",
+            "title": "Created By"
+          },
+          "id": {
+            "description": "版本 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "description": "说明",
+            "title": "Note",
+            "type": "string"
+          },
+          "rollback_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "回滚来源版本 id",
+            "title": "Rollback Of"
+          },
+          "seq": {
+            "description": "序号（每个网关单调递增）",
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "cfg_version",
+          "created_at",
+          "note",
+          "rollback_of",
+          "created_by",
+          "content"
+        ],
+        "title": "ConfigDetail",
+        "type": "object"
+      },
       "ConfigOut": {
         "examples": [
           {
@@ -9236,6 +9331,79 @@
           ],
           "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/configs/{seq}": {
+      "get": {
+        "description": "一个已提交版本的配置包全文（含说明、提交人）。两版差异由前端对两份 content 做。",
+        "operationId": "gateway_config_get",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "版本序号",
+            "in": "path",
+            "name": "seq",
+            "required": true,
+            "schema": {
+              "description": "版本序号",
+              "title": "Seq",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "版本不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "配置版本详情",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }

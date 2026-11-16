@@ -1,5 +1,5 @@
 <script setup>
-// 项目详情：头部 + 页签（基本信息 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
+// 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
@@ -19,6 +19,8 @@ import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
 import LicenseCard from '../components/LicenseCard.vue'
+import DeviceConfigTab from '../components/DeviceConfigTab.vue'
+import { canSeeDevcfg } from '../devcfg.js'
 import { refreshPending } from '../pending.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
@@ -28,6 +30,7 @@ import { STATUS, dot } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
 const p = ref(null), err = ref(''), tab = ref('info'), change = ref(false), users = ref(null)
+const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.projects?.scope))
 const mask = (s) => (s && s.length === 11 ? `${s.slice(0, 3)} **** ${s.slice(7)}` : s || '—')
@@ -80,6 +83,7 @@ const info = computed(() => {
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
           <TabsTrigger value="info" data-testid="tab-info">基本信息</TabsTrigger>
+          <TabsTrigger v-if="devcfg" value="devcfg" data-testid="tab-devcfg">设备配置</TabsTrigger>
           <TabsTrigger v-if="can('users')" value="users" data-testid="tab-users">账号</TabsTrigger>
           <TabsTrigger v-if="can('audit')" value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
           <TabsTrigger v-if="platform && can('projects', 'rw')" value="settings" data-testid="tab-settings">设置</TabsTrigger>
@@ -117,6 +121,8 @@ const info = computed(() => {
           </div>
           </div>
         </TabsContent>
+
+        <TabsContent v-if="devcfg" value="devcfg" class="mt-4"><DeviceConfigTab v-if="tab === 'devcfg'" :project="p" /></TabsContent>
 
         <TabsContent v-if="can('users')" value="users" class="mt-4 flex flex-col gap-2">
           <UsersTable v-if="users" :users="ulist.items" :actions="false" empty="这个项目还没有客户账号" />

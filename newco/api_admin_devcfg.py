@@ -10,6 +10,7 @@ PATCH  /api/admin/config-devices/{id}                   改名称 / 总线 / 地
 POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired）
 POST   /api/admin/config-devices/{id}/replace           原位更换（行不变、曲线连续）
 GET    /api/admin/gateways/{id}/configs                 配置版本（页码分页）
+GET    /api/admin/gateways/{id}/configs/{seq}           版本详情（配置包全文，前端做两版差异）
 POST   /api/admin/gateways/{id}/configs                 提交版本（只拼包、校验、落库；下发在第 11 段）
 
 权限：P.require_admin_scope("devices", write)；平台管理员全部、代理商管理员本代理商名下项目；客户侧一律 403（看不到连接参数和配置内容）。
@@ -144,7 +145,25 @@ def _profile(c, model_id: int, profile_id: int | None, keep: int | None = None) 
                      "ORDER BY published_at DESC NULLS LAST, id DESC LIMIT 1", (model_id,)).fetchone()
 
 
-def _check_cfg(driver: str | None, conn: dict, ov: dict, content: dict | None):
+def _reserved(params: dict | None, keys: frozenset, what: str):
+    """保留字段写时就拒（第 7 段遗留：原先只在拼包时报）。"""
+    bad = sorted(set(params or {}) & keys)
+    if bad:
+        raise ApiError(422, f"{what} params 不能含保留字段 {', '.join(bad)}", "config_invalid")
+
+
+def _compat(driver: str | None, content: dict | None):
+    """点表协议和总线驱动要匹配（如 LoRaWAN 点表不能挂 Modbus 总线），写时就拒。"""
+    if driver is None or content is None:
+        return
+    t = siteconf.transport_of(content)
+    if driver not in siteconf.TRANSPORT_BUS_DRIVERS.get(t, ()):
+        raise ApiError(422, f"点表协议 {t} 不能挂到 {driver} 总线", "config_invalid")
+
+
+def _check_cfg(driver: str | None, conn: dict, ov: dict, content: dict | None, params: dict | None = None):
+    _reserved(params, siteconf.DEVICE_RESERVED, "设备")
+    _compat(driver, content)
     errs = siteconf.check_overrides(ov, content)
     if errs:
         raise ApiError(422, "；".join(errs), "override_not_allowed")
@@ -306,6 +325,11 @@ class ConfigOut(ConfigRef):
     created: bool = _F("true = 新建；false = 内容和最新版本相同，没有新建", default=True)
 
 
+class ConfigDetail(ConfigOut):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00", "note": "加 2 号机电表", "rollback_of": None, "created_by": "张工", "created": True, "content": {"schema": 1, "buses": [], "templates": {}, "profiles": {}, "devices": []}}]})
+    content: dict[str, Any] = _F("配置包全文（不可变；前端拿两版做差异）")
+
+
 class ConfigPage(listing.Page[ConfigOut]):
     model_config = ConfigDict(json_schema_extra={"examples": [{"items": [{"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00", "note": "加 2 号机电表", "rollback_of": None, "created_by": "张工", "created": True}], "page": 1, "page_size": 20, "total": 1}]})
 
@@ -350,6 +374,7 @@ def bus_create(gateway_id: Annotated[str, Path(description="网关编号")], bod
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
                 _writable_gw(g)
+                _reserved(body.params, siteconf.BUS_RESERVED, "总线")
                 if c.execute("SELECT count(*) FROM gateway_bus WHERE gateway_id = %s", (g[0],)).fetchone()[0] >= siteconf.MAX_BUSES:
                     raise ApiError(422, f"每个网关最多 {siteconf.MAX_BUSES} 条总线", "config_invalid")
                 c.execute("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, %s, %s, %s)",
@@ -371,6 +396,7 @@ def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
                 _writable_gw(g)
+                _reserved(body.params, siteconf.BUS_RESERVED, "总线")
                 r = c.execute("UPDATE gateway_bus SET params = %s, updated_at = now() WHERE gateway_id = %s AND code = %s RETURNING id",
                               (Jsonb(body.params), g[0], code)).fetchone()
                 if not r:
@@ -487,7 +513,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     bus = _bus(c, g[0], body.bus)
                 elif body.bus is not None:
                     raise ApiError(422, "选总线要先选网关", "config_invalid")
-                _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None)
+                _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None, body.params)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
                 did = c.execute(
                     "INSERT INTO device (tenant_id, station_id, code, name, kind, model_id, gateway_id, bus_id, conn, params, overrides, "
@@ -541,7 +567,7 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
                     raise ApiError(422, "设备没接网关，不能选总线", "config_invalid")
                 prof = _profile(c, d["model_id"], body.profile_id if body.profile_id is not None else d["profile_id"], keep=d["profile_id"]) \
                     if d["model_id"] else None
-                _check_cfg(bus[1] if bus else None, conn, ov, prof[1] if prof else None)
+                _check_cfg(bus[1] if bus else None, conn, ov, prof[1] if prof else None, dparams)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)
                 c.execute("UPDATE device SET name = %s, bus_id = %s, conn = %s, params = %s, overrides = %s, profile_id = %s WHERE id = %s",
                           (name, bus[0] if bus else None, Jsonb(conn), Jsonb(dparams), Jsonb(ov), prof[0] if prof else None, device_id))
@@ -612,6 +638,8 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     prof = _profile(c, a[1], None)
                     if d["bus_id"] is not None and prof is None:
                         raise ApiError(422, "新型号没有已发布的点表，不能接在网关上", "config_invalid")
+                    if d["bus_id"] is not None:
+                        _compat(c.execute("SELECT driver FROM gateway_bus WHERE id = %s", (d["bus_id"],)).fetchone()[0], prof[1])
                     prof_id = prof[0] if prof else None
                     ov = dict(d["overrides"])
                     keys = {p["key"] for p in (prof[1] if prof else {}).get("points", [])}
@@ -663,6 +691,19 @@ def gateway_configs(gateway_id: Annotated[str, Path(description="网关编号")]
         sname = listing.parse_sort(sort, CFG_SORTS, "-seq")
         return listing.fetch_page(c, cols=CFG_COLS, from_sql=CFG_FROM, conds=["g.gateway_id = %(gid)s"], args={"gid": g[0]},
                                   keys=CFG_SORTS[sname], params=params, row=_cfg_row)
+
+
+@router.get("/api/admin/gateways/{gateway_id}/configs/{seq}", tags=[T.DEVICES], response_model=ConfigDetail, summary="配置版本详情",
+            responses=_errs((404, "版本不存在")), openapi_extra=_doc())
+def gateway_config_get(gateway_id: Annotated[str, Path(description="网关编号")], seq: Annotated[int, Path(description="版本序号")], request: Request):
+    """一个已提交版本的配置包全文（含说明、提交人）。两版差异由前端对两份 content 做。"""
+    with A.pool.connection() as c:
+        sc = _scope(c, request, False)
+        g = _gateway(c, sc, gateway_id)
+        r = c.execute(f"SELECT {CFG_COLS}, g.content FROM {CFG_FROM} WHERE g.gateway_id = %s AND g.seq = %s", (g[0], seq)).fetchone()
+        if not r:
+            raise ApiError(404, "版本不存在", "not_found")
+        return {**_cfg_row(r), "content": r[7]}
 
 
 @router.post("/api/admin/gateways/{gateway_id}/configs", status_code=201, tags=[T.DEVICES], response_model=ConfigOut, summary="提交版本",

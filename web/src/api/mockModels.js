@@ -228,3 +228,7 @@ export function modelsApi(method, p, q, body, me) {
   }
   return err(404, 'not found')
 }
+
+// 第 8 段：项目设备配置模拟要读点表
+export const modelRows = () => db.models
+export const profileRows = () => db.profiles

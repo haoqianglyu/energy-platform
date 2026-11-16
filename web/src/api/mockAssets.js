@@ -161,3 +161,6 @@ export function assetsApi(method, p, q, body, me, agents) {
   }
   return null
 }
+
+// 第 8 段：项目设备配置模拟要读写同一份设备库
+export function assetRows(agents = []) { init(agents); return db.list }

@@ -1,0 +1,127 @@
+// 二期第 8 段：项目设备配置的纯函数（页签可见性、两版差异、覆盖整理），组件和模拟共用；规则照 newco/siteconf.py。
+export const DEVICE_RESERVED = ['id', 'bus', 'template', 'byte_order', 'driver']
+export const BUS_RESERVED = ['id', 'driver']
+export const TRANSPORT_BUS = { modbus: ['modbus_tcp', 'modbus_rtu'], lorawan: ['lorawan_ug65'], miot: ['miot_plug'] }
+export const POINT_OV_KEYS = ['scale', 'range', 'interval_s', 'disabled']
+export const DRIVER = { modbus_rtu: 'Modbus RTU', modbus_tcp: 'Modbus TCP', lorawan_ug65: 'LoRaWAN（UG65）', miot_plug: '米家插座' }
+
+/** 「设备配置」页签只给平台 / 代理商侧（客户侧这组接口 403，看不到连接参数和配置内容） */
+export const canSeeDevcfg = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && (me?.caps?.devices?.access || 'none') !== 'none'
+export const canEditDevcfg = (me) => canSeeDevcfg(me) && me.caps.devices.access === 'rw'
+
+/** 配置包压平成 路径 → 值；数组里有 id 的按 id 定位（设备、总线换顺序不算变化） */
+export function flatten(o, pre = '', out = {}) {
+  if (Array.isArray(o)) {
+    const byId = o.length && o.every((x) => x && typeof x === 'object' && !Array.isArray(x) && ('id' in x || 'key' in x))
+    if (!byId) { out[pre] = JSON.stringify(o); return out }
+    for (const x of o) flatten(x, `${pre}[${x.id ?? x.key}]`, out)
+    return out
+  }
+  if (o && typeof o === 'object') { for (const [k, v] of Object.entries(o)) flatten(v, pre ? `${pre}.${k}` : k, out); if (!Object.keys(o).length && pre) out[pre] = '{}'; return out }
+  out[pre] = JSON.stringify(o)
+  return out
+}
+
+/** 设备引用的点表就地展开（照 newco/siteconf.py build_pack 的包形状）：templates[key] 是套过覆盖的点表 → devices[位号].template，
+ *  profiles[key] 是溯源（profile_id / model_id / version）→ devices[位号].profile。两个表都按设备上的 key 对齐；
+ *  有覆盖时后端把 key 分叉成 `key@位号`，不展开会整张点表 + 溯源都显示成删 + 增 */
+export function inlineTemplates(c) {
+  if (!c || typeof c !== 'object' || !Array.isArray(c.devices) || !(c.templates || c.profiles)) return c
+  const { templates = {}, profiles = {}, ...rest } = c
+  const used = new Set(c.devices.map((d) => d?.template).filter((k) => typeof k === 'string'))
+  const left = (t) => Object.fromEntries(Object.entries(t || {}).filter(([k]) => !used.has(k)))   // 没设备引用的键原样留着，不吞掉
+  const out = { ...rest, devices: c.devices.map((d) => {
+    const k = d?.template
+    if (typeof k !== 'string') return d
+    return { ...d, ...(templates[k] ? { template: templates[k] } : {}), ...(profiles[k] ? { profile: profiles[k] } : {}) }
+  }) }
+  const lt = left(c.templates), lp = left(c.profiles)
+  if (Object.keys(lt).length) out.templates = lt
+  if (Object.keys(lp).length) out.profiles = lp
+  return out
+}
+
+/** 两版差异：[{path, kind: added|removed|changed, from, to}]，按路径排序；点表行按 key 对齐，只出改了的字段 */
+export function diffConfigs(a, b) {
+  const x = flatten(inlineTemplates(a) || {}), y = flatten(inlineTemplates(b) || {}), rows = []
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) {
+    if (!(k in x)) rows.push({ path: k, kind: 'added', from: null, to: y[k] })
+    else if (!(k in y)) rows.push({ path: k, kind: 'removed', from: x[k], to: null })
+    else if (x[k] !== y[k]) rows.push({ path: k, kind: 'changed', from: x[k], to: y[k] })
+  }
+  return rows.sort((p, q) => p.path.localeCompare(q.path))
+}
+
+/** 编辑表单 → overrides：空值、和点表一致的项都去掉（覆盖只存差异）；表单没管到的原覆盖（如 range、其它 params、点表外的点）原样保留 */
+export function buildOverrides({ ct_ratio, byte_order, points }, profilePoints = [], orig = {}, { ct = true } = {}) {
+  const ov = JSON.parse(JSON.stringify(orig || {})), base = Object.fromEntries(profilePoints.map((p) => [p.key, p]))
+  const params = { ...(ov.params || {}) }
+  if (ct) { delete params.ct_ratio; if (ct_ratio !== '' && ct_ratio != null) params.ct_ratio = +ct_ratio }
+  if (Object.keys(params).length) ov.params = params; else delete ov.params
+  if (byte_order) ov.byte_order = byte_order; else delete ov.byte_order
+  const pts = { ...(ov.points || {}) }
+  for (const [k, v] of Object.entries(points || {})) {
+    const o = { ...(pts[k] || {}) }
+    delete o.scale; delete o.interval_s; delete o.disabled
+    if (v.scale !== '' && v.scale != null && +v.scale !== (base[k]?.scale ?? 1)) o.scale = +v.scale
+    if (v.interval_s !== '' && v.interval_s != null) o.interval_s = +v.interval_s
+    if (v.disabled) o.disabled = true
+    if (Object.keys(o).length) pts[k] = o; else delete pts[k]
+  }
+  if (Object.keys(pts).length) ov.points = pts; else delete ov.points
+  return ov
+}
+
+/** 只认最新一次请求：wrap(fn) 返回的函数在被更新的调用超过后，旧调用的结果 resolve 成 STALE（调用方丢弃） */
+export const STALE = Symbol('stale')
+export function latestOnly(fn) {
+  let seq = 0
+  return async (...a) => { const my = ++seq; const r = await fn(...a); return my === seq ? r : STALE }
+}
+
+/** 只有 Modbus 总线要从站地址 unit_id */
+export const isModbus = (driver) => TRANSPORT_BUS.modbus.includes(driver)
+
+/** 各总线驱动的设备地址字段（照 newco/siteconf.py DRIVER_CONN / ADDR_KEY / check_conn）：required 的缺了后端 422 */
+const UNIT = { key: 'unit_id', label: '从站地址 unit_id', placeholder: '1–247', type: 'number', required: true }
+export const CONN_FIELDS = {
+  modbus_rtu: [UNIT], modbus_tcp: [UNIT],
+  lorawan_ug65: [{ key: 'dev_eui', label: 'DevEUI', placeholder: '16 位十六进制，如 24e124128c147502', required: true }],
+  miot_plug: [{ key: 'host', label: '插座 IP / 主机名', placeholder: '如 192.168.10.31', required: true },
+    { key: 'port', label: '端口', placeholder: '选填', type: 'number' },
+    { key: 'token_env', label: 'token 环境变量名', placeholder: '选填，默认 PLUG_TOKEN' }],
+}
+export const connFields = (driver) => CONN_FIELDS[driver] || []
+const blank = (v) => v === '' || v == null || (typeof v === 'string' && !v.trim())
+/** 单个地址字段的问题（空串 = 没问题）；必填的空值也算问题 */
+export function connError(f, v) {
+  if (blank(v)) return f.required ? `${f.label}必填` : ''
+  const s = String(v).trim()
+  if (f.key === 'unit_id') return /^\d+$/.test(s) && +s >= 1 && +s <= 247 ? '' : '从站地址要是 1–247 的整数'
+  if (f.key === 'dev_eui') return /^[0-9a-fA-F]{16}$/.test(s) ? '' : 'DevEUI 要是 16 位十六进制'
+  if (f.key === 'host') return s.length <= 253 ? '' : '主机名太长'
+  if (f.key === 'port') return /^\d+$/.test(s) && +s >= 1 && +s <= 65535 ? '' : '端口要是 1–65535'
+  return ''
+}
+/** 表单值 → {字段: 问题}，只列有问题的 */
+export const connErrors = (driver, vals = {}) => Object.fromEntries(connFields(driver).map((f) => [f.key, connError(f, vals[f.key])]).filter(([, e]) => e))
+/** 表单值 → conn：数字字段转数，空的选填字段不带；原 conn 里本驱动不认的键丢掉（后端多了也 422） */
+export function buildConn(driver, vals = {}) {
+  const out = {}
+  for (const f of connFields(driver)) { const v = vals[f.key]; if (blank(v)) continue; out[f.key] = f.type === 'number' ? +v : String(v).trim() }
+  return out
+}
+
+/** CT 变比暂不参与采集换算（解码只乘 scale；点表还没有「受 CT 影响」的声明，留到采集 / 点表 schema 段）。
+ *  所以本段不让新设 CT：只有已经覆盖过 ct_ratio 的设备显示只读值，允许清除，保存时原样保留。 */
+export const CT_NOTE = '暂未参与采集换算'
+export const hasCt = (dev) => dev?.overrides?.params?.ct_ratio != null
+
+/** SN 反查：SN / 资产编码精确匹配（不分大小写）；没有精确的就把包含匹配的结果当候选 */
+export function matchSn(rows, k) {
+  const t = String(k || '').trim().toLowerCase()
+  const exact = rows.filter((x) => [x.sn, x.asset_code].some((v) => String(v || '').toLowerCase() === t))
+  return exact.length === 1 ? { hit: exact[0], candidates: [] } : { hit: null, candidates: exact.length ? exact : rows }
+}
+
+export const ovCount = (ov) => Object.keys(ov?.points || {}).length + Object.keys(ov?.params || {}).length + (ov?.byte_order ? 1 : 0)

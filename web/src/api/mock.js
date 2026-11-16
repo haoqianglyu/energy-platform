@@ -1,6 +1,7 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
 import { assetsApi } from './mockAssets.js'
+import { devcfgApi } from './mockDevcfg.js'
 import { mockList, MockListError } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
@@ -499,6 +500,10 @@ export function mockAdmin(method, path, body, me) {
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
   { const r = assetsApi(method, p, q, body, me, adminDb.agents); if (r) return r }
+  { const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean)), plat = me?.caps?.devices?.scope === 'platform'
+    const r = devcfgApi(method, p, q, body, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id),
+      gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid), agentOf: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, agents: adminDb.agents })
+    if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
