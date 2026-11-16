@@ -5,6 +5,7 @@
 
 export const NAV_GROUPS = [
   { label: '运营', items: [
+    { name: 'overview', path: '/overview', title: '运营概览', icon: 'gauge', cap: 'overview', desc: '待处理事项与近 30 天运行趋势。' },
     { name: 'agents', path: '/agents', title: '代理商', icon: 'building', cap: 'agents', desc: '管理代理商及其名下项目与账号。', action: '新建代理商' },
     { name: 'projects', path: '/projects', title: '项目', icon: 'folder', cap: 'projects', desc: '项目报备、审核与归属。', action: '报备项目' },
     { name: 'users', path: '/users', title: '用户与权限', icon: 'users', cap: 'users', desc: '账号、角色与可见范围。', action: '新建账号' },

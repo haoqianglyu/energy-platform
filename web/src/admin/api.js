@@ -44,6 +44,7 @@ export const api = {
   resetPassword: (uid, confirm, password) => req('POST', `/admin/users/${uid}/reset-password`, { confirm, password }),
   devices: (params = {}) => req('GET', `/admin/devices?${qs(params)}`).then((r) => r.devices),
   gateways: (params = {}) => req('GET', `/admin/gateways?${qs(params)}`),
+  overview: () => req('GET', '/admin/overview'),
   setRetention: (id, days, confirm) => req('PATCH', `/admin/projects/${id}/retention`, { days, confirm }),
   stations: () => req('GET', '/stations').then((r) => r.stations || []),
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`).then((r) => r.applications),

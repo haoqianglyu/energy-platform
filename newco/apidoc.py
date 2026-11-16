@@ -34,6 +34,7 @@ _TAGS: dict[str, tuple[str, str]] = {
     "TWIN":      ("数字孪生", "孪生布局与实时数据"),
     "AI":        ("AI 巡检与运行记录", "AI 巡检结果、日报、反馈，以及设备运行记录"),
     "ADMIN_ME":  ("本人与能力", "当前账号在管理平台的角色与能力"),
+    "ADMIN_OVERVIEW": ("运营概览", "管理平台首页：待办汇总、告警 / 网关在线率趋势、年费与项目状态"),
     "AGENTS":    ("代理商", "代理商档案、启停、名下站点与代理商账号"),
     "USERS":     ("账号与授权", "账号、授权、启停、重置密码，以及站点访问名单"),
     "APPS":      ("项目报备", "代理商提交项目报备与平台审核"),
@@ -53,7 +54,7 @@ AUDIENCES = ("internal", "integrator")
 TAG_GROUPS: list[dict] = [
     {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.AI],
      "audiences": ["internal"]},
-    {"name": "管理平台", "tags": [T.ADMIN_ME, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.AUDIT, T.SETTINGS],
+    {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.AUDIT, T.SETTINGS],
      "audiences": ["internal"]},
     {"name": "开放接口（预留）", "tags": [], "audiences": ["internal", "integrator"]},
 ]

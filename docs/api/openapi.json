@@ -674,6 +674,416 @@
         "title": "LoginBody",
         "type": "object"
       },
+      "OvAlarmDay": {
+        "properties": {
+          "critical": {
+            "description": "当天开始的严重告警数",
+            "title": "Critical",
+            "type": "integer"
+          },
+          "date": {
+            "description": "日期（北京时间，YYYY-MM-DD）",
+            "title": "Date",
+            "type": "string"
+          },
+          "info": {
+            "description": "当天开始的提示数",
+            "title": "Info",
+            "type": "integer"
+          },
+          "warning": {
+            "description": "当天开始的警告数",
+            "title": "Warning",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "critical",
+          "warning",
+          "info"
+        ],
+        "title": "OvAlarmDay",
+        "type": "object"
+      },
+      "OvAlarms": {
+        "properties": {
+          "days": {
+            "description": "逐日按级别计数，30 天，没有告警的日子补 0",
+            "items": {
+              "$ref": "#/components/schemas/OvAlarmDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "from": {
+            "description": "统计起始日（含，北京时间）",
+            "title": "From",
+            "type": "string"
+          },
+          "to": {
+            "description": "统计截止日（含，今天）",
+            "title": "To",
+            "type": "string"
+          },
+          "top": {
+            "description": "30 天内告警最多的项目，最多 5 个，按条数降序",
+            "items": {
+              "$ref": "#/components/schemas/OvStationCount"
+            },
+            "title": "Top",
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "days",
+          "top"
+        ],
+        "title": "OvAlarms",
+        "type": "object"
+      },
+      "OvGatewayDay": {
+        "properties": {
+          "date": {
+            "description": "日期（北京时间，YYYY-MM-DD）",
+            "title": "Date",
+            "type": "string"
+          },
+          "online_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "在线率 0–1：有上报的「网关 × 小时」数 / (网关数 × 当天已过小时数)，由 ingest_batch 重建；没有网关为 null",
+            "title": "Online Rate"
+          }
+        },
+        "required": [
+          "date",
+          "online_rate"
+        ],
+        "title": "OvGatewayDay",
+        "type": "object"
+      },
+      "OvGateways": {
+        "properties": {
+          "days": {
+            "description": "最近 7 天逐日在线率（不含接入中的网关）",
+            "items": {
+              "$ref": "#/components/schemas/OvGatewayDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "offline": {
+            "description": "当前离线网关数",
+            "title": "Offline",
+            "type": "integer"
+          },
+          "total": {
+            "description": "范围内网关总数（含接入中）",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "offline",
+          "total"
+        ],
+        "title": "OvGateways",
+        "type": "object"
+      },
+      "OvLicenseItem": {
+        "properties": {
+          "code": {
+            "description": "站码",
+            "title": "Code",
+            "type": "string"
+          },
+          "days_left": {
+            "description": "剩余天数（0 = 今天到期）",
+            "title": "Days Left",
+            "type": "integer"
+          },
+          "expires_at": {
+            "description": "到期日（YYYY-MM-DD）",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "name": {
+            "description": "项目名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "station_id",
+          "code",
+          "name",
+          "expires_at",
+          "days_left"
+        ],
+        "title": "OvLicenseItem",
+        "type": "object"
+      },
+      "OvLicenses": {
+        "properties": {
+          "expiring": {
+            "description": "30 天内到期（expiring）的项目数",
+            "title": "Expiring",
+            "type": "integer"
+          },
+          "grace": {
+            "description": "宽限期（过期 1–15 天，grace）的项目数",
+            "title": "Grace",
+            "type": "integer"
+          },
+          "soonest": {
+            "description": "尚未过期、最快到期的项目，最多 5 个，按剩余天数升序",
+            "items": {
+              "$ref": "#/components/schemas/OvLicenseItem"
+            },
+            "title": "Soonest",
+            "type": "array"
+          },
+          "suspended": {
+            "description": "已停用（suspended）的项目数",
+            "title": "Suspended",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expiring",
+          "grace",
+          "suspended",
+          "soonest"
+        ],
+        "title": "OvLicenses",
+        "type": "object"
+      },
+      "OvProjects": {
+        "properties": {
+          "by_status": {
+            "description": "按状态计数，固定三行（pending / online / offline），没有为 0",
+            "items": {
+              "$ref": "#/components/schemas/OvStatusCount"
+            },
+            "title": "By Status",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by_status"
+        ],
+        "title": "OvProjects",
+        "type": "object"
+      },
+      "OvStationCount": {
+        "properties": {
+          "code": {
+            "description": "站码",
+            "title": "Code",
+            "type": "string"
+          },
+          "count": {
+            "description": "30 天内告警条数",
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "项目名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "station_id",
+          "code",
+          "name",
+          "count"
+        ],
+        "title": "OvStationCount",
+        "type": "object"
+      },
+      "OvStatusCount": {
+        "properties": {
+          "count": {
+            "description": "项目数",
+            "title": "Count",
+            "type": "integer"
+          },
+          "status": {
+            "description": "项目状态：pending（接入中）| online（运行）| offline（离线），同 GET /api/admin/projects?status=",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "count"
+        ],
+        "title": "OvStatusCount",
+        "type": "object"
+      },
+      "OvSummary": {
+        "properties": {
+          "alarms_critical_active": {
+            "description": "严重级别且未恢复（ended_at 为空）的告警数",
+            "title": "Alarms Critical Active",
+            "type": "integer"
+          },
+          "applications_pending": {
+            "description": "待审报备数（平台 = 全部在审；代理商 = 本代理商提交的在审报备）",
+            "title": "Applications Pending",
+            "type": "integer"
+          },
+          "gateways_offline": {
+            "description": "离线网关数，口径同 GET /api/admin/gateways?status=offline",
+            "title": "Gateways Offline",
+            "type": "integer"
+          },
+          "licenses_expiring_30d": {
+            "description": "年费 30 天内到期的项目数（许可状态 expiring）",
+            "title": "Licenses Expiring 30D",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "applications_pending",
+          "gateways_offline",
+          "licenses_expiring_30d",
+          "alarms_critical_active"
+        ],
+        "title": "OvSummary",
+        "type": "object"
+      },
+      "OverviewOut": {
+        "examples": [
+          {
+            "alarms": {
+              "days": [
+                {
+                  "critical": 1,
+                  "date": "2026-11-15",
+                  "info": 2,
+                  "warning": 4
+                }
+              ],
+              "from": "2026-10-17",
+              "to": "2026-11-15",
+              "top": [
+                {
+                  "code": "st-demo-1",
+                  "count": 12,
+                  "name": "演示空压站",
+                  "station_id": 1
+                }
+              ]
+            },
+            "gateways": {
+              "days": [
+                {
+                  "date": "2026-11-15",
+                  "online_rate": 0.9831
+                }
+              ],
+              "offline": 1,
+              "total": 6
+            },
+            "generated_at": "2026-11-15T10:00:00+08:00",
+            "licenses": {
+              "expiring": 3,
+              "grace": 1,
+              "soonest": [
+                {
+                  "code": "st-demo-1",
+                  "days_left": 15,
+                  "expires_at": "2026-11-30",
+                  "name": "演示空压站",
+                  "station_id": 1
+                }
+              ],
+              "suspended": 0
+            },
+            "projects": {
+              "by_status": [
+                {
+                  "count": 1,
+                  "status": "pending"
+                },
+                {
+                  "count": 4,
+                  "status": "online"
+                },
+                {
+                  "count": 1,
+                  "status": "offline"
+                }
+              ]
+            },
+            "summary": {
+              "alarms_critical_active": 1,
+              "applications_pending": 2,
+              "gateways_offline": 1,
+              "licenses_expiring_30d": 3
+            }
+          }
+        ],
+        "properties": {
+          "alarms": {
+            "$ref": "#/components/schemas/OvAlarms",
+            "description": "告警 30 天趋势与 Top 5 项目"
+          },
+          "gateways": {
+            "$ref": "#/components/schemas/OvGateways",
+            "description": "网关 7 天在线率与当前离线数"
+          },
+          "generated_at": {
+            "description": "生成时间（ISO 8601，北京时间）",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "licenses": {
+            "$ref": "#/components/schemas/OvLicenses",
+            "description": "年费许可：三类计数 + 最快到期 5 个"
+          },
+          "projects": {
+            "$ref": "#/components/schemas/OvProjects",
+            "description": "项目状态分布"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/OvSummary",
+            "description": "顶部一行待办汇总"
+          }
+        },
+        "required": [
+          "generated_at",
+          "summary",
+          "alarms",
+          "gateways",
+          "licenses",
+          "projects"
+        ],
+        "title": "OverviewOut",
+        "type": "object"
+      },
       "PasswordBody": {
         "properties": {
           "new_password": {
@@ -2378,6 +2788,45 @@
         "tags": [
           "设备与网关"
         ]
+      }
+    },
+    "/api/admin/overview": {
+      "get": {
+        "description": "管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）\n与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；\n年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，代理商管理员只看本代理商名下项目。\n口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。",
+        "operationId": "admin_overview",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OverviewOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "当前账号没有「运营概览」能力（客户侧四个角色）"
+          }
+        },
+        "summary": "运营概览",
+        "tags": [
+          "运营概览"
+        ],
+        "x-permission": {
+          "feature": "overview",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/projects": {
@@ -4696,6 +5145,10 @@
       "name": "本人与能力"
     },
     {
+      "description": "管理平台首页：待办汇总、告警 / 网关在线率趋势、年费与项目状态",
+      "name": "运营概览"
+    },
+    {
       "description": "代理商档案、启停、名下站点与代理商账号",
       "name": "代理商"
     },
@@ -4746,6 +5199,7 @@
       "name": "管理平台",
       "tags": [
         "本人与能力",
+        "运营概览",
         "代理商",
         "账号与授权",
         "项目报备",

@@ -2,7 +2,7 @@
 // 网关状态（第 15 段）：在线 / 离线 / 接入中 + 最后上报时间，只读。在线口径同后端 api._gateway_ages（stale_s 秒内有上报）。
 // 不出网关的连接参数和配置（§1.3 细则 6）；一期没有远程控制，没有重启 / 下发之类的按钮。
 import { ref, reactive, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { Search, X, RotateCw } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
@@ -19,6 +19,8 @@ import { useListDrawer } from '../drawer.js'
 const router = useRouter()
 const data = ref(null), loadErr = ref(''), q = ref(''), busy = ref(false), now = ref(Date.now()), st = ref('')
 const fProj = reactive(new Set())
+const route = useRoute()
+if (['offline', 'online', 'pending'].includes(route.query.status)) st.value = route.query.status   // 运营概览跳过来：?status=offline
 async function load() {
   busy.value = true
   try { data.value = await api.gateways(); offline.value = data.value.counts.offline; now.value = Date.now(); loadErr.value = '' }

@@ -25,10 +25,12 @@ echarts.use([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, Mark
 const route = useRoute()
 const STATUS = [['active', '当前'], ['unacked', '未确认'], ['history', '历史'], ['all', '全部']]
 const SINCE = [['1', '今天'], ['7', '近 7 天'], ['30', '近 30 天']]
-const status = ref('active')
-const scope = ref('current')          // current = 页头所选站；all = 全部可见站
-const sevs = ref([])
-const since = ref('7')
+// 管理平台运营概览跳过来带 ?status=all&since=30&severity=critical&scope=all（station 由 store.js 处理）
+const Q = route.query
+const status = ref(['active', 'unacked', 'history', 'all'].includes(Q.status) ? Q.status : 'active')
+const scope = ref(Q.scope === 'all' ? 'all' : 'current')          // current = 页头所选站；all = 全部可见站
+const sevs = ref(String(Q.severity || '').split(',').filter((v) => ['critical', 'warning', 'info'].includes(v)))
+const since = ref(['1', '7', '30'].includes(Q.since) ? Q.since : '7')
 const data = ref(null)
 const err = ref('')
 const selId = ref(route.query.id ? String(route.query.id) : null)

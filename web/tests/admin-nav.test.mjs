@@ -7,17 +7,17 @@ const titles = (m) => visibleGroups(m).flatMap((g) => g.items.map((i) => i.title
 const writable = (m) => NAV.filter((i) => can(m, i.cap, 'rw')).map((i) => i.title)
 
 // 计划 §1.3 矩阵：六个角色各一条（菜单、落地页、可写菜单、侧栏顶部的角色与范围）
-test('平台管理员：全部菜单，落地代理商', () => {
+test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
   assert.deepEqual(titles(m), NAV.map((i) => i.title))
-  assert.equal(homePath(m), '/agents')
+  assert.equal(homePath(m), '/overview')
   assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '平台设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
 test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备 / 网关 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['代理商', '项目', '用户与权限', '设备台账', '网关状态', '操作日志'])
-  assert.equal(homePath(m), '/agents')
+  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '操作日志'])
+  assert.equal(homePath(m), '/overview')
   assert.deepEqual(writable(m), ['项目', '用户与权限'])
   assert.equal(scopeLabel(m), '示例代理商（无锡）')
 })

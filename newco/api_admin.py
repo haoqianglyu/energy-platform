@@ -1,6 +1,7 @@
 """管理平台接口（第 5 段：代理商 + 操作审计）。名词：agent = 代理商（agent 表 / agent_admin），不是 AI 巡检。
 
 GET    /api/admin/me                           当前用户在管理平台的能力：caps[功能] = {access: rw | ro | none, scope}（前端菜单只认它）
+GET    /api/admin/overview                     运营概览（管理平台首页）：待办汇总 + 告警 / 网关 / 年费 / 项目状态；平台全部，代理商本代理商
 GET    /api/admin/agents                       代理商列表（档案字段 + 项目数 + 账号数）；平台管理员看全部，代理商管理员只看自己
 GET    /api/admin/agents/{id}                  代理商详情 + 名下项目（站）+ 代理商管理员账号
 POST   /api/admin/agents                       新建（平台管理员）
@@ -48,7 +49,7 @@ import re
 from datetime import date, datetime
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from .apidoc import T
+from .apidoc import T, perm
 from .errors import ApiError
 from fastapi.responses import JSONResponse, Response
 from psycopg import errors as pg_errors
@@ -1421,6 +1422,21 @@ def devices_list(request: Request, station_id: int | None = Query(None), kind: s
                          "points": r[11], "last_data_at": _iso(r[12])} for r in rows]}
 
 
+def _gateway_rows(c, cond: list, args: list) -> list[dict]:
+    """网关状态（列表与运营概览共用）。在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S；
+    站还没有已接通的测点 = 接入中。"""
+    rows = c.execute(
+        f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, {A.PENDING_SQL}, lb.t, extract(epoch FROM now() - lb.t), "
+        "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id) "
+        "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
+        "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
+        "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
+    rows.sort(key=lambda r: (A.station_sort_key(r[3], r[2]), r[0]))
+    return [{"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]}, "tenant_name": r[5],
+             "status": "pending" if r[6] else ("online" if r[8] is not None and r[8] < A.monitor.STALE_MIN_S else "offline"),
+             "last_seen_at": _iso(r[7]), "devices": r[9]} for r in rows]
+
+
 @router.get("/api/admin/gateways", tags=[T.DEVICES])
 def gateways_list(request: Request, station_id: int | None = Query(None),
                   status: str | None = Query(None, description="online | offline | pending")):
@@ -1428,17 +1444,7 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
         sc = authz.principal(c, request).require_admin_scope("gateways")
         cond, args = [], []
         _scoped(sc, cond, args, station_id)
-        # 在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S；站还没有已接通的测点 = 接入中
-        rows = c.execute(
-            f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, {A.PENDING_SQL}, lb.t, extract(epoch FROM now() - lb.t), "
-            "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id) "
-            "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
-            "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
-            "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
-    rows.sort(key=lambda r: (A.station_sort_key(r[3], r[2]), r[0]))
-    out = [{"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]}, "tenant_name": r[5],
-            "status": "pending" if r[6] else ("online" if r[8] is not None and r[8] < A.monitor.STALE_MIN_S else "offline"),
-            "last_seen_at": _iso(r[7]), "devices": r[9]} for r in rows]
+        out = _gateway_rows(c, cond, args)
     counts = {k: sum(1 for g in out if g["status"] == k) for k in ("online", "offline", "pending")}
     if status:
         out = [g for g in out if g["status"] == status]
@@ -1470,3 +1476,164 @@ def project_retention(station_id: int, body: RetentionBody, request: Request):
                       {"station_code": r[0], "tenant_id": r[1], "from_days": r[2], "to_days": body.days},
                       station_id=station_id, tenant_id=r[1], agent_id=r[3], principal=P)
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)
+
+
+# =====================================================================
+# 运营概览（管理平台首页；能力表 overview：平台管理员全平台、代理商管理员本代理商名下项目；客户侧无）
+# =====================================================================
+def _F(desc: str, **kw):
+    return Field(description=desc, **kw)
+
+
+class OvSummary(BaseModel):
+    applications_pending: int = _F("待审报备数（平台 = 全部在审；代理商 = 本代理商提交的在审报备）")
+    gateways_offline: int = _F("离线网关数，口径同 GET /api/admin/gateways?status=offline")
+    licenses_expiring_30d: int = _F("年费 30 天内到期的项目数（许可状态 expiring）")
+    alarms_critical_active: int = _F("严重级别且未恢复（ended_at 为空）的告警数")
+
+
+class OvAlarmDay(BaseModel):
+    date: str = _F("日期（北京时间，YYYY-MM-DD）")
+    critical: int = _F("当天开始的严重告警数")
+    warning: int = _F("当天开始的警告数")
+    info: int = _F("当天开始的提示数")
+
+
+class OvStationCount(BaseModel):
+    station_id: int = _F("项目（站）id")
+    code: str = _F("站码")
+    name: str = _F("项目名称")
+    count: int = _F("30 天内告警条数")
+
+
+class OvAlarms(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+    from_: str = Field(alias="from", description="统计起始日（含，北京时间）")
+    to: str = _F("统计截止日（含，今天）")
+    days: list[OvAlarmDay] = _F("逐日按级别计数，30 天，没有告警的日子补 0")
+    top: list[OvStationCount] = _F("30 天内告警最多的项目，最多 5 个，按条数降序")
+
+
+class OvGatewayDay(BaseModel):
+    date: str = _F("日期（北京时间，YYYY-MM-DD）")
+    online_rate: float | None = _F("在线率 0–1：有上报的「网关 × 小时」数 / (网关数 × 当天已过小时数)，由 ingest_batch 重建；没有网关为 null")
+
+
+class OvGateways(BaseModel):
+    days: list[OvGatewayDay] = _F("最近 7 天逐日在线率（不含接入中的网关）")
+    offline: int = _F("当前离线网关数")
+    total: int = _F("范围内网关总数（含接入中）")
+
+
+class OvLicenseItem(BaseModel):
+    station_id: int = _F("项目（站）id")
+    code: str = _F("站码")
+    name: str = _F("项目名称")
+    expires_at: str = _F("到期日（YYYY-MM-DD）")
+    days_left: int = _F("剩余天数（0 = 今天到期）")
+
+
+class OvLicenses(BaseModel):
+    expiring: int = _F("30 天内到期（expiring）的项目数")
+    grace: int = _F("宽限期（过期 1–15 天，grace）的项目数")
+    suspended: int = _F("已停用（suspended）的项目数")
+    soonest: list[OvLicenseItem] = _F("尚未过期、最快到期的项目，最多 5 个，按剩余天数升序")
+
+
+class OvStatusCount(BaseModel):
+    status: str = _F("项目状态：pending（接入中）| online（运行）| offline（离线），同 GET /api/admin/projects?status=")
+    count: int = _F("项目数")
+
+
+class OvProjects(BaseModel):
+    by_status: list[OvStatusCount] = _F("按状态计数，固定三行（pending / online / offline），没有为 0")
+
+
+_OV_EXAMPLE = {
+    "generated_at": "2026-11-15T10:00:00+08:00",
+    "summary": {"applications_pending": 2, "gateways_offline": 1, "licenses_expiring_30d": 3, "alarms_critical_active": 1},
+    "alarms": {"from": "2026-10-17", "to": "2026-11-15",
+               "days": [{"date": "2026-11-15", "critical": 1, "warning": 4, "info": 2}],
+               "top": [{"station_id": 1, "code": "st-demo-1", "name": "演示空压站", "count": 12}]},
+    "gateways": {"days": [{"date": "2026-11-15", "online_rate": 0.9831}], "offline": 1, "total": 6},
+    "licenses": {"expiring": 3, "grace": 1, "suspended": 0,
+                 "soonest": [{"station_id": 1, "code": "st-demo-1", "name": "演示空压站", "expires_at": "2026-11-30", "days_left": 15}]},
+    "projects": {"by_status": [{"status": "pending", "count": 1}, {"status": "online", "count": 4}, {"status": "offline", "count": 1}]},
+}
+
+
+class OverviewOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [_OV_EXAMPLE]})
+    generated_at: str = _F("生成时间（ISO 8601，北京时间）")
+    summary: OvSummary = _F("顶部一行待办汇总")
+    alarms: OvAlarms = _F("告警 30 天趋势与 Top 5 项目")
+    gateways: OvGateways = _F("网关 7 天在线率与当前离线数")
+    licenses: OvLicenses = _F("年费许可：三类计数 + 最快到期 5 个")
+    projects: OvProjects = _F("项目状态分布")
+
+
+_OV_ERRORS = {401: {"description": "未登录或会话过期"},
+              403: {"description": "当前账号没有「运营概览」能力（客户侧四个角色）"}}
+
+
+@router.get("/api/admin/overview", tags=[T.ADMIN_OVERVIEW], response_model=OverviewOut, response_model_by_alias=True,
+            summary="运营概览", responses=_OV_ERRORS,
+            openapi_extra={**perm.admin("overview"), "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+def admin_overview(request: Request):
+    """管理平台首页数据，一次返回五块：顶部待办汇总；告警 30 天逐日按级别计数（直接聚合 alarm 表，按北京时间切天）
+    与告警最多的 5 个项目；网关最近 7 天在线率（由 ingest_batch 按「网关 × 小时」重建）与当前离线数；
+    年费许可三类计数与最快到期 5 个；项目状态分布。平台管理员看全平台，代理商管理员只看本代理商名下项目。
+    口径与各列表页的筛选一致：项目状态同 `/api/admin/projects?status=`，许可状态同 `?license_state=`，离线同 `/api/admin/gateways?status=offline`。"""
+    from . import overview as ov
+    now = datetime.now(ov.TZ)
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("overview")
+        sids = None if sc.station_ids is None else list(sc.station_ids)
+        st_cond, st_args = (["s.id = ANY(%s)"], [sids]) if sids is not None else ([], [])
+        al_where = "" if sids is None else " AND a.station_id = ANY(%(sids)s)"
+
+        days30 = ov.day_range(now.date(), ov.ALARM_DAYS)
+        q = {"d0": days30[0], "sids": sids}
+        t0 = "(%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Shanghai'"
+        daily = c.execute(f"SELECT (a.started_at AT TIME ZONE 'Asia/Shanghai')::date, a.severity, count(*) FROM alarm a "
+                          f"WHERE a.started_at >= {t0}{al_where} GROUP BY 1, 2", q).fetchall()
+        top = c.execute(f"SELECT s.id, s.code, s.name, count(*) FROM alarm a JOIN station s ON s.id = a.station_id "
+                        f"WHERE a.started_at >= {t0}{al_where} GROUP BY s.id, s.code, s.name "
+                        f"ORDER BY count(*) DESC, s.id LIMIT {ov.TOP_N}", q).fetchall()
+        crit = c.execute(f"SELECT count(*) FROM alarm a WHERE a.severity = 'critical' AND a.ended_at IS NULL{al_where}",
+                         q).fetchone()[0]
+
+        if sc.kind == "platform":
+            pend = c.execute("SELECT count(*) FROM project_application WHERE status = 'pending'").fetchone()[0]
+        else:
+            pend = c.execute("SELECT count(*) FROM project_application WHERE status = 'pending' AND agent_id = ANY(%s)",
+                             (list(sc.agent_ids),)).fetchone()[0]
+
+        gws = _gateway_rows(c, list(st_cond), list(st_args))
+        live = [g["id"] for g in gws if g["status"] != "pending"]
+        days7 = ov.day_range(now.date(), ov.GATEWAY_DAYS)
+        hours = dict(c.execute(
+            "SELECT (h AT TIME ZONE 'Asia/Shanghai')::date, count(*) FROM (SELECT DISTINCT b.gateway_id, "
+            "date_trunc('hour', b.ts_recv) AS h FROM ingest_batch b WHERE b.gateway_id = ANY(%(g)s) "
+            "AND b.ts_recv >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Shanghai') x GROUP BY 1",
+            {"g": live, "d0": days7[0]}).fetchall()) if live else {}
+
+        rows = c.execute(PROJECT_SQL + ("WHERE " + " AND ".join(st_cond) if st_cond else ""), st_args).fetchall()
+    projects = [(r, _project_json(r, sc)) for r in rows]
+    lic_count = {k: sum(1 for _, p in projects if p["license"]["state"] == k) for k in ("expiring", "grace", "suspended")}
+    upcoming = sorted(((p["license"]["days_left"], r[0], r[1], r[2], p["license"]["ends_on"]) for r, p in projects
+                       if p["license"]["days_left"] is not None and p["license"]["days_left"] >= 0), key=lambda x: (x[0], x[1]))
+    return {
+        "generated_at": now.isoformat(timespec="seconds"),
+        "summary": {"applications_pending": pend, "gateways_offline": sum(1 for g in gws if g["status"] == "offline"),
+                    "licenses_expiring_30d": lic_count["expiring"], "alarms_critical_active": crit},
+        "alarms": {"from": days30[0].isoformat(), "to": days30[-1].isoformat(), "days": ov.zero_fill_alarms(days30, daily),
+                   "top": [{"station_id": r[0], "code": r[1], "name": r[2], "count": r[3]} for r in top]},
+        "gateways": {"days": ov.online_rates(days7, hours, len(live), now),
+                     "offline": sum(1 for g in gws if g["status"] == "offline"), "total": len(gws)},
+        "licenses": {**lic_count, "soonest": [{"station_id": sid, "code": code, "name": name, "expires_at": end, "days_left": dl}
+                                              for dl, sid, code, name, end in upcoming[:ov.TOP_N]]},
+        "projects": {"by_status": [{"status": k, "count": sum(1 for _, p in projects if p["status"] == k)}
+                                   for k in ("pending", "online", "offline")]},
+    }

@@ -533,6 +533,7 @@ class Worker:
         self.cache = SlotCache()
         self.last_true: dict[tuple[str, str], dict] = {}
         self.first_true: dict[tuple[str, str], dict] = {}
+        self.snap_day = None   # 运营概览每日快照：本进程已写过的那天（北京时间）
         self.thread = threading.Thread(target=self.run, name="diag", daemon=True)
 
     def start(self):
@@ -603,9 +604,23 @@ class Worker:
             except Exception:  # noqa: BLE001
                 log.exception("alarms %s/%s failed", *st)
 
+    def run_snapshot(self):
+        """运营概览每日快照（newco/overview.py）：每小时检查一次，每天第一次检查时写当天（重启后重写 = 覆盖，结果相同）。"""
+        if self.fixed is not None:   # 测试用的固定站点模式不写快照
+            return
+        from . import overview
+        day = overview.today()
+        if self.snap_day == day:
+            return
+        with self.pool.connection() as c:
+            n = overview.write_snapshot(c, day)
+        self.snap_day = day
+        log.info("overview snapshot %s: %d stations", day, n)
+
     def run(self):
         # 先算诊断（告警里的加卸载频繁/压力带要用它），再评估告警
-        jobs = [[0.0, self.run_diag, self.cfg["interval_s"]], [0.0, self.run_alarms, self.rules["eval_interval_s"]]]
+        jobs = [[0.0, self.run_diag, self.cfg["interval_s"]], [0.0, self.run_alarms, self.rules["eval_interval_s"]],
+                [0.0, self.run_snapshot, 3600]]
         while not self.stop.is_set():
             for job in jobs:
                 due, fn, every = job

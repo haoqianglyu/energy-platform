@@ -23,6 +23,7 @@ CUSTOMER_ROLES = frozenset({"tenant_admin", "site_manager", "operator", "viewer"
 # 范围（kind）不在表里，由角色决定：platform_admin = 全部；agent_admin = 本代理商；tenant_admin = 本租户；其余 = 本项目。
 _ALL_RO = {r: "ro" for r in ROLE_ORDER}
 ADMIN_CAPS: dict[str, dict[str, str]] = {
+    "overview": {"platform_admin": "ro", "agent_admin": "ro"},                    # 运营概览：两种管理角色的落地页；客户侧无
     "agents":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 代理商：agent_admin 只有自己的档案页
     "projects": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},          # 项目（审核 / 换代理商仍只给平台）
     "users":    {"platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw"},  # 客户侧受限，见细则 2
