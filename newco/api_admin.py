@@ -1297,7 +1297,9 @@ def applications_list(request: Request, status: str | None = Query(None, descrip
         res = listing.fetch_page(c, cols="p.id", from_sql="project_application p", conds=[*base, *filt.values()], args=args,
                                  keys=APP_SORTS[sname], params=params, row=lambda r: r[0])
         pid = res["items"]
-        rows = {r[0]: _app_json(r, sc.kind == "platform") for r in c.execute(APP_SQL + "WHERE p.id = ANY(%s)", (pid,))} if pid else {}
+        # 补全行时重新套上可见范围（同 P4 设备库）：两次查询之间项目换了代理商，报备单跟着转走，不能再给原代理商看
+        rows = {r[0]: _app_json(r, sc.kind == "platform")
+                for r in c.execute(APP_SQL + listing._where(["p.id = ANY(%(ids)s)", *base]), {**args, "ids": pid})} if pid else {}
         res["items"] = [rows[i] for i in pid if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql="project_application p", base=base, filters=filt,

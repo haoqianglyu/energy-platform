@@ -70,3 +70,19 @@ test('侧栏待审核角标读 total（page_size=1）', async () => {
   expect(api.applications).toHaveBeenCalledWith({ status: 'pending', page_size: 1 })
   expect(pending.value).toBe(7)
 })
+
+test('账号列表：旧搜索的响应晚到，不覆盖新搜索的「全部」计数（只认最后一次请求）', async () => {
+  const { w } = await setup('/users')
+  const late = []
+  api.users = vi.fn((p) => new Promise((res) => {
+    const r = { ...pageOf(US, p, { facets: { role: { viewer: 1 } }, total_all: p.q === 'old' ? 99 : 3 }), role_names: { viewer: '巡查员' } }
+    if (p.q === 'old') late.push(() => res(r)); else res(r)
+  }))
+  const input = w.find('input[aria-label="搜索账号"]')
+  await input.setValue('old'); await new Promise((r) => setTimeout(r, 350)); await settle()
+  await input.setValue('new'); await new Promise((r) => setTimeout(r, 350)); await settle()
+  expect(api.users.mock.calls.map(([p]) => p.q)).toEqual(['old', 'new'])
+  late.forEach((f) => f()); await settle()
+  expect(w.text()).toMatch(/全部\s*3/)
+  expect(w.text()).not.toMatch(/全部\s*99/)
+})

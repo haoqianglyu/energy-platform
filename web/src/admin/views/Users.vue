@@ -22,10 +22,12 @@ import { grantStations, PROJECT_ROLES } from '../users.js'
 
 // 服务端按账号分页（列表分页规范第 10 项）：角色页签 / 搜索 / 页码进请求和地址栏；页签数量来自 facets=role + total_all
 const route = useRoute(), router = useRouter()
+let useq = 0
 const meta = ref({}), stations = ref([])
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', role: '' }, facets: ['role'],
-  fetch: async (p) => { const r = await api.users(p); meta.value = { role_names: r.role_names, total_all: r.total_all ?? meta.value.total_all }; return r } })
+  // 只认最后一次请求（同 P3 操作日志）：旧搜索的响应晚到时不能把「全部」计数改回旧值
+  fetch: async (p) => { const my = ++useq; const r = await api.users(p); if (my === useq) meta.value = { role_names: r.role_names, total_all: r.total_all ?? meta.value.total_all }; return r } })
 const err = computed(() => (list.error ? `账号列表加载失败（${errText(list.error)}）` : ''))
 const drawer = ref(false), grantFor = ref(null), expiryFor = ref(null)
 const dz = reactive({ open: false, busy: false, error: '', kind: '', user: null, grant: null, password: '' })

@@ -122,6 +122,47 @@ class ListP5DbTest(unittest.TestCase):
         self.assertEqual((len(ids), len(set(ids)), total), (allr, allr, allr))
         self.get("/api/admin/applications", 400, status="nope")
 
+    def test_applications_refill_keeps_scope_after_agent_change(self):
+        """项目换代理商后旧代理商看不到报备单；先取 id、补全前被转走（竞态）也不能把详情给旧代理商。"""
+        from unittest import mock
+
+        from newco import api_admin, listing
+        a_old, a_new = (self.su.execute("INSERT INTO agent (code, name, status, region_codes) VALUES (%s, %s, 'active', %s) RETURNING id",
+                                        (f"zz-p5-mv{i}", f"ZZ 五段换代理 {i}", ["330100"])).fetchone()[0] for i in (0, 1))
+        uid = self.su.execute("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, 'zz-p5-agadm', 'x') RETURNING id").fetchone()[0]
+        self.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)", (uid, a_old))
+        tok = self.auth.new_token()
+        self.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')",
+                        (self.auth.token_hash(tok), uid))
+        app = lambda: self.su.execute(
+            "INSERT INTO project_application (agent_id, submitted_by, customer_name, address, city_code, project_name, station_type, flags) "
+            "VALUES (%s, %s, 'ZZ 客户', '浙江省杭州市西湖区', '330100', 'ZZ 换代理项目', %s, '{}') RETURNING id",
+            (a_old, uid, next(iter(api_admin.STATION_TYPES)))).fetchone()[0]
+
+        def mine():
+            self.client.cookies.clear()
+            r = self.client.get("/api/admin/applications", params={"page_size": 100}, cookies={self.auth.COOKIE: tok})
+            self.assertEqual(r.status_code, 200, r.text)
+            return [x["id"] for x in r.json()["items"]]
+
+        try:
+            moved = app()
+            self.assertIn(moved, mine())
+            self.su.execute("UPDATE project_application SET agent_id = %s WHERE id = %s", (a_new, moved))
+            self.assertNotIn(moved, mine())
+            race = app()
+            orig = listing.fetch_page
+
+            def fetch_then_move(*a, **kw):   # 第一次查询（取本页 id）之后、补全之前，项目换了代理商
+                res = orig(*a, **kw)
+                self.su.execute("UPDATE project_application SET agent_id = %s WHERE id = %s", (a_new, race))
+                return res
+            with mock.patch.object(listing, "fetch_page", fetch_then_move):
+                got = mine()
+            self.assertNotIn(race, got)
+        finally:
+            self.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (self.auth.token_hash(tok),))
+
 
 if __name__ == "__main__":
     unittest.main()
