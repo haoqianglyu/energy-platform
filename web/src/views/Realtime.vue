@@ -77,7 +77,7 @@ const proc = computed(() => {
 })
 // 呈现（Tailwind，样式随 --ui-* token）
 const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
-const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/30 max-[600px]:h-10'
+const CHIP = 'inline-flex h-8 items-center gap-1.5 rounded-md border border-input px-2.5 text-[13px] font-medium whitespace-nowrap shadow-xs transition-colors hover:bg-accent dark:bg-input/[0.13] max-[600px]:h-10'
 const CHIP_ON = 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 dark:bg-primary'
 const CELL = 'flex min-w-0 flex-col gap-0.5 border-r border-b px-3.5 py-2.5 max-[600px]:px-2.5 max-[600px]:py-2'
 const LNK = 'inline-flex h-9 items-center gap-0.5 rounded-md px-2 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground max-[600px]:h-10'
@@ -162,7 +162,7 @@ function openHistory(d) {
       <button v-for="[t, n] in types" :key="t" type="button" :class="cn(CHIP, type === t && CHIP_ON)" :aria-pressed="type === t" @click="type = t">{{ t }} <b class="font-mono font-medium tabular-nums">{{ n }}</b></button>
       <div class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-[600px]:hidden" role="group" aria-label="视图">
         <button v-for="[k, l] in [['cards', '卡片'], ['table', '列表']]" :key="k" type="button" :aria-pressed="view === k" @click="view = k"
-                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', view === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', view === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>
       </div>
     </div>
 

@@ -396,11 +396,16 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
   --ink-1:#e8eaec;--ink-2:#a3abb3;--muted:#8a939b;--gridline:#161c22;--axisline:#36404a;
   --accent:#3987e5;--accent-hover:#4b95ec;--focus:rgba(57,135,229,.30);--trace:#3987e5;--fill:rgba(57,135,229,.12);
   --crit:#e25555;--crit-line:#d03b3b;--crit-bg:rgba(208,59,59,.08);--good:#0ca30c;--warn:#fab219;--off:#5b636b;--r:2px;--lbl-bg:rgba(17,22,27,.86)}
-[data-theme=light] .lp3{color-scheme:light;
+:is([data-theme="light"],[data-theme="warm"]) .lp3{color-scheme:light;
   --page:#ffffff;--panel:#ffffff;--inset:#f6f6f5;--soft:#efeeea;--line:#ebebe9;--field:#ffffff;--field-line:#d6d5ce;
   --ink-1:#0b0b0b;--ink-2:#52514e;--muted:#6f6e69;--gridline:#f1f0ec;--axisline:#d6d5ce;
   --accent:#2a78d6;--accent-hover:#1f6bc6;--focus:rgba(42,120,214,.22);--trace:#2a78d6;--fill:rgba(42,120,214,.09);
   --crit:#c62f2f;--crit-line:#d03b3b;--crit-bg:#fdf2f2;--good:#0ca30c;--warn:#d9940a;--off:#9c9b94;--r:6px;--lbl-bg:rgba(255,255,255,.9)}
+[data-theme="warm"] .lp3{
+  --page:#f4f0e8;--panel:#fbf9f4;--inset:#efeae0;--soft:#ece6da;--line:#e3dccd;--field:#fbf9f4;--field-line:#857a64;
+  --ink-1:#1e1c18;--ink-2:#4a453c;--muted:#6b6456;--gridline:#e9e3d7;--axisline:#cfc6b3;
+  --accent:#10556a;--accent-hover:#0c4757;--focus:rgba(16,85,106,.22);--trace:#1e94ae;--fill:rgba(30,148,174,.09);
+  --crit:#a82c24;--crit-line:#b8322a;--crit-bg:#f5e1dc;--good:#1f8f63;--warn:#c9631c;--off:#8c8579;--lbl-bg:rgba(251,249,244,.9)}
 .lp3{height:100vh;height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr);background:var(--page);color:var(--ink-1);font-size:1rem;line-height:1.5;overflow:hidden}
 .lp3 button,.lp3 input{font:inherit}
 .lp3 input,.lp3 button:not(.lp3-btn):not(.lp3-pk):not(.lp3-tb){color:inherit}
@@ -473,6 +478,7 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-aside{border-left:1px solid var(--line);background:var(--inset);display:flex;flex-direction:column;padding:clamp(18px,4vh,48px) clamp(24px,2.6vw,48px) clamp(12px,2.4vh,24px);min-height:0}
 .lp3-login{margin:auto 0;width:100%}
 .lp3-slogan{font-size:clamp(1.05rem,2.3vh,1.35rem);font-weight:600;color:var(--accent);letter-spacing:.08em;margin-bottom:clamp(10px,2.4vh,28px)}
+.lp3-login h1{font-family:var(--ui-font-serif)}
 .lp3-login h1{font-size:clamp(1.25rem,2.8vh,1.7rem);font-weight:600;letter-spacing:.03em;line-height:1.3}
 .lp3-login .sub{color:var(--ink-2);font-size:.88rem;margin:.35rem 0 clamp(14px,3vh,30px)}
 .lp3-form{display:flex;flex-direction:column;gap:clamp(.7rem,1.8vh,1.15rem)}
@@ -560,11 +566,11 @@ html:has(.lp3){font-size:clamp(13px,calc(9px + .556vmin),18px)}
 .lp3-form .fld{@apply grid gap-2}
 .lp3-lb{@apply text-sm leading-none font-medium text-foreground}
 .lp3-input{@apply relative h-10}
-.lp3-fi{@apply h-full w-full min-w-0 rounded-md border border-input bg-transparent text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40}
+.lp3-fi{@apply h-full w-full min-w-0 rounded-md border border-input bg-transparent text-base shadow-xs outline-none transition-[color,box-shadow] placeholder:text-muted-foreground selection:bg-primary selection:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/[0.13] focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40}
 .lp3-pk{@apply absolute inset-y-0 right-0 inline-flex min-w-11 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50}
 .lp3-info{@apply flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-[13px] text-warning-ink}
 .lp3-al{@apply flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/7 px-3 py-2 text-[13px] text-destructive}
 .lp3-check{@apply inline-flex cursor-pointer items-center gap-2 text-sm text-muted-foreground select-none}
-.lp3-cb{@apply size-4 shrink-0 rounded-[4px] border border-input bg-background shadow-xs outline-none checked:border-primary checked:bg-primary focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30}
+.lp3-cb{@apply size-4 shrink-0 rounded-[4px] border border-input bg-background shadow-xs outline-none checked:border-primary checked:bg-primary focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/[0.13]}
 .lp3-btn{@apply inline-flex h-10 items-center justify-center gap-2 rounded-md bg-primary px-6 text-sm font-medium tracking-[.3em] indent-[.3em] whitespace-nowrap text-primary-foreground shadow-xs outline-none transition-all hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-progress disabled:opacity-70}
 </style>

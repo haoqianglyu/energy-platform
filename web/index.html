@@ -14,15 +14,18 @@
 <script>
   // 首帧前确定主题，避免闪白/闪黑：localStorage 里有手动选择就用，否则跟随系统
   (function () {
-    var t = null; try { t = localStorage.getItem('newco.theme') } catch (e) {}
-    if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    // 规则同 src/theme.js：手动选择（浅色 / 暖色 / 深色）优先；否则跟随系统，系统浅色时用「浅色变体」（默认暖色）
+    var t = null, v = null; try { t = localStorage.getItem('newco.theme'); v = localStorage.getItem('newco.theme.light') } catch (e) {}
+    if (t !== 'light' && t !== 'warm' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : (v === 'light' ? 'light' : 'warm')
     document.documentElement.dataset.theme = t
+    // 暖色才用衬线：预载约 20 KB 的拉丁 / 数字子集（font-display: optional，不阻塞、不抖动）
+    if (t === 'warm') { var f = document.createElement('link'); f.rel = 'preload'; f.as = 'font'; f.type = 'font/woff2'; f.crossOrigin = 'anonymous'; f.href = '/fonts/source-serif-4-500-600-sub.woff2'; document.head.appendChild(f) }
     // 高延迟线路省往返：JS 还在下载时就并行发出登录状态查询（auth.js 首次 ensureUser 直接用）
     try { window.__me = fetch('/api/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(function () { return null }) } catch (e) {}
     // 登录页海报提前下载（只在桌面宽度、且是登录页 / 根路径时；URL 与 Login.vue 的 srcset 一致）
     var h = location.hash
     if ((h === '' || h === '#/' || h.indexOf('#/login') === 0) && matchMedia('(min-width:900px) and (min-height:501px)').matches) {
-      var l = document.createElement('link'), b = './login-poster-' + t
+      var l = document.createElement('link'), b = './login-poster-' + (t === 'dark' ? 'dark' : 'light')
       l.rel = 'preload'; l.as = 'image'; l.fetchPriority = 'high'
       l.href = b + '.webp'; l.setAttribute('imagesrcset', b + '.webp 1x, ' + b + '@2x.webp 2x')
       document.head.appendChild(l)

@@ -407,7 +407,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
 [data-theme="dark"]{--tw-pipe:#56616c;--tw-eq:#8a939b;--tw-sheet:var(--panel)}
-[data-theme="light"]{--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sheet:var(--panel)}
+:is([data-theme="light"],[data-theme="warm"]){--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sheet:var(--panel)}
 .tw2d text{font-family:var(--font-mono)}
 .tw2d .tw-pipe{fill:none;stroke:var(--tw-pipe);stroke-width:2}
 .tw2d .tw-pipe-off{opacity:.55}

@@ -63,7 +63,7 @@
   --ui-secondary: #f4f4f5;
   --ui-secondary-foreground: #18181b;
   --ui-muted: #f4f4f5;
-  --ui-muted-foreground: #71717a;
+  --ui-muted-foreground: #6a6a73; /* 原 #71717a 在 muted / accent 底上只有 4.40:1（CI 对比度检查），压暗半档到 4.9 */
   --ui-accent: #f4f4f5;
   --ui-accent-foreground: #18181b;
   --ui-success: #2ca677;
@@ -79,7 +79,7 @@
   --ui-surface-overlay-head: #ffffff;
   --ui-border-strong: rgb(0 0 0 / 12%);
   --ui-shadow-overlay: -8px 0 24px rgb(15 23 42 / 12%);
-  --ui-input: #e4e4e7;
+  --ui-input: #8b8b94; /* 输入框 / 复选框边：WCAG 1.4.11 ≥ 3:1（原 #e4e4e7 只有 1.27） */
   --ui-ring: #10556a;
   --ui-ai: #5b52d6;
   --ui-ai-line: #dcd9f6;
@@ -91,7 +91,99 @@
   --ui-chart-5: #8b8b94;
   --ui-chart-band: rgba(16, 85, 106, .10);
   --ui-chart-grid: #f0f0f2;
+  /* 2026-11 暖色主题一起新增的 token；冷浅色取「不改外观」的值 */
+  --ui-font-serif: var(--ui-font-sans);
+  --ui-text-2: #52525b;
+  --ui-primary-hover: #0c4757;
+  --ui-primary-soft: #e7f0f2;
+  --ui-success-ink: #18704c;
+  --ui-destructive-ink: #b91c1c;
+  --ui-chart-axis: #e4e4e7;
+  --ui-chart-ref: #8b8b94;
+  --ui-cat-pressure: #1e94ae;
+  --ui-cat-energy: #957b09;
+  --ui-cat-cycles: #a16194;
+  --ui-cat-load: #486925;
+  --ui-cat-leak: #627ac3;
+  --ui-kpi-icon-pressure: var(--ui-muted-foreground);
+  --ui-kpi-icon-energy: var(--ui-muted-foreground);
+  --ui-kpi-icon-cycles: var(--ui-muted-foreground);
+  --ui-kpi-icon-load: var(--ui-muted-foreground);
+  --ui-kpi-icon-leak: var(--ui-muted-foreground);
 }
+
+/* ---------- 暖色：<html data-theme="warm">，设计稿 docs/design/warm-light/tokens.md §2 ----------
+   纸色底 + 亮一档的卡片、细边框不用阴影；品牌深青只管「可点 / 已选中」；五个类别色只用在图标、曲线这类小面积上。
+   老页面的结构规则（圆角、内边距）沿用浅色：所有 [data-theme="light"] 选择器都写成 :is(light, warm)。 */
+:root[data-theme="warm"] {
+  color-scheme: light;
+  --ui-font-serif: "Source Serif 4", "Source Han Serif SC", "Noto Serif SC", "Songti SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ui-background: #f4f0e8;
+  --ui-paper-2: #efeae0;
+  --ui-foreground: #1e1c18;
+  --ui-text-2: #4a453c;
+  --ui-card: #fbf9f4;
+  --ui-card-foreground: #1e1c18;
+  --ui-popover: #fffdf8;
+  --ui-popover-foreground: #1e1c18;
+  --ui-primary: #10556a;
+  --ui-primary-hover: #0c4757;
+  --ui-primary-foreground: #ffffff;
+  --ui-primary-soft: #e2ebe8;
+  --ui-primary-line: #bfd3cf;
+  --ui-brand-green: #2ca677;
+  --ui-secondary: #ece6da;
+  --ui-secondary-foreground: #2a2620;
+  --ui-muted: #ece6da;
+  --ui-muted-foreground: #6b6456;
+  --ui-accent: #e9e3d6;
+  --ui-accent-foreground: #1e1c18;
+  --ui-success: #1f8f63;
+  --ui-success-ink: #18704c;
+  --ui-success-soft: #e4efe7;
+  --ui-warning: #c9631c;
+  --ui-warning-ink: #9a4a12;
+  --ui-warning-soft: #f6e8da;
+  --ui-orange: #c9631c;
+  --ui-orange-ink: #9a4a12;
+  --ui-destructive: #b8322a;
+  --ui-destructive-ink: #a82c24;
+  --ui-destructive-soft: #f5e1dc;
+  --ui-info: #5d6875;
+  --ui-border: #e3dccd;
+  --ui-border-strong: #d3c9b5;
+  --ui-surface-overlay: #fbf9f4;
+  --ui-surface-overlay-head: #f4f0e8;
+  --ui-shadow-overlay: -8px 0 24px rgb(60 48 24 / 14%);
+  --ui-input: #857a64; /* 原 #8f846e 在 muted 底上 2.97，压暗一档 */
+  --ui-ring: #10556a;
+  --ui-ai: #5b4fb8;
+  --ui-ai-line: #d9d4ee;
+  --ui-ai-soft: #f1eff7;
+  --ui-cat-pressure: #1e94ae;
+  --ui-cat-energy: #957b09;
+  --ui-cat-cycles: #a16194;
+  --ui-cat-load: #486925;
+  --ui-cat-leak: #627ac3;
+  --ui-chart-1: var(--ui-cat-pressure);
+  --ui-chart-2: var(--ui-cat-energy);
+  --ui-chart-3: var(--ui-cat-cycles);
+  --ui-chart-4: var(--ui-cat-load);
+  --ui-chart-5: var(--ui-cat-leak);
+  --ui-chart-shade: rgb(98 122 195 / .08);
+  --ui-chart-ref: #8c8579;
+  --ui-chart-band: rgb(30 148 174 / .09);
+  --ui-chart-grid: #e9e3d7;
+  --ui-chart-axis: #cfc6b3;
+  --ui-kpi-icon-pressure: var(--ui-cat-pressure);
+  --ui-kpi-icon-energy: var(--ui-cat-energy);
+  --ui-kpi-icon-cycles: var(--ui-cat-cycles);
+  --ui-kpi-icon-load: var(--ui-cat-load);
+  --ui-kpi-icon-leak: var(--ui-cat-leak);
+}
+/* 暖色：卡片、按钮、分段控件不用阴影（只有菜单 / 弹层 / 抽屉保留），不在 @layer 里，压过工具类 */
+/* 只清 --tw-shadow，不动 --tw-ring-shadow：focus-visible:ring-* 仍然可见 */
+:root[data-theme="warm"] :is([data-slot="card"], .shadow-xs) { --tw-shadow: 0 0 #0000; }
 
 /* ---------- 深色：跟随 <html data-theme="dark"> ---------- */
 :root[data-theme="dark"] {
@@ -121,18 +213,40 @@
   --ui-surface-overlay-head: #20262e;
   --ui-border-strong: rgb(255 255 255 / 14%);
   --ui-shadow-overlay: -16px 0 40px rgb(0 0 0 / 60%);
-  --ui-input: rgb(255 255 255 / 15%);
+  --ui-input: rgb(255 255 255 / 35%); /* 原 15% 只有 1.5:1 */
   --ui-ring: #5cb8cc;
   --ui-ai: #a49dff;
   --ui-ai-line: #34325c;
   --ui-ai-soft: #131220;
-  --ui-chart-1: #5cb8cc;
-  --ui-chart-2: #3cc48c;
-  --ui-chart-3: #f5a524;
-  --ui-chart-4: #6aa8f0;
-  --ui-chart-5: #a1a1aa;
   --ui-chart-band: rgba(92, 184, 204, .13);
   --ui-chart-grid: #1c1c20;
+  /* §8 加色（底、卡、边、文字、primary 不动）：图表序列换成与暖色同序的类别色深色版 */
+  --ui-text-2: #d4d4d8;
+  --ui-primary-hover: #7cc8d8;
+  --ui-primary-soft: rgb(92 184 204 / .12);
+  --ui-success-ink: #5fd3a2;
+  --ui-success-soft: rgb(60 196 140 / .12);
+  --ui-warning-soft: rgb(240 160 64 / .12);
+  --ui-destructive-ink: #f87b7b;
+  --ui-destructive-soft: rgb(240 82 82 / .12);
+  --ui-cat-pressure: #2598b2;
+  --ui-cat-energy: #a18720;
+  --ui-cat-cycles: #b16fa3;
+  --ui-cat-load: #739652;
+  --ui-cat-leak: #6c85cf;
+  --ui-chart-1: var(--ui-cat-pressure);
+  --ui-chart-2: var(--ui-cat-energy);
+  --ui-chart-3: var(--ui-cat-cycles);
+  --ui-chart-4: var(--ui-cat-load);
+  --ui-chart-5: var(--ui-cat-leak);
+  --ui-chart-shade: rgb(108 133 207 / .12);
+  --ui-chart-ref: #71717a;
+  --ui-chart-axis: #3f3f46;
+  --ui-kpi-icon-pressure: var(--ui-cat-pressure);
+  --ui-kpi-icon-energy: var(--ui-cat-energy);
+  --ui-kpi-icon-cycles: var(--ui-cat-cycles);
+  --ui-kpi-icon-load: var(--ui-cat-load);
+  --ui-kpi-icon-leak: var(--ui-cat-leak);
 }
 
 @theme inline {
@@ -142,6 +256,7 @@
   --radius-xl: calc(var(--ui-radius) + 4px);
   --font-sans: var(--ui-font-sans);
   --font-mono: var(--ui-font-mono);
+  --font-serif: var(--ui-font-serif);
   --color-background: var(--ui-background);
   --color-foreground: var(--ui-foreground);
   --color-card: var(--ui-card);
@@ -174,7 +289,24 @@
   --color-chart-3: var(--ui-chart-3);
   --color-chart-4: var(--ui-chart-4);
   --color-chart-5: var(--ui-chart-5);
+  --color-text-2: var(--ui-text-2);
+  --color-primary-soft: var(--ui-primary-soft);
+  --color-primary-hover: var(--ui-primary-hover);
+  --color-success-ink: var(--ui-success-ink);
+  --color-destructive-ink: var(--ui-destructive-ink);
 }
+
+/* 衬线（只在暖色生效，其他主题 --ui-font-serif = 无衬线）：自托管 Source Serif 4 拉丁 / 数字子集，wght 500–600、opsz 48，约 19 KB。
+   optional：首屏约 100 ms 内没到就用回退字体，不交换、不抖动；unicode-range 保证中文不请求它。中文衬线只走本机字体。 */
+@font-face {
+  font-family: "Source Serif 4";
+  font-style: normal;
+  font-weight: 500 600;
+  font-display: optional;
+  src: url("/fonts/source-serif-4-500-600-sub.woff2") format("woff2");
+  unicode-range: U+0020-007E, U+00B0, U+00B3, U+00D7, U+2013, U+2014;
+}
+:root[data-theme="warm"] .font-serif:not(.tabular-nums) { font-variant-numeric: lining-nums; }
 
 /* 新外框：整页底色跟 shadcn token（老页面的卡片仍用 themes.css 自己的 --panel） */
 /* 只给新样式总览换底色；旧内页保持 --page，等各自迁移时再换 */

@@ -35,7 +35,7 @@ const watchReload = () => { page.value === 1 ? load() : (page.value = 1) }   // 
 <template>
   <div class="flex flex-col gap-6">
     <div>
-      <h1 class="text-2xl font-semibold tracking-tight">我的账号</h1>
+      <h1 class="font-serif text-2xl font-semibold tracking-tight">我的账号</h1>
       <p class="mt-1 text-sm text-muted-foreground">本人的账号信息与操作记录。</p>
     </div>
 

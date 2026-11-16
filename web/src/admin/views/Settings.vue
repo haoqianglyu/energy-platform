@@ -52,7 +52,7 @@ async function save() {
 <template>
   <div class="flex flex-col gap-6" data-testid="settings-page">
     <div>
-      <h1 class="text-2xl font-semibold tracking-tight">平台设置</h1>
+      <h1 class="font-serif text-2xl font-semibold tracking-tight">平台设置</h1>
       <p class="mt-1 text-sm text-muted-foreground">服务联系方式可在这里修改，保存后立即生效。其余为服务当前实际运行的值，只能查看，改法见各项说明。</p>
     </div>
     <p v-if="loadErr" class="text-sm text-destructive">{{ loadErr }}</p>

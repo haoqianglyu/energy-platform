@@ -65,7 +65,7 @@ watch([range, stationId, theme], () => { charts.forEach((c) => c?.dispose()); ch
       </div>
       <div class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="时间范围">
         <button v-for="r in ['24h', '7d']" :key="r" type="button" :aria-pressed="range === r" @click="range = r"
-                :class="['inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium transition-colors', range === r ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground']">{{ r === '24h' ? '24 小时' : '7 天' }}</button>
+                :class="['inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium transition-colors', range === r ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']">{{ r === '24h' ? '24 小时' : '7 天' }}</button>
       </div>
     </div>
     <div class="px-5 pb-4 pt-1 max-[600px]:px-4">

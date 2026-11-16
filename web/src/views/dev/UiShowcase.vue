@@ -185,6 +185,6 @@ const columns = [
         </CardContent>
       </Card>
     </main>
-    <Toaster :theme="theme" rich-colors />
+    <Toaster :theme="theme === 'dark' ? 'dark' : 'light'" rich-colors />
   </TooltipProvider>
 </template>

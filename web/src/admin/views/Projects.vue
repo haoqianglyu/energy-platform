@@ -59,7 +59,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
   <div class="flex flex-col gap-6" data-testid="projects-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">项目</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">项目</h1>
         <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '全部项目。新项目先由代理商报备，平台审核通过后建站。' : agentSide ? '你名下的项目。新项目先报备，平台审核通过后出现在这里。' : '你能查看的项目。项目信息由代理商和平台维护。' }}</p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -77,7 +77,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
         { k: '接入中', v: count((p) => p.status === 'pending'), icon: Cable, sub: '已建站，网关未接通' }]" :key="c.k" class="gap-0 py-4">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
-          <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
+          <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>
       </Card>

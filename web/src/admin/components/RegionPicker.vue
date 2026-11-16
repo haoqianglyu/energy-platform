@@ -18,7 +18,7 @@ const toggle = (code) => { model.value = model.value.includes(code) ? model.valu
   <Popover v-model:open="open" :modal="false">
     <PopoverTrigger as-child>
       <button :id="id" type="button" data-testid="region-trigger" :aria-invalid="invalid || undefined"
-        class="flex min-h-9 w-full items-center gap-2 rounded-md border border-input bg-transparent px-3 py-1.5 text-left text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30">
+        class="flex min-h-9 w-full items-center gap-2 rounded-md border border-input bg-transparent px-3 py-1.5 text-left text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/[0.13]">
         <span v-if="!model.length" class="flex-1 text-muted-foreground">选择省 / 市（可多选）</span>
         <span v-else class="flex flex-1 flex-wrap gap-1">
           <span v-for="c in model" :key="c" class="inline-flex items-center gap-1 rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground">

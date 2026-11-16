@@ -171,6 +171,8 @@ const dateText = computed(() => {
 // 场景模块站（冷站）：KPI / 趋势 / 诊断发现全部由 api 按场景配置下发（config/scenes/{站码}.yaml），这里只负责画
 const sc = computed(() => o.value?.scene || null)
 const FSEV = { warn: '待改进', info: '提示', ok: '正常' }
+// 类别色只点在 KPI 图标上（暖色 / 深色；冷浅色仍是 muted），数字不染色
+const KCAT = { 今日用电: 'energy', 比功率: 'energy', 今日启停: 'cycles', 运行率: 'load', 加载率: 'load', 泄漏估算: 'leak', 储气罐压力: 'pressure' }
 const ICON = {
   今日用电: Zap, 今日启停: Power, 运行率: Activity, 比功率: Gauge, 加载率: Percent, 在线设备: Server, 告警: TriangleAlert,
   泄漏估算: Droplet, 储气罐压力: Gauge, 冷站综合能效: Gauge, 冷站总功率: Zap, 冷冻水供水温度: Thermometer, 运行主机: Snowflake,
@@ -311,7 +313,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">
         <button v-for="[k, l] in (sc ? SCENE_TABS : RANGE_TABS)" :key="k" type="button" :aria-pressed="rangeTab === k" @click="pickRange(k)"
-                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground')">{{ l }}</button>
+                :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', rangeTab === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>
       </div>
       <span class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-[13px] font-medium whitespace-nowrap tabular-nums" title="曲线时间范围（北京时间）"><Calendar class="size-3.5 text-muted-foreground" />{{ dateText }}</span>
       <template v-if="aiOn">
@@ -329,18 +331,18 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       <FadeIn v-for="(k, i) in kpis" :key="k.label" :delay="i * 0.04" :class="cn(CARD, 'min-w-0 px-[18px] pb-3.5 pt-4 max-[600px]:px-3.5 max-[600px]:pt-3')">
         <div class="flex items-center justify-between gap-2 text-[13px] font-medium">
           <span class="flex min-w-0 items-center gap-1.5"><span class="truncate">{{ k.label }}</span><Est v-if="k.est" />
-            <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
-          <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : 'text-muted-foreground')" aria-hidden="true" />
+            <span v-if="k.grade" :class="cn('inline-flex h-[18px] items-center rounded-sm border px-1.5 text-[11px] font-normal', k.grade.tone === 'good' ? 'border-success/30 text-success-ink' : k.grade.tone === 'warn' ? 'border-warning/40 text-warning-ink' : 'text-muted-foreground')" title="kW/RT 标尺：< 0.70 优、0.70–0.85 良、> 0.85 待改进">{{ k.grade.name }}</span></span>
+          <component :is="ICON[k.label] || Cpu" :class="cn('size-4 shrink-0', k.alert ? 'text-warning' : KCAT[k.label] ? '' : 'text-muted-foreground')" :style="!k.alert && KCAT[k.label] ? { color: `var(--ui-kpi-icon-${KCAT[k.label]})` } : null" aria-hidden="true" />
         </div>
         <div v-if="k.wait" class="mt-2.5 text-xl leading-[1.4] font-medium text-muted-foreground">等待接入</div>
         <div v-else class="mt-2.5 flex flex-wrap items-baseline gap-x-1">
-          <RollNumber :value="k.value" :class="cn('text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
+          <RollNumber :value="k.value" :class="cn('font-serif text-[26px] leading-[1.1] font-semibold tracking-[-.02em] max-[600px]:text-[22px]', k.alert && 'text-warning-ink')" />
           <span class="min-w-0 text-[13px] text-muted-foreground [overflow-wrap:anywhere]">{{ k.unit }}</span>
         </div>
-        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
+        <div class="mt-1.5 text-xs leading-snug text-muted-foreground">{{ k.sub }}<template v-if="k.delta"> <span :class="k.delta.good ? 'text-success-ink' : 'text-warning-ink'">{{ k.delta.text }}</span></template></div>
         <div v-if="k.spark && !k.wait" class="mt-2 flex min-h-5 items-center gap-2">
           <Spark :values="k.spark" :color="k.color" :label="k.sparkLabel" />
-          <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success' : 'text-destructive')"
+          <span v-if="k.arrow" :class="cn('inline-flex items-center gap-0.5 text-xs whitespace-nowrap tabular-nums', k.arrow.good == null ? 'text-muted-foreground' : k.arrow.good ? 'text-success-ink' : 'text-destructive')"
                 :title="'最后一个完整小时 vs 前 3 小时均值' + (k.arrow.good == null ? '' : k.arrow.good ? '（向好）' : '（变差）')">
             {{ k.arrow.dir === 'up' ? '▲' : k.arrow.dir === 'down' ? '▼' : '—' }} {{ Math.abs(k.arrow.pct).toFixed(1) }}%<small class="text-muted-foreground">/h</small></span>
         </div>

@@ -82,7 +82,7 @@ async function doStatus(confirm) {
   <div class="flex flex-col gap-6" data-testid="agents-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">代理商</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">代理商</h1>
         <p class="mt-1 text-sm text-muted-foreground">管理代理商及其名下项目与账号。代理商管理员只能看到分配给自己的项目。</p>
       </div>
       <Button v-if="rw" data-testid="agent-new" @click="openNew"><Plus />新建代理商</Button>
@@ -95,7 +95,7 @@ async function doStatus(confirm) {
         { k: '代理商账号', v: stats.users, icon: Users, sub: '代理商管理员（有效）' }]" :key="c.k" class="gap-0 py-4">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
-          <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
+          <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>
       </Card>

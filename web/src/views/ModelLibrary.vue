@@ -137,7 +137,7 @@ function addRefs(r) {
 }
 
 function build() {
-  lib = createLibrary({ theme: theme.value === 'light' ? 'light' : 'dark' })
+  lib = createLibrary({ theme: theme.value === 'dark' ? 'dark' : 'light' })
   refMat = O(new THREE.MeshBasicMaterial({ color: 0x6b747c }))
   PERSON = personGeo()
   const order = Object.keys(SPECS).sort((a, b) => CAT_ORDER.indexOf(SPECS[a].cat) - CAT_ORDER.indexOf(SPECS[b].cat))
@@ -161,7 +161,7 @@ function build() {
   applyTheme(); applyStatus('run'); applyFlow(); applyDoor()
 }
 function applyTheme() {
-  const t = theme.value === 'light' ? 'light' : 'dark'
+  const t = theme.value === 'dark' ? 'dark' : 'light'
   lib?.setTheme(t)
   refMat?.color.set(t === 'dark' ? 0x6b747c : 0x8a9299)
   for (const g of grids) g.material.opacity = t === 'dark' ? 0.16 : 0.3

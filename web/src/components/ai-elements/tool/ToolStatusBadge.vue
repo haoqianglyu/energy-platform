@@ -7,7 +7,7 @@ import { computed } from "vue";
 const props = defineProps({ state: { type: String, required: true } });
 
 const META = {
-  ok: { label: "已取到", icon: CheckCircleIcon, cls: "size-3.5 text-success" },
+  ok: { label: "已取到", icon: CheckCircleIcon, cls: "size-3.5 text-success-ink" },
   missing: { label: "未取到", icon: CircleAlertIcon, cls: "size-3.5 text-warning-ink" },
   error: { label: "出错", icon: XCircleIcon, cls: "size-3.5 text-destructive" },
 };

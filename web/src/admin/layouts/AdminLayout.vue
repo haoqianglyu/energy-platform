@@ -46,6 +46,6 @@ const title = computed(() => (parent.value && crumb.value) || route.meta.title |
         <router-view />
       </motion.main>
     </SidebarInset>
-    <Toaster :theme="theme" position="top-right" :duration="3500" rich-colors />
+    <Toaster :theme="theme === 'dark' ? 'dark' : 'light'" position="top-right" :duration="3500" rich-colors />
   </SidebarProvider>
 </template>

@@ -8,7 +8,7 @@ import { Clock3, Unplug } from '@lucide/vue'
 
 const props = defineProps({ q: String, label: String, title: String, compact: Boolean })
 const K = {
-  ok: { name: '正常', cls: 'border-success/25 bg-success/12 text-success' },
+  ok: { name: '正常', cls: 'border-success/25 bg-success/12 text-success-ink' },
   stale: { name: '超时', cls: 'border-warning/30 bg-warning/12 text-warning-ink' },
   offline: { name: '断线', cls: 'border-destructive/30 bg-destructive/10 text-destructive' },
   pending: { name: '未接入', cls: 'border-dashed border-muted-foreground/50 bg-transparent text-muted-foreground' },

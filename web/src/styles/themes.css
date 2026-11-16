@@ -65,7 +65,7 @@
 }
 
 /* ===== 浅色（B）===== */
-:root[data-theme="light"]{
+:root:is([data-theme="light"],[data-theme="warm"]){
   color-scheme:light;
   --font-sans:"Inter","PingFang SC","Helvetica Neue",system-ui,sans-serif;
   --font-mono:"Geist Mono","SF Mono",ui-monospace,Menlo,monospace;
@@ -78,48 +78,61 @@
   --sel:#0b0b0b;
   --top-mb:20px;--top-h:56px;--gap:16px;--side-w:372px;
 }
-[data-theme="light"] .top{border-bottom:1px solid var(--line);margin-bottom:var(--top-mb);padding:0 24px}
-[data-theme="light"] .brand b{font-weight:600}
-[data-theme="light"] .site-btn{color:var(--ink-2);padding:5px 10px;border:1px solid var(--line);border-radius:6px}
-[data-theme="light"] .site-pop{border-radius:8px}
-[data-theme="light"] .site-node{border-radius:5px}
-[data-theme="light"] .tabs a{color:var(--ink-2);border-radius:6px}
-[data-theme="light"] .tabs a:hover{color:var(--ink-1)}
-[data-theme="light"] .tabs a.on{color:var(--ink-1);background:var(--soft);font-weight:500}
-[data-theme="light"] .meta{color:var(--muted);font-size:12px}
-[data-theme="light"] .theme-btn{border-radius:6px}
-[data-theme="light"] .user-btn{color:var(--ink-2)}
-[data-theme="light"] .user-btn:hover{color:var(--ink-1)}
-[data-theme="light"] .avatar{width:26px;height:26px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--ink-1)}
-[data-theme="light"] .user-pop{border-radius:8px}
-[data-theme="light"] .user-pop-item{border-radius:5px}
-[data-theme="light"] .placeholder{padding:0 24px 20px}
-[data-theme="light"] .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
-[data-theme="light"] .ph{margin-bottom:14px}
-[data-theme="light"] .ph h2{font-size:14px;font-weight:600}
-[data-theme="light"] .ph-sub{color:var(--muted);font-size:12px}
-[data-theme="light"] .ph-link{color:var(--ink-2);font-size:12px}
-[data-theme="light"] .seg{background:var(--soft);border-radius:7px;padding:2px}
-[data-theme="light"] .seg button{font-size:12px;color:var(--ink-2);border-radius:5px}
-[data-theme="light"] .seg button.on{background:var(--panel);color:var(--ink-1);box-shadow:0 0 0 1px var(--line)}
-[data-theme="light"] .tag-est{font-size:11px;line-height:18px;padding:0 7px;border-radius:999px;background:var(--soft);color:var(--ink-2);border:1px solid var(--line)}
-[data-theme="light"] .unit{font-size:12px;color:var(--muted)}
-[data-theme="light"] .mc{border:1px solid var(--line);border-radius:8px;padding:14px}
-[data-theme="light"] .mc-name{font-weight:600}
-[data-theme="light"] .mc-spec{font-size:12px;color:var(--muted)}
-[data-theme="light"] .state{font-size:12px;padding:2px 9px 2px 8px;border-radius:999px;background:var(--soft);color:var(--ink-1)}
-[data-theme="light"] .mc-metric label{font-size:12px;color:var(--muted)}
-[data-theme="light"] .mc-metric .num{font-size:22px;letter-spacing:-0.02em}
-[data-theme="light"] .mc-off .mc-metric .num{color:var(--muted)}
-[data-theme="light"] .mc-foot{font-size:12px;color:var(--muted)}
-[data-theme="light"] .mc-foot b{color:var(--ink-1);font-weight:500}
-[data-theme="light"] .sev{font-size:12px;color:var(--ink-2);padding-top:1px}
-[data-theme="light"] .mock-badge{border-radius:6px}
-[data-theme="light"] .placeholder .panel{min-height:240px}
+:is([data-theme="light"],[data-theme="warm"]) .top{border-bottom:1px solid var(--line);margin-bottom:var(--top-mb);padding:0 24px}
+:is([data-theme="light"],[data-theme="warm"]) .brand b{font-weight:600}
+:is([data-theme="light"],[data-theme="warm"]) .site-btn{color:var(--ink-2);padding:5px 10px;border:1px solid var(--line);border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .site-pop{border-radius:8px}
+:is([data-theme="light"],[data-theme="warm"]) .site-node{border-radius:5px}
+:is([data-theme="light"],[data-theme="warm"]) .tabs a{color:var(--ink-2);border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .tabs a:hover{color:var(--ink-1)}
+:is([data-theme="light"],[data-theme="warm"]) .tabs a.on{color:var(--ink-1);background:var(--soft);font-weight:500}
+:is([data-theme="light"],[data-theme="warm"]) .meta{color:var(--muted);font-size:12px}
+:is([data-theme="light"],[data-theme="warm"]) .theme-btn{border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .user-btn{color:var(--ink-2)}
+:is([data-theme="light"],[data-theme="warm"]) .user-btn:hover{color:var(--ink-1)}
+:is([data-theme="light"],[data-theme="warm"]) .avatar{width:26px;height:26px;border-radius:50%;background:var(--soft);border:1px solid var(--line);color:var(--ink-1)}
+:is([data-theme="light"],[data-theme="warm"]) .user-pop{border-radius:8px}
+:is([data-theme="light"],[data-theme="warm"]) .user-pop-item{border-radius:5px}
+:is([data-theme="light"],[data-theme="warm"]) .placeholder{padding:0 24px 20px}
+:is([data-theme="light"],[data-theme="warm"]) .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px 18px}
+:is([data-theme="light"],[data-theme="warm"]) .ph{margin-bottom:14px}
+:is([data-theme="light"],[data-theme="warm"]) .ph h2{font-size:14px;font-weight:600}
+:is([data-theme="light"],[data-theme="warm"]) .ph-sub{color:var(--muted);font-size:12px}
+:is([data-theme="light"],[data-theme="warm"]) .ph-link{color:var(--ink-2);font-size:12px}
+:is([data-theme="light"],[data-theme="warm"]) .seg{background:var(--soft);border-radius:7px;padding:2px}
+:is([data-theme="light"],[data-theme="warm"]) .seg button{font-size:12px;color:var(--ink-2);border-radius:5px}
+:is([data-theme="light"],[data-theme="warm"]) .seg button.on{background:var(--panel);color:var(--ink-1);box-shadow:0 0 0 1px var(--line)}
+:is([data-theme="light"],[data-theme="warm"]) .tag-est{font-size:11px;line-height:18px;padding:0 7px;border-radius:999px;background:var(--soft);color:var(--ink-2);border:1px solid var(--line)}
+:is([data-theme="light"],[data-theme="warm"]) .unit{font-size:12px;color:var(--muted)}
+:is([data-theme="light"],[data-theme="warm"]) .mc{border:1px solid var(--line);border-radius:8px;padding:14px}
+:is([data-theme="light"],[data-theme="warm"]) .mc-name{font-weight:600}
+:is([data-theme="light"],[data-theme="warm"]) .mc-spec{font-size:12px;color:var(--muted)}
+:is([data-theme="light"],[data-theme="warm"]) .state{font-size:12px;padding:2px 9px 2px 8px;border-radius:999px;background:var(--soft);color:var(--ink-1)}
+:is([data-theme="light"],[data-theme="warm"]) .mc-metric label{font-size:12px;color:var(--muted)}
+:is([data-theme="light"],[data-theme="warm"]) .mc-metric .num{font-size:22px;letter-spacing:-0.02em}
+:is([data-theme="light"],[data-theme="warm"]) .mc-off .mc-metric .num{color:var(--muted)}
+:is([data-theme="light"],[data-theme="warm"]) .mc-foot{font-size:12px;color:var(--muted)}
+:is([data-theme="light"],[data-theme="warm"]) .mc-foot b{color:var(--ink-1);font-weight:500}
+:is([data-theme="light"],[data-theme="warm"]) .sev{font-size:12px;color:var(--ink-2);padding-top:1px}
+:is([data-theme="light"],[data-theme="warm"]) .mock-badge{border-radius:6px}
+:is([data-theme="light"],[data-theme="warm"]) .placeholder .panel{min-height:240px}
 @media (max-width:600px){
-  [data-theme="light"] .top{margin-bottom:14px;padding:12px 16px}
-  [data-theme="light"] .placeholder{padding:0 16px 16px}
-  [data-theme="light"] .panel{padding:14px 16px}
-  [data-theme="light"] .mc{padding:12px}
-  [data-theme="light"] .badge{background:var(--ink-1);color:#fff}
+  :is([data-theme="light"],[data-theme="warm"]) .top{margin-bottom:14px;padding:12px 16px}
+  :is([data-theme="light"],[data-theme="warm"]) .placeholder{padding:0 16px 16px}
+  :is([data-theme="light"],[data-theme="warm"]) .panel{padding:14px 16px}
+  :is([data-theme="light"],[data-theme="warm"]) .mc{padding:12px}
+  :is([data-theme="light"],[data-theme="warm"]) .badge{background:var(--ink-1);color:#fff}
+}
+
+/* ===== 暖色（与 tailwind.css 的 :root[data-theme="warm"] 同一套值；结构规则沿用浅色 B）===== */
+:root[data-theme="warm"]{
+  --font-sans:"Inter","PingFang SC","Helvetica Neue",system-ui,sans-serif;
+  --page:#f4f0e8;--panel:#fbf9f4;--chart-surface:#fbf9f4;--soft:#ece6da;--line:#e3dccd;
+  --ink-1:#1e1c18;--ink-2:#4a453c;--muted:#6b6456;
+  --gridline:#e9e3d7;--axisline:#cfc6b3;--series-1:#10556a;--track:#ece6da;--meter:#b3a990;
+  --st-good:#1f8f63;--st-warn:#c9631c;--st-crit:#b8322a;--st-off:#8c8579;--st-info:#5d6875;
+  /* 物理量 = 类别色：压力湖青、功率黄铜；卸载段用中性参考色（不占状态色）；浪费三项：空载 = 电量、压力带 = 压力、泄漏 = 雾蓝 */
+  --q-pressure:#1e94ae;--q-pressure-band:rgb(30 148 174/.09);--q-power:#957b09;--q-flow:#1e94ae;
+  --unload:#8c8579;--waste-unload:#957b09;--waste-band:#1e94ae;--waste-leak:#627ac3;
+  --sel:#1e1c18;
 }

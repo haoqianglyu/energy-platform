@@ -45,14 +45,15 @@ let chart = null, ro = null, gen = 0
 const narrowMq = window.matchMedia('(max-width:600px)')
 
 // 配色走 --ui-chart-*（明暗切换时 watch(theme) 重画）；第 6 条用前景色
-const PALETTE = ['--ui-chart-1', '--ui-chart-3', '--ui-chart-4', '--ui-chart-2', '--ui-chart-5', '--ui-foreground']
+// 色序 = tokens.md §2.5 的类别序（压力、电量、启停、运行率、泄漏），本身是色盲安全机制，不能跳色
+const PALETTE = ['--ui-chart-1', '--ui-chart-2', '--ui-chart-3', '--ui-chart-4', '--ui-chart-5', '--ui-foreground']
 const colorOf = (id) => cssVar(PALETTE[Math.max(0, selected.value.findIndex((s) => s.id === id)) % PALETTE.length])
 const swatch = (id) => `var(${PALETTE[Math.max(0, selected.value.findIndex((s) => s.id === id)) % PALETTE.length]})`
 
 const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.path?.slice(1) || [])
 const CARD = 'rounded-xl border bg-card text-card-foreground shadow-xs'
 const SEG = 'inline-flex h-[26px] items-center rounded-md px-2.5 text-[12.5px] font-medium whitespace-nowrap transition-colors'
-const SEG_ON = 'bg-background text-foreground shadow-sm dark:bg-input/30'
+const SEG_ON = 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]'
 const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)
   return s ? s.path.slice(1).join(' / ') : ''
@@ -287,7 +288,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
           <span v-if="units.length > 1" class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="多单位显示">
             <button v-for="[k, l] in [['split', '分栏'], ['overlay', '叠加双轴']]" :key="k" type="button" :aria-pressed="mode === k" :class="cn(SEG, mode === k ? SEG_ON : 'hover:text-foreground')" @click="mode = k">{{ l }}</button></span></div>
         <div class="mt-3 mb-1.5 flex flex-wrap items-center gap-2">
-          <span v-for="s in selected" :key="s.id" class="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/30"><i class="h-[3px] w-3 rounded-full" :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} <span class="text-muted-foreground">{{ s.unit }}</span>
+          <span v-for="s in selected" :key="s.id" class="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/[0.13]"><i class="h-[3px] w-3 rounded-full" :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} <span class="text-muted-foreground">{{ s.unit }}</span>
             <button type="button" class="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button></span>
           <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
         </div>

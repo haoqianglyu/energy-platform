@@ -1,0 +1,80 @@
+// WCAG 2.x 对比度检查：tokens.md §3 的前景 / 背景配对，在浅色 / 暖色 / 深色三套主题上逐对计算，低于 AA 就退出码 1。
+// 用法：node scripts/contrast.mjs（npm test 里的 tests/contrast.test.mjs 也调用它）。token 从 tailwind.css + admin.css 读，半透明色叠在所给背景上再算。
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+const read = (p) => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
+const CSS = read('../src/styles/tailwind.css') + read('../src/admin/admin.css')
+
+function block(sel) {
+  const out = {}
+  const re = new RegExp(sel.replace(/[[\]"().]/g, '\\$&') + '\\s*\\{([^}]*)\\}', 'g')
+  for (const m of CSS.matchAll(re)) for (const d of m[1].matchAll(/--ui-([\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim()
+  return out
+}
+const root = block(':root')
+export const THEMES = { light: root, warm: { ...root, ...block(':root[data-theme="warm"]') }, dark: { ...root, ...block(':root[data-theme="dark"]') } }
+
+function resolve(t, v, depth = 0) {
+  const m = /^var\(--ui-([\w-]+)\)$/.exec(v)
+  return m && depth < 8 ? resolve(t, t[m[1]], depth + 1) : v
+}
+function rgba(v) {
+  let m = /^#([0-9a-f]{6})$/i.exec(v)
+  if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)).concat(1)
+  m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[/,]\s*([\d.]+)(%?))?\s*\)$/.exec(v)
+  if (m) return [+m[1], +m[2], +m[3], m[4] == null ? 1 : m[5] ? m[4] / 100 : +m[4]]
+  throw new Error('无法解析颜色 ' + v)
+}
+const over = (fg, bg) => fg.slice(0, 3).map((c, i) => c * fg[3] + bg[i] * (1 - fg[3])).concat(1)
+const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+export function ratio(t, fg, bg, base = 'card') {
+  const col = (k) => (k.startsWith('#') ? k : resolve(t, t[k]))
+  const b = over(rgba(col(bg)), rgba(col(base === bg ? 'background' : base)))
+  const f = over(rgba(col(fg)), b)
+  const [hi, lo] = [lum(f), lum(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+// [前景, 背景, 最低值, 只查哪些主题（省略 = 三套都查）]。半透明背景默认叠在 card 上
+export const PAIRS = [
+  ['foreground', 'background', 4.5], ['foreground', 'card', 4.5], ['popover-foreground', 'popover', 4.5],
+  ['muted-foreground', 'background', 4.5], ['muted-foreground', 'card', 4.5], ['muted-foreground', 'muted', 4.5], ['muted-foreground', 'accent', 4.5],
+  ['muted-foreground', 'sidebar', 4.5], ['muted-foreground', 'popover', 4.5],
+  ['text-2', 'background', 4.5], ['text-2', 'card', 4.5],
+  ['primary-foreground', 'primary', 4.5], ['primary', 'card', 4.5], ['primary', 'background', 4.5],
+  ['sidebar-accent-foreground', 'sidebar-accent', 4.5], ['sidebar-foreground', 'sidebar', 4.5],
+  ['warning-ink', 'card', 4.5], ['success-ink', 'card', 4.5], ['destructive-ink', 'card', 4.5],
+  ['ai', 'ai-soft', 4.5], ['ai', 'card', 4.5],
+  ['success-ink', 'success-soft', 4.5, ['warm', 'dark']], ['warning-ink', 'warning-soft', 4.5, ['warm', 'dark']],
+  ['destructive-ink', 'destructive-soft', 4.5, ['warm', 'dark']], ['primary', 'primary-soft', 4.5, ['warm', 'dark']],
+  ['muted-foreground', 'primary-soft', 4.5, ['warm', 'dark']], ['#ffffff', 'destructive', 4.5, ['warm']], ['#ffffff', 'primary-hover', 4.5, ['warm']],
+  ['info', 'card', 4.5, ['warm']], ['info', 'muted', 4.5, ['warm']],
+  // 非文字（WCAG 1.4.11 ≥ 3:1）。输入框 / 复选框边是控件边界，三套主题都查
+  ['ring', 'card', 3], ['ring', 'background', 3], ['input', 'card', 3], ['input', 'background', 3], ['input', 'muted', 3],
+  // 豁免：冷浅色的状态绿 success（#2ca677）和图表序列 chart-1..5（chart-2 同为品牌绿，约 2.9:1）只查暖色 / 深色。
+  // 原因：曲线和序列都配了图例、轴标签和数值行，颜色不单独承载信息（1.4.11 只要求「理解内容所必需」的图形部分 ≥ 3:1）；
+  // 状态绿旁边一律带文字 / 图标。冷浅色是历史配色，按技术负责人 2026-11-15 的决定保持不动。
+  ['success', 'card', 3, ['warm', 'dark']], ['warning', 'card', 3], ['destructive', 'card', 3],
+  ...[1, 2, 3, 4, 5].map((i) => [`chart-${i}`, 'card', 3, ['warm', 'dark']]),
+  ...['pressure', 'energy', 'cycles', 'load', 'leak'].map((c) => [`cat-${c}`, 'card', 3, ['warm', 'dark']]),
+]
+
+export function check() {
+  const rows = []
+  for (const [name, t] of Object.entries(THEMES)) for (const [fg, bg, min, only] of PAIRS) {
+    if (only && !only.includes(name)) continue
+    if (!fg.startsWith('#') && t[fg] == null) { rows.push({ theme: name, fg, bg, min, r: NaN, fail: true, why: '缺 token' }); continue }
+    if (t[bg] == null) { rows.push({ theme: name, fg, bg, min, r: NaN, fail: true, why: '缺 token' }); continue }
+    const r = ratio(t, fg, bg)
+    rows.push({ theme: name, fg, bg, min, r, fail: !(r >= min) })
+  }
+  return rows
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const rows = check(), bad = rows.filter((x) => x.fail)
+  for (const x of rows) console.log(`${x.fail ? '✗' : '✓'} ${x.theme.padEnd(5)} ${x.fg} / ${x.bg}  ${Number.isNaN(x.r) ? x.why : x.r.toFixed(2)}  (≥ ${x.min})`)
+  console.log(bad.length ? `\n${bad.length} 对低于 AA` : `\n全部 ${rows.length} 对达到 AA`)
+  process.exit(bad.length ? 1 : 0)
+}

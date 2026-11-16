@@ -44,7 +44,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
 <template>
   <div class="flex flex-col gap-6" data-testid="devices-page">
     <div>
-      <h1 class="text-2xl font-semibold tracking-tight">设备台账</h1>
+      <h1 class="font-serif text-2xl font-semibold tracking-tight">设备台账</h1>
       <p class="mt-1 text-sm text-muted-foreground">各项目网关上报的设备与测点。设备由实施人员在网关配置里维护，这里只能查看。</p>
     </div>
 
@@ -55,7 +55,7 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
         { k: '没有新数据', v: count((d) => d.points && fresh(d) !== 'fresh'), icon: CircleOff, sub: '有测点但 5 分钟内没有数据' }]" :key="c.k" class="gap-0 py-4">
         <CardContent class="px-5">
           <div class="flex items-center justify-between text-sm text-muted-foreground">{{ c.k }}<component :is="c.icon" class="size-4" /></div>
-          <div class="mt-1 text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
+          <div class="mt-1 font-serif text-3xl font-semibold tabular-nums">{{ rows ? c.v : '—' }}</div>
           <div class="mt-1 text-xs text-muted-foreground">{{ c.sub }}</div>
         </CardContent>
       </Card>

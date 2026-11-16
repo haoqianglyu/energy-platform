@@ -43,7 +43,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
   <div class="flex flex-col gap-6" data-testid="gateways-page">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-semibold tracking-tight">网关状态</h1>
+        <h1 class="font-serif text-2xl font-semibold tracking-tight">网关状态</h1>
         <p class="mt-1 text-sm text-muted-foreground">各项目边缘网关最近一次上报数据的时间。超过 {{ data?.stale_s ?? 15 }} 秒没有新数据即算离线。</p>
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">

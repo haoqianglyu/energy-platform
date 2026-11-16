@@ -42,7 +42,7 @@ const can3D = computed(() => gl && desktop.value && !glFailed.value)
 const use3D = computed(() => view.value === '3d' && can3D.value)
 function on3DError() { glFailed.value = true; view.value = '2d' }
 const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
-  on ? 'bg-background text-foreground shadow-sm dark:bg-input/30' : 'hover:text-foreground']
+  on ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']
 </script>
 
 <template>

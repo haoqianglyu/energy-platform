@@ -82,7 +82,7 @@ async function submit() {
       <div class="al-top"><ThemeSeg class="al-seg" /></div>
       <main class="al-main">
         <form class="w-full" novalidate @submit.prevent="submit">
-          <h1 class="text-[22px] font-semibold leading-[1.3] tracking-[.01em]">登录管理平台</h1>
+          <h1 class="font-serif text-[22px] font-semibold leading-[1.3] tracking-[.01em]">登录管理平台</h1>
           <p class="mt-1.5 text-sm text-muted-foreground">与看板同一账号，登录后按角色显示功能。</p>
 
           <div v-if="expired" class="mt-[18px] flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/[.07] px-3 py-2.5 text-[13.5px] leading-normal text-warning-ink" role="status">
