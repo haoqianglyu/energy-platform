@@ -118,7 +118,7 @@ export function useServerList(opts) {
     }
     sort.value = query.sort || defSort
     const ps = Number(query.page_size)
-    pageSize.value = PAGE_SIZES.includes(ps) || (ps >= 1 && ps <= 100 && Number.isInteger(ps)) ? ps : defSize
+    pageSize.value = PAGE_SIZES.includes(ps) || ps === defSize ? ps : defSize   // 只认分页条给的档位（和本列表默认值）；?page_size=1 这类回落默认
     const pg = Number(query.page)
     page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1   // 第 3 条：不是正整数按 1
     anchor.value = mode === 'cursor' && isDate(query.anchor) ? query.anchor : null
@@ -129,6 +129,14 @@ export function useServerList(opts) {
     selected.value = new Set()
     muted = false
     lastQuery = toQuery()
+    // 地址栏里的列表参数被归一化过（如 ?page_size=1 → 20、坏 page / anchor）：把规范值写回去，
+    // 否则旧值一直留着，之后页面写 ?id= 时 route.query 变化会被当成外部导航，重置到第一页（Fable 审查 PR #32）
+    const mine = Object.fromEntries(Object.entries(query).filter(([k]) => OWN().includes(k)))
+    if (router && !same(mine, lastQuery)) {
+      const q = lastQuery
+      sent.push(q)
+      replaceQuery((cur) => ({ ...Object.fromEntries(Object.entries(cur).filter(([k]) => !OWN().includes(k))), ...q }))
+    }
   }
 
   // ---- 变化 → 回第一页 ----

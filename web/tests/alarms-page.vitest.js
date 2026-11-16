@@ -90,7 +90,7 @@ describe('告警页 · 地址栏与请求', () => {
     await settle()
     expect(calls().at(-1).status).toBe('all')
     expect(q().status).toBe('all')
-    expect(q().id).toBeTruthy()   // 宽屏自动选第一条
+    expect(q().id).toBeUndefined()   // 宽屏自动选第一条，但不写 ?id=（只在用户选择时写）
     // 再翻一页、再切回「历史」：每一步都要发请求
     await w.get('[data-testid="pager-next"]').trigger('click'); await settle()
     expect(calls().at(-1).cursor).toBe('20')
@@ -113,5 +113,17 @@ describe('告警页 · 详情缺时间字段', () => {
     expect(calls().at(-1).cursor).toBe('20')
     expect(w.text()).toContain('告警 21')
     expect(errs).toEqual([])
+  })
+
+  test('自动选中第一条不写 ?id=；点击那一行（selId 不变）和点别的行都写 ?id=', async () => {
+    const { w, q } = await setup('/alarms')
+    await settle()
+    expect(api.getAlarm).toHaveBeenCalledWith(1)
+    expect(q().id).toBeUndefined()
+    await w.get('[data-alarm-rows] [data-row-id="1"]').trigger('click'); await settle()
+    expect(q().id).toBe('1')
+    await w.get('[data-alarm-rows] [data-row-id="3"]').trigger('click'); await settle()
+    expect(q().id).toBe('3')
+    w.unmount()
   })
 })

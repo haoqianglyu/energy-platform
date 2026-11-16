@@ -1,6 +1,7 @@
 -- 站房类型字典（列表分页规范 §8.1 P7）。整文件事务，可重复执行。
 -- 锁定规则同设备类别：被项目（station）或报备单引用后不能改编码、不能删，只能改名称 / 排序 / 停用。锁定状态由接口实时算（EXISTS），外键兜底。
 BEGIN;
+SET LOCAL lock_timeout = '5s';   -- 加外键要锁 station / project_application：拿不到锁就失败重跑，不排队堵住线上读写
 CREATE TABLE IF NOT EXISTS station_type (
     code       text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{1,39}$'),
     name       text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 40),
