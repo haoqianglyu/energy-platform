@@ -1,0 +1,36 @@
+<script setup>
+// 网关抽屉：所属项目（可跳）、在线状态、最近上报、设备数；操作 = 查看设备。一期没有网关详情页，也没有网关操作日志的数据来源，所以两块都不出。
+import { computed } from 'vue'
+import { Cpu } from '@lucide/vue'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import ListDrawer from './ListDrawer.vue'
+import { can } from '../../me.js'
+import { GW_STATUS, GW_DOT, ago, stamp } from '../../ledger.js'
+
+const props = defineProps({ gateway: Object, now: Number, narrow: Boolean })
+defineEmits(['close', 'step'])
+const g = computed(() => props.gateway)
+</script>
+
+<template>
+  <ListDrawer :open="!!g" kind="网关" :title="g?.name" :code="g?.id" code-label="网关编号" :narrow="narrow" @close="$emit('close')" @step="(d) => $emit('step', d)">
+    <template #status>
+      <Badge v-if="g" variant="outline" class="gap-1.5" :class="g.status === 'offline' && 'border-destructive/40 text-destructive'"><span class="size-1.5 rounded-full" :class="GW_DOT[g.status]" />{{ GW_STATUS[g.status] }}</Badge>
+    </template>
+    <template v-if="g">
+      <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-3 text-sm" data-testid="drawer-fields">
+        <dt class="text-muted-foreground">所属项目</dt>
+        <dd><RouterLink v-if="can('projects')" :to="{ path: '/projects', query: { open: g.project.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ g.project.name }}</RouterLink><span v-else>{{ g.project.name }}</span>
+          <div v-if="g.tenant_name" class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></dd>
+        <dt class="text-muted-foreground">在线状态</dt><dd>{{ GW_STATUS[g.status] }}</dd>
+        <dt class="text-muted-foreground">最近上报</dt>
+        <dd><template v-if="g.last_seen_at">{{ ago(g.last_seen_at, now) }}<div class="text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</div></template><span v-else class="text-muted-foreground">从未上报</span></dd>
+        <dt class="text-muted-foreground">设备</dt><dd class="tabular-nums">{{ g.devices }} 台</dd>
+      </dl>
+      <div v-if="can('devices')" class="flex flex-wrap gap-2">
+        <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
+      </div>
+    </template>
+  </ListDrawer>
+</template>

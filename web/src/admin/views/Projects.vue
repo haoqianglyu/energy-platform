@@ -20,6 +20,8 @@ import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { pending } from '../pending.js'
 import { STATUS, dot } from '../projects.js'
+import ProjectPanel from '../components/drawer/ProjectPanel.vue'
+import { useListDrawer } from '../drawer.js'
 
 const router = useRouter()
 const scope = computed(() => me.value?.caps?.projects?.scope)
@@ -45,6 +47,8 @@ const filtered = computed(() => {
   return (rows.value || []).filter((p) => (!k || [p.name, p.code, p.tenant.name, p.agent.name, p.address].some((v) => (v || '').toLowerCase().includes(k)))
     && (!fStatus.size || fStatus.has(p.status)) && (!fAgent.size || fAgent.has(p.agent.id)) && (!fType.size || fType.has(p.station_type)) && (!fLic.size || fLic.has(licKey(p.license))))
 })
+// 点行开右侧抽屉（?open=<id>）；行菜单「查看详情」仍直接进详情页
+const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(filtered, { all: rows })
 const anyFilter = computed(() => q.value || fStatus.size || fAgent.size || fType.size || fLic.size)
 // 站内提醒：列表上方一行，点一下只看该状态（30 天内到期 / 宽限期 / 已停服）
 const remind = computed(() => ['expiring', 'grace', 'suspended'].map((k) => ({ k, n: count((p) => licKey(p.license) === k) })).filter((x) => x.n))
@@ -124,7 +128,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell :colspan="cols"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="p in filtered" v-else :key="p.id" class="cursor-pointer" :data-testid="`project-row-${p.code}`" @click="router.push(`/projects/${p.id}`)">
+          <TableRow v-for="p in filtered" v-else :key="p.id" v-bind="rowAttrs(p)" class="cursor-pointer" :data-testid="`project-row-${p.code}`">
             <TableCell><div class="font-medium">{{ p.name }}</div></TableCell>
             <TableCell><div class="max-w-64 truncate">{{ p.tenant.name }}</div><div class="max-w-64 truncate text-xs text-muted-foreground">{{ p.address }}</div></TableCell>
             <TableCell v-if="!agentSide" class="whitespace-nowrap">
@@ -150,6 +154,7 @@ function onSaved(p) { const i = rows.value.findIndex((x) => x.id === p.id); if (
     </div>
     <div class="text-sm text-muted-foreground">共 {{ filtered.length }} 个</div>
 
+    <ProjectPanel :project="cur" :narrow="narrow" @close="closeRow" @step="step" />
     <ApplicationDrawer v-model:open="drawer" @view="router.push('/projects/applications')" />
     <ChangeAgentDialog :open="!!change" :project="change" @update:open="(o) => !o && (change = null)" @saved="onSaved" />
   </div>

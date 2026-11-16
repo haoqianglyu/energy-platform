@@ -1,4 +1,5 @@
 <script setup>
+import CopyCode from '@/admin/components/CopyCode.vue'
 import { simStation } from '../../twin/sim.js'
 // 点选设备后的侧边栏（2D / 3D 共用）：实时值（每个值带 实测 / 估算 / 示意 徽标）、近 1 h 曲线、诊断、告警。
 // 桌面：右侧浮层；手机（≤ 600px）：底部抽屉；手机横屏：右侧全高。
@@ -263,6 +264,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
       <div>
         <div class="tws-name">{{ dev?.tag ? dev.tag + ' · ' : '' }}{{ dev?.name }}</div>
         <div class="tws-sub">{{ TYPE_NAME[dev?.type] || dev?.type }}{{ dev?.drive_name ? ' · ' + dev.drive_name : '' }}</div>
+        <div v-if="dev?.device" class="tws-sub tws-code">编码 <span class="tws-code-v" data-testid="tws-code">{{ dev.device }}</span><CopyCode :value="String(dev.device)" label="设备编码" /></div>
       </div>
       <button type="button" class="tws-close" aria-label="关闭详情" @click="emit('close')">✕</button>
     </header>
@@ -371,6 +373,8 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-head{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:12px 8px 10px 16px;background:var(--ui-surface-overlay-head,var(--panel));border-bottom:1px solid var(--ui-border-strong,var(--line))}
 .tws-name{font-weight:600;font-size:14px}
 .tws-sub{color:var(--muted);font-size:12px;margin-top:2px}
+.tws-code{display:flex;align-items:center;gap:2px;margin-top:0}
+.tws-code-v{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin-left:4px}
 .tws-close{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2);font-size:14px;flex-shrink:0;border-radius:4px}
 .tws-close:hover{background:var(--track);color:var(--ink-1)}
 .tws-body{overflow:auto;overscroll-behavior:contain;padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px;min-height:0}

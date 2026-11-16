@@ -70,8 +70,10 @@
 		reverse_proxy api:8000
 	}
 	redir /go/dashboard https://{$SITE_DOMAIN}/ 302
-	@goDash path_regexp goDash ^/go/dashboard/(.*)$
-	redir @goDash https://{$SITE_DOMAIN}/{re.goDash.1} 302
+	# {uri} 是去掉前缀后的路径 + 查询串（没有查询串时不带 ?），「打开看板」的 ?station= 原样带过去
+	handle_path /go/dashboard/* {
+		redir https://{$SITE_DOMAIN}{uri} 302
+	}
 	handle /assets/* {
 		root * /srv/dist
 		@exists file
