@@ -59,6 +59,7 @@ services:
       - ./deploy/db/init/99r-gateway-config.sql:/docker-entrypoint-initdb.d/99r-gateway-config.sql:ro    # 网关登记 / 凭据（二期第 6 段）
       - ./deploy/db/init/99s-station-type.sql:/docker-entrypoint-initdb.d/99s-station-type.sql:ro    # 站房类型字典（列表分页 P7）
       - ./deploy/db/init/99t-list-indexes.sql:/docker-entrypoint-initdb.d/99t-list-indexes.sql:ro    # 列表分页索引（告警游标）
+      - ./deploy/db/init/99u-project-device-config.sql:/docker-entrypoint-initdb.d/99u-project-device-config.sql:ro    # 项目设备配置 / 配置版本（二期第 7 段）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

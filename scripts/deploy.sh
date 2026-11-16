@@ -128,6 +128,18 @@ if ! docker compose exec -T api python -m newco.registry backfill-assets; then
   echo "错误：backfill-assets 失败或仍有未登记的设备 / 网关（见上方输出）；已记录到 /opt/newco/DEPLOYED（backfill-failed）" >&2
   exit 1
 fi
+# 项目设备配置：site-*.yaml 的总线 / 设备 → 库（设备与告警管理计划 §2.6 第 4 步；幂等）。要在 backfill-assets 之后（设备要先有资产）
+# 再做等价性检查（关口 F 硬条件：库拼包与 load_site() 差异为零）。任一失败：先写部署记录（import-site-failed / check-site-failed），再非零退出
+if ! docker compose exec -T api python -m newco.siteconf import-site; then
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET import-site-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+  echo "错误：import-site 失败（见上方输出），该站已整站回滚、库里配置未更新；服务已按新版本运行；已记录到 /opt/newco/DEPLOYED（import-site-failed）" >&2
+  exit 1
+fi
+if ! docker compose exec -T api python -m newco.siteconf check-site; then
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET check-site-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+  echo "错误：check-site 有差异（见上方输出），库拼出的配置包和 YAML 不一致；服务已按新版本运行（采集仍读 YAML）；已记录到 /opt/newco/DEPLOYED（check-site-failed）" >&2
+  exit 1
+fi
 if [ "$RESTART_SIM" = 1 ]; then docker compose up -d; else docker compose up -d --no-recreate; fi
 docker compose ps --format '{{.Name}} {{.Status}}'
 # 部署记录（回滚用）：走到这里说明上面每一步都成功（set -e）。rsync 已排除 /DEPLOYED，不会被 --delete 删掉

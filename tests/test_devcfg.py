@@ -1,0 +1,291 @@
+"""二期第 7 段：项目设备配置（99u + newco/siteconf.py + newco/api_admin_devcfg.py）。
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（scripts/test-db.sh / CI 建临时库）。
+"""
+import os
+import unittest
+import uuid
+from pathlib import Path
+
+from psycopg.types.json import Jsonb
+
+from newco import api  # noqa: F401  先加载 api（api_admin_devcfg 由它挂载）
+from newco import pointmap, registry, siteconf
+
+ROOT = Path(__file__).resolve().parent.parent
+SITES = sorted((ROOT / "config").glob("site-*.yaml"))
+DSN = os.environ.get("TEST_DB_DSN")
+
+
+class StationFlagsTest(unittest.TestCase):
+    """api 读 station.module / simulated：库里有值用库，NULL 回落 YAML（第 7 段遗留 ④）。"""
+
+    def setUp(self):
+        self._v = dict(api._flags)
+        self.addCleanup(api._flags.update, self._v)
+
+    def _with(self, v: dict):
+        import time
+        api._flags.update(at=time.monotonic(), v=v)
+
+    def test_yaml_fallback(self):
+        self._with({})
+        for code in ("st-lab-01", "st-chiller-01"):
+            self.assertEqual(api.station_simulated(code), code in api.STATION_CFG["simulated"])
+            self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+
+    def test_db_wins(self):
+        yaml_sim = api.STATION_CFG["simulated"]
+        code = next(iter(yaml_sim)) if yaml_sim else "st-lab-01"
+        self._with({code: ("chiller", code not in yaml_sim)})
+        self.assertEqual(api.station_simulated(code), code not in yaml_sim)
+        self.assertEqual(api.station_module(code), "chiller")
+        self._with({code: (None, None)})   # 两列都 NULL → YAML
+        self.assertEqual(api.station_simulated(code), code in yaml_sim)
+        self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+        self._with({code: (None, False)})  # 只有一列有值：simulated 用库，module 回落 YAML
+        self.assertFalse(api.station_simulated(code))
+        self.assertEqual(api.station_module(code), api.scene_mod.module_of(code))
+
+    def test_db_unavailable_falls_back(self):
+        api.station_flags_reset()
+        api._flags["v"] = {}
+        with self.assertLogs("api", "WARNING"):
+            self.assertEqual(api.station_simulated("st-lab-01"), "st-lab-01" in api.STATION_CFG["simulated"])
+
+
+class DevcfgPureTest(unittest.TestCase):
+    def test_migration_mounted_and_guarded(self):
+        s = (ROOT / "deploy" / "db" / "init" / "99u-project-device-config.sql").read_text(encoding="utf-8")
+        for t in ("BEGIN;", "lock_timeout", "gateway_config_guard", "IF NOT EXISTS", "COMMIT;"):
+            self.assertIn(t, s)
+        self.assertIn("99u-project-device-config.sql", (ROOT / "compose.yaml").read_text(encoding="utf-8"))
+
+    def test_four_sites_covered(self):
+        self.assertEqual({pointmap.load_site(f).gateway["site"] for f in SITES} >= {"st-lab-01", "st-chiller-01", "st-demo-01", "st-demo-02"}, True)
+
+    def test_split_device(self):
+        conn, params, ov = siteconf.split_device({"id": "plug-c1", "bus": "miot", "template": "x", "host": "1.2.3.4",
+                                                  "token_env": "T", "name": "插座"}, "miot_plug")
+        self.assertEqual((conn, params, ov), ({"host": "1.2.3.4", "token_env": "T"}, {"name": "插座"}, {}))
+        conn, params, ov = siteconf.split_device({"id": "m", "bus": "a", "template": "x", "unit_id": 3, "byte_order": "ABCD"}, "modbus_rtu")
+        self.assertEqual((conn, params, ov), ({"unit_id": 3}, {}, {"byte_order": "ABCD"}))
+
+    def test_override_whitelist(self):
+        content = {"points": [{"key": "p", "addr": 0}]}
+        self.assertEqual(siteconf.check_overrides({"byte_order": "CDAB", "points": {"p": {"scale": 2, "disabled": False}},
+                                                   "params": {"ct": 50}}, content), [])
+        for bad in ({"addr": 1}, {"points": {"q": {}}}, {"points": {"p": {"addr": 3}}}, {"params": {"points": []}}, {"byte_order": "XYZW"}):
+            self.assertTrue(siteconf.check_overrides(bad, content), bad)
+
+    def test_conn_and_conflicts(self):
+        self.assertEqual(siteconf.check_conn("modbus_rtu", {"unit_id": 3}), [])
+        self.assertTrue(siteconf.check_conn("modbus_rtu", {}))
+        self.assertTrue(siteconf.check_conn("modbus_rtu", {"unit_id": 300}))
+        self.assertTrue(siteconf.check_conn("modbus_rtu", {"unit_id": 1, "host": "x"}))
+        self.assertTrue(siteconf.check_conn("lorawan_ug65", {"dev_eui": "xyz"}))
+        devs = [{"id": "a", "bus": "b1", "unit_id": 1}, {"id": "b", "bus": "b1", "unit_id": 1}, {"id": "c", "bus": "b2", "unit_id": 1}]
+        errs = siteconf.address_conflicts(devs, {"b1": "modbus_rtu", "b2": "modbus_rtu"})
+        self.assertEqual(len(errs), 1)
+        self.assertIn("a、b", errs[0])
+
+    def test_apply_overrides(self):
+        c = {"points": [{"key": "p", "scale": 1}, {"key": "q"}]}
+        out = siteconf.apply_overrides(c, {"points": {"p": {"scale": 2, "interval_s": 5}, "q": {"disabled": True}}, "params": {"ct": 50}})
+        self.assertEqual(out["points"], [{"key": "p", "scale": 2, "expected_interval_s": 5}])
+        self.assertEqual(out["ct"], 50)
+        self.assertEqual(c["points"][0]["scale"], 1)
+
+    def test_pack_from_yaml_equivalent(self):
+        """不碰库：把 YAML 按 import-site 的拆法拼成配置包，再走 site_from_pack，必须和 load_site 差异为零（拼包口径自检）。"""
+        import yaml
+        for f in SITES:
+            doc = yaml.safe_load(f.read_text(encoding="utf-8"))
+            tds = registry.load_templates(f.parent / doc["pointmap"])
+            drivers = {b["id"]: pointmap.bus_driver(b) for b in doc["buses"]}
+            devices = []
+            for d in doc["devices"]:
+                conn, params, ov = siteconf.split_device(d, drivers[d["bus"]])
+                dd = {"id": d["id"], "bus": d["bus"], "template": d["template"], **params, **conn}
+                if ov:
+                    dd["byte_order"] = ov["byte_order"]
+                devices.append(dd)
+            pack = {"gateway": doc["gateway"], "data_source": doc.get("data_source", "field"), "simulator": doc.get("simulator") or {},
+                    "buses": [{"id": b["id"], "driver": drivers[b["id"]], **{k: v for k, v in b.items() if k not in ("id", "driver")}}
+                              for b in doc["buses"]],
+                    "templates": {d["template"]: registry.template_content(tds[d["template"]]) for d in doc["devices"]}, "devices": devices}
+            self.assertEqual(siteconf.diff(siteconf.normalize(pointmap.load_site(f)), siteconf.normalize(siteconf.site_from_pack(pack))), [], f.name)
+            self.assertEqual(siteconf.pack_version(pack), siteconf.pack_version(dict(reversed(list(pack.items())))))
+            self.assertEqual(siteconf.address_conflicts(devices, drivers), [], f.name)
+
+    def test_disabled_by_default(self):
+        from fastapi.testclient import TestClient
+        os.environ.pop("PROJECT_DEVICE_CONFIG", None)
+        r = TestClient(api.app).get("/api/admin/gateways/gw-lab-01/configs")
+        self.assertIn(r.status_code, (401, 404))
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class DevcfgDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        cls.auth = auth
+        cls._flag = os.environ.get("PROJECT_DEVICE_CONFIG")
+        os.environ["PROJECT_DEVICE_CONFIG"] = "1"
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.client = TestClient(api.app)
+        cls.tokens = {}
+        for login in ("platform-admin", "agent_demo", "demo-admin"):
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        with cls.pool.connection() as c:   # 用 api 账号：同时验证 GRANT 够用
+            registry.import_models(c, registry.load_templates())
+            registry.backfill_assets(c)
+        with cls.pool.connection() as c:
+            cls.imported = [siteconf.import_site(c, f, publish_missing=True) for f in SITES]
+        q = lambda sql, *a: cls.su.execute(sql, a).fetchone()   # noqa: E731
+        cls.q = staticmethod(q)
+        cls.agent_a = q("SELECT agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
+                        "WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1")[0]
+        tag = uuid.uuid4().hex[:6]
+        cls.tag = tag
+        cls.agent_b = q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-ag-{tag}", f"测试代理乙 {tag}")[0]
+        cls.sid, cls.tenant = q("SELECT id, tenant_id FROM station WHERE agent_id = %s ORDER BY id LIMIT 1", cls.agent_a)
+        cls.gid = f"gw-zz{tag[:4]}"
+        cls.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, '测试网关', 'pending', 'db')",
+                       (cls.gid, cls.tenant, cls.sid))
+        cls.mid = q("SELECT m.id FROM device_model m JOIN model_variant v ON v.model_id = m.id WHERE v.source_template = 'dtsu666'")[0]
+        cls.su.execute("UPDATE model_profile SET status = 'published', published_at = now() WHERE model_id = %s AND status = 'draft'", (cls.mid,))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+        if cls._flag is None:
+            os.environ.pop("PROJECT_DEVICE_CONFIG", None)
+        else:
+            os.environ["PROJECT_DEVICE_CONFIG"] = cls._flag
+        api.pool = cls._orig
+        cls.pool.close()
+        cls.su.close()
+
+    def req(self, who, method, path, **kw):
+        self.client.cookies.clear()
+        return self.client.request(method, path, cookies={self.auth.COOKIE: self.tokens[who]}, **kw)
+
+    def asset(self, agent):
+        aid = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", self.mid, f"zz-{uuid.uuid4().hex[:10]}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent, aid))
+        return aid
+
+    def test_equivalence_zero_diff(self):
+        with self.pool.connection() as c:
+            for f in SITES:
+                self.assertEqual(siteconf.check_site(c, f), [], f.name)
+
+    def test_import_keeps_simulated_flag(self):
+        """import-site 写入的 station.simulated 与 api._station_cfg() 同口径（实验台按 site YAML 的 data_source）。"""
+        for f in SITES:
+            code = pointmap.load_site(f).gateway["site"]
+            got = self.q("SELECT simulated FROM station WHERE code = %s", code)[0]
+            self.assertEqual(got, code in api.STATION_CFG["simulated"], code)
+
+    def test_reserved_params_rejected(self):
+        """总线 params 不能覆盖 id / driver（Codex P2）。"""
+        bid = self.q("INSERT INTO gateway_bus (gateway_id, code, driver, params) VALUES (%s, 'zz-bad', 'modbus_tcp', %s) RETURNING id",
+                     self.gid, Jsonb({"driver": "lorawan_ug65", "host": "x", "port": 1}))[0]
+        try:
+            with self.pool.connection() as c:
+                _, errs = siteconf.build_pack(c, self.gid)
+            self.assertTrue(any("保留字段" in e for e in errs), errs)
+        finally:
+            self.su.execute("DELETE FROM gateway_bus WHERE id = %s", (bid,))
+
+    def test_import_idempotent(self):
+        with self.pool.connection() as c:
+            before = {f.name: siteconf.pack_version(siteconf.build_pack(c, pointmap.load_site(f).gateway["id"])[0]) for f in SITES}
+            n = c.execute("SELECT count(*) FROM gateway_bus").fetchone()[0]
+            again = [siteconf.import_site(c, f) for f in SITES]
+            after = {f.name: siteconf.pack_version(siteconf.build_pack(c, pointmap.load_site(f).gateway["id"])[0]) for f in SITES}
+            self.assertEqual(before, after)
+            self.assertEqual(n, c.execute("SELECT count(*) FROM gateway_bus").fetchone()[0])
+            self.assertEqual([x["created"] for x in again], [0] * len(SITES))
+        self.assertEqual(self.q("SELECT count(*) FROM device WHERE managed_by <> 'yaml' AND bus_id IS NOT NULL AND gateway_id LIKE 'gw-%%' "
+                                "AND gateway_id NOT LIKE 'gw-zz%%'")[0], 0)
+
+    def test_yaml_gateway_read_only(self):
+        r = self.req("platform-admin", "POST", "/api/admin/gateways/gw-lab-01/configs", json={})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "yaml_managed"))
+        r = self.req("platform-admin", "POST", "/api/admin/gateways/gw-lab-01/buses", json={"code": "x1", "driver": "modbus_tcp"})
+        self.assertEqual(r.status_code, 409)
+        r = self.req("platform-admin", "GET", "/api/admin/gateways/gw-lab-01/device-config")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(r.json()["draft"]["ok"], r.json()["draft"])
+
+    def test_customer_side_forbidden(self):
+        r = self.req("demo-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices")
+        self.assertEqual(r.status_code, 403)
+
+    def test_assign_flow(self):
+        bus = f"b{self.tag}"
+        # 总线：本项目代理商有 devices 写、网关在自己项目下 → 可以加
+        r = self.req("agent_demo", "POST", f"/api/admin/gateways/{self.gid}/buses",
+                     json={"code": bus, "driver": "modbus_rtu", "params": {"link": "tcp", "host": "sim", "port": 5021}})
+        self.assertEqual(r.status_code, 201, r.text)
+        a1, a2, a3 = self.asset(self.agent_a), self.asset(self.agent_a), self.asset(self.agent_b)
+        base = {"name": "测试电表", "gateway_id": self.gid, "bus": bus}
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a1, "code": f"m1-{self.tag}", "conn": {"unit_id": 1}})
+        self.assertEqual(r.status_code, 201, r.text)
+        did = r.json()["id"]
+        # 同一台设备配进两个项目 / 两个位号 → 409
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a1, "code": f"m9-{self.tag}", "conn": {"unit_id": 9}})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "asset_unavailable"))
+        # 不属于本项目代理商 → 409
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a3, "code": f"m3-{self.tag}", "conn": {"unit_id": 3}})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "asset_unavailable"))
+        # 覆盖白名单外 → 422
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a2, "code": f"m2-{self.tag}", "conn": {"unit_id": 2}, "overrides": {"addr": 5}})
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "override_not_allowed"))
+        # 同一总线地址冲突 → 422
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a2, "code": f"m2-{self.tag}", "conn": {"unit_id": 1}})
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"))
+        r = self.req("agent_demo", "POST", f"/api/admin/projects/{self.sid}/config-devices",
+                     json={**base, "asset_id": a2, "code": f"m2-{self.tag}", "conn": {"unit_id": 2}})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a2)[0], "installed")
+        # 提交版本；内容不变再提交不新建
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{self.gid}/configs", json={"note": "首版"})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual((r.json()["seq"], r.json()["created"]), (1, True))
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{self.gid}/configs", json={})
+        self.assertEqual(r.json()["created"], False)
+        r = self.req("agent_demo", "GET", f"/api/admin/gateways/{self.gid}/configs")
+        self.assertEqual((r.status_code, r.json()["total"]), (200, 1))
+        with self.assertRaises(Exception):
+            self.su.execute("UPDATE gateway_config SET note = 'x' WHERE gateway_id = %s", (self.gid,))
+        # 改覆盖 → 版本变；移出 → 资产回到已分配
+        r = self.req("platform-admin", "PATCH", f"/api/admin/config-devices/{did}", json={"overrides": {"byte_order": "CDAB"}})
+        self.assertEqual(r.status_code, 200, r.text)
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{self.gid}/configs", json={})
+        self.assertEqual(r.json()["seq"], 2)
+        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": "x"})
+        self.assertEqual(r.status_code, 400)
+        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "retired"), r.text)
+        self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a1)[0], "allocated")
+        r = self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status=active&gateway_id={self.gid}")
+        self.assertEqual(r.json()["total"], 1)

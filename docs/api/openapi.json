@@ -1242,6 +1242,120 @@
         "title": "AssetsOut",
         "type": "object"
       },
+      "AssignBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "asset_id": 57,
+            "bus": "rs485-a",
+            "code": "meter-c2",
+            "conn": {
+              "unit_id": 4
+            },
+            "gateway_id": "gw-7k3m9q",
+            "name": "2 号机电表"
+          }
+        ],
+        "properties": {
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备库里已分配给本项目代理商的设备；和 customer 二选一",
+            "title": "Asset Id"
+          },
+          "bus": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "总线编码",
+            "title": "Bus"
+          },
+          "code": {
+            "description": "位号（站内唯一）",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "conn": {
+            "additionalProperties": true,
+            "description": "地址参数（按驱动）",
+            "title": "Conn",
+            "type": "object"
+          },
+          "customer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CustomerAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "登记客户原有设备（一步进设备库并配入本项目）"
+          },
+          "gateway_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "采集网关（被测设备不填）",
+            "title": "Gateway Id"
+          },
+          "name": {
+            "description": "名称",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "description": "实例覆盖",
+            "title": "Overrides",
+            "type": "object"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "其余实例参数",
+            "title": "Params",
+            "type": "object"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "点表版本；不填取型号最新已发布",
+            "title": "Profile Id"
+          }
+        },
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "AssignBody",
+        "type": "object"
+      },
       "BatchOut": {
         "examples": [
           {
@@ -1551,6 +1665,121 @@
           "last_error_at"
         ],
         "title": "BrokerSync",
+        "type": "object"
+      },
+      "BusBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "code": "rs485-b",
+            "driver": "modbus_rtu",
+            "params": {
+              "baudrate": 9600,
+              "link": "serial",
+              "port": "/dev/rs485-b"
+            }
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "总线编码",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+            "title": "Code",
+            "type": "string"
+          },
+          "driver": {
+            "description": "驱动",
+            "enum": [
+              "modbus_rtu",
+              "modbus_tcp",
+              "lorawan_ug65",
+              "miot_plug"
+            ],
+            "title": "Driver",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "驱动参数",
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "driver"
+        ],
+        "title": "BusBody",
+        "type": "object"
+      },
+      "BusOut": {
+        "examples": [
+          {
+            "code": "rs485-a",
+            "devices": 3,
+            "driver": "modbus_rtu",
+            "params": {
+              "baudrate": 9600,
+              "link": "serial",
+              "port": "/dev/rs485-a"
+            }
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "总线编码（= 配置包 buses[].id）",
+            "title": "Code",
+            "type": "string"
+          },
+          "devices": {
+            "description": "挂在这条总线上的在用设备数",
+            "title": "Devices",
+            "type": "integer"
+          },
+          "driver": {
+            "description": "驱动：modbus_rtu / modbus_tcp / lorawan_ug65 / miot_plug",
+            "title": "Driver",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "驱动参数（串口、主机、主题等；密码只写环境变量名）",
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "driver",
+          "params",
+          "devices"
+        ],
+        "title": "BusOut",
+        "type": "object"
+      },
+      "BusPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "params": {
+              "host": "simulator-lab",
+              "link": "tcp",
+              "port": 5021
+            }
+          }
+        ],
+        "properties": {
+          "params": {
+            "additionalProperties": true,
+            "description": "驱动参数（整体替换）",
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "params"
+        ],
+        "title": "BusPatch",
         "type": "object"
       },
       "CategoriesOut": {
@@ -1878,6 +2107,180 @@
         "title": "ChangeAgentBody",
         "type": "object"
       },
+      "ConfigOut": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "created": true,
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "created_by": "张工",
+            "id": 12,
+            "note": "加 2 号机电表",
+            "seq": 3
+          }
+        ],
+        "properties": {
+          "cfg_version": {
+            "description": "内容哈希前 12 位",
+            "title": "Cfg Version",
+            "type": "string"
+          },
+          "created": {
+            "default": true,
+            "description": "true = 新建；false = 内容和最新版本相同，没有新建",
+            "title": "Created",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "提交时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提交人",
+            "title": "Created By"
+          },
+          "id": {
+            "description": "版本 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "note": {
+            "description": "说明",
+            "title": "Note",
+            "type": "string"
+          },
+          "rollback_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "回滚来源版本 id",
+            "title": "Rollback Of"
+          },
+          "seq": {
+            "description": "序号（每个网关单调递增）",
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "cfg_version",
+          "created_at",
+          "note",
+          "rollback_of",
+          "created_by"
+        ],
+        "title": "ConfigOut",
+        "type": "object"
+      },
+      "ConfigPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "cfg_version": "a1b2c3d4e5f6",
+                "created": true,
+                "created_at": "2026-11-16T10:00:00+08:00",
+                "created_by": "张工",
+                "id": 12,
+                "note": "加 2 号机电表",
+                "seq": 3
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页的行",
+            "items": {
+              "$ref": "#/components/schemas/ConfigOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数（精确）",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "ConfigPage",
+        "type": "object"
+      },
+      "ConfigRef": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "id": 12,
+            "seq": 3
+          }
+        ],
+        "properties": {
+          "cfg_version": {
+            "description": "内容哈希前 12 位",
+            "title": "Cfg Version",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "提交时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "版本 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "seq": {
+            "description": "序号（每个网关单调递增）",
+            "title": "Seq",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "cfg_version",
+          "created_at"
+        ],
+        "title": "ConfigRef",
+        "type": "object"
+      },
       "CredentialOut": {
         "properties": {
           "id": {
@@ -1924,6 +2327,40 @@
         "title": "CredentialOut",
         "type": "object"
       },
+      "CustomerAsset": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "model_id": 12,
+            "sn": "AC-2023-0081"
+          }
+        ],
+        "properties": {
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "sn": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SN（选填）",
+            "title": "Sn"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "CustomerAsset",
+        "type": "object"
+      },
       "DeletedOut": {
         "examples": [
           {
@@ -1941,6 +2378,391 @@
           "deleted"
         ],
         "title": "DeletedOut",
+        "type": "object"
+      },
+      "DeviceCfgOut": {
+        "examples": [
+          {
+            "asset_code": "AS-000057",
+            "asset_id": 57,
+            "bus": "rs485-a",
+            "code": "meter-c2",
+            "conn": {
+              "unit_id": 4
+            },
+            "gateway_id": "gw-7k3m9q",
+            "id": 101,
+            "kind": "meter",
+            "managed_by": "db",
+            "model_id": 12,
+            "name": "2 号机电表",
+            "overrides": {},
+            "params": {},
+            "profile_id": 31,
+            "sn": "EM-2025-0412",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "asset_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "资产编码",
+            "title": "Asset Code"
+          },
+          "asset_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备库资产 id",
+            "title": "Asset Id"
+          },
+          "bus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "总线编码",
+            "title": "Bus"
+          },
+          "code": {
+            "description": "位号",
+            "title": "Code",
+            "type": "string"
+          },
+          "conn": {
+            "additionalProperties": true,
+            "description": "地址参数",
+            "title": "Conn",
+            "type": "object"
+          },
+          "gateway_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "网关",
+            "title": "Gateway Id"
+          },
+          "id": {
+            "description": "项目设备 id（device.id）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "旧分类 kind",
+            "title": "Kind",
+            "type": "string"
+          },
+          "managed_by": {
+            "description": "yaml（只读）/ db",
+            "title": "Managed By",
+            "type": "string"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "型号 id",
+            "title": "Model Id"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "description": "实例覆盖（白名单：params、points.{scale,range,interval_s,disabled}、byte_order）",
+            "title": "Overrides",
+            "type": "object"
+          },
+          "params": {
+            "additionalProperties": true,
+            "description": "其余实例参数",
+            "title": "Params",
+            "type": "object"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "钉住的点表版本 id",
+            "title": "Profile Id"
+          },
+          "sn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SN",
+            "title": "Sn"
+          },
+          "status": {
+            "description": "active / retired",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "kind",
+          "status",
+          "managed_by",
+          "asset_id",
+          "asset_code",
+          "sn",
+          "model_id",
+          "gateway_id",
+          "bus",
+          "conn",
+          "params",
+          "overrides",
+          "profile_id"
+        ],
+        "title": "DeviceCfgOut",
+        "type": "object"
+      },
+      "DeviceCfgPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "asset_code": "AS-000057",
+                "asset_id": 57,
+                "bus": "rs485-a",
+                "code": "meter-c2",
+                "conn": {
+                  "unit_id": 4
+                },
+                "gateway_id": "gw-7k3m9q",
+                "id": 101,
+                "kind": "meter",
+                "managed_by": "db",
+                "model_id": 12,
+                "name": "2 号机电表",
+                "overrides": {},
+                "params": {},
+                "profile_id": 31,
+                "sn": "EM-2025-0412",
+                "status": "active"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页的行",
+            "items": {
+              "$ref": "#/components/schemas/DeviceCfgOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数（精确）",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "DeviceCfgPage",
+        "type": "object"
+      },
+      "DevicePatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conn": {
+              "unit_id": 4
+            },
+            "overrides": {
+              "byte_order": "CDAB",
+              "points": {
+                "p_kw": {
+                  "scale": 0.001
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "bus": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "总线编码",
+            "title": "Bus"
+          },
+          "conn": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "地址参数（整体替换）",
+            "title": "Conn"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "overrides": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "实例覆盖（整体替换）",
+            "title": "Overrides"
+          },
+          "params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "其余实例参数（整体替换）",
+            "title": "Params"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "点表版本（同型号已发布）",
+            "title": "Profile Id"
+          }
+        },
+        "title": "DevicePatch",
+        "type": "object"
+      },
+      "DraftCheck": {
+        "examples": [
+          {
+            "cfg_version": "a1b2c3d4e5f6",
+            "errors": [],
+            "ok": true
+          }
+        ],
+        "properties": {
+          "cfg_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "草稿拼出的配置包哈希；和最新版本相同 = 没有未提交的变更",
+            "title": "Cfg Version"
+          },
+          "errors": {
+            "description": "问题清单（指到设备 / 总线 / 地址）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "ok": {
+            "description": "草稿能否提交成版本",
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "errors",
+          "cfg_version"
+        ],
+        "title": "DraftCheck",
         "type": "object"
       },
       "EndDateBody": {
@@ -2012,6 +2834,10 @@
               "not_configured",
               "limit_reached",
               "unsupported_media_type",
+              "yaml_managed",
+              "asset_unavailable",
+              "config_invalid",
+              "override_not_allowed",
               "validation_failed",
               "too_many_attempts",
               "internal_error"
@@ -2200,6 +3026,101 @@
           "useful"
         ],
         "title": "FeedbackBody",
+        "type": "object"
+      },
+      "GatewayConfigOut": {
+        "examples": [
+          {
+            "buses": [
+              {
+                "code": "rs485-a",
+                "devices": 3,
+                "driver": "modbus_rtu",
+                "params": {
+                  "baudrate": 9600,
+                  "link": "serial",
+                  "port": "/dev/rs485-a"
+                }
+              }
+            ],
+            "config_source": "db",
+            "draft": {
+              "cfg_version": "a1b2c3d4e5f6",
+              "errors": [],
+              "ok": true
+            },
+            "id": "gw-7k3m9q",
+            "latest": {
+              "cfg_version": "a1b2c3d4e5f6",
+              "created_at": "2026-11-16T10:00:00+08:00",
+              "id": 12,
+              "seq": 3
+            },
+            "project_id": 3
+          }
+        ],
+        "properties": {
+          "buses": {
+            "description": "总线（每个网关最多 16 条，不分页）",
+            "items": {
+              "$ref": "#/components/schemas/BusOut"
+            },
+            "title": "Buses",
+            "type": "array"
+          },
+          "config_source": {
+            "description": "yaml = 只读（YAML 管理）；db = 管理平台编辑",
+            "title": "Config Source",
+            "type": "string"
+          },
+          "desired_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "期望版本 id（下发在第 11 段）",
+            "title": "Desired Config Id"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/DraftCheck",
+            "description": "草稿校验"
+          },
+          "id": {
+            "description": "网关编号",
+            "title": "Id",
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfigRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最新提交的版本"
+          },
+          "project_id": {
+            "description": "项目 id",
+            "title": "Project Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "config_source",
+          "project_id",
+          "buses",
+          "draft",
+          "latest",
+          "desired_config_id"
+        ],
+        "title": "GatewayConfigOut",
         "type": "object"
       },
       "GatewayOut": {
@@ -3190,6 +4111,25 @@
         "title": "NoteBody",
         "type": "object"
       },
+      "OkOut": {
+        "examples": [
+          {
+            "ok": true
+          }
+        ],
+        "properties": {
+          "ok": {
+            "description": "成功",
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "OkOut",
+        "type": "object"
+      },
       "OvAlarmDay": {
         "properties": {
           "critical": {
@@ -3913,6 +4853,34 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "RemoveBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm": "meter-c2",
+            "reason": ""
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "description": "输入位号确认",
+            "title": "Confirm",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "description": "原因（客户设备移出即报废，必填）",
+            "maxLength": 200,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "RemoveBody",
+        "type": "object"
+      },
       "RenewBody": {
         "properties": {
           "confirm": {
@@ -3954,6 +4922,45 @@
           "ends_on"
         ],
         "title": "RenewBody",
+        "type": "object"
+      },
+      "ReplaceBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "asset_id": 58,
+            "old_to": "repair",
+            "reason": "通讯故障"
+          }
+        ],
+        "properties": {
+          "asset_id": {
+            "description": "换上的设备（已分配给本项目代理商、同类别）",
+            "title": "Asset Id",
+            "type": "integer"
+          },
+          "old_to": {
+            "default": "repair",
+            "description": "换下的设备去向：repair 维修中（默认）/ scrapped 报废",
+            "enum": [
+              "repair",
+              "scrapped"
+            ],
+            "title": "Old To",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "description": "原因（报废必填）",
+            "maxLength": 200,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "asset_id"
+        ],
+        "title": "ReplaceBody",
         "type": "object"
       },
       "ReportIndexItem": {
@@ -4406,6 +5413,25 @@
         "title": "StationTypesOut",
         "type": "object"
       },
+      "SubmitBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "note": "加 2 号机电表"
+          }
+        ],
+        "properties": {
+          "note": {
+            "default": "",
+            "description": "说明",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "SubmitBody",
+        "type": "object"
+      },
       "UserCreateBody": {
         "additionalProperties": false,
         "properties": {
@@ -4775,7 +5801,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；接管在第 11 段 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同 | 刷新设备库后重选 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对；提交版本时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -7181,6 +8207,222 @@
         ]
       }
     },
+    "/api/admin/config-devices/{device_id}": {
+      "patch": {
+        "description": "只改草稿（device 行）；要生效得「提交版本」再下发。审计 device_config.update。",
+        "operationId": "config_device_patch",
+        "parameters": [
+          {
+            "description": "项目设备 id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "项目设备 id",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理的设备 / 网关，或已移出"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改项目设备配置",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/config-devices/{device_id}/remove": {
+      "post": {
+        "description": "device.status = retired（行、测点、历史保留）；平台硬件回到「已分配」，客户设备移出即报废（§3.3，不能挪到别的项目）。\n设备库履历 remove / scrap，审计 device_config.remove。",
+        "operationId": "config_device_remove",
+        "parameters": [
+          {
+            "description": "项目设备 id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "项目设备 id",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "confirm 不对，或客户设备没填原因"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "移出项目",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/config-devices/{device_id}/replace": {
+      "post": {
+        "description": "§3.4：device 行不变（曲线连续），换 asset_id；同类别（同 kind）才算更换，跨类别走移出 + 配入（Fable Q6）。\n型号变了 → 重钉新型号最新已发布点表，新点表里没有的测点覆盖清掉；要重新提交版本。两条设备库履历 + 审计 device_config.replace。",
+        "operationId": "config_device_replace",
+        "parameters": [
+          {
+            "description": "项目设备 id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "项目设备 id",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "新设备不可用、不同类别、YAML 管理"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "原位更换",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/devices": {
       "get": {
         "description": "设备台账，页码分页。最近数据时间只对当前页的行算（按它排序时例外）。",
@@ -7595,6 +8837,409 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/gateways/{gateway_id}/buses": {
+      "post": {
+        "description": "审计 device_config.bus_create。",
+        "operationId": "bus_create",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理的网关，或编码已存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "加总线",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/buses/{code}": {
+      "delete": {
+        "description": "还有设备（含已移出的）引用这条总线 → 409。审计 device_config.bus_delete。",
+        "operationId": "bus_delete",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "总线编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "总线编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理的网关，或还有设备挂着"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删总线",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "审计 device_config.bus_update。",
+        "operationId": "bus_patch",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "总线编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "总线编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BusPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理的网关"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改总线参数",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/configs": {
+      "get": {
+        "description": "网关已提交的配置版本（不可变），页码分页，默认新在前。",
+        "operationId": "gateway_configs",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "-seq（默认，新在前）/ seq",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-seq（默认，新在前）/ seq",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "排序不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "配置版本列表",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "把该网关下的总线 + 设备 + 点表版本展开成配置包，校验通过后落成一条不可变的 gateway_config（seq + 1）。\n内容和最新版本相同 → 不新建，返回最新版本（created = false）。不下发（第 11 段）。审计 device_config.submit。",
+        "operationId": "gateway_config_submit",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "YAML 管理的网关"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "提交版本",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/gateways/{gateway_id}/credentials": {
       "post": {
         "description": "服务端随机生成 32 字节密码，库里只存 mosquitto `$7$` 哈希，明文只出现在这次返回的开通包里（不落盘、不能重下，丢了就再重置）。\n已有有效凭据时先吊销再签发（= 重置，旧密码在 broker 重载后失效）。pending 的网关首次生成后转 active。\n提交后立即重写共享卷上的 passwd / acl，mosquitto 5 秒内合并并重载。审计 `gateway.credential.issue` / `.reset`，不含密码。",
@@ -7668,6 +9313,68 @@
           ],
           "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/device-config": {
+      "get": {
+        "description": "总线、草稿校验（拼包 + 白名单 + 地址冲突）、最新版本。YAML 管理的网关也能看（只读）。",
+        "operationId": "gateway_device_config",
+        "parameters": [
+          {
+            "description": "网关编号",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayConfigOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "网关配置草稿",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
@@ -9615,6 +11322,246 @@
         "tags": [
           "项目"
         ]
+      }
+    },
+    "/api/admin/projects/{station_id}/config-devices": {
+      "get": {
+        "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。",
+        "operationId": "config_devices",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "网关编号",
+            "in": "query",
+            "name": "gateway_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "网关编号",
+              "title": "Gateway Id"
+            }
+          },
+          {
+            "description": "active 在用 / retired 已移出；不传 = 全部",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "retired"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active 在用 / retired 已移出；不传 = 全部",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "位号或名称（包含匹配，不分大小写）",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "位号或名称（包含匹配，不分大小写）",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "排序：code（默认）、created_at，前加 - 为倒序",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "排序：code（默认）、created_at，前加 - 为倒序",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "筛选或排序不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "项目设备（配置视图）",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "§3.3：设备库状态「已分配 → 已安装」，建 device 行（managed_by = db），按点表预建测点。客户设备一步登记并配入（ownership = customer）。\n记两条：设备库履历 install、审计 device_config.assign。",
+        "operationId": "config_device_assign",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceCfgOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力，或项目不在管辖范围（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
+          },
+          "409": {
+            "description": "设备不是已分配给本项目代理商、已装到别处、网关由 YAML 管理、位号重复"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "配入设备",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/projects/{station_id}/license": {

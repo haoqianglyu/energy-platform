@@ -15,7 +15,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "agents":   (W, R, N, N, N, N),
     "projects": (W, W, R, R, R, R),
     "users":    (W, W, W, W, N, N),
-    "devices":  (R, R, R, R, R, R),
+    "devices":  (W, W, R, R, R, R),
     "gateways": (W, R, R, R, R, R),   # 二期第 6 段：平台登记 / 生成账号 / 停用
     "audit":    (R, R, R, R, R, R),
     "licenses": (W, R, R, R, R, R),

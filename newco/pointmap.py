@@ -207,7 +207,15 @@ def load_site(path: str | Path) -> Site:
     site = yaml.safe_load(site_bytes)
     pm_path = path.parent / site["pointmap"]
     pm_bytes = pm_path.read_bytes()
-    templates = _load_templates(yaml.safe_load(pm_bytes))
+    # 配置版本 = 两份文件内容的哈希，随每条采样上报（方案 3.5 cfg_version）
+    cfg_version = hashlib.sha256(site_bytes + b"\0" + pm_bytes).hexdigest()[:12]
+    return site_from_docs(site, yaml.safe_load(pm_bytes), cfg_version)
+
+
+def site_from_docs(site: dict, pm_doc: dict, cfg_version: str) -> Site:
+    """从已解析的站点配置 + 点表文档构造 Site。load_site() 和云端配置包（newco.siteconf，二期第 7 段）共用这一条路径，
+    默认值和类型转换两边天然一致（等价性检查的前提）。"""
+    templates = _load_templates(pm_doc)
     devices = []
     for d in site["devices"]:
         t = templates[d["template"]]
@@ -216,13 +224,15 @@ def load_site(path: str | Path) -> Site:
             t = replace(t, word_order=w, byte_order=b)
         devices.append(Device(id=d["id"], bus=d["bus"], unit_id=int(d.get("unit_id", 0)), template=t,
                               params={k: v for k, v in d.items() if k not in _DEV_KEYS}))
-    # 配置版本 = 两份文件内容的哈希，随每条采样上报（方案 3.5 cfg_version）
-    cfg_version = hashlib.sha256(site_bytes + b"\0" + pm_bytes).hexdigest()[:12]
     buses = {}
     for b in site["buses"]:
         b = dict(b)
         # 旧写法 transport: tcp → 驱动 modbus_tcp（驱动注册表见 newco/drivers.py）
-        b.setdefault("driver", {"tcp": "modbus_tcp", "rtu": "modbus_rtu"}.get(b.get("transport", ""), b.get("transport")))
+        b.setdefault("driver", bus_driver(b))
         buses[b["id"]] = b
     return Site(gateway=site["gateway"], buses=buses, devices=devices, simulator=site.get("simulator", {}),
                 cfg_version=cfg_version, data_source=site.get("data_source", "field"))
+
+
+def bus_driver(b: dict) -> str:
+    return b.get("driver") or {"tcp": "modbus_tcp", "rtu": "modbus_rtu"}.get(b.get("transport", ""), b.get("transport"))

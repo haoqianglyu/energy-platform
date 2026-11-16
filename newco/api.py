@@ -360,7 +360,6 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
             lics = None
     on = license.today()
     tree, tnodes, onodes, flat = [], {}, {}, []
-    sim = STATION_CFG["simulated"]
 
     def ou_node(oid):
         if oid in onodes:
@@ -380,7 +379,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
             tree.append(tnodes[tid])
         status = "pending" if pending else "active"
         online = None if pending else bool(fresh)
-        is_sim = code in sim
+        is_sim = station_simulated(code)
         ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status,
                                         "online": online, "simulated": is_sim,
                                         "license": license.info(on, lics.get(sid), customer=True) if lics is not None else None})
@@ -797,8 +796,8 @@ def overview(st: StationDep):
         "site": {"id": meta["code"], "station_id": meta["id"], "name": meta["name"], "path": meta["path"],
                  "status": meta["status"], "points": {"total": meta["n_points"], "pending": meta["n_pending"]},
                  # simulated：数据来自模拟器（经真实采集链路）。前端常驻「模拟数据」，设备显示「已接入（模拟）」
-                 "simulated": meta["code"] in STATION_CFG["simulated"],
-                 "data_source": "simulated" if meta["code"] in STATION_CFG["simulated"] else "field"},
+                 "simulated": station_simulated(meta["code"]),
+                 "data_source": "simulated" if station_simulated(meta["code"]) else "field"},
         "gateway": {"online": bool(last_seen and (datetime.now(timezone.utc) - last_seen).total_seconds() < ONLINE_S),
                     "last_seen": last_seen.astimezone(tz).isoformat() if last_seen else None},
         "kpis": {
@@ -918,8 +917,8 @@ def _twin_layout(st: dict) -> dict:
     raw = raw or twin.default_layout(st["code"], devs)
     lay = twin.resolve_layout(raw, devs, pstat)
     lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"], layout_warning=warning,
-               simulated=st["code"] in STATION_CFG["simulated"],
-               data_source="simulated" if st["code"] in STATION_CFG["simulated"] else "field",
+               simulated=station_simulated(st["code"]),
+               data_source="simulated" if station_simulated(st["code"]) else "field",
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
     return lay
@@ -1137,7 +1136,7 @@ def _realtime(st: dict) -> dict:
     return {
         "ts": datetime.now(tz).isoformat(timespec="seconds"), "tz": st["tz"],
         "station": {"id": st["id"], "code": st["code"], "name": st["name"], "status": "pending" if pending_station else "active",
-                    "simulated": st["code"] in STATION_CFG["simulated"]},
+                    "simulated": station_simulated(st["code"])},
         "gateways": [{"id": g, "online": gw_online[g], "age_s": None if a is None else round(a, 1)} for g, a in gws.items()],
         "summary": {"devices": len(out_devs), "devices_online": sum(1 for d in out_devs if d["status"] in ("ok", "warn")),
                     "points": len(allp), "ok": sum(1 for p in allp if p["q"] == "ok"),
@@ -1590,8 +1589,47 @@ def ack_many(body: AckBody, request: Request):
 from . import scene as scene_mod  # noqa: E402
 
 
+# 站的场景模块 / 模拟标记：库里 station.module / simulated（99u，管理平台可改）有值就用库，NULL 再回落 YAML
+# （stations.yaml 的 modules / simulated + 站点配置 data_source）。库值缓存 30 秒；库连不上时沿用上次的值，再不行全走 YAML
+_FLAGS_TTL = 30.0
+_flags: dict = {"at": float("-inf"), "v": {}}
+_flags_lock = threading.Lock()
+
+
+def _station_flags() -> dict[str, tuple[str | None, bool | None]]:
+    now = _time.monotonic()
+    if now - _flags["at"] < _FLAGS_TTL:
+        return _flags["v"]
+    with _flags_lock:
+        if now - _flags["at"] < _FLAGS_TTL:
+            return _flags["v"]
+        try:
+            with pool.connection(timeout=2) as c:
+                rows = c.execute("SELECT code, module, simulated FROM station "
+                                 "WHERE module IS NOT NULL OR simulated IS NOT NULL").fetchall()
+            _flags["v"] = {r[0]: (r[1], r[2]) for r in rows}
+        except Exception as e:  # noqa: BLE001  库不可用不影响页面：沿用上次的值 / YAML
+            logging.getLogger("api").warning("读 station.module / simulated 失败，沿用上次的值（无则 YAML）：%s", e)
+        _flags["at"] = now
+        return _flags["v"]
+
+
+def station_flags_reset() -> None:
+    """改了 station.module / simulated 后调用，下次读取立即回库（单测也用）。"""
+    _flags["at"] = float("-inf")
+
+
+def station_simulated(code: str) -> bool:
+    v = _station_flags().get(code, (None, None))[1]
+    return code in STATION_CFG["simulated"] if v is None else bool(v)
+
+
+def station_module(code: str) -> str:
+    return _station_flags().get(code, (None, None))[0] or scene_mod.module_of(code)
+
+
 def _scene(st: dict) -> dict | None:
-    return scene_mod.load_scene(st["code"]) if scene_mod.module_of(st["code"]) != scene_mod.DEFAULT_MODULE else None
+    return scene_mod.load_scene(st["code"]) if station_module(st["code"]) != scene_mod.DEFAULT_MODULE else None
 
 
 def _latest_good(c, station_id: int, refs: list[str]) -> dict[str, float | None]:
@@ -1684,7 +1722,7 @@ def _scene_overview(st: dict) -> dict:
     with pool.connection() as c:
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch WHERE gateway_id = ANY(%s) "
                               "AND ts_recv > now() - interval '1 hour'", (meta["gateways"],)).fetchone()[0]
-    sim = st["code"] in STATION_CFG["simulated"]
+    sim = station_simulated(st["code"])
     findings = ((dg["diag"] or {}).get("findings") or {})
     return {
         "ts": now.isoformat(timespec="seconds"),
@@ -1735,6 +1773,7 @@ from . import api_admin_models  # noqa: E402
 from . import api_station_types  # noqa: E402
 from . import api_admin_assets  # noqa: E402
 from . import api_admin_gateways  # noqa: E402
+from . import api_admin_devcfg  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1743,3 +1782,4 @@ app.include_router(api_admin_models.router)
 app.include_router(api_station_types.router)
 app.include_router(api_admin_assets.router)
 app.include_router(api_admin_gateways.router)
+app.include_router(api_admin_devcfg.router)

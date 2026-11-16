@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 二期第 7 段：项目设备配置后端
+
+- 迁移 `99u-project-device-config.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_bus`（总线）、`gateway_config`（配置版本，`UNIQUE (gateway_id, seq)`，触发器禁止改删）；`device` 加 `bus_id` / `conn` / `params` / `overrides` / `profile_id` / `status`（active / retired）；`gateway` 加 `site_params`、`desired_config_id` 外键；`station` 加 `module` / `simulated`。
+- 新命令 `python -m newco.siteconf import-site [--publish-missing]`（站点 YAML 的 buses / devices 入库，幂等；设备仍 `managed_by = yaml`、网关仍 `config_source = yaml`）和 `check-site`（库拼包 vs `load_site()` 等价性，差异为零退出 0）。`pointmap.load_site()` 拆出 `site_from_docs()`，行为不变。
+- 新接口（分组「设备与网关」，能力 `devices`：平台 / 代理商管理员改为 rw，客户侧仍只读且这组接口 403）：`GET /api/admin/gateways/{id}/device-config`、`POST|PATCH|DELETE /api/admin/gateways/{id}/buses[/{code}]`、`GET|POST /api/admin/projects/{id}/config-devices`（列表页码分页）、`PATCH /api/admin/config-devices/{id}`、`POST /{id}/remove`（confirm = 位号）、`POST /{id}/replace`、`GET|POST /api/admin/gateways/{id}/configs`（版本列表页码分页 / 提交版本）。整组由 `PROJECT_DEVICE_CONFIG=1` 打开，缺省关（404）。审计 `device_config.*`。
+- 新错误码：`yaml_managed`（409）、`asset_unavailable`（409）、`config_invalid`（422）、`override_not_allowed`（422）。无不兼容变更。
+
 ## 2026-11-17 · 二期第 6 段：网关登记、库生成 broker 账号
 
 - 迁移 `99r-gateway-config.sql`（可重复执行、整文件事务、已挂 compose）：`gateway` 加 `status`（pending / active / disabled；现有 4 个有静态账号的网关 = active，`gw-sim-03` = pending）、`config_source`（缺省 yaml）、`desired_config_id`、`caps`；新表 `gateway_credential`（只存 mosquitto `$7$` 哈希，只能吊销一次、不能删）。
