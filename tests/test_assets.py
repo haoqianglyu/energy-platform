@@ -284,6 +284,21 @@ class AssetsDbTest(unittest.TestCase):
         self.assertEqual(r["total"], 0)
         self.assertEqual(self.req("agent_demo", "POST", f"/api/admin/assets/{aid}/scrap", json={"reason": "x", "confirm_sn": a["sn"]}).status_code, 403)
 
+    def test_backfill_name_collisions(self):
+        """Codex 复审必修 2 / 3：长网关 id 截断不撞；同名占位型号按类别逐级消歧、每次命中都核类别。"""
+        a, b = "g" * 90 + "1", "g" * 90 + "2"
+        self.assertNotEqual(registry._legacy_gw_sn(a), registry._legacy_gw_sn(b))
+        self.assertTrue(all(len(registry._legacy_gw_sn(x)) <= 80 for x in (a, b)))
+        with self.pool.connection() as c, c.transaction():
+            brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
+            name = f"ZZ-SAME-{self.tag}"
+            m1 = registry._draft_model(c, brand, "compressor", name)
+            m2 = registry._draft_model(c, brand, "pump", name)
+            m3 = registry._draft_model(c, brand, "cooling_tower", name)
+            self.assertEqual([m[1] for m in (m1, m2, m3)], ["compressor", "pump", "cooling_tower"])
+            self.assertEqual(len({m[0] for m in (m1, m2, m3)}), 3)
+            self.assertEqual(registry._draft_model(c, brand, "pump", name), m2)
+
     def test_hw_limits_pending_sn_and_no_point_online(self):
         long = self.req("platform-admin", "POST", "/api/admin/assets", json={"model_id": self.mid, "sn": "zz-hw", "hw": {"mac": "x" * 65}})
         self.assertEqual(long.status_code, 422)

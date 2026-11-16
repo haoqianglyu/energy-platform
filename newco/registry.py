@@ -13,6 +13,7 @@ lora_node）、model_name（型号显示名）。同一硬件的多份点表 = �
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -226,18 +227,27 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
     model_no = (model_no.strip() or "未登记")[:80].strip()
     q = ("SELECT id, category_code FROM device_model WHERE brand_id = %s AND "
          "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g'))")
-    r = c.execute(q, (brand_id, model_no)).fetchone()
-    if r and r[1] != category:   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别）」再找
-        model_no = f"{model_no[:80 - len(category) - 2]}（{category}）"
+    base = model_no
+    for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
         r = c.execute(q, (brand_id, model_no)).fetchone()
-    if r:
+        if not r or r[1] == category:
+            break
+        suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
+        model_no = base[:80 - len(suf)] + suf
+    if r and r[1] == category:
         return r[0], r[1]
     return c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
                      "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0], category
 
 
+def _legacy_gw_sn(gid: str) -> str:
+    """网关回填 SN：网关 id 全局唯一，放得下就原样用；太长截断后补 id 的摘要，截断也不撞（Codex 复审必修 2）。"""
+    sn = f"LEGACY-GW-{gid}"
+    return sn if len(sn) <= 80 else f"LEGACY-GW-{gid[:50]}-{hashlib.sha256(gid.encode()).hexdigest()[:16]}"
+
+
 def backfill_assets(c) -> dict:
-    """现有 device / gateway 各建一条 device_asset（sn = LEGACY-<站码>-<设备码>-D<设备 id>（网关 -S<站 id>，保证唯一），sn_source = legacy，状态已安装，
+    """现有 device / gateway 各建一条 device_asset（sn = LEGACY-<站码>-<设备码>-D<设备 id>（网关 LEGACY-GW-<网关 id>，过长补摘要；保证唯一），sn_source = legacy，状态已安装，
     代理商 = station.agent_id），device.asset_id / gateway.asset_id 指过去。幂等：只处理 asset_id 为空的行。
     有模板的设备按 model_variant.source_template 对上型号；没有的在「未登记」品牌下建草稿型号。
     归属：类别 role = asset（空压机、冷机这类被测设备）→ customer，其余 → platform（§8 第 1 项）；
@@ -245,6 +255,8 @@ def backfill_assets(c) -> dict:
     kind = sensor 且没有 device_type 的按测点 key 判压力 / 温湿度 / 流量，判不出才归 unknown。"""
     out = {"expected": 0, "created": 0, "skipped": 0}
     with c.transaction():
+        # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
+        c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
         c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
         brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
         cats = dict(c.execute("SELECT code, role FROM device_category").fetchall())
@@ -280,7 +292,7 @@ def backfill_assets(c) -> dict:
             aid = c.execute(
                 "INSERT INTO device_asset (model_id, sn, sn_source, ownership, status, agent_id, station_id, gateway_id, note) "
                 "VALUES (%s, %s, 'legacy', 'platform', 'installed', %s, %s, %s, '回填') RETURNING id",
-                (mid, f"LEGACY-{scode}-{gid}"[:80 - len(str(sid)) - 2] + f"-S{sid}", agent, sid, gid)).fetchone()[0]
+                (mid, _legacy_gw_sn(gid), agent, sid, gid)).fetchone()[0]
             c.execute("UPDATE gateway SET asset_id = %s WHERE id = %s", (aid, gid))
             c.execute("INSERT INTO device_asset_event (asset_id, action, to_status, agent_id, station_id, detail) "
                       "VALUES (%s, 'backfill', 'installed', %s, %s, %s)", (aid, agent, sid, json.dumps({"gateway_id": gid})))
