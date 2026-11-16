@@ -31,7 +31,9 @@ const busyAck = ref(false)
 const listEl = ref(null)
 const extra = ref(null)          // 列表响应里的 counts / stations（与分页无关）
 const newer = ref(false)         // 不在最新页时有新告警：提示「回到最新」
-let base = null                  // 最新页上看到的计数，用来判断有没有新告警
+// 离开最新页那一刻、当前筛选下最晚一条告警的开始时间。只比「有没有开始得更晚的告警」：
+// 告警恢复 / 被确认只会让条数变少，不改开始时间，不会误报（之前比 today / active 计数会误报、跨零点会漏报）
+let baseTop = null, tgen = 0
 // > 1100 左右分栏、详情 sticky 跟随视口；≤ 1100 详情改非模态右侧 Sheet（< 600 全宽），列表仍可点、可 ↑↓ 切换
 const wide = useMediaQuery('(min-width: 1101px)')
 const phone = useMediaQuery('(max-width: 600px)')   // 全宽 Sheet 盖住列表：焦点进详情，Esc / 关闭按钮回列表
@@ -54,7 +56,6 @@ const list = useServerList({
     if (stationId.value == null) return { items: [], next_cursor: null }
     const r = await getAlarms(apiParams(p))
     extra.value = { counts: r.counts, stations: r.stations }
-    if (list?.atLatest) { base = r.counts; newer.value = false }
     if (!selId.value && r.items.length && wide.value) selId.value = r.items[0].id
     return r
   },
@@ -76,19 +77,33 @@ async function loadDetail() {
   } catch (e) { if (my === dgen) detail.value = { error: e.message } }
 }
 // 不在最新页（翻页 / 跳日期 / 正序）时列表不动，只刷新计数；有新告警时提示回到最新（规范 §6 第 2 项、§9 第 7 条）
+async function topStarted() {
+  const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), sort: '-started_at', page_size: 1 })
+  extra.value = { counts: r.counts, stations: r.stations }
+  return r.items[0]?.started_at ?? ''
+}
 async function pollCounts() {
-  if (list.atLatest || stationId.value == null) return
+  if (list.atLatest || stationId.value == null || baseTop == null || newer.value) return
+  const my = tgen
   try {
-    const r = await getAlarms({ ...apiParams({ ...list.filters, severity: list.filters.severity.join(',') }), page_size: 1 })
-    extra.value = { counts: r.counts, stations: r.stations }
-    if (base && (r.counts.today > base.today || r.counts.active > base.active)) newer.value = true
+    const t = await topStarted()
+    if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
   } catch { /* 计数刷新失败不打扰，下一轮再试 */ }
 }
+// 离开最新页 / 不在最新页时换筛选或换站：重新取基准；回到最新页清提示
+watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], async () => {
+  const my = ++tgen
+  newer.value = false
+  baseTop = null
+  if (list.atLatest || stationId.value == null) return
+  try { const t = await topStarted(); if (my === tgen) baseTop = t } catch { /* 下次变化再取 */ }
+})
 watch(stationId, () => { dgen++; selId.value = null; detail.value = null; list.first() })
 watch(selId, (id) => {
   loadDetail()
-  // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条
-  if (String(route.query.id ?? '') !== String(id ?? '')) router.replace({ query: { ...route.query, id: id ?? undefined } })
+  // 保留 ?id=：选中项写回地址栏（replace，不进历史），刷新 / 分享链接能回到同一条。
+  // 走 list.setQuery：和列表自己的地址栏写入串行，同一 tick 里两边各自 replace 不会用旧 query 互相覆盖
+  list.setQuery({ id })
 })
 onMounted(() => { loadDetail(); timer = setInterval(() => { pollCounts(); if (detail.value?.active) loadDetail() }, 10000) })
 onBeforeUnmount(() => { clearInterval(timer); dgen++ })

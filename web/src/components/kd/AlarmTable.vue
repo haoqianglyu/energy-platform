@@ -213,17 +213,17 @@ const cellOf = (row, id) => row.getVisibleCells().find((c) => c.column.id === id
     <ul data-alarm-rows class="hidden divide-y rounded-lg border max-[600px]:block">
       <li v-for="row in table.getRowModel().rows" :key="row.id" :data-row-id="row.id" class="flex gap-2.5 px-3 py-2.5 text-[13px]" :class="rowCls(row)" :tabindex="clickable ? 0 : undefined"
           :aria-current="clickable && String(row.original.id) === String(selectedId) ? 'true' : undefined" @click="pick(row)" @keydown.enter="pick(row)" @keydown.up="step($event, -1)" @keydown.down="step($event, 1)">
-        <FlexRender :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
+        <FlexRender v-if="cellOf(row, 'sel')" :render="cellOf(row, 'sel').column.columnDef.cell" :props="cellOf(row, 'sel').getContext()" />
         <div class="min-w-0 flex-1">
-          <FlexRender :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
+          <FlexRender v-if="cellOf(row, 'title')" :render="cellOf(row, 'title').column.columnDef.cell" :props="cellOf(row, 'title').getContext()" />
           <div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-            <FlexRender :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
-            <FlexRender :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
+            <FlexRender v-if="cellOf(row, 'time')" :render="cellOf(row, 'time').column.columnDef.cell" :props="cellOf(row, 'time').getContext()" /><span>·</span>
+            <FlexRender v-if="cellOf(row, 'sev')" :render="cellOf(row, 'sev').column.columnDef.cell" :props="cellOf(row, 'sev').getContext()" /><span>·</span>
             <span>{{ showStation ? row.original.station_name : devName(row.original) }}</span><span>· {{ dur(row.original) }}</span>
           </div>
           <div class="mt-1.5 flex items-center justify-between gap-2">
-            <FlexRender :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
-            <FlexRender :render="cellOf(row, 'act').column.columnDef.cell" :props="cellOf(row, 'act').getContext()" />
+            <FlexRender v-if="cellOf(row, 'status')" :render="cellOf(row, 'status').column.columnDef.cell" :props="cellOf(row, 'status').getContext()" />
+            <FlexRender v-if="cellOf(row, 'act')" :render="cellOf(row, 'act').column.columnDef.cell" :props="cellOf(row, 'act').getContext()" />
           </div>
         </div>
       </li>
