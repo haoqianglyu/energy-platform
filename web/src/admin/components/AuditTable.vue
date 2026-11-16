@@ -19,7 +19,7 @@ const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) :
 const TYPE = { application: '报备单', agent: '代理商', user: '账号', alarm: '告警', station: '项目', settings: '平台设置', audit: '操作日志', grant: '授权', tenant: '客户' }
 const ROLE = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const d = (it, k) => it.detail?.[k] || it.detail?.after?.[k] || it.detail?.before?.[k]
-const target = (it) => it.detail?.station_name || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
+const target = (it) => it.detail?.station_name || (it.target_type === 'station' && props.stationNames[it.target_id]) || d(it, 'name') || d(it, 'login') || d(it, 'code') || d(it, 'agent_name') ||
   (it.target_type ? `${TYPE[it.target_type] || it.target_type}${it.target_id ? ' ' + it.target_id : ''}` : '—')
 const project = (it) => (it.station_id && !(it.target_type === 'station' && String(it.target_id) === String(it.station_id)) ? props.stationNames[it.station_id] || it.detail?.station_name || `项目 ${it.station_id}` : '—')
 const cols = computed(() => (props.full ? 8 + (props.showIp ? 1 : 0) : 5))

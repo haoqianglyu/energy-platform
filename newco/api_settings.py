@@ -137,8 +137,9 @@ def settings_put(body: SettingsBody, request: Request):
 
 @router.get("/api/admin/settings/public", tags=[T.SETTINGS])
 def settings_public(request: Request):
+    # 任何已登录账号都能读（登录由中间件保证）：「没有有效授权」页正是要给无授权账号看联系方式，
+    # 内容只有对外公开的客服信息（评审第 2 轮 Codex 建议，偏离第 17 段原定的「需有效授权」）
     with A.pool.connection() as c:
-        authz.principal(c, request).require_admin_scope("account")
         cur = _load(c)
     return {"support": {k.split(".", 1)[1]: cur.get(k, {}).get("value", "") for k in EDITABLE}}
 
