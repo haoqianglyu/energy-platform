@@ -34,10 +34,10 @@ class AlarmPageDbTest(unittest.TestCase):
         t0 = datetime(2026, 10, 1, tzinfo=timezone.utc)
         for i in range(300):   # 300 条：每 3 条一条进行中；时间有重复（同一时刻两条）检验 id 兜底
             st = t0 + timedelta(minutes=37 * (i // 2))
-            cls.su.execute("INSERT INTO alarm (station_id, rule, subject, severity, title, started_at, ended_at, acked_at) "
-                           "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                           (cls.sid, RULE, f"zz{i}", ("critical", "warning", "info")[i % 3], f"zz-p2 {i}", st,
-                            None if i % 3 == 0 else st + timedelta(minutes=5), None if i % 2 else st + timedelta(minutes=1)))
+            cls.su.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at, acked_at) "
+                           "SELECT tenant_id, id, %s, %s, %s, %s, %s, %s, %s FROM station WHERE id = %s",
+                           ( RULE, f"zz{i}", ("critical", "warning", "info")[i % 3], f"zz-p2 {i}", st,
+                            None if i % 3 == 0 else st + timedelta(minutes=5), None if i % 2 else st + timedelta(minutes=1), cls.sid))
 
     @classmethod
     def tearDownClass(cls):
@@ -76,8 +76,8 @@ class AlarmPageDbTest(unittest.TestCase):
         d = self.get(status="all", sort="-started_at", page_size=20, with_total=1)
         self.assertEqual(d["total"], 300)
         first = [a["id"] for a in d["items"]]
-        self.su.execute("INSERT INTO alarm (station_id, rule, subject, severity, title, started_at, ended_at) "
-                        "VALUES (%s, %s, 'zz-new', 'info', 'zz-p2 new', now(), now())", (self.sid, RULE))
+        self.su.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at) "
+                        "SELECT tenant_id, id, %s, 'zz-new', 'info', 'zz-p2 new', now(), now() FROM station WHERE id = %s", (RULE, self.sid))
         try:
             rest, cur = [], d["next_cursor"]
             while cur:
