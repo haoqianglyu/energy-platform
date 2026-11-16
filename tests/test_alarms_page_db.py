@@ -19,6 +19,8 @@ class AlarmPageDbTest(unittest.TestCase):
         cls.api, cls.auth = api, auth
         cls.su = psycopg.connect(DSN, autocommit=True)
         cls.su.execute("GRANT USAGE ON SCHEMA public TO newco_api")
+        cls.su.execute("GRANT SELECT ON tenant, org_unit, station, gateway, device, point, telemetry, ingest_batch, roles "
+                       "TO newco_api")   # 同 test_admin_db：临时库里 newco_api 没有生产库那样的表授权
         cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
                                   configure=lambda conn: conn.execute("SET ROLE newco_api"))
         cls._orig, api.pool = api.pool, cls.pool
@@ -29,7 +31,7 @@ class AlarmPageDbTest(unittest.TestCase):
         tok = auth.new_token()
         cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
                        "FROM users WHERE login = %s", (auth.token_hash(tok), cls.login))
-        cls.h = {"Authorization": f"Bearer {tok}"}
+        cls.tok = tok   # 和 test_admin_db.req() 一样走会话 cookie，每个请求显式带上
         cls.su.execute("DELETE FROM alarm WHERE rule = %s", (RULE,))
         t0 = datetime(2026, 10, 1, tzinfo=timezone.utc)
         for i in range(300):   # 300 条：每 3 条一条进行中；时间有重复（同一时刻两条）检验 id 兜底
@@ -42,12 +44,17 @@ class AlarmPageDbTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.su.execute("DELETE FROM alarm WHERE rule = %s", (RULE,))
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (cls.auth.token_hash(cls.tok),))
         cls.api.pool = cls._orig
         cls.pool.close()
         cls.su.close()
 
+    def call(self, params):
+        self.client.cookies.clear()
+        return self.client.get("/api/alarms", params=params, cookies={self.auth.COOKIE: self.tok})
+
     def get(self, **p):
-        r = self.client.get("/api/alarms", params={"station_id": str(self.sid), "q": "zz-p2", **p}, headers=self.h)
+        r = self.call({"station_id": str(self.sid), "q": "zz-p2", **p})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
 
@@ -94,13 +101,13 @@ class AlarmPageDbTest(unittest.TestCase):
         self.assertEqual(d["total"], 300)   # anchor 是定位，不改变 total
         self.assertTrue(all(a["started_at"] < "2026-10-03" for a in d["items"]))
         self.assertTrue(d["items"][0]["started_at"].startswith("2026-10-02"))
-        r = self.client.get("/api/alarms", params={"station_id": str(self.sid), "anchor": "2026-10-02"}, headers=self.h)
+        r = self.call({"station_id": str(self.sid), "anchor": "2026-10-02"})
         self.assertEqual((r.status_code, r.json().get("code")), (400, "invalid_anchor"))   # 默认置顶排序下不可用
 
     def test_errors(self):
         for p, code in (({"sort": "title"}, "invalid_sort"), ({"severity": "fatal"}, "invalid_filter"),
                         ({"cursor": "xx"}, "invalid_cursor"), ({"since": "2026-10-05", "until": "2026-10-01"}, "invalid_time_range")):
-            r = self.client.get("/api/alarms", params={"station_id": str(self.sid), **p}, headers=self.h)
+            r = self.call({"station_id": str(self.sid), **p})
             self.assertEqual((r.status_code, r.json().get("code")), (400, code), p)
 
     def test_legacy(self):
