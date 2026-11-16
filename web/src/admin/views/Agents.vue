@@ -17,6 +17,8 @@ import ConfirmDanger from '../components/ConfirmDanger.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { PROVINCES, regionsLabel, provinceOf } from '../regions.js'
+import AgentPanel from '../components/drawer/AgentPanel.vue'
+import { useListDrawer } from '../drawer.js'
 
 const router = useRouter()
 const PAGE = 8
@@ -53,6 +55,8 @@ const filtered = computed(() => {
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)))
 const shown = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
 watch([q, () => fRegion.size, () => fStatus.size], () => { page.value = 1 })
+// 点行开右侧抽屉（?open=<id>）；行菜单「查看详情」仍直接进详情页
+const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(filtered, { all: rows, page, size: PAGE })
 const stats = computed(() => {
   const r = rows.value || []
   return { n: r.length, on: r.filter((a) => a.status === 'active').length, off: r.filter((a) => a.status !== 'active').length,
@@ -136,7 +140,7 @@ async function doStatus(confirm) {
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 5" :key="i"><TableCell colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="a in shown" v-else :key="a.id" class="cursor-pointer transition-colors" :class="flash === a.id ? 'bg-primary/10 warm:bg-accent' : ''" :data-testid="`agent-row-${a.code}`" @click="router.push(`/agents/${a.id}`)">
+          <TableRow v-for="a in shown" v-else :key="a.id" v-bind="rowAttrs(a)" class="cursor-pointer transition-colors" :class="flash === a.id ? 'bg-primary/10 warm:bg-accent' : ''" :data-testid="`agent-row-${a.code}`">
             <TableCell>
               <div class="flex items-center gap-3">
                 <span class="flex size-8 shrink-0 items-center justify-center rounded-md text-sm font-medium" :class="a.is_direct ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'">{{ a.name.slice(0, 1) }}</span>
@@ -182,6 +186,7 @@ async function doStatus(confirm) {
       </div>
     </div>
 
+    <AgentPanel :agent="cur" :narrow="narrow" @close="closeRow" @step="step" @edit="openEdit" />
     <AgentDrawer v-model:open="drawer.open" :agent="drawer.agent" @saved="onSaved" />
     <ConfirmDanger v-if="danger.agent" v-model:open="danger.open" :expect="danger.agent.code" :busy="danger.busy" :error="danger.error"
       :title="danger.agent.status === 'active' ? `停用「${danger.agent.name}」？` : `启用「${danger.agent.name}」？`"

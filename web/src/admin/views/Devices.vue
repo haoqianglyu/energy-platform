@@ -12,6 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import FacetFilter from '../components/FacetFilter.vue'
 import { api, errText } from '../api.js'
 import { ago, stamp, freshness } from '../ledger.js'
+import DevicePanel from '../components/drawer/DevicePanel.vue'
+import { useListDrawer } from '../drawer.js'
 
 const PAGE = 25
 const route = useRoute(), router = useRouter()
@@ -35,6 +37,8 @@ const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / PAGE)
 const shown = computed(() => filtered.value.slice((page.value - 1) * PAGE, page.value * PAGE))
 watch([q, () => fProj.size, () => fKind.size, fGw], () => { page.value = 1 })
 const anyFilter = computed(() => q.value || fProj.size || fKind.size || fGw.value)
+// 点行开右侧抽屉（?open=<id>）；一期没有设备详情页
+const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(filtered, { all: rows, page, size: PAGE })
 const lastText = (d) => (d.last_data_at ? ago(d.last_data_at, now.value) : d.points ? '7 天内没有数据' : '无测点')
 const fresh = (d) => freshness(d.last_data_at, now.value)
 const DOT = { fresh: 'bg-[var(--ui-success)]', stale: 'bg-[var(--ui-warning)]', none: 'bg-muted-foreground/40' }
@@ -72,13 +76,13 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
 
     <div v-if="fGw" class="flex items-center gap-2 text-sm text-muted-foreground" data-testid="device-gw-filter">
       <span>只看网关 <span class="font-mono text-foreground">{{ fGw }}</span> 下的设备</span>
-      <Button variant="link" size="sm" class="h-auto p-0" @click="fGw = ''; router.replace({ query: {} })">显示全部</Button>
+      <Button variant="link" size="sm" class="h-auto p-0" @click="fGw = ''; router.replace({ query: { ...route.query, gateway: undefined } })">显示全部</Button>
     </div>
 
     <!-- 手机：每台设备一张卡片，不用横向滚动 -->
     <div class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="device-cards">
       <template v-if="!rows"><div v-for="i in 4" :key="i" class="p-4"><Skeleton class="h-10 w-full" /></div></template>
-      <div v-for="d in shown" v-else :key="d.id" class="flex flex-col gap-1 p-4 text-sm">
+      <div v-for="d in shown" v-else :key="d.id" v-bind="rowAttrs(d)" role="button" class="flex cursor-pointer flex-col gap-1 p-4 text-sm hover:bg-muted/50" :data-testid="`device-card-${d.project.code}-${d.code}`">
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ d.name }}</span><span class="shrink-0 text-xs text-muted-foreground">{{ d.kind_name }}</span></div>
         <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.model || '型号未填' }}</div>
         <div class="text-xs text-muted-foreground">网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
@@ -100,11 +104,11 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
         </TableHeader>
         <TableBody>
           <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
-          <TableRow v-for="d in shown" v-else :key="d.id" :data-testid="`device-row-${d.project.code}-${d.code}`">
+          <TableRow v-for="d in shown" v-else :key="d.id" v-bind="rowAttrs(d)" class="cursor-pointer" :data-testid="`device-row-${d.project.code}-${d.code}`">
             <TableCell><div class="font-medium">{{ d.name }}</div></TableCell>
             <TableCell class="whitespace-nowrap">{{ d.kind_name }}</TableCell>
             <TableCell class="whitespace-nowrap text-muted-foreground">{{ d.model || '—' }}</TableCell>
-            <TableCell><button type="button" class="text-left hover:underline" @click="router.push(`/projects/${d.project.id}`)">{{ d.project.name }}</button></TableCell>
+            <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${d.project.id}`)">{{ d.project.name }}</button></TableCell>
             <TableCell class="whitespace-nowrap"><span v-if="d.gateway" class="font-mono text-xs">{{ d.gateway.id }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
             <TableCell class="text-right tabular-nums">{{ d.points || '—' }}</TableCell>
             <TableCell class="whitespace-nowrap" :title="stamp(d.last_data_at)">
@@ -123,5 +127,6 @@ const points = computed(() => (rows.value || []).reduce((a, d) => a + d.points, 
         <Button variant="outline" size="icon" class="size-8" aria-label="下一页" data-testid="device-next" :disabled="page >= pages" @click="page++"><ChevronRight /></Button>
       </div>
     </div>
+    <DevicePanel :device="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" />
   </div>
 </template>
