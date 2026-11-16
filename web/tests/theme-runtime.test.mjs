@@ -23,10 +23,11 @@ test('系统变浅 → 提示跟着变成浅色变体（默认暖色），并监
   T.setLightVariant('warm')
   assert.equal(store.has('newco.theme.light'), false)
 })
-test('选「跟随系统」后实际主题 = 提示', () => {
+test('选「跟随系统」后实际主题 = 提示', async () => {
   T.setThemePref('auto')
   assert.equal(T.theme.value, T.autoTheme.value)
   listener({ matches: true })
   assert.equal(T.theme.value, 'dark')
+  await new Promise((r) => setTimeout(r))   // watch(theme) 异步写 data-theme
   assert.equal(document.documentElement.dataset.theme, 'dark')
 })
