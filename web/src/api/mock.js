@@ -652,7 +652,7 @@ function overviewApi(me) {
     warning: Math.round((2 + rnd(i + 40) * 9) * k), info: Math.round((4 + rnd(i + 80) * 12) * k) }))
   const top = projects.map((p, i) => ({ station_id: p.id, code: p.code, name: p.name, count: Math.round(8 + rnd(i + 120) * 60) })).sort((a, b) => b.count - a.count).slice(0, 5)
   const lic = (st) => projects.filter((p) => p.license?.kind !== 'internal' && p.license?.state === st)
-  const soonest = projects.filter((p) => p.license?.ends_on && p.license.kind !== 'internal' && ['active', 'expiring', 'grace'].includes(p.license.state))
+  const soonest = projects.filter((p) => p.license?.ends_on && p.license.kind !== 'internal' && p.license.days_left >= 0)
     .sort((a, b) => a.license.ends_on.localeCompare(b.license.ends_on)).slice(0, 5)
     .map((p) => ({ station_id: p.id, code: p.code, name: p.name, expires_at: p.license.ends_on, days_left: p.license.days_left }))
   const total = gw.gateways.length
@@ -660,9 +660,9 @@ function overviewApi(me) {
     summary: { applications_pending: apps.filter((a) => a.status === 'pending').length, gateways_offline: gw.counts.offline,
       licenses_expiring_30d: lic('expiring').length, alarms_critical_active: Math.round(2 * k) },
     alarms: { from: days[0].date, to: days[29].date, days, top },
-    gateways: { days: Array.from({ length: 7 }, (_, i) => ({ date: day(6 - i), online_rate: i === 2 ? null : Math.min(1, 0.9 + rnd(i + 200) * 0.1) })), offline: gw.counts.offline, total },
+    gateways: { days: Array.from({ length: 7 }, (_, i) => ({ date: day(6 - i), online_rate: !total || i === 2 ? null : Math.min(1, 0.9 + rnd(i + 200) * 0.1) })), offline: gw.counts.offline, total },
     licenses: { expiring: lic('expiring').length, grace: lic('grace').length, suspended: lic('suspended').length, soonest },
-    projects: { by_status: ['online', 'offline', 'pending'].map((status) => ({ status, count: projects.filter((p) => p.status === status).length })) } } }
+    projects: { by_status: ['pending', 'online', 'offline'].map((status) => ({ status, count: projects.filter((p) => p.status === status).length })) } } }
 }
 function projectsApi(method, p, q, body, me) {
   if (!/^\/admin\/(applications|projects|licenses|devices|gateways)/.test(p)) return null

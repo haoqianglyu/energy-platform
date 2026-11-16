@@ -760,7 +760,7 @@
                 "type": "null"
               }
             ],
-            "description": "在线率 0–1：有上报的「网关 × 小时」数 / (网关数 × 当天已过小时数)，由 ingest_batch 重建；没有网关为 null",
+            "description": "在线率 0–1：北京时间整点小时 × 当时已建档的网关，有 ingest_batch 上报的格数 / 总格数（一小时内有一条即算在线）；没有网关为 null",
             "title": "Online Rate"
           }
         },

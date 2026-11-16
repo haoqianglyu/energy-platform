@@ -1516,7 +1516,7 @@ class OvAlarms(BaseModel):
 
 class OvGatewayDay(BaseModel):
     date: str = _F("日期（北京时间，YYYY-MM-DD）")
-    online_rate: float | None = _F("在线率 0–1：有上报的「网关 × 小时」数 / (网关数 × 当天已过小时数)，由 ingest_batch 重建；没有网关为 null")
+    online_rate: float | None = _F("在线率 0–1：北京时间整点小时 × 当时已建档的网关，有 ingest_batch 上报的格数 / 总格数（一小时内有一条即算在线）；没有网关为 null")
 
 
 class OvGateways(BaseModel):
@@ -1613,24 +1613,29 @@ def admin_overview(request: Request):
         gws = _gateway_rows(c, list(st_cond), list(st_args))
         live = [g["id"] for g in gws if g["status"] != "pending"]
         days7 = ov.day_range(now.date(), ov.GATEWAY_DAYS)
-        hours = dict(c.execute(
-            "SELECT (h AT TIME ZONE 'Asia/Shanghai')::date, count(*) FROM (SELECT DISTINCT b.gateway_id, "
-            "date_trunc('hour', b.ts_recv) AS h FROM ingest_batch b WHERE b.gateway_id = ANY(%(g)s) "
-            "AND b.ts_recv >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Shanghai') x GROUP BY 1",
-            {"g": live, "d0": days7[0]}).fetchall()) if live else {}
+        # 在线率：北京时间整点小时 × 网关（该小时结束前已建档）逐格 EXISTS 探 ingest_batch_gateway_recv_idx；
+        # 分母只数当时已存在的网关，新接入网关不会拉低它上线前的日子。一小时内有一条上报 = 该小时在线。
+        hours = {d: (seen, exp) for d, seen, exp in c.execute(
+            "SELECT h::date, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g.id "
+            "AND b.ts_recv >= (h AT TIME ZONE 'Asia/Shanghai') AND b.ts_recv < ((h + interval '1 hour') AT TIME ZONE 'Asia/Shanghai'))), "
+            "count(*) FROM generate_series((%(d0)s::date)::timestamp, date_trunc('hour', now() AT TIME ZONE 'Asia/Shanghai'), "
+            "interval '1 hour') h JOIN gateway g ON g.id = ANY(%(g)s) "
+            "AND g.created_at < ((h + interval '1 hour') AT TIME ZONE 'Asia/Shanghai') GROUP BY 1",
+            {"g": live, "d0": days7[0]}).fetchall()} if live else {}
 
         rows = c.execute(PROJECT_SQL + ("WHERE " + " AND ".join(st_cond) if st_cond else ""), st_args).fetchall()
     projects = [(r, _project_json(r, sc)) for r in rows]
     lic_count = {k: sum(1 for _, p in projects if p["license"]["state"] == k) for k in ("expiring", "grace", "suspended")}
     upcoming = sorted(((p["license"]["days_left"], r[0], r[1], r[2], p["license"]["ends_on"]) for r, p in projects
-                       if p["license"]["days_left"] is not None and p["license"]["days_left"] >= 0), key=lambda x: (x[0], x[1]))
+                       if r[19] != "internal" and r[21] is not None   # 内部许可恒为 active、不进「最近到期」
+                       and p["license"]["days_left"] is not None and p["license"]["days_left"] >= 0), key=lambda x: (x[0], x[1]))
     return {
         "generated_at": now.isoformat(timespec="seconds"),
         "summary": {"applications_pending": pend, "gateways_offline": sum(1 for g in gws if g["status"] == "offline"),
                     "licenses_expiring_30d": lic_count["expiring"], "alarms_critical_active": crit},
         "alarms": {"from": days30[0].isoformat(), "to": days30[-1].isoformat(), "days": ov.zero_fill_alarms(days30, daily),
                    "top": [{"station_id": r[0], "code": r[1], "name": r[2], "count": r[3]} for r in top]},
-        "gateways": {"days": ov.online_rates(days7, hours, len(live), now),
+        "gateways": {"days": ov.online_rates(days7, hours),
                      "offline": sum(1 for g in gws if g["status"] == "offline"), "total": len(gws)},
         "licenses": {**lic_count, "soonest": [{"station_id": sid, "code": code, "name": name, "expires_at": end, "days_left": dl}
                                               for dl, sid, code, name, end in upcoming[:ov.TOP_N]]},

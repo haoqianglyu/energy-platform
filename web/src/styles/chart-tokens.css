@@ -1,0 +1,13 @@
+/* 图表 token（系列色 / 状态色 / 网格）：看板（main.js）和管理平台（admin.css）共用，三套主题。
+   管理平台不引 themes.css（里面有看板的结构样式），只引这一份。暖色 --st-warn 见下方说明。 */
+:root[data-theme="dark"]{
+  --gridline:#1e252c;--axisline:#36404a;--series-1:#3987e5;--track:#1d242b;--st-good:#0ca30c;--st-warn:#fab219;--st-crit:#d03b3b;--st-off:#6b747c;--st-info:#8d98a5;
+}
+:root:is([data-theme="light"],[data-theme="warm"]){
+  --gridline:#efeeea;--axisline:#d6d5ce;--series-1:#2a78d6;--track:#f0efec;--st-good:#0ca30c;--st-warn:#fab219;--st-crit:#d03b3b;--st-off:#8f8e87;--st-info:#6f7a86;
+}
+:root[data-theme="warm"]{
+  /* 暖色 --st-warn：#c9631c 与 --st-crit 正常视觉 ΔE 11 不够分；#dba81f 与 crit / info ΔE ≥ 19、CVD ≥ 11.8，与 --q-power #957b09 ΔE 17.2（dataviz validate_palette.js）。
+     对比 2.07:1 < 3，同浅色 #fab219：图例 + 提示框 + 文字标签承担识别 */
+  --gridline:#e9e3d7;--axisline:#cfc6b3;--series-1:#10556a;--track:#ece6da;--st-good:#1f8f63;--st-warn:#dba81f;--st-crit:#b8322a;--st-off:#8c8579;--st-info:#5d6875;
+}

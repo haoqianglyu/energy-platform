@@ -18,8 +18,6 @@ class OverviewHelpers(unittest.TestCase):
                                {"date": "2026-11-15", "critical": 0, "warning": 0, "info": 0}])
 
     def test_online_rates(self):
-        now = datetime(2026, 11, 15, 9, 30, tzinfo=ov.TZ)   # 今天已过 10 个整点小时
-        days = ov.day_range(now.date(), 2)
-        out = ov.online_rates(days, {date(2026, 11, 14): 24, date(2026, 11, 15): 10}, 2, now)
-        self.assertEqual([x["online_rate"] for x in out], [0.5, 0.5])
-        self.assertEqual([x["online_rate"] for x in ov.online_rates(days, {}, 0, now)], [None, None])
+        days = ov.day_range(date(2026, 11, 15), 3)
+        out = ov.online_rates(days, {date(2026, 11, 14): (24, 48), date(2026, 11, 15): (10, 10)})
+        self.assertEqual([x["online_rate"] for x in out], [None, 0.5, 1.0])

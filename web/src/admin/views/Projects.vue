@@ -32,7 +32,14 @@ const fStatus = reactive(new Set()), fAgent = reactive(new Set()), fType = react
 const drawer = ref(false), change = ref(null)
 // 运营概览跳过来带 ?status= / ?license_state=（逗号分隔），初始化成筛选
 const route = useRoute()
-for (const [k, set] of [['status', fStatus], ['license_state', fLic]]) String(route.query[k] || '').split(',').filter(Boolean).forEach((v) => set.add(v))
+const Q_OK = { status: new Set(Object.keys(STATUS)), license_state: new Set(LIC_KEYS) }   // 白名单：未知值不变成看不见的筛选
+function fromQuery() {
+  for (const [k, set] of [['status', fStatus], ['license_state', fLic]]) {
+    set.clear(); String(route.query[k] || '').split(',').filter((v) => Q_OK[k].has(v)).forEach((v) => set.add(v))
+  }
+}
+fromQuery()
+watch(() => [route.query.status, route.query.license_state], fromQuery)   // 同一路由只改 query（组件复用）也同步；去掉参数 = 清空
 
 async function load() { try { rows.value = await api.projects() } catch (e) { loadErr.value = `加载失败（${errText(e)}）`; rows.value = [] } }
 onMounted(load)

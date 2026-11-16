@@ -44,19 +44,22 @@ const md = (d) => d.slice(5).replace('-', '/')
 const alarmEl = ref(null), gwEl = ref(null)
 let ec = null, charts = [], ro = null
 const css = (n, fb) => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || fb
+let disposed = false
+const chartErr = ref(false)
 async function loadEcharts() {
   if (ec) return ec
-  const [core, ch, co, re] = await Promise.all([import('echarts/core'), import('echarts/charts'), import('echarts/components'), import('echarts/renderers')])
-  core.use([ch.BarChart, ch.LineChart, co.GridComponent, co.TooltipComponent, co.LegendComponent, re.CanvasRenderer])
-  return (ec = core)
+  try { ec = await import('../charts.js'); chartErr.value = false } catch { chartErr.value = true }
+  return ec
 }
+async function retryCharts() { await loadEcharts(); if (!disposed) { await nextTick(); draw(); observe() } }
 function base() {
-  const ink2 = css('--ink-2', '#52514e'), muted = css('--muted', '#6f6e69')
-  return { ink2, muted, surface: css('--chart-surface', '#fff'), grid: css('--gridline', '#efeeea'), axis: css('--axisline', '#d6d5ce'),
-    tooltip: { backgroundColor: css('--panel', '#fff'), borderColor: css('--line', '#ebebe9'), textStyle: { color: css('--ink-1', '#0b0b0b'), fontSize: 12 } } }
+  // 文字 / 底色跟管理平台的 --ui-*；网格、系列、状态色来自 styles/chart-tokens.css
+  const ink2 = css('--ui-foreground', '#09090b'), muted = css('--ui-muted-foreground', '#6a6a73')
+  return { ink2, muted, surface: css('--ui-card', '#fff'), grid: css('--gridline', '#efeeea'), axis: css('--axisline', '#d6d5ce'),
+    tooltip: { backgroundColor: css('--ui-popover', '#fff'), borderColor: css('--ui-border', '#e4e4e7'), textStyle: { color: ink2, fontSize: 12 } } }
 }
 function draw() {
-  if (!ec || !data.value) return
+  if (disposed || !ec || !data.value) return
   charts.forEach((c) => c.dispose()); charts = []
   const b = base(), axisLabel = { color: b.muted, fontSize: 11 }
   if (alarmEl.value) {
@@ -64,7 +67,7 @@ function draw() {
     const d = data.value.alarms.days
     const SER = [['critical', '严重', '--st-crit', '#d03b3b'], ['warning', '警告', '--st-warn', '#fab219'], ['info', '提示', '--st-info', '#6f7a86']]
     c.setOption({
-      animation: false, grid: { left: 32, right: 8, top: 34, bottom: 22 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: b.grid + '80' } }, ...b.tooltip },
+      animation: false, grid: { left: 32, right: 8, top: 34, bottom: 22 }, tooltip: { trigger: 'axis', axisPointer: { type: 'shadow', shadowStyle: { color: b.grid, opacity: 0.7 } }, ...b.tooltip },
       legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: 'roundRect', textStyle: { color: b.ink2, fontSize: 12 } },
       xAxis: { type: 'category', data: d.map((x) => md(x.date)), axisLine: { lineStyle: { color: b.axis } }, axisTick: { show: false }, axisLabel: { ...axisLabel, interval: 6 } },
       yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: b.grid } }, axisLabel },
@@ -72,7 +75,7 @@ function draw() {
         itemStyle: { color: css(v, fb), borderColor: b.surface, borderWidth: 1, borderRadius: i === SER.length - 1 ? [4, 4, 0, 0] : 0 },
         emphasis: { focus: 'none' } })),
     })
-    c.on('click', () => window.open(alarmsUrl({ status: 'all', since: '30', scope: 'all' }), '_blank', 'noopener'))
+    c.getZr().on('click', () => window.open(alarmsUrl({ status: 'all', since: '30', scope: 'all' }), '_blank', 'noopener'))
   }
   if (gwEl.value) {
     const c = ec.init(gwEl.value); charts.push(c)
@@ -84,16 +87,20 @@ function draw() {
       yAxis: { type: 'value', min: lo, max: 100, splitNumber: 3, splitLine: { lineStyle: { color: b.grid } }, axisLabel: { ...axisLabel, formatter: '{value}%' } },
       series: [{ name: '在线率', type: 'line', data: vals, connectNulls: false, lineStyle: { width: 2, color: css('--series-1', '#2a78d6') }, itemStyle: { color: css('--series-1', '#2a78d6'), borderColor: b.surface, borderWidth: 2 }, symbol: 'circle', symbolSize: 8, showSymbol: true }],
     })
-    c.on('click', () => router.push('/gateways?status=offline'))
+    c.getZr().on('click', () => router.push('/gateways?status=offline'))
   }
 }
-onMounted(async () => {
-  await Promise.all([load(), loadEcharts()]); await nextTick(); draw()
+function observe() {
+  if (disposed || ro || !ec) return
   ro = new ResizeObserver(() => charts.forEach((c) => c.resize())); [alarmEl.value, gwEl.value].forEach((e) => e && ro.observe(e))
+}
+onMounted(async () => {
+  await Promise.all([load(), loadEcharts()]); if (disposed) return
+  await nextTick(); draw(); observe()
 })
 watch(theme, () => nextTick(draw))
 watch(data, () => nextTick(draw))
-onBeforeUnmount(() => { ro?.disconnect(); charts.forEach((c) => c.dispose()) })
+onBeforeUnmount(() => { disposed = true; ro?.disconnect(); ro = null; charts.forEach((c) => c.dispose()); charts = [] })
 const reload = async () => { await load() }
 </script>
 
@@ -108,6 +115,7 @@ const reload = async () => { await load() }
     </div>
 
     <p v-if="loadErr" class="text-sm text-destructive">{{ loadErr }}</p>
+    <p v-if="chartErr" class="flex items-center gap-2 text-sm text-destructive" data-testid="ov-chart-err">图表组件加载失败，可能是网络中断。<Button variant="outline" size="sm" class="h-7" @click="retryCharts">重新加载图表</Button></p>
 
     <!-- 一行待办：每段可点，零值淡出 -->
     <div class="rounded-lg border px-5 py-4 text-[15px] leading-7" data-testid="ov-summary">
@@ -127,7 +135,10 @@ const reload = async () => { await load() }
         <a :href="alarmsUrl({ status: 'all', since: '30', scope: 'all' })" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground" data-testid="ov-alarms-link">在看板查看<ArrowUpRight class="size-3.5" /></a>
       </div>
       <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <div ref="alarmEl" class="h-56 w-full cursor-pointer" role="img" aria-label="近 30 天每日告警数，按严重 / 警告 / 提示堆叠" data-testid="ov-alarm-chart" />
+        <div>
+          <div ref="alarmEl" class="h-56 w-full cursor-pointer" role="img" aria-label="近 30 天每日告警数，按严重 / 警告 / 提示堆叠" data-testid="ov-alarm-chart" />
+          <p class="mt-2 text-xs text-muted-foreground">按告警开始时间统计；看板告警列表还包含更早开始、仍未恢复的告警，条数可能多于此处。</p>
+        </div>
         <div>
           <h3 class="mb-2 text-sm text-muted-foreground">告警最多的项目</h3>
           <ol class="flex flex-col gap-1.5" data-testid="ov-top">

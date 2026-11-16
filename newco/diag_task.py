@@ -605,7 +605,7 @@ class Worker:
                 log.exception("alarms %s/%s failed", *st)
 
     def run_snapshot(self):
-        """运营概览每日快照（newco/overview.py）：每小时检查一次，每天第一次检查时写当天（重启后重写 = 覆盖，结果相同）。"""
+        """运营概览每日快照（newco/overview.py）：每小时检查一次，每天第一次检查时写当天（重启后再写 = DO NOTHING，当天先写的为准）。"""
         if self.fixed is not None:   # 测试用的固定站点模式不写快照
             return
         from . import overview

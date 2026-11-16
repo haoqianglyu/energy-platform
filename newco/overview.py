@@ -2,7 +2,8 @@
 
 - 日期一律按北京时间（Asia/Shanghai）切天，和年费许可视图 station_license_state 一致。
 - 每日快照 admin_daily_snapshot（99k-admin-overview.sql）：每站每天一行项目状态 + 许可状态，由 diag_task.Worker
-  每小时检查一次、每天写一次（重复写 = ON CONFLICT 覆盖，结果相同）。一期只记不画，给后续阶段留历史。
+  每小时检查一次、每天写一次；一天内先写的为准（ON CONFLICT DO NOTHING：
+  重启后重写不会用另一时刻的瞬时状态覆盖）。api 是单进程 uvicorn（compose.yaml 无 --workers），只有一个 Worker。一期只记不画，给后续阶段留历史。
 
 不要在模块顶层 import newco.api（diag_task 由 api 导入，会循环导入）；用到 PENDING_SQL 时在函数里延迟导入。
 """
@@ -33,23 +34,12 @@ def zero_fill_alarms(days: list[date], rows) -> list[dict]:
     return [{"date": d.isoformat(), **{s: int(got.get((d, s), 0)) for s in SEVERITIES}} for d in days]
 
 
-def hours_in(day: date, now: datetime) -> int:
-    """该天（北京时间）已经过去的整点小时数：今天 = 当前小时 + 1，过去的天 = 24，将来 = 0。"""
-    local = now.astimezone(TZ)
-    if day < local.date():
-        return 24
-    if day == local.date():
-        return local.hour + 1
-    return 0
-
-
-def online_rates(days: list[date], gateway_hours: dict[date, int], n_gateways: int, now: datetime) -> list[dict]:
-    """在线率 = 有上报的「网关 × 小时」数 / (网关数 × 当天已过小时数)。没有网关 → null。"""
+def online_rates(days: list[date], counts: dict[date, tuple[int, int]]) -> list[dict]:
+    """counts[day] = (有上报的「网关 × 小时」格数, 应有格数：整点小时 × 该小时已建档的网关)。没有格 → null。"""
     out = []
     for d in days:
-        h = hours_in(d, now)
-        rate = None if n_gateways == 0 or h == 0 else min(1.0, gateway_hours.get(d, 0) / (n_gateways * h))
-        out.append({"date": d.isoformat(), "online_rate": None if rate is None else round(rate, 4)})
+        seen, exp = counts.get(d, (0, 0))
+        out.append({"date": d.isoformat(), "online_rate": round(min(1.0, seen / exp), 4) if exp else None})
     return out
 
 
@@ -66,12 +56,11 @@ SELECT %(day)s, s.id, s.agent_id,
             ELSE 'offline' END,
        coalesce(l.state, 'suspended')
 FROM station s LEFT JOIN station_license_state l ON l.station_id = s.id
-ON CONFLICT (day, station_id) DO UPDATE SET agent_id = EXCLUDED.agent_id, project_status = EXCLUDED.project_status,
-    license_state = EXCLUDED.license_state, taken_at = now()
+ON CONFLICT (day, station_id) DO NOTHING
 """
 
 
 def write_snapshot(c, day: date | None = None) -> int:
-    """写（或覆盖）某天的快照，返回行数。可重复执行。"""
+    """写某天的快照（已有的站不覆盖），返回新写入行数。可重复执行。"""
     cur = c.execute(snapshot_sql(), {"day": day or today()})
     return cur.rowcount
