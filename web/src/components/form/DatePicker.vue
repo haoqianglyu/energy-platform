@@ -18,14 +18,14 @@ function set(v) { model.value = v ?? ''; open.value = false }
 </script>
 
 <template>
-  <div :class="cn('relative flex h-9 w-full min-w-0', props.class)">
+  <div :class="cn('relative flex h-9 w-full min-w-[9.5rem]', props.class)">
   <Popover v-model:open="open" :modal="false">
     <PopoverTrigger as-child>
       <button ref="trig" :id="id" type="button" aria-haspopup="dialog" :aria-expanded="open" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
         :class="cn('flex h-full w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/[0.13] dark:hover:bg-input/[0.21]', clearable && model && 'pr-8')"
         @keydown.down.prevent="open = true">
         <CalendarDays class="size-4 shrink-0 opacity-60" />
-        <span v-if="model" class="flex-1 font-mono tabular-nums">{{ model }}</span>
+        <span v-if="model" class="flex-1 whitespace-nowrap tabular-nums">{{ model }}</span>
         <span v-else class="flex-1 truncate text-muted-foreground">{{ placeholder }}</span>
       </button>
     </PopoverTrigger>
