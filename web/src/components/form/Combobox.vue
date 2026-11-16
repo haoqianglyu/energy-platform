@@ -16,20 +16,23 @@ const props = defineProps({
 })
 const emit = defineEmits(['blur', 'change'])
 const open = ref(false)
-// 无障碍：不用 PopoverTrigger（它会把 aria-haspopup 改成 dialog、aria-controls 指向弹层 dialog、并覆盖 id）。
+// 无障碍：用 PopoverAnchor + 手动开关（PopoverTrigger 默认 aria-haspopup=dialog、aria-controls 指向弹层 dialog），ARIA 与回焦都自己管。
 // 触发按钮 role=combobox + aria-haspopup=listbox + aria-expanded + aria-controls → 列表；搜索框同样 aria-controls → 列表（aria-activedescendant 由 reka 维护）。
 const uid = useId()
 const listId = `${uid}-listbox`
 const triggerEl = ref(null)
 // 点触发按钮本身不算「点外面」，交给 toggle 处理，避免关了又开。
-function onOutside(e) { if (triggerEl.value?.contains(e.target)) e.preventDefault() }
+let outside = false
+function onOutside(e) { if (triggerEl.value?.contains(e.target)) e.preventDefault(); else outside = true }
+// PopoverAnchor 不登记 triggerElement，reka 关闭时不会还焦点：Escape / 选中后自己还给触发按钮（点外面别的控件时不抢）
+function onCloseFocus(e) { e.preventDefault(); if (!outside) triggerEl.value?.focus(); outside = false }
 const selected = computed(() => props.options.find((o) => o.value === model.value))
 const groups = computed(() => {
   const m = new Map()
   for (const o of props.options) { const g = o.group ?? ''; if (!m.has(g)) m.set(g, []); m.get(g).push(o) }
   return [...m]
 })
-function choose(o) { const changed = o.value !== model.value; model.value = o.value; open.value = false; if (changed) emit('change', o.value) }
+function choose(o) { const changed = o.value !== model.value; model.value = o.value; open.value = false; outside = false; nextTick(() => triggerEl.value?.focus()); if (changed) emit('change', o.value) }
 function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
 </script>
 
@@ -38,13 +41,13 @@ function onOpen(v) { open.value = v; if (!v) nextTick(() => emit('blur')) }
     <PopoverAnchor as-child>
       <button ref="triggerEl" :id="id" type="button" role="combobox" :aria-expanded="open" aria-haspopup="listbox" :aria-controls="listId" :disabled="disabled" :aria-invalid="invalid || undefined" v-bind="$attrs"
         :class="cn('flex h-9 w-full min-w-0 items-center gap-2 rounded-md border border-input bg-transparent px-3 text-left text-sm shadow-xs outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:hover:bg-input/50', props.class)"
-        @click="onOpen(!open)" @keydown.down.prevent="open = true">
+        @click="onOpen(!open)" @keydown.down.prevent="onOpen(true)">
         <span v-if="selected" class="min-w-0 flex-1 truncate"><span v-if="selected.group" class="text-muted-foreground">{{ selected.group }} / </span>{{ selected.label }}</span>
         <span v-else class="flex-1 truncate text-muted-foreground">{{ placeholder }}</span>
         <ChevronsUpDown class="size-4 shrink-0 opacity-50" />
       </button>
     </PopoverAnchor>
-    <PopoverContent align="start" :collision-padding="12" data-slot="combobox-content" role="presentation" @interact-outside="onOutside"
+    <PopoverContent align="start" :collision-padding="12" data-slot="combobox-content" role="presentation" :aria-label="searchPlaceholder" @interact-outside="onOutside" @close-auto-focus="onCloseFocus"
       :class="cn('z-[80] w-(--reka-popover-trigger-width) min-w-[15rem] max-w-[calc(100vw-24px)] p-0', contentClass)">
       <Command :model-value="model">
         <CommandInput :placeholder="searchPlaceholder" role="combobox" aria-autocomplete="list" aria-expanded="true" :aria-controls="listId" :aria-label="searchPlaceholder" />
