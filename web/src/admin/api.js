@@ -61,6 +61,16 @@ export const api = {
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
   audit: (params) => req('GET', `/admin/audit?${qs(params)}`),
+  // 设备库（/api/admin/assets*，二期第 3 / 4 段）
+  assets: (params = {}) => req('GET', `/admin/assets?${qs(params)}`),
+  asset: (id) => req('GET', `/admin/assets/${id}`),
+  createAsset: (b) => req('POST', '/admin/assets', b),
+  importAssets: (b) => req('POST', '/admin/assets/import', b),
+  allocateAssets: (asset_ids, agent_id) => req('POST', '/admin/assets/allocate', { asset_ids, agent_id, confirm: true }),
+  recallAssets: (asset_ids) => req('POST', '/admin/assets/recall', { asset_ids, confirm: true }),
+  repairAsset: (id, note) => req('POST', `/admin/assets/${id}/repair`, { note }),
+  returnAsset: (id, note) => req('POST', `/admin/assets/${id}/return`, { note }),
+  scrapAsset: (id, reason, confirm_sn) => req('POST', `/admin/assets/${id}/scrap`, { reason, confirm_sn }),
   // 型号库（/api/admin/models*，第 2 段）
   modelCategories: () => req('GET', '/admin/models/categories').then((r) => r.categories),
   createCategory: (b) => req('POST', '/admin/models/categories', b),
