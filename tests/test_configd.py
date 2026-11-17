@@ -117,6 +117,31 @@ class InboundAckTest(unittest.TestCase):
         self.assertEqual(e.n, 1)
 
 
+class LinkTest(unittest.TestCase):
+    def test_enqueue_nonblocking_and_reset_always_stops_loop(self):
+        import queue as Q
+        link = configd._Link.__new__(configd._Link)
+        link.inbox, link.dropped, link.gen = Q.Queue(maxsize=1), 0, 1
+        link._enqueue(1)
+        link._enqueue(2)            # 满了：不阻塞，计数
+        self.assertEqual((link.inbox.qsize(), link.dropped), (1, 1))
+
+        class Old:
+            on_message = "cb"
+            stopped = False
+
+            def disconnect(self):
+                raise RuntimeError("boom")
+
+            def loop_stop(self):
+                self.stopped = True
+        old = Old()
+        link.cli, link._new = old, lambda: None
+        link.reset()
+        self.assertTrue(old.stopped)
+        self.assertIsNone(old.on_message)
+
+
 class FakeBroker:
     def __init__(self):
         self.retained, self.log, self.ack = {}, [], True

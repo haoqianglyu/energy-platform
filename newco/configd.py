@@ -424,18 +424,34 @@ class _Link:
         cli.username_pw_set(os.environ.get("MQTT_USER", "configd"), os.environ["MQTT_PASSWORD"])
         cli.max_queued_messages_set(100)
         cli.on_connect = lambda cl, *_: cl.subscribe(SUBSCRIPTIONS)
-        cli.on_message = lambda _c, _u, m: self.inbox.put((gen, m.topic, m.payload, m.mid, m.qos))
+        cli.on_message = lambda _c, _u, m: self._enqueue((gen, m.topic, m.payload, m.mid, m.qos))
         cli.connect_async(os.environ.get("MQTT_HOST", "mosquitto"), int(os.environ.get("MQTT_PORT", "1883")), 30)
         cli.loop_start()
         self.cli = cli
 
+    dropped = 0
+
+    def _enqueue(self, item):
+        """不阻塞放入：收件箱满了就丢弃、不确认（QoS 1 由 broker 在下次连接重投；保留的 status 重订阅时补回），计数并记日志。
+        阻塞 put 会卡住 paho 网络线程，进而让 reset 的 join 永远等下去（Fable 第 3 轮建议 1）。"""
+        try:
+            self.inbox.put_nowait(item)
+        except queue.Full:
+            self.dropped += 1
+            if self.dropped == 1 or self.dropped % 1000 == 0:
+                log.warning("configd: 收件箱满，已丢弃 %d 条入站消息（未确认）", self.dropped)
+
     def reset(self):
         old = self.cli
+        old.on_message = None   # join 之前先摘回调，旧线程不再往收件箱放
         try:
             old.disconnect()
+        except Exception as e:   # noqa: BLE001
+            log.warning("configd: 断开旧 MQTT 连接失败：%s", e)
+        try:   # 必做：否则旧线程带着出队列自动重连，和新客户端抢同一 client_id 并补发旧包
             old.loop_stop()
-        except Exception:   # noqa: BLE001
-            pass
+        except Exception as e:   # noqa: BLE001
+            log.warning("configd: 停旧 MQTT 循环失败：%s", e)
         self._new()
 
     def publish(self, topic, payload, retain) -> bool:
