@@ -15,6 +15,41 @@ OLD_BACKFILL = ("SELECT min(time) FROM telemetry WHERE point_id = ANY(%s) AND ti
                 "AND time_quality <> %s")
 
 
+class DiagCleanupTest(unittest.TestCase):
+    """run_diag 的清理：恢复超时 / 释放会话锁任一步失败都关闭连接，不把持锁连接还回池。"""
+
+    class Conn:
+        def __init__(self, fail_on=None):
+            self.fail_on, self.sql, self.closed, self.broken = fail_on, [], False, False
+
+        def execute(self, sql, params=None):
+            self.sql.append(sql)
+            if self.fail_on and self.fail_on in sql:
+                raise RuntimeError("boom")
+
+        def close(self):
+            self.closed = True
+
+    def test_ok(self):
+        from newco.diag_task import _diag_cleanup
+        c = self.Conn()
+        _diag_cleanup(c)
+        self.assertFalse(c.closed)
+        self.assertEqual(len(c.sql), 2)
+
+    def test_reset_fails_closes(self):
+        from newco.diag_task import _diag_cleanup
+        c = self.Conn("RESET")
+        _diag_cleanup(c)
+        self.assertTrue(c.closed)
+
+    def test_unlock_fails_closes(self):
+        from newco.diag_task import _diag_cleanup
+        c = self.Conn("unlock")
+        _diag_cleanup(c)
+        self.assertTrue(c.closed)
+
+
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class FirstTimeDbTest(unittest.TestCase):
     @classmethod

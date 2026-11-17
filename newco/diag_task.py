@@ -46,6 +46,19 @@ FIRST_TIME_SQL = ("SELECT min(s.t) FROM unnest(%s::int[]) AS p(id) CROSS JOIN LA
                   "SELECT time AS t FROM telemetry WHERE point_id = p.id AND time > %s ORDER BY time LIMIT 1) s")
 
 
+def _diag_cleanup(c) -> None:
+    """恢复 statement_timeout、释放会话级诊断锁。任一步失败就关闭连接：池会丢弃关闭的连接，会话锁 / 超时设置随会话结束，
+    不会把持锁或带 15s 超时的连接还回池里（Codex 审查）。"""
+    if c.closed or c.broken:
+        return
+    try:
+        c.execute("RESET statement_timeout")
+        c.execute("SELECT pg_advisory_unlock(%s)", (LOCK_DIAG,))
+    except Exception:  # noqa: BLE001
+        log.warning("诊断连接清理失败，关闭该连接", exc_info=True)
+        c.close()
+
+
 def first_time(c, pids: list[int], after: datetime) -> datetime | None:
     return c.execute(FIRST_TIME_SQL, (list(pids), after)).fetchone()[0]
 CLEAR_AFTER_S = 30          # 条件连续不成立 30 s 才算恢复，防抖
@@ -620,9 +633,7 @@ class Worker:
                             c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
                                       (ctx["id"],))
                     finally:
-                        if not c.closed and not c.broken:
-                            c.execute("RESET statement_timeout")
-                            c.execute("SELECT pg_advisory_unlock(%s)", (LOCK_DIAG,))
+                        _diag_cleanup(c)
             except psycopg.errors.QueryCanceled:
                 log.warning("diag %s/%s 有查询超过 %s，跳过本轮", *st, DIAG_STATEMENT_TIMEOUT)
                 continue
