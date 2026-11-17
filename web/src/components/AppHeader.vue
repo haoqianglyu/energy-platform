@@ -11,7 +11,6 @@ import { dataSource } from '../api/client.js'
 import { brand } from '../brand.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import BrandLogo from './BrandLogo.vue'
 import MobileMenu from './MobileMenu.vue'
@@ -66,7 +65,7 @@ const pwOpen = ref(false), accessOpen = ref(false)
         <a :href="href" :aria-current="isOn(n, isActive, isExactActive) ? 'page' : undefined" @click="navigate"
            :class="cn('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors max-[1180px]:px-2',
                       isOn(n, isActive, isExactActive) ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')">
-          {{ n.title }}<Badge v-if="n.planned" variant="outline" class="h-[18px] rounded-sm px-1.5 text-[11px] font-medium text-muted-foreground" title="规划中：接入真实数据后上线">规划</Badge>
+          {{ n.title }}
         </a>
       </router-link>
     </nav>
