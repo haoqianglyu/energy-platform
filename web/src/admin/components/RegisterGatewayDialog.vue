@@ -15,7 +15,7 @@ watch(() => props.open, async (o) => {
   if (!o) return
   f.value = { station_id: '', asset_id: '', name: '' }; err.value = ''
   // 服务端按类别 + 状态筛（Codex 必修 2：不能先取一页再本地过滤）
-  const all = async (status) => { const out = []; for (let page = 1; page <= 50; page++) { const r = await api.assets({ category: 'edge_gateway', status, page, page_size: 100 }); out.push(...r.items); if (r.items.length < 100) break } return out }
+  const all = async (status) => { const out = []; for (let page = 1; ; page++) { const r = await api.assets({ category: 'edge_gateway', status, page, page_size: 100 }); out.push(...r.items); if (r.items.length < 100) break } return out }
   try { assets.value = (await Promise.all(['in_stock', 'allocated'].map(all))).flat() }
   catch (e) { assets.value = []; err.value = `网关资产加载失败（${errText(e)}）` }
 })

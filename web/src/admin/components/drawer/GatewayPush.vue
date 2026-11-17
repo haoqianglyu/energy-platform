@@ -23,8 +23,8 @@ async function load() {
   stop()
   try {
     const my = ++seq
-    const [s, g, l] = await Promise.all([api.configPush(props.gatewayId), gw.value?.id === props.gatewayId ? gw.value : api.gateway(props.gatewayId).catch(() => null),
-      latest.value?.gid === props.gatewayId ? latest.value : api.gatewayConfigs(props.gatewayId, { page_size: 1 }).then((r) => ({ gid: props.gatewayId, seq: r.items?.[0]?.seq ?? null })).catch(() => null)])
+    const [s, g, l] = await Promise.all([api.configPush(props.gatewayId), api.gateway(props.gatewayId).catch(() => null),
+      api.gatewayConfigs(props.gatewayId, { page_size: 1 }).then((r) => ({ gid: props.gatewayId, seq: r.items?.[0]?.seq ?? null })).catch(() => null)])
     if (dead || my !== seq) return   // 卸载或换网关后迟到的响应不再续轮询（Codex 必修 1）
     st.value = s; gw.value = g; latest.value = l; err.value = ''; off.value = false
     if (st.value.pushes.some((p) => LIVE.has(p.status))) timer = setTimeout(load, 5000)
