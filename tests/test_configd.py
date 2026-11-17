@@ -673,3 +673,15 @@ class ConnLogTest(unittest.TestCase):
                 self.assertEqual(t.poll(), [])
             self.assertEqual(len(cm.output), 1)
             self.assertEqual([e[2] for e in t.poll()], ["gw-b"])   # 恢复后照常读
+
+
+class ConnReSpaceIdTest(__import__("unittest").TestCase):
+    """client id 含空格 / 括号也要取到行尾 u'用户名'（不能借怪 client id 躲开新 IP 记录）。"""
+
+    def test_client_id_with_spaces(self):
+        from newco.configd import CONN_RE
+        m = CONN_RE.match("1700000000: New client connected from 1.2.3.4:49958 as evil id (x) (p2, c1, k60, u'gw-y').")
+        self.assertIsNotNone(m)
+        self.assertEqual((m.group(2), m.group(4)), ("1.2.3.4", "gw-y"))
+        m = CONN_RE.match("1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').")
+        self.assertEqual(m.group(4), "gw-x")

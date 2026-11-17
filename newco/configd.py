@@ -53,7 +53,8 @@ CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 # mosquitto connection_messages：「1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').」
-CONN_RE = re.compile(r"^(\d{9,11}): New client connected from (\S+):(\d+) as \S+ \(.*\bu'([A-Za-z0-9._-]{1,64})'\)")
+# client id 可含空格 / 括号（mosquitto 不限制）→ 不解析 client id，只从行尾最后一组括号里严格取 u'用户名'
+CONN_RE = re.compile(r"^(\d{9,11}): New client connected from (\S+):(\d+) as .* \([^()]*\bu'([A-Za-z0-9._-]{1,64})'\)\.?\s*$")
 INT_MAX = 2**31 - 1
 
 

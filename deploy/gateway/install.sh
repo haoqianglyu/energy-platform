@@ -315,10 +315,10 @@ fi
 if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Asia/Shanghai ]; then
   timedatectl set-timezone Asia/Shanghai && say "时区设为 Asia/Shanghai"
 fi
+setup_ntp() {
 # config.yaml 的 ntp_servers（可选，本机配置）：有就只用它们；没有 = 保持原来的缺省（阿里云 / 腾讯）
 [ -n "$PY" ] || pick_py
-NTP_SRC=$ETC/config.yaml   # 开通包装机：config.yaml 还没落盘，先看包里的（包里没写再看现有的）
-if [ -n "$BUNDLE" ] && [ -n "$(cfgpy ntp "$BUNDLE/config.yaml" 2>/dev/null)" ]; then NTP_SRC=$BUNDLE/config.yaml; fi
+NTP_SRC=$CFG   # 读最终落盘的 config.yaml（gen_config 之后调用；同编号重装保留现场 ntp_servers，与系统对时一致）
 NTP_LIST=$(cfgpy ntp "$NTP_SRC") || { warn "config.yaml 的 ntp_servers 格式不对，按缺省对时服务器"; NTP_LIST=""; }
 NTP_LIST=$(echo $NTP_LIST)   # 一行一个 → 空格分隔
 if systemctl list-unit-files chrony.service >/dev/null 2>&1 && systemctl is-enabled chrony >/dev/null 2>&1; then
@@ -342,6 +342,7 @@ NTP=$NTP_LIST"
   fi
   timedatectl set-ntp true || true
 fi
+}
 
 # ---------------------------------------------------------------- 日志轮转（journald）
 mkdir -p /etc/systemd/journald.conf.d
@@ -465,6 +466,7 @@ if [ "$CONFIG_SOURCE" = cloud ]; then
   "$PREFIX/venv/bin/python" -c "import cryptography" || { echo "--config-source cloud 需要 cryptography（验配置签名），依赖安装不完整" >&2; exit 1; }
 fi
 gen_config
+setup_ntp
 PY=$PREFIX/venv/bin/python
 CUR_DRIVER=$(yget driver "$CFG")
 EFF_SITE_CONFIG=$(yget site_config "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
