@@ -90,16 +90,9 @@ def version_ok(need: str, have: str) -> bool:
 
 
 def load_public_key(path: str | Path) -> str:
-    """平台公钥文件：一行 base64（32 字节原始公钥，configd pubkey 的输出）或 PEM。返回 base64。"""
-    data = Path(path).read_bytes().strip()
-    if data.startswith(b"-----BEGIN"):
-        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
-        raw = load_pem_public_key(data).public_bytes(Encoding.Raw, PublicFormat.Raw)
-    else:
-        raw = base64.b64decode(data, validate=True)
-    if len(raw) != 32:
-        raise ValueError("平台公钥长度不对（要 Ed25519 32 字节）")
-    return base64.b64encode(raw).decode()
+    """平台公钥文件：configd genkey / pubkey 的输出 `kid=… public=…`（校验 kid）、纯 base64 一行或 PEM。返回 base64。"""
+    from .cfgcheck import parse_public_key
+    return parse_public_key(Path(path).read_bytes())
 
 
 def verify_envelope(message: str | bytes, public_b64: str, gateway: str) -> dict:

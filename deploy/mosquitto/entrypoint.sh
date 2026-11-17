@@ -59,7 +59,7 @@ install_auth "$f" "$MOSQ/config/acl"   # 缺省（MQTT_DB_AUTH=0）：和以前�
 # api 把 passwd / acl 两份生成文件写到共享卷 $MQTT_AUTH_GEN（只读挂进来）。每 MQTT_AUTH_CHECK_S 秒看一次，变了就：
 # 校验（头尾标记、条数、每行格式）→ 和静态段合并（静态 passwd + acl.static；同名账号静态优先，库段那行跳过）→
 # 原子改名 → SIGHUP（mosquitto 重读密码和 ACL，不断开已有连接）。校验不过沿用上一份；最近一份合格的生成文件
-# 留在 $MOSQ/data/authgen（持久卷），broker 重启时生成卷坏了也能用它；都没有时退回静态 acl（= 旧行为）。
+# 留在 $MOSQ/data/authgen（持久卷），broker 重启时生成卷坏了也能用它；两份都不合格时拒绝启动（不回落整份静态 acl，见 boot_db_auth）。
 GEN=${MQTT_AUTH_GEN:-/mosquitto/gen}
 LASTGOOD=$MOSQ/data/authgen
 gen_ok() {   # $1 = 目录，$2 = passwd | acl
@@ -111,15 +111,18 @@ merge_auth() {   # $1 = 生成文件目录。成功 → 装上合并结果并存
   return 0
 }
 gen_sig() { cat "$GEN/passwd" "$GEN/acl" 2>/dev/null | cksum; }
-if [ "${MQTT_DB_AUTH:-0}" = 1 ]; then
+boot_db_auth() {   # 冷启动合并：生成卷 → 存档。两份都不合格返回 1，调用方拒绝启动（MQTT_DB_AUTH 打开前的硬门槛：不回落整份静态 acl）
   # 先取签名再合并：合并期间 api 又写了新文件 → 签名对不上，轮询第一轮就会再合并一次，不会漏（Codex 审 PR #33）
   last=$(gen_sig); badsig=""
-  if merge_auth "$GEN"; then echo "entrypoint: 已合并库生成的网关账号（$GEN）"
-  else
-    badsig=$last; last=""   # 启动时没合并上：清空 last，让轮询继续重试（可能只是磁盘一时满），同一份的告警只报一次
-    if merge_auth "$LASTGOOD"; then echo "entrypoint: WARNING 生成文件不合格，沿用上一份（$LASTGOOD）" >&2
-    else echo "entrypoint: WARNING 没有合格的库生成文件，只用静态账号和静态 acl" >&2; fi
-  fi
+  if merge_auth "$GEN"; then echo "entrypoint: 已合并库生成的网关账号（$GEN）"; return 0; fi
+  badsig=$last; last=""   # 启动时没合并上：清空 last，让轮询继续重试（可能只是磁盘一时满），同一份的告警只报一次
+  if merge_auth "$LASTGOOD"; then echo "entrypoint: WARNING 生成文件不合格，沿用上一份（$LASTGOOD）" >&2; return 0; fi
+  echo "entrypoint: ERROR MQTT_DB_AUTH=1，但生成卷 $GEN 和存档 $LASTGOOD 都没有合格的账号文件（空、截断、格式不对或从没生成过）；" \
+       "拒绝回落到整份静态 acl，broker 不启动。先让 api 重新生成账号文件，或临时设 MQTT_DB_AUTH=0 再重启" >&2
+  return 1
+}
+if [ "${MQTT_DB_AUTH:-0}" = 1 ]; then
+  boot_db_auth || exit 1
   (
     while sleep "${MQTT_AUTH_CHECK_S:-5}"; do
       now=$(gen_sig)

@@ -1,17 +1,20 @@
 <script setup>
-// 网关抽屉：所属项目（可跳）、在线状态、最近上报、设备数；操作 = 查看设备；拒收记录（二期第 9 段，游标分页）。一期没有网关详情页，也没有网关操作日志的数据来源，所以两块都不出。
-import { computed } from 'vue'
+// 网关抽屉（第 13 段加配置下发、MQTT 账号 / 开通包）：所属项目（可跳）、在线状态、最近上报、设备数；操作 = 查看设备；拒收记录（二期第 9 段，游标分页）。一期没有网关详情页，也没有网关操作日志的数据来源，所以两块都不出。
+import { computed, ref } from 'vue'
 import { Cpu } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import ListDrawer from './ListDrawer.vue'
 import GatewayRejects from './GatewayRejects.vue'
+import GatewayPush from './GatewayPush.vue'
+import GatewayCreds from './GatewayCreds.vue'
 import { can } from '../../me.js'
 import { GW_STATUS, GW_DOT, ago, stamp } from '../../ledger.js'
 
 const props = defineProps({ gateway: Object, now: Number, narrow: Boolean })
-defineEmits(['close', 'step'])
+defineEmits(['close', 'step', 'changed'])
 const g = computed(() => props.gateway)
+const rev = ref(0)   // 账号 / 启停变了 → 下发块重新取详情（Codex 第 2 轮必修 4）
 </script>
 
 <template>
@@ -32,6 +35,8 @@ const g = computed(() => props.gateway)
       <div v-if="can('devices')" class="flex flex-wrap gap-2">
         <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway_id: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
+      <GatewayPush :key="`p-${g.id}-${rev}`" :gateway-id="g.id" />
+      <GatewayCreds :key="`c-${g.id}`" :gateway-id="g.id" @changed="rev++; $emit('changed')" />
       <GatewayRejects :key="g.id" :gateway-id="g.id" :now="now" />
     </template>
   </ListDrawer>

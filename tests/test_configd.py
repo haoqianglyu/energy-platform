@@ -399,6 +399,36 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(self.st(p2)[0], "failed")
         self.assertIn("gateway_caps_missing", self.st(p2)[2])
 
+    def test_switch_to_yaml_with_push_in_flight(self):
+        """切回本机（Codex 第 13 段必修 1）：有进行中任务 → 接口 409 push_in_progress；
+        绕过接口改库（或接口检查后的竞态），configd 取任务 / 重发时复查 config_source，任务 failed 并清保留消息。"""
+        gid = self.gw()
+        self.status(gid)
+        url = f"/api/admin/gateways/{gid}/config-source"
+        p1 = self.push(gid).json()["id"]
+        r = self.req("platform-admin", url, {"confirm_id": gid, "config_source": "yaml"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "push_in_progress"), r.text)
+        self.assertEqual(self.q("SELECT config_source FROM gateway WHERE id = %s", gid)[0], "db")
+        self.su.execute("UPDATE gateway SET config_source = 'yaml' WHERE id = %s", (gid,))   # 取任务前已切走
+        self.eng.tick()
+        self.assertEqual(self.st(p1)[0], "failed")
+        self.assertIn("gateway_caps_missing", self.st(p1)[2])
+        self.assertNotIn(self.topic(gid), self.broker.retained)
+        self.su.execute("UPDATE gateway SET config_source = 'db' WHERE id = %s", (gid,))
+        self.submit(gid)
+        p2 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.assertEqual(self.st(p2)[0], "sent")
+        self.assertIn(self.topic(gid), self.broker.retained)
+        self.su.execute("UPDATE gateway SET config_source = 'yaml' WHERE id = %s", (gid,))   # 已发出、重发前切走
+        self.advance(configd.WAITS_S[0] + 1)
+        self.eng.tick()
+        self.assertEqual(self.st(p2)[0], "failed")
+        self.assertNotIn(self.topic(gid), self.broker.retained)
+        self.su.execute("UPDATE gateway SET config_source = 'db' WHERE id = %s", (gid,))
+        r = self.req("platform-admin", url, {"confirm_id": gid, "config_source": "yaml"})   # 没有在途任务 → 可以切
+        self.assertEqual((r.status_code, r.json()["config_source"]), (200, "yaml"), r.text)
+
     def test_caps_checked_inside_gateway_lock(self):
         """首次发布的 caps 复查和发布在同一把网关锁里（第 1 轮建议）。"""
         gid = self.gw()
@@ -580,3 +610,32 @@ class ConfigdDbTest(unittest.TestCase):
         from newco import diag_task
         self.assertIn("config_push_failed", diag_task.EXTERNAL_RULES)
         logging.getLogger("newco.configd").debug("noop")
+
+
+class PubkeyInteropTest(unittest.TestCase):
+    def test_configd_pubkey_loads_on_gateway(self):
+        """configd genkey / pubkey 打印的 `kid=… public=…` 存成文件，网关 load_public_key 直接加载；纯 base64 照旧；kid 不符 → 拒。"""
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from newco import configd, gwconfig
+        with tempfile.TemporaryDirectory() as d:
+            key, pub = Path(d, "k"), Path(d, "platform-pubkey")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(configd.main(["genkey", "--out", str(key)]), 0)
+                self.assertEqual(configd.main(["pubkey", "--key", str(key)]), 0)
+            gen_line, pub_line = out.getvalue().strip().splitlines()
+            self.assertEqual(gen_line, pub_line)
+            s = configd.Signer.from_file(key)
+            pub.write_text(pub_line + "\n")
+            self.assertEqual(gwconfig.load_public_key(pub), s.public_b64)
+            pub.write_text(s.public_b64 + "\n")
+            self.assertEqual(gwconfig.load_public_key(pub), s.public_b64)
+            for bad in (pub_line.replace(f"kid={s.kid}", "kid=" + "0" * 16), pub_line.replace(" public=", " pub="), "kid=abc public=xx"):
+                pub.write_text(bad)
+                with self.assertRaises(ValueError):
+                    gwconfig.load_public_key(pub)
+

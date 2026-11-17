@@ -27,6 +27,20 @@ async function req(method, path, body, signal) {
   return json
 }
 
+// 生成 / 重置开通包：响应是 zip（明文密码只在这一次），不走 req 的 JSON 解析。返回 { blob, filename, action, brokerSync }
+async function gatewayCredentials(gid, confirm_id) {
+  if (useMock()) throw new ApiError(501, '模拟数据下不能生成开通包', 'mock')
+  const res = await fetch(`${BASE}/admin/gateways/${gid}/credentials`, { method: 'POST', credentials: 'same-origin',
+    headers: { Accept: 'application/zip, application/json', 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm_id }) })
+  if (!res.ok) {
+    const j = await res.json().catch(() => null)
+    throw new ApiError(res.status, typeof j?.detail === 'string' ? j.detail : `HTTP ${res.status}`, j?.code)
+  }
+  const cd = res.headers.get('content-disposition') || ''
+  return { blob: await res.blob(), filename: (cd.match(/filename="?([^";]+)"?/) || [])[1] || `${gid}-provision.zip`,
+    action: res.headers.get('x-credential-action'), brokerSync: res.headers.get('x-broker-sync') }
+}
+
 const qs = (o) => new URLSearchParams(Object.entries(o).filter(([, v]) => v != null && v !== '')).toString()
 export const api = {
   agents: (params = {}) => req('GET', `/admin/agents?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}；下拉用 view=brief
@@ -106,6 +120,16 @@ export const api = {
   gatewayConfigAt: (gid, seq) => req('GET', `/admin/gateways/${gid}/configs/${seq}`),
   gatewayRejects: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/rejects?${qs(params)}`),   // 游标分页 {items, page_size, next_cursor, enforce}，最近在前
   submitGatewayConfig: (gid, note) => req('POST', `/admin/gateways/${gid}/configs`, { note }),
+  // 网关登记 / 凭据 / 下发（二期第 13 段前端；接口见 api_admin_gateways.py、api_admin_configpush.py）
+  gateway: (gid) => req('GET', `/admin/gateways/${gid}`),
+  registerGateway: (b) => req('POST', '/admin/gateways', b),
+  disableGateway: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/disable`, { confirm_id }),
+  enableGateway: (gid, confirm_id) => req('POST', `/admin/gateways/${gid}/enable`, { confirm_id }),
+  configPush: (gid) => req('GET', `/admin/gateways/${gid}/config-push`),
+  pushConfig: (gid, confirm) => req('POST', `/admin/gateways/${gid}/config-push`, { confirm }),
+  setConfigSource: (gid, config_source, confirm_id) => req('POST', `/admin/gateways/${gid}/config-source`, { confirm_id, config_source }),
+  rollbackConfig: (gid, to_seq, confirm) => req('POST', `/admin/gateways/${gid}/config-rollback`, { to_seq, confirm }),
+  gatewayCredentials,
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
