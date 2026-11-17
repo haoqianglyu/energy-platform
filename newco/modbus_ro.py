@@ -32,7 +32,7 @@ class _ReadOnly:
         self.__client = client
 
     def read(self, fc: int, unit_id: int, start: int, count: int) -> list[int]:
-        if fc not in ALLOWED_FC:
+        if type(fc) is not int or fc not in ALLOWED_FC:   # 3.0 / True 之类不放行
             log.error("REJECTED function code %s (unit=%s start=%#x) — only FC3/FC4 allowed", fc, unit_id, start)
             raise ForbiddenFunctionCode(fc)
         c = self.__client

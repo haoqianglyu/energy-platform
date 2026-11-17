@@ -242,12 +242,15 @@ class Engine:
                         "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
             log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
 
-    def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool):
+    def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool,
+                from_applied: bool = False):
+        """from_applied：网关切换后观察窗内自动回滚（第 12 段），回执 rolled_back 可能晚于 applied，已 applied 的任务也改 failed。"""
         now = self.now()
+        allowed = list(ACTIVE) + (["applied"] if from_applied else [])
         with self._gw_tx(gw):
             n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s, "
                         "clear_pending = %s WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now,
-                        bool(clear_retained and status in ("failed", "timeout")), pid, list(ACTIVE)).rowcount
+                        bool(clear_retained and status in ("failed", "timeout")), pid, allowed).rowcount
             if not n:
                 return
             if status in ("failed", "timeout"):
@@ -359,9 +362,11 @@ class Engine:
                     "running_cfg_version = EXCLUDED.running_cfg_version, hw_serial = coalesce(EXCLUDED.hw_serial, gateway_config_state.hw_serial), "
                     "seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, now)
             caps = b.get("caps")
+            from psycopg.types.json import Jsonb
             if isinstance(caps, list) and len(caps) <= 32 and all(isinstance(x, str) and CAP_RE.match(x) for x in caps):
-                from psycopg.types.json import Jsonb
                 self._q("UPDATE gateway SET caps = %s WHERE id = %s", Jsonb({x: True for x in caps}), gw)
+            else:   # 在线却不报 caps（local 模式 / 旧程序）：清掉旧能力，cloud → local 后不再允许下发（第 12 段审查）
+                self._q("UPDATE gateway SET caps = %s WHERE id = %s AND caps IS DISTINCT FROM %s", Jsonb({}), gw, Jsonb({}))
         else:
             self._q("INSERT INTO gateway_config_state (gateway_id, online, seen_at) VALUES (%s, false, %s) "
                     "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)
@@ -382,7 +387,7 @@ class Engine:
             return
         now = self.now()
         if st in ("rejected", "rolled_back"):
-            self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True)
+            self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True, from_applied=st == "rolled_back")
             return
         with self._gw_tx(gw):   # 锁内条件更新：已被顶掉 / 已终态的任务不会被回执「复活」
             n = self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "

@@ -9,6 +9,13 @@ site_config: /opt/newco-gateway/app/config/site-lab.yaml   # 点表 / 站点配�
 #        → 数据和云端 simulator-lab / collector-lab 一致（同一份代码、同一份 site-lab.yaml）
 #   rtu  真串口：rs485-a 读 rtu.port（/dev/rs485-a 是 udev 按 FT232 序列号做的固定名，也可直接写 /dev/ttyUSB0）；
 #        小米插座先不接；LoRa 仍从本机 mosquitto 收（UG65 推到这里）
+# 配置来源（二期第 12 段）：local（缺省）= 读上面的 site_config，和以前逐条相同；
+#   cloud = 收云端签名配置（v1/{tenant}/{site}/{gw}/config），要写 tenant；site_config / driver / rtu / bus_overrides 被忽略
+config_source: local
+# tenant: t-lab
+cloud:
+  dir: /var/lib/newco-gateway/config               # {seq}.json、current 软链接、state.json
+  public_key_file: /etc/newco-gateway/platform-pubkey   # 平台 Ed25519 公钥（configd pubkey 的输出）
 driver: sim
 rtu:
   port: /dev/rs485-a

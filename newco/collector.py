@@ -146,6 +146,7 @@ class BusWorker(threading.Thread):
         self.fails: dict[str, int] = {}
         self.down = False
         self.stop = False
+        self.lock = threading.Lock()   # 云端配置试读时持有（同一总线同一时刻只一个请求）
 
     def trigger(self, tick: int) -> bool:
         if self.busy:
@@ -163,7 +164,8 @@ class BusWorker(threading.Thread):
                 break
             tick = self.job
             try:
-                out = self.poll_once(tick)
+                with self.lock:
+                    out = self.poll_once(tick)
             except Exception:  # noqa: BLE001  总线线程不能死
                 log.exception("bus %s poll failed", self.bus_id)
                 out = []
