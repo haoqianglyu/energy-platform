@@ -107,7 +107,9 @@ case ",$PROFILES," in
 esac
 echo "profiles: $PROFILES · 实验台数据源: $LAB_SRC · RESTART_SIM=$RESTART_SIM · 重建: $SERVICES"
 docker compose build
-docker compose up -d --wait db
+# db 不在 SERVICES 里时不重建：compose 里 db 段（如新增 initdb 挂载）一变，裸 up 就会 Recreate db，连带业务中断（关口 F 部署时出现过）。
+# initdb 脚本只在空库首次初始化时跑，已有库的迁移走下面的 migrate.sh，所以不重建不丢东西；要换 db 镜像 / 配置时显式 SERVICES="db ..."。
+case " $SERVICES " in *" db "*) docker compose up -d --wait db ;; *) docker compose up -d --wait --no-recreate db ;; esac
 # 分成三行：set -e 不管 a && b 链里前面命令的失败，迁移失败时必须停在这里，不能带着缺约束的库重建业务服务（关口 A Codex 1）
 sh scripts/migrate.sh
 sh scripts/seed-admin.sh
