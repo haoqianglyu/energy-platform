@@ -67,15 +67,34 @@ while [ $# -gt 0 ]; do
 done
 PREFIX=/opt/newco-gateway; ETC=/etc/newco-gateway; VAR=/var/lib/newco-gateway; SVC_USER=newco-gw
 if [ -n "$DRY" ]; then ETC=$DRY; fi
-yget() { sed -n "s/^$1: *\"\{0,1\}\([^\" #]*\).*/\1/p" "$2" 2>/dev/null | head -1; }   # 顶层标量字段
+# config.yaml 的读取 / 比较 / 合并都交给 newco/gwinstall_cfg.py（PyYAML 解析，引号 / 注释 / 键顺序都对），不用 sed / awk 拆 YAML
+CFGPY=$(cd "$(dirname "$0")/../.." && pwd)/newco/gwinstall_cfg.py
+PY=""
+pick_py() {   # 带 PyYAML 的 python：已装的 venv > 系统 python3；都没有就装 python3-yaml（装机前就要读开通包）
+  [ -f "$CFGPY" ] || { echo "没找到 $CFGPY：请从程序包目录执行" >&2; exit 1; }
+  for p in "$PREFIX/venv/bin/python" python3; do
+    if "$p" -c 'import yaml' >/dev/null 2>&1; then PY=$p; return 0; fi
+  done
+  if [ -z "$DRY" ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
+    echo "==> 安装 python3-yaml（读开通包 config.yaml 要用）" >&2
+    { apt-get install -y -q python3-yaml || { apt-get update -q && apt-get install -y -q python3-yaml; }; } >/dev/null
+    if python3 -c 'import yaml' >/dev/null 2>&1; then PY=python3; return 0; fi
+  fi
+  echo "读写 config.yaml 需要带 PyYAML 的 python3（sudo apt-get install python3-yaml）" >&2; exit 2
+}
+yget() { "$PY" -I "$CFGPY" get "$2" "$1"; }   # 顶层标量：yget KEY FILE（文件 / 键不存在为空，YAML 坏了报错退出）
+cfgpy() { "$PY" -I "$CFGPY" "$@"; }
 SAME_ID=0; LOCAL_BASE=""; OLD_SRC=""; LOCAL_BAK=$ETC/config.local.yaml.bak
 if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
   BUNDLE=$(cd "$BUNDLE" 2>/dev/null && pwd) || { echo "开通包目录不存在" >&2; exit 2; }
   for f in config.yaml site.yaml mqtt-password; do [ -s "$BUNDLE/$f" ] || { echo "开通包 $BUNDLE 缺 $f" >&2; exit 2; }; done
-  bget() { sed -n "s/^$1: *\"\{0,1\}\([^\" #]*\).*/\1/p" "$BUNDLE/config.yaml" | head -1; }
-  GW_ID=$(bget gateway_id); SITE=$(bget site); DRIVER=$(bget driver); [ -n "$DRIVER" ] || DRIVER=rtu
+  pick_py
+  GW_ID=$(yget gateway_id "$BUNDLE/config.yaml"); SITE=$(yget site "$BUNDLE/config.yaml")
+  DRIVER=$(yget driver "$BUNDLE/config.yaml"); [ -n "$DRIVER" ] || DRIVER=rtu
   [ -n "$GW_ID" ] && [ -n "$SITE" ] || { echo "开通包 config.yaml 缺 gateway_id / site" >&2; exit 2; }
-  if [ "$(bget config_source)" = cloud ]; then CONFIG_SOURCE=cloud; fi   # 平台管理（db）的开通包：要平台公钥（包里的 platform-pubkey 或 --platform-pubkey）
+  NEW_SRC=$(yget config_source "$BUNDLE/config.yaml")
+  case "${NEW_SRC:-local}" in local|cloud) ;; *) echo "开通包 config_source 只能是 local / cloud" >&2; exit 2 ;; esac
+  if [ "$NEW_SRC" = cloud ]; then CONFIG_SOURCE=cloud; fi   # 平台管理（db）的开通包：要平台公钥（包里的 platform-pubkey 或 --platform-pubkey）
   [ "$PW_STDIN" = 0 ] || { echo "--bundle 和 --mqtt-password-stdin 不能同时用（密码在包里）" >&2; exit 2; }
   # 已装过别的网关：不带 --reconfigure 会保留旧 config.yaml，此时再换密码 = 旧编号配新密码、网关掉线。动密码前就拦下。
   OLD_CFG=$ETC/config.yaml
@@ -84,8 +103,7 @@ if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
     echo "本机已装网关 ${OLD_GW}，开通包是 ${GW_ID}；换网关要加 --reconfigure（旧配置和密码会备份）" >&2; exit 2
   fi
   # 换模式（local ⇄ cloud）也要显式 --reconfigure：不加会保留旧 config.yaml，平台已切换、网关仍跑旧模式（Codex 第 13 段必修 2）
-  OLD_SRC=$(sed -n 's/^config_source: *\([a-z]*\).*/\1/p' "$OLD_CFG" 2>/dev/null | head -1)
-  NEW_SRC=$(bget config_source)
+  OLD_SRC=$(yget config_source "$OLD_CFG")
   if [ -f "$OLD_CFG" ] && [ "${OLD_SRC:-local}" != "${NEW_SRC:-local}" ] && [ "$RECONFIGURE" = 0 ]; then
     echo "本机网关是 ${OLD_SRC:-local} 模式，开通包是 ${NEW_SRC:-local} 模式；换模式要加 --reconfigure（只换 config.yaml / 密码 / 公钥，site.yaml 保留）" >&2; exit 2
   fi
@@ -94,7 +112,7 @@ if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
   # 回本机模式 / 本机模式同编号重装：底稿是现场采集配置（driver / rtu / bus_overrides / site_config…），只换身份和 mqtt（第 2 轮必修 1）
   if [ "$CONFIG_SOURCE" = local ] && [ "$SAME_ID" = 1 ]; then
     if [ "${OLD_SRC:-local}" != cloud ]; then LOCAL_BASE=$OLD_CFG
-    elif [ -f "${LOCAL_BAK}" ] && [ "$(yget gateway_id "${LOCAL_BAK}")" = "$GW_ID" ]; then LOCAL_BASE=${LOCAL_BAK}
+    elif [ -f "${LOCAL_BAK}" ] && BAK_GW=$(yget gateway_id "${LOCAL_BAK}") && [ "$BAK_GW" = "$GW_ID" ]; then LOCAL_BASE=${LOCAL_BAK}
     else
       echo "本机是 cloud 模式，没有 $GW_ID 的本机采集配置备份 ${LOCAL_BAK}，切回 local 会丢掉现场的 driver / 串口 / 总线覆盖 / site_config。" >&2
       echo "请拿原来的本机配置（或按现场手工补好上述各项）写成 ${LOCAL_BAK} 后再执行本命令。" >&2; exit 2
@@ -106,19 +124,6 @@ case "$CONFIG_SOURCE" in local|cloud) ;; *) echo "--config-source 只能是 loca
 
 say() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$*" >&2; }
-# 合并：底稿 $1（本机采集配置）里除身份（gateway_id / site）和 mqtt 外全保留，这三项用开通包 $2 的；去掉 config_source / tenant
-merge_cfg() {
-  awk -v take="gateway_id site mqtt" -v drop=" config_source tenant " '
-    FNR == 1 { f++; k = "" }
-    /^[A-Za-z_][A-Za-z0-9_]*:/ { k = $0; sub(/:.*/, "", k); if (f == 1 && !(k in base)) order[++n] = k }
-    { if (f == 1) base[k] = base[k] $0 "\n"; else pkg[k] = pkg[k] $0 "\n" }
-    END {
-      printf "%s", base[""]; nt = split(take, t, " "); for (i = 1; i <= nt; i++) want[t[i]] = 1
-      for (i = 1; i <= n; i++) { k = order[i]; if (index(drop, " " k " ")) continue
-        if (k in want) { if (k in pkg) printf "%s", pkg[k]; done[k] = 1 } else printf "%s", base[k] }
-      for (i = 1; i <= nt; i++) if (!(t[i] in done) && (t[i] in pkg)) printf "%s", pkg[t[i]]
-    }' "$1" "$2"
-}
 gen_config() {   # 生成并落盘 $ETC/config.yaml（+ 开通包的 site.yaml）；--dry-run-config 只跑这一步
 CFG=$ETC/config.yaml
 cat > "$CFG.new" <<EOF
@@ -161,13 +166,11 @@ EOF
 # cloud 才追加（local 生成的文件和以前逐字节相同，升级不触发「配置有变」）
 [ "$CONFIG_SOURCE" = cloud ] && printf 'config_source: cloud              # 收云端签名配置\ntenant: %s\n' "$TENANT" >> "$CFG.new"
 if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 以包为准（保留 / --reconfigure 规则同下）
-  if [ -n "$LOCAL_BASE" ]; then merge_cfg "$LOCAL_BASE" "$BUNDLE/config.yaml" > "$CFG.new"
+  # 底稿是现场采集配置时：除身份（gateway_id / site）和 mqtt 外全保留（按 YAML 映射合并）
+  if [ -n "$LOCAL_BASE" ]; then cfgpy merge "$BUNDLE/config.yaml" "$LOCAL_BASE" "$CFG.new"
   else cp "$BUNDLE/config.yaml" "$CFG.new"; fi
-  if [ "$SAME_ID" = 1 ] && [ "$CONFIG_SOURCE" = cloud ]; then
-    for k in driver site_config; do   # 同编号 cloud 包：包里写了这两项才换成现场值
-      v=$(sed -n "s/^$k: *\([^ #]*\).*/\1/p" "$CFG" 2>/dev/null | head -1)
-      if [ -n "$v" ] && grep -q "^$k:" "$CFG.new"; then sed "s|^$k: *[^ #]*|$k: $v|" "$CFG.new" > "$CFG.new2"; mv "$CFG.new2" "$CFG.new"; fi
-    done
+  if [ "$SAME_ID" = 1 ] && [ "$CONFIG_SOURCE" = cloud ]; then   # 同编号 cloud 包：包里写了 driver / site_config 才换成现场值
+    cfgpy keep "$CFG.new" "$CFG" "$CFG.new" driver site_config
   fi
   # local → cloud：先把本机采集配置存成固定名备份（每次覆盖成最新），切回 local 时恢复
   if [ "$SAME_ID" = 1 ] && [ "$CONFIG_SOURCE" = cloud ] && [ "${OLD_SRC:-local}" != cloud ] && [ "$RECONFIGURE" = 1 ]; then
@@ -232,7 +235,7 @@ case "${VERSION_CODENAME:-}" in bookworm|trixie|forky) ;; *) warn "未验证的�
 [ -f "$SRC/newco/gateway.py" ] || { echo "在 $SRC 下没找到 newco/gateway.py：请从程序包目录执行" >&2; exit 1; }
 
 # ---------------------------------------------------------------- apt
-PKGS="python3 python3-venv python3-pip sqlite3 mosquitto mosquitto-clients ca-certificates"
+PKGS="python3 python3-venv python3-pip python3-yaml sqlite3 mosquitto mosquitto-clients ca-certificates"
 missing=""
 for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
 if [ -n "$missing" ]; then
@@ -388,8 +391,9 @@ if [ "$CONFIG_SOURCE" = cloud ]; then
   "$PREFIX/venv/bin/python" -c "import cryptography" || { echo "--config-source cloud 需要 cryptography（验配置签名），依赖安装不完整" >&2; exit 1; }
 fi
 gen_config
-CUR_DRIVER=$(sed -n 's/^driver: *\([a-z]*\).*/\1/p' "$CFG")
-EFF_SITE_CONFIG=$(sed -n 's/^site_config: *\([^ #]*\).*/\1/p' "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
+PY=$PREFIX/venv/bin/python
+CUR_DRIVER=$(yget driver "$CFG")
+EFF_SITE_CONFIG=$(yget site_config "$CFG")   # 模拟器用生效配置里的站点（Codex 审 10）
 
 # ---------------------------------------------------------------- systemd
 unit_changed=0
