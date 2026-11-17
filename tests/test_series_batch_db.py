@@ -43,18 +43,24 @@ class SeriesBatchDbTest(unittest.TestCase):
             cls.pids[f"{dev}:{key}"] = cls.su.execute(
                 "SELECT p.id FROM point p JOIN device d ON d.id = p.device_id JOIN station s ON s.id = d.station_id "
                 "WHERE s.code = %s AND d.code = %s AND p.key = %s", (STATION, dev, key)).fetchone()[0]
-        # 30 / 20 / 10 s 前各一个样本；三块表同一时刻都 GOOD → site:p_total 有值（整秒，避开 time_bucket 合并）
+        # 站里所有电表的 p_total（迁移 / 别的测试可能加了表）都写样本，否则虚拟点「全 GOOD 才给值」不成立
+        cls.meter_pids = [r[0] for r in cls.su.execute(
+            "SELECT p.id FROM point p JOIN device d ON d.id = p.device_id JOIN station s ON s.id = d.station_id "
+            "WHERE s.code = %s AND d.kind = 'meter' AND p.key = 'p_total'", (STATION,)).fetchall()]
+        tank = cls.pids["ai8-01:p_tank"]
+        cls.write_pids = sorted(set(cls.meter_pids) | {tank})
+        # 30 / 20 / 10 s 前各一个样本（整秒，避开 time_bucket 合并）
         now_s = int(time.time())
         cls.ts = [(now_s - d) * 1000 for d in (30, 20, 10)]
         for i, t in enumerate(cls.ts):
-            for k, pid in cls.pids.items():
-                v = 0.6 + i / 100 if k.endswith("p_tank") else 10.0 + i
+            for pid in cls.write_pids:
+                v = 0.6 + i / 100 if pid == tank else 10.0 + i
                 cls.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
                                "VALUES (to_timestamp(%s / 1000.0), 't-demo', %s, %s, 'GOOD', 'GOOD')", (t, pid, v))
 
     @classmethod
     def tearDownClass(cls):
-        for pid in cls.pids.values():
+        for pid in cls.write_pids:
             cls.su.execute("DELETE FROM telemetry WHERE point_id = %s AND time = ANY(SELECT to_timestamp(x / 1000.0) "
                            "FROM unnest(%s::bigint[]) x)", (pid, cls.ts))
         cls.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (cls.auth.token_hash(cls.tok),))
@@ -99,7 +105,7 @@ class SeriesBatchDbTest(unittest.TestCase):
             tot = self.ours(j["series"]["site:p_total"]["data"])
             want = self.ts if since is None else self.ts[1:]
             self.assertEqual([d[0] for d in tot], want)
-            self.assertEqual(tot[-1], [self.ts[2], 36.0, "GOOD"])   # 三块表 12 kW 之和
+            self.assertEqual(tot[-1], [self.ts[2], 12.0 * len(self.meter_pids), "GOOD"])   # 每块表 12 kW 之和
             self.assertEqual(j["series"]["site:p_total"]["unit"], "kW")
             self.assertEqual(j["series"]["site:p_tank"]["unit"], "MPa")
 
