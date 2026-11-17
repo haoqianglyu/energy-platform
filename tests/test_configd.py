@@ -11,6 +11,7 @@ import logging
 import os
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 from pathlib import Path
 
@@ -639,3 +640,48 @@ class PubkeyInteropTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gwconfig.load_public_key(pub)
 
+
+
+class ConnLogTest(unittest.TestCase):
+    def test_parse_and_tail(self):
+        line = "1763337600: New client connected from 180.114.222.91:49958 as gw-lab-01-edge (p2, c1, k30, u'gw-lab-01')."
+        at, ip, user = configd.parse_conn_line(line)
+        self.assertEqual((ip, user, at.year), ("180.114.222.91", "gw-lab-01", 2025))
+        self.assertIsNone(configd.parse_conn_line("1763337600: New client connected from bad:1 as x (p2, c1, k30, u'gw')."))
+        self.assertIsNone(configd.parse_conn_line("1763337600: Client gw-x-edge disconnected."))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.log"
+            p.write_text(line + "\n1763337601: New client connected from 1.2.3.4:5 as x (p2, c1, k30, u'gw-b')")
+            t = configd.ConnLog(str(p))
+            self.assertEqual([e[2] for e in t.poll()], ["gw-lab-01"])   # 半行先留着
+            with p.open("a") as f:
+                f.write(".\n")
+            self.assertEqual([e[1] for e in t.poll()], ["1.2.3.4"])
+            self.assertEqual(t.poll(), [])
+            p.write_text(line + "\n")   # 截断 → 从头读
+            self.assertEqual(len(t.poll()), 1)
+
+    def test_poll_open_error_degrades(self):
+        # 文件存在但打不开（权限 0600 / IO 错误）→ 返回空、只告警一次，不抛异常（Codex 审 PR #44 P1）
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.log"
+            p.write_text("1763337600: New client connected from 1.2.3.4:5 as x (p2, c1, k30, u'gw-b').\n")
+            t = configd.ConnLog(str(p))
+            with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")), \
+                    self.assertLogs(configd.log, "WARNING") as cm:
+                self.assertEqual(t.poll(), [])
+                self.assertEqual(t.poll(), [])
+            self.assertEqual(len(cm.output), 1)
+            self.assertEqual([e[2] for e in t.poll()], ["gw-b"])   # 恢复后照常读
+
+
+class ConnReSpaceIdTest(__import__("unittest").TestCase):
+    """client id 含空格 / 括号也要取到行尾 u'用户名'（不能借怪 client id 躲开新 IP 记录）。"""
+
+    def test_client_id_with_spaces(self):
+        from newco.configd import CONN_RE
+        m = CONN_RE.match("1700000000: New client connected from 1.2.3.4:49958 as evil id (x) (p2, c1, k60, u'gw-y').")
+        self.assertIsNotNone(m)
+        self.assertEqual((m.group(2), m.group(4)), ("1.2.3.4", "gw-y"))
+        m = CONN_RE.match("1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').")
+        self.assertEqual(m.group(4), "gw-x")

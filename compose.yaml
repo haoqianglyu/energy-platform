@@ -63,6 +63,7 @@ services:
       - ./deploy/db/init/99v-ingest-reject.sql:/docker-entrypoint-initdb.d/99v-ingest-reject.sql:ro    # ingest 拒收记录（二期第 9 段）
       - ./deploy/db/init/99w-config-push.sql:/docker-entrypoint-initdb.d/99w-config-push.sql:ro    # 配置下发任务 / 库账号 newco_configd（二期第 11 段）
       - ./deploy/db/init/99x-gateway-config-source.sql:/docker-entrypoint-initdb.d/99x-gateway-config-source.sql:ro    # api 可切换网关配置来源（二期第 13 段）
+      - ./deploy/db/init/99y-gateway-first-seen.sql:/docker-entrypoint-initdb.d/99y-gateway-first-seen.sql:ro    # 网关首次上线 / 来源 IP、新 IP / 序列号撞号告警
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -93,6 +94,7 @@ services:
       - mqttdata:/mosquitto/data
       - mqttauth:/mosquitto/gen:ro          # api 从库生成的 passwd / acl（MQTT_DB_AUTH=1 时合并）
       - caddydata:/caddydata:ro             # Caddy 的证书（只读）；续期后 entrypoint 的后台检查会重启 broker 换证书
+      - mqttlog:/mosquitto/log              # 连接日志文件（configd 只读 tail，记网关来源 IP）
     mem_limit: 64m
     logging: *logging
 
@@ -150,6 +152,7 @@ services:
       CONFIGD_SIGNING_KEY_FILE: /run/secrets/configd-signing.key
     volumes:
       - ${CONFIGD_SIGNING_KEY_PATH:-./secrets/configd-signing.key}:/run/secrets/configd-signing.key:ro
+      - mqttlog:/mosquitto-log:ro           # mosquitto 连接日志：解析来源 IP（first_seen / last_ip）
     depends_on:
       db: { condition: service_healthy }
       mosquitto: { condition: service_started }
@@ -329,6 +332,7 @@ volumes:
   mqttauth:
   pgdata:
   mqttdata:
+  mqttlog:
   caddydata:
   collector-state:
   collector-02-state:

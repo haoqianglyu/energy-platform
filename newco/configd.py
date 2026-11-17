@@ -52,6 +52,9 @@ CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+# mosquitto connection_messages：「1700000000: New client connected from 1.2.3.4:49958 as gw-x-edge (p2, c1, k60, u'gw-x').」
+# client id 可含空格 / 括号（mosquitto 不限制）→ 不解析 client id，只从行尾最后一组括号里严格取 u'用户名'
+CONN_RE = re.compile(r"^(\d{9,11}): New client connected from (\S+):(\d+) as .* \([^()]*\bu'([A-Za-z0-9._-]{1,64})'\)\.?\s*$")
 INT_MAX = 2**31 - 1
 
 
@@ -401,6 +404,10 @@ class Engine:
         else:
             self._q("INSERT INTO gateway_config_state (gateway_id, online, seen_at) VALUES (%s, false, %s) "
                     "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)
+        # 两台在线网关报同一个 hw_serial（克隆镜像）→ 平台告警；上线 / 离线都复查，不撞了（含对方）自动结束
+        other = self._q("SELECT check_gateway_hw_serial(%s)", gw).fetchone()[0]
+        if other:
+            log.warning("configd: %s 与 %s 的 hw_serial 相同（%s）", gw, other, hw)
 
     def on_ack(self, gw: str, b: dict):
         st, seq = b.get("status"), _seq(b.get("seq"))
@@ -440,6 +447,62 @@ class Engine:
             LEFT JOIN gateway_config_state s ON s.gateway_id = g.id
             WHERE g.config_source = 'db' AND g.status = 'active'
             ON CONFLICT (gateway_id) DO UPDATE SET drift = EXCLUDED.drift, checked_at = EXCLUDED.checked_at""", list(ACTIVE), now)
+
+
+def parse_conn_line(line: str):
+    """mosquitto 连接日志一行 → (时间, IP, 用户名)；不是「新连接」行或 IP 不合法 → None。
+    身份用经 broker 认证的用户名（= 网关编号），不用客户端自填的 client id（暂定，按 Fable）。"""
+    import ipaddress
+    m = CONN_RE.match(line)
+    if not m:
+        return None
+    try:
+        ip = ipaddress.ip_address(m.group(2).strip("[]"))
+    except ValueError:
+        return None
+    return dt.datetime.fromtimestamp(int(m.group(1)), dt.timezone.utc), str(ip), m.group(4)
+
+
+class ConnLog:
+    """只读 tail mosquitto 的日志文件。启动时从头读（record_gateway_ip 幂等，重启 / broker 重连前的连接也补上）；
+    inode 变了或文件变小（entrypoint 截断）→ 从头读。每次最多读 max_bytes，不卡主循环。"""
+
+    def __init__(self, path: str, max_bytes: int = 1 << 20):
+        self.path, self.max_bytes, self.ino, self.pos, self.buf, self.warned = path, max_bytes, None, 0, b"", False
+
+    def poll(self) -> list:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return []
+        if st.st_ino != self.ino or st.st_size < self.pos:
+            self.ino, self.pos, self.buf = st.st_ino, 0, b""
+        if st.st_size == self.pos:
+            return []
+        try:   # 读不了（权限 0600 / 刚被删 / IO 错误）→ 告警一次、本轮跳过，不能让异常绕过 _safe 把 configd 带崩（Codex 审 PR #44 P1）
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read(self.max_bytes)
+        except OSError as e:
+            if not self.warned:
+                log.warning("configd: 连接日志 %s 读不了（%s），暂不记来源 IP", self.path, e)
+                self.warned = True
+            return []
+        self.warned = False
+        self.pos += len(data)
+        lines = (self.buf + data).split(b"\n")
+        self.buf = lines.pop()[-4096:]
+        return [x for x in (parse_conn_line(b.decode("utf-8", "replace")) for b in lines) if x]
+
+
+def record_ips(c, pending: list) -> None:
+    """逐条入库，成功一条才从 pending 去掉一条；库错误时剩下的留到下一轮重试（不丢连接记录）。"""
+    while pending:
+        at, ip, user = pending[0]
+        r = c.execute("SELECT record_gateway_ip(%s, %s, %s)", (user, ip, at)).fetchone()[0]
+        pending.pop(0)
+        if r in ("first", "new_ip", "new_ip_quiet"):
+            log.info("configd: 网关 %s 来源 IP %s（%s）", user, ip, r)
 
 
 # ---------------- 进程 ----------------
@@ -531,7 +594,11 @@ def _run() -> int:
     link = _Link(inbox)
     eng = Engine(c, link.publish, signer)
     last_rec = 0.0
+    conn_log, conn_pending = ConnLog(os.environ.get("MQTT_CONN_LOG", "/mosquitto-log/mosquitto.log")), []
     while True:
+        if len(conn_pending) < 20000:   # 库一直写不进时不无限读文件
+            conn_pending.extend(conn_log.poll())
+        _safe(c, record_ips, c, conn_pending)
         deadline = time.monotonic() + 5
         while (left := deadline - time.monotonic()) > 0:
             try:

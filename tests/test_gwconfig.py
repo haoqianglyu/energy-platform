@@ -658,3 +658,46 @@ class Pre13Test(Base):
         c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b", template="meter")]
         self.assertEqual(gwconfig.check_config(c, IDENT), [])
         self.assertNotEqual(gwconfig.endpoint(c["buses"][0]), gwconfig.endpoint(c["buses"][1]))
+
+
+class HwSerialTest(unittest.TestCase):
+    """hw_serial：CPU 序列号 > 网卡 MAC（eth0 / 第一块非虚拟网卡）> machine-id > unknown。"""
+
+    def setUp(self):
+        from pathlib import Path
+        self._d = tempfile.TemporaryDirectory()
+        self.d = Path(self._d.name)
+        self.cpu, self.net, self.mid = self.d / "cpuinfo", self.d / "net", self.d / "machine-id"
+        self.net.mkdir()
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def nic(self, name, mac, hw=True):
+        p = self.net / name
+        p.mkdir()
+        (p / "address").write_text(mac + "\n")
+        if hw:
+            (p / "device").mkdir()
+
+    def hs(self):
+        return gwconfig.hw_serial(self.cpu, self.net, self.mid)
+
+    def test_order(self):
+        self.mid.write_text("0123456789abcdef0123456789abcdef\n")
+        self.assertEqual(self.hs(), "mid:0123456789abcdef")
+        self.nic("docker0", "02:42:ac:11:00:02", hw=False)
+        self.nic("lo", "00:00:00:00:00:00", hw=False)
+        self.nic("wlan0", "dc:a6:32:00:00:02")
+        self.assertEqual(self.hs(), "mac:dca632000002")
+        self.nic("eth0", "dc:a6:32:00:00:01")
+        self.assertEqual(self.hs(), "mac:dca632000001")
+        self.cpu.write_text("Hardware\t: BCM2835\nSerial\t\t: 10000000abcdef01\n")
+        self.assertEqual(self.hs(), "rpi:10000000abcdef01")
+        self.cpu.write_text("Serial\t\t: 0000000000000000\n")
+        self.assertEqual(self.hs(), "mac:dca632000001")
+
+    def test_random_mac_and_empty_mid(self):
+        self.nic("enp1s0", "02:11:22:33:44:55")   # 本地管理（随机）MAC 不算
+        self.mid.write_text("\n")
+        self.assertEqual(self.hs(), "unknown")

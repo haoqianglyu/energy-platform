@@ -184,6 +184,22 @@ exec {real_cp} "$@"
             shutil.rmtree(d)
 
     @unittest.skipUnless(shutil.which("sh"), "需要 sh")
+    def test_entrypoint_prep_log_group_readable(self):
+        """连接日志预建成 0640、目录 0750（umask 077 下也是），configd 按共享组可读；已有文件只改权限不清空（Codex 审 PR #44 P1）。"""
+        src = (MOSQ / "entrypoint.sh").read_text(encoding="utf-8")
+        fn = src[src.index("prep_log() {"):src.index("prep_log || echo")]
+        with tempfile.TemporaryDirectory() as d:
+            sh = f'set -eu; umask 077; MOSQ="{d}"; LOG_GID=$(id -g); lf="$MOSQ/log/mosquitto.log"\n{fn}\nprep_log\n'
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            lf = Path(d) / "log" / "mosquitto.log"
+            self.assertEqual((lf.stat().st_mode & 0o777, lf.parent.stat().st_mode & 0o777), (0o640, 0o750))
+            lf.write_text("x\n")
+            lf.chmod(0o600)
+            r = subprocess.run(["sh", "-c", sh], capture_output=True, text=True, timeout=30)
+            self.assertEqual((r.returncode, lf.read_text(), lf.stat().st_mode & 0o777), (0, "x\n", 0o640))
+
+    @unittest.skipUnless(shutil.which("sh"), "需要 sh")
     def test_entrypoint_gen_ok_shell(self):
         """entrypoint.sh 的 shell 校验和 Python 校验同口径：合格的过，空 / 截断 / 坏行的不过。"""
         src = (MOSQ / "entrypoint.sh").read_text(encoding="utf-8")
