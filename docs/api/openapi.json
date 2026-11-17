@@ -3273,7 +3273,11 @@
                 "issued_by": "platform-admin"
               }
             ],
+            "first_seen_at": "2026-11-16T21:40:00+08:00",
+            "first_seen_ip": "180.114.222.91",
             "id": "gw-7k3m9q",
+            "last_ip": "180.114.222.91",
+            "last_ip_at": "2026-11-17T08:02:00+08:00",
             "lifecycle": "active",
             "lifecycle_name": "已开通",
             "mqtt_db_auth": true,
@@ -3333,10 +3337,58 @@
             "description": "最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回",
             "title": "Credentials"
           },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 代理商管理员",
+            "title": "First Seen At"
+          },
+          "first_seen_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "首次连上时的来源 IP；只给平台 / 代理商管理员",
+            "title": "First Seen Ip"
+          },
           "id": {
             "description": "网关编号（= MQTT 账号名）",
             "title": "Id",
             "type": "string"
+          },
+          "last_ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 代理商管理员",
+            "title": "Last Ip"
+          },
+          "last_ip_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最近一次连上的时间；只给平台 / 代理商管理员",
+            "title": "Last Ip At"
           },
           "lifecycle": {
             "description": "生命周期：pending 已登记未开通 / active 已开通 / disabled 已停用（在线与否见列表的 status）",

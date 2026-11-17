@@ -182,4 +182,13 @@ fi
     fi
   done
 ) &
+# 连接日志文件（configd 解析网关来源 IP）：目录给 mosquitto 写；超 MQTT_LOG_MAX_KB（缺省 5 MB）就原地截断
+# （mosquitto 以追加方式写，截断后接着写；configd 发现文件变小就从头读，重放是幂等的）
+mkdir -p "$MOSQ/log" && chown mosquitto:mosquitto "$MOSQ/log" 2>/dev/null || true
+(
+  while sleep "${MQTT_LOG_CHECK_S:-300}"; do
+    lf="$MOSQ/log/mosquitto.log"
+    if [ -f "$lf" ] && [ "$(wc -c < "$lf")" -gt $(( ${MQTT_LOG_MAX_KB:-5120} * 1024 )) ]; then : > "$lf"; fi
+  done
+) &
 exec mosquitto -c "$MOSQ_CONF"

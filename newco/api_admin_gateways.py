@@ -107,7 +107,8 @@ class GatewayOut(BaseModel):
         "project": {"id": 3, "code": "st-demo-02", "name": "2 号站"}, "asset": {"id": 57, "asset_code": "KD-GW-8M2Q4T", "sn": "RPI5-0042"},
         "created_at": "2026-11-16T21:30:00+08:00",
         "credentials": [{"id": 4, "issued_at": "2026-11-16T21:31:00+08:00", "issued_by": "platform-admin", "revoked_at": None}],
-        "mqtt_db_auth": True}]})
+        "mqtt_db_auth": True, "first_seen_at": "2026-11-16T21:40:00+08:00", "first_seen_ip": "180.114.222.91",
+        "last_ip": "180.114.222.91", "last_ip_at": "2026-11-17T08:02:00+08:00"}]})
     id: str = _F("网关编号（= MQTT 账号名）")
     name: str = _F("名称")
     lifecycle: str = _F("生命周期：pending 已登记未开通 / active 已开通 / disabled 已停用（在线与否见列表的 status）")
@@ -118,6 +119,10 @@ class GatewayOut(BaseModel):
     created_at: str = _F("登记时间")
     credentials: list[CredentialOut] | None = _F("最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回", default=None)
     mqtt_db_auth: bool | None = _F("服务端是否开启库生成账号（MQTT_DB_AUTH）；只给平台 / 代理商管理员", default=None)
+    first_seen_at: str | None = _F("首次连上平台 broker 的时间（mosquitto 连接日志）；只给平台 / 代理商管理员", default=None)
+    first_seen_ip: str | None = _F("首次连上时的来源 IP；只给平台 / 代理商管理员", default=None)
+    last_ip: str | None = _F("最近一次连上的来源 IP（换了没见过的公网 IP 会开平台告警 gateway_new_ip，每天最多一条）；只给平台 / 代理商管理员", default=None)
+    last_ip_at: str | None = _F("最近一次连上的时间；只给平台 / 代理商管理员", default=None)
     broker_sync: BrokerSync | None = _F("broker 账号文件同步状态（本 api 进程）；只给平台 / 代理商管理员，且开启库生成账号时才有。"
                                         "停用 / 启用的响应里也带：ok=false 表示这次没同步到 broker，后台会每分钟重试", default=None)
 
@@ -140,7 +145,8 @@ class ConfirmBody(BaseModel):
     confirm_id: str = _F("输入网关编号确认（危险操作）", max_length=64)
 
 
-GW_SQL = """SELECT g.id, g.name, g.status, g.config_source, s.id, s.code, s.name, a.id, a.asset_code, a.sn, g.created_at
+GW_SQL = """SELECT g.id, g.name, g.status, g.config_source, s.id, s.code, s.name, a.id, a.asset_code, a.sn, g.created_at,
+       g.first_seen_at, host(g.first_seen_ip), host(g.last_ip), g.last_ip_at
 FROM gateway g JOIN station s ON s.id = g.station_id LEFT JOIN device_asset a ON a.id = g.asset_id WHERE g.id = %(id)s"""
 
 
@@ -166,6 +172,7 @@ def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False, P=None) -> dict:
                          "ORDER BY k.issued_at DESC, k.id DESC LIMIT 10", (gid,)).fetchall()
         out["credentials"] = [{"id": x[0], "issued_at": _iso(x[1]), "issued_by": x[2], "revoked_at": _iso(x[3])} for x in rows]
         out["mqtt_db_auth"] = mqttauth.enabled()
+        out["first_seen_at"], out["first_seen_ip"], out["last_ip"], out["last_ip_at"] = _iso(r[11]), r[12], r[13], _iso(r[14])
         if out["mqtt_db_auth"]:
             out["broker_sync"] = mqttauth.sync_status()
     return out
@@ -305,7 +312,7 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
         f"gateway: {{ id: {q(gw['id'])}, tenant: {q(tenant)}, site: {q(gw['project']['code'])}, poll_interval_s: 1 }}", "",
         "buses: []", "devices: []", ""])
     readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
-              "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n"
+              "安装：sudo sh deploy/gateway/install.sh --bundle <本包 zip 或解压目录>（给 zip 时装成功后自动删掉 zip；要保留加 --keep-bundle）\n"
               "已装过、要换模式（本机 ⇄ 平台管理）：再加 --reconfigure（只换 config.yaml / 密码 / 公钥，现场 site.yaml 保留），装完网关自动重启\n\n"
               f"- config.yaml：网关配置（gateway_id / 云端 MQTT{'；平台管理 cloud 模式' if cloud else ' / site_config；本机 local 模式'}），装到 /etc/newco-gateway/config.yaml\n"
               "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"

@@ -639,3 +639,23 @@ class PubkeyInteropTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gwconfig.load_public_key(pub)
 
+
+
+class ConnLogTest(unittest.TestCase):
+    def test_parse_and_tail(self):
+        line = "1763337600: New client connected from 180.114.222.91:49958 as gw-lab-01-edge (p2, c1, k30, u'gw-lab-01')."
+        at, ip, user = configd.parse_conn_line(line)
+        self.assertEqual((ip, user, at.year), ("180.114.222.91", "gw-lab-01", 2025))
+        self.assertIsNone(configd.parse_conn_line("1763337600: New client connected from bad:1 as x (p2, c1, k30, u'gw')."))
+        self.assertIsNone(configd.parse_conn_line("1763337600: Client gw-x-edge disconnected."))
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.log"
+            p.write_text(line + "\n1763337601: New client connected from 1.2.3.4:5 as x (p2, c1, k30, u'gw-b')")
+            t = configd.ConnLog(str(p))
+            self.assertEqual([e[2] for e in t.poll()], ["gw-lab-01"])   # 半行先留着
+            with p.open("a") as f:
+                f.write(".\n")
+            self.assertEqual([e[1] for e in t.poll()], ["1.2.3.4"])
+            self.assertEqual(t.poll(), [])
+            p.write_text(line + "\n")   # 截断 → 从头读
+            self.assertEqual(len(t.poll()), 1)

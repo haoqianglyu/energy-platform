@@ -5,10 +5,12 @@
   get   FILE KEY              打印顶层标量（文件或键不存在 → 空行；不是合法 YAML / 不是映射 / 值不是标量 → 退出 2）
   merge NEW BACKUP OUT        BACKUP 为底稿：身份（gateway_id / site）和 mqtt 用 NEW 的，去掉 config_source / tenant，其余全保留
   keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值
+  ntp   FILE                  打印 ntp_servers（一行一个；没有 → 空；格式不对 → 退出 2）
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
 """
 import os
+import re
 import sys
 import tempfile
 
@@ -89,12 +91,27 @@ def write(path: str, data: dict) -> None:
         raise
 
 
+NTP_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.:-]{0,251}[A-Za-z0-9])?$")
+
+
+def ntp_servers(path: str) -> list[str]:
+    """本机 config.yaml 的 ntp_servers（可选，主机名 / IP 列表，install.sh 写进 timesyncd）。没有 = []；格式不对报错。"""
+    v = load(path, missing_ok=True).get("ntp_servers")
+    if v is None:
+        return []
+    if not isinstance(v, list) or not 1 <= len(v) <= 8 or not all(isinstance(x, str) and NTP_RE.fullmatch(x) for x in v):
+        raise CfgError("ntp_servers 必须是 1–8 个主机名 / IP 的列表")
+    return list(v)
+
+
 def main(argv) -> int:
     try:
         if len(argv) == 3 and argv[0] == "get":
             print(get(argv[1], argv[2]))
         elif len(argv) == 4 and argv[0] == "merge":
             write(argv[3], merge(load(argv[1]), load(argv[2])))
+        elif len(argv) == 2 and argv[0] == "ntp":
+            print("\n".join(ntp_servers(argv[1])))
         elif len(argv) >= 4 and argv[0] == "keep":
             write(argv[3], keep(load(argv[1]), load(argv[2], missing_ok=True), argv[4:]))
         else:

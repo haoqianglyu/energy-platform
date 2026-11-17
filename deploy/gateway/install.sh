@@ -14,7 +14,10 @@
 #     --ca-file FILE         MQTT 服务器 CA（缺省用系统 CA；测试用自签证书时才需要）
 #     --mqtt-password-stdin  从标准输入读 MQTT 密码（push.sh 用这个，密码不进命令行 / shell 历史）
 #     --pip-index URL        缺省 https://mirrors.aliyun.com/pypi/simple/
-#     --bundle DIR           用管理平台下载的开通包（解压目录）：config.yaml / site.yaml / mqtt-password 直接装，
+#     --bundle ZIP|DIR       用管理平台下载的开通包（zip 或解压目录）：config.yaml / site.yaml / mqtt-password 直接装，
+#                            zip：解到临时目录（结束必清）；装成功后删掉 zip（含明文密码）。zip 不在 $HOME / /tmp / /var/tmp 下、
+#                            不是本人的普通文件，或加了 --keep-bundle 时保留并警告。传解压目录：不删，只提醒手动删
+#     --keep-bundle          装成功后保留开通包 zip
 #                            忽略 --gateway-id / --site / --site-config / --driver / --mqtt-*（以包里为准）
 #     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）；开通包换网关 / 换模式必须加，site.yaml 保留
 #     --map-rs485            只做一件事：把现在插着的 FT232 USB 转 485 按序列号固定成 /dev/rs485-a、/dev/rs485-b
@@ -39,7 +42,7 @@ set -eu
 GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
 MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0; BUNDLE=""
 PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
-CONFIG_SOURCE=local; TENANT=""; PUBKEY=""; DRY=""
+CONFIG_SOURCE=local; TENANT=""; PUBKEY=""; DRY=""; KEEP_BUNDLE=0; BUNDLE_ZIP=""; BUNDLE_TMP=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --gateway-id) GW_ID=$2; shift ;;
@@ -52,6 +55,7 @@ while [ $# -gt 0 ]; do
     --ca-file) CA_FILE=$2; shift ;;
     --mqtt-password-stdin) PW_STDIN=1 ;;
     --bundle) BUNDLE=$2; shift ;;
+    --keep-bundle) KEEP_BUNDLE=1 ;;
     --pip-index) PIP_INDEX=$2; shift ;;
     --reconfigure) RECONFIGURE=1 ;;
     --map-rs485) MAP_ONLY=1 ;;
@@ -85,6 +89,60 @@ pick_py() {   # 带 PyYAML 的 python：已装的 venv > 系统 python3；都没
 yget() { "$PY" -I "$CFGPY" get "$2" "$1"; }   # 顶层标量：yget KEY FILE（文件 / 键不存在为空，YAML 坏了报错退出）
 cfgpy() { "$PY" -I "$CFGPY" "$@"; }
 SAME_ID=0; LOCAL_BASE=""; OLD_SRC=""; LOCAL_BAK=$ETC/config.local.yaml.bak
+if [ -n "$BUNDLE" ] && [ -f "$BUNDLE" ]; then   # 开通包 zip：只解出认识的文件（扁平、不跟路径）到 700 临时目录，退出时（成功失败都）清掉
+  case "$BUNDLE" in *.zip|*.ZIP) ;; *) echo "--bundle 要给开通包 zip 或解压目录" >&2; exit 2 ;; esac
+  pick_py
+  BUNDLE_ZIP=$BUNDLE
+  BUNDLE_TMP=$(mktemp -d "${TMPDIR:-/tmp}/newco-bundle.XXXXXX") && chmod 700 "$BUNDLE_TMP" || { echo "建临时目录失败" >&2; exit 1; }
+  trap 'rm -rf "$BUNDLE_TMP"' EXIT
+  trap 'exit 130' INT TERM HUP
+  "$PY" -I - "$BUNDLE_ZIP" "$BUNDLE_TMP" <<'PYEOF' || { echo "开通包 zip 读不了（坏包？）" >&2; exit 2; }
+import os, sys, zipfile
+names = {"config.yaml", "site.yaml", "mqtt-password", "platform-pubkey", "README.txt"}
+with zipfile.ZipFile(sys.argv[1]) as z:
+    for i in z.infolist():
+        n = os.path.basename(i.filename)
+        if n in names and not i.is_dir() and i.file_size <= 1 << 20:
+            fd = os.open(os.path.join(sys.argv[2], n), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(z.read(i))
+PYEOF
+  BUNDLE=$BUNDLE_TMP
+fi
+finish_bundle() {   # 装成功后调用：删开通包 zip（明文密码），不满足条件就保留并警告；解压目录只提醒
+  [ -n "$BUNDLE" ] || return 0
+  if [ -z "$BUNDLE_ZIP" ]; then
+    printf '\033[1;33m[!]\033[0m %s\n' "开通包目录 $BUNDLE 含明文 MQTT 密码，装好了请手动删除（rm -r）" >&2; return 0
+  fi
+  if [ "$KEEP_BUNDLE" = 1 ]; then
+    printf '\033[1;33m[!]\033[0m %s\n' "按 --keep-bundle 保留开通包 ${BUNDLE_ZIP}（含明文 MQTT 密码，用完请删除）" >&2; return 0
+  fi
+  why=$("$PY" -I - "$BUNDLE_ZIP" "${SUDO_USER:-$(id -un)}" "${HOME:-/root}" "${TMPDIR:-/tmp}" <<'PYEOF'
+import os, pwd, stat, sys
+p, user, roots = sys.argv[1], sys.argv[2], sys.argv[3:]
+try:
+    uid = pwd.getpwnam(user).pw_uid
+    if user != "root":
+        roots.append(pwd.getpwnam(user).pw_dir)
+except KeyError:
+    uid = os.getuid()
+roots = [os.path.realpath(r) for r in roots + ["/tmp", "/var/tmp"]]
+st = os.lstat(p)
+real = os.path.realpath(p)
+if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+    print("不是普通文件")
+elif st.st_uid != uid:
+    print(f"属主不是 {user}")
+elif not any(real.startswith(r.rstrip("/") + "/") for r in roots if r != "/"):
+    print("不在默认可写位置（$HOME / /tmp / /var/tmp）")
+PYEOF
+) || why="检查失败"
+  if [ -n "$why" ]; then
+    printf '\033[1;33m[!]\033[0m %s\n' "开通包 ${BUNDLE_ZIP} ${why}，保留不删；含明文 MQTT 密码，请手动删除" >&2; return 0
+  fi
+  printf '\033[1;34m==>\033[0m %s\n' "安装成功，删除开通包 ${BUNDLE_ZIP}（含明文 MQTT 密码；要留着下次加 --keep-bundle）"
+  rm -f "$BUNDLE_ZIP"
+}
 if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
   BUNDLE=$(cd "$BUNDLE" 2>/dev/null && pwd) || { echo "开通包目录不存在" >&2; exit 2; }
   for f in config.yaml site.yaml mqtt-password; do [ -s "$BUNDLE/$f" ] || { echo "开通包 $BUNDLE 缺 $f" >&2; exit 2; }; done
@@ -198,8 +256,15 @@ else
 fi
 if [ -z "$DRY" ]; then chown root:"$SVC_USER" "$CFG"; chmod 640 "$CFG"; fi
 }
-if [ -n "$DRY" ]; then gen_config; exit 0; fi
+if [ -n "$DRY" ]; then gen_config; finish_bundle; exit 0; fi
 [ "$(id -u)" = 0 ] || { echo "要用 root 执行：sudo sh $0 ..." >&2; exit 1; }
+
+# 克隆镜像常见问题：machine-id 空 / 占位（uninitialized）/ 全 0 → 多台网关同一个 id（hw_serial 兜底会撞号）
+mid=$(cat /etc/machine-id 2>/dev/null || true)
+case "$mid" in
+  ""|uninitialized|00000000000000000000000000000000|*[!0-9a-f]*)
+    warn "/etc/machine-id 为空或是镜像占位值（${mid:-空}）：请重新生成后重启：sudo rm -f /etc/machine-id && sudo systemd-machine-id-setup（见 deploy/gateway/IMAGE.md）" ;;
+esac
 
 SRC=$(cd "$(dirname "$0")/../.." && pwd)
 
@@ -250,9 +315,13 @@ fi
 if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Asia/Shanghai ]; then
   timedatectl set-timezone Asia/Shanghai && say "时区设为 Asia/Shanghai"
 fi
+# config.yaml 的 ntp_servers（可选，本机配置）：有就只用它们；没有 = 保持原来的缺省（阿里云 / 腾讯）
+NTP_LIST=$(cfgpy ntp "$ETC/config.yaml") || { warn "config.yaml 的 ntp_servers 格式不对，按缺省对时服务器"; NTP_LIST=""; }
+NTP_LIST=$(echo $NTP_LIST)   # 一行一个 → 空格分隔
 if systemctl list-unit-files chrony.service >/dev/null 2>&1 && systemctl is-enabled chrony >/dev/null 2>&1; then
   mkdir -p /etc/chrony/sources.d
-  printf 'server ntp.aliyun.com iburst\nserver ntp.tencent.com iburst\npool cn.pool.ntp.org iburst\n' > /etc/chrony/sources.d/newco.sources
+  if [ -n "$NTP_LIST" ]; then for h in $NTP_LIST; do printf 'server %s iburst\n' "$h"; done > /etc/chrony/sources.d/newco.sources
+  else printf 'server ntp.aliyun.com iburst\nserver ntp.tencent.com iburst\npool cn.pool.ntp.org iburst\n' > /etc/chrony/sources.d/newco.sources; fi
   chronyc reload sources >/dev/null 2>&1 || systemctl restart chrony
   say "chrony 加了阿里云 / 腾讯 NTP"
 else
@@ -261,10 +330,12 @@ else
   want='[Time]
 NTP=ntp.aliyun.com ntp.tencent.com ntp1.aliyun.com
 FallbackNTP=cn.pool.ntp.org 0.debian.pool.ntp.org'
+  [ -z "$NTP_LIST" ] || want="[Time]
+NTP=$NTP_LIST"
   if [ "$(cat "$conf" 2>/dev/null)" != "$want" ]; then
     echo "$want" > "$conf"
     systemctl restart systemd-timesyncd || true
-    say "timesyncd 改用阿里云 / 腾讯 NTP"
+    say "timesyncd 对时服务器：${NTP_LIST:-阿里云 / 腾讯 NTP}"
   fi
   timedatectl set-ntp true || true
 fi
@@ -504,3 +575,4 @@ else
   say "已安装，未启动（--no-start）"
 fi
 say "完成。常用：newco-gw status（缓存积压）· newco-gw logs · sudo systemctl restart newco-gateway"
+finish_bundle

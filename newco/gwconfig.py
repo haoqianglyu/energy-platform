@@ -382,19 +382,46 @@ class GoodWatch:
             return (self.good / self.total if self.total else None), self.total
 
 
-def hw_serial() -> str:
-    """树莓派 CPU 序列号（rpi:）；取不到 / 全 0 → /etc/machine-id 前 16 位（mid:，克隆镜像可能重复）。（暂定，按 Fable）"""
+VIRTUAL_NIC = re.compile(r"^(lo|docker|veth|br-|virbr|tun|tap|wg|zt|tailscale|dummy|bond|vxlan|cni|flannel)")
+
+
+def _nic_mac(root: Path = Path("/sys/class/net")) -> str | None:
+    """eth0 优先，否则按名字排序的第一块非虚拟网卡（有 device 链接 = 真硬件）；全 0 / 本地管理（随机）MAC 不算。"""
     try:
-        for line in Path("/proc/cpuinfo").read_text().splitlines():
+        names = sorted(p.name for p in root.iterdir())
+    except OSError:
+        return None
+    order = (["eth0"] if "eth0" in names else []) + [n for n in names if n != "eth0" and not VIRTUAL_NIC.match(n)]
+    for n in order:
+        if n != "eth0" and not (root / n / "device").exists():
+            continue
+        try:
+            mac = (root / n / "address").read_text().strip().lower()
+        except OSError:
+            continue
+        if re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", mac) and mac != "00:00:00:00:00:00" and not int(mac[:2], 16) & 2:
+            return mac.replace(":", "")
+    return None
+
+
+def hw_serial(cpuinfo: Path = Path("/proc/cpuinfo"), net: Path = Path("/sys/class/net"),
+              machine_id: Path = Path("/etc/machine-id")) -> str:
+    """硬件序列号，克隆镜像不撞号：CPU 序列号（rpi:）> 网卡 MAC（mac:，eth0 或第一块非虚拟网卡）
+    > /etc/machine-id 前 16 位（mid:，克隆镜像没清 machine-id 时会重复，平台按撞号告警）> unknown。"""
+    try:
+        for line in cpuinfo.read_text().splitlines():
             if line.lower().startswith("serial"):
                 s = line.split(":", 1)[1].strip().lower()
                 if s and set(s) != {"0"} and re.fullmatch(r"^[0-9a-f]{1,32}$", s):
                     return f"rpi:{s}"
     except OSError:
         pass
+    mac = _nic_mac(net)
+    if mac:
+        return f"mac:{mac}"
     try:
-        mid = Path("/etc/machine-id").read_text().strip()[:16]
-        if re.fullmatch(r"^[0-9a-f]{16}$", mid):
+        mid = machine_id.read_text().strip()[:16]
+        if re.fullmatch(r"^[0-9a-f]{16}$", mid) and set(mid) != {"0"}:
             return f"mid:{mid}"
     except OSError:
         pass

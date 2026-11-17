@@ -293,3 +293,87 @@ class PubkeyParseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BundleZipCleanupTest(InstallBundleConfigTest):
+    """开通包 zip：解到临时目录（结束必清），装成功删 zip；--keep-bundle / 符号链接保留；失败不删 zip；解压目录不删。"""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = self.d / "tmp"
+        self.tmp.mkdir()
+
+    def run_sh(self, b, *extra):
+        env = {**ENV, "TMPDIR": str(self.tmp), "HOME": str(self.d)}   # zip 在 HOME 下 = 默认可写位置
+        env.pop("SUDO_USER", None)
+        return subprocess.run(["sh", str(SH), "--bundle", str(b), "--dry-run-config", str(self.etc), *extra],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30, env=env)
+
+    def zip(self, gw="gw-a", broken=False):
+        import zipfile
+        b = self.bundle("z", gw, "cloud")
+        if broken:
+            (b / "config.yaml").write_text("gateway_id: [\n")
+        z = self.d / "bundle.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            for n in ("config.yaml", "site.yaml", "mqtt-password"):
+                f.write(b / n, f"{gw}/{n}")
+            f.writestr("../evil", "x")
+        return z
+
+    def test_success_deletes_zip_and_tmp(self):
+        z = self.zip()
+        r = self.run_sh(z)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("删除开通包", r.stdout)
+        self.assertFalse(z.exists())
+        self.assertEqual(self.cfg()["gateway_id"], "gw-a")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+        self.assertFalse((self.d / "evil").exists())
+
+    def test_keep_bundle(self):
+        z = self.zip()
+        r = self.run_sh(z, "--keep-bundle")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(z.exists())
+        self.assertIn("--keep-bundle", r.stderr)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_symlink_kept(self):
+        z = self.zip()
+        ln = self.d / "link.zip"
+        ln.symlink_to(z)
+        r = self.run_sh(ln)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(z.exists() and ln.exists())
+        self.assertIn("保留不删", r.stderr)
+
+    def test_failure_keeps_zip_cleans_tmp(self):
+        z = self.zip(broken=True)
+        r = self.run_sh(z)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(z.exists())
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_dir_bundle_not_deleted(self):
+        b = self.bundle("c", "gw-a", "cloud")
+        r = self.run_sh(b)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(b.exists())
+        self.assertIn("手动删除", r.stderr)
+
+
+class NtpServersTest(unittest.TestCase):
+    def run_cfg(self, body):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.yaml"
+            p.write_text(body)
+            return subprocess.run([sys.executable, "-I", str(CFGPY), "ntp", str(p)], capture_output=True, text=True, timeout=30)
+
+    def test_ntp_servers(self):
+        r = self.run_cfg("gateway_id: gw-a\nntp_servers: [ntp.aliyun.com, 192.168.1.1]\n")
+        self.assertEqual((r.returncode, r.stdout.split()), (0, ["ntp.aliyun.com", "192.168.1.1"]))
+        r = self.run_cfg("gateway_id: gw-a\n")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, ""))
+        for bad in ("ntp_servers: ntp.aliyun.com\n", "ntp_servers: ['a b']\n", "ntp_servers: []\n", "ntp_servers: ['x;rm']\n"):
+            self.assertEqual(self.run_cfg(bad).returncode, 2, bad)

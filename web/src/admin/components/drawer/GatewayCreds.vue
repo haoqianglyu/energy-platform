@@ -57,6 +57,10 @@ const TITLE = { cred: '', disable: '停用网关', enable: '启用网关' }
       <dt class="text-muted-foreground">账号</dt>
       <dd data-testid="gw-cred-state"><template v-if="active">已签发 <span class="text-xs text-muted-foreground tabular-nums">{{ stamp(active.issued_at) }} · {{ active.issued_by || '—' }}</span></template>
         <span v-else class="text-muted-foreground">{{ g.mqtt_db_auth ? '未签发' : '使用 .env 静态账号' }}</span></dd>
+      <dt class="text-muted-foreground">首次上线</dt>
+      <dd data-testid="gw-first-seen"><template v-if="g.first_seen_at"><span class="tabular-nums">{{ stamp(g.first_seen_at) }}</span> <code class="text-xs text-muted-foreground">{{ g.first_seen_ip }}</code></template><span v-else class="text-muted-foreground">还没连上过</span></dd>
+      <dt class="text-muted-foreground">最近 IP</dt>
+      <dd data-testid="gw-last-ip"><template v-if="g.last_ip"><code class="text-xs">{{ g.last_ip }}</code> <span class="text-xs text-muted-foreground tabular-nums">{{ stamp(g.last_ip_at) }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
     </dl>
     <p v-if="brokerBad" class="text-sm text-destructive" data-testid="gw-broker-bad">账号还没同步到 broker，后台每分钟重试。</p>
     <p v-if="isPlatform && why" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-cred-blocked">{{ why }}</p>

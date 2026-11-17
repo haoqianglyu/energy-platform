@@ -48,6 +48,9 @@ uplink:
   batch_max: 60                       # 补传每批最多条数
   max_inflight: 10                    # 补传在途（未确认）批次上限
 
+# ntp_servers:                        # 可选：对时服务器（主机名 / IP，1–8 个）。install.sh 写进 timesyncd（或 chrony）并重启；
+#   - ntp.aliyun.com                  # 不写 = 用 install.sh 的缺省（阿里云 / 腾讯 NTP）。本机配置，不随云端下发
+#   - 192.168.1.1
 time:
   mode: auto                          # auto（查内核 NTP 同步状态）/ assume_synced
   unsynced_hold_max_s: 900            # 连上云端 15 min 仍未对时 → 带 UNSYNCED 标记照发
