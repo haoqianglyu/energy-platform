@@ -435,6 +435,18 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(self.st(pid)[0], "queued")
         self.ack(gid, 1, "received")
         self.assertEqual(self.st(pid)[0], "received")
+        # 崩溃窗口里新版本数据先入库（空批次不算），之后才补收 applied：仍判 applied
+        ver = f"{1:012x}"
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
+                        "VALUES (%s, %s, %s, 1, 1, %s, 0, %s)", (self.tenant, gid, uuid.uuid4(), ver, self.t[0] + dt.timedelta(seconds=1)))
+        self.ack(gid, 1, "applied")
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "received")    # n_rows = 0 不算新版本数据
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
+                        "VALUES (%s, %s, %s, 2, 2, %s, 3, %s)", (self.tenant, gid, uuid.uuid4(), ver, self.t[0] + dt.timedelta(seconds=2)))
+        self.advance(120)
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "applied")
 
     def test_diag_does_not_close_external_alarm(self):
         from newco import diag_task

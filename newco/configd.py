@@ -225,7 +225,9 @@ class Engine:
                     if not r or r[0] != "queued":
                         continue
                     msg = r[3] or build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
-                    self._q("UPDATE gateway_config_push SET message = %s, updated_at = %s WHERE id = %s AND message IS NULL", msg, now, pid)
+                    # issued_at = 发布时间下界（信封落库时刻）：数据确认以它为界，补收回执时也不会把早到的新版本数据排除掉
+                    self._q("UPDATE gateway_config_push SET message = %s, issued_at = %s, updated_at = %s WHERE id = %s AND message IS NULL",
+                            msg, now, now, pid)
             # 第二步：锁内确认仍是 queued 再发布（防发出已被顶掉的旧包）
             with self._gw_tx(gw):
                 r = self._row(pid)
@@ -284,12 +286,12 @@ class Engine:
         self._claim()
         now = self.now()
         for pid, gw, cid, st, sent_at, rcv, ack_ap, ver in self._q(
-                "SELECT p.id, p.gateway_id, p.config_id, p.status, p.sent_at, p.received_at, p.ack_applied_at, k.cfg_version "
+                "SELECT p.id, p.gateway_id, p.config_id, p.status, coalesce(p.issued_at, p.sent_at), p.received_at, p.ack_applied_at, k.cfg_version "
                 "FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
                 "WHERE p.status IN ('sent', 'waiting', 'received') ORDER BY p.id").fetchall():
             if st == "received":
                 if ack_ap is not None:
-                    if self._q("SELECT 1 FROM ingest_batch WHERE gateway_id = %s AND cfg_version = %s AND ts_recv > %s LIMIT 1",
+                    if self._q("SELECT 1 FROM ingest_batch WHERE gateway_id = %s AND cfg_version = %s AND ts_recv > %s AND n_rows > 0 LIMIT 1",
                                gw, ver, sent_at).fetchone():
                         self._finish(pid, gw, cid, "applied", "", False)
                     elif (now - ack_ap).total_seconds() > APPLIED_DATA_S:
@@ -384,7 +386,7 @@ class Engine:
         with self._gw_tx(gw):   # 锁内条件更新：已被顶掉 / 已终态的任务不会被回执「复活」
             n = self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "
                         "ack_applied_at = CASE WHEN %s THEN coalesce(ack_applied_at, %s) ELSE ack_applied_at END, next_retry_at = NULL, "
-                        "sent_at = coalesce(sent_at, %s), attempts = greatest(attempts, 1), updated_at = %s "
+                        "sent_at = coalesce(sent_at, issued_at, %s), attempts = greatest(attempts, 1), updated_at = %s "
                         "WHERE id = %s AND status = ANY(%s) AND message IS NOT NULL", now, st == "applied", now, now, now, pid,
                         list(ACTIVE)).rowcount   # queued 但信封已落库：可能已发出（paho 重连补发 / 发后崩溃），回执照收
         if not n:

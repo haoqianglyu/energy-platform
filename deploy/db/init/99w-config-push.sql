@@ -39,6 +39,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS gateway_config_push_active_key ON gateway_conf
     WHERE status IN ('queued', 'sent', 'waiting', 'received');
 CREATE INDEX IF NOT EXISTS gateway_config_push_gw_idx ON gateway_config_push (gateway_id, id DESC);
 ALTER TABLE gateway_config_push ADD COLUMN IF NOT EXISTS clear_pending boolean NOT NULL DEFAULT false;   -- 待清保留消息（收到 PUBACK 才清）
+ALTER TABLE gateway_config_push ADD COLUMN IF NOT EXISTS issued_at timestamptz;   -- 信封落库时刻 = 发布时间下界（数据确认以它为界）
 ALTER TABLE gateway_config_push ADD COLUMN IF NOT EXISTS resumes int NOT NULL DEFAULT 0;   -- sent ⇄ waiting 次数（抖动上限）
 CREATE INDEX IF NOT EXISTS gateway_config_push_clear_idx ON gateway_config_push (id) WHERE clear_pending;
 CREATE INDEX IF NOT EXISTS gateway_config_push_queued_idx ON gateway_config_push (id) WHERE status = 'queued';
@@ -90,10 +91,10 @@ GRANT EXECUTE ON FUNCTION raise_config_push_alarm(bigint, text), clear_config_pu
 
 -- configd：读网关 / 版本 / 数据批次的版本号，写任务状态、运行状态、心跳；期望版本只能指回（desired_config_id），caps 由 status 消息更新
 GRANT SELECT ON gateway, station, gateway_config TO newco_configd;
-GRANT SELECT (gateway_id, cfg_version, ts_recv) ON ingest_batch TO newco_configd;
+GRANT SELECT (gateway_id, cfg_version, ts_recv, n_rows) ON ingest_batch TO newco_configd;
 GRANT UPDATE (desired_config_id, caps) ON gateway TO newco_configd;
 GRANT SELECT ON gateway_config_push TO newco_configd;
-GRANT UPDATE (clear_pending, resumes, status, message, attempts, next_retry_at, reason, sent_at, received_at, ack_applied_at, finished_at, updated_at)
+GRANT UPDATE (clear_pending, resumes, issued_at, status, message, attempts, next_retry_at, reason, sent_at, received_at, ack_applied_at, finished_at, updated_at)
     ON gateway_config_push TO newco_configd;
 GRANT SELECT, INSERT, UPDATE ON gateway_config_state, configd_heartbeat TO newco_configd;
 
