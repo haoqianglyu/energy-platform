@@ -242,12 +242,15 @@ class Engine:
                         "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
             log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
 
-    def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool):
+    def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool,
+                from_applied: bool = False):
+        """from_applied：网关切换后观察窗内自动回滚（第 12 段），回执 rolled_back 可能晚于 applied，已 applied 的任务也改 failed。"""
         now = self.now()
+        allowed = list(ACTIVE) + (["applied"] if from_applied else [])
         with self._gw_tx(gw):
             n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s, "
                         "clear_pending = %s WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now,
-                        bool(clear_retained and status in ("failed", "timeout")), pid, list(ACTIVE)).rowcount
+                        bool(clear_retained and status in ("failed", "timeout")), pid, allowed).rowcount
             if not n:
                 return
             if status in ("failed", "timeout"):
@@ -382,7 +385,7 @@ class Engine:
             return
         now = self.now()
         if st in ("rejected", "rolled_back"):
-            self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True)
+            self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True, from_applied=st == "rolled_back")
             return
         with self._gw_tx(gw):   # 锁内条件更新：已被顶掉 / 已终态的任务不会被回执「复活」
             n = self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "

@@ -346,6 +346,26 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertIsNotNone(self.q("SELECT id FROM alarm WHERE rule = 'config_push_failed' AND subject = %s AND ended_at IS NULL", gid))
         self.assertIsNone(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0])
 
+    def test_rolled_back_after_applied(self):
+        """第 12 段：网关切换后观察窗内自动回滚，rolled_back 晚于 applied 到达 → 任务改 failed、期望版本指回上一版。"""
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.apply_ok(gid, p1)
+        c1 = self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0]
+        self.submit(gid)
+        p2 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.apply_ok(gid, p2)
+        self.assertEqual(self.st(p2)[0], "applied")
+        self.ack(gid, 2, "rolled_back", reason="GOOD 比例腰斩")
+        self.assertEqual(self.st(p2)[0], "failed")
+        self.assertIn("rolled_back", self.st(p2)[2])
+        self.assertEqual(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0], c1)
+        self.ack(gid, 1, "rejected")              # 已 applied 的任务收到 rejected 仍不改（只有 rolled_back 可以）
+        self.assertEqual(self.st(p1)[0], "applied")
+
     def test_superseded_and_late_ack_ignored(self):
         gid = self.gw()
         self.status(gid)
