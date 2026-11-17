@@ -60,6 +60,7 @@ services:
       - ./deploy/db/init/99s-station-type.sql:/docker-entrypoint-initdb.d/99s-station-type.sql:ro    # 站房类型字典（列表分页 P7）
       - ./deploy/db/init/99t-list-indexes.sql:/docker-entrypoint-initdb.d/99t-list-indexes.sql:ro    # 列表分页索引（告警游标）
       - ./deploy/db/init/99u-project-device-config.sql:/docker-entrypoint-initdb.d/99u-project-device-config.sql:ro    # 项目设备配置 / 配置版本（二期第 7 段）
+      - ./deploy/db/init/99v-ingest-reject.sql:/docker-entrypoint-initdb.d/99v-ingest-reject.sql:ro    # ingest 拒收记录（二期第 9 段）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -98,6 +99,7 @@ services:
     environment:
       DB_PASSWORD: ${INGEST_DB_PASSWORD:?}
       MQTT_PASSWORD: ${MQTT_INGEST_PASSWORD:?}
+      REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 1 = 准入控制：未在设备库登记的设备 / db 网关点表外的 key 拒收（二期第 9 段）；缺省关
     depends_on:
       db: { condition: service_healthy }
       mosquitto: { condition: service_started }
@@ -117,6 +119,7 @@ services:
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 年费许可总开关（newco/license.py）：0 = 只显示状态；1 = 已停的站 AI / 日报接口 402
       MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}         # 1 = 网关账号由库生成（登记 / 生成账号后写共享卷 mqttauth）；0 = 不写卷、生成账号接口 409
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
+      REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 与 ingest 同一开关；api 只用来在网关拒收页显示开关状态
     volumes:
       - mqttauth:/var/lib/newco/mqttauth
     depends_on:

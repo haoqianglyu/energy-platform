@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-16 · 二期第 9 段：ingest 准入控制
+
+- 迁移 `99v-ingest-reject.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `ingest_reject`，唯一键 (gateway_id, device_code, point_key, reason)，count 累加；ingest 加 `ingest_reject` 读写、`device_asset` 只读，api 只读。
+- ingest 三层校验：网关（不变）/ 设备（存在且归本网关，不变；`REGISTRY_ENFORCE=1` 时还要求在设备库登记）/ 测点（开关开时 `config_source = db` 的网关点表外的 key 不建测点）。拒收按组合去重计数，提交后 best-effort 写，不影响入库和 ACK。新环境变量 `REGISTRY_ENFORCE`，缺省关（关时入库行为不变，只多记现有的丢弃）。
+- 新接口 `GET /api/admin/gateways/{id}/rejects`（分组「设备与网关」，能力 `gateways`，范围同网关详情；游标分页，`-last_at` / `last_at`，支持 `anchor`；响应带 `enforce`）。无新错误码（沿用 `invalid_sort` / `invalid_cursor` / `invalid_anchor` / `not_found`）。
+- 新平台告警规则 `unregistered_device`（`config/alarm-rules.yaml`，`window_s` 缺省 600）：窗口内有设备类拒收的设备告警，窗口外自动恢复。无不兼容变更。
+
 ## 2026-11-17 · 二期第 8 段：项目设备配置前端（含第 7 段遗留）
 
 - 新接口 `GET /api/admin/gateways/{id}/configs/{seq}`：版本详情（配置包全文 `content`），前端拿两版做差异；客户侧 403，开关关时 404。

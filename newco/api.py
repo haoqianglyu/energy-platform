@@ -1376,6 +1376,8 @@ def _rule_text(rule: str, r: dict | None) -> str:
         return f"触发：测点超过 max({r.get('max_age_s', 60)} s, 3 × 预期周期) 无有效数据；恢复：重新收到数据{clr}"
     if rule == "gateway_offline":
         return f"触发：网关 > {r['max_age_s']} s 无上报；恢复：重新上报{clr}"
+    if rule == "unregistered_device":
+        return f"触发：网关上报的设备被 ingest 拒收（未建档 / 不归本网关 / 未在设备库登记）；恢复：{r.get('window_s', 600)} s 内不再被拒收{clr}"
     if rule == "lora_offline":
         return f"触发：LoRa 设备超过 max(60 s, 3 × 上报周期) 无上行；恢复：重新上行{clr}"
     if rule == "sensor_open":

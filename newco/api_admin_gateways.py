@@ -20,13 +20,13 @@ import secrets
 import zipfile
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Path, Request
+from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import Response
 from psycopg import errors as pg_errors
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, mqttauth
+from . import authz, listing, mqttauth
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -369,3 +369,60 @@ def gateway_disable(body: ConfirmBody, request: Request, gateway_id: str = GwId)
 def gateway_enable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
     """启用：有有效凭据（或是 .env 静态账号的老网关）→ active，否则回到 pending（等生成账号）。审计 `gateway.enable`。"""
     return _set_status(gateway_id, body, request, "enable")
+
+
+# ---------- 拒收记录（二期第 9 段） ----------
+REJECT_REASON_NAMES = {"device_unknown": "设备未建档", "device_wrong_gateway": "设备不归本网关采",
+                       "device_unregistered": "设备未在设备库登记", "point_unknown": "点表里没有这个测点"}
+REJECT_SORTS: listing.Sorts = {
+    "-last_at": (listing.SortKey("r.last_at", True, "time"), listing.SortKey("r.id", True)),
+    "last_at": (listing.SortKey("r.last_at", False, "time"), listing.SortKey("r.id", False)),
+}
+
+
+class RejectOut(BaseModel):
+    id: int = _F("记录 id")
+    device_code: str = _F("网关上报的设备 code（来自载荷，可能不存在于设备表）")
+    point_key: str = _F("测点 key；设备类原因为空串（按设备合并）")
+    reason: str = _F("原因：device_unknown 设备未建档 / device_wrong_gateway 设备不归本网关采 / "
+                     "device_unregistered 未在设备库登记（REGISTRY_ENFORCE 开时）/ point_unknown 点表外的 key（db 网关，开关开时）")
+    reason_name: str = _F("原因中文名")
+    count: int = _F("累计被拒的点数（近似值：批次失败重投可能多计）")
+    first_at: str = _F("首次拒收时间")
+    last_at: str = _F("最近一次拒收时间")
+
+
+class RejectPageOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [
+        {"id": 12, "device_code": "meter-x9", "point_key": "", "reason": "device_unregistered", "reason_name": "设备未在设备库登记",
+         "count": 3600, "first_at": "2026-11-16T09:00:00+08:00", "last_at": "2026-11-16T10:00:00+08:00"}],
+        "page_size": 20, "next_cursor": None, "enforce": False}]})
+    items: list[RejectOut] = _F("本页拒收记录（同一 设备 + key + 原因 只有一行）")
+    page_size: int = _F("每页条数")
+    next_cursor: str | None = _F("下一页游标，原样传回；null = 没有下一页")
+    enforce: bool = _F("本 api 进程看到的 REGISTRY_ENFORCE（ingest 与 api 读同一份 .env）")
+
+
+@router.get("/api/admin/gateways/{gateway_id}/rejects", tags=[T.DEVICES], response_model=RejectPageOut,
+            summary="网关拒收记录（游标分页）",
+            responses=_errs((400, "sort / cursor / anchor 不合法"), (404, "网关不存在或不在你的范围内")), openapi_extra=_doc())
+def gateway_rejects(request: Request, gateway_id: str = GwId,
+                    sort: str | None = Query(None, description="-last_at（默认，最近在前）/ last_at"),
+                    cursor: str | None = Query(None, max_length=listing.CURSOR_MAX, description="不透明游标，取上一次响应原样传回"),
+                    page_size: int = Query(listing.PAGE_SIZE_DEFAULT, ge=1, le=listing.PAGE_SIZE_MAX, description="每页条数，1–100，默认 20"),
+                    anchor: str | None = Query(None, max_length=40, description="跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥")):
+    """ingest 准入控制丢弃的点，按 (设备 code, 测点 key, 原因) 去重计数，游标分页（列表分页规范 §3），不给 total。
+    范围同网关详情；范围外和不存在一样 404。只读，不记审计。"""
+    s = listing.parse_sort(sort, REJECT_SORTS, "-last_at")
+    with A.pool.connection() as c:
+        sc = authz.principal(c, request).require_admin_scope(FEATURE)
+        _get(c, sc, gateway_id)
+        out = listing.fetch_cursor(
+            c, cols="r.id, r.device_code, r.point_key, r.reason, r.count, r.first_at, r.last_at", from_sql="ingest_reject r",
+            conds=["r.gateway_id = %(gid)s"], args={"gid": gateway_id}, sort=s, keys=REJECT_SORTS[s],
+            params=listing.CursorParams(cursor or None, page_size, False, anchor or None))
+    out["items"] = [{"id": r[0], "device_code": r[1], "point_key": r[2], "reason": r[3],
+                     "reason_name": REJECT_REASON_NAMES.get(r[3], r[3]), "count": r[4], "first_at": _iso(r[5]),
+                     "last_at": _iso(r[6])} for r in out["items"]]
+    out["enforce"] = os.environ.get("REGISTRY_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
+    return out

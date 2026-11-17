@@ -104,6 +104,7 @@ export const api = {
   removeConfigDevice: (id, confirm, reason = '') => req('POST', `/admin/config-devices/${id}/remove`, { confirm, reason }),
   gatewayConfigs: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/configs?${qs(params)}`),   // 页码分页，新在前
   gatewayConfigAt: (gid, seq) => req('GET', `/admin/gateways/${gid}/configs/${seq}`),
+  gatewayRejects: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/rejects?${qs(params)}`),   // 游标分页 {items, page_size, next_cursor, enforce}，最近在前
   submitGatewayConfig: (gid, note) => req('POST', `/admin/gateways/${gid}/configs`, { note }),
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),

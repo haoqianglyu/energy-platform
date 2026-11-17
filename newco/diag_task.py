@@ -41,7 +41,7 @@ PRESSURE = "_pressure"
 # 告警规则所属模块（方案 v3 修订 §4.2 / §6.2）：平台级规则不依赖任何场景模块；alarm.module 按它写
 RULE_MODULE = {"gateway_offline": "platform", "point_stale": "platform", "lora_offline": "platform",
                "sensor_open": "platform", "plug_off": "aircomp", "pressure_low": "aircomp", "band_wide": "aircomp",
-               "cycles_high": "aircomp"}
+               "cycles_high": "aircomp", "unregistered_device": "platform"}
 
 
 def lora_templates() -> set[str]:
@@ -101,6 +101,26 @@ def sim_truth_leak_at_0_7(cfg: dict, code: str) -> float | None:
 ACTIVE_STATIONS_SQL = (
     "SELECT s.tenant_id, s.code FROM station s WHERE EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
     "WHERE d.station_id = s.id AND p.status = 'active') ORDER BY s.id")
+
+
+# 告警评估的站：有数据的站 + 近 1 小时有拒收的站（新站全部被拒时没有 active 测点）+ 还开着 unregistered_device 的站（保证能恢复）
+ALARM_STATIONS_SQL = (
+    "SELECT s.tenant_id, s.code FROM station s WHERE EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
+    "WHERE d.station_id = s.id AND p.status = 'active') "
+    "OR EXISTS (SELECT 1 FROM gateway g JOIN ingest_reject r ON r.gateway_id = g.id WHERE g.station_id = s.id "
+    "AND r.last_at > now() - interval '1 hour') "
+    "OR EXISTS (SELECT 1 FROM alarm a WHERE a.station_id = s.id AND a.ended_at IS NULL AND a.rule = 'unregistered_device') "
+    "ORDER BY s.id")
+
+
+def alarm_stations(c) -> list[tuple[str, str]]:
+    """告警要评估的站；ingest_reject 表还没建（99v 未部署）时退回 active_stations。"""
+    try:
+        with c.transaction():
+            return [(r[0], r[1]) for r in c.execute(ALARM_STATIONS_SQL).fetchall()]
+    except Exception as e:  # noqa: BLE001
+        log.warning("alarm_stations fallback to active_stations: %s", e)
+    return active_stations(c)
 
 
 def active_stations(c) -> list[tuple[str, str]]:
@@ -395,6 +415,12 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
+    if (ur := rules.get("unregistered_device")) and ctx["gateways"]:
+        # 准入控制拒收（二期第 9 段）：窗口内有设备类拒收的设备；只看 ingest_reject，不看 REGISTRY_ENFORCE
+        snap["rejects"] = {r[0]: {"gateway": r[1], "reasons": list(r[2]), "count": int(r[3])} for r in c.execute(
+            "SELECT device_code, min(gateway_id), array_agg(DISTINCT reason ORDER BY reason), sum(count) FROM ingest_reject "
+            "WHERE gateway_id = ANY(%s) AND point_key = '' AND reason IN ('device_unknown', 'device_wrong_gateway', 'device_unregistered') "
+            "AND last_at > now() - make_interval(secs => %s) GROUP BY 1", (ctx["gateways"], ur.get("window_s", 600))).fetchall()}
     if rules.get("point_stale") or rules.get("lora_offline") or rules.get("sensor_open") or rules.get("plug_off"):
         stale_snapshot(c, ctx, rules, snap)
     if (pl := rules.get("pressure_low")) and (pid := pt(ctx, pl["point"])):
@@ -578,8 +604,14 @@ class Worker:
             self.latest[st] = res
             log.info("diag %s/%s done in %.2fs", *st, _time.monotonic() - t0)
 
+    def alarm_stations(self) -> list[tuple[str, str]]:
+        if self.fixed is not None:
+            return self.fixed
+        with self.pool.connection() as c:
+            return alarm_stations(c)
+
     def run_alarms(self):
-        for st in self.stations():
+        for st in self.alarm_stations():
             try:
                 with self.pool.connection() as c, c.transaction():
                     if not self._locked(c, LOCK_ALARM):

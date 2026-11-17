@@ -410,6 +410,14 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                     "severity": g["severity"], "title": f"网关 {gw} 离线",
                     "desc": "超过 1 h 无上报" if age is None else f"已 {int(age)} s 无上报，阈值 {g['max_age_s']} s",
                     "value": age, "threshold": g["max_age_s"]}
+    if (u := R.get("unregistered_device")):
+        names = {"device_unknown": "未建档", "device_wrong_gateway": "不归本网关采", "device_unregistered": "未在设备库登记"}
+        for dev, x in snap.get("rejects", {}).items():
+            out[("unregistered_device", dev)] = {
+                "severity": u["severity"], "title": f"未登记设备上报：{dev}",
+                "desc": f"网关 {x['gateway']} 上报的设备 {dev}（{'、'.join(names.get(r, r) for r in x['reasons'])}），"
+                        f"近 {u.get('window_s', 600):g} s 内被拒收；累计 {x['count']} 个点",
+                "value": x["count"], "threshold": u.get("window_s", 600)}
     if (s := R.get("point_stale")) and not any_offline:
         for dev, keys in snap.get("stale", {}).items():
             shown = "、".join(keys[:4]) + (f" 等 {len(keys)} 个" if len(keys) > 4 else "")

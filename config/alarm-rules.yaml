@@ -41,6 +41,9 @@ rules:
   gateway_offline:               # 网关 > max_age_s 秒没有上报批次；离线时不再单独报测点无数据
     severity: critical
     max_age_s: 30
+  unregistered_device:           # ingest 准入控制拒收了这个设备的点（ingest_reject，设备类原因）；window_s 内不再被拒 → 恢复
+    severity: warning
+    window_s: 600
 
 # 站级覆盖（按 station.code；浅合并到同名规则）
 stations:

@@ -17,6 +17,14 @@ MQTT 用 manual_ack：数据库提交之后才对 broker 回 PUBACK；ingest 在
     批次不写、不回 ACK——防止云端模拟网关和树莓派同时写同一站点。旧会话停发 SESSION_LOCK_S 后新会话接管，
     它积压的数据走补传，按 (测点, 时间) 去重，不会和旧会话已写入的时刻重叠。
   - 样本时间比服务器时间超前 FUTURE_TOL_S 以上的整条样本丢弃（网关钟错）。
+
+准入控制（二期第 9 段，三层校验）：
+  ① 网关：上面的主题 / 登记校验（不变）。
+  ② 设备：存在且归这个网关采（不变）；REGISTRY_ENFORCE 开时还要求设备在设备库登记（device.asset_id 或 device_asset.device_id）。
+  ③ 测点：REGISTRY_ENFORCE 开时，config_source = 'db' 的网关上报点表里没有的 key 不建测点、丢弃。
+  被拒的点记 ingest_reject（按 网关 + 设备 + key + 原因 去重计数；设备类原因 key 记空串），批次提交成功后单独写，
+  失败只打日志、不影响入库和 ACK。开关关时只记现有的真实丢弃（device_unknown / device_wrong_gateway），入库行为不变。
+  同批其余点照常入库、照常 ACK（整批都被拒也回 ok，否则网关会无限重发）。
 """
 from __future__ import annotations
 
@@ -36,6 +44,15 @@ log = logging.getLogger("ingest")
 
 SUB_TOPICS = [("v1/+/+/+/telemetry", 1), ("v1/+/+/+/telemetry/backfill", 1), ("v1/+/+/+/status", 1)]
 CACHE_TTL_S = 120
+def env_on(v: str | None) -> bool:
+    return (v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+REGISTRY_ENFORCE = env_on(os.environ.get("REGISTRY_ENFORCE"))
+REJECT_LOCK_TIMEOUT = "200ms"    # 拒收写入是观测数据：锁等待 / 语句超时都要短，不能拖住 ACK 和后续消息
+REJECT_KEY_MAX = 64          # device_code / point_key 来自载荷，不可信：截断
+REJECT_BATCH_MAX = 200       # 每批最多记这么多个不同组合，超出的只计日志
+REJECT_REASONS = ("device_unknown", "device_wrong_gateway", "device_unregistered", "point_unknown")
 SESSION_LOCK_S = 30
 FUTURE_TOL_S = 300
 
@@ -53,8 +70,12 @@ class Conflict(Exception):
 
 
 class Store:
-    def __init__(self, conninfo: str, clock=time.monotonic):
+    def __init__(self, conninfo: str, clock=time.monotonic, enforce: bool | None = None):
         self.conninfo = conninfo
+        self.enforce = REGISTRY_ENFORCE if enforce is None else enforce
+        self.unknown_points: set[tuple] = set()     # 开关开时 db 网关点表里没有的 key（负缓存，随 TTL 清）
+        self.gw_source: dict[str, str] = {}         # 网关 → config_source（开关开时才查）
+        self.reject_reason: dict[tuple, str] = {}   # unknown_devices 里每个设备的拒收原因
         self.clock = clock
         self.conn: psycopg.Connection | None = None
         self.point_ids: dict[tuple, int] = {}
@@ -74,6 +95,9 @@ class Store:
             self.point_ids.clear()
             self.gateways.clear()
             self.unknown_devices.clear()
+            self.unknown_points.clear()
+            self.gw_source.clear()
+            self.reject_reason.clear()
             self.cache_at = self.clock()
 
     def check_gateway(self, tenant: str, site: str, gw: str) -> None:
@@ -100,22 +124,75 @@ class Store:
         raise Conflict(f"gateway {gw}: session {session} conflicts with active session {cur[0]} "
                        f"(seen {now - cur[1]:.0f}s ago) — two gateway instances share one identity")
 
-    def point_id(self, tenant, site, gw, dev, key, unit) -> int | None:
+    def _reject(self, rej: dict | None, tenant, gw, dev, key, reason) -> None:
+        if rej is None:
+            return
+        k = (tenant, gw, str(dev)[:REJECT_KEY_MAX], str(key)[:REJECT_KEY_MAX] if reason == "point_unknown" else "", reason)
+        if k in rej or len(rej) < REJECT_BATCH_MAX:
+            rej[k] = rej.get(k, 0) + 1
+
+    def _source(self, gw: str) -> str:
+        if gw not in self.gw_source:
+            row = self._connect().execute("SELECT config_source FROM gateway WHERE id = %s", (gw,)).fetchone()
+            self.gw_source[gw] = row[0] if row else "yaml"
+        return self.gw_source[gw]
+
+    def flush_rejects(self, rej: dict) -> None:
+        """拒收记录：按唯一键排序后 upsert（并发 ingest 不互相死锁）。best-effort，失败只打日志。"""
+        if not rej:
+            return
+        try:
+            conn = self._connect()
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(f"SET LOCAL lock_timeout = '{REJECT_LOCK_TIMEOUT}'")
+                    cur.execute("SET LOCAL statement_timeout = '1s'")
+                    cur.executemany(
+                        "INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count) "
+                        "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (gateway_id, device_code, point_key, reason) "
+                        "DO UPDATE SET count = ingest_reject.count + EXCLUDED.count, last_at = now()",
+                        [(*k, n) for k, n in sorted(rej.items())])
+        except Exception as e:   # noqa: BLE001 — 观测数据，不能影响入库和 ACK
+            log.warning("ingest_reject write failed (%d combos): %s", len(rej), e)
+
+    def point_id(self, tenant, site, gw, dev, key, unit, rej: dict | None = None) -> int | None:
         """按 tenant + 站 code + 设备 code 找设备，测点不存在则登记。设备未登记、或不归这个网关采 → None（丢弃该点并告警）。"""
         k = (tenant, site, gw, dev, key)
         if k in self.point_ids:
             return self.point_ids[k]
         if (tenant, site, gw, dev) in self.unknown_devices:
+            self._reject(rej, tenant, gw, dev, key, self.reject_reason.get((tenant, site, gw, dev), "device_unknown"))
+            return None
+        if (tenant, site, gw, dev, key) in self.unknown_points:
+            self._reject(rej, tenant, gw, dev, key, "point_unknown")
             return None
         conn = self._connect()  # 测点登记单独提交，避免批次回滚后缓存里留下不存在的 id
-        row = conn.execute(
-            "SELECT d.id, d.gateway_id FROM device d JOIN station s ON s.id = d.station_id "
-            "WHERE s.tenant_id = %s AND s.code = %s AND d.code = %s", (tenant, site, dev)).fetchone()
-        if row is None or row[1] != gw:
+        if self.enforce:
+            row = conn.execute(
+                "SELECT d.id, d.gateway_id, (d.asset_id IS NOT NULL OR EXISTS "
+                "(SELECT 1 FROM device_asset a WHERE a.device_id = d.id)) FROM device d JOIN station s ON s.id = d.station_id "
+                "WHERE s.tenant_id = %s AND s.code = %s AND d.code = %s", (tenant, site, dev)).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT d.id, d.gateway_id FROM device d JOIN station s ON s.id = d.station_id "
+                "WHERE s.tenant_id = %s AND s.code = %s AND d.code = %s", (tenant, site, dev)).fetchone()
+        if row is None or row[1] != gw or (self.enforce and not row[2]):
+            reason = ("device_unknown" if row is None else "device_wrong_gateway" if row[1] != gw else "device_unregistered")
             log.warning("device %s/%s/%s %s, dropping its points from %s", tenant, site, dev,
-                        "not registered" if row is None else f"belongs to gateway {row[1]}", gw)
+                        {"device_unknown": "not registered", "device_unregistered": "not in device registry"}.get(
+                            reason, f"belongs to gateway {row[1] if row else None}"), gw)
             self.unknown_devices.add((tenant, site, gw, dev))
+            self.reject_reason[(tenant, site, gw, dev)] = reason
+            self._reject(rej, tenant, gw, dev, key, reason)
             return None
+        if self.enforce and self._source(gw) == "db":
+            # ③ db 网关：点表由平台下发，点表里没有的 key 不建测点
+            got = conn.execute("SELECT id FROM point WHERE device_id=%s AND key=%s", (row[0], key)).fetchone()
+            if got is None:
+                log.warning("gateway %s (config_source=db): %s/%s not in point table, dropped", gw, dev, key)
+                self.unknown_points.add(k)
+                self._reject(rej, tenant, gw, dev, key, "point_unknown")
+                return None
         conn.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s,%s,%s,%s) "
                      "ON CONFLICT DO NOTHING", (tenant, row[0], key, unit))
         pid = conn.execute("SELECT id FROM point WHERE device_id=%s AND key=%s", (row[0], key)).fetchone()[0]
@@ -147,7 +224,7 @@ class Store:
         check_seqs(msg, seq_from, seq_to)
         self.check_session(gw, str(session), live=not backfill)
         limit = datetime.now(timezone.utc) + timedelta(seconds=FUTURE_TOL_S)
-        cand, future = [], 0
+        cand, future, rej = [], 0, {}
         for s in msg["samples"]:
             ts = datetime.fromisoformat(s["ts"].replace("Z", "+00:00"))
             if ts > limit:
@@ -156,7 +233,7 @@ class Store:
             tq = s.get("time_quality", "UNSYNCED")
             push = s.get("time_source") == "ns"
             for p in s["points"]:
-                pid = self.point_id(tenant, site, gw, p["d"], p["k"], p.get("u", ""))
+                pid = self.point_id(tenant, site, gw, p["d"], p["k"], p.get("u", ""), rej)
                 if pid is not None:
                     cand.append((ts, tenant, pid, p["v"], p["q"], tq, push))
         if future:
@@ -200,6 +277,7 @@ class Store:
         for pid, ts in last.items():   # 提交成功后才更新
             if pid not in self.last_ts or ts > self.last_ts[pid]:
                 self.last_ts[pid] = ts
+        self.flush_rejects(rej)   # 提交成功后才记拒收（重复批次 / 失败批次不重复计数）
         return "ok"
 
 
