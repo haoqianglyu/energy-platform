@@ -10,6 +10,7 @@ import { getAlarms, getAlarm, ackAlarms } from '../api/client.js'
 import { SEV, cst } from '../monitor.js'
 import { cn } from '@/lib/utils'
 import { useServerList } from '@/lib/useServerList.js'
+import { usePolling } from '@/lib/usePolling.js'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -37,7 +38,7 @@ let baseTop = null, tgen = 0
 // > 1100 左右分栏、详情 sticky 跟随视口；≤ 1100 详情改非模态右侧 Sheet（< 600 全宽），列表仍可点、可 ↑↓ 切换
 const wide = useMediaQuery('(min-width: 1101px)')
 const phone = useMediaQuery('(max-width: 600px)')   // 全宽 Sheet 盖住列表：焦点进详情，Esc / 关闭按钮回列表
-let timer = null, dgen = 0
+let dgen = 0
 
 const multi = computed(() => (stations.value?.stations || []).length > 1)
 const stName = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.name || '')
@@ -115,8 +116,10 @@ watch(selId, (id) => {
   if (id != null && id === autoId) return
   list.setQuery({ id })
 })
-onMounted(() => { loadDetail(); timer = setInterval(() => { pollCounts(); if (detail.value?.active) loadDetail() }, 10000) })
-onBeforeUnmount(() => { clearInterval(timer); dgen++ })
+// 10 s 刷新计数 / 进行中告警详情：页面隐藏暂停、回前台立即刷新、不叠发（lib/usePolling）
+onMounted(loadDetail)
+usePolling(async () => { await Promise.all([pollCounts(), detail.value?.active ? loadDetail() : null]) }, { interval: 10000, immediate: false })
+onBeforeUnmount(() => { dgen++ })
 function latest() { newer.value = false; list.latest() }
 // ↑↓ 到本页头尾：翻服务端页，落到新页的第一行 / 最后一行
 async function edge(d) {

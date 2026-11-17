@@ -1,8 +1,9 @@
-// 全局实时状态：overview 每 1 s 拉一次，页头（网关状态）、底部 tabbar（告警角标）和总览页共用。
+// 全局实时状态：overview 每 5 s 拉一次（lib/usePolling：页面隐藏停、出错退避、不叠发；时钟 now 仍每 1 s 走，不发请求），页头（网关状态）、底部 tabbar（告警角标）和总览页共用。
 // 站点：登录后拉 /api/stations（只含当前用户可见的站），所选站记在 localStorage['newco.station']，
 // 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
 import { ref, shallowRef } from 'vue'
 import { getOverview, getStations } from './api/client.js'
+import { createPoller } from './lib/usePolling.js'
 
 const STATION_KEY = 'newco.station'
 const RECENT_KEY = 'newco.station.recent'
@@ -18,23 +19,20 @@ function readRecent() {
   try { const v = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(v) ? v.filter(Number.isFinite) : [] } catch { return [] }
 }
 let timer = null
-let busy = false
 let gen = 0
+const OVERVIEW_MS = 5000
 // 展示模式没有页头 / 总览，overview 没有消费者：暂停轮询，只留孪生 live（codex-review-v1 第 9 条）
 let paused = 0
 export function pauseOverview() { paused++ }
 export function resumeOverview() { paused = Math.max(0, paused - 1); if (!paused) refreshNow() }
 
-async function tick() {
-  now.value = Date.now()
-  if (busy || paused || stationId.value == null) return // 上一次请求还没回来就跳过，避免堆积
-  busy = true
+async function fetchOverview() {
+  if (paused || stationId.value == null) return
   const my = gen, sid = stationId.value
-  try {
-    const o = await getOverview(sid)
-    if (my === gen) overview.value = o // 切站期间返回的旧站数据丢掉
-  } catch (e) { console.warn(e) } finally { busy = false }
+  const o = await getOverview(sid)   // 失败抛出 → poller 退避
+  if (my === gen) overview.value = o // 切站期间返回的旧站数据丢掉
 }
+const poller = createPoller(fetchOverview, { interval: OVERVIEW_MS, immediate: false })
 
 async function loadStations() {
   try {
@@ -71,16 +69,18 @@ export function selectStation(id) {
 
 export async function startPolling() {
   if (timer) return
-  timer = setInterval(tick, 1000)
+  timer = setInterval(() => { now.value = Date.now() }, 1000)
   if (stationId.value == null) await loadStations()
-  tick()
+  poller.start()
+  poller.refresh()
 }
 export function stopPolling() {
   clearInterval(timer)
   timer = null
+  poller.stop()
   gen++
   overview.value = null
   stations.value = null
   stationId.value = null
 }
-export function refreshNow() { busy = false; tick() }
+export function refreshNow() { now.value = Date.now(); poller.refresh() }

@@ -69,6 +69,20 @@ export const getStations = () => call('/stations', (m) => m.mockStations())
 export const getOverview = (stationId) => call(`/overview?${sq(stationId)}`, (m) => m.mockOverview(), 6000)
 
 /**
+ * GET /api/series?points=a,b&minutes=&since=：一次拿多条（看板趋势图增量刷新用，支持 site:* 虚拟点）
+ * 返回 { minutes, station_id, series: { [point]: { unit, data: [[ts_ms, value, quality], ...] } } }
+ */
+export function getSeriesBatch(points, minutes = 2, since = null, stationId = null) {
+  const q = new URLSearchParams({ points: points.join(','), minutes: String(minutes) })
+  if (stationId != null) q.set('station_id', String(stationId))
+  if (since != null) q.set('since', String(since))
+  return call(`/series?${q}`, (m) => ({ minutes, station_id: stationId, series: Object.fromEntries(points.map((p) => {
+    const r = m.mockSeries(p, minutes, since)
+    return [p, { unit: r.unit, data: r.data }]
+  })) }))
+}
+
+/**
  * GET /api/points/{point_id}/series?minutes=60[&since=<ms>]
  * 返回 { point_id, unit, interval_s, data: [[ts_ms, value, quality], ...] }
  */

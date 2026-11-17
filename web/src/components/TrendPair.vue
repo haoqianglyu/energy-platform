@@ -6,7 +6,8 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { getSeries, getHistory, POINT } from '../api/client.js'
+import { getSeries, getSeriesBatch, getHistory, POINT } from '../api/client.js'
+import { createPoller } from '../lib/usePolling.js'
 import RangePicker from './RangePicker.vue'
 import { MINUTES, RANGE_MS, bucketText, axisLabel } from '../ranges.js'
 import { cst } from '../monitor.js'
@@ -28,7 +29,7 @@ const hist = ref(null)          // 历史模式：{ start_ms, end_ms, bucket_s }
 const bucketS = ref(2)
 const elP = ref(null)
 const elW = ref(null)
-let cP = null, cW = null, ro = null, timer = null, gen = 0
+let cP = null, cW = null, ro = null, gen = 0
 let dataP = [], dataW = []
 
 const tank = computed(() => overview.value?.tank)
@@ -212,7 +213,7 @@ function trim(arr, from) {
 let histTick = 0
 async function append() {
   if (!minutes.value) {   // 历史模式：7 / 30 天每 60 s 整段刷新一次；自定义不刷新
-    if (rng.value.key !== 'custom' && ++histTick % 30 === 0) return loadAll()
+    if (rng.value.key !== 'custom' && ++histTick % 12 === 0) return loadAll()   // 5 s × 12
     return
   }
   if (!dataP.length && !dataW.length) return loadAll() // 首次加载失败（后端暂不可用）→ 重新整段加载
@@ -220,9 +221,11 @@ async function append() {
   const lastP = dataP.at(-1)?.[0] ?? null
   const lastW = dataW.at(-1)?.[0] ?? null
   const s = sid()
-  const [p, w] = await Promise.all([getSeries(POINT.tank, 2, lastP, s).catch(() => null),
-    getSeries(POINT.totalPower, 2, lastW, s).catch(() => null)])
+  // 两条一次请求（批量接口）；since 取两条里较早的末点，多回来的按时间戳去重。失败抛出 → poller 退避
+  const since = lastP == null || lastW == null ? null : Math.min(lastP, lastW)
+  const r = await getSeriesBatch([POINT.tank, POINT.totalPower], 2, since, s)
   if (my !== gen) return
+  const p = r.series?.[POINT.tank], w = r.series?.[POINT.totalPower]
   // 后端若忽略 since，这里按时间戳去重
   for (const d of toXY(p)) if (lastP == null || d[0] > lastP) dataP.push(d)
   for (const d of toXY(w)) if (lastW == null || d[0] > lastW) dataW.push(d)
@@ -232,6 +235,9 @@ async function append() {
   markEmpty()
   renderData()
 }
+
+// 5 s 增量刷新（实时范围）/ 历史范围 60 s 整段刷新：页面隐藏暂停、出错退避、不叠发
+const poller = createPoller(append, { interval: 5000, immediate: false, onError: (e) => console.warn('[trend]', e.message) })
 
 let wasNarrow = null
 onMounted(async () => {
@@ -246,11 +252,11 @@ onMounted(async () => {
   })
   ro.observe(elP.value)
   await loadAll().catch((e) => console.warn('[trend]', e.message))
-  timer = setInterval(() => append().catch((e) => console.warn('[trend]', e.message)), 2000)
+  poller.start()
 })
 onBeforeUnmount(() => {
   gen++ // 让未返回的请求作废
-  clearInterval(timer)
+  poller.stop()
   ro?.disconnect()
   cP?.dispose(); cW?.dispose(); cP = cW = null
 })
