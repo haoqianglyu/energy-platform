@@ -73,12 +73,12 @@ PY=""
 pick_py() {   # 带 PyYAML 的 python：已装的 venv > 系统 python3；都没有就装 python3-yaml（装机前就要读开通包）
   [ -f "$CFGPY" ] || { echo "没找到 $CFGPY：请从程序包目录执行" >&2; exit 1; }
   for p in "$PREFIX/venv/bin/python" python3; do
-    if "$p" -c 'import yaml' >/dev/null 2>&1; then PY=$p; return 0; fi
+    if "$p" -I -c 'import yaml' >/dev/null 2>&1; then PY=$p; return 0; fi
   done
   if [ -z "$DRY" ] && [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
     echo "==> 安装 python3-yaml（读开通包 config.yaml 要用）" >&2
     { apt-get install -y -q python3-yaml || { apt-get update -q && apt-get install -y -q python3-yaml; }; } >/dev/null
-    if python3 -c 'import yaml' >/dev/null 2>&1; then PY=python3; return 0; fi
+    if python3 -I -c 'import yaml' >/dev/null 2>&1; then PY=python3; return 0; fi
   fi
   echo "读写 config.yaml 需要带 PyYAML 的 python3（sudo apt-get install python3-yaml）" >&2; exit 2
 }
