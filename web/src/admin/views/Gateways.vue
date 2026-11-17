@@ -1,6 +1,6 @@
 <script setup>
 // 网关状态（第 15 段）：在线 / 离线 / 接入中 + 最后上报时间，只读。在线口径同后端 api._gateway_ages（stale_s 秒内有上报）。
-// 不出网关的连接参数和配置（§1.3 细则 6）；一期没有远程控制，没有重启 / 下发之类的按钮。
+// 不出网关的连接参数（§1.3 细则 6）。第 13 段：平台管理员可登记网关；下发 / 回滚 / 开通包在右侧面板。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useServerList } from '@/lib/useServerList.js'
@@ -19,6 +19,9 @@ import { offline } from '../pending.js'
 import { GW_STATUS, GW_DOT, GW_TONE, ago, stamp } from '../ledger.js'
 import GatewayPanel from '../components/drawer/GatewayPanel.vue'
 import { useListDrawer } from '../drawer.js'
+import RegisterGatewayDialog from '../components/RegisterGatewayDialog.vue'
+import { me } from '../me.js'
+import { Plus } from '@lucide/vue'
 
 const router = useRouter(), route = useRoute()
 const now = ref(Date.now()), meta = ref(null)
@@ -43,6 +46,9 @@ const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(
 const SEG = [['', '全部'], ['offline', '离线'], ['online', '在线'], ['pending', '接入中']]
 const ok = computed(() => meta.value && !loadErr.value)   // 加载失败时汇总不显示 0，免得读成「全部在线」
 const n = (k) => { const c = meta.value?.counts || {}; return k ? c[k] ?? 0 : (c.online ?? 0) + (c.offline ?? 0) + (c.pending ?? 0) }
+// 登记网关（第 13 段）：只有平台管理员看得到；登记成功后刷新并打开新网关的面板
+const regOpen = ref(false), isPlatform = computed(() => me.value?.role === 'platform_admin')
+const onCreated = async (g) => { await list.reload(); router.replace({ query: { ...route.query, open: g.id } }) }
 const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
 </script>
 
@@ -55,6 +61,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">
         <span v-if="meta" class="tabular-nums">更新于 {{ time(now) }}</span>
+        <Button v-if="isPlatform" size="sm" class="h-9" data-testid="gw-register-btn" @click="regOpen = true"><Plus />登记网关</Button>
         <Button variant="outline" size="sm" class="h-9" :disabled="busy" data-testid="gw-refresh" @click="load"><RotateCw :class="busy && 'animate-spin'" />刷新</Button>
       </div>
     </div>
@@ -123,6 +130,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
       </Table>
     </div>
     <ListPager :list="list" />
-    <GatewayPanel :gateway="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" />
+    <GatewayPanel :gateway="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" @changed="load" />
+    <RegisterGatewayDialog v-model:open="regOpen" :stations="stations" @created="onCreated" />
   </div>
 </template>

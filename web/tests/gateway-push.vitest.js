@@ -1,0 +1,146 @@
+// 网关抽屉配置下发 / 开通包 / 登记（二期第 13 段）：真组件，只 mock 接口。
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+
+const api = vi.hoisted(() => ({}))
+vi.mock('../src/admin/api.js', async (orig) => {
+  const m = await orig()
+  const fake = new Proxy({}, { get: (_, k) => (...a) => api[k](...a) })
+  return { ...m, api: fake }
+})
+import GatewayPush from '../src/admin/components/drawer/GatewayPush.vue'
+import GatewayCreds from '../src/admin/components/drawer/GatewayCreds.vue'
+import RegisterGatewayDialog from '../src/admin/components/RegisterGatewayDialog.vue'
+import { ApiError } from '../src/admin/api.js'
+import { me } from '../src/admin/me.js'
+
+const P = (o) => ({ id: 1, seq: 3, kind: 'push', status: 'applied', initiator_role: 'platform', attempts: 1, reason: '', created_at: '2026-11-16T01:00:00Z',
+  sent_at: null, received_at: null, ack_applied_at: null, finished_at: null, ...o })
+const ST = (o) => ({ gateway_id: 'gw-sim-03', caps_ok: true, configd_alive: true, desired_config_id: 9, desired_seq: 4, online: true, running_seq: 3,
+  running_cfg_version: 'a1b2c3d4e5f6a7', drift: false, seen_at: '2026-11-16T01:00:00Z', pushes: [], ...o })
+const body = () => document.body
+// 弹窗动画：happy-dom 的 Animation.cancel 会抛未处理的 AbortError，同 p8：让 motion 走 JS 动画
+let anim
+beforeEach(() => { anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
+afterEach(() => { Element.prototype.animate = anim })
+
+describe('GatewayPush', () => {
+  test('配置不一致标记、状态中文、失败原因、回滚只给生效过且非当前的版本', async () => {
+    api.configPush = async () => ST({ drift: true, pushes: [P({ id: 3, seq: 4, status: 'failed', reason: 'probe failed: modbus timeout' }),
+      P({ id: 2, seq: 3 }), P({ id: 1, seq: 2 }), P({ id: 0, seq: 1, status: 'timeout', reason: 'no ack' })] })
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' }, attachTo: body() })
+    await flushPromises()
+    expect(w.find('[data-testid="gw-drift"]').text()).toBe('配置不一致')
+    expect(w.findAll('[data-testid="gw-push-status"]').map((x) => x.text())).toEqual(['失败', '已生效', '已生效', '超时'])
+    expect(w.findAll('[data-testid="gw-push-reason"]').map((x) => x.text())).toEqual(['原因：probe failed: modbus timeout', '原因：no ack'])
+    expect(w.findAll('[data-testid="gw-rollback-seq"] option').map((o) => o.text())).toEqual(['#2'])
+    expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined()
+    w.unmount()
+  })
+
+  test('等待网关上线显示、进行中禁止再下发', async () => {
+    api.configPush = async () => ST({ online: false, pushes: [P({ seq: 4, status: 'waiting' })] })
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } })
+    await flushPromises()
+    expect(w.find('[data-testid="gw-push-status"]').text()).toBe('等待网关上线')
+    expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeDefined()
+    w.unmount()
+  })
+
+  test('caps 不支持 → 网关程序版本过低；configd 没跑 → 置灰说明；CONFIG_PUSH 关 → 未开启', async () => {
+    api.configPush = async () => ST({ caps_ok: false })
+    let w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('网关程序版本过低')
+    expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeDefined(); w.unmount()
+    api.configPush = async () => ST({ configd_alive: false })
+    w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('configd 未运行'); w.unmount()
+    api.configPush = async () => { throw new ApiError(404, '配置下发未开启', 'not_found') }
+    w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-off"]').exists()).toBe(true)
+    expect(w.find('[data-testid="gw-push-btn"]').exists()).toBe(false); w.unmount()
+    api.configPush = async () => { throw new ApiError(403, 'forbidden', 'forbidden') }
+    w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push"]').exists()).toBe(false); w.unmount()
+  })
+
+  test('下发要输入网关编号才能确认，请求带 confirm', async () => {
+    const calls = []
+    api.configPush = async () => ST()
+    api.pushConfig = async (...a) => { calls.push(a); return P({ status: 'queued' }) }
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' }, attachTo: body() })
+    await flushPromises()
+    await w.find('[data-testid="gw-push-btn"]').trigger('click'); await flushPromises()
+    const ok = body().querySelector('[data-testid="confirm-ok"]')
+    expect(ok.disabled).toBe(true)
+    const inp = body().querySelector('#confirm-input'); inp.value = 'gw-sim-03'; inp.dispatchEvent(new Event('input')); await flushPromises()
+    expect(ok.disabled).toBe(false)
+    ok.click(); await flushPromises()
+    expect(calls).toEqual([['gw-sim-03', 'gw-sim-03']])
+    w.unmount()
+  })
+})
+
+const GW = (o) => ({ id: 'gw-sim-03', name: '模拟网关 3', lifecycle: 'active', lifecycle_name: '已开通', config_source: 'db', project: { id: 1, code: 's', name: '站' },
+  asset: null, created_at: '2026-11-16T01:00:00Z', credentials: [{ id: 2, issued_at: '2026-11-16T02:00:00Z', issued_by: 'admin', revoked_at: null },
+    { id: 1, issued_at: '2026-11-16T01:00:00Z', issued_by: 'admin', revoked_at: '2026-11-16T02:00:00Z' }], mqtt_db_auth: true, ...o })
+
+describe('GatewayCreds', () => {
+  test('平台管理员：状态、签发历史、重置按钮；MQTT_DB_AUTH 关 → 置灰说明', async () => {
+    me.value = { role: 'platform_admin' }
+    api.gateway = async () => GW()
+    let w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-cred-state"]').text()).toContain('已签发')
+    expect(w.findAll('[data-testid="gw-cred-history"] li').length).toBe(2)
+    expect(w.find('[data-testid="gw-cred-btn"]').text()).toContain('重置')
+    expect(w.find('[data-testid="gw-cred-btn"]').attributes('disabled')).toBeUndefined(); w.unmount()
+    api.gateway = async () => GW({ mqtt_db_auth: false, credentials: [] })
+    w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-cred-blocked"]').text()).toContain('MQTT_DB_AUTH=0')
+    expect(w.find('[data-testid="gw-cred-btn"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="gw-disable-btn"]').attributes('disabled')).toBeDefined(); w.unmount()
+  })
+
+  test('后端没给凭据（客户侧）→ 整块不出；非平台管理员无操作按钮', async () => {
+    me.value = { role: 'agent_admin' }
+    api.gateway = async () => GW({ credentials: undefined })
+    let w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-creds"]').exists()).toBe(false); w.unmount()
+    api.gateway = async () => GW()
+    w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-creds"]').exists()).toBe(true)
+    expect(w.find('[data-testid="gw-cred-btn"]').exists()).toBe(false); w.unmount()
+  })
+
+  test('生成开通包：下载 zip 后弹窗提醒明文只此一次', async () => {
+    me.value = { role: 'platform_admin' }
+    api.gateway = async () => GW({ credentials: [] , lifecycle: 'pending', lifecycle_name: '已登记未开通' })
+    const calls = []
+    api.gatewayCredentials = async (...a) => { calls.push(a); return { blob: new Blob(['x']), filename: 'newco-gw-sim-03-provision.zip', action: 'issued', brokerSync: 'ok' } }
+    URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => {}
+    const w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' }, attachTo: body() }); await flushPromises()
+    await w.find('[data-testid="gw-cred-btn"]').trigger('click'); await flushPromises()
+    const inp = body().querySelector('#confirm-input'); inp.value = 'gw-sim-03'; inp.dispatchEvent(new Event('input')); await flushPromises()
+    body().querySelector('[data-testid="confirm-ok"]').click(); await flushPromises()
+    expect(calls).toEqual([['gw-sim-03', 'gw-sim-03']])
+    expect(body().querySelector('[data-testid="gw-cred-done"]').textContent).toContain('只出现这一次')
+    w.unmount()
+  })
+})
+
+describe('RegisterGatewayDialog', () => {
+  test('只列在库 / 已分配的网关资产，提交带 station_id / asset_id / name', async () => {
+    api.assets = async (p) => { expect(p.category).toBe('edge_gateway'); return { items: [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }, { id: 6, asset_code: 'KD-GW-2', sn: 'RPI-2', status: 'installed' }] } }
+    const calls = []
+    api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
+    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: [{ id: 3, name: '2 号站', code: 'st-2' }] }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    w.vm.$.setupState.f.station_id = '3'; w.vm.$.setupState.f.asset_id = '5'; w.vm.$.setupState.f.name = ' 1 号网关 '
+    expect(w.vm.$.setupState.assetOpts.map((o) => o.label)).toEqual(['KD-GW-1'])
+    await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: '1 号网关' }])
+    expect(w.emitted('created')[0][0].id).toBe('gw-abc123')
+    w.unmount()
+  })
+})

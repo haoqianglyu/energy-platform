@@ -1,0 +1,99 @@
+<script setup>
+// 网关抽屉「配置下发」（二期第 13 段）：期望 / 运行版本对比、配置不一致标记、下发 / 回滚（输入网关编号二次确认）、最近 20 个任务。
+// 接口 GET/POST /api/admin/gateways/{id}/config-push、config-rollback。CONFIG_PUSH 关时整组 404 → 只显示「未开启」；客户侧 403 → 整块不出。
+// 有进行中的任务时每 5 秒刷新一次，进入终态就停。
+import { ref, computed, watch, onUnmounted } from 'vue'
+import { Send, Undo2 } from '@lucide/vue'
+import { Button } from '@/components/ui/button'
+import ConfirmDanger from '../ConfirmDanger.vue'
+import { api, errText } from '../../api.js'
+import { stamp } from '../../ledger.js'
+
+const props = defineProps({ gatewayId: { type: String, required: true } })
+const PUSH_STATUS = { queued: '已排队', sent: '已发出', waiting: '等待网关上线', received: '已收到', applied: '已生效', failed: '失败', timeout: '超时', superseded: '已被新任务取代' }
+const TONE = { queued: 'info', sent: 'info', waiting: 'warning', received: 'info', applied: 'success', failed: 'destructive', timeout: 'destructive', superseded: 'none' }
+const LIVE = new Set(['queued', 'sent', 'waiting', 'received'])
+
+const st = ref(null), err = ref(''), off = ref(false), hidden = ref(false)
+const dlg = ref(''), busy = ref(false), actErr = ref(''), toSeq = ref(null)
+let timer = null
+const stop = () => { clearTimeout(timer); timer = null }
+async function load() {
+  stop()
+  try {
+    st.value = await api.configPush(props.gatewayId); err.value = ''; off.value = false
+    if (st.value.pushes.some((p) => LIVE.has(p.status))) timer = setTimeout(load, 5000)
+  } catch (e) {
+    if (e.status === 404) off.value = true
+    else if (e.status === 403) hidden.value = true
+    else err.value = `下发状态加载失败（${errText(e)}）`
+  }
+}
+watch(() => props.gatewayId, () => { st.value = null; off.value = hidden.value = false; load() }, { immediate: true })
+onUnmounted(stop)
+
+// 按钮置灰的原因：按优先级只给一条
+const blocked = computed(() => {
+  const s = st.value
+  if (!s) return ''
+  if (!s.caps_ok) return '网关程序版本过低，不支持云端下发（需要 config.v1），请先升级网关程序'
+  if (!s.configd_alive) return '下发服务 configd 未运行或下发开关未开，任务不会被发出'
+  return ''
+})
+const live = computed(() => st.value?.pushes.find((p) => LIVE.has(p.status)))
+// 回滚目标：曾经生效过、且不是当前运行的版本
+const rollbackSeqs = computed(() => [...new Set((st.value?.pushes || []).filter((p) => p.status === 'applied' && p.seq !== st.value.running_seq).map((p) => p.seq))])
+watch(rollbackSeqs, (v) => { if (!v.includes(toSeq.value)) toSeq.value = v[0] ?? null })
+
+async function act(confirm) {
+  busy.value = true; actErr.value = ''
+  try {
+    if (dlg.value === 'push') await api.pushConfig(props.gatewayId, confirm)
+    else await api.rollbackConfig(props.gatewayId, toSeq.value, confirm)
+    dlg.value = ''; await load()
+  } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
+}
+const open = (k) => { actErr.value = ''; dlg.value = k }
+const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
+</script>
+
+<template>
+  <section v-if="!hidden" class="flex flex-col gap-3" data-testid="gw-push">
+    <h3 class="text-sm font-medium">配置下发</h3>
+    <p v-if="off" class="rounded-md border border-dashed p-3 text-sm text-muted-foreground" data-testid="gw-push-off">配置下发未开启（服务端 CONFIG_PUSH=0），网关继续使用本机配置。</p>
+    <p v-else-if="err" class="text-sm text-destructive">{{ err }} <button type="button" class="underline" @click="load">重试</button></p>
+    <template v-else-if="st">
+      <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 text-sm" data-testid="gw-push-versions">
+        <dt class="text-muted-foreground">期望版本</dt><dd class="tabular-nums" data-testid="gw-desired">{{ fmtSeq(st.desired_seq) }}</dd>
+        <dt class="text-muted-foreground">当前运行</dt>
+        <dd class="flex flex-wrap items-center gap-2 tabular-nums" data-testid="gw-running">{{ fmtSeq(st.running_seq) }}<code v-if="st.running_cfg_version" class="text-xs text-muted-foreground">{{ st.running_cfg_version.slice(0, 12) }}</code>
+          <span v-if="st.drift" class="ac-badge" data-ac="warning" data-testid="gw-drift" title="期望 ≠ 运行，且没有进行中的任务；不会自动重推">配置不一致</span>
+          <span v-else-if="st.desired_seq != null && st.desired_seq === st.running_seq" class="ac-badge" data-ac="success">一致</span></dd>
+        <dt class="text-muted-foreground">网关</dt><dd>{{ st.online == null ? '在线状态未知' : st.online ? '在线' : '离线（下发会等网关上线后自动生效）' }}<span v-if="st.seen_at" class="ml-2 text-xs text-muted-foreground tabular-nums">{{ stamp(st.seen_at) }}</span></dd>
+      </dl>
+      <p v-if="blocked" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-push-blocked">{{ blocked }}</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <Button size="sm" :disabled="!!blocked || !!live" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
+        <template v-if="rollbackSeqs.length">
+          <select v-model.number="toSeq" class="h-8 rounded-md border bg-background px-2 text-sm" aria-label="回滚到的版本" data-testid="gw-rollback-seq"><option v-for="n in rollbackSeqs" :key="n" :value="n">#{{ n }}</option></select>
+          <Button size="sm" variant="outline" :disabled="!!blocked || !!live" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
+        </template>
+        <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span>
+      </div>
+      <ol class="flex flex-col divide-y rounded-md border text-sm" data-testid="gw-push-list">
+        <li v-for="p in st.pushes" :key="p.id" class="flex flex-col gap-0.5 px-3 py-2" data-testid="gw-push-row">
+          <div class="flex items-center justify-between gap-2">
+            <span class="tabular-nums">{{ p.kind === 'rollback' ? '回滚到' : '下发' }} #{{ p.seq }}<span class="ml-2 text-xs text-muted-foreground">{{ p.initiator_role === 'agent' ? '代理商' : '平台' }}</span></span>
+            <span class="ac-badge" :data-ac="TONE[p.status]" data-testid="gw-push-status">{{ PUSH_STATUS[p.status] || p.status }}</span>
+          </div>
+          <div class="text-xs text-muted-foreground tabular-nums">{{ stamp(p.created_at) }}<template v-if="p.attempts > 1"> · 已发布 {{ p.attempts }} 次</template></div>
+          <div v-if="p.reason && (p.status === 'failed' || p.status === 'timeout')" class="text-xs text-destructive" data-testid="gw-push-reason">原因：{{ p.reason }}</div>
+        </li>
+        <li v-if="!st.pushes.length" class="px-3 py-4 text-center text-muted-foreground">还没有下发记录</li>
+      </ol>
+    </template>
+    <ConfirmDanger :open="!!dlg" :title="dlg === 'push' ? '下发配置' : `回滚到 #${toSeq}`" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="actErr"
+      :description="dlg === 'push' ? '把最新提交的配置版本签名后发给网关。网关试读通过才会切换，失败会自动退回旧配置。' : '把网关切回这个曾经生效过的版本。'"
+      :confirm-text="dlg === 'push' ? '下发' : '回滚'" @update:open="(o) => !o && (dlg = '')" @confirm="act" />
+  </section>
+</template>
