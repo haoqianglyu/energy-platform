@@ -52,20 +52,22 @@ export function useListDrawer(list, { all, page, size } = {}) {
     else if (!narrow.value && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); step(e.key === 'ArrowDown' ? 1 : -1) }
   }
   // 点外面收起：pointerdown 记起点，click 再判一次，两次都在空白处才关；抽屉里的输入不是持久草稿，直接关不提示（fable）
-  let downOut = false
+  let downOut = false, upOut = false
   const outside = (t) => t instanceof Element && t.isConnected && !t.closest(SKIP)
   const popOpen = () => !!document.querySelector(POP_OPEN)
   const blocked = () => !current.value || narrow.value || popOpen()
-  function onDown(e) { downOut = !e.button && !blocked() && outside(e.target) }
+  function onDown(e) { downOut = !e.button && !blocked() && outside(e.target); upOut = false }
+  // 外→内拖动时 click 的 target 是共同祖先（body），只能靠 pointerup 的落点判断（codex）
+  function onUp(e) { upOut = outside(e.target) }
   function onClick(e) {
-    const ok = downOut; downOut = false
+    const ok = downOut && upOut; downOut = upOut = false
     if (!ok || e.button || e.defaultPrevented || blocked() || !outside(e.target)) return
     if (String(window.getSelection?.() || '')) return
     if (document.querySelector('[data-testid=list-drawer] [aria-busy=true]')) return
     close()
   }
-  onMounted(() => { window.addEventListener('keydown', onKey); document.addEventListener('pointerdown', onDown, true); document.addEventListener('click', onClick) })
-  onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('click', onClick) })
+  onMounted(() => { window.addEventListener('keydown', onKey); document.addEventListener('pointerdown', onDown, true); document.addEventListener('pointerup', onUp, true); document.addEventListener('click', onClick) })
+  onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('pointerup', onUp, true); document.removeEventListener('click', onClick) })
   const isOpen = (x) => String(x.id) === openId.value
   /** 行上的属性：高亮、定位、键盘可达 */
   const rowAttrs = (x) => ({ 'data-state': isOpen(x) ? 'selected' : undefined, 'data-open-id': x.id, 'aria-current': isOpen(x) ? 'true' : undefined, tabindex: 0,

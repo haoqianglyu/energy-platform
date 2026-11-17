@@ -29,6 +29,7 @@ const q = () => router.currentRoute.value.query
 const $ = (s) => document.querySelector(s)
 async function press(el) {
   el.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 }))
+  el.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, button: 0 }))
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })); await settle()
 }
 beforeEach(() => { window.matchMedia = (m) => ({ matches: false, media: m, addEventListener() {}, removeEventListener() {} }) })
@@ -71,8 +72,25 @@ test('按下在抽屉里、松开在外面（拖选）不收起；有选中文�
   $('[data-testid=inside]').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
   $('[data-testid=blank]').dispatchEvent(new MouseEvent('click', { bubbles: true })); await settle()
   expect(q().open).toBe('1')
+  $('[data-testid=blank]').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+  $('[data-testid=inside]').dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+  document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })); await settle()
+  expect(q().open).toBe('1')   // 外→内拖动：click 落在共同祖先 body
   const r = document.createRange(); r.selectNodeContents($('[data-testid=blank]')); window.getSelection().addRange(r)
   await press($('[data-testid=blank]')); expect(q().open).toBe('1')
+})
+test('抽屉里有请求在提交（aria-busy）时不收起', async () => {
+  await setup()
+  $('[data-testid=inside]').setAttribute('aria-busy', 'true')
+  await press($('[data-testid=blank]')); expect(q().open).toBe('1')
+  $('[data-testid=inside]').removeAttribute('aria-busy')
+  await press($('[data-testid=blank]')); expect(q().open).toBeUndefined()
+})
+test('卸载后不再响应（监听已移除）', async () => {
+  await setup(); w.unmount(); w = null; await settle()
+  await router.replace('/devices?open=1'); await settle()
+  await press(document.body); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await settle()
+  expect(q().open).toBe('1')
 })
 test('Esc 收起', async () => {
   await setup()

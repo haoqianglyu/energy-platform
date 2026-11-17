@@ -50,7 +50,7 @@ const TITLE = { cred: '', disable: '停用网关', enable: '启用网关' }
 </script>
 
 <template>
-  <section v-if="creds" class="flex flex-col gap-3" data-testid="gw-creds">
+  <section v-if="creds" class="flex flex-col gap-3" :aria-busy="busy || undefined" data-testid="gw-creds">
     <h3 class="text-sm font-medium">MQTT 账号与开通包</h3>
     <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 text-sm">
       <dt class="text-muted-foreground">网关状态</dt><dd data-testid="gw-lifecycle">{{ g.lifecycle_name }}</dd>
