@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 网关交付加固（PR #44）
+
+- 网关对象新增只读字段 `first_seen_at`（首次上线时间）、`first_seen_ip`（首次来源 IP）、`last_ip`（最近来源 IP）、`last_ip_at`（最近 IP 时间）；从没连过平台的网关为 `null`。来源 IP 由 configd 解析 mosquitto 连接日志写入（迁移 `99y`，函数 `record_gateway_ip`）。
+- 新平台告警：`gateway_new_ip`（网关从新的来源 IP 连上，每网关每天最多 1 条）、`gateway_hw_serial_dup`（两台网关上报同一个 `hw_serial`，对方离线或复查后不再撞号自动恢复）。诊断任务不处理平台规则告警。
+- 开通包 `config.yaml` 可选 `ntp_servers`（1–8 个主机名 / IP）；不写时网关用缺省 NTP（阿里云 / 腾讯）；cloud 模式重装时包里没写则保留本机原值。无不兼容变更。
+
 ## 2026-11-17 · 第 13 段联调修复
 
 - 新接口 `POST /api/admin/gateways/{id}/config-source`（只给平台管理员；`confirm_id` = 网关编号；`config_source` = `db` 平台管理 / `yaml` 切回本机）：`CONFIG_PUSH=0` 时 409 `not_enabled`，已是该来源 409 `state_changed`；审计 `gateway.config_source`。迁移 `99x-gateway-config-source.sql`（api 可改 `gateway.config_source`，已挂 compose）。

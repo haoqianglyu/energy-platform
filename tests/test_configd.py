@@ -11,6 +11,7 @@ import logging
 import os
 import tempfile
 import unittest
+from unittest import mock
 import uuid
 from pathlib import Path
 
@@ -659,3 +660,16 @@ class ConnLogTest(unittest.TestCase):
             self.assertEqual(t.poll(), [])
             p.write_text(line + "\n")   # 截断 → 从头读
             self.assertEqual(len(t.poll()), 1)
+
+    def test_poll_open_error_degrades(self):
+        # 文件存在但打不开（权限 0600 / IO 错误）→ 返回空、只告警一次，不抛异常（Codex 审 PR #44 P1）
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.log"
+            p.write_text("1763337600: New client connected from 1.2.3.4:5 as x (p2, c1, k30, u'gw-b').\n")
+            t = configd.ConnLog(str(p))
+            with mock.patch("builtins.open", side_effect=PermissionError(13, "denied")), \
+                    self.assertLogs(configd.log, "WARNING") as cm:
+                self.assertEqual(t.poll(), [])
+                self.assertEqual(t.poll(), [])
+            self.assertEqual(len(cm.output), 1)
+            self.assertEqual([e[2] for e in t.poll()], ["gw-b"])   # 恢复后照常读

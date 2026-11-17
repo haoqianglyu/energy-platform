@@ -370,6 +370,22 @@ class NtpServersTest(unittest.TestCase):
             p.write_text(body)
             return subprocess.run([sys.executable, "-I", str(CFGPY), "ntp", str(p)], capture_output=True, text=True, timeout=30)
 
+    def test_keep_preserves_local_ntp(self):
+        # cloud 重装：开通包没写 ntp_servers → 保留本机原值；包里写了 → 用包的
+        import yaml
+        with tempfile.TemporaryDirectory() as d:
+            new, cur, out = Path(d) / "new.yaml", Path(d) / "cur.yaml", Path(d) / "out.yaml"
+            cur.write_text("gateway_id: gw-a\nntp_servers: [192.168.1.1]\ndriver: modbus\n")
+            for body, want in (("gateway_id: gw-a\nconfig_source: cloud\n", ["192.168.1.1"]),
+                               ("gateway_id: gw-a\nntp_servers: [ntp.aliyun.com]\n", ["ntp.aliyun.com"])):
+                new.write_text(body)
+                r = subprocess.run([sys.executable, "-I", str(CFGPY), "keep", str(new), str(cur), str(out), "driver", "site_config"],
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                got = yaml.safe_load(out.read_text())
+                self.assertEqual(got["ntp_servers"], want)
+                self.assertNotIn("driver", got)   # 包里没写 driver → 仍不带（原规则不变）
+
     def test_ntp_servers(self):
         r = self.run_cfg("gateway_id: gw-a\nntp_servers: [ntp.aliyun.com, 192.168.1.1]\n")
         self.assertEqual((r.returncode, r.stdout.split()), (0, ["ntp.aliyun.com", "192.168.1.1"]))

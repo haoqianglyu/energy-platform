@@ -4,7 +4,7 @@
 
   get   FILE KEY              打印顶层标量（文件或键不存在 → 空行；不是合法 YAML / 不是映射 / 值不是标量 → 退出 2）
   merge NEW BACKUP OUT        BACKUP 为底稿：身份（gateway_id / site）和 mqtt 用 NEW 的，去掉 config_source / tenant，其余全保留
-  keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值
+  keep  NEW CUR OUT KEY...    NEW 为准，NEW 和 CUR 都有的 KEY 换成 CUR 的值；NEW 没有 ntp_servers 时保留 CUR 的
   ntp   FILE                  打印 ntp_servers（一行一个；没有 → 空；格式不对 → 退出 2）
 
 OUT 先读回校验，再同目录临时文件 + rename 原子落盘（OUT 可以和 NEW 是同一个文件）。
@@ -53,7 +53,7 @@ def get(path: str, key: str) -> str:
 
 
 def merge(new: dict, base: dict) -> dict:
-    out = {k: v for k, v in base.items() if k not in DROP}
+    out = {k: v for k, v in base.items() if k not in DROP}   # 其余键（含 ntp_servers）是现场配置，按 BACKUP 保留
     for k in TAKE:
         if k in new:
             out[k] = new[k]
@@ -62,10 +62,16 @@ def merge(new: dict, base: dict) -> dict:
     return out
 
 
+SITE_KEEP = ("ntp_servers",)   # 现场配置：NEW（开通包）没写、CUR 有 → 保留 CUR 的（cloud 重装不丢本机对时服务器）
+
+
 def keep(new: dict, cur: dict, keys) -> dict:
     out = dict(new)
     for k in keys:
         if k in out and k in cur:
+            out[k] = cur[k]
+    for k in SITE_KEEP:
+        if k not in out and k in cur:
             out[k] = cur[k]
     return out
 

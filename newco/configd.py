@@ -467,7 +467,7 @@ class ConnLog:
     inode 变了或文件变小（entrypoint 截断）→ 从头读。每次最多读 max_bytes，不卡主循环。"""
 
     def __init__(self, path: str, max_bytes: int = 1 << 20):
-        self.path, self.max_bytes, self.ino, self.pos, self.buf = path, max_bytes, None, 0, b""
+        self.path, self.max_bytes, self.ino, self.pos, self.buf, self.warned = path, max_bytes, None, 0, b"", False
 
     def poll(self) -> list:
         try:
@@ -478,9 +478,16 @@ class ConnLog:
             self.ino, self.pos, self.buf = st.st_ino, 0, b""
         if st.st_size == self.pos:
             return []
-        with open(self.path, "rb") as f:
-            f.seek(self.pos)
-            data = f.read(self.max_bytes)
+        try:   # 读不了（权限 0600 / 刚被删 / IO 错误）→ 告警一次、本轮跳过，不能让异常绕过 _safe 把 configd 带崩（Codex 审 PR #44 P1）
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read(self.max_bytes)
+        except OSError as e:
+            if not self.warned:
+                log.warning("configd: 连接日志 %s 读不了（%s），暂不记来源 IP", self.path, e)
+                self.warned = True
+            return []
+        self.warned = False
         self.pos += len(data)
         lines = (self.buf + data).split(b"\n")
         self.buf = lines.pop()[-4096:]
