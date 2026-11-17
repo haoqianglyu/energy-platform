@@ -1,10 +1,11 @@
 <script setup>
-// 网关抽屉：所属项目（可跳）、在线状态、最近上报、设备数；操作 = 查看设备。一期没有网关详情页，也没有网关操作日志的数据来源，所以两块都不出。
+// 网关抽屉：所属项目（可跳）、在线状态、最近上报、设备数；操作 = 查看设备；拒收记录（二期第 9 段，游标分页）。一期没有网关详情页，也没有网关操作日志的数据来源，所以两块都不出。
 import { computed } from 'vue'
 import { Cpu } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import ListDrawer from './ListDrawer.vue'
+import GatewayRejects from './GatewayRejects.vue'
 import { can } from '../../me.js'
 import { GW_STATUS, GW_DOT, ago, stamp } from '../../ledger.js'
 
@@ -31,6 +32,7 @@ const g = computed(() => props.gateway)
       <div v-if="can('devices')" class="flex flex-wrap gap-2">
         <Button as-child variant="outline" size="sm"><RouterLink :to="{ path: '/devices', query: { gateway_id: g.id } }" data-testid="drawer-devices"><Cpu />查看设备</RouterLink></Button>
       </div>
+      <GatewayRejects :key="g.id" :gateway-id="g.id" :now="now" />
     </template>
   </ListDrawer>
 </template>

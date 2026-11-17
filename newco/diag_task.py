@@ -41,7 +41,7 @@ PRESSURE = "_pressure"
 # 告警规则所属模块（方案 v3 修订 §4.2 / §6.2）：平台级规则不依赖任何场景模块；alarm.module 按它写
 RULE_MODULE = {"gateway_offline": "platform", "point_stale": "platform", "lora_offline": "platform",
                "sensor_open": "platform", "plug_off": "aircomp", "pressure_low": "aircomp", "band_wide": "aircomp",
-               "cycles_high": "aircomp"}
+               "cycles_high": "aircomp", "unregistered_device": "platform"}
 
 
 def lora_templates() -> set[str]:
@@ -395,6 +395,12 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
+    if (ur := rules.get("unregistered_device")) and ctx["gateways"]:
+        # 准入控制拒收（二期第 9 段）：窗口内有设备类拒收的设备；只看 ingest_reject，不看 REGISTRY_ENFORCE
+        snap["rejects"] = {r[0]: {"gateway": r[1], "reasons": list(r[2]), "count": int(r[3])} for r in c.execute(
+            "SELECT device_code, min(gateway_id), array_agg(DISTINCT reason ORDER BY reason), sum(count) FROM ingest_reject "
+            "WHERE gateway_id = ANY(%s) AND point_key = '' AND reason IN ('device_unknown', 'device_wrong_gateway', 'device_unregistered') "
+            "AND last_at > now() - make_interval(secs => %s) GROUP BY 1", (ctx["gateways"], ur.get("window_s", 600))).fetchall()}
     if rules.get("point_stale") or rules.get("lora_offline") or rules.get("sensor_open") or rules.get("plug_off"):
         stale_snapshot(c, ctx, rules, snap)
     if (pl := rules.get("pressure_low")) and (pid := pt(ctx, pl["point"])):

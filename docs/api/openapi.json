@@ -4948,6 +4948,122 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "RejectOut": {
+        "properties": {
+          "count": {
+            "description": "累计被拒的点数（近似值：批次失败重投可能多计）",
+            "title": "Count",
+            "type": "integer"
+          },
+          "device_code": {
+            "description": "网关上报的设备 code（来自载荷，可能不存在于设备表）",
+            "title": "Device Code",
+            "type": "string"
+          },
+          "first_at": {
+            "description": "首次拒收时间",
+            "title": "First At",
+            "type": "string"
+          },
+          "id": {
+            "description": "记录 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_at": {
+            "description": "最近一次拒收时间",
+            "title": "Last At",
+            "type": "string"
+          },
+          "point_key": {
+            "description": "测点 key；设备类原因为空串（按设备合并）",
+            "title": "Point Key",
+            "type": "string"
+          },
+          "reason": {
+            "description": "原因：device_unknown 设备未建档 / device_wrong_gateway 设备不归本网关采 / device_unregistered 未在设备库登记（REGISTRY_ENFORCE 开时）/ point_unknown 点表外的 key（db 网关，开关开时）",
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_name": {
+            "description": "原因中文名",
+            "title": "Reason Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "device_code",
+          "point_key",
+          "reason",
+          "reason_name",
+          "count",
+          "first_at",
+          "last_at"
+        ],
+        "title": "RejectOut",
+        "type": "object"
+      },
+      "RejectPageOut": {
+        "examples": [
+          {
+            "enforce": false,
+            "items": [
+              {
+                "count": 3600,
+                "device_code": "meter-x9",
+                "first_at": "2026-11-16T09:00:00+08:00",
+                "id": 12,
+                "last_at": "2026-11-16T10:00:00+08:00",
+                "point_key": "",
+                "reason": "device_unregistered",
+                "reason_name": "设备未在设备库登记"
+              }
+            ],
+            "page_size": 20
+          }
+        ],
+        "properties": {
+          "enforce": {
+            "description": "本 api 进程看到的 REGISTRY_ENFORCE（ingest 与 api 读同一份 .env）",
+            "title": "Enforce",
+            "type": "boolean"
+          },
+          "items": {
+            "description": "本页拒收记录（同一 设备 + key + 原因 只有一行）",
+            "items": {
+              "$ref": "#/components/schemas/RejectOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一页游标，原样传回；null = 没有下一页",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page_size",
+          "next_cursor",
+          "enforce"
+        ],
+        "title": "RejectPageOut",
+        "type": "object"
+      },
       "RemoveBody": {
         "additionalProperties": false,
         "examples": [
@@ -9691,6 +9807,142 @@
           ],
           "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/gateways/{gateway_id}/rejects": {
+      "get": {
+        "description": "ingest 准入控制丢弃的点，按 (设备 code, 测点 key, 原因) 去重计数，游标分页（列表分页规范 §3），不给 total。\n范围同网关详情；范围外和不存在一样 404。只读，不记审计。",
+        "operationId": "gateway_rejects",
+        "parameters": [
+          {
+            "description": "网关编号（= MQTT 账号名）",
+            "in": "path",
+            "name": "gateway_id",
+            "required": true,
+            "schema": {
+              "description": "网关编号（= MQTT 账号名）",
+              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "title": "Gateway Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "-last_at（默认，最近在前）/ last_at",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "-last_at（默认，最近在前）/ last_at",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应原样传回",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应原样传回",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期（ISO 8601 或 YYYY-MM-DD，北京时间），和 cursor 互斥",
+              "title": "Anchor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RejectPageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "sort / cursor / anchor 不合法"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「网关」能力；登记、生成 / 重置账号、停用、启用只给平台管理员"
+          },
+          "404": {
+            "description": "网关不存在或不在你的范围内"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "网关拒收记录（游标分页）",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "gateways",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
