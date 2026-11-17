@@ -103,6 +103,26 @@ ACTIVE_STATIONS_SQL = (
     "WHERE d.station_id = s.id AND p.status = 'active') ORDER BY s.id")
 
 
+# 告警评估的站：有数据的站 + 近 1 小时有拒收的站（新站全部被拒时没有 active 测点）+ 还开着 unregistered_device 的站（保证能恢复）
+ALARM_STATIONS_SQL = (
+    "SELECT s.tenant_id, s.code FROM station s WHERE EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
+    "WHERE d.station_id = s.id AND p.status = 'active') "
+    "OR EXISTS (SELECT 1 FROM gateway g JOIN ingest_reject r ON r.gateway_id = g.id WHERE g.station_id = s.id "
+    "AND r.last_at > now() - interval '1 hour') "
+    "OR EXISTS (SELECT 1 FROM alarm a WHERE a.station_id = s.id AND a.ended_at IS NULL AND a.rule = 'unregistered_device') "
+    "ORDER BY s.id")
+
+
+def alarm_stations(c) -> list[tuple[str, str]]:
+    """告警要评估的站；ingest_reject 表还没建（99v 未部署）时退回 active_stations。"""
+    try:
+        with c.transaction():
+            return [(r[0], r[1]) for r in c.execute(ALARM_STATIONS_SQL).fetchall()]
+    except Exception as e:  # noqa: BLE001
+        log.warning("alarm_stations fallback to active_stations: %s", e)
+    return active_stations(c)
+
+
 def active_stations(c) -> list[tuple[str, str]]:
     """有数据的站（至少一个测点已接入）。"""
     return [(r[0], r[1]) for r in c.execute(ACTIVE_STATIONS_SQL).fetchall()]
@@ -584,8 +604,14 @@ class Worker:
             self.latest[st] = res
             log.info("diag %s/%s done in %.2fs", *st, _time.monotonic() - t0)
 
+    def alarm_stations(self) -> list[tuple[str, str]]:
+        if self.fixed is not None:
+            return self.fixed
+        with self.pool.connection() as c:
+            return alarm_stations(c)
+
     def run_alarms(self):
-        for st in self.stations():
+        for st in self.alarm_stations():
             try:
                 with self.pool.connection() as c, c.transaction():
                     if not self._locked(c, LOCK_ALARM):

@@ -145,5 +145,33 @@ class AdmissionDbTest(unittest.TestCase):
         self.assertEqual(diag.eval_alarms(snap, rules), {})     # 窗口外 → 恢复
 
 
+    def test_reject_write_locked_still_acks(self):
+        """拒收表被锁住：拒收写入超时放弃，入库和 ACK 不受影响，下一批照常写拒收。"""
+        import time
+
+        import psycopg
+        b = batch(self.sess, 1, [T0])
+        b["samples"][0]["points"].append(PT("ghost-1", "a"))
+        with psycopg.connect(DSN) as blocker:
+            blocker.execute("LOCK TABLE ingest_reject IN EXCLUSIVE MODE")
+            t = time.monotonic()
+            self.assertEqual(self.store(False).write_batch("t-demo", "st-lab-01", "gw-lab-01", b), "ok")
+            self.assertLess(time.monotonic() - t, 5)
+        self.assertEqual(self.n_rows("meter-c1", "p_total"), 1)
+        self.assertEqual(self.rejects(), [])
+        b2 = batch(self.sess, 2, [T0 + timedelta(seconds=5)])
+        b2["samples"][0]["points"].append(PT("ghost-1", "a"))
+        self.assertEqual(self.store(False).write_batch("t-demo", "st-lab-01", "gw-lab-01", b2), "ok")
+        self.assertEqual(self.rejects(), [("ghost-1", "", "device_unknown", 1)])
+
+    def test_alarm_stations_include_rejects(self):
+        from newco import diag_task
+        b = batch(self.sess, 1, [T0])
+        b["samples"][0]["points"].append(PT("ghost-1", "a"))
+        self.store(False).write_batch("t-demo", "st-lab-01", "gw-lab-01", b)
+        sts = diag_task.alarm_stations(self.c)
+        self.assertIn(("t-demo", "st-lab-01"), sts)
+        self.assertTrue(set(diag_task.active_stations(self.c)) <= set(sts))
+
 if __name__ == "__main__":
     unittest.main()

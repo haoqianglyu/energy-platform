@@ -44,7 +44,12 @@ log = logging.getLogger("ingest")
 
 SUB_TOPICS = [("v1/+/+/+/telemetry", 1), ("v1/+/+/+/telemetry/backfill", 1), ("v1/+/+/+/status", 1)]
 CACHE_TTL_S = 120
-REGISTRY_ENFORCE = os.environ.get("REGISTRY_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
+def env_on(v: str | None) -> bool:
+    return (v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+REGISTRY_ENFORCE = env_on(os.environ.get("REGISTRY_ENFORCE"))
+REJECT_LOCK_TIMEOUT = "200ms"    # 拒收写入是观测数据：锁等待 / 语句超时都要短，不能拖住 ACK 和后续消息
 REJECT_KEY_MAX = 64          # device_code / point_key 来自载荷，不可信：截断
 REJECT_BATCH_MAX = 200       # 每批最多记这么多个不同组合，超出的只计日志
 REJECT_REASONS = ("device_unknown", "device_wrong_gateway", "device_unregistered", "point_unknown")
@@ -140,6 +145,8 @@ class Store:
             conn = self._connect()
             with conn.transaction():
                 with conn.cursor() as cur:
+                    cur.execute(f"SET LOCAL lock_timeout = '{REJECT_LOCK_TIMEOUT}'")
+                    cur.execute("SET LOCAL statement_timeout = '1s'")
                     cur.executemany(
                         "INSERT INTO ingest_reject (tenant_id, gateway_id, device_code, point_key, reason, count) "
                         "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (gateway_id, device_code, point_key, reason) "

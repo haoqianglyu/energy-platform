@@ -19,8 +19,13 @@ class RejectAggTest(unittest.TestCase):
         self.assertEqual(rej[("t", "gw", "dev", "", "device_unknown")], 3)
         s._reject(None, "t", "gw", "dev", "k", "device_unknown")          # 无收集器：忽略
 
-    def test_default_off(self):
-        self.assertFalse(ingest.Store("").enforce if not ingest.REGISTRY_ENFORCE else False)
+    def test_env_parse(self):
+        for v in (None, "", "0", "off", "false", "no", "2"):
+            self.assertFalse(ingest.env_on(v), v)
+        for v in ("1", "true", "YES", " on "):
+            self.assertTrue(ingest.env_on(v), v)
+        self.assertFalse(ingest.Store("", enforce=False).enforce)
+        self.assertTrue(ingest.Store("", enforce=True).enforce)
 
 
 class UnregisteredRuleTest(unittest.TestCase):
