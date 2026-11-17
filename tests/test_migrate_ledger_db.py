@@ -143,6 +143,26 @@ class MigrateLedgerDbTest(unittest.TestCase):
         self.assertEqual(led["40-a.sql"][1], 1)
         self.assertNotIn("98-llm.sql", led)
 
+    def test_3c_cascade_failure_resumes_next_run(self):
+        # 级联中途失败（99q 拿不到锁、重试用完）：50 已登记新哈希，99q 标 pending-rerun；下次部署仍续跑 99q
+        self.append("50-b.sql", "-- 再改\n")
+        n99 = self.log().count("99q")
+        release = self.hold_lock(None)
+        try:
+            r = self.run_migrate({"MIGRATE_RETRY_DELAYS": "1"})
+        finally:
+            release()
+        self.assertNotEqual(r.returncode, 0)
+        led = self.ledger()
+        self.assertEqual(led["50-b.sql"][0], self.sha("50-b.sql"))
+        self.assertEqual(led["99q-lock.sql"][0], "pending-rerun")
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("99q-lock.sql 上次级联重跑没完成", r.stdout)
+        self.assertIn("跳过 deploy/db/init/50-b.sql", r.stdout)
+        self.assertEqual(self.log().count("99q"), n99 + 1)
+        self.assertEqual(self.ledger()["99q-lock.sql"][0], self.sha("99q-lock.sql"))
+
     def test_4_lock_timeout_retries_then_succeeds(self):
         before = self.ledger()["99q-lock.sql"][1], self.log().count("99q")
         self.append("99q-lock.sql", "-- v2\n")
