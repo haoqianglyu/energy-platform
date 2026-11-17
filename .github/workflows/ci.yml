@@ -71,6 +71,8 @@ jobs:
           done
           echo "TEST_DB_DSN=postgresql://postgres:${CI_PG_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
           echo "TEST_INGEST_DSN=postgresql://newco_ingest:${INGEST_DB_PASSWORD}@localhost:5432/newco_test" >> "$GITHUB_ENV"
+      - name: Ensure psql client (tests/test_migrate_ledger_db.py runs scripts/migrate.sh)
+        run: command -v psql || { sudo apt-get update -q && sudo apt-get install -y -q postgresql-client; }
       - name: Unit + DB integration tests
         shell: bash
         run: |

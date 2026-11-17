@@ -1,0 +1,239 @@
+"""scripts/migrate.sh 迁移台账（schema_migrations）的数据库测试。没设 TEST_DB_DSN 时跳过。
+在临时目录里放一份 migrate.sh + 假迁移文件，连一个临时库（测试自建自删）真跑脚本：
+空表全量跑并登记；再跑全部跳过；改一个文件只重跑那一个；拿锁超时自动重试（另一个连接持锁）；
+重试用完 / 其他错误失败且不登记；98-llm 未启用时跳过且不登记。"""
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+DSN = os.environ.get("TEST_DB_DSN")
+ROOT = Path(__file__).resolve().parents[1]
+DB = f"newco_migtest_{os.getpid()}"
+
+FILES = {
+    "40-a.sql": "CREATE TABLE IF NOT EXISTS mt_log (f text);\nCREATE TABLE IF NOT EXISTS mt_a (id int);\n"
+                "INSERT INTO mt_log VALUES ('40');\n",
+    "50-b.sql": "INSERT INTO mt_log VALUES ('50');\n",
+    "98-llm.sql": "INSERT INTO mt_log VALUES ('98');\n",
+    "99q-lock.sql": "BEGIN;\nSET LOCAL lock_timeout = '1s';\nALTER TABLE mt_a ADD COLUMN IF NOT EXISTS c int;\n"
+                    "INSERT INTO mt_log VALUES ('99q');\nCOMMIT;\n",
+}
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class MigrateLedgerDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg.conninfo import conninfo_to_dict, make_conninfo
+        if not shutil.which("psql"):
+            # CI（GitHub runner 有 psql）必须跑；服务器 scripts/test-db.sh 的应用镜像没装 psql，跳过
+            if os.environ.get("CI"):
+                raise RuntimeError("CI 里有 TEST_DB_DSN 但找不到 psql，migrate.sh 测试跑不了")
+            raise unittest.SkipTest("psql 不可用（应用镜像内），跳过 migrate.sh 测试")
+        cls.psycopg = psycopg
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.su.execute(f"DROP DATABASE IF EXISTS {DB}")
+        cls.su.execute(f"CREATE DATABASE {DB}")
+        cls.dsn = make_conninfo(DSN, dbname=DB)
+        cls.db = psycopg.connect(cls.dsn, autocommit=True)
+        # 连接参数经环境变量传给 psql，不出现在命令行
+        info = conninfo_to_dict(cls.dsn)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+        for key, var in (("host", "PGHOST"), ("port", "PGPORT"), ("user", "PGUSER"), ("password", "PGPASSWORD"),
+                         ("dbname", "PGDATABASE")):
+            if info.get(key):
+                env[var] = str(info[key])
+        env["MIGRATE_PSQL"] = "psql -X"
+        env["MIGRATE_RETRY_DELAYS"] = "1 1 1 1"
+        cls.env = env
+        cls.tmp = Path(tempfile.mkdtemp(prefix="migtest-"))
+        (cls.tmp / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts" / "migrate.sh", cls.tmp / "scripts" / "migrate.sh")
+        cls.init = cls.tmp / "deploy" / "db" / "init"
+        cls.init.mkdir(parents=True)
+        for name, body in FILES.items():
+            (cls.init / name).write_text(body)
+        (cls.tmp / ".env").write_text("COMPOSE_PROFILES=sim,lab-sim\n")   # 不含 llm-relay：98-llm 跳过
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.su.execute(f"DROP DATABASE IF EXISTS {DB} WITH (FORCE)")
+        cls.su.close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def run_migrate(self, env=None):
+        return subprocess.run(["sh", str(self.tmp / "scripts" / "migrate.sh")], env={**self.env, **(env or {})},
+                              capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+
+    def ledger(self):
+        return {r[0]: (r[1], r[2]) for r in self.db.execute("SELECT filename, sha256, run_count FROM schema_migrations")}
+
+    def log(self):
+        return sorted(r[0] for r in self.db.execute("SELECT f FROM mt_log"))
+
+    def sha(self, name):
+        return hashlib.sha256((self.init / name).read_bytes()).hexdigest()
+
+    def append(self, name, text):
+        with open(self.init / name, "a") as fh:
+            fh.write(text)
+
+    def hold_lock(self, seconds):
+        """另一个连接拿 mt_a 的 ACCESS EXCLUSIVE 锁，seconds 秒后回滚释放（None = 调 release() 才放）。"""
+        conn = self.psycopg.connect(self.dsn)
+        conn.execute("LOCK TABLE mt_a IN ACCESS EXCLUSIVE MODE")
+        done = threading.Event()
+
+        def release():
+            if not done.is_set():
+                done.set()
+                conn.rollback()
+                conn.close()
+        if seconds is not None:
+            threading.Timer(seconds, release).start()
+        return release
+
+    def test_1_empty_ledger_runs_all_and_registers(self):
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log(), ["40", "50", "99q"])
+        led = self.ledger()
+        self.assertEqual(set(led), {"40-a.sql", "50-b.sql", "99q-lock.sql"})   # 98-llm 跳过且不登记
+        for name, (sha, cnt) in led.items():
+            self.assertEqual(sha, self.sha(name))
+            self.assertEqual(cnt, 1)
+        self.assertIn("skip deploy/db/init/98-llm.sql", r.stdout)
+
+    def test_2_rerun_skips_everything(self):
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log(), ["40", "50", "99q"])
+        self.assertEqual(r.stdout.count("已执行，内容未变"), 3)
+        self.assertTrue(all(cnt == 1 for _, cnt in self.ledger().values()))
+        self.assertNotIn("98-llm.sql", self.ledger())
+
+    def test_3_changed_last_file_reruns_only_that_one(self):
+        self.append("99q-lock.sql", "-- 原地改\n")
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("99q-lock.sql 内容有变", r.stdout)
+        self.assertEqual(self.log(), ["40", "50", "99q", "99q"])
+        led = self.ledger()
+        self.assertEqual(led["99q-lock.sql"], (self.sha("99q-lock.sql"), 2))
+        self.assertEqual((led["40-a.sql"][1], led["50-b.sql"][1]), (1, 1))
+
+    def test_3b_changed_file_cascades_to_later_files(self):
+        # 跨文件顺序依赖（99f 授权、99g 撤回）：改了 50，后面的 99q 也要按序重跑；前面的 40 不跑，98-llm 照样跳过
+        self.append("50-b.sql", "-- 原地改\n")
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("50-b.sql 内容有变", r.stdout)
+        self.assertIn("99q-lock.sql 内容未变，但前面的 50-b.sql 重跑了", r.stdout)
+        self.assertEqual(self.log(), ["40", "50", "50", "99q", "99q", "99q"])
+        led = self.ledger()
+        self.assertEqual(led["50-b.sql"], (self.sha("50-b.sql"), 2))
+        self.assertEqual(led["99q-lock.sql"][1], 3)
+        self.assertEqual(led["40-a.sql"][1], 1)
+        self.assertNotIn("98-llm.sql", led)
+
+    def test_3c_cascade_failure_resumes_next_run(self):
+        # 级联中途失败（99q 拿不到锁、重试用完）：50 已登记新哈希，99q 标 pending-rerun；下次部署仍续跑 99q
+        self.append("50-b.sql", "-- 再改\n")
+        n99 = self.log().count("99q")
+        release = self.hold_lock(None)
+        try:
+            r = self.run_migrate({"MIGRATE_RETRY_DELAYS": "1"})
+        finally:
+            release()
+        self.assertNotEqual(r.returncode, 0)
+        led = self.ledger()
+        self.assertEqual(led["50-b.sql"][0], self.sha("50-b.sql"))
+        self.assertEqual(led["99q-lock.sql"][0], "pending-rerun")
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("99q-lock.sql 上次级联重跑没完成", r.stdout)
+        self.assertIn("跳过 deploy/db/init/50-b.sql", r.stdout)
+        self.assertEqual(self.log().count("99q"), n99 + 1)
+        self.assertEqual(self.ledger()["99q-lock.sql"][0], self.sha("99q-lock.sql"))
+
+    def test_4_lock_timeout_retries_then_succeeds(self):
+        before = self.ledger()["99q-lock.sql"][1], self.log().count("99q")
+        self.append("99q-lock.sql", "-- v2\n")
+        release = self.hold_lock(None)
+        p = subprocess.Popen(["sh", str(self.tmp / "scripts" / "migrate.sh")], env=self.env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        err = []
+
+        def read_err():   # 看到第一次拿锁超时再放锁，不靠计时
+            for line in p.stderr:
+                err.append(line)
+                if "拿锁超时" in line:
+                    release()
+        outbuf = []
+        reader = threading.Thread(target=read_err)
+        out_reader = threading.Thread(target=lambda: outbuf.append(p.stdout.read()))
+        reader.start()
+        out_reader.start()
+        try:
+            p.wait(timeout=60)
+            out_reader.join(timeout=10)
+            out = "".join(outbuf)
+        finally:
+            release()
+            p.kill()
+            reader.join(timeout=10)
+            p.stdout.close()
+            p.stderr.close()
+        stderr = "".join(err)
+        self.assertEqual(p.returncode, 0, out + stderr)
+        self.assertIn("99q-lock.sql 拿锁超时", stderr)
+        self.assertEqual(self.log().count("99q"), before[1] + 1)
+        self.assertEqual(self.ledger()["99q-lock.sql"], (self.sha("99q-lock.sql"), before[0] + 1))
+
+    def test_5_lock_retries_exhausted_fails_without_registering(self):
+        before = self.ledger()["99q-lock.sql"]
+        self.append("99q-lock.sql", "-- v3\n")
+        release = self.hold_lock(None)
+        try:
+            r = self.run_migrate({"MIGRATE_RETRY_DELAYS": "1 1"})
+        finally:
+            release()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stderr.count("拿锁超时"), 2)
+        self.assertIn("55P03", r.stderr)
+        self.assertEqual(self.ledger()["99q-lock.sql"], before)
+
+    def test_6_other_error_fails_immediately(self):
+        # SQL 原文里带 55P03 / lock timeout 字样，实际错误是 42P01：不能当成拿锁超时重试
+        (self.init / "60-bad.sql").write_text("SELECT '55P03 lock timeout' FROM mt_no_such_table;\n")
+        try:
+            r = self.run_migrate()
+        finally:
+            (self.init / "60-bad.sql").unlink()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("拿锁超时", r.stderr)
+        self.assertIn("60-bad.sql 失败", r.stderr)
+        self.assertNotIn("60-bad.sql", self.ledger())
+        # 失败前的文件照常跳过，之后的没跑到
+        self.assertNotIn("99q-lock.sql 内容有变", r.stdout)
+
+    def test_7_llm_enabled_runs_and_registers_98(self):
+        (self.tmp / ".env").write_text("COMPOSE_PROFILES=sim,llm-relay\n")
+        try:
+            r = self.run_migrate()
+        finally:
+            (self.tmp / ".env").write_text("COMPOSE_PROFILES=sim,lab-sim\n")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("98", self.log())
+        self.assertEqual(self.ledger()["98-llm.sql"], (self.sha("98-llm.sql"), 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
