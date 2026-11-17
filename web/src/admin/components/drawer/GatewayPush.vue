@@ -84,7 +84,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
 </script>
 
 <template>
-  <section v-if="!hidden" class="flex flex-col gap-3" data-testid="gw-push">
+  <section v-if="!hidden" class="flex flex-col gap-3" :aria-busy="busy || undefined" data-testid="gw-push">
     <h3 class="text-sm font-medium">配置下发</h3>
     <p v-if="off" class="rounded-md border border-dashed p-3 text-sm text-muted-foreground" data-testid="gw-push-off">配置下发未开启（服务端 CONFIG_PUSH=0），网关继续使用本机配置。</p>
     <p v-else-if="err" role="alert" class="text-sm text-destructive">{{ err }} <button type="button" class="underline" @click="load">重试</button></p>
