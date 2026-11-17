@@ -149,7 +149,8 @@ def apply_overrides(content: dict, ov: dict) -> dict:
 
 def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str, int]:
     """点表内容（已套实例覆盖）→ {测点 key: 预期周期秒}。与网关同口径：pointmap.Device.interval（测点显式 expected_interval_s
-    > 所在 poll 的 interval_s > 模板 interval_s），再不小于网关 poll_interval_s（collector 按网关周期的整数倍跑拍，poll 缺省 = 网关周期）。
+    > 所在 poll 的 interval_s > 模板 interval_s）；poll / 模板周期再按 collector 的拍量化：max(1, round(周期 / 网关 poll_interval_s)) × 网关周期
+    （poll 缺省 = 网关周期）；测点显式值不小于网关周期。
     point.expected_interval_s 是整数列，向上取整、至少 1。点表解析不了返回空（不改库）。"""
     if not content or not content.get("points"):
         return {}
@@ -159,7 +160,10 @@ def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str,
         return {}
     dev = pointmap.Device(id="_", bus="", unit_id=0, template=t)
     base = float(base_s or 1)
-    return {k: max(1, math.ceil(max(dev.interval(p), base) - 1e-9)) for k, p in t.points.items()}
+    def eff(p) -> float:
+        iv = dev.interval(p)
+        return max(iv, base) if p.expected_interval_s else max(1, round(iv / base)) * base
+    return {k: max(1, math.ceil(eff(p) - 1e-9)) for k, p in t.points.items()}
 
 
 def sync_point_intervals(c, device_id: int | None = None) -> int:

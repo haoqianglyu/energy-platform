@@ -651,7 +651,8 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                     dropped = sorted(set(ov.get("points") or {}) - set(pts))
                     if "points" in ov:
                         ov["points"] = pts
-                    c.execute("UPDATE device SET model_id = %s, profile_id = %s, overrides = %s WHERE id = %s", (a[1], prof_id, Jsonb(ov), device_id))
+                    c.execute("UPDATE device SET model_id = %s, model = (SELECT model_no FROM device_model WHERE id = %s), profile_id = %s, overrides = %s "
+                              "WHERE id = %s", (a[1], a[1], prof_id, Jsonb(ov), device_id))   # 型号文字跟着换（台账优先显示它）
                     _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
                 if old:
                     to = "scrapped" if old[1] == "customer" and body.old_to == "scrapped" else "repair"

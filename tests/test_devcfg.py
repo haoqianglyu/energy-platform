@@ -97,6 +97,8 @@ class DevcfgPureTest(unittest.TestCase):
                         {"key": "e", "addr": 100, "type": "float32"}, {"key": "x", "addr": 200, "type": "float32"}]}
         self.assertEqual(siteconf.point_intervals(c), {"p": 5, "i": 5, "e": 60, "x": 1})
         self.assertEqual(siteconf.point_intervals(c, 10), {"p": 10, "i": 10, "e": 60, "x": 10})   # 网关周期 10 s：不会更快
+        c90 = {**c, "polls": [*c["polls"][:1], {"fc": 3, "start": 100, "count": 2, "interval_s": 90}, c["polls"][2]]}
+        self.assertEqual(siteconf.point_intervals(c90, 60)["e"], 120)   # 与 collector 同：round(90 / 60) = 2 拍
         ov = siteconf.apply_overrides(c, {"points": {"p": {"interval_s": 30}}})
         self.assertEqual(siteconf.point_intervals(ov)["p"], 30)
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 3})
