@@ -1,8 +1,14 @@
 // 列表抽屉（开发计划「决定」第 8 条）：地址栏 ?open=<id> 是唯一真源，可分享；从无到有 push、换行 replace，所以浏览器后退一次就关闭。
-// 非模态：开着时点别的行直接换内容；↑↓ 换上一行 / 下一行（窄屏全屏时不支持），Esc 关闭。其它弹层（确认框、编辑抽屉、菜单）开着时不抢键。
+// 非模态：开着时点别的行直接换内容（点同一行保持）；↑↓ 换上一行 / 下一行（窄屏全屏时不支持），Esc 关闭。其它弹层（确认框、编辑抽屉、菜单）开着时不抢键。
+// 点抽屉外的空白处收起（fable）：按下和松开都在空白处才算；按钮 / 链接 / 输入框 / 行 / 弹层不算，有弹层开着、拖选了文字、抽屉里有请求在提交（aria-busy）时都不关；窄屏全屏时不适用。
 import { computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
+
+// 弹层（reka-ui 都 Teleport 到 body）和可交互元素：点到它们不算「空白处」
+const POP = '[data-reka-popper-content-wrapper],[role=dialog],[role=alertdialog],[role=menu],[role=listbox],[data-sonner-toaster]'
+const POP_OPEN = '[role=dialog][data-state=open],[role=alertdialog][data-state=open],[role=menu][data-state=open],[role=listbox],[data-reka-popper-content-wrapper]'
+const SKIP = `[data-testid=list-drawer],[data-open-id],a,button,input,select,textarea,label,summary,[contenteditable],[role=button],[role=link],[role=tab],[role=checkbox],[role=radio],[role=switch],[role=option],[role=combobox],[role=menuitem],${POP}`
 
 /** list：当前可见顺序（筛选后）；all：按 id 找对象的全集；page / size：分页列表跟着翻到当前行 */
 export function useListDrawer(list, { all, page, size } = {}) {
@@ -45,8 +51,21 @@ export function useListDrawer(list, { all, page, size } = {}) {
     if (e.key === 'Escape') { e.preventDefault(); close() }
     else if (!narrow.value && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); step(e.key === 'ArrowDown' ? 1 : -1) }
   }
-  onMounted(() => window.addEventListener('keydown', onKey))
-  onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+  // 点外面收起：pointerdown 记起点，click 再判一次，两次都在空白处才关；抽屉里的输入不是持久草稿，直接关不提示（fable）
+  let downOut = false
+  const outside = (t) => t instanceof Element && t.isConnected && !t.closest(SKIP)
+  const popOpen = () => !!document.querySelector(POP_OPEN)
+  const blocked = () => !current.value || narrow.value || popOpen()
+  function onDown(e) { downOut = !e.button && !blocked() && outside(e.target) }
+  function onClick(e) {
+    const ok = downOut; downOut = false
+    if (!ok || e.button || e.defaultPrevented || blocked() || !outside(e.target)) return
+    if (String(window.getSelection?.() || '')) return
+    if (document.querySelector('[data-testid=list-drawer] [aria-busy=true]')) return
+    close()
+  }
+  onMounted(() => { window.addEventListener('keydown', onKey); document.addEventListener('pointerdown', onDown, true); document.addEventListener('click', onClick) })
+  onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('click', onClick) })
   const isOpen = (x) => String(x.id) === openId.value
   /** 行上的属性：高亮、定位、键盘可达 */
   const rowAttrs = (x) => ({ 'data-state': isOpen(x) ? 'selected' : undefined, 'data-open-id': x.id, 'aria-current': isOpen(x) ? 'true' : undefined, tabindex: 0,
