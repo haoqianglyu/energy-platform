@@ -316,7 +316,10 @@ if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Asia/Shanghai ]; t
   timedatectl set-timezone Asia/Shanghai && say "时区设为 Asia/Shanghai"
 fi
 # config.yaml 的 ntp_servers（可选，本机配置）：有就只用它们；没有 = 保持原来的缺省（阿里云 / 腾讯）
-NTP_LIST=$(cfgpy ntp "$ETC/config.yaml") || { warn "config.yaml 的 ntp_servers 格式不对，按缺省对时服务器"; NTP_LIST=""; }
+[ -n "$PY" ] || pick_py
+NTP_SRC=$ETC/config.yaml   # 开通包装机：config.yaml 还没落盘，先看包里的（包里没写再看现有的）
+if [ -n "$BUNDLE" ] && [ -n "$(cfgpy ntp "$BUNDLE/config.yaml" 2>/dev/null)" ]; then NTP_SRC=$BUNDLE/config.yaml; fi
+NTP_LIST=$(cfgpy ntp "$NTP_SRC") || { warn "config.yaml 的 ntp_servers 格式不对，按缺省对时服务器"; NTP_LIST=""; }
 NTP_LIST=$(echo $NTP_LIST)   # 一行一个 → 空格分隔
 if systemctl list-unit-files chrony.service >/dev/null 2>&1 && systemctl is-enabled chrony >/dev/null 2>&1; then
   mkdir -p /etc/chrony/sources.d

@@ -71,6 +71,12 @@ CREATE OR REPLACE FUNCTION check_gateway_hw_serial(p_gateway_id text) RETURNS te
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE hw text; other text;
 BEGIN
+    -- 先收拾全局：已不再撞号（对方离线 / 换了序列号 / 自己离线）的旧告警一律结束
+    UPDATE alarm a SET ended_at = now(), updated_at = now()
+    WHERE a.rule = 'gateway_hw_serial_dup' AND a.ended_at IS NULL AND NOT EXISTS (
+        SELECT 1 FROM gateway_config_state s1 JOIN gateway_config_state s2
+          ON s2.hw_serial = s1.hw_serial AND s2.gateway_id <> s1.gateway_id AND s2.online
+        WHERE s1.gateway_id = a.subject AND s1.online AND s1.hw_serial <> 'unknown');
     SELECT hw_serial INTO hw FROM gateway_config_state WHERE gateway_id = p_gateway_id AND online;
     IF hw IS NOT NULL AND hw <> 'unknown' THEN
         SELECT string_agg(gateway_id, ', ' ORDER BY gateway_id) INTO other FROM gateway_config_state

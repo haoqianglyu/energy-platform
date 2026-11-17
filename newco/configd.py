@@ -400,13 +400,13 @@ class Engine:
                 self._q("UPDATE gateway SET caps = %s WHERE id = %s", Jsonb({x: True for x in caps}), gw)
             else:   # 在线却不报 caps（local 模式 / 旧程序）：清掉旧能力，cloud → local 后不再允许下发（第 12 段审查）
                 self._q("UPDATE gateway SET caps = %s WHERE id = %s AND caps IS DISTINCT FROM %s", Jsonb({}), gw, Jsonb({}))
-            if hw:   # 两台在线网关报同一个 hw_serial（克隆镜像）→ 平台告警；不撞了自动结束
-                other = self._q("SELECT check_gateway_hw_serial(%s)", gw).fetchone()[0]
-                if other:
-                    log.warning("configd: %s 与 %s 的 hw_serial 相同（%s）", gw, other, hw)
         else:
             self._q("INSERT INTO gateway_config_state (gateway_id, online, seen_at) VALUES (%s, false, %s) "
                     "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)
+        # 两台在线网关报同一个 hw_serial（克隆镜像）→ 平台告警；上线 / 离线都复查，不撞了（含对方）自动结束
+        other = self._q("SELECT check_gateway_hw_serial(%s)", gw).fetchone()[0]
+        if other:
+            log.warning("configd: %s 与 %s 的 hw_serial 相同（%s）", gw, other, hw)
 
     def on_ack(self, gw: str, b: dict):
         st, seq = b.get("status"), _seq(b.get("seq"))
@@ -487,9 +487,12 @@ class ConnLog:
         return [x for x in (parse_conn_line(b.decode("utf-8", "replace")) for b in lines) if x]
 
 
-def record_ips(c, events) -> None:
-    for at, ip, user in events:
+def record_ips(c, pending: list) -> None:
+    """逐条入库，成功一条才从 pending 去掉一条；库错误时剩下的留到下一轮重试（不丢连接记录）。"""
+    while pending:
+        at, ip, user = pending[0]
         r = c.execute("SELECT record_gateway_ip(%s, %s, %s)", (user, ip, at)).fetchone()[0]
+        pending.pop(0)
         if r in ("first", "new_ip", "new_ip_quiet"):
             log.info("configd: 网关 %s 来源 IP %s（%s）", user, ip, r)
 
@@ -583,9 +586,11 @@ def _run() -> int:
     link = _Link(inbox)
     eng = Engine(c, link.publish, signer)
     last_rec = 0.0
-    conn_log = ConnLog(os.environ.get("MQTT_CONN_LOG", "/mosquitto-log/mosquitto.log"))
+    conn_log, conn_pending = ConnLog(os.environ.get("MQTT_CONN_LOG", "/mosquitto-log/mosquitto.log")), []
     while True:
-        _safe(c, record_ips, c, conn_log.poll())
+        if len(conn_pending) < 20000:   # 库一直写不进时不无限读文件
+            conn_pending.extend(conn_log.poll())
+        _safe(c, record_ips, c, conn_pending)
         deadline = time.monotonic() + 5
         while (left := deadline - time.monotonic()) > 0:
             try:
