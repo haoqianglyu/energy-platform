@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
   ro?.disconnect()
   cP?.dispose(); cW?.dispose(); cP = cW = null
 })
-watch(rng, () => { gen++; dataP = []; dataW = []; loadAll().catch((e) => console.warn('[trend]', e.message)) }, { deep: true })
+watch(rng, () => { gen++; dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) }, { deep: true })
 // 切站：清空曲线，整段重拉
 watch(stationId, () => { dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) })
 watch(theme, () => nextTick(renderFull))
