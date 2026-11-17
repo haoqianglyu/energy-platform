@@ -243,6 +243,8 @@ class ConfigdDbTest(unittest.TestCase):
         return f"v1/{self.tenant}/{self.code}/{gid}/{kind}"
 
     def status(self, gid, online=True, **kw):
+        if online:
+            kw.setdefault("caps", ["config.v1"])
         self.eng.handle(self.topic(gid, "status"), json.dumps({"status": "online" if online else "offline", **kw}).encode())
 
     def ack(self, gid, seq, st, **kw):
@@ -345,6 +347,12 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(len({p for t, p in self.broker.log if t == self.topic(gid) and p}), 1)   # 重发同一字节
         self.assertIsNotNone(self.q("SELECT id FROM alarm WHERE rule = 'config_push_failed' AND subject = %s AND ended_at IS NULL", gid))
         self.assertIsNone(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0])
+
+    def test_online_without_caps_clears_caps(self):
+        gid = self.gw()
+        self.status(gid, caps=None)                  # cloud → local：在线但不报 caps
+        self.assertEqual(self.q("SELECT caps FROM gateway WHERE id = %s", gid)[0], {})
+        self.assertNotIn(self.push(gid).status_code, (200, 201))
 
     def test_rolled_back_after_applied(self):
         """第 12 段：网关切换后观察窗内自动回滚，rolled_back 晚于 applied 到达 → 任务改 failed、期望版本指回上一版。"""

@@ -219,7 +219,7 @@ class Uplink:
             info.wait_for_publish(5)
             return info.is_published()
         except (RuntimeError, ValueError, AttributeError):
-            return True
+            return False
 
     # ---------------------------------------------------------------- MQTT
     def _make_client(self) -> mqtt.Client:
@@ -406,8 +406,9 @@ def run(cfg: dict) -> None:
     up.start()
     stop = threading.Event()
     if gc:
-        locks = {w.bus_id: w.lock for w in workers}
-        gc.bus_lock = lambda bid: locks.get(bid) or threading.Lock()
+        locks = {gwconfig.endpoint(site.buses[w.bus_id]): w.lock for w in workers if w.bus_id in site.buses}
+        spare = threading.Lock()
+        gc.bus_lock = lambda ep: locks.get(ep, spare)
         threading.Thread(target=gc.loop, args=(stop, up.connected, up.publish_ack, stop.set), name="gwconfig",
                          daemon=True).start()
 
@@ -442,7 +443,7 @@ def cmd_status(cfg: dict) -> None:
 
 def cmd_check(cfg: dict) -> int:
     """试连云端：TLS 握手 + 账号密码，不发任何数据。"""
-    site = build_site(cfg) if cfg["config_source"] == "local" else (gwconfig.Runtime(cfg, VERSION).site or placeholder_site(cfg))
+    site = build_site(cfg) if cfg["config_source"] == "local" else (gwconfig.peek(cfg, VERSION) or placeholder_site(cfg))
     m = cfg["mqtt"]
     print(f"gateway {cfg['gateway_id']} site {site.gateway['site']} driver {cfg['driver']} source {cfg['config_source']} cfg {site.cfg_version}")
     print(f"buses: { {k: (v.get('driver'), v.get('link'), v.get('host') or v.get('port')) for k, v in site.buses.items()} }")

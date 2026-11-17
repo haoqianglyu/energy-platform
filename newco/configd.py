@@ -362,9 +362,11 @@ class Engine:
                     "running_cfg_version = EXCLUDED.running_cfg_version, hw_serial = coalesce(EXCLUDED.hw_serial, gateway_config_state.hw_serial), "
                     "seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, now)
             caps = b.get("caps")
+            from psycopg.types.json import Jsonb
             if isinstance(caps, list) and len(caps) <= 32 and all(isinstance(x, str) and CAP_RE.match(x) for x in caps):
-                from psycopg.types.json import Jsonb
                 self._q("UPDATE gateway SET caps = %s WHERE id = %s", Jsonb({x: True for x in caps}), gw)
+            else:   # 在线却不报 caps（local 模式 / 旧程序）：清掉旧能力，cloud → local 后不再允许下发（第 12 段审查）
+                self._q("UPDATE gateway SET caps = %s WHERE id = %s AND caps IS DISTINCT FROM %s", Jsonb({}), gw, Jsonb({}))
         else:
             self._q("INSERT INTO gateway_config_state (gateway_id, online, seen_at) VALUES (%s, false, %s) "
                     "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)

@@ -45,7 +45,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 FREE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-SECRET_RE = re.compile(r"(password|passwd|secret|token|apikey|api_key)$")   # 配置包里不放密钥，只放 *_env 引用名
+SECRET_RE = re.compile(r"(password|passwd|secret|token|apikey|api_key|private_key|privkey|credential|credentials)$")   # 配置包里不放密钥，只放 *_env 引用名
 DEV_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9._/-]{1,64}$")
 VERSION_RE = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
 
@@ -80,7 +80,7 @@ def _loads(s):
 
 
 def parse_version(s) -> tuple[int, ...]:
-    if not isinstance(s, str) or not VERSION_RE.match(s):
+    if not isinstance(s, str) or not VERSION_RE.fullmatch(s):
         raise Rejected("version", f"版本号格式不对：{str(s)[:40]!r}")
     return tuple(int(x) for x in s.split("."))
 
@@ -135,8 +135,8 @@ def verify_envelope(message: str | bytes, public_b64: str, gateway: str) -> dict
         raise Rejected("wrong_gateway", "目标网关不是本机")
     if not _seq(p["seq"]):
         raise Rejected("bad_payload", "seq 不合规")
-    if not (isinstance(p["cfg_version"], str) and VER_RE.match(p["cfg_version"])
-            and isinstance(p["sha256"], str) and SHA_RE.match(p["sha256"])
+    if not (isinstance(p["cfg_version"], str) and VER_RE.fullmatch(p["cfg_version"])
+            and isinstance(p["sha256"], str) and SHA_RE.fullmatch(p["sha256"])
             and isinstance(p["issued_at"], str) and len(p["issued_at"]) <= 40 and isinstance(p["config"], dict)):
         raise Rejected("bad_payload", "payload 字段类型不对")
     parse_version(p["min_gateway_version"])
@@ -155,7 +155,7 @@ def _num(lo, hi):
 
 
 def _str(n=200, rx=None):
-    return lambda v: isinstance(v, str) and len(v) <= n and (rx is None or bool(rx.match(v)))
+    return lambda v: isinstance(v, str) and len(v) <= n and (rx is None or bool(rx.fullmatch(v)))
 
 
 def _enum(*xs):
@@ -187,7 +187,7 @@ def _bool(v):
 
 
 def _port(v):
-    return _int(1, 65535)(v) or _str(64, DEV_PATH_RE)(v)
+    return _int(1, 65535)(v) or (_str(64, DEV_PATH_RE)(v) and ".." not in v)
 
 
 def _obj(errs, path, d, known: dict, required=(), free=False) -> bool:
@@ -202,7 +202,7 @@ def _obj(errs, path, d, known: dict, required=(), free=False) -> bool:
         if chk is not None:
             if not chk(v):
                 errs.append(f"{path}.{k} 取值不合规")
-        elif free and isinstance(k, str) and FREE_KEY_RE.match(k) and not SECRET_RE.search(k):
+        elif free and isinstance(k, str) and FREE_KEY_RE.fullmatch(k) and not SECRET_RE.search(k):
             if not _free_val(v):
                 errs.append(f"{path}.{k} 只能是标量或扁平标量列表")
         else:
@@ -216,7 +216,8 @@ def _bounded(v, depth=0, budget=None) -> bool:
     if budget[0] < 0 or depth > 6:
         return False
     if isinstance(v, dict):
-        return all(isinstance(k, str) and len(k) <= 64 and _bounded(x, depth + 1, budget) for k, x in v.items())
+        return all(isinstance(k, str) and FREE_KEY_RE.fullmatch(k) and not SECRET_RE.search(k) and _bounded(x, depth + 1, budget)
+                   for k, x in v.items())
     if isinstance(v, list):
         return all(_bounded(x, depth + 1, budget) for x in v)
     return _scalar(v)
@@ -236,11 +237,16 @@ BUS = {"id": _str(64, ID_RE), "driver": _enum(*DRIVERS), "transport": _enum("tcp
        "client_id": _str(64), "topic": _str(200)}
 DEVICE = {"id": _str(64, ID_RE), "bus": _str(64, ID_RE), "template": _str(128), "unit_id": _int(0, 247),
           "dev_eui": _str(16, re.compile(r"^[0-9A-Fa-f]{16}$")), "host": _str(253), "port": _int(1, 65535),
-          "token_env": _str(64, ENV_RE), "byte_order": _bo}
+          "token_env": _str(64, ENV_RE), "byte_order": _bo,
+          # 云端 siteconf 平铺进设备的展示 / 接线参数（白名单，暂定，按 Fable / Codex 第 1 轮）
+          "name": _str(200), "rssi0": _num(-200, 50), "siid": _int(0, 1000), "piid": _int(0, 1000), "note": _str(500)}
+ALARM = {"code": _str(64), "key": _str(64), "type": _str(32), "op": _str(8), "threshold": _num(-1e12, 1e12),
+         "bounds": _pair, "level": _str(32), "name": _str(200), "duration_s": _num(0, 86400 * 7), "enabled": _bool,
+         "hysteresis": _num(0, 1e12), "unit": _str(32), "note": _str(500)}
 TEMPLATE = {"points": lambda v: isinstance(v, list) and 1 <= len(v) <= 512, "polls": lambda v: isinstance(v, list) and len(v) <= 64,
             "transport": _enum("modbus", "lorawan", "miot"), "byte_order": _bo, "interval_s": _num(0.1, 86400),
             "manual": _str(500), "decoder": _str(64, FREE_KEY_RE), "verify": _bool, "report_interval_s": _num(1, 86400),
-            "alarms": lambda v: isinstance(v, list) and len(v) <= 64,
+            "alarms": lambda v: isinstance(v, list) and len(v) <= 64, "params": lambda v: isinstance(v, dict) and len(v) <= 64,
             **{k: _str(200) for k in ("brand", "model", "type", "category", "variant", "variant_name", "model_name")}}
 POLL = {"fc": lambda v: type(v) is int and v in (3, 4), "start": _int(0, 65535), "count": _int(1, 125),
         "interval_s": _num(0.1, 86400)}
@@ -266,26 +272,30 @@ def check_config(c: dict, identity: dict) -> list[str]:
                 errs.append(f"gateway.{k} 与本机不一致")
     bus_ids = set()
     for i, b in enumerate(c["buses"]):
-        if _obj(errs, f"buses[{i}]", b, BUS, required=("id", "driver"), free=True):
+        if _obj(errs, f"buses[{i}]", b, BUS, required=("id", "driver")):
             if b.get("id") in bus_ids:
                 errs.append(f"总线 {b.get('id')} 重复")
             bus_ids.add(b.get("id"))
     for name, t in c["templates"].items():
         p = f"templates[{str(name)[:40]}]"
-        if not _obj(errs, p, t, TEMPLATE, required=("points",), free=True):
+        if not _obj(errs, p, t, TEMPLATE, required=("points",)) or errs:
             continue
+        if t.get("params") is not None:
+            _obj(errs, f"{p}.params", t["params"], {}, free=True)   # 点表实例参数默认值：扁平标量，键名受限、不能像密钥
         for j, al in enumerate(t.get("alarms") or []):
-            _obj(errs, f"{p}.alarms[{j}]", al, {}, free=True)
+            _obj(errs, f"{p}.alarms[{j}]", al, ALARM)
         for j, pl in enumerate(t.get("polls") or []):
             _obj(errs, f"{p}.polls[{j}]", pl, POLL, required=("fc", "start", "count"))
         for j, pt in enumerate(t.get("points") or []):
             if _obj(errs, f"{p}.points[{j}]", pt, POINT, required=("key",)) and pt.get("convert") is not None:
                 _obj(errs, f"{p}.points[{j}].convert", pt["convert"], CONVERT, required=("kind", "raw_div", "in", "out"))
+    if errs:
+        return errs[:50]
     for k, v in (c.get("profiles") or {}).items():
         _obj(errs, f"profiles[{str(k)[:40]}]", v, PROFILE, required=("profile_id",))
     dev_ids = set()
     for i, d in enumerate(c["devices"]):
-        if _obj(errs, f"devices[{i}]", d, DEVICE, required=("id", "bus", "template"), free=True):
+        if _obj(errs, f"devices[{i}]", d, DEVICE, required=("id", "bus", "template")) and not errs:
             if d.get("bus") not in bus_ids:
                 errs.append(f"设备 {d.get('id')} 的总线 {d.get('bus')} 不存在")
             if d.get("template") not in c["templates"]:
@@ -297,7 +307,10 @@ def check_config(c: dict, identity: dict) -> list[str]:
 
 
 def build(config: dict, cfg_version: str, identity: dict, version: str) -> pointmap.Site:
-    errs = check_config(config, identity)
+    try:
+        errs = check_config(config, identity)
+    except Exception as e:   # noqa: BLE001  形状怪异（不可哈希的 id 等）一律算结构错误
+        errs = [f"结构错误：{type(e).__name__}"]
     if errs:
         raise Rejected("schema", "；".join(errs)[:1000])
     if "min_gateway_version" in config and not version_ok(config["min_gateway_version"], version):
@@ -309,16 +322,23 @@ def build(config: dict, cfg_version: str, identity: dict, version: str) -> point
 
 
 # ---------------------------------------------------------------- 试读
-def _sig(site, d) -> str:
-    return canonical({"dev": asdict(d), "bus": site.buses.get(d.bus)}) if d else ""
+def _sig(site, d, raw: dict) -> str:
+    return json.dumps({"dev": asdict(d), "bus": site.buses.get(d.bus), "tpl": raw.get(d.template.name)}, sort_keys=True, default=str)
 
 
-def changed_devices(old, new) -> list:
-    """新增，或自身 / 所用点表 / 所在总线有变的设备。"""
+def changed_devices(old, new, old_raw: dict | None = None, new_raw: dict | None = None) -> list:
+    """新增，或自身 / 所用点表（含 range 等原始字段）/ 所在总线有变的设备。"""
     if old is None:
         return list(new.devices)
-    od = {d.id: _sig(old, d) for d in old.devices}
-    return [d for d in new.devices if od.get(d.id) != _sig(new, d)]
+    od = {d.id: _sig(old, d, old_raw or {}) for d in old.devices}
+    return [d for d in new.devices if od.get(d.id) != _sig(new, d, new_raw or {})]
+
+
+def endpoint(bus: dict) -> str:
+    """物理端点：串口按设备路径，其余按 host:port。试读按它取锁，总线改名 / 换口也锁得住同一条物理总线。"""
+    if bus.get("driver") == "modbus_rtu" and bus.get("link", "serial") == "serial":
+        return f"serial:{bus.get('port')}"
+    return f"net:{bus.get('host')}:{bus.get('port')}"
 
 
 def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=None) -> tuple[list[str], list[dict]]:
@@ -330,10 +350,18 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
     for bid, devs in by_bus.items():
         bus = site.buses[bid]
         cls = DRIVERS.get(bus.get("driver") or "")
-        if cls is None or issubclass(cls, PushDriver):
+        if cls is None:
+            errs.append(f"总线 {bid} 驱动未知")
+            continue
+        if issubclass(cls, PushDriver):   # 推送型无法主动读：只构造驱动做静态检查（不连接）
+            try:
+                cls(bus, devs)
+            except Exception as e:   # noqa: BLE001
+                errs.append(f"总线 {bid} 配置不可用：{str(e)[:100]}")
+                continue
             checks += [{"device": d.id, "trial": "skipped"} for d in devs]
             continue
-        with (bus_lock(bid) if bus_lock else nullcontext()):
+        with (bus_lock(endpoint(bus)) if bus_lock else nullcontext()):
             try:
                 drv = (factory or (lambda c, b: c(b)))(cls, bus)
                 drv.open()
@@ -349,6 +377,10 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                             rs = drv.read(d, pl)
                         except DriverError as e:
                             errs.append(f"设备 {d.id} 不应答：{str(e)[:100]}")
+                            ok = False
+                            break
+                        except Exception as e:   # noqa: BLE001  点表 / 总线不匹配之类
+                            errs.append(f"设备 {d.id} 试读出错：{type(e).__name__}: {str(e)[:100]}")
                             ok = False
                             break
                         if rs and all(r.q == pointmap.BAD_COMM for r in rs):
@@ -404,7 +436,7 @@ class Store:
 
     def load_state(self) -> dict:
         st = {"watermark": 0, "current_seq": 0, "prev_seq": 0, "outcomes": {}, "pending_ack": None, "watch": None,
-              "switching": None}
+              "switching": None, "rolling_back": None}
         try:
             st.update(json.loads(self.state_path.read_text()))
         except (OSError, ValueError):
@@ -412,8 +444,8 @@ class Store:
         return st
 
     def save_state(self, st: dict) -> None:
-        outs = st["outcomes"]
-        for k in sorted(outs, key=int)[:-20]:
+        outs, keep = st["outcomes"], {str(st.get("current_seq")), str(st.get("prev_seq"))}
+        for k in [k for k in sorted(outs, key=int) if k not in keep][:-20]:
             del outs[k]
         self._write(self.state_path, json.dumps(st, ensure_ascii=False, sort_keys=True).encode())
 
@@ -492,13 +524,13 @@ def hw_serial() -> str:
         for line in Path("/proc/cpuinfo").read_text().splitlines():
             if line.lower().startswith("serial"):
                 s = line.split(":", 1)[1].strip().lower()
-                if s and set(s) != {"0"} and re.match(r"^[0-9a-f]{1,32}$", s):
+                if s and set(s) != {"0"} and re.fullmatch(r"^[0-9a-f]{1,32}$", s):
                     return f"rpi:{s}"
     except OSError:
         pass
     try:
         mid = Path("/etc/machine-id").read_text().strip()[:16]
-        if re.match(r"^[0-9a-f]{16}$", mid):
+        if re.fullmatch(r"^[0-9a-f]{16}$", mid):
             return f"mid:{mid}"
     except OSError:
         pass
@@ -532,6 +564,11 @@ class Applier:
                 st["pending_ack"] = self.ack(sw["seq"], sw["cfg_version"], "rejected", "切换中断（断电 / 崩溃），保持旧配置")
                 st["switching"] = None
                 self.store.save_state(st)
+        rb = st.get("rolling_back")
+        if rb:   # 回滚中途断电：补完软链接和状态
+            if self.store.linked_seq() != rb["prev"]:
+                self.store.link(rb["prev"])
+            self._finish_rollback(rb)
         if st.get("watch"):
             st["watch"]["restarts"] = st["watch"].get("restarts", 0) + 1
             self.store.save_state(st)
@@ -539,7 +576,7 @@ class Applier:
     def _finish_switch(self, sw: dict) -> None:
         st = self.state
         st.update(current_seq=sw["seq"], prev_seq=sw["prev"], switching=None,
-                  watch={"seq": sw["seq"], "baseline": sw.get("baseline"), "elapsed_s": 0.0, "restarts": 0}
+                  watch={"seq": sw["seq"], "baseline": sw.get("baseline"), "elapsed_s": 0.0, "restarts": -1}
                   if sw["prev"] else None)
         st["outcomes"][str(sw["seq"])] = {"sha256": sw["sha256"], "status": "applied"}
         st["pending_ack"] = self.ack(sw["seq"], sw["cfg_version"], "applied", "", sw.get("checks"))
@@ -563,16 +600,10 @@ class Applier:
     # --- 收到配置 ---
     def handle(self, message: bytes) -> tuple[list[dict], bool]:
         try:
-            unverified = json.loads(json.loads(message).get("payload", "{}"))
-            useq, uver = _seq(unverified.get("seq")), unverified.get("cfg_version")
-        except Exception:   # noqa: BLE001
-            useq, uver = None, None
-        uver = uver if isinstance(uver, str) and VER_RE.match(uver) else None
-        try:
             p = verify_envelope(message, self.pub, self.gw)
-        except Rejected as e:
+        except Rejected as e:   # 未验签的 seq 不可信：回执不带 seq，云端只记日志、不据此改任务
             log.warning("配置包拒收（%s）：%s", e.reason, e)
-            return [self.ack(useq, uver, "rejected", f"{e.reason}: {e}")], False
+            return [self.ack(None, None, "rejected", f"{e.reason}: {e}")], False
         st, seq, ver = self.state, p["seq"], p["cfg_version"]
         seen = st["outcomes"].get(str(seq))
         if seen is not None:
@@ -596,18 +627,27 @@ class Applier:
         except Rejected as e:
             return reject(f"{e.reason}: {e}")
         acks = [self.ack(seq, ver, "received")]
-        errs, checks = trial_read(site, p["config"]["templates"], changed_devices(self.site, site), self.bus_lock, self.factory)
+        new_raw = p["config"]["templates"]
+        old_raw = (getattr(self, "raw", None) or {}).get("config", {}).get("templates", {})
+        try:
+            errs, checks = trial_read(site, new_raw, changed_devices(self.site, site, old_raw, new_raw), self.bus_lock, self.factory)
+        except Exception as e:   # noqa: BLE001
+            errs, checks = [f"试读出错：{type(e).__name__}"], []
         if errs:
             r, _ = reject("trial: " + "；".join(errs)[:480], checks)
             return acks + r, False
         base, n = self.watch.recent() if self.watch else (None, 0)
         sw = {"seq": seq, "prev": st["current_seq"], "sha256": p["sha256"], "cfg_version": ver, "checks": checks,
               "baseline": base if base is not None and n >= WATCH_MIN_N and base >= BASELINE_MIN else None}
-        self.store.write_seq(seq, message.decode() if isinstance(message, bytes) else message)
-        st["watermark"], st["switching"] = seq, sw
-        self.store.save_state(st)
-        self.store.link(seq)
-        self._finish_switch(sw)
+        try:
+            self.store.write_seq(seq, message.decode() if isinstance(message, bytes) else message)
+            st["watermark"], st["switching"] = seq, sw
+            self.store.save_state(st)
+            self.store.link(seq)
+            self._finish_switch(sw)
+        except Exception:   # noqa: BLE001  切换开始后出错：不在本进程里猜状态，重启由 recover() 按磁盘收尾
+            log.exception("配置 seq=%s 落盘 / 切换出错，重启收尾", seq)
+            return acks, True
         log.info("配置 seq=%s cfg=%s 已落盘，退出由 systemd 拉起切换", seq, ver)
         return acks, True
 
@@ -634,21 +674,44 @@ class Applier:
         return [], False
 
     def rollback(self, reason: str) -> tuple[list[dict], bool]:
+        """先落回滚意图，再换软链接，再补状态；任一步断电，recover() 按意图收尾。"""
         st = self.state
-        seq, prev = st["current_seq"], st["prev_seq"]
-        ver = getattr(self, "raw", {}).get("cfg_version")
-        self.store.link(prev)
-        st["outcomes"][str(seq)] = {**st["outcomes"].get(str(seq), {"sha256": ""}), "status": "rolled_back",
-                                    "reason": reason[:500]}
-        st.update(current_seq=prev, prev_seq=0, watch=None)   # 回滚后的那一版不再开观察窗，不连环回滚
-        st["pending_ack"] = self.ack(seq, ver, "rolled_back", reason)
-        self.store.save_state(st)
-        log.error("配置 seq=%s 自动回滚到 seq=%s：%s", seq, prev, reason)
+        rb = {"seq": st["current_seq"], "prev": st["prev_seq"], "reason": reason[:500],
+              "cfg_version": (getattr(self, "raw", None) or {}).get("cfg_version")}
+        try:
+            st["rolling_back"] = rb
+            self.store.save_state(st)
+            self.store.link(rb["prev"])
+            self._finish_rollback(rb)
+        except Exception:   # noqa: BLE001
+            log.exception("回滚出错，重启收尾")
+            return [], True
+        log.error("配置 seq=%s 自动回滚到 seq=%s：%s", rb["seq"], rb["prev"], reason)
         return [st["pending_ack"]], True
+
+    def _finish_rollback(self, rb: dict) -> None:
+        st = self.state
+        k = str(rb["seq"])
+        st["outcomes"][k] = {**st["outcomes"].get(k, {"sha256": ""}), "status": "rolled_back", "reason": rb["reason"]}
+        st.update(current_seq=rb["prev"], prev_seq=0, watch=None, rolling_back=None)   # 回滚后的那一版不开观察窗，不连环回滚
+        st["pending_ack"] = self.ack(rb["seq"], rb.get("cfg_version"), "rolled_back", rb["reason"])
+        self.store.save_state(st)
 
     def ack_sent(self) -> None:
         self.state["pending_ack"] = None
         self.store.save_state(self.state)
+
+
+def peek(cfg: dict, version: str):
+    """只读加载 current（newco-gw check 用）：不 recover、不写 state.json，不和运行中的服务抢状态文件。"""
+    c = cfg["cloud"]
+    d = Path(c["dir"])
+    try:
+        seq = int(os.readlink(d / "current").removesuffix(".json"))
+        p = verify_envelope((d / f"{seq}.json").read_bytes(), load_public_key(c["public_key_file"]), cfg["gateway_id"])
+        return build(p["config"], p["cfg_version"], {"id": cfg["gateway_id"], "tenant": cfg["tenant"], "site": cfg["site"]}, version)
+    except (Rejected, OSError, ValueError):
+        return None
 
 
 class Runtime:
@@ -663,8 +726,10 @@ class Runtime:
                           watch=self.watch, factory=factory)
         self.ap.recover()
         self.site = self.ap.load_current()
-        if self.site is None and self.ap.state["current_seq"] and self.ap.state.get("prev_seq"):
-            self.ap.rollback("当前配置加载失败")
+        w = self.ap.state.get("watch")
+        if self.ap.state.get("prev_seq") and ((w and w.get("restarts", 0) >= CRASH_MAX) or self.site is None):
+            # 启动阶段就判崩溃循环：新配置让进程在配置线程起来前就崩，也能回滚
+            self.ap.rollback(f"观察窗内重启 {w['restarts']} 次" if w and self.site is not None else "当前配置加载失败")
             self.site = self.ap.load_current()
         self.inbox: queue.Queue = queue.Queue(4)
         self.bus_lock = None

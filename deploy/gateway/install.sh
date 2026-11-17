@@ -272,8 +272,6 @@ if [ "$CONFIG_SOURCE" = cloud ]; then
 fi
 CFG=$ETC/config.yaml
 cat > "$CFG.new" <<EOF
-config_source: $CONFIG_SOURCE           # local = 读 site_config；cloud = 收云端签名配置
-${TENANT:+tenant: $TENANT}
 # 边缘网关配置（install.sh 生成；字段说明见程序包 deploy/gateway/config.example.yaml）
 # 改完：sudo systemctl restart newco-gateway
 gateway_id: $GW_ID
@@ -310,6 +308,8 @@ time:
   mode: auto
   unsynced_hold_max_s: 900
 EOF
+# cloud 才追加（local 生成的文件和以前逐字节相同，升级不触发「配置有变」）
+[ "$CONFIG_SOURCE" = cloud ] && printf 'config_source: cloud              # 收云端签名配置\ntenant: %s\n' "$TENANT" >> "$CFG.new"
 if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 原样用（保留 / --reconfigure 规则同下），site.yaml 没有才装
   cp "$BUNDLE/config.yaml" "$CFG.new"
   if [ ! -f "$ETC/site.yaml" ] || [ "$RECONFIGURE" = 1 ]; then

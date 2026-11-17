@@ -164,6 +164,29 @@ class TrialTest(Base):
         FakeDrv.value = 500.0
         self.assert_rejected(self.msg(5), "不在量程")
 
+    def test_range_only_change_is_reread(self):
+        self.apply_ok(5)
+        c = pack()
+        c["templates"]["meter"]["points"][0]["range"] = [0, 1]
+        self.assert_rejected(self.msg(6, c), "不在量程")
+
+    def test_weird_shapes_rejected_not_raised(self):
+        for mut in (lambda c: c["buses"][0].update(id=[]), lambda c: c["devices"][0].update(bus={}),
+                    lambda c: c["simulator"].update(private_key="x"), lambda c: c["buses"][0].update(foo=1),
+                    lambda c: c["templates"]["meter"].update(foo=1), lambda c: c["devices"][0].update(api_key="x"),
+                    lambda c: c["buses"][0].update(port="/dev/../etc/x"), lambda c: c["buses"][0].update(id="a\n")):
+            c = pack()
+            mut(c)
+            self.assert_rejected(self.msg(self.ap.state["watermark"] + 1, c), "schema")
+
+    def test_lora_static_check(self):
+        c = pack()
+        c["buses"].append({"id": "lora", "driver": "lorawan_ug65", "host": "127.0.0.1", "port": 1883})
+        c["templates"]["th"] = {"transport": "lorawan", "decoder": "milesight_em300",
+                                "points": [{"key": "t", "type": "float32", "unit": "C", "field": "temperature"}]}
+        c["devices"].append({"id": "th1", "bus": "lora", "template": "th"})
+        self.assert_rejected(self.msg(5, c), "dev_eui")
+
     def test_unchanged_devices_not_reread(self):
         self.apply_ok(5)
         FakeDrv.dead = {"m1"}
@@ -185,8 +208,8 @@ class PowerLossTest(Base):
         for step in ("before_link", "before_rename:7.json", "before_rename:state.json"):
             seq = self.ap.state["watermark"] + 1
             ap = self.applier(fault=self.crash_at(step))
-            with self.assertRaises(OSError):
-                ap.handle(self.msg(seq, pack(data_source="field")))
+            _, restart = ap.handle(self.msg(seq, pack(data_source="field")))   # 落盘出错 → 请求重启，由 recover() 收尾
+            self.assertTrue(restart, step)
             self.ap = self.applier()
             self.ap.recover()
             self.assertEqual(self.ap.store.linked_seq(), 5, step)
@@ -224,11 +247,47 @@ class RollbackTest(Base):
         c = pack()
         c["devices"][1]["unit_id"] = 3
         self.ap.handle(self.msg(6, c))
-        for _ in range(3):
+        for _ in range(4):                       # 切换那次重启不算，之后再崩 3 次
             self.ap = self.applier()
             self.ap.recover()
         acks, restart = self.ap.tick()
         self.assertEqual((acks[0]["status"], restart), ("rolled_back", True))
+
+    def test_crash_loop_rolls_back_at_startup(self):
+        self.apply_ok(5)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        kf = self.d.name + ".pub"
+        with open(kf, "w") as f:
+            f.write(self.signer.public_b64)
+        cfg = {"gateway_id": GW, "tenant": "t1", "site": "st-1", "cloud": {"dir": self.d.name, "public_key_file": kf}}
+        for _ in range(3):
+            gwconfig.Runtime(cfg, "0.2.0", factory=factory)
+        rt = gwconfig.Runtime(cfg, "0.2.0", factory=factory)   # 不调 tick：启动时就回滚
+        self.assertEqual(rt.ap.store.linked_seq(), 5)
+        self.assertEqual(rt.ap.state["pending_ack"]["status"], "rolled_back")
+        os.unlink(kf)
+
+    def test_rollback_power_loss_recovers(self):
+        self.apply_ok(5)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        box = {}
+
+        def fault(s):
+            ap = box["ap"]
+            if s == "before_rename:state.json" and ap.store.linked_seq() == 5:   # 软链接已指回 5、状态还没补完
+                raise OSError("power loss")
+        box["ap"] = self.applier(fault=fault)
+        box["ap"].recover()
+        box["ap"].load_current()
+        self.assertEqual(box["ap"].rollback("test"), ([], True))
+        self.ap = self.applier()
+        self.ap.recover()
+        self.assertEqual((self.ap.store.linked_seq(), self.ap.state["current_seq"]), (5, 5))
+        self.assertEqual(self.ap.state["outcomes"]["6"]["status"], "rolled_back")
 
 
 class LocalModeUnchangedTest(unittest.TestCase):
