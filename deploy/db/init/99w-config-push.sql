@@ -39,6 +39,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS gateway_config_push_active_key ON gateway_conf
     WHERE status IN ('queued', 'sent', 'waiting', 'received');
 CREATE INDEX IF NOT EXISTS gateway_config_push_gw_idx ON gateway_config_push (gateway_id, id DESC);
 ALTER TABLE gateway_config_push ADD COLUMN IF NOT EXISTS clear_pending boolean NOT NULL DEFAULT false;   -- 待清保留消息（收到 PUBACK 才清）
+ALTER TABLE gateway_config_push ADD COLUMN IF NOT EXISTS resumes int NOT NULL DEFAULT 0;   -- sent ⇄ waiting 次数（抖动上限）
 CREATE INDEX IF NOT EXISTS gateway_config_push_clear_idx ON gateway_config_push (id) WHERE clear_pending;
 CREATE INDEX IF NOT EXISTS gateway_config_push_queued_idx ON gateway_config_push (id) WHERE status = 'queued';
 
@@ -92,7 +93,7 @@ GRANT SELECT ON gateway, station, gateway_config TO newco_configd;
 GRANT SELECT (gateway_id, cfg_version, ts_recv) ON ingest_batch TO newco_configd;
 GRANT UPDATE (desired_config_id, caps) ON gateway TO newco_configd;
 GRANT SELECT ON gateway_config_push TO newco_configd;
-GRANT UPDATE (clear_pending, status, message, attempts, next_retry_at, reason, sent_at, received_at, ack_applied_at, finished_at, updated_at)
+GRANT UPDATE (clear_pending, resumes, status, message, attempts, next_retry_at, reason, sent_at, received_at, ack_applied_at, finished_at, updated_at)
     ON gateway_config_push TO newco_configd;
 GRANT SELECT, INSERT, UPDATE ON gateway_config_state, configd_heartbeat TO newco_configd;
 

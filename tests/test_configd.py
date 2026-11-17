@@ -32,6 +32,12 @@ class SigningTest(unittest.TestCase):
         bad = dict(env, payload=env["payload"].replace('"seq":3', '"seq":4'))
         with self.assertRaises(ValueError):
             configd.verify_envelope(json.dumps(bad), s.public_b64)
+        configd.verify_envelope(msg, s.public_b64, gateway="gw-a", current_seq=2)
+        for kw in ({"gateway": "gw-b"}, {"current_seq": 3}, {"current_seq": 9}):
+            with self.assertRaises(ValueError):
+                configd.verify_envelope(msg, s.public_b64, **kw)
+        with self.assertRaises(ValueError):   # kid 不符
+            configd.verify_envelope(json.dumps(dict(env, kid="0" * 16)), s.public_b64)
         with self.assertRaises(ValueError):   # 别的私钥签的
             configd.verify_envelope(msg, configd.Signer.generate().public_b64)
         pl = json.loads(env["payload"])
@@ -361,6 +367,31 @@ class ConfigdDbTest(unittest.TestCase):
         self.eng.tick()
         self.assertNotIn(self.topic(gid), self.broker.retained)
         self.assertEqual(self.q("SELECT clear_pending FROM gateway_config_push WHERE id = %s", pid)[0], False)
+
+    def test_flapping_keeps_clock_and_superseded_not_resent(self):
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        first = self.q("SELECT next_retry_at FROM gateway_config_push WHERE id = %s", p1)[0]
+        for _ in range(3):   # 30 s 抖一次：计时不重置
+            self.advance(30)
+            self.status(gid, online=False)
+            self.eng.tick()
+            self.status(gid)
+            self.eng.tick()
+        self.assertGreaterEqual(self.q("SELECT next_retry_at FROM gateway_config_push WHERE id = %s", p1)[0], first)
+        self.assertEqual(self.q("SELECT resumes FROM gateway_config_push WHERE id = %s", p1)[0], 3)
+        self.submit(gid)
+        p2 = self.push(gid).json()["id"]
+        n = self.broker.count(self.topic(gid))
+        self.advance(3600)
+        self.eng.tick()          # p1 已 superseded：到点也不能重发旧包；p2 发出
+        payloads = [p for t, p in self.broker.log[-3:] if t == self.topic(gid) and p]
+        self.assertEqual([json.loads(json.loads(x)["payload"])["seq"] for x in payloads], [2])
+        self.assertEqual(self.broker.count(self.topic(gid)), n + 1)
+        self.ack(gid, 1, "received")   # 迟到回执不复活
+        self.assertEqual((self.st(p1)[0], self.st(p2)[0]), ("superseded", "sent"))
 
     def test_diag_does_not_close_external_alarm(self):
         from newco import diag_task

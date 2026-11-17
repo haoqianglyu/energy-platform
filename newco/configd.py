@@ -35,6 +35,7 @@ import queue
 import re
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 log = logging.getLogger("newco.configd")
@@ -43,6 +44,7 @@ ACTIVE = ("queued", "sent", "waiting", "received")
 WAITS_S = (60, 300, 900, 900)        # 第 k 次发布后等多久：前三次之后重发，第四次之后判 timeout
 APPLIED_DATA_S = 600                 # 回执 applied 后多久内要见到新版本数据
 RECEIVED_MAX_S = 1800                # 回执停在 received 的上限（暂定）
+MAX_RESUMES = 20                     # sent ⇄ waiting 抖动上限，超过判 timeout
 TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
@@ -97,13 +99,15 @@ class Signer:
         """接受 PEM（PKCS#8）、32 字节原始种子，或其 base64。"""
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        if len(data) == 32:   # 原始种子原样用（strip 会破坏首尾恰好是空白字节的合法种子）
+            return cls(Ed25519PrivateKey.from_private_bytes(data))
         s = data.strip()
         if s.startswith(b"-----BEGIN"):
             k = load_pem_private_key(s, password=None)
             if not isinstance(k, Ed25519PrivateKey):
                 raise ValueError("签名私钥不是 Ed25519")
             return cls(k)
-        raw = s if len(s) == 32 else base64.b64decode(s, validate=True)
+        raw = base64.b64decode(s, validate=True)
         if len(raw) != 32:
             raise ValueError("签名私钥长度不对（要 32 字节种子）")
         return cls(Ed25519PrivateKey.from_private_bytes(raw))
@@ -123,18 +127,26 @@ class Signer:
         return self._key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
 
 
-def verify_envelope(message: str | bytes, public_b64: str) -> dict:
-    """网关端验签的参考实现（测试 / 第 12 段对照用）。不通过抛 ValueError。"""
+def verify_envelope(message: str | bytes, public_b64: str, gateway: str | None = None, current_seq: int | None = None) -> dict:
+    """网关端验签的参考实现（第 12 段照此实现）。顺序：信封字段 → kid 与本机公钥一致 → 验签 → 目标网关 = 本机 →
+    seq > 本机已生效（或见过）的最大序号（防重放）→ sha256。网关端 gateway / current_seq 必传。不通过抛 ValueError。"""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     env = json.loads(message)
     if set(env) != {"kid", "payload", "sig"} or not isinstance(env["payload"], str):
         raise ValueError("信封字段不对")
+    pub = base64.b64decode(public_b64)
+    if env["kid"] != hashlib.sha256(pub).hexdigest()[:16]:
+        raise ValueError("kid 与本机公钥不符")
     try:
-        Ed25519PublicKey.from_public_bytes(base64.b64decode(public_b64)).verify(base64.b64decode(env["sig"]), env["payload"].encode())
+        Ed25519PublicKey.from_public_bytes(pub).verify(base64.b64decode(env["sig"]), env["payload"].encode())
     except InvalidSignature:
         raise ValueError("签名不对") from None
     p = json.loads(env["payload"])
+    if gateway is not None and p.get("gateway") != gateway:
+        raise ValueError("目标网关不是本机")
+    if current_seq is not None and not (_seq(p.get("seq")) and p["seq"] > current_seq):
+        raise ValueError("序号不大于当前序号（重放）")
     if hashlib.sha256(canonical(p["config"]).encode()).hexdigest() != p["sha256"]:
         raise ValueError("sha256 与内容不符")
     return p
@@ -182,36 +194,55 @@ class Engine:
                 self.now(), self.signer.kid, bool(self.pushing()))
 
     # --- 发布 ---
+    @contextmanager
+    def _gw_tx(self, gw: str):
+        """按网关串行化：事务里先锁 gateway 行（和 api 下发 / 回滚的锁顺序一致：先 gateway 后任务行，防死锁），
+        锁内重读任务状态再动作。api 顶掉旧任务也要先拿这把锁，所以锁内看到的状态就是最新的。"""
+        with self.c.transaction():
+            self._q("SELECT 1 FROM gateway WHERE id = %s FOR UPDATE", gw)
+            yield
+
+    def _row(self, pid: int):
+        return self._q("SELECT status, attempts, next_retry_at, message, resumes FROM gateway_config_push WHERE id = %s FOR UPDATE",
+                       pid).fetchone()
+
     def _claim(self):
         now = self.now()
-        with self.c.transaction():
-            rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content FROM gateway_config_push p "
-                           "JOIN gateway_config k ON k.id = p.config_id WHERE p.status = 'queued' ORDER BY p.id "
-                           "FOR UPDATE OF p SKIP LOCKED LIMIT 20").fetchall()
-            for pid, gw, seq, msg, ver, content in rows:
-                topic = self._topic(gw)
-                if topic is None:
+        rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content FROM gateway_config_push p "
+                       "JOIN gateway_config k ON k.id = p.config_id WHERE p.status = 'queued' ORDER BY p.id LIMIT 20").fetchall()
+        for pid, gw, seq, msg, ver, content in rows:
+            topic = self._topic(gw)
+            if topic is None:
+                continue
+            if msg is None:
+                # 第一步：信封先单独提交。发布后、改状态前崩溃，重启重发的是库里这同一份字节（同序号同字节）
+                with self._gw_tx(gw):
+                    r = self._row(pid)
+                    if not r or r[0] != "queued":
+                        continue
+                    msg = r[3] or build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
+                    self._q("UPDATE gateway_config_push SET message = %s, updated_at = %s WHERE id = %s AND message IS NULL", msg, now, pid)
+            # 第二步：锁内确认仍是 queued 再发布（防发出已被顶掉的旧包）
+            with self._gw_tx(gw):
+                r = self._row(pid)
+                if not r or r[0] != "queued":
                     continue
-                if msg is None:   # 先落库再发：崩在 PUBACK 之后、改状态之前，重启后重发的是同一字节
-                    msg = build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
-                    self._q("UPDATE gateway_config_push SET message = %s, updated_at = %s WHERE id = %s", msg, now, pid)
-                if not self.publish(topic, msg, True):
+                if not self.publish(topic, r[3], True):
                     log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued", gw, seq)
                     continue
                 st = "sent" if self._online(gw) else "waiting"
                 self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
-                        "WHERE id = %s", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
-                log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
+                        "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+            log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
 
     def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool):
         now = self.now()
-        with self.c.transaction():
-            n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s "
-                        "WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now, pid, list(ACTIVE)).rowcount
+        with self._gw_tx(gw):
+            n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s, "
+                        "clear_pending = %s WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now,
+                        bool(clear_retained and status in ("failed", "timeout")), pid, list(ACTIVE)).rowcount
             if not n:
                 return
-            if status in ("failed", "timeout") and clear_retained:
-                self._q("UPDATE gateway_config_push SET clear_pending = true WHERE id = %s", pid)
             if status in ("failed", "timeout"):
                 # 期望版本指回上一个已生效版本（只在期望还是本任务的版本时；被新任务改过就不动）
                 self._q("UPDATE gateway SET desired_config_id = (SELECT config_id FROM gateway_config_push WHERE gateway_id = %s "
@@ -225,28 +256,32 @@ class Engine:
             self._clear_pending()
 
     def _clear_pending(self):
-        """清掉被拒 / 超时的保留包，防网关重连后应用一份平台已放弃的配置（暂定，按 Fable）。落库标记 clear_pending，
-        收到 PUBACK 才清标记；没清掉就每个 tick 再试。安全方向，急停（CONFIG_PUSH=0）时也做。
-        同网关之后已有更新的任务（会覆盖保留消息）→ 不再清，只撤标记。"""
+        """清掉被拒 / 超时的保留包，防网关重连后应用一份平台已放弃的配置（暂定，按 Fable）。终态和 clear_pending 同一事务落库，
+        收到 PUBACK 才撤标记；没清掉就每个 tick 再试。安全方向，急停（CONFIG_PUSH=0）时也做。
+        代次检查在网关锁内：同网关之后已有发出过的任务（保留消息已被它覆盖）→ 不清，只撤标记，旧清理不会盖掉新发布。"""
         for pid, gw in self._q("SELECT p.id, p.gateway_id FROM gateway_config_push p WHERE p.clear_pending ORDER BY p.id").fetchall():
-            newer = self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND id > %s AND message IS NOT NULL LIMIT 1", gw, pid).fetchone()
-            topic = self._topic(gw)
-            if newer or topic is None or self.publish(topic, "", True):
-                self._q("UPDATE gateway_config_push SET clear_pending = false WHERE id = %s", pid)
-            else:
-                log.warning("configd: 清 %s 的保留消息没收到 PUBACK，下个周期再试", gw)
+            with self._gw_tx(gw):
+                if not self._q("SELECT 1 FROM gateway_config_push WHERE id = %s AND clear_pending FOR UPDATE", pid).fetchone():
+                    continue
+                newer = self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND id > %s AND status <> 'queued' "
+                                "AND message IS NOT NULL LIMIT 1", gw, pid).fetchone()
+                topic = self._topic(gw)
+                if newer or topic is None or self.publish(topic, "", True):
+                    self._q("UPDATE gateway_config_push SET clear_pending = false WHERE id = %s", pid)
+                else:
+                    log.warning("configd: 清 %s 的保留消息没收到 PUBACK，下个周期再试", gw)
 
     def tick(self):
-        """取 queued 发布；sent 到点重发 / 判超时；received 等数据确认。"""
+        """取 queued 发布；sent 到点重发 / 判超时；received 等数据确认。每个状态转移都在网关锁内重读后条件更新。"""
         self.heartbeat()
         self._clear_pending()
         if not self.pushing():
             return
         self._claim()
         now = self.now()
-        for pid, gw, cid, st, attempts, nxt, msg, sent_at, rcv, ack_ap, ver in self._q(
-                "SELECT p.id, p.gateway_id, p.config_id, p.status, p.attempts, p.next_retry_at, p.message, p.sent_at, "
-                "p.received_at, p.ack_applied_at, k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
+        for pid, gw, cid, st, sent_at, rcv, ack_ap, ver in self._q(
+                "SELECT p.id, p.gateway_id, p.config_id, p.status, p.sent_at, p.received_at, p.ack_applied_at, k.cfg_version "
+                "FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
                 "WHERE p.status IN ('sent', 'waiting', 'received') ORDER BY p.id").fetchall():
             if st == "received":
                 if ack_ap is not None:
@@ -258,24 +293,33 @@ class Engine:
                 elif rcv is not None and (now - rcv).total_seconds() > RECEIVED_MAX_S:
                     self._finish(pid, gw, cid, "failed", "回执停在 received，没有最终结果", True)
                 continue
-            online = self._online(gw)
-            if st == "waiting":
-                if online:
-                    self._q("UPDATE gateway_config_push SET status = 'sent', next_retry_at = %s, updated_at = %s WHERE id = %s AND status = 'waiting'",
-                            now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
-                continue
-            if not online:
-                self._q("UPDATE gateway_config_push SET status = 'waiting', updated_at = %s WHERE id = %s AND status = 'sent'", now, pid)
-                continue
-            if nxt is None or nxt > now:
-                continue
-            if attempts >= len(WAITS_S):
-                self._finish(pid, gw, cid, "timeout", f"网关在线，重发 {attempts - 1} 次仍无回执", True)
-                continue
-            if self.publish(self._topic(gw), msg, True):   # 同一字节重发
-                self._q("UPDATE gateway_config_push SET attempts = attempts + 1, next_retry_at = %s, updated_at = %s WHERE id = %s",
-                        now + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)
-                log.info("configd: 重发 %s 任务 %s（第 %d 次）", gw, pid, attempts + 1)
+            action = None
+            with self._gw_tx(gw):
+                r = self._row(pid)
+                if not r or r[0] not in ("sent", "waiting"):
+                    continue
+                cur, attempts, nxt, msg, resumes = r
+                online = self._online(gw)
+                if cur == "waiting":
+                    if online:
+                        # 重发计时按首次 sent 时刻排（不因上下线抖动重置）；回到在线至少再给 60 s；抖动次数有上限
+                        if resumes + 1 > MAX_RESUMES:
+                            action = ("timeout", f"网关在线状态反复抖动 {resumes + 1} 次仍无回执")
+                        else:
+                            self._q("UPDATE gateway_config_push SET status = 'sent', resumes = resumes + 1, "
+                                    "next_retry_at = greatest(next_retry_at, %s), updated_at = %s WHERE id = %s AND status = 'waiting'",
+                                    now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+                elif not online:
+                    self._q("UPDATE gateway_config_push SET status = 'waiting', updated_at = %s WHERE id = %s AND status = 'sent'", now, pid)
+                elif nxt is not None and nxt <= now:
+                    if attempts >= len(WAITS_S):
+                        action = ("timeout", f"网关在线，重发 {attempts - 1} 次仍无回执")
+                    elif self.publish(self._topic(gw), msg, True):   # 同一字节重发
+                        self._q("UPDATE gateway_config_push SET attempts = attempts + 1, next_retry_at = %s, updated_at = %s "
+                                "WHERE id = %s AND status = 'sent'", nxt + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)
+                        log.info("configd: 重发 %s 任务 %s（第 %d 次）", gw, pid, attempts + 1)
+            if action:
+                self._finish(pid, gw, cid, action[0], action[1], True)
 
     # --- 收消息 ---
     def handle(self, topic: str, payload: bytes):
@@ -321,7 +365,7 @@ class Engine:
             log.warning("configd: %s 的回执格式不对，忽略", gw)
             return
         r = self._q("SELECT p.id, p.config_id, k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
-                    "WHERE p.gateway_id = %s AND p.seq = %s AND p.status IN ('sent', 'waiting', 'received')", gw, seq).fetchone()
+                    "WHERE p.gateway_id = %s AND p.seq = %s", gw, seq).fetchone()
         if not r:   # 迟到 / 重复 / 已顶掉的回执：只记日志
             log.info("configd: %s seq=%s 的回执 %s 没有对应的进行中任务，忽略", gw, seq, st)
             return
@@ -332,12 +376,13 @@ class Engine:
         now = self.now()
         if st in ("rejected", "rolled_back"):
             self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True)
-        elif st == "received":
-            self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), next_retry_at = NULL, "
-                    "updated_at = %s WHERE id = %s", now, now, pid)
-        else:
-            self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "
-                    "ack_applied_at = coalesce(ack_applied_at, %s), next_retry_at = NULL, updated_at = %s WHERE id = %s", now, now, now, pid)
+            return
+        with self._gw_tx(gw):   # 锁内条件更新：已被顶掉 / 已终态的任务不会被回执「复活」
+            n = self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "
+                        "ack_applied_at = CASE WHEN %s THEN coalesce(ack_applied_at, %s) ELSE ack_applied_at END, next_retry_at = NULL, "
+                        "updated_at = %s WHERE id = %s AND status = ANY(%s)", now, st == "applied", now, now, pid, list(ACTIVE[1:])).rowcount
+        if not n:
+            log.info("configd: %s seq=%s 的回执 %s 到达时任务已不在进行中，忽略", gw, seq, st)
 
     # --- 对账 ---
     def reconcile(self):
@@ -368,10 +413,11 @@ def _run() -> int:
                                       user=os.environ.get("DB_USER", "newco_configd"), password=os.environ["DB_PASSWORD"]), autocommit=True)
     inbox: queue.Queue = queue.Queue(maxsize=10000)
     cli = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.environ.get("MQTT_CLIENT_ID", "configd"),
-                      clean_session=False, protocol=mqtt.MQTTv311)   # 持久会话：重启期间的回执不丢
+                      clean_session=False, protocol=mqtt.MQTTv311, manual_ack=True)
+    # 持久会话 + 手动 PUBACK：回执落库成功后才确认；崩在中间 broker 会重投（处理幂等：条件更新 / 重复回执被忽略）   # 持久会话：重启期间的回执不丢
     cli.username_pw_set(os.environ.get("MQTT_USER", "configd"), os.environ["MQTT_PASSWORD"])
     cli.on_connect = lambda cl, *_: cl.subscribe(SUBSCRIPTIONS)
-    cli.on_message = lambda _c, _u, m: inbox.put((m.topic, m.payload))
+    cli.on_message = lambda _c, _u, m: inbox.put((m.topic, m.payload, m.mid, m.qos))
 
     def publish(topic, payload, retain):
         try:
@@ -393,7 +439,9 @@ def _run() -> int:
                 item = inbox.get(timeout=left)
             except queue.Empty:
                 break
-            _safe(c, eng.handle, *item)   # 一条坏消息（保留的坏 status 每次重连都会再来）不能让 configd 崩溃循环
+            _safe(c, eng.handle, item[0], item[1])
+            # 坏消息记日志后继续（保留的坏 status 每次重连都会再来，不能崩溃循环）；处理完才 PUBACK，库断了 _safe 抛出 → 不确认、broker 重投
+            cli.ack(item[2], item[3])
         _safe(c, eng.tick)
         if time.monotonic() - last_rec >= 60:
             _safe(c, eng.reconcile)
