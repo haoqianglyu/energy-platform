@@ -46,6 +46,19 @@ RECEIVED_MAX_S = 1800                # 回执停在 received 的上限（暂定�
 TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
+VER_RE = re.compile(r"^[0-9a-f]{12}$")
+HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+INT_MAX = 2**31 - 1
+
+
+def _seq(v):
+    """库里是 int：排除 bool，限 1..2^31-1；不合规返回 None。"""
+    return v if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= INT_MAX else None
+
+
+def _clean(s, n: int = 500) -> str:
+    """网关自报文本：去控制字符（含 NUL）再截断。"""
+    return "".join(ch for ch in s if ch.isprintable())[:n] if isinstance(s, str) else ""
 SUBSCRIPTIONS = [("v1/+/+/+/config/ack", 1), ("v1/+/+/+/status", 1)]
 
 
@@ -177,6 +190,8 @@ class Engine:
                            "FOR UPDATE OF p SKIP LOCKED LIMIT 20").fetchall()
             for pid, gw, seq, msg, ver, content in rows:
                 topic = self._topic(gw)
+                if topic is None:
+                    continue
                 if msg is None:   # 先落库再发：崩在 PUBACK 之后、改状态之前，重启后重发的是同一字节
                     msg = build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
                     self._q("UPDATE gateway_config_push SET message = %s, updated_at = %s WHERE id = %s", msg, now, pid)
@@ -195,6 +210,8 @@ class Engine:
                         "WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now, pid, list(ACTIVE)).rowcount
             if not n:
                 return
+            if status in ("failed", "timeout") and clear_retained:
+                self._q("UPDATE gateway_config_push SET clear_pending = true WHERE id = %s", pid)
             if status in ("failed", "timeout"):
                 # 期望版本指回上一个已生效版本（只在期望还是本任务的版本时；被新任务改过就不动）
                 self._q("UPDATE gateway SET desired_config_id = (SELECT config_id FROM gateway_config_push WHERE gateway_id = %s "
@@ -204,14 +221,25 @@ class Engine:
             elif status == "applied":
                 self._q("SELECT clear_config_push_alarm(%s)", gw)
         log.info("configd: %s 任务 %s → %s %s", gw, pid, status, reason)
-        if clear_retained and self.pushing():
-            # 清掉被拒 / 超时的保留包，防网关重连后应用一份平台已放弃的配置（暂定，按 Fable）
-            if not self.publish(self._topic(gw), "", True):
-                log.warning("configd: 清 %s 的保留消息没收到 PUBACK", gw)
+        if clear_retained:
+            self._clear_pending()
+
+    def _clear_pending(self):
+        """清掉被拒 / 超时的保留包，防网关重连后应用一份平台已放弃的配置（暂定，按 Fable）。落库标记 clear_pending，
+        收到 PUBACK 才清标记；没清掉就每个 tick 再试。安全方向，急停（CONFIG_PUSH=0）时也做。
+        同网关之后已有更新的任务（会覆盖保留消息）→ 不再清，只撤标记。"""
+        for pid, gw in self._q("SELECT p.id, p.gateway_id FROM gateway_config_push p WHERE p.clear_pending ORDER BY p.id").fetchall():
+            newer = self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND id > %s AND message IS NOT NULL LIMIT 1", gw, pid).fetchone()
+            topic = self._topic(gw)
+            if newer or topic is None or self.publish(topic, "", True):
+                self._q("UPDATE gateway_config_push SET clear_pending = false WHERE id = %s", pid)
+            else:
+                log.warning("configd: 清 %s 的保留消息没收到 PUBACK，下个周期再试", gw)
 
     def tick(self):
         """取 queued 发布；sent 到点重发 / 判超时；received 等数据确认。"""
         self.heartbeat()
+        self._clear_pending()
         if not self.pushing():
             return
         self._claim()
@@ -258,10 +286,12 @@ class Engine:
         if not payload or not self._gw_matches(tenant, site, gw):
             return
         try:
+            if len(payload) > 65536:
+                raise ValueError("太大")
             body = json.loads(payload)
             if not isinstance(body, dict):
                 raise ValueError("不是对象")
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             log.warning("configd: %s 的 %s 不是合法 JSON：%s", gw, kind, str(e)[:100])
             return
         (self.on_ack if kind == "config/ack" else self.on_status)(gw, body)
@@ -269,9 +299,9 @@ class Engine:
     def on_status(self, gw: str, b: dict):
         now = self.now()
         online = b.get("status") == "online"
-        seq = b.get("cfg_seq") if isinstance(b.get("cfg_seq"), int) and not isinstance(b.get("cfg_seq"), bool) else None
-        ver = b.get("cfg_version") if isinstance(b.get("cfg_version"), str) and len(b["cfg_version"]) <= 64 else None
-        hw = b.get("hw_serial") if isinstance(b.get("hw_serial"), str) and len(b["hw_serial"]) <= 64 else None
+        seq = _seq(b.get("cfg_seq"))
+        ver = b.get("cfg_version") if isinstance(b.get("cfg_version"), str) and VER_RE.match(b["cfg_version"]) else None
+        hw = b.get("hw_serial") if isinstance(b.get("hw_serial"), str) and HW_RE.match(b["hw_serial"]) else None
         if online:
             self._q("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version, hw_serial, seen_at) "
                     "VALUES (%s, true, %s, %s, %s, %s) ON CONFLICT (gateway_id) DO UPDATE SET online = true, running_seq = EXCLUDED.running_seq, "
@@ -286,8 +316,8 @@ class Engine:
                     "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)
 
     def on_ack(self, gw: str, b: dict):
-        st, seq = b.get("status"), b.get("seq")
-        if st not in ACK_STATUSES or not isinstance(seq, int) or b.get("gateway") not in (None, gw):
+        st, seq = b.get("status"), _seq(b.get("seq"))
+        if st not in ACK_STATUSES or seq is None or b.get("gateway") not in (None, gw):
             log.warning("configd: %s 的回执格式不对，忽略", gw)
             return
         r = self._q("SELECT p.id, p.config_id, k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
@@ -301,8 +331,7 @@ class Engine:
             return
         now = self.now()
         if st in ("rejected", "rolled_back"):
-            reason = b.get("reason") if isinstance(b.get("reason"), str) else ""
-            self._finish(pid, gw, cid, "failed", f"{st}: {reason}"[:500], True)
+            self._finish(pid, gw, cid, "failed", f"{st}: {_clean(b.get('reason'), 400)}", True)
         elif st == "received":
             self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), next_retry_at = NULL, "
                     "updated_at = %s WHERE id = %s", now, now, pid)
@@ -345,9 +374,13 @@ def _run() -> int:
     cli.on_message = lambda _c, _u, m: inbox.put((m.topic, m.payload))
 
     def publish(topic, payload, retain):
-        info = cli.publish(topic, payload, qos=1, retain=retain)
-        info.wait_for_publish(timeout=10)
-        return info.is_published()
+        try:
+            info = cli.publish(topic, payload, qos=1, retain=retain)
+            info.wait_for_publish(timeout=10)
+            return info.is_published()
+        except (RuntimeError, ValueError) as e:   # 断线时 paho 直接抛
+            log.warning("configd: 发布失败：%s", e)
+            return False
 
     cli.connect_async(os.environ.get("MQTT_HOST", "mosquitto"), int(os.environ.get("MQTT_PORT", "1883")), 30)
     cli.loop_start()
@@ -357,13 +390,24 @@ def _run() -> int:
         deadline = time.monotonic() + 5
         while (left := deadline - time.monotonic()) > 0:
             try:
-                eng.handle(*inbox.get(timeout=left))
+                item = inbox.get(timeout=left)
             except queue.Empty:
                 break
-        eng.tick()
+            _safe(c, eng.handle, *item)   # 一条坏消息（保留的坏 status 每次重连都会再来）不能让 configd 崩溃循环
+        _safe(c, eng.tick)
         if time.monotonic() - last_rec >= 60:
-            eng.reconcile()
+            _safe(c, eng.reconcile)
             last_rec = time.monotonic()
+
+
+def _safe(c, fn, *a):
+    """记日志后继续；数据库连接断了才退出（由 docker 重启）。"""
+    try:
+        fn(*a)
+    except Exception as e:   # noqa: BLE001
+        if c.closed or c.broken:
+            raise
+        log.error("configd: %s 失败：%s", getattr(fn, "__name__", fn), f"{type(e).__name__}: {e}"[:300])
 
 
 def main(argv=None) -> int:

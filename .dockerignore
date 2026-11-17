@@ -4,3 +4,5 @@
 web/node_modules
 web/dist
 runtime
+# configd 签名私钥缺省放这里（compose CONFIGD_SIGNING_KEY_PATH），绝不进 git / 构建上下文
+secrets/

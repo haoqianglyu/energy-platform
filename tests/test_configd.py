@@ -345,6 +345,23 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(j["pushes"][0]["id"], pid)
         self.assertNotIn("sig", r.text)
 
+    def test_bad_messages_and_clear_retry(self):
+        gid = self.gw()
+        for raw in (b'{"status":"online","cfg_seq":1099511627776,"cfg_version":"a\\u0000b","hw_serial":"x\\u0000"}', b"[" * 5000, b"\xff"):
+            self.eng.handle(self.topic(gid, "status"), raw)
+        self.eng.handle(self.topic(gid, "config/ack"), json.dumps({"seq": True, "status": "applied"}).encode())
+        self.assertEqual(self.q("SELECT running_seq, running_cfg_version FROM gateway_config_state WHERE gateway_id = %s", gid), (None, None))
+        pid = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.broker.ack = False
+        self.ack(gid, 1, "rejected", reason="bad\x00\x1b[31m")
+        self.assertEqual(self.q("SELECT clear_pending FROM gateway_config_push WHERE id = %s", pid)[0], True)
+        self.assertNotIn("\x00", self.st(pid)[2])
+        self.broker.ack = True
+        self.eng.tick()
+        self.assertNotIn(self.topic(gid), self.broker.retained)
+        self.assertEqual(self.q("SELECT clear_pending FROM gateway_config_push WHERE id = %s", pid)[0], False)
+
     def test_diag_does_not_close_external_alarm(self):
         from newco import diag_task
         self.assertIn("config_push_failed", diag_task.EXTERNAL_RULES)
