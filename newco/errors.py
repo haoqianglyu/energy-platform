@@ -38,6 +38,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "forbidden": (403, "403 的默认码，角色没有这项能力", "不要重试"),
     "out_of_scope": (403, "对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个）", "不要重试"),
     "readonly_account": (403, "只读演示账号调写接口", "提示「演示账号不能修改」"),
+    "first_push_by_platform": (403, "代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做）", "联系平台先完成首次下发"),
     "origin_not_allowed": (403, "写请求的 Origin 不在白名单", "检查调用来源"),
     "agent_disabled": (403, "所属代理商已停用，不能登录", "联系平台"),
     "not_found": (404, "对象或路径不存在（对象不存在只有平台管理员会看到 404）", "—"),
@@ -53,17 +54,21 @@ CODES: dict[str, tuple[int, str, str]] = {
     "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
     "yaml_managed": (409, "网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读", "改 YAML 后跑 import-site；接管在第 11 段"),
     "asset_unavailable": (409, "设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同", "刷新设备库后重选"),
+    "gateway_caps_missing": (409, "网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发", "先升级网关程序"),
+    "config_seq_stale": (409, "下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收）", "刷新后下发最新版本，或先提交新版本"),
     "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对；提交版本时 detail 是问题清单", "按 detail 修正草稿"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),
     "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
+    "service_unavailable": (503, "503 的默认码，依赖的服务暂不可用", "稍后重试"),
+    "configd_unavailable": (503, "下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出", "检查 configd 服务和 CONFIG_PUSH 开关后重试"),
 }
 
 # 状态码 → 默认码（旧代码没指定码时用）。表外的状态码补 http_<状态码>，不进登记表。
 DEFAULT_CODE: dict[int, str] = {
     400: "bad_request", 401: "not_authenticated", 402: "license_suspended", 403: "forbidden",
-    404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type",
+    404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type", 503: "service_unavailable",
     422: "validation_failed", 429: "too_many_attempts", 500: "internal_error",
 }
 

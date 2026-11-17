@@ -492,9 +492,14 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
                     x["rssi"] = float(r_[0])
 
 
+# 别的进程开 / 关的规则（configd 的 config_push_failed，二期第 11 段）：诊断任务不评估它们，也不能按「条件不成立」把它们恢复掉
+EXTERNAL_RULES = ("config_push_failed",)
+
+
 def open_alarms(c, ctx: dict) -> dict[tuple[str, str], int]:
     return {(r[1], r[2]): r[0] for r in c.execute(
-        "SELECT id, rule, subject FROM alarm WHERE station_id = %s AND ended_at IS NULL", (ctx["id"],)).fetchall()}
+        "SELECT id, rule, subject FROM alarm WHERE station_id = %s AND ended_at IS NULL AND rule <> ALL(%s)",
+        (ctx["id"], list(EXTERNAL_RULES))).fetchall()}
 
 
 def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, now_mono: float,

@@ -47,7 +47,7 @@ def acl_by_user(text: str) -> dict:
 class MqttAuthPureTest(unittest.TestCase):
     def test_caps_compose_docker(self):
         self.assertEqual(authz.ADMIN_CAPS["gateways"]["platform_admin"], "rw")
-        self.assertEqual({r: v for r, v in authz.ADMIN_CAPS["gateways"].items() if v == "rw"}, {"platform_admin": "rw"})
+        self.assertEqual({r: v for r, v in authz.ADMIN_CAPS["gateways"].items() if v == "rw"}, {"platform_admin": "rw", "agent_admin": "rw"})   # 第 11 段：代理商下发；登记等写接口仍只给平台（_platform）
         comp = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         for s in ("99r-gateway-config.sql", "mqttauth:/mosquitto/gen:ro", "mqttauth:/var/lib/newco/mqttauth", "MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}"):
             self.assertIn(s, comp)

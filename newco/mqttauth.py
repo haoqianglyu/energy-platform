@@ -2,7 +2,7 @@
 
 生成两份文件写到共享卷（compose 卷 mqttauth，api 读写、mosquitto 只读）：
   passwd  每行 `<网关 id>:<mosquitto $7$ 哈希>`：status = active 且有未吊销凭据的网关
-  acl     每个 active 网关 6 行（写 telemetry / telemetry/backfill / status / health / event，读 ack）
+  acl     每个 active 网关 8 行（写 telemetry / telemetry/backfill / status / health / event / config/ack，读 ack / config）
 两份都以 `# newco-mqttauth v1 n=<条数>` 开头、`# end` 结尾，截断或空文件都过不了校验。
 mosquitto 侧（deploy/mosquitto/entrypoint.sh）每 5 秒看一次：变了 → 和静态段（.env 账号 + acl.static）合并 →
 校验 → 原子改名 → SIGHUP；任何一步不过就沿用上一份。静态段同名账号优先，库段同名行跳过（暂定，按 Fable）。
@@ -78,6 +78,7 @@ def acl_lines(gw: dict) -> list[str]:
         if not EXTRA_READ_RE.match(t):
             raise ValueError(f"网关 {gw['id']} 的额外订阅主题不合规: {t!r}")
     return [f"user {gw['id']}", *(f"topic write {base}/{t}" for t in UPLINK), f"topic read {base}/ack",
+            f"topic read {base}/config", f"topic write {base}/config/ack",   # 配置下发（第 11 段）：只读自己的期望配置、只写自己的回执
             *(f"topic read {t}" for t in extra)]
 
 

@@ -88,7 +88,7 @@ else
   DIST_EXCLUDE='--exclude web/dist'
 fi
 # shellcheck disable=SC2086
-rsync -az --delete --exclude .git --exclude .env --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED ./ "$HOST":/opt/newco/
+rsync -az --delete --exclude .git --exclude .env --exclude /secrets --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED ./ "$HOST":/opt/newco/
 ssh "$HOST" "DEPLOY_SHA=$DEPLOY_SHA DEPLOY_BRANCH='$DEPLOY_BRANCH' DEPLOY_TARGET=$TARGET DEPLOY_NOTE=$DEPLOY_NOTE RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco

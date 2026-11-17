@@ -61,6 +61,7 @@ services:
       - ./deploy/db/init/99t-list-indexes.sql:/docker-entrypoint-initdb.d/99t-list-indexes.sql:ro    # 列表分页索引（告警游标）
       - ./deploy/db/init/99u-project-device-config.sql:/docker-entrypoint-initdb.d/99u-project-device-config.sql:ro    # 项目设备配置 / 配置版本（二期第 7 段）
       - ./deploy/db/init/99v-ingest-reject.sql:/docker-entrypoint-initdb.d/99v-ingest-reject.sql:ro    # ingest 拒收记录（二期第 9 段）
+      - ./deploy/db/init/99w-config-push.sql:/docker-entrypoint-initdb.d/99w-config-push.sql:ro    # 配置下发任务 / 库账号 newco_configd（二期第 11 段）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -81,6 +82,7 @@ services:
       MQTT_UG65_LAB_01_PASSWORD: ${MQTT_UG65_LAB_01_PASSWORD:?}
       MQTT_GW_CHILLER_01_PASSWORD: ${MQTT_GW_CHILLER_01_PASSWORD:?}
       SITE_DOMAIN: ${SITE_DOMAIN:?}          # 8883 TLS 用 Caddy 为这个域名签的证书（entrypoint.sh）
+      MQTT_CONFIGD_PASSWORD: ${MQTT_CONFIGD_PASSWORD:-}   # configd 的 MQTT 密码；空 = 不建 configd 账号（二期第 11 段，缺省空）
       MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}       # 1 = 合并 api 从库生成的网关账号 / ACL（共享卷 mqttauth，二期第 6 段）；缺省关
     entrypoint: ["/bin/sh", "/mosquitto/config/entrypoint.sh"]
     # 8883 = MQTT over TLS，对外给边缘网关（树莓派）；1883 只在 compose 内网（不发布）
@@ -120,11 +122,32 @@ services:
       MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}         # 1 = 网关账号由库生成（登记 / 生成账号后写共享卷 mqttauth）；0 = 不写卷、生成账号接口 409
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
       REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 与 ingest 同一开关；api 只用来在网关拒收页显示开关状态
+      CONFIG_PUSH: ${CONFIG_PUSH:-0}           # 1 = 开下发 / 回滚接口（二期第 11 段）；0 = 整组 404。api 不持有 MQTT 凭据和签名私钥
     volumes:
       - mqttauth:/var/lib/newco/mqttauth
     depends_on:
       db: { condition: service_healthy }
     mem_limit: 300m
+
+  # 配置下发服务（newco/configd.py，二期第 11 段）：取 queued 任务 → Ed25519 签名 → 发布保留主题 → 收回执推状态机 + 每分钟对账。
+  # 只在 --profile configd 时起；CONFIG_PUSH=0 时即使起了也不发布（急停）。私钥只读挂文件，不进环境变量。
+  configd:
+    <<: *app
+    command: ["python", "-m", "newco.configd", "run"]
+    profiles: [configd]
+    environment:
+      DB_USER: newco_configd
+      DB_PASSWORD: ${CONFIGD_DB_PASSWORD:-}
+      MQTT_USER: configd
+      MQTT_PASSWORD: ${MQTT_CONFIGD_PASSWORD:-}
+      CONFIG_PUSH: ${CONFIG_PUSH:-0}
+      CONFIGD_SIGNING_KEY_FILE: /run/secrets/configd-signing.key
+    volumes:
+      - ${CONFIGD_SIGNING_KEY_PATH:-./secrets/configd-signing.key}:/run/secrets/configd-signing.key:ro
+    depends_on:
+      db: { condition: service_healthy }
+      mosquitto: { condition: service_started }
+    mem_limit: 120m
 
   # 云端 AI 巡检 + 日报（newco/agent/service.py）：内置调度，每小时 :05（insight.patrol_every_hours 可改间隔）巡检启用的站、每天 07:00 出前一日日报（config/agent.yaml:insight）。
   # 工具经内网直连 api:8000（不走公网），只读平台账号 ai-agent；结果写 agent_insight（库账号 newco_agent，只能写这张表）。

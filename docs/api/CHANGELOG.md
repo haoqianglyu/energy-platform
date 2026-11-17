@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-16 · 二期第 11 段：配置下发服务 configd
+
+- 迁移 `99w-config-push.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_config_push`（下发任务，状态 queued / sent / waiting / received / applied / failed / timeout / superseded；一个配置版本最多一个任务；每网关最多一个进行中任务）、`gateway_config_state`（configd 从 status 保留消息解析的在线 / 运行版本 / 对账结果）、`configd_heartbeat`；SECURITY DEFINER 函数 `raise_config_push_alarm` / `clear_config_push_alarm`（configd 无 alarm 表权限）；新库账号 `newco_configd`（NOLOGIN，上线时再设密码）。
+- 新服务 `newco.configd`（compose 服务 `configd`，`profiles: [configd]`，缺省不起）：Ed25519 签名信封 `{kid, payload, sig}` 发布到保留主题 `v1/{tenant}/{site}/{gw}/config`，订阅 `.../config/ack` 和 `.../status`；失败 / 超时清保留消息、期望版本指回上一个已生效版本；超时开平台告警 `config_push_failed`（诊断任务不会自动恢复它）。私钥只从文件读（`CONFIGD_SIGNING_KEY_FILE`）。新依赖 `cryptography`。
+- ACL：网关段加 `topic read .../config`、`topic write .../config/ack`（库生成段和静态 `acl` 同步）；静态段新账号 `configd`（只写 `v1/+/+/+/config`、读 `config/ack` 和 `status`），`MQTT_CONFIGD_PASSWORD` 为空时不建账号。
+- 新接口（分组「设备与网关」，能力 `gateways`：代理商管理员改为 rw，限本代理商项目，且网关须先由平台成功下发一次；登记 / 账号 / 停用仍只给平台）：`GET|POST /api/admin/gateways/{id}/config-push`、`POST /api/admin/gateways/{id}/config-rollback`（confirm = 网关编号）。由 `CONFIG_PUSH=1` 打开，缺省关（404）。审计 `config_push.create` / `config_push.rollback`。
+- 新错误码：`first_push_by_platform`（403）、`gateway_caps_missing`（409）、`config_seq_stale`（409）、`configd_unavailable`（503）、`service_unavailable`（503 默认码）。无不兼容变更。
+
 ## 2026-11-16 · 看板轮询优化
 
 - `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。`since` 在两个接口上都加了范围校验（0 ≤ since ≤ 2100-01-01 毫秒），越界返回 422（以前负数照常、超大值 500）。无其他不兼容变更。
