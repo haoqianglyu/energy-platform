@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import tempfile
 import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -33,7 +32,10 @@ class MigrateLedgerDbTest(unittest.TestCase):
         import psycopg
         from psycopg.conninfo import conninfo_to_dict, make_conninfo
         if not shutil.which("psql"):
-            raise RuntimeError("有 TEST_DB_DSN 但找不到 psql，migrate.sh 测试跑不了")
+            # CI（GitHub runner 有 psql）必须跑；服务器 scripts/test-db.sh 的应用镜像没装 psql，跳过
+            if os.environ.get("CI"):
+                raise RuntimeError("CI 里有 TEST_DB_DSN 但找不到 psql，migrate.sh 测试跑不了")
+            raise unittest.SkipTest("psql 不可用（应用镜像内），跳过 migrate.sh 测试")
         cls.psycopg = psycopg
         cls.su = psycopg.connect(DSN, autocommit=True)
         cls.su.execute(f"DROP DATABASE IF EXISTS {DB}")
@@ -130,15 +132,30 @@ class MigrateLedgerDbTest(unittest.TestCase):
 
     def test_4_lock_timeout_retries_then_succeeds(self):
         self.append("99q-lock.sql", "-- v2\n")
-        release = self.hold_lock(2.5)
+        release = self.hold_lock(None)
+        p = subprocess.Popen(["sh", str(self.tmp / "scripts" / "migrate.sh")], env=self.env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace")
+        err = []
+
+        def read_err():   # 看到第一次拿锁超时再放锁，不靠计时
+            for line in p.stderr:
+                err.append(line)
+                if "拿锁超时" in line:
+                    release()
+        reader = threading.Thread(target=read_err)
+        reader.start()
         try:
-            t0 = time.monotonic()
-            r = self.run_migrate()
+            out = p.stdout.read()
+            p.wait(timeout=60)
         finally:
             release()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("99q-lock.sql 拿锁超时", r.stderr)
-        self.assertGreater(time.monotonic() - t0, 2)
+            p.kill()
+            reader.join(timeout=10)
+            p.stdout.close()
+            p.stderr.close()
+        stderr = "".join(err)
+        self.assertEqual(p.returncode, 0, out + stderr)
+        self.assertIn("99q-lock.sql 拿锁超时", stderr)
         self.assertEqual(self.log().count("99q"), 2)
         self.assertEqual(self.ledger()["99q-lock.sql"], (self.sha("99q-lock.sql"), 2))
 
@@ -156,7 +173,8 @@ class MigrateLedgerDbTest(unittest.TestCase):
         self.assertEqual(self.ledger()["99q-lock.sql"], before)
 
     def test_6_other_error_fails_immediately(self):
-        (self.init / "60-bad.sql").write_text("SELECT * FROM mt_no_such_table;\n")
+        # SQL 原文里带 55P03 / lock timeout 字样，实际错误是 42P01：不能当成拿锁超时重试
+        (self.init / "60-bad.sql").write_text("SELECT '55P03 lock timeout' FROM mt_no_such_table;\n")
         try:
             r = self.run_migrate()
         finally:
