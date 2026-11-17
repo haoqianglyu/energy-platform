@@ -205,6 +205,13 @@ def _refresh(c, t0, t1, tries: int = 6) -> None:
     raise RuntimeError("telemetry_1m 补算失败（一直有并发刷新）")
 
 
+# 点集 90 天内最早的非预灌行：每点 ORDER BY time LIMIT 1 走 (point_id, time) 索引再取 min（同 diag_task.FIRST_TIME_SQL；
+# min(time) WHERE point_id = ANY(..) 在点没数据时会扫完全部 chunk）。点集为空 / 没数据返回 NULL。
+FIRST_REAL_SQL = ("SELECT min(s.t) FROM unnest(%s::int[]) AS p(id) CROSS JOIN LATERAL ("
+                  "SELECT time AS t FROM telemetry WHERE point_id = p.id AND time > now() - interval '90 days' "
+                  "AND time_quality <> %s ORDER BY time LIMIT 1) s")
+
+
 def fill(codes: list[str], days: float, emit_s: float, energy_only: bool = False) -> None:
     """energy_only：只重写本站预灌的电能表行（先删 SIM_BACKFILL 的 energy_imp_kwh，再按同一随机种子重跑写入）。"""
     if emit_s < 5:
@@ -227,8 +234,7 @@ def fill(codes: list[str], days: float, emit_s: float, energy_only: bool = False
                        "AND time > now() - interval '90 days')", (ids, MARK)).fetchone()[0]:
             log.info("%s: 已有预灌数据，跳过（先 purge --backfill-only 再重灌）", code)
             continue
-        first = c.execute("SELECT min(time) FROM telemetry WHERE point_id = ANY(%s) AND time > now() - interval '90 days' "
-                          "AND time_quality <> %s", (ids, MARK)).fetchone()[0] or datetime.now(timezone.utc)
+        first = c.execute(FIRST_REAL_SQL, (ids, MARK)).fetchone()[0] or datetime.now(timezone.utc)
         t1 = first.timestamp() - 1
         t0 = t1 - days * 86400
         # 电能表：灌入序列整体平移，接上实时第一条

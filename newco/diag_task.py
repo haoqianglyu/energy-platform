@@ -25,6 +25,7 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import psycopg
 import yaml
 
 from . import diag
@@ -36,6 +37,30 @@ log = logging.getLogger("diag")
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 ALGO_VERSION = 1
 LOCK_DIAG, LOCK_ALARM = 0x6E6463_01, 0x6E6463_02
+DIAG_STATEMENT_TIMEOUT = "15s"   # 诊断单条语句上限；超时跳过本站本轮（记日志），不拖住连接 / 表锁
+
+# 点集在 time 下界（严格 >）之后的最早时间；点集为空或都没数据返回 NULL。
+# 每点 ORDER BY time LIMIT 1 走 (point_id, time) 索引 / 压缩 chunk 的 segmentby 索引，再取 min。
+# 旧写法 min(time) WHERE point_id = ANY(..) 走有序 ChunkAppend：点在窗口里没数据时要把全部 chunk 扫完（生产 >70 s）。
+FIRST_TIME_SQL = ("SELECT min(s.t) FROM unnest(%s::int[]) AS p(id) CROSS JOIN LATERAL ("
+                  "SELECT time AS t FROM telemetry WHERE point_id = p.id AND time > %s ORDER BY time LIMIT 1) s")
+
+
+def _diag_cleanup(c) -> None:
+    """恢复 statement_timeout、释放会话级诊断锁。任一步失败就关闭连接：池会丢弃关闭的连接，会话锁 / 超时设置随会话结束，
+    不会把持锁或带 15s 超时的连接还回池里（Codex 审查）。"""
+    if c.closed or c.broken:
+        return
+    try:
+        c.execute("RESET statement_timeout")
+        c.execute("SELECT pg_advisory_unlock(%s)", (LOCK_DIAG,))
+    except Exception:  # noqa: BLE001
+        log.warning("诊断连接清理失败，关闭该连接", exc_info=True)
+        c.close()
+
+
+def first_time(c, pids: list[int], after: datetime) -> datetime | None:
+    return c.execute(FIRST_TIME_SQL, (list(pids), after)).fetchone()[0]
 CLEAR_AFTER_S = 30          # 条件连续不成立 30 s 才算恢复，防抖
 PRESSURE = "_pressure"
 # 告警规则所属模块（方案 v3 修订 §4.2 / §6.2）：平台级规则不依赖任何场景模块；alarm.module 按它写
@@ -228,8 +253,7 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | Non
         start = max(last - timedelta(hours=1), now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
     else:
         pids = [m["p_pid"] for m in ctx["machines"] if m["p_pid"]]
-        first = c.execute("SELECT min(time) FROM telemetry WHERE point_id = ANY(%s) AND time > %s",
-                          (pids, now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))).fetchone()[0]
+        first = first_time(c, pids, now - timedelta(days=cfg["assumptions"]["extrapolation_days"]))
         if first is None:
             return 0
         start = first
@@ -584,25 +608,35 @@ class Worker:
             return active_stations(c)
 
     def run_diag(self):
+        """每站一个 autocommit 连接：读查询不包长事务（不长期持有 device / gateway 等表的共享锁，部署迁移的 ALTER 能拿到锁）；
+        并发互斥用会话级诊断锁（与 rebuild_hourly 的事务级锁同一键，互斥）；只有写 diag_result 两句放一个短事务。"""
         for st in self.stations():
             t0 = _time.monotonic()
             try:
-                with self.pool.connection() as c, c.transaction():
-                    if not self._locked(c, LOCK_DIAG):
+                with self.pool.connection() as c:
+                    if not c.execute("SELECT pg_try_advisory_lock(%s)", (LOCK_DIAG,)).fetchone()[0]:
                         return
-                    ctx = station_ctx(c, *st)
-                    module = scene_mod.module_of(ctx["code"])
-                    if module == "chiller":   # 场景模块站：模块自己的诊断（不跑空压站口径，Codex 1）
-                        from . import scene_chiller
-                        res = scene_chiller.compute(c, ctx["id"], scene_mod.load_scene(ctx["code"]))
-                    elif module != scene_mod.DEFAULT_MODULE:
-                        continue
-                    else:
-                        res = compute(c, ctx, self.cfg, self.cache)
-                    c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result, module) "
-                              "VALUES (%s, %s, %s, %s, %s)", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res), module))
-                    c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
-                              (ctx["id"],))
+                    try:
+                        c.execute("SELECT set_config('statement_timeout', %s, false)", (DIAG_STATEMENT_TIMEOUT,))
+                        ctx = station_ctx(c, *st)
+                        module = scene_mod.module_of(ctx["code"])
+                        if module == "chiller":   # 场景模块站：模块自己的诊断（不跑空压站口径，Codex 1）
+                            from . import scene_chiller
+                            res = scene_chiller.compute(c, ctx["id"], scene_mod.load_scene(ctx["code"]))
+                        elif module != scene_mod.DEFAULT_MODULE:
+                            continue
+                        else:
+                            res = compute(c, ctx, self.cfg, self.cache)
+                        with c.transaction():
+                            c.execute("INSERT INTO diag_result (tenant_id, station_id, version, result, module) "
+                                      "VALUES (%s, %s, %s, %s, %s)", (ctx["tenant"], ctx["id"], ALGO_VERSION, _json(res), module))
+                            c.execute("DELETE FROM diag_result WHERE station_id = %s AND computed_at < now() - interval '7 days'",
+                                      (ctx["id"],))
+                    finally:
+                        _diag_cleanup(c)
+            except psycopg.errors.QueryCanceled:
+                log.warning("diag %s/%s 有查询超过 %s，跳过本轮", *st, DIAG_STATEMENT_TIMEOUT)
+                continue
             except Exception:  # noqa: BLE001  一个站出错不影响其他站
                 log.exception("diag %s/%s failed", *st)
                 continue
