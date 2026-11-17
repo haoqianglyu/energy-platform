@@ -519,6 +519,11 @@ class Pre13Test(Base):
         errs, _ = gwconfig.trial_read(site, c["templates"], list(site.devices), factory=factory,
                                       now=lambda: next(tick), total_s=2)
         self.assertTrue(any("未读完" in e for e in errs), errs)
+        c["templates"]["meter"]["polls"] = c["templates"]["meter"]["polls"][:1]
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        ts = iter([0, 0, 0, 30])                   # 唯一的 poll 截止前开始、读了 30 s 才返回
+        errs, _ = gwconfig.trial_read(site, c["templates"], list(site.devices), factory=factory, now=lambda: next(ts), total_s=1)
+        self.assertTrue(any("未读完" in e for e in errs), errs)
 
     def test_trial_lock_wait_bounded(self):
         import contextlib
@@ -591,10 +596,10 @@ class Pre13Test(Base):
         self.ap.tick()
         self.clk.t += gwconfig.STALL_S + 10        # 超过 STALL_S 但没到 3 × 120 s
         self.assertEqual(self.ap.tick(), ([], False))
-        self.clk.t += 200
-        acks, restart = self.ap.tick()
-        self.assertTrue(restart)
-        self.assertIn("采集全停", acks[0]["reason"])
+        for _ in range(30):                        # 按真实 tick 步长走：阈值 360 s ≥ WATCH_S，观察窗先关，不判停顿
+            self.clk.t += 10
+            self.assertEqual(self.ap.tick(), ([], False))
+        self.assertIsNone(self.ap.state["watch"])
 
     def test_instance_params_override_reaches_readers(self):
         """siteconf 覆盖写在模板 params 下：网关校验通过，解析后读取方在 Template.params 顶层读到覆盖值（第 1 轮必修 1）。"""

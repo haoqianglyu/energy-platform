@@ -229,6 +229,9 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                             errs.append(f"设备 {d.id} 试读出错：{type(e).__name__}: {str(e)[:100]}")
                             ok = False
                             break
+                        if now() > deadline:   # 读完再查：截止前开始、截止后才返回的最后一个 poll 也算超时（Codex 第 2 轮）
+                            errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 未读完")
+                            return errs, checks
                         if rs and all(r.q == pointmap.BAD_COMM for r in rs):
                             errs.append(f"设备 {d.id} 不应答")
                             ok = False
@@ -503,11 +506,13 @@ class Applier:
         def reject(reason: str, checks=None):
             st["watermark"] = seq
             st["outcomes"][str(seq)] = {"sha256": p["sha256"], "status": "rejected", "reason": reason[:500]}
-            try:   # 同盘写满时 state.json 也写不进去：拒收回执照发。水位只在内存里，重启后保留包若还在会重新试读；
-                   # 云端收到 rejected 即清保留消息，窗口很小
-                self.store.save_state(st)
-            except Exception:   # noqa: BLE001
-                log.exception("配置 seq=%s 拒收状态落盘失败", seq)
+            for i in range(2):   # 同盘写满：先清掉半截 .tmp 腾空间再重试一次；仍失败也照发 rejected（Codex 第 2 轮）
+                try:
+                    self.store.save_state(st)
+                    break
+                except Exception:   # noqa: BLE001
+                    log.exception("配置 seq=%s 拒收状态落盘失败（第 %d 次）", seq, i + 1)
+                    self.store.discard_tmp(seq)
             self.store.discard_tmp(seq)
             log.warning("配置 seq=%s 拒收：%s", seq, reason)
             return [self.ack(seq, ver, "rejected", reason, checks)], False
