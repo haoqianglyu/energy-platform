@@ -121,7 +121,8 @@ def check_overrides(ov, content: dict | None) -> list[str]:
 def apply_overrides(content: dict, ov: dict) -> dict:
     """点表内容套实例覆盖（params、points）。byte_order 留在设备上由 site_from_docs 套用（和 YAML 一致）。"""
     out = copy.deepcopy(content)
-    out.update(ov.get("params") or {})
+    if ov.get("params"):   # 实例参数并进模板 params（网关 cfgcheck 只认 params 对象，平铺到模板顶层会被网关拒收——第 13 段预检发现）
+        out["params"] = {**(out.get("params") or {}), **ov["params"]}
     pts = ov.get("points") or {}
     new_pts = []
     for p in out.get("points", []):
