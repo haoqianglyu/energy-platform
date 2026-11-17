@@ -448,7 +448,7 @@ class ConfigdDbTest(unittest.TestCase):
 
     def test_bad_messages_and_clear_retry(self):
         gid = self.gw()
-        for raw in (b'{"status":"online","cfg_seq":1099511627776,"cfg_version":"a\\u0000b","hw_serial":"x\\u0000"}', b"[" * 5000, b"\xff"):
+        for raw in (b'{"status":"online","caps":["config.v1"],"cfg_seq":1099511627776,"cfg_version":"a\\u0000b","hw_serial":"x\\u0000"}', b"[" * 5000, b"\xff"):
             self.eng.handle(self.topic(gid, "status"), raw)
         self.eng.handle(self.topic(gid, "config/ack"), json.dumps({"seq": True, "status": "applied"}).encode())
         self.assertEqual(self.q("SELECT running_seq, running_cfg_version FROM gateway_config_state WHERE gateway_id = %s", gid), (None, None))

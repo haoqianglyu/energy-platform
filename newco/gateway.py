@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import hashlib
 import json
@@ -382,6 +383,25 @@ class Uplink:
             self.stop_ev.wait(0.2)
 
 
+@contextlib.contextmanager
+def borrow_endpoint(workers: list, site, ep: str):
+    """试读借用物理端点：持该端点的总线锁（轮询暂停），并关掉在跑驱动的连接（pymodbus 串口是独占打开）。
+    归还后在跑驱动下一次 read 自动重连（modbus_ro：未连接先 connect）。"""
+    mine = [w for w in workers if w.bus_id in site.buses and gwconfig.endpoint(site.buses[w.bus_id]) == ep]
+    lock = mine[0].lock if mine else _SPARE_LOCK
+    with lock:
+        for w in mine:
+            if w.driver is not None:
+                try:
+                    w.driver.close()
+                except Exception:   # noqa: BLE001
+                    log.warning("trial: close %s failed", w.bus_id)
+        yield
+
+
+_SPARE_LOCK = threading.Lock()
+
+
 def placeholder_site(cfg: dict) -> Site:
     """cloud 模式还没收到过云端配置（首次安装）：不采集，只连云端等配置。"""
     return Site(gateway={"id": cfg["gateway_id"], "tenant": cfg["tenant"], "site": cfg["site"]}, buses={}, devices=[],
@@ -402,13 +422,16 @@ def run(cfg: dict) -> None:
     push_q: queue.Queue = queue.Queue(QUEUE_MAX)
     collecting = gc is None or gc.site is not None
     workers, pushers = build_drivers(site, push_q, core.stats, interval) if collecting else ([], [])
+    if gc:   # 同一物理端点的多条逻辑总线共用一把锁（试读按端点取锁）
+        shared: dict = {}
+        for w in workers:
+            if w.bus_id in site.buses:
+                w.lock = shared.setdefault(gwconfig.endpoint(site.buses[w.bus_id]), w.lock)
     results = start_workers(workers)
     up.start()
     stop = threading.Event()
     if gc:
-        locks = {gwconfig.endpoint(site.buses[w.bus_id]): w.lock for w in workers if w.bus_id in site.buses}
-        spare = threading.Lock()
-        gc.bus_lock = lambda ep: locks.get(ep, spare)
+        gc.bus_lock = lambda ep: borrow_endpoint(workers, site, ep)
         threading.Thread(target=gc.loop, args=(stop, up.connected, up.publish_ack, stop.set), name="gwconfig",
                          daemon=True).start()
 

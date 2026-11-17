@@ -259,6 +259,26 @@ PROFILE = {"profile_id": _int(1, INT_MAX), "model_id": lambda v: v is None or _i
            "version": lambda v: v is None or _int(0, INT_MAX)(v) or _str(40)(v)}
 
 
+TRANSPORT_DRIVERS = {"modbus": ("modbus_rtu", "modbus_tcp"), "lorawan": ("lorawan_ug65",), "miot": ("miot_plug",)}
+DRIVER_LINKS = {"modbus_rtu": (None, "serial", "tcp"), "modbus_tcp": (None, "tcp"), "miot_plug": (None, "sim", "miio"),
+                "lorawan_ug65": (None,)}
+
+
+def _bus_errs(b: dict) -> list[str]:
+    """驱动专属字段：只有 modbus_rtu 串口能用设备路径做 port；link 必须是该驱动认识的。"""
+    drv, out = b.get("driver"), []
+    if b.get("link") not in DRIVER_LINKS.get(drv, (None,)):
+        out.append(f"总线 {b.get('id')}：驱动 {drv} 不支持 link={b.get('link')!r}")
+    serial = drv == "modbus_rtu" and b.get("link", "serial") == "serial"
+    if serial and not isinstance(b.get("port"), str):
+        out.append(f"总线 {b.get('id')}：串口总线要写 port 设备路径")
+    if not serial and "port" in b and not isinstance(b["port"], int):
+        out.append(f"总线 {b.get('id')}：port 必须是端口号")
+    if not serial and drv != "lorawan_ug65" and not b.get("host") and b.get("link") != "miio":
+        out.append(f"总线 {b.get('id')}：缺 host")
+    return out
+
+
 def check_config(c: dict, identity: dict) -> list[str]:
     """配置包结构校验。identity = {id, tenant, site}（本机 config.yaml 的身份锚点）。返回问题清单（空 = 通过）。"""
     errs: list[str] = []
@@ -276,6 +296,9 @@ def check_config(c: dict, identity: dict) -> list[str]:
             if b.get("id") in bus_ids:
                 errs.append(f"总线 {b.get('id')} 重复")
             bus_ids.add(b.get("id"))
+            if not errs:
+                errs += _bus_errs(b)
+    drivers = {b.get("id"): b.get("driver") for b in c["buses"] if isinstance(b, dict)} if not errs else {}
     for name, t in c["templates"].items():
         p = f"templates[{str(name)[:40]}]"
         if not _obj(errs, p, t, TEMPLATE, required=("points",)) or errs:
@@ -300,6 +323,8 @@ def check_config(c: dict, identity: dict) -> list[str]:
                 errs.append(f"设备 {d.get('id')} 的总线 {d.get('bus')} 不存在")
             if d.get("template") not in c["templates"]:
                 errs.append(f"设备 {d.get('id')} 的点表 {d.get('template')} 不存在")
+            elif drivers.get(d.get("bus")) not in TRANSPORT_DRIVERS.get(c["templates"][d["template"]].get("transport", "modbus"), ()):
+                errs.append(f"设备 {d.get('id')}：点表协议不能挂到 {drivers.get(d.get('bus'))} 总线")
             if d.get("id") in dev_ids:
                 errs.append(f"设备 {d.get('id')} 重复")
             dev_ids.add(d.get("id"))
@@ -337,7 +362,7 @@ def changed_devices(old, new, old_raw: dict | None = None, new_raw: dict | None 
 def endpoint(bus: dict) -> str:
     """物理端点：串口按设备路径，其余按 host:port。试读按它取锁，总线改名 / 换口也锁得住同一条物理总线。"""
     if bus.get("driver") == "modbus_rtu" and bus.get("link", "serial") == "serial":
-        return f"serial:{bus.get('port')}"
+        return f"serial:{os.path.realpath(str(bus.get('port')))}"   # udev 别名 /dev/rs485-a 和 /dev/ttyUSB0 归一
     return f"net:{bus.get('host')}:{bus.get('port')}"
 
 
@@ -370,7 +395,7 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                 continue
             try:
                 for d in devs:
-                    ok = True
+                    ok, seen = True, set()
                     rng = ranges.get(d.template.name, {})
                     for pl in (d.template.polls or [None]):
                         try:
@@ -388,11 +413,17 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                             ok = False
                             break
                         for r in rs:
+                            seen.add(r.k)
                             if r.k in rng:
                                 lo, hi = rng[r.k]
                                 if r.q != pointmap.GOOD or r.v is None or not lo <= r.v <= hi:
                                     errs.append(f"设备 {d.id} 测点 {r.k} 读数 {r.v} / {r.q} 不在量程 [{lo}, {hi}]")
                                     ok = False
+                    if ok:
+                        missing = sorted(set(rng) - seen)
+                        if missing:   # 关键测点必须真的被读到（不在任何 poll 里 = 永久漏采）
+                            errs.append(f"设备 {d.id} 关键测点 {', '.join(missing)} 没有被读到")
+                            ok = False
                     checks.append({"device": d.id, "trial": "ok" if ok else "failed"})
             finally:
                 try:

@@ -179,6 +179,39 @@ class TrialTest(Base):
             mut(c)
             self.assert_rejected(self.msg(self.ap.state["watermark"] + 1, c), "schema")
 
+    def test_driver_fields_and_transport_match(self):
+        bad = (lambda c: c["buses"][0].update(link="sim"),
+               lambda c: c["templates"]["meter"].update(transport="miot"),
+               lambda c: c["buses"].append({"id": "lora", "driver": "lorawan_ug65", "port": "/dev/rs485-a"}))
+        for mut in bad:
+            c = pack()
+            mut(c)
+            self.assert_rejected(self.msg(self.ap.state["watermark"] + 1, c), "schema")
+
+    def test_critical_point_must_be_read(self):
+        c = pack()
+        c["templates"]["meter"]["points"].append({"key": "x", "addr": 10, "type": "uint16", "unit": "", "range": [0, 1]})
+        c["templates"]["meter"]["polls"].append({"fc": 3, "start": 10, "count": 1})
+        orig = FakeDrv.read
+        FakeDrv.read = lambda self, dev, poll: [] if poll.start == 10 else orig(self, dev, poll)
+        try:
+            self.assert_rejected(self.msg(5, c), "没有被读到")
+        finally:
+            FakeDrv.read = orig
+
+    def test_borrow_endpoint_closes_and_shares_lock(self):
+        import threading
+        from types import SimpleNamespace
+        closed = []
+        drv = SimpleNamespace(close=lambda: closed.append(1))
+        lk = threading.Lock()
+        site = SimpleNamespace(buses={"a": {"driver": "modbus_rtu", "port": "/dev/x"}, "b": {"driver": "modbus_rtu", "port": "/dev/x"}})
+        ws = [SimpleNamespace(bus_id="a", driver=drv, lock=lk), SimpleNamespace(bus_id="b", driver=drv, lock=lk)]
+        with gateway.borrow_endpoint(ws, site, gwconfig.endpoint(site.buses["a"])):
+            self.assertTrue(lk.locked())
+        self.assertEqual(len(closed), 2)
+        self.assertFalse(lk.locked())
+
     def test_lora_static_check(self):
         c = pack()
         c["buses"].append({"id": "lora", "driver": "lorawan_ug65", "host": "127.0.0.1", "port": 1883})
