@@ -14,47 +14,128 @@ ROOT = Path(__file__).resolve().parents[1]
 SH = ROOT / "deploy/gateway/install.sh"
 
 
-@unittest.skipIf(os.geteuid() == 0, "root 下 install.sh 会真的安装")
-class InstallBundleModeTest(unittest.TestCase):
-    def run_sh(self, old, new, *extra):
-        """old = 本机已有 config.yaml 的 config_source（None = 没装过；"" = 没有这一行 = local）。
-        能过门槛的会停在 root 检查（exit 1），被门槛拦下的 exit 2。"""
-        with tempfile.TemporaryDirectory() as d:
-            b = Path(d, "bundle")
-            b.mkdir()
-            (b / "config.yaml").write_text(f'gateway_id: "gw-abc123"\nsite: "st-1"\nconfig_source: {new}   # 注释\n')
-            (b / "site.yaml").write_text("buses: []\n")
-            (b / "mqtt-password").write_text("x\n")
-            old_cfg = Path(d, "old.yaml")
-            if old is not None:
-                old_cfg.write_text('gateway_id: "gw-abc123"\ndriver: sim\n' + (f"config_source: {old}\n" if old else ""))
-            env = {**os.environ, "NEWCO_GW_OLD_CONFIG": str(old_cfg)}
-            return subprocess.run(["sh", str(SH), "--bundle", str(b), *extra], env=env, capture_output=True, text=True,
-                                  stdin=subprocess.DEVNULL, timeout=30)
+LOCAL_CFG = """# 现场本机配置
+gateway_id: gw-a
+site: st-1
+site_config: /etc/newco-gateway/site-custom.yaml
+driver: sim
+rtu:
+  port: /dev/rs485-b
+  baudrate: 19200
+bus_overrides:
+  bus-1:
+    port: /dev/rs485-a
+mqtt:
+  host: old.example
+  port: 8883
+  username: gw-a
+buffer:
+  path: /var/lib/newco-gateway/buffer.db
+"""
+
+
+class InstallBundleConfigTest(unittest.TestCase):
+    """用 install.sh --dry-run-config 真跑开通包门槛 + config.yaml / site.yaml 生成（临时目录当 /etc/newco-gateway，不要 root）。"""
+
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.d = Path(self._d.name)
+        self.etc = self.d / "etc"
+        self.etc.mkdir()
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def bundle(self, name, gw, src, host="new.example"):
+        b = self.d / name
+        b.mkdir()
+        cfg = f'gateway_id: "{gw}"\nsite: "st-1"\nsite_config: /etc/newco-gateway/site.yaml\nmqtt:\n  host: {host}\n  port: 8883\n  username: {gw}\n'
+        if src == "cloud":
+            cfg = f'gateway_id: "{gw}"\nsite: "st-1"\nconfig_source: cloud   # 注释\ntenant: t1\nmqtt:\n  host: {host}\n  port: 8883\n  username: {gw}\n'
+        (b / "config.yaml").write_text(cfg)
+        (b / "site.yaml").write_text(f"gateway: {{id: {gw}}}\nbuses: []\n")
+        (b / "mqtt-password").write_text("x\n")
+        return b
+
+    def run_sh(self, b, *extra):
+        return subprocess.run(["sh", str(SH), "--bundle", str(b), "--dry-run-config", str(self.etc), *extra],
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+
+    def cfg(self):
+        return yaml.safe_load((self.etc / "config.yaml").read_text())
+
+    def install_local(self, gw="gw-a"):
+        (self.etc / "config.yaml").write_text(LOCAL_CFG.replace("gw-a", gw))
+        (self.etc / "site.yaml").write_text(f"gateway: {{id: {gw}}}\nbuses: [bus-1]\n")
 
     def test_mode_change_needs_reconfigure(self):
-        for old, new in (("", "cloud"), ("local", "cloud"), ("cloud", "local")):
-            r = self.run_sh(old, new)
-            self.assertEqual(r.returncode, 2, (old, new, r.stderr))
+        self.install_local()
+        for src in ("cloud",):
+            r = self.run_sh(self.bundle("c", "gw-a", src))
+            self.assertEqual(r.returncode, 2, r.stderr)
             self.assertIn("--reconfigure", r.stderr)
-            self.assertIn("site.yaml 保留", r.stderr)
-            r = self.run_sh(old, new, "--reconfigure")
-            self.assertEqual(r.returncode, 1, (old, new, r.stderr))   # 过了门槛，停在 root 检查
-            self.assertIn("root", r.stderr)
+        self.assertEqual((self.etc / "config.yaml").read_text(), LOCAL_CFG)
 
-    def test_same_mode_or_fresh_install_passes(self):
-        for old, new in (("", "local"), ("cloud", "cloud"), (None, "cloud"), (None, "local")):
-            r = self.run_sh(old, new)
-            self.assertEqual(r.returncode, 1, (old, new, r.stderr))
-            self.assertIn("root", r.stderr)
+    def test_local_cloud_local_round_trip(self):
+        self.install_local()
+        r = self.run_sh(self.bundle("c", "gw-a", "cloud"), "--reconfigure")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = self.cfg()
+        self.assertEqual((c["config_source"], c["tenant"], c["mqtt"]["host"]), ("cloud", "t1", "new.example"))
+        self.assertEqual((self.etc / "config.local.yaml.bak").read_text(), LOCAL_CFG)
+        self.assertIn("bus-1", (self.etc / "site.yaml").read_text())   # 同编号：site.yaml 保留
+        r = self.run_sh(self.bundle("l", "gw-a", "local", host="back.example"), "--reconfigure")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c, orig = self.cfg(), yaml.safe_load(LOCAL_CFG)
+        self.assertNotIn("config_source", c)
+        self.assertNotIn("tenant", c)
+        self.assertEqual(c["mqtt"], {"host": "back.example", "port": 8883, "username": "gw-a"})
+        for k in ("site_config", "driver", "rtu", "bus_overrides", "buffer"):
+            self.assertEqual(c[k], orig[k], k)
+        self.assertEqual((c["gateway_id"], c["site"]), ("gw-a", "st-1"))
+        self.assertIn("bus-1", (self.etc / "site.yaml").read_text())
 
-    def test_site_yaml_never_replaced(self):
-        """开通包的 site.yaml 只在本机没有时才装（--reconfigure 也不换）；driver / site_config 沿用现场值。"""
-        text = SH.read_text()
-        seg = text[text.index('cp "$BUNDLE/config.yaml" "$CFG.new"'):text.index('if [ ! -f "$CFG" ]; then')]
-        self.assertIn('if [ ! -f "$ETC/site.yaml" ]; then', seg)
-        self.assertNotIn("RECONFIGURE", seg)
-        self.assertIn("for k in driver site_config", seg)
+    def test_cloud_to_local_without_backup_refuses(self):
+        (self.etc / "config.yaml").write_text('gateway_id: gw-a\nsite: st-1\nconfig_source: cloud\ntenant: t1\n')
+        before = (self.etc / "config.yaml").read_text()
+        r = self.run_sh(self.bundle("l", "gw-a", "local"), "--reconfigure")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("config.local.yaml.bak", r.stderr)
+        self.assertEqual((self.etc / "config.yaml").read_text(), before)
+        # 备份是别的编号的：同样不能用
+        (self.etc / "config.local.yaml.bak").write_text(LOCAL_CFG.replace("gw-a", "gw-x"))
+        self.assertEqual(self.run_sh(self.bundle("l2", "gw-a", "local"), "--reconfigure").returncode, 2)
+
+    def test_new_gateway_id_does_not_inherit(self):
+        for src in ("local", "cloud"):
+            with self.subTest(src=src):
+                for f in self.etc.iterdir():
+                    f.unlink()
+                self.install_local("gw-old")
+                b = self.bundle(f"n-{src}", "gw-new", src)
+                r = self.run_sh(b)
+                self.assertEqual(r.returncode, 2, r.stderr)   # 换编号要 --reconfigure
+                r = self.run_sh(b, "--reconfigure")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual((self.etc / "config.yaml").read_text(), (b / "config.yaml").read_text())
+                self.assertEqual((self.etc / "site.yaml").read_text(), (b / "site.yaml").read_text())
+                self.assertTrue(list(self.etc.glob("site.yaml.bak.*")))
+                self.assertFalse((self.etc / "config.local.yaml.bak").exists())
+
+    def test_same_id_local_reinstall_keeps_site_config(self):
+        self.install_local()
+        r = self.run_sh(self.bundle("l", "gw-a", "local"), "--reconfigure")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = self.cfg()
+        self.assertEqual((c["driver"], c["site_config"], c["rtu"]["port"]), ("sim", "/etc/newco-gateway/site-custom.yaml", "/dev/rs485-b"))
+        self.assertEqual(c["mqtt"]["host"], "new.example")
+
+    def test_fresh_install_uses_bundle(self):
+        b = self.bundle("c", "gw-a", "cloud")
+        r = self.run_sh(b)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.etc / "config.yaml").read_text(), (b / "config.yaml").read_text())
+        self.assertEqual((self.etc / "site.yaml").read_text(), (b / "site.yaml").read_text())
 
 
 class ComposePubkeyTest(unittest.TestCase):
