@@ -44,6 +44,7 @@ ACTIVE = ("queued", "sent", "waiting", "received")
 WAITS_S = (60, 300, 900, 900)        # 第 k 次发布后等多久：前三次之后重发，第四次之后判 timeout
 APPLIED_DATA_S = 600                 # 回执 applied 后多久内要见到新版本数据
 RECEIVED_MAX_S = 1800                # 回执停在 received 的上限（暂定）
+PUBLISH_WAIT_S = 5                   # 等 PUBACK 的上限（锁内等待，影响同网关 api 写接口）
 MAX_RESUMES = 20                     # sent ⇄ waiting 抖动上限，超过判 timeout
 TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
@@ -127,13 +128,16 @@ class Signer:
         return self._key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
 
 
-def verify_envelope(message: str | bytes, public_b64: str, gateway: str | None = None, current_seq: int | None = None) -> dict:
+def verify_envelope(message: str | bytes, public_b64: str, gateway: str, current_seq: int) -> dict:
     """网关端验签的参考实现（第 12 段照此实现）。顺序：信封字段 → kid 与本机公钥一致 → 验签 → 目标网关 = 本机 →
     seq > 本机已生效（或见过）的最大序号（防重放）→ sha256。网关端 gateway / current_seq 必传。不通过抛 ValueError。"""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-    env = json.loads(message)
-    if set(env) != {"kid", "payload", "sig"} or not isinstance(env["payload"], str):
+    try:
+        env = json.loads(message)
+    except (ValueError, RecursionError):
+        raise ValueError("不是合法 JSON") from None
+    if not isinstance(env, dict) or set(env) != {"kid", "payload", "sig"} or not isinstance(env["payload"], str):
         raise ValueError("信封字段不对")
     pub = base64.b64decode(public_b64)
     if env["kid"] != hashlib.sha256(pub).hexdigest()[:16]:
@@ -143,9 +147,9 @@ def verify_envelope(message: str | bytes, public_b64: str, gateway: str | None =
     except InvalidSignature:
         raise ValueError("签名不对") from None
     p = json.loads(env["payload"])
-    if gateway is not None and p.get("gateway") != gateway:
+    if not isinstance(p, dict) or not isinstance(p.get("config"), dict) or p.get("gateway") != gateway:
         raise ValueError("目标网关不是本机")
-    if current_seq is not None and not (_seq(p.get("seq")) and p["seq"] > current_seq):
+    if not (_seq(p.get("seq")) and p["seq"] > current_seq):
         raise ValueError("序号不大于当前序号（重放）")
     if hashlib.sha256(canonical(p["config"]).encode()).hexdigest() != p["sha256"]:
         raise ValueError("sha256 与内容不符")
@@ -228,8 +232,8 @@ class Engine:
                 if not r or r[0] != "queued":
                     continue
                 if not self.publish(topic, r[3], True):
-                    log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued", gw, seq)
-                    continue
+                    log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued，本轮停止", gw, seq)
+                    return
                 st = "sent" if self._online(gw) else "waiting"
                 self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
                         "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
@@ -263,8 +267,8 @@ class Engine:
             with self._gw_tx(gw):
                 if not self._q("SELECT 1 FROM gateway_config_push WHERE id = %s AND clear_pending FOR UPDATE", pid).fetchone():
                     continue
-                newer = self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND id > %s AND status <> 'queued' "
-                                "AND message IS NOT NULL LIMIT 1", gw, pid).fetchone()
+                newer = self._q("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND id > %s "
+                                "AND sent_at IS NOT NULL LIMIT 1", gw, pid).fetchone()
                 topic = self._topic(gw)
                 if newer or topic is None or self.publish(topic, "", True):
                     self._q("UPDATE gateway_config_push SET clear_pending = false WHERE id = %s", pid)
@@ -316,7 +320,7 @@ class Engine:
                         action = ("timeout", f"网关在线，重发 {attempts - 1} 次仍无回执")
                     elif self.publish(self._topic(gw), msg, True):   # 同一字节重发
                         self._q("UPDATE gateway_config_push SET attempts = attempts + 1, next_retry_at = %s, updated_at = %s "
-                                "WHERE id = %s AND status = 'sent'", nxt + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)
+                                "WHERE id = %s AND status = 'sent'", max(nxt, now) + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)
                         log.info("configd: 重发 %s 任务 %s（第 %d 次）", gw, pid, attempts + 1)
             if action:
                 self._finish(pid, gw, cid, action[0], action[1], True)
@@ -380,7 +384,9 @@ class Engine:
         with self._gw_tx(gw):   # 锁内条件更新：已被顶掉 / 已终态的任务不会被回执「复活」
             n = self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "
                         "ack_applied_at = CASE WHEN %s THEN coalesce(ack_applied_at, %s) ELSE ack_applied_at END, next_retry_at = NULL, "
-                        "updated_at = %s WHERE id = %s AND status = ANY(%s)", now, st == "applied", now, now, pid, list(ACTIVE[1:])).rowcount
+                        "sent_at = coalesce(sent_at, %s), attempts = greatest(attempts, 1), updated_at = %s "
+                        "WHERE id = %s AND status = ANY(%s) AND message IS NOT NULL", now, st == "applied", now, now, now, pid,
+                        list(ACTIVE)).rowcount   # queued 但信封已落库：可能已发出（paho 重连补发 / 发后崩溃），回执照收
         if not n:
             log.info("configd: %s seq=%s 的回执 %s 到达时任务已不在进行中，忽略", gw, seq, st)
 
@@ -398,8 +404,58 @@ class Engine:
 
 
 # ---------------- 进程 ----------------
+class _Link:
+    """MQTT 连接。发布没确认（未连接 / 等 PUBACK 超时 / 抛异常）= 结果未知：整个客户端作废重建，
+    丢掉 paho 出队列里的旧包，杜绝「库里已顶掉 / 已清理，旧包或旧清理在重连后才发出去」。
+    持久会话 + 手动 PUBACK：未确认的入站消息由 broker 在新连接上重投；旧客户端收进收件箱的消息按代次丢弃、不确认。"""
+
+    def __init__(self, inbox: queue.Queue):
+        self.inbox, self.gen, self.cli = inbox, 0, None
+        self._new()
+
+    def _new(self):
+        import paho.mqtt.client as mqtt
+        self.gen += 1
+        gen = self.gen
+        cli = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.environ.get("MQTT_CLIENT_ID", "configd"),
+                          clean_session=False, protocol=mqtt.MQTTv311, manual_ack=True)
+        cli.username_pw_set(os.environ.get("MQTT_USER", "configd"), os.environ["MQTT_PASSWORD"])
+        cli.max_queued_messages_set(100)
+        cli.on_connect = lambda cl, *_: cl.subscribe(SUBSCRIPTIONS)
+        cli.on_message = lambda _c, _u, m: self.inbox.put((gen, m.topic, m.payload, m.mid, m.qos))
+        cli.connect_async(os.environ.get("MQTT_HOST", "mosquitto"), int(os.environ.get("MQTT_PORT", "1883")), 30)
+        cli.loop_start()
+        self.cli = cli
+
+    def reset(self):
+        old = self.cli
+        try:
+            old.disconnect()
+            old.loop_stop()
+        except Exception:   # noqa: BLE001
+            pass
+        self._new()
+
+    def publish(self, topic, payload, retain) -> bool:
+        if not self.cli.is_connected():   # 未连接时不入 paho 队列
+            return False
+        try:
+            info = self.cli.publish(topic, payload, qos=1, retain=retain)
+            info.wait_for_publish(timeout=PUBLISH_WAIT_S)
+            if info.is_published():
+                return True
+        except (RuntimeError, ValueError) as e:   # 断线时 paho 直接抛
+            log.warning("configd: 发布失败：%s", e)
+        log.warning("configd: 发布 %s 结果未知，重建 MQTT 连接（丢弃出队列）", topic)
+        self.reset()
+        return False
+
+    def ack(self, gen, mid, qos):
+        if gen == self.gen:
+            self.cli.ack(mid, qos)
+
+
 def _run() -> int:
-    import paho.mqtt.client as mqtt
     import psycopg
     from psycopg.conninfo import make_conninfo
 
@@ -410,42 +466,47 @@ def _run() -> int:
     signer = Signer.from_file(path)
     log.info("configd: 启动，公钥指纹 kid=%s，CONFIG_PUSH=%s", signer.kid, "1" if enabled() else "0")
     c = psycopg.connect(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
-                                      user=os.environ.get("DB_USER", "newco_configd"), password=os.environ["DB_PASSWORD"]), autocommit=True)
+                                      user=os.environ.get("DB_USER", "newco_configd"), password=os.environ["DB_PASSWORD"],
+                                      options="-c lock_timeout=5s -c statement_timeout=30s"), autocommit=True)
     inbox: queue.Queue = queue.Queue(maxsize=10000)
-    cli = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.environ.get("MQTT_CLIENT_ID", "configd"),
-                      clean_session=False, protocol=mqtt.MQTTv311, manual_ack=True)
-    # 持久会话 + 手动 PUBACK：回执落库成功后才确认；崩在中间 broker 会重投（处理幂等：条件更新 / 重复回执被忽略）   # 持久会话：重启期间的回执不丢
-    cli.username_pw_set(os.environ.get("MQTT_USER", "configd"), os.environ["MQTT_PASSWORD"])
-    cli.on_connect = lambda cl, *_: cl.subscribe(SUBSCRIPTIONS)
-    cli.on_message = lambda _c, _u, m: inbox.put((m.topic, m.payload, m.mid, m.qos))
-
-    def publish(topic, payload, retain):
-        try:
-            info = cli.publish(topic, payload, qos=1, retain=retain)
-            info.wait_for_publish(timeout=10)
-            return info.is_published()
-        except (RuntimeError, ValueError) as e:   # 断线时 paho 直接抛
-            log.warning("configd: 发布失败：%s", e)
-            return False
-
-    cli.connect_async(os.environ.get("MQTT_HOST", "mosquitto"), int(os.environ.get("MQTT_PORT", "1883")), 30)
-    cli.loop_start()
-    eng = Engine(c, publish, signer)
+    link = _Link(inbox)
+    eng = Engine(c, link.publish, signer)
     last_rec = 0.0
     while True:
         deadline = time.monotonic() + 5
         while (left := deadline - time.monotonic()) > 0:
             try:
-                item = inbox.get(timeout=left)
+                gen, topic, payload, mid, qos = inbox.get(timeout=left)
             except queue.Empty:
                 break
-            _safe(c, eng.handle, item[0], item[1])
-            # 坏消息记日志后继续（保留的坏 status 每次重连都会再来，不能崩溃循环）；处理完才 PUBACK，库断了 _safe 抛出 → 不确认、broker 重投
-            cli.ack(item[2], item[3])
+            if gen != link.gen:
+                continue   # 旧客户端收的：不处理不确认，broker 在新连接上重投
+            if _handle_or_exit(c, eng, topic, payload):
+                link.ack(gen, mid, qos)
         _safe(c, eng.tick)
         if time.monotonic() - last_rec >= 60:
             _safe(c, eng.reconcile)
             last_rec = time.monotonic()
+
+
+def _handle_or_exit(c, eng, topic, payload) -> bool:
+    """处理一条入站消息，返回 True = 可以 PUBACK（已落库，或明确判为坏消息丢弃）。
+    库错误（死锁 / 锁超时 / 语句取消）重试 3 次仍失败 → 不确认、进程退出，由 docker 重启后 broker 重投（不丢回执）。"""
+    import psycopg
+    for i in range(3):
+        try:
+            eng.handle(topic, payload)
+            return True
+        except psycopg.Error as e:
+            log.warning("configd: 处理 %s 库错误（第 %d/3 次）：%s", topic, i + 1, f"{type(e).__name__}: {e}"[:200])
+            if c.closed or c.broken:
+                break
+            time.sleep(1 + i)
+        except Exception as e:   # noqa: BLE001  非库错误 = 消息本身的问题：记日志后丢弃（保留的坏 status 不能造成崩溃循环）
+            log.error("configd: 丢弃 %s：%s", topic, f"{type(e).__name__}: {e}"[:300])
+            return True
+    log.error("configd: 回执处理持续失败，退出（不确认，重启后 broker 重投）")
+    raise SystemExit(1)
 
 
 def _safe(c, fn, *a):

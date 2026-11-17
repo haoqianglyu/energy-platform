@@ -26,26 +26,29 @@ class SigningTest(unittest.TestCase):
         s = configd.Signer.generate()
         content = {"buses": [{"code": "rs485-a"}], "min_gateway_version": "2.1.0", "名称": "站"}
         msg = configd.build_message(s, "gw-a", 3, "a1b2c3d4e5f6", content, "2026-11-16T10:00:00+00:00")
-        p = configd.verify_envelope(msg, s.public_b64)
+        p = configd.verify_envelope(msg, s.public_b64, "gw-a", 0)
         self.assertEqual((p["gateway"], p["seq"], p["cfg_version"], p["min_gateway_version"], p["config"]), ("gw-a", 3, "a1b2c3d4e5f6", "2.1.0", content))
         env = json.loads(msg)
         bad = dict(env, payload=env["payload"].replace('"seq":3', '"seq":4'))
         with self.assertRaises(ValueError):
-            configd.verify_envelope(json.dumps(bad), s.public_b64)
-        configd.verify_envelope(msg, s.public_b64, gateway="gw-a", current_seq=2)
-        for kw in ({"gateway": "gw-b"}, {"current_seq": 3}, {"current_seq": 9}):
+            configd.verify_envelope(json.dumps(bad), s.public_b64, "gw-a", 0)
+        configd.verify_envelope(msg, s.public_b64, "gw-a", 2)
+        for gw, cur in (("gw-b", 0), ("gw-a", 3), ("gw-a", 9)):
             with self.assertRaises(ValueError):
-                configd.verify_envelope(msg, s.public_b64, **kw)
+                configd.verify_envelope(msg, s.public_b64, gw, cur)
+        for junk in ("[]", "1", "{", '{"kid":"x","payload":"[]","sig":""}'):
+            with self.assertRaises(ValueError):
+                configd.verify_envelope(junk, s.public_b64, "gw-a", 0)
         with self.assertRaises(ValueError):   # kid 不符
-            configd.verify_envelope(json.dumps(dict(env, kid="0" * 16)), s.public_b64)
+            configd.verify_envelope(json.dumps(dict(env, kid="0" * 16)), s.public_b64, "gw-a", 0)
         with self.assertRaises(ValueError):   # 别的私钥签的
-            configd.verify_envelope(msg, configd.Signer.generate().public_b64)
+            configd.verify_envelope(msg, configd.Signer.generate().public_b64, "gw-a", 0)
         pl = json.loads(env["payload"])
         pl["config"]["x"] = 1                   # 改内容但用合法签名重签 → sha256 不符
         text = configd.canonical(pl)
         forged = configd.canonical({"kid": s.kid, "payload": text, "sig": s.sign(text.encode())})
         with self.assertRaises(ValueError):
-            configd.verify_envelope(forged, s.public_b64)
+            configd.verify_envelope(forged, s.public_b64, "gw-a", 0)
 
     def test_key_loading_and_no_leak(self):
         s = configd.Signer.generate()
@@ -84,6 +87,34 @@ class SigningTest(unittest.TestCase):
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn("profiles: [configd]", compose)
         self.assertIn("99w-config-push.sql", compose)
+
+
+class InboundAckTest(unittest.TestCase):
+    """回执处理失败不能被 PUBACK：库错误重试后退出（broker 重投）；消息本身的问题丢弃并确认。"""
+
+    def test_handle_or_exit(self):
+        import psycopg
+
+        class C:
+            closed = broken = False
+
+        class E:
+            def __init__(self, exc):
+                self.exc, self.n = exc, 0
+
+            def handle(self, *_):
+                self.n += 1
+                if self.exc:
+                    raise self.exc
+
+        self.assertTrue(configd._handle_or_exit(C(), E(None), "t", b"{}"))
+        self.assertTrue(configd._handle_or_exit(C(), E(KeyError("x")), "t", b"{}"))
+        bad = C()
+        bad.broken = True
+        e = E(psycopg.OperationalError("lock timeout"))
+        with self.assertRaises(SystemExit):
+            configd._handle_or_exit(bad, e, "t", b"{}")
+        self.assertEqual(e.n, 1)
 
 
 class FakeBroker:
@@ -215,7 +246,7 @@ class ConfigdDbTest(unittest.TestCase):
             pid = r.json()["id"]
             self.eng.tick()
             self.assertEqual(self.st(pid)[0], "sent")
-            p = configd.verify_envelope(self.broker.retained[self.topic(gid)], self.signer.public_b64)
+            p = configd.verify_envelope(self.broker.retained[self.topic(gid)], self.signer.public_b64, gid, 0)
             self.assertEqual((p["gateway"], p["seq"]), (gid, 1))
             self.apply_ok(gid, pid)
         pem = self.signer.private_pem().decode()
@@ -392,6 +423,18 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(self.broker.count(self.topic(gid)), n + 1)
         self.ack(gid, 1, "received")   # 迟到回执不复活
         self.assertEqual((self.st(p1)[0], self.st(p2)[0]), ("superseded", "sent"))
+
+    def test_ack_while_queued_after_publish_failure(self):
+        """PUBACK 没收到（任务仍 queued、信封已落库），网关却已收到并回执：回执照收，不会判超时。"""
+        gid = self.gw()
+        self.status(gid)
+        pid = self.push(gid).json()["id"]
+        self.broker.ack = False
+        self.eng.tick()
+        self.broker.ack = True
+        self.assertEqual(self.st(pid)[0], "queued")
+        self.ack(gid, 1, "received")
+        self.assertEqual(self.st(pid)[0], "received")
 
     def test_diag_does_not_close_external_alarm(self):
         from newco import diag_task
