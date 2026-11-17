@@ -68,8 +68,8 @@ export function useTwin(intervalMs = 2000) {
   const onVis = () => { clock.value = Date.now() }
   watch(stationId, (sid) => loadLayout(sid))
   onMounted(() => {
+    poller.start()   // 先启动，loadLayout 缓存命中时的 refresh 才生效
     loadLayout(stationId.value)
-    poller.start()
     clockT = setInterval(() => { clock.value = Date.now() }, 1000)
     document.addEventListener('visibilitychange', onVis)
   })

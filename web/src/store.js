@@ -20,6 +20,7 @@ function readRecent() {
 }
 let timer = null
 let gen = 0
+let life = 0   // 登录周期：stopPolling +1，异步初始化回来发现变了就作废
 const OVERVIEW_MS = 5000
 // 展示模式没有页头 / 总览，overview 没有消费者：暂停轮询，只留孪生 live（codex-review-v1 第 9 条）
 let paused = 0
@@ -35,8 +36,11 @@ async function fetchOverview() {
 const poller = createPoller(fetchOverview, { interval: OVERVIEW_MS, immediate: false })
 
 async function loadStations() {
+  const my = life
   try {
-    stations.value = await getStations()
+    const s = await getStations()
+    if (my !== life) return
+    stations.value = s
   } catch (e) {
     console.warn('[stations]', e.message)
     return
@@ -70,7 +74,9 @@ export function selectStation(id) {
 export async function startPolling() {
   if (timer) return
   timer = setInterval(() => { now.value = Date.now() }, 1000)
+  const my = life
   if (stationId.value == null) await loadStations()
+  if (my !== life || !timer) return   // 等站点列表期间已登出：不再启动（codex / fable 审查）
   poller.start()
   poller.refresh()
 }
@@ -78,6 +84,7 @@ export function stopPolling() {
   clearInterval(timer)
   timer = null
   poller.stop()
+  life++
   gen++
   overview.value = null
   stations.value = null

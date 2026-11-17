@@ -198,6 +198,7 @@ async function loadAll() {
   bucketS.value = p?.interval_s || w?.interval_s || (minutes.value <= 10 ? 1 : minutes.value <= 60 ? 2 : 60)
   dataP = toXY(p)
   dataW = toXY(w)
+  lastFetch = Date.now()
   markEmpty()
   renderFull()
 }
@@ -211,20 +212,24 @@ function trim(arr, from) {
 }
 
 let histTick = 0
+let lastFetch = 0   // 上次成功取到实时曲线的时间：隐藏 / 退避久了增量窗口（2 min）补不齐，改整段重拉
+let alive = true
 async function append() {
   if (!minutes.value) {   // 历史模式：7 / 30 天每 60 s 整段刷新一次；自定义不刷新
     if (rng.value.key !== 'custom' && ++histTick % 12 === 0) return loadAll()   // 5 s × 12
     return
   }
   if (!dataP.length && !dataW.length) return loadAll() // 首次加载失败（后端暂不可用）→ 重新整段加载
+  if (Date.now() - lastFetch > 90e3) return loadAll()   // 页面隐藏 / 退避超过 90 s：2 min 增量会留缺口（codex / fable 审查）
   const my = gen
   const lastP = dataP.at(-1)?.[0] ?? null
   const lastW = dataW.at(-1)?.[0] ?? null
   const s = sid()
   // 两条一次请求（批量接口）；since 取两条里较早的末点，多回来的按时间戳去重。失败抛出 → poller 退避
-  const since = lastP == null || lastW == null ? null : Math.min(lastP, lastW)
+  const since = lastP == null ? lastW : lastW == null ? lastP : Math.min(lastP, lastW)
   const r = await getSeriesBatch([POINT.tank, POINT.totalPower], 2, since, s)
   if (my !== gen) return
+  lastFetch = Date.now()
   const p = r.series?.[POINT.tank], w = r.series?.[POINT.totalPower]
   // 后端若忽略 since，这里按时间戳去重
   for (const d of toXY(p)) if (lastP == null || d[0] > lastP) dataP.push(d)
@@ -252,10 +257,11 @@ onMounted(async () => {
   })
   ro.observe(elP.value)
   await loadAll().catch((e) => console.warn('[trend]', e.message))
-  poller.start()
+  if (alive) poller.start()   // await 期间已卸载就不启动
 })
 onBeforeUnmount(() => {
   gen++ // 让未返回的请求作废
+  alive = false
   poller.stop()
   ro?.disconnect()
   cP?.dispose(); cW?.dispose(); cP = cW = null

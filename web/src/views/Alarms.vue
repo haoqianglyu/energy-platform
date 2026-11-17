@@ -93,7 +93,7 @@ async function pollCounts() {
   try {
     const t = await topStarted()
     if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
-  } catch { /* 计数刷新失败不打扰，下一轮再试 */ }
+  } catch (e) { throw e /* 不打扰用户；抛给 poller 退避 */ }
 }
 // 离开最新页 / 不在最新页时换筛选或换站：重新取基准；回到最新页清提示
 watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], async () => {
@@ -118,7 +118,7 @@ watch(selId, (id) => {
 })
 // 10 s 刷新计数 / 进行中告警详情：页面隐藏暂停、回前台立即刷新、不叠发（lib/usePolling）
 onMounted(loadDetail)
-usePolling(async () => { await Promise.all([pollCounts(), detail.value?.active ? loadDetail() : null]) }, { interval: 10000, immediate: false })
+usePolling(async () => { await Promise.all([pollCounts(), detail.value?.active ? loadDetail() : null]) }, { interval: 10000, immediate: false, onError() {} })
 onBeforeUnmount(() => { dgen++ })
 function latest() { newer.value = false; list.latest() }
 // ↑↓ 到本页头尾：翻服务端页，落到新页的第一行 / 最后一行

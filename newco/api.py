@@ -405,10 +405,13 @@ def points(st: StationDep):
     return [{"id": r[0], "device": r[1], "key": r[2], "unit": r[3], "name": r[4], "status": r[5]} for r in rows]
 
 
+SINCE_MAX = 4102444800000   # 2100-01-01（毫秒）：防超出 bigint 报 500
+
+
 @app.get("/api/series", tags=[T.STATIONS])
 def series(st: StationDep, points: str = Query(..., description="逗号分隔的 device:key，也可用站级虚拟点 site:*"),
            minutes: int = Query(10, ge=1, le=60),
-           since: int | None = Query(None, description="只返回该毫秒时间戳之后的样本（增量刷新）")):
+           since: int | None = Query(None, ge=0, le=SINCE_MAX, description="只返回该毫秒时间戳之后的样本（增量刷新）")):
     wanted = [p.strip() for p in points.split(",") if p.strip()]
     if not wanted or len(wanted) > 10:
         raise ApiError(400, "1-10 points", code="too_many_points")
@@ -479,7 +482,8 @@ def _bucket_s(minutes: int) -> int:
 
 
 @app.get("/api/points/{point_id}/series", tags=[T.STATIONS])
-def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440), since: int | None = None):
+def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440),
+                 since: int | None = Query(None, ge=0, le=SINCE_MAX)):
     with pool.connection() as c:
         r = _point_series(c, st, point_id, minutes, since)
     if r is None:

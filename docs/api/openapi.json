@@ -13940,6 +13940,8 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 4102444800000,
+                  "minimum": 0,
                   "type": "integer"
                 },
                 {
@@ -14226,6 +14228,8 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 4102444800000,
+                  "minimum": 0,
                   "type": "integer"
                 },
                 {

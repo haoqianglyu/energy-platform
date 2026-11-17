@@ -92,3 +92,32 @@ describe('usePolling', () => {
     p.stop()
   })
 })
+
+describe('usePolling 生命周期', () => {
+  beforeEach(() => { vi.useFakeTimers(); hidden = false })
+  afterEach(() => { vi.useRealTimers() })
+  it('请求进行中 stop：返回后不再排下一次', async () => {
+    let resolve
+    const fn = vi.fn(() => new Promise((r) => { resolve = r }))
+    const p = createPoller(fn, { interval: 1000 })
+    p.start()
+    await vi.advanceTimersByTimeAsync(0)
+    p.stop()
+    resolve()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+  it('请求进行中隐藏再回前台：只补一次，不叠发', async () => {
+    let resolve, active = 0, maxActive = 0
+    const fn = vi.fn(() => { active++; maxActive = Math.max(maxActive, active); return new Promise((r) => { resolve = () => { active--; r() } }) })
+    const p = createPoller(fn, { interval: 1000 })
+    p.start()
+    await vi.advanceTimersByTimeAsync(0)
+    setHidden(true); setHidden(false)
+    resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fn).toHaveBeenCalledTimes(2)
+    expect(maxActive).toBe(1)
+    p.stop()
+  })
+})
