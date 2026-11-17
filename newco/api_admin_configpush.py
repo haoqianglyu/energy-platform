@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz
+from . import authz, cfgcheck
 from .api_admin_devcfg import _guard, _visible
 from .apidoc import T, perm
 from .audit import audit
@@ -159,6 +159,16 @@ def _preflight(c, sc, g, confirm: str):
         raise ApiError(503, "下发服务 configd 未运行或下发开关未开，任务不会被发出", "configd_unavailable")
 
 
+def _precheck(content) -> None:
+    """下发 / 回滚前用网关同一套结构校验（newco.cfgcheck）再查一遍：旧版本可能是校验收紧前提交的，网关必拒收的不发。"""
+    try:
+        errs = cfgcheck.check_config(content, content.get("gateway") or {}) if isinstance(content, dict) else ["config 必须是对象"]
+    except Exception as e:   # noqa: BLE001  怪形状（不可哈希 id 等）也归成问题清单，和网关 build 的兜底一致
+        errs = [f"结构错误：{type(e).__name__}"]
+    if errs:
+        raise ApiError(422, [f"网关校验：{e}" for e in errs], "config_invalid")
+
+
 def _enqueue(c, request, P, sc, g, config_id: int, seq: int, kind: str) -> dict:
     run = c.execute("SELECT running_seq FROM gateway_config_state WHERE gateway_id = %s", (g[0],)).fetchone()
     if run and run[0] is not None and seq <= run[0]:
@@ -199,7 +209,7 @@ def config_push_state(gateway_id: Annotated[str, Path(description="网关编号"
 
 
 @router.post("/api/admin/gateways/{gateway_id}/config-push", status_code=202, tags=[T.DEVICES], response_model=PushOut, summary="下发配置",
-             responses=_errs((400, "confirm 不对"), (409, "YAML 管理 / 未启用 / 程序版本过低（gateway_caps_missing）/ 不是最新版本或序号过旧（config_seq_stale）/ 已下发"),
+             responses=_errs((422, "配置包没通过网关结构校验（config_invalid，detail 是问题清单）"), (400, "confirm 不对"), (409, "YAML 管理 / 未启用 / 程序版本过低（gateway_caps_missing）/ 不是最新版本或序号过旧（config_seq_stale）/ 已下发"),
                              (503, "configd 未运行（configd_unavailable）")), openapi_extra=_doc(True))
 def config_push(gateway_id: Annotated[str, Path(description="网关编号")], body: PushBody, request: Request):
     """下发该网关最新提交的配置版本：同一事务里改期望版本、把进行中的旧任务置 superseded、插一条 queued 任务，由 configd 签名发布。
@@ -222,6 +232,7 @@ def config_push(gateway_id: Annotated[str, Path(description="网关编号")], bo
                 cid, seq = lt[0], lt[1]
                 if prev and prev[0] in ("applied", *ACTIVE):
                     raise ApiError(409, f"版本 seq {lt[1]} 已下发（{prev[0]}）", "state_changed")
+                _precheck(lt[3])
                 if prev:
                     cid, seq = _copy_config(c, g[0], lt, None, f"重推 seq {lt[1]}", P.user["id"])
                 out = _enqueue(c, request, P, sc, g, cid, seq, "push")
@@ -231,7 +242,7 @@ def config_push(gateway_id: Annotated[str, Path(description="网关编号")], bo
 
 
 @router.post("/api/admin/gateways/{gateway_id}/config-rollback", status_code=202, tags=[T.DEVICES], response_model=PushOut,
-             summary="回滚配置", responses=_errs((400, "confirm 不对"), (409, "目标版本没生效过 / 同下发")),
+             summary="回滚配置", responses=_errs((422, "配置包没通过网关结构校验（config_invalid，detail 是问题清单）"), (400, "confirm 不对"), (409, "目标版本没生效过 / 同下发")),
              openapi_extra=_doc(True))
 def config_rollback(gateway_id: Annotated[str, Path(description="网关编号")], body: RollbackBody, request: Request):
     """回滚到一个曾经生效过的版本：复制其内容生成新序号（rollback_of 指向原始版本，不成链），再按下发流程排队。审计 config_push.rollback。"""
@@ -252,6 +263,7 @@ def config_rollback(gateway_id: Annotated[str, Path(description="网关编号")]
                                  "WHERE p.gateway_id = %s AND p.status = 'applied' AND coalesce(k.rollback_of, k.id) = %s LIMIT 1",
                                  (g[0], orig)).fetchone():
                     raise ApiError(409, f"版本 seq {body.to_seq} 没有生效过，不能作为回滚目标", "state_changed")
+                _precheck(t[3])
                 cid, seq = _copy_config(c, g[0], t, orig, f"回滚到 seq {body.to_seq}", P.user["id"])
                 out = _enqueue(c, request, P, sc, g, cid, seq, "rollback")
                 audit(c, request, "config_push.rollback", "gateway", g[0], {"push_id": out["id"], "seq": seq, "to_seq": body.to_seq})

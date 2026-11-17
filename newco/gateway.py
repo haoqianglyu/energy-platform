@@ -384,12 +384,14 @@ class Uplink:
 
 
 @contextlib.contextmanager
-def borrow_endpoint(workers: list, site, ep: str):
+def borrow_endpoint(workers: list, site, ep: str, timeout: float | None = None):
     """试读借用物理端点：持该端点的总线锁（轮询暂停），并关掉在跑驱动的连接（pymodbus 串口是独占打开）。
     归还后在跑驱动下一次 read 自动重连（modbus_ro：未连接先 connect）。"""
     mine = [w for w in workers if w.bus_id in site.buses and gwconfig.endpoint(site.buses[w.bus_id]) == ep]
     lock = mine[0].lock if mine else _SPARE_LOCK
-    with lock:
+    if not lock.acquire(timeout=-1 if timeout is None else max(0.0, timeout)):   # 超时 = 试读总时长用完
+        raise TimeoutError(f"等端点 {ep} 的总线锁超时")
+    try:
         for w in mine:
             if w.driver is not None:
                 try:
@@ -397,6 +399,8 @@ def borrow_endpoint(workers: list, site, ep: str):
                 except Exception:   # noqa: BLE001
                     log.warning("trial: close %s failed", w.bus_id)
         yield
+    finally:
+        lock.release()
 
 
 _SPARE_LOCK = threading.Lock()
@@ -431,7 +435,7 @@ def run(cfg: dict) -> None:
     up.start()
     stop = threading.Event()
     if gc:
-        gc.bus_lock = lambda ep: borrow_endpoint(workers, site, ep)
+        gc.bus_lock = lambda ep, timeout=None: borrow_endpoint(workers, site, ep, timeout)
         threading.Thread(target=gc.loop, args=(stop, up.connected, up.publish_ack, stop.set), name="gwconfig",
                          daemon=True).start()
 

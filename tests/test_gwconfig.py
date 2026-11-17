@@ -243,8 +243,11 @@ class PowerLossTest(Base):
         for step in ("before_link", "before_rename:7.json", "before_rename:state.json"):
             seq = self.ap.state["watermark"] + 1
             ap = self.applier(fault=self.crash_at(step))
-            _, restart = ap.handle(self.msg(seq, pack(data_source="field")))   # 落盘出错 → 请求重启，由 recover() 收尾
-            self.assertTrue(restart, step)
+            acks, restart = ap.handle(self.msg(seq, pack(data_source="field")))
+            if step == f"before_rename:{seq}.json":   # 写 {seq}.json 失败：还没动 state / 软链接，直接拒收不重启
+                self.assertEqual((restart, acks[-1]["status"]), (False, "rejected"), step)
+            else:                                    # 切换开始后出错 → 请求重启，由 recover() 收尾
+                self.assertTrue(restart, step)
             self.ap = self.applier()
             self.ap.recover()
             self.assertEqual(self.ap.store.linked_seq(), 5, step)
@@ -417,3 +420,241 @@ class ModbusReadOnlyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Pre13Test(Base):
+    """第 13 段前置修复的回归测试。"""
+
+    def _rolled_back_restart(self):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        self.ap = self.applier()
+        self.ap.recover()
+        self.ap.load_current()
+        self.ap.rollback("测试回滚")
+        self.ap = self.applier()   # 回滚后重启，rolled_back 回执还没发出去
+        self.ap.recover()
+        self.ap.load_current()
+        self.assertEqual(self.ap.state["pending_ack"]["status"], "rolled_back")
+
+    def test_pending_ack_not_overwritten_before_connect(self):
+        import queue
+        import threading
+        import time
+        self._rolled_back_restart()
+        rt = gwconfig.Runtime.__new__(gwconfig.Runtime)
+        rt.ap, rt.bus_lock, rt.inbox = self.ap, None, queue.Queue()
+        rt.inbox.put(self.msg(7, pack(data_source="field")))
+        stop, conn, sent, restarted = threading.Event(), threading.Event(), [], []
+
+        def pub(a):
+            if not conn.is_set():
+                return False
+            sent.append((a["seq"], a["status"]))
+            return True
+
+        th = threading.Thread(target=rt.loop, args=(stop, conn, pub, lambda: restarted.append(1)), daemon=True)
+        th.start()
+        time.sleep(1.5)                                       # 未联网：新包不处理，回执不被顶掉
+        self.assertEqual(rt.inbox.qsize(), 1)
+        self.assertEqual(self.ap.state["pending_ack"]["status"], "rolled_back")
+        conn.set()                                            # 联网：先补发旧回执，再收新包
+        th.join(6)
+        stop.set()
+        self.assertEqual(restarted, [1])
+        self.assertEqual(sent[:2], [(6, "rolled_back"), (7, "received")])
+
+    def test_write_seq_failure_rejects_without_restart(self):
+        self.apply_ok(5)
+
+        def fault(step):
+            if step == "before_rename:6.json":
+                raise OSError("disk full")
+        self.ap = self.applier(fault=fault)
+        self.ap.recover()
+        self.ap.load_current()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.assert_rejected(self.msg(6, c), "store:")
+        self.assertEqual(self.ap.state["current_seq"], 5)
+
+    def test_collection_stall_rolls_back(self):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        self.watch.record([Reading("m1", "p_total", 1.0, "GOOD", "kW")] * 100)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        w2 = gwconfig.GoodWatch(now=self.clk)
+        self.ap = self.applier(watch=w2)
+        self.ap.recover()
+        self.ap.load_current()
+        self.clk.t += 70
+        self.assertEqual(self.ap.tick(), ([], False))         # 还没到 STALL_S
+        self.clk.t += gwconfig.STALL_S
+        acks, restart = self.ap.tick()
+        self.assertTrue(restart)
+        self.assertEqual((acks[0]["status"], acks[0]["seq"]), ("rolled_back", 6))
+        self.assertIn("采集全停", acks[0]["reason"])
+
+    def test_trial_total_time_cap(self):
+        import itertools
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        tick = itertools.count()
+        errs, _ = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory,
+                                      now=lambda: next(tick), total_s=1)
+        self.assertTrue(any("总时长" in e for e in errs), errs)
+
+    def test_trial_cap_checked_before_every_poll(self):
+        """单台从站多 poll：设备开始前没超时，读到一半超时也要停（第 1 轮必修 3）。"""
+        import itertools
+        c = pack()
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4}] * 4
+        c["devices"] = c["devices"][:1]
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        tick = itertools.count()   # deadline = 2；设备前 1、poll1 前 2、poll2 前 3 → 超时
+        errs, _ = gwconfig.trial_read(site, c["templates"], list(site.devices), factory=factory,
+                                      now=lambda: next(tick), total_s=2)
+        self.assertTrue(any("未读完" in e for e in errs), errs)
+        c["templates"]["meter"]["polls"] = c["templates"]["meter"]["polls"][:1]
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        ts = iter([0, 0, 0, 30])                   # 唯一的 poll 截止前开始、读了 30 s 才返回
+        errs, _ = gwconfig.trial_read(site, c["templates"], list(site.devices), factory=factory, now=lambda: next(ts), total_s=1)
+        self.assertTrue(any("未读完" in e for e in errs), errs)
+
+    def test_trial_lock_wait_bounded(self):
+        import contextlib
+        import threading
+        from types import SimpleNamespace
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        got = []
+
+        @contextlib.contextmanager
+        def lock(ep, timeout):
+            got.append(timeout)
+            raise TimeoutError("busy")
+            yield
+        errs, _ = gwconfig.trial_read(site, pack()["templates"], list(site.devices), bus_lock=lock, factory=factory,
+                                      now=lambda: 0.0, total_s=7)
+        self.assertEqual(got, [7.0])
+        self.assertTrue(any("锁超时" in e for e in errs), errs)
+        lk = threading.Lock()
+        lk.acquire()
+        gsite = SimpleNamespace(buses={"a": {"driver": "modbus_rtu", "port": "/dev/x"}})
+        ws = [SimpleNamespace(bus_id="a", driver=None, lock=lk)]
+        with self.assertRaises(TimeoutError):
+            with gateway.borrow_endpoint(ws, gsite, gwconfig.endpoint(gsite.buses["a"]), timeout=0.01):
+                pass
+        lk.release()
+
+    def test_disk_full_still_acks_rejected(self):
+        """state.json 也写不进去（同盘 ENOSPC）：照样回 rejected，不留 .tmp（第 1 轮必修 4）。"""
+        self.apply_ok(5)
+
+        def fault(step):
+            if step in ("before_rename:6.json", "before_rename:state.json"):
+                raise OSError(28, "No space left on device")
+        self.ap = self.applier(fault=fault)
+        self.ap.recover()
+        self.ap.load_current()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        acks, restart = self.ap.handle(self.msg(6, c))
+        self.assertFalse(restart)
+        self.assertEqual((acks[-1]["status"], acks[-1]["seq"]), ("rejected", 6))
+        self.assertEqual([f for f in os.listdir(self.d.name) if f.endswith(".tmp")], [])
+        self.assertEqual(self.ap.store.linked_seq(), 5)
+
+    def _switch_to(self, c):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        self.watch.record([Reading("m1", "p_total", 1.0, "GOOD", "kW")] * 100)
+        self.ap.handle(self.msg(6, c))
+        self.ap = self.applier(watch=gwconfig.GoodWatch(now=self.clk))
+        self.ap.recover()
+        self.ap.load_current()
+
+    def test_stall_skipped_without_polled_devices(self):
+        """新配置删光轮询设备（devices: []，纯 LoRa 同理）：没有轮询读数是正常的，不判采集全停（第 1 轮必修 2）。"""
+        self._switch_to(pack(devices=[]))
+        self.assertIsNone(gwconfig.stall_limit(self.ap.site))
+        self.clk.t += 70
+        self.ap.tick()
+        self.clk.t += gwconfig.STALL_S * 2
+        self.assertEqual(self.ap.tick(), ([], False))
+
+    def test_stall_limit_follows_slow_polls(self):
+        c = pack()
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4, "interval_s": 120}]
+        c["devices"][1]["unit_id"] = 3
+        self._switch_to(c)
+        self.assertEqual(gwconfig.stall_limit(self.ap.site), 360)
+        self.clk.t += 70
+        self.ap.tick()
+        self.clk.t += gwconfig.STALL_S + 10        # 超过 STALL_S 但没到 3 × 120 s
+        self.assertEqual(self.ap.tick(), ([], False))
+        for _ in range(30):                        # 按真实 tick 步长走：阈值 360 s ≥ WATCH_S，观察窗先关，不判停顿
+            self.clk.t += 10
+            self.assertEqual(self.ap.tick(), ([], False))
+        self.assertIsNone(self.ap.state["watch"])
+
+    def test_instance_params_override_reaches_readers(self):
+        """siteconf 覆盖写在模板 params 下：网关校验通过，解析后读取方在 Template.params 顶层读到覆盖值（第 1 轮必修 1）。"""
+        from newco import siteconf
+        tpl = dict(pack()["templates"]["meter"], decoder="milesight_em300", report_interval_s=60, params={"ct_ratio": 5})
+        out = siteconf.apply_overrides(tpl, {"params": {"ct_ratio": 40, "site_note": "x"}})
+        site = gwconfig.build(pack(templates={"meter": out}), "v", IDENT, "0.2.0")
+        tp = site.devices[0].template.params
+        self.assertEqual((tp["ct_ratio"], tp["site_note"], tp["decoder"], tp["report_interval_s"]), (40, "x", "milesight_em300", 60))
+        self.assertNotIn("params", tp)
+        self.assertEqual(siteconf.check_overrides({"params": {"ct_ratio": 40}}, None), [])
+        for k in ("decoder", "report_interval_s", "verify", "polls", "brand", "params"):
+            self.assertTrue(siteconf.check_overrides({"params": {k: 1}}, None), k)
+        self.assertTrue(siteconf.check_overrides({"params": {"api_token": "x"}}, None))
+        self.assertTrue(siteconf.check_overrides({"params": {"ct_ratio": {"a": 1}}}, None))
+        bad = dict(tpl, params={"decoder": "other"})   # 点表内容自带 params 也不能盖已知键（网关校验共用）
+        self.assertTrue(any("模板已知键" in e for e in gwconfig.check_config(pack(templates={"meter": bad}), IDENT)))
+
+    def test_stall_limit_uses_gateway_tick(self):
+        """网关拍长 300 s：实际轮询周期 ≥ 300 s，阈值按 3 × 300 算，不按 poll 自报的 1 s（Fable 第 2 轮必修）。"""
+        c = pack()
+        c["gateway"] = dict(c["gateway"], poll_interval_s=300)
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        self.assertEqual(gwconfig.stall_limit(site), 900)
+        c["gateway"]["poll_interval_s"] = 2
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4, "interval_s": 121}]
+        self.assertEqual(gwconfig.stall_limit(gwconfig.build(c, "v", IDENT, "0.2.0")), 360)   # round(121/2)=60 拍 × 2 s × 3
+
+    def test_single_bus_multi_slave_all_read(self):
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        errs, checks = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory)
+        self.assertEqual((errs, [c["trial"] for c in checks]), ([], ["ok", "ok"]))
+        FakeDrv.dead = {"m2"}
+        errs, checks = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory)
+        self.assertEqual([c["trial"] for c in checks], ["ok", "failed"])
+
+    def test_serial_path_alias_conflict(self):
+        from unittest import mock
+        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "port": "/dev/ttyUSB0"}, {"id": "b", "driver": "modbus_rtu", "port": "/dev/rs485-a"}])
+        c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b")]
+        with mock.patch("newco.cfgcheck.os.path.realpath", lambda p: "/dev/ttyUSB0"):   # udev 别名 → 同一设备
+            self.assertTrue(any("同一串口" in e for e in gwconfig.check_config(c, IDENT)))
+
+    def test_cfgcheck_pure_and_drivers_match(self):
+        import subprocess
+        import sys
+        code = "import sys, newco.cfgcheck; bad = [m for m in ('paho', 'pymodbus', 'newco.drivers', 'newco.gwconfig') if m in sys.modules]; print(bad)"
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        self.assertEqual(out.stdout.strip(), "[]", out.stderr)
+        from newco import cfgcheck, drivers
+        self.assertEqual(set(cfgcheck.DRIVER_LINKS), set(drivers.DRIVERS))
+
+    def test_tcp_same_host_different_port_ok(self):
+        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "link": "tcp", "host": "10.0.0.5", "port": 502},
+                        {"id": "b", "driver": "modbus_tcp", "host": "10.0.0.5", "port": 503}])
+        c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b", template="meter")]
+        self.assertEqual(gwconfig.check_config(c, IDENT), [])
+        self.assertNotEqual(gwconfig.endpoint(c["buses"][0]), gwconfig.endpoint(c["buses"][1]))

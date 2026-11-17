@@ -56,7 +56,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "asset_unavailable": (409, "设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同", "刷新设备库后重选"),
     "gateway_caps_missing": (409, "网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发", "先升级网关程序"),
     "config_seq_stale": (409, "下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收）", "刷新后下发最新版本，或先提交新版本"),
-    "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对；提交版本时 detail 是问题清单", "按 detail 修正草稿"),
+    "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单", "按 detail 修正草稿"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),

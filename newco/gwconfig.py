@@ -26,28 +26,26 @@ import re
 import threading
 import time
 from collections import deque
-from contextlib import nullcontext
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
 from . import pointmap
 from .drivers import DRIVERS, DriverError, PushDriver
+from .cfgcheck import (  # noqa: F401  结构校验抽成纯函数模块，云端共用；这里转出口保持旧引用
+    check_config, endpoint, TRANSPORT_DRIVERS, DRIVER_LINKS, INT_MAX, ID_RE, FREE_KEY_RE, ENV_RE, SECRET_RE, DEV_PATH_RE, VERSION_RE,
+)
 
 log = logging.getLogger("gwconfig")
 
 CAPS = ("config.v1",)
 MAX_MESSAGE = 256 * 1024
-INT_MAX = 2**31 - 1
 WATCH_S, WATCH_MIN_S, WATCH_MIN_N, BASELINE_MIN, CRASH_MAX = 300, 60, 50, 0.2, 3
+STALL_S = 180         # 观察窗内超过这么久一条轮询读数都没有 = 采集全停，判回滚（按 Fable：最长轮询 60 s 的 3 倍）
+TRIAL_TOTAL_S = 300   # 一次试读的总时长上限（按 Fable：60 台离线从站 × 约 3 s 超时重试仍有余量）
 PAYLOAD_KEYS = frozenset({"gateway", "seq", "cfg_version", "sha256", "min_gateway_version", "issued_at", "config"})
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-FREE_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
-SECRET_RE = re.compile(r"(password|passwd|secret|token|apikey|api_key|private_key|privkey|credential|credentials)$")   # 配置包里不放密钥，只放 *_env 引用名
-DEV_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9._/-]{1,64}$")
-VERSION_RE = re.compile(r"^\d{1,4}(\.\d{1,4}){0,3}$")
 
 
 class Rejected(ValueError):
@@ -145,200 +143,6 @@ def verify_envelope(message: str | bytes, public_b64: str, gateway: str) -> dict
     return p
 
 
-# ---------------------------------------------------------------- 结构校验
-def _int(lo, hi):
-    return lambda v: isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi
-
-
-def _num(lo, hi):
-    return lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and lo <= v <= hi
-
-
-def _str(n=200, rx=None):
-    return lambda v: isinstance(v, str) and len(v) <= n and (rx is None or bool(rx.fullmatch(v)))
-
-
-def _enum(*xs):
-    return lambda v: isinstance(v, str) and v in xs
-
-
-def _pair(v):
-    return isinstance(v, list) and len(v) == 2 and all(_num(-1e12, 1e12)(x) for x in v) and v[0] < v[1]
-
-
-def _bo(v):
-    if v is None:
-        return True
-    if isinstance(v, str):
-        return v.upper() in pointmap.BYTE_ORDERS
-    return (isinstance(v, dict) and set(v) <= {"word", "byte"} and all(x in ("big", "little") for x in v.values()))
-
-
-def _scalar(v):
-    return v is None or isinstance(v, bool) or _num(-1e15, 1e15)(v) or _str(500)(v)
-
-
-def _free_val(v):
-    return _scalar(v) or (isinstance(v, list) and len(v) <= 64 and all(_scalar(x) for x in v))
-
-
-def _bool(v):
-    return isinstance(v, bool)
-
-
-def _port(v):
-    return _int(1, 65535)(v) or (_str(64, DEV_PATH_RE)(v) and ".." not in v)
-
-
-def _obj(errs, path, d, known: dict, required=(), free=False) -> bool:
-    if not isinstance(d, dict):
-        errs.append(f"{path} 必须是对象")
-        return False
-    for k in required:
-        if k not in d:
-            errs.append(f"{path} 缺 {k}")
-    for k, v in d.items():
-        chk = known.get(k)
-        if chk is not None:
-            if not chk(v):
-                errs.append(f"{path}.{k} 取值不合规")
-        elif free and isinstance(k, str) and FREE_KEY_RE.fullmatch(k) and not SECRET_RE.search(k):
-            if not _free_val(v):
-                errs.append(f"{path}.{k} 只能是标量或扁平标量列表")
-        else:
-            errs.append(f"{path} 有未知字段 {str(k)[:40]!r}")
-    return True
-
-
-def _bounded(v, depth=0, budget=None) -> bool:
-    budget = budget if budget is not None else [5000]
-    budget[0] -= 1
-    if budget[0] < 0 or depth > 6:
-        return False
-    if isinstance(v, dict):
-        return all(isinstance(k, str) and FREE_KEY_RE.fullmatch(k) and not SECRET_RE.search(k) and _bounded(x, depth + 1, budget)
-                   for k, x in v.items())
-    if isinstance(v, list):
-        return all(_bounded(x, depth + 1, budget) for x in v)
-    return _scalar(v)
-
-
-TOP = {"schema": lambda v: v == 1, "gateway": lambda v: True, "data_source": _enum("field", "simulated"),
-       "simulator": lambda v: isinstance(v, dict) and _bounded(v),   # 只给模拟器用，网关不解释；限深度 / 节点数（暂定，按 Fable）
-       "buses": lambda v: isinstance(v, list) and len(v) <= 16, "templates": lambda v: isinstance(v, dict) and len(v) <= 256,
-       "profiles": lambda v: isinstance(v, dict) and len(v) <= 256, "devices": lambda v: isinstance(v, list) and len(v) <= 200,
-       "min_gateway_version": _str(20, VERSION_RE)}
-GATEWAY = {"id": _str(64, ID_RE), "tenant": _str(64, ID_RE), "site": _str(64, ID_RE),
-           "poll_interval_s": _num(0.1, 3600), "ns_time_synced": _bool}
-BUS = {"id": _str(64, ID_RE), "driver": _enum(*DRIVERS), "transport": _enum("tcp", "rtu"),
-       "link": _enum("serial", "tcp", "sim", "miio"), "host": _str(253), "port": _port,
-       "baudrate": _int(300, 921600), "bytesize": _int(5, 8), "parity": _enum("N", "E", "O"),
-       "stopbits": _int(1, 2), "timeout_s": _num(0.05, 30), "username": _str(64), "password_env": _str(64, ENV_RE),
-       "client_id": _str(64), "topic": _str(200)}
-DEVICE = {"id": _str(64, ID_RE), "bus": _str(64, ID_RE), "template": _str(128), "unit_id": _int(0, 247),
-          "dev_eui": _str(16, re.compile(r"^[0-9A-Fa-f]{16}$")), "host": _str(253), "port": _int(1, 65535),
-          "token_env": _str(64, ENV_RE), "byte_order": _bo,
-          # 云端 siteconf 平铺进设备的展示 / 接线参数（白名单，暂定，按 Fable / Codex 第 1 轮）
-          "name": _str(200), "rssi0": _num(-200, 50), "siid": _int(0, 1000), "piid": _int(0, 1000), "note": _str(500)}
-ALARM = {"code": _str(64), "key": _str(64), "type": _str(32), "op": _str(8), "threshold": _num(-1e12, 1e12),
-         "bounds": _pair, "level": _str(32), "name": _str(200), "duration_s": _num(0, 86400 * 7), "enabled": _bool,
-         "hysteresis": _num(0, 1e12), "unit": _str(32), "note": _str(500)}
-TEMPLATE = {"points": lambda v: isinstance(v, list) and 1 <= len(v) <= 512, "polls": lambda v: isinstance(v, list) and len(v) <= 64,
-            "transport": _enum("modbus", "lorawan", "miot"), "byte_order": _bo, "interval_s": _num(0.1, 86400),
-            "manual": _str(500), "decoder": _str(64, FREE_KEY_RE), "verify": _bool, "report_interval_s": _num(1, 86400),
-            "alarms": lambda v: isinstance(v, list) and len(v) <= 64, "params": lambda v: isinstance(v, dict) and len(v) <= 64,
-            **{k: _str(200) for k in ("brand", "model", "type", "category", "variant", "variant_name", "model_name")}}
-POLL = {"fc": lambda v: type(v) is int and v in (3, 4), "start": _int(0, 65535), "count": _int(1, 125),
-        "interval_s": _num(0.1, 86400)}
-POINT = {"key": _str(64, re.compile(r"^[A-Za-z0-9_.-]{1,64}$")), "addr": _int(-1, 65535), "type": _enum(*pointmap.REG_COUNT),
-         "unit": _str(32), "scale": _num(-1e9, 1e9), "convert": lambda v: True, "counter": _bool,
-         "expected_interval_s": _num(0.1, 86400), "field": _str(64), "note": _str(500), "range": _pair}
-CONVERT = {"kind": _enum("ma_linear"), "raw_div": _num(1e-9, 1e9), "in": _pair, "out": _pair,
-           "bad_open_ma": _num(-1e6, 1e6), "bad_over_ma": _num(-1e6, 1e6)}
-PROFILE = {"profile_id": _int(1, INT_MAX), "model_id": lambda v: v is None or _int(1, INT_MAX)(v),
-           "version": lambda v: v is None or _int(0, INT_MAX)(v) or _str(40)(v)}
-
-
-TRANSPORT_DRIVERS = {"modbus": ("modbus_rtu", "modbus_tcp"), "lorawan": ("lorawan_ug65",), "miot": ("miot_plug",)}
-DRIVER_LINKS = {"modbus_rtu": (None, "serial", "tcp"), "modbus_tcp": (None, "tcp"), "miot_plug": (None, "sim", "miio"),
-                "lorawan_ug65": (None,)}
-
-
-def _bus_errs(b: dict) -> list[str]:
-    """驱动专属字段：只有 modbus_rtu 串口能用设备路径做 port；link 必须是该驱动认识的。"""
-    drv, out = b.get("driver"), []
-    if b.get("link") not in DRIVER_LINKS.get(drv, (None,)):
-        out.append(f"总线 {b.get('id')}：驱动 {drv} 不支持 link={b.get('link')!r}")
-    serial = drv == "modbus_rtu" and b.get("link", "serial") == "serial"
-    if serial and not isinstance(b.get("port"), str):
-        out.append(f"总线 {b.get('id')}：串口总线要写 port 设备路径")
-    if not serial and "port" in b and not isinstance(b["port"], int):
-        out.append(f"总线 {b.get('id')}：port 必须是端口号")
-    if not serial and drv != "lorawan_ug65" and not b.get("host") and b.get("link") != "miio":
-        out.append(f"总线 {b.get('id')}：缺 host")
-    return out
-
-
-def check_config(c: dict, identity: dict) -> list[str]:
-    """配置包结构校验。identity = {id, tenant, site}（本机 config.yaml 的身份锚点）。返回问题清单（空 = 通过）。"""
-    errs: list[str] = []
-    if not _obj(errs, "config", c, TOP, required=("schema", "gateway", "buses", "templates", "devices")):
-        return errs
-    if errs:
-        return errs
-    if _obj(errs, "gateway", c["gateway"], GATEWAY, required=("id", "tenant", "site")):
-        for k in ("id", "tenant", "site"):
-            if c["gateway"].get(k) != identity.get(k):
-                errs.append(f"gateway.{k} 与本机不一致")
-    bus_ids = set()
-    for i, b in enumerate(c["buses"]):
-        if _obj(errs, f"buses[{i}]", b, BUS, required=("id", "driver")):
-            if b.get("id") in bus_ids:
-                errs.append(f"总线 {b.get('id')} 重复")
-            bus_ids.add(b.get("id"))
-            if not errs:
-                errs += _bus_errs(b)
-    drivers = {b.get("id"): b.get("driver") for b in c["buses"] if isinstance(b, dict)} if not errs else {}
-    if not errs:   # 串口独占打开：两条逻辑总线不能指向同一物理串口（第 3 轮审查）
-        ports: dict = {}
-        for b in c["buses"]:
-            if b["driver"] == "modbus_rtu" and b.get("link", "serial") == "serial":
-                ep = endpoint(b)
-                if ep in ports:
-                    errs.append(f"总线 {ports[ep]}、{b['id']} 指向同一串口")
-                ports[ep] = b["id"]
-    for name, t in c["templates"].items():
-        p = f"templates[{str(name)[:40]}]"
-        if not _obj(errs, p, t, TEMPLATE, required=("points",)) or errs:
-            continue
-        if t.get("params") is not None:
-            _obj(errs, f"{p}.params", t["params"], {}, free=True)   # 点表实例参数默认值：扁平标量，键名受限、不能像密钥
-        for j, al in enumerate(t.get("alarms") or []):
-            _obj(errs, f"{p}.alarms[{j}]", al, ALARM)
-        for j, pl in enumerate(t.get("polls") or []):
-            _obj(errs, f"{p}.polls[{j}]", pl, POLL, required=("fc", "start", "count"))
-        for j, pt in enumerate(t.get("points") or []):
-            if _obj(errs, f"{p}.points[{j}]", pt, POINT, required=("key",)) and pt.get("convert") is not None:
-                _obj(errs, f"{p}.points[{j}].convert", pt["convert"], CONVERT, required=("kind", "raw_div", "in", "out"))
-    if errs:
-        return errs[:50]
-    for k, v in (c.get("profiles") or {}).items():
-        _obj(errs, f"profiles[{str(k)[:40]}]", v, PROFILE, required=("profile_id",))
-    dev_ids = set()
-    for i, d in enumerate(c["devices"]):
-        if _obj(errs, f"devices[{i}]", d, DEVICE, required=("id", "bus", "template")) and not errs:
-            if d.get("bus") not in bus_ids:
-                errs.append(f"设备 {d.get('id')} 的总线 {d.get('bus')} 不存在")
-            if d.get("template") not in c["templates"]:
-                errs.append(f"设备 {d.get('id')} 的点表 {d.get('template')} 不存在")
-            elif drivers.get(d.get("bus")) not in TRANSPORT_DRIVERS.get(c["templates"][d["template"]].get("transport", "modbus"), ()):
-                errs.append(f"设备 {d.get('id')}：点表协议不能挂到 {drivers.get(d.get('bus'))} 总线")
-            if d.get("id") in dev_ids:
-                errs.append(f"设备 {d.get('id')} 重复")
-            dev_ids.add(d.get("id"))
-    return errs[:50]
-
-
 def build(config: dict, cfg_version: str, identity: dict, version: str) -> pointmap.Site:
     try:
         errs = check_config(config, identity)
@@ -367,15 +171,12 @@ def changed_devices(old, new, old_raw: dict | None = None, new_raw: dict | None 
     return [d for d in new.devices if od.get(d.id) != _sig(new, d, new_raw or {})]
 
 
-def endpoint(bus: dict) -> str:
-    """物理端点：串口按设备路径，其余按 host:port。试读按它取锁，总线改名 / 换口也锁得住同一条物理总线。"""
-    if bus.get("driver") == "modbus_rtu" and bus.get("link", "serial") == "serial":
-        return f"serial:{os.path.realpath(str(bus.get('port')))}"   # udev 别名 /dev/rs485-a 和 /dev/ttyUSB0 归一
-    return f"net:{bus.get('host')}:{bus.get('port')}"
 
 
-def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=None) -> tuple[list[str], list[dict]]:
+def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=None, now=time.monotonic,
+               total_s: float = TRIAL_TOTAL_S) -> tuple[list[str], list[dict]]:
     errs, checks = [], []
+    deadline = now() + total_s
     ranges = {name: {p["key"]: p["range"] for p in t.get("points", []) if p.get("range")} for name, t in raw_templates.items()}
     by_bus: dict[str, list] = {}
     for d in devices:
@@ -394,7 +195,13 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                 continue
             checks += [{"device": d.id, "trial": "skipped"} for d in devs]
             continue
-        with (bus_lock(endpoint(bus)) if bus_lock else nullcontext()):
+        with ExitStack() as stack:
+            if bus_lock:   # 等锁也算进总时长：在跑总线卡在长超时上时不能无限等
+                try:
+                    stack.enter_context(bus_lock(endpoint(bus), max(0.0, deadline - now())))
+                except TimeoutError:
+                    errs.append(f"试读总时长超过 {int(total_s)} 秒：等总线 {bid} 的锁超时")
+                    return errs, checks
             try:
                 drv = (factory or (lambda c, b: c(b)))(cls, bus)
                 drv.open()
@@ -403,9 +210,15 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                 continue
             try:
                 for d in devs:
+                    if now() > deadline:   # 总时长封顶：多总线 × 多从站各自超时叠加，不能让配置线程卡太久
+                        errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 起未读")
+                        return errs, checks
                     ok, seen = True, set()
                     rng = ranges.get(d.template.name, {})
                     for pl in (d.template.polls or [None]):
+                        if now() > deadline:   # 每个 poll 前都查：单台从站多 poll × 各自超时也会叠加（Codex 第 1 轮）
+                            errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 未读完")
+                            return errs, checks
                         try:
                             rs = drv.read(d, pl)
                         except DriverError as e:
@@ -416,6 +229,9 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                             errs.append(f"设备 {d.id} 试读出错：{type(e).__name__}: {str(e)[:100]}")
                             ok = False
                             break
+                        if now() > deadline:   # 读完再查：截止前开始、截止后才返回的最后一个 poll 也算超时（Codex 第 2 轮）
+                            errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 未读完")
+                            return errs, checks
                         if rs and all(r.q == pointmap.BAD_COMM for r in rs):
                             errs.append(f"设备 {d.id} 不应答")
                             ok = False
@@ -488,6 +304,14 @@ class Store:
             del outs[k]
         self._write(self.state_path, json.dumps(st, ensure_ascii=False, sort_keys=True).encode())
 
+    def discard_tmp(self, seq: int) -> None:
+        """清掉写失败留下的 {seq}.json.tmp / state.json.tmp（磁盘满时不留半截文件占空间）。"""
+        for name in (f"{seq}.json.tmp", "state.json.tmp"):
+            try:
+                (self.dir / name).unlink(missing_ok=True)
+            except OSError:
+                log.warning("清理 %s 失败", name)
+
     def write_seq(self, seq: int, text: str) -> None:
         self._write(self.dir / f"{seq}.json", text.encode())
 
@@ -525,6 +349,8 @@ class GoodWatch:
         self.window_s, self.now = window_s, now
         self.buckets: deque = deque()
         self.good = self.total = 0   # 本进程累计（观察窗用）
+        self.started = now()
+        self.last = None             # 最近一次轮询读数的时间（采集全停检测）
         self.lock = threading.Lock()
 
     def record(self, readings) -> None:
@@ -537,6 +363,7 @@ class GoodWatch:
             return
         t = self.now()
         with self.lock:
+            self.last = t
             self.good += g
             self.total += n
             if self.buckets and t - self.buckets[-1][0] < 10:
@@ -551,6 +378,11 @@ class GoodWatch:
         with self.lock:
             g, n = sum(b[1] for b in self.buckets), sum(b[2] for b in self.buckets)
         return (g / n if n else None), n
+
+    def idle_s(self) -> float:
+        """距最近一次轮询读数（本进程一条都没有则距启动）多少秒。"""
+        with self.lock:
+            return self.now() - (self.last if self.last is not None else self.started)
 
     def cumulative(self) -> tuple[float | None, int]:
         with self.lock:
@@ -577,6 +409,25 @@ def hw_serial() -> str:
 
 
 # ---------------------------------------------------------------- 处理
+def stall_limit(site) -> float | None:
+    """新配置的「采集全停」阈值。没有轮询设备（纯 LoRa / devices: []）→ None，不判；
+    否则 max(STALL_S, 3 × 新配置最长实际轮询周期)，低频轮询不会被误判（Codex / Fable 第 1 轮必修）。
+    实际周期按 collector.due_polls 的口径：网关拍长 poll_interval_s 的整数倍、至少一拍（Fable 第 2 轮必修）。
+    阈值 ≥ WATCH_S 时观察窗先关，等于不判停顿——方向安全（宁可不回滚，不误回滚）。"""
+    if site is None:
+        return None
+    base = float((site.gateway or {}).get("poll_interval_s", 1) or 1)
+    ivs = []
+    for d in site.devices:
+        cls = DRIVERS.get((site.buses.get(d.bus) or {}).get("driver") or "")
+        if cls is None or issubclass(cls, PushDriver):
+            continue
+        for pl in (d.template.polls or [None]):
+            iv = float(pl.interval_s) if pl else float(d.template.interval_s or base)
+            ivs.append(max(1, round(iv / base)) * base)
+    return max(STALL_S, 3 * max(ivs)) if ivs else None
+
+
 class Applier:
     """单线程使用（配置线程）。handle() 返回 (要发的回执列表, 是否需要重启切换)。"""
 
@@ -655,7 +506,14 @@ class Applier:
         def reject(reason: str, checks=None):
             st["watermark"] = seq
             st["outcomes"][str(seq)] = {"sha256": p["sha256"], "status": "rejected", "reason": reason[:500]}
-            self.store.save_state(st)
+            for i in range(2):   # 同盘写满：先清掉半截 .tmp 腾空间再重试一次；仍失败也照发 rejected（Codex 第 2 轮）
+                try:
+                    self.store.save_state(st)
+                    break
+                except Exception:   # noqa: BLE001
+                    log.exception("配置 seq=%s 拒收状态落盘失败（第 %d 次）", seq, i + 1)
+                    self.store.discard_tmp(seq)
+            self.store.discard_tmp(seq)
             log.warning("配置 seq=%s 拒收：%s", seq, reason)
             return [self.ack(seq, ver, "rejected", reason, checks)], False
 
@@ -680,6 +538,11 @@ class Applier:
               "baseline": base if base is not None and n >= WATCH_MIN_N and base >= BASELINE_MIN else None}
         try:
             self.store.write_seq(seq, message.decode() if isinstance(message, bytes) else message)
+        except Exception as e:   # noqa: BLE001  还没动 state / 软链接：旧配置原样，直接拒收，不重启
+            log.exception("配置 seq=%s 写盘失败", seq)
+            r, _ = reject(f"store: 写 {seq}.json 失败（{type(e).__name__}）")
+            return acks + r, False
+        try:
             st["watermark"], st["switching"] = seq, sw
             self.store.save_state(st)
             self.store.link(seq)
@@ -704,6 +567,10 @@ class Applier:
             r, n = self.watch.cumulative()
             if r is not None and n >= WATCH_MIN_N and r < w["baseline"] / 2:
                 return self.rollback(f"GOOD 比例 {r:.2f} 低于切换前 {w['baseline']:.2f} 的一半")
+        stall = stall_limit(self.site)
+        if (w.get("baseline") is not None and self.watch and stall is not None and w["elapsed_s"] >= WATCH_MIN_S
+                and self.watch.idle_s() >= stall):
+            return self.rollback(f"观察窗内采集全停（{int(self.watch.idle_s())} 秒没有轮询读数）")
         if w["elapsed_s"] >= WATCH_S:
             st["watch"] = None
             self.store.save_state(st)
@@ -802,6 +669,9 @@ class Runtime:
                             publish_ack(a)
                     restart()
                     return
+                if ap.state.get("pending_ack"):   # 未确认的回执（如重启前的 rolled_back）先发出去，新包留在队列里等
+                    stop.wait(1)
+                    continue
                 try:
                     msg = self.inbox.get(timeout=1)
                     a2, n2 = ap.handle(msg)

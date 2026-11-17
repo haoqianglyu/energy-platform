@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 from psycopg.types.json import Jsonb
 
-from . import pointmap
+from . import cfgcheck, pointmap
 from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, template_content, transport_of
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
@@ -89,9 +89,13 @@ def check_overrides(ov, content: dict | None) -> list[str]:
         if not isinstance(ov["params"], dict):
             errs.append("overrides.params 必须是对象")
         else:
-            bad = sorted(set(ov["params"]) & set(RESERVED_TEMPLATE_KEYS + HEADER))
+            # 模板已知键（decoder / report_interval_s / verify …）不许覆盖：它们是点表版本的一部分，改了要出新版本；
+            # 其余按网关同一套规则查（键名格式、不像密钥、扁平标量），云端先拒，不等网关拒收
+            bad = sorted(str(k) for k in set(ov["params"]) & (set(RESERVED_TEMPLATE_KEYS + HEADER) | set(cfgcheck.TEMPLATE)))
             if bad:
-                errs.append(f"overrides.params 不能改 {bad}")
+                errs.append(f"overrides.params 不能改模板已知键 {bad}")
+            else:
+                cfgcheck._obj(errs, "overrides.params", ov["params"], {}, free=True)
     if "points" in ov:
         pts = ov["points"]
         if not isinstance(pts, dict):
@@ -121,7 +125,8 @@ def check_overrides(ov, content: dict | None) -> list[str]:
 def apply_overrides(content: dict, ov: dict) -> dict:
     """点表内容套实例覆盖（params、points）。byte_order 留在设备上由 site_from_docs 套用（和 YAML 一致）。"""
     out = copy.deepcopy(content)
-    out.update(ov.get("params") or {})
+    if ov.get("params"):   # 实例参数并进模板 params（网关 cfgcheck 只认 params 对象，平铺到模板顶层会被网关拒收——第 13 段预检发现）
+        out["params"] = {**(out.get("params") or {}), **ov["params"]}
     pts = ov.get("points") or {}
     new_pts = []
     for p in out.get("points", []):
@@ -252,6 +257,11 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
             "simulator": (sp or {}).get("simulator") or {},
             "buses": [{**(params or {}), "id": code, "driver": drv} for code, drv, params in buses],
             "templates": templates, "profiles": profiles, "devices": devices}
+    if not errs:   # 网关收包用的同一套结构校验（newco.cfgcheck）：云端先拦，不让网关拒收（第 13 段前置 2）
+        try:
+            errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]
+        except Exception as e:   # noqa: BLE001
+            errs.append(f"网关校验：结构错误：{type(e).__name__}")
     if not errs:
         try:
             site_from_pack(pack)

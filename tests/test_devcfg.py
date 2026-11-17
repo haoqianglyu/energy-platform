@@ -93,7 +93,8 @@ class DevcfgPureTest(unittest.TestCase):
         c = {"points": [{"key": "p", "scale": 1}, {"key": "q"}]}
         out = siteconf.apply_overrides(c, {"points": {"p": {"scale": 2, "interval_s": 5}, "q": {"disabled": True}}, "params": {"ct": 50}})
         self.assertEqual(out["points"], [{"key": "p", "scale": 2, "expected_interval_s": 5}])
-        self.assertEqual(out["ct"], 50)
+        self.assertEqual(out["params"], {"ct": 50})
+        self.assertNotIn("ct", out)
         self.assertEqual(c["points"][0]["scale"], 1)
 
     def test_pack_from_yaml_equivalent(self):
