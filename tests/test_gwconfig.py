@@ -1,0 +1,307 @@
+"""网关端接收云端配置（二期第 12 段）：验签 / 目标网关 / 序号 / 结构 / 版本 / 试读 / 原子落盘 / 自动回滚 / local 不变 / 写功能码。
+密钥测试里临时生成，不落仓库。"""
+import copy
+import json
+import os
+import tempfile
+import unittest
+
+from newco import configd, gateway, gwconfig, modbus_ro
+from newco.drivers import DriverError, Reading
+from tests.test_gateway import FakeClient, SyncedTS, lab_cfg
+
+GW = "gw-t-01"
+IDENT = {"id": GW, "tenant": "t1", "site": "st-1"}
+
+
+def pack(**over):
+    c = {"schema": 1, "gateway": dict(IDENT, poll_interval_s=1), "data_source": "simulated", "simulator": {},
+         "buses": [{"id": "rs485-a", "driver": "modbus_rtu", "link": "tcp", "host": "127.0.0.1", "port": 5021}],
+         "templates": {"meter": {"transport": "modbus", "byte_order": "ABCD",
+                                 "points": [{"key": "p_total", "addr": 0, "type": "float32", "unit": "kW", "range": [0, 100]},
+                                            {"key": "u", "addr": 2, "type": "float32", "unit": "V"}],
+                                 "polls": [{"fc": 3, "start": 0, "count": 4}]}},
+         "profiles": {"meter": {"profile_id": 1, "model_id": 1, "version": 1}},
+         "devices": [{"id": "m1", "bus": "rs485-a", "template": "meter", "unit_id": 1, "name": "电表 1"},
+                     {"id": "m2", "bus": "rs485-a", "template": "meter", "unit_id": 2}]}
+    c.update(over)
+    return c
+
+
+class FakeDrv:
+    dead: set = set()
+    value = 50.0
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def open(self):
+        pass
+
+    def close(self):
+        pass
+
+    def read(self, dev, poll):
+        if dev.id in FakeDrv.dead:
+            raise DriverError("timeout")
+        return [Reading(dev.id, p.key, FakeDrv.value, "GOOD", p.unit) for p in poll.points]
+
+
+def factory(cls, bus):
+    return FakeDrv(bus)
+
+
+class Clock:
+    t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.TemporaryDirectory()
+        self.signer = configd.Signer.generate()
+        self.clk = Clock()
+        FakeDrv.dead, FakeDrv.value = set(), 50.0
+        self.watch = gwconfig.GoodWatch(now=self.clk)
+        self.ap = self.applier()
+
+    def tearDown(self):
+        self.d.cleanup()
+
+    def applier(self, fault=None, watch=None):
+        return gwconfig.Applier(GW, IDENT, self.signer.public_b64, gwconfig.Store(self.d.name, fault), "0.2.0",
+                                watch=watch or self.watch, factory=factory, now=self.clk)
+
+    def msg(self, seq, content=None, gw=GW, signer=None, ver="abcdef012345"):
+        return configd.build_message(signer or self.signer, gw, seq, ver, content or pack(), "2026-11-16T00:00:00+00:00").encode()
+
+    def apply_ok(self, seq, content=None):
+        acks, restart = self.ap.handle(self.msg(seq, content))
+        self.assertTrue(restart, acks)
+        self.assertEqual([a["status"] for a in acks], ["received"])
+        self.ap = self.applier()
+        self.ap.recover()
+        self.assertIsNotNone(self.ap.load_current())
+        return acks
+
+    def assert_rejected(self, m, reason):
+        before = (self.ap.store.linked_seq(), sorted(os.listdir(self.d.name)))
+        acks, restart = self.ap.handle(m)
+        self.assertFalse(restart)
+        self.assertEqual(acks[-1]["status"], "rejected", acks)
+        self.assertIn(reason, acks[-1]["reason"])
+        self.assertEqual(self.ap.store.linked_seq(), before[0])   # 旧配置原样
+        self.assertEqual([f for f in sorted(os.listdir(self.d.name)) if f.endswith(".json") and f != "state.json"],
+                         [f for f in before[1] if f.endswith(".json") and f != "state.json"])
+
+
+class VerifyTest(Base):
+    def test_apply_then_applied_ack(self):
+        self.apply_ok(5)
+        self.assertEqual(self.ap.store.linked_seq(), 5)
+        self.assertEqual(self.ap.state["pending_ack"]["status"], "applied")
+        self.assertEqual(self.ap.site.cfg_version, "abcdef012345")   # 直接用配置包里的版本，不再本机哈希
+
+    def test_bad_signature(self):
+        other = configd.Signer.generate()
+        env = json.loads(self.msg(5, signer=other))
+        env["kid"] = self.signer.kid
+        self.assert_rejected(json.dumps(env).encode(), "bad_signature")
+        env = json.loads(self.msg(5))
+        env["payload"] = env["payload"].replace('"seq":5', '"seq":6')
+        self.assert_rejected(json.dumps(env).encode(), "bad_signature")
+
+    def test_wrong_kid(self):
+        self.assert_rejected(self.msg(5, signer=configd.Signer.generate()), "bad_kid")
+
+    def test_wrong_gateway(self):
+        self.assert_rejected(self.msg(5, gw="gw-other"), "wrong_gateway")
+        c = pack()
+        c["gateway"]["site"] = "st-2"
+        self.assert_rejected(self.msg(6, c), "gateway.site 与本机不一致")
+
+    def test_seq_replay_and_duplicate(self):
+        self.apply_ok(5)
+        self.assert_rejected(self.msg(4), "stale")
+        acks, restart = self.ap.handle(self.msg(5))          # 同序号同内容：回当前状态，不回 rejected
+        self.assertEqual((acks[0]["status"], restart), ("applied", False))
+        c = pack()
+        c["devices"].pop()
+        self.assert_rejected(self.msg(5, c), "seq_conflict")
+
+    def test_unknown_fields(self):
+        for mut in (lambda c: c.update(extra=1), lambda c: c["gateway"].update(x=1),
+                    lambda c: c["templates"]["meter"]["polls"][0].update(fc=6),
+                    lambda c: c["templates"]["meter"]["polls"][0].update(coil=1),
+                    lambda c: c["templates"]["meter"]["points"][0].update(write=True),
+                    lambda c: c["devices"][0].update(nested={"a": 1}),
+                    lambda c: c["devices"][0].update(token="s3cret"),
+                    lambda c: c["buses"][0].update(password="x")):
+            c = pack()
+            mut(c)
+            self.assert_rejected(self.msg(self.ap.state["watermark"] + 1, c), "schema")
+
+    def test_gateway_version_too_low(self):
+        self.assert_rejected(self.msg(5, pack(min_gateway_version="9.0")), "version")
+
+    def test_size_and_json(self):
+        self.assert_rejected(b"x" * (gwconfig.MAX_MESSAGE + 1), "too_large")
+        self.assert_rejected(b'{"kid":1}', "bad_envelope")
+
+
+class TrialTest(Base):
+    def test_one_device_silent_rejects(self):
+        self.apply_ok(5)
+        FakeDrv.dead = {"m2"}
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.assert_rejected(self.msg(6, c), "trial")
+        self.assertEqual(self.ap.store.linked_seq(), 5)
+
+    def test_critical_out_of_range_rejects(self):
+        FakeDrv.value = 500.0
+        self.assert_rejected(self.msg(5), "不在量程")
+
+    def test_unchanged_devices_not_reread(self):
+        self.apply_ok(5)
+        FakeDrv.dead = {"m1"}
+        c = pack()
+        c["devices"][1]["unit_id"] = 3   # 只动 m2，m1 不应答也不影响
+        acks, restart = self.ap.handle(self.msg(6, c))
+        self.assertTrue(restart, acks)
+
+
+class PowerLossTest(Base):
+    def crash_at(self, step):
+        def fault(s):
+            if s == step:
+                raise OSError("power loss")
+        return fault
+
+    def test_power_loss_keeps_old(self):
+        self.apply_ok(5)
+        for step in ("before_link", "before_rename:7.json", "before_rename:state.json"):
+            seq = self.ap.state["watermark"] + 1
+            ap = self.applier(fault=self.crash_at(step))
+            with self.assertRaises(OSError):
+                ap.handle(self.msg(seq, pack(data_source="field")))
+            self.ap = self.applier()
+            self.ap.recover()
+            self.assertEqual(self.ap.store.linked_seq(), 5, step)
+            self.assertIsNotNone(self.ap.load_current())
+
+
+class RollbackTest(Base):
+    def test_good_ratio_halved_rolls_back(self):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        good = [Reading("m1", "p_total", 1.0, "GOOD", "kW")] * 100
+        self.watch.record(good)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        self.assertEqual(self.ap.store.linked_seq(), 6)
+        w2 = gwconfig.GoodWatch(now=self.clk)
+        self.ap = self.applier(watch=w2)
+        self.ap.recover()
+        self.ap.load_current()
+        w2.record([Reading("m1", "p_total", None, "BAD_COMM", "kW")] * 80 + good[:20])
+        self.clk.t += 30
+        self.assertEqual(self.ap.tick(), ([], False))   # 未到最短观察时间
+        self.clk.t += 40
+        acks, restart = self.ap.tick()
+        self.assertTrue(restart)
+        self.assertEqual((acks[0]["status"], acks[0]["seq"]), ("rolled_back", 6))
+        self.assertEqual(self.ap.store.linked_seq(), 5)
+        self.ap = self.applier()
+        acks, restart = self.ap.handle(self.msg(6, c))   # 保留消息再来：不装回去，回 rolled_back
+        self.assertEqual((acks[0]["status"], restart), ("rolled_back", False))
+
+    def test_crash_loop_rolls_back(self):
+        self.apply_ok(5)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        for _ in range(3):
+            self.ap = self.applier()
+            self.ap.recover()
+        acks, restart = self.ap.tick()
+        self.assertEqual((acks[0]["status"], restart), ("rolled_back", True))
+
+
+class LocalModeUnchangedTest(unittest.TestCase):
+    def test_local_status_will_and_subscriptions_identical(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = lab_cfg(d)
+            self.assertEqual(cfg["config_source"], "local")
+            site = gateway.build_site(cfg)
+            from newco.buffer import Buffer
+            buf = Buffer(cfg["buffer"]["path"], "gw-lab-01")
+            cli = FakeClient()
+            subs = []
+            cli.subscribe = lambda t, qos=0: subs.append(t)
+            up = gateway.Uplink(cfg, site, buf, SyncedTS(), client=cli)
+            up._on_connect(cli, None, None, 0)
+            self.assertEqual(subs, [f"{up.prefix}/ack"])
+            st = json.loads(cli.pubs[0][1])
+            self.assertEqual(set(st), {"status", "session", "data_source", "host", "version", "cfg_version"})
+            self.assertNotIn("caps", up.health())
+
+            class M:
+                topic, payload, retain = f"{up.prefix}/config", b"{}", True
+            up._on_message(cli, None, M())   # local：配置主题和其他 retain 下行一样丢弃
+            buf.close()
+
+    def test_cloud_needs_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "c.yaml")
+            with open(p, "w") as f:
+                f.write("config_source: cloud\ngateway_id: gw-t-01\nsite: st-1\n")
+            with self.assertRaises(SystemExit):
+                gateway.load_config(p)
+            with open(p, "a") as f:
+                f.write("tenant: t1\n")
+            self.assertEqual(gateway.load_config(p)["config_source"], "cloud")
+
+    def test_cloud_status_has_caps(self):
+        with tempfile.TemporaryDirectory() as d:
+            signer = configd.Signer.generate()
+            kf = os.path.join(d, "pub")
+            with open(kf, "w") as f:
+                f.write(signer.public_b64)
+            cfg = lab_cfg(d, config_source="cloud", tenant="t1", gateway_id=GW, site="st-1",
+                          cloud={"dir": os.path.join(d, "cfg"), "public_key_file": kf})
+            rt = gwconfig.Runtime(cfg, gateway.VERSION)
+            self.assertIsNone(rt.site)
+            ex = rt.status_extra()
+            self.assertEqual((ex["cfg_seq"], ex["caps"]), (0, ["config.v1"]))
+            self.assertTrue(ex["hw_serial"])
+
+
+class ModbusReadOnlyTest(unittest.TestCase):
+    def test_no_config_reaches_write_function_code(self):
+        class Spy:
+            connected = True
+            calls = []
+
+            def __getattr__(self, name):
+                Spy.calls.append(name)
+                raise AssertionError(name)
+        ro = modbus_ro._ReadOnly(Spy())
+        for fc in list(range(0, 256)) + [-1, 3.0, "6", True]:
+            if fc in (3, 4) and not isinstance(fc, (bool, float)):
+                continue
+            with self.assertRaises(modbus_ro.ForbiddenFunctionCode):
+                ro.read(fc, 1, 0, 1)
+        self.assertEqual(Spy.calls, [])
+        self.assertFalse([n for n in dir(ro) if "write" in n.lower() or n == "client"])
+        for fc in (0, 1, 2, 5, 6, 15, 16, 22, 23, 43, "3", 3.0, True):
+            c = pack()
+            c["templates"]["meter"]["polls"][0]["fc"] = fc
+            self.assertTrue(gwconfig.check_config(copy.deepcopy(c), IDENT), fc)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -36,13 +36,16 @@ import yaml
 
 from .buffer import Buffer
 from .collector import (QUEUE_MAX, Core, boot_id, build_drivers, poll_loop, start_workers, stop_drivers)
-from .pointmap import load_site
+from . import gwconfig
+from .pointmap import Site, load_site
 from .timesync import TimeSync
 
 log = logging.getLogger("gateway")
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 DEFAULTS = {
+    "config_source": "local",   # local = 读 site_config（和以前逐条相同）；cloud = 收云端签名配置（二期第 12 段）
+    "cloud": {"dir": "/var/lib/newco-gateway/config", "public_key_file": "/etc/newco-gateway/platform-pubkey"},
     "driver": "sim",
     "rtu": {"port": "/dev/rs485-a"},
     "mqtt": {"host": "iot.cosyhome.com.cn", "port": 8883, "tls": True, "ca_file": "", "username": "",
@@ -66,7 +69,20 @@ def deep_merge(a: dict, b: dict) -> dict:
 
 def load_config(path: str) -> dict:
     with open(path) as f:
-        cfg = deep_merge(DEFAULTS, yaml.safe_load(f) or {})
+        raw = yaml.safe_load(f) or {}
+    cfg = deep_merge(DEFAULTS, raw)
+    if cfg["config_source"] not in ("local", "cloud"):
+        raise SystemExit(f"{path}: config_source must be local or cloud, got {cfg['config_source']!r}")
+    if cfg["config_source"] == "cloud":
+        for k in ("gateway_id", "tenant", "site"):   # 身份锚点：云端配置包的 gateway.id / tenant / site 必须与此一致
+            if not cfg.get(k):
+                raise SystemExit(f"{path}: config_source=cloud needs {k}")
+        ignored = [k for k in ("driver", "rtu", "bus_overrides", "site_config") if k in raw]
+        if ignored:
+            log.warning("config_source=cloud: %s 被忽略（云端模式不允许本机覆盖，密钥文件除外）", ", ".join(ignored))
+        cfg["mqtt"]["username"] = cfg["mqtt"]["username"] or cfg["gateway_id"]
+        cfg["mqtt"]["client_id"] = cfg["mqtt"]["client_id"] or f"{cfg['gateway_id']}-edge"
+        return cfg
     for k in ("gateway_id", "site_config"):
         if not cfg.get(k):
             raise SystemExit(f"{path}: missing {k}")
@@ -145,9 +161,9 @@ def build_site(cfg: dict):
 class GatewayCore(Core):
     """seq 由缓存库分配（与内容同一事务）；time_quality 按本机对时状态。"""
 
-    def __init__(self, site, buf: Buffer, ts: TimeSync):
+    def __init__(self, site, buf: Buffer, ts: TimeSync, watch=None):
         super().__init__(site, None, None, "SYNCED")
-        self.buf, self.ts = buf, ts
+        self.buf, self.ts, self.watch = buf, ts, watch
         self._synced, self._checked = True, 0.0
 
     def synced(self) -> bool:
@@ -158,14 +174,16 @@ class GatewayCore(Core):
 
     def emit(self, readings, ts_ns, mono_ns, time_source="gateway") -> int:
         self.time_quality = "SYNCED" if self.synced() else "UNSYNCED"
+        if self.watch is not None:
+            self.watch.record(readings)
         return self.buf.add(self.make_sample(readings, ts_ns, mono_ns, time_source), self.site.cfg_version)
 
 
 class Uplink:
     """MQTT 发送线程：封批、实时优先、补传限速、应用层 ACK（或只认 PUBACK）、重发、容量清理、健康上报。"""
 
-    def __init__(self, cfg: dict, site, buf: Buffer, ts: TimeSync, client: mqtt.Client | None = None):
-        self.cfg, self.site, self.buf, self.ts = cfg, site, buf, ts
+    def __init__(self, cfg: dict, site, buf: Buffer, ts: TimeSync, client: mqtt.Client | None = None, gc=None):
+        self.cfg, self.site, self.buf, self.ts, self.gc = cfg, site, buf, ts, gc
         gw = site.gateway
         self.prefix = f"v1/{gw['tenant']}/{gw['site']}/{gw['id']}"
         u = cfg["uplink"]
@@ -189,6 +207,20 @@ class Uplink:
         self.cli = client or self._make_client()
         self.thread = threading.Thread(target=self.run, name="uplink", daemon=True)
 
+    def status_extra(self) -> dict:
+        """cloud 模式：status / 遗嘱 / health 带 cfg_seq、caps、hw_serial（第 11 段约定）；local 模式不加（暂定，按 Fable）。"""
+        return self.gc.status_extra() if self.gc else {}
+
+    def publish_ack(self, ack: dict) -> bool:
+        info = self.cli.publish(f"{self.prefix}/config/ack", json.dumps(ack, ensure_ascii=False, separators=(",", ":")), qos=1)
+        if info.rc != mqtt.MQTT_ERR_SUCCESS:
+            return False
+        try:
+            info.wait_for_publish(5)
+            return info.is_published()
+        except (RuntimeError, ValueError, AttributeError):
+            return True
+
     # ---------------------------------------------------------------- MQTT
     def _make_client(self) -> mqtt.Client:
         m = self.cfg["mqtt"]
@@ -198,7 +230,7 @@ class Uplink:
         if m.get("tls", True):
             ctx = ssl.create_default_context(cafile=m.get("ca_file") or None)   # 缺省用系统 CA（Let's Encrypt）
             cli.tls_set_context(ctx)
-        cli.will_set(f"{self.prefix}/status", json.dumps({"status": "offline"}), qos=1, retain=True)
+        cli.will_set(f"{self.prefix}/status", json.dumps({"status": "offline", **self.status_extra()}), qos=1, retain=True)
         cli.on_connect = self._on_connect
         cli.on_disconnect = self._on_disconnect
         cli.on_message = self._on_message
@@ -212,9 +244,11 @@ class Uplink:
             return
         log.info("mqtt connected to %s:%s", self.cfg["mqtt"]["host"], self.cfg["mqtt"]["port"])
         c.subscribe(f"{self.prefix}/ack", qos=1)
+        if self.gc:
+            c.subscribe(f"{self.prefix}/config", qos=1)
         c.publish(f"{self.prefix}/status", json.dumps({
             "status": "online", "session": self.buf.session, "data_source": self.site.data_source,
-            "host": socket.gethostname(), "version": VERSION, "cfg_version": self.site.cfg_version}), qos=1, retain=True)
+            "host": socket.gethostname(), "version": VERSION, "cfg_version": self.site.cfg_version, **self.status_extra()}), qos=1, retain=True)
         self.connected_since = time.monotonic()
         self.connected.set()
 
@@ -225,6 +259,9 @@ class Uplink:
         self.connected_since = None
 
     def _on_message(self, c, userdata, m):
+        if self.gc and m.topic == f"{self.prefix}/config":   # 只对配置主题豁免「丢弃 retain」（配置本来就是保留消息）
+            self.gc.submit(m.payload)
+            return
         try:
             msg = json.loads(m.payload)
             if m.retain:
@@ -267,7 +304,7 @@ class Uplink:
         self.thread.join(5)
         try:
             if self.connected.is_set():
-                self.cli.publish(f"{self.prefix}/status", json.dumps({"status": "offline"}), qos=1,
+                self.cli.publish(f"{self.prefix}/status", json.dumps({"status": "offline", **self.status_extra()}), qos=1,
                                  retain=True).wait_for_publish(2)
         except (RuntimeError, ValueError) as e:
             log.warning("shutdown publish: %s", e)
@@ -320,7 +357,7 @@ class Uplink:
                 "version": VERSION, "cfg_version": self.site.cfg_version, "time_synced": self.ts.synced(),
                 "buffer": self.buf.count(), "last_ack_age_s": None if self.last_ack is None
                 else round(time.monotonic() - self.last_ack), "uplink": self.stats,
-                "gaps_recent": self.buf.recent_gaps(3)}
+                "gaps_recent": self.buf.recent_gaps(3), **self.status_extra()}
 
     def run(self) -> None:
         tokens, last = 0.0, time.monotonic()
@@ -345,21 +382,34 @@ class Uplink:
             self.stop_ev.wait(0.2)
 
 
+def placeholder_site(cfg: dict) -> Site:
+    """cloud 模式还没收到过云端配置（首次安装）：不采集，只连云端等配置。"""
+    return Site(gateway={"id": cfg["gateway_id"], "tenant": cfg["tenant"], "site": cfg["site"]}, buses={}, devices=[],
+                simulator={}, cfg_version="", data_source="field")
+
+
 def run(cfg: dict) -> None:
-    site = build_site(cfg)
+    gc = gwconfig.Runtime(cfg, VERSION) if cfg["config_source"] == "cloud" else None
+    site = build_site(cfg) if gc is None else (gc.site or placeholder_site(cfg))
     b = cfg["buffer"]
     buf = Buffer(b["path"], cfg["gateway_id"], max_age_s=float(b["max_age_days"]) * 86400,
                  max_bytes=int(float(b["max_mb"]) * (1 << 20)), min_free_bytes=int(float(b["min_free_mb"]) * (1 << 20)))
     ts = TimeSync(cfg["time"]["mode"])
     os.environ.setdefault("LOCAL_MQTT_PASSWORD", read_secret(cfg["local_broker"]["password_file"]))
-    core = GatewayCore(site, buf, ts)
-    up = Uplink(cfg, site, buf, ts)
+    core = GatewayCore(site, buf, ts, gc.watch if gc else None)
+    up = Uplink(cfg, site, buf, ts, gc=gc)
     interval = float(site.gateway.get("poll_interval_s", 1))
     push_q: queue.Queue = queue.Queue(QUEUE_MAX)
-    workers, pushers = build_drivers(site, push_q, core.stats, interval)
+    collecting = gc is None or gc.site is not None
+    workers, pushers = build_drivers(site, push_q, core.stats, interval) if collecting else ([], [])
     results = start_workers(workers)
     up.start()
     stop = threading.Event()
+    if gc:
+        locks = {w.bus_id: w.lock for w in workers}
+        gc.bus_lock = lambda bid: locks.get(bid) or threading.Lock()
+        threading.Thread(target=gc.loop, args=(stop, up.connected, up.publish_ack, stop.set), name="gwconfig",
+                         daemon=True).start()
 
     def _stop(*_):
         stop.set()
@@ -370,7 +420,12 @@ def run(cfg: dict) -> None:
              cfg["gateway_id"], VERSION, cfg["driver"], site.cfg_version, buf.session, buf.next_seq,
              {k: v.get("driver") for k, v in site.buses.items()}, cfg["mqtt"]["host"], cfg["mqtt"]["port"],
              cfg["mqtt"]["tls"], cfg["uplink"]["ack"], ts.synced(), buf.count())
-    poll_loop(core, workers, results, push_q, pushers, interval, stop.is_set)
+    if collecting:
+        poll_loop(core, workers, results, push_q, pushers, interval, stop.is_set)
+    else:
+        log.warning("config_source=cloud：还没有云端配置，不采集，等配置下发")
+        while not stop.wait(1):
+            pass
     log.info("stopping at seq=%d backlog=%s", buf.next_seq - 1, buf.count())
     stop_drivers(workers, pushers)
     up.stop()
@@ -387,9 +442,9 @@ def cmd_status(cfg: dict) -> None:
 
 def cmd_check(cfg: dict) -> int:
     """试连云端：TLS 握手 + 账号密码，不发任何数据。"""
-    site = build_site(cfg)
+    site = build_site(cfg) if cfg["config_source"] == "local" else (gwconfig.Runtime(cfg, VERSION).site or placeholder_site(cfg))
     m = cfg["mqtt"]
-    print(f"gateway {cfg['gateway_id']} site {site.gateway['site']} driver {cfg['driver']} cfg {site.cfg_version}")
+    print(f"gateway {cfg['gateway_id']} site {site.gateway['site']} driver {cfg['driver']} source {cfg['config_source']} cfg {site.cfg_version}")
     print(f"buses: { {k: (v.get('driver'), v.get('link'), v.get('host') or v.get('port')) for k, v in site.buses.items()} }")
     print(f"time synced: {TimeSync(cfg['time']['mode']).synced()}")
     pw = read_secret(m["password_file"], "MQTT_PASSWORD")

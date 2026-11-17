@@ -19,6 +19,9 @@
 #     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）
 #     --map-rs485            只做一件事：把现在插着的 FT232 USB 转 485 按序列号固定成 /dev/rs485-a、/dev/rs485-b
 #     --no-start             装好但不启动服务
+#     --config-source local|cloud  缺省 local；cloud = 收云端签名配置（要 --tenant 和 --platform-pubkey，或开通包里有 platform-pubkey）
+#     --tenant CODE          cloud 模式必填（身份锚点）
+#     --platform-pubkey FILE 平台配置签名公钥，装到 /etc/newco-gateway/platform-pubkey
 #
 # 装了什么：
 #   /opt/newco-gateway/app       程序（newco/ + config/），每次执行覆盖
@@ -33,6 +36,7 @@ set -eu
 GW_ID=gw-lab-01; SITE=st-lab-01; SITE_CONFIG=config/site-lab.yaml; DRIVER=sim; RTU_PORT=/dev/rs485-a
 MQTT_HOST=iot.cosyhome.com.cn; MQTT_PORT=8883; CA_FILE=""; PW_STDIN=0; BUNDLE=""
 PIP_INDEX=https://mirrors.aliyun.com/pypi/simple/; RECONFIGURE=0; MAP_ONLY=0; START=1
+CONFIG_SOURCE=local; TENANT=""; PUBKEY=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --gateway-id) GW_ID=$2; shift ;;
@@ -49,6 +53,9 @@ while [ $# -gt 0 ]; do
     --reconfigure) RECONFIGURE=1 ;;
     --map-rs485) MAP_ONLY=1 ;;
     --no-start) START=0 ;;
+    --config-source) CONFIG_SOURCE=$2; shift ;;
+    --tenant) TENANT=$2; shift ;;
+    --platform-pubkey) PUBKEY=$2; shift ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "未知参数 $1（--help 看用法）" >&2; exit 2 ;;
   esac
@@ -255,8 +262,18 @@ if [ "$mchanged" = 1 ] || ! systemctl is-active --quiet mosquitto; then systemct
 systemctl is-active --quiet mosquitto || { journalctl -u mosquitto -n 20 --no-pager; echo "本机 mosquitto 没起来" >&2; exit 1; }
 
 # ---------------------------------------------------------------- 配置文件
+case "$CONFIG_SOURCE" in local|cloud) ;; *) echo "--config-source 只能是 local / cloud" >&2; exit 2 ;; esac
+[ -z "$PUBKEY" ] && [ -n "$BUNDLE" ] && [ -s "$BUNDLE/platform-pubkey" ] && PUBKEY=$BUNDLE/platform-pubkey
+if [ -n "$PUBKEY" ]; then install -m 644 "$PUBKEY" "$ETC/platform-pubkey"; say "已装平台公钥 $ETC/platform-pubkey"; fi
+install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR/config"
+if [ "$CONFIG_SOURCE" = cloud ]; then
+  [ -n "$TENANT" ] || [ -n "$BUNDLE" ] || { echo "--config-source cloud 需要 --tenant" >&2; exit 2; }
+  [ -s "$ETC/platform-pubkey" ] || { echo "--config-source cloud 需要 --platform-pubkey" >&2; exit 2; }
+fi
 CFG=$ETC/config.yaml
 cat > "$CFG.new" <<EOF
+config_source: $CONFIG_SOURCE           # local = 读 site_config；cloud = 收云端签名配置
+${TENANT:+tenant: $TENANT}
 # 边缘网关配置（install.sh 生成；字段说明见程序包 deploy/gateway/config.example.yaml）
 # 改完：sudo systemctl restart newco-gateway
 gateway_id: $GW_ID

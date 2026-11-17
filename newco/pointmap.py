@@ -234,5 +234,10 @@ def site_from_docs(site: dict, pm_doc: dict, cfg_version: str) -> Site:
                 cfg_version=cfg_version, data_source=site.get("data_source", "field"))
 
 
+def site_from_pack(pack: dict, cfg_version: str) -> Site:
+    """从云端配置包（字典）构造 Site（二期第 12 段网关 cloud 模式）。cfg_version 直接用配置包里的值，不再叠本机覆盖项重新哈希。"""
+    return site_from_docs(pack, {"templates": pack["templates"]}, cfg_version)
+
+
 def bus_driver(b: dict) -> str:
     return b.get("driver") or {"tcp": "modbus_tcp", "rtu": "modbus_rtu"}.get(b.get("transport", ""), b.get("transport"))
