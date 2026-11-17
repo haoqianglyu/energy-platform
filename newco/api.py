@@ -1795,6 +1795,7 @@ from . import api_station_types  # noqa: E402
 from . import api_admin_assets  # noqa: E402
 from . import api_admin_gateways  # noqa: E402
 from . import api_admin_devcfg  # noqa: E402
+from . import api_admin_configpush  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1804,3 +1805,4 @@ app.include_router(api_station_types.router)
 app.include_router(api_admin_assets.router)
 app.include_router(api_admin_gateways.router)
 app.include_router(api_admin_devcfg.router)
+app.include_router(api_admin_configpush.router)

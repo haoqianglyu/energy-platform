@@ -17,6 +17,8 @@ mosquitto_passwd -b "$f" gw-sim-02 "$MQTT_GW_SIM_02_PASSWORD"
 mosquitto_passwd -b "$f" gw-lab-01 "$MQTT_GW_LAB_01_PASSWORD"
 mosquitto_passwd -b "$f" ug65-lab-01 "$MQTT_UG65_LAB_01_PASSWORD"
 mosquitto_passwd -b "$f" gw-chiller-01 "$MQTT_GW_CHILLER_01_PASSWORD"
+# configd（第 11 段）：设了 MQTT_CONFIGD_PASSWORD 才建账号；缺省不设 = 没有这个账号，ACL 里的 configd 段不生效
+if [ -n "${MQTT_CONFIGD_PASSWORD:-}" ]; then mosquitto_passwd -b "$f" configd "$MQTT_CONFIGD_PASSWORD"; fi
 # ACL 也拷一份到容器内并收紧权限（挂载的文件属主是宿主机用户，mosquitto 2.x 会告警，以后版本会拒绝加载）
 # 注意：函数常在 if / && 里调用，那里 set -e 不生效，所以每一步都显式 `|| return 1`（Codex 审 PR #33）。
 put_file() {   # $1 = 源，$2 = 目标：拷成同目录临时文件 → 和源逐字节比对（防磁盘满截断）→ 权限 → 原子改名。失败删临时文件，目标不动

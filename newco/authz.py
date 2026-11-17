@@ -28,7 +28,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "projects": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},          # 项目（审核 / 换代理商仍只给平台）
     "users":    {"platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw"},  # 客户侧受限，见细则 2
     "devices":  {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},           # 设备台账：二期第 7 段起平台 / 代理商写项目设备配置（代理商限本代理商，接口里判）
-    "gateways": {**_ALL_RO, "platform_admin": "rw"},                               # 网关：平台登记 / 生成账号 / 停用（二期第 6 段）；代理商提交 / 下发在第 11 段
+    "gateways": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},         # 网关：平台登记 / 生成账号 / 停用（第 6 段，接口里判只给平台）；代理商下发 / 回滚限本代理商项目（第 11 段）
     "audit":    dict(_ALL_RO),                                                     # 操作日志；客户侧只看本范围的客户可见类（细则 3）
     "licenses": {**_ALL_RO, "platform_admin": "rw"},                               # 年费许可（项目列表 / 详情里）
     "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：代理商只读已启用的

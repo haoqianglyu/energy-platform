@@ -1,0 +1,394 @@
+"""配置下发服务 configd（设备与告警管理计划 §4.2–§4.5，二期第 11 段）。
+
+api 只写库（gateway.desired_config_id + gateway_config_push status = queued）；configd 取 queued → Ed25519 签名 →
+发布到保留主题 v1/{tenant}/{site}/{gw}/config（QoS 1）→ 订阅 .../config/ack 和 .../status 推状态机：
+
+    queued → sent → received → applied   回执 applied，且 sent_at 之后有 ingest_batch.cfg_version = 期望版本
+                       │                  （只有回执、APPLIED_DATA_S 内没有新版本数据 → failed）
+                       └→ failed          回执 rejected / rolled_back；期望版本指回上一个已生效版本，清保留消息
+             sent ⇄ waiting               网关离线（status 保留消息 / 遗嘱 = offline）：不算失败，保留消息等它上线
+             sent → timeout               在线无回执：发出后等 60 s / 300 s / 900 s 各重发一次（同一字节），再等 900 s 仍无 →
+                                          timeout + 平台告警 config_push_failed（SECURITY DEFINER 函数，configd 无 alarm 表权限）
+    被新任务顶掉（api 同一事务）→ superseded
+
+签名信封（暂定，按 Fable；网关端第 12 段按此验签）：
+    {"kid": <公钥指纹>, "payload": "<JSON 原文>", "sig": "<base64(Ed25519(payload 的 UTF-8 字节))>"}
+    payload = {gateway, seq, cfg_version, sha256, min_gateway_version, issued_at, config}；sha256 是 config 规范 JSON 的摘要。
+    网关只信 payload 原文字节，不需要重新规范化。
+
+私钥只从文件读（CONFIGD_SIGNING_KEY_FILE，容器里只读挂载），不走环境变量、不进日志和接口；日志只打公钥指纹。
+总开关 CONFIG_PUSH（缺省 0）：关时不取任务、不发布，只收 status、对账、写心跳（急停）。
+重启：只取 queued；sent / waiting 按 next_retry_at 继续，已 applied 的终态任务不会再发。
+
+命令行：python -m newco.configd run | genkey --out FILE | pubkey --key FILE
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import datetime as dt
+import hashlib
+import json
+import logging
+import os
+import queue
+import re
+import sys
+import time
+from pathlib import Path
+
+log = logging.getLogger("newco.configd")
+
+ACTIVE = ("queued", "sent", "waiting", "received")
+WAITS_S = (60, 300, 900, 900)        # 第 k 次发布后等多久：前三次之后重发，第四次之后判 timeout
+APPLIED_DATA_S = 600                 # 回执 applied 后多久内要见到新版本数据
+RECEIVED_MAX_S = 1800                # 回执停在 received 的上限（暂定）
+TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
+ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
+CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
+SUBSCRIPTIONS = [("v1/+/+/+/config/ack", 1), ("v1/+/+/+/status", 1)]
+
+
+def enabled() -> bool:
+    return os.environ.get("CONFIG_PUSH", "0") == "1"
+
+
+def canonical(obj) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+
+
+# ---------------- 签名 ----------------
+class Signer:
+    """Ed25519 私钥的唯一持有者。repr / str 只给公钥指纹，私钥字节不外露。"""
+    __slots__ = ("_key", "public_b64", "kid")
+
+    def __init__(self, private_key):
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+        self._key = private_key
+        pub = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        self.public_b64 = base64.b64encode(pub).decode()
+        self.kid = hashlib.sha256(pub).hexdigest()[:16]
+
+    def __repr__(self):
+        return f"<Signer kid={self.kid}>"
+
+    __str__ = __repr__
+
+    @classmethod
+    def generate(cls) -> Signer:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        return cls(Ed25519PrivateKey.generate())
+
+    @classmethod
+    def from_bytes(cls, data: bytes) -> Signer:
+        """接受 PEM（PKCS#8）、32 字节原始种子，或其 base64。"""
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        s = data.strip()
+        if s.startswith(b"-----BEGIN"):
+            k = load_pem_private_key(s, password=None)
+            if not isinstance(k, Ed25519PrivateKey):
+                raise ValueError("签名私钥不是 Ed25519")
+            return cls(k)
+        raw = s if len(s) == 32 else base64.b64decode(s, validate=True)
+        if len(raw) != 32:
+            raise ValueError("签名私钥长度不对（要 32 字节种子）")
+        return cls(Ed25519PrivateKey.from_private_bytes(raw))
+
+    @classmethod
+    def from_file(cls, path: str | Path) -> Signer:
+        p = Path(path)
+        if p.stat().st_mode & 0o077 and os.environ.get("CONFIGD_KEY_PERM_CHECK", "1") == "1":
+            log.warning("configd: 签名私钥文件 %s 对组 / 其他用户可读，建议 chmod 0400", p)
+        return cls.from_bytes(p.read_bytes())
+
+    def sign(self, data: bytes) -> str:
+        return base64.b64encode(self._key.sign(data)).decode()
+
+    def private_pem(self) -> bytes:   # 只给 genkey 写文件用
+        from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+        return self._key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption())
+
+
+def verify_envelope(message: str | bytes, public_b64: str) -> dict:
+    """网关端验签的参考实现（测试 / 第 12 段对照用）。不通过抛 ValueError。"""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    env = json.loads(message)
+    if set(env) != {"kid", "payload", "sig"} or not isinstance(env["payload"], str):
+        raise ValueError("信封字段不对")
+    try:
+        Ed25519PublicKey.from_public_bytes(base64.b64decode(public_b64)).verify(base64.b64decode(env["sig"]), env["payload"].encode())
+    except InvalidSignature:
+        raise ValueError("签名不对") from None
+    p = json.loads(env["payload"])
+    if hashlib.sha256(canonical(p["config"]).encode()).hexdigest() != p["sha256"]:
+        raise ValueError("sha256 与内容不符")
+    return p
+
+
+def build_message(signer: Signer, gw: str, seq: int, cfg_version: str, content: dict, issued_at: str) -> str:
+    payload = {"gateway": gw, "seq": seq, "cfg_version": cfg_version,
+               "sha256": hashlib.sha256(canonical(content).encode()).hexdigest(),
+               "min_gateway_version": str(content.get("min_gateway_version") or "0"),
+               "issued_at": issued_at, "config": content}
+    text = canonical(payload)
+    return canonical({"kid": signer.kid, "payload": text, "sig": signer.sign(text.encode())})
+
+
+# ---------------- 状态机 ----------------
+class Engine:
+    """单线程使用：MQTT 回调只把消息放进队列，主循环调 handle / tick / reconcile。c = autocommit 连接。
+    publish(topic, payload: str, retain: bool) -> bool（True = 收到 PUBACK）。now() -> aware datetime。"""
+
+    def __init__(self, c, publish, signer: Signer, now=None, pushing=None):
+        self.c, self.publish, self.signer = c, publish, signer
+        self.now = now or (lambda: dt.datetime.now(dt.timezone.utc))
+        self.pushing = enabled if pushing is None else pushing
+
+    # --- 工具 ---
+    def _q(self, sql, *a):
+        return self.c.execute(sql, a)
+
+    def _topic(self, gw: str) -> str | None:
+        r = self._q("SELECT g.tenant_id, s.code FROM gateway g JOIN station s ON s.id = g.station_id WHERE g.id = %s", gw).fetchone()
+        return f"v1/{r[0]}/{r[1]}/{gw}/config" if r else None
+
+    def _gw_matches(self, tenant: str, site: str, gw: str) -> bool:
+        """网关身份以主题反查库为准，不信 payload（ACL 已限制网关只能写自己的主题）。"""
+        return self._q("SELECT 1 FROM gateway g JOIN station s ON s.id = g.station_id WHERE g.id = %s AND g.tenant_id = %s "
+                       "AND s.code = %s", gw, tenant, site).fetchone() is not None
+
+    def _online(self, gw: str) -> bool:
+        r = self._q("SELECT online FROM gateway_config_state WHERE gateway_id = %s", gw).fetchone()
+        return bool(r and r[0])
+
+    def heartbeat(self):
+        self._q("INSERT INTO configd_heartbeat (id, beat_at, key_fp, pushing) VALUES (1, %s, %s, %s) "
+                "ON CONFLICT (id) DO UPDATE SET beat_at = EXCLUDED.beat_at, key_fp = EXCLUDED.key_fp, pushing = EXCLUDED.pushing",
+                self.now(), self.signer.kid, bool(self.pushing()))
+
+    # --- 发布 ---
+    def _claim(self):
+        now = self.now()
+        with self.c.transaction():
+            rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content FROM gateway_config_push p "
+                           "JOIN gateway_config k ON k.id = p.config_id WHERE p.status = 'queued' ORDER BY p.id "
+                           "FOR UPDATE OF p SKIP LOCKED LIMIT 20").fetchall()
+            for pid, gw, seq, msg, ver, content in rows:
+                topic = self._topic(gw)
+                if msg is None:   # 先落库再发：崩在 PUBACK 之后、改状态之前，重启后重发的是同一字节
+                    msg = build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
+                    self._q("UPDATE gateway_config_push SET message = %s, updated_at = %s WHERE id = %s", msg, now, pid)
+                if not self.publish(topic, msg, True):
+                    log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued", gw, seq)
+                    continue
+                st = "sent" if self._online(gw) else "waiting"
+                self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
+                        "WHERE id = %s", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+                log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
+
+    def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool):
+        now = self.now()
+        with self.c.transaction():
+            n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s "
+                        "WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now, pid, list(ACTIVE)).rowcount
+            if not n:
+                return
+            if status in ("failed", "timeout"):
+                # 期望版本指回上一个已生效版本（只在期望还是本任务的版本时；被新任务改过就不动）
+                self._q("UPDATE gateway SET desired_config_id = (SELECT config_id FROM gateway_config_push WHERE gateway_id = %s "
+                        "AND status = 'applied' ORDER BY id DESC LIMIT 1) WHERE id = %s AND desired_config_id = %s", gw, gw, config_id)
+                if status == "timeout":
+                    self._q("SELECT raise_config_push_alarm(%s, %s)", pid, reason)
+            elif status == "applied":
+                self._q("SELECT clear_config_push_alarm(%s)", gw)
+        log.info("configd: %s 任务 %s → %s %s", gw, pid, status, reason)
+        if clear_retained and self.pushing():
+            # 清掉被拒 / 超时的保留包，防网关重连后应用一份平台已放弃的配置（暂定，按 Fable）
+            if not self.publish(self._topic(gw), "", True):
+                log.warning("configd: 清 %s 的保留消息没收到 PUBACK", gw)
+
+    def tick(self):
+        """取 queued 发布；sent 到点重发 / 判超时；received 等数据确认。"""
+        self.heartbeat()
+        if not self.pushing():
+            return
+        self._claim()
+        now = self.now()
+        for pid, gw, cid, st, attempts, nxt, msg, sent_at, rcv, ack_ap, ver in self._q(
+                "SELECT p.id, p.gateway_id, p.config_id, p.status, p.attempts, p.next_retry_at, p.message, p.sent_at, "
+                "p.received_at, p.ack_applied_at, k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
+                "WHERE p.status IN ('sent', 'waiting', 'received') ORDER BY p.id").fetchall():
+            if st == "received":
+                if ack_ap is not None:
+                    if self._q("SELECT 1 FROM ingest_batch WHERE gateway_id = %s AND cfg_version = %s AND ts_recv > %s LIMIT 1",
+                               gw, ver, sent_at).fetchone():
+                        self._finish(pid, gw, cid, "applied", "", False)
+                    elif (now - ack_ap).total_seconds() > APPLIED_DATA_S:
+                        self._finish(pid, gw, cid, "failed", f"回执 applied 后 {APPLIED_DATA_S // 60} 分钟内没有版本 {ver} 的数据", True)
+                elif rcv is not None and (now - rcv).total_seconds() > RECEIVED_MAX_S:
+                    self._finish(pid, gw, cid, "failed", "回执停在 received，没有最终结果", True)
+                continue
+            online = self._online(gw)
+            if st == "waiting":
+                if online:
+                    self._q("UPDATE gateway_config_push SET status = 'sent', next_retry_at = %s, updated_at = %s WHERE id = %s AND status = 'waiting'",
+                            now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+                continue
+            if not online:
+                self._q("UPDATE gateway_config_push SET status = 'waiting', updated_at = %s WHERE id = %s AND status = 'sent'", now, pid)
+                continue
+            if nxt is None or nxt > now:
+                continue
+            if attempts >= len(WAITS_S):
+                self._finish(pid, gw, cid, "timeout", f"网关在线，重发 {attempts - 1} 次仍无回执", True)
+                continue
+            if self.publish(self._topic(gw), msg, True):   # 同一字节重发
+                self._q("UPDATE gateway_config_push SET attempts = attempts + 1, next_retry_at = %s, updated_at = %s WHERE id = %s",
+                        now + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)
+                log.info("configd: 重发 %s 任务 %s（第 %d 次）", gw, pid, attempts + 1)
+
+    # --- 收消息 ---
+    def handle(self, topic: str, payload: bytes):
+        m = TOPIC_RE.match(topic)
+        if not m:
+            return
+        tenant, site, gw, kind = m.groups()
+        if not payload or not self._gw_matches(tenant, site, gw):
+            return
+        try:
+            body = json.loads(payload)
+            if not isinstance(body, dict):
+                raise ValueError("不是对象")
+        except ValueError as e:
+            log.warning("configd: %s 的 %s 不是合法 JSON：%s", gw, kind, str(e)[:100])
+            return
+        (self.on_ack if kind == "config/ack" else self.on_status)(gw, body)
+
+    def on_status(self, gw: str, b: dict):
+        now = self.now()
+        online = b.get("status") == "online"
+        seq = b.get("cfg_seq") if isinstance(b.get("cfg_seq"), int) and not isinstance(b.get("cfg_seq"), bool) else None
+        ver = b.get("cfg_version") if isinstance(b.get("cfg_version"), str) and len(b["cfg_version"]) <= 64 else None
+        hw = b.get("hw_serial") if isinstance(b.get("hw_serial"), str) and len(b["hw_serial"]) <= 64 else None
+        if online:
+            self._q("INSERT INTO gateway_config_state (gateway_id, online, running_seq, running_cfg_version, hw_serial, seen_at) "
+                    "VALUES (%s, true, %s, %s, %s, %s) ON CONFLICT (gateway_id) DO UPDATE SET online = true, running_seq = EXCLUDED.running_seq, "
+                    "running_cfg_version = EXCLUDED.running_cfg_version, hw_serial = coalesce(EXCLUDED.hw_serial, gateway_config_state.hw_serial), "
+                    "seen_at = EXCLUDED.seen_at", gw, seq, ver, hw, now)
+            caps = b.get("caps")
+            if isinstance(caps, list) and len(caps) <= 32 and all(isinstance(x, str) and CAP_RE.match(x) for x in caps):
+                from psycopg.types.json import Jsonb
+                self._q("UPDATE gateway SET caps = %s WHERE id = %s", Jsonb({x: True for x in caps}), gw)
+        else:
+            self._q("INSERT INTO gateway_config_state (gateway_id, online, seen_at) VALUES (%s, false, %s) "
+                    "ON CONFLICT (gateway_id) DO UPDATE SET online = false, seen_at = EXCLUDED.seen_at", gw, now)
+
+    def on_ack(self, gw: str, b: dict):
+        st, seq = b.get("status"), b.get("seq")
+        if st not in ACK_STATUSES or not isinstance(seq, int) or b.get("gateway") not in (None, gw):
+            log.warning("configd: %s 的回执格式不对，忽略", gw)
+            return
+        r = self._q("SELECT p.id, p.config_id, k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id "
+                    "WHERE p.gateway_id = %s AND p.seq = %s AND p.status IN ('sent', 'waiting', 'received')", gw, seq).fetchone()
+        if not r:   # 迟到 / 重复 / 已顶掉的回执：只记日志
+            log.info("configd: %s seq=%s 的回执 %s 没有对应的进行中任务，忽略", gw, seq, st)
+            return
+        pid, cid, ver = r
+        if b.get("cfg_version") not in (None, ver):
+            log.warning("configd: %s seq=%s 回执的 cfg_version 与任务不符，忽略", gw, seq)
+            return
+        now = self.now()
+        if st in ("rejected", "rolled_back"):
+            reason = b.get("reason") if isinstance(b.get("reason"), str) else ""
+            self._finish(pid, gw, cid, "failed", f"{st}: {reason}"[:500], True)
+        elif st == "received":
+            self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), next_retry_at = NULL, "
+                    "updated_at = %s WHERE id = %s", now, now, pid)
+        else:
+            self._q("UPDATE gateway_config_push SET status = 'received', received_at = coalesce(received_at, %s), "
+                    "ack_applied_at = coalesce(ack_applied_at, %s), next_retry_at = NULL, updated_at = %s WHERE id = %s", now, now, now, pid)
+
+    # --- 对账 ---
+    def reconcile(self):
+        """db 网关：期望版本 ≠ 运行版本且没有进行中任务 → drift（页面标「配置不一致」）。不自动重推。"""
+        now = self.now()
+        self._q("""INSERT INTO gateway_config_state (gateway_id, drift, checked_at)
+            SELECT g.id, (k.cfg_version IS DISTINCT FROM s.running_cfg_version)
+                         AND NOT EXISTS (SELECT 1 FROM gateway_config_push p WHERE p.gateway_id = g.id AND p.status = ANY(%s)), %s
+            FROM gateway g JOIN gateway_config k ON k.id = g.desired_config_id
+            LEFT JOIN gateway_config_state s ON s.gateway_id = g.id
+            WHERE g.config_source = 'db' AND g.status = 'active'
+            ON CONFLICT (gateway_id) DO UPDATE SET drift = EXCLUDED.drift, checked_at = EXCLUDED.checked_at""", list(ACTIVE), now)
+
+
+# ---------------- 进程 ----------------
+def _run() -> int:
+    import paho.mqtt.client as mqtt
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    path = os.environ.get("CONFIGD_SIGNING_KEY_FILE", "")
+    if not path or not Path(path).is_file():
+        log.error("configd: 没有签名私钥文件（CONFIGD_SIGNING_KEY_FILE），退出")
+        return 2
+    signer = Signer.from_file(path)
+    log.info("configd: 启动，公钥指纹 kid=%s，CONFIG_PUSH=%s", signer.kid, "1" if enabled() else "0")
+    c = psycopg.connect(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
+                                      user=os.environ.get("DB_USER", "newco_configd"), password=os.environ["DB_PASSWORD"]), autocommit=True)
+    inbox: queue.Queue = queue.Queue(maxsize=10000)
+    cli = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.environ.get("MQTT_CLIENT_ID", "configd"),
+                      clean_session=False, protocol=mqtt.MQTTv311)   # 持久会话：重启期间的回执不丢
+    cli.username_pw_set(os.environ.get("MQTT_USER", "configd"), os.environ["MQTT_PASSWORD"])
+    cli.on_connect = lambda cl, *_: cl.subscribe(SUBSCRIPTIONS)
+    cli.on_message = lambda _c, _u, m: inbox.put((m.topic, m.payload))
+
+    def publish(topic, payload, retain):
+        info = cli.publish(topic, payload, qos=1, retain=retain)
+        info.wait_for_publish(timeout=10)
+        return info.is_published()
+
+    cli.connect_async(os.environ.get("MQTT_HOST", "mosquitto"), int(os.environ.get("MQTT_PORT", "1883")), 30)
+    cli.loop_start()
+    eng = Engine(c, publish, signer)
+    last_rec = 0.0
+    while True:
+        deadline = time.monotonic() + 5
+        while (left := deadline - time.monotonic()) > 0:
+            try:
+                eng.handle(*inbox.get(timeout=left))
+            except queue.Empty:
+                break
+        eng.tick()
+        if time.monotonic() - last_rec >= 60:
+            eng.reconcile()
+            last_rec = time.monotonic()
+
+
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    ap = argparse.ArgumentParser(prog="python -m newco.configd")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run", help="常驻：下发 + 收回执 + 对账")
+    g = sub.add_parser("genkey", help="生成签名私钥文件（0400），打印公钥给网关 install.sh")
+    g.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("pubkey", help="打印私钥文件对应的公钥")
+    p.add_argument("--key", type=Path, required=True)
+    a = ap.parse_args(argv)
+    if a.cmd == "run":
+        return _run()
+    if a.cmd == "genkey":
+        s = Signer.generate()
+        fd = os.open(a.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+        with os.fdopen(fd, "wb") as f:
+            f.write(s.private_pem())
+        print(f"kid={s.kid} public={s.public_b64}")
+        return 0
+    s = Signer.from_file(a.key)
+    print(f"kid={s.kid} public={s.public_b64}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

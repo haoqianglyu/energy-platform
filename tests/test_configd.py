@@ -1,0 +1,351 @@
+"""二期第 11 段：配置下发 configd（newco/configd.py + api_admin_configpush.py + 99w-config-push.sql）。
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（CI / 服务器临时库）。用假 broker（记录保留消息、PUBACK 可控）和可拨的时钟跑完整状态机：
+正常、离线后上线、回执 rejected、超时三次、被新任务顶掉；回滚出新序号；caps 无 config.v1 → 409；首次下发只能平台；
+私钥不进日志 / 接口；configd 重启不重发已 applied 的任务。签名私钥每次临时生成。
+"""
+import base64
+import datetime as dt
+import json
+import logging
+import os
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+from newco import api  # noqa: F401  先加载 api（路由由它挂载）
+from newco import configd, mqttauth
+
+DSN = os.environ.get("TEST_DB_DSN")
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class SigningTest(unittest.TestCase):
+    def test_roundtrip_and_tamper(self):
+        s = configd.Signer.generate()
+        content = {"buses": [{"code": "rs485-a"}], "min_gateway_version": "2.1.0", "名称": "站"}
+        msg = configd.build_message(s, "gw-a", 3, "a1b2c3d4e5f6", content, "2026-11-16T10:00:00+00:00")
+        p = configd.verify_envelope(msg, s.public_b64)
+        self.assertEqual((p["gateway"], p["seq"], p["cfg_version"], p["min_gateway_version"], p["config"]), ("gw-a", 3, "a1b2c3d4e5f6", "2.1.0", content))
+        env = json.loads(msg)
+        bad = dict(env, payload=env["payload"].replace('"seq":3', '"seq":4'))
+        with self.assertRaises(ValueError):
+            configd.verify_envelope(json.dumps(bad), s.public_b64)
+        with self.assertRaises(ValueError):   # 别的私钥签的
+            configd.verify_envelope(msg, configd.Signer.generate().public_b64)
+        pl = json.loads(env["payload"])
+        pl["config"]["x"] = 1                   # 改内容但用合法签名重签 → sha256 不符
+        text = configd.canonical(pl)
+        forged = configd.canonical({"kid": s.kid, "payload": text, "sig": s.sign(text.encode())})
+        with self.assertRaises(ValueError):
+            configd.verify_envelope(forged, s.public_b64)
+
+    def test_key_loading_and_no_leak(self):
+        s = configd.Signer.generate()
+        pem = s.private_pem()
+        from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+        seed = s._key.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
+        for data in (pem, seed, base64.b64encode(seed)):
+            self.assertEqual(configd.Signer.from_bytes(data).public_b64, s.public_b64)
+        self.assertNotIn(base64.b64encode(seed).decode(), repr(s) + str(s))
+        with self.assertRaises(ValueError):
+            configd.Signer.from_bytes(b"short")
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "k.pem"
+            self.assertEqual(configd.main(["genkey", "--out", str(out)]), 0)
+            self.assertEqual(out.stat().st_mode & 0o777, 0o400)
+            configd.Signer.from_file(out)
+
+    def test_acl_topics(self):
+        lines = mqttauth.acl_lines({"id": "gw-a", "tenant_id": "t1", "station_code": "s1"})
+        self.assertIn("topic read v1/t1/s1/gw-a/config", lines)
+        self.assertIn("topic write v1/t1/s1/gw-a/config/ack", lines)
+        self.assertNotIn("topic write v1/t1/s1/gw-a/config", lines)   # 网关不能写自己的期望配置
+        static = (ROOT / "deploy/mosquitto/acl.static").read_text(encoding="utf-8").split("user configd\n", 1)[1].split("\n\n")[0]
+        self.assertEqual(static.strip().splitlines(), ["topic write v1/+/+/+/config", "topic read v1/+/+/+/config/ack",
+                                                       "topic read v1/+/+/+/status"])   # 不能读遥测
+
+    def test_flags_default_off(self):
+        env = os.environ.pop("CONFIG_PUSH", None)
+        try:
+            self.assertFalse(configd.enabled())
+            from newco import api_admin_configpush as CP
+            self.assertFalse(CP.enabled())
+        finally:
+            if env is not None:
+                os.environ["CONFIG_PUSH"] = env
+        compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("profiles: [configd]", compose)
+        self.assertIn("99w-config-push.sql", compose)
+
+
+class FakeBroker:
+    def __init__(self):
+        self.retained, self.log, self.ack = {}, [], True
+
+    def publish(self, topic, payload, retain):
+        if not self.ack:
+            return False
+        self.log.append((topic, payload))
+        if retain:
+            if payload:
+                self.retained[topic] = payload
+            else:
+                self.retained.pop(topic, None)
+        return True
+
+    def count(self, topic):
+        return sum(1 for t, p in self.log if t == topic and p)
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ConfigdDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from fastapi.testclient import TestClient
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        cls.auth = auth
+        cls._flag = os.environ.get("CONFIG_PUSH")
+        os.environ["CONFIG_PUSH"] = "1"
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls.cd = psycopg.connect(DSN, autocommit=True)
+        cls.cd.execute("SET ROLE newco_configd")     # 用 configd 账号：同时验证 GRANT 够用
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.client = TestClient(api.app)
+        cls.tokens = {}
+        for login in ("platform-admin", "agent_demo"):
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        q = lambda sql, *a: cls.su.execute(sql, a).fetchone()   # noqa: E731
+        cls.q = staticmethod(q)
+        agent = q("SELECT agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
+                  "WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1")[0]
+        cls.sid, cls.tenant, cls.code = q("SELECT id, tenant_id, code FROM station WHERE agent_id = %s ORDER BY id LIMIT 1", agent)
+        cls.signer = configd.Signer.generate()
+        cls.t = [dt.datetime.now(dt.timezone.utc)]
+        cls.broker = FakeBroker()
+        cls.eng = configd.Engine(cls.cd, cls.broker.publish, cls.signer, now=lambda: cls.t[0], pushing=lambda: True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+        if cls._flag is None:
+            os.environ.pop("CONFIG_PUSH", None)
+        else:
+            os.environ["CONFIG_PUSH"] = cls._flag
+        api.pool = cls._orig
+        cls.pool.close()
+        cls.cd.close()
+        cls.su.close()
+
+    # --- 工具 ---
+    def setUp(self):
+        self.t[0] = dt.datetime.now(dt.timezone.utc)
+        self.eng.heartbeat()
+
+    def gw(self, caps=True) -> str:
+        from psycopg.types.json import Jsonb
+        gid = f"gw-zc{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source, caps) VALUES (%s, %s, %s, 'cfg', 'active', 'db', %s)",
+                        (gid, self.tenant, self.sid, Jsonb({"config.v1": True} if caps else {})))
+        self.submit(gid)
+        return gid
+
+    def submit(self, gid) -> int:
+        from psycopg.types.json import Jsonb
+        n = self.q("SELECT coalesce(max(seq), 0) + 1 FROM gateway_config WHERE gateway_id = %s", gid)[0]
+        self.su.execute("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s)",
+                        (gid, n, f"{n:012x}", Jsonb({"n": n})))
+        return n
+
+    def topic(self, gid, kind="config"):
+        return f"v1/{self.tenant}/{self.code}/{gid}/{kind}"
+
+    def status(self, gid, online=True, **kw):
+        self.eng.handle(self.topic(gid, "status"), json.dumps({"status": "online" if online else "offline", **kw}).encode())
+
+    def ack(self, gid, seq, st, **kw):
+        self.eng.handle(self.topic(gid, "config/ack"), json.dumps({"gateway": gid, "seq": seq, "status": st, **kw}).encode())
+
+    def req(self, who, path, body):
+        self.client.cookies.clear()
+        return self.client.post(path, json=body, cookies={self.auth.COOKIE: self.tokens[who]})
+
+    def push(self, gid, who="platform-admin", **body):
+        return self.req(who, f"/api/admin/gateways/{gid}/config-push", {"confirm": gid, **body})
+
+    def st(self, pid):
+        return self.q("SELECT status, attempts, reason FROM gateway_config_push WHERE id = %s", pid)
+
+    def advance(self, s):
+        self.t[0] += dt.timedelta(seconds=s)
+
+    def apply_ok(self, gid, pid):
+        seq = self.q("SELECT seq FROM gateway_config_push WHERE id = %s", pid)[0]
+        ver = self.q("SELECT k.cfg_version FROM gateway_config_push p JOIN gateway_config k ON k.id = p.config_id WHERE p.id = %s", pid)[0]
+        self.ack(gid, seq, "received")
+        self.ack(gid, seq, "applied")
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
+                        "VALUES (%s, %s, %s, 1, 1, %s, 1, %s)", (self.tenant, gid, uuid.uuid4(), ver, self.t[0] + dt.timedelta(seconds=5)))
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "applied")
+
+    # --- 用例 ---
+    def test_normal_and_restart_no_resend(self):
+        gid = self.gw()
+        self.status(gid, caps=["config.v1"], cfg_version="000000000000")
+        with self.assertLogs("newco.configd", level="DEBUG") as logs:
+            r = self.push(gid)
+            self.assertEqual(r.status_code, 202, r.text)
+            self.assertNotIn("sig", r.text)
+            pid = r.json()["id"]
+            self.eng.tick()
+            self.assertEqual(self.st(pid)[0], "sent")
+            p = configd.verify_envelope(self.broker.retained[self.topic(gid)], self.signer.public_b64)
+            self.assertEqual((p["gateway"], p["seq"]), (gid, 1))
+            self.apply_ok(gid, pid)
+        pem = self.signer.private_pem().decode()
+        body = "".join(pem.splitlines()[1:-1])
+        self.assertFalse(any(body[:40] in x for x in logs.output))
+        n = self.broker.count(self.topic(gid))
+        restarted = configd.Engine(self.cd, self.broker.publish, self.signer, now=lambda: self.t[0], pushing=lambda: True)
+        self.advance(3600)
+        restarted.tick()
+        self.status(gid, cfg_version=f"{1:012x}", cfg_seq=1)
+        restarted.reconcile()
+        self.assertEqual(self.broker.count(self.topic(gid)), n)
+        self.assertEqual(self.q("SELECT drift, running_seq FROM gateway_config_state WHERE gateway_id = %s", gid), (False, 1))
+        self.assertEqual(self.push(gid).json()["code"], "state_changed")   # 已生效的最新版本不重发
+
+    def test_offline_then_online(self):
+        gid = self.gw()
+        self.status(gid, online=False)
+        pid = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "waiting")
+        self.advance(7200)
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[:2], ("waiting", 1))    # 离线不算失败、不重发
+        self.status(gid)
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "sent")
+        self.assertIn(self.topic(gid), self.broker.retained)
+
+    def test_rejected_reverts_desired_and_clears_retained(self):
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.apply_ok(gid, p1)
+        c1 = self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0]
+        self.submit(gid)
+        p2 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.ack(gid, 2, "rejected", reason="sha256 不符")
+        self.assertEqual(self.st(p2)[0], "failed")
+        self.assertIn("rejected", self.st(p2)[2])
+        self.assertEqual(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0], c1)
+        self.assertNotIn(self.topic(gid), self.broker.retained)
+        self.eng.reconcile()
+
+    def test_timeout_after_three_retries(self):
+        gid = self.gw()
+        self.status(gid)
+        pid = self.push(gid).json()["id"]
+        self.eng.tick()
+        for wait, attempts in ((61, 2), (301, 3), (901, 4)):
+            self.advance(wait)
+            self.eng.tick()
+            self.assertEqual(self.st(pid)[:2], ("sent", attempts))
+        self.advance(901)
+        self.eng.tick()
+        self.assertEqual(self.st(pid)[0], "timeout")
+        self.assertEqual(self.broker.count(self.topic(gid)), 4)
+        self.assertEqual(len({p for t, p in self.broker.log if t == self.topic(gid) and p}), 1)   # 重发同一字节
+        self.assertIsNotNone(self.q("SELECT id FROM alarm WHERE rule = 'config_push_failed' AND subject = %s AND ended_at IS NULL", gid))
+        self.assertIsNone(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0])
+
+    def test_superseded_and_late_ack_ignored(self):
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.submit(gid)
+        self.assertEqual(self.push(gid, seq=1).json()["code"], "config_seq_stale")
+        p2 = self.push(gid).json()["id"]
+        self.assertEqual(self.st(p1)[0], "superseded")
+        self.ack(gid, 1, "applied")               # 被顶掉任务的迟到回执
+        self.assertEqual(self.st(p1)[0], "superseded")
+        self.assertEqual(self.st(p2)[0], "queued")
+
+    def test_rollback_new_seq_and_rules(self):
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.apply_ok(gid, p1)
+        self.submit(gid)
+        r = self.req("platform-admin", f"/api/admin/gateways/{gid}/config-rollback", {"to_seq": 2, "confirm": gid})
+        self.assertEqual(r.json()["code"], "state_changed")    # seq 2 没生效过
+        r = self.req("platform-admin", f"/api/admin/gateways/{gid}/config-rollback", {"to_seq": 1, "confirm": "x"})
+        self.assertEqual(r.json()["code"], "confirm_required")
+        r = self.req("platform-admin", f"/api/admin/gateways/{gid}/config-rollback", {"to_seq": 1, "confirm": gid})
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual((r.json()["seq"], r.json()["kind"]), (3, "rollback"))
+        orig = self.q("SELECT id FROM gateway_config WHERE gateway_id = %s AND seq = 1", gid)[0]
+        self.assertEqual(self.q("SELECT rollback_of, cfg_version FROM gateway_config WHERE gateway_id = %s AND seq = 3", gid),
+                         (orig, f"{1:012x}"))
+
+    def test_caps_missing_409_and_agent_first_push(self):
+        gid = self.gw(caps=False)
+        self.assertEqual((self.push(gid).status_code, self.push(gid).json()["code"]), (409, "gateway_caps_missing"))
+        gid = self.gw()
+        self.status(gid)
+        r = self.push(gid, who="agent_demo")
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "first_push_by_platform"))
+        p1 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.apply_ok(gid, p1)
+        self.submit(gid)
+        r = self.push(gid, who="agent_demo")
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual(r.json()["initiator_role"], "agent")
+
+    def test_configd_down_503_and_flag_off_404(self):
+        gid = self.gw()
+        self.su.execute("UPDATE configd_heartbeat SET beat_at = now() - interval '10 minutes'")
+        self.assertEqual(self.push(gid).json()["code"], "configd_unavailable")
+        os.environ["CONFIG_PUSH"] = "0"
+        try:
+            self.assertEqual(self.push(gid).status_code, 404)
+        finally:
+            os.environ["CONFIG_PUSH"] = "1"
+
+    def test_state_endpoint_and_drift(self):
+        gid = self.gw()
+        self.status(gid, cfg_version="ffffffffffff")
+        pid = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.ack(gid, 1, "rejected", reason="x")
+        self.su.execute("UPDATE gateway SET desired_config_id = (SELECT id FROM gateway_config WHERE gateway_id = %s AND seq = 1) WHERE id = %s", (gid, gid))
+        self.eng.reconcile()
+        self.client.cookies.clear()
+        r = self.client.get(f"/api/admin/gateways/{gid}/config-push", cookies={self.auth.COOKIE: self.tokens["platform-admin"]})
+        self.assertEqual(r.status_code, 200, r.text)
+        j = r.json()
+        self.assertTrue(j["drift"] and j["caps_ok"] and j["online"])
+        self.assertEqual(j["pushes"][0]["id"], pid)
+        self.assertNotIn("sig", r.text)
+
+    def test_diag_does_not_close_external_alarm(self):
+        from newco import diag_task
+        self.assertIn("config_push_failed", diag_task.EXTERNAL_RULES)
+        logging.getLogger("newco.configd").debug("noop")
