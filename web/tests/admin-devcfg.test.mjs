@@ -13,6 +13,8 @@ const call = (m, p, body, who = plat) => { const u = new URL(p, 'http://x'); ret
 test('客户侧看不到设备配置', () => {
   assert.equal(canSeeDevcfg(fixtureMe('tenant_admin')), false)
   assert.equal(canSeeDevcfg(plat), true)
+  assert.equal(canSeeDevcfg({ ...plat, features: { project_device_config: false } }), false)   // 开关关时隐藏页签
+  assert.equal(canSeeDevcfg({ ...plat, features: { project_device_config: true } }), true)
   assert.equal(call('GET', '/admin/projects/21/config-devices', null, fixtureMe('tenant_admin')).status, 403)
 })
 

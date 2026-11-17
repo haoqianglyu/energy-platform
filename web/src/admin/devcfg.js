@@ -5,8 +5,9 @@ export const TRANSPORT_BUS = { modbus: ['modbus_tcp', 'modbus_rtu'], lorawan: ['
 export const POINT_OV_KEYS = ['scale', 'range', 'interval_s', 'disabled']
 export const DRIVER = { modbus_rtu: 'Modbus RTU', modbus_tcp: 'Modbus TCP', lorawan_ug65: 'LoRaWAN（UG65）', miot_plug: '米家插座' }
 
-/** 「设备配置」页签只给平台 / 代理商侧（客户侧这组接口 403，看不到连接参数和配置内容） */
+/** 「设备配置」页签只给平台 / 代理商侧（客户侧这组接口 403，看不到连接参数和配置内容）；PROJECT_DEVICE_CONFIG 关时（me.features）隐藏 */
 export const canSeeDevcfg = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && (me?.caps?.devices?.access || 'none') !== 'none'
+  && me?.features?.project_device_config !== false
 export const canEditDevcfg = (me) => canSeeDevcfg(me) && me.caps.devices.access === 'rw'
 
 /** 配置包压平成 路径 → 值；数组里有 id 的按 id 定位（设备、总线换顺序不算变化） */

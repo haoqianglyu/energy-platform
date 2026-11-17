@@ -131,8 +131,14 @@ GW_SQL = """SELECT g.id, g.name, g.status, g.config_source, s.id, s.code, s.name
 FROM gateway g JOIN station s ON s.id = g.station_id LEFT JOIN device_asset a ON a.id = g.asset_id WHERE g.id = %(id)s"""
 
 
-def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False) -> dict:
-    """读一个网关（带范围）。范围外和不存在一样 404。"""
+def _cred_visible(P, station_id: int) -> bool:
+    """MQTT 账号信息（凭据历史 / 开关 / broker 同步）按网关所属项目逐个判：平台管理员，或在该项目上持有代理商管理员角色。
+    不看 sc.kind：混合角色（甲项目代理商管理员、乙项目 viewer）读乙网关时不能看到乙的凭据（Codex 关口 F #6）。"""
+    return P is not None and (P.is_platform_admin or "agent_admin" in P.stations.get(station_id, ()))
+
+
+def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False, P=None) -> dict:
+    """读一个网关（带范围）。范围外和不存在一样 404。P = 当前 principal，决定是否带 MQTT 账号信息（不传 = 不带）。"""
     if lock:
         c.execute("SELECT 1 FROM gateway WHERE id = %s FOR UPDATE", (gid,))
     r = c.execute(GW_SQL, {"id": gid}).fetchone()
@@ -141,7 +147,7 @@ def _get(c, sc: authz.AdminScope, gid: str, lock: bool = False) -> dict:
     out = {"id": r[0], "name": r[1], "lifecycle": r[2], "lifecycle_name": LIFECYCLE_NAMES[r[2]], "config_source": r[3],
            "project": {"id": r[4], "code": r[5], "name": r[6]},
            "asset": {"id": r[7], "asset_code": r[8], "sn": r[9]} if r[7] else None, "created_at": _iso(r[10])}
-    if sc.kind in ("platform", "agent"):   # 客户侧看不到 MQTT 账号信息（§6.2 细则 2）
+    if _cred_visible(P, r[4]):   # 客户侧看不到 MQTT 账号信息（§6.2 细则 2）；按该网关所属项目判
         rows = c.execute("SELECT k.id, k.issued_at, u.login, k.revoked_at FROM gateway_credential k "
                          "LEFT JOIN users u ON u.id = k.issued_by WHERE k.gateway_id = %s "
                          "ORDER BY k.issued_at DESC, k.id DESC LIMIT 10", (gid,)).fetchall()
@@ -163,8 +169,9 @@ def _confirm(body: ConfirmBody, gid: str):
 def gateway_detail(request: Request, gateway_id: str = GwId):
     """生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。"""
     with A.pool.connection() as c:
-        sc = authz.principal(c, request).require_admin_scope(FEATURE)
-        return _get(c, sc, gateway_id)
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope(FEATURE)
+        return _get(c, sc, gateway_id, P=P)
 
 
 # ---------- 写 ----------
@@ -220,7 +227,7 @@ def gateway_register(body: RegisterBody, request: Request):
                 raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
             audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip()},
                   station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)
-            out = _get(c, sc, gid)
+            out = _get(c, sc, gid, P=P)
     return out
 
 
@@ -335,6 +342,8 @@ def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: st
             sc = _platform(c, request)
             gw = _get(c, sc, gateway_id, lock=True)
             if action == "disable":
+                if not mqttauth.enabled():   # 开关关时 broker 用 .env 静态账号，改状态撤不了权，不能假装成功（Codex 关口 F #2；enable 不拦，便于回退后恢复）
+                    raise ApiError(409, "库生成账号未开启（MQTT_DB_AUTH=0），停用无法从 broker 撤权", "not_enabled")
                 if gw["lifecycle"] == "disabled":
                     raise ApiError(409, "网关已经是停用状态", "state_changed")
                 to = "disabled"
@@ -347,7 +356,7 @@ def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: st
             c.execute("UPDATE gateway SET status = %s WHERE id = %s", (to, gateway_id))
             audit(c, request, "gateway." + action, "gateway", gateway_id, {"from": gw["lifecycle"], "to": to},
                   station_id=gw["project"]["id"], principal=P)
-            out = _get(c, sc, gateway_id)
+            out = _get(c, sc, gateway_id, P=P)
     sync = mqttauth.refresh(A.pool)
     if sync and "broker_sync" in sync and "broker_sync" in out:
         out["broker_sync"] = sync["broker_sync"]   # 始终 200，前端看 broker_sync.ok（按 Fable：不用 202 传信号）
@@ -356,7 +365,7 @@ def _set_status(gateway_id: str, body: ConfirmBody, request: Request, action: st
 
 @router.post("/api/admin/gateways/{gateway_id}/disable", tags=[T.DEVICES], response_model=GatewayOut,
              response_model_exclude_unset=True, summary="停用网关",
-             responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"), (409, "已经停用")), openapi_extra=_doc(True))
+             responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"), (409, "已经停用，或 MQTT_DB_AUTH 未开启（not_enabled）")), openapi_extra=_doc(True))
 def gateway_disable(body: ConfirmBody, request: Request, gateway_id: str = GwId):
     """停用：从生成的 passwd 和 acl 里摘掉（broker 重载后连不上；.env 静态账号的老网关只摘 ACL，能连但不能发布）。
     凭据不吊销，重新启用后原密码可用；要换密码走重置。审计 `gateway.disable`。"""

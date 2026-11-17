@@ -454,10 +454,36 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 409)
         self.assertEqual(self.req("platform-admin", "POST", "/api/admin/gateways", json={"station_id": 999999, "asset_id": 1, "name": "x"}).status_code, 404)
 
+    def test_mixed_role_no_cross_project_credentials(self):
+        """甲项目代理商管理员 + 乙项目 viewer：读乙项目网关看不到凭据历史 / 账号开关 / broker 同步（Codex 关口 F #6）。"""
+        gid = self.register()["id"]
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 200)
+        # 库约束 user_scopes_owner_chk 目前禁止同一账号同时持有平台侧（agent_admin）和租户内角色；接口层仍按项目逐个判，防约束放宽后越权
+        from types import SimpleNamespace as NS
+
+        from newco import api_admin_gateways as G
+        mixed = NS(is_platform_admin=False, stations={self.sid: frozenset({"viewer"}), -1: frozenset({"agent_admin"})})
+        self.assertFalse(G._cred_visible(mixed, self.sid))
+        self.assertTrue(G._cred_visible(mixed, -1))
+        self.assertFalse(G._cred_visible(None, self.sid))
+        # 接口：平台能看到；客户侧看不到（种子里 st-demo-02 不在 agent_demo 名下，代理商可见性由上面的纯逻辑断言覆盖）
+        self.assertEqual(len(self.req("platform-admin", "GET", f"/api/admin/gateways/{gid}").json()["credentials"]), 1)
+        for k in ("credentials", "mqtt_db_auth", "broker_sync"):
+            self.assertNotIn(k, self.req("demo-admin", "GET", f"/api/admin/gateways/{gid}").json(), k)
+        # /api/admin/me 暴露功能开关（前端据此隐藏「设备配置」页签）
+        for v, want in (("0", False), ("1", True)):
+            with mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": v}):
+                self.assertIs(self.req("platform-admin", "GET", "/api/admin/me").json()["features"]["project_device_config"], want)
+
     def test_switch_off_and_missing_url(self):
         gid = self.register()["id"]
         with mock.patch.dict(os.environ, {"MQTT_DB_AUTH": "0"}):
             self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 409)
+            # 开关关时停用撤不了权 → 409 not_enabled，状态不变、不写审计（Codex 关口 F #2）
+            r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/disable", json={"confirm_id": gid})
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "not_enabled"), r.text)
+            self.assertEqual(self.q("SELECT status FROM gateway WHERE id = %s", gid), "pending")
+            self.assertEqual(self.q("SELECT count(*) FROM audit_log WHERE action = 'gateway.disable' AND target_id = %s", gid), 0)
         with mock.patch.dict(os.environ, {"MQTT_PUBLIC_URL": ""}):
             self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/credentials", json={"confirm_id": gid}).status_code, 409)
         self.assertEqual(self.q("SELECT count(*) FROM gateway_credential WHERE gateway_id = %s", gid), 0)
