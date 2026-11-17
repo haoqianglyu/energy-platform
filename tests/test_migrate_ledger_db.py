@@ -119,18 +119,32 @@ class MigrateLedgerDbTest(unittest.TestCase):
         self.assertTrue(all(cnt == 1 for _, cnt in self.ledger().values()))
         self.assertNotIn("98-llm.sql", self.ledger())
 
-    def test_3_changed_file_reruns_only_that_one(self):
+    def test_3_changed_last_file_reruns_only_that_one(self):
+        self.append("99q-lock.sql", "-- 原地改\n")
+        r = self.run_migrate()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("99q-lock.sql 内容有变", r.stdout)
+        self.assertEqual(self.log(), ["40", "50", "99q", "99q"])
+        led = self.ledger()
+        self.assertEqual(led["99q-lock.sql"], (self.sha("99q-lock.sql"), 2))
+        self.assertEqual((led["40-a.sql"][1], led["50-b.sql"][1]), (1, 1))
+
+    def test_3b_changed_file_cascades_to_later_files(self):
+        # 跨文件顺序依赖（99f 授权、99g 撤回）：改了 50，后面的 99q 也要按序重跑；前面的 40 不跑，98-llm 照样跳过
         self.append("50-b.sql", "-- 原地改\n")
         r = self.run_migrate()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("50-b.sql 内容有变", r.stdout)
-        self.assertEqual(self.log(), ["40", "50", "50", "99q"])
+        self.assertIn("99q-lock.sql 内容未变，但前面的 50-b.sql 重跑了", r.stdout)
+        self.assertEqual(self.log(), ["40", "50", "50", "99q", "99q", "99q"])
         led = self.ledger()
         self.assertEqual(led["50-b.sql"], (self.sha("50-b.sql"), 2))
+        self.assertEqual(led["99q-lock.sql"][1], 3)
         self.assertEqual(led["40-a.sql"][1], 1)
-        self.assertEqual(led["99q-lock.sql"][1], 1)
+        self.assertNotIn("98-llm.sql", led)
 
     def test_4_lock_timeout_retries_then_succeeds(self):
+        before = self.ledger()["99q-lock.sql"][1], self.log().count("99q")
         self.append("99q-lock.sql", "-- v2\n")
         release = self.hold_lock(None)
         p = subprocess.Popen(["sh", str(self.tmp / "scripts" / "migrate.sh")], env=self.env, stdin=subprocess.DEVNULL,
@@ -142,11 +156,15 @@ class MigrateLedgerDbTest(unittest.TestCase):
                 err.append(line)
                 if "拿锁超时" in line:
                     release()
+        outbuf = []
         reader = threading.Thread(target=read_err)
+        out_reader = threading.Thread(target=lambda: outbuf.append(p.stdout.read()))
         reader.start()
+        out_reader.start()
         try:
-            out = p.stdout.read()
             p.wait(timeout=60)
+            out_reader.join(timeout=10)
+            out = "".join(outbuf)
         finally:
             release()
             p.kill()
@@ -156,8 +174,8 @@ class MigrateLedgerDbTest(unittest.TestCase):
         stderr = "".join(err)
         self.assertEqual(p.returncode, 0, out + stderr)
         self.assertIn("99q-lock.sql 拿锁超时", stderr)
-        self.assertEqual(self.log().count("99q"), 2)
-        self.assertEqual(self.ledger()["99q-lock.sql"], (self.sha("99q-lock.sql"), 2))
+        self.assertEqual(self.log().count("99q"), before[1] + 1)
+        self.assertEqual(self.ledger()["99q-lock.sql"], (self.sha("99q-lock.sql"), before[0] + 1))
 
     def test_5_lock_retries_exhausted_fails_without_registering(self):
         before = self.ledger()["99q-lock.sql"]
