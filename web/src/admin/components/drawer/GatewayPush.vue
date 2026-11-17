@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import ConfirmDanger from '../ConfirmDanger.vue'
 import { api, errText } from '../../api.js'
 import { stamp } from '../../ledger.js'
+import { me } from '../../me.js'
 
 const props = defineProps({ gatewayId: { type: String, required: true } })
 const PUSH_STATUS = { queued: '已排队', sent: '已发出', waiting: '等待网关上线', received: '已收到', applied: '已生效', failed: '失败', timeout: '超时', superseded: '已被新任务取代' }
@@ -15,22 +16,26 @@ const TONE = { queued: 'info', sent: 'info', waiting: 'warning', received: 'info
 const LIVE = new Set(['queued', 'sent', 'waiting', 'received'])
 
 const st = ref(null), err = ref(''), off = ref(false), hidden = ref(false)
-const dlg = ref(''), busy = ref(false), actErr = ref(''), toSeq = ref(null)
-let timer = null
+const gw = ref(null), dlg = ref(''), busy = ref(false), actErr = ref(''), toSeq = ref(null)
+let timer = null, seq = 0, dead = false
 const stop = () => { clearTimeout(timer); timer = null }
 async function load() {
   stop()
   try {
-    st.value = await api.configPush(props.gatewayId); err.value = ''; off.value = false
+    const my = ++seq
+    const [s, g] = await Promise.all([api.configPush(props.gatewayId), gw.value?.id === props.gatewayId ? gw.value : api.gateway(props.gatewayId).catch(() => null)])
+    if (dead || my !== seq) return   // 卸载或换网关后迟到的响应不再续轮询（Codex 必修 1）
+    st.value = s; gw.value = g; err.value = ''; off.value = false
     if (st.value.pushes.some((p) => LIVE.has(p.status))) timer = setTimeout(load, 5000)
   } catch (e) {
+    if (dead) return
     if (e.status === 404) off.value = true
     else if (e.status === 403) hidden.value = true
     else err.value = `下发状态加载失败（${errText(e)}）`
   }
 }
-watch(() => props.gatewayId, () => { st.value = null; off.value = hidden.value = false; load() }, { immediate: true })
-onUnmounted(stop)
+watch(() => props.gatewayId, () => { st.value = null; gw.value = null; off.value = hidden.value = false; load() }, { immediate: true })
+onUnmounted(() => { dead = true; stop() })
 
 // 按钮置灰的原因：按优先级只给一条
 const blocked = computed(() => {
@@ -38,12 +43,16 @@ const blocked = computed(() => {
   if (!s) return ''
   if (!s.caps_ok) return '网关程序版本过低，不支持云端下发（需要 config.v1），请先升级网关程序'
   if (!s.configd_alive) return '下发服务 configd 未运行或下发开关未开，任务不会被发出'
+  // 后端前置条件提前置灰（Codex 必修 4）：yaml_managed / state_changed / first_push_by_platform
+  if (gw.value?.config_source === 'yaml') return '这台网关由本机 YAML 管理（config_source=yaml），不能从平台下发'
+  if (gw.value && gw.value.lifecycle !== 'active') return `网关不是启用状态（${gw.value.lifecycle_name}），不能下发`
+  if (me.value?.role !== 'platform_admin' && !s.pushes.some((p) => p.status === 'applied' && p.initiator_role === 'platform')) return '这台网关的第一次下发要由平台来做'
   return ''
 })
 const live = computed(() => st.value?.pushes.find((p) => LIVE.has(p.status)))
 // 回滚目标：曾经生效过、且不是当前运行的版本
 const rollbackSeqs = computed(() => [...new Set((st.value?.pushes || []).filter((p) => p.status === 'applied' && p.seq !== st.value.running_seq).map((p) => p.seq))])
-watch(rollbackSeqs, (v) => { if (!v.includes(toSeq.value)) toSeq.value = v[0] ?? null })
+watch(rollbackSeqs, (v) => { if (toSeq.value == null) toSeq.value = v[0] ?? null })
 
 async function act(confirm) {
   busy.value = true; actErr.value = ''
@@ -61,7 +70,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
   <section v-if="!hidden" class="flex flex-col gap-3" data-testid="gw-push">
     <h3 class="text-sm font-medium">配置下发</h3>
     <p v-if="off" class="rounded-md border border-dashed p-3 text-sm text-muted-foreground" data-testid="gw-push-off">配置下发未开启（服务端 CONFIG_PUSH=0），网关继续使用本机配置。</p>
-    <p v-else-if="err" class="text-sm text-destructive">{{ err }} <button type="button" class="underline" @click="load">重试</button></p>
+    <p v-else-if="err" role="alert" class="text-sm text-destructive">{{ err }} <button type="button" class="underline" @click="load">重试</button></p>
     <template v-else-if="st">
       <dl class="grid grid-cols-[5.5rem_1fr] gap-x-4 gap-y-2 text-sm" data-testid="gw-push-versions">
         <dt class="text-muted-foreground">期望版本</dt><dd class="tabular-nums" data-testid="gw-desired">{{ fmtSeq(st.desired_seq) }}</dd>
@@ -74,9 +83,10 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
       <p v-if="blocked" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-push-blocked">{{ blocked }}</p>
       <div class="flex flex-wrap items-center gap-2">
         <Button size="sm" :disabled="!!blocked || !!live" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
-        <template v-if="rollbackSeqs.length">
-          <select v-model.number="toSeq" class="h-8 rounded-md border bg-background px-2 text-sm" aria-label="回滚到的版本" data-testid="gw-rollback-seq"><option v-for="n in rollbackSeqs" :key="n" :value="n">#{{ n }}</option></select>
-          <Button size="sm" variant="outline" :disabled="!!blocked || !!live" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
+        <template v-if="st.running_seq != null || rollbackSeqs.length">
+          <input v-model.number="toSeq" type="number" min="1" list="gw-rb-seqs" placeholder="回滚到 #" class="h-8 w-24 rounded-md border bg-background px-2 text-sm tabular-nums" aria-label="回滚到的版本序号（必须曾经生效过）" data-testid="gw-rollback-seq" />
+          <datalist id="gw-rb-seqs"><option v-for="n in rollbackSeqs" :key="n" :value="n" /></datalist>
+          <Button size="sm" variant="outline" :disabled="!!blocked || !!live || !(toSeq >= 1)" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
         </template>
         <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span>
       </div>

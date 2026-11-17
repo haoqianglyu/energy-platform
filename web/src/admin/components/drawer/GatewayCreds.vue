@@ -39,7 +39,7 @@ async function act(confirm) {
       const url = URL.createObjectURL(r.blob), a = document.createElement('a')
       a.href = url; a.download = r.filename; document.body.appendChild(a); a.click(); a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
-      done.value = r
+      done.value = { filename: r.filename, brokerSync: r.brokerSync }   // 不留住含明文的 Blob
     } else if (dlg.value === 'disable') await api.disableGateway(props.gatewayId, confirm)
     else await api.enableGateway(props.gatewayId, confirm)
     dlg.value = ''; await load(); emit('changed')
@@ -84,5 +84,5 @@ const TITLE = { cred: '', disable: '停用网关', enable: '启用网关' }
       </DialogContent>
     </Dialog>
   </section>
-  <p v-else-if="err" class="text-sm text-destructive">{{ err }}</p>
+  <p v-else-if="err" role="alert" class="text-sm text-destructive">{{ err }} <button type="button" class="underline" @click="load">重试</button></p>
 </template>

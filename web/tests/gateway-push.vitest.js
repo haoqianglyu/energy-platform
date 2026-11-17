@@ -19,9 +19,10 @@ const P = (o) => ({ id: 1, seq: 3, kind: 'push', status: 'applied', initiator_ro
 const ST = (o) => ({ gateway_id: 'gw-sim-03', caps_ok: true, configd_alive: true, desired_config_id: 9, desired_seq: 4, online: true, running_seq: 3,
   running_cfg_version: 'a1b2c3d4e5f6a7', drift: false, seen_at: '2026-11-16T01:00:00Z', pushes: [], ...o })
 const body = () => document.body
+const GW0 = { id: 'gw-sim-03', config_source: 'db', lifecycle: 'active', lifecycle_name: '已开通' }
 // 弹窗动画：happy-dom 的 Animation.cancel 会抛未处理的 AbortError，同 p8：让 motion 走 JS 动画
 let anim
-beforeEach(() => { anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k] })
+beforeEach(() => { me.value = { role: 'platform_admin' }; anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; api.gateway = async () => GW0 })
 afterEach(() => { Element.prototype.animate = anim })
 
 describe('GatewayPush', () => {
@@ -33,9 +34,19 @@ describe('GatewayPush', () => {
     expect(w.find('[data-testid="gw-drift"]').text()).toBe('配置不一致')
     expect(w.findAll('[data-testid="gw-push-status"]').map((x) => x.text())).toEqual(['失败', '已生效', '已生效', '超时'])
     expect(w.findAll('[data-testid="gw-push-reason"]').map((x) => x.text())).toEqual(['原因：probe failed: modbus timeout', '原因：no ack'])
-    expect(w.findAll('[data-testid="gw-rollback-seq"] option').map((o) => o.text())).toEqual(['#2'])
+    expect(w.findAll('#gw-rb-seqs option').map((o) => o.attributes('value'))).toEqual(['2'])
     expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined()
     w.unmount()
+  })
+
+  test('卸载后迟到的响应不再续轮询', async () => {
+    let n = 0, release
+    api.configPush = () => { n++; return new Promise((r) => { release = () => r(ST({ pushes: [P({ status: 'sent' })] })) }) }
+    vi.useFakeTimers()
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } })
+    w.unmount(); release(); await Promise.resolve(); await Promise.resolve()
+    vi.advanceTimersByTime(20000); vi.useRealTimers()
+    expect(n).toBe(1)
   })
 
   test('等待网关上线显示、进行中禁止再下发', async () => {
@@ -55,6 +66,12 @@ describe('GatewayPush', () => {
     api.configPush = async () => ST({ configd_alive: false })
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('configd 未运行'); w.unmount()
+    api.configPush = async () => ST(); api.gateway = async () => ({ ...GW0, config_source: 'yaml' })
+    w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('YAML'); w.unmount()
+    api.gateway = async () => GW0; me.value = { role: 'agent_admin' }
+    w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('第一次下发要由平台'); w.unmount(); me.value = { role: 'platform_admin' }
     api.configPush = async () => { throw new ApiError(404, '配置下发未开启', 'not_found') }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push-off"]').exists()).toBe(true)
@@ -130,7 +147,7 @@ describe('GatewayCreds', () => {
 
 describe('RegisterGatewayDialog', () => {
   test('只列在库 / 已分配的网关资产，提交带 station_id / asset_id / name', async () => {
-    api.assets = async (p) => { expect(p.category).toBe('edge_gateway'); return { items: [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }, { id: 6, asset_code: 'KD-GW-2', sn: 'RPI-2', status: 'installed' }] } }
+    api.assets = async (p) => { expect(p.category).toBe('edge_gateway'); return { items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] } }
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
     const w = mount(RegisterGatewayDialog, { props: { open: false, stations: [{ id: 3, name: '2 号站', code: 'st-2' }] }, attachTo: body() })
