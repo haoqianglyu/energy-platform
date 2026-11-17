@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 第 13 段联调修复
+
+- 新接口 `POST /api/admin/gateways/{id}/config-source`（只给平台管理员；`confirm_id` = 网关编号；`config_source` = `db` 平台管理 / `yaml` 切回本机）：`CONFIG_PUSH=0` 时 409 `not_enabled`，已是该来源 409 `state_changed`；审计 `gateway.config_source`。迁移 `99x-gateway-config-source.sql`（api 可改 `gateway.config_source`，已挂 compose）。
+- 开通包：服务端配了平台公钥（`CONFIGD_PUBLIC_KEY_FILE` 或 `CONFIGD_PUBLIC_KEY`，只读公钥）时 zip 多一个 `platform-pubkey`（`kid=… public=…`），install.sh 自动安装；没配时照样生成，README 注明要另外拷贝。`config_source = db` 的网关 `config.yaml` 写 `config_source: cloud`，不再带 `driver` / `site_config`。
+- 网关 `load_public_key` 兼容 configd genkey / pubkey 的输出 `kid=… public=…`（校验 kid），纯 base64 / PEM 照旧。
+- mosquitto：`MQTT_DB_AUTH=1` 冷启动时生成卷和存档都不合格 → 拒绝启动并在日志写明原因（原来回落整份静态 acl）。
+- 管理台：网关写操作（下发 / 回滚 / 开通包 / 启停 / 登记）按 `gateways` 写能力显示。错误码说明更新：`not_enabled`、`yaml_managed`。无不兼容变更。
+
 ## 2026-11-17 · 第 13 段前置修复
 
 - 配置包结构校验抽成纯函数模块 `newco.cfgcheck`（不依赖 paho / pymodbus / drivers），网关 `gwconfig` 与云端共用一套规则。

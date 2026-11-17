@@ -67,6 +67,7 @@ if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
   bget() { sed -n "s/^$1: *\"\{0,1\}\([^\" #]*\).*/\1/p" "$BUNDLE/config.yaml" | head -1; }
   GW_ID=$(bget gateway_id); SITE=$(bget site); DRIVER=$(bget driver); [ -n "$DRIVER" ] || DRIVER=rtu
   [ -n "$GW_ID" ] && [ -n "$SITE" ] || { echo "开通包 config.yaml 缺 gateway_id / site" >&2; exit 2; }
+  if [ "$(bget config_source)" = cloud ]; then CONFIG_SOURCE=cloud; fi   # 平台管理（db）的开通包：要平台公钥（包里的 platform-pubkey 或 --platform-pubkey）
   [ "$PW_STDIN" = 0 ] || { echo "--bundle 和 --mqtt-password-stdin 不能同时用（密码在包里）" >&2; exit 2; }
   # 已装过别的网关：不带 --reconfigure 会保留旧 config.yaml，此时再换密码 = 旧编号配新密码、网关掉线。动密码前就拦下。
   OLD_GW=$(sed -n 's/^gateway_id: *"\{0,1\}\([^" #]*\).*/\1/p' /etc/newco-gateway/config.yaml 2>/dev/null | head -1)
@@ -268,7 +269,7 @@ if [ -n "$PUBKEY" ]; then install -m 644 "$PUBKEY" "$ETC/platform-pubkey"; say "
 install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR/config"
 if [ "$CONFIG_SOURCE" = cloud ]; then
   [ -n "$TENANT" ] || [ -n "$BUNDLE" ] || { echo "--config-source cloud 需要 --tenant" >&2; exit 2; }
-  [ -s "$ETC/platform-pubkey" ] || { echo "--config-source cloud 需要 --platform-pubkey" >&2; exit 2; }
+  [ -s "$ETC/platform-pubkey" ] || { echo "--config-source cloud 需要 --platform-pubkey（开通包没带 platform-pubkey 时要另外拷贝）" >&2; exit 2; }
   "$PREFIX/venv/bin/python" -c "import cryptography" || { echo "--config-source cloud 需要 cryptography（验配置签名），依赖安装不完整" >&2; exit 1; }
 fi
 CFG=$ETC/config.yaml

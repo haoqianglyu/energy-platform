@@ -20,7 +20,7 @@ import { GW_STATUS, GW_DOT, GW_TONE, ago, stamp } from '../ledger.js'
 import GatewayPanel from '../components/drawer/GatewayPanel.vue'
 import { useListDrawer } from '../drawer.js'
 import RegisterGatewayDialog from '../components/RegisterGatewayDialog.vue'
-import { me } from '../me.js'
+import { me, canPlatformWrite } from '../me.js'
 import { Plus } from '@lucide/vue'
 
 const router = useRouter(), route = useRoute()
@@ -47,7 +47,7 @@ const SEG = [['', '全部'], ['offline', '离线'], ['online', '在线'], ['pend
 const ok = computed(() => meta.value && !loadErr.value)   // 加载失败时汇总不显示 0，免得读成「全部在线」
 const n = (k) => { const c = meta.value?.counts || {}; return k ? c[k] ?? 0 : (c.online ?? 0) + (c.offline ?? 0) + (c.pending ?? 0) }
 // 登记网关（第 13 段）：只有平台管理员看得到；登记成功后刷新并打开新网关的面板
-const regOpen = ref(false), isPlatform = computed(() => me.value?.role === 'platform_admin')
+const regOpen = ref(false), isPlatform = computed(() => canPlatformWrite('gateways'))
 // 清筛选、按新编号搜索再打开，保证新网关在当前页（Codex 必修 3）
 const onCreated = async (g) => { await router.replace({ query: { q: g.id } }); await list.reload(); router.replace({ query: { ...route.query, open: g.id } }) }
 const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })

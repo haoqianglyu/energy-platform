@@ -8,13 +8,13 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import ConfirmDanger from '../ConfirmDanger.vue'
 import { api, errText } from '../../api.js'
-import { me } from '../../me.js'
+import { canPlatformWrite } from '../../me.js'
 import { stamp } from '../../ledger.js'
 
 const props = defineProps({ gatewayId: { type: String, required: true } })
 const emit = defineEmits(['changed'])
 const g = ref(null), err = ref(''), dlg = ref(''), busy = ref(false), actErr = ref(''), done = ref(null)
-const isPlatform = computed(() => me.value?.role === 'platform_admin')
+const isPlatform = computed(() => canPlatformWrite('gateways'))   // 开通包 / 启停：平台专属 + 网关写能力
 async function load() {
   try { g.value = await api.gateway(props.gatewayId); err.value = '' } catch (e) { g.value = null; err.value = e.status === 403 || e.status === 404 ? '' : `账号信息加载失败（${errText(e)}）` }
 }

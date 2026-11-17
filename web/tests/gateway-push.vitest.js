@@ -12,17 +12,18 @@ import GatewayPush from '../src/admin/components/drawer/GatewayPush.vue'
 import GatewayCreds from '../src/admin/components/drawer/GatewayCreds.vue'
 import RegisterGatewayDialog from '../src/admin/components/RegisterGatewayDialog.vue'
 import { ApiError } from '../src/admin/api.js'
-import { me } from '../src/admin/me.js'
+import { me, canPlatformWrite } from '../src/admin/me.js'
 
 const P = (o) => ({ id: 1, seq: 3, kind: 'push', status: 'applied', initiator_role: 'platform', attempts: 1, reason: '', created_at: '2026-11-16T01:00:00Z',
   sent_at: null, received_at: null, ack_applied_at: null, finished_at: null, ...o })
 const ST = (o) => ({ gateway_id: 'gw-sim-03', caps_ok: true, configd_alive: true, desired_config_id: 9, desired_seq: 4, online: true, running_seq: 3,
   running_cfg_version: 'a1b2c3d4e5f6a7', drift: false, seen_at: '2026-11-16T01:00:00Z', pushes: [], ...o })
+const RW = { gateways: { access: 'rw' } }, RO = { gateways: { access: 'ro' } }
 const body = () => document.body
 const GW0 = { id: 'gw-sim-03', config_source: 'db', lifecycle: 'active', lifecycle_name: '已开通' }
 // 弹窗动画：happy-dom 的 Animation.cancel 会抛未处理的 AbortError，同 p8：让 motion 走 JS 动画
 let anim
-beforeEach(() => { me.value = { role: 'platform_admin' }; anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; api.gateway = async () => GW0; api.gatewayConfigs = async () => ({ items: [{ seq: 4 }] }) })
+beforeEach(() => { me.value = { role: 'platform_admin', caps: RW }; anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; api.gateway = async () => GW0; api.gatewayConfigs = async () => ({ items: [{ seq: 4 }] }) })
 afterEach(() => { Element.prototype.animate = anim })
 
 describe('GatewayPush', () => {
@@ -77,9 +78,9 @@ describe('GatewayPush', () => {
     api.configPush = async () => ST(); api.gateway = async () => ({ ...GW0, config_source: 'yaml' })
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('YAML'); w.unmount()
-    api.gateway = async () => GW0; me.value = { role: 'agent_admin' }
+    api.gateway = async () => GW0; me.value = { role: 'agent_admin', caps: RW }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
-    expect(w.text()).toContain('第一次下发要由平台'); expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined(); w.unmount(); me.value = { role: 'platform_admin' }
+    expect(w.text()).toContain('第一次下发要由平台'); expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined(); w.unmount(); me.value = { role: 'platform_admin', caps: RW }
     api.configPush = async () => { throw new ApiError(404, '配置下发未开启', 'not_found') }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push-off"]').exists()).toBe(true)
@@ -87,6 +88,43 @@ describe('GatewayPush', () => {
     api.configPush = async () => { throw new ApiError(403, 'forbidden', 'forbidden') }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push"]').exists()).toBe(false); w.unmount()
+  })
+
+  test('只读网关能力：不出下发 / 回滚 / 切换来源（Codex 必修）', async () => {
+    me.value = { role: 'platform_admin', caps: RO }
+    api.configPush = async () => ST({ pushes: [P({ seq: 2 })] })
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-versions"]').exists()).toBe(true)
+    for (const id of ['gw-push-actions', 'gw-push-btn', 'gw-rollback-btn', 'gw-src-btn']) expect(w.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    w.unmount()
+  })
+
+  test('代理商有写能力：能下发，但看不到切换来源', async () => {
+    me.value = { role: 'agent_admin', caps: RW }
+    api.configPush = async () => ST()
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-btn"]').exists()).toBe(true); expect(w.find('[data-testid="gw-src-btn"]').exists()).toBe(false); w.unmount()
+  })
+
+  test('平台管理员切换为平台管理：输网关编号确认，请求带 config_source=db', async () => {
+    const calls = []
+    api.gateway = async () => ({ ...GW0, config_source: 'yaml' })
+    api.configPush = async () => ST()
+    api.setConfigSource = async (...a) => { calls.push(a); return { ...GW0 } }
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' }, attachTo: body() }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('切换为平台管理')
+    const b = w.find('[data-testid="gw-src-btn"]'); expect(b.text()).toContain('切换为平台管理')
+    await b.trigger('click'); await flushPromises()
+    const inp = body().querySelector('#confirm-input'); inp.value = 'gw-sim-03'; inp.dispatchEvent(new Event('input')); await flushPromises()
+    body().querySelector('[data-testid="confirm-ok"]').click(); await flushPromises()
+    expect(calls).toEqual([['gw-sim-03', 'db', 'gw-sim-03']])
+    w.unmount()
+  })
+
+  test('canPlatformWrite：登记 / 开通包 / 启停要平台管理员 + 网关 rw', () => {
+    me.value = { role: 'platform_admin', caps: RW }; expect(canPlatformWrite('gateways')).toBe(true)
+    me.value = { role: 'platform_admin', caps: RO }; expect(canPlatformWrite('gateways')).toBe(false)
+    me.value = { role: 'agent_admin', caps: RW }; expect(canPlatformWrite('gateways')).toBe(false)
   })
 
   test('下发要输入网关编号才能确认，请求带 confirm', async () => {
@@ -112,7 +150,7 @@ const GW = (o) => ({ id: 'gw-sim-03', name: '模拟网关 3', lifecycle: 'active
 
 describe('GatewayCreds', () => {
   test('平台管理员：状态、签发历史、重置按钮；MQTT_DB_AUTH 关 → 置灰说明', async () => {
-    me.value = { role: 'platform_admin' }
+    me.value = { role: 'platform_admin', caps: RW }
     api.gateway = async () => GW()
     let w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-cred-state"]').text()).toContain('已签发')
@@ -127,7 +165,7 @@ describe('GatewayCreds', () => {
   })
 
   test('后端没给凭据（客户侧）→ 整块不出；非平台管理员无操作按钮', async () => {
-    me.value = { role: 'agent_admin' }
+    me.value = { role: 'agent_admin', caps: RW }
     api.gateway = async () => GW({ credentials: undefined })
     let w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-creds"]').exists()).toBe(false); w.unmount()
@@ -137,8 +175,17 @@ describe('GatewayCreds', () => {
     expect(w.find('[data-testid="gw-cred-btn"]').exists()).toBe(false); w.unmount()
   })
 
+  test('平台管理员但网关只读：不出开通包 / 启停按钮（Codex 必修）', async () => {
+    me.value = { role: 'platform_admin', caps: RO }
+    api.gateway = async () => GW()
+    const w = mount(GatewayCreds, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-cred-state"]').exists()).toBe(true)
+    for (const id of ['gw-cred-btn', 'gw-disable-btn', 'gw-enable-btn', 'gw-cred-blocked']) expect(w.find(`[data-testid="${id}"]`).exists()).toBe(false)
+    w.unmount()
+  })
+
   test('生成开通包：下载 zip 后弹窗提醒明文只此一次', async () => {
-    me.value = { role: 'platform_admin' }
+    me.value = { role: 'platform_admin', caps: RW }
     api.gateway = async () => GW({ credentials: [] , lifecycle: 'pending', lifecycle_name: '已登记未开通' })
     const calls = []
     api.gatewayCredentials = async (...a) => { calls.push(a); return { blob: new Blob(['x']), filename: 'newco-gw-sim-03-provision.zip', action: 'issued', brokerSync: 'ok' } }

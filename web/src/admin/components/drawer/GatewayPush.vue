@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import ConfirmDanger from '../ConfirmDanger.vue'
 import { api, errText } from '../../api.js'
 import { stamp } from '../../ledger.js'
-import { me } from '../../me.js'
+import { me, can, canPlatformWrite } from '../../me.js'
 
 const props = defineProps({ gatewayId: { type: String, required: true } })
 const PUSH_STATUS = { queued: '已排队', sent: '已发出', waiting: '等待网关上线', received: '已收到', applied: '已生效', failed: '失败', timeout: '超时', superseded: '已被新任务取代' }
@@ -45,7 +45,7 @@ const blocked = computed(() => {
   if (!s.caps_ok) return '网关程序版本过低，不支持云端下发（需要 config.v1），请先升级网关程序'
   if (!s.configd_alive) return '下发服务 configd 未运行或下发开关未开，任务不会被发出'
   // 后端前置条件提前置灰（Codex 必修 4）：yaml_managed / state_changed / first_push_by_platform
-  if (gw.value?.config_source === 'yaml') return '这台网关由本机 YAML 管理（config_source=yaml），不能从平台下发'
+  if (gw.value?.config_source === 'yaml') return '这台网关由本机 YAML 管理（config_source=yaml），不能从平台下发；平台管理员可先「切换为平台管理」'
   if (gw.value && gw.value.lifecycle !== 'active') return `网关不是启用状态（${gw.value.lifecycle_name}），不能下发`
   return ''
 })
@@ -72,6 +72,14 @@ async function act(confirm) {
   } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
 }
 const open = (k) => { actErr.value = ''; dlg.value = k }
+const canW = computed(() => can('gateways', 'rw'))   // 下发 / 回滚：有网关写能力才显示（Codex 必修）
+const canSrc = computed(() => canPlatformWrite('gateways'))   // 切换配置来源：只给平台管理员
+const srcTo = computed(() => (gw.value?.config_source === 'yaml' ? 'db' : 'yaml'))
+const srcOpen = ref(false)
+async function actSrc(confirm) {
+  busy.value = true; actErr.value = ''
+  try { await api.setConfigSource(props.gatewayId, srcTo.value, confirm); srcOpen.value = false; await load() } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
+}
 const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
 </script>
 
@@ -90,7 +98,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
         <dt class="text-muted-foreground">网关</dt><dd>{{ st.online == null ? '在线状态未知' : st.online ? '在线' : '离线（下发会等网关上线后自动生效）' }}<span v-if="st.seen_at" class="ml-2 text-xs text-muted-foreground tabular-nums">{{ stamp(st.seen_at) }}</span></dd>
       </dl>
       <p v-if="blocked" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-push-blocked">{{ blocked }}</p>
-      <div class="flex flex-wrap items-center gap-2">
+      <div v-if="canW" class="flex flex-wrap items-center gap-2" data-testid="gw-push-actions">
         <Button size="sm" :disabled="!!blocked || !!live || !!pushWhy" :title="pushWhy" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
         <template v-if="st.running_seq != null || rollbackSeqs.length">
           <input v-model.number="toSeq" type="number" min="1" list="gw-rb-seqs" placeholder="回滚到 #" class="h-8 w-24 rounded-md border bg-background px-2 text-sm tabular-nums" aria-label="回滚到的版本序号（必须曾经生效过）" data-testid="gw-rollback-seq" />
@@ -99,6 +107,10 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
         </template>
         <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span><span v-else-if="pushWhy" class="text-xs text-muted-foreground" data-testid="gw-push-why">{{ pushWhy }}</span>
         <span v-if="agentHint" class="text-xs text-muted-foreground">如果平台还没成功下发过这台网关，第一次下发要由平台来做</span>
+      </div>
+      <div v-if="canSrc && gw" class="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="gw-src">
+        <span>配置来源：{{ gw.config_source === 'db' ? '平台管理' : '本机 YAML' }}</span>
+        <Button size="sm" variant="outline" :disabled="!!live" data-testid="gw-src-btn" @click="actErr = ''; srcOpen = true">{{ srcTo === 'db' ? '切换为平台管理（db）' : '切回本机（yaml）' }}</Button>
       </div>
       <ol class="flex flex-col divide-y rounded-md border text-sm" data-testid="gw-push-list">
         <li v-for="p in st.pushes" :key="p.id" class="flex flex-col gap-0.5 px-3 py-2" data-testid="gw-push-row">
@@ -115,5 +127,8 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
     <ConfirmDanger :open="!!dlg" :title="dlg === 'push' ? '下发配置' : `回滚到 #${toSeq}`" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="actErr"
       :description="dlg === 'push' ? '把最新提交的配置版本签名后发给网关。网关试读通过才会切换，失败会自动退回旧配置。' : '把网关切回这个曾经生效过的版本。'"
       :confirm-text="dlg === 'push' ? '下发' : '回滚'" @update:open="(o) => !o && (dlg = '')" @confirm="act" />
+    <ConfirmDanger :open="srcOpen" :title="srcTo === 'db' ? '切换为平台管理' : '切回本机 YAML'" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="actErr"
+      :description="srcTo === 'db' ? '之后这台网关的配置由平台提交版本、签名下发；网关要用 cloud 模式的开通包（含平台公钥）重新安装。' : '平台不再下发配置，网关回到本机 site.yaml；已下发的版本记录保留。'"
+      :confirm-text="srcTo === 'db' ? '切换为平台管理' : '切回本机'" @update:open="(o) => !o && (srcOpen = false)" @confirm="actSrc" />
   </section>
 </template>

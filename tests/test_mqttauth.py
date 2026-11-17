@@ -228,6 +228,56 @@ exec {real_cp} "$@"
             s = G.build_site(c)
             self.assertEqual((s.gateway["id"], s.gateway["site"], s.gateway["tenant"], s.buses, s.devices), ("gw-abc123", "st-demo-01", "t-demo", {}, []))
 
+    def test_provision_zip_cloud_pubkey(self):
+        """平台管理（db）的开通包：cloud 模式、不带 driver / site_config，带平台公钥且网关能直接加载；读不到公钥照样生成、README 注明另外拷贝。"""
+        import datetime as dt
+
+        import yaml
+
+        from newco import configd, gwconfig
+        from newco import gateway as G
+        s = configd.Signer.generate()
+        gw = {"id": "gw-abc123", "name": "测试", "config_source": "db", "project": {"id": 1, "code": "st-demo-01", "name": "x"}}
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "pub").write_text(f"kid={s.kid} public={s.public_b64}\n")
+            with mock.patch.dict(os.environ, {"CONFIGD_PUBLIC_KEY_FILE": f"{d}/pub"}):
+                pk = AG.platform_pubkey()
+            with mock.patch.dict(os.environ, {"CONFIGD_PUBLIC_KEY_FILE": "", "CONFIGD_PUBLIC_KEY": s.public_b64}):
+                self.assertEqual(AG.platform_pubkey(), pk)
+        self.assertEqual(pk, f"kid={s.kid} public={s.public_b64}\n")
+        z = zipfile.ZipFile(io.BytesIO(AG.provision_zip(gw, "t-demo", "pw", ("iot.example.com", 8883, True), dt.datetime(2026, 11, 16), pk)))
+        self.assertIn("platform-pubkey", z.namelist())
+        cfg = yaml.safe_load(z.read("config.yaml"))
+        self.assertEqual(cfg["config_source"], "cloud")
+        self.assertNotIn("driver", cfg)
+        self.assertNotIn("site_config", cfg)
+        self.assertIn("platform-pubkey", z.read("README.txt").decode())
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "platform-pubkey").write_bytes(z.read("platform-pubkey"))
+            self.assertEqual(gwconfig.load_public_key(f"{d}/platform-pubkey"), s.public_b64)
+            Path(d, "config.yaml").write_text(z.read("config.yaml").decode())
+            self.assertEqual(G.load_config(f"{d}/config.yaml")["config_source"], "cloud")
+        with mock.patch.dict(os.environ, {"CONFIGD_PUBLIC_KEY_FILE": "/nonexistent/pub", "CONFIGD_PUBLIC_KEY": ""}):
+            self.assertIsNone(AG.platform_pubkey())
+        with mock.patch.dict(os.environ, {"CONFIGD_PUBLIC_KEY_FILE": "", "CONFIGD_PUBLIC_KEY": "kid=0000000000000000 public=" + s.public_b64}):
+            self.assertIsNone(AG.platform_pubkey())
+        z2 = zipfile.ZipFile(io.BytesIO(AG.provision_zip(gw, "t-demo", "pw", ("iot.example.com", 8883, True), dt.datetime(2026, 11, 16))))
+        self.assertNotIn("platform-pubkey", z2.namelist())
+        self.assertIn("另外拷贝", z2.read("README.txt").decode())
+
+    @unittest.skipUnless(shutil.which("sh"), "需要 sh")
+    def test_entrypoint_boot_refuses_without_good_auth(self):
+        """MQTT_DB_AUTH=1 冷启动：生成卷和存档都不合格 → boot_db_auth 失败并写明原因（调用方 exit 1，不回落整份静态 acl）。"""
+        src = (MOSQ / "entrypoint.sh").read_text(encoding="utf-8")
+        fn = src[src.index("boot_db_auth() {"):src.index('if [ "${MQTT_DB_AUTH:-0}" = 1 ]; then')]
+        self.assertIn("boot_db_auth || exit 1", src)
+        for ok_on, rc in (("@none@", 1), ("/lastgood", 0), ("/gen", 0)):
+            stub = f'GEN=/gen; LASTGOOD=/lastgood; gen_sig() {{ echo x; }}; merge_auth() {{ [ "$1" = "{ok_on}" ]; }}\n'
+            r = subprocess.run(["sh", "-c", stub + fn + "boot_db_auth"], capture_output=True, encoding="utf-8", errors="replace")
+            self.assertEqual(r.returncode, rc, r.stderr)
+            if rc:
+                self.assertIn("拒绝回落到整份静态 acl", r.stderr)
+
     def test_extra_read_topics(self):
         """额外订阅随网关段生成（停用 = 不在 active 列表里 = 一并撤销）；acl.static 不再含任何网关账号。"""
         self.assertIn("topic read lora/ug65-lab-01/uplink", mqttauth.acl_lines(LEGACY[2]))
@@ -358,6 +408,27 @@ class GatewayRegistryDbTest(unittest.TestCase):
             mover.rollback()
             mover.close()
             self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent, self.sid))
+
+    def test_config_source_switch(self):
+        """切换配置来源：只给平台管理员、要确认、CONFIG_PUSH=0 → 409、同来源 → 409、写审计。"""
+        gid = self.register()["id"]
+        url = f"/api/admin/gateways/{gid}/config-source"
+        body = {"confirm_id": gid, "config_source": "db"}
+        with mock.patch.dict(os.environ, {"CONFIG_PUSH": "0"}):
+            r = self.req("platform-admin", "POST", url, json=body)
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "not_enabled"), r.text)
+        with mock.patch.dict(os.environ, {"CONFIG_PUSH": "1"}):
+            self.assertEqual(self.req("platform-admin", "POST", url, json={**body, "confirm_id": "x"}).status_code, 400)
+            self.assertEqual(self.req("platform-admin", "POST", url, json={**body, "config_source": "cloud"}).status_code, 422)
+            for who in ("agent_demo", "demo-admin"):
+                self.assertEqual(self.req(who, "POST", url, json=body).status_code, 403, who)
+            r = self.req("platform-admin", "POST", url, json=body)
+            self.assertEqual((r.status_code, r.json()["config_source"]), (200, "db"), r.text)
+            r = self.req("platform-admin", "POST", url, json=body)
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "state_changed"))
+            r = self.req("platform-admin", "POST", url, json={**body, "config_source": "yaml"})
+            self.assertEqual((r.status_code, r.json()["config_source"]), (200, "yaml"), r.text)
+        self.assertEqual(self.q("SELECT count(*) FROM audit_log WHERE action = 'gateway.config_source' AND target_id = %s", gid), 2)
 
     def test_register_issue_reset_disable(self):
         gw = self.register()

@@ -580,3 +580,32 @@ class ConfigdDbTest(unittest.TestCase):
         from newco import diag_task
         self.assertIn("config_push_failed", diag_task.EXTERNAL_RULES)
         logging.getLogger("newco.configd").debug("noop")
+
+
+class PubkeyInteropTest(unittest.TestCase):
+    def test_configd_pubkey_loads_on_gateway(self):
+        """configd genkey / pubkey 打印的 `kid=… public=…` 存成文件，网关 load_public_key 直接加载；纯 base64 照旧；kid 不符 → 拒。"""
+        import contextlib
+        import io
+        import tempfile
+        from pathlib import Path
+
+        from newco import configd, gwconfig
+        with tempfile.TemporaryDirectory() as d:
+            key, pub = Path(d, "k"), Path(d, "platform-pubkey")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(configd.main(["genkey", "--out", str(key)]), 0)
+                self.assertEqual(configd.main(["pubkey", "--key", str(key)]), 0)
+            gen_line, pub_line = out.getvalue().strip().splitlines()
+            self.assertEqual(gen_line, pub_line)
+            s = configd.Signer.from_file(key)
+            pub.write_text(pub_line + "\n")
+            self.assertEqual(gwconfig.load_public_key(pub), s.public_b64)
+            pub.write_text(s.public_b64 + "\n")
+            self.assertEqual(gwconfig.load_public_key(pub), s.public_b64)
+            for bad in (pub_line.replace(f"kid={s.kid}", "kid=" + "0" * 16), pub_line.replace(" public=", " pub="), "kid=abc public=xx"):
+                pub.write_text(bad)
+                with self.assertRaises(ValueError):
+                    gwconfig.load_public_key(pub)
+

@@ -7,17 +7,22 @@ POST /api/admin/gateways                    登记网关（平台）：绑定一
 POST /api/admin/gateways/{id}/credentials   生成 / 重置 MQTT 账号（平台；MQTT_DB_AUTH=1 才可用）：直接返回开通包 zip，明文只此一次
 POST /api/admin/gateways/{id}/disable       停用（平台）：从生成的 passwd / acl 里摘掉，凭据不吊销
 POST /api/admin/gateways/{id}/enable        启用（平台）：有有效凭据（或是 .env 静态账号的老网关）→ active，否则 → pending
+POST /api/admin/gateways/{id}/config-source 切换配置来源（平台；CONFIG_PUSH=1 才可用）：db = 平台管理，yaml = 切回本机
 
 列表仍是 api_admin.gateways_list（页码分页，P6）。凭据历史数量小，放详情里限 10 条，不单开列表接口（暂定，按 Fable）。
 """
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import io
 import json
+import logging
 import os
 import secrets
 import zipfile
+from pathlib import Path as FsPath
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Path, Query, Request
@@ -30,6 +35,8 @@ from . import authz, listing, mqttauth
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 FEATURE = "gateways"
@@ -120,6 +127,12 @@ class RegisterBody(BaseModel):
     station_id: int = _F("项目（站）id")
     asset_id: int = _F("设备库里的网关资产 id：类别 edge_gateway，在库或已分配给该项目的代理商")
     name: str = _F("名称", min_length=1, max_length=60)
+
+
+class ConfigSourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm_id": "gw-7k3m9q", "config_source": "db"}]})
+    confirm_id: str = _F("输入网关编号确认（危险操作）", max_length=64)
+    config_source: Literal["db", "yaml"] = _F("db = 平台管理（只收平台签名下发的配置）；yaml = 切回本机 YAML")
 
 
 class ConfirmBody(BaseModel):
@@ -246,18 +259,43 @@ SITE_PATH = "/etc/newco-gateway/site.yaml"
 POINTMAP_PATH = "/opt/newco-gateway/app/config/pointmap.yaml"   # install.sh 装的程序目录
 
 
-def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bool], issued_at: dt.datetime) -> bytes:
-    """开通包：config.yaml（gateway.py 可直接读）、site.yaml（站点骨架）、mqtt-password、README.txt。不落盘，只在这一次响应里。
+PUBKEY_PATH = "/etc/newco-gateway/platform-pubkey"   # 网关 cloud 模式缺省的 public_key_file
+
+
+def platform_pubkey() -> str | None:
+    """平台配置签名公钥（只读公钥，不碰私钥）：CONFIGD_PUBLIC_KEY_FILE（文件）优先，其次 CONFIGD_PUBLIC_KEY（环境变量）。
+    内容可以是 configd pubkey 的输出或纯 base64；统一成 `kid=… public=…` 一行。读不到 / 格式不对 → None（开通包照样生成）。"""
+    from .cfgcheck import parse_public_key
+    path = os.environ.get("CONFIGD_PUBLIC_KEY_FILE", "").strip()
+    try:
+        raw = FsPath(path).read_bytes() if path else os.environ.get("CONFIGD_PUBLIC_KEY", "").strip()
+        if not raw:
+            return None
+        b64 = parse_public_key(raw)
+    except (OSError, ValueError) as e:
+        log.warning("平台公钥读不到或格式不对（%s），开通包不含公钥", type(e).__name__)
+        return None
+    import base64
+    return f"kid={hashlib.sha256(base64.b64decode(b64)).hexdigest()[:16]} public={b64}\n"
+
+
+def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bool], issued_at: dt.datetime,
+                  pubkey: str | None = None) -> bytes:
+    """开通包：config.yaml（gateway.py 可直接读）、site.yaml（站点骨架）、mqtt-password、README.txt，
+    服务端配了平台公钥时另带 platform-pubkey（只有公钥）。不落盘，只在这一次响应里。
+    config_source = db（平台管理）→ config.yaml 写 cloud 模式，不带 driver / site_config（云端模式不允许本机覆盖）；yaml → local。
     `sudo sh deploy/gateway/install.sh --bundle <解压目录>` 装到 /etc/newco-gateway/（Codex 审 PR #33：原包缺 site_config 起不来）。"""
     host, port, tls = mqtt
+    cloud = gw["config_source"] == "db"
     q = lambda v: json.dumps(v, ensure_ascii=False)   # noqa: E731  JSON 字符串是合法的 YAML 标量
     cfg = "\n".join([
         f"# 刻度云网关开通包 · {gw['id']} · {issued_at.isoformat()}",
         "# 安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>（config.yaml / site.yaml / mqtt-password 装到 /etc/newco-gateway/）",
         f"gateway_id: {q(gw['id'])}", f"site: {q(gw['project']['code'])}", f"tenant: {q(tenant)}",
-        f"site_config: {SITE_PATH}   # 站点配置（总线 / 设备）；本包带空骨架，现场按实物补，或等第 11 段云端下发",
-        "driver: rtu                    # rtu = 读真串口；实验台模拟改 sim",
-        f"config_source: {'cloud' if gw['config_source'] == 'db' else 'local'}   # 云端下发在第 11 / 12 段上线前一律 local",
+        *(["config_source: cloud   # 平台管理（db）：只收平台签名下发的配置，用 /etc/newco-gateway/platform-pubkey 验签"] if cloud else [
+            f"site_config: {SITE_PATH}   # 站点配置（总线 / 设备）；本包带空骨架，现场按实物补",
+            "driver: rtu                    # rtu = 读真串口；实验台模拟改 sim",
+            "config_source: local   # 本机管理（yaml）：读 site_config；平台管理员「切换为平台管理」后要重新生成开通包"]),
         "mqtt:", f"  host: {q(host)}", f"  port: {port}", f"  tls: {'true' if tls else 'false'}", '  ca_file: ""',
         f"  username: {q(gw['id'])}", "  password_file: /etc/newco-gateway/mqtt-password",
         f"  client_id: {q(gw['id'] + '-edge')}", ""])
@@ -268,13 +306,17 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
         "buses: []", "devices: []", ""])
     readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
               "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n\n"
-              "- config.yaml：网关配置（gateway_id / site_config / 云端 MQTT），装到 /etc/newco-gateway/config.yaml\n"
+              f"- config.yaml：网关配置（gateway_id / 云端 MQTT{'；平台管理 cloud 模式' if cloud else ' / site_config；本机 local 模式'}），装到 /etc/newco-gateway/config.yaml\n"
               "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"
               "- mqtt-password：MQTT 密码明文，平台不保存明文，丢了只能在管理平台「重置账号」重新生成（旧密码随即失效）\n"
-              "- 平台配置签名公钥：第 11 段（配置下发）上线后随开通包下发，本包暂不含\n")
+              + (f"- platform-pubkey：平台配置签名公钥（只有公钥），装到 {PUBKEY_PATH}，网关用它验平台下发的配置\n" if pubkey else
+                 "- 平台配置签名公钥：服务端没配（CONFIGD_PUBLIC_KEY_FILE / CONFIGD_PUBLIC_KEY），本包不含，需要另外拷贝："
+                 "把平台服务器上 python -m newco.configd pubkey --key <私钥文件> 的输出存成文件，安装时加 --platform-pubkey <文件>"
+                 + ("（本网关是平台管理 cloud 模式，没有公钥装不上）" if cloud else "（本机模式暂不需要，切换为平台管理后要）") + "\n"))
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, text, mode in (("config.yaml", cfg, 0o644), ("site.yaml", site, 0o644), ("mqtt-password", password + "\n", 0o600), ("README.txt", readme, 0o644)):
+        for name, text, mode in (("config.yaml", cfg, 0o644), ("site.yaml", site, 0o644), ("mqtt-password", password + "\n", 0o600), ("README.txt", readme, 0o644),
+                                *([("platform-pubkey", pubkey, 0o644)] if pubkey else [])):
             zi = zipfile.ZipInfo(name, date_time=issued_at.timetuple()[:6])
             zi.external_attr = (0o100000 | mode) << 16
             zi.compress_type = zipfile.ZIP_DEFLATED
@@ -286,10 +328,10 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
              response_class=Response,
              responses={**_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
                                 (409, "MQTT_DB_AUTH 未开启、MQTT_PUBLIC_URL 未配置、网关已停用、老网关仍用 .env 静态账号，或并发重置冲突")),
-                        200: {"description": "开通包 zip（config.yaml、site.yaml、mqtt-password、README.txt）。明文密码只在这一次响应里，"
+                        200: {"description": "开通包 zip（config.yaml、site.yaml、mqtt-password、README.txt，配了平台公钥时另带 platform-pubkey）。明文密码只在这一次响应里，"
                                              "平台只存哈希；响应头 X-Credential-Action = issued | reset；X-Broker-Sync = ok | failed（failed = 账号已入库但没写到 broker，后台每分钟重试）",
                               "content": {"application/zip": {"schema": {"type": "string", "format": "binary",
-                                                                         "description": "zip 压缩包：config.yaml、site.yaml、mqtt-password、README.txt"},
+                                                                         "description": "zip 压缩包：config.yaml、site.yaml、mqtt-password、README.txt，配了平台公钥时另带 platform-pubkey"},
                                                               "example": "<zip 二进制>"}}}},
              openapi_extra=_doc(True))
 def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = GwId):
@@ -326,7 +368,7 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
             audit(c, request, "gateway.credential." + ("reset" if old else "issue"), "gateway", gateway_id,
                   {"credential_id": cid, "revoked": [r[0] for r in old]},
                   station_id=gw["project"]["id"], tenant_id=tenant, principal=P)
-            data = provision_zip(gw, tenant, password, mqtt, issued_at)
+            data = provision_zip(gw, tenant, password, mqtt, issued_at, platform_pubkey())
     sync = mqttauth.refresh(A.pool)   # 失败也 200 + zip（明文只此一次，不能丢），用响应头告诉前端没同步上
     return Response(data, media_type="application/zip", headers={
         "Content-Disposition": f'attachment; filename="newco-{gateway_id}-provision.zip"',
@@ -435,3 +477,26 @@ def gateway_rejects(request: Request, gateway_id: str = GwId,
                      "last_at": _iso(r[6])} for r in out["items"]]
     out["enforce"] = os.environ.get("REGISTRY_ENFORCE", "").strip().lower() in ("1", "true", "yes", "on")
     return out
+
+
+@router.post("/api/admin/gateways/{gateway_id}/config-source", tags=[T.DEVICES], response_model=GatewayOut,
+             response_model_exclude_unset=True, summary="切换配置来源（平台管理 / 本机）",
+             responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
+                             (409, "配置下发未开启（CONFIG_PUSH=0，not_enabled），或已经是该来源（state_changed）")), openapi_extra=_doc(True))
+def gateway_config_source(body: ConfigSourceBody, request: Request, gateway_id: str = GwId):
+    """切换为平台管理（db：之后由平台提交版本、签名下发）或切回本机（yaml：平台不再下发，网关读本机 site.yaml）。
+    只给平台管理员，`confirm_id` = 网关编号；`CONFIG_PUSH=0` 时 409。切换后网关要用对应模式的开通包重装。审计 `gateway.config_source`。"""
+    _confirm(body, gateway_id)
+    with A.pool.connection() as c:
+        with c.transaction():
+            P = authz.principal(c, request)
+            sc = _platform(c, request)
+            if os.environ.get("CONFIG_PUSH", "0") != "1":
+                raise ApiError(409, "配置下发未开启（CONFIG_PUSH=0），不能切换配置来源", "not_enabled")
+            gw = _get(c, sc, gateway_id, lock=True)
+            if gw["config_source"] == body.config_source:
+                raise ApiError(409, f"网关已经是 {body.config_source} 来源", "state_changed")
+            c.execute("UPDATE gateway SET config_source = %s WHERE id = %s", (body.config_source, gateway_id))
+            audit(c, request, "gateway.config_source", "gateway", gateway_id, {"from": gw["config_source"], "to": body.config_source},
+                  station_id=gw["project"]["id"], principal=P)
+            return _get(c, sc, gateway_id, P=P)

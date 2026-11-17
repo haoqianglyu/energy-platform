@@ -8,6 +8,36 @@ import re
 
 from . import pointmap
 
+PUBKEY_LINE_RE = re.compile(r"kid=([0-9a-f]{16})\s+public=([A-Za-z0-9+/]+=*)")
+
+
+def parse_public_key(data: bytes | str) -> str:
+    """平台配置签名公钥文本 → base64（32 字节 Ed25519 原始公钥）。认三种写法：
+    `kid=<16 位十六进制> public=<base64>`（configd genkey / pubkey 的输出，校验 kid = sha256(公钥)[:16]）、纯 base64 一行、PEM。
+    格式不对抛 ValueError。网关 gwconfig.load_public_key 和云端开通包共用。"""
+    import base64
+    import hashlib
+    if isinstance(data, str):
+        data = data.encode()
+    data = data.strip()
+    kid = None
+    if data.startswith(b"-----BEGIN"):
+        from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_pem_public_key
+        raw = load_pem_public_key(data).public_bytes(Encoding.Raw, PublicFormat.Raw)
+    else:
+        text = data.decode("ascii")
+        if text.startswith("kid="):
+            m = PUBKEY_LINE_RE.fullmatch(text)
+            if not m:
+                raise ValueError("平台公钥格式不对（要 kid=<16 位十六进制> public=<base64>）")
+            kid, text = m.groups()
+        raw = base64.b64decode(text, validate=True)
+    if len(raw) != 32:
+        raise ValueError("平台公钥长度不对（要 Ed25519 32 字节）")
+    if kid is not None and kid != hashlib.sha256(raw).hexdigest()[:16]:
+        raise ValueError("平台公钥的 kid 和公钥不符（文件被改过或拼错）")
+    return base64.b64encode(raw).decode()
+
 # 驱动名单（与 newco.drivers.DRIVERS 的键一致，测试里核对）
 TRANSPORT_DRIVERS = {"modbus": ("modbus_rtu", "modbus_tcp"), "lorawan": ("lorawan_ug65",), "miot": ("miot_plug",)}
 DRIVER_LINKS = {"modbus_rtu": (None, "serial", "tcp"), "modbus_tcp": (None, "tcp"), "miot_plug": (None, "sim", "miio"),

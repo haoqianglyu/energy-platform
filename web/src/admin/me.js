@@ -23,6 +23,8 @@ export async function ensureMe(u) {
 }
 export const clearMe = () => { me.value = null }
 
+/** 平台专属的写操作：角色是平台管理员，且该功能有写能力（Codex 必修：显隐统一看 can(f, 'rw')） */
+export const canPlatformWrite = (feature) => me.value?.role === 'platform_admin' && can(feature, 'rw')
 /** 组件里用：can('users', 'rw') */
 export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 
