@@ -16,7 +16,7 @@
 #     --pip-index URL        缺省 https://mirrors.aliyun.com/pypi/simple/
 #     --bundle DIR           用管理平台下载的开通包（解压目录）：config.yaml / site.yaml / mqtt-password 直接装，
 #                            忽略 --gateway-id / --site / --site-config / --driver / --mqtt-*（以包里为准）
-#     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）
+#     --reconfigure          重新生成 /etc/newco-gateway/config.yaml（旧的备份为 .bak.<时间>）；开通包换网关 / 换模式必须加，site.yaml 保留
 #     --map-rs485            只做一件事：把现在插着的 FT232 USB 转 485 按序列号固定成 /dev/rs485-a、/dev/rs485-b
 #     --no-start             装好但不启动服务
 #     --config-source local|cloud  缺省 local；cloud = 收云端签名配置（要 --tenant 和 --platform-pubkey，或开通包里有 platform-pubkey）
@@ -70,9 +70,16 @@ if [ -n "$BUNDLE" ]; then   # 开通包：以包里的 config.yaml 为准
   if [ "$(bget config_source)" = cloud ]; then CONFIG_SOURCE=cloud; fi   # 平台管理（db）的开通包：要平台公钥（包里的 platform-pubkey 或 --platform-pubkey）
   [ "$PW_STDIN" = 0 ] || { echo "--bundle 和 --mqtt-password-stdin 不能同时用（密码在包里）" >&2; exit 2; }
   # 已装过别的网关：不带 --reconfigure 会保留旧 config.yaml，此时再换密码 = 旧编号配新密码、网关掉线。动密码前就拦下。
-  OLD_GW=$(sed -n 's/^gateway_id: *"\{0,1\}\([^" #]*\).*/\1/p' /etc/newco-gateway/config.yaml 2>/dev/null | head -1)
+  OLD_CFG=${NEWCO_GW_OLD_CONFIG:-/etc/newco-gateway/config.yaml}   # 环境变量只给测试用
+  OLD_GW=$(sed -n 's/^gateway_id: *"\{0,1\}\([^" #]*\).*/\1/p' "$OLD_CFG" 2>/dev/null | head -1)
   if [ -n "$OLD_GW" ] && [ "$OLD_GW" != "$GW_ID" ] && [ "$RECONFIGURE" = 0 ]; then
     echo "本机已装网关 $OLD_GW，开通包是 $GW_ID；换网关要加 --reconfigure（旧配置和密码会备份）" >&2; exit 2
+  fi
+  # 换模式（local ⇄ cloud）也要显式 --reconfigure：不加会保留旧 config.yaml，平台已切换、网关仍跑旧模式（Codex 第 13 段必修 2）
+  OLD_SRC=$(sed -n 's/^config_source: *\([a-z]*\).*/\1/p' "$OLD_CFG" 2>/dev/null | head -1)
+  NEW_SRC=$(bget config_source)
+  if [ -f "$OLD_CFG" ] && [ "${OLD_SRC:-local}" != "${NEW_SRC:-local}" ] && [ "$RECONFIGURE" = 0 ]; then
+    echo "本机网关是 ${OLD_SRC:-local} 模式，开通包是 ${NEW_SRC:-local} 模式；换模式要加 --reconfigure（只换 config.yaml / 密码 / 公钥，site.yaml 保留）" >&2; exit 2
   fi
 fi
 case "$DRIVER" in sim|rtu) ;; *) echo "--driver 只能是 sim 或 rtu" >&2; exit 2 ;; esac
@@ -312,10 +319,14 @@ time:
 EOF
 # cloud 才追加（local 生成的文件和以前逐字节相同，升级不触发「配置有变」）
 [ "$CONFIG_SOURCE" = cloud ] && printf 'config_source: cloud              # 收云端签名配置\ntenant: %s\n' "$TENANT" >> "$CFG.new"
-if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 原样用（保留 / --reconfigure 规则同下），site.yaml 没有才装
+if [ -n "$BUNDLE" ]; then   # 开通包：config.yaml 原样用（保留 / --reconfigure 规则同下）
   cp "$BUNDLE/config.yaml" "$CFG.new"
-  if [ ! -f "$ETC/site.yaml" ] || [ "$RECONFIGURE" = 1 ]; then
-    [ -f "$ETC/site.yaml" ] && cp "$ETC/site.yaml" "$ETC/site.yaml.bak.$(date +%Y%m%d%H%M%S)"
+  for k in driver site_config; do   # 已有本机配置：沿用现场的 driver / site_config，不换成包里的缺省 rtu / site.yaml
+    v=$(sed -n "s/^$k: *\([^ #]*\).*/\1/p" "$CFG" 2>/dev/null | head -1)
+    if [ -n "$v" ] && grep -q "^$k:" "$CFG.new"; then sed -i "s|^$k: *[^ #]*|$k: $v|" "$CFG.new"; fi
+  done
+  # site.yaml 已有就一律保留（--reconfigure 也不换）：包里是零总线零设备的骨架，换上去网关在线却停采（Codex 第 13 段必修 3）
+  if [ ! -f "$ETC/site.yaml" ]; then
     install -m 640 -g "$SVC_USER" "$BUNDLE/site.yaml" "$ETC/site.yaml"; say "已写 $ETC/site.yaml"
   fi
 fi

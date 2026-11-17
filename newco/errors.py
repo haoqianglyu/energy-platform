@@ -48,6 +48,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "station_type_disabled": (409, "报备选的站房类型已停用", "刷新后重选站房类型"),
     "last_active": (409, "要停用的是最后一个启用的站房类型", "先启用或新建另一个类型再停用"),
     "state_changed": (409, "对象已被别人处理（报备单已审核、密码被并发修改）", "刷新"),
+    "push_in_progress": (409, "网关有进行中的配置下发，暂不能切换配置来源", "等下发结束或先回滚"),
     "not_enabled": (409, "功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源）", "联系平台管理员开启后再试"),
     "not_configured": (409, "服务端缺少必要配置（如 MQTT_PUBLIC_URL）", "联系平台管理员补配置"),
     "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权）", "—"),

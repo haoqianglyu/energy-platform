@@ -48,7 +48,7 @@ PUBLISH_WAIT_S = 5                   # 等 PUBACK 的上限（锁内等待，影
 MAX_RESUMES = 20                     # sent ⇄ waiting 抖动上限，超过判 timeout
 TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
-CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回退 / 切回 local），不再发布"
+CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回退 / 切回 local），或配置来源已不是平台管理（db），不再发布"
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -212,9 +212,10 @@ class Engine:
                        pid).fetchone()
 
     def _caps_ok(self, gw: str) -> bool:
-        """发布 / 重发前复查 caps（第 13 段前置 3）：下发接口查过一次，但排队期间网关可能回退程序或切回 local。"""
-        r = self._q("SELECT caps FROM gateway WHERE id = %s", gw).fetchone()
-        return bool(r and isinstance(r[0], dict) and r[0].get("config.v1"))
+        """发布 / 重发前复查 caps（第 13 段前置 3）：下发接口查过一次，但排队期间网关可能回退程序或切回 local。
+        同时复查 config_source = 'db'：切回本机（yaml）后在途任务不再发布 / 重发（Codex 第 13 段必修 1）。"""
+        r = self._q("SELECT caps, config_source FROM gateway WHERE id = %s", gw).fetchone()
+        return bool(r and r[1] == "db" and isinstance(r[0], dict) and r[0].get("config.v1"))
 
     def _claim(self):
         rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content, p.config_id FROM gateway_config_push p "

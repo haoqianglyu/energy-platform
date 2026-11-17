@@ -128,7 +128,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
       :description="dlg === 'push' ? '把最新提交的配置版本签名后发给网关。网关试读通过才会切换，失败会自动退回旧配置。' : '把网关切回这个曾经生效过的版本。'"
       :confirm-text="dlg === 'push' ? '下发' : '回滚'" @update:open="(o) => !o && (dlg = '')" @confirm="act" />
     <ConfirmDanger :open="srcOpen" :title="srcTo === 'db' ? '切换为平台管理' : '切回本机 YAML'" expect-label="网关编号" :expect="gatewayId" :busy="busy" :error="actErr"
-      :description="srcTo === 'db' ? '之后这台网关的配置由平台提交版本、签名下发；网关要用 cloud 模式的开通包（含平台公钥）重新安装。' : '平台不再下发配置，网关回到本机 site.yaml；已下发的版本记录保留。'"
+      :description="srcTo === 'db' ? '之后这台网关的配置由平台提交版本、签名下发；网关现场要用 cloud 模式的开通包（含平台公钥）加 --reconfigure 重新安装，装完自动重启。' : '平台不再下发配置；网关现场也要改回本机模式：用 local 模式开通包加 --reconfigure 重新安装（site.yaml 保留）并重启，否则仍按平台模式运行、收不到配置。有进行中的下发时不能切换；已下发的版本记录保留。'"
       :confirm-text="srcTo === 'db' ? '切换为平台管理' : '切回本机'" @update:open="(o) => !o && (srcOpen = false)" @confirm="actSrc" />
   </section>
 </template>

@@ -305,7 +305,8 @@ def provision_zip(gw: dict, tenant: str, password: str, mqtt: tuple[str, int, bo
         f"gateway: {{ id: {q(gw['id'])}, tenant: {q(tenant)}, site: {q(gw['project']['code'])}, poll_interval_s: 1 }}", "",
         "buses: []", "devices: []", ""])
     readme = (f"网关 {gw['id']}（{gw['name']}）开通包\n\n"
-              "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n\n"
+              "安装：sudo sh deploy/gateway/install.sh --bundle <本包解压目录>\n"
+              "已装过、要换模式（本机 ⇄ 平台管理）：再加 --reconfigure（只换 config.yaml / 密码 / 公钥，现场 site.yaml 保留），装完网关自动重启\n\n"
               f"- config.yaml：网关配置（gateway_id / 云端 MQTT{'；平台管理 cloud 模式' if cloud else ' / site_config；本机 local 模式'}），装到 /etc/newco-gateway/config.yaml\n"
               "- site.yaml：站点配置骨架（无总线 / 设备），装到 /etc/newco-gateway/site.yaml\n"
               "- mqtt-password：MQTT 密码明文，平台不保存明文，丢了只能在管理平台「重置账号」重新生成（旧密码随即失效）\n"
@@ -482,10 +483,10 @@ def gateway_rejects(request: Request, gateway_id: str = GwId,
 @router.post("/api/admin/gateways/{gateway_id}/config-source", tags=[T.DEVICES], response_model=GatewayOut,
              response_model_exclude_unset=True, summary="切换配置来源（平台管理 / 本机）",
              responses=_errs((400, "confirm_id 和网关编号不一致"), (404, "网关不存在"),
-                             (409, "配置下发未开启（CONFIG_PUSH=0，not_enabled），或已经是该来源（state_changed）")), openapi_extra=_doc(True))
+                             (409, "配置下发未开启（CONFIG_PUSH=0，not_enabled），已经是该来源（state_changed），或有进行中的下发（push_in_progress）")), openapi_extra=_doc(True))
 def gateway_config_source(body: ConfigSourceBody, request: Request, gateway_id: str = GwId):
     """切换为平台管理（db：之后由平台提交版本、签名下发）或切回本机（yaml：平台不再下发，网关读本机 site.yaml）。
-    只给平台管理员，`confirm_id` = 网关编号；`CONFIG_PUSH=0` 时 409。切换后网关要用对应模式的开通包重装。审计 `gateway.config_source`。"""
+    只给平台管理员，`confirm_id` = 网关编号；`CONFIG_PUSH=0` 时 409。有进行中的下发任务时 409 push_in_progress（等它结束或先回滚）。切换后网关要用对应模式的开通包加 --reconfigure 重装。审计 `gateway.config_source`。"""
     _confirm(body, gateway_id)
     with A.pool.connection() as c:
         with c.transaction():
@@ -496,6 +497,10 @@ def gateway_config_source(body: ConfigSourceBody, request: Request, gateway_id: 
             gw = _get(c, sc, gateway_id, lock=True)
             if gw["config_source"] == body.config_source:
                 raise ApiError(409, f"网关已经是 {body.config_source} 来源", "state_changed")
+            # 网关锁内查（下发接口建任务也取同一把锁）：切走时还有在途任务，configd 会把它发出去（Codex 第 13 段必修 1）
+            if c.execute("SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND status IN ('queued', 'sent', 'waiting', 'received') LIMIT 1",
+                         (gateway_id,)).fetchone():
+                raise ApiError(409, "这台网关有进行中的配置下发，等它结束（或先回滚）再切换配置来源", "push_in_progress")
             c.execute("UPDATE gateway SET config_source = %s WHERE id = %s", (body.config_source, gateway_id))
             audit(c, request, "gateway.config_source", "gateway", gateway_id, {"from": gw["config_source"], "to": body.config_source},
                   station_id=gw["project"]["id"], principal=P)
