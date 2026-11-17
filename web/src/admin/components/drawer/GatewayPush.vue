@@ -16,16 +16,17 @@ const TONE = { queued: 'info', sent: 'info', waiting: 'warning', received: 'info
 const LIVE = new Set(['queued', 'sent', 'waiting', 'received'])
 
 const st = ref(null), err = ref(''), off = ref(false), hidden = ref(false)
-const gw = ref(null), dlg = ref(''), busy = ref(false), actErr = ref(''), toSeq = ref(null)
+const gw = ref(null), latest = ref(null), dlg = ref(''), busy = ref(false), actErr = ref(''), toSeq = ref(null)
 let timer = null, seq = 0, dead = false
 const stop = () => { clearTimeout(timer); timer = null }
 async function load() {
   stop()
   try {
     const my = ++seq
-    const [s, g] = await Promise.all([api.configPush(props.gatewayId), gw.value?.id === props.gatewayId ? gw.value : api.gateway(props.gatewayId).catch(() => null)])
+    const [s, g, l] = await Promise.all([api.configPush(props.gatewayId), gw.value?.id === props.gatewayId ? gw.value : api.gateway(props.gatewayId).catch(() => null),
+      latest.value?.gid === props.gatewayId ? latest.value : api.gatewayConfigs(props.gatewayId, { page_size: 1 }).then((r) => ({ gid: props.gatewayId, seq: r.items?.[0]?.seq ?? null })).catch(() => null)])
     if (dead || my !== seq) return   // 卸载或换网关后迟到的响应不再续轮询（Codex 必修 1）
-    st.value = s; gw.value = g; err.value = ''; off.value = false
+    st.value = s; gw.value = g; latest.value = l; err.value = ''; off.value = false
     if (st.value.pushes.some((p) => LIVE.has(p.status))) timer = setTimeout(load, 5000)
   } catch (e) {
     if (dead) return
@@ -46,9 +47,17 @@ const blocked = computed(() => {
   // 后端前置条件提前置灰（Codex 必修 4）：yaml_managed / state_changed / first_push_by_platform
   if (gw.value?.config_source === 'yaml') return '这台网关由本机 YAML 管理（config_source=yaml），不能从平台下发'
   if (gw.value && gw.value.lifecycle !== 'active') return `网关不是启用状态（${gw.value.lifecycle_name}），不能下发`
-  if (me.value?.role !== 'platform_admin' && !s.pushes.some((p) => p.status === 'applied' && p.initiator_role === 'platform')) return '这台网关的第一次下发要由平台来做'
   return ''
 })
+// 只影响「下发」按钮（回滚不看）：没有提交过版本 / 最新版本已在运行（Codex 第 2 轮必修 5）
+const pushWhy = computed(() => {
+  if (!latest.value) return ''
+  if (latest.value.seq == null) return '还没有提交过配置版本，先在「设备配置」里提交'
+  if (latest.value.seq === st.value?.running_seq) return `最新版本 #${latest.value.seq} 已在运行`
+  return ''
+})
+// 代理商首次下发要由平台做：只作提示不置灰（最近 20 条看不全历史，由后端判，Codex 第 2 轮必修 3）
+const agentHint = computed(() => me.value?.role !== 'platform_admin' && st.value && !st.value.pushes.some((p) => p.status === 'applied' && p.initiator_role === 'platform'))
 const live = computed(() => st.value?.pushes.find((p) => LIVE.has(p.status)))
 // 回滚目标：曾经生效过、且不是当前运行的版本
 const rollbackSeqs = computed(() => [...new Set((st.value?.pushes || []).filter((p) => p.status === 'applied' && p.seq !== st.value.running_seq).map((p) => p.seq))])
@@ -82,13 +91,14 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
       </dl>
       <p v-if="blocked" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-push-blocked">{{ blocked }}</p>
       <div class="flex flex-wrap items-center gap-2">
-        <Button size="sm" :disabled="!!blocked || !!live" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
+        <Button size="sm" :disabled="!!blocked || !!live || !!pushWhy" :title="pushWhy" data-testid="gw-push-btn" @click="open('push')"><Send />下发最新版本</Button>
         <template v-if="st.running_seq != null || rollbackSeqs.length">
           <input v-model.number="toSeq" type="number" min="1" list="gw-rb-seqs" placeholder="回滚到 #" class="h-8 w-24 rounded-md border bg-background px-2 text-sm tabular-nums" aria-label="回滚到的版本序号（必须曾经生效过）" data-testid="gw-rollback-seq" />
           <datalist id="gw-rb-seqs"><option v-for="n in rollbackSeqs" :key="n" :value="n" /></datalist>
-          <Button size="sm" variant="outline" :disabled="!!blocked || !!live || !(toSeq >= 1)" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
+          <Button size="sm" variant="outline" :disabled="!!blocked || !!live || !Number.isInteger(toSeq) || toSeq < 1" data-testid="gw-rollback-btn" @click="open('rollback')"><Undo2 />回滚</Button>
         </template>
-        <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span>
+        <span v-if="live" class="text-xs text-muted-foreground">有任务进行中，完成后才能再下发</span><span v-else-if="pushWhy" class="text-xs text-muted-foreground" data-testid="gw-push-why">{{ pushWhy }}</span>
+        <span v-if="agentHint" class="text-xs text-muted-foreground">如果平台还没成功下发过这台网关，第一次下发要由平台来做</span>
       </div>
       <ol class="flex flex-col divide-y rounded-md border text-sm" data-testid="gw-push-list">
         <li v-for="p in st.pushes" :key="p.id" class="flex flex-col gap-0.5 px-3 py-2" data-testid="gw-push-row">

@@ -49,7 +49,7 @@ const n = (k) => { const c = meta.value?.counts || {}; return k ? c[k] ?? 0 : (c
 // 登记网关（第 13 段）：只有平台管理员看得到；登记成功后刷新并打开新网关的面板
 const regOpen = ref(false), isPlatform = computed(() => me.value?.role === 'platform_admin')
 // 清筛选、按新编号搜索再打开，保证新网关在当前页（Codex 必修 3）
-const onCreated = (g) => { router.replace({ query: { open: g.id, q: g.id } }) }
+const onCreated = async (g) => { await router.replace({ query: { q: g.id } }); await list.reload(); router.replace({ query: { ...route.query, open: g.id } }) }
 const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
 </script>
 

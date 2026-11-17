@@ -22,7 +22,7 @@ const body = () => document.body
 const GW0 = { id: 'gw-sim-03', config_source: 'db', lifecycle: 'active', lifecycle_name: '已开通' }
 // 弹窗动画：happy-dom 的 Animation.cancel 会抛未处理的 AbortError，同 p8：让 motion 走 JS 动画
 let anim
-beforeEach(() => { me.value = { role: 'platform_admin' }; anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; api.gateway = async () => GW0 })
+beforeEach(() => { me.value = { role: 'platform_admin' }; anim = Element.prototype.animate; Element.prototype.animate = undefined; document.body.innerHTML = ''; for (const k of Object.keys(api)) delete api[k]; api.gateway = async () => GW0; api.gatewayConfigs = async () => ({ items: [{ seq: 4 }] }) })
 afterEach(() => { Element.prototype.animate = anim })
 
 describe('GatewayPush', () => {
@@ -37,6 +37,14 @@ describe('GatewayPush', () => {
     expect(w.findAll('#gw-rb-seqs option').map((o) => o.attributes('value'))).toEqual(['2'])
     expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined()
     w.unmount()
+  })
+
+  test('最新版本已在运行 → 下发置灰说明，回滚不受影响', async () => {
+    api.configPush = async () => ST({ running_seq: 4, desired_seq: 4, pushes: [P({ seq: 4 }), P({ id: 2, seq: 3 })] })
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
+    expect(w.find('[data-testid="gw-push-why"]').text()).toContain('已在运行')
+    expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="gw-rollback-btn"]').attributes('disabled')).toBeUndefined(); w.unmount()
   })
 
   test('卸载后迟到的响应不再续轮询', async () => {
@@ -71,7 +79,7 @@ describe('GatewayPush', () => {
     expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('YAML'); w.unmount()
     api.gateway = async () => GW0; me.value = { role: 'agent_admin' }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
-    expect(w.find('[data-testid="gw-push-blocked"]').text()).toContain('第一次下发要由平台'); w.unmount(); me.value = { role: 'platform_admin' }
+    expect(w.text()).toContain('第一次下发要由平台'); expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeUndefined(); w.unmount(); me.value = { role: 'platform_admin' }
     api.configPush = async () => { throw new ApiError(404, '配置下发未开启', 'not_found') }
     w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } }); await flushPromises()
     expect(w.find('[data-testid="gw-push-off"]').exists()).toBe(true)
