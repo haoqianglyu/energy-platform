@@ -417,3 +417,114 @@ class ModbusReadOnlyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Pre13Test(Base):
+    """第 13 段前置修复的回归测试。"""
+
+    def _rolled_back_restart(self):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        self.ap = self.applier()
+        self.ap.recover()
+        self.ap.load_current()
+        self.ap.rollback("测试回滚")
+        self.ap = self.applier()   # 回滚后重启，rolled_back 回执还没发出去
+        self.ap.recover()
+        self.ap.load_current()
+        self.assertEqual(self.ap.state["pending_ack"]["status"], "rolled_back")
+
+    def test_pending_ack_not_overwritten_before_connect(self):
+        import queue
+        import threading
+        import time
+        self._rolled_back_restart()
+        rt = gwconfig.Runtime.__new__(gwconfig.Runtime)
+        rt.ap, rt.bus_lock, rt.inbox = self.ap, None, queue.Queue()
+        rt.inbox.put(self.msg(7, pack(data_source="field")))
+        stop, conn, sent, restarted = threading.Event(), threading.Event(), [], []
+
+        def pub(a):
+            if not conn.is_set():
+                return False
+            sent.append((a["seq"], a["status"]))
+            return True
+
+        th = threading.Thread(target=rt.loop, args=(stop, conn, pub, lambda: restarted.append(1)), daemon=True)
+        th.start()
+        time.sleep(1.5)                                       # 未联网：新包不处理，回执不被顶掉
+        self.assertEqual(rt.inbox.qsize(), 1)
+        self.assertEqual(self.ap.state["pending_ack"]["status"], "rolled_back")
+        conn.set()                                            # 联网：先补发旧回执，再收新包
+        th.join(6)
+        stop.set()
+        self.assertEqual(restarted, [1])
+        self.assertEqual(sent[:2], [(6, "rolled_back"), (7, "received")])
+
+    def test_write_seq_failure_rejects_without_restart(self):
+        self.apply_ok(5)
+
+        def fault(step):
+            if step == "before_rename:6.json":
+                raise OSError("disk full")
+        self.ap = self.applier(fault=fault)
+        self.ap.recover()
+        self.ap.load_current()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.assert_rejected(self.msg(6, c), "store:")
+        self.assertEqual(self.ap.state["current_seq"], 5)
+
+    def test_collection_stall_rolls_back(self):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        self.watch.record([Reading("m1", "p_total", 1.0, "GOOD", "kW")] * 100)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        w2 = gwconfig.GoodWatch(now=self.clk)
+        self.ap = self.applier(watch=w2)
+        self.ap.recover()
+        self.ap.load_current()
+        self.clk.t += 70
+        self.assertEqual(self.ap.tick(), ([], False))         # 还没到 STALL_S
+        self.clk.t += gwconfig.STALL_S
+        acks, restart = self.ap.tick()
+        self.assertTrue(restart)
+        self.assertEqual((acks[0]["status"], acks[0]["seq"]), ("rolled_back", 6))
+        self.assertIn("采集全停", acks[0]["reason"])
+
+    def test_trial_total_time_cap(self):
+        import itertools
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        tick = itertools.count()
+        errs, _ = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory,
+                                      now=lambda: next(tick), total_s=1)
+        self.assertTrue(any("总时长" in e for e in errs), errs)
+
+    def test_single_bus_multi_slave_all_read(self):
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        errs, checks = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory)
+        self.assertEqual((errs, [c["trial"] for c in checks]), ([], ["ok", "ok"]))
+        FakeDrv.dead = {"m2"}
+        errs, checks = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory)
+        self.assertEqual([c["trial"] for c in checks], ["ok", "failed"])
+
+    def test_serial_path_alias_conflict(self):
+        dev = os.path.join(self.d.name, "ttyUSB0")
+        open(dev, "w").close()
+        alias = os.path.join(self.d.name, "rs485-a")
+        os.symlink(dev, alias)
+        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "port": dev}, {"id": "b", "driver": "modbus_rtu", "port": alias}])
+        c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b")]
+        self.assertTrue(any("同一串口" in e for e in gwconfig.check_config(c, IDENT)))
+
+    def test_tcp_same_host_different_port_ok(self):
+        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "link": "tcp", "host": "10.0.0.5", "port": 502},
+                        {"id": "b", "driver": "modbus_tcp", "host": "10.0.0.5", "port": 503}])
+        c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b", template="meter")]
+        self.assertEqual(gwconfig.check_config(c, IDENT), [])
+        self.assertNotEqual(gwconfig.endpoint(c["buses"][0]), gwconfig.endpoint(c["buses"][1]))

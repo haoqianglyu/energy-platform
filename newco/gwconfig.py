@@ -39,6 +39,8 @@ CAPS = ("config.v1",)
 MAX_MESSAGE = 256 * 1024
 INT_MAX = 2**31 - 1
 WATCH_S, WATCH_MIN_S, WATCH_MIN_N, BASELINE_MIN, CRASH_MAX = 300, 60, 50, 0.2, 3
+STALL_S = 120         # 观察窗内超过这么久一条轮询读数都没有 = 采集全停，判回滚（暂定，待 Fable 定值）
+TRIAL_TOTAL_S = 120   # 一次试读的总时长上限（暂定，待 Fable 定值）
 PAYLOAD_KEYS = frozenset({"gateway", "seq", "cfg_version", "sha256", "min_gateway_version", "issued_at", "config"})
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -374,8 +376,10 @@ def endpoint(bus: dict) -> str:
     return f"net:{bus.get('host')}:{bus.get('port')}"
 
 
-def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=None) -> tuple[list[str], list[dict]]:
+def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=None, now=time.monotonic,
+               total_s: float = TRIAL_TOTAL_S) -> tuple[list[str], list[dict]]:
     errs, checks = [], []
+    deadline = now() + total_s
     ranges = {name: {p["key"]: p["range"] for p in t.get("points", []) if p.get("range")} for name, t in raw_templates.items()}
     by_bus: dict[str, list] = {}
     for d in devices:
@@ -403,6 +407,9 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                 continue
             try:
                 for d in devs:
+                    if now() > deadline:   # 总时长封顶：多总线 × 多从站各自超时叠加，不能让配置线程卡太久
+                        errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 起未读")
+                        return errs, checks
                     ok, seen = True, set()
                     rng = ranges.get(d.template.name, {})
                     for pl in (d.template.polls or [None]):
@@ -525,6 +532,8 @@ class GoodWatch:
         self.window_s, self.now = window_s, now
         self.buckets: deque = deque()
         self.good = self.total = 0   # 本进程累计（观察窗用）
+        self.started = now()
+        self.last = None             # 最近一次轮询读数的时间（采集全停检测）
         self.lock = threading.Lock()
 
     def record(self, readings) -> None:
@@ -537,6 +546,7 @@ class GoodWatch:
             return
         t = self.now()
         with self.lock:
+            self.last = t
             self.good += g
             self.total += n
             if self.buckets and t - self.buckets[-1][0] < 10:
@@ -551,6 +561,11 @@ class GoodWatch:
         with self.lock:
             g, n = sum(b[1] for b in self.buckets), sum(b[2] for b in self.buckets)
         return (g / n if n else None), n
+
+    def idle_s(self) -> float:
+        """距最近一次轮询读数（本进程一条都没有则距启动）多少秒。"""
+        with self.lock:
+            return self.now() - (self.last if self.last is not None else self.started)
 
     def cumulative(self) -> tuple[float | None, int]:
         with self.lock:
@@ -680,6 +695,11 @@ class Applier:
               "baseline": base if base is not None and n >= WATCH_MIN_N and base >= BASELINE_MIN else None}
         try:
             self.store.write_seq(seq, message.decode() if isinstance(message, bytes) else message)
+        except Exception as e:   # noqa: BLE001  还没动 state / 软链接：旧配置原样，直接拒收，不重启
+            log.exception("配置 seq=%s 写盘失败", seq)
+            r, _ = reject(f"store: 写 {seq}.json 失败（{type(e).__name__}）")
+            return acks + r, False
+        try:
             st["watermark"], st["switching"] = seq, sw
             self.store.save_state(st)
             self.store.link(seq)
@@ -704,6 +724,8 @@ class Applier:
             r, n = self.watch.cumulative()
             if r is not None and n >= WATCH_MIN_N and r < w["baseline"] / 2:
                 return self.rollback(f"GOOD 比例 {r:.2f} 低于切换前 {w['baseline']:.2f} 的一半")
+        if w.get("baseline") is not None and self.watch and w["elapsed_s"] >= WATCH_MIN_S and self.watch.idle_s() >= STALL_S:
+            return self.rollback(f"观察窗内采集全停（{int(self.watch.idle_s())} 秒没有轮询读数）")
         if w["elapsed_s"] >= WATCH_S:
             st["watch"] = None
             self.store.save_state(st)
@@ -802,6 +824,9 @@ class Runtime:
                             publish_ack(a)
                     restart()
                     return
+                if ap.state.get("pending_ack"):   # 未确认的回执（如重启前的 rolled_back）先发出去，新包留在队列里等
+                    stop.wait(1)
+                    continue
                 try:
                     msg = self.inbox.get(timeout=1)
                     a2, n2 = ap.handle(msg)

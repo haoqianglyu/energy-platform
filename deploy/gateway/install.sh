@@ -269,6 +269,7 @@ install -d -m 750 -o "$SVC_USER" -g "$SVC_USER" "$VAR/config"
 if [ "$CONFIG_SOURCE" = cloud ]; then
   [ -n "$TENANT" ] || [ -n "$BUNDLE" ] || { echo "--config-source cloud 需要 --tenant" >&2; exit 2; }
   [ -s "$ETC/platform-pubkey" ] || { echo "--config-source cloud 需要 --platform-pubkey" >&2; exit 2; }
+  "$PREFIX/venv/bin/python" -c "import cryptography" || { echo "--config-source cloud 需要 cryptography（验配置签名），依赖安装不完整" >&2; exit 1; }
 fi
 CFG=$ETC/config.yaml
 cat > "$CFG.new" <<EOF
