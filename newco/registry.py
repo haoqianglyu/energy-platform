@@ -266,9 +266,10 @@ def backfill_assets(c) -> dict:
         cats = dict(c.execute("SELECT code, role FROM device_category").fetchall())
         tpl = dict(c.execute("SELECT source_template, model_id FROM model_variant WHERE source_template IS NOT NULL").fetchall())
         pkeys = dict(c.execute("SELECT device_id, array_agg(key ORDER BY key) FROM point GROUP BY device_id").fetchall())
-        out["expected"] = c.execute("SELECT (SELECT count(*) FROM device) + (SELECT count(*) FROM gateway)").fetchone()[0]
+        # 已移出（retired）的设备 asset_id 故意置空，不回填（关口 F Codex #3）
+        out["expected"] = c.execute("SELECT (SELECT count(*) FROM device WHERE status <> 'retired') + (SELECT count(*) FROM gateway)").fetchone()[0]
         devs = c.execute("SELECT d.id, d.code, d.kind, d.device_type, d.template, coalesce(d.model, ''), s.id, s.code, s.agent_id "
-                         "FROM device d JOIN station s ON s.id = d.station_id WHERE d.asset_id IS NULL ORDER BY d.id FOR UPDATE OF d").fetchall()
+                         "FROM device d JOIN station s ON s.id = d.station_id WHERE d.asset_id IS NULL AND d.status <> 'retired' ORDER BY d.id FOR UPDATE OF d").fetchall()
         for did, code, kind, dtype, template, model_txt, sid, scode, agent in devs:
             tcat = c.execute("SELECT category_code FROM device_model WHERE id = %s", (tpl[template],)).fetchone()[0] \
                 if template and template in tpl else None
@@ -325,7 +326,7 @@ def main(argv=None) -> int:
     with psycopg.connect(_dsn(), autocommit=True) as c:
         if a.cmd == "backfill-assets":
             res = backfill_assets(c)
-            left = c.execute("SELECT (SELECT count(*) FROM device WHERE asset_id IS NULL) + "
+            left = c.execute("SELECT (SELECT count(*) FROM device WHERE asset_id IS NULL AND status <> 'retired') + "
                              "(SELECT count(*) FROM gateway WHERE asset_id IS NULL)").fetchone()[0]
             print(f"backfill-assets: 应建 {res['expected']} · 本次新建 {res['created']} · 已有跳过 {res['skipped']} · 仍未登记 {left}")
             return 1 if left else 0

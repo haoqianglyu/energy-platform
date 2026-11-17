@@ -131,6 +131,11 @@ class ListP6DbTest(unittest.TestCase):
 
     # ---------- 网关 ----------
     def test_gateways_status_counts_and_order(self):
+        # 在线判定是 15 秒窗口：前面测试刚写过 ingest_batch 的网关会在翻页途中由在线变离线，排序位置变了就重复 / 漏行（CI 偶发）。
+        # 测的是计数口径和分页稳定性，不是阈值本身，这里把窗口放大
+        from unittest import mock
+        from newco import monitor
+        self.enterContext(mock.patch.object(monitor, "STALE_MIN_S", 10 ** 9))
         with self.pool.connection() as c:
             py = {g["id"]: g["status"] for g in self.adm._gateway_rows(c, [], [])}   # 原 Python 口径
         base = self.get("/api/admin/gateways", page_size=100)

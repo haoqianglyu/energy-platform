@@ -290,6 +290,31 @@ class DevcfgDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a1)[0], "allocated")
         r = self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status=active&gateway_id={self.gid}")
         self.assertEqual(r.json()["total"], 1)
+        # 部署时的资产回填不给已移出的设备重新建资产（关口 F Codex #3）
+        with self.pool.connection() as c:
+            registry.backfill_assets(c)
+        self.assertEqual(self.q("SELECT asset_id, status FROM device WHERE id = %s", did), (None, "retired"))
+
+    def test_replace_compares_real_category(self):
+        """原位更换比实际类别，不比 legacy_kind：同落同一 legacy_kind 的另一类别 → 409（关口 F Codex #5）"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        r = self.assign(gid, bus, 7)
+        self.assertEqual(r.status_code, 201, r.text)
+        did = r.json()["id"]
+        lk = self.q("SELECT c.legacy_kind FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.id = %s", self.mid)[0]
+        cat = f"zz_cat_{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO device_category (code, name, group_name, role, legacy_kind, sort) VALUES (%s, %s, '其他', 'acq', %s, 9999)",
+                        (cat, f"测试类别 {cat}", lk))
+        brand = self.q("SELECT id FROM device_brand WHERE code = 'unregistered'")[0]
+        mid2 = registry._draft_model(self.su, brand, cat, f"测试型号-{cat}")[0]
+        aid = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", mid2, f"zz-{uuid.uuid4().hex[:10]}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (self.agent_a, aid))
+        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/replace", json={"asset_id": aid, "old_to": "repair"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "asset_unavailable"), r.text)
+        # 同类别仍可更换
+        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/replace", json={"asset_id": self.asset(self.agent_a), "old_to": "repair"})
+        self.assertEqual(r.status_code, 200, r.text)
 
     # ---- 第 8 段顺手修：保留字段、协议兼容在写接口当场 422；版本内容 A→B→A、按版本区分 ----
 
