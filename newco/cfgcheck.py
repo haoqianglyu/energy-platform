@@ -186,6 +186,9 @@ def check_config(c: dict, identity: dict) -> list[str]:
             continue
         if t.get("params") is not None:
             _obj(errs, f"{p}.params", t["params"], {}, free=True)   # 点表实例参数默认值：扁平标量，键名受限、不能像密钥
+            shadow = sorted(str(k) for k in t["params"] if k in TEMPLATE)
+            if shadow:   # params 拍平进 Template.params，不能借它盖掉 decoder / report_interval_s 这类模板已知键（Fable 第 2 轮）
+                errs.append(f"{p}.params 不能含模板已知键 {shadow}")
         for j, al in enumerate(t.get("alarms") or []):
             _obj(errs, f"{p}.alarms[{j}]", al, ALARM)
         for j, pl in enumerate(t.get("polls") or []):

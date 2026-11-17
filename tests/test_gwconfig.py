@@ -610,6 +610,18 @@ class Pre13Test(Base):
             self.assertTrue(siteconf.check_overrides({"params": {k: 1}}, None), k)
         self.assertTrue(siteconf.check_overrides({"params": {"api_token": "x"}}, None))
         self.assertTrue(siteconf.check_overrides({"params": {"ct_ratio": {"a": 1}}}, None))
+        bad = dict(tpl, params={"decoder": "other"})   # 点表内容自带 params 也不能盖已知键（网关校验共用）
+        self.assertTrue(any("模板已知键" in e for e in gwconfig.check_config(pack(templates={"meter": bad}), IDENT)))
+
+    def test_stall_limit_uses_gateway_tick(self):
+        """网关拍长 300 s：实际轮询周期 ≥ 300 s，阈值按 3 × 300 算，不按 poll 自报的 1 s（Fable 第 2 轮必修）。"""
+        c = pack()
+        c["gateway"] = dict(c["gateway"], poll_interval_s=300)
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        self.assertEqual(gwconfig.stall_limit(site), 900)
+        c["gateway"]["poll_interval_s"] = 2
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4, "interval_s": 121}]
+        self.assertEqual(gwconfig.stall_limit(gwconfig.build(c, "v", IDENT, "0.2.0")), 360)   # round(121/2)=60 拍 × 2 s × 3
 
     def test_single_bus_multi_slave_all_read(self):
         site = gwconfig.build(pack(), "v", IDENT, "0.2.0")

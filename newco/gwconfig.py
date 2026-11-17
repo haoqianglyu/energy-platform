@@ -408,13 +408,20 @@ def hw_serial() -> str:
 # ---------------------------------------------------------------- 处理
 def stall_limit(site) -> float | None:
     """新配置的「采集全停」阈值。没有轮询设备（纯 LoRa / devices: []）→ None，不判；
-    否则 max(STALL_S, 3 × 新配置最长轮询间隔)，低频轮询不会被误判（Codex / Fable 第 1 轮必修）。"""
+    否则 max(STALL_S, 3 × 新配置最长实际轮询周期)，低频轮询不会被误判（Codex / Fable 第 1 轮必修）。
+    实际周期按 collector.due_polls 的口径：网关拍长 poll_interval_s 的整数倍、至少一拍（Fable 第 2 轮必修）。
+    阈值 ≥ WATCH_S 时观察窗先关，等于不判停顿——方向安全（宁可不回滚，不误回滚）。"""
+    if site is None:
+        return None
+    base = float((site.gateway or {}).get("poll_interval_s", 1) or 1)
     ivs = []
-    for d in (site.devices if site is not None else []):
+    for d in site.devices:
         cls = DRIVERS.get((site.buses.get(d.bus) or {}).get("driver") or "")
         if cls is None or issubclass(cls, PushDriver):
             continue
-        ivs += [float(pl.interval_s) if pl else float(d.template.interval_s or 1) for pl in (d.template.polls or [None])]
+        for pl in (d.template.polls or [None]):
+            iv = float(pl.interval_s) if pl else float(d.template.interval_s or base)
+            ivs.append(max(1, round(iv / base)) * base)
     return max(STALL_S, 3 * max(ivs)) if ivs else None
 
 
@@ -496,7 +503,8 @@ class Applier:
         def reject(reason: str, checks=None):
             st["watermark"] = seq
             st["outcomes"][str(seq)] = {"sha256": p["sha256"], "status": "rejected", "reason": reason[:500]}
-            try:   # 同盘写满时 state.json 也写不进去：拒收回执照发（内存里已记水位，重启后同包再来也只会再拒）
+            try:   # 同盘写满时 state.json 也写不进去：拒收回执照发。水位只在内存里，重启后保留包若还在会重新试读；
+                   # 云端收到 rejected 即清保留消息，窗口很小
                 self.store.save_state(st)
             except Exception:   # noqa: BLE001
                 log.exception("配置 seq=%s 拒收状态落盘失败", seq)
