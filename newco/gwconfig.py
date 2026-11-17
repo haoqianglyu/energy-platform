@@ -242,7 +242,7 @@ TEMPLATE = {"points": lambda v: isinstance(v, list) and 1 <= len(v) <= 512, "pol
             "manual": _str(500), "decoder": _str(64, FREE_KEY_RE), "verify": _bool, "report_interval_s": _num(1, 86400),
             "alarms": lambda v: isinstance(v, list) and len(v) <= 64,
             **{k: _str(200) for k in ("brand", "model", "type", "category", "variant", "variant_name", "model_name")}}
-POLL = {"fc": lambda v: v in (3, 4) and not isinstance(v, bool), "start": _int(0, 65535), "count": _int(1, 125),
+POLL = {"fc": lambda v: type(v) is int and v in (3, 4), "start": _int(0, 65535), "count": _int(1, 125),
         "interval_s": _num(0.1, 86400)}
 POINT = {"key": _str(64, re.compile(r"^[A-Za-z0-9_.-]{1,64}$")), "addr": _int(-1, 65535), "type": _enum(*pointmap.REG_COUNT),
          "unit": _str(32), "scale": _num(-1e9, 1e9), "convert": lambda v: True, "counter": _bool,
