@@ -121,6 +121,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 年费许可总开关（newco/license.py）：0 = 只显示状态；1 = 已停的站 AI / 日报接口 402
       MQTT_DB_AUTH: ${MQTT_DB_AUTH:-0}         # 1 = 网关账号由库生成（登记 / 生成账号后写共享卷 mqttauth）；0 = 不写卷、生成账号接口 409
+      PROJECT_DEVICE_CONFIG: ${PROJECT_DEVICE_CONFIG:-0}   # 项目设备配置总开关（newco/api_admin_devcfg.py）：0 = 整组接口 404；1 = 可配设备、提交 / 下发版本
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409
       REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 与 ingest 同一开关；api 只用来在网关拒收页显示开关状态
       CONFIG_PUSH: ${CONFIG_PUSH:-0}           # 1 = 开下发 / 回滚接口（二期第 11 段）；0 = 整组 404。api 不持有 MQTT 凭据和签名私钥

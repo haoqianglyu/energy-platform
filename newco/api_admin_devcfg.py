@@ -624,13 +624,15 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
                 if d["gateway_id"]:
                     _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
                 old = c.execute("SELECT id, ownership FROM device_asset WHERE id = %s FOR UPDATE", (d["asset_id"],)).fetchone() if d["asset_id"] else None
-                a = c.execute("SELECT a.id, a.model_id, a.status, a.agent_id, c.legacy_kind FROM device_asset a JOIN device_model m ON m.id = a.model_id "
+                a = c.execute("SELECT a.id, a.model_id, a.status, a.agent_id, c.legacy_kind, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
                               "JOIN device_category c ON c.code = m.category_code WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
                 if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
                     raise ApiError(404, "设备库里没有这台设备", "not_found")
                 if a[2] != "allocated" or a[3] != d["agent_id"]:
                     raise ApiError(409, "新设备必须是「已分配」给本项目代理商的", "asset_unavailable")
-                if a[4] != d["kind"]:
+                # 比实际类别（型号的 category_code），不比 legacy_kind：不同类别可能同落 other（关口 F Codex #5）
+                cur = c.execute("SELECT category_code FROM device_model WHERE id = %s", (d["model_id"],)).fetchone() if d["model_id"] else None
+                if (a[5] != cur[0]) if cur else (a[4] != d["kind"]):
                     raise ApiError(409, "不同类别不算更换：先移出再配入", "asset_unavailable")
                 dropped: list[str] = []
                 prof_id = d["profile_id"]
