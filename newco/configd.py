@@ -48,6 +48,7 @@ PUBLISH_WAIT_S = 5                   # 等 PUBACK 的上限（锁内等待，影
 MAX_RESUMES = 20                     # sent ⇄ waiting 抖动上限，超过判 timeout
 TOPIC_RE = re.compile(r"^v1/([A-Za-z0-9._-]{1,64})/([A-Za-z0-9._-]{1,64})/([a-z0-9][a-z0-9._-]{0,63})/(config/ack|status)$")
 ACK_STATUSES = ("received", "applied", "rejected", "rolled_back")
+CAPS_REASON = "gateway_caps_missing: 网关 caps 已没有 config.v1（程序回退 / 切回 local），不再发布"
 CAP_RE = re.compile(r"^[a-z][a-z0-9._-]{0,31}$")
 VER_RE = re.compile(r"^[0-9a-f]{12}$")
 HW_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
@@ -210,12 +211,20 @@ class Engine:
         return self._q("SELECT status, attempts, next_retry_at, message, resumes FROM gateway_config_push WHERE id = %s FOR UPDATE",
                        pid).fetchone()
 
+    def _caps_ok(self, gw: str) -> bool:
+        """发布 / 重发前复查 caps（第 13 段前置 3）：下发接口查过一次，但排队期间网关可能回退程序或切回 local。"""
+        r = self._q("SELECT caps FROM gateway WHERE id = %s", gw).fetchone()
+        return bool(r and isinstance(r[0], dict) and r[0].get("config.v1"))
+
     def _claim(self):
-        rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content FROM gateway_config_push p "
+        rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content, p.config_id FROM gateway_config_push p "
                        "JOIN gateway_config k ON k.id = p.config_id WHERE p.status = 'queued' ORDER BY p.id LIMIT 20").fetchall()
-        for pid, gw, seq, msg, ver, content in rows:
+        for pid, gw, seq, msg, ver, content, cid in rows:
             topic = self._topic(gw)
             if topic is None:
+                continue
+            if not self._caps_ok(gw):   # 还没发过（queued）：不清保留消息；_finish 锁内按状态条件更新
+                self._finish(pid, gw, cid, "failed", CAPS_REASON, False)
                 continue
             if msg is None:
                 # 第一步：信封先单独提交。发布后、改状态前崩溃，重启重发的是库里这同一份字节（同序号同字节）
@@ -244,10 +253,17 @@ class Engine:
 
     def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool,
                 from_applied: bool = False):
-        """from_applied：网关切换后观察窗内自动回滚（第 12 段），回执 rolled_back 可能晚于 applied，已 applied 的任务也改 failed。"""
+        """from_applied：网关切换后观察窗内自动回滚（第 12 段），回执 rolled_back 可能晚于 applied，已 applied 的任务也改 failed。
+        applied → failed 只限该网关最新一条 applied（更早版本的迟到回滚回执不改历史），并开平台告警 config_push_failed（第 13 段前置 3）。"""
         now = self.now()
         allowed = list(ACTIVE) + (["applied"] if from_applied else [])
         with self._gw_tx(gw):
+            prev = self._row(pid)
+            was_applied = bool(prev and prev[0] == "applied")
+            if was_applied and (not from_applied or self._q(
+                    "SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND status = 'applied' AND id > %s LIMIT 1", gw, pid).fetchone()):
+                log.info("configd: %s 任务 %s 不是最新的已生效任务，回执 %s 不改", gw, pid, status)
+                return
             n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s, "
                         "clear_pending = %s WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now,
                         bool(clear_retained and status in ("failed", "timeout")), pid, allowed).rowcount
@@ -257,7 +273,7 @@ class Engine:
                 # 期望版本指回上一个已生效版本（只在期望还是本任务的版本时；被新任务改过就不动）
                 self._q("UPDATE gateway SET desired_config_id = (SELECT config_id FROM gateway_config_push WHERE gateway_id = %s "
                         "AND status = 'applied' ORDER BY id DESC LIMIT 1) WHERE id = %s AND desired_config_id = %s", gw, gw, config_id)
-                if status == "timeout":
+                if status == "timeout" or was_applied:
                     self._q("SELECT raise_config_push_alarm(%s, %s)", pid, reason)
             elif status == "applied":
                 self._q("SELECT clear_config_push_alarm(%s)", gw)
@@ -324,6 +340,8 @@ class Engine:
                 elif nxt is not None and nxt <= now:
                     if attempts >= len(WAITS_S):
                         action = ("timeout", f"网关在线，重发 {attempts - 1} 次仍无回执")
+                    elif not self._caps_ok(gw):   # 重发前复查 caps
+                        action = ("failed", CAPS_REASON)
                     elif self.publish(self._topic(gw), msg, True):   # 同一字节重发
                         self._q("UPDATE gateway_config_push SET attempts = attempts + 1, next_retry_at = %s, updated_at = %s "
                                 "WHERE id = %s AND status = 'sent'", max(nxt, now) + dt.timedelta(seconds=WAITS_S[attempts]), now, pid)

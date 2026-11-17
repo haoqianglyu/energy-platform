@@ -19,7 +19,7 @@ from pathlib import Path
 import yaml
 from psycopg.types.json import Jsonb
 
-from . import pointmap
+from . import cfgcheck, pointmap
 from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, template_content, transport_of
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
@@ -252,6 +252,8 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
             "simulator": (sp or {}).get("simulator") or {},
             "buses": [{**(params or {}), "id": code, "driver": drv} for code, drv, params in buses],
             "templates": templates, "profiles": profiles, "devices": devices}
+    if not errs:   # 网关收包用的同一套结构校验（newco.cfgcheck）：云端先拦，不让网关拒收（第 13 段前置 2）
+        errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]
     if not errs:
         try:
             site_from_pack(pack)

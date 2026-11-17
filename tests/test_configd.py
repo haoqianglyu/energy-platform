@@ -232,11 +232,13 @@ class ConfigdDbTest(unittest.TestCase):
         self.submit(gid)
         return gid
 
-    def submit(self, gid) -> int:
+    def submit(self, gid, bad=False) -> int:
         from psycopg.types.json import Jsonb
         n = self.q("SELECT coalesce(max(seq), 0) + 1 FROM gateway_config WHERE gateway_id = %s", gid)[0]
+        content = {"n": n} if bad else {"schema": 1, "gateway": {"id": gid, "tenant": self.tenant, "site": self.code},
+                                        "simulator": {"n": n}, "buses": [], "templates": {}, "devices": []}   # 要过 cfgcheck
         self.su.execute("INSERT INTO gateway_config (gateway_id, seq, cfg_version, content) VALUES (%s, %s, %s, %s)",
-                        (gid, n, f"{n:012x}", Jsonb({"n": n})))
+                        (gid, n, f"{n:012x}", Jsonb(content)))
         return n
 
     def topic(self, gid, kind="config"):
@@ -367,12 +369,42 @@ class ConfigdDbTest(unittest.TestCase):
         self.eng.tick()
         self.apply_ok(gid, p2)
         self.assertEqual(self.st(p2)[0], "applied")
+        self.ack(gid, 1, "rolled_back")           # 不是最新 applied：迟到的回滚回执不改历史
+        self.assertEqual(self.st(p1)[0], "applied")
         self.ack(gid, 2, "rolled_back", reason="GOOD 比例腰斩")
         self.assertEqual(self.st(p2)[0], "failed")
         self.assertIn("rolled_back", self.st(p2)[2])
+        self.assertIsNotNone(self.q("SELECT id FROM alarm WHERE rule = 'config_push_failed' AND subject = %s AND ended_at IS NULL", gid))
         self.assertEqual(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0], c1)
         self.ack(gid, 1, "rejected")              # 已 applied 的任务收到 rejected 仍不改（只有 rolled_back 可以）
         self.assertEqual(self.st(p1)[0], "applied")
+
+    def test_caps_lost_before_publish_and_retry(self):
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        self.su.execute("UPDATE gateway SET caps = '{}'::jsonb WHERE id = %s", (gid,))
+        self.eng.tick()
+        self.assertEqual(self.st(p1)[0], "failed")
+        self.assertIn("gateway_caps_missing", self.st(p1)[2])
+        self.assertNotIn(self.topic(gid), self.broker.retained)
+        self.status(gid)                          # caps 恢复
+        self.submit(gid)
+        p2 = self.push(gid).json()["id"]
+        self.eng.tick()
+        self.assertEqual(self.st(p2)[0], "sent")
+        self.su.execute("UPDATE gateway SET caps = '{}'::jsonb WHERE id = %s", (gid,))
+        self.advance(configd.WAITS_S[0] + 1)
+        self.eng.tick()
+        self.assertEqual(self.st(p2)[0], "failed")
+        self.assertIn("gateway_caps_missing", self.st(p2)[2])
+
+    def test_push_precheck_422(self):
+        gid = self.gw()
+        self.status(gid)
+        self.submit(gid, bad=True)
+        r = self.push(gid)
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
 
     def test_superseded_and_late_ack_ignored(self):
         gid = self.gw()

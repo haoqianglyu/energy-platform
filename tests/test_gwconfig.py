@@ -243,8 +243,11 @@ class PowerLossTest(Base):
         for step in ("before_link", "before_rename:7.json", "before_rename:state.json"):
             seq = self.ap.state["watermark"] + 1
             ap = self.applier(fault=self.crash_at(step))
-            _, restart = ap.handle(self.msg(seq, pack(data_source="field")))   # 落盘出错 → 请求重启，由 recover() 收尾
-            self.assertTrue(restart, step)
+            acks, restart = ap.handle(self.msg(seq, pack(data_source="field")))
+            if step == f"before_rename:{seq}.json":   # 写 {seq}.json 失败：还没动 state / 软链接，直接拒收不重启
+                self.assertEqual((restart, acks[-1]["status"]), (False, "rejected"), step)
+            else:                                    # 切换开始后出错 → 请求重启，由 recover() 收尾
+                self.assertTrue(restart, step)
             self.ap = self.applier()
             self.ap.recover()
             self.assertEqual(self.ap.store.linked_seq(), 5, step)
@@ -514,13 +517,20 @@ class Pre13Test(Base):
         self.assertEqual([c["trial"] for c in checks], ["ok", "failed"])
 
     def test_serial_path_alias_conflict(self):
-        dev = os.path.join(self.d.name, "ttyUSB0")
-        open(dev, "w").close()
-        alias = os.path.join(self.d.name, "rs485-a")
-        os.symlink(dev, alias)
-        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "port": dev}, {"id": "b", "driver": "modbus_rtu", "port": alias}])
+        from unittest import mock
+        c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "port": "/dev/ttyUSB0"}, {"id": "b", "driver": "modbus_rtu", "port": "/dev/rs485-a"}])
         c["devices"] = [dict(c["devices"][0], bus="a"), dict(c["devices"][1], bus="b")]
-        self.assertTrue(any("同一串口" in e for e in gwconfig.check_config(c, IDENT)))
+        with mock.patch("newco.cfgcheck.os.path.realpath", lambda p: "/dev/ttyUSB0"):   # udev 别名 → 同一设备
+            self.assertTrue(any("同一串口" in e for e in gwconfig.check_config(c, IDENT)))
+
+    def test_cfgcheck_pure_and_drivers_match(self):
+        import subprocess
+        import sys
+        code = "import sys, newco.cfgcheck; bad = [m for m in ('paho', 'pymodbus', 'newco.drivers', 'newco.gwconfig') if m in sys.modules]; print(bad)"
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        self.assertEqual(out.stdout.strip(), "[]", out.stderr)
+        from newco import cfgcheck, drivers
+        self.assertEqual(set(cfgcheck.DRIVER_LINKS), set(drivers.DRIVERS))
 
     def test_tcp_same_host_different_port_ok(self):
         c = pack(buses=[{"id": "a", "driver": "modbus_rtu", "link": "tcp", "host": "10.0.0.5", "port": 502},

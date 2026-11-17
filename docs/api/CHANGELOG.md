@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 第 13 段前置修复
+
+- 配置包结构校验抽成纯函数模块 `newco.cfgcheck`（不依赖 paho / pymodbus / drivers），网关 `gwconfig` 与云端共用一套规则。
+- 云端预检：提交版本（`POST /api/admin/gateways/{id}/configs`，拼包时）和下发 / 回滚（`POST .../config-push`、`POST .../config-rollback`）先过网关同一套结构校验，不通过返回 422 `config_invalid`，`detail` 是问题清单（前缀「网关校验：」）。下发 / 回滚接口文档新增 422 响应。
+- configd 发布前、重发前复查网关 caps：没有 `config.v1` → 任务 failed（reason 以 `gateway_caps_missing` 开头）。回执 `rolled_back` 把 applied 改 failed 只限该网关最新一条 applied，并开平台告警 `config_push_failed`。
+- 网关端：未确认回执先补发、写盘失败直接 rejected、观察窗采集全停（`STALL_S` = 180 s）回滚、试读总时长上限（`TRIAL_TOTAL_S` = 300 s）。无不兼容变更。
+
 ## 2026-11-16 · 二期第 11 段：配置下发服务 configd
 
 - 迁移 `99w-config-push.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_config_push`（下发任务，状态 queued / sent / waiting / received / applied / failed / timeout / superseded；一个配置版本最多一个任务；每网关最多一个进行中任务）、`gateway_config_state`（configd 从 status 保留消息解析的在线 / 运行版本 / 对账结果）、`configd_heartbeat`；SECURITY DEFINER 函数 `raise_config_push_alarm` / `clear_config_push_alarm`（configd 无 alarm 表权限）；新库账号 `newco_configd`（NOLOGIN，上线时再设密码）。
