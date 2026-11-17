@@ -45,6 +45,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
 from datetime import date, datetime
 
@@ -1705,10 +1706,11 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
         args.append(station_id)
 
 
-DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, d.model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
+DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
        concat_ws(' ', g.name, d.gateway_id) AS gtext
-FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id) x"""
+FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
+LEFT JOIN device_model dm ON dm.id = d.model_id) x"""
 # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
 _DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
              "AND y.time > now() - interval '7 days' ORDER BY y.time DESC LIMIT 1) lt WHERE p.device_id = x.id)")
@@ -1823,7 +1825,8 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
                            "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})
         n = dict(listing.facet_counts(c, from_sql=GATEWAY_FROM, base=base, filters={}, dims={"status": "x.st"},
                                       wanted=["status"], args=args)["status"])
-    res.update(counts={k: n.get(k, 0) for k in ("online", "offline", "pending")}, stale_s=A.monitor.STALE_MIN_S)
+    res.update(counts={k: n.get(k, 0) for k in ("online", "offline", "pending")}, stale_s=A.monitor.STALE_MIN_S,
+               config_push=os.environ.get("CONFIG_PUSH", "0") == "1")   # 登记表单据此决定能否选「平台管理（db）」
     return res
 
 

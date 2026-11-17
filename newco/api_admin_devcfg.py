@@ -189,6 +189,8 @@ def _precreate_points(c, tenant: str, did: int, content: dict | None):
     for p in (content or {}).get("points", []):
         c.execute("INSERT INTO point (tenant_id, device_id, key, unit) VALUES (%s, %s, %s, %s) ON CONFLICT (device_id, key) DO NOTHING",
                   (tenant, did, p["key"], p.get("unit", "")))
+    # 预期周期按测点所在 poll 的实际周期写（缺省 1 s 会让看板误报「未更新」）；同口径见 siteconf.point_intervals
+    siteconf.sync_point_intervals(c, did)
 
 
 def _asset_event(c, P, aid: int, action: str, frm: str | None, to: str, sid: int, did: int | None, agent, detail: dict):
@@ -497,8 +499,8 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                     if not c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'active'", (body.customer.model_id,)).fetchone():
                         raise ApiError(422, "型号不存在或未启用", "config_invalid")
                     model_id = body.customer.model_id
-                kind = c.execute("SELECT c.legacy_kind FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.id = %s",
-                                 (model_id,)).fetchone()[0]
+                kind, model_no = c.execute("SELECT c.legacy_kind, m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code "
+                                           "WHERE m.id = %s", (model_id,)).fetchone()
                 prof = _profile(c, model_id, body.profile_id)
                 bus = None
                 if body.gateway_id is not None:
@@ -516,9 +518,9 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                 _check_cfg(bus[1] if bus else None, body.conn, body.overrides, prof[1] if prof else None, body.params)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, body.conn, None)
                 did = c.execute(
-                    "INSERT INTO device (tenant_id, station_id, code, name, kind, model_id, gateway_id, bus_id, conn, params, overrides, "
-                    "profile_id, managed_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db') RETURNING id",
-                    (s[1], station_id, body.code, body.name, kind, model_id, body.gateway_id, bus[0] if bus else None, Jsonb(body.conn),
+                    "INSERT INTO device (tenant_id, station_id, code, name, kind, model, model_id, gateway_id, bus_id, conn, params, overrides, "
+                    "profile_id, managed_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'db') RETURNING id",
+                    (s[1], station_id, body.code, body.name, kind, model_no, model_id, body.gateway_id, bus[0] if bus else None, Jsonb(body.conn),
                      Jsonb(body.params), Jsonb(body.overrides), prof[0] if prof else None)).fetchone()[0]
                 if body.asset_id is not None:
                     aid = body.asset_id

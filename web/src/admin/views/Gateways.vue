@@ -30,7 +30,7 @@ const now = ref(Date.now()), meta = ref(null)
 let gseq = 0   // counts 只认最后一次请求（快速切项目时旧响应不覆盖页签数字）
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
   filters: { q: '', status: '', station_id: '' },
-  fetch: async (p) => { const my = ++gseq; const r = await api.gateways(p); if (my === gseq) { meta.value = { counts: r.counts, stale_s: r.stale_s }; if (!p.station_id) offline.value = r.counts.offline; now.value = Date.now() } return r } })
+  fetch: async (p) => { const my = ++gseq; const r = await api.gateways(p); if (my === gseq) { meta.value = { counts: r.counts, stale_s: r.stale_s, config_push: !!r.config_push }; if (!p.station_id) offline.value = r.counts.offline; now.value = Date.now() } return r } })
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
 const busy = computed(() => list.loading)
@@ -132,6 +132,6 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
     </div>
     <ListPager :list="list" />
     <GatewayPanel :gateway="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" @changed="load" />
-    <RegisterGatewayDialog v-model:open="regOpen" :stations="stations" @created="onCreated" />
+    <RegisterGatewayDialog v-model:open="regOpen" :stations="stations" :config-push="!!meta?.config_push" @created="onCreated" />
   </div>
 </template>

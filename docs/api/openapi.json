@@ -5327,6 +5327,7 @@
         "examples": [
           {
             "asset_id": 57,
+            "config_source": "db",
             "name": "1 号站房网关",
             "station_id": 3
           }
@@ -5336,6 +5337,22 @@
             "description": "设备库里的网关资产 id：类别 edge_gateway，在库或已分配给该项目的代理商",
             "title": "Asset Id",
             "type": "integer"
+          },
+          "config_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "db",
+                  "yaml"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "采集配置来源：db = 平台管理（要 CONFIG_PUSH=1，否则 409 not_enabled）；yaml = 本机 YAML；缺省 yaml",
+            "title": "Config Source"
           },
           "name": {
             "description": "名称",
@@ -9369,7 +9386,7 @@
         ]
       },
       "post": {
-        "description": "登记一台网关：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，生成编号 gw-<6 位>，\n状态 pending（还没有 MQTT 账号）、配置来源 yaml。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。",
+        "description": "登记一台网关：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，生成编号 gw-<6 位>，\n状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。",
         "operationId": "gateway_register",
         "requestBody": {
           "content": {
@@ -9402,7 +9419,7 @@
             "description": "项目或资产不存在"
           },
           "409": {
-            "description": "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，或已绑定别的网关"
+            "description": "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，或选了 db 但 CONFIG_PUSH=0（not_enabled）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"

@@ -366,6 +366,24 @@ class GatewayRegistryDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
 
+    def test_register_config_source(self):
+        """登记时选配置来源：缺省 yaml；db 只在 CONFIG_PUSH=1 时可选，否则 409 not_enabled。"""
+        body = lambda **kw: {"station_id": self.sid, "asset_id": self.asset(), "name": "测试网关", **kw}   # noqa: E731
+        with mock.patch.dict(os.environ, {"CONFIG_PUSH": "0"}):
+            r = self.req("platform-admin", "POST", "/api/admin/gateways", json=body(config_source="db"))
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "not_enabled"))
+            self.assertEqual(self.register()["config_source"], "yaml")
+            self.assertIs(self.req("platform-admin", "GET", "/api/admin/gateways").json()["config_push"], False)
+        with mock.patch.dict(os.environ, {"CONFIG_PUSH": "1"}):
+            r = self.req("platform-admin", "POST", "/api/admin/gateways", json=body(config_source="db"))
+            self.assertEqual(r.status_code, 201, r.text)
+            self.assertEqual(r.json()["config_source"], "db")
+            self.assertEqual(self.q("SELECT detail->>'config_source' FROM audit_log WHERE action = 'gateway.register' AND target_id = %s",
+                                    r.json()["id"]), "db")
+            r = self.req("platform-admin", "POST", "/api/admin/gateways", json=body(config_source="yaml"))
+            self.assertEqual(r.json()["config_source"], "yaml")
+            self.assertIs(self.req("platform-admin", "GET", "/api/admin/gateways").json()["config_push"], True)
+
     def test_migration_idempotent_and_legacy_status(self):
         self.su.execute(SQL.read_text(encoding="utf-8"))
         self.su.execute(SQL.read_text(encoding="utf-8"))
