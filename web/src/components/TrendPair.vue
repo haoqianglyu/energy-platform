@@ -180,8 +180,11 @@ async function loadAll() {
   if (!minutes.value) {   // 7 天 / 30 天 / 自定义：历史接口（预聚合）
     const r = rng.value
     const q = r.key === 'custom' ? { start: r.start, end: r.end } : { range: r.key }
-    const h = await getHistory(s, [POINT.tank, POINT.totalPower], q).catch(() => null)
+    let h = null, err = null
+    try { h = await getHistory(s, [POINT.tank, POINT.totalPower], q) } catch (e) { err = e }
     if (my !== gen) return
+    // 失败：已有曲线就保留不动、抛给 poller 退避；还没画过才用空窗口画坐标轴
+    if (err && (dataP.length || dataW.length)) throw err
     hist.value = h ? { start_ms: h.start_ms, end_ms: h.end_ms } : { start_ms: Date.now() - (RANGE_MS[r.key] || 86400e3), end_ms: Date.now() }
     bucketS.value = h?.bucket_s || 0
     const xy = (sr) => (sr?.data || []).map((d) => [d[0], d[1]])
@@ -189,11 +192,14 @@ async function loadAll() {
     dataW = xy(h?.series?.[1])
     markEmpty()
     renderFull()
+    if (err) throw err
     return
   }
   hist.value = null
-  const [p, w] = await Promise.all([getSeries(POINT.tank, minutes.value, null, s).catch(() => null),
-    getSeries(POINT.totalPower, minutes.value, null, s).catch(() => null)])
+  // 404 = 本站没有这个测点 → 空曲线；其他失败（任一条）整次作废：保留已有曲线、不更新 lastFetch，抛给 poller 退避，
+  // 恢复后再整段重拉（不能只覆盖成功的那条：失败那条之后按 since 只会从当前往后长，历史补不回来）
+  const one = (pt) => getSeries(pt, minutes.value, null, s).catch((e) => { if (e?.status === 404) return null; throw e })
+  const [p, w] = await Promise.all([one(POINT.tank), one(POINT.totalPower)])
   if (my !== gen) return
   bucketS.value = p?.interval_s || w?.interval_s || (minutes.value <= 10 ? 1 : minutes.value <= 60 ? 2 : 60)
   dataP = toXY(p)

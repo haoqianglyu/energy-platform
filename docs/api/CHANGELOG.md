@@ -5,7 +5,7 @@
 
 ## 2026-11-16 · 看板轮询优化
 
-- `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。无不兼容变更。
+- `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。`since` 在两个接口上都加了范围校验（0 ≤ since ≤ 2100-01-01 毫秒），越界返回 422（以前负数照常、超大值 500）。无其他不兼容变更。
 
 ## 2026-11-16 · 二期第 9 段：ingest 准入控制
 

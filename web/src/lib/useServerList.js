@@ -219,9 +219,12 @@ export function useServerList(opts) {
   if (poll > 0) {
     // 页面隐藏不轮询，回前台立即刷新一次（看板轮询优化）
     const due = () => page.value === 1 && !anchor.value && !loading.value
-    pollTimer = setInterval(() => { if (!document.hidden && due()) load() }, poll)
-    onVis = () => { if (!document.hidden && due()) load() }
-    document.addEventListener('visibilitychange', onVis)
+    const hidden = () => typeof document !== 'undefined' && document.hidden   // 纯 Node 测试里没有 document
+    pollTimer = setInterval(() => { if (!hidden() && due()) load() }, poll)
+    if (typeof document !== 'undefined') {
+      onVis = () => { if (!hidden() && due()) load() }
+      document.addEventListener('visibilitychange', onVis)
+    }
   }
   if (getCurrentScope()) onScopeDispose(() => { clearInterval(pollTimer); clearTimeout(qTimer); ctrl?.abort(); if (onVis) document.removeEventListener('visibilitychange', onVis) })
 

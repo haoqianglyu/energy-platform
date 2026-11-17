@@ -90,10 +90,8 @@ async function topStarted() {
 async function pollCounts() {
   if (list.atLatest || stationId.value == null || baseTop == null || newer.value) return
   const my = tgen
-  try {
-    const t = await topStarted()
-    if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
-  } catch (e) { throw e /* 不打扰用户；抛给 poller 退避 */ }
+  const t = await topStarted()   // 失败不打扰用户，抛给 poller 退避
+  if (my === tgen && !list.atLatest && t > baseTop) newer.value = true
 }
 // 离开最新页 / 不在最新页时换筛选或换站：重新取基准；回到最新页清提示
 watch([() => list.atLatest, () => JSON.stringify(list.filters), stationId], async () => {

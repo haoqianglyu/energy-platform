@@ -59,7 +59,7 @@ export function createPoller(fn, { interval, immediate = true, onError = (e) => 
     timer = null
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVis)
   }
-  /** 立即刷新一次（切站、手动重试、回前台）；进行中则等它返回后补一次 */
+  /** 立即刷新一次（切站、手动重试、回前台）；进行中则等它返回后补一次（不叠发优先：切站最坏等旧请求一个超时，旧结果由调用方 gen 丢弃） */
   function refresh() {
     if (!running) return
     if (inflight) { again = true; return }
