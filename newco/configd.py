@@ -211,7 +211,6 @@ class Engine:
                        pid).fetchone()
 
     def _claim(self):
-        now = self.now()
         rows = self._q("SELECT p.id, p.gateway_id, p.seq, p.message, k.cfg_version, k.content FROM gateway_config_push p "
                        "JOIN gateway_config k ON k.id = p.config_id WHERE p.status = 'queued' ORDER BY p.id LIMIT 20").fetchall()
         for pid, gw, seq, msg, ver, content in rows:
@@ -224,6 +223,7 @@ class Engine:
                     r = self._row(pid)
                     if not r or r[0] != "queued":
                         continue
+                    now = self.now()   # 每个任务锁内现取：前面任务等 PUBACK 的耗时不能把本任务的生效下界提前（Codex 第 4 轮必修 2）
                     msg = r[3] or build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
                     # issued_at = 发布时间下界（信封落库时刻）：数据确认以它为界，补收回执时也不会把早到的新版本数据排除掉
                     self._q("UPDATE gateway_config_push SET message = %s, issued_at = %s, updated_at = %s WHERE id = %s AND message IS NULL",
@@ -236,6 +236,7 @@ class Engine:
                 if not self.publish(topic, r[3], True):
                     log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued，本轮停止", gw, seq)
                     return
+                now = self.now()
                 st = "sent" if self._online(gw) else "waiting"
                 self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
                         "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
@@ -418,6 +419,7 @@ class _Link:
     def _new(self):
         import paho.mqtt.client as mqtt
         self.gen += 1
+        self.overflow = False
         gen = self.gen
         cli = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=os.environ.get("MQTT_CLIENT_ID", "configd"),
                           clean_session=False, protocol=mqtt.MQTTv311, manual_ack=True)
@@ -430,14 +432,17 @@ class _Link:
         self.cli = cli
 
     dropped = 0
+    overflow = False
 
     def _enqueue(self, item):
-        """不阻塞放入：收件箱满了就丢弃、不确认（QoS 1 由 broker 在下次连接重投；保留的 status 重订阅时补回），计数并记日志。
+        """不阻塞放入：收件箱满了就丢弃、不确认，计数并记日志，置 overflow 让主线程重建连接。
+        MQTT 3.1.1 只在重连时重投未确认的 QoS 1 消息，所以必须重连（Codex 第 4 轮必修 1）；保留的 status 重订阅时补回。
         阻塞 put 会卡住 paho 网络线程，进而让 reset 的 join 永远等下去（Fable 第 3 轮建议 1）。"""
         try:
             self.inbox.put_nowait(item)
         except queue.Full:
             self.dropped += 1
+            self.overflow = True
             if self.dropped == 1 or self.dropped % 1000 == 0:
                 log.warning("configd: 收件箱满，已丢弃 %d 条入站消息（未确认）", self.dropped)
 
@@ -501,6 +506,10 @@ def _run() -> int:
                 continue   # 旧客户端收的：不处理不确认，broker 在新连接上重投
             if _handle_or_exit(c, eng, topic, payload):
                 link.ack(gen, mid, qos)
+        if link.overflow:
+            # 主线程里重建（不在网络回调里 join）：代次 +1，收件箱剩下的旧代消息跳过不确认，新连接上由 broker 重投
+            log.warning("configd: 收件箱溢出过，重建 MQTT 连接以触发重投")
+            link.reset()
         _safe(c, eng.tick)
         if time.monotonic() - last_rec >= 60:
             _safe(c, eng.reconcile)

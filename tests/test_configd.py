@@ -123,8 +123,19 @@ class LinkTest(unittest.TestCase):
         link = configd._Link.__new__(configd._Link)
         link.inbox, link.dropped, link.gen = Q.Queue(maxsize=1), 0, 1
         link._enqueue(1)
-        link._enqueue(2)            # 满了：不阻塞，计数
-        self.assertEqual((link.inbox.qsize(), link.dropped), (1, 1))
+        self.assertFalse(link.overflow)
+        link._enqueue(2)            # 满了：不阻塞，计数，置重连标志
+        self.assertEqual((link.inbox.qsize(), link.dropped, link.overflow), (1, 1, True))
+
+        class Cli:
+            acked = []
+
+            def ack(self, mid, qos):
+                self.acked.append(mid)
+        link.cli = Cli()
+        link.ack(0, 7, 1)           # 旧代次：不确认
+        link.ack(1, 8, 1)
+        self.assertEqual(Cli.acked, [8])
 
         class Old:
             on_message = "cb"
@@ -458,17 +469,22 @@ class ConfigdDbTest(unittest.TestCase):
         self.eng.tick()
         self.broker.ack = True
         self.assertEqual(self.st(pid)[0], "queued")
+        issued = self.q("SELECT issued_at FROM gateway_config_push WHERE id = %s", pid)[0]
+        self.advance(60)            # 回执晚于信封落库：界必须是 issued_at，不是回执时刻
         self.ack(gid, 1, "received")
         self.assertEqual(self.st(pid)[0], "received")
         # 崩溃窗口里新版本数据先入库（空批次不算），之后才补收 applied：仍判 applied
         ver = f"{1:012x}"
         self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
-                        "VALUES (%s, %s, %s, 1, 1, %s, 0, %s)", (self.tenant, gid, uuid.uuid4(), ver, self.t[0] + dt.timedelta(seconds=1)))
+                        "VALUES (%s, %s, %s, 1, 1, %s, 0, %s)", (self.tenant, gid, uuid.uuid4(), ver, issued + dt.timedelta(seconds=1)))
+        # 信封落库前的同版本数据（回滚 / 重推复用版本号）不算
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
+                        "VALUES (%s, %s, %s, 3, 3, %s, 3, %s)", (self.tenant, gid, uuid.uuid4(), ver, issued - dt.timedelta(seconds=1)))
         self.ack(gid, 1, "applied")
         self.eng.tick()
         self.assertEqual(self.st(pid)[0], "received")    # n_rows = 0 不算新版本数据
         self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, cfg_version, n_rows, ts_recv) "
-                        "VALUES (%s, %s, %s, 2, 2, %s, 3, %s)", (self.tenant, gid, uuid.uuid4(), ver, self.t[0] + dt.timedelta(seconds=2)))
+                        "VALUES (%s, %s, %s, 2, 2, %s, 3, %s)", (self.tenant, gid, uuid.uuid4(), ver, issued + dt.timedelta(seconds=2)))
         self.advance(120)
         self.eng.tick()
         self.assertEqual(self.st(pid)[0], "applied")
