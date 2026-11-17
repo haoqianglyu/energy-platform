@@ -101,7 +101,7 @@ class DevcfgPureTest(unittest.TestCase):
         self.assertEqual(siteconf.point_intervals(c90, 60)["e"], 120)   # 与 collector 同：round(90 / 60) = 2 拍
         ov = siteconf.apply_overrides(c, {"points": {"p": {"interval_s": 30}}})
         self.assertEqual(siteconf.point_intervals(ov)["p"], 30)
-        self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 3})
+        self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 2})   # 同 collector：round(2.5) = 2 拍
         self.assertEqual(siteconf.point_intervals(None), {})
         self.assertEqual(siteconf.point_intervals({"points": [{"key": "a", "addr": 0}], "polls": []}), {})   # 解析不了 → 不改
 
