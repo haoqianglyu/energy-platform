@@ -508,6 +508,109 @@ class Pre13Test(Base):
                                       now=lambda: next(tick), total_s=1)
         self.assertTrue(any("总时长" in e for e in errs), errs)
 
+    def test_trial_cap_checked_before_every_poll(self):
+        """单台从站多 poll：设备开始前没超时，读到一半超时也要停（第 1 轮必修 3）。"""
+        import itertools
+        c = pack()
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4}] * 4
+        c["devices"] = c["devices"][:1]
+        site = gwconfig.build(c, "v", IDENT, "0.2.0")
+        tick = itertools.count()   # deadline = 2；设备前 1、poll1 前 2、poll2 前 3 → 超时
+        errs, _ = gwconfig.trial_read(site, c["templates"], list(site.devices), factory=factory,
+                                      now=lambda: next(tick), total_s=2)
+        self.assertTrue(any("未读完" in e for e in errs), errs)
+
+    def test_trial_lock_wait_bounded(self):
+        import contextlib
+        import threading
+        from types import SimpleNamespace
+        site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
+        got = []
+
+        @contextlib.contextmanager
+        def lock(ep, timeout):
+            got.append(timeout)
+            raise TimeoutError("busy")
+            yield
+        errs, _ = gwconfig.trial_read(site, pack()["templates"], list(site.devices), bus_lock=lock, factory=factory,
+                                      now=lambda: 0.0, total_s=7)
+        self.assertEqual(got, [7.0])
+        self.assertTrue(any("锁超时" in e for e in errs), errs)
+        lk = threading.Lock()
+        lk.acquire()
+        gsite = SimpleNamespace(buses={"a": {"driver": "modbus_rtu", "port": "/dev/x"}})
+        ws = [SimpleNamespace(bus_id="a", driver=None, lock=lk)]
+        with self.assertRaises(TimeoutError):
+            with gateway.borrow_endpoint(ws, gsite, gwconfig.endpoint(gsite.buses["a"]), timeout=0.01):
+                pass
+        lk.release()
+
+    def test_disk_full_still_acks_rejected(self):
+        """state.json 也写不进去（同盘 ENOSPC）：照样回 rejected，不留 .tmp（第 1 轮必修 4）。"""
+        self.apply_ok(5)
+
+        def fault(step):
+            if step in ("before_rename:6.json", "before_rename:state.json"):
+                raise OSError(28, "No space left on device")
+        self.ap = self.applier(fault=fault)
+        self.ap.recover()
+        self.ap.load_current()
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        acks, restart = self.ap.handle(self.msg(6, c))
+        self.assertFalse(restart)
+        self.assertEqual((acks[-1]["status"], acks[-1]["seq"]), ("rejected", 6))
+        self.assertEqual([f for f in os.listdir(self.d.name) if f.endswith(".tmp")], [])
+        self.assertEqual(self.ap.store.linked_seq(), 5)
+
+    def _switch_to(self, c):
+        self.apply_ok(5)
+        self.ap.ack_sent()
+        self.watch.record([Reading("m1", "p_total", 1.0, "GOOD", "kW")] * 100)
+        self.ap.handle(self.msg(6, c))
+        self.ap = self.applier(watch=gwconfig.GoodWatch(now=self.clk))
+        self.ap.recover()
+        self.ap.load_current()
+
+    def test_stall_skipped_without_polled_devices(self):
+        """新配置删光轮询设备（devices: []，纯 LoRa 同理）：没有轮询读数是正常的，不判采集全停（第 1 轮必修 2）。"""
+        self._switch_to(pack(devices=[]))
+        self.assertIsNone(gwconfig.stall_limit(self.ap.site))
+        self.clk.t += 70
+        self.ap.tick()
+        self.clk.t += gwconfig.STALL_S * 2
+        self.assertEqual(self.ap.tick(), ([], False))
+
+    def test_stall_limit_follows_slow_polls(self):
+        c = pack()
+        c["templates"]["meter"]["polls"] = [{"fc": 3, "start": 0, "count": 4, "interval_s": 120}]
+        c["devices"][1]["unit_id"] = 3
+        self._switch_to(c)
+        self.assertEqual(gwconfig.stall_limit(self.ap.site), 360)
+        self.clk.t += 70
+        self.ap.tick()
+        self.clk.t += gwconfig.STALL_S + 10        # 超过 STALL_S 但没到 3 × 120 s
+        self.assertEqual(self.ap.tick(), ([], False))
+        self.clk.t += 200
+        acks, restart = self.ap.tick()
+        self.assertTrue(restart)
+        self.assertIn("采集全停", acks[0]["reason"])
+
+    def test_instance_params_override_reaches_readers(self):
+        """siteconf 覆盖写在模板 params 下：网关校验通过，解析后读取方在 Template.params 顶层读到覆盖值（第 1 轮必修 1）。"""
+        from newco import siteconf
+        tpl = dict(pack()["templates"]["meter"], decoder="milesight_em300", report_interval_s=60, params={"ct_ratio": 5})
+        out = siteconf.apply_overrides(tpl, {"params": {"ct_ratio": 40, "site_note": "x"}})
+        site = gwconfig.build(pack(templates={"meter": out}), "v", IDENT, "0.2.0")
+        tp = site.devices[0].template.params
+        self.assertEqual((tp["ct_ratio"], tp["site_note"], tp["decoder"], tp["report_interval_s"]), (40, "x", "milesight_em300", 60))
+        self.assertNotIn("params", tp)
+        self.assertEqual(siteconf.check_overrides({"params": {"ct_ratio": 40}}, None), [])
+        for k in ("decoder", "report_interval_s", "verify", "polls", "brand", "params"):
+            self.assertTrue(siteconf.check_overrides({"params": {k: 1}}, None), k)
+        self.assertTrue(siteconf.check_overrides({"params": {"api_token": "x"}}, None))
+        self.assertTrue(siteconf.check_overrides({"params": {"ct_ratio": {"a": 1}}}, None))
+
     def test_single_bus_multi_slave_all_read(self):
         site = gwconfig.build(pack(), "v", IDENT, "0.2.0")
         errs, checks = gwconfig.trial_read(site, pack()["templates"], list(site.devices), factory=factory)

@@ -223,32 +223,41 @@ class Engine:
             topic = self._topic(gw)
             if topic is None:
                 continue
-            if not self._caps_ok(gw):   # 信封已落库 = 可能已发出（丢 PUBACK / 发后崩溃）→ 清保留消息（_clear_pending 有代次保护）
-                self._finish(pid, gw, cid, "failed", CAPS_REASON, msg is not None)
-                continue
+            # caps 复查放在网关锁里（和重发一致，第 13 段第 1 轮建议）：锁外查完到发布之间 caps 可能被 on_status 清掉
+            gone = None   # 非 None = caps 已没有 config.v1；值 = 要不要清保留消息
             if msg is None:
                 # 第一步：信封先单独提交。发布后、改状态前崩溃，重启重发的是库里这同一份字节（同序号同字节）
                 with self._gw_tx(gw):
                     r = self._row(pid)
                     if not r or r[0] != "queued":
                         continue
-                    now = self.now()   # 每个任务锁内现取：前面任务等 PUBACK 的耗时不能把本任务的生效下界提前（Codex 第 4 轮必修 2）
-                    msg = r[3] or build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
-                    # issued_at = 发布时间下界（信封落库时刻）：数据确认以它为界，补收回执时也不会把早到的新版本数据排除掉
-                    self._q("UPDATE gateway_config_push SET message = %s, issued_at = %s, updated_at = %s WHERE id = %s AND message IS NULL",
-                            msg, now, now, pid)
-            # 第二步：锁内确认仍是 queued 再发布（防发出已被顶掉的旧包）
-            with self._gw_tx(gw):
-                r = self._row(pid)
-                if not r or r[0] != "queued":
-                    continue
-                if not self.publish(topic, r[3], True):
-                    log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued，本轮停止", gw, seq)
-                    return
-                now = self.now()
-                st = "sent" if self._online(gw) else "waiting"
-                self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
-                        "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+                    if not self._caps_ok(gw):
+                        gone = r[3] is not None
+                    else:
+                        now = self.now()       # 每个任务锁内现取：前面任务等 PUBACK 的耗时不能把本任务的生效下界提前（Codex 第 4 轮必修 2）
+                        msg = r[3] or build_message(self.signer, gw, seq, ver, content, now.isoformat(timespec="seconds"))
+                        # issued_at = 发布时间下界（信封落库时刻）：数据确认以它为界，补收回执时也不会把早到的新版本数据排除掉
+                        self._q("UPDATE gateway_config_push SET message = %s, issued_at = %s, updated_at = %s WHERE id = %s AND message IS NULL",
+                                msg, now, now, pid)
+            # 第二步：锁内确认仍是 queued、caps 仍在再发布（防发出已被顶掉的旧包）
+            if gone is None:
+                with self._gw_tx(gw):
+                    r = self._row(pid)
+                    if not r or r[0] != "queued":
+                        continue
+                    if not self._caps_ok(gw):   # 信封已落库 = 可能已发出（丢 PUBACK / 发后崩溃）→ 清保留消息（_clear_pending 有代次保护）
+                        gone = r[3] is not None
+                    elif not self.publish(topic, r[3], True):
+                        log.warning("configd: 发布 %s seq=%s 没收到 PUBACK，保持 queued，本轮停止", gw, seq)
+                        return
+                    else:
+                        now = self.now()
+                        st = "sent" if self._online(gw) else "waiting"
+                        self._q("UPDATE gateway_config_push SET status = %s, attempts = 1, sent_at = %s, next_retry_at = %s, updated_at = %s "
+                                "WHERE id = %s AND status = 'queued'", st, now, now + dt.timedelta(seconds=WAITS_S[0]), now, pid)
+            if gone is not None:   # 出锁再结束任务（_finish 自己取网关锁，内部按 ACTIVE 状态复核）
+                self._finish(pid, gw, cid, "failed", CAPS_REASON, gone)
+                continue
             log.info("configd: 下发 %s seq=%s → %s（kid=%s）", gw, seq, st, self.signer.kid)
 
     def _finish(self, pid: int, gw: str, config_id: int, status: str, reason: str, clear_retained: bool,
@@ -260,9 +269,12 @@ class Engine:
         with self._gw_tx(gw):
             prev = self._row(pid)
             was_applied = bool(prev and prev[0] == "applied")
-            if was_applied and (not from_applied or self._q(
-                    "SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND status = 'applied' AND id > %s LIMIT 1", gw, pid).fetchone()):
-                log.info("configd: %s 任务 %s 不是最新的已生效任务，回执 %s 不改", gw, pid, status)
+            if was_applied and not from_applied:
+                log.info("configd: %s 任务 %s 已生效，非回滚回执 %s 不改", gw, pid, status)
+                return
+            if was_applied and self._q(
+                    "SELECT 1 FROM gateway_config_push WHERE gateway_id = %s AND status = 'applied' AND id > %s LIMIT 1", gw, pid).fetchone():
+                log.info("configd: %s 任务 %s 不是最新的已生效任务，迟到的回滚回执 %s 不改", gw, pid, status)
                 return
             n = self._q("UPDATE gateway_config_push SET status = %s, reason = %s, finished_at = %s, next_retry_at = NULL, updated_at = %s, "
                         "clear_pending = %s WHERE id = %s AND status = ANY(%s)", status, reason[:500], now, now,

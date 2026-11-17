@@ -89,9 +89,13 @@ def check_overrides(ov, content: dict | None) -> list[str]:
         if not isinstance(ov["params"], dict):
             errs.append("overrides.params 必须是对象")
         else:
-            bad = sorted(set(ov["params"]) & set(RESERVED_TEMPLATE_KEYS + HEADER))
+            # 模板已知键（decoder / report_interval_s / verify …）不许覆盖：它们是点表版本的一部分，改了要出新版本；
+            # 其余按网关同一套规则查（键名格式、不像密钥、扁平标量），云端先拒，不等网关拒收
+            bad = sorted(str(k) for k in set(ov["params"]) & (set(RESERVED_TEMPLATE_KEYS + HEADER) | set(cfgcheck.TEMPLATE)))
             if bad:
-                errs.append(f"overrides.params 不能改 {bad}")
+                errs.append(f"overrides.params 不能改模板已知键 {bad}")
+            else:
+                cfgcheck._obj(errs, "overrides.params", ov["params"], {}, free=True)
     if "points" in ov:
         pts = ov["points"]
         if not isinstance(pts, dict):

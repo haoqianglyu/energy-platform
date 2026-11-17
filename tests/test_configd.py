@@ -399,6 +399,33 @@ class ConfigdDbTest(unittest.TestCase):
         self.assertEqual(self.st(p2)[0], "failed")
         self.assertIn("gateway_caps_missing", self.st(p2)[2])
 
+    def test_caps_checked_inside_gateway_lock(self):
+        """首次发布的 caps 复查和发布在同一把网关锁里（第 1 轮建议）。"""
+        gid = self.gw()
+        self.status(gid)
+        p1 = self.push(gid).json()["id"]
+        depth, seen = [0], []
+        orig_tx, orig_caps = self.eng._gw_tx, self.eng._caps_ok
+
+        import contextlib
+
+        @contextlib.contextmanager
+        def tx(g):
+            with orig_tx(g):
+                depth[0] += 1
+                try:
+                    yield
+                finally:
+                    depth[0] -= 1
+
+        def caps(g):
+            seen.append(depth[0])
+            return orig_caps(g)
+        self.eng._gw_tx, self.eng._caps_ok = tx, caps
+        self.eng.tick()
+        self.assertEqual(self.st(p1)[0], "sent")
+        self.assertTrue(seen and all(x > 0 for x in seen), seen)
+
     def test_push_precheck_422(self):
         gid = self.gw()
         self.status(gid)

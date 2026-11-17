@@ -26,7 +26,7 @@ import re
 import threading
 import time
 from collections import deque
-from contextlib import nullcontext
+from contextlib import ExitStack
 from dataclasses import asdict
 from pathlib import Path
 
@@ -195,7 +195,13 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                 continue
             checks += [{"device": d.id, "trial": "skipped"} for d in devs]
             continue
-        with (bus_lock(endpoint(bus)) if bus_lock else nullcontext()):
+        with ExitStack() as stack:
+            if bus_lock:   # 等锁也算进总时长：在跑总线卡在长超时上时不能无限等
+                try:
+                    stack.enter_context(bus_lock(endpoint(bus), max(0.0, deadline - now())))
+                except TimeoutError:
+                    errs.append(f"试读总时长超过 {int(total_s)} 秒：等总线 {bid} 的锁超时")
+                    return errs, checks
             try:
                 drv = (factory or (lambda c, b: c(b)))(cls, bus)
                 drv.open()
@@ -210,6 +216,9 @@ def trial_read(site, raw_templates: dict, devices: list, bus_lock=None, factory=
                     ok, seen = True, set()
                     rng = ranges.get(d.template.name, {})
                     for pl in (d.template.polls or [None]):
+                        if now() > deadline:   # 每个 poll 前都查：单台从站多 poll × 各自超时也会叠加（Codex 第 1 轮）
+                            errs.append(f"试读总时长超过 {int(total_s)} 秒，设备 {d.id} 未读完")
+                            return errs, checks
                         try:
                             rs = drv.read(d, pl)
                         except DriverError as e:
@@ -291,6 +300,14 @@ class Store:
         for k in [k for k in sorted(outs, key=int) if k not in keep][:-20]:
             del outs[k]
         self._write(self.state_path, json.dumps(st, ensure_ascii=False, sort_keys=True).encode())
+
+    def discard_tmp(self, seq: int) -> None:
+        """清掉写失败留下的 {seq}.json.tmp / state.json.tmp（磁盘满时不留半截文件占空间）。"""
+        for name in (f"{seq}.json.tmp", "state.json.tmp"):
+            try:
+                (self.dir / name).unlink(missing_ok=True)
+            except OSError:
+                log.warning("清理 %s 失败", name)
 
     def write_seq(self, seq: int, text: str) -> None:
         self._write(self.dir / f"{seq}.json", text.encode())
@@ -389,6 +406,18 @@ def hw_serial() -> str:
 
 
 # ---------------------------------------------------------------- 处理
+def stall_limit(site) -> float | None:
+    """新配置的「采集全停」阈值。没有轮询设备（纯 LoRa / devices: []）→ None，不判；
+    否则 max(STALL_S, 3 × 新配置最长轮询间隔)，低频轮询不会被误判（Codex / Fable 第 1 轮必修）。"""
+    ivs = []
+    for d in (site.devices if site is not None else []):
+        cls = DRIVERS.get((site.buses.get(d.bus) or {}).get("driver") or "")
+        if cls is None or issubclass(cls, PushDriver):
+            continue
+        ivs += [float(pl.interval_s) if pl else float(d.template.interval_s or 1) for pl in (d.template.polls or [None])]
+    return max(STALL_S, 3 * max(ivs)) if ivs else None
+
+
 class Applier:
     """单线程使用（配置线程）。handle() 返回 (要发的回执列表, 是否需要重启切换)。"""
 
@@ -467,7 +496,11 @@ class Applier:
         def reject(reason: str, checks=None):
             st["watermark"] = seq
             st["outcomes"][str(seq)] = {"sha256": p["sha256"], "status": "rejected", "reason": reason[:500]}
-            self.store.save_state(st)
+            try:   # 同盘写满时 state.json 也写不进去：拒收回执照发（内存里已记水位，重启后同包再来也只会再拒）
+                self.store.save_state(st)
+            except Exception:   # noqa: BLE001
+                log.exception("配置 seq=%s 拒收状态落盘失败", seq)
+            self.store.discard_tmp(seq)
             log.warning("配置 seq=%s 拒收：%s", seq, reason)
             return [self.ack(seq, ver, "rejected", reason, checks)], False
 
@@ -521,7 +554,9 @@ class Applier:
             r, n = self.watch.cumulative()
             if r is not None and n >= WATCH_MIN_N and r < w["baseline"] / 2:
                 return self.rollback(f"GOOD 比例 {r:.2f} 低于切换前 {w['baseline']:.2f} 的一半")
-        if w.get("baseline") is not None and self.watch and w["elapsed_s"] >= WATCH_MIN_S and self.watch.idle_s() >= STALL_S:
+        stall = stall_limit(self.site)
+        if (w.get("baseline") is not None and self.watch and stall is not None and w["elapsed_s"] >= WATCH_MIN_S
+                and self.watch.idle_s() >= stall):
             return self.rollback(f"观察窗内采集全停（{int(self.watch.idle_s())} 秒没有轮询读数）")
         if w["elapsed_s"] >= WATCH_S:
             st["watch"] = None

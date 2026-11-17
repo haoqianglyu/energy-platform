@@ -215,5 +215,7 @@ def check_config(c: dict, identity: dict) -> list[str]:
 def endpoint(bus: dict) -> str:
     """物理端点：串口按设备路径，其余按 host:port。试读按它取锁，总线改名 / 换口也锁得住同一条物理总线。"""
     if bus.get("driver") == "modbus_rtu" and bus.get("link", "serial") == "serial":
-        return f"serial:{os.path.realpath(str(bus.get('port')))}"   # udev 别名 /dev/rs485-a 和 /dev/ttyUSB0 归一
+        # udev 别名 /dev/rs485-a 和 /dev/ttyUSB0 归一。只在网关本机有效：云端预检没有网关的 /dev，realpath 原样返回，
+        # 别名和真名指向同一口在云端查不出来，由网关收包校验兜底
+        return f"serial:{os.path.realpath(str(bus.get('port')))}"
     return f"net:{bus.get('host')}:{bus.get('port')}"
