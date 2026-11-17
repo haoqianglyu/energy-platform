@@ -9715,7 +9715,7 @@
             "description": "网关不存在"
           },
           "409": {
-            "description": "已经停用"
+            "description": "已经停用，或 MQTT_DB_AUTH 未开启（not_enabled）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
