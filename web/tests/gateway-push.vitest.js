@@ -211,8 +211,24 @@ describe('RegisterGatewayDialog', () => {
     expect(w.vm.$.setupState.assetOpts.map((o) => o.label)).toEqual(['KD-GW-1'])
     await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
-    expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: '1 号网关' }])
+    expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: '1 号网关', config_source: 'yaml' }])
+    expect(body().querySelector('[data-testid="gw-reg-src-db"]').disabled).toBe(true)
     expect(w.emitted('created')[0][0].id).toBe('gw-abc123')
+    w.unmount()
+  })
+  test('CONFIG_PUSH 开：默认平台管理（db），可改选本机 YAML', async () => {
+    api.assets = async (p) => ({ items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] })
+    const calls = []
+    api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
+    const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true, stations: [{ id: 3, name: '2 号站', code: 'st-2' }] }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    const st = w.vm.$.setupState
+    expect(st.f.config_source).toBe('db')
+    st.f.station_id = '3'; st.f.asset_id = '5'; st.f.name = 'A'; await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    st.f.config_source = 'yaml'; await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    expect(calls.map((c) => c.config_source)).toEqual(['db', 'yaml'])
     w.unmount()
   })
 })

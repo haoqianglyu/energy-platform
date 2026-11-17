@@ -89,6 +89,22 @@ class DevcfgPureTest(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("a、b", errs[0])
 
+    def test_point_intervals(self):
+        """测点预期周期 = 所在 poll 的周期（不小于网关周期），测点显式 / 实例覆盖优先；与 pointmap.Device.interval 同口径。"""
+        c = {"polls": [{"fc": 3, "start": 0, "count": 4, "interval_s": 5}, {"fc": 3, "start": 100, "count": 2, "interval_s": 60},
+                       {"fc": 3, "start": 200, "count": 2}],
+             "points": [{"key": "p", "addr": 0, "type": "float32"}, {"key": "i", "addr": 2, "type": "float32"},
+                        {"key": "e", "addr": 100, "type": "float32"}, {"key": "x", "addr": 200, "type": "float32"}]}
+        self.assertEqual(siteconf.point_intervals(c), {"p": 5, "i": 5, "e": 60, "x": 1})
+        self.assertEqual(siteconf.point_intervals(c, 10), {"p": 10, "i": 10, "e": 60, "x": 10})   # 网关周期 10 s：不会更快
+        c90 = {**c, "polls": [*c["polls"][:1], {"fc": 3, "start": 100, "count": 2, "interval_s": 90}, c["polls"][2]]}
+        self.assertEqual(siteconf.point_intervals(c90, 60)["e"], 120)   # 与 collector 同：round(90 / 60) = 2 拍
+        ov = siteconf.apply_overrides(c, {"points": {"p": {"interval_s": 30}}})
+        self.assertEqual(siteconf.point_intervals(ov)["p"], 30)
+        self.assertEqual(siteconf.point_intervals({"points": [{"key": "a"}], "transport": "miot", "interval_s": 2.5}), {"a": 2})   # 同 collector：round(2.5) = 2 拍
+        self.assertEqual(siteconf.point_intervals(None), {})
+        self.assertEqual(siteconf.point_intervals({"points": [{"key": "a", "addr": 0}], "polls": []}), {})   # 解析不了 → 不改
+
     def test_apply_overrides(self):
         c = {"points": [{"key": "p", "scale": 1}, {"key": "q"}]}
         out = siteconf.apply_overrides(c, {"points": {"p": {"scale": 2, "interval_s": 5}, "q": {"disabled": True}}, "params": {"ct": 50}})
@@ -248,6 +264,19 @@ class DevcfgDbTest(unittest.TestCase):
                      json={**base, "asset_id": a1, "code": f"m1-{self.tag}", "conn": {"unit_id": 1}})
         self.assertEqual(r.status_code, 201, r.text)
         did = r.json()["id"]
+        # 预建测点的预期周期按点表 poll 周期写（不是缺省 1 s），型号文字按 model_id 写
+        content = self.su.execute("SELECT p.content FROM model_profile p JOIN device d ON d.profile_id = p.id WHERE d.id = %s", (did,)).fetchone()[0]
+        want = siteconf.point_intervals(content)
+        got = dict(self.su.execute("SELECT key, expected_interval_s FROM point WHERE device_id = %s", (did,)).fetchall())
+        self.assertEqual(got, {k: want[k] for k in got})
+        self.assertGreater(max(got.values()), 1)
+        model, model_no = self.su.execute("SELECT d.model, m.model_no FROM device d JOIN device_model m ON m.id = d.model_id "
+                                          "WHERE d.id = %s", (did,)).fetchone()
+        self.assertEqual((model, bool(model_no)), (model_no, True))
+        self.su.execute("UPDATE point SET expected_interval_s = 1 WHERE device_id = %s", (did,))
+        with self.pool.connection() as c:   # 回填幂等：第二次 0 行
+            self.assertEqual(siteconf.sync_point_intervals(c, did), len(got))
+            self.assertEqual(siteconf.sync_point_intervals(c, did), 0)
         # 同一台设备配进两个项目 / 两个位号 → 409
         r = self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices",
                      json={**base, "asset_id": a1, "code": f"m9-{self.tag}", "conn": {"unit_id": 9}})

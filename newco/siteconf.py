@@ -6,12 +6,14 @@ profiles 是溯源字段（参与哈希，不参与等价性比对）。网关�
 用法：
   python -m newco.siteconf import-site [--publish-missing] [config/site-*.yaml ...]   导入 buses / devices（幂等）
   python -m newco.siteconf check-site  [config/site-*.yaml ...]                       库拼包 vs load_site()，差异为零才退出 0
+  python -m newco.siteconf sync-intervals                                             按点表回填平台配入设备的测点预期周期（幂等）
 """
 from __future__ import annotations
 
 import copy
 import hashlib
 import json
+import math
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -143,6 +145,42 @@ def apply_overrides(content: dict, ov: dict) -> dict:
         new_pts.append(p)
     out["points"] = new_pts
     return out
+
+
+def point_intervals(content: dict | None, base_s: float | None = 1) -> dict[str, int]:
+    """点表内容（已套实例覆盖）→ {测点 key: 预期周期秒}。与网关同口径：pointmap.Device.interval（测点显式 expected_interval_s
+    > 所在 poll 的 interval_s > 模板 interval_s）；poll / 模板周期再按 collector 的拍量化：max(1, round(周期 / 网关 poll_interval_s)) × 网关周期
+    （poll 缺省 = 网关周期）；测点显式值不小于网关周期。
+    point.expected_interval_s 是整数列，向上取整、至少 1。点表解析不了返回空（不改库）。"""
+    if not content or not content.get("points"):
+        return {}
+    try:
+        t = pointmap._load_templates({"templates": {"_": content}})["_"]
+    except (KeyError, ValueError, TypeError):
+        return {}
+    dev = pointmap.Device(id="_", bus="", unit_id=0, template=t)
+    base = float(base_s or 1)
+    def eff(p) -> float:
+        iv = dev.interval(p)
+        return max(iv, base) if p.expected_interval_s else max(1, round(iv / base)) * base
+    return {k: max(1, math.ceil(eff(p) - 1e-9)) for k, p in t.points.items()}
+
+
+def sync_point_intervals(c, device_id: int | None = None) -> int:
+    """平台配入（managed_by = db）设备的测点按点表写 expected_interval_s（幂等，只改不一致的行）；返回改动行数。
+    YAML 设备的周期仍由 90-generic.sql 维护（同一口径，见 point_intervals）。"""
+    rows = c.execute("SELECT d.id, d.overrides, p.content, g.site_params FROM device d JOIN model_profile p ON p.id = d.profile_id "
+                     "LEFT JOIN gateway g ON g.id = d.gateway_id WHERE d.managed_by = 'db' AND (%s::bigint IS NULL OR d.id = %s::bigint)",
+                     (device_id, device_id)).fetchall()
+    n = 0
+    for did, ov, content, sp in rows:
+        base = ((sp or {}).get("gateway") or {}).get("poll_interval_s")
+        ivs = point_intervals(apply_overrides(content or {}, ov or {}), base)
+        if ivs:
+            n += c.execute("UPDATE point p SET expected_interval_s = m.iv::int FROM jsonb_each_text(%s) AS m(key, iv) "
+                           "WHERE p.device_id = %s AND p.key = m.key AND p.expected_interval_s <> m.iv::int",
+                           (Jsonb(ivs), did)).rowcount
+    return n
 
 
 def pack_version(pack: dict) -> str:
@@ -391,9 +429,13 @@ def main(argv=None) -> int:
 
     from .registry import _dsn
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or argv[0] not in ("import-site", "check-site"):
+    if not argv or argv[0] not in ("import-site", "check-site", "sync-intervals"):
         print(__doc__)
         return 2
+    if argv[0] == "sync-intervals":
+        with psycopg.connect(_dsn(), autocommit=True) as c, c.transaction():
+            print(f"sync-intervals: 改了 {sync_point_intervals(c)} 个测点")
+        return 0
     cmd, rest = argv[0], argv[1:]
     pub = "--publish-missing" in rest
     files = site_files([a for a in rest if not a.startswith("--")])

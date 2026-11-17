@@ -128,10 +128,12 @@ class GatewayOut(BaseModel):
 
 
 class RegisterBody(BaseModel):
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"station_id": 3, "asset_id": 57, "name": "1 号站房网关"}]})
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"station_id": 3, "asset_id": 57, "name": "1 号站房网关", "config_source": "db"}]})
     station_id: int = _F("项目（站）id")
     asset_id: int = _F("设备库里的网关资产 id：类别 edge_gateway，在库或已分配给该项目的代理商")
     name: str = _F("名称", min_length=1, max_length=60)
+    config_source: Literal["db", "yaml"] | None = _F("采集配置来源：db = 平台管理（要 CONFIG_PUSH=1，否则 409 not_enabled）；"
+                                                     "yaml = 本机 YAML；缺省 yaml", default=None)
 
 
 class ConfigSourceBody(BaseModel):
@@ -205,11 +207,11 @@ def _new_id(c) -> str:
 
 @router.post("/api/admin/gateways", status_code=201, tags=[T.DEVICES], response_model=GatewayOut,
              response_model_exclude_unset=True, summary="登记网关",
-             responses=_errs((404, "项目或资产不存在"), (409, "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，或已绑定别的网关")),
+             responses=_errs((404, "项目或资产不存在"), (409, "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，或选了 db 但 CONFIG_PUSH=0（not_enabled）")),
              openapi_extra=_doc(True))
 def gateway_register(body: RegisterBody, request: Request):
     """登记一台网关：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，生成编号 gw-<6 位>，
-    状态 pending（还没有 MQTT 账号）、配置来源 yaml。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。"""
+    状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。"""
     with A.pool.connection() as c:
         with c.transaction():
             P = authz.principal(c, request)
@@ -228,10 +230,13 @@ def gateway_register(body: RegisterBody, request: Request):
                 raise ApiError(409, "只有在库或已分配的资产能登记成网关", "state_changed")
             if st[2] is None or (a[1] == "allocated" and a[2] != st[2]):
                 raise ApiError(409, "资产已分配给别的代理商，和项目的代理商不一致", "state_changed")
+            src = body.config_source or "yaml"
+            if src == "db" and os.environ.get("CONFIG_PUSH", "0") != "1":
+                raise ApiError(409, "配置下发未开启（CONFIG_PUSH=0），只能登记为本机 YAML", "not_enabled")
             gid = _new_id(c)
             try:
                 c.execute("INSERT INTO gateway (id, tenant_id, station_id, name, asset_id, status, config_source) "
-                          "VALUES (%s, %s, %s, %s, %s, 'pending', 'yaml')", (gid, st[1], st[0], body.name.strip(), a[0]))
+                          "VALUES (%s, %s, %s, %s, %s, 'pending', %s)", (gid, st[1], st[0], body.name.strip(), a[0], src))
                 if a[1] == "in_stock":   # 状态机：在库 → 已分配（项目的代理商）→ 已安装
                     c.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (st[2], a[0]))
                     c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, detail) "
@@ -245,7 +250,7 @@ def gateway_register(body: RegisterBody, request: Request):
                 raise ApiError(409, f"资产已绑定别的网关（{e.diag.constraint_name}）", "already_exists") from None
             except pg_errors.CheckViolation as e:
                 raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
-            audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip()},
+            audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip(), "config_source": src},
                   station_id=st[0], agent_id=st[2], tenant_id=st[1], principal=P)
             out = _get(c, sc, gid, P=P)
     return out

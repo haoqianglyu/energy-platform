@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-17 · 四个小修（fix/small-four）
+
+- `POST /api/admin/gateways`（登记网关）请求体新增可选字段 `config_source`（`db` / `yaml`，缺省 `yaml`，与原行为一致）；选 `db` 但服务端 `CONFIG_PUSH=0` 时 409 `not_enabled`。审计 `gateway.register` 的 detail 带 `config_source`。
+- `GET /api/admin/gateways`（网关列表）响应新增 `config_push`（服务端是否开启配置下发），登记表单据此决定能否选「平台管理（db）」。
+- 平台配入的设备：测点 `expected_interval_s` 按点表 poll 的实际周期写（不小于网关 `poll_interval_s`），不再一律 1 s；`device.model` 按型号写入，台账列表「型号」在文字为空时按 `model_id` 取型号编号（迁移 `99z`）。无不兼容变更。
+
 ## 2026-11-17 · 网关交付加固（PR #44）
 
 - 网关对象新增只读字段 `first_seen_at`（首次上线时间）、`first_seen_ip`（首次来源 IP）、`last_ip`（最近来源 IP）、`last_ip_at`（最近 IP 时间）；从没连过平台的网关为 `null`。来源 IP 由 configd 解析 mosquitto 连接日志写入（迁移 `99y`，函数 `record_gateway_ip`）。
