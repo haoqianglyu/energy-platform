@@ -13940,6 +13940,8 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 4102444800000,
+                  "minimum": 0,
                   "type": "integer"
                 },
                 {
@@ -14196,12 +14198,12 @@
         "operationId": "series",
         "parameters": [
           {
-            "description": "逗号分隔的 device:key",
+            "description": "逗号分隔的 device:key，也可用站级虚拟点 site:*",
             "in": "query",
             "name": "points",
             "required": true,
             "schema": {
-              "description": "逗号分隔的 device:key",
+              "description": "逗号分隔的 device:key，也可用站级虚拟点 site:*",
               "title": "Points",
               "type": "string"
             }
@@ -14216,6 +14218,26 @@
               "minimum": 1,
               "title": "Minutes",
               "type": "integer"
+            }
+          },
+          {
+            "description": "只返回该毫秒时间戳之后的样本（增量刷新）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 4102444800000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "只返回该毫秒时间戳之后的样本（增量刷新）",
+              "title": "Since"
             }
           },
           {

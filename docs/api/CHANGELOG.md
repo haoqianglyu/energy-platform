@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-16 · 看板轮询优化
+
+- `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。`since` 在两个接口上都加了范围校验（0 ≤ since ≤ 2100-01-01 毫秒），越界返回 422（以前负数照常、超大值 500）。无其他不兼容变更。
+
 ## 2026-11-16 · 二期第 9 段：ingest 准入控制
 
 - 迁移 `99v-ingest-reject.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `ingest_reject`，唯一键 (gateway_id, device_code, point_key, reason)，count 累加；ingest 加 `ingest_reject` 读写、`device_asset` 只读，api 只读。

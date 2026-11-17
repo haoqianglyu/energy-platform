@@ -6,7 +6,8 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { getSeries, getHistory, POINT } from '../api/client.js'
+import { getSeries, getSeriesBatch, getHistory, POINT } from '../api/client.js'
+import { createPoller } from '../lib/usePolling.js'
 import RangePicker from './RangePicker.vue'
 import { MINUTES, RANGE_MS, bucketText, axisLabel } from '../ranges.js'
 import { cst } from '../monitor.js'
@@ -28,7 +29,7 @@ const hist = ref(null)          // 历史模式：{ start_ms, end_ms, bucket_s }
 const bucketS = ref(2)
 const elP = ref(null)
 const elW = ref(null)
-let cP = null, cW = null, ro = null, timer = null, gen = 0
+let cP = null, cW = null, ro = null, gen = 0
 let dataP = [], dataW = []
 
 const tank = computed(() => overview.value?.tank)
@@ -179,8 +180,11 @@ async function loadAll() {
   if (!minutes.value) {   // 7 天 / 30 天 / 自定义：历史接口（预聚合）
     const r = rng.value
     const q = r.key === 'custom' ? { start: r.start, end: r.end } : { range: r.key }
-    const h = await getHistory(s, [POINT.tank, POINT.totalPower], q).catch(() => null)
+    let h = null, err = null
+    try { h = await getHistory(s, [POINT.tank, POINT.totalPower], q) } catch (e) { err = e }
     if (my !== gen) return
+    // 失败：已有曲线就保留不动、抛给 poller 退避；还没画过才用空窗口画坐标轴
+    if (err && (dataP.length || dataW.length)) throw err
     hist.value = h ? { start_ms: h.start_ms, end_ms: h.end_ms } : { start_ms: Date.now() - (RANGE_MS[r.key] || 86400e3), end_ms: Date.now() }
     bucketS.value = h?.bucket_s || 0
     const xy = (sr) => (sr?.data || []).map((d) => [d[0], d[1]])
@@ -188,15 +192,19 @@ async function loadAll() {
     dataW = xy(h?.series?.[1])
     markEmpty()
     renderFull()
+    if (err) throw err
     return
   }
   hist.value = null
-  const [p, w] = await Promise.all([getSeries(POINT.tank, minutes.value, null, s).catch(() => null),
-    getSeries(POINT.totalPower, minutes.value, null, s).catch(() => null)])
+  // 404 = 本站没有这个测点 → 空曲线；其他失败（任一条）整次作废：保留已有曲线、不更新 lastFetch，抛给 poller 退避，
+  // 恢复后再整段重拉（不能只覆盖成功的那条：失败那条之后按 since 只会从当前往后长，历史补不回来）
+  const one = (pt) => getSeries(pt, minutes.value, null, s).catch((e) => { if (e?.status === 404) return null; throw e })
+  const [p, w] = await Promise.all([one(POINT.tank), one(POINT.totalPower)])
   if (my !== gen) return
   bucketS.value = p?.interval_s || w?.interval_s || (minutes.value <= 10 ? 1 : minutes.value <= 60 ? 2 : 60)
   dataP = toXY(p)
   dataW = toXY(w)
+  lastFetch = Date.now()
   markEmpty()
   renderFull()
 }
@@ -210,19 +218,25 @@ function trim(arr, from) {
 }
 
 let histTick = 0
+let lastFetch = 0   // 上次成功取到实时曲线的时间：隐藏 / 退避久了增量窗口（2 min）补不齐，改整段重拉
+let alive = true
 async function append() {
   if (!minutes.value) {   // 历史模式：7 / 30 天每 60 s 整段刷新一次；自定义不刷新
-    if (rng.value.key !== 'custom' && ++histTick % 30 === 0) return loadAll()
+    if (rng.value.key !== 'custom' && ++histTick % 12 === 0) return loadAll()   // 5 s × 12
     return
   }
   if (!dataP.length && !dataW.length) return loadAll() // 首次加载失败（后端暂不可用）→ 重新整段加载
+  if (Date.now() - lastFetch > 90e3) return loadAll()   // 页面隐藏 / 退避超过 90 s：2 min 增量会留缺口（codex / fable 审查）
   const my = gen
   const lastP = dataP.at(-1)?.[0] ?? null
   const lastW = dataW.at(-1)?.[0] ?? null
   const s = sid()
-  const [p, w] = await Promise.all([getSeries(POINT.tank, 2, lastP, s).catch(() => null),
-    getSeries(POINT.totalPower, 2, lastW, s).catch(() => null)])
+  // 两条一次请求（批量接口）；since 取两条里较早的末点，多回来的按时间戳去重。失败抛出 → poller 退避
+  const since = lastP == null ? lastW : lastW == null ? lastP : Math.min(lastP, lastW)
+  const r = await getSeriesBatch([POINT.tank, POINT.totalPower], 2, since, s)
   if (my !== gen) return
+  lastFetch = Date.now()
+  const p = r.series?.[POINT.tank], w = r.series?.[POINT.totalPower]
   // 后端若忽略 since，这里按时间戳去重
   for (const d of toXY(p)) if (lastP == null || d[0] > lastP) dataP.push(d)
   for (const d of toXY(w)) if (lastW == null || d[0] > lastW) dataW.push(d)
@@ -232,6 +246,9 @@ async function append() {
   markEmpty()
   renderData()
 }
+
+// 5 s 增量刷新（实时范围）/ 历史范围 60 s 整段刷新：页面隐藏暂停、出错退避、不叠发
+const poller = createPoller(append, { interval: 5000, immediate: false, onError: (e) => console.warn('[trend]', e.message) })
 
 let wasNarrow = null
 onMounted(async () => {
@@ -246,15 +263,16 @@ onMounted(async () => {
   })
   ro.observe(elP.value)
   await loadAll().catch((e) => console.warn('[trend]', e.message))
-  timer = setInterval(() => append().catch((e) => console.warn('[trend]', e.message)), 2000)
+  if (alive) poller.start()   // await 期间已卸载就不启动
 })
 onBeforeUnmount(() => {
   gen++ // 让未返回的请求作废
-  clearInterval(timer)
+  alive = false
+  poller.stop()
   ro?.disconnect()
   cP?.dispose(); cW?.dispose(); cP = cW = null
 })
-watch(rng, () => { gen++; dataP = []; dataW = []; loadAll().catch((e) => console.warn('[trend]', e.message)) }, { deep: true })
+watch(rng, () => { gen++; dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) }, { deep: true })
 // 切站：清空曲线，整段重拉
 watch(stationId, () => { dataP = []; dataW = []; markEmpty(); renderFull(); loadAll().catch((e) => console.warn('[trend]', e.message)) })
 watch(theme, () => nextTick(renderFull))

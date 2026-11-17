@@ -2,13 +2,14 @@
 // 实时监控：本站按设备分组的测点最新值 + 数据质量（正常 / 超时 / 断线 / 未接入）+ 越限 + 工况摘要。
 // 设计稿 design/monitoring/realtime.html，Fable 审稿修订 v2（质量和越限分开；工况层在最前；异常设备排前；断线显示最后值 + 时间）。
 // 2 s 轮询 /api/realtime；点「详情」复用总览工艺图的设备侧栏（TwinSidebar），没有对应孪生设备时跳历史曲线。
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { stationId, stations } from '../store.js'
 import { getRealtime } from '../api/client.js'
 import { hms } from '../format.js'
 import { Q, fmtNum, fmtPoint, fmtAge, filterDevices } from '../monitor.js'
 import { useTwin } from '../twin/useTwin.js'
+import { usePolling } from '@/lib/usePolling.js'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
 import { cn } from '@/lib/utils'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
@@ -24,22 +25,23 @@ const type = ref('all')
 const abnormal = ref(false)
 const view = ref('cards')
 const expanded = ref(new Set())
-let timer = null, busy = false, gen = 0
+let gen = 0
 
 async function load() {
-  if (busy || stationId.value == null || document.hidden) return
-  busy = true
+  if (stationId.value == null) return
   const my = gen, sid = stationId.value
   try {
     const r = await getRealtime(sid)
     if (my === gen) { data.value = r; err.value = ''; lastOk.value = Date.now() }
   } catch (e) {
     if (my === gen) err.value = e.message || '连接中断'
-  } finally { busy = false }
+    throw e   // 交给 poller 退避
+  }
 }
-watch(stationId, () => { gen++; data.value = null; busy = false; expanded.value = new Set(); load() })
-onMounted(() => { load(); timer = setInterval(load, 2000) })
-onBeforeUnmount(() => { clearInterval(timer); gen++ })
+// 2 s 轮询：页面隐藏暂停、出错退避、不叠发（lib/usePolling）
+const poll = usePolling(load, { interval: 2000, onError() {} })
+watch(stationId, () => { gen++; data.value = null; expanded.value = new Set(); poll.refresh() })
+onBeforeUnmount(() => { gen++ })
 
 const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)

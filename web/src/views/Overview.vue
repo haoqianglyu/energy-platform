@@ -136,7 +136,7 @@ const live = computed(() => {
   if (!x) return { dot: 'bg-muted-foreground', text: '连接中' }
   if (pending.value) return { dot: 'border border-muted-foreground bg-transparent', text: '等待接入' }
   if (x.gateway?.online === false) return { dot: 'bg-destructive', text: `网关离线 · 数据截至 ${x.gateway.last_seen ? hms(x.gateway.last_seen) : '—'}` }
-  return { dot: 'bg-success', text: `实时 · 1 s 刷新 · ${hms(x.ts || now.value)}` }
+  return { dot: 'bg-success', text: `实时 · 5 s 刷新 · ${hms(x.ts || now.value)}` }
 })
 // 时间范围（页头）：驱动曲线卡。空压站 → TrendPair（近 1 h / 24 h / 昨天 / 7 天，卡内还可选 10 min / 30 天 / 自定义）；场景站 → SceneTrends（24 h / 7 天）
 const trendRange = ref({ key: '1h' })

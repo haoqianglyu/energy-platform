@@ -405,15 +405,24 @@ def points(st: StationDep):
     return [{"id": r[0], "device": r[1], "key": r[2], "unit": r[3], "name": r[4], "status": r[5]} for r in rows]
 
 
+SINCE_MAX = 4102444800000   # 2100-01-01（毫秒）：防超出 bigint 报 500
+
+
 @app.get("/api/series", tags=[T.STATIONS])
-def series(st: StationDep, points: str = Query(..., description="逗号分隔的 device:key"),
-           minutes: int = Query(10, ge=1, le=60)):
+def series(st: StationDep, points: str = Query(..., description="逗号分隔的 device:key，也可用站级虚拟点 site:*"),
+           minutes: int = Query(10, ge=1, le=60),
+           since: int | None = Query(None, ge=0, le=SINCE_MAX, description="只返回该毫秒时间戳之后的样本（增量刷新）")):
     wanted = [p.strip() for p in points.split(",") if p.strip()]
     if not wanted or len(wanted) > 10:
         raise ApiError(400, "1-10 points", code="too_many_points")
     out = {}
     with pool.connection() as c:
         for w in wanted:
+            if w in SITE_POINTS or w in SITE_ALIASES:
+                # 站级虚拟点：和单点 /api/points/{id}/series 同一套口径（求和 / 全 GOOD 才给值、time_bucket）
+                r = _point_series(c, st, w, minutes, since)
+                out[w] = {"unit": None, "data": []} if r is None else {"unit": r["unit"], "data": r["data"]}
+                continue
             dev, _, key = w.partition(":")
             row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s",
                             (st["tenant_id"], st["code"], dev, key)).fetchone()
@@ -422,8 +431,9 @@ def series(st: StationDep, points: str = Query(..., description="逗号分隔的
                 continue
             data = c.execute(
                 "SELECT (extract(epoch FROM time) * 1000)::bigint, value, quality FROM telemetry "
-                "WHERE point_id=%s AND time > now() - make_interval(mins => %s) ORDER BY time",
-                (row[0], minutes)).fetchall()
+                "WHERE point_id=%s AND time > now() - make_interval(mins => %s)"
+                " AND (%s::bigint IS NULL OR time > to_timestamp(%s::bigint / 1000.0)) ORDER BY time",
+                (row[0], minutes, since, since)).fetchall()
             out[w] = {"unit": row[3], "data": [list(d) for d in data]}
     return {"minutes": minutes, "station_id": st["id"], "series": out}
 
@@ -472,43 +482,52 @@ def _bucket_s(minutes: int) -> int:
 
 
 @app.get("/api/points/{point_id}/series", tags=[T.STATIONS])
-def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440), since: int | None = None):
+def point_series(st: StationDep, point_id: str, minutes: int = Query(60, ge=1, le=1440),
+                 since: int | None = Query(None, ge=0, le=SINCE_MAX)):
     with pool.connection() as c:
-        if point_id in SITE_POINTS:
-            key, unit = SITE_POINTS[point_id]
-            ids = _meter_points(c, st["id"], key)
+        r = _point_series(c, st, point_id, minutes, since)
+    if r is None:
+        raise HTTPException(404, f"unknown point {point_id}")
+    return r
+
+
+def _point_series(c, st, point_id: str, minutes: int, since: int | None) -> dict | None:
+    """单点曲线（含 site:* 虚拟点）；测点不存在返回 None。/api/points/{id}/series 和批量 /api/series 共用。"""
+    if point_id in SITE_POINTS:
+        key, unit = SITE_POINTS[point_id]
+        ids = _meter_points(c, st["id"], key)
+    else:
+        if point_id in SITE_ALIASES:
+            pid = _site_points(c, st["id"]).get(SITE_ALIASES[point_id])
+            row = None if pid is None else c.execute("SELECT id, '', key, unit FROM point WHERE id = %s", (pid,)).fetchone()
         else:
-            if point_id in SITE_ALIASES:
-                pid = _site_points(c, st["id"]).get(SITE_ALIASES[point_id])
-                row = None if pid is None else c.execute("SELECT id, '', key, unit FROM point WHERE id = %s", (pid,)).fetchone()
-            else:
-                dev, _, key = point_id.partition(":")
-                row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s",
-                                (st["tenant_id"], st["code"], dev, key)).fetchone()
-            if row is None:
-                raise HTTPException(404, f"unknown point {point_id}")
-            ids, unit = [row[0]], row[3]
-        bucket = _bucket_s(minutes)
-        if not ids:
-            return {"point_id": point_id, "unit": unit, "interval_s": bucket, "data": []}
-        # 内层：每个采样时刻一行；虚拟点要求所有分量都 GOOD 才给值、才算 GOOD（缺表时值为 null、UNCERTAIN，
-        # 不能把其余表的和画成「总功率下降」——审查 E14：以前 3 块表只到 1 块时 count=1 分支返回 GOOD）
-        # 外层：time_bucket 后只对 GOOD 样本求均值
-        data = c.execute(
-            "WITH s AS ("
-            "  SELECT time, CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s"
-            "                    THEN sum(value) FILTER (WHERE quality = 'GOOD') END AS v,"
-            "         CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s THEN 'GOOD'"
-            "              WHEN %(n)s = 1 THEN min(quality) ELSE 'UNCERTAIN' END AS q"
-            "  FROM telemetry WHERE point_id = ANY(%(ids)s)"
-            "    AND time > now() - make_interval(mins => %(m)s)"
-            "    AND (%(since)s::bigint IS NULL OR time > to_timestamp(%(since)s::bigint / 1000.0))"
-            "  GROUP BY time) "
-            "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), time)) * 1000)::bigint AS t,"
-            "       avg(v) FILTER (WHERE q = 'GOOD'),"
-            "       CASE WHEN bool_or(q = 'GOOD') THEN 'GOOD' ELSE min(q) END "
-            "FROM s GROUP BY t ORDER BY t",
-            {"n": len(ids), "ids": ids, "m": minutes, "since": since, "b": bucket}).fetchall()
+            dev, _, key = point_id.partition(":")
+            row = c.execute(POINT_SQL + " AND d.code = %s AND p.key = %s",
+                            (st["tenant_id"], st["code"], dev, key)).fetchone()
+        if row is None:
+            return None
+        ids, unit = [row[0]], row[3]
+    bucket = _bucket_s(minutes)
+    if not ids:
+        return {"point_id": point_id, "unit": unit, "interval_s": bucket, "data": []}
+    # 内层：每个采样时刻一行；虚拟点要求所有分量都 GOOD 才给值、才算 GOOD（缺表时值为 null、UNCERTAIN，
+    # 不能把其余表的和画成「总功率下降」——审查 E14：以前 3 块表只到 1 块时 count=1 分支返回 GOOD）
+    # 外层：time_bucket 后只对 GOOD 样本求均值
+    data = c.execute(
+        "WITH s AS ("
+        "  SELECT time, CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s"
+        "                    THEN sum(value) FILTER (WHERE quality = 'GOOD') END AS v,"
+        "         CASE WHEN count(*) FILTER (WHERE quality = 'GOOD') = %(n)s THEN 'GOOD'"
+        "              WHEN %(n)s = 1 THEN min(quality) ELSE 'UNCERTAIN' END AS q"
+        "  FROM telemetry WHERE point_id = ANY(%(ids)s)"
+        "    AND time > now() - make_interval(mins => %(m)s)"
+        "    AND (%(since)s::bigint IS NULL OR time > to_timestamp(%(since)s::bigint / 1000.0))"
+        "  GROUP BY time) "
+        "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), time)) * 1000)::bigint AS t,"
+        "       avg(v) FILTER (WHERE q = 'GOOD'),"
+        "       CASE WHEN bool_or(q = 'GOOD') THEN 'GOOD' ELSE min(q) END "
+        "FROM s GROUP BY t ORDER BY t",
+        {"n": len(ids), "ids": ids, "m": minutes, "since": since, "b": bucket}).fetchall()
     return {"point_id": point_id, "unit": unit, "interval_s": bucket,
             "data": [[t, None if v is None else round(v, 4), q] for t, v, q in data]}
 

@@ -19,7 +19,7 @@ export function useServerList(opts) {
   const items = shallowRef([]), total = ref(null), totalCapped = ref(false), facets = ref(null)
   const loading = ref(false), loaded = ref(false), error = ref(null), nextCursor = ref(null)
   const selected = ref(new Set())
-  let cursors = [null], needFirst = true, ctrl = null, seq = 0, qTimer = null, pollTimer = null, lastQuery = null, muted = false
+  let cursors = [null], needFirst = true, ctrl = null, seq = 0, qTimer = null, pollTimer = null, onVis = null, lastQuery = null, muted = false
 
   const anchorSort = () => (anchorDir === 'desc' ? timeSort?.desc : timeSort?.asc)   // 跳到日期后的方向，按列表配置（规范 §3.4）
   const isTimeSort = (s) => !!timeSort && (s === timeSort.desc || s === timeSort.asc)
@@ -217,9 +217,16 @@ export function useServerList(opts) {
 
   // ---- 轮询：只在第一页、没有 anchor 时（第 8 条）----
   if (poll > 0) {
-    pollTimer = setInterval(() => { if (page.value === 1 && !anchor.value && !loading.value) load() }, poll)
+    // 页面隐藏不轮询，回前台立即刷新一次（看板轮询优化）
+    const due = () => page.value === 1 && !anchor.value && !loading.value
+    const hidden = () => typeof document !== 'undefined' && document.hidden   // 纯 Node 测试里没有 document
+    pollTimer = setInterval(() => { if (!hidden() && due()) load() }, poll)
+    if (typeof document !== 'undefined') {
+      onVis = () => { if (!hidden() && due()) load() }
+      document.addEventListener('visibilitychange', onVis)
+    }
   }
-  if (getCurrentScope()) onScopeDispose(() => { clearInterval(pollTimer); clearTimeout(qTimer); ctrl?.abort() })
+  if (getCurrentScope()) onScopeDispose(() => { clearInterval(pollTimer); clearTimeout(qTimer); ctrl?.abort(); if (onVis) document.removeEventListener('visibilitychange', onVis) })
 
   if (route) readUrl(route.query || {})
   const ready = load()
