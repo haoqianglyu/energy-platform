@@ -182,6 +182,8 @@ class TrialTest(Base):
     def test_driver_fields_and_transport_match(self):
         bad = (lambda c: c["buses"][0].update(link="sim"),
                lambda c: c["templates"]["meter"].update(transport="miot"),
+               lambda c: c["buses"].append({"id": "rs485-b", "driver": "modbus_rtu", "port": "/dev/ttyX"}) or
+               c["buses"].append({"id": "rs485-c", "driver": "modbus_rtu", "port": "/dev/ttyX"}),
                lambda c: c["buses"].append({"id": "lora", "driver": "lorawan_ug65", "port": "/dev/rs485-a"}))
         for mut in bad:
             c = pack()
@@ -285,6 +287,24 @@ class RollbackTest(Base):
             self.ap.recover()
         acks, restart = self.ap.tick()
         self.assertEqual((acks[0]["status"], restart), ("rolled_back", True))
+
+    def test_loop_stops_after_rollback(self):
+        import threading
+        self.apply_ok(5)
+        c = pack()
+        c["devices"][1]["unit_id"] = 3
+        self.ap.handle(self.msg(6, c))
+        rt = gwconfig.Runtime.__new__(gwconfig.Runtime)
+        rt.ap, rt.bus_lock = self.applier(), None
+        rt.ap.recover()
+        rt.ap.state["watch"]["restarts"] = 3
+        rt.inbox = __import__("queue").Queue()
+        rt.inbox.put(self.msg(7, pack(data_source="field")))
+        stop, conn, restarted = threading.Event(), threading.Event(), []
+        rt.loop(stop, conn, lambda a: False, lambda: restarted.append(1))
+        self.assertEqual(restarted, [1])
+        self.assertEqual(rt.inbox.qsize(), 1)                 # 回滚后没有继续处理 seq 7
+        self.assertEqual(rt.ap.state["pending_ack"]["status"], "rolled_back")
 
     def test_crash_loop_rolls_back_at_startup(self):
         self.apply_ok(5)

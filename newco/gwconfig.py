@@ -299,6 +299,14 @@ def check_config(c: dict, identity: dict) -> list[str]:
             if not errs:
                 errs += _bus_errs(b)
     drivers = {b.get("id"): b.get("driver") for b in c["buses"] if isinstance(b, dict)} if not errs else {}
+    if not errs:   # 串口独占打开：两条逻辑总线不能指向同一物理串口（第 3 轮审查）
+        ports: dict = {}
+        for b in c["buses"]:
+            if b["driver"] == "modbus_rtu" and b.get("link", "serial") == "serial":
+                ep = endpoint(b)
+                if ep in ports:
+                    errs.append(f"总线 {ports[ep]}、{b['id']} 指向同一串口")
+                ports[ep] = b["id"]
     for name, t in c["templates"].items():
         p = f"templates[{str(name)[:40]}]"
         if not _obj(errs, p, t, TEMPLATE, required=("points",)) or errs:
@@ -788,6 +796,12 @@ class Runtime:
                 if ap.state.get("pending_ack") and connected.is_set() and publish_ack(ap.state["pending_ack"]):
                     ap.ack_sent()
                 acks, need = ap.tick()
+                if need:   # 已回滚：磁盘回到旧版，本进程内存仍是坏版本 → 不再处理新包，立即重启
+                    for a in acks:
+                        if a is not ap.state.get("pending_ack"):
+                            publish_ack(a)
+                    restart()
+                    return
                 try:
                     msg = self.inbox.get(timeout=1)
                     a2, n2 = ap.handle(msg)
