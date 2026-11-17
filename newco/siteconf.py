@@ -254,7 +254,10 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
             "buses": [{**(params or {}), "id": code, "driver": drv} for code, drv, params in buses],
             "templates": templates, "profiles": profiles, "devices": devices}
     if not errs:   # 网关收包用的同一套结构校验（newco.cfgcheck）：云端先拦，不让网关拒收（第 13 段前置 2）
-        errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]
+        try:
+            errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]
+        except Exception as e:   # noqa: BLE001
+            errs.append(f"网关校验：结构错误：{type(e).__name__}")
     if not errs:
         try:
             site_from_pack(pack)

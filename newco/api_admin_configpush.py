@@ -161,7 +161,10 @@ def _preflight(c, sc, g, confirm: str):
 
 def _precheck(content) -> None:
     """下发 / 回滚前用网关同一套结构校验（newco.cfgcheck）再查一遍：旧版本可能是校验收紧前提交的，网关必拒收的不发。"""
-    errs = cfgcheck.check_config(content, (content or {}).get("gateway") or {}) if isinstance(content, dict) else ["config 必须是对象"]
+    try:
+        errs = cfgcheck.check_config(content, content.get("gateway") or {}) if isinstance(content, dict) else ["config 必须是对象"]
+    except Exception as e:   # noqa: BLE001  怪形状（不可哈希 id 等）也归成问题清单，和网关 build 的兜底一致
+        errs = [f"结构错误：{type(e).__name__}"]
     if errs:
         raise ApiError(422, [f"网关校验：{e}" for e in errs], "config_invalid")
 

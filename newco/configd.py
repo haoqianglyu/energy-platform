@@ -223,8 +223,8 @@ class Engine:
             topic = self._topic(gw)
             if topic is None:
                 continue
-            if not self._caps_ok(gw):   # 还没发过（queued）：不清保留消息；_finish 锁内按状态条件更新
-                self._finish(pid, gw, cid, "failed", CAPS_REASON, False)
+            if not self._caps_ok(gw):   # 信封已落库 = 可能已发出（丢 PUBACK / 发后崩溃）→ 清保留消息（_clear_pending 有代次保护）
+                self._finish(pid, gw, cid, "failed", CAPS_REASON, msg is not None)
                 continue
             if msg is None:
                 # 第一步：信封先单独提交。发布后、改状态前崩溃，重启重发的是库里这同一份字节（同序号同字节）
