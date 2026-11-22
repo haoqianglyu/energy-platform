@@ -24,7 +24,7 @@ class LabPointmapTest(unittest.TestCase):
         self.assertNotIn(0x2008, addrs.values())          # 保留地址不读
         self.assertEqual((t.word_order, t.byte_order), ("big", "big"))   # 默认 ABCD
         self.assertEqual([p.interval_s for p in t.polls], [1, 60])
-        self.assertEqual(DEV["meter-c1"].unit_id, 3)
+        self.assertEqual(DEV["meter-c1"].unit_id, 1)   # 真表地址 1（2026-11-22 实测）
 
     def test_byte_order_abcd_vs_cdab(self):
         t = DEV["meter-c1"].template
@@ -47,13 +47,15 @@ class LabPointmapTest(unittest.TestCase):
 
     def test_ai8_open_circuit(self):
         t = DEV["ai8-lab"].template
-        self.assertEqual(decode(t, t.points["p_tank"], [8])[1], BAD_OPEN)
-        self.assertEqual(DEV["ai8-lab"].unit_id, 1)
+        self.assertEqual(decode(t, t.points["p_outlet"], [8])[1], BAD_OPEN)   # CH1 = PT-1（调压阀后）
+        self.assertEqual(t.points["p_outlet"].addr, 0x0000)
+        self.assertNotIn("p_tank", t.points)                                  # CH2 未接线，不读不报
+        self.assertEqual(DEV["ai8-lab"].unit_id, 4)
 
     def test_intervals_and_keys(self):
         d = DEV["em300-1"]
-        self.assertEqual(d.interval(d.template.points["temp_c"]), 60)
-        self.assertEqual(DEV["uc100-1"].interval(DEV["uc100-1"].template.points["rh_pct"]), 30)
+        self.assertEqual(d.interval(d.template.points["temp_c"]), 120)     # 真机 EM300 / UC100 都是 2 min 一条
+        self.assertEqual(DEV["uc100-1"].interval(DEV["uc100-1"].template.points["rh_pct"]), 120)
         self.assertEqual(DEV["env-1"].interval(DEV["env-1"].template.points["temp_c"]), 10)
         self.assertEqual(DEV["meter-c1"].interval(DEV["meter-c1"].template.points["energy_imp_kwh"]), 60)
         self.assertEqual((stale_s(1), stale_s(10), stale_s(30), stale_s(60)), (60, 60, 90, 180))
@@ -124,6 +126,52 @@ class LoraTest(unittest.TestCase):
         rs = {r.k: r.v for r in self.drv.handle(self.up(DEV["uc100-1"], 5, {"modbus_chn_1": 523, "modbus_chn_2": 216,
                                                                              "modbus_chn_3": 1016}))}
         self.assertEqual((rs["rh_pct"], rs["temp_c"], rs["p_atm_kpa"]), (52.3, 21.6, 101.6))
+
+    # 11-22 树莓派 mosquitto_sub -t lab/lora/uplink 抓到的真实上行（UG65 → 本机 mosquitto）
+    REAL_EM300 = (b'{"applicationID":"2","applicationName":"newco-lab","cellularIP":"0.0.0.0","data":"A2fmAARoTw==",'
+                  b'"devEUI":"24e124136062a18f","deviceName":"em300-lab","fCnt":21,"fPort":85,'
+                  b'"gatewayTime":"2026-11-22T22:08:13+08:00","rxInfo":[{"altitude":0,"gpsEnable":false,"latitude":0,'
+                  b'"loRaSNR":0.8,"longitude":0,"mac":"c0ba1ffffe05b002","name":"Local Gateway","rssi":-39,'
+                  b'"time":"2026-11-22T14:08:13.624113Z"}],"time":"2026-11-22T14:08:13.624113Z","txInfo":{"adr":true,'
+                  b'"codeRate":"4/5","dataRate":{"bandwidth":125,"modulation":"LORA","spreadFactor":7},"frequency":473100000}}')
+    DECODED_ONLY = b'{"modbus_chn_1":316,"modbus_chn_2":231}'   # UG65 配了编解码器时只推解码对象（没有 devEUI）
+
+    def test_real_em300_uplink(self):
+        rs = {r.k: r for r in self.drv.handle(self.REAL_EM300)}
+        self.assertEqual({k: r.d for k, r in rs.items()}, dict.fromkeys(["temp_c", "rh_pct", "rssi_dbm", "snr_db"], "em300-1"))
+        self.assertEqual((rs["temp_c"].v, rs["rh_pct"].v, rs["rssi_dbm"].v, rs["snr_db"].v), (23.0, 39.5, -39, 0.8))
+        self.assertEqual(rs["temp_c"].time_source, "ns")
+        self.assertEqual(rs["temp_c"].ts_ns, drivers.parse_iso_ns("2026-11-22T14:08:13.624113Z"))
+        self.assertEqual(drivers.decode_em300_tlv(base64.b64decode("A2flAARoUA==")), {"temperature": 22.9, "humidity": 40.0})
+        self.assertEqual(drivers.decode_em300_tlv(bytes.fromhex("017564036708010468a0")),
+                         {"battery": 100, "temperature": 26.4, "humidity": 80.0})
+
+    def test_decoded_only_without_eui_ignored(self):
+        with self.assertLogs("drivers", level="DEBUG") as cm:
+            self.assertIsNone(self.drv.handle(self.DECODED_ONLY))
+        self.assertIn("without devEUI", cm.output[0])
+        self.assertEqual((self.drv.stats["no_eui"], self.drv.stats["bad"], self.drv.stats["rx"]), (1, 0, 0))
+
+    # 11-22 22:16:32 UC100 编解码器改 None 后的真实原始上行（同时刻 TE-2 约 31.x % / 23.x ℃）
+    REAL_UC100 = (b'{"applicationID":"2","applicationName":"newco-lab","data":"+XMAAzYB+XMBg+cA","devEUI":"24e124621064a3ed",'
+                  b'"deviceName":"uc100-lab","fCnt":10,"fPort":85,"rxInfo":[{"loRaSNR":13.5,"rssi":-37,"mac":"c0ba1ffffe05b002"}],'
+                  b'"txInfo":{"dataRate":{"spreadFactor":7},"frequency":473300000}}')
+
+    def test_real_uc100_uplink(self):
+        # f9 73 00 03 3601 → 通道 1 无符号 16 位 310；f9 73 01 83 e700 → 通道 2 有符号 16 位 231
+        self.assertEqual(drivers.decode_uc100_tlv(base64.b64decode("+XMAAzYB+XMBg+cA")), {"modbus_chn_1": 310, "modbus_chn_2": 231})
+        rs = {r.k: r for r in self.drv.handle(self.REAL_UC100)}
+        self.assertEqual({k: r.d for k, r in rs.items()}, dict.fromkeys(["rh_pct", "temp_c", "rssi_dbm", "snr_db"], "uc100-1"))
+        self.assertEqual((rs["rh_pct"].v, rs["temp_c"].v, rs["rssi_dbm"].v, rs["snr_db"].v), (31.0, 23.1, -37, 13.5))
+        self.assertEqual((rs["temp_c"].ts_ns, rs["temp_c"].time_source), (None, "gateway"))   # rxInfo 没带 time：网关收到时刻
+        self.assertEqual(drivers.decode_uc100_tlv(bytes.fromhex("f97302a3e7ff")), {"modbus_chn_3_reg_2": -25})   # 偏移 1、有符号
+
+    def test_uc100_raw_modbus_channels(self):
+        # 0xFF 0x19：chn_id(0 起) + size + data_def + 值（小端）；类型 2/3 int16，bit7 有符号
+        raw = bytes.fromhex("ff19000203" "3901" "ff19010283" "e7ff" "ff150002")
+        self.assertEqual(drivers.decode_uc100_tlv(raw), {"modbus_chn_1": 313, "modbus_chn_2": -25, "modbus_chn_1_alarm": "read_error"})
+        rs = {r.k: r.v for r in self.drv.handle(self.up(DEV["uc100-1"], 7, data=base64.b64encode(raw[:14]).decode()))}
+        self.assertEqual((rs["rh_pct"], rs["temp_c"], rs["rssi_dbm"]), (31.3, -2.5, -77))
 
     def test_dedupe_gap_rejoin(self):
         d = DEV["em300-1"]
@@ -223,7 +271,8 @@ class LabAlarmTest(unittest.TestCase):
     def test_station_override(self):
         from newco.diag_task import load_yaml, rules_for
         r = rules_for(load_yaml("alarm-rules.yaml"), "st-lab-01")
-        self.assertEqual((r["pressure_low"]["min_mpa"], r["pressure_low"]["point"]), (0.45, "ai8-lab:p_outlet"))
+        self.assertEqual((r["pressure_low"]["min_mpa"], r["pressure_low"]["point"], r["pressure_low"]["severity"]),
+                         (0.1, "ai8-lab:p_outlet", "warning"))   # 11-22：p_outlet 是调压后压力，停机为 0
         self.assertNotIn("band_wide", r)
         self.assertEqual(rules_for(load_yaml("alarm-rules.yaml"), "st-demo-01")["pressure_low"]["min_mpa"], 0.50)
 
@@ -249,30 +298,70 @@ class LabTwinTest(unittest.TestCase):
         lay, refs = self.layout()
         latest = {r: (1.0, "GOOD", 1.0, "active", 1) for r in refs}
         latest["meter-c1:p_total"] = (0.58, "GOOD", 0.5, "active", 1)
-        latest["ai8-lab:p_tank"] = (-0.38, "BAD_OPEN", 0.5, "active", 1)
-        latest["plug-c1:power_on"] = (0.0, "GOOD", 3.0, "active", 10)
+        latest["ai8-lab:p_outlet"] = (-0.38, "BAD_OPEN", 0.5, "active", 1)   # CH1 = PT-1（调压后）断线
+        latest["ai8-lab:p_tank"] = (None, None, None, "pending", 1)          # CH2 = PT-2 未接（待装三通）
+        latest.pop("plug-c1:power_on", None)                                 # 插座暂不接入，布局里不绑
         latest["em300-1:temp_c"] = (21.0, "GOOD", 100.0, "active", 60)    # 100 s 前：LoRa 60 s 周期，仍在线
         latest["em300-1:rssi_dbm"] = (-80, "GOOD", 100.0, "active", 60)
         latest["uc100-1:rssi_dbm"] = (-88, "GOOD", 400.0, "active", 30)   # 超过 90 s：离线
         live = twin.build_live(lay, latest, gateway_online=True, gateway_age_s=0.5, diag_1h=None, alarms=[])
         D = live["devices"]
         self.assertEqual(D["c1"]["state"], "RUN")
-        self.assertEqual((D["v1"]["state"], D["v1"]["label"]), ("FAULT", "变送器断线"))
+        self.assertEqual((D["m1"]["state"], D["m1"]["label"]), ("FAULT", "变送器断线"))
+        self.assertEqual((D["v1"]["state"], D["v1"]["label"]), ("OFFLINE", "未接（待装三通）"))
+        self.assertIsNone(next(v for v in D["v1"]["values"] if v["key"] == "p")["value"])   # 没有假值
         self.assertEqual(D["ai8"]["state"], "FAULT")
         ch1 = next(v for v in D["ai8"]["values"] if v["key"] == "ch1")
         self.assertLess(ch1["value"], 3.8)                     # 反算电流
-        self.assertEqual((D["pl"]["state"], D["pl"]["label"]), ("STOP", "断电"))
+        self.assertEqual(D["pl"]["state"], "NO_POINT")
         self.assertEqual(next(v for v in D["em"]["values"] if v["key"] == "temp_c")["value"], 21.0)
         self.assertEqual(D["lg"]["label"], "1/2 节点在线")
         self.assertEqual(D["pi"]["state"], "MEASURED")
         self.assertEqual(D["shelf"]["state"], "NO_POINT")
 
 
+class LoraStaleTest(unittest.TestCase):
+    """LoRa 在线只看上报周期类测点（预期周期 ≤ 模板 report_interval_s）；EM300 电量（86400 s，阈值 72 h）不参与，
+    它自己超时照常报「测点无数据」（PR #49 评审第 3 条及复审）。"""
+
+    def snap(self, rows):
+        from newco import diag_task
+        res = mock.MagicMock()
+        res.fetchall.return_value = rows
+        res.fetchone.return_value = None
+        c = mock.MagicMock()
+        c.execute.return_value = res
+        out = {"stale": {}}
+        diag_task.stale_snapshot(c, {"id": 2}, {"point_stale": {"max_age_s": 60}, "lora_offline": {}}, out)
+        return out
+
+    def row(self, key, iv, age):   # (dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname)
+        return ("em300-1", "LoRa 温湿度 EM300-TH", "em300_th", key, iv, age, "GOOD", 1.0, age, None, None)
+
+    def test_battery_25h_old_but_th_fresh_not_offline(self):
+        out = self.snap([self.row("battery_pct", 86400, 25 * 3600.0),   # 25 h < 72 h 阈值
+                         self.row("rh_pct", 120, 30.0), self.row("temp_c", 120, 30.0), self.row("rssi_dbm", 120, 30.0)])
+        self.assertNotIn("em300-1", out.get("lora_stale", {}))
+        self.assertEqual(out["stale"], {})
+
+    def test_battery_fresh_but_others_stale_is_offline(self):
+        # 整机断线：电量 1 h 前来过（在 72 h 阈值内），温湿度 / 信号全超时 → 必须报离线（复审漏报回归）
+        out = self.snap([self.row("battery_pct", 86400, 3600.0), self.row("rh_pct", 120, 400.0),
+                         self.row("temp_c", 120, 400.0), self.row("rssi_dbm", 120, 400.0)])
+        self.assertIn("em300-1", out["lora_stale"])
+        self.assertEqual(out["lora_stale"]["em300-1"]["thr"], 360)
+
+    def test_battery_over_72h_is_point_stale_not_offline(self):
+        out = self.snap([self.row("battery_pct", 86400, 73 * 3600.0), self.row("temp_c", 120, 30.0)])
+        self.assertNotIn("em300-1", out.get("lora_stale", {}))
+        self.assertEqual(out["stale"], {"em300-1": ["battery_pct"]})
+
+
 class StationsCfgTest(unittest.TestCase):
     def test_default_order_sim(self):
         from newco import api
         self.assertEqual(api.STATION_CFG["default"], "st-lab-01")
-        self.assertIn("st-lab-01", api.STATION_CFG["simulated"])    # site-lab.yaml data_source: simulated
+        self.assertNotIn("st-lab-01", api.STATION_CFG["simulated"])    # site-lab.yaml data_source: field（2026-11-22 切真机）
         codes = ["st-demo-02", "st-lab-01", "st-demo-01", "zz-new"]
         self.assertEqual(sorted(codes, key=lambda c: api.station_sort_key(c, 0))[0], "st-lab-01")
         self.assertEqual(sorted(codes, key=lambda c: api.station_sort_key(c, 0))[-1], "zz-new")

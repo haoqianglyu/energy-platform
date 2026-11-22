@@ -220,7 +220,9 @@ def write_registers(site, images: dict[int, list[int]], b: Bench, rng: random.Ra
         else:
             continue
         for key, v in vals.items():
-            p = t.points[key]
+            p = t.points.get(key)
+            if p is None:              # 模板里没启用的通道（如实验台 CH2 未接线）不写
+                continue
             regs = encode(t, p, v)
             img[p.addr:p.addr + len(regs)] = regs
         if t.name == "waveshare_ai8ch":   # 断线：电流 ≈ 0（模块读到的是 0–几 µA 的噪声）；其余通道没接 = 0

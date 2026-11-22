@@ -167,10 +167,10 @@ class BackfillTest(unittest.TestCase):
     def test_lab_bench(self):
         rows = self.run_site("config/site-lab.yaml")
         keys = {(d, k) for _, d, k, _, _ in rows}
-        for want in [("meter-c1", "p_total"), ("ai8-lab", "p_tank"), ("env-1", "temp_c"), ("em300-1", "temp_c"),
-                     ("uc100-1", "rh_pct"), ("plug-c1", "power_on")]:
+        for want in [("meter-c1", "p_total"), ("ai8-lab", "p_outlet"), ("env-1", "temp_c"), ("em300-1", "temp_c"),
+                     ("uc100-1", "rh_pct")]:
             self.assertIn(want, keys)
         kw = [v for _, d, k, v, _ in rows if k == "p_total"]
         self.assertTrue(max(kw) > 0.4 and min(kw) < 0.05)    # 启停：运行 0.55–0.6 kW，停机只有电源 14 W
         em = [t for t, d, k, *_ in rows if d == "em300-1" and k == "temp_c"]
-        self.assertTrue(50 <= len(em) <= 62)                 # 60 s 一次 + 丢包
+        self.assertTrue(25 <= len(em) <= 31)                 # 120 s 一次（真机 EM300 配置）+ 丢包

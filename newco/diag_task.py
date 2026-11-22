@@ -69,10 +69,12 @@ RULE_MODULE = {"gateway_offline": "platform", "point_stale": "platform", "lora_o
                "cycles_high": "aircomp", "unregistered_device": "platform"}
 
 
-def lora_templates() -> set[str]:
-    """推送型 LoRa 模板（config/pointmap.yaml 里 transport: lorawan）：这些设备的超时报「LoRa 设备离线」，不报测点无数据。"""
+def lora_templates() -> dict[str, float]:
+    """推送型 LoRa 模板（config/pointmap.yaml 里 transport: lorawan）→ 上报周期 report_interval_s（缺省 60）。
+    这些设备的上报周期类测点超时报「LoRa 设备离线」；比上报周期还慢的低频测点（如 EM300 电量）不参与在线判定，
+    超时照常按自己的阈值报「测点无数据」。"""
     t = load_yaml("pointmap.yaml")["templates"]
-    return {k for k, v in t.items() if v.get("transport") == "lorawan"}
+    return {k: float(v.get("report_interval_s") or 60) for k, v in t.items() if v.get("transport") == "lorawan"}
 
 
 AIRCOMP_RULES = {r for r, m in RULE_MODULE.items() if m == "aircomp"}
@@ -463,7 +465,7 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
     return snap
 
 
-_LORA: set[str] | None = None
+_LORA: dict[str, float] | None = None
 
 
 def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
@@ -478,7 +480,7 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
     rows = c.execute(
         "SELECT d.code, d.name, d.template, p.key, p.expected_interval_s, "
         "  (SELECT extract(epoch FROM now() - max(t.time)) FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
-        "     AND t.time > now() - interval '24 hours'), "
+        "     AND t.time > now() - make_interval(secs => greatest(86400, 3 * p.expected_interval_s))), "   # 低频测点（阈值 > 24 h）回看到阈值
         "  l.quality, l.value, extract(epoch FROM now() - l.time), m.code, m.name "
         "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device m ON m.id = p.measures_device_id "
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
@@ -487,6 +489,8 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
     for dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname in rows:
         thr = max(min_s, 3 * float(iv or 1))
         age = None if age is None else float(age)
+        # 只有上报周期类测点（预期周期 ≤ 模板上报周期）判 LoRa 在线 / 离线；低频测点走下面的「测点无数据」
+        cadence = tmpl in _LORA and float(iv or 1) <= _LORA[tmpl]
         if lq in ("BAD_OPEN", "BAD_OVER") and lage is not None and float(lage) <= thr:
             subj = mcode or f"{dev}:{key}"
             snap.setdefault("open", {})[subj] = {"name": mname or dname, "point": f"{dev}:{key}", "q": lq,
@@ -496,7 +500,7 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
             snap.setdefault("plug_off", {})[dev] = {"name": dname}
         if age is not None and age <= thr:
             continue
-        if tmpl in _LORA:
+        if cadence:
             x = snap.setdefault("lora_stale", {}).setdefault(dev, {"name": dname, "age_s": age, "thr": thr})
             if age is None or (x["age_s"] is not None and age > x["age_s"]):
                 x["age_s"] = age

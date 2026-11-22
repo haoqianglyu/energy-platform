@@ -216,11 +216,11 @@ class GatewayConfigTest(unittest.TestCase):
         self.assertEqual(site.buses["rs485-a"]["host"], "127.0.0.1")
         self.assertEqual(site.buses["rs485-a"]["port"], 5021)
         self.assertEqual(site.buses["rs485-a"]["link"], "tcp")
-        self.assertEqual(site.buses["miot"]["host"], "127.0.0.1")
+        self.assertNotIn("miot", site.buses)            # 小米插座暂不接入（11-22）
         self.assertEqual(site.buses["lora"]["host"], "127.0.0.1")
         self.assertEqual(site.buses["lora"]["password_env"], "LOCAL_MQTT_PASSWORD")
         self.assertEqual(site.data_source, "simulated")
-        self.assertEqual(len(site.devices), 6)
+        self.assertEqual(len(site.devices), 5)
 
     def test_rtu_preset(self):
         with tempfile.TemporaryDirectory() as d:

@@ -88,11 +88,14 @@ templates:
     manual: "Waveshare Modbus RTU Analog Input 8CH wiki"
     polls:
       - { fc: 4, start: 0x0000, count: 8, interval_s: 1 }
+    # 2026-11-22 真机：只装了 PT-1，接 CH1，位置在调压阀后 → CH1 = p_outlet（实测 6626 µA ≈ 0.26 MPa，压力表 0.25）。
+    # CH2（PT-2）未接线（以后装储气罐测罐压 p_tank），先不读不报，避免上报假 0 / 负压；接线后取消下面 p_tank 的注释。
+    # 模块通道模式实测 HR 0x1000–0x1007 = 2（0–20 mA 模式），读数仍为 µA，换算不变。
     points:
-      - { key: p_tank,   addr: 0x0000, type: uint16, unit: MPa,
+      - { key: p_outlet, addr: 0x0000, type: uint16, unit: MPa,
           convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
-      - { key: p_outlet, addr: 0x0001, type: uint16, unit: MPa,
-          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      # - { key: p_tank,   addr: 0x0001, type: uint16, unit: MPa,
+      #     convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
 
   # 建大仁科 RS485 温湿度 + 大气压变送器（卡轨）。出厂地址 1、4800 bps —— 和 8CH 地址冲突、波特率也不同，
   # 到货后必须先单独接上改成地址 2、9600（README 有步骤）。寄存器按建大仁科常见格式：FC3，
@@ -118,16 +121,19 @@ templates:
     model: "EM300-TH"
     transport: lorawan
     decoder: milesight_em300      # object 缺失时按 TLV 原始帧自己解（01 75 电量；03 67 温度 int16 LE ×0.1；04 68 湿度 ×0.5）
-    report_interval_s: 60
+    report_interval_s: 120                # 实验台真机 EM300-TH 配置 2 min 一条（11-22 实测 fPort 85 上行）
     points:
-      - { key: temp_c,      field: temperature, unit: "°C", expected_interval_s: 60 }
-      - { key: rh_pct,      field: humidity,    unit: "%",  expected_interval_s: 60 }
-      - { key: battery_pct, field: battery,     unit: "%",  expected_interval_s: 60 }
-      - { key: rssi_dbm,    field: _rssi,       unit: dBm,  expected_interval_s: 60 }
-      - { key: snr_db,      field: _snr,        unit: dB,   expected_interval_s: 60 }
+      - { key: temp_c,      field: temperature, unit: "°C", expected_interval_s: 120 }
+      - { key: rh_pct,      field: humidity,    unit: "%",  expected_interval_s: 120 }
+      - { key: battery_pct, field: battery,     unit: "%",  expected_interval_s: 86400 }   # 电量不是每帧都带（11-22 实测 2 min 帧只有温湿度）
+      - { key: rssi_dbm,    field: _rssi,       unit: dBm,  expected_interval_s: 120 }
+      - { key: snr_db,      field: _snr,        unit: dB,   expected_interval_s: 120 }
 
   # UC100（RS485 → LoRaWAN）读第二只建大仁科温湿度大气压：在 UC100 里配 3 个 Modbus 通道（只用读功能码 03），
-  # 解码器输出 modbus_chn_1..3 为原始寄存器值（×0.1 换算在这里做）。30 s 一条。字段名待核对。
+  # 解码器输出 modbus_chn_1..3 为原始寄存器值（×0.1 换算在这里做）。2 min 一条。
+  # 11-22 真机：UC100 只配了通道 1 = 湿度 ×10、通道 2 = 温度 ×10（TE-2），大气压通道 3 没配。UG65 上编解码器设为 None，
+  # 推原始 JSON（devEUI / fPort / data base64 / rxInfo），按 SensorDecoders uc100-decoder.js 的 0xFF 0x19 Modbus 通道解
+  # （drivers.decode_uc100_tlv）；没有 devEUI 的已解码对象网关忽略。
   uc100_rika_thp:
     type: th_sensor
     brand: milesight                    # 型号库映射：品牌编码 + 厂家型号（+ 可选 variant 用法 / category 类别 / model_name）
@@ -137,13 +143,13 @@ templates:
     variant_name: "仁科温湿度大气压"
     transport: lorawan
     decoder: milesight_uc100
-    report_interval_s: 30
+    report_interval_s: 120                # 实验台真机 UC100 配置 2 min 一条
     points:
-      - { key: rh_pct,    field: modbus_chn_1, scale: 0.1, unit: "%",   expected_interval_s: 30 }
-      - { key: temp_c,    field: modbus_chn_2, scale: 0.1, unit: "°C",  expected_interval_s: 30 }
-      - { key: p_atm_kpa, field: modbus_chn_3, scale: 0.1, unit: kPa,   expected_interval_s: 30 }
-      - { key: rssi_dbm,  field: _rssi,        unit: dBm, expected_interval_s: 30 }
-      - { key: snr_db,    field: _snr,         unit: dB,  expected_interval_s: 30 }
+      - { key: rh_pct,    field: modbus_chn_1, scale: 0.1, unit: "%",   expected_interval_s: 120 }
+      - { key: temp_c,    field: modbus_chn_2, scale: 0.1, unit: "°C",  expected_interval_s: 120 }
+      - { key: p_atm_kpa, field: modbus_chn_3, scale: 0.1, unit: kPa,   expected_interval_s: 120 }
+      - { key: rssi_dbm,  field: _rssi,        unit: dBm, expected_interval_s: 120 }
+      - { key: snr_db,    field: _snr,         unit: dB,  expected_interval_s: 120 }
 
   # 小米智能插座 4（Wi-Fi）：控制空压机供电。平台一期只读（读开关状态），不下发控制。
   # 真机走局域网 miIO / MIoT（需要设备 token），开关属性 siid=2 piid=1（待核对：按插座 4 的 MIoT spec 确认）。

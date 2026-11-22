@@ -33,7 +33,8 @@ _TEMPLATES: dict | None = None
 META_KEYS = ("label", "unit", "dp", "ma")
 # 资产上这些字段原样带给前端（侧栏、2D、状态映射用）
 PASS_KEYS = ("name", "tag", "device", "model", "note", "point_note", "band", "drive", "link", "alarm_subjects", "meter_tag",
-             "alarm_rules", "rated_kw", "fad_m3min", "volume_m3", "role", "label_side", "short", "derived", "spec", "loop")
+             "alarm_rules", "rated_kw", "fad_m3min", "volume_m3", "role", "label_side", "short", "derived", "spec", "loop",
+             "pending_label")
 
 
 def load_templates(path: Path | None = None) -> dict:
