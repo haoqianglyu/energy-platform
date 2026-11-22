@@ -320,6 +320,35 @@ class LabTwinTest(unittest.TestCase):
         self.assertEqual(D["shelf"]["state"], "NO_POINT")
 
 
+class LoraStaleTest(unittest.TestCase):
+    """EM300 电量 86400 s 周期（阈值 72 h）而查询只回看 24 h：电量 25 h 没更新 → age 为 None。
+    只要温湿度刚到，整机就不算 LoRa 离线（PR #49 Codex 评审第 3 条）。"""
+
+    def snap(self, rows):
+        from newco import diag_task
+        res = mock.MagicMock()
+        res.fetchall.return_value = rows
+        res.fetchone.return_value = None
+        c = mock.MagicMock()
+        c.execute.return_value = res
+        out = {"stale": {}}
+        diag_task.stale_snapshot(c, {"id": 2}, {"point_stale": {"max_age_s": 60}, "lora_offline": {}}, out)
+        return out
+
+    def row(self, key, iv, age):   # (dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname)
+        return ("em300-1", "LoRa 温湿度 EM300-TH", "em300_th", key, iv, age, "GOOD", 1.0, age, None, None)
+
+    def test_battery_25h_old_but_th_fresh_not_offline(self):
+        out = self.snap([self.row("battery_pct", 86400, None),      # 25 h 前那条在 24 h 回看窗口外
+                         self.row("rh_pct", 120, 30.0), self.row("temp_c", 120, 30.0), self.row("rssi_dbm", 120, 30.0)])
+        self.assertNotIn("em300-1", out.get("lora_stale", {}))
+        self.assertEqual(out["stale"], {})
+
+    def test_all_points_stale_is_offline(self):
+        out = self.snap([self.row("battery_pct", 86400, None), self.row("temp_c", 120, 400.0), self.row("rssi_dbm", 120, 400.0)])
+        self.assertIn("em300-1", out["lora_stale"])
+
+
 class StationsCfgTest(unittest.TestCase):
     def test_default_order_sim(self):
         from newco import api

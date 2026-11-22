@@ -484,9 +484,12 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
         "WHERE d.station_id = %s AND p.status = 'active' ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
+    lora_fresh: set[str] = set()   # LoRa 设备只要有一个测点按时到了就算在线（EM300 电量不是每帧都带，11-22 实验台）
     for dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname in rows:
         thr = max(min_s, 3 * float(iv or 1))
         age = None if age is None else float(age)
+        if tmpl in _LORA and age is not None and age <= thr:
+            lora_fresh.add(dev)
         if lq in ("BAD_OPEN", "BAD_OVER") and lage is not None and float(lage) <= thr:
             subj = mcode or f"{dev}:{key}"
             snap.setdefault("open", {})[subj] = {"name": mname or dname, "point": f"{dev}:{key}", "q": lq,
@@ -506,6 +509,8 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
             continue
         snap["stale"].setdefault(dev, []).append(key)
         snap.setdefault("stale_thr", {})[dev] = max(snap.get("stale_thr", {}).get(dev, 0), thr)
+    for dev in lora_fresh:          # 整机离线 = 所有测点都超时；单个长周期测点缺数不算离线
+        snap.get("lora_stale", {}).pop(dev, None)
     if (snap.get("lora_stale")):   # 最后一次 RSSI（可能已超出 10 min 窗口）
         for dev, x in snap["lora_stale"].items():
             if "rssi" not in x:

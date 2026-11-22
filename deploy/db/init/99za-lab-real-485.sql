@@ -17,14 +17,14 @@ FROM device d, station s, (VALUES
 WHERE p.device_id = d.id AND d.station_id = s.id AND s.code = 'st-lab-01' AND d.code = m.dev AND p.key = m.key
   AND p.name IS DISTINCT FROM m.name;
 
--- 接入状态：未接线 / 不上报的测点改回 pending（只改一次：已经 pending 的不动；有数据后 ingest 会改回 active）
+-- 接入状态：这三个测点直接置为 pending（不看最近有没有数据；重复执行结果相同）。以后真接上（如装好 PT-2）时，
+-- 先删掉这里对应的行再部署，否则迁移重跑会把它改回 pending。
 UPDATE point p SET status = 'pending'
 FROM device d, station s, (VALUES
   ('ai8-lab', 'p_tank'), ('uc100-1', 'p_atm_kpa'), ('plug-c1', 'power_on')
 ) AS m(dev, key)
 WHERE p.device_id = d.id AND d.station_id = s.id AND s.code = 'st-lab-01' AND d.code = m.dev AND p.key = m.key
-  AND p.status = 'active'
-  AND NOT EXISTS (SELECT 1 FROM telemetry t WHERE t.point_id = p.id AND t.time > now() - interval '10 minutes');
+  AND p.status <> 'pending';
 
 -- 变送器 ↔ 通道：PT-1 = CH1 = p_outlet（调压阀后），PT-2 = CH2 = p_tank（未接）
 UPDATE device d SET name = m.name, rated = d.rated || m.rated::jsonb
