@@ -180,6 +180,61 @@ def decode_em300_tlv(raw: bytes) -> dict:
     return out
 
 
+def _uc100_value(raw: bytes, i: int, dt: int, sign: bool):
+    """UC100 Modbus 通道值（小端）→ (值, 下一位置)；不认识的类型 / 长度不够返回 (None, -1)。"""
+    import struct
+    if dt in (0, 1) and i + 1 <= len(raw):
+        return raw[i], i + 1
+    if dt in (2, 3) and i + 2 <= len(raw):
+        return int.from_bytes(raw[i:i + 2], "little", signed=sign), i + 2
+    if dt in (4, 6) and i + 4 <= len(raw):
+        return int.from_bytes(raw[i:i + 4], "little", signed=sign), i + 4
+    if dt in (5, 7) and i + 4 <= len(raw):
+        return round(struct.unpack("<f", raw[i:i + 4])[0], 6), i + 4
+    if dt in (8, 9, 10, 11) and i + 4 <= len(raw):
+        return int.from_bytes(raw[i:i + 2], "little", signed=sign), i + 4
+    return None, -1
+
+
+def decode_uc100_tlv(raw: bytes) -> dict:
+    """星纵 UC100 上行里的 Modbus 通道 → modbus_chn_N（N 从 1 起）。按 Milesight-IoT/SensorDecoders 两版官方解码器：
+    - uc100-v2-decoder.js（11-22 实验台真机用这种）：0xF9 0x73 + value_1（低 6 位 chn_id，高 2 位告警）+ value_2
+      （bit7 有符号、bit5–6 寄存器偏移、低 5 位数据类型）+ 值；偏移 ≠ 0 时字段名 modbus_chn_N_reg_M
+    - uc100-decoder.js（旧固件）：0xFF 0x19 + chn_id + data_size + data_def（bit7 有符号、低 7 位类型）+ 值
+    类型：0/1 开关 1B；2/3 16 位 2B；4/6 32 位 4B；5/7 float 4B；8–11 16 位占 4B。0xFF 0x15 = 该通道读失败。
+    版本、序列号等固定长度通道跳过；不认识的通道停止解析。"""
+    fixed = {(0xFF, 0x01): 1, (0xFF, 0x09): 2, (0xFF, 0x0A): 2, (0xFF, 0xFF): 2, (0xFF, 0x16): 8, (0xFF, 0x0F): 1,
+             (0xFF, 0xFE): 1, (0xFF, 0x0B): 1}
+    out, i = {}, 0
+    while i + 2 <= len(raw):
+        ch, ty = raw[i], raw[i + 1]
+        i += 2
+        if (ch, ty) == (0xF9, 0x73) and i + 2 <= len(raw):
+            v1, v2 = raw[i], raw[i + 1]
+            n, off = (v1 & 0x3F) + 1, (v2 >> 5) & 0x03
+            val, i = _uc100_value(raw, i + 2, v2 & 0x1F, bool(v2 & 0x80))
+            if i < 0:
+                break
+            out[f"modbus_chn_{n}" if off == 0 else f"modbus_chn_{n}_reg_{off + 1}"] = val
+        elif (ch, ty) == (0xFF, 0x19) and i + 3 <= len(raw):
+            n, ddef = raw[i] + 1, raw[i + 2]
+            val, i = _uc100_value(raw, i + 3, ddef & 0x7F, bool(ddef & 0x80))
+            if i < 0:
+                break
+            out[f"modbus_chn_{n}"] = val
+        elif (ch, ty) == (0xFF, 0x15) and i + 1 <= len(raw):
+            out[f"modbus_chn_{raw[i] + 1}_alarm"] = "read_error"
+            i += 1
+        elif (ch, ty) in fixed:
+            i += fixed[(ch, ty)]
+        else:
+            break
+    return out
+
+
+DECODERS = {"milesight_em300": decode_em300_tlv, "milesight_uc100": decode_uc100_tlv}
+
+
 def encode_em300_tlv(battery: int, temp_c: float, rh_pct: float) -> bytes:
     """模拟器用：和 decode_em300_tlv 互逆。"""
     return (bytes([0x01, 0x75, max(0, min(100, int(battery)))]) +
@@ -225,8 +280,9 @@ def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
     ts = rx[0].get("time") or msg.get("time") or msg.get("timestamp")
     ts_ns = parse_iso_ns(ts) if isinstance(ts, str) else None
     obj = dict(msg.get("object") or {})
-    if not obj and msg.get("data") and dev.template.params.get("decoder") == "milesight_em300":
-        obj = decode_em300_tlv(base64.b64decode(msg["data"]))
+    dec = DECODERS.get(dev.template.params.get("decoder"))
+    if not obj and msg.get("data") and dec:
+        obj = dec(base64.b64decode(msg["data"]))
     obj["_rssi"] = best.get("rssi")
     obj["_snr"] = best.get("loRaSNR", best.get("snr"))
     out = []
@@ -234,7 +290,8 @@ def uplink_readings(msg: dict, dev: Device) -> tuple[list[Reading], int | None]:
         v = obj.get(p.field or p.key)
         if v is None:
             continue
-        out.append(Reading(dev.id, p.key, round(float(v) * p.scale, 4), GOOD, p.unit, ts_ns, "ns"))
+        out.append(Reading(dev.id, p.key, round(float(v) * p.scale, 4), GOOD, p.unit, ts_ns,
+                           "ns" if ts_ns is not None else "gateway"))   # 没有 UG65 时间（实测 UC100 rxInfo 不带 time）→ 网关收到时刻
     return out, ts_ns
 
 
@@ -259,6 +316,12 @@ class LoraUg65Driver(PushDriver):
     def handle(self, payload: bytes) -> list[Reading] | None:
         try:
             msg = json.loads(payload)
+            if isinstance(msg, dict) and "devEUI" not in msg:
+                # UG65 给设备配了 Payload Codec 时只推解码后的对象（11-22 实测 UC100：{"modbus_chn_1":316,"modbus_chn_2":231}），
+                # 没有 devEUI 认不出是哪台设备：安全忽略，记 debug，不算坏帧（UG65 上编解码器应设为 None，推原始 JSON）
+                self.stats["no_eui"] = self.stats.get("no_eui", 0) + 1
+                log.debug("lora: uplink without devEUI ignored: %.200s", payload)
+                return None
             eui = str(msg["devEUI"]).lower()
             fcnt = int(msg["fCnt"])
         except (ValueError, KeyError, TypeError):

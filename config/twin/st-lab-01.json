@@ -3,7 +3,7 @@
   "station": "st-lab-01",
   "tenant": "t-demo",
   "title": "实验台空压站 · 工艺流程",
-  "note": "按到货清单逐件、按真实尺寸布置（单位 mm）。洞洞板货架 170 × 90 × 46 cm（两块背板）；配电箱 PZ30G 用 M6 螺栓固定在背板上；空压机（自带 12 L 罐的一体机）放地上，6 m 弹簧气管接到货架上的调压过滤器 → 铜对丝 → 分气块（PT-1、PT-2、Y60 压力表、球阀 + 消音器）。两只变送器都装在分气块上，调压阀全开时读数 ≈ 罐压。尺寸标「约」的以实物为准。",
+  "note": "按到货清单逐件、按真实尺寸布置（单位 mm）。洞洞板货架 170 × 90 × 46 cm（两块背板）；配电箱 PZ30G 用 M6 螺栓固定在背板上；空压机（自带 12 L 罐的一体机）放地上，6 m 弹簧气管接到货架上的调压过滤器 → 铜对丝 → 分气块（PT-1、PT-2、Y60 压力表、球阀 + 消音器）。11-22 真机：只装了 PT-1（分气块上、调压阀后 = 出口压力，接 8CH CH1）；PT-2 未接，以后装三通测罐压（CH2）。尺寸标「约」的以实物为准。",
   "caption": "全景 · 实验台：空压机（12 L 罐一体机）→ 6 m 气管 → 调压过滤器 → 分气块（压力变送器 ×2）→ 球阀放气；配电箱、弱电导轨、树莓派、LoRa",
   "assets": [
     {
@@ -24,8 +24,9 @@
       "name": "储气罐 · 罐压（12 L，机组自带）",
       "role": "wet",
       "volume_m3": 0.012,
-      "alarm_subjects": ["pt-1"],
-      "point_note": "PT-1 装在分气块上；调压阀全开时 ≈ 罐压",
+      "alarm_subjects": ["pt-2"],
+      "point_note": "罐压变送器 PT-2 未接（待装三通，接 8CH CH2）；现在没有罐压读数",
+      "pending_label": "未接（待装三通）",
       "band": {
         "low_mpa": 0.45,
         "high_mpa": 0.85,
@@ -49,11 +50,11 @@
     {
       "id": "m1",
       "template": "manifold.block",
-      "tag": "PT-2",
-      "name": "分气块 · 出口压力",
-      "alarm_subjects": ["pt-2"],
+      "tag": "PT-1",
+      "name": "分气块 · 出口压力（调压后）",
+      "alarm_subjects": ["pt-1"],
       "model": "1 进 4 出，2 分牙（M5 螺栓固定）",
-      "note": "出口：PT-1、PT-2、Y60 压力表、球阀 + 消音器；末端外六角堵头",
+      "note": "出口：PT-1（调压后出口压力，CH1）、Y60 压力表、球阀 + 消音器；末端外六角堵头",
       "label_side": "below"
     },
     {"id": "bv", "template": "valve.vent", "tag": "V-01", "name": "球阀 + 消音器（放气 = 模拟用气）", "model": "正奇谊 2 分黄铜球阀 + CHJ 长头消音器 G1/4", "label_side": "below"},
@@ -74,7 +75,7 @@
       "name": "8CH 模拟量模块",
       "device": "ai8-lab",
       "alarm_subjects": ["pt-1", "pt-2"],
-      "model": "微雪 Modbus RTU Analog Input 8CH · 地址 1（导轨）"
+      "model": "微雪 Modbus RTU Analog Input 8CH · 地址 4（导轨）"
     },
     {"id": "env", "template": "th_sensor.din", "tag": "TE-1", "name": "温湿度 + 大气压", "device": "env-1", "model": "建大仁科 卡轨 RS485 · 地址 2（出厂 1 / 4800，到货先改）"},
     {
@@ -118,9 +119,9 @@
       "id": "pl",
       "template": "plug.smart",
       "tag": "XS-01",
-      "name": "智能插座（空压机供电）",
+      "name": "智能插座（空压机供电 · 暂不接入）",
       "device": "plug-c1",
-      "model": "小米智能插座 4 · 一期只读，不控制",
+      "model": "小米智能插座 4 · 11-22 负责人决定暂不接入平台（不读不控）",
       "note": "插在配电箱侧面下面那只 G59 插座上，空压机插头插它"
     },
     {
@@ -200,8 +201,8 @@
       "params": {"outlets": 6},
       "short": "插线板"
     },
-    {"id": "pt1", "template": "inst.pt", "tag": "PT-1", "name": "变送器 PM300 · 罐压", "select": "v1", "label_mode": "focus", "short": "变送器 · 罐压"},
-    {"id": "pt2", "template": "inst.pt", "tag": "PT-2", "name": "变送器 PM300 · 出口", "select": "m1", "label_mode": "focus", "short": "变送器 · 出口"},
+    {"id": "pt1", "template": "inst.pt", "tag": "PT-1", "name": "变送器 PM300 · 出口（调压后）", "select": "m1", "label_mode": "focus", "short": "变送器 · 出口"},
+    {"id": "pt2", "template": "inst.pt", "tag": "PT-2", "name": "变送器 PM300 · 罐压（未接，待装三通）", "select": "v1", "label_mode": "focus", "short": "罐压 · 未接"},
     {"id": "pg", "template": "inst.gauge", "tag": "PG-1", "name": "Y60 压力表（对照）", "select": "m1", "short": "压力表"},
     {"id": "sil", "template": "fit.silencer", "tag": "MU-1", "name": "消音器", "select": "bv", "label_mode": "none"}
   ],
@@ -233,7 +234,7 @@
       {"from": "strip", "to": "lg", "kind": "ac_adapter"}
     ],
     "comm": [
-      {"id": "rs485-1", "kind": "rs485", "master": "pi", "via": "usb1", "members": ["pb", "ai8", "env"], "note": "电表 地址 3、8CH 地址 1、温湿度 地址 2；两端 120 Ω"},
+      {"id": "rs485-1", "kind": "rs485", "master": "pi", "via": "usb1", "members": ["pb", "ai8", "env"], "note": "电表 地址 1、8CH 地址 4、温湿度 地址 2（11-22 实测）；两端 120 Ω"},
       {"id": "rs485-uc", "kind": "rs485", "master": "uc", "members": ["th2"]},
       {"id": "lora", "kind": "lorawan", "master": "lg", "members": ["em", "uc"]},
       {"id": "eth", "kind": "ethernet", "master": "sw", "members": ["pi", "lg"]}
@@ -245,8 +246,8 @@
     "m1": {"p": "ai8-lab:p_outlet"},
     "pb": {"p_total": "meter-c1:p_total", "u": "meter-c1:u", "i": "meter-c1:i", "pf_total": "meter-c1:pf_total", "energy": "meter-c1:energy_imp_kwh"},
     "ai8": {
-      "ch1": {"point": "ai8-lab:p_tank", "label": "CH1 · PT-1", "ma": [0, 1.6]},
-      "ch2": {"point": "ai8-lab:p_outlet", "label": "CH2 · PT-2", "ma": [0, 1.6]}
+      "ch1": {"point": "ai8-lab:p_outlet", "label": "CH1 · PT-1（出口）", "ma": [0, 1.6]},
+      "ch2": {"point": "ai8-lab:p_tank", "label": "CH2 · PT-2（未接）", "ma": [0, 1.6]}
     },
     "env": {"temp_c": "env-1:temp_c", "rh_pct": "env-1:rh_pct", "p_atm_kpa": "env-1:p_atm_kpa"},
     "uc": {"temp_c": "uc100-1:temp_c", "rh_pct": "uc100-1:rh_pct", "p_atm_kpa": "uc100-1:p_atm_kpa", "rssi": "uc100-1:rssi_dbm"},
@@ -255,7 +256,6 @@
       "uc100": {"point": "uc100-1:rssi_dbm", "label": "UC100", "unit": "dBm", "dp": 0}
     },
     "em": {"temp_c": "em300-1:temp_c", "rh_pct": "em300-1:rh_pct", "battery": "em300-1:battery_pct", "rssi": "em300-1:rssi_dbm"},
-    "pl": {"on": "plug-c1:power_on"},
     "th2": {"temp_c": "uc100-1:temp_c", "rh_pct": "uc100-1:rh_pct", "p_atm_kpa": "uc100-1:p_atm_kpa"}
   },
   "views": {
@@ -346,7 +346,7 @@
         {"id": "k4b", "name": "24 V → UC100", "kind": "dc24", "via": [[-40, 890, -200], [250, 890, -200], [300, 950, -196]]},
         {
           "id": "k5",
-          "name": "4–20 mA：PT-1 / PT-2 → 8CH",
+          "name": "4–20 mA：PT-1 → 8CH CH1（PT-2 待装）",
           "kind": "signal",
           "from": "pt1",
           "via": [
@@ -431,7 +431,7 @@
           "title": "气路板",
           "targets": ["r1", "m1", "pt1", "pt2", "pg", "bv", "sil"],
           "dir": [0.25, 0.02, 1],
-          "caption": "气路板：调压过滤器 FR-01 → 铜对丝 → 分气块（PT-1 罐压、PT-2 出口、Y60 压力表、球阀 + 消音器放气）"
+          "caption": "气路板：调压过滤器 FR-01 → 铜对丝 → 分气块（PT-1 调压后出口压力、Y60 压力表、球阀 + 消音器放气；PT-2 罐压待装三通）"
         },
         {"id": "compressor", "title": "空压机", "targets": ["c1"], "dir": [0.5, 0.45, 1], "caption": "auto"}
       ]

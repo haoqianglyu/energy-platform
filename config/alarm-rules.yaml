@@ -48,8 +48,9 @@ rules:
 # 站级覆盖（按 station.code；浅合并到同名规则）
 stations:
   st-lab-01:
-    pressure_low:                # 实验台：启停式 0.5 / 0.8 MPa，下限 0.45；看分气块球阀侧（PT-2）
-      point: ai8-lab:p_outlet
-      min_mpa: 0.45
+    pressure_low:                # 实验台（11-22 真机）：唯一的变送器 PT-1 在调压阀后（CH1 = p_outlet），调压后常用 0.2–0.6 MPa；
+      point: ai8-lab:p_outlet    # 空压机停机泄压后为 0。规则没有「空压机运行中才判」的条件，所以下限放到 0.1 MPa、级别降为 warning：
+      min_mpa: 0.10              # 调压后跌破 0.1 基本等于没气（停机 / 断气 / 调压阀关死），提醒即可，不算严重。
+      severity: warning          # 原 0.45 / critical 是按罐压（启停 0.5 / 0.8）定的，用在出口压力上会一直报警
     band_wide: null              # 启停式 0.5 / 0.8 MPa 的压力带是设计本身，不报「压力带偏宽」
     cycles_high: null            # 没有加卸载（启停次数在启停机诊断里看）

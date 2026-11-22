@@ -47,7 +47,7 @@ WHERE s.id = d.station_id AND s.code = m.station AND d.code = m.code AND s.tenan
 -- ---------- 通道设备：测点量的是哪台设备 ----------
 UPDATE point p SET measures_device_id = t.id
 FROM device d, station s, device t, (VALUES
-  ('st-lab-01', 'ai8-lab', 'p_tank', 'pt-1'), ('st-lab-01', 'ai8-lab', 'p_outlet', 'pt-2'),
+  ('st-lab-01', 'ai8-lab', 'p_outlet', 'pt-1'), ('st-lab-01', 'ai8-lab', 'p_tank', 'pt-2'),   -- 11-22 真机：PT-1 接 CH1、调压阀后
   ('st-lab-01', 'uc100-1', 'temp_c', 'env-2'), ('st-lab-01', 'uc100-1', 'rh_pct', 'env-2'),
   ('st-lab-01', 'uc100-1', 'p_atm_kpa', 'env-2')
 ) AS m(station, dev, key, target)
@@ -59,10 +59,10 @@ UPDATE point p SET expected_interval_s = m.iv
 FROM device d, station s, (VALUES
   ('st-lab-01', 'meter-c1', 'energy_imp_kwh', 60),
   ('st-lab-01', 'env-1', 'temp_c', 10), ('st-lab-01', 'env-1', 'rh_pct', 10), ('st-lab-01', 'env-1', 'p_atm_kpa', 10),
-  ('st-lab-01', 'em300-1', 'temp_c', 60), ('st-lab-01', 'em300-1', 'rh_pct', 60), ('st-lab-01', 'em300-1', 'battery_pct', 60),
-  ('st-lab-01', 'em300-1', 'rssi_dbm', 60), ('st-lab-01', 'em300-1', 'snr_db', 60),
-  ('st-lab-01', 'uc100-1', 'temp_c', 30), ('st-lab-01', 'uc100-1', 'rh_pct', 30), ('st-lab-01', 'uc100-1', 'p_atm_kpa', 30),
-  ('st-lab-01', 'uc100-1', 'rssi_dbm', 30), ('st-lab-01', 'uc100-1', 'snr_db', 30),
+  ('st-lab-01', 'em300-1', 'temp_c', 120), ('st-lab-01', 'em300-1', 'rh_pct', 120), ('st-lab-01', 'em300-1', 'battery_pct', 86400),
+  ('st-lab-01', 'em300-1', 'rssi_dbm', 120), ('st-lab-01', 'em300-1', 'snr_db', 120),
+  ('st-lab-01', 'uc100-1', 'temp_c', 120), ('st-lab-01', 'uc100-1', 'rh_pct', 120), ('st-lab-01', 'uc100-1', 'p_atm_kpa', 120),
+  ('st-lab-01', 'uc100-1', 'rssi_dbm', 120), ('st-lab-01', 'uc100-1', 'snr_db', 120),
   ('st-lab-01', 'plug-c1', 'power_on', 10)
 ) AS m(station, dev, key, iv)
 WHERE p.device_id = d.id AND d.station_id = s.id AND s.code = m.station AND d.code = m.dev AND p.key = m.key

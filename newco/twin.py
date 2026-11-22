@@ -371,8 +371,8 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
                 good = v["value"] if v["quality"] == "GOOD" else None
                 if v["quality"] in ("BAD_OPEN", "BAD_OVER"):
                     s, label = "FAULT", "变送器断线" if v["quality"] == "BAD_OPEN" else "变送器超量程"
-                elif v["quality"] in ("STALE", "PENDING"):
-                    s, label = "OFFLINE", "离线（未接入）" if v["quality"] == "PENDING" else "离线"
+                elif v["quality"] in ("STALE", "PENDING"):   # pending_label：布局里写明为什么没接（如实验台罐压「未接（待装三通）」）
+                    s, label = "OFFLINE", (dev.get("pending_label") or "离线（未接入）") if v["quality"] == "PENDING" else "离线"
                 elif good is None:
                     s, label = "UNKNOWN", STATE_LABEL["UNKNOWN"]
                 elif t == "tank":
