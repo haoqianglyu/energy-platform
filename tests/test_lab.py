@@ -321,8 +321,8 @@ class LabTwinTest(unittest.TestCase):
 
 
 class LoraStaleTest(unittest.TestCase):
-    """EM300 电量 86400 s 周期（阈值 72 h）而查询只回看 24 h：电量 25 h 没更新 → age 为 None。
-    只要温湿度刚到，整机就不算 LoRa 离线（PR #49 Codex 评审第 3 条）。"""
+    """LoRa 在线只看上报周期类测点（预期周期 ≤ 模板 report_interval_s）；EM300 电量（86400 s，阈值 72 h）不参与，
+    它自己超时照常报「测点无数据」（PR #49 评审第 3 条及复审）。"""
 
     def snap(self, rows):
         from newco import diag_task
@@ -339,14 +339,22 @@ class LoraStaleTest(unittest.TestCase):
         return ("em300-1", "LoRa 温湿度 EM300-TH", "em300_th", key, iv, age, "GOOD", 1.0, age, None, None)
 
     def test_battery_25h_old_but_th_fresh_not_offline(self):
-        out = self.snap([self.row("battery_pct", 86400, None),      # 25 h 前那条在 24 h 回看窗口外
+        out = self.snap([self.row("battery_pct", 86400, 25 * 3600.0),   # 25 h < 72 h 阈值
                          self.row("rh_pct", 120, 30.0), self.row("temp_c", 120, 30.0), self.row("rssi_dbm", 120, 30.0)])
         self.assertNotIn("em300-1", out.get("lora_stale", {}))
         self.assertEqual(out["stale"], {})
 
-    def test_all_points_stale_is_offline(self):
-        out = self.snap([self.row("battery_pct", 86400, None), self.row("temp_c", 120, 400.0), self.row("rssi_dbm", 120, 400.0)])
+    def test_battery_fresh_but_others_stale_is_offline(self):
+        # 整机断线：电量 1 h 前来过（在 72 h 阈值内），温湿度 / 信号全超时 → 必须报离线（复审漏报回归）
+        out = self.snap([self.row("battery_pct", 86400, 3600.0), self.row("rh_pct", 120, 400.0),
+                         self.row("temp_c", 120, 400.0), self.row("rssi_dbm", 120, 400.0)])
         self.assertIn("em300-1", out["lora_stale"])
+        self.assertEqual(out["lora_stale"]["em300-1"]["thr"], 360)
+
+    def test_battery_over_72h_is_point_stale_not_offline(self):
+        out = self.snap([self.row("battery_pct", 86400, 73 * 3600.0), self.row("temp_c", 120, 30.0)])
+        self.assertNotIn("em300-1", out.get("lora_stale", {}))
+        self.assertEqual(out["stale"], {"em300-1": ["battery_pct"]})
 
 
 class StationsCfgTest(unittest.TestCase):
