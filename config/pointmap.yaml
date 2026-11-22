@@ -88,11 +88,14 @@ templates:
     manual: "Waveshare Modbus RTU Analog Input 8CH wiki"
     polls:
       - { fc: 4, start: 0x0000, count: 8, interval_s: 1 }
+    # 2026-11-22 真机：只装了 PT-1，接 CH1，位置在调压阀后 → CH1 = p_outlet（实测 6626 µA ≈ 0.26 MPa，压力表 0.25）。
+    # CH2（PT-2）未接线（以后装储气罐测罐压 p_tank），先不读不报，避免上报假 0 / 负压；接线后取消下面 p_tank 的注释。
+    # 模块通道模式实测 HR 0x1000–0x1007 = 2（0–20 mA 模式），读数仍为 µA，换算不变。
     points:
-      - { key: p_tank,   addr: 0x0000, type: uint16, unit: MPa,
+      - { key: p_outlet, addr: 0x0000, type: uint16, unit: MPa,
           convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
-      - { key: p_outlet, addr: 0x0001, type: uint16, unit: MPa,
-          convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
+      # - { key: p_tank,   addr: 0x0001, type: uint16, unit: MPa,
+      #     convert: { kind: ma_linear, raw_div: 1000, in: [4, 20], out: [0, 1.6], bad_open_ma: 3.8, bad_over_ma: 20.5 } }
 
   # 建大仁科 RS485 温湿度 + 大气压变送器（卡轨）。出厂地址 1、4800 bps —— 和 8CH 地址冲突、波特率也不同，
   # 到货后必须先单独接上改成地址 2、9600（README 有步骤）。寄存器按建大仁科常见格式：FC3，

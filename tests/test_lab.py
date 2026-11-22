@@ -24,7 +24,7 @@ class LabPointmapTest(unittest.TestCase):
         self.assertNotIn(0x2008, addrs.values())          # 保留地址不读
         self.assertEqual((t.word_order, t.byte_order), ("big", "big"))   # 默认 ABCD
         self.assertEqual([p.interval_s for p in t.polls], [1, 60])
-        self.assertEqual(DEV["meter-c1"].unit_id, 3)
+        self.assertEqual(DEV["meter-c1"].unit_id, 1)   # 真表地址 1（2026-11-22 实测）
 
     def test_byte_order_abcd_vs_cdab(self):
         t = DEV["meter-c1"].template
@@ -47,8 +47,10 @@ class LabPointmapTest(unittest.TestCase):
 
     def test_ai8_open_circuit(self):
         t = DEV["ai8-lab"].template
-        self.assertEqual(decode(t, t.points["p_tank"], [8])[1], BAD_OPEN)
-        self.assertEqual(DEV["ai8-lab"].unit_id, 1)
+        self.assertEqual(decode(t, t.points["p_outlet"], [8])[1], BAD_OPEN)   # CH1 = PT-1（调压阀后）
+        self.assertEqual(t.points["p_outlet"].addr, 0x0000)
+        self.assertNotIn("p_tank", t.points)                                  # CH2 未接线，不读不报
+        self.assertEqual(DEV["ai8-lab"].unit_id, 4)
 
     def test_intervals_and_keys(self):
         d = DEV["em300-1"]
@@ -272,7 +274,7 @@ class StationsCfgTest(unittest.TestCase):
     def test_default_order_sim(self):
         from newco import api
         self.assertEqual(api.STATION_CFG["default"], "st-lab-01")
-        self.assertIn("st-lab-01", api.STATION_CFG["simulated"])    # site-lab.yaml data_source: simulated
+        self.assertNotIn("st-lab-01", api.STATION_CFG["simulated"])    # site-lab.yaml data_source: field（2026-11-22 切真机）
         codes = ["st-demo-02", "st-lab-01", "st-demo-01", "zz-new"]
         self.assertEqual(sorted(codes, key=lambda c: api.station_sort_key(c, 0))[0], "st-lab-01")
         self.assertEqual(sorted(codes, key=lambda c: api.station_sort_key(c, 0))[-1], "zz-new")

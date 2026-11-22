@@ -167,7 +167,7 @@ class BackfillTest(unittest.TestCase):
     def test_lab_bench(self):
         rows = self.run_site("config/site-lab.yaml")
         keys = {(d, k) for _, d, k, _, _ in rows}
-        for want in [("meter-c1", "p_total"), ("ai8-lab", "p_tank"), ("env-1", "temp_c"), ("em300-1", "temp_c"),
+        for want in [("meter-c1", "p_total"), ("ai8-lab", "p_outlet"), ("env-1", "temp_c"), ("em300-1", "temp_c"),
                      ("uc100-1", "rh_pct"), ("plug-c1", "power_on")]:
             self.assertIn(want, keys)
         kw = [v for _, d, k, v, _ in rows if k == "p_total"]

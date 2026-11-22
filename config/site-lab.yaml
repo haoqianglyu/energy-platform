@@ -1,7 +1,10 @@
 # 实验台空压站（无锡实验室 st-lab-01）—— 网关 gw-lab-01「树莓派 5（实验台）」。
 # 设备按实际采购（lab/purchase/实验采购清单_详细参数.xlsx「下单汇总」）建模；协议、地址、寄存器按真实规格。
 #
-# data_source: simulated —— 现在由 newco.sim_lab 模拟（compose 服务 simulator-lab），数据走真实链路
+# 2026-11-22 起 RS485 三台设备接真机（树莓派 newco-gw01，/dev/rs485-a，FTDI BH0157BU，9600 8N1，现场实测核验）：
+#   电表 DDSU666 地址 1、AI8 地址 4、温湿度地址 2；8CH 只接 PT-1（CH1，调压阀后 = p_outlet），CH2（PT-2 罐压）未接线不上报。
+# 以下为原模拟说明：
+# data_source: simulated —— 原由 newco.sim_lab 模拟（compose 服务 simulator-lab），数据走真实链路
 #   collector（驱动注册表 + RTU）→ mosquitto → ingest → timescaledb → api；页面常驻「模拟数据」标识。
 # 真机到货后切换（README「实验台：模拟 → 真机」）：
 #   1. data_source: field
@@ -10,18 +13,18 @@
 #   4. miot: link: miio，plug-c1 填 host / token_env
 #   5. 树莓派上跑 collector（不再起 simulator-lab / collector-lab）
 pointmap: pointmap.yaml
-data_source: simulated
+data_source: field
 
 gateway: { id: gw-lab-01, tenant: t-demo, site: st-lab-01, poll_interval_s: 1,
            ns_time_synced: true }   # UG65 已对时（真机：确认 UG65 NTP 同步后才设 true，否则 LoRa 样本记 UNSYNCED）
 
 buses:
   # 一条 RS485 总线：电表 + 8CH + 温湿度大气压，9600 8N1（温湿度出厂 4800 / 地址 1，到货先改，见 README）。
+  # 真机（2026-11-22 切换）：
+  - { id: rs485-a, driver: modbus_rtu, link: serial, port: /dev/rs485-a, baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
   # 模拟：RTU 帧走 TCP（和串口上的报文逐字节相同）；也可用 socat 伪串口：link: serial, port: /tmp/ttyV0
-  - { id: rs485-a, driver: modbus_rtu, link: tcp, host: simulator-lab, port: 5021,
-      baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
-  # 真机：
-  # - { id: rs485-a, driver: modbus_rtu, link: serial, port: /dev/rs485-a, baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
+  # - { id: rs485-a, driver: modbus_rtu, link: tcp, host: simulator-lab, port: 5021,
+  #     baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }
 
   # LoRaWAN：UG65 内置 NS → MQTT。模拟：云端 broker 上 ug65-lab-01 账号发、gw-lab-01 账号收；
   # 真机：树莓派本地 mosquitto（只监听局域网的独立 listener，UG65 专用账号，ACL 只许 UG65 写上行主题）
@@ -32,9 +35,9 @@ buses:
   - { id: miot, driver: miot_plug, link: sim, host: simulator-lab, port: 5022, timeout_s: 1.0 }
 
 devices:
-  - { id: ai8-lab,  bus: rs485-a, unit_id: 1, template: waveshare_ai8ch }   # 出厂地址 1
-  - { id: env-1,    bus: rs485-a, unit_id: 2, template: rika_thp }          # 出厂 1 / 4800 → 改成 2 / 9600
-  - { id: meter-c1, bus: rs485-a, unit_id: 3, template: ddsu666, byte_order: ABCD }   # 地址可配（真表出厂 1 或 3）；字节序 ABCD / CDAB
+  - { id: ai8-lab,  bus: rs485-a, unit_id: 4, template: waveshare_ai8ch }   # 出厂地址 1 → 已改 4（实测）；CH1 = PT-1 出口压力，CH2 未接
+  - { id: env-1,    bus: rs485-a, unit_id: 2, template: rika_thp }          # 出厂 1 / 4800 → 已改 2 / 9600（实测）
+  - { id: meter-c1, bus: rs485-a, unit_id: 1, template: ddsu666, byte_order: ABCD }   # 真表地址 1、字节序 ABCD（高字在前），2026-11-22 实测
   - { id: em300-1,  bus: lora, template: em300_th,       dev_eui: 24e124136d4a0001, name: EM300-TH-01, rssi0: -71 }
   - { id: uc100-1,  bus: lora, template: uc100_rika_thp, dev_eui: 24e124445d1a0002, name: UC100-01,    rssi0: -86 }
   - { id: plug-c1,  bus: miot, template: xiaomi_plug4, host: 192.168.1.60, token_env: PLUG_C1_TOKEN }
