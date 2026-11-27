@@ -11,6 +11,9 @@
 # 其他错误立即失败。执行和登记是两个会话：执行成功但登记失败 / 中断时下次会重跑（至少一次），所以迁移文件仍须幂等。
 # 测试用覆盖项：MIGRATE_PSQL（psql 命令前缀，含连接参数）、MIGRATE_RETRY_DELAYS。
 set -eu
+# 文件顺序 = 字节序（C）：glob 展开和下面 expr 的比较都受 locale 影响；en_US.UTF-8 会忽略标点，把 99za 排到 99z- 前面，
+# 级联重跑时「排在后面」的判断就和执行顺序对不上（PR #51 Opus 审查）
+export LC_ALL=C
 cd "$(dirname "$0")/.."
 PSQL=${MIGRATE_PSQL:-docker compose exec -T db psql -X -U postgres -d newco}
 DELAYS=${MIGRATE_RETRY_DELAYS:-2 4 8 15}

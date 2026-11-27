@@ -234,6 +234,30 @@ class MigrateLedgerDbTest(unittest.TestCase):
         self.assertIn("98", self.log())
         self.assertEqual(self.ledger()["98-llm.sql"], (self.sha("98-llm.sql"), 1))
 
+    def test_8_byte_order_regardless_of_locale(self):
+        """文件顺序按字节序（脚本里 LC_ALL=C）：99z- 在 99za 前；之后新加 99zb 不会把 99z- 当成「排在后面」级联重跑。
+        en_US.UTF-8 会忽略标点（99za < 99z-x）；机器上没装该 locale 时 glibc 退回 C，本用例照样通过。"""
+        (self.init / "99z-x.sql").write_text("CREATE TABLE IF NOT EXISTS mt_ord (n serial, f text);\n"
+                                            "INSERT INTO mt_ord (f) VALUES ('99z-');\n")
+        (self.init / "99za-y.sql").write_text("CREATE TABLE IF NOT EXISTS mt_ord (n serial, f text);\n"
+                                             "INSERT INTO mt_ord (f) VALUES ('99za');\n")
+        loc = {"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LC_COLLATE": "en_US.UTF-8"}
+        try:
+            r = self.run_migrate(loc)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_ord ORDER BY n")], ["99z-", "99za"])
+            (self.init / "99zb-z.sql").write_text("INSERT INTO mt_ord (f) VALUES ('99zb');\n")
+            r = self.run_migrate(loc)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_ord ORDER BY n")], ["99z-", "99za", "99zb"])
+            led = self.ledger()
+            self.assertEqual((led["99z-x.sql"][1], led["99za-y.sql"][1], led["99zb-z.sql"][1]), (1, 1, 1))
+        finally:
+            for n in ("99z-x.sql", "99za-y.sql", "99zb-z.sql"):
+                (self.init / n).unlink(missing_ok=True)
+                self.db.execute("DELETE FROM schema_migrations WHERE filename = %s", (n,))
+            self.db.execute("DROP TABLE IF EXISTS mt_ord")
+
 
 if __name__ == "__main__":
     unittest.main()
