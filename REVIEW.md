@@ -234,7 +234,7 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 
 ### 12.2 高风险路径（命中即按高风险审）
 
-- 告警判定：`newco/diag.py`、`newco/scene.py`、`newco/alarm_rules.py`、`config/alarm-rules.yaml`、`config/diag.yaml`、`config/scenes/**`
+- 告警判定：`newco/diag.py`、`newco/scene.py`、`config/alarm-rules.yaml`、`config/diag.yaml`、`config/scenes/**`
 - 网关和站点配置（部署时会写进生产库）：`config/site-*.yaml`、`config/pointmap.yaml`、`config/stations.yaml`、`newco/siteconf.py`、`newco/registry.py`
 - 数据链路：`newco/ingest.py`、`newco/gateway.py`、`newco/collector.py`、`newco/buffer.py`、`newco/timesync.py`、`newco/diag_task.py`、`newco/drivers.py`、`newco/modbus_ro.py`、`newco/pointmap.py`
 - 配置下发和网关身份：`newco/configd.py`、`newco/gwconfig.py`、`newco/cfgcheck.py`、`newco/mqttauth.py`、`newco/gwinstall_cfg.py`、`deploy/mosquitto/**`、`deploy/gateway/**`
