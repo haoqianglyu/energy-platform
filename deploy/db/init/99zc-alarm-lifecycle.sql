@@ -1,6 +1,6 @@
 -- 二期第 16 段：告警生命周期（设备与告警管理计划 §5.3 / §5.6）。可重复执行；整文件一个事务。
 -- alarm 加处置列和约束、alarm_event（只追加的时间线）、maintenance_window（维护窗口）、存量回填、生命周期触发器、授权。
--- 索引在 99zc1（CONCURRENTLY，不包事务）。合并后不要原地改本文件：migrate.sh 会级联重跑 99zc1 以及排在后面的所有文件。
+-- 索引在 99zd（CONCURRENTLY，不包事务）。合并后不要原地改本文件：migrate.sh 会级联重跑 99zd 以及排在后面的所有文件。
 --
 -- 生命周期的不变量都在 alarm 的触发器里（写 alarm 的有三方：diag_task.apply_alarms、99w / 99y 的 SECURITY DEFINER 函数、
 -- 看板确认接口）：系统事件、提示级恢复自动关闭、repeat_count、suppressed、device_id。触发器不 RAISE（评估线程每 10 秒写一次，

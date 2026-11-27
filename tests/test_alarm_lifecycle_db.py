@@ -1,4 +1,4 @@
-"""第 16 段告警生命周期（99zc / 99zc1 + diag_task.apply_alarms + newco/alarm_lifecycle.py + 看板确认）的数据库测试。
+"""第 16 段告警生命周期（99zc / 99zd + diag_task.apply_alarms + newco/alarm_lifecycle.py + 看板确认）的数据库测试。
 没设 TEST_DB_DSN 时跳过（CI python-tests 有临时库）。
 
 大部分用例在一个不提交的事务里做（结束时回滚，不污染临时库；同一事务里 now() 不变，合并窗口按 now() 判）；
@@ -13,7 +13,7 @@ from unittest import mock
 
 DSN = os.environ.get("TEST_DB_DSN")
 INIT = Path(__file__).resolve().parent.parent / "deploy" / "db" / "init"
-MIG, MIG_IDX = INIT / "99zc-alarm-lifecycle.sql", INIT / "99zc1-alarm-lifecycle-idx.sql"
+MIG, MIG_IDX = INIT / "99zc-alarm-lifecycle.sql", INIT / "99zd-alarm-lifecycle-idx.sql"
 CUTOFF = "2026-11-28 00:00:00+08"
 P = "zz_s16"   # 本文件写的告警规则名前缀
 ITEM_KEYS = {"id", "station_id", "station_name", "rule", "rule_name", "subject", "severity", "title", "desc", "value", "threshold",

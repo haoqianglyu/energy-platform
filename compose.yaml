@@ -68,7 +68,7 @@ services:
       - ./deploy/db/init/99za-lab-real-485.sql:/docker-entrypoint-initdb.d/99za-lab-real-485.sql:ro    # 实验台切真机：罐压 / 插座 / UC100 大气压测点改未接入、PT-1 ↔ CH1
       - ./deploy/db/init/99zb-alarm-rules.sql:/docker-entrypoint-initdb.d/99zb-alarm-rules.sql:ro    # 告警规则入库（第 15 段）：级别 / 规则定义 / 站级覆盖
       - ./deploy/db/init/99zc-alarm-lifecycle.sql:/docker-entrypoint-initdb.d/99zc-alarm-lifecycle.sql:ro    # 告警生命周期（第 16 段）：处置列 / 时间线 / 维护窗口 / 触发器
-      - ./deploy/db/init/99zc1-alarm-lifecycle-idx.sql:/docker-entrypoint-initdb.d/99zc1-alarm-lifecycle-idx.sql:ro    # 告警生命周期索引（CONCURRENTLY）
+      - ./deploy/db/init/99zd-alarm-lifecycle-idx.sql:/docker-entrypoint-initdb.d/99zd-alarm-lifecycle-idx.sql:ro    # 告警生命周期索引（CONCURRENTLY）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
