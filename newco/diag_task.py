@@ -464,6 +464,8 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
         snap["outlet_avg"] = c.execute(
             "SELECT avg(value) FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
             "AND time > now() - make_interval(secs => %s)", (pid, pl["avg_s"])).fetchone()[0]
+        if pl.get("when") == "machine_running":
+            snap["machines_running"] = machines_running(c, ctx)
     if last_diag and (h := last_diag.get("1h")):
         names = {m["code"]: m["name"] for m in ctx["machines"]}
         drives = {m["code"]: m["rated"].get("drive", "fixed") for m in ctx["machines"]}
@@ -474,6 +476,27 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
         snap["band_mpa"] = h["pressure"]["band_mpa"]
         snap["band_samples"] = (h["pressure"]["coverage_pct"] or 0) / 100 * h["window_s"]
     return snap
+
+
+def machines_running(c, ctx: dict, stop_ratio: float | None = None) -> bool | None:
+    """站内空压机是否有一台在运行（给 pressure_low 的 when: machine_running）。口径同诊断：最近一条 GOOD 的电表功率
+    ≥ stop_ratio × 额定（diag.yaml:state.stop_ratio）；新鲜度 = gap_cap_s(预期周期)。
+    True = 至少一台运行，或站内没有带功率测点的机器（规则照常判）；False = 全部停机；None = 没有运行的、且有机器功率缺数。"""
+    if stop_ratio is None:
+        stop_ratio = float(load_yaml("diag.yaml")["state"]["stop_ratio"])
+    ms = [m for m in ctx["machines"] if m.get("p_pid")]
+    if not ms:
+        return True
+    unknown = False
+    for m in ms:
+        row = c.execute("SELECT value FROM telemetry WHERE point_id = %s AND quality = 'GOOD' "
+                        "AND time > now() - make_interval(secs => %s) ORDER BY time DESC LIMIT 1",
+                        (m["p_pid"], diag.gap_cap_s(m.get("iv")))).fetchone()
+        if row is None or row[0] is None:
+            unknown = True
+        elif float(row[0]) >= stop_ratio * float(m["rated"].get("rated_kw", 37)):
+            return True
+    return None if unknown else False
 
 
 _LORA: dict[str, float] | None = None

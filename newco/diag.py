@@ -468,9 +468,15 @@ def eval_alarms(snap: dict, rules: dict, open_keys: set[tuple[str, str]] = froze
                                       "value": round(snap["band_mpa"], 4), "threshold": b["threshold_mpa"]}
     if (pl := R.get("pressure_low")) and snap.get("outlet_avg") is not None:
         v = snap["outlet_avg"]
-        limit = pl["min_mpa"] + (pl["clear_hysteresis_mpa"] if ("pressure_low", "") in open_keys else 0)
-        if v < limit:
+        is_open = ("pressure_low", "") in open_keys
+        limit = pl["min_mpa"] + (pl["clear_hysteresis_mpa"] if is_open else 0)
+        # when: machine_running（11-27，实验台）：全部停机 → 不成立（已开的按 clear_after_s 恢复）；
+        # 功率缺数 → 未知（不新开；已开的照常按压力判，不因缺数恢复）。站内没有带功率测点的机器 → 照常判
+        running = snap.get("machines_running", True) if pl.get("when") == "machine_running" else True
+        judge = running is True or (running is None and is_open)
+        if judge and v < limit:
             out[("pressure_low", "")] = {"severity": pl["severity"], "title": "出口压力低于下限",
-                                         "desc": f"近 {pl['avg_s']} s 均值 {v:.3f} MPa，下限 {pl['min_mpa']} MPa",
+                                         "desc": f"近 {pl['avg_s']} s 均值 {v:.3f} MPa，下限 {pl['min_mpa']} MPa"
+                                                 + ("（空压机运行中才判）" if pl.get("when") == "machine_running" else ""),
                                          "value": round(v, 4), "threshold": pl["min_mpa"]}
     return out
