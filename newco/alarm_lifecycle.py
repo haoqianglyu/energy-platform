@@ -19,8 +19,8 @@ from psycopg.types.json import Jsonb
 
 log = logging.getLogger("diag")
 ARCHIVE_DAYS_DEFAULT = 7
-ARCHIVE_BATCH = 500
-_warned: set = set()   # 无效值只警告一次   # 每轮最多关这么多行；SKIP LOCKED 不和关闭接口互等
+ARCHIVE_BATCH = 500   # 每轮最多关这么多行；SKIP LOCKED 不和关闭接口互等
+_warned: set = set()   # 无效值只警告一次
 
 ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired' "
                "WHERE id IN (SELECT id FROM alarm WHERE closed_at IS NULL AND ended_at IS NOT NULL "

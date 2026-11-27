@@ -134,5 +134,71 @@ class BodyTest(unittest.TestCase):
             M.AlarmAssignBody(assignee_id=1, note="x")
 
 
+class LifecycleJobTest(unittest.TestCase):
+    """run_lifecycle（第 17 段 PR-0）：锁只拿一次；归档、解除屏蔽各一个嵌套事务，一个出错只回滚它自己，另一个照常执行。"""
+
+    def worker(self):
+        from contextlib import contextmanager
+        from unittest import mock
+
+        from newco import diag_task as DT
+        log = []
+
+        class Conn:
+            def execute(self, sql, args=None):
+                log.append(("sql", sql))
+                return mock.Mock(fetchone=lambda: (True,))
+
+            @contextmanager
+            def transaction(self):
+                log.append("begin")
+                try:
+                    yield
+                except BaseException:
+                    log.append("rollback")
+                    raise
+                log.append("commit")
+
+        @contextmanager
+        def connection():
+            yield Conn()
+        w = DT.Worker(mock.MagicMock())
+        w.pool = mock.Mock(connection=connection)
+        return w, log
+
+    def run_with(self, archive=None, unsuppress=None):
+        from unittest import mock
+        w, log = self.worker()
+        calls = []
+
+        def step(name, exc):
+            def f(*a, **k):
+                calls.append(name)
+                if exc:
+                    raise exc
+                return 1
+            return f
+        with mock.patch.object(L, "archive_expired", step("archive", archive)), \
+                mock.patch.object(L, "unsuppress_expired", step("unsuppress", unsuppress)), \
+                self.assertLogs("diag", "INFO") as logs:
+            w.run_lifecycle()
+        return calls, log, "\n".join(logs.output)
+
+    def test_archive_error_does_not_block_unsuppress(self):
+        calls, log, out = self.run_with(archive=RuntimeError("x"))
+        self.assertEqual(calls, ["archive", "unsuppress"])
+        self.assertEqual([x for x in log if isinstance(x, str)], ["begin", "begin", "rollback", "begin", "commit", "commit"])
+        self.assertIn("archive_expired failed", out)
+        self.assertIn("0 expired, 1 unsuppressed", out)
+        self.assertEqual(sum("advisory" in x[1] for x in log if isinstance(x, tuple)), 1)   # 锁只拿一次
+
+    def test_unsuppress_error_does_not_block_archive(self):
+        calls, log, out = self.run_with(unsuppress=RuntimeError("x"))
+        self.assertEqual(calls, ["archive", "unsuppress"])
+        self.assertEqual([x for x in log if isinstance(x, str)], ["begin", "begin", "commit", "begin", "rollback", "commit"])
+        self.assertIn("unsuppress_expired failed", out)
+        self.assertIn("1 expired, 0 unsuppressed", out)
+
+
 if __name__ == "__main__":
     unittest.main()

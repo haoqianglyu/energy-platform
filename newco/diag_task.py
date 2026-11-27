@@ -748,15 +748,25 @@ class Worker:
         log.info("overview snapshot %s: %d stations", day, n)
 
     def run_lifecycle(self):
-        """告警归档 + 维护窗口到期解除屏蔽（newco/alarm_lifecycle.py），每 60 秒一轮；一个事务，多进程靠事务级锁只跑一个。"""
+        """告警归档 + 维护窗口到期解除屏蔽（newco/alarm_lifecycle.py），每 60 秒一轮；多进程靠事务级锁只跑一个（锁只拿一次）。
+        两步各一个嵌套事务（保存点）：一步报错只回滚它自己、记日志，另一步照常执行并随外层事务提交。"""
         if self.fixed is not None:   # 测试用的固定站点模式不跑（同 run_snapshot）
             return
         from . import alarm_lifecycle as AL
+        n = m = 0
         with self.pool.connection() as c, c.transaction():
             if not self._locked(c, LOCK_LIFECYCLE):
                 return
-            n = AL.archive_expired(c, AL.archive_days())
-            m = AL.unsuppress_expired(c)
+            try:
+                with c.transaction():
+                    n = AL.archive_expired(c, AL.archive_days())
+            except Exception:  # noqa: BLE001  归档出错不挡解除屏蔽
+                log.exception("alarm lifecycle: archive_expired failed")
+            try:
+                with c.transaction():
+                    m = AL.unsuppress_expired(c)
+            except Exception:  # noqa: BLE001  解除屏蔽出错不挡归档提交
+                log.exception("alarm lifecycle: unsuppress_expired failed")
         if n or m:
             log.info("alarm lifecycle: %d expired, %d unsuppressed", n, m)
 
