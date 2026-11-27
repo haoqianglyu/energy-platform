@@ -35,7 +35,7 @@
 
 ## 迁移与回滚
 
-- 迁移能否重复执行：<!-- 是 / 否；新 SQL 放 40 以后且必须幂等（IF NOT EXISTS、ON CONFLICT），scripts/migrate.sh 每次部署都会重跑 -->
+- 迁移能否重复执行：<!-- 是 / 否；新 SQL 放 40 以后且必须幂等（IF NOT EXISTS、ON CONFLICT），scripts/migrate.sh 按台账只跑新文件 / 改过的文件，并按序重跑排在它后面的全部文件；新文件名排在最后 -->
 - 怎么回滚：<!-- 代码：按服务器 /opt/newco/DEPLOYED 找上一个 SHA，从 main 回退后重新部署；库：反向 SQL / 是否需要备份 -->
 
 ## 部署注意

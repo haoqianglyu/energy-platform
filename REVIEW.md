@@ -234,18 +234,20 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 
 ### 12.2 高风险路径（命中即按高风险审）
 
+- 告警判定：`newco/diag.py`、`newco/scene.py`、`newco/alarm_rules.py`、`config/alarm-rules.yaml`、`config/diag.yaml`、`config/scenes/**`
+- 网关和站点配置（部署时会写进生产库）：`config/site-*.yaml`、`config/pointmap.yaml`、`config/stations.yaml`、`newco/siteconf.py`、`newco/registry.py`
 - 数据链路：`newco/ingest.py`、`newco/gateway.py`、`newco/collector.py`、`newco/buffer.py`、`newco/timesync.py`、`newco/diag_task.py`、`newco/drivers.py`、`newco/modbus_ro.py`、`newco/pointmap.py`
 - 配置下发和网关身份：`newco/configd.py`、`newco/gwconfig.py`、`newco/cfgcheck.py`、`newco/mqttauth.py`、`newco/gwinstall_cfg.py`、`deploy/mosquitto/**`、`deploy/gateway/**`
-- 权限：`newco/auth.py`、`newco/authz.py`、`newco/api_admin*.py` 里的写接口、`newco/audit.py`
-- 库和部署：`deploy/db/init/**`、`scripts/migrate.sh`、`scripts/deploy.sh`、`scripts/test-db.sh`、`compose.yaml`、`Dockerfile`
+- 权限和写接口：`newco/auth.py`、`newco/authz.py`、`newco/audit.py`；所有写接口（`newco/api_admin*.py`、`newco/api.py` 的登录 / 退出 / 改密码 / 告警确认、`newco/api_settings.py`、`newco/api_station_types.py`、`newco/api_ai.py` 的反馈）
+- 库和部署：`deploy/db/init/**`、`scripts/migrate.sh`、`scripts/deploy.sh`、`scripts/test-db.sh`、`scripts/init-secrets.sh`、`scripts/seed-admin.sh`、`scripts/seed-test-users.sh`、`scripts/hooks/**`、`compose.yaml`、`Dockerfile`
 - `.github/workflows/**`、`REVIEW.md`、`.github/pull_request_template.md`
 
 ### 12.3 专项清单（高风险 PR 在总评「已核对」里逐条写结果）
 
 1. 改上面「数据链路」文件的 PR：现有 `test_gateway`、`test_ingest_db`、`test_diag`、`test_scene` 不改断言就通过，另加新用例（计划 §7.2 第 8 条）。
-2. 新迁移：幂等（`IF NOT EXISTS`、`ON CONFLICT`），**文件名排在现有最后一个之后**（`scripts/migrate.sh` 会把排在被执行文件后面的全部重跑）；长 ALTER 设 `lock_timeout`；`compose.yaml` 的 initdb 挂载同步加上；授权只给需要的库账号。
+2. 新迁移：幂等（`IF NOT EXISTS`、`ON CONFLICT`），**文件名排在现有最后一个之后**（`scripts/migrate.sh` 会把排在被执行文件后面的全部重跑）；长 ALTER 设 `lock_timeout`；**原地改旧迁移**会让排在它后面的所有迁移重跑，除非必要不改旧文件，改了要在 PR 里列出会重跑哪些、各自是否幂等、会不会长时间锁表；`compose.yaml` 的 initdb 挂载同步加上；授权只给需要的库账号。
 3. 新功能默认关（环境变量开关或菜单能力未开），关着时行为与上线前逐条相同。
-4. 新接口：权限用 `P.require_admin_scope(功能, write)`；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
+4. 新接口：权限按接口的权限模型选：管理平台按能力表的用 `P.require_admin_scope(功能, write)`，只给平台管理员的用 `require_platform_admin()`，看板接口用站点可见范围；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
 5. 库测试由 CI 的 `python-tests` 跑（有临时库），不许静默跳过。
 6. 部署：只从 `main`；避开整点后 10 分钟和 03:00 的数据库维护；部署前后各查一次实验台 `/api/latest`（或同一 SQL），把结果贴进 PR。
 
@@ -257,10 +259,11 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 
 - 同一请求内毫秒级的可见范围变化竞态（关口 P，Fable 裁定不阻塞）。
 - 开关关着时才存在的「开关前置」问题，归到对应开关打开前的必修清单（关口 F 裁定），除非 PR 本身打开了开关。
-- 模拟站数据「不真实」——模拟站就是演示用的，口径以 `config/stations.yaml` 的 `simulated` 为准。
+- 模拟站数据「不真实」——模拟站就是演示用的。是否模拟的口径：库里 `station.simulated` 优先，其次站点配置的 `data_source`，最后 `config/stations.yaml` 的 `simulated`（`newco/api.py`）。
 
 ### 12.6 真实环境要求
 
-- 没有预发环境。写操作在本地模拟数据或 CI 临时库上验证；上线后用生产测试对象（如 `gw-sim-03`）验证写路径，只读路径用真实账号点一遍。
+- 没有预发环境，所以第 2、3 节「评审前附真实环境 e2e 记录」在本项目按下面执行：评审前附本地 / CI 临时库 / 本地隔离栈（模拟器 + 网关容器）的运行记录；上线后用生产测试对象补验写路径（配置下发用已切库管理的 `gw-sim-03`；其他写接口用 `zz-` 前缀的测试数据，验完清理），只读路径用真实账号点一遍，结果补贴进 PR。
+- 谁审：代码评审 = Codex + Opus（2026-11-24 起）；Fable 只出方案和拆分。计划文档 §7.2 第 2 条里「Fable 审」的要求以本条为准。
 - **实验台网关（树莓派 newco-gw01）和 UG65 的配置不由 PR 改动**；需要改时单独征得负责人同意。
 - 高风险 PR 附：本地 / CI 测试结果；涉及生产的，附部署前后的只读核对（入库批次、`/api/latest`、相关表行数）。
