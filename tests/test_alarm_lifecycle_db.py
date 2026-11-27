@@ -129,8 +129,12 @@ class AlarmLifecycleDbTest(unittest.TestCase):
                 "active": self.ins(c, rule, self.dcode, "critical", old),
                 "late": self.ins(c, rule, "e", "warning", old, f"'{CUTOFF}'::timestamptz + interval '1 hour'",
                                  acked_at=None, acked_by="platform-admin"),
+                "ack_late": self.ins(c, rule, "f", "warning", old, f"{old} + interval '1 hour'",
+                                     acked_at=None, acked_by="platform-admin"),
             }
             c.execute(f"UPDATE alarm SET acked_at = {old} + interval '2 hours' WHERE id IN (%s, %s)", (ids["acked"], ids["late"]))
+            # 截止前恢复、截止后才确认（上线后有人确认、等着选原因关闭）：重跑 99zc 也不能当历史关掉（自审建议 1）
+            c.execute(f"UPDATE alarm SET acked_at = '{CUTOFF}'::timestamptz + interval '1 hour' WHERE id = %s", (ids["ack_late"],))
         finally:
             c.execute("SET session_replication_role = DEFAULT")
         self.psql(MIG)
@@ -142,6 +146,7 @@ class AlarmLifecycleDbTest(unittest.TestCase):
         self.assertEqual(got["active"], (None, None, None, self.did))   # 未恢复：不关；subject = 设备 code → device_id
         self.assertEqual(got["late"][0], None)                          # 恢复晚于截止时间：不关
         self.assertEqual(got["late"][2], self.admin_id)                 # 确认人 id 不受截止时间限制
+        self.assertEqual(got["ack_late"][0], None)                      # 截止后才确认：不关
         self.assertEqual(self.kinds(c, ids["acked"]), ["triggered", "recovered", "acked"])
         self.assertEqual(self.kinds(c, ids["active"]), ["triggered"])
         self.assertEqual(c.execute("SELECT count(*) FROM alarm_event WHERE alarm_id = ANY(%s) AND NOT (detail ? 'backfill')",

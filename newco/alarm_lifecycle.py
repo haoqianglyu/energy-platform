@@ -21,7 +21,7 @@ ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired', up
                "AND ended_at < now() - make_interval(days => %s) ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)")
 
 # 口径：suppressed = 触发时在窗口内。窗口内已恢复的保持 suppressed（不计入统计）；只有仍在触发、已没有生效窗口覆盖的才解除
-UNSUPPRESS_SQL = ("UPDATE alarm SET suppressed = false, updated_at = now() "
+UNSUPPRESS_SQL = ("UPDATE alarm SET suppressed = false "   # 不动 updated_at（口径 = 最近一次评估）
                   "WHERE id IN (SELECT a.id FROM alarm a WHERE a.suppressed AND a.ended_at IS NULL AND NOT EXISTS ("
                   "SELECT 1 FROM maintenance_window w WHERE w.station_id = a.station_id "
                   "AND (w.device_id IS NULL OR w.device_id = a.device_id) AND w.starts_at <= now() AND now() < w.ends_at) "

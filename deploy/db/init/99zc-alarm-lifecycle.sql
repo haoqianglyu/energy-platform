@@ -107,7 +107,7 @@ WHERE a.acked_by_id IS NULL AND a.acked_by IS NOT NULL AND u.login = a.acked_by;
 -- ② 已恢复且（已确认 或 提示级）→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭
 UPDATE alarm SET closed_at = greatest(ended_at, coalesce(acked_at, ended_at)), close_reason = 'legacy'
 WHERE closed_at IS NULL AND ended_at IS NOT NULL AND ended_at < '2026-11-28 00:00:00+08'::timestamptz
-  AND (acked_at IS NOT NULL OR severity = 'info');
+  AND ((acked_at IS NOT NULL AND acked_at < '2026-11-28 00:00:00+08'::timestamptz) OR severity = 'info');   -- 截止后才确认的不算历史（重跑时不误关）
 -- ③ device_id：subject 的第一段（设备 code 或 code:key）对上本站设备；空串、网关编号对不上，保持 NULL
 UPDATE alarm a SET device_id = d.id FROM device d
 WHERE a.device_id IS NULL AND a.subject <> '' AND a.started_at < '2026-11-28 00:00:00+08'::timestamptz
