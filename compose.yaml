@@ -69,6 +69,8 @@ services:
       - ./deploy/db/init/99zb-alarm-rules.sql:/docker-entrypoint-initdb.d/99zb-alarm-rules.sql:ro    # 告警规则入库（第 15 段）：级别 / 规则定义 / 站级覆盖
       - ./deploy/db/init/99zc-alarm-lifecycle.sql:/docker-entrypoint-initdb.d/99zc-alarm-lifecycle.sql:ro    # 告警生命周期（第 16 段）：处置列 / 时间线 / 维护窗口 / 触发器
       - ./deploy/db/init/99zd-alarm-lifecycle-idx.sql:/docker-entrypoint-initdb.d/99zd-alarm-lifecycle-idx.sql:ro    # 告警生命周期索引（CONCURRENTLY）
+      - ./deploy/db/init/99ze-notify.sql:/docker-entrypoint-initdb.d/99ze-notify.sql:ro    # 通知（第 17 段）：任务 / 站内通知 / 入队触发器
+      - ./deploy/db/init/99zf-notify-idx.sql:/docker-entrypoint-initdb.d/99zf-notify-idx.sql:ro    # alarm 的前一条 / 负责人索引（CONCURRENTLY）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
