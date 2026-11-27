@@ -66,7 +66,7 @@ class AlarmLifecycleDbTest(unittest.TestCase):
     def ins(self, c, rule, subj="zz", sev="warning", started="now()", ended=None, **cols):
         """直接 INSERT 一行（触发器照常跑）。started / ended 是 SQL 表达式。"""
         names = ", ".join(["tenant_id", "station_id", "rule", "subject", "severity", "title", "started_at", "ended_at", *cols])
-        vals = ", ".join(["%s"] * 5 + [started, ended or "NULL"] + ["%s"] * len(cols))
+        vals = ", ".join(["%s"] * 6 + [started, ended or "NULL"] + ["%s"] * len(cols))
         return c.execute(f"INSERT INTO alarm ({names}) VALUES ({vals}) RETURNING id",
                          (self.tenant, self.sid, rule, subj, sev, "zz-s16", *cols.values())).fetchone()[0]
 
