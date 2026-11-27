@@ -367,8 +367,9 @@ class NotifyDbTest(unittest.TestCase):
 
     # ---------- 11. 首次部署时评估线程正在恢复告警：99ze 等锁后成功，不死锁（自审必须修 1） ----------
     def test_11_first_deploy_no_deadlock(self):
-        """连接 A 先持有 alarm 的行锁（不提交）；迁移按首次部署跑（先删掉 99ze 建的东西），等在 alarm 的锁上；
-        A 再恢复这条告警（alarm_lifecycle_bu 读 alarm_level）并提交 → 迁移随后成功。alarm_level 的改动若在文件前面，这里会 40P01。"""
+        """只覆盖首次部署（重跑见 test_11b）。连接 A 先持有 alarm 的行锁（不提交）；迁移按首次部署跑（先删掉 99ze 建的东西），
+        等在 alarm 的锁上；A 再恢复这条告警（alarm_lifecycle_bu 读 alarm_level）并提交 → 迁移随后成功。
+        alarm_level 的改动若在文件前面，这里会 40P01。"""
         import time
         su = self.su
         aid = self.ins(su, P + "_lk", "critical")
@@ -401,6 +402,91 @@ class NotifyDbTest(unittest.TestCase):
             self.clean()
         self.assertEqual(su.execute("SELECT severity, notify_recovery FROM alarm_level ORDER BY sort").fetchall(),
                          [("critical", True), ("warning", False), ("info", False)])
+
+    # ---------- 工具：后台跑迁移 / 等锁 ----------
+    def start_mig(self):
+        return subprocess.Popen([shutil.which("psql") or "psql", DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(MIG)],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                env={**os.environ, "PGCLIENTENCODING": "UTF8", "PGAPPNAME": "zz-s17a-mig"})
+
+    def wait_lock(self, app):
+        import time
+        for _ in range(200):
+            if self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = %s AND wait_event_type = 'Lock'",
+                               (app,)).fetchone()[0]:
+                return
+            time.sleep(0.05)
+        self.fail(f"{app} 没有进入锁等待")
+
+    # ---------- 11b. 级联重跑 99ze 时评估线程恢复告警：不死锁（Opus #57 必须修 1） ----------
+    def test_11b_rerun_no_deadlock(self):
+        """表已存在的重跑：R 持有 alarm_event 的读锁不提交 → 重跑 99ze（换触发器要等 R）→ 评估 E 恢复一条告警（读 alarm_level、
+        写 alarm_event）→ R 提交。99ze 开头先锁 alarm 时 E 等在 alarm 上、迁移先做完；不锁时迁移持 alarm_event 等 alarm_level，
+        E 持 alarm_level 等 alarm_event → 40P01。"""
+        import threading
+        su = self.su
+        aid = self.ins(su, P + "_lk2", "critical")
+        r = self.psycopg.connect(DSN)
+        proc, res = None, {}
+
+        def evaluate():
+            try:
+                with self.psycopg.connect(DSN, application_name="zz-s17a-eval") as e:
+                    e.execute("UPDATE alarm SET ended_at = now() WHERE id = %s", (aid,))
+                res["ok"] = True
+            except Exception as ex:  # noqa: BLE001
+                res["err"] = ex
+        t = threading.Thread(target=evaluate)
+        try:
+            r.execute("SELECT count(*) FROM alarm_event")
+            proc = self.start_mig()
+            self.wait_lock("zz-s17a-mig")
+            t.start()
+            self.wait_lock("zz-s17a-eval")
+            r.commit()
+            _, err = proc.communicate(timeout=30)
+            t.join(30)
+            self.assertEqual(proc.returncode, 0, err)
+            self.assertEqual(res, {"ok": True})
+            self.assertIsNotNone(su.execute("SELECT ended_at FROM alarm WHERE id = %s", (aid,)).fetchone()[0])
+        finally:
+            r.close()
+            if proc and proc.poll() is None:
+                proc.kill()
+            t.join(30)
+            self.clean()
+
+    # ---------- 12. 入队等锁不卡评估（Codex #57 必须修 1） ----------
+    def test_12_enqueue_lock_wait_bounded(self):
+        """A 持有 notify_task 的排他锁不提交；B 开一条告警：入队触发器的锁等待有上限（函数级 lock_timeout），
+        超时 55P03 被 EXCEPTION 接住记 WARNING、丢这条任务，告警照常写入，B 很快结束。"""
+        import threading
+        import time
+        a = self.psycopg.connect(DSN)
+        res, notes = {}, []
+
+        def evaluate():
+            with self.tx() as c:
+                c.add_notice_handler(lambda d: notes.append(d.message_primary))
+                c.execute("SET ROLE newco_api")
+                t0 = time.monotonic()
+                res["fire"] = self.fire(c, P + "_lw")
+                res["s"] = time.monotonic() - t0
+                res["kinds"] = self.kinds(c, self.open_id(c, P + "_lw"))
+        t = threading.Thread(target=evaluate, daemon=True)
+        try:
+            a.execute("LOCK TABLE notify_task IN ACCESS EXCLUSIVE MODE")
+            t.start()
+            t.join(5)
+            self.assertFalse(t.is_alive(), "告警写入被入队触发器的锁等待卡住")
+        finally:
+            a.rollback()   # 放开锁，卡住的 B 也能结束
+            a.close()
+            t.join(30)
+        self.assertEqual(res["fire"], [f"open {P}_lw/zz"])
+        self.assertLess(res["s"], 2)
+        self.assertEqual(res["kinds"], ["triggered"])
+        self.assertTrue(any("notify_enqueue 失败" in n and "55P03" in n for n in notes), notes)
 
 
 if __name__ == "__main__":
