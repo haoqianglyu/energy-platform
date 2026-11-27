@@ -43,6 +43,7 @@ _TAGS: dict[str, tuple[str, str]] = {
     "DEVICES":   ("设备与网关", "设备台账、网关状态、模型库"),
     "MODELS":    ("型号库", "类别、品牌、型号与点表版本（导入、校验、发布）"),
     "ASSETS":    ("设备库", "按 SN 登记的实物设备：录入、批量导入、分配、收回、报修、报废与履历"),
+    "ALARM_ADMIN": ("告警管理", "告警中心跨项目列表、详情时间线、确认 / 指派 / 备注 / 关闭，以及维护窗口"),
     "AUDIT":     ("操作日志", "审计记录查询与导出"),
     "SETTINGS":  ("平台设置", "服务联系方式与只读运行参数"),
 }
@@ -56,7 +57,7 @@ AUDIENCES = ("internal", "integrator")
 TAG_GROUPS: list[dict] = [
     {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.AI],
      "audiences": ["internal"]},
-    {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.MODELS, T.ASSETS, T.AUDIT, T.SETTINGS],
+    {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.MODELS, T.ASSETS, T.ALARM_ADMIN, T.AUDIT, T.SETTINGS],
      "audiences": ["internal"]},
     {"name": "开放接口（预留）", "tags": [], "audiences": ["internal", "integrator"]},
 ]

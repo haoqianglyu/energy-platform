@@ -434,9 +434,10 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
 
 
 # ---------- 操作日志 ----------
-# 客户可见类动作（§1.3 细则 3）：账号 / 授权（第 8 段起用 user.* / grant.* 命名）、告警确认、许可（第 13 段 license.*）。
+# 客户可见类动作（§1.3 细则 3）：账号 / 授权（第 8 段起用 user.* / grant.* 命名）、告警确认和处置（二期第 16 段 alarm.*，§6.2 细则 4）、
+# 维护窗口（maintenance.*）、许可（第 13 段 license.*）。
 # 报备审核（project.*）、换代理商 / 代理商档案（agent.*）不在里面。新增动作要客户可见就加前缀，默认不可见。
-CUSTOMER_AUDIT_PREFIXES = ("user.", "grant.", "alarm.ack", "license.")
+CUSTOMER_AUDIT_PREFIXES = ("user.", "grant.", "alarm.", "maintenance.", "license.")
 MINE_AUDIT_PREFIXES = ("auth.", "alarm.ack")        # 我的账号：本人的登录 / 退出 / 改密（auth.*）和告警确认
 CUSTOMER_HIDDEN_FIELDS = ("ip", "actor_agent_id", "agent_id")
 PLATFORM_ACTOR_LABEL = "刻度云平台运维"
@@ -450,8 +451,8 @@ def _like(prefixes) -> list[str]:
 AUDIT_CATEGORIES = {"user": ("user.",), "grant": ("grant.",), "auth": ("auth.",), "project": ("project.",),
                     "agent": ("agent.",), "license": ("license.",), "alarm": ("alarm.",), "tenant": ("tenant.",),
                     "settings": ("settings.",), "audit": ("audit.",), "model": ("model.",),
-                    "station_type": ("station_type.",)}
-CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "license")
+                    "station_type": ("station_type.",), "maintenance": ("maintenance.",)}
+CUSTOMER_CATEGORIES = ("user", "grant", "alarm", "maintenance", "license")
 
 
 def _esc_like(s: str) -> str:

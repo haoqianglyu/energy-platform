@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-27 · 二期第 16 段 PR-B：告警处置与维护窗口接口
+
+- 新分组「告警管理」（管理平台大组），9 个接口：`GET /api/admin/alarms`（跨项目告警列表，游标分页；筛选 station_id / agent_id / tenant_id / severity / cond / acked / closed / rule / device_id / assignee_id（含 `me`）/ suppressed / since / until / q，排序同看板）、`GET /api/admin/alarms/{id}`（全部字段 + 时间线 `events` + 覆盖它的生效窗口 `windows` + `prev` / `next`）、`POST /api/admin/alarms/{id}/ack`（响应同看板确认）、`POST .../assign`、`POST .../notes`（201）、`POST .../close`、`GET /api/admin/maintenance-windows`（页码分页，`state=active|upcoming|ended`）、`POST /api/admin/maintenance-windows`（201；带 `alarm_id` = 从告警快捷屏蔽）、`POST /api/admin/maintenance-windows/{id}/end`。备注和窗口都没有修改、删除接口。
+- 能力表新增 `alarms`、`maintenance` 两格（平台 / 代理商 / 租户管理员 / 管理员 / 运维员写，巡查员读）；`GET /api/admin/me` 的 `caps` 多这两个键。AI 巡检账号（巡查员）和只读账号写一律 403。
+- 新错误码：`alarm_active`（409，触发中不能关闭）、`alarm_closed`（409）、`window_ended`（409）、`invalid_assignee`（422）、`window_too_long`（422，`detail[0].max_s` = 本人在该项目上的上限秒数：平台 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时）。
+- 审计新动作 `alarm.assign` / `alarm.note` / `alarm.close` / `maintenance.create` / `maintenance.end`；操作日志客户可见类由 `alarm.ack` 扩到 `alarm.*` 并加 `maintenance.*`，类别筛选新增 `maintenance`。
+- 看板 `/api/alarms`、`/api/alarms/{id}`、两个确认接口的请求和响应不变（确认 SQL 收进 `alarm_lifecycle.ack()` 三处共用，逐字相同）。无迁移，无不兼容变更。
+
 ## 2026-11-17 · 四个小修（fix/small-four）
 
 - `POST /api/admin/gateways`（登记网关）请求体新增可选字段 `config_source`（`db` / `yaml`，缺省 `yaml`，与原行为一致）；选 `db` 但服务端 `CONFIG_PUSH=0` 时 409 `not_enabled`。审计 `gateway.register` 的 detail 带 `config_source`。

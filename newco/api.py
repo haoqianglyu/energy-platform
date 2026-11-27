@@ -45,7 +45,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin
-from . import diag, license
+from . import alarm_lifecycle, diag, license
 from .apidoc import T, operation_id
 from . import errors
 from .errors import ApiError
@@ -892,11 +892,7 @@ def ack_alarm(alarm_id: int, request: Request):
         # 不存在：管理员 404；其他人一律 403（不暴露别的站的告警 id 是否存在）；viewer 不能确认 → 403
         authz.principal(c, request).require_station(a[0] if a else None, f"alarm {alarm_id} not found or not in your scope",
                                                     ACK_ROLES, "viewer cannot acknowledge alarms")
-        row = c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
-                        "acked_by_id = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by_id END, "
-                        "acked_at = coalesce(acked_at, now()), updated_at = now() "
-                        "WHERE id = %s RETURNING id, acked_at",
-                        (request.state.user["login"], request.state.user["id"], alarm_id)).fetchone()
+        row = alarm_lifecycle.ack(c, alarm_id, request.state.user)
         if row is not None:
             audit_mod.audit(c, request, "alarm.ack", "alarm", alarm_id, station_id=a[0])
     if row is None:
@@ -1598,10 +1594,7 @@ def ack_many(body: AckBody, request: Request):
             if not roles or not roles & ACK_ROLES:
                 skipped.append(str(aid))
                 continue
-            c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
-                      "acked_by_id = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by_id END, "
-                      "acked_at = coalesce(acked_at, now()), updated_at = now() WHERE id = %s",
-                      (request.state.user["login"], request.state.user["id"], aid))
+            alarm_lifecycle.ack(c, aid, request.state.user)
             audit_mod.audit(c, request, "alarm.ack", "alarm", aid, {"batch": True}, station_id=a[0])
             done.append(str(aid))
     with _cache_lock:
@@ -1802,6 +1795,7 @@ from . import api_admin_assets  # noqa: E402
 from . import api_admin_gateways  # noqa: E402
 from . import api_admin_devcfg  # noqa: E402
 from . import api_admin_configpush  # noqa: E402
+from . import api_admin_alarms  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1812,3 +1806,4 @@ app.include_router(api_admin_assets.router)
 app.include_router(api_admin_gateways.router)
 app.include_router(api_admin_devcfg.router)
 app.include_router(api_admin_configpush.router)
+app.include_router(api_admin_alarms.router)
