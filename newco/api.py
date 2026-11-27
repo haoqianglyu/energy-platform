@@ -1392,7 +1392,9 @@ def _rule_text(rule: str, r: dict | None) -> str:
     if rule == "cycles_high":
         return f"触发：近 1 h 加卸载 > {r['threshold_per_h']} 次/h，{keep}；恢复：< {r.get('clear_below_per_h', r['threshold_per_h'])} 次/h {clr}"
     if rule == "pressure_low":
-        return (f"触发：近 {r['avg_s']} s 均值 < {r['min_mpa']} MPa，{keep}；恢复：≥ {r['min_mpa'] + r.get('clear_hysteresis_mpa', 0):g} MPa {clr}")
+        run = "（空压机运行中才判，全部停机即恢复）" if r.get("when") == "machine_running" else ""
+        return (f"触发：近 {r['avg_s']} s 均值 < {r['min_mpa']} MPa，{keep}{run}；"
+                f"恢复：≥ {r['min_mpa'] + r.get('clear_hysteresis_mpa', 0):g} MPa {clr}")
     if rule == "point_stale":
         return f"触发：测点超过 max({r.get('max_age_s', 60)} s, 3 × 预期周期) 无有效数据；恢复：重新收到数据{clr}"
     if rule == "gateway_offline":
