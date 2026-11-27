@@ -234,6 +234,70 @@ class MigrateLedgerDbTest(unittest.TestCase):
         self.assertIn("98", self.log())
         self.assertEqual(self.ledger()["98-llm.sql"], (self.sha("98-llm.sql"), 1))
 
+    def test_8_byte_order_regardless_of_locale(self):
+        """文件顺序按字节序（脚本里 LC_ALL=C）：99z- 在 99za 前；之后新加 99zb 不会把 99z- 当成「排在后面」级联重跑。
+        en_US.UTF-8 会忽略标点（99za < 99z-x）；该 locale 排序与字节序相同时（没装 / macOS）CI 上报错、本地跳过。"""
+        (self.init / "99z-x.sql").write_text("CREATE TABLE IF NOT EXISTS mt_ord (n serial, f text);\n"
+                                            "INSERT INTO mt_ord (f) VALUES ('99z-');\n")
+        (self.init / "99za-y.sql").write_text("CREATE TABLE IF NOT EXISTS mt_ord (n serial, f text);\n"
+                                             "INSERT INTO mt_ord (f) VALUES ('99za');\n")
+        loc = {"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LC_COLLATE": "en_US.UTF-8"}
+        # 前提：这台机器的 en_US 排序确实忽略标点（与字节序不同），否则本用例测不到东西（Opus #52 建议 1）
+        probe = subprocess.run(["sh", "-c", "expr 99z-x.sql \\> 99zb-z.sql"], env={**self.env, **loc},
+                               capture_output=True, text=True).stdout.strip()
+        if probe != "1":
+            if os.environ.get("CI"):
+                self.fail(f"CI 上 en_US.UTF-8 排序与字节序相同（expr 结果 {probe!r}），本用例测不到 locale 回归")
+            self.skipTest("本机 en_US.UTF-8 排序与字节序相同（如 macOS），测不到 locale 回归")
+        try:
+            r = self.run_migrate(loc)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_ord ORDER BY n")], ["99z-", "99za"])
+            (self.init / "99zb-z.sql").write_text("INSERT INTO mt_ord (f) VALUES ('99zb');\n")
+            r = self.run_migrate(loc)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_ord ORDER BY n")], ["99z-", "99za", "99zb"])
+            led = self.ledger()
+            self.assertEqual((led["99z-x.sql"][1], led["99za-y.sql"][1], led["99zb-z.sql"][1]), (1, 1, 1))
+            # 台账必须是真哈希：en_US 下 expr 会把 99z-x 误置 pending-rerun（当次不跑，下次部署才重跑，Opus #52 必修 1）
+            for n in ("99z-x.sql", "99za-y.sql", "99zb-z.sql"):
+                self.assertEqual(led[n][0], self.sha(n), n)
+            r = self.run_migrate(loc)   # 什么都没改：全部跳过
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("重跑", r.stdout)
+        finally:
+            for n in ("99z-x.sql", "99za-y.sql", "99zb-z.sql"):
+                (self.init / n).unlink(missing_ok=True)
+                self.db.execute("DELETE FROM schema_migrations WHERE filename = %s", (n,))
+            self.db.execute("DROP TABLE IF EXISTS mt_ord")
+
+    def test_9_client_encoding_utf8_under_c_locale(self):
+        """库上设了非 UTF8 的 client_encoding 时，脚本的 PGCLIENTENCODING 缺省 UTF8 仍让迁移按 UTF-8 发，中文原样入库；
+        调用方显式设的编码保留（Codex #52 第 1 轮；Opus 第 3 轮：非终端的 psql 不按 locale 判断编码，
+        所以要用库级 client_encoding = LATIN1 才测得出缺省值是否生效）。"""
+        env = dict(self.env)
+        self.su.execute(f"ALTER DATABASE {DB} SET client_encoding = 'LATIN1'")
+        (self.init / "99zz-enc.sql").write_text("CREATE TABLE IF NOT EXISTS mt_enc (f text);\n"
+                                              "INSERT INTO mt_enc VALUES (current_setting('client_encoding') || ':中文测点');\n",
+                                              encoding="utf-8")
+        try:
+            r = subprocess.run(["sh", str(self.tmp / "scripts" / "migrate.sh")], env={**env, "LANG": "C", "LC_ALL": "C"},
+                               capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_enc")], ["UTF8:中文测点"])
+            self.db.execute("DELETE FROM mt_enc")
+            self.db.execute("DELETE FROM schema_migrations WHERE filename = '99zz-enc.sql'")
+            (self.init / "99zz-enc.sql").write_text("INSERT INTO mt_enc VALUES (current_setting('client_encoding'));\n")
+            r = subprocess.run(["sh", str(self.tmp / "scripts" / "migrate.sh")], env={**env, "PGCLIENTENCODING": "LATIN1"},
+                               capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_enc")], ["LATIN1"])
+        finally:
+            (self.init / "99zz-enc.sql").unlink(missing_ok=True)
+            self.db.execute("DELETE FROM schema_migrations WHERE filename = '99zz-enc.sql'")
+            self.db.execute("DROP TABLE IF EXISTS mt_enc")
+            self.su.execute(f"ALTER DATABASE {DB} RESET client_encoding")
+
 
 if __name__ == "__main__":
     unittest.main()
