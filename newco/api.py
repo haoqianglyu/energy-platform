@@ -24,6 +24,7 @@ GET  /api/sites/{site}/ai/latest|patrols|daily、POST /api/sites/{site}/ai/feedb
 
 后台任务（newco/diag_task.py，api 进程内的线程）：每 60 s 诊断计算写 diag_result，每 10 s 评估告警写 alarm。
 环境变量 DIAG_WORKER=0 可关闭（例如以后 api 起多个副本时只留一个跑）。
+告警通知发送循环（newco/notify.py，独立线程 notify，DIAG_WORKER=0 时也不启动）：开关 ALARM_NOTIFY 缺省 0。
 """
 from __future__ import annotations
 
@@ -74,10 +75,15 @@ async def lifespan(_app):
     from . import mqttauth
     mqttauth.refresh(pool)   # 库生成的 broker 账号文件：启动时重写一次（MQTT_DB_AUTH=0 时不做）
     worker = Worker(pool) if os.environ.get("DIAG_WORKER", "1") != "0" else None
+    # 通知发送循环（newco/notify.py）：独立线程，和诊断 / 告警线程互不影响；开关 ALARM_NOTIFY 缺省 0 = 只把到点任务标成跳过
+    from . import notify
+    notifier = notify.Notifier(pool) if worker else None
     if worker:
         worker.start()
+        notifier.start()
     yield
     if worker:
+        notifier.shutdown()
         worker.shutdown()
     pool.close()
 

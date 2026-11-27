@@ -489,5 +489,433 @@ class NotifyDbTest(unittest.TestCase):
         self.assertTrue(any("notify_enqueue 失败" in n and "55P03" in n for n in notes), notes)
 
 
+
+# =====================================================================
+# 二期第 17 段 PR-B1：发送循环（newco/notify.py）和 authz.station_users。编号对应方案 §3.5 的验收 1–12（13 = 其他文件不改断言）。
+# 发送循环用自己的连接，所以这里的告警、账号都要提交：规则名 zz_s17b*、账号 zz-s17b-*、组织 / 站 / 代理商 / 租户 zz-s17b*，
+# 每个用例结束删告警（任务、通知、事件级联删），整类结束删其余的。循环的连接池 max_size = 1，顺带钉住「最多占 1 个连接」。
+# =====================================================================
+Q = "zz_s17b"
+QL = "zz-s17b"
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class NotifyLoopDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg_pool import ConnectionPool
+        cls.psycopg = psycopg
+        su = cls.su = psycopg.connect(DSN, autocommit=True)
+        su.execute("GRANT USAGE ON SCHEMA public TO newco_api")
+        su.execute("GRANT SELECT ON tenant, org_unit, station, gateway, device, point, telemetry, ingest_batch, roles TO newco_api")
+        cls.clean_all()
+        sid = dict(su.execute("SELECT code, id FROM station").fetchall())
+        cls.SA, cls.SB = sid["st-lab-01"], sid["st-demo-01"]
+        cls.tenant = su.execute("SELECT tenant_id FROM station WHERE id = %s", (cls.SA,)).fetchone()[0]
+        # 让甲站不是「接入中」：一个启用中的测点（种子里的站都还没有测点）
+        dev = su.execute("SELECT id FROM device WHERE station_id = %s ORDER BY id LIMIT 1", (cls.SA,)).fetchone()[0]
+        su.execute("INSERT INTO point (tenant_id, device_id, key) VALUES (%s, %s, %s)", (cls.tenant, dev, Q))
+        # 组织树多级（甲 → 乙 → 丙，站挂在丙）、停用代理商、另一个租户
+        direct = su.execute("SELECT id FROM agent WHERE code = 'ag-direct'").fetchone()[0]
+        dis_ag = su.execute("INSERT INTO agent (code, name, status) VALUES (%s, %s, 'disabled') RETURNING id",
+                            (QL + "-ag", QL + " 停用代理商")).fetchone()[0]
+        ou = []
+        for i in range(3):
+            ou.append(su.execute("INSERT INTO org_unit (tenant_id, name, kind, parent_id) VALUES (%s, %s, 'site', %s) RETURNING id",
+                                 (cls.tenant, f"{QL} 节点{i}", ou[-1] if ou else None)).fetchone()[0])
+        cls.SX = su.execute("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                            (cls.tenant, ou[2], QL + "-sx", QL + " 深层站", dis_ag)).fetchone()[0]
+        su.execute("INSERT INTO tenant (id, name) VALUES (%s, %s)", (QL + "-t2", QL + " 乙租户"))
+        ou2 = su.execute("INSERT INTO org_unit (tenant_id, name, kind) VALUES (%s, %s, 'site') RETURNING id",
+                         (QL + "-t2", QL + " 乙厂")).fetchone()[0]
+        cls.ST2 = su.execute("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                             (QL + "-t2", ou2, QL + "-st2", QL + " 乙租户站", direct)).fetchone()[0]
+        cls.uid = {k: su.execute("SELECT id FROM users WHERE login = %s", (v,)).fetchone()[0] for k, v in
+                   {"pa": "platform-admin", "ag": "agent_demo", "ro": "demo-admin", "ai": "ai-agent", "lab": "lab"}.items()}
+
+        def user(key, grants, tenant=None, status="active"):
+            tenant = None if tenant == "platform" else tenant or cls.tenant
+            u = cls.uid[key] = su.execute("INSERT INTO users (tenant_id, login, display_name, status) VALUES (%s, %s, %s, %s) "
+                                          "RETURNING id", (tenant, f"{QL}-{key}", f"{QL}-{key}", status)).fetchone()[0]
+            for role, col, val, exp in grants:
+                su.execute(f"INSERT INTO user_scopes (user_id, tenant_id, role, {col}, expires_at) VALUES (%s, %s, %s, %s, {exp})",
+                           (u, tenant, role, val))
+        G = "NULL"
+        user("ta", [("tenant_admin", "station_id", None, G)])
+        user("ta2", [("tenant_admin", "station_id", None, G)], tenant=QL + "-t2")
+        user("sm", [("site_manager", "station_id", cls.SA, G)])
+        user("op", [("operator", "station_id", cls.SA, G)])
+        user("op2", [("operator", "station_id", cls.SB, G)])
+        user("vw", [("viewer", "station_id", cls.SA, G)])
+        user("dis", [("operator", "station_id", cls.SA, G)], status="disabled")
+        user("exp", [("operator", "station_id", cls.SA, "now() - interval '1 minute'"),
+                     ("viewer", "station_id", cls.SB, "now() + interval '1 day'")])
+        user("ou", [("operator", "org_unit_id", ou[0], G), ("viewer", "org_unit_id", ou[1], G)])
+        user("agd", [("agent_admin", "agent_id", dis_ag, G)], tenant="platform")   # 代理商管理员是平台侧账号
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=1, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+
+    @classmethod
+    def clean_all(cls):
+        su = cls.su
+        su.execute("DELETE FROM alarm WHERE rule LIKE %s", (Q + "%",))
+        su.execute("DELETE FROM maintenance_window WHERE reason = %s", (QL,))
+        su.execute("DELETE FROM point WHERE key = %s", (Q,))
+        su.execute("DELETE FROM users WHERE login LIKE %s", (QL + "-%",))   # user_scopes 级联
+        su.execute("DELETE FROM station WHERE code LIKE %s", (QL + "-%",))
+        su.execute("DELETE FROM org_unit WHERE name LIKE %s AND parent_id IS NOT NULL", (QL + "%",))
+        su.execute("DELETE FROM org_unit WHERE name LIKE %s AND parent_id IS NOT NULL", (QL + "%",))
+        su.execute("DELETE FROM org_unit WHERE name LIKE %s", (QL + "%",))
+        su.execute("DELETE FROM tenant WHERE id = %s", (QL + "-t2",))
+        su.execute("DELETE FROM agent WHERE code = %s", (QL + "-ag",))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.pool.close()
+        cls.clean_all()
+        cls.su.close()
+
+    def tearDown(self):
+        self.su.execute("DELETE FROM alarm WHERE rule LIKE %s", (Q + "%",))
+        self.su.execute("DELETE FROM maintenance_window WHERE reason = %s", (QL,))
+
+    # ---------- 工具 ----------
+    def notifier(self, enabled=True):
+        from newco import notify
+        return notify.Notifier(self.pool, enabled=enabled)
+
+    def fire(self, rule, sev="warning", module="aircomp", station=None, c=None):
+        """提交地真调 apply_alarms 开 / 重开一条（同评估线程）；返回告警 id。"""
+        from newco.diag_task import apply_alarms
+        c, sid = c or self.su, station or self.SA
+        k = (Q + rule, "zz")
+        with c.transaction():
+            apply_alarms(c, {"id": sid, "tenant": self.tenant}, {k: {"severity": sev, "title": "zz-s17b 告警", "desc": "描述",
+                                                                      "value": 1.0, "threshold": 0.5}},
+                         {}, {}, 10_000.0, rules={k[0]: {"min_duration_s": 0, "_module": module}}, first_true={k: 0.0},
+                         merge_window_s=600)
+        return c.execute("SELECT id FROM alarm WHERE rule = %s AND ended_at IS NULL", (k[0],)).fetchone()[0]
+
+    def clear(self, aid, c=None):
+        from newco.diag_task import apply_alarms
+        c = c or self.su
+        rule, sid = c.execute("SELECT rule, station_id FROM alarm WHERE id = %s", (aid,)).fetchone()
+        with c.transaction():
+            apply_alarms(c, {"id": sid, "tenant": self.tenant}, {}, {(rule, "zz"): aid}, {}, 10_000.0, rules={}, first_true={})
+
+    def assign(self, aid, to, actor):
+        from newco import alarm_lifecycle as L
+        prev = self.su.execute("SELECT assignee_id FROM alarm WHERE id = %s", (aid,)).fetchone()[0]
+        with self.su.transaction():
+            L.assign(self.su, aid, self.SA, self.uid[to], prev, {"id": self.uid[actor], "login": "x"})
+
+    def tasks(self, aid):
+        """[(kind, status, reason, recipients)]，按 id。"""
+        return self.su.execute("SELECT kind, status, reason, recipients FROM notify_task WHERE alarm_id = %s ORDER BY id",
+                               (aid,)).fetchall()
+
+    def got(self, aid, kind=None):
+        """收到通知的人（账号键）。"""
+        inv = {v: k for k, v in self.uid.items()}
+        rows = self.su.execute("SELECT user_id FROM notification WHERE alarm_id = %s AND (%s::text IS NULL OR kind = %s)",
+                               (aid, kind, kind)).fetchall()
+        return sorted(inv.get(r[0], r[0]) for r in rows)
+
+    def notified(self, aid):
+        return [r[0] for r in self.su.execute("SELECT detail FROM alarm_event WHERE alarm_id = %s AND kind = 'notified' ORDER BY id",
+                                              (aid,)).fetchall()]
+
+    @contextmanager
+    def level(self, sev, **cols):
+        """临时改 alarm_level 一行（结束改回）。"""
+        names = ", ".join(cols)
+        orig = self.su.execute(f"SELECT {names} FROM alarm_level WHERE severity = %s", (sev,)).fetchone()
+        sets = ", ".join(f"{k} = %s" for k in cols)
+        self.su.execute(f"UPDATE alarm_level SET {sets} WHERE severity = %s", (*cols.values(), sev))
+        try:
+            yield
+        finally:
+            self.su.execute(f"UPDATE alarm_level SET {sets} WHERE severity = %s", (*orig, sev))
+
+    # ---------- 1. 反查和正查等价 ----------
+    def test_b01_station_users_equals_load(self):
+        from newco import authz
+        su = self.su
+        users = su.execute("SELECT id, login, status FROM users").fetchall()
+        stations = [r[0] for r in su.execute("SELECT id FROM station")]
+        rev = {s: authz.station_users(su, s) for s in stations}
+        for uid, login, status in users:
+            p = authz.load(su, {"id": uid})
+            for s in stations:
+                want = p.roles(s) if status == "active" else None   # 停用账号一律不收
+                self.assertEqual(rev[s].get(uid), want, f"{login} @ 站 {s}")
+        # 钉几个关键格，防止两边一起错
+        u = self.uid
+        self.assertEqual(rev[self.SX].get(u["ou"]), frozenset({"operator", "viewer"}))   # 组织树多级：两个上级节点的授权
+        self.assertNotIn(u["agd"], rev[self.SX])                                         # 停用代理商
+        self.assertNotIn(u["exp"], rev[self.SA])                                         # 过期授权
+        self.assertEqual(rev[self.SB].get(u["exp"]), frozenset({"viewer"}))              # 未过期的照常
+        self.assertNotIn(u["dis"], rev[self.SA])                                         # 停用账号
+        self.assertEqual(rev[self.SA].get(u["ta"]), frozenset({"tenant_admin"}))          # 整租户
+        self.assertNotIn(u["ta2"], rev[self.SA])                                         # 别的租户
+        self.assertEqual(rev[self.ST2].get(u["ta2"]), frozenset({"tenant_admin"}))
+        self.assertEqual(rev[self.SA].get(u["ag"]), frozenset({"agent_admin"}))           # 代理商（甲站属 agent_demo）
+        self.assertNotIn(u["ag"], rev[self.SB])
+        self.assertEqual(rev[self.ST2].get(u["pa"]), frozenset({"platform_admin"}))
+
+    # ---------- 2. 开关关（缺省）：启动后积压全部标成 skipped / disabled（PR #57 部署注意给 PR-B1 的必修） ----------
+    def test_b02_disabled_marks_backlog_on_start(self):
+        import time
+        from unittest import mock
+        from newco import notify
+        aids = [self.fire("_bl1"), self.fire("_bl2", sev="critical")]
+        self.clear(aids[1])   # 严重级恢复也入队
+        self.assertEqual([r[1] for a in aids for r in self.tasks(a)], ["pending"] * 3)   # = PR-A 上线后攒下的
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("ALARM_NOTIFY", None)
+            n = notify.Notifier(self.pool)   # 不传 enabled：读环境变量，缺省关
+        self.assertFalse(n.enabled)
+        n.start()
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and any(r[1] == "pending" for a in aids for r in self.tasks(a)):
+                time.sleep(0.05)
+        finally:
+            n.shutdown()
+        self.assertEqual([r[1:] for a in aids for r in self.tasks(a)], [("skipped", "disabled", None)] * 3)
+        for a in aids:
+            self.assertEqual(self.got(a), [])
+            self.assertEqual(self.notified(a), [])
+        # 之后打开开关：没有积压可补
+        self.notifier().run_once()
+        self.assertEqual([r[1:3] for a in aids for r in self.tasks(a)], [("skipped", "disabled")] * 3)
+        self.assertEqual(sum(len(self.got(a)) for a in aids), 0)
+
+    # ---------- 3. 开关开：接收人越权矩阵（6 个角色 + ai-agent + demo-admin） ----------
+    def test_b03_trigger_recipients_matrix(self):
+        aid = self.fire("_tr")
+        self.assertGreaterEqual(self.notifier().run_once(), 1)
+        # 该站的管理员（sm 单站、种子账号 lab 经组织节点）+ 运维员；巡查员、ai-agent、demo-admin、别站运维员、平台管理员（模块规则）、
+        # 代理商管理员、租户管理员、停用账号、过期授权、别的组织树上的授权都没有
+        self.assertEqual(self.got(aid), ["lab", "op", "sm"])
+        self.assertEqual(self.tasks(aid), [("triggered", "done", None, 3)])
+        self.assertEqual(self.notified(aid), [{"kind": "triggered", "channel": "inapp", "recipients": 3}])
+        # 级别里加上租户管理员和代理商管理员：租户管理员、代理商管理员收到；demo-admin（租户管理员，只读账号）照样不收
+        with self.level("warning", notify_roles=["site_manager", "operator", "tenant_admin", "agent_admin"]):
+            aid2 = self.fire("_tr2")
+            self.notifier().run_once()
+        self.assertEqual(self.got(aid2), ["ag", "lab", "op", "sm", "ta"])
+        # 快照里没有登录名和代理商信息
+        rows = self.su.execute("SELECT title, body, kind, severity, station_id FROM notification WHERE alarm_id IN (%s, %s)",
+                               (aid, aid2)).fetchall()
+        logins = [r[0] for r in self.su.execute("SELECT login FROM users")]
+        agents = [x for r in self.su.execute("SELECT code, name FROM agent") for x in r]
+        for title, body, kind, sev, st in rows:
+            self.assertEqual((title, body, kind, sev, st), ("zz-s17b 告警", "描述", "triggered", "warning", self.SA))
+            for s in logins + agents:
+                self.assertNotIn(s, title + body)
+
+    # ---------- 4. 平台管理员只收平台规则 ----------
+    def test_b04_platform_admin_only_platform_rules(self):
+        mod, plat = self.fire("_mod", module="aircomp"), self.fire("_plat", module="platform")
+        self.notifier().run_once()
+        self.assertEqual(self.got(mod), ["lab", "op", "sm"])
+        self.assertEqual(self.got(plat), ["lab", "op", "pa", "sm"])
+
+    # ---------- 5. 同一任务处理两次不重复；6. 新建 Notifier 接着发 ----------
+    def test_b05_idempotent_and_restart(self):
+        aid = self.fire("_idem")
+        self.notifier().run_once()   # 「重启」：每次都是新实例，任务状态只在库里
+        self.assertEqual(self.got(aid), ["lab", "op", "sm"])
+        self.su.execute("UPDATE notify_task SET status = 'pending', done_at = NULL WHERE alarm_id = %s", (aid,))
+        self.notifier().run_once()
+        self.assertEqual(self.got(aid), ["lab", "op", "sm"])
+        self.assertEqual(self.tasks(aid), [("triggered", "done", None, 3)])
+
+    # ---------- 7. 入队后、轮到之前状态变了 ----------
+    def test_b07_skip_when_state_changed(self):
+        acked, maint, onb = self.fire("_ack"), self.fire("_maint"), self.fire("_onb", station=self.SX)
+        self.su.execute("UPDATE alarm SET acked_at = now(), acked_by = 'x' WHERE id = %s", (acked,))
+        self.su.execute("INSERT INTO maintenance_window (tenant_id, station_id, starts_at, ends_at, planned_ends_at, reason, "
+                        "created_by_login) VALUES (%s, %s, now() - interval '1 minute', now() + interval '1 hour', "
+                        "now() + interval '1 hour', %s, 'x')", (self.tenant, self.SA, QL))
+        self.notifier().run_once()
+        self.assertEqual(self.tasks(acked), [("triggered", "skipped", "acked", None)])
+        self.assertEqual(self.tasks(maint), [("triggered", "skipped", "maintenance", None)])
+        self.assertEqual(self.tasks(onb), [("triggered", "skipped", "onboarding", None)])   # 深层站没有测点 = 接入中
+        for a in (acked, maint, onb):
+            self.assertEqual((self.got(a), self.notified(a)), ([], []))
+
+    # ---------- 8. 严重级恢复 ----------
+    def test_b08_recovery(self):
+        aid = self.fire("_rc", sev="critical")
+        self.notifier().run_once()
+        self.assertEqual(self.got(aid, "triggered"), ["lab", "op", "sm"])
+        self.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, %s, 'operator', %s)",
+                        (self.uid["op2"], self.tenant, self.SA))   # 触发之后才加的人不收恢复
+        self.su.execute("UPDATE user_scopes SET expires_at = now() WHERE user_id = %s", (self.uid["op"],))   # 收过但现在看不到了：不收
+        try:
+            self.clear(aid)
+            self.notifier().run_once()
+        finally:
+            self.su.execute("DELETE FROM user_scopes WHERE user_id = %s AND station_id = %s", (self.uid["op2"], self.SA))
+            self.su.execute("UPDATE user_scopes SET expires_at = NULL WHERE user_id = %s", (self.uid["op"],))
+        self.assertEqual(self.got(aid, "recovered"), ["lab", "sm"])
+        self.assertEqual([t[:2] for t in self.tasks(aid)], [("triggered", "done"), ("recovered", "done")])
+        # 没人收到过触发通知 → 不发恢复
+        b = self.fire("_rc2", sev="critical")
+        self.su.execute("UPDATE notify_task SET status = 'skipped', reason = 'zz' WHERE alarm_id = %s", (b,))
+        self.clear(b)
+        self.notifier().run_once()
+        self.assertEqual(self.tasks(b)[-1], ("recovered", "skipped", "no_recipient", None))
+        # 恢复后、轮到之前又重开 → 恢复作废，重开照发
+        self.clear(aid := self.fire("_rc3", sev="critical"))
+        self.su.execute("UPDATE notify_task SET status = 'done' WHERE alarm_id = %s AND kind = 'triggered'", (aid,))
+        self.fire("_rc3", sev="critical")   # 合并窗口内重开同一行
+        self.notifier().run_once()
+        self.assertEqual([t[:3] for t in self.tasks(aid)],
+                         [("triggered", "done", None), ("recovered", "skipped", "reopened"), ("reopened", "done", None)])
+
+    # ---------- 9. 指派 ----------
+    def test_b09_assign(self):
+        a = self.fire("_as")
+        self.su.execute("UPDATE notify_task SET status = 'done' WHERE alarm_id = %s", (a,))
+        self.assign(a, "op", "pa")
+        self.notifier().run_once()
+        self.assertEqual(self.got(a, "assigned"), ["op"])
+        b = self.fire("_as2")
+        self.assign(b, "op", "op")   # 指派给自己
+        c = self.fire("_as3")
+        self.assign(c, "op", "pa")
+        self.assign(c, "sm", "pa")   # 轮到之前改派
+        self.notifier().run_once()
+        self.assertEqual(self.got(b, "assigned"), [])
+        self.assertEqual(self.tasks(b)[-1], ("assigned", "skipped", "no_recipient", None))
+        self.assertEqual(self.got(c, "assigned"), ["sm"])
+        self.assertEqual([t[1:3] for t in self.tasks(c)[1:]], [("skipped", "no_recipient"), ("done", None)])
+        self.assertNotIn("pa", self.got(c))   # 指派人不收
+
+    # ---------- 10. 授权变了跟着走 ----------
+    def test_b10_recipients_follow_grants(self):
+        su, u = self.su, self.uid
+        aid = self.fire("_gr")
+        su.execute("UPDATE user_scopes SET expires_at = now() WHERE user_id = %s", (u["op"],))
+        su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, station_id) VALUES (%s, %s, 'operator', %s)",
+                   (u["op2"], self.tenant, self.SA))
+        try:
+            self.notifier().run_once()
+        finally:
+            su.execute("UPDATE user_scopes SET expires_at = NULL WHERE user_id = %s", (u["op"],))
+            su.execute("DELETE FROM user_scopes WHERE user_id = %s AND station_id = %s", (u["op2"], self.SA))
+        self.assertEqual(self.got(aid), ["lab", "op2", "sm"])
+
+    # ---------- 11. 不拖评估 ----------
+    def test_b11a_failure_retries_and_isolated(self):
+        from unittest import mock
+        from newco import notify
+        bad, good = self.fire("_bad"), self.fire("_good")
+        real = notify.Notifier.handle
+
+        def handle(self_, c, t):
+            if t.alarm_id == bad:
+                raise RuntimeError("zz boom")
+            return real(self_, c, t)
+        with mock.patch.object(notify.Notifier, "handle", handle), self.assertLogs("notify", "ERROR"):
+            self.notifier().run_once()
+            r = self.su.execute("SELECT status, attempts, last_error, due_at > now() + interval '25 seconds' FROM notify_task "
+                                "WHERE alarm_id = %s", (bad,)).fetchone()
+            self.assertEqual(r, ("pending", 1, "RuntimeError: zz boom", True))
+            self.assertEqual(self.got(good), ["lab", "op", "sm"])   # 同一轮后面的任务照常发
+            self.su.execute("UPDATE notify_task SET attempts = 4, due_at = now() WHERE alarm_id = %s", (bad,))
+            self.notifier().run_once()
+        self.assertEqual(self.su.execute("SELECT status, attempts, done_at IS NOT NULL FROM notify_task WHERE alarm_id = %s",
+                                         (bad,)).fetchone(), ("failed", 5, True))
+        self.assertEqual(self.got(bad), [])
+
+    def test_b11b_lock_held_skips_round(self):
+        from newco import notify
+        aid = self.fire("_lk")
+        other = self.psycopg.connect(DSN, autocommit=True)
+        try:
+            other.execute("SELECT pg_advisory_lock(%s)", (notify.LOCK_NOTIFY,))
+            self.assertEqual(self.notifier().run_once(), 0)
+            self.assertEqual(self.notifier(enabled=False).run_once(), 0)
+            self.assertEqual(self.tasks(aid)[0][1], "pending")
+        finally:
+            other.close()
+        self.notifier().run_once()
+        self.assertEqual(self.tasks(aid)[0][1], "done")
+
+    def test_b11c_slow_statement_times_out(self):
+        from unittest import mock
+        from newco import notify
+        aid = self.fire("_slow")
+
+        def slow(self_, c, task, alarm, users, msg):
+            c.execute("SELECT pg_sleep(3)")
+        with mock.patch.object(notify, "STATEMENT_TIMEOUT", "300ms"), mock.patch.object(notify.InAppChannel, "deliver", slow), \
+                self.assertLogs("notify", "ERROR"):
+            import time
+            t0 = time.monotonic()
+            self.notifier().run_once()
+            self.assertLess(time.monotonic() - t0, 2)
+        r = self.su.execute("SELECT status, attempts, last_error FROM notify_task WHERE alarm_id = %s", (aid,)).fetchone()
+        self.assertEqual(r[:2], ("pending", 1))
+        self.assertIn("QueryCanceled", r[2])
+
+    def test_b11d_evaluation_not_blocked(self):
+        """发送循环停在一个任务的事务中间（已写通知和 notified 事件、还没提交）时，评估照常：同一条告警恢复、另开一条告警都很快提交，
+        评估的 LOCK_ALARM 也拿得到。"""
+        import threading
+        import time
+        from unittest import mock
+        from newco import notify
+        from newco.diag_task import LOCK_ALARM
+        aid = self.fire("_blk")
+        inside, release, res = threading.Event(), threading.Event(), {}
+        real = notify.InAppChannel.deliver
+
+        def deliver(self_, c, task, alarm, users, msg):
+            n = real(self_, c, task, alarm, users, msg)
+            inside.set()
+            release.wait(10)
+            return n
+
+        def loop():
+            with mock.patch.object(notify.InAppChannel, "deliver", deliver):
+                res["n"] = self.notifier().run_once()
+        t = threading.Thread(target=loop, daemon=True)
+        ev = self.psycopg.connect(DSN, autocommit=True)
+        try:
+            ev.execute("SET ROLE newco_api")
+            t.start()
+            self.assertTrue(inside.wait(10))
+            t0 = time.monotonic()
+            with ev.transaction():
+                self.assertTrue(ev.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK_ALARM,)).fetchone()[0])
+            ev.execute("SET lock_timeout = '3s'")
+            self.clear(aid, c=ev)
+            other = self.fire("_blk2", c=ev)
+            self.assertLess(time.monotonic() - t0, 2)
+        finally:
+            release.set()
+            t.join(15)
+            ev.close()
+        self.assertFalse(t.is_alive())
+        self.assertIsNotNone(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (aid,)).fetchone()[0])
+        self.assertEqual(self.tasks(aid)[0][:2], ("triggered", "done"))
+        self.assertEqual(self.tasks(other)[0][1], "done")   # 被挡在后面的新任务同一轮里也发了
+
+    # ---------- 12. 超过 1 小时才轮到 ----------
+    def test_b12_stale(self):
+        live, gone = self.fire("_st1"), self.fire("_st2")
+        self.clear(gone)
+        self.su.execute("UPDATE notify_task SET due_at = now() - interval '2 hours' WHERE alarm_id IN (%s, %s)", (live, gone))
+        self.notifier().run_once()
+        self.assertEqual(self.tasks(live), [("triggered", "done", None, 3)])
+        self.assertEqual(self.tasks(gone), [("triggered", "skipped", "stale", None)])
+
+
 if __name__ == "__main__":
     unittest.main()
