@@ -69,6 +69,40 @@ class MachinesRunningTest(unittest.TestCase):
         self.assertIsNone(machines_running(self.conn({1: None, 2: 0.1}), ctx, 0.05))
 
 
+class SnapshotWiringTest(unittest.TestCase):
+    """alarm_snapshot → eval_alarms 接线：带 when 时才查运行状态，结果真正决定开不开（Codex #53 第 1 轮）。"""
+
+    def snap(self, rules, running):
+        from newco import diag_task as DT
+        c = mock.MagicMock()
+        c.execute.return_value.fetchall.return_value = []
+        c.execute.return_value.fetchone.return_value = (0.0,)   # 出口压力均值 0
+        ctx = {"gateways": [], "machines": []}
+        with mock.patch.object(DT, "pt", return_value=5), \
+                mock.patch.object(DT, "machines_running", return_value=running) as mr:
+            out = DT.alarm_snapshot(c, ctx, rules, None)
+        return out, mr
+
+    def test_when_queries_and_decides(self):
+        r = pl_rule(when="machine_running", point="ai8-lab:p_outlet")
+        s, mr = self.snap(r, False)
+        mr.assert_called_once()
+        self.assertIs(s["machines_running"], False)
+        self.assertNotIn(KEY, diag.eval_alarms(s, r))
+        s, _ = self.snap(r, True)
+        self.assertIn(KEY, diag.eval_alarms(s, r))
+        s, _ = self.snap(r, None)
+        self.assertNotIn(KEY, diag.eval_alarms(s, r))
+        self.assertIn(KEY, diag.eval_alarms(s, r, {KEY}))
+
+    def test_without_when_no_query(self):
+        r = pl_rule(point="ai8-01:p_outlet")
+        s, mr = self.snap(r, False)
+        mr.assert_not_called()
+        self.assertNotIn("machines_running", s)
+        self.assertIn(KEY, diag.eval_alarms(s, r))
+
+
 class ConfigTest(unittest.TestCase):
     def test_lab_only(self):
         y = load_yaml("alarm-rules.yaml")
