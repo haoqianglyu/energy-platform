@@ -233,8 +233,9 @@ class ArchiveDaysTest(unittest.TestCase):
         self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": ""}), 7)
         self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "0"}), 0)
         self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": " 14 "}), 14)
-        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "abc"}), 7)
-        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "-3"}), 7)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "abc"}), 0)   # 回滚开关写错 → 不归档
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "-3"}), 0)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "off"}), 0)
 
     def test_zero_days_no_sql(self):
         from newco.alarm_lifecycle import archive_expired

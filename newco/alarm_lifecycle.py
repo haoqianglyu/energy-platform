@@ -14,9 +14,10 @@ import os
 
 log = logging.getLogger("diag")
 ARCHIVE_DAYS_DEFAULT = 7
-ARCHIVE_BATCH = 500   # 每轮最多关这么多行；SKIP LOCKED 不和关闭接口互等
+ARCHIVE_BATCH = 500
+_warned: set = set()   # 无效值只警告一次   # 每轮最多关这么多行；SKIP LOCKED 不和关闭接口互等
 
-ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired', updated_at = now() "
+ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired' "
                "WHERE id IN (SELECT id FROM alarm WHERE closed_at IS NULL AND ended_at IS NOT NULL "
                "AND ended_at < now() - make_interval(days => %s) ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)")
 
@@ -29,7 +30,7 @@ UNSUPPRESS_SQL = ("UPDATE alarm SET suppressed = false "   # 不动 updated_at�
 
 
 def archive_days(env: dict | None = None) -> int:
-    """ALARM_ARCHIVE_DAYS：缺省 7；0 = 不归档；写错（非整数 / 负数）按缺省并记日志，不让后台任务出错。"""
+    """ALARM_ARCHIVE_DAYS：缺省 7；0 = 不归档；写错（非整数 / 负数）按 0（不归档）并记一次日志，不让后台任务出错。"""
     raw = (os.environ if env is None else env).get("ALARM_ARCHIVE_DAYS", "")
     if str(raw).strip() == "":
         return ARCHIVE_DAYS_DEFAULT
@@ -37,9 +38,11 @@ def archive_days(env: dict | None = None) -> int:
         n = int(str(raw).strip())
     except ValueError:
         n = -1
-    if n < 0:
-        log.warning("ALARM_ARCHIVE_DAYS=%r 无效，按 %d 天", raw, ARCHIVE_DAYS_DEFAULT)
-        return ARCHIVE_DAYS_DEFAULT
+    if n < 0:   # 它是回滚开关：写成 off / false / 负数等无效值时按「不归档」，宁可不关也不误关（Opus #54 建议 2）
+        if raw not in _warned:
+            _warned.add(raw)
+            log.warning("ALARM_ARCHIVE_DAYS=%r 无效，按 0（不归档）", raw)
+        return 0
     return n
 
 

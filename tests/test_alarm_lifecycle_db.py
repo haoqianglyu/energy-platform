@@ -131,6 +131,9 @@ class AlarmLifecycleDbTest(unittest.TestCase):
                                  acked_at=None, acked_by="platform-admin"),
                 "ack_late": self.ins(c, rule, "f", "warning", old, f"{old} + interval '1 hour'",
                                      acked_at=None, acked_by="platform-admin"),
+                # 截止后、部署前由旧代码开的（没有触发器）：提示级恢复的也关；device_id、时间线也补（Opus #54 建议 1）
+                "post_info": self.ins(c, rule, self.dcode, "info", f"'{CUTOFF}'::timestamptz + interval '1 hour'",
+                                      f"'{CUTOFF}'::timestamptz + interval '2 hours'"),
             }
             c.execute(f"UPDATE alarm SET acked_at = {old} + interval '2 hours' WHERE id IN (%s, %s)", (ids["acked"], ids["late"]))
             # 截止前恢复、截止后才确认（上线后有人确认、等着选原因关闭）：重跑 99zc 也不能当历史关掉（自审建议 1）
@@ -147,6 +150,9 @@ class AlarmLifecycleDbTest(unittest.TestCase):
         self.assertEqual(got["late"][0], None)                          # 恢复晚于截止时间：不关
         self.assertEqual(got["late"][2], self.admin_id)                 # 确认人 id 不受截止时间限制
         self.assertEqual(got["ack_late"][0], None)                      # 截止后才确认：不关
+        self.assertEqual(got["post_info"][0], "legacy")
+        self.assertEqual(got["post_info"][3], self.did)
+        self.assertEqual(self.kinds(c, ids["post_info"]), ["triggered", "recovered"])
         self.assertEqual(self.kinds(c, ids["acked"]), ["triggered", "recovered", "acked"])
         self.assertEqual(self.kinds(c, ids["active"]), ["triggered"])
         self.assertEqual(c.execute("SELECT count(*) FROM alarm_event WHERE alarm_id = ANY(%s) AND NOT (detail ? 'backfill')",

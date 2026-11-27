@@ -11,6 +11,8 @@
 --   DROP TRIGGER alarm_event_ai ON alarm;      DROP TRIGGER alarm_event_au ON alarm;
 -- 归档开关：api 的环境变量 ALARM_ARCHIVE_DAYS=0。
 -- 撤销回填 / 归档：UPDATE alarm SET closed_at = NULL, close_reason = NULL WHERE close_reason IN ('legacy', 'expired');
+-- 注意（Opus #54 建议 3）：scripts/migrate.sh 只要前面任何文件重跑，就会按序重跑本文件——会重新建四个触发器、并把撤销过的 legacy 再关一遍。
+--   所以 DROP TRIGGER 式回滚只能临时用，改动前面的迁移之前要先恢复；撤销 expired 必须同时设 ALARM_ARCHIVE_DAYS=0，否则 60 秒内会再被关掉。
 BEGIN;
 SET LOCAL lock_timeout = '5s';   -- 加列 / 外键 / 触发器要短暂锁 alarm、users、device、station；拿不到就 55P03，migrate.sh 会重试
 
@@ -104,22 +106,28 @@ DROP TRIGGER IF EXISTS alarm_event_au ON alarm;
 -- ① 确认人 id（按登录名）
 UPDATE alarm a SET acked_by_id = u.id FROM users u
 WHERE a.acked_by_id IS NULL AND a.acked_by IS NOT NULL AND u.login = a.acked_by;
--- ② 已恢复且（已确认 或 提示级）→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭
+-- ② 已恢复且（截止前已确认 或 提示级）→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭。
+--    已确认这一支带截止时间：重跑时不误关上线后「已确认、等着选原因关闭」的。提示级这一支不带：截止后到部署前旧代码开的
+--    提示级恢复了也该关（上线后的提示级恢复都由触发器关闭，重跑无影响）（Opus #54 建议 1）
 UPDATE alarm SET closed_at = greatest(ended_at, coalesce(acked_at, ended_at)), close_reason = 'legacy'
-WHERE closed_at IS NULL AND ended_at IS NOT NULL AND ended_at < '2026-11-28 00:00:00+08'::timestamptz
-  AND ((acked_at IS NOT NULL AND acked_at < '2026-11-28 00:00:00+08'::timestamptz) OR severity = 'info');   -- 截止后才确认的不算历史（重跑时不误关）
--- ③ device_id：subject 的第一段（设备 code 或 code:key）对上本站设备；空串、网关编号对不上，保持 NULL
+WHERE closed_at IS NULL AND ended_at IS NOT NULL
+  AND (severity = 'info'
+       OR (acked_at IS NOT NULL AND ended_at < '2026-11-28 00:00:00+08'::timestamptz
+           AND acked_at < '2026-11-28 00:00:00+08'::timestamptz));
+-- ③ device_id：subject 的第一段（设备 code 或 code:key）对上本站设备；空串、网关编号对不上，保持 NULL。
+--    不带截止时间：截止后到部署前旧代码开的也补上；上线后的由插入触发器填，重跑无副作用
 UPDATE alarm a SET device_id = d.id FROM device d
-WHERE a.device_id IS NULL AND a.subject <> '' AND a.started_at < '2026-11-28 00:00:00+08'::timestamptz
+WHERE a.device_id IS NULL AND a.subject <> ''
   AND d.station_id = a.station_id AND d.code = split_part(a.subject, ':', 1);
--- ④ 时间线补种：没有任何事件的旧行，按 started_at / ended_at / acked_at 各补一条（NOT EXISTS 保证幂等）
+-- ④ 时间线补种：没有任何事件的行（上线前的，含截止后到部署前旧代码开的），按 started_at / ended_at / acked_at 各补一条；
+--    上线后的每行都有触发器写的 triggered，NOT EXISTS 挡住重复
 INSERT INTO alarm_event (alarm_id, station_id, at, kind, actor_id, actor_login, detail)
 SELECT a.id, a.station_id, e.at, e.kind, e.actor_id, e.actor_login, '{"backfill": true}'::jsonb
 FROM alarm a CROSS JOIN LATERAL (VALUES
         (1, a.started_at, 'triggered', NULL::bigint, ''),
         (2, a.ended_at,   'recovered', NULL::bigint, ''),
         (3, a.acked_at,   'acked',     a.acked_by_id, coalesce(a.acked_by, ''))) e(n, at, kind, actor_id, actor_login)
-WHERE a.started_at < '2026-11-28 00:00:00+08'::timestamptz AND e.at IS NOT NULL
+WHERE e.at IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM alarm_event x WHERE x.alarm_id = a.id)
 ORDER BY a.id, e.at, e.n;
 
