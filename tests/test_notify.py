@@ -111,6 +111,26 @@ class ThreadTest(unittest.TestCase):
         self.assertFalse(n.thread.is_alive())
         self.assertEqual(n.thread.name, "notify")
 
+    def test_shutdown_stops_picking_new_tasks(self):
+        """停机信号来了：做完手上这个任务就结束本轮，不再取新的。"""
+        class Pool:
+            def connection(self):
+                return mock.MagicMock()
+        n = N.Notifier(Pool(), enabled=True)
+        picked = []
+
+        def one(c):
+            picked.append(1)
+            n.stop.set()   # 处理第一个任务期间收到停机
+            return True
+        with mock.patch.object(n, "_one", one):
+            self.assertEqual(n.run_once(), 1)
+        self.assertEqual(len(picked), 1)
+        n.stop.clear()
+        with mock.patch.object(n, "_one", mock.Mock(side_effect=[True, True, False])) as m:
+            self.assertEqual(n.run_once(), 2)
+        self.assertEqual(m.call_count, 3)
+
     def test_lifespan_starts_next_to_worker(self):
         from newco import api
         started = []

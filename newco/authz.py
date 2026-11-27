@@ -42,6 +42,9 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
 # 只读账号：能力表里的 rw 一律降成 ro（含本人改密）。演示账号 demo-admin 的密码是公开的（§1.3 细则 2 末句），
 # 开放账号写接口后不能让它建账号 / 改密。逗号分隔，可用 ADMIN_READONLY_LOGINS 覆盖（设为空 = 不限制）。
 READONLY_LOGINS = frozenset(x.strip() for x in os.environ.get("ADMIN_READONLY_LOGINS", "demo-admin").split(",") if x.strip())
+# AI 巡检账号（99-agent.sql 建的只读平台账号，agent 容器的 NEWCO_API_USER）：库里没有账号类型列，按登录名认。
+# 它不是人，不收站内通知（newco/notify.py 和 READONLY_LOGINS 在同一处排除）。
+AI_LOGINS = frozenset({"ai-agent"})
 
 # 谁能授什么（第 8 段 + §1.3 细则 2，11-15 二改）：{授权人持有的角色: 可授的角色}。表里没有 = 不能授（默认拒绝）。
 # 范围：platform_admin 任意站；其余角色只能在「自己持有该角色」的站上授（agent_admin = station.agent_id 属于自己的站，

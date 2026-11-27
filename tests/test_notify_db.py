@@ -616,11 +616,11 @@ class NotifyLoopDbTest(unittest.TestCase):
                                (aid,)).fetchall()
 
     def got(self, aid, kind=None):
-        """收到通知的人（账号键）。"""
+        """收到通知的人（账号键；本类没登记的账号记成 #id，例如别的测试文件留下的同站账号）。"""
         inv = {v: k for k, v in self.uid.items()}
         rows = self.su.execute("SELECT user_id FROM notification WHERE alarm_id = %s AND (%s::text IS NULL OR kind = %s)",
                                (aid, kind, kind)).fetchall()
-        return sorted(inv.get(r[0], r[0]) for r in rows)
+        return sorted(inv.get(r[0], f"#{r[0]}") for r in rows)
 
     def notified(self, aid):
         return [r[0] for r in self.su.execute("SELECT detail FROM alarm_event WHERE alarm_id = %s AND kind = 'notified' ORDER BY id",
@@ -732,6 +732,8 @@ class NotifyLoopDbTest(unittest.TestCase):
         self.notifier().run_once()
         self.assertEqual(self.got(aid), ["lab", "op", "sm"])
         self.assertEqual(self.tasks(aid), [("triggered", "done", None, 3)])
+        # 手工改回 pending 重跑：通知不重复，但 notified 事件会多一条（事件只追加，记的是「又判了一次并送达」）
+        self.assertEqual(len(self.notified(aid)), 2)
 
     # ---------- 7. 入队后、轮到之前状态变了 ----------
     def test_b07_skip_when_state_changed(self):
@@ -906,6 +908,31 @@ class NotifyLoopDbTest(unittest.TestCase):
         self.assertIsNotNone(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (aid,)).fetchone()[0])
         self.assertEqual(self.tasks(aid)[0][:2], ("triggered", "done"))
         self.assertEqual(self.tasks(other)[0][1], "done")   # 被挡在后面的新任务同一轮里也发了
+
+    # ---------- 3b. AI 巡检账号不收（即使级别里配了 viewer） ----------
+    def test_b03b_ai_agent_never_notified(self):
+        """在不提交的事务里临时去掉 notify_roles 的 CHECK、给警告级加上 viewer，在同一事务里开告警、让发送循环判一次：
+        普通巡查员收到，ai-agent（也是该站 viewer）不收。结束回滚，级别和约束原样。"""
+        from newco import notify
+        c = self.psycopg.connect(DSN)
+        try:
+            c.execute("ALTER TABLE alarm_level DROP CONSTRAINT alarm_level_roles_chk")
+            c.execute("UPDATE alarm_level SET notify_roles = notify_roles || '{viewer}' WHERE severity = 'warning'")
+            aid = self.fire("_ai", c=c)
+            n = notify.Notifier(None, enabled=True)
+            while n._one(c):
+                pass
+            inv = {v: k for k, v in self.uid.items()}
+            got = sorted(inv.get(r[0], f"#{r[0]}") for r in c.execute("SELECT user_id FROM notification WHERE alarm_id = %s", (aid,)))
+            self.assertIn("vw", got)
+            self.assertNotIn("ai", got)
+            self.assertNotIn("ro", got)
+        finally:
+            c.rollback()
+            c.close()
+        self.assertEqual(self.su.execute("SELECT notify_roles FROM alarm_level WHERE severity = 'warning'").fetchone()[0],
+                         ["site_manager", "operator"])
+        self.assertEqual(self.su.execute("SELECT count(*) FROM pg_constraint WHERE conname = 'alarm_level_roles_chk'").fetchone()[0], 1)
 
     # ---------- 12. 超过 1 小时才轮到 ----------
     def test_b12_stale(self):

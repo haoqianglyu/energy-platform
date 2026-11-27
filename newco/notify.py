@@ -16,7 +16,8 @@
 所以恰好一次）。以后的外发通道（企业微信 / 短信 / 邮件）要调外部接口：必须在事务外发、带超时，不能在持有任务行锁的时候发请求；
 逐人逐渠道的重试另加 notify_delivery 表（任务 + 接收人 + 渠道）。
 
-接收人只从 authz.station_users 来（按发送那一刻的授权反查；和正查的等价有库测试钉住）；一律排除 authz.READONLY_LOGINS。
+接收人只从 authz.station_users 来（按发送那一刻的授权反查；和正查的等价有库测试钉住）；一律排除 authz.READONLY_LOGINS
+（demo-admin）和 authz.AI_LOGINS（AI 巡检账号）。
 通知快照（title / body）只放告警标题和描述，不放任何账号登录名、代理商信息（「指派给你」不写是谁指派的）。
 
 给以后改迁移的人（PR #57 Opus 第 2 轮建议）：99ze 的入队函数带函数级 lock_timeout = 200ms，以后任何对 notify_task 拿与 INSERT
@@ -159,7 +160,7 @@ def pick(kind: str, a: Alarm, ev: Event | None, users: dict[int, frozenset[str]]
          notified: set[int]) -> list[int]:
     """接收人（方案 §3.3「接收人」）。users = authz.station_users(该站)；notified = 收到过这条告警触发类通知的人。
     触发类：持有级别 notify_roles 里任一角色的人；平台规则（module = platform）再加平台管理员（模块规则平台管理员不收）。
-    恢复：收到过通知、现在仍看得到该站的人。指派：被指派人（现在仍看得到该站）。一律去掉只读账号。"""
+    恢复：收到过通知、现在仍看得到该站的人。指派：被指派人（现在仍看得到该站）。一律去掉 readonly（只读账号 + AI 巡检账号）。"""
     if kind in TRIGGER_KINDS:
         roles = set(a.notify_roles)
         out = {u for u, rs in users.items() if rs & roles or (a.module == "platform" and "platform_admin" in rs)}
@@ -244,7 +245,7 @@ class Notifier:
                     log.info("notify: ALARM_NOTIFY 关着，%d 个任务标成 skipped / disabled", n)
                 return n
             n = 0
-            while n < BATCH and self._one(c):
+            while n < BATCH and not self.stop.is_set() and self._one(c):   # 停机时做完手上这个就不再取新的
                 n += 1
             return n
 
@@ -284,7 +285,8 @@ class Notifier:
         reason = judge(t.kind, a, ev, t.stale)
         if reason:
             return "skipped", reason, None
-        readonly = {x[0] for x in c.execute(READONLY_SQL, (sorted(authz.READONLY_LOGINS),))}
+        # 只读账号（demo-admin）、AI 巡检账号不收
+        readonly = {x[0] for x in c.execute(READONLY_SQL, (sorted(authz.READONLY_LOGINS | authz.AI_LOGINS),))}
         notified = ({x[0] for x in c.execute(NOTIFIED_SQL, (a.id, list(NOTIFIED_KINDS)))} if t.kind == "recovered" else set())
         users = pick(t.kind, a, ev, authz.station_users(c, a.station_id), readonly, notified)
         if not users:
