@@ -82,16 +82,27 @@ AIRCOMP_RULES = {r for r, m in RULE_MODULE.items() if m == "aircomp"}
 
 def rules_for(rules: dict, code: str) -> dict:
     """全局规则 + 站级覆盖（alarm-rules.yaml:stations.{code}.{rule}，浅合并）。非空压站（场景模块站）只保留平台级规则，
-    模块规则由场景配置给（config/scenes/{站码}.yaml:alarms，Codex 1）。"""
-    out = {k: dict(v) for k, v in rules["rules"].items()}
+    模块规则由场景配置给（config/scenes/{站码}.yaml:alarms，Codex 1）。
+
+    rules 是 alarm-rules.yaml 的内容，或 newco.alarm_rules.load_db() 从库里拼出的同形快照（第 15 段）：库快照带
+    `_scenes`（站码 → 规则 → 同名第一条的原始参数），有它就不再读场景 YAML；规则带 `_module`（库里的 module 列）。
+    每条结果都带 `_module`（apply_alarms 写 alarm.module 用）。"""
+    out, aircomp = {}, set()
+    for k, v in rules["rules"].items():
+        out[k] = {**v, "_module": v.get("_module") or RULE_MODULE.get(k, "aircomp")}
+        if (v["_module"] == "aircomp") if "_module" in v else k in AIRCOMP_RULES:
+            aircomp.add(k)
     module = scene_mod.module_of(code)
     if module != scene_mod.DEFAULT_MODULE:
-        out = {k: v for k, v in out.items() if k not in AIRCOMP_RULES}
-        sc = scene_mod.load_scene(code)
-        if sc:
-            for k, v in scene_mod.alarm_rule_params(sc).items():
-                out[k] = {**v, "_scene": True}
-                RULE_MODULE.setdefault(k, module)
+        out = {k: v for k, v in out.items() if k not in aircomp}
+        if "_scenes" in rules:
+            params = {k: scene_mod.rule_param_entry(r) for k, r in (rules["_scenes"].get(code) or {}).items()}
+        else:
+            sc = scene_mod.load_scene(code)
+            params = scene_mod.alarm_rule_params(sc) if sc else {}
+        for k, v in params.items():
+            out[k] = {**v, "_scene": True, "_module": module}
+            RULE_MODULE.setdefault(k, module)
     for k, v in ((rules.get("stations") or {}).get(code) or {}).items():
         if v is None:            # 站级写 null = 本站不评估这条规则
             out.pop(k, None)
@@ -566,7 +577,7 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
             c.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, value, threshold, "
                       "started_at, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s)",
                       (ctx["tenant"], ctx["id"], rule, subj, a["severity"], a["title"], a["desc"], a["value"],
-                       a["threshold"], RULE_MODULE.get(rule, "aircomp")))
+                       a["threshold"], (rules.get(rule) or {}).get("_module") or RULE_MODULE.get(rule, "aircomp")))
             acts.append(f"open {rule}/{subj}")
             log.info("alarm open %s/%s: %s %s", rule, subj, a["title"], a["desc"])
     for k, aid in open_rows.items():
@@ -587,7 +598,10 @@ class Worker:
         self.pool, self.fixed = pool, stations
         self.stop = threading.Event()
         self.cfg = load_yaml("diag.yaml")
-        self.rules = load_yaml("alarm-rules.yaml")
+        self.rules = load_yaml("alarm-rules.yaml")   # eval_interval_s、merge_window_s 仍读 YAML
+        from .alarm_rules import Source
+        self.rule_source = Source(pool)                # 规则本身：ALARM_RULES_SOURCE = yaml（缺省）| db（第 15 段）
+        self.rule_fp: dict[tuple[str, str], dict] = {}  # 每站各规则的生效参数指纹（参数变了 → 防抖清零）
         self.latest: dict[tuple[str, str], dict] = {}
         self.cache = SlotCache()
         self.last_true: dict[tuple[str, str], dict] = {}
@@ -654,6 +668,8 @@ class Worker:
             return alarm_stations(c)
 
     def run_alarms(self):
+        from .alarm_rules import changed_rules, fingerprint, reset_debounce
+        snap, fresh = self.rule_source.snapshot()   # 一轮各站共用一份快照
         for st in self.alarm_stations():
             try:
                 with self.pool.connection() as c, c.transaction():
@@ -664,7 +680,12 @@ class Worker:
                     open_rows = open_alarms(c, ctx)
                     for k in open_rows:          # 进程重启后，已开的告警也要先满 30 s 不成立才恢复
                         lt.setdefault(k, _time.monotonic())
-                    rules = rules_for(self.rules, ctx["code"])
+                    rules = rules_for(snap, ctx["code"])
+                    if fresh:   # 回退值（读库失败）不拿来判断参数变了
+                        fp = fingerprint(rules)
+                        reset_debounce(changed_rules(self.rule_fp.get(st), fp), self.first_true.setdefault(st, {}), lt,
+                                       set(open_rows), _time.monotonic())
+                        self.rule_fp[st] = fp
                     active = diag.eval_alarms(alarm_snapshot(c, ctx, rules, self.latest.get(st)), rules, set(open_rows))
                     sc = scene_mod.load_scene(ctx["code"]) if scene_mod.module_of(ctx["code"]) != scene_mod.DEFAULT_MODULE else None
                     if sc and not any(k[0] == "gateway_offline" for k in active):   # 网关离线时不评估模块规则（全是缺数）

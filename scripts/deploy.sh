@@ -142,6 +142,18 @@ if ! docker compose exec -T api python -m newco.siteconf check-site; then
   echo "错误：check-site 有差异（见上方输出），库拼出的配置包和 YAML 不一致；服务已按新版本运行（采集仍读 YAML）；已记录到 /opt/newco/DEPLOYED（check-site-failed）" >&2
   exit 1
 fi
+# 告警规则入库（第 15 段）：YAML → 库（ALARM_RULES_SOURCE = yaml 时全量同步），再逐站比对库与 YAML（yaml 模式必须零差异）。
+# 评估仍读 YAML（开关缺省 yaml），所以失败不影响告警；照样先写部署记录再非零退出，免得库带着漂移的规则留到关口 H
+if ! docker compose exec -T api python -m newco.alarm_rules seed; then
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET alarm-rules-seed-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+  echo "错误：alarm_rules seed 失败（见上方输出）；告警评估仍读 YAML；已记录到 /opt/newco/DEPLOYED（alarm-rules-seed-failed）" >&2
+  exit 1
+fi
+if ! docker compose exec -T api python -m newco.alarm_rules check; then
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $DEPLOY_SHA $DEPLOY_BRANCH $DEPLOY_TARGET alarm-rules-check-failed $DEPLOY_NOTE" >> /opt/newco/DEPLOYED
+  echo "错误：alarm_rules check 有差异（见上方输出），库里的生效规则和 YAML 不一致；告警评估仍读 YAML；已记录到 /opt/newco/DEPLOYED（alarm-rules-check-failed）" >&2
+  exit 1
+fi
 if [ "$RESTART_SIM" = 1 ]; then docker compose up -d; else docker compose up -d --no-recreate; fi
 docker compose ps --format '{{.Name}} {{.Status}}'
 # 部署记录（回滚用）：走到这里说明上面每一步都成功（set -e）。rsync 已排除 /DEPLOYED，不会被 --delete 删掉
