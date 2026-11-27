@@ -306,7 +306,10 @@ class NotifyDbTest(unittest.TestCase):
             c.execute("SELECT raise_config_push_alarm(%s, 'y')", (pid,))   # 重复 raise：不新建、不多出任务
             self.assertEqual(c.execute("SELECT record_gateway_ip(%s, '203.0.113.5', now())", (gid,)).fetchone()[0], "first")
             self.assertEqual(c.execute("SELECT record_gateway_ip(%s, '198.51.100.7', now())", (gid,)).fetchone()[0], "new_ip")
+            self.assertEqual(c.execute("SELECT record_gateway_ip(%s, '198.51.100.7', now())", (gid,)).fetchone()[0], "seen")   # 同 IP 再报
             c.execute("RESET ROLE")
+            # 网关一路的重复 raise（_raise_gateway_alarm 只给 SECURITY DEFINER 函数用，configd 不能直接调）：冲突更新，不多出任务
+            c.execute("SELECT _raise_gateway_alarm(%s, 'gateway_new_ip', 't', 'again')", (gid,))
             for rule in ("config_push_failed", "gateway_new_ip"):
                 aid = c.execute("SELECT id FROM alarm WHERE rule = %s AND subject = %s AND ended_at IS NULL", (rule, gid)).fetchone()[0]
                 self.assertEqual(self.tasks(c, aid), [("triggered", "triggered")], rule)
@@ -325,7 +328,7 @@ class NotifyDbTest(unittest.TestCase):
                 aid = self.clear(c, rule)
                 self.assertEqual(self.kinds(c, aid), ["triggered", "recovered"])
                 c.execute("RESET ROLE")
-                if i == 0:
+                if i == 0:   # 改名那种：表名 notify_task 已不存在，查不了；没有任务由下面 2 条 WARNING（每个事件一条）说明
                     self.assertEqual(self.tasks(c, aid), [])
                 self.assertEqual(sum("notify_enqueue 失败" in n for n in notes), 2, notes)
 
@@ -361,6 +364,43 @@ class NotifyDbTest(unittest.TestCase):
             c.execute("SET ROLE newco_configd")
             with self.assertRaises(E.InsufficientPrivilege), c.transaction():
                 c.execute("SELECT count(*) FROM notify_task")
+
+    # ---------- 11. 首次部署时评估线程正在恢复告警：99ze 等锁后成功，不死锁（自审必须修 1） ----------
+    def test_11_first_deploy_no_deadlock(self):
+        """连接 A 先持有 alarm 的行锁（不提交）；迁移按首次部署跑（先删掉 99ze 建的东西），等在 alarm 的锁上；
+        A 再恢复这条告警（alarm_lifecycle_bu 读 alarm_level）并提交 → 迁移随后成功。alarm_level 的改动若在文件前面，这里会 40P01。"""
+        import time
+        su = self.su
+        aid = self.ins(su, P + "_lk", "critical")
+        su.execute("DROP TRIGGER notify_enqueue ON alarm_event; DROP TABLE notification, notify_task; "
+                   "DROP TRIGGER alarm_level_seed_fix ON alarm_level; ALTER TABLE alarm_level DROP CONSTRAINT alarm_level_roles_chk, "
+                   "DROP CONSTRAINT alarm_level_escalate_chk, DROP COLUMN notify_recovery")
+        a = self.psycopg.connect(DSN)
+        proc = None
+        try:
+            a.execute("UPDATE alarm SET updated_at = now() WHERE id = %s", (aid,))   # 同 apply_alarms 的 10 秒刷新
+            proc = subprocess.Popen([shutil.which("psql") or "psql", DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(MIG)],
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env={**os.environ, "PGCLIENTENCODING": "UTF8", "PGAPPNAME": "zz-s17a-mig"})
+            for _ in range(100):   # 等迁移进入锁等待
+                if su.execute("SELECT count(*) FROM pg_stat_activity WHERE application_name = 'zz-s17a-mig' "
+                              "AND wait_event_type = 'Lock'").fetchone()[0]:
+                    break
+                time.sleep(0.05)
+            else:
+                self.fail("迁移没有进入锁等待")
+            a.execute("UPDATE alarm SET ended_at = now() WHERE id = %s", (aid,))   # 恢复：读 alarm_level
+            a.commit()
+            _, err = proc.communicate(timeout=30)
+            self.assertEqual(proc.returncode, 0, err)
+        finally:
+            a.close()
+            if proc and proc.poll() is None:
+                proc.kill()
+            self.psql(MIG)   # 无论如何把 99ze 的东西建回来
+            self.clean()
+        self.assertEqual(su.execute("SELECT severity, notify_recovery FROM alarm_level ORDER BY sort").fetchall(),
+                         [("critical", True), ("warning", False), ("info", False)])
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 -- 二期第 17 段 PR-A：通知库表和入队触发器（设备与告警管理计划 §5.5；方案 s17-design.md §2）。可重复执行；整文件一个事务。
--- alarm_level 修正和加列、notify_task（判一次通知的任务）、notification（站内收件箱）、入队触发器、授权。
+-- notify_task（判一次通知的任务）、notification（站内收件箱）、入队触发器、授权，最后是 alarm_level 修正和加列（顺序见该节注释）。
 -- alarm 上的索引在 99zf（CONCURRENTLY，不包事务）；两张新表是空的，索引和表一起建在这里。
 -- 本段只入队：发送循环（PR-B1）上线前任务只进不出（按现在的量一天约 20 行）。合并后不要原地改本文件（migrate.sh 会级联重跑 99zf）。
 --
@@ -10,39 +10,7 @@
 -- 停用入队（不回退代码）：DROP TRIGGER notify_enqueue ON alarm_event;
 -- 注意：同 99zc，migrate.sh 只要前面任何文件重跑就会按序重跑本文件，把触发器建回来；DROP TRIGGER 只能临时用。
 BEGIN;
-SET LOCAL lock_timeout = '5s';   -- 加列 / 约束锁 alarm_level（3 行）、建触发器锁 alarm_event、外键锁 alarm / users；拿不到就 55P03，migrate.sh 会重试
-
--- ---------- alarm_level ----------
--- 99zb 的种子把「管理员」写成了 admin，角色编码是 site_manager（第 16 段核对第 4 条）。幂等
-UPDATE alarm_level SET notify_roles = array_replace(notify_roles, 'admin', 'site_manager') WHERE 'admin' = ANY (notify_roles);
--- 99zb 被级联重跑时它的种子 INSERT … ON CONFLICT DO NOTHING 仍带 admin：CHECK 在冲突判断之前就检查新行，会让 99zb 报错。
--- 所以 INSERT 时先把 admin 换成 site_manager（只影响 INSERT；UPDATE 不改写，非法值由下面的 CHECK 拒绝）
-CREATE OR REPLACE FUNCTION alarm_level_seed_fix() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-BEGIN
-    NEW.notify_roles := array_replace(NEW.notify_roles, 'admin', 'site_manager');
-    RETURN NEW;
-END $$;
-REVOKE ALL ON FUNCTION alarm_level_seed_fix() FROM PUBLIC;
-DROP TRIGGER IF EXISTS alarm_level_seed_fix ON alarm_level;
-CREATE TRIGGER alarm_level_seed_fix BEFORE INSERT ON alarm_level FOR EACH ROW EXECUTE FUNCTION alarm_level_seed_fix();
-
-DO $$
-BEGIN
-    -- 恢复时发不发通知（计划：只有严重级发）。只在第一次加列时把严重级设成 true，重跑不覆盖以后改过的值
-    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'alarm_level'::regclass AND attname = 'notify_recovery'
-                   AND NOT attisdropped) THEN
-        ALTER TABLE alarm_level ADD COLUMN notify_recovery boolean NOT NULL DEFAULT false;
-        UPDATE alarm_level SET notify_recovery = true WHERE severity = 'critical';
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alarm_level_roles_chk') THEN   -- 只许可配置的通知角色编码
-        ALTER TABLE alarm_level ADD CONSTRAINT alarm_level_roles_chk
-            CHECK (notify_roles <@ ARRAY['site_manager', 'operator', 'tenant_admin', 'agent_admin']::text[]);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alarm_level_escalate_chk') THEN   -- 最多 3 级、1–1440 分钟；递增在接口里判
-        ALTER TABLE alarm_level ADD CONSTRAINT alarm_level_escalate_chk
-            CHECK (cardinality(escalate_min) <= 3 AND 0 < ALL (escalate_min) AND 1440 >= ALL (escalate_min));
-    END IF;
-END $$;
+SET LOCAL lock_timeout = '5s';   -- 外键锁 alarm / users、建触发器锁 alarm_event、最后加列 / 约束锁 alarm_level（3 行）；拿不到就 55P03，migrate.sh 会重试
 
 -- ---------- notify_task：一个事件（或一条告警的某一级升级）判一次通知 ----------
 CREATE TABLE IF NOT EXISTS notify_task (
@@ -95,7 +63,8 @@ CREATE INDEX IF NOT EXISTS notification_alarm_idx ON notification (alarm_id, use
 
 -- ---------- 入队触发器 ----------
 -- SECURITY DEFINER：99w / 99y 的函数由 newco_configd 调用，它没有 notify_task 的权限。
--- 只做一条 INSERT，不查授权、不算接收人；整体包在 EXCEPTION 里，无论如何不让 alarm / alarm_event 的写入失败
+-- 只做一条 INSERT，不查授权、不算接收人；整体包在 EXCEPTION 里，不让 alarm / alarm_event 的写入失败——除了超时取消
+-- （QUERY_CANCELED，如 statement_timeout）和 ASSERT_FAILURE 这类 WHEN OTHERS 接不住的（那时调用方的语句本来也会被取消）
 -- （评估线程每 10 秒写一次，抛错等于该站告警停评）。代价：出错时丢这一条任务，只在库日志里有 WARNING（PR 里有对账语句）。
 -- 不产生任务的：补种的历史事件（99zc ④）；提示级（notify = false）；被屏蔽的（suppressed，alarm 的触发器已算好）；
 -- 恢复只在级别 notify_recovery 时；取消指派（to 为空）；指派不看级别和屏蔽（人的直接操作）。
@@ -129,8 +98,46 @@ CREATE TRIGGER notify_enqueue AFTER INSERT ON alarm_event FOR EACH ROW
     WHEN (NEW.kind IN ('triggered', 'reopened', 'unsuppressed', 'recovered', 'assigned'))
     EXECUTE FUNCTION notify_enqueue();
 
--- ---------- 授权（不给 DELETE；newco_agent、newco_configd 不加） ----------
+-- ---------- 授权（不给 DELETE；newco_agent、newco_configd 不加）----------
+-- newco_api 的 INSERT / UPDATE 是给 PR-B1 的发送循环预留的（本 PR 没有代码写这两张表；入队走 SECURITY DEFINER 触发器）
 GRANT SELECT, INSERT, UPDATE ON notify_task, notification TO newco_api;
 GRANT USAGE ON SEQUENCE notify_task_id_seq, notification_id_seq TO newco_api;
+
+-- ---------- alarm_level（必须放在文件最后） ----------
+-- 顺序有讲究（自审必须修 1）：加列 / 加约束 / 换触发器要 alarm_level 的 ACCESS EXCLUSIVE，持有到 COMMIT；而评估线程恢复告警时
+-- 先持有 alarm 的行锁，再由 alarm_lifecycle_bu 读 alarm_level。若先锁 alarm_level、再为外键 / 触发器等 alarm 和 alarm_event，
+-- 两边互等 → 死锁（40P01 不在 migrate.sh 的重试名单里）。放到最后：前面先拿到 alarm / alarm_event 的锁（拿不到就等或 55P03 重试），
+-- 那时已没有持有 alarm 写锁、还要读 alarm_level 的事务；alarm_level 的排他锁只持有到紧接着的 COMMIT。
+-- 99zb 的种子把「管理员」写成了 admin，角色编码是 site_manager（第 16 段核对第 4 条）。幂等
+UPDATE alarm_level SET notify_roles = array_replace(notify_roles, 'admin', 'site_manager') WHERE 'admin' = ANY (notify_roles);
+-- 99zb 被级联重跑时它的种子 INSERT … ON CONFLICT DO NOTHING 仍带 admin：CHECK 在冲突判断之前就检查新行，会让 99zb 报错。
+-- 所以 INSERT 时先把 admin 换成 site_manager（只影响 INSERT；UPDATE 不改写，非法值由下面的 CHECK 拒绝）。
+-- CHECK 只许 4 个可配置的通知角色编码：以后新增角色要另起迁移改约束（PR-D 的接口也同样校验）
+CREATE OR REPLACE FUNCTION alarm_level_seed_fix() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+    NEW.notify_roles := array_replace(NEW.notify_roles, 'admin', 'site_manager');
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION alarm_level_seed_fix() FROM PUBLIC;
+DROP TRIGGER IF EXISTS alarm_level_seed_fix ON alarm_level;
+CREATE TRIGGER alarm_level_seed_fix BEFORE INSERT ON alarm_level FOR EACH ROW EXECUTE FUNCTION alarm_level_seed_fix();
+
+DO $$
+BEGIN
+    -- 恢复时发不发通知（计划：只有严重级发）。只在第一次加列时把严重级设成 true，重跑不覆盖以后改过的值
+    IF NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'alarm_level'::regclass AND attname = 'notify_recovery'
+                   AND NOT attisdropped) THEN
+        ALTER TABLE alarm_level ADD COLUMN notify_recovery boolean NOT NULL DEFAULT false;
+        UPDATE alarm_level SET notify_recovery = true WHERE severity = 'critical';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alarm_level_roles_chk') THEN   -- 只许可配置的通知角色编码
+        ALTER TABLE alarm_level ADD CONSTRAINT alarm_level_roles_chk
+            CHECK (notify_roles <@ ARRAY['site_manager', 'operator', 'tenant_admin', 'agent_admin']::text[]);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'alarm_level_escalate_chk') THEN   -- 最多 3 级、1–1440 分钟；递增在接口里判
+        ALTER TABLE alarm_level ADD CONSTRAINT alarm_level_escalate_chk
+            CHECK (cardinality(escalate_min) <= 3 AND 0 < ALL (escalate_min) AND 1440 >= ALL (escalate_min));
+    END IF;
+END $$;
 
 COMMIT;
