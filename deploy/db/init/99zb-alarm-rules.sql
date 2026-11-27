@@ -1,7 +1,8 @@
 -- 二期第 15 段：告警规则入库（设备与告警管理计划 §5.1 / §5.2）。可重复执行。
 -- 文件名排在最后（不是计划里的 99m）：scripts/migrate.sh 会把排在被执行文件后面的迁移全部重跑。
 -- 本段只建表 + 种子（python -m newco.alarm_rules seed）+ 解析器；ALARM_RULES_SOURCE 缺省 yaml，评估仍读 YAML，行为不变。
-SET LOCAL lock_timeout = '5s';
+BEGIN;
+SET LOCAL lock_timeout = '5s';   -- 建外键会短暂锁 users / station / device；拿不到就 55P03，migrate.sh 会重试
 
 -- 级别定义（三行，不增删；本段只存，通知 / 升级在第 17 段用）
 CREATE TABLE IF NOT EXISTS alarm_level (
@@ -89,3 +90,5 @@ CREATE TRIGGER alarm_rule_override_rev BEFORE UPDATE ON alarm_rule_override
 GRANT SELECT ON alarm_level TO newco_api;
 GRANT SELECT, INSERT, UPDATE, DELETE ON alarm_rule_def, alarm_rule_override TO newco_api;
 GRANT USAGE ON SEQUENCE alarm_rule_def_id_seq, alarm_rule_override_id_seq TO newco_api;
+
+COMMIT;

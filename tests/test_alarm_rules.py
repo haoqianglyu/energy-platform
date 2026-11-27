@@ -149,6 +149,38 @@ class DebounceResetTest(unittest.TestCase):
         self.assertEqual(insert[0].args[1][-1], "chiller")
 
 
+class WorkerWiringTest(unittest.TestCase):
+    """Worker.run_alarms：两轮之间快照里某条规则参数变了 → 该规则待开的防抖计时被清掉；回退值（fresh=False）不清。"""
+
+    def _run(self, w, snap, fresh):
+        from newco import diag_task as DT
+        w.rule_source = mock.MagicMock()
+        w.rule_source.snapshot.return_value = (snap, fresh)
+        with mock.patch.object(DT, "station_ctx", return_value={"id": 1, "tenant": "t", "code": "st-demo-01"}), \
+                mock.patch.object(DT, "open_alarms", return_value={}), \
+                mock.patch.object(DT, "alarm_snapshot", return_value={}), \
+                mock.patch.object(DT.diag, "eval_alarms", return_value={}), \
+                mock.patch.object(DT, "apply_alarms", return_value=[]):
+            w.run_alarms()
+
+    def test_param_change_resets_pending(self):
+        from newco.diag_task import Worker
+        st = ("t", "st-demo-01")
+        w = Worker(mock.MagicMock(), stations=[st])
+        a = load_yaml("alarm-rules.yaml")
+        self._run(w, a, True)
+        w.first_true[st] = {("pressure_low", ""): 1.0, ("point_stale", "m1"): 1.0}
+        self._run(w, a, True)                                    # 没变
+        self.assertIn(("pressure_low", ""), w.first_true[st])
+        b = load_yaml("alarm-rules.yaml")
+        b["rules"]["pressure_low"]["min_mpa"] = 0.55
+        self._run(w, b, False)                                   # 回退值：不算变
+        self.assertIn(("pressure_low", ""), w.first_true[st])
+        self._run(w, b, True)                                    # 真变了
+        self.assertNotIn(("pressure_low", ""), w.first_true[st])
+        self.assertIn(("point_stale", "m1"), w.first_true[st])
+
+
 class SourceTest(unittest.TestCase):
     def test_env_default_and_unknown(self):
         with mock.patch.dict(os.environ, {}, clear=False):

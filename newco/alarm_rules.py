@@ -153,9 +153,10 @@ def seed(c, mode: str | None = None, rules_yaml: dict | None = None, scenes: dic
                           (d["module"], d["sort"], _j(d["params"]), _j(d["params"]), rid,
                            d["module"], d["sort"], _j(d["params"]), _j(d["params"]))).rowcount
             out["def_update"] += n
-        if mode == "yaml":   # YAML 里已经没有的种子行删掉（型号默认规则不归种子管）
+        if mode == "yaml":   # YAML 里已经没有的种子行删掉（只删种子写的 seed_params 非空的行；型号默认规则不归种子管）
             for rid, code, scope, scene in c.execute(
-                    "SELECT id, code, scope, coalesce(scene, '') FROM alarm_rule_def WHERE scope <> 'model' ORDER BY id").fetchall():
+                    "SELECT id, code, scope, coalesce(scene, '') FROM alarm_rule_def WHERE scope <> 'model' "
+                    "AND seed_params IS NOT NULL ORDER BY id").fetchall():
                 if (code, scope, scene) not in keys:
                     c.execute("DELETE FROM alarm_rule_def WHERE id = %s", (rid,))
                     out["def_delete"] += 1
@@ -289,10 +290,9 @@ def reset_debounce(changed: set[str], first_true: dict, last_true: dict, open_ke
 # ---------------- 命令行 ----------------
 def _connect():
     from psycopg import connect
-    from psycopg.conninfo import make_conninfo
-    return connect(make_conninfo(host=os.environ.get("DB_HOST", "db"), dbname=os.environ.get("DB_NAME", "newco"),
-                                 user=os.environ.get("DB_USER", "newco_api"), password=os.environ.get("DB_PASSWORD", "")),
-                   autocommit=True)
+
+    from .registry import _dsn   # 与 import-models / siteconf 同一套连接参数（REGISTRY_DSN、DB_PORT）
+    return connect(_dsn(), autocommit=True)
 
 
 def main(argv: list[str]) -> int:

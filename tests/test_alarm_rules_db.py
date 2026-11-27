@@ -35,9 +35,8 @@ class AlarmRulesDbTest(unittest.TestCase):
 
     def test_migration_twice(self):
         sql = MIGRATION.read_text(encoding="utf-8")
-        for _ in range(2):
-            with self.su.transaction():
-                self.su.execute(sql)
+        for _ in range(2):   # 和 migrate.sh 一样整文件直接执行（文件自带 BEGIN / COMMIT，不在外面再包事务）
+            self.su.execute(sql)
         self.assertEqual(self.su.execute("SELECT count(*) FROM alarm_level").fetchone()[0], 3)
         self.assertEqual(self.su.execute("SELECT escalate_min FROM alarm_level WHERE severity = 'critical'").fetchone()[0], [10, 30])
 
@@ -87,6 +86,14 @@ class AlarmRulesDbTest(unittest.TestCase):
         r = self.AR.seed(self.api, "yaml", rules_yaml=y)
         self.assertEqual((r["def_delete"], r["ov_delete"]), (1, 1))
         self.assertIsNone(self.su.execute("SELECT 1 FROM alarm_rule_def WHERE code = 'plug_off'").fetchone())
+        # 不是种子写的行（seed_params 为空，第 19 段界面新建的）yaml 模式也不删
+        self.su.execute("INSERT INTO alarm_rule_def (code, scope, module, params) VALUES ('zz_s15_ui', 'scene', 'aircomp', "
+                        "'{\"severity\": \"info\"}')")
+        try:
+            self.AR.seed(self.api, "yaml")
+            self.assertIsNotNone(self.su.execute("SELECT 1 FROM alarm_rule_def WHERE code = 'zz_s15_ui'").fetchone())
+        finally:
+            self.su.execute("DELETE FROM alarm_rule_def WHERE code = 'zz_s15_ui'")
 
     def test_db_mode_keeps_edits(self):
         self.su.execute("UPDATE alarm_rule_def SET params = jsonb_set(params, '{max_age_s}', '45') WHERE code = 'gateway_offline'")
