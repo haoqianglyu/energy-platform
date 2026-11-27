@@ -272,9 +272,11 @@ class MigrateLedgerDbTest(unittest.TestCase):
             self.db.execute("DROP TABLE IF EXISTS mt_ord")
 
     def test_9_client_encoding_utf8_under_c_locale(self):
-        """LC_ALL=C 下本机 psql 仍按 UTF-8 发迁移文件（脚本里 PGCLIENTENCODING 缺省 UTF8），中文原样入库；
-        调用方显式设的编码保留（Codex #52 第 1 轮）。"""
-        env = {k: v for k, v in self.env.items() if k != "PGCLIENTENCODING"}
+        """库上设了非 UTF8 的 client_encoding 时，脚本的 PGCLIENTENCODING 缺省 UTF8 仍让迁移按 UTF-8 发，中文原样入库；
+        调用方显式设的编码保留（Codex #52 第 1 轮；Opus 第 3 轮：非终端的 psql 不按 locale 判断编码，
+        所以要用库级 client_encoding = LATIN1 才测得出缺省值是否生效）。"""
+        env = dict(self.env)
+        self.su.execute(f"ALTER DATABASE {DB} SET client_encoding = 'LATIN1'")
         (self.init / "99zz-enc.sql").write_text("CREATE TABLE IF NOT EXISTS mt_enc (f text);\n"
                                               "INSERT INTO mt_enc VALUES (current_setting('client_encoding') || ':中文测点');\n",
                                               encoding="utf-8")
@@ -294,6 +296,7 @@ class MigrateLedgerDbTest(unittest.TestCase):
             (self.init / "99zz-enc.sql").unlink(missing_ok=True)
             self.db.execute("DELETE FROM schema_migrations WHERE filename = '99zz-enc.sql'")
             self.db.execute("DROP TABLE IF EXISTS mt_enc")
+            self.su.execute(f"ALTER DATABASE {DB} RESET client_encoding")
 
 
 if __name__ == "__main__":

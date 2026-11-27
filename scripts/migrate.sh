@@ -14,7 +14,8 @@ set -eu
 # 文件顺序 = 字节序（C）：glob 展开和下面 expr 的比较都受 locale 影响；en_US.UTF-8 会忽略标点，把 99za 排到 99z- 前面，
 # 级联重跑时「排在后面」的判断就和执行顺序对不上（PR #51 Opus 审查）
 export LC_ALL=C
-# LC_ALL=C 会让本机 psql 的 client_encoding 变成 SQL_ASCII：迁移文件都是 UTF-8，显式指定（生产走 docker exec，不继承本变量）
+# 迁移文件都是 UTF-8：显式指定客户端编码，防库 / 角色上设了别的 client_encoding 或 psql 跑在终端里按 LC_ALL=C 判成 SQL_ASCII
+# （生产走 docker exec，不继承本变量）
 export PGCLIENTENCODING="${PGCLIENTENCODING:-UTF8}"
 cd "$(dirname "$0")/.."
 PSQL=${MIGRATE_PSQL:-docker compose exec -T db psql -X -U postgres -d newco}
