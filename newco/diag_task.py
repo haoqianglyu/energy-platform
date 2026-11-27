@@ -36,7 +36,7 @@ from .diag import LeakSlot, MachineAgg, PressureAgg
 log = logging.getLogger("diag")
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
 ALGO_VERSION = 1
-LOCK_DIAG, LOCK_ALARM = 0x6E6463_01, 0x6E6463_02
+LOCK_DIAG, LOCK_ALARM, LOCK_LIFECYCLE = 0x6E6463_01, 0x6E6463_02, 0x6E6463_03   # 诊断 / 告警评估 / 告警归档（第 16 段）
 DIAG_STATEMENT_TIMEOUT = "15s"   # 诊断单条语句上限；超时跳过本站本轮（记日志），不拖住连接 / 表锁
 
 # 点集在 time 下界（严格 >）之后的最早时间；点集为空或都没数据返回 NULL。
@@ -569,7 +569,11 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
     """开 / 更新 / 恢复告警。防抖（审查 E5）：
     - 最短持续时间：条件连续成立 rules[rule].min_duration_s 秒才开（first_true 记录第一次成立的时刻）
     - 恢复：条件连续不成立 rules[rule].clear_after_s 秒（缺省 30 s）才写恢复；恢复阈值的滞回在 diag.eval_alarms 里
-    - 合并：恢复后 merge_window_s 秒内同一 规则+对象 再触发 → 重新打开原告警（不新建一条）
+    - 合并：恢复后 merge_window_s 秒内同一 规则+对象 再触发 → 重新打开原告警（不新建一条）。只看最近恢复的那一条：
+      它未关闭（或是提示级恢复时系统自动关闭的 auto_recovered）才重开；已被人工关闭 / legacy / expired 的 → 新建一条，
+      prev_alarm_id 指向它（第 16 段）。FOR UPDATE 与关闭接口的 SELECT … FOR UPDATE 互斥。
+    生命周期的其余部分在 99zc 的 alarm 触发器里，不在这里：提示级恢复自动关闭（alarm_level.auto_close）、重开时 repeat_count + 1
+    并清空自动关闭字段、suppressed（触发时落在维护窗口内）、device_id（按 subject 匹配本站设备）、alarm_event 时间线。
     返回本轮动作日志（测试用）。"""
     rules, first_true = rules or {}, first_true if first_true is not None else {}
     acts = []
@@ -587,8 +591,11 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
         if now_mono - t0 < float((rules.get(rule) or {}).get("min_duration_s", 0)):
             continue   # 还没持续够最短时间
         prev = c.execute(
+            "SELECT id FROM alarm WHERE id = ("
             "SELECT id FROM alarm WHERE station_id = %s AND rule = %s AND subject = %s AND ended_at IS NOT NULL "
-            "AND ended_at > now() - make_interval(secs => %s) ORDER BY ended_at DESC LIMIT 1",
+            "ORDER BY ended_at DESC LIMIT 1) "
+            "AND ended_at > now() - make_interval(secs => %s) "
+            "AND (closed_at IS NULL OR close_reason = 'auto_recovered') FOR UPDATE",
             (ctx["id"], rule, subj, merge_window_s)).fetchone() if merge_window_s > 0 else None
         if prev:
             c.execute("UPDATE alarm SET ended_at = NULL, severity = %s, title = %s, descr = %s, value = %s, threshold = %s, "
@@ -597,10 +604,14 @@ def apply_alarms(c, ctx: dict, active: dict, open_rows: dict, last_true: dict, n
             acts.append(f"reopen {rule}/{subj}")
             log.info("alarm reopen (merged) %s/%s", rule, subj)
         else:
+            # prev_alarm_id：合并窗口内最近一条已关闭的同键告警（merge_window_s = 0 时查不到 = NULL，同上线前）；module 仍排最后
             c.execute("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, descr, value, threshold, "
-                      "started_at, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), %s)",
+                      "started_at, prev_alarm_id, module) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s, now(), "
+                      "(SELECT id FROM alarm WHERE station_id = %s AND rule = %s AND subject = %s AND closed_at IS NOT NULL "
+                      "AND ended_at > now() - make_interval(secs => %s) ORDER BY ended_at DESC LIMIT 1), %s)",
                       (ctx["tenant"], ctx["id"], rule, subj, a["severity"], a["title"], a["desc"], a["value"],
-                       a["threshold"], (rules.get(rule) or {}).get("_module") or RULE_MODULE.get(rule, "aircomp")))
+                       a["threshold"], ctx["id"], rule, subj, merge_window_s,
+                       (rules.get(rule) or {}).get("_module") or RULE_MODULE.get(rule, "aircomp")))
             acts.append(f"open {rule}/{subj}")
             log.info("alarm open %s/%s: %s %s", rule, subj, a["title"], a["desc"])
     for k, aid in open_rows.items():
@@ -736,10 +747,23 @@ class Worker:
         self.snap_day = day
         log.info("overview snapshot %s: %d stations", day, n)
 
+    def run_lifecycle(self):
+        """告警归档 + 维护窗口到期解除屏蔽（newco/alarm_lifecycle.py），每 60 秒一轮；一个事务，多进程靠事务级锁只跑一个。"""
+        if self.fixed is not None:   # 测试用的固定站点模式不跑（同 run_snapshot）
+            return
+        from . import alarm_lifecycle as AL
+        with self.pool.connection() as c, c.transaction():
+            if not self._locked(c, LOCK_LIFECYCLE):
+                return
+            n = AL.archive_expired(c, AL.archive_days())
+            m = AL.unsuppress_expired(c)
+        if n or m:
+            log.info("alarm lifecycle: %d expired, %d unsuppressed", n, m)
+
     def run(self):
         # 先算诊断（告警里的加卸载频繁/压力带要用它），再评估告警
         jobs = [[0.0, self.run_diag, self.cfg["interval_s"]], [0.0, self.run_alarms, self.rules["eval_interval_s"]],
-                [0.0, self.run_snapshot, 3600]]
+                [0.0, self.run_snapshot, 3600], [0.0, self.run_lifecycle, 60]]
         while not self.stop.is_set():
             for job in jobs:
                 due, fn, every = job
