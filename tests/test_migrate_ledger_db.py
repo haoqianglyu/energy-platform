@@ -242,6 +242,13 @@ class MigrateLedgerDbTest(unittest.TestCase):
         (self.init / "99za-y.sql").write_text("CREATE TABLE IF NOT EXISTS mt_ord (n serial, f text);\n"
                                              "INSERT INTO mt_ord (f) VALUES ('99za');\n")
         loc = {"LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "LC_COLLATE": "en_US.UTF-8"}
+        # 前提：这台机器的 en_US 排序确实忽略标点（与字节序不同），否则本用例测不到东西（Opus #52 建议 1）
+        probe = subprocess.run(["sh", "-c", "expr 99z-x.sql \\> 99zb-z.sql"], env={**self.env, **loc},
+                               capture_output=True, text=True).stdout.strip()
+        if probe != "1":
+            if os.environ.get("CI"):
+                self.fail(f"CI 上 en_US.UTF-8 排序与字节序相同（expr 结果 {probe!r}），本用例测不到 locale 回归")
+            self.skipTest("本机 en_US.UTF-8 排序与字节序相同（如 macOS），测不到 locale 回归")
         try:
             r = self.run_migrate(loc)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -252,6 +259,12 @@ class MigrateLedgerDbTest(unittest.TestCase):
             self.assertEqual([x[0] for x in self.db.execute("SELECT f FROM mt_ord ORDER BY n")], ["99z-", "99za", "99zb"])
             led = self.ledger()
             self.assertEqual((led["99z-x.sql"][1], led["99za-y.sql"][1], led["99zb-z.sql"][1]), (1, 1, 1))
+            # 台账必须是真哈希：en_US 下 expr 会把 99z-x 误置 pending-rerun（当次不跑，下次部署才重跑，Opus #52 必修 1）
+            for n in ("99z-x.sql", "99za-y.sql", "99zb-z.sql"):
+                self.assertEqual(led[n][0], self.sha(n), n)
+            r = self.run_migrate(loc)   # 什么都没改：全部跳过
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertNotIn("重跑", r.stdout)
         finally:
             for n in ("99z-x.sql", "99za-y.sql", "99zb-z.sql"):
                 (self.init / n).unlink(missing_ok=True)
