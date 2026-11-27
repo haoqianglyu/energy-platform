@@ -8602,7 +8602,7 @@
             }
           },
           {
-            "description": "代理商 id（只给平台和代理商管理员；客户侧传了 400 invalid_filter）",
+            "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
             "in": "query",
             "name": "agent_id",
             "required": false,
@@ -8615,7 +8615,7 @@
                   "type": "null"
                 }
               ],
-              "description": "代理商 id（只给平台和代理商管理员；客户侧传了 400 invalid_filter）",
+              "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
               "title": "Agent Id"
             }
           },
@@ -13316,7 +13316,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
+        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
         "operationId": "maintenance_create",
         "requestBody": {
           "content": {
@@ -13374,7 +13374,7 @@
     },
     "/api/admin/maintenance-windows/{window_id}/end": {
       "post": {
-        "description": "提前结束：生效中的 ends_at 改成现在；未开始的直接取消（ends_at = starts_at，永不生效）。记结束人和时间；\n同一事务解除仍在触发、已没有窗口覆盖的告警的屏蔽（触发器记 unsuppressed）。审计 maintenance.end。",
+        "description": "提前结束：生效中的 ends_at 改成现在；未开始的直接取消（ends_at = starts_at，永不生效）。记结束人和时间；\n同一事务解除本项目仍在触发、已没有窗口覆盖的告警的屏蔽（触发器记 unsuppressed；别的项目到期的由后台任务处理）。\n审计 maintenance.end，detail.unsuppressed = 本项目解除的条数。",
         "operationId": "maintenance_end",
         "parameters": [
           {

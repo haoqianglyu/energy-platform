@@ -286,7 +286,10 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             c.execute("UPDATE maintenance_window SET ends_at = now() WHERE id = %s", (w,))
             c.execute("UPDATE alarm SET updated_at = '2026-01-01 00:00:00+00' WHERE id = %s", (live,))
             c.execute("SET ROLE newco_api")
-            self.assertGreaterEqual(unsuppress_expired(c), 1)
+            self.assertEqual(unsuppress_expired(c, station_id=10 ** 12), 0)   # 只处理指定站（提前结束窗口用）：别的站不动
+            self.assertTrue(self.row(c, live)[5])
+            self.assertGreaterEqual(unsuppress_expired(c, station_id=self.sid), 1)
+            self.assertEqual(unsuppress_expired(c), 0)   # 全部（60 秒任务）：已无可解除
             self.assertFalse(self.row(c, live)[5])
             self.assertEqual(str(c.execute("SELECT updated_at AT TIME ZONE 'UTC' FROM alarm WHERE id = %s", (live,)).fetchone()[0]),
                              "2026-01-01 00:00:00")   # 解除屏蔽不动 updated_at

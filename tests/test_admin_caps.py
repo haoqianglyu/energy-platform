@@ -113,7 +113,8 @@ class AuditScopeTest(unittest.TestCase):
                     self.assertNotIn("cust_like", args)
                 else:   # 客户侧四个角色：本范围的站 + 客户可见类，裁字段
                     self.assertEqual(args["cust_sids"], [1, 2])
-                    self.assertEqual(args["cust_like"], ["user.%", "grant.%", "alarm.%", "maintenance.%", "license.%"])
+                    self.assertEqual(args["cust_like"], ["user.%", "grant.%", "alarm.ack%", "alarm.assign%", "alarm.note%",
+                                                         "alarm.close%", "maintenance.create%", "maintenance.end%", "license.%"])
                     self.assertNotIn("mine", args)
                     self.assertTrue(strip)
                     self.assertIn("l.station_id = ANY(%(cust_sids)s)", conds[0])
@@ -125,7 +126,7 @@ class AuditScopeTest(unittest.TestCase):
                   "user.create", "grant.revoke", "license.renew"):
             self.assertTrue(hit(a), a)
         for a in ("project.review", "project.submit", "agent.attach_station", "agent.update", "agent.create_user",
-                  "auth.login", "auth.login_failed"):
+                  "auth.login", "auth.login_failed", "alarm.internal_x", "alarm.reopen", "maintenance.purge"):
             self.assertFalse(hit(a), a)
 
     def test_mine(self):

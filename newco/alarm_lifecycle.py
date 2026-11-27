@@ -28,7 +28,8 @@ ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired' "
 
 # 口径：suppressed = 触发时在窗口内。窗口内已恢复的保持 suppressed（不计入统计）；只有仍在触发、已没有生效窗口覆盖的才解除
 UNSUPPRESS_SQL = ("UPDATE alarm SET suppressed = false "   # 不动 updated_at（口径 = 最近一次评估）
-                  "WHERE id IN (SELECT a.id FROM alarm a WHERE a.suppressed AND a.ended_at IS NULL AND NOT EXISTS ("
+                  "WHERE id IN (SELECT a.id FROM alarm a WHERE a.suppressed AND a.ended_at IS NULL "
+                  "AND (%(sid)s::bigint IS NULL OR a.station_id = %(sid)s) AND NOT EXISTS ("
                   "SELECT 1 FROM maintenance_window w WHERE w.station_id = a.station_id "
                   "AND (w.device_id IS NULL OR w.device_id = a.device_id) AND w.starts_at <= now() AND now() < w.ends_at) "
                   "ORDER BY a.id FOR UPDATE SKIP LOCKED)")
@@ -58,9 +59,10 @@ def archive_expired(c, days: int) -> int:
     return c.execute(ARCHIVE_SQL, (int(days), ARCHIVE_BATCH)).rowcount
 
 
-def unsuppress_expired(c) -> int:
-    """仍在触发、已没有生效窗口覆盖的被屏蔽告警 → suppressed = false。返回解除的行数。"""
-    return c.execute(UNSUPPRESS_SQL).rowcount
+def unsuppress_expired(c, station_id: int | None = None) -> int:
+    """仍在触发、已没有生效窗口覆盖的被屏蔽告警 → suppressed = false。返回解除的行数。
+    station_id：只处理该站（提前结束窗口时用）；None = 全部（60 秒任务）。"""
+    return c.execute(UNSUPPRESS_SQL, {"sid": station_id}).rowcount
 
 
 # ---------- 处置（PR-B） ----------

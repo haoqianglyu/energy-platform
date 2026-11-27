@@ -5,6 +5,7 @@
 「项目甲」= st-lab-01（无锡示例代理商，agent_demo 管），「项目乙」= st-demo-01（直营）。"""
 import os
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -134,6 +135,25 @@ class AdminAlarmsDbTest(unittest.TestCase):
                 self.su.execute("SELECT count(*) FROM audit_log WHERE target_type = 'alarm' AND target_id = %s", (str(aid),)).fetchone()[0],
                 self.su.execute("SELECT count(*) FROM maintenance_window WHERE reason LIKE 'zz-s16b%'").fetchone()[0])
 
+    def world(self):
+        """全库业务指纹（失败的写请求前后应逐字相同，Codex #55 必须修 1）：全部维护窗口的各字段、zz 告警行、它们的事件数、
+        alarm.* / maintenance.* 审计按动作计数。"""
+        su = self.su
+        return (su.execute("SELECT id, tenant_id, station_id, device_id, starts_at, ends_at, planned_ends_at, ended_early_at, ended_by, "
+                           "reason, source_alarm_id, created_by FROM maintenance_window ORDER BY id").fetchall(),
+                su.execute("SELECT id, acked_at, acked_by, acked_by_id, closed_at, closed_by, close_reason, close_note, assignee_id, "
+                           "suppressed, updated_at FROM alarm WHERE rule LIKE %s ORDER BY id", (P + "%",)).fetchall(),
+                su.execute("SELECT count(*) FROM alarm_event e JOIN alarm a ON a.id = e.alarm_id WHERE a.rule LIKE %s",
+                           (P + "%",)).fetchone()[0],
+                su.execute("SELECT action, count(*) FROM audit_log WHERE action LIKE 'alarm.%' OR action LIKE 'maintenance.%' "
+                           "GROUP BY action ORDER BY action").fetchall())
+
+    @contextmanager
+    def no_write(self, msg=None):
+        before = self.world()
+        yield
+        self.assertEqual(self.world(), before, msg)
+
     def now(self):
         return self.su.execute("SELECT now()").fetchone()[0]
 
@@ -171,7 +191,8 @@ class AdminAlarmsDbTest(unittest.TestCase):
         self.recover(aid)
         for body in ({"reason": "expired"}, {"reason": "legacy"}, {"reason": "auto_recovered"}, {"reason": "other"},
                      {"reason": "other", "note": "  "}, {"reason": "fixed", "note": "x" * 1001}, {"reason": "fixed", "x": 1}):
-            r = self.req("op", "POST", f"/api/admin/alarms/{aid}/close", json=body)
+            with self.no_write(body):
+                r = self.req("op", "POST", f"/api/admin/alarms/{aid}/close", json=body)
             self.assertEqual(r.status_code, 422, (body, r.text))
         before = self.biz(aid)
         r = self.req("op", "POST", f"/api/admin/alarms/{aid}/close", json={"reason": "other", "note": "客户临时停产"})
@@ -258,7 +279,8 @@ class AdminAlarmsDbTest(unittest.TestCase):
         r2 = self.req("sm", "POST", f"/api/admin/alarms/{aid}/notes", json={"text": "  关闭后补一条  "})   # 已关闭也能加
         self.assertEqual(r2.status_code, 201, r2.text)
         for bad in ({"text": ""}, {"text": "   "}, {"text": "x" * 1001}, {}):
-            self.assertEqual(self.req("op", "POST", f"/api/admin/alarms/{aid}/notes", json=bad).status_code, 422)
+            with self.no_write(bad):
+                self.assertEqual(self.req("op", "POST", f"/api/admin/alarms/{aid}/notes", json=bad).status_code, 422)
         ev = self.req("vw", "GET", f"/api/admin/alarms/{aid}").json()["events"]
         self.assertEqual([e["at"] for e in ev], sorted(e["at"] for e in ev))
         self.assertEqual([e["detail"]["text"] for e in ev if e["kind"] == "note"], ["第一条", "关闭后补一条"])
@@ -274,11 +296,10 @@ class AdminAlarmsDbTest(unittest.TestCase):
         cases = (("op", 24 * H), ("mix", 7 * D), ("sm", 7 * D), ("ta", 7 * D), ("ag", 7 * D), ("pa", 30 * D))
         for who, cap in cases:
             with self.subTest(who=who):
-                n = self.su.execute("SELECT count(*) FROM maintenance_window").fetchone()[0]
-                r = self.win(who, seconds=cap + 1, device_id=self.devA[0][0])
+                with self.no_write(who):
+                    r = self.win(who, seconds=cap + 1, device_id=self.devA[0][0])
                 self.assertEqual((r.status_code, r.json()["code"]), (422, "window_too_long"), r.text)
                 self.assertEqual(r.json()["detail"][0]["max_s"], cap)
-                self.assertEqual(self.su.execute("SELECT count(*) FROM maintenance_window").fetchone()[0], n)
                 r = self.win(who, seconds=cap, device_id=self.devA[0][0])
                 self.assertEqual(r.status_code, 201, r.text)
                 self.assertEqual(self.audits("maintenance.create", r.json()["id"]), 1)
@@ -291,7 +312,8 @@ class AdminAlarmsDbTest(unittest.TestCase):
                {"ends_at": "2026-11-27T10:00:00"})                                                      # 不带偏移
         for b in bad:
             body = {"station_id": self.SA, "reason": REASON, **b}
-            r = self.req("op", "POST", "/api/admin/maintenance-windows", json=body)
+            with self.no_write(b):
+                r = self.req("op", "POST", "/api/admin/maintenance-windows", json=body)
             self.assertEqual(r.status_code, 422, (b, r.text))
         r = self.req("op", "POST", "/api/admin/maintenance-windows",
                      json={"station_id": self.SA, "reason": REASON, "starts_at": (now - timedelta(minutes=2)).isoformat(),
@@ -322,11 +344,13 @@ class AdminAlarmsDbTest(unittest.TestCase):
         self.assertEqual([x["id"] for x in d["windows"]], [w["id"]])
         # 站和告警不一致 / 另填设备 → 422；告警看不见（运维员乙）→ 403
         for b in ({"station_id": self.SB}, {"device_id": self.devA[0][0]}):
-            r = self.req("op", "POST", "/api/admin/maintenance-windows",
-                         json={"alarm_id": aid, "ends_at": (self.now() + timedelta(hours=1)).isoformat(), "reason": REASON, **b})
+            with self.no_write(b):
+                r = self.req("op", "POST", "/api/admin/maintenance-windows",
+                             json={"alarm_id": aid, "ends_at": (self.now() + timedelta(hours=1)).isoformat(), "reason": REASON, **b})
             self.assertEqual(r.status_code, 422, r.text)
-        r = self.req("op2", "POST", "/api/admin/maintenance-windows",
-                     json={"alarm_id": aid, "ends_at": (self.now() + timedelta(hours=1)).isoformat(), "reason": REASON})
+        with self.no_write("op2"):
+            r = self.req("op2", "POST", "/api/admin/maintenance-windows",
+                         json={"alarm_id": aid, "ends_at": (self.now() + timedelta(hours=1)).isoformat(), "reason": REASON})
         self.assertEqual(r.status_code, 403)
 
     # ---------- 7. 提前结束 ----------
@@ -350,7 +374,8 @@ class AdminAlarmsDbTest(unittest.TestCase):
         self.assertEqual(self.kinds(aid)[-1], "unsuppressed")
         self.assertTrue(self.col(rec, "suppressed")[0])    # 窗口内已恢复的保持
         self.assertEqual(self.audits("maintenance.end", wid), 1)
-        r = self.req("op", "POST", f"/api/admin/maintenance-windows/{wid}/end")
+        with self.no_write("409"):
+            r = self.req("op", "POST", f"/api/admin/maintenance-windows/{wid}/end")
         self.assertEqual((r.status_code, r.json()["code"]), (409, "window_ended"))
         self.assertEqual(self.audits("maintenance.end", wid), 1)
         # 未开始的窗口：取消（ends_at = starts_at，永不生效），库层 CHECK 不违反
@@ -367,17 +392,36 @@ class AdminAlarmsDbTest(unittest.TestCase):
             got = self.req("op", "GET", "/api/admin/maintenance-windows", params={"station_id": self.SA, "state": st}).json()
             self.assertFalse({wid, up} & {x["id"] for x in got["items"]}, st)
 
+    def test_07b_end_only_own_station(self):
+        """提前结束只解除本站的屏蔽；别的站刚到期的不算进 unsuppressed、不在本次处理（Opus #55 建议 1）。"""
+        wa = self.win("op", hours=2, start_in_s=-30).json()["id"]
+        wb = self.win("pa", hours=2, start_in_s=-30, station=self.SB).json()["id"]
+        a = self.ins(rule=P + "_own", subj="zz", started="now()")
+        b = self.ins(station=self.SB, rule=P + "_own", subj="zz", started="now()")
+        self.assertEqual((self.col(a, "suppressed")[0], self.col(b, "suppressed")[0]), (True, True))
+        self.su.execute("UPDATE maintenance_window SET ends_at = now() WHERE id = %s", (wb,))   # 乙站窗口刚到期，60 秒任务还没跑
+        r = self.req("pa", "POST", f"/api/admin/maintenance-windows/{wa}/end")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(self.col(a, "suppressed")[0])
+        self.assertTrue(self.col(b, "suppressed")[0])
+        self.assertNotIn("unsuppressed", self.kinds(b))
+        det = self.su.execute("SELECT detail FROM audit_log WHERE action = 'maintenance.end' AND target_id = %s", (str(wa),)).fetchone()[0]
+        self.assertEqual(det, {"cancelled": False, "unsuppressed": 1})
+
     # ---------- 8. 越权矩阵 ----------
     def test_08_matrix(self):
         fails, table = [], {}
         nid = 10 ** 12
 
         def cell(who, name, method, path, want, **kw):
+            before = self.world() if method != "GET" else None
             st = self.req(who, method, path, **kw).status_code
             table.setdefault(name, {})[who] = st
             ok = want(st) if callable(want) else st == want
             if not ok:
                 fails.append(f"{who} {name}: {st}")
+            if before is not None and st >= 400 and self.world() != before:   # 失败的写请求：窗口 / 告警 / 事件 / 审计都不动
+                fails.append(f"{who} {name}: {st} but wrote something")
 
         allowed = lambda s: s not in (401, 403) and s < 500   # noqa: E731
         a = self.ins(subj="mx")                                   # 项目甲，触发中（关闭 → 409，不写）
@@ -516,6 +560,13 @@ class AdminAlarmsDbTest(unittest.TestCase):
         self.assertTrue(items and all(x["agent_id"] == ag_wuxi for x in items))
         r = self.req("op", "GET", "/api/admin/alarms", params={"agent_id": ag_wuxi})
         self.assertEqual((r.status_code, r.json()["code"]), (400, "invalid_filter"))
+        # 代理商只能筛自己管辖的代理商（Opus #55 建议 2）；平台不限
+        direct = su.execute("SELECT id FROM agent WHERE code = 'ag-direct'").fetchone()[0]
+        self.assertEqual(got("ag", agent_id=ag_wuxi), want(lambda m: m[1] == ag_wuxi))
+        for bad in (direct, 10 ** 12):
+            r = self.req("ag", "GET", "/api/admin/alarms", params={"q": TITLE, "agent_id": bad})
+            self.assertEqual((r.status_code, r.json().get("code")), (400, "invalid_filter"), bad)
+        self.assertEqual(got("pa", agent_id=direct), want(lambda m: m[1] == direct))
         for p, code in (({"severity": "nope"}, "invalid_filter"), ({"sort": "title"}, "invalid_sort"), ({"cursor": "zzz"}, "invalid_cursor"),
                         ({"anchor": "2026-11-27"}, "invalid_anchor"), ({"anchor": "2026-11-27", "sort": "-severity"}, "invalid_anchor"),
                         ({"since": "2026-11-28", "until": "2026-11-27"}, "invalid_time_range"), ({"assignee_id": "x"}, "invalid_filter")):

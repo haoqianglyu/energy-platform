@@ -297,7 +297,7 @@ def _v422(loc: str, msg: str, code: str = "validation_failed", **extra):
             responses=_errs((400, "筛选、排序、游标、anchor 或时间范围不对（invalid_*）")), openapi_extra=_doc("alarms"))
 def admin_alarms(request: Request,
                  station_id: int | None = Query(None, description="项目（站）id"),
-                 agent_id: int | None = Query(None, description="代理商 id（只给平台和代理商管理员；客户侧传了 400 invalid_filter）"),
+                 agent_id: int | None = Query(None, description="代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）"),
                  tenant_id: str | None = Query(None, max_length=64, description="租户（客户）id"),
                  severity: str | None = Query(None, description="级别，逗号分隔 critical,warning,info"),
                  cond: Literal["active", "recovered"] | None = Query(None, description="条件：active 触发中 / recovered 已恢复"),
@@ -332,6 +332,9 @@ def admin_alarms(request: Request,
         sc = P.require_admin_scope("alarms")
         if agent_id is not None and sc.kind not in ("platform", "agent"):
             raise ApiError(400, "agent_id filter is not available for customer-side roles", "invalid_filter")
+        if agent_id is not None and sc.kind == "agent" and agent_id not in sc.agent_ids:
+            # 代理商只能筛自己管辖的代理商：否则同时在别的站有角色时，可借有无结果反推站的归属（Opus #55 建议 2）
+            raise ApiError(400, "agent_id is not one of your agents", "invalid_filter")
         args: dict = {}
         conds = []
         if sc.station_ids is not None:
@@ -529,7 +532,8 @@ def _win_row(c, wid: int):
 def maintenance_create(body: MaintWindowBody, request: Request):
     """新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：
     时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。
-    带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）。
+    带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；
+    该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。
     窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。"""
     with A.pool.connection() as c, c.transaction():
         P = authz.principal(c, request)
@@ -586,7 +590,8 @@ def maintenance_create(body: MaintWindowBody, request: Request):
              responses=_errs((409, "窗口已经结束（window_ended）")), openapi_extra=_doc("maintenance", True))
 def maintenance_end(window_id: Annotated[int, Path(description="维护窗口 id")], request: Request):
     """提前结束：生效中的 ends_at 改成现在；未开始的直接取消（ends_at = starts_at，永不生效）。记结束人和时间；
-    同一事务解除仍在触发、已没有窗口覆盖的告警的屏蔽（触发器记 unsuppressed）。审计 maintenance.end。"""
+    同一事务解除本项目仍在触发、已没有窗口覆盖的告警的屏蔽（触发器记 unsuppressed；别的项目到期的由后台任务处理）。
+    审计 maintenance.end，detail.unsuppressed = 本项目解除的条数。"""
     with A.pool.connection() as c, c.transaction():
         P = authz.principal(c, request)
         sc = P.require_admin_scope("maintenance", write=True)
@@ -601,7 +606,7 @@ def maintenance_end(window_id: Annotated[int, Path(description="维护窗口 id"
             raise ApiError(409, "maintenance window has already ended", "window_ended")
         c.execute("UPDATE maintenance_window SET ends_at = CASE WHEN starts_at > now() THEN starts_at ELSE now() END, "
                   "ended_by = %s, ended_early_at = now() WHERE id = %s", (P.user["id"], window_id))
-        n = L.unsuppress_expired(c)
+        n = L.unsuppress_expired(c, station_id=w[0])   # 只处理本站；别的站到期的交给 60 秒任务（Opus #55 建议 1）
         audit(c, request, "maintenance.end", "maintenance_window", window_id,
               {"cancelled": bool(w[1]), "unsuppressed": n}, station_id=w[0])
         r = _win_row(c, window_id)
