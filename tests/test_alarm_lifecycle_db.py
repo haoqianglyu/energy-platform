@@ -284,9 +284,12 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             self.assertEqual(unsuppress_expired(c), 0)   # 窗口还生效：不动
             c.execute("RESET ROLE")
             c.execute("UPDATE maintenance_window SET ends_at = now() WHERE id = %s", (w,))
+            c.execute("UPDATE alarm SET updated_at = '2026-01-01 00:00:00+00' WHERE id = %s", (live,))
             c.execute("SET ROLE newco_api")
             self.assertGreaterEqual(unsuppress_expired(c), 1)
             self.assertFalse(self.row(c, live)[5])
+            self.assertEqual(str(c.execute("SELECT updated_at AT TIME ZONE 'UTC' FROM alarm WHERE id = %s", (live,)).fetchone()[0]),
+                             "2026-01-01 00:00:00")   # 解除屏蔽不动 updated_at
             self.assertEqual(self.kinds(c, live), ["triggered", "suppressed", "unsuppressed"])
             self.assertTrue(self.row(c, done)[5])         # 窗口内已恢复的保持 suppressed
             self.assertNotIn("unsuppressed", self.kinds(c, done))
@@ -298,6 +301,7 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             r8 = self.ins(c, P + "_a", "a", started="now() - interval '9 days'", ended="now() - interval '8 days'")
             r6 = self.ins(c, P + "_a", "b", started="now() - interval '9 days'", ended="now() - interval '6 days'")
             act = self.ins(c, P + "_a", "c", started="now() - interval '30 days'")
+            c.execute("UPDATE alarm SET updated_at = '2026-01-01 00:00:00+00' WHERE id = %s", (r8,))
             c.execute("SET ROLE newco_api")
             with mock.patch.dict(os.environ, {"ALARM_ARCHIVE_DAYS": "0"}):
                 self.assertEqual(archive_expired(c, archive_days()), 0)
@@ -308,6 +312,8 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             self.assertGreaterEqual(total, 1)
             self.assertEqual(self.row(c, r8)[1:3], ("expired", None))
             self.assertEqual(self.kinds(c, r8), ["triggered", "closed"])   # 直接 INSERT 带 ended_at：没有 recovered 事件
+            self.assertEqual(str(c.execute("SELECT updated_at AT TIME ZONE 'UTC' FROM alarm WHERE id = %s", (r8,)).fetchone()[0]),
+                             "2026-01-01 00:00:00")   # 归档不动 updated_at（口径 = 最近一次评估，Codex #54 第 2 轮）
             self.assertIsNone(self.row(c, r6)[0])
             self.assertIsNone(self.row(c, act)[0])
 
