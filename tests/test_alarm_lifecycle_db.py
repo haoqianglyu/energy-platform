@@ -514,6 +514,25 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             c.execute("UPDATE alarm_level SET auto_close = true WHERE severity = 'info'")
             self.clean()
 
+    def test_16b_backfill_auto_close_info_only(self):
+        """以后别的级别打开 auto_close（PR-D）再重跑 99zc：上线前已恢复未确认的警告级历史不被关成 legacy。"""
+        rule = P + "_capw"
+        c = self.su
+        c.execute("SET session_replication_role = replica")
+        try:
+            wid = self.ins(c, rule, "a", "warning", f"'{LAUNCH}'::timestamptz - interval '2 hours'",
+                           f"'{LAUNCH}'::timestamptz - interval '1 hour'")
+        finally:
+            c.execute("SET session_replication_role = DEFAULT")
+        orig = c.execute("SELECT auto_close FROM alarm_level WHERE severity = 'warning'").fetchone()[0]
+        try:
+            c.execute("UPDATE alarm_level SET auto_close = true WHERE severity = 'warning'")
+            self.psql(MIG)
+            self.assertEqual(self.row(c, wid)[:2], (None, None))
+        finally:
+            c.execute("UPDATE alarm_level SET auto_close = %s WHERE severity = 'warning'", (orig,))
+            self.clean()
+
     # ---------- 17. 重开时按生效窗口重算 suppressed（方案 s17 §1 验收 3–5） ----------
     def test_17_reopen_into_window_suppresses(self):
         with self.tx() as c:
@@ -563,6 +582,24 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             self.fire(c, rule2)
             self.assertFalse(self.row(c, bid)[5])                    # 一直没有窗口：保持 false
             self.assertEqual(self.kinds(c, bid), ["triggered", "recovered", "reopened"])
+
+    def test_19b_refresh_keeps_suppressed(self):
+        """窗口已结束、仍在触发的屏蔽告警：10 秒刷新（不带 ended_at，同 apply_alarms）不动 suppressed、不写事件。"""
+        with self.tx() as c:
+            rule = P + "_rf"
+            w = self.win(c)
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule)
+            aid = self.open_id(c, rule)
+            self.assertTrue(self.row(c, aid)[5])
+            c.execute("RESET ROLE")
+            c.execute("UPDATE maintenance_window SET ends_at = now(), ended_early_at = now() WHERE id = %s", (w,))
+            c.execute("SET ROLE newco_api")
+            before = self.kinds(c, aid)
+            c.execute("UPDATE alarm SET severity = 'warning', title = 'zz-s16', descr = 'd', value = 2.0, threshold = 0.5, "
+                      "updated_at = now() WHERE id = %s", (aid,))
+            self.assertTrue(self.row(c, aid)[5])
+            self.assertEqual(self.kinds(c, aid), before)
 
     # ---------- 20. run_lifecycle：归档、解除屏蔽各一个保存点，一个出错不挡另一个（方案 s17 §1 验收 6） ----------
     def test_20_lifecycle_steps_isolated(self):

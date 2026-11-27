@@ -109,11 +109,13 @@ UPDATE alarm a SET acked_by_id = u.id FROM users u
 WHERE a.acked_by_id IS NULL AND a.acked_by IS NOT NULL AND u.login = a.acked_by;
 -- ② 已恢复且（截止前已确认 或 自动关闭级别（提示级））→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭。
 --    已确认这一支带截止时间：重跑时不误关上线后「已确认、等着选原因关闭」的。自动关闭这一支：截止后到部署前旧代码开的
---    提示级恢复了也该关（Opus #54 建议 1）；口径跟触发器一样读 alarm_level.auto_close，上限 = 第 16 段上线时刻
---    （2026-11-27 20:27 UTC；之后的恢复都由触发器管，某级 auto_close 关掉一段时间再打开、重跑本文件也不会把其间恢复的关成 legacy）
+--    提示级恢复了也该关（Opus #54 建议 1）。三个条件都要：提示级（以后别的级别打开 auto_close、本文件重跑时，不把上线前
+--    已恢复未确认的严重 / 警告历史关成 legacy）、该级 auto_close 开着、恢复早于上限（之后的恢复都由触发器管，某级 auto_close
+--    关掉一段时间再打开、重跑本文件也不会把其间恢复的关成 legacy）。
+--    上限 2026-11-27 20:27 UTC = 第 16 段上线时刻：PR #54 合并于 20:23:48Z，部署记录 20:26 UTC 完成，取其后一分钟
 UPDATE alarm SET closed_at = greatest(ended_at, coalesce(acked_at, ended_at)), close_reason = 'legacy'
 WHERE closed_at IS NULL AND ended_at IS NOT NULL
-  AND ((ended_at < '2026-11-27 20:27:00+00'::timestamptz
+  AND ((severity = 'info' AND ended_at < '2026-11-27 20:27:00+00'::timestamptz
         AND EXISTS (SELECT 1 FROM alarm_level l WHERE l.severity = alarm.severity AND l.auto_close))
        OR (acked_at IS NOT NULL AND ended_at < '2026-11-28 00:00:00+08'::timestamptz
            AND acked_at < '2026-11-28 00:00:00+08'::timestamptz));
