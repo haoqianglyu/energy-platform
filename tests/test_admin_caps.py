@@ -21,6 +21,8 @@ EXPECTED = {   # 列顺序同 ROLES
     "licenses": (W, R, R, R, R, R),
     "models":   (W, R, N, N, N, N),
     "registry": (W, W, N, N, N, N),
+    "alarms":   (W, W, W, W, W, R),   # 二期第 16 段 §6.2：告警中心；巡查员（含 AI 巡检账号）只读
+    "maintenance": (W, W, W, W, W, R),   # 维护窗口（时长上限按角色在接口里判）
     "settings": (W, N, N, N, N, N),
     "twin_models": (R, N, N, N, N, N),
     "account":  (W, W, W, W, W, W),
@@ -111,7 +113,8 @@ class AuditScopeTest(unittest.TestCase):
                     self.assertNotIn("cust_like", args)
                 else:   # 客户侧四个角色：本范围的站 + 客户可见类，裁字段
                     self.assertEqual(args["cust_sids"], [1, 2])
-                    self.assertEqual(args["cust_like"], ["user.%", "grant.%", "alarm.ack%", "license.%"])
+                    self.assertEqual(args["cust_like"], ["user.%", "grant.%", "alarm.ack%", "alarm.assign%", "alarm.note%",
+                                                         "alarm.close%", "maintenance.create%", "maintenance.end%", "license.%"])
                     self.assertNotIn("mine", args)
                     self.assertTrue(strip)
                     self.assertIn("l.station_id = ANY(%(cust_sids)s)", conds[0])
@@ -119,10 +122,11 @@ class AuditScopeTest(unittest.TestCase):
     def test_customer_whitelist_excludes_internal(self):
         like = api_admin._like(api_admin.CUSTOMER_AUDIT_PREFIXES)
         hit = lambda a: any(a.startswith(p[:-1]) for p in like)
-        for a in ("alarm.ack", "user.create", "grant.revoke", "license.renew"):
+        for a in ("alarm.ack", "alarm.assign", "alarm.note", "alarm.close", "maintenance.create", "maintenance.end",
+                  "user.create", "grant.revoke", "license.renew"):
             self.assertTrue(hit(a), a)
         for a in ("project.review", "project.submit", "agent.attach_station", "agent.update", "agent.create_user",
-                  "auth.login", "auth.login_failed"):
+                  "auth.login", "auth.login_failed", "alarm.internal_x", "alarm.reopen", "maintenance.purge"):
             self.assertFalse(hit(a), a)
 
     def test_mine(self):

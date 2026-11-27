@@ -72,6 +72,39 @@
         "title": "AckBody",
         "type": "object"
       },
+      "AckOut": {
+        "examples": [
+          {
+            "acked": true,
+            "acked_at": "2026-11-27T09:05:00+08:00",
+            "id": "1024"
+          }
+        ],
+        "properties": {
+          "acked": {
+            "description": "恒为 true",
+            "title": "Acked",
+            "type": "boolean"
+          },
+          "acked_at": {
+            "description": "确认时间（已确认的返回原确认时间）",
+            "title": "Acked At",
+            "type": "string"
+          },
+          "id": {
+            "description": "告警 id",
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "acked",
+          "acked_at"
+        ],
+        "title": "AckOut",
+        "type": "object"
+      },
       "AgentBody": {
         "additionalProperties": false,
         "properties": {
@@ -292,6 +325,1150 @@
           "password"
         ],
         "title": "AgentUserBody",
+        "type": "object"
+      },
+      "AlarmAssignBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "assignee_id": 12
+          },
+          {}
+        ],
+        "properties": {
+          "assignee_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "负责人账号 id；null = 取消指派。必须是启用中、在该项目上有运维员及以上角色的账号",
+            "title": "Assignee Id"
+          }
+        },
+        "required": [
+          "assignee_id"
+        ],
+        "title": "AlarmAssignBody",
+        "type": "object"
+      },
+      "AlarmCloseBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "note": "更换进气滤芯",
+            "reason": "fixed"
+          },
+          {
+            "note": "客户临时停产",
+            "reason": "other"
+          }
+        ],
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "说明，≤ 1000 字",
+            "title": "Note"
+          },
+          "reason": {
+            "description": "关闭原因：fixed 真实故障已处理 / threshold 工况正常（阈值不合适）/ false_alarm 误报 / commissioning 调试 / other 其他（必须带 note）",
+            "enum": [
+              "fixed",
+              "threshold",
+              "false_alarm",
+              "commissioning",
+              "other"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "AlarmCloseBody",
+        "type": "object"
+      },
+      "AlarmDetail": {
+        "examples": [
+          {
+            "acked": true,
+            "acked_at": "2026-11-27T09:05:00+08:00",
+            "acked_by": "zhang.ops",
+            "active": false,
+            "agent_id": 1,
+            "assignee": {
+              "display_name": "张工",
+              "id": 12,
+              "login": "zhang.ops"
+            },
+            "can_ack": true,
+            "can_write": true,
+            "close_note": "更换进气滤芯",
+            "close_reason": "fixed",
+            "closed": true,
+            "closed_at": "2026-11-27T10:00:00+08:00",
+            "closed_by": {
+              "display_name": "张工",
+              "id": 12,
+              "login": "zhang.ops"
+            },
+            "desc": "排气压力 0.52 MPa 低于 0.55 MPa（已恢复，持续 12 分钟）",
+            "device_id": 31,
+            "duration_s": 720,
+            "ended_at": "2026-11-27T09:12:00+08:00",
+            "events": [
+              {
+                "actor_id": 12,
+                "actor_login": "zhang.ops",
+                "at": "2026-11-27T09:20:00+08:00",
+                "detail": {
+                  "text": "已通知厂家"
+                },
+                "id": 88,
+                "kind": "note"
+              }
+            ],
+            "id": "1024",
+            "in_maintenance": false,
+            "repeat_count": 0,
+            "rule": "pressure_low",
+            "rule_name": "排气压力过低",
+            "rule_text": "排气压力 < 0.55 MPa 持续 60 s 触发",
+            "severity": "warning",
+            "source": "platform",
+            "started_at": "2026-11-27T09:00:00+08:00",
+            "station_code": "st-lab-01",
+            "station_id": 2,
+            "station_name": "无锡实验台",
+            "subject": "",
+            "suppressed": false,
+            "threshold": 0.55,
+            "title": "排气压力过低",
+            "value": 0.52,
+            "windows": []
+          }
+        ],
+        "properties": {
+          "acked": {
+            "description": "已确认",
+            "title": "Acked",
+            "type": "boolean"
+          },
+          "acked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "确认时间",
+            "title": "Acked At"
+          },
+          "acked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "确认人登录名",
+            "title": "Acked By"
+          },
+          "active": {
+            "description": "仍在触发",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所属代理商 id；客户侧角色一律为 null",
+            "title": "Agent Id"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "负责人"
+          },
+          "can_ack": {
+            "description": "本人在该站的角色能否确认（看板口径）",
+            "title": "Can Ack",
+            "type": "boolean"
+          },
+          "can_write": {
+            "description": "本人能否在该项目上处置（告警中心写能力）",
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "close_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭说明",
+            "title": "Close Note"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fixed",
+                  "threshold",
+                  "false_alarm",
+                  "commissioning",
+                  "other",
+                  "auto_recovered",
+                  "expired",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭原因：fixed 真实故障已处理 / threshold 工况正常（阈值不合适）/ false_alarm 误报 / commissioning 调试 / other 其他；系统：auto_recovered 提示级恢复自动关闭 / expired 超期未处理 / legacy 历史数据",
+            "title": "Close Reason"
+          },
+          "closed": {
+            "description": "已关闭",
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭时间",
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭人；系统关闭（提示级自动关闭、超期归档、历史数据）为 null"
+          },
+          "desc": {
+            "description": "描述（已恢复的附持续时长）",
+            "title": "Desc",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备 id（按对象尽力匹配；整站或网关级为 null）",
+            "title": "Device Id"
+          },
+          "duration_s": {
+            "description": "持续秒数（未恢复的算到现在）",
+            "title": "Duration S",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "恢复时间；null = 仍在触发",
+            "title": "Ended At"
+          },
+          "events": {
+            "description": "时间线，按时间正序，最多 500 条",
+            "items": {
+              "$ref": "#/components/schemas/AlarmEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "id": {
+            "description": "告警 id（字符串，同看板）",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_maintenance": {
+            "description": "当前是否被生效中的维护窗口覆盖（实时算）",
+            "title": "In Maintenance",
+            "type": "boolean"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlarmLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一条（prev_alarm_id 指向本条的最新一条）"
+          },
+          "prev": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AlarmLink"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上一条（prev_alarm_id）"
+          },
+          "prev_alarm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上一条同键告警（已关闭后再触发时新建，指向旧的那条）",
+            "title": "Prev Alarm Id"
+          },
+          "repeat_count": {
+            "description": "合并窗口内的重复触发次数",
+            "title": "Repeat Count",
+            "type": "integer"
+          },
+          "rule": {
+            "description": "规则编码",
+            "title": "Rule",
+            "type": "string"
+          },
+          "rule_name": {
+            "description": "规则中文名",
+            "title": "Rule Name",
+            "type": "string"
+          },
+          "rule_text": {
+            "description": "规则的触发 / 恢复条件",
+            "title": "Rule Text",
+            "type": "string"
+          },
+          "severity": {
+            "description": "级别",
+            "enum": [
+              "critical",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "description": "platform 平台规则算出 / device 设备自报",
+            "enum": [
+              "platform",
+              "device"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "开始时间",
+            "title": "Started At",
+            "type": "string"
+          },
+          "station_code": {
+            "description": "项目编码",
+            "title": "Station Code",
+            "type": "string"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目名称",
+            "title": "Station Name"
+          },
+          "subject": {
+            "description": "对象（设备编号 / 设备编号:测点；空串 = 整站）",
+            "title": "Subject",
+            "type": "string"
+          },
+          "suppressed": {
+            "description": "触发时落在维护窗口内（不通知、不计入统计）",
+            "title": "Suppressed",
+            "type": "boolean"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阈值",
+            "title": "Threshold"
+          },
+          "title": {
+            "description": "标题",
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "触发时的值",
+            "title": "Value"
+          },
+          "windows": {
+            "description": "当前覆盖这条告警的生效窗口",
+            "items": {
+              "$ref": "#/components/schemas/MaintWindowOut"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "station_name",
+          "rule",
+          "rule_name",
+          "subject",
+          "severity",
+          "title",
+          "desc",
+          "value",
+          "threshold",
+          "started_at",
+          "ended_at",
+          "active",
+          "duration_s",
+          "acked",
+          "acked_at",
+          "acked_by",
+          "rule_text",
+          "can_ack",
+          "station_code",
+          "agent_id",
+          "closed",
+          "closed_at",
+          "closed_by",
+          "close_reason",
+          "close_note",
+          "assignee",
+          "device_id",
+          "suppressed",
+          "in_maintenance",
+          "repeat_count",
+          "prev_alarm_id",
+          "source",
+          "can_write",
+          "events",
+          "windows",
+          "prev",
+          "next"
+        ],
+        "title": "AlarmDetail",
+        "type": "object"
+      },
+      "AlarmEventOut": {
+        "examples": [
+          {
+            "actor_id": 12,
+            "actor_login": "zhang.ops",
+            "at": "2026-11-27T09:20:00+08:00",
+            "detail": {
+              "text": "已通知厂家"
+            },
+            "id": 88,
+            "kind": "note"
+          }
+        ],
+        "properties": {
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "操作人 id；系统事件为 null",
+            "title": "Actor Id"
+          },
+          "actor_login": {
+            "description": "操作人登录名快照；系统事件为空串",
+            "title": "Actor Login",
+            "type": "string"
+          },
+          "at": {
+            "description": "时间",
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "description": "细节：note = {text}；assigned = {from, to}；closed = {reason, note}；triggered = {severity, value, threshold, prev_alarm_id}",
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "description": "事件 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "事件类型",
+            "enum": [
+              "triggered",
+              "recovered",
+              "reopened",
+              "acked",
+              "assigned",
+              "note",
+              "closed",
+              "suppressed",
+              "unsuppressed",
+              "escalated",
+              "notified"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "actor_id",
+          "actor_login",
+          "detail"
+        ],
+        "title": "AlarmEventOut",
+        "type": "object"
+      },
+      "AlarmItem": {
+        "examples": [
+          {
+            "acked": true,
+            "acked_at": "2026-11-27T09:05:00+08:00",
+            "acked_by": "zhang.ops",
+            "active": false,
+            "agent_id": 1,
+            "assignee": {
+              "display_name": "张工",
+              "id": 12,
+              "login": "zhang.ops"
+            },
+            "can_ack": true,
+            "can_write": true,
+            "close_note": "更换进气滤芯",
+            "close_reason": "fixed",
+            "closed": true,
+            "closed_at": "2026-11-27T10:00:00+08:00",
+            "closed_by": {
+              "display_name": "张工",
+              "id": 12,
+              "login": "zhang.ops"
+            },
+            "desc": "排气压力 0.52 MPa 低于 0.55 MPa（已恢复，持续 12 分钟）",
+            "device_id": 31,
+            "duration_s": 720,
+            "ended_at": "2026-11-27T09:12:00+08:00",
+            "id": "1024",
+            "in_maintenance": false,
+            "repeat_count": 0,
+            "rule": "pressure_low",
+            "rule_name": "排气压力过低",
+            "rule_text": "排气压力 < 0.55 MPa 持续 60 s 触发",
+            "severity": "warning",
+            "source": "platform",
+            "started_at": "2026-11-27T09:00:00+08:00",
+            "station_code": "st-lab-01",
+            "station_id": 2,
+            "station_name": "无锡实验台",
+            "subject": "",
+            "suppressed": false,
+            "threshold": 0.55,
+            "title": "排气压力过低",
+            "value": 0.52
+          }
+        ],
+        "properties": {
+          "acked": {
+            "description": "已确认",
+            "title": "Acked",
+            "type": "boolean"
+          },
+          "acked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "确认时间",
+            "title": "Acked At"
+          },
+          "acked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "确认人登录名",
+            "title": "Acked By"
+          },
+          "active": {
+            "description": "仍在触发",
+            "title": "Active",
+            "type": "boolean"
+          },
+          "agent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所属代理商 id；客户侧角色一律为 null",
+            "title": "Agent Id"
+          },
+          "assignee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "负责人"
+          },
+          "can_ack": {
+            "description": "本人在该站的角色能否确认（看板口径）",
+            "title": "Can Ack",
+            "type": "boolean"
+          },
+          "can_write": {
+            "description": "本人能否在该项目上处置（告警中心写能力）",
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "close_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭说明",
+            "title": "Close Note"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fixed",
+                  "threshold",
+                  "false_alarm",
+                  "commissioning",
+                  "other",
+                  "auto_recovered",
+                  "expired",
+                  "legacy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭原因：fixed 真实故障已处理 / threshold 工况正常（阈值不合适）/ false_alarm 误报 / commissioning 调试 / other 其他；系统：auto_recovered 提示级恢复自动关闭 / expired 超期未处理 / legacy 历史数据",
+            "title": "Close Reason"
+          },
+          "closed": {
+            "description": "已关闭",
+            "title": "Closed",
+            "type": "boolean"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭时间",
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UserRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭人；系统关闭（提示级自动关闭、超期归档、历史数据）为 null"
+          },
+          "desc": {
+            "description": "描述（已恢复的附持续时长）",
+            "title": "Desc",
+            "type": "string"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备 id（按对象尽力匹配；整站或网关级为 null）",
+            "title": "Device Id"
+          },
+          "duration_s": {
+            "description": "持续秒数（未恢复的算到现在）",
+            "title": "Duration S",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "恢复时间；null = 仍在触发",
+            "title": "Ended At"
+          },
+          "id": {
+            "description": "告警 id（字符串，同看板）",
+            "title": "Id",
+            "type": "string"
+          },
+          "in_maintenance": {
+            "description": "当前是否被生效中的维护窗口覆盖（实时算）",
+            "title": "In Maintenance",
+            "type": "boolean"
+          },
+          "prev_alarm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上一条同键告警（已关闭后再触发时新建，指向旧的那条）",
+            "title": "Prev Alarm Id"
+          },
+          "repeat_count": {
+            "description": "合并窗口内的重复触发次数",
+            "title": "Repeat Count",
+            "type": "integer"
+          },
+          "rule": {
+            "description": "规则编码",
+            "title": "Rule",
+            "type": "string"
+          },
+          "rule_name": {
+            "description": "规则中文名",
+            "title": "Rule Name",
+            "type": "string"
+          },
+          "rule_text": {
+            "description": "规则的触发 / 恢复条件",
+            "title": "Rule Text",
+            "type": "string"
+          },
+          "severity": {
+            "description": "级别",
+            "enum": [
+              "critical",
+              "warning",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "source": {
+            "description": "platform 平台规则算出 / device 设备自报",
+            "enum": [
+              "platform",
+              "device"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "开始时间",
+            "title": "Started At",
+            "type": "string"
+          },
+          "station_code": {
+            "description": "项目编码",
+            "title": "Station Code",
+            "type": "string"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          },
+          "station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目名称",
+            "title": "Station Name"
+          },
+          "subject": {
+            "description": "对象（设备编号 / 设备编号:测点；空串 = 整站）",
+            "title": "Subject",
+            "type": "string"
+          },
+          "suppressed": {
+            "description": "触发时落在维护窗口内（不通知、不计入统计）",
+            "title": "Suppressed",
+            "type": "boolean"
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "阈值",
+            "title": "Threshold"
+          },
+          "title": {
+            "description": "标题",
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "触发时的值",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "station_name",
+          "rule",
+          "rule_name",
+          "subject",
+          "severity",
+          "title",
+          "desc",
+          "value",
+          "threshold",
+          "started_at",
+          "ended_at",
+          "active",
+          "duration_s",
+          "acked",
+          "acked_at",
+          "acked_by",
+          "rule_text",
+          "can_ack",
+          "station_code",
+          "agent_id",
+          "closed",
+          "closed_at",
+          "closed_by",
+          "close_reason",
+          "close_note",
+          "assignee",
+          "device_id",
+          "suppressed",
+          "in_maintenance",
+          "repeat_count",
+          "prev_alarm_id",
+          "source",
+          "can_write"
+        ],
+        "title": "AlarmItem",
+        "type": "object"
+      },
+      "AlarmLink": {
+        "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "关闭原因；null = 未关闭",
+            "title": "Close Reason"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "恢复时间",
+            "title": "Ended At"
+          },
+          "id": {
+            "description": "告警 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "started_at": {
+            "description": "开始时间",
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "started_at",
+          "ended_at",
+          "close_reason"
+        ],
+        "title": "AlarmLink",
+        "type": "object"
+      },
+      "AlarmNoteBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "text": "已通知厂家，明早上门"
+          }
+        ],
+        "properties": {
+          "text": {
+            "description": "备注，1–1000 字",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "AlarmNoteBody",
+        "type": "object"
+      },
+      "AlarmPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "acked": true,
+                "acked_at": "2026-11-27T09:05:00+08:00",
+                "acked_by": "zhang.ops",
+                "active": false,
+                "agent_id": 1,
+                "assignee": {
+                  "display_name": "张工",
+                  "id": 12,
+                  "login": "zhang.ops"
+                },
+                "can_ack": true,
+                "can_write": true,
+                "close_note": "更换进气滤芯",
+                "close_reason": "fixed",
+                "closed": true,
+                "closed_at": "2026-11-27T10:00:00+08:00",
+                "closed_by": {
+                  "display_name": "张工",
+                  "id": 12,
+                  "login": "zhang.ops"
+                },
+                "desc": "排气压力 0.52 MPa 低于 0.55 MPa（已恢复，持续 12 分钟）",
+                "device_id": 31,
+                "duration_s": 720,
+                "ended_at": "2026-11-27T09:12:00+08:00",
+                "id": "1024",
+                "in_maintenance": false,
+                "repeat_count": 0,
+                "rule": "pressure_low",
+                "rule_name": "排气压力过低",
+                "rule_text": "排气压力 < 0.55 MPa 持续 60 s 触发",
+                "severity": "warning",
+                "source": "platform",
+                "started_at": "2026-11-27T09:00:00+08:00",
+                "station_code": "st-lab-01",
+                "station_id": 2,
+                "station_name": "无锡实验台",
+                "subject": "",
+                "suppressed": false,
+                "threshold": 0.55,
+                "title": "排气压力过低",
+                "value": 0.52
+              }
+            ],
+            "page_size": 20,
+            "total": 1,
+            "total_capped": false
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页的行",
+            "items": {
+              "$ref": "#/components/schemas/AlarmItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "下一页的游标，原样传回；null = 没有下一页",
+            "title": "Next Cursor"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在 with_total=1 时出现；封顶 10000",
+            "title": "Total"
+          },
+          "total_capped": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在 with_total=1 时出现；true = 实际超过 10000 条",
+            "title": "Total Capped"
+          }
+        },
+        "required": [
+          "items",
+          "page_size",
+          "next_cursor"
+        ],
+        "title": "AlarmPage",
         "type": "object"
       },
       "AllocateBody": {
@@ -2966,9 +4143,14 @@
               "yaml_managed",
               "asset_unavailable",
               "gateway_caps_missing",
+              "alarm_active",
+              "alarm_closed",
+              "window_ended",
               "config_seq_stale",
               "config_invalid",
               "override_not_allowed",
+              "invalid_assignee",
+              "window_too_long",
               "validation_failed",
               "too_many_attempts",
               "internal_error",
@@ -3743,6 +4925,322 @@
           "password"
         ],
         "title": "LoginBody",
+        "type": "object"
+      },
+      "MaintWindowBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "device_id": 31,
+            "ends_at": "2026-11-27T17:00:00+08:00",
+            "reason": "更换进气滤芯",
+            "station_id": 2
+          },
+          {
+            "alarm_id": 1024,
+            "ends_at": "2026-11-27T11:00:00+08:00",
+            "reason": "屏蔽 2 小时：等厂家上门"
+          }
+        ],
+        "properties": {
+          "alarm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "从这条告警上快捷屏蔽：站和设备取自它，还要求对它有告警中心读权限",
+            "title": "Alarm Id"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备 id；不填 = 整个项目。带 alarm_id 时取自告警，不能另填",
+            "title": "Device Id"
+          },
+          "ends_at": {
+            "description": "结束时间（ISO 8601 带偏移），必须晚于开始时间和现在；时长上限见 window_too_long",
+            "format": "date-time",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "reason": {
+            "description": "原因，1–500 字",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "starts_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "开始时间（ISO 8601 带偏移）；不填 = 现在。不能早于现在 5 分钟以上",
+            "title": "Starts At"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "项目（站）id；带 alarm_id 时可不填（取自告警），填了必须一致",
+            "title": "Station Id"
+          }
+        },
+        "required": [
+          "ends_at",
+          "reason"
+        ],
+        "title": "MaintWindowBody",
+        "type": "object"
+      },
+      "MaintWindowOut": {
+        "examples": [
+          {
+            "can_write": true,
+            "created_at": "2026-11-27T09:00:00+08:00",
+            "created_by_login": "zhang.ops",
+            "device_code": "ac-1",
+            "device_id": 31,
+            "ends_at": "2026-11-27T11:00:00+08:00",
+            "id": 5,
+            "planned_ends_at": "2026-11-27T11:00:00+08:00",
+            "reason": "更换进气滤芯",
+            "source_alarm_id": 1024,
+            "starts_at": "2026-11-27T09:00:00+08:00",
+            "state": "active",
+            "station_code": "st-lab-01",
+            "station_id": 2,
+            "station_name": "无锡实验台"
+          }
+        ],
+        "properties": {
+          "can_write": {
+            "description": "本人能否在该项目上开 / 结束窗口",
+            "title": "Can Write",
+            "type": "boolean"
+          },
+          "created_at": {
+            "description": "创建时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by_login": {
+            "description": "创建人登录名",
+            "title": "Created By Login",
+            "type": "string"
+          },
+          "device_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备编号",
+            "title": "Device Code"
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "设备 id；null = 整个项目",
+            "title": "Device Id"
+          },
+          "ended_by_login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提前结束的操作人",
+            "title": "Ended By Login"
+          },
+          "ended_early_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提前结束的时间",
+            "title": "Ended Early At"
+          },
+          "ends_at": {
+            "description": "结束时间（提前结束后为实际结束时间；未开始就取消的等于开始时间）",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "id": {
+            "description": "窗口 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "planned_ends_at": {
+            "description": "创建时计划的结束时间",
+            "title": "Planned Ends At",
+            "type": "string"
+          },
+          "reason": {
+            "description": "原因",
+            "title": "Reason",
+            "type": "string"
+          },
+          "source_alarm_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "从哪条告警上快捷屏蔽创建的",
+            "title": "Source Alarm Id"
+          },
+          "starts_at": {
+            "description": "开始时间",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "state": {
+            "description": "active 生效中 / upcoming 未开始 / ended 已结束",
+            "enum": [
+              "active",
+              "upcoming",
+              "ended"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "station_code": {
+            "description": "项目编码",
+            "title": "Station Code",
+            "type": "string"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          },
+          "station_name": {
+            "description": "项目名称",
+            "title": "Station Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "station_code",
+          "station_name",
+          "device_id",
+          "device_code",
+          "starts_at",
+          "ends_at",
+          "planned_ends_at",
+          "reason",
+          "source_alarm_id",
+          "created_by_login",
+          "created_at",
+          "ended_by_login",
+          "ended_early_at",
+          "state",
+          "can_write"
+        ],
+        "title": "MaintWindowOut",
+        "type": "object"
+      },
+      "MaintWindowPage": {
+        "examples": [
+          {
+            "items": [
+              {
+                "can_write": true,
+                "created_at": "2026-11-27T09:00:00+08:00",
+                "created_by_login": "zhang.ops",
+                "device_code": "ac-1",
+                "device_id": 31,
+                "ends_at": "2026-11-27T11:00:00+08:00",
+                "id": 5,
+                "planned_ends_at": "2026-11-27T11:00:00+08:00",
+                "reason": "更换进气滤芯",
+                "source_alarm_id": 1024,
+                "starts_at": "2026-11-27T09:00:00+08:00",
+                "state": "active",
+                "station_code": "st-lab-01",
+                "station_id": 2,
+                "station_name": "无锡实验台"
+              }
+            ],
+            "page": 1,
+            "page_size": 20,
+            "total": 1
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "本页的行",
+            "items": {
+              "$ref": "#/components/schemas/MaintWindowOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "description": "当前页码，从 1 开始",
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "description": "每页条数",
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "description": "符合条件的总条数（精确）",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "MaintWindowPage",
         "type": "object"
       },
       "ModelBody": {
@@ -6164,6 +7662,32 @@
         "title": "UserCreateBody",
         "type": "object"
       },
+      "UserRef": {
+        "properties": {
+          "display_name": {
+            "description": "显示名",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "login": {
+            "description": "登录名",
+            "title": "Login",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "display_name"
+        ],
+        "title": "UserRef",
+        "type": "object"
+      },
       "VariantBody": {
         "additionalProperties": false,
         "examples": [
@@ -6468,7 +7992,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同 | 刷新设备库后重选 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同 | 刷新设备库后重选 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人账号已停用，或在该项目上没有运维员及以上角色 | 换一个负责人 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -7052,6 +8576,754 @@
         "tags": [
           "代理商"
         ]
+      }
+    },
+    "/api/admin/alarms": {
+      "get": {
+        "description": "跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、代理商本代理商、租户管理员本租户、其余本项目。\n每行在看板字段之外带处置状态、负责人、屏蔽和维护窗口标记、重复次数、上一条，以及本人能否处置（can_write）。",
+        "operationId": "admin_alarms",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "项目（站）id",
+              "title": "Station Id"
+            }
+          },
+          {
+            "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "代理商 id（只给平台和代理商管理员；代理商只能传自己管辖的；客户侧或范围外 400 invalid_filter）",
+              "title": "Agent Id"
+            }
+          },
+          {
+            "description": "租户（客户）id",
+            "in": "query",
+            "name": "tenant_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "租户（客户）id",
+              "title": "Tenant Id"
+            }
+          },
+          {
+            "description": "级别，逗号分隔 critical,warning,info",
+            "in": "query",
+            "name": "severity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "级别，逗号分隔 critical,warning,info",
+              "title": "Severity"
+            }
+          },
+          {
+            "description": "条件：active 触发中 / recovered 已恢复",
+            "in": "query",
+            "name": "cond",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "recovered"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "条件：active 触发中 / recovered 已恢复",
+              "title": "Cond"
+            }
+          },
+          {
+            "description": "确认：1 已确认 / 0 未确认",
+            "in": "query",
+            "name": "acked",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "0",
+                    "1"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "确认：1 已确认 / 0 未确认",
+              "title": "Acked"
+            }
+          },
+          {
+            "description": "处置：1 已关闭 / 0 未关闭",
+            "in": "query",
+            "name": "closed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "0",
+                    "1"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "处置：1 已关闭 / 0 未关闭",
+              "title": "Closed"
+            }
+          },
+          {
+            "description": "规则编码，逗号分隔多值",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "规则编码，逗号分隔多值",
+              "title": "Rule"
+            }
+          },
+          {
+            "description": "设备 id",
+            "in": "query",
+            "name": "device_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "设备 id",
+              "title": "Device Id"
+            }
+          },
+          {
+            "description": "负责人账号 id，或 me = 本人",
+            "in": "query",
+            "name": "assignee_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 20,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "负责人账号 id，或 me = 本人",
+              "title": "Assignee Id"
+            }
+          },
+          {
+            "description": "1 = 只看触发时在维护窗口内的 / 0 = 排除它们；不传 = 不过滤",
+            "in": "query",
+            "name": "suppressed",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "0",
+                    "1"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "1 = 只看触发时在维护窗口内的 / 0 = 排除它们；不传 = 不过滤",
+              "title": "Suppressed"
+            }
+          },
+          {
+            "description": "开始时间下限（含），ISO 8601 带偏移或 YYYY-MM-DD（北京时间）",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "开始时间下限（含），ISO 8601 带偏移或 YYYY-MM-DD（北京时间）",
+              "title": "Since"
+            }
+          },
+          {
+            "description": "开始时间上限（不含），格式同 since",
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "开始时间上限（不含），格式同 since",
+              "title": "Until"
+            }
+          },
+          {
+            "description": "active（默认：触发中置顶，再按开始时间倒序）/ -started_at / started_at / -severity",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active（默认：触发中置顶，再按开始时间倒序）/ -started_at / started_at / -severity",
+              "title": "Sort"
+            }
+          },
+          {
+            "description": "搜索标题、对象，不分大小写包含匹配",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "搜索标题、对象，不分大小写包含匹配",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "不透明游标，取上一次响应的 next_cursor 原样传回；不传 = 第一页",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "不透明游标，取上一次响应的 next_cursor 原样传回；不传 = 第一页",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+            "in": "query",
+            "name": "with_total",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "1 = 返回 total（封顶 10000）和 total_capped；只在第一页带",
+              "title": "With Total",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "跳到日期的起点（ISO 8601 或 YYYY-MM-DD，北京时间）。只在纯时间排序下可用，和 cursor 互斥",
+            "in": "query",
+            "name": "anchor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 40,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "跳到日期的起点（ISO 8601 或 YYYY-MM-DD，北京时间）。只在纯时间排序下可用，和 cursor 互斥",
+              "title": "Anchor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "筛选、排序、游标、anchor 或时间范围不对（invalid_*）"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "告警中心列表",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}": {
+      "get": {
+        "description": "告警全部字段 + 时间线（触发、恢复、重开、确认、指派、备注、关闭、屏蔽，按时间正序，最多 500 条）+ 当前覆盖它的生效维护窗口\n+ 前后链（prev = 它的 prev_alarm_id；next = 以它为 prev 的最新一条）。",
+        "operationId": "admin_alarm_detail",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "告警详情与时间线",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/ack": {
+      "post": {
+        "description": "确认（幂等：已确认的返回原确认时间，不改确认人）。已关闭的也能确认（确认和处置互相独立）。响应同看板确认。审计 alarm.ack。",
+        "operationId": "admin_alarm_ack",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "确认告警",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/assign": {
+      "post": {
+        "description": "指派负责人或取消指派（assignee_id = null）。负责人只能选启用中、在该项目上有运维员及以上角色的账号。\n同一事务记 assigned 事件 {from, to} 和审计 alarm.assign。",
+        "operationId": "admin_alarm_assign",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmAssignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "409": {
+            "description": "告警已关闭（alarm_closed）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "指派告警",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/close": {
+      "post": {
+        "description": "关闭一条已恢复的告警并选原因（系统原因 auto_recovered / expired / legacy 不能由人选）。仍在触发的不能关：\n确属已知、暂不处理的，开维护窗口。closed 事件由触发器记；审计 alarm.close。",
+        "operationId": "admin_alarm_close",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmCloseBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "409": {
+            "description": "仍在触发中（alarm_active，改用维护窗口）或已关闭（alarm_closed）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "关闭告警",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/notes": {
+      "post": {
+        "description": "追加一条备注（时间线里 kind = note 的事件）。备注不能改、不能删；已关闭的告警也能加。审计 alarm.note（只记长度，正文在事件里）。",
+        "operationId": "admin_alarm_note",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AlarmNoteBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmEventOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "追加告警备注",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/applications": {
@@ -10922,6 +13194,246 @@
         "tags": [
           "年费许可"
         ]
+      }
+    },
+    "/api/admin/maintenance-windows": {
+      "get": {
+        "description": "维护窗口，页码分页，按开始时间倒序。范围同告警中心（按角色）。",
+        "operationId": "maintenance_windows",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "项目（站）id",
+              "title": "Station Id"
+            }
+          },
+          {
+            "description": "active 生效中 / upcoming 未开始 / ended 已结束；不传 = 全部",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "upcoming",
+                    "ended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "active 生效中 / upcoming 未开始 / ended 已结束；不传 = 全部",
+              "title": "State"
+            }
+          },
+          {
+            "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "页码，从 1 开始。超过最后一页返回空 items 和正确的 total",
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "每页条数，1–100，默认 20",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "每页条数，1–100，默认 20",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintWindowPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "维护窗口列表",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "maintenance",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
+        "operationId": "maintenance_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintWindowBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintWindowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建维护窗口",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "maintenance",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/maintenance-windows/{window_id}/end": {
+      "post": {
+        "description": "提前结束：生效中的 ends_at 改成现在；未开始的直接取消（ends_at = starts_at，永不生效）。记结束人和时间；\n同一事务解除本项目仍在触发、已没有窗口覆盖的告警的屏蔽（触发器记 unsuppressed；别的项目到期的由后台任务处理）。\n审计 maintenance.end，detail.unsuppressed = 本项目解除的条数。",
+        "operationId": "maintenance_end",
+        "parameters": [
+          {
+            "description": "维护窗口 id",
+            "in": "path",
+            "name": "window_id",
+            "required": true,
+            "schema": {
+              "description": "维护窗口 id",
+              "title": "Window Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintWindowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "409": {
+            "description": "窗口已经结束（window_ended）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "提前结束维护窗口",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "maintenance",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/me": {
@@ -15784,6 +18296,10 @@
       "name": "设备库"
     },
     {
+      "description": "告警中心跨项目列表、详情时间线、确认 / 指派 / 备注 / 关闭，以及维护窗口",
+      "name": "告警管理"
+    },
+    {
       "description": "审计记录查询与导出",
       "name": "操作日志"
     },
@@ -15819,6 +18335,7 @@
         "设备与网关",
         "型号库",
         "设备库",
+        "告警管理",
         "操作日志",
         "平台设置"
       ]

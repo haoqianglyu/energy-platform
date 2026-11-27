@@ -21,7 +21,7 @@ EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 6,
     "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 25,
-    "型号库": 22, "设备库": 10, "操作日志": 2, "平台设置": 3,
+    "型号库": 22, "设备库": 10, "告警管理": 9, "操作日志": 2, "平台设置": 3,
 }
 
 # 必填项豁免清单（§8 第 2 道）：还没写全 §5 八项的接口。只许变短，第 6 段结束时清空。
@@ -154,7 +154,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 122)   # 第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源
+        self.assertEqual(len(ops), 131)   # 第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源；二期第 16 段 +9：告警管理
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")
@@ -162,6 +162,16 @@ class OpenAPISnapshot(unittest.TestCase):
         self.assertEqual(dict(Counter(op["tags"][0] for _, _, op in ops)), EXPECTED_TAG_COUNTS)
         grouped = [t for g in self.spec["x-tagGroups"] for t in g["tags"]]
         self.assertEqual(sorted(grouped), sorted(apidoc.TAGS), "每个分组恰好属于一个大组")
+
+    def test_alarm_notes_and_windows_have_no_edit_or_delete(self):
+        """二期第 16 段验收 4：备注不能改、不能删；维护窗口没有修改和删除（要改就提前结束再建）。"""
+        for path, item in self.spec["paths"].items():
+            if path.startswith(("/api/admin/alarms", "/api/admin/maintenance-windows")):
+                self.assertEqual(set(item) & {"put", "patch", "delete"}, set(), path)
+        notes = self.spec["paths"]["/api/admin/alarms/{alarm_id}/notes"]
+        self.assertEqual(set(notes) & METHODS, {"post"})
+        self.assertNotIn("/api/admin/alarms/{alarm_id}/notes/{note_id}", self.spec["paths"])
+        self.assertEqual(set(self.spec["paths"]["/api/admin/maintenance-windows/{window_id}/end"]) & METHODS, {"post"})
 
     def test_list_endpoints_declare_pagination(self):
         bad = sorted(op["operationId"] for _, m, op in _ops(self.spec)
