@@ -615,20 +615,23 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             live = self.ins(self.su, P + "_iso", "a")
             self.assertTrue(self.row(self.su, live)[5])
             self.su.execute("UPDATE maintenance_window SET ends_at = now() WHERE id = %s", (wid,))
-            with mock.patch.object(AL, "archive_expired", side_effect=RuntimeError("zz archive")), \
+            # 真 SQL 错误（不是 Python 异常）：没有保存点时整个事务进入 aborted，解除屏蔽也会失败（PR #56 评审建议）
+            with mock.patch.object(AL, "ARCHIVE_SQL", "SELECT 1 / 0 WHERE %s::int >= 0 AND %s::int >= 0"), \
                     self.assertLogs("diag", "ERROR") as logs:
                 w.run_lifecycle()
             self.assertIn("archive_expired failed", "\n".join(logs.output))
+            self.assertIsInstance(logs.records[0].exc_info[1], self.psycopg.errors.DivisionByZero)   # 库报的错，事务已 aborted
             self.assertFalse(self.row(self.su, live)[5])            # 解除屏蔽照常执行并提交
             self.assertIn("unsuppressed", self.kinds(self.su, live))
             old = self.ins(self.su, P + "_iso", "b", started="now() - interval '9 days'", ended="now() - interval '8 days'")
-            with mock.patch.object(AL, "unsuppress_expired", side_effect=RuntimeError("zz unsuppress")), \
+            with mock.patch.object(AL, "UNSUPPRESS_SQL", "SELECT 1 / 0 WHERE %(sid)s::bigint IS NULL"), \
                     self.assertLogs("diag", "ERROR") as logs:
                 for _ in range(50):                                  # 临时库里别的旧行先被关掉（每轮 500）
                     w.run_lifecycle()
                     if self.row(self.su, old)[0]:
                         break
             self.assertIn("unsuppress_expired failed", "\n".join(logs.output))
+            self.assertIsInstance(logs.records[0].exc_info[1], self.psycopg.errors.DivisionByZero)   # 库报的错，事务已 aborted
             self.assertEqual(self.row(self.su, old)[1], "expired")  # 归档照常执行并提交
         finally:
             pool.close()
