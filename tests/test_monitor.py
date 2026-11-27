@@ -174,3 +174,79 @@ class BackfillTest(unittest.TestCase):
         self.assertTrue(max(kw) > 0.4 and min(kw) < 0.05)    # 启停：运行 0.55–0.6 kW，停机只有电源 14 W
         em = [t for t, d, k, *_ in rows if d == "em300-1" and k == "temp_c"]
         self.assertTrue(25 <= len(em) <= 31)                 # 120 s 一次（真机 EM300 配置）+ 丢包
+
+
+class RecordingConn(FakeConn):
+    """同 FakeConn，另记完整 SQL 和参数（第 16 段：INSERT 带 prev_alarm_id）。"""
+    def __init__(self, prev=None):
+        super().__init__(prev)
+        self.full = []
+
+    def execute(self, sql, params=None):
+        self.full.append((sql, params))
+        return super().execute(sql, params)
+
+
+class AlarmLifecycleSqlTest(unittest.TestCase):
+    """第 16 段 apply_alarms 的两条 SQL：重开只看最近一条且排除人工关闭；新建带 prev_alarm_id，module 仍是最后一个参数。"""
+    def setUp(self):
+        from newco import diag, diag_task
+        self.task = diag_task
+        rules = {"band_wide": {"severity": "info", "threshold_mpa": 0.08, "clear_below_mpa": 0.07, "min_samples": 1,
+                               "min_duration_s": 0, "clear_after_s": 120, "_module": "aircomp"}}
+        self.rules = rules
+        self.active = diag.eval_alarms({"band_mpa": 0.09, "band_samples": 3600}, rules)
+        self.ctx = {"id": 1, "tenant": "t"}
+
+    def test_insert_carries_prev_alarm_id(self):
+        c = RecordingConn(prev=None)
+        acts = self.task.apply_alarms(c, self.ctx, self.active, {}, {}, 0, self.rules, {}, merge_window_s=600)
+        self.assertEqual(acts, ["open band_wide/"])
+        self.assertEqual(c.sql, ["SELECT", "INSERT"])
+        sql, params = c.full[1]
+        self.assertIn("prev_alarm_id", sql)
+        self.assertEqual(params[-1], "aircomp")                 # module 仍排最后
+        self.assertEqual(params[-5:-1], (1, "band_wide", "", 600))   # 子查询：同站 / 规则 / 对象、合并窗口
+        sel = c.full[0][0]
+        self.assertTrue(sel.startswith("SELECT id FROM alarm"))
+        self.assertIn("close_reason = 'auto_recovered'", sel)
+        self.assertIn("FOR UPDATE", sel)
+
+    def test_no_merge_window_skips_select(self):
+        c = RecordingConn(prev=(42,))
+        self.task.apply_alarms(c, self.ctx, self.active, {}, {}, 0, self.rules, {}, merge_window_s=0)
+        self.assertEqual(c.sql, ["INSERT"])                      # merge_window_s = 0：不查可重开的，同上线前
+        self.assertEqual(c.full[0][1][-2:], (0, "aircomp"))
+
+    def test_reopen_has_no_insert(self):
+        c = RecordingConn(prev=(42,))
+        acts = self.task.apply_alarms(c, self.ctx, self.active, {}, {}, 0, self.rules, {}, merge_window_s=600)
+        self.assertEqual(acts, ["reopen band_wide/"])
+        self.assertEqual(c.sql, ["SELECT", "UPDATE"])
+        self.assertEqual(c.full[1][1][-1], 42)
+
+
+class ArchiveDaysTest(unittest.TestCase):
+    def test_env(self):
+        from newco.alarm_lifecycle import archive_days
+        self.assertEqual(archive_days({}), 7)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": ""}), 7)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "0"}), 0)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": " 14 "}), 14)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "abc"}), 7)
+        self.assertEqual(archive_days({"ALARM_ARCHIVE_DAYS": "-3"}), 7)
+
+    def test_zero_days_no_sql(self):
+        from newco.alarm_lifecycle import archive_expired
+        c = RecordingConn()
+        self.assertEqual(archive_expired(c, 0), 0)
+        self.assertEqual(c.full, [])
+
+    def test_worker_job_wired(self):
+        from unittest import mock
+
+        from newco import diag_task as DT
+        w = DT.Worker(mock.MagicMock(), stations=[("t", "st-demo-01")])
+        w.run_lifecycle()                                        # 固定站点模式不跑
+        w.pool.connection.assert_not_called()
+        self.assertNotIn(DT.LOCK_LIFECYCLE, (DT.LOCK_DIAG, DT.LOCK_ALARM))

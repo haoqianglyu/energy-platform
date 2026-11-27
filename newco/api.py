@@ -893,9 +893,10 @@ def ack_alarm(alarm_id: int, request: Request):
         authz.principal(c, request).require_station(a[0] if a else None, f"alarm {alarm_id} not found or not in your scope",
                                                     ACK_ROLES, "viewer cannot acknowledge alarms")
         row = c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
+                        "acked_by_id = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by_id END, "
                         "acked_at = coalesce(acked_at, now()), updated_at = now() "
                         "WHERE id = %s RETURNING id, acked_at",
-                        (request.state.user["login"], alarm_id)).fetchone()
+                        (request.state.user["login"], request.state.user["id"], alarm_id)).fetchone()
         if row is not None:
             audit_mod.audit(c, request, "alarm.ack", "alarm", alarm_id, station_id=a[0])
     if row is None:
@@ -1598,8 +1599,9 @@ def ack_many(body: AckBody, request: Request):
                 skipped.append(str(aid))
                 continue
             c.execute("UPDATE alarm SET acked_by = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by END, "
+                      "acked_by_id = CASE WHEN acked_at IS NULL THEN %s ELSE acked_by_id END, "
                       "acked_at = coalesce(acked_at, now()), updated_at = now() WHERE id = %s",
-                      (request.state.user["login"], aid))
+                      (request.state.user["login"], request.state.user["id"], aid))
             audit_mod.audit(c, request, "alarm.ack", "alarm", aid, {"batch": True}, station_id=a[0])
             done.append(str(aid))
     with _cache_lock:
