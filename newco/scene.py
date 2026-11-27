@@ -343,16 +343,28 @@ def eval_alarms(sc: dict, env: dict, open_keys: set, staging_recent: bool) -> tu
     return active, unknown - set(active)
 
 
+# 场景规则入库（第 15 段）：同名规则按第一条存这些键；数值类键各条必须一致（种子时校验，不一致报错）
+RULE_PARAM_KEYS = ("title", "severity", "op", "threshold", "clear", "unit", "label", "when", "bool", "pct",
+                   "min_duration_s", "clear_after_s", "suppress_after_staging_s")
+RULE_CONSISTENT_KEYS = ("severity", "op", "threshold", "clear", "min_duration_s", "clear_after_s", "suppress_after_staging_s")
+
+
+def rule_param_entry(r: dict) -> dict:
+    """一条场景告警（或库里存的同名规则原始参数）→ {min_duration_s, clear_after_s, text, clear_text, suppress}。"""
+    u = r.get("unit", "")
+    cond = "故障信号 = 1" if r.get("bool") else f"{r.get('label', '')} {r['op']} {r['threshold']:g}{(' ' + u) if u else ''}"
+    clr = "故障信号 = 0" if r.get("bool") else f"回到 {r.get('clear', r['threshold']):g}{(' ' + u) if u else ''}"
+    return {"min_duration_s": r.get("min_duration_s", 0), "clear_after_s": r.get("clear_after_s", 30),
+            "text": f"{cond}{'（' + r['when'] + ' 时才判）' if r.get('when') else ''}", "clear_text": clr,
+            "suppress": r.get("suppress_after_staging_s")}
+
+
 def alarm_rule_params(sc: dict) -> dict:
     """rule → {min_duration_s, clear_after_s}（同名规则取第一条；给 apply_alarms 做防抖）。"""
     out = {}
     for r in sc.get("alarms") or []:
-        u = r.get("unit", "")
-        cond = "故障信号 = 1" if r.get("bool") else f"{r.get('label', '')} {r['op']} {r['threshold']:g}{(' ' + u) if u else ''}"
-        clr = "故障信号 = 0" if r.get("bool") else f"回到 {r.get('clear', r['threshold']):g}{(' ' + u) if u else ''}"
-        out.setdefault(r["rule"], {"min_duration_s": r.get("min_duration_s", 0), "clear_after_s": r.get("clear_after_s", 30),
-                                   "text": f"{cond}{'（' + r['when'] + ' 时才判）' if r.get('when') else ''}", "clear_text": clr,
-                                   "suppress": r.get("suppress_after_staging_s")})
+        if r["rule"] not in out:
+            out[r["rule"]] = rule_param_entry(r)
     return out
 
 

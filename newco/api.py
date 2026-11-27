@@ -1039,7 +1039,9 @@ def _limits_cfg() -> dict:
 
 
 def _alarm_rules() -> dict:
-    return load_yaml("alarm-rules.yaml")
+    """告警规则快照（ALARM_RULES_SOURCE = yaml 时每次读 YAML，同上线前；db 时读库，缓存 10 s；第 15 段）。"""
+    from .alarm_rules import api_snapshot
+    return api_snapshot(pool)
 
 
 def _gateway_ages(c, station_id: int) -> dict[str, float | None]:
