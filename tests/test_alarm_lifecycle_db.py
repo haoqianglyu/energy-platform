@@ -15,6 +15,7 @@ DSN = os.environ.get("TEST_DB_DSN")
 INIT = Path(__file__).resolve().parent.parent / "deploy" / "db" / "init"
 MIG, MIG_IDX = INIT / "99zc-alarm-lifecycle.sql", INIT / "99zd-alarm-lifecycle-idx.sql"
 CUTOFF = "2026-11-28 00:00:00+08"
+LAUNCH = "2026-11-27 20:27:00+00"   # 第 16 段上线时刻 = 99zc ② 自动关闭一支的上限（第 17 段 PR-0）
 P = "zz_s16"   # 本文件写的告警规则名前缀
 ITEM_KEYS = {"id", "station_id", "station_name", "rule", "rule_name", "subject", "severity", "title", "desc", "value", "threshold",
              "started_at", "ended_at", "active", "duration_s", "acked", "acked_at", "acked_by", "rule_text", "can_ack"}
@@ -482,6 +483,156 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             self.assertEqual(set(r.json()), ITEM_KEYS | {"window", "series", "points"})
         finally:
             done()
+            self.clean()
+
+    # ---------- 16. 第 17 段 PR-0：99zc ② 自动关闭一支读 alarm_level.auto_close，上限 = 上线时刻（方案 s17 §1 验收 1、2） ----------
+    def test_16_backfill_auto_close_capped(self):
+        rule = P + "_cap"
+        c = self.su
+        c.execute("SET session_replication_role = replica")   # 不跑触发器：模拟旧代码 / 没被触发器关的行
+        try:
+            pre = self.ins(c, rule, "a", "info", f"'{LAUNCH}'::timestamptz - interval '2 hours'",
+                           f"'{LAUNCH}'::timestamptz - interval '1 hour'")   # 上线前恢复（晚于截止时间）
+            post = self.ins(c, rule, "b", "info", f"'{LAUNCH}'::timestamptz + interval '10 minutes'",
+                            f"'{LAUNCH}'::timestamptz + interval '20 minutes'")   # 上线后恢复、没被关（例如其间 auto_close 关着）
+        finally:
+            c.execute("SET session_replication_role = DEFAULT")
+        try:
+            c.execute("UPDATE alarm_level SET auto_close = false WHERE severity = 'info'")
+            self.psql(MIG)
+            self.assertEqual(self.row(c, post)[:2], (None, None))   # auto_close 关着：不关
+            self.assertEqual(self.row(c, pre)[:2], (None, None))
+            c.execute("UPDATE alarm_level SET auto_close = true WHERE severity = 'info'")
+            self.psql(MIG)
+            self.assertEqual(self.row(c, post)[:2], (None, None))   # 改回 true 再重跑：上限挡住
+            self.assertEqual(self.row(c, pre)[1], "legacy")          # 上线前恢复的：原行为保留
+            s1 = self.state()
+            self.psql(MIG)
+            self.psql(MIG_IDX)
+            self.assertEqual(self.state(), s1)
+        finally:
+            c.execute("UPDATE alarm_level SET auto_close = true WHERE severity = 'info'")
+            self.clean()
+
+    def test_16b_backfill_auto_close_info_only(self):
+        """以后别的级别打开 auto_close（PR-D）再重跑 99zc：上线前已恢复未确认的警告级历史不被关成 legacy。"""
+        rule = P + "_capw"
+        c = self.su
+        c.execute("SET session_replication_role = replica")
+        try:
+            wid = self.ins(c, rule, "a", "warning", f"'{LAUNCH}'::timestamptz - interval '2 hours'",
+                           f"'{LAUNCH}'::timestamptz - interval '1 hour'")
+        finally:
+            c.execute("SET session_replication_role = DEFAULT")
+        orig = c.execute("SELECT auto_close FROM alarm_level WHERE severity = 'warning'").fetchone()[0]
+        try:
+            c.execute("UPDATE alarm_level SET auto_close = true WHERE severity = 'warning'")
+            self.psql(MIG)
+            self.assertEqual(self.row(c, wid)[:2], (None, None))
+        finally:
+            c.execute("UPDATE alarm_level SET auto_close = %s WHERE severity = 'warning'", (orig,))
+            self.clean()
+
+    # ---------- 17. 重开时按生效窗口重算 suppressed（方案 s17 §1 验收 3–5） ----------
+    def test_17_reopen_into_window_suppresses(self):
+        with self.tx() as c:
+            rule = P + "_rs"
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule)
+            aid = self.clear(c, rule)
+            self.assertFalse(self.row(c, aid)[5])
+            c.execute("RESET ROLE")
+            self.win(c)
+            c.execute("SET ROLE newco_api")
+            self.assertEqual(self.fire(c, rule), [f"reopen {rule}/zz"])
+            self.assertTrue(self.row(c, aid)[5])
+            self.assertEqual(self.kinds(c, aid), ["triggered", "recovered", "reopened", "suppressed"])
+
+    def test_18_reopen_after_window_unsuppresses(self):
+        with self.tx() as c:
+            rule = P + "_ru"
+            w = self.win(c)
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule)
+            aid = self.clear(c, rule)
+            self.assertTrue(self.row(c, aid)[5])
+            c.execute("RESET ROLE")
+            c.execute("UPDATE maintenance_window SET ends_at = now(), ended_early_at = now() WHERE id = %s", (w,))   # 提前结束
+            c.execute("SET ROLE newco_api")
+            self.assertEqual(self.fire(c, rule), [f"reopen {rule}/zz"])
+            self.assertFalse(self.row(c, aid)[5])
+            self.assertEqual(self.kinds(c, aid), ["triggered", "suppressed", "recovered", "reopened", "unsuppressed"])
+
+    def test_19_reopen_window_unchanged(self):
+        with self.tx() as c:
+            rule = P + "_rk"
+            self.win(c)
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule)
+            aid = self.clear(c, rule)
+            self.assertEqual(self.fire(c, rule), [f"reopen {rule}/zz"])
+            self.assertTrue(self.row(c, aid)[5])                     # 窗口一直生效：保持 suppressed，不多写事件
+            self.assertEqual(self.kinds(c, aid), ["triggered", "suppressed", "recovered", "reopened"])
+            rule2 = P + "_rk2"
+            c.execute("RESET ROLE")
+            c.execute("UPDATE maintenance_window SET ends_at = now() WHERE station_id = %s AND reason = 'zz-s16'", (self.sid,))
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule2)
+            bid = self.clear(c, rule2)
+            self.fire(c, rule2)
+            self.assertFalse(self.row(c, bid)[5])                    # 一直没有窗口：保持 false
+            self.assertEqual(self.kinds(c, bid), ["triggered", "recovered", "reopened"])
+
+    def test_19b_refresh_keeps_suppressed(self):
+        """窗口已结束、仍在触发的屏蔽告警：10 秒刷新（不带 ended_at，同 apply_alarms）不动 suppressed、不写事件。"""
+        with self.tx() as c:
+            rule = P + "_rf"
+            w = self.win(c)
+            c.execute("SET ROLE newco_api")
+            self.fire(c, rule)
+            aid = self.open_id(c, rule)
+            self.assertTrue(self.row(c, aid)[5])
+            c.execute("RESET ROLE")
+            c.execute("UPDATE maintenance_window SET ends_at = now(), ended_early_at = now() WHERE id = %s", (w,))
+            c.execute("SET ROLE newco_api")
+            before = self.kinds(c, aid)
+            c.execute("UPDATE alarm SET severity = 'warning', title = 'zz-s16', descr = 'd', value = 2.0, threshold = 0.5, "
+                      "updated_at = now() WHERE id = %s", (aid,))
+            self.assertTrue(self.row(c, aid)[5])
+            self.assertEqual(self.kinds(c, aid), before)
+
+    # ---------- 20. run_lifecycle：归档、解除屏蔽各一个保存点，一个出错不挡另一个（方案 s17 §1 验收 6） ----------
+    def test_20_lifecycle_steps_isolated(self):
+        from psycopg_pool import ConnectionPool
+
+        from newco import alarm_lifecycle as AL
+        from newco import diag_task as DT
+        pool = ConnectionPool(DSN, min_size=1, max_size=1, open=True, kwargs={"autocommit": True},
+                              configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        try:
+            w = DT.Worker(pool)
+            wid = self.win(self.su)
+            live = self.ins(self.su, P + "_iso", "a")
+            self.assertTrue(self.row(self.su, live)[5])
+            self.su.execute("UPDATE maintenance_window SET ends_at = now() WHERE id = %s", (wid,))
+            with mock.patch.object(AL, "archive_expired", side_effect=RuntimeError("zz archive")), \
+                    self.assertLogs("diag", "ERROR") as logs:
+                w.run_lifecycle()
+            self.assertIn("archive_expired failed", "\n".join(logs.output))
+            self.assertFalse(self.row(self.su, live)[5])            # 解除屏蔽照常执行并提交
+            self.assertIn("unsuppressed", self.kinds(self.su, live))
+            old = self.ins(self.su, P + "_iso", "b", started="now() - interval '9 days'", ended="now() - interval '8 days'")
+            with mock.patch.object(AL, "unsuppress_expired", side_effect=RuntimeError("zz unsuppress")), \
+                    self.assertLogs("diag", "ERROR") as logs:
+                for _ in range(50):                                  # 临时库里别的旧行先被关掉（每轮 500）
+                    w.run_lifecycle()
+                    if self.row(self.su, old)[0]:
+                        break
+            self.assertIn("unsuppress_expired failed", "\n".join(logs.output))
+            self.assertEqual(self.row(self.su, old)[1], "expired")  # 归档照常执行并提交
+        finally:
+            pool.close()
+            self.su.execute("DELETE FROM maintenance_window WHERE station_id = %s AND reason = 'zz-s16'", (self.sid,))
             self.clean()
 
 

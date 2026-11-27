@@ -1,6 +1,7 @@
 -- 二期第 16 段：告警生命周期（设备与告警管理计划 §5.3 / §5.6）。可重复执行；整文件一个事务。
 -- alarm 加处置列和约束、alarm_event（只追加的时间线）、maintenance_window（维护窗口）、存量回填、生命周期触发器、授权。
 -- 索引在 99zd（CONCURRENTLY，不包事务）。合并后不要原地改本文件：migrate.sh 会级联重跑 99zd 以及排在后面的所有文件。
+-- 第 17 段 PR-0 原地改过一次（② 自动关闭一支的口径和上限、重开重算 suppressed），重跑结果在生产是空操作。
 --
 -- 生命周期的不变量都在 alarm 的触发器里（写 alarm 的有三方：diag_task.apply_alarms、99w / 99y 的 SECURITY DEFINER 函数、
 -- 看板确认接口）：系统事件、提示级恢复自动关闭、repeat_count、suppressed、device_id。触发器不 RAISE（评估线程每 10 秒写一次，
@@ -106,12 +107,16 @@ DROP TRIGGER IF EXISTS alarm_event_au ON alarm;
 -- ① 确认人 id（按登录名）
 UPDATE alarm a SET acked_by_id = u.id FROM users u
 WHERE a.acked_by_id IS NULL AND a.acked_by IS NOT NULL AND u.login = a.acked_by;
--- ② 已恢复且（截止前已确认 或 提示级）→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭。
---    已确认这一支带截止时间：重跑时不误关上线后「已确认、等着选原因关闭」的。提示级这一支不带：截止后到部署前旧代码开的
---    提示级恢复了也该关（上线后的提示级恢复都由触发器关闭，重跑无影响）（Opus #54 建议 1）
+-- ② 已恢复且（截止前已确认 或 自动关闭级别（提示级））→ 已关闭，原因 legacy；其余（未恢复、已恢复未确认的严重 / 警告）保持未关闭。
+--    已确认这一支带截止时间：重跑时不误关上线后「已确认、等着选原因关闭」的。自动关闭这一支：截止后到部署前旧代码开的
+--    提示级恢复了也该关（Opus #54 建议 1）。三个条件都要：提示级（以后别的级别打开 auto_close、本文件重跑时，不把上线前
+--    已恢复未确认的严重 / 警告历史关成 legacy）、该级 auto_close 开着、恢复早于上限（之后的恢复都由触发器管，某级 auto_close
+--    关掉一段时间再打开、重跑本文件也不会把其间恢复的关成 legacy）。
+--    上限 2026-11-27 20:27 UTC = 第 16 段上线时刻：PR #54 合并于 20:23:48Z，部署记录 20:26 UTC 完成，取其后一分钟
 UPDATE alarm SET closed_at = greatest(ended_at, coalesce(acked_at, ended_at)), close_reason = 'legacy'
 WHERE closed_at IS NULL AND ended_at IS NOT NULL
-  AND (severity = 'info'
+  AND ((severity = 'info' AND ended_at < '2026-11-27 20:27:00+00'::timestamptz
+        AND EXISTS (SELECT 1 FROM alarm_level l WHERE l.severity = alarm.severity AND l.auto_close))
        OR (acked_at IS NOT NULL AND ended_at < '2026-11-28 00:00:00+08'::timestamptz
            AND acked_at < '2026-11-28 00:00:00+08'::timestamptz));
 -- ③ device_id：subject 的第一段（设备 code 或 code:key）对上本站设备；空串、网关编号对不上，保持 NULL。
@@ -151,7 +156,8 @@ END $$;
 
 -- BEFORE UPDATE OF ended_at（每 10 秒刷新 value 的 UPDATE 不带 ended_at，不触发）：
 -- 恢复 → 级别 auto_close（提示级）就自动关闭；重开 → repeat_count + 1、关闭字段一律清空
--- （人工关闭的不该走到这里，apply_alarms 已挡住；万一走到（代码回滚到旧版本），清空而不是报错，评估不中断）。
+-- （人工关闭的不该走到这里，apply_alarms 已挡住；万一走到（代码回滚到旧版本），清空而不是报错，评估不中断），
+-- suppressed 按重开那一刻有没有生效窗口重算（条件同 alarm_lifecycle_bi；变了由 alarm_event_au 记 suppressed / unsuppressed）。
 CREATE OR REPLACE FUNCTION alarm_lifecycle_bu() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
@@ -168,6 +174,10 @@ BEGIN
         NEW.closed_by := NULL;
         NEW.close_reason := NULL;
         NEW.close_note := NULL;
+        NEW.suppressed := EXISTS (
+            SELECT 1 FROM maintenance_window w
+            WHERE w.station_id = NEW.station_id AND (w.device_id IS NULL OR w.device_id = NEW.device_id)
+              AND w.starts_at <= now() AND now() < w.ends_at);
     END IF;
     RETURN NEW;
 END $$;
