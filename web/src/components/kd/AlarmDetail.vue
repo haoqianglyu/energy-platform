@@ -1,7 +1,8 @@
 <script setup>
 // 告警详情正文（告警页右栏 / 窄屏右侧 Sheet 共用）：级别、规则、起止、确认状态 + 触发前后曲线（开始前 30 min 到恢复后 10 min）。
+// 确认按钮旁「去管理平台处理 / 在管理平台查看」外链（二期第 18 段 PR-I）。
 // 从 Alarms.vue 拆出：宽屏 sticky 右栏和 < 1100 的非模态 Sheet 渲染同一份内容；曲线容器换了会重新绑定（Codex 16）。
-import { ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components'
@@ -11,13 +12,17 @@ import { cssVar } from '../../format.js'
 import { SEV, fmtNum, fmtDur, cst } from '../../monitor.js'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { TriangleAlert, CircleAlert, Info, ChevronRight } from '@lucide/vue'
+import { TriangleAlert, CircleAlert, Info, ChevronRight, ExternalLink } from '@lucide/vue'
+import { user } from '../../auth.js'
+import { adminUrl } from '../../admin/links.js'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, CanvasRenderer])
 const props = defineProps({ detail: { type: Object, required: true }, busyAck: Boolean })
 const emit = defineEmits(['ack'])
 const SEVI = { critical: { icon: TriangleAlert, cls: 'text-destructive' }, warning: { icon: CircleAlert, cls: 'text-warning' }, info: { icon: Info, cls: 'text-muted-foreground' } }
 const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-accent [&_svg]:size-3'
+// 去管理平台（二期第 18 段 PR-I，方案 §1.7）：能确认的人「去管理平台处理」，巡查员「在管理平台查看」；没有任何有效授权的人不出（同用户菜单的「管理平台」）
+const canAdmin = computed(() => (user.value?.scopes || []).length > 0)
 const hhmmss = (iso) => (iso ? iso.slice(11, 19) : '')
 const el = ref(null)
 let chart = null, ro = null
@@ -84,6 +89,7 @@ function draw() {
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <Button v-if="!detail.acked && detail.can_ack" size="sm" :disabled="busyAck" @click="emit('ack', detail.id)">确认告警</Button>
             <span v-else-if="!detail.can_ack" class="text-[13px] text-muted-foreground">巡查员不能确认告警</span>
+            <Button v-if="canAdmin" variant="outline" size="sm" as-child><a :href="adminUrl(`/alarms/${detail.id}`)" target="_blank" rel="noopener" data-testid="alarm-admin-link">{{ detail.can_ack ? '去管理平台处理' : '在管理平台查看' }}<ExternalLink /></a></Button>
             <Button variant="outline" size="sm" as-child><router-link to="/realtime">查看实时监控</router-link></Button>
           </div>
   </div>

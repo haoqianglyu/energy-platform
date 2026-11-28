@@ -11,6 +11,8 @@ vi.mock('../src/api/client.js', async (orig) => {
   return { ...m, getAlarms: (...a) => api.getAlarms(...a), getAlarm: (...a) => api.getAlarm(...a), ackAlarms: (...a) => api.ackAlarms(...a), getStations: async () => ({ stations: [{ id: 7, name: '一号站', path: ['x', '一号站'] }], default_station_id: 7 }) }
 })
 import { stationId, stations } from '../src/store.js'
+import { user } from '../src/auth.js'
+import { adminUrl } from '../src/admin/links.js'
 import Alarms from '../src/views/Alarms.vue'
 
 const ROWS = Array.from({ length: 50 }, (_, i) => ({ id: i + 1, title: `告警 ${i + 1}`, severity: 'warning', started_at: new Date(Date.UTC(2026, 10, 15, 12) - i * 3600e3).toISOString(), active: false, acked: false, can_ack: true, duration_s: 600, station_name: '一号站', ended_at: new Date(Date.UTC(2026, 10, 15, 13) - i * 3600e3).toISOString() }))
@@ -125,5 +127,48 @@ describe('告警页 · 详情缺时间字段', () => {
     await w.get('[data-alarm-rows] [data-row-id="3"]').trigger('click'); await settle()
     expect(q().id).toBe('3')
     w.unmount()
+  })
+})
+
+// 二期第 18 段 PR-I（方案 §1.7 / §3.2 第 8 条）：看板告警详情里去管理平台的外链
+describe('告警页 · 去管理平台', () => {
+  const SC = (role) => [{ role, role_name: role, label: '刻度云实验室 / 实验台空压站' }]
+  afterEach(() => { user.value = null; vi.unstubAllEnvs() })
+  const link = () => document.querySelector('[data-testid="alarm-admin-link"]')
+
+  test('能确认的人看到「去管理平台处理」，链接是 adminUrl(\'/alarms/<id>\')', async () => {
+    user.value = { username: 'east', scopes: SC('operator') }
+    const { w } = await setup('/alarms?id=12', { stationLater: false }); await settle()
+    expect(link().textContent.trim()).toBe('去管理平台处理')
+    expect(link().getAttribute('href')).toBe(adminUrl('/alarms/12'))
+    expect(link().getAttribute('href')).toBe('/admin.html#/alarms/12')   // vitest 是开发模式
+    expect(link().getAttribute('target')).toBe('_blank')
+    w.unmount()
+  })
+
+  test('巡查员（can_ack = false）看到「在管理平台查看」', async () => {
+    user.value = { username: 'viewer', scopes: SC('viewer') }
+    api.getAlarm = vi.fn(async (id) => ({ ...ROWS[0], id: Number(id), can_ack: false }))
+    const { w } = await setup('/alarms?id=5', { stationLater: false }); await settle()
+    expect(link().textContent.trim()).toBe('在管理平台查看')
+    expect(link().getAttribute('href')).toBe('/admin.html#/alarms/5')
+    w.unmount()
+  })
+
+  test('没有任何有效授权（scopes 为空）的人不出', async () => {
+    user.value = { username: 'nobody', scopes: [] }
+    const { w } = await setup('/alarms?id=12', { stationLater: false }); await settle()
+    expect(w.text()).toContain('确认告警')   // 详情已经渲染出来了
+    expect(link()).toBeNull()
+    w.unmount()
+  })
+
+  test('adminUrl：本地是 /admin.html#<path>，线上是 /go/admin<path>（由 Caddy 带到管理子域）', () => {
+    vi.stubEnv('DEV', true)
+    expect(adminUrl('/alarms/12')).toBe('/admin.html#/alarms/12')
+    expect(adminUrl('alarms/12?x=1')).toBe('/admin.html#/alarms/12?x=1')
+    vi.stubEnv('DEV', false)
+    expect(adminUrl('/alarms/12')).toBe('/go/admin/alarms/12')
+    expect(adminUrl('alarms/12?x=1')).toBe('/go/admin/alarms/12?x=1')
   })
 })

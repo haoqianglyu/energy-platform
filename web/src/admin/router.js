@@ -25,6 +25,7 @@ const AssetDetail = () => import('./views/AssetDetail.vue')
 const Logs = () => import('./views/Logs.vue')
 const Settings = () => import('./views/Settings.vue')
 const Alarms = () => import('./views/Alarms.vue')
+const AlarmDetail = () => import('./views/AlarmDetail.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 
 const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, registry: Registry, logs: Logs, settings: Settings, alarms: Alarms }
@@ -47,6 +48,8 @@ export const router = createRouter({
       { path: 'models/:id(\\d+)', name: 'model', component: ModelDetail, meta: { title: '型号详情', cap: 'models', nav: NAV.find((n) => n.name === 'models') } },
       // 我的账号：从用户菜单进入，不在侧栏
       { path: 'registry/:id(\\d+)', name: 'asset', component: AssetDetail, meta: { title: '设备详情', cap: 'registry', nav: NAV.find((n) => n.name === 'registry') } },
+      // 告警完整详情：从看板跳过来（/go/admin/alarms/<id>）、分享链接用
+      { path: 'alarms/:id(\\d+)', name: 'alarm', component: AlarmDetail, meta: { title: '告警详情', cap: 'alarms', nav: NAV.find((n) => n.name === 'alarms') } },
       { path: 'account', name: 'account', component: Account, meta: { title: '我的账号', cap: 'account' } },
     ] },
     // 列表分页 P1 演示页：只在开发构建注册（生产构建整段被摇掉）
@@ -84,5 +87,5 @@ function prefetch() {
   if (prefetched) return
   prefetched = true
   const idle = window.requestIdleCallback || ((f) => setTimeout(f, 800))
-  idle(() => { [...Object.values(PAGES), AgentDetail, ProjectDetail, Applications, ModelDetail, Account].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 200)) })
+  idle(() => { [...Object.values(PAGES), AgentDetail, ProjectDetail, Applications, ModelDetail, AlarmDetail, Account].forEach((f, i) => setTimeout(() => f().catch(() => {}), i * 200)) })
 }

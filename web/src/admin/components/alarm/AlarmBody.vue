@@ -1,0 +1,88 @@
+<script setup>
+// 告警详情正文（方案 s18-design §1.4，只读）：抽屉 AlarmPanel.vue 和完整页 views/AlarmDetail.vue 共用。
+// 取 GET /api/admin/alarms/{id}：概要、三个状态（条件 / 确认 / 处置）、负责人、覆盖它的生效窗口、上一条 / 下一条、看板曲线外链、时间线。
+// 处置操作是 PR-J，这里没有任何写控件。后端遮过的人（「刻度云平台运维」、id 为 null）原样显示。
+import { ref, watch } from 'vue'
+import { ChevronLeft, ChevronRight, ExternalLink } from '@lucide/vue'
+import { Skeleton } from '@/components/ui/skeleton'
+import AlarmTimeline from './AlarmTimeline.vue'
+import { api, errText } from '../../api.js'
+import { stamp } from '../../ledger.js'
+import { dashboardUrl } from '../../links.js'
+import { SEVERITY, dur, personName, disposition, dashboardAlarmQuery } from '../../alarms.js'
+
+// listTo：403 / 404 时「回告警中心」的去处；抽屉里传 null（抽屉自己有关闭，不跳走、不丢列表的筛选）
+const props = defineProps({ id: { type: String, required: true }, listTo: { type: [String, Object], default: '/alarms' } })
+const emit = defineEmits(['loaded', 'goto'])
+const d = ref(null), err = ref(null)
+let seq = 0
+async function load() {
+  const my = ++seq, id = props.id
+  d.value = null; err.value = null; emit('loaded', null)
+  try { const r = await api.alarm(id); if (my === seq) { d.value = r; emit('loaded', r) } } catch (e) { if (my === seq) err.value = e }
+}
+watch(() => props.id, load, { immediate: true })
+const gone = (e) => e && (e.status === 403 || e.status === 404)
+const num = (v) => (v == null ? '' : String(v))
+const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
+</script>
+
+<template>
+  <div v-if="gone(err)" class="flex flex-col items-start gap-3 py-6 text-sm" data-testid="alarm-gone">
+    <p>告警不存在，或不在你的范围内。</p>
+    <RouterLink v-if="listTo" :to="listTo" :class="LINK" data-testid="alarm-back-list">回告警中心</RouterLink>
+  </div>
+  <p v-else-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">加载失败：{{ errText(err) }}</p>
+  <div v-else-if="!d" class="flex flex-col gap-3"><Skeleton class="h-28 w-full" /><Skeleton class="h-20 w-full" /><Skeleton class="h-40 w-full" /></div>
+  <div v-else class="flex flex-col gap-6" data-testid="alarm-body">
+    <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm" data-testid="alarm-summary">
+      <dt class="text-muted-foreground">级别</dt><dd data-testid="f-severity">{{ SEVERITY[d.severity] || d.severity }}</dd>
+      <dt class="text-muted-foreground">规则</dt><dd data-testid="f-rule">{{ d.rule_name }}<div v-if="d.rule_text" class="text-xs text-muted-foreground">{{ d.rule_text }}</div></dd>
+      <dt class="text-muted-foreground">项目</dt><dd data-testid="f-station">{{ d.station_name || d.station_code }}<span v-if="d.station_name" class="ml-1.5 text-xs text-muted-foreground">{{ d.station_code }}</span></dd>
+      <dt class="text-muted-foreground">对象</dt><dd data-testid="f-subject">{{ d.subject || '整个项目' }}</dd>
+      <template v-if="d.value != null || d.threshold != null">
+        <dt class="text-muted-foreground">触发值</dt><dd class="tabular-nums" data-testid="f-value">{{ num(d.value) || '—' }}<span v-if="d.threshold != null" class="text-muted-foreground">（阈值 {{ d.threshold }}）</span></dd>
+      </template>
+      <dt class="text-muted-foreground">开始</dt><dd class="tabular-nums" data-testid="f-started">{{ stamp(d.started_at) }}</dd>
+      <dt class="text-muted-foreground">恢复</dt><dd class="tabular-nums" data-testid="f-ended">{{ d.ended_at ? stamp(d.ended_at) : '仍在触发' }}</dd>
+      <dt class="text-muted-foreground">{{ d.active ? '已持续' : '持续' }}</dt><dd data-testid="f-duration">{{ dur(d.duration_s) }}</dd>
+      <template v-if="d.repeat_count > 0"><dt class="text-muted-foreground">重复</dt><dd data-testid="f-repeat">{{ d.repeat_count }} 次</dd></template>
+    </dl>
+
+    <section class="flex flex-col gap-2" aria-label="状态">
+      <h3 class="text-sm font-semibold">状态</h3>
+      <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+        <dt class="text-muted-foreground">条件</dt><dd :class="d.active && 'font-medium text-destructive'" data-testid="f-cond">{{ d.active ? '触发中' : '已恢复' }}</dd>
+        <dt class="text-muted-foreground">确认</dt>
+        <dd data-testid="f-ack"><template v-if="d.acked">{{ d.acked_by || '（未记录确认人）' }}<span class="ml-1.5 text-xs text-muted-foreground tabular-nums">{{ stamp(d.acked_at) }}</span></template><span v-else class="text-muted-foreground">未确认</span></dd>
+        <dt class="text-muted-foreground">处置</dt>
+        <dd data-testid="f-disp"><template v-if="d.closed">{{ disposition(d).text }}<span class="ml-1.5 text-xs text-muted-foreground">{{ disposition(d).by }}<template v-if="d.closed_at"> · <span class="tabular-nums">{{ stamp(d.closed_at) }}</span></template></span>
+          <div v-if="disposition(d).note" class="mt-0.5 text-xs break-words whitespace-pre-line">{{ disposition(d).note }}</div></template><span v-else class="text-muted-foreground">未关闭</span></dd>
+        <dt class="text-muted-foreground">负责人</dt>
+        <dd data-testid="f-assignee"><template v-if="personName(d.assignee)"><span :class="d.assignee_lost && 'text-muted-foreground'" :data-lost="d.assignee_lost || undefined" data-testid="f-assignee-name">{{ personName(d.assignee) }}</span>
+          <div v-if="d.assignee_lost" class="text-xs text-muted-foreground" data-testid="assignee-lost">已不在本项目，可重新指派</div></template><span v-else class="text-muted-foreground">未指派</span></dd>
+      </dl>
+    </section>
+
+    <section v-if="d.windows?.length" class="flex flex-col gap-2" aria-label="维护窗口" data-testid="alarm-windows">
+      <h3 class="text-sm font-semibold">维护窗口</h3>
+      <ul class="flex flex-col gap-2 text-sm">
+        <li v-for="w in d.windows" :key="w.id" class="rounded-md border px-3 py-2" data-testid="alarm-window">
+          <div>{{ w.reason }}</div>
+          <div class="text-xs text-muted-foreground">{{ w.device_code || '整个项目' }} · 到 <span class="tabular-nums">{{ stamp(w.ends_at) }}</span> · {{ w.created_by_login }}</div>
+        </li>
+      </ul>
+    </section>
+
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <button v-if="d.prev" type="button" :class="[LINK, 'text-muted-foreground hover:text-foreground']" data-testid="alarm-prev" @click="emit('goto', String(d.prev.id))"><ChevronLeft class="size-4" />上一条<span class="text-xs tabular-nums">{{ stamp(d.prev.started_at) }}</span></button>
+      <button v-if="d.next" type="button" :class="[LINK, 'text-muted-foreground hover:text-foreground']" data-testid="alarm-next" @click="emit('goto', String(d.next.id))">下一条<span class="text-xs tabular-nums">{{ stamp(d.next.started_at) }}</span><ChevronRight class="size-4" /></button>
+      <a :href="dashboardUrl(dashboardAlarmQuery(d))" target="_blank" rel="noopener" :class="[LINK, 'ml-auto']" data-testid="alarm-dashboard">在看板查看曲线<ExternalLink class="size-3.5" /></a>
+    </div>
+
+    <section class="flex flex-col gap-3" aria-label="时间线">
+      <h3 class="text-sm font-semibold">时间线</h3>
+      <AlarmTimeline :events="d.events" :truncated="d.events_truncated" />
+    </section>
+  </div>
+</template>

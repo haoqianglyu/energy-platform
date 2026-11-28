@@ -7,8 +7,8 @@
 #   /verify.html  → 第 1 周链路验证页
 # 直接用 IP 访问 http 会跳转到域名。
 # 管理平台：{$ADMIN_DOMAIN}（缺省 admin.localhost 占位，真实域名由 deploy.sh 写进 .env），同一份 /srv/dist，回退到 /admin.html；
-#   /api/* 同源反代到同一个 api（cookie host-only，两个站各自登录，不用 CORS）。看板域名的 /admin.html 跳到管理子域，
-#   管理子域的 /go/dashboard 跳回看板（前端不写死任何域名）。
+#   /api/* 同源反代到同一个 api（cookie host-only，两个站各自登录，不用 CORS）。看板域名的 /admin.html 跳到管理子域、
+#   /go/admin/<path> 跳到管理子域的同一路径，管理子域的 /go/dashboard 跳回看板（前端不写死任何域名）。
 {$SITE_DOMAIN} {
 	# 动态响应（/api）现压兜底；静态文件优先发构建时预压好的 .br / .gz（见 file_server precompressed）
 	# /v1/*（大模型中转）不压缩：压缩缓冲会让 SSE「卡住再一次吐出」
@@ -41,6 +41,11 @@
 	}
 	# 管理平台不在看板域名下提供：跳到管理子域
 	redir /admin.html https://{$ADMIN_DOMAIN:admin.localhost}/ 302
+	# 看板 → 管理平台的某一页（告警详情「去管理平台处理」）：和管理子域的 /go/dashboard/* 对称，
+	# {uri} 是去掉 /go/admin 前缀后的路径 + 查询串，原样带到管理子域（/go/admin/alarms/12 → 管理子域 /alarms/12）
+	handle_path /go/admin/* {
+		redir https://{$ADMIN_DOMAIN:admin.localhost}{uri} 302
+	}
 	# 其他：SPA 回退到 index.html。route 内按书写顺序执行，缓存头按 try_files 改写后的路径判断：
 	# index.html 每次协商（发版后立即拿到新入口），海报等 public/ 下不带 hash 的文件缓存 1 天
 	handle {
