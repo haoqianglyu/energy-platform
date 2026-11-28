@@ -167,6 +167,7 @@ function writeOp(op, raw, body, ctx) {
     return { status: 200, json: { items } }
   }
   if (op === 'assign') {
+    if (!('assignee_id' in body)) return v422('assignee_id', 'Field required')   // 后端 assignee_id 必填（可为 null），缺了是校验错，不当取消指派
     if (raw.closed) return err(409, 'alarm is closed; it can no longer be assigned', 'alarm_closed')
     const to = body.assignee_id
     let target = null

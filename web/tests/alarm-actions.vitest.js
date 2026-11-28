@@ -195,6 +195,23 @@ describe('2：指派', () => {
     expect(n('alarm')).toBe(d0); expect(n('alarmCounts')).toBe(c0)
   })
 
+  test('评审第 1 轮（Codex 必须修 1 / Opus 建议 1）：指派请求挂着时关掉弹窗、点了列表里另一行，回来后照样刷新列表当前页和顶栏', async () => {
+    let done
+    api.assignAlarm = vi.fn((id, to) => new Promise((ok) => { done = () => { DB[id].assignee = { id: to, login: 'lab-op2', display_name: '运维员乙' }; ok(DB[id]) } }))
+    const { w, q } = await setup('/alarms?tab=all&open=3')
+    await click('[data-testid=act-assign]'); await pick('102')
+    await click('[data-testid=assign-save]')
+    await click('[data-testid=assign-cancel]')
+    await w.get('[data-testid=alarm-row-5]').trigger('click'); await settle()
+    expect(q().open).toBe('5')
+    expect($('[data-testid=assign-dialog]')).toBeNull()   // 弹窗已卸载
+    const [l0, c0] = [n('alarms'), n('alarmCounts')]
+    done(); await settle()
+    expect(n('alarms')).toBe(l0 + 1)
+    expect(n('alarmCounts')).toBe(c0 + 1)
+    expect($('[data-testid=drawer-title]').textContent).toBe('告警 5')
+  })
+
   test('自审建议 2：候选人取失败时，已有负责人的仍能「取消指派」；没有负责人的下拉不可用', async () => {
     api.alarmAssignees = vi.fn(async () => { throw new ApiError(500, 'boom') })
     await setup('/alarms/5')
@@ -214,11 +231,12 @@ describe('2：指派', () => {
 
   test('409 alarm_closed（别人先关了）：关弹窗、重取详情', async () => {
     api.assignAlarm = vi.fn(async (id) => { DB[id].closed = true; throw new ApiError(409, 'alarm is closed', 'alarm_closed') })
-    await setup('/alarms/3')
+    await setup('/alarms?tab=all&open=3')
     await click('[data-testid=act-assign]'); await pick('102')
-    const d0 = n('alarm')
+    const [d0, l0, c0] = [n('alarm'), n('alarms'), n('alarmCounts')]
     await click('[data-testid=assign-save]')
     expect(n('alarm')).toBe(d0 + 1)
+    expect(n('alarms')).toBe(l0 + 1); expect(n('alarmCounts')).toBe(c0 + 1)
     expect(shown('[data-testid=assign-dialog]')).toBe(false)
     expect($('[data-testid=act-assign]')).toBeNull()
   })
@@ -296,25 +314,44 @@ describe('4：关闭', () => {
       expect($('[data-testid=act-close]')).toBeNull()
     })
 
+  test('评审第 1 轮（Codex 必须修 1 / Opus 建议 1）：关闭请求挂着时关掉弹窗、关了抽屉，回来后照样刷新列表当前页和顶栏', async () => {
+    let done
+    api.closeAlarm = vi.fn((id, reason) => new Promise((ok) => { done = () => { Object.assign(DB[id], { closed: true, close_reason: reason }); ok(DB[id]) } }))
+    const { q } = await setup('/alarms?open=3')
+    await click('[data-testid=act-close]'); await click('[data-testid=close-reason-fixed] input')
+    await click('[data-testid=close-save]')
+    await click('[data-testid=close-cancel]')
+    await click('[data-testid=drawer-close]')
+    expect(q().open).toBeUndefined()
+    expect($('[data-testid=close-dialog]')).toBeNull()
+    const [d0, l0, c0] = [n('alarm'), n('alarms'), n('alarmCounts')]
+    done(); await settle()
+    expect(n('alarms')).toBe(l0 + 1)
+    expect(n('alarmCounts')).toBe(c0 + 1)
+    expect(n('alarm')).toBe(d0)   // 抽屉关了，不再重取详情
+  })
+
   test('409 alarm_active（提交时刚好又触发）：关弹窗，出同一条提示，重取详情', async () => {
     api.closeAlarm = vi.fn(async (id) => { Object.assign(DB[id], { active: true, ended_at: null }); throw new ApiError(409, 'alarm is still active', 'alarm_active') })
-    await setup('/alarms/3')
+    await setup('/alarms?tab=all&open=3')
     await click('[data-testid=act-close]'); await click('[data-testid=close-reason-fixed] input')
-    const d0 = n('alarm')
+    const [d0, l0, c0] = [n('alarm'), n('alarms'), n('alarmCounts')]
     await click('[data-testid=close-save]')
     expect(shown('[data-testid=close-dialog]')).toBe(false)
     expect($('[data-testid=close-active-hint]').textContent).toBe(ACTIVE_HINT)
     expect(n('alarm')).toBe(d0 + 1)
+    expect(n('alarms')).toBe(l0 + 1); expect(n('alarmCounts')).toBe(c0 + 1)   // Opus 建议 3：409 也刷新列表当前页和顶栏
     expect($('[data-testid=f-cond]').textContent).toBe('触发中')
   })
 
   test('409 alarm_closed（别人先关了）：关弹窗、重取详情', async () => {
     api.closeAlarm = vi.fn(async (id) => { Object.assign(DB[id], { closed: true, close_reason: 'fixed', closed_by: WANG, closed_at: T(11) }); throw new ApiError(409, 'alarm is already closed', 'alarm_closed') })
-    await setup('/alarms/3')
+    await setup('/alarms?tab=all&open=3')
     await click('[data-testid=act-close]'); await click('[data-testid=close-reason-fixed] input')
-    const d0 = n('alarm')
+    const [d0, l0, c0] = [n('alarm'), n('alarms'), n('alarmCounts')]
     await click('[data-testid=close-save]')
     expect(n('alarm')).toBe(d0 + 1)
+    expect(n('alarms')).toBe(l0 + 1); expect(n('alarmCounts')).toBe(c0 + 1)
     expect(shown('[data-testid=close-dialog]')).toBe(false)
     expect($('[data-testid=f-disp]').textContent).toContain('王海东')
   })

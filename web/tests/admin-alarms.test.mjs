@@ -201,6 +201,9 @@ test('模拟写操作规则同后端；响应和 OpenAPI 对齐（AckOut / Assig
   assert.ok(cc.some((c) => c.login === CUST.username))
   // 指派：不在候选人里 422；授权刚到期的那位 422，之后候选人里没有他；指派给运维员乙；取消指派 null
   assert.equal(call('POST', '/admin/alarms/3/assign', { assignee_id: 424242 }).json.code, 'invalid_assignee')
+  const noField = call('POST', '/admin/alarms/3/assign', {})   // 后端 assignee_id 必填（可为 null）：缺了是 422，不当取消指派
+  assert.equal(noField.status, 422); assert.equal(noField.json.code, 'validation_failed')
+  assert.equal(detail('3').assignee.login, 'lab')
   const temp = cp.json.items.find((c) => c.login === 'lab-temp')
   const r422 = call('POST', '/admin/alarms/3/assign', { assignee_id: temp.id })
   assert.equal(r422.status, 422); assert.equal(r422.json.code, 'invalid_assignee')

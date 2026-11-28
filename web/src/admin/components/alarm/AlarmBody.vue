@@ -37,7 +37,7 @@ let dead = false
 onUnmounted(() => { dead = true })
 // 写成功时正文可能已经换成别的告警（重取的是当前这条，无害）或已卸载（不再重取）
 function written(msg) { toast.success(msg); alarmWritten(); if (!dead) load(true) }
-function refetch(msg) { if (msg) toast.info(msg); if (!dead) load(true) }
+function refetch(msg) { if (msg) toast.info(msg); alarmWritten(); if (!dead) load(true) }   // 409：状态是别人改的，列表和顶栏也跟着刷新
 const gone = (e) => e && (e.status === 403 || e.status === 404)
 const num = (v) => (v == null ? '' : String(v))
 const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'

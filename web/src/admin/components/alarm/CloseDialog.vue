@@ -1,14 +1,15 @@
 <script setup>
 // 关闭弹窗（方案 s18-design §1.5）：只对已恢复的告警打开。原因五选一（文字照计划 §5.3），「其他」必须填说明，否则提交按钮不可用；说明 ≤ 1000 字。
-// 409 alarm_active（提交时刚好又触发）→ emit active（操作区关弹窗、出提示、重取详情）；409 alarm_closed（别人先关了）→ emit gone。
+// 409 alarm_active（提交时刚好又触发）→ onActive（操作区关弹窗、出提示、重取详情）；409 alarm_closed（别人先关了）→ onGone。
+// 结果用回调 prop 而不是 emit：请求挂着时弹窗 / 抽屉可能已关、本组件已卸载，emit 会被丢掉。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { api, errText } from '../../api.js'
 import { CLOSE_CHOICES, CLOSE_REASON, NOTE_MAX, noteLen, closeReady } from '../../alarms.js'
 
-const props = defineProps({ open: Boolean, alarm: { type: Object, required: true } })
-const emit = defineEmits(['update:open', 'saved', 'active', 'gone'])
+const props = defineProps({ open: Boolean, alarm: { type: Object, required: true }, onSaved: { type: Function, required: true }, onActive: { type: Function, required: true }, onGone: { type: Function, required: true } })
+const emit = defineEmits(['update:open'])
 const reason = ref(''), note = ref(''), busy = ref(false), err = ref('')
 watch(() => props.open, (o) => { if (o) { reason.value = ''; note.value = ''; err.value = '' } })
 const n = computed(() => noteLen(note.value))
@@ -18,10 +19,10 @@ async function save() {
   busy.value = true; err.value = ''
   try {
     await api.closeAlarm(props.alarm.id, reason.value, note.value.trim() || undefined)
-    emit('saved', `已关闭（${CLOSE_REASON[reason.value]}）`)
+    props.onSaved(`已关闭（${CLOSE_REASON[reason.value]}）`)
   } catch (e) {
-    if (e?.status === 409 && e.code === 'alarm_active') emit('active')
-    else if (e?.status === 409 && e.code === 'alarm_closed') emit('gone', '这条告警已被关闭')
+    if (e?.status === 409 && e.code === 'alarm_active') props.onActive()
+    else if (e?.status === 409 && e.code === 'alarm_closed') props.onGone('这条告警已被关闭')
     else err.value = errText(e)
   } finally { busy.value = false }
 }
@@ -51,7 +52,7 @@ async function save() {
       </div>
       <p v-if="err" class="text-sm text-destructive" role="alert" data-testid="close-error">{{ err }}</p>
       <DialogFooter>
-        <Button variant="outline" @click="emit('update:open', false)">取消</Button>
+        <Button variant="outline" data-testid="close-cancel" @click="emit('update:open', false)">取消</Button>
         <Button :disabled="!ready || busy" data-write data-testid="close-save" @click="save">{{ busy ? '提交中…' : '关闭告警' }}</Button>
       </DialogFooter>
     </DialogContent>

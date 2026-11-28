@@ -1,7 +1,8 @@
 <script setup>
 // 指派弹窗（方案 s18-design §1.5）：打开时才取候选人（GET /api/admin/alarms/{id}/assignees，PR-F），列出显示名和角色中文名；
 // 已有负责人时多一项「取消指派」（提交 null；后端不校验候选人，所以候选人取失败时这一项照样能选）。422 invalid_assignee → 「对方已不能处置这个项目的告警，请重新选」并重取候选人。
-// 409 alarm_closed（别人先关了）→ emit gone，由操作区关弹窗、重取详情。
+// 409 alarm_closed（别人先关了）→ onGone，由操作区关弹窗、重取详情。
+// 结果用回调 prop（onSaved / onGone）而不是 emit：请求挂着时弹窗可以关、抽屉可以关或换条，回来时本组件可能已卸载，emit 会被丢掉。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
@@ -9,8 +10,8 @@ import Combobox from '@/components/form/Combobox.vue'
 import { api, errText } from '../../api.js'
 import { ROLE_NAME, personName } from '../../alarms.js'
 
-const props = defineProps({ open: Boolean, alarm: { type: Object, required: true } })
-const emit = defineEmits(['update:open', 'saved', 'gone'])
+const props = defineProps({ open: Boolean, alarm: { type: Object, required: true }, onSaved: { type: Function, required: true }, onGone: { type: Function, required: true } })
+const emit = defineEmits(['update:open'])
 const NONE = 'none'
 const cands = ref(null), loadErr = ref(''), to = ref(''), busy = ref(false), err = ref('')
 let seq = 0
@@ -29,10 +30,11 @@ async function save() {
   const id = to.value === NONE ? null : Number(to.value)
   try {
     await api.assignAlarm(props.alarm.id, id)
-    emit('saved', id == null ? '已取消指派' : `已指派给 ${opts.value.find((o) => o.value === to.value)?.label}`)
+    const who = opts.value.find((o) => o.value === to.value)?.label
+    props.onSaved(id == null ? '已取消指派' : who ? `已指派给 ${who}` : '已指派')
   } catch (e) {
     if (e?.status === 422 && e.code === 'invalid_assignee') { err.value = '对方已不能处置这个项目的告警，请重新选'; to.value = ''; loadCands() }
-    else if (e?.status === 409 && e.code === 'alarm_closed') emit('gone', '这条告警已被关闭')
+    else if (e?.status === 409 && e.code === 'alarm_closed') props.onGone('这条告警已被关闭')
     else err.value = errText(e)
   } finally { busy.value = false }
 }
@@ -52,7 +54,7 @@ async function save() {
       </div>
       <p v-if="err" class="text-sm text-destructive" role="alert" data-testid="assign-error">{{ err }}</p>
       <DialogFooter>
-        <Button variant="outline" @click="emit('update:open', false)">取消</Button>
+        <Button variant="outline" data-testid="assign-cancel" @click="emit('update:open', false)">取消</Button>
         <Button :disabled="!to || busy" data-write data-testid="assign-save" @click="save">{{ busy ? '提交中…' : '确定' }}</Button>
       </DialogFooter>
     </DialogContent>
