@@ -503,7 +503,7 @@ export function mockAdmin(method, path, body, me) {
   { const r = assetsApi(method, p, q, body, me, adminDb.agents); if (r) return r }
   { const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), ags = new Set(ss.map((s) => s.agent?.id).filter(Boolean))
     const sees = (sid) => { const st = mStations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) }
-    const r = alarmsApi(method, p, q, me, sees, body); if (r) return r }
+    const r = alarmsApi(method, p, q, me, sees, body, () => ledgerRows().devs); if (r) return r }
   { const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean)), plat = me?.caps?.devices?.scope === 'platform'
     const r = devcfgApi(method, p, q, body, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id),
       gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid), agentOf: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, agents: adminDb.agents })

@@ -246,3 +246,45 @@ test('模拟写操作规则同后端；响应和 OpenAPI 对齐（AckOut / Assig
   assert.equal(call('POST', '/admin/alarms/9/ack', undefined, CUST, SEES_OP).status, 403)
   resetAlarmsMock()
 })
+
+// ---- 维护窗口（PR-K）----
+test('模拟维护窗口规则同后端；响应和 OpenAPI 对齐（MaintWindowPage / MaintWindowOut）', () => {
+  resetAlarmsMock()
+  const spec = SPEC(), check = checker(spec), all = () => true
+  const OP = { ...fixtureMe('operator'), username: 'east' }
+  const call = (method, path, body, me = PLAT, sees = all, q = {}) => alarmsApi(method, path, new URLSearchParams(q), me, sees, body)
+  const page = call('GET', '/admin/maintenance-windows', undefined, PLAT, all, { state: 'active' })
+  check(spec.MaintWindowPage, page.json, 'MaintWindowPage')
+  assert.ok(page.json.items.length && page.json.items.every((w) => w.state === 'active'))
+  for (const s of ['upcoming', 'ended']) assert.ok(call('GET', '/admin/maintenance-windows', undefined, PLAT, all, { state: s }).json.items.every((w) => w.state === s), s)
+  assert.deepEqual(call('GET', '/admin/maintenance-windows', undefined, PLAT, all, { station_id: '12' }).json.items.map((w) => w.station_id), [12])
+  // 客户侧看平台建的窗口：创建人遮成「刻度云平台运维」
+  assert.equal(call('GET', '/admin/maintenance-windows', undefined, CUST, SEES_OP, { station_id: '12' }).json.items[0].created_by_login, '刻度云平台运维')
+  const vw = call('GET', '/admin/maintenance-windows', undefined, fixtureMe('viewer'), SEES_OP).json.items
+  assert.ok(vw.length && vw.every((w) => w.can_write === false))
+  assert.equal(call('POST', '/admin/maintenance-windows', { station_id: 11, ends_at: '2099-01-01T00:00:00+08:00', reason: 'x' }, fixtureMe('viewer'), SEES_OP).status, 403)
+  // ends_at 不带偏移 422；多带字段 422；运维员超过 24 小时 422 window_too_long 带 max_s
+  const soon = (h) => new Date(Date.now() + h * 3600e3).toISOString().replace('Z', '+00:00')
+  assert.equal(call('POST', '/admin/maintenance-windows', { station_id: 11, ends_at: soon(2).slice(0, 19), reason: 'x' }).status, 422)
+  assert.equal(call('POST', '/admin/maintenance-windows', { station_id: 11, ends_at: soon(2), reason: 'x', note: 'y' }).status, 422)
+  assert.equal(call('POST', '/admin/maintenance-windows', { station_id: 11, ends_at: soon(2), reason: '  ' }).status, 422)
+  const tl = call('POST', '/admin/maintenance-windows', { station_id: 11, ends_at: soon(25), reason: 'x' }, OP, SEES_OP)
+  assert.deepEqual([tl.status, tl.json.code, tl.json.detail[0].max_s], [422, 'window_too_long', 86400])
+  assert.equal(call('POST', '/admin/maintenance-windows', { station_id: 31, ends_at: soon(25), reason: 'x' }).status, 201)   // 平台 30 天
+  // 快捷屏蔽：站和设备取自告警；另带 device_id 422；建出后这一条 in_maintenance、详情窗口栏有它
+  assert.equal(call('POST', '/admin/maintenance-windows', { alarm_id: 2, device_id: 5, ends_at: soon(2), reason: 'x' }).status, 422)
+  assert.equal(call('GET', '/admin/alarms/2').json.in_maintenance, false)
+  const sh = call('POST', '/admin/maintenance-windows', { alarm_id: 2, ends_at: soon(2), reason: '等厂家' }, OP, SEES_OP)
+  assert.equal(sh.status, 201); check(spec.MaintWindowOut, sh.json, 'MaintWindowOut')
+  assert.deepEqual([sh.json.station_id, sh.json.device_code, sh.json.source_alarm_id, sh.json.created_by_login], [11, 'c1', 2, 'east'])
+  const d2 = call('GET', '/admin/alarms/2').json
+  assert.equal(d2.in_maintenance, true)
+  assert.ok(d2.windows.some((w) => w.id === sh.json.id))
+  check(spec.AlarmDetail, d2, '详情 2')
+  // 提前结束：结束后 in_maintenance 回 false；再结束 409 window_ended
+  const e1 = call('POST', `/admin/maintenance-windows/${sh.json.id}/end`, undefined, OP, SEES_OP)
+  assert.equal(e1.status, 200); assert.equal(e1.json.state, 'ended'); assert.equal(e1.json.ended_by_login, 'east')
+  assert.equal(call('GET', '/admin/alarms/2').json.in_maintenance, false)
+  assert.equal(call('POST', `/admin/maintenance-windows/${sh.json.id}/end`, undefined, OP, SEES_OP).json.code, 'window_ended')
+  resetAlarmsMock()
+})

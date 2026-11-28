@@ -5,6 +5,7 @@
 // 处置（PR-J，§1.5）：操作区 AlarmActions 和备注框 AlarmNote 只在 d.can_write 为真时渲染（巡查员、AI 巡检、只读账号没有这一块，也没有置灰的按钮）。
 // 每次写成功：提示一句、alarmWritten()（顶栏的数 + 列表页刷新当前页）、重取详情（不清空正文）。子组件用回调 prop 而不是 emit：
 // 写请求还没回来时换了条或关了抽屉（子组件已卸载，emit 会被丢掉），提示和刷新照样做。
+// 维护窗口栏（PR-K，§3 PR-K 行）：窗口 can_write 为真时有「提前结束」（先确认，EndWindowDialog），成功和 409 window_ended 都照写成功的做法刷新。
 import { ref, watch, onUnmounted } from 'vue'
 import { toast } from 'vue-sonner'
 import { ChevronLeft, ChevronRight, ExternalLink } from '@lucide/vue'
@@ -12,6 +13,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import AlarmTimeline from './AlarmTimeline.vue'
 import AlarmActions from './AlarmActions.vue'
 import AlarmNote from './AlarmNote.vue'
+import EndWindowDialog from './EndWindowDialog.vue'
+import { Button } from '@/components/ui/button'
 import { alarmWritten } from '../../alarmCounts.js'
 import { api, errText } from '../../api.js'
 import { stamp } from '../../ledger.js'
@@ -38,6 +41,7 @@ onUnmounted(() => { dead = true })
 // 写成功时正文可能已经换成别的告警（重取的是当前这条，无害）或已卸载（不再重取）
 function written(msg) { toast.success(msg); alarmWritten(); if (!dead) load(true) }
 function refetch(msg) { if (msg) toast.info(msg); alarmWritten(); if (!dead) load(true) }   // 409：状态是别人改的，列表和顶栏也跟着刷新
+const ending = ref(null)   // 要提前结束的窗口
 const gone = (e) => e && (e.status === 403 || e.status === 404)
 const num = (v) => (v == null ? '' : String(v))
 const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
@@ -84,11 +88,15 @@ const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
     <section v-if="d.windows?.length" class="flex flex-col gap-2" aria-label="维护窗口" data-testid="alarm-windows">
       <h3 class="text-sm font-semibold">维护窗口</h3>
       <ul class="flex flex-col gap-2 text-sm">
-        <li v-for="w in d.windows" :key="w.id" class="rounded-md border px-3 py-2" data-testid="alarm-window">
-          <div>{{ w.reason }}</div>
-          <div class="text-xs text-muted-foreground">{{ w.device_code || '整个项目' }} · 到 <span class="tabular-nums">{{ stamp(w.ends_at) }}</span> · {{ w.created_by_login }}</div>
+        <li v-for="w in d.windows" :key="w.id" class="flex items-start gap-3 rounded-md border px-3 py-2" data-testid="alarm-window">
+          <div class="min-w-0 flex-1">
+            <div>{{ w.reason }}</div>
+            <div class="text-xs text-muted-foreground">{{ w.device_code || '整个项目' }} · 到 <span class="tabular-nums">{{ stamp(w.ends_at) }}</span> · {{ w.created_by_login }}</div>
+          </div>
+          <Button v-if="w.can_write" size="xs" variant="outline" class="shrink-0" data-write :data-testid="`window-end-${w.id}`" @click="ending = w">提前结束</Button>
         </li>
       </ul>
+      <EndWindowDialog :open="!!ending" :win="ending" :on-done="written" :on-gone="refetch" @update:open="(v) => { if (!v) ending = null }" />
     </section>
 
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">

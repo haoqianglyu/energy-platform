@@ -26,9 +26,10 @@ const Logs = () => import('./views/Logs.vue')
 const Settings = () => import('./views/Settings.vue')
 const Alarms = () => import('./views/Alarms.vue')
 const AlarmDetail = () => import('./views/AlarmDetail.vue')
+const Maintenance = () => import('./views/Maintenance.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
 
-const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, registry: Registry, logs: Logs, settings: Settings, alarms: Alarms }
+const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, registry: Registry, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
