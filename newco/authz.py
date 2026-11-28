@@ -247,6 +247,32 @@ def load(c, user: dict) -> Principal:
     return from_rows(user, c.execute(SCOPE_SQL, {"u": user["id"]}).fetchall())
 
 
+# SCOPE_SQL 的反查：某站上有哪些人、各持什么角色（指派候选人用，GET /api/admin/alarms/{id}/assignees）。条件逐条对应 SCOPE_SQL 的
+# sc / ou / vis：过期授权、挂在停用代理商上的授权不算；组织节点授权 = 站所在节点及其所有上级；另外只要启用中的账号（停用账号登录不了，
+# 指派接口也不收）。和正查的等价由 tests/test_alarm_assignees_db.py 逐账号 × 逐站钉住：改 SCOPE_SQL 时两处一起改。
+STATION_USERS_SQL = """
+WITH RECURSIVE anc AS (
+    SELECT o.id, o.parent_id FROM org_unit o JOIN station s ON s.org_unit_id = o.id WHERE s.id = %(s)s
+    UNION SELECT o.id, o.parent_id FROM org_unit o JOIN anc ON o.id = anc.parent_id)
+SELECT sc.user_id, array_agg(DISTINCT sc.role)
+FROM user_scopes sc JOIN users u ON u.id = sc.user_id AND u.status = 'active' JOIN station s ON s.id = %(s)s
+WHERE (sc.expires_at IS NULL OR sc.expires_at > now())
+  AND (sc.agent_id IS NULL OR sc.agent_id NOT IN (SELECT id FROM agent WHERE status = 'disabled'))
+  AND (sc.role = 'platform_admin'
+       OR (sc.org_unit_id IS NULL AND sc.station_id IS NULL AND sc.agent_id IS NULL AND sc.tenant_id = s.tenant_id)
+       OR (sc.org_unit_id IN (SELECT id FROM anc)
+           AND EXISTS (SELECT 1 FROM org_unit o WHERE o.id = sc.org_unit_id AND o.tenant_id = sc.tenant_id))
+       OR (sc.station_id = s.id AND sc.tenant_id = s.tenant_id)
+       OR (sc.agent_id IS NOT NULL AND sc.agent_id = s.agent_id))
+GROUP BY sc.user_id
+"""
+
+
+def station_users(c, station_id: int) -> dict[int, frozenset[str]]:
+    """某站上能看到它的启用中账号 → 该站上的角色集合（= 对每个启用账号 load(c, u).roles(station_id)，不可见的不出现）。"""
+    return {uid: frozenset(roles) for uid, roles in c.execute(STATION_USERS_SQL, {"s": station_id}).fetchall()}
+
+
 def principal(c, request) -> Principal:
     """当前请求的 Principal（同一请求内只查一次，缓存在 request.state）。"""
     p = getattr(request.state, "principal", None)
