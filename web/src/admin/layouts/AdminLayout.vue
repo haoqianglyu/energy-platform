@@ -11,6 +11,9 @@ import ThemeMenu from '../../components/ThemeMenu.vue'
 import { Toaster } from '@/components/ui/sonner'
 import { crumb } from '../crumb.js'
 import { me } from '../me.js'
+import AlarmBell from '../components/AlarmBell.vue'
+import { loadAlarmCounts } from '../alarmCounts.js'
+import { usePolling } from '@/lib/usePolling.js'
 
 const route = useRoute()
 // 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 代理商 / 某代理商名
@@ -18,6 +21,8 @@ const parent = computed(() => (route.meta.nav && route.meta.nav.name !== route.n
 // 只有平台范围才有列表可回（代理商管理员进 /agents 会被送回自己的详情），其他人只显示文字
 const parentLink = computed(() => parent.value && me.value?.caps?.[parent.value.cap]?.scope === 'platform')
 const title = computed(() => (parent.value && crumb.value) || route.meta.title || '')
+// 顶栏未处理告警数：每 60 秒取一次，页面隐藏时停、回前台立即取、失败退避（不弹错，角标不显示）
+usePolling(loadAlarmCounts, { interval: 60000, onError: () => {} })
 </script>
 
 <template>
@@ -39,6 +44,7 @@ const title = computed(() => (parent.value && crumb.value) || route.meta.title |
           </BreadcrumbList>
         </Breadcrumb>
         <div class="ml-auto flex items-center gap-1">
+          <AlarmBell />
           <ThemeMenu size="icon-sm" />
         </div>
       </header>
