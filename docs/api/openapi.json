@@ -345,7 +345,7 @@
                 "type": "null"
               }
             ],
-            "description": "负责人账号 id；null = 取消指派。必须是启用中、在该项目上有运维员及以上角色的账号",
+            "description": "负责人账号 id；null = 取消指派。必须在本人的候选人列表里（GET /api/admin/alarms/{id}/assignees）",
             "title": "Assignee Id"
           }
         },
@@ -460,6 +460,7 @@
               "id": 12,
               "login": "zhang.ops"
             },
+            "assignee_lost": false,
             "can_ack": true,
             "can_write": true,
             "close_note": "更换进气滤芯",
@@ -535,7 +536,7 @@
                 "type": "null"
               }
             ],
-            "description": "确认人登录名",
+            "description": "确认人登录名；客户侧看平台账号（含对不上账号的历史确认人）时为「刻度云平台运维」",
             "title": "Acked By"
           },
           "active": {
@@ -565,6 +566,11 @@
               }
             ],
             "description": "负责人"
+          },
+          "assignee_lost": {
+            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
+            "title": "Assignee Lost",
+            "type": "boolean"
           },
           "can_ack": {
             "description": "本人在该站的角色能否确认（看板口径）",
@@ -801,7 +807,7 @@
             "type": "string"
           },
           "suppressed": {
-            "description": "触发时落在维护窗口内（不通知、不计入统计）",
+            "description": "触发时落在维护窗口内（不计入统计，也不进未处理数）",
             "title": "Suppressed",
             "type": "boolean"
           },
@@ -872,6 +878,7 @@
           "close_reason",
           "close_note",
           "assignee",
+          "assignee_lost",
           "device_id",
           "suppressed",
           "in_maintenance",
@@ -911,11 +918,11 @@
                 "type": "null"
               }
             ],
-            "description": "操作人 id；系统事件为 null",
+            "description": "操作人 id；系统事件为 null；客户侧看平台账号时为 null",
             "title": "Actor Id"
           },
           "actor_login": {
-            "description": "操作人登录名快照；系统事件为空串",
+            "description": "操作人登录名快照；系统事件为空串；客户侧看平台账号（含对不上账号的历史记录）时为「刻度云平台运维」",
             "title": "Actor Login",
             "type": "string"
           },
@@ -926,7 +933,7 @@
           },
           "detail": {
             "additionalProperties": true,
-            "description": "细节：note = {text}；assigned = {from, to}；closed = {reason, note}；triggered = {severity, value, threshold, prev_alarm_id}",
+            "description": "细节：note = {text}；assigned = {from, to, from_user, to_user}（from / to = 账号 id，from_user / to_user = 读时解析的 {id, login, display_name}，没有为 null；客户侧看平台账号时 id 为 null、名字为「刻度云平台运维」）；closed = {reason, note}；triggered = {severity, value, threshold, prev_alarm_id}",
             "title": "Detail",
             "type": "object"
           },
@@ -978,6 +985,7 @@
               "id": 12,
               "login": "zhang.ops"
             },
+            "assignee_lost": false,
             "can_ack": true,
             "can_write": true,
             "close_note": "更换进气滤芯",
@@ -1039,7 +1047,7 @@
                 "type": "null"
               }
             ],
-            "description": "确认人登录名",
+            "description": "确认人登录名；客户侧看平台账号（含对不上账号的历史确认人）时为「刻度云平台运维」",
             "title": "Acked By"
           },
           "active": {
@@ -1069,6 +1077,11 @@
               }
             ],
             "description": "负责人"
+          },
+          "assignee_lost": {
+            "description": "true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派",
+            "title": "Assignee Lost",
+            "type": "boolean"
           },
           "can_ack": {
             "description": "本人在该站的角色能否确认（看板口径）",
@@ -1270,7 +1283,7 @@
             "type": "string"
           },
           "suppressed": {
-            "description": "触发时落在维护窗口内（不通知、不计入统计）",
+            "description": "触发时落在维护窗口内（不计入统计，也不进未处理数）",
             "title": "Suppressed",
             "type": "boolean"
           },
@@ -1333,6 +1346,7 @@
           "close_reason",
           "close_note",
           "assignee",
+          "assignee_lost",
           "device_id",
           "suppressed",
           "in_maintenance",
@@ -1427,6 +1441,7 @@
                   "id": 12,
                   "login": "zhang.ops"
                 },
+                "assignee_lost": false,
                 "can_ack": true,
                 "can_write": true,
                 "close_note": "更换进气滤芯",
@@ -5173,7 +5188,7 @@
             "type": "string"
           },
           "created_by_login": {
-            "description": "创建人登录名",
+            "description": "创建人登录名；客户侧看平台账号时为「刻度云平台运维」",
             "title": "Created By Login",
             "type": "string"
           },
@@ -5210,7 +5225,7 @@
                 "type": "null"
               }
             ],
-            "description": "提前结束的操作人",
+            "description": "提前结束的操作人；客户侧看平台账号时为「刻度云平台运维」",
             "title": "Ended By Login"
           },
           "ended_early_at": {
@@ -7793,17 +7808,24 @@
       "UserRef": {
         "properties": {
           "display_name": {
-            "description": "显示名",
+            "description": "显示名；客户侧看平台账号时为「刻度云平台运维」",
             "title": "Display Name",
             "type": "string"
           },
           "id": {
-            "description": "账号 id",
-            "title": "Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "账号 id；客户侧看平台账号时为 null",
+            "title": "Id"
           },
           "login": {
-            "description": "登录名",
+            "description": "登录名；客户侧看平台账号时为「刻度云平台运维」",
             "title": "Login",
             "type": "string"
           }
@@ -8120,7 +8142,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同 | 刷新设备库后重选 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人账号已停用，或在该项目上没有运维员及以上角色 | 换一个负责人 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上：不是已分配、不属于本项目代理商、已装到别处或类别不同 | 刷新设备库后重选 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -9280,7 +9302,7 @@
     },
     "/api/admin/alarms/{alarm_id}/assign": {
       "post": {
-        "description": "指派负责人或取消指派（assignee_id = null）。负责人只能选启用中、在该项目上有运维员及以上角色的账号。\n同一事务记 assigned 事件 {from, to} 和审计 alarm.assign。",
+        "description": "指派负责人或取消指派（assignee_id = null）。负责人只能是本人在这条告警上的候选人（同 GET .../assignees 的列表：启用中、在该项目上\n有运维员及以上角色、不是只读账号；客户侧只能选客户侧角色的人），否则 422 invalid_assignee。取消指派不受限。\n同一事务记 assigned 事件 {from, to} 和审计 alarm.assign。",
         "operationId": "admin_alarm_assign",
         "parameters": [
           {
@@ -9354,7 +9376,7 @@
     },
     "/api/admin/alarms/{alarm_id}/assignees": {
       "get": {
-        "description": "这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色（同指派接口）的账号，不含只读账号（demo-admin）。\n要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。\n客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，\n不列平台管理员和代理商管理员。列表是指派接口所接受集合的子集，指派接口本身的校验不变。\n已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。",
+        "description": "这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色的账号，不含只读账号（demo-admin）。\n要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。\n客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，\n不列平台管理员和代理商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。\n已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。",
         "operationId": "admin_alarm_assignees",
         "parameters": [
           {
@@ -13548,7 +13570,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
+        "description": "新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不计入统计，也不进未处理数；到期自动恢复。没有永久窗口：\n时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。\n带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；\n该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。\n窗口没有修改和删除：要改就提前结束再建。审计 maintenance.create。",
         "operationId": "maintenance_create",
         "requestBody": {
           "content": {

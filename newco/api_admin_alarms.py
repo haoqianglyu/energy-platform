@@ -16,6 +16,8 @@ POST /api/admin/maintenance-windows/{id}/end        提前结束
 写接口：同一事务里 锁行（FOR UPDATE，和 apply_alarms 的重开互斥）→ 判范围 → 业务 → 审计。对象不存在：平台管理员 404、其他人 403。
 状态列的跳变（确认 / 关闭 / 屏蔽）由 99zc 的触发器记 alarm_event；指派、备注由 alarm_lifecycle 在同一事务里显式记。
 窗口时长上限按本人在该站对 maintenance 有写权限的最高角色（alarm_lifecycle.MAINT_MAX_S），超了 422 window_too_long。
+人员显示（二期第 18 段 PR-G）：看的人对该站是客户侧（_privileged 按站判）时，平台账号（authz.platform_account_sql）和对不上账号的历史登录名
+一律显示成「刻度云平台运维」、id 给 null（口径同操作日志 api_admin.customer_view）；代理商的人照常显示。指派只接受调用者自己的候选人（_assignable）。
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from . import alarm_lifecycle as L
 from . import api as A
 from . import authz, listing
-from .api_admin import _privileged
+from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
 from .diag_task import rules_for
@@ -70,9 +72,9 @@ def _drop_diag_cache() -> None:
 
 # ---------- 模型 ----------
 class UserRef(BaseModel):
-    id: int = _F("账号 id")
-    login: str = _F("登录名")
-    display_name: str = _F("显示名")
+    id: int | None = _F("账号 id；客户侧看平台账号时为 null")
+    login: str = _F("登录名；客户侧看平台账号时为「刻度云平台运维」")
+    display_name: str = _F("显示名；客户侧看平台账号时为「刻度云平台运维」")
 
 
 _EX_USER = {"id": 12, "login": "zhang.ops", "display_name": "张工"}
@@ -83,7 +85,7 @@ _EX_ALARM = {
     "active": False, "duration_s": 720, "acked": True, "acked_at": "2026-11-27T09:05:00+08:00", "acked_by": "zhang.ops",
     "rule_text": "排气压力 < 0.55 MPa 持续 60 s 触发", "can_ack": True,
     "station_code": "st-lab-01", "agent_id": 1, "closed": True, "closed_at": "2026-11-27T10:00:00+08:00", "closed_by": _EX_USER,
-    "close_reason": "fixed", "close_note": "更换进气滤芯", "assignee": _EX_USER, "device_id": 31, "suppressed": False,
+    "close_reason": "fixed", "close_note": "更换进气滤芯", "assignee": _EX_USER, "assignee_lost": False, "device_id": 31, "suppressed": False,
     "in_maintenance": False, "repeat_count": 0, "prev_alarm_id": None, "source": "platform", "can_write": True}
 
 
@@ -106,7 +108,7 @@ class AlarmItem(BaseModel):
     duration_s: int = _F("持续秒数（未恢复的算到现在）")
     acked: bool = _F("已确认")
     acked_at: str | None = _F("确认时间")
-    acked_by: str | None = _F("确认人登录名")
+    acked_by: str | None = _F("确认人登录名；客户侧看平台账号（含对不上账号的历史确认人）时为「刻度云平台运维」")
     rule_text: str = _F("规则的触发 / 恢复条件")
     can_ack: bool = _F("本人在该站的角色能否确认（看板口径）")
     station_code: str = _F("项目编码")
@@ -120,8 +122,10 @@ class AlarmItem(BaseModel):
         "系统：auto_recovered 提示级恢复自动关闭 / expired 超期未处理 / legacy 历史数据")
     close_note: str | None = _F("关闭说明")
     assignee: UserRef | None = _F("负责人")
+    assignee_lost: bool = _F("true = 有负责人，但他已停用，或在该项目上不再有运维员及以上角色（授权撤销、过期、所属代理商停用）；"
+                             "只对未关闭的告警算，已关闭、没有负责人的恒为 false。负责人不会被自动清掉，可以重新指派")
     device_id: int | None = _F("设备 id（按对象尽力匹配；整站或网关级为 null）")
-    suppressed: bool = _F("触发时落在维护窗口内（不通知、不计入统计）")
+    suppressed: bool = _F("触发时落在维护窗口内（不计入统计，也不进未处理数）")
     in_maintenance: bool = _F("当前是否被生效中的维护窗口覆盖（实时算）")
     repeat_count: int = _F("合并窗口内的重复触发次数")
     prev_alarm_id: int | None = _F("上一条同键告警（已关闭后再触发时新建，指向旧的那条）")
@@ -141,9 +145,11 @@ class AlarmEventOut(BaseModel):
     at: str = _F("时间")
     kind: Literal["triggered", "recovered", "reopened", "acked", "assigned", "note", "closed", "suppressed", "unsuppressed",
                   "escalated", "notified"] = _F("事件类型")
-    actor_id: int | None = _F("操作人 id；系统事件为 null")
-    actor_login: str = _F("操作人登录名快照；系统事件为空串")
-    detail: dict[str, Any] = _F("细节：note = {text}；assigned = {from, to}；closed = {reason, note}；triggered = {severity, value, threshold, prev_alarm_id}")
+    actor_id: int | None = _F("操作人 id；系统事件为 null；客户侧看平台账号时为 null")
+    actor_login: str = _F("操作人登录名快照；系统事件为空串；客户侧看平台账号（含对不上账号的历史记录）时为「刻度云平台运维」")
+    detail: dict[str, Any] = _F("细节：note = {text}；assigned = {from, to, from_user, to_user}（from / to = 账号 id，"
+                                "from_user / to_user = 读时解析的 {id, login, display_name}，没有为 null；客户侧看平台账号时 id 为 null、名字为「刻度云平台运维」）；"
+                                "closed = {reason, note}；triggered = {severity, value, threshold, prev_alarm_id}")
 
 
 _EX_WIN = {"id": 5, "station_id": 2, "station_code": "st-lab-01", "station_name": "无锡实验台", "device_id": 31, "device_code": "ac-1",
@@ -165,9 +171,9 @@ class MaintWindowOut(BaseModel):
     planned_ends_at: str = _F("创建时计划的结束时间")
     reason: str = _F("原因")
     source_alarm_id: int | None = _F("从哪条告警上快捷屏蔽创建的")
-    created_by_login: str = _F("创建人登录名")
+    created_by_login: str = _F("创建人登录名；客户侧看平台账号时为「刻度云平台运维」")
     created_at: str = _F("创建时间")
-    ended_by_login: str | None = _F("提前结束的操作人")
+    ended_by_login: str | None = _F("提前结束的操作人；客户侧看平台账号时为「刻度云平台运维」")
     ended_early_at: str | None = _F("提前结束的时间")
     state: Literal["active", "upcoming", "ended"] = _F("active 生效中 / upcoming 未开始 / ended 已结束")
     can_write: bool = _F("本人能否在该项目上开 / 结束窗口")
@@ -213,7 +219,7 @@ class AckOut(BaseModel):
 
 class AlarmAssignBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"assignee_id": 12}, {"assignee_id": None}]})
-    assignee_id: int | None = _F("负责人账号 id；null = 取消指派。必须是启用中、在该项目上有运维员及以上角色的账号")
+    assignee_id: int | None = _F("负责人账号 id；null = 取消指派。必须在本人的候选人列表里（GET /api/admin/alarms/{id}/assignees）")
 
 
 class AssigneeOut(BaseModel):
@@ -262,19 +268,50 @@ ALARM_FROM = ("alarm a JOIN station s ON s.id = a.station_id LEFT JOIN users cu 
               "LEFT JOIN users au ON au.id = a.assignee_id")
 IN_MAINT = ("EXISTS (SELECT 1 FROM maintenance_window w WHERE w.station_id = a.station_id "
             "AND (w.device_id IS NULL OR w.device_id = a.device_id) AND w.starts_at <= now() AND now() < w.ends_at)")
-# 前 14 列 = api.ALARM_COLS 的顺序（交给看板的 _alarm_json，字段口径一致）
+
+
+def _masked_sql(uid: str, login: str) -> str:
+    """客户侧要不要遮这个操作人（SQL 布尔）：有账号 id 看是不是平台账号；没有 id 但有登录名（回填的历史记录）也遮；都没有（系统）不遮。"""
+    return f"(CASE WHEN {uid} IS NOT NULL THEN {authz.platform_account_sql(uid)} ELSE coalesce({login}, '') <> '' END)"
+
+
+# 前 14 列 = api.ALARM_COLS 的顺序（交给看板的 _alarm_json，字段口径一致）；最后 3 列 = 确认人 / 关闭人 / 负责人是否对客户侧遮
 ALARM_COLS = ("a.id, a.station_id, a.rule, a.subject, a.severity, a.title, a.descr, a.value, a.threshold, a.started_at, "
               "a.ended_at, a.acked_at, a.acked_by, a.updated_at, "
               "s.code, s.name, s.agent_id, a.closed_at, a.closed_by, cu.login, cu.display_name, a.close_reason, a.close_note, "
-              f"a.assignee_id, au.login, au.display_name, a.device_id, a.suppressed, {IN_MAINT}, a.repeat_count, a.prev_alarm_id, a.source")
+              f"a.assignee_id, au.login, au.display_name, a.device_id, a.suppressed, {IN_MAINT}, a.repeat_count, a.prev_alarm_id, a.source, "
+              f"{_masked_sql('a.acked_by_id', 'a.acked_by')}, {authz.platform_account_sql('a.closed_by')}, "
+              f"{authz.platform_account_sql('a.assignee_id')}")
+MASKED_USER = {"id": None, "login": PLATFORM_ACTOR_LABEL, "display_name": PLATFORM_ACTOR_LABEL}
 
 
-def _user_ref(uid, login, name) -> dict | None:
-    return {"id": uid, "login": login, "display_name": name} if uid is not None else None
+def _user_ref(uid, login, name, masked: bool = False) -> dict | None:
+    if uid is None:
+        return None
+    return dict(MASKED_USER) if masked else {"id": uid, "login": login, "display_name": name}
 
 
-def _items(rows, P: authz.Principal) -> list[dict]:
-    """查询行 → 列表行。规则说明要读规则快照（db 模式会借连接），调用方在归还连接之后再调。"""
+def _customer(sc: authz.AdminScope | None, agent_id: int | None) -> bool:
+    """看的人对这个站是不是客户侧（按站判，同 agent_id 字段的裁剪）：客户侧看平台账号要遮。"""
+    return not (sc and _privileged(sc, agent_id))
+
+
+def _lost(c, rows) -> frozenset[int]:
+    """assignee_lost = true 的告警 id：未关闭、有负责人，而负责人已停用或在该站上不再有 ACK_ROLES 角色（撤销、过期、代理商停用都在
+    station_users 里算掉了）。每站一次 station_users；要在归还连接之前调。"""
+    by_station: dict[int, list] = {}
+    for r in rows:
+        if r[23] is not None and r[17] is None:
+            by_station.setdefault(r[1], []).append(r)
+    out: set[int] = set()
+    for sid, rs in by_station.items():
+        users = authz.station_users(c, sid)
+        out |= {r[0] for r in rs if not users.get(r[23], frozenset()) & authz.ACK_ROLES}
+    return frozenset(out)
+
+
+def _items(rows, P: authz.Principal, lost: frozenset[int]) -> list[dict]:
+    """查询行 → 列表行。规则说明要读规则快照（db 模式会借连接），调用方在归还连接之后再调；lost = _lost(c, rows)（归还连接之前算）。"""
     if not rows:
         return []
     raw = A._alarm_rules()
@@ -285,10 +322,14 @@ def _items(rows, P: authz.Principal) -> list[dict]:
     sc_w = P.admin_scope("alarms", write=True)
     out = []
     for r in rows:
+        cust = _customer(sc_r, r[16])
         d = A._alarm_json(r[:14], BJ, names, rules_by, roles)
-        d.update(station_code=r[14], agent_id=r[16] if sc_r and _privileged(sc_r, r[16]) else None,
-                 closed=r[17] is not None, closed_at=_iso(r[17]), closed_by=_user_ref(r[18], r[19], r[20]),
-                 close_reason=r[21], close_note=r[22], assignee=_user_ref(r[23], r[24], r[25]), device_id=r[26],
+        if cust and r[32]:
+            d["acked_by"] = PLATFORM_ACTOR_LABEL
+        d.update(station_code=r[14], agent_id=None if cust else r[16],
+                 closed=r[17] is not None, closed_at=_iso(r[17]), closed_by=_user_ref(r[18], r[19], r[20], cust and r[33]),
+                 close_reason=r[21], close_note=r[22], assignee=_user_ref(r[23], r[24], r[25], cust and r[34]),
+                 assignee_lost=r[0] in lost, device_id=r[26],
                  suppressed=r[27], in_maintenance=r[28], repeat_count=r[29], prev_alarm_id=r[30], source=r[31],
                  can_write=bool(sc_w and sc_w.sees_station(r[1])))
         out.append(d)
@@ -311,8 +352,36 @@ def _lock_alarm(c, P: authz.Principal, sc: authz.AdminScope, alarm_id: int):
     return r
 
 
-def _event_json(r) -> dict:
-    return {"id": r[0], "at": _iso(r[1]), "kind": r[2], "actor_id": r[3], "actor_login": r[4], "detail": r[5] or {}}
+EVENT_COLS = f"e.id, e.at, e.kind, e.actor_id, e.actor_login, e.detail, {_masked_sql('e.actor_id', 'e.actor_login')}"
+
+
+def _event_users(c, evs) -> dict[int, tuple]:
+    """assigned 事件 detail 里 from / to 的账号 → (id, login, display_name, 是否平台账号)。读时解析，库里的事件不改。"""
+    ids = {e[5].get(k) for e in evs if e[2] == "assigned" and e[5] for k in ("from", "to")} - {None}
+    if not ids:
+        return {}
+    rows = c.execute(f"SELECT u.id, u.login, u.display_name, {authz.platform_account_sql('u.id')} FROM users u WHERE u.id = ANY(%s)",
+                     (sorted(ids),)).fetchall()
+    return {r[0]: r for r in rows}
+
+
+def _event_json(r, cust: bool = False, users: dict | None = None) -> dict:
+    """事件行（EVENT_COLS）→ 时间线条目。cust = 看的人对该站是客户侧：平台操作人和 assigned 的平台账号遮成「刻度云平台运维」。
+    写接口返回的事件（RETURNING 前 6 列）操作人是本人，不遮。"""
+    detail = dict(r[5] or {})
+    masked = cust and len(r) > 6 and r[6]
+    if r[2] == "assigned":
+        for k in ("from", "to"):
+            uid = detail.get(k)
+            u = (users or {}).get(uid) if uid is not None else None
+            if uid is None:
+                detail[k + "_user"] = None
+            elif cust and (u is None or u[3]):   # 对不上账号的也遮（宁可多遮）
+                detail[k], detail[k + "_user"] = None, dict(MASKED_USER)
+            else:
+                detail[k + "_user"] = {"id": u[0], "login": u[1], "display_name": u[2]} if u else None
+    return {"id": r[0], "at": _iso(r[1]), "kind": r[2], "actor_id": None if masked else r[3],
+            "actor_login": PLATFORM_ACTOR_LABEL if masked else r[4], "detail": detail}
 
 
 def _v422(loc: str, msg: str, code: str = "validation_failed", **extra):
@@ -390,7 +459,8 @@ def admin_alarms(request: Request,
             conds.append("a.started_at < %(until)s")
         page = listing.fetch_cursor(c, cols=ALARM_COLS, from_sql=ALARM_FROM, conds=conds, args=args, sort=sname,
                                     keys=A.ALARM_SORTS[sname], params=lp)
-    page["items"] = _items(page["items"], P)
+        lost = _lost(c, page["items"])
+    page["items"] = _items(page["items"], P, lost)
     return page
 
 
@@ -435,8 +505,9 @@ def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], 
         if not sc.sees_station(r[1]):
             raise ApiError(403, f"alarm {alarm_id} not found or not in your scope", "out_of_scope")
         # 取最新的 EVENTS_MAX 条（多取 1 条判断是否截断），再翻成正序
-        ev = c.execute("SELECT id, at, kind, actor_id, actor_login, detail FROM alarm_event WHERE alarm_id = %s "
-                       "ORDER BY at DESC, id DESC LIMIT %s", (alarm_id, EVENTS_MAX + 1)).fetchall()
+        ev = c.execute(f"SELECT {EVENT_COLS} FROM alarm_event e WHERE e.alarm_id = %s "
+                       "ORDER BY e.at DESC, e.id DESC LIMIT %s", (alarm_id, EVENTS_MAX + 1)).fetchall()
+        ev_users = _event_users(c, ev[:EVENTS_MAX])
         wins = c.execute(f"SELECT {WIN_COLS} FROM {WIN_FROM} WHERE w.station_id = %s AND (w.device_id IS NULL OR w.device_id = %s) "
                          "AND w.starts_at <= now() AND now() < w.ends_at ORDER BY w.ends_at DESC, w.id DESC",
                          (r[1], r[26])).fetchall()
@@ -445,9 +516,11 @@ def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], 
         nxt = c.execute("SELECT id, started_at, ended_at, close_reason FROM alarm WHERE prev_alarm_id = %s ORDER BY id DESC LIMIT 1",
                         (alarm_id,)).fetchone()
         sc_mw = P.admin_scope("maintenance", write=True)
-    item = _items([r], P)[0]
-    return {**item, "events": [_event_json(e) for e in reversed(ev[:EVENTS_MAX])], "events_truncated": len(ev) > EVENTS_MAX,
-            "windows": [_win_json(w, sc_mw) for w in wins],
+        lost = _lost(c, [r])
+    item = _items([r], P, lost)[0]
+    cust = _customer(sc, r[16])
+    return {**item, "events": [_event_json(e, cust, ev_users) for e in reversed(ev[:EVENTS_MAX])], "events_truncated": len(ev) > EVENTS_MAX,
+            "windows": [_win_json(w, sc_mw, P.admin_scope("maintenance")) for w in wins],
             "prev": _link(prev), "next": _link(nxt)}
 
 
@@ -467,10 +540,11 @@ def admin_alarm_ack(alarm_id: Annotated[int, Path(description="告警 id")], req
 
 
 @router.post("/api/admin/alarms/{alarm_id}/assign", tags=[T.ALARM_ADMIN], response_model=AlarmItem, summary="指派告警",
-             responses=_errs((409, "告警已关闭（alarm_closed）"), (422, "负责人已停用或在该项目上没有运维员及以上角色（invalid_assignee）")),
+             responses=_errs((409, "告警已关闭（alarm_closed）"), (422, "负责人不在本人的候选人列表里（invalid_assignee）")),
              openapi_extra=_doc("alarms", True))
 def admin_alarm_assign(alarm_id: Annotated[int, Path(description="告警 id")], body: AlarmAssignBody, request: Request):
-    """指派负责人或取消指派（assignee_id = null）。负责人只能选启用中、在该项目上有运维员及以上角色的账号。
+    """指派负责人或取消指派（assignee_id = null）。负责人只能是本人在这条告警上的候选人（同 GET .../assignees 的列表：启用中、在该项目上
+    有运维员及以上角色、不是只读账号；客户侧只能选客户侧角色的人），否则 422 invalid_assignee。取消指派不受限。
     同一事务记 assigned 事件 {from, to} 和审计 alarm.assign。"""
     with A.pool.connection() as c, c.transaction():
         P = authz.principal(c, request)
@@ -480,25 +554,34 @@ def admin_alarm_assign(alarm_id: Annotated[int, Path(description="告警 id")], 
             raise ApiError(409, "alarm is closed; it can no longer be assigned", "alarm_closed")
         to = body.assignee_id
         if to is not None:
-            u = c.execute("SELECT id, login, display_name, tenant_id, status FROM users WHERE id = %s", (to,)).fetchone()
-            roles = authz.load(c, {"id": to}).roles(a[0]) if u and u[4] == "active" else None
-            if not roles or not roles & authz.ACK_ROLES:
-                raise _v422("assignee_id", "assignee must be an active account with operator or higher role on this project",
+            agent_id = c.execute("SELECT agent_id FROM station WHERE id = %s", (a[0],)).fetchone()[0]
+            if to not in _assignable(c, sc, a[0], agent_id):
+                raise _v422("assignee_id", "assignee must be one of your candidates for this alarm (GET .../assignees)",
                             "invalid_assignee")
         L.assign(c, alarm_id, a[0], to, a[3], request.state.user)
         audit(c, request, "alarm.assign", "alarm", alarm_id, {"from": a[3], "to": to}, station_id=a[0])
         r = _alarm_row(c, alarm_id)
+        lost = _lost(c, [r])
     _drop_diag_cache()
-    return _items([r], P)[0]
+    return _items([r], P, lost)[0]
+
+
+def _assignable(c, sc: authz.AdminScope, station_id: int, agent_id: int | None) -> dict[int, tuple[str, str, frozenset[str]]]:
+    """这个调用者在这个站上能指派给谁（候选人接口和指派接口共用一个集合）→ {账号 id: (登录名, 显示名, 可算的角色)}。
+    启用中、在该站上有 ACK_ROLES 角色、不是只读账号；调用者对该站是客户侧（_privileged 为假）时只算客户侧角色，不含平台 / 代理商的人。"""
+    allowed = authz.ACK_ROLES if _privileged(sc, agent_id) else authz.ACK_ROLES & authz.CUSTOMER_ROLES
+    cand = {uid: roles & allowed for uid, roles in authz.station_users(c, station_id).items() if roles & allowed}
+    rows = c.execute("SELECT id, login, display_name FROM users WHERE id = ANY(%s)", (list(cand),)).fetchall() if cand else []
+    return {uid: (login, name, cand[uid]) for uid, login, name in rows if login not in authz.READONLY_LOGINS}
 
 
 @router.get("/api/admin/alarms/{alarm_id}/assignees", tags=[T.ALARM_ADMIN], response_model=AssigneeList, summary="指派候选人",
             responses=_errs(), openapi_extra=_doc("alarms", True))
 def admin_alarm_assignees(alarm_id: Annotated[int, Path(description="告警 id")], request: Request):
-    """这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色（同指派接口）的账号，不含只读账号（demo-admin）。
+    """这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色的账号，不含只读账号（demo-admin）。
     要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。
     客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，
-    不列平台管理员和代理商管理员。列表是指派接口所接受集合的子集，指派接口本身的校验不变。
+    不列平台管理员和代理商管理员。列表和指派接口接受的集合相同（二期第 18 段 PR-G 起，两处共用一个函数）。
     已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -510,12 +593,10 @@ def admin_alarm_assignees(alarm_id: Annotated[int, Path(description="告警 id")
             raise ApiError(s_, f"alarm {alarm_id} not found or not in your scope", "not_found" if s_ == 404 else "out_of_scope")
         if not sc.sees_station(r[0]):
             raise ApiError(403, f"alarm {alarm_id} not found or not in your scope", "out_of_scope")
-        allowed = authz.ACK_ROLES if _privileged(sc, r[1]) else authz.ACK_ROLES & authz.CUSTOMER_ROLES
-        cand = {uid: roles & allowed for uid, roles in authz.station_users(c, r[0]).items() if roles & allowed}
-        rows = c.execute("SELECT id, login, display_name FROM users WHERE id = ANY(%s)", (list(cand),)).fetchall() if cand else []
+        cand = _assignable(c, sc, r[0], r[1])
     rank = {role: i for i, role in enumerate(authz.ROLE_ORDER)}
-    items = [{"id": uid, "login": login, "display_name": name, "role": min(cand[uid], key=rank.__getitem__)}
-             for uid, login, name in rows if login not in authz.READONLY_LOGINS]
+    items = [{"id": uid, "login": login, "display_name": name, "role": min(roles, key=rank.__getitem__)}
+             for uid, (login, name, roles) in cand.items()]
     items.sort(key=lambda d: (rank[d["role"]], d["login"]))
     return {"items": items}
 
@@ -554,8 +635,9 @@ def admin_alarm_close(alarm_id: Annotated[int, Path(description="告警 id")], b
         L.close(c, alarm_id, body.reason, note, request.state.user)
         audit(c, request, "alarm.close", "alarm", alarm_id, {"reason": body.reason}, station_id=a[0])
         r = _alarm_row(c, alarm_id)
+        lost = _lost(c, [r])
     _drop_diag_cache()
-    return _items([r], P)[0]
+    return _items([r], P, lost)[0]
 
 
 # ---------- 维护窗口 ----------
@@ -564,15 +646,19 @@ WIN_FROM = ("maintenance_window w JOIN station s ON s.id = w.station_id LEFT JOI
 WIN_STATE = ("(CASE WHEN w.ended_early_at IS NOT NULL OR w.ends_at <= now() THEN 'ended' "
              "WHEN w.starts_at > now() THEN 'upcoming' ELSE 'active' END)")
 WIN_COLS = ("w.id, w.station_id, s.code, s.name, w.device_id, d.code, w.starts_at, w.ends_at, w.planned_ends_at, w.reason, "
-            f"w.source_alarm_id, w.created_by_login, w.created_at, eu.login, w.ended_early_at, {WIN_STATE}")
+            f"w.source_alarm_id, w.created_by_login, w.created_at, eu.login, w.ended_early_at, {WIN_STATE}, "
+            f"s.agent_id, {_masked_sql('w.created_by', 'w.created_by_login')}, {_masked_sql('w.ended_by', 'eu.login')}")
 WIN_STATES = {"active": f"{WIN_STATE} = 'active'", "upcoming": f"{WIN_STATE} = 'upcoming'", "ended": f"{WIN_STATE} = 'ended'"}
 WIN_KEYS = (listing.SortKey("w.starts_at", True, "time"), listing.SortKey("w.id", True, "int"))
 
 
-def _win_json(r, sc_w: authz.AdminScope | None) -> dict:
+def _win_json(r, sc_w: authz.AdminScope | None, sc_r: authz.AdminScope | None) -> dict:
+    """sc_w = 维护窗口写范围（can_write）；sc_r = 读范围（判客户侧：客户侧看平台账号建的 / 结束的窗口，登录名遮成「刻度云平台运维」）。"""
+    cust = _customer(sc_r, r[16])
     return {"id": r[0], "station_id": r[1], "station_code": r[2], "station_name": r[3], "device_id": r[4], "device_code": r[5],
             "starts_at": _iso(r[6]), "ends_at": _iso(r[7]), "planned_ends_at": _iso(r[8]), "reason": r[9], "source_alarm_id": r[10],
-            "created_by_login": r[11], "created_at": _iso(r[12]), "ended_by_login": r[13], "ended_early_at": _iso(r[14]),
+            "created_by_login": PLATFORM_ACTOR_LABEL if cust and r[17] else r[11], "created_at": _iso(r[12]),
+            "ended_by_login": PLATFORM_ACTOR_LABEL if cust and r[18] else r[13], "ended_early_at": _iso(r[14]),
             "state": r[15], "can_write": bool(sc_w and sc_w.sees_station(r[1]))}
 
 
@@ -596,7 +682,7 @@ def maintenance_windows(request: Request,
             conds.append("w.station_id = %(f_sid)s")
         page = listing.fetch_page(c, cols=WIN_COLS, from_sql=WIN_FROM, conds=conds, args=args, keys=WIN_KEYS, params=params)
         sc_w = P.admin_scope("maintenance", write=True)
-    page["items"] = [_win_json(r, sc_w) for r in page["items"]]
+    page["items"] = [_win_json(r, sc_w, sc) for r in page["items"]]
     return page
 
 
@@ -609,7 +695,7 @@ def _win_row(c, wid: int):
                                    "开始早于现在 5 分钟以上、原因为空、设备不属于该项目、站与告警不一致")),
              openapi_extra=_doc("maintenance", True))
 def maintenance_create(body: MaintWindowBody, request: Request):
-    """新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不通知、不计入统计；到期自动恢复。没有永久窗口：
+    """新建维护窗口（项目级或设备级）。窗口内的告警照常记录，标 suppressed，不计入统计，也不进未处理数；到期自动恢复。没有永久窗口：
     时长上限按本人在该项目上的最高角色——平台管理员 30 天，代理商 / 租户管理员、管理员 7 天，运维员 24 小时。
     带 alarm_id = 从告警上快捷屏蔽，站和设备取自该告警（已在触发的这条不改 suppressed，列表里 in_maintenance 变 true）；
     该告警没有设备（device_id 为空，如站级告警）时建出的是整个项目的窗口，会屏蔽该项目所有设备的告警。
@@ -662,7 +748,7 @@ def maintenance_create(body: MaintWindowBody, request: Request):
               {"device_id": dev, "starts_at": starts.isoformat(), "ends_at": ends.isoformat(), "reason": body.reason,
                **({"alarm_id": body.alarm_id} if body.alarm_id is not None else {})}, station_id=sid)
         r = _win_row(c, wid)
-    return _win_json(r, sc)
+    return _win_json(r, sc, P.admin_scope("maintenance"))
 
 
 @router.post("/api/admin/maintenance-windows/{window_id}/end", tags=[T.ALARM_ADMIN], response_model=MaintWindowOut, summary="提前结束维护窗口",
@@ -690,6 +776,6 @@ def maintenance_end(window_id: Annotated[int, Path(description="维护窗口 id"
               {"cancelled": bool(w[1]), "unsuppressed": n}, station_id=w[0])
         r = _win_row(c, window_id)
     _drop_diag_cache()
-    return _win_json(r, sc)
+    return _win_json(r, sc, P.admin_scope("maintenance"))
 
 

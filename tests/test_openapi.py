@@ -123,9 +123,9 @@ def missing_items(op: dict, spec: dict) -> list[str]:
 
 
 # 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
-# 字典类接口（不分页，§3.7），以及单个对象下有上限的小集合（如一个项目上的指派候选人），登记在这里。P2 起各段改造的接口按此执行。
+# 字典类接口（不分页，§3.7），以及只属于单个对象、一次取全的集合（如一个项目上的指派候选人），登记在这里。P2 起各段改造的接口按此执行。
 PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list", "station_types_list",   # 字典类（规范 §3.7）：不分页
-                               "admin_alarm_assignees"})   # 指派候选人：只含一个项目上的账号，下拉框一次取全（二期第 17 段 PR-F）
+                               "admin_alarm_assignees"})   # 指派候选人：一个项目上的账号，不分页一次取全；数量没有硬上限（每项目 50 条配额只管直接挂在项目上的授权，整租户 / 组织节点 / 代理商 / 平台的授权不受它限制）
 
 
 def pagination_missing(op: dict, spec: dict) -> bool:

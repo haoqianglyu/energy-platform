@@ -18,6 +18,7 @@ H, D = 3600, 86400
 ITEM_KEYS = {"id", "station_id", "station_name", "rule", "rule_name", "subject", "severity", "title", "desc", "value", "threshold",
              "started_at", "ended_at", "active", "duration_s", "acked", "acked_at", "acked_by", "rule_text", "can_ack"}
 ADMIN_KEYS = ITEM_KEYS | {"station_code", "agent_id", "closed", "closed_at", "closed_by", "close_reason", "close_note", "assignee",
+                          "assignee_lost",   # 二期第 18 段 PR-G 新增字段
                           "device_id", "suppressed", "in_maintenance", "repeat_count", "prev_alarm_id", "source", "can_write"}
 # 越权矩阵的 7 列：6 个角色 + AI 巡检账号；另加只读演示账号 demo-admin（租户管理员）
 COLS = ("pa", "ag", "ta", "sm", "op", "vw", "ai")

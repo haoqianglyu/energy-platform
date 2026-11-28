@@ -62,7 +62,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "config_seq_stale": (409, "下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收）", "刷新后下发最新版本，或先提交新版本"),
     "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单", "按 detail 修正草稿"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),
-    "invalid_assignee": (422, "负责人账号已停用，或在该项目上没有运维员及以上角色", "换一个负责人"),
+    "invalid_assignee": (422, "负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人）", "从候选人列表里选"),
     "window_too_long": (422, "维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数", "缩短窗口，或请权限更高的人开"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),

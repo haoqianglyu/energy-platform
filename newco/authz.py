@@ -273,6 +273,15 @@ def station_users(c, station_id: int) -> dict[int, frozenset[str]]:
     return {uid: frozenset(roles) for uid, roles in c.execute(STATION_USERS_SQL, {"s": station_id}).fetchall()}
 
 
+def platform_account_sql(u: str) -> str:
+    """「是不是平台账号」的 SQL 布尔表达式（告警中心对客户侧把平台账号显示成「刻度云平台运维」，二期第 18 段 PR-G）。u = 账号 id 的 SQL 表达式。
+    平台账号 = 持有 platform_admin 授权，或平台侧账号（tenant_id 为空）且没有 agent_admin 授权。不看授权是否过期：授权被撤掉的前平台管理员
+    仍算（宁可多遮）。u 为 NULL 时为 false（对不上账号的历史登录名由调用方另判）。"""
+    return (f"(EXISTS (SELECT 1 FROM user_scopes px WHERE px.user_id = {u} AND px.role = 'platform_admin') "
+            f"OR EXISTS (SELECT 1 FROM users pu WHERE pu.id = {u} AND pu.tenant_id IS NULL AND NOT EXISTS "
+            f"(SELECT 1 FROM user_scopes py WHERE py.user_id = {u} AND py.role = 'agent_admin')))")
+
+
 def principal(c, request) -> Principal:
     """当前请求的 Principal（同一请求内只查一次，缓存在 request.state）。"""
     p = getattr(request.state, "principal", None)
