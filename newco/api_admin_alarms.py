@@ -1,7 +1,8 @@
 """告警中心与维护窗口接口（设备与告警管理计划 §5.3 / §5.6 / §5.8 / §6.2，二期第 16 段 PR-B）。无迁移，库结构见 99zc。
 
 GET  /api/admin/alarms                              跨项目告警列表（游标分页）
-GET  /api/admin/alarms/{id}                         详情：全部字段 + 时间线 events + 覆盖它的生效窗口 + prev / next 链
+GET  /api/admin/alarms/{id}                         详情：全部字段 + 时间线 events（最新 500 条）+ 覆盖它的生效窗口 + prev / next 链
+GET  /api/admin/alarm-counts                        未处理告警计数（顶栏、列表页签；二期第 17 段 PR-E）
 POST /api/admin/alarms/{id}/ack                     确认（同看板确认，走能力表）
 POST /api/admin/alarms/{id}/assign                  指派 / 取消指派
 POST /api/admin/alarms/{id}/notes                   追加备注（不能改、不能删）
@@ -184,12 +185,22 @@ class AlarmLink(BaseModel):
 
 class AlarmDetail(AlarmItem):
     model_config = ConfigDict(json_schema_extra={"examples": [{
-        **_EX_ALARM, "events": [AlarmEventOut.model_config["json_schema_extra"]["examples"][0]], "windows": [],
+        **_EX_ALARM, "events": [AlarmEventOut.model_config["json_schema_extra"]["examples"][0]], "events_truncated": False, "windows": [],
         "prev": None, "next": None}]})
-    events: list[AlarmEventOut] = _F(f"时间线，按时间正序，最多 {EVENTS_MAX} 条")
+    events: list[AlarmEventOut] = _F(f"时间线：最新的 {EVENTS_MAX} 条，按时间正序")
+    events_truncated: bool = _F(f"true = 事件超过 {EVENTS_MAX} 条，更早的没有返回")
     windows: list[MaintWindowOut] = _F("当前覆盖这条告警的生效窗口")
     prev: AlarmLink | None = _F("上一条（prev_alarm_id）")
     next: AlarmLink | None = _F("下一条（prev_alarm_id 指向本条的最新一条）")
+
+
+class AlarmCounts(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"open": 7, "active": 3, "unacked": 4, "critical": 1, "mine": 2}]})
+    open: int = _F("未处理：未关闭、且不是在维护窗口内触发的（= 列表 closed=0&suppressed=0 的 total；列表 total 在 10000 处封顶，这里是精确值）。顶栏显示这个数")
+    active: int = _F("open 里仍在触发的（再加 cond=active）")
+    unacked: int = _F("open 里未确认的（再加 acked=0）")
+    critical: int = _F("open 里严重级的（再加 severity=critical）")
+    mine: int = _F("open 里负责人是本人的（再加 assignee_id=me）")
 
 
 class AckOut(BaseModel):
@@ -367,6 +378,27 @@ def admin_alarms(request: Request,
     return page
 
 
+@router.get("/api/admin/alarm-counts", tags=[T.ALARM_ADMIN], response_model=AlarmCounts, summary="未处理告警计数",
+            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "没有告警中心的读能力（含没有有效授权）"}},
+            openapi_extra=_doc("alarms"))
+def admin_alarm_counts(request: Request):
+    """管理平台顶栏和告警中心页签用的计数，只数本人告警中心可见范围内的项目（平台管理员不过滤）。
+    open = 未关闭且不是维护窗口内触发的；其余四个都是 open 的子集。每个数都等于列表带对应筛选、with_total=1 的 total（列表 total 在 10000 处封顶、total_capped=true；计数不封顶）。
+    路径不放在 /api/admin/alarms/ 下，免得和 /api/admin/alarms/{id} 靠路由登记顺序区分。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("alarms")
+        args: dict = {"me": P.user["id"]}
+        where = "a.closed_at IS NULL AND NOT a.suppressed"
+        if sc.station_ids is not None:
+            args["ids"] = list(sc.station_ids)
+            where += " AND a.station_id = ANY(%(ids)s)"
+        r = c.execute("SELECT count(*), count(*) FILTER (WHERE a.ended_at IS NULL), count(*) FILTER (WHERE a.acked_at IS NULL), "
+                      "count(*) FILTER (WHERE a.severity = 'critical'), count(*) FILTER (WHERE a.assignee_id = %(me)s) "
+                      f"FROM alarm a WHERE {where}", args).fetchone()
+    return dict(zip(("open", "active", "unacked", "critical", "mine"), r))
+
+
 def _link(r) -> dict | None:
     return {"id": r[0], "started_at": _iso(r[1]), "ended_at": _iso(r[2]), "close_reason": r[3]} if r else None
 
@@ -374,7 +406,8 @@ def _link(r) -> dict | None:
 @router.get("/api/admin/alarms/{alarm_id}", tags=[T.ALARM_ADMIN], response_model=AlarmDetail, summary="告警详情与时间线",
             responses=_errs(), openapi_extra=_doc("alarms"))
 def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], request: Request):
-    """告警全部字段 + 时间线（触发、恢复、重开、确认、指派、备注、关闭、屏蔽，按时间正序，最多 500 条）+ 当前覆盖它的生效维护窗口
+    """告警全部字段 + 时间线（触发、恢复、重开、确认、指派、备注、关闭、屏蔽；取最新 500 条，按时间正序，超出时 events_truncated = true）
+    + 当前覆盖它的生效维护窗口
     + 前后链（prev = 它的 prev_alarm_id；next = 以它为 prev 的最新一条）。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
@@ -385,8 +418,9 @@ def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], 
             raise ApiError(s, f"alarm {alarm_id} not found or not in your scope", "not_found" if s == 404 else "out_of_scope")
         if not sc.sees_station(r[1]):
             raise ApiError(403, f"alarm {alarm_id} not found or not in your scope", "out_of_scope")
+        # 取最新的 EVENTS_MAX 条（多取 1 条判断是否截断），再翻成正序
         ev = c.execute("SELECT id, at, kind, actor_id, actor_login, detail FROM alarm_event WHERE alarm_id = %s "
-                       "ORDER BY at, id LIMIT %s", (alarm_id, EVENTS_MAX)).fetchall()
+                       "ORDER BY at DESC, id DESC LIMIT %s", (alarm_id, EVENTS_MAX + 1)).fetchall()
         wins = c.execute(f"SELECT {WIN_COLS} FROM {WIN_FROM} WHERE w.station_id = %s AND (w.device_id IS NULL OR w.device_id = %s) "
                          "AND w.starts_at <= now() AND now() < w.ends_at ORDER BY w.ends_at DESC, w.id DESC",
                          (r[1], r[26])).fetchall()
@@ -396,7 +430,8 @@ def admin_alarm_detail(alarm_id: Annotated[int, Path(description="告警 id")], 
                         (alarm_id,)).fetchone()
         sc_mw = P.admin_scope("maintenance", write=True)
     item = _items([r], P)[0]
-    return {**item, "events": [_event_json(e) for e in ev], "windows": [_win_json(w, sc_mw) for w in wins],
+    return {**item, "events": [_event_json(e) for e in reversed(ev[:EVENTS_MAX])], "events_truncated": len(ev) > EVENTS_MAX,
+            "windows": [_win_json(w, sc_mw) for w in wins],
             "prev": _link(prev), "next": _link(nxt)}
 
 

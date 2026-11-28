@@ -400,6 +400,53 @@
         "title": "AlarmCloseBody",
         "type": "object"
       },
+      "AlarmCounts": {
+        "examples": [
+          {
+            "active": 3,
+            "critical": 1,
+            "mine": 2,
+            "open": 7,
+            "unacked": 4
+          }
+        ],
+        "properties": {
+          "active": {
+            "description": "open 里仍在触发的（再加 cond=active）",
+            "title": "Active",
+            "type": "integer"
+          },
+          "critical": {
+            "description": "open 里严重级的（再加 severity=critical）",
+            "title": "Critical",
+            "type": "integer"
+          },
+          "mine": {
+            "description": "open 里负责人是本人的（再加 assignee_id=me）",
+            "title": "Mine",
+            "type": "integer"
+          },
+          "open": {
+            "description": "未处理：未关闭、且不是在维护窗口内触发的（= 列表 closed=0&suppressed=0 的 total；列表 total 在 10000 处封顶，这里是精确值）。顶栏显示这个数",
+            "title": "Open",
+            "type": "integer"
+          },
+          "unacked": {
+            "description": "open 里未确认的（再加 acked=0）",
+            "title": "Unacked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "active",
+          "unacked",
+          "critical",
+          "mine"
+        ],
+        "title": "AlarmCounts",
+        "type": "object"
+      },
       "AlarmDetail": {
         "examples": [
           {
@@ -440,6 +487,7 @@
                 "kind": "note"
               }
             ],
+            "events_truncated": false,
             "id": "1024",
             "in_maintenance": false,
             "repeat_count": 0,
@@ -625,12 +673,17 @@
             "title": "Ended At"
           },
           "events": {
-            "description": "时间线，按时间正序，最多 500 条",
+            "description": "时间线：最新的 500 条，按时间正序",
             "items": {
               "$ref": "#/components/schemas/AlarmEventOut"
             },
             "title": "Events",
             "type": "array"
+          },
+          "events_truncated": {
+            "description": "true = 事件超过 500 条，更早的没有返回",
+            "title": "Events Truncated",
+            "type": "boolean"
           },
           "id": {
             "description": "告警 id（字符串，同看板）",
@@ -827,6 +880,7 @@
           "source",
           "can_write",
           "events",
+          "events_truncated",
           "windows",
           "prev",
           "next"
@@ -8578,6 +8632,49 @@
         ]
       }
     },
+    "/api/admin/alarm-counts": {
+      "get": {
+        "description": "管理平台顶栏和告警中心页签用的计数，只数本人告警中心可见范围内的项目（平台管理员不过滤）。\nopen = 未关闭且不是维护窗口内触发的；其余四个都是 open 的子集。每个数都等于列表带对应筛选、with_total=1 的 total（列表 total 在 10000 处封顶、total_capped=true；计数不封顶）。\n路径不放在 /api/admin/alarms/ 下，免得和 /api/admin/alarms/{id} 靠路由登记顺序区分。",
+        "operationId": "admin_alarm_counts",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有告警中心的读能力（含没有有效授权）"
+          }
+        },
+        "summary": "未处理告警计数",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/alarms": {
       "get": {
         "description": "跨项目告警列表，游标分页（同看板 /api/alarms、操作日志）。范围按角色：平台全部、代理商本代理商、租户管理员本租户、其余本项目。\n每行在看板字段之外带处置状态、负责人、屏蔽和维护窗口标记、重复次数、上一条，以及本人能否处置（can_write）。",
@@ -8986,7 +9083,7 @@
     },
     "/api/admin/alarms/{alarm_id}": {
       "get": {
-        "description": "告警全部字段 + 时间线（触发、恢复、重开、确认、指派、备注、关闭、屏蔽，按时间正序，最多 500 条）+ 当前覆盖它的生效维护窗口\n+ 前后链（prev = 它的 prev_alarm_id；next = 以它为 prev 的最新一条）。",
+        "description": "告警全部字段 + 时间线（触发、恢复、重开、确认、指派、备注、关闭、屏蔽；取最新 500 条，按时间正序，超出时 events_truncated = true）\n+ 当前覆盖它的生效维护窗口\n+ 前后链（prev = 它的 prev_alarm_id；next = 以它为 prev 的最新一条）。",
         "operationId": "admin_alarm_detail",
         "parameters": [
           {

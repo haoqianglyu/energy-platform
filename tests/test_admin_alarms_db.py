@@ -1,5 +1,6 @@
 """二期第 16 段 PR-B：告警中心与维护窗口接口（newco/api_admin_alarms.py）的数据库测试，以 newco_api 库账号经真实中间件跑。
-没设 TEST_DB_DSN 时跳过（CI python-tests 有临时库）。编号对应方案 §6 PR-B 的验收 1–11（12 = test_admin_caps / test_openapi）。
+没设 TEST_DB_DSN 时跳过（CI python-tests 有临时库）。编号对应方案 §6 PR-B 的验收 1–11（12 = test_admin_caps / test_openapi）；
+test_12–test_15 是第 17 段 PR-E（告警计数接口、时间线取最新 500 条，s17-rescope §1.1 验收 1–4；验收 5 = test_openapi / test_admin_caps）。
 
 写的东西都带 zz-s16b 前缀（账号、告警规则 zz_s16b*、窗口原因、租户 / 站），每个用例结束 clean() 收拾；审计只追加，留在临时库。
 「项目甲」= st-lab-01（无锡示例代理商，agent_demo 管），「项目乙」= st-demo-01（直营）。"""
@@ -7,6 +8,7 @@ import os
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 DSN = os.environ.get("TEST_DB_DSN")
 P = "zz_s16b"
@@ -21,8 +23,10 @@ ADMIN_KEYS = ITEM_KEYS | {"station_code", "agent_id", "closed", "closed_at", "cl
 COLS = ("pa", "ag", "ta", "sm", "op", "vw", "ai")
 LOGIN = {"pa": "platform-admin", "ag": "agent_demo", "ta": "zz-s16b-ta", "sm": "zz-s16b-sm", "op": "zz-s16b-op",
          "vw": "zz-s16b-vw", "ai": "ai-agent", "ro": "demo-admin", "op2": "zz-s16b-op2", "mix": "zz-s16b-mix",
-         "dis": "zz-s16b-dis", "ta2": "zz-s16b-ta2"}
+         "dis": "zz-s16b-dis", "ta2": "zz-s16b-ta2", "exp": "zz-s16b-exp"}
 WRITERS = ("pa", "ag", "ta", "sm", "op")
+SEVERITIES = ("critical", "warning", "info")
+BJ = ZoneInfo("Asia/Shanghai")
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -65,6 +69,9 @@ class AdminAlarmsDbTest(unittest.TestCase):
         user("vw", [("viewer", cls.SA)])
         user("mix", [("operator", cls.SA), ("site_manager", cls.SA)])
         user("dis", [("operator", cls.SA)], status="disabled")
+        user("exp", [("operator", cls.SA)])   # 唯一的授权已过期 = 没有有效授权
+        su.execute("UPDATE user_scopes SET expires_at = now() - interval '1 minute' WHERE user_id = "
+                   "(SELECT id FROM users WHERE login = %s)", (LOGIN["exp"],))
         cls.uid = {k: su.execute("SELECT id FROM users WHERE login = %s", (v,)).fetchone()[0] for k, v in LOGIN.items()}
         cls.tokens = {}
         for k in LOGIN:
@@ -662,6 +669,147 @@ class AdminAlarmsDbTest(unittest.TestCase):
         self.assertEqual({k for x in r.json()["items"] for k in x}, ITEM_KEYS)
         r = self.req("op", "GET", f"/api/alarms/{a1}")
         self.assertEqual(set(r.json()), ITEM_KEYS | {"window", "series", "points"})
+
+    # ---------- 第 17 段 PR-E：告警计数 ----------
+    COUNT_FILTERS = {"open": {}, "active": {"cond": "active"}, "unacked": {"acked": "0"}, "critical": {"severity": "critical"},
+                     "mine": {"assignee_id": "me"}}
+
+    def counts(self, who):
+        r = self.req(who, "GET", "/api/admin/alarm-counts")
+        self.assertEqual(r.status_code, 200, (who, r.text))
+        self.assertEqual(set(r.json()), set(self.COUNT_FILTERS))
+        return r.json()
+
+    def list_totals(self, who):
+        out = {}
+        for k, extra in self.COUNT_FILTERS.items():
+            r = self.req(who, "GET", "/api/admin/alarms", params={"closed": "0", "suppressed": "0", "with_total": 1, "page_size": 1, **extra})
+            self.assertEqual(r.status_code, 200, (who, k, r.text))
+            self.assertFalse(r.json()["total_capped"])
+            out[k] = r.json()["total"]
+        return out
+
+    def test_12_counts_same_as_list(self):
+        """验收 1、2：五个数 = 列表带对应筛选的 total；各账号只数到自己可见的站（按 zz 告警的增量逐个算）。"""
+        su = self.su
+        vis = {"pa": {self.SA, self.SB, self.ST2}, "ta": {self.SA, self.SB}, "ro": {self.SA, self.SB}, "ag": {self.SA},
+               "sm": {self.SA}, "op": {self.SA}, "vw": {self.SA}, "ai": {self.SA}, "mix": {self.SA}, "op2": {self.SB},
+               "ta2": {self.ST2}}
+        base = {who: self.counts(who) for who in vis}
+        stations = (self.SA, self.SB, self.ST2)
+        assignees = (None, self.uid["op"], self.uid["sm"], self.uid["pa"], self.uid["op2"])
+        rows, i = [], 0
+        for active, closed in ((True, False), (False, False), (False, True)):
+            for acked in (False, True):
+                for supp in (False, True):
+                    for sev in SEVERITIES:
+                        for asg in assignees:
+                            st = stations[i % 3]
+                            aid = self.ins(station=st, subj=f"c{i}", sev=sev, ended=None if active else "now() - interval '5 minutes'")
+                            su.execute("UPDATE alarm SET acked_at = CASE WHEN %s THEN now() END, suppressed = %s, assignee_id = %s, "
+                                       "closed_at = CASE WHEN %s THEN ended_at END, close_reason = CASE WHEN %s THEN 'fixed' END "
+                                       "WHERE id = %s", (acked, supp, asg, closed, closed, aid))
+                            rows.append((st, active, closed, acked, supp, sev, asg))
+                            i += 1
+        self.assertEqual(len(rows), 180)
+        fails = []
+        for who, sts in vis.items():
+            me = self.uid[who]
+            mine = [r for r in rows if r[0] in sts and not r[2] and not r[4]]
+            want = {"open": len(mine), "active": sum(r[1] for r in mine), "unacked": sum(not r[3] for r in mine),
+                    "critical": sum(r[5] == "critical" for r in mine), "mine": sum(r[6] == me for r in mine)}
+            got = self.counts(who)
+            delta = {k: got[k] - base[who][k] for k in got}
+            if delta != want:
+                fails.append(f"{who} delta {delta} != {want}")
+            totals = self.list_totals(who)
+            if got != totals:
+                fails.append(f"{who} counts {got} != list totals {totals}")
+        self.assertEqual(fails, [])
+        # 明确的非零检查：数据真的覆盖到了每个数
+        d = {k: self.counts("pa")[k] - base["pa"][k] for k in self.COUNT_FILTERS}
+        self.assertEqual(d, {"open": 60, "active": 30, "unacked": 30, "critical": 20, "mine": 12})
+        self.assertGreater(self.counts("op")["mine"] - base["op"]["mine"], 0)
+
+    def test_12b_counts_asymmetric(self):
+        """active / unacked 各自钉住：open 里 触发中 2 条、已恢复 1 条；未确认 1 条、已确认 2 条（Opus 第 1 轮必须修 1）。"""
+        b = self.counts("op")
+        self.ins(subj="y1")                                                                          # 触发中、未确认
+        self.su.execute("UPDATE alarm SET acked_at = now() WHERE id = %s", (self.ins(subj="y2"),))   # 触发中、已确认
+        self.su.execute("UPDATE alarm SET acked_at = now() WHERE id = %s",
+                        (self.ins(subj="y3", ended="now() - interval '5 minutes'"),))                 # 已恢复、已确认
+        got = self.counts("op")
+        self.assertEqual({k: got[k] - b[k] for k in got}, {"open": 3, "active": 2, "unacked": 1, "critical": 0, "mine": 0})
+        self.assertEqual(got, self.list_totals("op"))
+
+    def test_13_counts_scope_and_auth(self):
+        """验收 2：运维员甲看不到项目乙的告警进数；没有有效授权 403；未登录 401。"""
+        before = {who: self.counts(who) for who in ("op", "op2", "ag", "ta", "ta2", "pa")}
+        self.ins(station=self.SB, subj="s1", sev="critical")
+        after = {who: self.counts(who) for who in before}
+        for who in ("op", "ag", "ta2"):
+            self.assertEqual(after[who], before[who], who)
+        for who in ("op2", "ta", "pa"):
+            self.assertEqual((after[who]["open"] - before[who]["open"], after[who]["critical"] - before[who]["critical"]), (1, 1), who)
+        r = self.req("exp", "GET", "/api/admin/alarm-counts")
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"), r.text)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.get("/api/admin/alarm-counts").status_code, 401)
+
+    def test_14_counts_follow_lifecycle(self):
+        """验收 3：关闭已恢复的 → open -1；开维护窗口后新触发的 → open 不变；指派给本人 → mine +1，取消 → -1。"""
+        bid = self.ins(subj="l3")
+        c2, s2 = self.counts("op"), self.counts("sm")
+        self.assertEqual(self.req("op", "POST", f"/api/admin/alarms/{bid}/assign", json={"assignee_id": self.uid["op"]}).status_code, 200)
+        self.assertEqual(self.counts("op"), {**c2, "mine": c2["mine"] + 1})
+        self.assertEqual(self.counts("sm"), s2)   # 同站的其他人：只有 mine 跟本人走，这里不变
+        self.assertEqual(self.req("op", "POST", f"/api/admin/alarms/{bid}/assign", json={"assignee_id": None}).status_code, 200)
+        self.assertEqual(self.counts("op"), c2)
+        aid = self.ins(subj="l1", ended="now() - interval '5 minutes'")
+        c0 = self.counts("op")
+        r = self.req("op", "POST", f"/api/admin/alarms/{aid}/close", json={"reason": "fixed"})
+        self.assertEqual(r.status_code, 200, r.text)
+        c1 = self.counts("op")
+        self.assertEqual(c1["open"], c0["open"] - 1)
+        self.assertEqual(self.win("op", hours=1, start_in_s=-1).status_code, 201)
+        self.fire(P + "_l2")
+        new = self.su.execute("SELECT id, suppressed FROM alarm WHERE rule = %s", (P + "_l2",)).fetchone()
+        self.assertTrue(new[1])
+        self.assertEqual(self.counts("op"), c1)
+        self.assertEqual(self.counts("pa")["open"], self.list_totals("pa")["open"])
+
+    # ---------- 第 17 段 PR-E：时间线取最新 500 条 ----------
+    def test_15_timeline_latest_500(self):
+        su = self.su
+        aid = self.ins(subj="t1")
+        # 600 条备注；每两条同一时刻（按 id 定序）
+        su.execute("INSERT INTO alarm_event (alarm_id, station_id, at, kind, detail) "
+                   "SELECT %s, %s, now() + (g / 2) * interval '1 second', 'note', jsonb_build_object('text', 'n' || g) "
+                   "FROM generate_series(1, 600) g", (aid, self.SA))
+        all_ids = [r[0] for r in su.execute("SELECT id FROM alarm_event WHERE alarm_id = %s ORDER BY at, id", (aid,)).fetchall()]
+        self.assertGreater(len(all_ids), 600)
+        d = self.req("vw", "GET", f"/api/admin/alarms/{aid}").json()
+        self.assertEqual([e["id"] for e in d["events"]], all_ids[-500:])
+        self.assertTrue(d["events_truncated"])
+        self.assertEqual(d["events"][-1]["detail"], {"text": "n600"})
+        # 不到 500 条：内容和旧写法（正序取前 500）逐条相同
+        bid = self.ins(subj="t2")
+        self.req("op", "POST", f"/api/admin/alarms/{bid}/notes", json={"text": "a"})
+        self.req("op", "POST", f"/api/admin/alarms/{bid}/ack")
+        old = su.execute("SELECT id, at, kind, actor_id, actor_login, detail FROM alarm_event WHERE alarm_id = %s "
+                         "ORDER BY at, id LIMIT 500", (bid,)).fetchall()
+        d = self.req("vw", "GET", f"/api/admin/alarms/{bid}").json()
+        self.assertFalse(d["events_truncated"])
+        self.assertEqual(d["events"], [{"id": r[0], "at": r[1].astimezone(BJ).isoformat(timespec="seconds"), "kind": r[2],
+                                        "actor_id": r[3], "actor_login": r[4], "detail": r[5] or {}} for r in old])
+        self.assertEqual([e["kind"] for e in d["events"]], ["triggered", "note", "acked"])
+        # 恰好 500 条：不截断
+        cid = self.ins(subj="t3")
+        n = su.execute("SELECT count(*) FROM alarm_event WHERE alarm_id = %s", (cid,)).fetchone()[0]
+        su.execute("INSERT INTO alarm_event (alarm_id, station_id, kind, detail) SELECT %s, %s, 'note', '{}' FROM generate_series(1, %s)",
+                   (cid, self.SA, 500 - n))
+        d = self.req("vw", "GET", f"/api/admin/alarms/{cid}").json()
+        self.assertEqual((len(d["events"]), d["events_truncated"]), (500, False))
 
 
 if __name__ == "__main__":
