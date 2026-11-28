@@ -20,3 +20,8 @@ export async function loadAlarmCounts() {
   }
 }
 export const refreshAlarmCounts = () => loadAlarmCounts().catch(() => {})
+
+/** 本人写成功的次数（PR-J）：告警中心列表页 watch 它刷新当前页。放在模块里而不是靠组件 emit，
+ *  这样写请求还没回来时用户换了条、关了抽屉（发起写的组件已卸载），列表和顶栏照样刷新 */
+export const alarmWrites = ref(0)
+export function alarmWritten() { alarmWrites.value++; return refreshAlarmCounts() }

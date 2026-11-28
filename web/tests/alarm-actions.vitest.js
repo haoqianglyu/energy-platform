@@ -105,6 +105,36 @@ describe('1：确认', () => {
     expect(n('alarms')).toBe(0)
   })
 
+  test('自审建议 1：确认请求还没回来就关了抽屉（操作区已卸载），回来后照样刷新列表当前页和顶栏', async () => {
+    let done
+    api.ackAlarm = vi.fn((id) => new Promise((ok) => { done = () => { Object.assign(DB[id], { acked: true }); ok({ id, acked: true, acked_at: T(12) }) } }))
+    const { q } = await setup('/alarms?tab=unacked&open=3')
+    $('[data-testid=act-ack]').click(); await settle()
+    $('[data-testid=drawer-close]').click(); await settle()
+    expect(q().open).toBeUndefined()
+    expect($('[data-testid=alarm-actions]')).toBeNull()
+    const [d0, l0, c0] = [n('alarm'), n('alarms'), n('alarmCounts')]
+    done(); await settle()
+    expect(n('alarms')).toBe(l0 + 1)
+    expect(n('alarmCounts')).toBe(c0 + 1)
+    expect(n('alarm')).toBe(d0)   // 抽屉关了，不再重取详情
+  })
+
+  test('自审建议 1：备注请求还没回来就换到列表里另一条，回来后照样刷新；正文是新的那条', async () => {
+    let done
+    api.noteAlarm = vi.fn(() => new Promise((ok) => { done = () => ok({ id: 99, at: T(12), kind: 'note', actor_id: 1, actor_login: 'admin', detail: { text: 'x' } }) }))
+    const { w, q } = await setup('/alarms?tab=all&open=3')
+    await type('[data-testid=note-text]', '已通知厂家')
+    await click('[data-testid=note-save]')
+    await w.get('[data-testid=alarm-row-5]').trigger('click'); await settle()
+    expect(q().open).toBe('5')
+    const [l0, c0] = [n('alarms'), n('alarmCounts')]
+    done(); await settle()
+    expect(n('alarms')).toBe(l0 + 1)
+    expect(n('alarmCounts')).toBe(c0 + 1)
+    expect($('[data-testid=drawer-title]').textContent).toBe('告警 5')
+  })
+
   test('确认失败：不重取、不刷新，按钮还在', async () => {
     api.ackAlarm = vi.fn(async () => { throw new ApiError(500, 'boom') })
     await setup('/alarms/3')
@@ -163,6 +193,23 @@ describe('2：指派', () => {
     expect(shown('[data-testid=assign-dialog]')).toBe(true)
     expect($('[data-testid=assign-save]').disabled).toBe(true)   // 选择清空，要重新选
     expect(n('alarm')).toBe(d0); expect(n('alarmCounts')).toBe(c0)
+  })
+
+  test('自审建议 2：候选人取失败时，已有负责人的仍能「取消指派」；没有负责人的下拉不可用', async () => {
+    api.alarmAssignees = vi.fn(async () => { throw new ApiError(500, 'boom') })
+    await setup('/alarms/5')
+    await click('[data-testid=act-assign]')
+    expect($('[data-testid=assign-load-error]')).not.toBeNull()
+    await pick('none')
+    await click('[data-testid=assign-save]')
+    expect(api.assignAlarm).toHaveBeenCalledWith('5', null)
+  })
+
+  test('自审建议 2：候选人取失败、没有负责人时下拉不可用', async () => {
+    api.alarmAssignees = vi.fn(async () => { throw new ApiError(500, 'boom') })
+    await setup('/alarms/3')
+    await click('[data-testid=act-assign]')
+    expect($('[data-testid=assign-to]').disabled).toBe(true)
   })
 
   test('409 alarm_closed（别人先关了）：关弹窗、重取详情', async () => {

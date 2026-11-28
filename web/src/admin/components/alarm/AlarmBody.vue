@@ -3,15 +3,16 @@
 // 取 GET /api/admin/alarms/{id}：概要、三个状态（条件 / 确认 / 处置）、负责人、覆盖它的生效窗口、上一条 / 下一条、看板曲线外链、时间线。
 // 后端遮过的人（「刻度云平台运维」、id 为 null）原样显示。
 // 处置（PR-J，§1.5）：操作区 AlarmActions 和备注框 AlarmNote 只在 d.can_write 为真时渲染（巡查员、AI 巡检、只读账号没有这一块，也没有置灰的按钮）。
-// 每次写成功：提示一句、重取详情（不清空正文）、emit changed（页面刷新列表当前页）、refreshAlarmCounts()（顶栏的数）。
-import { ref, watch } from 'vue'
+// 每次写成功：提示一句、alarmWritten()（顶栏的数 + 列表页刷新当前页）、重取详情（不清空正文）。子组件用回调 prop 而不是 emit：
+// 写请求还没回来时换了条或关了抽屉（子组件已卸载，emit 会被丢掉），提示和刷新照样做。
+import { ref, watch, onUnmounted } from 'vue'
 import { toast } from 'vue-sonner'
 import { ChevronLeft, ChevronRight, ExternalLink } from '@lucide/vue'
 import { Skeleton } from '@/components/ui/skeleton'
 import AlarmTimeline from './AlarmTimeline.vue'
 import AlarmActions from './AlarmActions.vue'
 import AlarmNote from './AlarmNote.vue'
-import { refreshAlarmCounts } from '../../alarmCounts.js'
+import { alarmWritten } from '../../alarmCounts.js'
 import { api, errText } from '../../api.js'
 import { stamp } from '../../ledger.js'
 import { dashboardUrl } from '../../links.js'
@@ -19,7 +20,7 @@ import { SEVERITY, dur, personName, disposition, dashboardAlarmQuery } from '../
 
 // listTo：403 / 404 时「回告警中心」的去处；抽屉里传 null（抽屉自己有关闭，不跳走、不丢列表的筛选）
 const props = defineProps({ id: { type: String, required: true }, listTo: { type: [String, Object], default: '/alarms' } })
-const emit = defineEmits(['loaded', 'goto', 'changed'])
+const emit = defineEmits(['loaded', 'goto'])
 const d = ref(null), err = ref(null)
 let seq = 0
 // 只认最后一次请求：换条（前后链、地址变了）或写后重取时，晚到的旧响应不覆盖。soft = 写后重取，正文不先清空
@@ -32,8 +33,11 @@ async function load(soft = false) {
   }
 }
 watch(() => props.id, () => load(), { immediate: true })
-function written(msg) { toast.success(msg); emit('changed'); refreshAlarmCounts(); return load(true) }
-function refetch(msg) { if (msg) toast.info(msg); return load(true) }
+let dead = false
+onUnmounted(() => { dead = true })
+// 写成功时正文可能已经换成别的告警（重取的是当前这条，无害）或已卸载（不再重取）
+function written(msg) { toast.success(msg); alarmWritten(); if (!dead) load(true) }
+function refetch(msg) { if (msg) toast.info(msg); if (!dead) load(true) }
 const gone = (e) => e && (e.status === 403 || e.status === 404)
 const num = (v) => (v == null ? '' : String(v))
 const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
@@ -47,7 +51,7 @@ const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
   <p v-else-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" role="alert">加载失败：{{ errText(err) }}</p>
   <div v-else-if="!d" class="flex flex-col gap-3"><Skeleton class="h-28 w-full" /><Skeleton class="h-20 w-full" /><Skeleton class="h-40 w-full" /></div>
   <div v-else class="flex flex-col gap-6" data-testid="alarm-body">
-    <AlarmActions v-if="d.can_write" :key="d.id" :d="d" @done="written" @refetch="refetch" />
+    <AlarmActions v-if="d.can_write" :key="d.id" :d="d" :on-done="written" :on-refetch="refetch" />
     <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm" data-testid="alarm-summary">
       <dt class="text-muted-foreground">级别</dt><dd data-testid="f-severity">{{ SEVERITY[d.severity] || d.severity }}</dd>
       <dt class="text-muted-foreground">规则</dt><dd data-testid="f-rule">{{ d.rule_name }}<div v-if="d.rule_text" class="text-xs text-muted-foreground">{{ d.rule_text }}</div></dd>
@@ -95,7 +99,7 @@ const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
 
     <section class="flex flex-col gap-3" aria-label="时间线">
       <h3 class="text-sm font-semibold">时间线</h3>
-      <AlarmNote v-if="d.can_write" :key="d.id" :alarm-id="String(d.id)" @done="written" />
+      <AlarmNote v-if="d.can_write" :key="d.id" :alarm-id="String(d.id)" :on-done="written" />
       <AlarmTimeline :events="d.events" :truncated="d.events_truncated" />
     </section>
   </div>

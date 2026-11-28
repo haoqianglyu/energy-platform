@@ -1,19 +1,18 @@
 <script setup>
-// 写备注（方案 s18-design §1.5）：始终可加（已关闭的也能加），1–1000 字，带字数。AlarmBody 只在 can_write 为真时渲染。成功 emit done(提示)。
+// 写备注（方案 s18-design §1.5）：始终可加（已关闭的也能加），1–1000 字，带字数。AlarmBody 只在 can_write 为真时渲染。成功调 onDone(提示)（回调 prop：请求回来时本组件可能已卸载）。
 import { ref, computed } from 'vue'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import { api, errText } from '../../api.js'
 import { NOTE_MAX, noteLen, noteOk } from '../../alarms.js'
 
-const props = defineProps({ alarmId: { type: String, required: true } })
-const emit = defineEmits(['done'])
+const props = defineProps({ alarmId: { type: String, required: true }, onDone: { type: Function, required: true } })
 const text = ref(''), busy = ref(false)
 const n = computed(() => noteLen(text.value))
 async function save() {
   if (!noteOk(text.value) || busy.value) return
   busy.value = true
-  try { await api.noteAlarm(props.alarmId, text.value.trim()); text.value = ''; emit('done', '已添加备注') } catch (e) { toast.error(`备注没有保存：${errText(e)}`) } finally { busy.value = false }
+  try { await api.noteAlarm(props.alarmId, text.value.trim()); text.value = ''; props.onDone('已添加备注') } catch (e) { toast.error(`备注没有保存：${errText(e)}`) } finally { busy.value = false }
 }
 </script>
 

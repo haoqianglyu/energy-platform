@@ -1,6 +1,6 @@
 <script setup>
 // 指派弹窗（方案 s18-design §1.5）：打开时才取候选人（GET /api/admin/alarms/{id}/assignees，PR-F），列出显示名和角色中文名；
-// 已有负责人时多一项「取消指派」（提交 null）。422 invalid_assignee → 「对方已不能处置这个项目的告警，请重新选」并重取候选人。
+// 已有负责人时多一项「取消指派」（提交 null；后端不校验候选人，所以候选人取失败时这一项照样能选）。422 invalid_assignee → 「对方已不能处置这个项目的告警，请重新选」并重取候选人。
 // 409 alarm_closed（别人先关了）→ emit gone，由操作区关弹窗、重取详情。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -47,7 +47,7 @@ async function save() {
       </DialogHeader>
       <div class="flex flex-col gap-2 text-sm">
         <label for="assign-to" class="text-sm">负责人</label>
-        <Combobox id="assign-to" v-model="to" :options="opts" :disabled="!cands" :placeholder="cands ? '选择负责人…' : loadErr ? '候选人加载失败' : '加载候选人…'" search-placeholder="搜索姓名…" empty="没有可指派的人" data-write data-testid="assign-to" />
+        <Combobox id="assign-to" v-model="to" :options="opts" :disabled="!cands && !(loadErr && alarm.assignee)" :placeholder="cands ? '选择负责人…' : loadErr ? '候选人加载失败' : '加载候选人…'" search-placeholder="搜索姓名…" empty="没有可指派的人" data-write data-testid="assign-to" />
         <p v-if="loadErr" class="text-xs text-destructive" data-testid="assign-load-error">候选人加载失败：{{ loadErr }} <button type="button" class="underline underline-offset-4" @click="loadCands">重试</button></p>
       </div>
       <p v-if="err" class="text-sm text-destructive" role="alert" data-testid="assign-error">{{ err }}</p>
