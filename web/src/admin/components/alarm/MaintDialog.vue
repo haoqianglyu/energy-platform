@@ -3,7 +3,8 @@
 // 旁边快捷 2 小时 / 8 小时 / 到明早 8 点）、原因必填。开始 = 现在（不带 starts_at）。时间按北京时间，提交时带 +08:00。没有永久窗口。
 // 超过本人上限（422 window_too_long）按返回的 max_s 写「你在这个项目上最长可以开 24 小时」。维护窗口页只在有 maintenance 写能力时渲染本弹窗。
 // 成功调 onDone(提示)（回调 prop，同 PR-J 的弹窗）。
-import { ref, computed, watch } from 'vue'
+// 结束时间不晚于现在时提交按钮不可用，并出一句中文（评审第 1 轮 Opus 建议 2：否则后端 422 的英文原话直接给用户）；提交时按那一刻再判一次。
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import Combobox from '@/components/form/Combobox.vue'
@@ -26,8 +27,15 @@ watch(sid, async (v) => {
 const projOpts = computed(() => props.stations.map((s) => ({ value: String(s.id), label: s.name, hint: s.code })))
 const devOpts = computed(() => devs.value.map((d) => ({ value: String(d.id), label: d.name || d.code, hint: d.code })))
 const endsMs = computed(() => fieldToMs(ends.value))
-const ready = computed(() => !!sid.value && endsMs.value != null && reasonOk(reason.value))
+// 「现在」：改结束时间、打开弹窗时取一次，开着时每 15 秒走一次（computed 里直接读 Date.now() 不会跟着变）
+const now = ref(Date.now()), tick = () => { now.value = Date.now() }
+watch([ends, () => props.open], tick)
+const timer = setInterval(tick, 15e3)
+onUnmounted(() => clearInterval(timer))
+const past = computed(() => endsMs.value != null && endsMs.value <= now.value)
+const ready = computed(() => !!sid.value && endsMs.value != null && !past.value && reasonOk(reason.value))
 async function save() {
+  tick()
   if (!ready.value || busy.value) return
   busy.value = true; err.value = ''
   try {
@@ -63,6 +71,7 @@ async function save() {
               <Button v-for="q in QUICK" :key="q.key" type="button" size="xs" variant="outline" data-write :data-testid="`maint-quick-${q.key}`" @click="ends = msToField(quickEnd(q.key))">{{ q.label }}</Button>
             </div>
           </div>
+          <p v-if="past" class="text-xs text-destructive" role="alert" data-testid="maint-ends-past">结束时间要晚于现在</p>
         </div>
         <div class="flex flex-col gap-1.5">
           <label for="maint-reason">原因<span class="text-destructive">（必填）</span></label>

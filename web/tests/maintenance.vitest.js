@@ -17,7 +17,11 @@ import { counts, refreshAlarmCounts } from '../src/admin/alarmCounts.js'
 import Alarms from '../src/admin/views/Alarms.vue'
 import AlarmDetail from '../src/admin/views/AlarmDetail.vue'
 import Maintenance from '../src/admin/views/Maintenance.vue'
-import { SHIELD_NO_DEVICE, SHIELD_STAYS, END_ASK } from '../src/admin/maintenance.js'
+// 说明文案按方案 §1.6 原文独立写在测试里，不从实现导入（评审第 1 轮 Codex 必须修 1：页面和测试共用常量时，改错文案测试照样过）
+const WHOLE = '这条告警没有关联设备，屏蔽的是整个项目的所有告警。'
+const STAYS = '屏蔽期间新触发的告警不计入未处理。这一条已经在触发，仍然留在未处理里，标『维护中』。'
+const END_TEXT = '结束后，这个项目上仍在触发的告警重新计入未处理。'
+const words = (el) => el.textContent.replace(/\s+/g, '')
 
 const T = (h, m = 0) => new Date(Date.UTC(2026, 10, 27, h - 8, m)).toISOString()
 const OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/
@@ -139,6 +143,30 @@ describe('维护窗口页', () => {
     expect(api.createWindow.mock.calls[0][0]).toMatchObject({ station_id: 3, device_id: 32 })
   })
 
+  test('评审第 1 轮 Opus 建议 2：结束时间不晚于现在时提交按钮不可用，并有中文提示；弹窗开着时过了结束时间，点提交也不发', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-27T09:00:00+08:00') })
+    await setup('/maintenance')
+    await click('[data-testid=maint-new]')
+    await click('[data-testid=maint-station]'); await click('[data-testid=opt-3]')
+    await type('[data-testid=maint-reason]', '检修')
+    expect($('[data-testid=maint-save]').disabled).toBe(false)   // 默认 2 小时后（11:00）
+    expect($('[data-testid=maint-ends-past]')).toBeNull()
+    const time = $('[data-testid=maint-ends] input[inputmode=numeric]')
+    const setTime = async (v) => { time.value = v; time.dispatchEvent(new Event('input', { bubbles: true })); time.dispatchEvent(new Event('change', { bubbles: true })); await settle() }
+    await setTime('08:30')
+    expect($('[data-testid=maint-save]').disabled).toBe(true)
+    expect($('[data-testid=maint-ends-past]').textContent).toBe('结束时间要晚于现在')
+    await setTime('11:00')
+    expect($('[data-testid=maint-save]').disabled).toBe(false)
+    vi.setSystemTime(Date.parse('2026-11-27T11:05:00+08:00'))   // 弹窗开着过了 11:00
+    await click('[data-testid=maint-save]')
+    expect(api.createWindow).not.toHaveBeenCalled()
+    expect($('[data-testid=maint-ends-past]')).not.toBeNull()
+    await setTime('12:00')
+    await click('[data-testid=maint-save]')
+    expect(api.createWindow.mock.calls[0][0].ends_at).toBe('2026-11-27T12:00:00+08:00')
+  })
+
   test('6：422 window_too_long 按 max_s 显示上限（运维员 24 小时），弹窗不关', async () => {
     api.createWindow = vi.fn(async () => { throw new ApiError(422, 'ends_at: window longer than your limit on this project (86400 s)', 'window_too_long', [{ loc: ['body', 'ends_at'], msg: 'x', type: 'window_too_long', max_s: 86400 }]) })
     await setup('/maintenance', { role: 'operator', username: 'east' })
@@ -164,7 +192,7 @@ describe('维护窗口页', () => {
       el.click(); await settle()
       expect(api.endWindow).not.toHaveBeenCalled()
       expect(shown('[data-testid=end-dialog]')).toBe(true)
-      expect($('[data-testid=end-dialog]').textContent).toContain(END_ASK)
+      expect($('[data-testid=end-dialog]').textContent).toContain(END_TEXT)
       await click('[data-testid=end-cancel]')
       expect(api.endWindow).not.toHaveBeenCalled()
     }
@@ -232,16 +260,33 @@ describe('告警详情里的「屏蔽」', () => {
     expect(api.createWindow.mock.calls[1][0].ends_at).toBe('2026-11-28T07:30:00+08:00')
   })
 
+  test('评审第 1 轮 Opus 建议 1：结束时间在点提交那一刻再算（小窗开着时过了 8 点，不会提交已经过去的当天 08:00）', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-27T07:59:00+08:00') })
+    await setup('/alarms/4')
+    await menu('shield', 'morning')
+    await type('[data-testid=shield-reason]', '等早班')
+    vi.setSystemTime(Date.parse('2026-11-27T08:01:00+08:00'))
+    await click('[data-testid=shield-save]')
+    expect(api.createWindow.mock.calls[0][0].ends_at).toBe('2026-11-28T08:00:00+08:00')
+    await menu('shield', '2h')
+    await type('[data-testid=shield-reason]', '两小时')
+    vi.setSystemTime(Date.parse('2026-11-27T08:31:00+08:00'))   // 小窗开了半小时
+    await click('[data-testid=shield-save]')
+    expect(api.createWindow.mock.calls[1][0].ends_at).toBe('2026-11-27T10:31:00+08:00')
+  })
+
   test('5：没有设备的告警，小窗里有「整个项目」那句；始终有「仍留在未处理」那句', async () => {
     await setup('/alarms/5')
     await menu('shield', '2h')
-    expect($('[data-testid=shield-whole]').textContent).toBe(SHIELD_NO_DEVICE)
-    expect($('[data-testid=shield-stays]').textContent).toBe(SHIELD_STAYS)
+    const d5 = words($('[data-testid=shield-dialog]'))
+    expect(d5).toContain(WHOLE)
+    expect(d5).toContain(STAYS)
     await click('[data-testid=shield-cancel]')
     await setup('/alarms/4')
     await menu('shield', '2h')
-    expect($('[data-testid=shield-whole]')).toBeNull()
-    expect($('[data-testid=shield-stays]').textContent).toBe(SHIELD_STAYS)
+    const d4 = words($('[data-testid=shield-dialog]'))
+    expect(d4).not.toContain('整个项目')   // 有设备：只屏蔽这台设备，不出「整个项目」那句
+    expect(d4).toContain(STAYS)
   })
 
   test('6：屏蔽时 422 window_too_long 也按 max_s 显示', async () => {
@@ -311,7 +356,7 @@ describe('告警详情里的「屏蔽」', () => {
     expect($('[data-testid=window-end-8]')).toBeNull()
     await click('[data-testid=window-end-7]')
     expect(api.endWindow).not.toHaveBeenCalled()
-    expect($('[data-testid=end-dialog]').textContent).toContain(END_ASK)
+    expect($('[data-testid=end-dialog]').textContent).toContain(END_TEXT)
     const [d0, c0] = [n('alarm'), n('alarmCounts')]
     await click('[data-testid=end-ok]')
     expect(api.endWindow).toHaveBeenCalledWith(7)
