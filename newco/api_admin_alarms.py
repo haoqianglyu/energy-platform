@@ -4,6 +4,7 @@ GET  /api/admin/alarms                              跨项目告警列表（游�
 GET  /api/admin/alarms/{id}                         详情：全部字段 + 时间线 events（最新 500 条）+ 覆盖它的生效窗口 + prev / next 链
 GET  /api/admin/alarm-counts                        未处理告警计数（顶栏、列表页签；二期第 17 段 PR-E）
 POST /api/admin/alarms/{id}/ack                     确认（同看板确认，走能力表）
+GET  /api/admin/alarms/{id}/assignees               指派候选人（指派下拉框；二期第 17 段 PR-F）
 POST /api/admin/alarms/{id}/assign                  指派 / 取消指派
 POST /api/admin/alarms/{id}/notes                   追加备注（不能改、不能删）
 POST /api/admin/alarms/{id}/close                   关闭（只能关已恢复的，原因五选一）
@@ -213,6 +214,21 @@ class AckOut(BaseModel):
 class AlarmAssignBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"assignee_id": 12}, {"assignee_id": None}]})
     assignee_id: int | None = _F("负责人账号 id；null = 取消指派。必须是启用中、在该项目上有运维员及以上角色的账号")
+
+
+class AssigneeOut(BaseModel):
+    id: int = _F("账号 id（即指派接口的 assignee_id）")
+    login: str = _F("登录名")
+    display_name: str = _F("显示名")
+    role: Literal["platform_admin", "agent_admin", "tenant_admin", "site_manager", "operator"] = _F(
+        "该账号在这条告警所在项目上的最高角色（客户侧调用者只按客户侧角色算）")
+
+
+class AssigneeList(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [
+        {"id": 12, "login": "zhang.ops", "display_name": "张工", "role": "operator"},
+        {"id": 15, "login": "li.mgr", "display_name": "李经理", "role": "site_manager"}]}]})
+    items: list[AssigneeOut] = _F("候选人，按角色从高到低、再按登录名排序；不分页（只含该项目上的账号）")
 
 
 class AlarmNoteBody(BaseModel):
@@ -474,6 +490,34 @@ def admin_alarm_assign(alarm_id: Annotated[int, Path(description="告警 id")], 
         r = _alarm_row(c, alarm_id)
     _drop_diag_cache()
     return _items([r], P)[0]
+
+
+@router.get("/api/admin/alarms/{alarm_id}/assignees", tags=[T.ALARM_ADMIN], response_model=AssigneeList, summary="指派候选人",
+            responses=_errs(), openapi_extra=_doc("alarms", True))
+def admin_alarm_assignees(alarm_id: Annotated[int, Path(description="告警 id")], request: Request):
+    """这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色（同指派接口）的账号，不含只读账号（demo-admin）。
+    要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。
+    客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，
+    不列平台管理员和代理商管理员。列表是指派接口所接受集合的子集，指派接口本身的校验不变。
+    已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        sc = P.require_admin_scope("alarms", write=True)
+        r = c.execute("SELECT a.station_id, s.agent_id FROM alarm a JOIN station s ON s.id = a.station_id WHERE a.id = %s",
+                      (alarm_id,)).fetchone()
+        if r is None:
+            s_ = P.missing_status()
+            raise ApiError(s_, f"alarm {alarm_id} not found or not in your scope", "not_found" if s_ == 404 else "out_of_scope")
+        if not sc.sees_station(r[0]):
+            raise ApiError(403, f"alarm {alarm_id} not found or not in your scope", "out_of_scope")
+        allowed = authz.ACK_ROLES if _privileged(sc, r[1]) else authz.ACK_ROLES & authz.CUSTOMER_ROLES
+        cand = {uid: roles & allowed for uid, roles in authz.station_users(c, r[0]).items() if roles & allowed}
+        rows = c.execute("SELECT id, login, display_name FROM users WHERE id = ANY(%s)", (list(cand),)).fetchall() if cand else []
+    rank = {role: i for i, role in enumerate(authz.ROLE_ORDER)}
+    items = [{"id": uid, "login": login, "display_name": name, "role": min(cand[uid], key=rank.__getitem__)}
+             for uid, login, name in rows if login not in authz.READONLY_LOGINS]
+    items.sort(key=lambda d: (rank[d["role"]], d["login"]))
+    return {"items": items}
 
 
 @router.post("/api/admin/alarms/{alarm_id}/notes", status_code=201, tags=[T.ALARM_ADMIN], response_model=AlarmEventOut, summary="追加告警备注",

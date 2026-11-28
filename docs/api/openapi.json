@@ -2587,6 +2587,80 @@
         "title": "AssignBody",
         "type": "object"
       },
+      "AssigneeList": {
+        "examples": [
+          {
+            "items": [
+              {
+                "display_name": "张工",
+                "id": 12,
+                "login": "zhang.ops",
+                "role": "operator"
+              },
+              {
+                "display_name": "李经理",
+                "id": 15,
+                "login": "li.mgr",
+                "role": "site_manager"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "候选人，按角色从高到低、再按登录名排序；不分页（只含该项目上的账号）",
+            "items": {
+              "$ref": "#/components/schemas/AssigneeOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AssigneeList",
+        "type": "object"
+      },
+      "AssigneeOut": {
+        "properties": {
+          "display_name": {
+            "description": "显示名",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "description": "账号 id（即指派接口的 assignee_id）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "login": {
+            "description": "登录名",
+            "title": "Login",
+            "type": "string"
+          },
+          "role": {
+            "description": "该账号在这条告警所在项目上的最高角色（客户侧调用者只按客户侧角色算）",
+            "enum": [
+              "platform_admin",
+              "agent_admin",
+              "tenant_admin",
+              "site_manager",
+              "operator"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "display_name",
+          "role"
+        ],
+        "title": "AssigneeOut",
+        "type": "object"
+      },
       "BatchOut": {
         "examples": [
           {
@@ -9259,6 +9333,67 @@
           }
         },
         "summary": "指派告警",
+        "tags": [
+          "告警管理"
+        ],
+        "x-permission": {
+          "feature": "alarms",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/assignees": {
+      "get": {
+        "description": "这条告警可以指派给谁：启用中、在告警所在项目上有运维员及以上角色（同指派接口）的账号，不含只读账号（demo-admin）。\n要求告警中心写能力（能指派的人才需要候选人）；范围判断同详情。\n客户侧调用者（对该项目不是平台、也不是它所属代理商的管理员）只看到客户侧角色（租户管理员、管理员、运维员）的人，\n不列平台管理员和代理商管理员。列表是指派接口所接受集合的子集，指派接口本身的校验不变。\n已关闭的告警照样返回列表（不判状态），但指派接口对它回 409 alarm_closed：前端只在未关闭的告警上取。",
+        "operationId": "admin_alarm_assignees",
+        "parameters": [
+          {
+            "description": "告警 id",
+            "in": "path",
+            "name": "alarm_id",
+            "required": true,
+            "schema": {
+              "description": "告警 id",
+              "title": "Alarm Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssigneeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有该功能的读 / 写能力、对象不在管辖范围（非平台管理员访问不存在的对象也是 403），或只读账号写"
+          },
+          "404": {
+            "description": "对象不存在（只有平台管理员会看到）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "指派候选人",
         "tags": [
           "告警管理"
         ],
