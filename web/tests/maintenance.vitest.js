@@ -157,12 +157,17 @@ describe('维护窗口页', () => {
   test('7：提前结束：先确认（说明仍在触发的重新计入未处理），确认后才提交；成功刷新列表和顶栏', async () => {
     await setup('/maintenance')
     expect($('[data-testid=maint-end-2]')).toBeNull()   // 行的 can_write 为假
-    await click('[data-testid=maint-end-1]')
-    expect(api.endWindow).not.toHaveBeenCalled()
-    expect(shown('[data-testid=end-dialog]')).toBe(true)
-    expect($('[data-testid=end-dialog]').textContent).toContain(END_ASK)
-    await click('[data-testid=end-cancel]')
-    expect(api.endWindow).not.toHaveBeenCalled()
+    // 手机卡片和桌面表格各有一个按钮，两个都要先确认
+    const btns = $$('[data-testid=maint-end-1]')
+    expect(btns.length).toBe(2)
+    for (const el of btns) {
+      el.click(); await settle()
+      expect(api.endWindow).not.toHaveBeenCalled()
+      expect(shown('[data-testid=end-dialog]')).toBe(true)
+      expect($('[data-testid=end-dialog]').textContent).toContain(END_ASK)
+      await click('[data-testid=end-cancel]')
+      expect(api.endWindow).not.toHaveBeenCalled()
+    }
     await click('[data-testid=maint-end-1]')
     const [l0, c0] = [n('maintenanceWindows'), n('alarmCounts')]
     await click('[data-testid=end-ok]')
