@@ -1,6 +1,6 @@
 """二期第 16 段 PR-B：告警中心与维护窗口接口（newco/api_admin_alarms.py）的数据库测试，以 newco_api 库账号经真实中间件跑。
 没设 TEST_DB_DSN 时跳过（CI python-tests 有临时库）。编号对应方案 §6 PR-B 的验收 1–11（12 = test_admin_caps / test_openapi）；
-test_12–test_15 是第 17 段 PR-E（告警计数接口、时间线取最新 500 条，s17-rescope §1.1 验收 1–4）。
+test_12–test_15 是第 17 段 PR-E（告警计数接口、时间线取最新 500 条，s17-rescope §1.1 验收 1–4；验收 5 = test_openapi / test_admin_caps）。
 
 写的东西都带 zz-s16b 前缀（账号、告警规则 zz_s16b*、窗口原因、租户 / 站），每个用例结束 clean() 收拾；审计只追加，留在临时库。
 「项目甲」= st-lab-01（无锡示例代理商，agent_demo 管），「项目乙」= st-demo-01（直营）。"""
@@ -730,6 +730,17 @@ class AdminAlarmsDbTest(unittest.TestCase):
         d = {k: self.counts("pa")[k] - base["pa"][k] for k in self.COUNT_FILTERS}
         self.assertEqual(d, {"open": 60, "active": 30, "unacked": 30, "critical": 20, "mine": 12})
         self.assertGreater(self.counts("op")["mine"] - base["op"]["mine"], 0)
+
+    def test_12b_counts_asymmetric(self):
+        """active / unacked 各自钉住：open 里 触发中 2 条、已恢复 1 条；未确认 1 条、已确认 2 条（Opus 第 1 轮必须修 1）。"""
+        b = self.counts("op")
+        self.ins(subj="y1")                                                                          # 触发中、未确认
+        self.su.execute("UPDATE alarm SET acked_at = now() WHERE id = %s", (self.ins(subj="y2"),))   # 触发中、已确认
+        self.su.execute("UPDATE alarm SET acked_at = now() WHERE id = %s",
+                        (self.ins(subj="y3", ended="now() - interval '5 minutes'"),))                 # 已恢复、已确认
+        got = self.counts("op")
+        self.assertEqual({k: got[k] - b[k] for k in got}, {"open": 3, "active": 2, "unacked": 1, "critical": 0, "mine": 0})
+        self.assertEqual(got, self.list_totals("op"))
 
     def test_13_counts_scope_and_auth(self):
         """验收 2：运维员甲看不到项目乙的告警进数；没有有效授权 403；未登录 401。"""

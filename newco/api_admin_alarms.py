@@ -196,7 +196,7 @@ class AlarmDetail(AlarmItem):
 
 class AlarmCounts(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"open": 7, "active": 3, "unacked": 4, "critical": 1, "mine": 2}]})
-    open: int = _F("未处理：未关闭、且不是在维护窗口内触发的（= 列表 closed=0&suppressed=0 的 total）。顶栏显示这个数")
+    open: int = _F("未处理：未关闭、且不是在维护窗口内触发的（= 列表 closed=0&suppressed=0 的 total；列表 total 在 10000 处封顶，这里是精确值）。顶栏显示这个数")
     active: int = _F("open 里仍在触发的（再加 cond=active）")
     unacked: int = _F("open 里未确认的（再加 acked=0）")
     critical: int = _F("open 里严重级的（再加 severity=critical）")
@@ -383,7 +383,7 @@ def admin_alarms(request: Request,
             openapi_extra=_doc("alarms"))
 def admin_alarm_counts(request: Request):
     """管理平台顶栏和告警中心页签用的计数，只数本人告警中心可见范围内的项目（平台管理员不过滤）。
-    open = 未关闭且不是维护窗口内触发的；其余四个都是 open 的子集。每个数都等于列表带对应筛选、with_total=1 的 total（不封顶）。
+    open = 未关闭且不是维护窗口内触发的；其余四个都是 open 的子集。每个数都等于列表带对应筛选、with_total=1 的 total（列表 total 在 10000 处封顶、total_capped=true；计数不封顶）。
     路径不放在 /api/admin/alarms/ 下，免得和 /api/admin/alarms/{id} 靠路由登记顺序区分。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
