@@ -2,7 +2,7 @@
 // 告警中心列表（二期第 18 段 PR-H，方案 s18-design §1.3，只读）：页签 + 搜索 + 项目 + 级别，桌面表格 / 手机卡片，写法同网关状态页。
 // 游标分页（GET /api/admin/alarms），默认排序是后端的 active（触发中置顶）；筛选进地址栏，默认值不写。
 // 页签上的数来自 alarm-counts（本人全部范围），不跟项目 / 级别 / 搜索走，所以有这些筛选时隐藏，只看分页条的「共 N 条」。
-// 列表里没有任何写按钮；处置在详情里（PR-J）。点一行打开抽屉（?open=<id>，PR-I）。
+// 列表里没有任何写按钮；处置在详情里（PR-J），写成功后刷新列表当前页（list.reload 按当前页的游标重取）。点一行打开抽屉（?open=<id>，PR-I）。
 // 抽屉留住当前这一条（§1.4）：useListDrawer 只在 all 里找 ?open= 的对象、找不到就关；这里传「当前页的行 + 留住的这一条」，
 // 这一条从列表里消失（筛选变了、被别人关闭、轮询刷新）时抽屉不关，用户自己关才放掉。上一条 / 下一条（前后链）也走留住的这一条。
 import TitleIcon from '../components/TitleIcon.vue'
@@ -143,7 +143,7 @@ const pagerHidden = computed(() => pagerShow({ mode: list.mode, total: list.tota
       </Table>
     </div>
     <ListPager :list="list" />
-    <AlarmPanel :alarm="cur" :narrow="narrow" @close="closeRow" @step="step" @goto="goto" />
+    <AlarmPanel :alarm="cur" :narrow="narrow" @close="closeRow" @step="step" @goto="goto" @changed="list.reload()" />
     <p v-if="anyFilter && pagerHidden && rows?.length && list.total != null" class="-mt-3 text-sm text-muted-foreground tabular-nums" data-testid="alarm-total">{{ fmtTotal(list.total, list.totalCapped) }}</p>
   </div>
 </template>

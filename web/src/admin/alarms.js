@@ -91,3 +91,17 @@ export function disposition(a) {
 
 /** 在看板查看曲线：看板告警页，带站、「全部」状态、近 30 天和这一条（参数照运营概览的写法，站由看板 store.js 处理） */
 export const dashboardAlarmQuery = (a) => '/alarms?' + new URLSearchParams({ station: String(a.station_id), status: 'all', since: '30', id: String(a.id) })
+
+// ---- 处置（PR-J，方案 §1.5）----
+
+/** 人能选的五种关闭原因（顺序和文字照计划 §5.3）；系统原因 auto_recovered / expired / legacy 不能由人选 */
+export const CLOSE_CHOICES = ['fixed', 'threshold', 'false_alarm', 'commissioning', 'other']
+/** 候选人的角色中文名（GET .../assignees 的 role） */
+export const ROLE_NAME = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员' }
+export const NOTE_MAX = 1000
+/** 字数：按字符（不按 UTF-16 码元）数，去掉首尾空白（后端 strip 后按字符数限 1000） */
+export const noteLen = (s) => [...String(s ?? '').trim()].length
+export const noteOk = (s) => { const n = noteLen(s); return n >= 1 && n <= NOTE_MAX }
+/** 关闭弹窗能不能提交：选了五种之一；「其他」必须写说明；说明不超过 1000 字 */
+export const closeReady = (reason, note) => CLOSE_CHOICES.includes(reason) && noteLen(note) <= NOTE_MAX && (reason !== 'other' || noteLen(note) > 0)
+export const ACTIVE_HINT = '这条告警还在触发，不能关闭。确属已知、暂不处理的，用『屏蔽』。'
