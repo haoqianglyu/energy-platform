@@ -196,6 +196,12 @@ describe('维护窗口页', () => {
     expect($('[data-testid^=maint-end-]')).toBeNull()
     expect($$('[data-write]')).toEqual([])
   })
+
+  test('已结束的行即使 can_write 为真也没有「提前结束」', async () => {
+    await setup('/maintenance?tab=ended')
+    expect($('[data-testid=maint-row-9]')).not.toBeNull()
+    expect($('[data-testid=maint-end-9]')).toBeNull()
+  })
 })
 
 describe('告警详情里的「屏蔽」', () => {
@@ -274,6 +280,29 @@ describe('告警详情里的「屏蔽」', () => {
     await type('[data-testid=shield-reason]', '已知问题')
     await click('[data-testid=shield-save]')
     expect(api.createWindow.mock.calls[0][0]).toMatchObject({ alarm_id: 4, reason: '已知问题' })
+  })
+
+  test('自审建议 1：跨月的日期补零（12-01，不是 12-1）：屏蔽小窗的「到几点」、维护窗口页的起止时间', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-11-30T23:30:00+08:00') })
+    WINS.push(win(11, { starts_at: '2026-12-01T00:00:00Z', ends_at: '2026-12-02T01:05:00Z' }))
+    await setup('/maintenance')
+    expect($('[data-testid=maint-row-11]').textContent).toContain('2026-12-01 08:00 – 2026-12-02 09:05')
+    await setup('/alarms/4')
+    await menu('shield', 'morning')
+    expect($('[data-testid=shield-dialog]').textContent).toContain('到 12-01 08:00 自动恢复')
+  })
+
+  test('自审建议 4：窗口栏「提前结束」遇到 409 window_ended：关确认框、重取详情和顶栏', async () => {
+    WINS.push(win(7, { _alarm: '4' }))
+    api.endWindow = vi.fn(async (id) => { WINS.find((x) => x.id === id).state = 'ended'; throw new ApiError(409, 'maintenance window has already ended', 'window_ended') })
+    await setup('/alarms/4')
+    await click('[data-testid=window-end-7]')
+    const [d0, c0] = [n('alarm'), n('alarmCounts')]
+    await click('[data-testid=end-ok]')
+    expect(n('alarm')).toBe(d0 + 1)
+    expect(n('alarmCounts')).toBe(c0 + 1)
+    expect(shown('[data-testid=end-dialog]')).toBe(false)
+    expect($('[data-testid=alarm-window]')).toBeNull()
   })
 
   test('窗口栏的「提前结束」：can_write 才出；先确认再提交，成功后重取详情和顶栏', async () => {

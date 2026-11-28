@@ -17,7 +17,7 @@ async function req(method, path, body, signal) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, r.json.detail, r.json.code, detailItems(r.json))
+    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json))
     return r.json
   }
   const res = await fetch(BASE + path, {

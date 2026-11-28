@@ -20,7 +20,7 @@ import { api, errText } from '../api.js'
 import { can } from '../me.js'
 import { alarmWritten } from '../alarmCounts.js'
 import { MAINT_TABS, DEFAULT_MAINT_TAB, maintTab, maintParams, WIN_STATE, WIN_TONE, scopeText } from '../maintenance.js'
-import { stamp } from '../ledger.js'
+import { cst } from '../../monitor.js'
 
 const router = useRouter(), route = useRoute()
 const canWrite = computed(() => can('maintenance', 'rw'))
@@ -40,7 +40,7 @@ function written(msg) { toast.success(msg); list.reload(); alarmWritten() }
 function refetch(msg) { if (msg) toast.info(msg); list.reload(); alarmWritten() }
 const EMPTY = { active: '现在没有生效中的维护窗口', upcoming: '没有未开始的维护窗口', ended: '没有已结束的维护窗口', all: '还没有维护窗口' }
 const emptyText = computed(() => loadErr.value || (anyFilter.value ? '这个项目上没有符合条件的维护窗口' : EMPTY[tab.value]))
-const span = (w) => `${stamp(w.starts_at).slice(0, 16)} – ${stamp(w.ends_at).slice(0, 16)}`
+const span = (w) => `${cst(w.starts_at).slice(0, 16)} – ${cst(w.ends_at).slice(0, 16)}`   // cst 补零（stamp 的 toLocaleString 不补零，不能按位置截）
 </script>
 
 <template>

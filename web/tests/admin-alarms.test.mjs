@@ -286,5 +286,11 @@ test('模拟维护窗口规则同后端；响应和 OpenAPI 对齐（MaintWindow
   assert.equal(e1.status, 200); assert.equal(e1.json.state, 'ended'); assert.equal(e1.json.ended_by_login, 'east')
   assert.equal(call('GET', '/admin/alarms/2').json.in_maintenance, false)
   assert.equal(call('POST', `/admin/maintenance-windows/${sh.json.id}/end`, undefined, OP, SEES_OP).json.code, 'window_ended')
+  // 自审建议 2：从维护窗口页按台账设备开的设备级窗口，覆盖对象是这台设备的告警
+  const devs = () => [{ id: 2101, code: 'c1', project: { id: 11 } }]
+  const dw = alarmsApi('POST', '/admin/maintenance-windows', new URLSearchParams(), PLAT, all, { station_id: 11, device_id: 2101, ends_at: soon(2), reason: '换油' }, devs)
+  assert.deepEqual([dw.status, dw.json.device_code], [201, 'c1'])
+  assert.equal(call('GET', '/admin/alarms/2').json.in_maintenance, true)
+  assert.equal(call('GET', '/admin/alarms/1').json.in_maintenance, false)   // pt-1 不在这个设备窗口里
   resetAlarmsMock()
 })

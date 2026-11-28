@@ -88,7 +88,8 @@ function init() {
 let wins = null
 const winState = (w, now = Date.now()) => (w.ended_early_at || Date.parse(w.ends_at) <= now ? 'ended' : Date.parse(w.starts_at) > now ? 'upcoming' : 'active')
 // 同后端 IN_MAINT：同站、整站或同设备、starts_at <= now < ends_at
-const covers = (w, a, now = Date.now()) => w.station_id === a.station_id && (w.device_id == null || w.device_id === a.device_id) && Date.parse(w.starts_at) <= now && now < Date.parse(w.ends_at)
+// 模拟里告警的 device_id（1000 + 告警号）和台账的设备 id 不是一套，设备级窗口另按设备编号 = 告警对象认
+const covers = (w, a, now = Date.now()) => w.station_id === a.station_id && (w.device_id == null || w.device_id === a.device_id || (!!w.device_code && w.device_code === a.subject)) && Date.parse(w.starts_at) <= now && now < Date.parse(w.ends_at)
 /** 测试用：回到固定数据 */
 export function resetAlarmsMock() { rows = null; wins = null; expired = new Set() }
 // 初始时间线由固定数据推出来（触发、再次触发、确认、指派、备注、恢复、关闭、进入维护窗口）；之后的写操作往 _ev 里追加。actor / 指派对象是原始账号或 ME，输出时再遮

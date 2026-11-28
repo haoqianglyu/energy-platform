@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Button } from '@/components/ui/button'
 import { api, errText } from '../../api.js'
 import { QUICK, quickEnd, bjIso, maintErr, reasonOk, REASON_MAX, SHIELD_NO_DEVICE, SHIELD_STAYS } from '../../maintenance.js'
-import { stamp } from '../../ledger.js'
+import { cst } from '../../../monitor.js'
 
 const props = defineProps({ alarm: { type: Object, required: true }, onDone: { type: Function, required: true }, tid: { type: String, default: 'shield' }, small: Boolean })
 const pick = ref(null), reason = ref(''), busy = ref(false), err = ref('')
@@ -25,7 +25,7 @@ async function save() {
   try {
     await api.createWindow({ alarm_id: Number(props.alarm.id), ends_at: bjIso(ends), reason: reason.value.trim() })
     pick.value = null
-    props.onDone(`已屏蔽到 ${stamp(ends).slice(5, 16)}`)
+    props.onDone(`已屏蔽到 ${cst(ends).slice(5, 16)}`)
   } catch (e) { err.value = maintErr(e, errText) } finally { busy.value = false }
 }
 </script>
@@ -43,7 +43,7 @@ async function save() {
     <DialogContent class="sm:max-w-md" data-testid="shield-dialog">
       <DialogHeader>
         <DialogTitle>{{ pick === 'morning' ? '屏蔽到明早 8 点' : `屏蔽 ${label}` }}</DialogTitle>
-        <DialogDescription>{{ alarm.title }}。到 <span class="tabular-nums">{{ stamp(until).slice(5, 16) }}</span> 自动恢复，也可以在维护窗口页提前结束。</DialogDescription>
+        <DialogDescription>{{ alarm.title }}。到 <span class="tabular-nums">{{ cst(until).slice(5, 16) }}</span> 自动恢复，也可以在维护窗口页提前结束。</DialogDescription>
       </DialogHeader>
       <ul class="flex flex-col gap-1.5 text-sm">
         <li v-if="alarm.device_id == null" class="rounded-md border border-warning/30 bg-warning/[.07] px-3 py-2 text-warning-ink" data-testid="shield-whole">{{ SHIELD_NO_DEVICE }}</li>

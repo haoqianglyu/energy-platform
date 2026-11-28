@@ -56,7 +56,7 @@ async function save() {
           <p v-if="devErr" class="text-xs text-destructive">设备加载失败：{{ devErr }}（可以不选，按整个项目开）</p>
         </div>
         <div class="flex flex-col gap-1.5">
-          <span id="maint-ends-label">结束时间<span class="text-muted-foreground">（北京时间）</span></span>
+          <span>结束时间<span class="text-muted-foreground">（北京时间）</span></span>
           <div class="flex flex-wrap items-center gap-2">
             <DateTimeField v-model="ends" label="结束" class="h-9 min-w-56" data-testid="maint-ends" />
             <div class="flex flex-wrap gap-1.5">
