@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-11-28 · 二期第 17 段 PR-E：告警计数接口与时间线取最新 500 条
+
+- 新接口 `GET /api/admin/alarm-counts`（分组「告警管理」，能力 `alarms` 读，六个角色和 AI 巡检账号都可读；无参数）：返回 `{open, active, unacked, critical, mine}`，只数本人告警中心可见范围内的项目（平台管理员不过滤）。`open` = 未关闭且不是维护窗口内触发的，等于列表 `closed=0&suppressed=0` 的 `total`；其余四个是 `open` 的子集，分别等于再加 `cond=active` / `acked=0` / `severity=critical` / `assignee_id=me`。不封顶。管理平台顶栏显示 `open`。
+- `GET /api/admin/alarms/{id}` 的 `events` 改为取**最新**的 500 条（仍按时间正序返回；原来是最早的 500 条，超出后丢的是最新的），新增字段 `events_truncated`（true = 超过 500 条，更早的没有返回）。不到 500 条的告警内容不变。无迁移，无不兼容变更。
+
 ## 2026-11-27 · 二期第 16 段 PR-B：告警处置与维护窗口接口
 
 - 新分组「告警管理」（管理平台大组），9 个接口：`GET /api/admin/alarms`（跨项目告警列表，游标分页；筛选 station_id / agent_id / tenant_id / severity / cond / acked / closed / rule / device_id / assignee_id（含 `me`）/ suppressed / since / until / q，排序同看板；代理商的 `agent_id` 只能是自己管辖的，否则 400 `invalid_filter`）、`GET /api/admin/alarms/{id}`（全部字段 + 时间线 `events` + 覆盖它的生效窗口 `windows` + `prev` / `next`）、`POST /api/admin/alarms/{id}/ack`（响应同看板确认）、`POST .../assign`、`POST .../notes`（201）、`POST .../close`、`GET /api/admin/maintenance-windows`（页码分页，`state=active|upcoming|ended`）、`POST /api/admin/maintenance-windows`（201；带 `alarm_id` = 从告警快捷屏蔽，告警无设备时建整个项目的窗口）、`POST /api/admin/maintenance-windows/{id}/end`（同事务只解除本项目的屏蔽）。备注和窗口都没有修改、删除接口。
