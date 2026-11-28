@@ -3,8 +3,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TABS, tabsFor, effectiveTab, tabParams, bellBadge, dur, rowMarks, personName, eventLine, actorName, newestFirst, disposition, dashboardAlarmQuery } from '../src/admin/alarms.js'
-import { alarmsApi } from '../src/api/mockAlarms.js'
+import { TABS, tabsFor, effectiveTab, tabParams, bellBadge, dur, rowMarks, personName, eventLine, actorName, newestFirst, disposition, dashboardAlarmQuery, noteLen, noteOk, closeReady, CLOSE_CHOICES, CLOSE_REASON } from '../src/admin/alarms.js'
+import { alarmsApi, resetAlarmsMock } from '../src/api/mockAlarms.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 test('六个页签的请求参数照 §1.3 的表', () => {
@@ -159,4 +159,90 @@ test('处置一栏和看板曲线链接', () => {
   assert.deepEqual(disposition({ closed: true, close_reason: 'auto_recovered', closed_by: null, close_note: null }), { text: '提示级恢复后自动关闭', by: '系统', note: '' })
   assert.deepEqual(disposition({ closed: true, close_reason: 'other', closed_by: { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' }, close_note: '停产' }), { text: '其他', by: '刻度云平台运维', note: '停产' })
   assert.equal(dashboardAlarmQuery({ id: '12', station_id: 3 }), '/alarms?station=3&status=all&since=30&id=12')
+})
+
+// ---- 处置（PR-J）----
+test('备注字数按字符数（去首尾空白）；关闭能不能提交：五种之一、「其他」要说明、说明不超过 1000 字', () => {
+  assert.equal(noteLen('  ab  '), 2)
+  assert.equal(noteLen('😀'.repeat(1000)), 1000)   // 按字符，不按 UTF-16 码元
+  assert.equal(noteOk('😀'.repeat(1000)), true)
+  assert.equal(noteOk('   '), false)
+  assert.equal(noteOk('x'.repeat(1001)), false)
+  assert.deepEqual(CLOSE_CHOICES.map((k) => CLOSE_REASON[k]), ['真实故障已处理', '工况正常（阈值不合适）', '误报（传感器、通信）', '调试', '其他'])
+  assert.equal(closeReady('', ''), false)
+  assert.equal(closeReady('fixed', ''), true)
+  assert.equal(closeReady('other', '  '), false)
+  assert.equal(closeReady('other', '客户临时停产'), true)
+  assert.equal(closeReady('fixed', 'x'.repeat(1001)), false)
+  assert.equal(closeReady('auto_recovered', ''), false)
+})
+
+test('模拟写操作规则同后端；响应和 OpenAPI 对齐（AckOut / AssigneeList / AlarmItem / AlarmEventOut）', () => {
+  resetAlarmsMock()
+  const spec = SPEC(), check = checker(spec)
+  const all = () => true
+  const call = (method, path, body, me = PLAT, sees = all) => alarmsApi(method, path, new URLSearchParams(), me, sees, body)
+  const detail = (id, me = PLAT, sees = all) => call('GET', `/admin/alarms/${id}`, undefined, me, sees).json
+  const open = () => call('GET', '/admin/alarm-counts').json.open
+  // 确认：幂等，时间线多一条 acked
+  const a1 = call('POST', '/admin/alarms/1/ack')
+  assert.equal(a1.status, 200); check(spec.AckOut, a1.json, 'AckOut')
+  const t1 = detail('1').events.filter((e) => e.kind === 'acked')
+  assert.equal(t1.length, 1); assert.equal(t1[0].actor_login, 'admin')
+  assert.equal(call('POST', '/admin/alarms/1/ack').json.acked_at, a1.json.acked_at)
+  assert.equal(detail('1').events.filter((e) => e.kind === 'acked').length, 1)
+  // 候选人：平台看得到平台管理员；客户侧（运维员）不列平台 / 代理商的人；当前登录的人在里面且只出一次
+  const cp = call('GET', '/admin/alarms/3/assignees')
+  check(spec.AssigneeList, cp.json, 'AssigneeList')
+  assert.ok(cp.json.items.some((c) => c.role === 'platform_admin'))
+  assert.equal(cp.json.items.filter((c) => c.login === 'admin').length, 1)
+  const cc = call('GET', '/admin/alarms/3/assignees', undefined, CUST, SEES_OP).json.items
+  assert.ok(cc.every((c) => !['platform_admin', 'agent_admin'].includes(c.role)))
+  assert.ok(cc.some((c) => c.login === CUST.username))
+  // 指派：不在候选人里 422；授权刚到期的那位 422，之后候选人里没有他；指派给运维员乙；取消指派 null
+  assert.equal(call('POST', '/admin/alarms/3/assign', { assignee_id: 424242 }).json.code, 'invalid_assignee')
+  const noField = call('POST', '/admin/alarms/3/assign', {})   // 后端 assignee_id 必填（可为 null）：缺了是 422，不当取消指派
+  assert.equal(noField.status, 422); assert.equal(noField.json.code, 'validation_failed')
+  assert.equal(detail('3').assignee.login, 'lab')
+  const temp = cp.json.items.find((c) => c.login === 'lab-temp')
+  const r422 = call('POST', '/admin/alarms/3/assign', { assignee_id: temp.id })
+  assert.equal(r422.status, 422); assert.equal(r422.json.code, 'invalid_assignee')
+  assert.ok(!call('GET', '/admin/alarms/3/assignees').json.items.some((c) => c.login === 'lab-temp'))
+  const op2 = cp.json.items.find((c) => c.login === 'lab-op2')
+  const as = call('POST', '/admin/alarms/3/assign', { assignee_id: op2.id })
+  assert.equal(as.status, 200); check(spec.AlarmItem, as.json, 'assign → AlarmItem')
+  assert.equal(as.json.assignee.display_name, '运维员乙')
+  const lastAsg = detail('3').events.filter((e) => e.kind === 'assigned').pop()
+  assert.equal(lastAsg.detail.to, op2.id); assert.equal(lastAsg.detail.from_user.login, 'lab')
+  // 指派给自己：「我负责的」加 1
+  const mine0 = call('GET', '/admin/alarm-counts').json.mine
+  const self = cp.json.items.find((c) => c.login === 'admin')
+  call('POST', '/admin/alarms/3/assign', { assignee_id: self.id })
+  assert.equal(call('GET', '/admin/alarm-counts').json.mine, mine0 + 1)
+  assert.equal(call('POST', '/admin/alarms/3/assign', { assignee_id: null }).json.assignee, null)
+  // 备注：空的、超过 1000 字 422；已关闭的也能加；响应是事件
+  assert.equal(call('POST', '/admin/alarms/7/notes', { text: '  ' }).status, 422)
+  assert.equal(call('POST', '/admin/alarms/7/notes', { text: 'x'.repeat(1001) }).status, 422)
+  const n = call('POST', '/admin/alarms/7/notes', { text: '  复查过了  ' })
+  assert.equal(n.status, 201); check(spec.AlarmEventOut, n.json, 'AlarmEventOut')
+  assert.deepEqual(n.json.detail, { text: '复查过了' })
+  assert.equal(detail('7').events.filter((e) => e.kind === 'note').length, 2)
+  // 关闭：触发中 409 alarm_active；已关闭 409 alarm_closed；「其他」不带说明 422；系统原因 422；已恢复的关闭后未处理数减 1
+  assert.equal(call('POST', '/admin/alarms/1/close', { reason: 'fixed' }).json.code, 'alarm_active')
+  assert.equal(call('POST', '/admin/alarms/7/close', { reason: 'fixed' }).json.code, 'alarm_closed')
+  assert.equal(call('POST', '/admin/alarms/3/close', { reason: 'other' }).status, 422)
+  assert.equal(call('POST', '/admin/alarms/3/close', { reason: 'expired' }).status, 422)
+  const o0 = open()
+  const cl = call('POST', '/admin/alarms/3/close', { reason: 'other', note: '客户临时停产' })
+  assert.equal(cl.status, 200); check(spec.AlarmItem, cl.json, 'close → AlarmItem')
+  assert.equal(cl.json.close_reason, 'other'); assert.equal(cl.json.close_note, '客户临时停产')
+  assert.equal(open(), o0 - 1)
+  assert.equal(call('POST', '/admin/alarms/3/assign', { assignee_id: op2.id }).json.code, 'alarm_closed')
+  check(spec.AlarmDetail, detail('3'), '写过之后的详情')
+  // 没有写能力：403；越权：403
+  const VIEW = fixtureMe('viewer')
+  assert.equal(call('POST', '/admin/alarms/2/ack', undefined, VIEW, SEES_OP).status, 403)
+  assert.equal(call('GET', '/admin/alarms/2/assignees', undefined, VIEW, SEES_OP).status, 403)
+  assert.equal(call('POST', '/admin/alarms/9/ack', undefined, CUST, SEES_OP).status, 403)
+  resetAlarmsMock()
 })

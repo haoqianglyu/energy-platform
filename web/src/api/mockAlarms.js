@@ -1,4 +1,7 @@
-// 本地模拟：告警中心只读接口（GET /api/admin/alarms、/api/admin/alarm-counts、/api/admin/alarms/{id}；契约见 newco/api_admin_alarms.py）。数据固定，截图可重复。
+// 本地模拟：告警中心（GET /api/admin/alarms、/api/admin/alarm-counts、/api/admin/alarms/{id}；契约见 newco/api_admin_alarms.py）。数据固定，截图可重复。
+// 写操作（PR-J）在内存里模拟，规则同后端：确认幂等；指派只收候选人（422 invalid_assignee）、已关闭 409 alarm_closed；备注 1–1000 字、已关闭也能加；
+// 关闭只收五种人工原因、「其他」要说明，触发中 409 alarm_active、已关闭 409 alarm_closed。候选人里的「临时 周工」授权刚到期：指派给他 422，之后候选人里就没有他。
+// 刷新页面后内存状态丢失，回到固定数据。
 // 范围由 mock.js 传入 sees(站 id)。按角色看到的（截图用）：平台全部（有严重）；代理商管理员（惠山两站）只有警告和提示；
 // 租户管理员（演示站）没有未处理；本项目角色（实验台）有严重。标 mine 的两条在输出时指派给当前登录的人（「我负责的」页签；巡查员没有写能力，不会被指派）。
 // 行带上 PR-G 才加的 assignee_lost。平台账号（PLAT）做过的事，客户侧看时照后端遮成「刻度云平台运维」、id 为 null（PR-G 口径）。
@@ -21,6 +24,15 @@ const OPS = { id: 501, login: 'ops-li', display_name: '李运维' }, LAB = { id:
 const WX = { id: 301, login: 'wx-op', display_name: '惠山 周工' }
 const PLAT = { id: 1, login: 'admin', display_name: '平台管理员', platform: true }
 const MASKED = { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' }   // PR-G：客户侧看到的平台账号
+const ME = 'ME'   // 当前登录的人（输出时换成 meRef）：标 mine 的两条指派给他；写操作的操作人
+const OP2 = { id: 102, login: 'lab-op2', display_name: '运维员乙' }, TEMP = { id: 103, login: 'lab-temp', display_name: '临时 周工' }
+const AGT = { id: 201, login: 'agent_demo', display_name: '无锡代理 赵经理' }
+// 候选人（GET .../assignees）：[账号, 该站上的角色]；客户侧调用者不列平台和代理商的人；当前登录的人（有写能力）也在里面
+const CANDS = { 11: [[LAB, 'site_manager'], [OP2, 'operator'], [TEMP, 'operator']], 12: [[LAB, 'site_manager'], [OP2, 'operator']],
+  21: [[WX, 'operator'], [AGT, 'agent_admin']], 22: [[WX, 'operator'], [AGT, 'agent_admin']], 31: [[OPS, 'operator']] }
+const ROLE_RANK = ['platform_admin', 'agent_admin', 'tenant_admin', 'site_manager', 'operator']
+const REASONS = ['fixed', 'threshold', 'false_alarm', 'commissioning', 'other']
+let expired = new Set()   // 授权已到期的候选人 id（指派给他时发现）
 // [id, 站, 规则, 级别, 对象, 开始（小时前）, 恢复（小时前，null = 触发中）, 其他]
 const PLAN = [
   [1, 11, 'pressure_low', 'critical', 'pt-1', 0.4, null, { value: 0.06, threshold: 0.1, repeat_count: 2, mine: true, prev: 7 }],
@@ -58,11 +70,27 @@ function init() {
       title: subject ? `${subject} ${rname}` : rname, desc: `${rtext}${val}${ended ? `（持续 ${Math.round(durS / 60)} 分钟）` : ''}`,
       value: x.value ?? null, threshold: x.threshold ?? null, started_at: iso(started), ended_at: iso(ended), active: ended == null, duration_s: durS,
       acked: !!x.acked, acked_at: x.acked ? iso(started + 15 * M) : null, acked_by: x.acked || null, rule_text: rtext,
-      ...closed, assignee: x.assignee ?? null, assignee_lost: !!x.assignee_lost, device_id: subject ? 1000 + id : null,
+      ...closed, assignee: x.mine ? ME : x.assignee ?? null, assignee_lost: !!x.assignee_lost, device_id: subject ? 1000 + id : null,
       suppressed: !!x.suppressed, in_maintenance: !!x.in_maintenance, repeat_count: x.repeat_count ?? 0, prev_alarm_id: x.prev ?? null, source: 'platform',
-      _mine: !!x.mine, _n: id, _x: x,
+      _n: id, _ev: [],
     }
   })
+  rows.forEach(seedEvents)
+}
+/** 测试用：回到固定数据 */
+export function resetAlarmsMock() { rows = null; expired = new Set() }
+// 初始时间线由固定数据推出来（触发、再次触发、确认、指派、备注、恢复、关闭、进入维护窗口）；之后的写操作往 _ev 里追加。actor / 指派对象是原始账号或 ME，输出时再遮
+function seedEvents(a) {
+  const x = PLAN.find((r) => r[0] === a._n)[7], t0 = Date.parse(a.started_at)
+  const push = (at, kind, actor, detail = {}) => a._ev.push({ at, kind, actor, detail })
+  push(t0, 'triggered', null, { severity: a.severity, value: a.value, threshold: a.threshold, prev_alarm_id: a.prev_alarm_id })
+  if (a.suppressed) push(t0, 'suppressed', null)
+  if (a.repeat_count > 0) push(t0 + 8 * M, 'reopened', null, { repeat_count: a.repeat_count })
+  if (a.acked) push(Date.parse(a.acked_at), 'acked', a.acked_by)
+  if (a.assignee) push(t0 + 18 * M, 'assigned', a.assignee === ME ? ME : a.acked_by || a.assignee, { from: null, to: a.assignee })
+  ;(x.notes || []).forEach(([u, text], i) => push(t0 + (22 + i) * M, 'note', u, { text }))
+  if (a.ended_at) push(Date.parse(a.ended_at), 'recovered', null)
+  if (a.closed) push(Date.parse(a.closed_at), 'closed', a.closed_by, { reason: a.close_reason, note: a.close_note })
 }
 const LIST = { mode: 'cursor', defaultSort: 'active', search: ['title', 'subject'], timeField: 'started_at',
   filters: { station_id: 'station_id', severity: 'severity', cond: '_cond', acked: '_acked', closed: '_closed', suppressed: '_sup' },
@@ -71,36 +99,42 @@ const LIST = { mode: 'cursor', defaultSort: 'active', search: ['title', 'subject
 const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 const isOpen = (a) => !a.closed && !a.suppressed
 
-export function alarmsApi(method, p, q, me, sees) {
-  if (p !== '/admin/alarms' && p !== '/admin/alarm-counts' && !/^\/admin\/alarms\/[^/]+$/.test(p)) return null
+export function alarmsApi(method, p, q, me, sees, body) {
+  const actM = p.match(/^\/admin\/alarms\/([^/]+)\/(ack|assign|assignees|notes|close)$/)
+  if (p !== '/admin/alarms' && p !== '/admin/alarm-counts' && !/^\/admin\/alarms\/[^/]+$/.test(p) && !actM) return null
   const acc = me?.caps?.alarms?.access
   if (!acc || acc === 'none') return err(403, 'forbidden', 'forbidden')
-  if (method !== 'GET') return err(405, 'Method Not Allowed')
+  if (method !== (actM && actM[2] !== 'assignees' ? 'POST' : 'GET')) return err(405, 'Method Not Allowed')
   init()
   const write = acc === 'rw', customer = !!me?.customer_side
   const meRef = { id: 9000, login: me?.username || 'dev', display_name: me?.display_name || me?.username || '我' }
-  // 客户侧看平台账号：遮（PR-G）；行上的 acked_by 是登录名
-  const who = (u) => (u && u.platform && customer ? MASKED : u ? { id: u.id, login: u.login, display_name: u.display_name } : null)
-  const vis = rows.filter((a) => sees(a.station_id)).map((a) => ({ ...a, assignee: who(a._mine && write ? meRef : a.assignee), closed_by: who(a.closed_by), acked_by: who(a.acked_by)?.login ?? null }))
-  const detailM = p.match(/^\/admin\/alarms\/([^/]+)$/)
+  // 客户侧看平台账号：遮（PR-G）；行上的 acked_by 是登录名。ME = 当前登录的人；没有写能力的人不会被指派（标 mine 的两条对他是未指派）
+  const who = (u) => (u === ME ? meRef : u && u.platform && customer ? MASKED : u ? { id: u.id, login: u.login, display_name: u.display_name } : null)
+  const asgOf = (a) => (a.assignee === ME && !write ? null : a.assignee)
+  const out = (a) => ({ ...a, assignee: who(asgOf(a)), closed_by: who(a.closed_by), acked_by: who(a.acked_by)?.login ?? null, _mine: a.assignee === ME && write })
+  const vis = rows.filter((a) => sees(a.station_id)).map(out)
+  const ctx = { write, customer, who, maintWrite: me?.caps?.maintenance?.access === 'rw' }
+  const detailM = actM || p.match(/^\/admin\/alarms\/([^/]+)$/)
   if (detailM) {
     const a = vis.find((x) => x.id === detailM[1])
     // 平台管理员看不存在的是 404；其他人不存在和越权一律 403（同后端）
     if (!a) return me?.caps?.alarms?.scope === 'platform' && !rows.some((x) => x.id === detailM[1]) ? err(404, 'alarm not found', 'not_found') : err(403, 'alarm not found or not in your scope', 'forbidden')
-    return { status: 200, json: detailOf(a, rows.find((x) => x.id === a.id), { write, customer, who, meRef, maintWrite: me?.caps?.maintenance?.access === 'rw' }) }
+    const raw = rows.find((x) => x.id === a.id)
+    if (actM) return write ? writeOp(actM[2], raw, body || {}, { ...ctx, me, out }) : err(403, 'forbidden', 'forbidden')
+    return { status: 200, json: detailOf(a, raw, ctx) }
   }
   if (p === '/admin/alarm-counts') {
     const o = vis.filter(isOpen)
     return { status: 200, json: { open: o.length, active: o.filter((a) => a.active).length, unacked: o.filter((a) => !a.acked).length,
-      critical: o.filter((a) => a.severity === 'critical').length, mine: write ? o.filter((a) => a._mine).length : 0 } }
+      critical: o.filter((a) => a.severity === 'critical').length, mine: o.filter((a) => a._mine).length } }
   }
   const params = Object.fromEntries(q.entries())
   let base = vis.map((a) => ({ ...a, _cond: a.active ? 'active' : 'recovered', _acked: a.acked ? '1' : '0', _closed: a.closed ? '1' : '0', _sup: a.suppressed ? '1' : '0', _sev: SEV_RANK[a.severity] }))
   const asg = params.assignee_id
-  if (asg) base = base.filter((a) => (asg === 'me' ? a._mine && write : String(a.assignee?.id) === asg))
+  if (asg) base = base.filter((a) => (asg === 'me' ? a._mine : String(a.assignee?.id) === asg))
   try {
     const r = mockList(base, params, LIST)
-    r.items = r.items.map(({ _cond, _acked, _closed, _sup, _sev, _mine, _n, _x, ...a }) => ({ ...a, agent_id: customer ? null : AGENT[a.station_id], can_ack: write, can_write: write }))
+    r.items = r.items.map(({ _cond, _acked, _closed, _sup, _sev, ...a }) => itemOf(a, ctx))
     return { status: 200, json: r }
   } catch (e) {
     if (e instanceof MockListError) return err(400, e.message, e.code)
@@ -108,21 +142,80 @@ export function alarmsApi(method, p, q, me, sees) {
   }
 }
 
+const itemOf = ({ _mine, _n, _ev, ...a }, { customer, write }) => ({ ...a, agent_id: customer ? null : AGENT[a.station_id], can_ack: write, can_write: write })
+const v422 = (loc, msg, code = 'validation_failed') => err(422, [{ loc: ['body', loc], msg, type: code }], code)
+
+// ---- 写操作（PR-J，POST /api/admin/alarms/{id}/ack | assign | notes | close，GET .../assignees）----
+function candidates(raw, { customer, me }) {
+  const list = (CANDS[raw.station_id] || []).filter(([u]) => !expired.has(u.id)).map(([u, role]) => ({ u, role }))
+  if (!customer) list.push({ u: PLAT, role: 'platform_admin' })
+  const mine = ROLE_RANK.includes(me?.role) ? [{ u: ME, role: me.role }] : []
+  // 当前登录的人只出一次（模拟账号的登录名可能和上面某个固定账号相同）；客户侧不列平台和代理商的人
+  return [...mine, ...list.filter((c) => c.u.login !== me?.username && (!customer || !['platform_admin', 'agent_admin'].includes(c.role)))]
+}
+function writeOp(op, raw, body, ctx) {
+  const { who, out } = ctx, now = Date.now()
+  const ev = (kind, detail = {}) => raw._ev.push({ at: now, kind, actor: ME, detail })
+  const item = () => ({ status: 200, json: itemOf(out(raw), ctx) })
+  if (op === 'ack') {
+    if (!raw.acked) { Object.assign(raw, { acked: true, acked_at: iso(now), acked_by: ME }); ev('acked') }
+    return { status: 200, json: { id: raw.id, acked: true, acked_at: raw.acked_at } }
+  }
+  if (op === 'assignees') {
+    const items = candidates(raw, ctx).map(({ u, role }) => ({ ...who(u), role }))
+    items.sort((p, q) => ROLE_RANK.indexOf(p.role) - ROLE_RANK.indexOf(q.role) || p.login.localeCompare(q.login))
+    return { status: 200, json: { items } }
+  }
+  if (op === 'assign') {
+    if (!('assignee_id' in body)) return v422('assignee_id', 'Field required')   // 后端 assignee_id 必填（可为 null），缺了是校验错，不当取消指派
+    if (raw.closed) return err(409, 'alarm is closed; it can no longer be assigned', 'alarm_closed')
+    const to = body.assignee_id
+    let target = null
+    if (to != null) {
+      if (to === TEMP.id && !expired.has(TEMP.id) && CANDS[raw.station_id]?.some(([u]) => u === TEMP)) expired.add(TEMP.id)   // 他的授权刚到期：候选人列表是旧的
+      target = candidates(raw, ctx).find((c) => who(c.u).id === to)?.u
+      if (!target) return v422('assignee_id', 'assignee must be one of your candidates for this alarm (GET .../assignees)', 'invalid_assignee')
+    }
+    const from = raw.assignee
+    Object.assign(raw, { assignee: target, assignee_lost: false })
+    ev('assigned', { from, to: target })
+    return item()
+  }
+  if (op === 'notes') {
+    const text = String(body.text ?? '').trim()
+    if (!text || [...text].length > 1000) return v422('text', 'note must be 1–1000 characters')
+    ev('note', { text })
+    const d = detailOf(out(raw), raw, ctx)
+    return { status: 201, json: d.events[d.events.length - 1] }
+  }
+  // close
+  const note = String(body.note ?? '').trim() || null
+  if (!REASONS.includes(body.reason)) return v422('reason', 'reason must be one of the five manual reasons')
+  if (note && [...note].length > 1000) return v422('note', 'note must be at most 1000 characters')
+  if (body.reason === 'other' && !note) return v422('note', 'note is required when reason is other')
+  if (raw.closed) return err(409, 'alarm is already closed', 'alarm_closed')
+  if (raw.active) return err(409, 'alarm is still active and cannot be closed; open a maintenance window to silence it instead', 'alarm_active')
+  Object.assign(raw, { closed: true, closed_at: iso(now), closed_by: ME, close_reason: body.reason, close_note: note })
+  ev('closed', { reason: body.reason, note })
+  return item()
+}
+
 // ---- 详情（GET /api/admin/alarms/{id}）----
 const MAINT = { id: 5, station_id: 12, device_id: null, device_code: null, reason: '冷站检修，停机更换滤网', source_alarm_id: null, by: PLAT, startH: 3.5, endH: -1.5 }
-function detailOf(a, raw, { write, customer, who, meRef, maintWrite }) {
-  const x = raw._x, t0 = Date.parse(a.started_at), ev = []
-  const push = (at, kind, actor, detail = {}) => ev.push({ id: 0, at: iso(at), kind, actor_id: who(actor)?.id ?? null, actor_login: who(actor)?.login ?? '', detail })
-  push(t0, 'triggered', null, { severity: a.severity, value: a.value, threshold: a.threshold, prev_alarm_id: a.prev_alarm_id })
-  if (a.suppressed) push(t0, 'suppressed', null)
-  if (a.repeat_count > 0) push(t0 + 8 * M, 'reopened', null, { repeat_count: a.repeat_count })
-  if (a.acked) push(Date.parse(a.acked_at), 'acked', raw.acked_by)
-  const asg = raw._mine && write ? meRef : raw.assignee
-  if (asg) { const by = raw._mine ? meRef : raw.acked_by || asg, to = who(asg); push(t0 + 18 * M, 'assigned', by, { from: null, to: to.id, from_user: null, to_user: to }) }
-  ;(x.notes || []).forEach(([u, text], i) => push(t0 + (22 + i) * M, 'note', u, { text }))
-  if (a.ended_at) push(Date.parse(a.ended_at), 'recovered', null)
-  if (a.closed) push(Date.parse(a.closed_at), 'closed', raw.closed_by, { reason: a.close_reason, note: a.close_note })
-  ev.sort((p, q) => Date.parse(p.at) - Date.parse(q.at)).forEach((e, i) => { e.id = Number(a.id) * 100 + i })
+function detailOf(a, raw, ctx) {
+  const { who, write, maintWrite } = ctx
+  const ev = []
+  for (const e of raw._ev) {
+    let detail = e.detail
+    if (e.kind === 'assigned') {
+      if ((e.detail.to === ME || e.detail.from === ME) && !write) continue   // 没有写能力的人不会被指派（同列表）
+      const f = who(e.detail.from), t = who(e.detail.to)
+      detail = { from: f?.id ?? null, to: t?.id ?? null, from_user: f, to_user: t }
+    }
+    ev.push({ id: 0, at: iso(e.at), kind: e.kind, actor_id: who(e.actor)?.id ?? null, actor_login: who(e.actor)?.login ?? '', detail })
+  }
+  ev.forEach((e, i) => { e._i = i })
+  ev.sort((p, q) => Date.parse(p.at) - Date.parse(q.at) || p._i - q._i).forEach((e, i) => { e.id = Number(a.id) * 100 + i; delete e._i })
   const now = Date.now()
   const windows = a.station_id === MAINT.station_id && !a.closed && (a.in_maintenance || a.suppressed) ? [{ id: MAINT.id, station_id: a.station_id, station_code: a.station_code, station_name: a.station_name,
     device_id: MAINT.device_id, device_code: MAINT.device_code, starts_at: iso(now - MAINT.startH * H), ends_at: iso(now - MAINT.endH * H), planned_ends_at: iso(now - MAINT.endH * H),
@@ -131,6 +224,5 @@ function detailOf(a, raw, { write, customer, who, meRef, maintWrite }) {
   const link = (r) => (r ? { id: Number(r.id), started_at: r.started_at, ended_at: r.ended_at, close_reason: r.close_reason } : null)
   const prev = a.prev_alarm_id == null ? null : rows.find((r) => r.id === String(a.prev_alarm_id))
   const next = rows.filter((r) => r.prev_alarm_id === Number(a.id)).sort((p, q) => Date.parse(q.started_at) - Date.parse(p.started_at))[0]
-  const { _mine, _n, _x, ...item } = a
-  return { ...item, agent_id: customer ? null : AGENT[a.station_id], can_ack: write, can_write: write, events: ev, events_truncated: false, windows, prev: link(prev), next: link(next) }
+  return { ...itemOf(a, ctx), events: ev, events_truncated: false, windows, prev: link(prev), next: link(next) }
 }

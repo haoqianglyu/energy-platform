@@ -1,5 +1,5 @@
 <script setup>
-// 告警抽屉（方案 s18-design §1.4，只读）：头部（标题 + 级别 + 触发中 / 已恢复 + 告警编号复制）→ 正文 AlarmBody → 「查看完整详情」去 /alarms/:id。
+// 告警抽屉（方案 s18-design §1.4；处置 PR-J 在正文里）：头部（标题 + 级别 + 触发中 / 已恢复 + 告警编号复制）→ 正文 AlarmBody → 「查看完整详情」去 /alarms/:id。
 // alarm = 列表行（或页面留住的那一条，见 views/Alarms.vue）；正文按 id 取详情。上一条 / 下一条交给页面换（emit goto）。
 import { ref, computed, watch } from 'vue'
 import ListDrawer from './ListDrawer.vue'

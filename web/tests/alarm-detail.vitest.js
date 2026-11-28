@@ -84,7 +84,6 @@ describe('告警详情 · 抽屉和完整页', () => {
     expect($('[data-testid=alarm-dashboard]').getAttribute('href')).toBe('/alarms?station=3&status=all&since=30&id=3')
     expect($('[data-testid=drawer-detail]').getAttribute('href')).toBe('/alarms/3')
     const drawerBody = txt('[data-testid=alarm-body]')
-    expect($$('[data-write]').length).toBe(0)   // 只读：没有任何写控件（处置是 PR-J）
 
     $('[data-testid=drawer-detail]').click(); await settle()
     expect(router.currentRoute.value.path).toBe('/alarms/3')
@@ -201,6 +200,39 @@ describe('告警详情 · 抽屉和完整页', () => {
     expect(router.currentRoute.value.path).toBe('/alarms/77')
     expect(api.alarm).toHaveBeenLastCalledWith('77')
     expect(txt('[data-testid=alarm-detail-title]')).toBe('告警 77')
+  })
+
+  test('#63 评审建议：连点前后链，晚到的旧响应不覆盖新详情（只认最后一次请求）', async () => {
+    const PREV = { 3: 77, 77: 66 }
+    const body = (id) => detail(id, { title: `告警 ${id}`, rule_name: `规则 ${id}`, prev: PREV[id] ? { id: PREV[id], started_at: T(6), ended_at: T(7), close_reason: 'fixed' } : null })
+    const wait = {}   // id → 让这次请求返回
+    api.alarm = vi.fn((id) => (id === '3' ? Promise.resolve(body(id)) : new Promise((ok) => { wait[id] = () => ok(body(id)) })))
+    const { router } = await setup('/alarms/3')
+    $('[data-testid=alarm-prev]').click(); await settle()        // 去 77：请求挂着
+    expect(router.currentRoute.value.path).toBe('/alarms/77')
+    router.back(); await settle()                                  // 马上回到 3：这次先回来
+    expect(router.currentRoute.value.path).toBe('/alarms/3')
+    expect(txt('[data-testid=f-rule]')).toContain('规则 3')
+    wait['77'](); await settle()                                   // 77 的旧响应晚到
+    expect(txt('[data-testid=f-rule]')).toContain('规则 3')
+    expect(txt('[data-testid=alarm-detail-title]')).toBe('告警 3')
+    expect($('[data-testid=alarm-prev]')).not.toBeNull()
+  })
+
+  test('#63 评审建议：抽屉里点了上一条、没等它回来又点了列表里另一行，先发的那条晚到也不覆盖', async () => {
+    const body = (id) => detail(id, { title: `告警 ${id}`, rule_name: `规则 ${id}`, prev: id === '3' ? { id: 77, started_at: T(6), ended_at: T(7), close_reason: 'fixed' } : null })
+    const wait = {}
+    api.alarm = vi.fn((id) => (id === '3' ? Promise.resolve(body(id)) : new Promise((ok) => { wait[id] = () => ok(body(id)) })))
+    const { w, q } = await setup('/alarms?tab=all&open=3')
+    $('[data-testid=alarm-prev]').click(); await settle()          // 77 挂着
+    expect(q().open).toBe('77')
+    await w.get('[data-testid=alarm-row-5]').trigger('click'); await settle()   // 换到 5（也挂着）
+    wait['5'](); await settle()
+    expect(txt('[data-testid=f-rule]')).toContain('规则 5')
+    wait['77'](); await settle()                                   // 77 晚到
+    expect(q().open).toBe('5')
+    expect(txt('[data-testid=f-rule]')).toContain('规则 5')
+    expect(txt('[data-testid=drawer-title]')).toBe('告警 5')
   })
 
   test.each([403, 404])('6：完整页 %i 显示「告警不存在，或不在你的范围内」和回列表的链接', async (status) => {

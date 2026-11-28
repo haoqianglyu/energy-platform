@@ -1,6 +1,6 @@
 <script setup>
 // 告警完整详情（/alarms/:id，方案 s18-design §1.4）：从看板跳过来、分享链接用。正文同抽屉（AlarmBody）；403 / 404 由正文显示「告警不存在，或不在你的范围内」。
-// 只读；处置是 PR-J。上一条 / 下一条换地址。
+// 处置（PR-J）在正文里；完整页没有列表，写成功后正文自己重取详情和顶栏的数。上一条 / 下一条换地址。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

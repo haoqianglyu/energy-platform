@@ -134,6 +134,12 @@ export const api = {
   alarms: (params = {}, opts) => req('GET', `/admin/alarms?${qs(params)}`, undefined, opts?.signal),   // 游标分页 {items, page_size, next_cursor, total?, total_capped?}
   alarmCounts: () => req('GET', '/admin/alarm-counts'),   // {open, active, unacked, critical, mine}
   alarm: (id) => req('GET', `/admin/alarms/${encodeURIComponent(id)}`),   // 详情 + 时间线 + 生效窗口 + 前后链（PR-I）
+  // 处置（PR-J）：确认幂等；指派只收候选人（422 invalid_assignee），null = 取消指派；备注 1–1000 字；关闭只对已恢复的（409 alarm_active / alarm_closed）
+  ackAlarm: (id) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/ack`),
+  alarmAssignees: (id) => req('GET', `/admin/alarms/${encodeURIComponent(id)}/assignees`).then((r) => r.items || []),   // [{id, login, display_name, role}]
+  assignAlarm: (id, assignee_id) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/assign`, { assignee_id }),
+  noteAlarm: (id, text) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/notes`, { text }),
+  closeAlarm: (id, reason, note) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/close`, { reason, ...(note ? { note } : {}) }),
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
