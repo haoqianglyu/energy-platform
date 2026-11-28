@@ -6,15 +6,18 @@ const BASE = import.meta.env.VITE_API_BASE || '/api'
 const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('newco.adminMock') === '1'
 
 export class ApiError extends Error {
-  constructor(status, detail, code) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code }
+  // items = 422 的原始 detail 数组（例如 window_too_long 的 max_s）；detail 统一是一句话
+  constructor(status, detail, code, items) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; this.items = items }
 }
+const detailText = (json, status) => (typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${status}`)
+const detailItems = (json) => (Array.isArray(json?.detail) ? json.detail : undefined)
 
 async function req(method, path, body, signal) {
   if (useMock()) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, r.json.detail, r.json.code)
+    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json))
     return r.json
   }
   const res = await fetch(BASE + path, {
@@ -23,7 +26,7 @@ async function req(method, path, body, signal) {
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${res.status}`, json?.code)
+  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json))
   return json
 }
 
@@ -140,6 +143,10 @@ export const api = {
   assignAlarm: (id, assignee_id) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/assign`, { assignee_id }),
   noteAlarm: (id, text) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/notes`, { text }),
   closeAlarm: (id, reason, note) => req('POST', `/admin/alarms/${encodeURIComponent(id)}/close`, { reason, ...(note ? { note } : {}) }),
+  // 维护窗口（PR-K）：页码分页；新建带 alarm_id = 从告警上快捷屏蔽（站和设备取自告警，不另带）；422 window_too_long（detail[0].max_s）；提前结束 409 window_ended
+  maintenanceWindows: (params = {}, opts) => req('GET', `/admin/maintenance-windows?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total}
+  createWindow: (b) => req('POST', '/admin/maintenance-windows', b),
+  endWindow: (id) => req('POST', `/admin/maintenance-windows/${encodeURIComponent(id)}/end`),
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),

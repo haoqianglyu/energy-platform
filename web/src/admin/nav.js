@@ -16,9 +16,10 @@ export const NAV_GROUPS = [
     { name: 'gateways', path: '/gateways', title: '网关状态', icon: 'router', cap: 'gateways', desc: '边缘网关在线状态（一期只读）。' },
     { name: 'models', path: '/models', title: '型号库', icon: 'box', cap: 'models', desc: '设备类别、品牌、型号与点表版本；录入设备时按 类别 → 品牌 → 型号 选。' },
   ] },
-  // 二期第 18 段：告警中心；维护窗口（maintenance）在 PR-K 加。两个能力六个角色都有读权限
+  // 二期第 18 段：告警中心、维护窗口（PR-K）。两个能力六个角色都有读权限
   { label: '告警', items: [
     { name: 'alarms', path: '/alarms', title: '告警中心', icon: 'bell', cap: 'alarms', desc: '各项目的告警：未处理、触发中、未确认，以及维护窗口内触发的。' },
+    { name: 'maintenance', path: '/maintenance', title: '维护窗口', icon: 'wrench', cap: 'maintenance', desc: '检修、调试期间屏蔽告警：窗口内新触发的告警照常记录，不计入未处理，到期自动恢复。' },
   ] },
   { label: '系统', items: [
     { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },

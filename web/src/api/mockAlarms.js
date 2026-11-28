@@ -6,6 +6,9 @@
 // 租户管理员（演示站）没有未处理；本项目角色（实验台）有严重。标 mine 的两条在输出时指派给当前登录的人（「我负责的」页签；巡查员没有写能力，不会被指派）。
 // 行带上 PR-G 才加的 assignee_lost。平台账号（PLAT）做过的事，客户侧看时照后端遮成「刻度云平台运维」、id 为 null（PR-G 口径）。
 // 详情（PR-I）：时间线由行上的字段推出来（触发、再次触发、确认、指派、备注、恢复、关闭、进入维护窗口），冷站有一个生效中的整站窗口；1 ↔ 7 是前后链。
+// 维护窗口（PR-K，GET / POST /api/admin/maintenance-windows、POST /{id}/end）：规则同后端——时长上限按角色（运维员 24 小时）、超了 422 window_too_long 带 max_s；
+// ends_at 必须带偏移；带 alarm_id 时站和设备取自告警、另带 device_id 或不一致的 station_id 422；已结束的再结束 409 window_ended。
+// in_maintenance 按生效中的窗口实时算（同后端 IN_MAINT）；提前结束时解除本项目仍在触发、已没有窗口覆盖的屏蔽。
 import { mockList, MockListError } from '../lib/listing.js'
 
 const err = (status, detail, code) => ({ status, json: { detail, code } })
@@ -38,11 +41,11 @@ const PLAN = [
   [1, 11, 'pressure_low', 'critical', 'pt-1', 0.4, null, { value: 0.06, threshold: 0.1, repeat_count: 2, mine: true, prev: 7 }],
   [2, 11, 'temp_high', 'warning', 'c1', 1.5, null, { value: 107.2, threshold: 105, acked: LAB }],
   [3, 11, 'power_nodata', 'warning', 'meter-c1', 5, 4.2, { assignee: LAB, acked: LAB }],
-  [4, 12, 'chw_temp_high', 'warning', 'ch1', 2.2, null, { value: 12.8, threshold: 12, in_maintenance: true, assignee: NIGHT, assignee_lost: true }],
+  [4, 12, 'chw_temp_high', 'warning', 'ch1', 2.2, null, { value: 12.8, threshold: 12, assignee: NIGHT, assignee_lost: true }],
   [5, 12, 'gw_offline', 'critical', '', 9, 8.6, { acked: PLAT, assignee: PLAT, notes: [[PLAT, '已远程重启网关，观察中']] }],
   [6, 11, 'dewpoint_high', 'info', 'ai-1', 26, 25, { closed: ['auto_recovered', null] }],
   [7, 11, 'pressure_low', 'critical', 'pt-1', 50, 49.5, { value: 0.04, threshold: 0.1, acked: LAB, assignee: LAB, notes: [[LAB, '现场检查调压阀，下午处理']], closed: ['fixed', LAB, '调压阀卡滞，已清洗'] }],
-  [8, 12, 'chw_temp_high', 'warning', 'ch2', 3, 2.5, { value: 12.4, threshold: 12, suppressed: true, in_maintenance: true }],
+  [8, 12, 'chw_temp_high', 'warning', 'ch2', 3, 2.5, { value: 12.4, threshold: 12, suppressed: true }],
   [9, 21, 'dewpoint_high', 'warning', 'ai-1', 0.8, null, { value: 11.6, threshold: 10, mine: true }],
   [10, 21, 'power_nodata', 'warning', 'meter-c2', 6, null, { acked: WX, assignee: WX }],
   [11, 22, 'gw_offline', 'warning', '', 3.2, null, { repeat_count: 5 }],
@@ -71,14 +74,24 @@ function init() {
       value: x.value ?? null, threshold: x.threshold ?? null, started_at: iso(started), ended_at: iso(ended), active: ended == null, duration_s: durS,
       acked: !!x.acked, acked_at: x.acked ? iso(started + 15 * M) : null, acked_by: x.acked || null, rule_text: rtext,
       ...closed, assignee: x.mine ? ME : x.assignee ?? null, assignee_lost: !!x.assignee_lost, device_id: subject ? 1000 + id : null,
-      suppressed: !!x.suppressed, in_maintenance: !!x.in_maintenance, repeat_count: x.repeat_count ?? 0, prev_alarm_id: x.prev ?? null, source: 'platform',
+      suppressed: !!x.suppressed, in_maintenance: false, repeat_count: x.repeat_count ?? 0, prev_alarm_id: x.prev ?? null, source: 'platform',
       _n: id, _ev: [],
     }
   })
   rows.forEach(seedEvents)
+  // [id, 站, 设备编号, 开始（小时前）, 结束（小时前，负数 = 以后）, 原因, 创建人, 提前结束（小时前）, 来源告警]
+  wins = [[5, 12, null, 3.5, -1.5, '冷站检修，停机更换滤网', PLAT], [6, 21, 'ai-1', -20, -26, '厂家上门校准露点仪', WX], [3, 11, 'pt-1', 50, 46, '调压阀清洗', LAB, 49, 7],
+    [2, 31, null, 41, 38, '演示站调试', OPS], [1, 22, null, 80, 72, '更换网关', AGT]].map(([id, sid, dev, s0, e0, reason, by, early, src]) => ({
+    id, station_id: sid, device_id: dev ? 2000 + id : null, device_code: dev, starts_at: iso(now - s0 * H), ends_at: iso(now - (early ?? e0) * H), planned_ends_at: iso(now - e0 * H),
+    reason, source_alarm_id: src ?? null, created_by: by, created_at: iso(now - s0 * H), ended_by: early ? by : null, ended_early_at: early ? iso(now - early * H) : null }))
 }
+let wins = null
+const winState = (w, now = Date.now()) => (w.ended_early_at || Date.parse(w.ends_at) <= now ? 'ended' : Date.parse(w.starts_at) > now ? 'upcoming' : 'active')
+// 同后端 IN_MAINT：同站、整站或同设备、starts_at <= now < ends_at
+// 模拟里告警的 device_id（1000 + 告警号）和台账的设备 id 不是一套，设备级窗口另按设备编号 = 告警对象认
+const covers = (w, a, now = Date.now()) => w.station_id === a.station_id && (w.device_id == null || w.device_id === a.device_id || (!!w.device_code && w.device_code === a.subject)) && Date.parse(w.starts_at) <= now && now < Date.parse(w.ends_at)
 /** 测试用：回到固定数据 */
-export function resetAlarmsMock() { rows = null; expired = new Set() }
+export function resetAlarmsMock() { rows = null; wins = null; expired = new Set() }
 // 初始时间线由固定数据推出来（触发、再次触发、确认、指派、备注、恢复、关闭、进入维护窗口）；之后的写操作往 _ev 里追加。actor / 指派对象是原始账号或 ME，输出时再遮
 function seedEvents(a) {
   const x = PLAN.find((r) => r[0] === a._n)[7], t0 = Date.parse(a.started_at)
@@ -99,7 +112,8 @@ const LIST = { mode: 'cursor', defaultSort: 'active', search: ['title', 'subject
 const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 const isOpen = (a) => !a.closed && !a.suppressed
 
-export function alarmsApi(method, p, q, me, sees, body) {
+export function alarmsApi(method, p, q, me, sees, body, devs) {
+  if (p === '/admin/maintenance-windows' || p.startsWith('/admin/maintenance-windows/')) return maintApi(method, p, q, me, sees, body || {}, devs)
   const actM = p.match(/^\/admin\/alarms\/([^/]+)\/(ack|assign|assignees|notes|close)$/)
   if (p !== '/admin/alarms' && p !== '/admin/alarm-counts' && !/^\/admin\/alarms\/[^/]+$/.test(p) && !actM) return null
   const acc = me?.caps?.alarms?.access
@@ -111,7 +125,7 @@ export function alarmsApi(method, p, q, me, sees, body) {
   // 客户侧看平台账号：遮（PR-G）；行上的 acked_by 是登录名。ME = 当前登录的人；没有写能力的人不会被指派（标 mine 的两条对他是未指派）
   const who = (u) => (u === ME ? meRef : u && u.platform && customer ? MASKED : u ? { id: u.id, login: u.login, display_name: u.display_name } : null)
   const asgOf = (a) => (a.assignee === ME && !write ? null : a.assignee)
-  const out = (a) => ({ ...a, assignee: who(asgOf(a)), closed_by: who(a.closed_by), acked_by: who(a.acked_by)?.login ?? null, _mine: a.assignee === ME && write })
+  const out = (a) => ({ ...a, in_maintenance: wins.some((w) => covers(w, a)), assignee: who(asgOf(a)), closed_by: who(a.closed_by), acked_by: who(a.acked_by)?.login ?? null, _mine: a.assignee === ME && write })
   const vis = rows.filter((a) => sees(a.station_id)).map(out)
   const ctx = { write, customer, who, maintWrite: me?.caps?.maintenance?.access === 'rw' }
   const detailM = actM || p.match(/^\/admin\/alarms\/([^/]+)$/)
@@ -201,9 +215,8 @@ function writeOp(op, raw, body, ctx) {
 }
 
 // ---- 详情（GET /api/admin/alarms/{id}）----
-const MAINT = { id: 5, station_id: 12, device_id: null, device_code: null, reason: '冷站检修，停机更换滤网', source_alarm_id: null, by: PLAT, startH: 3.5, endH: -1.5 }
 function detailOf(a, raw, ctx) {
-  const { who, write, maintWrite } = ctx
+  const { who, write } = ctx
   const ev = []
   for (const e of raw._ev) {
     let detail = e.detail
@@ -216,13 +229,82 @@ function detailOf(a, raw, ctx) {
   }
   ev.forEach((e, i) => { e._i = i })
   ev.sort((p, q) => Date.parse(p.at) - Date.parse(q.at) || p._i - q._i).forEach((e, i) => { e.id = Number(a.id) * 100 + i; delete e._i })
-  const now = Date.now()
-  const windows = a.station_id === MAINT.station_id && !a.closed && (a.in_maintenance || a.suppressed) ? [{ id: MAINT.id, station_id: a.station_id, station_code: a.station_code, station_name: a.station_name,
-    device_id: MAINT.device_id, device_code: MAINT.device_code, starts_at: iso(now - MAINT.startH * H), ends_at: iso(now - MAINT.endH * H), planned_ends_at: iso(now - MAINT.endH * H),
-    reason: MAINT.reason, source_alarm_id: MAINT.source_alarm_id, created_by_login: who(MAINT.by).login, created_at: iso(now - MAINT.startH * H), ended_by_login: null, ended_early_at: null,
-    state: 'active', can_write: maintWrite }] : []
+  const windows = wins.filter((w) => covers(w, a)).sort((p, q) => Date.parse(q.ends_at) - Date.parse(p.ends_at) || q.id - p.id).map((w) => winOut(w, ctx))
   const link = (r) => (r ? { id: Number(r.id), started_at: r.started_at, ended_at: r.ended_at, close_reason: r.close_reason } : null)
   const prev = a.prev_alarm_id == null ? null : rows.find((r) => r.id === String(a.prev_alarm_id))
   const next = rows.filter((r) => r.prev_alarm_id === Number(a.id)).sort((p, q) => Date.parse(q.started_at) - Date.parse(p.started_at))[0]
   return { ...itemOf(a, ctx), events: ev, events_truncated: false, windows, prev: link(prev), next: link(next) }
+}
+
+// ---- 维护窗口（PR-K）----
+const MAX_S = { platform_admin: 30 * 24 * 3600, agent_admin: 7 * 24 * 3600, tenant_admin: 7 * 24 * 3600, site_manager: 7 * 24 * 3600, operator: 24 * 3600 }   // alarm_lifecycle.MAINT_MAX_S
+const WIN_BODY = ['station_id', 'device_id', 'starts_at', 'ends_at', 'reason', 'alarm_id']
+const WLIST = { mode: 'page', defaultSort: 'default', filters: { station_id: 'station_id', state: 'state' }, sorts: { default: [['starts_at', true], ['id', true]] } }
+const winOut = (w, { who, maintWrite }) => {
+  const { created_by, ended_by, ...x } = w, s = ST[w.station_id]
+  return { ...x, station_code: s[0], station_name: s[1], created_by_login: who(created_by).login, ended_by_login: who(ended_by)?.login ?? null, state: winState(w), can_write: maintWrite }
+}
+function maintApi(method, p, q, me, sees, body, devs) {
+  const acc = me?.caps?.maintenance?.access
+  if (!acc || acc === 'none') return err(403, 'forbidden', 'forbidden')
+  const endM = p.match(/^\/admin\/maintenance-windows\/(\d+)\/end$/)
+  if (p !== '/admin/maintenance-windows' && !endM) return err(404, 'Not Found')
+  if (endM ? method !== 'POST' : method !== 'GET' && method !== 'POST') return err(405, 'Method Not Allowed')
+  init()
+  const customer = !!me?.customer_side, write = acc === 'rw', now = Date.now()
+  const meRef = { id: 9000, login: me?.username || 'dev', display_name: me?.display_name || me?.username || '我' }
+  const who = (u) => (u === ME ? meRef : u && u.platform && customer ? MASKED : u ? { id: u.id, login: u.login, display_name: u.display_name } : null)
+  const ctx = { who, maintWrite: write }
+  const plat = me?.caps?.maintenance?.scope === 'platform'
+  const gone = (what) => err(plat ? 404 : 403, `${what} not found or not in your scope`, plat ? 'not_found' : 'out_of_scope')
+  if (method === 'GET') {
+    const base = wins.filter((w) => sees(w.station_id)).map((w) => ({ ...w, state: winState(w, now) }))
+    const r = mockList(base, Object.fromEntries(q.entries()), WLIST)
+    r.items = r.items.map((w) => winOut(w, ctx))
+    return { status: 200, json: r }
+  }
+  if (!write) return err(403, 'forbidden', 'forbidden')
+  if (endM) {
+    const w = wins.find((x) => x.id === Number(endM[1]))
+    if (!w || !sees(w.station_id)) return gone(`window ${endM[1]}`)
+    if (winState(w, now) === 'ended') return err(409, 'maintenance window has already ended', 'window_ended')
+    const upcoming = Date.parse(w.starts_at) > now
+    Object.assign(w, { ends_at: upcoming ? w.starts_at : iso(now), ended_by: ME, ended_early_at: iso(now) })
+    // 同后端 unsuppress_expired（本站）：仍在触发、已没有窗口覆盖的解除屏蔽
+    for (const a of rows) if (a.station_id === w.station_id && a.suppressed && !a.closed && a.active && !wins.some((x) => covers(x, a, now))) { a.suppressed = false; a._ev.push({ at: now, kind: 'unsuppressed', actor: null, detail: {} }) }
+    return { status: 200, json: winOut(w, ctx) }
+  }
+  const extra = Object.keys(body).find((k) => !WIN_BODY.includes(k))
+  if (extra) return v422(extra, 'Extra inputs are not permitted', 'validation_failed')
+  let sid = body.station_id ?? null, dev = body.device_id ?? null, devCode = null
+  if (body.alarm_id != null) {
+    const a = rows.find((x) => x.id === String(body.alarm_id))
+    if (!a || !sees(a.station_id)) return gone(`alarm ${body.alarm_id}`)
+    if (sid != null && sid !== a.station_id) return v422('station_id', "station_id does not match the alarm's project")
+    if (dev != null && dev !== a.device_id) return v422('device_id', 'device_id comes from the alarm; leave it empty')
+    sid = a.station_id; dev = a.device_id; devCode = a.subject || null
+  }
+  if (sid == null) return v422('station_id', 'station_id or alarm_id is required')
+  if (!ST[sid] || !sees(sid)) return gone(`station ${sid}`)
+  if (dev != null && body.alarm_id == null) {
+    const d = (devs?.() || []).find((x) => x.id === dev && x.project.id === sid)
+    if (!d) return v422('device_id', 'device does not belong to this project')
+    devCode = d.code
+  }
+  const off = /(Z|[+-]\d{2}:\d{2})$/
+  if (typeof body.ends_at !== 'string' || !off.test(body.ends_at)) return v422('ends_at', 'time needs a UTC offset')
+  if (body.starts_at != null && !off.test(body.starts_at)) return v422('starts_at', 'time needs a UTC offset')
+  const starts = body.starts_at ? Date.parse(body.starts_at) : now, ends = Date.parse(body.ends_at)
+  if (starts < now - 5 * M) return v422('starts_at', 'starts_at cannot be more than 5 minutes in the past')
+  if (ends <= starts) return v422('ends_at', 'ends_at must be later than starts_at')
+  if (ends <= now) return v422('ends_at', 'ends_at is already in the past')
+  const reason = String(body.reason ?? '').trim()
+  if (!reason || [...reason].length > 500) return v422('reason', 'reason must be 1–500 characters')
+  const cap = MAX_S[me?.role]
+  if (!cap) return err(403, 'no write access to maintenance on this project', 'forbidden')
+  if ((ends - starts) / 1000 > cap) return { status: 422, json: { detail: [{ loc: ['body', 'ends_at'], msg: `window longer than your limit on this project (${cap} s)`, type: 'window_too_long', max_s: cap }], code: 'window_too_long' } }
+  const w = { id: Math.max(0, ...wins.map((x) => x.id)) + 1, station_id: sid, device_id: dev, device_code: devCode, starts_at: iso(starts), ends_at: iso(ends), planned_ends_at: iso(ends),
+    reason, source_alarm_id: body.alarm_id != null ? Number(body.alarm_id) : null, created_by: ME, created_at: iso(now), ended_by: null, ended_early_at: null }
+  wins.push(w)
+  return { status: 201, json: winOut(w, ctx) }
 }
