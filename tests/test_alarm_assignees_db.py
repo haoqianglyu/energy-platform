@@ -161,39 +161,32 @@ class AlarmAssigneesDbTest(unittest.TestCase):
         self.assertNotIn(u["ag"], rev[self.SB])
         self.assertEqual(rev[self.ST2].get(u["pa"]), frozenset({"platform_admin"}))
 
-    # ---------- 2. 候选人都指派得进去；平台管理员看到的 = 指派接口接受的全集（去掉只读账号） ----------
+    # ---------- 2. 指派接口接受的集合 = 调用者自己的候选人列表（二期第 18 段 PR-G 起由「子集」改成「相等」，s18-design §2.2 / §2.6 第 5、8 条） ----------
     def test_02_candidates_are_assignable(self):
-        from newco import authz
         users = self.su.execute("SELECT id, login FROM users").fetchall()
-        readonly = {uid for uid, login in users if login in authz.READONLY_LOGINS}
-        accepted = {}
-        for key in self.alarm:
-            ok = set()
-            for uid, login in users:
-                r = self.assign("pa", key, uid)
-                self.assertIn(r.status_code, (200, 422), f"{login} @ {key}: {r.text}")
-                if r.status_code == 200:
-                    ok.add(uid)
-            accepted[key] = ok
-            r = self.req("pa", "GET", f"/api/admin/alarms/{self.alarm[key]}/assignees")
-            self.assertEqual({i["id"] for i in r.json()["items"]}, ok - readonly, key)
-        self.assertIn(self.uid["ro"], accepted["A"])   # 指派接口的校验不改：只读账号仍能被指派，只是不进候选
-        # 每个有写能力的调用者，在每个看得到的站上：列表里每个 id 都指派得进去，且是全集的子集
         seen = 0
+        # 每个有写能力的调用者，在每个看得到的站上：全库账号逐个调指派，200 的集合恰好等于他看到的候选人
         for who in ("pa", "ag", "agx", "ta", "ta2", "sm", "op", "mix", "op2", "ou"):
             for key in self.alarm:
                 r = self.req(who, "GET", f"/api/admin/alarms/{self.alarm[key]}/assignees")
                 if r.status_code == 403:
                     continue
                 self.assertEqual(r.status_code, 200, f"{who} @ {key}: {r.text}")
-                ids = [i["id"] for i in r.json()["items"]]
+                ids = {i["id"] for i in r.json()["items"]}
                 self.assertTrue(ids, f"{who} @ {key}")
-                self.assertLessEqual(set(ids), accepted[key], f"{who} @ {key}")
-                for i in ids:
-                    a = self.assign(who, key, i)
-                    self.assertEqual(a.status_code, 200, f"{who} @ {key} → {i}: {a.text}")
-                    seen += 1
+                ok = set()
+                for uid, login in users:
+                    a = self.assign(who, key, uid)
+                    self.assertIn(a.status_code, (200, 422), f"{who} @ {key} → {login}: {a.text}")
+                    if a.status_code == 200:
+                        ok.add(uid)
+                    else:
+                        self.assertEqual(a.json()["code"], "invalid_assignee")
+                self.assertEqual(ok, ids, f"{who} @ {key}")
+                seen += len(ok)
         self.assertGreater(seen, 30)
+        r = self.assign("pa", "A", self.uid["ro"])   # 只读账号（demo-admin）不在候选里，也指派不进去了
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "invalid_assignee"))
 
     # ---------- 3. 客户侧过滤；不该出现的人不出现在任何人的列表里；角色 = 该站最高角色 ----------
     def test_03_customer_side_and_exclusions(self):
