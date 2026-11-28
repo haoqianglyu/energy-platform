@@ -133,6 +133,7 @@ export const api = {
   // 告警中心（二期第 18 段；接口见 api_admin_alarms.py）
   alarms: (params = {}, opts) => req('GET', `/admin/alarms?${qs(params)}`, undefined, opts?.signal),   // 游标分页 {items, page_size, next_cursor, total?, total_capped?}
   alarmCounts: () => req('GET', '/admin/alarm-counts'),   // {open, active, unacked, critical, mine}
+  alarm: (id) => req('GET', `/admin/alarms/${encodeURIComponent(id)}`),   // 详情 + 时间线 + 生效窗口 + 前后链（PR-I）
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),

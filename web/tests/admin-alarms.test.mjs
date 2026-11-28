@@ -1,8 +1,9 @@
 // 告警中心纯函数（二期第 18 段 PR-H，方案 s18-design §1.2 / §1.3 / §3.1）+ 模拟数据和接口契约对齐（§3.1 第 8 条）。
+// PR-I：时间线文字、处置一栏、看板曲线链接；模拟详情和 AlarmDetail 对齐；负责人 / 关闭人（UserRef）的 id 可为 null。
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { TABS, tabsFor, effectiveTab, tabParams, bellBadge, dur, rowMarks, personName } from '../src/admin/alarms.js'
+import { TABS, tabsFor, effectiveTab, tabParams, bellBadge, dur, rowMarks, personName, eventLine, actorName, newestFirst, disposition, dashboardAlarmQuery } from '../src/admin/alarms.js'
 import { alarmsApi } from '../src/api/mockAlarms.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
@@ -44,28 +45,118 @@ test('持续时长、标记、人名', () => {
   assert.equal(personName(null), '')
 })
 
-// §3.1 第 8 条：模拟数据的告警行包含 docs/api/openapi.json 里 AlarmItem 的全部必填字段，类型对得上
-test('模拟数据的告警行和 OpenAPI 的 AlarmItem 对齐；计数字段和 AlarmCounts 一致', () => {
-  const spec = JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8')).components.schemas
-  const item = spec.AlarmItem, me = { ...fixtureMe('platform_admin'), username: 'admin' }
-  const r = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ page_size: '100' }), me, () => true)
-  assert.equal(r.status, 200)
-  assert.ok(r.json.items.length > 20)
-  for (const k of spec.AlarmPage.required) assert.ok(k in r.json, `AlarmPage.${k}`)
-  const types = (s) => (s.anyOf ? s.anyOf.flatMap(types) : s.$ref ? ['object'] : s.enum && !s.type ? [typeof s.enum[0]] : [s.type])
-  const typeOf = (v) => (v === null ? 'null' : Number.isInteger(v) ? 'integer' : typeof v === 'number' ? 'number' : typeof v)
-  for (const a of r.json.items) {
-    for (const k of item.required) {
-      assert.ok(k in a, `告警 ${a.id} 缺 ${k}`)
-      const t = typeOf(a[k]), ok = types(item.properties[k])
-      assert.ok(ok.includes(t) || (t === 'integer' && ok.includes('number')), `告警 ${a.id}.${k}: ${t} 不在 ${ok}`)
-      if (item.properties[k].enum && a[k] != null) assert.ok(item.properties[k].enum.includes(a[k]), `${k}=${a[k]}`)
+// 按 OpenAPI schema 校验一个值：类型、enum、必填、$ref 递归（UserRef 的 id 可为 null 也在这里核对），不认识的字段报错
+function checker(spec) {
+  const typeOf = (v) => (v === null ? 'null' : Number.isInteger(v) ? 'integer' : typeof v === 'number' ? 'number' : Array.isArray(v) ? 'array' : typeof v)
+  const check = (sch, v, at) => {
+    if (sch.$ref) return check(spec[sch.$ref.split('/').pop()], v, at)
+    if (sch.anyOf) {
+      const errs = sch.anyOf.map((s) => { try { check(s, v, at); return null } catch (e) { return e.message } })
+      if (errs.every(Boolean)) throw new Error(`${at}: ${JSON.stringify(v)} 不符合任何一种（${errs.join(' | ')}）`)
+      return
     }
-    for (const k of Object.keys(a)) assert.ok(k in item.properties || k === 'assignee_lost', `多出字段 ${k}`)   // assignee_lost 是 PR-G 加的
+    const t = typeOf(v)
+    if (sch.type && !(sch.type === t || (sch.type === 'number' && t === 'integer'))) throw new Error(`${at}: ${t} 不是 ${sch.type}`)
+    if (sch.enum && !sch.enum.includes(v)) throw new Error(`${at}=${v} 不在 enum`)
+    if (t === 'object' && sch.properties) {
+      for (const k of sch.required || []) if (!(k in v)) throw new Error(`${at} 缺 ${k}`)
+      for (const [k, x] of Object.entries(v)) {
+        if (!(k in sch.properties)) { if (sch.additionalProperties === true) continue; throw new Error(`${at} 多出字段 ${k}`) }
+        check(sch.properties[k], x, `${at}.${k}`)
+      }
+    }
+    if (t === 'array' && sch.items) v.forEach((x, i) => check(sch.items, x, `${at}[${i}]`))
   }
-  const c = alarmsApi('GET', '/admin/alarm-counts', new URLSearchParams(), me, () => true).json
+  return check
+}
+const SPEC = () => JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8')).components.schemas
+const PLAT = { ...fixtureMe('platform_admin'), username: 'admin' }, CUST = fixtureMe('operator')
+const SEES_OP = (sid) => sid === 11 || sid === 12   // 运维员：实验台两站
+
+// §3.1 第 8 条：模拟数据的告警行包含 docs/api/openapi.json 里 AlarmItem 的全部必填字段，类型对得上（PR-I：去掉 assignee_lost 的豁免，嵌套的 UserRef 也逐字段核对）
+test('模拟数据的告警行和 OpenAPI 的 AlarmItem 对齐；计数字段和 AlarmCounts 一致', () => {
+  const spec = SPEC(), check = checker(spec)
+  for (const [me, sees] of [[PLAT, () => true], [CUST, SEES_OP]]) {
+    const r = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ page_size: '100' }), me, sees)
+    assert.equal(r.status, 200)
+    check(spec.AlarmPage, r.json, 'AlarmPage')
+    for (const a of r.json.items) check(spec.AlarmItem, a, `告警 ${a.id}`)
+  }
+  const all = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ page_size: '100' }), PLAT, () => true).json.items
+  assert.ok(all.length > 20)
+  // 客户侧看平台账号做负责人的那条：id 为 null、名字是「刻度云平台运维」，类型校验照样通过（UserRef.id 可空）
+  const cust = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ page_size: '100' }), CUST, SEES_OP).json.items
+  const masked = cust.find((a) => a.id === '5')
+  assert.deepEqual(masked.assignee, { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' })
+  assert.equal(masked.acked_by, '刻度云平台运维')
+  assert.equal(all.find((a) => a.id === '5').assignee.login, 'admin')
+  assert.ok(all.some((a) => a.assignee_lost === true))
+  const c = alarmsApi('GET', '/admin/alarm-counts', new URLSearchParams(), PLAT, () => true).json
+  check(spec.AlarmCounts, c, 'AlarmCounts')
   assert.deepEqual(Object.keys(c).sort(), [...spec.AlarmCounts.required].sort())
   // 计数和列表口径一致：open = closed=0&suppressed=0 的 total
-  const open = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ closed: '0', suppressed: '0', with_total: '1' }), me, () => true).json
+  const open = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ closed: '0', suppressed: '0', with_total: '1' }), PLAT, () => true).json
   assert.equal(open.total, c.open)
+})
+
+test('校验器本身能抓错：负责人 id 是字符串、缺 display_name、多出字段都报错；id 为 null 通过', () => {
+  const spec = SPEC(), check = checker(spec)
+  const a = alarmsApi('GET', '/admin/alarms', new URLSearchParams({ page_size: '100' }), PLAT, () => true).json.items.find((x) => x.assignee)
+  check(spec.AlarmItem, { ...a, assignee: { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' } }, 'x')
+  assert.throws(() => check(spec.AlarmItem, { ...a, assignee: { id: '7', login: 'x', display_name: 'x' } }, 'x'))
+  assert.throws(() => check(spec.AlarmItem, { ...a, assignee: { id: 7, login: 'x' } }, 'x'))
+  assert.throws(() => check(spec.AlarmItem, { ...a, assignee_lost: 'no' }, 'x'))
+  assert.throws(() => check(spec.AlarmItem, { ...a, extra_field: 1 }, 'x'))
+})
+
+test('模拟详情和 OpenAPI 的 AlarmDetail 对齐（事件、窗口、前后链）；越权 403、平台看不存在的 404', () => {
+  const spec = SPEC(), check = checker(spec)
+  const get = (id, me = PLAT, sees = () => true) => alarmsApi('GET', `/admin/alarms/${id}`, new URLSearchParams(), me, sees)
+  for (const id of ['1', '4', '5', '7', '8', '15']) { const r = get(id); assert.equal(r.status, 200, id); check(spec.AlarmDetail, r.json, `详情 ${id}`) }
+  const d7 = get('7').json
+  assert.deepEqual(d7.events.map((e) => e.kind), ['triggered', 'acked', 'assigned', 'note', 'recovered', 'closed'])
+  assert.ok(d7.events.every((e, i, l) => i === 0 || Date.parse(l[i - 1].at) <= Date.parse(e.at)), '接口按时间正序')
+  assert.equal(d7.next.id, 1)
+  assert.equal(get('1').json.prev.id, 7)
+  assert.equal(get('4').json.windows.length, 1)
+  const c5 = get('5', CUST, SEES_OP)
+  check(spec.AlarmDetail, c5.json, '客户侧详情 5')
+  assert.ok(c5.json.events.filter((e) => e.kind !== 'triggered' && e.kind !== 'recovered').every((e) => e.actor_login === '刻度云平台运维' && e.actor_id === null))
+  assert.equal(c5.json.events.find((e) => e.kind === 'assigned').detail.to_user.id, null)
+  assert.ok(!JSON.stringify(c5.json).includes('"admin"'), '客户侧详情里没有平台管理员的登录名')
+  assert.equal(get('9', CUST, SEES_OP).status, 403)
+  assert.equal(get('99999').status, 404)
+  assert.equal(get('99999', CUST, SEES_OP).status, 403)
+})
+
+test('时间线文字：每种事件一句中文；指派用 to_user 的显示名；操作人为空写「系统」；最新的在上', () => {
+  const ev = (kind, detail = {}, x = {}) => ({ id: 1, at: '2026-11-27T09:00:00+08:00', kind, actor_id: null, actor_login: '', detail, ...x })
+  const t = (e) => eventLine(e).text
+  assert.equal(t(ev('triggered', { value: 0.06, threshold: 0.1 })), '触发')
+  assert.equal(eventLine(ev('triggered', { value: 0.06, threshold: 0.1 })).extra, '触发值 0.06，阈值 0.1')
+  assert.equal(eventLine(ev('triggered', { value: null, threshold: null })).extra, '')
+  assert.equal(t(ev('recovered')), '恢复')
+  assert.equal(t(ev('reopened', { repeat_count: 2 })), '再次触发')
+  assert.equal(t(ev('acked')), '确认')
+  assert.equal(t(ev('assigned', { from: null, to: 7, from_user: null, to_user: { id: 7, login: 'east', display_name: '王海东' } })), '指派给 王海东')
+  assert.equal(t(ev('assigned', { from: null, to: null, from_user: null, to_user: { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' } })), '指派给 刻度云平台运维')
+  assert.equal(t(ev('assigned', { from: 7, to: null, from_user: { id: 7, login: 'east', display_name: '王海东' }, to_user: null })), '取消指派')
+  assert.deepEqual(eventLine(ev('note', { text: '已通知厂家' })), { text: '备注', extra: '已通知厂家' })
+  assert.deepEqual(eventLine(ev('closed', { reason: 'fixed', note: '换滤芯' })), { text: '关闭 · 真实故障已处理', extra: '换滤芯' })
+  assert.equal(t(ev('closed', { reason: 'expired', note: null })), '关闭 · 超期未处理，自动归档')
+  assert.equal(t(ev('suppressed')), '进入维护窗口')
+  assert.equal(t(ev('unsuppressed')), '维护窗口结束')
+  assert.equal(t(ev('escalated')), 'escalated')
+  assert.equal(actorName(ev('recovered')), '系统')
+  assert.equal(actorName(ev('acked', {}, { actor_login: '刻度云平台运维' })), '刻度云平台运维')
+  const l = [{ id: 1, at: '2026-11-27T09:00:00+08:00' }, { id: 3, at: '2026-11-27T10:00:00+08:00' }, { id: 2, at: '2026-11-27T10:00:00+08:00' }]
+  assert.deepEqual(newestFirst(l).map((e) => e.id), [3, 2, 1])
+  assert.deepEqual(l.map((e) => e.id), [1, 3, 2], '不改原数组')
+})
+
+test('处置一栏和看板曲线链接', () => {
+  assert.deepEqual(disposition({ closed: false }), { text: '未关闭', by: '', note: '' })
+  assert.deepEqual(disposition({ closed: true, close_reason: 'auto_recovered', closed_by: null, close_note: null }), { text: '提示级恢复后自动关闭', by: '系统', note: '' })
+  assert.deepEqual(disposition({ closed: true, close_reason: 'other', closed_by: { id: null, login: '刻度云平台运维', display_name: '刻度云平台运维' }, close_note: '停产' }), { text: '其他', by: '刻度云平台运维', note: '停产' })
+  assert.equal(dashboardAlarmQuery({ id: '12', station_id: 3 }), '/alarms?station=3&status=all&since=30&id=12')
 })

@@ -54,3 +54,40 @@ export function bellBadge(counts) {
   const crit = counts.critical > 0
   return { text: n > 99 ? '99+' : String(n), tone: crit ? 'destructive' : 'none', label: `未处理告警 ${n} 条${crit ? `，其中严重 ${counts.critical} 条` : ''}` }
 }
+
+// ---- 详情（PR-I，方案 §1.4）----
+
+/** 操作人：系统事件（actor_login 为空）写「系统」；后端遮过的平台账号原样（「刻度云平台运维」） */
+export const actorName = (e) => e?.actor_login || '系统'
+
+/** 时间线一行：text = 这件事（一句中文）；extra = 附带的正文（备注、关闭说明），没有为 '' */
+export function eventLine(e) {
+  const d = e.detail || {}
+  switch (e.kind) {
+    case 'triggered': return { text: '触发', extra: d.value != null ? `触发值 ${d.value}${d.threshold != null ? `，阈值 ${d.threshold}` : ''}` : '' }
+    case 'recovered': return { text: '恢复', extra: '' }
+    case 'reopened': return { text: '再次触发', extra: d.repeat_count > 0 ? `第 ${d.repeat_count} 次重复` : '' }
+    case 'acked': return { text: '确认', extra: '' }
+    case 'assigned': {
+      if (d.to == null && d.to_user == null) return { text: '取消指派', extra: '' }
+      return { text: `指派给 ${personName(d.to_user) || '（未知账号）'}`, extra: '' }
+    }
+    case 'note': return { text: '备注', extra: d.text || '' }
+    case 'closed': return { text: `关闭 · ${CLOSE_REASON[d.reason] || d.reason || '未注明原因'}`, extra: d.note || '' }
+    case 'suppressed': return { text: '进入维护窗口', extra: '' }
+    case 'unsuppressed': return { text: '维护窗口结束', extra: '' }
+    default: return { text: String(e.kind || ''), extra: '' }   // escalated / notified 本期不会出现，出现了按类型原文
+  }
+}
+
+/** 时间线：最新的在上（接口按时间正序给）；同一时刻按 id 倒序 */
+export const newestFirst = (events) => [...(events || [])].sort((a, b) => (Date.parse(b.at) - Date.parse(a.at)) || (Number(b.id) - Number(a.id)))
+
+/** 处置一栏：未关闭；或 关闭原因 + 关闭人（系统关闭写「系统」） */
+export function disposition(a) {
+  if (!a.closed) return { text: '未关闭', by: '', note: '' }
+  return { text: CLOSE_REASON[a.close_reason] || a.close_reason || '未注明原因', by: personName(a.closed_by) || '系统', note: a.close_note || '' }
+}
+
+/** 在看板查看曲线：看板告警页，带站、「全部」状态、近 30 天和这一条（参数照运营概览的写法，站由看板 store.js 处理） */
+export const dashboardAlarmQuery = (a) => '/alarms?' + new URLSearchParams({ station: String(a.station_id), status: 'all', since: '30', id: String(a.id) })
