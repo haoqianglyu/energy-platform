@@ -11,43 +11,44 @@ test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
   assert.deepEqual(titles(m), NAV.map((i) => i.title))
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '设备库', '型号库', '平台设置'])
+  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '设备库', '型号库', '告警中心', '平台设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
 test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备库 / 设备台账可写 + 网关 / 型号库 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备库', '设备台账', '网关状态', '型号库', '操作日志'])
+  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备库', '设备台账', '网关状态', '型号库', '告警中心', '操作日志'])
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['项目', '用户与权限', '设备库', '设备台账'])
+  assert.deepEqual(writable(m), ['项目', '用户与权限', '设备库', '设备台账', '告警中心'])
   assert.equal(scopeLabel(m), '示例代理商（无锡）')
 })
-test('租户管理员：用户与权限可写（11-15 二改），其余只读', () => {
+test('租户管理员：用户与权限、告警中心可写，其余只读', () => {
   const m = fixtureMe('tenant_admin')
-  assert.deepEqual(titles(m), ['项目', '用户与权限', '设备台账', '网关状态', '操作日志'])
+  assert.deepEqual(titles(m), ['项目', '用户与权限', '设备台账', '网关状态', '告警中心', '操作日志'])
   assert.equal(homePath(m), '/projects')
-  assert.deepEqual(writable(m), ['用户与权限'])
+  assert.deepEqual(writable(m), ['用户与权限', '告警中心'])
   assert.equal(scopeLabel(m), '刻度云演示')
 })
 test('管理员：同租户管理员，范围是本项目', () => {
   const m = fixtureMe('site_manager')
-  assert.deepEqual(titles(m), ['项目', '用户与权限', '设备台账', '网关状态', '操作日志'])
+  assert.deepEqual(titles(m), ['项目', '用户与权限', '设备台账', '网关状态', '告警中心', '操作日志'])
   assert.equal(homePath(m), '/projects')
-  assert.deepEqual(writable(m), ['用户与权限'])
+  assert.deepEqual(writable(m), ['用户与权限', '告警中心'])
   assert.equal(scopeLabel(m), '实验台空压站')
 })
-test('运维员：没有用户与权限，有操作日志（11-15 二改），全部只读；多站显示「等 N 个」', () => {
+test('运维员：没有用户与权限，有操作日志（11-15 二改），只有告警中心可写；多站显示「等 N 个」', () => {
   const m = fixtureMe('operator')
-  assert.deepEqual(titles(m), ['项目', '设备台账', '网关状态', '操作日志'])
+  assert.deepEqual(titles(m), ['项目', '设备台账', '网关状态', '告警中心', '操作日志'])
   assert.equal(homePath(m), '/projects')
-  assert.deepEqual(writable(m), [])
+  assert.deepEqual(writable(m), ['告警中心'])
   assert.equal(scopeLabel(m), '实验台空压站 等 2 个')
 })
-test('巡查员：同运维员', () => {
+test('巡查员：菜单同运维员，告警中心只读', () => {
   const m = fixtureMe('viewer')
-  assert.deepEqual(titles(m), ['项目', '设备台账', '网关状态', '操作日志'])
+  assert.deepEqual(titles(m), ['项目', '设备台账', '网关状态', '告警中心', '操作日志'])
   assert.equal(homePath(m), '/projects')
   assert.deepEqual(writable(m), [])
   assert.ok(can(m, 'account', 'rw'))
+  assert.ok(can(m, 'alarms') && !can(m, 'alarms', 'rw'))
 })
 test('没有任何有效授权 → 无权限页', () => {
   assert.equal(homePath({ ...fixtureMe('viewer'), scopes: [] }), '/forbidden')
@@ -80,4 +81,19 @@ test('型号库：品牌别名查重（去空格、忽略大小写）和校验�
   assert.equal(brandDupHint(brands, ['正泰'], 1), '')
   assert.equal(brandDupHint(brands, ['施耐德']), '')
   assert.deepEqual(splitProblems('点表校验不通过：a 不对；b 重叠'), ['a 不对', 'b 重叠'])
+})
+
+test('二期第 18 段：「告警」组排在设备和系统之间，六个角色都看得到告警中心，落地页不变', () => {
+  const labels = (m) => visibleGroups(m).map((g) => g.label)
+  const home = { platform_admin: '/overview', agent_admin: '/overview', tenant_admin: '/projects', site_manager: '/projects', operator: '/projects', viewer: '/projects' }
+  for (const r of Object.keys(home)) {
+    const m = fixtureMe(r)
+    assert.ok(titles(m).includes('告警中心'), r)
+    assert.equal(homePath(m), home[r], r)
+    const ls = labels(m)
+    assert.equal(ls.indexOf('告警'), ls.indexOf('系统') - 1, r)
+  }
+  const n = NAV.find((x) => x.name === 'alarms')
+  assert.deepEqual([n.title, n.cap, n.path], ['告警中心', 'alarms', '/alarms'])
+  assert.ok(!NAV.some((x) => x.cap === 'maintenance'))   // 维护窗口菜单是 PR-K
 })
