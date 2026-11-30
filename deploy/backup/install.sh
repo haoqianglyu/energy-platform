@@ -8,7 +8,8 @@ case "$PUB" in age1*) ;; *) echo "不像 age 公钥：$PUB" >&2; exit 2 ;; esac
 command -v age >/dev/null || { apt-get update -qq && apt-get install -y -qq age; }
 umask 077
 mkdir -p /etc/newco-backup /var/backups/newco /var/lib/newco-backup
-echo "$PUB" > /etc/newco-backup/age-recipients.txt
+touch /etc/newco-backup/age-recipients.txt
+grep -qxF "$PUB" /etc/newco-backup/age-recipients.txt || echo "$PUB" >> /etc/newco-backup/age-recipients.txt   # 追加，不覆盖手工加的其他接收方
 [ -f /etc/newco-backup.env ] || cat > /etc/newco-backup.env <<CONF
 BACKUP_BUCKET=keduyun-newco-backup-hz
 BACKUP_ENDPOINT=oss-cn-hangzhou-internal.aliyuncs.com

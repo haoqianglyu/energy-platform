@@ -21,7 +21,7 @@ PLAIN = "PLAINTEXT-DUMP-MARKER"
 DOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$CALLS"
 case "$*" in
-  *pg_dumpall*) echo "CREATE ROLE newco_api; -- $PLAIN"; exit 0 ;;
+  *pg_dumpall*) [ "${FAIL_DUMPALL:-0}" = 1 ] && exit 4; echo "CREATE ROLE newco_api; -- $PLAIN"; exit 0 ;;
   *pg_dump*) [ "${FAIL_DUMP:-0}" = 1 ] && { echo boom >&2; exit 3; }
              i=0; while [ $i -lt 400 ]; do echo "row $i $PLAIN"; i=$((i+1)); done; exit 0 ;;
   *server_version*) echo "16.15 timescaledb 2.31.0"; exit 0 ;;
@@ -32,6 +32,7 @@ exit 0
 """
 AGE = r"""#!/bin/sh
 echo "age $*" >> "$CALLS"
+[ "${FAIL_AGE:-0}" = 1 ] && { cat > /dev/null; exit 5; }
 out=''; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
 if [ -n "$out" ]; then base64 > "$out"; else base64; fi
 """
@@ -72,7 +73,7 @@ class BackupRunTest(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_backup(self, date, **env):
-        return subprocess.run(["sh", str(SH)], env={**self.env, "BACKUP_DATE": date, **env},
+        return subprocess.run(["sh", str(SH)], env={**self.env, "BACKUP_DATE": date, "BACKUP_STAMP": "S1", **env},
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL)
 
     def objects(self):
@@ -83,9 +84,9 @@ class BackupRunTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         objs = self.objects()
         for tier in ("daily", "weekly"):
-            self.assertIn(f"{tier}/2026-12-06/manifest.txt", objs)
-            self.assertIn(f"{tier}/2026-12-06/globals.sql.age", objs)
-            parts = [o for o in objs if o.startswith(f"{tier}/2026-12-06/newco.dump.age.")]
+            self.assertIn(f"{tier}/2026-12-06/S1/manifest.txt", objs)
+            self.assertIn(f"{tier}/2026-12-06/S1/globals.sql.age", objs)
+            parts = [o for o in objs if o.startswith(f"{tier}/2026-12-06/S1/newco.dump.age.")]
             self.assertGreater(len(parts), 1, "4k 分片应切成多片")
         self.assertFalse([o for o in objs if o.startswith("monthly/")])
         # 明文标记不出现在桶里和本机工作目录（明文不落盘）
@@ -93,13 +94,13 @@ class BackupRunTest(unittest.TestCase):
             if p.is_file():
                 self.assertNotIn(PLAIN, p.read_text(errors="ignore"), p)
         # 清单里每个分片都有 sha256
-        man = (self.bucket / "daily/2026-12-06/manifest.txt").read_text()
+        man = (self.bucket / "daily/2026-12-06/S1/manifest.txt").read_text()
         self.assertIn("server=16.15 timescaledb 2.31.0", man)
         for o in objs:
-            if o.startswith("daily/2026-12-06/newco.dump.age."):
+            if o.startswith("daily/2026-12-06/S1/newco.dump.age."):
                 self.assertIn(Path(o).name, man)
         # 分片按顺序拼起来 = 加密后的整份（恢复时 cat 拼接）
-        parts = sorted((self.bucket / "daily/2026-12-06").glob("newco.dump.age.[0-9][0-9][0-9]"))
+        parts = sorted((self.bucket / "daily/2026-12-06/S1").glob("newco.dump.age.[0-9][0-9][0-9]"))
         import base64
         plain = base64.b64decode(b"".join(p.read_bytes() for p in parts)).decode()
         self.assertTrue(plain.startswith("row 0 ") and plain.rstrip().endswith(f"row 399 {PLAIN}"))
@@ -107,7 +108,7 @@ class BackupRunTest(unittest.TestCase):
     def test_first_of_month_goes_to_monthly(self):
         self.assertEqual(self.run_backup("2027-01-01").returncode, 0)
         objs = self.objects()
-        self.assertIn("monthly/2027-01-01/manifest.txt", objs)
+        self.assertIn("monthly/2027-01-01/S1/manifest.txt", objs)
         self.assertFalse([o for o in objs if o.startswith("weekly/")])   # 2027-01-01 是周五
 
     def test_keys_uploaded_once_and_again_when_changed(self):
@@ -157,7 +158,7 @@ class BackupRunTest(unittest.TestCase):
         # 分片上传失败时桶里不能有 manifest（manifest = 这份传全了）
         r = self.run_backup("2026-12-07", FAIL_ON="newco.dump.age.001")
         self.assertNotEqual(r.returncode, 0)
-        self.assertNotIn("daily/2026-12-07/manifest.txt", self.objects())
+        self.assertNotIn("daily/2026-12-07/S1/manifest.txt", self.objects())
         ups = [ln.split("/")[-1] for ln in self.calls.read_text().splitlines() if ln.startswith("curl ")]
         self.assertNotIn("manifest.txt", ups)
 
@@ -168,11 +169,55 @@ class BackupRunTest(unittest.TestCase):
 
     def test_manifest_lists_parts_in_order(self):
         self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
-        man = (self.bucket / "daily/2026-12-07/manifest.txt").read_text().splitlines()
+        man = (self.bucket / "daily/2026-12-07/S1/manifest.txt").read_text().splitlines()
         parts = [ln.split()[2] for ln in man if ln.startswith("part ")]
         self.assertGreater(len(parts), 1)
         self.assertEqual(parts, sorted(parts))
-        self.assertEqual(set(parts), {p.name for p in (self.bucket / "daily/2026-12-07").glob("newco.dump.age.[0-9]*")})
+        self.assertEqual(set(parts), {p.name for p in (self.bucket / "daily/2026-12-07/S1").glob("newco.dump.age.[0-9]*")})
+
+    def test_same_day_retry_keeps_each_run_consistent(self):
+        # Codex 第 1 轮必修 1 的复现：同一天第二次（分片数不同）不污染第一次，每个子目录分片 = 清单
+        self.assertEqual(self.run_backup("2026-12-07", BACKUP_PART_SIZE="1k").returncode, 0)
+        self.assertEqual(self.run_backup("2026-12-07", BACKUP_PART_SIZE="4k", BACKUP_STAMP="S2").returncode, 0)
+        for stamp in ("S1", "S2"):
+            folder = self.bucket / f"daily/2026-12-07/{stamp}"
+            listed = {ln.split()[2] for ln in (folder / "manifest.txt").read_text().splitlines() if ln.startswith("part ")}
+            self.assertEqual({p.name for p in folder.glob("newco.dump.age.[0-9][0-9][0-9]")}, listed, stamp)
+
+    def test_same_day_retry_failure_leaves_earlier_run_intact(self):
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        before = {p.name: p.read_bytes() for p in (self.bucket / "daily/2026-12-07/S1").iterdir()}
+        r = self.run_backup("2026-12-07", BACKUP_STAMP="S2", FAIL_ON="S2/newco.dump.age.001")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.bucket / "daily/2026-12-07/S1").iterdir()}, before)
+        self.assertFalse((self.bucket / "daily/2026-12-07/S2/manifest.txt").exists())
+
+    def test_stale_tmp_dirs_cleaned(self):
+        self.assertNotEqual(self.run_backup("2026-12-07", FAIL_DUMP="1").returncode, 0)
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        self.assertEqual(sorted(p.name for p in self.work.iterdir() if not p.name.startswith(".")), ["2026-12-08"])
+
+    def test_keys_reuploaded_to_new_bucket(self):
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        self.assertEqual(self.run_backup("2026-12-08", BACKUP_BUCKET="bkt2").returncode, 0)
+        ups = [ln for ln in self.calls.read_text().splitlines() if ln.startswith("curl http://bkt2.") and "/keys/" in ln]
+        self.assertEqual(len(ups), 2, ups)   # configd 私钥 + secrets 包都传到新桶
+
+    def test_other_failures_upload_nothing(self):
+        for env in ({"FAIL_AGE": "1"}, {"FAIL_DUMPALL": "1"}):
+            r = self.run_backup("2026-12-07", **env)
+            self.assertNotEqual(r.returncode, 0, env)
+            self.assertEqual(self.objects(), [], env)
+
+    def test_missing_env_file_fails(self):
+        (self.newco / ".env").unlink()
+        r = self.run_backup("2026-12-07")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.state / "last-success").exists())
+
+    def test_dump_runs_niced_inside_container(self):
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        self.assertIn("exec -T db nice -n 10 pg_dump", self.calls.read_text())
 
 
 class BackupPlanTest(unittest.TestCase):
@@ -199,7 +244,9 @@ RESTORE = ROOT / "scripts" / "restore-db.sh"
 RDOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$CALLS"
 case "$*" in
+  "container inspect"*|"volume inspect"*) [ "${EXISTS:-0}" = 1 ] && exit 0; exit 1 ;;
   *extversion*) echo "${TS_GOT:-2.31.0}"; exit 0 ;;
+  *AtF=*) cat > /dev/null; printf '%s\n' "${RESTORED:-a=1}"; exit 0 ;;
   *pg_restore*) cat > "$RESTORE_IN"; [ "${FAIL_RESTORE:-0}" = 1 ] && { echo "pg_restore: error: boom" >&2; exit 1; }; exit 0 ;;
   "exec -i"*) cat > /dev/null; exit 0 ;;
 esac
@@ -271,6 +318,21 @@ class RestoreScriptTest(unittest.TestCase):
         r = self.restore(TS_GOT="2.99.0")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("版本不符", r.stderr)
+
+    def test_existing_kept_restore_is_not_deleted(self):
+        # Codex 第 1 轮必修 2：上次 --keep 留下的容器 / 卷在，就拒绝，不删
+        r = self.restore(EXISTS="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("已有恢复容器", r.stderr)
+        log = self.calls.read_text()
+        self.assertNotIn("volume rm", log)
+        self.assertNotIn("docker rm", log)
+
+    def test_restored_counts_below_manifest_fail(self):
+        r = self.restore(RESTORED="a=0")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("少于清单", r.stderr)
+        self.assertEqual(self.restore(RESTORED="a=5").returncode, 0)
 
     def test_relative_invocation_finds_image(self):
         r = subprocess.run(["sh", "scripts/restore-db.sh", str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,

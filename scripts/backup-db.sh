@@ -4,9 +4,10 @@
 #   明文不落盘：pg_dump 直接管道进 age。私钥（age identity）不在服务器上，服务器只有公钥（只能加密、不能解密）。
 #
 # 保留（OSS 生命周期规则按前缀删，脚本自己不删 OSS 上的东西）：
-#   daily/<日期>/    每天一份，保留 7 天   → 7 份
-#   weekly/<日期>/   周日那份再传一份，保留 28 天 → 4 份
-#   monthly/<日期>/  每月 1 号那份再传一份，保留 183 天 → 6 份
+#   daily/<日期>/<时间戳>/    每天一份，保留 7 天   → 7 份
+#   weekly/<日期>/<时间戳>/   周日那份再传一份，保留 28 天 → 4 份
+#   monthly/<日期>/<时间戳>/  每月 1 号那份再传一份，保留 183 天 → 6 份
+#   每次运行一个时间戳子目录：同一天重跑不覆盖已有的那份（Codex / Opus 第 1 轮）；子目录里有 manifest.txt = 这一份传全了
 #   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容变了才传新的一份（文件名带 sha256 前 12 位），不过期
 #
 # 上传不带 AccessKey：桶策略只允许来自服务器所在 VPC 的匿名 PutObject（不能读、不能列、不能删）。桶开了版本控制，
@@ -53,12 +54,12 @@ STATE_DIR=${BACKUP_STATE_DIR:-/var/lib/newco-backup}
 PART_SIZE=${BACKUP_PART_SIZE:-1000m}
 [ -s "$BACKUP_AGE_RECIPIENTS" ] || { echo "age 公钥文件不存在或为空：$BACKUP_AGE_RECIPIENTS" >&2; exit 1; }
 
-D=${BACKUP_DATE:-$(date +%F)}
-STAMP=$(date +%Y%m%dT%H%M%S%z)
+D=${BACKUP_DATE:-$(TZ=Asia/Shanghai date +%F)}   # 与定时器同一时区判日期 / 周日 / 1 号
+STAMP=${BACKUP_STAMP:-$(TZ=Asia/Shanghai date +%Y%m%dT%H%M%S)}
 TIERS=$(tiers "$D")
 OUT="$BACKUP_WORK/$D"
 mkdir -p "$BACKUP_WORK" "$STATE_DIR"
-rm -rf "$OUT.tmp"; mkdir -p "$OUT.tmp"
+rm -rf "$BACKUP_WORK"/*.tmp; mkdir -p "$OUT.tmp"   # 以前失败留下的 .tmp 一并清掉（Opus 建议 2）
 
 dc() { docker compose --project-directory "$NEWCO_DIR" -f "$NEWCO_DIR/compose.yaml" "$@"; }
 # POSIX sh 没有 pipefail：管道里前面命令的退出码写进文件再查（子 shell 里 set +e，失败时也能把退出码写出来）
@@ -101,7 +102,8 @@ RAW=$(dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d newco -AtF= -c "
 COUNTS=$(printf '%s\n' "$RAW" | tr '\n' ' ')
 [ -n "$VERS" ] && [ -n "$RAW" ] || { echo "失败：读不到版本 / 核对数" >&2; exit 1; }
 # 2. 库：自定义格式（-Fc 自带压缩），只读事务快照；加密后直接切片
-run_enc_split "$OUT.tmp/newco.dump.age." dc exec -T db pg_dump -U postgres -d newco -Fc -Z 6
+# nice 放进容器里：pg_dump 是 dockerd 在 db 容器里起的进程，不归本 systemd unit 管（Opus 建议 4）
+run_enc_split "$OUT.tmp/newco.dump.age." dc exec -T db nice -n 10 pg_dump -U postgres -d newco -Fc -Z 6
 run_enc "$OUT.tmp/globals.sql.age" dc exec -T db pg_dumpall -U postgres --globals-only
 {
   echo "date=$D"; echo "stamp=$STAMP"; echo "server=$VERS"; echo "counts=$COUNTS"
@@ -111,20 +113,20 @@ run_enc "$OUT.tmp/globals.sql.age" dc exec -T db pg_dumpall -U postgres --global
 grep -q '^part ' "$OUT.tmp/manifest.txt" || { echo "失败：没有生成分片" >&2; exit 1; }
 rm -rf "$OUT"; mv "$OUT.tmp" "$OUT"
 
-# 3. 上传：每个前缀各传一份；manifest 最后传，桶里有 manifest = 这一份传全了
+# 3. 上传：每个前缀各传一份，写到这次运行自己的子目录；manifest 最后传，子目录里有 manifest = 这一份传全了
 for tier in $TIERS; do
-  for f in "$OUT"/globals.sql.age "$OUT"/newco.dump.age.[0-9][0-9][0-9] "$OUT"/manifest.txt; do put "$f" "$tier/$D/$(basename "$f")"; done
-  echo "已上传 $tier/$D/（$(ls "$OUT" | wc -l | tr -d ' ') 个文件）"
+  for f in "$OUT"/globals.sql.age "$OUT"/newco.dump.age.[0-9][0-9][0-9] "$OUT"/manifest.txt; do put "$f" "$tier/$D/$STAMP/$(basename "$f")"; done
+  echo "已上传 $tier/$D/$STAMP/（$(ls "$OUT" | wc -l | tr -d ' ') 个文件）"
 done
 
 # 4. 密钥：configd 签名私钥单独一份；.env + secrets/ + 模拟网关 gw-sim-03 的开通包打包一份。内容变了才传。
-#    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）
+#    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）。已传记录按桶分（换桶会重传，Opus 建议 3）
 KEYTMP="$BACKUP_WORK/.keys"; rm -rf "$KEYTMP"; mkdir -p "$KEYTMP"
 if [ -f "$NEWCO_DIR/secrets/configd-signing.key" ]; then
   h=$(sha "$NEWCO_DIR/secrets/configd-signing.key" | cut -c1-12)
-  if ! grep -qx "configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+  if ! grep -qx "$BACKUP_BUCKET configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
     run_enc "$KEYTMP/k" cat "$NEWCO_DIR/secrets/configd-signing.key"
-    put "$KEYTMP/k" "keys/configd-signing.$h.key.age"; echo "configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.key.age"
+    put "$KEYTMP/k" "keys/configd-signing.$h.key.age"; echo "$BACKUP_BUCKET configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.key.age"
   fi
 fi
 SIM03_ETC=${BACKUP_SIM03_ETC:-/opt/newco-sim03/etc}
@@ -132,14 +134,14 @@ set -- "${NEWCO_DIR#/}/.env" "${NEWCO_DIR#/}/secrets"
 [ -d "$SIM03_ETC" ] && set -- "$@" "${SIM03_ETC#/}"
 secrets_tar() { tar -C / -cf - "$@"; }
 h=$(run_hash secrets_tar "$@")
-if ! grep -qx "secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+if ! grep -qx "$BACKUP_BUCKET secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
   run_enc "$KEYTMP/s" secrets_tar "$@"
-  put "$KEYTMP/s" "keys/secrets.$h.tar.age"; echo "secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.tar.age"
+  put "$KEYTMP/s" "keys/secrets.$h.tar.age"; echo "$BACKUP_BUCKET secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.tar.age"
 fi
 rm -rf "$KEYTMP"
 
 # 5. 本机只留这一份；记成功时间（巡检看这个文件 / OSS 上的 status/last-success.txt）
 for old in "$BACKUP_WORK"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do [ "$old" = "$OUT" ] || rm -rf "$old"; done
-printf '%s %s %s\n' "$(date '+%F %T %z')" "$D" "$TIERS" > "$STATE_DIR/last-success"
+printf '%s %s/%s %s\n' "$(date '+%F %T %z')" "$D" "$STAMP" "$TIERS" > "$STATE_DIR/last-success"
 put "$STATE_DIR/last-success" "status/last-success.txt"
 echo "$(date '+%F %T') 备份完成：$(du -sh "$OUT" | cut -f1)"
