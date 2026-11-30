@@ -18,16 +18,17 @@ api (FastAPI，只读账号) ── caddy :80 ── 浏览器（前端 web/dist
 
 ## 怎么起
 
-服务器（11-12 起杭州为主，代码都在 `/opt/newco`，由开发机 rsync 过去，服务器上不放 .git）：
+服务器（12 月起杭州 ECS keduyun-prod 为主，代码都在 `/opt/newco`，由开发机 rsync 过去，服务器上不放 .git）：
 
 | 目标 | ssh | 地址 | 说明 |
 |---|---|---|---|
-| `cn`（默认，主） | `newco-cn`（121.196.41.234，阿里云轻量杭州 2C4G，科希家账号） | https://iot.cosyhome.com.cn | 已备案；阿里云解析 A 记录；Caddy 自动签 Let's Encrypt |
+| `prod`（默认，主） | `keduyun-prod`（47.114.96.183，阿里云 ECS 杭州 2C4G + 4G swap，keduyun 账号） | https://iot.cosyhome.com.cn、https://controliot.cosyhome.com.cn | 已备案；阿里云解析 A 记录；Caddy 自动签 Let's Encrypt |
+| `cn`（已退役） | `newco-cn`（121.196.41.234，阿里云轻量杭州，科希家账号） | — | 迁到 prod 后写入服务已停，只留作回退，2026-12-13 到期；deploy.sh 拒绝部署 |
 | `hk`（备用） | `newco-hk`（47.82.96.199，阿里云轻量香港，个人账号） | https://iot.haoqianglyu.com | Cloudflare 仅 DNS；2026-12-12 到期不续 |
 
 ```bash
 # 开发机上，一键同步 + 构建 + 启动（首次会自动生成 /opt/newco/.env，随机密码，权限 600）
-sh scripts/deploy.sh            # 杭州（默认）
+sh scripts/deploy.sh            # 杭州 prod（默认）
 sh scripts/deploy.sh hk         # 香港备用
 # 只部署已提交的代码（工作区有别人未提交的改动时）：
 git worktree add /tmp/newco-head HEAD && sh /tmp/newco-head/scripts/deploy.sh; git worktree remove /tmp/newco-head

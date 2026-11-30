@@ -3,7 +3,7 @@
 #   sh scripts/llm-token.sh issue <gateway_id> [备注]    签发；令牌明文只打印这一次（stdout 只有令牌一行，说明在 stderr）
 #   sh scripts/llm-token.sh list [gateway_id]            列出（不含明文）
 #   sh scripts/llm-token.sh revoke <token_id|gateway_id> 吊销（对新请求立即生效）
-# 发到网关：在开发机上 ssh newco-cn 'cd /opt/newco && sh scripts/llm-token.sh issue gw-lab-01' | ssh newco-gw01 'sudo …写文件'
+# 发到网关：在开发机上 ssh keduyun-prod 'cd /opt/newco && sh scripts/llm-token.sh issue gw-lab-01' | ssh newco-gw01 'sudo …写文件'
 # （明文不落开发机磁盘、不进命令行参数）。每网关最多 2 个有效令牌（轮换用：签新 → 推到网关 → 吊销旧）。
 set -eu
 cd "$(dirname "$0")/.."

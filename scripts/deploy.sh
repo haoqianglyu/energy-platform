@@ -2,10 +2,13 @@
 # 在开发机执行：同步代码到目标服务器 /opt/newco 并重建启动（不同步 .git、.env、node_modules）。
 # 前端在 caddy 镜像构建时编译（deploy/caddy/Dockerfile），本地不用先 build。
 #
-# 目标机（11-12 迁到杭州）：
-#   sh scripts/deploy.sh            # 默认 cn = 杭州 newco-cn（121.196.41.234，https://iot.cosyhome.com.cn），主
+# 目标机（12 月迁到 keduyun 账号的 ECS）：
+#   sh scripts/deploy.sh            # 默认 prod = 杭州 ECS keduyun-prod（47.114.96.183，https://iot.cosyhome.com.cn），主
 #   sh scripts/deploy.sh hk         # hk = 香港 newco-hk（47.82.96.199，https://iot.haoqianglyu.com），备用，2026-12-12 到期不续
 #   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN 也可单独用环境变量覆盖
+#   cn = 旧杭州轻量 newco-cn（121.196.41.234）已退役：写入服务停了、留作回退到 2026-12-13 到期，拒绝部署
+#        （部署会 up -d 把停掉的 ingest / api / 模拟网关重新拉起，旧库和新库同时写就分叉了）
+#   DEPLOY_PRINT_TARGET=1 sh scripts/deploy.sh [目标]   # 只打印解析出的目标机（不检查分支、不连服务器），测试用
 # 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
 #
 # 只从 main 部署（Fable 审查，11-15）：开头检查 ① 当前分支是 main（或 detached HEAD，例如快照 worktree）② 工作区干净
@@ -22,6 +25,24 @@
 # - 互斥检查：config/site-lab.yaml 的 data_source 不是 simulated 而 COMPOSE_PROFILES 里还有 lab-sim → 中止（防止模拟网关和真网关抢同一个 MQTT 身份）
 set -eu
 cd "$(dirname "$0")/.."
+TARGET=${1:-${TARGET:-prod}}
+case "$TARGET" in
+  prod) D_HOST=keduyun-prod; D_DOMAIN=iot.cosyhome.com.cn; D_IP=47.114.96.183; D_ADMIN=controliot.cosyhome.com.cn
+      D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
+      PREBUILT_WEB=1 ;;   # 国内机拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
+  cn) echo "目标 cn（旧杭州轻量 newco-cn，121.196.41.234）已退役：写入服务已停、只留作回退，不再部署。部署到新机：sh scripts/deploy.sh（= prod）" >&2; exit 2 ;;
+  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
+  *) echo "未知目标 ${TARGET}（prod | hk）" >&2; exit 2 ;;
+esac
+HOST=${HOST:-$D_HOST}
+SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
+SERVER_IP=${SERVER_IP:-$D_IP}
+# 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
+ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
+if [ "${DEPLOY_PRINT_TARGET:-0}" = 1 ]; then
+  echo "TARGET=$TARGET HOST=$HOST SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN PREBUILT_WEB=$PREBUILT_WEB"
+  exit 0
+fi
 ALLOW_NON_MAIN=${ALLOW_NON_MAIN:-0}
 GUARD_FAIL=''
 # 显式 refspec：单分支克隆 / 自定义 remote.origin.fetch 时也一定更新 origin/main；fetch 失败记为检查不通过（Codex 审查 4、7）
@@ -59,19 +80,6 @@ if [ -n "$GUARD_FAIL" ]; then
     exit 1
   fi
 fi
-TARGET=${1:-${TARGET:-cn}}
-case "$TARGET" in
-  cn) D_HOST=newco-cn; D_DOMAIN=iot.cosyhome.com.cn; D_IP=121.196.41.234; D_ADMIN=controliot.cosyhome.com.cn
-      D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
-      PREBUILT_WEB=1 ;;   # 杭州拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
-  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
-  *) echo "未知目标 ${TARGET}（cn | hk）" >&2; exit 2 ;;
-esac
-HOST=${HOST:-$D_HOST}
-SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
-SERVER_IP=${SERVER_IP:-$D_IP}
-# 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
-ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
 RESTART_SIM=${RESTART_SIM:-0}
 SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
