@@ -1,0 +1,55 @@
+#!/bin/sh
+# 从 backup-db.sh 的备份恢复到一个**临时**库容器（恢复演练 / 灾备第一步），不碰正在跑的 db。
+#   sh scripts/restore-db.sh <备份目录> <age 私钥文件> [--keep]
+# <备份目录>：从 OSS 下载的 daily|weekly|monthly/<日期>/ 下全部文件（manifest.txt、globals.sql.age、newco.dump.age.000 …）。
+# 步骤：核对 sha256 → 起临时容器（与 compose.yaml 同一个 timescaledb 镜像，不接任何网络）→ 角色 → 建库、装扩展 →
+#       timescaledb_pre_restore() → pg_restore → timescaledb_post_restore() → 打印核对结果（与 manifest 的数对比）。
+# 默认结束后删掉临时容器和卷；--keep 保留（容器 newco-restore，卷 newco-restore-pgdata），真灾备时再把卷接到 compose 上。
+# 私钥只在恢复的机器上用一下：解密走管道，不写明文文件。
+set -eu
+umask 077
+DIR=${1:?用法：restore-db.sh <备份目录> <age 私钥文件> [--keep]}
+KEY=${2:?缺 age 私钥文件}
+KEEP=${3:-}
+cd "$DIR"
+IMAGE=${RESTORE_IMAGE:-$(sed -n 's/^ *image: *\(timescale\/timescaledb:[^ ]*\).*/\1/p' "$(dirname "$0")/../compose.yaml" | head -1)}
+C=newco-restore; V=newco-restore-pgdata
+
+[ -f manifest.txt ] || { echo "缺 manifest.txt" >&2; exit 1; }
+grep '^sha256 ' manifest.txt | while read -r _ h f; do
+  [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$h" ] || { echo "sha256 不符：$f" >&2; exit 1; }
+done
+echo "sha256 全部一致；备份：$(sed -n 's/^stamp=//p' manifest.txt) · $(sed -n 's/^server=//p' manifest.txt) · 恢复用镜像 $IMAGE"
+
+docker rm -f "$C" >/dev/null 2>&1 || true
+docker volume rm "$V" >/dev/null 2>&1 || true
+PW=$(openssl rand -hex 16)
+docker run -d --name "$C" --network none -v "$V":/var/lib/postgresql/data -e POSTGRES_PASSWORD="$PW" -e NO_TS_TUNE=true \
+  --shm-size 256m "$IMAGE" postgres -c timescaledb.telemetry_level=off -c max_wal_size=4GB > /dev/null
+cleanup() { [ "$KEEP" = --keep ] || { docker rm -f "$C" >/dev/null 2>&1; docker volume rm "$V" >/dev/null 2>&1; }; }
+trap cleanup EXIT
+i=0; until docker exec "$C" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do i=$((i+1)); [ $i -lt 60 ] || { echo "临时库起不来" >&2; exit 1; }; sleep 2; done
+sleep 3   # 镜像初始化会先起一个只监听 socket 的临时实例再重启，TCP 通了再等一下
+until docker exec "$C" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 2; done
+PSQL="docker exec -i $C psql -q -v ON_ERROR_STOP=0 -U postgres"
+# 角色：postgres 自己已存在，那一行报错可忽略
+age -d -i "$KEY" globals.sql.age | $PSQL -d postgres > /dev/null 2>&1 || true
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE newco" > /dev/null
+TSV=$(sed -n 's/^server=.* timescaledb \([0-9.]*\).*/\1/p' manifest.txt)
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '$TSV'" -c "SELECT timescaledb_pre_restore()" > /dev/null
+START=$(date +%s)
+cat newco.dump.age.[0-9][0-9][0-9] | age -d -i "$KEY" | docker exec -i "$C" pg_restore -U postgres -d newco --no-password -j 1 2> restore.log || true
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "SELECT timescaledb_post_restore()" > /dev/null
+echo "pg_restore 用时 $(( $(date +%s) - START )) 秒；错误 / 警告 $(grep -c 'error' restore.log || true) 行（见 $DIR/restore.log）"
+echo "manifest：$(sed -n 's/^counts=//p' manifest.txt)"
+echo "恢复后："
+docker exec -i "$C" psql -U postgres -d newco -AtF= <<'SQL'
+select 'alarm', count(*) from alarm union all select 'alarm_event', count(*) from alarm_event
+union all select 'audit_log', count(*) from audit_log union all select 'station', count(*) from station
+union all select 'device', count(*) from device union all select 'gateway', count(*) from gateway
+union all select 'telemetry_max_ts', extract(epoch from max(ts))::bigint from telemetry;
+select 'hypertables', count(*) from timescaledb_information.hypertables;
+select 'caggs', string_agg(view_name, ',' order by view_name) from timescaledb_information.continuous_aggregates;
+select 'jobs', count(*) from timescaledb_information.jobs;
+SQL
+[ "$KEEP" = --keep ] && echo "已保留临时容器 $C（卷 $V）；用完 docker rm -f $C && docker volume rm $V"
