@@ -39,13 +39,14 @@ sh scripts/init-secrets.sh                      # 只在 .env 不存在时生成
 docker compose up -d --build                    # 起哪些模拟由 .env 的 COMPOSE_PROFILES 决定（见下）
 ```
 
-- deploy.sh 按目标机往 `.env` 写 `SITE_DOMAIN` / `SERVER_IP`（Caddyfile 用 `{$SITE_DOMAIN}`，IP 访问 302 跳域名）；杭州另写
+- deploy.sh 按目标机往 `.env` 写 `SITE_DOMAIN` / `SERVER_IP`（Caddyfile 用 `{$SITE_DOMAIN}`，IP 访问 302 跳域名）；prod 另写
   `PIP_INDEX_URL`（阿里云 PyPI）/ `NPM_REGISTRY`（npmmirror），镜像构建走国内源。
-- 杭州机 Docker Hub 直连不通：`/etc/docker/daemon.json` 配了 registry-mirrors（docker.1ms.run、docker.m.daocloud.io）；
-  `node:24.22.2-alpine3.23` 镜像站拉不动，是从香港 `docker save` 传过来的。升级基础镜像版本时先在杭州 `docker pull` 试，不行再从香港 / 本地传。
-- 杭州机初始化（11-12）：apt 升级、TZ Asia/Shanghai、Docker CE（阿里云源）、ufw 22/80/443/8883、fail2ban（sshd，nftables）、
-  unattended-upgrades、只允许密钥登录（`/etc/ssh/sshd_config.d/99-newco-hardening.conf`）。
-- 杭州机数据是重新预灌的（14 天模拟历史，`scripts/sim-history.sh fill …`），没有从香港搬库。
+- 国内机 Docker Hub 直连不通：`/etc/docker/daemon.json` 配了 registry-mirrors（docker.1ms.run、docker.m.daocloud.io）；
+  node 镜像拉不动，所以 prod 用 `Dockerfile.prebuilt`（前端在开发机 build）。升级基础镜像版本时先在服务器上 `docker pull` 试，不行再从别的机器 `docker save` 传。
+- prod（keduyun-prod，2026-12 起）初始化：TZ Asia/Shanghai、Docker CE 29.9.3 / compose 5.7.1（阿里云源，apt-mark hold）、
+  同上 registry-mirrors、ufw 22/80/443/8883、fail2ban（sshd，nftables）、unattended-upgrades、只允许密钥登录、4G swap；系统盘每天 03:00 自动快照保留 7 天。
+- prod 的数据是从旧机 newco-cn 用 PostgreSQL 流复制整库搬过来的（TimescaleDB 2.31.0 同版本、同镜像），`.env`、`secrets/`（含 configd 签名私钥）、
+  Caddy 证书卷、mosquitto 持久化 / 网关账号卷原样拷贝。旧机 newco-cn（11-12 初始化，数据是 14 天模拟历史预灌起步）切换后停写，2026-12-13 到期。
 - `.env` 只在服务器上，不进 git；字段见 `.env.example`。改密码后要 `docker compose up -d --force-recreate`；
   数据库账号密码只在**首次初始化数据卷**时写入，之后改需要 `ALTER ROLE`。
 - 前端在 caddy 镜像构建时编译（`deploy/caddy/Dockerfile`：node 构建阶段 `npm ci && npm run build`），服务器不需要装 Node。

@@ -8,6 +8,7 @@
 且 test_no_network_side_effects 会失败（迁移当天真出过：旧脚本不认 DEPLOY_PRINT_TARGET，带 ALLOW_NON_MAIN=1 直接部署了）。
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -25,9 +26,13 @@ for _tool in ("ssh", "rsync", "npm", "git"):
     _p.chmod(0o755)
 
 
+def tearDownModule():
+    shutil.rmtree(STUB_DIR, ignore_errors=True)
+
+
 def run(*args, **env):
     e = {k: v for k, v in os.environ.items() if k not in ("TARGET", "HOST", "SITE_DOMAIN", "SERVER_IP", "ADMIN_DOMAIN")}
-    e.update(DEPLOY_PRINT_TARGET="1", PATH=f"{STUB_DIR}{os.pathsep}{os.environ.get('PATH', '')}", **env)
+    e.update({"DEPLOY_PRINT_TARGET": "1", **env, "PATH": f"{STUB_DIR}{os.pathsep}{os.environ.get('PATH', '')}"})
     return subprocess.run(["sh", str(SH), *args], cwd=ROOT, env=e, capture_output=True, text=True, timeout=30)
 
 
@@ -62,6 +67,22 @@ class DeployTargetTest(unittest.TestCase):
         r = run("cn", ALLOW_NON_MAIN="1", HOST="newco-cn")
         self.assertEqual(r.returncode, 2)
         self.assertEqual(r.stdout, "")
+
+    def test_old_host_refused_via_host_override(self):
+        # 目标是 prod，但 HOST= 覆盖成旧机（别名 / IP / user@）也拒绝（自审建议 1）
+        for h in ("newco-cn", "121.196.41.234", "root@newco-cn", "root@121.196.41.234"):
+            r = run(HOST=h)
+            self.assertEqual(r.returncode, 2, h)
+            self.assertEqual(r.stdout, "", h)
+            self.assertIn("已退役", r.stderr, h)
+
+    def test_cn_refused_in_real_mode(self):
+        # 不开打印模式（真实部署路径）也在碰任何外部命令之前拒绝（自审建议 4）
+        for args, env in ((("cn",), {}), (("cn",), {"ALLOW_NON_MAIN": "1"}), ((), {"HOST": "newco-cn", "ALLOW_NON_MAIN": "1"})):
+            r = run(*args, DEPLOY_PRINT_TARGET="0", **env)
+            self.assertEqual(r.returncode, 2, (args, env))
+            self.assertIn("已退役", r.stderr)
+        self.assertFalse(CALLS.exists(), CALLS.read_text() if CALLS.exists() else "")
 
     def test_hk_unchanged(self):
         t = parse(run("hk").stdout)

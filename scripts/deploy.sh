@@ -9,7 +9,7 @@
 #   cn = 旧杭州轻量 newco-cn（121.196.41.234）已退役：写入服务停了、留作回退到 2026-12-13 到期，拒绝部署
 #        （部署会 up -d 把停掉的 ingest / api / 模拟网关重新拉起，旧库和新库同时写就分叉了）
 #   DEPLOY_PRINT_TARGET=1 sh scripts/deploy.sh [目标]   # 只打印解析出的目标机（不检查分支、不连服务器），测试用
-# 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；cn 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
+# 域名 / IP 写进服务器 .env（SITE_DOMAIN / SERVER_IP，Caddyfile 用）；prod 另写 PIP_INDEX_URL / NPM_REGISTRY（阿里云 PyPI、npmmirror）。
 #
 # 只从 main 部署（Fable 审查，11-15）：开头检查 ① 当前分支是 main（或 detached HEAD，例如快照 worktree）② 工作区干净
 # （含未跟踪文件，rsync 会把它们一起传上去）③ git fetch 成功且 HEAD == origin/main。任一不满足就中止（fetch 失败也算）。紧急绕过：ALLOW_NON_MAIN=1 sh scripts/deploy.sh（会打醒目警告，
@@ -39,8 +39,14 @@ SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
 SERVER_IP=${SERVER_IP:-$D_IP}
 # 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
 ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
+# 按主机也拦一次：HOST= 覆盖成旧机（别名 / IP / user@）同样拒绝（自审建议 1）
+case "$HOST" in
+  newco-cn|121.196.41.234|*@newco-cn|*@121.196.41.234)
+    echo "HOST=${HOST} 是已退役的旧杭州轻量 newco-cn：不再部署。部署到新机：sh scripts/deploy.sh（= prod）" >&2; exit 2 ;;
+esac
 if [ "${DEPLOY_PRINT_TARGET:-0}" = 1 ]; then
   echo "TARGET=$TARGET HOST=$HOST SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN PREBUILT_WEB=$PREBUILT_WEB"
+  echo "（DEPLOY_PRINT_TARGET=1：只打印目标，未部署）" >&2
   exit 0
 fi
 ALLOW_NON_MAIN=${ALLOW_NON_MAIN:-0}
