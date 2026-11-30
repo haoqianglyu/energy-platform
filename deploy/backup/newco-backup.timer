@@ -1,0 +1,11 @@
+# 每天 04:10（北京时间）：避开 03:00 系统盘快照 / 库维护，07:00 日报之前完成
+[Unit]
+Description=newco 数据库每日备份定时器
+
+[Timer]
+OnCalendar=*-*-* 04:10:00 Asia/Shanghai
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
