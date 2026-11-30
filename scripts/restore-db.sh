@@ -47,7 +47,7 @@ docker exec -i "$C" psql -U postgres -d newco -AtF= <<'SQL'
 select 'alarm', count(*) from alarm union all select 'alarm_event', count(*) from alarm_event
 union all select 'audit_log', count(*) from audit_log union all select 'station', count(*) from station
 union all select 'device', count(*) from device union all select 'gateway', count(*) from gateway
-union all select 'telemetry_max_ts', extract(epoch from max(ts))::bigint from telemetry;
+union all select 'telemetry_max_ts', extract(epoch from max(time))::bigint from telemetry;
 select 'hypertables', count(*) from timescaledb_information.hypertables;
 select 'caggs', string_agg(view_name, ',' order by view_name) from timescaledb_information.continuous_aggregates;
 select 'jobs', count(*) from timescaledb_information.jobs;

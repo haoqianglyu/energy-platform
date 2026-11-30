@@ -86,7 +86,7 @@ COUNTS=$(dc exec -T db psql -U postgres -d newco -AtF= -c "
   select 'alarm', count(*) from alarm union all select 'alarm_event', count(*) from alarm_event
   union all select 'audit_log', count(*) from audit_log union all select 'station', count(*) from station
   union all select 'device', count(*) from device union all select 'gateway', count(*) from gateway
-  union all select 'telemetry_max_ts', extract(epoch from max(ts))::bigint from telemetry" | tr '\n' ' ')
+  union all select 'telemetry_max_ts', extract(epoch from max(time))::bigint from telemetry" | tr '\n' ' ')
 (cd "$OUT.tmp" && split -b "$PART_SIZE" -d -a 3 newco.dump.age newco.dump.age. && rm newco.dump.age)
 {
   echo "date=$D"; echo "stamp=$STAMP"; echo "server=$VERS"; echo "counts=$COUNTS"
