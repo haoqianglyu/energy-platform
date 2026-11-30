@@ -1,5 +1,5 @@
 # 域名 / 服务器 IP 由 caddy 容器环境变量 SITE_DOMAIN / SERVER_IP 给（服务器 .env，deploy.sh 按目标机写入）：
-#   杭州（主）iot.cosyhome.com.cn / 121.196.41.234（阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
+#   杭州（主）iot.cosyhome.com.cn / 47.114.96.183（ECS keduyun-prod，阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
 # Caddy 自动签发 Let's Encrypt 证书（HTTP-01 / TLS-ALPN-01，证书在 caddydata 卷）。
 #   /api/*        → api
 #   /v1/*         → llm-relay（大模型中转，网关令牌鉴权；不压缩、不缓冲，SSE 流式逐事件下发；请求体 ≤ 256 KB）
