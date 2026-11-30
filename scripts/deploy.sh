@@ -39,13 +39,20 @@ SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
 SERVER_IP=${SERVER_IP:-$D_IP}
 # 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
 ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
-# 按主机也拦一次：HOST= 覆盖成旧机（别名 / IP / user@）同样拒绝（自审建议 1）
-case "$HOST" in
-  newco-cn|121.196.41.234|*@newco-cn|*@121.196.41.234)
-    echo "HOST=${HOST} 是已退役的旧杭州轻量 newco-cn：不再部署。部署到新机：sh scripts/deploy.sh（= prod）" >&2; exit 2 ;;
-esac
+# 按主机也拦一次：HOST= 覆盖成旧机（别名 / IP / user@ / 带前导零的 IP / ~/.ssh/config 里指向旧 IP 的别名）同样拒绝
+# （自审建议 1、Opus 第 1 轮建议 2）。ssh -G 只读本地配置、不连网络
+ip4norm() { awk -F. 'NF == 4 && $0 ~ /^[0-9.]+$/ { printf "%d.%d.%d.%d\n", $1, $2, $3, $4; next } { print }'; }
+H_NAME=$(printf '%s\n' "${HOST#*@}" | ip4norm)
+H_RESOLVED=$(ssh -G "$HOST" 2>/dev/null | awk '/^hostname /{ print $2; exit }' | ip4norm) || H_RESOLVED=''
+for h in "$H_NAME" "$H_RESOLVED"; do
+  case "$h" in
+    newco-cn|121.196.41.234)
+      echo "HOST=${HOST} 是已退役的旧杭州轻量 newco-cn：不再部署。部署到新机：sh scripts/deploy.sh（= prod）" >&2; exit 2 ;;
+  esac
+done
 if [ "${DEPLOY_PRINT_TARGET:-0}" = 1 ]; then
   echo "TARGET=$TARGET HOST=$HOST SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN PREBUILT_WEB=$PREBUILT_WEB"
+  echo "MIRRORS=$D_MIRRORS"
   echo "（DEPLOY_PRINT_TARGET=1：只打印目标，未部署）" >&2
   exit 0
 fi

@@ -24,6 +24,15 @@ for _tool in ("ssh", "rsync", "npm", "git"):
     _p = Path(STUB_DIR) / _tool
     _p.write_text(f'#!/bin/sh\necho "{_tool} $*" >> "{CALLS}"\nexit 97\n')
     _p.chmod(0o755)
+# ssh -G（只读本地配置、不连网）照常回答，模拟 ~/.ssh/config 里有一个指向旧 IP 的别名 old-alias；其他 ssh 调用照样记一笔并失败
+(Path(STUB_DIR) / "ssh").write_text(f"""#!/bin/sh
+if [ "$1" = -G ]; then
+  h=${{2#*@}}; [ "$h" = old-alias ] && h=121.196.41.234
+  echo "hostname $h"; exit 0
+fi
+echo "ssh $*" >> "{CALLS}"
+exit 97
+""")
 
 
 def tearDownModule():
@@ -37,7 +46,11 @@ def run(*args, **env):
 
 
 def parse(out):
-    return dict(kv.split("=", 1) for kv in out.split())
+    first, _, rest = out.partition("\n")
+    d = dict(kv.split("=", 1) for kv in first.split())
+    if rest.startswith("MIRRORS="):
+        d["MIRRORS"] = rest.strip()[len("MIRRORS="):]
+    return d
 
 
 class DeployTargetTest(unittest.TestCase):
@@ -70,7 +83,8 @@ class DeployTargetTest(unittest.TestCase):
 
     def test_old_host_refused_via_host_override(self):
         # 目标是 prod，但 HOST= 覆盖成旧机（别名 / IP / user@）也拒绝（自审建议 1）
-        for h in ("newco-cn", "121.196.41.234", "root@newco-cn", "root@121.196.41.234"):
+        for h in ("newco-cn", "121.196.41.234", "root@newco-cn", "root@121.196.41.234",
+                  "121.196.041.234", "root@121.196.041.234", "old-alias", "root@old-alias"):
             r = run(HOST=h)
             self.assertEqual(r.returncode, 2, h)
             self.assertEqual(r.stdout, "", h)
@@ -100,11 +114,66 @@ class DeployTargetTest(unittest.TestCase):
         self.assertFalse(CALLS.exists(), CALLS.read_text() if CALLS.exists() else "")
 
     def test_prod_uses_cn_mirrors_and_prebuilt_caddy(self):
-        s = SH.read_text(encoding="utf-8")
-        line = next(ln for ln in s.splitlines() if ln.strip().startswith("prod)"))
-        block = s[s.index(line):s.index("cn)", s.index(line))]
-        self.assertIn("CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt", block)
-        self.assertIn("PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/", block)
+        m = parse(run("prod").stdout)["MIRRORS"].split()
+        self.assertIn("CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt", m)
+        self.assertIn("PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/", m)
+        self.assertIn("NPM_REGISTRY=https://registry.npmmirror.com/", m)
+
+    def test_no_old_server_defaults_left(self):
+        # scripts/ 和 deploy/ 里旧机的别名 / IP 只许出现在「已退役」的拒绝分支和注释里（Opus 第 1 轮建议 3）
+        bad = []
+        for f in list((ROOT / "scripts").rglob("*")) + list((ROOT / "deploy").rglob("*")):
+            if not f.is_file() or f.suffix in (".pyc",):
+                continue
+            for n, ln in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                if ("newco-cn" in ln or "121.196.41.234" in ln) and "退役" not in ln and not ln.strip().startswith("newco-cn|"):
+                    bad.append(f"{f.relative_to(ROOT)}:{n}: {ln.strip()}")
+        self.assertEqual(bad, [])
+
+
+PUSH = ROOT / "deploy" / "gateway" / "push.sh"
+
+
+class GatewayPushServerTest(unittest.TestCase):
+    """deploy/gateway/push.sh：网关 MQTT 密码缺省从 keduyun-prod 的 .env 取（Codex 第 1 轮必修 1）。假 ssh / rsync，不连任何机器。"""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="push-stub-"))
+        self.log = self.dir / "calls.log"
+        for tool in ("ssh", "rsync"):
+            p = self.dir / tool
+            # 取密码那一次（命令里带 sed … .env）回一个假密码；其他调用把收到的 stdin 记下来
+            p.write_text(f"""#!/bin/sh
+echo "{tool} $*" >> "{self.log}"
+case "$*" in *"/opt/newco/.env"*) echo fake-pw ;; *--mqtt-password-stdin*) echo "stdin=$(cat)" >> "{self.log}" ;; esac
+exit 0
+""")
+            p.chmod(0o755)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def push(self, *args, **env):
+        e = {k: v for k, v in os.environ.items() if k not in ("SERVER", "GW_ID", "NO_PASSWORD")}
+        e.update({**env, "PATH": f"{self.dir}{os.pathsep}{os.environ.get('PATH', '')}"})
+        r = subprocess.run(["sh", str(PUSH), *args], cwd=ROOT, env=e, capture_output=True, text=True, timeout=30)
+        return r, self.log.read_text() if self.log.exists() else ""
+
+    def test_default_server_is_keduyun_prod(self):
+        r, log = self.push()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pw = [ln for ln in log.splitlines() if "/opt/newco/.env" in ln]
+        self.assertEqual(len(pw), 1, log)
+        self.assertTrue(pw[0].startswith("ssh keduyun-prod "), pw[0])
+        self.assertIn("MQTT_GW_LAB_01_PASSWORD", pw[0])
+        self.assertIn("stdin=fake-pw", log)   # 密码经管道交给树莓派上的 install.sh
+        self.assertNotIn("newco-cn", log)
+
+    def test_server_and_gateway_override(self):
+        _, log = self.push("pi-x", SERVER="other-host", GW_ID="gw-sim-03")
+        pw = [ln for ln in log.splitlines() if "/opt/newco/.env" in ln]
+        self.assertTrue(pw[0].startswith("ssh other-host "), pw[0])
+        self.assertIn("MQTT_GW_SIM_03_PASSWORD", pw[0])
 
 
 if __name__ == "__main__":
