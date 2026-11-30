@@ -19,10 +19,18 @@ IMAGE=${RESTORE_IMAGE:-$(sed -n 's/^ *image: *\(timescale\/timescaledb:[^ ]*\).*
 C=newco-restore; V=newco-restore-pgdata
 
 [ -f manifest.txt ] || { echo "缺 manifest.txt" >&2; exit 1; }
-grep '^sha256 ' manifest.txt | while read -r _ h f; do
+# 分片清单：新格式 part 行；兼容 2026-11-30 第一版（sha256 行里的 newco.dump.age.NNN）。按清单顺序拼接，目录里多出 / 缺少分片都停
+PARTS=$(awk '$1 == "part" || ($1 == "sha256" && $3 ~ /^newco\.dump\.age\.[0-9][0-9][0-9]$/) {print $3}' manifest.txt)
+[ -n "$PARTS" ] || { echo "manifest 里没有分片" >&2; exit 1; }
+HAVE=$(ls newco.dump.age.[0-9][0-9][0-9] 2>/dev/null | tr '\n' ' ')
+[ "$HAVE" = "$(echo $PARTS | tr ' ' '\n' | sort | tr '\n' ' ')" ] || { echo "分片和 manifest 对不上：目录里 [$HAVE]，manifest [$(echo $PARTS)]" >&2; exit 1; }
+awk '$1 == "sha256" || $1 == "part" {print $2, $3}' manifest.txt | while read -r h f; do
   [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$h" ] || { echo "sha256 不符：$f" >&2; exit 1; }
 done
+TSV=$(sed -n 's/^server=.* timescaledb \([0-9.]*\).*/\1/p' manifest.txt)
 echo "sha256 全部一致；备份：$(sed -n 's/^stamp=//p' manifest.txt) · $(sed -n 's/^server=//p' manifest.txt) · 恢复用镜像 $IMAGE"
+# 先在本机试解一下 globals：私钥不对在这里就停（不等起容器、不吞错）
+age -d -i "$KEY" globals.sql.age > /dev/null || { echo "age 解密失败：私钥不对？" >&2; exit 1; }
 
 docker rm -f "$C" >/dev/null 2>&1 || true
 docker volume rm "$V" >/dev/null 2>&1 || true
@@ -35,15 +43,25 @@ i=0; until docker exec "$C" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1;
 sleep 3   # 镜像初始化会先起一个只监听 socket 的临时实例再重启，TCP 通了再等一下
 until docker exec "$C" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1; do sleep 2; done
 PSQL="docker exec -i $C psql -q -v ON_ERROR_STOP=0 -U postgres"
-# 角色：postgres 自己已存在，那一行报错可忽略
+# 角色：postgres 自己已存在，那一行报错可忽略（解密在上面已经试过）
 age -d -i "$KEY" globals.sql.age | $PSQL -d postgres > /dev/null 2>&1 || true
-docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE newco" > /dev/null
-TSV=$(sed -n 's/^server=.* timescaledb \([0-9.]*\).*/\1/p' manifest.txt)
-docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "CREATE EXTENSION IF NOT EXISTS timescaledb VERSION '$TSV'" -c "SELECT timescaledb_pre_restore()" > /dev/null
+# 用 template0 建库：镜像会往 template1 里预装它自带版本的扩展，那样 VERSION 指定不起作用（自审建议 2）
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d postgres -c "CREATE DATABASE newco TEMPLATE template0" > /dev/null
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "CREATE EXTENSION timescaledb VERSION '$TSV'" > /dev/null \
+  || { echo "装不了 timescaledb ${TSV}：镜像 $IMAGE 不带这个版本，用 RESTORE_IMAGE= 指定备份时的镜像" >&2; exit 1; }
+GOT=$(docker exec -i "$C" psql -U postgres -d newco -Atc "select extversion from pg_extension where extname = 'timescaledb'")
+[ "$GOT" = "$TSV" ] || { echo "timescaledb 版本不符：备份 ${TSV}，临时库 $GOT" >&2; exit 1; }
+docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "SELECT timescaledb_pre_restore()" > /dev/null
 START=$(date +%s)
-cat newco.dump.age.[0-9][0-9][0-9] | age -d -i "$KEY" | docker exec -i "$C" pg_restore -U postgres -d newco --no-password -j 1 2> restore.log || true
+RC=$(mktemp)
+{ for f in $PARTS; do cat "$f"; done | { set +e; age -d -i "$KEY"; echo $? > "$RC.age"; }; } \
+  | { set +e; docker exec -i "$C" pg_restore -U postgres -d newco --no-password -j 1 2> restore.log; echo $? > "$RC"; }
 docker exec -i "$C" psql -v ON_ERROR_STOP=1 -U postgres -d newco -c "SELECT timescaledb_post_restore()" > /dev/null
-echo "pg_restore 用时 $(( $(date +%s) - START )) 秒；错误 / 警告 $(grep -c 'error' restore.log || true) 行（见 $DIR/restore.log）"
+NERR=$(grep -ciE 'error|warning' restore.log || true)
+echo "pg_restore 用时 $(( $(date +%s) - START )) 秒；退出码 $(cat "$RC")；错误 / 警告 $NERR 行（见 $DIR/restore.log）"
+[ "$(cat "$RC.age")" = 0 ] || { echo "失败：解密分片出错（退出码 $(cat "$RC.age")）" >&2; exit 1; }
+[ "$(cat "$RC")" = 0 ] && [ "$NERR" = 0 ] || { echo "失败：pg_restore 有错误，见 $DIR/restore.log" >&2; exit 1; }
+rm -f "$RC" "$RC.age"
 echo "manifest：$(sed -n 's/^counts=//p' manifest.txt)"
 echo "恢复后："
 docker exec -i "$C" psql -U postgres -d newco -AtF= <<'SQL'
@@ -55,4 +73,4 @@ select 'hypertables', count(*) from timescaledb_information.hypertables;
 select 'caggs', string_agg(view_name, ',' order by view_name) from timescaledb_information.continuous_aggregates;
 select 'jobs', count(*) from timescaledb_information.jobs;
 SQL
-if [ "$KEEP" = --keep ]; then echo "已保留临时容器 $C（卷 $V）；用完 docker rm -f $C && docker volume rm $V"; fi
+if [ "$KEEP" = --keep ]; then echo "已保留临时容器 ${C}（卷 ${V}）；用完 docker rm -f $C && docker volume rm $V"; fi

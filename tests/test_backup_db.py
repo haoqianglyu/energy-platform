@@ -25,19 +25,21 @@ case "$*" in
   *pg_dump*) [ "${FAIL_DUMP:-0}" = 1 ] && { echo boom >&2; exit 3; }
              i=0; while [ $i -lt 400 ]; do echo "row $i $PLAIN"; i=$((i+1)); done; exit 0 ;;
   *server_version*) echo "16.15 timescaledb 2.31.0"; exit 0 ;;
-  *count*) printf 'alarm=264\nalarm_event=670\ntelemetry_max_ts=1796000000\n'; exit 0 ;;
+  *count*) [ "${FAIL_COUNT:-0}" = 1 ] && { echo "ERROR: relation" >&2; exit 1; }
+           printf 'alarm=264\nalarm_event=670\ntelemetry_max_ts=1796000000\n'; exit 0 ;;
 esac
 exit 0
 """
 AGE = r"""#!/bin/sh
 echo "age $*" >> "$CALLS"
 out=''; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
-base64 > "$out"
+if [ -n "$out" ]; then base64 > "$out"; else base64; fi
 """
 CURL = r"""#!/bin/sh
 f=''; url=''
 while [ $# -gt 0 ]; do case "$1" in -T) f=$2; shift 2 ;; -H|-X|-o|--retry|--retry-delay) shift 2 ;; http*) url=$1; shift ;; *) shift ;; esac; done
 echo "curl $url" >> "$CALLS"
+case "$url" in *${FAIL_ON:-NEVER-MATCH}*) echo "curl: (22) 503" >&2; exit 22 ;; esac
 key=${url#http://*/}
 mkdir -p "$BUCKET_DIR/$(dirname "$key")"; cp "$f" "$BUCKET_DIR/$key"
 """
@@ -64,14 +66,14 @@ class BackupRunTest(unittest.TestCase):
                     "PLAIN": PLAIN, "BUCKET_DIR": str(self.bucket), "BACKUP_ENV_FILE": str(self.tmp / "none.env"),
                     "BACKUP_BUCKET": "bkt", "BACKUP_ENDPOINT": "oss.example", "BACKUP_AGE_RECIPIENTS": str(rcp),
                     "BACKUP_WORK": str(self.work), "BACKUP_STATE_DIR": str(self.state), "NEWCO_DIR": str(self.newco),
-                    "BACKUP_PART_SIZE": "4k"}
+                    "BACKUP_PART_SIZE": "4k", "BACKUP_SIM03_ETC": str(self.tmp / "no-sim03")}
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_backup(self, date, **env):
         return subprocess.run(["sh", str(SH)], env={**self.env, "BACKUP_DATE": date, **env},
-                              capture_output=True, text=True, timeout=60)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL)
 
     def objects(self):
         return sorted(str(p.relative_to(self.bucket)) for p in self.bucket.rglob("*") if p.is_file())
@@ -133,6 +135,45 @@ class BackupRunTest(unittest.TestCase):
         self.assertIn("2026-12-08", (self.state / "last-success").read_text())
         self.assertIn("status/last-success.txt", self.objects())
 
+    def test_no_plaintext_secrets_on_disk_even_when_key_upload_fails(self):
+        # 自审必须修 1：.env + secrets 打包走管道加密，keys/ 上传失败时本机也不留明文
+        (self.newco / ".env").write_text("POSTGRES_PASSWORD=very-secret-value\n")
+        r = self.run_backup("2026-12-07", FAIL_ON="keys/secrets.")
+        self.assertNotEqual(r.returncode, 0)
+        for p in self.work.rglob("*"):
+            if p.is_file():
+                self.assertNotIn(b"very-secret-value", p.read_bytes(), p)
+                self.assertNotIn(b"SECRET-KEY", p.read_bytes(), p)
+        self.assertFalse((self.state / "last-success").exists())
+
+    def test_env_change_reuploads_secrets(self):
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        (self.newco / ".env").write_text("POSTGRES_PASSWORD=changed\n")
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/secrets.")]), 2)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/configd-signing.")]), 1)
+
+    def test_manifest_uploaded_last(self):
+        # 分片上传失败时桶里不能有 manifest（manifest = 这份传全了）
+        r = self.run_backup("2026-12-07", FAIL_ON="newco.dump.age.001")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("daily/2026-12-07/manifest.txt", self.objects())
+        ups = [ln.split("/")[-1] for ln in self.calls.read_text().splitlines() if ln.startswith("curl ")]
+        self.assertNotIn("manifest.txt", ups)
+
+    def test_counts_query_failure_fails(self):
+        r = self.run_backup("2026-12-07", FAIL_COUNT="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.objects(), [])
+
+    def test_manifest_lists_parts_in_order(self):
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        man = (self.bucket / "daily/2026-12-07/manifest.txt").read_text().splitlines()
+        parts = [ln.split()[2] for ln in man if ln.startswith("part ")]
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(parts, sorted(parts))
+        self.assertEqual(set(parts), {p.name for p in (self.bucket / "daily/2026-12-07").glob("newco.dump.age.[0-9]*")})
+
 
 class BackupPlanTest(unittest.TestCase):
     def plan(self, d):
@@ -154,15 +195,20 @@ class BackupPlanTest(unittest.TestCase):
         self.assertEqual(self.plan("2026/12/06")[0], 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 RESTORE = ROOT / "scripts" / "restore-db.sh"
 RDOCKER = r"""#!/bin/sh
 echo "docker $*" >> "$CALLS"
-cat > /dev/null 2>&1 &
+case "$*" in
+  *extversion*) echo "${TS_GOT:-2.31.0}"; exit 0 ;;
+  *pg_restore*) cat > "$RESTORE_IN"; [ "${FAIL_RESTORE:-0}" = 1 ] && { echo "pg_restore: error: boom" >&2; exit 1; }; exit 0 ;;
+  "exec -i"*) cat > /dev/null; exit 0 ;;
+esac
 exit 0
+"""
+RAGE = r"""#!/bin/sh
+[ "${BAD_KEY:-0}" = 1 ] && { echo "age: no identity matched" >&2; exit 1; }
+f=''; for a in "$@"; do f=$a; done
+case "$f" in *.age) cat "$f" ;; *) cat ;; esac
 """
 
 
@@ -173,25 +219,62 @@ class RestoreScriptTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="restore-test-"))
         self.bin = self.tmp / "bin"; self.bin.mkdir()
-        for name, body in (("docker", RDOCKER), ("age", "#!/bin/sh\ncat > /dev/null; exit 0\n")):
+        for name, body in (("docker", RDOCKER), ("age", RAGE)):
             p = self.bin / name; p.write_text(body); p.chmod(0o755)
         self.bk = self.tmp / "bk"; self.bk.mkdir()
-        for f in ("globals.sql.age", "newco.dump.age.000"):
-            (self.bk / f).write_bytes(b"x" * 10)
         import hashlib
-        h = hashlib.sha256(b"x" * 10).hexdigest()
-        (self.bk / "manifest.txt").write_text(
-            f"stamp=1\nserver=16.15 timescaledb 2.31.0\ncounts=a=1\nsha256 {h} globals.sql.age\nsha256 {h} newco.dump.age.000\n")
+        self.parts = {"newco.dump.age.000": b"AAA", "newco.dump.age.001": b"BBB", "newco.dump.age.002": b"CCC"}
+        (self.bk / "globals.sql.age").write_bytes(b"G")
+        lines = ["stamp=1", "server=16.15 timescaledb 2.31.0", "counts=a=1", f"sha256 {hashlib.sha256(b'G').hexdigest()} globals.sql.age"]
+        for f, b in self.parts.items():
+            (self.bk / f).write_bytes(b)
+            lines.append(f"part {hashlib.sha256(b).hexdigest()} {f}")
+        (self.bk / "manifest.txt").write_text("\n".join(lines) + "\n")
         (self.tmp / "key.txt").write_text("AGE-SECRET-KEY-FAKE\n")
         self.calls = self.tmp / "calls.log"
-        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "CALLS": str(self.calls)}
+        self.restore_in = self.tmp / "restore-in.bin"
+        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "CALLS": str(self.calls),
+                    "RESTORE_IN": str(self.restore_in)}
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def restore(self, **env):
+        return subprocess.run(["sh", str(RESTORE), str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,
+                              env={**self.env, **env}, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL)
+
+    def test_parts_concatenated_in_manifest_order(self):
+        r = self.restore()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.restore_in.read_bytes(), b"AAABBBCCC")
+        self.assertIn("TEMPLATE template0", self.calls.read_text())
+
+    def test_pg_restore_failure_is_nonzero(self):
+        r = self.restore(FAIL_RESTORE="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("pg_restore 有错误", r.stderr)
+
+    def test_bad_key_stops_before_container(self):
+        r = self.restore(BAD_KEY="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.calls.exists() and "docker run" in self.calls.read_text())
+
+    def test_extra_or_missing_part_stops(self):
+        (self.bk / "newco.dump.age.003").write_bytes(b"OLD")
+        r = self.restore()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("分片和 manifest 对不上", r.stderr)
+        (self.bk / "newco.dump.age.003").unlink(); (self.bk / "newco.dump.age.001").unlink()
+        self.assertIn("分片和 manifest 对不上", self.restore().stderr)
+
+    def test_extension_version_mismatch_stops(self):
+        r = self.restore(TS_GOT="2.99.0")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("版本不符", r.stderr)
+
     def test_relative_invocation_finds_image(self):
         r = subprocess.run(["sh", "scripts/restore-db.sh", str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,
-                           env=self.env, capture_output=True, text=True, timeout=60)
+                           env=self.env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
         run = [ln for ln in self.calls.read_text().splitlines() if ln.startswith("docker run")]
         self.assertTrue(run, self.calls.read_text())
@@ -201,7 +284,11 @@ class RestoreScriptTest(unittest.TestCase):
     def test_sha_mismatch_stops_before_docker(self):
         (self.bk / "newco.dump.age.000").write_bytes(b"tampered")
         r = subprocess.run(["sh", str(RESTORE), str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,
-                           env=self.env, capture_output=True, text=True, timeout=60)
+                           env=self.env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60, stdin=subprocess.DEVNULL)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("sha256 不符", r.stderr)
         self.assertFalse(self.calls.exists() and "docker run" in self.calls.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

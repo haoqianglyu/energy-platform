@@ -9,7 +9,8 @@
 #   monthly/<日期>/  每月 1 号那份再传一份，保留 183 天 → 6 份
 #   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容变了才传新的一份（文件名带 sha256 前 12 位），不过期
 #
-# 上传不带 AccessKey：桶策略只允许来自服务器所在 VPC 的匿名 PutObject（不能读、不能列、不能删），桶开了版本控制，覆盖也能找回。
+# 上传不带 AccessKey：桶策略只允许来自服务器所在 VPC 的匿名 PutObject（不能读、不能列、不能删）。桶开了版本控制，
+# 被覆盖的旧版本在 OSS 上再留 7 天（keys/ 留 365 天）——服务器被入侵后可在这段时间内找回；要防更久需 OSS 合规保留（WORM）。
 #
 # 配置：/etc/newco-backup.env（BACKUP_ENV_FILE 可改）
 #   BACKUP_BUCKET=keduyun-newco-backup-hz
@@ -43,7 +44,7 @@ fi
 ENV_FILE=${BACKUP_ENV_FILE:-/etc/newco-backup.env}
 # shellcheck disable=SC1090
 [ -f "$ENV_FILE" ] && . "$ENV_FILE"
-: "${BACKUP_BUCKET:?BACKUP_BUCKET 未设置（$ENV_FILE）}"
+: "${BACKUP_BUCKET:?BACKUP_BUCKET 未设置（${ENV_FILE}）}"
 : "${BACKUP_ENDPOINT:?BACKUP_ENDPOINT 未设置}"
 : "${BACKUP_AGE_RECIPIENTS:?BACKUP_AGE_RECIPIENTS 未设置}"
 BACKUP_WORK=${BACKUP_WORK:-/var/backups/newco}
@@ -60,14 +61,27 @@ mkdir -p "$BACKUP_WORK" "$STATE_DIR"
 rm -rf "$OUT.tmp"; mkdir -p "$OUT.tmp"
 
 dc() { docker compose --project-directory "$NEWCO_DIR" -f "$NEWCO_DIR/compose.yaml" "$@"; }
-enc() { age -R "$BACKUP_AGE_RECIPIENTS" -o "$1"; }   # stdin → 加密文件
-# 管道里前一个命令的退出码：POSIX sh 没有 pipefail，写进文件再查
-run_enc() {   # run_enc <输出文件> <命令…>
+# POSIX sh 没有 pipefail：管道里前面命令的退出码写进文件再查（子 shell 里 set +e，失败时也能把退出码写出来）
+RCF="$BACKUP_WORK/.rc"
+rc_check() {   # rc_check <rc 文件> <说明>
+  [ "$(cat "$1" 2>/dev/null)" = 0 ] || { echo "失败：$2（退出码 $(cat "$1" 2>/dev/null || echo ?)）" >&2; return 1; }
+  rm -f "$1"
+}
+run_enc() {   # run_enc <输出文件> <命令…>：命令 stdout → age 加密 → 文件
   out=$1; shift
-  rcf="$OUT.tmp/.rc"
-  { "$@"; echo $? > "$rcf"; } | enc "$out"
-  [ "$(cat "$rcf")" = 0 ] || { echo "失败：$*（退出码 $(cat "$rcf")）" >&2; return 1; }
-  rm -f "$rcf"
+  { set +e; "$@"; echo $? > "$RCF.src"; } | age -R "$BACKUP_AGE_RECIPIENTS" -o "$out"
+  rc_check "$RCF.src" "$*"
+}
+run_enc_split() {   # run_enc_split <分片前缀> <命令…>：命令 stdout → age → split 成 PART_SIZE 分片（不先落整份文件）
+  pre=$1; shift
+  { { set +e; "$@"; echo $? > "$RCF.src"; } | { set +e; age -R "$BACKUP_AGE_RECIPIENTS"; echo $? > "$RCF.age"; }; } \
+    | split -b "$PART_SIZE" -d -a 3 - "$pre"
+  rc_check "$RCF.src" "$*"; rc_check "$RCF.age" "age 加密"
+}
+run_hash() {   # run_hash <命令…>：命令 stdout 的 sha256 前 12 位（不落盘）
+  h=$( { set +e; "$@"; echo $? > "$RCF.h"; } | sha256sum | cut -c1-12 )
+  rc_check "$RCF.h" "$*"
+  echo "$h"
 }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 put() {   # put <本地文件> <对象名>：带 Content-MD5，OSS 校验不一致会拒收
@@ -76,45 +90,50 @@ put() {   # put <本地文件> <对象名>：带 Content-MD5，OSS 校验不一�
     "http://$BACKUP_BUCKET.$BACKUP_ENDPOINT/$2" -o /dev/null
 }
 
-echo "$(date '+%F %T') 备份开始：$D（前缀 $TIERS）"
-# 1. 清单（不含敏感内容）：版本、核对用的数（在 pg_dump 之前取：恢复出来的数应 ≥ 这里的数）
+echo "$(date '+%F %T') 备份开始：${D}（前缀 ${TIERS}）"
+# 1. 清单（不含敏感内容）：版本、核对用的数（在 pg_dump 之前取：恢复出来的数应 ≥ 这里的数）。查询失败整次失败
 VERS=$(dc exec -T db psql -U postgres -d newco -Atc "select current_setting('server_version') || ' timescaledb ' || extversion from pg_extension where extname = 'timescaledb'")
-COUNTS=$(dc exec -T db psql -U postgres -d newco -AtF= -c "
+RAW=$(dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d newco -AtF= -c "
   select 'alarm', count(*) from alarm union all select 'alarm_event', count(*) from alarm_event
   union all select 'audit_log', count(*) from audit_log union all select 'station', count(*) from station
   union all select 'device', count(*) from device union all select 'gateway', count(*) from gateway
-  union all select 'telemetry_max_ts', extract(epoch from max(time))::bigint from telemetry" | tr '\n' ' ')
-# 2. 库：自定义格式（-Fc 自带压缩），只读事务快照
-run_enc "$OUT.tmp/newco.dump.age" dc exec -T db pg_dump -U postgres -d newco -Fc -Z 6
+  union all select 'telemetry_max_ts', extract(epoch from max(time))::bigint from telemetry")
+COUNTS=$(printf '%s\n' "$RAW" | tr '\n' ' ')
+[ -n "$VERS" ] && [ -n "$RAW" ] || { echo "失败：读不到版本 / 核对数" >&2; exit 1; }
+# 2. 库：自定义格式（-Fc 自带压缩），只读事务快照；加密后直接切片
+run_enc_split "$OUT.tmp/newco.dump.age." dc exec -T db pg_dump -U postgres -d newco -Fc -Z 6
 run_enc "$OUT.tmp/globals.sql.age" dc exec -T db pg_dumpall -U postgres --globals-only
-(cd "$OUT.tmp" && split -b "$PART_SIZE" -d -a 3 newco.dump.age newco.dump.age. && rm newco.dump.age)
 {
   echo "date=$D"; echo "stamp=$STAMP"; echo "server=$VERS"; echo "counts=$COUNTS"
-  for f in "$OUT.tmp"/*.age "$OUT.tmp"/*.age.[0-9][0-9][0-9]; do [ -f "$f" ] && echo "sha256 $(sha "$f") $(basename "$f")"; done
+  echo "sha256 $(sha "$OUT.tmp/globals.sql.age") globals.sql.age"
+  for f in "$OUT.tmp"/newco.dump.age.[0-9][0-9][0-9]; do echo "part $(sha "$f") $(basename "$f")"; done
 } > "$OUT.tmp/manifest.txt"
+grep -q '^part ' "$OUT.tmp/manifest.txt" || { echo "失败：没有生成分片" >&2; exit 1; }
 rm -rf "$OUT"; mv "$OUT.tmp" "$OUT"
 
-# 3. 上传：每个前缀各传一份
+# 3. 上传：每个前缀各传一份；manifest 最后传，桶里有 manifest = 这一份传全了
 for tier in $TIERS; do
-  for f in "$OUT"/*; do put "$f" "$tier/$D/$(basename "$f")"; done
+  for f in "$OUT"/globals.sql.age "$OUT"/newco.dump.age.[0-9][0-9][0-9] "$OUT"/manifest.txt; do put "$f" "$tier/$D/$(basename "$f")"; done
   echo "已上传 $tier/$D/（$(ls "$OUT" | wc -l | tr -d ' ') 个文件）"
 done
 
-# 4. 密钥：configd 签名私钥单独一份；.env + secrets/ + 模拟网关 gw-sim-03 的开通包打包一份。内容变了才传
+# 4. 密钥：configd 签名私钥单独一份；.env + secrets/ + 模拟网关 gw-sim-03 的开通包打包一份。内容变了才传。
+#    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）
 KEYTMP="$BACKUP_WORK/.keys"; rm -rf "$KEYTMP"; mkdir -p "$KEYTMP"
 if [ -f "$NEWCO_DIR/secrets/configd-signing.key" ]; then
   h=$(sha "$NEWCO_DIR/secrets/configd-signing.key" | cut -c1-12)
   if ! grep -qx "configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
-    enc "$KEYTMP/k" < "$NEWCO_DIR/secrets/configd-signing.key"
+    run_enc "$KEYTMP/k" cat "$NEWCO_DIR/secrets/configd-signing.key"
     put "$KEYTMP/k" "keys/configd-signing.$h.key.age"; echo "configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.key.age"
   fi
 fi
-set -- "$NEWCO_DIR/.env" "$NEWCO_DIR/secrets"
-[ -d /opt/newco-sim03/etc ] && set -- "$@" /opt/newco-sim03/etc
-tar -cf "$KEYTMP/s.tar" "$@" 2>/dev/null
-h=$(sha "$KEYTMP/s.tar" | cut -c1-12)
+SIM03_ETC=${BACKUP_SIM03_ETC:-/opt/newco-sim03/etc}
+set -- "${NEWCO_DIR#/}/.env" "${NEWCO_DIR#/}/secrets"
+[ -d "$SIM03_ETC" ] && set -- "$@" "${SIM03_ETC#/}"
+secrets_tar() { tar -C / -cf - "$@"; }
+h=$(run_hash secrets_tar "$@")
 if ! grep -qx "secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
-  enc "$KEYTMP/s" < "$KEYTMP/s.tar"
+  run_enc "$KEYTMP/s" secrets_tar "$@"
   put "$KEYTMP/s" "keys/secrets.$h.tar.age"; echo "secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.tar.age"
 fi
 rm -rf "$KEYTMP"
