@@ -249,7 +249,7 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 3. 新功能默认关（环境变量开关或菜单能力未开），关着时行为与上线前逐条相同。
 4. 新接口：权限按接口的权限模型选：管理平台按能力表的用 `P.require_admin_scope(功能, write)`，只给平台管理员的用 `require_platform_admin()`，看板接口用站点可见范围；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
 5. 库测试由 CI 的 `python-tests` 跑（有临时库），不许静默跳过。
-6. 部署：只从 `main`；避开整点后 10 分钟和下面几个时段（北京时间）：00:15–00:45（TimescaleDB 保留 / 压缩 / 重排任务）、02:55–03:30（系统盘快照、保留任务）、04:10–04:30（每日备份、业务数据清理）；部署前后各查一次实验台 `/api/latest`（或同一 SQL），把结果贴进 PR。
+6. 部署：只从 `main`；避开整点后 10 分钟和下面几个时段（北京时间）：00:15–00:45（TimescaleDB 保留 / 压缩 / 重排任务）、02:55–03:30（系统盘快照、保留任务）、04:10–04:30（每日备份、业务数据清理）——以生产 `timescaledb_information.jobs` 的 `next_start` 和 `systemctl list-timers` 为准，新增定时任务时同步改这里；部署前后各查一次实验台 `/api/latest`（或同一 SQL），把结果贴进 PR。
 
 ### 12.4 跳过的路径（不提意见）
 
