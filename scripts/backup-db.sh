@@ -8,7 +8,9 @@
 #   weekly/<日期>/<时间戳>/   周日那份再传一份，保留 28 天 → 4 份
 #   monthly/<日期>/<时间戳>/  每月 1 号那份再传一份，保留 183 天 → 6 份
 #   每次运行一个时间戳子目录：同一天重跑不覆盖已有的那份（Codex / Opus 第 1 轮）；子目录里有 manifest.txt = 这一份传全了
-#   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容变了才传新的一份（文件名带 sha256 前 12 位），不过期
+#   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容或接收方变了才传新的一份，不过期
+#                   文件名：configd-signing.<私钥 sha256 前 12 位>.r<接收方集合摘要 8 位>.key.age、
+#                   secrets.<路径 + 内容摘要 12 位（不是 tar 字节的 sha256）>.r<8 位>.tar.age
 #
 # 上传不带 AccessKey：桶策略只允许来自服务器所在 VPC 的匿名 PutObject（不能读、不能列、不能删）。桶开了版本控制，
 # 被覆盖的旧版本在 OSS 上再留 7 天（keys/ 留 365 天）——服务器被入侵后可在这段时间内找回；要防更久需 OSS 合规保留（WORM）。
