@@ -11,8 +11,11 @@ umask 077
 DIR=${1:?用法：restore-db.sh <备份目录> <age 私钥文件> [--keep]}
 KEY=${2:?缺 age 私钥文件}
 KEEP=${3:-}
+HERE=$(cd "$(dirname "$0")/.." && pwd)   # 先取仓库根目录再 cd（恢复演练发现：cd 之后相对路径的 $0 找不到 compose.yaml）
+KEY=$(cd "$(dirname "$KEY")" && pwd)/$(basename "$KEY")
 cd "$DIR"
-IMAGE=${RESTORE_IMAGE:-$(sed -n 's/^ *image: *\(timescale\/timescaledb:[^ ]*\).*/\1/p' "$(dirname "$0")/../compose.yaml" | head -1)}
+IMAGE=${RESTORE_IMAGE:-$(sed -n 's/^ *image: *\(timescale\/timescaledb:[^ ]*\).*/\1/p' "$HERE/compose.yaml" | head -1)}
+[ -n "$IMAGE" ] || { echo "从 $HERE/compose.yaml 读不到 timescaledb 镜像（可用 RESTORE_IMAGE= 指定）" >&2; exit 1; }
 C=newco-restore; V=newco-restore-pgdata
 
 [ -f manifest.txt ] || { echo "缺 manifest.txt" >&2; exit 1; }
@@ -52,4 +55,4 @@ select 'hypertables', count(*) from timescaledb_information.hypertables;
 select 'caggs', string_agg(view_name, ',' order by view_name) from timescaledb_information.continuous_aggregates;
 select 'jobs', count(*) from timescaledb_information.jobs;
 SQL
-[ "$KEEP" = --keep ] && echo "已保留临时容器 $C（卷 $V）；用完 docker rm -f $C && docker volume rm $V"
+if [ "$KEEP" = --keep ]; then echo "已保留临时容器 $C（卷 $V）；用完 docker rm -f $C && docker volume rm $V"; fi

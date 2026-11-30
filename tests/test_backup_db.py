@@ -156,3 +156,52 @@ class BackupPlanTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+RESTORE = ROOT / "scripts" / "restore-db.sh"
+RDOCKER = r"""#!/bin/sh
+echo "docker $*" >> "$CALLS"
+cat > /dev/null 2>&1 &
+exit 0
+"""
+
+
+@unittest.skipUnless(shutil.which("sha256sum"), "需要 GNU coreutils（CI ubuntu）")
+class RestoreScriptTest(unittest.TestCase):
+    """scripts/restore-db.sh：从仓库根目录用相对路径调用时也能读到 compose.yaml 里的镜像（恢复演练发现的问题）；sha256 不符就停。"""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="restore-test-"))
+        self.bin = self.tmp / "bin"; self.bin.mkdir()
+        for name, body in (("docker", RDOCKER), ("age", "#!/bin/sh\ncat > /dev/null; exit 0\n")):
+            p = self.bin / name; p.write_text(body); p.chmod(0o755)
+        self.bk = self.tmp / "bk"; self.bk.mkdir()
+        for f in ("globals.sql.age", "newco.dump.age.000"):
+            (self.bk / f).write_bytes(b"x" * 10)
+        import hashlib
+        h = hashlib.sha256(b"x" * 10).hexdigest()
+        (self.bk / "manifest.txt").write_text(
+            f"stamp=1\nserver=16.15 timescaledb 2.31.0\ncounts=a=1\nsha256 {h} globals.sql.age\nsha256 {h} newco.dump.age.000\n")
+        (self.tmp / "key.txt").write_text("AGE-SECRET-KEY-FAKE\n")
+        self.calls = self.tmp / "calls.log"
+        self.env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "CALLS": str(self.calls)}
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_relative_invocation_finds_image(self):
+        r = subprocess.run(["sh", "scripts/restore-db.sh", str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = [ln for ln in self.calls.read_text().splitlines() if ln.startswith("docker run")]
+        self.assertTrue(run, self.calls.read_text())
+        self.assertIn(" timescale/timescaledb:2.31.0-pg16 ", run[0] + " ")
+        self.assertIn("--network none", run[0])
+
+    def test_sha_mismatch_stops_before_docker(self):
+        (self.bk / "newco.dump.age.000").write_bytes(b"tampered")
+        r = subprocess.run(["sh", str(RESTORE), str(self.bk), str(self.tmp / "key.txt")], cwd=ROOT,
+                           env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("sha256 不符", r.stderr)
+        self.assertFalse(self.calls.exists() and "docker run" in self.calls.read_text())
