@@ -122,21 +122,28 @@ done
 # 4. 密钥：configd 签名私钥单独一份；.env + secrets/ + 模拟网关 gw-sim-03 的开通包打包一份。内容变了才传。
 #    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）。已传记录按桶分（换桶会重传，Opus 建议 3）
 KEYTMP="$BACKUP_WORK/.keys"; rm -rf "$KEYTMP"; mkdir -p "$KEYTMP"
+# 接收方（公钥）集合也算进「已传」的键里：加了新接收方要重新加密上传，新私钥才解得开 keys/（Codex 第 2 轮建议 2）
+RH=$(sha256sum < "$BACKUP_AGE_RECIPIENTS" | cut -c1-8)
 if [ -f "$NEWCO_DIR/secrets/configd-signing.key" ]; then
   h=$(sha "$NEWCO_DIR/secrets/configd-signing.key" | cut -c1-12)
-  if ! grep -qx "$BACKUP_BUCKET configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+  if ! grep -qx "$BACKUP_BUCKET r$RH configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
     run_enc "$KEYTMP/k" cat "$NEWCO_DIR/secrets/configd-signing.key"
-    put "$KEYTMP/k" "keys/configd-signing.$h.key.age"; echo "$BACKUP_BUCKET configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.key.age"
+    put "$KEYTMP/k" "keys/configd-signing.$h.r$RH.key.age"; echo "$BACKUP_BUCKET r$RH configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.r$RH.key.age"
   fi
 fi
 SIM03_ETC=${BACKUP_SIM03_ETC:-/opt/newco-sim03/etc}
 set -- "${NEWCO_DIR#/}/.env" "${NEWCO_DIR#/}/secrets"
 [ -d "$SIM03_ETC" ] && set -- "$@" "${SIM03_ETC#/}"
 secrets_tar() { tar -C / -cf - "$@"; }
-h=$(run_hash secrets_tar "$@")
-if ! grep -qx "$BACKUP_BUCKET secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+# 「内容变没变」按文件路径 + 内容算，不按 tar 字节（tar 头带 mtime，deploy.sh 每次 sed -i 改写 .env 都会变）
+secrets_digest() {
+  for p in "$@"; do [ -e "/$p" ] || { echo "缺少 /$p" >&2; return 1; }; done
+  (cd / && find "$@" -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; sha256sum < "$f"; done)
+}
+h=$(run_hash secrets_digest "$@")
+if ! grep -qx "$BACKUP_BUCKET r$RH secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
   run_enc "$KEYTMP/s" secrets_tar "$@"
-  put "$KEYTMP/s" "keys/secrets.$h.tar.age"; echo "$BACKUP_BUCKET secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.tar.age"
+  put "$KEYTMP/s" "keys/secrets.$h.r$RH.tar.age"; echo "$BACKUP_BUCKET r$RH secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.r$RH.tar.age"
 fi
 rm -rf "$KEYTMP"
 

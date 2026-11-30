@@ -33,6 +33,8 @@ exit 0
 AGE = r"""#!/bin/sh
 echo "age $*" >> "$CALLS"
 [ "${FAIL_AGE:-0}" = 1 ] && { cat > /dev/null; exit 5; }
+# 只在分片模式（不带 -o，输出给 split）失败，并且先写出一部分数据：钉住 run_enc_split 里对 age 退出码的检查
+case " $* " in *" -o "*) ;; *) [ "${FAIL_AGE_SPLIT:-0}" = 1 ] && { head -c 3000 | base64; cat > /dev/null; exit 5; } ;; esac
 out=''; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
 if [ -n "$out" ]; then base64 > "$out"; else base64; fi
 """
@@ -202,6 +204,34 @@ class BackupRunTest(unittest.TestCase):
         self.assertEqual(self.run_backup("2026-12-08", BACKUP_BUCKET="bkt2").returncode, 0)
         ups = [ln for ln in self.calls.read_text().splitlines() if ln.startswith("curl http://bkt2.") and "/keys/" in ln]
         self.assertEqual(len(ups), 2, ups)   # configd 私钥 + secrets 包都传到新桶
+
+    def test_age_failure_in_split_mode_after_partial_output(self):
+        # 第 2 轮 Opus 建议 1：age 写出一部分后失败，split 照样成功——必须靠 age 的退出码拦下，不能把截断的 dump 当完整备份传上去
+        r = self.run_backup("2026-12-07", FAIL_AGE_SPLIT="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("age 加密", r.stderr)
+        self.assertEqual(self.objects(), [])
+        self.assertFalse((self.state / "last-success").exists())
+
+    def test_secrets_mtime_only_change_not_reuploaded(self):
+        # 内容不变只改 mtime（deploy.sh 的 sed -i 就是这样）不重传
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        n = len([o for o in self.objects() if o.startswith("keys/")])
+        st = (self.newco / ".env").stat()
+        os.utime(self.newco / ".env", (st.st_atime + 3600, st.st_mtime + 3600))
+        (self.newco / ".env").write_text((self.newco / ".env").read_text())
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/")]), n)
+
+    def test_new_recipient_reuploads_keys(self):
+        # 第 2 轮 Codex 建议 2：加了接收方，keys/ 要用新的接收方集合重新加密上传
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        rcp = Path(self.env["BACKUP_AGE_RECIPIENTS"])
+        rcp.write_text(rcp.read_text() + "age1secondrecipient\n")
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        keys = [o for o in self.objects() if o.startswith("keys/")]
+        self.assertEqual(len([k for k in keys if k.startswith("keys/configd-signing.")]), 2, keys)
+        self.assertEqual(len([k for k in keys if k.startswith("keys/secrets.")]), 2, keys)
 
     def test_other_failures_upload_nothing(self):
         for env in ({"FAIL_AGE": "1"}, {"FAIL_DUMPALL": "1"}):
