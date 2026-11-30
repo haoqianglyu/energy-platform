@@ -257,6 +257,18 @@ sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --ye
 
 数据库集成测试（临时库 newco_test，不碰业务库）：服务器上 `sh scripts/test-db.sh`。
 
+## 数据库备份（prod，2026-11-30 起）
+
+- 每天 04:10（systemd `newco-backup.timer`）跑 `scripts/backup-db.sh`：`pg_dump -Fc` + 角色 → age 公钥加密（明文不落盘）→ 1000 MB 分片 →
+  经 OSS 内网传到 keduyun 账号的桶 `keduyun-newco-backup-hz`（杭州、私有、版本控制）。周日另传 `weekly/`、每月 1 号另传 `monthly/`，
+  生命周期规则按前缀删：日 7 天、周 28 天、月 183 天（7 / 4 / 6 份）。configd 签名私钥、`.env` + `secrets/` 打包加密传 `keys/`，内容变了才传。
+- 服务器上没有 AccessKey：桶策略只允许服务器所在 VPC 匿名 PutObject（读 / 列 / 删都不行），服务器上也只有 age 公钥。
+  age 私钥在开发机钥匙串 `keduyun-backup-age-identity`（离线另存一份）。最近一次成功：服务器 `/var/lib/newco-backup/last-success`、OSS `status/last-success.txt`。
+- 安装（一次）：`sh /opt/newco/deploy/backup/install.sh <age 公钥>`。手动跑：`systemctl start newco-backup`，日志 `journalctl -u newco-backup`。
+- 恢复：从 OSS 下载某天目录的全部文件，`sh scripts/restore-db.sh <目录> <age 私钥文件> [--keep]`——起一个不接网络的临时库，
+  pre_restore / pg_restore / post_restore，打印与清单的核对结果。真灾备时用 `--keep` 保留卷，再接到 compose 的 db 上。
+  2026-11-30 演练：1.2 GB 备份，pg_restore 9 分钟，0 错误；telemetry 2.2 亿行、3 个连续聚合、12 个 job、告警与线上一致；configd 私钥解密后 sha256 一致。
+
 ## 目录结构
 
 ```
