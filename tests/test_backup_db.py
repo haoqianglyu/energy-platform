@@ -217,9 +217,9 @@ class BackupRunTest(unittest.TestCase):
         # 内容不变只改 mtime（deploy.sh 的 sed -i 就是这样）不重传
         self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
         n = len([o for o in self.objects() if o.startswith("keys/")])
+        (self.newco / ".env").write_text((self.newco / ".env").read_text())   # 同内容重写（deploy.sh 的 sed -i 就是这样）
         st = (self.newco / ".env").stat()
-        os.utime(self.newco / ".env", (st.st_atime + 3600, st.st_mtime + 3600))
-        (self.newco / ".env").write_text((self.newco / ".env").read_text())
+        os.utime(self.newco / ".env", (st.st_atime + 3600, st.st_mtime + 3600))   # 写完再挪 mtime，保证整秒也不同
         self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
         self.assertEqual(len([o for o in self.objects() if o.startswith("keys/")]), n)
 

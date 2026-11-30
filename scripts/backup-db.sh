@@ -123,7 +123,7 @@ done
 #    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）。已传记录按桶分（换桶会重传，Opus 建议 3）
 KEYTMP="$BACKUP_WORK/.keys"; rm -rf "$KEYTMP"; mkdir -p "$KEYTMP"
 # 接收方（公钥）集合也算进「已传」的键里：加了新接收方要重新加密上传，新私钥才解得开 keys/（Codex 第 2 轮建议 2）
-RH=$(sha256sum < "$BACKUP_AGE_RECIPIENTS" | cut -c1-8)
+RH=$(grep '^age1' "$BACKUP_AGE_RECIPIENTS" | LC_ALL=C sort -u | sha256sum | cut -c1-8)   # 按接收方集合算（注释 / 空行 / 行序不算）
 if [ -f "$NEWCO_DIR/secrets/configd-signing.key" ]; then
   h=$(sha "$NEWCO_DIR/secrets/configd-signing.key" | cut -c1-12)
   if ! grep -qx "$BACKUP_BUCKET r$RH configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
@@ -138,7 +138,10 @@ secrets_tar() { tar -C / -cf - "$@"; }
 # 「内容变没变」按文件路径 + 内容算，不按 tar 字节（tar 头带 mtime，deploy.sh 每次 sed -i 改写 .env 都会变）
 secrets_digest() {
   for p in "$@"; do [ -e "/$p" ] || { echo "缺少 /$p" >&2; return 1; }; done
-  (cd / && find "$@" -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s ' "$f"; sha256sum < "$f"; done)
+  # 普通文件算内容，符号链接算指向（自审建议：-type f 会漏掉链接）
+  (cd / && find "$@" \( -type f -o -type l \) | LC_ALL=C sort | while IFS= read -r f; do
+    if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"; else printf '%s ' "$f"; sha256sum < "$f"; fi
+  done)
 }
 h=$(run_hash secrets_digest "$@")
 if ! grep -qx "$BACKUP_BUCKET r$RH secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
