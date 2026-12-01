@@ -33,6 +33,8 @@ exit 0
 AGE = r"""#!/bin/sh
 echo "age $*" >> "$CALLS"
 [ "${FAIL_AGE:-0}" = 1 ] && { cat > /dev/null; exit 5; }
+# 只在分片模式（不带 -o，输出给 split）失败，并且先写出一部分数据：钉住 run_enc_split 里对 age 退出码的检查
+case " $* " in *" -o "*) ;; *) [ "${FAIL_AGE_SPLIT:-0}" = 1 ] && { head -c 3000 | base64; cat > /dev/null; exit 5; } ;; esac
 out=''; while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; *) shift ;; esac; done
 if [ -n "$out" ]; then base64 > "$out"; else base64; fi
 """
@@ -203,6 +205,60 @@ class BackupRunTest(unittest.TestCase):
         ups = [ln for ln in self.calls.read_text().splitlines() if ln.startswith("curl http://bkt2.") and "/keys/" in ln]
         self.assertEqual(len(ups), 2, ups)   # configd 私钥 + secrets 包都传到新桶
 
+    def test_age_failure_in_split_mode_after_partial_output(self):
+        # 第 2 轮 Opus 建议 1：age 写出一部分后失败，split 照样成功——必须靠 age 的退出码拦下，不能把截断的 dump 当完整备份传上去
+        r = self.run_backup("2026-12-07", FAIL_AGE_SPLIT="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("age 加密", r.stderr)
+        self.assertEqual(self.objects(), [])
+        self.assertFalse((self.state / "last-success").exists())
+
+    def test_secrets_mtime_only_change_not_reuploaded(self):
+        # 内容不变只改 mtime（deploy.sh 的 sed -i 就是这样）不重传
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        n = len([o for o in self.objects() if o.startswith("keys/")])
+        (self.newco / ".env").write_text((self.newco / ".env").read_text())   # 同内容重写（deploy.sh 的 sed -i 就是这样）
+        st = (self.newco / ".env").stat()
+        os.utime(self.newco / ".env", (st.st_atime + 3600, st.st_mtime + 3600))   # 写完再挪 mtime，保证整秒也不同
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/")]), n)
+
+    def test_new_recipient_reuploads_keys(self):
+        # 第 2 轮 Codex 建议 2：加了接收方，keys/ 要用新的接收方集合重新加密上传
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        rcp = Path(self.env["BACKUP_AGE_RECIPIENTS"])
+        rcp.write_text(rcp.read_text() + "age1secondrecipient\n")
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        keys = [o for o in self.objects() if o.startswith("keys/")]
+        self.assertEqual(len([k for k in keys if k.startswith("keys/configd-signing.")]), 2, keys)
+        self.assertEqual(len([k for k in keys if k.startswith("keys/secrets.")]), 2, keys)
+
+    def test_recipient_order_dup_comment_not_reuploaded(self):
+        # Codex 第 1 轮（#69）必修 1：接收方只换行序 / 重复 / 加注释空行不重传；集合变了（少一个）才重传
+        rcp = Path(self.env["BACKUP_AGE_RECIPIENTS"])
+        rcp.write_text("age1aaa\nage1bbb\n")
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        n = len([o for o in self.objects() if o.startswith("keys/")])
+        rcp.write_text("# 备注\n\nage1bbb\nage1aaa\nage1bbb\n")
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/")]), n)
+        rcp.write_text("age1aaa\n")
+        self.assertEqual(self.run_backup("2026-12-09").returncode, 0)
+        self.assertEqual(len([o for o in self.objects() if o.startswith("keys/")]), n + 2)
+
+    def test_secrets_symlink_retarget_reuploads(self):
+        # Codex 第 1 轮（#69）必修 1：secrets/ 里的符号链接改指向（目标文件都不变）要重传 secrets 包，configd 私钥不重传
+        sd = self.newco / "secrets"
+        (sd / "a.pem").write_text("A\n"); (sd / "b.pem").write_text("B\n")
+        (sd / "current.pem").symlink_to("a.pem")
+        self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
+        before = [o for o in self.objects() if o.startswith("keys/")]
+        (sd / "current.pem").unlink(); (sd / "current.pem").symlink_to("b.pem")
+        self.assertEqual(self.run_backup("2026-12-08").returncode, 0)
+        new = sorted(set(o for o in self.objects() if o.startswith("keys/")) - set(before))
+        self.assertEqual(len(new), 1, new)
+        self.assertTrue(new[0].startswith("keys/secrets."), new)
+
     def test_other_failures_upload_nothing(self):
         for env in ({"FAIL_AGE": "1"}, {"FAIL_DUMPALL": "1"}):
             r = self.run_backup("2026-12-07", **env)
@@ -218,6 +274,57 @@ class BackupRunTest(unittest.TestCase):
     def test_dump_runs_niced_inside_container(self):
         self.assertEqual(self.run_backup("2026-12-07").returncode, 0)
         self.assertIn("exec -T db nice -n 10 pg_dump", self.calls.read_text())
+
+
+INSTALL = ROOT / "deploy" / "backup" / "install.sh"
+
+
+class InstallScriptTest(unittest.TestCase):
+    """deploy/backup/install.sh：接收方文件的追加（Codex 第 1 轮（#69）必修 1）。BACKUP_INSTALL_ROOT 指到临时目录，假 age / systemctl。"""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="backup-install-"))
+        self.bin = self.root / "bin"; self.bin.mkdir()
+        for name in ("age", "systemctl", "apt-get"):
+            p = self.bin / name; p.write_text(f'#!/bin/sh\necho "{name} $*" >> "{self.root}/calls.log"\n'); p.chmod(0o755)
+        (self.root / "etc" / "systemd" / "system").mkdir(parents=True)
+        self.rcp = self.root / "etc" / "newco-backup" / "age-recipients.txt"
+
+    def tearDown(self):
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def install(self, pub):
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "BACKUP_INSTALL_ROOT": str(self.root)}
+        r = subprocess.run(["sh", str(INSTALL), pub], env=env, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_fresh_install(self):
+        self.install("age1new")
+        self.assertEqual(self.rcp.read_text(), "age1new\n")
+        self.assertIn("BACKUP_BUCKET=keduyun-newco-backup-hz", (self.root / "etc" / "newco-backup.env").read_text())
+        self.assertTrue((self.root / "etc" / "systemd" / "system" / "newco-backup.timer").exists())
+        self.assertNotIn("apt-get", (self.root / "calls.log").read_text())   # 有 age 就不装
+
+    def test_append_without_trailing_newline_and_idempotent(self):
+        self.rcp.parent.mkdir(parents=True)
+        self.rcp.write_text("age1old")   # 手工编辑，末尾没换行
+        self.install("age1new")
+        self.assertEqual(self.rcp.read_text(), "age1old\nage1new\n")
+        self.install("age1new")   # 同一个公钥再装一次不重复
+        self.install("age1old")
+        self.assertEqual(self.rcp.read_text(), "age1old\nage1new\n")
+
+    def test_existing_env_not_overwritten(self):
+        env = self.root / "etc" / "newco-backup.env"; env.parent.mkdir(parents=True, exist_ok=True)
+        env.write_text("BACKUP_BUCKET=custom\n")
+        self.install("age1new")
+        self.assertEqual(env.read_text(), "BACKUP_BUCKET=custom\n")
+
+    def test_rejects_non_age_key(self):
+        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "BACKUP_INSTALL_ROOT": str(self.root)}
+        r = subprocess.run(["sh", str(INSTALL), "AGE-SECRET-KEY-1XXX"], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 2)
+        self.assertFalse(self.rcp.exists())
 
 
 class BackupPlanTest(unittest.TestCase):

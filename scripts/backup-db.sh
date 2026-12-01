@@ -8,7 +8,9 @@
 #   weekly/<日期>/<时间戳>/   周日那份再传一份，保留 28 天 → 4 份
 #   monthly/<日期>/<时间戳>/  每月 1 号那份再传一份，保留 183 天 → 6 份
 #   每次运行一个时间戳子目录：同一天重跑不覆盖已有的那份（Codex / Opus 第 1 轮）；子目录里有 manifest.txt = 这一份传全了
-#   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容变了才传新的一份（文件名带 sha256 前 12 位），不过期
+#   keys/           configd 签名私钥、.env + secrets/ 打包（都 age 加密），内容或接收方变了才传新的一份，不过期
+#                   文件名：configd-signing.<私钥 sha256 前 12 位>.r<接收方集合摘要 8 位>.key.age、
+#                   secrets.<路径 + 内容摘要 12 位（不是 tar 字节的 sha256）>.r<8 位>.tar.age
 #
 # 上传不带 AccessKey：桶策略只允许来自服务器所在 VPC 的匿名 PutObject（不能读、不能列、不能删）。桶开了版本控制，
 # 被覆盖的旧版本在 OSS 上再留 7 天（keys/ 留 365 天）——服务器被入侵后可在这段时间内找回；要防更久需 OSS 合规保留（WORM）。
@@ -122,21 +124,31 @@ done
 # 4. 密钥：configd 签名私钥单独一份；.env + secrets/ + 模拟网关 gw-sim-03 的开通包打包一份。内容变了才传。
 #    都是从原文件 / tar 管道直接加密，不落明文副本（自审必须修 1）。已传记录按桶分（换桶会重传，Opus 建议 3）
 KEYTMP="$BACKUP_WORK/.keys"; rm -rf "$KEYTMP"; mkdir -p "$KEYTMP"
+# 接收方（公钥）集合也算进「已传」的键里：加了新接收方要重新加密上传，新私钥才解得开 keys/（Codex 第 2 轮建议 2）
+RH=$(grep '^age1' "$BACKUP_AGE_RECIPIENTS" | LC_ALL=C sort -u | sha256sum | cut -c1-8)   # 按接收方集合算（注释 / 空行 / 行序不算）
 if [ -f "$NEWCO_DIR/secrets/configd-signing.key" ]; then
   h=$(sha "$NEWCO_DIR/secrets/configd-signing.key" | cut -c1-12)
-  if ! grep -qx "$BACKUP_BUCKET configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+  if ! grep -qx "$BACKUP_BUCKET r$RH configd-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
     run_enc "$KEYTMP/k" cat "$NEWCO_DIR/secrets/configd-signing.key"
-    put "$KEYTMP/k" "keys/configd-signing.$h.key.age"; echo "$BACKUP_BUCKET configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.key.age"
+    put "$KEYTMP/k" "keys/configd-signing.$h.r$RH.key.age"; echo "$BACKUP_BUCKET r$RH configd-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/configd-signing.$h.r$RH.key.age"
   fi
 fi
 SIM03_ETC=${BACKUP_SIM03_ETC:-/opt/newco-sim03/etc}
 set -- "${NEWCO_DIR#/}/.env" "${NEWCO_DIR#/}/secrets"
 [ -d "$SIM03_ETC" ] && set -- "$@" "${SIM03_ETC#/}"
 secrets_tar() { tar -C / -cf - "$@"; }
-h=$(run_hash secrets_tar "$@")
-if ! grep -qx "$BACKUP_BUCKET secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
+# 「内容变没变」按文件路径 + 内容算，不按 tar 字节（tar 头带 mtime，deploy.sh 每次 sed -i 改写 .env 都会变）
+secrets_digest() {
+  for p in "$@"; do [ -e "/$p" ] || { echo "缺少 /$p" >&2; return 1; }; done
+  # 普通文件算内容，符号链接算指向（自审建议：-type f 会漏掉链接）
+  (cd / && find "$@" \( -type f -o -type l \) | LC_ALL=C sort | while IFS= read -r f; do
+    if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"; else printf '%s ' "$f"; sha256sum < "$f"; fi
+  done)
+}
+h=$(run_hash secrets_digest "$@")
+if ! grep -qx "$BACKUP_BUCKET r$RH secrets-$h" "$STATE_DIR/keys-uploaded" 2>/dev/null; then
   run_enc "$KEYTMP/s" secrets_tar "$@"
-  put "$KEYTMP/s" "keys/secrets.$h.tar.age"; echo "$BACKUP_BUCKET secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.tar.age"
+  put "$KEYTMP/s" "keys/secrets.$h.r$RH.tar.age"; echo "$BACKUP_BUCKET r$RH secrets-$h" >> "$STATE_DIR/keys-uploaded"; echo "已上传 keys/secrets.$h.r$RH.tar.age"
 fi
 rm -rf "$KEYTMP"
 
