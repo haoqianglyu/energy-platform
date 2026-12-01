@@ -218,7 +218,7 @@ LLM 评审最常见的两个毛病：把小事当大事提；凭函数名或想�
 
 ## 12. 项目专项（刻度云 energy-platform）
 
-FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ MQTT（mosquitto）+ 网关程序（树莓派，`newco/gateway.py` 等）+ Vue 看板和管理平台（`web/`）。生产只有一台：杭州 newco-cn（https://iot.cosyhome.com.cn），没有预发环境。实验台 `st-lab-01` 从 2026-11-22 起是真实设备数据；其余站（`st-demo-01/02/03`、`st-chiller-01`）是模拟站。计划和分段规矩见 energy-docs 仓库 `docs/platform-plan/设备与告警管理计划.md` §7.2。
+FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ MQTT（mosquitto）+ 网关程序（树莓派，`newco/gateway.py` 等）+ Vue 看板和管理平台（`web/`）。生产只有一台：keduyun-prod（阿里云 ECS 杭州，47.114.96.183，keduyun 账号；https://iot.cosyhome.com.cn、https://controliot.cosyhome.com.cn；`sh scripts/deploy.sh` 缺省目标 `prod`），没有预发环境。旧机 newco-cn（121.196.41.234）2026-11-30 已退役：写入服务停了，只留作回退，2026-12-13 到期；`deploy.sh` 拒绝部署到它。实验台 `st-lab-01` 从 2026-11-22 起是真实设备数据；其余站（`st-demo-01/02/03`、`st-chiller-01`）是模拟站。计划和分段规矩见 energy-docs 仓库 `docs/platform-plan/设备与告警管理计划.md` §7.2。
 
 ### 12.1 必须修类别（拦合并只限这 7 类）
 
@@ -249,7 +249,7 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 3. 新功能默认关（环境变量开关或菜单能力未开），关着时行为与上线前逐条相同。
 4. 新接口：权限按接口的权限模型选：管理平台按能力表的用 `P.require_admin_scope(功能, write)`，只给平台管理员的用 `require_platform_admin()`，看板接口用站点可见范围；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
 5. 库测试由 CI 的 `python-tests` 跑（有临时库），不许静默跳过。
-6. 部署：只从 `main`；避开整点后 10 分钟和 03:00 的数据库维护；部署前后各查一次实验台 `/api/latest`（或同一 SQL），把结果贴进 PR。
+6. 部署：只从 `main`；避开整点后 10 分钟和下面几个时段（北京时间）：00:15–00:45（TimescaleDB 保留 / 压缩 / 重排任务）、02:55–03:30（系统盘快照、保留任务）、04:10–04:30（每日备份、业务数据清理）——以生产 `timescaledb_information.jobs` 的 `next_start` 和 `systemctl list-timers` 为准，新增定时任务时同步改这里；部署前后各查一次实验台 `/api/latest`（或同一 SQL），把结果贴进 PR。
 
 ### 12.4 跳过的路径（不提意见）
 
