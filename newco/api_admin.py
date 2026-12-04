@@ -51,6 +51,7 @@ from datetime import date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from .apidoc import T, perm
+from .diag_task import NEVER_REPORTED_SQL
 from .errors import ApiError
 from fastapi.responses import JSONResponse, Response
 from psycopg import errors as pg_errors
@@ -1770,8 +1771,7 @@ def devices_list(request: Request,
     return res
 
 
-# 网关登记后从未上报过数据 = 接入中，不算离线；和告警（diag_task.alarm_snapshot）共用一条口径
-from .diag_task import NEVER_REPORTED_SQL  # noqa: E402
+# 网关登记后从未上报过数据 = 接入中，不算离线：NEVER_REPORTED_SQL 和告警（diag_task.alarm_snapshot）共用
 
 
 def _gateway_rows(c, cond: list, args: list) -> list[dict]:

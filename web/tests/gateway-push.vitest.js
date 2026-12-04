@@ -256,6 +256,7 @@ describe('GatewayPanel 数据口径', async () => {
       expect(body().textContent).toContain(badge)
       expect(body().textContent).not.toContain('在线状态')
       if (st === 'pending') expect(body().textContent).not.toContain('离线')
+      if (st === 'offline') expect(body().textContent).toContain('30 天内无上报')   // 批次只留 30 天：离线的不说「从未上报」
       w.unmount()
     })
   }
