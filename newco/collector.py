@@ -8,6 +8,11 @@
     核心等到本拍截止（0.8 × 周期），只把**本拍新完成**的读数打成一个 sample（同一拍的功率类测点共用一个采样时刻）。
     超时 / 迟到的结果直接丢弃并计数，不补旧值；总线线程还在忙时本拍跳过它（记一次超时）。
   - 从站连续失败 3 次 → 降频到 30 s 一次（方案 v2 §3.1），恢复后回到原周期。
+  - 总线时间预算（12-04）：每拍总线线程只能用到核心收结果的截止（拍起点 + 0.8 × 周期，再留 BUDGET_MARGIN_S）。
+    先把本拍到期的 poll 各读一遍；可重试的失败（超时 / 无回应 / 坏帧，驱动判定）再用剩下的时间重发，最多 retries 次
+    （总线配置，缺省 0 = 不重试），每次重发前静默 retry_gap_s；每次请求的应答超时不超过剩余预算。
+    剩余时间连一次请求都不够：首读跳过（不出读数，下一拍优先补读，stats.budget_skip），重发放弃（按失败记 BAD_COMM，
+    stats.retry_no_budget）。这样一拍不会拖过截止，不再出现「整拍迟到作废 + 下一拍总线忙跳过」。
   - 推送型读数（LoRa 上行）每条自成一个 sample、占一个 seq，时间 = UG65 接收时间（time_source = ns）；
     同一条上行只会发一次（驱动按 (DevEUI, fCnt) 去重），不会把旧值当新观测重复写入。
   - seq 只由核心线程分配（SeqState 不跨线程）；一条消息 = 一个批次 = 一个 sample，生成后不再改。
@@ -99,6 +104,8 @@ def iso_ms(ts_ns: int) -> str:
 FAIL_BACKOFF_N = 3        # 从站连续失败 N 次后降频
 BACKOFF_S = 30
 QUEUE_MAX = 2000          # 总线线程 / 推送驱动 → 核心的队列上限；满了丢最旧并计数
+COLLECT_FRAC = 0.8        # 核心等本拍结果到 拍起点 + 0.8 × 周期
+BUDGET_MARGIN_S = 0.05    # 总线线程的截止比核心早这么多：留给结果入队 / 核心收取
 
 
 def put_drop_oldest(q: queue.Queue, item, stats: dict) -> None:
@@ -132,27 +139,39 @@ def bad_readings(dev, pl, q: str) -> list[Reading]:
     return [Reading(dev.id, p.key, None, q, p.unit) for p in pts]
 
 
+def poll_key(dev, pl) -> tuple:
+    return (dev.id, None) if pl is None else (dev.id, pl.fc, pl.start, pl.count)
+
+
+def _bump(stats: dict, k: str, n: int = 1) -> None:
+    stats[k] = stats.get(k, 0) + n
+
+
 class BusWorker(threading.Thread):
     """一条轮询总线：同一时刻只发一个请求。driver 为 None = 配置错，到期的测点报 BAD_CONFIG。"""
 
     def __init__(self, bus_id: str, driver: PollDriver | None, devices: list, out: queue.Queue, base_s: float,
-                 stats: dict, config_error: str = ""):
+                 stats: dict, config_error: str = "", clock=time.monotonic, sleep=time.sleep):
         super().__init__(name=f"bus-{bus_id}", daemon=True)
         self.bus_id, self.driver, self.devices, self.out, self.base_s = bus_id, driver, devices, out, base_s
         self.stats, self.config_error = stats, config_error
+        self.clock, self.sleep = clock, sleep
         self.ev = threading.Event()
         self.job: int | None = None
+        self.deadline: float | None = None
         self.busy = False
         self.fails: dict[str, int] = {}
+        self.carry: list = []          # 上一拍因预算不够没读的 (设备, poll)，本拍优先读
         self.down = False
         self.stop = False
         self.lock = threading.Lock()   # 云端配置试读时持有（同一总线同一时刻只一个请求）
 
-    def trigger(self, tick: int) -> bool:
+    def trigger(self, tick: int, deadline: float | None = None) -> bool:
+        """deadline：本拍总线线程最晚什么时候交结果（self.clock 时基，即 time.monotonic）；None = 不限时（不按预算跳过）。"""
         if self.busy:
             self.stats["bus_timeout"] = self.stats.get("bus_timeout", 0) + 1
             return False
-        self.busy, self.job = True, tick
+        self.busy, self.job, self.deadline = True, tick, deadline
         self.ev.set()
         return True
 
@@ -162,35 +181,83 @@ class BusWorker(threading.Thread):
             self.ev.clear()
             if self.stop:
                 break
-            tick = self.job
+            tick, deadline = self.job, self.deadline
             try:
                 with self.lock:
-                    out = self.poll_once(tick)
+                    out = self.poll_once(tick, deadline)
             except Exception:  # noqa: BLE001  总线线程不能死
                 log.exception("bus %s poll failed", self.bus_id)
                 out = []
             self.busy = False
             put_drop_oldest(self.out, (tick, self.bus_id, out), self.stats)
 
-    def poll_once(self, tick: int) -> list[Reading]:
+    def _left(self, deadline: float | None) -> float | None:
+        return None if deadline is None else deadline - self.clock()
+
+    def _ok(self, dev) -> None:
+        if self.fails.get(dev.id, 0) >= FAIL_BACKOFF_N:
+            log.info("bus %s: %s back", self.bus_id, dev.id)
+        self.fails[dev.id] = 0
+
+    def _fail(self, dev, pl, e, tries: int) -> list[Reading]:
+        n = self.fails[dev.id] = self.fails.get(dev.id, 0) + 1
+        if n == 1 or n == FAIL_BACKOFF_N:
+            log.warning("bus %s: %s read failed (%d): %s%s%s", self.bus_id, dev.id, n, e,
+                        f" [{tries} tries]" if tries > 1 else "", f" → backoff {BACKOFF_S}s" if n == FAIL_BACKOFF_N else "")
+        return bad_readings(dev, pl, BAD_COMM)
+
+    def poll_once(self, tick: int, deadline: float | None = None) -> list[Reading]:
         out: list[Reading] = []
-        failed = 0
-        for dev, pl in due_polls(self.devices, tick, self.base_s, self.fails):
-            if self.driver is None:
-                out += bad_readings(dev, pl, BAD_CONFIG)
+        due = due_polls(self.devices, tick, self.base_s, self.fails)
+        if self.carry:   # 上一拍预算不够没读的排最前（本拍本来就到期的不重复读）
+            keys = {poll_key(d, p) for d, p in due}
+            due = [x for x in self.carry if poll_key(*x) not in keys] + due
+            self.carry = []
+        drv = self.driver
+        if drv is None:
+            return [r for dev, pl in due for r in bad_readings(dev, pl, BAD_CONFIG)]
+        retry: list = []   # [设备, poll, 最后一次的错误, 已发次数]
+        for dev, pl in due:   # 第一遍：每个到期的 poll 各读一次
+            left = self._left(deadline)
+            if left is not None and left < drv.min_attempt_s(pl):
+                self.carry.append((dev, pl))
+                _bump(self.stats, "budget_skip")
                 continue
             try:
-                out += self.driver.read(dev, pl)
-                if self.fails.get(dev.id, 0) >= FAIL_BACKOFF_N:
-                    log.info("bus %s: %s back", self.bus_id, dev.id)
-                self.fails[dev.id] = 0
+                out += drv.read(dev, pl, timeout_s=left)
+                self._ok(dev)
             except DriverError as e:
-                n = self.fails[dev.id] = self.fails.get(dev.id, 0) + 1
-                failed += 1
-                if n == 1 or n == FAIL_BACKOFF_N:
-                    log.warning("bus %s: %s read failed (%d): %s%s", self.bus_id, dev.id, n, e,
-                                f" → backoff {BACKOFF_S}s" if n == FAIL_BACKOFF_N else "")
-                out += bad_readings(dev, pl, BAD_COMM)
+                if e.retryable and drv.retries > 0:
+                    retry.append([dev, pl, e, 1])
+                else:
+                    out += self._fail(dev, pl, e, 1)
+        for _ in range(drv.retries):   # 之后每一轮：把还失败着的各重发一次，直到成功 / 次数用完 / 预算用完
+            if not retry:
+                break
+            nxt = []
+            for item in retry:
+                dev, pl, e, tries = item
+                left = self._left(deadline)
+                if left is not None and left < drv.retry_gap_s + drv.min_attempt_s(pl):
+                    _bump(self.stats, "retry_no_budget")
+                    out += self._fail(dev, pl, e, tries)
+                    continue
+                self.sleep(drv.retry_gap_s)   # 帧间静默：让从站 / 转换器把上一帧的残余收完
+                _bump(self.stats, "retry")
+                try:
+                    out += drv.read(dev, pl, timeout_s=self._left(deadline))
+                    self._ok(dev)
+                    _bump(self.stats, "retry_ok")
+                except DriverError as e2:
+                    item[2], item[3] = e2, tries + 1
+                    if e2.retryable:
+                        nxt.append(item)
+                    else:
+                        out += self._fail(dev, pl, e2, tries + 1)
+            retry = nxt
+        for dev, pl, e, tries in retry:   # 重试次数用完
+            _bump(self.stats, "retry_exhausted")
+            out += self._fail(dev, pl, e, tries)
         return out
 
 
@@ -265,8 +332,9 @@ def poll_loop(core, workers: list, results: queue.Queue, push_q: queue.Queue, pu
                 tick = int(next_t // interval)
             continue
         ts_ns, mono_ns = time.time_ns(), time.monotonic_ns()
-        waiting = {w.bus_id for w in workers if w.trigger(tick)}
-        deadline = next_t + 0.8 * interval
+        deadline = next_t + COLLECT_FRAC * interval
+        bus_deadline = time.monotonic() + (deadline - time.time()) - BUDGET_MARGIN_S   # 换成单调时钟：总线线程按它算预算
+        waiting = {w.bus_id for w in workers if w.trigger(tick, bus_deadline)}
         pts: list[Reading] = []
         while waiting:
             try:

@@ -140,7 +140,8 @@ BUS = {"id": _str(64, ID_RE), "driver": _enum(*DRIVER_LINKS), "transport": _enum
        "link": _enum("serial", "tcp", "sim", "miio"), "host": _str(253), "port": _port,
        "baudrate": _int(300, 921600), "bytesize": _int(5, 8), "parity": _enum("N", "E", "O"),
        "stopbits": _int(1, 2), "timeout_s": _num(0.05, 30), "username": _str(64), "password_env": _str(64, ENV_RE),
-       "client_id": _str(64), "topic": _str(200)}
+       "client_id": _str(64), "topic": _str(200),
+       "retries": _int(0, 5)}   # 与 drivers.MAX_RETRIES 一致（测试核对）；只有 Modbus 总线认
 DEVICE = {"id": _str(64, ID_RE), "bus": _str(64, ID_RE), "template": _str(128), "unit_id": _int(0, 247),
           "dev_eui": _str(16, re.compile(r"^[0-9A-Fa-f]{16}$")), "host": _str(253), "port": _int(1, 65535),
           "token_env": _str(64, ENV_RE), "byte_order": _bo,
@@ -179,6 +180,8 @@ def _bus_errs(b: dict) -> list[str]:
         out.append(f"总线 {b.get('id')}：port 必须是端口号")
     if not serial and drv != "lorawan_ug65" and not b.get("host") and b.get("link") != "miio":
         out.append(f"总线 {b.get('id')}：缺 host")
+    if "retries" in b and drv not in TRANSPORT_DRIVERS["modbus"]:
+        out.append(f"总线 {b.get('id')}：retries 只对 Modbus 总线有效")
     return out
 
 
