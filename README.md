@@ -269,6 +269,18 @@ sh scripts/sim-history.sh purge st-lab-01 --before <切换时刻 ISO+08:00> --ye
   pre_restore / pg_restore / post_restore，核对恢复出来的数不少于清单（不满足非零退出）。已有上次 `--keep` 留下的恢复库时拒绝运行。真灾备时用 `--keep` 保留卷，再接到 compose 的 db 上。
   2026-11-30 演练：1.2 GB 备份，pg_restore 9 分钟，0 错误；telemetry 2.2 亿行、3 个连续聚合、12 个 job、告警与线上一致；configd 私钥解密后 sha256 一致。
 
+## 演示站（2026-12-05 老板会现场演示）
+
+现场从零演示「报备 → 新型号 → 登记网关 / 开通包 → 虚拟网关上线 → 配设备下发 → 告警 → 日报」用。全部是模拟设备，不碰实验台和各模拟站。
+
+- `newco/sim_demo.py` + `config/site-demo.yaml`：演示站模拟器（37 kW 定频空压机启停循环、DTSU666 电表、8CH 压力、汇川 MD520 变频冷却水泵跟随空压机），
+  Modbus TCP；寄存器按型号库点表编码（水泵点表 `config/demo/pump-md520.json` 就是现场粘贴进型号库的那一份）。
+  故障场景：`python -m newco.sim_demo fault pressure_low | idle | clear | show`。
+- `deploy/demo/compose.yaml`：独立 compose 项目（服务器 `/opt/newco-demo`，和 `/opt/newco-sim03` 同一做法），不属于生产 compose、deploy.sh 不碰它。
+  虚拟网关 = 真网关程序 `newco.gateway`（cloud 模式），配置和凭据来自平台下载的开通包；live = 现场演示站，b = 备用站「演示工厂 B」。
+- 标准测点 key 新增 `p_inlet`（进口压力，MPa），水泵点表用。
+- 演示步骤、账号、触发工具和重置脚本不在本仓库（演示资料目录 demo-1205）。
+
 ## 目录结构
 
 ```

@@ -1,0 +1,31 @@
+# 演示站模拟器（newco/sim_demo.py，compose 服务 demo-sim / demo-sim-b，profile demo）：2026-12-05 老板会现场演示用。
+# 不是平台的站点配置：演示站的总线 / 设备由平台「项目设备配置」建、下发给虚拟网关 demo-gw（跑真网关程序 newco.gateway）。
+# 这里只定模拟器对外的从站地址（= 现场建设备时填的地址）和物理参数。
+pointmap: pointmap.yaml
+devices:   # 从站地址：电表 1、8CH 压力 2、冷却水泵 3（演示手册 README 里的「设备清单」与此一致）
+  - { id: meter-c1, unit_id: 1, role: meter,    template: dtsu666 }
+  - { id: ai8-01,   unit_id: 2, role: pressure, template: ai8ch_pressure }
+  - { id: pump-1,   unit_id: 3, role: pump,     template_file: demo/pump-md520.json }
+simulator:
+  listen_port: 502
+  seed: 1205
+  step_s: 0.5
+  timezone: Asia/Shanghai
+  warmup_s: 300
+  tank_volume_m3: 2.0
+  p_init_mpa: 0.66
+  compressors:   # 37 kW 定频：加载 0.62 / 卸载 0.72 MPa；卸载 90 s 不回落就停机 → 启停循环
+    - { id: c1, meter: meter-c1, rated_kw: 37, fad_m3min: 6.2, load_mpa: 0.62, unload_mpa: 0.72, unload_ratio: 0.32, idle_stop_s: 90 }
+  demand:
+    base_m3min: 4.0
+    amp_m3min: 1.8
+    period_s: 600
+    noise_m3min: 0.3
+    burst_prob_per_s: 0.002
+    burst_m3min: 2.0
+    burst_s: 45
+    night: { start: "00:00", end: "06:00", ramp_min: 15, base_m3min: 0.3, noise_m3min: 0.05 }
+  leak_m3min_at_0_7: 0.5
+  outlet_drop_mpa: 0.03
+  fault_drop_mpa: 0.25
+  pump: { rated_kw: 7.5, f_load_hz: 48, f_unload_hz: 35, ramp_hz_s: 2.0, overrun_s: 30, p_inlet_mpa: 0.08, head_mpa_at_50hz: 0.30 }
