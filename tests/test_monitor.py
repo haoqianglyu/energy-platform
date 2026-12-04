@@ -26,6 +26,29 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(self.q(status="pending"), "pending")
         self.assertEqual(self.q(age_s=None, good_age_s=None), "offline")
 
+    def test_bad_comm_grace_three_cycles(self):
+        """偶发 BAD_COMM（实验台电表丢帧）：之前 3 个周期内有过有效值 → 不判通讯失败；连续失败超过 3 个周期 → 判。"""
+        def cl(**kw):
+            base = dict(status="active", quality="BAD_COMM", expected_interval_s=1, gateway_online=True)
+            base.update(kw)
+            return M.classify(**base)
+        self.assertEqual(cl(age_s=0.5, good_age_s=1.5)["q"], "ok")          # 上一拍还是好的
+        self.assertEqual(cl(age_s=0.5, good_age_s=3.5)["q"], "ok")          # 正好 3 个周期
+        r = cl(age_s=0.5, good_age_s=4.6)                                    # 连续失败 > 3 个周期
+        self.assertEqual((r["q"], r["reason"]), ("offline", "通讯失败"))
+        self.assertEqual(cl(age_s=5, good_age_s=7)["q"], "ok")              # 入库 / 刷新延迟不影响：按两条的时间差算
+        self.assertEqual(cl(age_s=1, good_age_s=None)["q"], "offline")      # 从没有过有效值
+        # 60 s 周期的电能：3 个周期 = 180 s
+        self.assertEqual(cl(age_s=1, good_age_s=150, expected_interval_s=60)["q"], "ok")
+        self.assertEqual(cl(age_s=1, good_age_s=200, expected_interval_s=60)["q"], "offline")
+        self.assertEqual(cl(age_s=0.5, good_age_s=1.5, expected_interval_s=None)["q"], "ok")   # 没配周期按 1 s
+        # 容错期内照常判超时：有效值本身已经旧了
+        self.assertEqual(cl(age_s=14, good_age_s=16)["q"], "stale")
+        # 只对 BAD_COMM：传感器断线 / 超量程 / 配置错照旧立即显示
+        for q in ("BAD_OPEN", "BAD_OVER", "BAD_CONFIG", "BAD"):
+            self.assertEqual(cl(quality=q, age_s=0.5, good_age_s=1.5)["q"], "offline", q)
+        self.assertEqual(cl(gateway_online=False, age_s=0.5, good_age_s=1.5)["q"], "offline")   # 网关离线优先
+
     def test_limits(self):
         cfg = {"defaults": {"u": {"low": 198, "high": 242}}, "derived": {"pressure_high_margin_mpa": 0.05, "power_high_ratio": 1.15},
                "stations": {"st-x": {"meter-1:u": None}}}

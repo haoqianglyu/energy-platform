@@ -6,6 +6,8 @@
 - stale    超时：超过 max(15 s, 3 × 预期周期) 没有新值（和孪生 / 总览的离线判定同一阈值）
 - offline  断线：网关离线；或超过 max(60 s, 3 × 预期周期) 没有有效值（= 告警「测点无数据」阈值）；
            或最新读数质量码为 BAD_OPEN（4–20 mA 断线）/ BAD_OVER（超量程）/ BAD_COMM 等通讯失败
+           （BAD_COMM 容错：最新的 BAD_COMM 之前 3 个预期周期内还有过有效值，按偶发丢帧处理，不判「通讯失败」，
+           照常按最近有效值的新旧判 ok / stale；连续失败超过 3 个周期才判。只影响显示，不改数据和告警）
 - pending  未接入：测点已建好，网关还没上报过
 越限（over = high / low）不是数据质量，是工况：只对 ok / stale 的有效值判，单独计数。
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 from .device_types import KEYS, stale_s
 
 STALE_MIN_S = 15
+BAD_COMM_GRACE_CYCLES = 3   # 最新一条 BAD_COMM 往前这么多个预期周期内有过有效值：不判「通讯失败」
 QUALITY_NAME = {"ok": "正常", "stale": "超时", "offline": "断线", "pending": "未接入"}
 
 # 测点显示名（point.name 为空时用）：DTSU666 三相表的各相量等
@@ -51,13 +54,21 @@ def classify(*, status: str, quality: str | None, age_s: float | None, good_age_
     off_s = stale_s(expected_interval_s)   # max(60, 3×周期)：和告警「测点无数据」同一阈值
     if gateway_online is False:
         return {"q": "offline", "reason": "网关离线"}
-    if quality in BAD_OFFLINE and age_s is not None and age_s <= off_s:
+    if quality in BAD_OFFLINE and age_s is not None and age_s <= off_s and not _comm_blip(quality, age_s, good_age_s, expected_interval_s):
         return {"q": "offline", "reason": BAD_OFFLINE[quality]}
     if good_age_s is None or good_age_s > off_s:
         return {"q": "offline", "reason": "设备无应答" if age_s is None or age_s > off_s else BAD_OFFLINE.get(quality, "读数无效")}
     if good_age_s > stale_after_s(expected_interval_s):
         return {"q": "stale", "reason": f"未更新 {fmt_age(good_age_s)}"}
     return {"q": "ok", "reason": ""}
+
+
+def _comm_blip(quality: str | None, age_s: float, good_age_s: float | None, expected_interval_s: float | None) -> bool:
+    """偶发通讯失败：最新一条是 BAD_COMM，且它之前 3 个预期周期内有过有效值（两条的时间差 = good_age_s - age_s，
+    和页面多久刷新、入库延迟无关）。只对 BAD_COMM：BAD_OPEN / BAD_OVER 是传感器真实状态、BAD_CONFIG 是配置错，照旧立即显示。"""
+    if quality != "BAD_COMM" or good_age_s is None:
+        return False
+    return good_age_s - age_s <= BAD_COMM_GRACE_CYCLES * float(expected_interval_s or 1)
 
 
 def fmt_age(s: float) -> str:
