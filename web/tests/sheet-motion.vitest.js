@@ -41,13 +41,26 @@ test('Dialog 内容层和遮罩没有 CSS 过渡 / 动画类', async () => {
 const SRC = resolve(process.cwd(), 'src') + '/'   // vitest 从 web/ 跑（happy-dom 下 import.meta.url 不是文件路径）
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]))
 const MOTION_TAGS = ['SheetContent', 'SheetOverlay', 'DialogContent', 'DialogScrollContent', 'DialogOverlay', 'CollapsibleContent', 'TabsContent', 'TooltipContent']
+// 取标签文本：从 <Tag 到引号外的第一个 >（class 里的 [&>button] 不截断）
+function tagText(s, i) {
+  let q = null
+  for (let j = i; j < s.length; j++) { const c = s[j]; if (q) { if (c === q) q = null } else if (c === '"' || c === "'" || c === '`') q = c; else if (c === '>') return s.slice(i, j) }
+  return s.slice(i)
+}
+// 包装层自己（ui/sheet、ui/dialog 等）由上面的挂载用例管；ui/ 下其它调用方（如 ui/sidebar）也要扫
+const WRAPPERS = ['/components/ui/sheet/', '/components/ui/dialog/', '/components/ui/collapsible/', '/components/ui/tabs/', '/components/ui/tooltip/']
 test('调用方没有往 @animate-ui 动画层上加 CSS 过渡 / 动画类', () => {
   const hits = []
-  for (const f of walk(SRC).filter((f) => f.endsWith('.vue') && !f.includes('/components/ui/'))) {
+  for (const f of walk(SRC).filter((f) => f.endsWith('.vue') && !WRAPPERS.some((d) => f.includes(d)))) {
     const s = readFileSync(f, 'utf8')
-    for (const m of s.matchAll(new RegExp(`<(${MOTION_TAGS.join('|')})\\b((?:=>|[^>])*)>`, 'g'))) {
-      for (const tok of m[2].split(/[\s'"`,()]+/)) if (CSS_MOTION.test(tok)) hits.push(`${f.slice(SRC.length)} <${m[1]}> ${tok}`)
+    for (const m of s.matchAll(new RegExp(`<(${MOTION_TAGS.join('|')})\\b`, 'g'))) {
+      for (const tok of tagText(s, m.index).split(/[\s'"`,()]+/)) if (CSS_MOTION.test(tok)) hits.push(`${f.slice(SRC.length)} <${m[1]}> ${tok}`)
     }
   }
   expect(hits).toEqual([])
+})
+
+test('静态扫描本身：class 里带 > 也扫得到后面的类', () => {
+  const s = '<SheetContent class="[&>button]:hidden data-[state=open]:duration-500">'
+  expect(tagText(s, 0).split(/[\s'"`,()]+/).filter((t) => CSS_MOTION.test(t))).toEqual(['data-[state=open]:duration-500'])
 })
