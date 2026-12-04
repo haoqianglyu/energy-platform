@@ -17,7 +17,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -86,7 +86,7 @@ async function saveEdit() {
   if (eLoading.value || eConnBad.value) return
   eBusy.value = true; eErr.value = ''
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
-  try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${d.code} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
+  try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${devText(d)} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
 }
 // ---- 提交 ----
 const submitGw = ref('')
@@ -200,7 +200,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       </section>
     </template>
 
-    <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${d.code} 已配入草稿`); refresh() }" />
+    <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }" />
 
     <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && (edit = null)">
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
