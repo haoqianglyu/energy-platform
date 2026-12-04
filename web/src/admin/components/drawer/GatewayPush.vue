@@ -95,7 +95,7 @@ const fmtSeq = (n) => (n == null ? '—' : `#${n}`)
         <dd class="flex flex-wrap items-center gap-2 tabular-nums" data-testid="gw-running">{{ fmtSeq(st.running_seq) }}<code v-if="st.running_cfg_version" class="text-xs text-muted-foreground">{{ st.running_cfg_version.slice(0, 12) }}</code>
           <span v-if="st.drift" class="ac-badge" data-ac="warning" data-testid="gw-drift" title="期望 ≠ 运行，且没有进行中的任务；不会自动重推">配置不一致</span>
           <span v-else-if="st.desired_seq != null && st.desired_seq === st.running_seq" class="ac-badge" data-ac="success">一致</span></dd>
-        <dt class="text-muted-foreground">网关</dt><dd>{{ st.online == null ? '在线状态未知' : st.online ? '在线' : '离线（下发会等网关上线后自动生效）' }}<span v-if="st.seen_at" class="ml-2 text-xs text-muted-foreground tabular-nums">{{ stamp(st.seen_at) }}</span></dd>
+        <dt class="text-muted-foreground">连接</dt><dd data-testid="gw-push-conn">{{ st.online == null ? '未知' : st.online ? '在线' : '断开（下发会等网关连上后自动生效）' }}<span v-if="st.seen_at" class="ml-2 text-xs text-muted-foreground tabular-nums">{{ stamp(st.seen_at) }}</span></dd>
       </dl>
       <p v-if="blocked" class="rounded-md bg-muted p-2.5 text-sm text-muted-foreground" data-testid="gw-push-blocked">{{ blocked }}</p>
       <div v-if="canW" class="flex flex-wrap items-center gap-2" data-testid="gw-push-actions">

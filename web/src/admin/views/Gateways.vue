@@ -1,5 +1,5 @@
 <script setup>
-// 网关状态（第 15 段）：在线 / 离线 / 接入中 + 最后上报时间，只读。在线口径同后端 api._gateway_ages（stale_s 秒内有上报）。
+// 网关状态（第 15 段）：在线 / 离线 / 接入中 + 最后上报时间，只读。在线口径同后端 api._gateway_ages（stale_s 秒内有上报）；从未上报过 = 接入中（diag_task.NEVER_REPORTED_SQL）。
 // 不出网关的连接参数（§1.3 细则 6）。第 13 段：平台管理员可登记网关；下发 / 回滚 / 开通包在右侧面板。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted } from 'vue'
@@ -58,7 +58,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />网关状态</h1>
-        <p class="mt-1 text-sm text-muted-foreground">各项目边缘网关最近一次上报数据的时间。超过 {{ meta?.stale_s ?? 15 }} 秒没有新数据即算离线。</p>
+        <p class="mt-1 text-sm text-muted-foreground">状态按数据上报算：{{ meta?.stale_s ?? 15 }} 秒内有新数据 = 在线，超过即离线；登记后还没上报过数据 = 接入中，不算离线。MQTT 连接状态在网关详情「配置下发」里看。</p>
       </div>
       <div class="flex items-center gap-2 text-sm text-muted-foreground">
         <span v-if="meta" class="tabular-nums">更新于 {{ time(now) }}</span>
@@ -107,7 +107,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
           <span class="ac-badge" :data-ac="GW_TONE[g.status]">{{ GW_STATUS[g.status] }}</span>
         </div>
         <div class="text-xs text-muted-foreground">{{ g.project.name }}</div>
-        <div class="text-xs text-muted-foreground">最后上报 {{ g.last_seen_at ? `${ago(g.last_seen_at, now)}（${stamp(g.last_seen_at)}）` : '从未' }}</div>
+        <div class="text-xs text-muted-foreground">最后上报 {{ g.last_seen_at ? `${ago(g.last_seen_at, now)}（${stamp(g.last_seen_at)}）` : g.status === 'pending' ? '从未' : '30 天内无' }}</div>
       </div>
       <div v-if="rows && !rows.length" class="p-8 text-center text-sm text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</div>
     </div>
@@ -123,7 +123,7 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
             <TableCell><div class="font-medium">{{ g.name }}</div></TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${g.project.id}`)">{{ g.project.name }}</button><div class="text-xs text-muted-foreground">{{ g.tenant_name }}</div></TableCell>
             <TableCell><span class="ac-badge" :data-ac="GW_TONE[g.status]">{{ GW_STATUS[g.status] }}</span></TableCell>
-            <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">从未上报</span></TableCell>
+            <TableCell class="whitespace-nowrap"><template v-if="g.last_seen_at"><span>{{ ago(g.last_seen_at, now) }}</span><span class="ml-2 text-xs tabular-nums text-muted-foreground">{{ stamp(g.last_seen_at) }}</span></template><span v-else class="text-muted-foreground">{{ g.status === 'pending' ? '从未上报' : '30 天内无上报' }}</span></TableCell>
             <TableCell class="text-right"><button type="button" class="tabular-nums hover:underline" :aria-label="`查看 ${g.name} 下的设备`" @click.stop="router.push({ path: '/devices', query: { gateway_id: g.id } })">{{ g.devices }}</button></TableCell>
           </TableRow>
           <TableRow v-if="rows && !rows.length"><TableCell :colspan="5" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的网关' : '还没有网关。') }}</TableCell></TableRow>
