@@ -42,7 +42,9 @@ test('SiteFooter：cosyhome 显示科希家备案号；本地不渲染页脚', (
 
 test('挂载位置：两个登录页底部 + 看板主框架 + 管理平台主框架', () => {
   const src = (p) => readFileSync(resolve(__dirname, '..', p), 'utf8')
-  expect(src('src/views/Login.vue')).toMatch(/class="lp3-foot">[^<]*<IcpLink prefix=" · " \/><\/span>/)
+  expect(src('src/views/Login.vue')).toMatch(/class="lp3-foot"><span class="lp3-nw">[^<]*<\/span><IcpLink prefix=" · " \/><\/span>/)
+  // 窄屏：登录页页脚允许折行（备案号加长后 nowrap 会在 320px 宽横向溢出）
+  expect(src('src/views/Login.vue')).not.toMatch(/\.lp3-foot\{[^}]*white-space:nowrap/)
   expect(src('src/admin/views/Login.vue')).toMatch(/刻度云<IcpLink prefix=" · " \/><\/span>/)
   expect(src('src/App.vue')).toMatch(/<router-view \/>\s*<SiteFooter \/>/)
   expect(src('src/admin/layouts/AdminLayout.vue')).toMatch(/<\/motion\.main>\s*<SiteFooter \/>/)
