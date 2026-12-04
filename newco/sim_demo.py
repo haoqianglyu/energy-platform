@@ -14,7 +14,7 @@ Modbus TCP 输出，给「虚拟网关」（compose 服务 demo-gw，跑的是�
   clear          全部恢复；show 查看
 网关离线场景不在这里：直接停 / 起 demo-gw 容器（demo 工具 scene 3 / recover）。
 
-运行：python -m newco.sim_demo config/site-demo.yaml
+运行：python -m newco.sim_demo config/demo/sim-demo.yaml
 环境：SIM_SPEED（加速倍数）、SIM_STATE_PATH、SIM_FAULTS_PATH
 """
 from __future__ import annotations
@@ -266,4 +266,4 @@ def fault_cli(args: list[str]) -> int:
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "fault":
         sys.exit(fault_cli(sys.argv[2:]))
-    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "config" / "site-demo.yaml")))
+    asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "config" / "demo" / "sim-demo.yaml")))

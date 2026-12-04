@@ -23,7 +23,7 @@ x-app: &app
 
 x-sim: &sim
   <<: *app
-  command: ["python", "-m", "newco.sim_demo", "config/site-demo.yaml"]
+  command: ["python", "-m", "newco.sim_demo", "config/demo/sim-demo.yaml"]
   environment: { SIM_STATE_PATH: /data/sim-state.json, SIM_FAULTS_PATH: /data/faults.json }
   stop_grace_period: 3s
   mem_limit: 100m

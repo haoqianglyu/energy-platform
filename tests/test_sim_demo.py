@@ -15,7 +15,7 @@ from newco.pointmap import Device, decode
 from newco.simulator import Plant
 
 ROOT = Path(__file__).resolve().parent.parent
-CFG = str(ROOT / "config" / "site-demo.yaml")
+CFG = str(ROOT / "config" / "demo" / "sim-demo.yaml")
 
 
 def _read(tpl, img):

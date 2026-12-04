@@ -1,11 +1,12 @@
-# 演示站模拟器（newco/sim_demo.py，compose 服务 demo-sim / demo-sim-b，profile demo）：2026-12-05 老板会现场演示用。
+# 演示站模拟器配置（newco/sim_demo.py；deploy/demo/compose.yaml 的 demo-sim / demo-sim-b；2026-12-05 老板会现场演示用）。
+# 故意不放成 config/site-*.yaml：deploy.sh 会把 site-*.yaml 的总线 / 设备导入生产库。
 # 不是平台的站点配置：演示站的总线 / 设备由平台「项目设备配置」建、下发给虚拟网关 demo-gw（跑真网关程序 newco.gateway）。
 # 这里只定模拟器对外的从站地址（= 现场建设备时填的地址）和物理参数。
-pointmap: pointmap.yaml
+pointmap: ../pointmap.yaml
 devices:   # 从站地址：电表 1、8CH 压力 2、冷却水泵 3（演示手册 README 里的「设备清单」与此一致）
   - { id: meter-c1, unit_id: 1, role: meter,    template: dtsu666 }
   - { id: ai8-01,   unit_id: 2, role: pressure, template: ai8ch_pressure }
-  - { id: pump-1,   unit_id: 3, role: pump,     template_file: demo/pump-md520.json }
+  - { id: pump-1,   unit_id: 3, role: pump,     template_file: pump-md520.json }
 simulator:
   listen_port: 502
   seed: 1205
