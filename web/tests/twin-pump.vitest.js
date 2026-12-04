@@ -58,7 +58,12 @@ function check3d() {
   expect(m.strip && m.ring).toBeTruthy()
   const sensor = kit.sensor()
   const plant = buildPlant(layout, kit)
-  expect(plant).toBeTruthy()
+  // 场景里 pump1 实际用的是水泵模型（Codex 第 2 轮：只测单独建的模型拦不住 buildPlant 退回传感器）
+  const got = plant.devices.get('pump1').model
+  expect(got.group.parent).toBe(plant.root)
+  expect(got.group.children.length).toBe(m.group.children.length)
+  expect(got.anchorY).toBeCloseTo(pump.size[2] + 0.25)
+  expect(got.group.children.length).not.toBe(sensor.group.children.length)
   // 和传感器不是同一个造型（以前 kit[d.type] || kit.sensor 退回成小杆）
   expect(m.group.children.length).not.toBe(sensor.group.children.length)
 }
