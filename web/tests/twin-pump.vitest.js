@@ -2,7 +2,7 @@
 // 2D 没有卡片（pump 不是卡片类型，被当成无模板设备跳过）、3D 退回成传感器的小杆。
 import { test, expect, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { isCard, TYPE_NAME } from '@/twin/state.js'
+import { isCard, TYPE_NAME, layout2D } from '@/twin/state.js'
 import { createKit, buildPlant } from '@/twin/models3d.js'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 
@@ -36,6 +36,11 @@ test.each([['RUN', '运行', false], ['STOP', '停机', false], ['OFFLINE', '离
   const vals = node.findAll('.tw-val-s')
   expect(vals.map((v) => v.text())).toEqual(['42.5', '11.200', '0.320', label])
   expect(vals[3].classes('tw-bad')).toBe(bad)
+})
+
+test.each(['h', 'v'])('卡高装得下 4 行（读数 3 + 运行状态，orient=%s）：末行基线 + 17 不出卡框', (o) => {
+  const n = layout2D(layout, o).nodes.get('pump1')
+  expect(n.h).toBeGreaterThanOrEqual(64 + 3 * 16 + 17)
 })
 
 test('3D 套件有水泵模型，不退回传感器小杆', () => {

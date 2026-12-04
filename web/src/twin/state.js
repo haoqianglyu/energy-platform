@@ -233,9 +233,11 @@ export const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCod
 // 通用卡片需要的高度（与 TwinProcess2D 卡片排版对应）：名称首行基线 41、续行 +15；读数首行基线 64、每行 +16、最多 4 行；
 // 末行基线到卡底留 17（字下沿 4 + 内边距 8 + 卡框外缩 5）。读数行数按 values_meta 计，没有元数据的按 4 行留足。
 const CARD_ROWS_MAX = 4
+/** 卡里另加一行「运行状态」的类型（水泵：后端按 run 测点判运行 / 停机，不进 values），读数只取前 3 行 */
+export const RUN_ROW = new Set(['pump'])
 export function cardNeedH(d, w) {
   const n = Object.keys(d.values_meta || {}).length
-  const rows = Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
+  const rows = RUN_ROW.has(d.type) ? Math.min(CARD_ROWS_MAX, n + 1) : Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
   const lines = d.name && tw(d.name) > w - 28 ? 2 : 1
   return 64 + (lines - 1) * 15 + (rows - 1) * 16 + 17
 }

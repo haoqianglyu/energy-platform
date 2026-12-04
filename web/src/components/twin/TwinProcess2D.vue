@@ -13,7 +13,7 @@ const UNIT_W = 30   // 单位列宽（kWh / kPa / dBm / s 前，12px）
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import StateIcon from './StateIcon.vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
-import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d, tw } from '../../twin/state.js'
+import { layout2D, linkFlows, view, primaryValue, fmtVal, bandScale, SEV_NAME, isCard, only3d, tw, RUN_ROW } from '../../twin/state.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 
 const props = defineProps({
@@ -100,8 +100,7 @@ const haloText = (x) => {
 }
 // 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
 const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
-// 水泵：后端按 run 测点判运行 / 停机（不进 values），卡里单列一行「运行状态」，读数取前 3 行
-const RUN_ROW = new Set(['pump'])
+// 水泵（RUN_ROW）：后端按 run 测点判运行 / 停机（不进 values），卡里单列一行「运行状态」，读数取前 3 行
 const cardRows = (x) => (x.d?.values || []).slice(0, RUN_ROW.has(x.dev.type) ? 3 : 4).map((v) => ({
   k: v.key, label: v.label, unit: v.unit === 's 前' ? 's 前' : v.unit || '',
   text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' ? 3 : undefined),
