@@ -13,7 +13,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 
 export const PIPE_Y = 1.1
 export const DEF_SIZE = {
-  compressor: [1.5, 1.0, 1.5], tank: [1.1, 1.1, 2.5], filter: [0.35, 0.35, 1.0], dryer: [1.2, 0.8, 1.2],
+  compressor: [1.5, 1.0, 1.5], pump: [1.0, 0.6, 0.8], tank: [1.1, 1.1, 2.5], filter: [0.35, 0.35, 1.0], dryer: [1.2, 0.8, 1.2],
   header: [1.6, 0.3, 1.2], workshop: [0.4, 3.0, 2.2], controller: [0.8, 0.5, 1.9], sensor: [0.3, 0.2, 0.3],
 }
 
@@ -223,6 +223,39 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null, 
     return { group: gr, ring, outlines: finish(gr), anchorY: LEG + h + 0.4, top: LEG + h }
   }
 
+  /** 卧式离心水泵（电机 + 联轴器罩 + 蜗壳，公共底座）：l 沿电机轴（x），w 底座宽，h 总高。灯带在电机尾部，地环随状态 */
+  function pump([l, w, h] = DEF_SIZE.pump) {
+    const gr = new THREE.Group()
+    const B = 0.08, R = Math.min(w * 0.42, (h - B) * 0.36)   // 底座高、电机半径
+    const ay = B + 0.04 + R                                 // 电机轴高
+    gr.add(mesh(rbox(l, B, w, 0.012), mat.dark, { y: B / 2 }))
+    // 电机（-x 侧，占 55%）：机身 + 散热筋 + 尾罩
+    const ml = l * 0.55, mx = -l / 2 + ml / 2 + 0.02
+    gr.add(mesh(cyl, mat.body, { x: mx, y: ay, sx: R * 2, sy: ml, sz: R * 2, rz: Math.PI / 2, outline: true }))
+    for (let i = -2; i <= 2; i++) gr.add(mesh(box, mat.trim, { x: mx + i * ml * 0.16, y: ay, sx: 0.012, sy: R * 2.06, sz: R * 2.06, shadow: false }))
+    gr.add(mesh(cyl, mat.trim, { x: mx - ml / 2 - 0.03, y: ay, sx: R * 1.7, sy: 0.06, sz: R * 1.7, rz: Math.PI / 2 }))
+    const strip = lampMat()
+    gr.add(mesh(cyl, strip, { x: mx - ml / 2 + 0.03, y: ay, sx: R * 2.04, sy: 0.025, sz: R * 2.04, rz: Math.PI / 2, shadow: false }))
+    gr.add(mesh(box, mat.dark, { x: mx, y: ay + R + 0.03, sx: ml * 0.3, sy: 0.06, sz: R * 0.9 }))   // 接线盒
+    for (const s of [-1, 1]) gr.add(mesh(box, mat.trim, { x: mx, y: B + 0.02 + R * 0.4, z: s * R * 0.7, sx: ml * 0.7, sy: R * 0.8, sz: 0.04 }))   // 电机支脚
+    // 联轴器罩
+    const cx = -l / 2 + ml + 0.08
+    gr.add(mesh(rbox(0.14, R * 1.3, R * 1.3, 0.01), mat.brand, { x: cx, y: ay }))
+    // 蜗壳（+x 侧，轴线沿 x 的扁圆盘）+ 吸入口（+x）+ 排出口（朝上）
+    const vr = Math.min(R * 1.35, (h - B) * 0.45), vx = l / 2 - vr * 0.55 - 0.08
+    gr.add(mesh(cyl, mat.body, { x: vx, y: B + 0.02 + vr, sx: vr * 2, sy: vr * 0.9, sz: vr * 2, rz: Math.PI / 2, outline: true }))
+    gr.add(mesh(cyl, mat.trim, { x: vx, y: B + 0.02 + vr * 0.5, sx: vr * 1.2, sy: vr * 1.0, sz: w * 0.6 }))   // 泵座
+    gr.add(mesh(cyl, mat.pipe, { x: vx + vr * 0.45 + 0.06, y: B + 0.02 + vr, sx: vr * 0.8, sy: 0.12, sz: vr * 0.8, rz: Math.PI / 2 }))
+    gr.add(flange(vr * 0.55, 0.03, { x: vx + vr * 0.45 + 0.13, y: B + 0.02 + vr, rz: Math.PI / 2 }))
+    const top = B + 0.02 + vr * 2
+    gr.add(mesh(cyl, mat.pipe, { x: vx, y: Math.max(top, h - 0.08) - 0.06, sx: vr * 0.6, sy: Math.max(0.12, h - top + 0.04), sz: vr * 0.6 }))
+    gr.add(flange(vr * 0.45, 0.03, { x: vx, y: Math.max(top, h - 0.08) }))
+    gr.add(contactShadow(l * 1.3, w * 1.6))
+    const ring = statusRing(Math.max(l, w) * 0.68)
+    gr.add(ring)
+    return { group: gr, strip, ring, outlines: finish(gr), anchorY: h + 0.25 }
+  }
+
   function dryer([l, w, h] = DEF_SIZE.dryer) {
     const gr = new THREE.Group()
     gr.add(mesh(rbox(l + 0.06, 0.08, w + 0.06, 0.012), mat.dark, { y: 0.04 }))
@@ -382,7 +415,7 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null, 
 
   return {
     mat, tex, geo, G, M, T, mesh, box, cyl, plane,
-    compressor, tank, dryer, filter, controller, header, workshop, sensor, support, valve, flange, pipeRun, segment, floor, zone,
+    compressor, tank, pump, dryer, filter, controller, header, workshop, sensor, support, valve, flange, pipeRun, segment, floor, zone,
     contactShadow, statusRing, lampMat, ringMat,
     dispose() {
       for (const t of texs) t.dispose()

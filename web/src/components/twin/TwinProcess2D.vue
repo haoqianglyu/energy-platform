@@ -100,12 +100,14 @@ const haloText = (x) => {
 }
 // 通用卡片（配电箱 / 模块 / 网关 / 插座 / 多读数传感器）：最多 4 行读数
 const QSHORT = { BAD_OPEN: '断线', BAD_OVER: '超量程', STALE: '超时', PENDING: '未接入', BAD_COMM: '通讯失败', BAD_CONFIG: '配置错' }
-const cardRows = (x) => (x.d?.values || []).slice(0, 4).map((v) => ({
+// 水泵：后端按 run 测点判运行 / 停机（不进 values），卡里单列一行「运行状态」，读数取前 3 行
+const RUN_ROW = new Set(['pump'])
+const cardRows = (x) => (x.d?.values || []).slice(0, RUN_ROW.has(x.dev.type) ? 3 : 4).map((v) => ({
   k: v.key, label: v.label, unit: v.unit === 's 前' ? 's 前' : v.unit || '',
   text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' ? 3 : undefined),
   bad: v.value == null || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
-}))
-const ICON = { panel: 'AP', module: 'AI', gateway: 'GW', lora_gw: 'LG', plug: 'XS', sensor: 'TE' }
+})).concat(RUN_ROW.has(x.dev.type) ? [{ k: '_run', label: '运行状态', unit: '', text: stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : [])
+const ICON = { panel: 'AP', module: 'AI', pump: 'P', gateway: 'GW', lora_gw: 'LG', plug: 'XS', sensor: 'TE' }
 
 // 处理段压降：两端实测相减（罐 → 总管之间的过滤器 / 冷干机）
 const drop = computed(() => {
