@@ -50,7 +50,7 @@ function load() {
 onMounted(() => { if (route.query.id) api.application(+route.query.id).then(open).catch(() => {}) })
 const n = (s) => { const f = list.facets?.status || {}; return s === 'all' ? Object.values(f).reduce((x, y) => x + y, 0) : f[s] || 0 }
 const hasDup = (a) => !!(a.flags.duplicates?.length || a.flags.duplicate_hint)
-const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
+const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—')
 const agentCities = ref(new Map())
 async function open(a) {
   cur.value = a

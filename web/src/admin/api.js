@@ -1,6 +1,7 @@
 // 管理平台接口（newco/api_admin.py）。本地开发可切到模拟数据：localStorage['newco.adminMock'] = '1'
 // （线上还没部署第 5 段接口时用；写操作也在内存里模拟，不发请求）。
 import { me } from './me.js'
+import { todayBJ } from '@/lib/listing.js'
 
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('newco.adminMock') === '1'
@@ -156,7 +157,7 @@ export const api = {
 /** 操作日志导出 CSV（GET /api/admin/audit/export）：拿到文件后触发浏览器下载；超限等错误抛 ApiError（detail 是后端原话） */
 async function exportAudit(params) {
   const path = `/admin/audit/export?${qs(params)}`
-  let blob, name = `操作日志-${new Date().toISOString().slice(0, 10)}.csv`
+  let blob, name = `操作日志-${todayBJ()}.csv`
   if (useMock()) {
     const { mockAdmin } = await import('../api/mock.js')
     const r = mockAdmin('GET', path, undefined, me.value)

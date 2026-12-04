@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -41,7 +42,7 @@ async function retSave(confirm) {
   retBusy.value = true; retErr.value = ''
   try { p.value = await api.setRetention(p.value.id, +retDays.value, confirm); retAsk.value = false; retEdit.value = false } catch (e) { retErr.value = errText(e) } finally { retBusy.value = false }
 }
-const day = (t) => (t ? t.slice(0, 10) : '—')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
 watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; tab.value = 'info'; load() } }, { immediate: true })
 // 账号页签：/api/admin/users?station_id= 服务端分页（只回这个站上的授权），嵌入表每页 10；切到页签才开始取

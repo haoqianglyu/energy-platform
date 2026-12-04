@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情的年费许可卡片：状态、起止日期、剩余天数。平台 / 代理商另看类型、备注和历史；只有平台管理员能续费、改到期日
 // （ConfirmDanger 输入站码确认，对应后端 confirm）。客户侧只读，接口本来就不给类型 / 备注 / 历史（§1.3 细则 4）。
+import { bjDay } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { RefreshCw, CalendarCog } from '@lucide/vue'
@@ -46,7 +47,7 @@ async function run(confirm) {
     act.value = null; emit('changed', l.value)
   } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
 }
-const day = (t) => (t ? t.slice(0, 10) : '—')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 </script>
 
 <template>

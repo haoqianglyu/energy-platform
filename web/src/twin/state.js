@@ -32,11 +32,11 @@ export const TYPE_NAME = {
   compressor: '空压机', tank: '储气罐', filter: '过滤器', dryer: '冷干机', header: '总管',
   workshop: '用气车间', controller: '联控柜', sensor: '传感器',
   regulator: '调压过滤器', vent: '放气球阀', panel: '配电箱', module: '采集模块', gateway: '采集网关',
-  lora_gw: 'LoRa 网关', plug: '智能插座', shelf: '货架',
+  lora_gw: 'LoRa 网关', plug: '智能插座', shelf: '货架', pump: '水泵',
 }
 
 /** 「通用卡片」类型（2D 画带标签的圆角框 + 读数列表）：实验台的配电箱、模块、网关、插座等 */
-export const CARD_TYPES = new Set(['panel', 'module', 'gateway', 'lora_gw', 'plug'])
+export const CARD_TYPES = new Set(['panel', 'module', 'gateway', 'lora_gw', 'plug', 'pump'])   // pump：空压站里的冷却水泵（不在气路上）按卡片显示频率 / 功率 / 压力 / 状态
 /** 多读数的传感器（温湿度 + 大气压 + RSSI…）也用卡片画，单行放不下 */
 export const isCard = (d) => CARD_TYPES.has(d.type) || (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
 /** 只在 3D 里出现的布局对象（货架等家具）：2D 工艺图不画 */
@@ -155,7 +155,7 @@ export function primaryValue(dev, d) {
 export function fmtVal(v, dp) {
   if (!v || v.value == null) return '—'
   if (typeof v.value === 'string') return v.value
-  const d = dp ?? (v.unit === 'MPa(G)' ? 3 : v.unit === 'kW' ? 1 : v.unit === 'm³/min' ? 2 : 1)
+  const d = dp ?? (v.unit === 'MPa(G)' || v.unit === 'MPa' ? 3 : v.unit === 'kW' ? 1 : v.unit === 'm³/min' ? 2 : 1)
   return Number(v.value).toFixed(d)
 }
 
@@ -233,9 +233,11 @@ export const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCod
 // 通用卡片需要的高度（与 TwinProcess2D 卡片排版对应）：名称首行基线 41、续行 +15；读数首行基线 64、每行 +16、最多 4 行；
 // 末行基线到卡底留 17（字下沿 4 + 内边距 8 + 卡框外缩 5）。读数行数按 values_meta 计，没有元数据的按 4 行留足。
 const CARD_ROWS_MAX = 4
+/** 卡里另加一行「运行状态」的类型（水泵：后端按 run 测点判运行 / 停机，不进 values），读数只取前 3 行 */
+export const RUN_ROW = new Set(['pump'])
 export function cardNeedH(d, w) {
   const n = Object.keys(d.values_meta || {}).length
-  const rows = Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
+  const rows = RUN_ROW.has(d.type) ? Math.min(CARD_ROWS_MAX, n + 1) : Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
   const lines = d.name && tw(d.name) > w - 28 ? 2 : 1
   return 64 + (lines - 1) * 15 + (rows - 1) * 16 + 17
 }

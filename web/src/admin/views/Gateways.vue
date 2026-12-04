@@ -50,7 +50,7 @@ const n = (k) => { const c = meta.value?.counts || {}; return k ? c[k] ?? 0 : (c
 const regOpen = ref(false), isPlatform = computed(() => canPlatformWrite('gateways'))
 // 清筛选、按新编号搜索再打开，保证新网关在当前页（Codex 必修 3）
 const onCreated = async (g) => { await router.replace({ query: { q: g.id } }); await list.reload(); router.replace({ query: { ...route.query, open: g.id } }) }
-const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false })
+const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 </script>
 
 <template>

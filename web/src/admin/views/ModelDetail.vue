@@ -49,7 +49,7 @@ const scaleText = (p) => p.convert?.kind === 'ma_linear' ? `${Array.isArray(p.co
 const pollText = computed(() => (c.value.polls || []).map((p) => `FC${String(p.fc).padStart(2, '0')} ${hex(p.start)} × ${p.count}${p.interval_s ? `，${p.interval_s} s` : ''}`))
 const byteOrder = computed(() => { const b = c.value.byte_order; return !b ? '' : typeof b === 'string' ? b : `字 ${b.word === 'big' ? '高前' : '低前'} / 字节 ${b.byte === 'big' ? '高前' : '低前'}` })
 const dur = (s) => (s == null ? '—' : s >= 60 && s % 60 === 0 ? `${s / 60} 分钟` : `${s} 秒`)
-const when = (t) => (t ? new Date(t).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' }) : '')
+const when = (t) => (t ? new Date(t).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }) : '')
 
 // ---------- 编辑型号（第 2 段遗留：建好后没有编辑入口）。有发布过的点表后类别 / 品牌 / 型号号锁定。暂定，按 Fable ----------
 const me_ = reactive({ open: false, busy: false, err: '', f: {}, cats: [], brands: [] })

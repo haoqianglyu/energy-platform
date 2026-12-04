@@ -1010,7 +1010,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
       if (!q.get('since')) return err(422, 'since: 必填')
       const names = Object.fromEntries(projDb.stations.map((x) => [x.id, x.name]))
       const head = ['时间', '操作人', '角色', '操作', '动作码', '对象类型', '对象', '项目', '结果', ...(cust ? [] : ['IP']), '详情']
-      const lines = items.map(view).map((r) => [new Date(r.at).toLocaleString('zh-CN', { hour12: false }), r.actor_login, ROLE_NAME[r.actor_role], r.action_name, r.action, r.target_type, r.target_id,
+      const lines = items.map(view).map((r) => [new Date(r.at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }), r.actor_login, ROLE_NAME[r.actor_role], r.action_name, r.action, r.target_type, r.target_id,
         names[r.station_id], r.result === 'ok' ? '成功' : '失败', ...(cust ? [] : [r.ip]), r.detail])
       adminAudit('audit.export', 'audit', '', null, { rows: items.length }, me)
       return { status: 200, json: {}, text: '﻿' + [head, ...lines].map((l) => l.map(csvCell).join(',')).join('\n') }

@@ -1,6 +1,7 @@
 <script setup>
 // 代理商抽屉：负责市、联系人 / 手机（打码）、项目数、账号数、创建时间；操作只有「编辑资料」。
 // 账号与授权、名下项目清单、完整日志、停用 / 启用只在详情页（决定第 8 条）。
+import { bjDay } from '@/format.js'
 import { computed } from 'vue'
 import { Pencil } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -14,7 +15,7 @@ const props = defineProps({ agent: Object, narrow: Boolean })
 defineEmits(['close', 'step', 'edit'])
 const a = computed(() => props.agent)
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '—')
-const day = (t) => (t ? t.slice(0, 10) : '—')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 </script>
 
 <template>

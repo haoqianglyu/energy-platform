@@ -1,6 +1,8 @@
 // 年费许可：状态中文名、配色、剩余天数文字、看板横幅规则。管理平台和看板两个入口共用（计划第 14 段）。
 // 后端口径见 newco/license.py：active / expiring（30–0 天）/ grace（过期 1–15 天）/ suspended（> 15 天）/ archive_due（> 6 个月）；
 // kind = internal 的永远 active，界面显示「内部」。客户侧接口不带 kind / note，只有状态、起止日期、剩余天数。
+import { todayBJ } from './lib/listing.js'
+
 export const LIC_LABEL = { active: '正常', expiring: '30 天内到期', grace: '宽限期', suspended: '已停服', archive_due: '待归档', internal: '内部' }
 export const LIC_KEYS = ['active', 'expiring', 'grace', 'suspended', 'archive_due', 'internal']
 export const licKey = (l) => (!l ? null : l.kind === 'internal' ? 'internal' : l.state)
@@ -29,7 +31,8 @@ export const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.g
 export const addDays = (s, n) => { const d = new Date(`${s}T00:00:00`); d.setDate(d.getDate() + n); return ymd(d) }
 /** 加 n 年再减一天：2026-11-16 起一年 → 2027-11-15 */
 export const plusYear = (s, n = 1) => { const d = new Date(`${s}T00:00:00`); d.setFullYear(d.getFullYear() + n); d.setDate(d.getDate() - 1); return ymd(d) }
-export const todayYmd = () => ymd(new Date())
+/** 北京时间的今天（报备通过、续费的许可起始日默认值；原来取浏览器本地日期，非北京时区在北京 0–8 点会早一天） */
+export const todayYmd = () => todayBJ()
 
 /** 剩余天数的一句话 */
 export function daysText(l) {

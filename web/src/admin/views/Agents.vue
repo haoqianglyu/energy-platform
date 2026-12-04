@@ -1,6 +1,7 @@
 <script setup>
 // 代理商列表（平台管理员）。代理商管理员按矩阵「只有自己的档案页，没有列表和按钮」：直接跳到自己的详情。
 // 写按钮只认 can('agents', 'rw')（GET /api/admin/me）。
+import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
@@ -58,7 +59,7 @@ const stats = computed(() => {
 })
 const toggle = (key, v) => { const cur = list.filters[key]; list.filters[key] = cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] }
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '')
-const day = (t) => (t ? t.slice(0, 10) : '—')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 
 function openNew() { drawer.agent = null; drawer.open = true }
 function openEdit(a) { drawer.agent = a; drawer.open = true }

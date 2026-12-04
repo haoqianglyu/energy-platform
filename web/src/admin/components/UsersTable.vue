@@ -1,6 +1,7 @@
 <script setup>
 // 账号表格（照设计稿 admin-detail-accounts）：成员、角色、可见项目、最近登录、状态、「更多」。
 // 用户与权限页和代理商详情的「账号」页签共用。行内只有「更多」菜单，危险项进确认框（由父组件处理 emit('act')）。
+import { bjDay } from '@/format.js'
 import { computed } from 'vue'
 import { MoreHorizontal } from '@lucide/vue'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -15,7 +16,7 @@ const emit = defineEmits(['act'])
 const ago = (t) => {
   if (!t) return '从未登录'
   const m = Math.round((Date.now() - new Date(t)) / 60000)
-  return m < 60 ? `${Math.max(1, m)} 分钟前` : m < 1440 ? `${Math.round(m / 60)} 小时前` : m < 43200 ? `${Math.round(m / 1440)} 天前` : t.slice(0, 10)
+  return m < 60 ? `${Math.max(1, m)} 分钟前` : m < 1440 ? `${Math.round(m / 60)} 小时前` : m < 43200 ? `${Math.round(m / 1440)} 天前` : bjDay(t)
 }
 // 角色徽标分档：管理类实心、运维员描边、巡查员弱化（虚线 + 次要文字）
 const ROLE_RANK = { platform_admin: 0, agent_admin: 1, tenant_admin: 2, site_manager: 3, operator: 4, viewer: 5 }
@@ -55,7 +56,7 @@ const rows = computed(() => (props.users || []).map((u) => {
           <TableCell><div class="flex flex-wrap gap-1"><Badge v-for="x in r.roles" :key="x.code" :variant="roleVariant(x.code)" :class="roleClass(x.code)" :data-role="x.code">{{ x.name }}</Badge></div></TableCell>
           <TableCell class="max-w-64">
             <div class="truncate" :title="r.sts.join('、')">{{ r.sts.length ? (r.sts.length > 2 ? `${r.sts.slice(0, 2).join('、')} 等 ${r.sts.length} 个` : r.sts.join('、')) : '整个组织' }}</div>
-            <div v-if="r.soon" class="text-xs text-muted-foreground">{{ r.soon.slice(0, 10) }} 到期</div>
+            <div v-if="r.soon" class="text-xs text-muted-foreground">{{ bjDay(r.soon) }} 到期</div>
           </TableCell>
           <TableCell class="whitespace-nowrap text-muted-foreground">{{ ago(r.u.last_login_at) }}</TableCell>
           <TableCell>

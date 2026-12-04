@@ -3,6 +3,7 @@
 // 角色名取接口的 role_name；平台管理员由后端合并成一行「刻度云平台运维」。
 // 代理商管理员行的真实结构（api_admin.station_access）：{ role, role_name, display_name, agent: 代理商名(字符串), scope, expires_at, granted_by: null }，没有 login / grant_id。
 // 桌面 Dialog（宽度上限 32rem，看板的全局样式（不在 layer 里）会盖掉 Tailwind 的 max-w / max-sm:hidden，所以用内联 style 兜底）；手机（<640）用底部 Sheet。
+import { bjDay } from '@/format.js'
 import { ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
@@ -17,7 +18,7 @@ const props = defineProps({ open: Boolean, stationId: [Number, String], stationN
 const emit = defineEmits(['update:open'])
 const BASE = import.meta.env.VITE_API_BASE || '/api'
 const rows = ref(null), err = ref('')
-const day = (t) => (t ? t.slice(0, 10) : '长期')
+const day = (t) => bjDay(t, '长期')   // 北京时间取日期
 const mobile = useMediaQuery('(max-width: 639px)')
 const sub = (r) => r.login || (r.agent ? `代理商 · ${typeof r.agent === 'string' ? r.agent : r.agent.name || ''}` : '')
 

@@ -10,7 +10,7 @@ watch(() => JSON.stringify(props.params), async () => {
   const my = ++gen; items.value = []
   try { const r = await api.audit({ ...props.params, page: 1, page_size: 5 }); if (my === gen) items.value = (r.items || []).slice(0, 5) } catch { if (my === gen) items.value = [] }
 }, { immediate: true })
-const fmt = (t) => new Date(t).toLocaleString('zh-CN', { hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+const fmt = (t) => new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 </script>
 
 <template>

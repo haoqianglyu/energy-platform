@@ -6,6 +6,7 @@ import { grantStations, grantableRoles } from '../users.js'
 import Combobox from '@/components/form/Combobox.vue'
 import DatePicker from '@/components/form/DatePicker.vue'
 import { plusMonths } from '@/components/form/dates.js'
+import { todayBJ } from '@/lib/listing.js'
 
 const props = defineProps({ stations: Array, roleNames: Object, exclude: Array })
 const model = defineModel({ type: Object, required: true })   // { station_id, role, expires }
@@ -13,7 +14,7 @@ const opts = computed(() => grantStations(me.value, props.stations).filter((s) =
 const roles = computed(() => grantableRoles(me.value, opts.value.find((s) => s.id === model.value.station_id)))
 watch(opts, (o) => { if (!o.some((s) => s.id === model.value.station_id)) model.value.station_id = o[0]?.id ?? null }, { immediate: true })
 watch(roles, (r) => { if (!r.includes(model.value.role)) model.value.role = r.includes('viewer') ? 'viewer' : r[0] || null }, { immediate: true })
-const today = new Date(Date.now() + 86400000).toISOString().slice(0, 10)
+const today = todayBJ(Date.now() + 86400000)   // 北京时间的明天（原来取 UTC 日期，北京 0–8 点会少一天）
 const stationOpts = computed(() => opts.value.map((s) => { const p = s.path || [s.name]; return { value: s.id, group: p.length > 1 ? p[0] : '', label: (p.length > 1 ? p.slice(1) : p).join(' / ') } }))
 const plus = (m) => plusMonths(m)
 </script>

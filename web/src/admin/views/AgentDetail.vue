@@ -1,6 +1,7 @@
 <script setup>
 // 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
 // 一期不做「以代理商视角查看」、许可列、配额。
+import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -30,8 +31,8 @@ const drawer = ref(false), danger = reactive({ open: false, busy: false, error: 
 const rw = computed(() => can('agents', 'rw'))
 const isPlatform = computed(() => me.value?.caps?.agents?.scope === 'platform')
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '—')
-const day = (t) => (t ? t.slice(0, 10) : '—')
-const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '从未登录')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
+const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '从未登录')
 // 账号页签复用用户与权限的表格：取 /api/admin/users 里挂在本代理商上的授权（角色名取接口 role_name）
 // 服务端分页（列表分页规范第 19 项）：/api/admin/users?agent_id= 只回挂在本代理商上的授权，嵌入表每页 10
 const users = useServerList({ mode: 'page', pageSize: 10, filters: { agent_id: String(route.params.id) }, fetch: (p) => api.users(p) })
