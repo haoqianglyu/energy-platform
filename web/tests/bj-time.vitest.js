@@ -7,6 +7,9 @@ import { createRouter, createMemoryHistory } from 'vue-router'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { bjDay, bjMinute } from '../src/format.js'
+import GrantFields from '../src/admin/components/GrantFields.vue'
+import DatePicker from '../src/components/form/DatePicker.vue'
+import { api as realApi } from '../src/admin/api.js'
 
 test('bjDay / bjMinute：UTC 时间戳转北京时间；纯日期原样；空值给占位', () => {
   expect(bjMinute('2026-12-04T07:59:12+00:00')).toBe('2026-12-04 15:59')
@@ -58,13 +61,14 @@ const SRC = resolve(process.cwd(), 'src') + '/'
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]))
 // 已经是北京时间的写法：cst() 文字、先加 8 小时再 toISOString、纯日期按 UTC 做加减、表单里的本地日期时间字段、标了 bj-date 的
 const BJ_OK = /cst\(|8 \* 36|T00:00:00Z|model\.value|bj-date/
+const TZ_OK = /timeZone: ?('Asia\/Shanghai'|STATION_TZ)/   // 只认北京时区（timeZone: 'UTC' 不算，Codex 建议 1）
 function scan(text, name = 'x') {
   const hits = []
   text.split('\n').forEach((line, i) => {
     const at = `${name}:${i + 1}`
     if (/\.slice\(0, ?(10|16|19)\)|\.replace\('T', ' '\)|\.split\('T'\)/.test(line) && !BJ_OK.test(line)) hits.push(`截字符串 ${at}`)
-    if (/\.toLocale(?:Date|Time)?String\([^)]*zh-CN/.test(line) && !/timeZone/.test(line)) hits.push(`toLocale 无时区 ${at}`)
-    if (/DateTimeFormat\(/.test(line) && !/timeZone/.test(line)) hits.push(`DateTimeFormat 无时区 ${at}`)
+    if (/\.toLocale(?:Date|Time)?String\([^)]*zh-CN/.test(line) && !TZ_OK.test(line)) hits.push(`toLocale 无时区 ${at}`)
+    if (/DateTimeFormat\(/.test(line) && !TZ_OK.test(line)) hits.push(`DateTimeFormat 无时区 ${at}`)
   })
   return hits
 }
@@ -81,4 +85,27 @@ test('守护本身：各种写法都抓得到，北京时间写法不误报', ()
   expect(scan('const t = cst(ms); t.slice(0, 16)')).toHaveLength(0)
   expect(scan('new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)')).toHaveLength(0)
   expect(scan('x.toLocaleString(\'zh-CN\', { timeZone: \'Asia/Shanghai\' })')).toHaveLength(0)
+  expect(scan('x.toLocaleString(\'zh-CN\', { timeZone: \'UTC\' })')).toHaveLength(1)
+})
+
+// 跨日边界（Codex 第 1 轮必须修 1）：北京时间 12-04 01:00 = UTC 12-03 17:00
+test('授权到期日最早可选「北京时间的明天」：北京 12-04 凌晨 → 12-05', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-03T17:00:00Z'))
+  try {
+    me.value = { role: 'platform_admin', caps: { users: { scope: 'platform', access: 'rw' } } }
+    w = mount(GrantFields, { props: { modelValue: { station_id: null, role: null, expires: '' }, stations: [], roleNames: {} }, attachTo: document.body })
+    await settle()
+    expect(w.findComponent(DatePicker).props('min')).toBe('2026-12-05')
+  } finally { vi.useRealTimers() }
+})
+test('操作日志导出的默认文件名用北京日期', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-03T17:00:00Z'))
+  const names = [], click = HTMLAnchorElement.prototype.click, cou = URL.createObjectURL, fetch0 = globalThis.fetch
+  HTMLAnchorElement.prototype.click = function () { names.push(this.download) }
+  URL.createObjectURL = () => 'blob:x'
+  globalThis.fetch = async () => new Response('a,b\n', { status: 200, headers: { 'content-type': 'text/csv' } })
+  try {
+    await realApi.exportAudit({})
+    expect(names).toEqual(['操作日志-2026-12-04.csv'])
+  } finally { vi.useRealTimers(); HTMLAnchorElement.prototype.click = click; URL.createObjectURL = cou; globalThis.fetch = fetch0 }
 })
