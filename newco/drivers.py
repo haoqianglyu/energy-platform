@@ -147,7 +147,7 @@ class ModbusRtuDriver(_Modbus):
         self._setup_retry(bus)
         self.client = ReadOnlyModbusRtu(
             link=link, port=bus.get("port"), host=bus.get("host"), baudrate=baud,
-            bytesize=bytesize, parity=parity, stopbits=stopbits, timeout_s=self.timeout_s)
+            bytesize=bytesize, parity=parity, stopbits=stopbits, timeout_s=self.timeout_s, quiet_s=self.retry_gap_s)
 
 
 # ---------------------------------------------------------------- 小米插座（只读）

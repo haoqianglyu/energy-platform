@@ -387,6 +387,123 @@ class PollLoopDeadlineTest(unittest.TestCase):
         self.assertLessEqual(left, COLLECT_FRAC * 0.2 - BUDGET_MARGIN_S + 0.005)
 
 
+# ---------------------------------------------------------------- 真 pymodbus 串口客户端 + 假串口：一次请求总耗时封顶
+def rtu_reply(unit, n, values=None, bad_crc=False):
+    from pymodbus.framer import FramerRTU
+    vals = values or [0] * n
+    f = bytes([unit, 3, 2 * n]) + b"".join(v.to_bytes(2, "big") for v in vals)
+    f += FramerRTU.compute_CRC(f).to_bytes(2, "big")
+    return f[:-1] + bytes([f[-1] ^ 0xFF]) if bad_crc else f
+
+
+class FakeSerial:
+    """假串口：每次 write（发请求）取下一份计划 [(相对发送时刻的秒数, 字节), ...]，到点出现在收缓冲里。"""
+
+    def __init__(self, plans):
+        self.plans, self.plan, self.t, self.buf, self.is_open, self.flushed = list(plans), [], 0.0, b"", True, 0
+        self.inter_byte_timeout = 0
+
+    def _pump(self):
+        now = time.monotonic()
+        while self.plan and now - self.t >= self.plan[0][0]:
+            self.buf += self.plan.pop(0)[1]
+
+    @property
+    def in_waiting(self):
+        self._pump()
+        return len(self.buf)
+
+    def read(self, n):
+        self._pump()
+        d, self.buf = self.buf[:n], self.buf[n:]
+        return d
+
+    def write(self, b):
+        self._pump()
+        self.t = time.monotonic()
+        self.plan = list(self.plans.pop(0)) if self.plans else []
+        return len(b)
+
+    def reset_input_buffer(self):
+        self._pump()
+        self.buf, self.flushed = b"", self.flushed + 1
+
+    def close(self):
+        self.is_open = False
+
+
+class SerialBoundTest(unittest.TestCase):
+    BUS = {**LAB.buses["rs485-a"], "port": "/dev/null-rs485"}   # 实验台 rs485-a：9600、timeout 0.5、retries 2、串口
+
+    def driver(self, plans, **bus):
+        d = drivers.ModbusRtuDriver({**self.BUS, **bus})
+        c = d.client._ReadOnly__client
+        c.socket = FakeSerial(plans)
+        return d, c.socket
+
+    def test_bad_crc_late_in_attempt_does_not_double_timeout(self):
+        """pymodbus 每次 recv 重新计超时：坏帧在 0.28 s 到，以前要等到约 0.6 s；现在整次请求封顶 0.3 s。"""
+        meter = DEV["meter-c1"]
+        pl = meter.template.polls[0]
+        d, _ = self.driver([[(0.28, rtu_reply(1, pl.count, bad_crc=True))]], timeout_s=0.3)
+        t0 = time.monotonic()
+        with self.assertRaises(DriverError) as cm:
+            d.read(meter, pl)
+        self.assertTrue(cm.exception.retryable)
+        self.assertLess(time.monotonic() - t0, 0.3 + 0.06)
+
+    def test_partial_frame_bounded(self):
+        meter = DEV["meter-c1"]
+        pl = meter.template.polls[0]
+        d, _ = self.driver([[(0.1, rtu_reply(1, pl.count)[:10])]])
+        t0 = time.monotonic()
+        with self.assertRaises(DriverError):
+            d.read(meter, pl, timeout_s=0.2)
+        self.assertLess(time.monotonic() - t0, 0.2 + 0.06)
+
+    def test_worker_never_past_deadline_with_garbled_retry(self):
+        """Opus 自审必须修 1 的复现：首读无回应，按剩余预算压短的重发里来了坏帧 → 以前 +0.89 s 才交结果（整拍作废）。"""
+        meter = DEV["meter-c1"]
+        n = meter.template.polls[0].count
+        for at in (0.08, 0.15):
+            d, _ = self.driver([[], [(at, rtu_reply(1, n, bad_crc=True))]])
+            w = BusWorker("rs485-a", d, [meter], queue.Queue(), 1.0, {})
+            t0 = time.monotonic()
+            out = w.poll_once(1, t0 + COLLECT_FRAC - BUDGET_MARGIN_S)   # poll_loop 给的：拍起点 + 0.8 s - 余量
+            self.assertLess(time.monotonic() - t0, COLLECT_FRAC, at)    # 核心截止前交结果
+            self.assertEqual({r.q for r in out}, {BAD_COMM})
+
+    def test_lost_frame_then_retry_succeeds_on_serial(self):
+        meter = DEV["meter-c1"]
+        n = meter.template.polls[0].count
+        d, sock = self.driver([[], [(0.05, rtu_reply(1, n))]])
+        stats = {}
+        w = BusWorker("rs485-a", d, [meter], queue.Queue(), 1.0, stats)
+        t0 = time.monotonic()
+        out = w.poll_once(1, t0 + COLLECT_FRAC - BUDGET_MARGIN_S)
+        self.assertEqual({r.q for r in out}, {GOOD})
+        self.assertEqual(stats.get("retry_ok"), 1)
+        self.assertTrue(sock.is_open)                               # 超时没关口
+        self.assertLess(time.monotonic() - t0, COLLECT_FRAC)
+
+    def test_stale_reply_flushed_before_next_request(self):
+        """口不关之后：首读超时（0.3 s），迟到的应答 0.45 s 才到、躺在收缓冲里 → 下一个请求前清收缓冲，不会被当成它的应答。"""
+        meter = DEV["meter-c1"]
+        n = meter.template.polls[0].count
+        stale = rtu_reply(1, n, values=[0xDEAD] * n)
+        ok = [(0.05, rtu_reply(1, n, values=[7] * n))]
+        d, sock = self.driver([[(0.45, stale)], ok, ok], timeout_s=0.3)
+        pl = meter.template.polls[0]
+        with self.assertRaises(DriverError):
+            d.read(meter, pl)
+        time.sleep(0.25)                                            # 迟到的应答到了收缓冲
+        regs = d.client.read(pl.fc, meter.unit_id, pl.start, pl.count)
+        self.assertEqual(regs, [7] * n)
+        self.assertEqual(sock.flushed, 1)
+        self.assertEqual(d.client.read(pl.fc, meter.unit_id, pl.start, pl.count), [7] * n)
+        self.assertEqual(sock.flushed, 1)                           # 成功之后不再额外静默 / 清缓冲
+
+
 # ---------------------------------------------------------------- 端到端：真 pymodbus（RTU over TCP）对一个会丢帧的从站
 def crc16(b: bytes) -> bytes:
     crc = 0xFFFF
