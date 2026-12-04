@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
 // YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
+import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { Plus, FileCheck2, GitCompare, Lock, Settings2 } from '@lucide/vue'
 import { toast } from 'vue-sonner'
@@ -52,7 +53,7 @@ watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; 
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
 const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')
-const day = (t) => (t ? t.replace('T', ' ').slice(0, 16) : '—')
+const day = (t) => bjMinute(t)   // 配置版本时间：北京时间（接口是 UTC）
 
 // ---- 添加 ----
 const adding = ref(false)

@@ -38,7 +38,7 @@ const groups = computed(() => {
 })
 const SOURCE = { env: '环境变量', code: '代码', db: '数据库' }
 const EFFECT = { restart: '改服务器 .env 后重启 api', release: '随版本发布修改', db: '由数据库脚本维护' }
-const when = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
+const when = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')
 const last = computed(() => (data.value?.editable || []).filter((e) => e.updated_at).sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0])
 async function save() {
   busy.value = true; saveErr.value = ''

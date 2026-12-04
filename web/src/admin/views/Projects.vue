@@ -1,6 +1,7 @@
 <script setup>
 // 项目（= 站）列表。按 §1.3：平台管理员全部 + 代理商筛选 + 换代理商；代理商管理员本代理商（没有代理商列）、可报备；
 // 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉代理商 id / 编码、区划码、创建时间、报备单。
+import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useServerList } from '@/lib/useServerList.js'
@@ -66,7 +67,7 @@ const stat = computed(() => ({ all: sum(fc('status')), ...fc('status') }))
 const remind = computed(() => ['expiring', 'grace', 'suspended'].map((k) => ({ k, n: fc('license_state')[k] || 0 })).filter((x) => x.n))
 const onlyLic = computed(() => (list.filters.license_state.length === 1 ? list.filters.license_state[0] : null))
 const only = (k) => { list.filters.license_state = onlyLic.value === k ? [] : [k] }
-const day = (t) => (t ? t.slice(0, 10) : '—')
+const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 const cols = computed(() => 5 + (agentSide.value ? 0 : 1) + (platform.value || agentSide.value ? 1 : 0) + 1)
 const onSaved = () => list.reload()
 </script>

@@ -15,7 +15,7 @@ const props = defineProps({ params: { type: Object, default: () => ({}) }, pageS
   full: Boolean, url: Boolean, hideActor: Boolean, stationNames: { type: Object, default: () => ({}) }, showIp: Boolean })
 const emit = defineEmits(['loaded'])
 const open = ref(new Set())
-const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false }) : '')
+const fmt = (t) => (t ? new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '')
 // 对象列：优先名称，其次登录名 / 编码；都没有时写「代理商 12」这类中文类型 + id，不露 agent #12
 const TYPE = { application: '报备单', agent: '代理商', user: '账号', alarm: '告警', station: '项目', settings: '平台设置', audit: '操作日志', grant: '授权', tenant: '客户' }
 const ROLE = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
