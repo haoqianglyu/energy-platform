@@ -180,7 +180,7 @@ def _bus_errs(b: dict) -> list[str]:
         out.append(f"总线 {b.get('id')}：port 必须是端口号")
     if not serial and drv != "lorawan_ug65" and not b.get("host") and b.get("link") != "miio":
         out.append(f"总线 {b.get('id')}：缺 host")
-    if "retries" in b and drv not in TRANSPORT_DRIVERS["modbus"]:
+    if "retries" in b and pointmap.bus_driver(b) not in TRANSPORT_DRIVERS["modbus"]:   # 旧写法 transport: tcp / rtu 也算 Modbus
         out.append(f"总线 {b.get('id')}：retries 只对 Modbus 总线有效")
     return out
 

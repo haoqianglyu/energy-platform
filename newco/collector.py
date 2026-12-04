@@ -11,8 +11,9 @@
   - 总线时间预算（12-04）：每拍总线线程只能用到核心收结果的截止（拍起点 + 0.8 × 周期，再留 BUDGET_MARGIN_S）。
     先把本拍到期的 poll 各读一遍；可重试的失败（超时 / 无回应 / 坏帧，驱动判定）再用剩下的时间重发，最多 retries 次
     （总线配置，缺省 0 = 不重试），每次重发前静默 retry_gap_s；每次请求的应答超时不超过剩余预算。
-    剩余时间连一次请求都不够：首读跳过（不出读数，下一拍优先补读，stats.budget_skip），重发放弃（按失败记 BAD_COMM，
-    stats.retry_no_budget）。这样一拍不会拖过截止，不再出现「整拍迟到作废 + 下一拍总线忙跳过」。
+    剩余时间连一次请求都不够：首读跳过（不出读数，下一拍排最前补读，stats.budget_skip），重发放弃（按失败记 BAD_COMM，
+    stats.retry_no_budget）。这样失败吃掉的时间不会让一拍拖过截止，不再出现「整拍迟到作废 + 下一拍总线忙跳过」。
+    首读的跳过和压超时只在本拍已经出过失败之后才生效：没有失败的拍（哪怕本来就排得很满、周期很短）和以前逐条相同。
   - 推送型读数（LoRa 上行）每条自成一个 sample、占一个 seq，时间 = UG65 接收时间（time_source = ns）；
     同一条上行只会发一次（驱动按 (DevEUI, fCnt) 去重），不会把旧值当新观测重复写入。
   - seq 只由核心线程分配（SeqState 不跨线程）；一条消息 = 一个批次 = 一个 sample，生成后不再改。
@@ -209,16 +210,17 @@ class BusWorker(threading.Thread):
     def poll_once(self, tick: int, deadline: float | None = None) -> list[Reading]:
         out: list[Reading] = []
         due = due_polls(self.devices, tick, self.base_s, self.fails)
-        if self.carry:   # 上一拍预算不够没读的排最前（本拍本来就到期的不重复读）
-            keys = {poll_key(d, p) for d, p in due}
-            due = [x for x in self.carry if poll_key(*x) not in keys] + due
+        if self.carry:   # 上一拍预算不够没读的排最前（本拍也到期的只读一次，按补读的位置），轮着来，谁都不会一直被挤掉
+            keys = {poll_key(d, p) for d, p in self.carry}
+            due = self.carry + [x for x in due if poll_key(*x) not in keys]
             self.carry = []
         drv = self.driver
         if drv is None:
             return [r for dev, pl in due for r in bad_readings(dev, pl, BAD_CONFIG)]
         retry: list = []   # [设备, poll, 最后一次的错误, 已发次数]
+        failed = False     # 本拍出过失败（时间被超时吃掉）之后，首读才按预算跳过 / 压超时；没失败的拍和以前逐条相同
         for dev, pl in due:   # 第一遍：每个到期的 poll 各读一次
-            left = self._left(deadline)
+            left = self._left(deadline) if failed else None
             if left is not None and left < drv.min_attempt_s(pl):
                 self.carry.append((dev, pl))
                 _bump(self.stats, "budget_skip")
@@ -227,6 +229,7 @@ class BusWorker(threading.Thread):
                 out += drv.read(dev, pl, timeout_s=left)
                 self._ok(dev)
             except DriverError as e:
+                failed = True
                 if e.retryable and drv.retries > 0:
                     retry.append([dev, pl, e, 1])
                 else:

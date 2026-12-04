@@ -95,7 +95,11 @@ class _ReadOnly:
         self.__quiet_until = 0.0
         sock = getattr(self.__client, "socket", None)
         if sock is not None and hasattr(sock, "reset_input_buffer"):
-            sock.reset_input_buffer()
+            try:
+                sock.reset_input_buffer()
+            except Exception as e:   # noqa: BLE001  USB 转串口掉线时 pyserial 抛 OSError / termios.error：按连接级错误处理
+                self.__client.close()
+                raise ModbusReadError(f"reset_input_buffer: {e}") from e
 
     def read(self, fc: int, unit_id: int, start: int, count: int, timeout_s: float | None = None) -> list[int]:
         if type(fc) is not int or fc not in ALLOWED_FC:   # 3.0 / True 之类不放行

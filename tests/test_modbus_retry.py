@@ -343,11 +343,99 @@ class BusRetryTest(unittest.TestCase):
         drv.calls.clear()
         energy = ("meter-c1", 0x4000)
         out = w.poll_once(2, clk() + 0.75)
-        self.assertEqual([c[:2] for c in drv.calls], [AI8, METER])   # 本拍到期的照读，跳过的电表没重复读
+        self.assertEqual([c[:2] for c in drv.calls], [METER, AI8])   # 跳过的电表排最前补读，本拍也到期的不重复读
         w.carry = [(DEV["meter-c1"], DEV["meter-c1"].template.polls[1])]   # 电能（60 s 一次）被跳过：下一拍最先补读
         drv.calls.clear()
         w.poll_once(3, clk() + 0.75)
         self.assertEqual([c[:2] for c in drv.calls], [energy, AI8, METER])
+        self.assertEqual(w.carry, [])
+
+    def test_skipped_poll_due_every_tick_not_starved(self):
+        """Codex 第 1 轮必须修 1：每拍都到期、被预算挤掉的 poll 下一拍排最前，不会一直饿死。"""
+        clk = Clock()
+        drv = ScriptDriver(clk, {AI8: ["lost"]}, timeout_s=0.7)   # ai8 每次吃掉 0.7 s
+        stats = {}
+        w = worker(drv, clk, stats=stats)
+        got = set()
+        for tick in range(1, 5):
+            out = w.poll_once(tick, clk() + 0.75)
+            got |= {r.d for r in out}
+        self.assertIn("meter-c1", got)
+        # 第 1 拍电表被挤掉 → 第 2 拍排最前读到；第 3 拍又被挤 → 第 4 拍读到：隔拍轮到，不会一直饿死
+        # （ai8 连续失败 3 拍后降频，第 4 拍不到期）
+        self.assertEqual([c[0] for c in drv.calls], ["ai8-lab", "meter-c1", "ai8-lab", "ai8-lab", "meter-c1"])
+        self.assertEqual(stats.get("budget_skip"), 2)
+
+    def test_short_period_no_failure_unchanged(self):
+        """Codex 第 1 轮必须修 2：周期短到预算放不下一次请求（0.1 s 周期 → 0.03 s）：没有失败就照旧全发、不压超时、不跳过。"""
+        clk = Clock()
+        drv = ScriptDriver(clk, {}, min_attempt=0.05, rtt=0.01)
+        stats = {}
+        out = worker(drv, clk, stats=stats).poll_once(1, clk() + COLLECT_FRAC * 0.1 - BUDGET_MARGIN_S)
+        self.assertEqual(by_dev(out), {"ai8-lab": {GOOD}, "meter-c1": {GOOD}})
+        self.assertEqual([c[2] for c in drv.calls], [0.5, 0.5])          # 总线 timeout_s，没被压
+        self.assertNotIn("budget_skip", stats)
+
+    def test_full_tick_without_failures_unchanged(self):
+        """Opus 第 1 轮必须修 1：12 台表一拍 0.72 s、没有失败（改前全部 GOOD）→ 改后每拍也全部读到，不按预算跳过。"""
+        from collections import Counter
+        from types import SimpleNamespace
+
+        class FixedDriver(PollDriver):
+            def __init__(self, clk):
+                super().__init__({"id": "b"})
+                self.clk, self.calls, self.timeouts = clk, Counter(), set()
+
+            def min_attempt_s(self, poll):
+                return 0.097                       # = ModbusRtuDriver 9600 / 16 寄存器
+
+            def read(self, dev, poll, timeout_s=None):
+                self.clk.t += 0.06
+                self.calls[dev.id] += 1
+                self.timeouts.add(timeout_s)
+                return [Reading(dev.id, "p", 1.0, GOOD, "")]
+
+        def dev(i):
+            pl = SimpleNamespace(fc=3, start=0, count=16, interval_s=1, points=(SimpleNamespace(key="p", unit=""),))
+            return SimpleNamespace(id=f"m{i}", template=SimpleNamespace(polls=[pl], interval_s=1, points={}))
+
+        clk = Clock()
+        drv = FixedDriver(clk)
+        stats = {}
+        w = BusWorker("b", drv, [dev(i) for i in range(12)], queue.Queue(), 1.0, stats, clock=clk, sleep=lambda s: None)
+        for tick in range(1, 6):
+            start = clk.t = 1000.0 + tick
+            w.poll_once(tick, start + COLLECT_FRAC - BUDGET_MARGIN_S)
+        self.assertEqual(drv.calls["m11"], 5)
+        self.assertEqual(drv.timeouts, {None})
+        self.assertNotIn("budget_skip", stats)
+
+    def test_exhausted_emits_one_set_of_bad_comm(self):
+        """Opus 第 1 轮必须修 2：重试耗尽 / 预算不够放弃，同一 poll 只出一组 BAD_COMM（不按请求数重复）。"""
+        n = len(DEV["meter-c1"].template.polls[0].points)
+        clk = Clock()
+        out = worker(ScriptDriver(clk, {METER: ["lost"]}, retries=2, timeout_s=0.1), clk).poll_once(1, None)
+        self.assertEqual([r.q for r in out if r.d == "meter-c1"], [BAD_COMM] * n)
+        clk = Clock()
+        out = worker(ScriptDriver(clk, {METER: ["lost", "lost", "lost"]}, retries=2), clk).poll_once(1, clk() + 0.75)
+        self.assertEqual([r.q for r in out if r.d == "meter-c1"], [BAD_COMM] * n)
+        clk = Clock()
+        out = worker(ScriptDriver(clk, {METER: ["lost", "exc"]}, retries=2), clk).poll_once(1, clk() + 0.75)
+        self.assertEqual([r.q for r in out if r.d == "meter-c1"], [BAD_COMM] * n)
+
+    def test_skipped_polls_read_first_next_tick(self):
+        """Opus 第 1 轮必须修 2：走真实的跳过路径——被挤掉的 poll（含 60 s 一次的电能）下一拍排最前补读。"""
+        clk = Clock()
+        drv = ScriptDriver(clk, {AI8: ["lost", "ok"]}, timeout_s=0.7)
+        stats = {}
+        w = worker(drv, clk, stats=stats)
+        out = w.poll_once(60, clk() + 0.75)          # ai8、env、电表两个 poll 都到期；ai8 超时吃掉预算 → 跳过 3 个
+        self.assertEqual(stats.get("budget_skip"), 3)
+        self.assertEqual(by_dev(out), {"ai8-lab": {BAD_COMM}})
+        drv.calls.clear()
+        out = w.poll_once(61, clk() + 0.75)
+        self.assertEqual([c[:2] for c in drv.calls], [ENV, METER, ("meter-c1", 0x4000), AI8])
+        self.assertEqual(len([r for r in out if r.k == "energy_imp_kwh"]), 1)
         self.assertEqual(w.carry, [])
 
     def test_first_read_timeout_clamped(self):
@@ -486,6 +574,21 @@ class SerialBoundTest(unittest.TestCase):
         self.assertTrue(sock.is_open)                               # 超时没关口
         self.assertLess(time.monotonic() - t0, COLLECT_FRAC)
 
+    def test_flush_error_is_connection_error(self):
+        """Opus 第 1 轮建议 1：清收缓冲时 USB 转串口掉线（pyserial 抛 OSError）→ 按连接级错误（关口、不重试），本拍别的读数照出。"""
+        meter, ai8 = DEV["meter-c1"], DEV["ai8-lab"]
+        d, sock = self.driver([[], [(0.02, rtu_reply(4, ai8.template.polls[0].count))]], timeout_s=0.1)
+
+        def boom():
+            raise OSError(5, "Input/output error")
+        sock.reset_input_buffer = boom
+        with self.assertRaises(DriverError):
+            d.read(meter, meter.template.polls[0])                 # 超时：口不关，下一个请求前要清缓冲
+        with self.assertRaises(DriverError) as cm:
+            d.read(ai8, ai8.template.polls[0])
+        self.assertFalse(cm.exception.retryable)
+        self.assertFalse(sock.is_open)
+
     def test_stale_reply_flushed_before_next_request(self):
         """口不关之后：首读超时（0.3 s），迟到的应答 0.45 s 才到、躺在收缓冲里 → 下一个请求前清收缓冲，不会被当成它的应答。"""
         meter = DEV["meter-c1"]
@@ -587,7 +690,7 @@ class EndToEndTest(unittest.TestCase):
 
     def test_exhausted(self):
         out, stats, slave = self.run_bus(["drop", "drop", "drop", "ok"], retries=2)
-        self.assertEqual({r.q for r in out}, {BAD_COMM})
+        self.assertEqual([r.q for r in out], [BAD_COMM] * len(DEV["meter-c1"].template.polls[0].points))
         self.assertEqual((slave.requests, stats.get("retry_exhausted")), (3, 1))
 
     def test_exception_code_not_retried(self):
