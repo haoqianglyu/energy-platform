@@ -225,7 +225,7 @@ function openHistory(d) {
       </Table>
     </section>
 
-    <p v-if="data" class="text-xs leading-relaxed text-muted-foreground [&_b]:font-medium [&_b]:text-foreground/80">数据质量：<b>正常</b> = 预期周期内收到有效值；<b>超时</b> = 超过 max(15 s, 3 × 预期周期) 没有新值；<b>断线</b> = 网关离线、设备超过 max(60 s, 3 × 预期周期) 无应答（与告警「测点无数据」同一阈值）、4–20 mA 断线（&lt; 3.8 mA）或通讯失败（连续超过 3 个周期；偶发一两次、之前 3 个周期内有过有效值的不算）；<b>越限</b>（▲▼）= 有效值超出该测点上下限，只是提示（压力上限 = 最高卸载设定 + 0.05 MPa，下限 = 出口压力告警下限；功率上限 = 额定 × 1.15）。时间为北京时间。</p>
+    <p v-if="data" class="text-xs leading-relaxed text-muted-foreground [&_b]:font-medium [&_b]:text-foreground/80">数据质量：<b>正常</b> = 预期周期内收到有效值；<b>超时</b> = 超过 max(15 s, 3 × 预期周期) 没有新值；<b>断线</b> = 网关离线、设备超过 max(60 s, 3 × 预期周期) 无应答（与告警「测点无数据」同一阈值）、4–20 mA 断线（&lt; 3.8 mA）或通讯失败（连续 3 个周期失败；偶发 1–2 次、最近 3 个周期里有过有效值的不算）；<b>越限</b>（▲▼）= 有效值超出该测点上下限，只是提示（压力上限 = 最高卸载设定 + 0.05 MPa，下限 = 出口压力告警下限；功率上限 = 额定 × 1.15）。时间为北京时间。</p>
     <div v-if="!data && !err" :class="cn(CARD, 'px-5 py-10 text-center text-muted-foreground')">加载中</div>
 
     <TwinSidebar v-if="selDev" class="fixed top-[72px] right-4 z-60 max-h-[calc(100vh-92px)] max-[600px]:static" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />

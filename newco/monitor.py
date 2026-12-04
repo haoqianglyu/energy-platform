@@ -6,8 +6,9 @@
 - stale    超时：超过 max(15 s, 3 × 预期周期) 没有新值（和孪生 / 总览的离线判定同一阈值）
 - offline  断线：网关离线；或超过 max(60 s, 3 × 预期周期) 没有有效值（= 告警「测点无数据」阈值）；
            或最新读数质量码为 BAD_OPEN（4–20 mA 断线）/ BAD_OVER（超量程）/ BAD_COMM 等通讯失败
-           （BAD_COMM 容错：最新的 BAD_COMM 之前 3 个预期周期内还有过有效值，按偶发丢帧处理，不判「通讯失败」，
-           照常按最近有效值的新旧判 ok / stale；连续失败超过 3 个周期才判。只影响显示，不改数据和告警）
+           （BAD_COMM 容错：最近 3 个周期——最新这条 BAD_COMM 所在周期和它之前 2 个周期——里有过有效值，按偶发丢帧处理，
+           不判「通讯失败」，照常按最近有效值的新旧判 ok / stale；连续 3 次失败当拍就判（网关连续失败 3 次后降频到 30 s，
+           容错窗口必须在那之前收口）。只影响显示（实时监控页、AI 巡检 get_realtime），不改数据和告警）
 - pending  未接入：测点已建好，网关还没上报过
 越限（over = high / low）不是数据质量，是工况：只对 ok / stale 的有效值判，单独计数。
 """
@@ -16,7 +17,7 @@ from __future__ import annotations
 from .device_types import KEYS, stale_s
 
 STALE_MIN_S = 15
-BAD_COMM_GRACE_CYCLES = 3   # 最新一条 BAD_COMM 往前这么多个预期周期内有过有效值：不判「通讯失败」
+BAD_COMM_GRACE_CYCLES = 3   # 最近 3 个周期（含最新这条 BAD_COMM 所在周期）里有过有效值：不判「通讯失败」
 QUALITY_NAME = {"ok": "正常", "stale": "超时", "offline": "断线", "pending": "未接入"}
 
 # 测点显示名（point.name 为空时用）：DTSU666 三相表的各相量等
@@ -64,11 +65,13 @@ def classify(*, status: str, quality: str | None, age_s: float | None, good_age_
 
 
 def _comm_blip(quality: str | None, age_s: float, good_age_s: float | None, expected_interval_s: float | None) -> bool:
-    """偶发通讯失败：最新一条是 BAD_COMM，且它之前 3 个预期周期内有过有效值（两条的时间差 = good_age_s - age_s，
-    和页面多久刷新、入库延迟无关）。只对 BAD_COMM：BAD_OPEN / BAD_OVER 是传感器真实状态、BAD_CONFIG 是配置错，照旧立即显示。"""
+    """偶发通讯失败：最新一条是 BAD_COMM，且最近 3 个周期里有过有效值——有效值比这条 BAD_COMM 早不到 2.5 个周期
+    （两条的时间差 = good_age_s - age_s，和页面多久刷新、入库延迟无关；取 2.5 而不是 2，留出采样时间戳的毫秒抖动）。
+    即容忍连续 1–2 次失败，第 3 次连续失败当拍就判——和网关 collector.FAIL_BACKOFF_N = 3（之后降频、失败不再每拍上报）对齐。
+    只对 BAD_COMM：BAD_OPEN / BAD_OVER 是传感器真实状态、BAD_CONFIG 是配置错，照旧立即显示。"""
     if quality != "BAD_COMM" or good_age_s is None:
         return False
-    return good_age_s - age_s <= BAD_COMM_GRACE_CYCLES * float(expected_interval_s or 1)
+    return good_age_s - age_s < (BAD_COMM_GRACE_CYCLES - 0.5) * float(expected_interval_s or 1)
 
 
 def fmt_age(s: float) -> str:
