@@ -126,3 +126,6 @@ export function matchSn(rows, k) {
 }
 
 export const ovCount = (ov) => Object.keys(ov?.points || {}).length + Object.keys(ov?.params || {}).length + (ov?.byte_order ? 1 : 0)
+
+/** 提示里的设备称呼：有名称用「名称（位号）」，没有名称只给位号（12-04 强哥：提示别只显示编号） */
+export const devText = (d) => (d?.name && d.name !== d.code ? `${d.name}（${d.code}）` : d?.code || '')

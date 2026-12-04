@@ -25,7 +25,7 @@ import { me, can } from '../me.js'
 import { cityLabel } from '../regions.js'
 import { refreshPending } from '../pending.js'
 import { crumb } from '../crumb.js'
-import { APP_STATUS, appDot } from '../projects.js'
+import { APP_STATUS, appDot, approvedText } from '../projects.js'
 
 const router = useRouter(), route = useRoute()
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
@@ -73,7 +73,7 @@ async function run(confirm) {
   try {
     const r = act.value === 'approve' ? await api.approveApplication(a.id, comment.value.trim() || null, licStart.value, licEnd.value)
       : act.value === 'reject' ? await api.rejectApplication(a.id, comment.value.trim(), confirm) : await api.withdrawApplication(a.id)
-    toast.success({ approve: `已通过，已建项目 ${r.station_code || ''}`, reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
+    toast.success({ approve: approvedText(r), reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
     cur.value = r; act.value = null; refreshPending(); load()
   } catch (e) { actErr.value = errText(e) } finally { busy.value = false }
 }

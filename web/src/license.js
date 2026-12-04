@@ -4,17 +4,17 @@
 export const LIC_LABEL = { active: '正常', expiring: '30 天内到期', grace: '宽限期', suspended: '已停服', archive_due: '待归档', internal: '内部' }
 export const LIC_KEYS = ['active', 'expiring', 'grace', 'suspended', 'archive_due', 'internal']
 export const licKey = (l) => (!l ? null : l.kind === 'internal' ? 'internal' : l.state)
-// 正常 = 中性，到期 = 暖色，宽限 = 橙（--ui-orange，深浅色各一值，与停服红拉开），停服 = 红，内部 = 灰
+// 正常 = 绿（--ui-success，12-04 强哥：灰色看着像停用），到期 = 暖色，宽限 = 橙（--ui-orange，深浅色各一值，与停服红拉开），停服 = 红，内部 = 灰
 // 类名必须写成完整字面量（不能用模板插值），tailwind.css 用 @source 扫描本文件
 export const LIC_BADGE = {
-  active: 'text-foreground',
+  active: 'border-[var(--ui-success)]/45 bg-[var(--ui-success)]/10 text-[var(--ui-success-ink)]',
   expiring: 'border-[var(--ui-warning)]/50 bg-[var(--ui-warning)]/10 text-[var(--ui-warning-ink)]',
   grace: 'border-[var(--ui-orange)]/50 bg-[var(--ui-orange)]/12 text-[var(--ui-orange-ink)]',
   suspended: 'border-destructive/50 bg-destructive/10 text-destructive',
   archive_due: 'border-destructive/40 text-destructive',
   internal: 'border-dashed text-muted-foreground',
 }
-export const LIC_DOT = { active: 'bg-muted-foreground/60', expiring: 'bg-[var(--ui-warning)]', grace: 'bg-[var(--ui-orange)]', suspended: 'bg-destructive', archive_due: 'bg-destructive', internal: 'bg-muted-foreground/40' }
+export const LIC_DOT = { active: 'bg-[var(--ui-success)]', expiring: 'bg-[var(--ui-warning)]', grace: 'bg-[var(--ui-orange)]', suspended: 'bg-destructive', archive_due: 'bg-destructive', internal: 'bg-muted-foreground/40' }
 
 export const BANNER_TONE = {
   notice: 'border-[var(--ui-warning)]/35 bg-[var(--ui-warning)]/6 text-foreground [&_svg]:text-[var(--ui-warning-ink)]',
