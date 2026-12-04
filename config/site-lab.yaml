@@ -22,7 +22,10 @@ buses:
   # 一条 RS485 总线：电表 + 8CH + 温湿度大气压，9600 8N1（温湿度出厂 4800 / 地址 1，到货先改，见 README）。
   # 真机（2026-11-22 切换）：
   # timeout_s 0.3 → 0.5：电表 DDSU666 偶发不应答（0.3 s 时 5 min 约 5 次 BAD_COMM），见 PR「实验台切真实 485 设备」
-  - { id: rs485-a, driver: modbus_rtu, link: serial, port: /dev/rs485-a, baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.5 }
+  # retries 2（12-04，负责人同意）：0.5 s 都不应答是丢帧不是慢，加长超时没用；超时 / 无回应 / 坏帧在本拍剩余时间里重发，
+  # 最多 2 次（不对异常码重发，不拖过本拍截止，见 newco/collector.py「总线时间预算」）
+  - { id: rs485-a, driver: modbus_rtu, link: serial, port: /dev/rs485-a, baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.5,
+      retries: 2 }
   # 模拟：RTU 帧走 TCP（和串口上的报文逐字节相同）；也可用 socat 伪串口：link: serial, port: /tmp/ttyV0
   # - { id: rs485-a, driver: modbus_rtu, link: tcp, host: simulator-lab, port: 5021,
   #     baudrate: 9600, bytesize: 8, parity: N, stopbits: 1, timeout_s: 0.3 }

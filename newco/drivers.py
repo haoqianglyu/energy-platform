@@ -2,7 +2,10 @@
 
 collector 主循环不按协议分支：每条总线按 `driver` 名从 DRIVERS 里取一个类。
 
-- 轮询型 PollDriver：`read(dev, poll) -> list[Reading]`，通信失败抛 DriverError（调用方记 BAD_COMM）。
+- 轮询型 PollDriver：`read(dev, poll, timeout_s=None) -> list[Reading]`，通信失败抛 DriverError（调用方记 BAD_COMM）；
+  DriverError.retryable 表示同一请求再发一次可能成功（超时 / 无回应 / 坏帧）。重试次数 `retries`（总线配置，缺省 0）、
+  重发前静默 `retry_gap_s`、一次请求至少要的时间 `min_attempt_s(poll)` 由驱动给，什么时候重发、还有没有时间由总线线程定
+  （collector.BusWorker，按本拍时间预算）。timeout_s = 本次请求最多等多久（预算剩得少时比总线 timeout_s 短）。
   modbus_tcp / modbus_rtu（只读，白名单在 modbus_ro 的发送入口）、miot_plug（小米插座，只读开关状态）。
 - 推送型 PushDriver：`open(on_readings)` / `close()`；lorawan_ug65：订阅 UG65 内置网络服务器推到 MQTT 的上行，
   按 (DevEUI, fCnt) 去重、fCnt 回退（重新入网）后重置；每条上行自成一组读数，带 UG65 接收时间。
@@ -39,11 +42,28 @@ class Reading(NamedTuple):
 
 
 class DriverError(Exception):
-    pass
+    def __init__(self, msg: str = "", *, retryable: bool = False):
+        super().__init__(msg)
+        self.retryable = retryable
+
+
+MAX_RETRIES = 5              # 总线配置 retries 上限（cfgcheck 同一上限）
+RETRY_GAP_MIN_S = 0.02       # 重发前至少静默这么久：≥ RTU 帧间 3.5 字符，且盖过 FTDI 16 ms 延迟定时器里可能还没送上来的残帧
+REPLY_MARGIN_S = 0.05        # 估一次请求要多久时，在报文线上时间之外给从站处理 / USB 转发留的余量
+
+
+def bus_retries(bus: dict) -> int:
+    """总线配置 retries：缺省 0（不重试，和以前一样）；0–MAX_RETRIES 的整数，其他值算配置错。"""
+    n = bus.get("retries", 0)
+    if type(n) is not int or not 0 <= n <= MAX_RETRIES:
+        raise ValueError(f"bus {bus.get('id')}: retries must be an integer 0–{MAX_RETRIES}, got {n!r}")
+    return n
 
 
 class PollDriver:
     kind = "poll"
+    retries = 0
+    retry_gap_s = 0.0
 
     def __init__(self, bus: dict):
         self.bus = bus
@@ -54,7 +74,11 @@ class PollDriver:
     def close(self) -> None:
         pass
 
-    def read(self, dev: Device, poll: Poll) -> list[Reading]:
+    def min_attempt_s(self, poll: Poll | None) -> float:
+        """一次请求至少要留多少时间才值得发（本拍剩余预算比它少就不发 / 不重发）。0 = 不按预算跳过。"""
+        return 0.0
+
+    def read(self, dev: Device, poll: Poll, timeout_s: float | None = None) -> list[Reading]:
         raise NotImplementedError
 
 
@@ -73,11 +97,23 @@ class PushDriver:
 
 # ---------------------------------------------------------------- Modbus
 class _Modbus(PollDriver):
-    def read(self, dev: Device, poll: Poll) -> list[Reading]:
+    char_s = 0.0             # 线上一个字符的时间（RTU：(起始 + 数据 + 校验 + 停止位) / 波特率）；Modbus TCP 不算
+
+    def _setup_retry(self, bus: dict) -> None:
+        self.timeout_s = float(bus.get("timeout_s", 0.3))
+        self.retries = bus_retries(bus)
+        self.retry_gap_s = max(RETRY_GAP_MIN_S, 3.5 * self.char_s)
+
+    def min_attempt_s(self, poll: Poll | None) -> float:
+        # 请求 8 字节 + 应答 5 + 2×寄存器数 字节的线上时间 + 余量；不会超过总线 timeout_s（那是一次请求最多等的时间）
+        n = 8 + 5 + 2 * (poll.count if poll else 1)
+        return min(self.timeout_s, n * self.char_s + REPLY_MARGIN_S)
+
+    def read(self, dev: Device, poll: Poll, timeout_s: float | None = None) -> list[Reading]:
         try:
-            regs = self.client.read(poll.fc, dev.unit_id, poll.start, poll.count)
+            regs = self.client.read(poll.fc, dev.unit_id, poll.start, poll.count, timeout_s=timeout_s)
         except ModbusReadError as e:
-            raise DriverError(str(e)) from e
+            raise DriverError(str(e), retryable=e.retryable) from e
         out = []
         t = dev.template
         for p in poll.points:
@@ -93,7 +129,8 @@ class _Modbus(PollDriver):
 class ModbusTcpDriver(_Modbus):
     def __init__(self, bus: dict):
         super().__init__(bus)
-        self.client = ReadOnlyModbusTcp(bus["host"], int(bus["port"]), float(bus.get("timeout_s", 0.3)))
+        self._setup_retry(bus)
+        self.client = ReadOnlyModbusTcp(bus["host"], int(bus["port"]), self.timeout_s)
 
 
 class ModbusRtuDriver(_Modbus):
@@ -104,10 +141,13 @@ class ModbusRtuDriver(_Modbus):
         link = bus.get("link", "serial")
         if link == "serial" and not bus.get("port"):
             raise ValueError("modbus_rtu serial bus needs port")
+        baud, bytesize = int(bus.get("baudrate", 9600)), int(bus.get("bytesize", 8))
+        parity, stopbits = str(bus.get("parity", "N")), int(bus.get("stopbits", 1))
+        self.char_s = (1 + bytesize + (parity != "N") + stopbits) / baud   # RTU over TCP 也按串口参数估（后面多半接着串口服务器）
+        self._setup_retry(bus)
         self.client = ReadOnlyModbusRtu(
-            link=link, port=bus.get("port"), host=bus.get("host"), baudrate=int(bus.get("baudrate", 9600)),
-            bytesize=int(bus.get("bytesize", 8)), parity=str(bus.get("parity", "N")), stopbits=int(bus.get("stopbits", 1)),
-            timeout_s=float(bus.get("timeout_s", 0.3)))
+            link=link, port=bus.get("port"), host=bus.get("host"), baudrate=baud,
+            bytesize=bytesize, parity=parity, stopbits=stopbits, timeout_s=self.timeout_s, quiet_s=self.retry_gap_s)
 
 
 # ---------------------------------------------------------------- 小米插座（只读）
@@ -148,7 +188,7 @@ class MiotPlugDriver(PollDriver):
             raise DriverError(f"miio: {e}") from e
         return {r["did"]: r.get("value") for r in res if r.get("code", 0) == 0}
 
-    def read(self, dev: Device, poll: Poll) -> list[Reading]:
+    def read(self, dev: Device, poll: Poll, timeout_s: float | None = None) -> list[Reading]:
         props = self._props(dev)
         out = []
         for p in dev.template.points.values():
