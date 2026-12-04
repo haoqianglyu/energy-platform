@@ -26,6 +26,42 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(self.q(status="pending"), "pending")
         self.assertEqual(self.q(age_s=None, good_age_s=None), "offline")
 
+    def test_bad_comm_grace_three_cycles(self):
+        """偶发 BAD_COMM（实验台电表丢帧）：最近 3 个周期里有过有效值 → 不判通讯失败（容忍连续 1–2 次）；连续 3 次 → 判。"""
+        def cl(**kw):
+            base = dict(status="active", quality="BAD_COMM", expected_interval_s=1, gateway_online=True)
+            base.update(kw)
+            return M.classify(**base)
+        self.assertEqual(cl(age_s=0.5, good_age_s=1.5)["q"], "ok")          # 连续 1 次
+        self.assertEqual(cl(age_s=0.5, good_age_s=2.5)["q"], "ok")          # 连续 2 次
+        self.assertEqual(cl(age_s=0.5, good_age_s=2.495)["q"], "ok")        # 时间戳抖动
+        for gap in (2.995, 3.0, 3.004):                                      # 连续 3 次（含毫秒抖动）：判
+            r = cl(age_s=0.5, good_age_s=0.5 + gap)
+            self.assertEqual((r["q"], r["reason"]), ("offline", "通讯失败"), gap)
+        self.assertEqual(cl(age_s=5, good_age_s=6)["q"], "ok")              # 入库 / 刷新延迟不影响：按两条的时间差算
+        self.assertEqual(cl(age_s=1, good_age_s=None)["q"], "offline")      # 从没有过有效值
+        # 60 s 周期的电能：容错 < 150 s（无数据阈值 180 s 之内，这两条真的钉住容错逻辑）
+        self.assertEqual(cl(age_s=1, good_age_s=120, expected_interval_s=60)["q"], "ok")
+        self.assertEqual(cl(age_s=1, good_age_s=170, expected_interval_s=60)["q"], "offline")
+        self.assertEqual(cl(age_s=0.5, good_age_s=1.5, expected_interval_s=None)["q"], "ok")   # 没配周期按 1 s
+        # 容错期内照常判超时：有效值本身已经旧了
+        self.assertEqual(cl(age_s=14, good_age_s=16)["q"], "stale")
+        # 只对 BAD_COMM：传感器断线 / 超量程 / 配置错照旧立即显示
+        for q in ("BAD_OPEN", "BAD_OVER", "BAD_CONFIG", "BAD"):
+            self.assertEqual(cl(quality=q, age_s=0.5, good_age_s=1.5)["q"], "offline", q)
+        self.assertEqual(cl(gateway_online=False, age_s=0.5, good_age_s=1.5)["q"], "offline")   # 网关离线优先
+
+    def test_bad_comm_with_collector_backoff(self):
+        """设备真断开：网关连续失败 FAIL_BACKOFF_N 次后降频到 BACKOFF_S，后面的 BAD_COMM 不再每拍上报。
+        容错窗口必须在降频前收口，否则降频期间页面一直显示「正常」（Opus 第 1 轮必须修 1）。"""
+        from newco import collector as C
+        n = C.FAIL_BACKOFF_N
+        self.assertLessEqual(M.BAD_COMM_GRACE_CYCLES, n)
+        for now in (n, 5, 10, 20, 29):   # 第 n 次失败之后的任何时刻（降频到 BACKOFF_S 的下一次读之前）
+            r = M.classify(status="active", quality="BAD_COMM", age_s=now - n, good_age_s=now,
+                           expected_interval_s=1, gateway_online=True)
+            self.assertEqual((r["q"], r["reason"]), ("offline", "通讯失败"), now)
+
     def test_limits(self):
         cfg = {"defaults": {"u": {"low": 198, "high": 242}}, "derived": {"pressure_high_margin_mpa": 0.05, "power_high_ratio": 1.15},
                "stations": {"st-x": {"meter-1:u": None}}}
