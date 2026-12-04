@@ -14,6 +14,7 @@ import { theme, themePref, setThemePref, THEME_OPTIONS } from '../theme.js'
 import POSTER from './login-poster.json'
 import BrandLogo from '../components/BrandLogo.vue'
 import { brand } from '../brand.js'
+import IcpLink from '@/components/icp/IcpLink.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -382,7 +383,7 @@ onBeforeUnmount(() => {
               <svg v-if="busy" viewBox="0 0 24 24" width="16" height="16" class="animate-spin motion-reduce:animate-none" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.2-8.56" /></svg>{{ busy ? '登录中…' : '登录' }}</button>
           </form>
         </div>
-        <span class="lp3-foot">{{ brand.name }} {{ brand.en }} · v0.1</span>
+        <span class="lp3-foot">{{ brand.name }} {{ brand.en }} · v0.1<IcpLink prefix=" · " /></span>
       </aside>
     </main>
   </div>

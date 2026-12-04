@@ -1,5 +1,5 @@
 # 域名 / 服务器 IP 由 caddy 容器环境变量 SITE_DOMAIN / SERVER_IP 给（服务器 .env，deploy.sh 按目标机写入）：
-#   杭州（主）iot.cosyhome.com.cn / 47.114.96.183（ECS keduyun-prod，阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
+#   杭州（主）iot.cosyhome.com.cn + data.keduyun.cn / 47.114.96.183（ECS keduyun-prod，阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
 # Caddy 自动签发 Let's Encrypt 证书（HTTP-01 / TLS-ALPN-01，证书在 caddydata 卷）。
 #   /api/*        → api
 #   /v1/*         → llm-relay（大模型中转，网关令牌鉴权；不压缩、不缓冲，SSE 流式逐事件下发；请求体 ≤ 256 KB）
@@ -9,7 +9,11 @@
 # 管理平台：{$ADMIN_DOMAIN}（缺省 admin.localhost 占位，真实域名由 deploy.sh 写进 .env），同一份 /srv/dist，回退到 /admin.html；
 #   /api/* 同源反代到同一个 api（cookie host-only，两个站各自登录，不用 CORS）。看板域名的 /admin.html 跳到管理子域、
 #   /go/admin/<path> 跳到管理子域的同一路径，管理子域的 /go/dashboard 跳回看板（前端不写死任何域名）。
-{$SITE_DOMAIN} {
+# 两套域名并行（2026-12-04 起）：老域名 SITE_DOMAIN / ADMIN_DOMAIN（iot / controliot.cosyhome.com.cn）照常可用，
+#   新域名 SITE_DOMAIN_ALT / ADMIN_DOMAIN_ALT（data / control.keduyun.cn）是同一套后端；互跳只在同一套域名之间
+#   （data ↔ control、iot ↔ controliot），不会从新域名跳回老域名。站点内容写在下面两个 snippet 里，{args[0]} = 对端域名。
+#   ALT 没配置（hk 等）时用 *.localhost 占位，和 ADMIN_DOMAIN 的占位做法一样。
+(dashboard) {
 	# 动态响应（/api）现压兜底；静态文件优先发构建时预压好的 .br / .gz（见 file_server precompressed）
 	# /v1/*（大模型中转）不压缩：压缩缓冲会让 SSE「卡住再一次吐出」
 	@compressible not path /v1/*
@@ -40,11 +44,11 @@
 		}
 	}
 	# 管理平台不在看板域名下提供：跳到管理子域
-	redir /admin.html https://{$ADMIN_DOMAIN:admin.localhost}/ 302
+	redir /admin.html https://{args[0]}/ 302
 	# 看板 → 管理平台的某一页（告警详情「去管理平台处理」）：和管理子域的 /go/dashboard/* 对称，
 	# {uri} 是去掉 /go/admin 前缀后的路径 + 查询串，原样带到管理子域（/go/admin/alarms/12 → 管理子域 /alarms/12）
 	handle_path /go/admin/* {
-		redir https://{$ADMIN_DOMAIN:admin.localhost}{uri} 302
+		redir https://{args[0]}{uri} 302
 	}
 	# 其他：SPA 回退到 index.html。route 内按书写顺序执行，缓存头按 try_files 改写后的路径判断：
 	# index.html 每次协商（发版后立即拿到新入口），海报等 public/ 下不带 hash 的文件缓存 1 天
@@ -63,7 +67,7 @@
 	}
 }
 
-{$ADMIN_DOMAIN:admin.localhost} {
+(admin) {
 	encode zstd gzip
 	# 安全头与看板一致
 	header {
@@ -74,10 +78,10 @@
 	handle /api/* {
 		reverse_proxy api:8000
 	}
-	redir /go/dashboard https://{$SITE_DOMAIN}/ 302
+	redir /go/dashboard https://{args[0]}/ 302
 	# {uri} 是去掉前缀后的路径 + 查询串（没有查询串时不带 ?），「打开看板」的 ?station= 原样带过去
 	handle_path /go/dashboard/* {
-		redir https://{$SITE_DOMAIN}{uri} 302
+		redir https://{args[0]}{uri} 302
 	}
 	handle /assets/* {
 		root * /srv/dist
@@ -103,6 +107,22 @@
 			}
 		}
 	}
+}
+
+{$SITE_DOMAIN} {
+	import dashboard {$ADMIN_DOMAIN:admin.localhost}
+}
+
+{$ADMIN_DOMAIN:admin.localhost} {
+	import admin {$SITE_DOMAIN}
+}
+
+{$SITE_DOMAIN_ALT:data.localhost} {
+	import dashboard {$ADMIN_DOMAIN_ALT:control.localhost}
+}
+
+{$ADMIN_DOMAIN_ALT:control.localhost} {
+	import admin {$SITE_DOMAIN_ALT:data.localhost}
 }
 
 http://{$SERVER_IP} {

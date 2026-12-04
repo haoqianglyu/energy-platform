@@ -14,6 +14,7 @@ import { me } from '../me.js'
 import AlarmBell from '../components/AlarmBell.vue'
 import { loadAlarmCounts } from '../alarmCounts.js'
 import { usePolling } from '@/lib/usePolling.js'
+import SiteFooter from '@/components/icp/SiteFooter.vue'
 
 const route = useRoute()
 // 详情页（meta.nav 指向的菜单不是本页）：管理平台 / 代理商 / 某代理商名
@@ -51,6 +52,7 @@ usePolling(loadAlarmCounts, { interval: 60000, onError: () => {} })
       <motion.main :key="route.name" class="w-full min-w-0 flex-1 p-4 md:p-6" :initial="{ opacity: 0, y: 4 }" :animate="{ opacity: 1, y: 0 }" :transition="{ duration: 0.18, ease: 'easeOut' }">
         <router-view />
       </motion.main>
+      <SiteFooter />
     </SidebarInset>
     <Toaster :theme="theme === 'dark' ? 'dark' : 'light'" position="top-right" :duration="3500" rich-colors />
   </SidebarProvider>

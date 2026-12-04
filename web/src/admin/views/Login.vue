@@ -14,6 +14,7 @@ import { login } from '../../auth.js'
 import { theme } from '../../theme.js'
 import ThemeSeg from '../../components/ThemeSeg.vue'
 import { markLogin, clearMark } from '../session.js'
+import IcpLink from '@/components/icp/IcpLink.vue'
 
 const route = useRoute(), router = useRouter()
 const username = ref(''), password = ref(''), keep = ref(false)
@@ -120,7 +121,7 @@ async function submit() {
       </main>
       <footer class="al-foot text-[13.5px] text-muted-foreground">
         <span>只看现场数据？<a :href="DASHBOARD_URL" class="al-link inline-flex items-center gap-1 rounded font-medium text-primary underline-offset-[3px] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">打开看板<ArrowUpRight class="size-3.5" /></a></span>
-        <span class="text-xs">© {{ year }} 刻度云</span>
+        <span class="text-xs">© {{ year }} 刻度云<IcpLink prefix=" · " /></span>
       </footer>
     </section>
   </div>
