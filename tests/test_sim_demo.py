@@ -1,6 +1,8 @@
 """演示站模拟器（newco/sim_demo.py）：寄存器按型号库点表编码，网关驱动按同一份点表解码能读回合理值；故障场景生效。"""
 import asyncio
+import contextlib
 import json
+import queue
 import random
 import socket
 import tempfile
@@ -9,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from newco import registry, sim_demo
+from newco import collector, configd, gwconfig, registry, sim_demo
 from newco.drivers import ModbusTcpDriver
 from newco.pointmap import Device, decode
 from newco.simulator import Plant
@@ -26,6 +28,41 @@ def _read(tpl, img):
         v, q = decode(tpl, p, img[p.addr:p.addr + (2 if p.type == "float32" else 1)])
         out[k] = v
     return out
+
+
+@contextlib.contextmanager
+def serve_sim():
+    """在随机端口起演示站模拟器（Modbus TCP），返回 (端口, cfg, 原始点表 dict)。"""
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    cfg, tpls = sim_demo.load(CFG)
+    cfg["simulator"]["listen_port"] = port
+    cfg["simulator"]["warmup_s"] = 60
+    orig = sim_demo.load
+    sim_demo.load = lambda _p: (cfg, tpls)
+    loop = asyncio.new_event_loop()
+
+    def serve():
+        try:
+            loop.run_until_complete(sim_demo.main(CFG))
+        except RuntimeError:   # 测试结束时停事件循环
+            pass
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        yield port, cfg
+    finally:
+        sim_demo.load = orig
+        loop.call_soon_threadsafe(loop.stop)
+
+
+def raw_templates(cfg) -> dict:
+    """设备编号 → 型号库点表原文（和平台下发包里 templates 同一份内容）。"""
+    import yaml
+    pm = yaml.safe_load((Path(CFG).parent / cfg["pointmap"]).read_text(encoding="utf-8"))
+    return {d["id"]: (json.loads((Path(CFG).parent / d["template_file"]).read_text(encoding="utf-8")) if "template_file" in d
+                      else pm["templates"][d["template"]]) for d in cfg["devices"]}
 
 
 class SimDemoTest(unittest.TestCase):
@@ -194,6 +231,48 @@ class SimDemoTcpTest(unittest.TestCase):
         finally:
             sim_demo.load = orig
             loop.call_soon_threadsafe(loop.stop)
+
+
+class PushCollectTest(unittest.TestCase):
+    """平台签名下发配置 → 网关验签、对模拟器试读通过并落盘 → 按落盘配置建驱动采一拍：3 个从站的点表测点都读到 GOOD。
+    （之后的 MQTT 上报 / 入库是现有网关和 ingest 链路，tests/test_gateway、test_ingest_* 覆盖；不在这里重复。）"""
+
+    def test_signed_push_trial_read_and_collect(self):
+        GW = "gw-demo-t"
+        ident = {"id": GW, "tenant": "t-demo", "site": "st-demo-t"}
+        with serve_sim() as (port, cfg), tempfile.TemporaryDirectory() as d:
+            raws = raw_templates(cfg)
+            content = {"schema": 1, "gateway": dict(ident, poll_interval_s=1), "data_source": "field", "simulator": {},
+                       "buses": [{"id": "com1", "driver": "modbus_tcp", "host": "127.0.0.1", "port": port, "timeout_s": 1.0}],
+                       "templates": raws,
+                       "profiles": {k: {"profile_id": i + 1, "model_id": i + 1, "version": 1} for i, k in enumerate(raws)},
+                       "devices": [{"id": x["id"], "bus": "com1", "template": x["id"], "unit_id": x["unit_id"], "name": x["id"]}
+                                   for x in cfg["devices"]]}
+            signer = configd.Signer.generate()
+            msg = configd.build_message(signer, GW, 1, "abcdef012345", content, "2026-12-05T00:00:00+00:00").encode()
+            acks = []
+            for _ in range(30):   # 模拟器线程刚起，端口可能还没监听
+                ap = gwconfig.Applier(GW, ident, signer.public_b64, gwconfig.Store(d), "9.9.9")
+                acks, restart = ap.handle(msg)
+                if restart:
+                    break
+                time.sleep(0.3)
+            self.assertTrue(restart, acks)
+            self.assertEqual([a["status"] for a in acks], ["received"])
+            ap = gwconfig.Applier(GW, ident, signer.public_b64, gwconfig.Store(d), "9.9.9")
+            ap.recover()
+            site = ap.load_current()
+            self.assertIsNotNone(site)
+            workers, pushers = collector.build_drivers(site, queue.Queue(), {}, 1.0)
+            self.assertEqual((len(workers), pushers), (1, []))
+            got = {(r.d, r.k): r for r in workers[0].poll_once(0)}
+            workers[0].driver.close()
+            for x in cfg["devices"]:
+                keys = {p["key"] for p in raws[x["id"]]["points"]}
+                self.assertTrue(keys, x["id"])
+                for k in keys:
+                    self.assertEqual(got[(x["id"], k)].q, "GOOD", (x["id"], k))
+            self.assertTrue(0.3 < got[("ai8-01", "p_tank")].v < 0.9)
 
 
 if __name__ == "__main__":
