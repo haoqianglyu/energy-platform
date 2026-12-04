@@ -1,6 +1,7 @@
 <script setup>
 import { watch, defineAsyncComponent } from 'vue'
 import { user } from './auth.js'
+import SiteFooter from './components/icp/SiteFooter.vue'
 // 页头 / 底栏 / 数据层只在登录后用到：按需加载，登录页首屏不带这些代码
 const AppHeader = defineAsyncComponent(() => import('./components/AppHeader.vue'))
 const LicenseBanner = defineAsyncComponent(() => import('./components/LicenseBanner.vue'))
@@ -23,6 +24,7 @@ watch(user, async (u) => {
     <AppHeader />
     <LicenseBanner />
     <router-view />
+    <SiteFooter />
     <MobileTabbar />
   </div>
   <Toaster v-if="user" position="top-center" :duration="2500" rich-colors />

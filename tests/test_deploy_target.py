@@ -40,7 +40,8 @@ def tearDownModule():
 
 
 def run(*args, **env):
-    e = {k: v for k, v in os.environ.items() if k not in ("TARGET", "HOST", "SITE_DOMAIN", "SERVER_IP", "ADMIN_DOMAIN")}
+    e = {k: v for k, v in os.environ.items() if k not in ("TARGET", "HOST", "SITE_DOMAIN", "SERVER_IP", "ADMIN_DOMAIN",
+                                                        "SITE_DOMAIN_ALT", "ADMIN_DOMAIN_ALT")}
     e.update({"DEPLOY_PRINT_TARGET": "1", **env, "PATH": f"{STUB_DIR}{os.pathsep}{os.environ.get('PATH', '')}"})
     return subprocess.run(["sh", str(SH), *args], cwd=ROOT, env=e, capture_output=True, text=True, timeout=30)
 
@@ -63,7 +64,18 @@ class DeployTargetTest(unittest.TestCase):
         self.assertEqual(t["SERVER_IP"], "47.114.96.183")
         self.assertEqual(t["SITE_DOMAIN"], "iot.cosyhome.com.cn")
         self.assertEqual(t["ADMIN_DOMAIN"], "controliot.cosyhome.com.cn")
+        # 第二套域名（keduyun.cn，12-04 起和老域名并行）
+        self.assertEqual(t["SITE_DOMAIN_ALT"], "data.keduyun.cn")
+        self.assertEqual(t["ADMIN_DOMAIN_ALT"], "control.keduyun.cn")
         self.assertEqual(t["PREBUILT_WEB"], "1")
+
+    def test_alt_domains_written_to_env(self):
+        # 远端 .env 的 ENV_SET 带上 ALT 两个变量（否则 compose 用 *.localhost 占位，新域名不生效）
+        src = SH.read_text()
+        self.assertIn("SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT $D_MIRRORS", src)
+
+        # 拼进远端命令前和其他域名一样过字符白名单
+        self.assertIn('for v in "$SITE_DOMAIN" "$SERVER_IP" "$ADMIN_DOMAIN" "$SITE_DOMAIN_ALT" "$ADMIN_DOMAIN_ALT"; do', src)
 
     def test_prod_explicit_and_env(self):
         self.assertEqual(parse(run("prod").stdout)["HOST"], "keduyun-prod")
@@ -102,6 +114,7 @@ class DeployTargetTest(unittest.TestCase):
         t = parse(run("hk").stdout)
         self.assertEqual((t["HOST"], t["SERVER_IP"], t["SITE_DOMAIN"], t["PREBUILT_WEB"]),
                          ("newco-hk", "47.82.96.199", "iot.haoqianglyu.com", "0"))
+        self.assertEqual((t["SITE_DOMAIN_ALT"], t["ADMIN_DOMAIN_ALT"]), ("data.localhost", "control.localhost"))
 
     def test_unknown_target(self):
         r = run("xx")

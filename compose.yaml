@@ -215,10 +215,12 @@ services:
         NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
     image: newco-caddy:dev
     restart: unless-stopped
-    environment:   # Caddyfile 里的 {$SITE_DOMAIN} / {$SERVER_IP} / {$ADMIN_DOMAIN}；deploy.sh 按目标机写进 .env
+    environment:   # Caddyfile 里的 {$SITE_DOMAIN} / {$SERVER_IP} / {$ADMIN_DOMAIN} / *_ALT；deploy.sh 按目标机写进 .env
       SITE_DOMAIN: ${SITE_DOMAIN:?}
       SERVER_IP: ${SERVER_IP:?}
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.localhost}   # 管理平台站点（Caddyfile 第二个站点块）；空值会让站点地址为空，所以给占位
+      SITE_DOMAIN_ALT: ${SITE_DOMAIN_ALT:-data.localhost}        # 第二套域名（看板，prod = data.keduyun.cn），和老域名并行；没配置用占位
+      ADMIN_DOMAIN_ALT: ${ADMIN_DOMAIN_ALT:-control.localhost}   # 第二套域名（管理平台，prod = control.keduyun.cn）
     ports: ["80:80", "443:443"]
     volumes:
       - caddydata:/data
