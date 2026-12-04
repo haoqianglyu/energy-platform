@@ -452,6 +452,11 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
+    # 登记后从未上报过数据的网关 = 接入中，不报「网关离线」（口径同管理平台网关状态 api_admin.NEVER_REPORTED_SQL）
+    if never := [g for g, a in snap["gateways"].items() if a is None]:
+        for (gw,) in c.execute("SELECT g FROM unnest(%s::text[]) g WHERE NOT EXISTS "
+                               "(SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g)", (never,)).fetchall():
+            snap["gateways"].pop(gw, None)
     if (ur := rules.get("unregistered_device")) and ctx["gateways"]:
         # 准入控制拒收（二期第 9 段）：窗口内有设备类拒收的设备；只看 ingest_reject，不看 REGISTRY_ENFORCE
         snap["rejects"] = {r[0]: {"gateway": r[1], "reasons": list(r[2]), "count": int(r[3])} for r in c.execute(
@@ -519,7 +524,10 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device m ON m.id = p.measures_device_id "
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
-        "WHERE d.station_id = %s AND p.status = 'active' ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
+        "WHERE d.station_id = %s AND p.status = 'active' "
+        # 挂在从未上报过的网关（接入中）下的测点不算超时，同 alarm_snapshot 不报网关离线
+        "AND (d.gateway_id IS NULL OR EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = d.gateway_id)) "
+        "ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
     for dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname in rows:
         thr = max(min_s, 3 * float(iv or 1))
         age = None if age is None else float(age)

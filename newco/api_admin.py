@@ -1770,11 +1770,15 @@ def devices_list(request: Request,
     return res
 
 
+# 网关登记后从未上报过数据（不限时间窗；走 ingest_batch_gateway_recv_idx）= 接入中，不算离线（告警同口径：diag_task.alarm_snapshot）
+NEVER_REPORTED_SQL = "NOT EXISTS (SELECT 1 FROM ingest_batch b0 WHERE b0.gateway_id = g.id)"
+
+
 def _gateway_rows(c, cond: list, args: list) -> list[dict]:
     """网关状态（列表与运营概览共用）。在线口径同 api._gateway_ages / _realtime：最近一批的接收时间距今 < monitor.STALE_MIN_S；
-    站还没有已接通的测点 = 接入中。"""
+    站还没有已接通的测点，或这台网关从未上报过数据 = 接入中。"""
     rows = c.execute(
-        f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, {A.PENDING_SQL}, lb.t, extract(epoch FROM now() - lb.t), "
+        f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, ({A.PENDING_SQL} OR {NEVER_REPORTED_SQL}), lb.t, extract(epoch FROM now() - lb.t), "
         "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id) "
         "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
         "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
@@ -1787,7 +1791,7 @@ def _gateway_rows(c, cond: list, args: list) -> list[dict]:
 
 # 网关状态的 SQL 版（同 _gateway_rows 的口径，比对见 tests/test_list_p6_db.py）；%(_stale)s = monitor.STALE_MIN_S
 GATEWAY_FROM = f"""(SELECT g.id, g.name, s.id AS sid, s.code AS scode, s.name AS sname, t.name AS tname, lb.t,
-       CASE WHEN {A.PENDING_SQL} THEN 'pending'
+       CASE WHEN {A.PENDING_SQL} OR {NEVER_REPORTED_SQL} THEN 'pending'
             WHEN lb.t IS NOT NULL AND extract(epoch FROM now() - lb.t) < %(_stale)s THEN 'online' ELSE 'offline' END AS st
 FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id
 LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id

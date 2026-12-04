@@ -64,6 +64,16 @@ describe('GatewayPush', () => {
     await flushPromises()
     expect(w.find('[data-testid="gw-push-status"]').text()).toBe('等待网关上线')
     expect(w.find('[data-testid="gw-push-btn"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-testid="gw-push-conn"]').text()).toContain('断开')   // 连接口径说「连接：在线 / 断开」，不说离线（s47）
+    w.unmount()
+  })
+
+  test('连接行：在线 + 时间', async () => {
+    api.configPush = async () => ST({})
+    const w = mount(GatewayPush, { props: { gatewayId: 'gw-sim-03' } })
+    await flushPromises()
+    const t = w.find('[data-testid="gw-push-conn"]').text()
+    expect(t).toMatch(/^在线/); expect(t).toContain('2026')
     w.unmount()
   })
 
@@ -231,4 +241,22 @@ describe('RegisterGatewayDialog', () => {
     expect(calls.map((c) => c.config_source)).toEqual(['db', 'yaml'])
     w.unmount()
   })
+})
+
+// 抽屉顶部徽标和「数据」行按上报口径说：从未上报 = 接入中（还没有数据），不出现「离线」（s47）
+describe('GatewayPanel 数据口径', async () => {
+  const GatewayPanel = (await import('../src/admin/components/drawer/GatewayPanel.vue')).default
+  const G = (status) => ({ id: 'gw-2r3twq', name: '1号网关', status, last_seen_at: null, devices: 3, project: { id: 9, name: '演示' }, tenant_name: 't' })
+  const stubs = { GatewayPush: true, GatewayCreds: true, GatewayRejects: true, RouterLink: { template: '<a><slot /></a>' } }
+  for (const [st, badge, row] of [['pending', '接入中', '接入中（还没有数据）'], ['online', '数据正常', '正常'], ['offline', '数据中断', '中断']]) {
+    test(st, async () => {
+      const w = mount(GatewayPanel, { props: { gateway: G(st), now: Date.now() }, global: { stubs }, attachTo: body() })
+      await flushPromises()
+      expect(body().querySelector('[data-testid="drawer-data"]').textContent).toBe(row)
+      expect(body().textContent).toContain(badge)
+      expect(body().textContent).not.toContain('在线状态')
+      if (st === 'pending') expect(body().textContent).not.toContain('离线')
+      w.unmount()
+    })
+  }
 })
