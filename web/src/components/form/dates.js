@@ -4,5 +4,5 @@ export function plusMonths(n, base = Date.now()) {
   const t = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1))
   const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate()
   t.setUTCDate(Math.min(day, last))
-  return t.toISOString().slice(0, 10)
+  return t.toISOString().slice(0, 10)   // bj-date：t 是按北京日期用 Date.UTC 拼出来的，取 UTC 日期就是北京日期
 }

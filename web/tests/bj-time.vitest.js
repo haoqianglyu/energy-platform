@@ -24,6 +24,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 })
 import { me } from '../src/admin/me.js'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
+import UsersTable from '../src/admin/components/UsersTable.vue'
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const page = (items) => ({ items, page: 1, page_size: 20, total: items.length })
 let w, anim
@@ -44,17 +45,40 @@ test('设备配置「配置版本」时间列按北京时间显示', async () =>
   expect(row?.textContent).not.toContain('07:59')
 })
 
-// 守护：src 里不再直接截时间戳字符串显示，不再用不带 timeZone 的 Date#toLocale*
+test('账号表「到期」按北京日期显示（授权到期写的是 D 日 00:00+08:00，接口回 D-1 日 16:00 UTC）', async () => {
+  me.value = { role: 'platform_admin', caps: { users: { scope: 'platform', access: 'ro' } } }
+  w = mount(UsersTable, { props: { users: [{ id: 1, login: 'zhang', display_name: '张', status: 'active', last_login_at: null, grants: [{ id: 9, station_id: 1, station_name: '1 号站', role: 'viewer', role_name: '巡查员', expires_at: '2026-12-30T16:00:00+00:00' }] }], stations: [], actions: false }, attachTo: document.body })
+  await settle()
+  expect(document.body.textContent).toContain('2026-12-31 到期')
+  expect(document.body.textContent).not.toContain('2026-12-30 到期')
+})
+
+// 守护：src 里不再直接截时间戳字符串显示，不再用不带 timeZone 的日期格式化（自审：只认变量名 t / *_at 会漏，改成任意 .slice(0, 10|16|19)）
 const SRC = resolve(process.cwd(), 'src') + '/'
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]))
-test('没有直接截 ISO 时间戳、没有不带时区的 toLocale 时间格式化', () => {
+// 已经是北京时间的写法：cst() 文字、先加 8 小时再 toISOString、纯日期按 UTC 做加减、表单里的本地日期时间字段、标了 bj-date 的
+const BJ_OK = /cst\(|8 \* 36|T00:00:00Z|model\.value|bj-date/
+function scan(text, name = 'x') {
   const hits = []
-  for (const f of walk(SRC).filter((f) => /\.(vue|js)$/.test(f))) {
-    readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
-      const at = `${f.slice(SRC.length)}:${i + 1}`
-      if (/(_at|\bt)\??\.slice\(0, ?(10|16|19)\)|_at\??\.replace\('T'|\bt\.replace\('T', ' '\)/.test(line) && !/cst\(/.test(line)) hits.push(`截字符串 ${at}`)   // 同一行用 cst() 转过的（如 AlarmTable 的 t = cst(...)）已是北京时间文字，截它没问题
-      for (const m of line.matchAll(/new Date\([^)]*\)\.toLocale(?:Date|Time)?String\(([^)]*)\)/g)) if (!/timeZone/.test(m[1])) hits.push(`toLocale 无时区 ${at}`)
-    })
-  }
+  text.split('\n').forEach((line, i) => {
+    const at = `${name}:${i + 1}`
+    if (/\.slice\(0, ?(10|16|19)\)|\.replace\('T', ' '\)|\.split\('T'\)/.test(line) && !BJ_OK.test(line)) hits.push(`截字符串 ${at}`)
+    if (/\.toLocale(?:Date|Time)?String\([^)]*zh-CN/.test(line) && !/timeZone/.test(line)) hits.push(`toLocale 无时区 ${at}`)
+    if (/DateTimeFormat\(/.test(line) && !/timeZone/.test(line)) hits.push(`DateTimeFormat 无时区 ${at}`)
+  })
+  return hits
+}
+test('没有直接截 ISO 时间戳、没有不带时区的日期格式化', () => {
+  const hits = walk(SRC).filter((f) => /\.(vue|js)$/.test(f)).flatMap((f) => scan(readFileSync(f, 'utf8'), f.slice(SRC.length)))
   expect(hits).toEqual([])
+})
+test('守护本身：各种写法都抓得到，北京时间写法不误报', () => {
+  expect(scan('{{ r.soon.slice(0, 10) }}')).toHaveLength(1)
+  expect(scan('new Date(Date.parse(x)).toLocaleString(\'zh-CN\', { hour12: false })')).toHaveLength(1)
+  expect(scan('d.toLocaleDateString(\'zh-CN\')')).toHaveLength(1)
+  expect(scan('new Intl.DateTimeFormat(\'zh-CN\', { hour: \'2-digit\' })')).toHaveLength(1)
+  expect(scan('new Date(x).toISOString().slice(0, 10)')).toHaveLength(1)
+  expect(scan('const t = cst(ms); t.slice(0, 16)')).toHaveLength(0)
+  expect(scan('new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)')).toHaveLength(0)
+  expect(scan('x.toLocaleString(\'zh-CN\', { timeZone: \'Asia/Shanghai\' })')).toHaveLength(0)
 })
