@@ -109,3 +109,9 @@ test('操作日志导出的默认文件名用北京日期', async () => {
     expect(names).toEqual(['操作日志-2026-12-04.csv'])
   } finally { vi.useRealTimers(); HTMLAnchorElement.prototype.click = click; URL.createObjectURL = cou; globalThis.fetch = fetch0 }
 })
+
+test('许可起始日默认值（报备通过 / 续费）用北京日期', async () => {
+  const { todayYmd } = await import('@/license.js')
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-03T17:00:00Z'))
+  try { expect(todayYmd()).toBe('2026-12-04') } finally { vi.useRealTimers() }
+})
