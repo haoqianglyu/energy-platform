@@ -1770,8 +1770,8 @@ def devices_list(request: Request,
     return res
 
 
-# 网关登记后从未上报过数据（不限时间窗；走 ingest_batch_gateway_recv_idx）= 接入中，不算离线（告警同口径：diag_task.alarm_snapshot）
-NEVER_REPORTED_SQL = "NOT EXISTS (SELECT 1 FROM ingest_batch b0 WHERE b0.gateway_id = g.id)"
+# 网关登记后从未上报过数据 = 接入中，不算离线；和告警（diag_task.alarm_snapshot）共用一条口径
+from .diag_task import NEVER_REPORTED_SQL  # noqa: E402
 
 
 def _gateway_rows(c, cond: list, args: list) -> list[dict]:

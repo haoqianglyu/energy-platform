@@ -17,9 +17,7 @@ class NeverReportedDbTest(unittest.TestCase):
         cls.c = psycopg.connect(DSN, autocommit=True)
         cls.clean()
         cls.sid = cls.c.execute("SELECT id FROM station WHERE code = 'st-lab-01'").fetchone()[0]
-        # 前提：这个站已有接通的测点（否则整站接入中，测不到本 PR 的分支）
-        assert cls.c.execute("SELECT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
-                             "WHERE d.station_id = %s AND p.status = 'active')", (cls.sid,)).fetchone()[0]
+        # 下面自建的 active 测点让本站不再整站接入中（PENDING_SQL 不成立），测的正是「网关从未上报」这条分支
         cls.c.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, 't-demo', %s, '从未上报测试', 'active')",
                       (GW, cls.sid))
         dev = cls.c.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, gateway_id) "
@@ -37,6 +35,9 @@ class NeverReportedDbTest(unittest.TestCase):
     def tearDownClass(cls):
         cls.clean()
         cls.c.close()
+
+    def setUp(self):
+        self.c.execute("DELETE FROM ingest_batch WHERE gateway_id = %s", (GW,))   # 每个用例从「从未上报」开始
 
     def status(self):
         from newco import api_admin as adm
@@ -63,6 +64,17 @@ class NeverReportedDbTest(unittest.TestCase):
         out, stale = self.alarms()
         self.assertIn(("gateway_offline", GW), out)
         self.assertIn("never-dev", stale)   # 测点超时候选恢复（网关离线时 eval_alarms 本来就压住测点无数据）
+
+    def test_old_gateway_without_batches_is_offline(self):
+        # ingest_batch 只留 30 天：登记超过 30 天、查不到批次（可能是断了 30 天以上被清掉）→ 照常离线、照常告警
+        self.c.execute("UPDATE gateway SET created_at = now() - interval '31 days' WHERE id = %s", (GW,))
+        try:
+            self.assertEqual(self.status(), "offline")
+            out, stale = self.alarms()
+            self.assertIn(("gateway_offline", GW), out)
+            self.assertIn("never-dev", stale)
+        finally:
+            self.c.execute("UPDATE gateway SET created_at = now() WHERE id = %s", (GW,))
 
 
 if __name__ == "__main__":

@@ -175,6 +175,13 @@ def pt(ctx: dict, name: str | None) -> int | None:
     return ctx["by_key"].get(name.split(":")[-1])
 
 
+# 网关「从未上报过数据」= 接入中：不算离线、不报网关离线 / 测点无数据（管理平台网关状态 api_admin 同用这一条）。
+# ingest_batch 只留 30 天（99i-telemetry-retention.sql），查不到批次不一定是从未上报：只认登记 30 天内的网关，
+# 更早登记、查不到批次的照常算离线（断了 30 天以上，或登记一个月还没数据，都该有人看）。g = gateway 表别名
+NEVER_REPORTED_SQL = ("(g.created_at > now() - interval '30 days' "
+                      "AND NOT EXISTS (SELECT 1 FROM ingest_batch b0 WHERE b0.gateway_id = g.id))")
+
+
 # ---------------- 取数 ----------------
 def station_ctx(c, tenant: str, code: str) -> dict:
     sid, tz = c.execute("SELECT id, timezone FROM station WHERE tenant_id = %s AND code = %s", (tenant, code)).fetchone()
@@ -452,10 +459,9 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
             "SELECT gateway_id, extract(epoch FROM now() - max(ts_recv)) FROM ingest_batch "
             "WHERE gateway_id = ANY(%s) AND ts_recv > now() - interval '1 hour' GROUP BY 1", (ctx["gateways"],)).fetchall():
         snap["gateways"][gw] = float(age)
-    # 登记后从未上报过数据的网关 = 接入中，不报「网关离线」（口径同管理平台网关状态 api_admin.NEVER_REPORTED_SQL）
+    # 登记后从未上报过数据的网关 = 接入中，不报「网关离线」（口径同管理平台网关状态，见 NEVER_REPORTED_SQL）
     if never := [g for g, a in snap["gateways"].items() if a is None]:
-        for (gw,) in c.execute("SELECT g FROM unnest(%s::text[]) g WHERE NOT EXISTS "
-                               "(SELECT 1 FROM ingest_batch b WHERE b.gateway_id = g)", (never,)).fetchall():
+        for (gw,) in c.execute(f"SELECT g.id FROM gateway g WHERE g.id = ANY(%s) AND {NEVER_REPORTED_SQL}", (never,)).fetchall():
             snap["gateways"].pop(gw, None)
     if (ur := rules.get("unregistered_device")) and ctx["gateways"]:
         # 准入控制拒收（二期第 9 段）：窗口内有设备类拒收的设备；只看 ingest_reject，不看 REGISTRY_ENFORCE
@@ -526,7 +532,7 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
         "WHERE d.station_id = %s AND p.status = 'active' "
         # 挂在从未上报过的网关（接入中）下的测点不算超时，同 alarm_snapshot 不报网关离线
-        "AND (d.gateway_id IS NULL OR EXISTS (SELECT 1 FROM ingest_batch b WHERE b.gateway_id = d.gateway_id)) "
+        f"AND NOT EXISTS (SELECT 1 FROM gateway g WHERE g.id = d.gateway_id AND {NEVER_REPORTED_SQL}) "
         "ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
     for dev, dname, tmpl, key, iv, age, lq, lv, lage, mcode, mname in rows:
         thr = max(min_s, 3 * float(iv or 1))
