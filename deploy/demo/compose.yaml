@@ -1,0 +1,60 @@
+# 刻度云演示站（2026-12-05 老板会现场演示）：独立 compose 项目，不属于生产 compose（照 /opt/newco-sim03 的做法）。
+# 服务器上放在 /opt/newco-demo/（本文件 + live/ + b/），镜像用部署后打的固定标签 newco-app:demo-<提交号>（DEMO_IMAGE），
+# 之后生产再部署也不会换掉演示站的程序。
+#
+#   demo-sim / demo-sim-b：演示站模拟器（newco/sim_demo.py：37 kW 空压机 + DTSU666 电表 + 8CH 压力 + 汇川 MD520 变频冷却水泵），
+#                          Modbus TCP，固定地址 192.168.77.10 / .11:502（相当于现场的串口服务器）；从站地址 1 电表、2 压力模块、3 水泵
+#   demo-gw / demo-gw-b：  虚拟网关 = 真网关程序 newco.gateway（cloud 模式）。config.yaml / mqtt-password / platform-pubkey
+#                          全部来自平台「生成账号（下载开通包）」的 zip，演示工具解压到 live/etc（或 b/etc）后只读挂进来；
+#                          和真网关一样经公网 mqtts://<域名>:8883 连平台，配置由平台签名下发。
+# live = 现场从零演示用的站（重置时连状态一起清掉）；b = 备用站「演示工厂 B」（不重置）。
+#
+# 目录权限（镜像以 uid 10001 运行，照 /opt/newco-sim03）：
+#   install -d -o 10001 -g 10001 live/sim live/state live/etc b/sim b/state b/etc
+#   开通包解压进 */etc 后 chown 10001:10001，mqtt-password 保持 0600（root 属主的话网关读不到密码、MQTT 鉴权一直失败）
+# 起停（演示工具 demo.sh 封装了这些）：
+#   cd /opt/newco-demo && docker compose up -d demo-sim demo-sim-b demo-gw-b
+#   docker compose up -d demo-gw     # 开通包装好后上线；场景③网关离线 = docker compose stop demo-gw，恢复 = start
+#   docker compose exec demo-sim python -m newco.sim_demo fault pressure_low | idle | clear | show
+name: newco-demo
+
+x-app: &app
+  image: ${DEMO_IMAGE:?DEMO_IMAGE（newco-app:demo-<提交号>）}
+  restart: unless-stopped
+  init: true
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+x-sim: &sim
+  <<: *app
+  command: ["python", "-m", "newco.sim_demo", "config/demo/sim-demo.yaml"]
+  environment: { SIM_STATE_PATH: /data/sim-state.json, SIM_FAULTS_PATH: /data/faults.json }
+  stop_grace_period: 3s
+  mem_limit: 100m
+
+x-gw: &gw
+  <<: *app
+  command: ["python", "-m", "newco.gateway", "run", "/etc/newco-gateway/config.yaml"]
+  stop_grace_period: 5s
+  mem_limit: 120m
+
+services:
+  demo-sim:
+    <<: *sim
+    volumes: [./live/sim:/data]
+    networks: { lan: { ipv4_address: 192.168.77.10 } }
+  demo-gw:
+    <<: *gw
+    volumes: [./live/etc:/etc/newco-gateway:ro, ./live/state:/var/lib/newco-gateway]
+    networks: [lan]
+  demo-sim-b:
+    <<: *sim
+    volumes: [./b/sim:/data]
+    networks: { lan: { ipv4_address: 192.168.77.11 } }
+  demo-gw-b:
+    <<: *gw
+    volumes: [./b/etc:/etc/newco-gateway:ro, ./b/state:/var/lib/newco-gateway]
+    networks: [lan]
+
+networks:
+  lan:
+    ipam: { config: [{ subnet: 192.168.77.0/24 }] }

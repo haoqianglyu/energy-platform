@@ -71,6 +71,7 @@ services:
       - ./deploy/db/init/99zd-alarm-lifecycle-idx.sql:/docker-entrypoint-initdb.d/99zd-alarm-lifecycle-idx.sql:ro    # 告警生命周期索引（CONCURRENTLY）
       - ./deploy/db/init/99ze-notify.sql:/docker-entrypoint-initdb.d/99ze-notify.sql:ro    # 通知（第 17 段）：任务 / 站内通知 / 入队触发器
       - ./deploy/db/init/99zf-notify-idx.sql:/docker-entrypoint-initdb.d/99zf-notify-idx.sql:ro    # alarm 的前一条 / 负责人索引（CONCURRENTLY）
+      - ./deploy/db/init/99zg-ingest-batch-stats.sql:/docker-entrypoint-initdb.d/99zg-ingest-batch-stats.sql:ro    # ingest_batch.gateway_id 统计：新网关「最近上报」查询走对索引
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

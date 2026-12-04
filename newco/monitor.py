@@ -28,6 +28,7 @@ KEY_NAME = {
     "freq": "频率", "energy_imp_kwh": "正向有功电能", "p_tank": "储气罐压力", "p_outlet": "出口压力",
     "temp_c": "温度", "rh_pct": "相对湿度", "p_atm_kpa": "大气压", "battery_pct": "电池电量",
     "rssi_dbm": "信号强度 RSSI", "snr_db": "信噪比 SNR", "power_on": "通电状态",
+    "p_suction": "进口压力", "p_discharge": "出口压力",
 }
 # 卡片里默认展示的主要测点（其余折叠）；顺序即显示顺序
 # 冷站键（11-12）：主机看供 / 回水温度 + %RLA，泵 / 塔看频率，流量计看瞬时流量，采集模块看母管温度 / 压差（实时页卡片默认展开这些）

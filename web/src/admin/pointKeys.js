@@ -13,5 +13,6 @@ export const KEYS = {
   chw_sp_c: ['°C', '冷冻水出水设定'], evap_sat_c: ['°C', '蒸发饱和温度'], cond_sat_c: ['°C', '冷凝饱和温度'], discharge_c: ['°C', '排气温度'],
   run_hours: ['h', '累计运行小时'], starts: ['次', '累计启动次数'], freq_hz: ['Hz', '变频器输出频率'], flow_m3h: ['m³/h', '瞬时流量'],
   vol_total_m3: ['m³', '累计流量'], tower1_out_c: ['°C', '1# 冷却塔出水温度'], tower2_out_c: ['°C', '2# 冷却塔出水温度'], dp_kpa: ['kPa', '供回水压差'],
+  p_suction: ['MPa', '进口压力'], p_discharge: ['MPa', '出口压力（水泵）'],
 }
 export const keyLabel = (k) => KEYS[k]?.[1] || ''
