@@ -45,7 +45,7 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
       data-slot="sheet-content"
       :class="
         cn(
-          'bg-background fixed z-50 flex flex-col gap-4 shadow-lg data-[state=closed]:duration-300 data-[state=open]:duration-500',
+          'bg-background fixed z-50 flex flex-col gap-4 shadow-lg',
           side === 'right' &&
             'top-0 right-0 w-3/4 border-l sm:max-w-sm',
           side === 'left' &&
