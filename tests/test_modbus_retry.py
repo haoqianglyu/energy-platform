@@ -410,6 +410,39 @@ class BusRetryTest(unittest.TestCase):
         self.assertEqual(drv.timeouts, {None})
         self.assertNotIn("budget_skip", stats)
 
+    def test_fast_failure_does_not_shrink_full_tick(self):
+        """Opus 第 2 轮必须修 1：很快返回的失败（异常码，60 ms）不耗额外时间，满拍里后面的表照常每拍读到。"""
+        from collections import Counter
+        from types import SimpleNamespace
+
+        class ExcDriver(PollDriver):
+            def __init__(self, clk):
+                super().__init__({"id": "b"})
+                self.clk = clk
+
+            def min_attempt_s(self, poll):
+                return 0.097
+
+            def read(self, dev, poll, timeout_s=None):
+                self.clk.t += 0.06
+                if dev.id == "m0":
+                    raise DriverError("exception response", retryable=False)
+                return [Reading(dev.id, "p", 1.0, GOOD, "")]
+
+        def dev(i):
+            pl = SimpleNamespace(fc=3, start=0, count=16, interval_s=1, points=(SimpleNamespace(key="p", unit=""),))
+            return SimpleNamespace(id=f"m{i}", template=SimpleNamespace(polls=[pl], interval_s=1, points={}))
+
+        clk = Clock()
+        stats = {}
+        w = BusWorker("b", ExcDriver(clk), [dev(i) for i in range(12)], queue.Queue(), 1.0, stats, clock=clk, sleep=lambda s: None)
+        good = Counter()
+        for tick in range(1, 7):
+            start = clk.t = 1000.0 + tick
+            good.update(r.d for r in w.poll_once(tick, start + COLLECT_FRAC - BUDGET_MARGIN_S) if r.q == GOOD)
+        self.assertEqual(dict(good), {f"m{i}": 6 for i in range(1, 12)}, stats)
+        self.assertNotIn("budget_skip", stats)
+
     def test_exhausted_emits_one_set_of_bad_comm(self):
         """Opus 第 1 轮必须修 2：重试耗尽 / 预算不够放弃，同一 poll 只出一组 BAD_COMM（不按请求数重复）。"""
         n = len(DEV["meter-c1"].template.polls[0].points)

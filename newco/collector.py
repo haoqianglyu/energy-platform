@@ -13,7 +13,8 @@
     （总线配置，缺省 0 = 不重试），每次重发前静默 retry_gap_s；每次请求的应答超时不超过剩余预算。
     剩余时间连一次请求都不够：首读跳过（不出读数，下一拍排最前补读，stats.budget_skip），重发放弃（按失败记 BAD_COMM，
     stats.retry_no_budget）。这样失败吃掉的时间不会让一拍拖过截止，不再出现「整拍迟到作废 + 下一拍总线忙跳过」。
-    首读的跳过和压超时只在本拍已经出过失败之后才生效：没有失败的拍（哪怕本来就排得很满、周期很短）和以前逐条相同。
+    首读的跳过和压超时只在本拍有失败真的耗掉了时间（等了超时）之后才生效：没有这种失败的拍（哪怕本来就排得很满、
+    周期很短，或者有设备很快地回异常码）和以前逐条相同。
   - 推送型读数（LoRa 上行）每条自成一个 sample、占一个 seq，时间 = UG65 接收时间（time_source = ns）；
     同一条上行只会发一次（驱动按 (DevEUI, fCnt) 去重），不会把旧值当新观测重复写入。
   - seq 只由核心线程分配（SeqState 不跨线程）；一条消息 = 一个批次 = 一个 sample，生成后不再改。
@@ -218,18 +219,23 @@ class BusWorker(threading.Thread):
         if drv is None:
             return [r for dev, pl in due for r in bad_readings(dev, pl, BAD_CONFIG)]
         retry: list = []   # [设备, poll, 最后一次的错误, 已发次数]
-        failed = False     # 本拍出过失败（时间被超时吃掉）之后，首读才按预算跳过 / 压超时；没失败的拍和以前逐条相同
+        # 本拍有失败真的耗掉了时间（比一次正常请求要的时间长，即等超时）之后，首读才按预算跳过 / 压超时；
+        # 没有这种失败的拍（含很快返回的异常码 / 连接被拒）和以前逐条相同
+        slow_fail = False
         for dev, pl in due:   # 第一遍：每个到期的 poll 各读一次
-            left = self._left(deadline) if failed else None
-            if left is not None and left < drv.min_attempt_s(pl):
+            need = drv.min_attempt_s(pl)
+            left = self._left(deadline) if slow_fail else None
+            if left is not None and left < need:
                 self.carry.append((dev, pl))
                 _bump(self.stats, "budget_skip")
                 continue
+            t0 = self.clock()
             try:
                 out += drv.read(dev, pl, timeout_s=left)
                 self._ok(dev)
             except DriverError as e:
-                failed = True
+                if self.clock() - t0 > need:
+                    slow_fail = True
                 if e.retryable and drv.retries > 0:
                     retry.append([dev, pl, e, 1])
                 else:
