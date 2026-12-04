@@ -9,6 +9,9 @@
 #                          和真网关一样经公网 mqtts://<域名>:8883 连平台，配置由平台签名下发。
 # live = 现场从零演示用的站（重置时连状态一起清掉）；b = 备用站「演示工厂 B」（不重置）。
 #
+# 目录权限（镜像以 uid 10001 运行，照 /opt/newco-sim03）：
+#   install -d -o 10001 -g 10001 live/sim live/state live/etc b/sim b/state b/etc
+#   开通包解压进 */etc 后 chown 10001:10001，mqtt-password 保持 0600（root 属主的话网关读不到密码、MQTT 鉴权一直失败）
 # 起停（演示工具 demo.sh 封装了这些）：
 #   cd /opt/newco-demo && docker compose up -d demo-sim demo-sim-b demo-gw-b
 #   docker compose up -d demo-gw     # 开通包装好后上线；场景③网关离线 = docker compose stop demo-gw，恢复 = start

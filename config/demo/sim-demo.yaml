@@ -13,10 +13,13 @@ simulator:
   step_s: 0.5
   timezone: Asia/Shanghai
   warmup_s: 300
-  tank_volume_m3: 2.0
+  tank_volume_m3: 3.0
   p_init_mpa: 0.66
-  compressors:   # 37 kW 定频：加载 0.62 / 卸载 0.72 MPa；卸载 90 s 不回落就停机 → 启停循环
-    - { id: c1, meter: meter-c1, rated_kw: 37, fad_m3min: 6.2, load_mpa: 0.62, unload_mpa: 0.72, unload_ratio: 0.32, idle_stop_s: 90 }
+  # 37 kW 定频：加载 0.63 / 卸载 0.70 MPa（压力带 0.07 < band_wide 0.08）；卸载 30 s 不回落就停机 → 一两分钟一次启停。
+  # 排气量 7.0 > 白天用气峰值 + 突增，出口压力不会自己掉到 pressure_low 的 0.50（tests/test_sim_demo.py 白天工况用例钉住）。
+  # 加卸载约每小时 35 次（停机约 20 次、水泵联锁停约 10 次），数据满 30 分钟后会报「加卸载频繁」（warning）——演示 AI 巡检 / 日报正好有内容，现场从零演示时不会出现。
+  compressors:
+    - { id: c1, meter: meter-c1, rated_kw: 37, fad_m3min: 7.0, load_mpa: 0.63, unload_mpa: 0.70, unload_ratio: 0.32, idle_stop_s: 30 }
   demand:
     base_m3min: 4.0
     amp_m3min: 1.8
@@ -29,4 +32,4 @@ simulator:
   leak_m3min_at_0_7: 0.5
   outlet_drop_mpa: 0.03
   fault_drop_mpa: 0.25
-  pump: { rated_kw: 7.5, f_load_hz: 48, f_unload_hz: 35, ramp_hz_s: 2.0, overrun_s: 30, p_inlet_mpa: 0.08, head_mpa_at_50hz: 0.30 }
+  pump: { rated_kw: 7.5, f_load_hz: 48, f_unload_hz: 35, ramp_hz_s: 4.0, overrun_s: 0, p_inlet_mpa: 0.08, head_mpa_at_50hz: 0.30 }

@@ -6,7 +6,7 @@ Modbus TCP 输出，给「虚拟网关」（compose 服务 demo-gw，跑的是�
 平台下发的配置按这些点表解码，两边是同一份内容。
 
 物理模型复用 newco.simulator 的 Compressor / Plant（储气罐质量平衡、加载 / 卸载 / 停机）；水泵跟着空压机启停：
-加载 48 Hz、卸载 35 Hz（每秒最多变 2 Hz），停机后再转 overrun_s 秒停泵；功率 ∝ 频率³，出口压力 ∝ 频率²。
+加载 48 Hz、卸载 35 Hz（每秒最多变 2 Hz），停机后再转 overrun_s 秒停泵（演示配置 0 = 和空压机联锁停）；功率 ∝ 频率³，出口压力 ∝ 频率²。
 
 故障场景（SIM_FAULTS_PATH 指向的 JSON，每秒重读；`python -m newco.sim_demo fault <场景>` 改写）：
   pressure_low   出口压力过低：调压过滤器堵 → 出口比罐压多掉 0.25 MPa（全局规则 pressure_low：ai8-01:p_outlet < 0.50 MPa）
@@ -41,6 +41,21 @@ log = logging.getLogger("sim_demo")
 ROOT = Path(__file__).resolve().parent.parent
 REG_SPACE = 0x10000
 SCENES = ("pressure_low", "idle")
+STATE_MAX_AGE_S = 7 * 86400   # 备用站 B 不重置：容器停过一阵再起，电量 / 运行小时计数器接着走，不倒退
+
+
+class Base:
+    """场景开关改的是这几个物理参数，记住原值好恢复。"""
+
+    def __init__(self, sim: dict, comp):
+        self.idle_stop_s, self.base, self.amp = comp.idle_stop_s, sim["demand"]["base_m3min"], sim["demand"]["amp_m3min"]
+
+
+def apply_faults(sim: dict, comp, base: Base, faults: "Faults") -> None:
+    """idle（空载费电）：车间不用气、空压机不停机 → 一直卸载空转。关掉后恢复原参数。"""
+    idle = faults.on("idle")
+    comp.idle_stop_s = 1e9 if idle else base.idle_stop_s
+    sim["demand"]["base_m3min"], sim["demand"]["amp_m3min"] = (0.05, 0.0) if idle else (base.base, base.amp)
 
 
 class Faults:
@@ -59,7 +74,8 @@ class Faults:
             return
         if m != self.mtime:
             try:
-                self.d, self.mtime = json.loads(self.path.read_text() or "{}"), m
+                d = json.loads(self.path.read_text() or "{}")
+                self.d, self.mtime = (d if isinstance(d, dict) else {}), m
                 log.info("faults: %s", self.d)
             except (OSError, ValueError):
                 log.warning("faults file %s unreadable, ignored", self.path)
@@ -107,8 +123,8 @@ class Pump:
         u = 380.0 * r if run else 0.0
         i = p * 1000 / (1.732 * u * 0.86) if run and u > 1 else 0.0
         return {"run": 1 if run else 0, "freq_hz": self.f, "u": u, "i": i, "p_total": p,
-                "p_inlet": max(0.0, self.p_in + rng.gauss(0, 0.002)),
-                "p_outlet": max(0.0, self.p_in + self.head * r * r + rng.gauss(0, 0.002)),
+                "p_suction": max(0.0, self.p_in + rng.gauss(0, 0.002)),
+                "p_discharge": max(0.0, self.p_in + self.head * r * r + rng.gauss(0, 0.002)),
                 "fault_code": 0, "run_hours": int(self.run_s // 3600), "energy_imp_kwh": int(self.energy_kwh)}
 
 
@@ -168,7 +184,7 @@ def restore_state(plant: Plant, pump: Pump, path: Path | None) -> bool:
         return False
     try:
         data = json.loads(path.read_text())
-        if time.time() - float(data["saved_at"]) > 3600:
+        if time.time() - float(data["saved_at"]) > STATE_MAX_AGE_S:
             return False
         plant.p = float(data["p"])
         for k, v in data["c"].items():
@@ -186,7 +202,7 @@ async def physics_loop(cfg, tpls, images, faults: Faults) -> None:
     plant = Plant(sim, rng)
     pump = Pump(sim.get("pump", {}))
     c = plant.comps[0]
-    idle_stop0, base0, amp0 = c.idle_stop_s, sim["demand"]["base_m3min"], sim["demand"]["amp_m3min"]
+    base = Base(sim, c)
     speed = float(os.environ.get("SIM_SPEED", "1"))
     dt = float(sim.get("step_s", 0.5))
     state_path = Path(os.environ["SIM_STATE_PATH"]) if os.environ.get("SIM_STATE_PATH") else None
@@ -200,9 +216,7 @@ async def physics_loop(cfg, tpls, images, faults: Faults) -> None:
     n = 0
     while True:
         faults.reload()
-        idle = faults.on("idle")   # 不用气 + 不停机：一直卸载空转
-        c.idle_stop_s = 1e9 if idle else idle_stop0
-        sim["demand"]["base_m3min"], sim["demand"]["amp_m3min"] = (0.05, 0.0) if idle else (base0, amp0)
+        apply_faults(sim, c, base, faults)
         plant.step(dt)
         pump.step(c.state, dt)
         write_registers(cfg, tpls, images, plant, pump, faults, rng)

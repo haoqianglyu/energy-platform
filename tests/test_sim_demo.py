@@ -13,6 +13,8 @@ from newco import registry, sim_demo
 from newco.drivers import ModbusTcpDriver
 from newco.pointmap import Device, decode
 from newco.simulator import Plant
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 CFG = str(ROOT / "config" / "demo" / "sim-demo.yaml")
@@ -58,7 +60,7 @@ class SimDemoTest(unittest.TestCase):
         self.assertEqual(v["run"], 1)
         self.assertGreater(v["freq_hz"], 40)
         self.assertGreater(v["p_total"], 4)
-        self.assertGreater(v["p_outlet"], v["p_inlet"])
+        self.assertGreater(v["p_discharge"], v["p_suction"])
         m = self.unit("meter-c1")
         self.assertGreater(m["p_total"], 30)
 
@@ -83,6 +85,56 @@ class SimDemoTest(unittest.TestCase):
         self.faults.d = {"pressure_low": 1}
         sim_demo.write_registers(self.cfg, self.tpls, self.images, self.plant, self.pump, self.faults, self.rng)
         self.assertLess(self.unit("ai8-01")["p_outlet"], 0.45)
+
+    def test_daytime_cycles_without_false_pressure_low(self):
+        """白天 09–13 点：有启停（水泵也跟着停），无故障时出口压力 10 s 均值不会连续 10 s 低于 0.50（Opus 审 PR #70 必须修 1）。"""
+        sim = self.cfg["simulator"]
+        t0 = datetime(2026, 12, 5, 9, 0, tzinfo=ZoneInfo("Asia/Shanghai")).timestamp()
+        for seed in (1200, 1201, 1202, 1203):
+            plant = Plant(sim, random.Random(seed))
+            plant.clock0 = t0
+            pump = sim_demo.Pump(sim["pump"])
+            c = plant.comps[0]
+            win, low_s, stops, pump_stops, prev, pf = [], 0.0, 0, 0, c.state, 0.0
+            for _ in range(int(4 * 3600 / 0.5)):
+                plant.step(0.5)
+                pump.step(c.state, 0.5)
+                stops += prev != "STOP" and c.state == "STOP"
+                pump_stops += pf > 0 and pump.f == 0
+                prev, pf = c.state, pump.f
+                win = (win + [plant.p - sim["outlet_drop_mpa"] * (1 + plant.demand / 10)])[-20:]
+                low_s = low_s + 0.5 if len(win) == 20 and sum(win) / 20 < 0.50 else 0.0
+                self.assertLess(low_s, 10, f"seed {seed}: 无故障也会开 pressure_low")
+            self.assertGreater(stops, 4 * 3, f"seed {seed}: 白天启停太少（每小时至少 3 次）")
+            self.assertGreater(pump_stops, 4, f"seed {seed}: 水泵没跟着停")
+
+    def test_idle_scene_keeps_unloading_then_recovers(self):
+        sim = self.cfg["simulator"]
+        c = self.plant.comps[0]
+        base = sim_demo.Base(sim, c)
+        self.faults.d = {"idle": 1}
+        states = set()
+        for _ in range(int(600 / 0.5)):
+            sim_demo.apply_faults(sim, c, base, self.faults)
+            self.plant.step(0.5)
+            self.pump.step(c.state, 0.5)
+            states.add(c.state)
+        self.assertEqual(c.state, "UNLOAD")          # 10 分钟后仍在卸载空转，没有停机
+        self.assertGreater(self.pump.f, 30)            # 水泵跟着空转
+        sim_demo.write_registers(self.cfg, self.tpls, self.images, self.plant, self.pump, self.faults, self.rng)
+        self.assertAlmostEqual(self.unit("meter-c1")["p_total"], 37 / 0.93 * 0.32, delta=1.5)   # 空载功率约 12.7 kW
+        self.faults.d = {}
+        sim_demo.apply_faults(sim, c, base, self.faults)
+        self.assertEqual(c.idle_stop_s, 30)
+        self.assertEqual(sim["demand"]["base_m3min"], 4.0)
+
+    def test_faults_file_not_object_is_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "f.json"
+            f.write_text("1")
+            fl = sim_demo.Faults(f)
+            fl.reload()
+            self.assertFalse(fl.on("idle"))
 
     def test_fault_cli(self):
         with tempfile.TemporaryDirectory() as d:

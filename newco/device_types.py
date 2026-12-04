@@ -22,7 +22,8 @@ KEYS = {
     "freq": ("Hz", "频率"), "energy_imp_kwh": ("kWh", "正向有功总电能（计数器）"),
     # 压力（挂在采集模块或变送器上，表压）
     "p_tank": ("MPa", "储气罐压力"), "p_outlet": ("MPa", "出口压力"),
-    "p_inlet": ("MPa", "进口压力（水泵吸入口 / 管路入口，12-04 登记）"),
+    # 水泵进 / 出口压力（12-04 登记）：不用 p_outlet，那是空压站出口压力（pressure_low 告警、实时页下限都按它）
+    "p_suction": ("MPa", "进口压力"), "p_discharge": ("MPa", "出口压力（水泵）"),
     # th_sensor
     "temp_c": ("°C", "温度"), "rh_pct": ("%", "相对湿度"), "p_atm_kpa": ("kPa", "大气压"), "battery_pct": ("%", "电池电量"),
     # LoRa 链路质量（11-12 登记）
