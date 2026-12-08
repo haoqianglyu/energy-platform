@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-08 · P1-03：日报 / 巡检文字里用项目名
+
+- `GET /api/sites/{site}/ai/latest`、`/ai/patrols`、`/ai/daily`（字段不变，没有响应模型，只改说明和文字内容）：巡检 / 日报里给人看的文字——`summary`、`error`、`markdown`（含标题行）、`findings[].title` / `cause` / `suggestion`、`timeline[].event`、`basis[].label` / `range` / `error` / `note`——出现本站站码时，返回前换成项目名（`station.name`）。旧记录是按站码写的，只在读的时候换，库里不改；项目名为空时不换。
+- 不换的：`site` 字段（仍是站码）、`findings[].key`、`evidence`、`kpis`、`alarm_review` 等结构化字段（后三样由代码拼，本来就没有站码）；文字里给机器读的写法——链接 / 路径 / 参数值（`/sites/st-…`、`site="st-…"`、`site = st-…`、`--site st-…`）、被 ASCII 引号或反引号包住的站码（`"st-…"`、`'st-…'`）——宁可漏换，不多换；别的站的站码。
+- 新生成的巡检 / 日报在生成时就用项目名（任务说明写「站点名称：「项目名」」，Markdown 标题用项目名）。没有开关，部署即生效；无迁移，无破坏性变更。
+
 ## 2026-12-08 · P1-01 前置：设备「移回项目」接口
 
 - 新接口 `POST /api/admin/config-devices/{device_id}/restore`（分组「设备与网关」；权限、可见范围、开关和「移出项目」完全相同：能力 `devices` 写，平台管理员全部项目、代理商管理员本代理商名下项目，客户侧 403，看不到的设备 404，`PROJECT_DEVICE_CONFIG` 关时 404）：把已移出（`status = retired`）的设备移回项目。请求体 `{bus?, conn?, asset_id?, reason?}`（不接受其它字段）：`bus` 接网关的设备必填（移出时总线已清空），没接网关的不能填；`conn` 不填用移出前留着的地址；`asset_id` 只在原硬件已不可用时用来换一台同型号的；`reason` ≤ 200 字。不要 `confirm`。
