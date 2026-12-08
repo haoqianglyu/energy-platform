@@ -317,8 +317,14 @@ STATION_CFG = _station_cfg()
 def station_sort_key(code: str, sid: int) -> tuple:
     o = STATION_CFG["order"]
     return (o.get(code, len(o)), sid)
+# 已移出项目的设备（device.status = retired，行、测点、历史都保留）不算「当前在用」（P1-06b）：看板各处的当前状态、
+# 计数、总功率都不含它们；历史曲线里它们的测点仍然可选（见 history_points）。告警评估那边的同一个条件在 diag_task.IN_USE。
+IN_USE = "{d}.status <> 'retired'"
+RETIRED_SUFFIX = "（已移出）"                      # 历史曲线的图例 / 导出里，已移出设备的名字后面加这个
+MAIN_REMOVED_NOTE = "总表已移出，按分表合计"       # 总进线表被移出后，总功率改按各分表之和算时页面上的说明
+# 站里没有在用的已接通测点 = 等待接入。设备全部被移出的站也算（决策记录 2026-12-08：和实时页一致）
 PENDING_SQL = ("NOT EXISTS (SELECT 1 FROM point p JOIN device d ON d.id = p.device_id "
-               "WHERE d.station_id = s.id AND p.status = 'active')")
+               f"WHERE d.station_id = s.id AND p.status = 'active' AND {IN_USE.format(d='d')})")
 
 
 @app.get("/api/stations", tags=[T.STATIONS])
@@ -462,16 +468,18 @@ SITE_ALIASES = {"site:p_tank": "p_tank", "site:p_outlet": "p_outlet"}
 
 def _meter_points(c, station_id: int, key: str) -> list[int]:
     rows = c.execute("SELECT p.id FROM point p JOIN device d ON d.id = p.device_id "
-                     "WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = %s", (station_id, key)).fetchall()
+                     f"WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = %s AND {IN_USE.format(d='d')}", (station_id, key)).fetchall()
     return [r[0] for r in rows]
 
 
 def _site_points(c, station_id: int) -> dict[str, int]:
-    """站级测点（采集模块 / 传感器上的 p_tank、p_outlet 等）：key → point id（同 key 多个时取 id 最小的）。"""
+    """站级测点（在用的采集模块 / 传感器上的 p_tank、p_outlet 等）：key → point id（同 key 多个时取 id 最小的）。
+    已移出的模块不算：换了新模块之后 site:p_tank 要指向新的那块，旧模块的历史按 设备:测点 在历史曲线里选。"""
     out: dict[str, int] = {}
     for pid, key in c.execute(
             "SELECT p.id, p.key FROM point p JOIN device d ON d.id = p.device_id "
-            "WHERE d.station_id = %s AND d.kind IN ('ai_module', 'sensor') ORDER BY p.id", (station_id,)).fetchall():
+            f"WHERE d.station_id = %s AND d.kind IN ('ai_module', 'sensor') AND {IN_USE.format(d='d')} ORDER BY p.id",
+            (station_id,)).fetchall():
         out.setdefault(key, pid)
     return out
 
@@ -579,16 +587,16 @@ def _station_meta(c, station_id: int) -> dict:
         "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total'), "
         "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'energy_imp_kwh'), "
         "  (SELECT p.expected_interval_s FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
-        "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
-        "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
+        f"FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' AND {IN_USE.format(d='m')} "
+        f"WHERE cpr.station_id = %s AND cpr.kind = 'compressor' AND {IN_USE.format(d='cpr')} ORDER BY cpr.code", (sid,)).fetchall()
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
     pts = {r[1] + ":" + r[2]: r[0] for r in c.execute(POINT_SQL, (tenant_id, code)).fetchall()}
     # 设备 + 测点清单（含接入状态），「等待接入」时前端列出来
     devs: dict[str, dict] = {}
     for dcode, dname, kind, model, pkey, pname, unit, pstatus, dtype, iv in c.execute(
             "SELECT d.code, d.name, d.kind, d.model, p.key, p.name, p.unit, p.status, d.device_type, p.expected_interval_s "
-            "FROM device d LEFT JOIN point p ON p.device_id = d.id WHERE d.station_id = %s ORDER BY d.id, p.id",
-            (sid,)).fetchall():
+            f"FROM device d LEFT JOIN point p ON p.device_id = d.id WHERE d.station_id = %s AND {IN_USE.format(d='d')} "
+            "ORDER BY d.id, p.id", (sid,)).fetchall():
         dv = devs.setdefault(dcode, {"code": dcode, "name": dname, "kind": kind, "model": model, "device_type": dtype,
                                      "points": []})
         if pkey:
@@ -726,7 +734,10 @@ def _hourly_trend(station_id: int, meta: dict, tz, hours: int = 12) -> dict:
             "AND subject <> '_pressure' AND hour > now() - make_interval(hours => %s) ORDER BY hour",
             (station_id, hours)).fetchall()
     by: dict = {}
+    in_use = {m["code"] for m in meta["machines"]}   # 已移出的机器近几小时可能还有小时聚合，不算进现在的趋势
     for hour, subj, good, ld, ul, kwh in rows:
+        if subj not in in_use:
+            continue
         h = by.setdefault(hour, {"kwh": 0.0, "lr": [], "vol": 0.0, "vkwh": 0.0, "good": 0.0})
         h["kwh"] += float(kwh or 0)
         h["good"] += float(good or 0)
@@ -914,19 +925,25 @@ def _twin_station(request: Request, station: str) -> dict:
 
 def _twin_layout(st: dict) -> dict:
     with pool.connection() as c:
-        devs = [{"code": r[0], "name": r[1], "kind": r[2], "model": r[3], "rated": r[4] or {}, "measures": r[5]}
-                for r in c.execute(
-                    "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code FROM device d "
-                    "LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
-                    (st["id"],)).fetchall()]
-        pstat = {f"{r[0]}:{r[1]}": r[2] for r in c.execute(
-            "SELECT d.code, p.key, p.status FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
+        # measures（这台设备计量的是哪台机）这里不用再看被计量的机器是否在用：它只在自动布局里给电表找机器用
+        # （twin.default_layout），而已移出的机器本来就不在下面的 devs 里，不会有节点去取它
+        every = [{"code": r[0], "name": r[1], "kind": r[2], "model": r[3], "rated": r[4] or {}, "measures": r[5], "retired": r[6]}
+                 for r in c.execute(
+                     "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired' FROM device d "
+                     "LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+                     (st["id"],)).fetchall()]
+        every_pstat = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
+            "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}
+    # 已移出的设备不上孪生：自动布局不给它生成节点，它的测点按「缺失」处理（不取实时值）。
+    # 「是否属于本站」仍按全部设备判：手写布局里还留着已移出的设备不算配置错，不能因此把整份布局丢掉
+    devs = [d for d in every if not d["retired"]]
+    pstat = {k: v[0] for k, v in every_pstat.items() if not v[1]}
     try:
         raw, warning = twin.load_layout(st["code"], st["tenant_id"]), None
     except twin.LayoutError as e:   # 组态配置校验有 error：不展示残缺布局，按本站设备清单生成默认布局
         raw, warning = None, str(e)
-    if raw is not None and (bad := twin.check_ownership(raw, devs, pstat)):
+    if raw is not None and (bad := twin.check_ownership(raw, every, every_pstat)):
         # 布局引用了不属于本站的设备 / 测点：拒绝这份布局，按本站设备清单生成默认布局
         logging.getLogger("twin").warning("twin layout %s/%s rejected: %s", st["tenant_id"], st["code"], bad[:5])
         raw, warning = None, f"手写布局与本站设备不匹配（{len(bad)} 项），已改用自动布局"
@@ -979,7 +996,7 @@ def _twin_live(st: dict) -> dict:
             "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
             "  AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) "
             "  ORDER BY time DESC LIMIT 1) l ON true "
-            "WHERE d.station_id = %s AND d.code || ':' || p.key = ANY(%s)", (st["id"], refs)).fetchall()
+            f"WHERE d.station_id = %s AND d.code || ':' || p.key = ANY(%s) AND {IN_USE.format(d='d')}", (st["id"], refs)).fetchall()
         last_seen = c.execute("SELECT max(ts_recv) FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                               "WHERE g.station_id = %s AND b.ts_recv > now() - interval '1 hour'",
                               (st["id"],)).fetchone()[0]
@@ -1075,13 +1092,15 @@ def _realtime(st: dict) -> dict:
             "SELECT p.device_id, p.key, p.name, p.unit, p.status, p.expected_interval_s, md.code, md.name, "
             "  l.value, l.quality, extract(epoch FROM now() - l.time), l.time, "
             "  g.value, extract(epoch FROM now() - g.time), g.time "
-            "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device md ON md.id = p.measures_device_id "
+            "FROM point p JOIN device d ON d.id = p.device_id "
+            f"LEFT JOIN device md ON md.id = p.measures_device_id AND {IN_USE.format(d='md')} "
             "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) l ON true "
             "LEFT JOIN LATERAL (SELECT time, value FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
             "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
         gws = _gateway_ages(c, st["id"])
+        main_removed = _main_meter_removed(c, st["id"])
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
     gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
     station_gw_online = None if pending_station else (any(gw_online.values()) if gw_online else None)
@@ -1166,6 +1185,8 @@ def _realtime(st: dict) -> dict:
         "process": {"p_tank": site_val("p_tank"), "p_outlet": site_val("p_outlet"), "total_kw": total,
                     "total_partial": None if total is not None or not meter_kw else {
                         "covered": sum(1 for p in meter_kw if p["q"] == "ok"), "of": len(meter_kw)},
+                    # 总进线表被移出了：上面的总功率是各分表之和（main_codes 只含在用的表），给页面一句说明
+                    "total_note": MAIN_REMOVED_NOTE if main_removed and not main_codes and meter_kw else None,
                     "running": sum(1 for m in machines.values() if m["state"] in ("LOAD", "UNLOAD", "RUN")),
                     "machines": len(comps)},
         "devices": out_devs,
@@ -1200,9 +1221,11 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
     if ref == "site:p_total":
         rows = _site_power_rows(c, st["id"])
         main = len(rows) == 1 and rows[0][2]
-        return None if not rows else {"ids": [r[0] for r in rows], "unit": "kW", "name": "全站总功率", "key": "p_total",
-                                      "device": "site", "device_name": "总进线电表" if main else "全站（各电表之和）",
-                                      "iv": max(r[1] for r in rows), "virtual": True}
+        if not rows:
+            return None
+        dname = "总进线电表" if main else f"全站（{MAIN_REMOVED_NOTE}）" if _main_meter_removed(c, st["id"]) else "全站（各电表之和）"
+        return {"ids": [r[0] for r in rows], "unit": "kW", "name": "全站总功率", "key": "p_total", "device": "site",
+                "device_name": dname, "iv": max(r[1] for r in rows), "virtual": True}
     if ref in SITE_ALIASES:
         pid = _site_points(c, st["id"]).get(SITE_ALIASES[ref])
         if pid is None:
@@ -1210,22 +1233,31 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
         r = c.execute("SELECT d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE p.id = %s", (pid,)).fetchone()
         ref = f"{r[0]}:{r[1]}"
     dev, _, key = ref.partition(":")
-    r = c.execute("SELECT p.id, p.unit, p.name, d.code, d.name, p.expected_interval_s FROM point p JOIN device d ON d.id = p.device_id "
-                  "WHERE d.station_id = %s AND d.code = %s AND p.key = %s", (st["id"], dev, key)).fetchone()
+    # 按 设备:测点 显式选的：已移出设备的测点也能取（看它移出前的历史），名字后面标出来
+    r = c.execute("SELECT p.id, p.unit, p.name, d.code, d.name, p.expected_interval_s, d.status = 'retired' FROM point p "
+                  "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND d.code = %s AND p.key = %s", (st["id"], dev, key)).fetchone()
     if r is None:
         return None
     return {"ids": [r[0]], "unit": r[1], "name": monitor.point_name(key, r[2]), "key": key, "device": r[3],
-            "device_name": r[4], "iv": r[5], "virtual": False}
+            "device_name": r[4] + (RETIRED_SUFFIX if r[6] else ""), "iv": r[5], "virtual": False}
 
 
 def _site_power_rows(c, station_id: int) -> list[tuple]:
     """全站总功率用哪些电表：有「总进线」表（device.rated.role = main）就只用它（冷站：总表 + 主机分表，不能相加，Codex 3），
-    否则各电表之和（空压站：每台机一块表）。返回 [(测点 id, 预期周期, 是否总表)]。"""
+    否则各电表之和（空压站：每台机一块表）。只算在用的表：已移出的表停了数，算进来总功率会一直缺数。
+    总表被移出后按各分表之和算（_main_meter_removed 给页面一个说明）。返回 [(测点 id, 预期周期, 是否总表)]。"""
     rows = c.execute("SELECT p.id, p.expected_interval_s, coalesce(d.rated->>'role', '') = 'main' FROM point p "
                      "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' "
-                     "ORDER BY d.code", (station_id,)).fetchall()
+                     f"AND {IN_USE.format(d='d')} ORDER BY d.code", (station_id,)).fetchall()
     main = [r for r in rows if r[2]]
     return main[:1] if main else rows
+
+
+def _main_meter_removed(c, station_id: int) -> bool:
+    """这个站的总进线表是不是被移出了（有已移出的总表，且没有在用的总表）：是的话总功率是按分表合计的，页面要说明。"""
+    return bool(c.execute(
+        "SELECT bool_or(d.status = 'retired') AND NOT bool_or(d.status <> 'retired') FROM device d "
+        "WHERE d.station_id = %s AND d.kind = 'meter' AND d.rated->>'role' = 'main'", (station_id,)).fetchone()[0])
 
 
 def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
@@ -1345,39 +1377,50 @@ def history(st: StationDep, points: str = Query(..., description="逗号分隔�
 
 @app.get("/api/history/points", tags=[T.REALTIME])
 def history_points(st: StationDep):
-    """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。"""
+    """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。
+    已移出项目的设备也列出来（要能看它移出前的历史）：组上带 retired = true（页面在名字后面标「已移出」），排在最后；
+    「全站总功率」只算在用的电表；总进线表被移出、改按分表合计时，这个点带 caveat（一句口径说明，页面要直接显示出来，
+    不能只放在悬停提示里），这时哪怕在用的分表只剩一块也给出这个点（否则页面上没有地方放这句说明）；
+    本来就没有总表、只有一块电表的站不出这个点（和那块表自己的功率是同一条线）。"""
     with pool.connection() as c:
         rows = c.execute(
-            "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status FROM point p "
+            "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status, d.status = 'retired' FROM point p "
             "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s ORDER BY d.id, p.id", (st["id"],)).fetchall()
     order = {k: i for i, k in enumerate(monitor.PRIMARY_KEYS)}
     groups: dict[str, dict] = {}
     n_meters = 0
-    for dcode, dname, kind, dtype, key, pname, unit, status in rows:
+    for dcode, dname, kind, dtype, key, pname, unit, status, retired in rows:
         g = groups.setdefault(dcode, {"device": dcode, "name": dname, "kind": kind,
-                                      "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)), "points": []})
+                                      "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)), "retired": retired,
+                                      "points": []})
         g["points"].append({"id": f"{dcode}:{key}", "key": key, "name": monitor.point_name(key, pname), "unit": unit,
                             "status": status, "primary": key in order})
-        if kind == "meter" and key == "p_total":
+        if kind == "meter" and key == "p_total" and not retired:
             n_meters += 1
     for g in groups.values():
         g["points"].sort(key=lambda p: (order.get(p["key"], 99), p["key"]))
     out = list(groups.values())
-    out.sort(key=lambda g: {"ai_module": 0, "sensor": 1, "meter": 2}.get(g["kind"], 3))
+    out.sort(key=lambda g: (g["retired"], {"ai_module": 0, "sensor": 1, "meter": 2}.get(g["kind"], 3)))
     sc = _scene(st)
     with pool.connection() as c:
         main = any(r[2] for r in _site_power_rows(c, st["id"]))
-    if n_meters > 1 and not main:
-        out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级",
+        main_removed = not main and _main_meter_removed(c, st["id"])
+    # 没有在用的总表时出「全站总功率」这个站级点：平时要两块表以上才有意义（一块表时它就是那块表的功率）；
+    # 总表被移出后只要还有在用的分表（哪怕只剩一块）就出，口径说明（caveat）要靠它带到页面上
+    if not main and (n_meters > 1 or (main_removed and n_meters >= 1)):
+        out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级", "retired": False,
                        "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
-                                   "status": "active", "primary": True, "note": f"{n_meters} 块电表之和"}]})
+                                   "status": "active", "primary": True,
+                                   "note": f"{MAIN_REMOVED_NOTE}（{n_meters} 块电表）" if main_removed else f"{n_meters} 块电表之和",
+                                   **({"caveat": MAIN_REMOVED_NOTE} if main_removed else {})}]})
     if sc:   # 场景派生测点（计算值，按同一公式逐格算）
         pts = []
         for did in sc.get("history_points") or []:
             m = scene_mod.derived_meta(sc, did)
             pts.append({"id": m["id"], "key": did, "name": m["name"], "unit": m["unit"], "status": "active", "primary": True,
                         "note": m["basis"], "derived": True, "est": m["kind"] == "estimated"})
-        out.insert(0, {"device": "calc", "name": "计算值（派生测点）", "kind": "site", "type_name": "站级 · 计算", "points": pts})
+        out.insert(0, {"device": "calc", "name": "计算值（派生测点）", "kind": "site", "type_name": "站级 · 计算", "retired": False,
+                       "points": pts})
     return {"station_id": st["id"], "groups": out, **({"notice": sc.get("notice")} if sc else {})}
 
 
@@ -1556,14 +1599,24 @@ def alarm_detail(alarm_id: int, request: Request):
         srow = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (r[1],)).fetchone()
         st = {"id": srow[0], "tenant_id": srow[1], "code": srow[2], "name": srow[3], "tz": srow[4], "roles": roles}
         tz = ZoneInfo(st["tz"])
-        meters = {row[0]: row[1] for row in c.execute(
-            "SELECT cpr.code, m.code FROM device cpr JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
-            "WHERE cpr.station_id = %s", (st["id"],)).fetchall()}
+        # 机器 → 它的电表（详情曲线画哪块表的功率）。同一台机可能挂过不止一块表（换表：装新表、移出旧表）：
+        # 在用的优先，和告警评估用的那块一致（diag_task.station_ctx 只看在用的表），否则换表后新告警的曲线会落在
+        # 已停数的旧表上，是空图；同为在用（或同为已移出）时取设备 id 最小的，顺序固定，不看库里行的物理顺序。
+        # 只有已移出的表时仍然取它：这台机换表前 / 电表被移出前的老告警还能看到当时的曲线。
+        # 取舍：换表后回看换表前的老告警，曲线用的是新表（那个时段没数，可能是空的）；旧表的历史在历史曲线里按设备选。
+        meters: dict[str, str] = {}
+        for ccode, mcode in c.execute(
+                "SELECT cpr.code, m.code FROM device cpr JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
+                "WHERE cpr.station_id = %s ORDER BY cpr.code, (m.status = 'retired'), m.id", (st["id"],)).fetchall():
+            meters.setdefault(ccode, mcode)
         devkeys: dict[str, list] = {}
         measured: dict[str, list] = {}
+        # measured[被测设备] 是列表，sensor_open 的详情曲线取第一项（monitor.alarm_points 的 keys[:1]），所以同样让
+        # 在用设备上的测点排前面（旧模块移出、新模块接上同一台设备时取新模块的）；devkeys 按设备分组，组内仍按测点 id
         for dcode, key, mcode in c.execute(
                 "SELECT d.code, p.key, md.code FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device md "
-                "ON md.id = p.measures_device_id WHERE d.station_id = %s ORDER BY p.id", (st["id"],)).fetchall():
+                "ON md.id = p.measures_device_id WHERE d.station_id = %s ORDER BY (d.status = 'retired'), p.id",
+                (st["id"],)).fetchall():
             devkeys.setdefault(dcode, []).append(key)
             if mcode:
                 measured.setdefault(mcode, []).append(f"{dcode}:{key}")
@@ -1677,9 +1730,11 @@ def _scene_env(st: dict) -> dict:
         tz = ZoneInfo(st["tz"])
         with pool.connection() as c:
             latest = _latest_good(c, st["id"], sorted(set(sc["refs"].values())))
+            # 今日电量按「角色 = 总进线」选表，不是场景配置引用的测点：只取在用的表（多块时取 id 最小的，结果确定）。
+            # 总表被移出后取不到表 → energy_today 为空（页面显示为空），不能一直读已移出那块表的旧数
             main = c.execute("SELECT p.id, coalesce((d.rated->>'rated_kw')::float, 600) FROM point p JOIN device d ON d.id = p.device_id "
-                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main'",
-                             (st["id"],)).fetchone()
+                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main' "
+                             f"AND {IN_USE.format(d='d')} ORDER BY d.id", (st["id"],)).fetchone()
             today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
             e = _energy(c, [(main[0], main[1])], today, datetime.now(tz)) if main else {"kwh": None, "missing": [1]}
         env = scene_mod.compute_all(sc, scene_mod.ref_values(sc, latest))

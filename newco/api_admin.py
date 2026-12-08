@@ -1713,7 +1713,8 @@ DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, 
        s.code AS scode, s.name AS sname, t.name AS tname,
        concat_ws(' ', g.name, d.gateway_id) AS gtext
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
-LEFT JOIN device_model dm ON dm.id = d.model_id) x"""
+LEFT JOIN device_model dm ON dm.id = d.model_id
+WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
 # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
 _DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
              "AND y.time > now() - interval '7 days' ORDER BY y.time DESC LIMIT 1) lt WHERE p.device_id = x.id)")
@@ -1779,7 +1780,7 @@ def _gateway_rows(c, cond: list, args: list) -> list[dict]:
     站还没有已接通的测点，或这台网关从未上报过数据 = 接入中。"""
     rows = c.execute(
         f"SELECT g.id, g.name, s.id, s.code, s.name, t.name, ({A.PENDING_SQL} OR {NEVER_REPORTED_SQL}), lb.t, extract(epoch FROM now() - lb.t), "
-        "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id) "
+        "(SELECT count(*) FROM device d WHERE d.gateway_id = g.id AND d.status <> 'retired') "
         "FROM gateway g JOIN station s ON s.id = g.station_id JOIN tenant t ON t.id = s.tenant_id "
         "LEFT JOIN LATERAL (SELECT max(b.ts_recv) AS t FROM ingest_batch b WHERE b.gateway_id = g.id "
         "  AND b.ts_recv > now() - interval '30 days') lb ON true " + ("WHERE " + " AND ".join(cond) if cond else ""), args).fetchall()
@@ -1825,7 +1826,7 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
         filt = [listing.multi_condition("x.st", st_f, args, "f_st"),
                 listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args)]
         res = listing.fetch_page(
-            c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id)",
+            c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id AND d.status <> 'retired')",
             from_sql=GATEWAY_FROM, conds=[*base, *filt], args=args, keys=GATEWAY_SORTS[sname], params=params,
             row=lambda r: {"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
                            "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})

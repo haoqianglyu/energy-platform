@@ -13,7 +13,7 @@ import { stationId, stations } from '../store.js'
 import { getHistory, getHistoryPoints } from '../api/client.js'
 import { theme } from '../theme.js'
 import { cssVar } from '../format.js'
-import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst } from '../monitor.js'
+import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, defaultPicks } from '../monitor.js'
 import { quickRange, bucketText, axisLabel as axisFmt } from '../ranges.js'
 import RangePicker from '../components/RangePicker.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
@@ -58,7 +58,9 @@ const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)
   return s ? s.path.slice(1).join(' / ') : ''
 })
-const allPoints = computed(() => groups.value.flatMap((g) => g.points.map((p) => ({ ...p, device_name: g.name, group: g.device }))))
+// 已移出项目的设备：测点还能选（看它移出前的历史），名字后面标出来；后端已经把这些组排在最后
+const devName = (g) => g.name + (g.retired ? '（已移出）' : '')
+const allPoints = computed(() => groups.value.flatMap((g) => g.points.map((p) => ({ ...p, device_name: devName(g), group: g.device, retired: !!g.retired }))))
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return groups.value.map((g) => ({ ...g, points: g.points.filter((p) => !q || (g.name + p.name + p.key + g.device).toLowerCase().includes(q)) }))
@@ -70,7 +72,7 @@ const why = (p) => canAdd(selected.value, p).why
 function toggle(p, g) {
   if (isOn(p.id)) { selected.value = selected.value.filter((s) => s.id !== p.id); return }
   if (!canAdd(selected.value, p).ok) return
-  selected.value = [...selected.value, { id: p.id, name: p.name, unit: p.unit, device_name: g.name }]
+  selected.value = [...selected.value, { id: p.id, name: p.name, unit: p.unit, device_name: devName(g), caveat: p.caveat }]
 }
 function toggleGroup(dev) {
   const s = new Set(open.value)
@@ -92,13 +94,9 @@ async function loadPoints() {
     const want = String(route.query.points || '').split(',').filter(Boolean)
     const byId = Object.fromEntries(allPoints.value.map((p) => [p.id, p]))
     let pick = want.map((id) => byId[id]).filter(Boolean)
-    if (!pick.length) {   // 默认：全站总功率（多表站）或第一块表的功率 + 储气罐压力
-      const kw = byId['site:p_total'] || allPoints.value.find((p) => p.key === 'p_total' && p.status === 'active')
-      const tank = allPoints.value.find((p) => p.key === 'p_tank')
-      pick = [tank, kw].filter(Boolean)
-    }
+    if (!pick.length) pick = defaultPicks(allPoints.value)   // 默认：储气罐压力 + 全站总功率（跳过已移出设备的测点）
     selected.value = []
-    for (const p of pick) if (canAdd(selected.value, p).ok) selected.value.push({ id: p.id, name: p.name, unit: p.unit, device_name: p.device_name })
+    for (const p of pick) if (canAdd(selected.value, p).ok) selected.value.push({ id: p.id, name: p.name, unit: p.unit, device_name: p.device_name, caveat: p.caveat })
     open.value = new Set([...groups.value.slice(0, 2).map((g) => g.device), ...pick.map((p) => p.group)])
   } catch (e) { err.value = `测点列表加载失败：${cnErr(e)}`; errRetry.value = loadPoints }
 }
@@ -272,12 +270,14 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
         <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1">
           <template v-for="g in filtered" :key="g.device">
             <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
-              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><span v-if="g.retired" class="shrink-0 rounded bg-muted px-1 py-px text-[11px] font-normal text-muted-foreground" data-testid="retired-tag">已移出</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
-              <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
+              <template v-for="p in g.points" :key="p.id"><label :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
                 <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
                 <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
+              <!-- 口径说明（后端给的 caveat，例：总表已移出，按分表合计）：直接写在这一行下面，手机上没有悬停提示 -->
+              <p v-if="p.caveat" class="pr-1.5 pb-1 pl-6 text-xs leading-snug font-normal text-muted-foreground" data-testid="point-caveat">{{ p.caveat }}</p></template>
             </template>
           </template>
         </div>
@@ -288,10 +288,12 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
           <span v-if="units.length > 1" class="ml-auto inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="多单位显示">
             <button v-for="[k, l] in [['split', '分栏'], ['overlay', '叠加双轴']]" :key="k" type="button" :aria-pressed="mode === k" :class="cn(SEG, mode === k ? SEG_ON : 'hover:text-foreground')" @click="mode = k">{{ l }}</button></span></div>
         <div class="mt-3 mb-1.5 flex flex-wrap items-center gap-2">
-          <span v-for="s in selected" :key="s.id" class="inline-flex h-7 items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/[0.13]"><i class="h-[3px] w-3 rounded-full" :style="{ background: swatch(s.id) }"></i>{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }} <span class="text-muted-foreground">{{ s.unit }}</span>
+          <span v-for="s in selected" :key="s.id" class="inline-flex h-7 max-w-full items-center gap-1.5 rounded-md border bg-background pr-1 pl-2 text-xs dark:bg-input/[0.13]" data-testid="picked-chip"><i class="h-[3px] w-3 shrink-0 rounded-full" :style="{ background: swatch(s.id) }"></i><span class="min-w-0 truncate" :title="s.device_name + ' · ' + s.name">{{ s.device_name === '全站' ? '' : s.device_name + ' · ' }}{{ s.name }}</span> <span class="shrink-0 text-muted-foreground">{{ s.unit }}</span>
             <button type="button" class="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground" :aria-label="`移除 ${s.name}`" @click="selected = selected.filter((x) => x.id !== s.id)"><X class="size-3.5" /></button></span>
           <span v-if="res" class="ml-auto text-xs text-muted-foreground">聚合 <b class="font-medium text-foreground">{{ bucketText(res.bucket_s) }}</b>{{ res.bucket_s ? ' · 淡色带 = 每格最小–最大' : '' }}{{ loading ? ' · 加载中…' : '' }}</span>
         </div>
+        <!-- 口径说明（后端给的 caveat，例：总表已移出，按分表合计）：图例下面单独一行，手机上也看得到，长了自己折行 -->
+        <p v-for="s in selected.filter((x) => x.caveat)" :key="s.id + ':caveat'" class="mb-1.5 flex items-start gap-1.5 text-xs leading-snug text-muted-foreground" data-testid="legend-caveat"><i class="mt-[7px] h-[3px] w-3 shrink-0 rounded-full" :style="{ background: swatch(s.id) }"></i><span class="min-w-0">{{ s.name }}：{{ s.caveat }}</span></p>
         <div v-if="err" class="my-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-[13px] text-destructive" role="alert"><div class="flex flex-wrap items-center gap-x-3 gap-y-1.5"><span class="min-w-0 flex-1">{{ err }}</span><Button v-if="errRetry" variant="outline" size="sm" class="h-7 border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive" :disabled="loading" @click="retry">重试</Button></div></div>
         <div v-if="!selected.length" class="flex min-h-[300px] items-center justify-center text-muted-foreground">在左侧选择测点（最多 6 条）</div>
         <div v-show="selected.length" ref="el" :class="split ? 'h-[480px] max-[600px]:h-[420px]' : 'h-[420px] max-[600px]:h-[300px]'" role="img" :aria-label="`历史曲线：${selected.map((s) => s.name).join('、')}`"></div>
@@ -319,12 +321,14 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
         <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1 max-h-[55vh]">
           <template v-for="g in filtered" :key="g.device">
             <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
-              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><span v-if="g.retired" class="shrink-0 rounded bg-muted px-1 py-px text-[11px] font-normal text-muted-foreground" data-testid="retired-tag">已移出</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
-              <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
+              <template v-for="p in g.points" :key="p.id"><label :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
                 <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
                 <span v-if="isOn(p.id)" class="h-[3px] w-2.5 shrink-0 rounded-full" :style="{ background: swatch(p.id) }"></span><span class="min-w-0 truncate">{{ p.name }}</span><small class="ml-auto shrink-0 font-mono text-xs font-normal text-muted-foreground">{{ p.unit || '—' }}</small>
               </label>
+              <!-- 口径说明（后端给的 caveat，例：总表已移出，按分表合计）：直接写在这一行下面，手机上没有悬停提示 -->
+              <p v-if="p.caveat" class="pr-1.5 pb-1 pl-6 text-xs leading-snug font-normal text-muted-foreground" data-testid="point-caveat">{{ p.caveat }}</p></template>
             </template>
           </template>
         </div>

@@ -159,19 +159,24 @@ class ListP6DbTest(unittest.TestCase):
 
     # ---------- 设备台账 ----------
     def test_devices_list(self):
-        n = self.su.execute("SELECT count(*) FROM device").fetchone()[0]
+        # 台账 = 当前在用的设备：已移出项目的（status = retired，别的用例会留下几台）不列，下面的期望都只数在用的
+        live = "status <> 'retired'"
+        n = self.su.execute(f"SELECT count(*) FROM device WHERE {live}").fetchone()[0]
         ids = self.walk("/api/admin/devices", 3)
         self.assertEqual(len(ids), n)
+        gone = [r[0] for r in self.su.execute("SELECT id FROM device WHERE status = 'retired'").fetchall()]
+        self.assertFalse(set(gone) & set(ids))   # 已移出的一台都不在台账里
         d = self.get("/api/admin/devices", page_size=100, facets="kind,station_id", kind="meter")
         self.assertTrue(all(x["kind"] == "meter" for x in d["items"]))
-        want = dict(self.su.execute("SELECT kind, count(*) FROM device GROUP BY 1").fetchall())
+        want = dict(self.su.execute(f"SELECT kind, count(*) FROM device WHERE {live} GROUP BY 1").fetchall())
         self.assertEqual(d["facets"]["kind"], {k: v for k, v in want.items()})   # 不应用 kind 自己的筛选
-        g = self.su.execute("SELECT gateway_id, count(*) FROM device WHERE gateway_id IS NOT NULL GROUP BY 1 LIMIT 1").fetchone()
+        g = self.su.execute(f"SELECT gateway_id, count(*) FROM device WHERE gateway_id IS NOT NULL AND {live} GROUP BY 1 LIMIT 1").fetchone()
         if g:
             self.assertEqual(self.get("/api/admin/devices", page_size=1, gateway_id=g[0])["total"], g[1])
         self.assertEqual(len(self.get("/api/admin/devices", page_size=100, sort="-last_seen_at")["items"]), min(n, 100))
         self.get("/api/admin/devices", 400, kind="bogus")
-        r = self.su.execute("SELECT d.id, d.code, d.gateway_id FROM device d WHERE d.code IS NOT NULL AND d.gateway_id IS NOT NULL LIMIT 1").fetchone()
+        r = self.su.execute("SELECT d.id, d.code, d.gateway_id FROM device d WHERE d.code IS NOT NULL AND d.gateway_id IS NOT NULL "
+                            "AND d.status <> 'retired' LIMIT 1").fetchone()
         if r:   # q 按设备编码、网关编号各搜一次（q 曾因列数超限 500）
             self.assertIn(r[0], [x["id"] for x in self.get("/api/admin/devices", page_size=100, q=r[1].upper())["items"]])
             self.assertIn(r[0], self.walk("/api/admin/devices", 50, q=r[2]))
