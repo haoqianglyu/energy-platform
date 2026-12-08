@@ -3,9 +3,9 @@
 # 前端在 caddy 镜像构建时编译（deploy/caddy/Dockerfile），本地不用先 build。
 #
 # 目标机（12 月迁到 keduyun 账号的 ECS）：
-#   sh scripts/deploy.sh            # 默认 prod = 杭州 ECS keduyun-prod（47.114.96.183，https://iot.cosyhome.com.cn + https://data.keduyun.cn），主
+#   sh scripts/deploy.sh            # 默认 prod = 杭州 ECS keduyun-prod（47.114.96.183，https://iot.cosyhome.com.cn + https://data.keduyun.cn + https://data.keducloud.com.cn），主
 #   sh scripts/deploy.sh hk         # hk = 香港 newco-hk（47.82.96.199，https://iot.haoqianglyu.com），备用，2026-12-12 到期不续
-#   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN / SITE_DOMAIN_ALT / ADMIN_DOMAIN_ALT 也可单独用环境变量覆盖
+#   TARGET=hk sh scripts/deploy.sh  # 同上；HOST / SITE_DOMAIN / SERVER_IP / ADMIN_DOMAIN / SITE_DOMAIN_ALT / ADMIN_DOMAIN_ALT / SITE_DOMAIN_ALT2 / ADMIN_DOMAIN_ALT2 也可单独用环境变量覆盖
 #   cn = 旧杭州轻量 newco-cn（121.196.41.234）已退役：写入服务停了、留作回退到 2026-12-13 到期，拒绝部署
 #        （部署会 up -d 把停掉的 ingest / api / 模拟网关重新拉起，旧库和新库同时写就分叉了）
 #   DEPLOY_PRINT_TARGET=1 sh scripts/deploy.sh [目标]   # 只打印解析出的目标机（不检查分支、不连服务器），测试用
@@ -41,7 +41,7 @@ SITE_DOMAIN=${SITE_DOMAIN:-$D_DOMAIN}
 SERVER_IP=${SERVER_IP:-$D_IP}
 # 管理平台子域（Caddy 第二个站点 + api 写请求 Origin 白名单）。hk 没有管理子域，用占位 admin.localhost
 ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
-# 第二套域名（Caddy 第三、四个站点；同一套后端，互跳只在同一套域名之间）。hk 没有，用 *.localhost 占位
+# 第二、三套域名（Caddy 第三到六个站点；同一套后端，互跳只在同一套域名之间）。hk 没有，用 *.localhost 占位
 SITE_DOMAIN_ALT=${SITE_DOMAIN_ALT:-$D_SITE_ALT}
 ADMIN_DOMAIN_ALT=${ADMIN_DOMAIN_ALT:-$D_ADMIN_ALT}
 SITE_DOMAIN_ALT2=${SITE_DOMAIN_ALT2:-$D_SITE_ALT2}

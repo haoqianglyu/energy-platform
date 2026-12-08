@@ -71,6 +71,8 @@ test('备案表：每个域名一条（ICP 必填、公安备案号可空）；�
   const filings = [{ domain: 'keducloud.com.cn', icp: KC, psb: '苏公网安备32021102009999号', psbUrl: 'https://beian.mps.gov.cn/#/query/webSearch?code=32021102009999' }]
   const w = mount(IcpLink, { props: { hostname: 'control.keducloud.com.cn', filings, prefix: ' · ' } })
   expect(w.get('[data-testid="icp-link"]').text()).toBe(KC)
+  // 整体：前缀 · ICP 号 · 公安备案号（顺序和分隔符）
+  expect(w.html({ raw: true }).replace(/<[^>]+>/g, '')).toBe(' · ' + KC + ' · 苏公网安备32021102009999号')
   const psb = w.get('[data-testid="psb-link"]')
   expect(psb.text()).toBe('苏公网安备32021102009999号')
   expect(psb.attributes('href')).toBe('https://beian.mps.gov.cn/#/query/webSearch?code=32021102009999')

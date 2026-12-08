@@ -9,7 +9,7 @@
 # 管理平台：{$ADMIN_DOMAIN}（缺省 admin.localhost 占位，真实域名由 deploy.sh 写进 .env），同一份 /srv/dist，回退到 /admin.html；
 #   /api/* 同源反代到同一个 api（cookie host-only，两个站各自登录，不用 CORS）。看板域名的 /admin.html 跳到管理子域、
 #   /go/admin/<path> 跳到管理子域的同一路径，管理子域的 /go/dashboard 跳回看板（前端不写死任何域名）。
-# 两套域名并行（2026-12-04 起）：老域名 SITE_DOMAIN / ADMIN_DOMAIN（iot / controliot.cosyhome.com.cn）照常可用，
+# 多套域名并行（2026-12-04 起两套，12-08 起三套）：老域名 SITE_DOMAIN / ADMIN_DOMAIN（iot / controliot.cosyhome.com.cn）照常可用，
 #   新域名 SITE_DOMAIN_ALT / ADMIN_DOMAIN_ALT（data / control.keduyun.cn）是同一套后端；互跳只在同一套域名之间
 #   （data ↔ control、iot ↔ controliot），不会从新域名跳回老域名。站点内容写在下面两个 snippet 里，{args[0]} = 对端域名。
 #   第三套（2026-12-08 起）SITE_DOMAIN_ALT2 / ADMIN_DOMAIN_ALT2（data / control.keducloud.com.cn），做法相同，三套并行、互不跳转。
