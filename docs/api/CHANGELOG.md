@@ -3,9 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-08 · 被场景配置引用的设备不许移出
+
+- `POST /api/admin/config-devices/{device_id}/remove` 新增拒绝条件：设备（或它的测点）被本站场景配置（`config/scenes/{站码}.yaml`）引用——公式角色（`refs`）、趋势图曲线（`trends[].series`）、场景告警对象（`alarms[].subject`）——时 409，新错误码 `scene_referenced`，detail 列出是哪几处。拒绝时什么都不改（设备仍在用、告警不关、台账不解绑、不写操作日志）。
+- 只在场景站检查：`station.module`（库里有值用库）或 `config/stations.yaml` 任一边不是缺省的 `aircomp`。没有场景配置的站（空压站）不受影响；现有的场景站 `st-chiller-01` 设备全部由 YAML 管理，本来就不能移出，所以线上现有数据的行为不变。
+- `DELETE /api/admin/gateways/{id}/buses/{code}` 只改说明：还有设备行引用这条总线才 409；经「移出项目」移出的设备移出时已摘下总线，挡不住删总线（行为一直如此）。无迁移，无破坏性变更。
+
 ## 2026-12-08 · 近期曲线的全站总功率口径
 
-- `GET /api/series`、`GET /api/points/{point_id}/series` 的站级虚拟点 `site:p_total`（字段不变，快照不变，只改口径）：有在用的总进线表时只取总表，不再把总表和分表相加，和 `GET /api/history` 一致。没有总表的站结果不变。
+- `GET /api/series`、`GET /api/points/{point_id}/series` 的站级虚拟点 `site:p_total`（字段不变，快照不变，只改口径）：有在用的、带 `p_total` 测点的总进线表时只取总表，不再把总表和分表相加，取哪几块表和 `GET /api/history` 一致（多块表的样本时间不完全相同时，两个接口对齐时间的方式仍不同）。没有总表的站结果不变。
 
 ## 2026-12-08 · P1-06b（二）：看板各处排除已移出设备
 
