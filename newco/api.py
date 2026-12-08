@@ -1066,7 +1066,10 @@ def _realtime(st: dict) -> dict:
     with pool.connection() as c:
         devs = c.execute(
             "SELECT d.id, d.code, d.name, d.kind, d.device_type, d.model, d.rated, d.gateway_id, m.code, m.name, m.rated, m.kind "
-            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+            # 已移出项目的设备（device.status = retired，行和历史保留）不上实时页：不占设备卡片，也不计入摘要和总功率（P1-06）
+            # 被计量的机器自己已移出时也不带出来（否则电表卡片还挂着它的运行状态，「运行台数」会比「共几台」多）
+            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id AND m.status <> 'retired' "
+            "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY d.id",
             (st["id"],)).fetchall()
         pts = c.execute(
             "SELECT p.device_id, p.key, p.name, p.unit, p.status, p.expected_interval_s, md.code, md.name, "
@@ -1077,7 +1080,7 @@ def _realtime(st: dict) -> dict:
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) l ON true "
             "LEFT JOIN LATERAL (SELECT time, value FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
-            "WHERE d.station_id = %s ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
+            "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
         gws = _gateway_ages(c, st["id"])
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
     gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
@@ -1260,8 +1263,10 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
             f"FROM {tbl} WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
             {"b": bucket, "id": pt["ids"][0], "t0": t0, "t1": t1}).fetchall()
         # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
-    # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
-    return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
+        # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
+        return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
+    # 多块电表求和（全站总功率）。上面那个 return 曾经少缩进一级，落在 if 外面：单表照常返回，多表走到它时 rows 还没赋值，
+    # 直接 UnboundLocalError（接口 500），下面这段永远走不到（P1-06）
     rows = c.execute(
         "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
         f"  FROM {tbl} WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
