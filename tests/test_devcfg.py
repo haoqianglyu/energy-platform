@@ -323,19 +323,32 @@ class DevcfgDbTest(unittest.TestCase):
         # 移出和这个站的告警评估互斥：另一个连接（扮演评估线程的一轮）拿着站锁时，真实的移出请求要等着——
         # 等的时候它还没有锁设备行（先站锁、后设备行；反过来会和评估新开告警时的外键检查互相等，死锁），设备状态也还没改。
         import threading
+        import time
 
         from newco import diag_task
         got = {}
         t = threading.Thread(target=lambda: got.update(r=self.req(
             "platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})))
-        with self.su.transaction():
-            diag_task.lock_alarm_eval(self.su, self.sid)
-            t.start()
-            t.join(1.5)
-            self.assertTrue(t.is_alive(), "评估拿着站锁时移出应该等着")
-            self.assertEqual(self.su.execute("SELECT status FROM device WHERE id = %s FOR UPDATE NOWAIT", (did,)).fetchone()[0], "active")
-            self.assertEqual(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (al1,)).fetchone()[0], None)
-        t.join(20)
+        waiting = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = %s "
+                   "AND objsubid = 2 AND NOT granted")
+        try:
+            with self.su.transaction():
+                diag_task.lock_alarm_eval(self.su, self.sid)
+                t.start()
+                # 等到库里确实有一个会话在排这把站锁（请求已经走到拿锁那一步），再看它这时手里有没有设备行
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if self.su.execute(waiting, (diag_task.ALARM_STATION_LOCK, self.sid)).fetchone()[0]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("移出请求没有去等这个站的告警评估锁")
+                self.assertTrue(t.is_alive(), "评估拿着站锁时移出应该等着")
+                self.assertEqual(self.su.execute("SELECT status FROM device WHERE id = %s FOR UPDATE NOWAIT", (did,)).fetchone()[0], "active")
+                self.assertEqual(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (al1,)).fetchone()[0], None)
+        finally:
+            if t.ident is not None:
+                t.join(20)
         self.assertFalse(t.is_alive(), "评估那一轮结束后移出应该完成")
         r = got["r"]
         self.assertEqual((r.status_code, r.json()["status"]), (200, "retired"), r.text)

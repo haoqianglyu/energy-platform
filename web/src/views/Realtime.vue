@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
 import { stationId, stations } from '../store.js'
 import { getRealtime } from '../api/client.js'
 import { hms } from '../format.js'
-import { Q, fmtNum, fmtPoint, fmtAge, filterDevices } from '../monitor.js'
+import { Q, fmtNum, fmtPoint, fmtAge, filterDevices, totalPowerHints } from '../monitor.js'
 import { useTwin } from '../twin/useTwin.js'
 import { usePolling } from '@/lib/usePolling.js'
 import TwinSidebar from '../components/twin/TwinSidebar.vue'
@@ -73,8 +73,8 @@ const proc = computed(() => {
     { k: '出口压力', v: fmtNum(p.p_outlet, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
     { k: '储气罐压力', v: fmtNum(p.p_tank, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
     { k: '全站功率', v: p.total_kw != null ? fmtNum(p.total_kw, 'kW') : '—', u: 'kW', c: 'var(--q-power)',
-      sub: p.total_partial ? `缺表：${p.total_partial.covered}/${p.total_partial.of} 块有数` : '' },
-    { k: '运行台数', v: String(p.running), u: `/ ${p.machines}`, sub: '按电表功率推断' },
+      subs: totalPowerHints(p) },
+    { k: '运行台数', v: String(p.running), u: `/ ${p.machines}`, subs: ['按电表功率推断'] },
   ]
 })
 // 呈现（Tailwind，样式随 --ui-* token）
@@ -142,7 +142,8 @@ function openHistory(d) {
           <div v-for="x in proc" :key="x.k" :class="CELL">
             <small class="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground"><i v-if="x.c" class="size-2 shrink-0 rounded-[2px]" :style="{ background: x.c }" aria-hidden="true"></i>{{ x.k }}</small>
             <span class="whitespace-nowrap"><span class="font-mono text-[22px] leading-tight font-medium tabular-nums max-[600px]:text-lg">{{ pendingSt ? '—' : x.v }}</span><span class="ml-1 text-xs text-muted-foreground">{{ x.u }}</span></span>
-            <span v-if="x.sub" class="text-xs text-muted-foreground">{{ x.sub }}</span>
+            <!-- 数值下面的小字，一句一行（缺表提示、口径说明可能同时有）；窄屏上一句太长自己折行，不顶出格子 -->
+            <span v-for="s in x.subs || []" :key="s" class="text-xs text-muted-foreground" data-testid="proc-sub">{{ s }}</span>
           </div>
         </div>
       </section>

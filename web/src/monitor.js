@@ -56,6 +56,23 @@ export function canAdd(selected, pt, maxN = 6) {
   return { ok: true }
 }
 
+/** 历史曲线没带 ?points= 时默认选哪些测点：储气罐压力 + 全站总功率（没有「全站」虚拟点就用第一块已接通电表的功率）。
+ *  已移出项目的设备（retired）的测点不当默认：它们停了数，默认打开会是一张空图；想看可以自己勾。
+ *  points = 测点选择器摊平后的列表 [{id, key, status, retired, ...}]，按页面顺序。 */
+export function defaultPicks(points) {
+  const kw = points.find((p) => p.id === 'site:p_total') || points.find((p) => p.key === 'p_total' && p.status === 'active' && !p.retired)
+  const tank = points.find((p) => p.key === 'p_tank' && !p.retired)
+  return [tank, kw].filter(Boolean)
+}
+
+/** 实时页「全站功率」卡片数值下面的小字，一句一行：缺表提示（有几块电表没数，这时总功率显示 —）和口径说明
+ *  （后端给的 total_note，例：总表已移出，按分表合计）。两句互不替代，同时有就都显示；都没有返回空数组。
+ *  process = /api/realtime 的 process。 */
+export function totalPowerHints(process) {
+  const part = process?.total_partial
+  return [part ? `缺表：${part.covered}/${part.of} 块有数` : '', process?.total_note || ''].filter(Boolean)
+}
+
 /** 时间（ms）→ 北京时间 'YYYY-MM-DD HH:mm:ss'，CSV 里再带 +08:00 */
 const F = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 export function cst(ms) {

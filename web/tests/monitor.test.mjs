@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, filterDevices } from '../src/monitor.js'
+import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, filterDevices, defaultPicks, totalPowerHints } from '../src/monitor.js'
 
 test('fmtNum by unit', () => {
   assert.equal(fmtNum(0.63912, 'MPa'), '0.639')
@@ -21,6 +21,32 @@ test('unit groups and limits', () => {
   assert.equal(canAdd(sel, { id: 'c', unit: 'A' }).ok, false)
   assert.equal(canAdd(sel, { id: 'c', unit: 'kW' }).ok, true)
   assert.equal(canAdd(Array.from({ length: 6 }, (_, i) => ({ id: i, unit: 'kW' })), { id: 9, unit: 'kW' }).ok, false)
+})
+
+test('历史曲线默认选中的测点跳过已移出设备的', () => {
+  const pt = (id, key, extra = {}) => ({ id, key, status: 'active', retired: false, ...extra })
+  // 旧模块、旧电表排在前面也不选它们：选在用的那块
+  const pts = [pt('ai-old:p_tank', 'p_tank', { retired: true }), pt('m-old:p_total', 'p_total', { retired: true }),
+    pt('ai-1:p_tank', 'p_tank'), pt('m-pending:p_total', 'p_total', { status: 'pending' }), pt('m-1:p_total', 'p_total')]
+  assert.deepEqual(defaultPicks(pts).map((p) => p.id), ['ai-1:p_tank', 'm-1:p_total'])
+  // 有「全站总功率」虚拟点时功率用它
+  assert.deepEqual(defaultPicks([pt('site:p_total', 'p_total'), ...pts]).map((p) => p.id), ['ai-1:p_tank', 'site:p_total'])
+  // 只剩已移出的：不默认选任何测点（不给一张空图），要看得自己勾
+  assert.deepEqual(defaultPicks(pts.filter((p) => p.retired)), [])
+})
+
+test('实时页全站功率下面的小字：缺表提示和口径说明同时有就都显示', () => {
+  const note = '总表已移出，按分表合计'   // 文案来自后端（MAIN_REMOVED_NOTE），前端只照原样显示
+  const partial = { covered: 1, of: 2 }
+  // 同时存在：两句都在，缺表在前；缺表提示不能把口径说明吃掉
+  assert.deepEqual(totalPowerHints({ total_partial: partial, total_note: note }), ['缺表：1/2 块有数', note])
+  // 只有其一
+  assert.deepEqual(totalPowerHints({ total_partial: partial, total_note: null }), ['缺表：1/2 块有数'])
+  assert.deepEqual(totalPowerHints({ total_partial: null, total_note: note }), [note])
+  // 都没有（含老后端不带这两个字段、数据还没到）
+  assert.deepEqual(totalPowerHints({ total_partial: null, total_note: null }), [])
+  assert.deepEqual(totalPowerHints({}), [])
+  assert.deepEqual(totalPowerHints(undefined), [])
 })
 
 test('csv in Asia/Shanghai with gaps blank', () => {
