@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, filterDevices } from '../src/monitor.js'
+import { fmtNum, fmtAge, groupByUnit, canAdd, toCsv, cst, filterDevices, defaultPicks } from '../src/monitor.js'
 
 test('fmtNum by unit', () => {
   assert.equal(fmtNum(0.63912, 'MPa'), '0.639')
@@ -21,6 +21,18 @@ test('unit groups and limits', () => {
   assert.equal(canAdd(sel, { id: 'c', unit: 'A' }).ok, false)
   assert.equal(canAdd(sel, { id: 'c', unit: 'kW' }).ok, true)
   assert.equal(canAdd(Array.from({ length: 6 }, (_, i) => ({ id: i, unit: 'kW' })), { id: 9, unit: 'kW' }).ok, false)
+})
+
+test('历史曲线默认选中的测点跳过已移出设备的', () => {
+  const pt = (id, key, extra = {}) => ({ id, key, status: 'active', retired: false, ...extra })
+  // 旧模块、旧电表排在前面也不选它们：选在用的那块
+  const pts = [pt('ai-old:p_tank', 'p_tank', { retired: true }), pt('m-old:p_total', 'p_total', { retired: true }),
+    pt('ai-1:p_tank', 'p_tank'), pt('m-pending:p_total', 'p_total', { status: 'pending' }), pt('m-1:p_total', 'p_total')]
+  assert.deepEqual(defaultPicks(pts).map((p) => p.id), ['ai-1:p_tank', 'm-1:p_total'])
+  // 有「全站总功率」虚拟点时功率用它
+  assert.deepEqual(defaultPicks([pt('site:p_total', 'p_total'), ...pts]).map((p) => p.id), ['ai-1:p_tank', 'site:p_total'])
+  // 只剩已移出的：不默认选任何测点（不给一张空图），要看得自己勾
+  assert.deepEqual(defaultPicks(pts.filter((p) => p.retired)), [])
 })
 
 test('csv in Asia/Shanghai with gaps blank', () => {

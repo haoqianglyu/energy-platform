@@ -56,6 +56,15 @@ export function canAdd(selected, pt, maxN = 6) {
   return { ok: true }
 }
 
+/** 历史曲线没带 ?points= 时默认选哪些测点：储气罐压力 + 全站总功率（没有「全站」虚拟点就用第一块已接通电表的功率）。
+ *  已移出项目的设备（retired）的测点不当默认：它们停了数，默认打开会是一张空图；想看可以自己勾。
+ *  points = 测点选择器摊平后的列表 [{id, key, status, retired, ...}]，按页面顺序。 */
+export function defaultPicks(points) {
+  const kw = points.find((p) => p.id === 'site:p_total') || points.find((p) => p.key === 'p_total' && p.status === 'active' && !p.retired)
+  const tank = points.find((p) => p.key === 'p_tank' && !p.retired)
+  return [tank, kw].filter(Boolean)
+}
+
 /** 时间（ms）→ 北京时间 'YYYY-MM-DD HH:mm:ss'，CSV 里再带 +08:00 */
 const F = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 export function cst(ms) {

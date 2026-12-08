@@ -7,8 +7,11 @@
 自己建一个站（只借演示站的租户和组织节点）：两块采集模块 AI0（旧）/ AI1 都有储气罐压力，两台空压机 C1 / C2 各一块电表 M1 / M2，
 外加一块总进线表 MAIN。每个用例从「全部在用」开始，移出其中几台，对照移出前后的结果；最后都移回，结果要和开始一样。
 """
+import copy
 import os
 import unittest
+from unittest import mock
+from zoneinfo import ZoneInfo
 
 DSN = os.environ.get("TEST_DB_DSN")
 SEED_STATION = "st-demo-01"
@@ -17,6 +20,8 @@ AI0, AI1, C1, C2, M1, M2, MAIN = (f"tst-dr-{x}" for x in ("ai0", "ai1", "c1", "c
 DEVICES = [(AI0, "ai_module", {}), (AI1, "ai_module", {}), (C1, "compressor", {"rated_kw": 11}), (C2, "compressor", {"rated_kw": 11}),
            (M1, "meter", {}), (M2, "meter", {}), (MAIN, "meter", {"role": "main"})]
 POINTS = [(AI0, "p_tank"), (AI1, "p_tank"), (M1, "p_total"), (M2, "p_total"), (MAIN, "p_total")]
+GW = "tst-dr-gw"                 # 只在网关设备数那条用例里建，用完就删（站里多一台没上报过的网关会让实时页把测点判成断线）
+OLD_C2 = "old-c2"                # 手写孪生布局里 C2 那个节点的 id（故意和设备 code 不同，看名字退回成节点 id）
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -57,6 +62,8 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         cls.c.execute(f"DELETE FROM point WHERE device_id IN {dv}", (STATION,))
         cls.c.execute(f"UPDATE device SET measures_device_id = NULL WHERE station_id IN {st}", (STATION,))
         cls.c.execute(f"DELETE FROM device WHERE station_id IN {st}", (STATION,))
+        cls.c.execute(f"DELETE FROM gateway WHERE station_id IN {st}", (STATION,))
+        cls.c.execute(f"DELETE FROM diag_hourly WHERE station_id IN {st}", (STATION,))
         cls.c.execute("DELETE FROM station WHERE code = %s", (STATION,))
 
     @classmethod
@@ -77,6 +84,25 @@ class DashboardsRetiredDbTest(unittest.TestCase):
     def restore(self):
         self.c.execute("UPDATE device SET status = 'active' WHERE station_id = %s", (self.sid,))
 
+    def fresh(self):
+        """清掉 api 的短缓存（孪生布局缓存 30 s、场景取数 2 s）：改了设备状态之后要重新查库。"""
+        with self.api._cache_lock:
+            self.api._cache.clear()
+
+    def feed(self, **kw):
+        """给电表写一条刚采到的有效功率，例：feed(**{M1: 10.0})。"""
+        for code, v in kw.items():
+            self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
+                           "VALUES (clock_timestamp(), %s, %s, %s, 'GOOD', 'GOOD')", (self.tenant, self.pt[code], v))
+
+    def hand_layout(self):
+        """假装这个站有一份手写孪生布局（两台机各一个节点，功率取各自的电表）；每次返回一份新的，免得被改。"""
+        raw = {"version": 1, "station": STATION, "devices": [
+            {"id": C1, "type": "compressor", "device": C1, "points": {"p_kw": f"{M1}:p_total"}},
+            {"id": OLD_C2, "type": "compressor", "device": C2, "points": {"p_kw": f"{M2}:p_total"}}], "links": []}
+        from newco import twin
+        return mock.patch.object(twin, "load_layout", side_effect=lambda *a, **k: copy.deepcopy(raw))
+
     # ---- 各处的结果，整理成好比的形状 ----
     def power(self):
         """历史曲线「全站总功率」用哪些表、是不是总表、总表是不是被移出了。"""
@@ -88,6 +114,11 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         out = self.api.history_points(self.st)["groups"]
         note = next((p.get("note") for g in out if g["device"] == "site" for p in g["points"]), None)
         return [(g["device"], g["retired"]) for g in out if g["device"] != "site"], note
+
+    def caveat(self):
+        """「全站总功率」虚拟点上要直接显示在页面上的口径说明（没有这个点或没有说明 = None）。"""
+        out = self.api.history_points(self.st)["groups"]
+        return next((p.get("caveat") for g in out if g["device"] == "site" for p in g["points"]), None)
 
     def meta(self):
         m = self.api._station_meta(self.c, self.sid)
@@ -126,6 +157,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         groups, vnote = self.picker()
         self.assertEqual(groups, [(AI0, False), (AI1, False), (M1, False), (M2, False), (MAIN, True)])   # 已移出的排最后，仍然可选
         self.assertEqual(vnote, f"{note}（2 块电表）")
+        self.assertEqual(self.caveat(), note)                                            # 页面直接显示的那句（不只在悬停提示里）
         site = self.api._resolve_point(self.c, self.st, "site:p_total")
         self.assertEqual((site["ids"], site["device_name"]), ([self.pt[M1], self.pt[M2]], f"全站（{note}）"))
         old = self.api._resolve_point(self.c, self.st, f"{MAIN}:p_total")                # 显式选已移出的表：能取，名字带后缀
@@ -150,6 +182,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             self.retire(MAIN)
             self.assertEqual(self.power(), ([self.pt[M1], self.pt[M2]], False, False))  # 移出一块分表：合计里少它，不是变空
             self.assertEqual(self.picker()[1], "2 块电表之和")
+            self.assertIsNone(self.caveat())
         finally:
             self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[MAIN],))
 
@@ -161,7 +194,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         self.retire(M1)                 # 电表移出：机器还在，但没有功率测点了；孪生上这台机没有功率读数
         self.assertEqual(self.meta()[0], {C1: None})
         self.assertEqual(self.twin_compressors(), ([C1], {}))
-        self.assertEqual(self.api._meter_points(self.c, self.sid, "p_total"), [self.pt[M2], self.pt[MAIN]])
+        self.assertEqual(sorted(self.api._meter_points(self.c, self.sid, "p_total")), sorted([self.pt[M2], self.pt[MAIN]]))
 
     def test_site_alias_moves_to_module_in_use(self):
         self.assertEqual(self.api._site_points(self.c, self.sid)["p_tank"], self.pt[AI0])
@@ -179,6 +212,124 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         self.retire(*self.dev)
         self.assertEqual((self.pending(), count(), self.meta()[2]), (True, 0, "pending"))   # 全部移出 = 等待接入
         self.assertEqual(self.picker()[0], [(AI0, True), (AI1, True), (M1, True), (M2, True), (MAIN, True)])  # 历史仍然可选
+
+    # ---- 自审补的：下面每条钉住产品代码里的一个条件，把那个条件删掉这条就红 ----
+    def test_hourly_trend_counts_machines_in_use_only(self):
+        """钉 _hourly_trend 的「if subj not in in_use: continue」：已移出的机器这个小时还有小时聚合，也不算进小趋势。"""
+        self.addCleanup(self.c.execute, "DELETE FROM diag_hourly WHERE station_id = %s", (self.sid,))
+        self.c.execute("DELETE FROM diag_hourly WHERE station_id = %s", (self.sid,))
+        for code, kwh in ((C1, 5.0), (C2, 7.0)):     # 两台机当前这个小时各一行小时聚合
+            self.c.execute("INSERT INTO diag_hourly (tenant_id, station_id, subject, hour, good_s, load_s, unload_s, kwh) "
+                           "VALUES (%s, %s, %s, date_trunc('hour', now()), 3600, 1800, 1800, %s)", (self.tenant, self.sid, code, kwh))
+        trend = lambda: self.api._hourly_trend(  # noqa: E731
+            self.sid, self.api._station_meta(self.c, self.sid), ZoneInfo(self.st["tz"]))["hours"]
+        self.assertEqual([h["kwh"] for h in trend()], [12.0])       # 两台都在用：5 + 7
+        self.retire(C2)
+        self.assertEqual([h["kwh"] for h in trend()], [5.0])        # C2 移出：只剩 C1 的
+        self.restore()
+        self.assertEqual([h["kwh"] for h in trend()], [12.0])
+
+    def test_hand_layout_keeps_nodes_of_retired_devices(self):
+        """钉 _twin_layout 里 check_ownership(raw, every, every_pstat)：归属校验用全部设备。手写布局里留着已移出的设备
+        不算配置错——整份布局不能被换成自动布局，节点还在（名字退回成节点 id），它的测点标「缺失」。"""
+        def nodes():
+            self.fresh()
+            lay = self.api._twin_layout(self.st)
+            return (lay["layout_warning"], lay.get("generated"),
+                    {d["id"]: (d["name"], {k: v["status"] for k, v in d["points"].items()}) for d in lay["devices"]})
+        with self.hand_layout():
+            self.assertEqual(nodes(), (None, None, {C1: ("测试 " + C1, {"p_kw": "active"}), OLD_C2: ("测试 " + C2, {"p_kw": "active"})}))
+            self.retire(C2, M1)        # 一台机、另一台机的电表被移出：布局照用，没有「已改用自动布局」的提示
+            self.assertEqual(nodes(), (None, None, {C1: ("测试 " + C1, {"p_kw": "missing"}), OLD_C2: (OLD_C2, {"p_kw": "active"})}))
+
+    def test_twin_live_treats_points_of_retired_devices_as_missing(self):
+        """钉 _twin_live 取实时值那句 SQL 的 IN_USE：布局还引用着已移出电表的测点时，不取它的实时值（哪怕它还在上数）。"""
+        def kw(node):
+            self.fresh()
+            dev = self.api._twin_live(self.st)["devices"][node]
+            return next(v["value"] for v in dev["values"] if v["key"] == "p_kw")
+        with self.hand_layout():
+            self.feed(**{M1: 10.0, M2: 12.5})
+            self.assertEqual((kw(C1), kw(OLD_C2)), (10.0, 12.5))
+            self.retire(M1)
+            self.feed(**{M1: 10.0, M2: 12.5})       # 移出后网关还没换配置，旧表照样上数
+            self.assertEqual((kw(C1), kw(OLD_C2)), (None, 12.5))
+        self.fresh()
+
+    def test_realtime_point_measures_hides_retired_device(self):
+        """钉 _realtime 测点查询里 LEFT JOIN device md 的 IN_USE：测点上「测 xx」不带已移出设备的名字，测点本身还在。"""
+        self.c.execute("UPDATE point SET measures_device_id = %s WHERE id = %s", (self.dev[C1], self.pt[AI1]))
+        self.addCleanup(self.c.execute, "UPDATE point SET measures_device_id = NULL WHERE id = %s", (self.pt[AI1],))
+
+        def measures():
+            card = next(d for d in self.api._realtime(self.st)["devices"] if d["code"] == AI1)
+            return [(p["key"], p["measures"]) for p in card["points"]]
+        self.assertEqual(measures(), [("p_tank", {"code": C1, "name": "测试 " + C1})])
+        self.retire(C1)
+        self.assertEqual(measures(), [("p_tank", None)])
+
+    def test_gateway_device_count_excludes_retired(self):
+        """钉 api_admin 两处网关「设备数」子查询里的 d.status <> 'retired'：_gateway_rows（运营概览、项目详情）
+        和 gateways_list（网关状态页）都不数已移出的设备。"""
+        from fastapi.testclient import TestClient
+
+        from newco import api_admin, auth
+        tok = auth.new_token()
+        n = self.c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
+                           "FROM users WHERE login = 'platform-admin'", (auth.token_hash(tok),)).rowcount
+        self.assertEqual(n, 1, "临时库里没有 platform-admin")
+        self.addCleanup(self.c.execute, "DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(tok),))
+        self.c.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, '看板移出测试', 'active')",
+                       (GW, self.tenant, self.sid))
+        self.addCleanup(self.c.execute, "DELETE FROM gateway WHERE id = %s", (GW,))
+        self.c.execute("UPDATE device SET gateway_id = %s WHERE id = ANY(%s)", (GW, [self.dev[x] for x in (M1, M2, MAIN)]))
+        self.addCleanup(self.c.execute, "UPDATE device SET gateway_id = NULL WHERE station_id = %s", (self.sid,))   # 后登记的先跑：先解绑再删网关
+        client = TestClient(self.api.app)
+
+        def counts():
+            rows = api_admin._gateway_rows(self.c, ["g.id = %s"], [GW])
+            r = client.get("/api/admin/gateways", params={"q": GW, "page_size": 100}, cookies={auth.COOKIE: tok})
+            self.assertEqual(r.status_code, 200, r.text)
+            return [g["devices"] for g in rows], [g["devices"] for g in r.json()["items"] if g["id"] == GW]
+        self.assertEqual(counts(), ([3], [3]))
+        self.retire(MAIN)
+        self.assertEqual(counts(), ([2], [2]))
+        self.retire(M1, M2)
+        self.assertEqual(counts(), ([0], [0]))
+
+    def test_scene_energy_today_uses_main_meter_in_use_only(self):
+        """钉 _scene_env 取总进线表那句 SQL 的 IN_USE 和 ORDER BY d.id：冷站「今日电量」只读在用的总表；
+        总表被移出后取不到表，energy_today 为 None（页面显示为空），不会一直读已移出那块表。"""
+        def energy_point(code):
+            pid = self.c.execute("INSERT INTO point (tenant_id, device_id, key, status, expected_interval_s) "
+                                 "VALUES (%s, %s, 'energy_imp_kwh', 'active', 60) RETURNING id", (self.tenant, self.dev[code])).fetchone()[0]
+            self.addCleanup(self.c.execute, "DELETE FROM point WHERE id = %s", (pid,))
+            return pid
+        e_main = energy_point(MAIN)
+        scene = {"refs": {"p1": f"{M1}:p_total"}, "derived": {}, "_compiled": {}, "_order": []}   # 最小的场景配置：一个引用、没有派生量
+        used = []
+
+        def fake_energy(c, meters, start, end):   # 不真的算电量（要 1 分钟连续聚合），只记下用了哪块表
+            used.append(meters)
+            return {"kwh": 12.3, "first_t": None, "missing": []}
+
+        def today():
+            self.fresh()
+            used.clear()
+            return self.api._scene_env(self.st)["env"]["energy_today"], list(used)
+        with mock.patch.object(self.api, "_scene", return_value=scene), mock.patch.object(self.api, "_energy", side_effect=fake_energy):
+            self.assertEqual(today(), (12.3, [[(e_main, 600.0)]]))
+            self.retire(MAIN)
+            self.assertEqual(today(), (None, []))                    # 总表移出：没有表可读，今日电量为空
+            self.restore()
+            # 两块在用的总表（配置上不该有，万一有）：固定取设备 id 最小的那块，不看库里行的物理顺序
+            e_m1 = energy_point(M1)
+            self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[M1],))
+            self.addCleanup(self.c.execute, "UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[M1],))
+            self.assertEqual(today(), (12.3, [[(e_m1, 600.0)]]))
+            self.retire(M1)
+            self.assertEqual(today(), (12.3, [[(e_main, 600.0)]]))   # 小 id 的那块移出：换成在用的那块
+        self.fresh()
 
 
 if __name__ == "__main__":

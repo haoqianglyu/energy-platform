@@ -1377,7 +1377,8 @@ def history(st: StationDep, points: str = Query(..., description="逗号分隔�
 def history_points(st: StationDep):
     """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。
     已移出项目的设备也列出来（要能看它移出前的历史）：组上带 retired = true（页面在名字后面标「已移出」），排在最后；
-    「全站总功率」只算在用的电表。"""
+    「全站总功率」只算在用的电表；总进线表被移出、改按分表合计时，这个点带 caveat（一句口径说明，页面要直接显示出来，
+    不能只放在悬停提示里）。"""
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status, d.status = 'retired' FROM point p "
@@ -1405,7 +1406,8 @@ def history_points(st: StationDep):
         out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级", "retired": False,
                        "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
                                    "status": "active", "primary": True,
-                                   "note": f"{MAIN_REMOVED_NOTE}（{n_meters} 块电表）" if main_removed else f"{n_meters} 块电表之和"}]})
+                                   "note": f"{MAIN_REMOVED_NOTE}（{n_meters} 块电表）" if main_removed else f"{n_meters} 块电表之和",
+                                   **({"caveat": MAIN_REMOVED_NOTE} if main_removed else {})}]})
     if sc:   # 场景派生测点（计算值，按同一公式逐格算）
         pts = []
         for did in sc.get("history_points") or []:
@@ -1713,9 +1715,11 @@ def _scene_env(st: dict) -> dict:
         tz = ZoneInfo(st["tz"])
         with pool.connection() as c:
             latest = _latest_good(c, st["id"], sorted(set(sc["refs"].values())))
+            # 今日电量按「角色 = 总进线」选表，不是场景配置引用的测点：只取在用的表（多块时取 id 最小的，结果确定）。
+            # 总表被移出后取不到表 → energy_today 为空（页面显示为空），不能一直读已移出那块表的旧数
             main = c.execute("SELECT p.id, coalesce((d.rated->>'rated_kw')::float, 600) FROM point p JOIN device d ON d.id = p.device_id "
-                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main'",
-                             (st["id"],)).fetchone()
+                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main' "
+                             f"AND {IN_USE.format(d='d')} ORDER BY d.id", (st["id"],)).fetchone()
             today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
             e = _energy(c, [(main[0], main[1])], today, datetime.now(tz)) if main else {"kwh": None, "missing": [1]}
         env = scene_mod.compute_all(sc, scene_mod.ref_values(sc, latest))
