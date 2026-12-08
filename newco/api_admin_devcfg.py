@@ -413,7 +413,7 @@ def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code
 def bus_delete(gateway_id: Annotated[str, Path(description="网关编号")], code: Annotated[str, Path(description="总线编码")],
                request: Request):
     """还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空
-    （移回要重新选总线），所以不再用的总线可以清理。审计 device_config.bus_delete。"""
+    ，所以不再用的总线可以清理。审计 device_config.bus_delete。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
 
@@ -623,7 +623,7 @@ def _scene_refs(c, station_id: int, dev_code: str) -> list[str]:
     of_dev = lambda ref: str(ref).split(":", 1)[0] == dev_code   # noqa: E731
     out = [f"角色 {role}（测点 {ref}）" for role, ref in sc["refs"].items() if of_dev(ref)]
     out += [f"趋势图「{t.get('title', '')}」的曲线 {x}" for t in sc.get("trends") or [] for x in t.get("series") or [] if of_dev(x)]
-    out += sorted({f"告警规则 {r['rule']} 的告警对象" for r in sc.get("alarms") or [] if r.get("subject") == dev_code})
+    out += sorted({f"告警规则 {r['rule']} 的告警对象" for r in sc.get("alarms") or [] if r.get("subject") and of_dev(r["subject"])})
     return out
 
 

@@ -12105,7 +12105,7 @@
     },
     "/api/admin/gateways/{gateway_id}/buses/{code}": {
       "delete": {
-        "description": "还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空\n（移回要重新选总线），所以不再用的总线可以清理。审计 device_config.bus_delete。",
+        "description": "还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空\n，所以不再用的总线可以清理。审计 device_config.bus_delete。",
         "operationId": "bus_delete",
         "parameters": [
           {

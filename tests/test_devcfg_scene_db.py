@@ -47,13 +47,17 @@ class SceneRefsPureTest(unittest.TestCase):
         self.assertEqual(devcfg._scene_refs(c, 5, "zz-not-there"), [])
         self.assertEqual(devcfg._scene_refs(c, 5, "meter"), [])                    # 按整个位号比，不是前缀
         self.assertEqual(devcfg._scene_refs(_Cur("st-lab-01"), 2, "meter-main"), [])   # 空压站：没有场景配置
+        # 「任一边」的另一半：库里写的是缺省模块、stations.yaml 说它是场景站（评估线程按后者）→ 仍然要查
+        self.assertIn("角色 p_main（测点 meter-main:p_total）", devcfg._scene_refs(_Cur("st-chiller-01", scene_mod.DEFAULT_MODULE), 5, "meter-main"))
 
     def test_module_in_db_makes_it_a_scene_station(self):
         """算不算场景站：库里的 station.module 或 stations.yaml 任一边不是缺省的空压模块就查。钉的是 _scene_refs 开头那个判断。"""
-        conf = {"refs": {"p_zz": "zz-m1:p_total"}, "derived": {}}
+        conf = {"refs": {"p_zz": "zz-m1:p_total"}, "derived": {},
+                "alarms": [{"rule": "zz_rule", "subject": "zz-m2:p_total"}, {"rule": "zz_site"}]}   # 告警对象写成「位号:测点」也算；没有对象的不算
         with mock.patch.object(scene_mod, "load_scene", return_value=conf):
             self.assertEqual(devcfg._scene_refs(_Cur("zz-no-such-station"), 1, "zz-m1"), [])
             self.assertEqual(devcfg._scene_refs(_Cur("zz-no-such-station", "chiller"), 1, "zz-m1"), ["角色 p_zz（测点 zz-m1:p_total）"])
+            self.assertEqual(devcfg._scene_refs(_Cur("zz-no-such-station", "chiller"), 1, "zz-m2"), ["告警规则 zz_rule 的告警对象"])
         self.assertEqual(devcfg._scene_refs(_Cur("zz-no-such-station", "chiller"), 1, "zz-m1"), [])   # 是场景站但没有配置文件
 
 
