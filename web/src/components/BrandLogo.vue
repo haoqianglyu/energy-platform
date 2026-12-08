@@ -1,21 +1,17 @@
 <script setup>
-// 品牌图形标（刻度云 v2 正式图形：深青 K + 绿色弧与刻度）。
-// 浅色主题用 v2-mark / v2-small，深色主题（html[data-theme=dark]）用反白版 -rev，纯 CSS 切换，跟随平台主题。
-// ≤32px 用简化版 v2-small（刻度更少，小尺寸更清楚）。SVG 已清洗为纯图形元素，见 assets/brand/。
-import { computed } from 'vue'
+// 品牌图形标（刻度云定稿 logo，2026-12-08：带刻度线的 K，深蓝 #082756 + 青绿 #41a99a）。
+// 浅色主题用 kedu-mark，深色主题（html[data-theme=dark]）用反白版 kedu-mark-rev（深蓝部分改白，青绿不变），纯 CSS 切换，跟随平台主题。
+// 两个 SVG 是从设计原件里取出的纯图形元素（3 个多边形 + 轮廓），各约 1 KB；图形放在正方形画板中间，四周留约 4%。
 import { brand } from '../brand.js'
-import mark from '../assets/brand/v2-mark.svg'
-import markRev from '../assets/brand/v2-mark-rev.svg'
-import small from '../assets/brand/v2-small.svg'
-import smallRev from '../assets/brand/v2-small-rev.svg'
-const props = defineProps({ size: { type: [Number, String], default: 22 } })
-const isSmall = computed(() => Number.parseFloat(props.size) <= 32)
+import mark from '../assets/brand/kedu-mark.svg'
+import markRev from '../assets/brand/kedu-mark-rev.svg'
+defineProps({ size: { type: [Number, String], default: 22 } })
 </script>
 
 <template>
   <span class="brand-logo" :style="{ width: `${size}px`, height: `${size}px` }" :data-brand="brand.en" aria-hidden="true">
-    <img class="lt" :src="isSmall ? small : mark" alt="" draggable="false" />
-    <img class="dk" :src="isSmall ? smallRev : markRev" alt="" draggable="false" />
+    <img class="lt" :src="mark" alt="" draggable="false" />
+    <img class="dk" :src="markRev" alt="" draggable="false" />
   </span>
 </template>
 
