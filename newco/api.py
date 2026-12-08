@@ -1066,7 +1066,8 @@ def _realtime(st: dict) -> dict:
     with pool.connection() as c:
         devs = c.execute(
             "SELECT d.id, d.code, d.name, d.kind, d.device_type, d.model, d.rated, d.gateway_id, m.code, m.name, m.rated, m.kind "
-            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+            # 已移出项目的设备（device.status = retired，行和历史保留）不上实时页：不占设备卡片，也不计入摘要和总功率（P1-06）
+            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY d.id",
             (st["id"],)).fetchall()
         pts = c.execute(
             "SELECT p.device_id, p.key, p.name, p.unit, p.status, p.expected_interval_s, md.code, md.name, "
@@ -1077,7 +1078,7 @@ def _realtime(st: dict) -> dict:
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) l ON true "
             "LEFT JOIN LATERAL (SELECT time, value FROM telemetry t WHERE t.point_id = p.id AND t.quality = 'GOOD' "
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
-            "WHERE d.station_id = %s ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
+            "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
         gws = _gateway_ages(c, st["id"])
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
     gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
