@@ -320,7 +320,24 @@ class DevcfgDbTest(unittest.TestCase):
             "VALUES (%s, %s, 'point_stale', %s, 'warning', '测试告警', now() - interval '1 hour') RETURNING id", self.tenant, self.sid, code)[0]
         al1, al2 = open_alarm(f"m1-{self.tag}"), open_alarm(f"m2-{self.tag}")
         self.assertEqual(self.q("SELECT device_id FROM alarm WHERE id = %s", al1)[0], did)
-        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})
+        # 移出和这个站的告警评估互斥：另一个连接（扮演评估线程的一轮）拿着站锁时，真实的移出请求要等着——
+        # 等的时候它还没有锁设备行（先站锁、后设备行；反过来会和评估新开告警时的外键检查互相等，死锁），设备状态也还没改。
+        import threading
+
+        from newco import diag_task
+        got = {}
+        t = threading.Thread(target=lambda: got.update(r=self.req(
+            "platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})))
+        with self.su.transaction():
+            diag_task.lock_alarm_eval(self.su, self.sid)
+            t.start()
+            t.join(1.5)
+            self.assertTrue(t.is_alive(), "评估拿着站锁时移出应该等着")
+            self.assertEqual(self.su.execute("SELECT status FROM device WHERE id = %s FOR UPDATE NOWAIT", (did,)).fetchone()[0], "active")
+            self.assertEqual(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (al1,)).fetchone()[0], None)
+        t.join(20)
+        self.assertFalse(t.is_alive(), "评估那一轮结束后移出应该完成")
+        r = got["r"]
         self.assertEqual((r.status_code, r.json()["status"]), (200, "retired"), r.text)
         self.assertEqual(self.q("SELECT ended_at IS NOT NULL, closed_at IS NOT NULL, close_reason, close_note, closed_by FROM alarm WHERE id = %s", al1),
                          (True, True, "other", "设备已移出", None))

@@ -114,8 +114,9 @@ class AlarmRetiredDbTest(unittest.TestCase):
         self.assertEqual((self.alarms_of(B), self.alarms_of(M)), (b0, m0))
 
     def test_remove_waits_for_running_evaluation(self):
-        """评估一轮和移出互斥：评估拿着这个站的锁时，移出那边拿不到（等着）；评估这一轮结束后才拿得到。
-        没有这把锁的话，移出可以插在评估取数和写告警之间，评估会按旧清单给刚移出的设备新开一条告警。"""
+        """评估一轮和移出用的是同一把锁（键一致）：评估拿着这个站的锁时，移出那边拿不到（等着）；评估这一轮结束后才拿得到。
+        没有这把锁的话，移出可以插在评估取数和写告警之间，评估会按旧清单给刚移出的设备新开一条告警。
+        真实移出接口确实拿了这把锁、并且先于锁设备行，在 tests/test_devcfg.py 的移出用例里验证。"""
         import psycopg
 
         from newco import diag_task

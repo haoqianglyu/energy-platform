@@ -619,6 +619,13 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
 
         def go():
             with c.transaction():
+                # 先拿这个站的「告警评估 / 设备移出」互斥锁，再锁设备行（_device 里的 FOR UPDATE）。顺序不能反：
+                # 评估线程是先拿站锁、之后新开告警时外键检查要这台设备行的共享锁；这里要是先锁设备行再等站锁，两边会互相等（死锁）。
+                # 拿到锁 = 正在跑的那一轮评估已经写完；本事务提交前这个站的评估不会开始下一轮，
+                # 所以评估不会按改状态之前取的数，给这台设备新开一条关不到的告警。
+                # 这一步还没判权限：只读出站 id 拿锁，不存在或看不到的设备由下面的 _device 照常报 404。
+                if (row := c.execute("SELECT station_id FROM device WHERE id = %s", (device_id,)).fetchone()):
+                    diag_task.lock_alarm_eval(c, row[0])
                 d = _device(c, sc, device_id)
                 if body.confirm != d["code"]:
                     raise ApiError(400, "confirm 要填这台设备的位号", "confirm_required")
@@ -632,9 +639,6 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
                     c.execute("UPDATE device_asset SET status = %s, station_id = NULL, device_id = NULL WHERE id = %s", (to, d["asset_id"]))
                     _asset_event(c, P, d["asset_id"], "remove" if to == "allocated" else "scrap", "installed", to, d["station_id"], device_id,
                                  d["agent_id"], {"device_code": d["code"], "reason": body.reason})
-                # 和这个站的告警评估互斥（等正在跑的那一轮写完；本事务提交前评估不会开始下一轮），
-                # 否则评估可能按改状态之前取的数，给这台设备新开一条关不到的告警
-                diag_task.lock_alarm_eval(c, d["station_id"])
                 c.execute("UPDATE device SET status = 'retired', bus_id = NULL, asset_id = NULL WHERE id = %s", (device_id,))
                 closed = done["closed"] = _close_alarms_on_remove(c, d["station_id"], device_id)
                 audit(c, request, "device_config.remove", "device", device_id,
