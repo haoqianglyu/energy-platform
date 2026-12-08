@@ -22,7 +22,7 @@ api (FastAPI，只读账号) ── caddy :80 ── 浏览器（前端 web/dist
 
 | 目标 | ssh | 地址 | 说明 |
 |---|---|---|---|
-| `prod`（默认，主） | `keduyun-prod`（47.114.96.183，阿里云 ECS 杭州 2C4G + 4G swap，keduyun 账号） | 看板 https://data.keduyun.cn、管理平台 https://control.keduyun.cn（2026-12-04 起，苏ICP备2026097813号-2）；老域名 https://iot.cosyhome.com.cn、https://controliot.cosyhome.com.cn 照常可用（并行，不跳转） | 已备案；阿里云解析 A 记录；Caddy 自动签 Let's Encrypt |
+| `prod`（默认，主） | `keduyun-prod`（47.114.96.183，阿里云 ECS 杭州 2C4G + 4G swap，keduyun 账号） | 看板 https://data.keducloud.com.cn、管理平台 https://control.keducloud.com.cn（2026-12-08 起，苏ICP备2026097813号-1）；https://data.keduyun.cn、https://control.keduyun.cn（2026-12-04 起，苏ICP备2026097813号-2）；老域名 https://iot.cosyhome.com.cn、https://controliot.cosyhome.com.cn 照常可用（并行，不跳转） | 已备案；阿里云解析 A 记录；Caddy 自动签 Let's Encrypt |
 | `cn`（已退役） | `newco-cn`（121.196.41.234，阿里云轻量杭州，科希家账号） | — | 迁到 prod 后写入服务已停，只留作回退，2026-12-13 到期；deploy.sh 拒绝部署 |
 | `hk`（备用） | `newco-hk`（47.82.96.199，阿里云轻量香港，个人账号） | https://iot.haoqianglyu.com | Cloudflare 仅 DNS；2026-12-12 到期不续 |
 
@@ -39,7 +39,7 @@ sh scripts/init-secrets.sh                      # 只在 .env 不存在时生成
 docker compose up -d --build                    # 起哪些模拟由 .env 的 COMPOSE_PROFILES 决定（见下）
 ```
 
-- deploy.sh 按目标机往 `.env` 写 `SITE_DOMAIN` / `SERVER_IP` / `ADMIN_DOMAIN` / `SITE_DOMAIN_ALT` / `ADMIN_DOMAIN_ALT`（Caddyfile 用；两套域名同一套后端，
+- deploy.sh 按目标机往 `.env` 写 `SITE_DOMAIN` / `SERVER_IP` / `ADMIN_DOMAIN` / `SITE_DOMAIN_ALT` / `ADMIN_DOMAIN_ALT` / `SITE_DOMAIN_ALT2` / `ADMIN_DOMAIN_ALT2`（Caddyfile 用；三套域名同一套后端，
   互跳只在同一套之间：data ↔ control、iot ↔ controliot；IP 访问 302 跳 `SITE_DOMAIN`）；页脚备案号按域名显示（`web/src/icp.js`）；prod 另写
   `PIP_INDEX_URL`（阿里云 PyPI）/ `NPM_REGISTRY`（npmmirror），镜像构建走国内源。
 - 国内机 Docker Hub 直连不通：`/etc/docker/daemon.json` 配了 registry-mirrors（docker.1ms.run、docker.m.daocloud.io）；

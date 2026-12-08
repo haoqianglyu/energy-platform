@@ -221,6 +221,8 @@ services:
       ADMIN_DOMAIN: ${ADMIN_DOMAIN:-admin.localhost}   # 管理平台站点（Caddyfile 第二个站点块）；空值会让站点地址为空，所以给占位
       SITE_DOMAIN_ALT: ${SITE_DOMAIN_ALT:-data.localhost}        # 第二套域名（看板，prod = data.keduyun.cn），和老域名并行；没配置用占位
       ADMIN_DOMAIN_ALT: ${ADMIN_DOMAIN_ALT:-control.localhost}   # 第二套域名（管理平台，prod = control.keduyun.cn）
+      SITE_DOMAIN_ALT2: ${SITE_DOMAIN_ALT2:-data2.localhost}        # 第三套域名（看板，prod = data.keducloud.com.cn），三套并行
+      ADMIN_DOMAIN_ALT2: ${ADMIN_DOMAIN_ALT2:-control2.localhost}   # 第三套域名（管理平台，prod = control.keducloud.com.cn）
     ports: ["80:80", "443:443"]
     volumes:
       - caddydata:/data

@@ -42,6 +42,9 @@ class CaddyfileTest(unittest.TestCase):
         self.assertEqual(self.b["{$ADMIN_DOMAIN:admin.localhost}"].strip(), "import admin {$SITE_DOMAIN}")
         self.assertEqual(self.b["{$SITE_DOMAIN_ALT:data.localhost}"].strip(), "import dashboard {$ADMIN_DOMAIN_ALT:control.localhost}")
         self.assertEqual(self.b["{$ADMIN_DOMAIN_ALT:control.localhost}"].strip(), "import admin {$SITE_DOMAIN_ALT:data.localhost}")
+        # 第三套（keducloud.com.cn）
+        self.assertEqual(self.b["{$SITE_DOMAIN_ALT2:data2.localhost}"].strip(), "import dashboard {$ADMIN_DOMAIN_ALT2:control2.localhost}")
+        self.assertEqual(self.b["{$ADMIN_DOMAIN_ALT2:control2.localhost}"].strip(), "import admin {$SITE_DOMAIN_ALT2:data2.localhost}")
 
     def test_snippets_redirect_to_arg_only(self):
         for name in ("(dashboard)", "(admin)"):
@@ -56,7 +59,8 @@ class CaddyfileTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("caddy"), "本机没装 caddy：只做上面的文本检查")
     def test_adapt_redirect_targets(self):
         env = {**os.environ, "SITE_DOMAIN": "iot.cosyhome.com.cn", "ADMIN_DOMAIN": "controliot.cosyhome.com.cn",
-               "SITE_DOMAIN_ALT": "data.keduyun.cn", "ADMIN_DOMAIN_ALT": "control.keduyun.cn", "SERVER_IP": "1.2.3.4"}
+               "SITE_DOMAIN_ALT": "data.keduyun.cn", "ADMIN_DOMAIN_ALT": "control.keduyun.cn",
+               "SITE_DOMAIN_ALT2": "data.keducloud.com.cn", "ADMIN_DOMAIN_ALT2": "control.keducloud.com.cn", "SERVER_IP": "1.2.3.4"}
         r = subprocess.run(["caddy", "adapt", "--config", str(CADDYFILE), "--adapter", "caddyfile"],
                            env=env, capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -67,6 +71,8 @@ class CaddyfileTest(unittest.TestCase):
             "controliot.cosyhome.com.cn": ["iot.cosyhome.com.cn"],
             "data.keduyun.cn": ["control.keduyun.cn"],
             "control.keduyun.cn": ["data.keduyun.cn"],
+            "data.keducloud.com.cn": ["control.keducloud.com.cn"],
+            "control.keducloud.com.cn": ["data.keducloud.com.cn"],
         })
 
 
