@@ -31,10 +31,14 @@
 
 | 变量 | 浅色 | 暖色 | 深色 |
 |---|---|---|---|
-| `--ui-primary-hover` | #16376a | #16376a | #6cc7b9 |
+| `--ui-primary-hover`（目前没有组件引用，见表下说明） | #16376a | #16376a | #6cc7b9 |
 | `--ui-primary-soft`（选中浅底） | #e8edf5 | #e3e6ea | rgb(65 169 154 / .12) |
 | `--ui-title-icon-bg` / `-fg`（标题图标块） | #082756 / #ffffff | 同浅色 | rgb(65 169 154 / .16) / #8fd6cb |
 | 管理侧栏选中 `--ui-sidebar-accent` / `-foreground` | #e8edf5 / #082756 | 暖灰褐底 + 墨褐字（不用主色） | rgb(65 169 154 / .12) / #8fd6cb |
+| `--ui-primary-line`（暖色的主色描边） | 无 | #bcc5d3 | 无 |
+| 管理侧栏 `--ui-sidebar-primary` / `--ui-sidebar-ring` | #082756 / #082756 | #082756 / #082756 | #41a99a / #6cc7b9 |
+
+按钮悬停实际用的是主色乘 90% 透明度（`bg-primary/90`），不是 `--ui-primary-hover`。深色下按钮字 #04211d 对这个悬停底是 4.99:1，是余量最小的一对，已加进 `web/scripts/contrast.mjs`。
 
 规则：
 
@@ -43,7 +47,7 @@
 3. 品牌色只表示「可以点」和「已选中」：按钮、链接、选中边框、指示条、焦点环。
 4. 状态色和品牌色分开：成功 / 在线 / 正常用 `--ui-success`（浅色、暖色 #1f8f63，深色 #3cc48c），一律是「圆点或图标 + 文字」。青绿不做状态圆点，不做状态徽标。
 5. 图表颜色和品牌色无关：系列色走 `--ui-cat-*` 和 `--series-1`，不引用 `--ui-primary`。
-6. 新代码不要写死品牌色的色值，一律用 `--ui-primary` 这类变量（现有的两处例外见下面「已知遗留」）；新配对要加进 `web/scripts/contrast.mjs`（`npm test` 会跑）。
+6. 新代码不要写死品牌色的色值，一律用 `--ui-primary` 这类变量（现有的例外见下面「已知遗留」）；新配对要加进 `web/scripts/contrast.mjs`（`npm test` 会跑）。
 
 已知遗留：
 
