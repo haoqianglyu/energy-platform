@@ -65,6 +65,14 @@ export function defaultPicks(points) {
   return [tank, kw].filter(Boolean)
 }
 
+/** 实时页「全站功率」卡片数值下面的小字，一句一行：缺表提示（有几块电表没数，这时总功率显示 —）和口径说明
+ *  （后端给的 total_note，例：总表已移出，按分表合计）。两句互不替代，同时有就都显示；都没有返回空数组。
+ *  process = /api/realtime 的 process。 */
+export function totalPowerHints(process) {
+  const part = process?.total_partial
+  return [part ? `缺表：${part.covered}/${part.of} 块有数` : '', process?.total_note || ''].filter(Boolean)
+}
+
 /** 时间（ms）→ 北京时间 'YYYY-MM-DD HH:mm:ss'，CSV 里再带 +08:00 */
 const F = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
 export function cst(ms) {

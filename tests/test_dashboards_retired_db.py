@@ -58,6 +58,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
     def clean(cls):
         st = "(SELECT id FROM station WHERE code = %s)"
         dv = f"(SELECT id FROM device WHERE station_id IN {st})"
+        cls.c.execute(f"DELETE FROM alarm WHERE station_id IN {st}", (STATION,))      # alarm_event 跟着级联删
         cls.c.execute(f"DELETE FROM telemetry WHERE point_id IN (SELECT id FROM point WHERE device_id IN {dv})", (STATION,))
         cls.c.execute(f"DELETE FROM point WHERE device_id IN {dv}", (STATION,))
         cls.c.execute(f"UPDATE device SET measures_device_id = NULL WHERE station_id IN {st}", (STATION,))
@@ -172,6 +173,103 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         proc = self.api._realtime(self.st)["process"]
         self.assertEqual((proc["total_kw"], proc["total_note"]), (None, None))
         self.assertEqual(self.picker()[1], None)
+
+    def test_two_main_meters_removed_only_when_both_are(self):
+        """钉 _main_meter_removed 里的「AND NOT bool_or(d.status <> 'retired')」：两块总表只移出一块不算「总表已移出」，
+        总功率仍然只用剩下那块总表，各处不带说明；两块都移出才算，改按分表合计。删掉那半句，「移出一块」这步就红。"""
+        self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[M1],))
+        self.addCleanup(self.c.execute, "UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[M1],))
+        note = self.api.MAIN_REMOVED_NOTE
+        self.addCleanup(self.c.execute, "DELETE FROM telemetry WHERE point_id = %s", (self.pt[MAIN],))   # 别的用例默认 MAIN 从没上过数
+        rows, is_main, removed = self.power()
+        self.assertEqual((len(rows), is_main, removed), (1, True, False))                # 两块总表都在用：只用其中一块总表
+        self.retire(M1)
+        self.assertEqual(self.power(), ([self.pt[MAIN]], True, False))                   # 移出一块：还有总表，用剩下那块
+        self.assertEqual((self.picker()[1], self.caveat()), (None, None))                # 有总表就没有「全站」这个虚拟点
+        self.assertEqual(self.api._resolve_point(self.c, self.st, "site:p_total")["device_name"], "总进线电表")
+        self.feed(**{MAIN: 30.0, M2: 12.5})
+        proc = self.api._realtime(self.st)["process"]
+        self.assertEqual((proc["total_kw"], proc["total_note"]), (30.0, None))           # 只读总表，不加分表，不带说明
+        self.retire(MAIN)
+        self.assertEqual(self.power(), ([self.pt[M2]], False, True))                     # 两块都移出：算「总表已移出」
+        self.assertEqual(self.caveat(), note)
+
+    def test_main_removed_with_single_sub_meter_still_explains(self):
+        """钉 history_points 里「总表被移出时只剩一块分表也出站级点」（第 1 轮评审）：移出 MAIN 和 M2、只留 M1，
+        选择器里仍有带 caveat 的「全站总功率」，取数就是 M1，实时页带说明。
+        对照：本来就没有总表、只有一块表的站，不出这个点，也不带说明。"""
+        note = self.api.MAIN_REMOVED_NOTE
+        self.retire(MAIN, M2)
+        self.assertEqual(self.power(), ([self.pt[M1]], False, True))
+        groups, vnote = self.picker()
+        self.assertEqual(groups, [(AI0, False), (AI1, False), (M1, False), (M2, True), (MAIN, True)])
+        self.assertEqual((vnote, self.caveat()), (f"{note}（1 块电表）", note))
+        site = self.api._resolve_point(self.c, self.st, "site:p_total")
+        self.assertEqual((site["ids"], site["device_name"], site["virtual"]), ([self.pt[M1]], f"全站（{note}）", True))
+        self.assertEqual(self.api._meter_points(self.c, self.sid, "p_total"), [self.pt[M1]])    # 总览趋势图用的同一块表
+        self.feed(**{M1: 10.0, M2: 12.5})                                                # 已移出的 M2 还在上数也不算
+        proc = self.api._realtime(self.st)["process"]
+        self.assertEqual((proc["total_kw"], proc["total_partial"], proc["total_note"]), (10.0, None, note))
+        # 对照：MAIN 不是总表（本站本来就没有总表），同样只留 M1 在用
+        self.c.execute("UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[MAIN],))
+        try:
+            self.assertEqual(self.power(), ([self.pt[M1]], False, False))
+            self.assertEqual((self.picker()[1], self.caveat()), (None, None))            # 没有「全站」虚拟点
+            proc = self.api._realtime(self.st)["process"]
+            self.assertEqual((proc["total_kw"], proc["total_note"]), (10.0, None))
+            self.assertEqual(self.api._resolve_point(self.c, self.st, "site:p_total")["device_name"], "全站（各电表之和）")
+        finally:
+            self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[MAIN],))
+
+    def test_main_removed_and_one_sub_meter_silent_gives_both_hints(self):
+        """钉 _realtime 的 total_partial 和 total_note 互不排斥（第 1 轮评审）：总表移出、两块分表只有一块有新数据，
+        总功率为空，同时给出「缺表」和「总表已移出，按分表合计」，页面两句都要显示。"""
+        self.c.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", ([self.pt[M1], self.pt[M2]],))   # 别的用例可能刚写过数
+        self.retire(MAIN)
+        self.feed(**{M1: 10.0})                                                          # M2 没有数
+        proc = self.api._realtime(self.st)["process"]
+        self.assertEqual((proc["total_kw"], proc["total_partial"], proc["total_note"]),
+                         (None, {"covered": 1, "of": 2}, self.api.MAIN_REMOVED_NOTE))
+        self.feed(**{M2: 12.5})                                                          # 补上：缺表提示消失，说明还在
+        proc = self.api._realtime(self.st)["process"]
+        self.assertEqual((proc["total_kw"], proc["total_partial"], proc["total_note"]), (22.5, None, self.api.MAIN_REMOVED_NOTE))
+
+    def test_alarm_detail_prefers_devices_in_use(self):
+        """钉 alarm_detail 里两句 SQL 的顺序（第 1 轮评审）：
+        机器 → 电表：同一台机挂着已移出的旧表和在用的新表时取在用的（旧表 id 更小，光按 id 排会取到旧表）；
+        只剩已移出的表时仍取它（老告警还能看）。被测设备 → 测点（sensor_open 取第一项）同理，在用模块上的排前面。"""
+        from fastapi.testclient import TestClient
+
+        from newco import auth
+        tok = auth.new_token()
+        n = self.c.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
+                           "FROM users WHERE login = 'platform-admin'", (auth.token_hash(tok),)).rowcount
+        self.assertEqual(n, 1, "临时库里没有 platform-admin")
+        self.addCleanup(self.c.execute, "DELETE FROM auth_session WHERE token_hash = %s", (auth.token_hash(tok),))
+        # C1 上挂两块表：M1（id 小，当旧表）和 M2（当新表）；两块采集模块的储气罐压力都标成量 C1
+        self.c.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (self.dev[C1], self.dev[M2]))
+        self.addCleanup(self.c.execute, "UPDATE device SET measures_device_id = %s WHERE id = %s", (self.dev[C2], self.dev[M2]))
+        self.c.execute("UPDATE point SET measures_device_id = %s WHERE id = ANY(%s)", (self.dev[C1], [self.pt[AI0], self.pt[AI1]]))
+        self.addCleanup(self.c.execute, "UPDATE point SET measures_device_id = NULL WHERE id = ANY(%s)", ([self.pt[AI0], self.pt[AI1]],))
+        self.addCleanup(self.c.execute, "DELETE FROM alarm WHERE station_id = %s", (self.sid,))
+        aid = {rule: self.c.execute(
+            "INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at) "
+            "VALUES (%s, %s, %s, %s, 'warning', '测试告警', now() - interval '1 hour') RETURNING id",
+            (self.tenant, self.sid, rule, C1)).fetchone()[0] for rule in ("cycles_high", "sensor_open")}
+        client = TestClient(self.api.app)
+
+        def points():
+            out = []
+            for rule in ("cycles_high", "sensor_open"):
+                r = client.get(f"/api/alarms/{aid[rule]}", cookies={auth.COOKIE: tok})
+                self.assertEqual(r.status_code, 200, r.text)
+                out.append(r.json()["points"])
+            return out
+        self.assertEqual(points(), [[f"{M1}:p_total"], [f"{AI0}:p_tank"]])               # 都在用：取 id 小的，顺序固定
+        self.retire(M1, AI0)
+        self.assertEqual(points(), [[f"{M2}:p_total"], [f"{AI1}:p_tank"]])               # 旧的移出：取在用的那块
+        self.retire(M2, AI1)
+        self.assertEqual(points(), [[f"{M1}:p_total"], [f"{AI0}:p_tank"]])               # 只剩已移出的：仍然给出曲线用的测点
 
     def test_no_main_meter_station_has_no_note(self):
         """本来就没有总表的站（空压站）：分表之和是正常口径，不能带「总表已移出」的说明。"""

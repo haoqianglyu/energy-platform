@@ -925,10 +925,12 @@ def _twin_station(request: Request, station: str) -> dict:
 
 def _twin_layout(st: dict) -> dict:
     with pool.connection() as c:
+        # measures（这台设备计量的是哪台机）这里不用再看被计量的机器是否在用：它只在自动布局里给电表找机器用
+        # （twin.default_layout），而已移出的机器本来就不在下面的 devs 里，不会有节点去取它
         every = [{"code": r[0], "name": r[1], "kind": r[2], "model": r[3], "rated": r[4] or {}, "measures": r[5], "retired": r[6]}
                  for r in c.execute(
                      "SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired' FROM device d "
-                     f"LEFT JOIN device m ON m.id = d.measures_device_id AND {IN_USE.format(d='m')} WHERE d.station_id = %s ORDER BY d.id",
+                     "LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
                      (st["id"],)).fetchall()]
         every_pstat = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
             "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
@@ -1378,7 +1380,8 @@ def history_points(st: StationDep):
     """历史曲线测点选择器：按设备分组（含站级虚拟点「全站总功率」）。
     已移出项目的设备也列出来（要能看它移出前的历史）：组上带 retired = true（页面在名字后面标「已移出」），排在最后；
     「全站总功率」只算在用的电表；总进线表被移出、改按分表合计时，这个点带 caveat（一句口径说明，页面要直接显示出来，
-    不能只放在悬停提示里）。"""
+    不能只放在悬停提示里），这时哪怕在用的分表只剩一块也给出这个点（否则页面上没有地方放这句说明）；
+    本来就没有总表、只有一块电表的站不出这个点（和那块表自己的功率是同一条线）。"""
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status, d.status = 'retired' FROM point p "
@@ -1402,7 +1405,9 @@ def history_points(st: StationDep):
     with pool.connection() as c:
         main = any(r[2] for r in _site_power_rows(c, st["id"]))
         main_removed = not main and _main_meter_removed(c, st["id"])
-    if n_meters > 1 and not main:
+    # 没有在用的总表时出「全站总功率」这个站级点：平时要两块表以上才有意义（一块表时它就是那块表的功率）；
+    # 总表被移出后只要还有在用的分表（哪怕只剩一块）就出，口径说明（caveat）要靠它带到页面上
+    if not main and (n_meters > 1 or (main_removed and n_meters >= 1)):
         out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级", "retired": False,
                        "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
                                    "status": "active", "primary": True,
@@ -1594,14 +1599,24 @@ def alarm_detail(alarm_id: int, request: Request):
         srow = c.execute("SELECT id, tenant_id, code, name, timezone FROM station WHERE id = %s", (r[1],)).fetchone()
         st = {"id": srow[0], "tenant_id": srow[1], "code": srow[2], "name": srow[3], "tz": srow[4], "roles": roles}
         tz = ZoneInfo(st["tz"])
-        meters = {row[0]: row[1] for row in c.execute(
-            "SELECT cpr.code, m.code FROM device cpr JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
-            "WHERE cpr.station_id = %s", (st["id"],)).fetchall()}
+        # 机器 → 它的电表（详情曲线画哪块表的功率）。同一台机可能挂过不止一块表（换表：装新表、移出旧表）：
+        # 在用的优先，和告警评估用的那块一致（diag_task.station_ctx 只看在用的表），否则换表后新告警的曲线会落在
+        # 已停数的旧表上，是空图；同为在用（或同为已移出）时取设备 id 最小的，顺序固定，不看库里行的物理顺序。
+        # 只有已移出的表时仍然取它：这台机换表前 / 电表被移出前的老告警还能看到当时的曲线。
+        # 取舍：换表后回看换表前的老告警，曲线用的是新表（那个时段没数，可能是空的）；旧表的历史在历史曲线里按设备选。
+        meters: dict[str, str] = {}
+        for ccode, mcode in c.execute(
+                "SELECT cpr.code, m.code FROM device cpr JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
+                "WHERE cpr.station_id = %s ORDER BY cpr.code, (m.status = 'retired'), m.id", (st["id"],)).fetchall():
+            meters.setdefault(ccode, mcode)
         devkeys: dict[str, list] = {}
         measured: dict[str, list] = {}
+        # measured[被测设备] 是列表，sensor_open 的详情曲线取第一项（monitor.alarm_points 的 keys[:1]），所以同样让
+        # 在用设备上的测点排前面（旧模块移出、新模块接上同一台设备时取新模块的）；devkeys 按设备分组，组内仍按测点 id
         for dcode, key, mcode in c.execute(
                 "SELECT d.code, p.key, md.code FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device md "
-                "ON md.id = p.measures_device_id WHERE d.station_id = %s ORDER BY p.id", (st["id"],)).fetchall():
+                "ON md.id = p.measures_device_id WHERE d.station_id = %s ORDER BY (d.status = 'retired'), p.id",
+                (st["id"],)).fetchall():
             devkeys.setdefault(dcode, []).append(key)
             if mcode:
                 measured.setdefault(mcode, []).append(f"{dcode}:{key}")
