@@ -33,18 +33,25 @@ const fail = (m) => { failed++; console.log('FAIL ' + m) }
 // 端口让系统挑一个空的：固定端口被别的 dev server 占着时，会悄悄测到别人的代码（自审建议 4）
 const freePort = () => new Promise((res, rej) => { const s = createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)) }) })
 async function devServer() {
-  if (process.env.BASE) return { base: process.env.BASE.replace(/\/$/, ''), stop: () => {} }
+  if (process.env.BASE) return { base: process.env.BASE.replace(/\/$/, ''), stop: () => {}, restart: async () => {} }
   const env = { ...process.env }; delete env.VITE_API_TARGET
-  const port = await freePort()
-  const p = spawn('npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(HERE, '../..'), env, stdio: ['ignore', 'pipe', 'pipe'] })
-  let log = ''; p.stdout.on('data', (d) => { log += d }); p.stderr.on('data', (d) => { log += d })
-  const base = `http://127.0.0.1:${port}`
-  for (let i = 0; i < 120; i++) {
-    if (p.exitCode != null) throw new Error('dev server 起不来：\n' + log)
-    try { if ((await fetch(base + '/')).ok && p.exitCode == null) return { base, stop: () => p.kill() } } catch {}
-    await sleep(500)
+  const port = await freePort(), base = `http://127.0.0.1:${port}`
+  let p = null
+  const exited = () => new Promise((res) => { if (!p || p.exitCode != null || p.signalCode) res(); else p.once('exit', res) })
+  const start = async () => {
+    p = spawn('npx', ['vite', '--port', String(port), '--strictPort', '--host', '127.0.0.1'], { cwd: join(HERE, '../..'), env, stdio: ['ignore', 'pipe', 'pipe'] })
+    const me = p
+    let log = ''; me.stdout.on('data', (d) => { log += d }); me.stderr.on('data', (d) => { log += d })
+    for (let i = 0; i < 120; i++) {
+      if (me.exitCode != null) throw new Error('dev server 起不来：\n' + log)
+      try { if ((await fetch(base + '/')).ok && me.exitCode == null) return } catch {}
+      await sleep(500)
+    }
+    me.kill(); throw new Error('dev server 60 秒没起来：\n' + log)
   }
-  p.kill(); throw new Error('dev server 60 秒没起来：\n' + log)
+  const stop = async () => { if (p) { p.kill(); await exited() } }
+  await start()
+  return { base, stop, restart: async () => { await stop(); await start() } }
 }
 
 // 量横向溢出，两种办法都用：
@@ -98,8 +105,8 @@ const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 
 const describe = (w) => [w.doc > w.docClient ? `文档 ${w.doc}/${w.docClient}` : '', w.main > w.mainClient ? `main ${w.main}/${w.mainClient}` : '', w.out ? `${w.out} 处伸出视口（宽 ${w.vw}）：${w.tops.join('；')}` : ''].filter(Boolean).join('，')
 // 等页面渲染出来：内容区有字了，再留一点时间给图表和过渡。不等「网络空闲」：管理平台会在后台一个个预取分包，
 // 每页要 4 秒多才空闲，而数据是假数据、不走网络
-const settle = async (page) => {
-  await page.waitForFunction(() => ((document.querySelector('main') || document.body).innerText || '').trim().length >= 20, null, { timeout: 10000 }).catch(() => {})
+const settle = async (page, timeout = 20000) => {
+  await page.waitForFunction(() => ((document.querySelector('main') || document.body).innerText || '').trim().length >= 20, null, { timeout }).catch(() => {})
   await page.waitForLoadState('networkidle', { timeout: 1200 }).catch(() => {})
   await sleep(500)
 }
@@ -109,14 +116,37 @@ async function main() {
   await mkdir(SHOTS, { recursive: true })
   const srv = await devServer()
   let browser
-  try { browser = await chromium.launch({ channel: process.env.CH || undefined }) } catch (e) { srv.stop(); throw e }
+  try { browser = await chromium.launch({ channel: process.env.CH || undefined }) } catch (e) { await srv.stop(); throw e }
   // 起着的确实是本项目的 dev server（不是别的东西占着这个地址）
   const home = await (await fetch(srv.base + '/admin.html')).text().catch(() => '')
-  if (!home.includes('/src/admin/main.js')) { await browser.close(); srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
+  if (!home.includes('/src/admin/main.js')) { await browser.close(); await srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
   const url = (pg) => srv.base + (pg.app === 'admin' ? '/admin.html#' : '') + pg.path
   const pages = PAGES.filter((p) => !ONLY || p.name.includes(ONLY))
   if (!pages.length) fail(`清单里没有名字带「${ONLY}」的页面`)
   try {
+    // 预热：vite dev 第一次打开某一页要现编译它的模块，碰到新依赖还会重新预构建并刷新页面，冷启动时一页可能要十几秒
+    // （CI 上第一个管理平台页面就因此被量成了白屏）。先把清单里的页面各开一遍、不量，后面再量就都是热的
+    {
+      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } })
+      await ctx.addInitScript(() => { try { localStorage.setItem('newco.adminMock', '1'); sessionStorage.setItem('newco.admin.alive', '1') } catch {} })
+      const seen = new Set()
+      for (const pg of pages) {
+        if (seen.has(url(pg))) continue
+        seen.add(url(pg))
+        const page = await ctx.newPage()
+        if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
+        await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
+        await settle(page, 60000)
+        for (const st of pg.steps || []) { await page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }).catch(() => {}); await settle(page) }
+        await page.close()
+      }
+      await ctx.close()
+      // 预热过程中 vite 会陆续发现新依赖、重新预构建。实测冷启动时这之后偶尔出现同一个库的新旧两份同时被加载
+      // （运营概览的 ECharts 报 Cannot read properties of undefined (reading '__ec_inner_…')），和被测代码无关。
+      // 自己起的 dev server 预热完重启一次：依赖缓存（node_modules/.vite）已经齐了，重启后不再重新预构建
+      await srv.restart()
+      console.log(`预热完成（${seen.size} 个地址）`)
+    }
     for (const vp of VIEWPORTS) {
       // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 registry-layout.e2e.mjs）
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
@@ -178,7 +208,7 @@ async function main() {
       await ctx.close()
     }
   } finally {
-    await browser.close(); srv.stop()
+    await browser.close(); await srv.stop()
   }
   console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${VIEWPORTS.length} 个视口）`)
   process.exit(failed ? 1 : 0)
