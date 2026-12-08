@@ -19,6 +19,7 @@ YAML 管理的网关（config_source = yaml）和设备（managed_by = yaml）�
 """
 from __future__ import annotations
 
+import logging
 import os
 from typing import Annotated, Any, Literal
 
@@ -35,6 +36,7 @@ from .errors import ApiError
 
 FEATURE = "devices"
 router = APIRouter()
+log = logging.getLogger("devcfg")
 RATE = "无单独限流（走全局会话鉴权）。"
 Code = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
 
@@ -126,6 +128,10 @@ def _guard(fn):
         raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
     except pg_errors.UniqueViolation as e:
         raise ApiError(409, f"和已有记录冲突（{e.diag.constraint_name}）", "already_exists") from None
+    except pg_errors.DeadlockDetected:
+        # 两个写操作互相等对方的行锁（比如配入是 台账 → 网关，移回 / 原位更换是 网关 → 台账），数据库挑一个回滚。
+        # 被回滚的这个什么都没写进去，重试即可；不接的话是 500。
+        raise ApiError(409, "和另一个同时进行的操作互相等锁，本次操作没有生效，请重试", "conflict") from None
 
 
 def _bus(c, gid: str, code: str | None) -> tuple | None:
@@ -348,9 +354,11 @@ class ConfigDetail(ConfigOut):
 
 class DeviceRestoreOut(DeviceCfgOut):
     model_config = ConfigDict(json_schema_extra={"examples": [{"id": 101, "code": "meter-c2", "name": "2 号机电表", "kind": "meter", "status": "active", "managed_by": "db", "asset_id": 57, "asset_code": "AS-000057", "sn": "EM-2025-0412", "model_id": 12, "gateway_id": "gw-7k3m9q", "bus": "rs485-a", "conn": {"unit_id": 4}, "params": {}, "overrides": {}, "profile_id": 31, "config_pending": False, "draft": {"ok": True, "errors": [], "cfg_version": "a1b2c3d4e5f6"}, "latest": {"id": 12, "seq": 3, "cfg_version": "a1b2c3d4e5f6", "created_at": "2026-11-16T10:00:00+08:00"}}]})
-    config_pending: bool | None = _F("移回后网关的配置草稿和最新已提交版本是否不同：true = 还要「提交版本」并下发，网关才会采这台设备（在此之前会报测点无数据）；"
-                                     "false = 和最新版本相同，不用再提交；null = 设备没接网关", default=None)
-    draft: DraftCheck | None = _F("移回后该网关的草稿校验（同「网关配置草稿」接口的 draft）；设备没接网关为 null", default=None)
+    config_pending: bool | None = _F("移回后还要不要「提交版本」并下发：true = 要，网关才会采这台设备（在此之前会报测点无数据）；"
+                                     "false = 草稿和最新已提交的版本相同（移出后没再提交过新版本），不用再提交；null = 设备没接网关。"
+                                     "网关从没提交过版本（latest 为 null）、草稿拼不出配置包（draft.cfg_version 为 null，原因见 draft.errors）、"
+                                     "或移回已成功但读草稿出错（draft 为 null）时都是 true", default=None)
+    draft: DraftCheck | None = _F("移回后该网关的草稿校验（同「网关配置草稿」接口的 draft）；设备没接网关、或移回成功后读草稿出错为 null", default=None)
     latest: ConfigRef | None = _F("该网关最新提交的版本；没提交过或设备没接网关为 null", default=None)
 
 
@@ -736,7 +744,10 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
     - 原硬件仍「已分配」给项目当前的代理商 → 装回（已分配 → 已安装），履历 install。
     - 平台硬件已不可用（装到别处、收回、报修、报废，或项目换了代理商）→ 409；带 asset_id 可换一台已分配给本项目代理商的同型号硬件。
       不同型号不行（要重钉点表，那是「原位更换」的事）；原硬件还能用时也不许换（先移回再走「原位更换」）。
-    - 客户自有设备：原台账移出时已报废（终态，触发器不许再改）→ 新建一条客户台账，SN 用新的资产编码（原 SN 留在报废那条上）。"""
+      409 的提示对平台管理员写明原硬件的现状；调用方是代理商、原硬件已不在它名下时只说「已不在本代理商名下」，
+      不说它现在的状态和归属（设备库接口对范围外的硬件一律 404，这里不能成为例外）。
+    - 客户自有设备：原台账移出时已报废（终态，触发器不许再改）→ 新建一条客户台账，SN 用新的资产编码（原 SN 留在报废那条上）；
+      带了 asset_id 一律 409（哪怕恰好是原台账 id），判断在读 asset_id 那台硬件的任何属性之前。"""
     sid, did, code = d["station_id"], d["id"], d["code"]
     ev = c.execute("SELECT asset_id FROM device_asset_event WHERE device_id = %s AND action IN ('remove', 'scrap') ORDER BY id DESC LIMIT 1",
                    (did,)).fetchone()
@@ -752,12 +763,12 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         c.execute("UPDATE device_asset SET status = 'installed', station_id = %s, device_id = %s WHERE id = %s", (sid, did, aid))
         _asset_event(c, P, aid, "install", "allocated", "installed", sid, did, agent, {**detail, **extra})
 
+    if asset_id is not None and o and o[4] == "customer":
+        raise ApiError(409, "客户自有设备移回时自动新建台账记录，不能带 asset_id", "asset_unavailable")
     if asset_id is not None and asset_id != orig_id:
         a = rows.get(asset_id)
         if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
             raise ApiError(404, "设备库里没有这台设备", "not_found")
-        if o and o[4] == "customer":
-            raise ApiError(409, "客户自有设备移回时自动新建台账记录，不能带 asset_id", "asset_unavailable")
         if o_usable:
             raise ApiError(409, f"原硬件 {o[5]} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）", "asset_unavailable")
         if a[2] != "allocated" or a[3] != agent:
@@ -778,7 +789,10 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         _asset_event(c, P, aid, "register", None, "installed", sid, did, agent, {**detail, "customer": True, "restored_from": orig_id})
         return aid, "customer_new", orig_id
     if not o_usable:
-        why = f"现在是「{ASSET_STATUS_NAMES.get(o[2], o[2])}」" if o[2] != "allocated" else "已不属于本项目当前的代理商"
+        if sc.kind != "platform" and o[3] not in sc.agent_ids:
+            why = "已不在本代理商名下"       # 不带状态、不带归属：代理商不该知道一台已不属于自己的硬件现在在哪、是什么状态
+        else:
+            why = f"现在是「{ASSET_STATUS_NAMES.get(o[2], o[2])}」" if o[2] != "allocated" else "已不属于本项目当前的代理商"
         raise ApiError(409, f"原硬件 {o[5]} {why}，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件", "asset_unavailable")
     install(o[0], {})
     return o[0], "original", orig_id
@@ -786,14 +800,17 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
 
 @router.post("/api/admin/config-devices/{device_id}/restore", tags=[T.DEVICES], response_model=DeviceRestoreOut, summary="移回项目",
              responses=_errs((409, "设备本来就在用、YAML 管理、原硬件已不可用（asset_unavailable）、"
-                                   "被测设备已有在用电表或本站已有在用总进线表（meter_conflict）"),
+                                   "被测设备已有在用电表或本站已有在用总进线表（meter_conflict）、"
+                                   "换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、"
+                                   "和另一个同时进行的写操作互相等锁（conflict，没有生效，重试即可）"),
                              (422, "接网关的设备没给总线、总线不存在、地址缺失或被占用、点表版本不对")), openapi_extra=_doc(True))
 def config_device_restore(device_id: Annotated[int, Path(description="项目设备 id")], body: RestoreBody, request: Request):
     """把已移出（status = retired）的设备移回项目：status 改回 active，重新挂总线（移出时清掉了），接回设备库台账。
     权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。
     台账：原硬件仍是「已分配」就装回；平台硬件已不可用 → 409，可带 asset_id 换一台同型号；客户自有设备新建一条台账记录。
     移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。
-    只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发。
+    只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发
+    （草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。
     设备库履历 install / register（detail.restore = true），审计 device_config.restore。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
@@ -801,7 +818,10 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
 
         def go():
             with c.transaction():
-                # 锁的顺序和移出完全一样（见 config_device_remove）：站锁 → 设备行 → 网关行 → 台账行，不能反。
+                # 拿锁顺序：站锁 → 设备行 → station 行（共享锁）→ 网关行 → 台账行（按 id）。
+                # 移出是 站锁 → 设备行 → 网关行 → 台账行（见 config_device_remove），不拿 station 行；两边共有的四把先后相同，不能反。
+                # 配入是 station 行（共享锁）→ 台账行 → 网关行：台账和网关的先后和这里相反，两个请求可能互相等，
+                # 数据库会回滚其中一个，_guard 把它转成 409「请重试」（原位更换对配入本来就有同样的反序）。
                 # 单看告警，移回不拿站锁也不会留下关不掉的告警；拿它是为了让同一个站的移出 / 移回排成一队：
                 # 下面电表 / 总表的检查是「先查别的行、再改自己」，两个并发的移回不排队的话各自都看不到对方，会一起通过。
                 # 这一步还没判权限：只读出站 id 拿锁，不存在或看不到的设备由下面的 _device 照常报 404。
@@ -838,13 +858,19 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 audit(c, request, "device_config.restore", "device", device_id,
                       {"code": d["code"], "bus": body.bus, "conn": conn, "asset_id": aid, "asset_source": source,
                        "restored_from": orig, "reason": body.reason}, station_id=d["station_id"])
-                return d["gateway_id"]
-        gid = _guard(go)
-        out = _dev_out(c, device_id)
+                return d["gateway_id"], _dev_out(c, device_id)      # 响应里的设备对象在事务里读：读不出来就整个回滚
+        gid, out = _guard(go)
         if gid:
-            draft, latest = _draft_latest(c, gid)
-            out.update(draft=draft, latest=latest,
-                       config_pending=draft["cfg_version"] is None or latest is None or draft["cfg_version"] != latest["cfg_version"])
+            # 事务已经提交。这里再出错不能让请求报失败：设备其实已经移回了，用户重试只会得到 409「已在项目里」，
+            # 还拿不到「要不要提交版本」的提示。所以记日志，按「还要提交版本并下发」返回（draft / latest 为 null）。
+            try:
+                draft, latest = _draft_latest(c, gid)
+            except Exception:
+                log.exception("移回成功，但读网关 %s 的配置草稿失败（设备 %s）", gid, device_id)
+                out.update(config_pending=True)
+            else:
+                out.update(draft=draft, latest=latest,
+                           config_pending=draft["cfg_version"] is None or latest is None or draft["cfg_version"] != latest["cfg_version"])
         return out
 
 
