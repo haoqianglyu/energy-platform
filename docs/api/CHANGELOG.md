@@ -3,6 +3,17 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-08 · P1-01 前置：设备「移回项目」接口
+
+- 新接口 `POST /api/admin/config-devices/{device_id}/restore`（分组「设备与网关」；权限、可见范围、开关和「移出项目」完全相同：能力 `devices` 写，平台管理员全部项目、代理商管理员本代理商名下项目，客户侧 403，看不到的设备 404，`PROJECT_DEVICE_CONFIG` 关时 404）：把已移出（`status = retired`）的设备移回项目。请求体 `{bus?, conn?, asset_id?, reason?}`（不接受其它字段）：`bus` 接网关的设备必填（移出时总线已清空），没接网关的不能填；`conn` 不填用移出前留着的地址；`asset_id` 只在原硬件已不可用时用来换一台同型号的；`reason` ≤ 200 字。不要 `confirm`。
+- 响应是设备对象（同配入 / 移出）加三个字段：`config_pending`（移回后网关配置草稿和最新已提交版本是否不同：`true` = 还要「提交版本」并下发，网关才会采这台设备；`false` = 不用；没接网关为 `null`）、`draft`、`latest`（同「网关配置草稿」接口里的两项）。接口本身只改草稿，不提交版本、不下发。
+- 错误：在用的设备 409 `state_changed`；YAML 管理的设备 / 网关 409 `yaml_managed`；没给总线、总线不存在、点表协议和总线不匹配、地址缺失或被别的在用设备占用（detail 写明被谁占）、钉的点表版本还是草稿 → 422 `config_invalid`；原硬件已不可用（被收回、报修、报废、装到别处、项目换了代理商）、换上的硬件不是「已分配」给本项目代理商或型号不同、原硬件还能用却带了 `asset_id`、客户自有设备带了 `asset_id` → 409 `asset_unavailable`；代理商带别家名下的 `asset_id` → 404。
+- 台账：原硬件仍是「已分配」→ 装回，设备库履历 `install`（`detail.restore = true`）；客户自有设备（移出即报废，终态）→ 新建一条客户台账记录（SN = 新的资产编码，原 SN 留在报废那条上），履历 `register`（`detail.restore = true`、`restored_from` = 原台账 id）。
+- 告警：移出时关掉的告警不重开、不补报；移回后下一轮评估按现状重新判（设备没在上数会新开一条「测点无数据」）。
+- 新错误码 `meter_conflict`（409）：移回电表时，被测设备已有另一块在用电表，或本站已有在用的总进线表。
+- 审计：新动作 `device_config.restore`（带 `station_id`；detail = `{code, bus, conn, asset_id, asset_source, restored_from, reason}`，`asset_source` = `original` 原硬件装回 / `replaced` 换了一台 / `customer_new` 客户设备新建台账）；`device_config.remove` 的 detail 多记 `bus`（移出前挂的总线，移回时可参考）。
+- `asset_unavailable` 的说明补上「随设备移回」。无迁移，无破坏性变更。
+
 ## 2026-12-08 · 被场景配置引用的设备不许移出
 
 - `POST /api/admin/config-devices/{device_id}/remove` 新增拒绝条件：设备（或它的测点）被本站场景配置（`config/scenes/{站码}.yaml`）引用——公式角色（`refs`）、趋势图曲线（`trends[].series`）、场景告警对象（`alarms[].subject`）——时 409，新错误码 `scene_referenced`，detail 列出是哪几处。拒绝时什么都不改（设备仍在用、告警不关、台账不解绑、不写操作日志）。

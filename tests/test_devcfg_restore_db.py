@@ -1,0 +1,646 @@
+"""设备「移回项目」接口（POST /api/admin/config-devices/{id}/restore，P1-01 前置）。
+
+    TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_devcfg_restore_db
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（CI 的 python-tests 有临时库），没设时跳过。
+
+自己建站（只借演示站的租户和组织节点）：甲站归 agent_demo 的代理商，乙站归另一个测试代理商；设备一律走真实的配入 / 移出 / 移回接口
+（接口用 newco_api 账号，同时验证库权限够用）。每个被拒的请求都对照请求前后的库快照（设备行、台账、履历、操作日志、配置版本、告警），
+必须一模一样。每条用例的说明里写了它钉的是哪一行：删掉那个校验 / 那把锁，这条就红。
+"""
+import os
+import threading
+import time
+import unittest
+import uuid
+from contextlib import contextmanager
+from unittest import mock
+
+from newco import api  # noqa: F401  先加载 api（api_admin_devcfg 由它挂载）
+from newco import api_admin_devcfg as devcfg
+from newco import diag_task, registry
+
+DSN = os.environ.get("TEST_DB_DSN")
+SEED_STATION = "st-demo-01"
+REMOVE, RESTORE = "/api/admin/config-devices/{device_id}/remove", "/api/admin/config-devices/{device_id}/restore"
+# 评估用的规则同 tests/test_alarm_retired_db.py：网关离线阈值放到 1 小时（建站时写的那条上报一直算在线），测点 60 秒没数算断数
+RULES = {"gateway_offline": {"severity": "critical", "max_age_s": 3600}, "point_stale": {"severity": "warning", "max_age_s": 60}}
+
+
+class RestorePureTest(unittest.TestCase):
+    def test_restore_documented_like_remove(self):
+        """接口清单：移回和移出是同一个能力（devices 写）、同一个分组，错误码都登记过。钉的是路由装饰器上的 _doc(True)。"""
+        spec = api.app.openapi()
+        rm, rs = spec["paths"][REMOVE]["post"], spec["paths"][RESTORE]["post"]
+        self.assertEqual(rs["x-permission"], rm["x-permission"])
+        self.assertEqual(rs["tags"], rm["tags"])
+        self.assertIn("config_pending", spec["components"]["schemas"]["DeviceRestoreOut"]["properties"])
+        body = spec["components"]["schemas"]["RestoreBody"]
+        self.assertEqual((sorted(body["properties"]), body.get("additionalProperties")), (["asset_id", "bus", "conn", "reason"], False))
+
+    def test_disabled_by_default(self):
+        from fastapi.testclient import TestClient
+        with mock.patch.dict(os.environ):
+            os.environ.pop("PROJECT_DEVICE_CONFIG", None)
+            r = TestClient(api.app).post("/api/admin/config-devices/1/restore", json={})
+        self.assertIn(r.status_code, (401, 404))
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class RestoreDbTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        from psycopg_pool import ConnectionPool
+
+        from newco import auth
+        cls.auth = auth
+        cls._flag = os.environ.get("PROJECT_DEVICE_CONFIG")
+        os.environ["PROJECT_DEVICE_CONFIG"] = "1"
+        cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=4, open=True, kwargs={"autocommit": True},
+                                  configure=lambda conn: conn.execute("SET ROLE newco_api"))
+        cls._orig, api.pool = api.pool, cls.pool
+        cls.stations, cls.assets, cls.tokens = [], [], {}
+        cls.addClassCleanup(cls._finish)
+        q = lambda sql, *a: cls.su.execute(sql, a).fetchone()   # noqa: E731
+        cls.q = staticmethod(q)
+        # 六个角色 + AI 巡检账号（种子账号）：平台管理员、代理商管理员、租户管理员（也是只读演示账号）、管理员、运维员、巡查员
+        for login in ("platform-admin", "agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent"):
+            tok = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
+                           "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
+            cls.tokens[login] = tok
+        with cls.pool.connection() as c:
+            registry.import_models(c, registry.load_templates())
+        cls.mid = q("SELECT m.id FROM device_model m JOIN model_variant v ON v.model_id = m.id WHERE v.source_template = 'dtsu666'")[0]
+        cls.su.execute("UPDATE model_profile SET status = 'published', published_at = now() WHERE model_id = %s AND status = 'draft'", (cls.mid,))
+        cls.mid2 = q("SELECT id FROM device_model WHERE id <> %s ORDER BY id LIMIT 1", cls.mid)[0]
+        cls.agent_a = q("SELECT agent_id FROM user_scopes s JOIN users u ON u.id = s.user_id "
+                        "WHERE u.login = 'agent_demo' AND s.role = 'agent_admin' LIMIT 1")[0]
+        cls.tag = uuid.uuid4().hex[:6]
+        cls.agent_b = q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-rs-{cls.tag}", f"测试代理乙 {cls.tag}")[0]
+        cls.tenant, cls.ou = q("SELECT tenant_id, org_unit_id FROM station WHERE code = %s", SEED_STATION)
+        cls.sid = cls.new_station(cls.agent_a)
+
+    @classmethod
+    def new_station(cls, agent):
+        code = f"zz-rs-{uuid.uuid4().hex[:8]}"
+        sid = cls.q("INSERT INTO station (tenant_id, org_unit_id, code, name, agent_id) VALUES (%s, %s, %s, %s, %s) RETURNING id",
+                    cls.tenant, cls.ou, code, "测试站·设备移回", agent)[0]
+        cls.stations.append(sid)
+        return sid
+
+    @classmethod
+    def _finish(cls):
+        try:
+            cls.clean()
+        finally:
+            cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)", ([cls.auth.token_hash(t) for t in cls.tokens.values()],))
+            if cls._flag is None:
+                os.environ.pop("PROJECT_DEVICE_CONFIG", None)
+            else:
+                os.environ["PROJECT_DEVICE_CONFIG"] = cls._flag
+            api.pool = cls._orig
+            cls.pool.close()
+            cls.su.close()
+
+    @classmethod
+    def clean(cls):
+        """把自己建的站连同设备、网关、台账删干净（别的库测试数站、数设备）。履历和配置版本是只追加 / 不可变的（触发器拦删除），
+        只有这两张表的删除临时关掉触发器；其余按外键顺序正常删，漏了哪张表会直接报错。操作日志没有外键，留着。"""
+        su, sids = cls.su, cls.stations
+        if not sids:
+            return
+        gws = [r[0] for r in su.execute("SELECT id FROM gateway WHERE station_id = ANY(%s)", (sids,)).fetchall()]
+        assets = sorted({*cls.assets, *(r[0] for r in su.execute(
+            "SELECT asset_id FROM device_asset_event WHERE station_id = ANY(%s) UNION SELECT id FROM device_asset WHERE station_id = ANY(%s)",
+            (sids, sids)).fetchall())})
+        dv = "(SELECT id FROM device WHERE station_id = ANY(%s))"
+        su.execute("DELETE FROM alarm WHERE station_id = ANY(%s)", (sids,))          # alarm_event 跟着级联删
+        su.execute("DELETE FROM ingest_batch WHERE gateway_id = ANY(%s)", (gws,))
+        with su.transaction():
+            su.execute("SET LOCAL session_replication_role = replica")
+            su.execute("DELETE FROM device_asset_event WHERE asset_id = ANY(%s)", (assets,))
+            su.execute("DELETE FROM gateway_config WHERE gateway_id = ANY(%s)", (gws,))
+        su.execute("UPDATE device SET asset_id = NULL, bus_id = NULL, measures_device_id = NULL WHERE station_id = ANY(%s)", (sids,))
+        su.execute("DELETE FROM device_asset WHERE id = ANY(%s)", (assets,))
+        su.execute(f"DELETE FROM point WHERE device_id IN {dv}", (sids,))
+        su.execute("DELETE FROM device WHERE station_id = ANY(%s)", (sids,))
+        su.execute("DELETE FROM gateway_bus WHERE gateway_id = ANY(%s)", (gws,))
+        su.execute("DELETE FROM gateway WHERE id = ANY(%s)", (gws,))
+        su.execute("DELETE FROM station WHERE id = ANY(%s)", (sids,))
+        su.execute("DELETE FROM agent WHERE id = %s", (cls.agent_b,))
+
+    # ---------- 请求 ----------
+    def req(self, who, method, path, **kw):
+        """每次新开一个客户端：并发用例里几个线程同时发请求，不共用。who = None → 不带会话。"""
+        from fastapi.testclient import TestClient
+        cl = TestClient(api.app)
+        if who:
+            cl.cookies.set(self.auth.COOKIE, self.tokens[who])
+        return cl.request(method, path, **kw)
+
+    def gw(self, sid=None, **cols):
+        gid = f"gw-r{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status, config_source) VALUES (%s, %s, %s, '测试网关', %s, %s)",
+                        (gid, self.tenant, sid or self.sid, cols.get("status", "pending"), cols.get("config_source", "db")))
+        return gid
+
+    def bus(self, gid, driver="modbus_rtu", params=None):
+        code = f"b{uuid.uuid4().hex[:5]}"
+        r = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/buses",
+                     json={"code": code, "driver": driver, "params": params or {"link": "tcp", "host": "sim", "port": 5021}})
+        self.assertEqual(r.status_code, 201, r.text)
+        return code
+
+    def asset(self, agent=None, mid=None):
+        aid = self.q("INSERT INTO device_asset (model_id, sn) VALUES (%s, %s) RETURNING id", mid or self.mid, f"zz-{uuid.uuid4().hex[:10]}")[0]
+        self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (agent or self.agent_a, aid))
+        self.assets.append(aid)
+        return aid
+
+    def assign(self, gid=None, bus=None, unit=None, sid=None, customer=False, **kw):
+        """配入一台电表（真实接口），返回接口的设备对象。不给网关 = 没接网关的被测设备。"""
+        body = {"code": f"r{uuid.uuid4().hex[:6]}", "name": "测试电表", **kw}
+        if customer:
+            body["customer"] = {"model_id": self.mid, "sn": f"zz-c-{uuid.uuid4().hex[:8]}"}
+        else:
+            body.setdefault("asset_id", self.asset())
+        if gid:
+            body.update(gateway_id=gid, bus=bus, conn={"unit_id": unit})
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{sid or self.sid}/config-devices", json=body)
+        self.assertEqual(r.status_code, 201, r.text)
+        return r.json()
+
+    def remove(self, d, who="platform-admin", reason="测试移出"):
+        return self.req(who, "POST", f"/api/admin/config-devices/{d['id']}/remove", json={"confirm": d["code"], "reason": reason})
+
+    def removed(self, *a, **kw):
+        """配入再移出，返回 (设备对象, 移出前的台账 id)。"""
+        d = self.assign(*a, **kw)
+        r = self.remove(d)
+        self.assertEqual((r.status_code, r.json().get("status")), (200, "retired"), r.text)
+        return d, d["asset_id"]
+
+    def restore(self, d, who="platform-admin", **body):
+        return self.req(who, "POST", f"/api/admin/config-devices/{d['id'] if isinstance(d, dict) else d}/restore", json=body)
+
+    # ---------- 库快照 ----------
+    def snap(self):
+        """被拒的请求不许动的东西。测试库是独占的，台账 / 履历 / 操作日志 / 配置版本直接看全表。"""
+        rows = lambda sql, *a: self.su.execute(sql, a).fetchall()   # noqa: E731
+        return (rows("SELECT id, status, bus_id, asset_id, conn, profile_id FROM device WHERE station_id = ANY(%s) ORDER BY id", self.stations),
+                rows("SELECT id, status, station_id, device_id, agent_id, sn FROM device_asset ORDER BY id"),
+                rows("SELECT count(*), max(id) FROM device_asset_event"),
+                rows("SELECT count(*), max(id) FROM audit_log WHERE action LIKE %s", "device_config.%"),
+                rows("SELECT count(*), max(id) FROM gateway_config"),
+                rows("SELECT id, ended_at, closed_at FROM alarm WHERE station_id = ANY(%s) ORDER BY id", self.stations),
+                rows("SELECT count(*) FROM point WHERE device_id IN (SELECT id FROM device WHERE station_id = ANY(%s))", self.stations))
+
+    def rejected(self, call, status, code, has=None):
+        before = self.snap()
+        r = call()
+        self.assertEqual((r.status_code, r.json().get("code")), (status, code), r.text)
+        self.assertEqual(self.snap(), before, "被拒的请求不能改库")
+        if has:
+            self.assertIn(has, str(r.json()["detail"]))
+        return r
+
+    @staticmethod
+    def outcome(r):
+        """(状态码, 错误码)；成功时错误码为 None（成功响应里的 code 是位号）。"""
+        return r.status_code, (r.json().get("code") if r.status_code >= 400 else None)
+
+    def dev(self, did):
+        return self.q("SELECT d.status, b.code, d.asset_id, d.conn FROM device d LEFT JOIN gateway_bus b ON b.id = d.bus_id WHERE d.id = %s", did)
+
+    def asset_row(self, aid):
+        return self.q("SELECT status, station_id, device_id, ownership FROM device_asset WHERE id = %s", aid)
+
+    def audits(self, did, action="device_config.restore"):
+        return self.su.execute("SELECT station_id, agent_id, detail FROM audit_log WHERE action = %s AND target_id = %s ORDER BY id",
+                               (action, str(did))).fetchall()
+
+    def events(self, did, action):
+        return self.su.execute("SELECT asset_id, from_status, to_status, detail FROM device_asset_event WHERE device_id = %s AND action = %s "
+                               "ORDER BY id", (did, action)).fetchall()
+
+    # ---------- 并发：另一个连接扮演评估线程拿着站锁 ----------
+    @contextmanager
+    def station_locked(self, sid):
+        with self.su.transaction():
+            diag_task.lock_alarm_eval(self.su, sid)
+            yield
+
+    def wait_queued(self, sid, n):
+        """等到库里确实有 n 个会话在排这个站的锁（请求已经走到拿锁那一步）。"""
+        sql = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = %s AND objid = %s AND objsubid = 2 AND NOT granted")
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if self.su.execute(sql, (diag_task.ALARM_STATION_LOCK, sid)).fetchone()[0] >= n:
+                return
+            time.sleep(0.05)
+        self.fail(f"没有等到 {n} 个请求去排这个站的告警评估锁")
+
+    def race(self, sid, *calls):
+        """站锁被占着时依次发出几个请求（每个都确认排上了队再发下一个），放锁后收齐结果。返回各请求的响应，顺序同 calls。"""
+        out, ts = [None] * len(calls), []
+        try:
+            with self.station_locked(sid):
+                for i, call in enumerate(calls):
+                    t = threading.Thread(target=lambda i=i, call=call: out.__setitem__(i, call()))
+                    t.start()
+                    ts.append(t)
+                    self.wait_queued(sid, i + 1)
+        finally:
+            for t in ts:
+                t.join(30)
+        self.assertFalse(any(t.is_alive() for t in ts), "放锁后请求应该都结束（没有互相等死）")
+        return out
+
+    # ================= 正常路径 =================
+    def test_roundtrip_platform_device(self):
+        """移出 → 移回（平台硬件）：设备对象和移出前逐字段相同，原台账装回，履历 install、审计各一条；不提交版本、不下发。
+        钉的是：UPDATE 里的 status / bus_id / asset_id（少写哪个，对应字段就对不上）、台账装回、audit 带 station_id、
+        草稿对最新版本的判断（移出后没提交过版本就移回 → config_pending = false；提交过 → true）。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d = self.assign(gid, bus, 1)
+        other = self.assign(gid, bus, 2)
+        v1 = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/configs", json={"note": "首版"}).json()
+        listing = lambda st: sorted(x["code"] for x in self.req(   # noqa: E731
+            "platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status={st}&gateway_id={gid}").json()["items"])
+        on_bus = lambda: {b["code"]: b["devices"] for b in self.req(   # noqa: E731
+            "platform-admin", "GET", f"/api/admin/gateways/{gid}/device-config").json()["buses"]}[bus]
+        pts = lambda: self.su.execute("SELECT key, status, expected_interval_s FROM point WHERE device_id = %s ORDER BY key", (d["id"],)).fetchall()   # noqa: E731
+        points_before = pts()
+        self.assertEqual((listing("active"), on_bus()), (sorted([d["code"], other["code"]]), 2))
+
+        self.assertEqual(self.remove(d).status_code, 200)
+        self.assertEqual((self.dev(d["id"])[:3], self.asset_row(d["asset_id"])[:3]), (("retired", None, None), ("allocated", None, None)))
+        self.assertEqual((listing("active"), listing("retired"), on_bus()), ([other["code"]], [d["code"]], 1))
+        self.assertEqual(self.audits(d["id"], "device_config.remove")[-1][2]["bus"], bus)     # 移出时记下原来挂哪条总线
+
+        r = self.restore(d, bus=bus, reason="误移出")
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        self.assertEqual({k: out[k] for k in d}, d)                          # 位号、名称、状态、台账、SN、总线、地址、覆盖、点表版本都回来了
+        self.assertEqual((out["config_pending"], out["draft"]["cfg_version"], out["latest"]["seq"]), (False, v1["cfg_version"], 1))
+        self.assertEqual(self.asset_row(d["asset_id"])[:3], ("installed", self.sid, d["id"]))
+        self.assertEqual((listing("active"), listing("retired"), on_bus()), (sorted([d["code"], other["code"]]), [], 2))
+        self.assertEqual(pts(), points_before)
+        ev = self.events(d["id"], "install")
+        self.assertEqual(len(ev), 2)                                           # 配入一条、移回一条
+        self.assertEqual((ev[1][:3], ev[1][3]), ((d["asset_id"], "allocated", "installed"),
+                                                 {"device_code": d["code"], "restore": True, "reason": "误移出"}))
+        (st, ag, det), = self.audits(d["id"])
+        self.assertEqual((st, ag), (self.sid, self.agent_a))                   # 带了 station_id：按项目筛操作日志筛得到
+        self.assertEqual(det, {"code": d["code"], "bus": bus, "conn": {"unit_id": 1}, "asset_id": d["asset_id"], "asset_source": "original",
+                               "restored_from": d["asset_id"], "reason": "误移出"})
+        # 只改草稿：没有新的配置版本，没有下发任务，期望版本没动
+        self.assertEqual(self.q("SELECT count(*) FROM gateway_config WHERE gateway_id = %s", gid)[0], 1)
+        self.assertEqual(self.q("SELECT count(*) FROM gateway_config_push WHERE gateway_id = %s", gid)[0], 0)
+        self.assertEqual(self.q("SELECT desired_config_id FROM gateway WHERE id = %s", gid)[0], None)
+
+        # 移出后提交过新版本（网关那边已经不采它了）再移回：草稿和最新版本不同 → 提示还要提交版本并下发
+        self.assertEqual(self.remove(d).status_code, 200)
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/configs", json={}).json()["seq"], 2)
+        out = self.restore(d, bus=bus).json()
+        self.assertEqual((out["status"], out["config_pending"], out["latest"]["seq"]), ("active", True, 2))
+        self.assertEqual(out["draft"]["cfg_version"], v1["cfg_version"])
+
+    def test_customer_device_gets_new_ledger_record(self):
+        """客户自有设备移出即报废（终态）：移回时新建一条客户台账（SN = 新资产编码），原来那条仍是报废、原 SN 还在它上面；带 asset_id → 409。
+        由代理商管理员在自己名下的项目上操作（同移出的权限）。钉的是 _restore_asset 的客户分支：没有它，移回会去改已报废的台账，被触发器拒掉。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, old = self.removed(gid, bus, 1, customer=True)
+        old_sn = self.q("SELECT sn FROM device_asset WHERE id = %s", old)[0]
+        self.assertEqual(self.asset_row(old), ("scrapped", None, None, "customer"))
+        x1 = self.asset()
+        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=x1), 409, "asset_unavailable", "客户自有设备")
+
+        r = self.restore(d, "agent_demo", bus=bus)
+        self.assertEqual(r.status_code, 200, r.text)
+        new = r.json()["asset_id"]
+        self.assertNotEqual(new, old)
+        self.assertEqual(self.asset_row(new), ("installed", self.sid, d["id"], "customer"))
+        self.assertEqual(self.q("SELECT sn = asset_code, sn_source, agent_id, model_id FROM device_asset WHERE id = %s", new),
+                         (True, "platform", self.agent_a, self.mid))
+        self.assertEqual((self.asset_row(old), self.q("SELECT sn FROM device_asset WHERE id = %s", old)[0]),
+                         (("scrapped", None, None, "customer"), old_sn))
+        (aid, frm, to, det), = self.events(d["id"], "register")[1:]            # 第一条是配入时登记的
+        self.assertEqual((aid, frm, to), (new, None, "installed"))
+        self.assertEqual(det, {"device_code": d["code"], "restore": True, "reason": "", "customer": True, "restored_from": old})
+        self.assertEqual(self.audits(d["id"])[0][2]["asset_source"], "customer_new")
+        self.assertEqual((r.json()["sn"], r.json()["asset_code"]), (r.json()["asset_code"], self.q("SELECT asset_code FROM device_asset WHERE id = %s", new)[0]))
+
+    def test_device_without_gateway(self):
+        """没接网关的被测设备：不带 bus 移回；带了 → 422。响应里没有草稿信息（config_pending = null）。钉的是 elif body.bus 那个分支。"""
+        d, aid = self.removed()
+        self.rejected(lambda: self.restore(d, bus="rs485-a"), 422, "config_invalid", "没接网关")
+        r = self.restore(d)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["status"], r.json()["bus"], r.json()["config_pending"], r.json()["draft"]), ("active", None, None, None))
+        self.assertEqual(self.asset_row(aid)[:3], ("installed", self.sid, d["id"]))
+
+    def test_dashboards_recover(self):
+        """看板取数对照移出前：移出后这台表不在站点设备清单、电表测点、网关在用设备数里，历史曲线里标「已移出」；移回后和移出前完全一样。
+        钉的是 status 改回 active（各处的 IN_USE 条件只看它）。"""
+        sid = self.new_station(self.agent_a)
+        gid = self.gw(sid)
+        bus = self.bus(gid)
+        d = self.assign(gid, bus, 1, sid=sid)
+        st = {"id": sid, "code": self.q("SELECT code FROM station WHERE id = %s", sid)[0], "name": "测试站·设备移回", "tz": "Asia/Shanghai",
+              "tenant_id": self.tenant}
+
+        def views():
+            with api._cache_lock:
+                api._cache.clear()
+            meta = api._station_meta(self.su, sid)
+            return (sorted(x["code"] for x in meta["devices"]), meta["status"], sorted(api._meter_points(self.su, sid, "p_total")),
+                    [(g["device"], g["retired"]) for g in api.history_points(st)["groups"] if g["device"] != "site"],
+                    self.q(f"SELECT {api.PENDING_SQL} FROM station s WHERE s.id = %s", sid)[0])
+
+        before = views()
+        self.assertEqual((before[0], len(before[2]), before[3]), ([d["code"]], 1, [(d["code"], False)]))
+        self.assertEqual(self.remove(d).status_code, 200)
+        gone = views()
+        self.assertEqual((gone[0], gone[2], gone[3]), ([], [], [(d["code"], True)]))
+        self.assertEqual(self.restore(d, bus=bus).status_code, 200)
+        self.assertEqual(views(), before)
+
+    # ================= 权限 / 越权 =================
+    def test_permissions_same_as_remove(self):
+        """和移出同一套：开关关 404、未登录 401、客户侧五个账号（租户管理员 / 管理员 / 运维员 / 巡查员 / AI 巡检）403、
+        别的代理商的设备对代理商管理员是 404（不泄露存在）、代理商拿别家代理商名下的硬件来换 → 404。全部不改库。
+        钉的是 _scope（能力 devices 写 + 开关）和 _device 里的 _visible。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, aid = self.removed(gid, bus, 1)
+        with mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "0"}):
+            self.rejected(lambda: self.restore(d, bus=bus), 404, "not_found")
+        self.rejected(lambda: self.restore(d, None, bus=bus), 401, "not_authenticated")
+        for who in ("demo-admin", "east", "demo-operator", "viewer", "ai-agent"):
+            with self.subTest(who=who):
+                r = self.rejected(lambda who=who: self.restore(d, who, bus=bus), 403, mock.ANY)
+                self.assertEqual(r.status_code, self.remove(d, who).status_code)      # 和移出一个结果
+        # 乙站（别的代理商名下）一台已移出的设备：平台看得到，agent_demo 看不到
+        sid_b = self.new_station(self.agent_b)
+        did_b = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
+                       "VALUES (%s, %s, 'zz-b1', '乙站电表', 'meter', 'db', 'retired') RETURNING id", self.tenant, sid_b)[0]
+        self.rejected(lambda: self.restore(did_b, "agent_demo"), 404, "not_found")
+        self.rejected(lambda: self.req("agent_demo", "POST", f"/api/admin/config-devices/{did_b}/remove", json={"confirm": "zz-b1"}),
+                      404, "not_found")
+        self.rejected(lambda: self.restore(did_b), 409, "asset_unavailable", "找不到")     # 平台看得到：没有移出履历 → 要带 asset_id
+        # 代理商带别家代理商名下的硬件
+        x2 = self.asset(self.agent_b)
+        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=x2), 404, "not_found")
+        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=2 ** 40), 404, "not_found")
+        self.assertEqual(self.restore(d, "agent_demo", bus=bus).status_code, 200)       # 自己名下的项目可以
+        self.assertEqual(self.audits(d["id"])[0][:2], (self.sid, self.agent_a))
+
+    # ================= 冲突 / 状态 =================
+    def test_state_conflicts(self):
+        """在用的设备 409、不存在 404、YAML 管理的设备和 YAML 管理的网关 409。钉的是 _device(retired=True) 的三个判断和 _writable_gw。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d = self.assign(gid, bus, 1)
+        self.rejected(lambda: self.restore(d, bus=bus), 409, "state_changed", "已在项目里")
+        self.rejected(lambda: self.restore(2 ** 40, bus=bus), 404, "not_found")
+        ygw = self.gw(config_source="yaml")
+        ins = ("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status, gateway_id) "
+               "VALUES (%s, %s, %s, '测试', 'meter', %s, 'retired', %s) RETURNING id")
+        y1 = self.q(ins, self.tenant, self.sid, f"y{uuid.uuid4().hex[:6]}", "yaml", None)[0]
+        y2 = self.q(ins, self.tenant, self.sid, f"y{uuid.uuid4().hex[:6]}", "db", ygw)[0]
+        self.rejected(lambda: self.restore(y1), 409, "yaml_managed")
+        self.rejected(lambda: self.restore(y2, bus="rs485-a"), 409, "yaml_managed")
+
+    def test_bus_and_address_checks(self):
+        """总线必填（移出时清掉了）、总线不存在 / 已删 / 协议不匹配 422；地址被后来的设备占了 422（写明被谁占），带新地址成功。
+        钉的是：body.bus 必填、_bus、_check_cfg、_addr_conflict 各一行。顺带验证 bus_delete 的实际行为：已移出的设备挡不住删总线。"""
+        gid = self.gw()
+        bus, bus2, lora = self.bus(gid), self.bus(gid), self.bus(gid, "lorawan_ug65", {"host": "ug65", "port": 1883})
+        d, _ = self.removed(gid, bus2, 1)
+        self.rejected(lambda: self.restore(d), 422, "config_invalid", "要选总线")
+        self.rejected(lambda: self.restore(d, bus="no-such-bus"), 422, "config_invalid", "没有总线")
+        self.rejected(lambda: self.restore(d, bus=lora), 422, "config_invalid", "协议")
+        self.rejected(lambda: self.restore(d, bus=bus, conn={"unit_id": 999}), 422, "config_invalid", "unit_id")
+        self.rejected(lambda: self.restore(d, bus=bus, extra=1), 422, "validation_failed")
+        # 原总线上只有这台已移出的设备 → 可以删；删了之后拿原总线移回 → 422
+        r = self.req("platform-admin", "DELETE", f"/api/admin/gateways/{gid}/buses/{bus2}")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.rejected(lambda: self.restore(d, bus=bus2), 422, "config_invalid", "没有总线")
+        # 移出后，新设备占了同一条总线的同一个地址
+        taker = self.assign(gid, bus, 1)
+        self.rejected(lambda: self.restore(d, bus=bus), 422, "config_invalid", taker["code"])
+        r = self.restore(d, bus=bus, conn={"unit_id": 7})
+        self.assertEqual((r.status_code, r.json().get("bus"), r.json().get("conn")), (200, bus, {"unit_id": 7}), r.text)
+        self.assertEqual(self.dev(d["id"])[1::2], (bus, {"unit_id": 7}))
+
+    def test_pinned_profile_version(self):
+        """钉住的点表版本：移出期间被停用 → 照样移回；是草稿 → 422。钉的是 _profile(..., keep=原版本)。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, _ = self.removed(gid, bus, 1)
+        new = lambda status: self.q(   # noqa: E731
+            "INSERT INTO model_profile (model_id, variant_id, version, transport, content, status, published_at) "
+            "SELECT model_id, variant_id, (SELECT max(version) + 1 FROM model_profile WHERE model_id = %s), transport, content, %s, now() "
+            "FROM model_profile WHERE id = %s RETURNING id", self.mid, status, d["profile_id"])[0]
+        draft, old = new("draft"), new("published")
+        self.su.execute("UPDATE device SET profile_id = %s WHERE id = %s", (draft, d["id"]))
+        try:
+            self.rejected(lambda: self.restore(d, bus=bus), 422, "config_invalid", "点表版本")
+        finally:
+            self.su.execute("UPDATE device SET profile_id = %s WHERE id = %s", (old, d["id"]))
+            self.su.execute("DELETE FROM model_profile WHERE id = %s", (draft,))
+        self.su.execute("UPDATE model_profile SET status = 'retired' WHERE id = %s", (old,))
+        r = self.restore(d, bus=bus)
+        self.assertEqual((r.status_code, r.json().get("profile_id")), (200, old), r.text)
+
+    def test_original_hardware_unavailable(self):
+        """原硬件已不可用：被收回入库、分给了别的代理商、报修、报废、装到了别的设备上 → 409 并说明现状；
+        带 asset_id 换一台：不是已分配 / 不是本项目代理商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）。
+        原硬件还能用时不许换。钉的是 _restore_asset 里的每个判断：删哪个，对应那一步就从 409 变成 200（或被触发器拦成别的码）。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, orig = self.removed(gid, bus, 1)
+        spare = self.asset()
+        self.rejected(lambda: self.restore(d, bus=bus, asset_id=spare), 409, "asset_unavailable", "仍可用")
+        move = lambda status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s", (status, agent, orig))   # noqa: E731
+        move("in_stock", None)
+        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "在库")
+        move("allocated", self.agent_b)                                        # 分给了别的代理商（等同于项目换了代理商）
+        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "不属于本项目当前的代理商")
+        move("repair", self.agent_b)
+        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "维修中")
+        move("scrapped", self.agent_b)
+        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已报废")
+        # 换一台
+        in_stock = self.asset()
+        self.su.execute("UPDATE device_asset SET status = 'in_stock', agent_id = NULL WHERE id = %s", (in_stock,))
+        self.rejected(lambda: self.restore(d, bus=bus, asset_id=in_stock), 409, "asset_unavailable", "已分配")
+        x3 = self.asset(self.agent_b)
+        self.rejected(lambda: self.restore(d, bus=bus, asset_id=x3), 409, "asset_unavailable", "已分配")
+        x4 = self.asset(mid=self.mid2)
+        self.rejected(lambda: self.restore(d, bus=bus, asset_id=x4), 409, "asset_unavailable", "型号")
+        r = self.restore(d, bus=bus, asset_id=spare, reason="原表已报废")
+        self.assertEqual((r.status_code, r.json().get("asset_id")), (200, spare), r.text)
+        self.assertEqual((self.asset_row(spare)[:3], self.asset_row(orig)[0]), (("installed", self.sid, d["id"]), "scrapped"))
+        self.assertEqual(self.events(d["id"], "install")[-1][3], {"device_code": d["code"], "restore": True, "reason": "原表已报废", "replaces": orig})
+        det = self.audits(d["id"])[0][2]
+        self.assertEqual((det["asset_id"], det["asset_source"], det["restored_from"]), (spare, "replaced", orig))
+
+        # 原硬件移出后被配到了另一台设备上（已安装）
+        d2, orig2 = self.removed(gid, bus, 2)
+        self.assertEqual(self.assign(gid, bus, 3, asset_id=orig2)["asset_id"], orig2)
+        self.rejected(lambda: self.restore(d2, bus=bus), 409, "asset_unavailable", "已安装")
+
+    def test_project_changed_agent(self):
+        """项目换了代理商：原硬件还分配在原代理商名下 → 409。钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
+        sid = self.new_station(self.agent_a)
+        d, orig = self.removed(sid=sid)
+        self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent_b, sid))
+        self.rejected(lambda: self.restore(d), 409, "asset_unavailable", "不属于本项目当前的代理商")
+        self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent_a, sid))
+        self.assertEqual(self.restore(d).status_code, 200)
+
+    def test_meter_guards(self):
+        """被测设备已有另一块在用电表 → 409；本站已有在用的总进线表时移回旧总表 → 409；把挡路的那块移出后可以移回。
+        被测设备自己已移出不拦。测试里直接写列造数据（这两列现在没有接口能写）。钉的是 _meter_conflict 的两条查询。"""
+        sid = self.new_station(self.agent_a)
+        mach = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, 'zz-c1', '测试空压机', 'compressor') "
+                      "RETURNING id", self.tenant, sid)[0]
+        m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
+        self.su.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (mach, m1["id"]))
+        self.assertEqual(self.remove(m1).status_code, 200)
+        self.su.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (mach, m2["id"]))     # 换上了新电表
+        r = self.rejected(lambda: self.restore(m1), 409, "meter_conflict", m2["code"])
+        self.assertIn("zz-c1", r.json()["detail"])
+        self.assertEqual(self.remove(m2).status_code, 200)
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (mach,))                    # 被测设备自己已移出：放行
+        self.assertEqual(self.restore(m1).status_code, 200)
+
+        main_old, main_new = self.assign(sid=sid), self.assign(sid=sid)
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_old["id"],))
+        self.assertEqual(self.remove(main_old).status_code, 200)
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_new["id"],))
+        self.rejected(lambda: self.restore(main_old), 409, "meter_conflict", main_new["code"])
+        self.assertEqual(self.remove(main_new).status_code, 200)
+        self.assertEqual(self.restore(main_old).status_code, 200)
+
+    # ================= 告警 =================
+    def test_alarms_not_reopened_and_next_round_reevaluates(self):
+        """完整的评估轮次（同 Worker.run_alarms）：设备断数开告警 → 移出（关掉）→ 移回：接口本身不重开那条、也不新开；
+        下一轮评估按现状新开一条「测点无数据」，开始时间不早于移回时刻，被关掉的那条仍是关闭的。钉的是：移回不碰告警表、status 改回后评估重新看它。"""
+        from newco import diag
+        sid = self.new_station(self.agent_a)
+        code = self.q("SELECT code FROM station WHERE id = %s", sid)[0]
+        gid = self.gw(sid, status="active")
+        self.su.execute("INSERT INTO ingest_batch (tenant_id, gateway_id, session_uuid, seq_from, seq_to, n_rows, ts_recv) "
+                        "VALUES (%s, %s, %s, 1, 1, 1, now())", (self.tenant, gid, uuid.uuid4()))     # 网关在线：测点无数据才会判
+        bus = self.bus(gid)
+        d = self.assign(gid, bus, 1, sid=sid)
+        state = {"last": {}, "first": {}}
+
+        def run_round(t):
+            with self.su.transaction():
+                ctx = diag_task.station_ctx(self.su, self.tenant, code)
+                opened = diag_task.open_alarms(self.su, ctx)
+                active = diag.eval_alarms(diag_task.alarm_snapshot(self.su, ctx, RULES, None), RULES)
+                diag_task.apply_alarms(self.su, ctx, active, opened, state["last"], t, RULES, state["first"], merge_window_s=600)
+
+        alarms = lambda: self.su.execute("SELECT id, rule, ended_at IS NULL, close_note, started_at FROM alarm WHERE station_id = %s "   # noqa: E731
+                                         "AND subject = %s ORDER BY id", (sid, d["code"])).fetchall()
+        run_round(1000.0)
+        (a0, rule, is_open, _, _), = alarms()
+        self.assertEqual((rule, is_open), ("point_stale", True))
+        self.assertEqual(self.remove(d).status_code, 200)
+        run_round(1100.0)
+        closed = alarms()
+        self.assertEqual([(x[0], x[2], x[3]) for x in closed], [(a0, False, devcfg.REMOVED_NOTE)])
+
+        t0 = self.q("SELECT now()")[0]
+        self.assertEqual(self.restore(d, bus=bus).status_code, 200)
+        self.assertEqual(alarms(), closed)                                    # 移回本身：不重开、不新开
+        run_round(2000.0)
+        after = alarms()
+        self.assertEqual([(x[0], x[2], x[3]) for x in after[:1]], [(a0, False, devcfg.REMOVED_NOTE)])
+        self.assertEqual([(x[1], x[2]) for x in after[1:]], [("point_stale", True)])
+        self.assertGreaterEqual(after[1][4], t0)
+
+    # ================= 并发 =================
+    def test_restore_waits_for_running_evaluation(self):
+        """评估一轮进行中（另一个连接拿着站锁）时发移回：请求排在站锁后面等着，等的时候没有锁设备行（先站锁、后设备行，同移出；
+        反过来会和评估新开告警时的外键检查互相等），设备状态也没改；这一轮结束后才完成。钉的是 lock_alarm_eval 那一行和它的位置。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, _ = self.removed(gid, bus, 1)
+        got = {}
+        t = threading.Thread(target=lambda: got.update(r=self.restore(d, bus=bus)))
+        try:
+            with self.station_locked(self.sid):
+                t.start()
+                self.wait_queued(self.sid, 1)
+                self.assertTrue(t.is_alive(), "评估拿着站锁时移回应该等着")
+                self.assertEqual(self.su.execute("SELECT status FROM device WHERE id = %s FOR UPDATE NOWAIT", (d["id"],)).fetchone()[0], "retired")
+        finally:
+            if t.ident is not None:
+                t.join(20)
+        self.assertFalse(t.is_alive(), "评估那一轮结束后移回应该完成")
+        self.assertEqual((got["r"].status_code, got["r"].json()["status"]), (200, "active"), got["r"].text)
+
+    def test_two_restores_of_same_device(self):
+        """同一台设备两个移回同时到：只成一个，另一个 409「已在项目里」；履历、审计各只有一条。钉的是 _device 里对状态的判断（在行锁之后）。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, aid = self.removed(gid, bus, 1)
+        a, b = self.race(self.sid, lambda: self.restore(d, bus=bus), lambda: self.restore(d, bus=bus, reason="第二个"))
+        self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (409, "state_changed")], (a.text, b.text))
+        self.assertEqual((len(self.events(d["id"], "install")), len(self.audits(d["id"]))), (2, 1))     # 配入一条 + 移回一条
+        self.assertEqual((self.dev(d["id"])[:3], self.asset_row(aid)[:3]), (("active", bus, aid), ("installed", self.sid, d["id"])))
+
+    def test_remove_and_restore_interleaved(self):
+        """同一台设备的移回和移出同时到：两个请求排队生效，不会互相等死；最后设备、台账、总线三处一致，并且等于后生效的那个请求的结果。
+        钉的是两个接口同一个拿锁顺序（站锁 → 设备行 → 网关行 → 台账行）。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, aid = self.removed(gid, bus, 1)
+        rs, rm = self.race(self.sid, lambda: self.restore(d, bus=bus), lambda: self.remove(d))
+        self.assertEqual(rs.status_code, 200, rs.text)
+        self.assertIn(self.outcome(rm), ((200, None), (409, "state_changed")), rm.text)
+        want = (("retired", None, None), ("allocated", None, None)) if rm.status_code == 200 else \
+            (("active", bus, aid), ("installed", self.sid, d["id"]))
+        self.assertEqual((self.dev(d["id"])[:3], self.asset_row(aid)[:3]), want)
+
+    def test_two_devices_same_address_restored_concurrently(self):
+        """两台已移出、地址相同的设备同时移回同一条总线：只成一台，另一台 422（写明被先成的那台占用）；总线上这个地址只有一台在用。
+        两个请求锁的是不同的设备行，靠站锁（和网关行锁）排队，后到的在锁之后才查地址。钉的是 _addr_conflict 查在拿锁之后。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d1, _ = self.removed(gid, bus, 5)
+        d2, _ = self.removed(gid, bus, 5)                                      # d1 已移出，地址 5 空出来了，才配得进去
+        a, b = self.race(self.sid, lambda: self.restore(d1, bus=bus), lambda: self.restore(d2, bus=bus))
+        self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (422, "config_invalid")], (a.text, b.text))
+        won, lost = (d1, b) if a.status_code == 200 else (d2, a)
+        self.assertIn(won["code"], lost.json()["detail"])
+        self.assertEqual(self.su.execute("SELECT d.code FROM device d JOIN gateway_bus g ON g.id = d.bus_id WHERE g.gateway_id = %s "
+                                         "AND d.status = 'active' AND d.conn->>'unit_id' = '5'", (gid,)).fetchall(), [(won["code"],)])
+        self.assertEqual(len(self.audits(d1["id"])) + len(self.audits(d2["id"])), 1)
+
+    def test_two_main_meters_restored_concurrently(self):
+        """两块已移出的总表同时移回：只成一块，另一块 409（看到了先成的那块）。两个请求锁的是不同的设备行，靠站锁排队；
+        没有站锁的话各自查的时候都看不到对方，会一起通过。钉的是移回里的 lock_alarm_eval。"""
+        sid = self.new_station(self.agent_a)
+        m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
+        for m in (m1, m2):
+            self.assertEqual(self.remove(m).status_code, 200)
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = ANY(%s)", ([m1["id"], m2["id"]],))
+        a, b = self.race(sid, lambda: self.restore(m1), lambda: self.restore(m2))
+        self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (409, "meter_conflict")])
+        self.assertEqual(self.q("SELECT count(*) FROM device WHERE station_id = %s AND status = 'active' AND rated->>'role' = 'main'", sid)[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

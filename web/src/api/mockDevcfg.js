@@ -1,5 +1,5 @@
 // 二期第 8 段：项目设备配置的模拟（/api/admin/gateways/{id}/device-config|buses|configs、/api/admin/projects/{id}/config-devices、
-// /api/admin/config-devices/{id}）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
+// /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
 import { modelRows, profileRows } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
@@ -166,9 +166,26 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (a) { a.status = 'installed'; a.project = { id: sid }; a.device_id = d.id }
     db.devs.push(d); return ok(devOut(d), 201)
   }
-  if ((m = p.match(/^\/admin\/config-devices\/(\d+)(\/remove)?$/))) {
+  if ((m = p.match(/^\/admin\/config-devices\/(\d+)(\/remove|\/restore)?$/))) {
     const d = db.devs.find((x) => x.id === +m[1] && visible().includes(x.station_id)); if (!d) return err(404, '项目设备不存在', 'not_found')
     if (d.managed_by === 'yaml') return err(409, `设备 ${d.code} 由 YAML 管理，只读`, 'yaml_managed')
+    if (m[2] === '/restore') {
+      // 移回项目（照 newco/api_admin_devcfg.py 的 config_device_restore；台账那一段假数据里不模拟：移出时没解绑，移回也不动）
+      if (d.status !== 'retired') return err(409, '设备已在项目里，不用移回', 'state_changed')
+      const g = d.gateway_id ? gw(d.gateway_id) : null, conn = body?.conn ?? d.conn
+      if (g?.config_source === 'yaml') return yaml409(g)
+      if (g && !body?.bus) return err(422, '接网关的设备移回要选总线（移出时已清空）', 'config_invalid')
+      if (!g && body?.bus) return err(422, '设备没接网关，不能选总线', 'config_invalid')
+      const bad = checkCfg(g, body?.bus, conn, d.overrides, d.params, d.profile_id); if (bad) return bad
+      const addr = (x) => String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()
+      const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn))
+      if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
+      Object.assign(d, { status: 'active', bus: body?.bus || null, conn })
+      if (!g) return ok({ ...devOut(d), config_pending: null, draft: null, latest: null })
+      const { errors, ver } = pack(g), lt = g.configs.at(-1)
+      return ok({ ...devOut(d), config_pending: !lt || lt.cfg_version !== ver, draft: { ok: !errors.length, errors, cfg_version: ver },
+        latest: lt ? { id: lt.id, seq: lt.seq, cfg_version: lt.cfg_version, created_at: lt.created_at } : null })
+    }
     if (d.status === 'retired') return err(409, '设备已移出项目', 'state_changed')
     if (m[2]) { if (body?.confirm !== d.code) return err(400, '输入位号确认', 'confirm_required'); d.status = 'retired'; d.bus = null; return ok(devOut(d)) }
     const g = d.gateway_id ? gw(d.gateway_id) : null

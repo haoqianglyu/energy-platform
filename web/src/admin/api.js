@@ -120,6 +120,8 @@ export const api = {
   assignDevice: (sid, b) => req('POST', `/admin/projects/${sid}/config-devices`, b),
   updateConfigDevice: (id, b) => req('PATCH', `/admin/config-devices/${id}`, b),
   removeConfigDevice: (id, confirm, reason = '') => req('POST', `/admin/config-devices/${id}/remove`, { confirm, reason }),
+  // 移回项目：b = { bus?, conn?, asset_id?, reason? }；返回设备对象 + config_pending（true = 还要提交版本并下发）
+  restoreConfigDevice: (id, b = {}) => req('POST', `/admin/config-devices/${id}/restore`, b),
   gatewayConfigs: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/configs?${qs(params)}`),   // 页码分页，新在前
   gatewayConfigAt: (gid, seq) => req('GET', `/admin/gateways/${gid}/configs/${seq}`),
   gatewayRejects: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/rejects?${qs(params)}`),   // 游标分页 {items, page_size, next_cursor, enforce}，最近在前
