@@ -23,17 +23,17 @@ for (const f of ['src/assets/brand/kedu-mark.svg', 'src/assets/brand/kedu-mark-r
   })
 }
 
-test('颜色：正常版深蓝 + 青绿；反白版深蓝换成白、青绿不变', () => {
+test('颜色：正常版深蓝 + 青绿；反白版（深色底）整个 K 都是青绿（VI 使用规范「底色块版示例」②：K 青绿、文字白）', () => {
   const colors = (s) => [...new Set(s.match(/#[0-9a-f]{3,6}/gi).map((c) => c.toLowerCase()))].sort()
   assert.deepEqual(colors(read('src/assets/brand/kedu-mark.svg')), [BLUE, TEAL].sort())
-  assert.deepEqual(colors(read('src/assets/brand/kedu-mark-rev.svg')), ['#ffffff', TEAL].sort())
+  assert.deepEqual(colors(read('src/assets/brand/kedu-mark-rev.svg')), [TEAL])
   // 反白版和正常版只差颜色，图形完全相同
-  assert.equal(read('src/assets/brand/kedu-mark-rev.svg').replaceAll('#ffffff', BLUE), read('src/assets/brand/kedu-mark.svg'))
+  assert.equal(read('src/assets/brand/kedu-mark-rev.svg'), read('src/assets/brand/kedu-mark.svg').replaceAll(BLUE, TEAL))
 })
 
-test('标签页图标跟随系统深浅色：深色下深蓝部分变白', () => {
+test('标签页图标跟随系统深浅色：深色下深蓝部分变青绿（整个 K 青绿，和反白版一致）', () => {
   const s = read('public/favicon.svg')
-  assert.match(s, /\.k\{fill:#082756\}@media \(prefers-color-scheme:dark\)\{\.k\{fill:#fff\}\}/)
+  assert.match(s, /\.k\{fill:#082756\}@media \(prefers-color-scheme:dark\)\{\.k\{fill:#41a99a\}\}/)
   assert.ok(s.includes(`fill="${TEAL}"`))
 })
 
