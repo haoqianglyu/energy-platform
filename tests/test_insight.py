@@ -511,6 +511,27 @@ class SiteNamePromptTest(unittest.TestCase):
         self.assertTrue(all(t["function"]["parameters"]["properties"]["site"]["enum"] == ["st-lab-01"] for t in m.calls[0]["tools"]))
         self.assertEqual(out.payload["site"], "st-lab-01")
 
+    def test_repaired_output_also_replaced(self):
+        """钉：数字对不上、让模型改写的那一次输出同样换成项目名（落库的是改写后的）。去掉改写分支 materialize 的 names → 红。"""
+        prompts = []
+
+        def first(msgs):
+            prompts.append(msgs[-1]["content"])
+            return good_answer(msgs, "45")
+
+        def second(msgs):
+            a = good_answer([{"content": prompts[0]}], "46")
+            a["summary"] = "st-lab-01 " + a["summary"]
+            a["findings"][0]["title"] = "st-lab-01 夜间掉压"
+            return a
+        m = FakeModel(first, second)
+        out = InsightRunner(cfg(), recording_registry([]), m, now=lambda: NOW).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        p = out.payload
+        self.assertTrue(p["checks"]["repaired"])
+        self.assertTrue(p["summary"].startswith(f"{SITE_NAME} 整体正常"), p["summary"])
+        self.assertEqual(next(x for x in p["findings"] if x["key"] == "leak")["title"], f"{SITE_NAME} 夜间掉压")
+
     def test_model_copied_code_replaced(self):
         """钉：模型照抄站码的输出样例（summary / title / cause / suggestion 各一处）落库前换成项目名，
         且不因此多花一次改写调用（站码、项目名里的数字不算未核实）。去掉 materialize 里的 replace_codes → 红。"""
@@ -584,6 +605,13 @@ class SiteNamePromptTest(unittest.TestCase):
         s, _, checks = materialize(raw, [Fact("F1", "t", "c", "p", 46, "次", "启动次数")], [], [], {"st-x9": name})
         self.assertEqual(s, f"{name}整体正常，{name} 也提到了。")
         self.assertEqual(checks["unverified_numbers"], {})
+
+    def test_short_numeric_name_does_not_hide_numbers(self):
+        """钉：项目名就是一个数字（报备允许 1 个字）时，摘名字不能把别的数字拆开——名字叫「7」，「运行 77 次」的 77 仍标未核实，
+        单独写的名字「7」不标。把摘名字改回不看前后的 str.replace → 红。"""
+        got = materialize({"summary": "运行 77 次，压力 0.7 MPa。", "findings": []}, [], [], [], {"st-x9": "7"})[2]
+        self.assertEqual(got["unverified_numbers"], {"summary": ["77 次", "0.7 MPa"]})
+        self.assertEqual(materialize({"summary": "7 整体正常。", "findings": []}, [], [], [], {"st-x9": "7"})[2]["unverified_numbers"], {})
 
     def test_name_digits_are_not_known_values(self):
         """钉：项目名里的数字不算已知数值——名字叫「77 号空压站」，模型编一个 77 仍被标成未核实（名字本身的 77 不标）。

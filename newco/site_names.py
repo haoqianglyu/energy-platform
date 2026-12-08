@@ -12,9 +12,9 @@ _W = r"A-Za-z0-9_\-"
 _ID = "A-Za-z0-9_"
 # 站码前面是这些 → 它是给机器读的写法，不是在称呼站点：
 #   紧挨着 / = . @ # & ? % \ 或 ASCII 引号、反引号（路径、参数值、"st-x"、'st-x'、`st-x`、转义过的 \"st-x\"）；
-#   ](  （Markdown 链接地址）；  标识符(  （位置参数 get_alarms(st-x)）；  = 后面带空格（site = st-x）；
+#   ](  （Markdown 链接地址）；  标识符(  （位置参数 get_alarms(st-x)）；  = 后面带空格或左括号（site = st-x、site=(st-x)）；
 #   ASCII 标识符加冒号（site: st-x，中文「站点：」「站点:」不算）；  命令行选项（--site st-x、-s st-x）。
-_NOT_PROSE = re.compile(rf"""(?:[/=.@#&?%\\"'`]|\]\(|[{_ID}]\(|=\s+|[{_ID}]\s*:\s*|(?:^|\s)--?[A-Za-z][{_W}]*\s+)$""")
+_NOT_PROSE = re.compile(rf"""(?:[/=.@#&?%\\"'`]|\]\(|[{_ID}]\(|=\s*\(|=\s+|[{_ID}]\s*:\s*|(?:^|\s)--?[A-Za-z][{_W}]*\s+)$""")
 _LOOKBACK = 48
 NAME_MAX = 80
 

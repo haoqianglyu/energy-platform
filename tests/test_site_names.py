@@ -31,7 +31,7 @@ class ReplaceCodesTest(unittest.TestCase):
                   f"--station-code-for-patrol   {CODE} --now"):
             self.assertEqual(replace_codes(s, N), s, s)                  # 自审列的 8 类「给机器读的写法」，逐类一条
         for s in (f"见 https://example.invalid/sites/{CODE}/ai/daily", f"/history?station_id={CODE}&range=24h",
-                  f'调用 get_alarms(site="{CODE}")', f"site='{CODE}'", f'{{"site": "{CODE}", "hours": 24}}', f'"site":"{CODE}"',
+                  f'调用 get_alarms(site="{CODE}")', f"site='{CODE}'", f"调用 get_alarms(site=({CODE}))", f"site = ({CODE})", f'{{"site": "{CODE}", "hours": 24}}', f'"site":"{CODE}"',
                   f"主题 newco/t-demo/{CODE}/gw-01/telemetry", f"{CODE}.example.invalid", f"{CODE}:8080", f"备份 {CODE}/2026"):
             self.assertEqual(replace_codes(s, N), s, s)
         # 称呼站点的写法照常换：中文引号、中文冒号、中文后面的 ASCII 冒号、列表项、括号

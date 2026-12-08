@@ -527,9 +527,12 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
     known = known_values(facts, calls, savings)
     shown = [display_name(code, nm) for code, nm in (names or {}).items()]
 
+    # 前后紧挨着数字 / 小数点的不摘：项目名就叫「7」时，「77 次」里的 7 不是在写名字
+    name_rx = [re.compile(rf"(?<![\d.]){re.escape(nm)}(?![\d.])") for nm in shown if nm]
+
     def unchecked(s):
-        for nm in shown:
-            s = s.replace(nm, " ")
+        for rx in name_rx:
+            s = rx.sub(" ", s)
         return unverified(s, known)
     checks = {"dropped_refs": [], "unverified_numbers": {}}
     bad_ph: list[str] = []

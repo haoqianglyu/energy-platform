@@ -108,6 +108,16 @@ class AiReadSiteNameDbTest(unittest.TestCase):
         cls._orig, api.pool = api.pool, cls.pool
         cls.client = TestClient(api.app)
         cls.tok = auth.new_token()
+        cls.sid = None
+        try:
+            cls._seed()
+        except BaseException:   # 换掉连接池之后出错：tearDownClass 不会自己跑，这里收尾，不留给后面的测试类
+            cls.tearDownClass()
+            raise
+
+    @classmethod
+    def _seed(cls):
+        auth = cls.auth
         n = cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
                            "FROM users WHERE login = 'platform-admin'", (auth.token_hash(cls.tok),)).rowcount
         assert n == 1, "临时库里没有 platform-admin"
@@ -144,6 +154,8 @@ class AiReadSiteNameDbTest(unittest.TestCase):
 
     @classmethod
     def clean(cls):
+        if cls.sid is None:
+            return
         cls.su.execute("DELETE FROM agent_insight WHERE station_id = %s AND trigger = 'manual' AND period_start >= '2026-01-04' "
                        "AND period_start < '2026-01-07'", (cls.sid,))
 
