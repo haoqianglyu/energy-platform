@@ -58,7 +58,9 @@ const stName = computed(() => {
   const s = (stations.value?.stations || []).find((x) => x.id === stationId.value)
   return s ? s.path.slice(1).join(' / ') : ''
 })
-const allPoints = computed(() => groups.value.flatMap((g) => g.points.map((p) => ({ ...p, device_name: g.name, group: g.device }))))
+// 已移出项目的设备：测点还能选（看它移出前的历史），名字后面标出来；后端已经把这些组排在最后
+const devName = (g) => g.name + (g.retired ? '（已移出）' : '')
+const allPoints = computed(() => groups.value.flatMap((g) => g.points.map((p) => ({ ...p, device_name: devName(g), group: g.device, retired: !!g.retired }))))
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
   return groups.value.map((g) => ({ ...g, points: g.points.filter((p) => !q || (g.name + p.name + p.key + g.device).toLowerCase().includes(q)) }))
@@ -70,7 +72,7 @@ const why = (p) => canAdd(selected.value, p).why
 function toggle(p, g) {
   if (isOn(p.id)) { selected.value = selected.value.filter((s) => s.id !== p.id); return }
   if (!canAdd(selected.value, p).ok) return
-  selected.value = [...selected.value, { id: p.id, name: p.name, unit: p.unit, device_name: g.name }]
+  selected.value = [...selected.value, { id: p.id, name: p.name, unit: p.unit, device_name: devName(g) }]
 }
 function toggleGroup(dev) {
   const s = new Set(open.value)
@@ -93,8 +95,8 @@ async function loadPoints() {
     const byId = Object.fromEntries(allPoints.value.map((p) => [p.id, p]))
     let pick = want.map((id) => byId[id]).filter(Boolean)
     if (!pick.length) {   // 默认：全站总功率（多表站）或第一块表的功率 + 储气罐压力
-      const kw = byId['site:p_total'] || allPoints.value.find((p) => p.key === 'p_total' && p.status === 'active')
-      const tank = allPoints.value.find((p) => p.key === 'p_tank')
+      const kw = byId['site:p_total'] || allPoints.value.find((p) => p.key === 'p_total' && p.status === 'active' && !p.retired)
+      const tank = allPoints.value.find((p) => p.key === 'p_tank' && !p.retired)
       pick = [tank, kw].filter(Boolean)
     }
     selected.value = []
@@ -272,7 +274,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
         <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1">
           <template v-for="g in filtered" :key="g.device">
             <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
-              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><span v-if="g.retired" class="shrink-0 rounded bg-muted px-1 py-px text-[11px] font-normal text-muted-foreground" data-testid="retired-tag">已移出</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
               <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
                 <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">
@@ -319,7 +321,7 @@ onBeforeUnmount(() => { gen++; pgen++; narrowMq.removeEventListener('change', on
         <div class="-mx-1 mt-2 flex max-h-[calc(100vh-260px)] min-h-40 flex-col overflow-y-auto px-1 max-h-[55vh]">
           <template v-for="g in filtered" :key="g.device">
             <button type="button" class="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[13px] font-medium hover:bg-accent max-[600px]:py-2.5" :aria-expanded="open.has(g.device) || !!search" @click="toggleGroup(g.device)">
-              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
+              <component :is="open.has(g.device) || search ? ChevronDown : ChevronRight" class="size-3.5 shrink-0 text-muted-foreground" /><span class="truncate">{{ g.name }}</span><span v-if="g.retired" class="shrink-0 rounded bg-muted px-1 py-px text-[11px] font-normal text-muted-foreground" data-testid="retired-tag">已移出</span><small class="ml-auto shrink-0 text-xs font-normal text-muted-foreground">{{ g.type_name }}</small></button>
             <template v-if="open.has(g.device) || search">
               <label v-for="p in g.points" :key="p.id" :class="cn('flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1.5 pl-6 text-[13px] hover:bg-accent max-[600px]:py-2', isOn(p.id) && 'bg-accent/60 font-medium', !isOn(p.id) && why(p) && 'cursor-not-allowed opacity-50 hover:bg-transparent')" :title="!isOn(p.id) && why(p) ? why(p) : p.note || p.id">
                 <input type="checkbox" class="size-3.5 shrink-0 appearance-auto accent-primary" :checked="isOn(p.id)" :disabled="!isOn(p.id) && !!why(p)" @change="toggle(p, g)">

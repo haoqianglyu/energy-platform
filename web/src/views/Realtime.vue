@@ -73,7 +73,7 @@ const proc = computed(() => {
     { k: '出口压力', v: fmtNum(p.p_outlet, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
     { k: '储气罐压力', v: fmtNum(p.p_tank, 'MPa'), u: 'MPa', c: 'var(--q-pressure)' },
     { k: '全站功率', v: p.total_kw != null ? fmtNum(p.total_kw, 'kW') : '—', u: 'kW', c: 'var(--q-power)',
-      sub: p.total_partial ? `缺表：${p.total_partial.covered}/${p.total_partial.of} 块有数` : '' },
+      sub: p.total_partial ? `缺表：${p.total_partial.covered}/${p.total_partial.of} 块有数` : p.total_note || '' },
     { k: '运行台数', v: String(p.running), u: `/ ${p.machines}`, sub: '按电表功率推断' },
   ]
 })
