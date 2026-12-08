@@ -1,5 +1,5 @@
 // 手机端检查（规划 1.4、P1-19）：按 mobile-pages.mjs 的清单，在 390 / 430 / 横屏三个视口下逐页打开，
-// 查三件事：① 没有横向溢出（文档和 <main> 的 scrollWidth 不大于 clientWidth，并且没有元素伸出视口右边被裁掉，见 measure）；② 页面没有白屏；③ 没有未捕获的 JS 错误。
+// 查三件事：① 没有横向溢出（页面不能横向滚动，也没有内容伸出视口或被局部容器裁掉，见 measure）；② 没有白屏（路由内容区里有看得见的字，见 contentSel）；③ 没有未捕获的 JS 错误。
 // 数据用开发模式的内置假数据（vite dev，不连后端），所以 CI 里不需要库、不需要账号，也不碰线上。
 //
 // 在 CI 跑（.github/workflows/ci.yml 的 web-mobile 任务）。本地：
@@ -54,7 +54,28 @@ async function devServer() {
   return { base, stop, restart: async () => { await stop(); await start() } }
 }
 
-// 量横向溢出，两种办法都用：
+// 路由内容区：白屏判定和「等页面渲染出来」都只看这一块里**看得见**的字，页头、侧栏、底部导航不算。
+// 管理平台登录后的页面是外壳 main[data-slot=sidebar-inset] 里面那层 <main>；看板各页自己的根是 <main>；
+// 根不是 <main> 的页面在清单里用 content 指明。找不到这一块 = 0 个字 = 白屏。
+const contentSel = (pg) => pg.content || (pg.app === 'admin' && !pg.public ? 'main[data-slot=sidebar-inset] main' : 'main')
+// 每个页面加载前注入：数某个容器里看得见的字（display:none / visibility:hidden / opacity:0 的不算，祖先上的也算）
+const INIT = (theme) => {
+  try { localStorage.setItem('newco.adminMock', '1'); if (theme) localStorage.setItem('newco.theme', theme); sessionStorage.setItem('newco.admin.alive', '1') } catch {}
+  window.__visibleText = (sel) => {
+    const root = document.querySelector(sel)
+    if (!root) return 0
+    let n = 0
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    while (w.nextNode()) {
+      const t = w.currentNode.nodeValue.trim(), el = w.currentNode.parentElement
+      if (t && el && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) n += t.length
+    }
+    return n
+  }
+}
+const MIN_TEXT = 20
+
+// 量横向溢出，三种办法都用：
 // ① 文档和 <main> 的 scrollWidth > clientWidth；
 // ② 逐个元素看有没有伸出视口。光靠 ① 不够：html / body / .app 上有 overflow-x: clip（base.css、tailwind.css），
 //    伸出去的内容直接被裁掉，scrollWidth 不变，页面不能横向滚动，但右边的内容看不到也点不到（实测：把看板一页的
@@ -65,7 +86,9 @@ async function devServer() {
 //    b 有意截断文字的（hidden / clip，并且从元素到这层容器之间有 text-overflow: ellipsis 或 line-clamp）。
 //    其余的 hidden / clip 不算接住：内容滚不到，就是被裁没了（例如表格外层的滚动被改成了 hidden）。
 //    position: fixed 的元素不受祖先裁剪，直接按视口算。清单里 ignore 列出的选择器（纯装饰）整块跳过。
-const measure = (page, ignore = []) => page.evaluate((ignore) => {
+// ③ 局部裁剪容器自己的 scrollWidth > clientWidth：② 只看元素的盒子，块级元素里不换行的长文字被 overflow: hidden 的卡片
+//    裁掉时，文字所在的块本身并不宽，② 量不到。有意截断（省略号 / line-clamp）的、铺满视口的外壳、很小的元素（图标、进度条）不算。
+const measure = (page, ignore = [], content = 'main') => page.evaluate(({ ignore, content }) => {
   const d = document.documentElement, m = document.querySelector('main[data-slot=sidebar-inset]') || document.querySelector('main')
   const vw = d.clientWidth, vh = window.innerHeight
   const skip = ignore.flatMap((sel) => [...document.querySelectorAll(sel)])
@@ -97,16 +120,30 @@ const measure = (page, ignore = []) => page.evaluate((ignore) => {
     const r = el.getBoundingClientRect()
     return `<${el.tagName.toLowerCase()}${el.dataset?.testid ? ' data-testid=' + el.dataset.testid : ''} class="${String(el.className?.baseVal ?? el.className ?? '').slice(0, 60)}"> ${Math.round(r.left)}–${Math.round(r.right)}px`
   })
-  // 内容区的字数（判白屏）：有 <main> 量 <main>，否则量整页。侧栏、页头的字不算（自审建议 2）
-  const text = ((m || document.body).innerText || '').trim().length
-  return { vw, doc: d.scrollWidth, docClient: d.clientWidth, main: m ? m.scrollWidth : 0, mainClient: m ? m.clientWidth : 0, out: tops.length, tops: show, text }
-}, ignore)
-const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 0
-const describe = (w) => [w.doc > w.docClient ? `文档 ${w.doc}/${w.docClient}` : '', w.main > w.mainClient ? `main ${w.main}/${w.mainClient}` : '', w.out ? `${w.out} 处伸出视口（宽 ${w.vw}）：${w.tops.join('；')}` : ''].filter(Boolean).join('，')
-// 等页面渲染出来：内容区有字了，再留一点时间给图表和过渡。不等「网络空闲」：管理平台会在后台一个个预取分包，
-// 每页要 4 秒多才空闲，而数据是假数据、不走网络
-const settle = async (page, timeout = 20000) => {
-  await page.waitForFunction(() => ((document.querySelector('main') || document.body).innerText || '').trim().length >= 20, null, { timeout }).catch(() => {})
+  // ③ 被局部 hidden / clip 容器裁掉的内容
+  const clipped = []
+  for (const el of document.body.querySelectorAll('*')) {
+    if (el.clientWidth < 40 || el.scrollWidth <= el.clientWidth + 1) continue
+    const cs = getComputedStyle(el)
+    if ((cs.overflowX !== 'hidden' && cs.overflowX !== 'clip') || truncates(cs) || cs.visibility === 'hidden') continue
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+    const r = el.getBoundingClientRect()
+    if (!r.width || !r.height || r.right <= 0 || r.left >= vw) continue
+    if (r.width >= vw - 1 && r.height >= vh - 1) continue                        // 外壳
+    if (skip.some((s) => s.contains(el) || el.contains(s))) continue
+    // 里面的内容如果全是有意截断的（子元素带省略号），不算
+    if ([...el.querySelectorAll('*')].some((k) => truncates(getComputedStyle(k)) && k.scrollWidth > k.clientWidth)) continue
+    clipped.push(`<${el.tagName.toLowerCase()}${el.dataset?.testid ? ' data-testid=' + el.dataset.testid : ''} class="${String(el.className?.baseVal ?? el.className ?? '').slice(0, 60)}"> 内容宽 ${el.scrollWidth} / 可见 ${el.clientWidth}`)
+  }
+  return { vw, doc: d.scrollWidth, docClient: d.clientWidth, main: m ? m.scrollWidth : 0, mainClient: m ? m.clientWidth : 0, out: tops.length, tops: show,
+    clip: clipped.length, clips: clipped.slice(0, 3), text: window.__visibleText(content) }
+}, { ignore, content })
+const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 0 || w.clip > 0
+const describe = (w) => [w.doc > w.docClient ? `文档 ${w.doc}/${w.docClient}` : '', w.main > w.mainClient ? `main ${w.main}/${w.mainClient}` : '', w.out ? `${w.out} 处伸出视口（宽 ${w.vw}）：${w.tops.join('；')}` : '', w.clip ? `${w.clip} 处内容被裁掉：${w.clips.join('；')}` : ''].filter(Boolean).join('，')
+// 等页面渲染出来：路由内容区里有看得见的字了（页头先出来不算），再留一点时间给图表和过渡。等不到不在这里报，
+// 交给后面的白屏判定。不等「网络空闲」：管理平台会在后台一个个预取分包，每页要 4 秒多才空闲，而数据是假数据、不走网络
+const settle = async (page, content, timeout = 20000) => {
+  await page.waitForFunction(({ sel, min }) => window.__visibleText && window.__visibleText(sel) >= min, { sel: content, min: MIN_TEXT }, { timeout }).catch(() => {})
   await page.waitForLoadState('networkidle', { timeout: 1200 }).catch(() => {})
   await sleep(500)
 }
@@ -128,7 +165,7 @@ async function main() {
     // （CI 上第一个管理平台页面就因此被量成了白屏）。先把清单里的页面各开一遍、不量，后面再量就都是热的
     {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } })
-      await ctx.addInitScript(() => { try { localStorage.setItem('newco.adminMock', '1'); sessionStorage.setItem('newco.admin.alive', '1') } catch {} })
+      await ctx.addInitScript(INIT, null)
       const seen = new Set()
       for (const pg of pages) {
         if (seen.has(url(pg))) continue
@@ -136,8 +173,8 @@ async function main() {
         const page = await ctx.newPage()
         if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
         await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
-        await settle(page, 60000)
-        for (const st of pg.steps || []) { await page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }).catch(() => {}); await settle(page) }
+        await settle(page, contentSel(pg), 60000)
+        for (const st of pg.steps || []) { await page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }).catch(() => {}); await settle(page, contentSel(pg)) }
         await page.close()
       }
       await ctx.close()
@@ -150,7 +187,7 @@ async function main() {
     for (const vp of VIEWPORTS) {
       // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 registry-layout.e2e.mjs）
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
-      await ctx.addInitScript(() => { try { localStorage.setItem('newco.adminMock', '1'); localStorage.setItem('newco.theme', 'light'); sessionStorage.setItem('newco.admin.alive', '1') } catch {} })
+      await ctx.addInitScript(INIT, 'light')
       for (const pg of pages) {
         const tag = `${vp.name} ${pg.name}`
         const page = await ctx.newPage()
@@ -160,16 +197,16 @@ async function main() {
         page.on('pageerror', (e) => errors.push(String(e.message || e).split('\n')[0]))
         try {
           await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
-          await settle(page)
-          for (const s of pg.steps || []) { await page.locator(s.click).filter({ visible: true }).first().click({ timeout: 10000 }); await settle(page) }
+          await settle(page, contentSel(pg))
+          for (const s of pg.steps || []) { await page.locator(s.click).filter({ visible: true }).first().click({ timeout: 10000 }); await settle(page, contentSel(pg)) }
           if (pg.ready) await page.locator(pg.ready).first().waitFor({ state: 'visible', timeout: 15000 })
           // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
           const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
           if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
-          const w = await measure(page, pg.ignore)
+          const w = await measure(page, pg.ignore, contentSel(pg))
           const shot = () => page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
           const problems = []
-          if (w.text < 20) problems.push(`内容区几乎没有内容（${w.text} 个字），白屏或没渲染出来`)
+          if (w.text < MIN_TEXT) problems.push(`内容区（${contentSel(pg)}）里看得见的字只有 ${w.text} 个，白屏或没渲染出来`)
           if (errors.length) problems.push(`JS 报错：${[...new Set(errors)].slice(0, 3).join(' | ')}`)
           const over = overflow(w)
           if (over && !pg.known) problems.push(`横向溢出 ${describe(w)}`)
@@ -182,26 +219,39 @@ async function main() {
         }
         await page.close()
       }
-      // 自检：故意造两种溢出，检查必须都能量出来。量不出来说明这个检查本身失效了，前面的「ok」都不可信。
-      //   A 往 <main> 里塞一个 2000px 宽的块；B 把 <main> 自己撑到 900px（外层 overflow-x: clip 会把它裁掉，scrollWidth 不变）；
-      //   C 在一个 overflow: hidden 的卡片里放 900px 宽的表（表格外层丢了滚动）；D 右对齐的 600px 浮层（左半边被裁）。
-      //   反过来 E：能横向滚动的容器里放宽表、带省略号的长文字，不能报
+      // 自检：故意造出问题，检查必须都能量出来；量不出来说明这个检查本身失效了，前面的「ok」都不可信。
+      // 溢出 6 种：A 往内容区塞一个 2000px 宽的块；B 把内容区自己撑到 900px（外层 overflow-x: clip 会把它裁掉，scrollWidth 不变）；
+      //   C overflow: hidden 的卡片里放 900px 宽的表（表格外层丢了滚动）；D 滚动容器里再套一层 hidden 卡片；
+      //   E 右对齐、比视口宽的浮层（左半边被裁）；F hidden 卡片里不换行的长文字（块本身不宽，只有文字被裁）。
+      // 白屏 2 种：G 内容区清空；H 内容区 opacity: 0（字还在 DOM 里，但看不见）。
+      // 反过来 I：能横向滚动的容器里放宽表、带省略号的长文字，不能报溢出也不能报白屏
       if (!ONLY) for (const app of ['board', 'admin']) {
         const pg = PAGES.find((p) => p.app === app && !p.public)
-        for (const [kind, inject, expect = true] of [['塞宽块', () => { const el = document.createElement('div'); el.style.cssText = 'width:2000px;height:10px'; (document.querySelector('main') || document.body).appendChild(el) }],
-          ['撑宽 main', () => { (document.querySelector('main') || document.body.firstElementChild).style.minWidth = '900px' }],
-          ['hidden 卡片里的宽表', () => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden;width:300px;height:40px'; c.innerHTML = '<div style="width:900px;height:20px">x</div>'; (document.querySelector('main') || document.body).prepend(c) }],
-          ['滚动容器里的 hidden 卡片', () => { const c = document.createElement('div'); c.style.cssText = 'overflow:auto;width:320px;height:60px'; c.innerHTML = '<div style="overflow:hidden;width:300px;height:40px"><div style="width:900px;height:20px">x</div></div>'; (document.querySelector('main') || document.body).prepend(c) }],
-          ['向左伸出的浮层', () => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;top:0;right:0;width:' + (innerWidth + 200) + 'px;height:20px'; c.textContent = 'x'; document.body.appendChild(c) }],
-          ['不该报：滚动容器和省略号', () => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div>'; (document.querySelector('main') || document.body).prepend(c) }, false]]) {
+        const sel = contentSel(pg)
+        const CASES = [
+          ['塞宽块', 'overflow', (sel) => { const el = document.createElement('div'); el.style.cssText = 'width:2000px;height:10px'; document.querySelector(sel).appendChild(el) }],
+          ['撑宽内容区', 'overflow', (sel) => { document.querySelector(sel).style.minWidth = '900px' }],
+          ['hidden 卡片里的宽表', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden;width:300px;height:40px'; c.innerHTML = '<div style="width:900px;height:20px">x</div>'; document.querySelector(sel).prepend(c) }],
+          ['滚动容器里的 hidden 卡片', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:auto;width:320px;height:60px'; c.innerHTML = '<div style="overflow:hidden;width:300px;height:40px"><div style="width:900px;height:20px">x</div></div>'; document.querySelector(sel).prepend(c) }],
+          ['向左伸出的浮层', 'overflow', () => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;top:0;right:0;width:' + (innerWidth + 200) + 'px;height:20px'; c.textContent = 'x'; document.body.appendChild(c) }],
+          ['hidden 卡片里不换行的长文字', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden'; c.innerHTML = '<p style="white-space:nowrap">' + '字'.repeat(120) + '</p>'; document.querySelector(sel).prepend(c) }],
+          ['内容区清空', 'blank', (sel) => { document.querySelector(sel).innerHTML = '' }],
+          ['内容区 opacity:0', 'blank', (sel) => { document.querySelector(sel).style.opacity = '0' }],
+          ['不该报：滚动容器和省略号', 'none', (sel) => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div><div style="width:300px;overflow:hidden"><p style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + '长'.repeat(200) + '</p></div>'; document.querySelector(sel).prepend(c) }],
+        ]
+        for (const [kind, expect, inject] of CASES) {
           const page = await ctx.newPage()
-          await page.goto(url(pg), { waitUntil: 'domcontentloaded' }); await settle(page)
-          const before = await measure(page)
-          await page.evaluate(inject)
-          const w = await measure(page)
-          if (overflow(before)) fail(`${vp.name} 自检（${pg.name}）：注入之前就有溢出，自检没法做`)
-          else if (overflow(w) !== expect) fail(`${vp.name} 自检（${pg.name}·${kind}）：${expect ? '造了溢出却没量出来' : '没有溢出却报了：' + describe(w)}，检查失效`)
-          else console.log(`ok    ${vp.name} 自检（${pg.name}·${kind}）：${expect ? '能量出溢出' : '没有误报'}`)
+          await page.goto(url(pg), { waitUntil: 'domcontentloaded' }); await settle(page, sel)
+          const before = await measure(page, pg.ignore, sel)
+          await page.evaluate(inject, sel)
+          const w = await measure(page, pg.ignore, sel)
+          const got = { overflow: overflow(w), blank: w.text < MIN_TEXT }
+          const want = { overflow: expect === 'overflow', blank: expect === 'blank' }
+          const tag = `${vp.name} 自检（${pg.name}·${kind}）`
+          if (overflow(before) || before.text < MIN_TEXT) fail(`${tag}：注入之前就有溢出或白屏，自检没法做`)
+          else if (got.overflow !== want.overflow) fail(`${tag}：${want.overflow ? '造了溢出却没量出来' : '没有溢出却报了：' + describe(w)}，检查失效`)
+          else if (got.blank !== want.blank) fail(`${tag}：${want.blank ? '内容区看不见了却没报白屏' : '内容还在却报了白屏'}（${w.text} 个字），检查失效`)
+          else console.log(`ok    ${tag}：${expect === 'overflow' ? '能量出溢出' : expect === 'blank' ? '能报白屏' : '没有误报'}`)
           await page.close()
         }
       }

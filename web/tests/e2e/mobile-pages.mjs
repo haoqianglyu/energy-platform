@@ -6,7 +6,9 @@
 //   app    'board' 看板（index.html，history 路由）| 'admin' 管理平台（/admin.html#，hash 路由）
 //   path   路由路径
 //   name   报告里显示的名字
-//   ready  （可选）页面数据渲染出来的标志：CSS 选择器，等到它出现才量宽度；不写就只等网络空闲
+//   ready  （可选）页面数据渲染出来的标志：CSS 选择器，等到它出现才量；不写就等路由内容区里出现看得见的字
+//   content（可选）路由内容区的选择器：白屏判定只数这一块里看得见的字。默认：管理平台登录后的页面是外壳里面那层 <main>，
+//          其余是 <main>；页面的根不是 <main> 时在这里指明
 //   steps  （可选）量之前要做的操作：[{ click: 选择器 }, ...]，用来切到某个页签
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
@@ -27,10 +29,11 @@ export const PAGES = [
   { app: 'board', path: '/', name: '看板 总览' },
   { app: 'board', path: '/realtime', name: '看板 实时监控' },
   { app: 'board', path: '/history', name: '看板 历史曲线' },
-  { app: 'board', path: '/report', name: '看板 诊断报告', empty: '开发模式没有 AI 日报的假数据，页面显示「日报没有取到」' },
+  { app: 'board', path: '/report', name: '看板 诊断报告', content: '.rpt', empty: '开发模式没有 AI 日报的假数据，页面显示「日报没有取到」' },
   { app: 'board', path: '/savings', name: '看板 节能对比' },
   { app: 'board', path: '/alarms', name: '看板 告警' },
   { app: 'board', path: '/library', name: '看板 3D 图元库' },
+  { app: 'board', path: '/display', name: '看板 展示模式', content: '.dsp' },
   // —— 管理平台：菜单页 ——
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
@@ -55,4 +58,15 @@ export const PAGES = [
   { app: 'admin', path: '/alarms/1', name: '管理 告警详情' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg]' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
+  { app: 'admin', path: '/models', name: '管理 型号库·品牌', steps: [{ click: '[data-testid=tab-brands]' }] },
+  { app: 'admin', path: '/models', name: '管理 型号库·类别', steps: [{ click: '[data-testid=tab-categories]' }] },
+  { app: 'admin', path: '/models', name: '管理 型号库·站房类型', steps: [{ click: '[data-testid=tab-station-types]' }] },
+  // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
+  // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]
