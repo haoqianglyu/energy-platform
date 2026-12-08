@@ -14,6 +14,22 @@ npm run build                                 # 产物在 web/dist/
 - 第 1 周的链路验证页从 `web/index.html` 移到了 `web/public/verify.html`，构建后在 `/verify.html`。
 - 只有「总览」页完成，其他页是占位。
 
+## 手机端检查（CI：web-mobile）
+
+规则：所有改动都要适配手机（390 / 430 宽和横屏不出现横向滚动）。CI 的 `web-mobile` 任务按 `tests/e2e/mobile-pages.mjs` 的清单，用开发模式的内置假数据逐页打开，查横向溢出、白屏和未捕获的 JS 报错；任何一页不过就红。
+
+```bash
+npm run test:mobile                                    # 自己起 dev server（假数据），跑完关掉；第一次先 npx playwright install chromium
+SHOTS=/tmp/shots npm run test:mobile                   # 每页存一张截图（PR 里贴窄屏截图用）
+ONLY=设备配置 npm run test:mobile                       # 只跑名字里带这几个字的页面
+```
+
+- **新页面、新页签合并时把自己加进 `tests/e2e/mobile-pages.mjs`**。菜单里的页面漏加，`tests/mobile-pages.test.mjs` 会红；详情页和页签不在菜单里，靠评审核对。
+- 「横向溢出」的口径：页面不能横向滚动，也不能有内容伸出视口被裁掉；表格外面那层能横向滚动的容器、带省略号的文字不算。清单里 `ignore` = 纯装饰、有意裁掉一部分的图（写原因）。
+- 清单里 `known` = 已知还没适配（写原因，不算失败，修好后脚本会提醒去掉）；`empty` = 假数据里没有这页的数据，只查到了空状态。
+- 只自动查「溢出 / 白屏 / 报错」。字号不小于 12px、输入框 16px、可点区域不小于 40px、侧边栏是抽屉，这些仍然靠评审看截图。
+- `tests/e2e/` 里另外三个脚本（registry-layout、sidebar-nav、drawer-motion）要真实账号或 WebKit，仍然是发版前后手动跑，不在 CI 里。
+
 ## 数据源与回退
 
 `src/api/client.js` 统一取数。**只在本地开发（`npm run dev`）**：请求失败（网络错误、非 2xx、`content-type` 不是 JSON、2.5 s 超时）时切到 `src/api/mock.js` 的内置模拟数据，页头显示黄色「模拟数据」标；模拟模式下每 30 s 重试一次后端，成功就自动切回。线上构建不回退（mock.js 不打包），失败时页头显示红色「连接中断」，下一轮轮询自动重试。
