@@ -56,6 +56,15 @@ class FormulaTest(unittest.TestCase):
         self.assertAlmostEqual(r["q_leak_m3min"], 6.2 * 340 / (340 + 1460))
         self.assertIsNone(diag.leak_no_demand(slots[2:], fad, 0.9))
 
+    def test_leak_no_demand_machine_removed_after_slot_cached(self):
+        """夜间槽按当时的机器清单缓存到第二天。机器被移出项目后产气量表里没有它：不能抛错（否则这个站的诊断整轮失败）。"""
+        idle = diag.LeakSlot(start="x", window_s=600, coverage=1.0, load_s={"c1": 120.0, "c2": 0.0}, pavg=0.7)
+        busy = diag.LeakSlot(start="y", window_s=600, coverage=1.0, load_s={"c1": 0.0, "c2": 60.0}, pavg=0.7)
+        r = diag.leak_no_demand([idle, busy], {"c1": 6.0}, 0.9)      # c2 已移出：它没加载的槽照算，它加载的槽不用
+        self.assertEqual((r["slot_start"], r["slots_valid"]), ("x", 1))
+        self.assertAlmostEqual(r["q_leak_m3min"], 6.0 * 120 / 600)
+        self.assertIsNone(diag.leak_no_demand([busy], {"c1": 6.0}, 0.9))
+
 
 class CompositeTest(unittest.TestCase):
     def machines(self):

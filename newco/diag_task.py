@@ -487,9 +487,11 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
         names = {m["code"]: m["name"] for m in ctx["machines"]}
         drives = {m["code"]: m["rated"].get("drive", "fixed") for m in ctx["machines"]}
         snap["window_s"] = h["window_s"]
-        snap["machines"] = [{"id": m["id"], "name": names.get(m["id"], m["id"]), "cycles": m["cycles"],
+        # 只看现在还在机器清单里的：上一次诊断结果最多旧一分钟，里面可能还有刚被移出的机器，
+        # 不筛掉的话它的「加卸载频繁」在移出时刚被关掉，下一轮又会新开一条
+        snap["machines"] = [{"id": m["id"], "name": names[m["id"]], "cycles": m["cycles"],
                              "drive": drives.get(m["id"], "fixed"),
-                             "good_s": (m["coverage_pct"] or 0) / 100 * h["window_s"]} for m in h["machines"]]
+                             "good_s": (m["coverage_pct"] or 0) / 100 * h["window_s"]} for m in h["machines"] if m["id"] in names]
         snap["band_mpa"] = h["pressure"]["band_mpa"]
         snap["band_samples"] = (h["pressure"]["coverage_pct"] or 0) / 100 * h["window_s"]
     return snap

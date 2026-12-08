@@ -15,7 +15,8 @@ DSN = os.environ.get("TEST_DB_DSN")
 SEED_STATION = "st-demo-01"
 STATION, GW = "tst-al-retired", "gw-tst-al-retired"
 A, B, C, M = "tst-al-a", "tst-al-b", "tst-al-c", "tst-al-m"
-RULES = {"gateway_offline": {"severity": "critical", "max_age_s": 60}, "point_stale": {"severity": "warning", "max_age_s": 60}}
+# 网关离线阈值放到 1 小时：建站时写的那一条上报在整个类跑完之前都算在线（网关离线会压住测点无数据）
+RULES = {"gateway_offline": {"severity": "critical", "max_age_s": 3600}, "point_stale": {"severity": "warning", "max_age_s": 60}}
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -74,6 +75,57 @@ class AlarmRetiredDbTest(unittest.TestCase):
         from newco import diag, diag_task
         ctx = diag_task.station_ctx(self.c, self.tenant, STATION)
         return set(diag.eval_alarms(diag_task.alarm_snapshot(self.c, ctx, RULES, None), RULES))
+
+    def run_round(self, state, t):
+        """完整的一轮评估（同 Worker.run_alarms：取未恢复告警 → 取数 → 判定 → 写库）。state 是跨轮的防抖记录，t 是这一轮的时刻（秒）。"""
+        from newco import diag, diag_task
+        with self.c.transaction():
+            ctx = diag_task.station_ctx(self.c, self.tenant, STATION)
+            opened = diag_task.open_alarms(self.c, ctx)
+            active = diag.eval_alarms(diag_task.alarm_snapshot(self.c, ctx, RULES, None), RULES)
+            diag_task.apply_alarms(self.c, ctx, active, opened, state["last"], t, RULES, state["first"])
+
+    def alarms_of(self, code):
+        return self.c.execute("SELECT id, ended_at IS NULL, close_note FROM alarm WHERE station_id = %s AND subject = %s ORDER BY id",
+                              (self.sid, code)).fetchall()
+
+    def test_full_rounds_remove_then_restore(self):
+        """走完整的评估轮次：开告警 → 移出 A（关告警）→ 之后的轮次不给 A 重开也不新开，B、M 的告警还是原来那条 → 移回 A 后重新报。"""
+        from newco import api_admin_devcfg as devcfg
+        state = {"last": {}, "first": {}}
+        self.run_round(state, 1000.0)
+        a0, b0, m0 = self.alarms_of(A), self.alarms_of(B), self.alarms_of(M)
+        self.assertEqual([(x[1], x[2]) for x in a0 + b0 + m0], [(True, None)] * 3)      # 三台各开一条
+
+        with self.c.transaction():      # 移出 A：同一事务里改状态、关告警（同移出接口）
+            self.status(A, "retired")
+            self.assertEqual(devcfg._close_alarms_on_remove(self.c, self.sid, self.dev[A]), [a0[0][0]])
+        for t in (1010.0, 1100.0, 2000.0):
+            self.run_round(state, t)
+        self.assertEqual(self.alarms_of(A), [(a0[0][0], False, devcfg.REMOVED_NOTE)])   # 还是那一条，已关，没有新开
+        self.assertEqual((self.alarms_of(B), self.alarms_of(M)), (b0, m0))              # 在用设备的告警原样开着
+
+        self.status(A, "active")        # 移回：下一轮重新报（新的一条；被关掉的那条不重开）
+        self.run_round(state, 3000.0)
+        a1 = self.alarms_of(A)
+        self.assertEqual([(x[1], x[2]) for x in a1], [(False, devcfg.REMOVED_NOTE), (True, None)])
+        self.assertEqual((self.alarms_of(B), self.alarms_of(M)), (b0, m0))
+
+    def test_cycles_alarm_input_drops_removed_machine(self):
+        """「加卸载频繁」用的是上一次诊断结果里的机器（最多旧一分钟）：已不在机器清单里的要筛掉，否则移出时刚关的告警下一轮又开。"""
+        from newco import diag_task
+        last = {"1h": {"window_s": 3600, "pressure": {"band_mpa": 0.05, "coverage_pct": 100},
+                       "machines": [{"id": C, "cycles": 99, "coverage_pct": 100}]}}
+
+        def machines():
+            ctx = diag_task.station_ctx(self.c, self.tenant, STATION)
+            return [m["id"] for m in diag_task.alarm_snapshot(self.c, ctx, RULES, last)["machines"]]
+
+        self.assertEqual(machines(), [C])
+        self.status(C, "retired")
+        self.assertEqual(machines(), [])
+        self.status(C, "active")
+        self.assertEqual(machines(), [C])
 
     def test_retired_device_leaves_alarm_evaluation(self):
         before = self.evaluate()
