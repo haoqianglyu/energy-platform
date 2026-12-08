@@ -24,7 +24,7 @@ class RealtimeRetiredDbTest(unittest.TestCase):
         cls.su = psycopg.connect(DSN, autocommit=True)
         cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True})
         cls._orig_pool, api.pool = api.pool, cls.pool
-        sid, name, tz, tenant = cls.su.execute("SELECT id, name, tz, tenant_id FROM station WHERE code = %s", (STATION,)).fetchone()
+        sid, name, tz, tenant = cls.su.execute("SELECT id, name, timezone, tenant_id FROM station WHERE code = %s", (STATION,)).fetchone()
         cls.st = {"id": sid, "code": STATION, "name": name, "tz": tz}
         cls.cleanup()
         # 一块新电表，带一条刚刚的功率样本
