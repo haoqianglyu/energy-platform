@@ -26,6 +26,7 @@ import RollNumber from '../components/kd/RollNumber.vue'
 import FadeIn from '../components/kd/FadeIn.vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
+import SiteCode from '../components/kd/SiteCode.vue'
 import StartsByHour from '../components/kd/StartsByHour.vue'
 import LevelBadge from '../components/kd/LevelBadge.vue'
 import Est from '../components/kd/Est.vue'
@@ -308,9 +309,9 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
       </div>
     </div>
 
-    <!-- 页头：面包屑 / 标题 + 站点码 / 描述；右侧实时状态、时间范围、日报 / 诊断报告 -->
+    <!-- 页头：面包屑 / 标题 + 站点码（悬停或点一下才显示，SiteCode）/ 描述；右侧实时状态、时间范围、日报 / 诊断报告 -->
     <PageHeader :crumbs="crumbs" current="总览" :title="siteName || '总览'" :desc="siteDesc">
-      <template #title><span v-if="siteCode" class="inline-flex h-[22px] items-center rounded-md border px-2 font-mono text-xs font-medium tracking-normal">{{ siteCode }}</span></template>
+      <template #title><SiteCode :code="siteCode" /></template>
       <span class="mr-1.5 inline-flex items-center gap-1.5 text-[12.5px] whitespace-nowrap text-muted-foreground tabular-nums" aria-live="off"><span :class="cn('size-1.5 rounded-full', live.dot)" />{{ live.text }}</span>
       <span class="-mr-1 text-xs text-muted-foreground max-[1100px]:hidden" aria-hidden="true" title="只驱动曲线；KPI 固定为今日 / 近 1 h">曲线</span>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="曲线时间范围">

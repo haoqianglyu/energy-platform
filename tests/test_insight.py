@@ -469,6 +469,117 @@ class DailyAlarmCountTest(unittest.TestCase):
         self.assertNotIn("day_counts_note", p)
 
 
+SITE_NAME = "滨江二号空压站"   # 虚构的项目名
+NAMED_OV = {**OVERVIEW, "site": {"code": "st-lab-01", "name": SITE_NAME, "simulated": False}}
+
+
+def recording_registry(seen: list, overview=None):
+    """每个工具都把收到的 site 参数记下来（断言「站码只留在工具参数里」）。"""
+    def rec(val):
+        def fn(**kw):
+            seen.append(kw.get("site"))
+            return RUNS_1H if val is RUNS_TODAY and kw.get("hours") is not None else val
+        return fn
+    return registry({"get_site_overview": rec(overview or NAMED_OV), "analyze_compressor_runs": rec(RUNS_TODAY),
+                     "get_alarms": rec(ALARMS), "estimate_leak": rec(LEAK), "estimate_saving": rec(SAVING),
+                     "get_history": rec(HIST)})
+
+
+class SiteNamePromptTest(unittest.TestCase):
+    """提示词回归（规划条目 22，不调用模型）：任务说明写项目名、给模型的文字里没有站码、工具参数里仍是站码；
+    模型照抄站码的输出样例被换回项目名。"""
+
+    def test_patrol_prompt_has_name_not_code(self):
+        """钉：巡检任务说明写「站点：项目名」，系统 / 用户提示词全文不出现站码（工具结果里的 site 也去掉了），
+        而预取工具收到的 site 参数、补查工具的 enum、payload.site 仍是站码。把任务说明改回 {site} 或去掉 slim 里那段 → 红。"""
+        seen = []
+        m = FakeModel(good_answer)
+        out = InsightRunner(cfg(), recording_registry(seen), m, now=lambda: NOW).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        system, user = (x["content"] for x in m.calls[0]["messages"])
+        self.assertIn(f"（北京时间），做例行巡检（每 1 小时一次）。站点：{SITE_NAME}。下面是本次巡检预先查好的工具结果", user)
+        self.assertNotIn("st-lab-01", user)
+        self.assertNotIn("st-lab-01", system)
+        self.assertEqual(len(seen), 6)
+        self.assertEqual(set(seen), {"st-lab-01"})
+        self.assertTrue(all(t["function"]["parameters"]["properties"]["site"]["enum"] == ["st-lab-01"] for t in m.calls[0]["tools"]))
+        self.assertEqual(out.payload["site"], "st-lab-01")
+
+    def test_model_copied_code_replaced(self):
+        """钉：模型照抄站码的输出样例（summary / title / cause / suggestion 各一处）落库前换成项目名，
+        且不因此多花一次改写调用（站码、项目名里的数字不算未核实）。去掉 materialize 里的 replace_codes → 红。"""
+        def copied(msgs):
+            a = good_answer(msgs)
+            a["summary"] = "st-lab-01 " + a["summary"]
+            a["findings"][0].update(title="st-lab-01 夜间掉压", cause="st-lab-01 的保压段罐压匀速下降。",
+                                    suggestion="到 st-lab-01 现场用检漏液查接头。")
+            return a
+        m = FakeModel(copied)
+        out = InsightRunner(cfg(), recording_registry([]), m, now=lambda: NOW).patrol("st-lab-01", NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        p = out.payload
+        self.assertTrue(p["summary"].startswith(f"{SITE_NAME} 整体正常"), p["summary"])
+        f = next(x for x in p["findings"] if x["key"] == "leak")
+        self.assertEqual((f["title"], f["cause"], f["suggestion"]),
+                         (f"{SITE_NAME} 夜间掉压", f"{SITE_NAME} 的保压段罐压匀速下降。", f"到 {SITE_NAME} 现场用检漏液查接头。"))
+        self.assertNotIn("st-lab-01", json.dumps({k: p[k] for k in ("summary", "findings")}, ensure_ascii=False))
+        self.assertEqual(p["usage"]["model_calls"], 1)
+        self.assertNotIn("summary", p["checks"]["unverified_numbers"])
+
+    def test_daily_prompt_markdown_title_timeline(self):
+        """钉：日报任务说明写「站点：项目名」、提示词全文没有站码（含当日巡检发现那段）；Markdown 标题用项目名；
+        时间线里旧巡检标题带的站码换掉；工具参数仍是站码。把 render_markdown 改回传 site → 标题断言红。"""
+        class St:
+            def patrols_of_day(self, site, day):
+                return [{"time": "2026-11-13T10:05:02+08:00", "status": "ok",
+                         "findings": [{"key": "leak", "title": "st-lab-01 夜间漏气", "level": "待改进"}]}]
+        seen = []
+        m = FakeModel(lambda msgs: {"summary": "st-lab-01 在 13 日启停 46 次。", "findings": []})
+        r = InsightRunner(cfg(), recording_registry(seen), m, store=St(), now=lambda: NOW)
+        out = r.daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual(out.status, "ok", out.error)
+        user = m.calls[0]["messages"][-1]["content"]
+        self.assertTrue(user.startswith(f"站点：{SITE_NAME}。为这个站点写 2026-11-13 的日报（统计区间 "), user[:80])
+        self.assertNotIn("st-lab-01", user)
+        self.assertIn(f"10:05 待改进 {SITE_NAME} 夜间漏气", user)
+        p = out.payload
+        self.assertTrue(p["markdown"].startswith(f"# {SITE_NAME} 日报 2026-11-13\n"), p["markdown"][:60])
+        self.assertNotIn("st-lab-01", p["markdown"])
+        self.assertEqual(p["summary"], f"{SITE_NAME} 在 13 日启停 46 次。")
+        self.assertIn(f"AI 巡检首次发现：{SITE_NAME} 夜间漏气（待改进）", [e["event"] for e in p["timeline"]])
+        self.assertEqual((set(seen), p["site"]), ({"st-lab-01"}, "st-lab-01"))
+
+    def test_name_from_store_then_code(self):
+        """钉：站点总览里没有项目名时问库（store.station_name）；库也没有 / 查库出错就退回站码，不写空名字、不让巡检失败。"""
+        class St:
+            def __init__(self, name):
+                self.name = name
+
+            def patrols_of_day(self, site, day):
+                return []
+
+            def station_name(self, site):
+                if isinstance(self.name, Exception):
+                    raise self.name
+                return self.name
+        for st, want in ((St("河西冷站"), "河西冷站"), (St(""), "st-lab-01"), (St(RuntimeError("db down")), "st-lab-01"),
+                         (None, "st-lab-01")):
+            m = FakeModel(lambda msgs: {"summary": "13 日启停 46 次。", "findings": []})
+            out = InsightRunner(cfg(), registry(), m, store=st, now=lambda: NOW).daily_report("st-lab-01", date(2026, 11, 13))
+            self.assertEqual(out.status, "ok", out.error)
+            self.assertTrue(m.calls[0]["messages"][-1]["content"].startswith(f"站点：{want}。"), want)
+            self.assertTrue(out.payload["markdown"].startswith(f"# {want} 日报 2026-11-13\n"), want)
+
+    def test_name_that_looks_like_ref_or_number_kept(self):
+        """钉：项目名正好长得像内部编号（C3 …）或带数字时，模型写出来的名字不被「去内部编号」删掉、数字不被标成未核实
+        （否则会白花一次改写调用，还把名字改坏）。去掉 _clean 的 keep 或 known 里加项目名那两行 → 红。"""
+        name = "C3 车间 7 号空压站"
+        raw = {"summary": f"{name}整体正常（F1），st-x9 也提到了（C3）。", "findings": []}
+        s, _, checks = materialize(raw, [Fact("F1", "t", "c", "p", 46, "次", "启动次数")], [], [], {"st-x9": name})
+        self.assertEqual(s, f"{name}整体正常，{name} 也提到了。")
+        self.assertEqual(checks["unverified_numbers"], {})
+
+
 class FakeStore:
     """模拟 agent_insight：claim 占位（调度时段唯一）→ finish 更新。"""
     def __init__(self, spent=0.0):

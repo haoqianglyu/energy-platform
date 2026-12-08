@@ -17817,6 +17817,7 @@
     },
     "/api/sites/{site}/ai/daily": {
       "get": {
+        "description": "某天的日报（缺省 = 最近一份）+ 最近 30 份日报目录。日报文字（summary、markdown 含标题、发现的 title / cause / suggestion、\ntimeline 的 event、basis 的 error / note）里出现本站站码时换成项目名再返回：新日报生成时就用项目名，旧日报只在读的时候换，\n库里不改；`site` 仍是站码，链接、参数里的站码不换。",
         "operationId": "ai_daily",
         "parameters": [
           {
@@ -17923,6 +17924,7 @@
     },
     "/api/sites/{site}/ai/latest": {
       "get": {
+        "description": "最新一次巡检 + 上次成功的巡检 + 今日发现计数 + 下次巡检时间。巡检文字（summary、发现的 title / cause / suggestion、error）里\n出现本站站码时换成项目名再返回；`site` 仍是站码。",
         "operationId": "ai_latest",
         "parameters": [
           {
@@ -17962,7 +17964,7 @@
     },
     "/api/sites/{site}/ai/patrols": {
       "get": {
-        "description": "只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。\n带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。",
+        "description": "只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。\n带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。\n每条巡检的文字里出现本站站码时换成项目名再返回（同 /ai/latest）。",
         "operationId": "ai_patrols",
         "parameters": [
           {

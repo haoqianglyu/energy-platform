@@ -11,6 +11,8 @@ GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原
 年费许可：上面四个 AI / 日报接口在 LICENSE_ENFORCE=1 且站已停（suspended / archive_due）时返回 402 {"detail": {"code": "license_suspended", ...}}；/api/runs 是原始数据，不拦。
 权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。
 结果由 compose 服务 agent 写 agent_insight（api 只读），反馈写 agent_feedback。
+站码：巡检 / 日报里给人看的文字（summary、error、markdown、findings 的 title / cause / suggestion、timeline 的 event、basis 的
+error / note）出现本站站码时，返回前换成项目名（newco/site_names.py；旧记录按站码写的，只在读时换，不回改库）；`site` 字段仍是站码。
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import diag, license, listing
+from . import diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -67,12 +69,14 @@ def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
     return t
 
 
-def _row(r, tz) -> dict:
+def _row(r, tz, st: dict | None = None) -> dict:
+    """一行 agent_insight → 接口返回。给了 st（本站）就把文字里的站码换成项目名：旧记录是按站码写的，只在读的时候换，不回改库。"""
     iso = lambda t: t.astimezone(tz).isoformat(timespec="seconds") if t else None  # noqa: E731
-    return {"id": r[0], "kind": r[1], "trigger": r[2], "created_at": iso(r[3]), "period_start": iso(r[4]),
-            "period_end": iso(r[5]), "status": r[6], **(r[7] or {}), "tokens": r[8],
-            "cost_cny_est": float(r[9]) if r[9] is not None else None, "model": r[10], "duration_s": r[11],
-            "error": r[12]}
+    d = {"id": r[0], "kind": r[1], "trigger": r[2], "created_at": iso(r[3]), "period_start": iso(r[4]),
+         "period_end": iso(r[5]), "status": r[6], **(r[7] or {}), "tokens": r[8],
+         "cost_cny_est": float(r[9]) if r[9] is not None else None, "model": r[10], "duration_s": r[11],
+         "error": r[12]}
+    return site_names.localize_payload(d, {st["code"]: st.get("name")}) if st else d
 
 
 def _attach_feedback(c, items: list[dict], user: dict) -> None:
@@ -125,6 +129,8 @@ def _today_counts(patrols: list[dict]) -> dict:
 
 @router.get("/api/sites/{site}/ai/latest", tags=[T.AI])
 def ai_latest(site: str, request: Request):
+    """最新一次巡检 + 上次成功的巡检 + 今日发现计数 + 下次巡检时间。巡检文字（summary、发现的 title / cause / suggestion、error）里
+    出现本站站码时换成项目名再返回；`site` 仍是站码。"""
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
     cfg = _insight_cfg()
@@ -137,10 +143,10 @@ def ai_latest(site: str, request: Request):
                             "AND status = 'running' ORDER BY created_at DESC LIMIT 1", (st["id"],)).fetchone()
         last_ok = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND status = 'ok' "
                             "ORDER BY created_at DESC LIMIT 1", (st["id"],)).fetchone()
-        today = [_row(r, tz) for r in c.execute(
+        today = [_row(r, tz, st) for r in c.execute(
             INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND status <> 'running' AND created_at >= %s "
             "AND created_at < %s ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
-        items = [x for x in (_row(latest, tz) if latest else None, _row(last_ok, tz) if last_ok else None) if x]
+        items = [x for x in (_row(latest, tz, st) if latest else None, _row(last_ok, tz, st) if last_ok else None) if x]
         _attach_feedback(c, items, request.state.user)
     lt = items[0] if latest else None
     lo = items[-1] if last_ok else None
@@ -177,13 +183,14 @@ def ai_patrols(site: str, request: Request, date: str | None = Query(None, descr
                with_total: bool = Query(False, description="1 = 返回 total（封顶 10000）"),
                anchor: str | None = Query(None, max_length=40, description="跳到日期，和 cursor 互斥；只写日期按北京时间当天 00:00")):
     """只带 date（或什么都不带）：某天全部巡检，形状 {site, date, count, items} 不变。
-    带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。"""
+    带游标参数之一：游标分页 {site, items, page_size, next_cursor}；同时带 date 时等于当天的起止。
+    每条巡检的文字里出现本站站码时换成项目名再返回（同 /ai/latest）。"""
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
     if not any(k in request.query_params for k in _PATROL_CURSOR_ARGS):
         day, t0, t1 = _local_day(st, date)
         with limited() as c:
-            items = [_row(r, tz) for r in c.execute(
+            items = [_row(r, tz, st) for r in c.execute(
                 INSIGHT_COLS + "WHERE station_id = %s AND kind = 'patrol' AND created_at >= %s AND created_at < %s "
                 "ORDER BY created_at DESC", (st["id"], t0, t1)).fetchall()]
             _attach_feedback(c, items, request.state.user)
@@ -200,7 +207,7 @@ def ai_patrols(site: str, request: Request, date: str | None = Query(None, descr
         out = listing.fetch_cursor(c, cols=INSIGHT_COLS[len("SELECT "):-len(" FROM agent_insight ")], from_sql="agent_insight",
                                    conds=conds, args=args, sort=s, keys=PATROL_SORTS[s],
                                    params=listing.CursorParams(cursor or None, page_size, with_total, anchor or None))
-        out["items"] = [_row(r, tz) for r in out["items"]]
+        out["items"] = [_row(r, tz, st) for r in out["items"]]
         _attach_feedback(c, out["items"], request.state.user)
     return {"site": st["code"], **out}
 
@@ -264,6 +271,9 @@ def ai_reports(site: Annotated[str, Path(description="站 code 或 id")], reques
 
 @router.get("/api/sites/{site}/ai/daily", tags=[T.AI])
 def ai_daily(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD；缺省 = 最近一份")):
+    """某天的日报（缺省 = 最近一份）+ 最近 30 份日报目录。日报文字（summary、markdown 含标题、发现的 title / cause / suggestion、
+    timeline 的 event、basis 的 error / note）里出现本站站码时换成项目名再返回：新日报生成时就用项目名，旧日报只在读的时候换，
+    库里不改；`site` 仍是站码，链接、参数里的站码不换。"""
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
     with limited() as c:
@@ -274,7 +284,7 @@ def ai_daily(site: str, request: Request, date: str | None = Query(None, descrip
         else:
             r = c.execute(INSIGHT_COLS + "WHERE station_id = %s AND kind = 'daily_report' AND status <> 'running' "
                           "ORDER BY period_start DESC, created_at DESC LIMIT 1", (st["id"],)).fetchone()
-        report = _row(r, tz) if r else None
+        report = _row(r, tz, st) if r else None
         if report:
             _attach_feedback(c, [report], request.state.user)
         idx = c.execute(
