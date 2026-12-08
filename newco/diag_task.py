@@ -182,6 +182,23 @@ NEVER_REPORTED_SQL = ("(g.created_at > now() - interval '30 days' "
                       "AND NOT EXISTS (SELECT 1 FROM ingest_batch b0 WHERE b0.gateway_id = g.id))")
 
 
+# 已移出项目的设备（device.status = retired，行、测点、历史都保留）不参与诊断和告警评估（P1-06b）：
+# 移出后网关停采，它的测点还是 active，不排除的话会一直报「测点无数据」。移回（status 改回 active）下一轮评估自动恢复。
+# 站清单（ACTIVE_STATIONS_SQL / ALARM_STATIONS_SQL）有意不加这个条件：设备全被移出的站还要继续评估，已开着的告警才能恢复。
+IN_USE = "{d}.status <> 'retired'"
+
+# 一个站的告警评估和「把设备移出项目」不能交错：评估一轮是先取数（哪些设备在用、哪些测点断数）、最后才写告警，
+# 中间如果移出事务提交了，这一轮还会按取数时的旧清单给刚移出的设备新开一条告警（移出时关告警的那一步关不到它）。
+# 两边都在自己的事务一开头拿这把按站的事务级咨询锁：评估一轮没写完，移出等着；移出没提交，这个站的评估等着。
+# 命名空间同 api_admin.GRANT_QUOTA_LOCK 的写法：(编号, station_id)。
+ALARM_STATION_LOCK = 7202
+
+
+def lock_alarm_eval(c, station_id: int) -> None:
+    """拿这个站的「告警评估 / 设备移出」互斥锁，事务结束自动放。调用方必须已经在事务里。"""
+    c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (ALARM_STATION_LOCK, station_id))
+
+
 # ---------------- 取数 ----------------
 def station_ctx(c, tenant: str, code: str) -> dict:
     sid, tz = c.execute("SELECT id, timezone FROM station WHERE tenant_id = %s AND code = %s", (tenant, code)).fetchone()
@@ -189,15 +206,15 @@ def station_ctx(c, tenant: str, code: str) -> dict:
         "SELECT cpr.code, cpr.name, cpr.rated, "
         "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total'), "
         "  (SELECT p.expected_interval_s FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
-        "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
-        "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
+        f"FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' AND {IN_USE.format(d='m')} "
+        f"WHERE cpr.station_id = %s AND cpr.kind = 'compressor' AND {IN_USE.format(d='cpr')} ORDER BY cpr.code", (sid,)).fetchall()
     pts = {f"{d}:{k}": pid for pid, d, k in c.execute(
-        "SELECT p.id, d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
+        f"SELECT p.id, d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND {IN_USE.format(d='d')}",
         (sid,)).fetchall()}
     by_key: dict[str, int] = {}
     for pid, k in c.execute(
             "SELECT p.id, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s "
-            "AND d.kind IN ('ai_module', 'sensor') ORDER BY d.id, p.id", (sid,)).fetchall():
+            f"AND d.kind IN ('ai_module', 'sensor') AND {IN_USE.format(d='d')} ORDER BY d.id, p.id", (sid,)).fetchall():
         by_key.setdefault(k, pid)
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
     by_key.setdefault("p_atm_kpa", next((pid for (dk, pid) in pts.items() if dk.endswith(":p_atm_kpa")), None))
@@ -283,12 +300,16 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | Non
         h1 = h + timedelta(hours=1)
         for m in ctx["machines"]:
             a = machine_window(c, m, h, min(h1, now), cfg)
+            # 这台机现在没有功率测点（没配电表，或电表刚被移出项目）：算出来全是 0。已有的行不覆盖——
+            # 每轮都会重算「上一小时、当前小时」，覆盖的话电表移出前那一两个小时已经算好的电量会被抹成 0
+            conflict = ("DO NOTHING" if m["p_pid"] is None else
+                        "DO UPDATE SET good_s = EXCLUDED.good_s, "
+                        "  load_s = EXCLUDED.load_s, unload_s = EXCLUDED.unload_s, stop_s = EXCLUDED.stop_s, kwh = EXCLUDED.kwh, "
+                        "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()")
             c.execute(
                 "INSERT INTO diag_hourly (tenant_id, station_id, subject, hour, good_s, load_s, unload_s, stop_s, "
                 "  kwh, unload_kwh, cycles, computed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
-                "ON CONFLICT (station_id, subject, hour) DO UPDATE SET good_s = EXCLUDED.good_s, "
-                "  load_s = EXCLUDED.load_s, unload_s = EXCLUDED.unload_s, stop_s = EXCLUDED.stop_s, kwh = EXCLUDED.kwh, "
-                "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()",
+                f"ON CONFLICT (station_id, subject, hour) {conflict}",
                 (ctx["tenant"], ctx["id"], m["code"], h, a.good_s, a.load_s, a.unload_s, a.stop_s,
                  a.kwh, a.unload_kwh, a.cycles))
         p = pressure_window(c, p_pid, h, min(h1, now), cfg.get("sample_s", 1))
@@ -481,9 +502,11 @@ def alarm_snapshot(c, ctx: dict, rules: dict, last_diag: dict | None) -> dict:
         names = {m["code"]: m["name"] for m in ctx["machines"]}
         drives = {m["code"]: m["rated"].get("drive", "fixed") for m in ctx["machines"]}
         snap["window_s"] = h["window_s"]
-        snap["machines"] = [{"id": m["id"], "name": names.get(m["id"], m["id"]), "cycles": m["cycles"],
+        # 只看现在还在机器清单里的：上一次诊断结果最多旧一分钟，里面可能还有刚被移出的机器，
+        # 不筛掉的话它的「加卸载频繁」在移出时刚被关掉，下一轮又会新开一条
+        snap["machines"] = [{"id": m["id"], "name": names[m["id"]], "cycles": m["cycles"],
                              "drive": drives.get(m["id"], "fixed"),
-                             "good_s": (m["coverage_pct"] or 0) / 100 * h["window_s"]} for m in h["machines"]]
+                             "good_s": (m["coverage_pct"] or 0) / 100 * h["window_s"]} for m in h["machines"] if m["id"] in names]
         snap["band_mpa"] = h["pressure"]["band_mpa"]
         snap["band_samples"] = (h["pressure"]["coverage_pct"] or 0) / 100 * h["window_s"]
     return snap
@@ -514,7 +537,7 @@ _LORA: dict[str, float] | None = None
 
 
 def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
-    """测点超时（方案 v3 修订 §3.4）：候选 = status 'active' 的测点（长期断数不会退出告警），
+    """测点超时（方案 v3 修订 §3.4）：候选 = 在用设备（没被移出项目）上 status 'active' 的测点（长期断数不会退出告警），
     阈值 = max(60, 3 × expected_interval_s)；最新一条是 BAD_OPEN / BAD_OVER 的算「传感器断线」不算超时；
     LoRa 设备（推送型模板）超时报「LoRa 设备离线」；插座 power_on 最新有效值 = 0 报「插座断电」。"""
     global _LORA
@@ -530,7 +553,10 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device m ON m.id = p.measures_device_id "
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
-        "WHERE d.station_id = %s AND p.status = 'active' "
+        f"WHERE d.station_id = %s AND p.status = 'active' AND {IN_USE.format(d='d')} "
+        # 测点量的那台设备已移出（通道型模块上接着它的传感器）：这一路也不判。传感器断线告警的对象是被测设备，
+        # 不排除的话移出时刚关掉的告警下一轮又会开一条
+        f"AND (m.id IS NULL OR {IN_USE.format(d='m')}) "
         # 挂在从未上报过的网关（接入中）下的测点不算超时，同 alarm_snapshot 不报网关离线
         f"AND NOT EXISTS (SELECT 1 FROM gateway g WHERE g.id = d.gateway_id AND {NEVER_REPORTED_SQL}) "
         "ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
@@ -723,6 +749,9 @@ class Worker:
                 with self.pool.connection() as c, c.transaction():
                     if not self._locked(c, LOCK_ALARM):
                         return
+                    # 先拿这个站的互斥锁再取数（见 lock_alarm_eval）：拿到之后读到的设备状态，到这一轮写完之前不会被移出接口改掉
+                    c.execute("SELECT pg_advisory_xact_lock(%s, id::int) FROM station WHERE tenant_id = %s AND code = %s",
+                              (ALARM_STATION_LOCK, *st))
                     ctx = station_ctx(c, *st)
                     lt = self.last_true.setdefault(st, {})
                     open_rows = open_alarms(c, ctx)

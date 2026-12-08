@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, siteconf
+from . import authz, diag_task, listing, siteconf
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -579,6 +579,34 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
         return _dev_out(c, device_id)
 
 
+# 设备移出项目时，它名下还没恢复的告警一起关掉（决策记录 2026-12-08）：告警评估从此不再看这台设备（diag_task.IN_USE），
+# 不关的话这些告警要等评估线程按「条件不成立」恢复，时间线上看不出原因；冷站场景规则那类缺数时保持打开的还会一直挂着。
+# 关闭原因用现成的 other（不加迁移），原因写在备注里。
+REMOVED_NOTE = "设备已移出"
+
+
+def _close_alarms_on_remove(c, station_id: int, device_id: int) -> list[int]:
+    """把这台设备名下未恢复的告警置为「已恢复 + 已关闭」，返回告警 id。和 device.status = retired 在同一个事务里。
+    ended_at 和 closed_at 一条语句写：分两步的话提示级告警会先被触发器自动关成 auto_recovered，备注就写不上了。
+    recovered / closed 两条时间线事件由触发器记（closed 事件带原因和备注）。关闭人留空 = 系统关闭（页面显示「系统」），
+    是谁移出的设备记在操作日志 device_config.remove 里（closed_alarms = 关掉的告警 id）。
+    不走 alarm_lifecycle.close()：它要求告警已恢复。
+    只按 alarm.device_id 认（触发器按 subject 的设备位号填）；站级告警、网关告警（device_id 为空）不动，由评估线程照常处理。
+    「未登记设备」不关：它只看入库拒收记录、不看设备表，网关还在报这台设备的话关了下一轮又会新开一条（多发一次通知）；
+    网关停报后它自己恢复。"""
+    rows = c.execute(
+        "UPDATE alarm SET ended_at = now(), closed_at = now(), closed_by = NULL, close_reason = 'other', close_note = %s, updated_at = now() "
+        "WHERE station_id = %s AND device_id = %s AND ended_at IS NULL AND rule <> 'unregistered_device' RETURNING id",
+        (REMOVED_NOTE, station_id, device_id)).fetchall()
+    return sorted(r[0] for r in rows)
+
+
+def _drop_alarm_cache() -> None:
+    with A._cache_lock:   # 总览 / 场景页的告警块缓存 5 s（同 api_admin_alarms._drop_diag_cache）
+        for k in [k for k in A._cache if k.startswith("diag:")]:
+            del A._cache[k]
+
+
 @router.post("/api/admin/config-devices/{device_id}/remove", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="移出项目",
              responses=_errs((400, "confirm 不对，或客户设备没填原因"), (409, "YAML 管理")), openapi_extra=_doc(True))
 def config_device_remove(device_id: Annotated[int, Path(description="项目设备 id")], body: RemoveBody, request: Request):
@@ -587,9 +615,17 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
+        done: dict = {}
 
         def go():
             with c.transaction():
+                # 先拿这个站的「告警评估 / 设备移出」互斥锁，再锁设备行（_device 里的 FOR UPDATE）。顺序不能反：
+                # 评估线程是先拿站锁、之后新开告警时外键检查要这台设备行的共享锁；这里要是先锁设备行再等站锁，两边会互相等（死锁）。
+                # 拿到锁 = 正在跑的那一轮评估已经写完；本事务提交前这个站的评估不会开始下一轮，
+                # 所以评估不会按改状态之前取的数，给这台设备新开一条关不到的告警。
+                # 这一步还没判权限：只读出站 id 拿锁，不存在或看不到的设备由下面的 _device 照常报 404。
+                if (row := c.execute("SELECT station_id FROM device WHERE id = %s", (device_id,)).fetchone()):
+                    diag_task.lock_alarm_eval(c, row[0])
                 d = _device(c, sc, device_id)
                 if body.confirm != d["code"]:
                     raise ApiError(400, "confirm 要填这台设备的位号", "confirm_required")
@@ -604,8 +640,12 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
                     _asset_event(c, P, d["asset_id"], "remove" if to == "allocated" else "scrap", "installed", to, d["station_id"], device_id,
                                  d["agent_id"], {"device_code": d["code"], "reason": body.reason})
                 c.execute("UPDATE device SET status = 'retired', bus_id = NULL, asset_id = NULL WHERE id = %s", (device_id,))
-                audit(c, request, "device_config.remove", "device", device_id, {"asset_id": d["asset_id"], "reason": body.reason})
+                closed = done["closed"] = _close_alarms_on_remove(c, d["station_id"], device_id)
+                audit(c, request, "device_config.remove", "device", device_id,
+                      {"asset_id": d["asset_id"], "reason": body.reason, "closed_alarms": closed})
         _guard(go)
+        if done.get("closed"):
+            _drop_alarm_cache()
         return _dev_out(c, device_id)
 
 

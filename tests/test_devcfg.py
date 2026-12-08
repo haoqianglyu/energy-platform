@@ -314,8 +314,37 @@ class DevcfgDbTest(unittest.TestCase):
         self.assertEqual(r.json()["seq"], 2)
         r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": "x"})
         self.assertEqual(r.status_code, 400)
-        r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})
+        # 移出时这台设备名下未恢复的告警自动关闭（P1-06b）；同站另一台设备的告警不动。接口用的是 newco_api 账号，同时验证权限够用
+        open_alarm = lambda code: self.q(   # noqa: E731
+            "INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at) "
+            "VALUES (%s, %s, 'point_stale', %s, 'warning', '测试告警', now() - interval '1 hour') RETURNING id", self.tenant, self.sid, code)[0]
+        al1, al2 = open_alarm(f"m1-{self.tag}"), open_alarm(f"m2-{self.tag}")
+        self.assertEqual(self.q("SELECT device_id FROM alarm WHERE id = %s", al1)[0], did)
+        # 移出和这个站的告警评估互斥：另一个连接（扮演评估线程的一轮）拿着站锁时，真实的移出请求要等着——
+        # 等的时候它还没有锁设备行（先站锁、后设备行；反过来会和评估新开告警时的外键检查互相等，死锁），设备状态也还没改。
+        import threading
+
+        from newco import diag_task
+        got = {}
+        t = threading.Thread(target=lambda: got.update(r=self.req(
+            "platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})))
+        with self.su.transaction():
+            diag_task.lock_alarm_eval(self.su, self.sid)
+            t.start()
+            t.join(1.5)
+            self.assertTrue(t.is_alive(), "评估拿着站锁时移出应该等着")
+            self.assertEqual(self.su.execute("SELECT status FROM device WHERE id = %s FOR UPDATE NOWAIT", (did,)).fetchone()[0], "active")
+            self.assertEqual(self.su.execute("SELECT ended_at FROM alarm WHERE id = %s", (al1,)).fetchone()[0], None)
+        t.join(20)
+        self.assertFalse(t.is_alive(), "评估那一轮结束后移出应该完成")
+        r = got["r"]
         self.assertEqual((r.status_code, r.json()["status"]), (200, "retired"), r.text)
+        self.assertEqual(self.q("SELECT ended_at IS NOT NULL, closed_at IS NOT NULL, close_reason, close_note, closed_by FROM alarm WHERE id = %s", al1),
+                         (True, True, "other", "设备已移出", None))
+        self.assertEqual(self.q("SELECT ended_at, closed_at FROM alarm WHERE id = %s", al2), (None, None))
+        self.assertEqual(self.q("SELECT detail->'closed_alarms' FROM audit_log WHERE action = 'device_config.remove' AND target_id = %s "
+                                "ORDER BY id DESC LIMIT 1", str(did))[0], [al1])
+        self.su.execute("DELETE FROM alarm WHERE id = ANY(%s)", ([al1, al2],))
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a1)[0], "allocated")
         r = self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status=active&gateway_id={self.gid}")
         self.assertEqual(r.json()["total"], 1)
