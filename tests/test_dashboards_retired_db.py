@@ -109,8 +109,10 @@ class DashboardsRetiredDbTest(unittest.TestCase):
                            "VALUES (%s, %s, %s, %s, 'GOOD', 'GOOD')", (ts, self.tenant, self.pt[code], v))
         last = lambda: self.api._point_series(self.c, self.st, "site:p_total", 5, None)["data"][-1][1]   # noqa: E731
         self.assertAlmostEqual(last(), 30.0)
+        self.assertEqual(self.api._resolve_point(self.c, self.st, "site:p_total")["ids"], [self.pt[MAIN]])   # 历史曲线用的是同一块表
         self.retire(MAIN)
         self.assertAlmostEqual(last(), 22.5)
+        self.assertEqual(sorted(self.api._resolve_point(self.c, self.st, "site:p_total")["ids"]), sorted([self.pt[M1], self.pt[M2]]))
         self.restore()
         self.assertAlmostEqual(last(), 30.0)
 
