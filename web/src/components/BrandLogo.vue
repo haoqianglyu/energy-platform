@@ -1,7 +1,7 @@
 <script setup>
 // 品牌图形标（刻度云定稿 logo，2026-12-08：带刻度线的 K，深蓝 #082756 + 青绿 #41a99a）。
 // 浅色主题用 kedu-mark，深色主题（html[data-theme=dark]）用反白版 kedu-mark-rev（深蓝部分改白，青绿不变），纯 CSS 切换，跟随平台主题。
-// 两个 SVG 是从设计原件里取出的纯图形元素（3 个多边形 + 轮廓），各约 1 KB；图形放在正方形画板中间，四周留约 4%。
+// 两个 SVG 是从设计原件里取出的纯图形元素（3 个多边形 + 轮廓），各约 1 KB；K 本身宽 210、高 242，放在 262 见方的画板中间：上下各留约 4%，左右各留约 10%。
 import { brand } from '../brand.js'
 import mark from '../assets/brand/kedu-mark.svg'
 import markRev from '../assets/brand/kedu-mark-rev.svg'

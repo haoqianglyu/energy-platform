@@ -16,7 +16,7 @@ for (const f of ['src/assets/brand/kedu-mark.svg', 'src/assets/brand/kedu-mark-r
   test(`${f}：纯图形、小体积，没有位图 / 脚本 / 外链`, () => {
     const s = read(f)
     assert.ok(s.length < 2048, `${s.length} 字节`)
-    assert.doesNotMatch(s, /<image|<script|<foreignObject|href=|data:|<text|<use/i)
+    assert.doesNotMatch(s, /<image|<script|<foreignObject|href=|data:|<text|<use|url\(|@import|\son\w+=/i)
     assert.match(s, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="[\d. -]+">/)
     const [, , , w, h] = /viewBox="([\d.-]+) ([\d.-]+) ([\d.]+) ([\d.]+)"/.exec(s)
     assert.equal(w, h, '正方形画板（BrandLogo 按正方形摆）')
@@ -37,6 +37,11 @@ test('标签页图标跟随系统深浅色：深色下深蓝部分变白', () =>
   assert.ok(s.includes(`fill="${TEAL}"`))
 })
 
+test('标签页图标和页面上的 K 是同一个图形（只是深蓝改成跟随深浅色的 class）', () => {
+  const fav = read('public/favicon.svg').replace(/<style>.*?<\/style>/, '').replaceAll('class="k"', `fill="${BLUE}"`)
+  assert.equal(fav, read('src/assets/brand/kedu-mark.svg'))
+})
+
 test('源码里没有再引用旧标 v2-*', () => {
   const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]))
   for (const f of [...walk(join(root, 'src')), join(root, 'index.html'), join(root, 'admin.html')]) {
@@ -52,4 +57,12 @@ test('PNG 图标都在，尺寸对（favicon 32、apple-touch 180、192、512、
   assert.deepEqual(size('icon-192.png'), [192, 192])
   assert.deepEqual(size('icon-512.png'), [512, 512])
   assert.deepEqual(size('icon-maskable-512.png'), [512, 512])
+})
+
+test('对用户可见的英文名和 logo 一致：KE DU CLOUD（不再写 KEDU）', async () => {
+  const { brand } = await import('../src/brand.js')
+  assert.equal(brand.en, 'KE DU CLOUD')
+  assert.match(read('index.html'), /<meta name="description" content="刻度云 KE DU CLOUD：/)
+  assert.match(JSON.parse(read('public/manifest.webmanifest')).description, /^刻度云 KE DU CLOUD · /)
+  for (const f of ['index.html', 'admin.html', 'public/manifest.webmanifest']) assert.doesNotMatch(read(f), /KEDU(?!YUN)/, f)
 })
