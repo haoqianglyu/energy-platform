@@ -46,6 +46,7 @@ class SceneRefsPureTest(unittest.TestCase):
         self.assertIn("告警规则 equip_fault 的告警对象", devcfg._scene_refs(c, 5, "ch-1"))
         self.assertEqual(devcfg._scene_refs(c, 5, "zz-not-there"), [])
         self.assertEqual(devcfg._scene_refs(c, 5, "meter"), [])                    # 按整个位号比，不是前缀
+        self.assertEqual(devcfg._scene_refs(c, 5, "calc"), [])                     # 趋势图里的 calc:xxx 是派生量，不是位号叫 calc 的设备
         self.assertEqual(devcfg._scene_refs(_Cur("st-lab-01"), 2, "meter-main"), [])   # 空压站：没有场景配置
         # 「任一边」的另一半：库里写的是缺省模块、stations.yaml 说它是场景站（评估线程按后者）→ 仍然要查
         self.assertIn("角色 p_main（测点 meter-main:p_total）", devcfg._scene_refs(_Cur("st-chiller-01", scene_mod.DEFAULT_MODULE), 5, "meter-main"))

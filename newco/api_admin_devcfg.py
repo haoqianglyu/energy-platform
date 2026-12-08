@@ -412,8 +412,8 @@ def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code
                responses=_errs((409, "YAML 管理的网关，或还有设备挂着")), openapi_extra=_doc(True))
 def bus_delete(gateway_id: Annotated[str, Path(description="网关编号")], code: Annotated[str, Path(description="总线编码")],
                request: Request):
-    """还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空
-    ，所以不再用的总线可以清理。审计 device_config.bus_delete。"""
+    """还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空，
+    所以不再用的总线可以清理。审计 device_config.bus_delete。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
 
@@ -621,8 +621,10 @@ def _scene_refs(c, station_id: int, dev_code: str) -> list[str]:
     if not sc:
         return []
     of_dev = lambda ref: str(ref).split(":", 1)[0] == dev_code   # noqa: E731
+    # 趋势图里的 calc:xxx 是派生量不是设备：真有一台位号叫 calc 的设备也不该被它拦住
+    of_series = lambda x: not str(x).startswith("calc:") and of_dev(x)   # noqa: E731
     out = [f"角色 {role}（测点 {ref}）" for role, ref in sc["refs"].items() if of_dev(ref)]
-    out += [f"趋势图「{t.get('title', '')}」的曲线 {x}" for t in sc.get("trends") or [] for x in t.get("series") or [] if of_dev(x)]
+    out += [f"趋势图「{t.get('title', '')}」的曲线 {x}" for t in sc.get("trends") or [] for x in t.get("series") or [] if of_series(x)]
     out += sorted({f"告警规则 {r['rule']} 的告警对象" for r in sc.get("alarms") or [] if r.get("subject") and of_dev(r["subject"])})
     return out
 
