@@ -7,7 +7,7 @@
    3. 组件需要的重置只作用在 shadcn 组件（带 data-slot 属性）和 .ui-scope 容器内，见下方 @layer base。
    4. 主题变量一律 --ui-* 前缀（现有 themes.css 已占用 --muted / --accent 等名字），暂不接管 themes.css。
    5. 深色跟随现有开关：<html data-theme="dark">（theme.js 写入），dark: 变体也按它判断。
-   颜色起自设计稿 docs/design/shadcn/kd.css（success 绿 #2ca677，中性 zinc，圆角 0.625rem）；
+   颜色起自设计稿 docs/design/shadcn/kd.css（中性 zinc，圆角 0.625rem）；
    primary 已按品牌 VI 改：浅色 / 暖色 = 深蓝 #082756，深色 = 青绿 #41a99a，对应关系见 docs/brand.md。 */
 
 @layer legacy, theme, base, components, utilities;
