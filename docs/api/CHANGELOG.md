@@ -5,9 +5,9 @@
 
 ## 2026-12-08 · P1-03：日报 / 巡检文字里用项目名
 
-- `GET /api/sites/{site}/ai/latest`、`/ai/patrols`、`/ai/daily`（字段不变，没有响应模型，只改说明和文字内容）：巡检 / 日报里给人看的文字——`summary`、`error`、`markdown`（含标题行）、`findings[].title` / `cause` / `suggestion`、`timeline[].event`、`basis[].error` / `note`——出现本站站码时，返回前换成项目名（`station.name`）。旧记录是按站码写的，只在读的时候换，库里不改；项目名为空时不换。
-- 不换的：`site` 字段（仍是站码）、`findings[].key`、`evidence`、`kpis` 等结构化字段；文字里链接 / 路径 / 参数形式的站码（`/sites/st-…`、`site="st-…"`）；别的站的站码。
-- 新生成的巡检 / 日报在生成时就用项目名（任务说明写「站点：项目名」，Markdown 标题用项目名）。无迁移，无破坏性变更。
+- `GET /api/sites/{site}/ai/latest`、`/ai/patrols`、`/ai/daily`（字段不变，没有响应模型，只改说明和文字内容）：巡检 / 日报里给人看的文字——`summary`、`error`、`markdown`（含标题行）、`findings[].title` / `cause` / `suggestion`、`timeline[].event`、`basis[].label` / `range` / `error` / `note`——出现本站站码时，返回前换成项目名（`station.name`）。旧记录是按站码写的，只在读的时候换，库里不改；项目名为空时不换。
+- 不换的：`site` 字段（仍是站码）、`findings[].key`、`evidence`、`kpis`、`alarm_review` 等结构化字段（后三样由代码拼，本来就没有站码）；文字里给机器读的写法——链接 / 路径 / 参数值（`/sites/st-…`、`site="st-…"`、`site = st-…`、`--site st-…`）、被 ASCII 引号或反引号包住的站码（`"st-…"`、`'st-…'`）——宁可漏换，不多换；别的站的站码。
+- 新生成的巡检 / 日报在生成时就用项目名（任务说明写「站点名称：「项目名」」，Markdown 标题用项目名）。没有开关，部署即生效；无迁移，无破坏性变更。
 
 ## 2026-12-08 · 被场景配置引用的设备不许移出
 

@@ -76,7 +76,8 @@ class StoreDbTest(unittest.TestCase):
             st.station("st-lab-01")
 
     def test_station_name_from_db(self):
-        """钉：Store.station_name 读的是 station.name（本租户内），巡检用它当项目名；别的租户查不到。列名写错 / 没授权 → 红。"""
+        """钉：Store.station_name 读的是 station.name（本租户内），巡检用它当项目名；别的租户查不到。列名写错 → 红。
+        （这里连库用的是测试账号，不是 newco_agent，授权缺了这条不会红；授权在 99-agent.sql 里，本次没动。）"""
         from newco.agent.store import Store
         want = self.c.execute("SELECT name FROM station WHERE id = %s", (self.sid,)).fetchone()[0]
         self.assertTrue(want)
@@ -128,6 +129,18 @@ class AiReadSiteNameDbTest(unittest.TestCase):
         cls.su.execute(ins, (cls.tenant, cls.sid, cls.code, "patrol", t, t - timedelta(hours=1), t, "failed",
                              Jsonb({"site": cls.code, "kind": "patrol", "summary": f"巡检未完成（{cls.code} 模型超时）", "findings": []}),
                              f"{cls.code} 模型超时"))
+        # /ai/latest 用：两条「刚生成」的旧式巡检（created_at 比现在晚一点，保证是本站最新的；时段仍落在自己的清理范围里）。
+        # 先成功后失败 → latest = 失败那条，last_ok = 成功那条，today 里有成功那条的发现
+        now = datetime.now(timezone.utc)
+        for dt, hour, status, payload, error in (
+                (30, 11, "ok", {"site": cls.code, "kind": "patrol", "summary": f"{cls.code} 整体正常。", "findings": [
+                    {"key": "leak", "title": f"{cls.code} 夜间漏气", "level": "提示", "cause": f"{cls.code} 掉压", "suggestion": "s",
+                     "evidence": []}]}, None),
+                (60, 12, "failed", {"site": cls.code, "kind": "patrol", "summary": f"巡检未完成（{cls.code} 模型超时）",
+                                    "findings": []}, f"{cls.code} 模型超时")):
+            p0 = cls.DAY + timedelta(hours=hour)
+            cls.su.execute(ins, (cls.tenant, cls.sid, cls.code, "patrol", now + timedelta(seconds=dt), p0, p0 + timedelta(hours=1),
+                                 status, Jsonb(payload), error))
 
     @classmethod
     def clean(cls):
@@ -161,6 +174,20 @@ class AiReadSiteNameDbTest(unittest.TestCase):
         self.assertEqual(rep["timeline"][0]["event"], f"AI 巡检首次发现：{self.name} 夜间漏气（提示）")
         stored = self.su.execute("SELECT payload FROM agent_insight WHERE id = %s", (rep["id"],)).fetchone()[0]
         self.assertEqual(stored, self.old)
+
+    def test_latest_shows_project_name(self):
+        """钉：GET /ai/latest（总览页 AI 条读的接口）三处都替换——latest、last_ok、today 里的发现标题。
+        去掉 ai_latest 里 latest / last_ok 那行或 today 那行传给 _row 的 st → 红。"""
+        d = self.get(f"/api/sites/{self.code}/ai/latest")
+        self.assertEqual(d["site"], self.code)
+        lt, lo = d["latest"], d["last_ok"]
+        self.assertEqual((lt["status"], lt["summary"], lt["error"], lt["site"]),
+                         ("failed", f"巡检未完成（{self.name} 模型超时）", f"{self.name} 模型超时", self.code))
+        self.assertEqual((lo["status"], lo["summary"], lo["findings"][0]["title"], lo["findings"][0]["cause"]),
+                         ("ok", f"{self.name} 整体正常。", f"{self.name} 夜间漏气", f"{self.name} 掉压"))
+        if lo["created_at"][:10] == d["now"][:10]:   # 只有半夜最后一分钟跑才会不成立（那两条的生成时间比现在晚 30 / 60 秒）
+            mine = [f for f in d["today"]["findings"] if f["insight_id"] == lo["id"]]
+            self.assertEqual([f["title"] for f in mine], [f"{self.name} 夜间漏气"])
 
     def test_old_patrol_shows_project_name(self):
         """钉：GET /ai/patrols（按天和游标两种形状）读旧巡检时 summary / error 里的站码换成项目名。

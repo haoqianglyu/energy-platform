@@ -24,10 +24,21 @@ class ReplaceCodesTest(unittest.TestCase):
 
     def test_links_and_params_untouched(self):
         """钉：链接、路径、工具参数、JSON 片段里的站码不换。去掉上下文判断 → 链接和参数被换成中文，点不开 / 对不上账。"""
+        for s in (f'["{CODE}", "st-other"]', f"('{CODE}', 24)", f'get_alarms("{CODE}", hours=24)', f"get_alarms({CODE})",
+                  f'{{\\"site\\": \\"{CODE}\\"}}', f"python -m newco.agent patrol --site {CODE} --now", f"-s {CODE}",
+                  f"site = {CODE}", f"site: {CODE}", f"site:{CODE}", f"[日报]({CODE})", f'"site":        "{CODE}"',
+                  f"`{CODE}`", f"'{CODE}'", f'"{CODE}"', f'{CODE}"', f'"{CODE}, st-other"',
+                  f"--station-code-for-patrol   {CODE} --now"):
+            self.assertEqual(replace_codes(s, N), s, s)                  # 自审列的 8 类「给机器读的写法」，逐类一条
         for s in (f"见 https://example.invalid/sites/{CODE}/ai/daily", f"/history?station_id={CODE}&range=24h",
                   f'调用 get_alarms(site="{CODE}")', f"site='{CODE}'", f'{{"site": "{CODE}", "hours": 24}}', f'"site":"{CODE}"',
                   f"主题 newco/t-demo/{CODE}/gw-01/telemetry", f"{CODE}.example.invalid", f"{CODE}:8080", f"备份 {CODE}/2026"):
             self.assertEqual(replace_codes(s, N), s, s)
+        # 称呼站点的写法照常换：中文引号、中文冒号、中文后面的 ASCII 冒号、列表项、括号
+        for s, want in ((f"「{CODE}」正常", f"「{NAME}」正常"), (f"“{CODE}”正常", f"“{NAME}”正常"), (f"站点：{CODE}", f"站点：{NAME}"),
+                        (f"站点: {CODE}", f"站点: {NAME}"), (f"站点:{CODE}", f"站点:{NAME}"), (f"- {CODE} 正常", f"- {NAME} 正常"),
+                        (f"10:05 {CODE} 正常", f"10:05 {NAME} 正常"), (f"({CODE})", f"({NAME})")):
+            self.assertEqual(replace_codes(s, N), want, s)
         # 同一句里：链接文字换，链接地址不换
         self.assertEqual(replace_codes(f"[{CODE}](https://example.invalid/sites/{CODE})", N),
                          f"[{NAME}](https://example.invalid/sites/{CODE})")
@@ -45,6 +56,12 @@ class ReplaceCodesTest(unittest.TestCase):
             self.assertEqual(replace_codes(s, names), s, names)
         self.assertEqual(display_name(CODE, " \n"), CODE)
         self.assertEqual(display_name(CODE, " 滨江\n二号  空压站 "), "滨江 二号 空压站")   # 换行、连续空白压成一个空格
+
+    def test_name_capped_at_80_chars(self):
+        """钉：项目名最长取 80 字（它会进任务说明和标题）。去掉 [:NAME_MAX] → 红。"""
+        long = "甲" * 81
+        self.assertEqual(display_name(CODE, long), "甲" * 80)
+        self.assertEqual(replace_codes(f"{CODE} 正常", {CODE: long}), "甲" * 80 + " 正常")
 
     def test_special_chars_in_name(self):
         """钉：项目名原样填进去，不当正则 / 替换串解释。改成 re.sub(pattern, name, …) → 名字里的 \\1、\\g<0> 会报错或被吃掉。"""
@@ -72,11 +89,14 @@ class LocalizePayloadTest(unittest.TestCase):
            "findings": [{"key": "leak", "title": f"{CODE} 夜间漏气", "level": "待改进", "cause": f"{CODE} 保压段掉压",
                          "suggestion": f"查 {CODE} 的接头", "evidence": [{"label": "泄漏", "value": 0.316, "path": CODE}]}],
            "timeline": [{"time": "10:05", "event": f"AI 巡检首次发现：{CODE} 夜间漏气（待改进）", "kind": "patrol"}],
-           "basis": [{"tool": "get_history", "label": "补查 get_history", "ok": False, "error": f"补查只能查本站 {CODE}，拒绝 site='st-x'"}],
+           "basis": [{"tool": "get_history", "label": f"补查 {CODE}", "range": f"{CODE} – 现在", "ok": False,
+                      "note": f"{CODE} 共 3 条", "error": f"补查只能查本站 {CODE}，拒绝 site='{CODE}'"}],
+           "alarm_review": [{"rule": "网关离线", "title": "网关离线", "count": 1, "severity": "严重", "total_duration_s": 952}],
            "kpis": [{"key": "starts", "label": "启停次数", "value": 46, "unit": "次", "sub": CODE}]}
 
     def test_text_fields_replaced_structured_kept(self):
-        """钉：旧记录里给人看的文字字段全部换成项目名，结构化字段（site、evidence、kpis、key）不动，入参不被改（= 不回改库）。
+        """钉：旧记录里给人看的文字字段全部换成项目名（含依据行的 label / range / note / error），结构化字段
+        （site、evidence、kpis、alarm_review、key）不动，入参不被改（= 不回改库）。
         去掉任一字段的替换 → 对应断言红；把 site 也换掉 → 前端按站码定位会坏。"""
         src = copy.deepcopy(self.OLD)
         out = localize_payload(src, N)
@@ -89,7 +109,10 @@ class LocalizePayloadTest(unittest.TestCase):
         self.assertEqual((f["title"], f["cause"], f["suggestion"]), (f"{NAME} 夜间漏气", f"{NAME} 保压段掉压", f"查 {NAME} 的接头"))
         self.assertEqual(f["evidence"], self.OLD["findings"][0]["evidence"])
         self.assertEqual(out["timeline"][0]["event"], f"AI 巡检首次发现：{NAME} 夜间漏气（待改进）")
-        self.assertEqual(out["basis"][0]["error"], f"补查只能查本站 {NAME}，拒绝 site='st-x'")   # 参数值不换
+        b = out["basis"][0]
+        self.assertEqual(b["error"], f"补查只能查本站 {NAME}，拒绝 site='{CODE}'")   # 引号里的参数值不换
+        self.assertEqual((b["label"], b["range"], b["note"], b["tool"]), (f"补查 {NAME}", f"{NAME} – 现在", f"{NAME} 共 3 条", "get_history"))
+        self.assertEqual(out["alarm_review"], self.OLD["alarm_review"])
         self.assertEqual(out["kpis"], self.OLD["kpis"])
         self.assertIsNone(out["error"])
 

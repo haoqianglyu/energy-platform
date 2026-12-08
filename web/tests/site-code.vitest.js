@@ -9,6 +9,7 @@ const settle = async () => { for (let i = 0; i < 4; i++) { await flushPromises()
 const pop = () => document.querySelector('[data-testid=site-code-pop]')
 const btn = () => document.querySelector('[data-testid=site-code]')
 const ptr = async (type, pointerType) => { const e = new Event(type, { bubbles: type !== 'pointerenter' && type !== 'pointerleave' }); e.pointerType = pointerType; btn().dispatchEvent(e); await settle() }
+const esc = async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle() }
 const click = async (el = btn()) => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 })); await settle() }
 let w
 const setup = async (code = CODE) => { w = mount(SiteCode, { props: { code }, attachTo: document.body }); await settle() }
@@ -51,6 +52,46 @@ test('鼠标：悬停时点一下固定，再点一下收起', async () => {
   expect(pop().textContent).toContain(CODE)
   await ptr('pointerenter', 'mouse')
   await click()
+  expect(pop()).toBeNull()
+})
+
+// 钉：悬停弹出后按一下 Esc 就收，之后移开 / 再点也不会把它当成「已固定」。去掉 onEsc → 第一下 Esc 被当成固定，浮层不收。
+test('鼠标：悬停后按 Esc 一下就收', async () => {
+  await setup()
+  await ptr('pointerenter', 'mouse')
+  expect(pop().textContent).toContain(CODE)
+  await esc()
+  expect(pop()).toBeNull()
+  await ptr('pointerleave', 'mouse')
+  expect(pop()).toBeNull()
+  await ptr('pointerenter', 'mouse')   // 移开再移回来照常弹，没有卡在「固定」状态
+  expect(pop().textContent).toContain(CODE)
+  await ptr('pointerleave', 'mouse')
+  expect(pop()).toBeNull()
+})
+
+// 钉：键盘能用——它是原生 button（回车 / 空格由浏览器变成 click，这里直接发 click），开着时焦点留在按钮上，Esc 收起。
+// 把触发器换成不是 button 的元素、或去掉 open-auto-focus.prevent → 红。
+test('键盘：聚焦后回车 / 空格打开，Esc 关闭', async () => {
+  await setup()
+  expect(btn().tagName).toBe('BUTTON')
+  expect(btn().getAttribute('type')).toBe('button')
+  btn().focus()
+  await click()
+  expect(pop().textContent).toContain(CODE)
+  expect(document.activeElement).toBe(btn())
+  await esc()
+  expect(pop()).toBeNull()
+})
+
+// 钉：点别处收起（手机上唯一的收起办法之一）。把 Popover 换成不认外部点击的写法 → 红。
+test('触屏：点别处收起', async () => {
+  await setup()
+  const other = document.createElement('p'); other.textContent = '别处'; document.body.appendChild(other)
+  await click()
+  expect(pop().textContent).toContain(CODE)
+  await new Promise((r) => setTimeout(r, 20))   // 外部点击的监听是打开后下一拍才挂上的
+  other.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })); await settle()
   expect(pop()).toBeNull()
 })
 

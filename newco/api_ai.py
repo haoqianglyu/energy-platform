@@ -12,7 +12,7 @@ GET  /api/runs?station_id=&start=&end=[&machine=]   启停机运行段：1 s 原
 权限：{site} = 站 code 或 id，按 user_scopes 校验（同 ?station_id=，越权 403）；反馈要求能看到该站（viewer 也可以反馈）。
 结果由 compose 服务 agent 写 agent_insight（api 只读），反馈写 agent_feedback。
 站码：巡检 / 日报里给人看的文字（summary、error、markdown、findings 的 title / cause / suggestion、timeline 的 event、basis 的
-error / note）出现本站站码时，返回前换成项目名（newco/site_names.py；旧记录按站码写的，只在读时换，不回改库）；`site` 字段仍是站码。
+label / range / error / note）出现本站站码时，返回前换成项目名（newco/site_names.py；旧记录按站码写的，只在读时换，不回改库）；`site` 字段仍是站码。
 """
 from __future__ import annotations
 
@@ -272,8 +272,8 @@ def ai_reports(site: Annotated[str, Path(description="站 code 或 id")], reques
 @router.get("/api/sites/{site}/ai/daily", tags=[T.AI])
 def ai_daily(site: str, request: Request, date: str | None = Query(None, description="YYYY-MM-DD；缺省 = 最近一份")):
     """某天的日报（缺省 = 最近一份）+ 最近 30 份日报目录。日报文字（summary、markdown 含标题、发现的 title / cause / suggestion、
-    timeline 的 event、basis 的 error / note）里出现本站站码时换成项目名再返回：新日报生成时就用项目名，旧日报只在读的时候换，
-    库里不改；`site` 仍是站码，链接、参数里的站码不换。"""
+    timeline 的 event、basis 的 label / range / error / note）里出现本站站码时换成项目名再返回：新日报生成时就用项目名，
+    旧日报只在读的时候换，库里不改；`site` 仍是站码，链接、路径、参数、被 ASCII 引号或反引号包住的站码不换。"""
     st = _site(request, site)
     tz = ZoneInfo(st["tz"])
     with limited() as c:
