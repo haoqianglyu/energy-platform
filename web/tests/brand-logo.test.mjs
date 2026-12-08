@@ -31,9 +31,9 @@ test('颜色：正常版深蓝 + 青绿；反白版（深色底）整个 K 都�
   assert.equal(read('src/assets/brand/kedu-mark-rev.svg'), read('src/assets/brand/kedu-mark.svg').replaceAll(BLUE, TEAL))
 })
 
-test('标签页图标跟随系统深浅色：深色下深蓝部分变白', () => {
+test('标签页图标跟随系统深浅色：深色下深蓝部分变青绿（整个 K 青绿，和反白版一致）', () => {
   const s = read('public/favicon.svg')
-  assert.match(s, /\.k\{fill:#082756\}@media \(prefers-color-scheme:dark\)\{\.k\{fill:#fff\}\}/)
+  assert.match(s, /\.k\{fill:#082756\}@media \(prefers-color-scheme:dark\)\{\.k\{fill:#41a99a\}\}/)
   assert.ok(s.includes(`fill="${TEAL}"`))
 })
 
