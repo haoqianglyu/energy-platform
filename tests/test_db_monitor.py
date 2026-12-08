@@ -112,6 +112,30 @@ class DbMonitorTest(unittest.TestCase):
         self.assertAlmostEqual(rows[0][1], 45.0, delta=0.01)
         self.assertEqual((rows[0][2], rows[0][3]), (40.0, 50.0))
 
+    def test_history_aggregate_sum_multi_meter(self):
+        """全站总功率（多块电表）走聚合表：1m / 1h / 1d 三张都要能求和；缺一块表的格子不出数（P1-06 回归：
+        以前 n > 1 且 bucket > 0 时 UnboundLocalError，历史曲线查 2 小时以上就 500）。"""
+        from newco.api import _series_rows
+        t = T0 + timedelta(days=5)
+        a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
+        self.put(a, [(t + timedelta(seconds=10 * k), 50.0) for k in range(6 * 60 * 3)])   # 3 h
+        self.put(b, [(t + timedelta(seconds=10 * k), 20.0) for k in range(6 * 60 * 2)])   # 只有前 2 h，第 3 小时缺表
+        for v in ("telemetry_1m", "telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
+        pt = {"ids": [a, b], "unit": "kW"}
+        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 900)                    # 查 telemetry_1m
+        self.assertEqual(len(rows), 12)
+        self.assertEqual([round(r[1], 3) for r in rows[:8]], [70.0] * 8)
+        self.assertEqual([r[1] for r in rows[8:]], [None] * 4)                             # 缺表：不画成「总功率掉到 50」
+        self.assertEqual([r[4] for r in rows[:8]], [900.0] * 8)                            # 有效时长 = 两块表都有数的分钟数 × 60
+        self.assertEqual([r[4] for r in rows[8:]], [0.0] * 4)
+        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 3600)                   # 查 telemetry_1h
+        self.assertEqual([None if r[1] is None else round(r[1], 3) for r in rows], [70.0, 70.0, None])
+        # 1d：这一天里 b 表也有数（前 2 h），两块表的日均值相加。日格是整天的平均，不是「同时有数的时段」的平均
+        rows = _series_rows(self.c, pt, t, t + timedelta(days=1), 86400)                   # 查 telemetry_1d
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0][1], 70.0, delta=0.01)
+
     def test_history_long_range_from_1h_1d(self):
         """> 10 天查 telemetry_1h、> 180 天查 telemetry_1d（99i）；first_v / last_v 给电量计数器算 last − first。"""
         from newco.api import _series_rows

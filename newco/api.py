@@ -1260,8 +1260,10 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
             f"FROM {tbl} WHERE point_id = %(id)s AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY 1 ORDER BY 1",
             {"b": bucket, "id": pt["ids"][0], "t0": t0, "t1": t1}).fetchall()
         # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
-    # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
-    return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
+        # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
+        return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
+    # 多块电表求和（全站总功率）。上面那个 return 曾经少缩进一级，落在 if 外面：单表照常返回，多表走到它时 rows 还没赋值，
+    # 直接 UnboundLocalError（接口 500），下面这段永远走不到（P1-06）
     rows = c.execute(
         "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
         f"  FROM {tbl} WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
