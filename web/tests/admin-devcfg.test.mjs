@@ -53,3 +53,26 @@ test('配入只认本代理商已分配的', () => {
   const r = call('POST', '/admin/projects/21/config-devices', { ...base, code: 'n1', asset_id: mine.id })
   assert.ok([201, 422].includes(r.status), JSON.stringify(r.json))   // 型号点表协议不合 modbus 时当场 422
 })
+
+test('移出 → 移回：要重新选总线；没提交过版本就移回不用再下发，提交过才提示；地址被占 422', () => {
+  const d = call('GET', '/admin/projects/21/config-devices?status=active&gateway_id=gw-a').json.items[0]
+  const url = `/admin/config-devices/${d.id}/restore`
+  call('POST', '/admin/gateways/gw-a/configs', {})                       // 先把前面用例留下的草稿提交掉
+  assert.equal(call('POST', url, { bus: d.bus }).json.code, 'state_changed')   // 在用的不能移回
+  assert.equal(call('POST', `/admin/config-devices/${d.id}/remove`, { confirm: d.code }).json.bus, null)
+  assert.equal(call('POST', url, {}).status, 422)                        // 移出时总线清掉了，必须重新给
+  assert.equal(call('POST', url, { bus: 'no-such' }).status, 422)
+  assert.equal(call('POST', url, { bus: d.bus }, fixtureMe('tenant_admin')).status, 403)
+  const r = call('POST', url, { bus: d.bus }).json
+  assert.deepEqual([r.status, r.bus, r.conn, r.config_pending], ['active', d.bus, d.conn, false])
+  assert.equal(r.draft.cfg_version, r.latest.cfg_version)
+  // 移出后提交过新版本（网关已经不采它了）再移回 → 还要提交版本并下发
+  call('POST', `/admin/config-devices/${d.id}/remove`, { confirm: d.code })
+  assert.equal(call('POST', '/admin/gateways/gw-a/configs', {}).json.created, true)
+  const taker = call('GET', '/admin/projects/21/config-devices?status=active&gateway_id=gw-a').json.items.find((x) => x.bus === d.bus)
+  if (taker) assert.match(call('POST', url, { bus: d.bus, conn: taker.conn }).json.detail, new RegExp(taker.code))
+  assert.equal(call('POST', url, { bus: d.bus }).json.config_pending, true)
+  assert.equal(call('GET', '/admin/gateways/gw-yaml/device-config').status, 200)
+  const y = call('GET', '/admin/projects/11/config-devices?status=retired').json.items[0]
+  assert.equal(call('POST', `/admin/config-devices/${y.id}/restore`, { bus: 'rs485-a' }).json.code, 'yaml_managed')
+})
