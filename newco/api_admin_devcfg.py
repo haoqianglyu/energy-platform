@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, listing, siteconf
+from . import authz, diag_task, listing, siteconf
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -591,10 +591,12 @@ def _close_alarms_on_remove(c, station_id: int, device_id: int) -> list[int]:
     recovered / closed 两条时间线事件由触发器记（closed 事件带原因和备注）。关闭人留空 = 系统关闭（页面显示「系统」），
     是谁移出的设备记在操作日志 device_config.remove 里（closed_alarms = 关掉的告警 id）。
     不走 alarm_lifecycle.close()：它要求告警已恢复。
-    只按 alarm.device_id 认（触发器按 subject 的设备位号填）；站级告警、网关告警（device_id 为空）不动，由评估线程照常处理。"""
+    只按 alarm.device_id 认（触发器按 subject 的设备位号填）；站级告警、网关告警（device_id 为空）不动，由评估线程照常处理。
+    「未登记设备」不关：它只看入库拒收记录、不看设备表，网关还在报这台设备的话关了下一轮又会新开一条（多发一次通知）；
+    网关停报后它自己恢复。"""
     rows = c.execute(
         "UPDATE alarm SET ended_at = now(), closed_at = now(), closed_by = NULL, close_reason = 'other', close_note = %s, updated_at = now() "
-        "WHERE station_id = %s AND device_id = %s AND ended_at IS NULL RETURNING id",
+        "WHERE station_id = %s AND device_id = %s AND ended_at IS NULL AND rule <> 'unregistered_device' RETURNING id",
         (REMOVED_NOTE, station_id, device_id)).fetchall()
     return sorted(r[0] for r in rows)
 
@@ -630,6 +632,9 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
                     c.execute("UPDATE device_asset SET status = %s, station_id = NULL, device_id = NULL WHERE id = %s", (to, d["asset_id"]))
                     _asset_event(c, P, d["asset_id"], "remove" if to == "allocated" else "scrap", "installed", to, d["station_id"], device_id,
                                  d["agent_id"], {"device_code": d["code"], "reason": body.reason})
+                # 和这个站的告警评估互斥（等正在跑的那一轮写完；本事务提交前评估不会开始下一轮），
+                # 否则评估可能按改状态之前取的数，给这台设备新开一条关不到的告警
+                diag_task.lock_alarm_eval(c, d["station_id"])
                 c.execute("UPDATE device SET status = 'retired', bus_id = NULL, asset_id = NULL WHERE id = %s", (device_id,))
                 closed = done["closed"] = _close_alarms_on_remove(c, d["station_id"], device_id)
                 audit(c, request, "device_config.remove", "device", device_id,

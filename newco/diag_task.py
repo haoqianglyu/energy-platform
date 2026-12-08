@@ -187,6 +187,17 @@ NEVER_REPORTED_SQL = ("(g.created_at > now() - interval '30 days' "
 # 站清单（ACTIVE_STATIONS_SQL / ALARM_STATIONS_SQL）有意不加这个条件：设备全被移出的站还要继续评估，已开着的告警才能恢复。
 IN_USE = "{d}.status <> 'retired'"
 
+# 一个站的告警评估和「把设备移出项目」不能交错：评估一轮是先取数（哪些设备在用、哪些测点断数）、最后才写告警，
+# 中间如果移出事务提交了，这一轮还会按取数时的旧清单给刚移出的设备新开一条告警（移出时关告警的那一步关不到它）。
+# 两边都在自己的事务一开头拿这把按站的事务级咨询锁：评估一轮没写完，移出等着；移出没提交，这个站的评估等着。
+# 命名空间同 api_admin.GRANT_QUOTA_LOCK 的写法：(编号, station_id)。
+ALARM_STATION_LOCK = 7202
+
+
+def lock_alarm_eval(c, station_id: int) -> None:
+    """拿这个站的「告警评估 / 设备移出」互斥锁，事务结束自动放。调用方必须已经在事务里。"""
+    c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (ALARM_STATION_LOCK, station_id))
+
 
 # ---------------- 取数 ----------------
 def station_ctx(c, tenant: str, code: str) -> dict:
@@ -289,12 +300,16 @@ def refresh_hourly(c, ctx: dict, cfg: dict, now: datetime, since: datetime | Non
         h1 = h + timedelta(hours=1)
         for m in ctx["machines"]:
             a = machine_window(c, m, h, min(h1, now), cfg)
+            # 这台机现在没有功率测点（没配电表，或电表刚被移出项目）：算出来全是 0。已有的行不覆盖——
+            # 每轮都会重算「上一小时、当前小时」，覆盖的话电表移出前那一两个小时已经算好的电量会被抹成 0
+            conflict = ("DO NOTHING" if m["p_pid"] is None else
+                        "DO UPDATE SET good_s = EXCLUDED.good_s, "
+                        "  load_s = EXCLUDED.load_s, unload_s = EXCLUDED.unload_s, stop_s = EXCLUDED.stop_s, kwh = EXCLUDED.kwh, "
+                        "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()")
             c.execute(
                 "INSERT INTO diag_hourly (tenant_id, station_id, subject, hour, good_s, load_s, unload_s, stop_s, "
                 "  kwh, unload_kwh, cycles, computed_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s, now()) "
-                "ON CONFLICT (station_id, subject, hour) DO UPDATE SET good_s = EXCLUDED.good_s, "
-                "  load_s = EXCLUDED.load_s, unload_s = EXCLUDED.unload_s, stop_s = EXCLUDED.stop_s, kwh = EXCLUDED.kwh, "
-                "  unload_kwh = EXCLUDED.unload_kwh, cycles = EXCLUDED.cycles, computed_at = now()",
+                f"ON CONFLICT (station_id, subject, hour) {conflict}",
                 (ctx["tenant"], ctx["id"], m["code"], h, a.good_s, a.load_s, a.unload_s, a.stop_s,
                  a.kwh, a.unload_kwh, a.cycles))
         p = pressure_window(c, p_pid, h, min(h1, now), cfg.get("sample_s", 1))
@@ -734,6 +749,9 @@ class Worker:
                 with self.pool.connection() as c, c.transaction():
                     if not self._locked(c, LOCK_ALARM):
                         return
+                    # 先拿这个站的互斥锁再取数（见 lock_alarm_eval）：拿到之后读到的设备状态，到这一轮写完之前不会被移出接口改掉
+                    c.execute("SELECT pg_advisory_xact_lock(%s, id::int) FROM station WHERE tenant_id = %s AND code = %s",
+                              (ALARM_STATION_LOCK, *st))
                     ctx = station_ctx(c, *st)
                     lt = self.last_true.setdefault(st, {})
                     open_rows = open_alarms(c, ctx)

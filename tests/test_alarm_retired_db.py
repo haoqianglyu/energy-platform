@@ -83,7 +83,7 @@ class AlarmRetiredDbTest(unittest.TestCase):
             ctx = diag_task.station_ctx(self.c, self.tenant, STATION)
             opened = diag_task.open_alarms(self.c, ctx)
             active = diag.eval_alarms(diag_task.alarm_snapshot(self.c, ctx, RULES, None), RULES)
-            diag_task.apply_alarms(self.c, ctx, active, opened, state["last"], t, RULES, state["first"])
+            diag_task.apply_alarms(self.c, ctx, active, opened, state["last"], t, RULES, state["first"], merge_window_s=600)  # 同线上配置
 
     def alarms_of(self, code):
         return self.c.execute("SELECT id, ended_at IS NULL, close_note FROM alarm WHERE station_id = %s AND subject = %s ORDER BY id",
@@ -109,7 +109,28 @@ class AlarmRetiredDbTest(unittest.TestCase):
         self.run_round(state, 3000.0)
         a1 = self.alarms_of(A)
         self.assertEqual([(x[1], x[2]) for x in a1], [(False, devcfg.REMOVED_NOTE), (True, None)])
+        # 在合并窗口（10 分钟）内：被系统关掉的那条不重开，新的一条指向它
+        self.assertEqual(self.c.execute("SELECT prev_alarm_id FROM alarm WHERE id = %s", (a1[1][0],)).fetchone()[0], a0[0][0])
         self.assertEqual((self.alarms_of(B), self.alarms_of(M)), (b0, m0))
+
+    def test_remove_waits_for_running_evaluation(self):
+        """评估一轮和移出互斥：评估拿着这个站的锁时，移出那边拿不到（等着）；评估这一轮结束后才拿得到。
+        没有这把锁的话，移出可以插在评估取数和写告警之间，评估会按旧清单给刚移出的设备新开一条告警。"""
+        import psycopg
+
+        from newco import diag_task
+        other = psycopg.connect(DSN, autocommit=True)     # 扮演移出接口的那个连接
+        try:
+            other.execute("SET lock_timeout = '300ms'")
+            with self.c.transaction():                    # 评估一轮：事务开头拿锁（同 Worker.run_alarms 里的那条语句）
+                self.c.execute("SELECT pg_advisory_xact_lock(%s, id::int) FROM station WHERE tenant_id = %s AND code = %s",
+                               (diag_task.ALARM_STATION_LOCK, self.tenant, STATION))
+                with self.assertRaises(psycopg.errors.LockNotAvailable), other.transaction():
+                    diag_task.lock_alarm_eval(other, self.sid)
+            with other.transaction():                     # 评估那一轮结束了：拿得到
+                diag_task.lock_alarm_eval(other, self.sid)
+        finally:
+            other.close()
 
     def test_cycles_alarm_input_drops_removed_machine(self):
         """「加卸载频繁」用的是上一次诊断结果里的机器（最多旧一分钟）：已不在机器清单里的要筛掉，否则移出时刚关的告警下一轮又开。"""
@@ -184,6 +205,7 @@ class AlarmRetiredDbTest(unittest.TestCase):
         a_warn, a_dev = self.open_alarm(A)
         a_info, _ = self.open_alarm(A, "info", "plug_off")          # 提示级：恢复时触发器会自动关成 auto_recovered
         b_warn, _ = self.open_alarm(B)
+        a_unreg, _ = self.open_alarm(A, "warning", "unregistered_device")   # 只看拒收记录的规则：不关，网关停报后自己恢复
         site, site_dev = self.open_alarm("", "warning", "pressure_low")   # 站级告警，不属于任何设备
         self.assertEqual((a_dev, site_dev), (self.dev[A], None))
 
@@ -196,7 +218,7 @@ class AlarmRetiredDbTest(unittest.TestCase):
             (self.sid,)).fetchall()}
         for aid in (a_warn, a_info):   # 已恢复 + 已关闭，原因 other、备注「设备已移出」、关闭人为空（系统）；提示级也不是 auto_recovered
             self.assertEqual(rows[aid], (True, True, "other", devcfg.REMOVED_NOTE, None))
-        for aid in (b_warn, site):     # 别的设备的告警、站级告警原样开着
+        for aid in (b_warn, site, a_unreg):     # 别的设备的告警、站级告警、A 的「未登记设备」原样开着
             self.assertEqual(rows[aid], (False, False, None, None, None))
         events = self.c.execute("SELECT kind, detail FROM alarm_event WHERE alarm_id = %s AND kind IN ('recovered', 'closed') ORDER BY id",
                                 (a_warn,)).fetchall()

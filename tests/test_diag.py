@@ -56,6 +56,37 @@ class FormulaTest(unittest.TestCase):
         self.assertAlmostEqual(r["q_leak_m3min"], 6.2 * 340 / (340 + 1460))
         self.assertIsNone(diag.leak_no_demand(slots[2:], fad, 0.9))
 
+    def test_refresh_hourly_keeps_rows_of_machine_without_meter(self):
+        """机器没有功率测点（电表被移出项目）时，小时聚合算出来是 0：只补没有的行，不覆盖电表移出前已经算好的那一两个小时。"""
+        from datetime import datetime, timedelta, timezone
+        from unittest import mock
+
+        from newco import diag_task
+        now = datetime(2026, 12, 8, 10, 30, tzinfo=timezone.utc)
+        c = mock.MagicMock()
+        c.execute.return_value.fetchone.return_value = [now.replace(minute=0)]      # max(hour) = 10:00
+        ctx = {"id": 1, "tenant": "t", "points": {}, "by_key": {},
+               "machines": [{"code": "c1", "name": "1#", "rated": {}, "p_pid": None, "iv": 1}]}
+        cfg = {"assumptions": {"extrapolation_days": 14}, "state": {"load_ratio": 0.6, "stop_ratio": 0.05}}
+        self.assertEqual(diag_task.refresh_hourly(c, ctx, cfg, now), 2)             # 9 点、10 点两个小时
+        writes = [a.args for a in c.execute.call_args_list if "INSERT INTO diag_hourly" in a.args[0] and a.args[1][2] == "c1"]
+        self.assertEqual([w[1][3] for w in writes], [now.replace(minute=0) - timedelta(hours=1), now.replace(minute=0)])
+        for sql, _ in writes:
+            self.assertIn("DO NOTHING", sql)
+            self.assertNotIn("DO UPDATE", sql)
+        # 有功率测点的机器照旧覆盖重算
+        ctx["machines"][0]["p_pid"] = 7
+        c.reset_mock()
+
+        def run(sql, *_):
+            r = mock.MagicMock()
+            r.fetchone.return_value = [now.replace(minute=0)] if "max(hour)" in sql else [0] * 8
+            return r
+        c.execute.side_effect = run
+        diag_task.refresh_hourly(c, ctx, cfg, now)
+        writes = [a.args[0] for a in c.execute.call_args_list if "INSERT INTO diag_hourly" in a.args[0] and a.args[1][2] == "c1"]
+        self.assertTrue(writes and all("DO UPDATE" in s for s in writes))
+
     def test_leak_no_demand_machine_removed_after_slot_cached(self):
         """夜间槽按当时的机器清单缓存到第二天。机器被移出项目后产气量表里没有它：不能抛错（否则这个站的诊断整轮失败）。"""
         idle = diag.LeakSlot(start="x", window_s=600, coverage=1.0, load_s={"c1": 120.0, "c2": 0.0}, pavg=0.7)
