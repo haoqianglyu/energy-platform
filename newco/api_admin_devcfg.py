@@ -323,7 +323,8 @@ class RestoreBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"bus": "rs485-a", "reason": "误移出"}]})
     bus: Code | None = _F("总线编码。接网关的设备必填（移出时总线已清空，要重新指定）；没接网关的被测设备不能填", default=None)
     conn: dict[str, Any] | None = _F("地址参数（整体替换）。不填用移出前留着的；地址被别的设备占用时用它换地址", default=None)
-    asset_id: int | None = _F("只在原硬件已不可用时用：换一台已分配给本项目代理商的同型号硬件。客户自有设备不用填（自动新建台账记录）", default=None)
+    asset_id: int | None = _F("只在原硬件已不可用时用：换一台已分配给本项目代理商的同型号硬件。原硬件还能用时带了就 409（带原台账 id 也一样）；"
+                              "客户自有设备不能填（自动新建台账记录）", default=None)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（选填，记进操作日志和设备库履历）", default="")
 
 
@@ -743,7 +744,8 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
     原台账 = 这台设备最近一条 remove / scrap 履历（移出时写的；履历只追加）。台账行按 id 顺序一次锁住。
     - 原硬件仍「已分配」给项目当前的代理商 → 装回（已分配 → 已安装），履历 install。
     - 平台硬件已不可用（装到别处、收回、报修、报废，或项目换了代理商）→ 409；带 asset_id 可换一台已分配给本项目代理商的同型号硬件。
-      不同型号不行（要重钉点表，那是「原位更换」的事）；原硬件还能用时也不许换（先移回再走「原位更换」）。
+      不同型号不行（要重钉点表，那是「原位更换」的事）；原硬件还能用时带了 asset_id 一律 409（带的是原台账 id 也一样；
+      要换硬件先移回再走「原位更换」）。
       409 的提示对平台管理员写明原硬件的现状；调用方是代理商、原硬件已不在它名下时只说「已不在本代理商名下」，
       不说它现在的状态和归属（设备库接口对范围外的硬件一律 404，这里不能成为例外）。
     - 客户自有设备：原台账移出时已报废（终态，触发器不许再改）→ 新建一条客户台账，SN 用新的资产编码（原 SN 留在报废那条上）；
@@ -765,6 +767,8 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
 
     if asset_id is not None and o and o[4] == "customer":
         raise ApiError(409, "客户自有设备移回时自动新建台账记录，不能带 asset_id", "asset_unavailable")
+    if asset_id is not None and asset_id == orig_id and o_usable:      # 带的就是原台账 id：同样算「原硬件还能用却带了 asset_id」
+        raise ApiError(409, f"原硬件 {o[5]} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）", "asset_unavailable")
     if asset_id is not None and asset_id != orig_id:
         a = rows.get(asset_id)
         if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
@@ -811,7 +815,9 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
     移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。
     只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发
     （草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。
-    设备库履历 install / register（detail.restore = true），审计 device_config.restore。"""
+    设备库履历 install / register（detail.restore = true），审计 device_config.restore。
+    已知限制：移出后本站又配入了一台有同名测点的设备（比如换了新模块）时，旧设备移回后，站级按测点名取数的地方（告警 / 诊断的站级量）
+    会指回设备 id 更小的那台，也就是旧的；接口不拦也不提示（误移出再移回时指回原来那台正是想要的，接口分不出这两种情况），由界面的确认框提示。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
@@ -853,7 +859,8 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 aid, source, orig = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
                 c.execute("UPDATE device SET status = 'active', bus_id = %s, conn = %s, asset_id = %s WHERE id = %s",
                           (bus[0] if bus else None, Jsonb(conn), aid, device_id))
-                # 点表里的测点补齐、预期周期重算（点表版本在移出期间可能补过测点）
+                # 点表里的测点补齐、预期周期重算（同配入）。正常情况下是空操作：移出期间设备不能改、钉的点表版本内容不可变；
+                # 只有测点行被手工删过时会补回来（test_pinned_profile_version 钉了这一点）。
                 _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
                 audit(c, request, "device_config.restore", "device", device_id,
                       {"code": d["code"], "bus": body.bus, "conn": conn, "asset_id": aid, "asset_source": source,

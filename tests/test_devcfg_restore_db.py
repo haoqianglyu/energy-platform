@@ -55,14 +55,6 @@ class RestorePureTest(unittest.TestCase):
         self.assertIn("conflict", doc)
         self.assertIn("already_exists", doc)
 
-    def test_disabled_by_default(self):
-        from fastapi.testclient import TestClient
-        with mock.patch.dict(os.environ):
-            os.environ.pop("PROJECT_DEVICE_CONFIG", None)
-            r = TestClient(api.app).post("/api/admin/config-devices/1/restore", json={})
-        self.assertIn(r.status_code, (401, 404))
-
-
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class RestoreDbTest(unittest.TestCase):
     @classmethod
@@ -433,13 +425,16 @@ class RestoreDbTest(unittest.TestCase):
 
     # ================= 权限 / 越权 =================
     def test_permissions_same_as_remove(self):
-        """和移出同一套：开关关 404、未登录 401、客户侧五个账号（租户管理员 / 管理员 / 运维员 / 巡查员 / AI 巡检）403、
+        """和移出同一套：开关关（设成 0，或环境变量根本没设 = 缺省）404、未登录 401、客户侧五个账号（租户管理员 / 管理员 / 运维员 / 巡查员 / AI 巡检）403、
         别的代理商的设备对代理商管理员是 404（不泄露存在）、代理商拿别家代理商名下的硬件来换 → 404。全部不改库。
         钉的是 _scope（能力 devices 写 + 开关）和 _device 里的 _visible。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, aid = self.removed(gid, bus, 1)
         with mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "0"}):
+            self.rejected(lambda: self.restore(d, bus=bus), 404, "not_found")
+        with mock.patch.dict(os.environ):                                      # 缺省关：变量没设，带平台管理员会话也是 404
+            del os.environ["PROJECT_DEVICE_CONFIG"]
             self.rejected(lambda: self.restore(d, bus=bus), 404, "not_found")
         self.rejected(lambda: self.restore(d, None, bus=bus), 401, "not_authenticated")
         for who in ("demo-admin", "east", "demo-operator", "viewer", "ai-agent"):
@@ -586,8 +581,14 @@ class RestoreDbTest(unittest.TestCase):
             self.su.execute("DELETE FROM model_profile WHERE id = %s", (draft,))
         self.profiles.append(old)                                              # 设备还钉着它，等 clean() 删完设备再删
         self.su.execute("UPDATE model_profile SET status = 'retired' WHERE id = %s", (old,))
+        # 移出期间有测点行被手工删了：移回按点表补回来（钉的是移回里的 _precreate_points，正常情况下它是空操作）
+        npts = lambda: self.q("SELECT count(*) FROM point WHERE device_id = %s", d["id"])[0]   # noqa: E731
+        want = npts()
+        self.su.execute("DELETE FROM point WHERE id = (SELECT min(id) FROM point WHERE device_id = %s)", (d["id"],))
+        self.assertEqual(npts(), want - 1)
         r = self.restore(d, bus=bus)
         self.assertEqual((r.status_code, r.json().get("profile_id")), (200, old), r.text)
+        self.assertEqual(npts(), want)
 
     def test_original_hardware_unavailable(self):
         """原硬件已不可用：被收回入库、分给了别的代理商、报修、报废、装到了别的设备上 → 409 并说明现状；
@@ -598,6 +599,7 @@ class RestoreDbTest(unittest.TestCase):
         d, orig = self.removed(gid, bus, 1)
         spare = self.asset()
         self.rejected(lambda: self.restore(d, bus=bus, asset_id=spare), 409, "asset_unavailable", "仍可用")
+        self.rejected(lambda: self.restore(d, bus=bus, asset_id=orig), 409, "asset_unavailable", "仍可用")     # 带的是原台账 id 也一样
         move = lambda status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s", (status, agent, orig))   # noqa: E731
         move("in_stock", None)
         self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "在库")
@@ -669,16 +671,97 @@ class RestoreDbTest(unittest.TestCase):
         self.assertIn(gid, logs.output[0])
         self.rejected(lambda: self.restore(d, bus=bus), 409, "state_changed", "已在项目里")
 
+    def test_config_pending_when_draft_cannot_be_built(self):
+        """草稿拼不出配置包（draft.cfg_version = null）：移回照样成功，config_pending = true，草稿的问题清单和最新版本原样带回。
+        做法：把提交后读到的草稿结果换成「拼不出来」（最新版本用真的）。钉的是这种情况下的响应（验收标准），不是某一行：
+        只删判断里的 draft["cfg_version"] is None 这一项它不会红（None 和最新版本的哈希本来就不相等）；
+        把判断改成「草稿拼不出来就不提示」或者把 draft / latest 丢掉，它会红。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, aid = self.removed(gid, bus, 1)
+        v1 = self.req("platform-admin", "POST", f"/api/admin/gateways/{gid}/configs", json={"note": "首版"}).json()
+        real = devcfg._draft_latest
+        errs = ["设备 x1：总线 rs485-a 上地址重复"]
+        with mock.patch.object(devcfg, "_draft_latest", side_effect=lambda c, g: ({"ok": False, "errors": errs, "cfg_version": None}, real(c, g)[1])):
+            r = self.restore(d, bus=bus)
+        self.assertEqual(r.status_code, 200, r.text)
+        out = r.json()
+        self.assertEqual((out["status"], out["config_pending"], out["draft"], out["latest"]["seq"], out["latest"]["cfg_version"]),
+                         ("active", True, {"ok": False, "errors": errs, "cfg_version": None}, v1["seq"], v1["cfg_version"]))
+        self.assertEqual((self.dev(d["id"])[:3], self.asset_row(aid)[:3]), (("active", bus, aid), ("installed", self.sid, d["id"])))
+
     def test_deadlock_rolls_back(self):
-        """移回的事务被数据库判成死锁的牺牲者（这里让接台账那一步直接抛 DeadlockDetected）→ 409 conflict「请重试」，库不变；重试成功。
-        真实的死锁要两个请求各拿一把锁再互等，自审时用探针脚本实测过（配入 对 移回，配入一方被回滚）；这里只钉异常到 409 的转换和回滚。"""
+        """移回、配入、原位更换各自被判成死锁的牺牲者时（真实并发下谁被选中不由我们定，这里让事务最后一步——写审计——抛
+        DeadlockDetected，前面的设备行、台账、履历都已经写了）→ 409 conflict「请重试」，库不变；同一个请求重试成功。
+        钉的是三个接口都经过 _guard，而且写入全在那一个事务里。真实的死锁见 test_real_deadlock_assign_vs_restore。"""
         from psycopg import errors as pg_errors
         gid = self.gw()
         bus = self.bus(gid)
         d, _ = self.removed(gid, bus, 1)
-        with mock.patch.object(devcfg, "_restore_asset", side_effect=pg_errors.DeadlockDetected("deadlock detected")):
-            self.rejected(lambda: self.restore(d, bus=bus), 409, "conflict", "重试")
-        self.assertEqual(self.restore(d, bus=bus).status_code, 200)
+        live = self.assign(gid, bus, 2)
+        x, y = self.asset(), self.asset()
+        calls = {
+            "移回": lambda: self.restore(d, bus=bus),
+            "配入": lambda: self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices", json={
+                "code": f"r{self.tag}dl", "name": "死锁用例", "asset_id": x, "gateway_id": gid, "bus": bus, "conn": {"unit_id": 3}}),
+            "原位更换": lambda: self.req("platform-admin", "POST", f"/api/admin/config-devices/{live['id']}/replace", json={"asset_id": y}),
+        }
+        for name, call in calls.items():
+            with self.subTest(name):
+                with mock.patch.object(devcfg, "audit", side_effect=pg_errors.DeadlockDetected("deadlock detected")) as m:
+                    self.rejected(call, 409, "conflict", "重试")
+                self.assertEqual(m.call_count, 1)                              # 确实走到了最后一步才抛
+                self.assertIn(call().status_code, (200, 201))
+
+    def test_real_deadlock_assign_vs_restore(self):
+        """真的让 PostgreSQL 判一次死锁：设备移出后硬件回到「已分配」，一个人点移回、另一个人把这台硬件配成新设备（同一个网关）。
+        配入先锁台账行、后锁网关行；移回先锁网关行、后锁台账行。两个请求都要过 _profile 这一步：配入走到这里时已锁台账、还没锁网关，
+        移回走到这里时已锁网关、还没锁台账——在这里放一道两方栅栏，两边都到了再一起放行，必然互等，约 1 秒（deadlock_timeout）后
+        数据库回滚其中一个。谁被回滚不由我们定，所以断言：恰好一个 409 conflict、另一个成功；失败的那个按它是哪个接口核对没留下任何东西
+        （设备行、台账、履历、审计）；成功的那个三处一致；失败方原样重试得到正常的业务答复（硬件已被对方装上 → 409 asset_unavailable，
+        不是 conflict、不是 500），换一台硬件重试成功——连接池之后是好的。钉的是 _guard 接 DeadlockDetected 和事务边界。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, orig = self.removed(gid, bus, 1)
+        code, spare = f"r{uuid.uuid4().hex[:6]}", self.asset()
+        assign = lambda aid: self.req("platform-admin", "POST", f"/api/admin/projects/{self.sid}/config-devices", json={   # noqa: E731
+            "code": code, "name": "抢硬件的电表", "asset_id": aid, "gateway_id": gid, "bus": bus, "conn": {"unit_id": 2}})
+        counts = lambda: (self.q("SELECT count(*) FROM device_asset_event")[0],   # noqa: E731
+                          self.q("SELECT count(*) FROM audit_log WHERE action LIKE 'device_config.%%'")[0])
+        before, gate, real = counts(), threading.Barrier(2), devcfg._profile
+
+        def at_profile(*a, **kw):
+            gate.wait(10)                                                      # 对方 10 秒没到 → BrokenBarrierError，请求线程报错，用例红
+            return real(*a, **kw)
+
+        out, t0 = {}, time.monotonic()
+        ts = [threading.Thread(target=lambda k=k, f=f: out.__setitem__(k, f()))
+              for k, f in (("assign", lambda: assign(orig)), ("restore", lambda: self.restore(d, bus=bus)))]
+        with mock.patch.object(devcfg, "_profile", side_effect=at_profile):
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join(30)
+        self.assertFalse(any(t.is_alive() for t in ts), "数据库应该在 deadlock_timeout 后回滚其中一个，两个请求都结束")
+        self.assertEqual(sorted(out), ["assign", "restore"], "两个请求线程都应该拿到响应")
+        took = time.monotonic() - t0
+        a, r = out["assign"], out["restore"]
+        self.assertEqual(sorted((self.outcome(a)[1], self.outcome(r)[1]), key=str), [None, "conflict"], (a.text, r.text))
+        self.assertEqual(counts(), (before[0] + 1, before[1] + 1))            # 只有成功的那个写了一条履历、一条审计
+        new_dev = lambda: self.q("SELECT count(*) FROM device WHERE station_id = %s AND code = %s", self.sid, code)[0]   # noqa: E731
+        if r.status_code == 200:                                               # 配入被回滚：新设备行没有，硬件装回了原设备
+            self.assertEqual((a.status_code, "重试" in a.json()["detail"]), (409, True))
+            self.assertEqual((new_dev(), self.dev(d["id"])[:3], self.asset_row(orig)[:3], len(self.audits(d["id"]))),
+                             (0, ("active", bus, orig), ("installed", self.sid, d["id"]), 1))
+            self.rejected(lambda: assign(orig), 409, "asset_unavailable")
+            self.assertEqual(assign(spare).status_code, 201)
+        else:                                                                  # 移回被回滚：设备还是已移出，硬件装到了新设备上
+            self.assertEqual((a.status_code, r.status_code, "重试" in r.json()["detail"]), (201, 409, True))
+            self.assertEqual((new_dev(), self.dev(d["id"])[:3], self.asset_row(orig)[:3], self.audits(d["id"])),
+                             (1, ("retired", None, None), ("installed", self.sid, a.json()["id"]), []))
+            self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已安装")
+            self.assertEqual(self.restore(d, bus=bus, asset_id=spare).status_code, 200)
+        self.assertLess(took, 10, "死锁应该在 deadlock_timeout（1 秒）量级被判出来")
 
     def test_project_changed_agent(self):
         """项目换了代理商：原硬件还分配在原代理商名下 → 409。钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
@@ -691,7 +774,7 @@ class RestoreDbTest(unittest.TestCase):
 
     def test_meter_guards(self):
         """被测设备已有另一块在用电表 → 409；本站已有在用的总进线表时移回旧总表 → 409；把挡路的那块移出后可以移回。
-        被测设备自己已移出不拦。测试里直接写列造数据（这两列现在没有接口能写）。钉的是 _meter_conflict 的两条查询。"""
+        （守卫只看挡路的电表在不在用，不看被测设备自己的状态。）测试里直接写列造数据（这两列现在没有接口能写）。钉的是 _meter_conflict 的两条查询。"""
         sid = self.new_station(self.agent_a)
         mach = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, 'zz-c1', '测试空压机', 'compressor') "
                       "RETURNING id", self.tenant, sid)[0]
@@ -701,8 +784,7 @@ class RestoreDbTest(unittest.TestCase):
         self.su.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (mach, m2["id"]))     # 换上了新电表
         r = self.rejected(lambda: self.restore(m1), 409, "meter_conflict", m2["code"])
         self.assertIn("zz-c1", r.json()["detail"])
-        self.assertEqual(self.remove(m2).status_code, 200)
-        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (mach,))                    # 被测设备自己已移出：放行
+        self.assertEqual(self.remove(m2).status_code, 200)                                                # 挡路的电表移出后放行
         self.assertEqual(self.restore(m1).status_code, 200)
 
         main_old, main_new = self.assign(sid=sid), self.assign(sid=sid)
