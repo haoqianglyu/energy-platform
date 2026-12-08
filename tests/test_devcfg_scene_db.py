@@ -79,12 +79,26 @@ class RemoveSceneDbTest(unittest.TestCase):
                                   configure=lambda conn: conn.execute("SET ROLE newco_api"))
         cls._orig, api.pool = api.pool, cls.pool
         cls.sid, cls.assets, cls.token = None, [], auth.new_token()
+        cls.other_agent = cls.other_uid = None
+        cls.tokens = {}
         cls.addClassCleanup(cls._finish)
         q = lambda sql, *a: cls.su.execute(sql, a).fetchone()   # noqa: E731
         cls.q = staticmethod(q)
         cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
                        "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = 'platform-admin'", (auth.token_hash(cls.token),))
         cls.client = TestClient(api.app)
+        # 越权用的账号：别的代理商的管理员（自建，看不到这个测试站）；本站所在租户的巡查员、租户管理员（种子账号，没有设备写能力）
+        tag = uuid.uuid4().hex[:6]
+        cls.other_agent = q("INSERT INTO agent (code, name) VALUES (%s, %s) RETURNING id", f"zz-sc-{tag}", f"测试代理乙 {tag}")[0]
+        cls.other_uid = q("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, %s, '别的代理商管理员') RETURNING id",
+                          f"zz-sc-agadm-{tag}")[0]
+        cls.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)",
+                       (cls.other_uid, cls.other_agent))
+        uids = {"other-agent": cls.other_uid, **{login: q("SELECT id FROM users WHERE login = %s", login)[0] for login in ("viewer", "demo-admin")}}
+        for who, uid in uids.items():
+            cls.tokens[who] = auth.new_token()
+            cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (%s, %s, now() + interval '1 hour')",
+                           (auth.token_hash(cls.tokens[who]), uid))
         with cls.pool.connection() as c:
             registry.import_models(c, registry.load_templates())
         cls.mid = q("SELECT m.id FROM device_model m JOIN model_variant v ON v.model_id = m.id WHERE v.source_template = 'dtsu666'")[0]
@@ -101,7 +115,10 @@ class RemoveSceneDbTest(unittest.TestCase):
         try:
             cls.clean()
         finally:
-            cls.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (cls.auth.token_hash(cls.token),))
+            cls.su.execute("DELETE FROM auth_session WHERE token_hash = ANY(%s)",
+                           ([cls.auth.token_hash(t) for t in (cls.token, *cls.tokens.values())],))
+            cls.su.execute("DELETE FROM users WHERE id = %s", (cls.other_uid,))      # user_scopes 跟着级联删
+            cls.su.execute("DELETE FROM agent WHERE id = %s", (cls.other_agent,))
             if cls._flag is None:
                 os.environ.pop("PROJECT_DEVICE_CONFIG", None)
             else:
@@ -127,9 +144,10 @@ class RemoveSceneDbTest(unittest.TestCase):
         su.execute("DELETE FROM device WHERE station_id = %s", (sid,))
         su.execute("DELETE FROM station WHERE id = %s", (sid,))
 
-    def req(self, method, path, **kw):
+    def req(self, method, path, who=None, **kw):
+        """who 不给 = 平台管理员；其余见 setUpClass 里的 tokens。"""
         self.client.cookies.clear()
-        self.client.cookies.set(self.auth.COOKIE, self.token)
+        self.client.cookies.set(self.auth.COOKIE, self.tokens[who] if who else self.token)
         return self.client.request(method, path, **kw)
 
     def assign(self):
@@ -142,8 +160,8 @@ class RemoveSceneDbTest(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.text)
         return r.json()
 
-    def remove(self, d):
-        return self.req("POST", f"/api/admin/config-devices/{d['id']}/remove", json={"confirm": d["code"]})
+    def remove(self, d, who=None):
+        return self.req("POST", f"/api/admin/config-devices/{d['id']}/remove", who=who, json={"confirm": d["code"]})
 
     def snap(self):
         """被拒的请求不许动的东西：设备行、台账、履历、操作日志、告警。测试库是独占的，履历和操作日志直接看全表。"""
@@ -179,6 +197,21 @@ class RemoveSceneDbTest(unittest.TestCase):
             self.assertEqual(self.snap(), before, "被拒的请求不能改库")
             self.assertEqual(self.q("SELECT d.status, a.status, (SELECT ended_at FROM alarm WHERE id = %s) FROM device d "
                                     "JOIN device_asset a ON a.id = d.asset_id WHERE d.id = %s", al, used["id"]), ("active", "installed", None))
+            # 越权：场景引用检查排在可见范围校验（_device 里的 _visible）之后。看不到这个站的人（别的代理商的管理员）拿到的是
+            # 和「设备不存在」一样的 404，没有写能力的本站角色是 403；两种响应里都没有场景配置的内容，库不变。
+            # 钉的是顺序：把 _scene_refs 的调用挪到 _device(...) 之前，别的代理商的管理员就会拿到 409 和角色名 / 测点 / 趋势图标题 / 规则名。
+            leaks = (used["code"], "p_zz", "p_total", "测试趋势", "zz_fault", "场景")
+            for who, status, code in (("other-agent", 404, "not_found"), ("viewer", 403, None), ("demo-admin", 403, None)):
+                with self.subTest(who=who):
+                    r = self.remove(used, who)
+                    self.assertEqual(r.status_code, status, r.text)
+                    if code:
+                        self.assertEqual(r.json().get("code"), code)
+                    for part in leaks:
+                        self.assertNotIn(part, r.text)
+                    self.assertEqual(self.snap(), before, "被拒的请求不能改库")
+            missing = self.req("POST", "/api/admin/config-devices/1099511627776/remove", who="other-agent", json={"confirm": used["code"]})
+            self.assertEqual((missing.status_code, missing.json()), (404, self.remove(used, "other-agent").json()))   # 和不存在的设备分不出来
             r = self.req("POST", f"/api/admin/config-devices/{used['id']}/remove", json={"confirm": "x"})
             self.assertEqual(r.status_code, 400)                              # confirm 不对仍然先报 400（顺序没变）
             r = self.remove(free)
