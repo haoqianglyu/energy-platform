@@ -503,7 +503,9 @@ def _point_series(c, st, point_id: str, minutes: int, since: int | None) -> dict
     """单点曲线（含 site:* 虚拟点）；测点不存在返回 None。/api/points/{id}/series 和批量 /api/series 共用。"""
     if point_id in SITE_POINTS:
         key, unit = SITE_POINTS[point_id]
-        ids = _meter_points(c, st["id"], key)
+        # 全站总功率和历史曲线、实时页同一个口径（_site_power_rows）：有在用的总进线表就只用它，否则各表之和。
+        # 以前这里是「所有在用电表之和」，有总表的站（冷站：总表 + 主机分表）会把总表和分表加在一起，数偏大
+        ids = [r[0] for r in _site_power_rows(c, st["id"])] if key == "p_total" else _meter_points(c, st["id"], key)
     else:
         if point_id in SITE_ALIASES:
             pid = _site_points(c, st["id"]).get(SITE_ALIASES[point_id])
