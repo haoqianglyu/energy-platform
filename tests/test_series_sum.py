@@ -8,7 +8,8 @@ from datetime import datetime, timedelta, timezone
 
 from newco import api
 
-T1 = datetime(2026, 12, 1, 8, tzinfo=timezone.utc)
+# 取最近的整点：_series_rows 对 760 天以前的区间改查小时表，日期写死的话过两年这里的断言会变
+T1 = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(days=7)
 
 
 class FakeCursor:

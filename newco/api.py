@@ -1067,7 +1067,9 @@ def _realtime(st: dict) -> dict:
         devs = c.execute(
             "SELECT d.id, d.code, d.name, d.kind, d.device_type, d.model, d.rated, d.gateway_id, m.code, m.name, m.rated, m.kind "
             # 已移出项目的设备（device.status = retired，行和历史保留）不上实时页：不占设备卡片，也不计入摘要和总功率（P1-06）
-            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY d.id",
+            # 被计量的机器自己已移出时也不带出来（否则电表卡片还挂着它的运行状态，「运行台数」会比「共几台」多）
+            "FROM device d LEFT JOIN device m ON m.id = d.measures_device_id AND m.status <> 'retired' "
+            "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY d.id",
             (st["id"],)).fetchall()
         pts = c.execute(
             "SELECT p.device_id, p.key, p.name, p.unit, p.status, p.expected_interval_s, md.code, md.name, "
