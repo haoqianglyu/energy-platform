@@ -220,6 +220,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mobile-shots
-          path: web/tests/e2e/.shots
+          path: web/tests/e2e/shots-failed
           if-no-files-found: ignore
           retention-days: 7

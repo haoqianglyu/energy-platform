@@ -7,4 +7,4 @@ runtime/
 secrets/
 
 # 手机端检查失败时的截图（web/tests/e2e/mobile-overflow.e2e.mjs）
-web/tests/e2e/.shots/
+web/tests/e2e/shots-failed/

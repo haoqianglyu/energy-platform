@@ -39,7 +39,9 @@ test('清单项字段齐全：名字不重复；known / empty 必须写原因', 
 test('CI 里真的在跑这份清单（web-mobile 任务调用 npm run test:mobile）', () => {
   const ci = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8')
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.match(ci, /name: web-mobile/)
-  assert.match(ci, /npm run test:mobile/)
+  // 只认 web-mobile 任务里没被注释掉的那一步
+  const job = ci.slice(ci.indexOf('\n  web-mobile:'))
+  assert.match(job, /^ {4}name: web-mobile$/m)
+  assert.match(job, /^ {6}- run: npm run test:mobile$/m)
   assert.match(pkg.scripts['test:mobile'], /mobile-overflow\.e2e\.mjs/)
 })

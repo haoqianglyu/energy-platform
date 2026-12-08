@@ -10,6 +10,7 @@
 //   steps  （可选）量之前要做的操作：[{ click: 选择器 }, ...]，用来切到某个页签
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
+//   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -31,7 +32,8 @@ export const PAGES = [
   { app: 'board', path: '/alarms', name: '看板 告警' },
   { app: 'board', path: '/library', name: '看板 3D 图元库' },
   // —— 管理平台：菜单页 ——
-  { app: 'admin', path: '/login', name: '管理 登录', public: true },
+  // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
+  { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
   { app: 'admin', path: '/overview', name: '管理 运营概览' },
   { app: 'admin', path: '/agents', name: '管理 代理商' },
   { app: 'admin', path: '/projects', name: '管理 项目' },
