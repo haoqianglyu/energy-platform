@@ -110,7 +110,11 @@ def leak_no_demand(slots: list[LeakSlot], fad: dict[str, float], min_coverage: f
         loading = [k for k, v in s.load_s.items() if v > 0]
         if s.coverage < min_coverage or len(loading) > 1 or s.window_s <= 0:
             continue
-        q = sum(fad[k] * v for k, v in s.load_s.items()) / s.window_s
+        # 槽是按当时的机器清单缓存的（diag_task.SlotCache，跨到第二天）：机器被移出项目后 fad 里就没有它了。
+        # 它在这个槽里加载过 → 这个槽算不了，不用；没加载 → 不影响产气量，忽略它
+        if any(k not in fad for k in loading):
+            continue
+        q = sum(fad[k] * v for k, v in s.load_s.items() if k in fad) / s.window_s
         ok.append((q, s))
     if not ok:
         return None

@@ -181,6 +181,29 @@ class WorkerWiringTest(unittest.TestCase):
         self.assertIn(("point_stale", "m1"), w.first_true[st])
 
 
+    def test_station_lock_taken_before_reading_devices(self):
+        """评估一轮必须先拿「评估 / 设备移出」互斥锁再取数（P1-06b）：反过来的话，移出可以插在取数和写告警之间，
+        这一轮就会给刚移出的设备新开一条告警。"""
+        from newco import diag_task as DT
+        st = ("t", "st-demo-01")
+        w = DT.Worker(mock.MagicMock(), stations=[st])
+        c = w.pool.connection.return_value.__enter__.return_value
+        seen = []
+        c.execute.side_effect = lambda sql, *a: (seen.append(sql), mock.MagicMock())[1]
+        w.rule_source = mock.MagicMock()
+        w.rule_source.snapshot.return_value = (load_yaml("alarm-rules.yaml"), True)
+        with mock.patch.object(DT, "station_ctx", side_effect=lambda *a: (seen.append("station_ctx"),
+                                                                           {"id": 1, "tenant": "t", "code": "st-demo-01"})[1]), \
+                mock.patch.object(DT, "open_alarms", side_effect=lambda *a: (seen.append("open_alarms"), {})[1]), \
+                mock.patch.object(DT, "alarm_snapshot", return_value={}), \
+                mock.patch.object(DT.diag, "eval_alarms", return_value={}), \
+                mock.patch.object(DT, "apply_alarms", side_effect=lambda *a, **k: (seen.append("apply_alarms"), [])[1]):
+            w.run_alarms()
+        lock = next(i for i, x in enumerate(seen) if "pg_advisory_xact_lock(%s, id::int)" in x)
+        self.assertLess(lock, seen.index("station_ctx"))
+        self.assertLess(seen.index("station_ctx"), seen.index("apply_alarms"))
+
+
 class SourceTest(unittest.TestCase):
     def test_env_default_and_unknown(self):
         with mock.patch.dict(os.environ, {}, clear=False):
