@@ -314,8 +314,20 @@ class DevcfgDbTest(unittest.TestCase):
         self.assertEqual(r.json()["seq"], 2)
         r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": "x"})
         self.assertEqual(r.status_code, 400)
+        # 移出时这台设备名下未恢复的告警自动关闭（P1-06b）；同站另一台设备的告警不动。接口用的是 newco_api 账号，同时验证权限够用
+        open_alarm = lambda code: self.q(   # noqa: E731
+            "INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at) "
+            "VALUES (%s, %s, 'point_stale', %s, 'warning', '测试告警', now() - interval '1 hour') RETURNING id", self.tenant, self.sid, code)[0]
+        al1, al2 = open_alarm(f"m1-{self.tag}"), open_alarm(f"m2-{self.tag}")
+        self.assertEqual(self.q("SELECT device_id FROM alarm WHERE id = %s", al1)[0], did)
         r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{did}/remove", json={"confirm": f"m1-{self.tag}"})
         self.assertEqual((r.status_code, r.json()["status"]), (200, "retired"), r.text)
+        self.assertEqual(self.q("SELECT ended_at IS NOT NULL, closed_at IS NOT NULL, close_reason, close_note, closed_by FROM alarm WHERE id = %s", al1),
+                         (True, True, "other", "设备已移出", None))
+        self.assertEqual(self.q("SELECT ended_at, closed_at FROM alarm WHERE id = %s", al2), (None, None))
+        self.assertEqual(self.q("SELECT detail->'closed_alarms' FROM audit_log WHERE action = 'device_config.remove' AND target_id = %s "
+                                "ORDER BY id DESC LIMIT 1", str(did))[0], [al1])
+        self.su.execute("DELETE FROM alarm WHERE id = ANY(%s)", ([al1, al2],))
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", a1)[0], "allocated")
         r = self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices?status=active&gateway_id={self.gid}")
         self.assertEqual(r.json()["total"], 1)

@@ -182,6 +182,12 @@ NEVER_REPORTED_SQL = ("(g.created_at > now() - interval '30 days' "
                       "AND NOT EXISTS (SELECT 1 FROM ingest_batch b0 WHERE b0.gateway_id = g.id))")
 
 
+# 已移出项目的设备（device.status = retired，行、测点、历史都保留）不参与诊断和告警评估（P1-06b）：
+# 移出后网关停采，它的测点还是 active，不排除的话会一直报「测点无数据」。移回（status 改回 active）下一轮评估自动恢复。
+# 站清单（ACTIVE_STATIONS_SQL / ALARM_STATIONS_SQL）有意不加这个条件：设备全被移出的站还要继续评估，已开着的告警才能恢复。
+IN_USE = "{d}.status <> 'retired'"
+
+
 # ---------------- 取数 ----------------
 def station_ctx(c, tenant: str, code: str) -> dict:
     sid, tz = c.execute("SELECT id, timezone FROM station WHERE tenant_id = %s AND code = %s", (tenant, code)).fetchone()
@@ -189,15 +195,15 @@ def station_ctx(c, tenant: str, code: str) -> dict:
         "SELECT cpr.code, cpr.name, cpr.rated, "
         "  (SELECT p.id FROM point p WHERE p.device_id = m.id AND p.key = 'p_total'), "
         "  (SELECT p.expected_interval_s FROM point p WHERE p.device_id = m.id AND p.key = 'p_total') "
-        "FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' "
-        "WHERE cpr.station_id = %s AND cpr.kind = 'compressor' ORDER BY cpr.code", (sid,)).fetchall()
+        f"FROM device cpr LEFT JOIN device m ON m.measures_device_id = cpr.id AND m.kind = 'meter' AND {IN_USE.format(d='m')} "
+        f"WHERE cpr.station_id = %s AND cpr.kind = 'compressor' AND {IN_USE.format(d='cpr')} ORDER BY cpr.code", (sid,)).fetchall()
     pts = {f"{d}:{k}": pid for pid, d, k in c.execute(
-        "SELECT p.id, d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
+        f"SELECT p.id, d.code, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND {IN_USE.format(d='d')}",
         (sid,)).fetchall()}
     by_key: dict[str, int] = {}
     for pid, k in c.execute(
             "SELECT p.id, p.key FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s "
-            "AND d.kind IN ('ai_module', 'sensor') ORDER BY d.id, p.id", (sid,)).fetchall():
+            f"AND d.kind IN ('ai_module', 'sensor') AND {IN_USE.format(d='d')} ORDER BY d.id, p.id", (sid,)).fetchall():
         by_key.setdefault(k, pid)
     gws = [r[0] for r in c.execute("SELECT id FROM gateway WHERE station_id = %s", (sid,)).fetchall()]
     by_key.setdefault("p_atm_kpa", next((pid for (dk, pid) in pts.items() if dk.endswith(":p_atm_kpa")), None))
@@ -514,7 +520,7 @@ _LORA: dict[str, float] | None = None
 
 
 def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
-    """测点超时（方案 v3 修订 §3.4）：候选 = status 'active' 的测点（长期断数不会退出告警），
+    """测点超时（方案 v3 修订 §3.4）：候选 = 在用设备（没被移出项目）上 status 'active' 的测点（长期断数不会退出告警），
     阈值 = max(60, 3 × expected_interval_s)；最新一条是 BAD_OPEN / BAD_OVER 的算「传感器断线」不算超时；
     LoRa 设备（推送型模板）超时报「LoRa 设备离线」；插座 power_on 最新有效值 = 0 报「插座断电」。"""
     global _LORA
@@ -530,7 +536,10 @@ def stale_snapshot(c, ctx: dict, rules: dict, snap: dict) -> None:
         "FROM point p JOIN device d ON d.id = p.device_id LEFT JOIN device m ON m.id = p.measures_device_id "
         "LEFT JOIN LATERAL (SELECT time, quality, value FROM telemetry t WHERE t.point_id = p.id "
         "  AND t.time > now() - interval '10 minutes' ORDER BY time DESC LIMIT 1) l ON true "
-        "WHERE d.station_id = %s AND p.status = 'active' "
+        f"WHERE d.station_id = %s AND p.status = 'active' AND {IN_USE.format(d='d')} "
+        # 测点量的那台设备已移出（通道型模块上接着它的传感器）：这一路也不判。传感器断线告警的对象是被测设备，
+        # 不排除的话移出时刚关掉的告警下一轮又会开一条
+        f"AND (m.id IS NULL OR {IN_USE.format(d='m')}) "
         # 挂在从未上报过的网关（接入中）下的测点不算超时，同 alarm_snapshot 不报网关离线
         f"AND NOT EXISTS (SELECT 1 FROM gateway g WHERE g.id = d.gateway_id AND {NEVER_REPORTED_SQL}) "
         "ORDER BY d.code, p.key", (ctx["id"],)).fetchall()
