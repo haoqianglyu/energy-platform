@@ -3,11 +3,11 @@
 GET    /api/admin/gateways/{id}/device-config           网关的配置草稿：总线、草稿校验结果、最新版本
 POST   /api/admin/gateways/{id}/buses                   加总线
 PATCH  /api/admin/gateways/{id}/buses/{code}            改总线参数
-DELETE /api/admin/gateways/{id}/buses/{code}            删总线（还有设备挂着 → 409）
+DELETE /api/admin/gateways/{id}/buses/{code}            删总线（还有设备挂着 → 409；已移出的设备移出时已摘下总线，挡不住）
 GET    /api/admin/projects/{id}/config-devices          项目设备（页码分页）
 POST   /api/admin/projects/{id}/config-devices          配入（设备库已分配的设备；或一步登记客户设备）
 PATCH  /api/admin/config-devices/{id}                   改名称 / 总线 / 地址 / 覆盖 / 点表版本
-POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired）
+POST   /api/admin/config-devices/{id}/remove            移出项目（行保留、status = retired；被本站场景配置引用的 → 409）
 POST   /api/admin/config-devices/{id}/replace           原位更换（行不变、曲线连续）
 GET    /api/admin/gateways/{id}/configs                 配置版本（页码分页）
 GET    /api/admin/gateways/{id}/configs/{seq}           版本详情（配置包全文，前端做两版差异）
@@ -412,7 +412,8 @@ def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code
                responses=_errs((409, "YAML 管理的网关，或还有设备挂着")), openapi_extra=_doc(True))
 def bus_delete(gateway_id: Annotated[str, Path(description="网关编号")], code: Annotated[str, Path(description="总线编码")],
                request: Request):
-    """还有设备（含已移出的）引用这条总线 → 409。审计 device_config.bus_delete。"""
+    """还有设备行引用这条总线（device.bus_id，不分状态）→ 409。经「移出项目」移出的设备挡不住：移出时 bus_id 已清空
+    （移回要重新选总线），所以不再用的总线可以清理。审计 device_config.bus_delete。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
 
@@ -607,11 +608,32 @@ def _drop_alarm_cache() -> None:
             del A._cache[k]
 
 
+def _scene_refs(c, station_id: int, dev_code: str) -> list[str]:
+    """本站场景配置（config/scenes/{站码}.yaml）里引用这台设备或它的测点的地方；没有场景配置的站 → []。
+    场景公式、场景告警按「位号:测点键」取数，不看设备状态：被引用的设备移出后，派生量会一直用它的旧数 / 缺数，
+    场景告警还会给这台已移出的设备新开告警（移出时关不到）。所以被引用的不许移出，先改场景配置。
+    算不算场景站：看板按 station.module（库里有值用库，没有按 stations.yaml），评估线程只按 stations.yaml；两边任一边会用场景配置就查。"""
+    scene = A.scene_mod
+    code, db_module = c.execute("SELECT code, module FROM station WHERE id = %s", (station_id,)).fetchone()
+    if {db_module or scene.module_of(code), scene.module_of(code)} == {scene.DEFAULT_MODULE}:
+        return []
+    sc = scene.load_scene(code)
+    if not sc:
+        return []
+    of_dev = lambda ref: str(ref).split(":", 1)[0] == dev_code   # noqa: E731
+    out = [f"角色 {role}（测点 {ref}）" for role, ref in sc["refs"].items() if of_dev(ref)]
+    out += [f"趋势图「{t.get('title', '')}」的曲线 {x}" for t in sc.get("trends") or [] for x in t.get("series") or [] if of_dev(x)]
+    out += sorted({f"告警规则 {r['rule']} 的告警对象" for r in sc.get("alarms") or [] if r.get("subject") == dev_code})
+    return out
+
+
 @router.post("/api/admin/config-devices/{device_id}/remove", tags=[T.DEVICES], response_model=DeviceCfgOut, summary="移出项目",
-             responses=_errs((400, "confirm 不对，或客户设备没填原因"), (409, "YAML 管理")), openapi_extra=_doc(True))
+             responses=_errs((400, "confirm 不对，或客户设备没填原因"), (409, "YAML 管理，或设备 / 它的测点被本站场景配置引用")),
+             openapi_extra=_doc(True))
 def config_device_remove(device_id: Annotated[int, Path(description="项目设备 id")], body: RemoveBody, request: Request):
     """device.status = retired（行、测点、历史保留）；平台硬件回到「已分配」，客户设备移出即报废（§3.3，不能挪到别的项目）。
-    设备库履历 remove / scrap，审计 device_config.remove。"""
+    设备（或它的测点）被本站场景配置引用（公式角色、趋势图曲线、场景告警对象）→ 409 scene_referenced，detail 写明是哪几处；
+    没有场景配置的站不受影响。设备库履历 remove / scrap，审计 device_config.remove。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         P = authz.principal(c, request)
@@ -629,6 +651,10 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
                 d = _device(c, sc, device_id)
                 if body.confirm != d["code"]:
                     raise ApiError(400, "confirm 要填这台设备的位号", "confirm_required")
+                if (refs := _scene_refs(c, d["station_id"], d["code"])):
+                    more = f" 等 {len(refs)} 处" if len(refs) > 5 else ""
+                    raise ApiError(409, f"设备 {d['code']} 被本站场景配置引用，不能移出：{'；'.join(refs[:5])}{more}。先改场景配置去掉引用",
+                                   "scene_referenced")
                 if d["gateway_id"]:
                     _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
                 if d["asset_id"]:
