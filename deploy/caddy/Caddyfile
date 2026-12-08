@@ -1,5 +1,5 @@
 # 域名 / 服务器 IP 由 caddy 容器环境变量 SITE_DOMAIN / SERVER_IP 给（服务器 .env，deploy.sh 按目标机写入）：
-#   杭州（主）iot.cosyhome.com.cn + data.keduyun.cn / 47.114.96.183（ECS keduyun-prod，阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
+#   杭州（主）iot.cosyhome.com.cn + data.keduyun.cn + data.keducloud.com.cn / 47.114.96.183（ECS keduyun-prod，阿里云解析）；香港（备用）iot.haoqianglyu.com / 47.82.96.199（Cloudflare 仅 DNS）
 # Caddy 自动签发 Let's Encrypt 证书（HTTP-01 / TLS-ALPN-01，证书在 caddydata 卷）。
 #   /api/*        → api
 #   /v1/*         → llm-relay（大模型中转，网关令牌鉴权；不压缩、不缓冲，SSE 流式逐事件下发；请求体 ≤ 256 KB）
@@ -12,7 +12,8 @@
 # 两套域名并行（2026-12-04 起）：老域名 SITE_DOMAIN / ADMIN_DOMAIN（iot / controliot.cosyhome.com.cn）照常可用，
 #   新域名 SITE_DOMAIN_ALT / ADMIN_DOMAIN_ALT（data / control.keduyun.cn）是同一套后端；互跳只在同一套域名之间
 #   （data ↔ control、iot ↔ controliot），不会从新域名跳回老域名。站点内容写在下面两个 snippet 里，{args[0]} = 对端域名。
-#   ALT 没配置（hk 等）时用 *.localhost 占位，和 ADMIN_DOMAIN 的占位做法一样。
+#   第三套（2026-12-08 起）SITE_DOMAIN_ALT2 / ADMIN_DOMAIN_ALT2（data / control.keducloud.com.cn），做法相同，三套并行、互不跳转。
+#   ALT / ALT2 没配置（hk 等）时用 *.localhost 占位，和 ADMIN_DOMAIN 的占位做法一样。
 (dashboard) {
 	# 动态响应（/api）现压兜底；静态文件优先发构建时预压好的 .br / .gz（见 file_server precompressed）
 	# /v1/*（大模型中转）不压缩：压缩缓冲会让 SSE「卡住再一次吐出」
@@ -123,6 +124,14 @@
 
 {$ADMIN_DOMAIN_ALT:control.localhost} {
 	import admin {$SITE_DOMAIN_ALT:data.localhost}
+}
+
+{$SITE_DOMAIN_ALT2:data2.localhost} {
+	import dashboard {$ADMIN_DOMAIN_ALT2:control2.localhost}
+}
+
+{$ADMIN_DOMAIN_ALT2:control2.localhost} {
+	import admin {$SITE_DOMAIN_ALT2:data2.localhost}
 }
 
 http://{$SERVER_IP} {

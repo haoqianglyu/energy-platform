@@ -69,7 +69,7 @@ class TestWriteOrigin(unittest.TestCase):
         # 第二套域名（data / control.keduyun.cn，PR #75）：api 的 SITE_DOMAIN / ADMIN_DOMAIN 仍是老域名，
         # 新域名下的写请求是同源（Caddy 透传 Host），不改 api 环境变量也放行；跨套（新 → 老）仍拒
         allowed = auth.allowed_origins({"SITE_DOMAIN": "iot.cosyhome.com.cn", "ADMIN_DOMAIN": "controliot.cosyhome.com.cn"})
-        for host in ("data.keduyun.cn", "control.keduyun.cn"):
+        for host in ("data.keduyun.cn", "control.keduyun.cn", "data.keducloud.com.cn", "control.keducloud.com.cn"):
             h = {"content-type": "application/json", "content-length": "2", "host": host, "origin": f"https://{host}"}
             self.assertIsNone(auth.write_request_problem("POST", "/api/auth/login", h, allowed), host)
         cross = {"content-type": "application/json", "content-length": "2", "host": "controliot.cosyhome.com.cn",

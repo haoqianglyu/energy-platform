@@ -29,10 +29,11 @@ TARGET=${1:-${TARGET:-prod}}
 case "$TARGET" in
   prod) D_HOST=keduyun-prod; D_DOMAIN=iot.cosyhome.com.cn; D_IP=47.114.96.183; D_ADMIN=controliot.cosyhome.com.cn
       D_SITE_ALT=data.keduyun.cn; D_ADMIN_ALT=control.keduyun.cn   # 第二套域名（12-04 备案通过），和老域名并行
+      D_SITE_ALT2=data.keducloud.com.cn; D_ADMIN_ALT2=control.keducloud.com.cn   # 第三套域名（12-08），三套并行
       D_MIRRORS='PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ NPM_REGISTRY=https://registry.npmmirror.com/ CADDY_DOCKERFILE=deploy/caddy/Dockerfile.prebuilt'
       PREBUILT_WEB=1 ;;   # 国内机拉不到 node 镜像：前端在开发机 build，web/dist 随 rsync 上传
   cn) echo "目标 cn（旧杭州轻量 newco-cn，121.196.41.234）已退役：写入服务已停、只留作回退，不再部署。部署到新机：sh scripts/deploy.sh（= prod）" >&2; exit 2 ;;
-  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_SITE_ALT=data.localhost; D_ADMIN_ALT=control.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
+  hk) D_HOST=newco-hk; D_DOMAIN=iot.haoqianglyu.com; D_IP=47.82.96.199; D_ADMIN=admin.localhost; D_SITE_ALT=data.localhost; D_ADMIN_ALT=control.localhost; D_SITE_ALT2=data2.localhost; D_ADMIN_ALT2=control2.localhost; D_MIRRORS='CADDY_DOCKERFILE=deploy/caddy/Dockerfile'; PREBUILT_WEB=0 ;;
   *) echo "未知目标 ${TARGET}（prod | hk）" >&2; exit 2 ;;
 esac
 HOST=${HOST:-$D_HOST}
@@ -43,6 +44,8 @@ ADMIN_DOMAIN=${ADMIN_DOMAIN:-$D_ADMIN}
 # 第二套域名（Caddy 第三、四个站点；同一套后端，互跳只在同一套域名之间）。hk 没有，用 *.localhost 占位
 SITE_DOMAIN_ALT=${SITE_DOMAIN_ALT:-$D_SITE_ALT}
 ADMIN_DOMAIN_ALT=${ADMIN_DOMAIN_ALT:-$D_ADMIN_ALT}
+SITE_DOMAIN_ALT2=${SITE_DOMAIN_ALT2:-$D_SITE_ALT2}
+ADMIN_DOMAIN_ALT2=${ADMIN_DOMAIN_ALT2:-$D_ADMIN_ALT2}
 # 按主机也拦一次：HOST= 覆盖成旧机（别名 / IP / user@ / 带前导零的 IP / ~/.ssh/config 里指向旧 IP 的别名）同样拒绝
 # （自审建议 1、Opus 第 1 轮建议 2）。ssh -G 只读本地配置、不连网络
 ip4norm() { awk -F. 'NF == 4 && $0 ~ /^[0-9.]+$/ { printf "%d.%d.%d.%d\n", $1, $2, $3, $4; next } { print }'; }
@@ -55,7 +58,7 @@ for h in "$H_NAME" "$H_RESOLVED"; do
   esac
 done
 if [ "${DEPLOY_PRINT_TARGET:-0}" = 1 ]; then
-  echo "TARGET=$TARGET HOST=$HOST SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT PREBUILT_WEB=$PREBUILT_WEB"
+  echo "TARGET=$TARGET HOST=$HOST SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT SITE_DOMAIN_ALT2=$SITE_DOMAIN_ALT2 ADMIN_DOMAIN_ALT2=$ADMIN_DOMAIN_ALT2 PREBUILT_WEB=$PREBUILT_WEB"
   echo "MIRRORS=$D_MIRRORS"
   echo "（DEPLOY_PRINT_TARGET=1：只打印目标，未部署）" >&2
   exit 0
@@ -102,7 +105,7 @@ SERVICES=${SERVICES:-mosquitto ingest api agent caddy}
 case " $SERVICES " in *[!a-z0-9\ -]*) echo "SERVICES 只能是服务名" >&2; exit 2 ;; esac
 # 这些值会拼进远端 shell 命令：只允许安全字符（Codex 审查 2）
 case "$RESTART_SIM" in 0|1) ;; *) echo "RESTART_SIM 只能是 0 或 1" >&2; exit 2 ;; esac
-for v in "$SITE_DOMAIN" "$SERVER_IP" "$ADMIN_DOMAIN" "$SITE_DOMAIN_ALT" "$ADMIN_DOMAIN_ALT"; do
+for v in "$SITE_DOMAIN" "$SERVER_IP" "$ADMIN_DOMAIN" "$SITE_DOMAIN_ALT" "$ADMIN_DOMAIN_ALT" "$SITE_DOMAIN_ALT2" "$ADMIN_DOMAIN_ALT2"; do
   case "$v" in ''|*[!A-Za-z0-9.:-]*) echo "域名 / IP 含非法字符：$v" >&2; exit 2 ;; esac
 done
 echo "部署目标：${TARGET} → ${HOST}（https://${SITE_DOMAIN}，${SERVER_IP}） · ${DEPLOY_BRANCH}@${DEPLOY_SHA}"
@@ -114,7 +117,7 @@ else
 fi
 # shellcheck disable=SC2086
 rsync -az --delete --exclude .git --exclude .env --exclude /secrets --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED ./ "$HOST":/opt/newco/
-ssh "$HOST" "DEPLOY_SHA=$DEPLOY_SHA DEPLOY_BRANCH='$DEPLOY_BRANCH' DEPLOY_TARGET=$TARGET DEPLOY_NOTE=$DEPLOY_NOTE RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT $D_MIRRORS' sh -s" <<'REMOTE'
+ssh "$HOST" "DEPLOY_SHA=$DEPLOY_SHA DEPLOY_BRANCH='$DEPLOY_BRANCH' DEPLOY_TARGET=$TARGET DEPLOY_NOTE=$DEPLOY_NOTE RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT SITE_DOMAIN_ALT2=$SITE_DOMAIN_ALT2 ADMIN_DOMAIN_ALT2=$ADMIN_DOMAIN_ALT2 $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco
 sh scripts/init-secrets.sh
