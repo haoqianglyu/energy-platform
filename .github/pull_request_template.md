@@ -10,7 +10,8 @@
 
 ## 测试
 
-- [ ] CI 通过（python-tests 含库测试 / ruff / gitleaks / web-build）
+- [ ] CI 通过（python-tests 含库测试 / ruff / gitleaks / web-build / web-mobile）
+- [ ] 界面改动：附 390 宽截图；新页面 / 新页签已加进 `web/tests/e2e/mobile-pages.mjs`（没有界面改动写「无」）
 - [ ] 服务器数据库测试 `sh scripts/test-db.sh`（涉及 SQL / 入库 / 查询时必跑；结果贴这里）
 
 **没跑的测试及原因**（全跑了写「无」）：

@@ -194,3 +194,32 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  web-mobile:
+    # 手机端检查（规划 1.4 / P1-19）：按 web/tests/e2e/mobile-pages.mjs 的清单，在 390 / 430 / 横屏下逐页查横向溢出、白屏、JS 报错。
+    # 用 vite dev 的内置假数据跑：不连后端、不需要账号和任何密钥，不碰线上。
+    name: web-mobile
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.2"   # 与 web-build 一致
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Install Chromium (version pinned by playwright in package-lock.json)
+        run: npx playwright install --with-deps chromium
+      - run: npm run test:mobile
+      - name: Upload screenshots of failing pages
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-shots
+          path: web/tests/e2e/.shots
+          if-no-files-found: ignore
+          retention-days: 7

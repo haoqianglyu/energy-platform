@@ -1,0 +1,56 @@
+// 手机端检查清单（规划 1.4：所有改动适配手机端）。CI 的 web-mobile 任务按这份清单逐页查横向溢出，
+// 见 mobile-overflow.e2e.mjs。**新页面、新页签合并时把自己加进来**；菜单里的页面漏加会被
+// tests/mobile-pages.test.mjs 拦住（详情页、页签这类不在菜单里的入口靠评审核对）。
+//
+// 每一项：
+//   app    'board' 看板（index.html，history 路由）| 'admin' 管理平台（/admin.html#，hash 路由）
+//   path   路由路径
+//   name   报告里显示的名字
+//   ready  （可选）页面数据渲染出来的标志：CSS 选择器，等到它出现才量宽度；不写就只等网络空闲
+//   steps  （可选）量之前要做的操作：[{ click: 选择器 }, ...]，用来切到某个页签
+//   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
+//   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
+//   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
+//          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
+//
+// 数据来自开发模式的内置假数据（src/api/mock*.js），所以 path 里的 id 要用假数据里存在的。
+export const VIEWPORTS = [
+  { name: '390', width: 390, height: 844 },      // 11-12 定的标准：390 / 430 宽，加横屏
+  { name: '430', width: 430, height: 932 },
+  { name: '横屏 844', width: 844, height: 390 },
+]
+
+export const PAGES = [
+  // —— 看板 ——
+  { app: 'board', path: '/login', name: '看板 登录', public: true },
+  { app: 'board', path: '/', name: '看板 总览' },
+  { app: 'board', path: '/realtime', name: '看板 实时监控' },
+  { app: 'board', path: '/history', name: '看板 历史曲线' },
+  { app: 'board', path: '/report', name: '看板 诊断报告', empty: '开发模式没有 AI 日报的假数据，页面显示「日报没有取到」' },
+  { app: 'board', path: '/savings', name: '看板 节能对比' },
+  { app: 'board', path: '/alarms', name: '看板 告警' },
+  { app: 'board', path: '/library', name: '看板 3D 图元库' },
+  // —— 管理平台：菜单页 ——
+  { app: 'admin', path: '/login', name: '管理 登录', public: true },
+  { app: 'admin', path: '/overview', name: '管理 运营概览' },
+  { app: 'admin', path: '/agents', name: '管理 代理商' },
+  { app: 'admin', path: '/projects', name: '管理 项目' },
+  { app: 'admin', path: '/users', name: '管理 用户与权限' },
+  { app: 'admin', path: '/registry', name: '管理 设备库', ready: '[data-testid=registry-page]' },
+  { app: 'admin', path: '/devices', name: '管理 设备台账' },
+  { app: 'admin', path: '/gateways', name: '管理 网关状态' },
+  { app: 'admin', path: '/models', name: '管理 型号库' },
+  { app: 'admin', path: '/alarms', name: '管理 告警中心' },
+  { app: 'admin', path: '/maintenance', name: '管理 维护窗口' },
+  { app: 'admin', path: '/logs', name: '管理 操作日志' },
+  { app: 'admin', path: '/settings', name: '管理 平台设置' },
+  // —— 管理平台：详情页和页签 ——
+  { app: 'admin', path: '/account', name: '管理 我的账号' },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
+  { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情' },
+  { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
+  { app: 'admin', path: '/alarms/1', name: '管理 告警详情' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg]' },
+]
