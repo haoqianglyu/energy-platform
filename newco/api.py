@@ -460,7 +460,7 @@ def latest(st: StationDep):
 # =====================================================================
 # 前端 v1 接口（约定见 web/README.md）
 # =====================================================================
-# 站级虚拟点：site:p_total = 本站所有电表 p_total 之和；site:p_tank / site:p_outlet = 本站采集模块/传感器上的同名测点
+# 站级虚拟点：site:p_total = 全站总功率（有在用的总进线表就只用它，否则在用电表 p_total 之和，见 _site_power_rows）；site:p_tank / site:p_outlet = 本站采集模块/传感器上的同名测点
 # （不同站的模块 code 不同，前端统一用 site:*）
 SITE_POINTS = {"site:p_total": ("p_total", "kW")}
 SITE_ALIASES = {"site:p_tank": "p_tank", "site:p_outlet": "p_outlet"}
