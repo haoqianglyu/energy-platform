@@ -22,20 +22,28 @@ const CREDIT_RE = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address: '', prov: '', city_code: '', project_name: '', station_type: '', contact_name: '', contact_phone: '', note: '' })
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref(''), submitted = ref(false), done = ref(null)
-// 地址解析出的市：parsed = 最近一次解析结果；picked = 用户自己动过省市（之后不再自动改，只提示不一致）
-const city = reactive({ parsed: null, picked: false, auto: false }); let seq = 0
-async function resolveAddr() {
-  const addr = f.address.trim(), my = ++seq
-  if (addr.length < 4) { city.parsed = null; return }
-  let code = null
-  try { code = await api.resolveCity(addr) } catch { return }   // 解析失败不挡填表：用户自己选
-  if (my !== seq || addr !== f.address.trim()) return            // 期间又改了地址：丢掉旧结果
-  city.parsed = code
-  if (code && !city.picked) { f.prov = provinceOf(code); f.city_code = code; city.auto = true }
+// 地址解析出的市：parsed = 当前地址的解析结果；picked = 用户自己动过省市（之后不再自动改，只提示不一致）；auto = 省市是按地址自动选上的
+const city = reactive({ parsed: null, picked: false, auto: false }); let seq = 0, last = null   // last = { addr, p }：最近一次解析（进行中或已完成）
+// 失焦和提交都调：同一地址只解析一次（返回同一个 promise，提交时就是等它完）；解析不出或请求失败时，没手选过的话把自动选上的省市清掉让用户自己选
+function resolveAddr() {
+  const addr = f.address.trim()
+  if (last?.addr === addr) return last.p
+  const my = ++seq
+  const p = (async () => {
+    let code = null
+    if (addr.length >= 4) try { code = await api.resolveCity(addr) } catch { if (my === seq) last = null }   // 失败的下次（如提交时）再试
+    if (my !== seq || addr !== f.address.trim()) return            // 期间又改了地址：丢掉旧结果
+    city.parsed = code
+    if (city.picked) return
+    if (code) { f.prov = provinceOf(code); f.city_code = code; city.auto = true }
+    else { f.prov = ''; f.city_code = ''; city.auto = false }
+  })()
+  last = { addr, p }
+  return p
 }
 const pickProv = () => { f.city_code = ''; city.picked = true; city.auto = false }
 const pickCity = () => { city.picked = true; city.auto = false }
-const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }) }
+const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null }
 const cityMismatch = computed(() => !!(city.parsed && f.city_code && city.parsed !== f.city_code))
 const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
 // 平台管理员拿到的是全部类型（含停用），报备只能选启用的
@@ -64,13 +72,21 @@ const errors = computed(() => {
   if (phone && !/^1\d{10}$/.test(phone)) e.contact_phone = '手机号应为 11 位，以 1 开头'
   return e
 })
+// 提交成功后的说明：按有哪些标记拼「A、B和C」
+const doneChecks = computed(() => {
+  const g = done.value?.flags || {}
+  const xs = [g.cross_region && '负责区域', g.city_mismatch && '所选省市和地址是否一致', (g.duplicate_hint || g.duplicates?.length) && '是否已有同一客户的项目'].filter(Boolean)
+  return xs.length > 1 ? `${xs.slice(0, -1).join('、')}和${xs.at(-1)}` : xs[0] || ''
+})
 const show = (k) => (touched[k] || submitted.value ? errors.value[k] : '')
 const blur = (k) => { touched[k] = true }
 async function submit() {
+  if (busy.value) return
   submitted.value = true; formErr.value = ''
-  if (Object.keys(errors.value).length) return
   busy.value = true
   try {
+    if (!city.picked) await resolveAddr()   // 省市是自动选上的：按当前地址的市提交（失焦刚发出的解析等它完；没解析过的现在解析）
+    if (Object.keys(errors.value).length) return
     const b = { customer_name: f.customer_name.trim(), credit_code: f.credit_code.trim().toUpperCase() || null, address: f.address.trim(), city_code: f.city_code,
       project_name: f.project_name.trim(), station_type: f.station_type, contact_name: f.contact_name.trim() || null, contact_phone: f.contact_phone.replace(/\s/g, '') || null, note: f.note.trim() || null }
     if (platform.value) b.agent_id = +f.agent_id
@@ -110,7 +126,7 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
         </div>
         <div v-if="done.flags.cross_region || done.flags.city_mismatch || done.flags.duplicate_hint || done.flags.duplicates?.length" class="rounded-lg border border-[var(--ui-warning)]/40 bg-[var(--ui-warning)]/8 px-4 py-3 text-sm">
           <ProjectFlags :flags="done.flags" />
-          <p class="mt-2 text-muted-foreground">只是提示，不影响提交。平台审核时会核对{{ done.flags.cross_region ? '负责区域' : '' }}{{ done.flags.cross_region && (done.flags.duplicate_hint || done.flags.duplicates?.length) ? '和' : '' }}{{ done.flags.duplicate_hint || done.flags.duplicates?.length ? '是否已有同一客户的项目' : '' }}。</p>
+          <p class="mt-2 text-muted-foreground" data-testid="application-done-note">只是提示，不影响提交。平台审核时会核对{{ doneChecks }}。</p>
         </div>
       </div>
 

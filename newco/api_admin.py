@@ -1115,7 +1115,9 @@ class ApplicationBody(BaseModel):
     customer_name: str = Field(min_length=1, max_length=100)
     credit_code: str | None = Field(None, max_length=18)
     address: str = Field(min_length=4, max_length=200)
-    city_code: str = Field(max_length=6)   # 必填（P1-04）：市级区划码，要在省市字典里；以所选为准，与地址解析不一致时记 city_mismatch
+    # 必填（P1-04）：市级区划码，要在省市字典里；以所选为准，与地址解析不一致时记 city_mismatch。
+    # 不设长度限制：带了但不在字典里（含超长）统一由提交接口返回 400，缺失 / null 才是 422
+    city_code: str
     project_name: str = Field(min_length=1, max_length=100)
     station_type: str
     contact_name: str | None = Field(None, max_length=50)

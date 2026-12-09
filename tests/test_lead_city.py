@@ -50,11 +50,23 @@ class SubmitValidationTest(unittest.TestCase):
         self.assertIn(["body", "city_code"], [x["loc"] for x in r.json()["detail"]])
 
     def test_city_code_must_be_in_dict(self):
-        for bad in ("320000", "320214", "500200", "999900", ""):   # 省级、区县码、重庆县、不存在的码、空
+        # 省级、区县码、重庆县、不存在的码、空、超长（不能被请求体长度校验抢先变成 422）
+        for bad in ("320000", "320214", "500200", "999900", "", "1234567", "3202001", "x" * 300):
             with self.subTest(bad=bad):
                 r = self.post({**self.BODY, "city_code": bad})
                 self.assertEqual(r.status_code, 400, r.text)
                 self.assertIn("city_code", r.json()["detail"])
+
+    def test_null_city_code_422(self):
+        r = self.post({**self.BODY, "city_code": None})
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertIn(["body", "city_code"], [x["loc"] for x in r.json()["detail"]])
+
+    def test_special_city_codes_pass_validation(self):
+        # 直辖市、省直辖县级（xx90xx）都在字典里：过了市码校验、走到进库才停（post 里进库即抛错），不返回 400
+        for ok in ("310100", "500100", "429004", "659001", "469002", "419001"):
+            with self.subTest(ok=ok), self.assertRaisesRegex(AssertionError, "不该进库"):
+                self.post({**self.BODY, "city_code": ok})
 
     def test_resolve_route_before_detail(self):
         paths = [getattr(r, "path", "") for r in app.routes]

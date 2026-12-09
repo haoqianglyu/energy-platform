@@ -1603,7 +1603,6 @@
             "title": "Agent Id"
           },
           "city_code": {
-            "maxLength": 6,
             "title": "City Code",
             "type": "string"
           },

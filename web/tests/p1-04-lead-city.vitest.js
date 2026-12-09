@@ -5,6 +5,8 @@ import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createRouter, createMemoryHistory } from 'vue-router'
+import { readFileSync } from 'node:fs'
+import { resolve as resolvePath } from 'node:path'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
@@ -14,6 +16,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
   return { ...m, api: { ...m.api, ...Object.fromEntries(['stationTypes', 'resolveCity', 'submitApplication', 'applications', 'application', 'agents', 'gateways', 'licenses'].map((k) => [k, fw(k)])) } }
 })
 import { me } from '../src/admin/me.js'
+import { mockAdmin } from '../src/api/mock.js'
 import ApplicationDrawer from '../src/admin/components/ApplicationDrawer.vue'
 import Applications from '../src/admin/views/Applications.vue'
 
@@ -76,6 +79,68 @@ describe('报备抽屉 · 所在省市', () => {
     expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320500' }))
   })
 
+  test('自动选上后改地址、失焦即点提交：应按新地址的市提交', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    $('ap-address').dispatchEvent(new Event('blur'))
+    await vm.submit(); await settle()
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400' }))
+  })
+
+  test('自动选上后改地址、没失焦就提交（回车）：提交时解析一次，按新地址的市提交', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    await vm.submit(); await settle()
+    expect(api.resolveCity).toHaveBeenLastCalledWith('江苏省常州市武进区湖塘镇 1 号')
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400' }))
+  })
+
+  test('自动选上后把地址改成解析不出的：不应再显示「已按地址选上」', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    await typeAddr(vm, '某某工业园区 1 号')
+    expect($('ap-city-auto')).toBeNull()
+    expect([vm.f.prov, vm.f.city_code, vm.city.parsed]).toEqual(['', '', null])
+    await vm.submit(); await settle()
+    expect(api.submitApplication).not.toHaveBeenCalled()             // 让用户自己选
+  })
+
+  test('解析请求失败：清掉自动选上的省市和旧解析结果；提交时再试一次', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    api.resolveCity = vi.fn(async () => { throw new Error('net') })
+    await typeAddr(vm, '江苏省常州市武进区')
+    expect([vm.f.city_code, vm.city.parsed, vm.city.auto]).toEqual(['', null, false])
+    expect($('ap-city-auto')).toBeNull()
+    api.resolveCity = vi.fn(async () => '320400')
+    await vm.submit(); await settle()
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400' }))
+  })
+
+  test('手选过后：解析不出 / 请求失败都不清掉手选的市', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区')
+    vm.f.city_code = '320500'; vm.pickCity(); await settle()
+    await typeAddr(vm, '某某工业园区 1 号')
+    api.resolveCity = vi.fn(async () => { throw new Error('net') })
+    await typeAddr(vm, '某某工业园区 2 号')
+    expect(vm.f.city_code).toBe('320500')
+    await vm.submit(); await settle()
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320500' }))
+  })
+
+  test('提交后说明：只有「省市不一致」时语句完整', async () => {
+    const vm = await drawer()
+    api.submitApplication = vi.fn(async (b) => ({ ...b, id: 9, flags: { cross_region: false, city_mismatch: true, address_city: '320400', duplicate_hint: null } }))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    await vm.submit(); await settle()
+    expect($('application-done-note').textContent).toContain('平台审核时会核对所选省市和地址是否一致。')
+    vm.done.flags = { cross_region: true, city_mismatch: true, duplicate_hint: 'x' }; await nextTick()
+    expect($('application-done-note').textContent).toContain('核对负责区域、所选省市和地址是否一致和是否已有同一客户的项目。')
+  })
+
   test('慢的旧解析结果不覆盖新地址', async () => {
     const vm = await drawer()
     let slow; api.resolveCity = vi.fn((a) => (a.includes('常州') ? new Promise((r) => { slow = r }) : Promise.resolve('320200')))
@@ -104,5 +169,34 @@ describe('审核页 · 所选与地址不一致', () => {
     expect(box.textContent).toContain('江苏 · 无锡')
     expect(box.textContent).toContain('江苏 · 常州')
     expect($('app-flags').textContent).toContain('所选江苏 · 无锡、地址江苏 · 常州')
+  })
+})
+
+// 假数据（开发 / 演示 / 手机端 e2e 用）与后端对齐：解析规则用 tests/test_dedup.py 的同一组样例；状态码同真实接口
+describe('假数据 · resolve-city 与提交', () => {
+  const backendCases = () => {
+    const py = readFileSync(resolvePath(__dirname, '../../tests/test_dedup.py'), 'utf8')
+    const block = py.slice(py.indexOf('cases = {'), py.indexOf('}', py.indexOf('cases = {')))
+    return [...block.matchAll(/"([^"]*)":\s*(?:"(\d{6})"|None)/g)].map((m) => [m[1], m[2] || null])
+  }
+  const resolve = (who, a) => mockAdmin('GET', `/api/admin/applications/resolve-city?address=${encodeURIComponent(a)}`, undefined, fixtureMe(who))
+
+  test('解析结果与后端测试样例一致', () => {
+    const cases = backendCases()
+    expect(cases.length).toBeGreaterThan(15)
+    for (const [a, want] of cases) expect([a, resolve('platform_admin', a).json.city_code]).toEqual([a, want])
+  })
+
+  test('客户侧 403，平台 / 代理商 200', () => {
+    for (const who of ['tenant_admin', 'site_manager', 'operator', 'viewer']) expect(resolve(who, '江苏省无锡市').status).toBe(403)
+    for (const who of ['platform_admin', 'agent_admin']) expect(resolve(who, '江苏省无锡市').status).toBe(200)
+  })
+
+  test('提交：缺失 / null → 422；不在字典（含超长）→ 400', () => {
+    const body = { customer_name: '客户', address: '江苏省无锡市新吴区长江路 7 号', project_name: '一号站', station_type: 'air_compressor' }
+    const post = (b) => mockAdmin('POST', '/api/admin/applications', b, fixtureMe('agent_admin'))
+    expect(post(body).status).toBe(422)
+    expect(post({ ...body, city_code: null }).status).toBe(422)
+    for (const bad of ['320000', '320214', '500200', '999900', '', '1234567']) expect([bad, post({ ...body, city_code: bad }).status]).toEqual([bad, 400])
   })
 })

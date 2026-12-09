@@ -606,7 +606,30 @@ projDb.apps.push(
     { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-10-08T14:20:00+08:00', tenant_id: 'wx', station_id: 22, station_code: 'wx-hs-02' }),
 )
 const CITIES = PROVINCES.flatMap((p) => (p.cities || p.children || []).map((c) => ({ ...c, prov: p.name })))
-const resolveCity = (addr) => { const a = addr || ''; return CITIES.find((c) => { const n = c.name.replace(/市$/, ''); return n.length >= 2 && a.includes(n) && !a.includes(n + '区') })?.code || null }
+// 地址 → 市码：与后端 newco/dedup.resolve_city 同一套规则（只在假数据里照抄，生产前端不解析，走 resolve-city 接口）；
+// web/tests/p1-04-lead-city.vitest.js 用 tests/test_dedup.py 的同一组样例地址核对两边一致
+const MUNI_P = new Set(['11', '12', '31', '50']), PROV_SUF = /^(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)/, CITY_SUF = ['市', '州', '地区', '盟']
+const normCity = (c) => (c.slice(0, 4) === '5002' ? '500100' : c.slice(2, 4) === '90' ? c : c.slice(0, 4) + '00')
+const cityName = new Map(CITIES.map((c) => [c.code, c.name]))
+function matchStart(s, cands, needSuffix) {
+  let best = null
+  for (const c of cands) if (s.startsWith(c.name) && (!needSuffix || CITY_SUF.some((x) => s.slice(c.name.length).startsWith(x))) && (!best || c.name.length > cityName.get(best).length)) best = c.code
+  return best
+}
+function resolveCity(addr) {
+  const s = (addr || '').replace(/\s+/g, '')
+  if (!s) return null
+  const hit = matchStart(s, CITIES, true)
+  if (hit) return normCity(hit)
+  const prov = PROVINCES.filter((p) => s.startsWith(p.name)).sort((a, b) => b.name.length - a.name.length)[0]
+  if (prov) {
+    const p2 = prov.code.slice(0, 2)
+    if (MUNI_P.has(p2)) return p2 + '0100'
+    const rest = s.slice(prov.name.length).replace(PROV_SUF, ''), cands = CITIES.filter((c) => c.code.startsWith(p2))
+    return matchStart(rest, cands, false) || [...cands].sort((a, b) => b.name.length - a.name.length).find((c) => CITY_SUF.some((x) => rest.includes(c.name + x)))?.code || null
+  }
+  return matchStart(s, CITIES, false)
+}
 const normAddr = (s) => (s || '').replace(/[\s,，。.、（）()#-]/g, '').replace(/省|市|区|县/g, '')
 function findDups(credit, address, exclude) {
   const cands = projDb.stations.map((s) => ({ kind: 'station', id: s.id, name: `${TEN[s.tenant][0]} / ${s.name}`, credit: TEN[s.tenant][1], address: s.address, agent_id: s.agent_id }))
@@ -750,8 +773,8 @@ function projectsApi(method, p, q, body, me) {
       const credit = (body.credit_code || '').trim().toUpperCase() || null
       if (credit && !CREDIT.test(credit)) return err(400, 'credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）')
       if (body.contact_phone && !/^1\d{10}$/.test(body.contact_phone)) return err(400, 'contact_phone: 11 位手机号')
-      // P1-04：市必填、在字典里，以所选为准；和地址解析不一致记 city_mismatch，跨区两个市都算（同后端 dedup.city_flags）
-      if (body.city_code === undefined) return { status: 422, json: { detail: [{ loc: ['body', 'city_code'], msg: 'Field required' }], code: 'validation_failed' } }
+      // P1-04：市必填（缺失 / null → 422）、在字典里（不在 → 400，超长也是 400），以所选为准；和地址解析不一致记 city_mismatch，跨区两个市都算（同后端 dedup.city_flags）
+      if (body.city_code == null) return { status: 422, json: { detail: [{ loc: ['body', 'city_code'], msg: 'Field required' }], code: 'validation_failed' } }
       const city = body.city_code, parsed = resolveCity(body.address), mism = !!parsed && parsed !== city
       if (!CITIES.some((c) => c.code === city)) return err(400, 'city_code: 请选择项目所在市（市级区划码，要在省市字典里）')
       const aid = platform ? body.agent_id : mine.size === 1 ? [...mine][0] : body.agent_id
