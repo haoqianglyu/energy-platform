@@ -12,13 +12,29 @@
 --   只在未压缩的块上建（线上 4–5 块，每块约 1330 万行，本机同量数据 3 秒，线上估 1–2 分钟一块）；
 --   已封口的块没人写，无影响；当前块在建的时候入库会排队，所以放在当前块刚开不久（北京时间 08:00 之后）执行最省事。
 -- 空间：每个未压缩块多约 500–650 MB；块压缩后这部分随之释放。
--- 回滚：DROP INDEX telemetry_point_time_cover_idx;（秒级；查询自动回到旧索引）
--- 中途失败（例如拿锁超时）会留下 INVALID 的索引，IF NOT EXISTS 不会重建：先 DROP INDEX 再重跑本文件。
+-- 回滚：SET lock_timeout = '5s'; DROP INDEX telemetry_point_time_cover_idx;（要短暂锁父表和每个块；拿不到锁就过几秒重来，
+--   别不设超时干等——排在长查询后面时会挡住入库。删掉后查询自动回到旧索引）
+-- 中途失败（例如拿锁超时）会留下 INVALID 的父索引（TimescaleDB 逐块建时先标 INVALID、全部建完才标 VALID）：
+--   本文件开头发现 INVALID 就先删掉再重建，所以 scripts/migrate.sh 拿锁超时后的自动重试能接着跑，不用人工 DROP。
 -- 本文件不能放在事务里跑（transaction_per_chunk 的要求）；scripts/migrate.sh 和 initdb 都是逐条执行，满足。
+-- 拿锁最多等 5 秒（本会话有效，文件跑完即恢复）：建当前块要等正在进行的写入提交，排队时会挡住后面的写入，
+--   所以宁可超时（55P03，migrate.sh 按 2/4/8/15 秒重试）也不无限排队。
+SET lock_timeout = '5s';
+
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+               WHERE c.relname = 'telemetry_point_time_cover_idx' AND c.relnamespace = 'public'::regnamespace
+                 AND NOT i.indisvalid) THEN
+        RAISE NOTICE '99zh: 上次建到一半的 telemetry_point_time_cover_idx 是 INVALID，先删掉再重建';
+        DROP INDEX telemetry_point_time_cover_idx;
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS telemetry_point_time_cover_idx ON telemetry (point_id, time DESC) INCLUDE (value, quality)
     WITH (timescaledb.transaction_per_chunk);
 
--- 收尾：索引必须存在且 VALID（照 99zd / 99zf：不自动重建，报错让人看一眼再处理）
+-- 收尾：索引必须存在且 VALID
 DO $$
 DECLARE ok boolean;
 BEGIN
@@ -26,6 +42,6 @@ BEGIN
     WHERE c.relname = 'telemetry_point_time_cover_idx' AND c.relnamespace = 'public'::regnamespace;
     IF ok IS NULL THEN RAISE EXCEPTION '99zh: 索引 telemetry_point_time_cover_idx 不存在'; END IF;
     IF NOT ok THEN
-        RAISE EXCEPTION '99zh: 索引 telemetry_point_time_cover_idx 是 INVALID（建到一半失败）；先 DROP INDEX telemetry_point_time_cover_idx 再重跑本文件';
+        RAISE EXCEPTION '99zh: 索引 telemetry_point_time_cover_idx 是 INVALID（建到一半失败）；重跑本文件即可（开头会先删掉它）';
     END IF;
 END $$;

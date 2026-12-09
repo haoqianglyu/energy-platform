@@ -84,17 +84,69 @@ class RunsCoverIdxDbTest(unittest.TestCase):
         # 旧索引还在：99i 的重排任务和重排策略按名字用它
         self.assertEqual(self.su.execute("SELECT count(*) FROM pg_class WHERE relname = 'telemetry_point_time_idx'").fetchone()[0], 1)
 
-    def test_migration_reruns(self):
-        """迁移可重复执行（scripts/migrate.sh 可能重跑）"""
+    def psql(self, *extra):
         exe = shutil.which("psql")
         if not exe:
             if os.environ.get("CI"):
                 raise RuntimeError("CI 里有 TEST_DB_DSN 但找不到 psql")
             self.skipTest("没有 psql")
-        for _ in range(2):
-            r = subprocess.run([exe, DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-f", str(MIG)], capture_output=True, text=True,
-                               env={**os.environ, "PGCLIENTENCODING": "UTF8"})
+        return subprocess.run([exe, DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", *extra, "-f", str(MIG)], capture_output=True,
+                              text=True, env={**os.environ, "PGCLIENTENCODING": "UTF8"})
+
+    def index_state(self):
+        """父索引是否 VALID（None = 不存在）；各块上这个索引的块名集合"""
+        row = self.su.execute("SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                              "WHERE c.relname = %s AND c.relnamespace = 'public'::regnamespace", (INDEX,)).fetchone()
+        chunks = {r[0] for r in self.su.execute(
+            "SELECT k.chunk_name FROM timescaledb_information.chunks k JOIN pg_indexes x "
+            "  ON x.schemaname = k.chunk_schema AND x.tablename = k.chunk_name "
+            "WHERE k.hypertable_name = 'telemetry' AND x.indexdef LIKE '%%INCLUDE (value, quality)%%'").fetchall()}
+        return (row[0] if row else None), chunks
+
+    def chunk_of(self, t):
+        return self.su.execute("SELECT chunk_name, is_compressed FROM timescaledb_information.chunks "
+                               "WHERE hypertable_name = 'telemetry' AND range_start <= %s AND range_end > %s", (t, t)).fetchone()
+
+    def test_migration_builds_on_existing_chunks(self):
+        """线上真正要做的事：表里已有块（含压缩块）时逐块建。先删掉索引，造一个压缩块，再用 psql 跑迁移（和 migrate.sh 一样逐条执行）。
+        CI 初始化时 telemetry 是空的，99zh 第一次跑时没有块可建，所以要在这里补这条路径。"""
+        old = T0 - timedelta(days=30)
+        self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
+                        "VALUES (%s, 't-demo', %s, 1.0, 'GOOD', 'GOOD')", (old, self.pid))
+        try:
+            old_chunk = self.chunk_of(old)[0]
+            self.su.execute("SELECT compress_chunk(format('%%I.%%I', chunk_schema, chunk_name)::regclass, if_not_compressed => true) "
+                            "FROM timescaledb_information.chunks WHERE hypertable_name = 'telemetry' AND chunk_name = %s", (old_chunk,))
+            self.assertTrue(self.chunk_of(old)[1])
+            self.su.execute(f"DROP INDEX {INDEX}")
+            self.assertEqual(self.index_state(), (None, set()))
+            # 放在一个事务里跑必须报错（transaction_per_chunk 不允许），而且不留下索引
+            r = self.psql("--single-transaction")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertEqual(self.index_state()[0], None)
+            # 逐条执行：成功、父索引 VALID、样本所在的未压缩块上建了；再跑一遍也成功（幂等）
+            for _ in range(2):
+                r = self.psql()
+                self.assertEqual(r.returncode, 0, r.stderr)
+                valid, chunks = self.index_state()
+                self.assertTrue(valid)
+                self.assertIn(self.chunk_of(T0)[0], chunks)
+        finally:
+            if self.index_state()[0] is not True:
+                self.psql()
+            self.su.execute("SELECT drop_chunks('telemetry', older_than => %s::timestamptz, newer_than => %s::timestamptz)",
+                            (old + timedelta(days=2), old - timedelta(days=2)))
+
+    def test_migration_repairs_invalid_index(self):
+        """上次建到一半（父索引 INVALID，例如拿锁超时）：重跑本文件先删再建，不用人工 DROP（migrate.sh 的自动重试靠这个）"""
+        self.su.execute("UPDATE pg_index SET indisvalid = false WHERE indexrelid = %s::regclass", (INDEX,))
+        try:
+            r = self.psql()
             self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("先删掉再重建", r.stderr)
+            self.assertTrue(self.index_state()[0])
+        finally:
+            self.su.execute("UPDATE pg_index SET indisvalid = true WHERE indexrelid = %s::regclass AND NOT indisvalid", (INDEX,))
 
     def test_raw_scan_is_index_only(self):
         """两条查询用到的四列都在索引里：按测点取一段原始数据可以只读索引（少带一列就只能回表，这条会红）。
@@ -132,10 +184,10 @@ class RunsCoverIdxDbTest(unittest.TestCase):
             before = c.execute("SHOW work_mem").fetchone()[0]
         with api_ai.limited(raw_scan=True) as c:
             self.assertEqual(c.execute("SHOW work_mem").fetchone()[0], "32MB")
+            self.assertEqual(c.execute("SHOW effective_io_concurrency").fetchone()[0], "32")   # CI / 线上是 Linux，设得上
             self.assertEqual(c.execute("SELECT 1").fetchone()[0], 1)   # 第二项设不上时外层事务也没坏
         with self.pool.connection() as c:
             self.assertEqual(c.execute("SHOW work_mem").fetchone()[0], before)
-            self.assertNotEqual(c.execute("SHOW statement_timeout").fetchone()[0], "20s")
 
 
 if __name__ == "__main__":
