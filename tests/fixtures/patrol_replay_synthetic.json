@@ -1,0 +1,66 @@
+{
+ "说明": "造的数据，不是线上导出的：站点、网关、设备、告警全是编的，只是形状和线上接口一样（alarms = GET /api/alarms 的返回，realtime = GET /api/realtime 的返回里巡检用到的字段，overview = GET /api/overview，这里给空）。要换成彩排那天的真实数据，把 alarms.items、realtime.gateways、realtime.devices 换掉，再按新数据重写 expected。情节：17:51 网关 gw-a-01 离线，17:53 它下面的 meter-a1 测点无数据（相关）；17:56 另一个网关下的 ai-b1 传感器断线（离第一条 5 分钟，对象无关）；18:34 全站出口压力低；19:10、19:40 ai-b1 两次测点无数据（同一条规则、同样时长）；21:00 lora-b2 离线，到生成日报时还没恢复。",
+ "site": "st-replay-01", "day": "2026-11-20", "now": "2026-11-21T07:00:00+08:00",
+ "realtime": {
+  "station": {"code": "st-replay-01", "name": "回放样例空压站", "simulated": false}, "ts": "2026-11-21T07:00:00+08:00",
+  "gateways": [{"id": "gw-a-01", "online": true, "age_s": 0.6}, {"id": "gw-b-01", "online": true, "age_s": 0.8}],
+  "summary": {"devices": 3, "devices_online": 3, "points": 0, "ok": 0, "stale": 0, "offline": 0},
+  "devices": [
+   {"code": "meter-a1", "name": "A 区 1# 电表", "kind": "meter", "kind_name": "电表", "device_type": null, "type_name": "电表", "model": null, "gateway": "gw-a-01", "gateway_online": true, "status": "ok", "status_text": "正常", "last_good": null, "machine": null, "points": [], "n_over": 0},
+   {"code": "ai-b1", "name": "B 区模拟量采集器", "kind": "meter", "kind_name": "采集器", "device_type": null, "type_name": "采集器", "model": null, "gateway": "gw-b-01", "gateway_online": true, "status": "ok", "status_text": "正常", "last_good": null, "machine": null, "points": [], "n_over": 0},
+   {"code": "lora-b2", "name": "B 区温湿度", "kind": "meter", "kind_name": "温湿度", "device_type": null, "type_name": "温湿度", "model": null, "gateway": "gw-b-01", "gateway_online": true, "status": "ok", "status_text": "正常", "last_good": null, "machine": null, "points": [], "n_over": 0}
+  ]
+ },
+ "overview": {},
+ "alarms": {
+  "total": 7, "counts": {"active": 1, "unacked": 7, "today": 0, "ended_unacked": 6},
+  "items": [
+   {"id": "107", "station_id": 9, "station_name": "回放样例空压站", "rule": "lora_offline", "rule_name": "LoRa 离线", "subject": "lora-b2", "severity": "warning", "title": "LoRa 离线：lora-b2", "desc": "B 区温湿度：已 5400 s 无上行，阈值 3600 s（3 × 上报周期）", "value": null, "threshold": null, "started_at": "2026-11-20T21:00:00+08:00", "ended_at": null, "active": true, "duration_s": 3900, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "106", "station_id": 9, "station_name": "回放样例空压站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "ai-b1", "severity": "warning", "title": "ai-b1 测点无数据", "desc": "p_out 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": null, "threshold": null, "started_at": "2026-11-20T19:40:00+08:00", "ended_at": "2026-11-20T19:41:00+08:00", "active": false, "duration_s": 60, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "105", "station_id": 9, "station_name": "回放样例空压站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "ai-b1", "severity": "warning", "title": "ai-b1 测点无数据", "desc": "p_out 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": null, "threshold": null, "started_at": "2026-11-20T19:10:00+08:00", "ended_at": "2026-11-20T19:11:00+08:00", "active": false, "duration_s": 60, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "104", "station_id": 9, "station_name": "回放样例空压站", "rule": "pressure_low", "rule_name": "出口压力低", "subject": "", "severity": "critical", "title": "出口压力低于下限", "desc": "近 60 s 均值 0.412 MPa，下限 0.45 MPa", "value": null, "threshold": null, "started_at": "2026-11-20T18:34:00+08:00", "ended_at": "2026-11-20T18:34:40+08:00", "active": false, "duration_s": 40, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "103", "station_id": 9, "station_name": "回放样例空压站", "rule": "sensor_open", "rule_name": "传感器断线", "subject": "ai-b1:p_out", "severity": "warning", "title": "B 区出口压力 断线", "desc": "ai-b1:p_out 质量码 BAD_OPEN：断线（电流 < 3.8 mA），读数无效", "value": null, "threshold": null, "started_at": "2026-11-20T17:56:05+08:00", "ended_at": "2026-11-20T17:58:30+08:00", "active": false, "duration_s": 145, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "102", "station_id": 9, "station_name": "回放样例空压站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "meter-a1", "severity": "warning", "title": "meter-a1 测点无数据", "desc": "p_total、energy_imp_kwh 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": null, "threshold": null, "started_at": "2026-11-20T17:53:20+08:00", "ended_at": "2026-11-20T18:07:00+08:00", "active": false, "duration_s": 820, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false},
+   {"id": "101", "station_id": 9, "station_name": "回放样例空压站", "rule": "gateway_offline", "rule_name": "网关离线", "subject": "gw-a-01", "severity": "critical", "title": "网关 gw-a-01 离线", "desc": "已 185 s 无上报，阈值 180 s", "value": null, "threshold": null, "started_at": "2026-11-20T17:51:00+08:00", "ended_at": "2026-11-20T18:06:10+08:00", "active": false, "duration_s": 910, "acked": false, "acked_at": null, "acked_by": null, "rule_text": "", "can_ack": false}
+  ]
+ },
+ "expected": {
+  "说明": "timeline = 后端按这段数据生成的日报时间线；rows = 前端合并后应该显示的几行（time 开始、end 恢复时刻、n 这一行合了几条告警）；rows_before = 改之前的前端会显示成什么（17:56 那条对象无关的告警被并进了网关离线那一件），留着做对照。",
+  "alarm_ids": [
+   "LoRa 离线|lora-b2|2026-11-20T21:00:00",
+   "测点无数据|ai-b1|2026-11-20T19:40:00",
+   "测点无数据|ai-b1|2026-11-20T19:10:00",
+   "出口压力低|全站|2026-11-20T18:34:00",
+   "传感器断线|ai-b1:p_out|2026-11-20T17:56:05",
+   "测点无数据|meter-a1|2026-11-20T17:53:20",
+   "网关离线|gw-a-01|2026-11-20T17:51:00"
+  ],
+  "prompt_alarms": [
+   ["LoRa 离线|lora-b2|2026-11-20T21:00:00", "lora-b2 B 区温湿度", "gw-b-01", "2026-11-20T21:00:00+08:00", "仍在持续"],
+   ["测点无数据|ai-b1|2026-11-20T19:40:00", "ai-b1 B 区模拟量采集器", "gw-b-01", "2026-11-20T19:40:00+08:00", "2026-11-20T19:41:00+08:00"],
+   ["测点无数据|ai-b1|2026-11-20T19:10:00", "ai-b1 B 区模拟量采集器", "gw-b-01", "2026-11-20T19:10:00+08:00", "2026-11-20T19:11:00+08:00"],
+   ["出口压力低|全站|2026-11-20T18:34:00", "全站（站级告警，没有具体设备）", null, "2026-11-20T18:34:00+08:00", "2026-11-20T18:34:40+08:00"],
+   ["传感器断线|ai-b1:p_out|2026-11-20T17:56:05", "ai-b1:p_out B 区模拟量采集器", "gw-b-01", "2026-11-20T17:56:05+08:00", "2026-11-20T17:58:30+08:00"],
+   ["测点无数据|meter-a1|2026-11-20T17:53:20", "meter-a1 A 区 1# 电表", "gw-a-01", "2026-11-20T17:53:20+08:00", "2026-11-20T18:07:00+08:00"],
+   ["网关离线|gw-a-01|2026-11-20T17:51:00", "网关 gw-a-01", "gw-a-01", "2026-11-20T17:51:00+08:00", "2026-11-20T18:06:10+08:00"]
+  ],
+  "timeline": [
+   {"time": "17:51", "event": "严重告警：网关 gw-a-01 离线，持续 15 分钟", "kind": "alarm", "start_at": "2026-11-20T17:51:00+08:00", "end_at": "2026-11-20T18:06:10+08:00", "active": false, "objects": ["网关/gw-a-01"], "gateway": "gw-a-01"},
+   {"time": "17:53", "event": "警告告警：meter-a1 测点无数据，持续 13 分钟", "kind": "alarm", "start_at": "2026-11-20T17:53:20+08:00", "end_at": "2026-11-20T18:07:00+08:00", "active": false, "objects": ["meter-a1"], "gateway": "gw-a-01"},
+   {"time": "17:56", "event": "警告告警：B 区出口压力 断线，持续 2 分钟", "kind": "alarm", "start_at": "2026-11-20T17:56:05+08:00", "end_at": "2026-11-20T17:58:30+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "18:34", "event": "严重告警：出口压力低于下限，持续 40 秒", "kind": "alarm", "start_at": "2026-11-20T18:34:00+08:00", "end_at": "2026-11-20T18:34:40+08:00", "active": false, "objects": ["全站/出口压力低"], "gateway": null},
+   {"time": "19:10", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:10:00+08:00", "end_at": "2026-11-20T19:11:00+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "19:40", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:40:00+08:00", "end_at": "2026-11-20T19:41:00+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "21:00", "event": "警告告警：LoRa 离线：lora-b2（进行中）", "kind": "alarm", "start_at": "2026-11-20T21:00:00+08:00", "end_at": null, "active": true, "objects": ["lora-b2"], "gateway": "gw-b-01"}
+  ],
+  "rows": [
+   {"time": "17:51", "end": "18:07", "ongoing": false, "n": 2, "title": "网关 离线 · 测点无数据"},
+   {"time": "17:56", "end": "17:58", "ongoing": false, "n": 1},
+   {"time": "18:34", "end": "18:34", "ongoing": false, "n": 1},
+   {"time": "19:10", "end": "19:11", "ongoing": false, "n": 1},
+   {"time": "19:40", "end": "19:41", "ongoing": false, "n": 1},
+   {"time": "21:00", "end": "21:00", "ongoing": true, "n": 1}
+  ],
+  "rows_before": [{"time": "17:51", "n": 3}, {"time": "18:34", "n": 1}, {"time": "19:10", "n": 1}, {"time": "19:40", "n": 1}, {"time": "21:00", "n": 1}]
+ }
+}

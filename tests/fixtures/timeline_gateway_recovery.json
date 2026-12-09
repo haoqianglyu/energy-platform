@@ -1,0 +1,21 @@
+{
+ "说明": "造的数据（Codex 第 1 轮必须修 1 的复现）：网关 gw-x 11:13:00 离线、11:13:20 恢复；它下面设备 a 11:13:10 开始（离线期间）、b 11:13:30 和 c 11:13:40 开始（恢复之后），三条同一分钟、同一条规则。items 是取数工具补完对象之后的告警（接口顺序：开始时刻倒序），timeline 是后端时间线（后端测试断言），rows 是前端合并后的行（前端测试断言）：网关离线和 a 一件，b、c 是平级设备、开始时网关已恢复，各自一行。",
+ "day": "2026-12-04",
+ "items": [
+  {"start": "2026-12-04T11:13:40+08:00", "end": "2026-12-04T11:13:59+08:00", "rule": "测点无数据", "severity": "警告", "object_key": "c", "gateway": "gw-x", "title": "c 测点无数据", "active": false, "duration_s": 19},
+  {"start": "2026-12-04T11:13:30+08:00", "end": "2026-12-04T11:13:55+08:00", "rule": "测点无数据", "severity": "警告", "object_key": "b", "gateway": "gw-x", "title": "b 测点无数据", "active": false, "duration_s": 25},
+  {"start": "2026-12-04T11:13:10+08:00", "end": "2026-12-04T11:13:50+08:00", "rule": "测点无数据", "severity": "警告", "object_key": "a", "gateway": "gw-x", "title": "a 测点无数据", "active": false, "duration_s": 40},
+  {"start": "2026-12-04T11:13:00+08:00", "end": "2026-12-04T11:13:20+08:00", "rule": "网关离线", "severity": "严重", "object_key": "网关/gw-x", "gateway": "gw-x", "title": "网关 gw-x 离线", "active": false, "duration_s": 20}
+ ],
+ "timeline": [
+  {"time": "11:13", "event": "严重告警：网关 gw-x 离线，持续 20 秒", "kind": "alarm", "start_at": "2026-12-04T11:13:00+08:00", "end_at": "2026-12-04T11:13:20+08:00", "active": false, "objects": ["网关/gw-x"], "gateway": "gw-x"},
+  {"time": "11:13", "event": "警告告警：a 测点无数据，持续 40 秒", "kind": "alarm", "start_at": "2026-12-04T11:13:10+08:00", "end_at": "2026-12-04T11:13:50+08:00", "active": false, "objects": ["a"], "gateway": "gw-x"},
+  {"time": "11:13", "event": "警告告警：b 测点无数据，持续 25 秒", "kind": "alarm", "start_at": "2026-12-04T11:13:30+08:00", "end_at": "2026-12-04T11:13:55+08:00", "active": false, "objects": ["b"], "gateway": "gw-x"},
+  {"time": "11:13", "event": "警告告警：c 测点无数据，持续 19 秒", "kind": "alarm", "start_at": "2026-12-04T11:13:40+08:00", "end_at": "2026-12-04T11:13:59+08:00", "active": false, "objects": ["c"], "gateway": "gw-x"}
+ ],
+ "rows": [
+  {"time": "11:13", "end": "11:13", "events": ["严重告警：网关 gw-x 离线，持续 20 秒", "警告告警：a 测点无数据，持续 40 秒"]},
+  {"time": "11:13", "end": "11:13", "events": ["警告告警：b 测点无数据，持续 25 秒"]},
+  {"time": "11:13", "end": "11:13", "events": ["警告告警：c 测点无数据，持续 19 秒"]}
+ ]
+}

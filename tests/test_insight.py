@@ -613,6 +613,20 @@ class SiteNamePromptTest(unittest.TestCase):
         self.assertEqual(got["unverified_numbers"], {"summary": ["77 次", "0.7 MPa"]})
         self.assertEqual(materialize({"summary": "7 整体正常。", "findings": []}, [], [], [], {"st-x9": "7"})[2]["unverified_numbers"], {})
 
+    def test_name_with_digits_before_full_stop(self):
+        """钉（#88 评审留下的）：带数字的项目名后面紧跟半角句号时照常摘掉，名字里的数字不标「未核实」；名字的头 / 尾不是数字时
+        两侧紧挨着数字、小数点都不影响。只有名字的头 / 尾本身是数字，那一侧才看前后：小数点只认「数字.」「.数字」。
+        把正则改回两侧一律 (?<![\\d.])…(?![\\d.]) → 前三条红。"""
+        def bad(text, name):
+            return materialize({"summary": text, "findings": []}, [], [], [], {"st-x9": name})[2]["unverified_numbers"]
+        self.assertEqual(bad("7号空压站. 运行正常", "7号空压站"), {})
+        self.assertEqual(bad("今天巡检的是 77 号空压站.", "77 号空压站"), {})
+        self.assertEqual(bad("本次查的是 A 区 7.", "A 区 7"), {})                     # 名字以数字结尾，后面是句号
+        self.assertEqual(bad("见上文.7号空压站运行正常", "7号空压站"), {})           # 名字以数字开头，前面是句号
+        # 名字就是一个数字时，小数和多位数里的 7 仍然不是在写名字
+        self.assertEqual(bad("压力 0.7 MPa，功率 7.5 kW，运行 77 次，A7.", "7"), {"summary": ["0.7 MPa", "7.5 kW", "77 次"]})
+        self.assertEqual(bad("7. 整体正常。", "7"), {})
+
     def test_name_digits_are_not_known_values(self):
         """钉：项目名里的数字不算已知数值——名字叫「77 号空压站」，模型编一个 77 仍被标成未核实（名字本身的 77 不标）。
         站点总览结果里的 site.name 同理。把项目名的数字加回 known，或让 known_values 再去读 site → 红。"""

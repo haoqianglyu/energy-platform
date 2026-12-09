@@ -194,36 +194,96 @@ export function startsByHour(byHour, date, nowHour = 23) {
 }
 
 /**
- * 时间线：AI 巡检自身的「首次发现」不算站里发生的事，去掉；
- * 相邻告警间隔 ≤ 20 min 合并成一件（17:51 网关离线 + 17:53/18:07 测点无数据 = 一起事故）。
- * → [{ time, end, kind, level, title, events[] }]
+ * 时间线：AI 巡检自身的「首次发现」不算站里发生的事，去掉；相关的告警合并成一件。
+ *
+ * 新记录（规划条目 21 起，告警行带 start_at / end_at / active / objects / gateway）：后一条告警并进前面某一件，只有两种情况——
+ *   ① 同一个对象：这一件里同一个对象的告警还没恢复，或恢复后不到 gapMin 分钟（同一个对象反复报，算一件）；
+ *   ② 上下级：这一件里有网关离线（对象键「网关/编号」），后一条是这个网关下面的设备告警，而且开始时网关离线还没恢复
+ *      （按网关离线那一条自己的起止时间量；仍在持续 = 网关还断着）。
+ *   同一个网关下的两台设备是平级，没有网关离线垫着就不合并——哪怕其中一条一直没恢复，也不会把同网关下之后的告警都吸过来。
+ *   对象不明的不和任何一条合并。口径和 AI 提示词第 8 条一致：时间重叠，且对象同一或上下级。
+ *   不相关的告警夹在中间不打断（17:51 网关离线、17:56 别处的告警、17:58 这个网关下的测点无数据 → 第一条和第三条合成一件）。
+ * 旧记录（告警行没有 start_at）：没有恢复时间和对象，沿用旧办法——只看开始时间，和上一行相隔 ≤ gapMin 分钟就合并。
+ *   这样旧日报的显示和改之前一样，不报错也不变差；要它也按对象分开，只能重新生成那天的日报。
+ * → [{ time, end, ongoing, kind, level, title, events[] }]；end = 恢复时刻（旧记录 = 最后一条的开始时刻），ongoing = 还没恢复
  */
 export function groupTimeline(items, gapMin = 20) {
   const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : NaN }
+  const gap = gapMin * 60e3
   const out = []
-  for (const it of items || []) {
+  // 先按开始时刻排好（稳定排序）：后端同一分钟里的几行是接口给的倒序，网关离线可能排在它下面设备的后面。
+  // 键 = 分钟（time）+ 新记录 start_at 里的秒；旧记录没有 start_at，秒算 0，同一分钟里原来的先后不变
+  const sec = (x) => { const m = /T\d{2}:\d{2}:(\d{2})/.exec(typeof x?.start_at === 'string' ? x.start_at : ''); return m ? +m[1] : 0 }
+  // 没有时刻的行跟着前一行走（键沿用前一行的），不挪位置
+  let last = -1
+  const keyed = (items || []).map((x, i) => { const m = mins(x?.time); if (!Number.isNaN(m)) last = m * 60 + sec(x); return [x, last, i] })
+  const sorted = keyed.sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((p) => p[0])
+  for (const it of sorted) {
     const kind = it.kind || 'stat'
     if (kind === 'patrol') continue
+    const t0 = kind === 'alarm' ? ms(it.start_at) : NaN
+    if (kind === 'alarm' && !Number.isNaN(t0)) {
+      const objs = Array.isArray(it.objects) ? it.objects.filter((o) => typeof o === 'string' && o) : []
+      const t1 = it.active ? Infinity : Number.isNaN(ms(it.end_at)) ? t0 : ms(it.end_at)   // 恢复时间缺了：只当它持续到开始那一刻
+      const down = it.gateway && objs.includes(`网关/${it.gateway}`)   // 这一行是网关离线
+      let g = null
+      for (let i = out.length - 1; i >= 0 && !g; i--) {
+        const x = out[i]
+        if (x.kind !== 'alarm' || x._t1 == null) continue
+        const same = objs.some((o) => x._ends.has(o) && t0 <= x._ends.get(o) + gap)
+        const up = !down && it.gateway ? x._down.get(it.gateway) : null
+        if (same || (up && t0 >= up[0] && t0 <= up[1])) g = x
+      }
+      if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _t1: t1, _ends: new Map(), _down: new Map() })
+      g.events.push(it.event)
+      for (const o of objs) g._ends.set(o, Math.max(t1, g._ends.get(o) ?? -Infinity))   // 每个对象记它自己的恢复时刻（后端一行只有一个对象）
+      if (down) { const d = g._down.get(it.gateway); g._down.set(it.gateway, [Math.min(t0, d?.[0] ?? t0), Math.max(t1, d?.[1] ?? t1)]) }
+      if (t1 > g._t1) g._t1 = t1
+      if (levelOf(it) === 'c' || !g.level) g.level = levelOf(it)
+      continue
+    }
     const prev = out[out.length - 1]
-    if (kind === 'alarm' && prev?.kind === 'alarm' && mins(it.time) - mins(prev.end) <= gapMin) {
+    if (kind === 'alarm' && prev?.kind === 'alarm' && prev._t1 == null && mins(it.time) - mins(prev.end) <= gapMin) {
       prev.events.push(it.event)
       prev.end = it.time
       if (levelOf(it) === 'c') prev.level = 'c'
       continue
     }
-    out.push({ time: it.time, end: it.time, kind, events: [it.event], level: levelOf(it) })
+    out.push({ time: it.time, end: it.time, ongoing: false, kind, events: [it.event], level: levelOf(it) })
   }
   for (const g of out) {
-    if (g.events.length < 2) { g.title = g.events[0]; continue }
+    const fresh = g._t1 != null   // 新记录合出来的一件
+    if (fresh) {
+      g.ongoing = g._t1 === Infinity
+      g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._t0, g._t1)
+      for (const k of ['_t0', '_t1', '_ends', '_down']) delete g[k]
+    }
+    // 单条的新记录：还没恢复由时间列的「进行中」表示，标题里不重复（旧记录时间列不写，标题照旧）
+    if (g.events.length < 2) { g.title = fresh && g.ongoing ? String(g.events[0] ?? '').replace(/（进行中）$/, '') : g.events[0]; continue }
     const heads = []
     for (const e of g.events) {
-      const h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
+      let h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
+      let w = 1
+      if (fresh) {
+        h = h.replace(/（进行中）$/, '')   // 新记录：还没恢复由这一行的 ongoing 表示，标题里不重复，同类才能数成 ×N
+        // 后端把同一对象同一分钟的几条写成「测点无数据 × 2（…、…）」：标题只取「测点无数据」，按 2 条数（旧记录照旧不动）
+        const n = /×\s*(\d+)\s*（/.exec(String(e))
+        if (n) { h = h.replace(/\s*×.*$/, '').trim(); w = +n[1] }
+      }
       const x = heads.find((y) => y.h === h)
-      if (x) x.n++; else heads.push({ h, n: 1 })
+      if (x) x.n += w; else heads.push({ h, n: w })
     }
     g.title = heads.map((x) => (x.n > 1 ? `${x.h} ×${x.n}` : x.h)).join(' · ')
+    if (fresh) g.alarms = heads.reduce((t, x) => t + x.n, 0)   // 新记录：这一件里的告警条数（一个条目可能是「× 2」）
   }
   return out
+}
+/** 恢复时刻怎么写：同一天写 HH:MM；过了零点写「次日 HH:MM」，再往后写「MM-DD HH:MM」（按站点时区 UTC+8） */
+const endLabel = (t0, t1) => {
+  const day = (t) => Math.floor((t + 8 * 3600e3) / 86400e3)
+  const d = new Date(t1 + 8 * 3600e3), n = day(t1) - day(t0)
+  const p = (x) => String(x).padStart(2, '0'), t = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`
+  return n <= 0 ? t : n === 1 ? `次日 ${t}` : `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${t}`
 }
 const alarmHead = (e) => {
   const m = /^(严重|警告|提示)告警：([^，,]*)/.exec(e || '')

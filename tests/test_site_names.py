@@ -43,6 +43,24 @@ class ReplaceCodesTest(unittest.TestCase):
         self.assertEqual(replace_codes(f"[{CODE}](https://example.invalid/sites/{CODE})", N),
                          f"[{NAME}](https://example.invalid/sites/{CODE})")
 
+    def test_unquoted_params_in_brackets_untouched(self):
+        """钉（#88 评审留下的）：不带引号的参数写法不换——= 或标识符后面的半角括号（中间有空格、套几层、方括号、花括号），
+        以及同一个括号里排在后面的站码。原则是宁可漏换，不要多换。
+        把 _NOT_PROSE 的括号规则改回只认「=(」和「标识符(」→ 前一组红；把往前看的字数改回 48 → 长列表那条红。"""
+        for s in (f"site=( {CODE})", f"site=(({CODE}))", f"site=[{CODE}]", f"site={{{CODE}}}", f"sites=(st-zz, {CODE})",
+                  f"site = [ {CODE} ]", f"sites=[st-zz,{CODE}]", f'sites=("st-zz", {CODE})', f"sites={{st-zz, st-yy, {CODE}}}",
+                  f"get_alarms( {CODE} )", f"get_alarms(st-zz, {CODE})", f"get_alarms(({CODE}))", f"sites[{CODE}]",
+                  "sites=(" + ", ".join(f"st-zz-{i:02d}" for i in range(12)) + f", {CODE})"):
+            self.assertEqual(replace_codes(s, N), s, s)
+        # 不能误伤：全角括号、正常句子里的半角括号、括号已经关上之后、中文后面的括号
+        for s, want in ((f"共两个站（st-zz, {CODE}）", f"共两个站（st-zz, {NAME}）"), (f"压力=0.7（{CODE} 实测）", f"压力=0.7（{NAME} 实测）"),
+                        (f"（{CODE}）整体正常", f"（{NAME}）整体正常"), (f"站点({CODE})正常", f"站点({NAME})正常"),
+                        (f"[{CODE}] 正常", f"[{NAME}] 正常"), (f"启停 46 次({CODE})", f"启停 46 次({NAME})"),
+                        (f"a=(1+2), {CODE} 正常", f"a=(1+2), {NAME} 正常"), (f"x=[1, 2], {CODE} 正常", f"x=[1, 2], {NAME} 正常"),
+                        (f"sites=(st-zz, st-yy) 之外，{CODE} 正常", f"sites=(st-zz, st-yy) 之外，{NAME} 正常"),
+                        (f"结果=正常，{CODE} 无告警", f"结果=正常，{NAME} 无告警"), (f"（见 A, B, {CODE}）", f"（见 A, B, {NAME}）")):
+            self.assertEqual(replace_codes(s, N), want, s)
+
     def test_only_listed_sites(self):
         """钉：只换表里给的站（本站），别的站码不动；给了多个站就各换各的、长码优先。去掉「只换表里的」→ 会按猜的名字乱换。"""
         self.assertEqual(replace_codes(f"{CODE} 和 st-other-01 都正常", N), f"{NAME} 和 st-other-01 都正常")
