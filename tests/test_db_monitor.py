@@ -129,12 +129,52 @@ class DbMonitorTest(unittest.TestCase):
         self.assertEqual([r[1] for r in rows[8:]], [None] * 4)                             # 缺表：不画成「总功率掉到 50」
         self.assertEqual([r[4] for r in rows[:8]], [900.0] * 8)                            # 有效时长 = 两块表都有数的分钟数 × 60
         self.assertEqual([r[4] for r in rows[8:]], [0.0] * 4)
-        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 3600)                   # 查 telemetry_1h
+        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 3600)                   # 小时格：也按 1 分钟判
         self.assertEqual([None if r[1] is None else round(r[1], 3) for r in rows], [70.0, 70.0, None])
-        # 1d：这一天里 b 表也有数（前 2 h），两块表的日均值相加。日格是整天的平均，不是「同时有数的时段」的平均
-        rows = _series_rows(self.c, pt, t, t + timedelta(days=1), 86400)                   # 查 telemetry_1d
+        self.assertEqual([r[4] for r in rows], [3600.0, 3600.0, 0.0])
+        # 1d：按小时判，两块表都完整的小时（前 2 h）才算，天值 = 这两小时的均值，有效时长 = 2 h（以前是两块表日均值直接相加）
+        rows = _series_rows(self.c, pt, t, t + timedelta(days=1), 86400)
         self.assertEqual(len(rows), 1)
         self.assertAlmostEqual(rows[0][1], 70.0, delta=0.01)
+        self.assertEqual(rows[0][4], 7200.0)
+
+    def test_history_multi_meter_no_stitching(self):
+        """严格口径（决策记录 2026-12-09）：A 表只有前半小时、B 表只有后半小时，不能拼成一格「完整」的小时 / 天。
+        对照：两块表整小时都有数的那一小时照常求和。"""
+        from newco.api import SITE_HOUR_COMPLETE, _series_rows
+        t = T0 + timedelta(days=7)
+        a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
+        self.put(a, [(t + timedelta(seconds=10 * k), 50.0) for k in range(6 * 60)])          # 第 1 小时整小时
+        self.put(b, [(t + timedelta(seconds=10 * k), 20.0) for k in range(6 * 60)])
+        h2 = t + timedelta(hours=1)
+        self.put(a, [(h2 + timedelta(seconds=10 * k), 50.0) for k in range(6 * 30)])          # 第 2 小时：A 前半、B 后半
+        self.put(b, [(h2 + timedelta(minutes=30, seconds=10 * k), 20.0) for k in range(6 * 30)])
+        for v in ("telemetry_1m", "telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
+        pt = {"ids": [a, b], "unit": "kW"}
+        rows = _series_rows(self.c, pt, t, t + timedelta(hours=2), 3600)
+        self.assertEqual([None if r[1] is None else round(r[1], 3) for r in rows], [70.0, None])
+        self.assertEqual([r[4] for r in rows], [3600.0, 0.0])
+        rows = _series_rows(self.c, pt, t, t + timedelta(days=1), 86400)
+        self.assertEqual(len(rows), 1)
+        self.assertAlmostEqual(rows[0][1], 70.0, delta=0.01)
+        self.assertEqual(rows[0][4], 3600.0)                                                # 只有第 1 小时算数
+        self.assertEqual(SITE_HOUR_COMPLETE, 0.9)
+
+    def test_history_multi_meter_hour_threshold(self):
+        """按小时判的门槛：每块表达到自己满小时样本数的 90% 才算完整。B 表少 5%（95%）算完整，少 20%（80%）不算。
+        「满小时样本数」取这块表在窗口里最多的那个小时，不看配置的采集周期（这里配置是 5 s，实际 10 s 一条）。"""
+        from newco.api import _series_rows
+        t = T0 + timedelta(days=9)
+        a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
+        for h, b_count in ((0, 360), (1, 342), (2, 288)):                                     # B：满、95%、80%
+            base = t + timedelta(hours=h)
+            self.put(a, [(base + timedelta(seconds=10 * k), 50.0) for k in range(360)])
+            self.put(b, [(base + timedelta(seconds=10 * k), 20.0) for k in range(b_count)])
+        for v in ("telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
+        rows = _series_rows(self.c, {"ids": [a, b], "unit": "kW"}, t, t + timedelta(days=1), 86400)
+        self.assertEqual(rows[0][4], 7200.0)                                                # 第 1、2 小时算，第 3 小时不算
 
     def test_history_long_range_from_1h_1d(self):
         """> 10 天查 telemetry_1h、> 180 天查 telemetry_1d（99i）；first_v / last_v 给电量计数器算 last − first。"""

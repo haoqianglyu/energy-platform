@@ -32,16 +32,31 @@ class SeriesSumTest(unittest.TestCase):
         return out, c.calls[0]
 
     def test_multi_meter_aggregated_does_not_crash(self):
-        for bucket, span, tbl, grain in [(60, timedelta(hours=6), "telemetry_1m", 60), (900, timedelta(days=5), "telemetry_1m", 60),
-                                         (3600, timedelta(days=30), "telemetry_1h", 3600), (86400, timedelta(days=400), "telemetry_1d", 86400)]:
-            with self.subTest(bucket=bucket):
+        """出图格 < 1 天一律按 1 分钟判（小时格也查 telemetry_1m，不再查 telemetry_1h 宽松相加；决策记录 2026-12-09）"""
+        for bucket, span in [(60, timedelta(hours=6)), (900, timedelta(days=5)), (3600, timedelta(days=30)), (3600, timedelta(days=180))]:
+            with self.subTest(bucket=bucket, span=span):
                 out, (sql, params) = self.rows(3, bucket, span, [(1000, 70.0, 2), (2000, None, 0)])
-                self.assertIn(f"FROM {tbl} ", sql)
+                self.assertIn("FROM telemetry_1m ", sql)
                 self.assertIn("point_id = ANY(%(ids)s)", sql)
                 self.assertIn("CASE WHEN count(avg) = %(n)s THEN sum(avg) END", sql)   # 缺一块表的格子不出数
                 self.assertEqual((params["ids"], params["n"], params["b"]), ([1, 2, 3], 3, bucket))
-                # [ms, 平均, 最小, 最大, 有效秒数]：求和后的最小 / 最大没有意义，给 None；有效秒数 = 有数的格数 × 源表粒度
-                self.assertEqual(out, [[1000, 70.0, None, None, 2.0 * grain], [2000, None, None, None, 0.0]])
+                # [ms, 平均, 最小, 最大, 有效秒数]：求和后的最小 / 最大没有意义，给 None；有效秒数 = 所有表都有数的分钟数 × 60
+                self.assertEqual(out, [[1000, 70.0, None, None, 120.0], [2000, None, None, None, 0.0]])
+
+    def test_multi_meter_by_hour(self):
+        """出图格 1 天（窗口 > 180 天）、或区间早于 1m 保留期（760 天）：按小时判，查 telemetry_1h，每块表要达到自己满小时样本数的 90%"""
+        old = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(days=800)
+        for bucket, t0 in [(86400, T1 - timedelta(days=400)), (3600, old)]:
+            with self.subTest(bucket=bucket, t0=t0):
+                c = FakeCursor([(1000, 70.0, 2), (2000, None, 0)])
+                out = api._series_rows(c, {"ids": [1, 2, 3], "iv": 1}, t0, t0 + timedelta(days=30), bucket)
+                (sql, params), = c.calls
+                self.assertIn("FROM telemetry_1h ", sql)
+                self.assertNotIn("telemetry_1d", sql)
+                self.assertIn("max(n_good) OVER (PARTITION BY point_id)", sql)
+                self.assertIn("n_good >= %(r)s * full_n", sql)
+                self.assertEqual((params["n"], params["r"], params["b"]), (3, api.SITE_HOUR_COMPLETE, bucket))
+                self.assertEqual(out, [[1000, 70.0, None, None, 7200.0], [2000, None, None, None, 0.0]])   # 完整小时数 × 3600
 
     def test_single_meter_aggregated_unchanged(self):
         out, (sql, params) = self.rows(1, 900, timedelta(days=5), [(1000, 45.0, 40.0, 50.0, 15), (2000, None, None, None, None)])

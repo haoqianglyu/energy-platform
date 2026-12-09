@@ -1262,6 +1262,12 @@ def _main_meter_removed(c, station_id: int) -> bool:
         "WHERE d.station_id = %s AND d.kind = 'meter' AND d.rated->>'role' = 'main'", (station_id,)).fetchone()[0])
 
 
+# 多表求和按小时判完整时，一块表这一小时的有效样本数要达到它满小时样本数的多少。90%：3 块表各 ≥ 90% 时同时有数的时间至少 70%，
+# 「A 表前半小时 + B 表后半小时」这种拼接被排除。「满小时样本数」取这块表在查询窗口里最多的那个小时，不用配置的采集周期去算：
+# 模拟预灌 / 真机上报的周期和测点配置不一定一致（见下面单表分支的注释，11/13）。
+SITE_HOUR_COMPLETE = 0.9
+
+
 def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
     """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min（聚合）基础格上所有电表都有有效值才求和，
     再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。"""
@@ -1299,14 +1305,27 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
         # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
         # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
         return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
-    # 多块电表求和（全站总功率）。上面那个 return 曾经少缩进一级，落在 if 外面：单表照常返回，多表走到它时 rows 还没赋值，
-    # 直接 UnboundLocalError（接口 500），下面这段永远走不到（P1-06）
+    # 多块电表求和（全站总功率）：只统计所有表同时有数的时段（决策记录 2026-12-09，Fable 定）。
+    #   按分钟判（出图格 < 1 天、且 1m 还在保留期内）：1 分钟格所有表都有有效值才求和，再平均到出图格；
+    #   按小时判（出图格 1 天，即窗口 > 180 天；或早于 1m 保留期）：每块表这一小时的有效样本数 ≥ 它自己在窗口内满小时样本数的
+    #   SITE_HOUR_COMPLETE，才算这块表这一小时完整；所有表都完整的小时才求和，天值 = 完整小时的均值。
+    # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
+    if bucket < 86400 and t0 >= datetime.now(timezone.utc) - timedelta(days=760):
+        rows = c.execute(
+            "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
+            "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+            "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
+            "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
+        return [[t, v, None, None, float(k) * 60] for t, v, k in rows]
     rows = c.execute(
-        "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
-        f"  FROM {tbl} WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+        "WITH h AS (SELECT point_id, bucket, avg, n_good, max(n_good) OVER (PARTITION BY point_id) AS full_n "
+        "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s), "
+        "m AS (SELECT bucket, CASE WHEN count(*) FILTER (WHERE n_good > 0 AND n_good >= %(r)s * full_n) = %(n)s "
+        "  THEN sum(avg) END AS v FROM h GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
-        "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
-    return [[t, v, None, None, float(k) * grain] for t, v, k in rows]
+        "FROM m GROUP BY 1 ORDER BY 1",
+        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n, "r": SITE_HOUR_COMPLETE}).fetchall()
+    return [[t, v, None, None, float(k) * 3600] for t, v, k in rows]
 
 
 def _round(v, unit):
