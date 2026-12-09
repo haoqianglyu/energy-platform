@@ -60,10 +60,13 @@ def _insight_cfg() -> dict:
         return {}
 
 
-def ai_enabled(cfg: dict, tenant: str, code: str) -> bool:
-    """「诊断报告」界面开关：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml 额外开启的站
-    （newco/cfglocal.py；agent 巡检选站读同一份，缺省界面开 = 巡检实际跑；标了 patrol: false 的只开界面）。"""
-    return code in (cfg.get("sites") or []) or any((tenant, code) == x[:2] for x in cfglocal.ai_sites())
+def ai_enabled(cfg: dict, tenant: str, code: str) -> tuple[bool, bool]:
+    """(「诊断报告」界面开关, 是否排定时巡检)：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml
+    额外开启的站（newco/cfglocal.py；agent 巡检选站读同一份，缺省界面开 = 巡检实际跑；标了 patrol: false 的只开界面）。"""
+    if code in (cfg.get("sites") or []):
+        return True, True
+    hit = next((x for x in cfglocal.ai_sites() if x[:2] == (tenant, code)), None)
+    return hit is not None, bool(hit and hit[2])
 
 
 def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
@@ -156,7 +159,7 @@ def ai_latest(site: str, request: Request):
         _attach_feedback(c, items, request.state.user)
     lt = items[0] if latest else None
     lo = items[-1] if last_ok else None
-    enabled = ai_enabled(cfg, st["tenant_id"], st["code"])
+    enabled, scheduled = ai_enabled(cfg, st["tenant_id"], st["code"])
     every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
     minute = int(cfg.get("patrol_minute", 5))
     return {"site": st["code"], "station_id": st["id"], "enabled": enabled, "now": now.isoformat(timespec="seconds"),
@@ -169,7 +172,8 @@ def ai_latest(site: str, request: Request):
             "today": _today_counts(today),
             "schedule": {"every": f"{every_h}h", "every_hours": every_h, "minute": minute,
                          "daily_at": cfg.get("daily_at", "07:00")},
-            "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if enabled else None}
+            # 只开页面、不排定时巡检的站（patrol: false）不给下次时间
+            "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if scheduled else None}
 
 
 PATROL_SORTS: listing.Sorts = {

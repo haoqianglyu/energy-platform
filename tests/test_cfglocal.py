@@ -79,7 +79,9 @@ class AiSitesTest(Base):
         from newco.api_ai import ai_enabled
         base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
         ic = agent_config.load(self.AGENT_YAML).insight
-        return ai_enabled(base, tenant, code), code in ic.sites, ic
+        ui, scheduled = ai_enabled(base, tenant, code)
+        self.assertEqual(scheduled, ui and code in ic.sites, (tenant, code))   # api 的「下次巡检」与 agent 选站一致
+        return ui, code in ic.sites, ic
 
     def test_no_file_same_as_before(self):
         base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
