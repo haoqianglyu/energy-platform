@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { canSeeDevcfg, diffConfigs, buildOverrides } from '../src/admin/devcfg.js'
 import { devcfgApi, devcfgAsset } from '../src/api/mockDevcfg.js'
 import { assetRows } from '../src/api/mockAssets.js'
+import { modelRows } from '../src/api/mockModels.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const plat = fixtureMe('platform_admin'); plat.caps.devices = { access: 'rw', scope: 'platform' }
@@ -118,10 +119,34 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
   assert.equal(devcfgAsset(mine.id, plat, AG), null)
   call('POST', `/admin/config-devices/${d1.json.id}/remove`, { confirm: 'lib-1' })
   assert.equal(mine.status, 'allocated'); assert.equal(devcfgAsset(mine.id, plat, AG), null)
+  const pv = (id) => list('retired').find((x) => x.id === id).prev_asset
+  assert.deepEqual([pv(d1.json.id).status, pv(d1.json.id).state], ['allocated', 'idle'])
   assert.equal(mk('lib-2', 92, mine.id).status, 201)
+  // prev_asset 读设备库里这台硬件现在的状态，不读移出时的快照（Codex 评审建议）
+  assert.deepEqual([pv(d1.json.id).status, pv(d1.json.id).state, pv(d1.json.id).state_name], ['installed', 'installed', '已装到别的设备上'])
   const back1 = call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a', asset_id: mine.id })
   assert.deepEqual([back1.status, back1.json.code], [409, 'asset_unavailable']); assert.match(back1.json.detail, /已安装/)
-  assert.equal(call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a' }).status, 200)
+  // 原硬件装到了别的设备上：不自动新建台账（实物可能还在用），要带 asset_id 换一台
+  const noAuto = call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a' })
+  assert.deepEqual([noAuto.status, noAuto.json.code], [409, 'asset_unavailable']); assert.match(noAuto.json.detail, /已安装.*不自动新建台账.*asset_id/)
+  assert.equal(pv(d1.json.id).status, 'installed')                         // 被拒没生效
+  // 收回入库同样不自动新建；报修后不带 asset_id 就按型号新建（型号停用时 409）
+  const d2 = list('active').find((x) => x.code === 'lib-2')
+  assert.equal(call('POST', `/admin/config-devices/${d2.id}/remove`, { confirm: 'lib-2' }).status, 200)   // 硬件回到「已分配」
+  const url3 = `/admin/config-devices/${d1.json.id}/restore`
+  mine.status = 'in_stock'; mine.agent = null
+  assert.deepEqual([pv(d1.json.id).status, pv(d1.json.id).state], ['in_stock', 'idle'])
+  assert.match(call('POST', url3, { bus: 'rs485-a' }).json.detail, /在库.*不自动新建台账/)
+  mine.status = 'repair'
+  assert.deepEqual([pv(d1.json.id).state, pv(d1.json.id).state_name], ['repair', '维修中'])
+  const m3 = modelRows().find((x) => x.id === mine.model.id)
+  m3.status = 'retired'
+  try {
+    const off = call('POST', url3, { bus: 'rs485-a' })
+    assert.deepEqual([off.status, off.json.code], [409, 'asset_unavailable']); assert.match(off.json.detail, /型号已停用.*asset_id/)
+  } finally { m3.status = 'active' }
+  const auto3 = call('POST', url3, { bus: 'rs485-a' })
+  assert.equal(auto3.status, 200); assert.match(auto3.json.asset_code, /^AS-P/)
   // 原硬件还能用的那台（种子里已移出、没留地址）：带 asset_id 一律 409
   const fine = list('retired').find((x) => x.id !== broken.id && x.conn.unit_id == null)
   assert.match(call('POST', `/admin/config-devices/${fine.id}/restore`, { bus: 'rs485-a', conn: { unit_id: 44 }, asset_id: other.id }).json.detail, /仍可用/)

@@ -260,7 +260,9 @@ class NoSnDbTest(unittest.TestCase):
             sid2 = self.q("INSERT INTO device_asset (model_id, sn, sn_source) VALUES (%s, %s, 'vendor') RETURNING id", self.gw_model, fresh.upper())[0]
             self.assets.append(sid2)                                               # 同型号已有一台 SN 恰好是这个号的硬件（不是资产编码）
             with mock.patch.object(codes, "new_gateway_id", side_effect=[fresh, "kd-gw-" + tail()]) as m:
-                self.rejected(lambda: self.register(model_id=self.gw_model), 409, "already_exists", "device_asset_model_id_sn_key")
+                detail = self.rejected(lambda: self.register(model_id=self.gw_model), 409, "already_exists", "device_asset_model_id_sn_key").json()["detail"]
+                self.assertIn(f"同型号已有一台铭牌序列号是 {fresh.upper()} 的硬件", detail)   # 按真实原因说，不说「已绑定别的网关」
+                self.assertNotIn("网关", detail.split("（")[0])
                 self.assertEqual(m.call_count, 1)
 
     def test_register_with_asset(self):
@@ -458,6 +460,32 @@ class NoSnDbTest(unittest.TestCase):
         self.assertEqual(self.audit("device_config.restore", d1["id"])["asset_source"], "platform_new")
         row = self.rows()[d1["id"]]
         self.assertEqual((row["status"], row["asset_code"], row["prev_asset"]), ("active", self.asset(new)[0], None))
+        # d2 的原硬件装到了别的设备上：不自动新建（实物可能还在用），409 提示带 asset_id
+        self.rejected(lambda: self.req("platform-admin", "POST", f"/api/admin/config-devices/{d2['id']}/restore", json={}), 409,
+                      "asset_unavailable", "不自动新建台账")
+
+    def test_restore_auto_new_needs_active_model(self):
+        """移回要按型号新建台账（平台硬件报修 / 客户自有）时，型号已停用 → 409 asset_unavailable，库不变（同配入直选型号的检查）；
+        平台硬件的提示带 asset_id；型号重新启用后照常新建。钉的是 _restore_asset.register() 里的型号状态检查。"""
+        d = self.assign(model={"model_id": self.mid})
+        c = self.assign(model={"model_id": self.mid, "ownership": "customer"})
+        for x, reason in ((d, ""), (c, "客户换表")):
+            r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{x['id']}/remove", json={"confirm": x["code"], "reason": reason})
+            self.assertEqual(r.status_code, 200, r.text)
+        self.su.execute("UPDATE device_asset SET status = 'repair' WHERE id = %s", (d["asset_id"],))
+        restore = lambda x: self.req("platform-admin", "POST", f"/api/admin/config-devices/{x['id']}/restore", json={})   # noqa: E731
+        n = self.q("SELECT count(*) FROM device_asset")[0]
+        self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (self.mid,))
+        try:
+            self.rejected(lambda: restore(d), 409, "asset_unavailable", "型号已停用，不能按型号新建台账记录；可带 asset_id")
+            detail = self.rejected(lambda: restore(c), 409, "asset_unavailable", "型号已停用").json()["detail"]
+            self.assertNotIn("asset_id", detail)                                # 客户自有的不能带 asset_id，不这么提示
+            self.assertEqual((self.q("SELECT count(*) FROM device_asset")[0], self.rows(status="retired").keys() >= {d["id"], c["id"]}), (n, True))
+        finally:
+            self.su.execute("UPDATE device_model SET status = 'active' WHERE id = %s", (self.mid,))
+        for x, src in ((d, "platform_new"), (c, "customer_new")):
+            r = restore(x)
+            self.assertEqual((r.status_code, self.audit("device_config.restore", x["id"])["asset_source"]), (200, src), r.text)
 
 
     # ================= 项目阶段（P1-07）=================

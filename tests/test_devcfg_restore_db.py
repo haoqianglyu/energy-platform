@@ -644,12 +644,13 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(npts(), want)
 
     def test_original_hardware_unavailable(self):
-        """原硬件已不可用：被收回入库、分给了别的代理商、报修、报废、装到了别的设备上 → 不带 asset_id 时按型号自动新建一条台账记录（P1-09）：
+        """原硬件报修、报废、分给了别的代理商（项目换过代理商）→ 不带 asset_id 时按型号自动新建一条台账记录（P1-09）：
         平台供货、已安装、代理商 = 项目当前的代理商、资产编码由库里生成（KD-<类别前缀>-6 位）、SN = 资产编码；履历 register（restore / auto /
         restored_from），审计 asset_source = platform_new；原硬件那条一点不动。
+        原硬件被收回入库、装到了别的设备上 → 不自动新建（实物可能还在现场），不带 asset_id 也 409，提示带 asset_id；库不变。
         带 asset_id 换一台（兼容）：不是已分配 / 不是本项目代理商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）；
         带的是原台账 id 而原硬件已不可用 → 409 并说明现状（不悄悄换成新记录）。原硬件还能用时不许换。
-        钉的是 _restore_asset 里 platform_new 那个分支（去掉它，五种情况都回到 409）和带 asset_id 时的每个判断。"""
+        钉的是 _restore_asset 里 platform_new 那个分支和 o_auto 的范围（去掉 o_auto 的条件，收回 / 装到别处两种也会新建）和带 asset_id 时的每个判断。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
@@ -667,14 +668,24 @@ class RestoreDbTest(unittest.TestCase):
                     move(ox, status, agent)
                 before = self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", ox)
                 self.rejected(lambda dx=dx, ox=ox, word=word: self.restore(dx, bus=bus, asset_id=ox), 409, "asset_unavailable", word)
-                self.assert_auto_new(dx, ox, self.restore(dx, bus=bus, reason="原表不能用了"), "原表不能用了")
+                if status == "in_stock":                                       # 收回入库：不自动新建
+                    n = self.q("SELECT count(*) FROM device_asset")[0]
+                    self.rejected(lambda dx=dx: self.restore(dx, bus=bus), 409, "asset_unavailable", "在库」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id")
+                    self.assertEqual((self.q("SELECT count(*) FROM device_asset")[0], self.dev(dx["id"])[0], self.audits(dx["id"])), (n, "retired", []))
+                else:
+                    self.assert_auto_new(dx, ox, self.restore(dx, bus=bus, reason="原表不能用了"), "原表不能用了")
                 self.assertEqual(self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", ox),
                                  before)                                                   # 原硬件那条不动
-        # 原硬件移出后被配到了另一台设备上（已安装）→ 同样新建
+        # 原硬件移出后被配到了另一台设备上（已安装）→ 不自动新建，409；带 asset_id 换一台可以
         d2, orig2 = self.removed(gid, bus, 2)
         self.assertEqual(self.assign(gid, bus, 3, asset_id=orig2)["asset_id"], orig2)
         self.rejected(lambda: self.restore(d2, bus=bus, asset_id=orig2), 409, "asset_unavailable", "已安装")
-        self.assert_auto_new(d2, orig2, self.restore(d2, bus=bus), "")
+        n = self.q("SELECT count(*) FROM device_asset")[0]
+        self.rejected(lambda: self.restore(d2, bus=bus), 409, "asset_unavailable", "已安装」（实物可能还在用，不自动新建台账）")
+        self.assertEqual((self.q("SELECT count(*) FROM device_asset")[0], self.dev(d2["id"])[0]), (n, "retired"))
+        spare2 = self.asset()
+        r = self.restore(d2, bus=bus, asset_id=spare2)
+        self.assertEqual((r.status_code, r.json().get("asset_id")), (200, spare2), r.text)
         # 带 asset_id 换一台（原硬件已报废）
         move(orig, "scrapped", self.agent_b)
         in_stock = self.asset()
@@ -799,7 +810,7 @@ class RestoreDbTest(unittest.TestCase):
         移回走到这里时已锁网关、还没锁台账——在这里放一道两方栅栏，两边都到了再一起放行，必然互等，约 1 秒（deadlock_timeout）后
         数据库回滚其中一个。谁被回滚不由我们定，所以断言：恰好一个 409 conflict、另一个成功；失败的那个按它是哪个接口核对没留下任何东西
         （设备行、台账、履历、审计）；成功的那个三处一致；失败方重试得到正常的业务答复（配入：硬件已被对方装上 → 409 asset_unavailable，
-        不是 conflict、不是 500，换一台硬件成功；移回：带原台账 id 409，不带则按型号新建台账成功）——连接池之后是好的。钉的是 _guard 接 DeadlockDetected 和事务边界。"""
+        不是 conflict、不是 500，换一台硬件成功；移回：原硬件被装走了，带原台账 id 或不带 asset_id 都 409，带一台备用硬件换上成功）——连接池之后是好的。钉的是 _guard 接 DeadlockDetected 和事务边界。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
@@ -841,8 +852,9 @@ class RestoreDbTest(unittest.TestCase):
             self.assertEqual((new_dev(), self.dev(d["id"])[:3], self.asset_row(orig)[:3], self.audits(d["id"])),
                              (1, ("retired", None, None), ("installed", self.sid, a.json()["id"]), []))
             self.rejected(lambda: self.restore(d, bus=bus, asset_id=orig), 409, "asset_unavailable", "已安装")
-            r2 = self.restore(d, bus=bus)                                      # P1-09：原硬件被装走了，按型号新建台账
-            self.assertEqual((r2.status_code, self.audits(d["id"])[-1][2]["asset_source"]), (200, "platform_new"), r2.text)
+            self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "不自动新建")   # 原硬件被装走了：不按型号新建
+            r2 = self.restore(d, bus=bus, asset_id=spare)                      # 带 asset_id 换一台
+            self.assertEqual((r2.status_code, self.audits(d["id"])[-1][2]["asset_source"]), (200, "replaced"), r2.text)
 
     def test_unstick_frees_stuck_thread(self):
         """并发用例的收尾真的管用：让一个线程用连接池里的连接先锁住台账 x、再去等一把本用例一直拿着的行锁（台账 y），它一定卡住。

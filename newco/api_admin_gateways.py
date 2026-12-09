@@ -219,6 +219,16 @@ def _id_taken(c, gid: str) -> bool:
                           (gid, gid.upper())).fetchone())
 
 
+def _unique_msg(e: pg_errors.UniqueViolation, gid: str) -> str:
+    """登记网关撞上的唯一冲突 → 按真实原因说（Opus 评审细节 1），尾巴带约束名便于排查。"""
+    name = e.diag.constraint_name
+    why = {"gateway_pkey": f"网关编号 {gid} 已被占用",
+           "device_asset_asset_code_key": f"资产编码 {gid.upper()} 已被别的台账记录占用",
+           "device_asset_model_id_sn_key": f"同型号已有一台铭牌序列号是 {gid.upper()} 的硬件（台账里同型号序列号不能重复）；换个型号或先改掉那台的序列号",
+           "device_asset_gateway_key": "资产已绑定别的网关"}.get(name, "和已有记录冲突")
+    return f"{why}（{name}）"
+
+
 def _gw_model(c, model_id: int | None) -> int:
     """登记时建台账记录用的型号：给了就要是已启用的网关类别型号；没给记在「未登记」品牌的「未登记网关」占位型号下（同回填，待人工归并）。"""
     if model_id is None:
@@ -226,7 +236,11 @@ def _gw_model(c, model_id: int | None) -> int:
         brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()
         if not brand:
             raise ApiError(422, "库里没有「未登记」品牌，登记网关要给 model_id", "validation_failed")
-        return _draft_model(c, brand[0], "edge_gateway", "未登记网关")[0]
+        try:                     # 占位型号还没有时两个并发登记都会去建：后到的撞唯一约束，回滚到 savepoint 再查一次就有了（Opus 评审细节 2）
+            with c.transaction():
+                return _draft_model(c, brand[0], "edge_gateway", "未登记网关")[0]
+        except pg_errors.UniqueViolation:
+            return _draft_model(c, brand[0], "edge_gateway", "未登记网关")[0]
     r = c.execute("SELECT m.category_code, m.status FROM device_model m WHERE m.id = %s", (model_id,)).fetchone()
     if not r or r[1] != "active":
         raise ApiError(422, "型号不存在或未启用", "validation_failed")
@@ -238,7 +252,7 @@ def _gw_model(c, model_id: int | None) -> int:
 def _new_gateway(c, P, st, name: str, src: str, model_id: int) -> tuple[str, int]:
     """平台生成编号（kd-gw- + 6 位），同一事务建网关和它的台账记录（资产编码 = 编号大写，不让触发器另生成），返回 (编号, 台账 id)。
     先查两边有没有这个号；并发下仍可能撞（查完到插入之间别人用了）：每次插入一个 savepoint，按约束名认出是撞号就换号重试，
-    最多 ID_TRIES 次，仍撞 409。别的唯一冲突原样抛出，由调用方按原来的报错处理。"""
+    最多 ID_TRIES 次，仍撞 409。别的唯一冲突不重试，按真实原因 409（_unique_msg）。"""
     for _ in range(ID_TRIES):
         gid = codes.new_gateway_id()
         if _id_taken(c, gid):
@@ -254,7 +268,7 @@ def _new_gateway(c, P, st, name: str, src: str, model_id: int) -> tuple[str, int
         except pg_errors.UniqueViolation as e:
             if e.diag.constraint_name in ID_TAKEN:
                 continue
-            raise
+            raise ApiError(409, _unique_msg(e, gid), "already_exists") from None
         c.execute("UPDATE gateway SET asset_id = %s WHERE id = %s", (aid, gid))
         c.execute("INSERT INTO device_asset_event (asset_id, actor_id, action, from_status, to_status, agent_id, station_id, detail) "
                   "VALUES (%s, %s, 'register', NULL, 'installed', %s, %s, %s)",
@@ -275,12 +289,12 @@ def gateway_register(body: RegisterBody, request: Request):
     给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、
     绑定到该网关并写履历。两种都是状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。
     响应带只读的 display_code（大写编号）。审计 `gateway.register`。"""
-    if body.asset_id is not None and body.model_id is not None:
-        raise ApiError(422, "asset_id 和 model_id 不能同时给（选了现成资产就用它的型号）", "validation_failed")
     with A.pool.connection() as c:
         with c.transaction():
             P = authz.principal(c, request)
             sc = _platform(c, request)
+            if body.asset_id is not None and body.model_id is not None:   # 鉴权之后再判（未登录照样 401，Opus 评审细节 3）
+                raise ApiError(422, "asset_id 和 model_id 不能同时给（选了现成资产就用它的型号）", "validation_failed")
             # FOR SHARE：与「项目移回直营 / 换代理商」（先 UPDATE station 再迁资产）串行，不会读到旧代理商把资产留在那边（Codex 审 PR #33）
             st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s FOR SHARE", (body.station_id,)).fetchone()
             if not st:
@@ -294,7 +308,7 @@ def gateway_register(body: RegisterBody, request: Request):
                 try:
                     gid, aid = _new_gateway(c, P, st, body.name.strip(), src, mid)
                 except pg_errors.UniqueViolation as e:
-                    raise ApiError(409, f"资产已绑定别的网关（{e.diag.constraint_name}）", "already_exists") from None
+                    raise ApiError(409, _unique_msg(e, ""), "already_exists") from None
                 except pg_errors.CheckViolation as e:
                     raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
                 audit(c, request, "gateway.register", "gateway", gid, {"asset_id": aid, "name": body.name.strip(), "config_source": src,
@@ -334,7 +348,7 @@ def gateway_register(body: RegisterBody, request: Request):
             except pg_errors.UniqueViolation as e:
                 if e.diag.constraint_name == "gateway_pkey":
                     raise ApiError(409, f"网关编号 {gid} 已被占用", "already_exists") from None
-                raise ApiError(409, f"资产已绑定别的网关（{e.diag.constraint_name}）", "already_exists") from None
+                raise ApiError(409, _unique_msg(e, gid), "already_exists") from None
             except pg_errors.CheckViolation as e:
                 raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
             audit(c, request, "gateway.register", "gateway", gid, {"asset_id": a[0], "name": body.name.strip(), "config_source": src,
