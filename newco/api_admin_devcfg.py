@@ -767,14 +767,15 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
 
     if asset_id is not None and o and o[4] == "customer":
         raise ApiError(409, "客户自有设备移回时自动新建台账记录，不能带 asset_id", "asset_unavailable")
+    still_usable = f"原硬件 {o[5]} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）" if o_usable else ""
     if asset_id is not None and asset_id == orig_id and o_usable:      # 带的就是原台账 id：同样算「原硬件还能用却带了 asset_id」
-        raise ApiError(409, f"原硬件 {o[5]} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）", "asset_unavailable")
+        raise ApiError(409, still_usable, "asset_unavailable")
     if asset_id is not None and asset_id != orig_id:
         a = rows.get(asset_id)
         if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
             raise ApiError(404, "设备库里没有这台设备", "not_found")
         if o_usable:
-            raise ApiError(409, f"原硬件 {o[5]} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）", "asset_unavailable")
+            raise ApiError(409, still_usable, "asset_unavailable")
         if a[2] != "allocated" or a[3] != agent:
             raise ApiError(409, "换上的设备必须是「已分配」给本项目代理商的", "asset_unavailable")
         if a[1] != d["model_id"]:
