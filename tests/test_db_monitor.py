@@ -13,6 +13,12 @@ DSN = os.environ.get("TEST_DB_DSN")
 T0 = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
 
 
+def _series_rows_hourly(c, pt, t0, t1):
+    """按小时判的那条路（出图格 1 小时）"""
+    from newco.api import _series_rows
+    return _series_rows(c, pt, t0, t1, 3600)
+
+
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class DbMonitorTest(unittest.TestCase):
     @classmethod
@@ -141,7 +147,7 @@ class DbMonitorTest(unittest.TestCase):
     def test_history_multi_meter_no_stitching(self):
         """严格口径（决策记录 2026-12-09）：A 表只有前半小时、B 表只有后半小时，不能拼成一格「完整」的小时 / 天。
         对照：两块表整小时都有数的那一小时照常求和。"""
-        from newco.api import SITE_HOUR_COMPLETE, _series_rows
+        from newco.api import _series_rows
         t = T0 + timedelta(days=7)
         a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
         self.put(a, [(t + timedelta(seconds=10 * k), 50.0) for k in range(6 * 60)])          # 第 1 小时整小时
@@ -159,22 +165,51 @@ class DbMonitorTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertAlmostEqual(rows[0][1], 70.0, delta=0.01)
         self.assertEqual(rows[0][4], 3600.0)                                                # 只有第 1 小时算数
-        self.assertEqual(SITE_HOUR_COMPLETE, 0.9)
+
+    def hourly(self, t, plan):
+        """plan：[(A 这小时的样本数, B 这小时的样本数, 采样间隔秒)]，从 t 起逐小时写；样本数 0 = 这小时没数"""
+        a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
+        for h, (na, nb, step) in enumerate(plan):
+            base = t + timedelta(hours=h)
+            self.put(a, [(base + timedelta(seconds=step * k), 50.0) for k in range(na)])
+            self.put(b, [(base + timedelta(seconds=step * k), 20.0) for k in range(nb)])
+        for v in ("telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=3)))
+        return {"ids": [a, b], "unit": "kW"}
+
+    def complete_hours(self, pt, t, hours):
+        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=hours))
+        return [r[1] is not None for r in rows]
 
     def test_history_multi_meter_hour_threshold(self):
-        """按小时判的门槛：每块表达到自己满小时样本数的 90% 才算完整。B 表少 5%（95%）算完整，少 20%（80%）不算。
-        「满小时样本数」取这块表在窗口里最多的那个小时，不看配置的采集周期（这里配置是 5 s，实际 10 s 一条）。"""
-        from newco.api import _series_rows
+        """按小时判的门槛：每块表达到「满小时样本数」的 90% 才算完整（恰好 90% 算），B 表 95% 算、89% 不算、80% 不算。
+        「满小时样本数」取前后 3 小时内的最大值，不看配置的采集周期（这里配置是 5 s，实际 10 s 一条）。"""
         t = T0 + timedelta(days=9)
+        pt = self.hourly(t, [(360, 360, 10), (360, 342, 10), (360, 324, 10), (360, 320, 10), (360, 288, 10), (360, 360, 10)])
+        self.assertEqual(self.complete_hours(pt, t, 6), [True, True, True, False, False, True])
+
+    def test_history_multi_meter_rate_change(self):
+        """采样周期中途变了（演示站：先 10 秒一条的预灌，后 1 秒一条的实时）：只在切换处前后 3 小时内判空，两段各自照常算。
+        如果「满小时样本数」取整个窗口的最大值，前面 10 秒一条的那 12 小时会全部判空（只有 10%）。"""
+        t = T0 + timedelta(days=12)
+        pt = self.hourly(t, [(360, 360, 10)] * 12 + [(3600, 3600, 1)] * 12)
+        ok = self.complete_hours(pt, t, 24)
+        self.assertEqual(ok[:9], [True] * 9)                     # 离切换处 3 小时以外的预灌小时照常算
+        self.assertEqual(ok[9:12], [False] * 3)                  # 切换前 3 小时：邻近有 1 秒一条的小时，判空
+        self.assertEqual(ok[12:], [True] * 12)
+
+    def test_history_multi_meter_bad_quality_only(self):
+        """一块表这一小时只有坏质量样本（n_good = 0）：不算完整，不能只剩另一块表的数冒充总功率（E14 同类）"""
+        t = T0 + timedelta(days=15)
         a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
-        for h, b_count in ((0, 360), (1, 342), (2, 288)):                                     # B：满、95%、80%
+        for h in range(3):
             base = t + timedelta(hours=h)
             self.put(a, [(base + timedelta(seconds=10 * k), 50.0) for k in range(360)])
-            self.put(b, [(base + timedelta(seconds=10 * k), 20.0) for k in range(b_count)])
+            self.put(b, [(base + timedelta(seconds=10 * k), 20.0) for k in range(360)], quality="GOOD" if h != 1 else "BAD")
         for v in ("telemetry_1h", "telemetry_1d"):
             self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
-        rows = _series_rows(self.c, {"ids": [a, b], "unit": "kW"}, t, t + timedelta(days=1), 86400)
-        self.assertEqual(rows[0][4], 7200.0)                                                # 第 1、2 小时算，第 3 小时不算
+        rows = _series_rows_hourly(self.c, {"ids": [a, b], "unit": "kW"}, t, t + timedelta(hours=3))
+        self.assertEqual([None if r[1] is None else round(r[1], 3) for r in rows], [70.0, None, 70.0])
 
     def test_history_long_range_from_1h_1d(self):
         """> 10 天查 telemetry_1h、> 180 天查 telemetry_1d（99i）；first_v / last_v 给电量计数器算 last − first。"""

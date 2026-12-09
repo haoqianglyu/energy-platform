@@ -1263,14 +1263,18 @@ def _main_meter_removed(c, station_id: int) -> bool:
 
 
 # 多表求和按小时判完整时，一块表这一小时的有效样本数要达到它满小时样本数的多少。90%：3 块表各 ≥ 90% 时同时有数的时间至少 70%，
-# 「A 表前半小时 + B 表后半小时」这种拼接被排除。「满小时样本数」取这块表在查询窗口里最多的那个小时，不用配置的采集周期去算：
-# 模拟预灌 / 真机上报的周期和测点配置不一定一致（见下面单表分支的注释，11/13）。
+# 「A 表前半小时 + B 表后半小时」这种拼接被排除（决策记录 2026-12-09）。
 SITE_HOUR_COMPLETE = 0.9
+# 「满小时样本数」= 这块表前后 SITE_HOUR_NEIGHBOR 小时内（按时间范围取，共 7 小时）n_good 最多的那小时。
+# 不用配置的采集周期算：模拟预灌 / 真机上报的周期和测点配置不一定一致（见单表分支的注释，11/13）；
+# 也不取整个窗口的最大值：演示站先有 10 秒一条的预灌、后有 1 秒一条的实时，窗口跨两段时预灌那段会全部判空。
+# 采样周期切换处最多空 3 小时；盲区：一块表连续 7 小时以上每小时都只报一半，会当成完整（等同周期变了）。
+SITE_HOUR_NEIGHBOR = 3
 
 
 def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
-    """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min（聚合）基础格上所有电表都有有效值才求和，
-    再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。"""
+    """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min / 1 h（聚合）基础格上所有电表都有有效值才求和，
+    再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。1 h 基础格怎么算「有有效值」见多表分支。"""
     if pt.get("derived"):
         return _derived_rows(c, st_for_derived.get(), _scene(st_for_derived.get()), pt["derived"], t0, t1, bucket)
     n = len(pt["ids"])
@@ -1288,7 +1292,7 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
                 "SELECT (extract(epoch FROM t) * 1000)::bigint, CASE WHEN count(v) = %(n)s THEN sum(v) END "
                 "FROM s GROUP BY t ORDER BY t", {"ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
         return [[t, v, None, None, None] for t, v in rows]
-    # 聚合源：≥ 1 天格查 telemetry_1d，≥ 1 h 格查 telemetry_1h（> 10 天 / > 180 天），否则 telemetry_1m；
+    # 聚合源（单表；多表求和另见下面）：≥ 1 天格查 telemetry_1d，≥ 1 h 格查 telemetry_1h（> 10 天 / > 180 天），否则 telemetry_1m；
     # 1m 只留 25 个月，更早的窗口改查 1h。grain = 源表一格的秒数（有效时长 = 有数据的格数 × grain）
     if bucket >= 86400:
         tbl, grain = "telemetry_1d", 86400
@@ -1306,9 +1310,10 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
         # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
         return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
     # 多块电表求和（全站总功率）：只统计所有表同时有数的时段（决策记录 2026-12-09，Fable 定）。
-    #   按分钟判（出图格 < 1 小时，即窗口 ≤ 10 天，且 1m 还在保留期内）：1 分钟格所有表都有有效值才求和，再平均到出图格；
-    #   按小时判（出图格 1 小时 / 1 天，即窗口 > 10 天；或早于 1m 保留期）：每块表这一小时的有效样本数 ≥ 它自己在窗口内满小时
-    #   样本数的 SITE_HOUR_COMPLETE，才算这块表这一小时完整；所有表都完整的小时才求和，天值 = 完整小时的均值。
+    #   按分钟判（出图格 < 1 小时，且 1m 还在保留期内；自动选格时即窗口 ≤ 10 天）：1 分钟格所有表都有有效值才求和，再平均到出图格；
+    #   按小时判（出图格 ≥ 1 小时——自动选格时窗口 > 10 天，调用方也可以显式要 1 小时格——或早于 1m 保留期）：每块表这一小时
+    #   n_good > 0 且 ≥ SITE_HOUR_COMPLETE × 满小时样本数（前后 SITE_HOUR_NEIGHBOR 小时内的最大值），才算这块表这一小时完整；
+    #   所有表都完整的小时才求和，小时值 / 天值 = 完整小时的均值，有效秒数 = 完整小时数 × 3600。
     #   小时格不按分钟判：线上实测 180 天窗口从 1m 读要 16.5 秒、90 天 3.4 秒，按小时判 3 年 0.85 秒（12-09 只读测量）。
     # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
     if bucket < 3600 and t0 >= datetime.now(timezone.utc) - timedelta(days=760):
@@ -1319,13 +1324,14 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
             "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
         return [[t, v, None, None, float(k) * 60] for t, v, k in rows]
     rows = c.execute(
-        "WITH h AS (SELECT point_id, bucket, avg, n_good, max(n_good) OVER (PARTITION BY point_id) AS full_n "
+        "WITH h AS (SELECT point_id, bucket, avg, n_good, max(n_good) OVER (PARTITION BY point_id ORDER BY bucket "
+        "    RANGE BETWEEN make_interval(hours => %(nb)s) PRECEDING AND make_interval(hours => %(nb)s) FOLLOWING) AS full_n "
         "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s), "
         "m AS (SELECT bucket, CASE WHEN count(*) FILTER (WHERE n_good > 0 AND n_good >= %(r)s * full_n) = %(n)s "
         "  THEN sum(avg) END AS v FROM h GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
         "FROM m GROUP BY 1 ORDER BY 1",
-        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n, "r": SITE_HOUR_COMPLETE}).fetchall()
+        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n, "r": SITE_HOUR_COMPLETE, "nb": SITE_HOUR_NEIGHBOR}).fetchall()
     return [[t, v, None, None, float(k) * 3600] for t, v, k in rows]
 
 

@@ -45,7 +45,7 @@ class SeriesSumTest(unittest.TestCase):
 
     def test_multi_meter_by_hour(self):
         """出图格 1 小时 / 1 天（窗口 > 10 天）、或区间早于 1m 保留期（760 天）：按小时判，查 telemetry_1h（不再宽松相加，也不查 1d），
-        每块表要达到自己满小时样本数的 90%（决策记录 2026-12-09）"""
+        每块表要达到「满小时样本数」（前后 3 小时内的最大值）的 90%（决策记录 2026-12-09）"""
         old = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(days=800)
         for bucket, t0 in [(3600, T1 - timedelta(days=30)), (3600, T1 - timedelta(days=180)), (86400, T1 - timedelta(days=400)),
                            (900, old)]:
@@ -55,9 +55,10 @@ class SeriesSumTest(unittest.TestCase):
                 (sql, params), = c.calls
                 self.assertIn("FROM telemetry_1h ", sql)
                 self.assertNotIn("telemetry_1d", sql)
-                self.assertIn("max(n_good) OVER (PARTITION BY point_id)", sql)
-                self.assertIn("n_good >= %(r)s * full_n", sql)
-                self.assertEqual((params["n"], params["r"], params["b"]), (3, api.SITE_HOUR_COMPLETE, bucket))
+                self.assertIn("max(n_good) OVER (PARTITION BY point_id ORDER BY bucket", sql)
+                self.assertIn("RANGE BETWEEN make_interval(hours => %(nb)s) PRECEDING AND make_interval(hours => %(nb)s) FOLLOWING", sql)
+                self.assertIn("n_good > 0 AND n_good >= %(r)s * full_n", sql)       # 只有坏质量样本的小时不算完整
+                self.assertEqual((params["n"], params["r"], params["nb"], params["b"]), (3, 0.9, 3, bucket))
                 self.assertEqual(out, [[1000, 70.0, None, None, 7200.0], [2000, None, None, None, 0.0]])   # 完整小时数 × 3600
 
     def test_single_meter_aggregated_unchanged(self):
