@@ -67,8 +67,12 @@ class InfoTest(unittest.TestCase):
         self.assertTrue(d["lead_overdue"])
         with mock.patch.dict(os.environ, {"PROJECT_LEAD_REMIND_DAYS": "30"}):   # 天数是配置，不写死
             self.assertTrue(stage.info("lead", since, None, None, None, today, internal=False)["lead_overdue"])
-        with mock.patch.dict(os.environ, {"PROJECT_LEAD_REMIND_DAYS": "abc"}), self.assertLogs(level="WARNING"):
-            self.assertEqual(stage.remind_days(), 90)
+        stage._warned.discard("abc")
+        with mock.patch.dict(os.environ, {"PROJECT_LEAD_REMIND_DAYS": "abc"}):
+            with self.assertLogs(level="WARNING") as cm:
+                self.assertEqual(stage.remind_days(), 90)
+                self.assertEqual(stage.remind_days(), 90)   # 同一个坏值只记一次
+            self.assertEqual(sum("PROJECT_LEAD_REMIND_DAYS" in m for m in cm.output), 1)
 
     def test_signed_and_customer_fields(self):
         since = datetime(2026, 12, 1, 10, 0, tzinfo=BJ)
@@ -89,11 +93,12 @@ def _calls_stage_check(fn: ast.FunctionDef) -> bool:
 
 class WiringTest(unittest.TestCase):
     """静态清单：规划列出的写接口都接了 stage.check；读接口、移出、移回、报废没接。删掉任何一处接入这里就红（库里的行为见 _db 测试）。"""
-    GATED = {"api_admin_gateways.py": {"gateway_register", "gateway_credentials"},
+    # _set_status 里只在 action == "enable" 时拦（停用不拦），DB 测试分别验
+    GATED = {"api_admin_gateways.py": {"gateway_register", "gateway_credentials", "_set_status", "gateway_config_source"},
              "api_admin_devcfg.py": {"bus_create", "bus_patch", "bus_delete", "config_device_assign", "config_device_patch",
-                                     "config_device_replace", "gateway_config_submit"},
+                                     "config_device_replace", "config_device_restore", "gateway_config_submit"},
              "api_admin_configpush.py": {"config_push", "config_rollback"}}
-    NOT_GATED = {"api_admin_devcfg.py": {"config_device_remove", "config_device_restore", "config_devices", "gateway_device_config",
+    NOT_GATED = {"api_admin_devcfg.py": {"config_device_remove", "config_devices", "gateway_device_config",
                                          "gateway_configs", "gateway_config_get"},
                  "api_admin_configpush.py": {"config_push_state"},
                  "api_admin_gateways.py": {"gateway_detail"},

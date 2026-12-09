@@ -129,7 +129,9 @@ GRANT EXECUTE ON FUNCTION approve_project_lead(bigint, bigint, text) TO newco_ap
 
 -- ---------- 标记已签合同：lead → signed，并建一条 paid 许可 ----------
 -- 站不存在 → no_data_found；不是 lead（已签 / 已交付，含并发下第二个人）→ object_not_in_prerequisite_state；
--- 合同编号空、日期缺或许可止早于起 → invalid_parameter_value。返回新许可 id。
+-- 合同编号空、日期缺或许可止早于起 → invalid_parameter_value；
+-- 跟进阶段却已有 paid 许可（正常走不到：接口不许跟进阶段续费；只可能是手工补的或旧代码建的）→ duplicate_object，拒签，
+--   不再建第二条，也不默默沿用那条（起止日期可能和合同不符），由平台核对后处理。返回新许可 id。
 CREATE OR REPLACE FUNCTION sign_project(p_station bigint, p_actor bigint, p_contract_no text, p_signed_on date,
                                         p_starts_on date, p_ends_on date)
 RETURNS bigint
@@ -144,6 +146,9 @@ BEGIN
     END IF;
     IF cur <> 'lead' THEN
         RAISE EXCEPTION 'station % is %', p_station, cur USING ERRCODE = 'object_not_in_prerequisite_state';
+    END IF;
+    IF EXISTS (SELECT 1 FROM station_license WHERE station_id = p_station AND kind = 'paid') THEN
+        RAISE EXCEPTION 'station % already has a paid license', p_station USING ERRCODE = 'duplicate_object';
     END IF;
     IF nullif(btrim(coalesce(p_contract_no, '')), '') IS NULL OR p_signed_on IS NULL
        OR p_starts_on IS NULL OR p_ends_on IS NULL OR p_ends_on < p_starts_on THEN

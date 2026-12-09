@@ -577,7 +577,7 @@ const DUP_HIDDEN = '与已有项目疑似重复'
 const TEN = { lab: ['刻度云实验室', null, '江苏省无锡市新吴区菱湖大道 200 号'], wx: ['无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号'],
   demo: ['刻度云演示', null, '江苏省无锡市滨湖区太湖新城'], sz: ['苏州吴中纺织集团', '91320506MA1Q7HT21C', '江苏省苏州市吴中区木渎镇金枫南路 88 号'],
   nb: ['宁波北仑港机械', '91330206MA2CL4N70E', '浙江省宁波市北仑区新碶街道明州路 501 号'] }
-const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], ...extra })
+const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], stage: 'delivered', ...extra })
 const projDb = { next: 200, snext: 60, stations: [
   PS(11, 'lab-air', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
@@ -648,8 +648,8 @@ const licDb = { next: 20, rows: [
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
 ] }
 const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
-function licState(l) {
-  if (!l) return 'not_activated'   // 同后端 newco/license.py：没有许可行 = 未开通（P1-07）
+function licState(l, stage) {
+  if (!l) return stage === 'lead' ? 'not_activated' : 'suspended'   // 同后端 newco/license.py：只有跟进阶段没许可才是未开通（P1-07），其它没许可按停用
   if (l.kind === 'internal' || !l.ends_on) return 'active'
   const d = daysTo(l.ends_on)
   if (d > 30) return 'active'
@@ -658,7 +658,7 @@ function licState(l) {
   return shiftL(0, l.ends_on) < shiftL(-183) ? 'archive_due' : 'suspended'
 }
 function licInfo(sid, customer) {
-  const l = curLic(sid), st = licState(l), d = l?.ends_on ? daysTo(l.ends_on) : null
+  const l = curLic(sid), st = licState(l, projDb.stations.find((x) => x.id === sid)?.stage), d = l?.ends_on ? daysTo(l.ends_on) : null
   const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false }
   if (!customer) Object.assign(o, { kind: l?.kind || null, note: l?.note || null, license_id: l?.id || null })
   return o
@@ -683,13 +683,14 @@ function licensesApi(method, p, body, me, seesSt) {
   if (method === 'GET' && !m[2]) return { status: 200, json: detail() }
   if (method === 'POST' && m[2]) {
     if (cap.access !== 'rw' || cap.scope !== 'platform') return err(403, 'platform admin only')
+    if (s.stage === 'lead') return err(409, '项目还在跟进阶段，请先标记已签合同', 'state_changed')
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
     const cur = curLic(s.id), starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
     if (!starts) return err(400, '当前没有付费许可，请用续费')
     if (!body.ends_on || body.ends_on < starts) return err(400, 'ends_on: 到期日不能早于起始日')
-    const from = licState(cur)
+    const from = licState(cur, s.stage)
     licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString()))
-    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id)) }, me)
+    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage) }, me)
     return { status: 200, json: detail() }
   }
   return err(404, 'Not Found')
@@ -831,7 +832,7 @@ function projectsApi(method, p, q, body, me) {
     if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
     if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有代理商筛选
     l = l.filter((s) => mQ(s.name, s.code, TEN[s.tenant][0], s.address))
-    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id)), station_type: (s) => s.station_type })
+    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id), s.stage), station_type: (s) => s.station_type })
     const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
     if (!sorted) return err(400, 'invalid_sort')
     const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))

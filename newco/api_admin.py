@@ -1702,6 +1702,8 @@ def project_sign(body: SignBody, request: Request, station_id: int = Path(descri
                        "ends_on": body.license_ends_on.isoformat()}, station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
             raise ApiError(409, "项目不在跟进阶段（已签合同或已交付）", code="state_changed") from None
+        except pg_errors.DuplicateObject:
+            raise ApiError(409, "项目已有付费许可（不是经签合同建的），请先核对许可记录再签合同", code="state_changed") from None
         except pg_errors.InvalidParameterValue:
             raise HTTPException(400, "合同编号、签约日期、许可起止日期都要填，到期日不能早于起始日") from None
         return _stage_out(c, station_id)
@@ -1818,6 +1820,8 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
                 raise HTTPException(P.missing_status(), f"project {station_id} not found")
             if not sc.sees_station(station_id):
                 raise HTTPException(403, "not your project")
+            if r[3] == "lead":   # 不看开关：跟进阶段的许可只能由「标记已签合同」建（sign_project），续费 / 改期不能绕过
+                raise ApiError(409, "项目还在跟进阶段，请先标记已签合同", code="state_changed")
             if confirm != r[0]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             cur = license.load(c, [station_id])[station_id]

@@ -16,8 +16,8 @@ POST   /api/admin/gateways/{id}/configs                 提交版本（只拼包
 
 权限：P.require_admin_scope("devices", write)；平台管理员全部、代理商管理员本代理商名下项目；客户侧一律 403（看不到连接参数和配置内容）。
 YAML 管理的网关（config_source = yaml）和设备（managed_by = yaml）上的写操作一律 409（Fable 第 7 段 Q7、Q8）。
-项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上 配入 / 改配置 / 原位更换 / 加改删总线 / 提交版本 → 409 project_lead；
-读接口、移出、移回不拦。
+项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上 配入 / 移回 / 改配置 / 原位更换 / 加改删总线 / 提交版本 → 409 project_lead；
+读接口、移出不拦。
 """
 from __future__ import annotations
 
@@ -842,6 +842,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 if (row := c.execute("SELECT station_id FROM device WHERE id = %s", (device_id,)).fetchone()):
                     diag_task.lock_alarm_eval(c, row[0])
                 d = _device(c, sc, device_id, retired=True)
+                stage.check(c, d["station_id"])   # 移回同配入：跟进阶段不能（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 old_conn, dparams, measures_id, rated = c.execute(
                     "SELECT conn, params, measures_device_id, rated FROM device WHERE id = %s", (device_id,)).fetchone()
                 # 项目当前的代理商：锁住 station 行再读（同配入），和「换代理商」排队，免得台账装回时代理商刚好在变

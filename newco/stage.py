@@ -5,8 +5,9 @@
 - 流转只走库函数：approve_project_lead（审核通过 = 跟进，不建许可）、sign_project（建付费许可）、mark_project_delivered；
   接口在同一事务里写操作日志（project.approve / project.sign / project.deliver，detail 带 from_stage / to_stage）。
 - 拦截：跟进阶段的项目不能配置网关和设备。check() 放在这些写接口里权限 / 可见范围检查之后、业务校验之前：
-  登记网关、生成开通包；配入设备、改设备配置、更换设备、增删改总线；提交配置版本、下发、回滚。
-  读接口、移出设备、报废不拦（要能清理）。总开关 PROJECT_STAGE_ENFORCE（默认 0 = 不拦，读法同 LICENSE_ENFORCE），每次请求读环境变量。
+  登记网关、生成开通包、启用网关、切换配置来源；配入设备、移回设备（同配入）、改设备配置、更换设备、增删改总线；
+  提交配置版本、下发、回滚。读接口、停用网关、移出设备、报废不拦（要能清理）。
+  另外跟进阶段续费 / 改到期日一律 409（许可只能经签合同建），不受开关影响。总开关 PROJECT_STAGE_ENFORCE（默认 0 = 不拦，读法同 LICENSE_ENFORCE），每次请求读环境变量。
 - 跟进超期只提醒、不自动处理：天数 PROJECT_LEAD_REMIND_DAYS（默认 90），项目接口给 lead_days / lead_overdue，展示放 P1-08。
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ STAGE_NAMES = {"lead": "跟进", "signed": "已签合同", "delivered": "已交�
 ERROR_CODE = "project_lead"
 MESSAGE = "项目还在跟进阶段，签合同后才能配置网关和设备"
 DEFAULT_REMIND_DAYS = 90
+_warned: set[str] = set()
 
 
 def _on(name: str) -> bool:
@@ -48,7 +50,9 @@ def remind_days() -> int:
             return n
     except ValueError:
         pass
-    log.warning("PROJECT_LEAD_REMIND_DAYS=%r 不是正整数，按 %s 天", raw, DEFAULT_REMIND_DAYS)
+    if raw not in _warned:   # 同一个坏值只记一次日志，不每个请求刷屏
+        _warned.add(raw)
+        log.warning("PROJECT_LEAD_REMIND_DAYS=%r 不是正整数，按 %s 天", raw, DEFAULT_REMIND_DAYS)
     return DEFAULT_REMIND_DAYS
 
 

@@ -4,7 +4,7 @@
 
 没设 TEST_DB_DSN 时跳过（CI 的 python-tests 有临时库）。测试数据一律 zz-p107 前缀，clean() 收拾。
 钉住的东西：审核通过 = 跟进、不建许可（许可状态「未开通」）；签合同才建 paid 许可；只有平台管理员能标记（6 个角色）；
-阶段流转写操作日志；PROJECT_STAGE_ENFORCE 开时跟进阶段的 11 个写接口 409、关时不拦；读接口和移出不拦；迁移幂等、回滚 SQL 可执行。
+阶段流转写操作日志；跟进阶段续费 / 改期 409、已有 paid 时签合同拒绝；并发审核 / 签合同只成功一个；PROJECT_STAGE_ENFORCE 开时跟进阶段的 14 个写接口 409（停用网关不拦）、关时不拦；读接口和移出不拦；迁移幂等、回滚 SQL 可执行。
 """
 import os
 import pathlib
@@ -256,6 +256,8 @@ class ProjectStageDbTest(unittest.TestCase):
                    (GW2, tid, sid))
         dev = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) VALUES (%s, %s, 'zz-p107-d', 'zz', 'other', 'db') "
                          "RETURNING id", (tid, sid)).fetchone()[0]
+        gone = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by, status) "
+                          "VALUES (%s, %s, 'zz-p107-r', 'zz', 'other', 'db', 'retired') RETURNING id", (tid, sid)).fetchone()[0]
         calls = [   # (名字, 方法, 路径, 请求体)：开关关时都不是 project_lead（各自原有的校验报别的错或成功）
             ("登记网关", "POST", "/api/admin/gateways", {"station_id": sid, "asset_id": 0, "name": "zz"}),
             ("生成开通包", "POST", f"/api/admin/gateways/{GW}/credentials", {"confirm_id": GW}),
@@ -268,6 +270,10 @@ class ProjectStageDbTest(unittest.TestCase):
             ("提交版本", "POST", f"/api/admin/gateways/{GW}/configs", {"note": "zz"}),
             ("下发", "POST", f"/api/admin/gateways/{GW2}/config-push", {"confirm": "x"}),
             ("回滚", "POST", f"/api/admin/gateways/{GW2}/config-rollback", {"to_seq": 1, "confirm": "x"}),
+            # 评审第 1 轮补的三个：移回同配入、启用网关同登记、切换配置来源同下发（开关关时各自报 state_changed / 400，不改数据）
+            ("移回设备", "POST", f"/api/admin/config-devices/{gone}/restore", {"bus": "zz-nobus"}),
+            ("启用网关", "POST", f"/api/admin/gateways/{GW2}/enable", {"confirm_id": GW2}),
+            ("切换配置来源", "POST", f"/api/admin/gateways/{GW2}/config-source", {"confirm_id": GW2, "config_source": "db"}),
         ]
         env = {"PROJECT_DEVICE_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1", "MQTT_PUBLIC_URL": "mqtts://broker.invalid:8883"}
 
@@ -284,7 +290,11 @@ class ProjectStageDbTest(unittest.TestCase):
             self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/gateways/{GW}").status_code, 200)
             r = self.req("platform-admin", "POST", f"/api/admin/config-devices/{dev}/remove", json={"confirm": "x"})
             self.assertEqual((r.status_code, r.json()["code"]), (400, "confirm_required"))   # 移出走到自己的校验，没被拦
+            r = self.req("platform-admin", "POST", f"/api/admin/gateways/{GW}/disable", json={"confirm_id": GW})
+            self.assertEqual((r.status_code, r.json().get("code")), (409, "state_changed"))   # 停用不拦（GW 本来就是停用）
         self.assertEqual(su.execute("SELECT name FROM device WHERE id = %s", (dev,)).fetchone()[0], "zz")   # 被拦的什么都没改
+        self.assertEqual(su.execute("SELECT status FROM device WHERE id = %s", (gone,)).fetchone()[0], "retired")
+        self.assertEqual(su.execute("SELECT status, config_source FROM gateway WHERE id = %s", (GW2,)).fetchone(), ("active", "db"))
         with mock.patch.dict(os.environ, {**env, "PROJECT_STAGE_ENFORCE": "0"}):
             for name, *c in calls:
                 with self.subTest(enforce=0, call=name):
@@ -372,3 +382,117 @@ class ProjectStageDbTest(unittest.TestCase):
                             (lab_sid,))
             self.su.execute("DELETE FROM station_license WHERE station_id = %s AND created_by IS NOT NULL AND kind = 'paid' "
                             "AND id = %s", (lab_sid, lid))
+
+    # ---------- 评审第 1 轮：跟进阶段续费 / 改期一律 409；签合同只建一条 paid；已有 paid 时签合同拒绝 ----------
+    def test_8_lead_renew_refused_and_single_paid_license(self):
+        _, sid, code, _ = self.lead_project("zz-p107 续费站")
+        on = self.license.today()
+        lic = f"/api/admin/projects/{sid}/license"
+        for flow in ("0", "1"):                                         # 不看开关
+            with self.subTest(flow=flow), mock.patch.dict(os.environ, {"PROJECT_STAGE_FLOW": flow, "PROJECT_STAGE_ENFORCE": "0"}):
+                r = self.req("platform-admin", "POST", f"{lic}/renew", json={
+                    "starts_on": on.isoformat(), "ends_on": (on + timedelta(days=30)).isoformat(), "confirm": code})
+                self.assertEqual((r.status_code, r.json().get("code"), r.json().get("detail")),
+                                 (409, "state_changed", "项目还在跟进阶段，请先标记已签合同"))
+                r = self.req("platform-admin", "POST", f"{lic}/end-date", json={"ends_on": (on + timedelta(days=30)).isoformat(), "confirm": code})
+                self.assertEqual((r.status_code, r.json().get("code")), (409, "state_changed"))
+        self.assertEqual(self.su.execute("SELECT count(*) FROM station_license WHERE station_id = %s", (sid,)).fetchone()[0], 0)
+        self.assertIsNone(self.su.execute("SELECT 1 FROM audit_log WHERE action LIKE 'license.%%' AND target_id = %s", (str(sid),)).fetchone())
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/projects/{sid}/sign", json=self.sign_body(code)).status_code, 200)
+        self.assertEqual(self.su.execute("SELECT kind FROM station_license WHERE station_id = %s", (sid,)).fetchall(), [("paid",)])
+        # 签合同之后续费照常
+        r = self.req("platform-admin", "POST", f"{lic}/end-date", json={"ends_on": (on + timedelta(days=400)).isoformat(), "confirm": code})
+        self.assertEqual(r.status_code, 200, r.text)
+
+        # 跟进阶段手工插过一行 paid（旧数据 / 运维补录）：签合同拒绝，不再叠一条，阶段不变
+        _, sid2, code2, _ = self.lead_project("zz-p107 手工许可站")
+        self.su.execute("INSERT INTO station_license (station_id, kind, starts_on, ends_on) VALUES (%s, 'paid', %s, %s)",
+                        (sid2, on, on + timedelta(days=30)))
+        r = self.req("platform-admin", "POST", f"/api/admin/projects/{sid2}/sign", json=self.sign_body(code2))
+        self.assertEqual((r.status_code, r.json().get("code")), (409, "state_changed"))
+        self.assertEqual(self.su.execute("SELECT count(*) FROM station_license WHERE station_id = %s", (sid2,)).fetchone()[0], 1)
+        self.assertEqual(self.su.execute("SELECT stage FROM station WHERE id = %s", (sid2,)).fetchone()[0], "lead")
+        self.assertIsNone(self.audit("project.sign", sid2))
+
+    # ---------- 评审第 1 轮：并发（两个独立连接，先到的持 FOR UPDATE 不提交，后到的一定在等锁；都有超时兜底） ----------
+    def test_9_concurrent_approve_lead(self):
+        import threading
+        r = self.req("platform-admin", "POST", "/api/admin/applications",
+                     json={**APP_BODY, "project_name": "zz-p107 并发审核站", "agent_id": self.agent})
+        app_id = r.json()["id"]
+        reviewer = self.su.execute("SELECT id FROM users WHERE login = 'platform-admin'").fetchone()[0]
+        c1 = self.psycopg.connect(DSN)
+        c2 = self.psycopg.connect(DSN, autocommit=True)
+        err, ok = [], []
+        try:
+            for c in (c1, c2):
+                c.execute("SET ROLE newco_api")
+                c.execute("SET statement_timeout = '20s'")
+            c1.execute("SELECT approve_project_lead(%s, %s, NULL)", (app_id, reviewer))   # 持锁未提交
+
+            def second():
+                try:
+                    ok.append(c2.execute("SELECT approve_project_lead(%s, %s, NULL)", (app_id, reviewer)).fetchone())
+                except Exception as e:   # noqa: BLE001
+                    err.append(e)
+            t = threading.Thread(target=second, daemon=True)
+            t.start()
+            t.join(1.0)
+            self.assertTrue(t.is_alive())                               # 第二个在等行锁
+            self.assertEqual(self.su.execute("SELECT status FROM project_application WHERE id = %s", (app_id,)).fetchone()[0], "pending")
+            c1.commit()
+            t.join(10)
+            self.assertFalse(t.is_alive())
+        finally:
+            c1.close()
+            c2.close()
+        self.assertEqual(ok, [])
+        self.assertEqual(len(err), 1)
+        self.assertIsInstance(err[0], self.psycopg.errors.ObjectNotInPrerequisiteState)
+        rows = self.su.execute("SELECT s.id, s.stage FROM station s JOIN project_application a ON a.station_id = s.id "
+                               "WHERE a.id = %s", (app_id,)).fetchall()
+        self.assertEqual([x[1] for x in rows], ["lead"])                # 只建了一个站
+        self.assertEqual(self.su.execute("SELECT count(*) FROM station WHERE name = 'zz-p107 并发审核站'").fetchone()[0], 1)
+        self.assertEqual(self.su.execute("SELECT count(*) FROM station_license WHERE station_id = %s", (rows[0][0],)).fetchone()[0], 0)
+
+    def test_10_concurrent_sign(self):
+        import threading
+        import time
+
+        from fastapi.testclient import TestClient
+        _, sid, code, _ = self.lead_project("zz-p107 并发签约站")
+        holder = self.psycopg.connect(DSN)
+        res = []
+        try:
+            holder.execute("SELECT 1 FROM station WHERE id = %s FOR UPDATE", (sid,))   # 先占住站行，两个签合同请求都会停在 _stage_lock
+
+            def post():
+                cl = TestClient(self.api.app)
+                r = cl.post(f"/api/admin/projects/{sid}/sign", json=self.sign_body(code),
+                            cookies={self.auth.COOKIE: self.tokens["platform-admin"]})
+                res.append(r.status_code)
+            ts = [threading.Thread(target=post, daemon=True) for _ in range(2)]
+            for t in ts:
+                t.start()
+            deadline = time.monotonic() + 10
+            waiting = 0
+            while time.monotonic() < deadline:
+                waiting = self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                          "AND wait_event_type = 'Lock' AND query LIKE '%%FROM station WHERE id%%FOR UPDATE%%' "
+                                          "AND pid <> pg_backend_pid()").fetchone()[0]
+                if waiting >= 2:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(waiting, 2)                               # 两个请求都在等同一行锁
+            self.assertEqual(res, [])
+        finally:
+            holder.rollback()
+            holder.close()
+        for t in ts:
+            t.join(15)
+        self.assertFalse(any(t.is_alive() for t in ts))
+        self.assertEqual(sorted(res), [200, 409])
+        self.assertEqual(self.su.execute("SELECT kind FROM station_license WHERE station_id = %s", (sid,)).fetchall(), [("paid",)])
+        for action in ("project.sign", "license.create"):               # 输的那个没留下多余的日志
+            self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log WHERE action = %s AND target_id = %s",
+                                             (action, str(sid))).fetchone()[0], 1, action)
