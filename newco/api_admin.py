@@ -22,8 +22,9 @@ POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": �
 POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
 GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
-POST   /api/admin/applications/{id}/approve    通过（平台）：approve_project_lead 一次事务建客户 / 组织节点 / 站，项目阶段 = 跟进，
-                                               不建许可（P1-07；许可在「标记已签合同」时建）
+POST   /api/admin/applications/{id}/approve    通过（平台）：PROJECT_STAGE_FLOW 关（默认）= body 必须带 license_starts_on / license_ends_on，
+                                               approve_project_application（5 参数）一次事务建客户 / 组织节点 / 站 / 一条 paid 许可；
+                                               开 = approve_project_lead，项目阶段 = 跟进，不建许可（P1-07；许可在「标记已签合同」时建）
 POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
 GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
 POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
@@ -175,7 +176,9 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 def admin_me(request: Request):
     with A.pool.connection() as c:
         from . import api_admin_devcfg   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
-        return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled()}}
+        return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled(),
+                                                                        # 审核通过 = 跟进（P1-07）：开时审核抽屉不要许可日期
+                                                                        "project_stage_flow": stage.flow()}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"
@@ -1128,7 +1131,7 @@ class ReviewBody(BaseModel):
 
 
 class ApproveBody(ReviewBody):
-    # P1-07 起通过 = 跟进，不建许可：这两项不再使用，传了也忽略（P1-08 前端去掉之前，旧审核抽屉仍会带上）
+    # PROJECT_STAGE_FLOW 关（默认）：两项必填；开：通过 = 跟进、不建许可，这两项传了也忽略
     license_starts_on: date | None = None
     license_ends_on: date | None = None
 
@@ -1340,21 +1343,38 @@ def application_withdraw(app_id: int, request: Request):
 
 @router.post("/api/admin/applications/{app_id}/approve", tags=[T.APPS])
 def application_approve(app_id: int, body: ApproveBody, request: Request):
-    """通过：只有平台管理员。数据库函数 approve_project_lead 一次事务建 / 复用客户、建组织节点和站（站码系统生成），
-    项目阶段 = 跟进（lead），不建许可（P1-07：签合同时才建）。请求体里的许可日期不再使用，传了也忽略。"""
+    """通过：只有平台管理员。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）。
+    PROJECT_STAGE_FLOW 关（默认）：必须带许可起止日期，同一事务建一条 paid 许可，站为已交付（delivered，同上线前）。
+    开（P1-07）：approve_project_lead，项目阶段 = 跟进（lead），不建许可（签合同时才建），请求体里的许可日期传了也忽略。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_platform_admin()
         sc = _app_scope(P)
         d = _load_app(c, P, sc, app_id)
         comment = (body.comment or "").strip() or None
+        lead = stage.flow()
+        ls, le = body.license_starts_on, body.license_ends_on
+        if not lead:
+            if ls is None or le is None:
+                raise HTTPException(400, "license_starts_on / license_ends_on: 通过时要给年费许可起止日期")
+            if le < ls:
+                raise HTTPException(400, "license_ends_on: 到期日不能早于起始日")
         try:
             with c.transaction():
-                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_lead(%s, %s, %s)",
-                                                    (app_id, P.user["id"], comment)).fetchone()
+                if lead:
+                    tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_lead(%s, %s, %s)",
+                                                        (app_id, P.user["id"], comment)).fetchone()
+                    extra = {"from_stage": None, "to_stage": "lead"}
+                else:
+                    tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_application(%s, %s, %s, %s, %s)",
+                                                        (app_id, P.user["id"], comment, ls, le)).fetchone()
+                    audit(c, request, "license.create", "station", sid,
+                          {"station_code": scode, "kind": "paid", "starts_on": ls.isoformat(), "ends_on": le.isoformat()},
+                          station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
+                    extra = {"license_starts_on": ls.isoformat(), "license_ends_on": le.isoformat()}
                 audit(c, request, "project.approve", "application", app_id,
                       {"project_name": d["project_name"], "customer_name": d["customer_name"], "station_code": scode,
-                       "tenant_reused": reused, "comment": comment, "from_stage": None, "to_stage": "lead"},
+                       "tenant_reused": reused, "comment": comment, **extra},
                       station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
             raise ApiError(409, "报备单已审核或已撤回", code="state_changed") from None
@@ -1410,7 +1430,7 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
     on = license.today()
-    d["license"] = license.info(on, _lic(r), customer=not priv)
+    d["license"] = license.info(on, _lic(r), customer=not priv, lead=r[25] == "lead")
     d.update(stage.info(r[25], r[26], r[27], r[28], r[29], on, internal=priv))   # 项目阶段（P1-07）：合同编号只给平台 / 本代理商
     d["retention_days"] = r[23]   # 所属客户的原始数据保留天数（细则 5：客户侧也能看，只读）
     return d
@@ -1422,9 +1442,9 @@ def _lic(r) -> dict | None:
 
 _ONLINE_SQL = ("(SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
                "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes')")
-# 许可状态的 SQL 版（同 license.state，逐状态比对见 tests/test_list_p6_db.py）；%(_today)s = license.today()
+# 许可状态的 SQL 版（同 license.state，逐状态比对见 tests/test_list_p6_db.py）；%(_today)s = license.today()；要有别名 s 的 station
 LIC_STATE_SQL = (
-    "CASE WHEN l.license_id IS NULL THEN 'not_activated' WHEN l.kind = 'internal' THEN 'active' "
+    "CASE WHEN l.license_id IS NULL THEN (CASE WHEN s.stage = 'lead' THEN 'not_activated' ELSE 'suspended' END) WHEN l.kind = 'internal' THEN 'active' "
     f"WHEN l.ends_on - %(_today)s::date > {license.REMIND_DAYS} THEN 'active' "
     "WHEN l.ends_on >= %(_today)s::date THEN 'expiring' "
     f"WHEN %(_today)s::date - l.ends_on <= {license.GRACE_DAYS} THEN 'grace' "
@@ -1642,7 +1662,7 @@ def _stage_out(c, station_id: int) -> dict:
     on = license.today()
     lic = license.load(c, [station_id])[station_id]
     return {"id": r[0], "code": r[1], "name": r[2], **stage.info(r[3], r[4], r[5], r[6], r[7], on, internal=True),
-            "license_state": license.state(on, lic), "license_id": lic["license_id"] if lic else None, "gateway_online": bool(r[8])}
+            "license_state": license.state(on, lic, r[3] == "lead"), "license_id": lic["license_id"] if lic else None, "gateway_online": bool(r[8])}
 
 
 def _stage_lock(c, station_id: int, confirm: str | None) -> tuple:
@@ -1748,12 +1768,12 @@ def licenses_list(request: Request,
                                  keys=LICENSE_SORTS[sname], params=params, row=lambda r: r[0])
         pid = res["items"]
         vis = "" if sc.station_ids is None else " AND s.id = ANY(%s)"
-        rows = {r[0]: r for r in c.execute("SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.agent_id FROM station s "
+        rows = {r[0]: r for r in c.execute("SELECT s.id, s.code, s.name, s.tenant_id, t.name, s.agent_id, s.stage FROM station s "
                                            "JOIN tenant t ON t.id = s.tenant_id WHERE s.id = ANY(%s)" + vis,
                                            (pid, *([list(sc.station_ids)] if vis else [])))} if pid else {}
         lics = license.load(c, list(rows)) if rows else {}
         res["items"] = [{"station_id": r[0], "code": r[1], "name": r[2], "tenant": {"id": r[3], "name": r[4]},
-                         **license.info(on, lics[r[0]], customer=not _privileged(sc, r[5]))}
+                         **license.info(on, lics[r[0]], customer=not _privileged(sc, r[5]), lead=r[6] == "lead")}
                         for r in (rows.get(i) for i in pid) if r]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=PROJECT_FROM, base=base, filters=filt, wanted=wanted, args=args,
@@ -1763,14 +1783,14 @@ def licenses_list(request: Request,
 
 
 def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int) -> dict:
-    r = c.execute("SELECT id, code, name, tenant_id, agent_id FROM station WHERE id = %s", (station_id,)).fetchone()
+    r = c.execute("SELECT id, code, name, tenant_id, agent_id, stage FROM station WHERE id = %s", (station_id,)).fetchone()
     if r is None:
         raise HTTPException(P.missing_status(), f"project {station_id} not found")
     if not sc.sees_station(station_id):
         raise HTTPException(403, "not your project")
     on = license.today()
     d = {"station_id": r[0], "code": r[1], "name": r[2], "enforced": license.enforce(),
-         **license.info(on, license.load(c, [station_id])[station_id], customer=not _privileged(sc, r[4]))}
+         **license.info(on, license.load(c, [station_id])[station_id], customer=not _privileged(sc, r[4]), lead=r[5] == "lead")}
     if _privileged(sc, r[4]):
         d["history"] = [{"id": h[0], "kind": h[1], "starts_on": h[2].isoformat(), "ends_on": h[3].isoformat() if h[3] else None,
                          "note": h[4], "created_by": h[5], "created_at": _iso(h[6])} for h in c.execute(
@@ -1793,7 +1813,7 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
         P = authz.principal(c, request)
         sc = P.require_admin_scope("licenses", write=True)
         with c.transaction():
-            r = c.execute("SELECT code, tenant_id, agent_id FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
+            r = c.execute("SELECT code, tenant_id, agent_id, stage FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
             if r is None:
                 raise HTTPException(P.missing_status(), f"project {station_id} not found")
             if not sc.sees_station(station_id):
@@ -1814,7 +1834,7 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
             on = license.today()
             audit(c, request, action, "station", station_id,   # 客户可见类（license.*）：不写备注
                   {"station_code": r[0], "license_id": lid, "starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat(),
-                   "from_state": license.state(on, cur), "from_ends_on": cur["ends_on"].isoformat() if cur and cur["ends_on"] else None,
+                   "from_state": license.state(on, cur, r[3] == "lead"), "from_ends_on": cur["ends_on"].isoformat() if cur and cur["ends_on"] else None,
                    "to_state": license.state(on, {"kind": "paid", "ends_on": ends_on})},
                   station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
         return _license_detail(c, P, sc, station_id)

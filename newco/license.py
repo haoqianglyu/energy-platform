@@ -6,7 +6,8 @@
   grace        过期 1–15 天（宽限，照常服务）
   suspended    过期 > 15 天
   archive_due  过期 > 6 个月：只标「待归档」，不删数据（G13）
-  not_activated 没有任何许可行（未开通）：跟进阶段的项目还没签合同（P1-07，签合同时才建许可）。不是欠费停用，不算 BLOCKED
+  not_activated 未开通：项目在跟进阶段（station.stage = lead）且没有任何许可行（P1-07，签合同时才建许可）。不是欠费停用，不算 BLOCKED。
+               已签合同 / 已交付（含上线前的站）没有许可行仍算 suspended（产品决策：不放松原有的闸）
 停服务（BLOCKED）：suspended、archive_due —— 只停 AI 接口、日报 / 报告接口、AI 巡检；实时 / 历史 / 告警 / 入库不拦。
 总开关 LICENSE_ENFORCE（默认 0 = 只在接口里带出状态，不拦）。每次请求都读库，续费（追加一行）后下一次请求立即恢复。
 """
@@ -44,10 +45,10 @@ def add_months(d: date, n: int) -> date:
     return date(y, m, min(d.day, calendar.monthrange(y, m)[1]))
 
 
-def state(on: date, lic: dict | None) -> str:
-    """纯函数：on = 今天，lic = 最新一条许可（至少有 kind / ends_on），None = 没有许可行。"""
+def state(on: date, lic: dict | None, lead: bool = False) -> str:
+    """纯函数：on = 今天，lic = 最新一条许可（至少有 kind / ends_on），None = 没有许可行；lead = 项目在跟进阶段。"""
     if not lic:
-        return "not_activated"
+        return "not_activated" if lead else "suspended"
     if lic["kind"] == "internal":
         return "active"
     end = lic["ends_on"]
@@ -71,9 +72,9 @@ def reminder(on: date, lic: dict | None) -> str | None:
     return "d7" if 0 <= left <= URGENT_DAYS else ("d30" if 0 <= left <= REMIND_DAYS else None)
 
 
-def info(on: date, lic: dict | None, customer: bool) -> dict:
-    """接口里带出的许可：客户侧只有状态、起止日期、剩余天数（§1.3 细则 4，不出类型 / 备注）。"""
-    st = state(on, lic)
+def info(on: date, lic: dict | None, customer: bool, lead: bool = False) -> dict:
+    """接口里带出的许可：客户侧只有状态、起止日期、剩余天数（§1.3 细则 4，不出类型 / 备注）。lead 同 state()。"""
+    st = state(on, lic, lead)
     end = lic.get("ends_on") if lic else None
     d = {"state": st, "starts_on": lic["starts_on"].isoformat() if lic else None,
          "ends_on": end.isoformat() if end else None, "days_left": (end - on).days if end else None,
@@ -99,12 +100,17 @@ def load(c, station_ids) -> dict[int, dict | None]:
     return out
 
 
+def lead_ids(c, station_ids) -> set[int]:
+    """其中在跟进阶段（stage = lead）的站：没有许可行时它们是 not_activated，其余是 suspended。"""
+    return {r[0] for r in c.execute("SELECT id FROM station WHERE id = ANY(%s) AND stage = 'lead'", (list(station_ids),)).fetchall()}
+
+
 def check(c, station_id: int) -> None:
     """闸：LICENSE_ENFORCE=1 且该站已停 → 402 + 错误码 license_suspended。开关关着时不查库。"""
     if not enforce():
         return
     lic = load(c, [station_id]).get(station_id)
-    st = state(today(), lic)
+    st = state(today(), lic, lic is None and station_id in lead_ids(c, [station_id]))
     if st in BLOCKED:
         raise ApiError(402, {"code": ERROR_CODE, "state": st,
                                   "ends_on": lic["ends_on"].isoformat() if lic and lic.get("ends_on") else None,

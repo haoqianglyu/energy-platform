@@ -11,7 +11,7 @@ import pathlib
 import shutil
 import subprocess
 import unittest
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest import mock
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -88,9 +88,10 @@ class ProjectStageDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", "/api/admin/applications", json={**APP_BODY, "project_name": name, "agent_id": self.agent})
         self.assertEqual(r.status_code, 201, r.text)
         app_id = r.json()["id"]
-        # 旧前端仍会带许可日期：忽略，不建许可
-        r = self.req("platform-admin", "POST", f"/api/admin/applications/{app_id}/approve",
-                     json={"comment": "ok", "license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"})
+        # PROJECT_STAGE_FLOW 开：通过 = 跟进；旧前端仍会带许可日期，忽略，不建许可
+        with mock.patch.dict(os.environ, {"PROJECT_STAGE_FLOW": "1"}):
+            r = self.req("platform-admin", "POST", f"/api/admin/applications/{app_id}/approve",
+                         json={"comment": "ok", "license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"})
         self.assertEqual(r.status_code, 200, r.text)
         sid = r.json()["station_id"]
         code, tid = self.su.execute("SELECT code, tenant_id FROM station WHERE id = %s", (sid,)).fetchone()
@@ -134,15 +135,23 @@ class ProjectStageDbTest(unittest.TestCase):
         self.assertIn("not_activated", got[0][2][0])
 
     def test_2_rollback_sql(self):
-        """文件头的回滚 SQL 原文能执行：列、函数没了，视图回到「没有许可 = suspended」；再跑一遍迁移又回来。全程在不提交的事务里。"""
+        """文件头的回滚 SQL → 重新上迁移 → 恢复 SQL，原文都能执行：回滚后列、函数没了、阶段存进备份表、视图回到旧口径；
+        重新上迁移后全是 delivered；恢复后阶段和合同字段回来、备份表删掉。全程在不提交的事务里。"""
         text = MIG.read_text(encoding="utf-8").splitlines()
-        a = next(i for i, x in enumerate(text) if x.startswith("-- 回滚开始"))
-        b = next(i for i, x in enumerate(text) if x.startswith("-- 回滚结束"))
-        body = [x[3:] for x in text[a + 1:b]]
-        self.assertEqual((body[0], body[-1]), ("BEGIN;", "COMMIT;"))
-        rollback = "\n".join(body[1:-1])
+
+        def block(start, end):
+            a = next(i for i, x in enumerate(text) if x.startswith(start))
+            b = next(i for i, x in enumerate(text) if x.startswith(end))
+            body = [x[3:] for x in text[a + 1:b]]
+            self.assertEqual((body[0], body[-1]), ("BEGIN;", "COMMIT;"))
+            return "\n".join(body[1:-1])
+        rollback, restore = block("-- 回滚开始", "-- 回滚结束"), block("-- 恢复开始", "-- 恢复结束")
         forward = "\n".join(x for x in text if x.strip() not in ("BEGIN;", "COMMIT;"))
-        _, sid, _, _ = self.lead_project("zz-p107 回滚站")
+        _, sid, code, _ = self.lead_project("zz-p107 回滚站")
+        _, sid2, code2, _ = self.lead_project("zz-p107 回滚签约站")
+        self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/projects/{sid2}/sign", json=self.sign_body(code2)).status_code, 200)
+        before = self.su.execute("SELECT id, stage, contract_no, signed_on, delivered_on, stage_since FROM station WHERE id = ANY(%s) "
+                                 "ORDER BY id", ([sid, sid2],)).fetchall()
         with self.psycopg.connect(DSN) as c:
             try:
                 c.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
@@ -152,10 +161,18 @@ class ProjectStageDbTest(unittest.TestCase):
                 self.assertFalse({"stage", "contract_no", "signed_on", "delivered_on", "stage_since"} & cols)
                 self.assertIsNone(c.execute("SELECT to_regprocedure('sign_project(bigint,bigint,text,date,date,date)')").fetchone()[0])
                 self.assertEqual(c.execute("SELECT state FROM station_license_state WHERE station_id = %s", (sid,)).fetchone()[0], "suspended")
-                c.execute(forward)                                     # 回滚后再上：可重复执行
+                self.assertEqual(c.execute("SELECT id, stage, contract_no, signed_on, delivered_on, stage_since FROM station_stage_backup_99zj "
+                                           "WHERE id = ANY(%s) ORDER BY id", ([sid, sid2],)).fetchall(), before)   # 先备份再删列
+                self.assertEqual(c.execute("SELECT count(*) FROM schema_migrations WHERE filename = '99zj-project-stage.sql'").fetchone()[0], 0)
+                c.execute(forward)                                     # 回滚后再上：可重复执行，新列全是缺省值
                 self.assertEqual(c.execute("SELECT stage FROM station WHERE id = %s", (sid,)).fetchone()[0], "delivered")
+                self.assertEqual(c.execute("SELECT state FROM station_license_state WHERE station_id = %s", (sid,)).fetchone()[0], "suspended")
+                c.execute(restore)                                     # 恢复：阶段和合同字段按备份写回
+                self.assertEqual(c.execute("SELECT id, stage, contract_no, signed_on, delivered_on, stage_since FROM station WHERE id = ANY(%s) "
+                                           "ORDER BY id", ([sid, sid2],)).fetchall(), before)
                 self.assertEqual(c.execute("SELECT state FROM station_license_state WHERE station_id = %s", (sid,)).fetchone()[0],
                                  "not_activated")
+                self.assertIsNone(c.execute("SELECT to_regclass('station_stage_backup_99zj')").fetchone()[0])
             finally:
                 c.rollback()
         self.assertEqual(self.su.execute("SELECT stage FROM station WHERE id = %s", (sid,)).fetchone()[0], "lead")
@@ -276,3 +293,82 @@ class ProjectStageDbTest(unittest.TestCase):
             # 签合同后不再拦
             self.assertEqual(self.req("platform-admin", "POST", f"/api/admin/projects/{sid}/sign", json=self.sign_body(code)).status_code, 200)
             self.assertNotEqual(run(*calls[2])[1], "project_lead")
+
+    # ---------- 开关 PROJECT_STAGE_FLOW 关（默认）：审核通过照旧；没有许可行只有跟进阶段才是未开通 ----------
+    def test_6_flow_off_and_not_activated_only_for_lead(self):
+        for v, want in (("0", False), ("1", True)):
+            with mock.patch.dict(os.environ, {"PROJECT_STAGE_FLOW": v}):   # 前端读开关：决定审核抽屉要不要许可日期
+                self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"]["project_stage_flow"], want)
+        r = self.req("platform-admin", "POST", "/api/admin/applications",
+                     json={**APP_BODY, "project_name": "zz-p107 原流程站", "agent_id": self.agent})
+        app_id = r.json()["id"]
+        url = f"/api/admin/applications/{app_id}/approve"
+        with mock.patch.dict(os.environ, {"PROJECT_STAGE_FLOW": "0"}):
+            self.assertEqual(self.req("platform-admin", "POST", url, json={"comment": "ok"}).status_code, 400)   # 必须带许可日期
+            r = self.req("platform-admin", "POST", url, json={"comment": "ok", "license_starts_on": "2026-01-01",
+                                                              "license_ends_on": "2099-12-31"})
+        self.assertEqual(r.status_code, 200, r.text)
+        sid = r.json()["station_id"]
+        self.assertEqual(self.su.execute("SELECT stage FROM station WHERE id = %s", (sid,)).fetchone()[0], "delivered")
+        self.assertEqual(self.su.execute("SELECT kind FROM station_license WHERE station_id = %s", (sid,)).fetchall(), [("paid",)])
+        self.assertEqual(self.audit("project.approve", app_id)[2]["license_ends_on"], "2099-12-31")
+        self.assertIsNotNone(self.su.execute("SELECT 1 FROM audit_log WHERE action = 'license.create' AND station_id = %s", (sid,)).fetchone())
+        # 已交付但没有许可行（手工删掉）：仍是已停用，原有的闸不放松；跟进阶段没有许可行才是未开通
+        self.su.execute("DELETE FROM station_license WHERE station_id = %s", (sid,))
+        _, lead_sid, _, _ = self.lead_project("zz-p107 未开通站")
+        view = dict(self.su.execute("SELECT station_id, state FROM station_license_state WHERE station_id = ANY(%s)",
+                                    ([sid, lead_sid],)).fetchall())
+        self.assertEqual(view, {sid: "suspended", lead_sid: "not_activated"})
+        for s_id, want in ((sid, "suspended"), (lead_sid, "not_activated")):
+            d = self.req("platform-admin", "GET", f"/api/admin/projects/{s_id}").json()
+            self.assertEqual(d["license"]["state"], want)
+            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/projects/{s_id}/license").json()["state"], want)
+        lst = self.req("platform-admin", "GET", "/api/admin/licenses", params={"state": "suspended", "page_size": 100}).json()["items"]
+        self.assertIn(sid, [x["station_id"] for x in lst])
+        with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}):
+            with self.pool.connection() as c:
+                with self.assertRaises(Exception) as e:
+                    self.license.check(c, sid)
+                self.assertEqual(e.exception.status_code, 402)
+                self.license.check(c, lead_sid)                        # 未开通不拦
+        # 运营概览每日快照：同一口径（用一个远期日子写，写完删掉）
+        from newco import overview
+        day = date(2099, 1, 1)
+        try:
+            overview.write_snapshot(self.su, day)
+            snap = dict(self.su.execute("SELECT station_id, license_state FROM admin_daily_snapshot WHERE day = %s AND station_id = ANY(%s)",
+                                        (day, [sid, lead_sid])).fetchall())
+            self.assertEqual(snap, {sid: "suspended", lead_sid: "not_activated"})
+        finally:
+            self.su.execute("DELETE FROM admin_daily_snapshot WHERE day = %s", (day,))
+
+    # ---------- 客户侧看不到合同编号：操作日志里也查不到 project.sign ----------
+    def test_7_customer_audit_has_no_sign(self):
+        lab_sid = self.req("lab", "GET", "/api/stations").json()["stations"][0]["id"]
+        code = self.su.execute("SELECT code FROM station WHERE id = %s", (lab_sid,)).fetchone()[0]
+        self.su.execute("UPDATE station SET stage = 'lead' WHERE id = %s", (lab_sid,))   # 借客户能看到的站走一遍签合同，结束复原
+        lid = None
+        try:
+            r = self.req("platform-admin", "POST", f"/api/admin/projects/{lab_sid}/sign", json=self.sign_body(code))
+            self.assertEqual(r.status_code, 200, r.text)
+            lid = r.json()["license_id"]
+            q = {"station_id": lab_sid, "page_size": 100}
+            self.assertTrue(self.req("platform-admin", "GET", "/api/admin/audit", params={**q, "action": "project.sign"}).json()["items"])
+            seen = 0
+            for login, role in SIX[2:]:                                # 客户侧四个角色
+                with self.subTest(role=role):
+                    r = self.req(login, "GET", "/api/admin/audit", params={**q, "action": "project.sign"})
+                    self.assertIn(r.status_code, (200, 403))
+                    if r.status_code == 200:
+                        self.assertEqual(r.json()["items"], [])
+                        self.assertNotIn("zz-p107-HT", self.req(login, "GET", "/api/admin/audit", params=q).text)
+                        seen += bool(self.req(login, "GET", "/api/admin/audit", params={**q, "action": "license.create"}).json()["items"])
+                    d = self.req(login, "GET", f"/api/admin/projects/{lab_sid}")
+                    if d.status_code == 200:
+                        self.assertNotIn("contract_no", d.json())
+            self.assertGreater(seen, 0)                                 # 同一站的 license.create 客户能看到：范围对，只是 project.* 不给
+        finally:
+            self.su.execute("UPDATE station SET stage = 'delivered', contract_no = NULL, signed_on = NULL, stage_since = NULL WHERE id = %s",
+                            (lab_sid,))
+            self.su.execute("DELETE FROM station_license WHERE station_id = %s AND created_by IS NOT NULL AND kind = 'paid' "
+                            "AND id = %s", (lab_sid, lid))

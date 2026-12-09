@@ -1,5 +1,7 @@
 """项目阶段（P1-07）：跟进 lead → 已签合同 signed → 已交付 delivered（station.stage，99zj-project-stage.sql）。
 
+- 审核通过走哪条路由开关 PROJECT_STAGE_FLOW 决定（默认 0 = 原流程：5 参数库函数，必须带许可日期、通过时建许可、站为 delivered；
+  1 = approve_project_lead，跟进、不建许可）。和拦截开关分开（产品决策）。前端从 GET /api/admin/me 的 features.project_stage_flow 读。
 - 流转只走库函数：approve_project_lead（审核通过 = 跟进，不建许可）、sign_project（建付费许可）、mark_project_delivered；
   接口在同一事务里写操作日志（project.approve / project.sign / project.deliver，detail 带 from_stage / to_stage）。
 - 拦截：跟进阶段的项目不能配置网关和设备。check() 放在这些写接口里权限 / 可见范围检查之后、业务校验之前：
@@ -23,8 +25,17 @@ MESSAGE = "项目还在跟进阶段，签合同后才能配置网关和设备"
 DEFAULT_REMIND_DAYS = 90
 
 
+def _on(name: str) -> bool:
+    return os.environ.get(name, "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def enforce() -> bool:
-    return os.environ.get("PROJECT_STAGE_ENFORCE", "0").strip().lower() in ("1", "true", "yes", "on")
+    return _on("PROJECT_STAGE_ENFORCE")
+
+
+def flow() -> bool:
+    """审核通过 = 跟进（不建许可）。关时审核通过照旧（必须带许可日期）。"""
+    return _on("PROJECT_STAGE_FLOW")
 
 
 def remind_days() -> int:

@@ -58,7 +58,8 @@ class Store:
         from .. import license
         sid = self.station(site)[0]
         with self._conn() as c:
-            return license.state(license.today(), license.load(c, [sid]).get(sid))
+            lic = license.load(c, [sid]).get(sid)
+            return license.state(license.today(), lic, lic is None and sid in license.lead_ids(c, [sid]))
 
     def exists(self, site: str, kind: str, period_start: datetime) -> bool:
         sid = self.station(site)[0]

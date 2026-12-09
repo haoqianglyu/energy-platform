@@ -15,7 +15,7 @@ SIX = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-ad
        "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}   # 六个角色各一个账号（demo-operator 另有一站 viewer）
 PW = "pw-t5-123456"
 CREDIT = "91320200MA1XXXXX0Y"
-LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段时通过必须带；P1-07 起通过 = 跟进、不建许可，带了也忽略（旧前端仍会带）
+LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段：通过必须带许可起止日期（PROJECT_STAGE_FLOW 关，默认）
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -947,7 +947,7 @@ class AdminMatrixDbTest(AdminDbTest):
             ("POST applications/{id}/withdraw", "POST", lambda c: f"/api/admin/applications/{A1}/withdraw", {"P", "AG"},
              lambda c: {}),
             ("POST applications/{id}/approve", "POST", lambda c: f"/api/admin/applications/{A1}/approve", {"P"},
-             lambda c: {}),   # P1-07 起通过不要许可日期（审核通过 = 跟进）
+             lambda c: {}),   # 不带许可日期 → 平台 400（PROJECT_STAGE_FLOW 关，默认）
             ("POST applications/{id}/reject", "POST", lambda c: f"/api/admin/applications/{A1}/reject", {"P"},
              lambda c: {"comment": "x", "confirm": "x"}),
             ("GET projects", "GET", lambda c: "/api/admin/projects", R, None),

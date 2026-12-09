@@ -36,7 +36,11 @@ class StateTest(unittest.TestCase):
 
     def test_internal_and_none(self):
         self.assertEqual(L.state(date(2099, 1, 1), {"kind": "internal", "starts_on": D, "ends_on": None}), "active")
-        self.assertEqual(L.state(D, None), "not_activated")             # 没有许可行 = 未开通（P1-07），不是已停用
+        # 没有许可行：只有跟进阶段才是未开通（P1-07）；已签合同 / 已交付（含上线前的站）仍是已停用，原有的闸不放松
+        self.assertEqual(L.state(D, None), "suspended")
+        self.assertEqual(L.state(D, None, lead=False), "suspended")
+        self.assertEqual(L.state(D, None, lead=True), "not_activated")
+        self.assertEqual(L.state(D, paid(D + timedelta(days=100)), lead=True), "active")   # 有许可行时阶段不影响
         self.assertNotIn("not_activated", L.BLOCKED)
 
     def test_reminder(self):
@@ -51,19 +55,22 @@ class StateTest(unittest.TestCase):
         self.assertEqual((cust["state"], cust["days_left"], cust["ends_on"]), ("expiring", 10, "2026-03-25"))
         full = L.info(D, paid(D + timedelta(days=10)), customer=False)
         self.assertEqual((full["kind"], full["note"]), ("paid", "合同 A-1"))
-        self.assertEqual(L.info(D, None, customer=True)["state"], "not_activated")
+        self.assertEqual(L.info(D, None, customer=True)["state"], "suspended")
+        self.assertEqual(L.info(D, None, customer=True, lead=True)["state"], "not_activated")
 
 
 class FakeConn:
-    def __init__(self, rows):
-        self.rows, self.calls = rows, 0
+    """rows：每次 execute 都返回这些行；leads 给了时，查跟进阶段的那条（FROM station）返回它。"""
+    def __init__(self, rows, leads=None):
+        self.rows, self.leads, self.calls, self.cur = rows, leads, 0, rows
 
     def execute(self, sql, args=None):
         self.calls += 1
+        self.cur = self.leads if self.leads is not None and "FROM station " in sql else self.rows
         return self
 
     def fetchall(self):
-        return self.rows
+        return self.cur
 
 
 def view_row(sid, kind, end, start=date(2025, 1, 1)):
@@ -85,8 +92,12 @@ class GateTest(unittest.TestCase):
                 L.check(FakeConn([view_row(1, "paid", old)]), 1)
             self.assertEqual(e.exception.status_code, 402)
             self.assertEqual(e.exception.detail["code"], "license_suspended")
-            L.check(FakeConn([(1, None, None, None, None, None, None, None)]), 1)       # 无许可行 = 未开通，不拦（P1-07）
-            self.assertFalse(L.info(D, None, customer=True)["blocked"])
+            none = [(1, None, None, None, None, None, None, None)]
+            with self.assertRaises(HTTPException):
+                L.check(FakeConn(none, leads=[]), 1)                         # 无许可行、不在跟进阶段 = 已停用，照旧拦
+            L.check(FakeConn(none, leads=[(1,)]), 1)                         # 无许可行、跟进阶段 = 未开通，不拦（P1-07）
+            self.assertFalse(L.info(D, None, customer=True, lead=True)["blocked"])
+            self.assertTrue(L.info(D, None, customer=True)["blocked"])
             L.check(FakeConn([view_row(1, "paid", L.today() - timedelta(days=15))]), 1)   # 宽限期内不拦
             L.check(FakeConn([view_row(1, "internal", None)]), 1)
 

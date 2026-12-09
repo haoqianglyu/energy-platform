@@ -58,15 +58,17 @@ class ListP6DbTest(unittest.TestCase):
 
     # ---------- 许可状态：SQL 与 license.state 逐个比对 ----------
     def test_license_state_sql_matches_python(self):
-        sql = f"SELECT {self.adm.LIC_STATE_SQL} FROM (VALUES (%(id)s::bigint, %(kind)s::text, %(end)s::date)) l(license_id, kind, ends_on)"
+        sql = (f"SELECT {self.adm.LIC_STATE_SQL} FROM (VALUES (%(id)s::bigint, %(kind)s::text, %(end)s::date)) l(license_id, kind, ends_on) "
+               "CROSS JOIN (VALUES (%(stage)s::text)) s(stage)")   # P1-07：没有许可行时按阶段分未开通 / 已停用
         seen = set()
         for today in (date(2026, 11, 16), date(2026, 8, 31), date(2027, 2, 28), date(2027, 3, 1), date(2028, 2, 29)):
             cases = [(None, None, None), (1, "internal", None), (1, "internal", today - timedelta(days=400))]
             cases += [(1, k, today + timedelta(days=dd)) for k in ("paid", "trial") for dd in range(-200, 45)]
-            for lid, kind, end in cases:
-                want = self.lic.state(today, None if lid is None else {"kind": kind, "ends_on": end})
-                got = self.su.execute(sql, {"id": lid, "kind": kind, "end": end, "_today": today}).fetchone()[0]
-                self.assertEqual(got, want, f"today={today} kind={kind} ends_on={end}")
+            for (lid, kind, end), stg in [(x, "delivered") for x in cases] + [((None, None, None), "lead"), ((None, None, None), "signed"),
+                                                                              ((1, "paid", today), "lead")]:
+                want = self.lic.state(today, None if lid is None else {"kind": kind, "ends_on": end}, stg == "lead")
+                got = self.su.execute(sql, {"id": lid, "kind": kind, "end": end, "stage": stg, "_today": today}).fetchone()[0]
+                self.assertEqual(got, want, f"today={today} kind={kind} ends_on={end} stage={stg}")
                 seen.add(want)
         self.assertEqual(seen, set(self.lic.STATES))   # 五种状态都覆盖到（正常、即将到期、宽限、停用、待归档）
 

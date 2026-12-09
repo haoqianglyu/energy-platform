@@ -1,5 +1,6 @@
 -- P1-07：项目阶段（跟进 lead → 已签合同 signed → 已交付 delivered）。可重复执行；整文件一个事务。
 -- 产品决策：审核通过 = 跟进（建项目、不建许可）；「标记已签合同」另外点，那时才建付费许可；只有平台管理员能点「已签合同」「已交付」。
+-- 审核通过走哪条路由接口开关 PROJECT_STAGE_FLOW 决定（缺省关 = 仍走 5 参数版：必须带许可日期、通过时建许可、站为 delivered）。
 --
 -- 内容：
 --   station 加 stage（非空，缺省 delivered，CHECK 三选一）/ contract_no / signed_on / delivered_on / stage_since（进入当前阶段的时间）。
@@ -9,22 +10,27 @@
 --     sign_project(站, 操作人, 合同编号, 签约日期, 许可起, 许可止)  lead → signed，同一事务追加一条 paid 许可。模块参数留给 P1-11。
 --     mark_project_delivered(站, 交付日期)  signed → delivered。是否有网关在线只由接口提示，不拦。
 --     阶段流转的操作日志（谁、何时、从哪到哪）由接口在同一事务里写 audit_log（newco/audit.py，和审核通过、续费同一写法）。
---   许可状态加「未开通」not_activated：视图 station_license_state 里「没有任何许可行」原来算 suspended（已停用），改为 not_activated；
+--   许可状态加「未开通」not_activated：视图 station_license_state 里「跟进阶段且没有任何许可行」为 not_activated；
+--     已签合同 / 已交付（含上线前的站）没有许可行仍是 suspended（产品决策：原有的闸不放松）。
 --     运营概览每日快照 admin_daily_snapshot 的状态 CHECK 同步放开。口径同 newco/license.py state()。
---   原来的 5 参数 approve_project_application（必须带许可日期）不删，接口不再调用。
+--   原来的 5 参数 approve_project_application（必须带许可日期）不删，PROJECT_STAGE_FLOW 关时接口仍用它。
 --
 -- 锁和耗时：station 是小表（每个项目一行）。ADD COLUMN 带常量缺省值只改目录、不重写表；加 CHECK 要在 ACCESS EXCLUSIVE 锁下扫一遍全表，
 --   行数小，毫秒级。admin_daily_snapshot（每站每天一行）换 CHECK 同样扫一遍，量级为 站数 × 天数，秒级以内。
 --   拿锁最多等 5 秒（55P03，scripts/migrate.sh 按 2/4/8/15 秒重试），不无限排队挡住 api / ingest 对 station 的读。
 --   scripts/migrate.sh 级联：排在本文件前面的任一文件重跑时本文件跟着重跑。99g 重跑会把视图换回旧口径，随后本文件再换回来（同一次部署内）。
 --
--- 回滚顺序：先把 PROJECT_STAGE_ENFORCE 关掉（=0，重启 api）→ 回退代码 → 需要时再执行下面的回滚 SQL。
---   旧代码配新库可以照常跑（新列 / 新函数旧代码不用；视图多出的 not_activated 只影响显示），所以回滚 SQL 不是必须的。
---   数据影响：阶段、合同编号、签约 / 交付日期随列删除丢失（操作日志里的 project.sign / project.deliver 留着）；
---   还在跟进阶段的站没有许可，回滚后重新显示为 suspended（已停用）；快照里的 not_activated 改记为 suspended。
+-- 回滚顺序：先把 PROJECT_STAGE_ENFORCE、PROJECT_STAGE_FLOW 关掉（=0，重启 api）→ 回退代码 → 需要时再执行下面的回滚 SQL。
+--   旧代码配新库可以照常跑（新列 / 新函数旧代码不用；视图多出的 not_activated 只影响显示），所以回滚 SQL 不是必须的，执行前要把关人同意。
+--   回滚 SQL 先把每个站的 id、code 和阶段五列存进备份表 station_stage_backup_99zj，再删列，最后删 schema_migrations 那一行。
+--   备份表已存在（上一次回滚还没恢复）时 CREATE TABLE 报错、整段不生效：先处理掉旧备份再回滚，不会覆盖。
+--   数据影响：还在跟进阶段的站没有许可，回滚期间显示为 suspended（已停用）；快照里的 not_activated 改记为 suspended；签合同建的许可保留。
+--   之后重新上本迁移（新列全是缺省 delivered）再执行下面的「恢复 SQL」，按 id + code 把阶段五列写回并删掉备份表；回滚期间新建的站不在备份里，保持 delivered。
 -- 回滚开始（去掉每行开头的「-- 」，整段在一个事务里执行；tests/test_project_stage_db.py 去掉 BEGIN / COMMIT 两行后在不提交的事务里执行这一段）
 -- BEGIN;
 -- SET LOCAL lock_timeout = '5s';
+-- CREATE TABLE station_stage_backup_99zj AS
+--     SELECT id, code, stage, contract_no, signed_on, delivered_on, stage_since FROM station;
 -- DROP FUNCTION IF EXISTS approve_project_lead(bigint, bigint, text);
 -- DROP FUNCTION IF EXISTS sign_project(bigint, bigint, text, date, date, date);
 -- DROP FUNCTION IF EXISTS mark_project_delivered(bigint, date);
@@ -50,6 +56,15 @@
 -- DELETE FROM schema_migrations WHERE filename = '99zj-project-stage.sql';
 -- COMMIT;
 -- 回滚结束（schema_migrations 表只在用过 scripts/migrate.sh 的库里有；没有这张表的库去掉最后的 DELETE 那一行）
+-- 恢复开始（重新上本迁移之后执行；同样去掉每行开头的「-- 」，整段一个事务）
+-- BEGIN;
+-- SET LOCAL lock_timeout = '5s';
+-- UPDATE station s SET stage = b.stage, contract_no = b.contract_no, signed_on = b.signed_on, delivered_on = b.delivered_on,
+--        stage_since = b.stage_since
+-- FROM station_stage_backup_99zj b WHERE b.id = s.id AND b.code = s.code;
+-- DROP TABLE station_stage_backup_99zj;
+-- COMMIT;
+-- 恢复结束
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -75,7 +90,7 @@ END $$;
 -- ---------- 许可状态加「未开通」 ----------
 CREATE OR REPLACE VIEW station_license_state AS
 SELECT s.id AS station_id, l.id AS license_id, l.kind, l.starts_on, l.ends_on, l.note, l.created_by, l.created_at,
-       CASE WHEN l.id IS NULL THEN 'not_activated'
+       CASE WHEN l.id IS NULL THEN (CASE WHEN s.stage = 'lead' THEN 'not_activated' ELSE 'suspended' END)
             WHEN l.kind = 'internal' THEN 'active'
             WHEN l.ends_on - d.today > 30 THEN 'active'
             WHEN l.ends_on >= d.today THEN 'expiring'

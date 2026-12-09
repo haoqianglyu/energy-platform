@@ -361,9 +361,10 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
         try:   # 许可查询出错不能拖垮选站（实时 / 历史 / 告警都靠它）：降级为不带许可状态
             with c.transaction():
                 lics = license.load(c, [r[0] for r in rows])
+                leads = license.lead_ids(c, [sid for sid, lic in lics.items() if lic is None])
         except psycopg.Error as e:
             logging.getLogger("api").warning("stations: license lookup failed, omitting license state: %s", e)
-            lics = None
+            lics, leads = None, set()
     on = license.today()
     tree, tnodes, onodes, flat = [], {}, {}, []
 
@@ -388,7 +389,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
         is_sim = station_simulated(code)
         ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status,
                                         "online": online, "simulated": is_sim,
-                                        "license": license.info(on, lics.get(sid), customer=True) if lics is not None else None})
+                                        "license": license.info(on, lics.get(sid), customer=True, lead=sid in leads) if lics is not None else None})
         o = ou
         while o:   # 祖先分厂：只要有一个非模拟站就不是「整厂模拟」
             if not is_sim:
@@ -396,7 +397,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
             o = ous[o]["parent_id"]
         flat.append({"id": sid, "code": code, "name": name, "status": status, "online": online, "simulated": is_sim,
                      "path": [tname, *ou_path(ou), name], "roles": sorted(vis[sid]),
-                     "license": license.info(on, lics.get(sid), customer=True) if lics is not None else None})
+                     "license": license.info(on, lics.get(sid), customer=True, lead=sid in leads) if lics is not None else None})
     default = next((x["id"] for x in flat if x["code"] == STATION_CFG["default"]), flat[0]["id"] if flat else None)
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce()}

@@ -140,6 +140,7 @@ services:
       REGISTRY_ENFORCE: ${REGISTRY_ENFORCE:-0}   # 与 ingest 同一开关；api 只用来在网关拒收页显示开关状态
       CONFIG_PUSH: ${CONFIG_PUSH:-0}           # 1 = 开下发 / 回滚接口（二期第 11 段）；0 = 整组 404。api 不持有 MQTT 凭据和签名私钥
       PROJECT_STAGE_ENFORCE: ${PROJECT_STAGE_ENFORCE:-0}   # 项目阶段拦截（newco/stage.py，P1-07）：1 = 跟进阶段的项目不能登记网关 / 配设备 / 下发（409 project_lead）；0 = 不拦
+      PROJECT_STAGE_FLOW: ${PROJECT_STAGE_FLOW:-0}   # 审核通过 = 跟进、不建许可（P1-07）：0 = 原流程（必须带许可日期、通过时建许可）；1 = 两步走，签合同时建许可
       PROJECT_LEAD_REMIND_DAYS: ${PROJECT_LEAD_REMIND_DAYS:-90}   # 跟进超过多少天在项目接口里标 lead_overdue（只提醒，不自动处理）
       # 开通包带的平台公钥（只挂公钥文件，私钥只在 configd）：python -m newco.configd pubkey --key <私钥> > secrets/configd-signing.pub
       # 先生成再起 api（文件不在时 docker 会建空目录，开通包走「缺公钥」分支）

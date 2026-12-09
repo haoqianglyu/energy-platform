@@ -10373,7 +10373,7 @@
     },
     "/api/admin/applications/{app_id}/approve": {
       "post": {
-        "description": "通过：只有平台管理员。数据库函数 approve_project_lead 一次事务建 / 复用客户、建组织节点和站（站码系统生成），\n项目阶段 = 跟进（lead），不建许可（P1-07：签合同时才建）。请求体里的许可日期不再使用，传了也忽略。",
+        "description": "通过：只有平台管理员。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）。\nPROJECT_STAGE_FLOW 关（默认）：必须带许可起止日期，同一事务建一条 paid 许可，站为已交付（delivered，同上线前）。\n开（P1-07）：approve_project_lead，项目阶段 = 跟进（lead），不建许可（签合同时才建），请求体里的许可日期传了也忽略。",
         "operationId": "application_approve",
         "parameters": [
           {
