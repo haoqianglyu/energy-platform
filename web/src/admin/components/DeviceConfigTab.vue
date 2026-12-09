@@ -2,6 +2,7 @@
 // 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
 // YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
+// P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X } from '@lucide/vue'
@@ -19,6 +20,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
+import HardwareCode from './HardwareCode.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
@@ -212,7 +214,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
               <Badge v-if="d.status === 'retired'" variant="outline" class="text-muted-foreground">已移出</Badge></div>
             <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
               <dt class="text-muted-foreground">位号</dt><dd class="break-all font-mono">{{ d.code }}</dd>
-              <dt class="text-muted-foreground">SN</dt><dd class="break-all font-mono">{{ d.sn || d.asset_code || '—' }}</dd>
+              <dt class="text-muted-foreground">资产编码</dt><dd class="min-w-0"><HardwareCode :device="d" /></dd>
               <dt class="text-muted-foreground">总线 · 地址</dt><dd class="break-all font-mono">{{ conn(d) }}</dd>
               <template v-if="ovCount(d.overrides)"><dt class="text-muted-foreground">覆盖</dt><dd class="tabular-nums">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</dd></template>
             </dl>
@@ -228,12 +230,12 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </div>
         <div class="hidden overflow-x-auto rounded-lg border md:block">
           <Table data-testid="devcfg-devices">
-            <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>SN</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>资产编码</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="d in devs.items" :key="d.id" :data-code="d.code">
                 <TableCell class="font-mono">{{ d.code }}</TableCell>
                 <TableCell class="max-w-48 truncate">{{ d.name }}</TableCell>
-                <TableCell class="max-w-40 truncate font-mono text-xs text-muted-foreground">{{ d.sn || d.asset_code || '—' }}</TableCell>
+                <TableCell class="max-w-56 text-xs"><HardwareCode :device="d" /></TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">

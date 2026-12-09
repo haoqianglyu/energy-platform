@@ -1,6 +1,6 @@
 <script setup>
 // 设备抽屉：型号、所属项目 / 网关（可跳）、状态、最近上报；操作 = 在看板打开。
-// 一期没有设备详情页（二期设备库做出来后再接「查看完整详情」），也没有设备操作日志的数据来源，两块都不出。
+// 一期没有设备详情页，也没有设备操作日志的数据来源，两块都不出。P1-10：资产编码点进硬件详情（台账、履历、报修报废）。
 import { computed } from 'vue'
 import { MonitorPlay } from '@lucide/vue'
 import { Badge } from '@/components/ui/badge'
@@ -30,6 +30,8 @@ const ST = { fresh: ['数据正常', 'bg-[var(--ui-success)]'], stale: ['没有�
         <dd><RouterLink v-if="can('projects')" :to="`/projects/${d.project.id}`" class="underline-offset-4 hover:underline" data-testid="drawer-project">{{ d.project.name }}</RouterLink><span v-else>{{ d.project.name }}</span></dd>
         <dt class="text-muted-foreground">所属网关</dt>
         <dd><template v-if="d.gateway"><RouterLink v-if="can('gateways')" :to="{ path: '/gateways', query: { q: d.gateway.id, open: d.gateway.id } }" class="underline-offset-4 hover:underline" data-testid="drawer-gateway">{{ d.gateway.name }}</RouterLink><span v-else>{{ d.gateway.name }}</span></template><span v-else class="text-muted-foreground">—</span></dd>
+        <template v-if="d.asset"><dt class="text-muted-foreground">资产编码</dt>
+          <dd><RouterLink v-if="can('registry')" :to="`/hardware/${d.asset.id}`" class="font-mono underline-offset-4 hover:underline" data-testid="drawer-asset">{{ d.asset.asset_code }}</RouterLink><span v-else class="font-mono">{{ d.asset.asset_code }}</span></dd></template>
         <dt class="text-muted-foreground">测点</dt><dd class="tabular-nums">{{ d.points ? `${d.points} 个` : '无测点' }}</dd>
         <dt class="text-muted-foreground">最近上报</dt>
         <dd><template v-if="d.last_data_at">{{ ago(d.last_data_at, now) }}<div class="text-xs tabular-nums text-muted-foreground">{{ stamp(d.last_data_at) }}</div></template><span v-else class="text-muted-foreground">{{ d.points ? '7 天内没有数据' : '—' }}</span></dd>

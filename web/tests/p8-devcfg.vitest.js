@@ -13,7 +13,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
 import { me } from '../src/admin/me.js'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
-import { buildOverrides, diffConfigs, latestOnly, STALE, hasCt, matchSn, isModbus } from '../src/admin/devcfg.js'
+import { buildOverrides, diffConfigs, latestOnly, STALE, hasCt, isModbus } from '../src/admin/devcfg.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const defer = () => { let res; const p = new Promise((r) => (res = r)); return { p, res } }
@@ -50,9 +50,7 @@ describe('纯函数', () => {
     const b = { schema: 1, templates: { 'profile-31@meter-c2': { params: { ct_ratio: 60 }, points: pts } }, devices: [{ id: 'meter-c2', bus: 'b1', unit_id: 4, template: 'profile-31@meter-c2' }] }
     expect(diffConfigs(a, b)).toEqual([{ path: 'devices[meter-c2].template.params.ct_ratio', kind: 'added', from: null, to: '60' }])
   })
-  test('4/5/10 精确 SN、Modbus、CT 判定', () => {
-    const r = [{ sn: 'EM-1', asset_code: 'A1' }, { sn: 'EM-10', asset_code: 'A2' }]
-    expect(matchSn(r, 'em-1').hit.sn).toBe('EM-1'); expect(matchSn(r, 'EM').hit).toBe(null); expect(matchSn(r, 'EM').candidates).toHaveLength(2)
+  test('5/10 Modbus、CT 判定（SN 反查 P1-10 已去掉）', () => {
     expect(isModbus('modbus_rtu')).toBe(true); expect(isModbus('lorawan_ug65')).toBe(false)
     expect(hasCt({ kind: 'power_meter' })).toBe(false); expect(hasCt({ kind: 'pump' }, { params: { ct_ratio: 1 } })).toBe(false); expect(hasCt({ kind: 'pump', overrides: { params: { ct_ratio: 40 } } })).toBe(true)
   })
@@ -136,24 +134,18 @@ function dlgApi(rows) {
     assets: async (p) => (p.q != null && !p.model_id ? page(rows.filter((a) => a.sn.toLowerCase().includes(p.q.toLowerCase()))) : page(rows.filter((a) => a.model.id === p.model_id), 80)),
     assignDevice: vi.fn(async (_, b) => ({ code: b.code })) })
 }
-async function lookup(w, k) { await set('sn-input', k); $('sn-input').form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle() }
+// P1-10 去掉了 SN 反查：一律 类别 → 品牌 → 型号 选下来
+async function pickModel(w, mid) { const st = w.vm.$.setupState; st.cat = 'power_meter'; await settle(); st.brand = '1'; await settle(); st.model = String(mid); await settle() }
 async function dlg(buses) { const w = await mountIt(AddDeviceDialog, { open: false, project: { id: 1, agent: { id: 3 } }, gateway: 'gw-1', buses }); await w.setProps({ open: true }); await settle(); return w }
 
 describe('添加设备', () => {
-  test('4 SN 精确匹配才自动填；只有相近的列候选', async () => {
-    dlgApi([A(1, 'EM-1', 12), A(2, 'EM-10', 13)])
+  test('11 名称跟着型号走，手改后不再覆盖', async () => {
+    dlgApi([])
     const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    await lookup(w, 'em-1'); expect($('sn-msg').textContent).toContain('已定位'); expect($('sn-cands')).toBeFalsy()
-    await lookup(w, 'EM'); expect($$('sn-cand')).toHaveLength(2); expect($('sn-msg').textContent).toContain('相近')
-    $$('sn-cand')[1].click(); await settle(); expect($('sn-msg').textContent).toContain('M13')
-  })
-  test('11 名称跟着 SN 反查走，手改后不再覆盖', async () => {
-    dlgApi([A(1, 'EM-1', 12), A(2, 'EM-2', 13)])
-    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    await lookup(w, 'EM-1'); expect($('dev-name').value).toBe('型号12电表')
-    await lookup(w, 'EM-2'); expect($('dev-name').value).toBe('型号13电表')
+    await pickModel(w, 12); expect($('dev-name').value).toBe('型号12电表')
+    await pickModel(w, 13); expect($('dev-name').value).toBe('型号13电表')
     await set('dev-name', '2 号机电表')
-    await lookup(w, 'EM-1'); expect($('dev-name').value).toBe('2 号机电表')
+    await pickModel(w, 12); expect($('dev-name').value).toBe('2 号机电表')
   })
   test('Fable② 编辑侧清空从站地址不能保存，就地提示', async () => {
     tabApi({ driver: 'modbus_rtu', model: () => Promise.resolve({ profiles: [{ id: 31, content: { points: [] } }] }) })
@@ -164,9 +156,9 @@ describe('添加设备', () => {
     await set('edit-conn-unit_id', '0'); await settle(); expect($('edit-conn-error-unit_id').textContent).toMatch('1–247')
   })
   test('5 非 Modbus 总线不要 unit_id、要 dev_eui；Modbus 提交 unit_id', async () => {
-    dlgApi([A(1, 'EM-1', 12)])
+    dlgApi([])
     let w = await dlg([{ code: 'lora', driver: 'lorawan_ug65' }])
-    await lookup(w, 'EM-1'); expect($('dev-unit')).toBeFalsy()
+    await pickModel(w, 12); expect($('dev-unit')).toBeFalsy()
     await set('dev-code', 'm1'); await settle()
     expect($('add-save').disabled).toBe(true); expect($('add-missing').textContent).toContain('DevEUI')
     await set('dev-conn-dev_eui', '24E124128C147502'); await settle()
@@ -174,40 +166,41 @@ describe('添加设备', () => {
     expect(api.assignDevice.mock.calls[0][1].conn).toEqual({ dev_eui: '24E124128C147502' })
     w.unmount(); mounted.length = 0; document.body.innerHTML = ''
     w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    await lookup(w, 'EM-1'); await set('dev-code', 'm1'); await set('dev-unit', '7'); await settle()
+    await pickModel(w, 12); await set('dev-code', 'm1'); await set('dev-unit', '7'); await settle()
     $('add-save').click(); await settle()
     expect(api.assignDevice.mock.calls[1][1].conn).toEqual({ unit_id: 7 })
   })
-  test('7 型号 / 设备超出一页：显示搜索框和「缩小范围」提示，搜索走后端 q', async () => {
+  test('7 型号 / 闲置硬件超出一页：显示搜索框和「缩小范围」提示，搜索走后端 q', async () => {
     dlgApi([A(1, 'EM-1', 12)]); const spy = vi.spyOn(api, 'models')
     const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    await lookup(w, 'EM-1')
-    expect($('models-more').textContent).toContain('缩小范围'); expect($('assets-more').textContent).toContain('缩小范围')
+    await pickModel(w, 12)
+    expect($('models-more').textContent).toContain('缩小范围'); expect($('assets-more')).toBeFalsy()
+    $('toggle-idle').click(); await settle()
+    expect($('assets-more').textContent).toContain('缩小范围')
     await set('model-q', 'M13'); await new Promise((r) => setTimeout(r, 350)); await settle()
     expect(spy.mock.calls.at(-1)[0]).toMatchObject({ q: 'M13', category: 'power_meter' })
   })
-  test('12 客户原有设备：选到型号、填好位号就能配入，配入后关对话框；缺项就地列出', async () => {
+  test('12 按型号配入：选到型号、填好位号就能配入，配入后关对话框；缺项就地列出', async () => {
     dlgApi([])
     const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    expect($('add-missing').textContent).toContain('具体设备')
-    $('mode-customer').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle(); const st = w.vm.$.setupState
     expect($('add-missing').textContent).toContain('型号')
-    st.cat = 'power_meter'; await settle(); st.brand = String(MODELS[0].brand_id); await settle(); st.model = String(MODELS[0].id); await settle()
+    await pickModel(w, MODELS[0].id)
     expect($('dev-name').value).toBe(MODELS[0].name)
     expect($('add-missing').textContent).toBe('还差：位号、从站地址（1–247）'); expect($('add-save').disabled).toBe(true)
     await set('dev-code', 'meter-c2'); await set('dev-unit', '300'); expect($('add-missing').textContent).toContain('从站地址')
     await set('dev-unit', '9'); expect($('add-missing')).toBeFalsy(); expect($('add-save').disabled).toBe(false)
     $('add-save').click(); await settle()
-    expect(api.assignDevice.mock.calls[0][1]).toMatchObject({ code: 'meter-c2', gateway_id: 'gw-1', bus: 'b1', conn: { unit_id: 9 }, customer: { model_id: MODELS[0].id, sn: null } })
+    expect(api.assignDevice.mock.calls[0][1]).toEqual({ code: 'meter-c2', name: MODELS[0].name, gateway_id: 'gw-1', bus: 'b1', conn: { unit_id: 9 }, model: { model_id: MODELS[0].id, ownership: 'platform' } })
     expect(w.emitted('saved')).toHaveLength(1); expect(w.emitted('update:open').at(-1)).toEqual([false])
   })
-  test('6 级联：先发的反查晚到，不覆盖后一次的结果', async () => {
-    dlgApi([A(1, 'EM-1', 12), A(2, 'EM-2', 13)]); const slow = defer(); let n = 0
-    api.models = () => (++n === 1 ? slow.p : Promise.resolve(page(MODELS)))
-    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }])
-    await set('sn-input', 'EM-1'); $('sn-input').form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await settle()
-    await lookup(w, 'EM-2'); slow.res(page(MODELS)); await settle()
-    expect($('sn-msg').textContent).toContain('M13'); expect($('dev-name').value).toBe('型号13电表')
+  test('6 级联：先选的类别的型号晚到，不覆盖后一次的结果', async () => {
+    dlgApi([]); const slow = defer(); let n = 0
+    api.modelCategories = async () => [{ code: 'power_meter', name: '电表' }, { code: 'pump', name: '水泵' }]
+    api.models = (p) => (++n === 1 ? slow.p : Promise.resolve(page(MODELS.slice(1))))
+    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }]); const st = w.vm.$.setupState
+    st.cat = 'pump'; await settle(); st.cat = 'power_meter'; await settle()
+    slow.res(page(MODELS)); await settle()
+    expect(st.models.map((m) => m.id)).toEqual([13])
   })
 })
 
@@ -261,17 +254,6 @@ describe('Codex 第 3 轮必改', () => {
     expect(api.gatewayConfigAt.mock.calls.map((c) => c[0])).toEqual(['gw-1', 'gw-1'])
     expect(st.diff).toBe(null)
   })
-  test('SN 回填：先清掉上一次选的实物，回填完之前「配入草稿」不可点', async () => {
-    dlgApi([A(1, 'EM-1', 12), A(2, 'EM-2', 13)])
-    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }]); const st = w.vm.$.setupState
-    await lookup(w, 'EM-1'); await set('dev-code', 'meter-c2'); await set('dev-unit', '9')
-    expect(st.asset).toBe('1'); expect($('add-save').disabled).toBe(false)
-    const slow = defer(); api.models = () => slow.p
-    await lookup(w, 'EM-2')
-    expect(st.asset).toBe(''); expect($('add-save').disabled).toBe(true)
-    slow.res(page(MODELS)); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
-    expect(st.asset).toBe('2'); expect($('add-save').disabled).toBe(false)
-  })
   test('Codex 第 4 轮：旧对比先回、新对比还在等，忙状态不被旧请求提前清掉', async () => {
     tabApi(); const a = defer(), b = defer(); let n = 0
     api.gatewayConfigAt = vi.fn((g, s) => { const k = ++n; return (k <= 2 ? a.p : b.p).then(() => V(s, `v${k}-${s}`)) })
@@ -289,18 +271,5 @@ describe('Codex 第 3 轮必改', () => {
     await w.setProps({ project: { id: 1 } }); await settle(); expect(st.gid).toBe('gw-1')
     slow.res(V(1, 'old')); await p; await settle()
     expect(st.diff).toBe(null); expect(st.dBusy).toBe(false)
-  })
-  test('Codex 第 4 轮：A 回填未完又查 B，A 的晚到回包不重新选中 A、不解除禁用', async () => {
-    const rows = [A(1, 'EM-1', 12), A(2, 'EM-2', 13)]; dlgApi(rows)
-    const base = api.assets, slowA = defer(); api.assets = (p) => (p.model_id === 12 ? slowA.p : base(p))
-    const w = await dlg([{ code: 'b1', driver: 'modbus_rtu' }]); const st = w.vm.$.setupState
-    await set('dev-code', 'meter-c2'); await set('dev-unit', '9')
-    await lookup(w, 'EM'); $$('sn-cand')[0].click(); await settle()
-    const slowB = defer(); api.models = () => slowB.p
-    await lookup(w, 'EM-2')
-    slowA.res(page([rows[0]])); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
-    expect(st.asset).toBe(''); expect($('add-save').disabled).toBe(true)
-    slowB.res(page(MODELS)); await settle(); await new Promise((r) => setTimeout(r, 5)); await settle()
-    expect(st.asset).toBe('2'); expect($('add-save').disabled).toBe(false)
   })
 })

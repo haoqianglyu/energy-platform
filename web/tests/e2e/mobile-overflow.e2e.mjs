@@ -227,7 +227,7 @@ async function main() {
       console.log(`预热完成（${seen.size} 个地址）`)
     }
     for (const vp of VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)) {
-      // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 registry-layout.e2e.mjs）
+      // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 list-layout.e2e.mjs）
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
       await ctx.addInitScript(INIT, 'light')
       for (const pg of pages) {

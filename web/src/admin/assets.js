@@ -1,9 +1,9 @@
-// 设备库页面共用的文案、状态色和导入文件解析（纯函数，tests/admin-assets.test.mjs 覆盖）。
+// 硬件详情（原设备库）共用的文案、状态色和导入文件解析（纯函数，tests/admin-assets.test.mjs 覆盖）。
 // 状态色走 admin.css 的 data-ac；「在线」不是存的状态，是已安装设备按最近数据算出来的（后端 online 字段）。
 export const ASSET_STATUS = { in_stock: '在库', allocated: '已分配', installed: '已安装', repair: '维修中', scrapped: '已报废' }
 export const ASSET_TONE = { in_stock: 'none', allocated: 'info', installed: 'success', repair: 'warning', scrapped: 'destructive' }
-export const OWNERSHIP = { platform: '平台硬件', customer: '客户原有' }
-export const SN_SOURCE = { vendor: '铭牌', platform: '铭牌看不清，用资产编码代替', legacy: '回填生成' }
+export const OWNERSHIP = { platform: '平台供货', customer: '客户自有' }   // P1-10：同添加设备对话框的「硬件归属」
+export const SN_SOURCE = { vendor: '铭牌', platform: '没填，用资产编码代替', legacy: '回填生成' }
 export const ACTION = { create: '登记', import: '导入', backfill: '回填', allocate: '分配给代理商', recall: '从代理商收回', transfer: '随项目换代理商',
   install: '配入项目', remove: '移出项目', replace: '更换', repair: '报修', return: '修好', scrap: '报废', register: '项目里登记' }
 /** 列表上方的状态筛选（顺序即显示顺序）；online / offline 只在已安装里算 */

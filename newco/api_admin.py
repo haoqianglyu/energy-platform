@@ -1872,7 +1872,7 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
-       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn
+       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn, d.asset_id AS aid
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
 LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
@@ -1919,6 +1919,7 @@ def devices_list(request: Request,
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
+        hw = sc.kind in ("platform", "agent")
         args: dict = {"_order": _station_order()}
         base = _scope_x(sc, args)
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
@@ -1928,12 +1929,14 @@ def devices_list(request: Request,
                          codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
-                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
+                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}, x.aid, x.acode",
             from_sql=DEVICE_FROM, conds=[*base, *filt.values()], args=args, keys=DEVICE_SORTS[sname], params=params,
             row=lambda r: {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
                            "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
                            "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
-                           "points": r[11], "last_data_at": _iso(r[12])})
+                           "points": r[11], "last_data_at": _iso(r[12]),
+                           # 台账（硬件详情页的入口，P1-10）：只给平台 / 代理商侧，客户侧没有硬件详情
+                           "asset": {"id": r[13], "asset_code": r[14]} if r[13] and hw else None})
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
                                                  dims={"kind": "x.kind", "station_id": "x.sid"})

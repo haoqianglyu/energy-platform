@@ -406,6 +406,18 @@ class NoSnDbTest(unittest.TestCase):
         self.assertIn(did, hits("/api/admin/devices", "OI" + t[2:].upper(), "demo-admin"))
         self.assertEqual(hits("/api/admin/devices", "KD-EM-UUUU"), set())
 
+    def test_ledger_row_asset(self):
+        """设备台账每行带台账 {id, asset_code}（P1-10 硬件详情的入口）：平台、代理商给，客户侧（没有硬件详情）为 null。
+        钉的是 devices_list 的 asset 字段和 hw 判定：去掉字段，平台这条红；去掉 hw 判定，客户侧这条红。"""
+        t = tail()
+        did, aid = self.hw_device(t, f"zz-{uuid.uuid4().hex[:8]}")
+        row = lambda who: next(x for x in self.req(who, "GET", "/api/admin/devices", params={"q": t, "page_size": 100}).json()["items"]   # noqa: E731
+                               if x["id"] == did)
+        for who in ("platform-admin", "agent_demo"):
+            with self.subTest(who=who):
+                self.assertEqual(row(who)["asset"], {"id": aid, "asset_code": "KD-EM-" + t.upper()})
+        self.assertIsNone(row("demo-admin")["asset"])                          # 租户管理员看得到这台设备，但不给台账
+
     def test_assets_status_filter_alone(self):
         """GET /api/admin/assets 只带 status（不带别的筛选）就能用：每个状态返回的都是该状态，总数等于库里该状态的条数（平台看全部）。"""
         for st in ("in_stock", "allocated", "installed", "repair", "scrapped"):

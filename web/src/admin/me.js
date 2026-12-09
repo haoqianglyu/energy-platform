@@ -31,4 +31,5 @@ export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 // 本地开发后端不可用时（auth.js devUser）：按平台管理员给全部能力
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
-  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['account', { access: 'rw', scope: 'self' }]])) })
+  // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给
+  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })

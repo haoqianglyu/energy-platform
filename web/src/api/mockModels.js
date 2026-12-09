@@ -231,4 +231,6 @@ export function modelsApi(method, p, q, body, me) {
 
 // 第 8 段：项目设备配置模拟要读点表
 export const modelRows = () => db.models
+/** 带类别名、品牌名的型号（硬件详情的假档案用） */
+export const modelInfo = (id) => { const m = db.models.find((x) => x.id === id); return m ? modelOut(m) : null }
 export const profileRows = () => db.profiles

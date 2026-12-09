@@ -307,7 +307,7 @@ describe('移回', () => {
     expect(notes).toContain('移出时关闭的告警不会重新打开')
     expect(notes).toMatch(/要不要「提交版本」并下发.*下发前会一直报「测点无数据」/)
     expect(notes).toMatch(/换过新模块.*同名测点.*指回这台旧设备.*没有新数据/)
-    expect(notes).toMatch(/原硬件还是「已分配」就自动装回；已不可用时会让你选一台同型号的。客户自有设备不用选，原台账记录已报废，会新建一条台账记录/)
+    expect(notes).toMatch(/原硬件闲置就自动装回；原硬件报修、报废或项目换过代理商，会按型号自动新建一条台账记录。只有原硬件被收回入库或装到了别的设备上，才会让你选一台同型号的。客户自有设备原台账已报废，会新建一条台账记录/)
     expect(text('restore-dialog')).toContain('移出时已清空，要重新选'); expect(text('restore-dialog')).toContain('被占用时改一个')
     expect(text('restore-info')).toContain('gw-1'); expect(text('restore-gw-status')).toContain('离线'); expect(text('restore-info')).toContain('#5')
     expect($('restore-asset')).toBeFalsy()
@@ -384,11 +384,11 @@ describe('移回', () => {
     api.restoreConfigDevice = vi.fn(async () => ({ config_pending: null, draft: null, latest: null })); $('restore-ok').click(); await settle()
     expect(api.restoreConfigDevice.mock.calls).toEqual([[102, {}]]); expect(done).toHaveBeenCalledTimes(1)
   })
-  test('没有可换的同型号硬件：说明先去设备库分配', async () => {
+  test('没有可换的同型号硬件：请联系平台处理（设备库页面已删，不再引导去设备库）', async () => {
     tabApi(); api.assets = vi.fn(async () => page([])); const w = await mountTab(); await openRestore(w)
     api.restoreConfigDevice = vi.fn(async () => { throw boom(409, 'asset_unavailable', '找不到这台设备移出前的硬件记录') })
     $('restore-ok').click(); await settle()
-    expect(text('restore-asset-empty')).toContain('没有已分配的同型号硬件'); expect(text('restore-asset-empty')).toContain('设备库')
+    expect(text('restore-asset-empty')).toContain('没有已分配的同型号硬件'); expect(text('restore-asset-empty')).toContain('联系平台'); expect(text('restore-asset-empty')).not.toContain('设备库')
   })
   test('成功 · 还要提交版本（config_pending = true）：页面上留提示，带「提交版本」', async () => {
     tabApi(); const w = await mountTab(); await openRestore(w)
