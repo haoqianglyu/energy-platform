@@ -1,4 +1,5 @@
 """第 10 段：newco/dedup.py（地址解析到市、跨区、查重）+ newco/regions.py 与前端 regions.js 一致。纯函数。"""
+import json
 import pathlib
 import re
 import unittest
@@ -7,6 +8,7 @@ from newco import dedup, regions
 from newco.dedup import STRONG, WEAK
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+CASES_FILE = pathlib.Path(__file__).resolve().parent / "fixtures/resolve_city_cases.json"
 
 
 class RegionsTest(unittest.TestCase):
@@ -23,29 +25,11 @@ class RegionsTest(unittest.TestCase):
 
 class ResolveCityTest(unittest.TestCase):
     def test_cases(self):
-        cases = {
-            "江苏省无锡市新吴区长江路 7 号": "320200",
-            "无锡市新吴区长江路7号": "320200",
-            "无锡新吴区长江路7号": "320200",
-            "江苏省苏州市工业园区星湖街": "320500",
-            "江苏苏州工业园区": "320500",
-            "上海市浦东新区张江路 1 号": "310100",
-            "北京朝阳区": "110100",
-            "重庆市璧山区": "500100",
-            "吉林省长春市朝阳区": "220100",
-            "吉林市船营区": "220200",
-            "广西壮族自治区南宁市青秀区": "450100",
-            "湖北省仙桃市": "429004",
-            "海南省琼海市嘉积镇": "469002",
-            "新疆维吾尔自治区乌鲁木齐市": "650100",
-            "江苏省无锡市新吴区南京路 1 号": "320200",   # 地址中途出现别的市名：以开头的为准
-            "江苏省江阴市澄江街道": None,          # 县级市不在字典里 → 要提交人选市
-            "新吴区长江路": None,
-            "": None,
-        }
-        for addr, want in cases.items():
-            with self.subTest(addr=addr):
-                self.assertEqual(dedup.resolve_city(addr), want)
+        cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))["cases"]   # 与前端 mock 的 vitest 共用
+        self.assertEqual(len(cases), 18)
+        for c in cases:
+            with self.subTest(addr=c["address"]):
+                self.assertEqual(dedup.resolve_city(c["address"]), c["city_code"])
 
     def test_normalize_city(self):
         self.assertEqual(dedup.normalize_city("500229"), "500100")   # 重庆「县」并入

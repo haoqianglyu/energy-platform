@@ -151,6 +151,110 @@ describe('报备抽屉 · 所在省市', () => {
   })
 })
 
+// Codex 第 2 轮必须修 1：解析请求一直不返回时提交不能一直「提交中」；建议 1：等待期间地址框只读，等完地址变了再解析
+describe('报备抽屉 · 提交时等解析', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const hang = () => new Promise(() => {})   // 永不 resolve / reject
+
+  test('解析一直不返回：5 秒超时后不提交、清掉自动值、提示手选，busy 复位；手选后能提交', async () => {
+    const vm = await drawer()
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    expect(vm.f.city_code).toBe('320200')
+    vi.useFakeTimers()
+    api.resolveCity = vi.fn(hang)
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    const sub = vm.submit(); await settle()
+    expect(vm.busy).toBe(true)
+    expect($('ap-submit').textContent).toContain('提交中')
+    await vi.advanceTimersByTimeAsync(4999)
+    expect(vm.busy).toBe(true)
+    await vi.advanceTimersByTimeAsync(1); await sub; await settle()
+    expect(vm.busy).toBe(false)
+    expect(api.submitApplication).not.toHaveBeenCalled()
+    expect([vm.f.prov, vm.f.city_code, vm.city.auto]).toEqual(['', '', false])
+    expect($('form-error').textContent).toContain('没能按地址自动识别省市，请手动选择后再提交')
+    expect($('ap-submit').disabled).toBe(false)
+    vm.f.prov = '320000'; vm.pickProv(); vm.f.city_code = '320400'; vm.pickCity(); await settle()
+    await vm.submit(); await settle()
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400', address: '江苏省常州市武进区湖塘镇 1 号' }))
+  })
+
+  test('失焦发出的解析一直不返回，紧接着提交：同样 5 秒内结束', async () => {
+    const vm = await drawer()
+    vi.useFakeTimers()
+    api.resolveCity = vi.fn(hang)
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    const sub = vm.submit(); await settle()
+    await vi.advanceTimersByTimeAsync(5000); await sub; await settle()
+    expect(vm.busy).toBe(false)
+    expect(api.submitApplication).not.toHaveBeenCalled()
+    expect($('form-error').textContent).toContain('请手动选择')
+  })
+
+  test('等待期间关闭再打开：busy 复位，表单清空，旧提交作废', async () => {
+    const vm = await drawer()
+    api.resolveCity = vi.fn(hang)
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    vm.submit(); await settle()
+    expect(vm.busy).toBe(true)
+    await w.setProps({ open: false }); await settle()
+    await w.setProps({ open: true }); await settle()
+    expect(vm.busy).toBe(false)
+    expect([vm.f.address, vm.f.city_code, vm.formErr]).toEqual(['', '', ''])
+    expect($('ap-submit').disabled).toBe(false)
+    expect($('ap-submit').textContent).toContain('提交报备')
+    // 新表单正常提交
+    api.resolveCity = vi.fn(async () => '320200')
+    Object.assign(vm.f, { customer_name: '客户', project_name: '一号站' })
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    await vm.submit(); await settle()
+    expect(api.submitApplication).toHaveBeenCalledTimes(1)
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320200' }))
+  })
+
+  test('等待期间地址框只读、省市下拉禁用，结束后恢复', async () => {
+    const vm = await drawer()
+    let done; api.resolveCity = vi.fn(() => new Promise((r) => { done = r }))
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    const sub = vm.submit(); await settle()
+    expect($('ap-address').readOnly).toBe(true)
+    expect($('ap-prov').disabled).toBe(true)
+    expect($('ap-city').disabled).toBe(true)
+    done('320400'); await sub; await settle()
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400' }))
+    expect($('application-done')).not.toBeNull()
+    expect(vm.busy).toBe(false)
+  })
+
+  test('兜底：等待期间地址仍被改了（绕过只读），按新地址再解析一次再提交', async () => {
+    const vm = await drawer()
+    const pend = []; api.resolveCity = vi.fn((a) => new Promise((r) => pend.push([a, r])))
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    const sub = vm.submit(); await settle()
+    vm.f.address = '江苏省无锡市新吴区长江路 7 号'; await nextTick()   // 只读挡住了界面输入，这里直接改值
+    pend[0][1]('320400'); await settle()
+    expect(api.submitApplication).not.toHaveBeenCalled()
+    expect(pend.map(([a]) => a)).toEqual(['江苏省常州市武进区湖塘镇 1 号', '江苏省无锡市新吴区长江路 7 号'])
+    pend[1][1]('320200'); await sub; await settle()
+    expect(api.submitApplication).toHaveBeenCalledTimes(1)
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ address: '江苏省无锡市新吴区长江路 7 号', city_code: '320200' }))
+  })
+
+  test('兜底：重新解析时地址又改了，不提交并提示确认', async () => {
+    const vm = await drawer()
+    const pend = []; api.resolveCity = vi.fn((a) => new Promise((r) => pend.push([a, r])))
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    const sub = vm.submit(); await settle()
+    vm.f.address = '江苏省无锡市新吴区长江路 7 号'; await nextTick()
+    pend[0][1]('320400'); await settle()
+    vm.f.address = '江苏省苏州市工业园区星湖街'; await nextTick()
+    pend[1][1]('320200'); await sub; await settle()
+    expect(api.submitApplication).not.toHaveBeenCalled()
+    expect(vm.busy).toBe(false)
+    expect($('form-error').textContent).toContain('请确认省市后再提交')
+  })
+})
+
 const APP = { id: 7, status: 'pending', agent_id: 3, agent: { id: 3, name: '测试代理商', code: 'ag-3' }, customer_name: '客户', project_name: '一号站',
   credit_code: null, address: '江苏省常州市武进区', city_code: '320200', station_type: 'air_compressor', station_type_name: '空压站', contact_name: null, contact_phone: null, note: null,
   flags: { cross_region: true, city_source: 'manual', address_city: '320400', city_mismatch: true, duplicates: [] }, created_at: '2026-12-09T01:00:00Z', updated_at: '2026-12-09T01:00:00Z',
@@ -172,18 +276,14 @@ describe('审核页 · 所选与地址不一致', () => {
   })
 })
 
-// 假数据（开发 / 演示 / 手机端 e2e 用）与后端对齐：解析规则用 tests/test_dedup.py 的同一组样例；状态码同真实接口
+// 假数据（开发 / 演示 / 手机端 e2e 用）与后端对齐：解析规则用 tests/fixtures/resolve_city_cases.json（tests/test_dedup.py 读同一份）；状态码同真实接口
 describe('假数据 · resolve-city 与提交', () => {
-  const backendCases = () => {
-    const py = readFileSync(resolvePath(__dirname, '../../tests/test_dedup.py'), 'utf8')
-    const block = py.slice(py.indexOf('cases = {'), py.indexOf('}', py.indexOf('cases = {')))
-    return [...block.matchAll(/"([^"]*)":\s*(?:"(\d{6})"|None)/g)].map((m) => [m[1], m[2] || null])
-  }
+  const backendCases = () => JSON.parse(readFileSync(resolvePath(__dirname, '../../tests/fixtures/resolve_city_cases.json'), 'utf8')).cases.map((c) => [c.address, c.city_code])
   const resolve = (who, a) => mockAdmin('GET', `/api/admin/applications/resolve-city?address=${encodeURIComponent(a)}`, undefined, fixtureMe(who))
 
   test('解析结果与后端测试样例一致', () => {
     const cases = backendCases()
-    expect(cases.length).toBeGreaterThan(15)
+    expect(cases.length).toBe(18)
     for (const [a, want] of cases) expect([a, resolve('platform_admin', a).json.city_code]).toEqual([a, want])
   })
 

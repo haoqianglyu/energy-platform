@@ -24,26 +24,37 @@ const blank = () => ({ agent_id: '', customer_name: '', credit_code: '', address
 const f = reactive(blank()), touched = reactive({}), busy = ref(false), formErr = ref(''), submitted = ref(false), done = ref(null)
 // 地址解析出的市：parsed = 当前地址的解析结果；picked = 用户自己动过省市（之后不再自动改，只提示不一致）；auto = 省市是按地址自动选上的
 const city = reactive({ parsed: null, picked: false, auto: false }); let seq = 0, last = null   // last = { addr, p }：最近一次解析（进行中或已完成）
-// 失焦和提交都调：同一地址只解析一次（返回同一个 promise，提交时就是等它完）；解析不出或请求失败时，没手选过的话把自动选上的省市清掉让用户自己选
+// 解析请求最多等这么久（不改全局 req）：超时按请求失败处理，提交不会一直「提交中」
+const RESOLVE_TIMEOUT_MS = 5000
+const RESOLVE_FAILED = '没能按地址自动识别省市，请手动选择后再提交'
+const withTimeout = (p, ms) => new Promise((ok, no) => {
+  const t = setTimeout(() => no(new Error('timeout')), ms)
+  p.then((v) => { clearTimeout(t); ok(v) }, (e) => { clearTimeout(t); no(e) })
+})
+// 失焦和提交都调：同一地址只解析一次（返回同一个 promise，提交时就是等它完）；解析不出或请求失败 / 超时时，没手选过的话把自动选上的省市清掉让用户自己选。
+// 返回 'ok' | 'none'（解析不出）| 'fail'（失败或超时）| 'stale'（期间地址变了或抽屉重开，结果丢掉）
 function resolveAddr() {
   const addr = f.address.trim()
   if (last?.addr === addr) return last.p
   const my = ++seq
   const p = (async () => {
-    let code = null
-    if (addr.length >= 4) try { code = await api.resolveCity(addr) } catch { if (my === seq) last = null }   // 失败的下次（如提交时）再试
-    if (my !== seq || addr !== f.address.trim()) return            // 期间又改了地址：丢掉旧结果
+    let code = null, failed = false
+    if (addr.length >= 4) try { code = await withTimeout(api.resolveCity(addr), RESOLVE_TIMEOUT_MS) } catch { failed = true; if (my === seq) last = null }   // 失败的下次（如提交时）再试
+    if (my !== seq || addr !== f.address.trim()) return 'stale'    // 期间又改了地址：丢掉旧结果
     city.parsed = code
-    if (city.picked) return
+    if (city.picked) return failed ? 'fail' : code ? 'ok' : 'none'
     if (code) { f.prov = provinceOf(code); f.city_code = code; city.auto = true }
     else { f.prov = ''; f.city_code = ''; city.auto = false }
+    return failed ? 'fail' : code ? 'ok' : 'none'
   })()
   last = { addr, p }
   return p
 }
 const pickProv = () => { f.city_code = ''; city.picked = true; city.auto = false }
 const pickCity = () => { city.picked = true; city.auto = false }
-const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null }
+// epoch：抽屉重开 / 再报一个时 +1，等待中的旧提交作废、busy 复位
+let epoch = 0
+const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null; epoch++; busy.value = false }
 const cityMismatch = computed(() => !!(city.parsed && f.city_code && city.parsed !== f.city_code))
 const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
 // 平台管理员拿到的是全部类型（含停用），报备只能选启用的
@@ -84,14 +95,28 @@ async function submit() {
   if (busy.value) return
   submitted.value = true; formErr.value = ''
   busy.value = true
+  const my = epoch
   try {
-    if (!city.picked) await resolveAddr()   // 省市是自动选上的：按当前地址的市提交（失焦刚发出的解析等它完；没解析过的现在解析）
+    // 省市是自动选上的：按当前地址的市提交（失焦刚发出的解析等它完；没解析过的现在解析）。
+    // 等待期间地址框只读、省市下拉禁用；兜底：等完地址变了就按新地址再解析一次，还变就不提交
+    if (!city.picked) {
+      let r, addr
+      for (let i = 0; i < 2; i++) {
+        addr = f.address.trim(); r = await resolveAddr()
+        if (my !== epoch) return
+        if (city.picked || (r !== 'stale' && addr === f.address.trim())) break
+      }
+      if (!city.picked && (r === 'stale' || addr !== f.address.trim())) { formErr.value = '地址在识别省市时改过了，请确认省市后再提交'; return }
+      if (!city.picked && r === 'fail') { formErr.value = RESOLVE_FAILED; touched.city_code = true; return }
+    }
     if (Object.keys(errors.value).length) return
     const b = { customer_name: f.customer_name.trim(), credit_code: f.credit_code.trim().toUpperCase() || null, address: f.address.trim(), city_code: f.city_code,
       project_name: f.project_name.trim(), station_type: f.station_type, contact_name: f.contact_name.trim() || null, contact_phone: f.contact_phone.replace(/\s/g, '') || null, note: f.note.trim() || null }
     if (platform.value) b.agent_id = +f.agent_id
-    done.value = await api.submitApplication(b); emit('submitted', done.value); refreshPending()
+    const res = await api.submitApplication(b); emit('submitted', res); refreshPending()
+    if (my === epoch) done.value = res   // 等待期间抽屉重开过：已提交成功（列表照常刷新），但不把结果盖到新表单上
   } catch (e) {
+    if (my !== epoch) return
     formErr.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e)
     if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
       try { types.value = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
@@ -99,7 +124,7 @@ async function submit() {
       formErr.value = '所选站房类型已停用，可选类型已刷新，请重选后再提交'
     }
     if (/city_code/.test(e?.detail || '')) touched.city_code = true
-  } finally { busy.value = false }
+  } finally { if (my === epoch) busy.value = false }
 }
 const field = 'flex flex-col gap-1.5', lab = 'text-sm font-medium', req = 'text-destructive'
 const sel = 'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/[0.13]'
@@ -150,14 +175,14 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
         </div>
         <div :class="field">
           <label for="ap-address" :class="lab">项目地址 <span :class="req">*</span></label>
-          <Input id="ap-address" v-model="f.address" placeholder="如：江苏省无锡市惠山区堰新路 311 号" data-testid="ap-address" :aria-invalid="!!show('address') || undefined" @blur="blur('address'); resolveAddr()" />
+          <Input id="ap-address" v-model="f.address" placeholder="如：江苏省无锡市惠山区堰新路 311 号" data-testid="ap-address" :readonly="busy" :aria-invalid="!!show('address') || undefined" @blur="blur('address'); resolveAddr()" />
           <p v-if="show('address')" class="text-sm text-destructive">{{ show('address') }}</p>
         </div>
         <div :class="field" data-testid="ap-city-field">
           <span :class="lab">所在省市 <span :class="req">*</span></span>
           <div class="grid grid-cols-2 gap-2">
-            <Combobox v-model="f.prov" :options="PROVINCES.map((p) => ({ value: p.code, label: p.name }))" placeholder="省…" search-placeholder="搜索省份…" aria-label="省" class="max-sm:h-10" :invalid="!!show('city_code') && !f.prov" data-testid="ap-prov" @change="pickProv" />
-            <Combobox v-model="f.city_code" :options="cities.map((c) => ({ value: c.code, label: c.name }))" placeholder="市…" search-placeholder="搜索城市…" aria-label="市" class="max-sm:h-10" :disabled="!f.prov" :invalid="!!show('city_code')" data-testid="ap-city" @change="pickCity" @blur="blur('city_code')" />
+            <Combobox v-model="f.prov" :options="PROVINCES.map((p) => ({ value: p.code, label: p.name }))" placeholder="省…" search-placeholder="搜索省份…" aria-label="省" class="max-sm:h-10" :disabled="busy" :invalid="!!show('city_code') && !f.prov" data-testid="ap-prov" @change="pickProv" />
+            <Combobox v-model="f.city_code" :options="cities.map((c) => ({ value: c.code, label: c.name }))" placeholder="市…" search-placeholder="搜索城市…" aria-label="市" class="max-sm:h-10" :disabled="busy || !f.prov" :invalid="!!show('city_code')" data-testid="ap-city" @change="pickCity" @blur="blur('city_code')" />
           </div>
           <p v-if="show('city_code')" class="text-sm text-destructive">{{ show('city_code') }}</p>
           <p v-else-if="cityMismatch" class="text-sm text-[var(--ui-warning-ink)]" data-testid="ap-city-mismatch">地址里看是{{ cityLabel(city.parsed) }}，和所选不一致。提交以所选为准，审核时会标出来。</p>
