@@ -1,0 +1,385 @@
+"""AI 巡检 / 日报：时间挨得近的两条告警不混成一件事（规划条目 21）。假模型 + 假工具，不连网络、数据库，模型调用 0 次。
+
+覆盖：告警进提示词带对象、所属网关、起止时间（没恢复的写「仍在持续」）；事实表里一条告警一个编号（规则|对象|开始时刻）；
+系统提示词第 8 条（什么情况下才能把两条告警说成同一件事）；日报时间线的告警行带起止和对象；取数工具把对象带出来；
+两段回放数据（tests/fixtures/：patrol_replay_synthetic.json 是造的；patrol_replay_20261204.json 来自 12 月 4 日彩排的线上只读导出、
+已改名），前端测试 web/tests/ai.test.mjs 读同样两份。站名、站码、网关编号全是编的 / 改过的。
+"""
+import json
+import pathlib
+import re
+import unittest
+from datetime import date, datetime
+
+from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, PlatformCfg
+from newco.agent.insight import (GATEWAY_RULES, ONGOING, SYSTEM, Call, InsightRunner, alarm_ids, alarm_objects, annotate_alarms,
+                                 facts_for, slim)
+from newco.agent.llm import ModelReply, ToolCall
+from newco.agent.tools import data
+from newco.agent.tools.base import Registry
+from tests import test_insight as ti   # 只借假模型和假工具；不 import 用例类（discover 会在本模块再跑一遍）
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+FIXTURE = FIXTURES / "patrol_replay_synthetic.json"
+D = "2026-11-13T"
+OV = {**ti.OVERVIEW, "site": {"code": "st-lab-01", "name": "滨江二号空压站"},
+      "gateways": [{"id": "gw-a-01", "online": True, "age_s": 0.4}, {"id": "gw-b-01", "online": True, "age_s": 0.6}],
+      "devices": [{"code": "meter-a1", "name": "A 区电表", "gateway": "gw-a-01", "points": []},
+                  {"code": "meter-a2", "name": "A 区二号电表", "gateway": "gw-a-01", "points": []},
+                  {"code": "ai-b1", "name": "B 区采集器", "gateway": "gw-b-01", "points": []}]}
+
+
+def alarm(rule, subject, start, end, dur, title=None, sev="警告", **kw):
+    """get_alarms 工具返回的一条（start / end 只写时分秒，日期固定 11-13）。subject=None → 不带这个字段（旧结果）。"""
+    a = {"title": title or f"{subject} {rule}", "rule": rule, "severity": sev, "start": f"{D}{start}+08:00",
+         "end": f"{D}{end}+08:00" if end else None, "active": end is None, "duration_s": dur, "desc": "d", "acked": False, **kw}
+    return a if subject is None else {**a, "subject": subject}
+
+
+# 两条相隔 5 分钟、对象无关的告警：同一条规则、同样的时长，分别在两个网关下面
+TWO = {"total": 2, "by_rule": {"测点无数据": {"count": 2, "total_duration_s": 120}},
+       "items": [alarm("测点无数据", "meter-a1", "17:51:00", "17:52:00", 60), alarm("测点无数据", "ai-b1", "17:56:00", "17:57:00", 60)]}
+ID_A, ID_B = "测点无数据|meter-a1|2026-11-13T17:51:00", "测点无数据|ai-b1|2026-11-13T17:56:00"
+
+
+def runner(model, alarms, **kw):
+    return InsightRunner(ti.cfg(), ti.registry({"get_site_overview": OV, "get_alarms": alarms}), model, now=lambda: ti.NOW, **kw)
+
+
+def alarm_items(prompt: str) -> list[dict]:
+    """提示词里「告警记录」那一段的 items（模拟模型读到的告警清单）。"""
+    m = re.search(r"^### C\d+ 告警记录（.*\n(.*)$", prompt, re.M)
+    return json.loads(m.group(1))["items"]
+
+
+class TwoUnrelatedAlarmsTest(unittest.TestCase):
+    def test_prompt_and_fact_table_keep_two_alarms_apart(self):
+        """钉（验收：造两条相隔 5 分钟、对象无关的告警，事实表里是两个编号）：
+        ① 进提示词的每条告警带对象（位号加名称）、所属网关、开始和结束时间；
+        ② 事实表里一条告警一行，编号 = 规则|对象|开始时刻，两条同规则的告警是两个编号；
+        ③ 模型分两条发现各引用一条，落库的证据是两条、名称带各自的开始时刻（同规则、同时长也不会被并成一条）。
+        去掉 slim 里的 object / gateway / end、去掉 facts_for 里逐条告警那一行、把编号改回只用规则名 → 红。"""
+        def answer(msgs):
+            p = msgs[-1]["content"]
+            fa, fb = (ti.fact_id(p, "告警记录", f"items[{i}].duration_s") for i in (ID_A, ID_B))
+            return {"summary": "整体正常，有两起互不相关的测点无数据。", "findings": [
+                {"key": "data_quality", "title": "两处测点短时无数据", "level": "提示", "evidence": [{"fact": fa}, {"fact": fb}],
+                 "cause": "时间接近，未确认相关。", "suggestion": "分别检查两处接线。", "saving": None}]}
+        m = ti.FakeModel(answer)
+        out = runner(m, TWO).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        prompt = m.calls[0]["messages"][-1]["content"]
+        self.assertEqual(alarm_items(prompt), [
+            {"id": ID_A, "title": "meter-a1 测点无数据", "rule": "测点无数据", "severity": "警告", "object": "meter-a1 A 区电表",
+             "gateway": "gw-a-01", "start": f"{D}17:51:00+08:00", "end": f"{D}17:52:00+08:00", "duration_s": 60, "active": False,
+             "desc": "d"},
+            {"id": ID_B, "title": "ai-b1 测点无数据", "rule": "测点无数据", "severity": "警告", "object": "ai-b1 B 区采集器",
+             "gateway": "gw-b-01", "start": f"{D}17:56:00+08:00", "end": f"{D}17:57:00+08:00", "duration_s": 60, "active": False,
+             "desc": "d"}])
+        rows = re.findall(r"^F\d+ C\d+ (items\[.*) = (.*)$", prompt, re.M)
+        self.assertEqual(rows, [(f"items[{ID_A}].duration_s", "60 s"), (f"items[{ID_B}].duration_s", "60 s")])
+        ev = out.payload["findings"][0]["evidence"]
+        self.assertEqual([(e["label"], e["value"], e["unit"]) for e in ev],
+                         [("11-13 17:51 meter-a1 测点无数据 持续", 60, "s"), ("11-13 17:56 ai-b1 测点无数据 持续", 60, "s")])
+        self.assertEqual(out.payload["checks"]["unverified_numbers"], {})
+        self.assertEqual(out.payload["usage"]["model_calls"], 1)
+
+    def test_daily_timeline_two_rows_with_span_and_object(self):
+        """钉（验收：时间线是两行）：日报时间线里这两条告警各占一行，每行带完整的开始 / 结束时刻、对象键和所属网关，
+        前端靠这几项决定能不能合并。去掉 _timeline 里的 _alarm_span → 红。"""
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, TWO).daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual(out.status, "ok", out.error)
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual(rows, [
+            {"time": "17:51", "event": "警告告警：meter-a1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:51:00+08:00",
+             "end_at": f"{D}17:52:00+08:00", "active": False, "objects": ["meter-a1"], "gateway": "gw-a-01"},
+            {"time": "17:56", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:56:00+08:00",
+             "end_at": f"{D}17:57:00+08:00", "active": False, "objects": ["ai-b1"], "gateway": "gw-b-01"}])
+        self.assertIn("- 17:51 警告告警：meter-a1 测点无数据，持续 60 秒\n- 17:56 警告告警：ai-b1 测点无数据，持续 60 秒",
+                      out.payload["markdown"])
+
+    def test_still_active_alarm(self):
+        """钉：还没恢复的告警，进提示词的 end 写「仍在持续」；时间线那一行 end_at 为空、active 为真。
+        slim 里把 end 改回原值（None）→ 红。"""
+        al = {"total": 1, "items": [alarm("测点无数据", "ai-b1", "21:00:00", None, 3900)]}
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, al).daily_report("st-lab-01", date(2026, 11, 13))
+        it = alarm_items(m.calls[0]["messages"][-1]["content"])[0]
+        self.assertEqual((it["end"], it["active"]), ("仍在持续", True))
+        row = next(e for e in out.payload["timeline"] if e["kind"] == "alarm")
+        self.assertEqual((row["end_at"], row["active"], row["event"]), (None, True, "警告告警：ai-b1 测点无数据（进行中）"))
+        self.assertEqual(ONGOING, "仍在持续")
+
+    def test_system_prompt_has_merge_rule(self):
+        """钉：系统提示词有一条讲「什么情况下才能把两条告警说成同一件事」：先核对起止时间有没有重叠、对象是不是同一个或上下级，
+        不满足就分开写，拿不准也分开写并注明「时间接近，未确认相关」。「只输出 JSON」仍是最后一条。删掉第 8 条 → 红。"""
+        rule = SYSTEM.split("\n8. ", 1)[1].split("\n9. ", 1)[0]
+        for words in ("把两条告警说成同一件事", "起止时间有重叠", "对象是同一个，或者是上下级", "网关和它下面的设备",
+                      "时间不重叠，或者对象无关，就分开写成两件事", "拿不准的", "也分开写，并注明「时间接近，未确认相关」",
+                      "还没恢复的 end 写「仍在持续」", "对象写着「全站」的是站级告警（例如出口压力低），没有具体设备",
+                      "它和设备、网关的告警不算同一个对象，也不算上下级", "两条站级告警类型（rule）相同才算同一个对象"):
+            self.assertIn(words, rule, words)
+        self.assertTrue(SYSTEM.rstrip().endswith("9. 只输出一个 JSON 对象，不要输出其他文字、不要 markdown 代码块。"))
+        self.assertEqual(re.findall(r"^(\d+)\. ", SYSTEM, re.M), [str(i) for i in range(1, 10)])
+
+
+class AlarmObjectTest(unittest.TestCase):
+    OBJS = alarm_objects(OV)
+
+    def marked(self, *items):
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"items": list(items)})
+        annotate_alarms(c, self.OBJS)
+        return c
+
+    def test_object_forms(self):
+        """钉：对象的几种写法——设备「位号 名称」加所属网关；网关「网关 编号」，所属网关是它自己；位号:测点 按设备找；
+        空串 = 站级告警，写成「全站（站级告警，没有具体设备）」，不留空（对象键带规则名，不同类型的站级告警不算同一个对象，
+        也没有所属网关，和设备、网关的告警都合不到一起）；总览里没有的位号只写位号、不给网关；
+        工具没给 subject → 「未知」，不给对象键（不和任何告警合并）。"""
+        src = [alarm("测点无数据", "meter-a1", "17:51:00", "17:52:00", 60), alarm("网关离线", "gw-a-01", "17:51:00", "18:06:00", 900),
+               alarm("传感器断线", "ai-b1:p_out", "17:56:00", "17:58:00", 120), alarm("出口压力低", "", "18:34:00", "18:35:00", 60),
+               alarm("测点无数据", "gone-x9", "19:00:00", "19:01:00", 60), alarm("测点无数据", None, "19:05:00", "19:06:00", 60)]
+        keep = json.dumps(src, ensure_ascii=False)
+        c = self.marked(*src)
+        self.assertEqual(json.dumps(src, ensure_ascii=False), keep)      # 不改工具返回的原对象
+        got = [(a.get("object"), a.get("object_key"), a.get("gateway")) for a in c.result["items"]]
+        self.assertEqual(got, [("meter-a1 A 区电表", "meter-a1", "gw-a-01"), ("网关 gw-a-01", "网关/gw-a-01", "gw-a-01"),
+                               ("ai-b1:p_out B 区采集器", "ai-b1:p_out", "gw-b-01"),
+                               ("全站（站级告警，没有具体设备）", "全站/出口压力低", None),
+                               ("gone-x9", "gone-x9", None), (None, None, None)])
+        shown = slim("get_alarms", c.result)["items"]
+        self.assertEqual([(a["object"], a.get("gateway")) for a in shown][-3:], [("全站（站级告警，没有具体设备）", None), ("gone-x9", None), ("未知", None)])
+        self.assertEqual([a["id"] for a in shown][3:], ["出口压力低|全站|2026-11-13T18:34:00", "测点无数据|gone-x9|2026-11-13T19:00:00",
+                                                       "测点无数据|未知|2026-11-13T19:05:00"])
+
+    def test_device_code_same_as_gateway_id(self):
+        """钉：位号和网关编号撞名（一台设备的位号正好等于另一个网关的编号）时不会错并。对象是网关还是设备按规则定
+        （rule_id 属于 GATEWAY_RULES → 网关，其余 → 设备）：设备「gw-a-01」挂在 gw-b-01 下，它的测点无数据写成设备、
+        所属网关是 gw-b-01，对象键和网关 gw-a-01 的也不一样；时间线上它和 gw-a-01 的离线各占一行。
+        把判定改回「总览里有这个网关编号就当网关」→ 红。没有 rule_id（旧结果）又撞名时分不清：只写名字，不给所属网关。"""
+        ov = {**OV, "devices": OV["devices"] + [{"code": "gw-a-01", "name": "撞名的采集器", "gateway": "gw-b-01", "points": []}]}
+        objs = alarm_objects(ov)
+        src = [alarm("网关离线", "gw-a-01", "17:51:00", "18:06:00", 900, rule_id="gateway_offline"),
+               alarm("测点无数据", "gw-a-01", "17:53:00", "17:58:00", 300, rule_id="point_stale"),
+               alarm("配置下发失败", "gw-gone-9", "17:54:00", "17:55:00", 60, rule_id="config_push_failed"),
+               alarm("测点无数据", "gw-a-01", "17:56:00", "17:57:00", 60), alarm("网关离线", "gw-b-01", "17:57:00", "17:58:00", 60)]
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"total": 5, "items": src})
+        annotate_alarms(c, objs)
+        self.assertEqual([(a.get("object"), a.get("object_key"), a.get("gateway")) for a in c.result["items"]], [
+            ("网关 gw-a-01", "网关/gw-a-01", "gw-a-01"), ("gw-a-01 撞名的采集器", "gw-a-01", "gw-b-01"),
+            ("网关 gw-gone-9", "网关/gw-gone-9", "gw-gone-9"),          # 总览里已经没有的网关，按规则仍认得出是网关
+            ("gw-a-01", "gw-a-01", None), ("网关 gw-b-01", "网关/gw-b-01", "gw-b-01")])
+        self.assertEqual(len(set(alarm_ids(src))), 5)
+        self.assertEqual(GATEWAY_RULES, {"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
+        from newco.diag_task import EXTERNAL_RULES   # 别的进程开的三条规则对象都是网关；这里新增了要回来看 GATEWAY_RULES
+        self.assertEqual(set(EXTERNAL_RULES) | {"gateway_offline"}, set(GATEWAY_RULES))
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(ti.cfg(), ti.registry({"get_site_overview": ov, "get_alarms": {"total": 2, "items": src[:2]}}), m,
+                            now=lambda: ti.NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual([(e["time"], e["objects"], e["gateway"]) for e in rows],
+                         [("17:51", ["网关/gw-a-01"], "gw-a-01"), ("17:53", ["gw-a-01"], "gw-b-01")])
+
+    def test_one_alarm_one_id(self):
+        """钉：一条告警一个编号。规则、对象、开始时刻都一样（正常不会有）时也不重：后面的加 ~。方括号换成下划线
+        （编号要放进事实表的 items[…] 里）。去掉防重 → 两行事实同一个路径，模型引用时分不清。"""
+        a = alarm("测点无数据", None, "17:51:00", "17:52:00", 60)
+        self.assertEqual(alarm_ids([a, dict(a), dict(a), alarm("测点无数据", "x[1]", "17:51:00", "17:52:00", 60)]),
+                         ["测点无数据|未知|2026-11-13T17:51:00", "测点无数据|未知|2026-11-13T17:51:00~",
+                          "测点无数据|未知|2026-11-13T17:51:00~~", "测点无数据|x_1_|2026-11-13T17:51:00"])
+        c = self.marked(a, dict(a))
+        paths = [f.path for f in facts_for(c, 1)]
+        self.assertEqual(len(paths), len(set(paths)))
+
+    def test_same_minute_rows_split_by_gateway(self):
+        """钉：时间线上「同一分钟同一类告警并成一行」只并同一个网关下面的（或同一个对象）。同一分钟三条测点无数据，
+        两条在 gw-a-01 下、一条在 gw-b-01 下 → 两行。去掉分组键里的网关 → 并成一行「× 3」，红。"""
+        al = {"total": 3, "items": [alarm("测点无数据", "meter-a1", "17:53:05", "17:58:00", 295),
+                                    alarm("测点无数据", "meter-a2", "17:53:40", None, 500),
+                                    alarm("测点无数据", "ai-b1", "17:53:50", "17:54:50", 60)]}
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, al).daily_report("st-lab-01", date(2026, 11, 13))
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual([(e["event"], e["objects"], e["gateway"], e["end_at"], e["active"]) for e in rows], [
+            ("警告告警：测点无数据 × 2（meter-a1 测点无数据、meter-a2 测点无数据）", ["meter-a1", "meter-a2"], "gw-a-01", None, True),
+            ("警告告警：ai-b1 测点无数据，持续 60 秒", ["ai-b1"], "gw-b-01", f"{D}17:54:50+08:00", False)])
+
+    def test_old_shape_without_subject_still_works(self):
+        """钉：工具结果里没有 subject / end（旧结果、别的来源）不报错：对象写「未知」，时间线那一行没有对象键和网关，
+        结束时刻按开始 + 时长算。"""
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(ti.cfg(), ti.registry(), m, now=lambda: ti.NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual(out.status, "ok", out.error)
+        self.assertEqual({a["object"] for a in alarm_items(m.calls[0]["messages"][-1]["content"])}, {"未知"})
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual([(e["time"], e["objects"], e["gateway"], e["end_at"]) for e in rows],
+                         [("17:51", [], None, "2026-11-13T18:06:52+08:00"), ("18:34", [], None, "2026-11-13T18:34:40+08:00")])
+
+    def test_model_followup_alarms_also_marked(self):
+        """钉：模型补查的 get_alarms 结果同样补对象和编号（不然补查回来的告警又是「未知」）。去掉补查后的 _mark_alarms → 红。"""
+        args = json.dumps({"site": "st-lab-01", "hours": 2})
+        m = ti.FakeModel(lambda msgs: ModelReply(content=None, tool_calls=[ToolCall("t1", "get_alarms", args)]),
+                         lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, TWO).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        p = m.calls[-1]["messages"][-1]["content"]
+        extra = json.loads(re.search(r"^### C\d+ 补查 get_alarms（.*\n(.*)$", p, re.M).group(1))["items"]
+        self.assertEqual([(a["id"], a["object"], a["gateway"]) for a in extra],
+                         [(ID_A, "meter-a1 A 区电表", "gw-a-01"), (ID_B, "ai-b1 B 区采集器", "gw-b-01")])
+
+    def test_long_alarm_list_drops_whole_items(self):
+        """钉：告警清单超过单个工具结果的篇幅上限时，从后往前整条去掉并注明条数，不从一条告警的中间截断
+        （截断后那条的起止时间、对象缺一半，模型没法核对）。去掉 _fit_alarms → 这一段不是合法 JSON，红。"""
+        al = {"total": 20, "items": [alarm("测点无数据", "meter-a1", f"{h:02d}:00:00", f"{h:02d}:05:00", 300,
+                                           desc="p_total、energy_imp_kwh 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）" * 3)
+                                     for h in range(20)]}
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, al).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        line = re.search(r"^### C\d+ 告警记录（.*\n(.*)$", m.calls[0]["messages"][-1]["content"], re.M).group(1)
+        self.assertLessEqual(len(line), ti.cfg().loop.max_tool_result_chars)
+        got = json.loads(line)
+        self.assertTrue(0 < len(got["items"]) < 20)
+        self.assertEqual(got["items_note"], f"篇幅有限，只列出前 {len(got['items'])} 条明细")
+        self.assertTrue(all(a["end"] and a["object"] == "meter-a1 A 区电表" for a in got["items"]))
+
+
+class ToolFieldsTest(unittest.TestCase):
+    """取数工具把告警的对象、设备的所属网关带出来（接口本来就返回，工具原来丢掉了）。"""
+
+    def tools(self, fx):
+        class Api:
+            def get(self, path, params=None):
+                return {"/api/realtime": fx["realtime"], "/api/overview": fx["overview"], "/api/alarms": fx["alarms"]}[path]
+        return {t.name: t for t in data.build(Api())}
+
+    def test_subject_and_gateway_passed_through(self):
+        """钉：get_alarms 每条带 subject、rule_id（/api/alarms 的 subject、rule 原样）、起止时间；get_site_overview 的设备带 gateway
+        （/api/realtime 的 gateway 原样）。字段清单写死：以后再往工具结果里加设备 / 告警信息，要回来看可见范围。
+        去掉 data.py 里的 subject 或 gateway → 红。"""
+        fx = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        t = self.tools(fx)
+        al = t["get_alarms"].fn(site=fx["site"], hours=24)
+        self.assertEqual(set(al["items"][0]), {"title", "rule", "rule_id", "severity", "site", "subject", "start", "end", "active",
+                                               "duration_s", "desc", "trigger_rule", "acked"})
+        self.assertEqual([a["rule_id"] for a in al["items"][-2:]], ["point_stale", "gateway_offline"])
+        self.assertEqual([(a["subject"], a["end"]) for a in al["items"][:1] + al["items"][-1:]],
+                         [("lora-b2", None), ("gw-a-01", "2026-11-20T18:06:10+08:00")])
+        ov = t["get_site_overview"].fn(site=fx["site"])
+        self.assertEqual([(d["code"], d["gateway"]) for d in ov["devices"]],
+                         [("meter-a1", "gw-a-01"), ("ai-b1", "gw-b-01"), ("lora-b2", "gw-b-01")])
+        self.assertEqual(set(ov["devices"][0]), {"code", "name", "type", "model", "status", "gateway", "points"})
+
+
+class ReplayBase:
+    """回放用例（REVIEW.md 第 11 节的回放集）：一份样例经真实的取数工具（data.build）走一遍日报和巡检。子类指定样例文件。"""
+    NAME = ""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = fx = json.loads((FIXTURES / cls.NAME).read_text(encoding="utf-8"))
+
+        class Api:
+            def get(self, path, params=None):
+                return {"/api/realtime": fx["realtime"], "/api/overview": fx["overview"], "/api/alarms": fx["alarms"]}[path]
+        cls.reg = Registry()
+        for t in data.build(Api()):
+            cls.reg.register(t)
+        cls.cfg = AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(tool_timeout_s=2), sites={},
+                           insight=InsightCfg(run_timeout_s=30))
+        cls.now = datetime.fromisoformat(fx["now"])
+
+    def run_daily(self):
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(self.cfg, self.reg, m, now=lambda: self.now).daily_report(self.fx["site"],
+                                                                                    date.fromisoformat(self.fx["day"]))
+        self.assertEqual(out.status, "ok", out.error)
+        return out, m
+
+    def test_daily_timeline_matches_expected(self):
+        """钉：这一段数据生成的日报时间线（告警行的起止、对象、所属网关）和 expected.timeline 完全一样。
+        前端测试读同一份 expected.timeline，断言合并后是 expected.rows 那几行。"""
+        out, _ = self.run_daily()
+        self.assertEqual(out.payload["timeline"], self.fx["expected"]["timeline"])
+
+    def test_prompt_has_one_id_per_alarm(self):
+        """钉：每条告警在事实表里一个编号，互不相同；每条进提示词的告警都有对象、所属网关（有的话）、开始和结束时间，
+        还没恢复的那条写「仍在持续」；提示词里没有站码。模型调用 1 次（假模型）。"""
+        out, m = self.run_daily()
+        p = m.calls[0]["messages"][-1]["content"]
+        n = len(self.fx["alarms"]["items"])
+        ids = re.findall(r"^F\d+ C\d+ items\[(.*)\]\.duration_s = ", p, re.M)
+        self.assertEqual(ids, self.fx["expected"]["alarm_ids"])
+        self.assertEqual(len(set(ids)), n)
+        items = alarm_items(p)
+        self.assertEqual([[a["id"], a["object"], a.get("gateway"), a["start"], a["end"]] for a in items],
+                         self.fx["expected"]["prompt_alarms"])
+        self.assertTrue(all(a["object"] and a["start"] and a["end"] for a in items))
+        self.assertEqual([a["end"] for a in items if a["active"]], ["仍在持续"])
+        self.assertNotIn(self.fx["site"], p)
+        self.assertEqual(len(m.calls), 1)
+
+
+class ReplayTest(ReplayBase, unittest.TestCase):
+    """造的数据：7 条告警，其中 ai-b1 的两条「测点无数据」同规则、同时长（原来只有 by_rule 一行）。"""
+    NAME = "patrol_replay_synthetic.json"
+
+    def test_fixture_is_marked_synthetic(self):
+        self.assertTrue(self.fx["说明"].startswith("造的数据，不是线上导出的"))
+        self.assertEqual(len(self.fx["expected"]["alarm_ids"]), 7)
+
+    def test_patrol_prompt_lists_device_gateways(self):
+        """钉：巡检（不是日报）的提示词里，站点总览的每台设备带所属网关，告警清单同样带对象。"""
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = InsightRunner(self.cfg, self.reg, m, now=lambda: self.now).patrol(self.fx["site"], self.now)
+        self.assertEqual(out.status, "ok", out.error)
+        p = m.calls[0]["messages"][-1]["content"]
+        self.assertIn('"code":"ai-b1","name":"B 区模拟量采集器","type":"采集器","model":null,"status":"正常","gateway":"gw-b-01"', p)
+        self.assertEqual(len(alarm_items(p)), 7)
+
+
+class Replay20261204Test(ReplayBase, unittest.TestCase):
+    """12 月 4 日彩排那天演示站的 6 条告警（线上只读导出，已改名）：网关离线 31 秒 → 同一网关下三台设备测点无数据 →
+    全站出口压力低 → 一台没接网关的空压机加卸载频繁、仍在持续。"""
+    NAME = "patrol_replay_20261204.json"
+
+    def test_fixture_source_and_renamed(self):
+        """钉：样例写明来源和已改名；里面没有域名、邮箱、http 链接，站码和网关编号是假的（st-replay- / gw-replay- 开头）。"""
+        raw = (FIXTURES / self.NAME).read_text(encoding="utf-8")
+        self.assertTrue(self.fx["说明"].startswith("来源：2026-12-04 彩排那天演示站的线上只读导出"))
+        self.assertIn("已改名", self.fx["说明"])
+        self.assertEqual(re.findall(r"https?://|@|\.(?:com|cn|net|io)\b", raw), [])
+        self.assertEqual(set(re.findall(r"\bst-[a-z0-9-]+", raw)), {"st-replay-1204"})
+        self.assertEqual(set(re.findall(r"\bgw-[a-z0-9-]+", raw)), {"gw-replay-b1"})
+
+    def test_six_alarms_objects(self):
+        """钉：6 条告警 6 个编号。网关离线的对象是网关；三台设备的所属网关都是它；出口压力低是站级告警（没有具体设备、
+        没有所属网关）；1# 空压机没接在网关下（没有所属网关），仍在持续。"""
+        out, m = self.run_daily()
+        got = {a["title"]: (a["object"], a.get("gateway"), a["end"]) for a in alarm_items(m.calls[0]["messages"][-1]["content"])}
+        self.assertEqual(got, {
+            "网关 gw-replay-b1 离线": ("网关 gw-replay-b1", "gw-replay-b1", "2026-12-04T11:13:28+08:00"),
+            "meter-c1 测点无数据": ("meter-c1 1# 空压机电表", "gw-replay-b1", "2026-12-04T11:15:52+08:00"),
+            "pump-1 测点无数据": ("pump-1 1# 冷却水泵（变频）", "gw-replay-b1", "2026-12-04T11:27:48+08:00"),
+            "ai8-01 测点无数据": ("ai8-01 压力采集模块（8CH）", "gw-replay-b1", "2026-12-04T11:15:52+08:00"),
+            "出口压力低于下限": ("全站（站级告警，没有具体设备）", None, "2026-12-04T11:16:54+08:00"),
+            "1# 空压机（GA37） 加卸载频繁": ("c1 1# 空压机（GA37）", None, "仍在持续")})
+        self.assertEqual(len(self.fx["expected"]["alarm_ids"]), 6)
+
+    def test_recorded_reports_only_had_per_rule_rows(self):
+        """钉（对照当时的记录）：当时 4 份日报引用的告警证据全是按规则汇总的 by_rule.<规则>.…（三条测点无数据只有「3 条 / 1075 s」
+        一行）；现在同一段数据的事实表里三条各有一行，时长分别是 164 / 880 / 31 s。当时记录的时间线只有 time / event / kind。"""
+        rec = self.fx["recorded"]
+        self.assertTrue(rec["evidence_paths"] and all(p.startswith("by_rule.") for p in rec["evidence_paths"]))
+        self.assertTrue(all(set(e) == {"time", "event", "kind"} for e in rec["timeline"]))
+        self.assertEqual([e["event"] for e in rec["timeline"]], [e["event"] for e in self.fx["expected"]["timeline"]])
+        _, m = self.run_daily()
+        p = m.calls[0]["messages"][-1]["content"]
+        stale = re.findall(r"^F\d+ C\d+ items\[测点无数据\|(.*?)\|.*\]\.duration_s = (\d+) s$", p, re.M)
+        self.assertEqual(sorted(stale), [("ai8-01", "31"), ("meter-c1", "164"), ("pump-1", "880")])
+        self.assertIn("by_rule.测点无数据.total_duration_s = 1075 s", p)
+
+
+if __name__ == "__main__":
+    unittest.main()

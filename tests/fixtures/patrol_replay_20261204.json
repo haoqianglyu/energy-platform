@@ -1,0 +1,81 @@
+{
+ "说明": "来源：2026-12-04 彩排那天演示站的线上只读导出（alarm / gateway / device / agent_insight 四张表，一个站、一天），已改名：站码、网关编号、网关名称、站名换成了假的；设备位号和设备名称是通用叫法，保留；时间、规则、告警标题和说明里的数字原样（时刻按接口的写法截到秒）。形状同造的那份 patrol_replay_synthetic.json：alarms = GET /api/alarms 的返回，realtime = GET /api/realtime 里巡检用到的字段。now = 当时最后一份日报取数的时刻。情节：11:12:57 网关离线 31 秒；11:13:08 它下面的 meter-c1、pump-1 测点无数据（pump-1 到 11:27 才恢复）；11:15:21 同一网关下的 ai8-01 测点无数据 31 秒（这时网关已经恢复）；11:16:13 全站出口压力低 41 秒；11:48:46 起 1# 空压机（没接在这个网关下）加卸载频繁，到取数时仍在持续。",
+ "site": "st-replay-1204", "day": "2026-12-04", "now": "2026-12-04T14:06:00+08:00",
+ "realtime": {
+  "station": {"code": "st-replay-1204", "name": "回放样例二号站", "simulated": false}, "ts": "2026-12-04T14:06:00+08:00",
+  "gateways": [{"id": "gw-replay-b1", "online": true, "age_s": 0.5}],
+  "summary": {"devices": 6, "devices_online": 6, "points": 0, "ok": 0, "stale": 0, "offline": 0},
+  "devices": [
+   {"code": "ai8-01", "name": "压力采集模块（8CH）", "kind": "ai_module", "type_name": "采集模块", "model": null, "gateway": "gw-replay-b1", "status": "ok", "status_text": "正常", "machine": null, "points": []},
+   {"code": "c1", "name": "1# 空压机（GA37）", "kind": "compressor", "type_name": "空压机", "model": null, "gateway": null, "status": "ok", "status_text": "正常", "machine": null, "points": []},
+   {"code": "meter-c1", "name": "1# 空压机电表", "kind": "meter", "type_name": "电表", "model": null, "gateway": "gw-replay-b1", "status": "ok", "status_text": "正常", "machine": null, "points": []},
+   {"code": "pt-1", "name": "储气罐压力变送器", "kind": "sensor", "type_name": "传感器", "model": null, "gateway": null, "status": "ok", "status_text": "正常", "machine": null, "points": []},
+   {"code": "pt-2", "name": "出口总管压力变送器", "kind": "sensor", "type_name": "传感器", "model": null, "gateway": null, "status": "ok", "status_text": "正常", "machine": null, "points": []},
+   {"code": "pump-1", "name": "1# 冷却水泵（变频）", "kind": "other", "type_name": "其他设备", "model": null, "gateway": "gw-replay-b1", "status": "ok", "status_text": "正常", "machine": null, "points": []}
+  ]
+ },
+ "overview": {},
+ "alarms": {
+  "total": 6, "counts": {"active": 1, "unacked": 6, "today": 6, "ended_unacked": 5},
+  "items": [
+   {"id": "323", "station_name": "回放样例二号站", "rule": "cycles_high", "rule_name": "加卸载频繁", "subject": "c1", "severity": "warning", "title": "1# 空压机（GA37） 加卸载频繁", "desc": "近 1 h 38 次，阈值 12 次/h（恢复 < 10）", "value": 38.0, "threshold": 12.0, "started_at": "2026-12-04T11:48:46+08:00", "ended_at": null, "active": true, "duration_s": 8234, "acked": false},
+   {"id": "317", "station_name": "回放样例二号站", "rule": "pressure_low", "rule_name": "出口压力低", "subject": "", "severity": "critical", "title": "出口压力低于下限", "desc": "近 10 s 均值 0.376 MPa，下限 0.5 MPa", "value": 0.3756, "threshold": 0.5, "started_at": "2026-12-04T11:16:13+08:00", "ended_at": "2026-12-04T11:16:54+08:00", "active": false, "duration_s": 41, "acked": false},
+   {"id": "316", "station_name": "回放样例二号站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "ai8-01", "severity": "warning", "title": "ai8-01 测点无数据", "desc": "p_tank 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": 1.0, "threshold": 60.0, "started_at": "2026-12-04T11:15:21+08:00", "ended_at": "2026-12-04T11:15:52+08:00", "active": false, "duration_s": 31, "acked": false},
+   {"id": "315", "station_name": "回放样例二号站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "pump-1", "severity": "warning", "title": "pump-1 测点无数据", "desc": "u 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": 1.0, "threshold": 60.0, "started_at": "2026-12-04T11:13:08+08:00", "ended_at": "2026-12-04T11:27:48+08:00", "active": false, "duration_s": 880, "acked": false},
+   {"id": "314", "station_name": "回放样例二号站", "rule": "point_stale", "rule_name": "测点无数据", "subject": "meter-c1", "severity": "warning", "title": "meter-c1 测点无数据", "desc": "freq、i_b、i_c、p_a 等 12 个 超过 60 s 无有效数据（阈值 = max(60, 3 × 预期周期)）", "value": 12.0, "threshold": 60.0, "started_at": "2026-12-04T11:13:08+08:00", "ended_at": "2026-12-04T11:15:52+08:00", "active": false, "duration_s": 164, "acked": false},
+   {"id": "313", "station_name": "回放样例二号站", "rule": "gateway_offline", "rule_name": "网关离线", "subject": "gw-replay-b1", "severity": "critical", "title": "网关 gw-replay-b1 离线", "desc": "超过 1 h 无上报", "value": null, "threshold": 30.0, "started_at": "2026-12-04T11:12:57+08:00", "ended_at": "2026-12-04T11:13:28+08:00", "active": false, "duration_s": 31, "acked": false}
+  ]
+ },
+ "recorded": {
+  "说明": "当时（改之前的程序）线上生成的 4 份日报里和这几条告警有关的原文，只改了站码和网关编号。timeline 是第 4 份（14:06）记录的时间线原样：只有 time / event / kind，没有恢复时间和对象。",
+  "timeline": [
+   {"kind": "alarm", "time": "11:12", "event": "严重告警：网关 gw-replay-b1 离线，持续 31 秒"},
+   {"kind": "alarm", "time": "11:13", "event": "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）"},
+   {"kind": "alarm", "time": "11:15", "event": "警告告警：ai8-01 测点无数据，持续 31 秒"},
+   {"kind": "alarm", "time": "11:16", "event": "严重告警：出口压力低于下限，持续 41 秒"},
+   {"kind": "alarm", "time": "11:48", "event": "警告告警：1# 空压机（GA37） 加卸载频繁（进行中）"}
+  ],
+  "texts": [
+   {"report": "11:42", "field": "findings.data_quality.cause", "text": "ai8-01、pump-1、meter-c1 共 3 类测点在 11:13–11:16 间累计 1075 s 无有效数据，主因网关短暂离线及通信异常。"},
+   {"report": "11:42", "field": "findings.gateway.cause", "text": "网关 gw-replay-b1 在 11:12:57 起离线 31 s，导致后续测点失联，虽已恢复（当前 age_s = 0.1 s），但暴露单点故障风险。"},
+   {"report": "13:15", "field": "findings.pressure_low.suggestion", "text": "立即现场核查末端用气是否突增或存在大漏点；同步检查压力传感器 ai8-01 是否因 1075 s 数据中断导致读数失真，重启或校准后比对实时压力。"},
+   {"report": "13:15", "field": "findings.gateway.cause", "text": "网关 1 条离线告警，持续 31 s 秒，是本次多测点中断的根因之一。"},
+   {"report": "14:05", "field": "findings.data_quality.cause", "text": "ai8-01、pump-1、meter-c1共3个测点在11:13–11:16间累计失数1075 s秒，主因通讯中断或模块异常。"},
+   {"report": "14:06", "field": "findings.gateway.cause", "text": "网关 gw-replay-b1 离线 31 s 秒，导致期间部分测点数据丢失，是本次多条‘测点无数据’告警的根源。"},
+   {"report": "14:06", "field": "summary", "text": "今日空压站运行异常，存在频繁启停与出口压力偏低问题。1# 空压机近 1 小时启停 21 次，远超阈值；出口压力最低跌至 0.617 MPa，低于设定下限 0.55 MPa。网关及多个测点曾离线，数据质量受影响。"}
+  ],
+  "evidence_paths": ["by_rule.出口压力低.count", "by_rule.出口压力低.total_duration_s", "by_rule.加卸载频繁.count", "by_rule.加卸载频繁.total_duration_s", "by_rule.测点无数据.count", "by_rule.测点无数据.total_duration_s", "by_rule.网关离线.count", "by_rule.网关离线.total_duration_s"]
+ },
+ "expected": {
+  "说明": "alarm_ids / prompt_alarms / timeline = 现在的后端按这段数据生成的事实表编号、进提示词的告警（编号、对象、所属网关、开始、结束）、日报时间线。rows = 现在的前端合并后应该显示的几行，events 是这一行包含的时间线条目：网关离线和它下面三台设备的测点无数据是同一个网关、时间接得上，合成一件；出口压力低是站级告警（没有具体设备），1# 空压机没接在这个网关下，各自单独一行。rows_before = 改之前的前端对当时记录的时间线（recorded.timeline）的合并结果：11:12–11:16 四行开始时间一行挨一行，全连成一件，出口压力低被并进了网关离线那一件。",
+  "alarm_ids": [
+   "加卸载频繁|c1|2026-12-04T11:48:46",
+   "出口压力低|全站|2026-12-04T11:16:13",
+   "测点无数据|ai8-01|2026-12-04T11:15:21",
+   "测点无数据|pump-1|2026-12-04T11:13:08",
+   "测点无数据|meter-c1|2026-12-04T11:13:08",
+   "网关离线|gw-replay-b1|2026-12-04T11:12:57"
+  ],
+  "prompt_alarms": [
+   ["加卸载频繁|c1|2026-12-04T11:48:46", "c1 1# 空压机（GA37）", null, "2026-12-04T11:48:46+08:00", "仍在持续"],
+   ["出口压力低|全站|2026-12-04T11:16:13", "全站（站级告警，没有具体设备）", null, "2026-12-04T11:16:13+08:00", "2026-12-04T11:16:54+08:00"],
+   ["测点无数据|ai8-01|2026-12-04T11:15:21", "ai8-01 压力采集模块（8CH）", "gw-replay-b1", "2026-12-04T11:15:21+08:00", "2026-12-04T11:15:52+08:00"],
+   ["测点无数据|pump-1|2026-12-04T11:13:08", "pump-1 1# 冷却水泵（变频）", "gw-replay-b1", "2026-12-04T11:13:08+08:00", "2026-12-04T11:27:48+08:00"],
+   ["测点无数据|meter-c1|2026-12-04T11:13:08", "meter-c1 1# 空压机电表", "gw-replay-b1", "2026-12-04T11:13:08+08:00", "2026-12-04T11:15:52+08:00"],
+   ["网关离线|gw-replay-b1|2026-12-04T11:12:57", "网关 gw-replay-b1", "gw-replay-b1", "2026-12-04T11:12:57+08:00", "2026-12-04T11:13:28+08:00"]
+  ],
+  "timeline": [
+   {"time": "11:12", "event": "严重告警：网关 gw-replay-b1 离线，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:12:57+08:00", "end_at": "2026-12-04T11:13:28+08:00", "active": false, "objects": ["网关/gw-replay-b1"], "gateway": "gw-replay-b1"},
+   {"time": "11:13", "event": "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", "kind": "alarm", "start_at": "2026-12-04T11:13:08+08:00", "end_at": "2026-12-04T11:27:48+08:00", "active": false, "objects": ["meter-c1", "pump-1"], "gateway": "gw-replay-b1"},
+   {"time": "11:15", "event": "警告告警：ai8-01 测点无数据，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:15:21+08:00", "end_at": "2026-12-04T11:15:52+08:00", "active": false, "objects": ["ai8-01"], "gateway": "gw-replay-b1"},
+   {"time": "11:16", "event": "严重告警：出口压力低于下限，持续 41 秒", "kind": "alarm", "start_at": "2026-12-04T11:16:13+08:00", "end_at": "2026-12-04T11:16:54+08:00", "active": false, "objects": ["全站/出口压力低"], "gateway": null},
+   {"time": "11:48", "event": "警告告警：1# 空压机（GA37） 加卸载频繁（进行中）", "kind": "alarm", "start_at": "2026-12-04T11:48:46+08:00", "end_at": null, "active": true, "objects": ["c1"], "gateway": null}
+  ],
+  "rows": [
+   {"time": "11:12", "end": "11:27", "ongoing": false, "events": ["严重告警：网关 gw-replay-b1 离线，持续 31 秒", "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", "警告告警：ai8-01 测点无数据，持续 31 秒"]},
+   {"time": "11:16", "end": "11:16", "ongoing": false, "events": ["严重告警：出口压力低于下限，持续 41 秒"]},
+   {"time": "11:48", "end": "11:48", "ongoing": true, "events": ["警告告警：1# 空压机（GA37） 加卸载频繁（进行中）"]}
+  ],
+  "rows_before": [{"time": "11:12", "end": "11:16", "events": ["严重告警：网关 gw-replay-b1 离线，持续 31 秒", "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", "警告告警：ai8-01 测点无数据，持续 31 秒", "严重告警：出口压力低于下限，持续 41 秒"]}, {"time": "11:48", "end": "11:48", "events": ["警告告警：1# 空压机（GA37） 加卸载频繁（进行中）"]}]
+ }
+}

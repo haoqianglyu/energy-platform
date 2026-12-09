@@ -90,7 +90,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
                     s += f"（越限 {p['over']}）"
                 pts.append(s)
             devices.append({"code": dv["code"], "name": dv.get("name"), "type": dv.get("type_name"), "model": dv.get("model"),
-                            "status": dv.get("status_text"), **({"measures_machine": dv["machine"]} if dv.get("machine") else {}),
+                            "status": dv.get("status_text"), **({"gateway": dv["gateway"]} if dv.get("gateway") else {}),
+                            **({"measures_machine": dv["machine"]} if dv.get("machine") else {}),
                             "points": pts})
         out = {"site": _pick(rt.get("station") or {}, "code", "name", "simulated"), "time": rt.get("ts"),
                "gateways": rt.get("gateways"), "summary": rt.get("summary"), "process": rt.get("process"),
@@ -217,8 +218,9 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
         sev = {"critical": "严重", "warning": "警告", "info": "提示"}
         items, by_rule = [], {}
         for a in d.get("items", []):
-            items.append({"title": a.get("title"), "rule": a.get("rule_name"), "severity": sev.get(a.get("severity"), a.get("severity")),
-                          "site": a.get("station_name"), "start": a.get("started_at"), "end": a.get("ended_at"),
+            items.append({"title": a.get("title"), "rule": a.get("rule_name"), "rule_id": a.get("rule"), "severity": sev.get(a.get("severity"), a.get("severity")),
+                          "site": a.get("station_name"), "subject": a.get("subject"),
+                          "start": a.get("started_at"), "end": a.get("ended_at"),
                           "active": a.get("active"), "duration_s": a.get("duration_s"), "desc": a.get("desc"),
                           "trigger_rule": a.get("rule_text"), "acked": a.get("acked")})
             b = by_rule.setdefault(a.get("rule_name"), {"count": 0, "total_duration_s": 0})
@@ -253,7 +255,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
                                "description": "返回的最多行数（客户端再聚合），默认 48"}},
                  ["site", "points"]), get_history),
         Tool("get_alarms",
-             "查告警：每条含标题、类型、级别、开始 / 恢复时间、持续时长、描述（触发时的数值）、触发规则（即告警原因的判定条件）；"
+             "查告警：每条含标题、类型、级别、对象（subject：设备位号或网关编号，空 = 全站）、开始 / 恢复时间、持续时长、"
+             "描述（触发时的数值）、触发规则（即告警原因的判定条件）；"
              "另给按类型汇总的条数和总时长。site 可填 all 表示所有可见站。",
              obj({"site": {**SITE_PROP, "description": SITE_PROP["description"] + "；或 all = 全部可见站"},
                   "status": {"type": "string", "enum": ["active", "history", "all", "unacked"],

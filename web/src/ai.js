@@ -194,36 +194,79 @@ export function startsByHour(byHour, date, nowHour = 23) {
 }
 
 /**
- * 时间线：AI 巡检自身的「首次发现」不算站里发生的事，去掉；
- * 相邻告警间隔 ≤ 20 min 合并成一件（17:51 网关离线 + 17:53/18:07 测点无数据 = 一起事故）。
- * → [{ time, end, kind, level, title, events[] }]
+ * 时间线：AI 巡检自身的「首次发现」不算站里发生的事，去掉；相关的告警合并成一件。
+ *
+ * 新记录（规划条目 21 起，告警行带 start_at / end_at / active / objects / gateway）：两条告警要同时满足才合并——
+ *   ① 对象相关：同一个对象，或在同一个网关下（网关自己的告警也算在它下面）；对象不明的不和任何一条合并；
+ *   ② 时间接得上：后一条开始时，前一件还没恢复，或恢复后不到 gapMin 分钟（用真实的恢复时间；仍在持续的一直算没恢复）。
+ *   不相关的告警夹在中间不打断（17:51 网关离线、17:56 别处的告警、17:58 这个网关下的测点无数据 → 第一条和第三条合成一件）。
+ * 旧记录（告警行没有 start_at）：没有恢复时间和对象，沿用旧办法——只看开始时间，和上一行相隔 ≤ gapMin 分钟就合并。
+ *   这样旧日报的显示和改之前一样，不报错也不变差；要它也按对象分开，只能重新生成那天的日报。
+ * → [{ time, end, ongoing, kind, level, title, events[] }]；end = 恢复时刻（旧记录 = 最后一条的开始时刻），ongoing = 还没恢复
  */
 export function groupTimeline(items, gapMin = 20) {
   const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : NaN }
+  const gap = gapMin * 60e3
   const out = []
   for (const it of items || []) {
     const kind = it.kind || 'stat'
     if (kind === 'patrol') continue
+    const t0 = kind === 'alarm' ? ms(it.start_at) : NaN
+    if (kind === 'alarm' && !Number.isNaN(t0)) {
+      const objs = Array.isArray(it.objects) ? it.objects.filter((o) => typeof o === 'string' && o) : []
+      const t1 = it.active ? Infinity : Number.isNaN(ms(it.end_at)) ? t0 : ms(it.end_at)   // 恢复时间缺了：只当它持续到开始那一刻
+      let g = null
+      for (let i = out.length - 1; i >= 0 && !g; i--) {
+        const x = out[i]
+        if (x.kind !== 'alarm' || x._t1 == null || t0 > x._t1 + gap) continue
+        if (objs.some((o) => x._objs.has(o)) || (it.gateway && x._gws.has(it.gateway))) g = x
+      }
+      if (g) {
+        g.events.push(it.event)
+        objs.forEach((o) => g._objs.add(o))
+        if (it.gateway) g._gws.add(it.gateway)
+        if (t1 > g._t1) g._t1 = t1
+        if (levelOf(it) === 'c') g.level = 'c'
+      } else {
+        out.push({ time: it.time, kind, events: [it.event], level: levelOf(it), _t0: t0, _t1: t1,
+          _objs: new Set(objs), _gws: new Set(it.gateway ? [it.gateway] : []) })
+      }
+      continue
+    }
     const prev = out[out.length - 1]
-    if (kind === 'alarm' && prev?.kind === 'alarm' && mins(it.time) - mins(prev.end) <= gapMin) {
+    if (kind === 'alarm' && prev?.kind === 'alarm' && prev._t1 == null && mins(it.time) - mins(prev.end) <= gapMin) {
       prev.events.push(it.event)
       prev.end = it.time
       if (levelOf(it) === 'c') prev.level = 'c'
       continue
     }
-    out.push({ time: it.time, end: it.time, kind, events: [it.event], level: levelOf(it) })
+    out.push({ time: it.time, end: it.time, ongoing: false, kind, events: [it.event], level: levelOf(it) })
   }
   for (const g of out) {
+    const fresh = g._t1 != null   // 新记录合出来的一件
+    if (fresh) {
+      g.ongoing = g._t1 === Infinity
+      g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._t0, g._t1)
+      for (const k of ['_t0', '_t1', '_objs', '_gws']) delete g[k]
+    }
     if (g.events.length < 2) { g.title = g.events[0]; continue }
     const heads = []
     for (const e of g.events) {
-      const h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
+      let h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
+      if (fresh) h = h.replace(/（进行中）$/, '')   // 新记录：还没恢复由这一行的 ongoing 表示，标题里不重复，同类才能数成 ×N
       const x = heads.find((y) => y.h === h)
       if (x) x.n++; else heads.push({ h, n: 1 })
     }
     g.title = heads.map((x) => (x.n > 1 ? `${x.h} ×${x.n}` : x.h)).join(' · ')
   }
   return out
+}
+/** 恢复时刻怎么写：同一天写 HH:MM；过了零点写「次日 HH:MM」，再往后写「MM-DD HH:MM」（按站点时区 UTC+8） */
+const endLabel = (t0, t1) => {
+  const day = (t) => Math.floor((t + 8 * 3600e3) / 86400e3)
+  const d = new Date(t1 + 8 * 3600e3), n = day(t1) - day(t0)
+  const p = (x) => String(x).padStart(2, '0'), t = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}`
+  return n <= 0 ? t : n === 1 ? `次日 ${t}` : `${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${t}`
 }
 const alarmHead = (e) => {
   const m = /^(严重|警告|提示)告警：([^，,]*)/.exec(e || '')
