@@ -611,6 +611,15 @@ def check_shape(raw) -> None:
         raise ValueError("findings 不是数组")
 
 
+def _name_rx(nm: str):
+    """核对数字前摘项目名用的正则。名字的头 / 尾本身是数字时，那一侧紧挨着数字的不摘：项目名就叫「7」时，「77 次」「0.7 MPa」
+    「7.5 kW」里的 7 不是在写名字。小数点只认「数字.」和「.数字」：名字后面跟的是句号（「7 号空压站. 运行正常」「…写到 7.」）照常摘。
+    名字的头 / 尾不是数字时两侧都不用看。"""
+    pre = r"(?<!\d)(?<!\d\.)" if re.match(r"\d", nm) else ""
+    post = r"(?!\d|\.\d)" if re.search(r"\d$", nm) else ""
+    return re.compile(pre + re.escape(nm) + post)
+
+
 def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[Call],
                 names: dict | None = None) -> tuple[str, list[dict], dict]:
     """模型输出 → summary / findings（数值由代码按编号填，文字里的 {F12} 也由代码替换）+ checks。
@@ -622,8 +631,7 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
     known = known_values(facts, calls, savings)
     shown = [display_name(code, nm) for code, nm in (names or {}).items()]
 
-    # 前后紧挨着数字 / 小数点的不摘：项目名就叫「7」时，「77 次」里的 7 不是在写名字
-    name_rx = [re.compile(rf"(?<![\d.]){re.escape(nm)}(?![\d.])") for nm in shown if nm]
+    name_rx = [_name_rx(nm) for nm in shown if nm]
 
     def unchecked(s):
         for rx in name_rx:
