@@ -249,7 +249,9 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
    - 反向 SQL 放哪：写在 PR 描述里，或放在 `deploy/db/init/` 之外（例如 `deploy/db/rollback/<文件名>`），**不能放进 `deploy/db/init/`**：`migrate.sh`、`scripts/test-db.sh` 和 CI 都按 `deploy/db/init/[4-9]*.sql` 取文件，放进去会被当正向迁移在部署时执行。放在仓库里的，回退部署前先从对应提交取出来保存（`deploy.sh` 的 rsync 带 `--delete`，回退后服务器上就没了）。会丢的数据先备份（备份表或 `pg_dump`）。
    - 回滚新迁移：先按 `DEPLOYED` 回退代码（迁移文件和 `compose.yaml` 挂载一起没了），再用 psql 执行反向 SQL。反向 SQL 末尾删台账行 `DELETE FROM schema_migrations WHERE filename = '<文件名>'`（只写文件名，不带路径），否则以后同名、同内容重新合入时 `migrate.sh` 哈希相同会跳过它。重新合入时如果仓库里已经有排在它后面的文件，那次部署会按序重跑它们，重新合入的 PR 里要列出来。顺序反了（只回滚库、不回退代码，台账行又删了），下次部署会把正向迁移重新跑一遍，回滚就被撤销了。
    - 回滚「原地改旧迁移」：代码回退的那次部署就会因为哈希变了用旧内容重跑这个文件，并级联重跑排在它后面的全部文件，而且发生在执行反向 SQL 之前。原 PR 要写清楚这次回退部署会重跑哪些文件、会不会恢复已经撤销的库行为、反向 SQL 怎么配合。台账行不用删。
-   - 本地验证：在本地或临时库上，正迁用 `sh scripts/migrate.sh`，回滚用 `psql -v ON_ERROR_STOP=1` 执行反向 SQL，核对库结构和台账行已经回到迁移前，再用 `sh scripts/migrate.sh` 正迁一次。新建数据卷时 initdb 不建 `schema_migrations`，台账表只由 `migrate.sh` 建。
+   - 本地验证（在本地或临时库上；新建数据卷时 initdb 不建 `schema_migrations`，台账表只由 `migrate.sh` 建）：
+     - 新迁移：`sh scripts/migrate.sh` 正迁 → `psql -v ON_ERROR_STOP=1` 执行反向 SQL，核对库结构和台账行已经回到迁移前 → 再 `sh scripts/migrate.sh` 正迁一次。
+     - 原地改旧迁移：用改后的代码 `sh scripts/migrate.sh` 正迁 → 切到回退版本的代码再跑 `sh scripts/migrate.sh`，看实际重跑了哪些文件（条件跳过的文件除外，例如没启用 `llm-relay` 时的 `98-llm.sql`）→ 执行反向 SQL 并核对 → 切回改后的代码再跑 `sh scripts/migrate.sh`，核对再次正迁和台账。
 3. 新功能默认关（环境变量开关或菜单能力未开），关着时行为与上线前逐条相同。
 4. 新接口：权限按接口的权限模型选：管理平台按能力表的用 `P.require_admin_scope(功能, write)`，只给平台管理员的用 `require_platform_admin()`，看板接口用站点可见范围；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
 5. 库测试由 CI 的 `python-tests` 跑（有临时库），不许静默跳过。
