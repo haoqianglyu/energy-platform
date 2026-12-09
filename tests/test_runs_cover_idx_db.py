@@ -160,9 +160,14 @@ class RunsCoverIdxDbTest(unittest.TestCase):
 
     def test_raw_scan_is_index_only(self):
         """两条查询用到的四列都在索引里：按测点取一段原始数据可以只读索引（少带一列就只能回表，这条会红）。
-        数据量小的时候规划器未必选它，所以关掉别的路；这里验的是「能不能」，线上「选不选」靠上线后的 EXPLAIN 核实。"""
+        数据量小的时候规划器未必选它，所以先清理样本所在的块（可见性标上），再关掉顺序扫描和位图扫描；
+        enable_indexscan 不能关——它关了只读索引扫描也一起关（PostgreSQL 文档）。普通索引扫描要回表，比只读索引贵，规划器会选后者。
+        这里验的是「能不能」，线上「选不选」靠上线后的 EXPLAIN 核实。"""
+        chunk = self.su.execute("SELECT format('%%I.%%I', chunk_schema, chunk_name) FROM timescaledb_information.chunks "
+                                "WHERE hypertable_name = 'telemetry' AND range_start <= %s AND range_end > %s", (T0, T0)).fetchone()[0]
+        self.su.execute(f"VACUUM (ANALYZE) {chunk}")
         with self.su.transaction():
-            for knob in ("enable_seqscan", "enable_bitmapscan", "enable_indexscan"):
+            for knob in ("enable_seqscan", "enable_bitmapscan"):
                 self.su.execute(f"SET LOCAL {knob} = off")
             plan = "\n".join(r[0] for r in self.su.execute(
                 "EXPLAIN (COSTS OFF) SELECT time, value, quality FROM telemetry "
