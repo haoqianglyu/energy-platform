@@ -84,14 +84,19 @@ class RunsCoverIdxDbTest(unittest.TestCase):
         # 旧索引还在：99i 的重排任务和重排策略按名字用它
         self.assertEqual(self.su.execute("SELECT count(*) FROM pg_class WHERE relname = 'telemetry_point_time_idx'").fetchone()[0], 1)
 
-    def psql(self, *extra):
+    def need_psql(self):
+        """没有 psql 就跳过——必须在删索引之前调（服务器 test-db.sh 的镜像里没有 psql：先删后跳会把索引弄丢，连累后面的用例）"""
         exe = shutil.which("psql")
         if not exe:
             if os.environ.get("CI"):
                 raise RuntimeError("CI 里有 TEST_DB_DSN 但找不到 psql")
             self.skipTest("没有 psql")
-        return subprocess.run([exe, DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", *extra, "-f", str(MIG)], capture_output=True,
-                              text=True, env={**os.environ, "PGCLIENTENCODING": "UTF8"})
+        return exe
+
+    def psql(self, *extra):
+        # 超时 120 秒：迁移里的 lock_timeout 被误删时，这里报超时失败，而不是整套测试挂住
+        return subprocess.run([self.need_psql(), DSN, "-X", "-q", "-v", "ON_ERROR_STOP=1", *extra, "-f", str(MIG)],
+                              capture_output=True, text=True, timeout=120, env={**os.environ, "PGCLIENTENCODING": "UTF8"})
 
     def index_state(self):
         """父索引是否 VALID（None = 不存在）；各块上这个索引的块名集合"""
@@ -118,6 +123,7 @@ class RunsCoverIdxDbTest(unittest.TestCase):
     def test_migration_builds_on_existing_chunks(self):
         """线上真正要做的事：表里已有块（含压缩块）时逐块建。先删掉索引，造一个压缩块，再用 psql 跑迁移（和 migrate.sh 一样逐条执行）。
         CI 初始化时 telemetry 是空的，99zh 第一次跑时没有块可建，所以要在这里补这条路径。"""
+        self.need_psql()
         old = T0 - timedelta(days=30)
         self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
                         "VALUES (%s, 't-demo', %s, 1.0, 'GOOD', 'GOOD')", (old, self.pid))
@@ -160,6 +166,7 @@ class RunsCoverIdxDbTest(unittest.TestCase):
         → 先删再建，父索引 VALID，所有未压缩块都有。
         逐块建按块的创建顺序走，所以这里新建一个块（窗口外的一天，样本只此一条），它就是最后建的。"""
         import psycopg
+        self.need_psql()
         other = T0 + timedelta(days=200)
         holder = None
         try:
@@ -288,13 +295,14 @@ class RunsCoverIdxDbTest(unittest.TestCase):
         """兜底参数只在本事务内：事务里是 32MB，出了事务连接恢复原值"""
         from newco import api_ai
         with self.pool.connection() as c:
-            before = c.execute("SHOW work_mem").fetchone()[0]
+            before = c.execute("SHOW work_mem").fetchone()[0], c.execute("SHOW effective_io_concurrency").fetchone()[0]
         with api_ai.limited(raw_scan=True) as c:
             self.assertEqual(c.execute("SHOW work_mem").fetchone()[0], "32MB")
             self.assertEqual(c.execute("SHOW effective_io_concurrency").fetchone()[0], "32")   # CI / 线上是 Linux，设得上
             self.assertEqual(c.execute("SELECT 1").fetchone()[0], 1)   # 第二项设不上时外层事务也没坏
         with self.pool.connection() as c:
-            self.assertEqual(c.execute("SHOW work_mem").fetchone()[0], before)
+            self.assertEqual((c.execute("SHOW work_mem").fetchone()[0], c.execute("SHOW effective_io_concurrency").fetchone()[0]),
+                             before)
 
 
 if __name__ == "__main__":
