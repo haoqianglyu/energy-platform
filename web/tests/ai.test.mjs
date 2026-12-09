@@ -44,6 +44,10 @@ test('savingText', () => {
   assert.equal(a.v, '34.0'); assert.equal(a.u, 'kWh/年'); assert.equal(a.cny, '≈ 25.5 元/年')
   assert.equal(savingText({ kwh_per_year: [5.9, 7.9], cny_per_year: [4.4, 5.9] }).v, '5.9–7.9')
 })
+test('savingText：后端判为可忽略的只写「可忽略」，不出 0.1–0.1 这种数', () => {
+  const s = savingText({ kwh_per_year: [0.1, 0.1], cny_per_year: [0.0, 0.1], method: 'm', negligible: true })
+  assert.deepEqual([s.v, s.u, s.cny, s.method], ['可忽略', '', '', 'm'])
+})
 test('diagFindings：实验台三条，key 与 AI 一致', () => {
   const ov = { tank: { p_mpa: 0.64, load_mpa: 0.5, unload_mpa: 0.8, min_demand_mpa: 0.45 },
     diag: { start_stop: { starts: 6, starts_per_h: 6, avg_fill_s: 80, leak: { q_lpm: 0.29, dpdt_mpa_per_min: -0.00239, p_avg_mpa: 0.561, share_of_fad_pct: 1.1 } } } }

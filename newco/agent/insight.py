@@ -218,7 +218,7 @@ def facts_for(call: Call, start_index: int) -> list[Fact]:
                 owner = _owner(path)
                 if owner:
                     label = f"告警{label} · {alarm_names[owner]}" if owner in alarm_names else f"{owner} {label}"
-            if call.tool == "get_history" and ".stats." in path:   # 统计值的单位跟测点
+            if call.tool == "get_history" and ".stats." in path and not unit:   # 统计值（最小 / 最大 / 平均）的单位跟测点；样本数 n 是「个」
                 sid = path.split("[", 1)[1].split("]", 1)[0] if "[" in path else None
                 unit = next((x.get("unit") or "" for x in (r.get("series") or []) if x.get("id") == sid), unit)
         out.append(Fact(f"F{start_index + len(out)}", call.tool, f"{call.label}{(' · ' + call.range) if call.range else ''}",
@@ -377,7 +377,8 @@ def _fmt_val(v) -> str:
 
 def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list, filled: list | None = None) -> str:
     """模型在文字里写 {F12}，代码换成「数值 单位」（模型后面又写了一遍单位就不重复）。编号不存在 → 删掉并记 bad。
-    单位是秒的换成人话时长（「约 6 天 9 小时」），换出来的片段记进 filled：核对数字时只免核这些片段（不把拆出来的数当已知值）。"""
+    时长（s / min / h）经 fmt_qty 换成人话（「约 6 天 9 小时」「12.5 分钟」），模型后面多写的时长单位（秒 / 分钟 / 小时 / s / min / h）
+    吞掉；换出来的片段记进 filled：核对数字时只免核这些片段（不把拆出来的数当已知值）。"""
     out, pos = [], 0
     for m in _PH_RE.finditer(text or ""):
         out.append(text[pos:m.start()])
@@ -397,20 +398,43 @@ def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list, filled: list 
             bad.append(ref)
             continue
         rest = text[pos:].lstrip()
-        if unit == "s" and isinstance(val, (int, float)):   # 时长：写成「约 6 天 9 小时」，不写 551820 s；模型多写的「秒」吞掉
-            out.append(frag := human_duration(val))
+        if unit in DURATION_UNITS and _is_num(val):   # 时长：写成「约 6 天 9 小时」，不写 551820 s；模型多写的单位吞掉
+            out.append(frag := fmt_qty(val, unit))
             if filled is not None:
                 filled.append(frag)
-            if (m2 := re.match(r"\s*(秒钟|秒(?!表)|s(?![A-Za-z0-9]))", text[pos:])):
-                pos += m2.end()
+            if (m2 := _DURATION_ECHO.match(text, pos)):
+                pos = m2.end()
             continue
         dup = bool(unit) and rest.startswith(unit)
-        out.append(_fmt_val(val) + ("" if dup or not unit else (unit if unit == "%" else " " + unit)))
+        out.append(_fmt_val(val) if dup else fmt_qty(val, unit))
     out.append((text or "")[pos:])
     return "".join(out)
 
 
 # ---------------------------------------------------------------------------------------------------- 节省候选
+# 节省量太小就只说「可忽略」，不报「0.1–0.1 kWh/年 ≈ 0.0–0.1 元/年」这种数（小机、停机多的日子年化出来就这么点）。
+# 按区间上限判：年省电费上限不到 SAVING_NEGLIGIBLE_CNY 元（没有电费时按电量上限不到 SAVING_NEGLIGIBLE_KWH kWh）。
+# 10 元 / 10 kWh 是产品决策可调的口径：低于这个量，现场不值得为它专门调设定；建议本身照常给。
+SAVING_NEGLIGIBLE_CNY = 10.0
+SAVING_NEGLIGIBLE_KWH = 10.0
+
+
+def _top(v):
+    """数或 [下限, 上限] → 上限；不是数 → None。"""
+    if isinstance(v, list):
+        return max(v) if v and all(_is_num(x) for x in v) else None
+    return v if _is_num(v) else None
+
+
+def saving_negligible(s: dict | None) -> bool:
+    if not s:
+        return False
+    if (cny := _top(s.get("cny_per_year"))) is not None:
+        return cny < SAVING_NEGLIGIBLE_CNY
+    kwh = _top(s.get("kwh_per_year"))
+    return kwh is not None and kwh < SAVING_NEGLIGIBLE_KWH
+
+
 def saving_candidates(calls: list[Call]) -> list[dict]:
     out = []
     for c in calls:
@@ -446,6 +470,8 @@ SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根�
 3. 节省只能引用 S 候选（按实测耗电折算）；没有候选的建议（加装流量计、复测等）saving 写 null，不编节省数。
 4. level 只能是「待改进」「提示」「正常」：待改进 = 有明确浪费或异常、值得处理；提示 = 可优化或需要留意；正常 = 查过了没问题（也要列出，最多 2 条）。
 5. 数据缺失 / 测点超时 / 网关离线时要指出，相关结论写「数据不足」，不要把缺数当正常。
+   证据必须是这条发现所讲的那个测点、那个量：讲出口压力就不能拿储气罐压力（另一个测点）的样本数、缺失时长当证据。
+   工具结果里没有这个测点的数据时，不要拿别的测点凑证据：证据留空，cause 里写明「当天工具结果里没有该测点数据，沿用巡检发现，未复核」。
 6. 只给建议，不操作设备；建议要具体到「做什么、怎么验证」。
 7. 不要自己做加减乘除得出新数字（例如「其余 11 条」「约 16 分钟」「降到 0.1 以下」都不行），也不要用中文数字写量（「四千元」「两倍」）。
    同一条发现的证据不要重复引用同一个量（例如停机压力只引用一次）。
@@ -472,7 +498,7 @@ FORMAT = """输出 JSON 格式（字段不能多也不能少）：
                "evidence": [{"fact": "F12"}],
                "cause": "原因（人话，≤ 80 字）", "suggestion": "建议（具体做法 + 怎么验证，≤ 100 字）",
                "saving": "S1 或 null"}]}
-findings 最多 5 条，按重要性排序；evidence 每条 1–4 个事实编号。"""
+findings 最多 5 条，按重要性排序；evidence 每条 1–4 个事实编号（只有硬规则 5 说的「没有该测点数据」时可以为空）。"""
 
 
 def _clip_json(obj, n: int) -> str:
@@ -510,17 +536,39 @@ def gateway_label(gid: str, name: str | None) -> str:
 
 
 def human_duration(s: float) -> str:
-    """秒数 → 给人看的时长：45 秒、12 分钟、3 小时 20 分钟、约 6 天 9 小时（≥ 1 天只到小时，前面写「约」）。向下取整。"""
+    """秒数 → 给人看的时长：45 秒、12 分钟、10 分钟 15 秒、3 小时 20 分钟、约 6 天 9 小时（≥ 1 天只到小时，前面写「约」）。向下取整。"""
     s = int(max(0, s))
     if s < 60:
         return f"{s} 秒"
     if s < 3600:
-        return f"{s // 60} 分钟"
+        m, sec = divmod(s, 60)
+        return f"{m} 分钟" + (f" {sec} 秒" if sec else "")
     if s < 86400:
         h, m = divmod(s // 60, 60)
         return f"{h} 小时" + (f" {m} 分钟" if m else "")
     d, h = divmod(s // 3600, 24)
     return f"约 {d} 天" + (f" {h} 小时" if h else "")
+
+
+# 时长单位 → 秒。报告里给人看的「数值 单位」都走 fmt_qty（正文占位符、依据、关键数字、告警回顾），不各处拼；
+# 时间线「持续 N 秒 / 分钟」仍用 _dur（本来就是人话，前后端共用的回放夹具钉着这个写法）。
+DURATION_UNITS = {"s": 1, "min": 60, "h": 3600}
+# 占位符后面模型多写的时长单位（「{F40} 分钟」「{F14} 秒」）：代码换出来的时长已带单位，吞掉。不吞「秒表」「s2」「h/」之类
+_DURATION_ECHO = re.compile(r"\s*(?:秒钟|秒(?!表)|分钟|小时|min(?![A-Za-z0-9])|s(?![A-Za-z0-9])|h(?![A-Za-z0-9/]))")
+
+
+def fmt_qty(v, unit: str | None) -> str:
+    """数值 + 单位 → 给人看的写法。时长：不到 1 分钟的秒数、不到 1 小时的分钟数照写（「45 秒」「12.5 分钟」「0 分钟」），
+    更长的换成 human_duration（「1440.0 min」→「约 1 天」）；别的量「数值 单位」（% 紧贴，没有单位只写数值）。"""
+    unit = unit or ""
+    if unit in DURATION_UNITS and _is_num(v):
+        sec = v * DURATION_UNITS[unit]
+        if unit != "s" and sec < 3600:
+            return f"{v:g} {'分钟' if unit == 'min' else '小时'}"
+        return human_duration(sec)
+    if not unit:
+        return _fmt_val(v)
+    return _fmt_val(v) + (unit if unit == "%" else " " + unit)
 
 
 def annotate_alarms(call, objs: dict) -> None:
@@ -643,6 +691,7 @@ def build_user_prompt(task: str, calls: list[Call], facts: list[Fact], savings: 
     parts += ["", "### 事实表（编号 调用 字段 = 值；证据只能引用这里的 F 编号）", *[f.line() for f in facts], "",
               "### 节省候选（saving 只能引用这里的编号）"]
     parts += [f"{s['id']} {s['name']}：{s['kwh_per_year']} kWh/年，{s['cny_per_year']} 元/年；依据 {s['method']}"
+              + ("（量太小，报告里只写「可忽略」；文字里不要引用这个节省数）" if saving_negligible(s) else "")
               for s in savings] or ["（无）"]
     if extra:
         parts += ["", extra]
@@ -766,6 +815,8 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
             else:
                 saving = {k: s.get(k) for k in ("name", "kwh_per_year", "cny_per_year", "pct", "method", "note",
                                                 "is_estimate", "source_tool")}
+                if saving_negligible(saving):   # 数照留（对账用），给人看的地方只写「可忽略」
+                    saving["negligible"] = True
         item = {"key": key, "title": text(f.get("title"), 40), "level": level, "evidence": ev,
                 "cause": text(f.get("cause"), 200), "suggestion": text(f.get("suggestion"), 240),
                 "saving": saving}
@@ -1239,7 +1290,8 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
                "sub": f"平均 {r['starts_per_h_avg']} 次/h · 最多 {r['starts_per_h_max']} 次/h（阈值 {r['frequent_threshold_per_h']}）",
                "source_tool": "analyze_compressor_runs"},
               {"key": "duty_pct", "label": "占空比", "value": r["duty_pct"], "unit": "%",
-               "sub": f"运行 {r['run_time_min']} min" + (f" · 平均每次 {round(r['avg_run_min'] * 60)} s" if r.get("avg_run_min") else ""),
+               "sub": f"运行 {fmt_qty(r['run_time_min'], 'min')}"
+                      + (f" · 平均每次 {fmt_qty(round(r['avg_run_min'] * 60), 's')}" if r.get("avg_run_min") else ""),
                "source_tool": "analyze_compressor_runs"},
               {"key": "data_coverage_pct", "label": "数据覆盖", "value": r["data_coverage_pct"], "unit": "%",
                "sub": "1 s 原始数据有效时长 / 统计区间", "source_tool": "analyze_compressor_runs"}]
@@ -1262,7 +1314,9 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
     if a_stats is not None:
         # 数据库聚合：条数 / 时长都按当天区间裁剪，不受明细条数上限影响
         from ..alarm_names import RULE_NAME
-        review = [{"rule": RULE_NAME.get(x["rule"], x["rule"]), "rule_id": x["rule"], "title": RULE_NAME.get(x["rule"], x["rule"]),
+        # 规则中文名：先查 RULE_NAME；没登记的（新规则）退到这条规则的告警标题，都没有才写规则 id
+        cn = lambda x: RULE_NAME.get(x["rule"]) or x.get("sample_title") or x["rule"]  # noqa: E731
+        review = [{"rule": cn(x), "rule_id": x["rule"], "title": cn(x),
                    "count": x["count"], "severity": sev_cn.get(x["severity"], x["severity"]),
                    "total_duration_s": x["total_duration_s"], "first": x["first"], "active": x["active"]}
                   for x in a_stats["by_rule"]]
@@ -1281,7 +1335,7 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
             g = next((x for x in review if x["rule"] == a.get("rule")), None)
             if g is None:
                 g = {"rule": a.get("rule"), "title": a.get("rule") or a.get("title"), "count": 0, "severity": a.get("severity"),
-                     "total_duration_s": 0, "first": a.get("start")}
+                     "total_duration_s": 0, "first": a.get("start"), **({"rule_id": a["rule_id"]} if a.get("rule_id") else {})}
                 review.append(g)
             g["count"] += 1
             g["total_duration_s"] += a.get("duration_s") or 0     # daily_report 已按区间裁剪（_clip_alarm_result）
@@ -1300,7 +1354,7 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
               "source_tool": src})
     gw_online = round(100 * max(0.0, 1 - min(off, span) / span), 1)
     k.append({"key": "gateway_online_pct", "label": "网关在线率", "value": gw_online, "unit": "%",
-              "sub": (f"离线 {n_off} 次 · {round(off)} s" if n_off else "全天在线") + note, "source_tool": src})
+              "sub": (f"离线 {n_off} 次 · {fmt_qty(round(off), 's')}" if n_off else "全天在线") + note, "source_tool": src})
     return k, review, gw_online
 
 
@@ -1337,14 +1391,23 @@ def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
     groups: dict[tuple, list] = {}
     for i, a in enumerate((al.result.get("items") or []) if al and al.ok else []):
         st = a.get("start") or ""
-        if st.startswith(day.isoformat()):
+        if st and st[:10] < day.isoformat() and a.get("rule_id") not in EVENT_RULES:
+            # 前几天开始、跨进当天的状态类告警：放在 00:00 一行，写明从哪天起、当天恢复了没有（一次性事件是那一刻的事，不进当天经过）
+            end = _alarm_end(a)
+            tail = "仍在持续" if a.get("active") else f"{end[11:16]} 恢复" if end and end[:10] == day.isoformat() else None
+            if tail:
+                ev.append({"time": "00:00", "event": f"{sev.get(a.get('severity'), a.get('severity'))}告警：{a.get('title')}"
+                                                     f"（自 {st[5:16].replace('T', ' ')} 起，{tail}）",
+                           "kind": "alarm", **_alarm_span([a])})
+        elif st.startswith(day.isoformat()):
             # 分组的范围带上类别：位号和网关编号撞名时（设备 gw-a-01 没接网关 / 另一台设备挂在网关 gw-a-01 下）不会被当成同一范围
             scope = a.get("object_key") or ("序号", i)
             groups.setdefault((st[11:16], a.get("rule"), a.get("severity"), scope), []).append(a)
     for (hm, rule, sv, _), items in groups.items():
         a = items[0]
         if len(items) == 1:
-            dur = f"，持续 {_dur(a.get('duration_s'))}" if a.get("duration_s") is not None and not a.get("active") else "（进行中）"
+            dur = (f"（{EVENT}）" if a.get("rule_id") in EVENT_RULES else
+                   f"，持续 {_dur(a.get('duration_s'))}" if a.get("duration_s") is not None and not a.get("active") else "（进行中）")
             text = f"{sev.get(sv, sv)}告警：{a.get('title')}{dur}"
         else:
             text = f"{sev.get(sv, sv)}告警：{rule} × {len(items)}（{'、'.join(str(x.get('title')) for x in items[:4])}{'…' if len(items) > 4 else ''}）"
@@ -1392,17 +1455,20 @@ def render_markdown(p: dict, name: str) -> str:
         for i, f in enumerate(p["findings"], 1):
             lines.append(f"### {i:02d} [{f['level']}] {f['title']}")
             if f.get("evidence"):
-                lines.append("- 依据：" + "；".join(f"{e['label']} {_fmt_v(e['value'])} {e['unit']}".strip() for e in f["evidence"]))
+                lines.append("- 依据：" + "；".join(f"{e['label']} {fmt_qty(e['value'], e['unit'])}" for e in f["evidence"]))
             if f.get("cause"):
                 lines.append(f"- 原因：{f['cause']}")
             if f.get("suggestion"):
                 lines.append(f"- 建议：{f['suggestion']}")
-            if (s := f.get("saving")):
+            if (s := f.get("saving")) and s.get("negligible"):
+                lines.append(f"- 节省（估算）：可忽略；{s.get('method') or ''}".rstrip("；"))
+            elif s:
                 lines.append(f"- 节省（估算）：{_fmt_v(s.get('kwh_per_year'))} kWh/年 ≈ {_fmt_v(s.get('cny_per_year'))} 元/年；{s.get('method') or ''}")
             lines.append("")
     if p.get("alarm_review"):
         lines += ["## 告警回顾", "", "| 类型 | 条数 | 级别 | 累计持续 |", "|---|---|---|---|"]
-        lines += [f"| {a['title']} | {a['count']} | {a['severity']} | {a['total_duration_s']} s |" for a in p["alarm_review"]]
+        lines += [f"| {a['title']} | {a['count']} | {a['severity']} | "
+                  f"{EVENT if a.get('rule_id') in EVENT_RULES else fmt_qty(a['total_duration_s'], 's')} |" for a in p["alarm_review"]]
     if p.get("basis"):
         lines += ["", "## 依据", ""] + [f"- {b['label']}：{b['range']}{(' · ' + b['note']) if b.get('note') else ''}"
                                          f"{'' if b['ok'] else '（失败：' + str(b.get('error')) + '）'}" for b in p["basis"]]

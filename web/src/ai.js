@@ -112,6 +112,8 @@ const rng = (v, f = n1) => (Array.isArray(v) ? `${f(v[0])}–${f(v[1])}` : f(v))
 /** saving → { v: '34.0' | '5.9–7.9', u: 'kWh/年', cny: '≈ 25.5 元/年', method, note } | null */
 export function savingText(s) {
   if (!s || (s.kwh_per_year == null && s.cny_per_year == null)) return null
+  // 后端判为量太小（saving.negligible，阈值见 newco/agent/insight.py SAVING_NEGLIGIBLE_*）：只写「可忽略」，不报 0.1–0.1 这种数
+  if (s.negligible) return { v: '可忽略', u: '', cny: '', method: s.method || '', note: s.note || '', est: s.is_estimate !== false }
   return {
     v: s.kwh_per_year != null ? rng(s.kwh_per_year) : rng(s.cny_per_year),
     u: s.kwh_per_year != null ? 'kWh/年' : '元/年',
