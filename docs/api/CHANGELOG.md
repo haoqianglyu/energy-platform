@@ -5,7 +5,7 @@
 
 ## 2026-12-09 · P1-05：型号的 3D 图元模板改下拉，保存时校验
 
-- 新接口 `GET /api/admin/models/twin-templates`（分组「型号库」；权限同型号库读取：能力 `models` 读，平台管理员、代理商管理员可看，客户侧 403）：返回 `{items: [{name, label, type}]}`，按 `config/twin/templates.yaml` 里的顺序，只给模板名、中文名和孪生类型（`part` = 只在 3D 里出现的部件），不带测点和 3D 参数。旧的 `GET /api/admin/model-library`（只给平台管理员）不变。
+- 新接口 `GET /api/admin/models/twin-templates`（分组「型号库」；权限按最小权限给型号库写：能力 `models` 写，只有平台管理员可看，代理商管理员和客户侧 403——只有新建 / 编辑型号的弹窗用它）：返回 `{items: [{name, label, type}]}`，按 `config/twin/templates.yaml` 里的顺序，只给模板名、中文名和孪生类型（`part` = 只在 3D 里出现的部件），不带测点和 3D 参数。旧的 `GET /api/admin/model-library`（只给平台管理员）不变。
 - `POST /api/admin/models`、`PATCH /api/admin/models/{id}`：`twin_template` 非空时必须是清单里的模板名，否则 400 `bad_request`（「3D 图元模板 … 不在模板清单里」）；空串按 `null`（不关联）存。PATCH 只校验本次真正改动的值：库里已有的清单外旧值，不传或原样传回都不报错，改别的字段照常保存。
 - 管理平台新建 / 编辑型号的「3D 图元模板」由文本框改为下拉（中文名 + 模板名，可搜，含「不关联」）；编辑时清单外的旧值单列为「xxx（清单外，请改选）」。
 - 无迁移；不是破坏性变更（此前能存任意字符串，现在新写入的值收紧到清单内，已有值不动）。上线前可用只读 SQL 查一下库里有没有清单外的旧值。

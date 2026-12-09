@@ -1,5 +1,7 @@
 """型号的 3D 图元模板改下拉（P1-05）：模板清单接口 + 保存时校验。不连数据库（库层流程见 test_registry.py 的库测试）。"""
+import re
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -38,7 +40,7 @@ class TwinTemplateApi(unittest.TestCase):
         return [c for c in conn.execute.call_args_list if word in c.args[0]]
 
     def test_list_order_and_fields(self):
-        r = self.call("agent_admin", "GET", "/api/admin/models/twin-templates")
+        r = self.call("platform_admin", "GET", "/api/admin/models/twin-templates")
         self.assertEqual(r.status_code, 200)
         items = r.json()["items"]
         raw = twin_site.load_templates()
@@ -46,11 +48,13 @@ class TwinTemplateApi(unittest.TestCase):
         self.assertEqual(items[0], {"name": "compressor.oilfree", "label": raw["compressor.oilfree"]["label"], "type": "compressor"})
         self.assertTrue(all(set(t) == {"name", "label", "type"} for t in items))   # 不带测点 / 3D 参数
 
-    def test_list_permission_same_as_models_read(self):
+    def test_list_permission_models_write(self):
+        # 最小权限：只有能新建 / 编辑型号的人（型号库写）用得到；代理商管理员只读 → 403
         for role in authz.ROLE_ORDER:
             with self.subTest(role=role):
-                want = 200 if authz.ADMIN_CAPS["models"].get(role) else 403
+                want = 200 if authz.ADMIN_CAPS["models"].get(role) == "rw" else 403
                 self.assertEqual(self.call(role, "GET", "/api/admin/models/twin-templates").status_code, want)
+        self.assertEqual(self.call("agent_admin", "GET", "/api/admin/models/twin-templates").status_code, 403)
         self.assertEqual(self.call(None, "GET", "/api/admin/models/twin-templates").status_code, 403)
 
     def test_create_unknown_400(self):
@@ -85,6 +89,16 @@ class TwinTemplateApi(unittest.TestCase):
         (upd,) = self.sql("UPDATE device_model")
         self.assertNotIn("twin_template", upd.args[0])
         self.assertEqual(self.call("platform_admin", "PATCH", "/api/admin/models/3", json={"note": "x"}).status_code, 200)
+
+
+class MockTwinListInSync(unittest.TestCase):
+    def test_mock_list_equals_templates_yaml(self):
+        # 前端假数据（web/src/api/mockModels.js 的 TWIN）必须和 templates.yaml 一致：同名字 / 中文名 / 类型、同顺序
+        src = (Path(__file__).resolve().parent.parent / "web/src/api/mockModels.js").read_text(encoding="utf-8")
+        block = src[src.index("const TWIN = ["):src.index("].map(([name, type, label])")]
+        mock_items = [{"name": n, "type": t, "label": lb} for n, t, lb in re.findall(r"\['([^']+)', '([^']*)', '([^']*)'\]", block)]
+        want = [{"name": k, "type": v.get("type") or "", "label": v.get("label") or k} for k, v in twin_site.load_templates().items()]
+        self.assertEqual(mock_items, want)
 
 
 if __name__ == "__main__":

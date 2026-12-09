@@ -84,10 +84,11 @@ const resetFilter = () => Object.assign(list.filters, { q: '', category: [], bra
 // ---------- 新建型号：类别 → 品牌级联 ----------
 const md = reactive({ open: false, busy: false, err: '', f: {} })
 const openModel = () => Object.assign(md, { open: true, busy: false, err: '', f: { category_code: '', brand_id: null, model_no: '', name: '', verify: 'manual', twin_template: '', note: '' } })
-// 3D 图元模板下拉：打开弹窗时取一次清单（只给名字 / 中文名 / 类型）
-const twins = ref(null)
+// 3D 图元模板下拉：打开弹窗时取一次清单（只给名字 / 中文名 / 类型）。失败不当空清单：字段下提示并可重试
+const twins = ref(null), twinsErr = ref(false)
 const twinOpts = computed(() => twinOptions(twins.value))
-watch(() => md.open, async (o) => { if (o && !twins.value) twins.value = await api.twinTemplates().catch(() => null) })
+async function loadTwins() { twinsErr.value = false; try { twins.value = await api.twinTemplates() } catch { twinsErr.value = true } }
+watch(() => md.open, (o) => { if (o && !twins.value) loadTwins() })
 const catOpts = computed(() => (cats.value || []).filter((c) => c.status === 'active').map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: c.code })))
 // 品牌：本类别下已有型号的排前面一组，其余品牌在下面一组
 const mdBrandN = ref({})
@@ -357,7 +358,8 @@ const field = 'flex flex-col gap-1.5'
             <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in VERIFY" :key="v" type="button" role="radio" :aria-checked="md.f.verify === v" :class="segBtn(md.f.verify === v)" @click="md.f.verify = v">{{ t }}</button></div>
             <p class="text-xs text-muted-foreground">没有真机时如实选「按手册」。</p>
           </div>
-          <div :class="field" class="sm:col-span-2" data-testid="md-twin-field"><label :class="label" for="md-twin">3D 图元模板 <span class="font-normal text-muted-foreground">（可空）</span></label><Combobox id="md-twin" v-model="md.f.twin_template" :options="twinOpts" :group-in-trigger="false" placeholder="不关联" clear-text="不关联" search-placeholder="搜索模板名或中文名…" data-testid="md-twin" class="max-md:h-10 max-md:text-base" content-class="max-md:[&_input]:text-base max-md:[&_[role=option]]:min-h-10" /></div>
+          <div :class="field" class="sm:col-span-2" data-testid="md-twin-field"><label :class="label" for="md-twin">3D 图元模板 <span class="font-normal text-muted-foreground">（可空）</span></label><Combobox id="md-twin" v-model="md.f.twin_template" :options="twinOpts" :group-in-trigger="false" placeholder="不关联" clear-text="不关联" search-placeholder="搜索模板名或中文名…" data-testid="md-twin" class="max-md:h-10 max-md:text-base" content-class="max-md:[&_input]:text-base max-md:[&_[role=option]]:min-h-10" />
+            <p v-if="twinsErr" class="flex items-center gap-1 text-xs text-destructive" role="alert" data-testid="md-twin-err">模板清单加载失败<Button type="button" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="md-twin-retry" @click="loadTwins">重试</Button></p></div>
           <div :class="field"><label :class="label" for="md-note">备注</label><Input id="md-note" v-model="md.f.note" maxlength="500" /></div>
         </div>
         <p v-if="md.err" class="text-sm text-destructive" role="alert">{{ md.err }}</p>

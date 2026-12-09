@@ -68,9 +68,11 @@ export function contentProblems(c) {
 }
 
 /** 3D 图元模板下拉（P1-05）：tpls = GET /api/admin/models/twin-templates 的 items；current = 型号当前值。
- *  设备模板在前、部件（type=part）一组在后；当前值不在清单里（上线前手敲的）时单列一项「清单外，请改选」，不改它照样能保存。 */
+ *  设备模板在前、部件（type=part）一组在后；当前值不在清单里（上线前手敲的）时单列一项「清单外，请改选」，不改它照样能保存。
+ *  tpls = null（清单还没返回或加载失败）：不知道清单，不判「清单外」，只原样列出当前值。 */
 export function twinOptions(tpls, current = '') {
-  const opts = (tpls || []).map((t) => ({ value: t.name, label: t.label, hint: t.name, group: t.type === 'part' ? '部件' : '设备' }))
+  if (tpls == null) return current ? [{ value: current, label: current, group: '当前值' }] : []
+  const opts = tpls.map((t) => ({ value: t.name, label: t.label, hint: t.name, group: t.type === 'part' ? '部件' : '设备' }))
   if (current && !opts.some((o) => o.value === current)) opts.unshift({ value: current, label: `${current}（清单外，请改选）`, group: '当前值' })
   return opts
 }

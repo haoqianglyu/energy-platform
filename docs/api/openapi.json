@@ -14986,7 +14986,7 @@
     },
     "/api/admin/models/twin-templates": {
       "get": {
-        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。权限同型号库读取。",
+        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；代理商管理员 403。",
         "operationId": "twin_templates_list",
         "responses": {
           "200": {
@@ -15014,11 +15014,10 @@
           "feature": "models",
           "kind": "admin",
           "roles": [
-            "platform_admin",
-            "agent_admin"
+            "platform_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
-          "write": false
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }

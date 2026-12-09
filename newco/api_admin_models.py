@@ -389,11 +389,12 @@ def _check_twin_template(name: str | None):
 
 # 放在 /api/admin/models/{model_id} 之前注册，否则会被当成型号 id
 @router.get("/api/admin/models/twin-templates", tags=[T.MODELS], response_model=TwinTemplatesOut, summary="3D 图元模板清单",
-            responses=_errs(), openapi_extra=_doc())
+            responses=_errs(), openapi_extra=_doc(True))
 def twin_templates_list(request: Request):
-    """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。权限同型号库读取。"""
+    """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。
+    只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；代理商管理员 403。"""
     with A.pool.connection() as c:
-        _scope(c, request)
+        _scope(c, request, True)
     return {"items": twin_templates()}
 
 

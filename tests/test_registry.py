@@ -237,19 +237,21 @@ class RegistryDbTest(unittest.TestCase):
             self.su.execute("UPDATE model_profile SET status = 'draft' WHERE id = %s", (pid,))
 
     def test_twin_template_select(self):
-        # P1-05：模板清单接口权限同型号库读取；保存只收清单里的名字；库里已有的清单外旧值不改就不报错
+        # P1-05：模板清单接口要型号库写（只有平台管理员，代理商管理员 403）；保存只收清单里的名字；库里已有的清单外旧值不改就不报错
         for who, role in ROLES6.items():
             with self.subTest(role=role):
                 r = self.req(who, "GET", "/api/admin/models/twin-templates")
-                self.assertEqual(r.status_code, 200 if role in ("platform_admin", "agent_admin") else 403)
-        names = [t["name"] for t in self.req("agent_demo", "GET", "/api/admin/models/twin-templates").json()["items"]]
+                self.assertEqual(r.status_code, 200 if role == "platform_admin" else 403)
+        names = [t["name"] for t in self.req("platform-admin", "GET", "/api/admin/models/twin-templates").json()["items"]]
         self.assertEqual(names, list(twin_site.load_templates()))
         bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        self.su.execute("DELETE FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1'", (bid,))   # 重跑时「清单内新建 201」照样走到
         body = {"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-TWIN-1"}
         r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": "zz.no_such"})
         self.assertEqual(r.status_code, 400, r.text)
-        row = self.su.execute("SELECT id FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1'", (bid,)).fetchone()
-        mid = row[0] if row else self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": names[0]}).json()["id"]
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": names[0]})
+        self.assertEqual((r.status_code, r.json().get("twin_template")), (201, names[0]), r.text)
+        mid = r.json()["id"]
         self.su.execute("UPDATE device_model SET twin_template = 'zz.legacy' WHERE id = %s", (mid,))   # 上线前录入的清单外旧值
         r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"twin_template": "zz.legacy", "note": "zz"})
         self.assertEqual((r.status_code, r.json().get("twin_template")), (200, "zz.legacy"), r.text)

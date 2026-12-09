@@ -10,12 +10,18 @@ const CATS = [['compressor', '空压机', '空压站', 'asset', 'compressor'], [
   ['flow_meter', '流量计', '传感器', 'acq', 'sensor'], ['power_meter', '电表', '电气', 'acq', 'meter'], ['ai_module', '采集模块', '电气', 'acq', 'ai_module'], ['smart_plug', '智能插座', '电气', 'acq', 'other'],
   ['power_supply', '电源', '电气', 'asset', 'other'], ['vfd', '变频器', '电气', 'acq', 'other'], ['chiller', '冷机', '冷站', 'asset', 'other'], ['pump', '水泵', '冷站', 'asset', 'other'],
   ['cooling_tower', '冷却塔', '冷站', 'asset', 'other'], ['lora_node', 'LoRa 采集节点', '网关', 'acq', 'other'], ['lora_gateway', 'LoRa 网关', '网关', 'gateway', 'other'], ['edge_gateway', '边缘网关', '网关', 'gateway', 'other']]
-// 3D 图元模板清单（config/twin/templates.yaml 的子集，同顺序）。种子里 10 号的 'vfd'、12 号的 'compressor' 故意不在清单里：演示上线前录入的清单外旧值
-const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一体机，自带储气罐）'], ['tank.integrated', 'tank', '储气罐（机组自带）'],
-  ['panel.distribution', 'panel', '配电箱（含导轨电表）'], ['module.ai8', 'module', '8 路模拟量采集模块'], ['th_sensor.din', 'sensor', '导轨温湿度 + 大气压变送器（RS485）'],
-  ['lora_node.rs485', 'module', 'LoRaWAN 数传终端（RS485 → LoRa）'], ['th_sensor.lora', 'sensor', 'LoRaWAN 无线温湿度'], ['gateway.sbc', 'gateway', '采集网关（单板计算机）'],
-  ['plug.smart', 'plug', '智能插座（只读）'], ['elec.meter', 'part', '导轨电表'], ['chiller.screw', 'chiller', '螺杆冷水机组（水冷）'], ['pump.vsd', 'pump', '端吸离心泵（变频）'],
-  ['flowmeter.emf', 'sensor', '电磁流量计'], ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）']].map(([name, type, label]) => ({ name, label, type }))
+// 3D 图元模板清单：与 config/twin/templates.yaml 完全一致（36 项，同顺序；tests/test_model_twin_template.py 核对，改 yaml 时同步改这里）。
+// 种子里 10 号的 'vfd'、12 号的 'compressor' 故意不在清单里：演示上线前录入的清单外旧值
+const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一体机，自带储气罐）'], ['tank.integrated', 'tank', '储气罐（机组自带）'], ['regulator.frl', 'regulator', '调压过滤器'],
+  ['manifold.block', 'header', '分气块'], ['valve.vent', 'vent', '放气球阀'], ['panel.distribution', 'panel', '配电箱（含导轨电表）'], ['module.ai8', 'module', '8 路模拟量采集模块'],
+  ['th_sensor.din', 'sensor', '导轨温湿度 + 大气压变送器（RS485）'], ['lora_node.rs485', 'module', 'LoRaWAN 数传终端（RS485 → LoRa）'], ['th_sensor.lora', 'sensor', 'LoRaWAN 无线温湿度'],
+  ['gateway.sbc', 'gateway', '采集网关（单板计算机）'], ['lora_gw.indoor', 'lora_gw', 'LoRaWAN 网关（室内）'], ['plug.smart', 'plug', '智能插座（只读）'], ['shelf.pegboard', 'part', '洞洞板货架'],
+  ['rail.din', 'part', 'DIN 导轨'], ['duct.wire', 'part', '线槽'], ['elec.rcd', 'part', '漏电保护器'], ['elec.mcb', 'part', '小型断路器'], ['elec.meter', 'part', '导轨电表'],
+  ['elec.psu', 'part', '导轨开关电源'], ['elec.terminal', 'part', '接线端子排'], ['elec.socket', 'part', '明装插座'], ['elec.strip', 'part', '插线板'],
+  ['comm.usb485', 'part', 'USB 转 RS485（隔离，导轨）'], ['net.switch', 'part', '交换机'], ['inst.pt', 'part', '压力变送器（4–20 mA）'], ['inst.gauge', 'part', '机械压力表'],
+  ['fit.silencer', 'part', '消音器'], ['chiller.screw', 'chiller', '螺杆冷水机组（水冷）'], ['pump.vsd', 'pump', '端吸离心泵（变频）'], ['tower.crossflow', 'tower', '横流方形冷却塔（风机变频）'],
+  ['header.water', 'water_header', '分 / 集水器（母管）'], ['zone.ahu', 'zone', '空调末端 / 用冷区域（示意）'], ['flowmeter.emf', 'sensor', '电磁流量计'],
+  ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）'], ['panel.power', 'panel', '冷站配电柜（总进线电表）']].map(([name, type, label]) => ({ name, label, type }))
 const twinBad = (v) => (v && !TWIN.some((t) => t.name === v) ? err(400, `3D 图元模板 ${v} 不在模板清单里，请从下拉中选择`) : null)
 const db = {
   categories: CATS.map(([code, name, group_name, role, legacy_kind], i) => ({ code, name, group_name, role, legacy_kind, sort: (i + 1) * 10, status: 'active' })),
@@ -172,7 +178,7 @@ export function modelsApi(method, p, q, body, me) {
     const d = brandDup([body.code, body.name, ...(body.aliases || [])], b.id); if (d) return err(409, d)
     Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(brandOut(b))
   }
-  if (p === '/admin/models/twin-templates' && method === 'GET') return ok({ items: TWIN.map((t) => ({ ...t })) })
+  if (p === '/admin/models/twin-templates' && method === 'GET') return full ? ok({ items: TWIN.map((t) => ({ ...t })) }) : err(403, 'forbidden')   // 同后端：要型号库写
   if (p === '/admin/models') {
     if (method === 'GET') {   // 同后端：页码分页 + facets（brand 维度对应 brand_id 参数）
       const prm = Object.fromEntries(q || [])
@@ -185,7 +191,7 @@ export function modelsApi(method, p, q, body, me) {
     if (!(body.model_no || '').trim()) return err(400, 'model_no: 必填')
     if (db.models.some((x) => x.brand_id === body.brand_id && x.model_no.toLowerCase() === body.model_no.trim().toLowerCase())) return err(409, `该品牌下已有型号 ${body.model_no}`)
     const bad = twinBad(body.twin_template); if (bad) return bad
-    const x = { id: ++db.seq.model, rated: {}, verify: 'manual', twin_template: null, note: '', name: '', ...body, model_no: body.model_no.trim(), status: 'draft' }
+    const x = { id: ++db.seq.model, rated: {}, verify: 'manual', note: '', name: '', ...body, twin_template: body.twin_template || null, model_no: body.model_no.trim(), status: 'draft' }   // 同后端：空串 = 不关联，存 null
     db.models.push(x); return ok(modelOut(x, true), 201)
   }
   if ((m = p.match(/^\/admin\/models\/(\d+)$/))) {
@@ -198,6 +204,7 @@ export function modelsApi(method, p, q, body, me) {
     }
     const ident = ['category_code', 'brand_id', 'model_no'].filter((k) => body[k] != null && body[k] !== x[k])
     if (ident.length && modelOut(x, true).locked) return err(409, '已有发布过的点表：类别、品牌、型号号不能改')
+    if (body.twin_template !== undefined) body = { ...body, twin_template: body.twin_template || null }   // 同后端：空串 = 不关联，存 null
     if (body.twin_template !== undefined && body.twin_template !== x.twin_template) { const bad = twinBad(body.twin_template); if (bad) return bad }   // 只校验改动的值
     Object.assign(x, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))); return ok(modelOut(x, true))
   }
