@@ -103,6 +103,14 @@ class RunsCoverIdxDbTest(unittest.TestCase):
             "WHERE k.hypertable_name = 'telemetry' AND x.indexdef LIKE '%%INCLUDE (value, quality)%%'").fetchall()}
         return (row[0] if row else None), chunks
 
+    def chunk_indexes(self):
+        """失败时的诊断：样本所在块上的全部索引和是否 VALID / READY"""
+        return self.su.execute(
+            "SELECT c.relname, i.indisvalid, i.indisready, pg_get_indexdef(i.indexrelid) FROM pg_index i "
+            "JOIN pg_class c ON c.oid = i.indexrelid JOIN timescaledb_information.chunks k "
+            "  ON i.indrelid = format('%%I.%%I', k.chunk_schema, k.chunk_name)::regclass "
+            "WHERE k.hypertable_name = 'telemetry' AND k.range_start <= %s AND k.range_end > %s", (T0, T0)).fetchall()
+
     def chunk_of(self, t):
         return self.su.execute("SELECT chunk_name, is_compressed FROM timescaledb_information.chunks "
                                "WHERE hypertable_name = 'telemetry' AND range_start <= %s AND range_end > %s", (t, t)).fetchone()
@@ -144,7 +152,9 @@ class RunsCoverIdxDbTest(unittest.TestCase):
             r = self.psql()
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn("先删掉再重建", r.stderr)
-            self.assertTrue(self.index_state()[0])
+            valid, chunks = self.index_state()
+            self.assertTrue(valid)
+            self.assertIn(self.chunk_of(T0)[0], chunks, self.chunk_indexes())
         finally:
             self.su.execute("UPDATE pg_index SET indisvalid = true WHERE indexrelid = %s::regclass AND NOT indisvalid", (INDEX,))
 
@@ -158,7 +168,7 @@ class RunsCoverIdxDbTest(unittest.TestCase):
                 "EXPLAIN (COSTS OFF) SELECT time, value, quality FROM telemetry "
                 "WHERE point_id = %s AND quality = 'GOOD' AND time >= %s AND time < %s",
                 (self.pid, T0, T0 + timedelta(minutes=1))).fetchall())
-        self.assertIn("Index Only Scan", plan)
+        self.assertIn("Index Only Scan", plan, f"{plan}\n{self.chunk_indexes()}")
         self.assertIn("point_time_cover_idx", plan)
 
     def test_runs_endpoint_unchanged(self):
