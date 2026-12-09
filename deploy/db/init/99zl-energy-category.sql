@@ -8,8 +8,9 @@
 --   device.area_id：区域必须属于设备所在项目（复合外键，区域删除时只把 area_id 置空）。
 --   station_area：上级区域同项目（复合外键）、不等于自己（CHECK）、不成环（触发器）。
 --   设备换项目：代码里没有改 device.station_id 的地方（配入建新行，移出 / 移回不改站）；手工改有用电配置的设备的 station_id → 触发器报错。
--- 锁：device 加可空无默认值的列只改目录不重写表，放在最前面先拿 ACCESS EXCLUSIVE（毫秒级，持有到提交，期间挡 device 读写），之后的外键 / 索引 / 触发器不再升级锁，
---   device 只有几百行，整文件预计 1 秒内；拿不到锁 5 秒放弃，migrate.sh 按 55P03 重试。
+-- 锁：开头先锁 station、users（SHARE ROW EXCLUSIVE：挡写不挡读，新表的外键要它们），再给 device 加可空无默认值的列（只改目录不重写表，
+--   ACCESS EXCLUSIVE，持有到提交，期间挡 device 读写）；之后不再升级锁。首次正迁时若 station / users 上有未提交的写，先等它（最多 5 秒，
+--   这期间 device 还没被锁）；拿到锁后整文件毫秒级（device 只有几百行）。拿不到锁 5 秒放弃，migrate.sh 按 55P03 重试。
 -- 授权：newco_api 只读 4 张表（13a 只有读接口）；13b 的写接口在 13b 的迁移里授权。newco_agent 不读设备（只读 station / alarm），不授权。
 --
 -- 回滚（不放在 deploy/db/init/ 里；先按 DEPLOYED 回退代码，再用 psql -v ON_ERROR_STOP=1 执行）：
@@ -29,7 +30,9 @@
 -- 回退后的旧代码按 device.rated.role = main 判总表：本迁移不动 rated，回退后总功率 / 今日电量的取表与上线前相同。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
--- 先拿 device 上最强的锁（ACCESS EXCLUSIVE）：后面建外键 / 索引 / 触发器要的锁都更弱，不会先弱后升级（升级可能 40P01 死锁，migrate.sh 不重试它）
+-- 锁顺序：先拿新表外键要的 station / users 锁（SHARE ROW EXCLUSIVE，挡写不挡读），再拿 device 上最强的锁（ACCESS EXCLUSIVE）。
+-- 每张表只拿一次、不升级（升级可能 40P01 死锁，migrate.sh 不重试它）；等 station / users 上未提交的写时还没锁住 device，读 device 不受影响。
+LOCK TABLE station, users IN SHARE ROW EXCLUSIVE MODE;
 ALTER TABLE device ADD COLUMN IF NOT EXISTS area_id bigint;
 
 CREATE TABLE IF NOT EXISTS energy_category (
