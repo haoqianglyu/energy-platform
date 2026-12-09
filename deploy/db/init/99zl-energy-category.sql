@@ -8,7 +8,7 @@
 --   device.area_id：区域必须属于设备所在项目（复合外键，区域删除时只把 area_id 置空）。
 --   station_area：上级区域同项目（复合外键）、不等于自己（CHECK）、不成环（触发器）。
 --   设备换项目：代码里没有改 device.station_id 的地方（配入建新行，移出 / 移回不改站）；手工改有用电配置的设备的 station_id → 触发器报错。
--- 锁：建新表不锁现有表；device 加可空无默认值的列只改目录不重写表（ACCESS EXCLUSIVE，毫秒级），加外键 / 索引 / 触发器各短暂锁 device，
+-- 锁：device 加可空无默认值的列只改目录不重写表，放在最前面先拿 ACCESS EXCLUSIVE（毫秒级，持有到提交，期间挡 device 读写），之后的外键 / 索引 / 触发器不再升级锁，
 --   device 只有几百行，整文件预计 1 秒内；拿不到锁 5 秒放弃，migrate.sh 按 55P03 重试。
 -- 授权：newco_api 只读 4 张表（13a 只有读接口）；13b 的写接口在 13b 的迁移里授权。newco_agent 不读设备（只读 station / alarm），不授权。
 --
@@ -29,6 +29,8 @@
 -- 回退后的旧代码按 device.rated.role = main 判总表：本迁移不动 rated，回退后总功率 / 今日电量的取表与上线前相同。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+-- 先拿 device 上最强的锁（ACCESS EXCLUSIVE）：后面建外键 / 索引 / 触发器要的锁都更弱，不会先弱后升级（升级可能 40P01 死锁，migrate.sh 不重试它）
+ALTER TABLE device ADD COLUMN IF NOT EXISTS area_id bigint;
 
 CREATE TABLE IF NOT EXISTS energy_category (
     code       text PRIMARY KEY CHECK (code ~ '^[a-z][a-z0-9_]{1,39}$'),
@@ -89,7 +91,6 @@ COMMENT ON COLUMN energy_meter.parent_meter_id IS '上级电表：先留列，�
 CREATE INDEX IF NOT EXISTS energy_meter_station_idx ON energy_meter (station_id) INCLUDE (is_total);
 CREATE INDEX IF NOT EXISTS energy_meter_subitem_idx ON energy_meter (subitem_id) WHERE subitem_id IS NOT NULL;
 
-ALTER TABLE device ADD COLUMN IF NOT EXISTS area_id bigint;
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'device_area_fk' AND conrelid = 'device'::regclass) THEN

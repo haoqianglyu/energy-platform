@@ -303,6 +303,7 @@ class EnergyDbTest(unittest.TestCase):
         st = self.station()
         a, b, c = self.dev(st, "zz-a", rated='{"role": "main"}'), self.dev(st, "zz-b"), self.dev(st, "zz-c")
         self.meter_cfg(b, is_total=True)
+        self.meter_cfg(c, category_code="other")      # 有配置行但不是总表：实时总功率不能把它算成总表（钉 _realtime 的 total_ids）
         pa, pb, pc = self.point(a), self.point(b), self.point(c)
         ea, eb = self.point(a, "energy_imp_kwh"), self.point(b, "energy_imp_kwh")
         for p, v in ((pa, 100.0), (pb, 30.0), (pc, 10.0)):
