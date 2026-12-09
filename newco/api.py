@@ -1580,7 +1580,8 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'critical'), "
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'warning'), "
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'info'), "
-            "  count(*) FILTER (WHERE ended_at IS NOT NULL AND acked_at IS NULL) "
+            "  count(*) FILTER (WHERE ended_at IS NOT NULL AND acked_at IS NULL), "
+            f"  count(*) FILTER (WHERE {pending_sql('')}) "   # 待处理 = 「当前」页签条数（不带筛选）
             "FROM alarm WHERE station_id = ANY(%(ids)s) AND (ended_at IS NULL OR acked_at IS NULL OR started_at >= %(today)s)",
             {"ids": ids, "today": today}).fetchone()
     raw = _alarm_rules()
@@ -1589,7 +1590,8 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
     roles = {s["id"]: s["roles"] for s in sts}
     return {**page, "stations": [{"id": s["id"], "code": s["code"], "name": s["name"]} for s in sts],
             "counts": {"active": cnt[0], "unacked": cnt[1], "today": cnt[2],
-                       "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6]},
+                       "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6],
+                       "pending": cnt[7]},
             "items": [_alarm_json(r, tz, names, rules_by, roles) for r in page["items"]]}
 
 

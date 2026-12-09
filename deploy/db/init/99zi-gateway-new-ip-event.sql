@@ -1,4 +1,4 @@
--- gateway_new_ip（网关来源 IP 变化）改为一次性事件（Fable 定）：开出即 ended_at = started_at，不再「进行中」挂到下次换 IP。
+-- gateway_new_ip（网关来源 IP 变化）改为一次性事件（产品决策）：开出即 ended_at = started_at，不再「进行中」挂到下次换 IP。
 -- gateway_hw_serial_dup 仍是状态类（撞号消失才恢复），不变。可重复执行；整文件一个事务。
 --
 -- 做三件事：
@@ -13,7 +13,7 @@
 --   不写 recovered 时间线 → 99ze 的 notify_enqueue 不入队，不论哪个级别开了 notify_recovery；也不按级别 auto_close。
 --   ② 新开的事件只有 AFTER INSERT 的 triggered（照旧按级别发「触发」通知，和改之前一样），不写 recovered：
 --   一次性事件没有「恢复」，也不该发恢复通知。auto_close 只在 BEFORE UPDATE OF ended_at 里，插入不走；
---   事件的处置 = 确认 / 人工关闭（已结束，可直接关），或 ALARM_ARCHIVE_DAYS 天后由归档任务按 expired 关闭。
+--   事件的处置 = 确认 / 人工关闭（已结束，可直接关）；未确认的不参与自动归档（newco/alarm_lifecycle.py），确认后照常归档。
 --
 -- 锁：先锁 alarm（SHARE ROW EXCLUSIVE，同 99ze 的顺序，只挡写不挡读），再改 alarm 上的触发器开关（同级锁）。
 --   alarm 表很小、补值是个位数行，整个文件毫秒级；拿不到锁 5 秒放弃（55P03），migrate.sh 会重试。

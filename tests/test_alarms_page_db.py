@@ -128,6 +128,7 @@ class AlarmPageDbTest(unittest.TestCase):
         ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at, acked_at, module) "
                "SELECT tenant_id, id, 'gateway_new_ip', %s, 'warning', 'zz-evt', now() - interval '3 days', "
                "now() - interval '3 days', {}, 'platform' FROM station WHERE id = %s RETURNING id")
+        from newco.alarm_kinds import pending_sql
         try:
             todo = str(self.su.execute(ins.format("NULL"), ("zz-evt-1", self.sid)).fetchone()[0])
             done = str(self.su.execute(ins.format("now()"), ("zz-evt-2", self.sid)).fetchone()[0])
@@ -136,8 +137,10 @@ class AlarmPageDbTest(unittest.TestCase):
             self.assertEqual(ids("history"), {done})
             self.assertEqual(ids("unacked"), {todo})
             r = self.call({"station_id": str(self.sid), "q": "zz-evt"}).json()
-            self.assertEqual(r["counts"]["active"], self.su.execute(
-                "SELECT count(*) FROM alarm WHERE station_id = %s AND ended_at IS NULL", (self.sid,)).fetchone()[0])
+            n = lambda cond: self.su.execute(f"SELECT count(*) FROM alarm WHERE station_id = %s AND {cond}", (self.sid,)).fetchone()[0]   # noqa: E731
+            self.assertEqual(r["counts"]["active"], n("ended_at IS NULL"))
+            self.assertEqual(r["counts"]["pending"], n(pending_sql("")))       # 待处理 = 「当前」页签条数
+            self.assertEqual(r["counts"]["pending"], r["counts"]["active"] + 1)   # 多出来的就是这条未确认事件
             tz = datetime.now(timezone(timedelta(hours=8)))
             dash = self.api._diag_and_alarms(self.sid, tz.replace(hour=0, minute=0, second=0, microsecond=0))
             got = {a["id"]: a for a in dash["alarms"]}

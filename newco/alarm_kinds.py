@@ -1,4 +1,4 @@
-"""告警按类型分两类（Fable 定，99zi）：
+"""告警按类型分两类（产品决策，99zi）：
 - 状态类（默认）：条件成立时开、恢复时写 ended_at；「进行中」= ended_at IS NULL。
 - 一次性事件（EVENT_RULES）：开出即结束（ended_at = started_at），没有「进行中 / 恢复」；
   「待处理」= 未确认且未关闭。前端同名常量在 web/src/lib/alarmKinds.js（tests/test_alarm_kinds.py 核对两边一致）。"""
@@ -11,6 +11,12 @@ assert all(re.fullmatch(r"[a-z][a-z0-9_]*", r) for r in EVENT_RULES)   # 直接�
 
 def is_event(rule: str | None) -> bool:
     return rule in EVENT_RULES
+
+
+def unacked_event_sql(alias: str = "a") -> str:
+    """事件类且未确认：不参与自动归档（没人看过的换 IP 告警不能被 7 天归档悄悄关掉）。"""
+    p = f"{alias}." if alias else ""
+    return f"({p}rule IN ({_EVENT_SQL}) AND {p}acked_at IS NULL)"
 
 
 def pending_sql(alias: str = "a") -> str:

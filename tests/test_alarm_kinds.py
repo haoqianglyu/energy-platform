@@ -28,6 +28,12 @@ class AlarmKindsTest(unittest.TestCase):
         self.assertEqual(alarm_kinds.pending_sql(""), "(ended_at IS NULL OR (rule IN ('gateway_new_ip') "
                                                       "AND acked_at IS NULL AND closed_at IS NULL))")
 
+    def test_archive_skips_unacked_events(self):
+        from newco.alarm_lifecycle import ARCHIVE_SQL
+        self.assertEqual(alarm_kinds.unacked_event_sql(""), "(rule IN ('gateway_new_ip') AND acked_at IS NULL)")
+        self.assertIn(f"AND NOT {alarm_kinds.unacked_event_sql('')} ", ARCHIVE_SQL)
+        self.assertEqual(ARCHIVE_SQL.count("%s"), 2)   # archive_expired 只传 days、batch 两个参数
+
     def test_migration_file(self):
         sql = MIG.read_text(encoding="utf-8")
         body = "\n".join(ln for ln in sql.splitlines() if not ln.startswith("--"))

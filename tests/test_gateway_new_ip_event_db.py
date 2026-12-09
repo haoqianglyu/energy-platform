@@ -1,6 +1,6 @@
 """99zi：gateway_new_ip 改为一次性事件（开出即 ended_at = started_at）的数据库测试。没设 TEST_DB_DSN 时跳过（CI 有临时库）。
 新 IP 告警插入即结束、不写 recovered、不入队恢复通知；hw_serial_dup 仍是状态类；迁移补值幂等、只动该补的行、
-按文件头的回滚 SQL 能恢复，且补值和回滚都不产生时间线事件和通知任务。"""
+按文件头的回滚 SQL 能恢复，且补值和回滚都不产生时间线事件和通知任务；未确认的事件不参与自动归档。"""
 import os
 import re
 import shutil
@@ -112,6 +112,26 @@ class GatewayNewIpEventDbTest(unittest.TestCase):
             self.assertEqual([r[1:] for r in rows], [("b", None)])
             c.execute("UPDATE alarm SET ended_at = now() WHERE id = %s", (rows[0][0],))
             self.assertEqual(self.kinds(c, rows[0][0]), ["triggered", "recovered"])
+
+    # ---------- 2b. 自动归档：事件类未确认跳过，确认后照常；状态类不变 ----------
+    def test_02b_archive_skips_unacked_event(self):
+        from newco.alarm_lifecycle import archive_expired
+        with self.tx() as c:
+            old = "now() - interval '10 days'"
+            ev = self.ins(c, "gateway_new_ip", GW + "1", old, old)
+            ev_ack = self.ins(c, "gateway_new_ip", GW + "2", old, old)
+            c.execute("UPDATE alarm SET acked_at = now() - interval '9 days' WHERE id = %s", (ev_ack,))
+            dup = self.ins(c, "gateway_hw_serial_dup", GW + "3", "now() - interval '11 days'", old)
+            c.execute("SET ROLE newco_api")
+            while archive_expired(c, 7):   # 临时库里可能还有别的旧行：每轮最多 500，跑到没有为止
+                pass
+            c.execute("RESET ROLE")
+            got = dict(c.execute("SELECT id, close_reason FROM alarm WHERE id = ANY(%s)", ([ev, ev_ack, dup],)).fetchall())
+            self.assertEqual(got, {ev: None, ev_ack: "expired", dup: "expired"})
+            c.execute("UPDATE alarm SET acked_at = now() WHERE id = %s", (ev,))   # 有人确认后，下一轮就归档
+            c.execute("SET ROLE newco_api")
+            self.assertEqual(archive_expired(c, 7), 1)
+            self.assertEqual(c.execute("SELECT close_reason FROM alarm WHERE id = %s", (ev,)).fetchone()[0], "expired")
 
     # ---------- 3. 迁移：只补未结束的 gateway_new_ip；两遍幂等；不写时间线、不入队；回滚 SQL 能恢复 ----------
     def test_03_migration_backfill_and_rollback(self):
