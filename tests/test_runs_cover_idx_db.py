@@ -155,19 +155,26 @@ class RunsCoverIdxDbTest(unittest.TestCase):
                                               "WHERE hypertable_name = 'telemetry' AND NOT is_compressed").fetchall()}
 
     def test_migration_recovers_from_real_partial_failure(self):
-        """真实的「建到一半」：两个已有的未压缩块，另一个会话锁住其中一块（ROW EXCLUSIVE，和入库写入一样），
-        迁移逐块建到这块时等锁 5 秒超时（55P03）失败 → 父索引 INVALID、被锁的块上没有索引；
-        放开锁后重跑本文件（migrate.sh 的自动重试就是重跑） → 先删再建，父索引 VALID，所有未压缩块都有。"""
+        """真实的「建到一半」：另一个会话锁住最后建的那一块（ROW EXCLUSIVE，和入库写入一样），迁移逐块建到它时等锁 5 秒超时（55P03）
+        失败 → 父索引 INVALID、前面的块已经建好、被锁的块没有；放开锁后重跑本文件（migrate.sh 的自动重试就是重跑）
+        → 先删再建，父索引 VALID，所有未压缩块都有。
+        逐块建按块的创建顺序走，所以这里新建一个块（窗口外的一天，样本只此一条），它就是最后建的。"""
         import psycopg
-        other = T0 - timedelta(days=10)
-        self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
-                        "VALUES (%s, 't-demo', %s, 1.0, 'GOOD', 'GOOD')", (other, self.pid))
-        holder = psycopg.connect(DSN)
+        other = T0 + timedelta(days=200)
+        holder = None
         try:
-            locked = self.su.execute("SELECT format('%%I.%%I', chunk_schema, chunk_name), chunk_name FROM timescaledb_information.chunks "
-                                     "WHERE hypertable_name = 'telemetry' AND range_start <= %s AND range_end > %s",
-                                     (other, other)).fetchone()
+            self.su.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
+                            "VALUES (%s, 't-demo', %s, 1.0, 'GOOD', 'GOOD')", (other, self.pid))
+            locked = self.su.execute(
+                "SELECT format('%%I.%%I', k.chunk_schema, k.chunk_name), k.chunk_name, "
+                "  format('%%I.%%I', k.chunk_schema, k.chunk_name)::regclass::oid = "
+                "  (SELECT max(format('%%I.%%I', chunk_schema, chunk_name)::regclass::oid) FROM timescaledb_information.chunks "
+                "   WHERE hypertable_name = 'telemetry' AND NOT is_compressed) "
+                "FROM timescaledb_information.chunks k WHERE k.hypertable_name = 'telemetry' AND k.range_start <= %s AND k.range_end > %s",
+                (other, other)).fetchone()
+            self.assertTrue(locked[2], "这一块应是最新建的未压缩块")
             self.su.execute(f"DROP INDEX {INDEX}")
+            holder = psycopg.connect(DSN)
             holder.execute(f"LOCK TABLE {locked[0]} IN ROW EXCLUSIVE MODE")
             r = self.psql()
             self.assertNotEqual(r.returncode, 0)
@@ -175,6 +182,8 @@ class RunsCoverIdxDbTest(unittest.TestCase):
             valid, chunks = self.index_state()
             self.assertIs(valid, False, self.chunk_indexes())
             self.assertNotIn(locked[1], chunks)
+            self.assertTrue(chunks & (self.uncompressed_chunks() - {locked[1]}),    # 前面的块已经建好：真的是「建到一半」
+                            f"失败时没有任何块建好：{chunks}")
             holder.rollback()
             r = self.psql()
             self.assertEqual(r.returncode, 0, r.stderr)
@@ -184,11 +193,14 @@ class RunsCoverIdxDbTest(unittest.TestCase):
             self.assertLessEqual(self.uncompressed_chunks(), chunks)
             self.assertIn(locked[1], chunks)
         finally:
-            holder.close()
+            if holder is not None:
+                holder.close()
             if self.index_state()[0] is not True:
                 self.su.execute(f"DROP INDEX IF EXISTS {INDEX}")
-                self.psql()
-            self.su.execute("DELETE FROM telemetry WHERE point_id = %s AND time = %s", (self.pid, other))
+                r = self.psql()
+                self.assertEqual(r.returncode, 0, f"清理时重建索引失败，后面的用例会受影响：{r.stderr}")
+            self.su.execute("SELECT drop_chunks('telemetry', older_than => %s::timestamptz, newer_than => %s::timestamptz)",
+                            (other + timedelta(days=1), other - timedelta(days=1)))
 
     def test_raw_scan_is_index_only(self):
         """两条查询用到的四列都在索引里：按测点取一段原始数据可以只读索引（少带一列就只能回表，这条会红）。
