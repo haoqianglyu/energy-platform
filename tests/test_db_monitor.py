@@ -205,7 +205,23 @@ class DbMonitorTest(unittest.TestCase):
         pt = self.hourly(t, [(360, 360, 10), (180, 180, 10)])
         rows = _series_rows_hourly(self.c, pt, t + timedelta(hours=1), t + timedelta(hours=2))
         self.assertEqual([r[1] for r in rows], [None])
-        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=1))    # 右边界同理：只查 10:00 照常算
+        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=1))    # 只查 10:00：右边是更少的小时，照常算
+        self.assertEqual([round(r[1], 3) for r in rows], [70.0])
+
+    def test_history_multi_meter_neighbor_outside_range_right(self):
+        """右边界同理：10:00 两表各只有一半（180），11:00 各满（360）。只查 [10:00, 11:00)：10:00 判空，
+        参考值 360 来自区间右边的 11:00（没有向右多取的话会以自己的 180 为满而判完整）。"""
+        t = T0 + timedelta(days=24)
+        pt = self.hourly(t, [(180, 180, 10), (360, 360, 10)])
+        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=1))
+        self.assertEqual([r[1] for r in rows], [None])
+
+    def test_history_multi_meter_neighbor_by_time_not_rows(self):
+        """「前后 3 小时」按时间取，不按行数取：00:00 两表 1 秒一条（3600），中间断 10 小时没数，11:00 各 10 秒一条（360）。
+        11:00 的邻域里只有它自己，判完整；按行数取（前 3 行）会把 10 小时前的 3600 拉进来而判空。"""
+        t = T0 + timedelta(days=27)
+        pt = self.hourly(t, [(3600, 3600, 1)] + [(0, 0, 10)] * 10 + [(360, 360, 10)])
+        rows = _series_rows_hourly(self.c, pt, t + timedelta(hours=11), t + timedelta(hours=12))
         self.assertEqual([round(r[1], 3) for r in rows], [70.0])
 
     def test_history_multi_meter_bad_quality_whole_neighborhood(self):

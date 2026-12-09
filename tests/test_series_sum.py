@@ -59,6 +59,7 @@ class SeriesSumTest(unittest.TestCase):
                 self.assertIn("RANGE BETWEEN make_interval(hours => %(nb)s) PRECEDING AND make_interval(hours => %(nb)s) FOLLOWING", sql)
                 self.assertIn("n_good > 0 AND n_good >= %(r)s * full_n", sql)       # 只有坏质量样本的小时不算完整
                 self.assertIn("bucket >= %(t0)s - make_interval(hours => %(nb)s)", sql)   # 区间外的邻近小时也参与「满小时」
+                self.assertIn("bucket < %(t1)s + make_interval(hours => %(nb)s)", sql)    # 右边同理
                 self.assertIn("FROM h WHERE bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket", sql)
                 self.assertEqual((params["n"], params["r"], params["nb"], params["b"]), (3, 0.9, 3, bucket))
                 self.assertEqual(out, [[1000, 70.0, None, None, 7200.0], [2000, None, None, None, 0.0]])   # 完整小时数 × 3600
