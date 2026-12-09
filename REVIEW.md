@@ -245,7 +245,7 @@ FastAPI 后端（`newco/`）+ PostgreSQL / TimescaleDB（`deploy/db/init/`）+ M
 ### 12.3 专项清单（高风险 PR 在总评「已核对」里逐条写结果）
 
 1. 改上面「数据链路」文件的 PR：现有 `test_gateway`、`test_ingest_db`、`test_diag`、`test_scene` 不改断言就通过，另加新用例（计划 §7.2 第 8 条）。
-2. 新迁移：幂等（`IF NOT EXISTS`、`ON CONFLICT`），**文件名排在现有最后一个之后**（`scripts/migrate.sh` 会把排在被执行文件后面的全部重跑）；长 ALTER 设 `lock_timeout`；**原地改旧迁移**会让排在它后面的所有迁移重跑，除非必要不改旧文件，改了要在 PR 里列出会重跑哪些、各自是否幂等、会不会长时间锁表；`compose.yaml` 的 initdb 挂载同步加上；授权只给需要的库账号。
+2. 新迁移：幂等（`IF NOT EXISTS`、`ON CONFLICT`），**文件名排在现有最后一个之后**（`scripts/migrate.sh` 会把排在被执行文件后面的全部重跑）；长 ALTER 设 `lock_timeout`；**原地改旧迁移**会让排在它后面的所有迁移重跑，除非必要不改旧文件，改了要在 PR 里列出会重跑哪些、各自是否幂等、会不会长时间锁表；`compose.yaml` 的 initdb 挂载同步加上；授权只给需要的库账号。**要有反向 SQL**（PR 里写出来或单独放一个文件，回滚前先备份会丢的数据），本地正迁、回滚、再正迁跑过一遍；反向 SQL 最后要 `DELETE FROM schema_migrations WHERE filename = '<文件名>'`，否则 `scripts/migrate.sh` 按台账认为已经执行过，下次部署不会再跑这个文件。
 3. 新功能默认关（环境变量开关或菜单能力未开），关着时行为与上线前逐条相同。
 4. 新接口：权限按接口的权限模型选：管理平台按能力表的用 `P.require_admin_scope(功能, write)`，只给平台管理员的用 `require_platform_admin()`，看板接口用站点可见范围；写接口写审计；危险操作带 `confirm`；越权用例覆盖 6 个角色（涉及告警处置时加 AI 账号）；OpenAPI 快照（`docs/api/openapi.json`）已更新。
 5. 库测试由 CI 的 `python-tests` 跑（有临时库），不许静默跳过。
