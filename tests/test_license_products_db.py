@@ -368,6 +368,15 @@ class LicenseProductsDbTest(unittest.TestCase):
                 with self.subTest(enforce=0, path=p):
                     self.assertNotEqual(code(m, p, b)[1], "product_not_enabled")
 
+    # ---------- 评审第 1 轮：未开通的站在站点列表里按两个都开；AI 巡检账号（newco_agent）读得到模块视图 ----------
+    def test_7_lead_station_list_both_and_agent_reads(self):
+        lead_sid, _ = self.lead_project("zz-p111 未开通列表站")
+        st = next(s for s in self.req("platform-admin", "GET", "/api/stations").json()["stations"] if s["id"] == lead_sid)
+        self.assertEqual((st["products"], st["license"]["products"]), (BOTH, None))   # 未开通：列表按两个都开（同拦截口径）
+        with self.psycopg.connect(DSN) as c:                                          # AI 巡检账号读许可（agent/store.py → license.load）
+            c.execute("SET ROLE newco_agent")
+            self.assertIn(lead_sid, self.license.load(c, [lead_sid]))
+
 
 if __name__ == "__main__":
     unittest.main()

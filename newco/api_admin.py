@@ -1723,7 +1723,7 @@ def _stage_out(c, station_id: int) -> dict:
     lic = license.load(c, [station_id])[station_id]
     return {"id": r[0], "code": r[1], "name": r[2], **stage.info(r[3], r[4], r[5], r[6], r[7], on, internal=True),
             "license_state": license.state(on, lic, r[3] == "lead"), "license_id": lic["license_id"] if lic else None,
-            "products": list(lic["products"]) if lic and lic.get("products") is not None else None, "gateway_online": bool(r[8])}
+            "products": product_mod.effective(lic["products"]) if lic and lic.get("products") is not None else None, "gateway_online": bool(r[8])}
 
 
 def _stage_lock(c, station_id: int, confirm: str | None) -> tuple:
@@ -1859,7 +1859,7 @@ def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int
          **license.info(on, license.load(c, [station_id])[station_id], customer=not _privileged(sc, r[4]), lead=r[5] == "lead")}
     if _privileged(sc, r[4]):
         d["history"] = [{"id": h[0], "kind": h[1], "starts_on": h[2].isoformat(), "ends_on": h[3].isoformat() if h[3] else None,
-                         "note": h[4], "created_by": h[5], "created_at": _iso(h[6]), "products": list(h[7])} for h in c.execute(
+                         "note": h[4], "created_by": h[5], "created_at": _iso(h[6]), "products": product_mod.effective(h[7])} for h in c.execute(
             "SELECT l.id, l.kind, l.starts_on, l.ends_on, l.note, u.display_name, l.created_at, l.products FROM station_license l "
             "LEFT JOIN users u ON u.id = l.created_by WHERE l.station_id = %s ORDER BY l.id DESC", (station_id,)).fetchall()]
     return d
@@ -1917,7 +1917,7 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
                   {"station_code": r[0], "license_id": lid, "starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat() if ends_on else None,
                    "from_state": license.state(on, cur, r[3] == "lead"), "from_ends_on": cur["ends_on"].isoformat() if cur and cur["ends_on"] else None,
                    "to_state": license.state(on, {"kind": kind, "ends_on": ends_on}),
-                   "products": new_prods, "from_products": list(cur["products"]) if cur else None},
+                   "products": new_prods, "from_products": cur_prods if cur else None},
                   station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
         return _license_detail(c, P, sc, station_id)
 

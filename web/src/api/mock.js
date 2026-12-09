@@ -252,8 +252,8 @@ export { hhmm }
 // 用 simulated 标记）。各站都返回同一份模拟数据。localStorage['newco.mock.many'] = '1' 时多给 8 个站，用来看 > 8 站的搜索 / 最近。
 export function mockStations() {
   const T = 'AI 节能示范项目'
-  // products：项目开通的产品模块（P1-11，同后端：没有许可行也按两个都开）
-  const st = (id, code, name, status, online, simulated, products = ['energy', 'ops']) => ({ type: 'station', id, code, name, status, online, simulated, products })
+  // products：项目开通的产品模块（P1-11，同后端：没有许可行也按两个都开）。按站码接到管理平台许可 mock 的当前行，加购后跟着变
+  const st = (id, code, name, status, online, simulated) => ({ type: 'station', id, code, name, status, online, simulated, products: stationProducts(code) })
   const ou = (id, name, sts) => ({ type: 'org_unit', id, name, kind: 'factory', simulated: sts.every((x) => x.simulated), children: sts })
   const groups = [
     ou(4, '无锡实验室', [st(2, 'st-lab-01', '实验台空压站', 'active', true, true)]),
@@ -652,6 +652,10 @@ const licDb = { next: 20, rows: [
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
 ] }
 export const _mockTestDb = { stations: projDb.stations, licenses: licDb.rows }   // 只给测试用（tests/p107-mock-license.vitest.js）：直接放站和许可行
+function stationProducts(code) {   // 看板站点的开通模块 = 管理平台许可 mock 里该站当前那一行（同后端 products.effective）
+  const s = projDb.stations.find((x) => x.code === code), l = s && curLic(s.id)
+  return PRODUCTS.filter((p) => (l?.products || PRODUCTS).includes(p))
+}
 const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
 function licState(l, stage) {
   if (!l) return stage === 'lead' ? 'not_activated' : 'suspended'   // 同后端 newco/license.py：只有跟进阶段没许可才是未开通（P1-07），其它没许可按停用

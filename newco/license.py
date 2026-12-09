@@ -20,6 +20,7 @@ import os
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from . import products as product_mod
 from .errors import ApiError
 
 log = logging.getLogger(__name__)
@@ -81,7 +82,7 @@ def info(on: date, lic: dict | None, customer: bool, lead: bool = False) -> dict
     d = {"state": st, "starts_on": lic["starts_on"].isoformat() if lic else None,
          "ends_on": end.isoformat() if end else None, "days_left": (end - on).days if end else None,
          "reminder": reminder(on, lic), "blocked": st in BLOCKED and enforce(),
-         "products": list(lic["products"]) if lic and lic.get("products") is not None else None}
+         "products": product_mod.effective(lic["products"]) if lic and lic.get("products") is not None else None}   # 去重、按 energy、ops 排，同 /api/stations
     if not customer:
         d.update(kind=lic["kind"] if lic else None, note=lic.get("note") if lic else None,
                  license_id=lic.get("license_id") if lic else None)

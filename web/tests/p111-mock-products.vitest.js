@@ -54,6 +54,21 @@ describe('mock 许可带产品模块', () => {
     expect(post('/admin/projects/9201/license/products', { products: ['energy'], confirm: 'zz-p111-9201' }).status).toBe(400)
     expect(post('/admin/projects/9202/license/products', { products: ['ops'], confirm: 'zz-p111-9202' }).json.code).toBe('state_changed')
   })
+  test('看板站点的 products 跟管理平台许可当前行走：减成单模块、再加购，站点列表跟着变', () => {
+    const n = _mockTestDb.licenses.length
+    const prods = () => mockStations().stations.find((x) => x.code === 'st-demo-01').products
+    try {
+      expect(prods()).toEqual(['energy', 'ops'])
+      expect(post('/admin/projects/31/license/products', { products: ['energy'], confirm: 'st-demo-01' }).status).toBe(200)
+      expect(prods()).toEqual(['energy'])
+      const node = mockStations().tree[0].children.flatMap((o) => o.children).find((x) => x.code === 'st-demo-01')
+      expect(node.products).toEqual(['energy'])
+      expect(post('/admin/projects/31/license/products', { products: ['ops', 'energy'], confirm: 'st-demo-01' }).status).toBe(200)
+      expect(prods()).toEqual(['energy', 'ops'])
+    } finally {
+      _mockTestDb.licenses.splice(n)
+    }
+  })
   test('看板站点树每站带 products，另给页面归属表', () => {
     const s = mockStations()
     expect(s.stations.every((x) => Array.isArray(x.products) && x.products.length > 0)).toBe(true)

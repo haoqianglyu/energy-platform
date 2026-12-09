@@ -54,6 +54,8 @@ class StateTest(unittest.TestCase):
         self.assertEqual(set(cust), {"state", "starts_on", "ends_on", "days_left", "reminder", "blocked", "products"})
         self.assertEqual(cust["products"], ["ops"])                           # 产品模块客户侧也给（P1-11，菜单要用）
         self.assertIsNone(L.info(D, None, customer=True)["products"])         # 没有许可行 = null
+        odd = {**paid(D + timedelta(days=10)), "products": ["ops", "energy", "ops"]}   # 手工补录的行：输出也去重、按 energy、ops 排
+        self.assertEqual(L.info(D, odd, customer=True)["products"], ["energy", "ops"])
         self.assertEqual((cust["state"], cust["days_left"], cust["ends_on"]), ("expiring", 10, "2026-03-25"))
         full = L.info(D, paid(D + timedelta(days=10)), customer=False)
         self.assertEqual((full["kind"], full["note"]), ("paid", "合同 A-1"))
