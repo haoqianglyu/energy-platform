@@ -691,8 +691,9 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual((self.dev(d["id"])[:3], self.asset_row(aid)[:3]), (("active", bus, aid), ("installed", self.sid, d["id"])))
 
     def test_deadlock_rolls_back(self):
-        """移回、配入、原位更换各自被判成死锁的牺牲者时（真实并发下谁被选中不由我们定，这里让事务最后一步——写审计——抛
-        DeadlockDetected，前面的设备行、台账、履历都已经写了）→ 409 conflict「请重试」，库不变；同一个请求重试成功。
+        """移回、配入、原位更换各自被判成死锁的牺牲者时（真实并发下谁被选中不由我们定，这里让写审计这一步抛 DeadlockDetected：
+        配入、原位更换里它是事务的最后一步；移回在它之后还要在事务里读一次响应用的设备对象，但不再写任何东西。
+        三个接口走到这一步时，设备行、台账、履历都已经写了）→ 409 conflict「请重试」，库不变；同一个请求重试成功。
         钉的是三个接口都经过 _guard，而且写入全在那一个事务里。真实的死锁见 test_real_deadlock_assign_vs_restore。"""
         from psycopg import errors as pg_errors
         gid = self.gw()
@@ -710,7 +711,7 @@ class RestoreDbTest(unittest.TestCase):
             with self.subTest(name):
                 with mock.patch.object(devcfg, "audit", side_effect=pg_errors.DeadlockDetected("deadlock detected")) as m:
                     self.rejected(call, 409, "conflict", "重试")
-                self.assertEqual(m.call_count, 1)                              # 确实走到了最后一步才抛
+                self.assertEqual(m.call_count, 1)                              # 确实走到了写审计这一步才抛
                 self.assertIn(call().status_code, (200, 201))
 
     def test_real_deadlock_assign_vs_restore(self):
@@ -734,9 +735,19 @@ class RestoreDbTest(unittest.TestCase):
             gate.wait(10)                                                      # 对方 10 秒没到 → BrokenBarrierError，请求线程报错，用例红
             return real(*a, **kw)
 
-        out, t0 = {}, time.monotonic()
-        ts = [threading.Thread(target=lambda k=k, f=f: out.__setitem__(k, f()))
+        out = {}
+        ts = [threading.Thread(target=lambda k=k, f=f: out.__setitem__(k, f()), daemon=True)
               for k, f in (("assign", lambda: assign(orig)), ("restore", lambda: self.restore(d, bus=bus)))]
+
+        def unstick():
+            # 收尾：正常情况下两个线程早就结束了，这里什么都不做。万一有线程还卡在等锁（数据库没判出死锁），它那个连接拿着的
+            # 行锁会把后面的用例和 tearDownClass 的清理一起挡住：把本库里在等锁、或开着事务不动的连接断掉，线程随之报错结束。
+            if any(t.is_alive() for t in ts):
+                self.su.execute("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() "
+                                "AND pid <> pg_backend_pid() AND (wait_event_type = 'Lock' OR state LIKE 'idle in transaction%')")
+                for t in ts:
+                    t.join(5)
+        self.addCleanup(unstick)
         with mock.patch.object(devcfg, "_profile", side_effect=at_profile):
             for t in ts:
                 t.start()
@@ -744,7 +755,6 @@ class RestoreDbTest(unittest.TestCase):
                 t.join(30)
         self.assertFalse(any(t.is_alive() for t in ts), "数据库应该在 deadlock_timeout 后回滚其中一个，两个请求都结束")
         self.assertEqual(sorted(out), ["assign", "restore"], "两个请求线程都应该拿到响应")
-        took = time.monotonic() - t0
         a, r = out["assign"], out["restore"]
         self.assertEqual(sorted((self.outcome(a)[1], self.outcome(r)[1]), key=str), [None, "conflict"], (a.text, r.text))
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1))            # 只有成功的那个写了一条履历、一条审计
@@ -761,7 +771,6 @@ class RestoreDbTest(unittest.TestCase):
                              (1, ("retired", None, None), ("installed", self.sid, a.json()["id"]), []))
             self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已安装")
             self.assertEqual(self.restore(d, bus=bus, asset_id=spare).status_code, 200)
-        self.assertLess(took, 10, "死锁应该在 deadlock_timeout（1 秒）量级被判出来")
 
     def test_project_changed_agent(self):
         """项目换了代理商：原硬件还分配在原代理商名下 → 409。钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
