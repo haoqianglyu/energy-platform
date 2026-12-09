@@ -32,8 +32,8 @@ class SeriesSumTest(unittest.TestCase):
         return out, c.calls[0]
 
     def test_multi_meter_aggregated_does_not_crash(self):
-        """出图格 < 1 天一律按 1 分钟判（小时格也查 telemetry_1m，不再查 telemetry_1h 宽松相加；决策记录 2026-12-09）"""
-        for bucket, span in [(60, timedelta(hours=6)), (900, timedelta(days=5)), (3600, timedelta(days=30)), (3600, timedelta(days=180))]:
+        """出图格 < 1 小时（窗口 ≤ 10 天）按 1 分钟判，查 telemetry_1m"""
+        for bucket, span in [(60, timedelta(hours=6)), (900, timedelta(days=5))]:
             with self.subTest(bucket=bucket, span=span):
                 out, (sql, params) = self.rows(3, bucket, span, [(1000, 70.0, 2), (2000, None, 0)])
                 self.assertIn("FROM telemetry_1m ", sql)
@@ -44,9 +44,11 @@ class SeriesSumTest(unittest.TestCase):
                 self.assertEqual(out, [[1000, 70.0, None, None, 120.0], [2000, None, None, None, 0.0]])
 
     def test_multi_meter_by_hour(self):
-        """出图格 1 天（窗口 > 180 天）、或区间早于 1m 保留期（760 天）：按小时判，查 telemetry_1h，每块表要达到自己满小时样本数的 90%"""
+        """出图格 1 小时 / 1 天（窗口 > 10 天）、或区间早于 1m 保留期（760 天）：按小时判，查 telemetry_1h（不再宽松相加，也不查 1d），
+        每块表要达到自己满小时样本数的 90%（决策记录 2026-12-09）"""
         old = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(days=800)
-        for bucket, t0 in [(86400, T1 - timedelta(days=400)), (3600, old)]:
+        for bucket, t0 in [(3600, T1 - timedelta(days=30)), (3600, T1 - timedelta(days=180)), (86400, T1 - timedelta(days=400)),
+                           (900, old)]:
             with self.subTest(bucket=bucket, t0=t0):
                 c = FakeCursor([(1000, 70.0, 2), (2000, None, 0)])
                 out = api._series_rows(c, {"ids": [1, 2, 3], "iv": 1}, t0, t0 + timedelta(days=30), bucket)

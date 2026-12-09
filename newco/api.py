@@ -1306,11 +1306,12 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
         # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
         return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
     # 多块电表求和（全站总功率）：只统计所有表同时有数的时段（决策记录 2026-12-09，Fable 定）。
-    #   按分钟判（出图格 < 1 天、且 1m 还在保留期内）：1 分钟格所有表都有有效值才求和，再平均到出图格；
-    #   按小时判（出图格 1 天，即窗口 > 180 天；或早于 1m 保留期）：每块表这一小时的有效样本数 ≥ 它自己在窗口内满小时样本数的
-    #   SITE_HOUR_COMPLETE，才算这块表这一小时完整；所有表都完整的小时才求和，天值 = 完整小时的均值。
+    #   按分钟判（出图格 < 1 小时，即窗口 ≤ 10 天，且 1m 还在保留期内）：1 分钟格所有表都有有效值才求和，再平均到出图格；
+    #   按小时判（出图格 1 小时 / 1 天，即窗口 > 10 天；或早于 1m 保留期）：每块表这一小时的有效样本数 ≥ 它自己在窗口内满小时
+    #   样本数的 SITE_HOUR_COMPLETE，才算这块表这一小时完整；所有表都完整的小时才求和，天值 = 完整小时的均值。
+    #   小时格不按分钟判：线上实测 180 天窗口从 1m 读要 16.5 秒、90 天 3.4 秒，按小时判 3 年 0.85 秒（12-09 只读测量）。
     # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
-    if bucket < 86400 and t0 >= datetime.now(timezone.utc) - timedelta(days=760):
+    if bucket < 3600 and t0 >= datetime.now(timezone.utc) - timedelta(days=760):
         rows = c.execute(
             "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
             "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "

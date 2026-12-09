@@ -129,7 +129,7 @@ class DbMonitorTest(unittest.TestCase):
         self.assertEqual([r[1] for r in rows[8:]], [None] * 4)                             # 缺表：不画成「总功率掉到 50」
         self.assertEqual([r[4] for r in rows[:8]], [900.0] * 8)                            # 有效时长 = 两块表都有数的分钟数 × 60
         self.assertEqual([r[4] for r in rows[8:]], [0.0] * 4)
-        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 3600)                   # 小时格：也按 1 分钟判
+        rows = _series_rows(self.c, pt, t, t + timedelta(hours=3), 3600)                   # 小时格：按小时判（两块表前 2 h 都满）
         self.assertEqual([None if r[1] is None else round(r[1], 3) for r in rows], [70.0, 70.0, None])
         self.assertEqual([r[4] for r in rows], [3600.0, 3600.0, 0.0])
         # 1d：按小时判，两块表都完整的小时（前 2 h）才算，天值 = 这两小时的均值，有效时长 = 2 h（以前是两块表日均值直接相加）
