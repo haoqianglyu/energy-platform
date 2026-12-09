@@ -1,12 +1,16 @@
 """agent 配置：config/agent.yaml（可用环境变量 NEWCO_AGENT_CONFIG 指到别的文件）。密钥只从环境变量读。"""
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
+from .. import cfglocal
+
+log = logging.getLogger("agent.config")
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "config" / "agent.yaml"
 
 
@@ -64,6 +68,7 @@ class InsightCfg:
     daily_cap_cny: float = 10.0       # 每站每日软上限：当天已花费 ≥ 上限 → 跳过并记录 skipped
     db_user_env: str = "DB_USER"
     db_password_env: str = "DB_PASSWORD"
+    site_tenants: dict = field(default_factory=dict)   # 不在 tenant 租户的站 → 所属租户（只由 config-local/ai-sites.yaml 叠加填）
 
 
 @dataclass
@@ -84,9 +89,23 @@ def _build(cls, raw: dict | None):
     return cls(**raw)
 
 
+def overlay_sites(ic: InsightCfg) -> InsightCfg:
+    """叠加主机 config-local/ai-sites.yaml 额外开启的站（newco/cfglocal.py，与 api 界面开关同一份）：只加不减；
+    站码已在 insight.sites 里的跳过（属于别的租户时记日志，agent 按站码区分站）。"""
+    for tenant, code in cfglocal.ai_sites():
+        if code in ic.sites:
+            if tenant != ic.site_tenants.get(code, ic.tenant):
+                log.warning("config-local: %s/%s 与已启用的同码站冲突，忽略", tenant, code)
+            continue
+        ic.sites = [*ic.sites, code]
+        if tenant != ic.tenant:
+            ic.site_tenants = {**ic.site_tenants, code: tenant}
+    return ic
+
+
 def load(path: str | os.PathLike | None = None) -> AgentCfg:
     p = Path(path or os.environ.get("NEWCO_AGENT_CONFIG") or DEFAULT_PATH)
     raw = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return AgentCfg(model=_build(ModelCfg, raw.get("model")), platform=_build(PlatformCfg, raw.get("platform")),
                     loop=_build(LoopCfg, raw.get("loop")), sites=raw.get("sites") or {},
-                    insight=_build(InsightCfg, raw.get("insight")))
+                    insight=overlay_sites(_build(InsightCfg, raw.get("insight"))))

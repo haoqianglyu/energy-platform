@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from . import twin_site
+from . import cfglocal, twin_site
 
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "twin"
 LAYOUT_VERSION = 1
@@ -66,13 +66,27 @@ class LayoutError(ValueError):
 def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR) -> dict | None:
     """按「租户 + 站码」找手写布局：先 config/twin/{tenant}/{code}.json，再 config/twin/{code}.json（文件里的
     "tenant" 必须等于该租户）。站码只在租户内唯一，另一租户的同名站不会套用这份布局（codex-review-v1 第 6 条）。
+    仓库里都没有时再找主机叠加目录 config-local/twin/{tenant}/{code}.json（newco/cfglocal.py，只补不盖）。
     没有返回 None（api 会按设备清单生成一份默认布局）。tenant=None 只给测试用。"""
     if not _SAFE.fullmatch(code or "") or (tenant is not None and not _SAFE.fullmatch(tenant)):
         return None
-    for f in ([config_dir / tenant / f"{code}.json"] if tenant else []) + [config_dir / f"{code}.json"]:
+    local = cfglocal.twin_file(tenant, code)
+    for f in ([config_dir / tenant / f"{code}.json"] if tenant else []) + [config_dir / f"{code}.json"] + ([local] if local else []):
         if not f.is_file():
             continue
-        raw = json.loads(f.read_text(encoding="utf-8"))
+        if f is local:   # 主机上的文件：读不了 / 不是对象 / 过不了 resolve_layout 的结构校验 → 记日志、当没有（用自动布局）
+            try:
+                raw = json.loads(f.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("不是 JSON 对象")
+                chk = twin_site.compile_site(raw) if twin_site.is_site_config(raw) else raw
+                if not any(i["level"] == "error" for i in chk.get("issues") or []):   # 有 error 的照仓库文件处理（下面抛 LayoutError）
+                    resolve_layout(chk, [], {})
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                logging.getLogger("twin").warning("config-local twin %s/%s 忽略：%s", tenant, code, e)
+                continue
+        else:
+            raw = json.loads(f.read_text(encoding="utf-8"))
         if tenant is not None and f.parent == config_dir and raw.get("tenant") != tenant:
             continue
         if raw.get("station") not in (None, code):

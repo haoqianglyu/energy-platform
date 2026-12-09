@@ -1,0 +1,86 @@
+"""主机本地配置叠加：compose 把主机 ./config-local（不进 git、deploy.sh 的 rsync 不删）只读挂到 api 和 agent 的
+/app/config-local，环境变量 NEWCO_CONFIG_LOCAL 指向它。没设 / 目录里没有文件 = 行为与上线前相同。
+
+只补不盖（仓库 config/ 里有的永远以仓库为准，主机上一份旧文件盖不掉仓库后来的改动）：
+- twin/<租户>/<站码>.json：仓库 config/twin 里没有这个站的布局时才用（newco/twin.py load_layout），校验同仓库文件。
+- ai-sites.yaml：在 config/agent.yaml insight.sites 之外「额外开启」AI 巡检 / 日报的站。api 的界面开关
+  （newco/api_ai.py）和 agent 的巡检选站（newco/agent/config.py）读的是同一份，界面开 = 巡检实际跑。
+      sites:
+        - {tenant: t-xxx, site: st-xxx}
+坏文件 / 坏条目：记日志后忽略，不让服务起不来。
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from pathlib import Path
+
+import yaml
+
+ENV = "NEWCO_CONFIG_LOCAL"
+AI_SITES = "ai-sites.yaml"
+_SAFE = re.compile(r"[A-Za-z0-9_-]{1,64}")   # 同 twin._SAFE：租户 / 站码只许这些字符，挡住 ..、/、空串
+log = logging.getLogger("cfglocal")
+_cache: dict[str, tuple] = {}
+
+
+def root() -> Path | None:
+    d = os.environ.get(ENV, "").strip()
+    return Path(d) if d else None
+
+
+def _inside(r: Path, *parts: str) -> Path | None:
+    """r/parts…；每段先过字符白名单，解析符号链接后仍须在 r 里面，否则 None。"""
+    if not all(_SAFE.fullmatch(p or "") for p in parts[:-1]):
+        return None
+    f = r.joinpath(*parts)
+    try:
+        if not f.resolve().is_relative_to(r.resolve()):
+            log.warning("config-local: %s 指到目录外，忽略", f)
+            return None
+    except OSError:
+        return None
+    return f
+
+
+def twin_file(tenant: str | None, code: str) -> Path | None:
+    """主机上的孪生布局文件；没开 / 参数不合法 / 文件不在 → None。"""
+    r = root()
+    if r is None or not tenant or not _SAFE.fullmatch(code or ""):
+        return None
+    f = _inside(r, "twin", tenant, f"{code}.json")
+    return f if f is not None and f.is_file() else None
+
+
+def ai_sites() -> list[tuple[str, str]]:
+    """额外开启 AI 巡检 / 日报的 (租户, 站码)。按文件修改时间缓存，坏文件 / 坏条目只在文件变了以后记一次日志。"""
+    r = root()
+    f = _inside(r, AI_SITES) if r is not None else None
+    if f is None:
+        return []
+    try:
+        st = f.stat()
+    except OSError:
+        return []      # 没有这个文件 = 没有额外开启的站
+    key = (st.st_mtime_ns, st.st_size)
+    if (hit := _cache.get(str(f))) and hit[0] == key:
+        return hit[1]
+    out: list[tuple[str, str]] = []
+    try:
+        raw = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+        items = (raw.get("sites") or []) if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            raise ValueError("sites 必须是列表")
+        for it in items:
+            t, s = (it.get("tenant"), it.get("site")) if isinstance(it, dict) else (None, None)
+            if isinstance(t, str) and isinstance(s, str) and _SAFE.fullmatch(t) and _SAFE.fullmatch(s):
+                if (t, s) not in out:
+                    out.append((t, s))
+            else:
+                log.warning("config-local/%s: 条目 %r 不合法（要 {tenant, site}），忽略", AI_SITES, it)
+    except (OSError, ValueError, AttributeError, yaml.YAMLError) as e:
+        log.warning("config-local/%s 读不了，整份忽略：%s", AI_SITES, e)
+        out = []
+    _cache[str(f)] = (key, out)
+    return out

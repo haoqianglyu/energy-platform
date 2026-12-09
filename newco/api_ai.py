@@ -27,7 +27,7 @@ from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import diag, license, listing, site_names
+from . import cfglocal, diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -58,6 +58,12 @@ def _insight_cfg() -> dict:
         return (load_yaml("agent.yaml") or {}).get("insight") or {}
     except OSError:
         return {}
+
+
+def ai_enabled(cfg: dict, tenant: str, code: str) -> bool:
+    """「诊断报告」界面开关：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml 额外开启的站
+    （newco/cfglocal.py；agent 巡检选站读同一份，界面开 = 巡检实际跑）。"""
+    return code in (cfg.get("sites") or []) or (tenant, code) in cfglocal.ai_sites()
 
 
 def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
@@ -150,7 +156,7 @@ def ai_latest(site: str, request: Request):
         _attach_feedback(c, items, request.state.user)
     lt = items[0] if latest else None
     lo = items[-1] if last_ok else None
-    enabled = st["code"] in (cfg.get("sites") or [])
+    enabled = ai_enabled(cfg, st["tenant_id"], st["code"])
     every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
     minute = int(cfg.get("patrol_minute", 5))
     return {"site": st["code"], "station_id": st["id"], "enabled": enabled, "now": now.isoformat(timespec="seconds"),
