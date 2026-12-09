@@ -54,7 +54,7 @@ SELECT %(day)s, s.id, s.agent_id,
                            JOIN gateway g ON g.id = b.gateway_id
                            WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'), false) THEN 'online'
             ELSE 'offline' END,
-       coalesce(l.state, 'suspended')
+       coalesce(l.state, 'not_activated')   -- 视图对每个站都有一行；兜底同视图「没有许可行」
 FROM station s LEFT JOIN station_license_state l ON l.station_id = s.id
 ON CONFLICT (day, station_id) DO NOTHING
 """

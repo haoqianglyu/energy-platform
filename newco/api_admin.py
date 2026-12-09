@@ -22,11 +22,13 @@ POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": �
 POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
 GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
-POST   /api/admin/applications/{id}/approve    通过（平台）：body 必须带 license_starts_on / license_ends_on；
-                                               approve_project_application（5 参数）一次事务建客户 / 组织节点 / 站 / 一条 paid 许可
+POST   /api/admin/applications/{id}/approve    通过（平台）：approve_project_lead 一次事务建客户 / 组织节点 / 站，项目阶段 = 跟进，
+                                               不建许可（P1-07；许可在「标记已签合同」时建）
 POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
 GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
 POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
+POST   /api/admin/projects/{id}/sign           标记已签合同（平台）：跟进 → 已签合同，同一事务建一条 paid 许可（sign_project）
+POST   /api/admin/projects/{id}/deliver        标记已交付（平台）：已签合同 → 已交付；没有网关在线不拦，响应里带提示
 GET    /api/admin/licenses[?state=]          年费许可（第 13 段）：每个可见项目的当前许可；按能力表「年费许可」分范围，
                                                客户侧只有状态、起止日期、剩余天数（§1.3 细则 4）
 GET    /api/admin/projects/{id}/license       当前许可；平台 / 代理商另带历史（每次续费 / 改期一行）
@@ -49,7 +51,7 @@ import os
 import re
 from datetime import date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from .apidoc import T, perm
 from .diag_task import NEVER_REPORTED_SQL
 from .errors import ApiError
@@ -59,7 +61,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import api_station_types, auth, authz, dedup, license, listing
+from . import api_station_types, auth, authz, dedup, license, listing, stage
 from . import audit as audit_labels
 from .audit import audit
 
@@ -1126,6 +1128,7 @@ class ReviewBody(BaseModel):
 
 
 class ApproveBody(ReviewBody):
+    # P1-07 起通过 = 跟进，不建许可：这两项不再使用，传了也忽略（P1-08 前端去掉之前，旧审核抽屉仍会带上）
     license_starts_on: date | None = None
     license_ends_on: date | None = None
 
@@ -1337,30 +1340,22 @@ def application_withdraw(app_id: int, request: Request):
 
 @router.post("/api/admin/applications/{app_id}/approve", tags=[T.APPS])
 def application_approve(app_id: int, body: ApproveBody, request: Request):
-    """通过：只有平台管理员，必须带许可起止日期。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）、建一条 paid 许可。"""
+    """通过：只有平台管理员。数据库函数 approve_project_lead 一次事务建 / 复用客户、建组织节点和站（站码系统生成），
+    项目阶段 = 跟进（lead），不建许可（P1-07：签合同时才建）。请求体里的许可日期不再使用，传了也忽略。"""
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_platform_admin()
         sc = _app_scope(P)
         d = _load_app(c, P, sc, app_id)
         comment = (body.comment or "").strip() or None
-        ls, le = body.license_starts_on, body.license_ends_on
-        if ls is None or le is None:
-            raise HTTPException(400, "license_starts_on / license_ends_on: 通过时要给年费许可起止日期")
-        if le < ls:
-            raise HTTPException(400, "license_ends_on: 到期日不能早于起始日")
         try:
             with c.transaction():
-                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_application(%s, %s, %s, %s, %s)",
-                                                    (app_id, P.user["id"], comment, ls, le)).fetchone()
-                audit(c, request, "license.create", "station", sid,
-                      {"station_code": scode, "kind": "paid", "starts_on": ls.isoformat(), "ends_on": le.isoformat()},
-                      station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
+                tid, sid, scode, reused = c.execute("SELECT * FROM approve_project_lead(%s, %s, %s)",
+                                                    (app_id, P.user["id"], comment)).fetchone()
                 audit(c, request, "project.approve", "application", app_id,
                       {"project_name": d["project_name"], "customer_name": d["customer_name"], "station_code": scode,
-                       "tenant_reused": reused, "comment": comment, "license_starts_on": ls.isoformat(),
-                       "license_ends_on": le.isoformat()}, station_id=sid, tenant_id=tid,
-                      agent_id=d["agent_id"], principal=P)
+                       "tenant_reused": reused, "comment": comment, "from_stage": None, "to_stage": "lead"},
+                      station_id=sid, tenant_id=tid, agent_id=d["agent_id"], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
             raise ApiError(409, "报备单已审核或已撤回", code="state_changed") from None
         except pg_errors.UniqueViolation:
@@ -1398,7 +1393,8 @@ SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address)
        (SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id
         WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
        (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
-       l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days, stt.name
+       l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days, stt.name,
+       s.stage, s.stage_since, s.contract_no, s.signed_on, s.delivered_on
 FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
 LEFT JOIN station_license_state l ON l.station_id = s.id LEFT JOIN station_type stt ON stt.code = s.station_type
 """
@@ -1413,7 +1409,9 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
     if priv:   # 客户侧（细则 5）：没有代理商 id / 编码、区划码、报备单
         d["agent"].update(id=r[9], code=r[11], is_direct=r[14])
         d.update(city_code=r[7], created_at=_iso(r[8]), application_id=r[17])
-    d["license"] = license.info(license.today(), _lic(r), customer=not priv)
+    on = license.today()
+    d["license"] = license.info(on, _lic(r), customer=not priv)
+    d.update(stage.info(r[25], r[26], r[27], r[28], r[29], on, internal=priv))   # 项目阶段（P1-07）：合同编号只给平台 / 本代理商
     d["retention_days"] = r[23]   # 所属客户的原始数据保留天数（细则 5：客户侧也能看，只读）
     return d
 
@@ -1426,14 +1424,14 @@ _ONLINE_SQL = ("(SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM inge
                "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes')")
 # 许可状态的 SQL 版（同 license.state，逐状态比对见 tests/test_list_p6_db.py）；%(_today)s = license.today()
 LIC_STATE_SQL = (
-    "CASE WHEN l.license_id IS NULL THEN 'suspended' WHEN l.kind = 'internal' THEN 'active' "
+    "CASE WHEN l.license_id IS NULL THEN 'not_activated' WHEN l.kind = 'internal' THEN 'active' "
     f"WHEN l.ends_on - %(_today)s::date > {license.REMIND_DAYS} THEN 'active' "
     "WHEN l.ends_on >= %(_today)s::date THEN 'expiring' "
     f"WHEN %(_today)s::date - l.ends_on <= {license.GRACE_DAYS} THEN 'grace' "
     f"WHEN (l.ends_on + interval '{license.ARCHIVE_MONTHS} months')::date < %(_today)s::date THEN 'archive_due' "
     "ELSE 'suspended' END")
 # 项目 / 许可列表共用的外层：状态、许可状态都是计算列，外层再筛（规范 §6 第 8、9 项）
-PROJECT_FROM = f"""(SELECT s.id, s.code, s.name, s.agent_id, s.station_type, s.created_at, t.name AS tname,
+PROJECT_FROM = f"""(SELECT s.id, s.code, s.name, s.agent_id, s.station_type, s.stage, s.created_at, t.name AS tname,
        coalesce(s.address, t.address) AS addr,
        CASE WHEN {A.PENDING_SQL} THEN 'pending' WHEN coalesce({_ONLINE_SQL}, false) THEN 'online' ELSE 'offline' END AS st,
        {LIC_STATE_SQL} AS lic_state, l.ends_on AS lic_end
@@ -1447,8 +1445,11 @@ PROJECT_SORTS = {
     "created_at": (_SK("x.created_at", kind="time"), _SK("x.id")), "-created_at": (_SK("x.created_at", True, "time"), _SK("x.id", True)),
     "license_end": (_SK(_LIC_END, kind="time"), _SK("x.id")), "-license_end": (_SK(_LIC_END, True, "time"), _SK("x.id", True)),
 }
-PROJECT_FACETS = ("status", "license_state", "station_type")
+PROJECT_FACETS = ("status", "license_state", "station_type", "stage")
 LICENSE_SORTS = {"default": PROJECT_SORTS["default"], "ends_on": PROJECT_SORTS["license_end"], "-ends_on": PROJECT_SORTS["-license_end"]}
+
+
+_STAGES = stage.STAGES   # 查询参数名 stage 会遮住模块名，列表接口里用这个
 
 
 def _station_order() -> list[str]:
@@ -1473,16 +1474,19 @@ def projects_list(request: Request,
                   q: str | None = Query(None, description="搜索项目名、站码、客户名、地址（不分大小写的包含匹配）"),
                   agent_id: str | None = Query(None, description="代理商 id，逗号分隔多值（客户侧忽略）"),
                   status: str | None = Query(None, description="pending / online / offline，逗号分隔多值"),
-                  license_state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due，逗号分隔多值"),
+                  license_state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值"),
                   station_type: str | None = Query(None, description="站房类型编码，逗号分隔多值"),
+                  stage: str | None = Query(None, description="项目阶段 lead（跟进）/ signed（已签合同）/ delivered（已交付），逗号分隔多值；"
+                                                              "登记网关的项目下拉用 signed,delivered"),
                   view: str | None = Query(None, description="brief = 只要下拉用的精简字段（id、code、name，内部口径另带 agent_id）"),
                   sort: str | None = Query(None, description="default（配置里的站序，再按 id）/ name / -name / created_at / -created_at / license_end / -license_end"),
-                  facets: str | None = Query(None, description="逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选"),
+                  facets: str | None = Query(None, description="逗号分隔：status,license_state,station_type,stage。每个维度不应用自己的筛选"),
                   params: listing.PageParams = Depends(listing.page_params)):
-    """项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。"""
+    """项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。每项带项目阶段（stage 等，见 newco/stage.py info）。"""
     st_f = listing.parse_multi(status, "status", allowed=("pending", "online", "offline"))
     ls_f = listing.parse_multi(license_state, "license_state", allowed=license.STATES)
     ty_f = listing.parse_multi(station_type, "station_type")   # 编码对照字典在连接里校验
+    sg_f = listing.parse_multi(stage, "stage", allowed=_STAGES)
     ag_f = _int_multi(agent_id, "agent_id")
     if view not in (None, "", "brief"):
         raise ApiError(400, "view: only 'brief'", "invalid_filter")
@@ -1504,6 +1508,7 @@ def projects_list(request: Request,
         filt = {"status": listing.multi_condition("x.st", st_f, args, "f_st"),
                 "license_state": listing.multi_condition("x.lic_state", ls_f, args, "f_ls"),
                 "station_type": listing.multi_condition("x.station_type", ty_f, args, "f_ty"),
+                "stage": listing.multi_condition("x.stage", sg_f, args, "f_sg"),
                 "q": listing.search_condition(("x.name", "x.code", "x.tname", "x.addr"), qv, args)}
         res = listing.fetch_page(c, cols="x.id", from_sql=PROJECT_FROM, conds=[*base, *filt.values()], args=args,
                                  keys=PROJECT_SORTS[sname], params=params, row=lambda r: r[0])
@@ -1511,8 +1516,8 @@ def projects_list(request: Request,
         if not pid:
             res["items"] = []
         elif view == "brief":
-            rows = {r[0]: r for r in c.execute("SELECT id, code, name, agent_id FROM station WHERE id = ANY(%s)", (pid,))}
-            res["items"] = [{"id": r[0], "code": r[1], "name": r[2], **({"agent_id": r[3]} if _privileged(sc, r[3]) else {})}
+            rows = {r[0]: r for r in c.execute("SELECT id, code, name, agent_id, stage FROM station WHERE id = ANY(%s)", (pid,))}
+            res["items"] = [{"id": r[0], "code": r[1], "name": r[2], "stage": r[4], **({"agent_id": r[3]} if _privileged(sc, r[3]) else {})}
                             for r in (rows.get(i) for i in pid) if r]
         else:
             vis = "" if sc.station_ids is None else " AND s.id = ANY(%s)"   # 第二次查询重套可见范围（同 P4 _vis）
@@ -1521,7 +1526,8 @@ def projects_list(request: Request,
             res["items"] = [_project_json(rows[i], sc) for i in pid if i in rows]
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=PROJECT_FROM, base=base, filters=filt, wanted=wanted, args=args,
-                                                 dims={"status": "x.st", "license_state": "x.lic_state", "station_type": "x.station_type"})
+                                                 dims={"status": "x.st", "license_state": "x.lic_state", "station_type": "x.station_type",
+                                                       "stage": "x.stage"})
             if "station_type" in res["facets"]:   # 客户侧不能调字典接口：筛选项的名称 / 停用标记随 facets 给（P7 Fable 决定）
                 res["facet_labels"] = {"station_type": api_station_types.labels(c, res["facets"]["station_type"], ty_f)}
     return res
@@ -1579,6 +1585,135 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
         return _load_project(c, P, P.require_admin_scope("projects"), station_id)
 
 
+# ---------------- 项目阶段（P1-07）：跟进 → 已签合同 → 已交付；只有平台管理员能标记（产品决策：签约会触发许可和计费） ----------------
+
+class SignBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "contract_no": "HT-2026-0012", "signed_on": "2026-12-09", "license_starts_on": "2026-12-09",
+        "license_ends_on": "2027-12-08", "confirm": "st-3f9a1c2e"}]})
+    contract_no: str = Field(min_length=1, max_length=100, description="合同编号")
+    signed_on: date = Field(description="签约日期")
+    license_starts_on: date = Field(description="年费许可起始日（同一事务建一条付费许可）")
+    license_ends_on: date = Field(description="年费许可到期日，不早于起始日")
+    confirm: str | None = Field(None, description="二次确认：站码")
+
+
+class DeliverBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"delivered_on": "2026-12-20", "confirm": "st-3f9a1c2e"}]})
+    delivered_on: date = Field(description="交付日期，不早于签约日期")
+    confirm: str | None = Field(None, description="二次确认：站码")
+
+
+class StageOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 12, "code": "st-3f9a1c2e", "name": "一号空压站", "stage": "delivered", "stage_name": "已交付",
+        "stage_since": "2026-12-20T10:02:00+08:00", "contract_no": "HT-2026-0012", "signed_on": "2026-12-09",
+        "delivered_on": "2026-12-20", "lead_days": None, "lead_overdue": False, "license_state": "active", "license_id": 31,
+        "gateway_online": False, "warning_code": "no_gateway_online", "warning": "还没有网关在线"}]})
+    id: int = Field(description="项目（站）id")
+    code: str = Field(description="站码")
+    name: str = Field(description="项目名称")
+    stage: str = Field(description="项目阶段：lead 跟进 / signed 已签合同 / delivered 已交付")
+    stage_name: str = Field(description="阶段中文名")
+    stage_since: str | None = Field(description="进入当前阶段的时间；上线前已有的站为空")
+    contract_no: str | None = Field(description="合同编号")
+    signed_on: str | None = Field(description="签约日期")
+    delivered_on: str | None = Field(description="交付日期")
+    lead_days: int | None = Field(description="已跟进天数（只在跟进阶段有值）")
+    lead_overdue: bool = Field(description="跟进天数超过 PROJECT_LEAD_REMIND_DAYS（默认 90）：只提醒，不自动处理")
+    license_state: str = Field(description="当前年费许可状态（同 /api/admin/licenses 的 state；签合同后一般是 active）")
+    license_id: int | None = Field(description="当前（最新一条）许可 id")
+    gateway_online: bool = Field(description="项目下是否有网关在线（30 秒内有上报，口径同项目列表）")
+    warning_code: str | None = Field(None, description="提示码：no_gateway_online = 标记已交付时还没有网关在线（不拦，只提示）")
+    warning: str | None = Field(None, description="提示文字")
+
+
+_STAGE_DOC = {**perm.platform(True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"}
+_STAGE_ERRS = {401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员"},
+               404: {"description": "项目不存在"}, 400: {"description": "confirm 不是站码（confirm_required），或日期先后不对"},
+               409: {"description": "阶段不对（state_changed）：标记已签合同要在跟进阶段，标记已交付要在已签合同阶段"}}
+_GW_ONLINE_SQL = ("coalesce((SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
+                  "WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'), false)")
+
+
+def _stage_out(c, station_id: int) -> dict:
+    r = c.execute(f"SELECT s.id, s.code, s.name, s.stage, s.stage_since, s.contract_no, s.signed_on, s.delivered_on, {_GW_ONLINE_SQL} "
+                  "FROM station s WHERE s.id = %s", (station_id,)).fetchone()
+    on = license.today()
+    lic = license.load(c, [station_id])[station_id]
+    return {"id": r[0], "code": r[1], "name": r[2], **stage.info(r[3], r[4], r[5], r[6], r[7], on, internal=True),
+            "license_state": license.state(on, lic), "license_id": lic["license_id"] if lic else None, "gateway_online": bool(r[8])}
+
+
+def _stage_lock(c, station_id: int, confirm: str | None) -> tuple:
+    r = c.execute("SELECT code, tenant_id, agent_id, stage FROM station WHERE id = %s FOR UPDATE", (station_id,)).fetchone()
+    if r is None:
+        raise HTTPException(404, f"project {station_id} not found")
+    if confirm != r[0]:
+        raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
+    return r
+
+
+@router.post("/api/admin/projects/{station_id}/sign", tags=[T.PROJECTS], response_model=StageOut, summary="标记已签合同",
+             responses=_STAGE_ERRS, openapi_extra=_STAGE_DOC)
+def project_sign(body: SignBody, request: Request, station_id: int = Path(description="项目（站）id")):
+    """跟进 → 已签合同：记合同编号、签约日期，同一事务建一条付费（paid）年费许可（库函数 sign_project）。只有平台管理员。
+    请求体 confirm = 站码。不在跟进阶段 → 409 state_changed。操作日志 project.sign（from_stage / to_stage、合同编号、许可 id）
+    和 license.create 各一条。签合同前跟进阶段的项目许可状态是 not_activated（未开通）。"""
+    if body.license_ends_on < body.license_starts_on:
+        raise HTTPException(400, "license_ends_on: 到期日不能早于起始日")
+    contract = body.contract_no.strip()
+    if not contract:
+        raise HTTPException(400, "contract_no: 合同编号不能为空")
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        try:
+            with c.transaction():
+                r = _stage_lock(c, station_id, body.confirm)
+                lid = c.execute("SELECT sign_project(%s, %s, %s, %s, %s, %s)", (station_id, P.user["id"], contract, body.signed_on,
+                                                                                body.license_starts_on, body.license_ends_on)).fetchone()[0]
+                audit(c, request, "project.sign", "station", station_id,
+                      {"station_code": r[0], "from_stage": r[3], "to_stage": "signed", "contract_no": contract,
+                       "signed_on": body.signed_on.isoformat(), "license_id": lid},
+                      station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+                audit(c, request, "license.create", "station", station_id,   # 客户可见类（license.*）：不写合同编号
+                      {"station_code": r[0], "license_id": lid, "kind": "paid", "starts_on": body.license_starts_on.isoformat(),
+                       "ends_on": body.license_ends_on.isoformat()}, station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+        except pg_errors.ObjectNotInPrerequisiteState:
+            raise ApiError(409, "项目不在跟进阶段（已签合同或已交付）", code="state_changed") from None
+        except pg_errors.InvalidParameterValue:
+            raise HTTPException(400, "合同编号、签约日期、许可起止日期都要填，到期日不能早于起始日") from None
+        return _stage_out(c, station_id)
+
+
+@router.post("/api/admin/projects/{station_id}/deliver", tags=[T.PROJECTS], response_model=StageOut, summary="标记已交付",
+             responses=_STAGE_ERRS, openapi_extra=_STAGE_DOC)
+def project_deliver(body: DeliverBody, request: Request, station_id: int = Path(description="项目（站）id")):
+    """已签合同 → 已交付：记交付日期（库函数 mark_project_delivered）。只有平台管理员；请求体 confirm = 站码。
+    不强拦：项目下还没有网关在线也照样标记，响应里 warning_code = no_gateway_online。不在已签合同阶段 → 409 state_changed；
+    交付日期早于签约日期 → 400。操作日志 project.deliver（from_stage / to_stage、交付日期、当时是否有网关在线）。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_platform_admin()
+        try:
+            with c.transaction():
+                r = _stage_lock(c, station_id, body.confirm)
+                online = c.execute(f"SELECT {_GW_ONLINE_SQL} FROM station s WHERE s.id = %s", (station_id,)).fetchone()[0]
+                c.execute("SELECT mark_project_delivered(%s, %s)", (station_id, body.delivered_on))
+                audit(c, request, "project.deliver", "station", station_id,
+                      {"station_code": r[0], "from_stage": r[3], "to_stage": "delivered", "delivered_on": body.delivered_on.isoformat(),
+                       "gateway_online": bool(online)}, station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+        except pg_errors.ObjectNotInPrerequisiteState:
+            raise ApiError(409, "项目不在已签合同阶段", code="state_changed") from None
+        except pg_errors.InvalidParameterValue:
+            raise HTTPException(400, "delivered_on: 交付日期不能早于签约日期") from None
+        out = _stage_out(c, station_id)
+    if not out["gateway_online"]:
+        out.update(warning_code="no_gateway_online", warning="还没有网关在线")
+    return out
+
+
 # ---------------- 年费许可（第 13 段）：能力表「年费许可」——平台写、代理商本代理商只读、客户侧只读且裁字段 ----------------
 
 def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
@@ -1589,7 +1724,7 @@ def _privileged(sc: authz.AdminScope, agent_id: int | None) -> bool:
 
 @router.get("/api/admin/licenses", tags=[T.LICENSES])
 def licenses_list(request: Request,
-                  state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due，逗号分隔多值"),
+                  state: str | None = Query(None, description="active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值"),
                   q: str | None = Query(None, description="搜索项目名、站码、客户名"),
                   sort: str | None = Query(None, description="default（同项目列表的站序）/ ends_on / -ends_on"),
                   facets: str | None = Query(None, description="state = 各许可状态的数量（不应用 state 筛选）"),

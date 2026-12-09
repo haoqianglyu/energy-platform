@@ -36,7 +36,8 @@ class StateTest(unittest.TestCase):
 
     def test_internal_and_none(self):
         self.assertEqual(L.state(date(2099, 1, 1), {"kind": "internal", "starts_on": D, "ends_on": None}), "active")
-        self.assertEqual(L.state(D, None), "suspended")
+        self.assertEqual(L.state(D, None), "not_activated")             # 没有许可行 = 未开通（P1-07），不是已停用
+        self.assertNotIn("not_activated", L.BLOCKED)
 
     def test_reminder(self):
         for days, want in ((31, None), (30, "d30"), (8, "d30"), (7, "d7"), (0, "d7"), (-1, None)):
@@ -50,7 +51,7 @@ class StateTest(unittest.TestCase):
         self.assertEqual((cust["state"], cust["days_left"], cust["ends_on"]), ("expiring", 10, "2026-03-25"))
         full = L.info(D, paid(D + timedelta(days=10)), customer=False)
         self.assertEqual((full["kind"], full["note"]), ("paid", "合同 A-1"))
-        self.assertEqual(L.info(D, None, customer=True)["state"], "suspended")
+        self.assertEqual(L.info(D, None, customer=True)["state"], "not_activated")
 
 
 class FakeConn:
@@ -84,8 +85,8 @@ class GateTest(unittest.TestCase):
                 L.check(FakeConn([view_row(1, "paid", old)]), 1)
             self.assertEqual(e.exception.status_code, 402)
             self.assertEqual(e.exception.detail["code"], "license_suspended")
-            with self.assertRaises(HTTPException):
-                L.check(FakeConn([(1, None, None, None, None, None, None, None)]), 1)       # 无许可行
+            L.check(FakeConn([(1, None, None, None, None, None, None, None)]), 1)       # 无许可行 = 未开通，不拦（P1-07）
+            self.assertFalse(L.info(D, None, customer=True)["blocked"])
             L.check(FakeConn([view_row(1, "paid", L.today() - timedelta(days=15))]), 1)   # 宽限期内不拦
             L.check(FakeConn([view_row(1, "internal", None)]), 1)
 
@@ -101,6 +102,9 @@ class AgentSkipTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "0"}):
             self.assertTrue(svc.due_jobs(svc.now()))
         st.license_state = lambda site: "grace"
+        with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}):
+            self.assertTrue(svc.due_jobs(svc.now()))
+        st.license_state = lambda site: "not_activated"   # 未开通（跟进阶段）不是欠费停用：照常巡检
         with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}):
             self.assertTrue(svc.due_jobs(svc.now()))
 

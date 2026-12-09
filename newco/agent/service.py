@@ -186,6 +186,7 @@ class Service:
     # ------------------------------------------------------------------ 调度
     def licensed_sites(self, now: datetime) -> list[str]:
         """insight.sites 去掉年费许可已停（suspended / archive_due）的站；只在 LICENSE_ENFORCE=1 时生效。
+        未开通（not_activated，跟进阶段还没签合同）不是欠费停用，不跳过，和其他非停用状态一样照常巡检（跟进阶段的站一般也还没配进巡检）。
         每站每小时记一条日志；读许可失败时不拦（宁可多跑，不因查询故障停掉巡检）。"""
         from .. import license
         if not license.enforce():

@@ -1,0 +1,69 @@
+"""项目阶段（P1-07）：跟进 lead → 已签合同 signed → 已交付 delivered（station.stage，99zj-project-stage.sql）。
+
+- 流转只走库函数：approve_project_lead（审核通过 = 跟进，不建许可）、sign_project（建付费许可）、mark_project_delivered；
+  接口在同一事务里写操作日志（project.approve / project.sign / project.deliver，detail 带 from_stage / to_stage）。
+- 拦截：跟进阶段的项目不能配置网关和设备。check() 放在这些写接口里权限 / 可见范围检查之后、业务校验之前：
+  登记网关、生成开通包；配入设备、改设备配置、更换设备、增删改总线；提交配置版本、下发、回滚。
+  读接口、移出设备、报废不拦（要能清理）。总开关 PROJECT_STAGE_ENFORCE（默认 0 = 不拦，读法同 LICENSE_ENFORCE），每次请求读环境变量。
+- 跟进超期只提醒、不自动处理：天数 PROJECT_LEAD_REMIND_DAYS（默认 90），项目接口给 lead_days / lead_overdue，展示放 P1-08。
+"""
+from __future__ import annotations
+
+import logging
+import os
+from datetime import date, datetime
+
+from .errors import ApiError
+
+log = logging.getLogger(__name__)
+STAGES = ("lead", "signed", "delivered")
+STAGE_NAMES = {"lead": "跟进", "signed": "已签合同", "delivered": "已交付"}
+ERROR_CODE = "project_lead"
+MESSAGE = "项目还在跟进阶段，签合同后才能配置网关和设备"
+DEFAULT_REMIND_DAYS = 90
+
+
+def enforce() -> bool:
+    return os.environ.get("PROJECT_STAGE_ENFORCE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def remind_days() -> int:
+    raw = os.environ.get("PROJECT_LEAD_REMIND_DAYS", "").strip()
+    if not raw:
+        return DEFAULT_REMIND_DAYS
+    try:
+        n = int(raw)
+        if n > 0:
+            return n
+    except ValueError:
+        pass
+    log.warning("PROJECT_LEAD_REMIND_DAYS=%r 不是正整数，按 %s 天", raw, DEFAULT_REMIND_DAYS)
+    return DEFAULT_REMIND_DAYS
+
+
+def _raise_if_lead(row) -> None:
+    if row and row[0] == "lead":
+        raise ApiError(409, MESSAGE, ERROR_CODE)
+
+
+def check(c, station_id: int | None) -> None:
+    """闸：PROJECT_STAGE_ENFORCE=1 且项目在跟进阶段 → 409 project_lead。开关关着时不查库；站不存在不管（由接口自己报 404）。"""
+    if not enforce() or station_id is None:
+        return
+    _raise_if_lead(c.execute("SELECT stage FROM station WHERE id = %s", (station_id,)).fetchone())
+
+
+def info(stage: str, since: datetime | None, contract_no: str | None, signed_on: date | None, delivered_on: date | None,
+         today: date, internal: bool) -> dict:
+    """项目接口里的阶段字段。lead_days = 进入跟进阶段到今天（北京时间）的天数，只在跟进阶段给；合同编号只给平台 / 本代理商。"""
+    lead_days = None
+    if stage == "lead" and since is not None:
+        from .license import TZ
+        lead_days = max(0, (today - since.astimezone(TZ).date()).days)
+    d = {"stage": stage, "stage_name": STAGE_NAMES.get(stage, stage), "stage_since": since.isoformat() if since else None,
+         "signed_on": signed_on.isoformat() if signed_on else None,
+         "delivered_on": delivered_on.isoformat() if delivered_on else None,
+         "lead_days": lead_days, "lead_overdue": lead_days is not None and lead_days > remind_days()}
+    if internal:
+        d["contract_no"] = contract_no
+    return d

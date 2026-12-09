@@ -649,7 +649,7 @@ const licDb = { next: 20, rows: [
 ] }
 const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
 function licState(l) {
-  if (!l) return 'suspended'
+  if (!l) return 'not_activated'   // 同后端 newco/license.py：没有许可行 = 未开通（P1-07）
   if (l.kind === 'internal' || !l.ends_on) return 'active'
   const d = daysTo(l.ends_on)
   if (d > 30) return 'active'

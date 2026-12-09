@@ -4,8 +4,9 @@
   active       internal（永远）；或距到期 > 30 天
   expiring     到期前 0–30 天（reminder：30 天内 = "d30"，7 天内 = "d7"；提醒一期只在站内显示，G10）
   grace        过期 1–15 天（宽限，照常服务）
-  suspended    过期 > 15 天；或没有任何许可行
+  suspended    过期 > 15 天
   archive_due  过期 > 6 个月：只标「待归档」，不删数据（G13）
+  not_activated 没有任何许可行（未开通）：跟进阶段的项目还没签合同（P1-07，签合同时才建许可）。不是欠费停用，不算 BLOCKED
 停服务（BLOCKED）：suspended、archive_due —— 只停 AI 接口、日报 / 报告接口、AI 巡检；实时 / 历史 / 告警 / 入库不拦。
 总开关 LICENSE_ENFORCE（默认 0 = 只在接口里带出状态，不拦）。每次请求都读库，续费（追加一行）后下一次请求立即恢复。
 """
@@ -21,7 +22,7 @@ from .errors import ApiError
 
 log = logging.getLogger(__name__)
 TZ = ZoneInfo("Asia/Shanghai")
-STATES = ("active", "expiring", "grace", "suspended", "archive_due")
+STATES = ("active", "expiring", "grace", "suspended", "archive_due", "not_activated")
 BLOCKED = frozenset({"suspended", "archive_due"})
 REMIND_DAYS, URGENT_DAYS, GRACE_DAYS, ARCHIVE_MONTHS = 30, 7, 15, 6
 ERROR_CODE = "license_suspended"
@@ -46,7 +47,7 @@ def add_months(d: date, n: int) -> date:
 def state(on: date, lic: dict | None) -> str:
     """纯函数：on = 今天，lic = 最新一条许可（至少有 kind / ends_on），None = 没有许可行。"""
     if not lic:
-        return "suspended"
+        return "not_activated"
     if lic["kind"] == "internal":
         return "active"
     end = lic["ends_on"]

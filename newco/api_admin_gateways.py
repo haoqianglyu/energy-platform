@@ -9,6 +9,8 @@ POST /api/admin/gateways/{id}/disable       停用（平台）：从生成的 pa
 POST /api/admin/gateways/{id}/enable        启用（平台）：有有效凭据（或是 .env 静态账号的老网关）→ active，否则 → pending
 POST /api/admin/gateways/{id}/config-source 切换配置来源（平台；CONFIG_PUSH=1 才可用）：db = 平台管理，yaml = 切回本机
 
+项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上登记网关、生成开通包 → 409 project_lead。
+
 列表仍是 api_admin.gateways_list（页码分页，P6）。凭据历史数量小，放详情里限 10 条，不单开列表接口（暂定，按 Fable）。
 """
 from __future__ import annotations
@@ -31,7 +33,7 @@ from psycopg import errors as pg_errors
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, listing, mqttauth
+from . import authz, listing, mqttauth, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -220,6 +222,7 @@ def gateway_register(body: RegisterBody, request: Request):
             st = c.execute("SELECT id, tenant_id, agent_id FROM station WHERE id = %s FOR SHARE", (body.station_id,)).fetchone()
             if not st:
                 raise ApiError(404, "project not found", "not_found")
+            stage.check(c, st[0])   # 跟进阶段不能登记网关（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
             a = c.execute("SELECT a.id, a.status, a.agent_id, m.category_code FROM device_asset a JOIN device_model m ON m.id = a.model_id "
                           "WHERE a.id = %s FOR UPDATE OF a", (body.asset_id,)).fetchone()
             if not a:
@@ -361,6 +364,7 @@ def gateway_credentials(body: ConfirmBody, request: Request, gateway_id: str = G
             P = authz.principal(c, request)
             sc = _platform(c, request)
             gw = _get(c, sc, gateway_id, lock=True)
+            stage.check(c, gw["project"]["id"])   # 跟进阶段不能生成开通包
             if gateway_id in LEGACY_STATIC:
                 # broker 合并时同名静态账号优先、库段跳过：这里签发的密码永远不会生效，旧 .env 密码也不会失效
                 raise ApiError(409, "老网关仍用 .env 静态账号，先从 .env / entrypoint 摘掉静态账号再生成", "conflict")
