@@ -81,10 +81,12 @@ def _insight_cfg() -> dict:
 def ai_enabled(cfg: dict, tenant: str, code: str) -> tuple[bool, bool]:
     """(「诊断报告」界面开关, 是否排定时巡检)：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml
     额外开启的站，按 (租户, 站码) 判：cfglocal.ai_plan 与 agent 巡检选站同一处算，缺省界面开 = 巡检实际跑；
-    标了 patrol: false 的只开界面。仓库站的租户 = insight.tenant（没写时同 agent 的缺省）。"""
+    标了 patrol: false 的只开界面。仓库站的租户 / 站列表没写时用 agent 的缺省（InsightCfg），两边才一致。"""
     from .agent.config import InsightCfg
 
-    hit = cfglocal.ai_plan(cfg.get("tenant") or InsightCfg.tenant, cfg.get("sites") or []).get((tenant, code))
+    base = InsightCfg()
+    sites = cfg["sites"] if "sites" in cfg else base.sites
+    hit = cfglocal.ai_plan(cfg.get("tenant") or base.tenant, sites or []).get((tenant, code))
     return hit is not None, bool(hit)
 
 

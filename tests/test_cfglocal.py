@@ -183,6 +183,20 @@ class AiSitesTest(Base):
         base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
         self.assertEqual(self.both("t-zz", base["sites"][0])[0], False)
 
+    def test_defaults_same_as_agent(self):
+        """agent.yaml 的 insight 没写 sites / tenant 时，api 用和 agent 一样的缺省（InsightCfg），同码叠加两边判断一致。"""
+        from newco.agent.config import overlay_sites
+        import newco.api  # noqa: F401
+        from newco.api_ai import ai_enabled
+        d = InsightCfg()
+        self.put("ai-sites.yaml", f"sites:\n  - {{tenant: t-other, site: {d.sites[0]}}}\n")
+        with self.assertLogs("cfglocal", "WARNING"):
+            ic = overlay_sites(InsightCfg())
+        self.assertEqual((ic.sites, ic.site_tenants), (d.sites, {}))
+        self.assertEqual(ai_enabled({}, "t-other", d.sites[0]), (False, False))
+        self.assertEqual(ai_enabled({}, d.tenant, d.sites[0]), (True, True))
+        self.assertEqual(ai_enabled({"sites": []}, d.tenant, d.sites[0]), (False, False))   # 显式写空列表 = 不开
+
     def test_page_only_entry(self):
         """patrol: false = 只开页面、不排定时巡检：api 界面开，agent 不选它、也不把它的租户算进清理中断记录。"""
         self.put("ai-sites.yaml", "sites:\n  - {tenant: t-zz, site: st-zz-01, patrol: false}\n"
