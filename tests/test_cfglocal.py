@@ -99,10 +99,29 @@ class AiSitesTest(Base):
         self.assertEqual(ic.sites, [*base["sites"], "st-zz-01"])             # 只加不减
         self.assertTrue(self.both(base["tenant"], base["sites"][0])[0])
 
+    def test_page_only_entry(self):
+        """patrol: false = 只开页面、不排定时巡检：api 界面开，agent 不选它、也不把它的租户算进清理中断记录。"""
+        self.put("ai-sites.yaml", "sites:\n  - {tenant: t-zz, site: st-zz-01, patrol: false}\n"
+                                  "  - {tenant: t-yy, site: st-yy-01, patrol: true}\n")
+        ui, agent, ic = self.both("t-zz", "st-zz-01")
+        self.assertEqual((ui, agent), (True, False))
+        self.assertNotIn("t-zz", ic.site_tenants.values())
+        self.assertEqual(self.both("t-yy", "st-yy-01")[:2], (True, True))
+        self.assertEqual(ic.site_tenants, {"st-yy-01": "t-yy"})
+
+    def test_patrol_wrong_type_entry_ignored(self):
+        """patrol 写成非布尔（"no"、0、null）：整条忽略并记日志，页面和巡检都不开（不猜意图）。"""
+        for v in ('"no"', "0", "null", "[]"):
+            f = self.put("ai-sites.yaml", f"sites:\n  - {{tenant: t-zz, site: st-zz-01, patrol: {v}}}\n")
+            os.utime(f, ns=(1, hash(v) & 0xFFFFFFFF))
+            with self.assertLogs("cfglocal", "WARNING"):
+                self.assertEqual(cfglocal.ai_sites(), [], v)
+            self.assertEqual(self.both("t-zz", "st-zz-01")[:2], (False, False), v)
+
     def test_bad_entries_and_files_ignored(self):
         self.put("ai-sites.yaml", "sites:\n  - {tenant: ../x, site: st-zz-01}\n  - st-zz-02\n  - {tenant: t-zz, site: st-zz-03}\n")
         with self.assertLogs("cfglocal", "WARNING"):
-            self.assertEqual(cfglocal.ai_sites(), [("t-zz", "st-zz-03")])
+            self.assertEqual(cfglocal.ai_sites(), [("t-zz", "st-zz-03", True)])   # 缺省 patrol = true
         for body in ("sites: [", "sites: 3", "- a\n"):
             f = self.put("ai-sites.yaml", body)
             os.utime(f, ns=(1, hash(body) & 0xFFFFFFFF))                  # 换修改时间，绕过缓存

@@ -6,7 +6,9 @@
 - ai-sites.yaml：在 config/agent.yaml insight.sites 之外「额外开启」AI 巡检 / 日报的站。api 的界面开关
   （newco/api_ai.py）和 agent 的巡检选站（newco/agent/config.py）读的是同一份，界面开 = 巡检实际跑。
       sites:
-        - {tenant: t-xxx, site: st-xxx}
+        - {tenant: t-xxx, site: st-xxx}                 # 页面显示 + 定时巡检（缺省）
+        - {tenant: t-yyy, site: st-yyy, patrol: false}  # 只开页面、不排定时巡检（agent 不选它，也不清它的中断记录）
+  patrol 只认 true / false；写成别的类型（"no"、0…）整条忽略并记日志（不猜意图）。
 坏文件 / 坏条目：记日志后忽略，不让服务起不来。
 """
 from __future__ import annotations
@@ -53,8 +55,8 @@ def twin_file(tenant: str | None, code: str) -> Path | None:
     return f if f is not None and f.is_file() else None
 
 
-def ai_sites() -> list[tuple[str, str]]:
-    """额外开启 AI 巡检 / 日报的 (租户, 站码)。按文件修改时间缓存，坏文件 / 坏条目只在文件变了以后记一次日志。"""
+def ai_sites() -> list[tuple[str, str, bool]]:
+    """额外开启 AI 巡检 / 日报的 (租户, 站码, 是否排定时巡检)。按文件修改时间缓存，坏文件 / 坏条目只在文件变了以后记一次日志。"""
     r = root()
     f = _inside(r, AI_SITES) if r is not None else None
     if f is None:
@@ -66,19 +68,19 @@ def ai_sites() -> list[tuple[str, str]]:
     key = (st.st_mtime_ns, st.st_size)
     if (hit := _cache.get(str(f))) and hit[0] == key:
         return hit[1]
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, bool]] = []
     try:
         raw = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
         items = (raw.get("sites") or []) if isinstance(raw, dict) else None
         if not isinstance(items, list):
             raise ValueError("sites 必须是列表")
         for it in items:
-            t, s = (it.get("tenant"), it.get("site")) if isinstance(it, dict) else (None, None)
-            if isinstance(t, str) and isinstance(s, str) and _SAFE.fullmatch(t) and _SAFE.fullmatch(s):
-                if (t, s) not in out:
-                    out.append((t, s))
+            t, s, pt = (it.get("tenant"), it.get("site"), it.get("patrol", True)) if isinstance(it, dict) else (None, None, None)
+            if isinstance(t, str) and isinstance(s, str) and _SAFE.fullmatch(t) and _SAFE.fullmatch(s) and isinstance(pt, bool):
+                if not any((t, s) == x[:2] for x in out):   # 重复条目取第一条
+                    out.append((t, s, pt))
             else:
-                log.warning("config-local/%s: 条目 %r 不合法（要 {tenant, site}），忽略", AI_SITES, it)
+                log.warning("config-local/%s: 条目 %r 不合法（要 {tenant, site[, patrol: true|false]}），忽略", AI_SITES, it)
     except (OSError, ValueError, AttributeError, yaml.YAMLError) as e:
         log.warning("config-local/%s 读不了，整份忽略：%s", AI_SITES, e)
         out = []

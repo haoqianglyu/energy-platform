@@ -62,8 +62,8 @@ def _insight_cfg() -> dict:
 
 def ai_enabled(cfg: dict, tenant: str, code: str) -> bool:
     """「诊断报告」界面开关：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml 额外开启的站
-    （newco/cfglocal.py；agent 巡检选站读同一份，界面开 = 巡检实际跑）。"""
-    return code in (cfg.get("sites") or []) or (tenant, code) in cfglocal.ai_sites()
+    （newco/cfglocal.py；agent 巡检选站读同一份，缺省界面开 = 巡检实际跑；标了 patrol: false 的只开界面）。"""
+    return code in (cfg.get("sites") or []) or any((tenant, code) == x[:2] for x in cfglocal.ai_sites())
 
 
 def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
