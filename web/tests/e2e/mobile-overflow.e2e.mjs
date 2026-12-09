@@ -7,9 +7,12 @@
 //   BASE=http://localhost:5173 node tests/e2e/mobile-overflow.e2e.mjs   # 用已经起着的 dev server
 //   SHOTS=/tmp/shots ...                     # 每页存一张截图（PR 里要贴窄屏截图时用）
 //   ONLY=设备配置 ...                         # 只跑名字里带这几个字的页面
+//   VP=390 ...                               # 只跑这一个视口（名字见 mobile-pages.mjs 的 VIEWPORTS），本地反复试的时候用
 // 失败时退出码 1，并把出问题那一页的截图存到 SHOTS（默认 tests/e2e/shots-failed，CI 会当产物上传）。
 //
 // 这里只查「溢出 / 白屏 / 报错」这三样能自动判定的；字号、可点区域、抽屉这些仍然靠评审看截图。
+// 例外：清单里带 strict 的页面（P1-01 起），在 390 / 430 两个竖屏视口下另外量 strict 列出的那几块：
+// 字号 ≥ 12px、输入框字号 ≥ 16px（小于 16px 时 iOS 聚焦会放大页面）、可点的东西宽高 ≥ 40px、块里没有要横向滚动才看得全的容器，见 strictCheck。
 import { createRequire } from 'node:module'
 import { mkdir, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -138,6 +141,45 @@ const measure = (page, ignore = [], content = 'main') => page.evaluate(({ ignore
   return { vw, doc: d.scrollWidth, docClient: d.clientWidth, main: m ? m.scrollWidth : 0, mainClient: m ? m.clientWidth : 0, out: tops.length, tops: show,
     clip: clipped.length, clips: clipped.slice(0, 3), text: window.__visibleText(content) }
 }, { ignore, content })
+// strict：只量清单里指明的那几块（选择器），不量整页——页面上别的部分还没按这三条改过。
+// 口径：① 直接包着字的看得见的元素，字号 ≥ 12px；② input / textarea / select 字号 ≥ 16px；
+// ③ 按钮、链接、输入框、下拉、下拉展开后的选项、勾选框的盒子宽高都 ≥ 40px（禁用的也算，启用后就要点）。1px 的无障碍隐藏元素不算。
+// 下拉展开后的选项挂在 body 下、不在页面那一块里：要量就在清单里加一项，最后一步点开下拉，strict 写 [role=listbox]。
+// ④ 块里（含它自己）没有内容比自己宽的横向滚动容器：整页的溢出检查放过「能横向滚动的表格」，改成卡片的块不许再靠横向滚动。
+const TOUCH_MIN = 40, FONT_MIN = 12, INPUT_FONT_MIN = 16
+const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN, INPUT_FONT_MIN }) => {
+  const bad = []
+  const box = (el) => el.getBoundingClientRect()
+  const vis = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && box(el).width > 1 && box(el).height > 1
+  const name = (el) => `<${el.tagName.toLowerCase()}${el.dataset?.testid ? ' data-testid=' + el.dataset.testid : ''}>「${(el.getAttribute('aria-label') || el.placeholder || el.textContent || '').trim().slice(0, 14)}」`
+  const px = (el) => parseFloat(getComputedStyle(el).fontSize)
+  for (const sel of roots) {
+    const root = [...document.querySelectorAll(sel)].find(vis)
+    if (!root) { bad.push(`找不到看得见的 ${sel}`); continue }
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), seen = new Set()
+    while (w.nextNode()) {
+      const el = w.currentNode.parentElement
+      if (!w.currentNode.nodeValue.trim() || seen.has(el) || !vis(el)) continue
+      seen.add(el)
+      if (px(el) < FONT_MIN) bad.push(`字号 ${px(el)}px 小于 ${FONT_MIN}px：${name(el)}`)
+    }
+    for (const el of root.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]), textarea, select'))
+      if (vis(el) && px(el) < INPUT_FONT_MIN) bad.push(`输入框字号 ${px(el)}px 小于 ${INPUT_FONT_MIN}px：${name(el)}`)
+    for (const el of root.querySelectorAll('button, a[href], input:not([type=hidden]), textarea, select, [role=button], [role=combobox], [role=checkbox], [role=tab], [role=option]')) {
+      if (!vis(el)) continue
+      const r = box(el)
+      if (r.width < TOUCH_MIN - 0.5 || r.height < TOUCH_MIN - 0.5) bad.push(`可点区域 ${Math.round(r.width)}×${Math.round(r.height)} 小于 ${TOUCH_MIN}px：${name(el)}`)
+    }
+    for (const el of [root, ...root.querySelectorAll('*')]) {
+      const o = getComputedStyle(el).overflowX
+      if ((o === 'auto' || o === 'scroll') && vis(el) && el.scrollWidth > el.clientWidth + 1) bad.push(`要横向滚动才看得全（内容宽 ${el.scrollWidth} / 可见 ${el.clientWidth}）：<${el.tagName.toLowerCase()} class="${String(el.className).slice(0, 40)}">`)
+    }
+  }
+  return bad
+}, { roots, TOUCH_MIN, FONT_MIN, INPUT_FONT_MIN })
+// 清单里的一步操作：{ click: 选择器 } 点一下（只认看得见的第一个）；{ fill: 选择器, value } 往输入框里填字
+const doStep = (page, st) => (st.fill ? page.locator(st.fill).filter({ visible: true }).first().fill(st.value, { timeout: 10000 })
+  : page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }))
 const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 0 || w.clip > 0
 const describe = (w) => [w.doc > w.docClient ? `文档 ${w.doc}/${w.docClient}` : '', w.main > w.mainClient ? `main ${w.main}/${w.mainClient}` : '', w.out ? `${w.out} 处伸出视口（宽 ${w.vw}）：${w.tops.join('；')}` : '', w.clip ? `${w.clip} 处内容被裁掉：${w.clips.join('；')}` : ''].filter(Boolean).join('，')
 // 等页面渲染出来：路由内容区里有看得见的字了（页头先出来不算），再留一点时间给图表和过渡。等不到不在这里报，
@@ -174,7 +216,7 @@ async function main() {
         if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
         await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
         await settle(page, contentSel(pg), 60000)
-        for (const st of pg.steps || []) { await page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }).catch(() => {}); await settle(page, contentSel(pg)) }
+        for (const st of pg.steps || []) { await doStep(page, st).catch(() => {}); await settle(page, contentSel(pg)) }
         await page.close()
       }
       await ctx.close()
@@ -184,7 +226,7 @@ async function main() {
       await srv.restart()
       console.log(`预热完成（${seen.size} 个地址）`)
     }
-    for (const vp of VIEWPORTS) {
+    for (const vp of VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)) {
       // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 registry-layout.e2e.mjs）
       const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
       await ctx.addInitScript(INIT, 'light')
@@ -198,8 +240,8 @@ async function main() {
         try {
           await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
           await settle(page, contentSel(pg))
-          for (const s of pg.steps || []) { await page.locator(s.click).filter({ visible: true }).first().click({ timeout: 10000 }); await settle(page, contentSel(pg)) }
-          if (pg.ready) await page.locator(pg.ready).first().waitFor({ state: 'visible', timeout: 15000 })
+          for (const s of pg.steps || []) { await doStep(page, s); await settle(page, contentSel(pg)) }
+          if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
           // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
           const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
           if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
@@ -211,6 +253,7 @@ async function main() {
           const over = overflow(w)
           if (over && !pg.known) problems.push(`横向溢出 ${describe(w)}`)
           if (!over && pg.known && vp === VIEWPORTS[0]) problems.push(`已经不溢出了，请把清单里的 known 去掉（原因写的是：${pg.known}）`)
+          if (pg.strict && vp.width < vp.height) for (const m of await strictCheck(page, pg.strict)) problems.push(m)
           if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
           else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
         } catch (e) {
@@ -255,12 +298,27 @@ async function main() {
           await page.close()
         }
       }
+      // strict 的自检：往 strict 那一块里塞一行 10px 的字、一个 30px 的按钮、一个 14px 字号的输入框、一个要横向滚动的宽表，四样都得被量出来；塞之前不能有问题
+      const spg = !ONLY && vp.width < vp.height && PAGES.find((p) => p.strict)
+      if (spg) {
+        const page = await ctx.newPage(), tag = `${vp.name} 自检（${spg.name}·strict）`
+        await page.goto(url(spg), { waitUntil: 'domcontentloaded' }); await settle(page, contentSel(spg))
+        for (const s of spg.steps || []) { await doStep(page, s); await settle(page, contentSel(spg)) }
+        const before = await strictCheck(page, spg.strict)
+        await page.evaluate((sel) => { const c = document.createElement('div'); c.innerHTML = '<span style="font-size:10px">小字</span><button style="width:30px;height:30px;font-size:12px">点</button><input aria-label="窄" style="font-size:14px;width:120px;height:44px"><div style="overflow-x:auto;width:200px"><div style="width:900px;height:20px"></div></div>'; document.querySelector(sel).prepend(c) }, spg.strict[0])
+        const got = await strictCheck(page, spg.strict)
+        const miss = ['字号 10px', '可点区域 30×30', '输入框字号 14px', '要横向滚动才看得全'].filter((k) => !got.some((m) => m.startsWith(k)))
+        if (before.length) fail(`${tag}：注入之前就有问题，自检没法做：${before[0]}`)
+        else if (miss.length || got.length !== 4) fail(`${tag}：造了 4 个问题，量出来 ${got.length} 个${miss.length ? `，漏了 ${miss.join('、')}` : ''}，检查失效`)
+        else console.log(`ok    ${tag}：小字、小按钮、小字号输入框、横向滚动的宽表都能量出来`)
+        await page.close()
+      }
       await ctx.close()
     }
   } finally {
     await browser.close(); await srv.stop()
   }
-  console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${VIEWPORTS.length} 个视口）`)
+  console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${process.env.VP ? 1 : VIEWPORTS.length} 个视口）`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

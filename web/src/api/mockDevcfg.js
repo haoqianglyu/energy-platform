@@ -61,11 +61,14 @@ function seed(sid, gwsOf) {
         { code: 'lora-1', driver: 'lorawan_ug65', params: { link: 'mqtt', host: '192.168.10.5', port: 1883 } },
         { code: 'miot-1', driver: 'miot_plug', params: { link: 'miio' } }] }
     db.gws.set(g.id, g)
-    ;(gi === 0 ? [0, 1, 2, 3] : [4]).forEach((k) => {
+    // 第 1 个网关：0、1 平台硬件，2 客户自有，3 已移出（原硬件还能装回），5 已移出且原硬件在维修（移回要换一台）；第 2 个网关：4
+    ;(gi === 0 ? [0, 1, 2, 3, 5] : [4]).forEach((k) => {
       const m = ms[k % ms.length]; if (!m) return
+      const out = k === 3 || k === 5, aid = 800 + sid * 10 + k
+      const hw = { asset_id: aid, asset_code: `AS-${String(aid).padStart(6, '0')}`, sn: `SN${sid}${k}2025${String(4100 + k * 7)}`, ownership: k === 2 ? 'customer' : 'platform' }
       db.devs.push({ id: ++db.did, station_id: sid, code: `${m.category_code.split('_')[0]}-${String(k + 1).padStart(2, '0')}`, name: `${k + 1} 号${m.name}`, kind: m.category_code,
-        status: k === 3 ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: 800 + sid * 10 + k, asset_code: `AS-${String(800 + sid * 10 + k).padStart(6, '0')}`,
-        sn: `SN${sid}${k}2025${String(4100 + k * 7)}`, model_id: m.id, gateway_id: g.id, bus: k === 3 ? null : k === 2 ? 'tcp-1' : 'rs485-a',
+        status: out ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: out ? null : hw.asset_id, asset_code: out ? null : hw.asset_code, sn: out ? null : hw.sn, hw: { ...hw, ...(k === 5 ? { gone: '维修中' } : {}) },
+        model_id: m.id, gateway_id: g.id, bus: out ? null : k === 2 ? 'tcp-1' : 'rs485-a',
         conn: k === 3 ? {} : { unit_id: k + 1 }, params: {}, overrides: k === 1 ? { params: { ct_ratio: 40 } } : {}, profile_id: pub(m.id)[0].id, created_at: `2026-11-1${k}T09:00:00+08:00` })
     })
     const { content, ver } = pack(g)
@@ -77,7 +80,15 @@ function page(rows, q) {
   const size = Math.min(100, +q.get('page_size') || 20), pg = Math.max(1, +q.get('page') || 1)
   return { items: rows.slice((pg - 1) * size, pg * size), page: pg, page_size: size, total: rows.length }
 }
-const devOut = ({ station_id, created_at, ...d }) => clone(d)
+// hw = 这台设备的台账（在用时绑着；移出后设备行上的 asset_id / sn 清空，这里留着原台账，移回时用）。接口不返回它
+const devOut = ({ station_id, created_at, hw, ...d }) => clone(d)
+
+/** GET /admin/assets/{id}：种子设备和一步登记的客户设备的台账不在 mockAssets 里，这里给一个最小的档案（移出确认框要看 ownership） */
+export function devcfgAsset(id, me, agents = []) {
+  if (!sees(me) || assetRows(agents).some((a) => a.id === id)) return null     // 设备库里真有的那些归 mockAssets 答
+  const d = db.devs.find((x) => x.hw?.asset_id === id)
+  return d ? ok({ id, asset_code: d.hw.asset_code, sn: d.hw.sn, ownership: d.hw.ownership, status: d.asset_id === id ? 'installed' : d.hw.ownership === 'customer' ? 'scrapped' : 'allocated', events: [] }) : null
+}
 
 function checkCfg(g, busCode, conn, ov, params, profileId) {
   const bad = Object.keys(params || {}).filter((k) => DEVICE_RESERVED.includes(k))
@@ -160,8 +171,10 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
-    const d = { id: ++db.did, station_id: sid, code: body.code, name: body.name, kind: md?.category_code, status: 'active', managed_by: 'db', asset_id: a?.id ?? 9000 + db.did,
-      asset_code: a?.asset_code ?? `AS-C${db.did}`, sn: a?.sn ?? body.customer?.sn ?? null, model_id: mid, gateway_id: body.gateway_id || null, bus: body.bus || null,
+    const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? `AS-C${db.did + 1}`, sn: a?.sn ?? body.customer?.sn ?? null, ownership: a ? a.ownership || 'platform' : 'customer' }
+    const { ownership, ...bound } = hw
+    const d = { id: ++db.did, station_id: sid, code: body.code, name: body.name, kind: md?.category_code, status: 'active', managed_by: 'db', ...bound, hw: a ? null : hw,
+      model_id: mid, gateway_id: body.gateway_id || null, bus: body.bus || null,
       conn: body.conn || {}, params: body.params || {}, overrides: body.overrides || {}, profile_id: prof?.id ?? null, created_at: new Date().toISOString() }
     if (a) { a.status = 'installed'; a.project = { id: sid }; a.device_id = d.id }
     db.devs.push(d); return ok(devOut(d), 201)
@@ -170,7 +183,7 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     const d = db.devs.find((x) => x.id === +m[1] && visible().includes(x.station_id)); if (!d) return err(404, '项目设备不存在', 'not_found')
     if (d.managed_by === 'yaml') return err(409, `设备 ${d.code} 由 YAML 管理，只读`, 'yaml_managed')
     if (m[2] === '/restore') {
-      // 移回项目（照 newco/api_admin_devcfg.py 的 config_device_restore；台账那一段假数据里不模拟：移出时没解绑，移回也不动）
+      // 移回项目（照 newco/api_admin_devcfg.py 的 config_device_restore 和 _restore_asset）
       if (d.status !== 'retired') return err(409, '设备已在项目里，不用移回', 'state_changed')
       const g = d.gateway_id ? gw(d.gateway_id) : null, conn = body?.conn ?? d.conn
       if (g?.config_source === 'yaml') return yaml409(g)
@@ -180,14 +193,52 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       const addr = (x) => String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()
       const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn))
       if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
-      Object.assign(d, { status: 'active', bus: body?.bus || null, conn })
+      // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；已不可用 → 409，带 asset_id 换一台已分配给本项目代理商的同型号
+      const hw = d.hw, lib = assetRows(agents), orig = hw && lib.find((x) => x.id === hw.asset_id)
+      // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目代理商（移出后被配到别处就不行了）
+      const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的代理商' }
+      const lost = hw?.gone || (orig && (orig.status !== 'allocated' || orig.agent?.id !== agentOf(d.station_id)) ? ST[orig.status] || orig.status : '')
+      // 带的硬件要在操作人自己的范围里（代理商只看得到自己名下的），范围外和不存在一样是 404
+      const plat = me?.caps?.devices?.scope === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
+      const pick = body?.asset_id != null && body.asset_id !== hw?.asset_id ? lib.find((x) => x.id === body.asset_id && (plat || mine.has(x.agent?.id))) : null
+      let bind
+      if (hw?.ownership === 'customer') {
+        if (body?.asset_id != null) return err(409, '客户自有设备移回时自动新建台账记录，不能带 asset_id', 'asset_unavailable')
+        const nid = 9000 + ++db.did; bind = { asset_id: nid, asset_code: `AS-C${nid}`, sn: `AS-C${nid}`, ownership: 'customer' }
+      } else if (body?.asset_id != null && body.asset_id !== hw?.asset_id && !pick) {
+        return err(404, '设备库里没有这台设备', 'not_found')
+      } else if (hw && !lost) {
+        if (body?.asset_id != null) return err(409, `原硬件 ${hw.asset_code} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）`, 'asset_unavailable')
+        bind = hw
+      } else if (body?.asset_id == null) {
+        return err(409, hw ? `原硬件 ${hw.asset_code} 现在是「${lost}」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件`
+          : '找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件', 'asset_unavailable')
+      } else {
+        const a = pick
+        if (!a) return err(409, '换上的设备必须是「已分配」给本项目代理商的', 'asset_unavailable')
+        if (a.status !== 'allocated' || a.agent?.id !== agentOf(d.station_id)) return err(409, '换上的设备必须是「已分配」给本项目代理商的', 'asset_unavailable')
+        if (a.model.id !== d.model_id) return err(409, '换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）', 'asset_unavailable')
+        a.status = 'installed'; a.project = { id: d.station_id }; a.device_id = d.id
+        bind = { asset_id: a.id, asset_code: a.asset_code, sn: a.sn, ownership: 'platform' }
+      }
+      const real = lib.find((x) => x.id === bind.asset_id && x.status === 'allocated')
+      if (real) { real.status = 'installed'; real.project = { id: d.station_id }; real.device_id = d.id }
+      Object.assign(d, { status: 'active', bus: body?.bus || null, conn, asset_id: bind.asset_id, asset_code: bind.asset_code, sn: bind.sn, hw: lib.some((x) => x.id === bind.asset_id) ? null : bind })
       if (!g) return ok({ ...devOut(d), config_pending: null, draft: null, latest: null })
       const { errors, ver } = pack(g), lt = g.configs.at(-1)
       return ok({ ...devOut(d), config_pending: !lt || lt.cfg_version !== ver, draft: { ok: !errors.length, errors, cfg_version: ver },
         latest: lt ? { id: lt.id, seq: lt.seq, cfg_version: lt.cfg_version, created_at: lt.created_at } : null })
     }
     if (d.status === 'retired') return err(409, '设备已移出项目', 'state_changed')
-    if (m[2]) { if (body?.confirm !== d.code) return err(400, '输入位号确认', 'confirm_required'); d.status = 'retired'; d.bus = null; return ok(devOut(d)) }
+    if (m[2]) {
+      // 移出：平台硬件回到「已分配」，客户自有的报废（要填原因）；设备行上的总线和台账都清掉
+      if (body?.confirm !== d.code) return err(400, 'confirm 要填这台设备的位号', 'confirm_required')
+      const a = assetRows(agents).find((x) => x.id === d.asset_id), own = d.hw?.ownership || a?.ownership || 'platform'
+      if (own === 'customer' && !String(body?.reason || '').trim()) return err(400, '客户设备移出即报废，要填原因', 'confirm_required')
+      if (a) { a.status = own === 'customer' ? 'scrapped' : 'allocated'; a.project = null; a.device_id = null }
+      if (d.asset_id != null) d.hw = { asset_id: d.asset_id, asset_code: d.asset_code, sn: d.sn, ownership: own }
+      Object.assign(d, { status: 'retired', bus: null, asset_id: null, asset_code: null, sn: null }); return ok(devOut(d))
+    }
     const g = d.gateway_id ? gw(d.gateway_id) : null
     const nx = { ...d, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v != null)) }
     const bad = checkCfg(g, nx.bus, nx.conn, nx.overrides, nx.params, nx.profile_id); if (bad) return bad

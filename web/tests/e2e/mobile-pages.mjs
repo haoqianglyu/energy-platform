@@ -9,7 +9,8 @@
 //   ready  （可选）页面数据渲染出来的标志：CSS 选择器，等到它出现才量；不写就等路由内容区里出现看得见的字
 //   content（可选）路由内容区的选择器：白屏判定只数这一块里看得见的字。默认：管理平台登录后的页面是外壳里面那层 <main>，
 //          其余是 <main>；页面的根不是 <main> 时在这里指明
-//   steps  （可选）量之前要做的操作：[{ click: 选择器 }, ...]，用来切到某个页签
+//   steps  （可选）量之前要做的操作：[{ click: 选择器 }, { fill: 选择器, value: 字 }, ...]，用来切到某个页签、打开对话框
+//   strict （可选）[选择器, ...]：这几块在 390 / 430 下另外量字号 ≥ 12px、输入框 ≥ 16px、可点区域 ≥ 40px（按这三条做过的块才写）
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
@@ -22,6 +23,11 @@ export const VIEWPORTS = [
   { name: '430', width: 430, height: 932 },
   { name: '横屏 844', width: 844, height: 390 },
 ]
+
+// 设备配置页签的几步操作（卡片上的按钮和表格里的按钮各有各的 testid：竖屏点卡片上的，横屏点表格里的）
+const DEVCFG = [{ click: '[data-testid=tab-devcfg]' }, { click: '[data-testid=pick-gateway]' }, { click: '[role=option]:has-text("1 号网关")' }]
+const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=option]:has-text("已移出")' }]
+const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
 
 export const PAGES = [
   // —— 看板 ——
@@ -57,7 +63,24 @@ export const PAGES = [
   { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
   { app: 'admin', path: '/alarms/1', name: '管理 告警详情' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情' },
-  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg]' },
+  // 设备配置（P1-01）：设备表在手机上是卡片。DEVCFG 先切到设备多的那台网关（1 号网关：在用 3 台、已移出 2 台）。
+  // 页签里另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动，所以 strict 只量设备那一块和两个对话框。
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置', steps: DEVCFG, ready: '[data-testid=devcfg-card], [data-testid=devcfg-devices] [data-code]', strict: ['[data-testid=devcfg-device-section]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移出确认框', steps: [...DEVCFG, { click: REMOVE }], ready: '[data-testid=remove-platform]', strict: ['[data-testid=remove-dialog]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移出确认框·客户自有', ready: '[data-testid=remove-customer]', strict: ['[data-testid=remove-dialog]'],
+    steps: [...DEVCFG, { click: '[data-card=power-03] [data-testid=card-remove], [data-code=power-03] [data-testid=remove-device]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·状态下拉展开', steps: [...DEVCFG, { click: '[data-testid=devcfg-status]' }], ready: '[role=listbox]', strict: ['[role=listbox]'] },
+  // 位号 ai-01、power-03 是假数据（mockDevcfg.js 的种子）里 1 号网关第 1、3 台设备的位号，种子变了这里跟着改
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移出后的提示', ready: '[data-testid=devcfg-notice]', strict: ['[data-testid=devcfg-notice]'],
+    steps: [...DEVCFG, { click: REMOVE }, { fill: '[data-testid=remove-confirm-input]', value: 'ai-01' }, { click: '[data-testid=remove-ok]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·已移出', steps: [...DEVCFG, ...RETIRED], ready: RESTORE, strict: ['[data-testid=devcfg-device-section]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框', ready: '[data-testid=restore-conn-unit_id]', strict: ['[data-testid=restore-dialog]'],
+    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框·总线下拉展开', ready: '[role=listbox]', strict: ['[role=listbox]'],
+    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }] },
+  // 原硬件在维修的那台：点「移回」被拒后露出「换一台硬件」和报错
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回换硬件', ready: '[data-testid=restore-asset]', strict: ['[data-testid=restore-dialog]'],
+    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
