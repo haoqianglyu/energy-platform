@@ -99,21 +99,23 @@ class AiReadSiteNameDbTest(unittest.TestCase):
 
         from newco import api, auth
         cls.api, cls.auth = api, auth
+        # 收尾全部用 addClassCleanup 登记：setUpClass 在哪一行出错，已经登记的都会跑（后登记的先跑），
+        # 不会把换掉的连接池、没关的连接留给后面的测试类。每拿到一样东西就紧跟着登记它的收尾
         cls.su = psycopg.connect(DSN, autocommit=True)
+        cls.addClassCleanup(cls.su.close)
         cls.su.execute("GRANT USAGE ON SCHEMA public TO newco_api")
         cls.su.execute("GRANT SELECT ON tenant, org_unit, station, gateway, device, point, telemetry, ingest_batch, roles "
                        "TO newco_api")
         cls.pool = ConnectionPool(DSN, min_size=1, max_size=2, open=True, kwargs={"autocommit": True},
                                   configure=lambda conn: conn.execute("SET ROLE newco_api"))
-        cls._orig, api.pool = api.pool, cls.pool
-        cls.client = TestClient(api.app)
-        cls.tok = auth.new_token()
+        cls.addClassCleanup(cls.pool.close)
+        cls.addClassCleanup(setattr, api, "pool", api.pool)   # 先登记「换回原来的连接池」，再换
+        api.pool = cls.pool
         cls.sid = None
-        try:
-            cls._seed()
-        except BaseException:   # 换掉连接池之后出错：tearDownClass 不会自己跑，这里收尾，不留给后面的测试类
-            cls.tearDownClass()
-            raise
+        cls.tok = auth.new_token()
+        cls.addClassCleanup(cls._unseed)
+        cls.client = TestClient(api.app)
+        cls._seed()
 
     @classmethod
     def _seed(cls):
@@ -160,12 +162,9 @@ class AiReadSiteNameDbTest(unittest.TestCase):
                        "AND period_start < '2026-01-07'", (cls.sid,))
 
     @classmethod
-    def tearDownClass(cls):
+    def _unseed(cls):
         cls.clean()
         cls.su.execute("DELETE FROM auth_session WHERE token_hash = %s", (cls.auth.token_hash(cls.tok),))
-        cls.api.pool = cls._orig
-        cls.pool.close()
-        cls.su.close()
 
     def get(self, path, **p):
         self.client.cookies.clear()

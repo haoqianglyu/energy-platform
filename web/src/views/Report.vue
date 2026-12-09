@@ -81,8 +81,8 @@ const kpis = computed(() => (rep.value?.kpis || []).map((k) => ({ ...k, label: S
 const KIND = { stat: '统计', alarm: '告警' }
 const tlText = (e) => String(e || '').replace(/^(严重|警告|提示)告警：/, '$1 · ')
 const timeline = computed(() => groupTimeline(rep.value?.timeline).map((g) => ({
-  ...g, cls: g.level, span: g.end !== g.time ? g.end : '',
-  title: g.events.length === 1 ? tlText(g.title) : `${g.title}（${g.events.length} 条告警）`,
+  ...g, cls: g.level, span: g.ongoing ? '进行中' : g.end !== g.time ? g.end : '',
+  title: g.events.length === 1 ? tlText(g.title) : `${g.title}（${g.alarms ?? g.events.length} 条告警）`,
   items: g.events.map(tlText),
 })))
 
@@ -252,7 +252,7 @@ onBeforeUnmount(() => {
           <h2 class="rpt-h2">今天发生了什么 <span class="text-xs font-normal text-muted-foreground">按时间 · {{ timeline.length }} 件</span></h2>
           <div>
             <div v-for="(e, i) in timeline" :key="i" class="tl-ev" :class="e.cls">
-              <span class="t">{{ e.time }}<small v-if="e.span">– {{ e.span }}</small></span><span class="r"><i aria-hidden="true"></i></span>
+              <span class="t">{{ e.time }}<template v-if="e.span"> –<small>{{ e.span }}</small></template></span><span class="r"><i aria-hidden="true"></i></span>
               <div class="b">
                 <template v-if="e.items.length === 1"><span class="k">{{ KIND[e.kind] || e.kind }}</span>{{ e.title }}</template>
                 <details v-else><summary><span class="k">{{ KIND[e.kind] || e.kind }}</span>{{ e.title }}<small>展开</small></summary><ul><li v-for="(x, j) in e.items" :key="j">{{ x }}</li></ul></details>
@@ -353,9 +353,9 @@ onBeforeUnmount(() => {
 .rpt-chart text{font-family:var(--ui-font-mono);font-size:10px;fill:var(--ui-muted-foreground)}
 .rpt-chart text.halo{paint-order:stroke;stroke:var(--ui-background);stroke-width:3px;fill:var(--ui-foreground)}
 /* 时间线（设计稿 C「今天发生了什么」） */
-.rpt .tl-ev{display:grid;grid-template-columns:72px 22px minmax(0,1fr);column-gap:12px}
+.rpt .tl-ev{display:grid;grid-template-columns:84px 22px minmax(0,1fr);column-gap:12px}
 .rpt .tl-ev .t{font-family:var(--ui-font-mono);font-size:12px;color:var(--ui-muted-foreground);text-align:right;padding-top:2px;line-height:1.5}
-.rpt .tl-ev .t small{display:block;font-size:11px}
+.rpt .tl-ev .t small{display:block;font-size:12px;padding-bottom:8px;white-space:nowrap}
 .rpt .tl-ev .r{position:relative;display:flex;justify-content:center}
 .rpt .tl-ev .r::before{content:"";position:absolute;top:0;bottom:0;width:2px;background:var(--ui-border)}
 .rpt .tl-ev:first-child .r::before{top:8px}
@@ -368,8 +368,9 @@ onBeforeUnmount(() => {
 .rpt .tl-ev .b{padding-bottom:14px;font-size:13px;line-height:1.6;min-width:0}
 .rpt .tl-ev .b .k{font-size:12px;color:var(--ui-muted-foreground);margin-right:6px}
 .rpt .tl-ev .b ul{margin:2px 0 0;padding-left:16px;list-style:disc;color:var(--ui-muted-foreground);font-size:12.5px}
-.rpt .tl-ev .b details summary{cursor:pointer}
-.rpt .tl-ev .b details summary small{color:var(--ui-muted-foreground);margin-left:6px}
+/* 可点区域 ≥ 40px：上下各撑 10px，再用负外边距收回来，文字位置不变 */
+.rpt .tl-ev .b details summary{cursor:pointer;padding:10px 0;margin:-10px 0}
+.rpt .tl-ev .b details summary small{color:var(--ui-muted-foreground);margin-left:6px;font-size:12px}
 
 /* 导出 PDF：浏览器打印，只留正文；折叠区由脚本在 beforeprint / print 媒体时全部展开 */
 @media print{
