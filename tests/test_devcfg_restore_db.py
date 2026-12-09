@@ -184,6 +184,12 @@ class RestoreDbTest(unittest.TestCase):
         su.execute("DELETE FROM station WHERE id = ANY(%s)", (sids,))
         su.execute("DELETE FROM agent WHERE id = %s", (cls.agent_b,))
 
+    def set_total(self, device_id):
+        """设成总表：P1-13a 起读 energy_meter.is_total；rated.role 一并写，数据形状同迁移回填后的冷站种子。"""
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (device_id,))
+        self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) SELECT id, station_id, true FROM device WHERE id = %s "
+                        "ON CONFLICT (device_id) DO UPDATE SET is_total = true", (device_id,))
+
     # ---------- 请求 ----------
     def req(self, who, method, path, **kw):
         """每次新开一个客户端：并发用例里几个线程同时发请求，不共用。who = None → 不带会话。"""
@@ -869,9 +875,9 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(self.restore(m1).status_code, 200)
 
         main_old, main_new = self.assign(sid=sid), self.assign(sid=sid)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_old["id"],))
+        self.set_total(main_old["id"])
         self.assertEqual(self.remove(main_old).status_code, 200)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_new["id"],))
+        self.set_total(main_new["id"])
         self.rejected(lambda: self.restore(main_old), 409, "meter_conflict", main_new["code"])
         self.assertEqual(self.remove(main_new).status_code, 200)
         self.assertEqual(self.restore(main_old).status_code, 200)
@@ -1033,7 +1039,8 @@ class RestoreDbTest(unittest.TestCase):
         m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
         for m in (m1, m2):
             self.assertEqual(self.remove(m).status_code, 200)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = ANY(%s)", ([m1["id"], m2["id"]],))
+        for m in (m1, m2):
+            self.set_total(m["id"])
         a, b = self.race(sid, lambda: self.restore(m1), lambda: self.restore(m2))
         self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (409, "meter_conflict")])
         self.assertEqual(self.q("SELECT count(*) FROM device WHERE station_id = %s AND status = 'active' AND rated->>'role' = 'main'", sid)[0], 1)

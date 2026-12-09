@@ -719,10 +719,10 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
 ASSET_STATUS_NAMES = {"in_stock": "在库", "allocated": "已分配", "installed": "已安装", "repair": "维修中", "scrapped": "已报废"}
 
 
-def _meter_conflict(c, d: dict, measures_id: int | None, rated) -> None:
+def _meter_conflict(c, d: dict, measures_id: int | None, is_total: bool) -> None:
     """移回电表前的两个跨行检查（都靠站锁和同站的移出 / 移回排队，两个并发的移回不会互相看不到）：
     同一台被测设备只能有一块在用的电表（两块的话机器清单的联结会把这台机出两行，电量算两遍）；
-    一个站只能有一块在用的总进线表（多块时各处是悄悄选一块，口径还不一致）。"""
+    一个站只能有一块在用的总进线表（energy_meter.is_total；多块时各处是悄悄选一块，口径还不一致）。"""
     if d["kind"] != "meter":
         return
     if measures_id is not None:
@@ -732,8 +732,8 @@ def _meter_conflict(c, d: dict, measures_id: int | None, rated) -> None:
         if r:
             raise ApiError(409, f"被测设备 {r[1]} 已有在用的电表 {r[0]}，不能再移回 {d['code']}（同一台设备两块在用电表会重复计电量）；"
                                 f"要用回这块表，先移出 {r[0]}", "meter_conflict")
-    if isinstance(rated, dict) and rated.get("role") == "main":
-        r = c.execute("SELECT code FROM device WHERE station_id = %s AND kind = 'meter' AND rated->>'role' = 'main' AND status = 'active' "
+    if is_total:
+        r = c.execute(f"SELECT code FROM device d WHERE station_id = %s AND kind = 'meter' AND {A.IS_TOTAL.format(d='d')} AND status = 'active' "
                       "AND id <> %s ORDER BY id LIMIT 1", (d["station_id"], d["id"])).fetchone()
         if r:
             raise ApiError(409, f"本站已有在用的总进线表 {r[0]}，不能再移回总表 {d['code']}；要用回这块表，先移出 {r[0]}", "meter_conflict")
@@ -835,8 +835,8 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 if (row := c.execute("SELECT station_id FROM device WHERE id = %s", (device_id,)).fetchone()):
                     diag_task.lock_alarm_eval(c, row[0])
                 d = _device(c, sc, device_id, retired=True)
-                old_conn, dparams, measures_id, rated = c.execute(
-                    "SELECT conn, params, measures_device_id, rated FROM device WHERE id = %s", (device_id,)).fetchone()
+                old_conn, dparams, measures_id, is_total = c.execute(
+                    f"SELECT conn, params, measures_device_id, {A.IS_TOTAL.format(d='d')} FROM device d WHERE id = %s", (device_id,)).fetchone()
                 # 项目当前的代理商：锁住 station 行再读（同配入），和「换代理商」排队，免得台账装回时代理商刚好在变
                 agent = c.execute("SELECT agent_id FROM station WHERE id = %s FOR SHARE", (d["station_id"],)).fetchone()[0]
                 conn = body.conn if body.conn is not None else old_conn
@@ -856,7 +856,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                     raise ApiError(422, "设备没有钉点表版本，不能接到网关上采集", "config_invalid")
                 _check_cfg(bus[1] if bus else None, conn, d["overrides"], prof[1] if prof else None, dparams)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)
-                _meter_conflict(c, d, measures_id, rated)
+                _meter_conflict(c, d, measures_id, is_total)
                 aid, source, orig = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
                 c.execute("UPDATE device SET status = 'active', bus_id = %s, conn = %s, asset_id = %s WHERE id = %s",
                           (bus[0] if bus else None, Jsonb(conn), aid, device_id))

@@ -172,8 +172,9 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 @router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
-        from . import api_admin_devcfg   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
-        return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled()}}
+        from . import api_admin_devcfg, api_admin_energy   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
+        return {**authz.principal(c, request).admin_me(),
+                "features": {"project_device_config": api_admin_devcfg.enabled(), "energy_config": api_admin_energy.enabled()}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"

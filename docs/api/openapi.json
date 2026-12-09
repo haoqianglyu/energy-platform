@@ -4473,6 +4473,402 @@
         "title": "EndDateBody",
         "type": "object"
       },
+      "EnergyAreaOut": {
+        "examples": [
+          {
+            "id": 3,
+            "kind": "workshop",
+            "name": "一车间"
+          }
+        ],
+        "properties": {
+          "id": {
+            "description": "区域 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "building / floor / workshop / room / other",
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上级区域（同项目）",
+            "title": "Parent Id"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "name",
+          "kind"
+        ],
+        "title": "EnergyAreaOut",
+        "type": "object"
+      },
+      "EnergyAreasOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "id": 3,
+                "kind": "workshop",
+                "name": "一车间"
+              }
+            ],
+            "station_id": 7
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "项目的全部区域，按上级、名称（不分页）",
+            "items": {
+              "$ref": "#/components/schemas/EnergyAreaOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "station_id",
+          "items"
+        ],
+        "title": "EnergyAreasOut",
+        "type": "object"
+      },
+      "EnergyCategoriesOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "code": "hvac",
+                "name": "暖通空调",
+                "sort": 10,
+                "status": "active",
+                "subitems": [
+                  {
+                    "id": 1,
+                    "name": "主机"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "用电大类，按排序、编码（字典，不分页）",
+            "items": {
+              "$ref": "#/components/schemas/EnergyCategoryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EnergyCategoriesOut",
+        "type": "object"
+      },
+      "EnergyCategoryOut": {
+        "examples": [
+          {
+            "code": "hvac",
+            "name": "暖通空调",
+            "sort": 10,
+            "status": "active",
+            "subitems": [
+              {
+                "id": 1,
+                "name": "主机"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "大类编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "name": {
+            "description": "显示名",
+            "title": "Name",
+            "type": "string"
+          },
+          "sort": {
+            "description": "排序（小的在前）",
+            "title": "Sort",
+            "type": "integer"
+          },
+          "status": {
+            "description": "active / disabled",
+            "title": "Status",
+            "type": "string"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分项编码（对接能耗平台用，可空，不参与计算）",
+            "title": "Std Code"
+          },
+          "subitems": {
+            "description": "平台预置细分（项目自建的细分不在这里）",
+            "items": {
+              "$ref": "#/components/schemas/EnergySubitemOut"
+            },
+            "title": "Subitems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "std_code",
+          "sort",
+          "status",
+          "subitems"
+        ],
+        "title": "EnergyCategoryOut",
+        "type": "object"
+      },
+      "EnergyMeterOut": {
+        "examples": [
+          {
+            "category_code": "hvac",
+            "code": "meter-ch1",
+            "configured": true,
+            "device_id": 101,
+            "is_total": false,
+            "measures_device_id": 88,
+            "name": "CH-1 电表",
+            "status": "active",
+            "subitem_id": 1,
+            "updated_at": "2026-12-09T10:00:00+08:00"
+          }
+        ],
+        "properties": {
+          "area_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在区域（device.area_id）",
+            "title": "Area Id"
+          },
+          "category_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "用电大类；分表为空 = 未归类",
+            "title": "Category Code"
+          },
+          "code": {
+            "description": "位号",
+            "title": "Code",
+            "type": "string"
+          },
+          "configured": {
+            "description": "有没有用电配置行；false 时下面各项都是缺省值（分表、未归类）",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "device_id": {
+            "description": "电表（device.id）",
+            "title": "Device Id",
+            "type": "integer"
+          },
+          "is_total": {
+            "description": "是不是总表（总表没有大类和细分）",
+            "title": "Is Total",
+            "type": "boolean"
+          },
+          "max_kw": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这一路的最大功率（kW），识别读数跳变用",
+            "title": "Max Kw"
+          },
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计量对象：这块表量的是哪台设备",
+            "title": "Measures Device Id"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "description": "active / retired（已移出的电表也列出，配置保留）",
+            "title": "Status",
+            "type": "string"
+          },
+          "subitem_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分 id（平台预置或本项目自建）",
+            "title": "Subitem Id"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "用电配置最后修改时间",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "device_id",
+          "code",
+          "name",
+          "status",
+          "configured",
+          "is_total",
+          "category_code",
+          "subitem_id",
+          "area_id",
+          "measures_device_id",
+          "max_kw",
+          "updated_at"
+        ],
+        "title": "EnergyMeterOut",
+        "type": "object"
+      },
+      "EnergyMetersOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "category_code": "hvac",
+                "code": "meter-ch1",
+                "configured": true,
+                "device_id": 101,
+                "is_total": false,
+                "measures_device_id": 88,
+                "name": "CH-1 电表",
+                "status": "active",
+                "subitem_id": 1,
+                "updated_at": "2026-12-09T10:00:00+08:00"
+              }
+            ],
+            "station_id": 7
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "项目的全部电表，按位号（一个项目一次取全，不分页）",
+            "items": {
+              "$ref": "#/components/schemas/EnergyMeterOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "station_id",
+          "items"
+        ],
+        "title": "EnergyMetersOut",
+        "type": "object"
+      },
+      "EnergySubitemOut": {
+        "properties": {
+          "id": {
+            "description": "细分 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分的分项编码（可空）",
+            "title": "Std Code"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "std_code"
+        ],
+        "title": "EnergySubitemOut",
+        "type": "object"
+      },
       "ErrorResponse": {
         "properties": {
           "code": {
@@ -12138,6 +12534,52 @@
         ]
       }
     },
+    "/api/admin/energy-categories": {
+      "get": {
+        "description": "用电大类和平台预置细分。平台管理员看全部（含停用）；代理商管理员只看启用的。",
+        "operationId": "energy_categories_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyCategoriesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（只给平台和代理商管理员）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
+          }
+        },
+        "summary": "用电大类字典",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/gateways": {
       "get": {
         "description": "网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。",
@@ -15611,6 +16053,68 @@
         ]
       }
     },
+    "/api/admin/projects/{station_id}/areas": {
+      "get": {
+        "description": "项目里的区域（楼栋 / 楼层 / 车间 / 房间），平铺返回，前端按 parent_id 拼树。",
+        "operationId": "project_areas",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyAreasOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（只给平台和代理商管理员）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "项目区域",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/projects/{station_id}/config-devices": {
       "get": {
         "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。",
@@ -15847,6 +16351,68 @@
           ],
           "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/energy-meters": {
+      "get": {
+        "description": "项目的全部电表（device.kind = meter，含 YAML 管理的和已移出的）和各自的用电配置；没有配置行的按分表、未归类给出。",
+        "operationId": "project_energy_meters",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyMetersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（只给平台和代理商管理员）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或项目不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "项目用电配置",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }

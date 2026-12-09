@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-13a：用电分类只读接口、总表口径改读用电配置
+
+- 新接口（分组「设备与网关」；权限同项目设备配置的读：能力 `devices` 读，只给平台管理员和代理商管理员，代理商限本代理商名下项目、看不到的项目 404，客户侧 403；`ENERGY_CONFIG` 关时整组 404，缺省关）：
+  - `GET /api/admin/energy-categories`：用电大类字典 `{items: [{code, name, std_code, sort, status, subitems: [{id, name, std_code}]}]}`，`subitems` 只含平台预置细分；平台管理员看全部，代理商管理员只看启用的。不分页。
+  - `GET /api/admin/projects/{station_id}/energy-meters`：项目的全部电表（含 YAML 管理的、已移出的）`{station_id, items: [{device_id, code, name, status, configured, is_total, category_code, subitem_id, area_id, measures_device_id, max_kw, updated_at}]}`；没有配置行的 `configured = false`，按分表、未归类给出。不分页。
+  - `GET /api/admin/projects/{station_id}/areas`：项目区域 `{station_id, items: [{id, parent_id, name, kind}]}`，平铺，前端按 `parent_id` 拼树。不分页。
+- `GET /api/admin/me` 的 `features` 多一项 `energy_config`（没有响应模型，`openapi.json` 不变）。
+- 看板的「总进线表」改读 `energy_meter.is_total`（实时总功率、历史 / 近期曲线的「全站总功率」、冷站今日电量、「总表已移出」说明、移回电表时的总表冲突 `meter_conflict`），不再读 `device.rated.role = main`；迁移 99zl 把原来的 `role = main` 电表回填成总表，接口返回与上线前相同。无破坏性变更。
+
 ## 2026-12-08 · P1-02：日报时间线的告警行带起止时间和对象
 
 - `GET /api/sites/{site}/ai/daily`（没有响应模型，`openapi.json` 不变；只加字段，不删不改）：`report.timeline[]` 里 `kind = "alarm"` 的行，

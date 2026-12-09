@@ -20,7 +20,7 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 6,
-    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 26,
+    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 29,
     "型号库": 22, "设备库": 10, "告警管理": 11, "操作日志": 2, "平台设置": 3,
 }
 
@@ -125,7 +125,8 @@ def missing_items(op: dict, spec: dict) -> list[str]:
 # 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
 # 字典类接口（不分页，§3.7），以及只属于单个对象、一次取全的集合（如一个项目上的指派候选人），登记在这里。P2 起各段改造的接口按此执行。
 PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list", "station_types_list",   # 字典类（规范 §3.7）：不分页
-                               "admin_alarm_assignees"})   # 指派候选人：一个项目上的账号，不分页一次取全；数量没有硬上限（每项目 50 条配额只管直接挂在项目上的授权，整租户 / 组织节点 / 代理商 / 平台的授权不受它限制）
+                               "admin_alarm_assignees",
+                               "energy_categories_list", "project_energy_meters", "project_areas"})   # 用电分类：字典；一个项目的电表 / 区域一次取全（批量配置要整表）   # 指派候选人：一个项目上的账号，不分页一次取全；数量没有硬上限（每项目 50 条配额只管直接挂在项目上的授权，整租户 / 组织节点 / 代理商 / 平台的授权不受它限制）
 
 
 def pagination_missing(op: dict, spec: dict) -> bool:
@@ -155,7 +156,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 134)   # 第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源；二期第 16 段 +9：告警管理；第 17 段 +2：告警计数、指派候选人；P1-01 前置 +1：设备移回项目
+        self.assertEqual(len(ops), 137)   # P1-13a +3：用电大类字典、项目用电配置、项目区域；第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源；二期第 16 段 +9：告警管理；第 17 段 +2：告警计数、指派候选人；P1-01 前置 +1：设备移回项目
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")

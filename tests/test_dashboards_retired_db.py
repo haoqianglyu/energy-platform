@@ -20,6 +20,15 @@ AI0, AI1, C1, C2, M1, M2, MAIN = (f"tst-dr-{x}" for x in ("ai0", "ai1", "c1", "c
 DEVICES = [(AI0, "ai_module", {}), (AI1, "ai_module", {}), (C1, "compressor", {"rated_kw": 11}), (C2, "compressor", {"rated_kw": 11}),
            (M1, "meter", {}), (M2, "meter", {}), (MAIN, "meter", {"role": "main"})]
 POINTS = [(AI0, "p_tank"), (AI1, "p_tank"), (M1, "p_total"), (M2, "p_total"), (MAIN, "p_total")]
+
+
+def set_total(c, device_id, on: bool):
+    """把一块表设成 / 取消总表。P1-13a 起各处读 energy_meter.is_total；rated.role 一并改，数据形状同迁移回填后的冷站种子。"""
+    c.execute("UPDATE device SET rated = %s::jsonb WHERE id = %s", ('{"role": "main"}' if on else "{}", device_id))
+    c.execute("INSERT INTO energy_meter (device_id, station_id, is_total) SELECT id, station_id, %s FROM device WHERE id = %s "
+              "ON CONFLICT (device_id) DO UPDATE SET is_total = EXCLUDED.is_total", (on, device_id))
+
+
 GW = "tst-dr-gw"                 # 只在网关设备数那条用例里建，用完就删（站里多一台没上报过的网关会让实时页把测点判成断线）
 OLD_C2 = "old-c2"                # 手写孪生布局里 C2 那个节点的 id（故意和设备 code 不同，看名字退回成节点 id）
 
@@ -48,6 +57,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             cls.dev[code] = cls.c.execute(
                 "INSERT INTO device (tenant_id, station_id, code, name, kind, rated) VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                 (cls.tenant, cls.sid, code, "测试 " + code, kind, Jsonb(rated))).fetchone()[0]
+        set_total(cls.c, cls.dev[MAIN], True)
         for meter, comp in ((M1, C1), (M2, C2)):
             cls.c.execute("UPDATE device SET measures_device_id = %s WHERE id = %s", (cls.dev[comp], cls.dev[meter]))
         for code, key in POINTS:
@@ -197,8 +207,8 @@ class DashboardsRetiredDbTest(unittest.TestCase):
     def test_two_main_meters_removed_only_when_both_are(self):
         """钉 _main_meter_removed 里的「AND NOT bool_or(d.status <> 'retired')」：两块总表只移出一块不算「总表已移出」，
         总功率仍然只用剩下那块总表，各处不带说明；两块都移出才算，改按分表合计。删掉那半句，「移出一块」这步就红。"""
-        self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[M1],))
-        self.addCleanup(self.c.execute, "UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[M1],))
+        set_total(self.c, self.dev[M1], True)
+        self.addCleanup(set_total, self.c, self.dev[M1], False)
         note = self.api.MAIN_REMOVED_NOTE
         self.addCleanup(self.c.execute, "DELETE FROM telemetry WHERE point_id = %s", (self.pt[MAIN],))   # 别的用例默认 MAIN 从没上过数
         rows, is_main, removed = self.power()
@@ -231,7 +241,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         proc = self.api._realtime(self.st)["process"]
         self.assertEqual((proc["total_kw"], proc["total_partial"], proc["total_note"]), (10.0, None, note))
         # 对照：MAIN 不是总表（本站本来就没有总表），同样只留 M1 在用
-        self.c.execute("UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[MAIN],))
+        set_total(self.c, self.dev[MAIN], False)
         try:
             self.assertEqual(self.power(), ([self.pt[M1]], False, False))
             self.assertEqual((self.picker()[1], self.caveat()), (None, None))            # 没有「全站」虚拟点
@@ -239,7 +249,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             self.assertEqual((proc["total_kw"], proc["total_note"]), (10.0, None))
             self.assertEqual(self.api._resolve_point(self.c, self.st, "site:p_total")["device_name"], "全站（各电表之和）")
         finally:
-            self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[MAIN],))
+            set_total(self.c, self.dev[MAIN], True)
 
     def test_main_removed_and_one_sub_meter_silent_gives_both_hints(self):
         """钉 _realtime 的 total_partial 和 total_note 互不排斥（第 1 轮评审）：总表移出、两块分表只有一块有新数据，
@@ -293,7 +303,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
 
     def test_no_main_meter_station_has_no_note(self):
         """本来就没有总表的站（空压站）：分表之和是正常口径，不能带「总表已移出」的说明。"""
-        self.c.execute("UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[MAIN],))
+        set_total(self.c, self.dev[MAIN], False)
         try:
             self.assertEqual(self.power(), ([self.pt[M1], self.pt[M2], self.pt[MAIN]], False, False))
             self.assertEqual(self.picker()[1], "3 块电表之和")
@@ -302,7 +312,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             self.assertEqual(self.picker()[1], "2 块电表之和")
             self.assertIsNone(self.caveat())
         finally:
-            self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[MAIN],))
+            set_total(self.c, self.dev[MAIN], True)
 
     def test_overview_and_twin_exclude_retired(self):
         self.retire(C2)                 # 机器移出：不在机组清单、不在设备清单、孪生自动布局不给它节点；它的电表还在
@@ -442,8 +452,8 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             self.restore()
             # 两块在用的总表（配置上不该有，万一有）：固定取设备 id 最小的那块，不看库里行的物理顺序
             e_m1 = energy_point(M1)
-            self.c.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (self.dev[M1],))
-            self.addCleanup(self.c.execute, "UPDATE device SET rated = '{}' WHERE id = %s", (self.dev[M1],))
+            set_total(self.c, self.dev[M1], True)
+            self.addCleanup(set_total, self.c, self.dev[M1], False)
             self.assertEqual(today(), (12.3, [[(e_m1, 600.0)]]))
             self.retire(M1)
             self.assertEqual(today(), (12.3, [[(e_main, 600.0)]]))   # 小 id 的那块移出：换成在用的那块
