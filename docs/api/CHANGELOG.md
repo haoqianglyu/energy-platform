@@ -3,6 +3,17 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-11：许可记产品模块（能源管理 / 设备运维）、按模块拦接口（默认关）
+
+- 迁移 `99zk-license-products.sql`：`station_license` 加 `products`（`text[]`，非空，缺省 `{energy,ops}`，只许 `energy` / `ops`、非空）；现有许可全部两个都开。新视图 `station_license_products`（每站当前生效许可的模块，没有许可行为 NULL）。库函数 `sign_project` 加 7 参数版（多 `p_products`），6 参数版保留（旧调用 = 两个都开）。
+- 许可对象（`license`，出现在 `/api/stations`、`/api/admin/projects`、`/api/admin/projects/{id}`、`/api/admin/licenses`、`/api/admin/projects/{id}/license`）多一个字段 `products`：当前许可行的模块（`["energy","ops"]` 的子集，按这个顺序）；没有许可行时为 `null`。客户侧也有（菜单要用）；客户侧仍然没有 `kind` / `note` / `license_id` / `history` / `contract_no`。`/license` 的 `history[]` 每行多 `products`。
+- `GET /api/stations`：每个站（`stations[]` 和 `tree` 里的站节点）多 `products` = 项目开通的模块，菜单按它分组。没有许可行（跟进阶段未开通等）或许可查询失败时按两个都开，和拦截同一口径。顶层多 `product_enforced`（开关 `PRODUCT_ENFORCE`）和 `product_pages`（页面 → 所需模块：`realtime` / `report` → `ops`，`energy_analysis` → `energy`；唯一来源 `newco/products.py`）。
+- `POST /api/admin/projects/{id}/sign`：请求体可带 `products`（至少一个，重复的去掉）；不带 = 两个都开。响应 `StageOut` 多 `products`。`project.sign`、`license.create` 操作日志 detail 多 `products`。
+- `POST /api/admin/projects/{id}/license/renew`、`/license/end-date`：请求体可带 `products`；不带 = 沿用当前那一行许可的模块（没有许可行时两个都开）。操作日志 detail 多 `products`、`from_products`。
+- 新接口 `POST /api/admin/projects/{id}/license/products`「改开通的产品模块（加购 / 减购）」（只给平台管理员，同续费）：请求体 `{products, note?, confirm: 站码}`；追加一行，类型和起止日期沿用当前许可（对齐到期日）；跟进阶段 409 `state_changed`；没有许可行、模块和当前相同 400；操作日志 `license.set_products`「改开通模块」（客户可见类，不写备注）。响应同 `GET /license`（新增响应模型 `LicenseOut`）。
+- 拦截（新开关 `PRODUCT_ENFORCE`，缺省 0 = 不拦）：开时，项目没开通设备运维（`ops`）→ `GET /api/realtime`、`/api/stations/{id}/twin/layout`、`/twin/live`、`/api/sites/{site}/ai/*`（latest / patrols / reports / daily / feedback）返回 403，新错误码 `product_not_enabled`，detail「该项目未开通设备运维模块」。检查在鉴权 / 可见范围之后、年费许可 402 之前。总览、告警、历史曲线、`/api/runs`、测点 / 实时数据和管理平台接口不拦；没有许可行的项目不拦（阶段、许可另有各自的闸）。用能分析（`energy`）还没有接口，归属先登记。
+- 新错误码 `product_not_enabled`（403）。无破坏性变更（都是加字段 / 加可选参数）。
+
 ## 2026-12-09 · P1-07：项目阶段（跟进 → 已签合同 → 已交付）、许可状态「未开通」
 
 - 迁移 `99zj-project-stage.sql`：`station` 加 `stage`（`lead` / `signed` / `delivered`，非空，缺省 `delivered`）、`contract_no`、`signed_on`、`delivered_on`、`stage_since`；现有的站全部是 `delivered`。库函数 `approve_project_lead`、`sign_project`、`mark_project_delivered`。

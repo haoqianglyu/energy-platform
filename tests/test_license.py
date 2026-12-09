@@ -12,7 +12,7 @@ D = date(2026, 3, 15)
 
 
 def paid(end, start=date(2025, 1, 1)):
-    return {"kind": "paid", "starts_on": start, "ends_on": end, "note": "合同 A-1", "license_id": 9}
+    return {"kind": "paid", "starts_on": start, "ends_on": end, "note": "合同 A-1", "license_id": 9, "products": ["ops"]}
 
 
 class StateTest(unittest.TestCase):
@@ -51,7 +51,9 @@ class StateTest(unittest.TestCase):
 
     def test_info_customer_fields(self):
         cust = L.info(D, paid(D + timedelta(days=10)), customer=True)
-        self.assertEqual(set(cust), {"state", "starts_on", "ends_on", "days_left", "reminder", "blocked"})
+        self.assertEqual(set(cust), {"state", "starts_on", "ends_on", "days_left", "reminder", "blocked", "products"})
+        self.assertEqual(cust["products"], ["ops"])                           # 产品模块客户侧也给（P1-11，菜单要用）
+        self.assertIsNone(L.info(D, None, customer=True)["products"])         # 没有许可行 = null
         self.assertEqual((cust["state"], cust["days_left"], cust["ends_on"]), ("expiring", 10, "2026-03-25"))
         full = L.info(D, paid(D + timedelta(days=10)), customer=False)
         self.assertEqual((full["kind"], full["note"]), ("paid", "合同 A-1"))
@@ -74,7 +76,7 @@ class FakeConn:
 
 
 def view_row(sid, kind, end, start=date(2025, 1, 1)):
-    return (sid, 1, kind, start, end, None, None, None)
+    return (sid, 1, kind, start, end, None, None, None, ["energy", "ops"])
 
 
 class GateTest(unittest.TestCase):
@@ -92,7 +94,7 @@ class GateTest(unittest.TestCase):
                 L.check(FakeConn([view_row(1, "paid", old)]), 1)
             self.assertEqual(e.exception.status_code, 402)
             self.assertEqual(e.exception.detail["code"], "license_suspended")
-            none = [(1, None, None, None, None, None, None, None)]
+            none = [(1, None, None, None, None, None, None, None, None)]
             with self.assertRaises(HTTPException):
                 L.check(FakeConn(none, leads=[]), 1)                         # 无许可行、不在跟进阶段 = 已停用，照旧拦
             L.check(FakeConn(none, leads=[(1,)]), 1)                         # 无许可行、跟进阶段 = 未开通，不拦（P1-07）

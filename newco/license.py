@@ -10,6 +10,7 @@
                已签合同 / 已交付（含上线前的站）没有许可行仍算 suspended（产品决策：不放松原有的闸）
 停服务（BLOCKED）：suspended、archive_due —— 只停 AI 接口、日报 / 报告接口、AI 巡检；实时 / 历史 / 告警 / 入库不拦。
 总开关 LICENSE_ENFORCE（默认 0 = 只在接口里带出状态，不拦）。每次请求都读库，续费（追加一行）后下一次请求立即恢复。
+产品模块（P1-11）：当前许可行的 products（视图 station_license_products）随许可一起读出、带进接口；没有许可行时为 None。见 newco/products.py。
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ STATES = ("active", "expiring", "grace", "suspended", "archive_due", "not_activa
 BLOCKED = frozenset({"suspended", "archive_due"})
 REMIND_DAYS, URGENT_DAYS, GRACE_DAYS, ARCHIVE_MONTHS = 30, 7, 15, 6
 ERROR_CODE = "license_suspended"
-VIEW_COLS = "station_id, license_id, kind, starts_on, ends_on, note, created_by, created_at"
+VIEW_COLS = "v.station_id, v.license_id, v.kind, v.starts_on, v.ends_on, v.note, v.created_by, v.created_at, p.products"
 
 
 def today() -> date:
@@ -73,12 +74,14 @@ def reminder(on: date, lic: dict | None) -> str | None:
 
 
 def info(on: date, lic: dict | None, customer: bool, lead: bool = False) -> dict:
-    """接口里带出的许可：客户侧只有状态、起止日期、剩余天数（§1.3 细则 4，不出类型 / 备注）。lead 同 state()。"""
+    """接口里带出的许可：客户侧只有状态、起止日期、剩余天数、开通的产品模块（§1.3 细则 4，不出类型 / 备注）。lead 同 state()。
+    products = 这条许可包含的模块（P1-11）；没有许可行时为 None（拦截按不拦，见 newco/products.py）。"""
     st = state(on, lic, lead)
     end = lic.get("ends_on") if lic else None
     d = {"state": st, "starts_on": lic["starts_on"].isoformat() if lic else None,
          "ends_on": end.isoformat() if end else None, "days_left": (end - on).days if end else None,
-         "reminder": reminder(on, lic), "blocked": st in BLOCKED and enforce()}
+         "reminder": reminder(on, lic), "blocked": st in BLOCKED and enforce(),
+         "products": list(lic["products"]) if lic and lic.get("products") is not None else None}
     if not customer:
         d.update(kind=lic["kind"] if lic else None, note=lic.get("note") if lic else None,
                  license_id=lic.get("license_id") if lic else None)
@@ -87,12 +90,13 @@ def info(on: date, lic: dict | None, customer: bool, lead: bool = False) -> dict
 
 def _row(r) -> dict:
     return {"license_id": r[1], "kind": r[2], "starts_on": r[3], "ends_on": r[4], "note": r[5], "created_by": r[6],
-            "created_at": r[7]}
+            "created_at": r[7], "products": r[8]}
 
 
 def load(c, station_ids) -> dict[int, dict | None]:
-    """站 id → 最新许可（无许可行 = None）。"""
-    rows = c.execute(f"SELECT {VIEW_COLS} FROM station_license_state WHERE station_id = ANY(%s)",
+    """站 id → 最新许可（无许可行 = None），带这一行的 products。"""
+    rows = c.execute(f"SELECT {VIEW_COLS} FROM station_license_state v "
+                     "LEFT JOIN station_license_products p ON p.station_id = v.station_id WHERE v.station_id = ANY(%s)",
                      (list(station_ids),)).fetchall()
     out: dict[int, dict | None] = {sid: None for sid in station_ids}
     for r in rows:

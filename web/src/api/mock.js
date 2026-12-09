@@ -252,7 +252,8 @@ export { hhmm }
 // 用 simulated 标记）。各站都返回同一份模拟数据。localStorage['newco.mock.many'] = '1' 时多给 8 个站，用来看 > 8 站的搜索 / 最近。
 export function mockStations() {
   const T = 'AI 节能示范项目'
-  const st = (id, code, name, status, online, simulated) => ({ type: 'station', id, code, name, status, online, simulated })
+  // products：项目开通的产品模块（P1-11，同后端：没有许可行也按两个都开）
+  const st = (id, code, name, status, online, simulated, products = ['energy', 'ops']) => ({ type: 'station', id, code, name, status, online, simulated, products })
   const ou = (id, name, sts) => ({ type: 'org_unit', id, name, kind: 'factory', simulated: sts.every((x) => x.simulated), children: sts })
   const groups = [
     ou(4, '无锡实验室', [st(2, 'st-lab-01', '实验台空压站', 'active', true, true)]),
@@ -275,12 +276,13 @@ export function mockStations() {
   const walk = (n, path) => {
     const here = n.type === 'tenant' ? [n.name] : [...path, n.name]
     for (const c of n.children || []) {
-      if (c.type === 'station') stations.push({ id: c.id, code: c.code, name: c.name, status: c.status, online: c.online, simulated: c.simulated, path: [...here, c.name], roles: ['platform_admin'] })
+      if (c.type === 'station') stations.push({ id: c.id, code: c.code, name: c.name, status: c.status, online: c.online, simulated: c.simulated, products: c.products, path: [...here, c.name], roles: ['platform_admin'] })
       else walk(c, here)
     }
   }
   walk(tree[0], [])
-  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations }
+  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: false,
+    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' } }   // 同后端 newco/products.py PAGE_PRODUCT
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
@@ -637,12 +639,14 @@ const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 
 const todayL = () => ymdOf(new Date())
 const shiftL = (n, from) => { const d = from ? new Date(`${from}T00:00:00`) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return ymdOf(d) }
 const daysTo = (s) => Math.round((new Date(`${s}T00:00:00`) - new Date(`${todayL()}T00:00:00`)) / 864e5)
-const LR = (id, sid, kind, starts, ends, note, by, at) => ({ id, station_id: sid, kind, starts_on: starts, ends_on: ends, note, created_by: by, created_at: at || `${starts}T09:00:00+08:00` })
+const LR = (id, sid, kind, starts, ends, note, by, at, products = ['energy', 'ops']) => ({ id, station_id: sid, kind, starts_on: starts, ends_on: ends, note, created_by: by, created_at: at || `${starts}T09:00:00+08:00`, products })
+const PRODUCTS = ['energy', 'ops']
+const normProducts = (v) => (Array.isArray(v) && v.length && v.every((x) => PRODUCTS.includes(x)) ? PRODUCTS.filter((x) => v.includes(x)) : null)
 const licDb = { next: 20, rows: [
   LR(1, 11, 'internal', '2026-06-01', null, '迁移时补的内部许可', null), LR(2, 12, 'internal', '2026-06-01', null, null, null),
   LR(3, 11, 'paid', shiftL(-360), shiftL(5), '实验台空压站转外部试点，首年', '刻度云平台运维'),
   LR(4, 21, 'paid', shiftL(-160), shiftL(205), '合同 KD-2026-021', '刻度云平台运维'),
-  LR(5, 22, 'paid', shiftL(-343), shiftL(22), null, '刻度云平台运维'),
+  LR(5, 22, 'paid', shiftL(-343), shiftL(22), null, '刻度云平台运维', undefined, ['ops']),   // 只买了设备运维（P1-11）
   LR(6, 31, 'internal', '2026-06-01', null, null, null),
   LR(7, 41, 'paid', shiftL(-371), shiftL(-6), '客户在走付款流程', '刻度云平台运维'),
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
@@ -660,7 +664,8 @@ function licState(l, stage) {
 }
 function licInfo(sid, customer) {
   const l = curLic(sid), st = licState(l, projDb.stations.find((x) => x.id === sid)?.stage), d = l?.ends_on ? daysTo(l.ends_on) : null
-  const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false }
+  const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false,
+    products: l ? [...(l.products || PRODUCTS)] : null }   // 产品模块客户侧也给；没有许可行 = null（同后端 license.info）；行上没写 = 列缺省两个都开
   if (!customer) Object.assign(o, { kind: l?.kind || null, note: l?.note || null, license_id: l?.id || null })
   return o
 }
@@ -675,7 +680,7 @@ function licensesApi(method, p, body, me, seesSt) {
     const sorted = mSort(rows, MQ, { ends_on: (x) => x.ends_on || '9999' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
     return { status: 200, json: { ...mPage(sorted.map(({ id, ...x }) => x), { facet }), enforced: false, today: todayL() } }
   }
-  const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date)?$/)
+  const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date|\/products)?$/)
   const s = m && projDb.stations.find((x) => x.id === +m[1])
   if (!s) return err(cap.scope === 'platform' ? 404 : 403, 'project not found')
   if (!seesSt(s)) return err(403, 'not your project')
@@ -686,12 +691,23 @@ function licensesApi(method, p, body, me, seesSt) {
     if (cap.access !== 'rw' || cap.scope !== 'platform') return err(403, 'platform admin only')
     if (s.stage === 'lead') return err(409, '项目还在跟进阶段，请先标记已签合同', 'state_changed')
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
-    const cur = curLic(s.id), starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
+    const cur = curLic(s.id), from = licState(cur, s.stage)
+    const prods = body.products == null ? null : normProducts(body.products)
+    if (body.products != null && !prods) return err(422, 'products: 只能是 energy、ops 中的一个或多个')
+    const curProds = cur?.products || PRODUCTS
+    if (m[2] === '/products') {   // 加购 / 减购：追加一行，类型和起止日期对齐当前许可（P1-11）
+      if (!prods) return err(422, 'products: 必填')
+      if (!cur) return err(400, '当前没有许可，请先续费')
+      if (prods.join() === curProds.join()) return err(400, 'products: 和当前开通的模块相同')
+      licDb.rows.push(LR(++licDb.next, s.id, cur.kind, cur.starts_on, cur.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString(), prods))
+      adminAudit('license.set_products', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: cur.starts_on, ends_on: cur.ends_on, products: prods, from_products: [...curProds] }, me)
+      return { status: 200, json: detail() }
+    }
+    const starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
     if (!starts) return err(400, '当前没有付费许可，请用续费')
     if (!body.ends_on || body.ends_on < starts) return err(400, 'ends_on: 到期日不能早于起始日')
-    const from = licState(cur, s.stage)
-    licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString()))
-    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage) }, me)
+    licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString(), prods || [...curProds]))   // 不带模块 = 沿用当前那一行
+    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage), products: prods || [...curProds], from_products: cur ? [...curProds] : null }, me)
     return { status: 200, json: detail() }
   }
   return err(404, 'Not Found')
@@ -917,7 +933,7 @@ function ledgerApi(method, p, q, me, seesSt) {
 const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
   'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
   'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备',
-  'license.renew': '续费', 'license.set_end': '改到期日', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
+  'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
 const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']
