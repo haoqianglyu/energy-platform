@@ -3,6 +3,20 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-13b：用电分类写接口
+
+- 新接口（分组「设备与网关」；和只读接口同一个开关 `ENERGY_CONFIG`，关时整组 404）。项目里的写：能力 `devices` 写，平台管理员任意项目、代理商管理员本代理商名下项目（别家的 404），客户侧 403。字典的写：只给平台管理员（代理商 403）。
+  - `PATCH /api/admin/projects/{station_id}/energy-meters/{device_id}`：改一块电表的用电配置，请求体 `{is_total?, category_code?, subitem_id?, area_id?, measures_device_id?, max_kw?, parent_meter_id?}`，只改给了的字段。`is_total = true` 时大类、细分强制清空；改大类没给细分时细分清空；取消配置 = `is_total: false` / `category_code: null`（配置行保留，不删）。`parent_meter_id` 给非空值 → 400 `bad_request`（两级电表不做）。返回同 `EnergyMeterOut`。
+  - `PATCH /api/admin/projects/{station_id}/energy-meters`：批量 `{items: [{device_id, ...同上}]}`（1–500 块），一个事务，任何一块不通过整批不生效，`detail` 开头写明「电表 位号：」。返回项目全部电表（同读接口）。
+  - `POST /api/admin/projects/{station_id}/areas`、`PATCH …/areas/{area_id}`、`DELETE …/areas/{area_id}`：区域增删改。上级必须是本项目的、不能成环（422 `energy_invalid`）；有下级区域或有设备（含已移出的）挂着的不能删（409 `in_use`）。
+  - `GET / POST /api/admin/projects/{station_id}/energy-subitems`、`PATCH / DELETE …/energy-subitems/{subitem_id}`：项目自建细分（`EnergySubitemDetail`：`{id, category_code, station_id, name, std_code}`）。同一大类下和平台预置或本项目已有的重名 → 409 `already_exists`；被电表用着的不能删（409 `in_use`）；平台预置细分在这个路径下 404。
+  - `PATCH /api/admin/energy-categories/{code}`：改大类 `{name?, std_code?, sort?, status?}`；`POST /api/admin/energy-categories/{code}/subitems`、`PATCH /api/admin/energy-subitems/{subitem_id}`：平台预置细分增改。没有删除接口：大类停用用 `status = disabled`，平台预置细分只改不删。
+- 校验：大类必须启用（已停用的大类保留在已配置的电表上，但不能再新选）；细分是平台预置或本项目自建、且属于所填大类；区域、计量对象必须是本项目的，计量对象不能是电表；只给电表（`kind = meter`）。都是 422 `energy_invalid`。本项目已有在用的总表时再设一块 → 409 `meter_conflict`（多路进线相加由后续的用能分析支持）；计量对象已有另一块在用的电表 → 409 `meter_conflict`。
+- `EnergyMeterOut` 加 `category_name`、`category_status`（大类停用后已配置的电表照样给出名称，`category_status = disabled` 供界面标「已停用」）、`subitem_name`。只加字段。
+- 新错误码：`energy_invalid`（422）、`in_use`（409）；`meter_conflict` 的含义扩到设总表、改计量对象。
+- 审计：`energy_meter.update`（`detail = {code, before, after, batch?}`，没有变化不记）、`energy_area.create / update / delete`、`energy_subitem.create / update / delete`、`energy_category.update`（改的都带 `before` / `after`）。内部类，不进客户可见的操作日志（同 `device_config.*`）。
+- 迁移 99zm：`newco_api` 的写权限（按列；`energy_meter` 不含 `parent_meter_id`、不给 DELETE；`device` 只加 `area_id`、`measures_device_id`）。无破坏性变更。
+
 ## 2026-12-09 · P1-13a：用电分类只读接口、总表口径改读用电配置
 
 - 新接口（分组「设备与网关」；权限同项目设备配置的读：能力 `devices` 读，只给平台管理员和代理商管理员，代理商限本代理商名下项目、看不到的项目 404，客户侧 403；`ENERGY_CONFIG` 关时整组 404，缺省关）：

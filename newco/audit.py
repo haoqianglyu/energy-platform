@@ -66,6 +66,9 @@ ACTION_LABELS = {
     "model.brand_create": "新建品牌", "model.brand_update": "修改品牌", "model.brand_delete": "删除品牌",
     "model.create": "新建型号", "model.update": "修改型号", "model.profile_create": "导入点表草稿",
     "model.profile_publish": "发布点表版本", "model.profile_retire": "停用点表版本",
+    "energy_meter.update": "修改用电配置", "energy_area.create": "新建区域", "energy_area.update": "修改区域", "energy_area.delete": "删除区域",
+    "energy_subitem.create": "新建用电细分", "energy_subitem.update": "修改用电细分", "energy_subitem.delete": "删除用电细分",
+    "energy_category.update": "修改用电大类",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",
