@@ -92,7 +92,7 @@ def _calls_stage_check(fn: ast.FunctionDef) -> bool:
 
 
 class WiringTest(unittest.TestCase):
-    """静态清单：规划列出的写接口都接了 stage.check；读接口、移出、移回、报废没接。删掉任何一处接入这里就红（库里的行为见 _db 测试）。"""
+    """静态清单：规划列出的写接口（含移回、启用网关、切换配置来源）都接了 stage.check；读接口、移出、报废没接（停用网关和启用共用 _set_status，只拦 enable）。删掉任何一处接入这里就红（库里的行为见 _db 测试）。"""
     # _set_status 里只在 action == "enable" 时拦（停用不拦），DB 测试分别验
     GATED = {"api_admin_gateways.py": {"gateway_register", "gateway_credentials", "_set_status", "gateway_config_source"},
              "api_admin_devcfg.py": {"bus_create", "bus_patch", "bus_delete", "config_device_assign", "config_device_patch",
