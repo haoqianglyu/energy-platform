@@ -1,7 +1,7 @@
 <script setup>
 // 型号库（二期第 2 段，计划 §2.1 / §6.1）：型号 / 品牌 / 类别三个页签。接口 /api/admin/models*（newco/api_admin_models.py）。
 // 写入口只对 can('models','rw')（平台管理员）显示；代理商管理员只读，后端也只给启用的型号和已发布版本。
-// 3D 图元模板（/api/admin/model-library）不在这里，看板「3D 图元库」页还在用。
+// 3D 图元模板清单（/api/admin/model-library）不在这里，看板「3D 图元库」页还在用；新建型号的模板下拉用 /api/admin/models/twin-templates。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -22,7 +22,7 @@ import { api, errText } from '../api.js'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOptions } from '../models.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
@@ -84,6 +84,10 @@ const resetFilter = () => Object.assign(list.filters, { q: '', category: [], bra
 // ---------- 新建型号：类别 → 品牌级联 ----------
 const md = reactive({ open: false, busy: false, err: '', f: {} })
 const openModel = () => Object.assign(md, { open: true, busy: false, err: '', f: { category_code: '', brand_id: null, model_no: '', name: '', verify: 'manual', twin_template: '', note: '' } })
+// 3D 图元模板下拉：打开弹窗时取一次清单（只给名字 / 中文名 / 类型）
+const twins = ref(null)
+const twinOpts = computed(() => twinOptions(twins.value))
+watch(() => md.open, async (o) => { if (o && !twins.value) twins.value = await api.twinTemplates().catch(() => null) })
 const catOpts = computed(() => (cats.value || []).filter((c) => c.status === 'active').map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组', hint: c.code })))
 // 品牌：本类别下已有型号的排前面一组，其余品牌在下面一组
 const mdBrandN = ref({})
@@ -103,7 +107,7 @@ watch(() => md.f.category_code, () => { if (md.f.brand_id != null && !brandOpts.
 async function saveModel() {
   md.busy = true; md.err = ''
   try {
-    const f = md.f, x = await api.createModel({ ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template.trim() || null, note: f.note.trim() })
+    const f = md.f, x = await api.createModel({ ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim() })
     md.open = false; toast.success(`已新建型号 ${x.model_no}（草稿）`); router.push(`/models/${x.id}`)
   } catch (e) { md.err = errText(e) } finally { md.busy = false }
 }
@@ -353,7 +357,7 @@ const field = 'flex flex-col gap-1.5'
             <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in VERIFY" :key="v" type="button" role="radio" :aria-checked="md.f.verify === v" :class="segBtn(md.f.verify === v)" @click="md.f.verify = v">{{ t }}</button></div>
             <p class="text-xs text-muted-foreground">没有真机时如实选「按手册」。</p>
           </div>
-          <div :class="field"><label :class="label" for="md-twin">3D 图元模板 <span class="font-normal text-muted-foreground">（可空）</span></label><Input id="md-twin" v-model="md.f.twin_template" maxlength="60" placeholder="templates.yaml 里的名字" class="font-mono" /></div>
+          <div :class="field" class="sm:col-span-2" data-testid="md-twin-field"><label :class="label" for="md-twin">3D 图元模板 <span class="font-normal text-muted-foreground">（可空）</span></label><Combobox id="md-twin" v-model="md.f.twin_template" :options="twinOpts" :group-in-trigger="false" placeholder="不关联" clear-text="不关联" search-placeholder="搜索模板名或中文名…" data-testid="md-twin" class="max-md:h-10 max-md:text-base" content-class="max-md:[&_input]:text-base max-md:[&_[role=option]]:min-h-10" /></div>
           <div :class="field"><label :class="label" for="md-note">备注</label><Input id="md-note" v-model="md.f.note" maxlength="500" /></div>
         </div>
         <p v-if="md.err" class="text-sm text-destructive" role="alert">{{ md.err }}</p>

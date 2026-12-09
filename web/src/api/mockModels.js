@@ -10,6 +10,13 @@ const CATS = [['compressor', '空压机', '空压站', 'asset', 'compressor'], [
   ['flow_meter', '流量计', '传感器', 'acq', 'sensor'], ['power_meter', '电表', '电气', 'acq', 'meter'], ['ai_module', '采集模块', '电气', 'acq', 'ai_module'], ['smart_plug', '智能插座', '电气', 'acq', 'other'],
   ['power_supply', '电源', '电气', 'asset', 'other'], ['vfd', '变频器', '电气', 'acq', 'other'], ['chiller', '冷机', '冷站', 'asset', 'other'], ['pump', '水泵', '冷站', 'asset', 'other'],
   ['cooling_tower', '冷却塔', '冷站', 'asset', 'other'], ['lora_node', 'LoRa 采集节点', '网关', 'acq', 'other'], ['lora_gateway', 'LoRa 网关', '网关', 'gateway', 'other'], ['edge_gateway', '边缘网关', '网关', 'gateway', 'other']]
+// 3D 图元模板清单（config/twin/templates.yaml 的子集，同顺序）。种子里 10 号的 'vfd'、12 号的 'compressor' 故意不在清单里：演示上线前录入的清单外旧值
+const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一体机，自带储气罐）'], ['tank.integrated', 'tank', '储气罐（机组自带）'],
+  ['panel.distribution', 'panel', '配电箱（含导轨电表）'], ['module.ai8', 'module', '8 路模拟量采集模块'], ['th_sensor.din', 'sensor', '导轨温湿度 + 大气压变送器（RS485）'],
+  ['lora_node.rs485', 'module', 'LoRaWAN 数传终端（RS485 → LoRa）'], ['th_sensor.lora', 'sensor', 'LoRaWAN 无线温湿度'], ['gateway.sbc', 'gateway', '采集网关（单板计算机）'],
+  ['plug.smart', 'plug', '智能插座（只读）'], ['elec.meter', 'part', '导轨电表'], ['chiller.screw', 'chiller', '螺杆冷水机组（水冷）'], ['pump.vsd', 'pump', '端吸离心泵（变频）'],
+  ['flowmeter.emf', 'sensor', '电磁流量计'], ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）']].map(([name, type, label]) => ({ name, label, type }))
+const twinBad = (v) => (v && !TWIN.some((t) => t.name === v) ? err(400, `3D 图元模板 ${v} 不在模板清单里，请从下拉中选择`) : null)
 const db = {
   categories: CATS.map(([code, name, group_name, role, legacy_kind], i) => ({ code, name, group_name, role, legacy_kind, sort: (i + 1) * 10, status: 'active' })),
   brands: [[1, 'chint', '正泰', ['CHINT', 'CHNT']], [2, 'waveshare', '微雪', ['Waveshare']], [3, 'rika', '建大仁科', ['RIKA', '仁科']], [4, 'milesight', '星纵物联', ['Milesight', '星纵']],
@@ -35,37 +42,37 @@ const RIKA3 = { polls: [{ fc: 3, start: 0, count: 3, interval_s: 10 }], points: 
 const LORA = (pts, s) => ({ transport: 'lorawan', decoder: s, points: pts })
 // [品牌, 类别, model_no, name, status, verify, twin, note, [[variant code, name, source_template, [[status, content, note, errorsExpected?]...]]]]
 const SEED = [
-  [2, 'ai_module', 'Modbus RTU Analog Input 8CH', '8 路模拟量采集模块（4–20 mA）', 'active', 'capture', 'ai_module', '同一块硬件按接的变送器分三种点表用法。', [
+  [2, 'ai_module', 'Modbus RTU Analog Input 8CH', '8 路模拟量采集模块（4–20 mA）', 'active', 'capture', 'module.ai8', '同一块硬件按接的变送器分三种点表用法。', [
     ['pressure_1m6', '压力 0–1.6 MPa', 'ai8ch_pressure', [['published', AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] })])]]],
     ['bench_pressure_2ch', '实验台压力双通道', 'waveshare_ai8ch', [['published', { ...AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]) }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]) })], 1),
       alarms: [{ code: 'tank_low', type: 'threshold', key: 'p_tank', op: '<', threshold: 0.55, clear: 0.6, min_duration_s: 30, clear_after_s: 60, severity: 'major', bounds: [0.4, 0.7] }] }]]],
     ['chw_temp_dp', '冷站温度 / 压差', 'ai8ch_chw_temps', [['published', AI8([['chw_supply_c', '分水器'], ['chw_return_c', '集水器'], ['cw_supply_c', '冷却水供水母管'], ['cw_return_c', '冷却水回水母管'], ['tower1_out_c', 'CT-1 出水'], ['tower2_out_c', 'CT-2 出水']]
       .map(([k, n], i) => P(k, i, 'uint16', '°C', { note: n, convert: ma([0, 50]) })).concat([P('dp_kpa', 6, 'uint16', 'kPa', { note: '最不利环路', convert: ma([0, 250]) })]), 5)]]]]],
-  [1, 'power_meter', 'DTSU666', '三相电子式电能表', 'active', 'manual', 'meter', '地址按手册，真机到货后抓包核对。', [
+  [1, 'power_meter', 'DTSU666', '三相电子式电能表', 'active', 'manual', 'panel.distribution', '地址按手册，真机到货后抓包核对。', [
     ['default', '全点表', 'dtsu666', [['retired', DTSU, '首版'], ['published', { ...DTSU, alarms: DTSU_ALARMS }, '加默认告警：功率因数低、频率异常、过载'], ['draft', { ...DTSU, polls: DTSU.polls.map((p) => ({ ...p, interval_s: p.start === 0x401E ? 60 : 1 })), alarms: DTSU_ALARMS }, '电能改 60 s 一次']]],
     ['plant_lite', '冷站精简点表', 'dtsu666_plant', [['published', { byte_order: DTSU.byte_order, polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }, { fc: 3, start: 0x401E, count: 2, interval_s: 60 }], points: DTSU.points.filter((p) => ['u_ab', 'i_a', 'p_total', 'pf_total', 'energy_imp_kwh'].includes(p.key)) }],
       ['draft', { polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }], points: [P('u_ab', 0x2000, 'float32', 'V', { scale: 0.1 }), P('i_a', 0x2000, 'float32', 'A', { scale: 0.001 }), P('p_totl', 0x2012, 'float32', 'kW'), P('pf_total', 0x202A, 'float32', '%')],
         alarms: [{ code: 'i_high', type: 'threshold', key: 'i_b', op: '>', threshold: 80, clear: 75, min_duration_s: 60, severity: 'major' }] }, '从 Excel 转过来的，没核对']]]]],
-  [1, 'power_meter', 'DDSU666.004', 'DDSU666 单相导轨电表', 'active', 'manual', 'meter', '', [
+  [1, 'power_meter', 'DDSU666.004', 'DDSU666 单相导轨电表', 'active', 'manual', 'elec.meter', '', [
     ['default', '全点表', 'ddsu666', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0x2000, count: 16, interval_s: 1 }, { fc: 3, start: 0x4000, count: 2, interval_s: 60 }],
       points: [['u', 0x2000, 'V'], ['i', 0x2002, 'A'], ['p_total', 0x2004, 'kW'], ['q_total', 0x2006, 'kvar'], ['pf_total', 0x200A, ''], ['freq', 0x200E, 'Hz'], ['energy_imp_kwh', 0x4000, 'kWh']].map(([k, a, u]) => P(k, a, 'float32', u)) }]]]]],
-  [4, 'th_sensor', 'EM300-TH', 'LoRaWAN 温湿度传感器', 'active', 'capture', 'sensor', '', [
+  [4, 'th_sensor', 'EM300-TH', 'LoRaWAN 温湿度传感器', 'active', 'capture', 'th_sensor.lora', '', [
     ['default', '默认', 'em300_th', [['published', LORA([F('temp_c', 'temperature', '°C'), F('rh_pct', 'humidity', '%'), F('battery_pct', 'battery', '%'), F('rssi_dbm', '_rssi', 'dBm'), F('snr_db', '_snr', 'dB')], 'milesight_em300')]]]]],
   [4, 'lora_node', 'UC100', 'RS485 → LoRaWAN 采集器', 'active', 'field', null, '一个用法对应一种下挂的 485 设备。', [
     ['rika_thp', '下挂仁科温湿度大气压', 'uc100_rika_thp', [['published', LORA([F('rh_pct', 'modbus_chn_1', '%', { scale: 0.1 }), F('temp_c', 'modbus_chn_2', '°C', { scale: 0.1 }), F('p_atm_kpa', 'modbus_chn_3', 'kPa', { scale: 0.1 }), F('rssi_dbm', '_rssi', 'dBm'), F('snr_db', '_snr', 'dB')], 'milesight_uc100')]]]]],
   [5, 'smart_plug', '智能插座 4', '小米智能插座 4（Wi-Fi）', 'active', 'manual', null, '一期只读开关状态，不下发控制。', [
     ['default', '默认', 'xiaomi_plug4', [['published', { transport: 'miot', points: [F('power_on', 'switch_on', '', { note: '1 = 通电，0 = 断电' })] }]]]]],
-  [3, 'th_sensor', 'RS485 温湿度大气压变送器', '仁科卡轨温湿度大气压', 'active', 'manual', 'sensor', '大气压地址各型号不同，待核对说明书。', [['default', '默认', 'rika_thp', [['published', RIKA3]]]]],
-  [3, 'th_sensor', 'RS485 温湿度变送器（百叶箱）', '仁科室外温湿度', 'active', 'manual', 'sensor', '', [['default', '默认', 'rika_th_outdoor', [['published', { polls: [{ fc: 3, start: 0, count: 2, interval_s: 10 }], points: RIKA3.points.slice(0, 2) }]]]]],
-  [6, 'chiller', '冷水机组控制器 Modbus 映射', '螺杆机控制器（经 BMS 网关）', 'active', 'manual', 'chiller', '各品牌经网关映射到这张通用表。', [
+  [3, 'th_sensor', 'RS485 温湿度大气压变送器', '仁科卡轨温湿度大气压', 'active', 'manual', 'th_sensor.din', '大气压地址各型号不同，待核对说明书。', [['default', '默认', 'rika_thp', [['published', RIKA3]]]]],
+  [3, 'th_sensor', 'RS485 温湿度变送器（百叶箱）', '仁科室外温湿度', 'active', 'manual', 'weather.outdoor', '', [['default', '默认', 'rika_th_outdoor', [['published', { polls: [{ fc: 3, start: 0, count: 2, interval_s: 10 }], points: RIKA3.points.slice(0, 2) }]]]]],
+  [6, 'chiller', '冷水机组控制器 Modbus 映射', '螺杆机控制器（经 BMS 网关）', 'active', 'manual', 'chiller.screw', '各品牌经网关映射到这张通用表。', [
     ['default', '通用映射', 'chiller_ctrl', [['published', { polls: [{ fc: 3, start: 0, count: 14, interval_s: 5 }, { fc: 3, start: 0x20, count: 4, interval_s: 60 }],
       points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('rla_pct', 2, 'uint16', '%', { scale: 0.1, range: [0, 110] }), ...['chw_supply_c', 'chw_return_c', 'cw_supply_c', 'cw_return_c', 'chw_sp_c', 'evap_sat_c', 'cond_sat_c', 'discharge_c'].map((k, i) => P(k, 3 + i, 'int16', '°C', { scale: 0.1 })),
         P('fault_code', 0x0B, 'uint16', ''), P('run_hours', 0x20, 'float32', 'h'), P('starts', 0x22, 'float32', '次')],
       alarms: [{ code: 'discharge_high', type: 'threshold', key: 'discharge_c', op: '>', threshold: 110, clear: 105, min_duration_s: 60, clear_after_s: 120, severity: 'critical', bounds: [90, 120] },
         { code: 'chw_supply_high', type: 'threshold', key: 'chw_supply_c', op: '>', threshold: 12, clear: 10, min_duration_s: 600, clear_after_s: 300, severity: 'major', bounds: [9, 15] }] }]]]]],
-  [6, 'vfd', '变频器 Modbus 映射', '通用变频器（水泵 / 风机）', 'active', 'manual', null, '', [['default', '通用映射', 'vfd_generic', [['published', { polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }, { fc: 3, start: 0x10, count: 2, interval_s: 60 }],
+  [6, 'vfd', '变频器 Modbus 映射', '通用变频器（水泵 / 风机）', 'active', 'manual', 'vfd', '', [['default', '通用映射', 'vfd_generic', [['published', { polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }, { fc: 3, start: 0x10, count: 2, interval_s: 60 }],
     points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('freq_hz', 2, 'uint16', 'Hz', { scale: 0.01, range: [0, 50] }), P('p_total', 3, 'uint16', 'kW', { scale: 0.1 }), P('energy_imp_kwh', 0x10, 'float32', 'kWh')] }]]]]],
-  [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],
+  [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter.emf', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],
   [8, 'compressor', 'GA37 VSD+', '螺杆空压机 37 kW 变频', 'draft', 'manual', 'compressor', '客户原有设备，没有通信口，只当被测设备。', []],
 ]
 const hash = (o) => { const s = JSON.stringify(o); let h = [0x811c9dc5, 0x1234567, 0x9e3779b9, 0x85ebca6b]; for (let i = 0; i < s.length; i++) h = h.map((x, j) => Math.imul(x ^ s.charCodeAt(i), 16777619 + j * 2)); return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('').repeat(2) }
@@ -165,6 +172,7 @@ export function modelsApi(method, p, q, body, me) {
     const d = brandDup([body.code, body.name, ...(body.aliases || [])], b.id); if (d) return err(409, d)
     Object.assign(b, Object.fromEntries(Object.entries(body).filter(([, v]) => v != null))); return ok(brandOut(b))
   }
+  if (p === '/admin/models/twin-templates' && method === 'GET') return ok({ items: TWIN.map((t) => ({ ...t })) })
   if (p === '/admin/models') {
     if (method === 'GET') {   // 同后端：页码分页 + facets（brand 维度对应 brand_id 参数）
       const prm = Object.fromEntries(q || [])
@@ -176,6 +184,7 @@ export function modelsApi(method, p, q, body, me) {
     if (!brand(body.brand_id) || brand(body.brand_id).status !== 'active') return err(400, 'brand_id: 品牌不存在或已停用')
     if (!(body.model_no || '').trim()) return err(400, 'model_no: 必填')
     if (db.models.some((x) => x.brand_id === body.brand_id && x.model_no.toLowerCase() === body.model_no.trim().toLowerCase())) return err(409, `该品牌下已有型号 ${body.model_no}`)
+    const bad = twinBad(body.twin_template); if (bad) return bad
     const x = { id: ++db.seq.model, rated: {}, verify: 'manual', twin_template: null, note: '', name: '', ...body, model_no: body.model_no.trim(), status: 'draft' }
     db.models.push(x); return ok(modelOut(x, true), 201)
   }
@@ -189,6 +198,7 @@ export function modelsApi(method, p, q, body, me) {
     }
     const ident = ['category_code', 'brand_id', 'model_no'].filter((k) => body[k] != null && body[k] !== x[k])
     if (ident.length && modelOut(x, true).locked) return err(409, '已有发布过的点表：类别、品牌、型号号不能改')
+    if (body.twin_template !== undefined && body.twin_template !== x.twin_template) { const bad = twinBad(body.twin_template); if (bad) return bad }   // 只校验改动的值
     Object.assign(x, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))); return ok(modelOut(x, true))
   }
   if ((m = p.match(/^\/admin\/models\/(\d+)\/variants$/)) && method === 'POST') {

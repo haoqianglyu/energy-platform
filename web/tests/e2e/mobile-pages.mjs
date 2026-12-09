@@ -90,6 +90,11 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库·品牌', steps: [{ click: '[data-testid=tab-brands]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·类别', steps: [{ click: '[data-testid=tab-categories]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·站房类型', steps: [{ click: '[data-testid=tab-station-types]' }] },
+  // P1-05 3D 图元模板下拉：新建弹窗里展开；编辑弹窗用 10 号型号（假数据里它的模板是清单外的旧值 vfd）
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·3D 模板下拉展开', ready: '[role=listbox]', strict: ['[data-testid=md-twin-field]', '[role=listbox]'],
+    steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
+  { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
+    steps: [{ click: '[data-testid=model-edit]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]

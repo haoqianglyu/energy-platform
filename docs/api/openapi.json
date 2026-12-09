@@ -8024,6 +8024,60 @@
         "title": "SubmitBody",
         "type": "object"
       },
+      "TwinTemplateOut": {
+        "properties": {
+          "label": {
+            "description": "中文名",
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名（存进 device_model.twin_template）",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "description": "孪生语义类型（part = 只在 3D 里出现的部件）",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type"
+        ],
+        "title": "TwinTemplateOut",
+        "type": "object"
+      },
+      "TwinTemplatesOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "label": "配电箱（含导轨电表）",
+                "name": "panel.distribution",
+                "type": "panel"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "模板，按 templates.yaml 里的顺序",
+            "items": {
+              "$ref": "#/components/schemas/TwinTemplateOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TwinTemplatesOut",
+        "type": "object"
+      },
       "UserCreateBody": {
         "additionalProperties": false,
         "properties": {
@@ -14303,7 +14357,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "类别 / 品牌不存在或已停用"
+            "description": "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -14930,6 +14984,45 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/models/twin-templates": {
+      "get": {
+        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。权限同型号库读取。",
+        "operationId": "twin_templates_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinTemplatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          }
+        },
+        "summary": "3D 图元模板清单",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/models/{model_id}": {
       "get": {
         "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。",
@@ -15025,7 +15118,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "类别 / 品牌不存在或已停用"
+            "description": "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"
           },
           "401": {
             "description": "未登录或会话过期"

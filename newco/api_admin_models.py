@@ -10,6 +10,7 @@ POST   /api/admin/models/brands                  新建品牌；名称 / 别名�
 PATCH  /api/admin/models/brands/{id}             改品牌；locked 后不能改编码（可停用 / 启用）
 DELETE /api/admin/models/brands/{id}             删品牌；locked → 409
 GET    /api/admin/models[?category=&brand_id=&status=]   型号列表
+GET    /api/admin/models/twin-templates          3D 图元模板清单（新建 / 编辑型号的下拉；twin_template 只收清单里的名字）
 POST   /api/admin/models                         新建型号（草稿）
 GET    /api/admin/models/{id}                    型号详情 + 点表用法（variant）+ 点表版本
 POST   /api/admin/models/{id}/variants           新建点表用法（同一硬件的另一份点表）
@@ -31,7 +32,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import api as A
-from . import authz, listing, registry
+from . import authz, listing, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -254,6 +255,18 @@ class ModelPatch(BaseModel):
     note: str | None = _F("备注", default=None, max_length=500)
 
 
+class TwinTemplateOut(BaseModel):
+    name: str = _F("模板名（存进 device_model.twin_template）")
+    label: str = _F("中文名")
+    type: str = _F("孪生语义类型（part = 只在 3D 里出现的部件）")
+
+
+class TwinTemplatesOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [
+        {"name": "panel.distribution", "label": "配电箱（含导轨电表）", "type": "panel"}]}]})
+    items: list[TwinTemplateOut] = _F("模板，按 templates.yaml 里的顺序")
+
+
 class ProfileBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "content": {"polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
@@ -360,6 +373,28 @@ def brands_list(request: Request):
         sc = _scope(c, request)
         rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code", {"full": _full(sc)}).fetchall()
     return {"items": [dict(zip(_BRAND_COLS, r)) for r in rows]}
+
+
+def twin_templates() -> list[dict]:
+    """3D 图元模板清单（config/twin/templates.yaml），按文件顺序。"""
+    return [{"name": k, "label": t.get("label") or k, "type": t.get("type") or ""}
+            for k, t in twin_site.load_templates().items()]
+
+
+def _check_twin_template(name: str | None):
+    """非空时必须在模板清单里。PATCH 只对本次真正改动的值调用（库里已有的清单外旧值不改就不报错）。"""
+    if name and name not in {t["name"] for t in twin_templates()}:
+        raise ApiError(400, f"3D 图元模板 {name} 不在模板清单里，请从下拉中选择", "bad_request")
+
+
+# 放在 /api/admin/models/{model_id} 之前注册，否则会被当成型号 id
+@router.get("/api/admin/models/twin-templates", tags=[T.MODELS], response_model=TwinTemplatesOut, summary="3D 图元模板清单",
+            responses=_errs(), openapi_extra=_doc())
+def twin_templates_list(request: Request):
+    """型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。权限同型号库读取。"""
+    with A.pool.connection() as c:
+        _scope(c, request)
+    return {"items": twin_templates()}
 
 
 MODEL_FROM = ("device_model m JOIN device_category c ON c.code = m.category_code JOIN device_brand b ON b.id = m.brand_id")
@@ -609,16 +644,18 @@ def _refs_active(c, category_code: str | None, brand_id: int | None):
 
 
 @router.post("/api/admin/models", status_code=201, tags=[T.MODELS], response_model=ModelOut, summary="新建型号",
-             responses=_errs((400, "类别 / 品牌不存在或已停用"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
+             responses=_errs((400, "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"), (409, "同品牌下型号已存在")), openapi_extra=_doc(True))
 def model_create(body: ModelBody, request: Request):
     """新建型号（草稿）。类别和品牌须已启用；同一品牌下厂家型号唯一（忽略大小写、空白、- 和 _）。建好后建用法、导入点表、发布，
     发布第一版点表时型号自动启用（同一事务记审计），之后才能录入设备。"""
     v = body.model_dump()
     v["model_no"] = registry.norm_model_no(v["model_no"])
+    v["twin_template"] = v["twin_template"] or None   # 空串 = 不关联
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_admin_scope(FEATURE, True)
         _refs_active(c, body.category_code, body.brand_id)
+        _check_twin_template(v["twin_template"])
         try:
             with c.transaction():
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
@@ -654,17 +691,21 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
 
 
 @router.patch("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelOut, summary="修改型号",
-              responses=_errs((400, "类别 / 品牌不存在或已停用"), (404, "型号不存在"),
+              responses=_errs((400, "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"), (404, "型号不存在"),
                               (409, "有已发布点表后改类别 / 品牌 / 型号；或同品牌型号重复")), openapi_extra=_doc(True))
 def model_update(model_id: Annotated[int, Path(description="型号 id")], body: ModelPatch, request: Request):
     """改型号。有已发布的点表版本后，类别、品牌、厂家型号不能再改（已配置的设备钉在它上面）→ 409。记审计 model.update。"""
     v = body.model_dump(exclude_unset=True)
     if v.get("model_no") is not None:
         v["model_no"] = registry.norm_model_no(v["model_no"])
+    if "twin_template" in v:
+        v["twin_template"] = v["twin_template"] or None
     with A.pool.connection() as c:
         _scope(c, request, True)
         old = _model(c, model_id)
         v = {k: x for k, x in v.items() if x != old[k]}
+        if "twin_template" in v:   # 只校验本次改动的值：库里已有的清单外旧值原样带回来不算改
+            _check_twin_template(v["twin_template"])
         ident = [k for k in ("category_code", "brand_id", "model_no") if k in v]
         if ident and None in (v[k] for k in ident):
             raise ApiError(400, f"{ident[0]} 不能为空", "bad_request")
