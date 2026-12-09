@@ -324,7 +324,7 @@ def known_values(facts: list[Fact], calls: list[Call], savings: list[dict]) -> l
             out.extend(Known(n.value, n.family, n.factor, n.sig) for n in tokens(x) if n.family != "cn")
         elif isinstance(x, dict):
             for kk, v in x.items():
-                if kk not in NOT_VALUES:
+                if kk not in NOT_VALUES and not (key == "gateways" and kk == "name"):   # 网关名称是称呼，不是量
                     walk(v, kk)
         elif isinstance(x, list):
             for v in x[:50]:
@@ -375,8 +375,9 @@ def _fmt_val(v) -> str:
     return str(v)
 
 
-def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list) -> str:
-    """模型在文字里写 {F12}，代码换成「数值 单位」（模型后面又写了一遍单位就不重复）。编号不存在 → 删掉并记 bad。"""
+def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list, filled: list | None = None) -> str:
+    """模型在文字里写 {F12}，代码换成「数值 单位」（模型后面又写了一遍单位就不重复）。编号不存在 → 删掉并记 bad。
+    单位是秒的换成人话时长（「约 6 天 9 小时」），换出来的片段记进 filled：核对数字时只免核这些片段（不把拆出来的数当已知值）。"""
     out, pos = [], 0
     for m in _PH_RE.finditer(text or ""):
         out.append(text[pos:m.start()])
@@ -397,8 +398,10 @@ def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list) -> str:
             continue
         rest = text[pos:].lstrip()
         if unit == "s" and isinstance(val, (int, float)):   # 时长：写成「约 6 天 9 小时」，不写 551820 s；模型多写的「秒」吞掉
-            out.append(human_duration(val))
-            if (m2 := re.match(r"\s*(秒|s(?![A-Za-z]))", text[pos:])):
+            out.append(frag := human_duration(val))
+            if filled is not None:
+                filled.append(frag)
+            if (m2 := re.match(r"\s*(秒钟|秒(?!表)|s(?![A-Za-z0-9]))", text[pos:])):
                 pos += m2.end()
             continue
         dup = bool(unit) and rest.startswith(unit)
@@ -436,7 +439,7 @@ SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根�
 
 硬规则：
 1. 你对站点没有记忆，只能依据下面给出的工具结果。数字只能来自工具结果：发现里的证据只能写事实编号（F…），节省只能写候选编号（S…），
-   不要在 JSON 里填数值字段。summary / title / cause / suggestion 里要写数字时，写占位符 {F12}（代码换成「数值 单位」，你不用再写单位），
+   不要在 JSON 里填数值字段。summary / title / cause / suggestion 里要写数字时，写占位符 {F12}（代码换成「数值 单位」，时长换成「约 6 天 9 小时」这样的写法，你不用再写单位），
    节省写 {S1.kwh} / {S1.cny} / {S1.pct}；时间、日期可以直接写。不要直接写数字，更不许自己推算新数字。
 2. 站点知识（工具结果里的 site_notes）必须遵守：14 W 左右常驻负载是 24 V 仪表电源，必须常开，不得建议关闭；
    启停式机的压力带就是压力开关启停压差，不是控制不稳；启停次数 / 占空比以启停分析（analyze_compressor_runs）为准。
@@ -446,7 +449,7 @@ SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根�
 6. 只给建议，不操作设备；建议要具体到「做什么、怎么验证」。
 7. 不要自己做加减乘除得出新数字（例如「其余 11 条」「约 16 分钟」「降到 0.1 以下」都不行），也不要用中文数字写量（「四千元」「两倍」）。
    同一条发现的证据不要重复引用同一个量（例如停机压力只引用一次）。
-8. 告警清单里每条告警都有对象（object：设备位号加名称，或「网关 编号」，或「全站」）和起止时间（start / end；还没恢复的
+8. 告警清单里每条告警都有对象（object：设备位号加名称，或「网关 名称（编号）」（没有名称的只写编号），或「全站」）和起止时间（start / end；还没恢复的
    end 写「仍在持续」）；设备接在网关下面的还有所属网关（gateway），站级告警和没接网关的设备没有这一项。
    end 写「一次性事件」的（例如网关来源 IP 变化）是某一刻发生的事，不是持续的故障：只说什么时候发生，不说持续多久、
    不说「仍在持续」；提醒确认是否预期（例如 4G 网关的动态 IP 变化）即可。
@@ -578,7 +581,16 @@ def slim(tool: str, r, label: str = ""):
     if label == "站点配置":   # 日报：生成时刻的实时状态不代表那一天，只留设定和站点知识
         return {k: r[k] for k in ("site", "pressure_settings", "machines", "site_notes", "start_stop_note") if k in r}
     if tool == "get_alarms":
-        raw = [a for a in (r.get("items") or [])[:20] if isinstance(a, dict)]
+        everything = [a for a in r.get("items") or [] if isinstance(a, dict)]
+        raw = everything[:20]
+        ev = [a for a in everything if a.get("rule_id") in EVENT_RULES]
+        ev_names = {a.get("rule") for a in ev}
+        if ev_names and isinstance(r.get("by_rule"), dict):   # 一次性事件的累计时长也不给（只给条数）
+            r = {**r, "by_rule": {k: ({kk: vv for kk, vv in v.items() if kk != "total_duration_s"}
+                                      if k in ev_names and isinstance(v, dict) else v) for k, v in r["by_rule"].items()}}
+        if (n_ev := sum(1 for a in ev if a.get("active"))) and isinstance(r.get("counts"), dict):
+            r = {**r, "counts_note": f"counts 里「进行中」的告警含 {n_ev} 条一次性事件（{'、'.join(sorted(map(str, ev_names)))}），"
+                                     "它们不是持续中的问题"}
         return {**{k: v for k, v in r.items() if k != "items"},
                 "items": [{"id": i, **{k: a.get(k) for k in ("title", "rule", "severity")},
                            "object": a.get("object") or UNKNOWN_OBJECT, **({"gateway": a["gateway"]} if a.get("gateway") else {}),
@@ -696,13 +708,16 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
     by_id = {f.id: f for f in facts}
     sv = {s["id"]: s for s in savings}
     known = known_values(facts, calls, savings)
-    known += [Known(n.value, n.family, n.factor, n.sig) for f in facts if f.unit == "s" and isinstance(f.value, (int, float))
-              for n in tokens(human_duration(f.value))]   # {F…} 时长换成的「约 6 天 9 小时」里的数
     shown = [display_name(code, nm) for code, nm in (names or {}).items()]
 
-    name_rx = [_name_rx(nm) for nm in shown if nm]
+    gw_names = [str(g.get("name")) for c in calls if c.ok and c.tool == "get_site_overview" and isinstance(c.result, dict)
+                for g in c.result.get("gateways") or [] if isinstance(g, dict) and g.get("name")]
+    name_rx = [_name_rx(nm) for nm in [*shown, *gw_names] if nm]   # 网关名称里的数字（「2 号网关」）同项目名：不核对
+    filled: list[str] = []   # 占位符换出来的人话时长：代码写的，不核对
 
     def unchecked(s):
+        for frag in sorted(set(filled), key=len, reverse=True):
+            s = s.replace(frag, " ")
         for rx in name_rx:
             s = rx.sub(" ", s)
         return unverified(s, known)
@@ -710,7 +725,7 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
     bad_ph: list[str] = []
 
     def text(v, n):
-        return _clean(replace_codes(fill_placeholders(str(v or ""), by_id, sv, bad_ph), names), shown)[:n]
+        return _clean(replace_codes(fill_placeholders(str(v or ""), by_id, sv, bad_ph, filled), names), shown)[:n]
     summary = text(raw.get("summary"), 400)
     if (u := unchecked(summary)):
         checks["unverified_numbers"]["summary"] = u
