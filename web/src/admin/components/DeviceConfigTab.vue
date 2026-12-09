@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useServerList } from '@/lib/useServerList.js'
+import { patchQuery, queryBusy } from '@/lib/queryChain.js'
 import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
@@ -27,15 +28,17 @@ import { me } from '../me.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
-// 选的网关和在用 / 已移出记在地址栏（?gw= &dst=retired，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表
+// 选的网关、在用 / 已移出、搜索词、页码记在地址栏（?gw= &dst=retired &q= &page=，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表。
+// 写走全页共用的写入链（lib/queryChain.js）；浏览器前进 / 后退改了地址栏时页面跟着改
 const route = useRoute(), router = useRouter()
-const keepQuery = (k, v) => { if ((route.query[k] || '') === (v || '')) return; const { [k]: _, ...rest } = route.query; router.replace({ query: v ? { ...rest, [k]: v } : rest }) }
+const qPage = () => { const n = Number(route.query.page); return Number.isInteger(n) && n > 1 ? n : 1 }
+let wantPage = qPage()   // 要恢复的页码：等这个网关的列表第一次回来（知道总页数）再翻过去
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
 const yaml = computed(() => cfg.value?.config_source === 'yaml')
 const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
 const dirty = computed(() => cfg.value && cfg.value.draft.cfg_version !== cfg.value.latest?.cfg_version)
 const empty = () => Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })
-const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: route.query.dst === 'retired' ? 'retired' : 'active', q: '' }, debounce: { q: 300 },
+const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: route.query.dst === 'retired' ? 'retired' : 'active', q: typeof route.query.q === 'string' ? route.query.q : '' }, debounce: { q: 300 },
   fetch: (q) => (q.gateway_id ? api.configDevices(props.project.id, q) : empty()) })
 const vers = useServerList({ mode: 'page', pageSize: 5, filters: { gw: '' }, fetch: ({ gw, ...q }) => (gw ? api.gatewayConfigs(gw, q) : empty()) })
 
@@ -63,8 +66,24 @@ const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的�
 watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
-watch(gid, (g) => keepQuery('gw', g && g !== gws.value?.[0]?.id ? g : ''))
-watch(() => devs.filters.status, (st) => keepQuery('dst', st === 'retired' ? st : ''))
+const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
+watch(gid, (g) => patchQuery(router, { gw: gwOf(g) }))
+watch(() => devs.filters.status, (st) => patchQuery(router, { dst: st === 'retired' ? st : '' }))
+watch(() => devs.filters.q, (q) => patchQuery(router, { q }))
+watch(() => devs.page, (n) => { if (devs.filters.gateway_id) patchQuery(router, { page: n > 1 ? n : '' }) })
+// 列表回来后补翻到要恢复的页（翻页时 goto 按总页数夹住）
+watch(() => devs.loaded && !devs.loading && devs.filters.gateway_id, (ok) => { if (ok && wantPage > 1) { const n = wantPage; wantPage = 1; devs.goto(n) } })
+// 地址栏 → 页面（前进 / 后退）。自己的写入还没落地时不回读，不然会被旧地址拉回去
+watch(() => [route.query.gw, route.query.dst, route.query.q, route.query.page], () => {
+  if (queryBusy(router) || !gws.value) return
+  const g = (gws.value.find((x) => x.id === route.query.gw) || gws.value[0])?.id || ''
+  if (g !== gid.value) { wantPage = qPage(); gid.value = g }
+  const st = route.query.dst === 'retired' ? 'retired' : 'active'
+  if (devs.filters.status !== st) devs.filters.status = st
+  const q = typeof route.query.q === 'string' ? route.query.q : ''
+  if (devs.filters.q !== q) devs.filters.q = q
+  if (g === gid.value && qPage() !== devs.page) { if (devs.loaded && !devs.loading) devs.goto(qPage()); else wantPage = qPage() }
+})
 const refresh = async () => { const ok = await loadCfg(); devs.reload(); vers.reload(); return ok }
 // 已移出的设备总线清空了，地址还留着：显示成「原地址 #4」
 const conn = (d) => (d.bus ? `${d.bus} · ${addrText(d.conn)}` : d.status === 'retired' && addrText(d.conn) ? `原地址 ${addrText(d.conn)}` : '—')
@@ -209,7 +228,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <section class="flex flex-col gap-2" data-testid="devcfg-device-section">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="w-full text-sm font-medium md:w-auto">设备</h3>
-          <Input v-model="devs.filters.q" placeholder="位号或名称" class="h-10 w-full md:ml-auto md:h-8 md:w-48" aria-label="搜索设备" />
+          <Input v-model="devs.filters.q" placeholder="位号或名称" class="h-10 w-full md:ml-auto md:h-8 md:w-48" aria-label="搜索设备" data-testid="devcfg-q" />
           <Select v-model="devs.filters.status"><SelectTrigger class="h-8 w-full max-md:h-10! md:w-28" aria-label="设备状态" data-testid="devcfg-status"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="active" class="max-md:min-h-10">在用</SelectItem><SelectItem value="retired" class="max-md:min-h-10">已移出</SelectItem></SelectContent></Select>
         </div>

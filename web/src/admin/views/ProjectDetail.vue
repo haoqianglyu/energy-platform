@@ -16,6 +16,7 @@ import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
 import { useServerList } from '@/lib/useServerList.js'
+import { patchQuery, queryBusy } from '@/lib/queryChain.js'
 import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
@@ -30,12 +31,15 @@ import { crumb } from '../crumb.js'
 import { STATUS, dot } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
-// 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签
-const TABS = ['info', 'devcfg', 'users', 'logs', 'settings']
-const qTab = () => (TABS.includes(route.query.tab) ? route.query.tab : 'info')
-const p = ref(null), err = ref(''), tab = ref(qTab()), change = ref(false), users = ref(null)
 const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
+// 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
+// 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
+const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
+  ...(platform.value && can('projects', 'rw') ? ['settings'] : [])])
+const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'info')
+const DEVCFG_KEYS = ['gw', 'dst', 'q', 'page']   // 设备配置页签自己的地址栏参数，切走页签时一起清掉
+const p = ref(null), err = ref(''), tab = ref(qTab()), change = ref(false), users = ref(null)
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.projects?.scope))
 const mask = (s) => (s && s.length === 11 ? `${s.slice(0, 3)} **** ${s.slice(7)}` : s || '—')
 const retEdit = ref(false), retDays = ref(90), retAsk = ref(false), retBusy = ref(false), retErr = ref('')
@@ -47,12 +51,20 @@ async function retSave(confirm) {
 }
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
-watch(() => route.params.id, (id, old) => { if (id) { p.value = null; users.value = null; if (old) tab.value = qTab(); load() } }, { immediate: true })
+watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; load() } }, { immediate: true })
+// 页面 → 地址栏：走全页共用的写入链（lib/queryChain.js），和设备配置的 ?gw= 等同一 tick 写也不会互相冲掉
 watch(tab, (t) => { if (!route.params.id || (route.query.tab || 'info') === t) return
-  const { tab: _, ...rest } = route.query; router.replace({ query: t === 'info' ? rest : { ...rest, tab: t } }) })
+  patchQuery(router, { tab: t === 'info' ? '' : t, ...(t === 'devcfg' ? {} : Object.fromEntries(DEVCFG_KEYS.map((k) => [k, '']))) }) })
+// 地址栏 → 页面：浏览器前进 / 后退、换项目、地址里是看不见的页签时跟着改；自己的写入还没落地时不回读（不然会被旧地址拉回去）
+watch(() => [route.params.id, route.query.tab, TABS.value.join()], () => {
+  if (!route.params.id || queryBusy(router)) return
+  const t = qTab()
+  if (tab.value !== t) tab.value = t
+  else if (route.query.tab != null && route.query.tab !== t) patchQuery(router, { tab: t === 'info' ? '' : t })   // 地址里的坏值 / 看不见的页签改成实际显示的
+}, { immediate: true })
 // 账号页签：/api/admin/users?station_id= 服务端分页（只回这个站上的授权），嵌入表每页 10；切到页签才开始取
 const ulist = useServerList({ mode: 'page', pageSize: 10, filters: { station_id: '' }, fetch: (q) => (q.station_id ? api.users(q) : Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })) })
-watch([tab, p], ([t]) => { if (t === 'users' && p.value) { users.value = true; ulist.filters.station_id = String(p.value.id) } })
+watch([tab, p], ([t]) => { if (t === 'users' && p.value && can('users')) { users.value = true; ulist.filters.station_id = String(p.value.id) } })
 watch(() => p.value?.name, (n) => { crumb.value = n || '' }, { immediate: true })
 onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {

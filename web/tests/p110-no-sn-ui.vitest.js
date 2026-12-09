@@ -12,7 +12,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   const fw = (k) => (...a) => api[k](...a)
   return { ...m, api: { ...m.api, ...Object.fromEntries(['gateways', 'gatewayConfig', 'configDevices', 'gatewayConfigs', 'models', 'assets', 'modelCategories', 'assignDevice',
-    'restoreConfigDevice', 'devices', 'stations', 'project', 'projectLicense', 'asset', 'assetEvents'].map((k) => [k, fw(k)])) } }
+    'restoreConfigDevice', 'devices', 'stations', 'project', 'projectLicense', 'asset', 'assetEvents', 'users'].map((k) => [k, fw(k)])) } }
 })
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
@@ -249,6 +249,17 @@ describe('假数据：登记网关、设备台账带台账', () => {
     const cust = mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe('tenant_admin')).json.items
     expect(cust.every((d) => d.asset === null)).toBe(true)
   })
+  test('设备台账假数据按行判 asset（同后端）：巡查员看得到的行里平台有台账的，它拿到的也是 null；代理商自己站上的行和平台一样', async () => {
+    const { mockAdmin } = await import('../src/api/mock.js')
+    const rows = (role) => mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe(role)).json.items
+    const plat = new Map(rows('platform_admin').map((d) => [d.id, d.asset]))
+    const viewer = rows('viewer')
+    expect(viewer.filter((d) => plat.get(d.id)).length).toBeGreaterThan(0)   // 不是空跑：这些行平台那边是带台账的
+    expect(viewer.every((d) => d.asset === null)).toBe(true)
+    const agent = rows('agent_admin')
+    expect(agent.filter((d) => d.asset).length).toBeGreaterThan(0)
+    for (const d of agent) expect(d.asset).toEqual(plat.get(d.id))
+  })
 })
 
 // ---------- 硬件详情「返回」：真路由（浏览器历史），点进去再点返回 ----------
@@ -271,21 +282,72 @@ describe('硬件详情的返回：回到来的那一页，带着页签 / 网关 
   }
   const back = async () => { $('asset-back').click(); await new Promise((r) => setTimeout(r, 30)); await settle() }
   const where = () => router.currentRoute.value
-  test('项目设备列表 → 硬件详情 → 返回：回到设备配置页签、同一台网关、已移出筛选', async () => {
-    await app('/projects/1')
+  // 已移出的设备 25 台（每页 10 条，3 页），每行的原硬件编号带页码，好认出是哪一页
+  const paged = () => { api.configDevices = vi.fn(async (_, q) => (q.status === 'retired'
+    ? { items: [OUT(PREV('repair', 'repair', '维修中', 57), `out-p${q.page}`)], page: +q.page, page_size: 10, total: 25 } : page([ACTIVE]))) }
+  const dct = () => mounted[0].findComponent(DeviceConfigTab).vm.$.setupState
+  test('项目设备列表 → 硬件详情 → 返回：回到设备配置页签、同一台网关、已移出筛选、搜索词和页码', async () => {
+    await app('/projects/1'); paged()
     $('tab-devcfg').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle()
     expect(where().query.tab).toBe('devcfg')
-    const st = mounted[0].findComponent(DeviceConfigTab).vm.$.setupState
+    const st = dct()
     st.gid = 'gw-2'; await settle(); st.devs.filters.status = 'retired'; await settle()
-    expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired' })
+    await set('devcfg-q', 'out'); await new Promise((r) => setTimeout(r, 350)); await settle()
+    await st.devs.goto(2); await settle()
+    expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired', q: 'out', page: '2' })
+    expect(cells()[0].textContent).toContain('out-p2')
     cells()[0].querySelector('[data-testid=hw-link]').click(); await settle()
     expect(where().path).toBe('/hardware/57'); expect($('asset-detail')).toBeTruthy()
-    await back()
-    expect(where().path).toBe('/projects/1'); expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired' })
+    await back(); await settle()
+    expect(where().path).toBe('/projects/1'); expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired', q: 'out', page: '2' })
     expect($('devcfg')).toBeTruthy()
-    const st2 = mounted[0].findComponent(DeviceConfigTab).vm.$.setupState
-    expect([st2.gid, st2.devs.filters.status]).toEqual(['gw-2', 'retired'])
-    expect(cells()[0].textContent).toContain('KD-EM-PREV57')
+    const st2 = dct()
+    expect([st2.gid, st2.devs.filters.status, st2.devs.page]).toEqual(['gw-2', 'retired', 2])
+    expect($('devcfg-q').value).toBe('out')
+    expect(cells()[0].textContent).toContain('out-p2'); expect(cells()[0].textContent).toContain('KD-EM-PREV57')
+    expect(api.configDevices.mock.calls.at(-1)[1]).toMatchObject({ gateway_id: 'gw-2', status: 'retired', q: 'out', page: 2 })
+  })
+  test('同一 tick 里两处写地址栏（换网关 + 换在用 / 已移出）：两个参数都留下，不互相冲掉', async () => {
+    await app('/projects/1?tab=devcfg'); paged()
+    const st = dct()
+    st.gid = 'gw-2'; st.devs.filters.status = 'retired'
+    await settle(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired' })
+  })
+  test('切到别的页签：页签进地址栏，设备配置自己的参数（gw / dst / q / page）一起清掉', async () => {
+    await app('/projects/1?tab=devcfg&gw=gw-2&dst=retired&q=x&page=2')
+    $('tab-info').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle()
+    expect(where().query).toEqual({})
+  })
+  test('同一个项目页上浏览器前进 / 后退：页签、在用 / 已移出、页码跟着地址栏走', async () => {
+    await app('/projects/1'); paged()
+    await router.push('/projects/1?tab=devcfg'); await settle()
+    expect($('devcfg')).toBeTruthy()
+    await router.push('/projects/1?tab=devcfg&dst=retired&page=3'); await settle()
+    expect([dct().devs.filters.status, dct().devs.page]).toEqual(['retired', 3]); expect(cells()[0].textContent).toContain('out-p3')
+    router.back(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(where().fullPath).toBe('/projects/1?tab=devcfg')
+    expect([dct().devs.filters.status, dct().devs.page]).toEqual(['active', 1])
+    router.back(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(where().query.tab).toBeUndefined(); expect($('devcfg')).toBeFalsy()
+    expect(mounted[0].findComponent(ProjectDetail).vm.$.setupState.tab).toBe('info')
+  })
+  test('直接打开 ?tab=users：账号列表按这个项目加载', async () => {
+    api.users = vi.fn(async () => page([]))
+    await app('/projects/1?tab=users')
+    expect($('tab-users').getAttribute('data-state')).toBe('active')
+    expect(api.users).toHaveBeenCalledWith(expect.objectContaining({ station_id: '1' }))
+  })
+  test('地址里是当前账号看不见的页签（客户侧打开 ?tab=devcfg / ?tab=settings）：回落基本信息、地址栏改正，不去拉看不见的数据', async () => {
+    me.value = fixtureMe('viewer')   // 巡查员：没有设备配置、没有账号页签
+    api.users = vi.fn(async () => page([]))
+    for (const t of ['devcfg', 'users', 'settings', 'nope']) {
+      reset(); await app(`/projects/1?tab=${t}`); await new Promise((r) => setTimeout(r, 30)); await settle()
+      expect(mounted[0].findComponent(ProjectDetail).vm.$.setupState.tab).toBe('info')
+      expect(where().query.tab).toBeUndefined()
+      expect($('devcfg')).toBeFalsy()
+    }
+    expect(api.users).not.toHaveBeenCalled()
   })
   test('设备台账 → 硬件详情 → 返回：回到设备台账（带搜索词）', async () => {
     await app('/devices?q=7q3k')
@@ -298,5 +360,25 @@ describe('硬件详情的返回：回到来的那一页，带着页签 / 网关 
     await app('/hardware/57')
     await back()
     expect(where().path).toBe('/devices')
+  })
+})
+
+// ---------- 地址栏写入共用一条链（lib/queryChain.js）----------
+describe('地址栏写入链：同一 tick 几处各写各的参数，都留下', () => {
+  test('patchQuery 连写两次 + 列表（useServerList url）同一 tick 改筛选：三个参数都在', async () => {
+    const { patchQuery } = await import('../src/lib/queryChain.js')
+    const { useServerList } = await import('../src/lib/useServerList.js')
+    const { effectScope } = await import('vue')
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+    await router.push('/x?keep=1'); await router.isReady()
+    const scope = effectScope()
+    const list = scope.run(() => useServerList({ mode: 'page', url: true, router, route: { get query() { return router.currentRoute.value.query } }, filters: { kind: '' }, fetch: async () => page([]) }))
+    await settle()
+    patchQuery(router, { tab: 'devcfg' }); patchQuery(router, { gw: 'gw-2' }); list.filters.kind = 'meter'
+    for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 5)); await settle() }
+    expect(router.currentRoute.value.query).toEqual({ keep: '1', tab: 'devcfg', gw: 'gw-2', kind: 'meter' })
+    patchQuery(router, { gw: '' }); await settle()
+    expect(router.currentRoute.value.query).toEqual({ keep: '1', tab: 'devcfg', kind: 'meter' })
+    scope.stop()
   })
 })
