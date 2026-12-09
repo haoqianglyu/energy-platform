@@ -37,7 +37,7 @@
 ## 迁移与回滚
 
 - 迁移能否重复执行：<!-- 是 / 否；新 SQL 放 40 以后且必须幂等（IF NOT EXISTS、ON CONFLICT），scripts/migrate.sh 按台账只跑新文件 / 改过的文件，并按序重跑排在它后面的全部文件；新文件名排在最后 -->
-- 怎么回滚：<!-- 代码：按服务器 /opt/newco/DEPLOYED 找上一个 SHA，从 main 回退后重新部署；库：反向 SQL / 是否需要备份。反向 SQL 写在这里或放 deploy/db/init/ 之外；先回退代码再执行；末尾删台账行（只写文件名），不是最后一个迁移时列出以后会级联重跑哪些；本地用 scripts/migrate.sh 正迁、回滚、再正迁跑过。见 REVIEW.md 12.3 第 2 条 -->
+- 怎么回滚：<!-- 代码：按服务器 /opt/newco/DEPLOYED 找上一个 SHA，从 main 回退后重新部署；库：反向 SQL / 是否需要备份。反向 SQL 写在这里或放 deploy/db/init/ 之外。新迁移：先回退代码再用 psql 执行，末尾删台账行（只写文件名）。原地改旧迁移：写清回退部署会级联重跑哪些文件，台账行不删。本地验证：migrate.sh 正迁 → psql 执行反向 SQL 并核对 → migrate.sh 再正迁。见 REVIEW.md 12.3 第 2 条 -->
 
 ## 部署注意
 
