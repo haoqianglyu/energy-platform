@@ -55,7 +55,7 @@ const columns = [
         <Card>
           <CardHeader>
             <CardTitle>Button / Badge</CardTitle>
-            <CardDescription>primary = 深青 #10556a，success = 绿 #2ca677</CardDescription>
+            <CardDescription>primary = 浅色 / 暖色深蓝 #082756、深色青绿 #41a99a，success = 绿</CardDescription>
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <div class="flex flex-wrap gap-2">
