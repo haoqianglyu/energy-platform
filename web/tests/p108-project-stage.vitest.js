@@ -9,6 +9,8 @@ import { fixtureMe } from './admin-me-fixtures.mjs'
 const api = vi.hoisted(() => ({}))
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }))
 vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast }))
+// 运营概览的 ECharts：happy-dom 没有 canvas，换成空壳（这里只测页面接线）
+vi.mock('../src/admin/charts.js', () => ({ init: () => ({ setOption() {}, dispose() {}, resize() {}, getZr: () => ({ on() {} }) }) }))
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   // 没 stub 的接口一律给空结果，不发真请求（pending / support 这类旁路调用）
@@ -18,6 +20,7 @@ import { me } from '../src/admin/me.js'
 import Projects from '../src/admin/views/Projects.vue'
 import Applications from '../src/admin/views/Applications.vue'
 import Overview from '../src/admin/views/Overview.vue'
+import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import StageBar from '../src/admin/components/StageBar.vue'
 import RegisterGatewayDialog from '../src/admin/components/RegisterGatewayDialog.vue'
 import LicenseBadge from '../src/admin/components/LicenseBadge.vue'
@@ -25,6 +28,7 @@ import LicenseCard from '../src/admin/components/LicenseCard.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import { bannerFor, daysText, LIC_LABEL } from '../src/license.js'
 import { mockAdmin, _mockTestDb } from '../src/api/mock.js'
+import { ApiError } from '../src/admin/api.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -37,9 +41,9 @@ const P = (id, stage, o = {}) => ({ id, code: `st-${id}`, name: `项目 ${id}`, 
   lead_days: null, lead_overdue: false, ...o })
 const page = (items, p = {}, extra = {}) => ({ items, page: 1, page_size: Number(p.page_size || 20), total: items.length, ...(p.facets ? extra : {}) })
 const mounted = []
-async function route(path, comp, routes = []) {
+async function route(path, comp, routes = [], pattern = path.split('?')[0]) {
   const stub = { render: () => null }
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: path.split('?')[0], component: comp }, ...routes, { path: '/:p(.*)*', component: stub }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: pattern, component: comp }, ...routes, { path: '/:p(.*)*', component: stub }] })
   router.push(path); await router.isReady()
   const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })
   mounted.push(w); await settle(); return { w, router }
@@ -80,6 +84,13 @@ describe('项目列表：阶段列与筛选', () => {
     api.projects.mockClear()
     await route('/projects?stage=signed,delivered', Projects)
     expect(api.projects.mock.calls[0][0]).toMatchObject({ stage: 'signed,delivered' })
+  })
+  test('「重置」把阶段筛选也清掉', async () => {
+    const { w, router } = await route('/projects?stage=lead', Projects)
+    expect(api.projects.mock.calls[0][0]).toMatchObject({ stage: 'lead' })
+    await w.findAll('button').find((b) => b.text().startsWith('重置')).trigger('click'); await settle()
+    expect(api.projects.mock.calls.at(-1)[0].stage || '').toBe('')
+    expect(router.currentRoute.value.query.stage).toBeUndefined()
   })
 })
 
@@ -131,13 +142,55 @@ describe('项目详情阶段条', () => {
     expect(w.emitted('changed')).toHaveLength(1)
   })
   test('提交失败：对话框不关，显示后端原话', async () => {
-    const { ApiError } = await import('../src/admin/api.js')
+    api.signProject = vi.fn(async () => { throw new ApiError(400, '合同编号、签约日期、许可起止日期都要填，到期日不能早于起始日') })
+    const w = await mnt(StageBar, { project: P(9, 'lead') })
+    $('stage-sign').click(); await settle()
+    await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect($('stage-error').textContent).toContain('合同编号'); expect(w.emitted('changed')).toBeUndefined()   // 不是阶段冲突，不重取
+  })
+})
+
+describe('阶段对话框的边角', () => {
+  test('防重复提交：在途时再点不会发第二次', async () => {
+    let done
+    api.signProject = vi.fn(() => new Promise((r) => { done = r }))
+    await mnt(StageBar, { project: P(9, 'lead') })
+    $('stage-sign').click(); await settle()
+    await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect($('stage-ok').disabled).toBe(true)
+    $('stage-ok').click(); $('stage-confirm').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); await settle()
+    expect(api.signProject).toHaveBeenCalledOnce()
+    done({ stage: 'signed' }); await settle()
+  })
+  test('交付日期早于签约日期：前端先拦，按钮不可点', async () => {
+    api.deliverProject = vi.fn()
+    await mnt(StageBar, { project: P(9, 'signed', { signed_on: '2099-01-01' }) })
+    $('stage-deliver').click(); await settle()
+    await type($('stage-confirm'), 'st-9')
+    expect(document.body.textContent).toContain('交付日期不能早于签约日期 2099-01-01')
+    expect($('stage-ok').disabled).toBe(true)
+    $('stage-ok').click(); await settle()
+    expect(api.deliverProject).not.toHaveBeenCalled()
+  })
+  test('网络失败（TypeError）：框不关、显示原因，再点能重试成功', async () => {
+    api.signProject = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ stage: 'signed' })
+    const w = await mnt(StageBar, { project: P(9, 'lead') })
+    $('stage-sign').click(); await settle()
+    await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect($('stage-error').textContent).toContain('Failed to fetch'); expect($('sign-dialog')).not.toBeNull(); expect(w.emitted('changed')).toBeUndefined()
+    $('stage-ok').click(); await settle()
+    expect(api.signProject).toHaveBeenCalledTimes(2); expect($('sign-dialog')).toBeNull(); expect(w.emitted('changed')).toHaveLength(1)
+  })
+  test('409 state_changed（别人已标记）：框里显示原话，同时通知父组件重取', async () => {
     api.signProject = vi.fn(async () => { throw new ApiError(409, '项目不在跟进阶段（已签合同或已交付）', 'state_changed') })
     const w = await mnt(StageBar, { project: P(9, 'lead') })
     $('stage-sign').click(); await settle()
     await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
     $('stage-ok').click(); await settle()
-    expect($('stage-error').textContent).toContain('项目不在跟进阶段'); expect(w.emitted('changed')).toBeUndefined()
+    expect($('stage-error')).not.toBeNull(); expect(w.emitted('changed')).toHaveLength(1)
   })
 })
 
@@ -212,7 +265,10 @@ describe('运营概览：跟进超期', () => {
     expect(api.projects.mock.calls[0][0]).toMatchObject({ stage: 'lead', facets: 'license_state' })
     expect($('ov-leads-link').textContent).toContain('共 3 个'); expect($('ov-leads-link').textContent).toContain('2 个超过提醒天数')
     expect([...$('ov-leads-overdue').querySelectorAll('a')].map((a) => a.dataset.testid)).toEqual(['ov-lead-st-3', 'ov-lead-st-1'])   // 按天数从多到少
-    expect($('ov-sum-lead').textContent).toContain('2')
+    // 待办链到全部跟进项目（列表筛不出只超期的），所以数字是跟进总数，超期数写在后半句
+    expect($('ov-sum-lead').textContent).toContain('3 个项目跟进中'); expect($('ov-sum-lead').textContent).toContain('2 个超过提醒天数')
+    expect($('ov-sum-lead').getAttribute('href') || '').toContain('stage=lead')
+    expect($('ov-leads-truncated')).toBeNull()
     expect($('ov-lic-not-activated').textContent).toContain('3')
   })
   test('没有跟进中的项目：整块不出，待办里也没有这一项', async () => {
@@ -220,6 +276,59 @@ describe('运营概览：跟进超期', () => {
     api.projects = async (p) => page([], p, { facets: { license_state: {} } })
     await route('/overview', Overview)
     expect($('ov-leads')).toBeNull(); expect($('ov-sum-lead')).toBeNull()
+  })
+  test('跟进项目一直没回：概览主体照出，刷新按钮不卡在忙碌，跟进块不出', async () => {
+    api.overview = async () => OV
+    api.projects = () => new Promise(() => {})
+    await route('/overview', Overview)
+    expect($('ov-summary').textContent).toContain('个报备待审')
+    expect($('ov-projects')).not.toBeNull(); expect($('ov-refresh').disabled).toBe(false)
+    expect($('ov-leads')).toBeNull(); expect($('ov-leads-err')).toBeNull(); expect(document.body.textContent).not.toContain('加载失败（')
+  })
+  test('跟进项目取失败：只在这一块写「跟进项目加载失败」并可重试，概览不报加载失败', async () => {
+    api.overview = async () => OV
+    let fail = true
+    api.projects = vi.fn(async (p) => { if (fail) throw new ApiError(500, 'boom'); return page([P(1, 'lead', { lead_days: 130, lead_overdue: true })], p) })
+    await route('/overview', Overview)
+    expect($('ov-summary').textContent).toContain('个报备待审'); expect(document.body.textContent).not.toContain('加载失败（')
+    expect($('ov-leads-err').textContent).toContain('跟进项目加载失败'); expect($('ov-leads')).toBeNull()
+    fail = false
+    $('ov-leads-retry').click(); await settle()
+    expect($('ov-leads-err')).toBeNull(); expect($('ov-leads-overdue').textContent).toContain('已跟进 130 天')
+  })
+  test('超过 50 页：标出只统计了一部分', async () => {
+    api.overview = async () => OV
+    api.projects = vi.fn(async (p) => ({ items: Array.from({ length: 100 }, (_, i) => P(p.page * 1000 + i, 'lead', { lead_days: 10 })), page: p.page, page_size: 100, total: 6000 }))
+    await route('/overview', Overview)
+    expect(api.projects).toHaveBeenCalledTimes(50)
+    expect($('ov-leads-truncated').textContent).toContain('只统计了前 5000 个')
+    expect($('ov-leads-link').textContent).toContain('共 6000 个')
+  })
+})
+
+describe('项目详情：标记后重取项目，阶段条和许可卡片跟着变', () => {
+  test('跟进 → 已签合同 → 已交付', async () => {
+    const st = { stage: 'lead' }
+    api.project = vi.fn(async () => P(9, st.stage, st.stage === 'lead' ? { lead_days: 3 } : { signed_on: '2026-12-01', contract_no: 'HT-9', ...(st.stage === 'delivered' ? { delivered_on: '2026-12-09' } : {}) }))
+    api.projectLicense = vi.fn(async () => (st.stage === 'lead' ? { state: 'not_activated', starts_on: null, ends_on: null, days_left: null, kind: null, history: [] }
+      : { state: 'active', starts_on: '2026-12-01', ends_on: '2027-11-30', days_left: 356, kind: 'paid', history: [] }))
+    api.signProject = vi.fn(async () => { st.stage = 'signed'; return { stage: 'signed' } })
+    api.deliverProject = vi.fn(async () => { st.stage = 'delivered'; return { stage: 'delivered' } })
+    await route('/projects/9', ProjectDetail, [], '/projects/:id')
+    expect($('stage-bar').dataset.stage).toBe('lead'); expect($('lic-not-activated')).not.toBeNull()
+    $('stage-sign').click(); await settle()
+    await type($('sign-contract'), 'HT-9'); await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect($('stage-bar').dataset.stage).toBe('signed')
+    expect($('stage-sign')).toBeNull(); expect($('stage-deliver')).not.toBeNull()
+    expect($('stage-contract').textContent).toContain('HT-9')
+    expect($('lic-not-activated')).toBeNull()   // 许可卡片按新阶段重挂、重取
+    expect(document.body.querySelector('[data-testid=license-card] [data-lic=active]')).not.toBeNull()
+    $('stage-deliver').click(); await settle()
+    await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect($('stage-bar').dataset.stage).toBe('delivered'); expect($('stage-deliver')).toBeNull()
+    expect($('stage-sub-delivered').textContent).toBe('2026-12-09')
   })
 })
 
@@ -272,6 +381,17 @@ describe('模拟数据（src/api/mock.js）', () => {
       const d = mockAdmin('POST', `/admin/projects/${s.id}/deliver`, { delivered_on: '2026-12-10', confirm: s.code }, plat())
       expect(d.json).toMatchObject({ stage: 'delivered', delivered_on: '2026-12-10', warning_code: 'no_gateway_online', warning: '还没有网关在线' })
     } finally { Object.assign(s, snap); _mockTestDb.licenses.splice(before) }
+  })
+  test('签合同缺签约日期或许可日期：422，不建许可、不改阶段（同后端必填）', () => {
+    const s = _mockTestDb.stations.find((x) => x.code === 'st-6b4m2x7r'), n = _mockTestDb.licenses.length
+    const full = { contract_no: 'HT-1', signed_on: '2026-12-09', license_starts_on: '2026-12-09', license_ends_on: '2027-12-08', confirm: s.code }
+    for (const k of ['signed_on', 'license_starts_on', 'license_ends_on', 'contract_no']) {
+      const { [k]: _, ...b } = full
+      expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, b, plat()).status, k).toBe(422)
+    }
+    expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, { ...full, signed_on: '2026/12/09' }, plat()).status).toBe(422)
+    expect(mockAdmin('POST', `/admin/projects/${s.id}/deliver`, { confirm: s.code }, plat()).status).not.toBe(200)
+    expect(_mockTestDb.licenses.length).toBe(n); expect(s.stage).toBe('lead')
   })
   test('审核通过：开关开 = 跟进、不建许可（日期可不带）；关 = 不带日期 400', () => {
     const body = { customer_name: 'zz-p108 客户', address: '江苏省无锡市新吴区长江路 9 号', project_name: 'zz-p108 站', station_type: 'air_compressor', agent_id: 2 }

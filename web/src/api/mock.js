@@ -889,6 +889,9 @@ function stageApi(act, id, body, me, platformRw) {
   const now = new Date().toISOString(), online = s.status === 'online'
   if (act === 'sign') {
     const b = body || {}, contract = (b.contract_no || '').trim()
+    // 同后端 SignBody：四项都必填（缺了 422），日期要是 YYYY-MM-DD
+    for (const k of ['contract_no', 'signed_on', 'license_starts_on', 'license_ends_on']) if (b[k] == null || b[k] === '') return err(422, `${k}: Field required`)
+    for (const k of ['signed_on', 'license_starts_on', 'license_ends_on']) if (!/^\d{4}-\d{2}-\d{2}$/.test(b[k])) return err(422, `${k}: Input should be a valid date`)
     if (b.license_ends_on < b.license_starts_on) return err(400, 'license_ends_on: 到期日不能早于起始日')
     if (!contract) return err(400, 'contract_no: 合同编号不能为空')
     if (b.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
@@ -901,7 +904,8 @@ function stageApi(act, id, body, me, platformRw) {
   } else {
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
     if (s.stage !== 'signed') return err(409, '项目不在已签合同阶段', 'state_changed')
-    if (!body?.delivered_on || (s.signed_on && body.delivered_on < s.signed_on)) return err(400, 'delivered_on: 交付日期不能早于签约日期')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(body?.delivered_on || '')) return err(422, 'delivered_on: Field required')
+    if (s.signed_on && body.delivered_on < s.signed_on) return err(400, 'delivered_on: 交付日期不能早于签约日期')
     Object.assign(s, { stage: 'delivered', stage_since: now, delivered_on: body.delivered_on })
     adminAudit('project.deliver', 'station', s.id, s.agent_id, { station_code: s.code, from_stage: 'signed', to_stage: 'delivered', delivered_on: body.delivered_on, gateway_online: online }, me)
   }

@@ -19,21 +19,29 @@ const router = useRouter()
 const data = ref(null), loadErr = ref(''), busy = ref(false)
 async function load() {
   busy.value = true
-  try { [data.value] = await Promise.all([api.overview(), loadLeads()]); loadErr.value = '' } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } finally { busy.value = false }
+  loadLeads()   // 跟进项目单独取、不等它：挂起或失败都不挡概览主体（评审第 1 轮）
+  try { data.value = await api.overview(); loadErr.value = '' } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } finally { busy.value = false }
 }
-// 跟进中的项目：拿不到不影响概览其余部分（不报错，整块不出）
-const leads = ref(null)
+// 跟进中的项目：在途时整块不出；失败只在这一块显示「跟进项目加载失败」+ 重试，不影响概览其余部分。
+// 最多取 LEAD_PAGES 页（每页 100），取不全时标「只统计了前 N 个」
+const LEAD_PAGES = 50
+const leads = ref(null), leadsErr = ref(false), leadsBusy = ref(false)
+let leadSeq = 0
 async function loadLeads() {
+  const my = ++leadSeq
+  leadsBusy.value = true; leadsErr.value = false
   try {
-    const items = []; let facets = null
-    for (let page = 1; page <= 50; page++) {
+    const items = []; let facets = null, total = null
+    for (let page = 1; page <= LEAD_PAGES; page++) {
       const r = await api.projects({ stage: 'lead', page, page_size: 100, ...(page === 1 ? { facets: 'license_state' } : {}) })
-      if (page === 1) facets = r.facets
+      if (page === 1) { facets = r.facets; total = r.total ?? null }
       items.push(...r.items)
       if (r.items.length < 100 || items.length >= (r.total ?? Infinity)) break
     }
-    leads.value = { total: items.length, overdue: items.filter((p) => p.lead_overdue).sort((a, b) => (b.lead_days ?? 0) - (a.lead_days ?? 0)), notActivated: facets?.license_state?.not_activated || 0 }
-  } catch { leads.value = null }
+    if (my !== leadSeq) return
+    leads.value = { total: Math.max(items.length, total ?? 0), fetched: items.length, truncated: total != null && items.length < total,
+      overdue: items.filter((p) => p.lead_overdue).sort((a, b) => (b.lead_days ?? 0) - (a.lead_days ?? 0)), notActivated: facets?.license_state?.not_activated || 0 }
+  } catch { if (my === leadSeq) { leads.value = null; leadsErr.value = true } } finally { if (my === leadSeq) leadsBusy.value = false }
 }
 const LEAD_SHOW = 8
 
@@ -45,7 +53,8 @@ const SUMMARY = computed(() => s.value ? [
   { k: 'gw', n: s.value.gateways_offline, t: '台网关离线', to: '/gateways?status=offline' },
   { k: 'lic', n: s.value.licenses_expiring_30d, t: '个项目年费 30 天内到期', to: '/projects?license_state=expiring' },
   { k: 'alarm', n: s.value.alarms_critical_active, t: '条严重告警未恢复', href: alarmsUrl({ status: 'active', severity: 'critical', scope: 'all' }) },
-  ...(leads.value?.total ? [{ k: 'lead', n: leads.value.overdue.length, t: '个项目跟进超期', to: '/projects?stage=lead' }] : []),
+  // 链到全部跟进项目（列表不能只筛超期），所以数字写跟进总数，超期数放在后半句
+  ...(leads.value?.total ? [{ k: 'lead', n: leads.value.total, t: `个项目跟进中${leads.value.overdue.length ? `（${leads.value.overdue.length} 个超过提醒天数）` : ''}`, to: '/projects?stage=lead', warn: leads.value.overdue.length > 0 }] : []),
 ] : [])
 
 const top = computed(() => data.value?.alarms.top || [])
@@ -144,7 +153,7 @@ const reload = async () => { await load() }
         <span v-if="i" class="mx-2 text-muted-foreground" aria-hidden="true">·</span>
         <component :is="it.href ? 'a' : 'router-link'" v-bind="it.href ? { href: it.href, target: '_blank', rel: 'noopener' } : { to: it.to }"
           class="rounded-sm underline-offset-4 hover:underline focus-visible:outline-2" :class="it.n ? 'text-foreground' : 'text-muted-foreground'" :data-testid="`ov-sum-${it.k}`">
-          <span class="font-semibold tabular-nums" :class="it.n && (it.k === 'alarm' ? 'text-destructive' : it.k === 'lead' && 'text-[var(--ui-warning-ink)]')">{{ it.n }}</span> {{ it.t }}</component>
+          <span class="font-semibold tabular-nums" :class="it.n && (it.k === 'alarm' ? 'text-destructive' : it.warn && 'text-[var(--ui-warning-ink)]')">{{ it.n }}</span> {{ it.t }}</component>
       </template>
     </div>
 
@@ -211,6 +220,8 @@ const reload = async () => { await load() }
     </div>
 
     <!-- 跟进中的项目（P1-08）：超过提醒天数的标出来；没有跟进中的项目整块不出 -->
+    <p v-if="leadsErr && !leadsBusy" class="flex flex-wrap items-center gap-2 text-sm text-destructive" role="alert" data-testid="ov-leads-err">跟进项目加载失败
+      <Button variant="outline" size="sm" class="h-10" data-testid="ov-leads-retry" @click="loadLeads">重试</Button></p>
     <section v-if="leads?.total" class="rounded-lg border p-5" data-testid="ov-leads">
       <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
         <h2 class="text-base font-semibold">跟进中的项目</h2>
@@ -224,6 +235,7 @@ const reload = async () => { await load() }
         </li>
       </ul>
       <p v-else class="text-sm text-muted-foreground">没有超过提醒天数的项目。</p>
+      <p v-if="leads.truncated" class="mt-2 text-xs text-[var(--ui-warning-ink)]" data-testid="ov-leads-truncated">跟进项目太多，只统计了前 {{ leads.fetched }} 个，超期名单可能不全；到项目列表按阶段筛选查看全部。</p>
       <p class="mt-2 text-xs text-muted-foreground">跟进超过提醒天数只在这里标出，不会自动释放或停用。</p>
     </section>
 

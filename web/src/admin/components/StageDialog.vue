@@ -15,7 +15,7 @@ import { DIALOG_TOUCH } from '../devcfg.js'
 import { todayYmd, plusYear } from '../../license.js'
 
 const props = defineProps({ mode: { type: String, default: null }, project: { type: Object, required: true } })   // mode: 'sign' | 'deliver' | null（关）
-const emit = defineEmits(['close', 'done'])
+const emit = defineEmits(['close', 'done', 'stale'])   // stale：409 state_changed（别人已经标记过），框不关、显示原话，让父组件重取项目
 const sign = computed(() => props.mode === 'sign')
 const contract = ref(''), signedOn = ref(''), starts = ref(''), ends = ref(''), deliveredOn = ref(''), typed = ref(''), busy = ref(false), err = ref('')
 watch(() => props.mode, (m) => {
@@ -54,7 +54,7 @@ async function submit() {
     if (r.warning) toast.warning(`已标记已交付。${r.warning}，网关接通、数据正常后请再核对。`)
     else toast.success(mode === 'sign' ? `已标记已签合同，年费许可已开通（到 ${ends.value}）` : '已标记已交付')
     emit('done', r)
-  } catch (e) { err.value = errText(e) } finally { busy.value = false }
+  } catch (e) { err.value = errText(e); if (e?.status === 409 && e?.code === 'state_changed') emit('stale') } finally { busy.value = false }
 }
 function onEnter(e) { if (e.isComposing || e.keyCode === 229) return; submit() }
 const lab = 'flex flex-col gap-1.5', sub = 'text-muted-foreground'

@@ -46,6 +46,6 @@ function done(r) { dlg.value = null; emit('changed', r) }
       <Button v-if="action === 'sign'" size="sm" class="max-md:h-10" data-testid="stage-sign" @click="dlg = 'sign'"><FileSignature />标记已签合同</Button>
       <Button v-else-if="action === 'deliver'" size="sm" class="max-md:h-10" data-testid="stage-deliver" @click="dlg = 'deliver'"><PackageCheck />标记已交付</Button>
     </div>
-    <StageDialog :mode="dlg" :project="project" @close="dlg = null" @done="done" />
+    <StageDialog :mode="dlg" :project="project" @close="dlg = null" @done="done" @stale="emit('changed', null)" />
   </section>
 </template>
