@@ -101,7 +101,8 @@ class ListP6DbTest(unittest.TestCase):
         hit = self.get("/api/admin/projects", page_size=100, q=p0["code"].upper())["items"]
         self.assertIn(p0["id"], [p["id"] for p in hit])
         brief = self.get("/api/admin/projects", page_size=100, view="brief")["items"]
-        self.assertEqual({tuple(sorted(b)) for b in brief}, {("agent_id", "code", "id", "name")})
+        # P1-07：brief 带 stage（登记网关的项目下拉按阶段筛 / 显示，P1-08 用）
+        self.assertEqual({tuple(sorted(b)) for b in brief}, {("agent_id", "code", "id", "name", "stage")})
         self.get("/api/admin/projects", 400, status="bogus")
         self.get("/api/admin/projects", 400, sort="bogus")
         self.get("/api/admin/projects", 400, agent_id="x")
