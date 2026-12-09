@@ -15,6 +15,7 @@ from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, Platform
 from newco.agent.insight import (GATEWAY_RULES, ONGOING, SYSTEM, Call, InsightRunner, alarm_ids, alarm_objects, annotate_alarms,
                                  facts_for, slim)
 from newco.agent.llm import ModelReply, ToolCall
+from newco.agent.loop import Agent
 from newco.agent.tools import data
 from newco.agent.tools.base import Registry
 from tests import test_insight as ti   # 只借假模型和假工具；不 import 用例类（discover 会在本模块再跑一遍）
@@ -80,7 +81,7 @@ class TwoUnrelatedAlarmsTest(unittest.TestCase):
         self.assertEqual(rows, [(f"items[{ID_A}].duration_s", "60 s"), (f"items[{ID_B}].duration_s", "60 s")])
         ev = out.payload["findings"][0]["evidence"]
         self.assertEqual([(e["label"], e["value"], e["unit"]) for e in ev],
-                         [("11-13 17:51 meter-a1 测点无数据 持续", 60, "s"), ("11-13 17:56 ai-b1 测点无数据 持续", 60, "s")])
+                         [("告警持续 · 11-13 17:51 meter-a1 测点无数据", 60, "s"), ("告警持续 · 11-13 17:56 ai-b1 测点无数据", 60, "s")])
         self.assertEqual(out.payload["checks"]["unverified_numbers"], {})
         self.assertEqual(out.payload["usage"]["model_calls"], 1)
 
@@ -115,10 +116,17 @@ class TwoUnrelatedAlarmsTest(unittest.TestCase):
         """钉：系统提示词有一条讲「什么情况下才能把两条告警说成同一件事」：先核对起止时间有没有重叠、对象是不是同一个或上下级，
         不满足就分开写，拿不准也分开写并注明「时间接近，未确认相关」。「只输出 JSON」仍是最后一条。删掉第 8 条 → 红。"""
         rule = SYSTEM.split("\n8. ", 1)[1].split("\n9. ", 1)[0]
-        for words in ("把两条告警说成同一件事", "起止时间有重叠", "对象是同一个，或者是上下级", "网关和它下面的设备",
-                      "时间不重叠，或者对象无关，就分开写成两件事", "拿不准的", "也分开写，并注明「时间接近，未确认相关」",
-                      "还没恢复的 end 写「仍在持续」", "对象写着「全站」的是站级告警（例如出口压力低），没有具体设备",
-                      "它和设备、网关的告警不算同一个对象，也不算上下级", "两条站级告警类型（rule）相同才算同一个对象"):
+        for words in ("把两条告警说成同一件事", "起止时间有重叠", "对象是同一个，或者是上下级",
+                      "上下级只有一种：一条是网关离线（rule 是「网关离线」），另一条的 gateway 就是这个网关",
+                      "站级告警和没接网关的设备没有这一项", "没有 gateway 的告警不和任何网关算上下级",
+                      "同一个网关下面的两台设备是平级，不算上下级",
+                      "时间不重叠，或者对象无关，就当两件事分开讲", "开始时间只差几分钟不说明它们有关系",
+                      "拿不准的", "也分开讲，并注明「时间接近，未确认相关」",
+                      "分开讲不要求各占一条发现", "可以放在同一条发现里分句写，写明是两件事", "不要为了少写几条把它们说成一件事",
+                      "end 写「仍在持续」", "对象写着「全站」的是站级告警（例如出口压力低），没有具体设备",
+                      "它和设备、网关的告警不算同一个对象，也不算上下级", "两条站级告警类型（rule）相同才算同一个对象",
+                      "告警的 id 只用来对上事实表里 items[id] 那一行", "证据（evidence）仍然只写事实编号（F…）",
+                      "id 不要写进任何文字，也不要当事实编号用"):
             self.assertIn(words, rule, words)
         self.assertTrue(SYSTEM.rstrip().endswith("9. 只输出一个 JSON 对象，不要输出其他文字、不要 markdown 代码块。"))
         self.assertEqual(re.findall(r"^(\d+)\. ", SYSTEM, re.M), [str(i) for i in range(1, 10)])
@@ -145,7 +153,7 @@ class AlarmObjectTest(unittest.TestCase):
         self.assertEqual(json.dumps(src, ensure_ascii=False), keep)      # 不改工具返回的原对象
         got = [(a.get("object"), a.get("object_key"), a.get("gateway")) for a in c.result["items"]]
         self.assertEqual(got, [("meter-a1 A 区电表", "meter-a1", "gw-a-01"), ("网关 gw-a-01", "网关/gw-a-01", "gw-a-01"),
-                               ("ai-b1:p_out B 区采集器", "ai-b1:p_out", "gw-b-01"),
+                               ("ai-b1:p_out B 区采集器", "ai-b1", "gw-b-01"),
                                ("全站（站级告警，没有具体设备）", "全站/出口压力低", None),
                                ("gone-x9", "gone-x9", None), (None, None, None)])
         shown = slim("get_alarms", c.result)["items"]
@@ -168,7 +176,7 @@ class AlarmObjectTest(unittest.TestCase):
         annotate_alarms(c, objs)
         self.assertEqual([(a.get("object"), a.get("object_key"), a.get("gateway")) for a in c.result["items"]], [
             ("网关 gw-a-01", "网关/gw-a-01", "gw-a-01"), ("gw-a-01 撞名的采集器", "gw-a-01", "gw-b-01"),
-            ("网关 gw-gone-9", "网关/gw-gone-9", "gw-gone-9"),          # 总览里已经没有的网关，按规则仍认得出是网关
+            ("网关 gw-gone-9", "网关/gw-gone-9/配置下发失败", "gw-gone-9"),   # 总览里已经没有的网关，按规则仍认得出是网关；不是网关离线，键带规则名
             ("gw-a-01", "gw-a-01", None), ("网关 gw-b-01", "网关/gw-b-01", "gw-b-01")])
         self.assertEqual(len(set(alarm_ids(src))), 5)
         self.assertEqual(GATEWAY_RULES, {"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
@@ -180,6 +188,90 @@ class AlarmObjectTest(unittest.TestCase):
         rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
         self.assertEqual([(e["time"], e["objects"], e["gateway"]) for e in rows],
                          [("17:51", ["网关/gw-a-01"], "gw-a-01"), ("17:53", ["gw-a-01"], "gw-b-01")])
+
+    def daily(self, ov, items, reply=None):
+        say = reply or (lambda msgs: {"summary": "正常。", "findings": []})
+        m = ti.FakeModel(say, say)
+        out = InsightRunner(ti.cfg(), ti.registry({"get_site_overview": ov, "get_alarms": {"total": len(items), "items": items}}), m,
+                            now=lambda: ti.NOW).daily_report("st-lab-01", date(2026, 11, 13))
+        self.assertEqual(out.status, "ok", out.error)
+        return out, m
+
+    def test_unknown_object_rows_stay_apart(self):
+        """钉：对象不明的告警各写各的——同一分钟、同一条规则、都没有 subject 的两条，时间线上是两行（不并成「× 2」），
+        对象键是空的、没有所属网关。把分组键里兜底的序号去掉 → 并成一行，红。"""
+        out, _ = self.daily(OV, [alarm("测点无数据", None, "17:51:00", "17:52:00", 60, title="甲 测点无数据"),
+                                 alarm("测点无数据", None, "17:51:30", "17:52:30", 60, title="乙 测点无数据")])
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual([(e["event"], e["objects"], e["gateway"]) for e in rows],
+                         [("警告告警：甲 测点无数据，持续 60 秒", [], None), ("警告告警：乙 测点无数据，持续 60 秒", [], None)])
+
+    def test_end_at_is_real_recovery_time_across_midnight(self):
+        """钉：日报里时长是裁剪到当天的（23:50 开始、次日 00:10 恢复的告警，当天只算 600 秒），但时间线的 end_at 要给真实的
+        恢复时刻（次日 00:10），前端才写得出「次日 00:10」。改成一律「开始 + 时长」→ 变成当天 24:00，红。
+        工具没给 end 的（旧结果）才用开始 + 时长。"""
+        a = {**alarm("测点无数据", "meter-a1", "23:50:00", "23:59:59", 1200), "end": "2026-11-14T00:10:00+08:00"}
+        out, _ = self.daily(OV, [a, {k: v for k, v in alarm("测点无数据", "ai-b1", "10:00:00", "10:01:00", 60).items() if k != "end"}])
+        rows = {e["time"]: e for e in out.payload["timeline"] if e["kind"] == "alarm"}
+        self.assertEqual((rows["23:50"]["start_at"], rows["23:50"]["end_at"]), ("2026-11-13T23:50:00+08:00", "2026-11-14T00:10:00+08:00"))
+        self.assertEqual(rows["23:50"]["event"], "警告告警：meter-a1 测点无数据，持续 10 分钟")
+        self.assertEqual(rows["10:00"]["end_at"], "2026-11-13T10:01:00+08:00")
+
+    def test_same_device_different_points_one_object(self):
+        """钉：同一台设备不同测点的告警算同一个对象——「c1:p_out」和「c1」的对象键都是位号 c1（设备没接网关时，时间线上靠对象键
+        合并）；给模型看的 object 仍写全（带测点）。两条的编号仍然不同。把对象键改回整串 subject → 红。"""
+        ov = {**OV, "devices": OV["devices"] + [{"code": "c1", "name": "1# 空压机", "points": []}]}
+        src = [alarm("传感器断线", "c1:p_out", "10:00:00", "10:30:00", 1800), alarm("加卸载频繁", "c1", "10:10:00", "10:20:00", 600),
+               alarm("传感器断线", "x9:p_out", "10:00:00", "10:30:00", 1800)]
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"total": 3, "items": src})
+        annotate_alarms(c, alarm_objects(ov))
+        self.assertEqual([(a["object"], a["object_key"], a.get("gateway")) for a in c.result["items"]],
+                         [("c1:p_out 1# 空压机", "c1", None), ("c1 1# 空压机", "c1", None), ("x9:p_out", "x9", None)])
+        self.assertEqual(len(set(alarm_ids(src))), 3)
+        out, _ = self.daily(ov, src[:2])
+        self.assertEqual([e["objects"] for e in out.payload["timeline"] if e["kind"] == "alarm"], [["c1"], ["c1"]])
+
+    def test_object_name_digits_are_not_known_values(self):
+        """钉（自审建议 2）：告警对象里的设备名称是称呼，名称里的数字不算「可以出现在文字里的数」。日报，设备叫
+        「37kW 冷却水泵 6#」，模型写「水泵功率 37 kW，今天启停 6 次」→ 两个数都标未核实，并触发一次改写（和改之前一样）。
+        把 object 从不算数的键里去掉 → 不标了，红。网关编号、告警编号同理。"""
+        ov = {**OV, "devices": OV["devices"] + [{"code": "pump-7", "name": "37kW 冷却水泵 6#", "gateway": "gw-a-01", "points": []}]}
+        out, m = self.daily(ov, [alarm("测点无数据", "pump-7", "17:51:00", "17:52:00", 60)],
+                            lambda msgs: {"summary": "水泵功率 37 kW，今天启停 6 次。", "findings": []})
+        self.assertIn('"object":"pump-7 37kW 冷却水泵 6#"', m.calls[0]["messages"][-1]["content"])
+        self.assertEqual(out.payload["checks"]["unverified_numbers"], {"summary": ["37 kW", "6 次"]})
+        self.assertEqual(len(m.calls), 2)
+        # 所属网关的编号同理（编号里带空格和数字的少见，但不拦的话「gw 6」里的 6 会让「6 次」算核实过）
+        ov = {**OV, "devices": OV["devices"] + [{"code": "pump-7", "name": "冷却水泵", "gateway": "gw 6", "points": []}]}
+        out, m = self.daily(ov, [alarm("测点无数据", "pump-7", "17:51:00", "17:52:00", 60)],
+                            lambda msgs: {"summary": "今天启停 6 次。", "findings": []})
+        self.assertIn('"gateway":"gw 6"', m.calls[0]["messages"][-1]["content"])
+        self.assertEqual(out.payload["checks"]["unverified_numbers"], {"summary": ["6 次"]})
+
+    def test_alarm_without_duration(self):
+        """钉：接口没给时长（duration_s 为空）的告警不报错：进提示词，事实表里不给它单独的一行（没有可引用的数），
+        别的告警照常有。去掉「时长是数才加行」的判断 → 报错，红。"""
+        m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+        out = runner(m, {"total": 2, "items": [alarm("测点无数据", "meter-a1", "17:51:00", "17:52:00", None),
+                                               alarm("测点无数据", "ai-b1", "17:56:00", "17:57:00", 60)]}).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        p = m.calls[0]["messages"][-1]["content"]
+        self.assertEqual(re.findall(r"^F\d+ C\d+ items\[(.*)\]\.duration_s = ", p, re.M), ["测点无数据|ai-b1|2026-11-13T17:56:00"])
+        self.assertEqual(len(alarm_items(p)), 2)
+
+    def test_evidence_label_keeps_status_when_title_is_long(self):
+        """钉：证据名称截到 40 字。「告警持续」放在最前面，标题再长，截掉的也只是标题的尾巴，看得出这个数是持续时长。"""
+        long = "储气罐出口总管压力变送器（量程 0–1.6 MPa，二号厂房东侧）测点长时间无有效数据"
+        al = {"total": 1, "items": [alarm("测点无数据", "meter-a1", "17:51:00", "17:52:00", 60, title=long)]}
+
+        def answer(msgs):
+            return {"summary": "正常。", "findings": [{"key": "a", "title": "测点无数据", "level": "提示", "cause": "见证据。", "suggestion": "复查。",
+                                                      "evidence": [{"fact": ti.fact_id(msgs[-1]["content"], "告警记录", "items[测点无数据|meter-a1|2026-11-13T17:51:00].duration_s")}]}]}
+        out = runner(ti.FakeModel(answer), al).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out.status, "ok", out.error)
+        label = out.payload["findings"][0]["evidence"][0]["label"]
+        self.assertEqual(len(label), 40)
+        self.assertTrue(label.startswith("告警持续 · 11-13 17:51 储气罐出口总管压力变送器"), label)
 
     def test_one_alarm_one_id(self):
         """钉：一条告警一个编号。规则、对象、开始时刻都一样（正常不会有）时也不重：后面的加 ~。方括号换成下划线
@@ -241,7 +333,17 @@ class AlarmObjectTest(unittest.TestCase):
         self.assertLessEqual(len(line), ti.cfg().loop.max_tool_result_chars)
         got = json.loads(line)
         self.assertTrue(0 < len(got["items"]) < 20)
-        self.assertEqual(got["items_note"], f"篇幅有限，只列出前 {len(got['items'])} 条明细")
+        n = len(got["items"])
+        self.assertEqual(got["items_note"], f"篇幅有限，这里只列出前 {n} 条明细，另有 {20 - n} 条没有列出（没有它们的对象和起止时间）；"
+                                            "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")
+        p = m.calls[0]["messages"][-1]["content"]
+        self.assertEqual(len(re.findall(r"^F\d+ C\d+ items\[.*\]\.duration_s = ", p, re.M)), 20)   # 事实表仍是 20 行，说明里讲了
+        # 说明里的「前 N 条」「另有 M 条」不算可以引用的数（说明只在拼提示词时加，不进已知数值）：模型照抄这两个数仍标未核实
+        say = lambda msgs: {"summary": f"另有 {20 - n} 条待查，已看 {n} 条。", "findings": []}  # noqa: E731
+        m2 = ti.FakeModel(say, say)
+        out2 = runner(m2, al).patrol("st-lab-01", ti.NOW)
+        self.assertEqual(out2.payload["checks"]["unverified_numbers"].get("summary"), [f"{20 - n} 条", f"{n} 条"])
+        self.assertGreater(20 - n, 1)
         self.assertTrue(all(a["end"] and a["object"] == "meter-a1 A 区电表" for a in got["items"]))
 
 
@@ -379,6 +481,47 @@ class Replay20261204Test(ReplayBase, unittest.TestCase):
         stale = re.findall(r"^F\d+ C\d+ items\[测点无数据\|(.*?)\|.*\]\.duration_s = (\d+) s$", p, re.M)
         self.assertEqual(sorted(stale), [("ai8-01", "31"), ("meter-c1", "164"), ("pump-1", "880")])
         self.assertIn("by_rule.测点无数据.total_duration_s = 1075 s", p)
+
+
+class ChatToolResultTest(unittest.TestCase):
+    """命令行问答（python -m newco.agent ask / chat）用的是同一套取数工具，工具结果不经 slim、原样（截到 6000 字）给模型。"""
+
+    def test_twenty_alarms_not_truncated_and_no_code_only_fields(self):
+        """钉（自审建议 6）：20 条真实长度的告警（12 月 4 日样例的 6 条循环凑数），问答里工具结果不截断、是完整的 JSON、20 条都在；
+        只给程序用的 rule_id 不进问答的提示词（不占篇幅）；subject（告警对象）进，这是新增给模型看的字段。
+        去掉 loop 里去 rule_id 的那一步 → 超过 6000 字被从中间截断，红。巡检 / 日报直接调工具，照常拿得到 rule_id。"""
+        fx = json.loads((FIXTURES / "patrol_replay_20261204.json").read_text(encoding="utf-8"))
+        src = fx["alarms"]["items"]
+        alarms = {**fx["alarms"], "total": 20, "items": [src[i % len(src)] for i in range(20)]}
+
+        class Api:
+            def get(self, path, params=None):
+                return {"/api/realtime": fx["realtime"], "/api/overview": fx["overview"], "/api/alarms": alarms}[path]
+        reg = Registry()
+        for t in data.build(Api()):
+            reg.register(t)
+        raw = reg.run("get_alarms", {"site": fx["site"], "hours": 24})
+        self.assertEqual({a["rule_id"] for a in raw["items"]}, {"gateway_offline", "point_stale", "pressure_low", "cycles_high"})
+
+        class Model:
+            calls = []
+
+            def complete(self, messages, tools, *, timeout_s, tool_choice=None):
+                self.calls.append([dict(x) for x in messages])
+                if len(self.calls) == 1:
+                    return ModelReply(content=None, tool_calls=[ToolCall(id="c1", name="get_alarms",
+                                                                         arguments=json.dumps({"site": fx["site"], "hours": 24}))], usage={})
+                return ModelReply(content="完成", usage={})
+        m = Model()
+        r = Agent(m, reg, LoopCfg(tool_timeout_s=2), "SYS").ask("今天有哪些告警")
+        self.assertEqual(r.answer, "完成")
+        content = next(x["content"] for x in m.calls[-1] if x["role"] == "tool")
+        self.assertLessEqual(len(content), LoopCfg().max_tool_result_chars)
+        self.assertNotIn("已截断", content)
+        got = json.loads(content)
+        self.assertEqual(len(got["items"]), 20)
+        self.assertNotIn("rule_id", content)
+        self.assertEqual(got["items"][0]["subject"], src[0]["subject"])
 
 
 if __name__ == "__main__":

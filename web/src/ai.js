@@ -196,9 +196,12 @@ export function startsByHour(byHour, date, nowHour = 23) {
 /**
  * 时间线：AI 巡检自身的「首次发现」不算站里发生的事，去掉；相关的告警合并成一件。
  *
- * 新记录（规划条目 21 起，告警行带 start_at / end_at / active / objects / gateway）：两条告警要同时满足才合并——
- *   ① 对象相关：同一个对象，或在同一个网关下（网关自己的告警也算在它下面）；对象不明的不和任何一条合并；
- *   ② 时间接得上：后一条开始时，前一件还没恢复，或恢复后不到 gapMin 分钟（用真实的恢复时间；仍在持续的一直算没恢复）。
+ * 新记录（规划条目 21 起，告警行带 start_at / end_at / active / objects / gateway）：后一条告警并进前面某一件，只有两种情况——
+ *   ① 同一个对象：这一件里同一个对象的告警还没恢复，或恢复后不到 gapMin 分钟（同一个对象反复报，算一件）；
+ *   ② 上下级：这一件里有网关离线（对象键「网关/编号」），后一条是这个网关下面的设备告警，而且开始时网关离线还没恢复
+ *      （按网关离线那一条自己的起止时间量；仍在持续 = 网关还断着）。
+ *   同一个网关下的两台设备是平级，没有网关离线垫着就不合并——哪怕其中一条一直没恢复，也不会把同网关下之后的告警都吸过来。
+ *   对象不明的不和任何一条合并。口径和 AI 提示词第 8 条一致：时间重叠，且对象同一或上下级。
  *   不相关的告警夹在中间不打断（17:51 网关离线、17:56 别处的告警、17:58 这个网关下的测点无数据 → 第一条和第三条合成一件）。
  * 旧记录（告警行没有 start_at）：没有恢复时间和对象，沿用旧办法——只看开始时间，和上一行相隔 ≤ gapMin 分钟就合并。
  *   这样旧日报的显示和改之前一样，不报错也不变差；要它也按对象分开，只能重新生成那天的日报。
@@ -215,22 +218,21 @@ export function groupTimeline(items, gapMin = 20) {
     if (kind === 'alarm' && !Number.isNaN(t0)) {
       const objs = Array.isArray(it.objects) ? it.objects.filter((o) => typeof o === 'string' && o) : []
       const t1 = it.active ? Infinity : Number.isNaN(ms(it.end_at)) ? t0 : ms(it.end_at)   // 恢复时间缺了：只当它持续到开始那一刻
+      const down = it.gateway && objs.includes(`网关/${it.gateway}`)   // 这一行是网关离线
       let g = null
       for (let i = out.length - 1; i >= 0 && !g; i--) {
         const x = out[i]
-        if (x.kind !== 'alarm' || x._t1 == null || t0 > x._t1 + gap) continue
-        if (objs.some((o) => x._objs.has(o)) || (it.gateway && x._gws.has(it.gateway))) g = x
+        if (x.kind !== 'alarm' || x._t1 == null) continue
+        const same = objs.some((o) => x._ends.has(o) && t0 <= x._ends.get(o) + gap)
+        const up = !down && it.gateway ? x._down.get(it.gateway) : null
+        if (same || (up && t0 >= up[0] && t0 <= up[1])) g = x
       }
-      if (g) {
-        g.events.push(it.event)
-        objs.forEach((o) => g._objs.add(o))
-        if (it.gateway) g._gws.add(it.gateway)
-        if (t1 > g._t1) g._t1 = t1
-        if (levelOf(it) === 'c') g.level = 'c'
-      } else {
-        out.push({ time: it.time, kind, events: [it.event], level: levelOf(it), _t0: t0, _t1: t1,
-          _objs: new Set(objs), _gws: new Set(it.gateway ? [it.gateway] : []) })
-      }
+      if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _t1: t1, _ends: new Map(), _down: new Map() })
+      g.events.push(it.event)
+      for (const o of objs) g._ends.set(o, Math.max(t1, g._ends.get(o) ?? -Infinity))
+      if (down) { const d = g._down.get(it.gateway); g._down.set(it.gateway, [Math.min(t0, d?.[0] ?? t0), Math.max(t1, d?.[1] ?? t1)]) }
+      if (t1 > g._t1) g._t1 = t1
+      if (levelOf(it) === 'c' || !g.level) g.level = levelOf(it)
       continue
     }
     const prev = out[out.length - 1]
@@ -247,7 +249,7 @@ export function groupTimeline(items, gapMin = 20) {
     if (fresh) {
       g.ongoing = g._t1 === Infinity
       g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._t0, g._t1)
-      for (const k of ['_t0', '_t1', '_objs', '_gws']) delete g[k]
+      for (const k of ['_t0', '_t1', '_ends', '_down']) delete g[k]
     }
     if (g.events.length < 2) { g.title = g.events[0]; continue }
     const heads = []

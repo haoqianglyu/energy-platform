@@ -255,7 +255,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
                                "description": "返回的最多行数（客户端再聚合），默认 48"}},
                  ["site", "points"]), get_history),
         Tool("get_alarms",
-             "查告警：每条含标题、类型、级别、对象（subject：设备位号或网关编号，空 = 全站）、开始 / 恢复时间、持续时长、"
+             "查告警：每条含标题、类型、级别、对象（subject：设备位号或 位号:测点，网关类告警是网关编号，空 = 站级告警、没有具体设备）、"
+             "开始 / 恢复时间、持续时长、"
              "描述（触发时的数值）、触发规则（即告警原因的判定条件）；"
              "另给按类型汇总的条数和总时长。site 可填 all 表示所有可见站。",
              obj({"site": {**SITE_PROP, "description": SITE_PROP["description"] + "；或 all = 全部可见站"},

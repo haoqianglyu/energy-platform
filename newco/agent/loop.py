@@ -50,6 +50,16 @@ def _parse_args(raw: str):
     return v
 
 
+CODE_ONLY = ("rule_id",)   # 工具结果里只给程序用的字段（巡检按它判断告警对象是不是网关），不给模型看，也不占问答的篇幅
+
+
+def _for_model(v):
+    """去掉列表条目里只给程序用的字段。"""
+    if isinstance(v, dict) and isinstance(v.get("items"), list):
+        return {**v, "items": [{k: x for k, x in it.items() if k not in CODE_ONLY} if isinstance(it, dict) else it for it in v["items"]]}
+    return v
+
+
 def _dumps(obj) -> str:
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), default=str)
 
@@ -207,7 +217,7 @@ class Agent:
             budget = max(0.5, min(self.cfg.tool_timeout_s - (self.clock() - t), deadline - self.clock()))
             try:
                 val, ms = fut.result(timeout=budget)
-                content, truncated = self._clip(_dumps(val))
+                content, truncated = self._clip(_dumps(_for_model(val)))
                 emit({"type": "tool", "name": c.name, "args": args, "ms": ms, "ok": True, "chars": len(content),
                       "truncated": truncated})
                 cache[c.name + _dumps(args)] = content

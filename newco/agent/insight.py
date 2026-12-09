@@ -200,7 +200,7 @@ def facts_for(call: Call, start_index: int) -> list[Fact]:
     rows = list(flatten(r if isinstance(r, (dict, list)) else {}))
     # 告警明细：flatten 不进 items（SKIP_KEYS），原来事实表里只有按规则名汇总的 by_rule.<规则>.count / total_duration_s，
     # 同一条规则的几条告警只有一行、分不开。这里给每条告警单独一行，编号 = 规则|对象|开始时刻（alarm_ids）。
-    # 证据名称写「开始时刻 + 标题」：编号是对账用的，不拿来给人看
+    # 证据名称写「告警持续 · 开始时刻 标题」：编号是对账用的，不拿来给人看；「持续」放前面，名称截到 40 字时截掉的是标题的尾巴
     alarms = (r.get("items") or []) if call.tool == "get_alarms" and isinstance(r, dict) else []
     alarm_names = {a["id"]: f"{str(a.get('start') or '')[5:16].replace('T', ' ')} {a.get('title') or a.get('rule') or ''}".strip()
                    for a in alarms}
@@ -217,7 +217,7 @@ def facts_for(call: Call, start_index: int) -> list[Fact]:
             if key in GENERIC_KEYS:   # 「条数 1 条」看不出是什么：带上所属的对象（告警类型 / 网关 / 测点）
                 owner = _owner(path)
                 if owner:
-                    label = f"{alarm_names.get(owner, owner)} {label}"
+                    label = f"告警{label} · {alarm_names[owner]}" if owner in alarm_names else f"{owner} {label}"
             if call.tool == "get_history" and ".stats." in path:   # 统计值的单位跟测点
                 sid = path.split("[", 1)[1].split("]", 1)[0] if "[" in path else None
                 unit = next((x.get("unit") or "" for x in (r.get("series") or []) if x.get("id") == sid), unit)
@@ -304,6 +304,12 @@ class Known:
     sig: int = 3      # 已知值的有效数字位数
 
 
+# 工具结果里这些键下面的文字不算「可以出现在文字里的数」：rows / data 是原始曲线；其余是称呼和编号——site（项目名）、
+# 告警的 object（位号加设备名称，「37kW 冷却水泵 6#」里的 37、6 不是量出来的数）、gateway、id。
+# （清单被裁时加的 items_note 只在拼提示词时才有，本来就不经过这里）
+NOT_VALUES = frozenset({"rows", "data", "site", "object", "gateway", "id"})
+
+
 def known_values(facts: list[Fact], calls: list[Call], savings: list[dict]) -> list[Known]:
     """可以出现在文字里的数：事实表的值（带单位）+ 工具结果文字字段里写着的数（site_notes「14 W」、公式「6000 h」等，带它自己的单位）
     + 节省候选。不含原始曲线行、字典键。"""
@@ -318,7 +324,7 @@ def known_values(facts: list[Fact], calls: list[Call], savings: list[dict]) -> l
             out.extend(Known(n.value, n.family, n.factor, n.sig) for n in tokens(x) if n.family != "cn")
         elif isinstance(x, dict):
             for kk, v in x.items():
-                if kk not in ("rows", "data", "site"):   # site = 项目名等称呼：名字里的数字不是可引用的数值
+                if kk not in NOT_VALUES:
                     walk(v, kk)
         elif isinstance(x, list):
             for v in x[:50]:
@@ -435,13 +441,17 @@ SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根�
 6. 只给建议，不操作设备；建议要具体到「做什么、怎么验证」。
 7. 不要自己做加减乘除得出新数字（例如「其余 11 条」「约 16 分钟」「降到 0.1 以下」都不行），也不要用中文数字写量（「四千元」「两倍」）。
    同一条发现的证据不要重复引用同一个量（例如停机压力只引用一次）。
-8. 告警清单里每条告警都有对象（object：设备位号加名称，或「网关 编号」「全站」）、所属网关（gateway）和起止时间
-   （start / end；还没恢复的 end 写「仍在持续」）。把两条告警说成同一件事（同一起事故、一条引起另一条）之前，先核对两点：
-   ① 起止时间有重叠（一条开始时另一条还没恢复）；② 对象是同一个，或者是上下级（一条的对象就是另一条的 gateway，
-   也就是网关和它下面的设备）。两点都满足才能合在一起写；时间不重叠，或者对象无关，就分开写成两件事——开始时间只差几分钟
-   不说明它们有关系。拿不准的（对象是「未知」、没有结束时间等）也分开写，并注明「时间接近，未确认相关」。
+8. 告警清单里每条告警都有对象（object：设备位号加名称，或「网关 编号」，或「全站」）和起止时间（start / end；还没恢复的
+   end 写「仍在持续」）；设备接在网关下面的还有所属网关（gateway），站级告警和没接网关的设备没有这一项。
+   把两条告警说成同一件事（同一起事故、一条引起另一条）之前，先核对两点：① 起止时间有重叠（一条开始时另一条还没恢复）；
+   ② 对象是同一个，或者是上下级。上下级只有一种：一条是网关离线（rule 是「网关离线」），另一条的 gateway 就是这个网关。
+   没有 gateway 的告警不和任何网关算上下级；同一个网关下面的两台设备是平级，不算上下级。
+   两点都满足才能说成同一件事；时间不重叠，或者对象无关，就当两件事分开讲——开始时间只差几分钟不说明它们有关系。
+   拿不准的（对象是「未知」、没有结束时间等）也分开讲，并注明「时间接近，未确认相关」。
+   分开讲不要求各占一条发现：发现条数不够时，可以放在同一条发现里分句写，写明是两件事；不要为了少写几条把它们说成一件事。
    对象写着「全站」的是站级告警（例如出口压力低），没有具体设备：它和设备、网关的告警不算同一个对象，也不算上下级，
-   按对象无关分开写；两条站级告警类型（rule）相同才算同一个对象。告警的 id 只是事实表里用的编号，不要写进文字。
+   按对象无关分开讲；两条站级告警类型（rule）相同才算同一个对象。
+   告警的 id 只用来对上事实表里 items[id] 那一行：证据（evidence）仍然只写事实编号（F…），id 不要写进任何文字，也不要当事实编号用。
 9. 只输出一个 JSON 对象，不要输出其他文字、不要 markdown 代码块。"""
 
 FORMAT = """输出 JSON 格式（字段不能多也不能少）：
@@ -465,6 +475,8 @@ SITE_OBJECT_SHOWN = "全站（站级告警，没有具体设备）"   # 给模�
 # 对象（alarm.subject）是网关编号的规则；其余规则的对象是设备位号（或 位号:测点），空串 = 全站。
 # 来源：newco/diag.py eval_alarms 的 gateway_offline，以及 configd / 库函数开的三条（newco/diag_task.py EXTERNAL_RULES）
 GATEWAY_RULES = frozenset({"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
+GATEWAY_DOWN_NAME = "网关离线"        # 旧结果没有 rule_id 时按规则中文名认
+GATEWAY_DOWN = "gateway_offline"   # 只有这一条算它下面设备告警的「上级」（网关断了，下面的设备自然没数据）
 
 
 def alarm_objects(overview) -> dict:
@@ -495,10 +507,14 @@ def annotate_alarms(call, objs: dict) -> None:
             is_gw = rid in GATEWAY_RULES if rid else (subj in gws and d is None)
             if not subj:   # 站级告警（出口压力低、压力带偏宽）：没有具体设备；不同类型不算同一个对象
                 a = {**a, "object": SITE_OBJECT_SHOWN, "object_key": f"{SITE_OBJECT}/{a.get('rule')}"}
-            elif is_gw:
-                a = {**a, "object": f"网关 {subj}", "object_key": f"网关/{subj}", "gateway": subj}
-            elif rid or subj not in gws:
-                a = {**a, "object": f"{subj} {(d or {}).get('name') or ''}".strip(), "object_key": subj,
+            elif is_gw:    # 对象键：网关离线是「网关/编号」（时间线上它下面设备的告警可以归到它这一件）；网关的其他告警
+                # （配置下发失败等）是「网关/编号/规则名」，只和同类的算同一个对象
+                down = rid == GATEWAY_DOWN or (not rid and a.get("rule") == GATEWAY_DOWN_NAME)
+                key = f"网关/{subj}" if down else f"网关/{subj}/{a.get('rule')}"
+                a = {**a, "object": f"网关 {subj}", "object_key": key, "gateway": subj}
+            elif rid or subj not in gws:   # 对象键取位号：同一台设备不同测点（c1:p_out 和 c1）的告警算同一个对象
+                code = subj if subj in devs else subj.split(":", 1)[0]
+                a = {**a, "object": f"{subj} {(d or {}).get('name') or ''}".strip(), "object_key": code,
                      **({"gateway": d["gateway"]} if d and d.get("gateway") else {})}
             else:          # 没有 rule_id，位号和网关编号又撞了名：分不清，只写名字
                 a = {**a, "object": subj, "object_key": subj}
@@ -550,7 +566,10 @@ def _fit_alarms(r, n: int):
     items = list(r["items"])
     while len(items) > 1 and len(json.dumps({**r, "items": items}, ensure_ascii=False, separators=(",", ":"), default=str)) > n - 40:
         items.pop()
-    return r if len(items) == len(r["items"]) else {**r, "items": items, "items_note": f"篇幅有限，只列出前 {len(items)} 条明细"}
+    cut = len(r["items"]) - len(items)
+    return r if not cut else {**r, "items": items, "items_note": (
+        f"篇幅有限，这里只列出前 {len(items)} 条明细，另有 {cut} 条没有列出（没有它们的对象和起止时间）；"
+        "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")}
 
 
 def build_user_prompt(task: str, calls: list[Call], facts: list[Fact], savings: list[dict], max_chars: int,

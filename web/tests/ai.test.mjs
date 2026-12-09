@@ -89,24 +89,59 @@ test('groupTimeline：相隔 5 分钟、对象无关的两条告警是两行', (
   const g = groupTimeline([al('17:51:00', '17:52:00', ['meter-a1'], 'gw-a-01'), al('17:56:00', '17:57:00', ['ai-b1'], 'gw-b-01')])
   assert.deepEqual(shape(g), [['17:51', '17:52', false, 1], ['17:56', '17:57', false, 1]])
 })
-test('groupTimeline：同一对象、或同一网关下，时间接得上才合并；不相关的夹在中间不打断', () => {
-  // 钉：网关离线 + 它下面的设备（gateway 相同）合成一件；夹在中间的别处告警单独一行；同一对象再次告警也合并。
+const DOWN = (st, en, gw = 'gw-a-01') => al(st, en, [`网关/${gw}`], gw, `严重告警：网关 ${gw} 离线，持续 15 分钟`)
+test('groupTimeline：同一对象、或网关离线和它下面的设备，时间重叠才合并；不相关的夹在中间不打断', () => {
+  // 钉：网关离线 + 它下面的设备（开始时网关还断着）合成一件；夹在中间的别处告警单独一行；同一对象再次告警也合并。
   // 把「往前找相关的那一件」改回只看上一行 → 17:58 那条合不进去，红
   const g = groupTimeline([
-    al('17:51:00', '18:06:00', ['gw-a-01'], 'gw-a-01', '严重告警：网关 gw-a-01 离线，持续 15 分钟'),
+    DOWN('17:51:00', '18:06:00'),
     al('17:56:00', '17:57:00', ['ai-b1'], 'gw-b-01', '警告告警：ai-b1 传感器断线，持续 1 分钟'),
     al('17:58:00', '18:07:00', ['meter-a1'], 'gw-a-01', '警告告警：meter-a1 测点无数据，持续 9 分钟'),
     al('18:01:00', '18:02:00', ['ai-b1'], null, '警告告警：ai-b1 传感器断线，持续 1 分钟'),
   ])
   assert.deepEqual(shape(g), [['17:51', '18:07', false, 2], ['17:56', '18:02', false, 2]])
   assert.equal(g[0].title, '网关 离线 · 测点无数据'); assert.equal(g[0].level, 'c'); assert.equal(g[1].level, 'w')
+  // 警告在前、严重后并进来：这一行升成严重（同一对象先警告后严重）。去掉升级那一句 → 红
+  const up = groupTimeline([al('10:00:00', '10:30:00', ['c1'], null, '警告告警：c1 加卸载频繁，持续 30 分钟'), al('10:10:00', '10:12:00', ['c1'], null, '严重告警：c1 设备故障停机，持续 2 分钟')])
+  assert.equal(up.length, 1); assert.equal(up[0].level, 'c')
+  assert.equal(groupTimeline([al('10:00:00', '10:30:00', ['c1'], null, '警告告警：c1 加卸载频繁，持续 30 分钟')])[0].level, 'w')
+})
+test('groupTimeline：同一网关下的平级设备不合并；一条没恢复的告警不会把同网关下之后的告警都吸过来', () => {
+  // 钉（自审建议 1 的那组数据）：四条都在 gw-1 下、互不相关，第一条一直没恢复 → 4 行，各写各的（改之前的旧办法也是 4 行）。
+  // 把合并条件改回「同一网关下就算相关」→ 并成 1 行，红
+  const four = [
+    al('08:05:00', null, ['pt-9'], 'gw-1', '警告告警：pt-9 测点无数据（进行中）'),
+    al('10:30:00', '10:31:00', ['meter-c1'], 'gw-1', '警告告警：meter-c1 测点无数据，持续 60 秒'),
+    al('14:00:00', '14:02:00', ['ai8-01'], 'gw-1', '警告告警：ai8-01 传感器断线，持续 2 分钟'),
+    al('19:40:00', '19:41:00', ['pump-1'], 'gw-1', '严重告警：pump-1 设备故障停机，持续 60 秒'),
+  ]
+  const g = groupTimeline(four)
+  assert.deepEqual(shape(g), [['08:05', '08:05', true, 1], ['10:30', '10:31', false, 1], ['14:00', '14:02', false, 1], ['19:40', '19:41', false, 1]])
+  assert.deepEqual(g.map((x) => x.level), ['w', 'w', 'w', 'c'])
+  assert.equal(groupTimeline(four.map(({ time, event, kind }) => ({ time, event, kind }))).length, 4)   // 旧办法（等于改之前）
+  // 同一分钟开始的两台平级设备，没有网关离线垫着，也是两行
+  assert.equal(groupTimeline([al('10:00:00', '10:05:00', ['meter-a1'], 'gw-a-01'), al('10:00:20', '10:05:00', ['meter-a2'], 'gw-a-01')]).length, 2)
+  // 有网关离线垫着：只认「开始时网关还断着」。网关 10:00–10:02 离线；10:01 开始的设备告警并进来（它到 11:00 才恢复）；
+  // 10:30 另一台设备的告警 → 网关早恢复了，虽然这一件里还有没恢复的设备告警，也不并。把上下级的时间改成按整件的恢复时间量 → 红
+  const d = groupTimeline([DOWN('10:00:00', '10:02:00'), al('10:01:00', '11:00:00', ['meter-a1'], 'gw-a-01'), al('10:30:00', '10:31:00', ['meter-a2'], 'gw-a-01')])
+  assert.deepEqual(shape(d), [['10:00', '11:00', false, 2], ['10:30', '10:31', false, 1]])
+  // 网关恢复后才开始的（哪怕只晚 1 秒）不算重叠，不并
+  assert.equal(groupTimeline([DOWN('10:00:00', '10:02:00'), al('10:02:01', '10:03:00', ['meter-a1'], 'gw-a-01')]).length, 2)
+  // 网关一直断着：之后它下面的设备告警都算在这一件里（网关还没恢复 = 时间重叠）；别的网关下面的不算
+  const still = groupTimeline([DOWN('08:00:00', null), al('15:00:00', '15:01:00', ['meter-a1'], 'gw-a-01'), al('15:02:00', '15:03:00', ['ai-b1'], 'gw-b-01')])
+  assert.deepEqual(shape(still), [['08:00', '08:00', true, 2], ['15:02', '15:03', false, 1]])
+  // 网关的其他告警（配置下发失败：对象键「网关/编号/规则名」）不是上级：它一直没恢复，也不吸它下面设备的告警；同类的照常算同一个对象
+  const cfg = (st, en) => al(st, en, ['网关/gw-a-01/配置下发失败'], 'gw-a-01', '警告告警：网关 gw-a-01 配置下发失败')
+  assert.deepEqual(shape(groupTimeline([cfg('08:00:00', null), al('09:00:00', '09:01:00', ['meter-a1'], 'gw-a-01'), cfg('09:30:00', '09:31:00')])),
+    [['08:00', '08:00', true, 2], ['09:00', '09:01', false, 1]])
+  // 没接网关的设备（gateway 为空）不和任何网关离线算上下级
+  assert.equal(groupTimeline([DOWN('10:00:00', '10:30:00'), al('10:05:00', '10:06:00', ['c1'], null)]).length, 2)
 })
 test('groupTimeline：用真实的恢复时间量间隔，不用上一条的开始时刻', () => {
   // 钉（原因 4）：网关离线 17:00–18:30。18:25 它下面的设备告警 → 那时网关还没恢复，合并（旧办法按开始时刻算隔了 85 分钟，不合并）；
-  // 18:45 再来一条，离恢复 15 分钟，合并；19:10 离上一次恢复（18:46）24 分钟，另起一行（旧办法按开始时刻 18:45 算是 25 分钟，
-  // 这里特意让「按开始算」和「按恢复算」都超过 20，下面再单独钉一条只差在恢复时间上的）。
+  // 18:45 同一台设备再来一条，离它上次恢复（18:26）19 分钟，合并；19:10 离上一次恢复（18:46）24 分钟，另起一行。
   const gw = (st, en) => al(st, en, ['meter-a1'], 'gw-a-01')
-  const g = groupTimeline([al('17:00:00', '18:30:00', ['gw-a-01'], 'gw-a-01'), gw('18:25:00', '18:26:00'), gw('18:45:00', '18:46:00'), gw('19:10:00', '19:11:00')])
+  const g = groupTimeline([DOWN('17:00:00', '18:30:00'), gw('18:25:00', '18:26:00'), gw('18:45:00', '18:46:00'), gw('19:10:00', '19:11:00')])
   assert.deepEqual(shape(g), [['17:00', '18:46', false, 3], ['19:10', '19:11', false, 1]])
   // 同一对象：第一条 10:00–10:40，第二条 10:55 开始。离恢复 15 分钟 → 合并；按开始时刻算是 55 分钟。把 _t1 改成用开始时刻 → 红
   assert.deepEqual(shape(groupTimeline([gw('10:00:00', '10:40:00'), gw('10:55:00', '10:56:00')])), [['10:00', '10:56', false, 2]])
@@ -114,6 +149,10 @@ test('groupTimeline：用真实的恢复时间量间隔，不用上一条的开�
   assert.deepEqual(shape(groupTimeline([gw('10:00:00', '10:01:00'), gw('10:25:00', '10:26:00')])), [['10:00', '10:01', false, 1], ['10:25', '10:26', false, 1]])
   // 间隔可调
   assert.equal(groupTimeline([gw('10:00:00', '10:01:00'), gw('10:25:00', '10:26:00')], 30).length, 1)
+  // 同一对象的间隔按这个对象自己上次恢复的时间量，不按整件的：网关离线 10:00–10:50，meter-a1 10:01–10:02 并在这一件里；
+  // meter-a1 11:05 再报——网关已恢复（不重叠），离它自己上次恢复 63 分钟 → 另起一行。按整件的恢复时间（10:50）量就只隔 15 分钟，会错并 → 红
+  assert.deepEqual(shape(groupTimeline([DOWN('10:00:00', '10:50:00'), gw('10:01:00', '10:02:00'), gw('11:05:00', '11:06:00')])),
+    [['10:00', '10:50', false, 2], ['11:05', '11:06', false, 1]])
 })
 test('groupTimeline：仍在持续、跨零点、恢复时间缺失', () => {
   const gw = (st, en) => al(st, en, ['meter-a1'], 'gw-a-01')
@@ -169,16 +208,17 @@ test('groupTimeline：造的回放数据（tests/fixtures/patrol_replay_syntheti
   assert.deepEqual(legacy.map((x) => ({ time: x.time, n: x.events.length })), fx.expected.rows_before)
 })
 test('groupTimeline：12 月 4 日彩排的数据（tests/fixtures/patrol_replay_20261204.json，线上只读导出、已改名，后端测试读同一份）', async () => {
-  // 钉：6 条告警在时间线上是 3 行——网关离线和它下面三台设备的测点无数据合成一行（11:12–11:27，用的是 pump-1 真实的恢复时间），
-  // 「出口压力低」（站级告警，11:16）单独一行，「加卸载频繁」（没接网关的空压机，仍在持续）单独一行；每行包含哪几条逐条比对。
+  // 钉：6 条告警在时间线上是 4 行——网关离线（11:12:57–11:13:28）和离线期间开始的两台设备测点无数据合成一行（11:12–11:27，
+  // 用的是 pump-1 真实的恢复时间）；ai8-01 的测点无数据 11:15:21 才开始，那时网关已经恢复，单独一行；「出口压力低」（站级告警）
+  // 单独一行；「加卸载频繁」（没接网关的空压机，仍在持续）单独一行。每行包含哪几条逐条比对。
   // 对照：当时存下来的时间线（旧记录，只有 time / event / kind）按旧办法是 2 行，出口压力低被并进了网关那一件。
   const { readFile } = await import('node:fs/promises')
   const fx = JSON.parse(await readFile(new URL('../../tests/fixtures/patrol_replay_20261204.json', import.meta.url), 'utf8'))
   const pick = (rows, keys) => rows.map((x) => Object.fromEntries(keys.map((k) => [k, x[k]])))
   const rows = groupTimeline(fx.expected.timeline)
-  assert.equal(rows.length, 3)
+  assert.equal(rows.length, 4)
   assert.deepEqual(pick(rows, ['time', 'end', 'ongoing', 'events']), fx.expected.rows)
-  assert.equal(rows.flatMap((x) => x.events).length, 5)                      // 后端 5 行（同规则同网关同一段的两条已合成「× 2」），一行不丢
+  assert.equal(rows.flatMap((x) => x.events).length, 5)                      // 后端 5 行（同规则同网关同一分钟的两条已合成「× 2」），一行不丢
   assert.ok(!rows[0].events.some((e) => e.includes('出口压力低')))
   const before = groupTimeline(fx.recorded.timeline)
   assert.equal(before.length, 2)
