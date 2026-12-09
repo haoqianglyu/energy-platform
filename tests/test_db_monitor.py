@@ -224,6 +224,17 @@ class DbMonitorTest(unittest.TestCase):
         rows = _series_rows_hourly(self.c, pt, t + timedelta(hours=11), t + timedelta(hours=12))
         self.assertEqual([round(r[1], 3) for r in rows], [70.0])
 
+    def test_history_multi_meter_unfinished_hour_not_output(self):
+        """还没结束的小时（含整点后 10 分钟内刚结束的那小时）不输出：分界前 3 个满小时照常 70，分界那小时样本还少，不出行
+        （以前它判空、在曲线右端画「无数据」）。用真实的「现在」：分界 = (now − 10 分钟) 取整点，这几小时都不在将来。"""
+        from newco.api import _site_hour_cut
+        cut = _site_hour_cut({"ids": [1, 2]}, datetime.now(timezone.utc) - timedelta(days=1), 3600)
+        t = cut - timedelta(hours=3)
+        pt = self.hourly(t, [(360, 360, 10)] * 3 + [(12, 12, 10)])
+        rows = _series_rows_hourly(self.c, pt, t, cut + timedelta(hours=2))
+        self.assertEqual([(r[0], round(r[1], 3)) for r in rows],
+                         [(int((t + timedelta(hours=h)).timestamp() * 1000), 70.0) for h in range(3)])
+
     def test_history_multi_meter_bad_quality_whole_neighborhood(self):
         """B 表前后 3 小时都只有坏质量样本（满小时样本数 = 0）：仍不算完整，不能只剩 A 表的数冒充总功率。
         这是 n_good > 0 那一条在守的情形（没有它，0 ≥ 0.9 × 0 成立）。"""

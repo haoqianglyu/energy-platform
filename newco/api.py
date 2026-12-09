@@ -1271,6 +1271,20 @@ SITE_HOUR_COMPLETE = 0.9
 # 也不取整个窗口的最大值：演示站先有 10 秒一条的预灌、后有 1 秒一条的实时，窗口跨两段时预灌那段会全部判空。
 # 采样周期切换处最多空 3 小时；盲区：一块表连续 7 小时以上每小时都只报一半，会当成完整（等同周期变了）。
 SITE_HOUR_NEIGHBOR = 3
+# 还没结束的小时不输出、也不算缺数（Fable 定，12-09）：样本没攒够不等于缺数，否则长窗口曲线右端每小时约 :30–:54 会出现一段
+# 1 个半小时的「无数据」灰带。刚结束的那小时晚到的数据（网关缓存补传、连续聚合刷新）再给 SITE_HOUR_GRACE_S 秒，期间也当没结束。
+SITE_HOUR_GRACE_S = 600
+
+
+def _site_hour_cut(pt: dict, t0: datetime, bucket: int, now: datetime | None = None) -> datetime | None:
+    """多表求和走「按小时判」时（见 _series_rows 多表分支）返回分界：这之后的小时还没结束（含整点后 SITE_HOUR_GRACE_S 秒内
+    刚结束的那小时），不输出、结尾缺数也只算到这里；其余情形（单表、派生、原始值、按分钟判）返回 None。"""
+    if pt.get("derived") or len(pt.get("ids") or []) < 2 or bucket == 0:
+        return None
+    now = now or datetime.fromtimestamp(_time.time(), timezone.utc)
+    if bucket < 3600 and t0 >= now - timedelta(days=760):
+        return None
+    return (now - timedelta(seconds=SITE_HOUR_GRACE_S)).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
 
 
 def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
@@ -1315,9 +1329,11 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
     #   按小时判（出图格 ≥ 1 小时——自动选格时窗口 > 10 天，调用方也可以显式要 1 小时格——或早于 1m 保留期）：每块表这一小时
     #   n_good > 0 且 ≥ SITE_HOUR_COMPLETE × 满小时样本数（前后 SITE_HOUR_NEIGHBOR 小时内的最大值），才算这块表这一小时完整；
     #   所有表都完整的小时才求和，小时值 / 天值 = 完整小时的均值，有效秒数 = 完整小时数 × 3600。
+    #   还没结束的小时（含整点后 10 分钟内刚结束的那小时）不输出，history_series 的结尾缺数也只算到它之前（_site_hour_cut）。
     #   小时格不按分钟判：线上实测 180 天窗口从 1m 读要 16.5 秒、90 天 3.4 秒，按小时判 3 年 0.85 秒（12-09 只读测量）。
     # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
-    if bucket < 3600 and t0 >= datetime.now(timezone.utc) - timedelta(days=760):
+    cut = _site_hour_cut(pt, t0, bucket)
+    if cut is None:
         rows = c.execute(
             "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
             "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
@@ -1330,10 +1346,11 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
         "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s - make_interval(hours => %(nb)s) "
         "    AND bucket < %(t1)s + make_interval(hours => %(nb)s)), "
         "m AS (SELECT bucket, CASE WHEN count(*) FILTER (WHERE n_good > 0 AND n_good >= %(r)s * full_n) = %(n)s "
-        "  THEN sum(avg) END AS v FROM h WHERE bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+        "  THEN sum(avg) END AS v FROM h WHERE bucket >= %(t0)s AND bucket < %(te)s GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
         "FROM m GROUP BY 1 ORDER BY 1",
-        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n, "r": SITE_HOUR_COMPLETE, "nb": SITE_HOUR_NEIGHBOR}).fetchall()
+        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "te": min(t1, cut), "n": n, "r": SITE_HOUR_COMPLETE,
+         "nb": SITE_HOUR_NEIGHBOR}).fetchall()
     return [[t, v, None, None, float(k) * 3600] for t, v, k in rows]
 
 
@@ -1356,7 +1373,10 @@ def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, buc
         stats = monitor.series_stats(raw, pt["unit"], bucket, pt["iv"])
         # 只保留有效值，缺数（无数据 / 质量差 / 缺表）一律由 with_gaps 按间隔插断点并计入缺数时长（Codex 6）
         rows = [[r[0], _round(r[1], pt["unit"]), _round(r[2], pt["unit"]), _round(r[3], pt["unit"])] for r in raw if r[1] is not None]
-        data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, min(t1_ms, int(_time.time() * 1000)))
+        tail_ms = min(t1_ms, int(_time.time() * 1000))
+        if (cut := _site_hour_cut(pt, t0, bucket)) is not None:   # 多表按小时判：还没结束的小时不算缺数
+            tail_ms = min(tail_ms, int(cut.timestamp() * 1000))
+        data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, tail_ms)
         out.append({"id": ref, "name": pt["name"], "unit": pt["unit"], "key": pt["key"], "device": pt["device"],
                     "device_name": pt["device_name"], "virtual": pt["virtual"], "expected_interval_s": pt["iv"],
                     **({"basis": pt["basis"], "kind": pt["kind"]} if pt.get("derived") else {}),
