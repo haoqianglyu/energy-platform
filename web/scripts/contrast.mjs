@@ -29,7 +29,13 @@ function rgba(v) {
 const over = (fg, bg) => fg.slice(0, 3).map((c, i) => c * fg[3] + bg[i] * (1 - fg[3])).concat(1)
 const lum = (c) => { const [r, g, b] = c.slice(0, 3).map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
 export function ratio(t, fg, bg, base = 'card') {
-  const col = (k) => (k.startsWith('#') ? k : resolve(t, t[k]))
+  // 'primary/90' = 这个 token 再乘 90% 透明度（对应 Tailwind 的 bg-primary/90 这类写法）
+  const col = (k) => {
+    const m = /^([\w-]+)\/(\d+)$/.exec(k)
+    if (!m) return k.startsWith('#') ? k : resolve(t, t[k])
+    const c = rgba(resolve(t, t[m[1]]))
+    return `rgb(${c[0]} ${c[1]} ${c[2]} / ${c[3] * m[2] / 100})`
+  }
   const b = over(rgba(col(bg)), rgba(col(base === bg ? 'background' : base)))
   const f = over(rgba(col(fg)), b)
   const [hi, lo] = [lum(f), lum(b)].sort((x, y) => y - x)
@@ -43,6 +49,8 @@ export const PAIRS = [
   ['muted-foreground', 'sidebar', 4.5], ['muted-foreground', 'popover', 4.5],
   ['text-2', 'background', 4.5], ['text-2', 'card', 4.5],
   ['primary-foreground', 'primary', 4.5], ['primary', 'card', 4.5], ['primary', 'background', 4.5],
+  // 按钮悬停实际用的是 bg-primary/90（叠在卡片上），不是 --ui-primary-hover；深色下这是余量最小的一对
+  ['primary-foreground', 'primary/90', 4.5],
   ['sidebar-accent-foreground', 'sidebar-accent', 4.5], ['sidebar-foreground', 'sidebar', 4.5],
   ['warning-ink', 'card', 4.5], ['success-ink', 'card', 4.5], ['destructive-ink', 'card', 4.5],
   ['ai', 'ai-soft', 4.5], ['ai', 'card', 4.5],
@@ -79,7 +87,7 @@ export function check() {
   for (const [name, t] of Object.entries(THEMES)) for (const [fg, bg, min, only] of PAIRS) {
     if (only && !only.includes(name)) continue
     if (!fg.startsWith('#') && t[fg] == null) { rows.push({ theme: name, fg, bg, min, r: NaN, fail: true, why: '缺 token' }); continue }
-    if (t[bg] == null) { rows.push({ theme: name, fg, bg, min, r: NaN, fail: true, why: '缺 token' }); continue }
+    if (t[bg.replace(/\/\d+$/, '')] == null) { rows.push({ theme: name, fg, bg, min, r: NaN, fail: true, why: '缺 token' }); continue }
     const r = ratio(t, fg, bg)
     rows.push({ theme: name, fg, bg, min, r, fail: !(r >= min) })
   }

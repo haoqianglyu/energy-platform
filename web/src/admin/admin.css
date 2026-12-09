@@ -7,33 +7,33 @@
 :root {
   --ui-sidebar: #fafafa;
   --ui-sidebar-foreground: #09090b;
-  --ui-sidebar-primary: #10556a;
+  --ui-sidebar-primary: #082756;
   --ui-sidebar-primary-foreground: #ffffff;
-  --ui-sidebar-accent: #e7f0f2;            /* 加色稿：浅色选中 = 青浅底 + 青字，与深色一致（暖色不动） */
-  --ui-sidebar-accent-foreground: #10556a;
+  --ui-sidebar-accent: #e8edf5;            /* 浅色选中 = 主色浅底 + 主色字（深蓝），与深色的做法一致（暖色不动） */
+  --ui-sidebar-accent-foreground: #082756;
   --ui-sidebar-border: #e4e4e7;
-  --ui-sidebar-ring: #10556a;
+  --ui-sidebar-ring: #082756;
 }
 :root[data-theme="dark"] {
   --ui-sidebar: #0f0f11;
   --ui-sidebar-foreground: #fafafa;
-  --ui-sidebar-primary: #5cb8cc;
-  --ui-sidebar-primary-foreground: #04262f;
-  --ui-sidebar-accent: rgb(92 184 204 / .12);
-  --ui-sidebar-accent-foreground: #8fd3e2;
+  --ui-sidebar-primary: #41a99a;
+  --ui-sidebar-primary-foreground: #04211d;
+  --ui-sidebar-accent: rgb(65 169 154 / .12);
+  --ui-sidebar-accent-foreground: #8fd6cb;
   --ui-sidebar-border: rgb(255 255 255 / 10%);
-  --ui-sidebar-ring: #5cb8cc;
+  --ui-sidebar-ring: #6cc7b9;
 }
 :root[data-theme="warm"] {
   --ui-sidebar: #efeae0;
   --ui-sidebar-foreground: #2b2620;
-  --ui-sidebar-primary: #10556a;
+  --ui-sidebar-primary: #082756;
   --ui-sidebar-primary-foreground: #ffffff;
-  /* 选中项：比 paper-2 深一档的暖灰褐底 + 墨褐字，图标跟字色；不用品牌青（青只留给按钮 / 链接 / 品牌标） */
+  /* 选中项：比 paper-2 深一档的暖灰褐底 + 墨褐字，图标跟字色；不用品牌主色（主色只留给按钮 / 链接 / 品牌标） */
   --ui-sidebar-accent: #ddd5c6;
   --ui-sidebar-accent-foreground: #2b2620;
   --ui-sidebar-border: #e3dccd;
-  --ui-sidebar-ring: #10556a;
+  --ui-sidebar-ring: #082756;
 }
 @theme inline {
   --color-sidebar: var(--ui-sidebar);
