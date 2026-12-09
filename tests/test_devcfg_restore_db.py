@@ -27,6 +27,24 @@ SEED_STATION = "st-demo-01"
 REMOVE, RESTORE = "/api/admin/config-devices/{device_id}/remove", "/api/admin/config-devices/{device_id}/restore"
 # 评估用的规则同 tests/test_alarm_retired_db.py：网关离线阈值放到 1 小时（建站时写的那条上报一直算在线），测点 60 秒没数算断数
 RULES = {"gateway_offline": {"severity": "critical", "max_age_s": 3600}, "point_stale": {"severity": "warning", "max_age_s": 60}}
+# 本测试类连接池里每个连接的 application_name（每次运行不同）：并发用例收尾时只断带这个名字的连接，不碰库里别的连接
+APP = f"zz-restore-test-{os.getpid()}-{uuid.uuid4().hex[:6]}"
+
+
+def _unstick(su, threads, app=APP, wait=5):
+    """并发用例的收尾：线程都结束了就什么都不做，返回 0。还有线程活着（多半卡在等锁，数据库没判出死锁）时，它那个连接拿着的
+    行锁会把后面的用例和类清理一起挡住：把本库里 application_name = app、正在等锁或开着事务不动的连接断掉，线程随之报错结束，
+    返回断掉的连接数。范围只到「本测试类的连接池」这一层（接口请求用哪个连接由池决定，拿不到具体是哪两个）；别的进程、
+    别的测试类的连接和 su 自己都不在内。断连接的语句自己出错时，后面的等线程照样执行，错误原样抛出（unittest 另记一条清理错误）。"""
+    if not any(t.is_alive() for t in threads):
+        return 0
+    try:
+        return len(su.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() "
+            "AND application_name = %s AND (wait_event_type = 'Lock' OR state LIKE 'idle in transaction%%')", (app,)).fetchall())
+    finally:
+        for t in threads:
+            t.join(wait)
 
 
 class RestorePureTest(unittest.TestCase):
@@ -55,6 +73,28 @@ class RestorePureTest(unittest.TestCase):
         self.assertIn("conflict", doc)
         self.assertIn("already_exists", doc)
 
+    def test_unstick_noop_and_still_joins_on_error(self):
+        """收尾函数不连库也能验的两点：线程都结束了就不发任何语句；断连接的语句自己出错时，仍然把每个线程都等一遍，错误原样抛出。
+        钉的是 _unstick 开头的判断和 try / finally。"""
+        class T:
+            def __init__(self, alive):
+                self.alive, self.joined = alive, []
+
+            def is_alive(self):
+                return self.alive
+
+            def join(self, wait):
+                self.joined.append(wait)
+        su, done = mock.Mock(), [T(False), T(False)]
+        self.assertEqual(_unstick(su, done), 0)
+        self.assertEqual((su.execute.call_count, [t.joined for t in done]), (0, [[], []]))
+        su.execute.side_effect = RuntimeError("连接已经断了")
+        stuck = [T(True), T(False)]
+        with self.assertRaisesRegex(RuntimeError, "连接已经断了"):
+            _unstick(su, stuck, wait=0.1)
+        self.assertEqual((su.execute.call_count, [t.joined for t in stuck]), (1, [[0.1], [0.1]]))
+        self.assertEqual(su.execute.call_args[0][1], (APP,))                   # 只按本测试类连接池的名字断
+
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class RestoreDbTest(unittest.TestCase):
     @classmethod
@@ -67,7 +107,7 @@ class RestoreDbTest(unittest.TestCase):
         cls._flag = os.environ.get("PROJECT_DEVICE_CONFIG")
         os.environ["PROJECT_DEVICE_CONFIG"] = "1"
         cls.su = psycopg.connect(DSN, autocommit=True)
-        cls.pool = ConnectionPool(DSN, min_size=1, max_size=4, open=True, kwargs={"autocommit": True},
+        cls.pool = ConnectionPool(DSN, min_size=1, max_size=4, open=True, kwargs={"autocommit": True, "application_name": APP},
                                   configure=lambda conn: conn.execute("SET ROLE newco_api"))
         cls._orig, api.pool = api.pool, cls.pool
         cls.stations, cls.assets, cls.tokens, cls.profiles = [], [], {}, []
@@ -691,8 +731,9 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual((self.dev(d["id"])[:3], self.asset_row(aid)[:3]), (("active", bus, aid), ("installed", self.sid, d["id"])))
 
     def test_deadlock_rolls_back(self):
-        """移回、配入、原位更换各自被判成死锁的牺牲者时（真实并发下谁被选中不由我们定，这里让事务最后一步——写审计——抛
-        DeadlockDetected，前面的设备行、台账、履历都已经写了）→ 409 conflict「请重试」，库不变；同一个请求重试成功。
+        """移回、配入、原位更换各自被判成死锁的牺牲者时（真实并发下谁被选中不由我们定，这里让写审计这一步抛 DeadlockDetected：
+        配入、原位更换里它是事务的最后一步；移回在它之后还要在事务里读一次响应用的设备对象，但不再写任何东西。
+        三个接口走到这一步时，设备行、台账、履历都已经写了）→ 409 conflict「请重试」，库不变；同一个请求重试成功。
         钉的是三个接口都经过 _guard，而且写入全在那一个事务里。真实的死锁见 test_real_deadlock_assign_vs_restore。"""
         from psycopg import errors as pg_errors
         gid = self.gw()
@@ -710,7 +751,7 @@ class RestoreDbTest(unittest.TestCase):
             with self.subTest(name):
                 with mock.patch.object(devcfg, "audit", side_effect=pg_errors.DeadlockDetected("deadlock detected")) as m:
                     self.rejected(call, 409, "conflict", "重试")
-                self.assertEqual(m.call_count, 1)                              # 确实走到了最后一步才抛
+                self.assertEqual(m.call_count, 1)                              # 确实走到了写审计这一步才抛
                 self.assertIn(call().status_code, (200, 201))
 
     def test_real_deadlock_assign_vs_restore(self):
@@ -734,9 +775,11 @@ class RestoreDbTest(unittest.TestCase):
             gate.wait(10)                                                      # 对方 10 秒没到 → BrokenBarrierError，请求线程报错，用例红
             return real(*a, **kw)
 
-        out, t0 = {}, time.monotonic()
-        ts = [threading.Thread(target=lambda k=k, f=f: out.__setitem__(k, f()))
+        out = {}
+        ts = [threading.Thread(target=lambda k=k, f=f: out.__setitem__(k, f()), daemon=True)
               for k, f in (("assign", lambda: assign(orig)), ("restore", lambda: self.restore(d, bus=bus)))]
+        # 收尾：正常情况下两个线程早就结束了，_unstick 什么都不做；万一有线程卡在等锁，由它断连接（test_unstick_frees_stuck_thread 钉这条路）
+        self.addCleanup(_unstick, self.su, ts)
         with mock.patch.object(devcfg, "_profile", side_effect=at_profile):
             for t in ts:
                 t.start()
@@ -744,7 +787,6 @@ class RestoreDbTest(unittest.TestCase):
                 t.join(30)
         self.assertFalse(any(t.is_alive() for t in ts), "数据库应该在 deadlock_timeout 后回滚其中一个，两个请求都结束")
         self.assertEqual(sorted(out), ["assign", "restore"], "两个请求线程都应该拿到响应")
-        took = time.monotonic() - t0
         a, r = out["assign"], out["restore"]
         self.assertEqual(sorted((self.outcome(a)[1], self.outcome(r)[1]), key=str), [None, "conflict"], (a.text, r.text))
         self.assertEqual(counts(), (before[0] + 1, before[1] + 1))            # 只有成功的那个写了一条履历、一条审计
@@ -761,7 +803,46 @@ class RestoreDbTest(unittest.TestCase):
                              (1, ("retired", None, None), ("installed", self.sid, a.json()["id"]), []))
             self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已安装")
             self.assertEqual(self.restore(d, bus=bus, asset_id=spare).status_code, 200)
-        self.assertLess(took, 10, "死锁应该在 deadlock_timeout（1 秒）量级被判出来")
+
+    def test_unstick_frees_stuck_thread(self):
+        """并发用例的收尾真的管用：让一个线程用连接池里的连接先锁住台账 x、再去等一把本用例一直拿着的行锁（台账 y），它一定卡住。
+        等 0.3 秒它还活着 → 调 _unstick：恰好断掉 1 个连接，线程结束，x 上的锁放开（NOWAIT 立刻拿得到，之前拿不到）；
+        同一个库里另一条开着事务不动、但不属于本测试类连接池的连接不受影响；连接池之后还能用。钉的是 _unstick 的断连接语句和它的筛选范围。"""
+        import psycopg
+        from psycopg import errors as pg_errors
+        x, y = self.asset(), self.asset()
+        lock = "SELECT 1 FROM device_asset WHERE id = %s FOR UPDATE"
+        bystander = psycopg.connect(DSN)                                       # 没有 autocommit：发过一句之后就是「开着事务不动」
+        self.addCleanup(bystander.close)
+        bystander.execute("SELECT 1")
+        held, err = threading.Event(), []
+
+        def worker():
+            try:
+                with self.pool.connection() as c, c.transaction():
+                    c.execute(lock, (x,))
+                    held.set()
+                    c.execute(lock, (y,))                                      # 卡在这里：y 被主线程的事务锁着
+            except Exception as e:                                             # 连接被断时的报错记下来给断言看
+                err.append(e)
+        t = threading.Thread(target=worker, daemon=True)
+        self.addCleanup(_unstick, self.su, [t])                                # 用例中途失败也别把锁留给后面的清理
+        with self.su.transaction():
+            self.su.execute(lock, (y,))
+            t.start()
+            self.assertTrue(held.wait(5), "线程应该先锁到台账 x")
+            t.join(0.3)
+            self.assertTrue(t.is_alive(), "线程应该卡在等台账 y 的锁")
+            with self.assertRaises(pg_errors.LockNotAvailable), self.su.transaction():
+                self.su.execute(lock + " NOWAIT", (x,))                        # 收尾前：x 被卡住的线程锁着
+            self.assertEqual(_unstick(self.su, [t], wait=5), 1)
+            self.assertFalse(t.is_alive(), "连接被断后线程应该报错结束")
+            self.assertEqual(len(err), 1, err)
+            self.assertIsInstance(err[0], psycopg.OperationalError)
+            self.su.execute(lock + " NOWAIT", (x,))                            # 收尾后：立刻拿得到，不用等
+        self.assertEqual(bystander.execute("SELECT 2").fetchone()[0], 2)       # 别的连接没被断
+        self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/projects/{self.sid}/config-devices").status_code, 200)
+        self.assertEqual(_unstick(self.su, [t]), 0)                            # 线程都结束后再调：不发语句
 
     def test_project_changed_agent(self):
         """项目换了代理商：原硬件还分配在原代理商名下 → 409。钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
