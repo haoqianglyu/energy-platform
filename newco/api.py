@@ -1287,7 +1287,7 @@ def _site_hour_cut(pt: dict, t0: datetime, bucket: int, now: datetime | None = N
     return (now - timedelta(seconds=SITE_HOUR_GRACE_S)).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
 
 
-def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
+def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int, now: datetime | None = None) -> list[list]:
     """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min / 1 h（聚合）基础格上所有电表都有有效值才求和，
     再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。1 h 基础格怎么算「有有效值」见多表分支。"""
     if pt.get("derived"):
@@ -1332,7 +1332,7 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
     #   还没结束的小时（含整点后 10 分钟内刚结束的那小时）不输出，history_series 的结尾缺数也只算到它之前（_site_hour_cut）。
     #   小时格不按分钟判：线上实测 180 天窗口从 1m 读要 16.5 秒、90 天 3.4 秒，按小时判 3 年 0.85 秒（12-09 只读测量）。
     # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
-    cut = _site_hour_cut(pt, t0, bucket)
+    cut = _site_hour_cut(pt, t0, bucket, now)   # now 由 history_series 传入：同一次请求的 SQL 分界和结尾缺数用同一个「现在」
     if cut is None:
         rows = c.execute(
             "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
@@ -1369,12 +1369,13 @@ def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, buc
         if pt is None:
             out.append({"id": ref, "missing": True, "data": [], "gaps": [], "stats": {}})
             continue
-        raw = _series_rows(c, pt, t0, t1, bucket)
+        now = datetime.fromtimestamp(_time.time(), timezone.utc)
+        raw = _series_rows(c, pt, t0, t1, bucket, now)
         stats = monitor.series_stats(raw, pt["unit"], bucket, pt["iv"])
         # 只保留有效值，缺数（无数据 / 质量差 / 缺表）一律由 with_gaps 按间隔插断点并计入缺数时长（Codex 6）
         rows = [[r[0], _round(r[1], pt["unit"]), _round(r[2], pt["unit"]), _round(r[3], pt["unit"])] for r in raw if r[1] is not None]
-        tail_ms = min(t1_ms, int(_time.time() * 1000))
-        if (cut := _site_hour_cut(pt, t0, bucket)) is not None:   # 多表按小时判：还没结束的小时不算缺数
+        tail_ms = min(t1_ms, int(now.timestamp() * 1000))
+        if (cut := _site_hour_cut(pt, t0, bucket, now)) is not None:   # 多表按小时判：还没结束的小时不算缺数
             tail_ms = min(tail_ms, int(cut.timestamp() * 1000))
         data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, tail_ms)
         out.append({"id": ref, "name": pt["name"], "unit": pt["unit"], "key": pt["key"], "device": pt["device"],

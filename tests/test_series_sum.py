@@ -96,9 +96,13 @@ class SeriesSumTest(unittest.TestCase):
                         mock.patch.object(api, "_series_rows", return_value=[[ms(last), 70.0, None, None, 3600.0]]):
                     out = api.history_series(None, {"id": 1}, ["p_total"], t0, now, 3600)[0]
                 self.assertEqual(out["gaps"], [[ms(t0), ms(last)]] + tail, last)
-            c = FakeCursor([])
-            api._series_rows(c, {"ids": [1, 2], "iv": 1}, t0, now, 3600)
-        self.assertEqual(c.calls[0][1]["te"], cut)
+            for b, start in [(3600, t0), (86400, now - timedelta(days=400)), (900, now - timedelta(days=800))]:
+                c = FakeCursor([])     # 小时格、日格、760 天前起始的细格：窗口到现在时都截到分界
+                api._series_rows(c, {"ids": [1, 2], "iv": 1}, start, now, b)
+                self.assertEqual(c.calls[0][1]["te"], cut, b)
+            c = FakeCursor([])         # 区间早已结束：截到区间终点
+            api._series_rows(c, {"ids": [1, 2], "iv": 1}, now - timedelta(days=900), now - timedelta(days=800), 86400)
+            self.assertEqual(c.calls[0][1]["te"], now - timedelta(days=800))
 
     def test_single_meter_aggregated_unchanged(self):
         out, (sql, params) = self.rows(1, 900, timedelta(days=5), [(1000, 45.0, 40.0, 50.0, 15), (2000, None, None, None, None)])

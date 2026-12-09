@@ -221,19 +221,41 @@ class DbMonitorTest(unittest.TestCase):
         11:00 的邻域里只有它自己，判完整；按行数取（前 3 行）会把 10 小时前的 3600 拉进来而判空。"""
         t = T0 + timedelta(days=27)
         pt = self.hourly(t, [(3600, 3600, 1)] + [(0, 0, 10)] * 10 + [(360, 360, 10)])
-        rows = _series_rows_hourly(self.c, pt, t + timedelta(hours=11), t + timedelta(hours=12))
-        self.assertEqual([round(r[1], 3) for r in rows], [70.0])
+        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=12))    # 区间含断档两侧：按行数取会把 00:00 拉进 11:00 的邻域
+        self.assertEqual([round(r[1], 3) for r in rows], [70.0, 70.0])
 
     def test_history_multi_meter_unfinished_hour_not_output(self):
         """还没结束的小时（含整点后 10 分钟内刚结束的那小时）不输出：分界前 3 个满小时照常 70，分界那小时样本还少，不出行
         （以前它判空、在曲线右端画「无数据」）。用真实的「现在」：分界 = (now − 10 分钟) 取整点，这几小时都不在将来。"""
         from newco.api import _site_hour_cut
-        cut = _site_hour_cut({"ids": [1, 2]}, datetime.now(timezone.utc) - timedelta(days=1), 3600)
+        from newco.api import _series_rows
+        now = datetime.now(timezone.utc)
+        cut = _site_hour_cut({"ids": [1, 2]}, now - timedelta(days=1), 3600, now)
         t = cut - timedelta(hours=3)
         pt = self.hourly(t, [(360, 360, 10)] * 3 + [(12, 12, 10)])
-        rows = _series_rows_hourly(self.c, pt, t, cut + timedelta(hours=2))
+        rows = _series_rows(self.c, pt, t, cut + timedelta(hours=2), 3600, now)   # 同一个「现在」，不会跨过 :10 差一小时
         self.assertEqual([(r[0], round(r[1], 3)) for r in rows],
                          [(int((t + timedelta(hours=h)).timestamp() * 1000), 70.0) for h in range(3)])
+
+    def test_history_multi_meter_unfinished_hour_not_in_day(self):
+        """日格：还没结束的小时不进当天的均值和有效秒数（kwh 按有效秒数算）。分界前 3 个满小时（各 70）、分界那小时只有 12 个样本
+        且值不同（A 表 500），日格的值仍是 70、有效秒数 = 该日里分界前的满小时数 × 3600。"""
+        from newco.api import _series_rows, _site_hour_cut
+        now = datetime.now(timezone.utc)
+        cut = _site_hour_cut({"ids": [1, 2]}, now - timedelta(days=400), 86400, now)
+        t = cut - timedelta(hours=3)
+        pt = self.hourly(t, [(360, 360, 10)] * 3)
+        a = self.pid[(1, "p_total")]
+        self.put(a, [(cut + timedelta(seconds=10 * k), 500.0) for k in range(12)])
+        self.put(self.pid[(2, "p_total")], [(cut + timedelta(seconds=10 * k), 20.0) for k in range(12)])
+        for v in ("telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=3)))
+        rows = _series_rows(self.c, pt, t, cut + timedelta(hours=2), 86400, now)
+        want = {}
+        for h in range(3):
+            day = (t + timedelta(hours=h)).replace(hour=0)
+            want[int(day.timestamp() * 1000)] = want.get(int(day.timestamp() * 1000), 0) + 3600
+        self.assertEqual([(r[0], round(r[1], 3), r[4]) for r in rows], [(k, 70.0, float(v)) for k, v in sorted(want.items())])
 
     def test_history_multi_meter_bad_quality_whole_neighborhood(self):
         """B 表前后 3 小时都只有坏质量样本（满小时样本数 = 0）：仍不算完整，不能只剩 A 表的数冒充总功率。
