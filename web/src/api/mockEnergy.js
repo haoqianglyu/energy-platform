@@ -56,11 +56,21 @@ function applyMeter(sid, p, did, b) {
     if (s.category_code !== n.category_code) return bad(`细分「${s.name}」属于大类 ${s.category_code}，和所填大类 ${n.category_code} 不一致`)
   }
   if (n.area_id != null && !p.areas.some((a) => a.id === n.area_id)) return bad(`区域 #${n.area_id} 不存在或不属于本项目`)
+  const mid = n.measures_device_id
+  if (mid != null && mid !== m.measures_device_id) {   // 计量对象：本项目（模拟里设备 id = 项目 id × 100 + 序号）、不是电表、没有别的在用电表
+    if (mid === did || Math.floor(mid / 100) !== sid) return bad(`计量对象 #${mid} 不存在、不属于本项目或是这块表自己`)
+    const asMeter = p.meters.find((x) => x.device_id === mid)
+    if (asMeter) return bad(`计量对象 ${asMeter.code} 是电表；计量对象要选被计量的设备`)
+    const o = p.meters.find((x) => x.measures_device_id === mid && x.status === 'active' && x.device_id !== did)
+    if (o && m.status === 'active') return err(409, `设备 #${mid} 已有在用的电表 ${o.code}（同一台设备两块在用电表会重复计电量）`, 'meter_conflict')
+  }
   if (n.is_total && !m.is_total) {
     const o = p.meters.find((x) => x.is_total && x.status === 'active' && x.device_id !== did)
     if (o) return err(409, `本项目已有在用的总表 ${o.code}；多路进线（多块总表相加）由后续的用能分析支持`, 'meter_conflict')
   }
-  Object.assign(m, n, { configured: true, updated_at: new Date().toISOString() })
+  // 同后端：配置行在「给了总表 / 大类 / 细分 / max_kw」时才建（configured = true）；只改区域、计量对象不算配置
+  const em = ['is_total', 'category_code', 'subitem_id', 'max_kw'].some((k) => k in b)
+  Object.assign(m, n, em ? { configured: true, updated_at: new Date().toISOString() } : {})
   return null
 }
 

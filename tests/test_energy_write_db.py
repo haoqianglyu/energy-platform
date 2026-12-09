@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from unittest import mock
 
 from newco import api  # noqa: F401  先加载 api（路由由它挂载）
-from newco import api_admin, api_admin_energy_write as W
+from newco import api_admin, diag_task
+from newco import api_admin_energy_write as W
 from newco.errors import ApiError
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -180,41 +181,72 @@ class EnergyWriteDbTest(unittest.TestCase):
         return self.req(who, "PATCH", f"/api/admin/projects/{sid}/energy-meters/{did}", json=body)
 
     # ---------- 权限 ----------
+    def writes(self, sid):
+        """一个项目上全部 8 个写接口（各造一份自己的对象），外加两条「请求体本身就不对」的：权限 / 开关 / 项目可见要先于请求体校验。"""
+        m, a, sub = self.dev(sid, f"zz-m{uuid.uuid4().hex[:4]}"), self.area(sid, "zz 区甲"), self.own_sub(sid, "office", f"zz 细分{uuid.uuid4().hex[:4]}")
+        base = f"/api/admin/projects/{sid}"
+        return [("PATCH", f"{base}/energy-meters/{m}", {"max_kw": 10}),
+                ("PATCH", f"{base}/energy-meters", {"items": [{"device_id": m, "max_kw": 11}]}),
+                ("POST", f"{base}/areas", {"name": "zz 区乙"}),
+                ("PATCH", f"{base}/areas/{a}", {"name": "zz 区丙"}),
+                ("POST", f"{base}/energy-subitems", {"category_code": "office", "name": "zz 打印"}),
+                ("PATCH", f"{base}/energy-subitems/{sub}", {"name": "zz 改名"}),
+                ("DELETE", f"{base}/areas/{a}", None),
+                ("DELETE", f"{base}/energy-subitems/{sub}", None)], \
+            [("PATCH", f"{base}/energy-meters", {"items": [{"device_id": m, "max_kw": 1}, {"device_id": m, "max_kw": 2}]}),
+             ("PATCH", f"{base}/energy-meters/{m}", {"parent_meter_id": m})]
+
+    def state(self, sid):
+        """一个项目的用电配置全貌：被拒的请求前后要一样。"""
+        return [self.su.execute(sql, (sid,)).fetchall() for sql in (
+            "SELECT device_id, is_total, category_code, subitem_id, max_kw, updated_at FROM energy_meter WHERE station_id = %s ORDER BY 1",
+            "SELECT id, parent_id, name, kind FROM station_area WHERE station_id = %s ORDER BY 1",
+            "SELECT id, category_code, name, std_code FROM energy_subitem WHERE station_id = %s ORDER BY 1",
+            "SELECT id, area_id, measures_device_id FROM device WHERE station_id = %s ORDER BY 1")]
+
     def test_roles_and_scope(self):
-        """平台管理员任意项目；代理商管理员本代理商项目可写、别家项目 404、字典和平台预置细分 403；客户侧和 AI 账号 403；未登录 401；开关关 404。"""
+        """表驱动，覆盖全部 8 个项目写接口：客户侧和 AI 账号 403、未登录 401、开关关 404、代理商对别家项目 404，被拒的都不改库；
+        请求体本身不对（重复 device_id、parent_meter_id）时也先按权限 / 开关 / 可见范围拒。字典和平台预置细分只给平台管理员。
+        平台管理员任意项目、代理商本代理商项目全部能写。"""
         st, other = self.station(self.agent_a), self.station(self.agent_b)
-        m, mo = self.dev(st, "zz-m"), self.dev(other, "zz-mo")
+        mine, mine_bad = self.writes(st)
+        theirs, theirs_bad = self.writes(other)
         host = self.preset("hvac", "主机")
-        mine = [("PATCH", f"/api/admin/projects/{st}/energy-meters/{m}", {"max_kw": 10}),
-                ("PATCH", f"/api/admin/projects/{st}/energy-meters", {"items": [{"device_id": m, "max_kw": 11}]}),
-                ("POST", f"/api/admin/projects/{st}/areas", {"name": "zz 区"}),
-                ("POST", f"/api/admin/projects/{st}/energy-subitems", {"category_code": "office", "name": "zz 打印"})]
-        theirs = [("PATCH", f"/api/admin/projects/{other}/energy-meters/{mo}", {"max_kw": 10}),
-                  ("POST", f"/api/admin/projects/{other}/areas", {"name": "zz 区"}),
-                  ("GET", f"/api/admin/projects/{other}/energy-subitems", None)]
         plat = [("PATCH", "/api/admin/energy-categories/other", {"sort": 60}),
                 ("POST", "/api/admin/energy-categories/other/subitems", {"name": "zz 预置"}),
                 ("PATCH", f"/api/admin/energy-subitems/{host}", {"name": "主机"})]
+        before, before_o = self.state(st), self.state(other)
+        presets = self.su.execute("SELECT id, name FROM energy_subitem WHERE station_id IS NULL ORDER BY id").fetchall()
+        cats = self.su.execute("SELECT code, name, sort, status FROM energy_category ORDER BY code").fetchall()
         for who in CUSTOMER_SIDE:
-            for m_, p, b in mine + plat:
-                self.assertEqual(self.req(who, m_, p, json=b).status_code, 403, (who, p))
-        for m_, p, b in mine + plat:
-            self.assertEqual(self.req(None, m_, p, json=b).status_code, 401, p)
+            for m_, p, b in mine + mine_bad + plat:
+                with self.subTest(who=who, m=m_, p=p):
+                    self.assertEqual(self.req(who, m_, p, json=b).status_code, 403)
+        for m_, p, b in mine + mine_bad + plat:
+            with self.subTest(who=None, m=m_, p=p):
+                self.assertEqual(self.req(None, m_, p, json=b).status_code, 401)
         with mock.patch.dict(os.environ, {"ENERGY_CONFIG": "0"}):
-            for m_, p, b in mine + plat:
-                self.assertEqual(self.req("platform-admin", m_, p, json=b).status_code, 404, p)
-        for m_, p, b in theirs:
-            self.assertEqual(self.req("agent_demo", m_, p, json=b).status_code, 404, p)
+            for m_, p, b in mine + mine_bad + plat:
+                with self.subTest(flag=0, m=m_, p=p):
+                    self.assertEqual(self.req("platform-admin", m_, p, json=b).status_code, 404)
+        for m_, p, b in theirs + theirs_bad + [("GET", f"/api/admin/projects/{other}/energy-subitems", None)]:
+            with self.subTest(agent="other", m=m_, p=p):
+                self.assertEqual(self.req("agent_demo", m_, p, json=b).status_code, 404)
         for m_, p, b in plat:
-            self.assertEqual(self.req("agent_demo", m_, p, json=b).status_code, 403, p)
+            with self.subTest(agent="plat", m=m_, p=p):
+                self.assertEqual(self.req("agent_demo", m_, p, json=b).status_code, 403)
         self.assertEqual(self.req("agent_demo", "PATCH", f"/api/admin/projects/{st}/energy-subitems/{host}", json={"name": "x"}).status_code,
                          404)                                                    # 代理商也不能从项目路径改平台预置细分
-        self.assertEqual(self.cfg(m)[3], None)                                   # 上面被拒的请求都没改库
-        for m_, p, b in mine:
-            self.assertIn(self.req("agent_demo", m_, p, json=b).status_code, (200, 201), p)
-        for m_, p, b in theirs[:2] + plat:
-            self.assertIn(self.req("platform-admin", m_, p, json=b).status_code, (200, 201), p)
-        self.assertEqual(self.cfg(m)[3], 11.0)
+        self.assertEqual((self.state(st), self.state(other)), (before, before_o))  # 上面被拒的请求都没改库
+        self.assertEqual(self.su.execute("SELECT id, name FROM energy_subitem WHERE station_id IS NULL ORDER BY id").fetchall(), presets)
+        self.assertEqual(self.su.execute("SELECT code, name, sort, status FROM energy_category ORDER BY code").fetchall(), cats)
+        for who, cases in (("agent_demo", mine), ("platform-admin", theirs + plat)):
+            for m_, p, b in cases:
+                with self.subTest(ok=who, m=m_, p=p):
+                    self.assertIn(self.req(who, m_, p, json=b).status_code, (200, 201))
+        self.assertEqual(self.q("SELECT count(*) FROM energy_meter WHERE station_id = %s AND max_kw = 11", st), (1,))
+        self.assertEqual([r[2] for r in self.state(st)[1]], ["zz 区乙"])              # 区甲改名后被删、区乙新建
+        self.assertEqual([r[2] for r in self.state(other)[2]], ["zz 打印"])
 
     # ---------- 电表 ----------
     def test_meter_validation(self):
@@ -297,6 +329,91 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.assertEqual((t2, who2, d2["after"]["category_code"]), (str(r), "agent_demo", "lighting"))
         self.assertEqual(self.q("SELECT updated_by FROM energy_meter WHERE device_id = %s", r)[0],
                          self.q("SELECT id FROM users WHERE login = 'agent_demo'")[0])
+
+    def test_batch_audit_only_changed(self):
+        """批量：没变化的表不写也不记审计（批量模型多出的 device_id 不算配置字段）；一批里有变有不变时只记变了的，前后字段集合相同。"""
+        st = self.station()
+        a, b = self.dev(st, "zz-a"), self.dev(st, "zz-b")
+        path = f"/api/admin/projects/{st}/energy-meters"
+        self.ok(self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": a, "max_kw": 5}, {"device_id": b, "max_kw": 6}]}))
+        self.assertEqual(len(self.audits(st, "energy_meter.update")), 2)
+        self.ok(self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": a, "max_kw": 5}, {"device_id": b, "max_kw": 6}]}))
+        self.assertEqual(len(self.audits(st, "energy_meter.update")), 2)                 # 全没变：不记
+        self.ok(self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": a, "max_kw": 5}, {"device_id": b, "max_kw": 7}]}))
+        rows = self.audits(st, "energy_meter.update")
+        self.assertEqual(len(rows), 3)                                                   # 只记 b
+        t, d, _ = rows[-1]
+        self.assertEqual((t, d["before"]["max_kw"], d["after"]["max_kw"], d["batch"]), (str(b), 6.0, 7.0, True))
+        self.assertEqual(set(d["before"]), set(d["after"]))
+        self.assertNotIn("device_id", d["after"])
+
+    def test_configured_when_set_plain(self):
+        """没有配置行的表，明确设成「分表、未归类」（is_total: false 或 category_code: null）→ 建配置行，configured = true，记审计；
+        只改区域 / 计量对象不建配置行（configured 仍 false）。"""
+        st = self.station()
+        m, m2, m3, comp = self.dev(st, "zz-m"), self.dev(st, "zz-m2"), self.dev(st, "zz-m3"), self.dev(st, "zz-c", "compressor")
+        got = self.ok(self.mpatch(st, m, is_total=False))
+        self.assertEqual((got["configured"], got["is_total"], got["category_code"]), (True, False, None))
+        self.assertTrue(self.ok(self.mpatch(st, m2, category_code=None))["configured"])
+        self.assertFalse(self.ok(self.mpatch(st, m3, measures_device_id=comp))["configured"])
+        logs = {t: d for t, d, _ in self.audits(st, "energy_meter.update")}
+        self.assertTrue(logs[str(m)]["configured"])
+        self.assertNotIn("configured", logs[str(m3)])
+        n = len(logs)
+        self.ok(self.mpatch(st, m, is_total=False))                                      # 已有配置行、没变化：不记
+        self.assertEqual(len(self.audits(st, "energy_meter.update")), n)
+
+    def test_meter_total_concurrent(self):
+        """同站两块表同时设总表：第二个在站锁上等，第一个提交后按冲突 409，同站只有一块总表。"""
+        st = self.station()
+        m1, m2 = self.dev(st, "zz-t1"), self.dev(st, "zz-t2")
+        c1 = self.pool.getconn()
+        out = {}
+        try:
+            with c1.transaction():
+                diag_task.lock_alarm_eval(c1, st)
+                W._apply_meter(c1, FAKE_REQ, st, m1, W.EnergyMeterSet(is_total=True), False)
+                t = threading.Thread(target=lambda: out.update(r=self.mpatch(st, m2, is_total=True).status_code))
+                t.start()
+                t.join(1.0)
+            t.join(10)
+        finally:
+            self.pool.putconn(c1)
+        self.assertEqual(out, {"r": 409})
+        self.assertEqual(self.q("SELECT count(*) FROM energy_meter WHERE station_id = %s AND is_total", st), (1,))
+
+    def test_meter_area_vs_area_delete(self):
+        """电表改到区域 A（未提交）时删 A：删区域在区域锁上排队，提交后按「挂着设备」409，设备的区域不被悄悄清空。"""
+        st = self.station()
+        m, a = self.dev(st, "zz-m"), self.area(st, "A")
+        c1 = self.pool.getconn()
+        out = {}
+        try:
+            with c1.transaction():
+                W._apply_meter(c1, FAKE_REQ, st, m, W.EnergyMeterSet(area_id=a), False)
+                t = threading.Thread(target=lambda: out.update(r=self.req("platform-admin", "DELETE",
+                                                                          f"/api/admin/projects/{st}/areas/{a}").status_code))
+                t.start()
+                t.join(1.0)
+            t.join(10)
+        finally:
+            self.pool.putconn(c1)
+        self.assertEqual(out, {"r": 409})
+        self.assertEqual(self.cfg(m)[4], a)
+
+    def test_subitem_name_clash_across_scopes(self):
+        """唯一索引只管同一范围，跨范围的重名靠接口拦：项目细分改成平台预置的名字、新建 / 改名平台预置细分撞上某个项目自建的 → 409。"""
+        st = self.station()
+        own = self.own_sub(st, "hvac", "zz 自建冷机")
+        r = self.req("platform-admin", "PATCH", f"/api/admin/projects/{st}/energy-subitems/{own}", json={"name": "主机"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "already_exists"))
+        r = self.req("platform-admin", "POST", "/api/admin/energy-categories/hvac/subitems", json={"name": "zz 自建冷机"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "already_exists"))
+        p = self.ok(self.req("platform-admin", "POST", "/api/admin/energy-categories/hvac/subitems", json={"name": "zz 预置甲"}), 201)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/energy-subitems/{p['id']}", json={"name": "zz 自建冷机"})
+        self.assertEqual((r.status_code, r.json()["code"]), (409, "already_exists"))
+        self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", own), ("zz 自建冷机",))
+        self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", p["id"]), ("zz 预置甲",))
 
     def test_batch_is_atomic(self):
         """批量一个事务：中间一块不通过，前面改过的也回滚，报错写明是哪块表；一批里设两块总表也算冲突。全部通过时返回整个项目。"""

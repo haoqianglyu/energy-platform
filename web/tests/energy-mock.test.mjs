@@ -81,3 +81,14 @@ test('13b 区域和细分：形状同快照；成环 422；有设备 / 被引用
   assert.equal(call('/admin/projects/21/energy-meters/2101', agent, 'PATCH', { category_code: 'office' }).json.code, 'energy_invalid')
   call('/admin/energy-categories/office', plat, 'PATCH', { status: 'active' })
 })
+
+test('13b 计量对象校验同后端；只改区域不算配置，明确设成分表未归类算配置', () => {
+  const pm = (id, b) => energyApi('PATCH', `/admin/projects/41/energy-meters/${id}`, agent, { visible: () => [41] }, b)
+  assert.equal(pm(4103, { measures_device_id: 2150 }).json.code, 'energy_invalid')   // 别的项目
+  assert.equal(pm(4103, { measures_device_id: 4102 }).json.code, 'energy_invalid')   // 是电表
+  assert.equal(pm(4103, { measures_device_id: 4103 }).json.code, 'energy_invalid')   // 自己
+  assert.equal(pm(4103, { measures_device_id: 4150 }).json.code, 'meter_conflict')   // meter-ch1 已经在量它
+  const a = pm(4103, { measures_device_id: 4160, area_id: 411 })
+  assert.deepEqual([a.status, a.json.configured], [200, false])
+  assert.equal(pm(4103, { is_total: false }).json.configured, true)
+})

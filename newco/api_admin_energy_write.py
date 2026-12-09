@@ -133,7 +133,7 @@ def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, ba
     if kind != "meter":
         _bad(f"设备 {code} 不是电表，不能配用电分类")
     old = dict(zip(DEV_COLS + EM_COLS, r[3:5] + r[6:]))
-    given = body.model_fields_set - {"parent_meter_id"}
+    given = body.model_fields_set & set(DEV_COLS + EM_COLS)   # 批量模型多出的 device_id、不支持的 parent_meter_id 不算配置字段
     if "is_total" in given and body.is_total is None:
         _bad("is_total 只能是 true / false")
     new = {**old, **{k: getattr(body, k) for k in given}}
@@ -175,11 +175,12 @@ def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, ba
                       f"AND {A.IS_TOTAL.format(d='d')} ORDER BY id LIMIT 1", (station_id, did)).fetchone()
         if o:
             raise ApiError(409, f"本项目已有在用的总表 {o[0]}；{MULTI_TOTAL}。要换总表，先把 {o[0]} 取消总表", "meter_conflict")
-    if new == old:
+    insert = not has_row and bool(given & set(EM_COLS))   # 没有配置行时明确给了总表 / 大类 / 细分 / max_kw（哪怕都是缺省值）：建配置行，configured = true
+    if new == old and not insert:
         return
     if any(new[k] != old[k] for k in DEV_COLS):
         c.execute("UPDATE device SET area_id = %s, measures_device_id = %s WHERE id = %s", (new["area_id"], mid, did))
-    if any(new[k] != old[k] for k in EM_COLS) or (not has_row and given & set(EM_COLS)):
+    if insert or any(new[k] != old[k] for k in EM_COLS):
         c.execute("INSERT INTO energy_meter (device_id, station_id, is_total, category_code, subitem_id, max_kw, updated_by) "
                   "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET is_total = EXCLUDED.is_total, "
                   "category_code = EXCLUDED.category_code, subitem_id = EXCLUDED.subitem_id, max_kw = EXCLUDED.max_kw, "
@@ -187,17 +188,20 @@ def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, ba
                   (did, station_id, new["is_total"], new["category_code"], new["subitem_id"], new["max_kw"],
                    (getattr(request.state, "user", None) or {}).get("id")))
     audit(c, request, "energy_meter.update", "device", did,
-          {"code": code, "before": old, "after": new, **({"batch": True} if batch else {})}, station_id=station_id)
+          {"code": code, "before": old, "after": new, **({"configured": True} if insert else {}), **({"batch": True} if batch else {})},
+          station_id=station_id)
 
 
 def _meter_tx(c, request, sc, station_id: int, items: list[tuple[int, EnergyMeterSet]], batch: bool) -> None:
-    _no_parent(b for _, b in items)
-
     def go():
         with c.transaction():
             # 站锁同「移出 / 移回」（diag_task.lock_alarm_eval）：总表、计量对象的检查是先查别的行再改自己，同站的写排成一队才不会一起通过
             diag_task.lock_alarm_eval(c, station_id)
             _station(c, sc, station_id)
+            # 请求体的整体校验放在开关、权限、项目可见之后（同其他接口：看不到的项目先 404）
+            if len({did for did, _ in items}) != len(items):
+                raise ApiError(422, "device_id 有重复", "energy_invalid")
+            _no_parent(b for _, b in items)
             for did, body in items:
                 try:
                     _apply_meter(c, request, station_id, did, body, batch)
@@ -230,8 +234,6 @@ def energy_meter_patch(station_id: Annotated[int, Path(description="项目（站
                   (422, "某块表校验不通过（energy_invalid），detail 开头写明是哪块表；device_id 重复")))
 def energy_meters_batch(station_id: Annotated[int, Path(description="项目（站）id")], body: EnergyMeterBatch, request: Request):
     """逐块同单块接口，整批一个事务：任何一块不通过，整批都不生效。返回项目的全部电表（同读接口）。每块改了的表各记一条审计（detail.batch = true）。"""
-    if len({it.device_id for it in body.items}) != len(body.items):
-        raise ApiError(422, "device_id 有重复", "energy_invalid")
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
         _meter_tx(c, request, sc, station_id, [(it.device_id, it) for it in body.items], True)
@@ -427,6 +429,9 @@ def _sub_create(c, request, cat: str, station_id: int | None, name: str, std: st
 
 def _sub_update(c, request, old: dict, body: EnergySubitemPatch) -> dict:
     given = body.model_fields_set
+    # 锁大类行再查重名：项目细分 FOR SHARE（同 _sub_create），平台预置 FOR UPDATE（同新建平台预置细分，它要查所有项目）
+    c.execute("SELECT 1 FROM energy_category WHERE code = %s " + ("FOR UPDATE" if old["station_id"] is None else "FOR SHARE"),
+              (old["category_code"],))
     if "name" in given and body.name is None:
         _bad("name 不能为 null")
     new = {**old, **{k: (_std(getattr(body, k)) if k == "std_code" else getattr(body, k)) for k in given}}
