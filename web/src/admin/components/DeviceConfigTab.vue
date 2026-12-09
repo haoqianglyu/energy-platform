@@ -1,9 +1,10 @@
 <script setup>
 // 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
 // YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
+// P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
-import { Plus, FileCheck2, GitCompare, Lock, Settings2 } from '@lucide/vue'
+import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -16,9 +17,11 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
+import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
+import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -50,9 +53,39 @@ const retry = () => loadGws()
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+  removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
-const refresh = async () => { await loadCfg(); devs.reload(); vers.reload() }
-const conn = (d) => (d.bus ? `${d.bus} · ${d.conn?.unit_id != null ? `#${d.conn.unit_id}` : Object.values(d.conn || {}).join(' ')}` : '—')
+const refresh = async () => { const ok = await loadCfg(); devs.reload(); vers.reload(); return ok }
+// 已移出的设备总线清空了，地址还留着：显示成「原地址 #4」
+const conn = (d) => (d.bus ? `${d.bus} · ${addrText(d.conn)}` : d.status === 'retired' && addrText(d.conn) ? `原地址 ${addrText(d.conn)}` : '—')
+
+// ---- 移出 / 移回 ----
+// 按钮只给有写权限的人（editable）；YAML 管理的设备只读。notice = 成功后留在页面上的提示（要不要提交版本、草稿有什么问题）
+const removing = ref(null), restoring = ref(null), notice = ref(null)
+const canAct = (d) => !!editable.value && d.managed_by !== 'yaml'
+const curGw = computed(() => gws.value?.find((g) => g.id === gid.value) || null)
+const PUSH_HINT = '下发在「网关状态」里这台网关的「配置下发」操作。'
+// 回包可能晚到：这时确认框也许已经换成了别的设备（不能把别人的框关掉），页面也许已经切到别的网关
+// （不能按别的网关的草稿去说「不用提交」，也不能把「提交版本」按钮挂到别的网关上）。发起时的网关就是设备自己的 gateway_id。
+async function onRemoved({ device: d }) {
+  if (removing.value === d) removing.value = null
+  toast.success(`${devText(d)} 已移出`)
+  if (d.gateway_id !== gid.value) return
+  const ok = await refresh(); if (d.gateway_id !== gid.value) return
+  // 草稿和最新版本一样 = 这台设备还没进过已提交的版本（刚配入就移出），网关本来就没在采它
+  const pending = !ok || dirty.value || !cfg.value?.draft.ok
+  notice.value = { title: `${devText(d)} 已移出项目`, submit: pending, errors: [],
+    lines: pending ? ['还要「提交版本」并下发，网关才会停止采集这台设备。', PUSH_HINT] : ['草稿和最新已提交的版本一致，不用再提交版本。这一版如果还没下发到网关，仍要下发。'] }
+}
+async function onRestored({ device: d, result: r }) {
+  if (restoring.value === d) restoring.value = null
+  const o = restoreOutcome(r)
+  toast.success(`${devText(d)} 已移回`)
+  if (d.gateway_id !== gid.value) return
+  await refresh(); if (d.gateway_id !== gid.value) return
+  notice.value = { title: `${devText(d)} 已移回项目${r.asset_code ? `，台账 ${r.asset_code}` : ''}`, submit: o.submit, errors: o.errors, lines: r.config_pending ? [...o.lines.slice(0, 1), PUSH_HINT, ...o.lines.slice(1)] : o.lines }
+}
+function openSubmit() { submitGw.value = gid.value; submitting.value = true }
 const day = (t) => bjMinute(t)   // 配置版本时间：北京时间（接口是 UTC）
 
 // ---- 添加 ----
@@ -99,6 +132,8 @@ async function submit() {
     const r = await api.submitGatewayConfig(g, note.value.trim())
     submitting.value = false; note.value = ''
     toast.success(r.created ? `已提交第 ${r.seq} 版` : '内容和最新版本相同，没有新建版本'); refresh()
+    // 移出 / 移回后留在页面上的「还要提交版本」已经做完了，只剩下发
+    if (notice.value?.submit) notice.value = { ...notice.value, submit: false, lines: ['版本已提交，还要下发到网关才生效。', PUSH_HINT] }
   } catch (e) { sErr.value = Array.isArray(e.detail) ? e.detail.join('；') : errText(e) } finally { sBusy.value = false }
 }
 // ---- 两版差异 ----
@@ -136,7 +171,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </template>
         <div v-if="editable" class="ml-auto flex gap-2">
           <Button variant="outline" data-testid="add-device" @click="adding = true"><Plus />添加设备</Button>
-          <Button :disabled="!dirty || !cfg.draft.ok" data-testid="submit-version" @click="submitGw = gid; submitting = true"><FileCheck2 />提交版本</Button>
+          <Button :disabled="!dirty || !cfg.draft.ok" data-testid="submit-version" @click="openSubmit"><FileCheck2 />提交版本</Button>
         </div>
       </div>
       <p v-if="yaml" class="rounded-md border bg-muted/40 px-4 py-3 text-sm text-muted-foreground" data-testid="yaml-note">这个网关的总线和设备由站点 YAML 管理，这里只能查看。要改，改 YAML 后在服务器上跑 <span class="font-mono">import-site</span>。</p>
@@ -149,14 +184,43 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </div>
       </section>
 
-      <section class="flex flex-col gap-2">
+      <div v-if="notice" class="flex flex-col gap-2 rounded-md border bg-muted/40 px-4 py-3 text-sm" role="status" data-testid="devcfg-notice">
+        <div class="flex items-start gap-2"><span class="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]" data-testid="notice-title">{{ notice.title }}</span>
+          <Button variant="ghost" size="icon" class="-my-1.5 -mr-2 size-10 shrink-0 text-muted-foreground" aria-label="关闭提示" data-testid="notice-close" @click="notice = null"><X /></Button></div>
+        <p v-for="l in notice.lines" :key="l" class="text-muted-foreground [overflow-wrap:anywhere]">{{ l }}</p>
+        <ul v-if="notice.errors.length" class="list-disc pl-5 text-destructive [overflow-wrap:anywhere]" data-testid="notice-errors"><li v-for="e in notice.errors" :key="e">{{ e }}</li></ul>
+        <div v-if="notice.submit && editable && dirty && cfg?.draft.ok"><Button class="max-md:h-10 max-md:w-full" data-testid="notice-submit" @click="openSubmit"><FileCheck2 />提交版本</Button></div>
+      </div>
+
+      <section class="flex flex-col gap-2" data-testid="devcfg-device-section">
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-sm font-medium">设备</h3>
-          <Input v-model="devs.filters.q" placeholder="位号或名称" class="ml-auto h-8 w-48 max-w-full" aria-label="搜索设备" />
-          <Select v-model="devs.filters.status"><SelectTrigger class="h-8 w-28"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="active">在用</SelectItem><SelectItem value="retired">已移出</SelectItem></SelectContent></Select>
+          <h3 class="w-full text-sm font-medium md:w-auto">设备</h3>
+          <Input v-model="devs.filters.q" placeholder="位号或名称" class="h-10 w-full md:ml-auto md:h-8 md:w-48" aria-label="搜索设备" />
+          <Select v-model="devs.filters.status"><SelectTrigger class="h-8 w-full max-md:h-10! md:w-28" aria-label="设备状态" data-testid="devcfg-status"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="active" class="max-md:min-h-10">在用</SelectItem><SelectItem value="retired" class="max-md:min-h-10">已移出</SelectItem></SelectContent></Select>
         </div>
-        <div class="overflow-x-auto rounded-lg border">
+        <!-- 手机：每台设备一张卡片，不用横向滚动 -->
+        <div class="flex flex-col divide-y rounded-lg border md:hidden" data-testid="devcfg-cards">
+          <div v-for="d in devs.items" :key="d.id" class="flex flex-col gap-1.5 p-4 text-sm" :data-card="d.code" data-testid="devcfg-card">
+            <div class="flex items-start justify-between gap-3"><span class="min-w-0 font-medium [overflow-wrap:anywhere]">{{ d.name }}</span>
+              <Badge v-if="d.status === 'retired'" variant="outline" class="text-muted-foreground">已移出</Badge></div>
+            <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+              <dt class="text-muted-foreground">位号</dt><dd class="break-all font-mono">{{ d.code }}</dd>
+              <dt class="text-muted-foreground">SN</dt><dd class="break-all font-mono">{{ d.sn || d.asset_code || '—' }}</dd>
+              <dt class="text-muted-foreground">总线 · 地址</dt><dd class="break-all font-mono">{{ conn(d) }}</dd>
+              <template v-if="ovCount(d.overrides)"><dt class="text-muted-foreground">覆盖</dt><dd class="tabular-nums">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</dd></template>
+            </dl>
+            <div v-if="canAct(d)" class="mt-1.5 flex gap-2">
+              <template v-if="d.status === 'active'">
+                <Button variant="outline" class="h-10 flex-1" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
+                <Button variant="outline" class="h-10 flex-1 text-destructive hover:text-destructive" data-testid="card-remove" @click="removing = d"><CircleMinus />移出</Button>
+              </template>
+              <Button v-else variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
+            </div>
+          </div>
+          <div v-if="devs.loaded && !devs.items.length" class="p-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</div>
+        </div>
+        <div class="hidden overflow-x-auto rounded-lg border md:block">
           <Table data-testid="devcfg-devices">
             <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>SN</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
             <TableBody>
@@ -166,7 +230,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell class="max-w-40 truncate font-mono text-xs text-muted-foreground">{{ d.sn || d.asset_code || '—' }}</TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
-                <TableCell><Button v-if="editable && d.status === 'active' && d.managed_by !== 'yaml'" size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button></TableCell>
+                <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">
+                  <template v-if="d.status === 'active'">
+                    <Button size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
+                    <Button size="sm" variant="ghost" class="text-destructive hover:text-destructive" data-testid="remove-device" @click="removing = d"><CircleMinus />移出</Button>
+                  </template>
+                  <Button v-else size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
+                </div></TableCell>
               </TableRow>
               <TableRow v-if="devs.loaded && !devs.items.length"><TableCell colspan="6" class="py-8 text-center text-sm text-muted-foreground">{{ devs.filters.status === 'retired' ? '没有移出的设备' : '这个网关下还没有设备' }}</TableCell></TableRow>
             </TableBody>
@@ -178,7 +248,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <section class="flex flex-col gap-2" data-testid="versions">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="text-sm font-medium">配置版本</h3>
-          <span class="text-xs text-muted-foreground">下发在后续版本上线</span>
+          <span class="text-xs text-muted-foreground">提交后到「网关状态」里下发</span>
           <Button size="sm" variant="outline" class="ml-auto" :disabled="pick.length !== 2 || dBusy" data-testid="compare" @click="compare(...pick)"><GitCompare />对比所选</Button>
         </div>
         <div class="overflow-x-auto rounded-lg border">
@@ -202,6 +272,8 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     </template>
 
     <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }" />
+    <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
+    <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 
     <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && (edit = null)">
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
@@ -240,7 +312,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
 
     <Dialog v-model:open="submitting" :modal="false">
       <DialogContent class="sm:max-w-md" data-testid="submit-dialog">
-        <DialogHeader><DialogTitle>提交第 {{ (cfg?.latest?.seq || 0) + 1 }} 版</DialogTitle><DialogDescription>把 {{ gid }} 当前草稿落成不可变版本。本期只提交，不下发到网关。</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>提交第 {{ (cfg?.latest?.seq || 0) + 1 }} 版</DialogTitle><DialogDescription>把 {{ gid }} 当前草稿落成不可变版本。这里只提交；提交后还要到「网关状态」里下发，网关才会用上。</DialogDescription></DialogHeader>
         <Input v-model="note" maxlength="200" placeholder="说明（选填），如：新增 2 号机电表" data-testid="submit-note" />
         <p v-if="sErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{{ sErr }}</p>
         <DialogFooter><Button variant="ghost" @click="submitting = false">取消</Button><Button :disabled="sBusy" data-testid="submit-confirm" @click="submit">提交</Button></DialogFooter>
