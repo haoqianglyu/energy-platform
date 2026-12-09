@@ -33,6 +33,9 @@ const props = defineProps({ project: { type: Object, required: true } })
 const route = useRoute(), router = useRouter()
 const qPage = () => { const n = Number(route.query.page); return Number.isInteger(n) && n > 1 ? n : 1 }
 let wantPage = qPage()   // 要恢复的页码：等这个网关的列表第一次回来（知道总页数）再翻过去
+// 网关是按地址栏选的（打开时、前进 / 后退）：这次换网关要保留 wantPage；别的换网关（用户自己切）一律回第 1 页，不把旧页码套到新网关上
+let gidFromUrl = false
+const setGidFromUrl = (g) => { if (g !== gid.value) { gidFromUrl = true; gid.value = g } }
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
 const yaml = computed(() => cfg.value?.config_source === 'yaml')
 const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
@@ -53,7 +56,7 @@ async function loadCfg() {
 async function loadGws(sid = props.project.id) {
   gws.value = null; off.value = false; err.value = ''
   try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = []; return }
-  if (!gws.value.some((g) => g.id === gid.value)) gid.value = (gws.value.find((g) => g.id === route.query.gw) || gws.value[0])?.id || ''
+  if (!gws.value.some((g) => g.id === gid.value)) setGidFromUrl((gws.value.find((g) => g.id === route.query.gw) || gws.value[0])?.id || '')
   else if (!cfg.value) loadCfg().then((ok) => { if (ok) { devs.filters.gateway_id = gid.value; vers.filters.gw = gid.value } })
 }
 watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
@@ -63,26 +66,27 @@ watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
 const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadGws(); if (had && g0 && gid.value === g0 && !err.value) refresh() }
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
-watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
+  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
 watch(gid, (g) => patchQuery(router, { gw: gwOf(g) }))
 watch(() => devs.filters.status, (st) => patchQuery(router, { dst: st === 'retired' ? st : '' }))
 watch(() => devs.filters.q, (q) => patchQuery(router, { q }))
-watch(() => devs.page, (n) => { if (devs.filters.gateway_id) patchQuery(router, { page: n > 1 ? n : '' }) })
+watch(() => devs.page, (n) => patchQuery(router, { page: n > 1 ? n : '' }))
 // 列表回来后补翻到要恢复的页（翻页时 goto 按总页数夹住）
 watch(() => devs.loaded && !devs.loading && devs.filters.gateway_id, (ok) => { if (ok && wantPage > 1) { const n = wantPage; wantPage = 1; devs.goto(n) } })
 // 地址栏 → 页面（前进 / 后退）。自己的写入还没落地时不回读，不然会被旧地址拉回去
 watch(() => [route.query.gw, route.query.dst, route.query.q, route.query.page], () => {
   if (queryBusy(router) || !gws.value) return
   const g = (gws.value.find((x) => x.id === route.query.gw) || gws.value[0])?.id || ''
-  if (g !== gid.value) { wantPage = qPage(); gid.value = g }
-  const st = route.query.dst === 'retired' ? 'retired' : 'active'
-  if (devs.filters.status !== st) devs.filters.status = st
-  const q = typeof route.query.q === 'string' ? route.query.q : ''
-  if (devs.filters.q !== q) devs.filters.q = q
-  if (g === gid.value && qPage() !== devs.page) { if (devs.loaded && !devs.loading) devs.goto(qPage()); else wantPage = qPage() }
+  const st = route.query.dst === 'retired' ? 'retired' : 'active', q = typeof route.query.q === 'string' ? route.query.q : '', n = qPage()
+  // 筛选和页码一次设好（devs.restore 不走「筛选变 → 回第一页」和搜索防抖），不然 300ms 后搜索防抖到期会把恢复的页码重置成 1（第 3 轮 Codex 必须修）
+  if (g !== gid.value) { wantPage = n; if (devs.filters.status !== st || devs.filters.q !== q) devs.restore({ filters: { status: st, q }, page: 1 }); setGidFromUrl(g); return }
+  if (devs.filters.status === st && devs.filters.q === q && devs.page === n) return
+  if (!devs.filters.gateway_id) wantPage = n
+  devs.restore({ filters: { status: st, q }, page: devs.filters.gateway_id ? n : 1 })
 })
 const refresh = async () => { const ok = await loadCfg(); devs.reload(); vers.reload(); return ok }
 // 已移出的设备总线清空了，地址还留着：显示成「原地址 #4」

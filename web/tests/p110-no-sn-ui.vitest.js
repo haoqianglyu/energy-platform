@@ -332,6 +332,39 @@ describe('硬件详情的返回：回到来的那一页，带着页签 / 网关 
     expect(where().query.tab).toBeUndefined(); expect($('devcfg')).toBeFalsy()
     expect(mounted[0].findComponent(ProjectDetail).vm.$.setupState.tab).toBe('info')
   })
+  // 第 3 轮必须修 A（Opus 原样）
+  test('换网关后页码回到 1，地址栏不留旧页码；进硬件详情再返回还是第 1 页', async () => {
+    await app('/projects/1?tab=devcfg&dst=retired'); paged(); dct().devs.reload(); await settle()
+    await dct().devs.goto(3); await settle(); expect(where().query.page).toBe('3')
+    dct().gid = 'gw-2'; await settle(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(dct().devs.page).toBe(1); expect(where().query.page).toBeUndefined()
+    cells()[0].querySelector('[data-testid=hw-link]').click(); await settle(); await back(); await settle()
+    expect(dct().devs.page).toBe(1)
+  })
+  test('带 ?page=3 打开、第一页数据回来前就换网关：第 3 页不套到新网关上', async () => {
+    await app('/projects/1'); paged()
+    let release; const gate = new Promise((r) => { release = r }), orig = api.configDevices
+    api.configDevices = vi.fn(async (sid, q) => { if (q.gateway_id === 'gw-1') await gate; return orig(sid, q) })   // gw-1 的列表先不回
+    await router.push('/projects/1?tab=devcfg&dst=retired&page=3'); await settle()
+    expect(dct().devs.loading).toBe(true)
+    dct().gid = 'gw-2'; await settle(); release(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(dct().devs.page).toBe(1); expect(where().query.page).toBeUndefined()
+    expect(api.configDevices.mock.calls.filter(([, q]) => q.gateway_id === 'gw-2').map(([, q]) => q.page)).toEqual([1])
+    expect(cells()[0].textContent).toContain('out-p1')
+  })
+  // 第 3 轮必须修 B（Codex）：同一个组件实例里前进 / 后退，同时改搜索词和页码，过了 300ms 防抖还在那一页
+  test('同一页前进 / 后退同时改搜索词和页码：等过防抖，地址栏、页码、最后一次请求都还是目标那一页', async () => {
+    await app('/projects/1'); paged()
+    await router.push('/projects/1?tab=devcfg&dst=retired'); await settle()
+    await router.push('/projects/1?tab=devcfg&dst=retired&q=out&page=2'); await settle()
+    router.back(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    router.forward(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    await new Promise((r) => setTimeout(r, 400)); await settle(); await new Promise((r) => setTimeout(r, 30)); await settle()
+    expect(where().query).toMatchObject({ tab: 'devcfg', dst: 'retired', q: 'out', page: '2' })
+    expect([dct().devs.filters.q, dct().devs.page]).toEqual(['out', 2])
+    expect(api.configDevices.mock.calls.at(-1)[1]).toMatchObject({ status: 'retired', q: 'out', page: 2 })
+    expect(cells()[0].textContent).toContain('out-p2')
+  })
   test('直接打开 ?tab=users：账号列表按这个项目加载', async () => {
     api.users = vi.fn(async () => page([]))
     await app('/projects/1?tab=users')
@@ -380,5 +413,35 @@ describe('地址栏写入链：同一 tick 几处各写各的参数，都留下'
     patchQuery(router, { gw: '' }); await settle()
     expect(router.currentRoute.value.query).toEqual({ keep: '1', tab: 'devcfg', kind: 'meter' })
     scope.stop()
+  })
+  // 排队期间离开了这一页：排着的写入不能写到新页的地址栏上（queryChain.patchQuery 和 useServerList 的 replaceQuery 各一条）
+  async function leaveWhileQueued(queue) {
+    const { chainReplace } = await import('../src/lib/queryChain.js')
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+    await router.push('/x?keep=1'); await router.isReady()
+    let release; const gate = new Promise((r) => { release = r })
+    chainReplace(router, () => gate)   // 链上卡着一个没落地的写入
+    const done = await queue(router)
+    await router.push('/y?other=1')
+    done?.(); release(); for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 5)); await settle() }
+    return router.currentRoute.value
+  }
+  test('queryChain.patchQuery：排队期间离开页面就不写', async () => {
+    const { patchQuery } = await import('../src/lib/queryChain.js')
+    const r = await leaveWhileQueued(async (router) => { patchQuery(router, { tab: 'devcfg' }) })
+    expect(r.fullPath).toBe('/y?other=1')
+  })
+  test('useServerList 的地址栏写入：排队期间离开页面就不写', async () => {
+    const { useServerList } = await import('../src/lib/useServerList.js')
+    const { effectScope } = await import('vue')
+    const r = await leaveWhileQueued(async (router) => {
+      const route = { get query() { return router.currentRoute.value.query }, get path() { return router.currentRoute.value.path } }
+      const scope = effectScope()
+      const list = scope.run(() => useServerList({ mode: 'page', url: true, router, route, filters: { kind: '' }, fetch: async () => page([]) }))
+      await flushPromises()
+      list.filters.kind = 'meter'   // 排在卡住的那次后面
+      return () => scope.stop()     // 页面已经换了，列表组件卸载
+    })
+    expect(r.fullPath).toBe('/y?other=1')
   })
 })
