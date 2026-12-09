@@ -420,14 +420,13 @@ class NoSnDbTest(unittest.TestCase):
         self.assertIsNone(row("demo-admin")["asset"])                          # 租户管理员看得到这台设备，但不给台账
 
     def test_ledger_row_asset_per_row(self):
-        """台账 asset 按行判（同 _privileged）：混合角色账号（代理商甲的管理员，兼乙站巡查员）看甲站的行带 asset，乙站的行为 null；
-        甲站的设备绑着仍在代理商乙名下的台账（项目换过代理商）时，代理商甲拿到的也是 null（硬件详情对它是 404，不给死链），平台照给。
-        钉的是 devices_list 的 hw：改回按账号 sc.kind 判，乙站那条红；去掉台账代理商的判断，换过代理商那条红。"""
+        """台账 asset 按行判（同 _privileged）：混合角色账号（代理商甲的管理员，兼乙站巡查员）看甲站的行带 asset，乙站的行为 null，平台照给。
+        钉的是 devices_list 的 hw：改回按账号 sc.kind 判，乙站那条红。（「站在甲名下、台账在乙名下」库里造不出来：
+        99q device_asset_check_binding 要求已安装台账的代理商等于站的代理商，所以不测。）"""
         sid_b = self.new_station(self.agent_b)
-        ta, tb, tc = tail(), tail(), tail()
+        ta, tb = tail(), tail()
         da, aa = self.hw_device(ta, f"zz-{uuid.uuid4().hex[:8]}")
         db_, ab = self.hw_device(tb, f"zz-{uuid.uuid4().hex[:8]}", sid=sid_b, agent=self.agent_b)
-        dc, ac = self.hw_device(tc, f"zz-{uuid.uuid4().hex[:8]}", agent=self.agent_b)       # 甲站上、台账还在代理商乙名下
         uid = self.q("INSERT INTO users (tenant_id, login, display_name) VALUES (NULL, %s, '混合角色') RETURNING id", f"zz-ns-mix-{self.tag}")[0]
         self.addCleanup(self.su.execute, "DELETE FROM users WHERE id = %s", (uid,))
         self.su.execute("INSERT INTO user_scopes (user_id, tenant_id, role, agent_id) VALUES (%s, NULL, 'agent_admin', %s)", (uid, self.agent_a))
@@ -444,9 +443,6 @@ class NoSnDbTest(unittest.TestCase):
         self.assertEqual(asset("mix", da, ta), {"id": aa, "asset_code": "KD-EM-" + ta.upper()})
         self.assertIsNone(asset("mix", db_, tb))                                        # 乙站：客户口径
         self.assertEqual(asset("platform-admin", db_, tb), {"id": ab, "asset_code": "KD-EM-" + tb.upper()})
-        self.assertIsNone(asset("agent_demo", dc, tc))                                  # 台账不在自己名下
-        self.assertIsNone(asset("mix", dc, tc))
-        self.assertEqual(asset("platform-admin", dc, tc)["id"], ac)
 
     def test_assets_status_filter_alone(self):
         """GET /api/admin/assets 只带 status（不带别的筛选）就能用：每个状态返回的都是该状态，总数等于库里该状态的条数（平台看全部）。"""

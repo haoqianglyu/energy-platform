@@ -1922,6 +1922,8 @@ def devices_list(request: Request,
         sc = authz.principal(c, request).require_admin_scope("devices")
         # 台账（硬件详情入口）按行判，同 _privileged：平台，或这台设备的站归自己管辖的代理商（混合角色时别的站按客户口径给 null）；
         # 台账本身也要在自己名下，不然硬件详情是 404（项目换过代理商、原硬件还在原代理商名下）
+        # 按行判（同 _privileged）。「台账也归这个代理商」这半句按 99q 的 device_asset_check_binding 是多余的（已安装台账的代理商必须等于站的代理商），
+        # 留着只是兜底：万一哪天不一致，宁可不给链接也不给指向 404 的死链
         hw = lambda sagent, aagent: _privileged(sc, sagent) and (sc.kind == "platform" or aagent in (sc.agent_ids or ()))   # noqa: E731
         args: dict = {"_order": _station_order()}
         base = _scope_x(sc, args)
