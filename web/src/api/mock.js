@@ -920,10 +920,12 @@ function ledgerApi(method, p, q, me, seesSt, body) {
   const { gws, devs } = ledgerRows()
   if (p.endsWith('devices')) {
     // 台账（P1-10）：设备库假数据里已安装在同一项目的硬件按顺序挂上；只给平台 / 代理商侧（同后端 devices_list 的 hw），搜索也认资产编码 / 铭牌序列号
-    const hw = ['platform', 'agent'].includes(cap.scope), lib = assetRows(adminDb.agents).filter((a) => a.status === 'installed' && a.project), used = new Map()
-    for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn } : null }
+    // 按行判（同后端 _privileged）：平台，或这台设备的站和台账都归自己管辖的代理商
+    const mine = new Set((me?.scopes || []).map((x) => x.agent?.id).filter(Boolean)), stAgent = (sid) => projDb.stations.find((x) => x.id === sid)?.agent_id
+    const hw = (d, a) => cap.scope === 'platform' || (cap.scope === 'agent' && mine.has(stAgent(d.project.id)) && mine.has(a.agent?.id)), lib = assetRows(adminDb.agents).filter((a) => a.status === 'installed' && a.project), used = new Map()
+    for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
     const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.asset?.asset_code, d.asset?.sn))
-      .map(({ asset, ...d }) => ({ ...d, asset: hw && asset ? { id: asset.id, asset_code: asset.asset_code } : null }))
+      .map(({ asset, ...d }) => ({ ...d, asset: asset?.ok ? { id: asset.id, asset_code: asset.asset_code } : null }))
     const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
     const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
     return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }

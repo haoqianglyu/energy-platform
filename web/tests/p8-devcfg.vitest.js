@@ -136,7 +136,7 @@ function dlgApi(rows) {
 }
 // P1-10 去掉了 SN 反查：一律 类别 → 品牌 → 型号 选下来
 async function pickModel(w, mid) { const st = w.vm.$.setupState; st.cat = 'power_meter'; await settle(); st.brand = '1'; await settle(); st.model = String(mid); await settle() }
-async function dlg(buses) { const w = await mountIt(AddDeviceDialog, { open: false, project: { id: 1, agent: { id: 3 } }, gateway: 'gw-1', buses }); await w.setProps({ open: true }); await settle(); return w }
+async function dlg(buses) { const w = await mountIt(AddDeviceDialog, { open: false, project: { id: 1, agent: { id: 3, is_direct: false } }, gateway: 'gw-1', buses }); await w.setProps({ open: true }); await settle(); return w }
 
 describe('添加设备', () => {
   test('11 名称跟着型号走，手改后不再覆盖', async () => {

@@ -41,7 +41,8 @@ async function submit() {
   } catch (e) { err.value = errText(e) } finally { busy.value = false }
 }
 // 关对话框：登记成功过就通知列表（刷新并打开新网关的面板），不管是点「完成」还是右上角关掉
-function close() { const g = done.value; emit('update:open', false); if (g) { done.value = null; emit('created', g) } }
+// 登记请求在路上时不让关（Esc、点外面、右上角、取消都不行）：关了的话成功也看不到编号，容易以为没登记上又登一次
+function close() { if (busy.value) return; const g = done.value; emit('update:open', false); if (g) { done.value = null; emit('created', g) } }
 const field = 'flex flex-col gap-1.5'
 </script>
 
@@ -79,7 +80,7 @@ const field = 'flex flex-col gap-1.5'
           <p v-if="err" role="alert" class="text-destructive [overflow-wrap:anywhere]" data-testid="gw-reg-err">{{ err }}</p>
         </div>
         <DialogFooter>
-          <Button variant="outline" class="max-md:h-10" @click="close">取消</Button>
+          <Button variant="outline" class="max-md:h-10" :disabled="busy" data-testid="gw-reg-cancel" @click="close">取消</Button>
           <Button class="max-md:h-10" :disabled="!ready || busy" data-testid="gw-reg-ok" @click="submit">{{ busy ? '登记中…' : '登记' }}</Button>
         </DialogFooter>
       </template>

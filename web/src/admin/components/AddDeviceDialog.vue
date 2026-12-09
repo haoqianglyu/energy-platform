@@ -1,7 +1,7 @@
 <script setup>
 // 添加设备（二期第 8 段，P1-10 去 SN）：类别 → 品牌 → 型号 → 位号、名称、总线、地址。不用先在设备库入库：
 // 主路径直接选型号（POST /api/admin/projects/{id}/config-devices 的 model: {model_id, ownership, sn?}），后端一步建台账、自动生成资产编码。
-// 硬件归属：平台供货 / 客户自有。直营项目（项目没有代理商）默认客户自有，其他默认平台供货（产品决策 P1-09 第 7 条末尾）。
+// 硬件归属：平台供货 / 客户自有。直营项目（项目的代理商是直营，agent.is_direct）默认客户自有，其他默认平台供货（产品决策 P1-09 第 7 条末尾）。
 // 铭牌序列号选填。次要入口「从闲置硬件选」：把移出后闲置、已分配给本项目代理商的同型号硬件装回去（asset_id），直营项目没有这条路。
 // 后端 422 / 409 就地显示。
 import { ref, computed, watch } from 'vue'
@@ -25,7 +25,8 @@ const ownership = ref('platform'), sn = ref('')
 const code = ref(''), name = ref(''), bus = ref(''), conn = ref({}), autoName = ref('')
 const busy = ref(false), err = ref('')
 const agentId = computed(() => props.project.agent?.id)
-const direct = computed(() => !props.project.agent)   // 直营项目：没有代理商
+// 直营项目：后端每个项目都给 agent（没归属代理商的落在「刻度云直营」），按 is_direct 判，不按有没有 agent
+const direct = computed(() => props.project.agent?.is_direct === true)
 const defaultOwnership = () => (direct.value ? 'customer' : 'platform')
 // 地址字段跟着总线驱动走：Modbus 要 unit_id、LoRaWAN 要 dev_eui、米家插座要 host（照 siteconf.check_conn）
 const busDrv = computed(() => (props.gateway ? props.buses.find((b) => b.code === bus.value)?.driver : null))

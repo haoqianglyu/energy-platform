@@ -20,7 +20,8 @@ import { ago, stamp } from '../ledger.js'
 import { ASSET_STATUS, ASSET_TONE, OWNERSHIP, SN_SOURCE, runState, RUN } from '../assets.js'
 
 const route = useRoute(), router = useRouter()
-const back = () => (window.history.state?.back ? router.back() : router.push('/devices'))
+// 有站内的上一页（vue-router 记在 history.state.back）就退回去，带着来源页的地址栏状态（项目详情的页签、网关、筛选）；直接打开的链接回设备台账
+const back = () => (router.options.history.state?.back ? router.back() : router.push('/devices'))
 const a = ref(null), loadErr = ref('')
 // 切换设备时先清掉旧的，并丢弃晚到的旧请求结果
 let seq = 0

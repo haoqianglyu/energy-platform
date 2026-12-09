@@ -4,7 +4,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
-import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
+import { createRouter, createMemoryHistory, createWebHistory, RouterView } from 'vue-router'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
@@ -12,7 +12,7 @@ vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   const fw = (k) => (...a) => api[k](...a)
   return { ...m, api: { ...m.api, ...Object.fromEntries(['gateways', 'gatewayConfig', 'configDevices', 'gatewayConfigs', 'models', 'assets', 'modelCategories', 'assignDevice',
-    'restoreConfigDevice', 'devices', 'stations'].map((k) => [k, fw(k)])) } }
+    'restoreConfigDevice', 'devices', 'stations', 'project', 'projectLicense', 'asset', 'assetEvents'].map((k) => [k, fw(k)])) } }
 })
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
@@ -20,6 +20,8 @@ import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import DeviceRestoreDialog from '../src/admin/components/DeviceRestoreDialog.vue'
 import Devices from '../src/admin/views/Devices.vue'
+import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
+import AssetDetail from '../src/admin/views/AssetDetail.vue'
 import { rowHardware, restoreError } from '../src/admin/devcfg.js'
 import { NAV } from '../src/admin/nav.js'
 
@@ -65,24 +67,25 @@ const lastBody = () => api.assignDevice.mock.calls.at(-1)[1]
 
 describe('添加设备：直选型号 + 硬件归属', () => {
   test('没有 SN 反查、没有「设备库 / 客户原有设备」页签，也没有「具体设备」一级', async () => {
-    dlgApi(); await dlg({ id: 1, agent: { id: 3 } })
+    dlgApi(); await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     for (const t of ['sn-input', 'sn-lookup', 'mode-library', 'mode-customer', 'pick-asset']) expect($(t)).toBe(null)
     expect($('ownership')).toBeTruthy(); expect($('dev-sn')).toBeTruthy()
   })
   test('有代理商的项目：默认平台供货；铭牌序列号选填，填了才带；可改成客户自有', async () => {
-    dlgApi(); await dlg({ id: 1, agent: { id: 3 } })
+    dlgApi(); await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     expect($('own-platform').checked).toBe(true); expect($('own-customer').checked).toBe(false)
     $('add-save').click(); await settle()
     expect(lastBody()).toEqual({ code: 'meter-c2', name: '型号12电表', gateway_id: 'gw-1', bus: 'b1', conn: { unit_id: 9 }, model: { model_id: 12, ownership: 'platform' } })
-    const w = await dlg({ id: 1, agent: { id: 3 } })
+    const w = await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     $('own-customer').click(); await settle(); await set('dev-sn', '  EM-2025-0412 ')
     expect($('own-hint').textContent).toContain('移出即报废')
     $('add-save').click(); await settle()
     expect(lastBody().model).toEqual({ model_id: 12, ownership: 'customer', sn: 'EM-2025-0412' })
     expect(w.emitted('saved')).toHaveLength(1)
   })
-  test('直营项目（没有代理商）：默认客户自有，没有「从闲置硬件选」', async () => {
-    dlgApi(); await dlg({ id: 2, agent: null })
+  // 后端真实形状：每个项目都有 agent，直营项目挂在「刻度云直营」上（is_direct = true）
+  test('直营项目（agent.is_direct = true）：默认客户自有，没有「从闲置硬件选」', async () => {
+    dlgApi(); await dlg({ id: 2, agent: { id: 1, name: '刻度云直营', code: 'ag-direct', is_direct: true } })
     expect($('own-customer').checked).toBe(true)
     expect($('own-hint').textContent).toContain('直营项目默认客户自有')
     expect($('toggle-idle')).toBe(null)
@@ -90,13 +93,13 @@ describe('添加设备：直选型号 + 硬件归属', () => {
     expect(lastBody().model).toEqual({ model_id: 12, ownership: 'customer' })
   })
   test('再打开对话框：归属回到按项目算的默认值（不沿用上次手选的）', async () => {
-    dlgApi(); const w = await dlg({ id: 1, agent: { id: 3 } })
+    dlgApi(); const w = await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     $('own-customer').click(); await settle()
     await w.setProps({ open: false }); await w.setProps({ open: true }); await settle()
     expect(w.vm.$.setupState.ownership).toBe('platform')
   })
   test('次要入口「从闲置硬件选」：按型号拉本项目代理商名下已分配的硬件，选一台后提交 asset_id，不带 model；能切回按型号新建', async () => {
-    dlgApi(); const w = await dlg({ id: 1, agent: { id: 3 } }); const st = w.vm.$.setupState
+    dlgApi(); const w = await dlg({ id: 1, agent: { id: 3, is_direct: false } }); const st = w.vm.$.setupState
     expect(api.assets).not.toHaveBeenCalled()
     $('toggle-idle').click(); await settle()
     expect(api.assets.mock.calls.at(-1)[0]).toMatchObject({ model_id: 12, status: 'allocated', agent_id: 3 })
@@ -105,7 +108,7 @@ describe('添加设备：直选型号 + 硬件归属', () => {
     st.asset = '88'; await settle()
     $('add-save').click(); await settle()
     expect(lastBody()).toEqual({ code: 'meter-c2', name: '型号12电表', gateway_id: 'gw-1', bus: 'b1', conn: { unit_id: 9 }, asset_id: 88 })
-    const w2 = await dlg({ id: 1, agent: { id: 3 } })
+    const w2 = await dlg({ id: 1, agent: { id: 3, is_direct: false } })
     $('toggle-idle').click(); await settle(); w2.vm.$.setupState.asset = '88'; await settle()
     $('toggle-idle').click(); await settle()
     $('add-save').click(); await settle()
@@ -145,7 +148,7 @@ const cells = () => [...document.body.querySelectorAll('[data-testid=devcfg-devi
 
 describe('项目设备列表：资产编码列和原硬件', () => {
   test('「SN」列改成「资产编码」；在用的行点资产编码进硬件详情', async () => {
-    tabApi([]); await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2 } } })
+    tabApi([]); await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2, is_direct: false } } })
     const heads = [...document.body.querySelectorAll('[data-testid=devcfg-devices] th')].map((x) => x.textContent.trim())
     expect(heads).toContain('资产编码'); expect(heads).not.toContain('SN')
     const link = cells()[0].querySelector('[data-testid=hw-link]')
@@ -155,13 +158,13 @@ describe('项目设备列表：资产编码列和原硬件', () => {
   })
   test('没有 registry 能力：资产编码照样显示，但不给链接', async () => {
     me.value = { ...fixtureMe('agent_admin'), caps: { ...fixtureMe('agent_admin').caps, registry: { access: 'none', scope: null } } }
-    tabApi([]); await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2 } } })
+    tabApi([]); await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2, is_direct: false } } })
     expect(cells()[0].textContent).toContain('KD-EM-7Q3K9D'); expect(cells()[0].querySelector('[data-testid=hw-link]')).toBe(null)
   })
   test('已移出的行：显示移出前那台硬件和去向（闲置 / 维修中 / 已报废 / 装到别处）；代理商看不到状态的不出空标签、不给链接', async () => {
     const rows = [OUT(PREV('allocated', 'idle', '闲置', 61), 'a1'), OUT(PREV('repair', 'repair', '维修中', 62), 'a22'), OUT(PREV('scrapped', 'scrapped', '已报废', 63), 'a333'),
       OUT(PREV('installed', 'installed', '已装到别的设备上', 64), 'a4444'), OUT({ id: 65, asset_code: 'KD-EM-PREV65', status: null, state: 'elsewhere', state_name: '已不在本代理商名下' }, 'a55555'), OUT(null, 'a666666')]
-    tabApi(rows); const w = await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2 } } })
+    tabApi(rows); const w = await mountIt(DeviceConfigTab, { project: { id: 1, agent: { id: 2, is_direct: false } } })
     w.vm.$.setupState.devs.filters.status = 'retired'; await settle()
     const r = cells()
     expect(r.map((x) => x.querySelector('[data-testid=hw-state]')?.textContent ?? null)).toEqual(['闲置', '维修中', '已报废', '已装到别的设备上', null, null])
@@ -202,7 +205,7 @@ describe('设备台账：资产编码搜索和入口', () => {
 describe('移回：后端自动建台账，只有 409 才弹「换一台硬件」', () => {
   const RET = OUT(PREV('repair', 'repair', '维修中'))
   const open = async (done = vi.fn()) => {
-    const w = mount(DeviceRestoreDialog, { props: { device: RET, project: { id: 1, agent: { id: 2 } }, gateway: { id: 'gw-1', name: '网关' }, buses: [{ code: 'rs485-a', driver: 'modbus_rtu' }], onDone: done }, attachTo: document.body })
+    const w = mount(DeviceRestoreDialog, { props: { device: RET, project: { id: 1, agent: { id: 2, is_direct: false } }, gateway: { id: 'gw-1', name: '网关' }, buses: [{ code: 'rs485-a', driver: 'modbus_rtu' }], onDone: done }, attachTo: document.body })
     mounted.push(w); await settle(); return { w, done }
   }
   test('原硬件维修中：直接移回成功（后端按型号新建台账），不拉硬件列表、不出选择', async () => {
@@ -245,5 +248,55 @@ describe('假数据：登记网关、设备台账带台账', () => {
     expect(hit.map((d) => d.id)).toContain(one.id)
     const cust = mockAdmin('GET', '/api/admin/devices?page_size=100', null, fixtureMe('tenant_admin')).json.items
     expect(cust.every((d) => d.asset === null)).toBe(true)
+  })
+})
+
+// ---------- 硬件详情「返回」：真路由（浏览器历史），点进去再点返回 ----------
+describe('硬件详情的返回：回到来的那一页，带着页签 / 网关 / 筛选', () => {
+  const ASSET = { id: 57, asset_code: 'KD-EM-7Q3K9D', sn: 'EM-1', sn_source: 'vendor', ownership: 'platform', status: 'installed', online: null, model: { id: 12, model_no: 'M12', name: '电表' },
+    category: { code: 'power_meter', name: '电表' }, brand: { id: 1, name: '正泰' }, agent: { id: 2, name: '代理商' }, project: { id: 1, name: '一号站' }, hw: {}, created_at: '2026-11-01T00:00:00+08:00', events: [] }
+  const PROJECT = { id: 1, code: 'st-1', name: '一号站', status: 'online', tenant: { id: 't', name: '客户' }, agent: { id: 2, name: '代理商', is_direct: false }, created_at: '2026-11-01T00:00:00+08:00' }
+  let router
+  async function app(path) {
+    Object.assign(api, { project: async () => PROJECT, projectLicense: async () => null, asset: async () => ASSET, assetEvents: async () => ({ items: [], next_cursor: null }),
+      stations: async () => [], devices: async () => ({ ...page([{ id: 1, code: 'meter-1', name: '1 号电表', kind: 'meter', kind_name: '电表', model: 'M12', gateway: null,
+        project: { id: 1, code: 'st-1', name: '一号站' }, points: 0, last_data_at: null, asset: { id: 57, asset_code: 'KD-EM-7Q3K9D' } }]), facets: { kind: {}, station_id: {} } }) })
+    tabApi([OUT(PREV('repair', 'repair', '维修中', 57), 'out-1')])
+    api.gateways = async () => ({ items: [{ id: 'gw-1', name: '网关 1' }, { id: 'gw-2', name: '网关 2' }] })
+    window.history.replaceState(null, '', '/')
+    router = createRouter({ history: createWebHistory(), routes: [{ path: '/projects/:id', name: 'project', component: ProjectDetail }, { path: '/hardware/:id', name: 'asset', component: AssetDetail },
+      { path: '/devices', component: Devices }, { path: '/:p(.*)*', component: { render: () => null } }] })
+    await router.push(path); await router.isReady()
+    mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle()
+  }
+  const back = async () => { $('asset-back').click(); await new Promise((r) => setTimeout(r, 30)); await settle() }
+  const where = () => router.currentRoute.value
+  test('项目设备列表 → 硬件详情 → 返回：回到设备配置页签、同一台网关、已移出筛选', async () => {
+    await app('/projects/1')
+    $('tab-devcfg').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); await settle()
+    expect(where().query.tab).toBe('devcfg')
+    const st = mounted[0].findComponent(DeviceConfigTab).vm.$.setupState
+    st.gid = 'gw-2'; await settle(); st.devs.filters.status = 'retired'; await settle()
+    expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired' })
+    cells()[0].querySelector('[data-testid=hw-link]').click(); await settle()
+    expect(where().path).toBe('/hardware/57'); expect($('asset-detail')).toBeTruthy()
+    await back()
+    expect(where().path).toBe('/projects/1'); expect(where().query).toMatchObject({ tab: 'devcfg', gw: 'gw-2', dst: 'retired' })
+    expect($('devcfg')).toBeTruthy()
+    const st2 = mounted[0].findComponent(DeviceConfigTab).vm.$.setupState
+    expect([st2.gid, st2.devs.filters.status]).toEqual(['gw-2', 'retired'])
+    expect(cells()[0].textContent).toContain('KD-EM-PREV57')
+  })
+  test('设备台账 → 硬件详情 → 返回：回到设备台账（带搜索词）', async () => {
+    await app('/devices?q=7q3k')
+    $$('device-asset-link')[0].click(); await settle()
+    expect(where().path).toBe('/hardware/57')
+    await back()
+    expect(where().fullPath).toBe('/devices?q=7q3k'); expect($('devices-page')).toBeTruthy()
+  })
+  test('直接打开硬件详情（没有站内上一页）→ 返回：去设备台账', async () => {
+    await app('/hardware/57')
+    await back()
+    expect(where().path).toBe('/devices')
   })
 })

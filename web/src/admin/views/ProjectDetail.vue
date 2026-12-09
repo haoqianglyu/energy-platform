@@ -30,7 +30,10 @@ import { crumb } from '../crumb.js'
 import { STATUS, dot } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
-const p = ref(null), err = ref(''), tab = ref('info'), change = ref(false), users = ref(null)
+// 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签
+const TABS = ['info', 'devcfg', 'users', 'logs', 'settings']
+const qTab = () => (TABS.includes(route.query.tab) ? route.query.tab : 'info')
+const p = ref(null), err = ref(''), tab = ref(qTab()), change = ref(false), users = ref(null)
 const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.projects?.scope))
@@ -44,10 +47,12 @@ async function retSave(confirm) {
 }
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
-watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; tab.value = 'info'; load() } }, { immediate: true })
+watch(() => route.params.id, (id, old) => { if (id) { p.value = null; users.value = null; if (old) tab.value = qTab(); load() } }, { immediate: true })
+watch(tab, (t) => { if (!route.params.id || (route.query.tab || 'info') === t) return
+  const { tab: _, ...rest } = route.query; router.replace({ query: t === 'info' ? rest : { ...rest, tab: t } }) })
 // 账号页签：/api/admin/users?station_id= 服务端分页（只回这个站上的授权），嵌入表每页 10；切到页签才开始取
 const ulist = useServerList({ mode: 'page', pageSize: 10, filters: { station_id: '' }, fetch: (q) => (q.station_id ? api.users(q) : Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })) })
-watch(tab, (t) => { if (t === 'users' && p.value) { users.value = true; ulist.filters.station_id = String(p.value.id) } })
+watch([tab, p], ([t]) => { if (t === 'users' && p.value) { users.value = true; ulist.filters.station_id = String(p.value.id) } })
 watch(() => p.value?.name, (n) => { crumb.value = n || '' }, { immediate: true })
 onUnmounted(() => { crumb.value = '' })
 const info = computed(() => {

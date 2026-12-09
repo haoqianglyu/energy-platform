@@ -5,6 +5,7 @@
 // P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -26,12 +27,15 @@ import { me } from '../me.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
+// 选的网关和在用 / 已移出记在地址栏（?gw= &dst=retired，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表
+const route = useRoute(), router = useRouter()
+const keepQuery = (k, v) => { if ((route.query[k] || '') === (v || '')) return; const { [k]: _, ...rest } = route.query; router.replace({ query: v ? { ...rest, [k]: v } : rest }) }
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
 const yaml = computed(() => cfg.value?.config_source === 'yaml')
 const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
 const dirty = computed(() => cfg.value && cfg.value.draft.cfg_version !== cfg.value.latest?.cfg_version)
 const empty = () => Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })
-const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: 'active', q: '' }, debounce: { q: 300 },
+const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: route.query.dst === 'retired' ? 'retired' : 'active', q: '' }, debounce: { q: 300 },
   fetch: (q) => (q.gateway_id ? api.configDevices(props.project.id, q) : empty()) })
 const vers = useServerList({ mode: 'page', pageSize: 5, filters: { gw: '' }, fetch: ({ gw, ...q }) => (gw ? api.gatewayConfigs(gw, q) : empty()) })
 
@@ -46,7 +50,7 @@ async function loadCfg() {
 async function loadGws(sid = props.project.id) {
   gws.value = null; off.value = false; err.value = ''
   try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = []; return }
-  if (!gws.value.some((g) => g.id === gid.value)) gid.value = gws.value[0]?.id || ''
+  if (!gws.value.some((g) => g.id === gid.value)) gid.value = (gws.value.find((g) => g.id === route.query.gw) || gws.value[0])?.id || ''
   else if (!cfg.value) loadCfg().then((ok) => { if (ok) { devs.filters.gateway_id = gid.value; vers.filters.gw = gid.value } })
 }
 watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
@@ -59,6 +63,8 @@ const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的�
 watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
+watch(gid, (g) => keepQuery('gw', g && g !== gws.value?.[0]?.id ? g : ''))
+watch(() => devs.filters.status, (st) => keepQuery('dst', st === 'retired' ? st : ''))
 const refresh = async () => { const ok = await loadCfg(); devs.reload(); vers.reload(); return ok }
 // 已移出的设备总线清空了，地址还留着：显示成「原地址 #4」
 const conn = (d) => (d.bus ? `${d.bus} · ${addrText(d.conn)}` : d.status === 'retired' && addrText(d.conn) ? `原地址 ${addrText(d.conn)}` : '—')

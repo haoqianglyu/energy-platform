@@ -24,7 +24,7 @@ import { removeError, restoreError, restoreOutcome, removeOutcome } from '../src
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const page = (items) => ({ items, page: 1, page_size: 20, total: items.length })
 const mounted = []
-async function mountTab(project = { id: 1, agent: { id: 7 } }) {
+async function mountTab(project = { id: 1, agent: { id: 7, is_direct: false } }) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
   await router.push('/'); await router.isReady()
   const w = mount(DeviceConfigTab, { props: { project }, attachTo: document.body, global: { plugins: [router] } }); mounted.push(w)
@@ -377,7 +377,7 @@ describe('移回', () => {
   })
   test('没接网关的设备（对话框单独挂）：不选总线、不带 bus 和 conn，直接能点', async () => {
     tabApi(); const done = vi.fn()
-    const w = mount(DeviceRestoreDialog, { props: { device: { ...RETIRED, gateway_id: null }, project: { id: 1, agent: { id: 7 } }, gateway: null, buses: BUSES2, onDone: done }, attachTo: document.body }); mounted.push(w)
+    const w = mount(DeviceRestoreDialog, { props: { device: { ...RETIRED, gateway_id: null }, project: { id: 1, agent: { id: 7, is_direct: false } }, gateway: null, buses: BUSES2, onDone: done }, attachTo: document.body }); mounted.push(w)
     await settle()
     expect($('restore-bus') || $('restore-info') || $('restore-conn-unit_id')).toBeFalsy(); expect(text('restore-notes')).not.toContain('网关不会马上采')
     expect($('restore-ok').disabled).toBe(false)
@@ -440,7 +440,7 @@ describe('移回', () => {
     $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2'); $('remove-ok').click(); await settle()
     expect($('devcfg-notice')).toBeTruthy()
     await showRetired(w); $('restore-device').click(); await settle(); expect(shown('restore-dialog')).toBe(true)
-    await w.setProps({ project: { id: 2, agent: { id: 7 } } }); await settle()
+    await w.setProps({ project: { id: 2, agent: { id: 7, is_direct: false } } }); await settle()
     expect(shown('restore-dialog') || !!$('devcfg-notice')).toBe(false)
   })
 })
