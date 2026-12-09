@@ -396,6 +396,11 @@ def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list) -> str:
             bad.append(ref)
             continue
         rest = text[pos:].lstrip()
+        if unit == "s" and isinstance(val, (int, float)):   # 时长：写成「约 6 天 9 小时」，不写 551820 s；模型多写的「秒」吞掉
+            out.append(human_duration(val))
+            if (m2 := re.match(r"\s*(秒|s(?![A-Za-z]))", text[pos:])):
+                pos += m2.end()
+            continue
         dup = bool(unit) and rest.startswith(unit)
         out.append(_fmt_val(val) + ("" if dup or not unit else (unit if unit == "%" else " " + unit)))
     out.append((text or "")[pos:])
@@ -443,6 +448,9 @@ SYSTEM = """你是空压站现场能效工程师，负责「AI 巡检」：根�
    同一条发现的证据不要重复引用同一个量（例如停机压力只引用一次）。
 8. 告警清单里每条告警都有对象（object：设备位号加名称，或「网关 编号」，或「全站」）和起止时间（start / end；还没恢复的
    end 写「仍在持续」）；设备接在网关下面的还有所属网关（gateway），站级告警和没接网关的设备没有这一项。
+   end 写「一次性事件」的（例如网关来源 IP 变化）是某一刻发生的事，不是持续的故障：只说什么时候发生，不说持续多久、
+   不说「仍在持续」；提醒确认是否预期（例如 4G 网关的动态 IP 变化）即可。
+   写持续时长时用占位符 {F…}，代码会换成「约 6 天 9 小时」这样的写法，后面不要再写「秒」等单位。
    把两条告警说成同一件事（同一起事故、一条引起另一条）之前，先核对两点：① 起止时间有重叠（一条开始时另一条还没恢复）；
    ② 对象是同一个，或者是上下级。上下级只有一种：一条是网关离线（rule 是「网关离线」），另一条的 gateway 就是这个网关。
    没有 gateway 的告警不和任何网关算上下级；同一个网关下面的两台设备是平级，不算上下级。
@@ -476,17 +484,40 @@ SITE_OBJECT_SHOWN = "全站（站级告警，没有具体设备）"   # 给模�
 # 来源：newco/diag.py eval_alarms 的 gateway_offline，以及 configd / 库函数开的三条（newco/diag_task.py EXTERNAL_RULES）
 GATEWAY_RULES = frozenset({"gateway_offline", "config_push_failed", "gateway_new_ip", "gateway_hw_serial_dup"})
 GATEWAY_DOWN_NAME = "网关离线"        # 旧结果没有 rule_id 时按规则中文名认
+# 一次性事件：某一刻发生的事，不是会恢复的状态（网关来源 IP 变化：库里要等下次再换 IP 才把这条结束掉，
+# 所以「仍在持续」只是没有下一次变化，不是一直有问题）。进提示词时 end 写 EVENT，不给持续时长。
+EVENT_RULES = frozenset({"gateway_new_ip"})
+EVENT = "一次性事件"
 GATEWAY_DOWN = "gateway_offline"   # 只有这一条算它下面设备告警的「上级」（网关断了，下面的设备自然没数据）
 
 
 def alarm_objects(overview) -> dict:
-    """站点总览（get_site_overview 的返回）→ {"devices": {位号: {"name", "gateway"}}, "gateways": {网关编号}}。
+    """站点总览（get_site_overview 的返回）→ {"devices": {位号: {"name", "gateway"}}, "gateways": {网关编号: 网关名称}}。
     设备和网关分开放：位号和网关编号是两套命名，万一写成同一个字符串也不会互相顶掉。
     只用这次巡检本来就查到的总览，不另外取数；总览里没有的位号（已移出的设备、未登记设备）查不到，对象就只写位号。"""
     r = overview if isinstance(overview, dict) else {}
     return {"devices": {str(d["code"]): {"name": str(d.get("name") or ""), "gateway": d.get("gateway") or None}
                         for d in r.get("devices") or [] if isinstance(d, dict) and d.get("code")},
-            "gateways": {str(g["id"]) for g in r.get("gateways") or [] if isinstance(g, dict) and g.get("id")}}
+            "gateways": {str(g["id"]): str(g.get("name") or "") for g in r.get("gateways") or [] if isinstance(g, dict) and g.get("id")}}
+
+
+def gateway_label(gid: str, name: str | None) -> str:
+    """网关给人看的写法：有名称写「名称（编号）」，没有名称（或总览里查不到）写编号。"""
+    return f"{name}（{gid}）" if name and name != gid else gid
+
+
+def human_duration(s: float) -> str:
+    """秒数 → 给人看的时长：45 秒、12 分钟、3 小时 20 分钟、约 6 天 9 小时（≥ 1 天只到小时，前面写「约」）。向下取整。"""
+    s = int(max(0, s))
+    if s < 60:
+        return f"{s} 秒"
+    if s < 3600:
+        return f"{s // 60} 分钟"
+    if s < 86400:
+        h, m = divmod(s // 60, 60)
+        return f"{h} 小时" + (f" {m} 分钟" if m else "")
+    d, h = divmod(s // 3600, 24)
+    return f"约 {d} 天" + (f" {h} 小时" if h else "")
 
 
 def annotate_alarms(call, objs: dict) -> None:
@@ -497,7 +528,7 @@ def annotate_alarms(call, objs: dict) -> None:
     不给所属网关，不和别的告警合并）。没有 subject → 不补，后面一律按「未知」。不改工具返回的原对象。"""
     if call is None or not call.ok or call.tool != "get_alarms" or not isinstance(call.result, dict):
         return
-    devs, gws = (objs or {}).get("devices") or {}, (objs or {}).get("gateways") or set()
+    devs, gws = (objs or {}).get("devices") or {}, (objs or {}).get("gateways") or {}
     items = []
     for a in call.result.get("items") or []:
         subj = a.get("subject") if isinstance(a, dict) else None
@@ -511,7 +542,8 @@ def annotate_alarms(call, objs: dict) -> None:
                 # （配置下发失败等）是「网关/编号/规则名」，只和同类的算同一个对象
                 down = rid == GATEWAY_DOWN or (not rid and a.get("rule") == GATEWAY_DOWN_NAME)
                 key = f"网关/{subj}" if down else f"网关/{subj}/{a.get('rule')}"
-                a = {**a, "object": f"网关 {subj}", "object_key": key, "gateway": subj}
+                a = {**a, "object": f"网关 {gateway_label(subj, gws.get(subj) if isinstance(gws, dict) else None)}", "object_key": key,
+                     "gateway": subj}
             elif rid or subj not in gws:   # 对象键取位号：同一台设备不同测点（c1:p_out 和 c1）的告警算同一个对象
                 code = subj if subj in devs else subj.split(":", 1)[0]
                 a = {**a, "object": f"{subj} {(d or {}).get('name') or ''}".strip(), "object_key": code,
@@ -550,8 +582,10 @@ def slim(tool: str, r, label: str = ""):
         return {**{k: v for k, v in r.items() if k != "items"},
                 "items": [{"id": i, **{k: a.get(k) for k in ("title", "rule", "severity")},
                            "object": a.get("object") or UNKNOWN_OBJECT, **({"gateway": a["gateway"]} if a.get("gateway") else {}),
-                           "start": a.get("start"), "end": ONGOING if a.get("active") else a.get("end"),
-                           **{k: a.get(k) for k in ("duration_s", "active", "desc")}}
+                           "start": a.get("start"),
+                           **({"end": EVENT, "desc": a.get("desc")} if a.get("rule_id") in EVENT_RULES else
+                              {"end": ONGOING if a.get("active") else a.get("end"),
+                               **{k: a.get(k) for k in ("duration_s", "active", "desc")}})}
                           for i, a in zip(alarm_ids(raw), raw)]}
     if tool == "get_site_overview":
         return {k: v for k, v in r.items() if k not in ("scene_kpis",)}
@@ -662,6 +696,8 @@ def materialize(raw: dict, facts: list[Fact], savings: list[dict], calls: list[C
     by_id = {f.id: f for f in facts}
     sv = {s["id"]: s for s in savings}
     known = known_values(facts, calls, savings)
+    known += [Known(n.value, n.family, n.factor, n.sig) for f in facts if f.unit == "s" and isinstance(f.value, (int, float))
+              for n in tokens(human_duration(f.value))]   # {F…} 时长换成的「约 6 天 9 小时」里的数
     shown = [display_name(code, nm) for code, nm in (names or {}).items()]
 
     name_rx = [_name_rx(nm) for nm in shown if nm]
@@ -1102,7 +1138,8 @@ def _gateway_state(ov: dict, stale_after_s: float = 300) -> dict:
     known = [a for a in ages if a is not None]
     age = min(known) if known else None
     stale = bool(gws) and (age is None or age > stale_after_s)
-    return {"ids": [g.get("id") for g in gws], "label": "、".join(str(g.get("id")) for g in gws) or "—",
+    return {"ids": [g.get("id") for g in gws],
+            "label": "、".join(gateway_label(str(g.get("id")), g.get("name")) for g in gws) or "—",
             "age_s": age, "online": any(g.get("online") for g in gws), "stale": stale}
 
 
