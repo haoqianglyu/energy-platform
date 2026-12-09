@@ -65,11 +65,11 @@
    ["网关离线|gw-replay-b1|2026-12-04T11:12:57", "网关 gw-replay-b1", "gw-replay-b1", "2026-12-04T11:12:57+08:00", "2026-12-04T11:13:28+08:00"]
   ],
   "timeline": [
-   {"time": "11:12", "event": "严重告警：网关 gw-replay-b1 离线，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:12:57+08:00", "end_at": "2026-12-04T11:13:28+08:00", "active": false, "objects": ["网关/gw-replay-b1"], "gateway": "gw-replay-b1"},
-   {"time": "11:13", "event": "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", "kind": "alarm", "start_at": "2026-12-04T11:13:08+08:00", "end_at": "2026-12-04T11:27:48+08:00", "active": false, "objects": ["meter-c1", "pump-1"], "gateway": "gw-replay-b1"},
-   {"time": "11:15", "event": "警告告警：ai8-01 测点无数据，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:15:21+08:00", "end_at": "2026-12-04T11:15:52+08:00", "active": false, "objects": ["ai8-01"], "gateway": "gw-replay-b1"},
-   {"time": "11:16", "event": "严重告警：出口压力低于下限，持续 41 秒", "kind": "alarm", "start_at": "2026-12-04T11:16:13+08:00", "end_at": "2026-12-04T11:16:54+08:00", "active": false, "objects": ["全站/出口压力低"], "gateway": null},
-   {"time": "11:48", "event": "警告告警：1# 空压机（GA37） 加卸载频繁（进行中）", "kind": "alarm", "start_at": "2026-12-04T11:48:46+08:00", "end_at": null, "active": true, "objects": ["c1"], "gateway": null}
+   {"time": "11:12", "event": "严重告警：网关 gw-replay-b1 离线，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:12:57+08:00", "end_at": "2026-12-04T11:13:28+08:00", "active": false, "objects": ["网关/gw-replay-b1"], "ends": {"网关/gw-replay-b1": "2026-12-04T11:13:28+08:00"}, "gateway": "gw-replay-b1"},
+   {"time": "11:13", "event": "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", "kind": "alarm", "start_at": "2026-12-04T11:13:08+08:00", "end_at": "2026-12-04T11:27:48+08:00", "active": false, "objects": ["meter-c1", "pump-1"], "ends": {"meter-c1": "2026-12-04T11:15:52+08:00", "pump-1": "2026-12-04T11:27:48+08:00"}, "gateway": "gw-replay-b1"},
+   {"time": "11:15", "event": "警告告警：ai8-01 测点无数据，持续 31 秒", "kind": "alarm", "start_at": "2026-12-04T11:15:21+08:00", "end_at": "2026-12-04T11:15:52+08:00", "active": false, "objects": ["ai8-01"], "ends": {"ai8-01": "2026-12-04T11:15:52+08:00"}, "gateway": "gw-replay-b1"},
+   {"time": "11:16", "event": "严重告警：出口压力低于下限，持续 41 秒", "kind": "alarm", "start_at": "2026-12-04T11:16:13+08:00", "end_at": "2026-12-04T11:16:54+08:00", "active": false, "objects": ["全站/出口压力低"], "ends": {"全站/出口压力低": "2026-12-04T11:16:54+08:00"}, "gateway": null},
+   {"time": "11:48", "event": "警告告警：1# 空压机（GA37） 加卸载频繁（进行中）", "kind": "alarm", "start_at": "2026-12-04T11:48:46+08:00", "end_at": null, "active": true, "objects": ["c1"], "ends": {"c1": null}, "gateway": null}
   ],
   "rows": [
    {"time": "11:12", "end": "11:27", "ongoing": false, "events": ["严重告警：网关 gw-replay-b1 离线，持续 31 秒", "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）"]},

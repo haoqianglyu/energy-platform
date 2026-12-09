@@ -15,6 +15,7 @@ from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, Platform
 from newco.agent.insight import (GATEWAY_RULES, ONGOING, SYSTEM, Call, InsightRunner, alarm_ids, alarm_objects, annotate_alarms,
                                  facts_for, slim)
 from newco.agent.llm import ModelReply, ToolCall
+from newco.agent import insight
 from newco.agent.loop import Agent
 from newco.agent.tools import data
 from newco.agent.tools.base import Registry
@@ -94,9 +95,11 @@ class TwoUnrelatedAlarmsTest(unittest.TestCase):
         rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
         self.assertEqual(rows, [
             {"time": "17:51", "event": "警告告警：meter-a1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:51:00+08:00",
-             "end_at": f"{D}17:52:00+08:00", "active": False, "objects": ["meter-a1"], "gateway": "gw-a-01"},
+             "end_at": f"{D}17:52:00+08:00", "active": False, "objects": ["meter-a1"], "ends": {"meter-a1": f"{D}17:52:00+08:00"},
+             "gateway": "gw-a-01"},
             {"time": "17:56", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:56:00+08:00",
-             "end_at": f"{D}17:57:00+08:00", "active": False, "objects": ["ai-b1"], "gateway": "gw-b-01"}])
+             "end_at": f"{D}17:57:00+08:00", "active": False, "objects": ["ai-b1"], "ends": {"ai-b1": f"{D}17:57:00+08:00"},
+             "gateway": "gw-b-01"}])
         self.assertIn("- 17:51 警告告警：meter-a1 测点无数据，持续 60 秒\n- 17:56 警告告警：ai-b1 测点无数据，持续 60 秒",
                       out.payload["markdown"])
 
@@ -273,6 +276,38 @@ class AlarmObjectTest(unittest.TestCase):
         self.assertEqual(len(label), 40)
         self.assertTrue(label.startswith("告警持续 · 11-13 17:51 储气罐出口总管压力变送器"), label)
 
+    def test_same_minute_rows_ordered_by_real_start(self):
+        """钉（Opus 第 1 轮必须修 1）：接口给的告警是开始时间倒序，同一分钟里的几行（网关离线 11:13:00、它下面设备的测点无数据
+        11:13:08）在时间线上要按真实开始时刻排：网关离线在前。把排序键改回只按 HH:MM → 设备那行排在前面，红。"""
+        fx = json.loads((FIXTURES / "patrol_replay_20261204.json").read_text(encoding="utf-8"))
+        items = [dict(a) for a in fx["alarms"]["items"]]
+        for a in items:
+            if a["rule"] == "gateway_offline":
+                a["started_at"], a["duration_s"] = "2026-12-04T11:13:00+08:00", 28
+        rows = replay_timeline({**fx, "alarms": {**fx["alarms"], "items": items}})
+        self.assertEqual([(e["time"], e["event"]) for e in rows if e["kind"] == "alarm"][:2],
+                         [("11:13", "严重告警：网关 gw-replay-b1 离线，持续 28 秒"),
+                          ("11:13", "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）")])
+
+    def test_same_minute_group_scope_by_kind(self):
+        """钉：同一分钟、同一条规则时，分组范围分清「网关」和「对象」：没接网关的设备 gw-a-01（位号恰好和网关编号一样）
+        和挂在网关 gw-a-01 下的 meter-a1 不并成一行；每行的所属网关就是这一行每条的所属网关。把范围的类别去掉 → 并成一行，红。"""
+        ov = {**OV, "devices": OV["devices"] + [{"code": "gw-a-01", "name": "撞名的采集器", "points": []}]}
+        out, _ = self.daily(ov, [alarm("测点无数据", "gw-a-01", "17:51:00", "17:52:00", 60, rule_id="point_stale"),
+                                 alarm("测点无数据", "meter-a1", "17:51:10", "17:52:00", 50, rule_id="point_stale")])
+        rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual([(e["objects"], e["gateway"]) for e in rows], [(["gw-a-01"], None), (["meter-a1"], "gw-a-01")])
+
+    def test_merged_row_keeps_each_objects_end(self):
+        """钉（Opus 第 1 轮建议 2）：同一分钟几台设备并成的一行，ends 里给每台各自的恢复时刻：12 月 4 日 meter-c1 11:15:52、
+        pump-1 11:27:48；整行的 end_at 是最晚的那个。把 ends 改成一律用整行的 → 红（前端用例同样钉了 meter-c1 再报的情形）。"""
+        fx = json.loads((FIXTURES / "patrol_replay_20261204.json").read_text(encoding="utf-8"))
+        row = next(e for e in replay_timeline(fx) if e["kind"] == "alarm" and "× 2" in e["event"])
+        self.assertEqual(row["ends"], {"meter-c1": "2026-12-04T11:15:52+08:00", "pump-1": "2026-12-04T11:27:48+08:00"})
+        self.assertEqual(row["end_at"], "2026-12-04T11:27:48+08:00")
+        active = next(e for e in replay_timeline(fx) if e["kind"] == "alarm" and e["active"])
+        self.assertEqual(active["ends"], {"c1": None})
+
     def test_one_alarm_one_id(self):
         """钉：一条告警一个编号。规则、对象、开始时刻都一样（正常不会有）时也不重：后面的加 ~。方括号换成下划线
         （编号要放进事实表的 items[…] 里）。去掉防重 → 两行事实同一个路径，模型引用时分不清。"""
@@ -346,6 +381,23 @@ class AlarmObjectTest(unittest.TestCase):
         self.assertGreater(20 - n, 1)
         self.assertTrue(all(a["end"] and a["object"] == "meter-a1 A 区电表" for a in got["items"]))
 
+    def test_long_alarm_list_note_never_clipped(self):
+        """钉（Opus 第 1 轮建议 1）：去尾时连末尾的说明一起量长度——不管每条多长，结果都是完整、合法的 JSON，说明一字不少，
+        长度不超上限。原来只按不带说明的长度留 40 字余量：每条 desc 164 字、20 条时说明被从中间截断。把量长度改回不带说明 → 红。"""
+        n = ti.cfg().loop.max_tool_result_chars
+        for size in range(120, 220, 4):
+            al = {"total": 20, "items": [alarm("测点无数据", "meter-a1", f"{h:02d}:00:00", f"{h:02d}:05:00", 300, desc="数" * size)
+                                         for h in range(20)]}
+            c = Call("get_alarms", {}, "告警记录", ok=True, result=al)
+            annotate_alarms(c, alarm_objects(OV))
+            s = insight._clip_json(insight._fit_alarms(slim("get_alarms", c.result, "告警记录"), n), n)
+            got = json.loads(s)    # 合法 JSON（被 _clip_json 截过就不是）
+            self.assertLessEqual(len(s), n)
+            k = len(got["items"])
+            if k < 20:
+                self.assertTrue(got["items_note"].startswith(f"篇幅有限，这里只列出前 {k} 条明细，另有 {20 - k} 条没有列出"), size)
+                self.assertTrue(got["items_note"].endswith("引用它们时不要推断对象和先后"), size)
+
 
 class ToolFieldsTest(unittest.TestCase):
     """取数工具把告警的对象、设备的所属网关带出来（接口本来就返回，工具原来丢掉了）。"""
@@ -372,6 +424,23 @@ class ToolFieldsTest(unittest.TestCase):
         self.assertEqual([(d["code"], d["gateway"]) for d in ov["devices"]],
                          [("meter-a1", "gw-a-01"), ("ai-b1", "gw-b-01"), ("lora-b2", "gw-b-01")])
         self.assertEqual(set(ov["devices"][0]), {"code", "name", "type", "model", "status", "gateway", "points"})
+
+
+def replay_timeline(fx: dict) -> list[dict]:
+    """用一份回放样例（可以是改过的副本）经真实的取数工具生成日报，返回时间线。"""
+    class Api:
+        def get(self, path, params=None):
+            return {"/api/realtime": fx["realtime"], "/api/overview": fx["overview"], "/api/alarms": fx["alarms"]}[path]
+    reg = Registry()
+    for t in data.build(Api()):
+        reg.register(t)
+    cfg = AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(tool_timeout_s=2), sites={},
+                   insight=InsightCfg(run_timeout_s=30))
+    m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
+    now = datetime.fromisoformat(fx["now"])
+    out = InsightRunner(cfg, reg, m, now=lambda: now).daily_report(fx["site"], date.fromisoformat(fx["day"]))
+    assert out.status == "ok", out.error
+    return out.payload["timeline"]
 
 
 class ReplayBase:

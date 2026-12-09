@@ -14,7 +14,7 @@ patrol payload：{time, site, status(ok|failed|stale_data|skipped), summary, fin
   evidence:[{label, value, unit, source_tool, fact, range}], cause, suggestion,
   saving:{name, kwh_per_year, cny_per_year, method, is_estimate, source_tool} | null, checks}],
   basis:[{tool, label, range, ok, note}], tokens, usage, duration_s, model, cost_cny_est, checks, gateway}
-daily_report payload：{date, site, status, summary, timeline:[{time, event, kind, 告警行另有 start_at, end_at, active, objects,
+daily_report payload：{date, site, status, summary, timeline:[{time, event, kind, 告警行另有 start_at, end_at, active, objects, ends,
   gateway（规划条目 21 起；旧记录没有这几项，前端按旧办法显示）}], findings, kpis:[{key, label, value, unit, sub}],
   alarm_review:[{rule, title, count, severity, total_duration_s}], basis, markdown, …}（kpis / timeline / markdown 全由代码算）
 
@@ -563,13 +563,16 @@ def _fit_alarms(r, n: int):
     if not (isinstance(r, dict) and isinstance(r.get("items"), list) and r["items"] and isinstance(r["items"][0], dict)
             and "object" in r["items"][0]):
         return r
-    items = list(r["items"])
-    while len(items) > 1 and len(json.dumps({**r, "items": items}, ensure_ascii=False, separators=(",", ":"), default=str)) > n - 40:
-        items.pop()
-    cut = len(r["items"]) - len(items)
-    return r if not cut else {**r, "items": items, "items_note": (
-        f"篇幅有限，这里只列出前 {len(items)} 条明细，另有 {cut} 条没有列出（没有它们的对象和起止时间）；"
-        "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")}
+    total = len(r["items"])
+
+    def fit(k: int) -> dict:   # 只留前 k 条；去掉了就带上说明。量长度时连说明一起量，说明不会被 _clip_json 截掉一半
+        return r if k == total else {**r, "items": r["items"][:k], "items_note": (
+            f"篇幅有限，这里只列出前 {k} 条明细，另有 {total - k} 条没有列出（没有它们的对象和起止时间）；"
+            "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")}
+    k = total
+    while k > 1 and len(json.dumps(fit(k), ensure_ascii=False, separators=(",", ":"), default=str)) > n:
+        k -= 1
+    return fit(k)
 
 
 def build_user_prompt(task: str, calls: list[Call], facts: list[Fact], savings: list[dict], max_chars: int,
@@ -1252,13 +1255,18 @@ def _alarm_end(a: dict) -> str | None:
 
 def _alarm_span(items: list[dict]) -> dict:
     """时间线上一行告警的起止和对象，给前端决定哪些行能合并：start_at / end_at 是带日期的完整时刻（同一次查询、同一个时区，
-    直接按字符串比）；有一条仍在持续 → active = True、end_at = None；objects = 对象键；gateway = 所属网关（不明就是 None）。"""
+    直接按字符串比）；有一条仍在持续 → active = True、end_at = None；objects = 对象键；gateway = 所属网关（不明就是 None；
+    分组键保证一行里的所属网关相同）；ends = 每个对象各自的恢复时刻（这一行是几台设备并成的，每台的恢复时刻不一样，
+    前端按对象量「恢复后多久又报」时要用各自的；仍在持续 / 算不出来 = None）。"""
     ends = [_alarm_end(a) for a in items]
     active = any(a.get("active") for a in items)
-    gws = {a.get("gateway") for a in items}
+    per: dict[str, str | None] = {}
+    for a, e in zip(items, ends):
+        if a.get("object_key"):
+            k = a["object_key"]
+            per[k] = None if e is None or (k in per and per[k] is None) else max(e, per.get(k) or e)
     return {"start_at": min(a["start"] for a in items), "end_at": None if active or None in ends else max(ends),
-            "active": active, "objects": sorted({a["object_key"] for a in items if a.get("object_key")}),
-            "gateway": gws.pop() if len(gws) == 1 else None}
+            "active": active, "objects": sorted(per), "ends": dict(sorted(per.items())), "gateway": items[0].get("gateway")}
 
 
 def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
@@ -1270,7 +1278,8 @@ def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
     for i, a in enumerate((al.result.get("items") or []) if al and al.ok else []):
         st = a.get("start") or ""
         if st.startswith(day.isoformat()):
-            scope = a.get("gateway") or a.get("object_key") or i
+            # 分组的范围带上类别：位号和网关编号撞名时（设备 gw-a-01 没接网关 / 另一台设备挂在网关 gw-a-01 下）不会被当成同一范围
+            scope = ("网关", a["gateway"]) if a.get("gateway") else ("对象", a["object_key"]) if a.get("object_key") else ("序号", i)
             groups.setdefault((st[11:16], a.get("rule"), a.get("severity"), scope), []).append(a)
     for (hm, rule, sv, _), items in groups.items():
         a = items[0]
@@ -1301,7 +1310,7 @@ def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
                 continue
             seen.add(f["key"])
             ev.append({"time": p["time"][11:16], "event": f"AI 巡检首次发现：{f.get('title')}（{f.get('level')}）", "kind": "patrol"})
-    ev.sort(key=lambda e: e["time"])
+    ev.sort(key=lambda e: (e["time"], e.get("start_at") or ""))   # 同一分钟里按真实开始时刻（接口给的是倒序）
     return ev
 
 

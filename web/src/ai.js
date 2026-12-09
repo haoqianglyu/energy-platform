@@ -211,7 +211,14 @@ export function groupTimeline(items, gapMin = 20) {
   const mins = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : NaN }
   const gap = gapMin * 60e3
   const out = []
-  for (const it of items || []) {
+  // 先按开始时刻排好（稳定排序）：后端同一分钟里的几行是接口给的倒序，网关离线可能排在它下面设备的后面。
+  // 键 = 分钟（time）+ 新记录 start_at 里的秒；旧记录没有 start_at，秒算 0，同一分钟里原来的先后不变
+  const sec = (x) => { const m = /T\d{2}:\d{2}:(\d{2})/.exec(typeof x?.start_at === 'string' ? x.start_at : ''); return m ? +m[1] : 0 }
+  // 没有时刻的行跟着前一行走（键沿用前一行的），不挪位置
+  let last = -1
+  const keyed = (items || []).map((x, i) => { const m = mins(x?.time); if (!Number.isNaN(m)) last = m * 60 + sec(x); return [x, last, i] })
+  const sorted = keyed.sort((a, b) => a[1] - b[1] || a[2] - b[2]).map((p) => p[0])
+  for (const it of sorted) {
     const kind = it.kind || 'stat'
     if (kind === 'patrol') continue
     const t0 = kind === 'alarm' ? ms(it.start_at) : NaN
@@ -229,7 +236,10 @@ export function groupTimeline(items, gapMin = 20) {
       }
       if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _t1: t1, _ends: new Map(), _down: new Map() })
       g.events.push(it.event)
-      for (const o of objs) g._ends.set(o, Math.max(t1, g._ends.get(o) ?? -Infinity))
+      // 每个对象记它自己的恢复时刻（后端把同一分钟几台设备并成的一行，ends 里给各自的；没有就用整行的）
+      const own = (o) => { const e = it.ends && typeof it.ends === 'object' && o in it.ends ? it.ends[o] : undefined
+        return e === undefined ? t1 : e === null ? Infinity : Number.isNaN(ms(e)) ? t1 : ms(e) }
+      for (const o of objs) g._ends.set(o, Math.max(own(o), g._ends.get(o) ?? -Infinity))
       if (down) { const d = g._down.get(it.gateway); g._down.set(it.gateway, [Math.min(t0, d?.[0] ?? t0), Math.max(t1, d?.[1] ?? t1)]) }
       if (t1 > g._t1) g._t1 = t1
       if (levelOf(it) === 'c' || !g.level) g.level = levelOf(it)
@@ -251,7 +261,8 @@ export function groupTimeline(items, gapMin = 20) {
       g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._t0, g._t1)
       for (const k of ['_t0', '_t1', '_ends', '_down']) delete g[k]
     }
-    if (g.events.length < 2) { g.title = g.events[0]; continue }
+    // 单条的新记录：还没恢复由时间列的「进行中」表示，标题里不重复（旧记录时间列不写，标题照旧）
+    if (g.events.length < 2) { g.title = fresh && g.ongoing ? String(g.events[0] ?? '').replace(/（进行中）$/, '') : g.events[0]; continue }
     const heads = []
     for (const e of g.events) {
       let h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')

@@ -195,6 +195,8 @@ test('groupTimeline：旧记录（没有 start_at）显示和改之前一样', (
   // 字段不全、类型不对也不报错：start_at 解析不了的按旧记录处理
   assert.equal(groupTimeline([{ kind: 'alarm', time: '10:00', event: 'x', start_at: 'abc', objects: 'meter-a1' }, null && {}, { kind: 'alarm', event: 'y' }].filter(Boolean)).length, 2)
   assert.deepEqual(groupTimeline(null), [])
+  // 没有时刻的行跟着前一行，排序时不挪位置（不跑到最前面）
+  assert.deepEqual(groupTimeline([{ kind: 'stat', time: '10:00', event: 'a' }, { kind: 'stat', event: 'b' }, { kind: 'stat', time: '09:00', event: 'c' }]).map((x) => x.title), ['c', 'a', 'b'])
 })
 test('groupTimeline：造的回放数据（tests/fixtures/patrol_replay_synthetic.json，后端测试读同一份）', async () => {
   const { readFile } = await import('node:fs/promises')
@@ -224,6 +226,59 @@ test('groupTimeline：12 月 4 日彩排的数据（tests/fixtures/patrol_replay
   assert.equal(before.length, 2)
   assert.deepEqual(pick(before, ['time', 'end', 'events']), fx.expected.rows_before)
   assert.ok(before[0].events.some((e) => e.includes('出口压力低')))
+})
+test('groupTimeline：同一分钟里网关离线排在它下面设备告警的后面（后端按接口的开始时间倒序给），仍合成一件', () => {
+  // 钉（Opus 第 1 轮必须修 1，评审附的复现原样）：合并前先按开始时刻排好。去掉排序 → 2 行，红
+  const D = '2026-12-04T'
+  const rows = groupTimeline([
+    { kind: 'alarm', time: '11:13', event: '警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）',
+      start_at: `${D}11:13:08+08:00`, end_at: `${D}11:27:48+08:00`, active: false, objects: ['meter-c1', 'pump-1'], gateway: 'gw-replay-b1' },
+    { kind: 'alarm', time: '11:13', event: '严重告警：网关 gw-replay-b1 离线，持续 28 秒',
+      start_at: `${D}11:13:00+08:00`, end_at: `${D}11:13:28+08:00`, active: false, objects: ['网关/gw-replay-b1'], gateway: 'gw-replay-b1' },
+  ])
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].events.map((e) => e.slice(0, 9)), ['严重告警：网关 g', '警告告警：测点无数'])
+})
+test('groupTimeline：输入顺序打乱，结果不变；12 月 4 日的网关离线挪到 11:13:00 也一样合成一件', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const load = async (f) => JSON.parse(await readFile(new URL(`../../tests/fixtures/${f}`, import.meta.url), 'utf8'))
+  let seed = 11
+  const shuffle = (a) => { const b = [...a]; for (let i = b.length - 1; i > 0; i--) { seed = (seed * 1103515245 + 12345) % 2147483648; const j = seed % (i + 1); [b[i], b[j]] = [b[j], b[i]] } return b }
+  for (const f of ['patrol_replay_20261204.json', 'patrol_replay_synthetic.json']) {
+    const tl = (await load(f)).expected.timeline
+    const want = groupTimeline(tl)
+    for (let k = 0; k < 20; k++) assert.deepEqual(groupTimeline(shuffle(tl)), want, f)
+    assert.deepEqual(groupTimeline([...tl].reverse()), want, f)
+  }
+  // 网关离线改成 11:13:00 开始（28 秒，恢复时刻不变），和设备告警落在同一分钟；按接口的倒序给 → 仍是 4 行，第一行是网关离线 + 两台设备
+  const fx = await load('patrol_replay_20261204.json')
+  const tl = fx.expected.timeline.map((e) => (e.objects?.[0] === '网关/gw-replay-b1'
+    ? { ...e, time: '11:13', start_at: '2026-12-04T11:13:00+08:00', event: '严重告警：网关 gw-replay-b1 离线，持续 28 秒' } : e))
+  const desc = [...tl].sort((a, b) => (b.start_at || '').localeCompare(a.start_at || ''))
+  const rows = groupTimeline(desc)
+  assert.deepEqual(rows.map((x) => [x.time, x.end, x.events.length]), [['11:13', '11:27', 2], ['11:15', '11:15', 1], ['11:16', '11:16', 1], ['11:48', '11:48', 1]])
+})
+test('groupTimeline：几台设备并成的一行，每台按自己的恢复时刻量「恢复后多久又报」', async () => {
+  // 钉（Opus 第 1 轮建议 2）：12 月 4 日 meter-c1 11:15:52 恢复、pump-1 11:27:48 恢复，后端并成一行（ends 里各给各的）。
+  // meter-c1 11:40 再报：离它自己恢复 24 分钟 → 另起一行；pump-1 11:40 再报：离它恢复 12 分钟 → 并进来。
+  // 把 ends 忽略、一律用整行的 end_at → meter-c1 那条也并进来，红
+  const { readFile } = await import('node:fs/promises')
+  const fx = JSON.parse(await readFile(new URL('../../tests/fixtures/patrol_replay_20261204.json', import.meta.url), 'utf8'))
+  const again = (code, ev) => ({ kind: 'alarm', time: '11:40', event: ev, start_at: '2026-12-04T11:40:00+08:00', end_at: '2026-12-04T11:41:00+08:00',
+    active: false, objects: [code], ends: { [code]: '2026-12-04T11:41:00+08:00' }, gateway: 'gw-replay-b1' })
+  const m = groupTimeline([...fx.expected.timeline, again('meter-c1', '警告告警：meter-c1 测点无数据，持续 60 秒')])
+  assert.deepEqual(m.map((x) => [x.time, x.events.length]), [['11:12', 2], ['11:15', 1], ['11:16', 1], ['11:40', 1], ['11:48', 1]])
+  const p = groupTimeline([...fx.expected.timeline, again('pump-1', '警告告警：pump-1 测点无数据，持续 60 秒')])
+  assert.deepEqual(p.map((x) => [x.time, x.end, x.events.length]), [['11:12', '11:41', 3], ['11:15', '11:15', 1], ['11:16', '11:16', 1], ['11:48', '11:48', 1]])
+  // 没有 ends（上一版生成的）就用整行的恢复时刻，不报错
+  const old = fx.expected.timeline.map(({ ends, ...e }) => e)
+  assert.equal(groupTimeline([...old, again('meter-c1', 'x')]).length, 4)
+})
+test('groupTimeline：单条、仍在持续的新记录，标题里不再重复「（进行中）」（时间列已经写了）；旧记录照旧', () => {
+  const one = al('21:00:00', null, ['lora-b2'], 'gw-b-01', '警告告警：LoRa 离线：lora-b2（进行中）')
+  const g = groupTimeline([one])
+  assert.equal(g[0].ongoing, true); assert.equal(g[0].title, '警告告警：LoRa 离线：lora-b2'); assert.deepEqual(g[0].events, [one.event])
+  assert.equal(groupTimeline([{ kind: 'alarm', time: '21:00', event: one.event }])[0].title, one.event)
 })
 test('codex 复审：区间一端未核实、中文数字、启停数据不足、跳过', () => {
   assert.deepEqual(nums(splitNumbers('省电 3–4%', ['4%'])), ['3–4 % !'])
