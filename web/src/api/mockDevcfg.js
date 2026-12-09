@@ -213,22 +213,25 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
       // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；报修、报废、项目换了代理商 → 不带 asset_id 按型号新建一条（P1-09）；
       // 收回入库、装到了别的设备上 → 不自动新建，409；不可用时都能带 asset_id 换一台已分配给本项目代理商的同型号（带的是原台账 id → 409）；
-      // 要新建而型号已停用 → 409
+      // 要新建而型号已停用（retired；草稿照常）→ 409。代理商看不见原硬件（设备库里那台不在其名下）且非客户自有 → 一律新建、不看状态，
+      // 带原台账 id → 404（决策 8，同后端 hidden）
       const hw = d.hw, lib = assetRows(agents), orig = hw && lib.find((x) => x.id === hw.asset_id)
       // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目代理商（移出后被配到别处就不行了）
       const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的代理商' }
       const lost = hw?.gone || (orig && (orig.status !== 'allocated' || orig.agent?.id !== agentOf(d.station_id)) ? ST[orig.status] || orig.status : '')
-      const ost = hw?.gone === '维修中' ? 'repair' : orig?.status, auto = ost === 'repair' || ost === 'scrapped' || (ost === 'allocated' && !!lost)
-      const retired = modelRows().find((x) => x.id === d.model_id)?.status !== 'active'
       // 带的硬件要在操作人自己的范围里（代理商只看得到自己名下的），范围外和不存在一样是 404
       const plat = me?.caps?.devices?.scope === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
+      const hidden = !plat && !!orig && !mine.has(orig.agent?.id)
+      const ost = hw?.gone === '维修中' ? 'repair' : orig?.status
+      const auto = ost === 'repair' || ost === 'scrapped' || (ost === 'allocated' && !!lost) || (hidden && hw?.ownership !== 'customer')
+      const retired = modelRows().find((x) => x.id === d.model_id)?.status === 'retired'
       const pick = body?.asset_id != null && body.asset_id !== hw?.asset_id ? lib.find((x) => x.id === body.asset_id && (plat || mine.has(x.agent?.id))) : null
       let bind
       if (hw?.ownership === 'customer') {
         if (body?.asset_id != null) return err(409, '客户自有设备移回时自动新建台账记录，不能带 asset_id', 'asset_unavailable')
         if (retired) return err(409, '设备的型号已停用，不能按型号新建台账记录（要接着用这台设备，请平台重新启用这个型号）', 'asset_unavailable')
         const nid = 9000 + ++db.did; bind = { asset_id: nid, asset_code: `AS-C${nid}`, sn: `AS-C${nid}`, ownership: 'customer' }
-      } else if (body?.asset_id != null && body.asset_id !== hw?.asset_id && !pick) {
+      } else if (body?.asset_id != null && ((body.asset_id !== hw?.asset_id && !pick) || (body.asset_id === hw?.asset_id && hidden))) {
         return err(404, '设备库里没有这台设备', 'not_found')
       } else if (hw && !lost) {
         if (body?.asset_id != null) return err(409, `原硬件 ${hw.asset_code} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）`, 'asset_unavailable')

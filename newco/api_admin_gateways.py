@@ -308,7 +308,7 @@ def gateway_register(body: RegisterBody, request: Request):
                 try:
                     gid, aid = _new_gateway(c, P, st, body.name.strip(), src, mid)
                 except pg_errors.UniqueViolation as e:
-                    raise ApiError(409, _unique_msg(e, ""), "already_exists") from None
+                    raise ApiError(409, f"和已有记录冲突（{e.diag.constraint_name}）", "already_exists") from None   # 编号在 _new_gateway 里，这里只给约束名
                 except pg_errors.CheckViolation as e:
                     raise ApiError(409, str(e).split("\n")[0], "state_changed") from None
                 audit(c, request, "gateway.register", "gateway", gid, {"asset_id": aid, "name": body.name.strip(), "config_source": src,

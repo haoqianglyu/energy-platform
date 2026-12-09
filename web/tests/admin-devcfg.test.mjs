@@ -93,7 +93,16 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
   assert.deepEqual([gone.status, gone.bus, gone.asset_id, gone.sn], ['retired', null, null, null])
   assert.equal(devcfgAsset(cust.asset_id, plat).json.status, 'scrapped')
   assert.equal(call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1', asset_id: 1 }).json.code, 'asset_unavailable')   // 客户设备不能带 asset_id
-  const back = call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1' }).json
+  // 型号已停用（retired）：客户设备也不能按型号新建，提示不提 asset_id；草稿型号照常（决策 8）
+  const cm = modelRows().find((x) => x.id === cust.model_id), cst = cm.status
+  let back
+  cm.status = 'retired'
+  try {
+    const off = call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1' })
+    assert.deepEqual([off.status, off.json.code], [409, 'asset_unavailable']); assert.match(off.json.detail, /型号已停用/); assert.doesNotMatch(off.json.detail, /asset_id/)
+    cm.status = 'draft'
+    back = call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1' }).json
+  } finally { cm.status = cst }
   assert.equal(back.status, 'active'); assert.notEqual(back.asset_id, cust.asset_id); assert.match(back.asset_code, /^AS-C/)
   // 原硬件在维修的那台（种子里已移出、原地址 6）
   const broken = list('retired').find((x) => x.conn.unit_id === 6), url = `/admin/config-devices/${broken.id}/restore`
@@ -136,7 +145,7 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
   const url3 = `/admin/config-devices/${d1.json.id}/restore`
   mine.status = 'in_stock'; mine.agent = null
   assert.deepEqual([pv(d1.json.id).status, pv(d1.json.id).state], ['in_stock', 'idle'])
-  assert.match(call('POST', url3, { bus: 'rs485-a' }).json.detail, /在库.*不自动新建台账/)
+  assert.match(call('POST', url3, { bus: 'rs485-a' }).json.detail, /在库.*不自动新建台账/)   // 平台管理员：在库 409
   mine.status = 'repair'
   assert.deepEqual([pv(d1.json.id).state, pv(d1.json.id).state_name], ['repair', '维修中'])
   const m3 = modelRows().find((x) => x.id === mine.model.id)
@@ -145,7 +154,10 @@ test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后
     const off = call('POST', url3, { bus: 'rs485-a' })
     assert.deepEqual([off.status, off.json.code], [409, 'asset_unavailable']); assert.match(off.json.detail, /型号已停用.*asset_id/)
   } finally { m3.status = 'active' }
-  const auto3 = call('POST', url3, { bus: 'rs485-a' })
+  // 代理商看不见原硬件（不在其名下）：带原台账 id 404；不带就一律新建，在库也一样（决策 8）
+  mine.status = 'in_stock'
+  assert.equal(call('POST', url3, { bus: 'rs485-a', asset_id: mine.id }, agent2).status, 404)
+  const auto3 = call('POST', url3, { bus: 'rs485-a' }, agent2)
   assert.equal(auto3.status, 200); assert.match(auto3.json.asset_code, /^AS-P/)
   // 原硬件还能用的那台（种子里已移出、没留地址）：带 asset_id 一律 409
   const fine = list('retired').find((x) => x.id !== broken.id && x.conn.unit_id == null)

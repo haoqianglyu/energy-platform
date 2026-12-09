@@ -157,9 +157,11 @@ def _get_agent(c, agent_id: int) -> dict:
 
 
 def _hide_note(d: dict) -> dict:
-    """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）。"""
+    """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）；
+    审计 detail 的 platform_only（如移回时代理商看不见的原硬件的现状，决策 8）同样只给平台管理员。"""
     if isinstance(d, dict):
         d.pop("note", None)
+        d.pop("platform_only", None)
         for k in ("before", "after", "changes"):
             _hide_note(d.get(k))
     return d

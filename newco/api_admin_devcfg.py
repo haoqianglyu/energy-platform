@@ -793,20 +793,23 @@ def _meter_conflict(c, d: dict, measures_id: int | None, rated) -> None:
             raise ApiError(409, f"本站已有在用的总进线表 {r[0]}，不能再移回总表 {d['code']}；要用回这块表，先移出 {r[0]}", "meter_conflict")
 
 
-def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) -> tuple[int, str, int | None]:
-    """把移回的设备接回设备库，返回 (台账 id, 来源, 原台账 id)。来源：original 原硬件装回 / replaced 换了一台 / customer_new 客户设备新建台账 /
+def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) -> tuple[int, str, int | None, dict | None]:
+    """把移回的设备接回设备库，返回 (台账 id, 来源, 原台账 id, 只给平台看的审计标记或 None)。来源：original 原硬件装回 / replaced 换了一台 / customer_new 客户设备新建台账 /
     platform_new 平台硬件已不可用、按型号新建台账。
     原台账 = 这台设备最近一条 remove / scrap 履历（移出时写的；履历只追加）。台账行按 id 顺序一次锁住。
     - 原硬件仍「已分配」给项目当前的代理商 → 装回（已分配 → 已安装），履历 install。
     - 平台硬件报修、报废，或项目换了代理商（原硬件已分配给别的代理商）、又没带 asset_id → 按设备的型号自动新建一条平台供货的台账记录
       （P1-09：不再要人去设备库挑一台），履历 register（detail.restore = true、restored_from = 原台账 id）。
-      型号已停用 → 409（同配入的直选型号，不在停用型号下新建）。
+      型号已停用（status = retired）→ 409；草稿型号照常（存量老设备挂草稿型号，移回沿用设备已绑的型号）。
       原硬件被收回入库或装到了别的设备上 → 不自动新建（实物可能还在现场，新建会让同一台实物有两条台账）→ 409，要带 asset_id 指定一台。
+      以上按状态分只对看得见原硬件的人（平台管理员、原硬件在自己名下的代理商）。代理商看不见原硬件（不在其名下）且不是客户自有时
+      → 一律自动新建，不看状态（决策 8：409 / 200 的差别不能泄露范围外硬件的状态，不变式优先于防重复）；带原台账 id → 404（同设备库）。
+      这时响应和代理商看得见的履历都不带原硬件的状态，只在审计 detail 的 platform_only 里记「原硬件不可见、自动新建、原台账 id、当时状态」
+      （列表和导出对非平台管理员去掉 platform_only）。重复台账靠平台侧对账发现。
       仍可带 asset_id 换一台已分配给本项目代理商的同型号硬件（兼容）；带的是原台账 id 而原硬件已不可用 → 409（不悄悄换成新记录）。
       不同型号不行（要重钉点表，那是「原位更换」的事）；原硬件还能用时带了 asset_id 一律 409（带的是原台账 id 也一样；
       要换硬件先移回再走「原位更换」）。
-      409 的提示对平台管理员写明原硬件的现状；调用方是代理商、原硬件已不在它名下时只说「已不在本代理商名下」，
-      不说它现在的状态和归属（设备库接口对范围外的硬件一律 404，这里不能成为例外）。
+      409 的提示写明原硬件的现状（能走到这里的调用方都看得见原硬件）。
     - 客户自有设备：原台账移出时已报废（终态，触发器不许再改）→ 新建一条客户台账，SN 用新的资产编码（原 SN 留在报废那条上）；
       带了 asset_id 一律 409（哪怕恰好是原台账 id），判断在读 asset_id 那台硬件的任何属性之前。"""
     sid, did, code = d["station_id"], d["id"], d["code"]
@@ -818,8 +821,11 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         (sorted({x for x in (orig_id, asset_id) if x is not None}),)).fetchall()}
     o = rows.get(orig_id)
     o_usable = bool(o) and o[4] != "customer" and o[2] == "allocated" and o[3] == agent
-    # 不带 asset_id 时能自动新建的情形只有规划列的三种：报修、报废、项目换了代理商（Opus 评审建议 1，按规划口径）
-    o_auto = bool(o) and not o_usable and (o[2] in ("repair", "scrapped") or (o[2] == "allocated" and o[3] != agent))
+    # 调用方看不看得见原硬件（决策 8）：代理商、原硬件不在其名下
+    hidden = bool(o) and sc.kind != "platform" and o[3] not in sc.agent_ids
+    # 不带 asset_id 时能自动新建：看得见的只有规划列的三种（报修、报废、项目换了代理商）；看不见的平台硬件一律新建
+    o_auto = bool(o) and not o_usable and (o[2] in ("repair", "scrapped") or (o[2] == "allocated" and o[3] != agent)
+                                           or (hidden and o[4] != "customer"))
     detail = {"device_code": code, "restore": True, "reason": reason}
 
     def install(aid: int, extra: dict) -> None:
@@ -830,7 +836,7 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         """按设备的型号新建一条已安装的台账记录（资产编码由触发器生成，SN 先占位再改成资产编码）。"""
         if d["model_id"] is None:
             raise ApiError(409, "设备没有型号，不能新建台账记录", "asset_unavailable")
-        if not c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'active'", (d["model_id"],)).fetchone():
+        if c.execute("SELECT 1 FROM device_model WHERE id = %s AND status = 'retired'", (d["model_id"],)).fetchone():
             raise ApiError(409, "设备的型号已停用，不能按型号新建台账记录" + (
                 "（要接着用这台设备，请平台重新启用这个型号）" if own == "customer"
                 else "；可带 asset_id 换一台已分配给本项目代理商的同型号硬件，或请平台重新启用这个型号"), "asset_unavailable")
@@ -857,27 +863,27 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
         if a[1] != d["model_id"]:
             raise ApiError(409, "换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）", "asset_unavailable")
         install(a[0], {"replaces": orig_id})
-        return a[0], "replaced", orig_id
+        return a[0], "replaced", orig_id, None
     if not o:
         raise ApiError(409, "找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件", "asset_unavailable")
     if o[4] == "customer":
-        return register("customer", {"customer": True}), "customer_new", orig_id
+        return register("customer", {"customer": True}), "customer_new", orig_id, None
+    if hidden and asset_id is not None:          # 带的是看不见的原台账 id：和设备库一样 404，不说它的状态
+        raise ApiError(404, "设备库里没有这台设备", "not_found")
     if o_auto and asset_id is None:
-        return register("platform", {"auto": True}), "platform_new", orig_id
+        mark = {"original_hidden": True, "auto": True, "original_asset_id": orig_id, "original_status": o[2]} if hidden else None
+        return register("platform", {"auto": True}), "platform_new", orig_id, mark
     if not o_usable:
-        if sc.kind != "platform" and o[3] not in sc.agent_ids:
-            why = "已不在本代理商名下"       # 不带状态、不带归属：代理商不该知道一台已不属于自己的硬件现在在哪、是什么状态
-        else:
-            why = f"现在是「{ASSET_STATUS_NAMES.get(o[2], o[2])}」" if o[2] != "allocated" else "已不属于本项目当前的代理商"
-            if not o_auto:
-                why += "（实物可能还在用，不自动新建台账）"
+        why = f"现在是「{ASSET_STATUS_NAMES.get(o[2], o[2])}」" if o[2] != "allocated" else "已不属于本项目当前的代理商"
+        if not o_auto:
+            why += "（实物可能还在用，不自动新建台账）"
         raise ApiError(409, f"原硬件 {o[5]} {why}，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件", "asset_unavailable")
     install(o[0], {})
-    return o[0], "original", orig_id
+    return o[0], "original", orig_id, None
 
 
 @router.post("/api/admin/config-devices/{device_id}/restore", tags=[T.DEVICES], response_model=DeviceRestoreOut, summary="移回项目",
-             responses=_errs((409, "设备本来就在用、YAML 管理、带的 asset_id 不能用 / 找不到移出前的硬件记录 / 原硬件被收回入库或装到别处 / 设备没有型号或型号已停用（asset_unavailable）、"
+             responses=_errs((409, "设备本来就在用、YAML 管理、带的 asset_id 不能用 / 找不到移出前的硬件记录 / 原硬件被收回入库或装到别处 / 设备没有型号或型号已停用（retired，asset_unavailable）、"
                                    "被测设备已有在用电表或本站已有在用总进线表（meter_conflict）、"
                                    "换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、"
                                    "和另一个同时进行的写操作互相等锁（conflict，没有生效，重试即可）"),
@@ -887,6 +893,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
     权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。
     台账：原硬件仍是「已分配」就装回；平台硬件报修、报废或项目换过代理商 → 按型号自动新建一条台账记录（型号已停用则 409）；
     原硬件被收回入库或装到了别的设备上 → 409，要带 asset_id 换一台同型号（任何不可用的情形都可以这样换）；客户自有设备新建一条台账记录。
+    代理商看不见原硬件（不在其名下）时不按状态分，一律按型号新建（不泄露范围外硬件的状态），带原台账 id 404；型号只拦已停用（retired），草稿照常。
     移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。
     只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发
     （草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。
@@ -932,7 +939,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 _check_cfg(bus[1] if bus else None, conn, d["overrides"], prof[1] if prof else None, dparams)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)
                 _meter_conflict(c, d, measures_id, rated)
-                aid, source, orig = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
+                aid, source, orig, mark = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
                 c.execute("UPDATE device SET status = 'active', bus_id = %s, conn = %s, asset_id = %s WHERE id = %s",
                           (bus[0] if bus else None, Jsonb(conn), aid, device_id))
                 # 点表里的测点补齐、预期周期重算（同配入）。正常情况下是空操作：移出期间设备不能改、钉的点表版本内容不可变；
@@ -940,7 +947,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
                 audit(c, request, "device_config.restore", "device", device_id,
                       {"code": d["code"], "bus": body.bus, "conn": conn, "asset_id": aid, "asset_source": source,
-                       "restored_from": orig, "reason": body.reason}, station_id=d["station_id"])
+                       "restored_from": orig, "reason": body.reason, **({"platform_only": mark} if mark else {})}, station_id=d["station_id"])
                 return d["gateway_id"], _dev_out(c, device_id, sc)      # 响应里的设备对象在事务里读：读不出来就整个回滚
         gid, out = _guard(go)
         if gid:

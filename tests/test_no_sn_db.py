@@ -288,6 +288,64 @@ class NoSnDbTest(unittest.TestCase):
         for who in ("agent_demo", *CUSTOMER_SIDE):
             with self.subTest(who=who):
                 self.rejected(lambda who=who: self.register(who), 403)
+        # asset_id 和 model_id 同时给：先鉴权再判参数（未登录 401、无权 403，只有平台管理员拿到 422）。把 422 挪回鉴权之前，前两条变 422
+        both = {"asset_id": 1, "model_id": self.gw_model}
+        self.rejected(lambda: self.register(None, **both), 401)
+        for who in ("agent_demo", *CUSTOMER_SIDE):
+            with self.subTest(both=who):
+                self.rejected(lambda who=who: self.register(who, **both), 403)
+        self.rejected(lambda: self.register(**both), 422, "validation_failed", "不能同时给")
+
+    def test_placeholder_model_created_concurrently(self):
+        """库里还没有「未登记网关」占位型号时，两个不给 model_id 的登记并发：两边都先查过、都没查到，再各自去建——后到的撞唯一约束，
+        回滚到 savepoint 再查一次用先到的那条。断言两次登记都 201、共用一个占位型号、库里只多这一条，没有留下开着的事务。
+        钉的是 _gw_model 里的 savepoint 重试：去掉它，后到的那个 500。"""
+        import threading
+        brand = self.q("SELECT id FROM device_brand WHERE code = 'unregistered'")[0]
+        like = "未登记网关%"
+        names = self.su.execute("SELECT id, model_no FROM device_model WHERE brand_id = %s AND model_no LIKE %s", (brand, like)).fetchall()
+        held = [i for i, _ in names]
+        # 已有的占位型号先改名让开（可能有别的数据挂着，不能删），用完改回原名；本测试建的那条改名后由 clean() 按 id 删
+        self.su.execute("UPDATE device_model SET model_no = 'zz-hold-' || id WHERE id = ANY(%s)", (held,))
+        self.addCleanup(lambda: [self.su.execute("UPDATE device_model SET model_no = %s WHERE id = %s", (n, i)) for i, n in names])
+        self.addCleanup(lambda: self.su.execute("UPDATE device_model SET model_no = 'zz-ns-new-' || id WHERE brand_id = %s AND model_no LIKE %s "
+                                                "AND NOT (id = ANY(%s))", (brand, like, held)))
+        real, bar, seen = registry._draft_model, threading.Barrier(2, timeout=10), set()
+
+        def draft(c, *a):
+            first = threading.get_ident() not in seen
+            seen.add(threading.get_ident())
+
+            class Conn:                                                        # 第一次查完先在栅栏等另一边也查完，再往下建
+                waited = False
+
+                def execute(self, sql, *args, **kw):
+                    cur = c.execute(sql, *args, **kw)
+                    if first and not Conn.waited and sql.lstrip().startswith("SELECT"):
+                        Conn.waited = True
+                        bar.wait()
+                    return cur
+            return real(Conn(), *a)
+        out = {}
+        with mock.patch.object(registry, "_draft_model", side_effect=draft):
+            ts = [threading.Thread(target=lambda k=k: out.__setitem__(k, self.register(name=f"并发{k}")), daemon=True) for k in (1, 2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join(30)
+        self.assertFalse(any(t.is_alive() for t in ts))
+        self.assertEqual([out[k].status_code for k in (1, 2)], [201, 201], [out[k].text for k in (1, 2)])
+        for k in (1, 2):
+            self.gateways.append(out[k].json()["id"])
+        new = self.su.execute("SELECT id, status FROM device_model WHERE brand_id = %s AND model_no LIKE %s AND NOT (id = ANY(%s))",
+                              (brand, like, held)).fetchall()
+        self.assertEqual((len(new), new[0][1]), (1, "draft"), new)
+        self.models.append(new[0][0])
+        mids = {self.q("SELECT model_id FROM device_asset WHERE gateway_id = %s", out[k].json()["id"])[0] for k in (1, 2)}
+        self.assertEqual(mids, {new[0][0]})
+        self.assertEqual(len(seen), 2)                                         # 两边确实都走了建占位型号这条路
+        self.assertEqual(self.su.execute("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
+                                         "AND state LIKE 'idle in transaction%%'").fetchone()[0], 0)
 
     # ================= 编号查找 / 搜索 =================
     def test_gateway_lookup_and_search(self):
