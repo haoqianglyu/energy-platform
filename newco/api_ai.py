@@ -21,6 +21,7 @@ from typing import Annotated
 from datetime import date as date_cls, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import psycopg
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from .apidoc import T, perm
 from .errors import ApiError
@@ -37,12 +38,29 @@ INSIGHT_COLS = ("SELECT id, kind, trigger, created_at, period_start, period_end,
 
 
 @contextmanager
-def limited(statement_ms: int = 10_000, lock_ms: int = 2_000):
+def limited(statement_ms: int = 10_000, lock_ms: int = 2_000, raw_scan: bool = False):
     """借一条连接，事务内 SET LOCAL statement_timeout / lock_timeout（只影响本次请求，不污染连接池里的连接）。"""
     with A.pool.connection() as c, c.transaction():
         c.execute(f"SET LOCAL statement_timeout = {int(statement_ms)}")
         c.execute(f"SET LOCAL lock_timeout = {int(lock_ms)}")
+        if raw_scan:
+            _raw_scan_tuning(c)
         yield c
+
+
+def _raw_scan_tuning(c) -> None:
+    """按测点扫一大段 1 秒原始数据（/api/runs）时的兜底，只对本事务生效。
+
+    正常情况走 99zh 的带值索引、不回表，用不上这两项；规划器退回位图扫描时（块刚建、还没被自动清理过）：
+    work_mem 默认 4 MB 时位图会退化成「有损」（线上 24 小时窗口多复查 351 万行），排序也落盘；
+    effective_io_concurrency 默认 1 = 读盘不预取（线上冷数据 25 秒 → 15 秒）。
+    后一项在没有 posix_fadvise 的平台上只能是 0，设不上就算了——放在保存点里，失败不连累外层事务。"""
+    c.execute("SET LOCAL work_mem = '32MB'")
+    try:
+        with c.transaction():
+            c.execute("SET LOCAL effective_io_concurrency = 32")
+    except psycopg.Error:
+        pass
 
 
 def _site(request: Request, site: str) -> dict:
@@ -376,7 +394,7 @@ def runs(st: A.StationDep, start: int = Query(..., description="ms"), end: int |
     t0, t1 = A._parse_range(None, start, end)
     if (t1 - t0).total_seconds() > 7 * 86400 + 60:
         raise ApiError(400, "range too long (max 7 days)", code="invalid_time_range")
-    with limited(statement_ms=20_000) as c:
+    with limited(statement_ms=20_000, raw_scan=True) as c:
         meta = A._station_meta(c, st["id"])
         ms = [m for m in meta["machines"] if m["p_pid"] and (machine is None or m["code"] == machine)]
         if not ms:
