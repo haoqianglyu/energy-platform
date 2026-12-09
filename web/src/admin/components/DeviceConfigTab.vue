@@ -49,8 +49,9 @@ async function loadGws(sid = props.project.id) {
 }
 watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
 // 加载失败可重试：网关列表没拿到就重拉列表，拿到了就只重拉当前网关的配置
-// 配置读过一次之后再失败（比如移出后刷新没成功），网关没变，loadGws 不会再读配置，这里补读一次，不然页面上留的是失败前的旧草稿状态
-const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadGws(); if (had && g0 && gid.value === g0) refresh() }
+// 配置读过一次之后再失败（比如移出后刷新没成功），网关没变，loadGws 不会再读配置，这里补读一次，不然页面上留的是失败前的旧草稿状态。
+// 网关列表这次没拉到（err 有值）就不补读：读成功会把报错清掉，页面变成「还没有网关」而且没有重试入口
+const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadGws(); if (had && g0 && gid.value === g0 && !err.value) refresh() }
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++

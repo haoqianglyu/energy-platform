@@ -194,6 +194,18 @@ describe('移出', () => {
     expect([...$('notice-errors').querySelectorAll('li')].map((x) => x.textContent)).toEqual(errors)
     expect($('notice-submit')).toBeFalsy()
   })
+  test('重试时网关列表没拉到、配置却读到了：仍然是「加载失败 · 重试」，不能变成「还没有网关」', async () => {
+    tabApi(); await mountTab()
+    $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
+    let down = false; const good = api.gatewayConfig
+    api.gatewayConfig = vi.fn(async (g) => { if (down) throw boom(500, undefined, 'HTTP 500'); return good(g) })
+    api.removeConfigDevice = vi.fn(async () => { down = true; return {} })
+    $('remove-ok').click(); await settle()
+    expect(text('devcfg-error')).toContain('加载失败')
+    down = false; api.gateways = vi.fn(async () => { throw boom(502, undefined, 'HTTP 502') })
+    $('devcfg-retry').click(); await settle()
+    expect($('devcfg-error')).toBeTruthy(); expect(text('devcfg')).not.toContain('这个项目还没有网关')
+  })
   test('成功但移出后配置没读出来：页面是「加载失败」；重试成功后看到提示，不替它说「不用提交」，草稿有变更就给「提交版本」', async () => {
     tabApi(); await mountTab()
     $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
@@ -594,6 +606,8 @@ describe('报错和成功提示的纯函数', () => {
     expect(say('换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）')).toContain('型号和原来不同')
     expect(say('以后新加的一句 asset_id 怎样怎样')).toBe(`原硬件已不可用。${SELECT}`)
     expect(say('')).toBe(`原硬件已不可用。${SELECT}`)
+    // 客户自有设备没有型号：选硬件也没用，不引导去选，也不露出「换一台硬件」
+    expect(restoreError(boom(409, 'asset_unavailable', '设备没有型号，不能新建客户设备台账'))).toEqual({ text: '这台设备没有型号，移回时没法给它新建台账记录，选硬件也不行，请联系平台处理。' })
   })
   test('removeOutcome：没读到配置 / 草稿有问题 / 和最新版本一致 / 有未提交的变更', () => {
     expect(removeOutcome(null)).toMatchObject({ submit: true, errors: [] }); expect(removeOutcome(null).lines[0]).toContain('这次没读到草稿的状态')

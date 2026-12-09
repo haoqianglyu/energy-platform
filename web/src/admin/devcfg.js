@@ -142,6 +142,7 @@ const changed = (d) => `这次没有生效，设备现在的状态和页面上�
 // asset_unavailable 的 detail 里有「带 asset_id」这样的接口说法，界面上换成「换一台硬件」；leave = 这次不该选硬件
 function assetSaid(d) {
   if (/客户自有/.test(d)) return { said: '这是客户自有设备，移回时会自动新建台账记录，不用选硬件', leave: true }
+  if (/没有型号/.test(d)) return { said: '这台设备没有型号，移回时没法给它新建台账记录，选硬件也不行，请联系平台处理', stuck: true }
   const m = /原硬件 (\S+) 仍可用/.exec(d)
   if (m) return { said: `原硬件 ${m[1]} 仍可用，移回时不能换硬件（要换，移回后走「原位更换」）`, leave: true }
   const t = d.replace(/[；;，,]\s*可?带 asset_id.*$/, '')
@@ -165,6 +166,7 @@ export function removeError(e) {
 export function restoreError(e, withAsset = false) {
   const d = said(e), c = e?.code, s = e?.status
   if (c === 'asset_unavailable') { const a = assetSaid(d)
+    if (a.stuck) return { text: `${a.said}。` }
     return { text: `${a.said || '原硬件已不可用'}。${a.leave ? '「换一台硬件」不要选，直接点「移回」。' : '要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。'}`, pickAsset: true } }
   if (c === 'meter_conflict') return { text: d || '已有在用的电表，不能再移回这一块。' }
   if (c === 'state_changed') return { text: !d || /已在项目里/.test(d) ? '这台设备已经在项目里了（可能别人刚移回），列表已刷新。' : changed(d), refresh: true }
