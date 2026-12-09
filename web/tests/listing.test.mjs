@@ -174,19 +174,26 @@ test('useServerList jumpTo / latest / oldest', async () => {
 
 test('useServerList 8：轮询只在第一页、没有 anchor 时', async () => {
   const { list, calls, scope } = harness({ mode: 'cursor', sort: '-at', timeSort: { desc: '-at', asc: 'at' }, pageSize: 10, poll: 15, url: false })
-  await settle()
-  await new Promise((r) => setTimeout(r, 50))
-  const n1 = calls.length
-  assert.ok(n1 >= 2)
-  list.next(); await settle()
-  const n2 = calls.length
-  await new Promise((r) => setTimeout(r, 50))
-  assert.equal(calls.length, n2)
-  list.jumpTo('2026-11-05'); await settle()
-  const n3 = calls.length
-  await new Promise((r) => setTimeout(r, 50))
-  assert.equal(calls.length, n3)
-  scope.stop()
+  // 断言失败也要停轮询：15 ms 的定时器不清，这个测试文件的进程不退出，node --test 会一直等（CI 上卡过 15 分钟）
+  try {
+    await settle()
+    await new Promise((r) => setTimeout(r, 50))
+    const n1 = calls.length
+    assert.ok(n1 >= 2)
+    // 轮询的请求还没回来时 next() 不翻页（useServerList 里上一页没回来就不翻），先等它回来，不靠墙上时间碰运气
+    while (list.loading) await tick()
+    list.next(); await settle()
+    assert.equal(list.page, 2)
+    const n2 = calls.length
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(calls.length, n2)
+    list.jumpTo('2026-11-05'); await settle()
+    const n3 = calls.length
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(calls.length, n3)
+  } finally {
+    scope.stop()
+  }
 })
 
 test('useServerList anchorDir=desc（告警）：跳转后保持倒序，sort 仍写进地址栏', async () => {

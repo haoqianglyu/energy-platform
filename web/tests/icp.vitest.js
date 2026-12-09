@@ -55,7 +55,7 @@ test('挂载位置：两个登录页底部 + 看板主框架 + 管理平台主�
   expect(src('src/admin/layouts/AdminLayout.vue')).toMatch(/<\/motion\.main>\s*<SiteFooter \/>/)
 })
 
-test('备案表：每个域名一条（ICP 必填、公安备案号可空）；公安备案号没到时不显示、到了只改数据就显示', () => {
+test('备案表：每个域名一条（ICP 必填、公安备案号可空）；没有公安备案号的不显示、有就显示', () => {
   expect(FILINGS.map((f) => f.domain)).toEqual(['keducloud.com.cn', 'keduyun.cn', 'cosyhome.com.cn'])
   for (const f of FILINGS) {
     expect(Object.keys(f).sort()).toEqual(['domain', 'icp', 'psb', 'psbUrl'])
@@ -63,11 +63,12 @@ test('备案表：每个域名一条（ICP 必填、公安备案号可空）；�
     expect(!!f.psb).toBe(!!f.psbUrl)   // 号和链接要么都有、要么都没有
   }
   expect(filingFor('data.keducloud.com.cn')).toMatchObject({ domain: 'keducloud.com.cn', icp: KC })
-  // 现在：没有公安备案号 → 只有 ICP 一个链接
-  const now = mount(IcpLink, { props: { hostname: 'data.keducloud.com.cn' } })
+  // 没有公安备案号的域名（cosyhome 老域名）→ 只有 ICP 一个链接，没有图标
+  const now = mount(IcpLink, { props: { hostname: 'iot.cosyhome.com.cn' } })
   expect(now.findAll('a').length).toBe(1)
   expect(now.find('[data-testid="psb-link"]').exists()).toBe(false)
-  // 号到了：只换数据
+  expect(now.find('img').exists()).toBe(false)
+  // 注入一张表：有号就显示
   const filings = [{ domain: 'keducloud.com.cn', icp: KC, psb: '苏公网安备32021102009999号', psbUrl: 'https://beian.mps.gov.cn/#/query/webSearch?code=32021102009999' }]
   const w = mount(IcpLink, { props: { hostname: 'control.keducloud.com.cn', filings, prefix: ' · ' } })
   expect(w.get('[data-testid="icp-link"]').text()).toBe(KC)
@@ -80,6 +81,43 @@ test('备案表：每个域名一条（ICP 必填、公安备案号可空）；�
   expect(psb.attributes('rel')).toContain('noopener')
   // 只有号没有链接（数据填漏）不渲染半截
   expect(mount(IcpLink, { props: { hostname: 'keducloud.com.cn', filings: [{ domain: 'keducloud.com.cn', icp: KC, psb: 'x', psbUrl: null }] } }).findAll('a').length).toBe(1)
+})
+
+// 2026-12-09 公安备案号（强哥发的备案列表截图）：keducloud.com.cn → …2679，keduyun.cn → …2680；cosyhome 不显示刻度云的公安号
+test('公安备案号：两个刻度云域名各显示各自的号，带图标，链到公安备案网的查询页；cosyhome 不显示', () => {
+  const want = { 'keducloud.com.cn': ['苏公网安备32020502002679号', '32020502002679'], 'keduyun.cn': ['苏公网安备32020502002680号', '32020502002680'] }
+  for (const f of FILINGS) {
+    if (!want[f.domain]) { expect(f.psb, f.domain).toBe(null); expect(f.psbUrl, f.domain).toBe(null); continue }
+    expect(f.psb).toBe(want[f.domain][0])
+    expect(f.psbUrl).toBe('https://beian.mps.gov.cn/#/query/webSearch?code=' + want[f.domain][1])
+    // 链接里的数字就是号里的数字，14 位
+    expect(f.psb.match(/^苏公网安备(\d{14})号$/)[1]).toBe(f.psbUrl.split('code=')[1])
+  }
+  for (const [host, d] of [['data.keducloud.com.cn', 'keducloud.com.cn'], ['control.keducloud.com.cn', 'keducloud.com.cn'], ['data.keduyun.cn', 'keduyun.cn'], ['control.keduyun.cn', 'keduyun.cn']]) {
+    for (const C of [IcpLink, SiteFooter]) {
+      const w = mount(C, { props: { hostname: host } })
+      const links = w.findAll('a')
+      expect(links.length, host).toBe(2)
+      expect(links[0].attributes('href')).toBe(ICP_URL)
+      const psb = w.get('[data-testid="psb-link"]')
+      expect(psb.text()).toBe(want[d][0])
+      expect(psb.attributes('href')).toBe('https://beian.mps.gov.cn/#/query/webSearch?code=' + want[d][1])
+      expect(psb.attributes('target')).toBe('_blank')
+      // 图标在链接里、号的前面；装饰图（alt 空），用仓库里的文件不外链
+      const img = psb.get('img')
+      expect(psb.element.firstChild).toBe(img.element)
+      expect(img.attributes('alt')).toBe('')
+      expect(img.attributes('src')).not.toMatch(/^https?:/)
+    }
+  }
+  for (const host of ['iot.cosyhome.com.cn', 'controliot.cosyhome.com.cn']) {
+    const w = mount(SiteFooter, { props: { hostname: host } })
+    expect(w.findAll('a').length, host).toBe(1)
+    expect(w.text()).not.toContain('公网安备')
+  }
+  // 图标文件在仓库里，是 PNG
+  const png = readFileSync(resolve(__dirname, '../src/assets/icp/psb-badge.png'))
+  expect(png.subarray(1, 4).toString()).toBe('PNG')
 })
 
 test('SiteFooter：keducloud 显示 -1', () => {
