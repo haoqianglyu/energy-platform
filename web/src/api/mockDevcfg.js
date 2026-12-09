@@ -61,13 +61,14 @@ function seed(sid, gwsOf) {
         { code: 'lora-1', driver: 'lorawan_ug65', params: { link: 'mqtt', host: '192.168.10.5', port: 1883 } },
         { code: 'miot-1', driver: 'miot_plug', params: { link: 'miio' } }] }
     db.gws.set(g.id, g)
-    // 第 1 个网关：0、1 平台硬件，2 客户自有，3 已移出（原硬件还能装回），5 已移出且原硬件在维修（移回要换一台）；第 2 个网关：4
-    ;(gi === 0 ? [0, 1, 2, 3, 5] : [4]).forEach((k) => {
+    // 第 1 个网关：0、1 平台硬件，2 客户自有，3 已移出（原硬件还能装回），5 已移出且原硬件在维修（移回按型号自动新建台账），
+    // 6 已移出且找不到移出前的硬件记录（台账上线前的老数据：移回被拒、要换一台）；第 2 个网关：4
+    ;(gi === 0 ? [0, 1, 2, 3, 5, 6] : [4]).forEach((k) => {
       const m = ms[k % ms.length]; if (!m) return
-      const out = k === 3 || k === 5, aid = 800 + sid * 10 + k
+      const out = k === 3 || k === 5 || k === 6, aid = 800 + sid * 10 + k
       const hw = { asset_id: aid, asset_code: `AS-${String(aid).padStart(6, '0')}`, sn: `SN${sid}${k}2025${String(4100 + k * 7)}`, ownership: k === 2 ? 'customer' : 'platform' }
       db.devs.push({ id: ++db.did, station_id: sid, code: `${m.category_code.split('_')[0]}-${String(k + 1).padStart(2, '0')}`, name: `${k + 1} 号${m.name}`, kind: m.category_code,
-        status: out ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: out ? null : hw.asset_id, asset_code: out ? null : hw.asset_code, sn: out ? null : hw.sn, hw: { ...hw, ...(k === 5 ? { gone: '维修中' } : {}) },
+        status: out ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: out ? null : hw.asset_id, asset_code: out ? null : hw.asset_code, sn: out ? null : hw.sn, hw: k === 6 ? null : { ...hw, ...(k === 5 ? { gone: '维修中' } : {}) },
         model_id: m.id, gateway_id: g.id, bus: out ? null : k === 2 ? 'tcp-1' : 'rs485-a',
         conn: k === 3 ? {} : { unit_id: k + 1 }, params: {}, overrides: k === 1 ? { params: { ct_ratio: 40 } } : {}, profile_id: pub(m.id)[0].id, created_at: `2026-11-1${k}T09:00:00+08:00` })
     })
