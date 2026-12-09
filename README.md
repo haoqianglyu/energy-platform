@@ -315,6 +315,7 @@ deploy/
   caddy/                     Caddyfile、Dockerfile（含前端构建）
 web/                         前端（Vue 3 + Vite，另见 web/README.md）；web/public/verify.html 为验证页
 deploy/gateway/               树莓派 install.sh / push.sh / config.example.yaml
+docs/                        brand.md 品牌色与标志用法（VI 色值、页面主题色怎么对应）；api/ 接口文档快照
 scripts/                     deploy.sh（开发机）、init-secrets.sh / migrate.sh / seed-admin.sh（服务器）
 tests/                       单元测试：编解码往返、4/12/20 mA 验收点、FC 白名单
 ```
