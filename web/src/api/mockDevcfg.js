@@ -80,8 +80,15 @@ function page(rows, q) {
   const size = Math.min(100, +q.get('page_size') || 20), pg = Math.max(1, +q.get('page') || 1)
   return { items: rows.slice((pg - 1) * size, pg * size), page: pg, page_size: size, total: rows.length }
 }
-// hw = 这台设备的台账（在用时绑着；移出后设备行上的 asset_id / sn 清空，这里留着原台账，移回时用）。接口不返回它
-const devOut = ({ station_id, created_at, hw, ...d }) => clone(d)
+// hw = 这台设备的台账（在用时绑着；移出后设备行上的 asset_id / sn 清空，这里留着原台账，移回时用）。接口不返回它，
+// 只把已移出行的「原硬件」按 prev_asset 给出去（P1-09，照 newco/api_admin_devcfg.py 的 _dev_row；代理商看别家硬件的 elsewhere 不模拟）
+const PREV = { allocated: ['idle', '闲置'], in_stock: ['idle', '闲置'], repair: ['repair', '维修中'], scrapped: ['scrapped', '已报废'], installed: ['installed', '已装到别的设备上'] }
+const prevStatus = (hw) => (hw.gone === '维修中' ? 'repair' : hw.ownership === 'customer' ? 'scrapped' : hw.status || 'allocated')
+const devOut = ({ station_id, created_at, hw, ...d }) => {
+  const out = clone(d)
+  if (d.status === 'retired' && hw) { const st = prevStatus(hw); out.prev_asset = { id: hw.asset_id, asset_code: hw.asset_code, status: st, state: PREV[st]?.[0] || st, state_name: PREV[st]?.[1] || st } } else out.prev_asset = null
+  return out
+}
 
 /** GET /admin/assets/{id}：种子设备和一步登记的客户设备的台账不在 mockAssets 里，这里给一个最小的档案（移出确认框要看 ownership） */
 export function devcfgAsset(id, me, agents = []) {
@@ -159,19 +166,26 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (body.gateway_id && (!g || g.project_id !== sid)) return err(422, '网关不在本项目', 'config_invalid')
     if (g?.config_source === 'yaml') return yaml409(g)
     if (db.devs.some((d) => d.station_id === sid && d.code === body.code)) return err(409, `位号 ${body.code} 已存在`, 'already_exists')
+    // 三种给法（P1-09）：model 直接选型号（主路径，一步建台账）/ asset_id 设备库里已分配的 / customer 客户原有设备（同 model + customer）
+    if ([body.model, body.asset_id, body.customer].filter((x) => x != null).length !== 1) return err(422, 'model、asset_id、customer 必须三选一', 'validation_failed')
     let a = null, mid
+    const nw = body.model || body.customer, own = body.model ? body.model.ownership || 'platform' : 'customer'
     if (body.asset_id != null) {
       a = assetRows(agents).find((x) => x.id === body.asset_id)
       if (!a) return err(404, '设备库里没有这台设备', 'not_found')
       if (a.status !== 'allocated') return err(409, `这台设备当前状态是 ${a.status}，只有「已分配」的能配入`, 'asset_unavailable')
       if (a.agent?.id !== agentOf(sid)) return err(409, '这台设备没有分配给本项目的代理商', 'asset_unavailable')
       mid = a.model.id
-    } else mid = body.customer?.model_id
+    } else {
+      mid = nw.model_id
+      if (!modelRows().some((x) => x.id === mid && x.status === 'active')) return err(422, '型号不存在或未启用', 'config_invalid')
+    }
     const prof = pub(mid)[0]
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
-    const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? `AS-C${db.did + 1}`, sn: a?.sn ?? body.customer?.sn ?? null, ownership: a ? a.ownership || 'platform' : 'customer' }
+    const code = `AS-${own === 'customer' ? 'C' : 'P'}${db.did + 1}`
+    const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? code, sn: a?.sn ?? (nw?.sn || code), ownership: a ? a.ownership || 'platform' : own }
     const { ownership, ...bound } = hw
     const d = { id: ++db.did, station_id: sid, code: body.code, name: body.name, kind: md?.category_code, status: 'active', managed_by: 'db', ...bound, hw: a ? null : hw,
       model_id: mid, gateway_id: body.gateway_id || null, bus: body.bus || null,
@@ -193,7 +207,8 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       const addr = (x) => String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()
       const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn))
       if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
-      // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；已不可用 → 409，带 asset_id 换一台已分配给本项目代理商的同型号
+      // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；已不可用 → 不带 asset_id 按型号新建一条（P1-09），
+      // 带 asset_id 换一台已分配给本项目代理商的同型号（带的是原台账 id → 409）
       const hw = d.hw, lib = assetRows(agents), orig = hw && lib.find((x) => x.id === hw.asset_id)
       // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目代理商（移出后被配到别处就不行了）
       const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的代理商' }
@@ -211,8 +226,10 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
         if (body?.asset_id != null) return err(409, `原硬件 ${hw.asset_code} 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）`, 'asset_unavailable')
         bind = hw
       } else if (body?.asset_id == null) {
-        return err(409, hw ? `原硬件 ${hw.asset_code} 现在是「${lost}」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件`
-          : '找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件', 'asset_unavailable')
+        if (!hw) return err(409, '找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件', 'asset_unavailable')
+        const nid = 9000 + ++db.did; bind = { asset_id: nid, asset_code: `AS-P${nid}`, sn: `AS-P${nid}`, ownership: 'platform' }
+      } else if (body.asset_id === hw?.asset_id) {
+        return err(409, `原硬件 ${hw.asset_code} 现在是「${lost}」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件`, 'asset_unavailable')
       } else {
         const a = pick
         if (!a) return err(409, '换上的设备必须是「已分配」给本项目代理商的', 'asset_unavailable')

@@ -62,7 +62,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import api_station_types, auth, authz, dedup, license, listing, stage
+from . import api_station_types, auth, authz, codes, dedup, license, listing, stage
 from . import audit as audit_labels
 from .audit import audit
 
@@ -1870,9 +1870,9 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
-       concat_ws(' ', g.name, d.gateway_id) AS gtext
+       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
-LEFT JOIN device_model dm ON dm.id = d.model_id
+LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
 # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
 _DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
@@ -1886,6 +1886,11 @@ DEVICE_SORTS = {
 }
 
 
+def _or(*conds: str | None) -> str | None:
+    c = [x for x in conds if x]
+    return "(" + " OR ".join(c) + ")" if c else None
+
+
 def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
     if sc.station_ids is None:
         return []
@@ -1895,7 +1900,8 @@ def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
 
 @router.get("/api/admin/devices", tags=[T.DEVICES])
 def devices_list(request: Request,
-                 q: str | None = Query(None, description="搜索名称、编码、型号、网关名 / 网关编号"),
+                 q: str | None = Query(None, description="搜索名称、编码、型号、网关名 / 网关编号、资产编码、铭牌序列号"
+                                                         "（资产编码不分大小写、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到）"),
                  station_id: str | None = Query(None, description="项目（站）id，逗号分隔多值"),
                  kind: str | None = Query(None, description="设备类型，逗号分隔多值"),
                  gateway_id: str | None = Query(None, description="网关编号，逗号分隔多值"),
@@ -1916,7 +1922,8 @@ def devices_list(request: Request,
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
                 "kind": listing.multi_condition("x.kind", kd_f, args, "f_kind"),
                 "gateway_id": listing.multi_condition("x.gid", gw_f, args, "f_gw"),
-                "q": listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args)}
+                "q": _or(listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args),
+                         codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
                     f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
@@ -1968,7 +1975,8 @@ GATEWAY_SORTS = {
 @router.get("/api/admin/gateways", tags=[T.DEVICES])
 def gateways_list(request: Request, station_id: int | None = Query(None),
                   status: str | None = Query(None, description="online / offline / pending，逗号分隔多值"),
-                  q: str | None = Query(None, description="搜索网关编号、名称、项目名、站码"),
+                  q: str | None = Query(None, description="搜索网关编号、名称、项目名、站码（网关编号不分大小写、可省略 KD-GW- 前缀、"
+                                                          "o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到；老网关编号原样匹配）"),
                   sort: str | None = Query(None, description="default（离线在前、接入中、在线，再按项目站序）/ last_seen_at / -last_seen_at"),
                   params: listing.PageParams = Depends(listing.page_params)):
     """网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。"""
@@ -1983,11 +1991,12 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
             args["f_sid"] = station_id
             base.append("x.sid = %(f_sid)s")
         filt = [listing.multi_condition("x.st", st_f, args, "f_st"),
-                listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args)]
+                _or(listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args),
+                    codes.code_condition("x.id", qv, args, "_qgw", prefix="gw"))]
         res = listing.fetch_page(
             c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id AND d.status <> 'retired')",
             from_sql=GATEWAY_FROM, conds=[*base, *filt], args=args, keys=GATEWAY_SORTS[sname], params=params,
-            row=lambda r: {"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
+            row=lambda r: {"id": r[0], "display_code": codes.display_code(r[0]), "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
                            "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})
         n = dict(listing.facet_counts(c, from_sql=GATEWAY_FROM, base=base, filters={}, dims={"status": "x.st"},
                                       wanted=["status"], args=args)["status"])

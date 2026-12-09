@@ -77,7 +77,7 @@ test('移出 → 移回：要重新选总线；没提交过版本就移回不用
   assert.equal(call('POST', `/admin/config-devices/${y.id}/restore`, { bus: 'rs485-a' }).json.code, 'yaml_managed')
 })
 
-test('P1-01 假数据：客户自有设备移出要填原因；移出后设备行上的台账清空；移回时客户设备新建台账、原硬件不可用要换一台', () => {
+test('P1-01 / P1-09 假数据：客户自有设备移出要填原因；移出后设备行上的台账清空、带原硬件；移回时客户设备新建台账、原硬件不可用按型号新建', () => {
   const list = (st) => call('GET', `/admin/projects/21/config-devices?status=${st}&gateway_id=gw-a`).json.items
   // 客户自有（种子里挂在 tcp-1 上的那台）：确认框靠台账详情的 ownership 判断
   const cust = list('active').find((x) => x.bus === 'tcp-1')
@@ -96,7 +96,9 @@ test('P1-01 假数据：客户自有设备移出要填原因；移出后设备�
   assert.equal(back.status, 'active'); assert.notEqual(back.asset_id, cust.asset_id); assert.match(back.asset_code, /^AS-C/)
   // 原硬件在维修的那台（种子里已移出、原地址 6）
   const broken = list('retired').find((x) => x.conn.unit_id === 6), url = `/admin/config-devices/${broken.id}/restore`
-  const r = call('POST', url, { bus: 'rs485-a' })
+  assert.deepEqual([broken.asset_code, broken.prev_asset.state, broken.prev_asset.state_name], [null, 'repair', '维修中'])   // 已移出的行带原硬件
+  assert.equal(list('active')[0].prev_asset, null)
+  const r = call('POST', url, { bus: 'rs485-a', asset_id: broken.prev_asset.id })                  // 硬要装回原台账
   assert.deepEqual([r.status, r.json.code], [409, 'asset_unavailable']); assert.match(r.json.detail, /维修中/)
   assert.equal(call('POST', url, { bus: 'rs485-a', asset_id: 99999 }).status, 404)
   const other = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id !== 2)
@@ -105,6 +107,8 @@ test('P1-01 假数据：客户自有设备移出要填原因；移出后设备�
   const agent2 = { caps: { devices: { access: 'rw', scope: 'agent' } }, scopes: [{ kind: 'agent', agent: { id: 2 } }] }
   assert.deepEqual([call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).status, call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).json.code], [404, 'not_found'])
   assert.equal(list('retired').some((x) => x.id === broken.id), true)      // 被拒的都没生效
+  const auto = call('POST', url, { bus: 'rs485-a' })                       // 不带 asset_id：按型号新建一条台账（P1-09）
+  assert.deepEqual([auto.status, auto.json.status, auto.json.prev_asset], [200, 'active', null]); assert.match(auto.json.asset_code, /^AS-P/)
   // 从设备库配入的（台账在 mockAssets 里）：台账详情归 mockAssets 答；移出后硬件被别的设备用掉，旧设备就装不回去了
   const mk = (code, unit, aid) => call('POST', '/admin/projects/21/config-devices', { name: code, code, gateway_id: 'gw-a', bus: 'rs485-a', conn: { unit_id: unit }, asset_id: aid })
   // 本代理商已分配的硬件里挑一台能挂到 Modbus 总线上的（型号点表不是 modbus 的配入本身就 422）
@@ -115,10 +119,26 @@ test('P1-01 假数据：客户自有设备移出要填原因；移出后设备�
   call('POST', `/admin/config-devices/${d1.json.id}/remove`, { confirm: 'lib-1' })
   assert.equal(mine.status, 'allocated'); assert.equal(devcfgAsset(mine.id, plat, AG), null)
   assert.equal(mk('lib-2', 92, mine.id).status, 201)
-  const back1 = call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a' })
+  const back1 = call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a', asset_id: mine.id })
   assert.deepEqual([back1.status, back1.json.code], [409, 'asset_unavailable']); assert.match(back1.json.detail, /已安装/)
+  assert.equal(call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a' }).status, 200)
   // 原硬件还能用的那台（种子里已移出、没留地址）：带 asset_id 一律 409
   const fine = list('retired').find((x) => x.id !== broken.id && x.conn.unit_id == null)
   assert.match(call('POST', `/admin/config-devices/${fine.id}/restore`, { bus: 'rs485-a', conn: { unit_id: 44 }, asset_id: other.id }).json.detail, /仍可用/)
   assert.equal(call('POST', `/admin/config-devices/${fine.id}/restore`, { bus: 'rs485-a', conn: { unit_id: 44 } }).json.asset_code.startsWith('AS-'), true)
+})
+
+test('P1-09 假数据：配入直接选型号，一步建台账；三种给法只能选一种', () => {
+  const mid = call('GET', '/admin/projects/21/config-devices?status=active&gateway_id=gw-a').json.items.find((x) => x.bus === 'rs485-a').model_id
+  const add = (body) => call('POST', '/admin/projects/21/config-devices', { name: 'x', gateway_id: 'gw-a', bus: 'rs485-a', ...body })
+  const p = add({ code: 'm-p1', conn: { unit_id: 71 }, model: { model_id: mid } })
+  assert.equal(p.status, 201); assert.match(p.json.asset_code, /^AS-P/); assert.equal(p.json.sn, p.json.asset_code); assert.equal(p.json.prev_asset, null)
+  const c = add({ code: 'm-c1', conn: { unit_id: 72 }, model: { model_id: mid, ownership: 'customer', sn: 'NP-1' } })
+  assert.equal(c.status, 201); assert.match(c.json.asset_code, /^AS-C/); assert.equal(c.json.sn, 'NP-1')
+  assert.equal(devcfgAsset(c.json.asset_id, plat).json.ownership, 'customer')
+  for (const body of [{ model: { model_id: mid }, asset_id: 1 }, { model: { model_id: mid }, customer: { model_id: mid } }, {}]) {
+    const r = add({ code: 'm-x', conn: { unit_id: 73 }, ...body })
+    assert.deepEqual([r.status, r.json.code], [422, 'validation_failed'])
+  }
+  assert.equal(add({ code: 'm-x', conn: { unit_id: 73 }, model: { model_id: 999999 } }).status, 422)
 })

@@ -871,7 +871,7 @@ function ledgerRows() {
     for (let g = 1; g <= n; g++) {
       const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
       const lag = s.status === 'pending' ? null : s.status === 'offline' ? (s.id === 22 ? 3.2 * 3600e3 : 2 * 86400e3 + 5 * 3600e3) : (s.id === 21 && g === 2 ? 47 * 60e3 : 4e3 + (s.id % 7) * 1e3)
-      gws.push({ id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
+      gws.push({ id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
         status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, _lag: lag })
     }
     const list = s.station_type === 'chiller'
