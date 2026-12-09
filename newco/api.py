@@ -1265,7 +1265,8 @@ def _main_meter_removed(c, station_id: int) -> bool:
 # 多表求和按小时判完整时，一块表这一小时的有效样本数要达到它满小时样本数的多少。90%：3 块表各 ≥ 90% 时同时有数的时间至少 70%，
 # 「A 表前半小时 + B 表后半小时」这种拼接被排除（决策记录 2026-12-09）。
 SITE_HOUR_COMPLETE = 0.9
-# 「满小时样本数」= 这块表前后 SITE_HOUR_NEIGHBOR 小时内（按时间范围取，共 7 小时）n_good 最多的那小时。
+# 「满小时样本数」= 这块表前后 SITE_HOUR_NEIGHBOR 小时内（按时间范围取，共 7 小时；查询区间外的邻近小时也算，
+# 免得同一小时随查询区间不同时空时有）n_good 最多的那小时。
 # 不用配置的采集周期算：模拟预灌 / 真机上报的周期和测点配置不一定一致（见单表分支的注释，11/13）；
 # 也不取整个窗口的最大值：演示站先有 10 秒一条的预灌、后有 1 秒一条的实时，窗口跨两段时预灌那段会全部判空。
 # 采样周期切换处最多空 3 小时；盲区：一块表连续 7 小时以上每小时都只报一半，会当成完整（等同周期变了）。
@@ -1326,9 +1327,10 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
     rows = c.execute(
         "WITH h AS (SELECT point_id, bucket, avg, n_good, max(n_good) OVER (PARTITION BY point_id ORDER BY bucket "
         "    RANGE BETWEEN make_interval(hours => %(nb)s) PRECEDING AND make_interval(hours => %(nb)s) FOLLOWING) AS full_n "
-        "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s), "
+        "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s - make_interval(hours => %(nb)s) "
+        "    AND bucket < %(t1)s + make_interval(hours => %(nb)s)), "
         "m AS (SELECT bucket, CASE WHEN count(*) FILTER (WHERE n_good > 0 AND n_good >= %(r)s * full_n) = %(n)s "
-        "  THEN sum(avg) END AS v FROM h GROUP BY bucket) "
+        "  THEN sum(avg) END AS v FROM h WHERE bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
         "FROM m GROUP BY 1 ORDER BY 1",
         {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n, "r": SITE_HOUR_COMPLETE, "nb": SITE_HOUR_NEIGHBOR}).fetchall()

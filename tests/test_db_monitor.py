@@ -198,6 +198,30 @@ class DbMonitorTest(unittest.TestCase):
         self.assertEqual(ok[9:12], [False] * 3)                  # 切换前 3 小时：邻近有 1 秒一条的小时，判空
         self.assertEqual(ok[12:], [True] * 12)
 
+    def test_history_multi_meter_neighbor_outside_range(self):
+        """「满小时样本数」也看查询区间外的邻近小时：10:00 两表各满（360），11:00 各只有一半（180）。
+        只查 [11:00, 12:00)：11:00 仍判空（参考值 360 来自区间外的 10:00），不会因为区间切掉了 10:00 就以 180 为满而判完整。"""
+        t = T0 + timedelta(days=18)
+        pt = self.hourly(t, [(360, 360, 10), (180, 180, 10)])
+        rows = _series_rows_hourly(self.c, pt, t + timedelta(hours=1), t + timedelta(hours=2))
+        self.assertEqual([r[1] for r in rows], [None])
+        rows = _series_rows_hourly(self.c, pt, t, t + timedelta(hours=1))    # 右边界同理：只查 10:00 照常算
+        self.assertEqual([round(r[1], 3) for r in rows], [70.0])
+
+    def test_history_multi_meter_bad_quality_whole_neighborhood(self):
+        """B 表前后 3 小时都只有坏质量样本（满小时样本数 = 0）：仍不算完整，不能只剩 A 表的数冒充总功率。
+        这是 n_good > 0 那一条在守的情形（没有它，0 ≥ 0.9 × 0 成立）。"""
+        t = T0 + timedelta(days=21)
+        a, b = self.pid[(1, "p_total")], self.pid[(2, "p_total")]
+        for h in range(8):
+            base = t + timedelta(hours=h)
+            self.put(a, [(base + timedelta(seconds=10 * k), 50.0) for k in range(360)])
+            self.put(b, [(base + timedelta(seconds=10 * k), 20.0) for k in range(360)], quality="BAD")
+        for v in ("telemetry_1h", "telemetry_1d"):
+            self.c.execute(f"CALL refresh_continuous_aggregate('{v}', %s, %s)", (t - timedelta(days=1), t + timedelta(days=2)))
+        rows = _series_rows_hourly(self.c, {"ids": [a, b], "unit": "kW"}, t, t + timedelta(hours=8))
+        self.assertEqual([r[1] for r in rows], [None] * 8)
+
     def test_history_multi_meter_bad_quality_only(self):
         """一块表这一小时只有坏质量样本（n_good = 0）：不算完整，不能只剩另一块表的数冒充总功率（E14 同类）"""
         t = T0 + timedelta(days=15)
