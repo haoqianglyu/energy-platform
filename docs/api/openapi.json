@@ -16829,7 +16829,7 @@
     },
     "/api/alarms": {
       "get": {
-        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
+        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复（一次性事件：未确认且未关闭）；历史 = 其余；unacked = 未确认（含已恢复未确认）。计数 active 只数未恢复的。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
         "operationId": "alarms",
         "parameters": [
           {

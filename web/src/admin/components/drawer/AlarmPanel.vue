@@ -5,6 +5,7 @@ import { ref, computed, watch } from 'vue'
 import ListDrawer from './ListDrawer.vue'
 import AlarmBody from '../alarm/AlarmBody.vue'
 import { SEVERITY, SEV_TONE } from '../../alarms.js'
+import { conditionText } from '@/lib/alarmKinds.js'
 
 const props = defineProps({ alarm: Object, narrow: Boolean })
 defineEmits(['close', 'step', 'goto'])
@@ -20,7 +21,7 @@ const head = computed(() => (d.value && String(d.value.id) === String(props.alar
     <template #status>
       <template v-if="head?.severity">
         <span class="ac-badge" :data-ac="SEV_TONE[head.severity]" data-testid="drawer-status">{{ SEVERITY[head.severity] }}</span>
-        <span class="ac-badge" :data-ac="head.active ? 'destructive' : 'none'">{{ head.active ? '触发中' : '已恢复' }}</span>
+        <span class="ac-badge" :data-ac="head.active ? 'destructive' : 'none'">{{ conditionText(head) }}</span>
       </template>
     </template>
     <AlarmBody v-if="alarm" :id="String(alarm.id)" :list-to="null" @loaded="(x) => (d = x)" @goto="(id) => $emit('goto', id)" />

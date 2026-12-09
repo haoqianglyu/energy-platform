@@ -46,6 +46,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin
 from . import alarm_lifecycle, diag, license
+from .alarm_kinds import pending_sql
 from .apidoc import T, operation_id
 from . import errors
 from .errors import ApiError
@@ -870,14 +871,14 @@ def _dur(td: timedelta) -> str:
 
 
 def _diag_and_alarms(station_id: int, today: datetime) -> dict:
-    """最新一条诊断结果 + 今日告警（今日开始的，加上更早开始但仍未恢复的），按开始时间倒序。"""
+    """最新一条诊断结果 + 今日告警（今日开始的，加上更早开始但仍待处理的：未恢复，或未确认的一次性事件），待处理置顶。"""
     with pool.connection() as c:
         row = c.execute("SELECT result FROM diag_result WHERE station_id = %s AND computed_at > now() - interval '10 minutes' "
                         "ORDER BY computed_at DESC LIMIT 1", (station_id,)).fetchone()
         rows = c.execute(
             "SELECT id, started_at, ended_at, severity, title, descr, acked_at, rule, subject FROM alarm "
-            "WHERE station_id = %s AND (started_at >= %s OR ended_at IS NULL) "
-            "ORDER BY (ended_at IS NULL) DESC, started_at DESC LIMIT 100",   # 活动置顶（审查 E6）
+            f"WHERE station_id = %s AND (started_at >= %s OR {pending_sql('')}) "
+            f"ORDER BY {pending_sql('')} DESC, started_at DESC LIMIT 100",   # 活动置顶（审查 E6）；事件类未确认的也置顶（99zi）
             (station_id, today)).fetchall()
         # 计数单独查（审查 E6：以前从最多 100 条的列表里数，较早的活动严重告警可能被挤掉）
         cnt = c.execute(
@@ -1527,7 +1528,7 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
            limit: int | None = Query(None, ge=1, le=500, deprecated=True, description="旧参数：不带 cursor / anchor 时按旧语义 offset 分页、保留原条数（≤500）；与 cursor 同用时等同 page_size（超过 100 按 100）"),
            offset: int | None = Query(None, ge=0, deprecated=True, description="旧参数，不能和 cursor / anchor 同用；用了不返回 next_cursor")):
     """告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。
-    当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。"""
+    当前 = 未恢复（一次性事件：未确认且未关闭）；历史 = 其余；unacked = 未确认（含已恢复未确认）。计数 active 只数未恢复的。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。"""
     if limit is not None:
         lp = dataclasses.replace(lp, page_size=min(limit, listing.PAGE_SIZE_MAX))
         if offset is None and not lp.cursor and not lp.anchor:
@@ -1549,7 +1550,8 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
     # 单站用等值条件：= ANY(数组) 规划器不当常量，ORDER BY 用不上 (station_id, started_at, id) 索引（Fable 审查 2）
     args: dict = {"sid": ids[0]} if len(ids) == 1 else {"ids": ids}
     conds = ["a.station_id = %(sid)s" if len(ids) == 1 else "a.station_id = ANY(%(ids)s)",
-             {"active": "a.ended_at IS NULL", "history": "a.ended_at IS NOT NULL", "unacked": "a.acked_at IS NULL"}.get(status),
+             # 当前 = 待处理（状态类未恢复 + 事件类未确认未关闭，99zi）；历史 = 其余；两页签不重叠
+             {"active": pending_sql("a"), "history": f"NOT {pending_sql('a')}", "unacked": "a.acked_at IS NULL"}.get(status),
              listing.multi_condition("a.severity", sevs, args, "sev"),
              listing.search_condition(["a.title", "a.subject"], qq, args)]
     if t_since is not None:

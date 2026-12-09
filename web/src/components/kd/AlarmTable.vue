@@ -10,6 +10,7 @@ import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMe
 import { cst, fmtDur } from '../../monitor.js'
 import { duration } from '../../format.js'
 import { features } from './tableFeatures.js'
+import { isEventAlarm } from '@/lib/alarmKinds.js'
 import ListPager from '../list/ListPager.vue'
 
 const props = defineProps({
@@ -40,6 +41,8 @@ const sevSel = ref(new Set())
 const stSel = ref(new Set())
 // 仍在发生的告警即使已确认也算「进行中」（确认接口不改 active），与顶栏活动告警计数一致
 const statusOf = (a) => (a.active ? 'active' : a.acked ? 'acked' : 'unacked')
+// 一次性事件（gateway_new_ip 等）没有「恢复」：未确认就写「未确认」
+const statusText = (a, st) => (st === 'unacked' && isEventAlarm(a) ? '未确认' : STATUS[st])
 const toggle = (r, k) => { const s = new Set(r.value); s.has(k) ? s.delete(k) : s.add(k); r.value = s }
 const filtered = computed(() => {
   if (props.server) return props.alarms
@@ -56,13 +59,14 @@ const search = computed({ get: () => (props.server ? props.server.filters.q : q.
 const dirty = computed(() => !props.server && (q.value || sevSel.value.size || stSel.value.size))
 const reset = () => { q.value = ''; sevSel.value = new Set(); stSel.value = new Set() }
 const durMs = (a) => {
+  if (isEventAlarm(a)) return -1   // 事件没有持续时长
   if (a.duration_s != null) return a.duration_s * 1000
   const t0 = Date.parse(a.time)
   if (a.active) return (props.now || Date.now()) - t0
   return a.ended_at ? Date.parse(a.ended_at) - t0 : -1
 }
 // 告警页列表带 duration_s：不足 1 min 时 duration() 显示「0 min」，改用 fmtDur（秒级）
-const dur = (a) => { if (a.duration_s != null) return fmtDur(a.duration_s); const ms = durMs(a); return ms < 0 ? '—' : duration(ms) }
+const dur = (a) => { if (isEventAlarm(a)) return '—'; if (a.duration_s != null) return fmtDur(a.duration_s); const ms = durMs(a); return ms < 0 ? '—' : duration(ms) }
 const SEV_RANK = { critical: 3, warning: 2, info: 1 }
 const devName = (a) => (a.subject && props.names[a.subject]) || a.subject || '—'
 // 可排序表头：点一下切换升 / 降序
@@ -91,7 +95,7 @@ const columns = [
       return checkbox(rs.length > 0 && n === rs.length ? true : n ? 'mixed' : false, '全选本页未确认', !rs.length, () => { const on = n < rs.length; rs.forEach((r) => r.toggleSelected(on)) }) },
     cell: ({ row }) => checkbox(row.getIsSelected(), '选择', !row.getCanSelect(), () => row.toggleSelected(!row.getIsSelected())) },
   { id: 'time', header: props.server ? srvHead('时间', 'time') : sortHead('时间'), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => Date.parse(a.time), cell: ({ row }) => { const a = row.original, t = cst(Date.parse(a.time))
-    return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at ? h('span', { class: 'block text-xs text-muted-foreground max-[600px]:ml-1 max-[600px]:inline' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
+    return h('span', { class: 'tabular-nums' }, [t.slice(5, 16), props.clickable && a.ended_at && !isEventAlarm(a) ? h('span', { class: 'block text-xs text-muted-foreground max-[600px]:ml-1 max-[600px]:inline' }, `– ${cst(Date.parse(a.ended_at)).slice(cst(Date.parse(a.ended_at)).slice(0, 10) === t.slice(0, 10) ? 11 : 5, 16)}`) : null]) } },
   { id: 'sev', header: props.server ? srvHead('级别', 'sev') : sortHead('级别'), enableSorting: !props.server, sortFn: 'basic', sortDescFirst: true, accessorFn: (a) => SEV_RANK[a.severity] || 0, cell: ({ row }) => { const s = SEV[row.original.severity] || SEV.info; return h('span', { class: 'inline-flex items-center gap-1.5' }, [h(s.icon, { class: `size-3.5 ${s.cls}` }), s.t]) } },
   { id: 'title', header: '告警', enableSorting: false, accessorFn: (a) => a.title, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', { class: 'font-medium' }, row.original.title), h('div', { class: 'text-xs text-muted-foreground' }, row.original.desc)]) },
   { id: 'dev', header: '设备 / 测点', enableSorting: false, cell: ({ row }) => h('div', { class: 'min-w-0 whitespace-normal' }, [h('div', devName(row.original)), row.original.rule ? h('div', { class: 'font-mono text-[11.5px] text-muted-foreground' }, row.original.rule) : null]) },
@@ -100,7 +104,7 @@ const columns = [
   { id: 'status', header: '状态', enableSorting: false, cell: ({ row }) => {
     const st = statusOf(row.original)
     if (st === 'acked') return h('span', { class: 'inline-flex h-[22px] items-center gap-1 rounded-sm border border-success/25 bg-success/12 px-2 text-xs font-medium text-success-ink' }, [h(Check, { class: 'size-3' }), STATUS.acked])
-    return h('span', { class: `inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium ${st === 'active' ? 'border-destructive/30 text-destructive' : ''}` }, [h('span', { class: `size-1.5 rounded-full ${st === 'active' ? 'bg-destructive' : 'bg-muted-foreground'}` }), STATUS[st]])
+    return h('span', { class: `inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium ${st === 'active' ? 'border-destructive/30 text-destructive' : ''}` }, [h('span', { class: `size-1.5 rounded-full ${st === 'active' ? 'bg-destructive' : 'bg-muted-foreground'}` }), statusText(row.original, st)])
   } },
   { id: 'act', header: '', enableSorting: false, cell: ({ row }) => (row.original.acked || row.original.can_ack === false ? null : h(Button, { variant: 'outline', size: 'xs', onClick: stop(() => emit('ack', row.original)) }, () => '确认')) },
 ].filter((c) => !props.hide.includes(c.id))

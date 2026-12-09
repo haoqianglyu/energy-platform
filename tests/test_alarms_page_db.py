@@ -122,6 +122,31 @@ class AlarmPageDbTest(unittest.TestCase):
         a, b = self.get(status="all", limit=20, offset=0), self.get(status="all", limit=20, offset=20)
         self.assertFalse({x["id"] for x in a["items"]} & {x["id"] for x in b["items"]})
 
+    def test_event_pending_until_acked(self):
+        """99zi：一次性事件（gateway_new_ip，ended_at = started_at）未确认、未关闭时仍在「当前」和看板今日告警里，
+        确认后进「历史」；计数 active 只数未恢复的。"""
+        ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at, acked_at, module) "
+               "SELECT tenant_id, id, 'gateway_new_ip', %s, 'warning', 'zz-evt', now() - interval '3 days', "
+               "now() - interval '3 days', {}, 'platform' FROM station WHERE id = %s RETURNING id")
+        try:
+            todo = str(self.su.execute(ins.format("NULL"), ("zz-evt-1", self.sid)).fetchone()[0])
+            done = str(self.su.execute(ins.format("now()"), ("zz-evt-2", self.sid)).fetchone()[0])
+            ids = lambda st: {a["id"] for a in self.call({"station_id": str(self.sid), "q": "zz-evt", "status": st}).json()["items"]}   # noqa: E731
+            self.assertEqual(ids("active"), {todo})
+            self.assertEqual(ids("history"), {done})
+            self.assertEqual(ids("unacked"), {todo})
+            r = self.call({"station_id": str(self.sid), "q": "zz-evt"}).json()
+            self.assertEqual(r["counts"]["active"], self.su.execute(
+                "SELECT count(*) FROM alarm WHERE station_id = %s AND ended_at IS NULL", (self.sid,)).fetchone()[0])
+            tz = datetime.now(timezone(timedelta(hours=8)))
+            dash = self.api._diag_and_alarms(self.sid, tz.replace(hour=0, minute=0, second=0, microsecond=0))
+            got = {a["id"]: a for a in dash["alarms"]}
+            self.assertIn(todo, got)          # 三天前的事件，未确认 → 仍在看板今日告警里
+            self.assertNotIn(done, got)
+            self.assertFalse(got[todo]["active"])
+        finally:
+            self.su.execute("DELETE FROM alarm WHERE title = 'zz-evt'")
+
     def test_explain_uses_index(self):
         self.su.execute("ANALYZE alarm")
         with self.su.transaction():
