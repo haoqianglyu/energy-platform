@@ -1,6 +1,8 @@
 <script setup>
 // 报备单。平台管理员 = 审核（通过 / 驳回，看得到查重命中的是哪个项目并能跳过去）；
 // 代理商管理员 = 我的报备（看状态和审核意见、撤回在审的；查重只有「与已有项目疑似重复」，不说是谁）。客户侧路由守卫已挡掉。
+// 通过时要不要填许可日期看后端开关 PROJECT_STAGE_FLOW（me.features.project_stage_flow，P1-08）：开 = 审核通过即「跟进」、不建许可，
+// 对话框里没有许可日期（挪到项目详情「标记已签合同」）；关 = 旧流程，照旧必须填许可起止日期。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted, onUnmounted, watchEffect, watch } from 'vue'
 import { useServerList } from '@/lib/useServerList.js'
@@ -26,6 +28,8 @@ import { cityLabel } from '../regions.js'
 import { refreshPending } from '../pending.js'
 import { crumb } from '../crumb.js'
 import { APP_STATUS, appDot, approvedText } from '../projects.js'
+import { stageFlow } from '../stage.js'
+import { DIALOG_TOUCH } from '../devcfg.js'
 
 const router = useRouter(), route = useRoute()
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
@@ -65,13 +69,14 @@ const crossText = computed(() => {
   return `项目在${cityLabel(a.city_code)}，${platform.value ? `不在${a.agent.name}负责的${rc?.length ? rc.map(cityLabel).join('、') : '区域'}内` : '不在你负责的区域内'}。只提示，不拦。`
 })
 const licStart = ref(''), licEnd = ref('')
-const licOk = computed(() => !!licStart.value && !!licEnd.value && licEnd.value >= licStart.value)
+const flow = computed(() => stageFlow(me.value))
+const licOk = computed(() => flow.value || (!!licStart.value && !!licEnd.value && licEnd.value >= licStart.value))
 function ask(kind) { act.value = kind; comment.value = ''; actErr.value = ''; licStart.value = todayYmd(); licEnd.value = plusYear(licStart.value) }
 watch(licStart, (s, old) => { if (s && old && licEnd.value === plusYear(old)) licEnd.value = plusYear(s) })   // 改起始日时，没手动改过的到期日跟着顺延
 async function run(confirm) {
   const a = cur.value; busy.value = true; actErr.value = ''
   try {
-    const r = act.value === 'approve' ? await api.approveApplication(a.id, comment.value.trim() || null, licStart.value, licEnd.value)
+    const r = act.value === 'approve' ? (flow.value ? await api.approveApplication(a.id, comment.value.trim() || null) : await api.approveApplication(a.id, comment.value.trim() || null, licStart.value, licEnd.value))
       : act.value === 'reject' ? await api.rejectApplication(a.id, comment.value.trim(), confirm) : await api.withdrawApplication(a.id)
     toast.success({ approve: approvedText(r), reject: '已驳回，代理商会看到你的意见', withdraw: '已撤回' }[act.value])
     cur.value = r; act.value = null; refreshPending(); load()
@@ -88,7 +93,7 @@ import { todayYmd, plusYear } from '../../license.js'
     <div class="flex flex-wrap items-end justify-between gap-3">
       <div>
         <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ platform ? '报备审核' : '我的报备' }}</h1>
-        <p class="mt-1 text-sm text-muted-foreground">{{ platform ? '核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成。' : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
+        <p class="mt-1 text-sm text-muted-foreground">{{ platform ? `核对跨区和疑似重复后通过或驳回。通过后系统建客户和项目，站码自动生成${flow ? '；项目先进入「跟进」，签合同后再开通许可' : ''}。` : '审核结果和平台意见在这里。还在审的可以撤回。' }}</p>
       </div>
       <Button v-if="rw" data-testid="project-apply" @click="drawer = true"><Plus />报备项目</Button>
     </div>
@@ -176,25 +181,25 @@ import { todayYmd, plusYear } from '../../license.js'
         </SheetFooter>
         <!-- 放在 SheetContent 里：嵌套挂载，确认框才会叠在抽屉遮罩之上 -->
         <Dialog :open="act === 'approve' || act === 'withdraw'" @update:open="(o) => !o && (act = null)">
-          <DialogContent class="sm:max-w-md" data-testid="app-act-dialog">
+          <DialogContent :class="['max-h-[92vh] overflow-y-auto sm:max-w-md', DIALOG_TOUCH]" data-testid="app-act-dialog">
             <DialogHeader>
               <DialogTitle>{{ act === 'approve' ? `通过「${cur?.project_name}」？` : `撤回「${cur?.project_name}」？` }}</DialogTitle>
-              <DialogDescription>{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
+              <DialogDescription data-testid="approve-desc">{{ act === 'approve' ? `将为${cur?.customer_name}建客户（同信用代码则复用）和项目，挂在${cur?.agent.name}名下。${flow ? '项目进入「跟进」阶段，暂不开通年费许可；签合同后在项目详情「标记已签合同」时填许可日期。' : ''}` : '撤回后这张单子不再审核；要接着做，重新报备一张。' }}</DialogDescription>
             </DialogHeader>
             <template v-if="act === 'approve'">
-              <fieldset class="grid grid-cols-2 gap-3 rounded-lg border p-3" data-testid="approve-license">
+              <fieldset v-if="!flow" class="grid grid-cols-1 gap-3 rounded-lg border p-3 sm:grid-cols-2" data-testid="approve-license">
                 <legend class="px-1 text-sm font-medium">年费许可</legend>
-                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">起始日</span><DatePicker v-model="licStart" data-testid="lic-start" /></label>
-                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">到期日</span><DatePicker v-model="licEnd" :min="licStart" :invalid="!licOk" data-testid="lic-end" /></label>
-                <p class="col-span-2 text-xs" :class="licOk ? 'text-muted-foreground' : 'text-destructive'">{{ licOk ? `共 ${Math.round((new Date(licEnd) - new Date(licStart)) / 864e5) + 1} 天。到期前 30 天、7 天在站内提醒，过期后 15 天宽限期。` : '到期日不能早于起始日' }}</p>
+                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">起始日</span><DatePicker v-model="licStart" class="max-md:h-10" data-testid="lic-start" /></label>
+                <label class="flex flex-col gap-1.5 text-sm"><span class="text-muted-foreground">到期日</span><DatePicker v-model="licEnd" :min="licStart" :invalid="!licOk" class="max-md:h-10" data-testid="lic-end" /></label>
+                <p class="text-xs sm:col-span-2" :class="licOk ? 'text-muted-foreground' : 'text-destructive'">{{ licOk ? `共 ${Math.round((new Date(licEnd) - new Date(licStart)) / 864e5) + 1} 天。到期前 30 天、7 天在站内提醒，过期后 15 天宽限期。` : '到期日不能早于起始日' }}</p>
               </fieldset>
               <label for="approve-comment" class="text-sm">意见（选填）</label>
-              <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
+              <textarea id="approve-comment" v-model="comment" rows="2" maxlength="500" class="w-full rounded-md border border-input bg-transparent px-3 py-2 text-base outline-none md:text-sm focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" />
             </template>
             <p v-if="actErr" class="text-sm text-destructive">{{ actErr }}</p>
             <DialogFooter>
-              <Button variant="outline" data-testid="act-cancel" @click="act = null">取消</Button>
-              <Button :disabled="busy || (act === 'approve' && !licOk)" data-testid="act-ok" @click="run()">{{ busy ? '处理中…' : act === 'approve' ? '通过并建项目' : '撤回' }}</Button>
+              <Button variant="outline" class="max-md:h-10" data-testid="act-cancel" @click="act = null">取消</Button>
+              <Button class="max-md:h-10" :disabled="busy || (act === 'approve' && !licOk)" data-testid="act-ok" @click="run()">{{ busy ? '处理中…' : act === 'approve' ? (flow ? '通过，进入跟进' : '通过并建项目') : '撤回' }}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

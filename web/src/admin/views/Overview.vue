@@ -1,5 +1,7 @@
 <script setup>
 // 运营概览：平台管理员 / 代理商管理员的落地页（能力 overview）。一行待办 + 四块：告警 30 天、网关在线率 7 天、年费、项目状态。
+// P1-08：跟进超过提醒天数的项目在这里标出来（只显示，不自动处理）。概览接口没有阶段字段，前端另取 /api/admin/projects?stage=lead
+// （按页取全，带 facets=license_state 顺便得到「未开通」数），超期只认后端的 lead_overdue（天数是后端配置）。
 // ECharts 只在这一页按需加载（tree-shake 后的 core + Bar/Line），不进管理平台首屏。颜色读 CSS 变量，换主题重绘。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
@@ -10,14 +12,30 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
 import { STATUS } from '../projects.js'
+import { leadText } from '../stage.js'
 import { theme } from '../../theme.js'
 
 const router = useRouter()
 const data = ref(null), loadErr = ref(''), busy = ref(false)
 async function load() {
   busy.value = true
-  try { data.value = await api.overview(); loadErr.value = '' } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } finally { busy.value = false }
+  try { [data.value] = await Promise.all([api.overview(), loadLeads()]); loadErr.value = '' } catch (e) { loadErr.value = `加载失败（${errText(e)}）` } finally { busy.value = false }
 }
+// 跟进中的项目：拿不到不影响概览其余部分（不报错，整块不出）
+const leads = ref(null)
+async function loadLeads() {
+  try {
+    const items = []; let facets = null
+    for (let page = 1; page <= 50; page++) {
+      const r = await api.projects({ stage: 'lead', page, page_size: 100, ...(page === 1 ? { facets: 'license_state' } : {}) })
+      if (page === 1) facets = r.facets
+      items.push(...r.items)
+      if (r.items.length < 100 || items.length >= (r.total ?? Infinity)) break
+    }
+    leads.value = { total: items.length, overdue: items.filter((p) => p.lead_overdue).sort((a, b) => (b.lead_days ?? 0) - (a.lead_days ?? 0)), notActivated: facets?.license_state?.not_activated || 0 }
+  } catch { leads.value = null }
+}
+const LEAD_SHOW = 8
 
 // 看板告警页：status=all + since=30 对上「近 30 天」；station 由看板 store.js 处理（有权限才切站）
 const alarmsUrl = (q) => dashboardUrl('/alarms?' + new URLSearchParams(q))
@@ -27,6 +45,7 @@ const SUMMARY = computed(() => s.value ? [
   { k: 'gw', n: s.value.gateways_offline, t: '台网关离线', to: '/gateways?status=offline' },
   { k: 'lic', n: s.value.licenses_expiring_30d, t: '个项目年费 30 天内到期', to: '/projects?license_state=expiring' },
   { k: 'alarm', n: s.value.alarms_critical_active, t: '条严重告警未恢复', href: alarmsUrl({ status: 'active', severity: 'critical', scope: 'all' }) },
+  ...(leads.value?.total ? [{ k: 'lead', n: leads.value.overdue.length, t: '个项目跟进超期', to: '/projects?stage=lead' }] : []),
 ] : [])
 
 const top = computed(() => data.value?.alarms.top || [])
@@ -125,7 +144,7 @@ const reload = async () => { await load() }
         <span v-if="i" class="mx-2 text-muted-foreground" aria-hidden="true">·</span>
         <component :is="it.href ? 'a' : 'router-link'" v-bind="it.href ? { href: it.href, target: '_blank', rel: 'noopener' } : { to: it.to }"
           class="rounded-sm underline-offset-4 hover:underline focus-visible:outline-2" :class="it.n ? 'text-foreground' : 'text-muted-foreground'" :data-testid="`ov-sum-${it.k}`">
-          <span class="font-semibold tabular-nums" :class="it.n && it.k === 'alarm' && 'text-destructive'">{{ it.n }}</span> {{ it.t }}</component>
+          <span class="font-semibold tabular-nums" :class="it.n && (it.k === 'alarm' ? 'text-destructive' : it.k === 'lead' && 'text-[var(--ui-warning-ink)]')">{{ it.n }}</span> {{ it.t }}</component>
       </template>
     </div>
 
@@ -176,6 +195,8 @@ const reload = async () => { await load() }
             <div class="text-xs text-muted-foreground">{{ t }}</div>
           </router-link>
         </div>
+        <router-link v-if="leads?.notActivated" to="/projects?license_state=not_activated" class="mt-2 block text-xs text-muted-foreground hover:text-foreground" data-testid="ov-lic-not-activated">
+          另有 <span class="tabular-nums text-foreground">{{ leads.notActivated }}</span> 个项目未开通（跟进中，签合同后开通）</router-link>
         <h3 class="mt-4 mb-1 text-sm text-muted-foreground">最近到期</h3>
         <ul class="divide-y text-sm" data-testid="ov-soonest">
           <li v-for="x in lic?.soonest || []" :key="x.station_id">
@@ -189,9 +210,26 @@ const reload = async () => { await load() }
       </section>
     </div>
 
+    <!-- 跟进中的项目（P1-08）：超过提醒天数的标出来；没有跟进中的项目整块不出 -->
+    <section v-if="leads?.total" class="rounded-lg border p-5" data-testid="ov-leads">
+      <div class="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="text-base font-semibold">跟进中的项目</h2>
+        <router-link to="/projects?stage=lead" class="text-sm tabular-nums text-muted-foreground hover:text-foreground" data-testid="ov-leads-link">共 {{ leads.total }} 个<template v-if="leads.overdue.length">，<span class="text-[var(--ui-warning-ink)]">{{ leads.overdue.length }} 个超过提醒天数</span></template></router-link>
+      </div>
+      <ul v-if="leads.overdue.length" class="divide-y text-sm" data-testid="ov-leads-overdue">
+        <li v-for="x in leads.overdue.slice(0, LEAD_SHOW)" :key="x.id">
+          <router-link :to="`/projects/${x.id}`" class="flex min-h-10 items-center justify-between gap-2 px-1 py-1.5 hover:bg-muted" :data-testid="`ov-lead-${x.code}`">
+            <span class="truncate">{{ x.name }}</span><span class="shrink-0 tabular-nums text-[var(--ui-warning-ink)]">{{ leadText(x) }}</span>
+          </router-link>
+        </li>
+      </ul>
+      <p v-else class="text-sm text-muted-foreground">没有超过提醒天数的项目。</p>
+      <p class="mt-2 text-xs text-muted-foreground">跟进超过提醒天数只在这里标出，不会自动释放或停用。</p>
+    </section>
+
     <!-- 4 项目状态：一条分段条 + 图例 -->
     <section class="rounded-lg border p-5" data-testid="ov-projects">
-      <div class="mb-3 flex items-baseline justify-between"><h2 class="text-base font-semibold">项目状态</h2><router-link to="/projects" class="text-sm tabular-nums text-muted-foreground hover:text-foreground">共 {{ projTotal }} 个</router-link></div>
+      <div class="mb-3 flex items-baseline justify-between"><h2 class="text-base font-semibold">项目运行状态</h2><router-link to="/projects" class="text-sm tabular-nums text-muted-foreground hover:text-foreground">共 {{ projTotal }} 个</router-link></div>
       <div class="flex h-3 gap-0.5" role="img" :aria-label="proj.map((x) => `${STATUS[x.status]} ${x.count}`).join('，')">
         <router-link v-for="(x, i) in proj" :key="x.status" :to="`/projects?status=${x.status}`" :title="`${STATUS[x.status]} ${x.count}`"
           class="h-full hover:opacity-80" :class="[i === 0 && 'rounded-l', i === proj.length - 1 && 'rounded-r']" :style="{ flexGrow: x.count, background: PROJ_COLOR[x.status] }" :data-testid="`ov-proj-${x.status}`" />

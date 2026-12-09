@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-08：项目阶段前端（接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P1-07 的字段和接口。前端调用方（已同步）：项目列表加「阶段」列和 `stage` 筛选 / facets，原「状态」列改名「运行状态」，跟进阶段显示 `lead_days`、按 `lead_overdue` 标超期；项目详情头部阶段条调 `POST /api/admin/projects/{id}/sign`、`/deliver`（按钮只给平台管理员，`deliver` 响应的 `warning` 原话提示、不拦）；审核「通过」按 `GET /api/admin/me` 的 `features.project_stage_flow` 决定带不带许可日期（缺这个字段按关）；登记网关的项目下拉改为 `GET /api/admin/projects?view=brief&stage=signed,delivered`；运营概览另取 `GET /api/admin/projects?stage=lead&facets=license_state` 标跟进超期和未开通数（概览接口本身没有阶段字段）。
+- 许可状态 `not_activated` 的界面文案定为「未开通」，剩余天数一栏「签合同后开通」，中性配色，看板不出欠费横幅。
+
 ## 2026-12-09 · P1-07：项目阶段（跟进 → 已签合同 → 已交付）、许可状态「未开通」
 
 - 迁移 `99zj-project-stage.sql`：`station` 加 `stage`（`lead` / `signed` / `delivered`，非空，缺省 `delivered`）、`contract_no`、`signed_on`、`delivered_on`、`stage_since`；现有的站全部是 `delivered`。库函数 `approve_project_lead`、`sign_project`、`mark_project_delivered`。

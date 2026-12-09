@@ -51,8 +51,11 @@ class ProjectStageDbTest(unittest.TestCase):
         cls.agent = cls.su.execute("SELECT agent_id FROM user_scopes WHERE role = 'agent_admin' AND user_id = "
                                    "(SELECT id FROM users WHERE login = 'agent_demo')").fetchone()[0]
 
-    @staticmethod
-    def _configure(conn):
+    pool_pids: set[int] = set()   # 测试连接池（接口请求用的连接）的后端 pid：并发用例只认这几条连接在等锁
+
+    @classmethod
+    def _configure(cls, conn):
+        cls.pool_pids.add(conn.info.backend_pid)
         conn.execute("SET ROLE newco_api")
         # 并发用例的请求要有界：等锁最多 15 秒、单条语句最多 30 秒，测试失败时也不会在后台一直挂着
         conn.execute("SET lock_timeout = '15s'")
@@ -473,14 +476,19 @@ class ProjectStageDbTest(unittest.TestCase):
                     t.start()
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
-                    # 在等锁、且被持锁连接或另一个请求挡住（第二个到的排在第一个后面）
-                    pids = [x[0] for x in self.su.execute(
-                        "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' "
-                        "AND pid NOT IN (pg_backend_pid(), %s) AND cardinality(pg_blocking_pids(pid)) > 0", (hpid,)).fetchall()]
+                    # 只看测试连接池里的连接（两个请求用的就是这两条）：在等锁，且挡住它的只有持锁连接或另一个请求
+                    # （第二个到的排在第一个后面）。别的会话（同库里并行的其他测试、autovacuum）不会被算进来
+                    pool = sorted(self.pool_pids)
+                    rows = self.su.execute(
+                        "SELECT pid, pg_blocking_pids(pid) FROM pg_stat_activity WHERE pid = ANY(%s::int[]) AND wait_event_type = 'Lock' "
+                        "AND cardinality(pg_blocking_pids(pid)) > 0 AND pg_blocking_pids(pid) <@ %s::int[]",
+                        (pool, [hpid, *pool])).fetchall()
+                    pids = [x[0] for x in rows]
                     if len(pids) >= 2:
                         break
                     time.sleep(0.05)
                 self.assertEqual(len(pids), 2, "两个请求应该都在等锁")
+                self.assertTrue(any(hpid in x[1] for x in rows), "至少一个请求直接被持锁连接挡住")
                 self.assertEqual(res, [])                                 # 锁没放，谁也没返回
                 if while_locked:
                     while_locked()
@@ -507,7 +515,7 @@ class ProjectStageDbTest(unittest.TestCase):
         res = self.race("SELECT 1 FROM project_application WHERE id = %s FOR UPDATE", (app_id,),
                         f"/api/admin/applications/{app_id}/approve", {"comment": "ok"}, env={"PROJECT_STAGE_FLOW": "1"}, while_locked=pending)
         self.assertEqual([x[0] for x in res], [200, 409])
-        self.assertEqual(res[1][1]["code"], "state_changed")
+        self.assertEqual((res[1][1]["code"], res[1][1]["detail"]), ("state_changed", "报备单已审核或已撤回"))
         sids = [x[0] for x in self.su.execute("SELECT id FROM station WHERE name = 'zz-p107 并发审核站'").fetchall()]
         self.assertEqual(len(sids), 1)                                    # 只建了一个站
         self.assertEqual(res[0][1]["station_id"], sids[0])

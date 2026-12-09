@@ -79,6 +79,8 @@ export const api = {
   projects: (params = {}) => req('GET', `/admin/projects?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}；下拉用 view=brief
   project: (id) => req('GET', `/admin/projects/${id}`),
   changeProjectAgent: (id, agentId, confirm) => req('POST', `/admin/projects/${id}/agent`, { agent_id: agentId, confirm }),
+  signProject: (id, b) => req('POST', `/admin/projects/${id}/sign`, b),         // 标记已签合同（P1-07）：{contract_no, signed_on, license_starts_on, license_ends_on, confirm: 站码}
+  deliverProject: (id, b) => req('POST', `/admin/projects/${id}/deliver`, b),   // 标记已交付：{delivered_on, confirm: 站码}；没网关在线响应带 warning，不拦
   audit: (params, opts) => req('GET', `/admin/audit?${qs(params)}`, undefined, opts?.signal),
   assetEvents: (id, params) => req('GET', `/admin/assets/${id}/events?${qs(params)}`),
   // 设备库（/api/admin/assets*，二期第 3 / 4 段）

@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+// 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
@@ -20,6 +21,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
 import LicenseCard from '../components/LicenseCard.vue'
+import StageBar from '../components/StageBar.vue'
 import DeviceConfigTab from '../components/DeviceConfigTab.vue'
 import { canSeeDevcfg } from '../devcfg.js'
 import { refreshPending } from '../pending.js'
@@ -69,7 +71,7 @@ const info = computed(() => {
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ p.name }}</h1>
-            <Badge variant="outline" class="gap-1.5" data-testid="project-status"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge>
+            <Badge variant="outline" class="gap-1.5" data-testid="project-status" title="运行状态"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge>
             <Badge v-if="!can('projects', 'rw') || !inner" variant="outline" class="gap-1 text-muted-foreground"><Eye class="size-3" />只读</Badge>
           </div>
           <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -80,6 +82,7 @@ const info = computed(() => {
           </div>
         </div>
       </div>
+      <StageBar v-if="p.stage" :project="p" @changed="load(); refreshPending()" />
 
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
@@ -112,7 +115,7 @@ const info = computed(() => {
           <ConfirmDanger v-model:open="retAsk" :title="`把原始数据保留改为 ${retDays} 天？`" :description="`客户「${p.tenant.name}」名下全部项目一起改，会记一条操作日志。`"
             :expect="p.code" expect-label="站码" confirm-text="确认修改" :busy="retBusy" :error="retErr" @confirm="retSave" />
           <div class="flex flex-col gap-4">
-          <LicenseCard v-if="can('licenses')" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
+          <LicenseCard v-if="can('licenses')" :key="p.stage" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
           <div v-if="p.application" class="flex flex-col gap-2 rounded-lg border p-5 text-sm" data-testid="project-application">
             <div class="font-medium">报备单 #{{ p.application.id }}</div>
             <p class="text-muted-foreground">{{ p.application.submitted_by_login }} 于 {{ day(p.application.created_at) }} 提交，{{ day(p.application.reviewed_at) }} 通过。</p>

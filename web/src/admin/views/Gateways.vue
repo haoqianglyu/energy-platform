@@ -132,6 +132,6 @@ const time = (t) => new Date(t).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Sh
     </div>
     <ListPager :list="list" />
     <GatewayPanel :gateway="cur" :now="now" :narrow="narrow" @close="closeRow" @step="step" @changed="load" />
-    <RegisterGatewayDialog v-model:open="regOpen" :stations="stations" :config-push="!!meta?.config_push" @created="onCreated" />
+    <RegisterGatewayDialog v-model:open="regOpen" :config-push="!!meta?.config_push" @created="onCreated" />
   </div>
 </template>
