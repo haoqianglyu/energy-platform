@@ -192,7 +192,9 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
+      # 单独设上限：有用例收不了尾（没清的定时器）时 node --test 不会自己退出，几分钟内报错，不白等到整个任务超时
       - run: npm test
+        timeout-minutes: 5
       - run: npm run build
 
   web-mobile:
