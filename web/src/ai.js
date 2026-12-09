@@ -236,10 +236,7 @@ export function groupTimeline(items, gapMin = 20) {
       }
       if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _t1: t1, _ends: new Map(), _down: new Map() })
       g.events.push(it.event)
-      // 每个对象记它自己的恢复时刻（后端把同一分钟几台设备并成的一行，ends 里给各自的；没有就用整行的）
-      const own = (o) => { const e = it.ends && typeof it.ends === 'object' && o in it.ends ? it.ends[o] : undefined
-        return e === undefined ? t1 : e === null ? Infinity : Number.isNaN(ms(e)) ? t1 : ms(e) }
-      for (const o of objs) g._ends.set(o, Math.max(own(o), g._ends.get(o) ?? -Infinity))
+      for (const o of objs) g._ends.set(o, Math.max(t1, g._ends.get(o) ?? -Infinity))   // 每个对象记它自己的恢复时刻（后端一行只有一个对象）
       if (down) { const d = g._down.get(it.gateway); g._down.set(it.gateway, [Math.min(t0, d?.[0] ?? t0), Math.max(t1, d?.[1] ?? t1)]) }
       if (t1 > g._t1) g._t1 = t1
       if (levelOf(it) === 'c' || !g.level) g.level = levelOf(it)
@@ -266,11 +263,18 @@ export function groupTimeline(items, gapMin = 20) {
     const heads = []
     for (const e of g.events) {
       let h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
-      if (fresh) h = h.replace(/（进行中）$/, '')   // 新记录：还没恢复由这一行的 ongoing 表示，标题里不重复，同类才能数成 ×N
+      let w = 1
+      if (fresh) {
+        h = h.replace(/（进行中）$/, '')   // 新记录：还没恢复由这一行的 ongoing 表示，标题里不重复，同类才能数成 ×N
+        // 后端把同一对象同一分钟的几条写成「测点无数据 × 2（…、…）」：标题只取「测点无数据」，按 2 条数（旧记录照旧不动）
+        const n = /×\s*(\d+)\s*（/.exec(String(e))
+        if (n) { h = h.replace(/\s*×.*$/, '').trim(); w = +n[1] }
+      }
       const x = heads.find((y) => y.h === h)
-      if (x) x.n++; else heads.push({ h, n: 1 })
+      if (x) x.n += w; else heads.push({ h, n: w })
     }
     g.title = heads.map((x) => (x.n > 1 ? `${x.h} ×${x.n}` : x.h)).join(' · ')
+    if (fresh) g.alarms = heads.reduce((t, x) => t + x.n, 0)   // 新记录：这一件里的告警条数（一个条目可能是「× 2」）
   }
   return out
 }

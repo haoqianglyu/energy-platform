@@ -95,11 +95,9 @@ class TwoUnrelatedAlarmsTest(unittest.TestCase):
         rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
         self.assertEqual(rows, [
             {"time": "17:51", "event": "警告告警：meter-a1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:51:00+08:00",
-             "end_at": f"{D}17:52:00+08:00", "active": False, "objects": ["meter-a1"], "ends": {"meter-a1": f"{D}17:52:00+08:00"},
-             "gateway": "gw-a-01"},
+             "end_at": f"{D}17:52:00+08:00", "active": False, "objects": ["meter-a1"], "gateway": "gw-a-01"},
             {"time": "17:56", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": f"{D}17:56:00+08:00",
-             "end_at": f"{D}17:57:00+08:00", "active": False, "objects": ["ai-b1"], "ends": {"ai-b1": f"{D}17:57:00+08:00"},
-             "gateway": "gw-b-01"}])
+             "end_at": f"{D}17:57:00+08:00", "active": False, "objects": ["ai-b1"], "gateway": "gw-b-01"}])
         self.assertIn("- 17:51 警告告警：meter-a1 测点无数据，持续 60 秒\n- 17:56 警告告警：ai-b1 测点无数据，持续 60 秒",
                       out.payload["markdown"])
 
@@ -285,9 +283,9 @@ class AlarmObjectTest(unittest.TestCase):
             if a["rule"] == "gateway_offline":
                 a["started_at"], a["duration_s"] = "2026-12-04T11:13:00+08:00", 28
         rows = replay_timeline({**fx, "alarms": {**fx["alarms"], "items": items}})
-        self.assertEqual([(e["time"], e["event"]) for e in rows if e["kind"] == "alarm"][:2],
-                         [("11:13", "严重告警：网关 gw-replay-b1 离线，持续 28 秒"),
-                          ("11:13", "警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）")])
+        got = [(e["time"], e["event"]) for e in rows if e["kind"] == "alarm"][:3]
+        self.assertEqual(got[0], ("11:13", "严重告警：网关 gw-replay-b1 离线，持续 28 秒"))
+        self.assertEqual(sorted(got[1:]), [("11:13", "警告告警：meter-c1 测点无数据，持续 2 分钟"), ("11:13", "警告告警：pump-1 测点无数据，持续 14 分钟")])
 
     def test_same_minute_group_scope_by_kind(self):
         """钉：同一分钟、同一条规则时，分组范围分清「网关」和「对象」：没接网关的设备 gw-a-01（位号恰好和网关编号一样）
@@ -298,15 +296,26 @@ class AlarmObjectTest(unittest.TestCase):
         rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
         self.assertEqual([(e["objects"], e["gateway"]) for e in rows], [(["gw-a-01"], None), (["meter-a1"], "gw-a-01")])
 
-    def test_merged_row_keeps_each_objects_end(self):
-        """钉（Opus 第 1 轮建议 2）：同一分钟几台设备并成的一行，ends 里给每台各自的恢复时刻：12 月 4 日 meter-c1 11:15:52、
-        pump-1 11:27:48；整行的 end_at 是最晚的那个。把 ends 改成一律用整行的 → 红（前端用例同样钉了 meter-c1 再报的情形）。"""
+    def test_each_row_end_is_its_own_objects_end(self):
+        """钉（Opus 第 1 轮建议 2、第 2 轮建议 1）：一行只有一个对象，end_at 就是这个对象自己的恢复时刻。12 月 4 日 meter-c1 11:15:52、
+        pump-1 11:27:48（原来并成一行，meter-c1 被记成 11:27:48）。同一台设备两个测点同一分钟并成一行时：一条还在持续
+        （接口把进行中的排前面）、一条 17:52 恢复 → end_at 为空、active；两条 17:58、17:52 恢复（先后两种顺序）→ 取最晚的 17:58。
+        把「有一条没恢复就为空」去掉，或 max 改成 min → 红。"""
         fx = json.loads((FIXTURES / "patrol_replay_20261204.json").read_text(encoding="utf-8"))
-        row = next(e for e in replay_timeline(fx) if e["kind"] == "alarm" and "× 2" in e["event"])
-        self.assertEqual(row["ends"], {"meter-c1": "2026-12-04T11:15:52+08:00", "pump-1": "2026-12-04T11:27:48+08:00"})
-        self.assertEqual(row["end_at"], "2026-12-04T11:27:48+08:00")
-        active = next(e for e in replay_timeline(fx) if e["kind"] == "alarm" and e["active"])
-        self.assertEqual(active["ends"], {"c1": None})
+        ends = {e["objects"][0]: (e["end_at"], e["active"]) for e in replay_timeline(fx) if e["kind"] == "alarm"}
+        self.assertEqual(ends["meter-c1"], ("2026-12-04T11:15:52+08:00", False))
+        self.assertEqual(ends["pump-1"], ("2026-12-04T11:27:48+08:00", False))
+        self.assertEqual(ends["c1"], (None, True))
+
+        def row(*items):
+            out, _ = self.daily(OV, list(items))
+            return [(e["objects"], e["end_at"], e["active"]) for e in out.payload["timeline"] if e["kind"] == "alarm"]
+        self.assertEqual(row(alarm("传感器断线", "ai-b1:p1", "17:51:10", None, 600), alarm("传感器断线", "ai-b1:p2", "17:51:00", "17:52:00", 60)),
+                         [(["ai-b1"], None, True)])
+        self.assertEqual(row(alarm("传感器断线", "ai-b1:p1", "17:51:10", "17:58:00", 410), alarm("传感器断线", "ai-b1:p2", "17:51:00", "17:52:00", 60)),
+                         [(["ai-b1"], f"{D}17:58:00+08:00", False)])
+        self.assertEqual(row(alarm("传感器断线", "ai-b1:p1", "17:51:10", "17:52:00", 50), alarm("传感器断线", "ai-b1:p2", "17:51:00", "17:58:00", 420)),
+                         [(["ai-b1"], f"{D}17:58:00+08:00", False)])
 
     def test_one_alarm_one_id(self):
         """钉：一条告警一个编号。规则、对象、开始时刻都一样（正常不会有）时也不重：后面的加 ~。方括号换成下划线
@@ -319,18 +328,46 @@ class AlarmObjectTest(unittest.TestCase):
         paths = [f.path for f in facts_for(c, 1)]
         self.assertEqual(len(paths), len(set(paths)))
 
-    def test_same_minute_rows_split_by_gateway(self):
-        """钉：时间线上「同一分钟同一类告警并成一行」只并同一个网关下面的（或同一个对象）。同一分钟三条测点无数据，
-        两条在 gw-a-01 下、一条在 gw-b-01 下 → 两行。去掉分组键里的网关 → 并成一行「× 3」，红。"""
-        al = {"total": 3, "items": [alarm("测点无数据", "meter-a1", "17:53:05", "17:58:00", 295),
+    def test_same_minute_rows_split_by_object(self):
+        """钉：时间线上「同一分钟同一类告警并成一行」只并同一个对象的（同一台设备几个测点一起报）；不同设备哪怕在同一个网关下
+        也各占一行——哪几台算一件交给前端按各自的开始 / 恢复时刻判断（Codex 第 1 轮必须修 1）。
+        同一分钟三条测点无数据：两条在 gw-a-01 下的两台设备、一条在 gw-b-01 下 → 三行；ai-b1 两个测点 → 一行「× 2」。
+        把分组改回按网关 → meter-a1、meter-a2 并成一行，红。"""
+        al = {"total": 5, "items": [alarm("测点无数据", "meter-a1", "17:53:05", "17:58:00", 295),
                                     alarm("测点无数据", "meter-a2", "17:53:40", None, 500),
-                                    alarm("测点无数据", "ai-b1", "17:53:50", "17:54:50", 60)]}
+                                    alarm("测点无数据", "ai-b1", "17:53:50", "17:54:50", 60),
+                                    alarm("传感器断线", "ai-b1:p1", "18:10:05", "18:12:00", 115),
+                                    alarm("传感器断线", "ai-b1:p2", "18:10:20", "18:11:00", 40)]}
         m = ti.FakeModel(lambda msgs: {"summary": "正常。", "findings": []})
         out = runner(m, al).daily_report("st-lab-01", date(2026, 11, 13))
         rows = [e for e in out.payload["timeline"] if e["kind"] == "alarm"]
-        self.assertEqual([(e["event"], e["objects"], e["gateway"], e["end_at"], e["active"]) for e in rows], [
-            ("警告告警：测点无数据 × 2（meter-a1 测点无数据、meter-a2 测点无数据）", ["meter-a1", "meter-a2"], "gw-a-01", None, True),
-            ("警告告警：ai-b1 测点无数据，持续 60 秒", ["ai-b1"], "gw-b-01", f"{D}17:54:50+08:00", False)])
+        self.assertEqual([(e["time"], e["event"], e["objects"], e["gateway"], e["start_at"], e["end_at"], e["active"]) for e in rows], [
+            ("17:53", "警告告警：meter-a1 测点无数据，持续 4 分钟", ["meter-a1"], "gw-a-01", f"{D}17:53:05+08:00", f"{D}17:58:00+08:00", False),
+            ("17:53", "警告告警：meter-a2 测点无数据（进行中）", ["meter-a2"], "gw-a-01", f"{D}17:53:40+08:00", None, True),
+            ("17:53", "警告告警：ai-b1 测点无数据，持续 60 秒", ["ai-b1"], "gw-b-01", f"{D}17:53:50+08:00", f"{D}17:54:50+08:00", False),
+            ("18:10", "警告告警：传感器断线 × 2（ai-b1:p1 传感器断线、ai-b1:p2 传感器断线）", ["ai-b1"], "gw-b-01", f"{D}18:10:05+08:00",
+             f"{D}18:12:00+08:00", False)])
+
+    def test_gateway_recovery_between_two_devices(self):
+        """钉（Codex 第 1 轮必须修 1，前后端共用 tests/fixtures/timeline_gateway_recovery.json）：网关 11:13:00–11:13:20 离线，
+        它下面 a 11:13:10、b 11:13:30、c 11:13:40 开始，同一分钟同一规则。后端每台一行、各带自己的开始时刻（不再压成「× 3」
+        只留最早的 11:13:10），网关离线排第一；前端测试读同一份断言 a 并进网关那一件、b 和 c 各自一行。"""
+        fx = json.loads((FIXTURES / "timeline_gateway_recovery.json").read_text(encoding="utf-8"))
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"items": fx["items"]})
+        self.assertEqual(insight._timeline({"告警记录": c}, [], date.fromisoformat(fx["day"])), fx["timeline"])
+        self.assertEqual([(e["objects"], e["start_at"][11:19]) for e in fx["timeline"]],
+                         [(["网关/gw-x"], "11:13:00"), (["a"], "11:13:10"), (["b"], "11:13:30"), (["c"], "11:13:40")])
+
+    def test_non_alarm_rows_stay_after_alarms_in_same_minute(self):
+        """钉（Opus 第 2 轮细节 1）：同一分钟里，没有开始时刻的行（巡检首次发现、启停统计）照原来排在告警后面；告警之间按真实开始时刻。"""
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"items": [
+            {**alarm("测点无数据", "meter-a1", "18:00:30", "18:01:00", 30), "object_key": "meter-a1", "gateway": "gw-a-01"},
+            {**alarm("测点无数据", "ai-b1", "18:00:10", "18:01:00", 50), "object_key": "ai-b1", "gateway": "gw-b-01"}]})
+        tl = insight._timeline({"告警记录": c, "启停分析": Call("analyze_compressor_runs", {}, "启停分析", ok=True,
+                                                               result={"starts_by_hour": {"11-13 18:00": 5}})},
+                               [{"time": "18:00", "title": "测点无数据", "level": "提示", "key": "k", "status": "ok"}], date(2026, 11, 13))
+        self.assertEqual([(e["time"], e["kind"], e.get("start_at", "")[11:19]) for e in tl][:3],
+                         [("18:00", "alarm", "18:00:10"), ("18:00", "alarm", "18:00:30"), ("18:00", "stat", "")])
 
     def test_old_shape_without_subject_still_works(self):
         """钉：工具结果里没有 subject / end（旧结果、别的来源）不报错：对象写「未知」，时间线那一行没有对象键和网关，
@@ -380,6 +417,30 @@ class AlarmObjectTest(unittest.TestCase):
         self.assertEqual(out2.payload["checks"]["unverified_numbers"].get("summary"), [f"{20 - n} 条", f"{n} 条"])
         self.assertGreater(20 - n, 1)
         self.assertTrue(all(a["end"] and a["object"] == "meter-a1 A 区电表" for a in got["items"]))
+
+    def test_single_alarm_over_limit_keeps_zero_items_and_note(self):
+        """钉（Codex 第 1 轮必须修 2）：单条告警本身就超过上限（描述 7000 字）→ 一条也不留，只留完整的说明，结果是合法 JSON；
+        明细以外的部分（按类型汇总）本身也放不下 → 只留总条数和说明。原来至少留一条，再被 _clip_json 从中间截断 → 红。"""
+        n = 6000
+        s = insight._clip_json(insight._fit_alarms({"items": [{"object": "a", "desc": "甲" * 7000}]}, n), n)
+        got = json.loads(s)
+        self.assertEqual(got["items"], [])
+        self.assertEqual(got["items_note"], "篇幅有限，1 条明细一条也没有列出（没有它们的对象和起止时间）；"
+                                            "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")
+        # 前两条放得下、第三条超长：留两条
+        got = json.loads(insight._clip_json(insight._fit_alarms(
+            {"items": [{"object": "a", "desc": "短"}, {"object": "b", "desc": "短"}, {"object": "c", "desc": "甲" * 7000}]}, n), n))
+        self.assertEqual([a["object"] for a in got["items"]], ["a", "b"])
+        self.assertTrue(got["items_note"].startswith("篇幅有限，这里只列出前 2 条明细，另有 1 条没有列出"))
+        # 按类型汇总本身就超长
+        r = {"total": 3, "by_rule": {f"规则{i}": {"count": i, "total_duration_s": i} for i in range(400)},
+             "items": [{"object": "a", "desc": "短"}]}
+        s = insight._clip_json(insight._fit_alarms(r, n), n)
+        got = json.loads(s)
+        self.assertLessEqual(len(s), n)
+        self.assertEqual(set(got), {"total", "items", "items_note"})
+        self.assertEqual((got["total"], got["items"]), (3, []))
+        self.assertTrue(got["items_note"].endswith("；按类型的汇总也因篇幅没有列出，见事实表"))
 
     def test_long_alarm_list_note_never_clipped(self):
         """钉（Opus 第 1 轮建议 1）：去尾时连末尾的说明一起量长度——不管每条多长，结果都是完整、合法的 JSON，说明一字不少，
@@ -544,7 +605,11 @@ class Replay20261204Test(ReplayBase, unittest.TestCase):
         rec = self.fx["recorded"]
         self.assertTrue(rec["evidence_paths"] and all(p.startswith("by_rule.") for p in rec["evidence_paths"]))
         self.assertTrue(all(set(e) == {"time", "event", "kind"} for e in rec["timeline"]))
-        self.assertEqual([e["event"] for e in rec["timeline"]], [e["event"] for e in self.fx["expected"]["timeline"]])
+        # 当时的时间线把同一分钟的 pump-1、meter-c1 写成一条「测点无数据 × 2」；现在两台各占一行，其余几行文字一样
+        old = [e["event"] for e in rec["timeline"]]
+        self.assertIn("警告告警：测点无数据 × 2（pump-1 测点无数据、meter-c1 测点无数据）", old)
+        new = [e["event"] for e in self.fx["expected"]["timeline"]]
+        self.assertEqual([x for x in old if "× 2" not in x], [x for x in new if "pump-1" not in x and "meter-c1" not in x])
         _, m = self.run_daily()
         p = m.calls[0]["messages"][-1]["content"]
         stale = re.findall(r"^F\d+ C\d+ items\[测点无数据\|(.*?)\|.*\]\.duration_s = (\d+) s$", p, re.M)

@@ -82,7 +82,7 @@ const KIND = { stat: '统计', alarm: '告警' }
 const tlText = (e) => String(e || '').replace(/^(严重|警告|提示)告警：/, '$1 · ')
 const timeline = computed(() => groupTimeline(rep.value?.timeline).map((g) => ({
   ...g, cls: g.level, span: g.ongoing ? '进行中' : g.end !== g.time ? g.end : '',
-  title: g.events.length === 1 ? tlText(g.title) : `${g.title}（${g.events.length} 条告警）`,
+  title: g.events.length === 1 ? tlText(g.title) : `${g.title}（${g.alarms ?? g.events.length} 条告警）`,
   items: g.events.map(tlText),
 })))
 

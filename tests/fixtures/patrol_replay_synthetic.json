@@ -45,13 +45,13 @@
    ["网关离线|gw-a-01|2026-11-20T17:51:00", "网关 gw-a-01", "gw-a-01", "2026-11-20T17:51:00+08:00", "2026-11-20T18:06:10+08:00"]
   ],
   "timeline": [
-   {"time": "17:51", "event": "严重告警：网关 gw-a-01 离线，持续 15 分钟", "kind": "alarm", "start_at": "2026-11-20T17:51:00+08:00", "end_at": "2026-11-20T18:06:10+08:00", "active": false, "objects": ["网关/gw-a-01"], "ends": {"网关/gw-a-01": "2026-11-20T18:06:10+08:00"}, "gateway": "gw-a-01"},
-   {"time": "17:53", "event": "警告告警：meter-a1 测点无数据，持续 13 分钟", "kind": "alarm", "start_at": "2026-11-20T17:53:20+08:00", "end_at": "2026-11-20T18:07:00+08:00", "active": false, "objects": ["meter-a1"], "ends": {"meter-a1": "2026-11-20T18:07:00+08:00"}, "gateway": "gw-a-01"},
-   {"time": "17:56", "event": "警告告警：B 区出口压力 断线，持续 2 分钟", "kind": "alarm", "start_at": "2026-11-20T17:56:05+08:00", "end_at": "2026-11-20T17:58:30+08:00", "active": false, "objects": ["ai-b1"], "ends": {"ai-b1": "2026-11-20T17:58:30+08:00"}, "gateway": "gw-b-01"},
-   {"time": "18:34", "event": "严重告警：出口压力低于下限，持续 40 秒", "kind": "alarm", "start_at": "2026-11-20T18:34:00+08:00", "end_at": "2026-11-20T18:34:40+08:00", "active": false, "objects": ["全站/出口压力低"], "ends": {"全站/出口压力低": "2026-11-20T18:34:40+08:00"}, "gateway": null},
-   {"time": "19:10", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:10:00+08:00", "end_at": "2026-11-20T19:11:00+08:00", "active": false, "objects": ["ai-b1"], "ends": {"ai-b1": "2026-11-20T19:11:00+08:00"}, "gateway": "gw-b-01"},
-   {"time": "19:40", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:40:00+08:00", "end_at": "2026-11-20T19:41:00+08:00", "active": false, "objects": ["ai-b1"], "ends": {"ai-b1": "2026-11-20T19:41:00+08:00"}, "gateway": "gw-b-01"},
-   {"time": "21:00", "event": "警告告警：LoRa 离线：lora-b2（进行中）", "kind": "alarm", "start_at": "2026-11-20T21:00:00+08:00", "end_at": null, "active": true, "objects": ["lora-b2"], "ends": {"lora-b2": null}, "gateway": "gw-b-01"}
+   {"time": "17:51", "event": "严重告警：网关 gw-a-01 离线，持续 15 分钟", "kind": "alarm", "start_at": "2026-11-20T17:51:00+08:00", "end_at": "2026-11-20T18:06:10+08:00", "active": false, "objects": ["网关/gw-a-01"], "gateway": "gw-a-01"},
+   {"time": "17:53", "event": "警告告警：meter-a1 测点无数据，持续 13 分钟", "kind": "alarm", "start_at": "2026-11-20T17:53:20+08:00", "end_at": "2026-11-20T18:07:00+08:00", "active": false, "objects": ["meter-a1"], "gateway": "gw-a-01"},
+   {"time": "17:56", "event": "警告告警：B 区出口压力 断线，持续 2 分钟", "kind": "alarm", "start_at": "2026-11-20T17:56:05+08:00", "end_at": "2026-11-20T17:58:30+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "18:34", "event": "严重告警：出口压力低于下限，持续 40 秒", "kind": "alarm", "start_at": "2026-11-20T18:34:00+08:00", "end_at": "2026-11-20T18:34:40+08:00", "active": false, "objects": ["全站/出口压力低"], "gateway": null},
+   {"time": "19:10", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:10:00+08:00", "end_at": "2026-11-20T19:11:00+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "19:40", "event": "警告告警：ai-b1 测点无数据，持续 60 秒", "kind": "alarm", "start_at": "2026-11-20T19:40:00+08:00", "end_at": "2026-11-20T19:41:00+08:00", "active": false, "objects": ["ai-b1"], "gateway": "gw-b-01"},
+   {"time": "21:00", "event": "警告告警：LoRa 离线：lora-b2（进行中）", "kind": "alarm", "start_at": "2026-11-20T21:00:00+08:00", "end_at": null, "active": true, "objects": ["lora-b2"], "gateway": "gw-b-01"}
   ],
   "rows": [
    {"time": "17:51", "end": "18:07", "ongoing": false, "n": 2, "title": "网关 离线 · 测点无数据"},

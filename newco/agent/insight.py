@@ -14,7 +14,7 @@ patrol payload：{time, site, status(ok|failed|stale_data|skipped), summary, fin
   evidence:[{label, value, unit, source_tool, fact, range}], cause, suggestion,
   saving:{name, kwh_per_year, cny_per_year, method, is_estimate, source_tool} | null, checks}],
   basis:[{tool, label, range, ok, note}], tokens, usage, duration_s, model, cost_cny_est, checks, gateway}
-daily_report payload：{date, site, status, summary, timeline:[{time, event, kind, 告警行另有 start_at, end_at, active, objects, ends,
+daily_report payload：{date, site, status, summary, timeline:[{time, event, kind, 告警行另有 start_at, end_at, active, objects,
   gateway（规划条目 21 起；旧记录没有这几项，前端按旧办法显示）}], findings, kpis:[{key, label, value, unit, sub}],
   alarm_review:[{rule, title, count, severity, total_duration_s}], basis, markdown, …}（kpis / timeline / markdown 全由代码算）
 
@@ -559,20 +559,31 @@ def slim(tool: str, r, label: str = ""):
 
 
 def _fit_alarms(r, n: int):
-    """告警清单超过篇幅上限时从后往前整条去掉并注明，不让 _clip_json 从一条告警的中间截断（起止时间、对象会缺一半）。"""
+    """告警清单超过篇幅上限时从后往前整条去掉并注明，不让 _clip_json 从一条告警的中间截断（起止时间、对象会缺一半）。
+    量长度时连说明一起量；单条就超过上限时一条也不留（只留说明）；连明细以外的部分（按类型汇总等）都放不下时，
+    只留总条数和说明——汇总在事实表里都有。结果总是完整的 JSON、说明一字不少。"""
     if not (isinstance(r, dict) and isinstance(r.get("items"), list) and r["items"] and isinstance(r["items"][0], dict)
             and "object" in r["items"][0]):
         return r
     total = len(r["items"])
+    tail = "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后"
 
-    def fit(k: int) -> dict:   # 只留前 k 条；去掉了就带上说明。量长度时连说明一起量，说明不会被 _clip_json 截掉一半
-        return r if k == total else {**r, "items": r["items"][:k], "items_note": (
-            f"篇幅有限，这里只列出前 {k} 条明细，另有 {total - k} 条没有列出（没有它们的对象和起止时间）；"
-            "事实表里 items[…].duration_s 仍然每条一行，多出来的就是没列出的那几条，引用它们时不要推断对象和先后")}
+    def note(k: int) -> str:
+        return (f"篇幅有限，这里只列出前 {k} 条明细，另有 {total - k} 条没有列出（没有它们的对象和起止时间）；" if k
+                else f"篇幅有限，{total} 条明细一条也没有列出（没有它们的对象和起止时间）；") + tail
+
+    def fit(k: int) -> dict:
+        return r if k == total else {**r, "items": r["items"][:k], "items_note": note(k)}
+
+    def size(x) -> int:
+        return len(json.dumps(x, ensure_ascii=False, separators=(",", ":"), default=str))
     k = total
-    while k > 1 and len(json.dumps(fit(k), ensure_ascii=False, separators=(",", ":"), default=str)) > n:
+    while k > 0 and size(fit(k)) > n:
         k -= 1
-    return fit(k)
+    out = fit(k)
+    if size(out) > n:   # 明细以外的部分本身就放不下
+        out = {"total": r.get("total", total), "items": [], "items_note": note(0) + "；按类型的汇总也因篇幅没有列出，见事实表"}
+    return out
 
 
 def build_user_prompt(task: str, calls: list[Call], facts: list[Fact], savings: list[dict], max_chars: int,
@@ -1255,31 +1266,28 @@ def _alarm_end(a: dict) -> str | None:
 
 def _alarm_span(items: list[dict]) -> dict:
     """时间线上一行告警的起止和对象，给前端决定哪些行能合并：start_at / end_at 是带日期的完整时刻（同一次查询、同一个时区，
-    直接按字符串比）；有一条仍在持续 → active = True、end_at = None；objects = 对象键；gateway = 所属网关（不明就是 None；
-    分组键保证一行里的所属网关相同）；ends = 每个对象各自的恢复时刻（这一行是几台设备并成的，每台的恢复时刻不一样，
-    前端按对象量「恢复后多久又报」时要用各自的；仍在持续 / 算不出来 = None）。"""
+    直接按字符串比）；有一条仍在持续 → active = True、end_at = None；objects = 对象键；gateway = 所属网关（不明就是 None）。
+    一行只有一个对象（同一台设备几个测点同一分钟一起报才会有几条），所以 end_at 就是这个对象的恢复时刻：几条里最晚的，
+    有一条还在持续就是 None。"""
     ends = [_alarm_end(a) for a in items]
     active = any(a.get("active") for a in items)
-    per: dict[str, str | None] = {}
-    for a, e in zip(items, ends):
-        if a.get("object_key"):
-            k = a["object_key"]
-            per[k] = None if e is None or (k in per and per[k] is None) else max(e, per.get(k) or e)
     return {"start_at": min(a["start"] for a in items), "end_at": None if active or None in ends else max(ends),
-            "active": active, "objects": sorted(per), "ends": dict(sorted(per.items())), "gateway": items[0].get("gateway")}
+            "active": active, "objects": sorted({a["object_key"] for a in items if a.get("object_key")}),
+            "gateway": items[0].get("gateway")}
 
 
 def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
     ev = []
     al = by.get("告警记录")
     sev = {"严重": "严重", "警告": "警告", "提示": "提示"}
-    # 同一分钟、同一类、同一网关下（没有网关信息的按同一对象）的告警并成一行；对象不明的各写各的
+    # 同一分钟、同一类、同一个对象的告警并成一行（同一台设备几个测点一起报）；不同对象各占一行——哪几台设备算一件由前端
+    # 按各自的开始 / 恢复时刻判断（同一行里的几台设备开始时刻不同，可能一台在网关离线期间开始、一台在恢复之后）；对象不明的各写各的
     groups: dict[tuple, list] = {}
     for i, a in enumerate((al.result.get("items") or []) if al and al.ok else []):
         st = a.get("start") or ""
         if st.startswith(day.isoformat()):
             # 分组的范围带上类别：位号和网关编号撞名时（设备 gw-a-01 没接网关 / 另一台设备挂在网关 gw-a-01 下）不会被当成同一范围
-            scope = ("网关", a["gateway"]) if a.get("gateway") else ("对象", a["object_key"]) if a.get("object_key") else ("序号", i)
+            scope = a.get("object_key") or ("序号", i)
             groups.setdefault((st[11:16], a.get("rule"), a.get("severity"), scope), []).append(a)
     for (hm, rule, sv, _), items in groups.items():
         a = items[0]
@@ -1310,7 +1318,8 @@ def _timeline(by: dict, patrols: list[dict], day: date_cls) -> list[dict]:
                 continue
             seen.add(f["key"])
             ev.append({"time": p["time"][11:16], "event": f"AI 巡检首次发现：{f.get('title')}（{f.get('level')}）", "kind": "patrol"})
-    ev.sort(key=lambda e: (e["time"], e.get("start_at") or ""))   # 同一分钟里按真实开始时刻（接口给的是倒序）
+    # 同一分钟里告警按真实开始时刻排（接口给的是倒序）；没有开始时刻的行（启停统计、巡检首次发现）照原来排在告警后面
+    ev.sort(key=lambda e: (e["time"], e.get("start_at") is None, e.get("start_at") or ""))
     return ev
 
 
