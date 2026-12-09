@@ -592,8 +592,8 @@ const APP = (id, agent, customer, credit, address, city, project, type, contact,
   station_type: type, contact_name: contact, contact_phone: phone, note: null, status, flags, reviewed_by: null, reviewed_at: null, review_comment: null,
   tenant_id: null, station_id: null, created_at: created, updated_at: created, submitted_by_login: agent === 2 ? 'agent_demo' : `agt${agent}-admin`, reviewed_by_login: null, ...extra })
 projDb.apps.push(
-  APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320400', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
-    { cross_region: true, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
+  APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320200', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
+    { cross_region: true, city_source: 'manual', address_city: '320400', city_mismatch: true, dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
   APP(102, 6, '苏州吴中纺织集团', null, '江苏省苏州市吴中区木渎镇金枫南路 88 号', '320500', '木渎新厂空压站', 'air_compressor', '沈建国', '13900005512', 'pending',
     { cross_region: false, city_source: 'address', dup_level: 'weak', duplicates: [{ kind: 'station', id: 41, name: '苏州吴中纺织集团 / 木渎老厂区空压站', agent_id: 6, level: 'weak' }] }, '2026-11-14T16:05:00+08:00'),
   APP(103, 7, '宁波镇海石化配套', '91330211MA2GK06Q1R', '浙江省宁波市镇海区蛟川街道 66 号', '330200', '镇海冷站', 'chiller', '陈思远', '18600007730', 'pending',
@@ -740,6 +740,7 @@ function projectsApi(method, p, q, body, me) {
       if (q.get('summary')) out.summary = { pending: pend.length, pending_cross_region: pend.filter((a) => a.flags.cross_region).length, pending_duplicate: pend.filter((a) => a.flags.duplicates?.length).length }
       return { status: 200, json: out }
     }
+    if (p === '/admin/applications/resolve-city' && method === 'GET') return { status: 200, json: { city_code: resolveCity(q.get('address')) } }
     if (p === '/admin/applications' && method === 'POST') {
       if (cap.access !== 'rw') return err(403, 'forbidden')
       const stt = STYPES.find((t) => t.code === body.station_type)
@@ -749,14 +750,16 @@ function projectsApi(method, p, q, body, me) {
       const credit = (body.credit_code || '').trim().toUpperCase() || null
       if (credit && !CREDIT.test(credit)) return err(400, 'credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）')
       if (body.contact_phone && !/^1\d{10}$/.test(body.contact_phone)) return err(400, 'contact_phone: 11 位手机号')
-      const parsed = resolveCity(body.address), city = parsed || (body.city_code && !body.city_code.endsWith('0000') ? body.city_code : null)
-      if (!city) return err(400, 'city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）')
+      // P1-04：市必填、在字典里，以所选为准；和地址解析不一致记 city_mismatch，跨区两个市都算（同后端 dedup.city_flags）
+      if (body.city_code === undefined) return { status: 422, json: { detail: [{ loc: ['body', 'city_code'], msg: 'Field required' }], code: 'validation_failed' } }
+      const city = body.city_code, parsed = resolveCity(body.address), mism = !!parsed && parsed !== city
+      if (!CITIES.some((c) => c.code === city)) return err(400, 'city_code: 请选择项目所在市（市级区划码，要在省市字典里）')
       const aid = platform ? body.agent_id : mine.size === 1 ? [...mine][0] : body.agent_id
       if (!platform && !mine.has(aid)) return err(403, '只能以自己的代理商提交')
       const ag = agentOf(aid); if (!ag) return err(400, 'agent_id required'); if (ag.status !== 'active') return err(400, '代理商已停用，不能报备')
-      const dups = findDups(credit, body.address)
+      const dups = findDups(credit, body.address), out = (c) => !ag.is_direct && !ag.region_codes.includes(c)
       const a = APP(++projDb.next, aid, body.customer_name.trim(), credit, body.address.trim(), city, body.project_name.trim(), body.station_type, body.contact_name || null, body.contact_phone || null, 'pending',
-        { cross_region: !ag.is_direct && !ag.region_codes.includes(city), city_source: parsed ? 'address' : 'manual', dup_level: dups[0]?.level || null, duplicates: dups }, now,
+        { cross_region: out(city) || (mism && out(parsed)), city_source: parsed === city ? 'address' : 'manual', address_city: parsed, city_mismatch: mism, dup_level: dups[0]?.level || null, duplicates: dups }, now,
         { note: body.note || null, submitted_by_login: me.username })
       projDb.apps.push(a); adminAudit('project.submit', 'application', a.id, aid, { project_name: a.project_name, customer_name: a.customer_name }, me)
       return { status: 201, json: appJson(a, platform) }

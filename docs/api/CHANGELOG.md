@@ -3,6 +3,16 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-04：报备省市必填，以所选为准
+
+- 新接口 `GET /api/admin/applications/resolve-city?address=`（分组「项目报备」；平台管理员、代理商管理员可用，客户侧 403）：从地址解析所在市，返回 `{city_code}`，解析不出为 `null`。报备表单输完地址后用它把省市预先选上；规则与提交时判「不一致」的相同。只读，不记审计。
+- `POST /api/admin/applications`：以提交的 `city_code` 入库（通过后建出的项目 `station.city_code` 也是它），不再用地址解析结果覆盖。`flags` 多两项：`address_city`（地址解析出的市码，解析不出为 `null`）、`city_mismatch`（解析得出且与所选不同 = `true`）。`cross_region` 在不一致时两个市都判，任一个不在代理商负责的市里即为 `true`。`city_source` 含义不变：所选与地址解析一致为 `address`，否则 `manual`。审计 `project.submit` 的 detail 多记 `address_city`、`city_mismatch`。报备单列表 / 详情原样返回这两项（代理商也看得到）。旧报备单没有这两项，不回填。
+- 无迁移（标记放在已有的 `project_application.flags` jsonb 里）。
+
+### 破坏性变更
+
+- `POST /api/admin/applications` 的 `city_code` 由选填改为必填：不带 → 422 `validation_failed`（`loc = ["body", "city_code"]`）；带了但不在省市字典里（省级码、区县码、重庆县 5002xx、不存在的码、空串）→ 400，detail 以 `city_code:` 开头。此前地址解析得出市时可以不带，且带了也以地址为准。调用方只有管理平台前端，已同一 PR 改好。同意人：规划条目 23（省市必填）与第七章问题 21（已定建议 A：以所选为准，标记不一致，跨区两个市都算）。
+
 ## 2026-12-08 · P1-02：日报时间线的告警行带起止时间和对象
 
 - `GET /api/sites/{site}/ai/daily`（没有响应模型，`openapi.json` 不变；只加字段，不删不改）：`report.timeline[]` 里 `kind = "alarm"` 的行，
