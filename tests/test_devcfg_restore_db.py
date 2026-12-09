@@ -16,6 +16,7 @@ import time
 import unittest
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from newco import api  # noqa: F401  先加载 api（api_admin_devcfg 由它挂载）
@@ -604,6 +605,15 @@ class RestoreDbTest(unittest.TestCase):
             seen = {self.rejected(lambda d=d, o=o: self.restore(d, "agent_demo", bus=bus, asset_id=o), 404, "not_found").text
                     for _, d, o in cells}
             self.assertEqual(len(seen), 1, seen)
+            five = json.loads(next(iter(seen)))
+        with self.subTest("不存在 / 看不见的 asset_id 和看不见的原台账 id 同一个 404"):
+            # 同一接口里分辨不出「原硬件看不见」和「没有这台 / 不是你的」：状态码、错误码、文案完全一样（改了 hidden 那句 404 的文案这条失败）
+            missing = self.q("SELECT coalesce(max(id), 0) + 100000 FROM device_asset")[0]
+            other = self.asset(self.agent_b)                                   # 乙名下、甲看不见、也不是哪台的原硬件
+            _, d0, _o = cells[0]
+            for aid in (missing, other):
+                r = self.rejected(lambda aid=aid: self.restore(d0, "agent_demo", bus=bus, asset_id=aid), 404, "not_found")
+                self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"]), (404, five["code"], five["detail"]))
         with self.subTest("型号已停用 → 409，五格同一句"):
             self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (self.mid,))
             try:
@@ -637,6 +647,15 @@ class RestoreDbTest(unittest.TestCase):
                                                                                     "action": "device_config.restore"}).json()["items"]
                 self.assertNotIn("platform_only", logs("agent_demo")[0]["detail"])
                 self.assertEqual(logs("platform-admin")[0]["detail"]["platform_only"]["original_status"], name)
+                since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+                csv_of = lambda who: self.req(who, "GET", "/api/admin/audit/export", params={   # noqa: E731
+                    "since": since, "target_type": "device", "target_id": str(d["id"]), "action": "device_config.restore"})
+                ra, rp = csv_of("agent_demo"), csv_of("platform-admin")
+                self.assertEqual((ra.status_code, rp.status_code), (200, 200), (ra.text, rp.text))
+                self.assertIn(d["code"], ra.text)                              # 代理商导出里确实有这一行
+                for key in ("platform_only", "original_status"):
+                    self.assertNotIn(key, ra.text)                             # 导出出口同样裁掉（删掉导出那里的 _hide_note 这条失败）
+                    self.assertIn(key, rp.text)
         self.assertEqual(len(shapes), 1, shapes)
 
     def test_agent_own_hardware_and_customer_not_hidden(self):
