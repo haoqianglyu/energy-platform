@@ -201,7 +201,7 @@ async function bulkAck(list) {
             <div class="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="级别">
               <button type="button" :aria-pressed="!sevs.length" :class="cn(CHIP, !sevs.length && CHIP_ON)" @click="sevs = []">全部级别</button>
               <button v-for="k in ['critical', 'warning', 'info']" :key="k" type="button" :aria-pressed="sevs.includes(k)" :class="cn(CHIP, sevs.includes(k) && CHIP_ON)" @click="toggleSev(k)">
-                <component :is="SEVI[k].icon" :class="cn('size-3.5', SEVI[k].cls)" />{{ SEV[k] }}<b v-if="counts && status === 'active'" class="font-semibold tabular-nums">{{ counts.active_by_severity[k] }}</b></button>
+                <component :is="SEVI[k].icon" :class="cn('size-3.5', SEVI[k].cls)" />{{ SEV[k] }}<b v-if="counts && status === 'active'" class="font-semibold tabular-nums" :data-testid="`sev-count-${k}`">{{ (counts.pending_by_severity || counts.active_by_severity)[k] }}</b></button>
             </div>
             <Select v-if="status !== 'active'" v-model="since"><SelectTrigger size="sm" :class="SEL" aria-label="时间"><SelectValue /></SelectTrigger><SelectContent position="popper" class="z-[80]"><SelectItem v-for="[k, l] in SINCE" :key="k" :value="k">{{ l }}</SelectItem></SelectContent></Select>
           </template>

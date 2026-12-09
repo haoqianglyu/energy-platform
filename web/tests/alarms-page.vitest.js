@@ -188,4 +188,11 @@ describe('告警页 · 顶部计数（99zi：一次性事件未确认算待处�
     expect(w.text()).toContain('进行中 2 · 未确认 3')
     expect(w.find('[data-testid="head-pending"]').exists()).toBe(false)
   })
+  test('「当前」页签级别旁的数字 = 当前列表按级别的条数（含未确认事件，用 pending_by_severity）', async () => {
+    withCounts({ active: 0, pending: 1, active_by_severity: { critical: 0, warning: 0, info: 0 }, pending_by_severity: { critical: 0, warning: 1, info: 0 } })
+    const { w } = await setup('/alarms')
+    await settle()
+    expect(w.get('[data-testid="sev-count-warning"]').text()).toBe('1')
+    expect(w.get('[data-testid="sev-count-critical"]').text()).toBe('0')
+  })
 })

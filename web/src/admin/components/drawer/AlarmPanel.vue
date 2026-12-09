@@ -21,7 +21,7 @@ const head = computed(() => (d.value && String(d.value.id) === String(props.alar
     <template #status>
       <template v-if="head?.severity">
         <span class="ac-badge" :data-ac="SEV_TONE[head.severity]" data-testid="drawer-status">{{ SEVERITY[head.severity] }}</span>
-        <span class="ac-badge" :data-ac="head.active ? 'destructive' : 'none'">{{ conditionText(head) }}</span>
+        <span class="ac-badge" :data-ac="head.active ? 'destructive' : 'none'" data-testid="drawer-cond">{{ conditionText(head) }}</span>
       </template>
     </template>
     <AlarmBody v-if="alarm" :id="String(alarm.id)" :list-to="null" @loaded="(x) => (d = x)" @goto="(id) => $emit('goto', id)" />

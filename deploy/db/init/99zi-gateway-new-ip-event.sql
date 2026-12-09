@@ -32,6 +32,8 @@
 --   ALTER TABLE alarm ENABLE TRIGGER alarm_event_au;
 --   COMMIT;
 --   然后 psql < deploy/db/init/99y-gateway-first-seen.sql 恢复旧函数（幂等）。迁移后新开的事件保持已结束，不回滚。
+--   最后清掉迁移台账，否则以后再部署同一份 99zi 时 migrate.sh 按 sha256 判「已执行」直接跳过（库里还是旧函数）：
+--   DELETE FROM schema_migrations WHERE filename = '99zi-gateway-new-ip-event.sql';
 --   同一网关若补值后又开了新事件，回滚只改回补值那条（新事件已结束，不占部分唯一索引）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';

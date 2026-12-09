@@ -261,7 +261,8 @@ def build(api: PlatformAPI, sites: dict | None = None) -> list[Tool]:
              "另给按类型汇总的条数和总时长。site 可填 all 表示所有可见站。",
              obj({"site": {**SITE_PROP, "description": SITE_PROP["description"] + "；或 all = 全部可见站"},
                   "status": {"type": "string", "enum": ["active", "history", "all", "unacked"],
-                             "description": "active = 进行中，history = 已恢复，all = 全部（默认），unacked = 未确认"},
+                             "description": "active = 进行中的告警，加上未确认的一次性事件（网关来源 IP 变化：已结束、active 为 false）；"
+                                            "history = 其余（已恢复的，不含未确认的一次性事件）；all = 全部（默认）；unacked = 未确认"},
                   "hours": {"type": "number", "minimum": 0.1, "maximum": 2160, "description": "往前看多少小时，默认 24；与 start/end 二选一"},
                   "start": tu.TIME_PROPS["start"], "end": tu.TIME_PROPS["end"],
                   "severity": {"type": "array", "items": {"type": "string", "enum": ["critical", "warning", "info"]},

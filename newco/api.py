@@ -46,7 +46,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin
 from . import alarm_lifecycle, diag, license
-from .alarm_kinds import pending_sql
+from .alarm_kinds import is_event, pending_sql, unacked_event_sql
 from .apidoc import T, operation_id
 from . import errors
 from .errors import ApiError
@@ -893,7 +893,7 @@ def _diag_and_alarms(station_id: int, today: datetime) -> dict:
             "alarms": [{
         "id": str(r[0]), "time": r[1].astimezone(tz).isoformat(timespec="seconds"),
         "ended_at": r[2].astimezone(tz).isoformat(timespec="seconds") if r[2] else None, "active": r[2] is None,
-        "severity": r[3], "title": r[4], "desc": r[5] + ("" if r[2] is None else f"（已恢复，持续 {_dur(r[2] - r[1])}）"),
+        "severity": r[3], "title": r[4], "desc": r[5] + ("" if r[2] is None or is_event(r[7]) else f"（已恢复，持续 {_dur(r[2] - r[1])}）"),   # 一次性事件没有恢复（99zi）
         "acked": r[6] is not None, "acked_at": r[6].astimezone(tz).isoformat(timespec="seconds") if r[6] else None,
         "rule": r[7], "subject": r[8]} for r in rows]}
 
@@ -1580,8 +1580,11 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'critical'), "
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'warning'), "
             "  count(*) FILTER (WHERE ended_at IS NULL AND severity = 'info'), "
-            "  count(*) FILTER (WHERE ended_at IS NOT NULL AND acked_at IS NULL), "
-            f"  count(*) FILTER (WHERE {pending_sql('')}) "   # 待处理 = 「当前」页签条数（不带筛选）
+            f"  count(*) FILTER (WHERE ended_at IS NOT NULL AND acked_at IS NULL AND NOT {unacked_event_sql('')}), "   # 已恢复未确认：不含事件（99zi）
+            f"  count(*) FILTER (WHERE {pending_sql('')}), "   # 待处理 = 「当前」页签条数（不带筛选）
+            f"  count(*) FILTER (WHERE {pending_sql('')} AND severity = 'critical'), "
+            f"  count(*) FILTER (WHERE {pending_sql('')} AND severity = 'warning'), "
+            f"  count(*) FILTER (WHERE {pending_sql('')} AND severity = 'info') "
             "FROM alarm WHERE station_id = ANY(%(ids)s) AND (ended_at IS NULL OR acked_at IS NULL OR started_at >= %(today)s)",
             {"ids": ids, "today": today}).fetchone()
     raw = _alarm_rules()
@@ -1591,7 +1594,7 @@ def alarms(request: Request, station_id: str | None = Query(None, description="�
     return {**page, "stations": [{"id": s["id"], "code": s["code"], "name": s["name"]} for s in sts],
             "counts": {"active": cnt[0], "unacked": cnt[1], "today": cnt[2],
                        "active_by_severity": {"critical": cnt[3], "warning": cnt[4], "info": cnt[5]}, "ended_unacked": cnt[6],
-                       "pending": cnt[7]},
+                       "pending": cnt[7], "pending_by_severity": {"critical": cnt[8], "warning": cnt[9], "info": cnt[10]}},
             "items": [_alarm_json(r, tz, names, rules_by, roles) for r in page["items"]]}
 
 

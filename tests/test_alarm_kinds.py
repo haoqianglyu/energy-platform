@@ -45,6 +45,8 @@ class AlarmKindsTest(unittest.TestCase):
         self.assertEqual(sorted(off), ["alarm_event_au", "alarm_lifecycle_bu"])
         self.assertIn("WHERE rule = 'gateway_new_ip' AND ended_at IS NULL", body)
         self.assertNotIn("DELETE", body.upper())
+        # 回滚说明里要清迁移台账（否则回滚后再部署同一份文件会被 migrate.sh 跳过）
+        self.assertIn(f"--   DELETE FROM schema_migrations WHERE filename = '{MIG.name}';", sql)
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn(f"./deploy/db/init/{MIG.name}:/docker-entrypoint-initdb.d/{MIG.name}:ro", compose)
 
