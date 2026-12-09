@@ -90,14 +90,10 @@ def _build(cls, raw: dict | None):
 
 
 def overlay_sites(ic: InsightCfg) -> InsightCfg:
-    """叠加主机 config-local/ai-sites.yaml 额外开启的站（newco/cfglocal.py，与 api 界面开关同一份）：只加不减；
-    站码已在 insight.sites 里的跳过（属于别的租户时记日志，agent 按站码区分站）。标了 patrol: false 的只开界面，不排定时巡检。"""
-    for tenant, code, patrol in cfglocal.ai_sites():
-        if not patrol:
-            continue
-        if code in ic.sites:
-            if tenant != ic.site_tenants.get(code, ic.tenant):
-                log.warning("config-local: %s/%s 与已启用的同码站冲突，忽略", tenant, code)
+    """叠加主机 config-local/ai-sites.yaml 额外开启的站：按 cfglocal.ai_plan（与 api 界面开关同一处算）只加不减；
+    标了 patrol: false 的只开界面，不排定时巡检；同站码已由别的租户排巡检的条目由 ai_plan 忽略。"""
+    for (tenant, code), patrol in cfglocal.ai_plan(ic.tenant, ic.sites).items():
+        if not patrol or code in ic.sites:
             continue
         ic.sites = [*ic.sites, code]
         if tenant != ic.tenant:

@@ -9,7 +9,11 @@
   「巡检失败：站点总览查不到」并显示在页面上；没授权（含跨租户、目前无法授权）的站请标 patrol: false。
       sites:
         - {tenant: t-xxx, site: st-xxx}                 # 页面显示 + 定时巡检（缺省；ai-agent 须已授权该站）
-        - {tenant: t-yyy, site: st-yyy, patrol: false}  # 只开页面、不排定时巡检（agent 不选它，也不清它的中断记录）
+        - {tenant: t-yyy, site: st-yyy, patrol: false}  # 只开页面、不排定时巡检（agent 不选它）
+  哪些站开界面、哪些排定时巡检由 ai_plan() 一处算出，api 和 agent 都用它：仓库 insight.sites 优先；agent 按站码区分站，
+  同一站码只能有一个租户排定时巡检，后来的同码条目（排巡检的）整条忽略并记日志。
+  agent 清理进程中断遗留的 running 记录按租户清（有排巡检的站的租户），同租户里只开页面的站的遗留记录也会被清，
+  和上线前对默认租户的做法一样。
   patrol 只认 true / false；写成别的类型（"no"、0…）整条忽略并记日志（不猜意图）。
 坏文件 / 坏条目：记日志后忽略，不让服务起不来；同一件事的日志每小时最多一条（warn_limited）。
 """
@@ -54,7 +58,8 @@ def _inside(r: Path, *parts: str) -> Path | None:
         if not f.resolve().is_relative_to(r.resolve()):
             warn_limited(("outside", str(f)), "config-local: %s 指到目录外，忽略", f)
             return None
-    except OSError:
+    except (OSError, RuntimeError) as e:     # RuntimeError：循环符号链接（Python 3.12 的 resolve 会抛）
+        warn_limited(("bad-path", str(f)), "config-local: %s 解析不了（%s），忽略", f, e)
         return None
     return f
 
@@ -99,3 +104,24 @@ def ai_sites() -> list[tuple[str, str, bool]]:
         out = []
     _cache[str(f)] = (key, out)
     return out
+
+
+def ai_plan(base_tenant: str, base_sites) -> dict[tuple[str, str], bool]:
+    """(租户, 站码) → 是否排定时巡检；不在里面 = 不开「诊断报告」界面。api 的界面开关（newco/api_ai.py）和
+    agent 的巡检选站（newco/agent/config.py）都按它，两边不会不一致。
+    - 仓库 config/agent.yaml insight.sites（租户 = insight.tenant）全部排巡检，叠加文件改不了它们（只补不盖）；
+    - 叠加条目按顺序补：(租户, 站码) 已有的跳过；排巡检的条目，若这个站码已由别的租户排了巡检（agent 按站码区分站），
+      整条忽略并记日志；只开页面的条目不受站码限制。"""
+    plan: dict[tuple[str, str], bool] = {(base_tenant, c): True for c in base_sites or []}
+    patrolled = {c: base_tenant for c in base_sites or []}
+    for t, c, patrol in ai_sites():
+        if (t, c) in plan:
+            continue
+        if patrol and c in patrolled:
+            warn_limited(("dup-code", t, c), "config-local/%s: %s/%s 的站码已由租户 %s 排定时巡检（agent 按站码区分站），忽略",
+                         AI_SITES, t, c, patrolled[c])
+            continue
+        plan[(t, c)] = patrol
+        if patrol:
+            patrolled[c] = t
+    return plan

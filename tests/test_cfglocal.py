@@ -63,6 +63,37 @@ class TwinOverlayTest(Base):
         (self.d / "twin" / "t-zz").symlink_to(out)                          # 符号链接指到目录外
         with self.assertLogs("cfglocal", "WARNING"):
             self.assertIsNone(twin.load_layout("st-zz-02", "t-zz"))
+        (self.d / "twin" / "t-ok").mkdir()
+        self.put("twin/evil.json", json.dumps(LAYOUT))
+        for t in ("..", ".", "t-ok/.."):                                   # twin/ 已存在时，租户段的白名单仍要挡住
+            self.assertIsNone(cfglocal.twin_file(t, "evil"), t)
+
+    def test_symlink_loop_ignored(self):
+        """循环符号链接（resolve 抛 RuntimeError）：当没有，记日志，api / agent 照常起来。"""
+        (self.d / "twin" / "t-zz").mkdir(parents=True)
+        (self.d / "twin" / "t-zz" / "st-zz-01.json").symlink_to(self.d / "twin" / "t-zz" / "st-zz-01.json")
+        (self.d / "ai-sites.yaml").symlink_to(self.d / "ai-sites.yaml")
+        with self.assertLogs("cfglocal", "WARNING"):
+            self.assertIsNone(twin.load_layout("st-zz-01", "t-zz"))
+            self.assertEqual(cfglocal.ai_sites(), [])
+        ic = agent_config.load(ROOT / "config" / "agent.yaml").insight
+        self.assertEqual(ic.site_tenants, {})
+
+    def test_repo_tenant_dir_then_flat_then_overlay(self):
+        """查找顺序：仓库 config/twin/<租户>/<站码>.json → 仓库 config/twin/<站码>.json → 主机叠加。"""
+        repo = Path(tempfile.mkdtemp())
+        one = lambda dev: json.dumps({**LAYOUT, "station": "st-zz-05", "devices": [{"id": dev, "type": "compressor"}],  # noqa: E731
+                                      "links": []})
+        (repo / "t-zz").mkdir()
+        (repo / "t-zz" / "st-zz-05.json").write_text(one("a1"))
+        (repo / "st-zz-05.json").write_text(one("b1"))
+        self.put("twin/t-zz/st-zz-05.json", one("c1"))
+        first = lambda: twin.load_layout("st-zz-05", "t-zz", config_dir=repo)["devices"][0]["id"]  # noqa: E731
+        self.assertEqual(first(), "a1")
+        (repo / "t-zz" / "st-zz-05.json").unlink()
+        self.assertEqual(first(), "b1")
+        (repo / "st-zz-05.json").unlink()
+        self.assertEqual(first(), "c1")
 
     def test_bad_file_ignored_and_logged(self):
         for body in ("{not json", "[1, 2]", json.dumps({**LAYOUT, "devices": [{"id": "x", "type": "spaceship"}]})):
@@ -100,7 +131,8 @@ class AiSitesTest(Base):
         base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
         ic = agent_config.load(self.AGENT_YAML).insight
         ui, scheduled = ai_enabled(base, tenant, code)
-        self.assertEqual(scheduled, ui and code in ic.sites, (tenant, code))   # api 的「下次巡检」与 agent 选站一致
+        picked = code in ic.sites and ic.site_tenants.get(code, ic.tenant) == tenant   # agent 选了这个租户的这个站
+        self.assertEqual(scheduled, ui and picked, (tenant, code))           # api 的「下次巡检」与 agent 选站一致
         return ui, code in ic.sites, ic
 
     def test_no_file_same_as_before(self):
@@ -120,6 +152,36 @@ class AiSitesTest(Base):
         base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
         self.assertEqual(ic.sites, [*base["sites"], "st-zz-01"])             # 只加不减
         self.assertTrue(self.both(base["tenant"], base["sites"][0])[0])
+
+    def test_overlay_cannot_change_base_site(self):
+        """ai-sites.yaml 写到 agent.yaml 已有的站（别的租户 / patrol: false）：api 和 agent 都以仓库为准。"""
+        base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
+        lab, t0 = base["sites"][0], base["tenant"]
+        self.put("ai-sites.yaml", f"sites:\n  - {{tenant: t-zz, site: {lab}}}\n  - {{tenant: {t0}, site: {lab}, patrol: false}}\n")
+        with self.assertLogs("cfglocal", "WARNING"):
+            ui, agent, ic = self.both(t0, lab)
+        self.assertEqual((ui, agent), (True, True))
+        self.assertEqual(ic.sites, base["sites"])
+        self.assertEqual(ic.site_tenants, {})
+        self.assertEqual(self.both("t-zz", lab)[0], False)                  # 别的租户的同码站：界面也不开
+
+    def test_same_code_two_tenants(self):
+        """agent 按站码区分站：同一站码只能有一个租户排定时巡检，后来的排巡检条目整条忽略（api 也不开它的界面），
+        只开页面的条目不受限。"""
+        self.put("ai-sites.yaml", "sites:\n  - {tenant: t-a, site: st-zz-07}\n  - {tenant: t-b, site: st-zz-07}\n"
+                                  "  - {tenant: t-c, site: st-zz-07, patrol: false}\n")
+        with self.assertLogs("cfglocal", "WARNING") as cm:
+            self.assertEqual(self.both("t-a", "st-zz-07")[:2], (True, True))
+        self.assertTrue(any("t-b/st-zz-07" in x for x in cm.output), cm.output)
+        self.assertEqual(self.both("t-b", "st-zz-07")[:2], (False, True))   # 站码被 t-a 选了；t-b 界面不开、不显示下次巡检
+        ui, _, ic = self.both("t-c", "st-zz-07")
+        self.assertTrue(ui)
+        self.assertEqual(ic.site_tenants, {"st-zz-07": "t-a"})
+
+    def test_no_overlay_other_tenant_same_code_as_base(self):
+        """没有叠加文件时，别的租户里和 agent.yaml 站同码的站不开界面（以前只看站码，会显示入口和下次巡检时间）。"""
+        base = yaml.safe_load(self.AGENT_YAML.read_text(encoding="utf-8"))["insight"]
+        self.assertEqual(self.both("t-zz", base["sites"][0])[0], False)
 
     def test_page_only_entry(self):
         """patrol: false = 只开页面、不排定时巡检：api 界面开，agent 不选它、也不把它的租户算进清理中断记录。"""
@@ -207,9 +269,12 @@ class StoreTenantTest(unittest.TestCase):
         self.assertEqual([p for _, p in self.log], [("t-zz", "st-zz-01"), ("t-demo", "st-lab-01")])
 
     def test_reap_stale_tenants(self):
+        """按租户清：有排巡检的站的租户（同租户里只开页面的站的遗留 running 也一起清，和上线前对默认租户的做法一样）；
+        只有只开页面的站的租户不在里面。"""
         self.mk(site_tenants={"st-zz-01": "t-zz"}).reap_stale()
         self.mk().reap_stale()
         self.assertEqual([p[2] for _, p in self.log], [["t-demo", "t-zz"], ["t-demo"]])
+        self.assertNotIn("station", self.log[0][0])                       # 不按站过滤
 
 
 class AiSwitchTest(Base):
@@ -260,6 +325,7 @@ class DeployFilesTest(unittest.TestCase):
 
     def test_not_in_git_and_not_deleted_by_deploy(self):
         self.assertIn("/config-local/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+        self.assertIn("config-local", (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines())   # 不打进镜像
         dep = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
         self.assertIn("--exclude /config-local", dep)
         self.assertLess(dep.index("install -d -m 755 config-local"), dep.index("docker compose up"))   # 部署账号先建，不让 docker 建成 root
