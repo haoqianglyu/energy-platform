@@ -238,13 +238,14 @@ class DbMonitorTest(unittest.TestCase):
                          [(int((t + timedelta(hours=h)).timestamp() * 1000), 70.0) for h in range(3)])
 
     def test_history_multi_meter_unfinished_hour_not_in_day(self):
-        """日格：还没结束的小时不进当天的均值和有效秒数（kwh 按有效秒数算）。分界前 3 个满小时（各 70）、分界那小时只有 12 个样本
-        且值不同（A 表 500），日格的值仍是 70、有效秒数 = 该日里分界前的满小时数 × 3600。"""
+        """日格：还没结束的小时不进当天的均值和有效秒数（kwh 按有效秒数算）。分界前 3 小时和分界那小时每块表都是 12 个样本
+        （样本数一样，分界那小时本身也过得了 90% 门槛，只有截断能把它挡在外面），分界那小时 A 表值不同（500）：
+        日格的值仍是 70、有效秒数 = 该日里分界前的小时数 × 3600。"""
         from newco.api import _series_rows, _site_hour_cut
         now = datetime.now(timezone.utc)
         cut = _site_hour_cut({"ids": [1, 2]}, now - timedelta(days=400), 86400, now)
         t = cut - timedelta(hours=3)
-        pt = self.hourly(t, [(360, 360, 10)] * 3)
+        pt = self.hourly(t, [(12, 12, 10)] * 3)
         a = self.pid[(1, "p_total")]
         self.put(a, [(cut + timedelta(seconds=10 * k), 500.0) for k in range(12)])
         self.put(self.pid[(2, "p_total")], [(cut + timedelta(seconds=10 * k), 20.0) for k in range(12)])
