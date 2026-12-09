@@ -25,6 +25,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
         cfglocal._cache.clear()
+        cfglocal._warned.clear()
         p = mock.patch.dict(os.environ, {cfglocal.ENV: str(self.d)})
         p.start()
         self.addCleanup(p.stop)
@@ -66,8 +67,27 @@ class TwinOverlayTest(Base):
     def test_bad_file_ignored_and_logged(self):
         for body in ("{not json", "[1, 2]", json.dumps({**LAYOUT, "devices": [{"id": "x", "type": "spaceship"}]})):
             self.put("twin/t-zz/st-zz-01.json", body)
-            with self.assertLogs("twin", "WARNING"):
+            cfglocal._warned.clear()
+            with self.assertLogs("cfglocal", "WARNING"):
                 self.assertIsNone(twin.load_layout("st-zz-01", "t-zz"), body)
+
+    def test_station_mismatch_logged_once(self):
+        """叠加孪生文件里 station 和站码对不上（拷错文件）：不用，记一条日志，同一小时内不再记。"""
+        self.put("twin/t-zz/st-zz-01.json", json.dumps({**LAYOUT, "station": "st-zz-99"}))
+        with self.assertLogs("cfglocal", "WARNING") as cm:
+            self.assertIsNone(twin.load_layout("st-zz-01", "t-zz"))
+        self.assertIn("st-zz-99", cm.output[0])
+        with self.assertNoLogs("cfglocal", "WARNING"):
+            self.assertIsNone(twin.load_layout("st-zz-01", "t-zz"))
+
+    def test_symlink_outside_warning_limited(self):
+        out = Path(tempfile.mkdtemp()) / "x.yaml"
+        out.write_text("sites:\n  - {tenant: t-zz, site: st-zz-01}\n")
+        (self.d / "ai-sites.yaml").symlink_to(out)
+        with self.assertLogs("cfglocal", "WARNING"):
+            self.assertEqual(cfglocal.ai_sites(), [])
+        with self.assertNoLogs("cfglocal", "WARNING"):
+            self.assertEqual(cfglocal.ai_sites(), [])
 
 
 class AiSitesTest(Base):
@@ -151,6 +171,86 @@ class AiSitesTest(Base):
         self.assertEqual(sorted(j[:2] for j in jobs), [("daily", "st-zz-01"), ("patrol", "st-zz-01")])
 
 
+class FakeConn:
+    def __init__(self, log):
+        self.log, self.rowcount = log, 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params):
+        self.log.append((sql, params))
+        return self
+
+    def fetchone(self):
+        return (7, "t-zz", "Asia/Shanghai")
+
+
+class StoreTenantTest(unittest.TestCase):
+    """agent 的库访问：叠加站按登记的租户找站；清理中断记录覆盖叠加租户，无叠加时同上线前（只 t-demo）。"""
+    def setUp(self):
+        self.log = []
+
+    def mk(self, **kw):
+        from newco.agent.store import Store
+        s = Store(InsightCfg(tenant="t-demo", **kw), conninfo="dbname=x")
+        s._conn = lambda: FakeConn(self.log)
+        return s
+
+    def test_station_uses_registered_tenant(self):
+        s = self.mk(site_tenants={"st-zz-01": "t-zz"})
+        s.station("st-zz-01")
+        s.station("st-lab-01")
+        self.assertEqual([p for _, p in self.log], [("t-zz", "st-zz-01"), ("t-demo", "st-lab-01")])
+
+    def test_reap_stale_tenants(self):
+        self.mk(site_tenants={"st-zz-01": "t-zz"}).reap_stale()
+        self.mk().reap_stale()
+        self.assertEqual([p[2] for _, p in self.log], [["t-demo", "t-zz"], ["t-demo"]])
+
+
+class AiSwitchTest(Base):
+    """/ai/latest 的 enabled / next_patrol_at（api_ai.ai_switch）：只开页面的站不给下次巡检时间。"""
+    NOW = datetime(2026, 1, 2, 10, 20, tzinfo=ZoneInfo("Asia/Shanghai"))
+    CFG = {"sites": ["st-base-01"], "patrol_every_hours": 1, "patrol_minute": 5}
+
+    def sw(self, tenant, code):
+        import newco.api  # noqa: F401  先导入 api（api_ai 挂在它上面）
+        from newco.api_ai import ai_switch
+        return ai_switch(self.CFG, tenant, code, self.NOW)
+
+    def test_next_patrol_only_when_scheduled(self):
+        self.put("ai-sites.yaml", "sites:\n  - {tenant: t-zz, site: st-zz-01, patrol: false}\n  - {tenant: t-zz, site: st-zz-02}\n")
+        nxt = "2026-01-02T11:05:00+08:00"
+        self.assertEqual(self.sw("t-demo", "st-base-01"), (True, nxt))   # agent.yaml 里的站：同上线前
+        self.assertEqual(self.sw("t-zz", "st-zz-01"), (True, None))      # patrol: false：页面开、无下次时间
+        self.assertEqual(self.sw("t-zz", "st-zz-02"), (True, nxt))
+        self.assertEqual(self.sw("t-zz", "st-zz-03"), (False, None))
+
+
+class SchedulerLogTest(unittest.TestCase):
+    """叠加了库里没有的站：日志按站每小时一条，_site_ok 那条带堆栈；LICENSE_ENFORCE=1 时读许可失败也按小时限流。"""
+    def test_logs_limited_per_hour(self):
+        class Store:
+            def station(self, site):
+                raise LookupError(f"站点 t-zz/{site} 不存在")
+            exists = license_state = lambda self, site, *a: self.station(site)
+        c = AgentCfg(model=ModelCfg(), platform=PlatformCfg(), loop=LoopCfg(), sites={},
+                     insight=InsightCfg(sites=["st-zz-404"]))
+        now = datetime(2026, 1, 2, 10, 5, 3, tzinfo=ZoneInfo("Asia/Shanghai"))
+        s = Service(c, lambda: None, Store(), now=lambda: now, sleep=lambda x: None)
+        with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}), self.assertLogs("agent.service", "WARNING") as cm:
+            for i in range(10):
+                self.assertEqual(s.due_jobs(now.replace(minute=5 + i)), [])
+        lic = [r for r in cm.records if "年费许可" in r.getMessage()]
+        skip = [r for r in cm.records if "本轮跳过" in r.getMessage()]
+        self.assertEqual((len(lic), len(skip)), (1, 1), [r.getMessage() for r in cm.records])
+        self.assertIsNotNone(skip[0].exc_info)
+
+
 class DeployFilesTest(unittest.TestCase):
     def test_compose_mount_readonly_same_dir(self):
         svc = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))["services"]
@@ -160,7 +260,9 @@ class DeployFilesTest(unittest.TestCase):
 
     def test_not_in_git_and_not_deleted_by_deploy(self):
         self.assertIn("/config-local/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
-        self.assertIn("--exclude /config-local", (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8"))
+        dep = (ROOT / "scripts" / "deploy.sh").read_text(encoding="utf-8")
+        self.assertIn("--exclude /config-local", dep)
+        self.assertLess(dep.index("install -d -m 755 config-local"), dep.index("docker compose up"))   # 部署账号先建，不让 docker 建成 root
 
 
 if __name__ == "__main__":

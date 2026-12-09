@@ -5,17 +5,20 @@
 - twin/<租户>/<站码>.json：仓库 config/twin 里没有这个站的布局时才用（newco/twin.py load_layout），校验同仓库文件。
 - ai-sites.yaml：在 config/agent.yaml insight.sites 之外「额外开启」AI 巡检 / 日报的站。api 的界面开关
   （newco/api_ai.py）和 agent 的巡检选站（newco/agent/config.py）读的是同一份，界面开 = 巡检实际跑。
+  缺省条目会排定时巡检：agent 用平台只读账号 ai-agent 读数据，要先给 ai-agent 授权该站，否则每小时会记一条
+  「巡检失败：站点总览查不到」并显示在页面上；没授权（含跨租户、目前无法授权）的站请标 patrol: false。
       sites:
-        - {tenant: t-xxx, site: st-xxx}                 # 页面显示 + 定时巡检（缺省）
+        - {tenant: t-xxx, site: st-xxx}                 # 页面显示 + 定时巡检（缺省；ai-agent 须已授权该站）
         - {tenant: t-yyy, site: st-yyy, patrol: false}  # 只开页面、不排定时巡检（agent 不选它，也不清它的中断记录）
   patrol 只认 true / false；写成别的类型（"no"、0…）整条忽略并记日志（不猜意图）。
-坏文件 / 坏条目：记日志后忽略，不让服务起不来。
+坏文件 / 坏条目：记日志后忽略，不让服务起不来；同一件事的日志每小时最多一条（warn_limited）。
 """
 from __future__ import annotations
 
 import logging
 import os
 import re
+import time
 from pathlib import Path
 
 import yaml
@@ -25,6 +28,16 @@ AI_SITES = "ai-sites.yaml"
 _SAFE = re.compile(r"[A-Za-z0-9_-]{1,64}")   # 同 twin._SAFE：租户 / 站码只许这些字符，挡住 ..、/、空串
 log = logging.getLogger("cfglocal")
 _cache: dict[str, tuple] = {}
+_warned: dict[tuple, float] = {}
+WARN_EVERY_S = 3600
+
+
+def warn_limited(key: tuple, msg: str, *args) -> None:
+    """同一 key 每小时最多记一条 WARNING（api 每个请求都会读叠加文件，不能每次都记）。"""
+    now = time.monotonic()
+    if key not in _warned or now - _warned[key] >= WARN_EVERY_S:
+        _warned[key] = now
+        log.warning(msg, *args)
 
 
 def root() -> Path | None:
@@ -39,7 +52,7 @@ def _inside(r: Path, *parts: str) -> Path | None:
     f = r.joinpath(*parts)
     try:
         if not f.resolve().is_relative_to(r.resolve()):
-            log.warning("config-local: %s 指到目录外，忽略", f)
+            warn_limited(("outside", str(f)), "config-local: %s 指到目录外，忽略", f)
             return None
     except OSError:
         return None

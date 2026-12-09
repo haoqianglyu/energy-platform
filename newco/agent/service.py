@@ -195,7 +195,10 @@ class Service:
             try:
                 st = self.store.license_state(site)
             except Exception as e:   # noqa: BLE001
-                log.warning("%s 读年费许可失败，照常巡检：%s", site, e)
+                key = ("license-err", site, now.replace(minute=0, second=0, microsecond=0))
+                if key not in self.attempted:   # 每站每小时一条（叠加了库里没有的站时每分钟都会走到这里）
+                    self.attempted.add(key)
+                    log.warning("%s 读年费许可失败，照常巡检：%s", site, e)
                 st = "active"
             if st in license.BLOCKED:
                 key = ("license", site, now.replace(minute=0, second=0, microsecond=0))
@@ -228,14 +231,15 @@ class Service:
         return jobs
 
     def _site_ok(self, site: str, now: datetime, check) -> bool:
-        """一个站查不到（如 config-local 叠加了不存在的站）/ 查询出错：只跳过这个站（每站每小时记一次日志），不拖垮整轮调度。"""
+        """一个站查不到（如 config-local 叠加了不存在的站）/ 查询出错：只跳过这个站，不拖垮整轮调度。
+        每站每小时记一次日志，带堆栈（编程错误也查得到）；同一小时内其余的不再记。"""
         try:
             return bool(check())
         except Exception as e:   # noqa: BLE001
             key = ("lookup", site, now.replace(minute=0, second=0, microsecond=0))
             if key not in self.attempted:
                 self.attempted.add(key)
-                log.warning("%s 本轮跳过（查站 / 查记录失败）：%s", site, e)
+                log.warning("%s 本轮跳过（查站 / 查记录失败）：%s", site, e, exc_info=True)
             return False
 
     def next_wake(self, now: datetime) -> datetime:

@@ -83,7 +83,11 @@ def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_
                 if not any(i["level"] == "error" for i in chk.get("issues") or []):   # 有 error 的照仓库文件处理（下面抛 LayoutError）
                     resolve_layout(chk, [], {})
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-                logging.getLogger("twin").warning("config-local twin %s/%s 忽略：%s", tenant, code, e)
+                cfglocal.warn_limited(("twin", tenant, code), "config-local twin %s/%s 忽略：%s", tenant, code, e)
+                continue
+            if raw.get("station") not in (None, code):   # 拷错文件时好查（仓库文件照旧静默跳过）
+                cfglocal.warn_limited(("twin-station", tenant, code), "config-local twin %s/%s 忽略：文件里 station=%r",
+                                      tenant, code, raw.get("station"))
                 continue
         else:
             raw = json.loads(f.read_text(encoding="utf-8"))

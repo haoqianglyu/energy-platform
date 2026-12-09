@@ -69,6 +69,14 @@ def ai_enabled(cfg: dict, tenant: str, code: str) -> tuple[bool, bool]:
     return hit is not None, bool(hit and hit[2])
 
 
+def ai_switch(cfg: dict, tenant: str, code: str, now: datetime) -> tuple[bool, str | None]:
+    """(界面开关, 下次巡检时间 ISO)：只开页面、不排定时巡检的站（patrol: false）不给下次时间。"""
+    enabled, scheduled = ai_enabled(cfg, tenant, code)
+    every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
+    nxt = next_patrol_at(now, int(cfg.get("patrol_minute", 5)), every_h).isoformat(timespec="seconds") if scheduled else None
+    return enabled, nxt
+
+
 def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
     """下一个巡检时刻（站本地时间）：从 0 点起每 every_h 小时的 HH:minute（同 newco/agent/service.py next_patrol）。"""
     every_h = max(1, int(every_h))
@@ -159,7 +167,7 @@ def ai_latest(site: str, request: Request):
         _attach_feedback(c, items, request.state.user)
     lt = items[0] if latest else None
     lo = items[-1] if last_ok else None
-    enabled, scheduled = ai_enabled(cfg, st["tenant_id"], st["code"])
+    enabled, next_at = ai_switch(cfg, st["tenant_id"], st["code"], now)
     every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
     minute = int(cfg.get("patrol_minute", 5))
     return {"site": st["code"], "station_id": st["id"], "enabled": enabled, "now": now.isoformat(timespec="seconds"),
@@ -172,8 +180,7 @@ def ai_latest(site: str, request: Request):
             "today": _today_counts(today),
             "schedule": {"every": f"{every_h}h", "every_hours": every_h, "minute": minute,
                          "daily_at": cfg.get("daily_at", "07:00")},
-            # 只开页面、不排定时巡检的站（patrol: false）不给下次时间
-            "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if scheduled else None}
+            "next_patrol_at": next_at}
 
 
 PATROL_SORTS: listing.Sorts = {
