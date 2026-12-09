@@ -19,7 +19,7 @@ import { ApiError } from '../src/admin/api.js'
 import { Select } from '../src/components/ui/select'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import DeviceRestoreDialog from '../src/admin/components/DeviceRestoreDialog.vue'
-import { removeError, restoreError, restoreOutcome } from '../src/admin/devcfg.js'
+import { removeError, restoreError, restoreOutcome, removeOutcome } from '../src/admin/devcfg.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const page = (items) => ({ items, page: 1, page_size: 20, total: items.length })
@@ -37,6 +37,10 @@ const text = (t) => $(t)?.textContent.replace(/\s+/g, ' ').trim()
 // 对话框关的时候有退场动画，节点会多留一会儿：按 data-state 判断
 const shown = (t) => { const el = $(t); return !!el && el.getAttribute('data-state') !== 'closed' }
 const boom = (status, code, detail) => new ApiError(status, detail, code)
+// 回车：init 里的 isComposing / keyCode 模拟输入法上屏候选词的那一下（Chrome 给 isComposing，Safari 只给 keyCode 229）
+const enter = async (t, { isComposing = false, keyCode = 13 } = {}) => { const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  Object.defineProperty(e, 'isComposing', { value: isComposing }); Object.defineProperty(e, 'keyCode', { value: keyCode }); $(t).dispatchEvent(e); await settle() }
+const hang = (k) => { let res, rej; api[k] = vi.fn(() => new Promise((a, b) => { res = a; rej = b })); return { ok: (v) => res(v), fail: (e) => rej(e) } }
 
 const ACTIVE = { id: 101, code: 'meter-c2', name: '2 号机电表', kind: 'meter', status: 'active', managed_by: 'db', asset_id: 57, asset_code: 'AS-000057', sn: 'EM-1', model_id: 12, profile_id: 31, gateway_id: 'gw-1', bus: 'rs485-a', conn: { unit_id: 4 }, overrides: {} }
 const RETIRED = { ...ACTIVE, id: 102, code: 'meter-c3', name: '3 号机电表', status: 'retired', asset_id: null, asset_code: null, sn: null, bus: null, conn: { unit_id: 5 } }
@@ -125,6 +129,7 @@ describe('移出', () => {
     expect(text('remove-reason-hint')).toContain('选填')
     expect($('remove-ok').disabled).toBe(true); expect(text('remove-missing')).toBe('还差：位号')
     await set('remove-confirm-input', 'meter-c'); expect($('remove-ok').disabled).toBe(true)
+    await set('remove-confirm-input', 'METER-C2'); expect($('remove-ok').disabled).toBe(true)      // 位号分大小写，和后端一样
     await set('remove-confirm-input', 'meter-c2'); expect($('remove-ok').disabled).toBe(false)
     $('remove-ok').click(); await settle()
     expect(api.removeConfigDevice.mock.calls).toEqual([[101, 'meter-c2', '']])
@@ -149,7 +154,8 @@ describe('移出', () => {
     await set('remove-confirm-input', 'meter-c2')
     expect($('remove-own-loading')).toBeTruthy(); expect($('remove-ok').disabled).toBe(true)
     res(boom(404, 'not_found', 'x')); await settle()
-    expect(text('remove-unknown')).toMatch(/没查到.*如果是客户自有设备.*直接报废.*必须填原因/)
+    expect(text('remove-unknown')).toMatch(/没查到.*如果是客户自有设备.*台账记录直接报废、不能撤销.*必须填原因/)
+    expect(text('remove-unknown')).toMatch(/如果是平台硬件，移出后回到「已分配」/)
     expect($('remove-ok').disabled).toBe(false)
     api.removeConfigDevice = vi.fn(async () => { throw boom(400, 'confirm_required', '客户设备移出即报废，要填原因') })
     $('remove-ok').click(); await settle()
@@ -166,6 +172,7 @@ describe('移出', () => {
     expect(api.configDevices.mock.calls.length).toBeGreaterThan(n)
     expect(text('notice-title')).toBe('2 号机电表（meter-c2） 已移出项目')
     expect(text('devcfg-notice')).toContain('还要「提交版本」并下发，网关才会停止采集这台设备。')
+    expect(text('devcfg-notice')).toContain('下发在「网关状态」里这台网关的「配置下发」操作。')
     $('notice-submit').click(); await settle()
     expect($('submit-dialog')).toBeTruthy()
     $('notice-close').click(); await settle(); expect($('devcfg-notice')).toBeFalsy()
@@ -175,6 +182,70 @@ describe('移出', () => {
     $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
     $('remove-ok').click(); await settle()
     expect(text('devcfg-notice')).toContain('不用再提交版本'); expect(text('devcfg-notice')).not.toContain('停止采集'); expect($('notice-submit')).toBeFalsy()
+  })
+  test('成功但草稿有问题（draft.ok = false）：把问题列出来，说明要先解决，不给「提交版本」', async () => {
+    tabApi(); await mountTab()
+    $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
+    const errors = ['总线 rs485-a 地址 5 重复：meter-x、meter-y', '设备 meter-y 没有钉点表版本']
+    api.removeConfigDevice = vi.fn(async () => { cfgNow.draft = { ok: false, errors, cfg_version: null }; return {} })
+    $('remove-ok').click(); await settle()
+    expect(text('devcfg-notice')).toContain('还要「提交版本」并下发，网关才会停止采集这台设备。')
+    expect(text('devcfg-notice')).toContain('草稿现在有 2 个问题，要先解决才能提交')
+    expect([...$('notice-errors').querySelectorAll('li')].map((x) => x.textContent)).toEqual(errors)
+    expect($('notice-submit')).toBeFalsy()
+  })
+  test('成功但移出后配置没读出来：页面是「加载失败」；重试成功后看到提示，不替它说「不用提交」，草稿有变更就给「提交版本」', async () => {
+    tabApi(); await mountTab()
+    $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
+    let down = false; const good = api.gatewayConfig
+    api.gatewayConfig = vi.fn(async (g) => { if (down) throw boom(500, undefined, 'HTTP 500'); return good(g) })
+    api.removeConfigDevice = vi.fn(async () => { down = true; cfgNow.draft.cfg_version = 'v2'; return {} })
+    $('remove-ok').click(); await settle()
+    expect(toast.success).toHaveBeenCalledWith('2 号机电表（meter-c2） 已移出'); expect(shown('remove-dialog')).toBe(false)
+    expect(text('devcfg-error')).toContain('加载失败'); expect($('devcfg-notice')).toBeFalsy()
+    down = false; $('devcfg-retry').click(); await settle()
+    expect(text('notice-title')).toBe('2 号机电表（meter-c2） 已移出项目')
+    expect(text('devcfg-notice')).toMatch(/这次没读到草稿的状态.*有未提交的变更，就还要「提交版本」并下发/); expect(text('devcfg-notice')).not.toContain('不用再提交')
+    expect($('draft-dirty')).toBeTruthy(); expect($('notice-submit')).toBeTruthy()          // 重试把配置重新读了一遍，不是失败前的旧状态
+  })
+  test('回车提交和按钮同一套条件：位号不对、原因没填、输入法上屏的回车都不发请求；条件满足才发；处理中回车、再点都不会发第二次', async () => {
+    tabApi({ own: 'customer' }); await mountTab()
+    $('remove-device').click(); await settle()
+    const h = hang('removeConfigDevice')
+    await set('remove-confirm-input', 'meter-c'); await set('remove-reason', '设备拆除'); await enter('remove-confirm-input'); await enter('remove-reason')
+    await set('remove-confirm-input', 'meter-c2'); await set('remove-reason', ''); await enter('remove-confirm-input'); await enter('remove-reason')
+    await set('remove-reason', '设备拆'); await enter('remove-reason', { isComposing: true }); await enter('remove-reason', { keyCode: 229 }); await enter('remove-confirm-input', { isComposing: true })
+    expect(api.removeConfigDevice).not.toHaveBeenCalled()
+    await set('remove-reason', '设备拆除'); await enter('remove-reason')
+    expect(api.removeConfigDevice.mock.calls).toEqual([[101, 'meter-c2', '设备拆除']])
+    expect($('remove-ok').disabled).toBe(true); expect(text('remove-ok')).toBe('处理中…')
+    await enter('remove-reason'); await enter('remove-confirm-input'); $('remove-ok').click(); await settle()
+    expect(api.removeConfigDevice).toHaveBeenCalledTimes(1)
+    h.ok({}); await settle(); expect(shown('remove-dialog')).toBe(false)
+  })
+  test('台账归属还在查的时候按回车：不发请求', async () => {
+    tabApi(); api.asset = vi.fn(() => new Promise(() => {})); await mountTab()
+    $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
+    await enter('remove-confirm-input'); await enter('remove-reason')
+    expect(api.removeConfigDevice).not.toHaveBeenCalled()
+  })
+  test('设备没有台账记录（asset_id 为空）：不查归属，不写硬件去向，输对位号就能移出', async () => {
+    tabApi({ active: [{ ...ACTIVE, asset_id: null, asset_code: null, sn: null }] }); await mountTab()
+    $('remove-device').click(); await settle()
+    expect(api.asset).not.toHaveBeenCalled()
+    expect($('remove-own-loading') || $('remove-platform') || $('remove-customer') || $('remove-unknown')).toBeFalsy()
+    await set('remove-confirm-input', 'meter-c2'); expect($('remove-ok').disabled).toBe(false)
+    await enter('remove-confirm-input')
+    expect(api.removeConfigDevice.mock.calls).toEqual([[101, 'meter-c2', '']])
+  })
+  test('409 state_changed 但不是「已移出」（比如数据库的状态约束拦下的）：不说成别人已移出，把服务器的说明原样带上；仍然刷新列表', async () => {
+    tabApi(); await mountTab()
+    $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
+    const n = api.configDevices.mock.calls.length
+    api.removeConfigDevice = vi.fn(async () => { throw boom(409, 'state_changed', '设备状态不能从 spare 改成 retired') })
+    $('remove-ok').click(); await settle()
+    expect(text('remove-error')).toContain('设备状态不能从 spare 改成 retired'); expect(text('remove-error')).toContain('列表已刷新'); expect(text('remove-error')).not.toContain('已经被移出了')
+    expect(api.configDevices.mock.calls.length).toBeGreaterThan(n)
   })
   test('被场景配置引用（409 scene_referenced）：原话带上是哪几处，并说明要先改场景配置；对话框不关、设备还在', async () => {
     tabApi(); await mountTab()
@@ -261,7 +332,7 @@ describe('移回', () => {
     tabApi(); const w = await mountTab(); await openRestore(w)
     api.restoreConfigDevice = vi.fn(async () => { throw boom(409, 'asset_unavailable', '原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件') })
     $('restore-ok').click(); await settle()
-    expect(text('restore-error')).toContain('现在是「维修中」'); expect(text('restore-error')).toContain('在「换一台硬件」里选一台再点「移回」')
+    expect(text('restore-error')).toBe('原硬件 AS-000057 现在是「维修中」，不能装回。要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。')     // 后端原话里「可带 asset_id…」那半句不露给用户
     expect($('restore-asset')).toBeTruthy()
     expect(api.assets).toHaveBeenCalledWith({ model_id: 12, status: 'allocated', agent_id: 7, page_size: 50 })
     expect(text('restore-asset')).toContain('客户自有设备不用选硬件')
@@ -272,6 +343,34 @@ describe('移回', () => {
     $('restore-ok').click(); await settle()
     expect(api.restoreConfigDevice.mock.calls).toEqual([[102, { bus: 'rs485-a', asset_id: 88 }]])
     expect(text('notice-title')).toContain('台账 AS-000088')
+  })
+  test('请求进行中：按钮禁用、显示「处理中」，再点不会发第二次', async () => {
+    tabApi(); const w = await mountTab(); await openRestore(w)
+    const h = hang('restoreConfigDevice'); $('restore-ok').click(); await settle()
+    expect($('restore-ok').disabled).toBe(true); expect(text('restore-ok')).toBe('处理中…')
+    $('restore-ok').click(); await settle()
+    expect(api.restoreConfigDevice).toHaveBeenCalledTimes(1)
+    h.ok({ config_pending: false, latest: { seq: 2 } }); await settle(); expect(shown('restore-dialog')).toBe(false)
+  })
+  test('换硬件时搜索：新的结果里没有已选的那台，选择清掉，提交不带 asset_id', async () => {
+    tabApi(); const w = await mountTab(); await openRestore(w)
+    api.assets = vi.fn(async (q) => (q.q ? page([{ id: 90, sn: 'EM-90', asset_code: 'AS-000090' }]) : { ...page([{ id: 88, sn: 'EM-88', asset_code: 'AS-000088' }]), total: 60 }))
+    api.restoreConfigDevice = vi.fn(async () => { throw boom(409, 'asset_unavailable', '原硬件已不可用') }); $('restore-ok').click(); await settle()
+    dlgSelect(w, 'restore-pick-asset').vm.$emit('update:modelValue', '88'); await settle()
+    await set('restore-asset-q', 'EM-9'); await new Promise((r) => setTimeout(r, 350)); await settle()
+    expect(api.assets.mock.calls.at(-1)[0]).toMatchObject({ q: 'EM-9', model_id: 12, status: 'allocated', agent_id: 7 })
+    expect(dlgSelect(w, 'restore-pick-asset').props('modelValue')).toBe('')
+    api.restoreConfigDevice = vi.fn(async () => ({ config_pending: false })); $('restore-ok').click(); await settle()
+    expect(api.restoreConfigDevice.mock.calls).toEqual([[102, { bus: 'rs485-a' }]])
+  })
+  test('没接网关的设备（对话框单独挂）：不选总线、不带 bus 和 conn，直接能点', async () => {
+    tabApi(); const done = vi.fn()
+    const w = mount(DeviceRestoreDialog, { props: { device: { ...RETIRED, gateway_id: null }, project: { id: 1, agent: { id: 7 } }, gateway: null, buses: BUSES2, onDone: done }, attachTo: document.body }); mounted.push(w)
+    await settle()
+    expect($('restore-bus') || $('restore-info') || $('restore-conn-unit_id')).toBeFalsy(); expect(text('restore-notes')).not.toContain('网关不会马上采')
+    expect($('restore-ok').disabled).toBe(false)
+    api.restoreConfigDevice = vi.fn(async () => ({ config_pending: null, draft: null, latest: null })); $('restore-ok').click(); await settle()
+    expect(api.restoreConfigDevice.mock.calls).toEqual([[102, {}]]); expect(done).toHaveBeenCalledTimes(1)
   })
   test('没有可换的同型号硬件：说明先去设备库分配', async () => {
     tabApi(); api.assets = vi.fn(async () => page([])); const w = await mountTab(); await openRestore(w)
@@ -337,7 +436,6 @@ describe('移回', () => {
 describe('回包晚到', () => {
   const pickGw = async (w, id) => { w.findAllComponents(Select).find((s) => s.find('[data-testid="pick-gateway"]').exists()).vm.$emit('update:modelValue', id); await settle() }
   const twoGws = () => { api.gateways = vi.fn(async () => ({ items: [{ id: 'gw-1', name: '网关 1' }, { id: 'gw-2', name: '网关 2' }] })) }
-  const hang = (k) => { let res, rej; api[k] = vi.fn(() => new Promise((a, b) => { res = a; rej = b })); return { ok: (v) => res(v), fail: (e) => rej(e) } }
   test('移出还在路上就切到别的网关：只弹短提示，不在别的网关页面上留「不用提交 / 提交版本」', async () => {
     tabApi(); twoGws(); const w = await mountTab()
     $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2')
@@ -381,6 +479,35 @@ describe('回包晚到', () => {
     $('remove-cancel').click(); await settle(); api.asset = vi.fn(async (id) => ({ id, ownership: 'platform' }))
     $$('remove-device')[0].click(); await settle()
     expect(text('remove-reason-hint')).toContain('选填')
+  })
+  test('A 网关的提交还在路上就切到 B：A 的回包不改 B 的提示、不关 B 的提交框；A 失败也不写进 B 的提交框', async () => {
+    for (const fail of [false, true]) {
+      tabApi(); twoGws()
+      api.configDevices = vi.fn(async (sid, q) => page(q.status === 'retired' ? [] : [{ ...ACTIVE, gateway_id: q.gateway_id }]))
+      const w = await mountTab()
+      const removeHere = async () => { $('remove-device').click(); await settle(); await set('remove-confirm-input', 'meter-c2'); cfgNow.draft.cfg_version += 'x'; $('remove-ok').click(); await settle() }
+      await removeHere(); $('notice-submit').click(); await settle()
+      const h = hang('submitGatewayConfig'); $('submit-confirm').click(); await settle()
+      expect(api.submitGatewayConfig.mock.calls[0][0]).toBe('gw-1')
+      await pickGw(w, 'gw-2'); expect($('devcfg-notice')).toBeFalsy()
+      await removeHere(); expect(text('devcfg-notice')).toContain('还要「提交版本」并下发'); $('notice-submit').click(); await settle()
+      if (fail) h.fail(boom(422, 'config_invalid', 'gw-1 的草稿有问题')); else h.ok({ created: true, seq: 3 })
+      await settle()
+      expect(text('devcfg-notice')).toContain('还要「提交版本」并下发'); expect(text('devcfg-notice')).not.toContain('版本已提交'); expect($('notice-submit')).toBeTruthy()
+      expect(shown('submit-dialog')).toBe(true); expect(text('submit-dialog')).not.toContain('gw-1 的草稿有问题')
+      if (fail) expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('gw-1 提交版本失败')); else expect(toast.success).toHaveBeenCalledWith('gw-1：已提交第 3 版')
+      mounted.splice(0).forEach((x) => x.unmount()); document.body.innerHTML = ''
+    }
+  })
+  test('提交还在路上时页面上换了一条新的提示（同一台网关）：回包不把新提示改成「版本已提交」', async () => {
+    const B = { ...ACTIVE, id: 103, code: 'meter-c9', name: '9 号机电表', asset_id: 58 }
+    tabApi({ active: [ACTIVE, B] }); await mountTab()
+    $$('remove-device')[0].click(); await settle(); await set('remove-confirm-input', 'meter-c2'); cfgNow.draft.cfg_version = 'v2'; $('remove-ok').click(); await settle()
+    $('notice-submit').click(); await settle(); const h = hang('submitGatewayConfig'); $('submit-confirm').click(); await settle()
+    $$('remove-device')[1].click(); await settle(); await set('remove-confirm-input', 'meter-c9'); cfgNow.draft.cfg_version = 'v3'; $('remove-ok').click(); await settle()
+    expect(text('notice-title')).toContain('meter-c9')
+    h.ok({ created: true, seq: 3 }); await settle()
+    expect(text('notice-title')).toContain('meter-c9'); expect(text('devcfg-notice')).toContain('还要「提交版本」并下发'); expect(text('devcfg-notice')).not.toContain('版本已提交')
   })
   test('移回：A 的报错和硬件列表晚到，不写进 B 的对话框', async () => {
     const B = { ...RETIRED, id: 104, code: 'meter-c8', name: '8 号机电表', conn: { unit_id: 8 } }
@@ -442,6 +569,8 @@ describe('报错和成功提示的纯函数', () => {
     expect(removeError(boom(403, 'forbidden', 'forbidden')).text).toContain('没有权限')
     expect(removeError(new TypeError('Failed to fetch')).text).toContain('网络不通')
     expect(removeError(boom(500, undefined, 'HTTP 500')).text).toBe('HTTP 500')
+    expect(removeError(boom(409, 'state_changed', '设备已移出项目'))).toEqual({ text: '这台设备已经被移出了（可能别人刚操作过），列表已刷新。', refresh: true })
+    expect(removeError(boom(409, 'state_changed', '设备状态不能从 spare 改成 retired'))).toEqual({ text: '这次没有生效，设备现在的状态和页面上的可能不一样，列表已刷新。服务器的说明：设备状态不能从 spare 改成 retired', refresh: true })
   })
   test('restoreError：各错误码', () => {
     expect(restoreError(boom(409, 'already_exists', '和已有记录冲突（device_asset_device_id_key）'))).toMatchObject({ pickAsset: true, text: expect.stringContaining('还绑着别的设备') })
@@ -451,6 +580,27 @@ describe('报错和成功提示的纯函数', () => {
     expect(restoreError(boom(404, 'not_found', '项目设备不存在'))).toMatchObject({ refresh: true })
     expect(restoreError(boom(404, 'not_found', '设备库里没有这台设备'), true)).toMatchObject({ pickAsset: true })
     expect(restoreError(boom(409, 'yaml_managed', '')).text).toContain('YAML')
+    expect(restoreError(boom(409, 'state_changed', '设备已在项目里，不用移回')).text).toContain('已经在项目里了')
+    expect(restoreError(boom(409, 'state_changed', '设备状态不能从 spare 改成 active'))).toEqual({ text: '这次没有生效，设备现在的状态和页面上的可能不一样，列表已刷新。服务器的说明：设备状态不能从 spare 改成 active', refresh: true })
+  })
+  test('restoreError：asset_unavailable 用界面的说法，后端原话里的「asset_id」不露给用户（后端现有的每一句都过一遍）', () => {
+    const SELECT = '要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。', LEAVE = '「换一台硬件」不要选，直接点「移回」。'
+    const say = (d) => { const x = restoreError(boom(409, 'asset_unavailable', d)); expect(x.pickAsset).toBe(true); expect(x.text).not.toMatch(/asset_id/); return x.text }
+    expect(say('客户自有设备移回时自动新建台账记录，不能带 asset_id')).toBe(`这是客户自有设备，移回时会自动新建台账记录，不用选硬件。${LEAVE}`)
+    expect(say('原硬件 AS-000057 仍可用，移回不换硬件（不带 asset_id 即装回原硬件；要换走「原位更换」）')).toBe(`原硬件 AS-000057 仍可用，移回时不能换硬件（要换，移回后走「原位更换」）。${LEAVE}`)
+    expect(say('原硬件 AS-000057 现在是「维修中」，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件')).toBe(`原硬件 AS-000057 现在是「维修中」，不能装回。${SELECT}`)
+    expect(say('找不到这台设备移出前的硬件记录；带 asset_id 指定一台已分配给本项目代理商的同型号硬件')).toBe(`找不到这台设备移出前的硬件记录。${SELECT}`)
+    expect(say('换上的设备必须是「已分配」给本项目代理商的')).toBe(`换上的设备必须是「已分配」给本项目代理商的。${SELECT}`)
+    expect(say('换上的设备型号和原来不同：移回只能换同型号（不同型号要重钉点表，走「原位更换」）')).toContain('型号和原来不同')
+    expect(say('以后新加的一句 asset_id 怎样怎样')).toBe(`原硬件已不可用。${SELECT}`)
+    expect(say('')).toBe(`原硬件已不可用。${SELECT}`)
+  })
+  test('removeOutcome：没读到配置 / 草稿有问题 / 和最新版本一致 / 有未提交的变更', () => {
+    expect(removeOutcome(null)).toMatchObject({ submit: true, errors: [] }); expect(removeOutcome(null).lines[0]).toContain('这次没读到草稿的状态')
+    expect(removeOutcome({ draft: { ok: false, errors: ['a', 'b'], cfg_version: null }, latest: { cfg_version: 'v1' } })).toEqual({ submit: false, errors: ['a', 'b'], lines: ['还要「提交版本」并下发，网关才会停止采集这台设备。', '草稿现在有 2 个问题，要先解决才能提交：'] })
+    expect(removeOutcome({ draft: { ok: true, errors: [], cfg_version: 'v1' }, latest: { cfg_version: 'v1' } })).toMatchObject({ submit: false, lines: [expect.stringContaining('不用再提交版本')] })
+    expect(removeOutcome({ draft: { ok: true, errors: [], cfg_version: 'v2' }, latest: { cfg_version: 'v1' } })).toEqual({ submit: true, errors: [], lines: ['还要「提交版本」并下发，网关才会停止采集这台设备。'] })
+    expect(removeOutcome({ draft: { ok: true, errors: [], cfg_version: 'v2' }, latest: null }).submit).toBe(true)
   })
   test('restoreOutcome：没接网关 / 不用提交 / 要提交 / 草稿有问题 / 没读到草稿 / 从没提交过', () => {
     expect(restoreOutcome({ config_pending: null, draft: null, latest: null })).toEqual({ submit: false, errors: [], lines: ['这台设备没接网关，不用提交版本。'] })

@@ -21,7 +21,7 @@ import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
-import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome } from '../devcfg.js'
+import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
@@ -49,7 +49,8 @@ async function loadGws(sid = props.project.id) {
 }
 watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
 // 加载失败可重试：网关列表没拿到就重拉列表，拿到了就只重拉当前网关的配置
-const retry = () => loadGws()
+// 配置读过一次之后再失败（比如移出后刷新没成功），网关没变，loadGws 不会再读配置，这里补读一次，不然页面上留的是失败前的旧草稿状态
+const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadGws(); if (had && g0 && gid.value === g0) refresh() }
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
@@ -72,10 +73,9 @@ async function onRemoved({ device: d }) {
   toast.success(`${devText(d)} 已移出`)
   if (d.gateway_id !== gid.value) return
   const ok = await refresh(); if (d.gateway_id !== gid.value) return
-  // 草稿和最新版本一样 = 这台设备还没进过已提交的版本（刚配入就移出），网关本来就没在采它
-  const pending = !ok || dirty.value || !cfg.value?.draft.ok
-  notice.value = { title: `${devText(d)} 已移出项目`, submit: pending, errors: [],
-    lines: pending ? ['还要「提交版本」并下发，网关才会停止采集这台设备。', PUSH_HINT] : ['草稿和最新已提交的版本一致，不用再提交版本。这一版如果还没下发到网关，仍要下发。'] }
+  // 配置没读到（ok = false）时页面是「加载失败 · 重试」，这条提示在重试成功后才看得到，所以不替它猜要不要提交
+  const o = removeOutcome(ok ? cfg.value : null)
+  notice.value = { title: `${devText(d)} 已移出项目`, submit: o.submit, errors: o.errors, lines: o.submit || o.errors.length ? [o.lines[0], PUSH_HINT, ...o.lines.slice(1)] : o.lines }
 }
 async function onRestored({ device: d, result: r }) {
   if (restoring.value === d) restoring.value = null
@@ -126,15 +126,20 @@ async function saveEdit() {
 const submitGw = ref('')
 const submitting = ref(false), note = ref(''), sBusy = ref(false), sErr = ref('')
 async function submit() {
+  if (sBusy.value) return
   sBusy.value = true; sErr.value = ''
+  // 回包可能晚到：记下发起时的网关和当时页面上的那条提示，回来时不是同一个就不动页面
+  const g = gid.value, n = notice.value
   try {
-    const g = gid.value; if (submitGw.value && submitGw.value !== g) { sErr.value = '网关已切换，请重新打开提交'; return }
+    if (submitGw.value && submitGw.value !== g) { sErr.value = '网关已切换，请重新打开提交'; return }
     const r = await api.submitGatewayConfig(g, note.value.trim())
-    submitting.value = false; note.value = ''
-    toast.success(r.created ? `已提交第 ${r.seq} 版` : '内容和最新版本相同，没有新建版本'); refresh()
+    const here = g === gid.value       // 已经切到别的网关：那边的提交框、草稿和提示都不是这次提交的，只弹一条带网关编号的短提示
+    toast.success(`${here ? '' : `${g}：`}${r.created ? `已提交第 ${r.seq} 版` : '内容和最新版本相同，没有新建版本'}`)
+    if (!here) return
+    submitting.value = false; note.value = ''; refresh()
     // 移出 / 移回后留在页面上的「还要提交版本」已经做完了，只剩下发
-    if (notice.value?.submit) notice.value = { ...notice.value, submit: false, lines: ['版本已提交，还要下发到网关才生效。', PUSH_HINT] }
-  } catch (e) { sErr.value = Array.isArray(e.detail) ? e.detail.join('；') : errText(e) } finally { sBusy.value = false }
+    if (n?.submit && notice.value === n) notice.value = { ...n, submit: false, lines: ['版本已提交，还要下发到网关才生效。', PUSH_HINT] }
+  } catch (e) { if (g === gid.value) sErr.value = Array.isArray(e.detail) ? e.detail.join('；') : errText(e); else toast.error(`${g} 提交版本失败：${Array.isArray(e.detail) ? e.detail.join('；') : errText(e)}`) } finally { sBusy.value = false }
 }
 // ---- 两版差异 ----
 const togglePick = (s) => { pick.value = pick.value.includes(s) ? pick.value.filter((x) => x !== s) : [...pick.value.slice(-1), s] }

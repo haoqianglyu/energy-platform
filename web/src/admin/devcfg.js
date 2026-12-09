@@ -137,11 +137,22 @@ const said = (e) => (typeof e?.detail === 'string' && e.detail) || ''
 const RETRY = '和别人同时进行的操作撞上了，这次没有生效，直接再点一次即可。'
 const offline = (e) => (!e?.status ? '请求没有发出去（网络不通或服务没响应），这次没有生效，请重试。' : '')
 
+// state_changed 不只是「别人先做了」：数据库的状态约束拦下来的也是这个码，detail 是约束的原话。不是预期的那一句就原样带出，不替它编原因
+const changed = (d) => `这次没有生效，设备现在的状态和页面上的可能不一样，列表已刷新。服务器的说明：${d}`
+// asset_unavailable 的 detail 里有「带 asset_id」这样的接口说法，界面上换成「换一台硬件」；leave = 这次不该选硬件
+function assetSaid(d) {
+  if (/客户自有/.test(d)) return { said: '这是客户自有设备，移回时会自动新建台账记录，不用选硬件', leave: true }
+  const m = /原硬件 (\S+) 仍可用/.exec(d)
+  if (m) return { said: `原硬件 ${m[1]} 仍可用，移回时不能换硬件（要换，移回后走「原位更换」）`, leave: true }
+  const t = d.replace(/[；;，,]\s*可?带 asset_id.*$/, '')
+  return { said: /asset_id/.test(t) ? '' : t }
+}
+
 /** 移出的报错 → { text, refresh }；refresh = 列表里这一行已经过时，要重新拉 */
 export function removeError(e) {
   const d = said(e), c = e?.code, s = e?.status
   if (c === 'scene_referenced') return { text: `${d || '这台设备被本站场景配置引用，不能移出'}。场景公式和场景告警按位号取数，被引用的设备移出后会一直用旧数或缺数，所以要先改场景配置。` }
-  if (c === 'state_changed') return { text: '这台设备已经被移出了（可能别人刚操作过），列表已刷新。', refresh: true }
+  if (c === 'state_changed') return { text: !d || /已移出项目/.test(d) ? '这台设备已经被移出了（可能别人刚操作过），列表已刷新。' : changed(d), refresh: true }
   if (c === 'conflict') return { text: RETRY }
   if (c === 'confirm_required') return { text: /原因/.test(d) ? '这是客户自有设备，移出后台账直接报废，要填原因。' : '输入的位号和这台设备不一致。', needReason: /原因/.test(d) }
   if (c === 'yaml_managed') return { text: d || '这台设备由 YAML 管理，只读。' }
@@ -153,10 +164,10 @@ export function removeError(e) {
 /** 移回的报错 → { text, refresh, pickAsset, addr }；pickAsset = 露出「换一台硬件」，addr = 问题出在地址上；withAsset = 这次请求带了 asset_id */
 export function restoreError(e, withAsset = false) {
   const d = said(e), c = e?.code, s = e?.status
-  // detail 里的「带 asset_id」是接口的说法，界面上就是下面的「换一台硬件」
-  if (c === 'asset_unavailable') return { text: `${d || '原硬件已不可用'}。要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。`, pickAsset: true }
+  if (c === 'asset_unavailable') { const a = assetSaid(d)
+    return { text: `${a.said || '原硬件已不可用'}。${a.leave ? '「换一台硬件」不要选，直接点「移回」。' : '要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。'}`, pickAsset: true } }
   if (c === 'meter_conflict') return { text: d || '已有在用的电表，不能再移回这一块。' }
-  if (c === 'state_changed') return { text: '这台设备已经在项目里了（可能别人刚移回），列表已刷新。', refresh: true }
+  if (c === 'state_changed') return { text: !d || /已在项目里/.test(d) ? '这台设备已经在项目里了（可能别人刚移回），列表已刷新。' : changed(d), refresh: true }
   if (c === 'conflict') return { text: RETRY }
   if (c === 'already_exists') return { text: `换上的硬件在台账里还绑着别的设备，换一台再试。${d ? `（${d}）` : ''}`, pickAsset: true }
   if (c === 'yaml_managed') return { text: d || '这台设备或它的网关由 YAML 管理，只读。' }
@@ -180,6 +191,16 @@ export function restoreOutcome(r) {
   if (!r.draft) lines.push('这次没读到草稿的校验结果，以页面上方的草稿状态为准。')
   else if (!r.latest) lines.push('这个网关还没有提交过版本。')
   return { submit: !!r.draft, lines, errors: [] }
+}
+
+/** 移出成功后的提示：cfg = 移出后重新读到的网关配置（没读到传 null）→ { submit, lines, errors }，字段同 restoreOutcome */
+export function removeOutcome(cfg) {
+  const need = '还要「提交版本」并下发，网关才会停止采集这台设备。'
+  if (!cfg?.draft) return { submit: true, errors: [], lines: ['这次没读到草稿的状态，不知道要不要提交版本。页面加载出来后看上方的草稿状态：有未提交的变更，就' + need] }
+  if (!cfg.draft.ok) return { submit: false, errors: cfg.draft.errors || [], lines: [need, `草稿现在有 ${(cfg.draft.errors || []).length} 个问题，要先解决才能提交：`] }
+  // 草稿和最新版本一样 = 这台设备还没进过已提交的版本（刚配入就移出），网关本来就没在采它
+  if (cfg.draft.cfg_version === cfg.latest?.cfg_version) return { submit: false, errors: [], lines: ['草稿和最新已提交的版本一致，不用再提交版本。这一版如果还没下发到网关，仍要下发。'] }
+  return { submit: true, errors: [], lines: [need] }
 }
 
 /** 已移出的设备总线清空了，只剩地址参数：列表里显示成「原地址 #4」 */

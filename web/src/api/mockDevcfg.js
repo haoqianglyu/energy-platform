@@ -198,7 +198,9 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       // 原硬件现在还能不能装回：种子里标了去向的不能；设备库里真有的那台要仍是「已分配」给本项目代理商（移出后被配到别处就不行了）
       const ST = { in_stock: '在库', installed: '已安装', repair: '维修中', scrapped: '已报废', allocated: '已分配给别的代理商' }
       const lost = hw?.gone || (orig && (orig.status !== 'allocated' || orig.agent?.id !== agentOf(d.station_id)) ? ST[orig.status] || orig.status : '')
-      const pick = body?.asset_id != null && body.asset_id !== hw?.asset_id ? lib.find((x) => x.id === body.asset_id) : null
+      // 带的硬件要在操作人自己的范围里（代理商只看得到自己名下的），范围外和不存在一样是 404
+      const plat = me?.caps?.devices?.scope === 'platform', mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
+      const pick = body?.asset_id != null && body.asset_id !== hw?.asset_id ? lib.find((x) => x.id === body.asset_id && (plat || mine.has(x.agent?.id))) : null
       let bind
       if (hw?.ownership === 'customer') {
         if (body?.asset_id != null) return err(409, '客户自有设备移回时自动新建台账记录，不能带 asset_id', 'asset_unavailable')

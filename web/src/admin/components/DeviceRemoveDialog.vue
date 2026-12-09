@@ -40,6 +40,8 @@ const missing = computed(() => {
 })
 const ready = computed(() => !!props.device && own.value !== 'loading' && !missing.value.length && !busy.value && !gone.value)
 
+// 回车提交：和按钮同一套条件（位号、原因、归属、处理中都在 ready 里）；输入法上屏候选词的那一下回车不算
+function onEnter(e) { if (e.isComposing || e.keyCode === 229) return; submit() }
 async function submit() {
   if (!ready.value) return
   const d = props.device, my = seq
@@ -70,18 +72,18 @@ async function submit() {
         <li v-if="own === 'loading'"><Skeleton class="h-5 w-48" data-testid="remove-own-loading" /></li>
         <li v-else-if="own === 'customer'" class="font-medium text-destructive" data-testid="remove-customer">这是客户自有设备：移出后台账记录直接报废，报废不能撤销（以后移回会新建一条台账记录）。原因必填。</li>
         <li v-else-if="own === 'platform'" data-testid="remove-platform">硬件 <span class="break-all font-mono text-xs">{{ asset?.asset_code || cur?.asset_code }}</span> 回到「已分配」，可以再配到本代理商的其他项目。</li>
-        <li v-else-if="own === 'unknown'" data-testid="remove-unknown">没查到这台设备的台账归属。如果是客户自有设备，移出后台账记录直接报废、不能撤销，并且必须填原因。</li>
+        <li v-else-if="own === 'unknown'" data-testid="remove-unknown">没查到这台设备的台账归属，两种情况都可能：<span class="font-medium text-destructive">如果是客户自有设备，移出后台账记录直接报废、不能撤销，并且必须填原因；</span>如果是平台硬件，移出后回到「已分配」，可以再配到本代理商的其他项目。</li>
         <li>移出只改草稿：之后还要「提交版本」并下发，网关才会停止采集。</li>
       </ul>
       <div class="flex flex-col gap-3 text-sm">
         <div class="flex flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-x-1 gap-y-1"><label for="remove-confirm">请输入位号</label>
             <span class="inline-flex min-w-0 items-center gap-0.5 rounded bg-muted py-0.5 pl-1.5 pr-0.5"><code class="break-all font-mono text-foreground" data-testid="remove-expect">{{ cur?.code }}</code><CopyCode v-if="cur" :value="cur.code" label="位号" class="max-md:size-10" /></span><span>以确认</span></div>
-          <Input id="remove-confirm" v-model="typed" autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="cur?.code" class="font-mono max-md:h-10" data-testid="remove-confirm-input" @keydown.enter="submit" />
+          <Input id="remove-confirm" v-model="typed" autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="cur?.code" class="font-mono max-md:h-10" data-testid="remove-confirm-input" @keydown.enter="onEnter" />
         </div>
         <div class="flex flex-col gap-1.5">
           <label for="remove-reason">原因<span class="ml-1 text-xs text-muted-foreground" data-testid="remove-reason-hint">{{ needReason ? '必填' : '选填，记进操作日志和设备库履历' }}</span></label>
-          <Input id="remove-reason" v-model="reason" maxlength="200" placeholder="如：设备拆除、配错了项目" class="max-md:h-10" :aria-invalid="needReason && !!err && !reason.trim()" data-testid="remove-reason" @keydown.enter="submit" />
+          <Input id="remove-reason" v-model="reason" maxlength="200" placeholder="如：设备拆除、配错了项目" class="max-md:h-10" :aria-invalid="needReason && !!err && !reason.trim()" data-testid="remove-reason" @keydown.enter="onEnter" />
         </div>
       </div>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="remove-error">{{ err }}</p>

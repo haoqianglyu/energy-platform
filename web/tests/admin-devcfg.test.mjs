@@ -101,6 +101,9 @@ test('P1-01 假数据：客户自有设备移出要填原因；移出后设备�
   assert.equal(call('POST', url, { bus: 'rs485-a', asset_id: 99999 }).status, 404)
   const other = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id !== 2)
   assert.match(call('POST', url, { bus: 'rs485-a', asset_id: other.id }).json.detail, /必须是「已分配」给本项目代理商的/)
+  // 代理商自己操作时，别的代理商名下的硬件不在他的范围里：和不存在一样是 404（同后端 _restore_asset 按范围判）
+  const agent2 = { caps: { devices: { access: 'rw', scope: 'agent' } }, scopes: [{ kind: 'agent', agent: { id: 2 } }] }
+  assert.deepEqual([call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).status, call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).json.code], [404, 'not_found'])
   assert.equal(list('retired').some((x) => x.id === broken.id), true)      // 被拒的都没生效
   // 从设备库配入的（台账在 mockAssets 里）：台账详情归 mockAssets 答；移出后硬件被别的设备用掉，旧设备就装不回去了
   const mk = (code, unit, aid) => call('POST', '/admin/projects/21/config-devices', { name: code, code, gateway_id: 'gw-a', bus: 'rs485-a', conn: { unit_id: unit }, asset_id: aid })
