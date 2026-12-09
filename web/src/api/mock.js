@@ -3,7 +3,7 @@ import { modelsApi } from './mockModels.js'
 import { assetsApi } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset } from './mockDevcfg.js'
-import { mockList, MockListError } from '../lib/listing.js'
+import { mockList, MockListError, isDate } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
@@ -882,16 +882,21 @@ function projectsApi(method, p, q, body, me) {
 }
 
 // 标记已签合同 / 已交付（P1-07 POST /api/admin/projects/{id}/sign|deliver，只给平台管理员）：规则照 api_admin.project_sign / project_deliver
+// 请求体先校验（同后端 pydantic：缺字段 / 不是真实日期 → 422，在进接口函数查权限、confirm、阶段之前）
+function stageBody(act, b) {
+  const req = act === 'sign' ? ['contract_no', 'signed_on', 'license_starts_on', 'license_ends_on'] : ['delivered_on']
+  for (const k of req) if (b?.[k] == null || b[k] === '') return err(422, `${k}: Field required`)
+  for (const k of req.filter((k) => k !== 'contract_no')) if (!isDate(b[k])) return err(422, `${k}: Input should be a valid date`)
+  return null
+}
 function stageApi(act, id, body, me, platformRw) {
+  const bad = stageBody(act, body); if (bad) return bad
   if (!platformRw) return err(403, 'platform admin only')
   const s = projDb.stations.find((x) => x.id === id)
   if (!s) return err(404, `project ${id} not found`)
   const now = new Date().toISOString(), online = s.status === 'online'
   if (act === 'sign') {
     const b = body || {}, contract = (b.contract_no || '').trim()
-    // 同后端 SignBody：四项都必填（缺了 422），日期要是 YYYY-MM-DD
-    for (const k of ['contract_no', 'signed_on', 'license_starts_on', 'license_ends_on']) if (b[k] == null || b[k] === '') return err(422, `${k}: Field required`)
-    for (const k of ['signed_on', 'license_starts_on', 'license_ends_on']) if (!/^\d{4}-\d{2}-\d{2}$/.test(b[k])) return err(422, `${k}: Input should be a valid date`)
     if (b.license_ends_on < b.license_starts_on) return err(400, 'license_ends_on: 到期日不能早于起始日')
     if (!contract) return err(400, 'contract_no: 合同编号不能为空')
     if (b.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
@@ -904,7 +909,6 @@ function stageApi(act, id, body, me, platformRw) {
   } else {
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
     if (s.stage !== 'signed') return err(409, '项目不在已签合同阶段', 'state_changed')
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(body?.delivered_on || '')) return err(422, 'delivered_on: Field required')
     if (s.signed_on && body.delivered_on < s.signed_on) return err(400, 'delivered_on: 交付日期不能早于签约日期')
     Object.assign(s, { stage: 'delivered', stage_since: now, delivered_on: body.delivered_on })
     adminAudit('project.deliver', 'station', s.id, s.agent_id, { station_code: s.code, from_stage: 'signed', to_stage: 'delivered', delivered_on: body.delivered_on, gateway_online: online }, me)

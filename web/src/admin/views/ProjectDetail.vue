@@ -1,7 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
-// 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）。
+// 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）；重取失败只提示「刷新失败」，不清掉详情。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
@@ -46,6 +46,13 @@ async function retSave(confirm) {
 }
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
+// 阶段条标记后 / 409 冲突后重取：失败时保留当前详情和打开着的对话框，只在阶段条下面提示一句（不像首次加载那样整页换成报错）
+const refreshErr = ref('')
+async function refresh() {
+  const id = route.params.id
+  refreshErr.value = ''
+  try { const x = await api.project(id); if (id === route.params.id) p.value = x } catch (e) { if (id === route.params.id) refreshErr.value = `刷新失败（${errText(e)}），页面上可能还是旧状态，请稍后刷新本页` }
+}
 watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; tab.value = 'info'; load() } }, { immediate: true })
 // 账号页签：/api/admin/users?station_id= 服务端分页（只回这个站上的授权），嵌入表每页 10；切到页签才开始取
 const ulist = useServerList({ mode: 'page', pageSize: 10, filters: { station_id: '' }, fetch: (q) => (q.station_id ? api.users(q) : Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })) })
@@ -82,7 +89,8 @@ const info = computed(() => {
           </div>
         </div>
       </div>
-      <StageBar v-if="p.stage" :project="p" @changed="load(); refreshPending()" />
+      <StageBar v-if="p.stage" :project="p" @changed="refresh(); refreshPending()" />
+      <p v-if="refreshErr" role="status" class="-mt-3 text-xs text-destructive" data-testid="stage-refresh-err">{{ refreshErr }}</p>
 
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">

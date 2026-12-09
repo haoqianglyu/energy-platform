@@ -190,7 +190,8 @@ describe('阶段对话框的边角', () => {
     $('stage-sign').click(); await settle()
     await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
     $('stage-ok').click(); await settle()
-    expect($('stage-error')).not.toBeNull(); expect(w.emitted('changed')).toHaveLength(1)
+    expect($('stage-error').textContent).toContain('项目不在跟进阶段'); expect(w.emitted('changed')).toHaveLength(1)
+    expect($('sign-dialog')).not.toBeNull()
   })
 })
 
@@ -303,6 +304,45 @@ describe('运营概览：跟进超期', () => {
     expect(api.projects).toHaveBeenCalledTimes(50)
     expect($('ov-leads-truncated').textContent).toContain('只统计了前 5000 个')
     expect($('ov-leads-link').textContent).toContain('共 6000 个')
+    // 前 5000 个里没有超期的：不能说「没有超过提醒天数的项目」
+    expect($('ov-leads-none').textContent).toContain('已取的前 5000 个里没有超过提醒天数的'); expect(document.body.textContent).not.toContain('没有超过提醒天数的项目')
+  })
+  test('超过 50 页且有超期：待办和计数都写「前 N 个里」', async () => {
+    api.overview = async () => OV
+    api.projects = vi.fn(async (p) => ({ items: Array.from({ length: 100 }, (_, i) => P(p.page * 1000 + i, 'lead', { lead_days: 100, lead_overdue: p.page === 1 && i < 2 })), page: p.page, page_size: 100, total: 6000 }))
+    await route('/overview', Overview)
+    expect($('ov-sum-lead').textContent).toContain('已取的前 5000 个里 2 个超过提醒天数')
+    expect($('ov-leads-link').textContent).toContain('前 5000 个里 2 个超过提醒天数')
+  })
+  // 可控的 api.projects：每次调用挂起，手动放行
+  const pending = () => { const calls = []; const fn = vi.fn((p) => new Promise((r) => calls.push({ p, r }))); return { fn, calls } }
+  test('旧一轮晚回来不盖新结果：刷新后先回的新结果留着', async () => {
+    api.overview = async () => OV
+    const c = pending(); api.projects = c.fn
+    const { w } = await route('/overview', Overview)
+    $('ov-refresh').click(); await settle()
+    expect(c.calls).toHaveLength(2)
+    c.calls[1].r(page([P(2, 'lead', { lead_days: 200, lead_overdue: true })], { facets: 1 })); await settle()
+    c.calls[0].r(page([P(1, 'lead', { lead_days: 150, lead_overdue: true }), P(3, 'lead', { lead_days: 120, lead_overdue: true })], { facets: 1 })); await settle()
+    expect($('ov-leads-link').textContent).toContain('共 1 个')
+    expect([...$('ov-leads-overdue').querySelectorAll('a')].map((a) => a.dataset.testid)).toEqual(['ov-lead-st-2'])
+    w.unmount(); mounted.pop()
+  })
+  test('刷新或离开页面后，旧一轮不再取后面的页', async () => {
+    api.overview = async () => OV
+    const full = (n) => ({ items: Array.from({ length: 100 }, (_, i) => P(n * 1000 + i, 'lead')), page: 1, page_size: 100, total: 300 })
+    let c = pending(); api.projects = c.fn
+    await route('/overview', Overview)
+    $('ov-refresh').click(); await settle()
+    c.calls[1].r(page([], { facets: 1 })); await settle()
+    c.calls[0].r(full(1)); await settle()                         // 旧一轮第 1 页回来：序号已变，不取第 2 页
+    expect(c.fn.mock.calls.filter(([p]) => p.page === 2)).toHaveLength(0)
+    for (const x of mounted.splice(0)) x.unmount(); document.body.innerHTML = ''
+    c = pending(); api.projects = c.fn
+    const { w } = await route('/overview', Overview)
+    w.unmount(); mounted.pop()
+    c.calls[0].r(full(2)); await settle()                         // 卸载后第 1 页才回：也不取第 2 页
+    expect(c.fn).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -329,6 +369,19 @@ describe('项目详情：标记后重取项目，阶段条和许可卡片跟着�
     $('stage-ok').click(); await settle()
     expect($('stage-bar').dataset.stage).toBe('delivered'); expect($('stage-deliver')).toBeNull()
     expect($('stage-sub-delivered').textContent).toBe('2026-12-09')
+  })
+  test('409 后重取项目失败：详情和对话框都留着，冲突原话还在，另提示「刷新失败」', async () => {
+    let n = 0
+    api.project = vi.fn(async () => { if (n++) throw new TypeError('Failed to fetch'); return P(9, 'lead', { lead_days: 3 }) })
+    api.signProject = vi.fn(async () => { throw new ApiError(409, '项目不在跟进阶段（已签合同或已交付）', 'state_changed') })
+    await route('/projects/9', ProjectDetail, [], '/projects/:id')
+    $('stage-sign').click(); await settle()
+    await type($('sign-contract'), 'HT'); await type($('stage-confirm'), 'st-9')
+    $('stage-ok').click(); await settle()
+    expect(api.project).toHaveBeenCalledTimes(2)
+    expect($('stage-refresh-err').textContent).toContain('刷新失败')
+    expect($('stage-bar')).not.toBeNull(); expect($('sign-dialog')).not.toBeNull()
+    expect($('stage-error').textContent).toContain('项目不在跟进阶段'); expect(document.body.textContent).not.toContain('加载失败：')
   })
 })
 
@@ -390,7 +443,13 @@ describe('模拟数据（src/api/mock.js）', () => {
       expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, b, plat()).status, k).toBe(422)
     }
     expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, { ...full, signed_on: '2026/12/09' }, plat()).status).toBe(422)
-    expect(mockAdmin('POST', `/admin/projects/${s.id}/deliver`, { confirm: s.code }, plat()).status).not.toBe(200)
+    expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, { ...full, license_ends_on: '2027-02-30' }, plat()).status).toBe(422)   // 不是真实日期
+    expect(mockAdmin('POST', `/admin/projects/${s.id}/sign`, { ...full, signed_on: undefined, confirm: 'x' }, plat()).status).toBe(422)   // 422 先于 confirm（同后端）
+    const sg = _mockTestDb.stations.find((x) => x.code === 'st-6c8n5y3s')   // 已签合同：阶段对，只差交付日期
+    expect(mockAdmin('POST', `/admin/projects/${sg.id}/deliver`, { confirm: sg.code }, plat()).status).toBe(422)
+    expect(mockAdmin('POST', `/admin/projects/${sg.id}/deliver`, { delivered_on: '2026-02-30', confirm: sg.code }, plat()).status).toBe(422)
+    expect(mockAdmin('POST', `/admin/projects/${sg.id}/deliver`, { confirm: 'x' }, plat()).status).toBe(422)
+    expect(sg.stage).toBe('signed')
     expect(_mockTestDb.licenses.length).toBe(n); expect(s.stage).toBe('lead')
   })
   test('审核通过：开关开 = 跟进、不建许可（日期可不带）；关 = 不带日期 400', () => {
