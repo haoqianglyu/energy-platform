@@ -96,6 +96,26 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
                            "VALUES (clock_timestamp(), %s, %s, %s, 'GOOD', 'GOOD')", (self.tenant, self.pt[code], v))
 
+    def test_series_site_total_uses_main_meter_only(self):
+        """近期曲线（/api/series、/api/points/site:p_total/series 用的 _point_series）的全站总功率和历史曲线同口径：
+        有在用的总进线表就只用它，不把总表和分表加在一起；总表移出后才按分表合计。
+        钉的是 _point_series 里 p_total 走 _site_power_rows——改回「所有在用电表之和」时第一步得 52.5。"""
+        wipe = lambda: self.c.execute("DELETE FROM telemetry WHERE point_id = ANY(%s)", (list(self.pt.values()),))   # noqa: E731
+        wipe()                    # 别的用例写过的样本不要混进同一格
+        self.addCleanup(wipe)     # 自己写的也清掉：别的用例默认总表从没上过数
+        ts = self.c.execute("SELECT date_trunc('second', clock_timestamp())").fetchone()[0]
+        for code, v in ((M1, 10.0), (M2, 12.5), (MAIN, 30.0)):   # 同一个采样时刻三块表各一条
+            self.c.execute("INSERT INTO telemetry (time, tenant_id, point_id, value, quality, time_quality) "
+                           "VALUES (%s, %s, %s, %s, 'GOOD', 'GOOD')", (ts, self.tenant, self.pt[code], v))
+        last = lambda: self.api._point_series(self.c, self.st, "site:p_total", 5, None)["data"][-1][1]   # noqa: E731
+        self.assertAlmostEqual(last(), 30.0)
+        self.assertEqual(self.api._resolve_point(self.c, self.st, "site:p_total")["ids"], [self.pt[MAIN]])   # 历史曲线用的是同一块表
+        self.retire(MAIN)
+        self.assertAlmostEqual(last(), 22.5)
+        self.assertEqual(sorted(self.api._resolve_point(self.c, self.st, "site:p_total")["ids"]), sorted([self.pt[M1], self.pt[M2]]))
+        self.restore()
+        self.assertAlmostEqual(last(), 30.0)
+
     def hand_layout(self):
         """假装这个站有一份手写孪生布局（两台机各一个节点，功率取各自的电表）；每次返回一份新的，免得被改。"""
         raw = {"version": 1, "station": STATION, "devices": [
@@ -206,7 +226,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         self.assertEqual((vnote, self.caveat()), (f"{note}（1 块电表）", note))
         site = self.api._resolve_point(self.c, self.st, "site:p_total")
         self.assertEqual((site["ids"], site["device_name"], site["virtual"]), ([self.pt[M1]], f"全站（{note}）", True))
-        self.assertEqual(self.api._meter_points(self.c, self.sid, "p_total"), [self.pt[M1]])    # 总览趋势图用的同一块表
+        self.assertEqual(self.api._meter_points(self.c, self.sid, "p_total"), [self.pt[M1]])    # 在用的电表只剩这一块
         self.feed(**{M1: 10.0, M2: 12.5})                                                # 已移出的 M2 还在上数也不算
         proc = self.api._realtime(self.st)["process"]
         self.assertEqual((proc["total_kw"], proc["total_partial"], proc["total_note"]), (10.0, None, note))

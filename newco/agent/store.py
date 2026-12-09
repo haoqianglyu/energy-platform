@@ -47,6 +47,12 @@ class Store:
             self._st[site] = row
         return self._st[site]
 
+    def station_name(self, site: str) -> str:
+        """站 code → 项目名（station.name），同样限定在本租户内；每次都读库（改名后下一次巡检就用新名字）。"""
+        with self._conn() as c:
+            row = c.execute("SELECT name FROM station WHERE id = %s", (self.station(site)[0],)).fetchone()
+        return (row[0] if row else "") or ""
+
     def license_state(self, site: str) -> str:
         """年费许可状态（newco/license.py 口径）。每次都读库：续费后下一轮立即恢复。"""
         from .. import license

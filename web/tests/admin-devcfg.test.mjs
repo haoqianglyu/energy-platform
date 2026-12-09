@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canSeeDevcfg, diffConfigs, buildOverrides } from '../src/admin/devcfg.js'
-import { devcfgApi } from '../src/api/mockDevcfg.js'
+import { devcfgApi, devcfgAsset } from '../src/api/mockDevcfg.js'
 import { assetRows } from '../src/api/mockAssets.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
@@ -52,4 +52,73 @@ test('配入只认本代理商已分配的', () => {
   assert.equal(call('POST', '/admin/projects/21/config-devices', { ...base, code: 'o1', asset_id: other.id }).json.code, 'asset_unavailable')
   const r = call('POST', '/admin/projects/21/config-devices', { ...base, code: 'n1', asset_id: mine.id })
   assert.ok([201, 422].includes(r.status), JSON.stringify(r.json))   // 型号点表协议不合 modbus 时当场 422
+})
+
+test('移出 → 移回：要重新选总线；没提交过版本就移回不用再下发，提交过才提示；地址被占 422', () => {
+  const d = call('GET', '/admin/projects/21/config-devices?status=active&gateway_id=gw-a').json.items[0]
+  const url = `/admin/config-devices/${d.id}/restore`
+  call('POST', '/admin/gateways/gw-a/configs', {})                       // 先把前面用例留下的草稿提交掉
+  assert.equal(call('POST', url, { bus: d.bus }).json.code, 'state_changed')   // 在用的不能移回
+  assert.equal(call('POST', `/admin/config-devices/${d.id}/remove`, { confirm: d.code }).json.bus, null)
+  assert.equal(call('POST', url, {}).status, 422)                        // 移出时总线清掉了，必须重新给
+  assert.equal(call('POST', url, { bus: 'no-such' }).status, 422)
+  assert.equal(call('POST', url, { bus: d.bus }, fixtureMe('tenant_admin')).status, 403)
+  const r = call('POST', url, { bus: d.bus }).json
+  assert.deepEqual([r.status, r.bus, r.conn, r.config_pending], ['active', d.bus, d.conn, false])
+  assert.equal(r.draft.cfg_version, r.latest.cfg_version)
+  // 移出后提交过新版本（网关已经不采它了）再移回 → 还要提交版本并下发
+  call('POST', `/admin/config-devices/${d.id}/remove`, { confirm: d.code })
+  assert.equal(call('POST', '/admin/gateways/gw-a/configs', {}).json.created, true)
+  const taker = call('GET', '/admin/projects/21/config-devices?status=active&gateway_id=gw-a').json.items.find((x) => x.bus === d.bus)
+  if (taker) assert.match(call('POST', url, { bus: d.bus, conn: taker.conn }).json.detail, new RegExp(taker.code))
+  assert.equal(call('POST', url, { bus: d.bus }).json.config_pending, true)
+  assert.equal(call('GET', '/admin/gateways/gw-yaml/device-config').status, 200)
+  const y = call('GET', '/admin/projects/11/config-devices?status=retired').json.items[0]
+  assert.equal(call('POST', `/admin/config-devices/${y.id}/restore`, { bus: 'rs485-a' }).json.code, 'yaml_managed')
+})
+
+test('P1-01 假数据：客户自有设备移出要填原因；移出后设备行上的台账清空；移回时客户设备新建台账、原硬件不可用要换一台', () => {
+  const list = (st) => call('GET', `/admin/projects/21/config-devices?status=${st}&gateway_id=gw-a`).json.items
+  // 客户自有（种子里挂在 tcp-1 上的那台）：确认框靠台账详情的 ownership 判断
+  const cust = list('active').find((x) => x.bus === 'tcp-1')
+  assert.equal(devcfgAsset(cust.asset_id, plat).json.ownership, 'customer')
+  assert.equal(devcfgAsset(cust.asset_id, fixtureMe('tenant_admin')), null)
+  assert.equal('hw' in cust || 'ownership' in cust, false)                 // 接口的设备对象里没有归属（同后端 DeviceCfgOut）
+  const rm = (body) => call('POST', `/admin/config-devices/${cust.id}/remove`, body)
+  assert.deepEqual([rm({ confirm: 'x' }).status, rm({ confirm: 'x' }).json.code], [400, 'confirm_required'])
+  assert.match(rm({ confirm: cust.code }).json.detail, /要填原因/)
+  assert.match(rm({ confirm: cust.code, reason: '  ' }).json.detail, /要填原因/)
+  const gone = rm({ confirm: cust.code, reason: '拆除' }).json
+  assert.deepEqual([gone.status, gone.bus, gone.asset_id, gone.sn], ['retired', null, null, null])
+  assert.equal(devcfgAsset(cust.asset_id, plat).json.status, 'scrapped')
+  assert.equal(call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1', asset_id: 1 }).json.code, 'asset_unavailable')   // 客户设备不能带 asset_id
+  const back = call('POST', `/admin/config-devices/${cust.id}/restore`, { bus: 'tcp-1' }).json
+  assert.equal(back.status, 'active'); assert.notEqual(back.asset_id, cust.asset_id); assert.match(back.asset_code, /^AS-C/)
+  // 原硬件在维修的那台（种子里已移出、原地址 6）
+  const broken = list('retired').find((x) => x.conn.unit_id === 6), url = `/admin/config-devices/${broken.id}/restore`
+  const r = call('POST', url, { bus: 'rs485-a' })
+  assert.deepEqual([r.status, r.json.code], [409, 'asset_unavailable']); assert.match(r.json.detail, /维修中/)
+  assert.equal(call('POST', url, { bus: 'rs485-a', asset_id: 99999 }).status, 404)
+  const other = assetRows(AG).find((a) => a.status === 'allocated' && a.agent?.id !== 2)
+  assert.match(call('POST', url, { bus: 'rs485-a', asset_id: other.id }).json.detail, /必须是「已分配」给本项目代理商的/)
+  // 代理商自己操作时，别的代理商名下的硬件不在他的范围里：和不存在一样是 404（同后端 _restore_asset 按范围判）
+  const agent2 = { caps: { devices: { access: 'rw', scope: 'agent' } }, scopes: [{ kind: 'agent', agent: { id: 2 } }] }
+  assert.deepEqual([call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).status, call('POST', url, { bus: 'rs485-a', asset_id: other.id }, agent2).json.code], [404, 'not_found'])
+  assert.equal(list('retired').some((x) => x.id === broken.id), true)      // 被拒的都没生效
+  // 从设备库配入的（台账在 mockAssets 里）：台账详情归 mockAssets 答；移出后硬件被别的设备用掉，旧设备就装不回去了
+  const mk = (code, unit, aid) => call('POST', '/admin/projects/21/config-devices', { name: code, code, gateway_id: 'gw-a', bus: 'rs485-a', conn: { unit_id: unit }, asset_id: aid })
+  // 本代理商已分配的硬件里挑一台能挂到 Modbus 总线上的（型号点表不是 modbus 的配入本身就 422）
+  let mine, d1
+  for (const a of assetRows(AG).filter((a) => a.status === 'allocated' && a.agent?.id === 2)) { d1 = mk('lib-1', 91, a.id); if (d1.status === 201) { mine = a; break } }
+  assert.ok(mine, '假数据里应该有一台本代理商已分配、点表是 modbus 的硬件')
+  assert.equal(devcfgAsset(mine.id, plat, AG), null)
+  call('POST', `/admin/config-devices/${d1.json.id}/remove`, { confirm: 'lib-1' })
+  assert.equal(mine.status, 'allocated'); assert.equal(devcfgAsset(mine.id, plat, AG), null)
+  assert.equal(mk('lib-2', 92, mine.id).status, 201)
+  const back1 = call('POST', `/admin/config-devices/${d1.json.id}/restore`, { bus: 'rs485-a' })
+  assert.deepEqual([back1.status, back1.json.code], [409, 'asset_unavailable']); assert.match(back1.json.detail, /已安装/)
+  // 原硬件还能用的那台（种子里已移出、没留地址）：带 asset_id 一律 409
+  const fine = list('retired').find((x) => x.id !== broken.id && x.conn.unit_id == null)
+  assert.match(call('POST', `/admin/config-devices/${fine.id}/restore`, { bus: 'rs485-a', conn: { unit_id: 44 }, asset_id: other.id }).json.detail, /仍可用/)
+  assert.equal(call('POST', `/admin/config-devices/${fine.id}/restore`, { bus: 'rs485-a', conn: { unit_id: 44 } }).json.asset_code.startsWith('AS-'), true)
 })
