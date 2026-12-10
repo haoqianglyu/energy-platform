@@ -36,11 +36,27 @@ SNAPSHOT = (
     "WHERE conrelid::regclass::text IN ('twin_layout', 'twin_layout_version') ORDER BY 1, 2",
     "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal AND tgname LIKE 'twin_layout%%'",
     "SELECT proname, prosrc FROM pg_proc WHERE proname LIKE 'twin_layout%%'",
+    "SELECT attrelid::regclass::text, attname, attacl::text FROM pg_attribute "
+    "WHERE attrelid::regclass::text IN ('twin_layout', 'twin_layout_version') AND attacl IS NOT NULL ORDER BY 1, 2",
 )
+DRAFT_COLS = ("published_id", "draft", "draft_mode", "draft_base_id", "draft_rev", "draft_by", "draft_at")
 
 
 def snapshot(conn):
     return [conn.execute(q).fetchall() for q in SNAPSHOT]
+
+
+def _missing_table(conn, *a):
+    """表不存在（回滚后 / 还没迁移）：在 api 给的同一条连接上真执行一句会失败的 SQL，之后设备、测点查询照常走这条连接。"""
+    conn.execute("SELECT v.id FROM twin_layout_zz_missing v")
+
+
+def _no_privilege(conn, *a):
+    """权限不足：连接池是 SET ROLE newco_api，它读不了 pg_authid。"""
+    conn.execute("SELECT rolpassword FROM pg_authid LIMIT 1")
+
+
+FAILING_READS = (_missing_table, _no_privilege)
 
 
 class MigrationFileTest(unittest.TestCase):
@@ -167,9 +183,12 @@ class TwinStoreDbTest(unittest.TestCase):
     def test_grants_only_api(self):
         priv = lambda role, tbl, p: self.su.execute("SELECT has_table_privilege(%s, %s, %s)", (role, tbl, p)).fetchone()[0]   # noqa: E731
         want = {"twin_layout_version": {"SELECT": True, "INSERT": True, "UPDATE": False, "DELETE": False, "TRUNCATE": False},
-                "twin_layout": {"SELECT": True, "INSERT": True, "UPDATE": True, "DELETE": False, "TRUNCATE": False}}
+                "twin_layout": {"SELECT": True, "INSERT": True, "UPDATE": False, "DELETE": False, "TRUNCATE": False}}   # UPDATE 只按列
         for tbl, ps in want.items():
             self.assertEqual({p: priv("newco_api", tbl, p) for p in ps}, ps, tbl)
+        cols = [r[0] for r in self.su.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'twin_layout'")]
+        upd = {c: self.su.execute("SELECT has_column_privilege('newco_api', 'twin_layout', %s, 'UPDATE')", (c,)).fetchone()[0] for c in cols}
+        self.assertEqual({c for c, ok in upd.items() if ok}, set(DRAFT_COLS))   # 改不了 station_id / tenant_id
         roles = [r[0] for r in self.su.execute("SELECT rolname FROM pg_roles WHERE rolname IN ('newco_agent', 'newco_ingest', 'newco_configd')")]
         self.assertIn("newco_ingest", roles)
         for role in roles:   # AI 巡检账号、ingest、下发账号都读不到
@@ -204,7 +223,8 @@ class TwinStoreDbTest(unittest.TestCase):
 
     # ---- 读路径 ----
     def test_empty_tables_five_stations_unchanged(self):
-        """表里没有这 5 个站的行：布局和「没有数据库这一步」（合并前的读取顺序：文件 → 逐项核对 → 编译 → resolve）逐字段相同，
+        """读版本表失败（表不存在 / 权限不足，后续设备、测点查询在同一连接上照常）时同样逐字段相同。
+        表里没有这 5 个站的行：布局和「没有数据库这一步」（合并前的读取顺序：文件 → 逐项核对 → 编译 → resolve）逐字段相同，
         来源仍是仓库文件、节点和文件里一样，没有命中「整份拷错 → 退回自动图」。测试库的种子只补了部分测点，个别站会有
         point_gone 提示（合并前也一样），这里不断言提示为空。合并前代码上算出的冻结基线见 test_twin_reconcile。"""
         import json
@@ -225,6 +245,11 @@ class TwinStoreDbTest(unittest.TestCase):
                 self.assertNotIn("已改用自动布局", got["layout_warning"] or "", code)
                 self.assertEqual([d["id"] for d in got["devices"]], ids, code)   # 没有节点被摘（设备都在本站）
                 self.assertEqual(got, self.pre_pr3(code, auto, twin), (code, auto))
+                for bad in FAILING_READS:   # Codex 第 1 轮必须修 1：读版本表失败（在同一个真连接上真失败）→ 逐字段同不读
+                    with mock.patch.object(self.api.twin_store, "published", side_effect=bad), self.assertLogs("twin", "WARNING") as logs:
+                        self.assertEqual(self.layout(code, auto), want, (code, auto, bad.__name__))
+                    self.assertTrue(any("读已发布版本失败" in x for x in logs.output), logs.output)
+
 
     def pre_pr3(self, code, auto, twin):
         """3af4205（PR-3 之前）_twin_layout 的读取顺序，按同样的库数据重算（不含数据库版本、不含整份退回）。"""
@@ -362,15 +387,16 @@ class TwinMigrationFlowDbTest(unittest.TestCase):
 
     def test_forward_rollback_forward(self):
         empty = snapshot(self.db)
-        self.assertEqual(empty, [[], [], [], [], []])
+        self.assertEqual(empty, [[]] * len(SNAPSHOT))
         out1 = self.run_sh("sh", str(self.tmp / "scripts" / "migrate.sh"))
         self.assertIn("migrate: deploy/db/init/99zn-twin-layout.sql", out1)
         first = snapshot(self.db)
         self.assertEqual(self.ledger(), [("99zn-twin-layout.sql", 1)])
         self.assertEqual(len(first[2]), 19, first[2])   # 约束：2 主键 + 2 唯一 + 7 外键 + 8 CHECK
         acl = {r[0]: sorted(x.split("/")[0] for x in r[2].strip("{}").split(",") if x.startswith("newco_")) for r in first[0]}
-        self.assertEqual({k: v for k, v in acl.items() if v}, {"twin_layout": ["newco_api=arw"], "twin_layout_version": ["newco_api=ar"],
+        self.assertEqual({k: v for k, v in acl.items() if v}, {"twin_layout": ["newco_api=ar"], "twin_layout_version": ["newco_api=ar"],
                                                               "twin_layout_version_id_seq": ["newco_api=U"]})   # 只给 api，不给 DELETE
+        self.assertEqual([(r[1], r[2].strip("{}").split("/")[0]) for r in first[5]], sorted((c, "newco_api=w") for c in DRAFT_COLS))   # UPDATE 按列
         # 有已发布的版本时回滚：先备份再删，回退后的旧代码读不到表、按没有处理
         self.db.execute("INSERT INTO station (tenant_id) VALUES ('t')")
         self.db.execute("INSERT INTO twin_layout_version (tenant_id, station_id, seq, mode, content) VALUES ('t', 1, 1, 'full', '{}')")

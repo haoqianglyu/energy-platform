@@ -19,7 +19,7 @@ api._twin_layout 串起来；这里提供：
 
 2D 坐标（PR-1 评审建议 1）：改动层只存人摆过的节点；没摆过的跟着底图走。底图网格坐标会随设备增删变（删掉同排中间一台，
 后面的整体左移），所以合并时没摆过的节点如果和已摆的节点重叠，就沿同一行往右挪到空位；底图没给坐标的节点（空压站底图
-不给坐标、或新加的设备）放在最下面一行（「未摆放」区）。改动层没给任何坐标时原样用底图的（空压站仍走前端自动排布）。
+不给坐标、或改动层 add 的节点）放在最下面一行（「未摆放」区）。底图和改动层都没有坐标时不给（空压站仍走前端自动排布）。
 """
 from __future__ import annotations
 
@@ -209,14 +209,12 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             v2d[k] = ov2[k]
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
-    if pinned:
+    if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place
         flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
         nodes = _place(flat, base_nodes, pinned)
         v2d["nodes"] = nodes
         w, h = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
         v2d["size"] = [max(w, max(p[0] for p in nodes.values()) + X0), max(h, max(p[1] for p in nodes.values()) + Y0)]
-    elif base_nodes:
-        v2d["nodes"] = base_nodes
     if v2d:
         views["2d"] = v2d
     else:
@@ -274,7 +272,7 @@ def _place(order: list[str], base: dict, pinned: dict) -> dict:
         x, y, *rest = base[k]
         out[k] = [free(x, y), y, *rest]
     if later:   # 「未摆放」区：所有节点下面另起一行
-        y = max(p[1] for p in out.values()) + STEP_Y
+        y = max((p[1] for p in out.values()), default=Y0 - STEP_Y) + STEP_Y
         x = X0
         for k in later:
             x = free(x, y)

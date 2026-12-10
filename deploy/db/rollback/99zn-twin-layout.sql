@@ -5,6 +5,9 @@
 -- 顺序不能反：只回滚库、不回退代码，下次部署 migrate.sh 会把正向迁移重新跑一遍（台账行已删）。
 -- 已发布的版本和草稿先备份到 *_backup_99zn（确认不要了再手工 DROP）；回退后这些站回到仓库文件 / 自动图，不报错。
 -- 备份表已存在（以前回滚过、还没清）时整个事务报错中止，不覆盖也不跳过备份：先处理旧备份表再执行。
+-- 锁：DROP 两张表要撤掉指向 station / users 的外键，会拿 station、users 的 AccessExclusiveLock（挡读也挡写，持有到提交，
+--   正常毫秒级）。拿不到 5 秒放弃、整个事务中止（什么都没改），需要手工重跑。执行时间同部署，避开 REVIEW.md 12.3 第 6 条的
+--   时段（整点后 10 分钟、00:15–00:45、02:55–03:30、04:10–04:30 北京时间）。
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 CREATE TABLE twin_layout_version_backup_99zn AS SELECT * FROM twin_layout_version;

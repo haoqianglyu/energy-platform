@@ -10,7 +10,8 @@
 -- 读：api._twin_layout 按「数据库已发布 > 仓库文件 > config-local > 自动底图」读（newco/twin_store.py）；表不存在 / 读失败按没有处理。
 -- 锁：新外键要 station、users 的 SHARE ROW EXCLUSIVE 锁（挡写不挡读，毫秒级）；开头一次拿齐、不升级。拿不到 5 秒放弃，
 --   migrate.sh 按 55P03 重试。不碰 telemetry / device / point，不挡 ingest。
--- 授权：只给 newco_api（读写接口在 PR-4 用：版本只 SELECT / INSERT，每站一行 SELECT / INSERT / UPDATE，都不给 DELETE）。
+-- 授权：只给 newco_api（读写接口在 PR-4 用：版本只 SELECT / INSERT；每站一行 SELECT / INSERT，UPDATE 只给发布 / 草稿那几列，
+--   改不了 station_id / tenant_id；都不给 DELETE）。
 --   newco_agent 不授权（AI 巡检不读孪生布局，计划 §9.2 第 3 条）。
 -- 回滚：反向 SQL 在 deploy/db/rollback/99zn-twin-layout.sql（不放 deploy/db/init/，否则会被当正向迁移执行）；先按 DEPLOYED 回退
 --   代码，再用 psql -v ON_ERROR_STOP=1 执行。没有别的表引用这两张表。
@@ -62,5 +63,8 @@ CREATE TRIGGER twin_layout_version_guard BEFORE UPDATE OR DELETE ON twin_layout_
 
 GRANT SELECT, INSERT ON twin_layout_version TO newco_api;
 GRANT USAGE ON SEQUENCE twin_layout_version_id_seq TO newco_api;
-GRANT SELECT, INSERT, UPDATE ON twin_layout TO newco_api;
+GRANT SELECT, INSERT ON twin_layout TO newco_api;
+-- UPDATE 按列给（不含 station_id / tenant_id）。先撤整表 UPDATE（PG 撤表级权限时连同各列权限一起撤）再按列授，重跑结果相同
+REVOKE UPDATE ON twin_layout FROM newco_api;
+GRANT UPDATE (published_id, draft, draft_mode, draft_base_id, draft_rev, draft_by, draft_at) ON twin_layout TO newco_api;
 COMMIT;

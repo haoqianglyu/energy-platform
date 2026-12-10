@@ -147,6 +147,22 @@ class ApplyTest(unittest.TestCase):
         self.assertGreaterEqual(doc["views"]["2d"]["size"][0], max(p[0] for p in n.values()))
         self.assertEqual(errors(doc), [])
 
+    def test_added_node_gets_coords_on_schematic_base(self):
+        """Opus 第 1 轮建议 1：底图带坐标（冷站）、改动层没摆任何节点（或摆的全是孤儿）时，add 的节点也放进「未摆放」行，
+        不缺坐标（坐标式渲染器只画有坐标的节点）；底图节点坐标不变。"""
+        b = base("st-chiller-01")
+        add = {"add": [{"id": "m-x", "template": "generic.card", "name": "人加的卡片"}]}
+        for nodes in (None, {"gone-1": [100, 100]}):
+            ov = {"schema": OV, "assets": add, **({"views": {"2d": {"nodes": nodes}}} if nodes else {})}
+            doc, _ = twin_store.apply(b, ov)
+            n = doc["views"]["2d"]["nodes"]
+            self.assertIn("m-x", n, nodes)
+            self.assertEqual({k: v for k, v in n.items() if k != "m-x"}, b["views"]["2d"]["nodes"], nodes)
+            self.assertGreater(n["m-x"][1], max(p[1] for p in b["views"]["2d"]["nodes"].values()))
+            self.assertEqual(overlap(n), [])
+            self.assertGreaterEqual(doc["views"]["2d"]["size"][1], n["m-x"][1])
+            self.assertEqual(errors(doc), [])
+
     def test_air_station_pins_place_rest_in_unplaced_row(self):
         """空压站底图不给坐标：改动层摆了一台，其余放到最下面一行（否则坐标式渲染器画不出没坐标的节点）。"""
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "views": {"2d": {"nodes": {"c1": [300, 200]}}}})
@@ -303,6 +319,30 @@ class ApiDbLayoutTest(unittest.TestCase):
             with self.assertLogs("twin", "WARNING") as logs:
                 self.assertEqual(self.layout(exc, None, self.HAND), want)
             self.assertIn("读已发布版本失败", logs.output[0])
+
+    def test_five_stations_read_error_same_as_no_db(self):
+        """Codex 第 1 轮必须修 1（不连库版本，库版本见 test_twin_store_db）：5 个现有站，读版本表抛表不存在 / 权限不足 / 连接错，
+        后面的设备、测点查询照常 → TWIN_AUTO 关、开下布局和不读版本表（表空）逐字段相同，仍是文件来源。"""
+        from tests.test_twin_reconcile import STATIONS, station_db
+        from newco import api
+        for code in STATIONS:
+            devs, pst = station_db(code)
+            rows = [(d["code"], d["name"], d["kind"], None, {}, None, False, None, None, None) for d in devs]
+            prow = [(r.split(":", 1)[0], r.split(":", 1)[1], "active", False) for r in pst]
+            st = {"id": 1, "code": code, "name": code, "tenant_id": "t-demo"}
+            for auto in (None, "1"):
+                env = {k: v for k, v in os.environ.items() if k != "TWIN_AUTO"} | ({"TWIN_AUTO": auto} if auto else {})
+
+                def run(pub):
+                    with mock.patch.dict(os.environ, env, clear=True), \
+                            mock.patch.object(api, "pool", mock.Mock(connection=lambda: _Conn(rows, prow, pub))), \
+                            mock.patch.object(api, "station_simulated", return_value=False):
+                        return api._twin_layout(st)
+                want = run(None)
+                self.assertNotIn("generated", want, code)
+                for exc in (pg_errors.UndefinedTable("x"), pg_errors.InsufficientPrivilege("x"), pg_errors.OperationalError("x")):
+                    with self.assertLogs("twin", "WARNING"):
+                        self.assertEqual(run(exc), want, (code, auto, type(exc).__name__))
 
     def test_broken_published_falls_back_to_auto(self):
         bad = {"schema": twin_site.SCHEMA_V2, "assets": [{"id": "a", "template": "no.such"}]}
