@@ -398,7 +398,7 @@ def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list, filled: list 
                 fld = fld or "kwh"
                 val = s.get({"kwh": "kwh_per_year", "cny": "cny_per_year", "pct": "pct"}[fld])
                 unit = {"kwh": "kWh/年", "cny": "元/年", "pct": "%"}[fld]
-                if s.get("negligible") and fld in ("kwh", "cny"):   # 产品决策 A1：可忽略的节省不出数字，占位符直接换成那句话
+                if s.get("negligible"):   # 产品决策 A1：可忽略的节省不出区间数字（kWh、元、节电比例都不出），占位符直接换成那句话
                     out.append(frag := negligible_text(s.get("cny_per_year")))
                     if filled is not None:
                         filled.append(frag)
@@ -553,7 +553,7 @@ DURATION_KEYS = frozenset(k for k, (_, u) in KEY_META.items() if u in DURATION_U
 # 占位符后面模型多写的时长单位（「{F40} 分钟」「{F14} 秒」）：代码换出来的时长已带单位，吞掉。不吞「秒表」「s2」「h/」之类
 _DURATION_ECHO = re.compile(r"\s*(?:秒钟|秒(?!表)|分钟|小时|min(?![A-Za-z0-9])|s(?![A-Za-z0-9])|h(?![A-Za-z0-9/]))")
 NO_VALUE = "—"
-_SAVING_ECHO = re.compile(r"\s*(?:kWh/年|元/年|kWh|元|度)")
+_SAVING_ECHO = re.compile(r"\s*(?:kWh/年|元/年|kWh|元|度|%)")
 
 
 def key_of(path: str | None) -> str:
@@ -873,6 +873,14 @@ class InsightRunner:
         self.names: dict = {}             # {站码: 项目名}：任务说明、标题用项目名，模型照抄的站码换回项目名
         self.objects: dict = {}           # {位号 / 网关编号: 名称、所属网关}：给告警补对象用，来自本次的站点总览
 
+    def _is_report_day(self, args: dict) -> bool:
+        """补查的时段是不是正好是报告日 [00:00, 24:00 或生成时刻)。"""
+        try:
+            return (args.get("start") is not None and args.get("hours") is None
+                    and (tu.parse_local(args["start"]), tu.parse_local(args.get("end") or "")) == self.day_span)
+        except (TypeError, ValueError, ToolError):
+            return False
+
     def cancel(self):
         """整体超时：不再发新的工具 / 模型请求；关掉 HTTP 会话让进行中的请求尽快失败。"""
         self.cancelled.set()
@@ -1024,10 +1032,13 @@ class InsightRunner:
                 new.append(c)
             self._run_calls([c for c in new if c.error is None], deadline)
             self._mark_alarms(new)
-            if getattr(self, "daily", False):   # 日报：补查的 get_alarms 和预取同一口径（不带「此刻」counts、往日一次性事件不进 AI 输入、时长裁剪到当天）
+            if getattr(self, "daily", False):   # 日报：模型补查的 get_alarms
                 for c in new:
-                    if c.tool == "get_alarms":
-                        _clip_alarm_result(c, *self.day_span)
+                    if c.tool == "get_alarms" and c.ok and isinstance(c.result, dict):
+                        if self._is_report_day(c.args):   # 查的就是报告日：和预取同一套（裁剪时长、day_counts）
+                            _clip_alarm_result(c, *self.day_span)
+                        else:   # 别的时段（近 7 天看趋势等）：时长、条数照原时段，只做 B1（去 counts、去不属于报告日的一次性事件）
+                            c.result = _drop_off_day_events(c.result, *self.day_span)[0]
             for i, c in enumerate(new, len(calls) + 1):
                 c.tag = f"C{i}"
             calls.extend(new)
@@ -1258,35 +1269,53 @@ def _basis(calls: list[Call]) -> list[dict]:
     return out
 
 
+def _drop_off_day_events(r: dict, t0: datetime, t1: datetime) -> tuple[dict, list]:
+    """产品决策 B1：一次性事件只算发生在 [t0, t1) 的；往日的（库里还没结束）和 ≥ t1 的（接口按 started_at <= until 取数，
+    报告日 24:00 整点发生的也会回来）都去掉。去掉 counts（全站「此刻」计数）。
+    total 不沿用接口原数（它含被去掉的事件，分页截断时还含没返回的）：明细全部返回 → 改成过滤后的条数；
+    被截断 → 也只给过滤后的条数，标 truncated 并写明总数未核实。返回 (新结果, 过滤后的明细)。"""
+    r = {k: v for k, v in r.items() if k != "counts"}
+    items = [a for a in r.get("items") or [] if isinstance(a, dict)]
+    kept = [a for a in items if not _event_off_day(a, t0, t1)]
+    api_total = r.get("total") if _is_num(r.get("total")) else len(items)
+    r.update(items=kept, returned=len(kept), total=len(kept))
+    if api_total > len(items):
+        r["truncated"] = True
+        r["total_note"] = (f"接口共 {api_total} 条、只返回了前 {len(items)} 条；total 只按返回且属于本时段的明细计，"
+                           "实际可能更多，不要当作总数引用")
+    if isinstance(r.get("by_rule"), dict):
+        by_rule: dict = {}
+        for a in kept:
+            b = by_rule.setdefault(a.get("rule"), {"count": 0, "total_duration_s": 0})
+            b["count"] += 1
+            b["total_duration_s"] += a.get("duration_s") or 0
+        r["by_rule"] = by_rule
+    return r, kept
+
+
 def _clip_alarm_result(call, t0: datetime, t1: datetime, a_stats: dict | None = None) -> None:
     """日报：告警明细的持续时长裁剪到当天区间（跨日告警只算当天那段），by_rule 按裁剪后重算 → 模型事实表里的时长也是当天的。
 
     get_alarms 的 counts 是全站「此刻」计数（unacked 不限时段、today 是生成那天），放进日报会和「共 N 条」打架
     （线上出现过「未确认 14 条 / 共 13 条」）→ 去掉，换成报告日期时段内的 day_counts：时段内告警数、其中仍未确认数。
-    a_stats（数据库聚合）有就用它，没有就从明细数（明细不全时标注）。
+    a_stats（数据库聚合）有就用它（total 也用聚合的数），没有就从明细数（明细被截断时标注）。
 
-    一次性事件（产品决策 B1）只算发生当天：取数是「与时段有重叠」，往日发生、库里还没结束的一次性事件在这里去掉，
-    total / by_rule / 明细跟着减 → 「告警 N 条」、告警回顾、「进行中」、喂给 AI 的事实表用的是同一份过滤结果
-    （数据库聚合 store.alarm_stats 在 SQL 里按同一口径分流）。"""
+    一次性事件（产品决策 B1）只算发生在 [t0, t1) 的（_drop_off_day_events）→ 「告警 N 条」、告警回顾、「进行中」、
+    喂给 AI 的事实表用的是同一份过滤结果（数据库聚合 store.alarm_stats 在 SQL 里按同一口径分流）。"""
     if call is None or not call.ok or not isinstance(call.result, dict):
         return
-    r = dict(call.result)
-    r.pop("counts", None)
-    raw_items = [a for a in r.get("items") or [] if not _event_before(a, t0)]
-    if (n_drop := len(r.get("items") or []) - len(raw_items)):
-        r["items"] = raw_items
-        r["returned"] = len(raw_items)
-        if _is_num(r.get("total")):
-            r["total"] = max(0, r["total"] - n_drop)
+    r, raw_items = _drop_off_day_events(call.result, t0, t1)
+    if a_stats is not None and _is_num(a_stats.get("total")):
+        r["total"] = a_stats["total"]          # 聚合不受明细条数上限影响，和「告警 N 条」同一个数
+        r.pop("total_note", None)
     if a_stats is not None and a_stats.get("unacked") is not None:
         r["day_counts"] = {"total": a_stats["total"], "unacked": a_stats["unacked"]}
     else:
-        total = r.get("total") if _is_num(r.get("total")) else len(raw_items)
-        r["day_counts"] = {"total": total, "unacked": sum(1 for a in raw_items if a.get("acked") is False)}
-        if len(raw_items) < total:
-            r["day_counts_note"] = f"未确认数按返回的 {len(raw_items)} 条明细统计，可能偏少"
+        r["day_counts"] = {"total": r["total"], "unacked": sum(1 for a in raw_items if a.get("acked") is False)}
+        if r.get("truncated"):
+            r["day_counts_note"] = f"明细被截断：条数、未确认数只按返回的 {len(raw_items)} 条统计，可能偏少"
     items, by_rule = [], {}
-    for a in r.get("items") or []:
+    for a in raw_items:
         a = {**a, "duration_s": 0 if is_event(a) else round(_clipped_s(a, t0, t1))}   # 一次性事件没有持续时长（同 alarm_stats）
         items.append(a)
         b = by_rule.setdefault(a.get("rule"), {"count": 0, "total_duration_s": 0})
@@ -1308,14 +1337,15 @@ def is_event(a: dict) -> bool:
     return rid in EVENT_RULES if rid else a.get("rule") in EVENT_NAMES
 
 
-def _event_before(a: dict, t0: datetime | None) -> bool:
-    """往日发生的一次性事件（开始时刻早于时段起点）：日报不计数、不进回顾、不喂给 AI。"""
+def _event_off_day(a: dict, t0: datetime | None, t1: datetime | None) -> bool:
+    """发生时刻不在 [t0, t1) 的一次性事件（往日的、报告日 24:00 及以后的）：日报不计数、不进回顾、不喂给 AI。"""
     if t0 is None or not is_event(a):
         return False
     try:
-        return datetime.fromisoformat(a["start"]) < t0
+        st = datetime.fromisoformat(a["start"])
     except (KeyError, TypeError, ValueError):
         return False
+    return st < t0 or (t1 is not None and st >= t1)
 
 
 def _clipped_s(a: dict, t0: datetime | None, t1: datetime | None) -> float:
@@ -1401,7 +1431,7 @@ def _daily_kpis(by: dict, day: date_cls, a_stats: dict | None = None, t0: dateti
         off, n_off = sum(a.get("duration_s") or 0 for a in gw_items), len(gw_items)
         span = max(1.0, (t1 - t0).total_seconds()) if t0 and t1 else 86400.0
         src = "get_alarms"
-        note = f" · 仅按前 {len(items)} 条明细统计" if total is not None and total > len(items) else ""
+        note = f" · 仅按前 {len(items)} 条明细统计" if al.result.get("truncated") else ""
     else:
         return k, review, gw_online
     for g in review:

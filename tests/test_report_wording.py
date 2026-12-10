@@ -248,7 +248,8 @@ class NegligibleSavingTest(unittest.TestCase):
               {"id": "S2", "name": "m", "kwh_per_year": 340.0, "cny_per_year": 255.0, "pct": 18.2, "negligible": False}]
         by = {s["id"]: s for s in sv}
         self.assertEqual(fill_placeholders("年省 {S1}，约 {S1.cny} 元/年，比例 {S1.pct}；另一条 {S2.cny}。", {}, by, []),
-                         "年省 可忽略（年省不足 10 元），约 可忽略（年省不足 10 元），比例 3.0–4.0%；另一条 255.0 元/年。")
+                         "年省 可忽略（年省不足 10 元），约 可忽略（年省不足 10 元），比例 可忽略（年省不足 10 元）；另一条 255.0 元/年。")
+        self.assertEqual(fill_placeholders("节电 {S1.pct}%，{S2.pct}", {}, by, []), "节电 可忽略（年省不足 10 元），18.2%")   # 第 3 轮细节 1
         summary, _, checks = materialize({"summary": "调低停机压力年省 {S1.kwh} kWh/年。", "findings": []}, [], sv, [])
         self.assertEqual((summary, checks["unverified_numbers"]), ("调低停机压力年省 可忽略（年省不足 10 元）。", {}))
 
@@ -371,23 +372,79 @@ class EventCountTest(unittest.TestCase):
         al = next(x for x in insight._daily_kpis({}, DAY, stats)[0] if x["key"] == "alarms")
         self.assertEqual(al["sub"], "警告 2 · 进行中 1")
 
-    def test_followup_get_alarms_filtered_too(self):
-        """评审第 2 轮建议 1：日报里模型补查的 get_alarms 也走 _clip_alarm_result：往日一次性事件不进 AI 输入。"""
-        al = {"total": 2, "items": [
-            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-x",
-             "start": "2026-11-10T05:48:03+08:00", "end": None, "active": True, "duration_s": 300000, "acked": False},
-            {"title": "测点无数据", "rule": "测点无数据", "rule_id": "point_stale", "severity": "警告", "subject": "c1",
-             "start": "2026-11-13T08:00:00+08:00", "end": "2026-11-13T08:10:00+08:00", "active": False, "duration_s": 600,
-             "acked": False}]}
-        args = json.dumps({"site": "st-lab-01", "start": "2026-11-13 00:00", "end": "2026-11-14 00:00"})
+    @staticmethod
+    def _followup_prompt(al, start, end):
+        args = json.dumps({"site": "st-lab-01", "start": start, "end": end})
         m = ti.FakeModel(lambda msgs: ModelReply(content=None, tool_calls=[ToolCall("t1", "get_alarms", args)]),
                          lambda msgs: {"summary": "正常。", "findings": []})
         insight.InsightRunner(ti.cfg(), ti.registry({"get_alarms": al}), m, now=lambda: ti.NOW).daily_report("st-lab-01",
                                                                                                              date(2026, 11, 13))
-        txt = "".join(str(x.get("content") or "") for x in m.calls[-1]["messages"] if isinstance(x, dict))
+        return "".join(str(x.get("content") or "") for x in m.calls[-1]["messages"] if isinstance(x, dict))
+
+    def test_followup_get_alarms_filtered_too(self):
+        """评审第 2 轮建议 1：日报里模型补查报告日的 get_alarms，和预取同一套（往日一次性事件不进 AI 输入、时长裁剪到当天）。"""
+        al = {"total": 2, "items": [
+            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-x",
+             "start": "2026-11-10T05:48:03+08:00", "end": None, "active": True, "duration_s": 300000, "acked": False},
+            {"title": "测点无数据", "rule": "测点无数据", "rule_id": "point_stale", "severity": "警告", "subject": "c1",
+             "start": "2026-11-12T23:50:00+08:00", "end": "2026-11-13T00:10:00+08:00", "active": False, "duration_s": 1200,
+             "acked": False}]}
+        txt = self._followup_prompt(al, "2026-11-13 00:00", "2026-11-14 00:00")
         self.assertIn("补查 get_alarms", txt)
-        self.assertIn("2026-11-13T08:00", txt)
+        self.assertIn("2026-11-12T23:50", txt)
         self.assertNotIn("2026-11-10", txt)
+        self.assertNotIn("= 1200 s", txt)        # 补查的也裁剪到当天（600 s）
+
+    def test_followup_other_period_not_clipped(self):
+        """第 3 轮建议 1：补查近 7 天看趋势：时长、条数照原时段（不按报告日裁成 0 s、不生成 day_counts），
+        只做 B1：去 counts、去往日和报告日 24:00 及以后的一次性事件；total 改成过滤后的条数。"""
+        al = {"total": 4, "counts": {"unacked": 14}, "by_rule": {}, "items": [
+            {"title": "网关离线", "rule": "网关离线", "rule_id": "gateway_offline", "severity": "严重", "subject": "gw-x",
+             "start": "2026-11-08T10:00:00+08:00", "end": "2026-11-08T11:00:00+08:00", "active": False, "duration_s": 3600, "acked": False},
+            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-x",
+             "start": "2026-11-10T05:48:03+08:00", "end": None, "active": True, "duration_s": 0, "acked": False},
+            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-y",
+             "start": "2026-11-14T00:00:00+08:00", "end": None, "active": True, "duration_s": 0, "acked": False},
+            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-z",
+             "start": "2026-11-13T09:00:00+08:00", "end": None, "active": True, "duration_s": 0, "acked": False}]}
+        txt = self._followup_prompt(al, "2026-11-07 00:00", "2026-11-14 00:00")
+        self.assertIn("= 3600 s", txt)            # 预取那份按报告日裁成 0；补查那份保留原时段的 1 h
+        self.assertIn("2026-11-13T09:00", txt)
+        self.assertNotIn("2026-11-10", txt)
+        self.assertNotIn("2026-11-14T00:00", txt)
+        self.assertNotIn('"unacked":14', txt.replace(" ", ""))
+        c = Call("get_alarms", {}, "补查", ok=True, result=al)
+        c.result = insight._drop_off_day_events(al, ti.datetime(2026, 11, 13, tzinfo=ti.TZ), ti.datetime(2026, 11, 14, tzinfo=ti.TZ))[0]
+        self.assertEqual((c.result["total"], c.result["returned"], "day_counts" in c.result, "counts" in c.result), (2, 2, False, False))
+        self.assertEqual(c.result["by_rule"], {"网关离线": {"count": 1, "total_duration_s": 3600},
+                                               "网关来源 IP 变化": {"count": 1, "total_duration_s": 0}})
+
+    def test_event_at_day_end_excluded(self):
+        """Codex 第 2 轮：接口按 started_at <= until 取数，报告日 24:00 整点发生的 IP 变化也会回来 → [t0, t1) 外，不算。"""
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"total": 1, "items": [
+            alarm("gateway_new_ip", "网关来源 IP 变化", "2026-12-10T00:00:00+08:00")]})
+        insight._clip_alarm_result(c, T0, T1)
+        self.assertEqual((c.result["items"], c.result["total"], c.result["day_counts"]["total"]), ([], 0, 0))
+        self.assertEqual(insight.slim("get_alarms", c.result)["items"], [])
+
+    def test_truncated_total_not_passed_through(self):
+        """Codex 第 2 轮：接口共 5 条只返回 3 条（含 1 条往日 IP 变化）→ total 不沿用接口的 5，也不是 5 − 1；
+        只给过滤后能核实的 2 条，标 truncated、写明未核实；关键数字注明「仅按前 2 条明细统计」。有数据库聚合时用聚合的总数。"""
+        items = [alarm("gateway_new_ip", "网关来源 IP 变化", "2026-12-03T05:48:03+08:00"),
+                 alarm("gateway_offline", "网关 gw-1 离线", "2026-12-09T01:00:00+08:00", "2026-12-09T02:00:00+08:00"),
+                 alarm("point_stale", "测点无数据", "2026-12-09T03:00:00+08:00", "2026-12-09T03:10:00+08:00")]
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"total": 5, "items": [dict(a) for a in items]})
+        insight._clip_alarm_result(c, T0, T1)
+        r = c.result
+        self.assertEqual((r["total"], r["truncated"], r["day_counts"]["total"]), (2, True, 2))
+        self.assertIn("不要当作总数引用", r["total_note"])
+        self.assertIn("明细被截断", r["day_counts_note"])
+        al = next(x for x in insight._daily_kpis({"告警记录": c}, DAY, None, T0, T1)[0] if x["key"] == "alarms")
+        self.assertEqual(al["value"], 2)
+        self.assertIn("仅按前 2 条明细统计", al["sub"])
+        c2 = Call("get_alarms", {}, "告警记录", ok=True, result={"total": 5, "items": [dict(a) for a in items]})
+        insight._clip_alarm_result(c2, T0, T1, {"total": 7, "unacked": 3})
+        self.assertEqual((c2.result["total"], c2.result["day_counts"], "total_note" in c2.result), (7, {"total": 7, "unacked": 3}, False))
 
     def test_old_result_without_rule_id_by_name(self):
         self.assertTrue(insight.is_event({"rule": "网关来源 IP 变化"}))
@@ -395,6 +452,8 @@ class EventCountTest(unittest.TestCase):
         self.assertFalse(insight.is_event({"rule_id": "gateway_offline", "rule": "网关来源 IP 变化"}))
 
     def test_event_rules_single_constant(self):
+        from newco import alarm_kinds
+        self.assertIs(EVENT_RULES, alarm_kinds.EVENT_RULES)   # 第 3 轮建议 2：告警中心和日报只有一份清单
         self.assertEqual(EVENT_RULES, frozenset({"gateway_new_ip"}))
         self.assertIs(insight.EVENT_RULES, EVENT_RULES)
         from newco.agent import store
