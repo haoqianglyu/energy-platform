@@ -24,6 +24,7 @@ import { ApiError } from '../src/admin/api.js'
 import { stationId, selectStation, stopPolling } from '../src/store.js'
 import LicenseNote from '../src/components/LicenseNote.vue'
 import SiteFooter from '../src/components/icp/SiteFooter.vue'
+import { FILINGS } from '../src/icp.js'
 import BrandLogo from '../src/components/BrandLogo.vue'
 import BrandPanel from '../src/admin/components/BrandPanel.vue'
 import { mockAdmin } from '../src/api/mock.js'
@@ -127,6 +128,17 @@ describe('续费提示：经销商联系方式', () => {
     applyBrand({ ...AGENT, show_powered_by: false }); await settle()
     expect(w.find('[data-testid=powered-by]').exists()).toBe(false)
   })
+  test('有备案号的域名（页脚一定渲染）：平台缺省、贴牌关掉时没有技术支持行，贴牌开着有（Codex 第 1 轮必须修）', async () => {
+    const host = FILINGS[0].domain
+    resetBrand()
+    const w = await mnt(SiteFooter, { hostname: host })
+    expect(w.find('[data-testid=site-icp-foot]').exists()).toBe(true)
+    expect(w.find('[data-testid=powered-by]').exists()).toBe(false)
+    applyBrand({ ...AGENT, show_powered_by: false }); await settle()
+    expect(w.find('[data-testid=powered-by]').exists()).toBe(false)
+    applyBrand(AGENT); await settle()
+    expect(w.find('[data-testid=powered-by]').text()).toBe(POWERED_BY)
+  })
   test('BrandLogo：平台缺省是 K；经销商有横版 logo 用 logo，没有用图标，都没有用首字；platform 固定 K', async () => {
     const mode = (w) => w.find('[data-brand-mode]').attributes('data-brand-mode')
     expect(mode(await mnt(BrandLogo, { wide: true }))).toBe('platform')
@@ -218,6 +230,12 @@ describe('mock 接口口径（同 newco/api_brand.py）', () => {
     expect([bad.status, bad.json.code]).toEqual([422, 'brand_invalid'])
     expect(mockAdmin('GET', '/brand', undefined, ag).json.name).toBe('锡能云')
     expect(mockAdmin('GET', '/brand', undefined, plat).json).toMatchObject({ source: 'default', support: { phone: '400-820-1234' } })   // 缺省带平台客服（同后端）
+  })
+  test('mock：station_id 看不到和不存在是同一个 403 out_of_scope（同后端，Codex 第 1 轮建议）', () => {
+    const ag = fixtureMe('agent_admin')
+    const deny = [mockAdmin('GET', '/brand?station_id=11', undefined, ag), mockAdmin('GET', '/brand?station_id=99999', undefined, ag)]
+    expect(deny.map((r) => [r.status, r.json.code, r.json.detail])).toEqual([[403, 'out_of_scope', 'station_id 不在你的可见范围'], [403, 'out_of_scope', 'station_id 不在你的可见范围']])
+    expect(mockAdmin('GET', '/brand?station_id=21', undefined, ag).json.name).toBe('锡能云')
   })
   test('mock：代理商停用 → 其客户看到缺省；重新启用原样恢复', () => {
     const ag = fixtureMe('agent_admin'), plat = { ...fixtureMe('platform_admin'), username: 'admin' }

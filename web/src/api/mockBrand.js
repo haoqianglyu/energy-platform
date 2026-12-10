@@ -44,6 +44,8 @@ export function brandApi(method, p, q, body, me, ctx) {
     const sup = ctx.support()
     if (plat) return ok(DEFAULT(sup))
     const sid = q.get('station_id')
+    // 同后端：看不到和不存在是同一个 403（Codex 第 1 轮建议）
+    if (sid && !(ctx.sees ? ctx.sees(Number(sid)) : true)) return err(403, 'station_id 不在你的可见范围', 'out_of_scope')
     return ok(current(sid ? ctx.stationAgent(Number(sid)) : ctx.defaultAgent(), sup, ctx.agents))
   }
   const m = p.match(/^\/admin\/agents\/(\d+)\/brand(?:\/images\/(\w+))?$/)

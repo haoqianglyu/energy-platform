@@ -155,6 +155,14 @@ describe('上次品牌的缓存', () => {
     expect(store.size).toBe(0)
     primeBrand('a1'); expect(brand.name).toBe('刻度云')
   })
+  test('看板启动时先用这个账号的缓存：品牌和站点请求都还没回来，页头已是经销商的牌子（Codex 第 1 轮必须修）', async () => {
+    primeBrand('a1'); await loadBrand(async () => AGENT)
+    applyBrand(null, false)                       // 模拟刷新页面
+    user.value = { username: 'a1', roles: [], scopes: [] }
+    st.getBrand = () => new Promise(() => {}); st.getStations = () => new Promise(() => {})
+    startPolling(); await settle()
+    expect([brand.name, brand.ready]).toEqual(['锡能云', true])
+  })
   test('取失败不写缓存（不把缺省记成这个账号的牌子）', async () => {
     primeBrand('a1'); await loadBrand(async () => AGENT)
     await loadBrand(async () => { throw new Error('x') })
@@ -205,6 +213,18 @@ describe('管理平台', () => {
     await router.push('/login'); await settle()
     expect([brand.name, brand.ready]).toEqual(['刻度云', false])
     expect(document.title).toBe('登录 · 刻度云管理平台')
+  })
+  test('管理平台登录后先用这个账号的缓存：品牌请求还没回来已是经销商的牌子（Codex 第 1 轮必须修）', async () => {
+    const { router } = await import('../src/admin/router.js')
+    primeBrand('d4'); await loadBrand(async () => AGENT)
+    applyBrand(null, false)
+    api.currentBrand = vi.fn(() => new Promise(() => {}))
+    Object.assign(st, { authUser: { username: 'd4', mock: true }, me: { ...fixtureMe('viewer'), username: 'd4', scopes: [] } })
+    await router.push('/forbidden?d=1'); await settle()
+    expect(api.currentBrand).toHaveBeenCalledTimes(1)
+    expect(brand.name).toBe('锡能云')
+    Object.assign(st, { authUser: null, me: null })
+    await router.push('/login'); await settle()
   })
   test('无授权页客服行：经销商 → 经销商客服；经销商没填 → 不显示；品牌没定下来前 / 取失败不显示（不给贴牌客户看平台客服）；平台缺省 → 平台客服', async () => {
     const r = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
