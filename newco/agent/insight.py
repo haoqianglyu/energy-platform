@@ -94,7 +94,10 @@ PATH_META = {
     "today.alarms.active": ("进行中告警", "条"), "today.alarms.today": ("今日告警", "条"), "today.alarms.unacked": ("未确认告警", "条"),
     "today.alarms.critical": ("严重告警（今日 / 进行中）", "条"), "today.alarms.active_unacked": ("进行中未确认告警", "条"),
     "counts.active": ("进行中告警", "条"), "counts.unacked": ("未确认告警", "条"), "counts.today": ("今日告警", "条"),
-    "counts.ended_unacked": ("已恢复未确认告警", "条"),
+    "counts.ended_unacked": ("已恢复未确认告警", "条"), "counts.pending": ("待处理告警（进行中 + 未确认事件）", "条"),
+    **{f"counts.{grp}.{sev}": (f"{name} · {cn}", "条")
+       for grp, name in (("active_by_severity", "进行中告警"), ("pending_by_severity", "待处理告警"))
+       for sev, cn in (("critical", "严重"), ("warning", "警告"), ("info", "提示"))},
     "day_counts.total": ("当日告警（报告日期时段内）", "条"), "day_counts.unacked": ("当日告警中仍未确认", "条"), "total": ("时段内告警总数", "条"), "returned": ("返回告警条数", "条"),
 }
 MAX_LIST = 8
@@ -193,7 +196,7 @@ def _owner(path: str) -> str:
             return seg.split("[", 1)[1].rstrip("]")
         if seg in ("1h", "today"):
             return {"1h": "近 1 h", "today": "今日"}[seg]
-        if seg not in ("by_rule", "stats", "counts", "alarms", "diag", "series", "active_by_severity", "pressure_mpa"):
+        if seg not in ("by_rule", "stats", "counts", "alarms", "diag", "series", "active_by_severity", "pending_by_severity", "pressure_mpa"):
             return seg
     return ""
 
