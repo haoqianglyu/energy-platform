@@ -182,7 +182,7 @@ def flatten(obj, prefix: str = "", depth: int = 0):
 
 
 GENERIC_KEYS = {"count", "total_duration_s", "duration_s", "age_s", "min", "max", "avg", "n", "kwh", "total", "active",
-                "today", "unacked", "critical"}
+                "today", "unacked", "critical", "missing_data_min", "n_gaps", "row_step_min"}
 
 
 def _owner(path: str) -> str:
@@ -398,6 +398,14 @@ def fill_placeholders(text: str, by_id: dict, sv: dict, bad: list, filled: list 
                 fld = fld or "kwh"
                 val = s.get({"kwh": "kwh_per_year", "cny": "cny_per_year", "pct": "pct"}[fld])
                 unit = {"kwh": "kWh/年", "cny": "元/年", "pct": "%"}[fld]
+                if s.get("negligible") and fld in ("kwh", "cny"):   # 产品决策 A1：可忽略的节省不出数字，占位符直接换成那句话
+                    out.append(frag := negligible_text(s.get("cny_per_year")))
+                    if filled is not None:
+                        filled.append(frag)
+                    pos = m.end()
+                    if (m2 := _SAVING_ECHO.match(text, pos)):   # 模型多写的单位吞掉
+                        pos = m2.end()
+                    continue
         pos = m.end()
         if val is None:
             bad.append(ref)
@@ -545,6 +553,7 @@ DURATION_KEYS = frozenset(k for k, (_, u) in KEY_META.items() if u in DURATION_U
 # 占位符后面模型多写的时长单位（「{F40} 分钟」「{F14} 秒」）：代码换出来的时长已带单位，吞掉。不吞「秒表」「s2」「h/」之类
 _DURATION_ECHO = re.compile(r"\s*(?:秒钟|秒(?!表)|分钟|小时|min(?![A-Za-z0-9])|s(?![A-Za-z0-9])|h(?![A-Za-z0-9/]))")
 NO_VALUE = "—"
+_SAVING_ECHO = re.compile(r"\s*(?:kWh/年|元/年|kWh|元|度)")
 
 
 def key_of(path: str | None) -> str:
@@ -575,8 +584,10 @@ def fmt_qty(v, unit: str | None, key: str | None = None) -> str:
         if v < 0:
             return NO_VALUE
         factor, cn = DURATION_UNITS[unit]
-        if unit == "min" and v < 60:
-            return f"{round(v, 1):g} {cn}"
+        if unit == "min":   # 先取一位小数再判：59.96 分钟写「1 小时」，不写「60 分钟」
+            v = round(v, 1)
+            if v < 60:
+                return f"{v:g} {cn}"
         return human_duration(v * factor)
     else:
         t = _num_text(v)
@@ -1013,10 +1024,10 @@ class InsightRunner:
                 new.append(c)
             self._run_calls([c for c in new if c.error is None], deadline)
             self._mark_alarms(new)
-            if getattr(self, "daily", False):   # 日报：补查 get_alarms 也不带全站「此刻」counts（未确认不限时段 / today 是生成日）
+            if getattr(self, "daily", False):   # 日报：补查的 get_alarms 和预取同一口径（不带「此刻」counts、往日一次性事件不进 AI 输入、时长裁剪到当天）
                 for c in new:
-                    if c.tool == "get_alarms" and c.ok and isinstance(c.result, dict) and "counts" in c.result:
-                        c.result = {k: v for k, v in c.result.items() if k != "counts"}
+                    if c.tool == "get_alarms":
+                        _clip_alarm_result(c, *self.day_span)
             for i, c in enumerate(new, len(calls) + 1):
                 c.tag = f"C{i}"
             calls.extend(new)
@@ -1118,6 +1129,7 @@ class InsightRunner:
         now = self.now()
         end = d1 if tu.parse_local(d1) <= now else now.strftime("%Y-%m-%d %H:%M")
         rng = f"{day.strftime('%m-%d')} 00:00–{end[-5:] if end != d1 else '24:00'}"
+        self.day_span = (tu.parse_local(d0), tu.parse_local(end))   # 模型补查的告警也按这个时段过滤 / 裁剪
         calls = [Call("get_site_overview", {"site": site}, "站点配置", f"{now.strftime('%m-%d %H:%M')} 读取"),
                  Call("get_alarms", {"site": site, "start": d0, "end": end, "limit": 50}, "告警记录", rng)]
         c_cfg = (self.cfg.sites or {}).get(site)

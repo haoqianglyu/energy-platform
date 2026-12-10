@@ -53,7 +53,15 @@ class StoreDbTest(unittest.TestCase):
         r = self.c.execute("SELECT status, payload->>'status' FROM agent_insight WHERE id = %s", (b,)).fetchone()
         self.assertEqual(r, ("failed", "failed"))
 
+    def fresh_alarms(self):
+        """告警库用例互不影响：开始前清掉测试日期的告警，结束时（断言失败也会）再清一次。"""
+        def wipe():
+            self.c.execute("DELETE FROM alarm WHERE station_id = %s AND started_at < '2026-02-01'", (self.sid,))
+        wipe()
+        self.addCleanup(wipe)
+
     def test_alarm_stats_clipped(self):
+        self.fresh_alarms()
         ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at) "
                "VALUES ('t-demo', %s, %s, %s, %s, 't', %s, %s)")
         self.c.execute(ins, (self.sid, "gateway_offline", "gw-x", "critical", T0 - timedelta(hours=1), T0 + timedelta(hours=1)))
@@ -70,19 +78,21 @@ class StoreDbTest(unittest.TestCase):
         self.assertEqual(s["unacked"], 62)
 
     def test_alarm_stats_event_rules_by_start(self):
-        """产品决策 B1：一次性事件（gateway_new_ip）只算发生在时段内的，累计时长 0、不算进行中；持续型仍按重叠。"""
+        """产品决策 B1：一次性事件（gateway_new_ip）只算发生在时段内的，累计时长 0、不算进行中；持续型仍按重叠。
+        用另一天（T0 + 10 天），再加 fresh_alarms：不吃别的用例留下的数据。"""
+        self.fresh_alarms()
+        D0 = T0 + timedelta(days=10)
         ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at) "
                "VALUES ('t-demo', %s, %s, %s, 'warning', 't', %s, %s)")
-        self.c.execute(ins, (self.sid, "gateway_new_ip", "gw-old", T0 - timedelta(days=6), None))        # 往日的，库里还没结束
-        self.c.execute(ins, (self.sid, "gateway_new_ip", "gw-new", T0 + timedelta(hours=6), None))       # 当天的
-        self.c.execute(ins, (self.sid, "point_stale", "p-x", T0 - timedelta(hours=1), None))             # 跨日持续型
-        s = self.store.alarm_stats("st-lab-01", T0, T0 + timedelta(days=1))
+        self.c.execute(ins, (self.sid, "gateway_new_ip", "gw-old", D0 - timedelta(days=6), None))        # 往日的，库里还没结束
+        self.c.execute(ins, (self.sid, "gateway_new_ip", "gw-new", D0 + timedelta(hours=6), None))       # 当天的
+        self.c.execute(ins, (self.sid, "point_stale", "p-x", D0 - timedelta(hours=1), None))             # 跨日持续型
+        s = self.store.alarm_stats("st-lab-01", D0, D0 + timedelta(days=1))
         by = {x["rule"]: x for x in s["by_rule"]}
         self.assertEqual((s["total"], s["active"]), (2, 1))
         self.assertEqual((by["gateway_new_ip"]["count"], by["gateway_new_ip"]["total_duration_s"], by["gateway_new_ip"]["active"]),
                          (1, 0, 0))
         self.assertEqual((by["point_stale"]["count"], by["point_stale"]["active"]), (1, 1))
-        self.c.execute("DELETE FROM alarm WHERE station_id = %s AND subject IN ('gw-old', 'gw-new', 'p-x')", (self.sid,))
 
     def test_station_scoped_by_tenant(self):
         from newco.agent.store import Store

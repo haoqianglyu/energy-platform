@@ -13,6 +13,7 @@ import yaml
 
 from newco.agent import insight, saving_rule
 from newco.agent.insight import Call, Fact, facts_for, fill_placeholders, fmt_qty, materialize, render_markdown
+from newco.agent.llm import ModelReply, ToolCall
 from newco.agent.tools import compressor, timeutil as tu
 from newco.alarm_names import EVENT_RULES, RULE_NAME
 from newco.diag_task import EXTERNAL_RULES, RULE_MODULE
@@ -46,7 +47,8 @@ class DurationWordingTest(unittest.TestCase):
                  ((1440.0, "min", "missing_data_min"), "约 1 天"), ((0.0, "min", "run_time_min"), "0 分钟"),
                  ((12.5, "min", "run_time_min"), "12.5 分钟"), ((90, "min", "run_time_min"), "1 小时 30 分钟"),
                  ((1 / 3, "h", "covered_h"), "20 分钟"), ((30, "h", "covered_h"), "约 1 天 6 小时"),
-                 ((95, "s", "total_duration_s"), "1 分钟 35 秒"),
+                 ((95, "s", "total_duration_s"), "1 分钟 35 秒"), ((59.96, "min", "run_time_min"), "1 小时"),
+                 ((59.94, "min", "run_time_min"), "59.9 分钟"),
                  # 没登记的（速率、按后缀猜的）不换
                  ((30.0, "h", "starts_per_h"), "30.0 h"), ((86400, "s", None), "86400 s"), ((2.5, "min", "dpdt_mpa_per_min"), "2.5 min"),
                  # 边界：没有值 / 不是有限数 / 负时长 → 「—」；长小数收到 4 位有效数字
@@ -155,9 +157,10 @@ class SampleCountUnitTest(unittest.TestCase):
         self.assertEqual(got["series[lab:p_tank].stats.n"], ("lab:p_tank 样本数", "个"))
         self.assertEqual(got["series[lab:p_tank].stats.min"][1], "MPa")
         self.assertEqual(got["series[lab:p_tank].stats.avg"][1], "MPa")
-        self.assertEqual(got["series[lab:p_tank].missing_data_min"], ("缺数时长", "min"))
-        self.assertEqual(got["series[lab:p_tank].n_gaps"], ("缺数段数", "段"))
-        self.assertEqual(got["series[lab:p_tank].row_step_min"], ("每行时间跨度", "min"))
+        # 和「样本数」一样带上测点（补查几个测点时分得清是哪个）
+        self.assertEqual(got["series[lab:p_tank].missing_data_min"], ("lab:p_tank 缺数时长", "min"))
+        self.assertEqual(got["series[lab:p_tank].n_gaps"], ("lab:p_tank 缺数段数", "段"))
+        self.assertEqual(got["series[lab:p_tank].row_step_min"], ("lab:p_tank 每行时间跨度", "min"))
 
     def test_evidence_rule_only_in_daily_task(self):
         """测点约束只进日报的任务说明（每小时巡检没有可沿用的巡检发现），措辞里不出现「工具结果」。"""
@@ -238,6 +241,43 @@ class NegligibleSavingTest(unittest.TestCase):
         prompt = insight.build_user_prompt("任务", [], [], sv, 40000)
         self.assertIn("依据 × 年电量 1.8 kWh（量太小，报告里只写「可忽略」", prompt)
         self.assertNotIn("依据 m2（量太小", prompt)
+
+    def test_negligible_placeholder_has_no_number(self):
+        """评审第 2 轮建议 2：模型不听提示词、在文字里写了 {S1} / {S1.cny}，可忽略的节省也不出数字，直接换成那句话（不算未核实）。"""
+        sv = [{"id": "S1", "name": "n", "kwh_per_year": [0.1, 0.1], "cny_per_year": [0.0, 0.1], "pct": [3.0, 4.0], "negligible": True},
+              {"id": "S2", "name": "m", "kwh_per_year": 340.0, "cny_per_year": 255.0, "pct": 18.2, "negligible": False}]
+        by = {s["id"]: s for s in sv}
+        self.assertEqual(fill_placeholders("年省 {S1}，约 {S1.cny} 元/年，比例 {S1.pct}；另一条 {S2.cny}。", {}, by, []),
+                         "年省 可忽略（年省不足 10 元），约 可忽略（年省不足 10 元），比例 3.0–4.0%；另一条 255.0 元/年。")
+        summary, _, checks = materialize({"summary": "调低停机压力年省 {S1.kwh} kWh/年。", "findings": []}, [], sv, [])
+        self.assertEqual((summary, checks["unverified_numbers"]), ("调低停机压力年省 可忽略（年省不足 10 元）。", {}))
+
+    def test_leak_measure_carries_raw_flag(self):
+        """评审第 2 轮细节 1：estimate_saving 里「查漏堵漏」那条带着 estimate_leak 按原值的判定（原值 9.96 元，取整后 10.0）。"""
+        class Api:
+            def get(self, path, params):
+                if path == "/api/history" and params.get("start"):
+                    t0, kw, p, pr = params["start"], [], [], 0.8
+                    for k in range((params["end"] - t0) // 60000):
+                        t, run = t0 + 60000 * k, k % 60 in (40, 41)
+                        kw.append([t] + [0.6 if run else 0.014] * 3)
+                        if run:
+                            lo, pr = pr, 0.8
+                            p.append([t, pr, lo, pr])
+                        else:
+                            pr -= 0.003
+                            p.append([t, pr, pr, pr])
+                    return {"bucket_s": 60, "series": [{"id": "m:p", "data": kw}, {"id": "a:p", "data": p}, {"id": "e:p", "data": []}]}
+                return {"starts": 0, "starts_by_hour": {}, "runs": [], "threshold_kw": 0.03, "run_s": 0, "good_s": 3600, "kwh": 0.01}
+        cfg = {"power_point": "m:p", "pressure_point": "a:p", "atm_point": "e:p", "run_kw_threshold": 0.1, "rated_kw": 0.6,
+               "frequent_starts_per_h": 12, "hours_per_year": 6000, "price_cny_per_kwh": 9.96 / 117.2, "start_mpa": 0.5,
+               "stop_mpa": 0.8, "no_use_window": "00:30-05:30", "volume_l": 12.4}
+        tools = {t.name: t for t in compressor.build(Api(), {"s1": cfg})}
+        r = tools["estimate_saving"].fn("s1", hours=24)
+        leak = next(m for m in r["measures"] if m["name"].startswith("查漏"))
+        self.assertEqual((leak["cny_per_year"], leak["negligible"]), (10.0, True))
+        sv = insight.saving_candidates([Call("estimate_saving", {}, "节能估算", ok=True, result=r)])
+        self.assertTrue(next(s for s in sv if s["name"].startswith("查漏"))["negligible"])
 
     def test_candidate_without_tool_flag_judged_on_rounded(self):
         sv = insight.saving_candidates([Call("estimate_leak", {}, "泄漏估算", ok=True, result={
@@ -330,6 +370,24 @@ class EventCountTest(unittest.TestCase):
             {"rule": "gateway_offline", "severity": "warning", "count": 1, "total_duration_s": 60, "active": 1, "first": "x"}]}
         al = next(x for x in insight._daily_kpis({}, DAY, stats)[0] if x["key"] == "alarms")
         self.assertEqual(al["sub"], "警告 2 · 进行中 1")
+
+    def test_followup_get_alarms_filtered_too(self):
+        """评审第 2 轮建议 1：日报里模型补查的 get_alarms 也走 _clip_alarm_result：往日一次性事件不进 AI 输入。"""
+        al = {"total": 2, "items": [
+            {"title": "网关来源 IP 变化", "rule": "网关来源 IP 变化", "rule_id": "gateway_new_ip", "severity": "警告", "subject": "gw-x",
+             "start": "2026-11-10T05:48:03+08:00", "end": None, "active": True, "duration_s": 300000, "acked": False},
+            {"title": "测点无数据", "rule": "测点无数据", "rule_id": "point_stale", "severity": "警告", "subject": "c1",
+             "start": "2026-11-13T08:00:00+08:00", "end": "2026-11-13T08:10:00+08:00", "active": False, "duration_s": 600,
+             "acked": False}]}
+        args = json.dumps({"site": "st-lab-01", "start": "2026-11-13 00:00", "end": "2026-11-14 00:00"})
+        m = ti.FakeModel(lambda msgs: ModelReply(content=None, tool_calls=[ToolCall("t1", "get_alarms", args)]),
+                         lambda msgs: {"summary": "正常。", "findings": []})
+        insight.InsightRunner(ti.cfg(), ti.registry({"get_alarms": al}), m, now=lambda: ti.NOW).daily_report("st-lab-01",
+                                                                                                             date(2026, 11, 13))
+        txt = "".join(str(x.get("content") or "") for x in m.calls[-1]["messages"] if isinstance(x, dict))
+        self.assertIn("补查 get_alarms", txt)
+        self.assertIn("2026-11-13T08:00", txt)
+        self.assertNotIn("2026-11-10", txt)
 
     def test_old_result_without_rule_id_by_name(self):
         self.assertTrue(insight.is_event({"rule": "网关来源 IP 变化"}))
