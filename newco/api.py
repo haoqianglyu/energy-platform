@@ -1939,6 +1939,7 @@ from . import api_admin_devcfg  # noqa: E402
 from . import api_admin_configpush  # noqa: E402
 from . import api_admin_alarms  # noqa: E402
 from . import api_admin_energy  # noqa: E402
+from . import api_admin_energy_write  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1951,3 +1952,4 @@ app.include_router(api_admin_devcfg.router)
 app.include_router(api_admin_configpush.router)
 app.include_router(api_admin_alarms.router)
 app.include_router(api_admin_energy.router)
+app.include_router(api_admin_energy_write.router)

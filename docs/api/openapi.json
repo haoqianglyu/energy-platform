@@ -4556,6 +4556,55 @@
         "title": "EndDateBody",
         "type": "object"
       },
+      "EnergyAreaCreate": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "kind": "floor",
+            "name": "1 层",
+            "parent_id": 3
+          }
+        ],
+        "properties": {
+          "kind": {
+            "default": "other",
+            "description": "类型，只用于显示和筛选",
+            "enum": [
+              "building",
+              "floor",
+              "workshop",
+              "room",
+              "other"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "名称，1–40 字",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上级区域（本项目的）",
+            "title": "Parent Id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnergyAreaCreate",
+        "type": "object"
+      },
       "EnergyAreaOut": {
         "examples": [
           {
@@ -4600,6 +4649,61 @@
           "kind"
         ],
         "title": "EnergyAreaOut",
+        "type": "object"
+      },
+      "EnergyAreaPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {}
+        ],
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "building",
+                  "floor",
+                  "workshop",
+                  "room",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "类型",
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "上级区域；给 null = 改成顶层",
+            "title": "Parent Id"
+          }
+        },
+        "title": "EnergyAreaPatch",
         "type": "object"
       },
       "EnergyAreasOut": {
@@ -4740,10 +4844,222 @@
         "title": "EnergyCategoryOut",
         "type": "object"
       },
+      "EnergyCategoryPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "status": "disabled"
+          }
+        ],
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "显示名",
+            "title": "Name"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": -10000.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "排序（小的在前）",
+            "title": "Sort"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用。停用后已配置的电表保留原大类（读接口标 category_status = disabled），新配置、新建细分不能再选它；代理商的字典里看不到",
+            "title": "Status"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分项编码；给 null 或空串 = 清空",
+            "title": "Std Code"
+          }
+        },
+        "title": "EnergyCategoryPatch",
+        "type": "object"
+      },
+      "EnergyMeterBatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "items": [
+              {
+                "device_id": 101,
+                "is_total": true
+              },
+              {
+                "category_code": "power",
+                "device_id": 102
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "要改的电表，1–500 块，device_id 不重复",
+            "items": {
+              "$ref": "#/components/schemas/EnergyMeterBatchItem"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EnergyMeterBatch",
+        "type": "object"
+      },
+      "EnergyMeterBatchItem": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "device_id": 101,
+            "is_total": true
+          }
+        ],
+        "properties": {
+          "area_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在区域（本项目的）",
+            "title": "Area Id"
+          },
+          "category_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "用电大类（只能选启用的；改大类没给细分时细分清空）",
+            "title": "Category Code"
+          },
+          "device_id": {
+            "description": "电表（device.id）",
+            "title": "Device Id",
+            "type": "integer"
+          },
+          "is_total": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是不是总表；true 时大类、细分强制清空（传了也不要）",
+            "title": "Is Total"
+          },
+          "max_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这一路的最大功率 kW（> 0）",
+            "title": "Max Kw"
+          },
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计量对象：本项目的、不是电表的设备；同一台设备只能有一块在用的电表",
+            "title": "Measures Device Id"
+          },
+          "parent_meter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "不支持（决策 #10，两级电表先不做）：传非空值 400",
+            "title": "Parent Meter Id"
+          },
+          "subitem_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分：平台预置或本项目自建，必须属于所填大类",
+            "title": "Subitem Id"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "title": "EnergyMeterBatchItem",
+        "type": "object"
+      },
       "EnergyMeterOut": {
         "examples": [
           {
             "category_code": "hvac",
+            "category_name": "暖通空调",
+            "category_status": "active",
             "code": "meter-ch1",
             "configured": true,
             "device_id": 101,
@@ -4752,6 +5068,7 @@
             "name": "CH-1 电表",
             "status": "active",
             "subitem_id": 1,
+            "subitem_name": "主机",
             "updated_at": "2026-12-09T10:00:00+08:00"
           }
         ],
@@ -4779,6 +5096,30 @@
             ],
             "description": "用电大类；分表为空 = 未归类",
             "title": "Category Code"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "大类显示名（大类停用后照样给出，代理商的字典里看不到停用的大类）",
+            "title": "Category Name"
+          },
+          "category_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "大类状态 active / disabled：大类停用后已配置的电表保留原大类，界面标「已停用」；新配置不能再选它",
+            "title": "Category Status"
           },
           "code": {
             "description": "位号",
@@ -4846,6 +5187,18 @@
             "description": "细分 id（平台预置或本项目自建）",
             "title": "Subitem Id"
           },
+          "subitem_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分名称",
+            "title": "Subitem Name"
+          },
           "updated_at": {
             "anyOf": [
               {
@@ -4868,7 +5221,10 @@
           "configured",
           "is_total",
           "category_code",
+          "category_name",
+          "category_status",
           "subitem_id",
+          "subitem_name",
           "area_id",
           "measures_device_id",
           "max_kw",
@@ -4877,12 +5233,115 @@
         "title": "EnergyMeterOut",
         "type": "object"
       },
+      "EnergyMeterSet": {
+        "additionalProperties": false,
+        "description": "只改给了的字段；没给的不动。给 null = 清空（is_total 不能给 null）。",
+        "examples": [
+          {
+            "area_id": 3,
+            "category_code": "hvac",
+            "subitem_id": 1
+          }
+        ],
+        "properties": {
+          "area_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所在区域（本项目的）",
+            "title": "Area Id"
+          },
+          "category_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "用电大类（只能选启用的；改大类没给细分时细分清空）",
+            "title": "Category Code"
+          },
+          "is_total": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是不是总表；true 时大类、细分强制清空（传了也不要）",
+            "title": "Is Total"
+          },
+          "max_kw": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1000000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "这一路的最大功率 kW（> 0）",
+            "title": "Max Kw"
+          },
+          "measures_device_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计量对象：本项目的、不是电表的设备；同一台设备只能有一块在用的电表",
+            "title": "Measures Device Id"
+          },
+          "parent_meter_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "不支持（决策 #10，两级电表先不做）：传非空值 400",
+            "title": "Parent Meter Id"
+          },
+          "subitem_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分：平台预置或本项目自建，必须属于所填大类",
+            "title": "Subitem Id"
+          }
+        },
+        "title": "EnergyMeterSet",
+        "type": "object"
+      },
       "EnergyMetersOut": {
         "examples": [
           {
             "items": [
               {
                 "category_code": "hvac",
+                "category_name": "暖通空调",
+                "category_status": "active",
                 "code": "meter-ch1",
                 "configured": true,
                 "device_id": 101,
@@ -4891,6 +5350,7 @@
                 "name": "CH-1 电表",
                 "status": "active",
                 "subitem_id": 1,
+                "subitem_name": "主机",
                 "updated_at": "2026-12-09T10:00:00+08:00"
               }
             ],
@@ -4917,6 +5377,143 @@
           "items"
         ],
         "title": "EnergyMetersOut",
+        "type": "object"
+      },
+      "EnergyPresetCreate": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "照明插座"
+          }
+        ],
+        "properties": {
+          "name": {
+            "description": "名称，1–40 字；同一大类下不能重名",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分项编码（可空）",
+            "title": "Std Code"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "EnergyPresetCreate",
+        "type": "object"
+      },
+      "EnergySubitemCreate": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "category_code": "production",
+            "name": "注塑"
+          }
+        ],
+        "properties": {
+          "category_code": {
+            "description": "所属大类（启用的）",
+            "title": "Category Code",
+            "type": "string"
+          },
+          "name": {
+            "description": "名称，1–40 字；同一大类下不能和平台预置或本项目已有的重名",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分项编码（可空）",
+            "title": "Std Code"
+          }
+        },
+        "required": [
+          "category_code",
+          "name"
+        ],
+        "title": "EnergySubitemCreate",
+        "type": "object"
+      },
+      "EnergySubitemDetail": {
+        "examples": [
+          {
+            "category_code": "production",
+            "id": 21,
+            "name": "注塑",
+            "station_id": 7
+          }
+        ],
+        "properties": {
+          "category_code": {
+            "description": "所属大类",
+            "title": "Category Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "细分 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "station_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "所属项目；null = 平台预置",
+            "title": "Station Id"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "细分的分项编码（可空）",
+            "title": "Std Code"
+          }
+        },
+        "required": [
+          "id",
+          "category_code",
+          "station_id",
+          "name",
+          "std_code"
+        ],
+        "title": "EnergySubitemDetail",
         "type": "object"
       },
       "EnergySubitemOut": {
@@ -4950,6 +5547,81 @@
           "std_code"
         ],
         "title": "EnergySubitemOut",
+        "type": "object"
+      },
+      "EnergySubitemPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "注塑机"
+          }
+        ],
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "std_code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "分项编码；给 null 或空串 = 清空",
+            "title": "Std Code"
+          }
+        },
+        "title": "EnergySubitemPatch",
+        "type": "object"
+      },
+      "EnergySubitemsOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "category_code": "production",
+                "id": 21,
+                "name": "注塑",
+                "station_id": 7
+              }
+            ],
+            "station_id": 7
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "项目自建细分，按大类、名称（不分页；平台预置的在大类字典里）",
+            "items": {
+              "$ref": "#/components/schemas/EnergySubitemDetail"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "station_id": {
+            "description": "项目（站）id",
+            "title": "Station Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "station_id",
+          "items"
+        ],
+        "title": "EnergySubitemsOut",
         "type": "object"
       },
       "ErrorResponse": {
@@ -4991,6 +5663,7 @@
               "asset_unavailable",
               "scene_referenced",
               "meter_conflict",
+              "in_use",
               "gateway_caps_missing",
               "alarm_active",
               "alarm_closed",
@@ -4998,6 +5671,7 @@
               "project_lead",
               "config_seq_stale",
               "config_invalid",
+              "energy_invalid",
               "override_not_allowed",
               "invalid_assignee",
               "window_too_long",
@@ -9744,7 +10418,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表会和在用的电表冲突：被测设备已有另一块在用电表，或本站已有在用的总进线表 | 先移出 detail 里写的那块在用的表，再移回 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表、设总表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表，或本站已有在用的总进线表 | 先移出（或取消总表 / 改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -13558,6 +14232,210 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/energy-categories/{code}": {
+      "patch": {
+        "description": "只给平台管理员。没有新建 / 删除：大类清单全平台统一，不用的停用。审计 energy_category.update（改前改后）。",
+        "operationId": "energy_category_patch",
+        "parameters": [
+          {
+            "description": "大类编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "大类编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyCategoryPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyCategoryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改用电大类",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/energy-categories/{code}/subitems": {
+      "post": {
+        "description": "只给平台管理员；所有项目都能选。和某个项目自建的重名也不行（那个项目里会出现两个同名细分）。审计 energy_subitem.create。",
+        "operationId": "preset_subitem_create",
+        "parameters": [
+          {
+            "description": "大类编码",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "description": "大类编码",
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyPresetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "同一大类下重名（already_exists）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建平台预置细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/energy-subitems/{subitem_id}": {
+      "patch": {
+        "description": "只给平台管理员，只改平台预置的（项目自建的 404）。没有删除：已配置的电表引用着，99zl 级联重跑也不会补回改过名的。\n审计 energy_subitem.update。",
+        "operationId": "preset_subitem_patch",
+        "parameters": [
+          {
+            "description": "细分 id",
+            "in": "path",
+            "name": "subitem_id",
+            "required": true,
+            "schema": {
+              "description": "细分 id",
+              "title": "Subitem Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergySubitemPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "同一大类下重名（already_exists）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改平台预置细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/gateways": {
       "get": {
         "description": "网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。",
@@ -17147,6 +18025,221 @@
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "审计 energy_area.create。",
+        "operationId": "area_create",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyAreaCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyAreaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建区域",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/areas/{area_id}": {
+      "delete": {
+        "description": "有下级区域或有设备挂着（不分在用 / 已移出）→ 409，先把下级和设备移走再删；不级联、不悄悄把设备的区域清空。\n返回删掉的区域。审计 energy_area.delete。",
+        "operationId": "area_delete",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "区域 id",
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "description": "区域 id",
+              "title": "Area Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyAreaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "还有下级区域或设备挂着（in_use）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删区域",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "同一项目的区域写按项目排队（advisory 锁），两个请求同时互设上级只会成一个。审计 energy_area.update（改前改后）。",
+        "operationId": "area_patch",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "区域 id",
+            "in": "path",
+            "name": "area_id",
+            "required": true,
+            "schema": {
+              "description": "区域 id",
+              "title": "Area Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyAreaPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyAreaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改区域",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/projects/{station_id}/config-devices": {
@@ -17519,6 +18612,446 @@
           ],
           "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
           "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "逐块同单块接口，整批一个事务：任何一块不通过，整批都不生效。返回项目的全部电表（同读接口）。每块改了的表各记一条审计（detail.batch = true）。",
+        "operationId": "energy_meters_batch",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyMeterBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyMetersOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "parent_meter_id 传了非空值"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "总表 / 计量对象冲突（meter_conflict），detail 开头写明是哪块表"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "批量改电表用电配置",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/energy-meters/{device_id}": {
+      "patch": {
+        "description": "只改给了的字段。总表强制清空大类细分；取消配置 = is_total 置 false、大类细分置 null（配置行保留，不删）。\nYAML 管理的电表、已移出的电表也能配（用电配置不进网关配置包，不用提交版本）。审计 energy_meter.update（改前改后）。",
+        "operationId": "energy_meter_patch",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "电表（device.id）",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "description": "电表（device.id）",
+              "title": "Device Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergyMeterSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergyMeterOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "parent_meter_id 传了非空值"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "本项目已有在用的总表 / 计量对象已有在用的电表（meter_conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改电表用电配置",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/energy-subitems": {
+      "get": {
+        "description": "权限同项目用电配置的读。平台预置细分在大类字典里。",
+        "operationId": "project_subitems",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "项目自建细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "审计 energy_subitem.create。",
+        "operationId": "project_subitem_create",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergySubitemCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "同一大类下重名（already_exists）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建项目自建细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/energy-subitems/{subitem_id}": {
+      "delete": {
+        "description": "有电表（不分在用 / 已移出）用着 → 409，先把这些表改掉。返回删掉的细分。审计 energy_subitem.delete。",
+        "operationId": "project_subitem_delete",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "细分 id",
+            "in": "path",
+            "name": "subitem_id",
+            "required": true,
+            "schema": {
+              "description": "细分 id",
+              "title": "Subitem Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "有电表用着（in_use）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删项目自建细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "只能改本项目自建的（平台预置的 404，平台管理员走 /api/admin/energy-subitems/{id}）。不能换大类（删了重建）。审计 energy_subitem.update。",
+        "operationId": "project_subitem_patch",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "细分 id",
+            "in": "path",
+            "name": "subitem_id",
+            "required": true,
+            "schema": {
+              "description": "细分 id",
+              "title": "Subitem Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnergySubitemPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnergySubitemDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「设备台账」写能力（客户侧一律 403）"
+          },
+          "404": {
+            "description": "功能未开启（ENERGY_CONFIG）或对象不存在 / 不在管辖范围"
+          },
+          "409": {
+            "description": "同一大类下重名（already_exists）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "改项目自建细分",
+        "tags": [
+          "设备与网关"
+        ],
+        "x-permission": {
+          "feature": "devices",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }

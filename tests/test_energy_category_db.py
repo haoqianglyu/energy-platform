@@ -55,7 +55,7 @@ class EnergyPureTest(unittest.TestCase):
         for p in PATHS:
             op = spec["paths"][p]["get"]
             self.assertEqual((op["x-permission"]["feature"], op["x-permission"]["write"]), ("devices", False), p)
-        self.assertEqual([p for p in spec["paths"] if "energy" in p or p.endswith("/areas")], list(PATHS))   # 13a 只有读接口
+        # 写接口（P1-13b）的权限文档见 tests/test_energy_write_db.py
 
     def test_rollback_sql_shape(self):
         """反向 SQL 先备份再删，最后删台账行；不在 deploy/db/init/ 下单独成文件（会被当正向迁移执行）。"""

@@ -514,7 +514,7 @@ export function mockAdmin(method, path, body, me) {
       gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid), agentOf: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, agents: adminDb.agents })
     if (r) return r }
   { const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean)), plat = me?.caps?.devices?.scope === 'platform'
-    const r = energyApi(method, p, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id) }); if (r) return r }
+    const r = energyApi(method, p, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id) }, body || {}); if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'

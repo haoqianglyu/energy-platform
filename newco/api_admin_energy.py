@@ -1,4 +1,4 @@
-"""P1-13a 用电分类：只读接口（规划 3.5 条目 8；写接口在 13b）。整组接口由 ENERGY_CONFIG=1 打开，默认关（关时 404）。
+"""P1-13a 用电分类：只读接口（规划 3.5 条目 8；写接口在 api_admin_energy_write.py，P1-13b）。整组接口由 ENERGY_CONFIG=1 打开，默认关（关时 404）。
 
 GET /api/admin/energy-categories                 用电大类字典，带平台预置细分（字典，不分页）
 GET /api/admin/projects/{id}/energy-meters       项目用电配置：项目所有电表（含已移出的）和各自的总表 / 大类 / 细分 / 区域 / 计量对象
@@ -47,10 +47,10 @@ def enabled() -> bool:
     return os.environ.get("ENERGY_CONFIG", "0") == "1"
 
 
-def _scope(c, request) -> authz.AdminScope:
+def _scope(c, request, write: bool = False) -> authz.AdminScope:
     if not enabled():
         raise ApiError(404, "用电分类未开启", "not_found")
-    sc = authz.principal(c, request).require_admin_scope(FEATURE, False)
+    sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
     if sc.kind not in ("platform", "agent"):
         raise ApiError(403, "用电分类只给平台和代理商管理员", "forbidden")
     return sc
@@ -60,8 +60,8 @@ def _scope(c, request) -> authz.AdminScope:
 _SUB = {"id": 1, "name": "主机", "std_code": None}
 _CAT = {"code": "hvac", "name": "暖通空调", "std_code": None, "sort": 10, "status": "active", "subitems": [_SUB]}
 _METER = {"device_id": 101, "code": "meter-ch1", "name": "CH-1 电表", "status": "active", "configured": True, "is_total": False,
-          "category_code": "hvac", "subitem_id": 1, "area_id": None, "measures_device_id": 88, "max_kw": None,
-          "updated_at": "2026-12-09T10:00:00+08:00"}
+          "category_code": "hvac", "category_name": "暖通空调", "category_status": "active", "subitem_id": 1, "subitem_name": "主机",
+          "area_id": None, "measures_device_id": 88, "max_kw": None, "updated_at": "2026-12-09T10:00:00+08:00"}
 _AREA = {"id": 3, "parent_id": None, "name": "一车间", "kind": "workshop"}
 
 
@@ -95,7 +95,10 @@ class EnergyMeterOut(BaseModel):
     configured: bool = _F("有没有用电配置行；false 时下面各项都是缺省值（分表、未归类）")
     is_total: bool = _F("是不是总表（总表没有大类和细分）")
     category_code: str | None = _F("用电大类；分表为空 = 未归类")
+    category_name: str | None = _F("大类显示名（大类停用后照样给出，代理商的字典里看不到停用的大类）")
+    category_status: str | None = _F("大类状态 active / disabled：大类停用后已配置的电表保留原大类，界面标「已停用」；新配置不能再选它")
     subitem_id: int | None = _F("细分 id（平台预置或本项目自建）")
+    subitem_name: str | None = _F("细分名称")
     area_id: int | None = _F("所在区域（device.area_id）")
     measures_device_id: int | None = _F("计量对象：这块表量的是哪台设备")
     max_kw: float | None = _F("这一路的最大功率（kW），识别读数跳变用")
@@ -146,14 +149,23 @@ def project_energy_meters(station_id: Annotated[int, Path(description="项目（
     with A.pool.connection() as c:
         sc = _scope(c, request)
         _station(c, sc, station_id)
-        rows = c.execute(
-            "SELECT d.id, d.code, d.name, d.status, em.device_id IS NOT NULL, coalesce(em.is_total, false), em.category_code, "
-            "  em.subitem_id, d.area_id, d.measures_device_id, em.max_kw::float, em.updated_at "
-            "FROM device d LEFT JOIN energy_meter em ON em.device_id = d.id "
-            "WHERE d.station_id = %s AND d.kind = 'meter' ORDER BY d.code", (station_id,)).fetchall()
-    keys = ("device_id", "code", "name", "status", "configured", "is_total", "category_code", "subitem_id", "area_id",
-            "measures_device_id", "max_kw", "updated_at")
-    return {"station_id": station_id, "items": [dict(zip(keys, r)) for r in rows]}
+        return {"station_id": station_id, "items": meters(c, station_id)}
+
+
+METER_KEYS = ("device_id", "code", "name", "status", "configured", "is_total", "category_code", "category_name", "category_status",
+              "subitem_id", "subitem_name", "area_id", "measures_device_id", "max_kw", "updated_at")
+
+
+def meters(c, station_id: int, device_id: int | None = None) -> list[dict]:
+    """项目的电表和用电配置（写接口返回同样的形状）；给了 device_id 只取这一块。"""
+    rows = c.execute(
+        "SELECT d.id, d.code, d.name, d.status, em.device_id IS NOT NULL, coalesce(em.is_total, false), em.category_code, cat.name, "
+        "  cat.status, em.subitem_id, sub.name, d.area_id, d.measures_device_id, em.max_kw::float, em.updated_at "
+        "FROM device d LEFT JOIN energy_meter em ON em.device_id = d.id LEFT JOIN energy_category cat ON cat.code = em.category_code "
+        "LEFT JOIN energy_subitem sub ON sub.id = em.subitem_id "
+        "WHERE d.station_id = %s AND d.kind = 'meter' AND (%s::bigint IS NULL OR d.id = %s) ORDER BY d.code",
+        (station_id, device_id, device_id)).fetchall()
+    return [dict(zip(METER_KEYS, r)) for r in rows]
 
 
 @router.get("/api/admin/projects/{station_id}/areas", tags=[T.DEVICES], response_model=EnergyAreasOut,
