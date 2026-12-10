@@ -8,7 +8,7 @@ import { ref, computed, onMounted, onUnmounted, watchEffect, watch } from 'vue'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, Copy } from '@lucide/vue'
+import { ArrowLeft, Plus, MapPin, ArrowUpRight, Inbox, MapPinned, MapPinX, Copy } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Card, CardContent } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -66,7 +66,9 @@ async function open(a) {
 const crossText = computed(() => {
   const a = cur.value; if (!a?.flags.cross_region) return ''
   const rc = agentCities.value.get(a.agent_id)
-  return `项目在${cityLabel(a.city_code)}，${platform.value ? `不在${a.agent.name}负责的${rc?.length ? rc.map(cityLabel).join('、') : '区域'}内` : '不在你负责的区域内'}。只提示，不拦。`
+  // 所选与地址不一致时两个市都算（问题 21 建议 A）：只要有一个不在负责区域就算跨区，文字里两个都写
+  const where = a.flags.city_mismatch ? `所选${cityLabel(a.city_code)}、地址${cityLabel(a.flags.address_city)}` : `在${cityLabel(a.city_code)}`
+  return `项目${where}，${a.flags.city_mismatch ? '至少一个' : ''}${platform.value ? `不在${a.agent.name}负责的${rc?.length ? rc.map(cityLabel).join('、') : '区域'}内` : '不在你负责的区域内'}。只提示，不拦。`
 })
 const licStart = ref(''), licEnd = ref('')
 const flow = computed(() => stageFlow(me.value))
@@ -126,7 +128,7 @@ import { todayYmd, plusYear } from '../../license.js'
               <div class="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden" data-testid="app-row-mobile-meta"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge><ProjectFlags :flags="a.flags" compact /><span class="text-xs text-muted-foreground">{{ platform ? a.agent.name + ' · ' : '' }}{{ cityLabel(a.city_code) }}</span></div></TableCell>
             <TableCell v-if="platform" class="whitespace-nowrap max-sm:hidden">{{ a.agent.name }}</TableCell>
             <TableCell class="whitespace-nowrap max-sm:hidden">{{ cityLabel(a.city_code) }}</TableCell>
-            <TableCell class="max-sm:hidden"><ProjectFlags :flags="a.flags" compact /><span v-if="!a.flags.cross_region && !hasDup(a)" class="text-muted-foreground">—</span></TableCell>
+            <TableCell class="max-sm:hidden"><ProjectFlags :flags="a.flags" compact /><span v-if="!a.flags.cross_region && !a.flags.city_mismatch && !hasDup(a)" class="text-muted-foreground">—</span></TableCell>
             <TableCell class="whitespace-nowrap tabular-nums text-muted-foreground max-sm:hidden">{{ fmt(a.created_at) }}</TableCell>
             <TableCell class="max-sm:hidden"><Badge variant="outline" class="gap-1.5 whitespace-nowrap"><span class="size-1.5 rounded-full" :class="appDot[a.status]" />{{ APP_STATUS[a.status] }}</Badge></TableCell>
           </TableRow>
@@ -144,6 +146,12 @@ import { todayYmd, plusYear } from '../../license.js'
           <SheetDescription>{{ cur.customer_name }}</SheetDescription>
         </SheetHeader>
         <div class="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5 text-sm">
+          <div v-if="cur.flags.city_mismatch" class="flex gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-4" data-testid="app-city-mismatch">
+            <MapPinX class="mt-0.5 size-4 shrink-0 text-destructive" />
+            <div><div class="font-medium text-destructive">所选与地址不一致</div>
+              <p class="mt-0.5">所选 <b>{{ cityLabel(cur.city_code) }}</b>，地址里是 <b>{{ cityLabel(cur.flags.address_city) }}</b>。</p>
+              <p class="mt-0.5 text-muted-foreground">已按所选入库，通过后项目所在市也是所选的；判跨区两个市都算。请核对后再审。</p></div>
+          </div>
           <div v-if="cur.flags.cross_region || hasDup(cur)" class="flex flex-col gap-3 rounded-lg border border-[var(--ui-warning)]/40 bg-[var(--ui-warning)]/8 p-4" data-testid="app-flags">
             <div v-if="cur.flags.cross_region" class="flex gap-2.5"><MapPinned class="mt-0.5 size-4 shrink-0 text-[var(--ui-warning-ink)]" /><div><div class="font-medium">跨区</div><p class="mt-0.5 text-muted-foreground">{{ crossText }}</p></div></div>
             <div v-if="hasDup(cur)" class="flex gap-2.5">
@@ -164,7 +172,7 @@ import { todayYmd, plusYear } from '../../license.js'
             <div class="text-xs text-muted-foreground">审核意见 · {{ fmt(cur.reviewed_at) }}</div><p class="mt-1">{{ cur.review_comment }}</p>
           </div>
           <dl class="grid grid-cols-[6.5rem_1fr] gap-x-4 gap-y-2.5">
-            <template v-for="r in [field('代理商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
+            <template v-for="r in [field('代理商', cur.agent.name), field('信用代码', cur.credit_code || '未填'), field('地址', cur.address), field('所在市', `${cityLabel(cur.city_code)}${cur.flags.city_mismatch ? `（所选；地址里是${cityLabel(cur.flags.address_city)}）` : cur.flags.city_source === 'manual' ? '（提交人选的）' : ''}`),
               field('站房类型', cur.station_type_name), field('客户联系人', [cur.contact_name, cur.contact_phone].filter(Boolean).join(' ') || '未填'), field('备注', cur.note || '—'),
               field('提交人', `${cur.submitted_by_login || '—'} · ${fmt(cur.created_at)}`)]" :key="r.k">
               <dt class="text-muted-foreground">{{ r.k }}</dt><dd class="min-w-0 break-words">{{ r.v }}</dd>

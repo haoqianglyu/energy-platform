@@ -69,6 +69,7 @@ export const api = {
   applications: (params = {}) => req('GET', `/admin/applications?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?, summary?}
   application: (id) => req('GET', `/admin/applications/${id}`),
   submitApplication: (b) => req('POST', '/admin/applications', b),
+  resolveCity: (address) => req('GET', `/admin/applications/resolve-city?${qs({ address })}`).then((r) => r.city_code || null),   // 地址 → 市码（P1-04，解析只在后端）
   withdrawApplication: (id) => req('POST', `/admin/applications/${id}/withdraw`, {}),
   approveApplication: (id, comment, license_starts_on, license_ends_on) => req('POST', `/admin/applications/${id}/approve`, { comment, license_starts_on, license_ends_on }),
   licenses: (params = {}) => req('GET', `/admin/licenses?${qs(params)}`),   // 页码分页 {items, page, page_size, total, enforced, today, facets?}
@@ -107,6 +108,7 @@ export const api = {
   createBrand: (b) => req('POST', '/admin/models/brands', b),
   updateBrand: (id, b) => req('PATCH', `/admin/models/brands/${id}`, b),
   deleteBrand: (id) => req('DELETE', `/admin/models/brands/${id}`),
+  twinTemplates: () => req('GET', '/admin/models/twin-templates').then((r) => r.items),   // [{name, label, type}]，型号的 3D 图元下拉
   models: (params = {}) => req('GET', `/admin/models?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
   model: (id) => req('GET', `/admin/models/${id}`),
   createModel: (b) => req('POST', '/admin/models', b),

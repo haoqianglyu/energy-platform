@@ -61,6 +61,10 @@ export const PAGES = [
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
+  // P1-04：报备表单填完地址自动选上省市（strict 量省市这一块）；审核抽屉里「所选与地址不一致」标红（假数据 101：所选无锡、地址常州）
+  { app: 'admin', path: '/projects/applications', name: '管理 报备表单·省市自动选上', ready: '[data-testid=ap-city-auto]', strict: ['[data-testid=ap-city-field]'],
+    steps: [{ click: '[data-testid=project-apply]' }, { fill: '[data-testid=ap-address]', value: '江苏省常州市武进区湖塘镇 1 号' }, { click: '[data-testid=ap-customer]' }] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
   { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
@@ -81,9 +85,10 @@ export const PAGES = [
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框·总线下拉展开', ready: '[role=listbox]', strict: ['[role=listbox]'],
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }] },
-  // 原硬件在维修的那台：点「移回」被拒后露出「换一台硬件」和报错
+  // 找不到移出前硬件记录的那台（vfd-07，mockDevcfg.js 种子里的老数据）：点「移回」被拒后露出「换一台硬件」和报错。
+  // 原硬件在维修的那台（chiller-06）现在不带 asset_id 会按型号自动新建台账（P1-09），不再被拒
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回换硬件', ready: '[data-testid=restore-asset]', strict: ['[data-testid=restore-dialog]'],
-    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
+    steps: [...DEVCFG, ...RETIRED, { click: '[data-card=vfd-07] [data-testid=card-restore], [data-code=vfd-07] [data-testid=restore-device]' }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
   // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },
@@ -100,6 +105,11 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库·品牌', steps: [{ click: '[data-testid=tab-brands]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·类别', steps: [{ click: '[data-testid=tab-categories]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·站房类型', steps: [{ click: '[data-testid=tab-station-types]' }] },
+  // P1-05 3D 图元模板下拉：新建弹窗里展开；编辑弹窗用 10 号型号（假数据里它的模板是清单外的旧值 vfd）
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·3D 模板下拉展开', ready: '[role=listbox]', strict: ['[data-testid=md-twin-field]', '[role=listbox]'],
+    steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
+  { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
+    steps: [{ click: '[data-testid=model-edit]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]
