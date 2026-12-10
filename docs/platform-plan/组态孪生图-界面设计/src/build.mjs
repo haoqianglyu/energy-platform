@@ -575,3 +575,6 @@ const edScene = () => {
   writeFileSync(join(OUT, '03b-editor-pipe.html'), page('编辑器 · 正在连管道', ED_CSS, `${topBar('管道')}<div class="ebody">${leftPanel()}${stageChrome(svg, hint, render(sceneH()))}${rp}</div>${bottomBar('X 1013  Y 325 · 正在连管道')}`))
 }
 console.log('built')
+
+// 给《组态孪生图-编辑器设计》的视觉稿复用（../../组态孪生图-编辑器设计/src/build.mjs）：同一套变量、图标和编辑器外壳样式
+export { P, ic, page, ED_CSS, DLG_CSS, bottomBar }
