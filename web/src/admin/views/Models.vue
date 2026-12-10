@@ -1,6 +1,7 @@
 <script setup>
 // 型号库（二期第 2 段，计划 §2.1 / §6.1）：型号 / 品牌 / 类别三个页签。接口 /api/admin/models*（newco/api_admin_models.py）。
 // 写入口只对 can('models','rw')（平台管理员）显示；代理商管理员只读，后端也只给启用的型号和已发布版本。
+// 用电大类页签（P1-14）：ENERGY_CONFIG 开、平台 / 代理商侧才出（EnergyDictTab，只有平台管理员能改）。
 // 3D 图元模板清单（/api/admin/model-library）不在这里，看板「3D 图元库」页还在用；新建型号的模板下拉用 /api/admin/models/twin-templates。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
@@ -23,11 +24,17 @@ import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { can } from '../me.js'
 import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOptions } from '../models.js'
+import EnergyDictTab from '../components/EnergyDictTab.vue'
+import { me } from '../me.js'
+import { canSeeEnergy } from '../energy.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
-const TABS = ['models', 'brands', 'categories', 'station_types']
-const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'models')
+const energy = computed(() => canSeeEnergy(me.value))
+// 页签随 me 更新（评审 r1 建议 8，同 ProjectDetail）：开关 / 权限变了，看不见的页签回落型号页，地址里要的页签可见了就切过去
+const TABS = computed(() => ['models', 'brands', 'categories', 'station_types', ...(energy.value ? ['energy'] : [])])
+const tab = ref(TABS.value.includes(route.query.tab) ? route.query.tab : 'models')
+watch(TABS, (t) => { if (!t.includes(tab.value)) tab.value = 'models'; else if (tab.value === 'models' && route.query.tab !== 'models' && t.includes(route.query.tab)) tab.value = route.query.tab })
 
 // 型号页签：服务端页码分页（列表分页规范第 14 项），筛选 / 页码进地址栏；数量来自 facets
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
@@ -182,7 +189,7 @@ const field = 'flex flex-col gap-1.5'
           <Button v-if="tab === 'models'" data-testid="model-new" @click="openModel"><Plus />新建型号</Button>
           <Button v-else-if="tab === 'brands'" data-testid="brand-new" @click="openBrand()"><Plus />新建品牌</Button>
           <Button v-else-if="tab === 'station_types'" data-testid="stype-new" @click="openType()"><Plus />新建站房类型</Button>
-          <Button v-else data-testid="cat-new" @click="openCat()"><Plus />新建类别</Button>
+          <Button v-else-if="tab === 'categories'" data-testid="cat-new" @click="openCat()"><Plus />新建类别</Button>
         </template>
         <Badge v-else variant="outline" class="h-9 gap-1.5 px-3 text-muted-foreground" data-testid="readonly-badge"><Eye class="size-3.5" />只读</Badge>
       </div>
@@ -194,6 +201,7 @@ const field = 'flex flex-col gap-1.5'
         <TabsTrigger value="brands" data-testid="tab-brands">品牌 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ brands?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="categories" data-testid="tab-categories">类别 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ cats?.length ?? '–' }}</Badge></TabsTrigger>
         <TabsTrigger value="station_types" data-testid="tab-station-types">站房类型 <Badge variant="secondary" class="ml-1 px-1.5 tabular-nums">{{ stypes?.length ?? '–' }}</Badge></TabsTrigger>
+        <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy-dict">用电大类</TabsTrigger>
       </TabsList>
 
       <!-- 型号 -->
@@ -325,6 +333,7 @@ const field = 'flex flex-col gap-1.5'
         </div>
         <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Lock class="size-3" />{{ rw ? '报备项目时按站房类型分类，只用于显示和筛选，不决定工艺图。被项目或报备单引用后编码不能改，可以改名称、排序和停用；停用后新报备选不到，已有项目照常显示。' : '报备项目时可选的站房类型，由平台维护。' }}</p>
       </TabsContent>
+      <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyDictTab v-if="tab === 'energy'" /></TabsContent>
     </Tabs>
 
     <!-- 新建 / 编辑站房类型 -->

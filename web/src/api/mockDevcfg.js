@@ -1,7 +1,7 @@
 // 二期第 8 段：项目设备配置的模拟（/api/admin/gateways/{id}/device-config|buses|configs、/api/admin/projects/{id}/config-devices、
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
-import { modelRows, profileRows, modelInfo } from './mockModels.js'
+import { modelRows, profileRows, modelInfo, categoryRows } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
@@ -14,6 +14,8 @@ const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) &&
 const writes = (me) => sees(me) && me.caps.devices.access === 'rw'
 const pub = (mid) => profileRows().filter((p) => p.model_id === mid && p.status === 'published').sort((a, b) => b.id - a.id)
 const transport = (c) => c?.transport || 'modbus'
+// device.kind 是类别的旧分类（legacy_kind：meter / compressor / …），同后端配入时写的值；用电分类按 kind = meter 认电表
+const kindOf = (code) => categoryRows().find((c) => c.code === code)?.legacy_kind || 'other'
 
 // 包形状照 newco/siteconf.py build_pack：templates[key] = 点表套覆盖（params 并进点表顶层、停采的点去掉、interval_s → expected_interval_s），
 // profiles[key] = 溯源；key 用 profile-{id}，同 key 钉了不同版本带 #v版本，有 params / points 覆盖再带 @位号
@@ -67,7 +69,7 @@ function seed(sid, gwsOf) {
       const m = ms[k % ms.length]; if (!m) return
       const out = k === 3 || k === 5 || k === 6, aid = 800 + sid * 10 + k
       const hw = { asset_id: aid, asset_code: `AS-${String(aid).padStart(6, '0')}`, sn: `SN${sid}${k}2025${String(4100 + k * 7)}`, ownership: k === 2 ? 'customer' : 'platform' }
-      db.devs.push({ id: ++db.did, station_id: sid, code: `${m.category_code.split('_')[0]}-${String(k + 1).padStart(2, '0')}`, name: `${k + 1} 号${m.name}`, kind: m.category_code,
+      db.devs.push({ id: ++db.did, station_id: sid, code: `${m.category_code.split('_')[0]}-${String(k + 1).padStart(2, '0')}`, name: `${k + 1} 号${m.name}`, kind: kindOf(m.category_code),
         status: out ? 'retired' : 'active', managed_by: yaml ? 'yaml' : 'db', asset_id: out ? null : hw.asset_id, asset_code: out ? null : hw.asset_code, sn: out ? null : hw.sn, hw: k === 6 ? null : { ...hw, ...(k === 5 ? { gone: '维修中' } : {}) },
         model_id: m.id, gateway_id: g.id, bus: out ? null : k === 2 ? 'tcp-1' : 'rs485-a',
         conn: k === 3 ? {} : { unit_id: k + 1 }, params: {}, overrides: k === 1 ? { params: { ct_ratio: 40 } } : {}, profile_id: pub(m.id)[0].id, created_at: `2026-11-1${k}T09:00:00+08:00` })
@@ -76,6 +78,9 @@ function seed(sid, gwsOf) {
     g.configs.push({ id: ++db.cid, seq: 1, cfg_version: ver, created_at: '2026-11-14T10:00:00+08:00', note: '首版（导入）', rollback_of: null, created_by: yaml ? 'import-site' : '平台管理员', content })
   })
 }
+
+/** 用电分类的模拟用：一个项目的设备（按需播种），{ id, code, name, kind, status } */
+export function devcfgDevices(sid, gwsOf) { seed(sid, gwsOf); return db.devs.filter((d) => d.station_id === sid).map(({ id, code, name, kind, status }) => ({ id, code, name, kind, status })) }
 
 function page(rows, q) {
   const size = Math.min(100, +q.get('page_size') || 20), pg = Math.max(1, +q.get('page') || 1)
@@ -199,7 +204,7 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     const code = `AS-${own === 'customer' ? 'C' : 'P'}${db.did + 1}`
     const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? code, sn: a?.sn ?? (nw?.sn || code), ownership: a ? a.ownership || 'platform' : own }
     const { ownership, ...bound } = hw
-    const d = { id: ++db.did, station_id: sid, code: body.code, name: body.name, kind: md?.category_code, status: 'active', managed_by: 'db', ...bound, hw: a ? null : hw,
+    const d = { id: ++db.did, station_id: sid, code: body.code, name: body.name, kind: kindOf(md?.category_code), status: 'active', managed_by: 'db', ...bound, hw: a ? null : hw,
       model_id: mid, gateway_id: body.gateway_id || null, bus: body.bus || null,
       conn: body.conn || {}, params: body.params || {}, overrides: body.overrides || {}, profile_id: prof?.id ?? null, created_at: new Date().toISOString() }
     if (a) { a.status = 'installed'; a.project = { id: sid }; a.device_id = d.id }

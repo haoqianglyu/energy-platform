@@ -2,7 +2,7 @@ import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
 import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
-import { devcfgApi, devcfgAsset } from './mockDevcfg.js'
+import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
 import { energyApi } from './mockEnergy.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
@@ -517,7 +517,8 @@ export function mockAdmin(method, path, body, me) {
       gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid), agentOf: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, agents: adminDb.agents })
     if (r) return r }
   { const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean)), plat = me?.caps?.devices?.scope === 'platform'
-    const r = energyApi(method, p, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id) }, body || {}); if (r) return r }
+    const r = energyApi(method, p, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id),
+      devices: (sid) => devcfgDevices(sid, (x) => ledgerRows().gws.filter((g) => g.project.id === x)) }, body || {}); if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
