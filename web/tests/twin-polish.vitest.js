@@ -28,7 +28,14 @@ const alarmed = (lay) => ({ devices: Object.fromEntries(lay.devices.map((d, i) =
   state: 'UNKNOWN', label: 'UNKNOWN', values: d.type === 'tank' || d.type === 'header' ? [V('p', '压力', 'MPa(G)', 0.65)] : [],
   alarm: { severity: d.type === 'controller' ? 'critical' : SEV[i % 3], title: LONG },
 }])) })
-const SITES = { 'st-demo-01': v1(read('../config/twin/st-demo-01.json')), 'demo-b': v1(read('../tests/fixtures/twin_demo_site.json')) }
+// 手机折行（计划 §9.3）：st-demo-01 再并联几台空压机（照 C-03 抄，接进湿罐）
+const moreC = (doc, n) => {
+  const c3 = doc.devices.find((d) => d.id === 'c3'), add = []
+  for (let i = 4; i <= n; i++) add.push({ ...c3, id: `c${i}`, device: `c${i}`, tag: `C-0${i}`, meter_tag: `EM-0${i}`, points: { p_kw: `meter-c${i}:p_total` } })
+  return { ...doc, devices: [...doc.devices.slice(0, 3), ...add, ...doc.devices.slice(3)], links: [...add.map((d) => [d.id, 'v1']), ...doc.links] }
+}
+const DEMO1 = read('../config/twin/st-demo-01.json')
+const SITES = { 'st-demo-01': v1(DEMO1), 'demo-b': v1(read('../tests/fixtures/twin_demo_site.json')), 'st-demo-01+c4': v1(moreC(DEMO1, 4)), '6 台空压机': v1(moreC(DEMO1, 6)) }
 
 let w
 afterEach(() => { w?.unmount(); w = null })
@@ -467,4 +474,65 @@ test('老问题：手机横滑、没有告警时，初始位置对齐到最左�
     globalThis.ResizeObserver = RO
     for (const [k, d] of props) if (d) Object.defineProperty(HTMLElement.prototype, k, d); else delete HTMLElement.prototype[k]
   }
+})
+
+// ---- 手机竖排折行（计划 §9.3）----
+// 看板 390 宽手机上工艺图的内容宽：390 − 2×12（Overview px-3）− 2×1（卡片边框）− 2×16（卡片 px-4）− 2×8（画布 .tw-canvas 内边距）
+const PHONE_W = 390 - 24 - 2 - 32 - 16
+const WRAP = { ...SITES, 'st-demo-02': v1(read('../config/twin/st-demo-02.json')), 'st-demo-03': v1(read('../config/twin/st-demo-03.json')) }
+// 连线路径上的点（逐段插值），和 A1 的检查同一个办法；拐角圆角（Q）按控制点算，偏保守
+const pathPts = (d) => {
+  const p = (d.match(/-?[\d.]+/g) || []).map(Number).reduce((a, v, i, arr) => (i % 2 ? a : [...a, [v, arr[i + 1]]]), []), out = []
+  for (let i = 1; i < p.length; i++) for (let k = 0, t = 0; k <= 50; t = ++k / 50) out.push([p[i - 1][0] + (p[i][0] - p[i - 1][0]) * t, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * t])
+  return out
+}
+const inside = ([x, y], n, m = 0) => Math.abs(x - n.x) < n.w / 2 - m && Math.abs(y - n.y) < n.h / 2 - m
+
+test.each(Object.keys(WRAP))('折行 %s：手机竖排图宽 ≤ 390 宽看板的内容宽（不横滑）；连线不穿别的设备；图上每台都在图里', async (name) => {
+  const layout = WRAP[name], g = layout2D(layout, 'v')
+  expect(g.w).toBeLessThanOrEqual(PHONE_W)
+  for (const [id, n] of g.nodes) expect(n.x - n.w / 2 >= 0 && n.x + n.w / 2 <= g.w && n.y - n.h / 2 >= 0 && n.y + n.h / 2 <= g.h, id).toBe(true)
+  for (const l of g.links) for (const q of pathPts(l.d)) for (const [id, n] of g.nodes) {
+    if (id !== l.a && id !== l.b) expect(inside(q, n), `${l.a}>${l.b} 穿过 ${id}`).toBe(false)
+  }
+  // 组件里：按 390 宽手机的内容宽量，不进横滑（minScale 1）
+  const RO = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: PHONE_W } }]) } disconnect() {} }
+  try {
+    w = mount(TwinProcess2D, { props: { layout, live: alarmed(layout), minScale: 0 } })
+    await flushPromises()
+    expect(w.find('svg.tw2d').classes()).toContain('tw2d-v')
+    expect(w.find('.tw2d-wrap').classes()).not.toContain('tw2d-scroll')
+  } finally { globalThis.ResizeObserver = RO }
+})
+
+test.each([['st-demo-01+c4', 4, [2, 2]], ['6 台空压机', 6, [3, 3]]])('折行 %s：空压机按网格排（%i 台 → 每行 %j），每台支管都接到湿罐进口；后面的处理段 / 总管 / 车间和 3 台时一样，只整体下移', (name, n, rows) => {
+  const g = layout2D(SITES[name], 'v'), g3 = layout2D(SITES['st-demo-01'], 'v')
+  const cs = [...g.nodes].filter(([id]) => /^c\d$/.test(id)).map(([, q]) => q)
+  expect(cs).toHaveLength(n)
+  expect([...new Set(cs.map((q) => q.y))].sort((a, b) => a - b).map((y) => cs.filter((q) => q.y === y).length)).toEqual(rows)
+  const v = g.nodes.get('v1'), top = Math.min(...cs.map((q) => q.y))
+  for (const l of g.links.filter((x) => /^c\d$/.test(x.a))) {
+    const p = pathPts(l.d), A = g.nodes.get(l.a)
+    expect(p[0], l.a).toEqual([A.x, A.y + 50])                               // 从出口出
+    expect(p.at(-1)[0], l.a).toBeCloseTo(v.x, 5)                            // 到湿罐进口
+    expect(p.at(-1)[1], l.a).toBeCloseTo(v.y - 70, 5)
+    if (A.y === top) expect(A.exit, l.a).toBeTruthy(); else expect(A.exit, l.a).toBeUndefined()   // 上面几行走竖缝
+  }
+  // 湿罐之后：每条连线和 3 台时逐点相同（只差 y 方向整体下移），母管 / 处理段 / 总管不变
+  const dy = v.y - g3.nodes.get('v1').y
+  expect(dy).toBeGreaterThan(0)
+  expect(v.x).toBe(g3.nodes.get('v1').x)
+  for (const l of g3.links.filter((x) => !/^c\d$/.test(x.a))) {
+    const a = pathPts(l.d), b = pathPts(g.links.find((x) => x.a === l.a && x.b === l.b).d)
+    expect(b.map(([x, y]) => [x, +(y - dy).toFixed(2)]), `${l.a}>${l.b}`).toEqual(a.map(([x, y]) => [x, +y.toFixed(2)]))
+  }
+  expect(g.w).toBe(g3.w)
+})
+
+test('折行不碰横向（桌面）图，也不碰没超宽的竖排：st-demo-01 竖排没有网格、桌面横排 6 台照旧一列', () => {
+  expect([...layout2D(SITES['st-demo-01'], 'v').nodes.values()].some((q) => q.exit || q.entry)).toBe(false)
+  const h = layout2D(SITES['6 台空压机'], 'h')
+  expect([...h.nodes.values()].some((q) => q.exit || q.entry || q.top != null)).toBe(false)
+  expect(new Set([...h.nodes].filter(([id]) => /^c\d$/.test(id)).map(([, q]) => q.x)).size).toBe(1)
 })
