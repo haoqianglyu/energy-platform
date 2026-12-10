@@ -327,7 +327,7 @@ describe('报备抽屉 · 过时结果与代次守卫', () => {
     expect(vm.done).toBeNull()
     expect($('application-done')).toBeNull()
     expect(w.emitted('submitted')).toHaveLength(1)                   // 列表照常刷新
-    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('客户 / 一号站'))
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('客户 / 一号站'), { duration: 8000 })
   })
 
   test('提交请求失败返回时已重开：错误不显示在新表单上，toast 提示', async () => {
@@ -410,7 +410,22 @@ describe('报备抽屉 · 提交中不让关', () => {
     expect(closes()).toBe(1)
     await w.setProps({ open: false }); await settle()
     ok(); await sub; await settle()
-    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('等待审核'))
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('等待审核'), { duration: 8000 })
+  })
+
+  test('提交中抽屉被卸载（如后退离开页面）：返回后结果用 toast 告诉用户；失败的 toast 不自动消失', async () => {
+    for (const fails of [false, true]) {
+      toast.success.mockClear(); toast.error.mockClear()
+      const vm = await drawer()
+      let fin; api.submitApplication = vi.fn((b) => new Promise((ok, no) => { fin = () => (fails ? no(new Error('net')) : ok({ ...b, id: 9, flags: {} })) }))
+      await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+      const sub = vm.submit(); await settle()
+      w.unmount(); w = null
+      fin(); await sub; await settle()
+      if (fails) expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('没有提交成功'), expect.objectContaining({ duration: Infinity }))
+      else expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('等待审核'), { duration: 8000 })
+      document.body.innerHTML = ''
+    }
   })
 })
 
