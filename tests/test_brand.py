@@ -31,10 +31,10 @@ def chunk(ctype: bytes, body: bytes, crc: int | None = None) -> bytes:
     return struct.pack(">I", len(body)) + ctype + body + struct.pack(">I", zlib.crc32(ctype + body) if crc is None else crc)
 
 
-def make_png(w: int = 64, h: int = 32, *, color: int = 6, depth: int = 8, extra: bytes = b"", pad: int = 0) -> bytes:
+def make_png(w: int = 64, h: int = 32, *, color: int = 6, depth: int = 8, extra: bytes = b"", pad: int = 0, interlace: int = 0) -> bytes:
     """最小的合法 PNG：IHDR + IDAT（全 0 像素，zlib 压缩）+ 可选的 tEXt 填充 + IEND。"""
-    raw = b"".join(b"\x00" + b"\x00" * (w * 4) for _ in range(h))
-    ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, 0)
+    raw = b"\x00" * B._raw_size(w, h, depth, color, interlace)
+    ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, interlace)
     filler = chunk(b"tEXt", b"x\x00" + b"a" * pad) if pad else b""
     return B.PNG_SIG + chunk(b"IHDR", ihdr) + filler + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"") + extra
 
@@ -49,6 +49,17 @@ class PngTest(unittest.TestCase):
         self.assertEqual((info.width, info.height), (120, 40))
         self.assertEqual(len(info.sha256), 64)
         self.assertEqual(B.header_size(make_png(120, 40)[:24]), (120, 40))
+
+    def test_decodes_idat_other_formats_and_interlace(self):
+        """各种颜色类型 / 位深 / 隔行扫描的合法图都能过（解压大小按 IHDR 算对了）；IHDR 声明超大尺寸的不去解压直接拒。"""
+        for color, depth in ((0, 1), (0, 16), (2, 8), (3, 4), (4, 8), (6, 16)):
+            for inter in (0, 1):
+                with self.subTest(color=color, depth=depth, interlace=inter):
+                    self.assertEqual(B.png_info(make_png(37, 11, color=color, depth=depth, interlace=inter)).width, 37)
+        sig, iend = B.PNG_SIG, chunk(b"IEND", b"")
+        bomb = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 30000, 30000, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00" * 1000)) + iend
+        with self.assertRaisesRegex(B.BrandInvalid, "尺寸过大"):
+            B.png_info(bomb)
 
     def test_rejects_non_png_by_content(self):
         """不信扩展名 / 类型：SVG、GIF、JPEG、HTML 伪装的都按文件头拒。"""
@@ -74,6 +85,12 @@ class PngTest(unittest.TestCase):
             "bad_color": sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 5, 0, 0, 0)) + idat + iend,
             "huge_len": sig + struct.pack(">I", 0xFFFFFFF0) + b"IHDR" + b"\x00" * 20,
             "sig_only": sig,
+            # Codex 第 1 轮必须修：结构和 CRC 都对，但图像数据解不开 / 解出来大小和 IHDR 对不上
+            "idat_not_zlib": sig + ihdr + chunk(b"IDAT", b"not zlib") + iend,
+            "idat_short": sig + ihdr + chunk(b"IDAT", zlib.compress(b"\x00" * 33 * 7)) + iend,
+            "idat_long": sig + ihdr + chunk(b"IDAT", zlib.compress(b"\x00" * 33 * 9)) + iend,
+            "idat_truncated_stream": sig + ihdr + chunk(b"IDAT", zlib.compress(b"\x00" * 33 * 8)[:-4]) + iend,
+            "idat_trailing": sig + ihdr + chunk(b"IDAT", zlib.compress(b"\x00" * 33 * 8) + b"xx") + iend,
         }
         for name, data in cases.items():
             with self.subTest(name), self.assertRaises(B.BrandInvalid):

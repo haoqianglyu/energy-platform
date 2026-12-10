@@ -224,7 +224,7 @@ def _which_agent(request: Request, station_id: str | None) -> int | None:
             openapi_extra={**perm.login(), "x-rate-limit": RATE})
 def brand_get(request: Request,
               station_id: str | None = Query(None, max_length=64, description="当前选中的项目（站 id 或站码），同看板各接口；"
-                                             "不给时：代理商管理员按自己的代理商，其他账号按看板缺省选中的项目")):
+                                             "不给时：能看到项目的账号按看板缺省选中的项目；名下还没有项目的代理商管理员按自己的代理商")):
     """登录后取当前账号该看到的品牌。平台管理员始终是平台缺省；直营项目缺省；项目所属代理商开通了贴牌（且代理商没停用）时返回经销商的
     名称、副标题、logo 地址、客服联系方式和是否显示「技术支持：刻度云」，否则返回缺省（客服是平台设置里的服务联系方式）。
     一个账号跨两家代理商时按 station_id。logo 地址带内容版本，换图后地址就变。"""
@@ -257,7 +257,8 @@ def brand_logo(agent_id: AgentId, kind: KindPath, request: Request,
     col = _col(kind)
     with A.pool.connection() as c:
         P = authz.principal(c, request)
-        r = c.execute(f"SELECT encode(sha256(b.{col}), 'hex'), {LIVE} FROM agent_brand b JOIN agent a ON a.id = b.agent_id "
+        # 摘要和内容同一条查询取（Codex 第 1 轮建议）：分两次的话中间换了图，会拿旧图的 ETag 配新图的内容、被长期缓存
+        r = c.execute(f"SELECT encode(sha256(b.{col}), 'hex'), {LIVE}, b.{col} FROM agent_brand b JOIN agent a ON a.id = b.agent_id "
                       "WHERE b.agent_id = %s", (agent_id,)).fetchone()
         ok = P.is_platform_admin or agent_id in P.agent_ids or bool(
             r and r[1] and P.stations and c.execute("SELECT 1 FROM station WHERE agent_id = %s AND id = ANY(%s) LIMIT 1",
@@ -273,10 +274,7 @@ def brand_logo(agent_id: AgentId, kind: KindPath, request: Request,
         inm = {x.strip().removeprefix("W/") for x in (request.headers.get("if-none-match") or "").split(",")}
         if etag in inm:
             return Response(status_code=304, headers=headers)
-        data = c.execute(f"SELECT {col} FROM agent_brand WHERE agent_id = %s", (agent_id,)).fetchone()
-    if data is None or data[0] is None:   # 两次查询之间刚被删掉
-        raise ApiError(404, "这张图没传", "not_found")
-    return Response(bytes(data[0]), media_type="image/png", headers=headers)
+    return Response(bytes(r[2]), media_type="image/png", headers=headers)
 
 
 # ---------- 管理平台：品牌设置 ----------

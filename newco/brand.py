@@ -26,6 +26,24 @@ IMAGE_LIMITS = {
 LIMITS_TEXT = ("PNG，单张不超过 256 KB；logo（浅色底 / 深色底）宽 32–1600、高 16–800 像素；"
                "图标必须是正方形，边长 32–1024 像素")
 _COLOR_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+# 解压后像素数据的上限：品牌图最大尺寸 × 每像素最多 8 字节，留足余量；IHDR 声明更大的直接拒，不去解压（防解压炸弹）
+MAX_RAW = 16 * 1024 * 1024
+_ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:
+    """IHDR 决定的解压后字节数（每行前面 1 字节滤波类型）。"""
+    bits = depth * _CHANNELS[color]
+    row = lambda w: 1 + (w * bits + 7) // 8   # noqa: E731
+    if not interlace:
+        return height * row(width)
+    total = 0
+    for x0, y0, dx, dy in _ADAM7:
+        w, h = (width - x0 + dx - 1) // dx, (height - y0 + dy - 1) // dy
+        if w > 0 and h > 0:
+            total += h * row(w)
+    return total
 
 # 文字字段 → (中文名, 最大字数)。电话 / 邮箱另有格式校验。字数按字符算（同库里 char_length）。
 TEXT_FIELDS = {
@@ -54,11 +72,12 @@ class PngInfo:
 
 
 def png_info(data: bytes) -> PngInfo:
-    """按内容校验 PNG 的结构（不解码像素），返回宽高。不是完整、合法的 PNG → BrandInvalid。"""
+    """按内容校验 PNG 的结构、并试解压图像数据（解压量按 IHDR 封顶，不还原像素），返回宽高。不是完整、合法的 PNG → BrandInvalid。"""
     if not data.startswith(PNG_SIG):
         raise BrandInvalid("不是 PNG 文件（文件头不对）")
     pos, first, idat, end = len(PNG_SIG), True, False, False
-    width = height = 0
+    width = height = raw = 0
+    zs = []
     while pos < len(data):
         if end:
             raise BrandInvalid("PNG 的 IEND 后面还有数据")
@@ -79,14 +98,27 @@ def png_info(data: bytes) -> PngInfo:
             width, height, depth, color, comp, filt, inter = struct.unpack(">IIBBBBB", body)
             if not (width and height) or depth not in _COLOR_DEPTHS.get(color, ()) or comp or filt or inter > 1:
                 raise BrandInvalid("PNG 头信息不合法")
+            raw = _raw_size(width, height, depth, color, inter)
+            if raw > MAX_RAW:
+                raise BrandInvalid("PNG 尺寸过大")
             first = False
         elif ctype == b"IHDR":
             raise BrandInvalid("PNG 有多个 IHDR")
-        idat |= ctype == b"IDAT"
+        if ctype == b"IDAT":
+            idat = True
+            zs.append(body)
         end = ctype == b"IEND"
         pos = body_end + 4
     if first or not idat or not end:
         raise BrandInvalid("PNG 文件不完整（缺图像数据或 IEND）")
+    # 图像数据要能解压、解出来正好是 IHDR 声明的大小（解压量以 raw + 1 封顶，不会被撑爆）
+    d = zlib.decompressobj()
+    try:
+        out = d.decompress(b"".join(zs), raw + 1)
+    except zlib.error:
+        raise BrandInvalid("PNG 图像数据损坏（无法解压）") from None
+    if len(out) != raw or not d.eof or d.unused_data:
+        raise BrandInvalid("PNG 图像数据和尺寸对不上（文件损坏）")
     return PngInfo(width, height, len(data), hashlib.sha256(data).hexdigest())
 
 
