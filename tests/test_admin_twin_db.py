@@ -496,10 +496,38 @@ class AdminTwinDbTest(unittest.TestCase):
                 p = self.ok(self.req("viewer", "GET", self.url("/preview?source=draft")))
                 self.assertTrue(p["issues"])                                          # 只读角色仍看得到问题清单（界面设计 1.8）
                 self.assertTrue(all(i.get("ref") is None for i in p["issues"]))
+                from newco import api_admin_twin as T
+                self.assertEqual(p["layout"]["layout_warning"], T.READER_PARTIAL if draft is foreign else T.READER_FALLBACK)
                 full = self.req("platform-admin", "GET", self.url("/preview?source=draft")).text   # 能编辑的人：详情照给
                 self.assertEqual(self.req("platform-admin", "GET", self.url("/draft")).json()["content"], draft)
                 if draft is broken:
                     self.assertIn(f"{ST_B}-m1", full)
+
+    def test_reader_layout_warning_never_raw(self):
+        """Codex 第 2 轮必须修 1：仓库布局文件编译失败时，LayoutError 原文（含第一条编译错误，unknown_template 带节点 id）
+        进了预览 layout.layout_warning。只读角色：预览和状态里的布局提示一律换成通用说明；能编辑的人照常看原文。"""
+        import tempfile
+        from pathlib import Path
+
+        from newco import twin
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / self.tenant / f"{ST_A}.json"
+            f.parent.mkdir()
+            f.write_text(json.dumps({"schema": "newco.twin.site/2", "station": ST_A, "tenant": self.tenant,
+                                     "assets": [{"id": f"{ST_B}-m1", "template": "no.such", "name": B_NAME}]}), encoding="utf-8")
+            real = twin.load_layout
+            with mock.patch.object(twin, "load_layout", lambda *a, **k: real(*a, config_dir=Path(tmp), **k)):
+                full = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=current")))
+                self.assertIn(full["used"], ("auto", "default"))                     # 确实走到了仓库文件、编译失败退回
+                self.assertIn(f"{ST_B}-m1", full["layout"]["layout_warning"])         # 能编辑的人：原文照给
+                for who in ("demo-admin", "lab", "demo-operator", "viewer"):
+                    for tail in ("/preview?source=current", "/preview", ""):
+                        text = self.req(who, "GET", self.url(tail)).text
+                        for x in (f"{ST_B}-m1", B_NAME, "no.such"):
+                            self.assertNotIn(x, text, (who, tail))
+                p = self.ok(self.req("viewer", "GET", self.url("/preview?source=current")))
+                self.assertTrue(p["layout"]["layout_warning"])                        # 仍提示有问题（通用说明）
+                self.assertEqual(p["layout"]["layout_warning"], p["fallback"])
 
     def _slow_row(self, delay=0.4):
         """写接口读到每站一行（加锁那次）后多停一会儿，让并发的另一个请求一定落在这段窗口里。"""

@@ -309,6 +309,15 @@ SAFE_CODES = ("device_gone", "point_gone", "pipe_dropped", "overlay_orphan", "ov
 READER_MSG = {"error": "这一份有错误，画不出来或不能发布（详情只给能编辑的人看）", "warn": "有一处不完整（详情只给能编辑的人看）",
               "info": "系统已自动处理一处（详情只给能编辑的人看）"}
 READER_FALLBACK = "这一份画不出来，已改用自动图"
+READER_PARTIAL = "这一份有几处与本站对不上，已逐项摘除，其余照常显示"
+
+
+def _reader_note(meta: dict) -> str | None:
+    """只读角色的 fallback / layout_warning：一律是固定说明（白名单）。原文可能来自 LayoutError（含第一条编译错误：节点 id、
+    模板名、原文片段）或异常文本（PR-4 Codex 第 2 轮必须修 1），只给能编辑的人。"""
+    if not meta["error"]:
+        return None
+    return READER_FALLBACK if meta["source"] in ("auto", "default") else READER_PARTIAL
 
 
 def _for_reader(issues: list[dict]) -> list[dict]:
@@ -444,7 +453,7 @@ def twin_admin_status(station_id: Sid, request: Request):
             draft = {"mode": row["draft_mode"], "by": _by(row, _privileged(sc, st["agent_id"])), "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
             counts, of = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])["counts"], "draft"
         priv, editor = _privileged(sc, st["agent_id"]), _can_edit(c, request, st)
-        fallback = cur["meta"]["error"] if editor or not cur["meta"]["error"] else READER_FALLBACK
+        fallback = cur["meta"]["error"] if editor else _reader_note(cur["meta"])
         return {"station_id": st["id"], "station_code": st["code"], "twin_auto": A._twin_auto_on(), "source": cur["meta"]["source"],
                 "fallback": fallback, "published": _vout(pv, row["published_id"], priv) if pv else None,
                 "draft_rev": row["draft_rev"], "draft": draft, "issues": {"of": of, **counts}, "devices": cur["devices"],
@@ -478,15 +487,17 @@ def twin_preview(station_id: Sid, request: Request,
     """编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；
     已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。
     布局都经过逐项核对（不属于本站的设备 / 测点已摘掉）。只读角色：问题清单只留不含外部信息的项（其余只给级别、问题码和通用说明），
-    fallback 只给一句通用说明，布局里不带编译问题清单。"""
+    fallback 和 layout.layout_warning 只给固定的通用说明，布局里不带编译问题清单。"""
     with A.pool.connection() as c:
         st, _ = _station(c, request, False)
         pick, content, _mode = _pick(c, st, _row(c, st), source, seq)
         ev = _evaluate(c, st, pick, source == "draft" and seq is None, content)
         lay, issues, fallback = ev["layout"], ev["issues"], ev["meta"]["error"]
         if not _can_edit(c, request, st):
-            lay, issues = {k: v for k, v in lay.items() if k != "issues"}, _for_reader(issues)
-            fallback = fallback and READER_FALLBACK
+            # 布局里带原文的只有编译问题清单 issues 和提示 layout_warning（其余是布局本身，同看板）
+            fallback = _reader_note(ev["meta"])
+            lay = {**{k: v for k, v in lay.items() if k != "issues"}, "layout_warning": fallback}
+            issues = _for_reader(issues)
         return {"source": "version" if seq is not None else source, "seq": seq, "used": ev["meta"]["source"], "fallback": fallback,
                 "layout": lay, "issues": issues, "counts": ev["counts"], "devices": ev["devices"]}
 
