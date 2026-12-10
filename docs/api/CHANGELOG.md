@@ -6,16 +6,17 @@
 ## 2026-12-10 · P1-17：经销商贴牌（库和后端）
 
 - 新分组「品牌」（看板大组），两个接口，任何已登录账号可调：
-  - `GET /api/brand?station_id=`：当前账号该看到的品牌 `BrandOut`：`{source: agent | default, name, tagline, logo_light_url, logo_dark_url, icon_url, support: {name, phone, email, hours}, show_powered_by}`。平台管理员始终 `default`；直营项目、没开通、代理商已停用 → `default`（`name` = 刻度云，`support` = 平台设置里的服务联系方式，`show_powered_by = false`，logo 地址为 null = 用前端内置 logo）；项目所属代理商开通了贴牌 → `agent`。`station_id` = 当前选中的项目（站 id 或站码，同看板各接口；不在可见范围 403 `out_of_scope`）；不给时代理商管理员按自己的代理商，其他账号按看板缺省选中的项目。
-  - `GET /api/brand/logo/{agent_id}/{kind}?v=`：`kind` = `logo_light` / `logo_dark` / `icon`。返回 `image/png`，带 `ETag`（内容哈希）、`X-Content-Type-Options: nosniff`；`v` 等于当前版本（`/api/brand` 给的地址里带着）时 `Cache-Control: private, max-age=31536000, immutable`，否则 `private, no-cache`；`If-None-Match` 一致时 304。能看的人：平台管理员、该代理商的管理员（没开通也能看，预览用）、能看到该代理商名下项目且贴牌已开通的账号；其他 403 `out_of_scope`。图没传 404。
+  - `GET /api/brand?station_id=`：当前账号该看到的品牌 `BrandOut`：`{source: agent | default, name, tagline, logo_light_url, logo_dark_url, icon_url, support: {name, phone, email, hours}, show_powered_by}`。平台管理员始终 `default`；直营项目、没开通、代理商已停用 → `default`（`name` = 刻度云，`support` = 平台设置里的服务联系方式，`show_powered_by = false`，logo 地址为 null = 用前端内置 logo）；项目所属代理商开通了贴牌 → `agent`。`station_id` = 当前选中的项目（站 id 或站码，同看板各接口；不在可见范围或不存在都是 403 `out_of_scope`，文案相同）；不给时按看板缺省选中的项目（和 `GET /api/stations` 的 `default_station_id` 同一套逻辑），只有名下还没有项目的代理商管理员按自己的代理商（预览）。代理商停用时其客户看到缺省品牌，品牌数据不清，重新启用原样恢复。
+  - `GET /api/brand/logo/{agent_id}/{kind}?v=`：`kind` = `logo_light` / `logo_dark` / `icon`。返回 `image/png`，带 `ETag`（内容哈希）、`X-Content-Type-Options: nosniff`；`v` 等于当前版本（`/api/brand` 给的地址里带着）时 `Cache-Control: private, max-age=31536000, immutable`（有意：地址带内容版本，换图就换地址），否则 `private, no-cache`；`If-None-Match` 一致时 304。能看的人：平台管理员、该代理商的管理员（没开通也能看，预览用）、能看到该代理商名下项目且贴牌已开通的账号；其他 403 `out_of_scope`。图没传 404。
 - 管理平台（分组「代理商」，能力表新增一项 `brand`：平台管理员、代理商管理员可读写，代理商只能是自己的，别家 403 `out_of_scope`；客户侧 403）：
-  - `GET /api/admin/agents/{agent_id}/brand`、`PATCH …/brand`：`AgentBrandOut`（`enabled, brand_name, tagline, support, show_powered_by, images.{logo_light, logo_dark, icon} = {sha256, bytes, width, height, url} | null, configured, is_direct, updated_at, updated_by, can_set_enabled, can_set_powered_by`）。PATCH 只改给了的字段，文字空串 / null = 清空；`enabled`、`show_powered_by` 只有平台管理员能给（代理商给了整个请求 403 `forbidden`，什么都不改）；开通时必须有品牌名称。限值：名称 ≤ 20 字、副标题 ≤ 40、客服联系人 ≤ 40、电话 ≤ 20（数字、+、-、空格）、邮箱 ≤ 100（基本格式）、服务时间 ≤ 40，不许带换行 / 控制字符 / 文字方向控制符。什么都没改的请求不建行、不记日志。同一家代理商的写入排队（事务级咨询锁 7204），审计的 `before` 不会因并发读错。
+  - `GET /api/admin/agents/{agent_id}/brand`、`PATCH …/brand`：`AgentBrandOut`（`enabled, brand_name, tagline, support, show_powered_by, images.{logo_light, logo_dark, icon} = {sha256, bytes, width, height, url} | null, configured, is_direct, updated_at, updated_by, can_set_enabled, can_set_powered_by`）。PATCH 只改给了的字段，文字空串 / null = 清空；`enabled`、`show_powered_by` 只有平台管理员能改：代理商带了但值没变时忽略这两项、其余照常保存（设置页整表提交），值变了整个请求 403 `forbidden`，什么都不改；开通时必须有品牌名称。限值：名称 ≤ 20 字、副标题 ≤ 40、客服联系人 ≤ 40、电话 ≤ 20（数字、+、-、空格）、邮箱 ≤ 100（基本格式）、服务时间 ≤ 40，不许带换行 / 控制字符 / 文字方向控制符。什么都没改的请求不建行、不记日志。同一家代理商的写入排队（事务级咨询锁 7204），审计的 `before` 不会因并发读错。
   - `PUT …/brand/images/{kind}`（请求体 `{png_base64}`，全站写接口只收 JSON）、`DELETE …/brand/images/{kind}`：只收 PNG，按文件内容判断（签名、IHDR、逐块 CRC、IEND 后不许有多余字节），不看文件名和类型；单张 ≤ 256 KB；logo 宽 32–1600、高 16–800 像素，图标必须是正方形、边长 32–1024 像素。和现在一样的图不改、不记日志；删一张没有的图照常返回。
   - 直营代理商不能设置贴牌（写接口 409 `conflict`）。
 - `GET /api/admin/me` 的 `caps` 多一项 `brand`（没有响应模型，`openapi.json` 里不体现）。
 - 新错误码：`brand_invalid`（422）。
 - 审计（内部类，不进客户可见的操作日志；操作日志「代理商」类别包含 `brand.*`）：`brand.update`（`before` / `after`，只记变了的字段）、`brand.enable` / `brand.disable`、`brand.image_set`（种类、新图 sha256 / 字节数 / 宽高、旧图 sha256 / 字节数）、`brand.image_delete`（种类、被删图 sha256 / 字节数）；不记图片内容。
-- 迁移 99zp：新表 `agent_brand`（和代理商一对一，没有行 = 没开通）。默认都不开通，现有接口和页面行为不变。无破坏性变更。
+- 迁移 99zp：新表 `agent_brand`（和代理商一对一，没有行 = 没开通）。默认都不开通，现有接口和页面行为不变。无破坏性变更。新模型名 `CurrentBrandOut`、`AgentBrandOut`、`AgentBrandPatch` 等，型号库原有的 `BrandOut` / `BrandPatch` 不受影响。
+
 ## 2026-12-10 · 多块总表（多路进线）显式确认
 
 依据产品决策（决策记录 2026-12-10「P1-15 用能分析两个口径」第 1 条）：一个项目可以有多块在用的总表，但再设一块要显式确认。

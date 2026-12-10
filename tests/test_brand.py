@@ -176,7 +176,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("./deploy/db/init/99zp-agent-brand.sql:/docker-entrypoint-initdb.d/99zp-agent-brand.sql:ro", compose)
         self.assertEqual(list(INIT.glob("*rollback*")), [])
         names = sorted(p.name for p in INIT.glob("[4-9]*.sql"))
-        self.assertEqual(names[-1], MIGRATION.name)
+        self.assertEqual(names[names.index(MIGRATION.name) - 1], "99zn-twin-layout.sql")   # 合并时排在最后（99zn 之后）；以后的新迁移排在它后面
 
 
 if __name__ == "__main__":

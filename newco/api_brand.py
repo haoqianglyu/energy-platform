@@ -8,9 +8,11 @@ PUT    /api/admin/agents/{agent_id}/brand/images/{kind}   上传一张图（JSON
 DELETE /api/admin/agents/{agent_id}/brand/images/{kind}   删掉一张图
 
 谁看到谁的牌子（规划 3.7）：平台管理员始终是平台缺省；直营项目缺省；账号所属项目的代理商开通了贴牌（且代理商没停用）就用经销商的。
-一个账号跨两家代理商时按当前选中的项目（station_id，同看板各接口），不给时：代理商管理员按自己的代理商，其他账号按看板缺省选中的那个项目。
+一个账号跨两家代理商时按当前选中的项目（station_id，同看板各接口）；不给时按看板缺省选中的那个项目（api.current_station 同一套），
+只有名下还没有项目的代理商管理员按自己的代理商（预览用）。station_id 不存在和无权返回同样的 403（固定文案）。
 权限：能力表「品牌」（平台可写；代理商管理员只能读写自己的，别家 403；客户侧 403）。开通 / 关闭（enabled）和是否显示
-「技术支持：刻度云」（show_powered_by）只给平台改（产品决策「由平台开通」；后者是否放给代理商待定，先按只给平台）。
+「技术支持：刻度云」（show_powered_by）只给平台改（决策记录 2026-12-10 P1-17 第 1 条）；代理商整表提交时带了这两个字段但值没变，
+从请求里去掉、照常保存，值变了才 403（整个请求不生效）。代理商停用时其客户看到缺省品牌，品牌数据不清，重新启用原样恢复（第 2 条）。
 每次修改记操作日志（brand.*，内部类，不进客户可见的操作日志）；图片只记哈希、字节数和宽高，不记内容。默认都不开通，现有页面不变。
 """
 from __future__ import annotations
@@ -66,14 +68,14 @@ _ADMIN = {"agent_id": 3, "agent_name": "无锡示范代理", "is_direct": False,
           "updated_by": "platform-admin", "can_set_enabled": True, "can_set_powered_by": True}
 
 
-class BrandSupport(BaseModel):
+class BrandSupportOut(BaseModel):
     name: str | None = _F("客服联系人")
     phone: str | None = _F("客服电话")
     email: str | None = _F("客服邮箱")
     hours: str | None = _F("服务时间")
 
 
-class BrandOut(BaseModel):
+class CurrentBrandOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [_BRAND]})
     source: Literal["agent", "default"] = _F("agent = 经销商贴牌；default = 平台缺省（没开通、直营、平台管理员）")
     name: str = _F("显示的品牌名称")
@@ -81,7 +83,7 @@ class BrandOut(BaseModel):
     logo_light_url: str | None = _F("浅色底 logo 地址（带 ?v= 内容版本，可长期缓存）；null = 用前端内置的平台 logo")
     logo_dark_url: str | None = _F("深色底 logo 地址；null = 没传（前端退回浅色底那张或内置 logo）")
     icon_url: str | None = _F("方形图标地址；null = 没传")
-    support: BrandSupport = _F("客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式")
+    support: BrandSupportOut = _F("客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式")
     show_powered_by: bool = _F("是否显示「技术支持：刻度云」；缺省品牌时恒为 false（本来就是刻度云）")
 
 
@@ -108,7 +110,7 @@ class AgentBrandOut(BaseModel):
     enabled: bool = _F("是否已开通贴牌（只有平台管理员能改）")
     brand_name: str = _F(f"品牌名称（最多 {B.TEXT_FIELDS['brand_name'][1]} 字；开通前必须填）")
     tagline: str | None = _F("副标题（最多 40 字）")
-    support: BrandSupport = _F("客服联系方式（联系人 40 字、电话 20 位、邮箱 100 字、服务时间 40 字）")
+    support: BrandSupportOut = _F("客服联系方式（联系人 40 字、电话 20 位、邮箱 100 字、服务时间 40 字）")
     show_powered_by: bool = _F("是否显示「技术支持：刻度云」（缺省 true，只有平台管理员能改）")
     images: BrandImagesOut = _F("三张图的摘要（不含内容）")
     updated_at: datetime | None = _F("最后修改时间")
@@ -117,7 +119,7 @@ class AgentBrandOut(BaseModel):
     can_set_powered_by: bool = _F("当前账号能否改「技术支持：刻度云」")
 
 
-class BrandPatch(BaseModel):
+class AgentBrandPatch(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
         {"brand_name": "无锡某节能", "tagline": "空压站节能服务", "support_phone": "0510-8888 0000", "enabled": True}]})
     brand_name: str | None = _F("品牌名称，1–20 字；空串 = 清空（已开通时不能清空）", default=None, max_length=200)
@@ -126,8 +128,8 @@ class BrandPatch(BaseModel):
     support_phone: str | None = _F("客服电话，最多 20 位，只能是数字、+、- 和空格", default=None, max_length=200)
     support_email: str | None = _F("客服邮箱，最多 100 字", default=None, max_length=200)
     support_hours: str | None = _F("服务时间，最多 40 字", default=None, max_length=200)
-    enabled: StrictBool | None = _F("开通 / 关闭贴牌（只有平台管理员能给）", default=None)
-    show_powered_by: StrictBool | None = _F("是否显示「技术支持：刻度云」（只有平台管理员能给）", default=None)
+    enabled: StrictBool | None = _F("开通 / 关闭贴牌（只有平台管理员能改；代理商带了但值没变时忽略）", default=None)
+    show_powered_by: StrictBool | None = _F("是否显示「技术支持：刻度云」（只有平台管理员能改；代理商带了但值没变时忽略）", default=None)
 
 
 class BrandImageBody(BaseModel):
@@ -193,6 +195,7 @@ def _default(c) -> dict:
             "support": {k: (sup.get(f"support.{k}", {}).get("value") or None) for k in ("name", "phone", "email", "hours")}}
 
 
+STATION_DENIED = "station_id 不在你的可见范围"
 LIVE = "b.enabled AND a.status = 'active' AND NOT a.is_direct"   # 开通了、代理商没停用、不是直营
 
 
@@ -202,24 +205,22 @@ def _which_agent(request: Request, station_id: str | None) -> int | None:
         P = authz.principal(c, request)
     if P.is_platform_admin:
         return None
-    if station_id is None and P.agent_ids:
-        return min(P.agent_ids)
-    if station_id is None and not P.stations:
-        return None
-    try:
+    if station_id is None and not P.stations:   # 看不到任何项目：名下还没项目的代理商管理员看自己的牌子（预览），其他人缺省
+        return min(P.agent_ids) if P.agent_ids else None
+    try:   # 给了 = 按它；没给 = 看板缺省选中的项目（同一套逻辑，决策第 4 条）
         st = A.current_station(request, station_id, None)
-    except HTTPException as e:   # 看板那边没带错误码（缺省 forbidden）；这里统一成 out_of_scope
-        if e.status_code == 403:
-            raise ApiError(403, e.detail, "out_of_scope") from None
+    except HTTPException as e:   # 不存在和无权：同一个状态码、错误码和文案（看板那边文案不同，能据此判断站是否存在）
+        if e.status_code in (403, 404):
+            raise ApiError(403, STATION_DENIED, "out_of_scope") from None
         raise
     with A.pool.connection() as c:
         return c.execute("SELECT agent_id FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
 
 
 # ---------- 看板：当前品牌 ----------
-@router.get("/api/brand", tags=[T.BRAND], response_model=BrandOut, summary="当前账号看到的品牌",
+@router.get("/api/brand", tags=[T.BRAND], response_model=CurrentBrandOut, summary="当前账号看到的品牌",
             responses={401: {"description": "未登录或会话过期"},
-                       403: {"description": "station_id 不在你的可见范围（out_of_scope；给了不存在的项目也是 403）"}},
+                       403: {"description": "station_id 不在你的可见范围（out_of_scope；不存在的项目也是这一句，不暴露是否存在）"}},
             openapi_extra={**perm.login(), "x-rate-limit": RATE})
 def brand_get(request: Request,
               station_id: str | None = Query(None, max_length=64, description="当前选中的项目（站 id 或站码），同看板各接口；"
@@ -239,7 +240,7 @@ def brand_get(request: Request,
 
 @router.get("/api/brand/logo/{agent_id}/{kind}", tags=[T.BRAND], summary="品牌图片（PNG）", response_class=Response,
             responses={200: {"description": "PNG 图片。响应头 ETag = 内容哈希；带 ?v= 且等于当前版本时 Cache-Control: private, max-age=31536000, "
-                                            "immutable，否则 private, no-cache（每次用 If-None-Match 协商）；X-Content-Type-Options: nosniff",
+                                            "immutable（有意：地址里带内容版本，换图就换地址；只进浏览器私有缓存），否则 private, no-cache（每次用 If-None-Match 协商）；X-Content-Type-Options: nosniff",
                              "content": {"image/png": {"schema": {"type": "string", "format": "binary", "description": "PNG 文件"},
                                                        "example": "<PNG 二进制>"}}},
                        304: {"description": "If-None-Match 和当前 ETag 一致，图没变"},
@@ -292,7 +293,7 @@ def _invalid(e: B.BrandInvalid) -> ApiError:
     return ApiError(422, str(e), "brand_invalid")
 
 
-def _clean(body: BrandPatch, given: set) -> dict:
+def _clean(body: AgentBrandPatch, given: set) -> dict:
     try:
         clean = {k: B.clean_text(k, getattr(body, k)) for k in TEXT_KEYS if k in given}
     except B.BrandInvalid as e:
@@ -331,19 +332,18 @@ def _write(c, agent_id: int, values: dict, user_id: int, exists: bool) -> None:
 
 
 @router.patch("/api/admin/agents/{agent_id}/brand", tags=[T.AGENTS], response_model=AgentBrandOut, summary="修改品牌设置",
-              responses=_errs((403, "代理商管理员给了 enabled / show_powered_by（forbidden）"),
+              responses=_errs((403, "代理商管理员要改 enabled / show_powered_by 的值（forbidden；带了但值没变不算）"),
                               (409, "直营代理商不能设置贴牌（conflict）"),
                               (422, "文字超长、电话 / 邮箱格式不对、带控制字符，或开通时没有品牌名称（brand_invalid）")),
               openapi_extra=_doc(True))
-def agent_brand_patch(agent_id: AgentId, body: BrandPatch, request: Request):
-    """只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能给（代理商给了整个请求 403，什么都不改）。
+def agent_brand_patch(agent_id: AgentId, body: AgentBrandPatch, request: Request):
+    """只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能改：代理商带了但值和现在一样时忽略这两项、
+    其余照常保存（设置页整表提交不被误拦）；值不一样 → 整个请求 403，什么都不改。
     开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。"""
     given = body.model_fields_set
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         ag = _agent(c, P, agent_id, write=True)   # 权限、可见范围先于请求体内容校验
-        if not P.is_platform_admin and given & {"enabled", "show_powered_by"}:
-            raise ApiError(403, "开通 / 关闭贴牌和「技术支持：刻度云」只有平台管理员能改", "forbidden")
         _no_direct(ag)
         clean = _clean(body, given)
         if clean:
@@ -353,6 +353,8 @@ def agent_brand_patch(agent_id: AgentId, body: BrandPatch, request: Request):
                                 "show_powered_by FROM agent_brand WHERE agent_id = %s", (agent_id,)).fetchone()
                 old = dict(zip(("enabled", *TEXT_KEYS, "show_powered_by"), cur or DEFAULT_ROW[:8]))
                 changed = {k: v for k, v in clean.items() if old[k] != v}
+                if not P.is_platform_admin and changed.keys() & PLATFORM_ONLY:   # 值没变的已在上一行去掉（整表提交不误拦）
+                    raise ApiError(403, "开通 / 关闭贴牌和「技术支持：刻度云」只有平台管理员能改", "forbidden")
                 if changed.get("enabled", old["enabled"]) and not changed.get("brand_name", old["brand_name"]):
                     raise ApiError(422, "开通贴牌要先填品牌名称（已开通时不能清空名称）", "brand_invalid")
                 if changed:
@@ -368,6 +370,7 @@ def agent_brand_patch(agent_id: AgentId, body: BrandPatch, request: Request):
         return _detail(c, P, ag)
 
 
+PLATFORM_ONLY = {"enabled", "show_powered_by"}
 _IMG_ERRS = _errs((409, "直营代理商不能设置贴牌（conflict）"))
 
 

@@ -75,6 +75,7 @@ class BrandDbTest(unittest.TestCase):
         for login in ("platform-admin", *SEED_CUSTOMERS):
             cls.login(login, login)
         cls.customers = ("tadm", "sm", "op", "vwA", "vwB", "vwD", "mix", *SEED_CUSTOMERS)
+        cls.agent_codes = {cls.agA: f"zz-br-a-{tag}", cls.agB: f"zz-br-b-{tag}"}
 
     @classmethod
     def login(cls, key, login):
@@ -174,10 +175,15 @@ class BrandDbTest(unittest.TestCase):
                     self.assertEqual(self.req(who, m, p, json=b).status_code, 200)
 
     def test_only_platform_sets_enabled_and_powered_by(self):
-        """代理商给 enabled / show_powered_by → 403，整个请求不生效（连同一起给的名称）；平台开通要先有名称；开通后不能清空名称。"""
-        self.ok(self.req("admA", "PATCH", f"/api/admin/agents/{self.agA}/brand", json={"brand_name": "甲方节能"}))
+        """代理商改 enabled / show_powered_by 的值 → 403，整个请求不生效（连同一起给的名称）；带了但值没变 → 照常保存、不多记日志
+        （设置页整表提交，决策 P1-17 第 1 条）。平台开通要先有名称；开通后不能清空名称。"""
+        p = f"/api/admin/agents/{self.agA}/brand"
+        d = self.ok(self.req("admA", "PATCH", p, json={"brand_name": "甲方节能", "show_powered_by": True, "enabled": False}))
+        self.assertEqual((d["brand_name"], d["enabled"], d["show_powered_by"]), ("甲方节能", False, True))   # 还没有行：和缺省值比
+        self.assertEqual([a for a, _, _ in self.audits(self.agA)], ["brand.update"])
+        self.assertEqual(self.audits(self.agA)[0][1]["after"], {"brand_name": "甲方节能"})
         for body in ({"enabled": True}, {"show_powered_by": False}, {"brand_name": "换个名", "enabled": True},
-                     {"enabled": False}):
+                     {"brand_name": "换个名", "show_powered_by": False, "enabled": False}):
             with self.subTest(body=body):
                 r = self.req("admA", "PATCH", f"/api/admin/agents/{self.agA}/brand", json=body)
                 self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"))
@@ -197,6 +203,15 @@ class BrandDbTest(unittest.TestCase):
         self.assertEqual(self.row(self.agA)[:2], (True, "甲方节能"))
         acts = [a for a, _, _ in self.audits(self.agA)]
         self.assertEqual(acts, ["brand.update", "brand.enable", "brand.update"])   # 名称（代理商）→ 开通 → 关「技术支持」
+        # 开通后代理商按 GET 的结果整表回填提交：值都没变的两项忽略，只改副标题
+        full = {k: d[k] for k in ("brand_name", "enabled", "show_powered_by")} | {"tagline": "整表提交"}
+        self.assertEqual(self.ok(self.req("admA", "PATCH", p, json=full))["tagline"], "整表提交")
+        self.assertEqual(self.row(self.agA)[:3], (True, "甲方节能", "整表提交"))
+        self.assertEqual([a for a, _, _ in self.audits(self.agA)][3:], ["brand.update"])
+        self.assertEqual(self.audits(self.agA)[-1][1]["after"], {"tagline": "整表提交"})
+        r = self.req("admA", "PATCH", p, json={**full, "show_powered_by": True, "tagline": "不该写进去"})
+        self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"))
+        self.assertEqual(self.row(self.agA)[2], "整表提交")
         self.ok(self.req("platform-admin", "PATCH", f"/api/admin/agents/{self.agA}/brand", json={"enabled": False}))
         self.assertEqual(self.audits(self.agA)[-1][0], "brand.disable")
         # 直营不能设
@@ -215,7 +230,7 @@ class BrandDbTest(unittest.TestCase):
         self.assertIsNone(self.row(self.agA))
         for body, code in (({"brand_name": "字" * 21}, "brand_invalid"), ({"tagline": "x" * 41}, "brand_invalid"),
                            ({"support_phone": "abc"}, "brand_invalid"), ({"support_email": "nobody"}, "brand_invalid"),
-                           ({"brand_name": "a\tb"}, "brand_invalid"), ({"enabled": None}, "forbidden"),
+                           ({"brand_name": "a\tb"}, "brand_invalid"), ({"enabled": None}, "brand_invalid"),
                            ({"unknown": 1}, "validation_failed"), ({"brand_name": 3}, "validation_failed")):
             with self.subTest(body=body):
                 r = self.req("admA", "PATCH", p, json=body)
@@ -256,16 +271,88 @@ class BrandDbTest(unittest.TestCase):
         self.enable(self.agB, "乙方能源")
         self.assertEqual(self.brand("mix", self.sB)["name"], "乙方能源")
         self.assertEqual(self.brand("mix", self.sA)["name"], "甲方节能")
-        for who, station in (("vwA", self.sB), ("vwB", self.sA), ("admA", self.sB), ("vwA", 10 ** 9)):
+        # 不传 station_id：按看板缺省选中的项目（sA 的 id 比 sB 小、都不在 stations.yaml 的顺序里 → sA）
+        st = self.ok(self.req("mix", "GET", "/api/stations"))["default_station_id"]
+        self.assertEqual(st, self.sA)
+        self.assertEqual(self.brand("mix"), self.brand("mix", st))
+        self.assertEqual(self.brand("mix")["name"], "甲方节能")
+        denied = []
+        for who, station in (("vwA", self.sB), ("vwB", self.sA), ("admA", self.sB), ("vwA", 10 ** 9), ("vwA", "zz-no-such-code")):
             with self.subTest(denied=who, station=station):
                 r = self.req(who, "GET", "/api/brand", params={"station_id": station})
                 self.assertEqual((r.status_code, r.json()["code"]), (403, "out_of_scope"))
+                denied.append(r.json())
+        self.assertEqual(len({str(x) for x in denied}), 1)                       # 无权和不存在：整个响应体相同
         self.su.execute("UPDATE agent SET status = 'disabled' WHERE id = %s", (self.agA,))
         self.assertEqual(self.brand("vwA")["source"], "default")
         self.su.execute("UPDATE agent SET status = 'active' WHERE id = %s", (self.agA,))
         self.ok(self.req("platform-admin", "PATCH", f"/api/admin/agents/{self.agA}/brand", json={"enabled": False}))
         self.assertEqual(self.brand("vwA")["source"], "default")
         self.assertEqual(self.req(None, "GET", "/api/brand").status_code, 401)
+        self.assertEqual(self.req(None, "GET", f"/api/brand/logo/{self.agA}/icon").status_code, 401)
+
+    def test_agent_admin_of_two_follows_dashboard_default(self):
+        """同时管两家代理商的管理员，不传 station_id：按看板缺省选中的项目，不按代理商 id 小的那家（决策 P1-17 第 4 条）。
+        （库里不允许一个账号既是代理商管理员又是客户侧角色：user_scopes_owner_chk，所以跨两家只能是管两家。）
+        造法：新代理商 Y（id 比乙大）接手 sA（id 比 sB 小，是看板缺省），账号管乙和 Y：min(代理商 id) = 乙，看板缺省 = sA = Y。"""
+        agY = self.q("INSERT INTO agent (code, name) VALUES (%s, '测试代理戊') RETURNING id", f"zz-br-y-{self.tag}")[0]
+        self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (agY, self.sA))
+        try:
+            uid = self.q("INSERT INTO users (login, display_name) VALUES (%s, %s) RETURNING id", f"zz-br-admBY-{self.tag}", "乙戊")[0]
+            self.users.append(uid)
+            for ag in (self.agB, agY):
+                self.q("INSERT INTO user_scopes (user_id, role, agent_id) VALUES (%s, 'agent_admin', %s) RETURNING id", uid, ag)
+            self.login("admBY", f"zz-br-admBY-{self.tag}")
+            self.enable(self.agB, "乙方能源")
+            self.enable(agY, "戊方节能")
+            self.assertGreater(agY, self.agB)
+            st = self.ok(self.req("admBY", "GET", "/api/stations"))["default_station_id"]
+            self.assertEqual(st, self.sA)
+            self.assertEqual(self.brand("admBY"), self.brand("admBY", st))
+            self.assertEqual(self.brand("admBY")["name"], "戊方节能")
+            self.assertEqual(self.brand("admBY", self.sB)["name"], "乙方能源")   # 切到乙的项目照样换牌
+        finally:
+            self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agA, self.sA))
+            self.su.execute("DELETE FROM agent_brand WHERE agent_id = %s", (agY,))
+            self.su.execute("DELETE FROM user_scopes WHERE agent_id = %s", (agY,))
+            self.su.execute("DELETE FROM agent WHERE id = %s", (agY,))
+
+    def test_agent_admin_without_projects_previews_own(self):
+        """名下还没有项目的代理商管理员（看不到任何项目）：不传 station_id 时看自己代理商的牌子（预览）。"""
+        ag = self.q("INSERT INTO agent (code, name) VALUES (%s, '测试代理丙') RETURNING id", f"zz-br-c-{self.tag}")[0]
+        try:
+            uid = self.q("INSERT INTO users (login, display_name) VALUES (%s, %s) RETURNING id", f"zz-br-admC-{self.tag}", "丙")[0]
+            self.users.append(uid)
+            self.q("INSERT INTO user_scopes (user_id, role, agent_id) VALUES (%s, 'agent_admin', %s) RETURNING id", uid, ag)
+            self.login("admC", f"zz-br-admC-{self.tag}")
+            self.assertEqual(self.brand("admC")["source"], "default")
+            self.enable(ag, "丙方")
+            self.assertEqual(self.brand("admC")["name"], "丙方")
+        finally:
+            self.su.execute("DELETE FROM agent_brand WHERE agent_id = %s", (ag,))
+            self.su.execute("DELETE FROM user_scopes WHERE agent_id = %s", (ag,))
+            self.su.execute("DELETE FROM agent WHERE id = %s", (ag,))
+
+    def test_agent_disable_enable_keeps_brand(self):
+        """走真实的停用 / 启用代理商接口：停用时客户看到刻度云、品牌数据不动；重新启用后原样恢复（决策 P1-17 第 2 条）。"""
+        self.enable(self.agA, "甲方节能", tagline="甲副标题", support_phone="0510-1")
+        self.ok(self.req("admA", "PUT", f"/api/admin/agents/{self.agA}/brand/images/icon", json={"png_base64": b64(make_png(64, 64))}))
+        before_brand, before_row = self.brand("vwA"), self.row(self.agA)
+        self.assertEqual(before_brand["source"], "agent")
+        self.assertIsNotNone(before_brand["icon_url"])
+        code = self.agent_codes[self.agA]
+        try:
+            self.ok(self.req("platform-admin", "POST", f"/api/admin/agents/{self.agA}/disable", json={"confirm": code}))
+            b = self.brand("vwA")
+            self.assertEqual((b["source"], b["name"], b["icon_url"]), ("default", "刻度云", None))
+            self.assertEqual(self.req("vwA", "GET", before_brand["icon_url"]).status_code, 403)   # 图也取不到
+            self.assertEqual(self.row(self.agA), before_row)                                      # 品牌数据不清
+            self.ok(self.req("platform-admin", "POST", f"/api/admin/agents/{self.agA}/enable", json={"confirm": code}))
+            self.assertEqual(self.brand("vwA"), before_brand)                                      # 原样恢复
+            self.assertEqual(self.row(self.agA), before_row)
+            self.assertEqual(self.req("vwA", "GET", before_brand["icon_url"]).status_code, 200)
+        finally:
+            self.login("admA", f"zz-br-admA-{self.tag}")   # 停用会清掉该代理商管理员的会话，后面的用例要重新登录
 
     def test_default_support_from_platform_settings(self):
         old = self.su.execute("SELECT value FROM platform_setting WHERE key = 'support.phone'").fetchone()

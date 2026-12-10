@@ -67,7 +67,9 @@ class MigrationFileTest(unittest.TestCase):
         self.assertEqual(body[-2:], ["DELETE FROM schema_migrations WHERE filename = '99zn-twin-layout.sql';", "COMMIT;"])
         self.assertLess(sql.index("backup_99zn AS SELECT * FROM twin_layout_version"), sql.index("DROP TABLE IF EXISTS twin_layout_version"))
         self.assertEqual(list(MIGRATION.parent.glob("*rollback*")), [])
-        self.assertEqual(sorted(p.name for p in MIGRATION.parent.glob("[4-9]*.sql"))[-1], MIGRATION.name)   # 排在最后
+        # 合并时排在最后（在 99zm 之后）；之后合入的迁移（如 99zp）排在它后面是正常的，所以不再断言「永远是最后一个」
+        names = sorted(p.name for p in MIGRATION.parent.glob("[4-9]*.sql"))
+        self.assertEqual(names[names.index(MIGRATION.name) - 1], "99zm-energy-config-write.sql")
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn(f"./deploy/db/init/{MIGRATION.name}:/docker-entrypoint-initdb.d/{MIGRATION.name}:ro", compose)
         self.assertRegex(MIGRATION.read_text(encoding="utf-8"), re.compile(r"^SET LOCAL lock_timeout = '5s';$", re.M))

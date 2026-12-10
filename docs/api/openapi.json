@@ -286,7 +286,7 @@
             "type": "boolean"
           },
           "support": {
-            "$ref": "#/components/schemas/BrandSupport",
+            "$ref": "#/components/schemas/BrandSupportOut",
             "description": "客服联系方式（联系人 40 字、电话 20 位、邮箱 100 字、服务时间 40 字）"
           },
           "tagline": {
@@ -344,6 +344,123 @@
           "can_set_powered_by"
         ],
         "title": "AgentBrandOut",
+        "type": "object"
+      },
+      "AgentBrandPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "brand_name": "无锡某节能",
+            "enabled": true,
+            "support_phone": "0510-8888 0000",
+            "tagline": "空压站节能服务"
+          }
+        ],
+        "properties": {
+          "brand_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "品牌名称，1–20 字；空串 = 清空（已开通时不能清空）",
+            "title": "Brand Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "开通 / 关闭贴牌（只有平台管理员能改；代理商带了但值没变时忽略）",
+            "title": "Enabled"
+          },
+          "show_powered_by": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是否显示「技术支持：刻度云」（只有平台管理员能改；代理商带了但值没变时忽略）",
+            "title": "Show Powered By"
+          },
+          "support_email": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服邮箱，最多 100 字",
+            "title": "Support Email"
+          },
+          "support_hours": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "服务时间，最多 40 字",
+            "title": "Support Hours"
+          },
+          "support_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服联系人，最多 40 字",
+            "title": "Support Name"
+          },
+          "support_phone": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服电话，最多 20 位，只能是数字、+、- 和空格",
+            "title": "Support Phone"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "副标题，最多 40 字；空串 / null = 清空",
+            "title": "Tagline"
+          }
+        },
+        "title": "AgentBrandPatch",
         "type": "object"
       },
       "AgentPatch": {
@@ -3018,7 +3135,149 @@
         "title": "BrandImagesOut",
         "type": "object"
       },
-      "BrandSupport": {
+      "BrandOut": {
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT"
+            ],
+            "code": "chint",
+            "id": 1,
+            "locked": true,
+            "model_count": 3,
+            "name": "正泰",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "description": "别名（查重用）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "code": {
+            "description": "品牌编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "品牌 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "locked": {
+            "description": "已被型号引用：不能改编码、不能删",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "model_count": {
+            "description": "引用它的型号数",
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "description": "active / disabled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "aliases",
+          "status",
+          "locked",
+          "model_count"
+        ],
+        "title": "BrandOut",
+        "type": "object"
+      },
+      "BrandPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT",
+              "正泰电器"
+            ]
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "别名（整组替换）",
+            "title": "Aliases"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新编码（只有未锁定的品牌能改）",
+            "title": "Code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用（锁定后也能改）",
+            "title": "Status"
+          }
+        },
+        "title": "BrandPatch",
+        "type": "object"
+      },
+      "BrandSupportOut": {
         "properties": {
           "email": {
             "anyOf": [
@@ -3075,7 +3334,7 @@
           "email",
           "hours"
         ],
-        "title": "BrandSupport",
+        "title": "BrandSupportOut",
         "type": "object"
       },
       "BrandsOut": {
@@ -3101,7 +3360,7 @@
           "items": {
             "description": "品牌，按编码（字典，不分页）",
             "items": {
-              "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
+              "$ref": "#/components/schemas/BrandOut"
             },
             "title": "Items",
             "type": "array"
@@ -4144,6 +4403,108 @@
           "revoked_at"
         ],
         "title": "CredentialOut",
+        "type": "object"
+      },
+      "CurrentBrandOut": {
+        "examples": [
+          {
+            "logo_light_url": "/api/brand/logo/3/logo_light?v=9f2c000000000000",
+            "name": "无锡某节能",
+            "show_powered_by": true,
+            "source": "agent",
+            "support": {
+              "email": "service@example.com",
+              "hours": "工作日 9:00–18:00",
+              "name": "王经理",
+              "phone": "0510-8888 0000"
+            },
+            "tagline": "空压站节能服务"
+          }
+        ],
+        "properties": {
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "方形图标地址；null = 没传",
+            "title": "Icon Url"
+          },
+          "logo_dark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "深色底 logo 地址；null = 没传（前端退回浅色底那张或内置 logo）",
+            "title": "Logo Dark Url"
+          },
+          "logo_light_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "浅色底 logo 地址（带 ?v= 内容版本，可长期缓存）；null = 用前端内置的平台 logo",
+            "title": "Logo Light Url"
+          },
+          "name": {
+            "description": "显示的品牌名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "show_powered_by": {
+            "description": "是否显示「技术支持：刻度云」；缺省品牌时恒为 false（本来就是刻度云）",
+            "title": "Show Powered By",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "agent = 经销商贴牌；default = 平台缺省（没开通、直营、平台管理员）",
+            "enum": [
+              "agent",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "support": {
+            "$ref": "#/components/schemas/BrandSupportOut",
+            "description": "客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "副标题",
+            "title": "Tagline"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "tagline",
+          "logo_light_url",
+          "logo_dark_url",
+          "icon_url",
+          "support",
+          "show_powered_by"
+        ],
+        "title": "CurrentBrandOut",
         "type": "object"
       },
       "CustomerAsset": {
@@ -11261,148 +11622,6 @@
         "title": "ConfirmBody",
         "type": "object"
       },
-      "newco__api_admin_models__BrandOut": {
-        "examples": [
-          {
-            "aliases": [
-              "CHINT",
-              "CHNT"
-            ],
-            "code": "chint",
-            "id": 1,
-            "locked": true,
-            "model_count": 3,
-            "name": "正泰",
-            "status": "active"
-          }
-        ],
-        "properties": {
-          "aliases": {
-            "description": "别名（查重用）",
-            "items": {
-              "type": "string"
-            },
-            "title": "Aliases",
-            "type": "array"
-          },
-          "code": {
-            "description": "品牌编码",
-            "title": "Code",
-            "type": "string"
-          },
-          "id": {
-            "description": "品牌 id",
-            "title": "Id",
-            "type": "integer"
-          },
-          "locked": {
-            "description": "已被型号引用：不能改编码、不能删",
-            "title": "Locked",
-            "type": "boolean"
-          },
-          "model_count": {
-            "description": "引用它的型号数",
-            "title": "Model Count",
-            "type": "integer"
-          },
-          "name": {
-            "description": "名称",
-            "title": "Name",
-            "type": "string"
-          },
-          "status": {
-            "description": "active / disabled",
-            "title": "Status",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "code",
-          "name",
-          "aliases",
-          "status",
-          "locked",
-          "model_count"
-        ],
-        "title": "BrandOut",
-        "type": "object"
-      },
-      "newco__api_admin_models__BrandPatch": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "aliases": [
-              "CHINT",
-              "CHNT",
-              "正泰电器"
-            ]
-          }
-        ],
-        "properties": {
-          "aliases": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 20,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "别名（整组替换）",
-            "title": "Aliases"
-          },
-          "code": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "新编码（只有未锁定的品牌能改）",
-            "title": "Code"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "名称",
-            "title": "Name"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "active",
-                  "disabled"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "启用 / 停用（锁定后也能改）",
-            "title": "Status"
-          }
-        },
-        "title": "BrandPatch",
-        "type": "object"
-      },
       "newco__api_admin_models__ConfirmBody": {
         "additionalProperties": false,
         "examples": [
@@ -11421,225 +11640,6 @@
           "confirm"
         ],
         "title": "ConfirmBody",
-        "type": "object"
-      },
-      "newco__api_brand__BrandOut": {
-        "examples": [
-          {
-            "logo_light_url": "/api/brand/logo/3/logo_light?v=9f2c000000000000",
-            "name": "无锡某节能",
-            "show_powered_by": true,
-            "source": "agent",
-            "support": {
-              "email": "service@example.com",
-              "hours": "工作日 9:00–18:00",
-              "name": "王经理",
-              "phone": "0510-8888 0000"
-            },
-            "tagline": "空压站节能服务"
-          }
-        ],
-        "properties": {
-          "icon_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "方形图标地址；null = 没传",
-            "title": "Icon Url"
-          },
-          "logo_dark_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "深色底 logo 地址；null = 没传（前端退回浅色底那张或内置 logo）",
-            "title": "Logo Dark Url"
-          },
-          "logo_light_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "浅色底 logo 地址（带 ?v= 内容版本，可长期缓存）；null = 用前端内置的平台 logo",
-            "title": "Logo Light Url"
-          },
-          "name": {
-            "description": "显示的品牌名称",
-            "title": "Name",
-            "type": "string"
-          },
-          "show_powered_by": {
-            "description": "是否显示「技术支持：刻度云」；缺省品牌时恒为 false（本来就是刻度云）",
-            "title": "Show Powered By",
-            "type": "boolean"
-          },
-          "source": {
-            "description": "agent = 经销商贴牌；default = 平台缺省（没开通、直营、平台管理员）",
-            "enum": [
-              "agent",
-              "default"
-            ],
-            "title": "Source",
-            "type": "string"
-          },
-          "support": {
-            "$ref": "#/components/schemas/BrandSupport",
-            "description": "客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式"
-          },
-          "tagline": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "副标题",
-            "title": "Tagline"
-          }
-        },
-        "required": [
-          "source",
-          "name",
-          "tagline",
-          "logo_light_url",
-          "logo_dark_url",
-          "icon_url",
-          "support",
-          "show_powered_by"
-        ],
-        "title": "BrandOut",
-        "type": "object"
-      },
-      "newco__api_brand__BrandPatch": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "brand_name": "无锡某节能",
-            "enabled": true,
-            "support_phone": "0510-8888 0000",
-            "tagline": "空压站节能服务"
-          }
-        ],
-        "properties": {
-          "brand_name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "品牌名称，1–20 字；空串 = 清空（已开通时不能清空）",
-            "title": "Brand Name"
-          },
-          "enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "开通 / 关闭贴牌（只有平台管理员能给）",
-            "title": "Enabled"
-          },
-          "show_powered_by": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "是否显示「技术支持：刻度云」（只有平台管理员能给）",
-            "title": "Show Powered By"
-          },
-          "support_email": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "客服邮箱，最多 100 字",
-            "title": "Support Email"
-          },
-          "support_hours": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "服务时间，最多 40 字",
-            "title": "Support Hours"
-          },
-          "support_name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "客服联系人，最多 40 字",
-            "title": "Support Name"
-          },
-          "support_phone": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "客服电话，最多 20 位，只能是数字、+、- 和空格",
-            "title": "Support Phone"
-          },
-          "tagline": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "副标题，最多 40 字；空串 / null = 清空",
-            "title": "Tagline"
-          }
-        },
-        "title": "BrandPatch",
         "type": "object"
       }
     },
@@ -12036,7 +12036,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "patch": {
-        "description": "只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能给（代理商给了整个请求 403，什么都不改）。\n开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。",
+        "description": "只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能改：代理商带了但值和现在一样时忽略这两项、\n其余照常保存（设置页整表提交不被误拦）；值不一样 → 整个请求 403，什么都不改。\n开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。",
         "operationId": "agent_brand_patch",
         "parameters": [
           {
@@ -12055,7 +12055,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/newco__api_brand__BrandPatch"
+                "$ref": "#/components/schemas/AgentBrandPatch"
               }
             }
           },
@@ -12076,7 +12076,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）；代理商管理员给了 enabled / show_powered_by（forbidden）"
+            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）；代理商管理员要改 enabled / show_powered_by 的值（forbidden；带了但值没变不算）"
           },
           "404": {
             "description": "代理商不存在（只有平台管理员会看到 404）"
@@ -18212,7 +18212,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
+                  "$ref": "#/components/schemas/BrandOut"
                 }
               }
             },
@@ -18329,7 +18329,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/newco__api_admin_models__BrandPatch"
+                "$ref": "#/components/schemas/BrandPatch"
               }
             }
           },
@@ -18340,7 +18340,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
+                  "$ref": "#/components/schemas/BrandOut"
                 }
               }
             },
@@ -22245,7 +22245,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/newco__api_brand__BrandOut"
+                  "$ref": "#/components/schemas/CurrentBrandOut"
                 }
               }
             },
@@ -22255,7 +22255,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "station_id 不在你的可见范围（out_of_scope；给了不存在的项目也是 403）"
+            "description": "station_id 不在你的可见范围（out_of_scope；不存在的项目也是这一句，不暴露是否存在）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -22345,7 +22345,7 @@
                 }
               }
             },
-            "description": "PNG 图片。响应头 ETag = 内容哈希；带 ?v= 且等于当前版本时 Cache-Control: private, max-age=31536000, immutable，否则 private, no-cache（每次用 If-None-Match 协商）；X-Content-Type-Options: nosniff"
+            "description": "PNG 图片。响应头 ETag = 内容哈希；带 ?v= 且等于当前版本时 Cache-Control: private, max-age=31536000, immutable（有意：地址里带内容版本，换图就换地址；只进浏览器私有缓存），否则 private, no-cache（每次用 If-None-Match 协商）；X-Content-Type-Options: nosniff"
           },
           "304": {
             "description": "If-None-Match 和当前 ETag 一致，图没变"
