@@ -106,7 +106,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
       <g v-for="(r, i) in g.rows" :key="'row' + i" class="tw-row">
         <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
         <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">处理段 · 无测点</text>
-        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 29">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
+        <!-- 压降行基线 +32（以前 +29）：字号 11 → 12 后行框高了一点，和上面「处理段 · 无测点」的行框会叠 2 px；离下面的小图标（顶在 +40）还有空 -->
+        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 32">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
       </g>
 
       <!-- 管道（界面设计 3.5）：外沿 + 内芯的压缩空气色；有气流时管内白色短划线流动（只表示通 / 断和方向，速度固定）；没气流是灰管 -->
