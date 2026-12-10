@@ -26,6 +26,7 @@ class Store:
 
         self._psycopg = psycopg
         self.tenant = getattr(ic, "tenant", "t-demo")
+        self.site_tenants = dict(getattr(ic, "site_tenants", None) or {})   # config-local 叠加的别的租户的站
         self.conninfo = conninfo or make_conninfo(
             host=os.environ.get("DB_HOST", "db"), port=os.environ.get("DB_PORT", "5432"),
             dbname=os.environ.get("DB_NAME", "newco"), user=os.environ.get(ic.db_user_env, "newco_agent"),
@@ -37,13 +38,15 @@ class Store:
         return self._psycopg.connect(self.conninfo, autocommit=True)
 
     def station(self, site: str) -> tuple[int, str, str]:
-        """站 code → (id, tenant_id, timezone)，限定在 insight.tenant 租户内（code 只在租户内唯一）。"""
+        """站 code → (id, tenant_id, timezone)，限定在 insight.tenant 租户内（code 只在租户内唯一）；
+        config-local 叠加的站限定在它登记的租户内。"""
         if site not in self._st:
+            tenant = self.site_tenants.get(site, self.tenant)
             with self._conn() as c:
                 row = c.execute("SELECT id, tenant_id, timezone FROM station WHERE tenant_id = %s AND code = %s",
-                                (self.tenant, site)).fetchone()
+                                (tenant, site)).fetchone()
             if row is None:
-                raise LookupError(f"站点 {self.tenant}/{site} 不存在")
+                raise LookupError(f"站点 {tenant}/{site} 不存在")
             self._st[site] = row
         return self._st[site]
 
@@ -122,8 +125,9 @@ class Store:
             cur = c.execute(
                 "UPDATE agent_insight SET status = 'failed', error = %s, "
                 "  payload = payload || jsonb_build_object('status', 'failed', 'summary', %s::text, 'error_kind', '进程中断') "
-                "WHERE status = 'running' AND tenant_id = %s AND created_at < now() - make_interval(mins => %s)",
-                (f"进程中断（running 超过 {minutes:g} 分钟未完成）", "上次运行未完成（进程中断）", self.tenant, minutes))
+                "WHERE status = 'running' AND tenant_id = ANY(%s) AND created_at < now() - make_interval(mins => %s)",
+                (f"进程中断（running 超过 {minutes:g} 分钟未完成）", "上次运行未完成（进程中断）",
+                 sorted({self.tenant, *self.site_tenants.values()}), minutes))
             return cur.rowcount or 0
 
     def patrols_of_day(self, site: str, day: date_cls) -> list[dict]:

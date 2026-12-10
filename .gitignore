@@ -8,3 +8,5 @@ secrets/
 
 # 手机端检查失败时的截图（web/tests/e2e/mobile-overflow.e2e.mjs）
 web/tests/e2e/shots-failed/
+# 主机本地配置叠加（compose 挂到 api / agent 的 /app/config-local，newco/cfglocal.py），只在服务器上
+/config-local/
