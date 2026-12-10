@@ -6,7 +6,7 @@ import { computed } from 'vue'
 import StateIcon from '../StateIcon.vue'
 import { fmtVal, tw, stText, SEV_NAME } from '../../../twin/state.js'
 import { simStation } from '../../../twin/sim.js'
-import { K, stLabel, fitText } from './common.js'
+import { K, stLabel, fitText, wrapName } from './common.js'
 
 const p = defineProps({ x: { type: Object, required: true }, at: { type: Array, default: () => [0, 0] }, a: { type: String, default: 'middle' }, w: { type: Number, default: 140 },
   name: { type: String, default: undefined }, tag: { type: String, default: undefined }, val: Boolean, kind: Boolean, st: { type: String, default: undefined }, unit: String, al: { type: Boolean, default: true } })
@@ -18,8 +18,11 @@ const rows = computed(() => {
   const nm = p.name ?? ([x.dev.id, x.dev.device].includes(x.dev.name) && tag ? '' : x.dev.name || '')
   // 长名字：名称和位号一行放不下时，名称独占一行（用满宽度），位号挪到状态 / 告警行行首；还放不下才省略，悬停看全文
   const split = !!(nm && tag && tw(nm) + 5 + cw > p.w)
-  const name = fitText(nm, p.w - (cw && !split ? cw + 5 : 0)), cut = name !== nm
+  // 占位给了折行（x.n.wrap）且名称独占一行也放不下：折两行（不把标点留在行首），两行还放不下才省略
+  const two = split && x.n?.wrap && tw(nm) > p.w ? wrapName(nm, p.w) : null
+  const name = two ? two[0] : fitText(nm, p.w - (cw && !split ? cw + 5 : 0)), cut = two ? two.join('') !== nm : name !== nm
   if (name || tag) { const t2 = split ? '' : tag, c2 = split ? 0 : cw, nw = name ? tw(name) : 0, tot = nw + (name && c2 ? 5 : 0) + c2; out.push({ k: 'n', x0: off(tot), name, tag: t2, cw: c2, cx: tot - c2, full: cut ? nm : '' }) }
+  if (two?.[1]) out.push({ k: 'n2', x0: off(tw(two[1])), name: two[1], tag: '', cw: 0, cx: 0, full: cut ? nm : '' })
   const lead = split ? cw + 6 : 0   // 挪下来的位号小框占的宽度
   if (p.val && x.pv) {
     const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13), kt = p.kind ? K(x.pv.kind || 'measured') : ''
@@ -41,7 +44,7 @@ const rows = computed(() => {
 
 <template>
   <g v-for="(r, i) in rows" :key="r.k" :transform="`translate(${r.x0},${at[1] + i * 17})`">
-    <template v-if="r.k === 'n'">
+    <template v-if="r.k === 'n' || r.k === 'n2'">
       <text v-if="r.name" class="tw-tag"><title v-if="r.full">{{ r.full }}</title>{{ r.name }}</text>
       <g v-if="r.tag" :transform="`translate(${r.cx},0)`"><rect class="tw-chip" y="-10.5" :width="r.cw" height="15" rx="4" /><text class="tw-chip-t" :x="r.cw / 2" text-anchor="middle">{{ r.tag }}</text></g>
     </template>

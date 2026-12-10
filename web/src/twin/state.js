@@ -191,11 +191,13 @@ export function linkFlows(layout, live) {
   if (!layout) return out
   const types = Object.fromEntries(layout.devices.map((d) => [d.id, d.type]))
   const L = live?.devices || {}
-  const anyDelivering = layout.devices.some((d) => d.type === 'compressor' && L[d.id]?.delivering)
+  // delivering 后端没给时按状态推：加载 / 运行在供气，卸载 / 停机不供气
+  const dlv = (id) => L[id]?.delivering ?? ['LOAD', 'RUN'].includes(L[id]?.state)
+  const anyDelivering = layout.devices.some((d) => d.type === 'compressor' && dlv(d.id))
   const pressurized = layout.devices.some((d) => (d.type === 'tank' || d.type === 'header') &&
     L[d.id]?.values?.some((v) => v.key === 'p' && v.quality === 'GOOD' && v.value > 0.15))
   const main = anyDelivering || pressurized
-  for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? !!L[a]?.delivering : main)
+  for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? dlv(a) : main)
   // 水系统（冷站，11-12）：按 topology.pipes 的介质找环路；环路有流量、两端的主机 / 泵 / 塔都在运行才算有流（同 2D 工艺图）
   const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
   for (const p of layout.topology?.pipes || []) {
@@ -273,7 +275,8 @@ export function layout2D(layout, orient = 'h') {
   // 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
   const sz = (d, w) => {
     const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
-    if (!isCard(d)) return s
+    // 横向图：名称一行放不下（标签块按占位宽度排）就折两行，占位加高一行（第三项 true 告诉标签块可以折行）
+    if (!isCard(d)) return orient === 'h' && d.name && tw(d.name) > s[0] ? [s[0], s[1] + 28, true] : s
     const hi = orient === 'h' ? 1 : 0
     const need = cardNeedH(d, w ?? s[orient === 'h' ? 0 : 1])
     if (need <= s[hi]) return s
@@ -311,9 +314,9 @@ export function layout2D(layout, orient = 'h') {
     } else {
       let off = PAD + (span - across[k]) / 2
       for (const d of c.devs) {
-        const [a, b] = sz(d)
+        const [a, b, wrap] = sz(d)
         const ca = pos + along[k] / 2, cb = off + b / 2
-        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k } : { x: cb, y: ca, w: b, h: a, depth: k })
+        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k, ...(wrap && { wrap }) } : { x: cb, y: ca, w: b, h: a, depth: k })
         off += b
       }
     }

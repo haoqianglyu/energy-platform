@@ -60,14 +60,29 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
 }))
 // 通用卡片的大小（冷站各类）；空压站类型按自动排布图的占位（nodeBox）；泵、流量计是圆
 const SIZE = { chiller: [196, 106], tower: [176, 96], zone: [150, 140], panel: [220, 104], sensor: [220, 86] }
+// 没有读数的卡片（如末端区域 AHU）：不留大空框，缩成名字标签——贴着管道接入的那一侧，高度只包住接入点
+function compact(id, b) {
+  const ends = (props.layout.topology?.pipes || []).flatMap((p) => {
+    const pts = V.value.pipes?.[p.id]
+    return !pts?.length ? [] : [p.a[0] === id && pts[0], p.b[0] === id && pts[pts.length - 1]].filter(Boolean)
+  })
+  const W = Math.min(b.w, 100)
+  if (!ends.length || W >= b.w) return null
+  const ys = ends.map((e) => e[1]), h = Math.min(b.h, Math.max(64, Math.max(...ys) - Math.min(...ys) + 36)), y = (Math.max(...ys) + Math.min(...ys)) / 2
+  const left = ends.every((e) => e[0] < b.x), right = ends.every((e) => e[0] > b.x)
+  if (!left && !right) return null
+  return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h }
+}
 const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
 const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
   const [x, y, rot = 0] = V.value.nodes[dev.id]
   const d = D.value[dev.id]
   const kind = AIR(dev) ? undefined : dev.type === 'pump' ? 'pump' : dev.template === 'flowmeter.emf' ? 'fm' : undefined
   const [w, h] = AIR(dev) ? nodeBox(dev.type) : kind === 'pump' ? [60, 60] : kind === 'fm' ? [44, 44] : SIZE[dev.type] || [200, 90]
+  const vals = (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info = !AIR(dev) && !kind && INFO.has(dev.type)
+  const n = (!AIR(dev) && !kind && !info && !vals.length && !d?.alarm && compact(dev.id, { x, y, w, h })) || { x, y, w, h }
   return { dev, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: !AIR(dev) && !kind, kind, rot, lb: V.value.labels?.[dev.id],
-    vals: (d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault'), info: !AIR(dev) && !kind && INFO.has(dev.type), n: { x, y, w, h, flush: true } }
+    vals, info, n: { ...n, flush: true } }
 }))
 // 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
 const INFO = new Set(['sensor', 'panel'])
@@ -109,7 +124,9 @@ const loopRows = (lp) => {
   if (tr != null) rows.push({ key: 'tr', name: '回水温度', val: n(tr, 1), unit: '°C' })
   if (ts != null && tr != null) rows.push({ key: 'dt', name: '温差', val: n(Math.abs(tr - ts), 1), unit: 'K' })
   if (flow != null) rows.push({ key: 'f', name: '流量', val: n(flow, 0), unit: 'm³/h' })
-  if (pumps.some((d) => D.value[d.id])) rows.push({ key: 'p', name: '运行泵', val: `${pumps.filter((d) => D.value[d.id]?.running).length} / ${pumps.length}`, unit: '台' })
+  // 只数状态已知（运行 / 停机）的泵；离线、状态未知、没绑定数据的不算「已知停机」，单独注明台数；一台都不知道就不写这行
+  const known = pumps.filter((d) => ['RUN', 'STOP', 'LOAD', 'UNLOAD'].includes(D.value[d.id]?.state)), unk = pumps.length - known.length
+  if (known.length) rows.push({ key: 'p', name: '运行泵', val: `${known.filter((d) => D.value[d.id]?.running).length} / ${known.length}`, unit: unk ? `台 · ${unk} 台无数据` : '台' })
   return rows
 }
 const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, rows: loopRows(lp) })).filter((lp) => lp.rows.length))
@@ -146,7 +163,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 </script>
 
 <template>
-  <div>
+  <div class="tsc-root">
   <div v-if="infoNodes.length || loops.length" class="tsc-info">
     <Card v-for="x in infoNodes" :key="x.dev.id" role="button" tabindex="0" class="tsc-ic gap-1 px-3 py-2.5 text-left" :class="{ 'tsc-ic-sel': selected === x.dev.id, 'tsc-ic-al': x.alarm }" :style="{ '--glow': clsColor(x.v.cls) }"
           :aria-label="`${x.dev.tag || ''} ${x.dev.name}：${stl(x.v.label)}`" @click="sel(x.dev.id)" @keydown="key($event, x.dev.id)">

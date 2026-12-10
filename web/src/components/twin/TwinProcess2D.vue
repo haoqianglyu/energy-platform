@@ -119,6 +119,10 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-wrap{position:relative;width:100%;min-height:0}
 .tw2d-wrap .tw2d{display:block;width:100%;height:auto;max-height:100%}
 .tw2d-fit{height:100%}
+/* 展示模式（fit）里的坐标式图：信息卡一排在上，工艺图占满剩下的高度并等比缩放（不再按 1:1 撑出容器、被图例盖住） */
+.tw2d-fit>.tsc-root{height:100%;display:flex;flex-direction:column}
+.tw2d-fit>.tsc-root>.tsc-wrap{flex:1;min-height:0}
+.tw2d-fit>.tsc-root>.tsc-wrap>.tsc{width:100%;height:100%;min-width:0!important}
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
 .tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}

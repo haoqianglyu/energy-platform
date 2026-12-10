@@ -63,6 +63,8 @@
 .tw-hit{fill:transparent;stroke:none}
 .tw-ring{fill:none;stroke:none;pointer-events:none}
 .tw2d .tw-node:focus-visible>.tw-ring,.tw2d .tw-sel>.tw-ring{stroke:var(--tw-sel);stroke-opacity:.55;stroke-width:1;stroke-dasharray:4 3}
+/* 键盘焦点单独保留 2px 实线（比选中框醒目，键盘用户找得到焦点） */
+.tw2d .tw-node:focus-visible>.tw-hit,.tw2d .tw-node:focus-visible>.tw-ring{stroke-opacity:1;stroke-width:2;stroke-dasharray:none}
 .tw2d .tw-node:hover>.tw-hit{fill:var(--tw-sel);fill-opacity:.04}
 .tw2d .tw-node:focus-visible>.tw-hit,.tw2d .tw-sel>.tw-hit{fill:var(--tw-sel);fill-opacity:.035;stroke:var(--tw-sel);stroke-opacity:.55;stroke-width:1;stroke-dasharray:4 3}
 .tw-row-bg{fill:none;stroke:var(--tw-line);stroke-dasharray:4 3}
@@ -71,6 +73,7 @@
 /* 泵叶轮：叶片按状态色描线，轮毂实心；运行时慢转 */
 .tw-blade{fill:none;stroke-width:2;stroke-linecap:round}
 .tw-hub{fill:var(--s,var(--tw-sym))}
+.tw-imp{transform-box:fill-box;transform-origin:center}
 .tw2d .tw-node.st-run .tw-imp{animation:tw-spin 4s linear infinite}
 @keyframes tw-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.tsc-flow,.tw-halo,.tw-imp{animation:none!important}}

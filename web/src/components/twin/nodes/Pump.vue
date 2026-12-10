@@ -13,9 +13,9 @@ const vals = (x) => (x.d?.values || []).filter((v) => v.key !== 'run' && v.key !
 
 <template>
   <Tile :x="x" :w="44" :h="44" :rx="22">
-    <!-- 蜗壳 + 切向出口（按出口方向转 x.rot），里面叶轮六片弯叶，叶片按状态着色；运行时叶轮慢转（reduced-motion 不转） -->
+    <!-- 蜗壳 + 出口管嘴（沿出口轴线居中，和接上来的管道对齐）（按出口方向转 x.rot），里面叶轮六片弯叶，叶片按状态着色；运行时叶轮慢转（reduced-motion 不转） -->
     <g :transform="`rotate(${x.rot || 0})`">
-      <path class="tw-tile" :class="{ dashed: x.v.st === 'offline' || x.v.st === 'nopoint' }" d="M0,-22H27V-11H0Z" />
+      <path class="tw-tile" :class="{ dashed: x.v.st === 'offline' || x.v.st === 'nopoint' }" d="M0,-6.5H28V6.5H0Z" />
       <circle class="tw-tile" r="21" style="stroke:none" />
       <circle class="tw-well" r="15" />
       <g class="tw-imp"><path class="tw-sym tw-blade" :class="`st-${x.alarm ? 'alarm' : x.v.st}`" :d="BLADES" /><circle r="3.2" class="tw-hub" :class="`st-${x.alarm ? 'alarm' : x.v.st}`" /></g>
