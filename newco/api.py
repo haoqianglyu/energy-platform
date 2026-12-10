@@ -980,7 +980,8 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
     who = "手写布局" if pub is None else "已发布的布局" if pick is None else "这一份布局"
     try:
         if pub is not None:
-            raw = twin_store.build(pub, lambda: twin_auto.generate(st["code"], devs, pstat, stype), fix, found)
+            # 改动层合并的问题（孤儿项等）只给管理接口；看板只按逐项核对的问题给 layout_warning（同改前）
+            raw = twin_store.build(pub, lambda: twin_auto.generate(st["code"], devs, pstat, stype), fix, found if pick is not None else None)
         elif pick is None:
             raw = twin.load_layout(st["code"], st["tenant_id"], fix=fix, where=where)
         else:

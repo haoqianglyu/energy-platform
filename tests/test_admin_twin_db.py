@@ -409,6 +409,54 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertEqual(by("agent_demo")[0], "示例代理商管理员")
         self.assertNotEqual(by("platform-admin")[1], "刻度云平台运维")
 
+    def test_customer_sees_draft_editor_masked(self):
+        """自审必须修 1：草稿的「谁改的」按客户侧遮挡平台账号（状态、草稿接口；发布 / 丢弃后 draft_by 是操作人，同样遮）。"""
+        self.save(rename(f"{ST_A}-c1", "x"), who="platform-admin")
+        pa = self.ok(self.req("platform-admin", "GET", self.url("/draft")))["by"]
+        self.assertNotEqual(pa, "刻度云平台运维")
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "刻度云平台运维")
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "刻度云平台运维")
+        self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url("/draft")))["by"], pa)   # 本代理商项目上的代理商看原名
+        self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "刻度云平台运维")
+        self.save(ov(), who="agent_demo")
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "示例代理商管理员")
+
+    def test_board_warning_unchanged_for_overlay_orphan(self):
+        """自审建议 1：已发布的改动层只有孤儿项时，看板 layout_warning 仍为 None（改动层合并问题只给管理接口）；预览里有 info。"""
+        self.publish(ov(assets={"hide": ["no-such-node"]}))
+        self.assertIsNone(self.board()[0]["layout_warning"])
+        p = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=published")))
+        self.assertIn(("info", "overlay_orphan"), {(i["level"], i["code"]) for i in p["issues"]})
+
+    def test_jsonb_bigger_than_text_is_413(self):
+        """自审建议 2：紧凑 JSON 文本没超、库里 jsonb 存储超了 512 KB（库 CHECK）→ 413，不是 500。"""
+        content = ov(views={"2d": {"notes": [{"at": [1, 1], "text": ""}] * 12000}})
+        self.assertLess(len(json.dumps(content, separators=(",", ":")).encode()), 512 * 1024)
+        self.assertGreater(self.su.execute("SELECT pg_column_size(%s::jsonb)", (json.dumps(content),)).fetchone()[0], 512 * 1024)
+        for method, path, body in (("PUT", self.url("/draft"), {"draft_rev": 0, "mode": "overlay", "content": content}),
+                                   ("POST", self.url("/import"), {"draft_rev": 0, "content": content})):
+            r = self.req("platform-admin", method, path, json=body)
+            self.assertEqual((r.status_code, r.json()["code"]), (413, "too_large"), path)
+
+    def test_foreign_device_full_and_added_node_binding_422(self):
+        """自审建议 4：整份 schema 2 / 旧格式里挂别站设备、改动层新加的节点绑别站测点 → 导入 / 发布 422（device_gone / point_gone error）。"""
+        auto = self.ok(self.req("platform-admin", "GET", self.url("/export?source=auto")))
+        auto["assets"].append({"id": "zz", "template": "generic.card", "device": f"{ST_B}-m1"})
+        legacy = {"version": 1, "devices": [{"id": "c1", "type": "compressor", "device": f"{ST_A}-c1"},
+                                            {"id": "x", "type": "compressor", "device": f"{ST_B}-m1"}], "links": []}
+        added = ov(assets={"add": [{"id": "m-x", "template": "generic.card", "name": "x"}]}, bindings={"m-x": {"run": f"{ST_B}-m1:p_total"}})
+        for name, content, code in (("schema2", auto, "device_gone"), ("legacy", legacy, "device_gone"), ("added", added, "point_gone")):
+            with self.subTest(name=name):
+                r = self.req("platform-admin", "POST", self.url("/import"), json={"draft_rev": self.rev(), "content": content})
+                self.assertEqual(r.status_code, 422, r.text)
+                self.assertIn(("error", code), {(i["level"], i["code"]) for i in r.json()["detail"]})
+                self.save(content, mode="overlay" if name == "added" else "full")
+                r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()})
+                self.assertEqual(r.status_code, 422, r.text)
+                self.assertIn(("error", code), {(i["level"], i["code"]) for i in r.json()["detail"]})
+        self.assertEqual(self.su.execute("SELECT count(*) FROM twin_layout_version WHERE station_id = %s", (self.sid[ST_A],)).fetchone()[0], 0)
+
     def test_drafts_never_reach_board(self):
         """草稿 / 导入不影响看板：只有发布才变。"""
         self.save(rename(f"{ST_A}-c1", "草稿名"))

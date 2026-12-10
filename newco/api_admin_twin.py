@@ -26,6 +26,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse
+from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -241,19 +242,26 @@ def _row(c, st: dict, lock: bool = False) -> dict:
     """每站一行（twin_layout）；写之前先补一行（没有时），再 FOR UPDATE 锁住：同站的存草稿 / 发布 / 回滚 / 撤回排队。"""
     if lock:
         c.execute("INSERT INTO twin_layout (station_id, tenant_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (st["id"], st["tenant_id"]))
-    r = c.execute("SELECT t.published_id, t.draft, t.draft_mode, t.draft_rev, coalesce(u.display_name, u.login), t.draft_at, b.seq "
+    r = c.execute("SELECT t.published_id, t.draft, t.draft_mode, t.draft_rev, coalesce(u.display_name, u.login), t.draft_at, b.seq, "
+                  + authz.platform_account_sql("t.draft_by") + " "
                   "FROM twin_layout t LEFT JOIN users u ON u.id = t.draft_by "
                   "LEFT JOIN twin_layout_version b ON b.id = t.draft_base_id AND b.station_id = t.station_id "
                   "WHERE t.station_id = %s AND t.tenant_id = %s" + (" FOR UPDATE OF t" if lock else ""), (st["id"], st["tenant_id"])).fetchone()
-    keys = ("published_id", "draft", "draft_mode", "draft_rev", "by", "at", "base_seq")
+    keys = ("published_id", "draft", "draft_mode", "draft_rev", "by", "at", "base_seq", "by_platform")
     out = dict(zip(keys, r)) if r else dict.fromkeys(keys)
     out["draft_rev"] = out["draft_rev"] or 0
     out["at"] = out["at"].isoformat() if out["at"] else None
     return out
 
 
+def _by(row: dict, privileged: bool) -> str | None:
+    """草稿最后改动人：客户侧看平台账号显示「刻度云平台运维」（同版本列表的发布人，api_admin.customer_view 口径）。"""
+    return PLATFORM_ACTOR_LABEL if row["by_platform"] and not privileged else row["by"]
+
+
 V_COLS = ("v.id, v.seq, v.mode, v.note, v.created_at, v.created_by, r.seq, v.content, "
           "coalesce(u.display_name, u.login), " + authz.platform_account_sql("v.created_by"))
+V_LIST_COLS = V_COLS.replace("v.content", "NULL")   # 列表不取内容（每版可达 512 KB）
 V_FROM = ("twin_layout_version v LEFT JOIN twin_layout_version r ON r.id = v.rollback_of AND r.station_id = v.station_id "
           "LEFT JOIN users u ON u.id = v.created_by")
 
@@ -306,7 +314,8 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
     issues = []
     for i in meta["issues"]:
         lv = "error" if strict and i["code"] in FOREIGN else "info" if i["code"] in INFO else "warn"
-        issues.append(_issue(lv, i["code"], i["msg"] + ("（不属于本站，不能发布）" if lv == "error" else ""), i.get("path")))
+        msg = (f"{i.get('path')}：引用了不在本站的{'设备' if i['code'] == 'device_gone' else '测点'}，不能发布" if lv == "error" else i["msg"])
+        issues.append(_issue(lv, i["code"], msg, i.get("path")))
     if meta["error"] and (fell or pick is None):
         issues += [_issue("error", i.get("code", "bad_structure"), i["msg"], i.get("path"),
                           **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {})) for i in meta["fail_issues"]]
@@ -417,7 +426,7 @@ def twin_admin_status(station_id: Sid, request: Request):
         draft, counts, of = None, cur["counts"], "current"
         if row["draft"] is not None:
             n, text = _diff(pub_content, pub_mode, row["draft"], row["draft_mode"])
-            draft = {"mode": row["draft_mode"], "by": row["by"], "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
+            draft = {"mode": row["draft_mode"], "by": _by(row, _privileged(sc, st["agent_id"])), "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
             counts, of = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])["counts"], "draft"
         priv = _privileged(sc, st["agent_id"])
         return {"station_id": st["id"], "station_code": st["code"], "twin_auto": A._twin_auto_on(), "source": cur["meta"]["source"],
@@ -467,7 +476,7 @@ def twin_versions(station_id: Sid, request: Request, params: listing.PageParams 
     with A.pool.connection() as c:
         st, sc = _station(c, request, False)
         pid, priv = _row(c, st)["published_id"], _privileged(sc, st["agent_id"])
-        return listing.fetch_page(c, cols=V_COLS, from_sql=V_FROM, conds=["v.station_id = %(s)s", "v.tenant_id = %(t)s"],
+        return listing.fetch_page(c, cols=V_LIST_COLS, from_sql=V_FROM, conds=["v.station_id = %(s)s", "v.tenant_id = %(t)s"],
                                   args={"s": st["id"], "t": st["tenant_id"]}, keys=(listing.SortKey("v.seq", True),), params=params,
                                   row=lambda r: _vout(r, pid, priv))
 
@@ -477,9 +486,10 @@ def twin_versions(station_id: Sid, request: Request, params: listing.PageParams 
 def twin_draft(station_id: Sid, request: Request):
     """草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。"""
     with A.pool.connection() as c:
-        st, _ = _station(c, request, False)
+        st, sc = _station(c, request, False)
         row = _row(c, st)
-        return {"draft_rev": row["draft_rev"], "mode": row["draft_mode"], "content": row["draft"], "by": row["by"], "at": row["at"],
+        return {"draft_rev": row["draft_rev"], "mode": row["draft_mode"], "content": row["draft"], "by": _by(row, _privileged(sc, st["agent_id"])),
+                "at": row["at"],
                 "base_seq": row["base_seq"]}
 
 
@@ -507,9 +517,12 @@ def twin_export(station_id: Sid, request: Request,
 def _draft_write(c, request, st: dict, rev: int, mode: str, content: dict, action: str, extra: dict) -> dict:
     row = _row(c, st, lock=True)
     _conflict(row, rev)
-    r = c.execute("UPDATE twin_layout SET draft = %s, draft_mode = %s, draft_rev = draft_rev + 1, draft_by = %s, draft_at = now(), "
-                  "draft_base_id = CASE WHEN draft IS NULL THEN published_id ELSE draft_base_id END "
-                  "WHERE station_id = %s RETURNING draft_rev, draft_at", (Jsonb(content), mode, request.state.user["id"], st["id"])).fetchone()
+    try:
+        r = c.execute("UPDATE twin_layout SET draft = %s, draft_mode = %s, draft_rev = draft_rev + 1, draft_by = %s, draft_at = now(), "
+                      "draft_base_id = CASE WHEN draft IS NULL THEN published_id ELSE draft_base_id END "
+                      "WHERE station_id = %s RETURNING draft_rev, draft_at", (Jsonb(content), mode, request.state.user["id"], st["id"])).fetchone()
+    except pg_errors.CheckViolation:   # 库里按 jsonb 存储大小（pg_column_size）限 512 KB，个别内容文本没超、jsonb 超了
+        raise ApiError(413, f"内容存进库后超过上限 {MAX_BYTES // 1024} KB", "too_large") from None
     audit(c, request, action, "station", st["id"], {"mode": mode, "draft_rev": r[0], **extra}, station_id=st["id"])
     return {"draft_rev": r[0], "at": r[1].isoformat()}
 
@@ -520,10 +533,10 @@ def _draft_write(c, request, st: dict, rev: int, mode: str, content: dict, actio
 def twin_draft_save(station_id: Sid, body: DraftBody, request: Request):
     """整份替换草稿（编辑器手动保存 + 30 秒自动保存）。只查格式和大小，内容问题在预览 / 发布时查。
     409 时前端可「用我的覆盖」：先 GET 草稿拿最新 draft_rev 再存。审计 twin_layout.draft_save。"""
-    _size_ok(body.content)
     with A.pool.connection() as c:
         with c.transaction():
             st, _ = _station(c, request, True, lock=True)
+            _size_ok(body.content)
             _shape(body.content, body.mode, st)
             return _draft_write(c, request, st, body.draft_rev, body.mode, body.content, "twin_layout.draft_save", {})
 
@@ -552,10 +565,10 @@ def twin_draft_discard(station_id: Sid, request: Request, draft_rev: int = Query
 def twin_import(station_id: Sid, body: ImportBody, request: Request):
     """导入进草稿（替换现有草稿），不直接发布。校验和发布相同：有 error → 422 逐项、不存；只有提醒 / 提示 → 存，返回清单。
     check_only = true 只校验不存（导入弹窗先列问题，用户点「仍然导入为草稿」再存）。审计 twin_layout.import（只校验不记）。"""
-    _size_ok(body.content)
     with A.pool.connection() as c:
         with c.transaction():
             st, _ = _station(c, request, True, lock=True)
+            _size_ok(body.content)
             mode = _shape(body.content, body.mode, st)
             ev = _evaluate(c, st, {"id": None, "mode": mode, "content": body.content}, True, body.content)
             if ev["counts"]["error"]:
@@ -601,8 +614,8 @@ def twin_publish(station_id: Sid, body: PublishBody, request: Request):
             audit(c, request, "twin_layout.publish", "station", st["id"],
                   {"version_id": vid, "seq": v["seq"], "mode": row["draft_mode"], "note": body.note, "summary": summary,
                    "warn": ev["counts"]["warn"]}, station_id=st["id"])
-        _drop_cache(st["id"])
-        return {**v, "summary": summary, "draft_rev": rev, "issues": ev["issues"]}
+    _drop_cache(st["id"])   # 连接已还回连接池（事务已提交）再清
+    return {**v, "summary": summary, "draft_rev": rev, "issues": ev["issues"]}
 
 
 @router.post("/api/admin/projects/{station_id}/twin/rollback", status_code=201, tags=[T.TWIN_ADMIN], response_model=PublishOut,
@@ -629,8 +642,8 @@ def twin_rollback(station_id: Sid, body: RollbackBody, request: Request):
             audit(c, request, "twin_layout.rollback", "station", st["id"],
                   {"version_id": vid, "seq": v["seq"], "rollback_of": src[0], "rollback_of_seq": body.seq, "from_id": row["published_id"]},
                   station_id=st["id"])
-        _drop_cache(st["id"])
-        return {**v, "summary": f"回滚到第 {body.seq} 版", "draft_rev": row["draft_rev"], "issues": []}
+    _drop_cache(st["id"])   # 连接已还回连接池（事务已提交）再清
+    return {**v, "summary": f"回滚到第 {body.seq} 版", "draft_rev": row["draft_rev"], "issues": []}
 
 
 @router.post("/api/admin/projects/{station_id}/twin/withdraw", tags=[T.TWIN_ADMIN], response_model=WithdrawOut, summary="撤回孪生图发布",
@@ -650,5 +663,5 @@ def twin_withdraw(station_id: Sid, body: WithdrawBody, request: Request):
             c.execute("UPDATE twin_layout SET published_id = NULL WHERE station_id = %s", (st["id"],))
             audit(c, request, "twin_layout.withdraw", "station", st["id"], {"version_id": row["published_id"], "seq": seq}, station_id=st["id"])
             src = _evaluate(c, st, None, False)["meta"]["source"]
-        _drop_cache(st["id"])
-        return {"ok": True, "source": src}
+    _drop_cache(st["id"])   # 连接已还回连接池（事务已提交）再清
+    return {"ok": True, "source": src}
