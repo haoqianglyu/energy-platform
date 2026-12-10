@@ -31,7 +31,7 @@ def _read(tpl, img):
 
 
 @contextlib.contextmanager
-def serve_sim():
+def serve_sim(wait_s: float = 60):
     """在随机端口起演示站模拟器（Modbus TCP），等它开始监听后返回 (端口, cfg, 原始点表 dict)。"""
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
@@ -54,10 +54,11 @@ def serve_sim():
                 died.append(e)
     th = threading.Thread(target=serve, daemon=True)
     th.start()
+    serve_sim.last_thread = th   # 给 ServeSimTest 看线程有没有退出
     try:
         # 等模拟器真正开始监听再交给用例（main 先同步跑完预热、写好寄存器，再开始监听，所以连得上就有数）。
         # 机器忙（并行跑别的测试 / 构建）时起服务可能要好几秒，用例自己的重试窗口不够，会偶发 connect failed（#134）
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + wait_s
         while True:
             try:
                 socket.create_connection(("127.0.0.1", port), timeout=1).close()
@@ -66,7 +67,7 @@ def serve_sim():
                 if died or not th.is_alive():
                     raise AssertionError(f"演示站模拟器没起来（端口 {port}）：{died[0] if died else '线程已退出'!r}") from e
                 if time.monotonic() > deadline:
-                    raise AssertionError(f"演示站模拟器 60 秒内没开始监听（端口 {port}）") from e
+                    raise AssertionError(f"演示站模拟器 {wait_s:g} 秒内没开始监听（端口 {port}）") from e
                 time.sleep(0.1)
         yield port, cfg, tpls
     finally:
@@ -203,6 +204,59 @@ class SimDemoTest(unittest.TestCase):
                 self.assertEqual(sim_demo.fault_cli(["bogus"]), 2)
             finally:
                 del os.environ["SIM_FAULTS_PATH"]
+
+
+class ServeSimTest(unittest.TestCase):
+    """serve_sim 本身（#134）：慢启动时等到监听才交出端口；起不来 / 超时立刻报清楚的错，并还原 monkeypatch、停掉服务线程。"""
+
+    def setUp(self):
+        self.real_main, self.real_load = sim_demo.main, sim_demo.load
+
+    def tearDown(self):
+        sim_demo.main = self.real_main
+        sim_demo.load = self.real_load
+
+    def test_slow_start_waits_for_listener(self):
+        """启动比用例原有重试窗口（约 9 秒）慢的情形用「先睡再起」模拟：进入上下文时端口一定已经能连。"""
+        real = self.real_main
+
+        async def slow(p):
+            await asyncio.sleep(1.5)
+            await real(p)
+        sim_demo.main = slow
+        t0 = time.monotonic()
+        with serve_sim() as (port, cfg, tpls):
+            self.assertGreaterEqual(time.monotonic() - t0, 1.4)          # 确实等了
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()   # 交出时已在监听
+            self.assertEqual(cfg["simulator"]["listen_port"], port)
+        self.assertIs(sim_demo.load, self.real_load)
+
+    def test_start_error_reported_and_cleaned(self):
+        for exc in (ValueError("坏配置"), RuntimeError("起不来")):
+            async def boom(_p, exc=exc):
+                raise exc
+            sim_demo.main = boom
+            with self.assertRaises(AssertionError) as cm:
+                with serve_sim():
+                    self.fail("不该进入")
+            self.assertIn(repr(exc), str(cm.exception))
+            self.assertIs(sim_demo.load, self.real_load)
+            serve_sim.last_thread.join(2)
+            self.assertFalse(serve_sim.last_thread.is_alive())
+
+    def test_timeout_reported_and_cleaned(self):
+        async def never(_p):
+            await asyncio.sleep(3600)
+        sim_demo.main = never
+        t0 = time.monotonic()
+        with self.assertRaises(AssertionError) as cm:
+            with serve_sim(wait_s=0.5):
+                self.fail("不该进入")
+        self.assertLess(time.monotonic() - t0, 3)
+        self.assertIn("0.5 秒内没开始监听", str(cm.exception))
+        self.assertIs(sim_demo.load, self.real_load)
+        serve_sim.last_thread.join(2)
+        self.assertFalse(serve_sim.last_thread.is_alive())
 
 
 class SimDemoTcpTest(unittest.TestCase):
