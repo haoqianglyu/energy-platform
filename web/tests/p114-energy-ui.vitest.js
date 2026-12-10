@@ -400,6 +400,9 @@ describe('对话框里的用电配置字段', () => {
     dd.res({}); await settle()
     expect(api.updateEnergyMeter).not.toHaveBeenCalled(); expect(shown('override-dialog')).toBe(false)
     expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining('用电配置没有保存（保存中切走了）'))
+    // 切网关后「保存中」要复位：新网关下的「配置」按钮能点、能打开（评审 r3）
+    expect($('edit-device').disabled).toBe(false)
+    $('edit-device').click(); await settle(); expect(shown('override-dialog')).toBe(true)
   })
   test('设备「配置」：未配置的电表只改设备字段 → 不写用电配置；改了用电字段 → 写（带 is_total 确认）', async () => {
     cfgApi(); api.energyMeters = vi.fn(async () => ({ station_id: 9, items: [M(101, 'meter-a')] }))

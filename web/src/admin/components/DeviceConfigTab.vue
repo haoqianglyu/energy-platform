@@ -74,7 +74,7 @@ const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadG
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
-  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++; eBusy.value = false
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
