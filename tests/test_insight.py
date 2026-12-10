@@ -364,7 +364,7 @@ class AlarmCountLabelTest(unittest.TestCase):
                         "active_by_severity": dict(sev), "pending_by_severity": dict(sev)},
              "total": 0, "returned": 0, "items": []}
         facts = {f.path: f for f in facts_for(Call(tool="get_alarms", args={}, label="告警", ok=True, result=r), 1)}
-        self.assertEqual(facts["counts.pending"].label, "待处理告警（进行中 + 未确认事件）")
+        self.assertEqual((facts["counts.pending"].label, facts["counts.pending"].unit), ("待处理告警（进行中 + 未确认事件）", "条"))
         for grp, name in (("active_by_severity", "进行中告警"), ("pending_by_severity", "待处理告警")):
             for k, cn in (("critical", "严重"), ("warning", "警告"), ("info", "提示")):
                 f = facts[f"counts.{grp}.{k}"]
