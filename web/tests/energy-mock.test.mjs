@@ -9,7 +9,9 @@ const spec = JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', impo
 const props = (name) => Object.keys(spec.components.schemas[name].properties).sort()
 const keys = (o) => Object.keys(o).sort()
 const plat = fixtureMe('platform_admin'); plat.caps.devices = { access: 'rw', scope: 'platform' }
-const agent = { ...fixtureMe('platform_admin'), caps: { devices: { access: 'rw', scope: 'agent' } } }
+const agent = { ...fixtureMe('agent_admin'), caps: { devices: { access: 'rw', scope: 'agent' } } }
+// 平台侧但不是平台管理员（后端字典写看角色 require_platform_admin，不看 scope）
+const platOther = { ...fixtureMe('platform_admin'), role: 'platform_viewer', caps: { devices: { access: 'rw', scope: 'platform' } } }
 const ctx = { visible: () => [21] }
 const call = (p, who = plat, m = 'GET', body) => energyApi(m, p, who, ctx, body)
 
@@ -39,6 +41,7 @@ test('权限：客户侧 403；看不到的项目 404；字典只给平台管理
   assert.equal(call('/admin/energy-categories', plat, 'POST').status, 405)
   assert.equal(call('/admin/energy-categories/hvac', agent, 'PATCH', { name: 'x' }).status, 403)
   assert.equal(call('/admin/energy-subitems/1', agent, 'PATCH', { name: 'x' }).status, 403)
+  assert.equal(call('/admin/energy-categories/hvac', platOther, 'PATCH', { name: 'x' }).status, 403)
   assert.equal(call('/admin/projects/21/config-devices'), null)
 })
 

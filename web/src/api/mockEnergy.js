@@ -76,7 +76,7 @@ function applyMeter(sid, p, did, b) {
   }
   if (n.is_total && !m.is_total) {
     const o = p.meters.find((x) => x.is_total && x.status === 'active' && x.device_id !== did)
-    if (o) return err(409, `本项目已有在用的总表 ${o.code}；多路进线（多块总表相加）由后续的用能分析支持`, 'meter_conflict')
+    if (o) return err(409, `本项目已有在用的总表 ${o.code}；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 ${o.code} 取消总表`, 'meter_conflict')
   }
   // 同后端：配置行在「给了总表 / 大类 / 细分 / max_kw」时才建（configured = true）；只改区域、计量对象不算配置
   const em = ['is_total', 'category_code', 'subitem_id', 'max_kw'].some((k) => k in b)
@@ -94,7 +94,7 @@ export function energyApi(method, p, me, ctx, body = {}) {
   if (method !== 'GET' && !writes(me)) return err(403, 'no write access to devices', 'forbidden')
   if (/^\/admin\/(energy-categories\/|energy-subitems\/)/.test(p)) {   // 字典：只给平台管理员改
     if (method === 'GET') return err(405, 'Method Not Allowed')
-    if (!plat) return err(403, '用电大类字典和平台预置细分只有平台管理员能改', 'forbidden')
+    if (me.role !== 'platform_admin') return err(403, '用电大类字典和平台预置细分只有平台管理员能改', 'forbidden')
     let m = p.match(/^\/admin\/energy-categories\/([a-z0-9_]+)(\/subitems)?$/)
     if (m) {
       const c = CATS.find((x) => x.code === m[1])

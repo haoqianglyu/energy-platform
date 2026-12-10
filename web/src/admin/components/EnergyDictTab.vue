@@ -22,9 +22,13 @@ const rw = computed(() => canEditEnergyDict(me.value))
 async function load() { err.value = ''; try { cats.value = (await api.energyCategories()).items } catch (e) { err.value = energyErr(e); cats.value ||= [] } }
 load()
 const put = (c) => { cats.value = cats.value.map((x) => (x.code === c.code ? c : x)) }
-async function toggle(c) {
-  const status = c.status === 'active' ? 'disabled' : 'active'
-  try { put(await api.updateEnergyCategory(c.code, { status })); toast.success(`大类「${c.name}」已${status === 'active' ? '启用' : '停用'}`) } catch (e) { toast.error(energyErr(e)) }
+// 停用影响全平台：先确认；启用直接做。tg.busy 期间按钮都灰，防连点（评审 r1 建议 6）
+const tg = reactive({ c: null, busy: false, err: '' })
+const toggle = (c) => { if (tg.busy) return; if (c.status === 'active') Object.assign(tg, { c, err: '' }); else setStatus(c, 'active') }
+async function setStatus(c, status) {
+  tg.busy = true; tg.err = ''
+  try { put(await api.updateEnergyCategory(c.code, { status })); tg.c = null; toast.success(`大类「${c.name}」已${status === 'active' ? '启用' : '停用'}`) }
+  catch (e) { if (tg.c) tg.err = energyErr(e); else toast.error(energyErr(e)) } finally { tg.busy = false }
 }
 // 编辑大类：名称、std_code、排序；预置细分在同一个对话框里逐条改名 / 改编码、新增
 const d = reactive({ c: null, f: {}, subs: [], add: { name: '', std_code: '' }, busy: false, err: '' })
@@ -55,7 +59,7 @@ const IN = 'h-9 max-md:h-10 max-md:text-base'
               <span v-else class="flex flex-wrap gap-1"><Badge v-for="s in c.subitems" :key="s.id" variant="secondary" class="font-normal">{{ s.name }}</Badge></span></TableCell>
             <TableCell><span class="ac-badge" :data-ac="ON_TONE[c.status]">{{ c.status === 'active' ? '启用' : '停用' }}</span></TableCell>
             <TableCell v-if="rw" class="whitespace-nowrap"><Button size="sm" variant="ghost" :data-testid="`ecat-edit-${c.code}`" @click="open(c)"><Pencil />编辑</Button>
-              <Button size="sm" variant="ghost" :data-testid="`ecat-toggle-${c.code}`" @click="toggle(c)">{{ c.status === 'active' ? '停用' : '启用' }}</Button></TableCell>
+              <Button size="sm" variant="ghost" :disabled="tg.busy" :data-testid="`ecat-toggle-${c.code}`" @click="toggle(c)">{{ c.status === 'active' ? '停用' : '启用' }}</Button></TableCell>
           </TableRow>
         </TableBody>
       </Table>
@@ -66,7 +70,7 @@ const IN = 'h-9 max-md:h-10 max-md:text-base'
         <div class="flex items-center justify-between gap-2"><span class="font-medium">{{ c.name }} <span class="font-mono text-xs text-muted-foreground">{{ c.code }}</span></span>
           <span class="ac-badge" :data-ac="ON_TONE[c.status]">{{ c.status === 'active' ? '启用' : '停用' }}</span></div>
         <p class="text-xs text-muted-foreground">分项编码 {{ c.std_code || '—' }} · 排序 {{ c.sort }} · 预置细分 {{ c.subitems.map((s) => s.name).join('、') || '项目自己填' }}</p>
-        <div v-if="rw" class="flex gap-2"><Button variant="outline" class="h-10 flex-1" :data-testid="`ecat-card-edit-${c.code}`" @click="open(c)"><Pencil />编辑</Button><Button variant="outline" class="h-10 flex-1" @click="toggle(c)">{{ c.status === 'active' ? '停用' : '启用' }}</Button></div>
+        <div v-if="rw" class="flex gap-2"><Button variant="outline" class="h-10 flex-1" :data-testid="`ecat-card-edit-${c.code}`" @click="open(c)"><Pencil />编辑</Button><Button variant="outline" class="h-10 flex-1" :disabled="tg.busy" :data-testid="`ecat-card-toggle-${c.code}`" @click="toggle(c)">{{ c.status === 'active' ? '停用' : '启用' }}</Button></div>
       </div>
     </div>
     <p class="flex items-center gap-1.5 text-xs text-muted-foreground"><Eye v-if="!rw" class="size-3" />{{ rw
@@ -92,6 +96,16 @@ const IN = 'h-9 max-md:h-10 max-md:text-base'
         </section>
         <p v-if="d.err" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="ecat-error">{{ d.err }}</p>
         <DialogFooter><Button variant="ghost" class="max-md:h-10" @click="d.c = null">关闭</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="!!tg.c" :modal="false" @update:open="(o) => !o && !tg.busy && (tg.c = null)">
+      <DialogContent :class="['sm:max-w-md', DIALOG_TOUCH]" data-testid="ecat-off-dialog">
+        <DialogHeader><DialogTitle>停用大类「{{ tg.c?.name }}」？</DialogTitle>
+          <DialogDescription>全平台生效：已配置这个大类的电表保留原大类、标「已停用」，所有项目新配置都选不到它，代理商的字典里也看不到。可以再启用。</DialogDescription></DialogHeader>
+        <p v-if="tg.err" class="text-sm text-destructive [overflow-wrap:anywhere]" role="alert" data-testid="ecat-off-error">{{ tg.err }}</p>
+        <DialogFooter><Button variant="ghost" class="max-md:h-10" :disabled="tg.busy" @click="tg.c = null">取消</Button>
+          <Button variant="destructive" class="max-md:h-10" :disabled="tg.busy" data-testid="ecat-off-ok" @click="setStatus(tg.c, 'disabled')">停用</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>

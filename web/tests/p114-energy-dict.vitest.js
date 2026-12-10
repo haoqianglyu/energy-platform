@@ -30,8 +30,8 @@ const CATS = () => [
   { code: 'office', name: '办公', std_code: null, sort: 50, status: 'disabled', subitems: [] }]
 const mounted = []
 const mnt = async (C, props) => { const w = mount(C, { props, attachTo: document.body }); mounted.push(w); await settle(); return w }
-async function route(path, comp) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component: comp }, { path: '/:p(.*)*', component: { render: () => null } }] })
+async function route(path, comp, at = path) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: at, component: comp }, { path: '/:p(.*)*', component: { render: () => null } }] })
   router.push(path); await router.isReady()
   const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w
 }
@@ -54,6 +54,17 @@ describe('字典页（型号库「用电大类」）', () => {
     await type('ecat-new-sub', '冷却塔'); $('ecat-add-sub').click(); await settle()
     expect(api.createPresetSubitem).toHaveBeenCalledWith('hvac', { name: '冷却塔', std_code: null })
   })
+  test('停用大类先确认，确认中不能连点（评审 r1 建议 6）', async () => {
+    let done; api.updateEnergyCategory = vi.fn((code, b) => new Promise((r) => { done = () => r({ ...CATS()[0], ...b }) }))
+    await mnt(EnergyDictTab)
+    $('ecat-toggle-hvac').click(); await settle()
+    expect(api.updateEnergyCategory).not.toHaveBeenCalled(); expect($('ecat-off-dialog').textContent).toContain('全平台生效')
+    $('ecat-off-ok').click(); await settle()
+    expect(api.updateEnergyCategory).toHaveBeenCalledWith('hvac', { status: 'disabled' })
+    expect($('ecat-off-ok').disabled).toBe(true); expect($('ecat-toggle-office').disabled).toBe(true)
+    done(); await settle()
+    expect($('ecat-row-hvac').textContent).toContain('停用'); expect(api.updateEnergyCategory).toHaveBeenCalledTimes(1)
+  })
   test('代理商：只读，没有编辑按钮', async () => {
     as('agent_admin')
     await mnt(EnergyDictTab)
@@ -65,5 +76,13 @@ describe('字典页（型号库「用电大类」）', () => {
     Object.assign(api, { modelBrands: async () => [], modelCategories: async () => [], stationTypes: async () => [] })
     await route('/models', Models)
     expect(!!$('tab-energy-dict')).toBe(shown)
+  })
+  test('型号库页签随 me 更新：进页后开关打开，「用电大类」页签出现、地址里要的页签切过去（评审 r1 建议 8）', async () => {
+    as('platform_admin', { flag: false }); me.value.caps.models = { access: 'rw', scope: 'platform' }
+    Object.assign(api, { modelBrands: async () => [], modelCategories: async () => [], stationTypes: async () => [] })
+    await route('/models?tab=energy', Models, '/models')
+    expect($('tab-energy-dict')).toBeNull()
+    me.value = { ...me.value, features: { energy_config: true } }; await settle()
+    expect($('tab-energy-dict')).not.toBeNull(); expect($('energy-dict')).not.toBeNull()
   })
 })

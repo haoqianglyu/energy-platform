@@ -31,7 +31,9 @@ const devOf = computed(() => new Map(refs.devices.map((d) => [d.id, d])))
 const yaml = (m) => devOf.value.get(m.device_id)?.managed_by === 'yaml'
 const areaPath = computed(() => new Map(areaTree(refs.areas).map((a) => [a.id, a.path])))
 const measText = (m) => { if (m.measures_device_id == null) return '—'; const d = devOf.value.get(m.measures_device_id); return d ? `${d.code} · ${d.name}` : `设备 #${m.measures_device_id}` }
-const put = (rows) => { const by = new Map(rows.map((r) => [r.device_id, r])); meters.value = meters.value.map((m) => by.get(m.device_id) || m) }
+const put = (rows) => { const by = new Map(rows.map((r) => [r.device_id, r])); if (meters.value) meters.value = meters.value.map((m) => by.get(m.device_id) || m) }
+// 写回之前核对还是不是发起时的项目：切到别的项目后，上一个项目晚到的结果丢掉（评审 r1 建议 4）
+const gone = (sid) => sid !== props.project.id
 
 // ---- 多选 ----
 const allPicked = computed(() => !!meters.value?.length && pick.value.length === meters.value.length)
@@ -45,7 +47,8 @@ async function saveEdit() {
   const m = edit.value, b = meterBody(form.value, m)
   if (!Object.keys(b).length) { edit.value = null; return }
   eBusy.value = true; eErr.value = ''
-  try { put([await api.updateEnergyMeter(props.project.id, m.device_id, b)]); edit.value = null; toast.success(`${m.code} 的用电配置已保存，立即生效`) }
+  const sid = props.project.id
+  try { const x = await api.updateEnergyMeter(sid, m.device_id, b); if (gone(sid)) return; put([x]); edit.value = null; toast.success(`${m.code} 的用电配置已保存，立即生效`) }
   catch (e) { eErr.value = energyErr(e) } finally { eBusy.value = false }
 }
 // ---- 批量 ----
@@ -59,7 +62,8 @@ async function saveBatch() {
   const body = batchBody(picked.value, bPatch.value)
   try {
     if (!body.items.length) { batch.value = false; return }
-    const r = await api.batchEnergyMeters(props.project.id, body)
+    const sid = props.project.id, r = await api.batchEnergyMeters(sid, body)
+    if (gone(sid)) return
     meters.value = r.items; batch.value = false; pick.value = []; toast.success(`已设置 ${body.items.length} 块电表`)
   } catch (e) { bErr.value = energyErr(e, { batch: true }) } finally { bBusy.value = false }
 }
@@ -73,7 +77,8 @@ async function saveArea() {
   ad.busy = true; ad.err = ''
   const b = { name: ad.name.trim(), kind: ad.kind, parent_id: ad.parent === '' ? null : +ad.parent }
   try {
-    if (ad.id) { const x = await api.updateEnergyArea(props.project.id, ad.id, b); refs.areas = refs.areas.map((a) => (a.id === x.id ? x : a)) } else await refs.addArea(b)
+    const sid = props.project.id
+    if (ad.id) { const x = await api.updateEnergyArea(sid, ad.id, b); if (gone(sid)) return; refs.areas = refs.areas.map((a) => (a.id === x.id ? x : a)) } else { await refs.addArea(b); if (gone(sid)) return }
     ad.open = false; toast.success(`区域「${b.name}」已保存`)
   } catch (e) { ad.err = energyErr(e) } finally { ad.busy = false }
 }
@@ -81,9 +86,12 @@ const del = reactive({ area: null, busy: false, err: '' })
 async function doDel() {
   del.busy = true; del.err = ''
   const a = del.area
-  try { await api.deleteEnergyArea(props.project.id, a.id); refs.areas = refs.areas.filter((x) => x.id !== a.id); del.area = null; toast.success(`已删除区域「${a.name}」`) }
+  const sid = props.project.id
+  try { await api.deleteEnergyArea(sid, a.id); if (gone(sid)) return; refs.areas = refs.areas.filter((x) => x.id !== a.id); del.area = null; toast.success(`已删除区域「${a.name}」`) }
   catch (e) { del.err = e?.code === 'in_use' ? `${e.detail}。删不掉：先把下级区域或设备移到别处再删。` : energyErr(e) } finally { del.busy = false }
 }
+// 换项目：上一个项目的对话框一起关掉
+watch(() => props.project.id, () => { edit.value = null; batch.value = false; ad.open = false; del.area = null; eBusy.value = bBusy.value = ad.busy = del.busy = false })
 const SEL = 'h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm max-md:h-10 max-md:text-base dark:bg-input/30'
 </script>
 

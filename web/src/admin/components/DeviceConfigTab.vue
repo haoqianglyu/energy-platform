@@ -144,14 +144,14 @@ const eRefs = useEnergyRefs(), eMeter = ref(null), eForm = ref(null), eNote = re
 async function loadEnergy(d, my) {
   eMeter.value = null; eForm.value = null; eNote.value = ''
   if (!canSeeEnergy(me.value) || d.kind !== 'meter') return
-  eRefs.load(props.project.id)
+  if (eRefs.sid !== props.project.id || !eRefs.cats) eRefs.load(props.project.id)   // 同一项目读过就不再整页拉设备和字典（评审 r1 建议 7）
   try { const r = await api.energyMeters(props.project.id); if (my !== eSeq) return
     const m = r.items.find((x) => x.device_id === d.id); if (m) { eMeter.value = m; eForm.value = formOf(m) } else eNote.value = '用电分类里没有这块表，这次只保存设备配置。'
   } catch (e) { if (my === eSeq) eNote.value = `用电配置没读到（${energyErr(e)}），这次只保存设备配置。` }
 }
 async function openEdit(d) {
   const my = ++eSeq
-  devSaved.value = false; loadEnergy(d, my)
+  devSaved.value = false; eBusy.value = false; loadEnergy(d, my)
   eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
   form.value = { conn: { ...(d.conn || {}) }, ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
   edit.value = d
@@ -166,18 +166,21 @@ async function openEdit(d) {
     eLoading.value = false
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
+// 保存中不能关对话框；切网关时（eSeq 变了）晚到的结果丢弃，不落到下一台设备上（评审 r1 必须修 2）
 async function saveEdit() {
   if (eLoading.value || eConnBad.value || (eForm.value && kwError(eForm.value.max_kw))) return
   eBusy.value = true; eErr.value = ''
+  const my = eSeq, stale = () => my !== eSeq
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
   try {
-    if (!devSaved.value) { await api.updateConfigDevice(d.id, body); devSaved.value = true; refresh() }
-  } catch (e) { eErr.value = errText(e); eBusy.value = false; return }
+    if (!devSaved.value) { await api.updateConfigDevice(d.id, body); if (stale()) return; devSaved.value = true; refresh() }
+  } catch (e) { if (!stale()) { eErr.value = errText(e); eBusy.value = false } return }
   // 用电字段和打开时一样就不写：未配置的表只改了设备字段时保持未配置（不顺带建成「分表、未归类」）；改了才写（未配置的表连 is_total 一起带上）
   const touched = eForm.value && eMeter.value && Object.keys(meterBody(eForm.value, { ...eMeter.value, configured: true })).length
   const eb = touched ? meterBody(eForm.value, eMeter.value) : {}
-  try { if (Object.keys(eb).length) eMeter.value = await api.updateEnergyMeter(props.project.id, d.id, eb) }
-  catch (e) { eErr.value = `设备配置已保存到草稿；用电配置没有保存：${energyErr(e)}。改好后再点保存，只重试用电配置。`; eBusy.value = false; return }
+  try { if (Object.keys(eb).length) { const x = await api.updateEnergyMeter(props.project.id, d.id, eb); if (stale()) return; eMeter.value = x } }
+  catch (e) { if (!stale()) { eErr.value = `设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」。`; eBusy.value = false } return }
+  if (stale()) return
   edit.value = null; eBusy.value = false
   toast.success(`${devText(d)} 已改，记得提交版本${Object.keys(eb).length ? '（用电配置已立即生效）' : ''}`)
 }
@@ -340,9 +343,11 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
     <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 
-    <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && (edit = null)">
+    <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && !eBusy && (edit = null)">
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
         <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
+        <!-- 设备部分已保存（只差用电配置）时整块置灰：再点保存只重试用电配置，这里的改动不会被保存（评审 r1 必须修 1） -->
+        <fieldset :disabled="devSaved" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="edit-device-fields">
         <div class="grid gap-3 sm:grid-cols-3">
           <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
             :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
@@ -370,12 +375,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             </TableBody>
           </Table>
         </div>
+        </fieldset>
         <section v-if="eForm" class="flex flex-col gap-2 border-t pt-3" data-testid="edit-energy">
           <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">立即生效，不用提交版本</span></h4>
           <EnergyFields v-model:form="eForm" :refs="eRefs" :orig="eMeter" :self-id="edit?.id" /></section>
         <p v-else-if="eNote" class="text-xs text-muted-foreground" data-testid="edit-energy-note">{{ eNote }}</p>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad || (!!eForm && !!kwError(eForm.max_kw))" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" :disabled="eBusy" data-testid="override-cancel" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad || (!!eForm && !!kwError(eForm.max_kw))" data-testid="override-save" @click="saveEdit">{{ devSaved ? '只重试用电配置' : '保存到草稿' }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

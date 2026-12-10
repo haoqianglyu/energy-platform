@@ -58,7 +58,7 @@ const missing = computed(() => {
 const eRefs = useEnergyRefs(), eForm = ref(blankForm()), created = ref(null)   // created = 设备已配入、用电配置没存上
 const isMeter = computed(() => canSeeEnergy(me.value) && cats.value.find((c) => c.code === cat.value)?.legacy_kind === 'meter')
 watch(isMeter, (m) => { if (m && eRefs.sid !== props.project.id) eRefs.load(props.project.id) })
-const ready = computed(() => !!created.value || (!missing.value.length && !(isMeter.value && kwError(eForm.value.max_kw))))
+const ready = computed(() => (!!created.value || !missing.value.length) && !(isMeter.value && kwError(eForm.value.max_kw)))
 
 // 名称自动带出：用户没手改过（空，或还是上次自动填的）就跟着型号走
 function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
@@ -83,8 +83,12 @@ async function loadAssets() {
 let tq = 0
 const debounced = (fn) => () => { clearTimeout(tq); tq = setTimeout(fn, 300) }
 
+// 每打开一次一个序号：保存中不让关，万一关了（父组件改 open）晚到的结果也不落到下一次打开的表单上（评审 r1 必须修 2）
+let openSeq = 0
 watch(open, async (o) => {
+  openSeq++
   if (!o) return
+  busy.value = false;
   [cat, brand, model, asset, sn, code, name, err, modelQ, assetQ, autoName].forEach((r) => (r.value = ''))
   idle.value = false; eForm.value = blankForm(); created.value = null; eRefs.sid = null; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
   bus.value = props.buses[0]?.code || ''; conn.value = {}
@@ -97,33 +101,37 @@ watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })
 watch(assetQ, debounced(loadAssets))
 
-async function saveEnergy(d) {
+async function saveEnergy(d, my) {
   const b = isMeter.value ? meterBody(eForm.value, null) : {}
   if (!Object.keys(b).length) { open.value = false; return }
-  try { await api.updateEnergyMeter(props.project.id, d.id, b); open.value = false }
-  catch (e) { created.value = d; err.value = `设备 ${d.code} 已配入草稿；用电配置没有保存：${energyErr(e)}。改好后点「重试用电配置」，或关掉后到「用电分类」页签补配。` }
+  try { await api.updateEnergyMeter(props.project.id, d.id, b); if (my === openSeq) open.value = false }
+  catch (e) { if (my === openSeq) { created.value = d; err.value = `设备 ${d.code} 已配入草稿，设备部分不能再在这里改；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」，或关掉后到「用电分类」页签补配。` } }
 }
 async function save() {
+  const my = openSeq
   busy.value = true; err.value = ''
-  if (created.value) { await saveEnergy(created.value); busy.value = false; return }
+  if (created.value) { await saveEnergy(created.value, my); if (my === openSeq) busy.value = false; return }
   const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}) } }) }
   let d
-  try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { err.value = errText(e); busy.value = false; return }
-  await saveEnergy(d); busy.value = false
+  try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { if (my === openSeq) { err.value = errText(e); busy.value = false } return }
+  if (my !== openSeq) return
+  await saveEnergy(d, my); if (my === openSeq) busy.value = false
 }
 const label = 'mb-1.5 block text-xs text-muted-foreground'
 const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可以再装回去', customer: '客户原有的硬件，移出即报废' }
 </script>
 
 <template>
-  <Dialog v-model:open="open" :modal="false">
+  <Dialog :open="open" :modal="false" @update:open="(o) => !busy && (open = o)">
     <DialogContent :class="['max-h-[92vh] overflow-y-auto sm:max-w-xl', DIALOG_TOUCH]" data-testid="add-device-dialog">
       <DialogHeader>
         <DialogTitle>添加设备</DialogTitle>
         <DialogDescription>选到型号就能配入，平台自动建台账、生成资产编码。配入后进入草稿，提交版本才会生成新配置。</DialogDescription>
       </DialogHeader>
 
+      <!-- 设备已配入、只差用电配置时设备部分整块置灰：再点只重试用电配置（评审 r1 必须修 1） -->
+      <fieldset :disabled="!!created" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="add-device-fields">
       <div class="grid gap-3 sm:grid-cols-2">
         <div><span :class="label">类别</span>
           <Select v-model="cat"><SelectTrigger class="w-full max-md:h-10!" aria-label="类别" data-testid="pick-cat"><SelectValue placeholder="选类别" /></SelectTrigger>
@@ -172,14 +180,15 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
             <span v-if="conn[f.key] != null && conn[f.key] !== '' && cErrs[f.key]" class="mt-1 block text-xs text-destructive">{{ cErrs[f.key] }}</span></div>
         </template>
       </div>
+      </fieldset>
       <section v-if="isMeter" class="flex flex-col gap-2 border-t pt-4" data-testid="add-energy">
         <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">选填，配入后立即生效</span></h4>
         <EnergyFields v-model:form="eForm" :refs="eRefs" /></section>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="add-error">{{ err }}</p>
       <p v-if="!err && missing.length" class="text-xs text-muted-foreground" data-testid="add-missing">还差：{{ missing.join('、') }}</p>
       <DialogFooter>
-        <Button variant="ghost" class="max-md:h-10" @click="open = false">取消</Button>
-        <Button class="max-md:h-10" :disabled="!ready || busy" data-testid="add-save" @click="save">{{ created ? '重试用电配置' : '配入草稿' }}</Button>
+        <Button variant="ghost" class="max-md:h-10" :disabled="busy" data-testid="add-cancel" @click="open = false">取消</Button>
+        <Button class="max-md:h-10" :disabled="!ready || busy" data-testid="add-save" @click="save">{{ created ? '只重试用电配置' : '配入草稿' }}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

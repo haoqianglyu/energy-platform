@@ -31,8 +31,10 @@ import { canSeeEnergy } from '../energy.js'
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
 const energy = computed(() => canSeeEnergy(me.value))
-const TABS = ['models', 'brands', 'categories', 'station_types', ...(energy.value ? ['energy'] : [])]
-const tab = ref(TABS.includes(route.query.tab) ? route.query.tab : 'models')
+// 页签随 me 更新（评审 r1 建议 8，同 ProjectDetail）：开关 / 权限变了，看不见的页签回落型号页，地址里要的页签可见了就切过去
+const TABS = computed(() => ['models', 'brands', 'categories', 'station_types', ...(energy.value ? ['energy'] : [])])
+const tab = ref(TABS.value.includes(route.query.tab) ? route.query.tab : 'models')
+watch(TABS, (t) => { if (!t.includes(tab.value)) tab.value = 'models'; else if (tab.value === 'models' && route.query.tab !== 'models' && t.includes(route.query.tab)) tab.value = route.query.tab })
 
 // 型号页签：服务端页码分页（列表分页规范第 14 项），筛选 / 页码进地址栏；数量来自 facets
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },

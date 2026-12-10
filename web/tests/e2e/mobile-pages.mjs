@@ -116,6 +116,8 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库·用电大类', storage: EN, steps: [{ click: '[data-testid=tab-energy-dict]' }], ready: '[data-testid=energy-dict]', strict: ['[data-testid=energy-dict-cards]'] },
   { app: 'admin', path: '/models', name: '管理 型号库·用电大类·编辑', storage: EN, ready: '[data-testid=ecat-name]', strict: ['[data-testid=ecat-dialog]'],
     steps: [{ click: '[data-testid=tab-energy-dict]' }, { click: '[data-testid=ecat-card-edit-hvac], [data-testid=ecat-edit-hvac]' }] },
+  { app: 'admin', path: '/models', name: '管理 型号库·用电大类·停用确认', storage: EN, ready: '[data-testid=ecat-off-ok]', strict: ['[data-testid=ecat-off-dialog]'],
+    steps: [{ click: '[data-testid=tab-energy-dict]' }, { click: '[data-testid=ecat-card-toggle-hvac], [data-testid=ecat-toggle-hvac]' }] },
   // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },

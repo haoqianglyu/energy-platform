@@ -19,7 +19,7 @@ import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import EnergyTab from '../src/admin/components/EnergyTab.vue'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
-import { canSeeEnergy, canEditEnergy, canEditEnergyDict, meterBody, batchBody, areaTree, subOptions } from '../src/admin/energy.js'
+import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions } from '../src/admin/energy.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -65,6 +65,7 @@ function energyApi() {
   })
 }
 const mounted = []
+const defer = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b }); return { p, res, rej } }
 const mnt = async (C, props) => { const w = mount(C, { props, attachTo: document.body }); mounted.push(w); await settle(); return w }
 async function route(path, comp, pattern = path.split('?')[0]) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: pattern, component: comp }, { path: '/:p(.*)*', component: { render: () => null } }] })
@@ -178,10 +179,11 @@ describe('用电分类页签', () => {
     expect($('ef-new-err').textContent).toContain('已有细分「主机」')
   })
   test('409 第二块总表：按 detail 提示并说怎么换；对话框留着', async () => {
-    api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '本项目已有在用的总表 meter-y；多路进线（多块总表相加）由后续的用能分析支持', 'meter_conflict') })
+    api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '本项目已有在用的总表 meter-y；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 meter-y 取消总表', 'meter_conflict') })
     await mnt(EnergyTab, { project: P9 })
     await editRow('meter-new'); await check($('ef-total')); $('energy-save').click(); await settle()
-    expect($('energy-edit-error').textContent).toContain('已有在用的总表 meter-y'); expect($('energy-edit-error').textContent).toContain('先把原来那块的「总表」取消')
+    expect($('energy-edit-error').textContent).toBe('本项目已有在用的总表 meter-y；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 meter-y 取消总表')   // 后端原话已说怎么换，不再追加
+    expect(energyErr(new ApiError(409, '本项目已有在用的总表 meter-y', 'meter_conflict'))).toContain('先把原来那块的「总表」取消')
     api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '设备 #50 已有在用的电表 meter-a（同一台设备两块在用电表会重复计电量）', 'meter_conflict') })
     $('energy-save').click(); await settle()
     expect($('energy-edit-error').textContent).toBe('设备 #50 已有在用的电表 meter-a（同一台设备两块在用电表会重复计电量）')
@@ -203,6 +205,17 @@ describe('用电分类页签', () => {
     await check($('pick-all')); $('energy-batch').click(); await settle()
     await choose('ef-area', 2); $('energy-batch-save').click(); await settle()
     expect(api.batchEnergyMeters.mock.calls[0][1].items).toEqual([101, 102, 103, 104].map((device_id) => ({ device_id, area_id: 2 })))
+  })
+  test('切项目：上一个项目晚到的批量结果丢掉，对话框关掉（评审 r1 建议 4）', async () => {
+    const dd = defer(); api.batchEnergyMeters = vi.fn(() => dd.p)
+    const w = await mnt(EnergyTab, { project: P9 })
+    await check(row('meter-new').querySelector('[data-testid=row-pick]')); $('energy-batch').click(); await settle()
+    await choose('ef-cat', 'power'); $('energy-batch-save').click(); await settle()
+    api.energyMeters = vi.fn(async () => ({ station_id: 10, items: [M(301, 'meter-b10')] }))
+    await w.setProps({ project: { ...P9, id: 10 } }); await settle()
+    expect(shown('energy-batch-dialog')).toBe(false)
+    dd.res({ station_id: 9, items: METERS() }); await settle()
+    expect(row('meter-b10')).not.toBeNull(); expect(row('meter-a')).toBeNull()
   })
   test('批量失败：显示哪块表、整批没生效；表格不变', async () => {
     api.batchEnergyMeters = vi.fn(async () => { throw new ApiError(422, '电表 meter-new：细分 #5 不存在或不属于本项目；整批没有生效', 'energy_invalid') })
@@ -275,13 +288,28 @@ describe('对话框里的用电配置字段', () => {
     $('add-save').click(); await settle()
     expect(api.assignDevice).toHaveBeenCalledTimes(1); expect(w.emitted('saved')[0][0]).toMatchObject({ id: 120 })
     expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 120, { is_total: true, area_id: 2 })
-    expect($('add-error').textContent).toContain('设备 meter-c9 已配入草稿；用电配置没有保存：区域 #9 不存在')
-    expect($('add-save').textContent).toBe('重试用电配置')
+    expect($('add-error').textContent).toContain('设备 meter-c9 已配入草稿，设备部分不能再在这里改；用电配置没有保存：区域 #9 不存在')
+    expect($('add-save').textContent).toBe('只重试用电配置')
     expect(w.emitted('update:open')).toBeUndefined()   // 对话框留着
+    // 评审 r1 必须修 1：设备部分（位号、类别…）置灰；重试时 max_kw 不合法也不让点
+    expect($('add-device-fields').disabled).toBe(true); expect($('add-device-fields').contains($('dev-code'))).toBe(true)
+    expect($('add-error').textContent).toContain('设备部分不能再在这里改')
+    await type('ef-kw', '-1'); expect($('add-save').disabled).toBe(true); await type('ef-kw', '')
     api.updateEnergyMeter = vi.fn(async () => ({}))
     $('add-save').click(); await settle()
     expect(api.assignDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).toHaveBeenCalledTimes(1)
     expect(w.emitted('update:open').at(-1)).toEqual([false])
+  })
+  test('添加电表保存中不能关；关掉重开后，上一次晚到的失败不落到新表单上（评审 r1 必须修 2）', async () => {
+    const dd = defer(); api.updateEnergyMeter = vi.fn(() => dd.p)
+    const w = await addDlg(); await pick(w, 'power_meter'); await type('dev-code', 'meter-c9'); await check($('ef-total'))
+    $('add-save').click(); await settle()
+    expect($('add-cancel').disabled).toBe(true)
+    document.body.querySelector('[data-testid=add-device-dialog] [data-slot=dialog-close]').click(); await settle()
+    expect(w.emitted('update:open')).toBeUndefined()
+    await w.setProps({ open: false }); await settle(); await w.setProps({ open: true }); await settle()   // 父组件硬关再开
+    dd.rej(new ApiError(422, '区域 #9 不存在', 'energy_invalid')); await settle()
+    expect($('add-error')).toBeNull(); expect($('add-save').textContent).toBe('配入草稿')
   })
   test('添加电表不填用电配置：只配入，不调用电配置接口', async () => {
     const w = await addDlg(); await pick(w, 'power_meter'); await type('dev-code', 'meter-c9')
@@ -309,11 +337,27 @@ describe('对话框里的用电配置字段', () => {
     expect($('edit-energy')).not.toBeNull(); expect($('ef-cat').value).toBe('hvac')
     await type('ef-kw', '250'); $('override-save').click(); await settle()
     expect(api.updateConfigDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { max_kw: 250 })
-    expect($('override-error').textContent).toContain('设备配置已保存到草稿；用电配置没有保存：设备 #50 已有在用的电表 meter-z')
+    expect($('override-error').textContent).toContain('设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：设备 #50 已有在用的电表 meter-z')
+    // 评审 r1 必须修 1：设备部分整块置灰（改不了，就不会被静默吞掉），按钮写明只重试用电配置
+    expect($('edit-device-fields').disabled).toBe(true); expect($('edit-device-fields').contains($('edit-conn-unit_id'))).toBe(true)
+    expect($('override-save').textContent).toBe('只重试用电配置')
     api.updateEnergyMeter = vi.fn(async (sid, did, b) => ({ ...METERS()[0], ...b }))
     $('override-save').click(); await settle()
     expect(api.updateConfigDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).toHaveBeenCalledTimes(1)
     expect(shown('override-dialog')).toBe(false)
+  })
+  test('设备「配置」保存中不能关（评审 r1 必须修 2）；同一项目第二次打开不再整页拉设备和字典（建议 7）', async () => {
+    cfgApi(); const dd = defer(); api.updateEnergyMeter = vi.fn(() => dd.p)
+    await mntCfg()
+    $('edit-device').click(); await settle()
+    await type('ef-kw', '250'); $('override-save').click(); await settle()
+    expect($('override-cancel').disabled).toBe(true)
+    document.body.querySelector('[data-testid=override-dialog] [data-slot=dialog-close]').click(); await settle()
+    expect(shown('override-dialog')).toBe(true)
+    dd.res({ ...METERS()[0], max_kw: 250 }); await settle()
+    expect(shown('override-dialog')).toBe(false)
+    $('edit-device').click(); await settle()
+    expect(api.energyCategories).toHaveBeenCalledTimes(1); expect(api.energyMeters).toHaveBeenCalledTimes(2)
   })
   test('设备「配置」：未配置的电表只改设备字段 → 不写用电配置；改了用电字段 → 写（带 is_total 确认）', async () => {
     cfgApi(); api.energyMeters = vi.fn(async () => ({ station_id: 9, items: [M(101, 'meter-a')] }))

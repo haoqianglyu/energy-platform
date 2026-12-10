@@ -78,7 +78,7 @@ export function energyErr(e, { batch = false } = {}) {
   if (!e?.status) return '请求没有发出去（网络不通或服务没响应），这次没有生效，请重试。'
   if (e.status === 403) return '没有权限改用电配置。'
   let t = d || (e.status === 404 ? '项目或对象不存在，或已不在你的可见范围' : `保存失败（HTTP ${e.status}）`)
-  if (e.code === 'meter_conflict' && /总表/.test(t)) t += '。要换总表，先把原来那块的「总表」取消'
+  if (e.code === 'meter_conflict' && /总表/.test(t) && !/要换总表/.test(t)) t += '。要换总表，先把原来那块的「总表」取消'   // 后端原话已带这句时不重复
   if (batch && !/整批没有生效/.test(t)) t += '；整批没有生效'
   return t
 }
@@ -102,8 +102,9 @@ export function useEnergyRefs() {
       Object.assign(s, { cats: c.items, subs: sb.items, areas: a.items, devices: d })
     } catch (e) { if (s.sid === sid) { s.err = energyErr(e); s.cats ||= [] } } finally { if (s.sid === sid) s.loading = false }
   }
-  s.addArea = async (b) => { const a = await api.createEnergyArea(s.sid, b); s.areas = [...s.areas, a]; return a }
-  s.addSub = async (b) => { const x = await api.createEnergySubitem(s.sid, b); s.subs = [...s.subs, x]; return x }
+  // 晚到时已换了项目：不并进别的项目的列表
+  s.addArea = async (b) => { const sid = s.sid, a = await api.createEnergyArea(sid, b); if (s.sid === sid) s.areas = [...s.areas, a]; return a }
+  s.addSub = async (b) => { const sid = s.sid, x = await api.createEnergySubitem(sid, b); if (s.sid === sid) s.subs = [...s.subs, x]; return x }
   s.reloadAreas = async () => { s.areas = (await api.energyAreas(s.sid)).items }
   return s
 }
