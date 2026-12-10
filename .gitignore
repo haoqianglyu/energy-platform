@@ -15,3 +15,4 @@ web/tests/e2e/shots-failed/
 docs/platform-plan/组态孪生图-界面设计/*.png
 # 孪生图 3D 效果图（用 组态孪生图-3D效果图/src/shoot.mjs 生成，不进仓库）
 docs/platform-plan/组态孪生图-3D效果图/*.png
+docs/platform-plan/组态孪生图-编辑器设计/*.png
