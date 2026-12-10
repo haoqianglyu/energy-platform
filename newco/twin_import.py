@@ -51,12 +51,16 @@ def run(path: str, station: str, login: str, *, note: str = "", dry_run: bool = 
     if not isinstance(content, dict):
         print("文件不是 JSON 对象", file=out)
         return 2
-    if A.pool.closed:
-        A.pool.open()
-    with A.pool.connection() as c:
-        u = c.execute("SELECT id, login, display_name, tenant_id FROM users WHERE login = %s AND status = 'active'", (login,)).fetchone()
-        s = c.execute("SELECT id FROM station WHERE " + ("id = %s" if station.isdigit() else "code = %s"),
-                      (int(station) if station.isdigit() else station,)).fetchone()
+    try:   # 连库失败（打开连接池、取连接超时 PoolTimeout 都是 psycopg.Error）：退出码 2，不和「校验不通过」混（#140 Codex 必须修 2）
+        if A.pool.closed:
+            A.pool.open()
+        with A.pool.connection() as c:
+            u = c.execute("SELECT id, login, display_name, tenant_id FROM users WHERE login = %s AND status = 'active'", (login,)).fetchone()
+            s = c.execute("SELECT id FROM station WHERE " + ("id = %s" if station.isdigit() else "code = %s"),
+                          (int(station) if station.isdigit() else station,)).fetchone()
+    except psycopg.Error as e:
+        print(f"连不上数据库：{type(e).__name__}: {e}", file=out)
+        return 2
     if u is None or s is None:
         print("账号不存在或已停用" if u is None else f"项目 {station} 不存在", file=out)
         return 2
@@ -70,7 +74,8 @@ def run(path: str, station: str, login: str, *, note: str = "", dry_run: bool = 
             seq = T._version(c, st, vid=row["published_id"])[1] if row["published_id"] else None
         print(f"项目 {st['code']}（{st['name']}，id {st['id']}）；文件格式 {mode}；当前发布：{f'第 {seq} 版' if seq else '没有'}", file=out)
         same = json.dumps(pub, sort_keys=True) == json.dumps(content, sort_keys=True)   # 不用 ==：Python 里 True == 1、1 == 1.0
-        if pub is not None and pub_mode == mode and same:
+        # --dry-run 不走这个短路：照样按当前站点校验（发布后设备移了站，原文件已经不能发布，#140 Codex 必须修 1）
+        if pub is not None and pub_mode == mode and same and not dry_run:
             print(f"无变化：当前发布的第 {seq} 版就是这份内容，不新建版本", file=out)
             return 0
         if row["draft"] is not None and not replace_draft:
@@ -81,7 +86,8 @@ def run(path: str, station: str, login: str, *, note: str = "", dry_run: bool = 
         print(f"校验通过：提醒 {chk['counts']['warn']} 条、提示 {chk['counts']['info']} 条", file=out)
         _show(chk["issues"], out)
         if dry_run:
-            print("--dry-run：只校验，没有写入", file=out)
+            print("--dry-run：只校验，没有写入" + (f"（当前发布的第 {seq} 版就是这份内容，正式导入时不会新建版本）"
+                                               if pub is not None and pub_mode == mode and same else ""), file=out)
             return 0
         saved = T.twin_import(st["id"], T.ImportBody(draft_rev=row["draft_rev"], content=content), req)
         v = T.twin_publish(st["id"], T.PublishBody(draft_rev=saved["draft_rev"], note=(note or f"从文件导入：{Path(path).name}")[:200]), req)
@@ -109,7 +115,11 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="只校验、列问题，不写入")
     ap.add_argument("--replace-draft", action="store_true", help="站上已有未发布草稿时仍导入（替换草稿）")
     a = ap.parse_args(argv)
-    return run(a.file, a.station, a.login, note=a.note, dry_run=a.dry_run, replace_draft=a.replace_draft)
+    try:
+        return run(a.file, a.station, a.login, note=a.note, dry_run=a.dry_run, replace_draft=a.replace_draft)
+    except Exception as e:  # noqa: BLE001  兜底：没接住的异常也是 2（Python 默认的 1 = 本命令的「校验不通过」，#140 Opus 细节 2）
+        print(f"出错，退出：{type(e).__name__}: {e}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

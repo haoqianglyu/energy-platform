@@ -464,6 +464,32 @@ class AdminTwinDbTest(unittest.TestCase):
         with mock.patch.object(self.authz, "READONLY_LOGINS", frozenset({"agent_demo"})):   # 演示账号：写权限降成只读
             self.assertFalse(self.ok(self.req("agent_demo", "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout"))["can_edit"])
 
+    def test_board_warning_only_for_editors_in_fallback_branches(self):
+        """#140 Codex 第 1 轮必须修 3：已发布的版本画不出来的三条退回分支（编译错误、结构错误、设备全不在本站 → 整份退回自动图），
+        看板 layout_warning 都只给 can_edit 的人，其他角色为 null；整份响应不带出错节点 id / 模板 / 类型。"""
+        cases = (("编译错误", {"schema": "newco.twin.site/2", "assets": [{"id": "zzmark-a", "template": "zzmark.tpl"}]}, "处错误"),
+                 ("结构错误", {"version": 1, "devices": [{"id": "zzmark-b", "type": "zzmark_type"}], "links": []}, "结构有误"),
+                 ("设备全不在本站", {"version": 1, "devices": [{"id": "zzmark-c", "type": "compressor", "device": f"{ST_B}-m1"}], "links": []},
+                  "设备都不在本站"))
+        for i, (name, content, hint) in enumerate(cases, 1):
+            with self.subTest(branch=name):
+                with self.su.transaction():   # 直接插版本行：发布接口会拦（模拟模板被删 / 设备移站后旧版本画不出来）
+                    vid = self.su.execute("INSERT INTO twin_layout_version (tenant_id, station_id, seq, mode, content) VALUES (%s, %s, %s, 'full', %s) "
+                                          "RETURNING id", (self.tenant, self.sid[ST_A], i, json.dumps(content))).fetchone()[0]
+                    self.su.execute("INSERT INTO twin_layout (station_id, tenant_id, published_id) VALUES (%s, %s, %s) "
+                                    "ON CONFLICT (station_id) DO UPDATE SET published_id = EXCLUDED.published_id", (self.sid[ST_A], self.tenant, vid))
+                with self.api._cache_lock:
+                    self.api._cache.clear()
+                for login, role in SIX:
+                    r = self.req(login, "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout")
+                    lay = self.ok(r)
+                    self.assertNotIn("zzmark", r.text, role)
+                    self.assertNotIn(ST_B, r.text, role)
+                    if login in WRITERS:
+                        self.assertIn(hint, lay["layout_warning"], role)
+                    else:
+                        self.assertIsNone(lay["layout_warning"], role)
+
     def test_jsonb_bigger_than_text_is_413(self):
         """自审建议 2：紧凑 JSON 文本没超、库里 jsonb 存储超了 512 KB（库 CHECK）→ 413，不是 500。"""
         content = ov(views={"2d": {"notes": [{"at": [1, 1], "text": ""}] * 12000}})

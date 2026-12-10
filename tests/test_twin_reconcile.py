@@ -211,6 +211,15 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual([p for c, p in self.codes(issues) if c == "ref_dangling"], ["signals[2]", "signals[4]"])
         self.assertEqual(doc["signals"], [["c1", "v1"], ["c1", "v1"]])
 
+    def test_dangling_cable_position_is_file_position(self):
+        """#140 Opus 第 1 轮细节 1：第 0 根线缆连着被摘节点（静默删，device_gone 已记）、第 1 根悬空 → 记 cables[1]，不是删后的 [0]。"""
+        raw = copy.deepcopy(V2)
+        raw["views"] = {"3d": {"cables": [{"id": "k0", "from": "c2", "to": "c1"}, {"id": "k1", "from": "c1", "to": "zz-nope"},
+                                          {"id": "k2", "from": "c1", "to": "v1"}]}}
+        doc, issues = twin.reconcile(raw, OWN[:1], PST)
+        self.assertEqual([p for c, p in self.codes(issues) if c == "ref_dangling"], ["views.3d.cables[1]"])
+        self.assertEqual([c["id"] for c in doc["views"]["3d"]["cables"]], ["k2"])
+
     def test_v1_dangling_signals_removed(self):
         raw = copy.deepcopy(V1)
         raw["links"] = raw["links"][:3]

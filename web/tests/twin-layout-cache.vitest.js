@@ -35,3 +35,20 @@ test('写进本地缓存的布局不带 can_edit / layout_warning；接口返回
   w.unmount()
   vi.unstubAllGlobals()
 })
+
+test('升级前留下的本地缓存（带 layout_warning / can_edit）：读出来时也去掉，只读账号请求没回来、或请求失败时都不显示（#140 Codex 第 1 轮必须修 3）', async () => {
+  const store = new Map([['twin-layout:7', JSON.stringify(lay({ can_edit: true, layout_warning: '手写布局有 1 项…', title: '旧' }))]])
+  vi.stubGlobal('localStorage', { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) })
+  let seen
+  const C = defineComponent({ setup() { seen = useTwin(60000); return () => h('div') } })
+  stationId.value = 7
+  for (const next of [() => new Promise(() => {}), async () => { throw new Error('网络断了') }]) {   // 请求挂着 / 失败（继续用缓存）
+    L.next = next
+    const w = mount(C); await flushPromises()
+    expect(seen.layout.value.title).toBe('旧')
+    expect(seen.layout.value.layout_warning).toBe(null)
+    expect(seen.layout.value.can_edit).toBe(false)
+    w.unmount()
+  }
+  vi.unstubAllGlobals()
+})

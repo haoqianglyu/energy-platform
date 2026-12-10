@@ -282,20 +282,19 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
         if isinstance(v3d.get("place"), dict):   # 挂在被摘设备上的件：去掉手工摆放，按自动布局落地
             for k in [k for k, pl in v3d["place"].items() if isinstance(pl, dict) and on_gone(pl.get("on"))]:
                 del v3d["place"][k]
-        if isinstance(v3d.get("cables"), list):
-            v3d["cables"] = [c for c in v3d["cables"] if not (isinstance(c, dict) and (on_gone(c.get("from")) or on_gone(c.get("to"))))]
         for sh in v3d.get("shots") if isinstance(v3d.get("shots"), list) else []:
             for k in ("targets", "show"):
                 if isinstance(sh, dict) and isinstance(sh.get(k), list):
                     sh[k] = [x for x in sh[k] if not (isinstance(x, str) and x in gone)]
-    _dangling(doc, list(zip(at, keep)), ids, topo, v2d, v3d, note)
+    _dangling(doc, list(zip(at, keep)), ids, gone, topo, v2d, v3d, note)
     return doc, issues
 
 
-def _dangling(doc: dict, keep: list[tuple[int, dict]], ids: set, topo: dict, v2d: dict, v3d: dict, note) -> None:
+def _dangling(doc: dict, keep: list[tuple[int, dict]], ids: set, gone: set, topo: dict, v2d: dict, v3d: dict, note) -> None:
     """schema 2 的悬空引用（指向图上没有的节点 / 管道）逐项去掉：compile_site 记 warn、会原样进布局的那些，另外 2D 标签 / 母管
     （views.2d.labels / bars，compile_site 不校验，前端会把键当名字画出来）。记 error 的（绑定 / 供电 / 总线 / 3D 摆放 / links 指向
-    没有的设备）照旧整份退回自动图。在摘别站节点之后做，同一项不重复记。keep = [(文件里的下标, 节点)]。"""
+    没有的设备）照旧整份退回自动图。在摘别站节点之后做，同一项不重复记。keep = [(文件里的下标, 节点)]；线缆在这里一起按文件下标处理：
+    连着被摘节点的静默删（device_gone 已记），其余悬空的记原下标（#140 Opus 细节 1）。"""
     for i, n in keep:
         for k in ("part_of", "select", "status_of"):
             if isinstance(n, dict) and isinstance(n.get(k), str) and n[k] and n[k] not in ids:
@@ -316,7 +315,10 @@ def _dangling(doc: dict, keep: list[tuple[int, dict]], ids: set, topo: dict, v2d
     if isinstance(v3d.get("cables"), list):
         out = []
         for i, c in enumerate(v3d["cables"]):
-            if isinstance(c, dict) and any(isinstance(c.get(k), str) and c[k] not in ids for k in ("from", "to")):
+            ends = [c.get(k) for k in ("from", "to") if isinstance(c.get(k), str)] if isinstance(c, dict) else []
+            if any(e in gone for e in ends):
+                continue
+            if any(e not in ids for e in ends):
                 note("ref_dangling", f"views.3d.cables[{i}]", "一端的设备不在图上，已删掉这根线缆")
             else:
                 out.append(c)

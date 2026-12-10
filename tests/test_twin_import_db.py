@@ -147,6 +147,47 @@ class TwinImportDbTest(unittest.TestCase):
         self.assertEqual(twin_import.run(str(f), ST, "platform-admin", note="备" * 300, out=out), 0, out.getvalue())
         self.assertEqual(self.su.execute("SELECT length(note) FROM twin_layout_version WHERE station_id = %s", (self.sid,)).fetchone()[0], 200)
 
+    def test_dry_run_validates_even_when_unchanged(self):
+        """#140 Codex 第 1 轮必须修 1：发布后图里引用的设备移出了本站，再对原文件 --dry-run：照样按当前站点校验，
+        报 device_gone、退出码 1（不被「内容没变」短路）。不带 --dry-run 的重复导入仍是「无变化」、不写。"""
+        doc = self.doc()
+        self.assertEqual(self.run_cli(doc)[0], 0)
+        seed = self.su.execute("SELECT id FROM station WHERE code = %s", (SEED,)).fetchone()[0]
+        self.su.execute("UPDATE device SET station_id = %s WHERE station_id = %s AND code = 'pump-1'", (seed, self.sid))
+        self.addCleanup(self.su.execute, "UPDATE device SET station_id = %s WHERE station_id = %s AND code = 'pump-1'", (self.sid, seed))
+        code, out = self.run_cli(doc, "--dry-run")
+        self.assertEqual(code, 1, out)
+        self.assertIn("device_gone", out)
+        self.assertEqual((len(self.versions()), len(self.audits())), (1, 2))
+
+    def test_readonly_list_account_rejected(self):
+        """#140 Opus 第 1 轮建议 1：本来能写的账号（平台管理员）进了只读 / 演示名单，命令也拒绝：退出码 2，不写版本、不记审计。"""
+        from unittest import mock
+
+        from newco import authz
+        with mock.patch.object(authz, "READONLY_LOGINS", frozenset({"platform-admin"})):
+            code, out = self.run_cli(self.doc())
+        self.assertEqual(code, 2, out)
+        self.assertEqual((self.versions(), self.audits()), ([], []))
+
+    def test_later_connection_timeout_exits_2(self):
+        """#140 Codex 第 1 轮必须修 2：第一次取连接成功、后面取连接超时（PoolTimeout）→ 退出码 2，不是 1。"""
+        from unittest import mock
+
+        from psycopg_pool import PoolTimeout
+        real, n = self.api.pool.connection, [0]
+
+        def flaky(*a, **k):
+            n[0] += 1
+            if n[0] > 1:
+                raise PoolTimeout("couldn't get a connection after 30.00 sec")
+            return real(*a, **k)
+        with mock.patch.object(self.api.pool, "connection", flaky):
+            code, out = self.run_cli(self.doc())
+        self.assertEqual(code, 2, out)
+        self.assertIn("PoolTimeout", out)
+        self.assertEqual(self.versions(), [])
+
     def test_needs_write_permission(self):
         for login in ("demo-admin", "viewer", "no-such-login"):
             with self.subTest(login=login):
@@ -182,6 +223,38 @@ class TwinImportDbTest(unittest.TestCase):
         code, out = self.run_cli(self.doc(), "--replace-draft")
         self.assertEqual(code, 0, out)
         self.assertEqual([v[0] for v in self.versions()], [1])
+
+
+class TwinImportNoDbTest(unittest.TestCase):
+    """不连库也能跑：连库失败、没接住的异常都归到退出码 2（1 只表示校验不通过）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = Path(self.tmp.name) / "x.json"
+        self.f.write_text('{"version": 1, "devices": []}', encoding="utf-8")
+
+    def test_first_connection_failure_exits_2(self):
+        """#140 Codex 第 1 轮必须修 2：打开连接池失败、第一次取连接超时 → 2。"""
+        import psycopg
+        from unittest import mock
+
+        from psycopg_pool import PoolTimeout
+
+        from newco import api, twin_import
+        for patch in (mock.patch.object(api.pool, "connection", side_effect=PoolTimeout("timeout")),
+                      mock.patch.object(api.pool, "open", side_effect=psycopg.OperationalError("connection refused"))):
+            with self.subTest(patch=patch.attribute), patch, mock.patch.object(type(api.pool), "closed", new_callable=mock.PropertyMock, return_value=True):
+                out = io.StringIO()
+                self.assertEqual(twin_import.run(str(self.f), "st-x", "someone", out=out), 2, out.getvalue())
+
+    def test_main_catch_all_exits_2(self):
+        """#140 Opus 第 1 轮细节 2：没接住的异常（如 RuntimeError）也是 2，不和「校验不通过」的 1 撞。"""
+        from unittest import mock
+
+        from newco import twin_import
+        with mock.patch.object(twin_import, "run", side_effect=RuntimeError("boom")):
+            self.assertEqual(twin_import.main([str(self.f), "--station", "st-x", "--as", "a"]), 2)
 
 
 if __name__ == "__main__":

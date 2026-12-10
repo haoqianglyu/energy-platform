@@ -35,6 +35,8 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
     const key = `twin-layout:${sid}`
     let cached = null
     try { cached = JSON.parse(localStorage.getItem(key) || 'null') } catch { cached = null }
+    // 读的时候也去掉按人字段：升级前写进去的缓存还带着上一个人的提示 / 编辑链接（#140 Codex 第 1 轮必须修 3）
+    if (cached && typeof cached === 'object') cached = { ...cached, can_edit: false, layout_warning: null }
     layout.value = cached
     if (cached) { simStation.value = !!cached.simulated; poller.refresh() }
     try {
