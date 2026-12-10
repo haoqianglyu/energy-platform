@@ -1,9 +1,11 @@
 """P1-17 贴牌的纯逻辑：PNG 按内容校验（签名 / IHDR / 逐块 CRC / IEND 后无多余字节 / 大小 / 尺寸）、文字校验、迁移文件形状、
 接口文档里的权限、审计动作是内部类。不需要数据库；库里的越权 / 解析规则见 tests/test_brand_db.py。"""
 import base64
+import math
 import re
 import struct
 import unittest
+from unittest import mock
 import zlib
 from pathlib import Path
 
@@ -33,10 +35,24 @@ def chunk(ctype: bytes, body: bytes, crc: int | None = None) -> bytes:
 
 def make_png(w: int = 64, h: int = 32, *, color: int = 6, depth: int = 8, extra: bytes = b"", pad: int = 0, interlace: int = 0) -> bytes:
     """最小的合法 PNG：IHDR + IDAT（全 0 像素，zlib 压缩）+ 可选的 tEXt 填充 + IEND。"""
-    raw = b"\x00" * B._raw_size(w, h, depth, color, interlace)
+    raw = b"\x00" * raw_len(w, h, depth, color, interlace)
     ihdr = struct.pack(">IIBBBBB", w, h, depth, color, 0, 0, interlace)
     filler = chunk(b"tEXt", b"x\x00" + b"a" * pad) if pad else b""
-    return B.PNG_SIG + chunk(b"IHDR", ihdr) + filler + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"") + extra
+    plte = chunk(b"PLTE", b"\x00\x00\x00" * 2) if color == 3 else b""
+    return B.PNG_SIG + chunk(b"IHDR", ihdr) + filler + plte + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"") + extra
+
+
+def raw_len(w, h, depth, color, interlace):
+    """独立于 newco.brand 的算法（Codex 第 2 轮必须修 2）：逐个像素数出每遍每行有几个像素，再按位数折成字节。"""
+    bpp = depth * {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    passes = [((0, 0), (8, 8)), ((4, 0), (8, 8)), ((0, 4), (4, 8)), ((2, 0), (4, 4)), ((0, 2), (2, 4)), ((1, 0), (2, 2)), ((0, 1), (1, 2))] \
+        if interlace else [((0, 0), (1, 1))]
+    total = 0
+    for (x0, y0), (dx, dy) in passes:
+        cols = len(range(x0, w, dx))
+        if cols:
+            total += len(range(y0, h, dy)) * (1 + math.ceil(cols * bpp / 8))
+    return total
 
 
 def b64(data: bytes) -> str:
@@ -50,6 +66,34 @@ class PngTest(unittest.TestCase):
         self.assertEqual(len(info.sha256), 64)
         self.assertEqual(B.header_size(make_png(120, 40)[:24]), (120, 40))
 
+    def test_raw_len_known_values(self):
+        """手算的几个值钉住测试自己的算法：37×11 RGBA8 不隔行 = 11 × (1 + 148)；1×1 灰度 1 位隔行只有第 1 遍 = 1 × (1 + 1)；
+        8×8 RGBA8 隔行 = 7 遍像素数 1+1+2+4+8+16+32 = 64 个、行数 1+1+1+2+2+4+4 = 15 行 → 15 + 64×4。"""
+        self.assertEqual(raw_len(37, 11, 8, 6, 0), 11 * 149)
+        self.assertEqual(raw_len(1, 1, 1, 0, 1), 2)
+        self.assertEqual(raw_len(8, 8, 8, 6, 1), 15 + 64 * 4)
+        for args in ((37, 11, 1, 0, 1), (37, 11, 16, 6, 1), (5, 3, 4, 3, 1), (200, 50, 8, 2, 0), (3, 9, 2, 0, 1)):
+            self.assertEqual(B._raw_size(*args), raw_len(*args), args)
+
+    def test_rejects_bad_filter_and_palette(self):
+        """Codex 第 2 轮必须修 1：解压和长度都对，但滤波类型 > 4、索引色缺调色板 / 灰度带调色板的拒。"""
+        sig, iend = B.PNG_SIG, chunk(b"IEND", b"")
+        ihdr = chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 6, 0, 0, 0))
+        for f in (5, 255):
+            with self.subTest(filter=f), self.assertRaisesRegex(B.BrandInvalid, "滤波"):
+                B.png_info(sig + ihdr + chunk(b"IDAT", zlib.compress((bytes([f]) + b"\x00" * 32) * 8)) + iend)
+        last_bad = (b"\x00" + b"\x00" * 32) * 7 + b"\x05" + b"\x00" * 32
+        with self.assertRaisesRegex(B.BrandInvalid, "滤波"):
+            B.png_info(sig + ihdr + chunk(b"IDAT", zlib.compress(last_bad)) + iend)
+        good = make_png(8, 8, color=3, depth=8)
+        no_plte = good.replace(chunk(b"PLTE", b"\x00\x00\x00" * 2), b"")
+        with self.assertRaisesRegex(B.BrandInvalid, "调色板"):
+            B.png_info(no_plte)
+        grey = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 0, 0, 0, 0)) + chunk(b"PLTE", b"\x00" * 3) \
+            + chunk(b"IDAT", zlib.compress(b"\x00" * 9 * 8)) + iend
+        with self.assertRaisesRegex(B.BrandInvalid, "调色板"):
+            B.png_info(grey)
+
     def test_decodes_idat_other_formats_and_interlace(self):
         """各种颜色类型 / 位深 / 隔行扫描的合法图都能过（解压大小按 IHDR 算对了）；IHDR 声明超大尺寸的不去解压直接拒。"""
         for color, depth in ((0, 1), (0, 16), (2, 8), (3, 4), (4, 8), (6, 16)):
@@ -58,8 +102,21 @@ class PngTest(unittest.TestCase):
                     self.assertEqual(B.png_info(make_png(37, 11, color=color, depth=depth, interlace=inter)).width, 37)
         sig, iend = B.PNG_SIG, chunk(b"IEND", b"")
         bomb = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 30000, 30000, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00" * 1000)) + iend
-        with self.assertRaisesRegex(B.BrandInvalid, "尺寸过大"):
+        with mock.patch.object(B.zlib, "decompressobj") as dz, self.assertRaisesRegex(B.BrandInvalid, "尺寸过大"):
             B.png_info(bomb)
+        dz.assert_not_called()   # 超限的根本不去解压
+        # 解压量封顶：声明 8×8 RGBA（264 字节）、实际塞 10 MB 的零，只解出 raw + 1 字节就停
+        seen = []
+        real = B.zlib.decompressobj
+
+        def spy():
+            d = real()
+            return type("D", (), {"decompress": lambda self, b, n: seen.append(n) or d.decompress(b, n),
+                                  "eof": property(lambda self: d.eof), "unused_data": property(lambda self: d.unused_data)})()
+        big = sig + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(b"\x00" * 10_000_000)) + iend
+        with mock.patch.object(B.zlib, "decompressobj", spy), self.assertRaises(B.BrandInvalid):
+            B.png_info(big)
+        self.assertEqual(seen, [8 * 33 + 1])
 
     def test_rejects_non_png_by_content(self):
         """不信扩展名 / 类型：SVG、GIF、JPEG、HTML 伪装的都按文件头拒。"""
