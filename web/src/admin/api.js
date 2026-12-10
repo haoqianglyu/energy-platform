@@ -7,8 +7,11 @@ const BASE = import.meta.env.VITE_API_BASE || '/api'
 const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined' && localStorage.getItem('newco.adminMock') === '1'
 
 export class ApiError extends Error {
-  // items = 422 的原始 detail 数组（例如 window_too_long 的 max_s）；detail 统一是一句话
-  constructor(status, detail, code, items) { super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; this.items = items }
+  // items = 422 的原始 detail 数组（例如 window_too_long 的 max_s）；detail 统一是一句话；
+  // totalMeters = 409 multi_total_confirm 响应顶层的 total_meters（现有在用总表的位号）
+  constructor(status, detail, code, items, totalMeters) {
+    super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; this.items = items; this.totalMeters = totalMeters
+  }
 }
 const detailText = (json, status) => (typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${status}`)
 const detailItems = (json) => (Array.isArray(json?.detail) ? json.detail : undefined)
@@ -18,7 +21,7 @@ async function req(method, path, body, signal) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json))
+    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters)
     return r.json
   }
   const res = await fetch(BASE + path, {
@@ -27,7 +30,7 @@ async function req(method, path, body, signal) {
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json))
+  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters)
   return json
 }
 

@@ -19,7 +19,8 @@ import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import EnergyTab from '../src/admin/components/EnergyTab.vue'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
-import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions } from '../src/admin/energy.js'
+import MultiTotalConfirm from '../src/admin/components/MultiTotalConfirm.vue'
+import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions, multiTotalsOf, multiAsk } from '../src/admin/energy.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -192,15 +193,45 @@ describe('用电分类页签', () => {
     await editRow('meter-a'); $('ef-new-sub').click(); await settle(); await type('ef-sub-name', '主机'); $('ef-sub-save').click(); await settle()
     expect($('ef-new-err').textContent).toContain('已有细分「主机」')
   })
-  test('409 第二块总表：按 detail 提示并说怎么换；对话框留着', async () => {
-    api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '本项目已有在用的总表 meter-y；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 meter-y 取消总表', 'meter_conflict') })
-    await mnt(EnergyTab, { project: P9 })
+  test('409 multi_total_confirm：弹确认框列出现有总表，取消不保存并说明；确认后带 confirm_multi_total 重发', async () => {
+    const MT = '本项目已有总表 meter-y、meter-z，多路进线请确认后再设'
+    api.updateEnergyMeter = vi.fn(async (sid, did, b) => {
+      if (!b.confirm_multi_total) throw new ApiError(409, MT, 'multi_total_confirm', undefined, ['meter-y', 'meter-z'])
+      return { ...METERS().find((m) => m.device_id === did), ...b, configured: true }
+    })
+    await mnt(MultiTotalConfirm); await mnt(EnergyTab, { project: P9 })
     await editRow('meter-new'); await check($('ef-total')); $('energy-save').click(); await settle()
-    expect($('energy-edit-error').textContent).toBe('本项目已有在用的总表 meter-y；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 meter-y 取消总表')   // 后端原话已说怎么换，不再追加
-    expect(energyErr(new ApiError(409, '本项目已有在用的总表 meter-y', 'meter_conflict'))).toContain('先把原来那块的「总表」取消')
+    expect(shown('multi-total-confirm')).toBe(true); expect(shown('energy-edit-dialog')).toBe(true)
+    expect([...$('multi-total-list').querySelectorAll('li')].map((x) => x.textContent)).toEqual(['meter-y', 'meter-z'])
+    expect($('multi-total-warn').textContent).toContain('分表之和超过总表')
+    $('multi-total-cancel').click(); await settle()
+    expect(shown('multi-total-confirm')).toBe(false); expect(shown('energy-edit-dialog')).toBe(true)
+    expect($('energy-edit-error').textContent).toBe(`${MT}。没有确认，这次没有保存`)
+    expect(api.updateEnergyMeter.mock.calls.map((c) => c[2])).toEqual([{ is_total: true }])
+    $('energy-save').click(); await settle(); $('multi-total-ok').click(); await settle()
+    expect(api.updateEnergyMeter.mock.calls.slice(1).map((c) => c[2])).toEqual([{ is_total: true }, { is_total: true, confirm_multi_total: true }])
+    expect(shown('energy-edit-dialog')).toBe(false); expect(multiAsk.resolve).toBe(null)
+    // 响应没带列表时从 detail 里取；别的 409 不弹框
+    expect(multiTotalsOf(new ApiError(409, MT, 'multi_total_confirm'))).toEqual(['meter-y', 'meter-z'])
+    expect(multiTotalsOf(new ApiError(409, 'x', 'meter_conflict'))).toBe(null)
+    await editRow('meter-a')
     api.updateEnergyMeter = vi.fn(async () => { throw new ApiError(409, '设备 #50 已有在用的电表 meter-a（同一台设备两块在用电表会重复计电量）', 'meter_conflict') })
+    await type('ef-kw', '230')
     $('energy-save').click(); await settle()
     expect($('energy-edit-error').textContent).toBe('设备 #50 已有在用的电表 meter-a（同一台设备两块在用电表会重复计电量）')
+  })
+  test('批量 409 multi_total_confirm：确认后整批带 confirm_multi_total 重发', async () => {
+    api.batchEnergyMeters = vi.fn(async (sid, b) => {
+      if (!b.confirm_multi_total) throw new ApiError(409, '电表 meter-a：本项目已有总表 meter-y，多路进线请确认后再设；整批没有生效', 'multi_total_confirm', undefined, ['meter-y'])
+      return { station_id: 9, items: METERS() }
+    })
+    await mnt(MultiTotalConfirm); await mnt(EnergyTab, { project: P9 })
+    await check(row('meter-a').querySelector('[data-testid=row-pick]'))
+    $('energy-batch').click(); await settle(); await choose('ef-cat', 'power'); $('energy-batch-save').click(); await settle()
+    expect([...$('multi-total-list').querySelectorAll('li')].map((x) => x.textContent)).toEqual(['meter-y'])
+    $('multi-total-ok').click(); await settle()
+    expect(api.batchEnergyMeters.mock.calls.map((c) => c[1].confirm_multi_total)).toEqual([undefined, true])
+    expect(shown('energy-batch-dialog')).toBe(false)
   })
   test('批量：多选后设大类，总表不带大类；提交体整批一次', async () => {
     await mnt(EnergyTab, { project: P9 })

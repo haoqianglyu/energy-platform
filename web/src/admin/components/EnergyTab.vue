@@ -16,7 +16,7 @@ import TickBox from './TickBox.vue'
 import { api } from '../api.js'
 import { me } from '../me.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
-import { AREA_KIND, KEEP, BATCH_MAX, canEditEnergy, useEnergyRefs, formOf, meterBody, batchBody, energyErr, kwError, areaTree, subtree } from '../energy.js'
+import { AREA_KIND, KEEP, BATCH_MAX, canEditEnergy, useEnergyRefs, formOf, meterBody, batchBody, energyErr, kwError, areaTree, subtree, withMultiTotal } from '../energy.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
 const refs = useEnergyRefs(), meters = ref(null), err = ref(''), pick = ref([])   // pick = 多选的 device_id
@@ -50,7 +50,7 @@ async function saveEdit() {
   if (!Object.keys(b).length) { edit.value = null; return }
   eBusy.value = true; eErr.value = ''
   const sid = props.project.id, my = eSeq, stale = () => gone(sid) || my !== eSeq
-  try { const x = await api.updateEnergyMeter(sid, m.device_id, b); if (stale()) return; put([x]); edit.value = null; toast.success(`${m.code} 的用电配置已保存，立即生效`) }
+  try { const x = await withMultiTotal((c) => api.updateEnergyMeter(sid, m.device_id, c ? { ...b, confirm_multi_total: true } : b)); if (stale()) return; put([x]); edit.value = null; toast.success(`${m.code} 的用电配置已保存，立即生效`) }
   catch (e) { if (!stale()) eErr.value = energyErr(e) } finally { if (my === eSeq) eBusy.value = false }
 }
 // ---- 批量 ----
@@ -65,7 +65,7 @@ async function saveBatch() {
   const body = batchBody(picked.value, bPatch.value)
   try {
     if (!body.items.length) { batch.value = false; return }
-    const sid = props.project.id, r = await api.batchEnergyMeters(sid, body)
+    const sid = props.project.id, r = await withMultiTotal((c) => api.batchEnergyMeters(sid, c ? { ...body, confirm_multi_total: true } : body))
     if (gone(sid)) return
     meters.value = r.items; batch.value = false; pick.value = []; toast.success(`已设置 ${body.items.length} 块电表`)
   } catch (e) { bErr.value = energyErr(e, { batch: true }) } finally { bBusy.value = false }

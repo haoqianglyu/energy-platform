@@ -78,9 +78,35 @@ export function energyErr(e, { batch = false } = {}) {
   if (!e?.status) return '请求没有发出去（网络不通或服务没响应），这次没有生效，请重试。'
   if (e.status === 403) return '没有权限改用电配置。'
   let t = d || (e.status === 404 ? '项目或对象不存在，或已不在你的可见范围' : `保存失败（HTTP ${e.status}）`)
-  if (e.code === 'meter_conflict' && /总表/.test(t) && !/要换总表/.test(t)) t += '。要换总表，先把原来那块的「总表」取消'   // 后端原话已带这句时不重复
+  if (e.multiTotalCancelled) t += '。没有确认，这次没有保存'
   if (batch && !/整批没有生效/.test(t)) t += '；整批没有生效'
   return t
+}
+
+// ---- 多块总表（多路进线）确认（决策记录 2026-12-10）----
+// 项目已有在用的总表时再设一块（改用电配置、批量、移回总表），后端回 409 multi_total_confirm，total_meters = 现有总表位号。
+// 确认框只有一个，挂在 AdminLayout（MultiTotalConfirm.vue）；这里是它的状态和「收到 409 → 问 → 带 confirm_multi_total 重发」。
+export const multiAsk = reactive({ codes: null, resolve: null })
+/** 弹确认框列出现有总表 → Promise<boolean>（确认 true；取消、关掉 false）。上一个还没答的按取消算 */
+export function askMultiTotal(codes) {
+  return new Promise((resolve) => { multiAsk.resolve?.(false); Object.assign(multiAsk, { codes, resolve }) })
+}
+export function answerMultiTotal(yes) { const r = multiAsk.resolve; Object.assign(multiAsk, { codes: null, resolve: null }); r?.(yes) }
+/** 409 multi_total_confirm → 现有总表位号（响应没带列表时从 detail「本项目已有总表 A、B，」里取）；别的错误 → null */
+export function multiTotalsOf(e) {
+  if (e?.status !== 409 || e.code !== 'multi_total_confirm') return null
+  if (Array.isArray(e.totalMeters) && e.totalMeters.length) return e.totalMeters
+  const m = /已有总表 (.+?)，/.exec(typeof e.detail === 'string' ? e.detail : '')
+  return m ? m[1].split('、') : []
+}
+/** send(confirm) 发请求；收到 409 multi_total_confirm 时问一次，确认后 send(true) 重发。取消时抛原来的错误（带 multiTotalCancelled） */
+export async function withMultiTotal(send) {
+  try { return await send(false) } catch (e) {
+    const codes = multiTotalsOf(e)
+    if (!codes) throw e
+    if (!(await askMultiTotal(codes))) { e.multiTotalCancelled = true; throw e }
+    return await send(true)
+  }
 }
 
 /** 一个项目的用电分类数据：大类字典、项目自建细分、区域、项目设备（计量对象下拉、YAML 标记用）。页签和两个对话框共用一份写法 */
