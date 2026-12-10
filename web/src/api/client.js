@@ -46,7 +46,7 @@ async function request(path, init = {}) {
       const code = (typeof j?.detail === 'object' ? j.detail.code : null) || (typeof j?.code === 'string' ? j.code : null)
       const msg = code === 'license_suspended' ? SUSPENDED_TEXT : code === NOT_ENABLED ? (typeof j?.detail === 'string' && j.detail) || '该项目未开通这个模块' : `HTTP ${res.status}`
       if (code === NOT_ENABLED) notifyNotEnabled()
-      throw Object.assign(new Error(msg), { status: res.status, code })
+      throw Object.assign(new Error(msg), { status: res.status, code, detail: typeof j?.detail === 'string' ? j.detail : null })   // detail：后端给人看的原话（字符串时）
     }
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()
@@ -152,6 +152,27 @@ export const getAlarms = (params) => request(`/alarms?${qs(params)}`, { timeoutM
 export const getAlarm = (id) => request(`/alarms/${encodeURIComponent(id)}`, { timeoutMs: 15000 })
 /** POST /api/alarms/ack {ids} → {acked, skipped} */
 export const ackAlarms = (ids) => request('/alarms/ack', { method: 'POST', body: JSON.stringify({ ids: ids.map(Number) }), headers: { 'Content-Type': 'application/json' } })
+
+// ---------- 用能分析（P1-15 接口，跟 ENERGY_CONFIG，关时 404）----------
+// 后端通但回了错误码（404 没开、403 没权限 / 没开通、400 参数）原样抛给页面，不改全局数据源、不回退模拟数据；
+// 只有后端整个不通时（本地开发）才用模拟数据
+async function callPage(path, mockFn, timeoutMs) {
+  if (MOCK_ENABLED && dataSource.value === 'mock' && Date.now() - lastProbe < REPROBE_MS) return mockFn(await mock)
+  try {
+    const d = await request(path, { timeoutMs })
+    dataSource.value = 'live'
+    return d
+  } catch (e) {
+    if (e instanceof Unauthorized || e?.status || !MOCK_ENABLED) throw e
+    lastProbe = Date.now(); dataSource.value = 'mock'
+    return mockFn(await mock)
+  }
+}
+const ep = (sid, what, q) => `/stations/${encodeURIComponent(sid)}/energy/${what}?${qs(q)}`
+/** GET /api/stations/{station}/energy/breakdown?range=|start=&end=&by=&category=&subitem= */
+export const getEnergyBreakdown = (sid, q) => callPage(ep(sid, 'breakdown', q), (m) => m.mockEnergyBreakdown(q), 20000)
+/** GET /api/stations/{station}/energy/trend?range=|start=&end=&interval=day|hour */
+export const getEnergyTrend = (sid, q) => callPage(ep(sid, 'trend', q), (m) => m.mockEnergyTrend(q), 20000)
 
 // ---------- AI 巡检 / 日报（不回退模拟数据；接口 404 / 未启用由页面按 enabled 处理） ----------
 const sp = (site) => `/sites/${encodeURIComponent(site)}/ai`

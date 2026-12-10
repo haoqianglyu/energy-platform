@@ -1,12 +1,12 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { overview, products, productPages } from '../store.js'
+import { overview, products, productPages, features } from '../store.js'
 import { user } from '../auth.js'
 import { tabsFor } from '../nav.js'
 // 手机底栏（P1-12 起按当前项目开通的模块排）：nav.js 里带 tab 的前 4 个（两个模块都开 = 总览 / 监控 / 历史 / 告警）+ 「更多」（其余菜单页）；
 // 没开设备运维 = 总览 / 历史 / 告警 + 更多（节能对比（规划））。文案与 nav.js 一致；「更多」里没有东西就不出
-const tabs = computed(() => tabsFor(user.value, products.value, productPages.value))
+const tabs = computed(() => tabsFor(user.value, products.value, productPages.value, features.value))
 const MAIN = computed(() => tabs.value.main.map((n) => ({ to: n.path, label: n.short, badge: n.name === 'alarms' })))
 const MORE = computed(() => tabs.value.more.map((n) => ({ to: n.path, label: n.title + (n.planned ? '（规划）' : '') })))
 const route = useRoute()
