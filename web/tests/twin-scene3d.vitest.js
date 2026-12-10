@@ -97,7 +97,7 @@ test('旧格式和自动图的场地：落地设备四周留 1 m（面积 ≤ �
 test('旧格式还原旧套件的地面分区和车间：「空压机区 / 后处理区」两块、车间墙在车间管尾', () => {
   const { L, P } = build('st-demo-01')
   expect(L.scene.zones.map((z) => z.name)).toEqual(['空压机区', '后处理区'])
-  expect(P.root.children.filter((o) => o.type === 'LineSegments' && o.geometry.attributes.position.count === 8).length).toBeGreaterThanOrEqual(2)
+  expect(P.zones.map((z) => z.label)).toEqual(['空压机区', '后处理区'])   // 地块怎么画跟主题走（stage3d.js），这里只出范围
   const ws = P.devices.get('ws'), wall = P.root.children.find((o) => o.isMesh && o.userData.id === 'ws')
   expect(wall).toBeTruthy()
   expect(ws.box.containsPoint(wall.position)).toBe(true)

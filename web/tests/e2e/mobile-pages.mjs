@@ -20,6 +20,8 @@
 //   fullWidth（可选）[选择器, ...]：这几块必须贴左边、和视口一样宽（手机上的底部面板）
 //   noScroll（可选）[选择器, ...]：这几块自己也不许横向滚动（scrollWidth ≤ clientWidth），也不许带 tw2d-scroll 类（工艺图进了横滑模式）。
 //          页面级的溢出检查放过「能横向滚动的容器」，工艺图在自己的 .tw2d-wrap 里横滑不算页面溢出，要不许它横滑就写在这里
+//   query  （可选）地址后面加的查询串（如 '?view=2d'）
+//   minH   （可选）[选择器, px]：这块的高度不小于 px（1280 展示模式的工艺图）
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -71,6 +73,9 @@ export const PAGES = [
   // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
   ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
     viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
+  // 1280 展示模式（组态孪生图-3D方案 §4）：冷站 2D 在 1280×800 下工艺图高 ≥ 520 px（65%），1920×1080 一起量（不溢出）
+  { app: 'board', path: '/display', query: '?view=2d', name: '看板 展示模式·1280 冷站工艺图', storage: { 'newco.mock.twinBoard': 'chiller' }, content: '.dsp', ready: '.tsc',
+    viewports: [{ name: '1280×800', width: 1280, height: 800 }, { name: '1920×1080', width: 1920, height: 1080 }], minH: ['.tsc', 520] },
   { app: 'board', path: '/display', name: '看板 展示模式·只开能源管理', storage: ENERGY, content: '.dsp', ready: '[data-testid=display-no-ops]' },
   // 用能分析（P1-16）：EN = 模拟 ENERGY_CONFIG 开（mockEnergyAnalysis.js 也读 newco.mockEnergy），整页 strict；下钻到设备、超总表 / 没总表两种提示；开关关 = 一句说明
   { app: 'board', path: '/energy', name: '看板 用能分析', storage: EN, ready: '[data-testid=energy-rows]', strict: ['[data-testid=energy-page]'] },

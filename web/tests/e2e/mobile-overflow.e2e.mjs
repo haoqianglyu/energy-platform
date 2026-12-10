@@ -262,7 +262,7 @@ async function main() {
   // 起着的确实是本项目的 dev server（不是别的东西占着这个地址）
   const home = await (await fetch(srv.base + '/admin.html')).text().catch(() => '')
   if (!home.includes('/src/admin/main.js')) { await browser.close(); await srv.stop(); throw new Error(`${srv.base} 不是本项目的 dev server（/admin.html 里没有 /src/admin/main.js）`) }
-  const url = (pg) => srv.base + (pg.app === 'admin' ? '/admin.html#' : '') + pg.path
+  const url = (pg) => srv.base + (pg.app === 'admin' ? '/admin.html#' : '') + pg.path + (pg.query || '')
   const pages = PAGES.filter((p) => !ONLY || p.name.includes(ONLY))
   if (!pages.length) fail(`清单里没有名字带「${ONLY}」的页面`)
   // 每一页（预热、量、自检的每一项）都在自己新开的浏览器上下文里：并发时页面之间不共用 localStorage / sessionStorage / 假数据状态，
@@ -338,6 +338,10 @@ async function main() {
           else if (/\btw2d-scroll\b/.test(r.cls) || r.sw > r.cw) problems.push(`${s} 要横向滚动：内容宽 ${r.sw} / 可见 ${r.cw}${/\btw2d-scroll\b/.test(r.cls) ? '，进了横滑模式（tw2d-scroll）' : ''}`)
         }
         if (pg.twin) for (const m of await twinCheck(page, TWIN_SMALL)) problems.push(m)
+        if (pg.minH) {   // 这块的高度下限（1280 展示模式的工艺图，组态孪生图-3D方案 §4）
+          const h = await page.locator(pg.minH[0]).first().evaluate((el) => el.getBoundingClientRect().height).catch(() => 0)
+          if (h < pg.minH[1]) problems.push(`${pg.minH[0]} 高 ${Math.round(h)} px，应 ≥ ${pg.minH[1]} px`)
+        }
         if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
         else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
       } catch (e) {

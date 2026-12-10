@@ -20,6 +20,7 @@
 // 返回 plant：{ root, devices: Map(id → x), links: [{ key, objs }], bbox, center, size, issues, dispose() }
 //   x = { d, model, holder, lod, box(世界 Box3), anchor(世界 Vector3), host?, meshes? }
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { pipeOD } from './library/models.js'
 import { derivePlace, longSite } from './place3d.js'
 import { devView } from './state.js'
@@ -316,6 +317,7 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   // 实验台（货架上几十件小件，管子 DN8）不套用：最小管径会把气管画成水管，包围盒避让会被货架本身挡住
   const site = Math.max(dsize.x, dsize.z) > 5
   const minOd = site ? dsize.y * 0.025 / MM : 0
+  const drawn = [], out = {}   // drawn：画出来的硬管（支架、箭头用）；out.arrows：流向箭头（applyLive 按通断着色）
   const runs = []   // 已画的水平段：{ axis, c（另一水平坐标）, lo, hi, y, r }
   const segsOf = (a1, b1, xz) => (xz
     ? [{ axis: 'x', c: a1.z, lo: Math.min(a1.x, b1.x), hi: Math.max(a1.x, b1.x) }, { axis: 'z', c: b1.x, lo: Math.min(a1.z, b1.z), hi: Math.max(a1.z, b1.z) }]
@@ -384,6 +386,34 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     obj.traverse((o) => { if (o.isMesh) o.userData.pipe = p.id })
     root.add(obj)
     addLink(p.a[0], p.b[0], obj)
+    if (p.kind !== 'hose' && p.kind !== 'nipple') drawn.push({ key: `${p.a[0]}>${p.b[0]}`, pts: obj.userData.lib.params.path.map((v) => v3(v)), r: pipeOD(obj.userData.lib.params.dn) / 2 * MM })
+  }
+  if (site) decorate(root, drawn, bodies, lib.theme === 'dark', own, out)
+
+  // 管道的不动件（法兰、螺栓、弯头外的管件）跨管合并：管道只有通 / 断两种状态，只换流光那一段的材质，别的件材质不变
+  root.updateMatrixWorld(true)
+  const inv = root.matrixWorld.clone().invert(), pg = new Map()
+  const shown = (o, top) => { for (let p = o; p; p = p.parent) { if (!p.visible) return false; if (p === top) return true } return true }
+  for (const l of links.values()) for (const obj of l.objs) obj.traverse((o) => {
+    if (!(o.isMesh || o.isLineSegments) || o.userData.flowMedium || o.userData.lamp || o.material.transparent || (o.isLineSegments && !o.userData.edge) || !shown(o, obj)) return
+    const k = (o.isMesh ? 'm' : 'l') + o.material.uuid + o.castShadow + o.receiveShadow
+    if (!pg.has(k)) pg.set(k, [])
+    pg.get(k).push(o)
+  })
+  for (const list of pg.values()) {
+    if (list.length < 2) continue
+    const geos = list.map((o) => {
+      const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+      for (const n of Object.keys(g.attributes)) if (n !== 'position' && !(n === 'normal' && o.isMesh)) g.deleteAttribute(n)
+      return g.applyMatrix4(inv.clone().multiply(o.matrixWorld))
+    })
+    const g = mergeGeometries(geos, false)
+    geos.forEach((x) => x.dispose())
+    if (!g) continue
+    const f = list[0], m = f.isMesh ? new THREE.Mesh(g, f.material) : new THREE.LineSegments(g, f.material)
+    m.castShadow = f.castShadow; m.receiveShadow = f.receiveShadow; m.raycast = () => {}; m.userData = { pipes: true, edge: f.userData.edge }
+    for (const o of list) o.removeFromParent()
+    own.geos.push(g); root.add(m)
   }
 
   // ---------- 5. 线缆示意 ----------
@@ -451,30 +481,23 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     grid.raycast = () => {}
     root.add(grid)
   }
-  // 地面分区（scene.zones：[{ name, types, pad mm }]，旧格式的「空压机区 / 后处理区」）：按这些类型设备的占地画框 + 区名
+  // 地面分区：scene.zones（按设备类型，旧格式的「空压机区 / 后处理区」）+ 2D 的区域框 view2d.areas（冷站「冷冻机房 / 屋面」）。
+  // 这里只算每块的范围，画法跟主题走（Twin3D 的地台，stage3d.js）
+  const zones = []
   for (const z of sc.zones || []) {
     const zb = new THREE.Box3()
     for (const x of devices.values()) if (!x.host && z.types.includes(x.d.type)) zb.union(x.box)
-    if (zb.isEmpty()) continue
-    const pad = (z.pad ?? 900) * MM, [x0, z0, x1, z1] = [zb.min.x - pad, zb.min.z - pad, zb.max.x + pad, zb.max.z + pad], y = 0.004
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([x0, y, z0, x1, y, z0, x1, y, z0, x1, y, z1, x1, y, z1, x0, y, z1, x0, y, z1, x0, y, z0], 3))
-    const lm = new THREE.LineBasicMaterial({ color: dark ? 0x3a444e : 0xb3bcc4, transparent: true, opacity: 0.9 })
-    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96
-    const c2 = cv.getContext('2d')
-    if (c2) { c2.fillStyle = dark ? '#c9d0d6' : '#3a4148'; c2.globalAlpha = 0.6; c2.font = '600 52px "PingFang SC",sans-serif'; c2.textBaseline = 'middle'; c2.fillText(z.name || '', 8, 48) }
-    const tex = new THREE.CanvasTexture(cv), pg = new THREE.PlaneGeometry(2.6, 0.49)
-    const tm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
-    own.geos.push(g, pg, tex); own.mats.push(lm, tm)   // tex 只需 dispose()，放进 geos 一起释放
-    const label = new THREE.Mesh(pg, tm)
-    label.rotation.x = -Math.PI / 2; label.position.set(x0 + 1.35, 0.005, z1 - 0.3); label.raycast = () => {}
-    const line = new THREE.LineSegments(g, lm)
-    line.raycast = () => {}
-    root.add(line, label)
+    if (!zb.isEmpty()) zones.push({ label: z.name || '', box: zb.expandByVector(new THREE.Vector3((z.pad ?? 900) * MM, 0, (z.pad ?? 900) * MM)) })
+  }
+  for (const a of layout.view2d?.areas || []) {
+    const [ax, ay, aw, ah] = a.rect || [], zb = new THREE.Box3()
+    for (const [id, n] of nodes2d || []) if (n.x >= ax && n.x <= ax + aw && n.y >= ay && n.y <= ay + ah && devices.get(id) && !devices.get(id).host) zb.union(devices.get(id).box)
+    if (!zb.isEmpty()) zones.push({ label: a.label || '', box: zb.expandByVector(new THREE.Vector3(0.6, 0, 0.6)) })
   }
 
   const center = bbox.getCenter(new THREE.Vector3())
   return {
-    kind: 'lib', root, devices, links: [...links.values()], bbox, center, size: bbox.getSize(new THREE.Vector3()), issues,
+    kind: 'lib', root, devices, links: [...links.values()], bbox, center, size: bbox.getSize(new THREE.Vector3()), issues, zones, arrows: out.arrows || null, lod: !!lod,
     dispose() {
       for (const x of devices.values()) if (!x.host) x.model.dispose()
       for (const l of links.values()) for (const o of l.objs) o.dispose()
@@ -509,4 +532,66 @@ export function libStatus(state) {
     case 'FAULT': case 'LOW': return 'alarm'
     default: return 'stop'
   }
+}
+
+// ---------- 支架 + 流向箭头（站房尺度，3D 方案 §2.3；各一个实例化网格，一次绘制） ----------
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _Y = new THREE.Vector3(0, 1, 0)
+/** 水平段（离地 > 0.45 m）：同方向、相邻（间距 < 1.2 m）的几根管共用一排门形支架（两根立柱 + 一根横梁，横梁托在最低那根管下面），
+ *  每隔约 4.5 m 一榀，立柱落进设备占地就跳过。箭头：每个水平段每 2.6 m 一个（至少一个），贴在管顶，按通断着色（setArrows） */
+function decorate(root, drawn, bodies, dark, own, out) {
+  const segs = []
+  for (const d of drawn) for (let i = 0; i < d.pts.length - 1; i++) {
+    const a = d.pts[i], b = d.pts[i + 1]
+    if (Math.abs(a.y - b.y) > 1e-3 || a.distanceTo(b) < 0.05) continue
+    const ax = Math.abs(a.x - b.x) > Math.abs(a.z - b.z) ? 'x' : 'z', cx = ax === 'x' ? 'z' : 'x'
+    segs.push({ d, a, b, ax, c: a[cx], lo: Math.min(a[ax], b[ax]), hi: Math.max(a[ax], b[ax]), y: a.y, r: d.r })
+  }
+  // 支架
+  const posts = [], beams = []
+  for (const ax of ['x', 'z']) {
+    const list = segs.filter((g) => g.ax === ax && g.y - g.r > 0.45 && g.hi - g.lo > 1.2).sort((p, q) => p.c - q.c)
+    const used = new Set()
+    for (const g of list) {
+      if (used.has(g)) continue
+      const bank = [g]; used.add(g)
+      for (const h of list) if (!used.has(h) && h.c - bank[bank.length - 1].c < 1.2 && Math.min(h.hi, g.hi) - Math.max(h.lo, g.lo) > 0.6) { bank.push(h); used.add(h) }
+      const lo = Math.min(...bank.map((h) => h.lo)), hi = Math.max(...bank.map((h) => h.hi)), n = Math.max(1, Math.round((hi - lo) / 4.5))
+      for (let k = 0; k < n; k++) {
+        const s = lo + (hi - lo) * (k + 0.5) / n, on = bank.filter((h) => s > h.lo + 0.3 && s < h.hi - 0.3)
+        if (!on.length) continue
+        const c0 = Math.min(...on.map((h) => h.c)) - 0.22, c1 = Math.max(...on.map((h) => h.c)) + 0.22
+        const top = Math.min(...on.map((h) => h.y - h.r)) - 0.02
+        const at = (c, y) => (ax === 'x' ? new THREE.Vector3(s, y, c) : new THREE.Vector3(c, y, s))
+        const foot = (c) => { const p = at(c, 0); return new THREE.Box3(p.clone().addScalar(-0.1), p.clone().addScalar(0.1).setY(top)) }
+        if (bodies.some((b) => b.intersectsBox(foot(c0)) || b.intersectsBox(foot(c1)))) continue
+        for (const c of [c0, c1]) posts.push([at(c, top / 2), new THREE.Vector3(0.05, top, 0.05)])
+        beams.push([at((c0 + c1) / 2, top - 0.025), ax === 'x' ? new THREE.Vector3(0.06, 0.05, c1 - c0 + 0.05) : new THREE.Vector3(c1 - c0 + 0.05, 0.05, 0.06)])
+      }
+    }
+  }
+  const parts = [...posts, ...beams]
+  if (parts.length) {
+    const g = new THREE.BoxGeometry(1, 1, 1), m = new THREE.MeshStandardMaterial({ color: dark ? 0x5b646c : 0x9b9a94, metalness: 0.3, roughness: 0.6 })
+    const im = new THREE.InstancedMesh(g, m, parts.length)
+    parts.forEach(([p, sz], i) => im.setMatrixAt(i, _m.compose(p, _q.identity(), sz)))
+    im.castShadow = im.receiveShadow = true; im.raycast = () => {}; im.name = 'supports'
+    own.geos.push(g); own.mats.push(m); root.add(im)
+  }
+  // 箭头
+  const arr = []
+  for (const g of segs) {
+    const len = g.hi - g.lo
+    if (len < g.r * 8 || len < 0.4) continue
+    const k = Math.max(1, Math.floor(len / 2.6)), dir = g.b.clone().sub(g.a).normalize()
+    for (let j = 1; j <= k; j++) arr.push({ key: g.d.key, pos: g.a.clone().lerp(g.b, k === 1 ? 0.7 : j / (k + 1)).add(new THREE.Vector3(0, g.r + 0.006, 0)), dir, sz: Math.max(0.09, g.r * 1.7) })
+  }
+  if (!arr.length) return
+  const sh = new THREE.Shape(); sh.moveTo(0.5, 0); sh.lineTo(-0.5, 0.42); sh.lineTo(-0.22, 0); sh.lineTo(-0.5, -0.42); sh.closePath()
+  const ag = new THREE.ShapeGeometry(sh).rotateX(-Math.PI / 2), am = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
+  const im = new THREE.InstancedMesh(ag, am, arr.length)
+  arr.forEach((a, i) => { im.setMatrixAt(i, _m.compose(a.pos, _q.setFromAxisAngle(_Y, Math.atan2(-a.dir.z, a.dir.x)), _s.set(a.sz, 1, a.sz))); im.setColorAt(i, new THREE.Color(0xffffff)) })
+  im.raycast = () => {}; im.renderOrder = 2; im.name = 'arrows'
+  own.geos.push(ag); own.mats.push(am); root.add(im)
+  const off = new THREE.Color(dark ? 0x6b747c : 0xa69c86), on = new THREE.Color(0xffffff)
+  out.arrows = { mesh: im, count: arr.length, set(flows) { arr.forEach((a, i) => im.setColorAt(i, flows.get(a.key) ? on : off)); im.instanceColor.needsUpdate = true } }
 }

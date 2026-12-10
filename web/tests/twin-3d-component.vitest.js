@@ -69,8 +69,8 @@ const workshopInView = (S, name) => {
 
 let w = []
 afterEach(() => { w.forEach((x) => x.unmount()); w = []; FAIL.legacy = FAIL.scene = false; KIT.calls = 0; vi.restoreAllMocks() })
-async function mount3d(layout, live = LIVE) {
-  const x = mount(Twin3D, { props: { layout, live, theme: 'warm' }, attachTo: document.body })
+async function mount3d(layout, live = LIVE, extra = {}) {
+  const x = mount(Twin3D, { props: { layout, live, theme: 'warm', ...extra }, attachTo: document.body })
   w.push(x)
   await flushPromises()
   return { x, S: window.__twin3d.S }
@@ -175,4 +175,63 @@ test('告警地环：严重 / 警告的落地设备脚下显示对应颜色的�
   expect(S.rings.get('v1').visible).toBe(false)                   // 提示级不画地环
   expect(S.rings.get('c1').visible).toBe(false)                   // 没告警
   expect(S.ringMats.critical.color.equals(S.colors.crit)).toBe(true)
+})
+
+test('预设视角按钮：全景 / 俯视 / 正面 + 空压机组 / 后处理 + 回到默认；点了镜头换方向，拖动后不再高亮', async () => {
+  const { x, S } = await mount3d(demo(), LIVE, { views: true })
+  const btns = x.findAll('[data-testid=tw3-views] button')
+  expect(btns.map((b) => b.text()).slice(0, 5)).toEqual(['全景', '俯视', '正面', '空压机组', '后处理'])
+  expect(x.find('[data-testid=tw3-views] [aria-label=回到默认视角]').exists()).toBe(true)
+  await btns[1].trigger('click')
+  expect(btns[1].attributes('aria-pressed')).toBe('true')
+  const f = S.fly
+  expect(f).toBeTruthy()
+  const d = f.pos.clone().sub(f.target).normalize()
+  expect(d.y).toBeGreaterThan(0.95)                                // 俯视
+  await x.find('[aria-label=回到默认视角]').trigger('click')
+  expect(btns[0].attributes('aria-pressed')).toBe('true')
+  const y = mount(Twin3D, { props: { layout: demo(), live: LIVE, theme: 'warm' } }); w.push(y)
+  expect(y.find('[data-testid=tw3-views]').exists()).toBe(false)   // 展示模式不给
+})
+
+test('手机低档：标签最多 8 个、都是紧凑卡片（不出名称）、字不小于 12 px 的样式类；阴影关；太卡（4 s 平均 > 45 ms）退回 2D', async () => {
+  const many = demo()
+  const q = { tier: 'low', pixelRatio: 1.5, shadows: false, fps: 30, labels: 8 }
+  const { x, S } = await mount3d(many, LIVE, { quality: q })
+  expect(x.find('.tw3').classes()).toContain('tw3-low')
+  expect(S.renderer.shadowMap.enabled).toBe(false)
+  expect(S.lib.mat.edge.visible).toBe(false)
+  // 走一帧标签布局
+  const shown = () => [...S.labels.values()].filter((l) => l.el.style.display !== 'none')
+  S.perf.warmUntil = 0
+  for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 40))
+  expect(shown().length).toBeLessThanOrEqual(8)
+  for (const l of shown()) if (!l.alarm && !l.part) expect(l.el.classList.contains('tw3-compact'), l.x.d.id).toBe(true)
+  // 太卡：连续 4 s 平均 50 ms
+  let slow = false
+  for (let i = 0; i < 100 && !slow; i++) slow = window.__twin3d.watchSlow(0.05)
+  expect(slow).toBe(true)
+  expect(x.emitted('slow')?.[0]?.[0]).toBeGreaterThan(45)
+})
+
+test('手机低档不太卡（30 帧 = 33 ms）不退回', async () => {
+  await mount3d(demo(), LIVE, { quality: { tier: 'low', pixelRatio: 1.5, shadows: false, fps: 30, labels: 8 } })
+  window.__twin3d.S.perf.warmUntil = 0
+  let slow = false
+  for (let i = 0; i < 300; i++) slow = slow || window.__twin3d.watchSlow(0.034)
+  expect(slow).toBe(false)
+})
+
+test('系统「减少动态效果」：流向 / 风扇不动；点视角按钮镜头直接到位不飞', async () => {
+  const mm = window.matchMedia
+  window.matchMedia = (q) => ({ matches: /reduced-motion/.test(q), media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
+  try {
+    const { S } = await mount3d(demo(), LIVE, { views: true })
+    expect(S.reduced).toBe(true)
+    expect(S.lib.motion).toBe(false)
+    const p0 = S.camera.position.clone()
+    window.__twin3d.pickView('top')
+    expect(S.fly).toBeFalsy()
+    expect(S.camera.position.distanceTo(p0)).toBeGreaterThan(0.01)
+  } finally { window.matchMedia = mm }
 })
