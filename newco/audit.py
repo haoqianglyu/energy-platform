@@ -70,6 +70,8 @@ ACTION_LABELS = {
     "energy_meter.update": "修改用电配置", "energy_area.create": "新建区域", "energy_area.update": "修改区域", "energy_area.delete": "删除区域",
     "energy_subitem.create": "新建用电细分", "energy_subitem.update": "修改用电细分", "energy_subitem.delete": "删除用电细分",
     "energy_category.update": "修改用电大类",
+    "twin_layout.draft_save": "保存孪生图草稿", "twin_layout.draft_discard": "丢弃孪生图草稿", "twin_layout.import": "导入孪生图",
+    "twin_layout.publish": "发布孪生图", "twin_layout.rollback": "回滚孪生图", "twin_layout.withdraw": "撤回孪生图发布",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",

@@ -1,0 +1,654 @@
+"""组态孪生图 PR-4：孪生图管理接口（计划 §2、§4.3–4.5；页签界面见 docs/platform-plan/组态孪生图-界面设计.md 第 1 节）。
+
+GET    /api/admin/projects/{id}/twin            状态：客户现在看到的来源、已发布版本、草稿、问题数、设备上图 / 未摆放 / 隐藏数
+GET    /api/admin/projects/{id}/twin/preview    预览 ?source=current|draft|published|auto 或 ?seq=N：编译后的布局 + 问题清单
+GET    /api/admin/projects/{id}/twin/versions   已发布的版本（页码分页，新在前）
+GET    /api/admin/projects/{id}/twin/draft      草稿全文 + draft_rev（编辑器打开；409 后「载入对方的」）
+GET    /api/admin/projects/{id}/twin/export     导出 JSON 原文 ?source=draft|published|auto 或 ?seq=N（可原样再导入）
+PUT    /api/admin/projects/{id}/twin/draft      存草稿：带 draft_rev，和库里不一致 → 409 draft_conflict（detail 带对方和时间）
+DELETE /api/admin/projects/{id}/twin/draft      丢弃草稿 ?draft_rev=
+POST   /api/admin/projects/{id}/twin/import     导入 JSON 进草稿（不直接发布）；有 error → 422 逐项；check_only 只校验
+POST   /api/admin/projects/{id}/twin/publish    发布草稿：服务端重新合并 + 校验，别站引用 / 编译 error → 422 逐项清单
+POST   /api/admin/projects/{id}/twin/rollback   回滚（confirm = 站码）：用旧版本的内容发一个新版本，rollback_of 指向它
+POST   /api/admin/projects/{id}/twin/withdraw   撤回发布（confirm = 站码）：看板回到仓库文件 / 主机文件 / 自动图
+
+权限：能力 twin_layout（authz.ADMIN_CAPS）。读：6 个角色都有（客户侧只读）；写：平台管理员（全部项目）、代理商管理员（本代理商名下
+项目）；演示账号（只读名单）写一律 403。看不到的项目一律 404（同 api_admin_devcfg._station）。写操作都记审计 twin_layout.*。
+问题清单（逐项）只在这里下发；看板布局接口仍只给一句 layout_warning（计划 §4.3）。
+发布 / 回滚 / 撤回在一个事务里写版本行 + 每站一行，提交后清本进程的 twin-layout / twin-live 缓存（api 单进程，计划 §9.2 第 2 条），
+看板布局接口立即返回新内容。草稿、版本内容上限 512 KB（UTF-8 紧凑 JSON），超了 413 too_large。
+"""
+from __future__ import annotations
+
+import json
+import threading
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, Path, Query, Request
+from fastapi.responses import JSONResponse
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from . import api as A
+from . import authz, listing, twin_auto, twin_site, twin_store
+from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
+from .apidoc import T, perm
+from .audit import audit
+from .errors import ApiError
+
+FEATURE = "twin_layout"
+MAX_BYTES = 512 * 1024
+router = APIRouter()
+RATE = "无单独限流（走全局会话鉴权）。"
+FOREIGN = ("device_gone", "point_gone")                                  # 引用了不在本站的设备 / 测点：发布时是 error
+INFO = ("device_gone", "point_gone", "pipe_dropped", "overlay_orphan")   # 已自动处理、告诉一声（界面设计 1.4「提示」）
+Sid = Annotated[int, Path(description="项目（站）id")]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+def _F(desc: str, **kw):
+    return Field(description=desc, **kw)
+
+
+def _doc(write: bool = False) -> dict:
+    return {**perm.admin(FEATURE, write), "x-rate-limit": RATE}
+
+
+def _errs(*extra: tuple[int, str]) -> dict:
+    out = {401: {"description": "未登录或会话过期"},
+           403: {"description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"},
+           404: {"description": "项目不存在或不在管辖范围（代理商只能看本代理商名下项目）"}}
+    out.update({c: {"description": d} for c, d in extra})
+    return out
+
+
+# ---------- 模型 ----------
+class VersionOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 31, "seq": 7, "mode": "overlay", "note": "移动 2 台", "created_at": "2026-12-10T10:00:00+08:00", "created_by": "张工", "rollback_of_seq": None, "current": True}]})
+    id: int = _F("版本 id")
+    seq: int = _F("本站第几版（从 1 起）")
+    mode: Literal["overlay", "full"] = _F("overlay = 改动层（合并到自动底图上）；full = 整份文档")
+    note: str = _F("备注（发布时没填 = 自动生成的改动摘要）")
+    created_at: str = _F("发布时间")
+    created_by: str | None = _F("发布人（客户侧看平台账号显示为「刻度云平台运维」）")
+    rollback_of_seq: int | None = _F("回滚自第几版；不是回滚为 null")
+    current: bool = _F("是不是当前发布（看板显示）的版本")
+
+
+class VersionPage(listing.Page[VersionOut]):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": [{"id": 31, "seq": 7, "mode": "overlay", "note": "移动 2 台", "created_at": "2026-12-10T10:00:00+08:00", "created_by": "张工", "rollback_of_seq": None, "current": True}], "page": 1, "page_size": 20, "total": 1}]})
+
+
+class DraftMeta(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"mode": "overlay", "by": "张工", "at": "2026-12-10T10:00:00+08:00", "base_seq": 7, "changes": 3, "summary": "移动 2 台、隐藏 1 台"}]})
+    mode: Literal["overlay", "full"] = _F("草稿格式")
+    by: str | None = _F("最后保存人")
+    at: str | None = _F("最后保存时间")
+    base_seq: int | None = _F("草稿是从第几版改出来的；从没发布过为 null")
+    changes: int = _F("和当前发布的版本比改了几处（整份替换算 1 处）")
+    summary: str = _F("自动生成的改动摘要")
+
+
+class Issue(BaseModel):
+    level: Literal["error", "warn", "info"] = _F("error = 不能发布；warn = 能画但不完整（提醒）；info = 系统已自动处理（提示）")
+    code: str = _F("问题码（device_gone / point_gone / pipe_dropped / overlay_orphan / new_device / compile_site 的码等）")
+    msg: str = _F("给人看的说明（含位置）")
+    path: str | None = _F("文档里的位置，如 assets.add[0]", default=None)
+    ref: str | None = _F("相关的节点 / 管道 id（编译问题才有）", default=None)
+    device: str | None = _F("设备编码（new_device 才有）", default=None)
+    name: str | None = _F("设备名称（new_device 才有）", default=None)
+
+
+class Counts(BaseModel):
+    error: int = _F("错误条数")
+    warn: int = _F("提醒条数")
+    info: int = _F("提示条数")
+
+
+class DeviceCounts(BaseModel):
+    total: int = _F("本站应上图的设备台数（自动底图里有设备行的节点）")
+    on_map: int = _F("已上图台数")
+    unplaced: int = _F("未摆放台数（改动层摆过坐标时，排在「未摆放」行的；整份文档里没有的新设备）")
+    hidden: int = _F("改动层隐藏的台数")
+
+
+class IssueCounts(Counts):
+    of: Literal["draft", "current"] = _F("计的是哪一份：有草稿 = 草稿（决定能不能发布），否则 = 客户现在看到的")
+
+
+class StatusOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"station_id": 12, "station_code": "st-demo-01", "twin_auto": False, "source": "db", "fallback": None, "published": {"id": 31, "seq": 7, "mode": "overlay", "note": "移动 2 台", "created_at": "2026-12-10T10:00:00+08:00", "created_by": "张工", "rollback_of_seq": None, "current": True}, "draft_rev": 4, "draft": None, "issues": {"of": "current", "error": 0, "warn": 1, "info": 0}, "devices": {"total": 9, "on_map": 9, "unplaced": 1, "hidden": 0}, "can_edit": True}]})
+    station_id: int = _F("项目（站）id")
+    station_code: str = _F("站码（回滚 / 撤回的 confirm 填它）")
+    twin_auto: bool = _F("自动图开关 TWIN_AUTO 是否打开（关时没有文件的站显示老的默认图）")
+    source: Literal["db", "repo", "local", "auto", "default"] = _F("客户现在看到的来源：db 平台已发布 / repo 仓库文件 / local 主机文件 / auto 自动图 / default 默认图（只画空压机）")
+    fallback: str | None = _F("排在前面的来源用不了、退回自动图的原因；正常为 null")
+    published: VersionOut | None = _F("当前发布的版本；没发布过或已撤回为 null")
+    draft_rev: int = _F("草稿乐观锁：存草稿 / 丢弃 / 导入 / 发布时带上")
+    draft: DraftMeta | None = _F("草稿；没有为 null")
+    issues: IssueCounts = _F("问题条数")
+    devices: DeviceCounts = _F("设备上图情况（按客户现在看到的那份算）")
+    can_edit: bool = _F("当前账号能不能在这个项目上编辑 / 发布")
+
+
+class PreviewOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"source": "draft", "seq": None, "used": "pick", "fallback": None, "layout": {"version": 2, "devices": [], "links": []}, "issues": [{"level": "warn", "code": "new_device", "msg": "新录入的设备还没摆到图上（排在「未摆放」行）", "device": "c4", "name": "4 号机"}], "counts": {"error": 0, "warn": 1, "info": 0}, "devices": {"total": 4, "on_map": 4, "unplaced": 1, "hidden": 0}}]})
+    source: Literal["current", "draft", "published", "auto", "version"] = _F("看的是哪一份（带 seq 时为 version）")
+    seq: int | None = _F("看某一版时的版本号")
+    used: Literal["db", "repo", "local", "pick", "auto", "default"] = _F("实际画出来的：pick = 就是要看的那份；auto / default = 那份画不出来、退回了自动图 / 默认图")
+    fallback: str | None = _F("画不出来的原因；正常为 null")
+    layout: dict[str, Any] = _F("编译后的布局（形状同看板 GET /api/stations/{station}/twin/layout）")
+    issues: list[Issue] = _F("问题清单（逐项）")
+    counts: Counts = _F("各级问题条数")
+    devices: DeviceCounts = _F("设备上图情况")
+
+
+class DraftOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"draft_rev": 4, "mode": "overlay", "content": {"schema": "newco.twin.overlay/1"}, "by": "张工", "at": "2026-12-10T10:00:00+08:00", "base_seq": 7}]})
+    draft_rev: int = _F("草稿乐观锁")
+    mode: Literal["overlay", "full"] | None = _F("草稿格式；没有草稿为 null")
+    content: dict[str, Any] | None = _F("草稿原文；没有草稿为 null")
+    by: str | None = _F("最后改动草稿的人（含发布 / 丢弃）")
+    at: str | None = _F("最后改动时间")
+    base_seq: int | None = _F("草稿是从第几版改出来的")
+
+
+class DraftBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 3, "mode": "overlay", "content": {"schema": "newco.twin.overlay/1", "views": {"2d": {"nodes": {"c1": [120, 200]}}}}}]})
+    draft_rev: int = _F("上次读到的 draft_rev（没有草稿时用状态接口给的）", ge=0)
+    mode: Literal["overlay", "full"] = _F("overlay = 改动层（schema 为 newco.twin.overlay/1）；full = 整份 schema 2 / 旧格式文档")
+    content: dict[str, Any] = _F("草稿原文（≤ 512 KB）；可以带问题，发布时再校验")
+
+
+class ImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 3, "content": {"schema": "newco.twin.site/2", "assets": []}, "check_only": True}]})
+    draft_rev: int = _F("上次读到的 draft_rev（导入会替换现有草稿）", ge=0)
+    content: dict[str, Any] = _F("要导入的 JSON（≤ 512 KB）：改动层、schema 2 整份文档或旧格式（version 1）文档")
+    mode: Literal["overlay", "full"] | None = _F("不填按内容判断（schema 为改动层 → overlay，其余 → full）", default=None)
+    check_only: bool = _F("true = 只校验、返回问题清单，不存", default=False)
+
+
+class ImportOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"saved": True, "mode": "full", "draft_rev": 4, "issues": [], "counts": {"error": 0, "warn": 0, "info": 0}}]})
+    saved: bool = _F("是否已存进草稿（check_only 时为 false）")
+    mode: Literal["overlay", "full"] = _F("按哪种格式导入")
+    draft_rev: int = _F("现在的 draft_rev")
+    issues: list[Issue] = _F("问题清单（只有提醒 / 提示；有错误时是 422）")
+    counts: Counts = _F("各级问题条数")
+
+
+class DraftSaved(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"draft_rev": 4, "at": "2026-12-10T10:00:00+08:00"}]})
+    draft_rev: int = _F("新的 draft_rev（下次存时带它）")
+    at: str | None = _F("保存时间")
+
+
+class PublishBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"draft_rev": 4, "note": "按现场调整走管"}]})
+    draft_rev: int = _F("上次读到的 draft_rev（发布的就是这一份）", ge=0)
+    note: Note = _F("备注（选填，≤ 200 字；不填用自动生成的改动摘要）", default="")
+
+
+class RollbackBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"seq": 5, "confirm": "st-demo-01", "note": ""}]})
+    seq: int = _F("回滚到第几版", ge=1)
+    confirm: str = _F("输入站码确认")
+    note: Note = _F("备注（选填；不填为「回滚到第 N 版」）", default="")
+
+
+class WithdrawBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"confirm": "st-demo-01"}]})
+    confirm: str = _F("输入站码确认")
+
+
+class PublishOut(VersionOut):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"id": 32, "seq": 8, "mode": "overlay", "note": "移动 2 台", "created_at": "2026-12-10T10:00:00+08:00", "created_by": "张工", "rollback_of_seq": None, "current": True, "summary": "移动 2 台", "draft_rev": 5, "issues": []}]})
+    summary: str = _F("自动生成的改动摘要（和上一个发布的版本比）")
+    draft_rev: int = _F("现在的 draft_rev")
+    issues: list[Issue] = _F("带着发布的提醒 / 提示（回滚、撤回为空）")
+
+
+class WithdrawOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True, "source": "auto"}]})
+    ok: bool = _F("成功")
+    source: Literal["repo", "local", "auto", "default"] = _F("撤回后看板显示的来源")
+
+
+class OkOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True, "draft_rev": 5}]})
+    ok: bool = _F("成功")
+    draft_rev: int = _F("现在的 draft_rev")
+
+
+# ---------- 范围、读写的共用部分 ----------
+def _station(c, request, write: bool, lock: bool = False) -> tuple[dict, authz.AdminScope]:
+    """能力 + 站可见范围。写的范围只含持有可写角色的站：代理商管理员 = 本代理商名下项目，混合角色在别处只是客户 / 巡查员的站
+    不算（authz.admin_scope 按「对该功能有所需权限的角色」算 station_ids，同 api_admin_devcfg._visible 的效果）。"""
+    sid = request.path_params["station_id"]
+    sc = authz.principal(c, request).require_admin_scope(FEATURE, write)
+    r = c.execute("SELECT id, tenant_id, code, name, agent_id FROM station WHERE id = %s" + (" FOR SHARE" if lock else ""), (sid,)).fetchone()
+    if not r or not sc.sees_station(r[0]):
+        raise ApiError(404, "项目不存在", "not_found")
+    return {"id": r[0], "tenant_id": r[1], "code": r[2], "name": r[3], "agent_id": r[4]}, sc
+
+
+def _can_edit(c, request, st: dict) -> bool:
+    sc = authz.principal(c, request).admin_scope(FEATURE, True)
+    return bool(sc and sc.sees_station(st["id"]))
+
+
+def _row(c, st: dict, lock: bool = False) -> dict:
+    """每站一行（twin_layout）；写之前先补一行（没有时），再 FOR UPDATE 锁住：同站的存草稿 / 发布 / 回滚 / 撤回排队。"""
+    if lock:
+        c.execute("INSERT INTO twin_layout (station_id, tenant_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (st["id"], st["tenant_id"]))
+    r = c.execute("SELECT t.published_id, t.draft, t.draft_mode, t.draft_rev, coalesce(u.display_name, u.login), t.draft_at, b.seq "
+                  "FROM twin_layout t LEFT JOIN users u ON u.id = t.draft_by "
+                  "LEFT JOIN twin_layout_version b ON b.id = t.draft_base_id AND b.station_id = t.station_id "
+                  "WHERE t.station_id = %s AND t.tenant_id = %s" + (" FOR UPDATE OF t" if lock else ""), (st["id"], st["tenant_id"])).fetchone()
+    keys = ("published_id", "draft", "draft_mode", "draft_rev", "by", "at", "base_seq")
+    out = dict(zip(keys, r)) if r else dict.fromkeys(keys)
+    out["draft_rev"] = out["draft_rev"] or 0
+    out["at"] = out["at"].isoformat() if out["at"] else None
+    return out
+
+
+V_COLS = ("v.id, v.seq, v.mode, v.note, v.created_at, v.created_by, r.seq, v.content, "
+          "coalesce(u.display_name, u.login), " + authz.platform_account_sql("v.created_by"))
+V_FROM = ("twin_layout_version v LEFT JOIN twin_layout_version r ON r.id = v.rollback_of AND r.station_id = v.station_id "
+          "LEFT JOIN users u ON u.id = v.created_by")
+
+
+def _version(c, st: dict, *, seq: int | None = None, vid: int | None = None) -> tuple | None:
+    cond, arg = ("v.seq = %s", seq) if seq is not None else ("v.id = %s", vid)
+    return c.execute(f"SELECT {V_COLS} FROM {V_FROM} WHERE v.station_id = %s AND v.tenant_id = %s AND {cond}",
+                     (st["id"], st["tenant_id"], arg)).fetchone()
+
+
+def _vout(r, published_id, privileged: bool = True) -> dict:
+    by = PLATFORM_ACTOR_LABEL if r[9] and not privileged else r[8]
+    return {"id": r[0], "seq": r[1], "mode": r[2], "note": r[3], "created_at": r[4].isoformat(), "created_by": by,
+            "rollback_of_seq": r[6], "current": r[0] == published_id}
+
+
+def _size_ok(content: dict) -> None:
+    n = len(json.dumps(content, ensure_ascii=False, separators=(",", ":")).encode())
+    if n > MAX_BYTES:
+        raise ApiError(413, f"内容 {n // 1024} KB，超过上限 {MAX_BYTES // 1024} KB", "too_large")
+
+
+def _shape(content: dict, mode: str | None, st: dict) -> str:
+    """格式：改动层 / 整份（schema 2 或旧格式）。认不出、和给的 mode 对不上、文件写着别的站 → 422 逐项。"""
+    got = ("overlay" if content.get("schema") == twin_store.OVERLAY_SCHEMA else
+           "full" if twin_site.is_site_config(content) or isinstance(content.get("devices"), list) else None)
+    bad = []
+    if got is None:
+        bad.append(_issue("error", "unknown_format", f"认不出格式：要么是改动层（schema = {twin_store.OVERLAY_SCHEMA}），"
+                                                     "要么是 schema 2 文档（assets），要么是旧格式（devices）", "schema"))
+    elif mode is not None and mode != got:
+        bad.append(_issue("error", "mode_mismatch", f"内容是 {got} 格式，和 mode = {mode} 对不上", "schema"))
+    for k, want in (("station", st["code"]), ("tenant", st["tenant_id"])):
+        if content.get(k) not in (None, want):
+            bad.append(_issue("error", "other_station", f"文件里的 {k} 不是本项目（拷错文件了？）", k))
+    if bad:
+        raise ApiError(422, bad, "twin_invalid")
+    return got
+
+
+def _issue(level, code, msg, path=None, **kw) -> dict:
+    return {"level": level, "code": code, "msg": msg, **({"path": path} if path else {}), **kw}
+
+
+def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> dict:
+    """编译一份布局（pick 同 api._twin_compose）并整理问题清单和设备上图情况。strict（草稿 / 导入）：引用了不在本站的设备 / 测点
+    记 error（发布时拦）；否则记 info（已自动摘掉）。"""
+    lay, meta = A._twin_compose(st, pick, conn=c)
+    fell = pick is not None and meta["source"] in ("auto", "default") and pick != "auto"
+    issues = []
+    for i in meta["issues"]:
+        lv = "error" if strict and i["code"] in FOREIGN else "info" if i["code"] in INFO else "warn"
+        issues.append(_issue(lv, i["code"], i["msg"] + ("（不属于本站，不能发布）" if lv == "error" else ""), i.get("path")))
+    if meta["error"] and (fell or pick is None):
+        issues += [_issue("error", i.get("code", "bad_structure"), i["msg"], i.get("path"),
+                          **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {})) for i in meta["fail_issues"]]
+        if not meta["fail_issues"]:
+            issues.append(_issue("error", "unusable", meta["error"]))
+        if pick is None:   # 看板那份：已经退回自动图，客户看到的是自动图——记成提醒，不算「不能发布」
+            issues = [{**i, "level": "warn"} if i["level"] == "error" else i for i in issues]
+    if not fell:
+        issues += [_issue("warn", i["code"], i["msg"], i.get("path"), **({"ref": i["ref"]} if isinstance(i.get("ref"), str) else {}))
+                   for i in lay.get("issues") or [] if i.get("level") == "warn"]
+    ctx = meta["ctx"]
+    stype = ctx["stype"] if ctx["stype"] is not None else c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
+    base = twin_auto.generate(st["code"], ctx["devs"], ctx["pstat"], stype)
+    names = {d["code"]: d["name"] for d in ctx["devs"]}
+    want = [a["device"] for a in base.get("assets") or [] if isinstance(a, dict) and a.get("device") in names]
+    on = {d.get("device") for d in lay["devices"]}
+    on_map = [x for x in want if x in on]
+    ov = content if isinstance(content, dict) and content.get("schema") == twin_store.OVERLAY_SCHEMA and not fell else None
+    hidden = set()
+    if ov is not None:   # 改动层：隐藏的；摆过坐标时排在「未摆放」行的（底图和改动层都没给坐标，twin_store._place）
+        oa = ov.get("assets") if isinstance(ov.get("assets"), dict) else {}
+        hidden = {h for h in oa.get("hide") or [] if isinstance(h, str) and h in names}
+        v2 = (ov.get("views") or {}).get("2d") if isinstance(ov.get("views"), dict) else None
+        pinned = set((v2 or {}).get("nodes") or {}) if isinstance(v2, dict) and isinstance(v2.get("nodes"), dict) else set()
+        base_xy = set(((base.get("views") or {}).get("2d") or {}).get("nodes") or {})
+        placed = set((lay.get("view2d") or {}).get("nodes") or {})
+        new = [d["device"] for d in lay["devices"] if d.get("device") in names and d["id"] in placed
+               and d["id"] not in pinned and d["id"] not in base_xy]
+        msg = "新录入的设备还没摆到图上（排在「未摆放」行）"
+    elif meta["source"] in ("auto", "default") and not fell:
+        new, msg = [], ""
+    else:   # 整份文档 / 文件：本站有、图上没有的设备
+        new, msg = [x for x in want if x not in on], "本站有这台设备，图上没有（整份文档不会自动加新设备）"
+    issues += [_issue("warn", "new_device", msg, device=x, name=names.get(x)) for x in new]
+    counts = {k: sum(i["level"] == k for i in issues) for k in ("error", "warn", "info")}
+    return {"layout": lay, "meta": meta, "issues": issues, "counts": counts,
+            "devices": {"total": len(want), "on_map": len(on_map), "unplaced": len(new), "hidden": len(hidden)}}
+
+
+def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str) -> tuple[int, str]:
+    """改动摘要：和当前发布的版本比。两边都是改动层时按段数改了几处；其余（整份 / 格式变了）算整份替换。"""
+    if new_mode != "overlay" or (old is not None and old_mode != "overlay"):
+        return (0, "无改动") if old == new else (1, "整份替换")
+    old = old or {}
+
+    def g(d, *ks):
+        for k in ks:
+            d = d.get(k) if isinstance(d, dict) else None
+        return d
+
+    def keyed(a, b):
+        a, b = (a if isinstance(a, dict) else {}), (b if isinstance(b, dict) else {})
+        return sum(a.get(k) != b.get(k) for k in set(a) | set(b))
+
+    def listed(a, b):
+        a, b = (a if isinstance(a, list) else []), (b if isinstance(b, list) else [])
+        sa, sb = {json.dumps(x, sort_keys=True) for x in a}, {json.dumps(x, sort_keys=True) for x in b}
+        return len(sa ^ sb)
+    parts = [("移动", keyed(g(old, "views", "2d", "nodes"), g(new, "views", "2d", "nodes")), "台"),
+             ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
+             ("改属性", keyed(g(old, "assets", "patch"), g(new, "assets", "patch")), "台"),
+             ("增删示意图元", listed(g(old, "assets", "add"), g(new, "assets", "add")), "个"),
+             ("改绑定", keyed(g(old, "bindings"), g(new, "bindings")), "台"),
+             ("改管道", int(g(old, "topology") != g(new, "topology")), "处"),
+             ("改标注 / 区域 / 3D", sum(g(old, *p) != g(new, *p) for p in (("views", "2d", k) for k in ("size", "pipes", "labels", "notes", "areas")))
+              + int(g(old, "views", "3d") != g(new, "views", "3d")) + int(old.get("title") != new.get("title")), "处")]
+    n = sum(x for _, x, _ in parts)
+    return n, "、".join(f"{a} {x} {u}" for a, x, u in parts if x) or "无改动"
+
+
+def _published_content(c, st: dict, published_id) -> tuple[dict | None, str | None]:
+    if published_id is None:
+        return None, None
+    r = _version(c, st, vid=published_id)
+    return (r[7], r[2]) if r else (None, None)
+
+
+def _conflict(row: dict, rev: int) -> None:
+    if row["draft_rev"] != rev:
+        raise ApiError(409, {"message": "别人刚改过这张图的草稿，两份不能自动合并", "draft_rev": row["draft_rev"],
+                             "by": row["by"], "at": row["at"]}, "draft_conflict")
+
+
+def _drop_cache(sid: int) -> None:
+    """清本进程的看板布局缓存。先拿该键的计算锁：正在算的那一次（可能读的是发布前的）算完、写进缓存后再清，不会留下旧的。"""
+    for k in (f"twin-layout:{sid}", f"twin-live:{sid}"):
+        with A._cache_lock:
+            lock = A._key_locks.setdefault(k, threading.Lock())
+        with lock, A._cache_lock:
+            A._cache.pop(k, None)
+
+
+# ---------- 读 ----------
+@router.get("/api/admin/projects/{station_id}/twin", tags=[T.TWIN_ADMIN], response_model=StatusOut, summary="孪生图状态",
+            responses=_errs(), openapi_extra=_doc())
+def twin_admin_status(station_id: Sid, request: Request):
+    """页签状态条：客户现在看到的是哪份（平台已发布 / 仓库文件 / 主机文件 / 自动图 / 默认图）、当前发布的版本、草稿（谁、什么时候、
+    改了几处）、问题条数（有草稿按草稿算，决定能不能发布）、设备上图 / 未摆放 / 隐藏台数。"""
+    with A.pool.connection() as c:
+        st, sc = _station(c, request, False)
+        row = _row(c, st)
+        cur = _evaluate(c, st, None, False)
+        pub_content, pub_mode = _published_content(c, st, row["published_id"])
+        if cur["meta"]["source"] == "db":   # 上图情况按客户看到的那份算：改动层要拿原文判断隐藏 / 未摆放
+            cur = _evaluate(c, st, {"id": row["published_id"], "mode": pub_mode, "content": pub_content}, False, pub_content)
+            cur["meta"]["source"] = "db"
+        pv = _version(c, st, vid=row["published_id"]) if row["published_id"] else None
+        draft, counts, of = None, cur["counts"], "current"
+        if row["draft"] is not None:
+            n, text = _diff(pub_content, pub_mode, row["draft"], row["draft_mode"])
+            draft = {"mode": row["draft_mode"], "by": row["by"], "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
+            counts, of = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])["counts"], "draft"
+        priv = _privileged(sc, st["agent_id"])
+        return {"station_id": st["id"], "station_code": st["code"], "twin_auto": A._twin_auto_on(), "source": cur["meta"]["source"],
+                "fallback": cur["meta"]["error"], "published": _vout(pv, row["published_id"], priv) if pv else None,
+                "draft_rev": row["draft_rev"], "draft": draft, "issues": {"of": of, **counts}, "devices": cur["devices"],
+                "can_edit": _can_edit(c, request, st)}
+
+
+def _pick(c, st: dict, row: dict, source: str, seq: int | None):
+    """预览 / 导出要的那一份 → (pick, 原文, 格式)。"""
+    if seq is not None:
+        r = _version(c, st, seq=seq)
+        if not r:
+            raise ApiError(404, "版本不存在", "not_found")
+        return {"id": r[0], "mode": r[2], "content": r[7]}, r[7], r[2]
+    if source == "draft":
+        if row["draft"] is None:
+            raise ApiError(404, "没有草稿", "not_found")
+        return {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, row["draft"], row["draft_mode"]
+    if source == "published":
+        content, mode = _published_content(c, st, row["published_id"])
+        if content is None:
+            raise ApiError(404, "还没有发布过（或已撤回）", "not_found")
+        return {"id": row["published_id"], "mode": mode, "content": content}, content, mode
+    return ("auto", None, None) if source == "auto" else (None, None, None)
+
+
+@router.get("/api/admin/projects/{station_id}/twin/preview", tags=[T.TWIN_ADMIN], response_model=PreviewOut, summary="孪生图预览",
+            responses=_errs((404, "项目不存在 / 没有草稿 / 没发布过 / 版本不存在")), openapi_extra=_doc())
+def twin_preview(station_id: Sid, request: Request,
+                 source: Literal["current", "draft", "published", "auto"] = Query("current", description="current = 客户现在看到的（同看板）；draft 草稿；published 当前发布的版本；auto 通用自动底图（不看 TWIN_AUTO）"),
+                 seq: int | None = Query(None, ge=1, description="看某一版（给了就不看 source）")):
+    """编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；
+    已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。"""
+    with A.pool.connection() as c:
+        st, _ = _station(c, request, False)
+        pick, content, _mode = _pick(c, st, _row(c, st), source, seq)
+        ev = _evaluate(c, st, pick, source == "draft" and seq is None, content)
+        return {"source": "version" if seq is not None else source, "seq": seq, "used": ev["meta"]["source"], "fallback": ev["meta"]["error"],
+                "layout": ev["layout"], "issues": ev["issues"], "counts": ev["counts"], "devices": ev["devices"]}
+
+
+@router.get("/api/admin/projects/{station_id}/twin/versions", tags=[T.TWIN_ADMIN], response_model=VersionPage, summary="孪生图版本列表",
+            responses=_errs(), openapi_extra=_doc())
+def twin_versions(station_id: Sid, request: Request, params: listing.PageParams = Depends(listing.page_params)):
+    """已发布的版本（不可变），页码分页，新在前。current 标出看板正在显示的那一版。"""
+    with A.pool.connection() as c:
+        st, sc = _station(c, request, False)
+        pid, priv = _row(c, st)["published_id"], _privileged(sc, st["agent_id"])
+        return listing.fetch_page(c, cols=V_COLS, from_sql=V_FROM, conds=["v.station_id = %(s)s", "v.tenant_id = %(t)s"],
+                                  args={"s": st["id"], "t": st["tenant_id"]}, keys=(listing.SortKey("v.seq", True),), params=params,
+                                  row=lambda r: _vout(r, pid, priv))
+
+
+@router.get("/api/admin/projects/{station_id}/twin/draft", tags=[T.TWIN_ADMIN], response_model=DraftOut, summary="孪生图草稿",
+            responses=_errs(), openapi_extra=_doc())
+def twin_draft(station_id: Sid, request: Request):
+    """草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。"""
+    with A.pool.connection() as c:
+        st, _ = _station(c, request, False)
+        row = _row(c, st)
+        return {"draft_rev": row["draft_rev"], "mode": row["draft_mode"], "content": row["draft"], "by": row["by"], "at": row["at"],
+                "base_seq": row["base_seq"]}
+
+
+@router.get("/api/admin/projects/{station_id}/twin/export", tags=[T.TWIN_ADMIN], response_model=dict[str, Any], summary="导出孪生图 JSON",
+            responses=_errs((404, "项目不存在 / 没有草稿 / 没发布过 / 版本不存在")),
+            openapi_extra={**_doc(), "responses": {"200": {"description": "JSON 原文（附件下载）", "content": {"application/json": {
+                "schema": {"type": "object", "description": "改动层 / schema 2 文档 / 旧格式文档原文"},
+                "example": {"schema": "newco.twin.overlay/1", "views": {"2d": {"nodes": {"c1": [120, 200]}}}}}}}}})
+def twin_export(station_id: Sid, request: Request,
+                source: Literal["draft", "published", "auto"] = Query("published", description="draft 草稿；published 当前发布的版本；auto 通用自动底图（schema 2，可改了再整份导入）"),
+                seq: int | None = Query(None, ge=1, description="导出某一版（给了就不看 source）")):
+    """原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。"""
+    with A.pool.connection() as c:
+        st, _ = _station(c, request, False)
+        _p, content, _mode = _pick(c, st, _row(c, st), source, seq)
+        if content is None:   # auto
+            ev = A._twin_compose(st, "auto", conn=c)[1]["ctx"]
+            stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
+            content = twin_auto.generate(st["code"], ev["devs"], ev["pstat"], stype)
+        name = f"twin-{st['code']}-{f'v{seq}' if seq else source}.json"
+        return JSONResponse(content, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# ---------- 写 ----------
+def _draft_write(c, request, st: dict, rev: int, mode: str, content: dict, action: str, extra: dict) -> dict:
+    row = _row(c, st, lock=True)
+    _conflict(row, rev)
+    r = c.execute("UPDATE twin_layout SET draft = %s, draft_mode = %s, draft_rev = draft_rev + 1, draft_by = %s, draft_at = now(), "
+                  "draft_base_id = CASE WHEN draft IS NULL THEN published_id ELSE draft_base_id END "
+                  "WHERE station_id = %s RETURNING draft_rev, draft_at", (Jsonb(content), mode, request.state.user["id"], st["id"])).fetchone()
+    audit(c, request, action, "station", st["id"], {"mode": mode, "draft_rev": r[0], **extra}, station_id=st["id"])
+    return {"draft_rev": r[0], "at": r[1].isoformat()}
+
+
+@router.put("/api/admin/projects/{station_id}/twin/draft", tags=[T.TWIN_ADMIN], response_model=DraftSaved, summary="保存孪生图草稿",
+            responses=_errs((409, "draft_rev 不一致（draft_conflict，detail 带对方和时间）"), (413, "超过 512 KB"),
+                            (422, "格式认不出 / 和 mode 对不上 / 文件写着别的站（twin_invalid，逐项）")), openapi_extra=_doc(True))
+def twin_draft_save(station_id: Sid, body: DraftBody, request: Request):
+    """整份替换草稿（编辑器手动保存 + 30 秒自动保存）。只查格式和大小，内容问题在预览 / 发布时查。
+    409 时前端可「用我的覆盖」：先 GET 草稿拿最新 draft_rev 再存。审计 twin_layout.draft_save。"""
+    _size_ok(body.content)
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            _shape(body.content, body.mode, st)
+            return _draft_write(c, request, st, body.draft_rev, body.mode, body.content, "twin_layout.draft_save", {})
+
+
+@router.delete("/api/admin/projects/{station_id}/twin/draft", tags=[T.TWIN_ADMIN], response_model=OkOut, summary="丢弃孪生图草稿",
+               responses=_errs((409, "draft_rev 不一致（draft_conflict）")), openapi_extra=_doc(True))
+def twin_draft_discard(station_id: Sid, request: Request, draft_rev: int = Query(..., ge=0, description="上次读到的 draft_rev")):
+    """清掉草稿（已发布的版本不受影响）。没有草稿时什么都不做。审计 twin_layout.draft_discard。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            row = _row(c, st, lock=True)
+            _conflict(row, draft_rev)
+            if row["draft"] is None:
+                return {"ok": True, "draft_rev": row["draft_rev"]}
+            rev = c.execute("UPDATE twin_layout SET draft = NULL, draft_mode = NULL, draft_base_id = NULL, draft_rev = draft_rev + 1, "
+                            "draft_by = %s, draft_at = now() WHERE station_id = %s RETURNING draft_rev",
+                            (request.state.user["id"], st["id"])).fetchone()[0]
+            audit(c, request, "twin_layout.draft_discard", "station", st["id"], {"draft_rev": rev, "mode": row["draft_mode"]}, station_id=st["id"])
+            return {"ok": True, "draft_rev": rev}
+
+
+@router.post("/api/admin/projects/{station_id}/twin/import", tags=[T.TWIN_ADMIN], response_model=ImportOut, summary="导入孪生图 JSON",
+             responses=_errs((409, "draft_rev 不一致（draft_conflict）"), (413, "超过 512 KB"),
+                             (422, "格式认不出、引用了不在本站的设备 / 测点、编译有 error（twin_invalid，逐项）")), openapi_extra=_doc(True))
+def twin_import(station_id: Sid, body: ImportBody, request: Request):
+    """导入进草稿（替换现有草稿），不直接发布。校验和发布相同：有 error → 422 逐项、不存；只有提醒 / 提示 → 存，返回清单。
+    check_only = true 只校验不存（导入弹窗先列问题，用户点「仍然导入为草稿」再存）。审计 twin_layout.import（只校验不记）。"""
+    _size_ok(body.content)
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            mode = _shape(body.content, body.mode, st)
+            ev = _evaluate(c, st, {"id": None, "mode": mode, "content": body.content}, True, body.content)
+            if ev["counts"]["error"]:
+                raise ApiError(422, ev["issues"], "twin_invalid")
+            if body.check_only:
+                return {"saved": False, "mode": mode, "draft_rev": _row(c, st)["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
+            out = _draft_write(c, request, st, body.draft_rev, mode, body.content, "twin_layout.import",
+                               {"warn": ev["counts"]["warn"], "info": ev["counts"]["info"]})
+            return {"saved": True, "mode": mode, "draft_rev": out["draft_rev"], "issues": ev["issues"], "counts": ev["counts"]}
+
+
+def _new_version(c, request, st: dict, mode: str, content: dict, note: str, rollback_of: int | None) -> int:
+    seq = c.execute("SELECT coalesce(max(seq), 0) + 1 FROM twin_layout_version WHERE station_id = %s", (st["id"],)).fetchone()[0]
+    return c.execute("INSERT INTO twin_layout_version (tenant_id, station_id, seq, mode, content, rollback_of, note, created_by) "
+                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                     (st["tenant_id"], st["id"], seq, mode, Jsonb(content), rollback_of, note[:200], request.state.user["id"])).fetchone()[0]
+
+
+@router.post("/api/admin/projects/{station_id}/twin/publish", status_code=201, tags=[T.TWIN_ADMIN], response_model=PublishOut,
+             summary="发布孪生图草稿",
+             responses=_errs((409, "没有草稿（state_changed）或 draft_rev 不一致（draft_conflict）"),
+                             (422, "引用了不在本站的设备 / 测点、编译有 error、整份画不出来（twin_invalid，逐项）")), openapi_extra=_doc(True))
+def twin_publish(station_id: Sid, body: PublishBody, request: Request):
+    """服务端重新合并 + 校验（不信前端的校验结果）→ 写一个新版本 → 设为当前发布、清空草稿 → 审计 twin_layout.publish，一个事务；
+    提交后清本进程的布局缓存，看板立即显示新版本。备注不填用自动生成的改动摘要。提醒 / 提示可以带着发布。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, sc = _station(c, request, True, lock=True)
+            row = _row(c, st, lock=True)
+            if row["draft"] is None:
+                raise ApiError(409, "没有草稿可发布", "state_changed")
+            _conflict(row, body.draft_rev)
+            ev = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])
+            if ev["counts"]["error"]:
+                raise ApiError(422, ev["issues"], "twin_invalid")
+            old, old_mode = _published_content(c, st, row["published_id"])
+            _n, summary = _diff(old, old_mode, row["draft"], row["draft_mode"])
+            vid = _new_version(c, request, st, row["draft_mode"], row["draft"], body.note or summary, None)
+            rev = c.execute("UPDATE twin_layout SET published_id = %s, draft = NULL, draft_mode = NULL, draft_base_id = NULL, "
+                            "draft_rev = draft_rev + 1, draft_by = %s, draft_at = now() WHERE station_id = %s RETURNING draft_rev",
+                            (vid, request.state.user["id"], st["id"])).fetchone()[0]
+            v = _vout(_version(c, st, vid=vid), vid)
+            audit(c, request, "twin_layout.publish", "station", st["id"],
+                  {"version_id": vid, "seq": v["seq"], "mode": row["draft_mode"], "note": body.note, "summary": summary,
+                   "warn": ev["counts"]["warn"]}, station_id=st["id"])
+        _drop_cache(st["id"])
+        return {**v, "summary": summary, "draft_rev": rev, "issues": ev["issues"]}
+
+
+@router.post("/api/admin/projects/{station_id}/twin/rollback", status_code=201, tags=[T.TWIN_ADMIN], response_model=PublishOut,
+             summary="回滚孪生图",
+             responses=_errs((400, "confirm 不是站码（confirm_required）"), (404, "项目或版本不存在"), (409, "已经是当前显示的版本（state_changed）")),
+             openapi_extra=_doc(True))
+def twin_rollback(station_id: Sid, body: RollbackBody, request: Request):
+    """用第 seq 版的内容发一个新版本（rollback_of 指向它）并设为当前发布；中间的版本都还在，草稿不受影响。
+    不重新校验（那一版发布时校验过；之后设备变了由看板逐项降级）。撤回后回滚到最近一版 = 重新发布。审计 twin_layout.rollback。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            if body.confirm != st["code"]:
+                raise ApiError(400, "confirm 要填项目的站码", "confirm_required")
+            row = _row(c, st, lock=True)
+            src = _version(c, st, seq=body.seq)
+            if not src:
+                raise ApiError(404, "版本不存在", "not_found")
+            if src[0] == row["published_id"]:
+                raise ApiError(409, f"第 {body.seq} 版就是当前显示的版本", "state_changed")
+            vid = _new_version(c, request, st, src[2], src[7], body.note or f"回滚到第 {body.seq} 版", src[0])
+            c.execute("UPDATE twin_layout SET published_id = %s WHERE station_id = %s", (vid, st["id"]))
+            v = _vout(_version(c, st, vid=vid), vid)
+            audit(c, request, "twin_layout.rollback", "station", st["id"],
+                  {"version_id": vid, "seq": v["seq"], "rollback_of": src[0], "rollback_of_seq": body.seq, "from_id": row["published_id"]},
+                  station_id=st["id"])
+        _drop_cache(st["id"])
+        return {**v, "summary": f"回滚到第 {body.seq} 版", "draft_rev": row["draft_rev"], "issues": []}
+
+
+@router.post("/api/admin/projects/{station_id}/twin/withdraw", tags=[T.TWIN_ADMIN], response_model=WithdrawOut, summary="撤回孪生图发布",
+             responses=_errs((400, "confirm 不是站码（confirm_required）"), (409, "没有已发布的版本（state_changed）")), openapi_extra=_doc(True))
+def twin_withdraw(station_id: Sid, body: WithdrawBody, request: Request):
+    """published_id 置空：看板回到仓库文件 / 主机文件 / 自动图（计划 §4.4）。版本记录都保留，之后可以回滚到任何一版重新发布。
+    审计 twin_layout.withdraw。"""
+    with A.pool.connection() as c:
+        with c.transaction():
+            st, _ = _station(c, request, True, lock=True)
+            if body.confirm != st["code"]:
+                raise ApiError(400, "confirm 要填项目的站码", "confirm_required")
+            row = _row(c, st, lock=True)
+            if row["published_id"] is None:
+                raise ApiError(409, "没有已发布的版本", "state_changed")
+            seq = _version(c, st, vid=row["published_id"])[1]
+            c.execute("UPDATE twin_layout SET published_id = NULL WHERE station_id = %s", (st["id"],))
+            audit(c, request, "twin_layout.withdraw", "station", st["id"], {"version_id": row["published_id"], "seq": seq}, station_id=st["id"])
+            src = _evaluate(c, st, None, False)["meta"]["source"]
+        _drop_cache(st["id"])
+        return {"ok": True, "source": src}

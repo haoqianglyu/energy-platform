@@ -163,6 +163,20 @@ class ApplyTest(unittest.TestCase):
             self.assertGreaterEqual(doc["views"]["2d"]["size"][1], n["m-x"][1])
             self.assertEqual(errors(doc), [])
 
+    def test_all_nodes_3d_only_no_crash(self):
+        """PR-3 Codex 第 2 轮建议 1（转 PR-4）：改动层把所有节点都改成 view: "3d"（只在 3D 里画）时，2D 没有节点可摆，
+        合并不抛异常（以前 max() 空序列 ValueError → 整份退回自动图）；2D 不留空的 nodes（空 nodes 会走坐标式渲染器画成空图）。"""
+        for name, pins in (("st-chiller-01", None), ("st-demo-01", None), ("st-chiller-01", "first")):
+            b = base(name)
+            ids = [a["id"] for a in b["assets"]]
+            ov = {"schema": OV, "assets": {"patch": {i: {"view": "3d"} for i in ids}}}
+            if pins:
+                ov["views"] = {"2d": {"nodes": {ids[0]: [100, 100]}}}
+            doc, _ = twin_store.apply(b, ov)
+            n = (doc.get("views", {}).get("2d") or {}).get("nodes")
+            self.assertTrue(n is None or (n and all(len(p) in (2, 3) for p in n.values())), (name, pins, n))
+            self.assertEqual(errors(doc), [], (name, pins))
+
     def test_air_station_pins_place_rest_in_unplaced_row(self):
         """空压站底图不给坐标：改动层摆了一台，其余放到最下面一行（否则坐标式渲染器画不出没坐标的节点）。"""
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "views": {"2d": {"nodes": {"c1": [300, 200]}}}})

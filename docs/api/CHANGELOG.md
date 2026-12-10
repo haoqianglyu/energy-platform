@@ -3,6 +3,14 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · 孪生图 PR-4：孪生图管理接口
+
+- 新分组「孪生图」（管理平台大组），11 个接口，路径都在 `/api/admin/projects/{station_id}/twin` 下。新能力 `twin_layout`（`GET /api/admin/me` 的 `caps` 多一项）：6 个角色都能读（客户侧只读）；写只给平台管理员（全部项目）和代理商管理员（本代理商名下项目），演示账号写 403。看不到的项目一律 404。没有开关：表空时只读接口返回「没发布过」，看板不受影响。
+  - 读：`GET …/twin`（状态：`source` = db / repo / local / auto / default、`published`、`draft_rev`、`draft`（改动数 + 摘要）、`issues` 条数、`devices` 上图 / 未摆放 / 隐藏、`can_edit`）；`GET …/twin/preview?source=current|draft|published|auto&seq=`（编译后的 `layout` + 逐项 `issues`，`used` / `fallback` 说明画出来的是哪份）；`GET …/twin/versions`（页码分页，新在前；客户侧看平台账号发布的显示「刻度云平台运维」）；`GET …/twin/draft`（原文 + `draft_rev`）；`GET …/twin/export?source=draft|published|auto&seq=`（JSON 原文附件，可原样再导入）。
+  - 写（都记审计 `twin_layout.*`）：`PUT …/twin/draft`（`draft_rev` + `mode` + `content`）、`DELETE …/twin/draft?draft_rev=`、`POST …/twin/import`（进草稿不发布；`check_only` 只校验）、`POST …/twin/publish`（`draft_rev` + 选填 `note`，不填用自动改动摘要；201）、`POST …/twin/rollback`（`seq` + `confirm` = 站码；用旧内容发新版本，`rollback_of_seq` 指向它）、`POST …/twin/withdraw`（`confirm` = 站码）。发布 / 回滚 / 撤回后看板 `GET /api/stations/{station}/twin/layout` 立即返回新内容。
+- 新错误码：`409 draft_conflict`（`draft_rev` 不一致；`detail` 是对象 `{message, draft_rev, by, at}`）、`422 twin_invalid`（`detail` 是问题清单 `[{level, code, msg, path?}]`：格式认不出、文件写着别的站、引用了不在本站的设备 / 测点、编译有 error）、`413 too_large`（草稿 / 导入内容超过 512 KB）。
+- 看板接口形状不变。`GET /api/admin/me` 的 `caps` 多 `twin_layout`。
+
 ## 2026-12-10 · 多块总表（多路进线）显式确认
 
 依据产品决策（决策记录 2026-12-10「P1-15 用能分析两个口径」第 1 条）：一个项目可以有多块在用的总表，但再设一块要显式确认。

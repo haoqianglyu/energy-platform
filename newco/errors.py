@@ -66,13 +66,16 @@ CODES: dict[str, tuple[int, str, str]] = {
     "alarm_closed": (409, "告警已关闭，不能再关闭或指派（备注、确认仍可以）", "刷新"),
     "window_ended": (409, "维护窗口已经结束", "刷新；要继续屏蔽就新建一个窗口"),
     "project_lead": (409, "项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做", "平台管理员在项目详情「标记已签合同」后再操作"),
+    "draft_conflict": (409, "孪生图草稿已被别人改过（draft_rev 和库里的不一致）；detail 是对象（message、draft_rev、by、at）", "先取最新草稿：用自己的覆盖就带新的 draft_rev 再存，用对方的就载入它"),
     "config_seq_stale": (409, "下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收）", "刷新后下发最新版本，或先提交新版本"),
     "config_invalid": (422, "项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单", "按 detail 修正草稿"),
     "energy_invalid": (422, "用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表", "按 detail 修正后重试"),
     "override_not_allowed": (422, "实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order）", "去掉多余项；加测点要出新点表版本"),
+    "twin_invalid": (422, "孪生图内容校验不通过：格式不认识、引用了不属于本站的设备 / 测点、编译有 error；detail 是问题清单（level、code、path、msg）", "按清单修正后再导入 / 发布"),
     "invalid_assignee": (422, "负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人）", "从候选人列表里选"),
     "window_too_long": (422, "维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数", "缩短窗口，或请权限更高的人开"),
     "validation_failed": (422, "请求体或参数的类型、长度、范围不对，或带了未知字段", "看 detail 列表里的 loc 和 msg"),
+    "too_large": (413, "内容超过上限（孪生图 JSON 512 KB）", "精简内容（如去掉不用的 3D 部件）后重试"),
     "too_many_attempts": (429, "登录或改密失败次数过多", "等 Retry-After 秒"),
     "internal_error": (500, "未预期的错误", "稍后重试，带上时间点联系平台"),
     "service_unavailable": (503, "503 的默认码，依赖的服务暂不可用", "稍后重试"),
@@ -82,7 +85,7 @@ CODES: dict[str, tuple[int, str, str]] = {
 # 状态码 → 默认码（旧代码没指定码时用）。表外的状态码补 http_<状态码>，不进登记表。
 DEFAULT_CODE: dict[int, str] = {
     400: "bad_request", 401: "not_authenticated", 402: "license_suspended", 403: "forbidden",
-    404: "not_found", 405: "method_not_allowed", 409: "conflict", 415: "unsupported_media_type", 503: "service_unavailable",
+    404: "not_found", 405: "method_not_allowed", 409: "conflict", 413: "too_large", 415: "unsupported_media_type", 503: "service_unavailable",
     422: "validation_failed", 429: "too_many_attempts", 500: "internal_error",
 }
 
