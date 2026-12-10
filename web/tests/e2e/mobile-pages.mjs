@@ -58,6 +58,10 @@ export const PAGES = [
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
+  // P1-04：报备表单填完地址自动选上省市（strict 量省市这一块）；审核抽屉里「所选与地址不一致」标红（假数据 101：所选无锡、地址常州）
+  { app: 'admin', path: '/projects/applications', name: '管理 报备表单·省市自动选上', ready: '[data-testid=ap-city-auto]', strict: ['[data-testid=ap-city-field]'],
+    steps: [{ click: '[data-testid=project-apply]' }, { fill: '[data-testid=ap-address]', value: '江苏省常州市武进区湖塘镇 1 号' }, { click: '[data-testid=ap-customer]' }] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
   { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
@@ -91,6 +95,11 @@ export const PAGES = [
   { app: 'admin', path: '/models', name: '管理 型号库·品牌', steps: [{ click: '[data-testid=tab-brands]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·类别', steps: [{ click: '[data-testid=tab-categories]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·站房类型', steps: [{ click: '[data-testid=tab-station-types]' }] },
+  // P1-05 3D 图元模板下拉：新建弹窗里展开；编辑弹窗用 10 号型号（假数据里它的模板是清单外的旧值 vfd）
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·3D 模板下拉展开', ready: '[role=listbox]', strict: ['[data-testid=md-twin-field]', '[role=listbox]'],
+    steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
+  { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
+    steps: [{ click: '[data-testid=model-edit]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]

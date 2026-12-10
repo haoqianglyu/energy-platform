@@ -26,6 +26,7 @@ import { counts, refreshAlarmCounts, alarmWrites } from '../alarmCounts.js'
 import { tabsFor, effectiveTab, tabParams, DEFAULT_TAB, SEVERITY, SEV_TONE, dur, rowMarks, personName } from '../alarms.js'
 import { cst } from '../../monitor.js'
 import { pagerShow, fmtTotal } from '@/lib/listing.js'
+import { isEventAlarm, conditionText } from '@/lib/alarmKinds.js'
 
 const router = useRouter(), route = useRoute()
 const canWrite = computed(() => can('alarms', 'rw'))
@@ -58,7 +59,9 @@ const reload = () => { list.reload(); refreshAlarmCounts() }
 watch(alarmWrites, () => list.reload())
 const EMPTY = { open: '没有未处理的告警', active: '没有正在触发的告警', unacked: '没有未确认的告警', mine: '没有指派给你的未处理告警', suppressed: '没有维护窗口内触发的告警', all: '还没有告警' }
 const emptyText = computed(() => loadErr.value || (anyFilter.value ? '没有符合条件的告警' : EMPTY[tab.value]))
-const stateText = (a) => (a.active ? '触发中' : '已恢复')
+const stateText = (a) => conditionText(a)
+// 时长一栏：一次性事件（99zi）写「发生于 <时间>」，其余写持续时长
+const durText = (a) => (isEventAlarm(a) ? `发生于 ${shortTime(a.started_at)}` : dur(a.duration_s))
 // 开始时间：今年的省掉年份（MM-DD HH:mm），往年的带年份
 const shortTime = (t) => { const s = cst(t); return s.startsWith(cst(Date.now()).slice(0, 5)) ? s.slice(5, 16) : s.slice(0, 16) }
 // 有筛选时页签数隐藏、总数看分页条；只有一页时分页条不出，总数写在列表下面
@@ -107,7 +110,7 @@ const pagerHidden = computed(() => pagerShow({ mode: list.mode, total: list.tota
         </div>
         <div class="text-xs text-muted-foreground">{{ a.station_name || a.station_code }}<template v-if="a.subject"> · {{ a.subject }}</template></div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span :class="a.active && 'font-medium text-destructive'">{{ stateText(a) }} {{ dur(a.duration_s) }}</span>
+          <span :class="a.active && 'font-medium text-destructive'">{{ stateText(a) }} {{ durText(a) }}</span>
           <span class="tabular-nums">{{ shortTime(a.started_at) }}</span>
           <span>{{ a.acked ? '已确认' : '未确认' }}</span>
           <span v-if="personName(a.assignee)">负责人 {{ personName(a.assignee) }}<span v-if="a.assignee_lost" class="ml-1 opacity-70">（已不在本项目）</span></span>
@@ -133,7 +136,7 @@ const pagerHidden = computed(() => pagerShow({ mode: list.mode, total: list.tota
             <TableCell><span class="ac-badge" :data-ac="SEV_TONE[a.severity]">{{ SEVERITY[a.severity] }}</span></TableCell>
             <TableCell class="max-w-xs"><div class="font-medium">{{ a.title }}</div><div class="truncate text-xs text-muted-foreground" :title="a.desc">{{ a.desc }}</div></TableCell>
             <TableCell><div>{{ a.station_name || a.station_code }}</div><div class="text-xs text-muted-foreground">{{ a.station_code }}</div></TableCell>
-            <TableCell class="whitespace-nowrap"><div :class="a.active && 'font-medium text-destructive'">{{ stateText(a) }}</div><div class="text-xs text-muted-foreground">{{ dur(a.duration_s) }}</div></TableCell>
+            <TableCell class="whitespace-nowrap"><div :class="a.active && 'font-medium text-destructive'">{{ stateText(a) }}</div><div class="text-xs text-muted-foreground">{{ durText(a) }}</div></TableCell>
             <TableCell class="whitespace-nowrap tabular-nums" :title="cst(a.started_at)">{{ shortTime(a.started_at) }}</TableCell>
             <TableCell><template v-if="a.acked"><div class="whitespace-nowrap">已确认</div><div v-if="a.acked_by" class="text-xs text-muted-foreground">{{ a.acked_by }}</div></template><span v-else class="text-muted-foreground">未确认</span></TableCell>
             <TableCell><template v-if="personName(a.assignee)"><div :class="a.assignee_lost && 'text-muted-foreground'">{{ personName(a.assignee) }}</div><div v-if="a.assignee_lost" class="text-xs text-muted-foreground" data-testid="assignee-lost">已不在本项目</div></template><span v-else class="text-muted-foreground">—</span></TableCell>

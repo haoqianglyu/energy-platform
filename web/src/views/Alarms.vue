@@ -19,6 +19,7 @@ import { TriangleAlert, CircleAlert, Info, ChevronRight } from '@lucide/vue'
 import AlarmTable from '../components/kd/AlarmTable.vue'
 import AlarmDetail from '../components/kd/AlarmDetail.vue'
 import PageHeader from '../components/kd/PageHeader.vue'
+import { headCounts } from '@/lib/alarmKinds.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -178,7 +179,7 @@ async function bulkAck(list) {
 <template>
   <main class="ui-scope flex min-w-0 flex-col gap-4 px-6 pb-8 pt-5 text-sm text-foreground max-[600px]:gap-3 max-[600px]:px-3 max-[600px]:pt-3">
     <PageHeader :crumbs="crumbs" current="告警" title="告警">
-      <template v-if="counts" #desc>进行中 <b class="font-semibold text-foreground tabular-nums">{{ counts.active }}</b> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b></template>
+      <template v-if="counts" #desc><template v-for="([l, n], i) in headCounts(counts)" :key="l">{{ i ? ' · ' : '' }}{{ l }} <b class="font-semibold text-foreground tabular-nums" :data-testid="`head-${i ? 'pending' : 'active'}`">{{ n }}</b></template> · 未确认 <b class="font-semibold text-foreground tabular-nums">{{ counts.unacked }}</b>（其中已恢复 {{ counts.ended_unacked }}）· 今日 <b class="font-semibold text-foreground tabular-nums">{{ counts.today }}</b></template>
       <div class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="状态">
         <button v-for="[k, l] in STATUS" :key="k" type="button" :aria-pressed="status === k" @click="status = k"
                 :class="cn('inline-flex h-full items-center rounded-md px-2.5 text-[13px] font-medium whitespace-nowrap transition-colors', status === k ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground')">{{ l }}</button>
@@ -200,7 +201,7 @@ async function bulkAck(list) {
             <div class="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="级别">
               <button type="button" :aria-pressed="!sevs.length" :class="cn(CHIP, !sevs.length && CHIP_ON)" @click="sevs = []">全部级别</button>
               <button v-for="k in ['critical', 'warning', 'info']" :key="k" type="button" :aria-pressed="sevs.includes(k)" :class="cn(CHIP, sevs.includes(k) && CHIP_ON)" @click="toggleSev(k)">
-                <component :is="SEVI[k].icon" :class="cn('size-3.5', SEVI[k].cls)" />{{ SEV[k] }}<b v-if="counts && status === 'active'" class="font-semibold tabular-nums">{{ counts.active_by_severity[k] }}</b></button>
+                <component :is="SEVI[k].icon" :class="cn('size-3.5', SEVI[k].cls)" />{{ SEV[k] }}<b v-if="counts && status === 'active'" class="font-semibold tabular-nums" :data-testid="`sev-count-${k}`">{{ (counts.pending_by_severity || counts.active_by_severity)[k] }}</b></button>
             </div>
             <Select v-if="status !== 'active'" v-model="since"><SelectTrigger size="sm" :class="SEL" aria-label="时间"><SelectValue /></SelectTrigger><SelectContent position="popper" class="z-[80]"><SelectItem v-for="[k, l] in SINCE" :key="k" :value="k">{{ l }}</SelectItem></SelectContent></Select>
           </template>

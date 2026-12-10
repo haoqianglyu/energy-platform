@@ -15,7 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus, twinOptions } from '../models.js'
 import { keyLabel } from '../pointKeys.js'
 
 const route = useRoute(), router = useRouter()
@@ -52,17 +52,22 @@ const dur = (s) => (s == null ? '—' : s >= 60 && s % 60 === 0 ? `${s / 60} 分
 const when = (t) => (t ? new Date(t).toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }) : '')
 
 // ---------- 编辑型号（第 2 段遗留：建好后没有编辑入口）。有发布过的点表后类别 / 品牌 / 型号号锁定。暂定，按 Fable ----------
-const me_ = reactive({ open: false, busy: false, err: '', f: {}, cats: [], brands: [] })
+const me_ = reactive({ open: false, busy: false, err: '', f: {}, cats: [], brands: [], twins: null, twinsErr: false })
 async function openEdit() {
   const m = d.value.model
   Object.assign(me_, { open: true, busy: false, err: '', f: { category_code: m.category_code, brand_id: m.brand_id, model_no: m.model_no, name: m.name || '', verify: m.verify, status: m.status, twin_template: m.twin_template || '', note: m.note || '' } })
+  if (!me_.twins) loadTwins()
   const [c, b] = await Promise.all([api.modelCategories(), api.modelBrands()]); me_.cats = c; me_.brands = b
 }
+// 模板清单：失败不当空清单（否则合法旧值会被标成「清单外」），字段下提示并可重试
+async function loadTwins() { me_.twinsErr = false; try { me_.twins = await api.twinTemplates() } catch { me_.twinsErr = true } }
+// 清单外的旧值单列一项（不改它就不发，后端也只校验改动的值）；清单没拿到时只列当前值、不判清单外
+const editTwins = computed(() => twinOptions(me_.twins, d.value?.model.twin_template || ''))
 const editCats = computed(() => me_.cats.filter((c) => c.status === 'active' || c.code === me_.f.category_code).map((c) => ({ value: c.code, label: c.name, group: c.group_name || '未分组' })))
 const editBrands = computed(() => me_.brands.filter((b) => b.status === 'active' || b.id === me_.f.brand_id).map((b) => ({ value: b.id, label: b.name, hint: b.code })))
 async function saveEdit() {
   me_.busy = true; me_.err = ''
-  const m = d.value.model, f = me_.f, n = { ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template.trim() || null, note: f.note.trim() }
+  const m = d.value.model, f = me_.f, n = { ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim() }
   const diff = Object.fromEntries(Object.entries(n).filter(([k, v]) => v !== (m[k] ?? (k === 'twin_template' ? null : ''))))
   try { if (Object.keys(diff).length) await api.updateModel(m.id, diff); me_.open = false; toast.success('型号已保存'); await load(true) } catch (e) { me_.err = errText(e) } finally { me_.busy = false }
 }
@@ -322,7 +327,8 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
             <p class="text-xs" :class="me_.f.status === 'retired' ? 'text-[var(--ui-warning)]' : 'text-muted-foreground'">{{ ST_HINT[me_.f.status] }}</p></div>
           <div class="flex flex-col gap-1.5 sm:col-span-2"><span class="text-sm font-medium">核实方式</span>
             <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in VERIFY" :key="v" type="button" role="radio" :aria-checked="me_.f.verify === v" :class="segBtn(me_.f.verify === v)" @click="me_.f.verify = v">{{ t }}</button></div></div>
-          <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-twin">3D 图元模板</label><Input id="me-twin" v-model="me_.f.twin_template" maxlength="60" class="font-mono" /></div>
+          <div class="flex flex-col gap-1.5 sm:col-span-2" data-testid="me-twin-field"><label class="text-sm font-medium" for="me-twin">3D 图元模板</label><Combobox id="me-twin" v-model="me_.f.twin_template" :options="editTwins" :group-in-trigger="false" placeholder="不关联" clear-text="不关联" search-placeholder="搜索模板名或中文名…" data-testid="me-twin" class="max-md:h-10 max-md:text-base" content-class="max-md:[&_input]:text-base max-md:[&_[role=option]]:min-h-10" />
+            <p v-if="me_.twinsErr" class="flex items-center gap-1 text-xs text-destructive" role="alert" data-testid="me-twin-err">模板清单加载失败<Button type="button" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="me-twin-retry" @click="loadTwins">重试</Button></p></div>
           <div class="flex flex-col gap-1.5"><label class="text-sm font-medium" for="me-note">备注</label><Input id="me-note" v-model="me_.f.note" maxlength="500" /></div>
         </div>
         <p v-if="me_.err" class="text-sm text-destructive" role="alert">{{ me_.err }}</p>
