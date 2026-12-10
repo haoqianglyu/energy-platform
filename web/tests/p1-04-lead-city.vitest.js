@@ -341,6 +341,35 @@ describe('报备抽屉 · 过时结果与代次守卫', () => {
     expect(toast.error).toHaveBeenCalledTimes(1)
   })
 
+  // Codex #113 第 1 轮必须修 1：类型停用后的刷新也要在返回后再查代次
+  test('提交返回类型已停用、刷新类型列表卡住，期间重开填好新表单：旧刷新返回不改新表单的类型和错误', async () => {
+    const vm = await drawer()
+    api.submitApplication = vi.fn(async () => { throw Object.assign(new Error('x'), { code: 'station_type_disabled', detail: '站房类型已停用' }) })
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    let oldTypes; api.stationTypes = vi.fn(() => new Promise((r) => { oldTypes = r }))
+    vi.useFakeTimers()
+    const sub = vm.submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(api.stationTypes).toHaveBeenCalledTimes(1)                // 旧提交在刷新类型，卡住
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(vm.closeLocked).toBe(false)                                // 15 秒后放开关闭
+    vi.useRealTimers()
+    api.stationTypes = vi.fn(async () => [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }, { code: 'boiler', name: '锅炉房', sort: 20, status: 'active' }])
+    await reopen(); await fill(vm); vm.f.station_type = 'boiler'; await settle()
+    oldTypes([{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }]); await sub; await settle()
+    expect([vm.f.station_type, vm.formErr, vm.types.map((t) => t.code)]).toEqual(['boiler', '', ['air_compressor', 'boiler']])
+  })
+
+  test('打开时加载类型卡住，关了再开：旧的加载结果不覆盖新一次的', async () => {
+    const vm = await drawer()
+    let oldTypes; api.stationTypes = vi.fn(() => new Promise((r) => { oldTypes = r }))
+    await reopen()                                                     // 第一次打开（卡住）
+    api.stationTypes = vi.fn(async () => [{ code: 'boiler', name: '锅炉房', sort: 20, status: 'active' }])
+    await reopen()
+    expect([vm.f.station_type, vm.types.map((t) => t.code)]).toEqual(['boiler', ['boiler']])
+    oldTypes([{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }]); await settle()
+    expect([vm.f.station_type, vm.types.map((t) => t.code), vm.typesErr]).toEqual(['boiler', ['boiler'], ''])
+  })
+
   test('旧提交请求返回时新表单正在提交：busy 和「提交中」不被旧请求复位', async () => {
     const vm = await drawer()
     const oks = []; api.submitApplication = vi.fn((b) => new Promise((r) => oks.push(() => r({ ...b, id: 9, flags: {} }))))

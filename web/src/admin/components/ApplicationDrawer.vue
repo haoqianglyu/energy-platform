@@ -77,8 +77,9 @@ watch(() => props.open, async (o) => {
   formErr.value = ''; submitted.value = false; done.value = null
   if (platform.value) ag.search('')
   typesErr.value = ''
-  try { types.value = activeOnly(await api.stationTypes()); if (!f.station_type) f.station_type = types.value[0]?.code || '' }
-  catch (e) { types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
+  const my = epoch   // 加载期间抽屉又关了再开：旧的这次结果不写（以新一次为准）
+  try { const ts = activeOnly(await api.stationTypes()); if (my !== epoch) return; types.value = ts; if (!f.station_type) f.station_type = ts[0]?.code || '' }
+  catch (e) { if (my !== epoch) return; types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
 })
 const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities || [])
 const errors = computed(() => {
@@ -136,7 +137,10 @@ async function submit() {
     if (my !== epoch) return
     formErr.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e)
     if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
-      try { types.value = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      let ts = types.value
+      try { ts = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      if (my !== epoch) return   // 刷新期间抽屉重开（15 秒后已能关）：不改新表单的类型和错误
+      types.value = ts
       if (!types.value?.some((t) => t.code === f.station_type)) f.station_type = types.value?.[0]?.code || ''
       formErr.value = '所选站房类型已停用，可选类型已刷新，请重选后再提交'
     }
