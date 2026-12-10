@@ -203,6 +203,149 @@
         "title": "AgentBody",
         "type": "object"
       },
+      "AgentBrandOut": {
+        "examples": [
+          {
+            "agent_id": 3,
+            "agent_name": "无锡示范代理",
+            "brand_name": "无锡某节能",
+            "can_set_enabled": true,
+            "can_set_powered_by": true,
+            "configured": true,
+            "enabled": true,
+            "images": {
+              "logo_light": {
+                "bytes": 18234,
+                "height": 120,
+                "sha256": "9f2c000000000000000000000000000000000000000000000000000000000000",
+                "url": "/api/brand/logo/3/logo_light?v=9f2c000000000000",
+                "width": 480
+              }
+            },
+            "is_direct": false,
+            "show_powered_by": true,
+            "support": {
+              "email": "service@example.com",
+              "hours": "工作日 9:00–18:00",
+              "name": "王经理",
+              "phone": "0510-8888 0000"
+            },
+            "tagline": "空压站节能服务",
+            "updated_at": "2026-12-10T10:00:00+08:00",
+            "updated_by": "platform-admin"
+          }
+        ],
+        "properties": {
+          "agent_id": {
+            "description": "代理商 id",
+            "title": "Agent Id",
+            "type": "integer"
+          },
+          "agent_name": {
+            "description": "代理商名称",
+            "title": "Agent Name",
+            "type": "string"
+          },
+          "brand_name": {
+            "description": "品牌名称（最多 20 字；开通前必须填）",
+            "title": "Brand Name",
+            "type": "string"
+          },
+          "can_set_enabled": {
+            "description": "当前账号能否开通 / 关闭",
+            "title": "Can Set Enabled",
+            "type": "boolean"
+          },
+          "can_set_powered_by": {
+            "description": "当前账号能否改「技术支持：刻度云」",
+            "title": "Can Set Powered By",
+            "type": "boolean"
+          },
+          "configured": {
+            "description": "是否已经保存过品牌设置（false 时下面都是缺省值）",
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "description": "是否已开通贴牌（只有平台管理员能改）",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "images": {
+            "$ref": "#/components/schemas/BrandImagesOut",
+            "description": "三张图的摘要（不含内容）"
+          },
+          "is_direct": {
+            "description": "是不是直营（直营项目始终用平台品牌，不能设置贴牌）",
+            "title": "Is Direct",
+            "type": "boolean"
+          },
+          "show_powered_by": {
+            "description": "是否显示「技术支持：刻度云」（缺省 true，只有平台管理员能改）",
+            "title": "Show Powered By",
+            "type": "boolean"
+          },
+          "support": {
+            "$ref": "#/components/schemas/BrandSupport",
+            "description": "客服联系方式（联系人 40 字、电话 20 位、邮箱 100 字、服务时间 40 字）"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "副标题（最多 40 字）",
+            "title": "Tagline"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后修改时间",
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "最后修改人登录名",
+            "title": "Updated By"
+          }
+        },
+        "required": [
+          "agent_id",
+          "agent_name",
+          "is_direct",
+          "configured",
+          "enabled",
+          "brand_name",
+          "tagline",
+          "support",
+          "show_powered_by",
+          "images",
+          "updated_at",
+          "updated_by",
+          "can_set_enabled",
+          "can_set_powered_by"
+        ],
+        "title": "AgentBrandOut",
+        "type": "object"
+      },
       "AgentPatch": {
         "additionalProperties": false,
         "properties": {
@@ -2757,146 +2900,182 @@
         "title": "BrandBody",
         "type": "object"
       },
-      "BrandOut": {
+      "BrandImageBody": {
+        "additionalProperties": false,
         "examples": [
           {
-            "aliases": [
-              "CHINT",
-              "CHNT"
-            ],
-            "code": "chint",
-            "id": 1,
-            "locked": true,
-            "model_count": 3,
-            "name": "正泰",
-            "status": "active"
+            "png_base64": "iVBORw0KGgoAAAANSUhEUgAA…"
           }
         ],
         "properties": {
-          "aliases": {
-            "description": "别名（查重用）",
-            "items": {
-              "type": "string"
-            },
-            "title": "Aliases",
-            "type": "array"
-          },
-          "code": {
-            "description": "品牌编码",
-            "title": "Code",
-            "type": "string"
-          },
-          "id": {
-            "description": "品牌 id",
-            "title": "Id",
-            "type": "integer"
-          },
-          "locked": {
-            "description": "已被型号引用：不能改编码、不能删",
-            "title": "Locked",
-            "type": "boolean"
-          },
-          "model_count": {
-            "description": "引用它的型号数",
-            "title": "Model Count",
-            "type": "integer"
-          },
-          "name": {
-            "description": "名称",
-            "title": "Name",
-            "type": "string"
-          },
-          "status": {
-            "description": "active / disabled",
-            "title": "Status",
+          "png_base64": {
+            "description": "PNG 文件内容的标准 base64（不带 data: 前缀）。PNG，单张不超过 256 KB；logo（浅色底 / 深色底）宽 32–1600、高 16–800 像素；图标必须是正方形，边长 32–1024 像素",
+            "maxLength": 349544,
+            "minLength": 1,
+            "title": "Png Base64",
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "code",
-          "name",
-          "aliases",
-          "status",
-          "locked",
-          "model_count"
+          "png_base64"
         ],
-        "title": "BrandOut",
+        "title": "BrandImageBody",
         "type": "object"
       },
-      "BrandPatch": {
-        "additionalProperties": false,
-        "examples": [
-          {
-            "aliases": [
-              "CHINT",
-              "CHNT",
-              "正泰电器"
-            ]
-          }
-        ],
+      "BrandImageOut": {
         "properties": {
-          "aliases": {
+          "bytes": {
+            "description": "字节数",
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "height": {
             "anyOf": [
               {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 20,
-                "type": "array"
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "别名（整组替换）",
-            "title": "Aliases"
+            "description": "高（像素）",
+            "title": "Height"
           },
-          "code": {
+          "sha256": {
+            "description": "内容 SHA-256（十六进制）",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "url": {
+            "description": "图片地址（带内容版本）",
+            "title": "Url",
+            "type": "string"
+          },
+          "width": {
             "anyOf": [
               {
-                "maxLength": 40,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "宽（像素）",
+            "title": "Width"
+          }
+        },
+        "required": [
+          "sha256",
+          "bytes",
+          "width",
+          "height",
+          "url"
+        ],
+        "title": "BrandImageOut",
+        "type": "object"
+      },
+      "BrandImagesOut": {
+        "properties": {
+          "icon": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrandImageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "方形图标；null = 没传"
+          },
+          "logo_dark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrandImageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "深色底 logo；null = 没传"
+          },
+          "logo_light": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BrandImageOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "浅色底 logo；null = 没传"
+          }
+        },
+        "required": [
+          "logo_light",
+          "logo_dark",
+          "icon"
+        ],
+        "title": "BrandImagesOut",
+        "type": "object"
+      },
+      "BrandSupport": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "新编码（只有未锁定的品牌能改）",
-            "title": "Code"
+            "description": "客服邮箱",
+            "title": "Email"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "服务时间",
+            "title": "Hours"
           },
           "name": {
             "anyOf": [
               {
-                "maxLength": 40,
-                "minLength": 1,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "名称",
+            "description": "客服联系人",
             "title": "Name"
           },
-          "status": {
+          "phone": {
             "anyOf": [
               {
-                "enum": [
-                  "active",
-                  "disabled"
-                ],
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "启用 / 停用（锁定后也能改）",
-            "title": "Status"
+            "description": "客服电话",
+            "title": "Phone"
           }
         },
-        "title": "BrandPatch",
+        "required": [
+          "name",
+          "phone",
+          "email",
+          "hours"
+        ],
+        "title": "BrandSupport",
         "type": "object"
       },
       "BrandsOut": {
@@ -2922,7 +3101,7 @@
           "items": {
             "description": "品牌，按编码（字典，不分页）",
             "items": {
-              "$ref": "#/components/schemas/BrandOut"
+              "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
             },
             "title": "Items",
             "type": "array"
@@ -5875,6 +6054,7 @@
               "override_not_allowed",
               "invalid_assignee",
               "window_too_long",
+              "brand_invalid",
               "validation_failed",
               "too_many_attempts",
               "internal_error",
@@ -11081,6 +11261,148 @@
         "title": "ConfirmBody",
         "type": "object"
       },
+      "newco__api_admin_models__BrandOut": {
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT"
+            ],
+            "code": "chint",
+            "id": 1,
+            "locked": true,
+            "model_count": 3,
+            "name": "正泰",
+            "status": "active"
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "description": "别名（查重用）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Aliases",
+            "type": "array"
+          },
+          "code": {
+            "description": "品牌编码",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "品牌 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "locked": {
+            "description": "已被型号引用：不能改编码、不能删",
+            "title": "Locked",
+            "type": "boolean"
+          },
+          "model_count": {
+            "description": "引用它的型号数",
+            "title": "Model Count",
+            "type": "integer"
+          },
+          "name": {
+            "description": "名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "description": "active / disabled",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "aliases",
+          "status",
+          "locked",
+          "model_count"
+        ],
+        "title": "BrandOut",
+        "type": "object"
+      },
+      "newco__api_admin_models__BrandPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "aliases": [
+              "CHINT",
+              "CHNT",
+              "正泰电器"
+            ]
+          }
+        ],
+        "properties": {
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "别名（整组替换）",
+            "title": "Aliases"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "新编码（只有未锁定的品牌能改）",
+            "title": "Code"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "名称",
+            "title": "Name"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "disabled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用（锁定后也能改）",
+            "title": "Status"
+          }
+        },
+        "title": "BrandPatch",
+        "type": "object"
+      },
       "newco__api_admin_models__ConfirmBody": {
         "additionalProperties": false,
         "examples": [
@@ -11100,6 +11422,225 @@
         ],
         "title": "ConfirmBody",
         "type": "object"
+      },
+      "newco__api_brand__BrandOut": {
+        "examples": [
+          {
+            "logo_light_url": "/api/brand/logo/3/logo_light?v=9f2c000000000000",
+            "name": "无锡某节能",
+            "show_powered_by": true,
+            "source": "agent",
+            "support": {
+              "email": "service@example.com",
+              "hours": "工作日 9:00–18:00",
+              "name": "王经理",
+              "phone": "0510-8888 0000"
+            },
+            "tagline": "空压站节能服务"
+          }
+        ],
+        "properties": {
+          "icon_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "方形图标地址；null = 没传",
+            "title": "Icon Url"
+          },
+          "logo_dark_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "深色底 logo 地址；null = 没传（前端退回浅色底那张或内置 logo）",
+            "title": "Logo Dark Url"
+          },
+          "logo_light_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "浅色底 logo 地址（带 ?v= 内容版本，可长期缓存）；null = 用前端内置的平台 logo",
+            "title": "Logo Light Url"
+          },
+          "name": {
+            "description": "显示的品牌名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "show_powered_by": {
+            "description": "是否显示「技术支持：刻度云」；缺省品牌时恒为 false（本来就是刻度云）",
+            "title": "Show Powered By",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "agent = 经销商贴牌；default = 平台缺省（没开通、直营、平台管理员）",
+            "enum": [
+              "agent",
+              "default"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "support": {
+            "$ref": "#/components/schemas/BrandSupport",
+            "description": "客服联系方式：经销商的；缺省品牌时是平台设置里的服务联系方式"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "副标题",
+            "title": "Tagline"
+          }
+        },
+        "required": [
+          "source",
+          "name",
+          "tagline",
+          "logo_light_url",
+          "logo_dark_url",
+          "icon_url",
+          "support",
+          "show_powered_by"
+        ],
+        "title": "BrandOut",
+        "type": "object"
+      },
+      "newco__api_brand__BrandPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "brand_name": "无锡某节能",
+            "enabled": true,
+            "support_phone": "0510-8888 0000",
+            "tagline": "空压站节能服务"
+          }
+        ],
+        "properties": {
+          "brand_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "品牌名称，1–20 字；空串 = 清空（已开通时不能清空）",
+            "title": "Brand Name"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "开通 / 关闭贴牌（只有平台管理员能给）",
+            "title": "Enabled"
+          },
+          "show_powered_by": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "是否显示「技术支持：刻度云」（只有平台管理员能给）",
+            "title": "Show Powered By"
+          },
+          "support_email": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服邮箱，最多 100 字",
+            "title": "Support Email"
+          },
+          "support_hours": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "服务时间，最多 40 字",
+            "title": "Support Hours"
+          },
+          "support_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服联系人，最多 40 字",
+            "title": "Support Name"
+          },
+          "support_phone": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "客服电话，最多 20 位，只能是数字、+、- 和空格",
+            "title": "Support Phone"
+          },
+          "tagline": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "副标题，最多 40 字；空串 / null = 清空",
+            "title": "Tagline"
+          }
+        },
+        "title": "BrandPatch",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -11112,7 +11653,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `product_not_enabled` | 项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理） | 联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 404 | `feature_disabled` | 功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG） | 显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口 |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表 | 先移出（或改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `multi_total_confirm` | 本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表 | 向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `brand_invalid` | 品牌设置校验不通过：名称 / 副标题 / 联系方式超长或格式不对，开通时没有品牌名称，图片不是 PNG、超过 256 KB 或尺寸不在范围内 | 按 detail 修正后重试 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -11435,6 +11976,295 @@
         "tags": [
           "代理商"
         ]
+      }
+    },
+    "/api/admin/agents/{agent_id}/brand": {
+      "get": {
+        "description": "一家代理商的贴牌设置（没保存过时给缺省值，configured = false）。图片只给摘要和地址，不给内容。",
+        "operationId": "agent_brand_get",
+        "parameters": [
+          {
+            "description": "代理商 id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "代理商 id",
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+          },
+          "404": {
+            "description": "代理商不存在（只有平台管理员会看到 404）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "品牌设置",
+        "tags": [
+          "代理商"
+        ],
+        "x-permission": {
+          "feature": "brand",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "patch": {
+        "description": "只改给了的字段；文字字段空串 / null = 清空。enabled、show_powered_by 只有平台管理员能给（代理商给了整个请求 403，什么都不改）。\n开通时必须已有品牌名称。审计：开通 / 关闭单独记 brand.enable / brand.disable，其余改动记 brand.update（before / after，只记变了的）。",
+        "operationId": "agent_brand_patch",
+        "parameters": [
+          {
+            "description": "代理商 id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "代理商 id",
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/newco__api_brand__BrandPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）；代理商管理员给了 enabled / show_powered_by（forbidden）"
+          },
+          "404": {
+            "description": "代理商不存在（只有平台管理员会看到 404）"
+          },
+          "409": {
+            "description": "直营代理商不能设置贴牌（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改品牌设置",
+        "tags": [
+          "代理商"
+        ],
+        "x-permission": {
+          "feature": "brand",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/agents/{agent_id}/brand/images/{kind}": {
+      "delete": {
+        "description": "删掉一张图（列置空）。本来就没有时照常返回、不记日志。审计 brand.image_delete：种类、被删图的 sha256 / 字节数。",
+        "operationId": "agent_brand_image_delete",
+        "parameters": [
+          {
+            "description": "代理商 id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "代理商 id",
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+              "enum": [
+                "logo_light",
+                "logo_dark",
+                "icon"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+          },
+          "404": {
+            "description": "代理商不存在（只有平台管理员会看到 404）"
+          },
+          "409": {
+            "description": "直营代理商不能设置贴牌（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "删除品牌图片",
+        "tags": [
+          "代理商"
+        ],
+        "x-permission": {
+          "feature": "brand",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "put": {
+        "description": "上传（替换）一张图。请求体是 JSON（全站写接口只收 JSON），图放在 png_base64 里。限值：PNG，单张不超过 256 KB；\nlogo（浅色底 / 深色底）宽 32–1600、高 16–800 像素；图标必须是正方形，边长 32–1024 像素（同 newco/brand.py 的 LIMITS_TEXT）。\n按文件内容判断格式（PNG 签名、IHDR、逐块 CRC、IEND 后不许有多余字节），不看文件名和类型。审计 brand.image_set：\n种类、新图的 sha256 / 字节数 / 宽高、旧图的 sha256 / 字节数，不记图片内容。和现在这张一样时不改、不记日志。",
+        "operationId": "agent_brand_image_put",
+        "parameters": [
+          {
+            "description": "代理商 id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "代理商 id",
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+              "enum": [
+                "logo_light",
+                "logo_dark",
+                "icon"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandImageBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentBrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "客户侧账号（forbidden）；代理商管理员访问别家代理商（out_of_scope）"
+          },
+          "404": {
+            "description": "代理商不存在（只有平台管理员会看到 404）"
+          },
+          "409": {
+            "description": "直营代理商不能设置贴牌（conflict）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "上传品牌图片",
+        "tags": [
+          "代理商"
+        ],
+        "x-permission": {
+          "feature": "brand",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/agents/{agent_id}/disable": {
@@ -17382,7 +18212,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BrandOut"
+                  "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
                 }
               }
             },
@@ -17499,7 +18329,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BrandPatch"
+                "$ref": "#/components/schemas/newco__api_admin_models__BrandPatch"
               }
             }
           },
@@ -17510,7 +18340,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/BrandOut"
+                  "$ref": "#/components/schemas/newco__api_admin_models__BrandOut"
                 }
               }
             },
@@ -21385,6 +22215,173 @@
         ]
       }
     },
+    "/api/brand": {
+      "get": {
+        "description": "登录后取当前账号该看到的品牌。平台管理员始终是平台缺省；直营项目缺省；项目所属代理商开通了贴牌（且代理商没停用）时返回经销商的\n名称、副标题、logo 地址、客服联系方式和是否显示「技术支持：刻度云」，否则返回缺省（客服是平台设置里的服务联系方式）。\n一个账号跨两家代理商时按 station_id。logo 地址带内容版本，换图后地址就变。",
+        "operationId": "brand_get",
+        "parameters": [
+          {
+            "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：代理商管理员按自己的代理商，其他账号按看板缺省选中的项目",
+            "in": "query",
+            "name": "station_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "当前选中的项目（站 id 或站码），同看板各接口；不给时：代理商管理员按自己的代理商，其他账号按看板缺省选中的项目",
+              "title": "Station Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/newco__api_brand__BrandOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "station_id 不在你的可见范围（out_of_scope；给了不存在的项目也是 403）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "当前账号看到的品牌",
+        "tags": [
+          "品牌"
+        ],
+        "x-permission": {
+          "kind": "login",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "任何已登录账号。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/brand/logo/{agent_id}/{kind}": {
+      "get": {
+        "description": "取一张品牌图片。Content-Type 固定 image/png（上传时已按文件内容校验过）。",
+        "operationId": "brand_logo",
+        "parameters": [
+          {
+            "description": "代理商 id",
+            "in": "path",
+            "name": "agent_id",
+            "required": true,
+            "schema": {
+              "description": "代理商 id",
+              "title": "Agent Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "logo_light 浅色底 logo / logo_dark 深色底 logo / icon 方形图标",
+              "enum": [
+                "logo_light",
+                "logo_dark",
+                "icon"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "description": "内容版本（/api/brand 给的地址里带着）；等于当前版本时长期缓存",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "内容版本（/api/brand 给的地址里带着）；等于当前版本时长期缓存",
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "example": "<PNG 二进制>",
+                "schema": {
+                  "description": "PNG 文件",
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "PNG 图片。响应头 ETag = 内容哈希；带 ?v= 且等于当前版本时 Cache-Control: private, max-age=31536000, immutable，否则 private, no-cache（每次用 If-None-Match 协商）；X-Content-Type-Options: nosniff"
+          },
+          "304": {
+            "description": "If-None-Match 和当前 ETag 一致，图没变"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "看不到这家代理商的牌子（out_of_scope；不暴露代理商是否存在）"
+          },
+          "404": {
+            "description": "这张图没传（平台管理员另有：代理商不存在）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "品牌图片（PNG）",
+        "tags": [
+          "品牌"
+        ],
+        "x-permission": {
+          "kind": "login",
+          "roles": [
+            "platform_admin",
+            "agent_admin",
+            "tenant_admin",
+            "site_manager",
+            "operator",
+            "viewer"
+          ],
+          "text": "已登录，且是：平台管理员；该代理商的代理商管理员（没开通也能看，预览用）；或能看到该代理商名下项目、且贴牌已开通的账号。"
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/health": {
       "get": {
         "operationId": "health",
@@ -23241,6 +24238,10 @@
       "name": "AI 巡检与运行记录"
     },
     {
+      "description": "登录后当前账号看到的品牌（经销商贴牌或平台缺省）和 logo 图片",
+      "name": "品牌"
+    },
+    {
       "description": "当前账号在管理平台的角色与能力",
       "name": "本人与能力"
     },
@@ -23305,7 +24306,8 @@
         "告警",
         "数字孪生",
         "用能分析",
-        "AI 巡检与运行记录"
+        "AI 巡检与运行记录",
+        "品牌"
       ]
     },
     {
