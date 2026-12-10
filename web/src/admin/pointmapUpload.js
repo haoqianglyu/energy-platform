@@ -55,7 +55,7 @@ export function toRow(get, line) {
   const problems = []
   const r = { row: line, key: txt(get('key')), unit: txt(get('unit')), type: normType(get('type')), counter: false }
   for (const [f, n, name] of [['key', 60, '平台测点键'], ['unit', 20, '单位'], ['type', 20, '数据类型']]) {
-    if (r[f].length > n) { problems.push(`${name}超过 ${n} 个字`); r[f] = r[f].slice(0, n) }   // 后端按这些长度收，超了整批 422
+    if (cpLen(r[f]) > n) { problems.push(`${name}超过 ${n} 个字`); r[f] = cpCut(r[f], n) }   // 按码点（同后端），不拆代理对   // 后端按这些长度收，超了整批 422
   }
   const addr = parseAddr(get('addr'))
   if (addr == null) problems.push('地址没填')

@@ -387,3 +387,12 @@ test('说明里有表情（代理对）：按码点算字数和截断，不拆�
   expect(sent.endsWith(emo)).toBe(true)
   expect(() => new TextEncoder().encode(sent) && encodeURIComponent(sent)).not.toThrow()   // 没有孤立代理项
 })
+
+test('单位 / 测点键超长且末尾是表情：按码点截断，发去预演的值没有孤立代理项', () => {
+  const p = jsonToPoints(JSON.stringify({ points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'a'.repeat(19) + '😀😀' }] }))
+  expect(p.rows[0].problems.some((x) => x.includes('单位超过 20 个字'))).toBe(true)
+  const u = planBody(p).points[0].unit
+  expect([...u].length).toBe(20)
+  expect(u.endsWith('😀')).toBe(true)
+  expect(() => encodeURIComponent(u)).not.toThrow()
+})
