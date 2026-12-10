@@ -102,22 +102,23 @@ watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })
 watch(assetQ, debounced(loadAssets))
 
-async function saveEnergy(d, my) {
-  const b = isMeter.value ? meterBody(eForm.value, null) : {}
+// ef = 点保存那一刻的用电字段（保存中字段只读；配入要等，不在回来后再读表单）（Codex r1 建议 1）
+async function saveEnergy(d, my, ef) {
+  const b = isMeter.value ? meterBody(ef, null) : {}
   if (!Object.keys(b).length) { open.value = false; return }
   try { await api.updateEnergyMeter(props.project.id, d.id, b); if (my === openSeq) open.value = false }
   catch (e) { if (my === openSeq) { created.value = d; err.value = `设备 ${d.code} 已配入草稿，设备部分不能再在这里改；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」，或关掉后到「用电分类」页签补配。` } }
 }
 async function save() {
-  const my = openSeq
+  const my = openSeq, ef = { ...eForm.value }
   busy.value = true; err.value = ''
-  if (created.value) { await saveEnergy(created.value, my); if (my === openSeq) busy.value = false; return }
+  if (created.value) { await saveEnergy(created.value, my, ef); if (my === openSeq) busy.value = false; return }
   const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}) } }) }
   let d
   try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { if (my === openSeq) { err.value = errText(e); busy.value = false } return }
-  if (my !== openSeq) { if (isMeter.value && Object.keys(meterBody(eForm.value, null)).length) toast.warning(`设备 ${d.code} 已配入草稿；用电配置没有保存（对话框被关掉了），请到「用电分类」页签补配`); return }   // 评审 r2 建议 2
-  await saveEnergy(d, my); if (my === openSeq) busy.value = false
+  if (my !== openSeq) { if (isMeter.value && Object.keys(meterBody(ef, null)).length) toast.warning(`设备 ${d.code} 已配入草稿；用电配置没有保存（对话框被关掉了），请到「用电分类」页签补配`); return }   // 评审 r2 建议 2
+  await saveEnergy(d, my, ef); if (my === openSeq) busy.value = false
 }
 const label = 'mb-1.5 block text-xs text-muted-foreground'
 const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可以再装回去', customer: '客户原有的硬件，移出即报废' }
@@ -132,7 +133,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
       </DialogHeader>
 
       <!-- 设备已配入、只差用电配置时设备部分整块置灰：再点只重试用电配置（评审 r1 必须修 1） -->
-      <fieldset :disabled="!!created" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="add-device-fields">
+      <fieldset :disabled="!!created || busy" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="add-device-fields">
       <div class="grid gap-3 sm:grid-cols-2">
         <div><span :class="label">类别</span>
           <Select v-model="cat"><SelectTrigger class="w-full max-md:h-10!" aria-label="类别" data-testid="pick-cat"><SelectValue placeholder="选类别" /></SelectTrigger>
@@ -184,7 +185,7 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
       </fieldset>
       <section v-if="isMeter" class="flex flex-col gap-2 border-t pt-4" data-testid="add-energy">
         <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">选填，配入后立即生效</span></h4>
-        <EnergyFields v-model:form="eForm" :refs="eRefs" /></section>
+        <EnergyFields v-model:form="eForm" :refs="eRefs" :disabled="busy" /></section>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="add-error">{{ err }}</p>
       <p v-if="!err && missing.length" class="text-xs text-muted-foreground" data-testid="add-missing">还差：{{ missing.join('、') }}</p>
       <DialogFooter>

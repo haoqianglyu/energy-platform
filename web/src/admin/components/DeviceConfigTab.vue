@@ -353,7 +353,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
         <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
         <!-- 设备部分已保存（只差用电配置）时整块置灰：再点保存只重试用电配置，这里的改动不会被保存（评审 r1 必须修 1） -->
-        <fieldset :disabled="devSaved" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="edit-device-fields">
+        <fieldset :disabled="devSaved || eBusy" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="edit-device-fields">
         <div class="grid gap-3 sm:grid-cols-3">
           <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
             :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
@@ -384,7 +384,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </fieldset>
         <section v-if="eForm" class="flex flex-col gap-2 border-t pt-3" data-testid="edit-energy">
           <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">立即生效，不用提交版本</span></h4>
-          <EnergyFields v-model:form="eForm" :refs="eRefs" :orig="eMeter" :self-id="edit?.id" /></section>
+          <EnergyFields v-model:form="eForm" :refs="eRefs" :orig="eMeter" :self-id="edit?.id" :disabled="eBusy" /></section>
         <p v-else-if="eNote" class="text-xs text-muted-foreground" data-testid="edit-energy-note">{{ eNote }}</p>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
         <DialogFooter><Button variant="ghost" :disabled="eBusy" data-testid="override-cancel" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad || (!!eForm && !!kwError(eForm.max_kw))" data-testid="override-save" @click="saveEdit">{{ devSaved ? '只重试用电配置' : '保存到草稿' }}</Button></DialogFooter>

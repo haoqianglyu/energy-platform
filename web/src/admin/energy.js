@@ -84,27 +84,35 @@ export function energyErr(e, { batch = false } = {}) {
 }
 
 /** 一个项目的用电分类数据：大类字典、项目自建细分、区域、项目设备（计量对象下拉、YAML 标记用）。页签和两个对话框共用一份写法 */
+// 接口上限（Codex r1 建议 3）：计量对象下拉最多拉前 DEV_CAP 台设备，多出来的按位号搜；批量一次 1–BATCH_MAX 块（docs/api 批量接口）
+export const DEV_CAP = 2000, BATCH_MAX = 500
 export function useEnergyRefs() {
-  const s = reactive({ sid: null, cats: null, subs: [], areas: [], devices: [], err: '', loading: false })
+  const s = reactive({ sid: null, cats: null, subs: [], areas: [], devices: [], devCapped: false, err: '', loading: false })
   async function devicesOf(sid) {
-    const out = []
-    for (let page = 1; page <= 20; page++) {
+    const out = []; let total = 0
+    for (let page = 1; page <= DEV_CAP / 100; page++) {
       const r = await api.configDevices(sid, { page, page_size: 100 })
-      out.push(...r.items); if (out.length >= (r.total ?? 0) || !r.items.length) break
+      out.push(...r.items); total = r.total ?? 0; if (out.length >= total || !r.items.length) break
     }
-    return out
+    return { items: out, capped: total > out.length }
   }
   s.load = async (sid) => {
     s.sid = sid; s.loading = true; s.err = ''
     try {
-      const [c, sb, a, d] = await Promise.all([api.energyCategories(), api.energySubitems(sid), api.energyAreas(sid), devicesOf(sid).catch(() => [])])
+      const [c, sb, a, d] = await Promise.all([api.energyCategories(), api.energySubitems(sid), api.energyAreas(sid), devicesOf(sid).catch(() => ({ items: [], capped: false }))])
       if (s.sid !== sid) return
-      Object.assign(s, { cats: c.items, subs: sb.items, areas: a.items, devices: d })
+      Object.assign(s, { cats: c.items, subs: sb.items, areas: a.items, devices: d.items, devCapped: d.capped })
     } catch (e) { if (s.sid === sid) { s.err = energyErr(e); s.cats ||= [] } } finally { if (s.sid === sid) s.loading = false }
   }
   // 晚到时已换了项目：不并进别的项目的列表
   s.addArea = async (b) => { const sid = s.sid, a = await api.createEnergyArea(sid, b); if (s.sid === sid) s.areas = [...s.areas, a]; return a }
   s.addSub = async (b) => { const sid = s.sid, x = await api.createEnergySubitem(sid, b); if (s.sid === sid) s.subs = [...s.subs, x]; return x }
+  // 下拉没列全时按位号 / 名称搜，搜到的并进下拉；返回搜到几台（切了项目返回 0、不并）
+  s.findDevices = async (q) => {
+    const sid = s.sid, r = await api.configDevices(sid, { q, page: 1, page_size: 100 })
+    if (s.sid !== sid) return 0
+    const have = new Set(s.devices.map((d) => d.id)); s.devices = [...s.devices, ...r.items.filter((d) => !have.has(d.id))]; return r.items.length
+  }
   s.reloadAreas = async () => { s.areas = (await api.energyAreas(s.sid)).items }
   return s
 }

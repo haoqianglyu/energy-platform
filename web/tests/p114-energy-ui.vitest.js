@@ -159,6 +159,20 @@ describe('用电分类页签', () => {
     await mnt(EnergyTab, { project: P9 })
     await editRow('meter-a')
     expect(opts('ef-measures')).toEqual(['不填', 'ch-1 · 1 号冷机', 'pump-1 · 1 号泵（已移出）'])
+    expect($('ef-measures-cap')).toBeNull()   // 没超 2000 台不出搜索
+  })
+  test('计量对象：项目设备超过 2000 台只拉前 2000 台，说明并能按位号搜到再选（Codex r1 建议 3）', async () => {
+    api.configDevices = vi.fn(async (sid, q) => (q.q ? { items: [{ id: 99001, code: 'pump-far', name: '远处水泵', kind: 'other', status: 'active' }], total: 1 }
+      : { items: Array.from({ length: 100 }, (_, i) => ({ id: q.page * 1000 + i, code: `d-${q.page}-${i}`, name: '设备', kind: 'other', status: 'active' })), page: q.page, page_size: 100, total: 2500 }))
+    await mnt(EnergyTab, { project: P9 })
+    expect(api.configDevices).toHaveBeenCalledTimes(20)
+    await editRow('meter-a')
+    expect($('ef-measures-cap').textContent).toContain('下拉只列前 2000 台'); expect(opts('ef-measures')).not.toContain('pump-far · 远处水泵')
+    await type('ef-measures-q', 'pump-far'); $('ef-measures-find').click(); await settle()
+    expect(api.configDevices).toHaveBeenLastCalledWith(9, { q: 'pump-far', page: 1, page_size: 100 })
+    expect(opts('ef-measures')).toContain('pump-far · 远处水泵'); expect($('ef-measures-note').textContent).toContain('找到 1 台')
+    await choose('ef-measures', 99001); $('energy-save').click(); await settle()
+    expect(api.updateEnergyMeter).toHaveBeenCalledWith(9, 101, { measures_device_id: 99001 })
   })
   test('就地新建细分（属于所选大类）和区域（选上级），建好直接选上', async () => {
     await mnt(EnergyTab, { project: P9 })
@@ -206,6 +220,28 @@ describe('用电分类页签', () => {
     await choose('ef-area', 2); $('energy-batch-save').click(); await settle()
     expect(api.batchEnergyMeters.mock.calls[0][1].items).toEqual([101, 102, 103, 104].map((device_id) => ({ device_id, area_id: 2 })))
   })
+  test('批量一次最多 500 块：选了 501 块按钮灰并说明，少选一块就能用（Codex r1 建议 3）', async () => {
+    api.energyMeters = vi.fn(async () => ({ station_id: 9, items: Array.from({ length: 501 }, (_, i) => M(2000 + i, `m-${i}`)) }))
+    await mnt(EnergyTab, { project: P9 })
+    await check($('pick-all'))
+    expect($('energy-batch').disabled).toBe(true); expect($('energy-batch-limit').textContent).toContain('一次最多批量设置 500 块，已选 501 块')
+    await check(row('m-0').querySelector('[data-testid=row-pick]'), false)
+    expect($('energy-batch').disabled).toBe(false); expect($('energy-batch-limit')).toBeNull()
+  })
+  test.each([['成功', (d) => d.res({ ...METERS()[0], max_kw: 300 })], ['失败', (d) => d.rej(new ApiError(422, '区域 #9 不存在', 'energy_invalid'))]])(
+    '逐块编辑保存中：字段只读、取消和别的行都灰；万一切到了 B，A 晚到的%s不落到 B 上（Codex r1 建议 2）', async (_, finish) => {
+      const dd = defer(); api.updateEnergyMeter = vi.fn(() => dd.p)
+      const w = await mnt(EnergyTab, { project: P9 }), st = w.vm.$.setupState
+      const title = () => $('energy-edit-dialog').querySelector('[data-slot=dialog-title]').textContent
+      await editRow('meter-a'); await type('ef-kw', '300'); $('energy-save').click(); await settle()
+      expect($('energy-fields').disabled).toBe(true); expect($('energy-edit-cancel').disabled).toBe(true)
+      expect(row('meter-new').querySelector('[data-testid=energy-edit]').disabled).toBe(true)
+      st.openEdit(METERS()[2]); await settle(); expect(title()).toContain('meter-a')   // 按钮之外 openEdit 本身也拦
+      st.eBusy = false; st.openEdit(METERS()[2]); await settle(); expect(title()).toContain('meter-new')   // 直接制造序号变化
+      finish(dd); await settle()
+      expect(shown('energy-edit-dialog')).toBe(true); expect(title()).toContain('meter-new')
+      expect($('energy-edit-error')).toBeNull(); expect(toast.success).not.toHaveBeenCalled(); expect(row('meter-a').textContent).not.toContain('300')
+    })
   test('切项目：上一个项目晚到的批量结果丢掉，对话框关掉（评审 r1 建议 4）', async () => {
     const dd = defer(); api.batchEnergyMeters = vi.fn(() => dd.p)
     const w = await mnt(EnergyTab, { project: P9 })
@@ -311,6 +347,16 @@ describe('对话框里的用电配置字段', () => {
     dd.rej(new ApiError(422, '区域 #9 不存在', 'energy_invalid')); await settle()
     expect($('add-error')).toBeNull(); expect($('add-save').textContent).toBe('配入草稿')
   })
+  test('添加电表配入中：设备和用电字段只读，存的是点保存那一刻的用电值（Codex r1 建议 1）', async () => {
+    const w = await addDlg(); const dd = defer(); api.assignDevice = vi.fn(() => dd.p)
+    await pick(w, 'power_meter'); await type('dev-code', 'meter-c9'); await type('ef-kw', '120')
+    $('add-save').click(); await settle()
+    expect($('add-device-fields').disabled).toBe(true); expect($('energy-fields').disabled).toBe(true)
+    await type('ef-kw', '999')   // 绕过只读硬改表单：提交的仍是点保存时的值
+    dd.res({ id: 120, code: 'meter-c9', name: 'x' }); await settle()
+    expect(api.updateEnergyMeter).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter.mock.calls[0][2].max_kw).toBe(120)
+    expect(w.emitted('update:open')).toEqual([[false]])   // 成功关掉
+  })
   test('添加电表：配入途中被父组件强关，设备已配入、用电配置不存，弹提示不静默（评审 r2 建议 2）', async () => {
     const w = await addDlg(); const dd = defer(); api.assignDevice = vi.fn(() => dd.p); api.updateEnergyMeter = vi.fn()
     await pick(w, 'power_meter'); await type('dev-code', 'meter-c9'); await check($('ef-total'))
@@ -379,6 +425,8 @@ describe('对话框里的用电配置字段', () => {
     btns()[0].click(); await settle()
     await type('ef-kw', '250'); $('override-save').click(); await settle()
     expect(btns()[1].disabled).toBe(true)
+    // Codex r1 建议 1：两步保存进行中设备和用电字段都只读；硬改也不影响，用电提交体是点保存时算好的
+    expect($('edit-device-fields').disabled).toBe(true); expect($('energy-fields').disabled).toBe(true); await type('ef-kw', '999')
     btns()[1].click(); await settle()
     w.vm.$.setupState.openEdit(d2); await settle()   // 按钮灰之外，openEdit 本身也拦（卡片按钮等其它入口）
     expect($('override-dialog').textContent).toContain('meter-a'); expect($('override-dialog').textContent).not.toContain('meter-y')

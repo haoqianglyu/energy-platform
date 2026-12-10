@@ -7,7 +7,7 @@ import { Plus } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import TickBox from './TickBox.vue'
-import { AREA_KIND, KEEP, areaTree, subOptions, catOptions, kwError, energyErr } from '../energy.js'
+import { AREA_KIND, KEEP, DEV_CAP, areaTree, subOptions, catOptions, kwError, energyErr } from '../energy.js'
 
 const form = defineModel('form', { type: Object, required: true })
 const props = defineProps({ refs: { type: Object, required: true }, orig: { type: Object, default: null }, selfId: { type: Number, default: null }, batch: Boolean, disabled: Boolean })
@@ -48,11 +48,19 @@ async function saveArea() {
   try { const x = await props.refs.addArea({ name: a.name.trim(), kind: a.kind, parent_id: a.parent === '' ? null : +a.parent }); form.value.area_id = x.id; newArea.value = null }
   catch (e) { nErr.value = energyErr(e) } finally { nBusy.value = false }
 }
+// 设备多于 DEV_CAP 台时下拉没列全：按位号 / 名称搜，搜到的并进下拉（Codex r1 建议 3）
+const mq = ref(''), mBusy = ref(false), mNote = ref('')
+async function findDev() {
+  mBusy.value = true; mNote.value = ''
+  try { const n = await props.refs.findDevices(mq.value.trim()); mNote.value = n ? `找到 ${n} 台，已加进下拉` : '没有找到，换个位号或名称试试' }
+  catch (e) { mNote.value = `没查到：${energyErr(e)}` } finally { mBusy.value = false }
+}
 const opener = (k) => { nErr.value = ''; if (k === 'sub') newSub.value = newSub.value == null ? '' : null; else newArea.value = newArea.value ? null : { name: '', kind: 'other', parent: '' } }
 </script>
 
 <template>
-  <div class="grid gap-3 sm:grid-cols-2" data-testid="energy-fields">
+  <!-- 两步保存进行中整块只读（disabled），提交用的是点保存那一刻的值（Codex r1 建议 1） -->
+  <fieldset :disabled="disabled" class="grid min-w-0 gap-3 sm:grid-cols-2" data-testid="energy-fields">
     <TickBox v-if="!batch" class="text-sm sm:col-span-2" :checked="!!form.is_total" :disabled="disabled" data-testid="ef-total" @change="setTotal($event.target.checked)">
       总表（项目总进线）<span class="text-xs text-muted-foreground">{{ total ? '总表不分大类和细分' : '' }}</span></TickBox>
     <div><span :class="label">大类</span>
@@ -76,7 +84,12 @@ const opener = (k) => { nErr.value = ''; if (k === 'sub') newSub.value = newSub.
     <template v-if="!batch">
       <div><span :class="label">计量对象（这块表量的设备）</span>
         <select v-model="meas" :class="SEL" :disabled="disabled" aria-label="计量对象" data-testid="ef-measures">
-          <option value="">不填</option><option v-for="d in devs" :key="d.id" :value="String(d.id)">{{ d.text }}</option></select></div>
+          <option value="">不填</option><option v-for="d in devs" :key="d.id" :value="String(d.id)">{{ d.text }}</option></select>
+        <div v-if="refs.devCapped" class="mt-1.5 flex flex-col gap-1.5" data-testid="ef-measures-cap">
+          <span class="text-xs text-muted-foreground">项目设备多于 {{ DEV_CAP }} 台，下拉只列前 {{ DEV_CAP }} 台；找不到的按位号或名称搜一下，搜到的会加进下拉。</span>
+          <div class="flex gap-2"><Input v-model="mq" maxlength="80" placeholder="位号或名称" class="h-9 min-w-0 flex-1 max-md:h-10 max-md:text-base" aria-label="搜设备" data-testid="ef-measures-q" @keydown.enter.prevent="mq.trim() && findDev()" />
+            <Button type="button" size="sm" variant="outline" class="max-md:h-10" :disabled="!mq.trim() || mBusy" data-testid="ef-measures-find" @click="findDev">搜设备</Button></div>
+          <span v-if="mNote" class="text-xs text-muted-foreground" data-testid="ef-measures-note">{{ mNote }}</span></div></div>
       <div><span :class="label">最大功率 max_kw</span>
         <Input v-model="form.max_kw" type="number" inputmode="decimal" min="0" step="any" placeholder="选填，识别读数跳变用" class="tabular-nums max-md:h-10 max-md:text-base" :disabled="disabled" :aria-invalid="!!kwErr" aria-label="最大功率" data-testid="ef-kw" />
         <span v-if="kwErr" class="mt-1 block text-xs text-destructive" data-testid="ef-kw-err">{{ kwErr }}</span></div>
@@ -88,5 +101,5 @@ const opener = (k) => { nErr.value = ''; if (k === 'sub') newSub.value = newSub.
       <div class="flex gap-2 sm:col-span-3"><Button type="button" size="sm" class="max-md:h-10" :disabled="!newArea.name.trim() || nBusy" data-testid="ef-area-save" @click="saveArea">添加区域</Button>
         <Button type="button" size="sm" variant="ghost" class="max-md:h-10" @click="newArea = null">取消</Button></div></div>
     <p v-if="nErr" class="text-xs text-destructive sm:col-span-2" role="alert" data-testid="ef-new-err">{{ nErr }}</p>
-  </div>
+  </fieldset>
 </template>
