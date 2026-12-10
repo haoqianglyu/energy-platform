@@ -100,7 +100,6 @@ class RegistryPureTest(unittest.TestCase):
             mut(c)
             self.assertTrue(registry.validate_profile(c))
 
-
     # 网关结构上限（产品决策 P1-20 第 4 条）：上限取自 cfgcheck，发布校验和网关收配置同一个数
     @staticmethod
     def _limit_errs(c) -> list[str]:
