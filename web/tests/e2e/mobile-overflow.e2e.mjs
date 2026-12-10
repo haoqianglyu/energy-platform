@@ -282,6 +282,11 @@ async function main() {
           const b = await page.locator(s).filter({ visible: true }).first().boundingBox()
           if (!b || Math.abs(b.x) > 1 || Math.abs(b.width - vp.width) > 1) problems.push(`${s} 应该满宽、贴左边：现在 left ${b ? Math.round(b.x) : '—'}、宽 ${b ? Math.round(b.width) : '—'}（视口 ${vp.width}）`)
         }
+        for (const s of pg.noScroll || []) {   // 这几块自己不许横滑（工艺图在自己的滚动容器里横滑，页面级检查量不到）
+          const r = await page.locator(s).filter({ visible: true }).first().evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, cls: el.className })).catch(() => null)
+          if (!r) problems.push(`找不到看得见的 ${s}`)
+          else if (/\btw2d-scroll\b/.test(r.cls) || r.sw > r.cw) problems.push(`${s} 要横向滚动：内容宽 ${r.sw} / 可见 ${r.cw}${/\btw2d-scroll\b/.test(r.cls) ? '，进了横滑模式（tw2d-scroll）' : ''}`)
+        }
         if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
         else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
       } catch (e) {

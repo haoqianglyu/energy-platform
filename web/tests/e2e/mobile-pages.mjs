@@ -18,6 +18,8 @@
 //   storage（可选）{ 键: 值 }：这一页打开前写进 localStorage、量完删掉（模拟后端功能开关，如 newco.mockStageFlow = '1' = PROJECT_STAGE_FLOW 开）
 //   viewports（可选）[{ name, width, height }]：只在这几个视口量（不跑标准的 VIEWPORTS），用来查某个断点之间的样子
 //   fullWidth（可选）[选择器, ...]：这几块必须贴左边、和视口一样宽（手机上的底部面板）
+//   noScroll（可选）[选择器, ...]：这几块自己也不许横向滚动（scrollWidth ≤ clientWidth），也不许带 tw2d-scroll 类（工艺图进了横滑模式）。
+//          页面级的溢出检查放过「能横向滚动的容器」，工艺图在自己的 .tw2d-wrap 里横滑不算页面溢出，要不许它横滑就写在这里
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -61,6 +63,9 @@ export const PAGES = [
   { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
+  // 手机竖排折行（组态孪生图计划 §9.3，#138）：看板模拟换成 4 台空压机（mock.js 的 newco.mock.twinBoard），390 宽下工艺图 2 × 2 折行、不横滑。
+  // 只量 390：430 宽更宽；横屏 844 是横排（桌面式）图，本来就可能横滑
+  { app: 'board', path: '/', name: '看板 总览·工艺图 4 台空压机不横滑', storage: { 'newco.mock.twinBoard': 'c4' }, viewports: [VIEWPORTS[0]], ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'] },
   { app: 'board', path: '/display', name: '看板 展示模式·只开能源管理', storage: ENERGY, content: '.dsp', ready: '[data-testid=display-no-ops]' },
   // 用能分析（P1-16）：EN = 模拟 ENERGY_CONFIG 开（mockEnergyAnalysis.js 也读 newco.mockEnergy），整页 strict；下钻到设备、超总表 / 没总表两种提示；开关关 = 一句说明
   { app: 'board', path: '/energy', name: '看板 用能分析', storage: EN, ready: '[data-testid=energy-rows]', strict: ['[data-testid=energy-page]'] },

@@ -293,7 +293,27 @@ export function mockStations() {
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
+// localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
+//   'c4' / 'c6' = 4 / 6 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
+const twinBoard = () => { try { return localStorage.getItem('newco.mock.twinBoard') || '' } catch { return '' } }
 export function mockTwinLayout() {
+  const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
+  if (n > 3) {
+    const c3 = lay.devices.find((d) => d.id === 'c3'), add = []
+    for (let i = 4; i <= n; i++) add.push({ ...c3, id: `c${i}`, name: `${i}# 空压机`, tag: `C-0${i}`, meter_tag: `EM-0${i}`, points: { p_kw: { point: `meter-c${i}:p_total`, status: 'active' } } })
+    lay.devices.splice(3, 0, ...add); lay.links.unshift(...add.map((d) => [d.id, 'v1']))
+  }
+  if (k === 'dryers2') {
+    const keep = new Set(['c1', 'c2', 'v1', 'hdr', 'ws'])
+    lay.devices = [...lay.devices.filter((d) => keep.has(d.id)).slice(0, 3),
+      { id: 'd1', type: 'dryer', name: '1# 冷干机', tag: 'D-01', pos: [7.4, -1.5], has_points: true, points: {} },
+      { id: 'd2', type: 'dryer', name: '2# 冷干机', tag: 'D-02', pos: [7.4, 1.5], has_points: true, points: {} },
+      ...lay.devices.filter((d) => d.id === 'hdr' || d.id === 'ws')]
+    lay.links = [['c1', 'v1'], ['c2', 'v1'], ['v1', 'd1'], ['v1', 'd2'], ['d1', 'hdr'], ['d2', 'hdr'], ['hdr', 'ws']]
+  }
+  return lay
+}
+function mockTwinLayoutBase() {
   const c = (i, z) => ({ id: `c${i}`, type: 'compressor', name: `${i}# 空压机`, tag: `C-0${i}`, drive: 'fixed', drive_name: '定频', rated_kw: 37, fad_m3min: 6.2,
     pos: [0, z], size: [1.5, 1, 1.5], meter_tag: `EM-0${i}`, has_points: true, points: { p_kw: { point: `meter-c${i}:p_total`, status: 'active' } } })
   const band = { low_mpa: 0.52, high_mpa: 0.78, load_mpa: 0.57, unload_mpa: 0.75, scale: [0.45, 0.85], low_note: '下限（假定）' }
@@ -324,7 +344,9 @@ export function mockTwinLive() {
       v1: { state: 'NORMAL', label: '压力正常', values: [pv(p)], alarm: { severity: 'info', title: '储气罐压力带偏宽' } },
       v2: { state: 'NO_POINT', label: '无测点', values: [] }, f1: { state: 'NO_POINT', values: [] }, f2: { state: 'NO_POINT', values: [] },
       d1: { state: 'NO_POINT', values: [] }, cc: { state: 'NO_POINT', values: [] }, ws: { state: 'NONE', values: [] },
-      hdr: { state: 'MEASURED', label: '实测', values: [pv(p - 0.02)] } },
+      hdr: { state: 'MEASURED', label: '实测', values: [pv(p - 0.02)] },
+      c4: m('LOAD', 35.1), c5: m('UNLOAD', 12.4), c6: m('STOP', 0),   // 'newco.mock.twinBoard' 换站形时多出来的几台（见 mockTwinLayout）
+      d2: { state: 'NO_POINT', values: [] } },
   }
 }
 

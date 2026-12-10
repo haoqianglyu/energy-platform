@@ -249,6 +249,17 @@ export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
 export const nodeBox = (type, orient = 'h') => SIZE[orient][type] || [80, 60]
 const MINI = new Set(['filter', 'dryer', 'tank'])
 const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小图标，这一行沿工艺方向的高度
+// 手机竖排：同一段设备横排的总宽超过 V_SPAN 就按网格折成几行（计划 §5.4 / Q5 / §9.3：简单图手机上竖排、不横滑）。
+// V_SPAN = 300：竖排里最宽的单台占位（罐 / 过滤器 / 冷干机 / 总管都是 300），也是 3 台空压机一排的宽度。图宽 = V_SPAN + 2 × PAD（竖排 8）= 316：
+// 看板 390 宽手机上工艺图的内容宽 = 390 − 2×12（Overview 的 px-3）− 2×1（卡片边框）− 2×16（卡片 px-4）− 2×8（画布 .tw-canvas 内边距）= 316，
+// 竖排按 1:1（minScale 1）正好放下、不横滑；管理平台孪生图页签手机预览是 340、「手机效果」弹窗是 334。
+// 折行后每格之间留 V_GUT 宽的竖缝、行与行之间留 V_ROWGAP 高的横缝，上面几行的支管走这些缝汇到下面的母线（见 route），不穿别的设备
+const V_SPAN = 300
+const V_GUT = 12, V_ROWGAP = 16, V_IOGAP = 20   // V_IOGAP：段里既有进口又有出口时行间横缝再加高多少，出口横线走横缝上部、进口横线走下部，两线中心相距 V_IOGAP（见 layout2D）
+// 只有一列的折行（并联的处理设备）：进口管从左边竖缝拐过来，从卡片顶边的左角进设备，不回到中轴（中轴是上一台出口管往下落的地方，
+// 回到中轴看起来像上一台接下一台）。数值 = 进口点离中轴往左多少：落在卡片顶边的平直段上（冷干机卡片最窄 64 宽、圆角 10）。
+// 没列的类型（罐的顶是圆的、过滤器卡片太窄）照旧从中轴进，只靠行间横缝加高把两根横线分开
+const ENTRY_DX = { dryer: 20 }
 
 /**
  * 2D 自动布局。orient = 'h'（横向，桌面）| 'v'（纵向，手机）。
@@ -298,10 +309,25 @@ export function layout2D(layout, orient = 'h') {
     } else cols.push({ devs: c })
   }
   // 横向收紧到 1280 宽桌面总览（工艺图卡片整行）能按 1:1 显示，SVG 里 12px 字就是屏幕上的 12px
+  // 竖排四周留 8（以前 14）：画布本身还有 8 的内边距，图宽 316 才放得进 390 宽手机的看板卡片（见 V_SPAN）
   const GAP = orient === 'h' ? 16 : 22
-  const PAD = orient === 'h' ? 20 : 14
-  const along = cols.map((c) => (c.row ? MINI_ALONG : Math.max(...c.devs.map((d) => sz(d)[0]))))
-  const across = cols.map((c) => (c.row ? 0 : c.devs.reduce((s, d) => s + sz(d)[1], 0)))
+  const PAD = orient === 'h' ? 20 : 8
+  // 纵向：一段放不下就折行（网格）。per 每行几台（各行尽量一样多），tile 每格宽（放 per 台时按 V_SPAN 收窄，不超过原占位）。
+  // 只有一列（单台就有 300 宽的罐 / 冷干机等）时两侧各留一条竖缝：进口走左边、出口走右边，设备仍在中轴上。
+  // 段里既有进口又有出口（并联的处理设备）时行间横缝加高 V_IOGAP，出口横线走上部、进口横线走下部，进口再按 ENTRY_DX 从卡片左角进，上一台的出口和下一台的进口不接成一根（不画成串联）
+  const ins = new Set(layout.links.map((l) => l[1])), outs = new Set(layout.links.map((l) => l[0]))
+  for (const c of cols) {
+    const n = c.devs.length
+    if (orient !== 'v' || c.row || n < 2 || c.devs.reduce((s, d) => s + sz(d)[1], 0) <= V_SPAN) continue
+    const cw = Math.max(...c.devs.map((d) => sz(d)[1]))
+    const nr = Math.ceil(n / Math.max(1, Math.floor(V_SPAN / cw))), per = Math.ceil(n / nr)
+    const tile = Math.min(cw, per > 1 ? (V_SPAN - (per - 1) * V_GUT) / per : V_SPAN - 2 * V_GUT)
+    const rowAlong = Math.max(...c.devs.map((d) => sz(d, tile)[0]))
+    const io = c.devs.some((d) => ins.has(d.id)) && c.devs.some((d) => outs.has(d.id)), rg = io ? V_ROWGAP + V_IOGAP : V_ROWGAP
+    c.grid = { nr, per, tile, rowAlong, rg, io, w: per > 1 ? per * tile + (per - 1) * V_GUT : tile + 2 * V_GUT, along: nr * rowAlong + (nr - 1) * rg }
+  }
+  const along = cols.map((c) => (c.row ? MINI_ALONG : c.grid ? c.grid.along : Math.max(...c.devs.map((d) => sz(d)[0]))))
+  const across = cols.map((c) => (c.row ? 0 : c.grid ? c.grid.w : c.devs.reduce((s, d) => s + sz(d)[1], 0)))
   const span = Math.max(...across, 120)
   const nodes = new Map()
   const rows = []
@@ -311,6 +337,19 @@ export function layout2D(layout, orient = 'h') {
       const cell = span / c.devs.length
       c.devs.forEach((d, i) => nodes.set(d.id, { x: PAD + cell * (i + 0.5), y: pos + along[k] / 2 + 6, w: Math.min(cell, 84), h: 64, depth: k, mini: true, row: true }))
       rows.push({ x: PAD, y: pos, w: span, h: along[k], ids: c.devs.map((d) => d.id) })
+    } else if (c.grid) {
+      // 网格：第 r 行第 j 列。最后一行台数少时居中（差奇数台时偏左）。
+      // top / bot：整段的上下沿（母线位置照不折行时算）；exit：不在最后一行的设备出口支管先落到本行下方的横缝、再横到竖缝 [x, y]；
+      // entry：不在第一行的设备进口支管从竖缝下到本行上方的横缝 [x, y, 进设备的 x]（只有一列时按 ENTRY_DX 从卡片左角进）。竖缝取右边那条，最右一列取左边那条（只有一列时进左出右）
+      const { nr, per, tile, rowAlong, rg, io } = c.grid, x0 = PAD + (span - c.grid.w) / 2 + (per > 1 ? 0 : V_GUT), dy = io ? V_IOGAP / 2 : 0
+      const lane = (j, out) => (per > 1 ? x0 + (j === per - 1 ? j - 1 : j) * (tile + V_GUT) + tile + V_GUT / 2 : out ? x0 + tile + V_GUT / 2 : x0 - V_GUT / 2)
+      c.devs.forEach((d, i) => {
+        const r = Math.floor(i / per), m = r === nr - 1 ? c.devs.length - r * per : per, j = (i - r * per) + Math.floor((per - m) / 2)
+        const y0 = pos + r * (rowAlong + rg)
+        nodes.set(d.id, { x: x0 + j * (tile + V_GUT) + tile / 2, y: y0 + rowAlong / 2, w: tile, h: sz(d, tile)[0], depth: k, top: pos, bot: pos + along[k],
+          ...(r < nr - 1 && { exit: [lane(j, true), y0 + rowAlong + rg / 2 - dy] }),
+          ...(r > 0 && { entry: [lane(j, false), y0 - rg / 2 + dy, x0 + j * (tile + V_GUT) + tile / 2 - (per > 1 ? 0 : ENTRY_DX[d.type] || 0)] }) })
+      })
     } else {
       let off = PAD + (span - across[k]) / 2
       for (const d of c.devs) {
@@ -374,10 +413,19 @@ function route(A, B, orient, ta, tb) {
     pts = Math.abs(A.y - B.y) < 1 ? [[x1, A.y], [x2, A.y]] : [[x1, A.y], [mx, A.y], [mx, B.y], [x2, B.y]]
   } else if (A.row && B.row) pts = [[A.x + 16, A.y], [B.x - 16, A.y]]   // 同一行小图标之间横向连
   else {
-    const y1 = A.y + (A.mini ? 16 : o1), y2 = B.y + (B.mini ? -16 : i2), my = (A.y + A.h / 2 + B.y - B.h / 2) / 2
-    pts = Math.abs(A.x - B.x) < 1 ? [[A.x, y1], [A.x, y2]]
-      : A.mini ? [[A.x + 16, A.y], [A.x + 26, A.y], [A.x + 26, my], [B.x, my], [B.x, y2]]   // 行末从右侧出，不穿过位号
-        : [[A.x, y1], [A.x, my], [B.x, my], [B.x, y2]]
+    // 母线 my：上一段下沿和下一段上沿的正中（折行的段按整段算，见 layout2D 的 top / bot）
+    const y1 = A.y + (A.mini ? 16 : o1), y2 = B.y + (B.mini ? -16 : i2), my = ((A.bot ?? A.y + A.h / 2) + (B.top ?? B.y - B.h / 2)) / 2
+    if (A.exit || B.entry) {
+      // 折行的段：出口先落到本行下方横缝、走竖缝下到母线；进口从母线走竖缝下到本行上方横缝再进设备。共线的中间点去掉
+      const head = A.mini ? [[A.x + 16, A.y], [A.x + 26, A.y], [A.x + 26, my]] : [[A.x, y1], ...(A.exit ? [[A.x, A.exit[1]], A.exit, [A.exit[0], my]] : [[A.x, my]])]
+      const tail = B.entry ? [[B.entry[0], my], [B.entry[0], B.entry[1]], [B.entry[2], B.entry[1]], [B.entry[2], y2]] : [[B.x, my], [B.x, y2]]
+      pts = [...head, ...tail].filter((q, i, a) => !i || q[0] !== a[i - 1][0] || q[1] !== a[i - 1][1])
+      pts = pts.filter((q, i, a) => !i || i === a.length - 1 || !((a[i - 1][0] === q[0] && q[0] === a[i + 1][0]) || (a[i - 1][1] === q[1] && q[1] === a[i + 1][1])))
+    } else {
+      pts = Math.abs(A.x - B.x) < 1 ? [[A.x, y1], [A.x, y2]]
+        : A.mini ? [[A.x + 16, A.y], [A.x + 26, A.y], [A.x + 26, my], [B.x, my], [B.x, y2]]   // 行末从右侧出，不穿过位号
+          : [[A.x, y1], [A.x, my], [B.x, my], [B.x, y2]]
+    }
   }
   return pipePath(pts)
 }

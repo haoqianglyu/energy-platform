@@ -29,7 +29,9 @@ function seed(sid) {
 // 空压站没有手工坐标、前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报——上图台数、问题清单、图三处一致
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
-  lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
+  if (!lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
+    lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
+  }
   if (kind === 'draft') {
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'f2（F-02）：必绑测点 dp（压差）未绑。图上显示为「无测点」。', ref: 'f2', path: 'bindings.f2.dp' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })

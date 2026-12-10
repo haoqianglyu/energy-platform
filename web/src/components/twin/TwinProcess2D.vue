@@ -49,6 +49,9 @@ const svgStyle = computed(() => {
   return Object.keys(st).length ? st : null
 })
 const flows = computed(() => linkFlows(lay2.value, props.live))
+// 竖排的支管会共用一段（母线落进下一段的进口；同一段折行后，上面一行的几台共用一条竖缝）：有气流的后画、压在上面，
+// 共用的那段只要有一台在供气就显示流动，不会被后画的停机支管盖成灰管。横排不动（版式和快照不变）
+const links = computed(() => (o.value === 'v' ? [...g.value.links].sort((a, b) => !!flows.value.get(`${a.a}>${a.b}`) - !!flows.value.get(`${b.a}>${b.b}`)) : g.value.links))
 const D = computed(() => props.live?.devices || {})
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)
@@ -97,7 +100,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
       </g>
 
       <!-- 管道（界面设计 3.5）：外沿 + 内芯的压缩空气色；有气流时管内白色短划线流动（只表示通 / 断和方向，速度固定）；没气流是灰管 -->
-      <g v-for="l in g.links" :key="l.a + '>' + l.b">
+      <g v-for="l in links" :key="l.a + '>' + l.b">
         <path class="tsc-case tsc-air" :class="{ 'tsc-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" />
         <path class="tsc-pipe tsc-air" :class="{ 'tsc-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" marker-end="url(#tw-arr)" />
         <path v-if="flows.get(l.a + '>' + l.b)" class="tsc-flow" :d="l.d" />
