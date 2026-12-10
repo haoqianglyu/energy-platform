@@ -1,0 +1,135 @@
+"""点表上传预演：逐行校验测点 + 按地址连续自动合并轮询块（规划 3.9，P1-20）。只算不存。
+
+普通上传（Excel / CSV / JSON，前端解析）和以后的 AI 导入共用：调用方给测点行，这里返回
+- 每行的问题（included = false 的行没放进点表，例如地址不对、数据类型暂不支持、和前面的行地址重叠）；
+- 自动生成的轮询块：按 (功能码, 读周期) 分组，组内地址首尾相接的测点合成一块，每块不超过 125 个寄存器（Modbus 单次读上限），
+  不跨过空着的地址（读到设备没定义的寄存器，很多设备整帧报异常）；
+- 拼好的点表内容（结构同 pointmap.yaml 的一个模板），以及对它跑一遍发布校验（registry.validate_profile）的结果。
+
+网关按地址把测点归到轮询块（pointmap._load_templates），不看功能码，所以不同功能码的测点地址也不能重叠。
+"""
+from __future__ import annotations
+
+from . import registry
+from .pointmap import BYTE_ORDERS, REG_COUNT
+
+MAX_REGS = 125          # Modbus 03 / 04 单次最多读 125 个寄存器
+FCS = (3, 4)            # 测点类型都是寄存器：保持寄存器 03、输入寄存器 04
+MAX_ADDR = 0xFFFF
+
+
+def _row_no(p: dict, i: int) -> int:
+    r = p.get("row")
+    return r if isinstance(r, int) and r > 0 else i + 1
+
+
+def _point(p: dict, fc: int, typ: str) -> dict:
+    """行 → 点表里的测点（只带非缺省的可选项，和手写点表同一形状）。"""
+    out = {"key": p.get("key") or "", "addr": p["addr"], "type": typ, "unit": p.get("unit") or ""}
+    if p.get("scale") is not None and p["scale"] != 1:
+        out["scale"] = p["scale"]
+    if p.get("range") is not None:
+        out["range"] = list(p["range"])
+    if p.get("counter"):
+        out["counter"] = True
+    if p.get("note"):
+        out["note"] = p["note"]
+    return out
+
+
+def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
+    """单行的问题。返回 (问题, 能否放进点表, 功能码, 数据类型)。"""
+    errs: list[str] = []
+    ok = True
+    fc = 3 if p.get("fc") is None else p["fc"]
+    if fc not in FCS:
+        errs.append(f"功能码 {fc} 不支持（只支持 03 / 04，不填按 03）")
+        ok = False
+    typ = str(p.get("type") or "").strip().lower()
+    n = REG_COUNT.get(typ)
+    if n is None:
+        errs.append(f"数据类型 {p.get('type')!r} 暂不支持（现在只支持 float32 / uint16 / int16）")
+        ok = False
+    a = p.get("addr")
+    if not isinstance(a, int) or isinstance(a, bool) or not 0 <= a <= MAX_ADDR:
+        errs.append("地址缺失或不在 0–65535（0x0000–0xFFFF）范围内")
+        ok = False
+    elif n is not None and a + n - 1 > MAX_ADDR:
+        errs.append(f"地址 0x{a:04X} 起 {n} 个寄存器超出 0xFFFF")
+        ok = False
+    if p.get("scale") == 0:
+        errs.append("倍率不能是 0")
+    errs += registry.point_issues({"key": p.get("key") or "", "unit": p.get("unit") or "", "range": p.get("range")})
+    return errs, ok, fc, typ
+
+
+def make_polls(points: list[dict], fcs: list[int], intervals: list[float | None]) -> list[dict]:
+    """测点（已去掉有问题的行，地址互不重叠）→ 轮询块。points[i] 的功能码是 fcs[i]、读周期是 intervals[i]。"""
+    groups: dict[tuple, list[tuple[int, int]]] = {}
+    for p, fc, iv in zip(points, fcs, intervals):
+        groups.setdefault((fc, iv), []).append((p["addr"], REG_COUNT[p["type"]]))
+    polls = []
+    for (fc, iv), spans in groups.items():
+        cur = None
+        for a, n in sorted(spans):
+            if cur and a == cur["start"] + cur["count"] and a + n - cur["start"] <= MAX_REGS:
+                cur["count"] = a + n - cur["start"]
+                continue
+            cur = {"fc": fc, "start": a, "count": n}
+            if iv is not None:
+                cur["interval_s"] = iv
+            polls.append(cur)
+    polls.sort(key=lambda x: (x["fc"], x["start"], x.get("interval_s") or 0))
+    return polls
+
+
+def plan(rows: list[dict], byte_order: str | None = None, manual: str | None = None) -> dict:
+    """rows：测点行（key、addr、fc、type、unit、scale、interval_s、range、counter、note、row）。返回
+    {rows: [{row, included, errors}], polls, content, errors, stats}。"""
+    out_rows, keep, fcs, ivs = [], [], [], []
+    seen: dict[str, int] = {}
+    spans: list[tuple[int, int, int, int]] = []        # (起, 止, 行在 out_rows 的下标, 行号)
+    for i, p in enumerate(rows):
+        errs, ok, fc, typ = _check_row(p)
+        no = _row_no(p, i)
+        key = p.get("key") or ""
+        if key and key in seen:
+            errs.append(f"测点 {key} 和第 {seen[key]} 行重复")
+            ok = False
+        elif key and ok:   # 没放进点表的行不占测点键
+            seen[key] = no
+        out_rows.append({"row": no, "included": ok, "errors": errs, "_p": p, "_fc": fc, "_typ": typ})
+        if ok:
+            spans.append((p["addr"], p["addr"] + REG_COUNT[typ], len(out_rows) - 1, no))
+    # 地址重叠（不分功能码，见模块说明）：按起始地址扫一遍，和前面已收下的、结束最晚的那行比
+    spans.sort()
+    end, owner = -1, None
+    for a, b, idx, no in spans:
+        if a < end:
+            out_rows[idx]["errors"].append(f"地址 0x{a:04X} 和第 {owner} 行重叠（网关按地址归块，不区分功能码）")
+            out_rows[idx]["included"] = False
+            continue
+        end, owner = b, no
+    for r in out_rows:
+        p = r.pop("_p")
+        fc, typ = r.pop("_fc"), r.pop("_typ")
+        if r["included"]:
+            keep.append(_point(p, fc, typ))
+            fcs.append(fc)
+            ivs.append(p.get("interval_s"))
+    polls = make_polls(keep, fcs, ivs)
+    content: dict = {}
+    errors: list[str] = []
+    if byte_order:
+        if byte_order.upper() in BYTE_ORDERS:
+            content["byte_order"] = byte_order.upper()
+        else:
+            errors.append(f"字节序 {byte_order!r} 不认识（ABCD / CDAB / BADC / DCBA）")
+    if manual:
+        content["manual"] = manual
+    content["polls"] = polls
+    content["points"] = keep
+    errors += registry.validate_profile(content)
+    return {"rows": out_rows, "polls": polls, "content": content, "errors": errors,
+            "stats": {"rows": len(rows), "points": len(keep), "polls": len(polls),
+                      "registers": sum(x["count"] for x in polls)}}

@@ -56,6 +56,21 @@ def validate_profile(content) -> list[str]:
         return [f"点表结构错误：{type(e).__name__}: {e}"]
 
 
+def point_issues(p: dict) -> list[str]:
+    """单个测点的字典校验：key 在标准字典里、单位一致、range 形状。发布校验和点表上传预演（newco/pollplan.py）共用。"""
+    errs: list[str] = []
+    key = p.get("key")
+    if key not in KEYS:
+        errs.append(f"测点 {key!r} 不在标准 key 字典（device_types.KEYS）里")
+    elif str(p.get("unit", "")) != KEYS[key][0]:
+        errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {KEYS[key][0]!r}）")
+    rng = p.get("range")
+    if rng is not None and not (isinstance(rng, list) and len(rng) == 2
+                                and all(isinstance(x, (int, float)) for x in rng) and rng[0] < rng[1]):
+        errs.append(f"测点 {key} 的 range 必须是 [下限, 上限] 且下限 < 上限")
+    return errs
+
+
 def _validate_profile(content) -> list[str]:
     if not isinstance(content, dict):
         return ["点表内容必须是对象"]
@@ -78,17 +93,10 @@ def _validate_profile(content) -> list[str]:
             errs.append(f"points[{i}] 必须是对象")
             continue
         key = p.get("key")
-        if key not in KEYS:
-            errs.append(f"测点 {key!r} 不在标准 key 字典（device_types.KEYS）里")
-        elif str(p.get("unit", "")) != KEYS[key][0]:
-            errs.append(f"测点 {key} 的单位 {p.get('unit', '')!r} 与字典不一致（应为 {KEYS[key][0]!r}）")
+        errs += point_issues(p)
         if key in seen:
             errs.append(f"测点 {key} 重复（points[{seen[key]}] 与 points[{i}]）")
         seen.setdefault(key, i)
-        rng = p.get("range")
-        if rng is not None and not (isinstance(rng, list) and len(rng) == 2
-                                    and all(isinstance(x, (int, float)) for x in rng) and rng[0] < rng[1]):
-            errs.append(f"测点 {key} 的 range 必须是 [下限, 上限] 且下限 < 上限")
         if drv == "modbus" and "addr" in p:
             a = p["addr"]
             n = pointmap.REG_COUNT.get(p.get("type"), 1)

@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P1-20：点表上传预演（自动生成轮询块）
+
+- 新接口 `POST /api/admin/models/profile-plan`（分组「型号库」）：只算不存、不记审计。权限同「导入点表草稿」（能力表 `models` 写：只有平台管理员；代理商管理员和客户侧 403，演示账号 403）。请求体 `{byte_order?, manual?, points: [{row?, fc?, addr, key, type, unit, scale?, interval_s?, range?, counter?, note?}]}`，测点行 1–1000 条，未知字段 422。
+  - 逐行校验：功能码只收 03 / 04（不填按 03）；地址 0–65535，且起始地址加寄存器数不超出 0xFFFF；数据类型只收 float32 / uint16 / int16，其余（32 位整数、按位状态字等）标「暂不支持」；测点键在标准字典里、单位和字典一致、量程下限 < 上限（和发布校验同一段 `registry.point_issues`）；倍率不能是 0；测点键重复；地址重叠（不分功能码：网关按地址把测点归到轮询块）。地址、功能码、数据类型不对、重叠、重复的行不放进点表（`included = false`），其余问题照常放进去、发布前要改。
+  - 轮询块：按 (功能码, 读周期) 分组，地址首尾相接才合并（不跨空着的地址），每块 ≤ 125 个寄存器，float32 不拆到两块。
+  - 响应 `{rows: [{row, included, errors}], polls, content, errors, stats}`：`content` 是拼好的点表（可直接交给 `POST /api/admin/models/{id}/profiles` 存草稿），`errors` 是对它跑发布校验的结果（另含字节序不认识）。
+  - 上限：请求体 ≤ 256 KB（按 Content-Length，超了 `413 too_large`）；每个账号 60 秒内 30 次（进程内计数），超了 `429 rate_limited`，带 `Retry-After` 和 `retry_after_s`。
+- 新错误码：`429 rate_limited`。`413 too_large` 的说明补上本接口。现有接口行为不变，无破坏性变更。
+
 ## 2026-12-10 · 孪生图 PR-4：孪生图管理接口
 
 - 新分组「孪生图」（管理平台大组），11 个接口，路径都在 `/api/admin/projects/{station_id}/twin` 下。新能力 `twin_layout`（`GET /api/admin/me` 的 `caps` 多一项）：6 个角色都能读（客户侧只读）；写只给平台管理员（全部项目）和代理商管理员（本代理商名下项目），演示账号写 403。看不到的项目一律 404。没有开关：表空时只读接口返回「没发布过」，看板不受影响。
