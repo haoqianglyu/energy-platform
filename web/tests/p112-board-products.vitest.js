@@ -12,7 +12,7 @@ vi.mock('../src/api/client.js', async (orig) => ({
   getTwinLayout: () => { calls.twin++; return calls.layout ? Promise.resolve(calls.layout) : never() },
   getTwinLive: () => { calls.live++; return calls.layout ? Promise.resolve({ devices: {} }) : never() },
   getAiLatest: () => { calls.ai++; return calls.aiErr ? Promise.reject(calls.aiErr) : never() },
-  getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : Promise.resolve({ devices: [] }) },
+  getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : Promise.resolve({ ts: Date.now(), summary: { devices_online: 0, devices: 0, ok: 0, points: 0, pending: 0, stale: 0, offline: 0, over: 0 }, devices: [] }) },
   getAiPatrols: () => new Promise(() => {}),
   getRuns: () => new Promise(() => {}),
   getStations: () => new Promise(() => {}),
@@ -173,7 +173,7 @@ describe('页面拿到 403 product_not_enabled（建议 5）', () => {
     expect(w.text()).toContain('该项目未开通设备运维模块')
     const n = calls.rt
     calls.rtErr = null; stationId.value = 3; await settle()
-    expect(calls.rt).toBeGreaterThan(n); expect(w.text()).not.toContain('未开通')
+    expect(calls.rt).toBeGreaterThan(n); expect(w.text()).not.toContain('未开通'); expect(w.text()).toContain('设备在线')   // 恢复后真的渲染出汇总区块
     const m = calls.rt
     await new Promise((r) => setTimeout(r, 2300)); await settle()
     expect(calls.rt).toBeGreaterThan(m)
