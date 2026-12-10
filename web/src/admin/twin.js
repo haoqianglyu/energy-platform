@@ -31,7 +31,8 @@ export function versionBadges(v) {
 
 /** 写操作的报错：409 draft_conflict 的 detail 是对象（errText 认不了）；422 twin_invalid 的 detail 是问题清单 */
 export function twinErr(e) {
-  if (e?.code === 'draft_conflict') { const d = e.detail || {}; return `${d.by || '别人'}${d.at ? ` ${shortTime(d.at)}` : ''} 刚改过这张图的草稿，已重新载入，请再看一眼` }
+  if (e?.code === 'draft_conflict') { const d = e.info || {};   // req 把对象 detail 原样放在 info（detail 已变成一句「HTTP 409」）
+    return `${d.by || '别人'}${d.at ? ` ${shortTime(d.at)}` : ''} 刚改过这张图的草稿，已重新载入。关掉这个窗口，看一眼最新的草稿再操作` }
   if (e?.code === 'twin_invalid') return `有 ${e.items?.length || 0} 个问题，见下面清单`
   if (e?.code === 'too_large') return '文件太大：超过 512 KB'
   if (e?.code === 'confirm_required') return '站码不对'

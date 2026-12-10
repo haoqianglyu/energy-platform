@@ -33,7 +33,7 @@ async function load(keepView = false) {
   err.value = ''
   try {
     const [s, v] = await Promise.all([api.twin(sid()), api.twinVersions(sid(), { page_size: allVers.value ? 100 : 5 })])
-    st.value = s; vers.value = v; emit('count', s.issues.error + s.issues.warn)
+    st.value = s; vers.value = v; emit('count', { error: s.issues.error, warn: s.issues.warn })
     const keep = keepView && options.value.some((o) => o.key === view.value)
     const next = keep ? view.value : canEditTwin(s) && s.draft ? 'draft' : s.published ? 'published' : 'current'
     if (next === view.value) preview(); else view.value = next
@@ -55,13 +55,19 @@ async function preview() {
 watch(view, (k) => { if (k) { pv.value = null; preview() } })
 watch(() => props.project?.id, () => { st.value = null; load() }, { immediate: true })
 const look = (seq) => { view.value = seq === st.value?.published?.seq ? 'published' : `v${seq}` }
-// 实时读数：看板接口每 5 秒取一次；取不到（没开通设备运维、许可到期等）就只画结构
+// 实时读数：看板接口每 5 秒取一次，按的是客户现在看到的那份布局的节点 id。草稿、旧版本、自动图里同一个 id 可能是另一台设备，
+// 所以只在预览的正是客户现在看到的那一份时叠加，其余只画结构（自审建议 4）。没有读数的设备由组件自己显示「无测点 / 状态未知」。
 // 403（没开通设备运维 / 客户侧看不到）、402（许可到期）、404 这类不会自己好，停掉不再取
-async function poll() { try { live.value = await api.twinLive(sid()); liveAt.value = Date.now() } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } now.value = Date.now() }
-const timer = setInterval(poll, 5000); poll(); onBeforeUnmount(() => clearInterval(timer))
-// 图上每台设备都给一份状态：实时数据里没有的（草稿新加的、没开通实时的）显示「暂无数据」，不露出英文状态码
-const shown = computed(() => pv.value?.layout && { ...(live.value || {}), devices: Object.fromEntries(pv.value.layout.devices.map((d) => [d.id, live.value?.devices?.[d.id] || { state: 'UNKNOWN', label: '暂无数据', values: [] }])) })
-const fresh = computed(() => (live.value ? `实时数据 · ${Math.max(1, Math.round((now.value - liveAt.value) / 1000))} 秒前` : '没有实时数据，只画结构'))
+const overlay = computed(() => view.value === 'current' || (view.value === 'published' && st.value?.source === 'db'))
+let stopped = false
+async function poll() {
+  if (!overlay.value || stopped) { live.value = null; return }
+  try { live.value = await api.twinLive(sid()); liveAt.value = Date.now() } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) { stopped = true; clearInterval(timer) } }
+  now.value = Date.now()
+}
+const timer = setInterval(poll, 5000); onBeforeUnmount(() => clearInterval(timer))
+watch(overlay, () => poll())
+const fresh = computed(() => (!overlay.value ? '实时读数只叠加在客户现在看到的那一版上' : live.value ? `实时数据 · ${Math.max(1, Math.round((now.value - liveAt.value) / 1000))} 秒前` : '没有实时数据，只画结构'))
 const rows = computed(() => (pv.value?.issues || []).map((i) => issueRow(i, pv.value.layout?.devices)))
 const counts = computed(() => pv.value?.counts || { error: 0, warn: 0, info: 0 })
 const sel = ref(null); let selT = null
@@ -71,15 +77,16 @@ const twinUrl = computed(() => dashboardUrl(`/?station=${sid()}`))
 
 // 写操作：发布 / 回滚 / 撤回 / 丢弃 / 导入。成功后整页重取；409 冲突也重取（弹窗里已说明）
 const pubOpen = ref(false), impOpen = ref(false), phoneOpen = ref(false), pickRb = ref(false)
-const rb = ref(null), wd = ref(false), dc = ref(false), busy = ref(false), actErr = ref('')
-const reopen = () => { actErr.value = ''; busy.value = false }
+// stale：确认框里遇到 409（别人刚改了草稿 / 已经发布或撤回），页签已重新载入，确认按钮锁住，要关掉重开（看过最新状态）才能再点
+const rb = ref(null), wd = ref(false), dc = ref(false), busy = ref(false), actErr = ref(''), stale = ref(false)
+const reopen = () => { actErr.value = ''; busy.value = false; stale.value = false }
 function published(v) {
   toast.success(`第 ${v.seq} 版已发布，看板已更新`, { action: { label: '去看板看看', onClick: () => window.open(twinUrl.value, '_blank', 'noopener') } })
   load()
 }
 async function act(fn, ok, close) {
   busy.value = true; actErr.value = ''
-  try { await fn(); close(); toast.success(ok); load() } catch (e) { actErr.value = twinErr(e); if (e.code === 'draft_conflict' || e.code === 'state_changed') load(true) } finally { busy.value = false }
+  try { await fn(); close(); toast.success(ok); load() } catch (e) { actErr.value = twinErr(e); if (e.code === 'draft_conflict' || e.code === 'state_changed') { stale.value = true; load(true) } } finally { busy.value = false }
 }
 const doRollback = (c) => act(() => api.twinRollback(sid(), rb.value.seq, c), `已回滚：用第 ${rb.value.seq} 版的内容发了第 ${nextSeq.value} 版`, () => { rb.value = null })
 const doWithdraw = (c) => act(() => api.twinWithdraw(sid(), c), '已撤回，看板回到仓库文件 / 主机文件 / 自动图', () => { wd.value = false })
@@ -172,7 +179,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div v-else-if="!pv.layout?.devices?.length" class="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" data-testid="twin-empty">
             还没有设备，所以没有图<Button v-if="devcfg && editor" size="sm" variant="outline" @click="emit('goto', 'devcfg')">去设备配置</Button></div>
           <template v-else>
-            <TwinProcess2D :layout="pv.layout" :live="shown" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
+            <TwinProcess2D :layout="pv.layout" :live="live" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
@@ -236,10 +243,10 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
 
       <TwinPublishDialog v-model:open="pubOpen" :project="project" :status="st" :next-seq="nextSeq" @published="published" @conflict="load(true)" />
       <TwinImportDialog v-model:open="impOpen" :project="project" :status="st" @imported="toast.success('已导入为草稿，发布后生效'); load()" @conflict="load(true)" />
-      <ConfirmDanger :open="!!rb" :title="`回滚到第 ${rb?.seq} 版？`" expect-label="站码" :expect="project.code" :confirm-text="`回滚到第 ${rb?.seq} 版`" :busy="busy" :error="actErr"
+      <ConfirmDanger :open="!!rb" :title="`回滚到第 ${rb?.seq} 版？`" expect-label="站码" :expect="project.code" :confirm-text="`回滚到第 ${rb?.seq} 版`" :busy="busy" :blocked="stale" :error="actErr"
         :description="`会用第 ${rb?.seq} 版的内容发一个新的第 ${nextSeq} 版，看板马上显示。中间的版本都还在记录里，可以再回滚回来。${st.draft ? '你的草稿不受影响。' : ''}`"
         @update:open="(o) => !o && (rb = null)" @confirm="doRollback" />
-      <ConfirmDanger v-model:open="wd" title="撤回平台上发布的图？" expect-label="站码" :expect="project.code" confirm-text="撤回发布" :busy="busy" :error="actErr"
+      <ConfirmDanger v-model:open="wd" title="撤回平台上发布的图？" expect-label="站码" :expect="project.code" confirm-text="撤回发布" :busy="busy" :blocked="stale" :error="actErr"
         description="撤回后，看板按顺序改为显示仓库文件、主机文件或自动图。版本记录都保留，之后可以回滚到任何一版重新发布。" @confirm="doWithdraw" />
       <Dialog v-model:open="dc">
         <DialogContent class="sm:max-w-md" data-testid="twin-discard-dialog">
@@ -247,7 +254,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <DialogDescription>没发布的 {{ st.draft?.changes }} 处改动会全部丢掉，找不回来。{{ st.published ? `已发布的第 ${st.published.seq} 版不受影响。` : '' }}</DialogDescription></DialogHeader>
           <p v-if="actErr" class="text-sm text-destructive" role="alert" data-testid="twin-discard-error">{{ actErr }}</p>
           <DialogFooter class="gap-2"><Button variant="outline" @click="dc = false">取消</Button>
-            <Button variant="destructive" :disabled="busy" data-testid="twin-discard-ok" @click="doDiscard">丢弃草稿</Button></DialogFooter>
+            <Button variant="destructive" :disabled="busy || stale" data-testid="twin-discard-ok" @click="doDiscard">丢弃草稿</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <Dialog v-model:open="pickRb">
@@ -263,7 +270,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         <DialogContent class="max-h-[92vh] w-auto max-w-none overflow-y-auto sm:max-w-none" data-testid="twin-phone-dialog">
           <DialogHeader><DialogTitle>手机效果</DialogTitle><DialogDescription>{{ viewName }} · 390 宽，和看板手机端一样（简单的图竖排）</DialogDescription></DialogHeader>
           <div class="twin-host w-[390px] max-w-full rounded-[28px] border-8 border-foreground/80 bg-card p-3">
-            <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="shown" />
+            <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
           </div>
         </DialogContent>
       </Dialog>

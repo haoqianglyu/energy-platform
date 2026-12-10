@@ -44,6 +44,10 @@ function evaluate(s, kind, base) {
 const vout = (s, v) => { const { content, ...x } = v; return { ...x, current: v.id === s.published } }
 const draftMeta = (s) => s.draft && { mode: s.draft_mode, by: s.by, at: s.at, base_seq: s.versions.find((v) => v.id === s.published)?.seq ?? null, changes: 3, summary: '移动 3 台' }
 const source = (s) => (s.published ? 'db' : 'auto')
+// 只读角色看问题清单：同后端 _for_reader——不含外部信息的码原样（去掉 ref），其余只给级别、码和一句通用说明
+const SAFE = ['device_gone', 'point_gone', 'pipe_dropped', 'overlay_orphan', 'overlay_bad', 'new_device']
+const READER_MSG = { error: '这一份有错误，画不出来或不能发布（详情只给能编辑的人看）', warn: '有一处不完整（详情只给能编辑的人看）', info: '系统已自动处理一处（详情只给能编辑的人看）' }
+const forReader = (issues) => issues.map(({ ref, ...i }) => (SAFE.includes(i.code) ? i : { level: i.level, code: i.code, msg: READER_MSG[i.level] }))
 
 /** ctx: { stationOf(id) → {id, code, agent_id} | undefined, layout() → 看板布局, live() → 实时 } */
 export function twinApi(method, p, q, body, me, ctx) {
@@ -55,7 +59,9 @@ export function twinApi(method, p, q, body, me, ctx) {
   if (!st) return err(404, '项目不存在', 'not_found')
   const mine = new Set((me?.scopes || []).map((x) => x.agent?.id).filter(Boolean))
   const canEdit = cap.access === 'rw' && (cap.scope === 'platform' || mine.has(st.agent_id))
-  if ((method !== 'GET' || act === 'draft') && !canEdit) return err(403, 'forbidden', 'forbidden')
+  // 写、草稿原文、导出草稿 / 版本原文只给能编辑的人；只读角色只能导出自动底图（同后端 twin_export）
+  const rawExport = act === 'export' && (q.get('seq') || (q.get('source') || 'published') !== 'auto')
+  if ((method !== 'GET' || act === 'draft' || rawExport) && !canEdit) return err(403, 'forbidden', 'forbidden')
   const s = seed(st.id), pub = s.versions.find((v) => v.id === s.published), now = new Date().toISOString()
   const conflict = (rev) => rev !== s.rev && err(409, { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: s.rev, by: '李工', at: s.at || now }, 'draft_conflict')
   const newVersion = (mode, content, note, rb) => { const v = { id: Math.max(0, ...s.versions.map((x) => x.id)) + 1, seq: s.versions.length + 1, mode, note, created_at: now, created_by: me?.display_name || '我', rollback_of_seq: rb, content }; s.versions.push(v); s.published = v.id; return v }
@@ -70,7 +76,8 @@ export function twinApi(method, p, q, body, me, ctx) {
     if (!seq && src === 'draft' && !s.draft) return err(404, '没有草稿', 'not_found')
     if (!seq && src === 'published' && !pub) return err(404, '还没有发布过（或已撤回）', 'not_found')
     const kind = seq ? 'version' : src === 'current' ? (pub ? 'published' : 'auto') : src
-    return ok({ source: seq ? 'version' : src, seq, used: kind === 'auto' ? 'auto' : 'pick', fallback: null, ...evaluate(s, kind, ctx.layout) })
+    const ev = evaluate(s, kind, ctx.layout)
+    return ok({ source: seq ? 'version' : src, seq, used: kind === 'auto' ? 'auto' : 'pick', fallback: null, ...ev, issues: canEdit ? ev.issues : forReader(ev.issues) })
   }
   if (method === 'GET' && act === 'versions') {
     const size = +q.get('page_size') || 20, page = +q.get('page') || 1, all = [...s.versions].reverse()

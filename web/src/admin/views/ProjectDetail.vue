@@ -44,7 +44,7 @@ const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14�
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 // 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
 // 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
-const twin = computed(() => !!me.value && canSeeTwin()), twinCount = ref(0)   // 孪生图（组态孪生图 PR-6）：caps.twin_layout 不是 none；角标 = 打开页签后的错误 + 提醒条数
+const twin = computed(() => !!me.value && canSeeTwin()), twinCount = ref(null)   // 孪生图（组态孪生图 PR-6）：caps.twin_layout 不是 none；角标 = 打开页签后的错误 + 提醒条数（有错误红、只有提醒琥珀）
 const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(twin.value ? ['twin'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
   ...(platform.value && can('projects', 'rw') ? ['settings'] : [])])
 const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'info')
@@ -70,7 +70,7 @@ async function refresh() {
 }
 // 换项目：页签不在这里硬置回 info（P1-08 原写法），交给下面「地址栏 → 页面」按新地址的 ?tab= 定——新地址没带 tab 就是基本信息，
 // 带了（前进 / 后退回来）就回到那个页签；两处都写 tab 会互相打架，还会把地址里的 ?tab= 冲掉
-watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; twinCount.value = 0; refreshErr.value = ''; load() } }, { immediate: true })
+watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; twinCount.value = null; refreshErr.value = ''; load() } }, { immediate: true })
 // 页面 → 地址栏：走全页共用的写入链（lib/queryChain.js），和设备配置的 ?gw= 等同一 tick 写也不会互相冲掉
 watch(tab, (t) => { if (!route.params.id || (route.query.tab || 'info') === t) return
   patchQuery(router, { tab: t === 'info' ? '' : t, ...(t === 'devcfg' ? {} : Object.fromEntries(DEVCFG_KEYS.map((k) => [k, '']))) }) })
@@ -123,7 +123,7 @@ const info = computed(() => {
         <TabsList class="max-w-full overflow-x-auto">
           <TabsTrigger value="info" data-testid="tab-info">基本信息</TabsTrigger>
           <TabsTrigger v-if="devcfg" value="devcfg" data-testid="tab-devcfg">设备配置</TabsTrigger>
-          <TabsTrigger v-if="twin" value="twin" data-testid="tab-twin">孪生图<span v-if="twinCount" class="ml-1 rounded-full bg-warning/20 px-1.5 text-[11px] text-warning-ink">{{ twinCount }}</span></TabsTrigger>
+          <TabsTrigger v-if="twin" value="twin" data-testid="tab-twin">孪生图<span v-if="twinCount?.error || twinCount?.warn" class="ml-1 rounded-full px-1.5 text-[11px]" :class="twinCount.error ? 'bg-destructive/15 text-destructive' : 'bg-warning/20 text-warning-ink'" data-testid="tab-twin-count">{{ twinCount.error + twinCount.warn }}</span></TabsTrigger>
           <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy">用电分类</TabsTrigger>
           <TabsTrigger v-if="can('users')" value="users" data-testid="tab-users">账号</TabsTrigger>
           <TabsTrigger v-if="can('audit')" value="logs" data-testid="tab-logs">操作日志</TabsTrigger>

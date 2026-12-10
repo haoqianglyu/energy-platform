@@ -11,10 +11,11 @@ import TwinIssues from './TwinIssues.vue'
 
 const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number })
 const emit = defineEmits(['update:open', 'published', 'conflict'])
-const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([])
+// stale：发布时遇到 409（别人改了 / 已经发布了），页签已重新载入，但这里的问题清单还是旧草稿的——发布按钮锁住，要关掉重开才能再发
+const issues = ref(null), note = ref(''), busy = ref(false), error = ref(''), devices = ref([]), stale = ref(false)
 watch(() => props.open, async (o) => {
   if (!o) return
-  issues.value = null; note.value = ''; error.value = ''
+  issues.value = null; note.value = ''; error.value = ''; stale.value = false
   try { const r = await api.twinPreview(props.project.id, { source: 'draft' }); devices.value = r.layout?.devices || []; issues.value = r.issues } catch (e) { error.value = twinErr(e); issues.value = [] }
 })
 const rows = computed(() => (issues.value || []).filter((i) => i.level !== 'info').map((i) => issueRow(i, devices.value)))
@@ -28,7 +29,7 @@ async function go() {
   } catch (e) {
     error.value = twinErr(e)
     if (e.code === 'twin_invalid') issues.value = e.items || []
-    if (e.code === 'draft_conflict' || e.code === 'state_changed') emit('conflict')
+    if (e.code === 'draft_conflict' || e.code === 'state_changed') { stale.value = true; emit('conflict') }
   } finally { busy.value = false }
 }
 </script>
@@ -65,7 +66,7 @@ async function go() {
         <span class="text-xs text-muted-foreground max-sm:hidden">会记一条操作日志</span>
         <div class="flex gap-2 max-sm:flex-col-reverse max-sm:[&>*]:w-full">
           <Button variant="outline" @click="emit('update:open', false)">取消</Button>
-          <Button :disabled="busy || issues === null || !!errors" data-testid="twin-publish-ok" @click="go"><Upload />{{ busy ? '发布中…' : `发布第 ${nextSeq} 版` }}</Button>
+          <Button :disabled="busy || stale || issues === null || !!errors" data-testid="twin-publish-ok" @click="go"><Upload />{{ busy ? '发布中…' : `发布第 ${nextSeq} 版` }}</Button>
         </div>
       </DialogFooter>
     </DialogContent>

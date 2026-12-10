@@ -17,6 +17,7 @@ import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
 import ProjectDetail from '../src/admin/views/ProjectDetail.vue'
 import TwinTab from '../src/admin/components/TwinTab.vue'
+import TwinIssues from '../src/admin/components/TwinIssues.vue'
 import { parseImport, issueRow, twinErr, canEditTwin } from '../src/admin/twin.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 
@@ -49,6 +50,10 @@ async function route(path) {
   const w = mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body }); mounted.push(w); await settle(); return w
 }
 const tab = async () => { const w = mount(TwinTab, { props: { project: P9, devcfg: true }, attachTo: document.body }); mounted.push(w); await settle(); return w }
+// 走真实 req（admin/api.js）：stub fetch 返回后端的原样响应，保证错误对象的形状和线上一致（自审建议 1）
+const realApi = async () => (await vi.importActual('../src/admin/api.js')).api
+const reply = (status, json) => vi.fn(async () => new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }))
+const CONFLICT = { detail: { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: 6, by: '李工', at: '2026-12-10T08:00:00+08:00' }, code: 'draft_conflict' }
 const WRITE = ['twin-publish', 'twin-import', 'twin-export', 'twin-withdraw', 'twin-discard', 'twin-rollback-6', 'twin-rollback-5', 'twin-rollback-pick', 'twin-edit']
 let anim, mm
 beforeEach(() => {
@@ -167,12 +172,23 @@ describe('确认弹窗', () => {
     await click('twin-withdraw'); await type(document.body.querySelector('#confirm-input'), 'st-9'); await click('confirm-ok')
     expect(api.twinWithdraw).toHaveBeenCalledWith(9, 'st-9'); expect($('confirm-danger').textContent).toContain('站码不对')
   })
-  test('丢弃草稿：409 draft_conflict 说清是谁改的，并重新载入状态', async () => {
-    api.twinDiscard = vi.fn(async () => { throw new ApiError(409, { message: 'x', draft_rev: 6, by: '李工', at: '2026-12-10T08:00:00+08:00' }, 'draft_conflict') })
-    await tab(); await click('twin-discard'); await click('twin-discard-ok')
-    expect(api.twinDiscard).toHaveBeenCalledWith(9, 4)
-    expect($('twin-discard-error').textContent).toContain('李工 12-10 08:00 刚改过')
-    expect(api.twin).toHaveBeenCalledTimes(2)
+  test('丢弃草稿：409 draft_conflict（走真实 req）说清是谁改的、重新载入状态，确认按钮锁住不能再丢别人的草稿', async () => {
+    const real = await realApi(), f = reply(409, CONFLICT); vi.stubGlobal('fetch', f)
+    api.twinDiscard = (...a) => real.twinDiscard(...a)
+    try {
+      await tab(); await click('twin-discard'); await click('twin-discard-ok')
+      expect(f.mock.calls[0][0]).toBe('/api/admin/projects/9/twin/draft?draft_rev=4')
+      expect($('twin-discard-error').textContent).toContain('李工 12-10 08:00 刚改过')
+      expect(api.twin).toHaveBeenCalledTimes(2); expect($('twin-discard-ok').disabled).toBe(true)
+      await click('twin-discard-ok'); expect(f).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+  test('回滚遇到 409 state_changed：确认按钮锁住，关掉重开才能再点', async () => {
+    api.twinRollback = vi.fn(async () => { throw new ApiError(409, '第 5 版就是当前显示的版本', 'state_changed') }); await tab()
+    await click('twin-rollback-5'); await type(document.body.querySelector('#confirm-input'), 'st-9'); await click('confirm-ok')
+    expect($('confirm-danger').textContent).toContain('第 5 版就是当前显示的版本'); expect($('confirm-ok').disabled).toBe(true)
+    await click('confirm-cancel'); await click('twin-rollback-6'); await type(document.body.querySelector('#confirm-input'), 'st-9')
+    expect($('confirm-ok').disabled).toBe(false)
   })
 })
 
@@ -191,12 +207,19 @@ describe('发布', () => {
     await click('twin-publish')
     expect($('twin-publish-dialog').textContent).toContain('还不能发布：有 1 个错误'); expect($('twin-publish-ok').disabled).toBe(true)
   })
-  test('409 draft_conflict：弹窗里说明、页签重新载入；422 twin_invalid：问题清单换成服务端的', async () => {
-    api.twinPublish = vi.fn(async () => { throw new ApiError(409, { message: 'x', by: '李工', at: null }, 'draft_conflict') }); await tab()
+  test('409 draft_conflict（走真实 req）：弹窗里说明是谁改的、页签重新载入，发布按钮锁住', async () => {
+    const real = await realApi(), f = reply(409, { ...CONFLICT, detail: { ...CONFLICT.detail, at: null } }); vi.stubGlobal('fetch', f)
+    api.twinPublish = (...a) => real.twinPublish(...a)
+    try {
+      await tab(); await click('twin-publish'); await click('twin-publish-ok')
+      expect(JSON.parse(f.mock.calls[0][1].body)).toEqual({ draft_rev: 4, note: '' })
+      expect($('twin-publish-error').textContent).toContain('李工 刚改过'); expect(api.twin).toHaveBeenCalledTimes(2)
+      expect($('twin-publish-ok').disabled).toBe(true)
+    } finally { vi.unstubAllGlobals() }
+  })
+  test('422 twin_invalid：问题清单换成服务端的，发布按钮置灰', async () => {
+    api.twinPublish = vi.fn(async () => { throw new ApiError(422, 'HTTP 422', 'twin_invalid', [{ level: 'error', code: 'device_gone', msg: '引用了不在本站的设备', path: 'assets.add[0]' }]) }); await tab()
     await click('twin-publish'); await click('twin-publish-ok')
-    expect($('twin-publish-error').textContent).toContain('李工 刚改过'); expect(api.twin).toHaveBeenCalledTimes(2)
-    api.twinPublish = vi.fn(async () => { throw new ApiError(422, 'HTTP 422', 'twin_invalid', [{ level: 'error', code: 'device_gone', msg: '引用了不在本站的设备', path: 'assets.add[0]' }]) })
-    await click('twin-publish-ok')
     expect($('twin-publish-dialog').textContent).toContain('引用了不在本站的设备'); expect($('twin-publish-ok').disabled).toBe(true)
   })
 })
@@ -212,13 +235,23 @@ describe('问题清单 / 纯函数', () => {
   })
   test('报错翻译不露出对象 / 英文', () => {
     expect(twinErr(new ApiError(413, '内容 600 KB', 'too_large'))).toBe('文件太大：超过 512 KB')
-    expect(twinErr(new ApiError(409, { by: null }, 'draft_conflict'))).toContain('别人')
+    expect(twinErr(new ApiError(409, 'HTTP 409', 'draft_conflict', undefined, undefined, { by: null }))).toContain('别人')
+    expect(twinErr(new ApiError(409, 'HTTP 409', 'draft_conflict'))).not.toContain('undefined')
   })
-  test('实时数据取不到：只画结构，写明没有实时数据', async () => {
-    await tab()
-    expect($('twin-preview').textContent).toContain('没有实时数据')
+  test('实时读数只叠加在客户现在看到的那一版上：看草稿时不取，切到已发布（平台发布）才取', async () => {
+    api.twinLive = vi.fn(async () => ({ devices: {} })); await tab()
+    expect(api.twinLive).not.toHaveBeenCalled(); expect($('twin-preview').textContent).toContain('实时读数只叠加在客户现在看到的那一版上')
+    await click('twin-view-published')
+    expect(api.twinLive).toHaveBeenCalledTimes(1); expect($('twin-preview').textContent).toContain('实时数据 ·')
+    await click('twin-view-auto'); expect($('twin-preview').textContent).toContain('实时读数只叠加')
+  })
+  test('实时数据取不到：只画结构；没有测点的设备不合成「暂无数据」（组件自己显示无测点 / 状态未知）', async () => {
+    as('viewer'); twinApi(STATUS({ can_edit: false })); await tab()
+    expect(api.twinLive).toHaveBeenCalled()
+    expect($('twin-preview').textContent).toContain('没有实时数据'); expect($('twin-preview').textContent).not.toContain('暂无数据')
   })
   test('实时数据 403（没开通 / 看不到）不再每 5 秒重试；取得到时每 5 秒刷新', async () => {
+    as('viewer'); twinApi(STATUS({ can_edit: false }))
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
       await tab(); vi.advanceTimersByTime(20000); await settle()
@@ -226,5 +259,20 @@ describe('问题清单 / 纯函数', () => {
       mounted.pop().unmount(); api.twinLive = vi.fn(async () => ({ devices: {} })); await tab(); vi.advanceTimersByTime(10000); await settle()
       expect(api.twinLive).toHaveBeenCalledTimes(3); expect($('twin-preview').textContent).toContain('实时数据 ·')
     } finally { vi.useRealTimers() }
+  })
+  test('问题行：图标的读屏文字是中文；能定位的行是按钮，Enter / 空格触发定位，不能定位的行不进 Tab 序', async () => {
+    const w = mount(TwinIssues, { props: { locate: true, rows: [{ level: 'error', title: 'A', dev: 'f2' }, { level: 'warn', title: 'B', dev: null }] } })
+    const [a, b] = w.findAll('[data-testid="twin-issue"]')
+    expect(a.find('[aria-label]').attributes('aria-label')).toBe('错误'); expect(b.find('[aria-label]').attributes('aria-label')).toBe('提醒')
+    expect([a.attributes('role'), a.attributes('tabindex')]).toEqual(['button', '0']); expect(b.attributes('role')).toBeUndefined(); expect(b.attributes('tabindex')).toBeUndefined()
+    await a.trigger('keydown', { key: 'Enter' }); await a.trigger('keydown', { key: ' ' }); await b.trigger('keydown', { key: 'Enter' })
+    expect(w.emitted('locate')).toEqual([['f2'], ['f2']]); w.unmount()
+  })
+  test('页签角标：有错误红、只有提醒琥珀', async () => {
+    twinApi(STATUS({ issues: { of: 'draft', error: 1, warn: 2, info: 0 } })); await route('/projects/9?tab=twin')
+    expect($('tab-twin-count').className).toContain('text-destructive')
+    mounted.pop().unmount(); document.body.innerHTML = ''
+    twinApi(STATUS({ issues: { of: 'draft', error: 0, warn: 2, info: 0 } })); await route('/projects/9?tab=twin')
+    expect($('tab-twin-count').className).toContain('text-warning-ink'); expect($('tab-twin-count').textContent).toBe('2')
   })
 })
