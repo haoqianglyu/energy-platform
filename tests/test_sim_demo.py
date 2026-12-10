@@ -44,14 +44,14 @@ def serve_sim():
     sim_demo.load = lambda _p: (cfg, tpls)
     loop = asyncio.new_event_loop()
     died: list[BaseException] = []
+    stopping = threading.Event()
 
     def serve():
         try:
             loop.run_until_complete(sim_demo.main(CFG))
-        except RuntimeError:   # 测试结束时停事件循环
-            pass
         except BaseException as e:   # noqa: BLE001  起不来：交给下面的等待立刻报出原因
-            died.append(e)
+            if not (stopping.is_set() and isinstance(e, RuntimeError)):   # 测试结束时停事件循环抛的 RuntimeError 不算
+                died.append(e)
     th = threading.Thread(target=serve, daemon=True)
     th.start()
     try:
@@ -70,6 +70,7 @@ def serve_sim():
                 time.sleep(0.1)
         yield port, cfg, tpls
     finally:
+        stopping.set()
         sim_demo.load = orig
         loop.call_soon_threadsafe(loop.stop)
 
@@ -248,7 +249,7 @@ class PushCollectTest(unittest.TestCase):
             signer = configd.Signer.generate()
             msg = configd.build_message(signer, GW, 1, "abcdef012345", content, "2026-12-05T00:00:00+00:00").encode()
             acks = []
-            for _ in range(30):   # 模拟器线程刚起，端口可能还没监听
+            for _ in range(30):   # 偶发试读超时：再试（端口已由 serve_sim 确认在监听）
                 ap = gwconfig.Applier(GW, ident, signer.public_b64, gwconfig.Store(d), "9.9.9")
                 acks, restart = ap.handle(msg)
                 if restart:
