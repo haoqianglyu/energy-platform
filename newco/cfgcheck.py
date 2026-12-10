@@ -150,7 +150,10 @@ DEVICE = {"id": _str(64, ID_RE), "bus": _str(64, ID_RE), "template": _str(128), 
 ALARM = {"code": _str(64), "key": _str(64), "type": _str(32), "op": _str(8), "threshold": _num(-1e12, 1e12),
          "bounds": _pair, "level": _str(32), "name": _str(200), "duration_s": _num(0, 86400 * 7), "enabled": _bool,
          "hysteresis": _num(0, 1e12), "unit": _str(32), "note": _str(500)}
-TEMPLATE = {"points": lambda v: isinstance(v, list) and 1 <= len(v) <= 512, "polls": lambda v: isinstance(v, list) and len(v) <= 64,
+# 一份点表的网关结构上限。发布校验（registry.validate_profile）也按这两个数拦，改这里两边一起变
+MAX_POLLS, MAX_POINTS = 64, 512
+TEMPLATE = {"points": lambda v: isinstance(v, list) and 1 <= len(v) <= MAX_POINTS,
+            "polls": lambda v: isinstance(v, list) and len(v) <= MAX_POLLS,
             "transport": _enum("modbus", "lorawan", "miot"), "byte_order": _bo, "interval_s": _num(0.1, 86400),
             "manual": _str(500), "decoder": _str(64, FREE_KEY_RE), "verify": _bool, "report_interval_s": _num(1, 86400),
             "alarms": lambda v: isinstance(v, list) and len(v) <= 64, "params": lambda v: isinstance(v, dict) and len(v) <= 64,

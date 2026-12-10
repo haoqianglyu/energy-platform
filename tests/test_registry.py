@@ -3,13 +3,15 @@
 纯逻辑用例直接跑；库用例要 TEST_DB_DSN（scripts/test-db.sh / CI 建临时库）。
 """
 import copy
+import json
 import os
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
-from newco import registry, twin_site
+from newco import cfgcheck, registry, twin_site
 from newco.device_types import DEVICE_TYPES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -97,6 +99,82 @@ class RegistryPureTest(unittest.TestCase):
             c = self._base()
             mut(c)
             self.assertTrue(registry.validate_profile(c))
+
+
+    # 网关结构上限（产品决策 P1-20 第 4 条）：上限取自 cfgcheck，发布校验和网关收配置同一个数
+    @staticmethod
+    def _limit_errs(c) -> list[str]:
+        return [e for e in registry.validate_profile(c) if "网关上限" in e]
+
+    def _with_polls(self, n: int) -> dict:
+        c = self._base()
+        c["polls"] = c["polls"] + [{"fc": 4, "start": 0x8000 + 2 * j, "count": 1} for j in range(n - len(c["polls"]))]
+        return c
+
+    def _with_points(self, n: int) -> dict:
+        c = self._base()
+        c["points"] = [dict(c["points"][j % len(c["points"])]) for j in range(n)]
+        return c
+
+    def test_poll_limit_boundary(self):
+        mx = cfgcheck.MAX_POLLS
+        self.assertEqual(self._limit_errs(self._with_polls(mx)), [])
+        errs = self._limit_errs(self._with_polls(mx + 1))
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn(f"轮询块（polls）{mx + 1} 个", errs[0])
+        self.assertIn(f"上限 {mx} 个", errs[0])
+
+    def test_point_limit_boundary(self):
+        mx = cfgcheck.MAX_POINTS
+        self.assertEqual(self._limit_errs(self._with_points(mx)), [])
+        errs = self._limit_errs(self._with_points(mx + 1))
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn(f"测点 {mx + 1} 个", errs[0])
+        self.assertIn(f"上限 {mx} 个", errs[0])
+
+    def test_limits_follow_cfgcheck(self):
+        # 改 cfgcheck 的常量，发布校验和网关白名单一起变（不在 registry 里另写字面量）
+        self.assertEqual((cfgcheck.MAX_POLLS, cfgcheck.MAX_POINTS), (64, 512))
+        with mock.patch.object(cfgcheck, "MAX_POLLS", 3), mock.patch.object(cfgcheck, "MAX_POINTS", 8):
+            self.assertEqual(self._limit_errs(self._with_polls(3)), [])
+            self.assertEqual(len(self._limit_errs(self._with_polls(4))), 1)
+            self.assertEqual(self._limit_errs(self._with_points(8)), [])
+            self.assertEqual(len(self._limit_errs(self._with_points(9))), 1)
+            self.assertTrue(cfgcheck.TEMPLATE["polls"]([{}] * 3) and not cfgcheck.TEMPLATE["polls"]([{}] * 4))
+            self.assertTrue(cfgcheck.TEMPLATE["points"]([{}] * 8) and not cfgcheck.TEMPLATE["points"]([{}] * 9))
+        for n in (cfgcheck.MAX_POLLS, cfgcheck.MAX_POLLS + 1):   # 两边判定一致
+            self.assertEqual(cfgcheck.TEMPLATE["polls"]([{}] * n), not self._limit_errs(self._with_polls(n)))
+        for n in (cfgcheck.MAX_POINTS, cfgcheck.MAX_POINTS + 1):
+            self.assertEqual(cfgcheck.TEMPLATE["points"]([{}] * n), not self._limit_errs(self._with_points(n)))
+
+    def test_scale_zero_rejected(self):
+        for z in (0, 0.0, -0.0):
+            c = self._base()
+            c["points"][1]["scale"] = z
+            key = c["points"][1]["key"]
+            errs = registry.validate_profile(c)
+            self.assertIn(f"测点 {key} 的倍率（scale）不能是 0", errs, (z, errs))
+        for ok in (1, 0.1, -1, 1e-6):
+            c = self._base()
+            c["points"][1]["scale"] = ok
+            self.assertEqual(registry.validate_profile(c), [], ok)
+        c = self._base()
+        c["points"][1].pop("scale", None)
+        self.assertEqual(registry.validate_profile(c), [])
+        lora = copy.deepcopy(registry.template_content(next(td for td in registry.load_templates().values()
+                                                           if td.get("transport") == "lorawan")))
+        lora["points"][0]["scale"] = 0   # 不分协议
+        self.assertTrue(any("倍率" in e for e in registry.validate_profile(lora)))
+
+    def test_existing_profiles_within_limits(self):
+        # 仓库里现有点表（型号库种子 pointmap.yaml、演示点表）都不超限、没有倍率 0
+        contents = [registry.template_content(td) for td in registry.load_templates().values()]
+        contents += [json.loads(f.read_text(encoding="utf-8")) for f in sorted((ROOT / "config" / "demo").glob("*.json"))]
+        self.assertGreaterEqual(len(contents), 15)
+        for c in contents:
+            self.assertLessEqual(len(c.get("polls") or []), cfgcheck.MAX_POLLS)
+            self.assertLessEqual(len(c["points"]), cfgcheck.MAX_POINTS)
+            self.assertFalse([e for e in registry.validate_profile(c) if "网关上限" in e or "倍率" in e])
 
 
 ROLES6 = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-admin": "tenant_admin",
