@@ -27,6 +27,7 @@ GET  /api/sites/{site}/ai/latest|patrols|daily、POST /api/sites/{site}/ai/feedb
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import os
@@ -923,16 +924,26 @@ def _twin_auto_on() -> bool:
 
 
 def _twin_layout(st: dict) -> dict:
-    auto = _twin_auto_on()
+    return _twin_compose(st)[0]
+
+
+def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
+    """看板布局：pick = None 时按「数据库已发布 > 仓库文件 > config-local > 自动底图」取第一份能用的。
+    孪生图管理接口（newco/api_admin_twin.py）另外用：pick = {"id", "mode", "content"} 只看这一份（草稿 / 某个版本，不读已发布、
+    不读文件）；pick = "auto" 只看通用自动底图（不看 TWIN_AUTO）。conn：管理接口在自己的事务里校验时传入，不另占连接池。
+    返回 (布局, meta)：meta = {source: db | repo | local | pick | auto | default（最后用的是哪份）, tried: 先试的那份（db / repo / local / None）,
+    error: 退回自动图的原因, issues: 逐项核对 + 改动层合并的问题, fail_issues: 整份不可用时的 error 清单, ctx: 本站设备 / 测点 / 站房类型}。"""
+    auto = _twin_auto_on() or pick == "auto"
     log = logging.getLogger("twin")
-    with pool.connection() as c:
+    with (contextlib.nullcontext(conn) if conn is not None else pool.connection()) as c:
         # 数据库已发布的版本优先（计划 §4.4，Q3）。读失败（表还没建 / 已回滚、权限、连接）只记日志、按没有处理：
         # 连接池是 autocommit，这一句失败不影响下面几句
-        try:
-            pub = twin_store.published(c, st["id"], st["tenant_id"])
-        except psycopg.Error as e:
-            log.warning("twin layout %s/%s: 读已发布版本失败，按没有处理：%s", st["tenant_id"], st["code"], type(e).__name__)
-            pub = None
+        pub = pick if isinstance(pick, dict) else None
+        if pick is None:
+            try:
+                pub = twin_store.published(c, st["id"], st["tenant_id"])
+            except psycopg.Error as e:
+                log.warning("twin layout %s/%s: 读已发布版本失败，按没有处理：%s", st["tenant_id"], st["code"], type(e).__name__)
         # measures（这台设备计量的是哪台机）这里不用再看被计量的机器是否在用：它只在自动布局里给电表找机器用
         # （twin.default_layout / twin_auto），而已移出的机器本来就不在下面的 devs 里，不会有节点去取它。
         # 类型 / 型号的孪生模板 / 类别角色只给自动底图用（twin_auto.generate）：类型取设备上的，没有时取型号的类别
@@ -951,31 +962,40 @@ def _twin_layout(st: dict) -> dict:
             (st["id"],)).fetchall()}
         # 已发布的改动层总是合并到通用自动底图上（不看 TWIN_AUTO：改动层是对着它编的，老的默认图 id / 模板都不同）
         overlay = pub is not None and pub["mode"] == "overlay"
-        stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0] if auto or overlay else None
+        stype = (c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0]
+                 if auto or overlay or pick is not None else None)
     # 已移出的设备不上孪生：自动布局不给它生成节点，它的测点按「缺失」处理（不取实时值）。
     # 「是否属于本站」仍按全部设备判：手写布局里还留着已移出的设备不算配置错
     devs = [d for d in every if not d["retired"]]
     pstat = {k: v[0] for k, v in every_pstat.items() if not v[1]}
     found: list[dict] = []
+    where: list[str] = []
+    fail: list[dict] = []
 
     def fix(doc: dict) -> dict:
         # 逐项降级（计划 §4.3）：不属于本站的设备 / 测点、一端没了的管道逐项摘掉，其余照常显示（不再整份作废）
         doc, issues = twin.reconcile(doc, every, every_pstat)
         found.extend(issues)
         return doc
-    who = "手写布局" if pub is None else "已发布的布局"
+    who = "手写布局" if pub is None else "已发布的布局" if pick is None else "这一份布局"
     try:
         if pub is not None:
-            raw = twin_store.build(pub, lambda: twin_auto.generate(st["code"], devs, pstat, stype), fix)
+            # 改动层合并的问题（孤儿项等）只给管理接口；看板只按逐项核对的问题给 layout_warning（同改前）
+            raw = twin_store.build(pub, lambda: twin_auto.generate(st["code"], devs, pstat, stype), fix, found if pick is not None else None)
+        elif pick is None:
+            raw = twin.load_layout(st["code"], st["tenant_id"], fix=fix, where=where)
         else:
-            raw = twin.load_layout(st["code"], st["tenant_id"], fix=fix)
+            raw = None
         warning = None
         lay = None if raw is None else twin.resolve_layout(raw, devs, pstat)
     except twin.LayoutError as e:   # 结构坏 / 模板没了（compile_site 有 error）：不展示残缺布局，按本站设备清单生成自动布局
-        lay, warning = None, str(e)
+        lay, warning, fail = None, str(e), e.issues
     except (ValueError, TypeError, AttributeError, KeyError) as e:   # 手写文件其他结构问题（类型不认识、坏 JSON…）：同样退回
         log.warning("twin layout %s/%s unusable: %s", st["tenant_id"], st["code"], e)
         lay, warning = None, f"{who}结构有误，已改用自动布局"
+        fail = [{"level": "error", "code": "bad_structure", "msg": f"结构有误：{e}"}]
+    tried = "db" if pub is not None and pick is None else (where[-1] if where else None)
+    source = tried if pick is None else "pick"
     if lay is not None and found:
         # 问题清单只记日志；看板对所有人只给一句提示（详细清单等管理平台接口按编辑权限下发，计划 §3.2 / PR-4）
         log.warning("twin layout %s/%s: %s", st["tenant_id"], st["code"], [i["msg"] for i in found[:5]])
@@ -993,12 +1013,14 @@ def _twin_layout(st: dict) -> dict:
                 log.warning("twin auto %s/%s: %s", st["tenant_id"], st["code"], raw["issues"][:5])
                 raw = None
         lay = twin.resolve_layout(raw or twin.default_layout(st["code"], devs), devs, pstat)
+        source = "auto" if raw else "default"
     lay.update(station_id=st["id"], station_code=st["code"], station_name=st["name"], layout_warning=warning,
                simulated=station_simulated(st["code"]),
                data_source="simulated" if station_simulated(st["code"]) else "field",
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
-    return lay
+    return lay, {"source": source, "tried": tried, "error": warning, "issues": found, "fail_issues": fail,
+                 "ctx": {"devs": devs, "every": every, "pstat": pstat, "stype": stype}}
 
 
 @app.get("/api/admin/model-library", tags=[T.DEVICES])
@@ -1966,6 +1988,7 @@ from . import api_admin_alarms  # noqa: E402
 from . import api_admin_energy  # noqa: E402
 from . import api_admin_energy_write  # noqa: E402
 from . import api_energy  # noqa: E402
+from . import api_admin_twin  # noqa: E402
 from . import api_brand  # noqa: E402
 
 app.include_router(api_ai.router)
@@ -1981,4 +2004,5 @@ app.include_router(api_admin_alarms.router)
 app.include_router(api_admin_energy.router)
 app.include_router(api_admin_energy_write.router)
 app.include_router(api_energy.router)
+app.include_router(api_admin_twin.router)
 app.include_router(api_brand.router)
