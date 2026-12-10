@@ -1,7 +1,7 @@
 """孪生图版本（组态孪生图计划 §4.1–4.5、PR-3）：读某站已发布的版本，把改动层合并到自动底图上。
 
 表见 deploy/db/init/99zn-twin-layout.sql：twin_layout_version（不可变版本）+ twin_layout（每站当前发布版本 + 一份草稿）。
-本模块只读、不写（写接口在 PR-4）。读的优先级（§4.4，Q3）：数据库已发布 > 仓库文件 > config-local > 自动底图，由
+本模块只读、不写（写接口在 newco/api_admin_twin.py，PR-4）。读的优先级（§4.4，Q3）：数据库已发布 > 仓库文件 > config-local > 自动底图，由
 api._twin_layout 串起来；这里提供：
 
 - published(conn, station_id, tenant_id)：本站当前发布的版本 → {"id", "mode", "content"}，没有 → None。
@@ -49,14 +49,16 @@ def published(conn, station_id: int, tenant_id: str) -> dict | None:
     return {"id": row[0], "mode": row[1], "content": row[2]}
 
 
-def build(version: dict, base, fix) -> dict:
+def build(version: dict, base, fix, found: list | None = None) -> dict:
     """版本 → 编译后的布局（同 twin.load_layout 的返回）。base()：现算自动底图（只在 overlay 模式调用）；fix：逐项核对。
-    内容结构不对抛 ValueError / LayoutError（api 按「布局不可用」退回自动图）。"""
+    内容结构不对抛 ValueError / LayoutError（api 按「布局不可用」退回自动图）。found：给了就把合并的问题清单追加进去（管理接口用）。"""
     content = version.get("content")
     if not isinstance(content, dict):
         raise ValueError("已发布的布局不是 JSON 对象")
     if version.get("mode") == "overlay":
         doc, issues = apply(base(), content)
+        if found is not None:
+            found.extend(issues)
         if issues:
             log.warning("twin overlay v%s: %s", version.get("id"), [i["msg"] for i in issues[:5]])
     elif version.get("mode") == "full":
@@ -212,9 +214,10 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if pinned or base_nodes:   # 底图带坐标（冷站等）时，人加的节点也要有坐标（否则坐标式渲染器画不出来）：一样走 _place
         flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
         nodes = _place(flat, base_nodes, pinned)
-        v2d["nodes"] = nodes
-        w, h = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
-        v2d["size"] = [max(w, max(p[0] for p in nodes.values()) + X0), max(h, max(p[1] for p in nodes.values()) + Y0)]
+        if nodes:   # 节点全改成只在 3D 里画（view: "3d"）时没有可摆的：不留空 nodes（PR-3 Codex 第 2 轮建议 1，以前 max() 空序列抛错）
+            v2d["nodes"] = nodes
+            w, h = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
+            v2d["size"] = [max(w, max(p[0] for p in nodes.values()) + X0), max(h, max(p[1] for p in nodes.values()) + Y0)]
     if v2d:
         views["2d"] = v2d
     else:

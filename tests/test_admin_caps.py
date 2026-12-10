@@ -26,6 +26,7 @@ EXPECTED = {   # 列顺序同 ROLES
     "settings": (W, N, N, N, N, N),
     "brand":    (W, W, N, N, N, N),   # P1-17 贴牌：代理商只能写自己的（接口里判），开通 / 关闭只给平台
     "twin_models": (R, N, N, N, N, N),
+    "twin_layout": (W, W, R, R, R, R),   # 组态孪生图计划 §2.1 / §2.2（Q2 = B）：平台 + 代理商编辑发布，客户侧只读
     "account":  (W, W, W, W, W, W),
 }
 KIND = {"platform_admin": "platform", "agent_admin": "agent", "tenant_admin": "tenant",

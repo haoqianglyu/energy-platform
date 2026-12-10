@@ -66,12 +66,13 @@ class LayoutError(ValueError):
 
 
 def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR, *,
-                fix: Callable[[dict], dict] | None = None) -> dict | None:
+                fix: Callable[[dict], dict] | None = None, where: list | None = None) -> dict | None:
     """按「租户 + 站码」找手写布局：先 config/twin/{tenant}/{code}.json，再 config/twin/{code}.json（文件里的
     "tenant" 必须等于该租户）。站码只在租户内唯一，另一租户的同名站不会套用这份布局（codex-review-v1 第 6 条）。
     仓库里都没有时再找主机叠加目录 config-local/twin/{tenant}/{code}.json（newco/cfglocal.py，只补不盖）。
     没有返回 None（api 会按设备清单生成一份默认布局）。tenant=None 只给测试用。
-    fix：编译前作用在原始文档上（两种格式都过），api 传逐项核对 reconcile（组态孪生图计划 §4.3）。"""
+    fix：编译前作用在原始文档上（两种格式都过），api 传逐项核对 reconcile（组态孪生图计划 §4.3）。
+    where：给了就追加用的是哪一处（"repo" 仓库 / "local" 主机叠加目录，孪生图管理接口的状态条用）；文件有 error 时也追加。"""
     if not _SAFE.fullmatch(code or "") or (tenant is not None and not _SAFE.fullmatch(tenant)):
         return None
     local = cfglocal.twin_file(tenant, code)
@@ -102,6 +103,8 @@ def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_
             continue
         if raw.get("station") not in (None, code):
             continue
+        if where is not None:
+            where.append("local" if f is local else "repo")
         if fix is not None and not fixed:
             raw = fix(raw)
         if twin_site.is_site_config(raw):   # 组态格式（schema 2）：编译成前端 / build_live 用的形状，附 topology / scene / issues

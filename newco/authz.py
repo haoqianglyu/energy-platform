@@ -34,6 +34,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "models":   {"platform_admin": "rw", "agent_admin": "ro"},                     # 型号库（二期第 1 段）+ 站房类型字典（P7）：代理商只读已启用的
     "registry": {"platform_admin": "rw", "agent_admin": "rw"},                     # 设备库（二期第 3 段）：代理商写受限（本代理商名下，接口里判）
     "twin_models": {"platform_admin": "ro"},                                       # 旧「模型库」页（3D 图元模板清单）：仍只给平台管理员
+    "twin_layout": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw"},     # 孪生图（组态孪生图计划 §2.2）：平台 / 代理商可编辑发布（代理商限本代理商，接口里判），客户侧只读
     "alarms":   {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 告警中心（二期第 16 段，§6.2）：巡查员 / AI 巡检账号只读
     "maintenance": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 维护窗口：时长上限按角色在接口里判（alarm_lifecycle.MAINT_MAX_S）
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）

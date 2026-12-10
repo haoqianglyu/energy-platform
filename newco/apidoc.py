@@ -43,6 +43,7 @@ _TAGS: dict[str, tuple[str, str]] = {
     "PROJECTS":  ("项目", "项目列表与详情、更换代理商、数据保留天数"),
     "LICENSES":  ("年费许可", "年费许可状态、续费与到期日"),
     "DEVICES":   ("设备与网关", "设备台账、网关状态、模型库"),
+    "TWIN_ADMIN": ("孪生图", "组态孪生图的状态、预览、草稿、发布 / 回滚 / 撤回、导入导出"),
     "MODELS":    ("型号库", "类别、品牌、型号与点表版本（导入、校验、发布）"),
     "ASSETS":    ("设备库", "按 SN 登记的实物设备：录入、批量导入、分配、收回、报修、报废与履历"),
     "ALARM_ADMIN": ("告警管理", "告警中心跨项目列表、详情时间线、确认 / 指派 / 备注 / 关闭，以及维护窗口"),
@@ -59,7 +60,7 @@ AUDIENCES = ("internal", "integrator")
 TAG_GROUPS: list[dict] = [
     {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.ENERGY, T.AI, T.BRAND],
      "audiences": ["internal"]},
-    {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.MODELS, T.ASSETS, T.ALARM_ADMIN, T.AUDIT, T.SETTINGS],
+    {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.TWIN_ADMIN, T.MODELS, T.ASSETS, T.ALARM_ADMIN, T.AUDIT, T.SETTINGS],
      "audiences": ["internal"]},
     {"name": "开放接口（预留）", "tags": [], "audiences": ["internal", "integrator"]},
 ]
