@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情的年费许可卡片：状态、起止日期、剩余天数。平台 / 代理商另看类型、备注和历史；只有平台管理员能续费、改到期日
 // （ConfirmDanger 输入站码确认，对应后端 confirm）。客户侧只读，接口本来就不给类型 / 备注 / 历史（§1.3 细则 4）。
+// 未开通（not_activated，P1-08）：项目在跟进阶段、还没有许可行——只写一句什么时候开通，不出起止日期，也不给续费（后端跟进阶段续费 409）。
 import { bjDay } from '@/format.js'
 import { ref, computed, watch } from 'vue'
 import { toast } from 'vue-sonner'
@@ -27,6 +28,7 @@ watch(() => props.project.id, load, { immediate: true })
 loadSupport()
 const contact = computed(() => supportLine(support.value))
 const KIND = { paid: '付费', internal: '内部' }
+const inactive = computed(() => l.value?.state === 'not_activated')
 const rows = computed(() => {
   const x = l.value; if (!x) return []
   return [['起始日', x.starts_on || '—'], ['到期日', x.ends_on || (x.kind === 'internal' ? '长期' : '—')], ['剩余', daysText(x)],
@@ -59,10 +61,11 @@ const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
     <p v-if="err" class="text-destructive">许可没有取到：{{ err }}</p>
     <Skeleton v-else-if="!l" class="h-20 w-full" />
     <template v-else>
-      <dl class="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2">
+      <p v-if="inactive" class="text-muted-foreground" data-testid="lic-not-activated">{{ inner ? '项目还在跟进阶段。在上方阶段条「标记已签合同」时开通年费许可。' : '项目还在跟进阶段，签合同后由服务商开通年费许可。' }}</p>
+      <dl v-else class="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-2">
         <template v-for="[k, v] in rows" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words tabular-nums" :data-testid="`lic-${k}`">{{ v }}</dd></template>
       </dl>
-      <div v-if="platformRw" class="flex flex-wrap gap-2 border-t pt-3">
+      <div v-if="platformRw && !inactive" class="flex flex-wrap gap-2 border-t pt-3">
         <Button size="sm" data-testid="lic-renew" @click="ask('renew')"><RefreshCw />续费</Button>
         <Button v-if="l.kind === 'paid'" size="sm" variant="outline" data-testid="lic-set-end" @click="ask('end')"><CalendarCog />改到期日</Button>
       </div>
@@ -75,7 +78,7 @@ const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
           </li>
         </ol>
       </details>
-      <p v-if="!inner" class="text-xs text-muted-foreground">续费请联系服务商。<template v-if="contact"><span class="text-foreground" data-testid="lic-support">{{ contact }}</span>。</template>到期前 30 天、7 天会在看板提醒管理员。</p>
+      <p v-if="!inner && !inactive" class="text-xs text-muted-foreground">续费请联系服务商。<template v-if="contact"><span class="text-foreground" data-testid="lic-support">{{ contact }}</span>。</template>到期前 30 天、7 天会在看板提醒管理员。</p>
     </template>
 
     <ConfirmDanger v-if="l" :open="!!act" :expect="project.code" expect-label="站码" :busy="busy" :error="actErr" :blocked="!valid"

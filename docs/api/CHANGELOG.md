@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-08：项目阶段前端（接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P1-07 的字段和接口。前端调用方（已同步）：项目列表加「阶段」列和 `stage` 筛选 / facets，原「状态」列改名「运行状态」，跟进阶段显示 `lead_days`、按 `lead_overdue` 标超期；项目详情头部阶段条调 `POST /api/admin/projects/{id}/sign`、`/deliver`（按钮只给平台管理员，`deliver` 响应的 `warning` 原话提示、不拦）；审核「通过」按 `GET /api/admin/me` 的 `features.project_stage_flow` 决定带不带许可日期（缺这个字段按关）；登记网关的项目下拉改为 `GET /api/admin/projects?view=brief&stage=signed,delivered`；运营概览另取 `GET /api/admin/projects?stage=lead&facets=license_state` 标跟进超期和未开通数（概览接口本身没有阶段字段）。
+- 许可状态 `not_activated` 的界面文案定为「未开通」，剩余天数一栏「签合同后开通」，中性配色，看板不出欠费横幅。
+
 ## 2026-12-09 · P1-09：设备库不管 SN，网关用平台编号（后端）
 
 - `POST /api/admin/gateways`（登记网关）：`asset_id` 改为可选，新增可选 `model_id`。不给 `asset_id`（主路径）：平台生成编号 `kd-gw-` + 6 位 Crockford base32 随机（小写，不含 i l o u），同一事务建好台账记录——资产编码 = 编号大写（`KD-GW-xxxxxx`，同一个号）、SN 同、平台供货、已安装、绑定到该网关，履历 `register`；`model_id` 要是已启用的网关类别型号，不给记在「未登记网关」占位型号下。编号先查网关编号和台账资产编码两边，插入时仍撞（按约束名认）就换号重试，最多 5 次，仍撞 409 `already_exists`；别的唯一冲突不重试，409 `already_exists` 按真实原因说明（如同型号已有一台铭牌序列号相同的硬件），尾部带约束名。给 `asset_id`（在库存货）：网关编号 = 该资产的资产编码小写；编号已被占用 → 409 `already_exists`。`asset_id` 和 `model_id` 同时给、型号不存在 / 未启用 / 不是网关类别 → 422 `validation_failed`（先鉴权，未登录仍是 401）。审计 `gateway.register` 的 detail 多 `asset_source`（`new` / `asset`），主路径另带 `model_id`。老网关（`gw-*`）编号不改。
