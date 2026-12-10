@@ -195,7 +195,10 @@ class Service:
             try:
                 st = self.store.license_state(site)
             except Exception as e:   # noqa: BLE001
-                log.warning("%s 读年费许可失败，照常巡检：%s", site, e)
+                key = ("license-err", site, now.replace(minute=0, second=0, microsecond=0))
+                if key not in self.attempted:   # 每站每小时一条（叠加了库里没有的站时每分钟都会走到这里）
+                    self.attempted.add(key)
+                    log.warning("%s 读年费许可失败，照常巡检：%s", site, e)
                 st = "active"
             if st in license.BLOCKED:
                 key = ("license", site, now.replace(minute=0, second=0, microsecond=0))
@@ -213,17 +216,31 @@ class Service:
         slot = patrol_slot(now, self.ic.patrol_minute, self.every_h)
         if now - slot < timedelta(hours=self.every_h, minutes=-5):   # 已经快到下一个时段就不补了
             for site in sites:
-                if not self.store.exists(site, "patrol", slot - timedelta(hours=self.every_h)):
+                if self._site_ok(site, now, lambda: not self.store.exists(site, "patrol", slot - timedelta(hours=self.every_h))):
                     jobs.append(("patrol", site, slot))
         today = now.date()
         if now >= daily_time(today, self.ic.daily_at, now.tzinfo):
             y = today - timedelta(days=1)
-            for site in sites:
+
+            def daily_due(site):
                 _, _, tz = self.store.station(site)
-                d0 = datetime(y.year, y.month, y.day, tzinfo=ZoneInfo(tz))
-                if not self.store.exists(site, "daily_report", d0):
+                return not self.store.exists(site, "daily_report", datetime(y.year, y.month, y.day, tzinfo=ZoneInfo(tz)))
+            for site in sites:
+                if self._site_ok(site, now, lambda: daily_due(site)):
                     jobs.append(("daily", site, y))
         return jobs
+
+    def _site_ok(self, site: str, now: datetime, check) -> bool:
+        """一个站查不到（如 config-local 叠加了不存在的站）/ 查询出错：只跳过这个站，不拖垮整轮调度。
+        每站每小时记一次日志，带堆栈（编程错误也查得到）；同一小时内其余的不再记。"""
+        try:
+            return bool(check())
+        except Exception as e:   # noqa: BLE001
+            key = ("lookup", site, now.replace(minute=0, second=0, microsecond=0))
+            if key not in self.attempted:
+                self.attempted.add(key)
+                log.warning("%s 本轮跳过（查站 / 查记录失败）：%s", site, e, exc_info=True)
+            return False
 
     def next_wake(self, now: datetime) -> datetime:
         n1 = next_patrol(now, self.ic.patrol_minute, self.every_h)

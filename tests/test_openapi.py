@@ -20,8 +20,8 @@ METHODS = {"get", "post", "put", "patch", "delete"}
 EXPECTED_TAG_COUNTS = {
     "认证与会话": 4, "系统": 1, "站点与测点": 5, "总览": 1, "实时与历史": 3, "告警": 4, "数字孪生": 2,
     "AI 巡检与运行记录": 6,
-    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 6, "项目": 4, "年费许可": 4, "设备与网关": 26,
-    "型号库": 22, "设备库": 10, "告警管理": 11, "操作日志": 2, "平台设置": 3,
+    "本人与能力": 1, "运营概览": 1, "代理商": 9, "账号与授权": 9, "项目报备": 7, "项目": 4, "年费许可": 4, "设备与网关": 26,
+    "型号库": 23, "设备库": 10, "告警管理": 11, "操作日志": 2, "平台设置": 3,
 }
 
 # 必填项豁免清单（§8 第 2 道）：还没写全 §5 八项的接口。只许变短，第 6 段结束时清空。
@@ -124,7 +124,7 @@ def missing_items(op: dict, spec: dict) -> list[str]:
 
 # 列表分页规范 §6「兼容做法」：返回里有 items 的 GET 接口必须声明 page_size，并声明 page 或 cursor 之一。
 # 字典类接口（不分页，§3.7），以及只属于单个对象、一次取全的集合（如一个项目上的指派候选人），登记在这里。P2 起各段改造的接口按此执行。
-PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list", "station_types_list",   # 字典类（规范 §3.7）：不分页
+PAGINATION_EXEMPT = frozenset({"categories_list", "brands_list", "station_types_list", "twin_templates_list",   # 字典类（规范 §3.7）：不分页
                                "admin_alarm_assignees"})   # 指派候选人：一个项目上的账号，不分页一次取全；数量没有硬上限（每项目 50 条配额只管直接挂在项目上的授权，整租户 / 组织节点 / 代理商 / 平台的授权不受它限制）
 
 
@@ -155,7 +155,7 @@ class OpenAPISnapshot(unittest.TestCase):
 
     def test_operation_count_and_groups(self):
         ops = _ops(self.spec)
-        self.assertEqual(len(ops), 134)   # 第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源；二期第 16 段 +9：告警管理；第 17 段 +2：告警计数、指派候选人；P1-01 前置 +1：设备移回项目
+        self.assertEqual(len(ops), 136)   # 第 11 段 +3：下发状态 / 下发 / 回滚；第 13 段 +1：切换配置来源；二期第 16 段 +9：告警管理；第 17 段 +2：告警计数、指派候选人；P1-01 前置 +1：设备移回项目；P1-04 +1：报备地址解析市；P1-05 +1：3D 图元模板清单
         for path, m, op in ops:
             tags = op.get("tags", [])
             self.assertEqual(len(tags), 1, f"{m.upper()} {path} 必须恰好一个分组：{tags}")
