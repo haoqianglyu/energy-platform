@@ -205,3 +205,35 @@ class ListP6DbTest(unittest.TestCase):
         self.assertIn(full[0]["id"], [x["id"] for x in hit])
         self.assertTrue(all(code.lower() in (x["code"] + x["name"]).lower() for x in hit))
         self.assertIn("tree", self.get("/api/stations", q=code))
+
+
+class StableHelperTest(unittest.TestCase):
+    """不连库：_stable 的重试按设计工作（Codex 第 1 轮必须修）。用假的 get 按顺序吐结果，不依赖真实时间。"""
+
+    def run_stable(self, seq):
+        test = self
+        calls = []
+
+        class Fake:
+            def get(self, path, **q):
+                calls.append(q)
+                return seq[len(calls) - 1]
+
+            def fail(self, msg):
+                test.fail_msg = msg
+                raise AssertionError(msg)
+        return ListP6DbTest._stable(Fake(), "status", lambda p: p["status"], {"status": "offline"}), calls
+
+    def test_retries_until_before_equals_after(self):
+        on, off = {"items": [{"id": 1, "status": "online"}]}, {"items": [{"id": 1, "status": "offline"}]}
+        f1, f2 = {"items": []}, {"items": [{"id": 1}]}
+        (allp, out), calls = self.run_stable([on, f1, off, off, f2, off])   # 第一轮中间跨了边界 → 用第二轮
+        self.assertIs(allp, off)
+        self.assertEqual(out, [f2])
+        self.assertEqual(len(calls), 6)
+
+    def test_gives_up_after_three(self):
+        a, b = {"items": [{"id": 1, "status": "online"}]}, {"items": [{"id": 1, "status": "offline"}]}
+        with self.assertRaises(AssertionError):
+            self.run_stable([a, {}, b] * 3)
+        self.assertIn("3 次", self.fail_msg)
