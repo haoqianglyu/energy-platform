@@ -373,7 +373,7 @@ class AlarmLifecycleDbTest(unittest.TestCase):
             c.execute("RESET ROLE")
             self.assertEqual(self.kinds(c, aid), ["triggered", "recovered"])
             self.assertEqual(self.row(c, aid)[0], None)   # 警告级：不自动关闭
-            nid = c.execute("SELECT id FROM alarm WHERE rule = 'gateway_new_ip' AND subject = %s AND ended_at IS NULL",
+            nid = c.execute("SELECT id FROM alarm WHERE rule = 'gateway_new_ip' AND subject = %s AND ended_at = started_at",   # 99zi：事件
                             (gid,)).fetchone()[0]
             self.assertEqual(self.kinds(c, nid), ["triggered"])
 

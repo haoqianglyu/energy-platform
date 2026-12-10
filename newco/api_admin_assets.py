@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from . import api as A
-from . import authz, listing
+from . import authz, codes, listing
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -389,7 +389,7 @@ def assets_list(request: Request,
             pred = "x.online" if status == "online" else "NOT x.online"
             inst = listing._where([*base, "a.status = 'installed'"])
             filt["status"] = f"a.status = 'installed' AND a.id IN (SELECT x._aid FROM ({_ONLINE_SQL}{inst}) x WHERE {pred})"
-        sq = listing.search_condition(("a.sn", "a.asset_code"), q, args)
+        sq = codes.hardware_condition("a.asset_code", "a.sn", q, args)   # 资产编码按归一化、序列号去空格横杠也能搜（P1-09）
         if sq:
             filt["q"] = sq
         conds = [*base, *filt.values()]

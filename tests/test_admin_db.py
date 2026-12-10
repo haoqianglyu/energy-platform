@@ -15,7 +15,7 @@ SIX = {"platform-admin": "platform_admin", "agent_demo": "agent_admin", "demo-ad
        "lab": "site_manager", "demo-operator": "operator", "viewer": "viewer"}   # 六个角色各一个账号（demo-operator 另有一站 viewer）
 PW = "pw-t5-123456"
 CREDIT = "91320200MA1XXXXX0Y"
-LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段：通过必须带许可起止日期   # 格式合法的统一社会信用代码（测试用）
+LIC = {"license_starts_on": "2026-01-01", "license_ends_on": "2026-12-31"}   # 第 13 段：通过必须带许可起止日期（PROJECT_STAGE_FLOW 关，默认）
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -591,7 +591,7 @@ class ProjectsDbTest(AdminDbTest):
 
     def submit(self, who="agent_demo", status=201, **kw):
         body = {"customer_name": "zz-t5 客户甲", "address": "江苏省无锡市新吴区长江路 7 号 zz-t5", "project_name": "zz-t5 一号空压站",
-                "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", **kw}
+                "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", "city_code": "320200", **kw}
         r = self.req(who, "POST", "/api/admin/applications", json=body)
         self.assertEqual(r.status_code, status, f"{who}: {r.text}")
         return r.json()
@@ -617,16 +617,20 @@ class ProjectsDbTest(AdminDbTest):
                 self.assertEqual(self.req(who, "GET", f"/api/admin/applications/{a['id']}").status_code, 403)
         direct = self.agent_id("ag-direct")
         b = self.submit("platform-admin", agent_id=direct, credit_code=CREDIT, address="上海市浦东新区张江路 1 号",
-                        project_name="zz-t5 直营冷站", station_type="chiller")
+                        project_name="zz-t5 直营冷站", station_type="chiller", city_code="310100")
         self.assertFalse(b["flags"]["cross_region"])                      # 直营不判跨区
         dups = b["flags"]["duplicates"]                                   # 平台看得到命中的是哪条在审报备
         hit = next(x for x in dups if x["kind"] == "application" and x["id"] == a["id"])
         self.assertEqual(hit["level"], "strong")
         self.assertIn("zz-t5 客户甲", hit["name"])
         c = self.submit("platform-admin", agent_id=other, address="江苏省常州市武进区 zz-t5 路 1 号",
-                        project_name="zz-t5 跨区站")
+                        project_name="zz-t5 跨区站", city_code="320400")
         self.assertTrue(c["flags"]["cross_region"])                       # 常州不在 无锡 / 苏州 里（按市判）
-        self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", status=400)   # 解析不出市且没选
+        body = {"agent_id": other, "customer_name": "zz-t5 旧客户端", "address": "江苏省无锡市新吴区 zz-t5", "project_name": "zz-t5 旧",
+                "station_type": "air_compressor"}
+        r = self.req("platform-admin", "POST", "/api/admin/applications", json=body)   # P1-04：旧客户端不带市 → 422，不入库
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "validation_failed"), r.text)
+        self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", city_code="320000", status=400)   # 省级码不在市字典
         d = self.submit("platform-admin", agent_id=other, address="江阴市澄江街道 zz-t5", city_code="320200",
                         project_name="zz-t5 手选市")
         self.assertEqual((d["city_code"], d["flags"]["city_source"], d["flags"]["cross_region"]), ("320200", "manual", False))
@@ -640,6 +644,36 @@ class ProjectsDbTest(AdminDbTest):
         self.assertNotIn(b["id"], got)
         self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/applications/{b['id']}").status_code, 403)
         self.assertIsNotNone(self.last_audit("project.submit", target_id=str(a["id"])))
+
+    def test_city_selected_wins_and_mismatch(self):
+        """P1-04 / 问题 21 按建议 A：以所选为准入库并建站，记 city_mismatch + address_city，跨区两个市都算；代理商也看得到这两项。"""
+        other = self.new_agent("zz-t5-p104")["id"]   # 新代理商负责无锡 / 苏州
+        a = self.submit("platform-admin", agent_id=other, address="江苏省常州市武进区 zz-t5 路 2 号", city_code="320200",
+                        project_name="zz-t5 不一致站")
+        self.assertEqual((a["city_code"], a["flags"]["city_mismatch"], a["flags"]["address_city"], a["flags"]["city_source"]),
+                         ("320200", True, "320400", "manual"))
+        self.assertTrue(a["flags"]["cross_region"])                       # 所选无锡在区内，地址常州不在 → 跨区
+        self.assertTrue(self.last_audit("project.submit", target_id=str(a["id"]))[10]["city_mismatch"])
+        row = self.su.execute("SELECT city_code, flags->>'city_mismatch' FROM project_application WHERE id = %s", (a["id"],)).fetchone()
+        self.assertEqual(row, ("320200", "true"))
+        mine = self.submit(address="江苏省常州市武进区 zz-t5 路 3 号", project_name="zz-t5 不一致站乙")   # 代理商自己的单子
+        got = self.req("agent_demo", "GET", f"/api/admin/applications/{mine['id']}").json()["flags"]
+        self.assertEqual((got["city_mismatch"], got["address_city"]), (True, "320400"))
+        out = self.req("platform-admin", "POST", f"/api/admin/applications/{a['id']}/approve", json=LIC).json()
+        self.assertEqual(self.su.execute("SELECT city_code FROM station WHERE id = %s", (out["station_id"],)).fetchone()[0], "320200")
+        same = self.submit("platform-admin", agent_id=other, address="江苏省苏州市吴中区 zz-t5", city_code="320500",
+                           project_name="zz-t5 一致站")
+        self.assertEqual((same["flags"]["city_mismatch"], same["flags"]["cross_region"], same["flags"]["city_source"]),
+                         (False, False, "address"))
+        # 地址解析接口：平台 / 代理商可用，客户侧 403
+        r = self.req("agent_demo", "GET", "/api/admin/applications/resolve-city", params={"address": "江苏省常州市武进区"})
+        self.assertEqual((r.status_code, r.json()), (200, {"city_code": "320400"}))
+        r = self.req("platform-admin", "GET", "/api/admin/applications/resolve-city", params={"address": "江阴市澄江街道"})
+        self.assertEqual(r.json(), {"city_code": None})
+        for who in self.CUSTOMERS:
+            with self.subTest(who=who):
+                self.assertEqual(self.req(who, "GET", "/api/admin/applications/resolve-city",
+                                          params={"address": "江苏省无锡市"}).status_code, 403)
 
     def test_approve_reject_withdraw(self):
         mine = self.demo_agent()
@@ -863,14 +897,14 @@ class AdminMatrixDbTest(AdminDbTest):
 
         def submit(who, **kw):
             body = {"customer_name": "zz-t5 矩阵客户", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5", "project_name": "zz-t5 矩阵站",
-                    "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", **kw}
+                    "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", "city_code": "320200", **kw}
             cls.client.cookies.clear()
             r = cls.client.request("POST", "/api/admin/applications", json=body, cookies={cls.auth.COOKIE: cls.tokens[who]})
             assert r.status_code == 201, r.text
             return r.json()["id"]
         cls.A1 = submit("agent_demo", project_name="zz-t5 矩阵站甲")
         cls.A2 = submit("platform-admin", agent_id=cls.ag["ag-direct"], project_name="zz-t5 矩阵直营站",
-                        address="上海市浦东新区张江路 9 号 zz-t5", station_type="chiller")
+                        address="上海市浦东新区张江路 9 号 zz-t5", station_type="chiller", city_code="310100")
 
     def test_matrix(self):
         fails, table, rows = [], {}, []
@@ -941,13 +975,13 @@ class AdminMatrixDbTest(AdminDbTest):
             ("POST applications", "POST", lambda c: "/api/admin/applications", {"P", "AG"},
              lambda c: {"customer_name": "zz-t5 矩阵客户", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
                         "project_name": f"zz-t5 矩阵新报备 {c}", "station_type": "air_compressor", "contact_name": "李四",
-                        "contact_phone": "13900000000", **({"agent_id": wuxi} if c == "P" else {})}),
+                        "contact_phone": "13900000000", "city_code": "320200", **({"agent_id": wuxi} if c == "P" else {})}),
             ("GET applications", "GET", lambda c: "/api/admin/applications", {"P", "AG"}, None),
             ("GET applications/{id}", "GET", lambda c: f"/api/admin/applications/{A1}", {"P", "AG"}, None),
             ("POST applications/{id}/withdraw", "POST", lambda c: f"/api/admin/applications/{A1}/withdraw", {"P", "AG"},
              lambda c: {}),
             ("POST applications/{id}/approve", "POST", lambda c: f"/api/admin/applications/{A1}/approve", {"P"},
-             lambda c: {}),   # 不带许可日期 → 平台 400
+             lambda c: {}),   # 不带许可日期 → 平台 400（PROJECT_STAGE_FLOW 关，默认）
             ("POST applications/{id}/reject", "POST", lambda c: f"/api/admin/applications/{A1}/reject", {"P"},
              lambda c: {"comment": "x", "confirm": "x"}),
             ("GET projects", "GET", lambda c: "/api/admin/projects", R, None),
@@ -1023,7 +1057,7 @@ class AdminMatrixDbTest(AdminDbTest):
                 ("(a) POST applications agent_id=direct", "POST", "/api/admin/applications",
                  {"agent_id": direct, "customer_name": "zz-t5 越权", "address": "江苏省无锡市新吴区长江路 9 号 zz-t5",
                   "project_name": "zz-t5 越权", "station_type": "air_compressor", "contact_name": "李四",
-                  "contact_phone": "13900000000"}),
+                  "contact_phone": "13900000000", "city_code": "320200"}),
                 ("(a) POST users @D", "POST", "/api/admin/users",
                  {"login": "zz-t5-mx-a1", "display_name": "x", "password": PW, "station_id": D, "role": "viewer"})):
             cell(row, "AG", "agent_demo", method, path, deny, body)

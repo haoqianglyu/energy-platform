@@ -2,6 +2,7 @@
 import os
 import unittest
 from collections import Counter
+from datetime import date
 from unittest import mock
 
 from fastapi import FastAPI, HTTPException
@@ -121,7 +122,8 @@ class Mini(unittest.TestCase):
 
         @a.get("/lic")
         def lic():
-            with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}), mock.patch.object(license, "load", return_value={}):
+            old = {7: {"kind": "paid", "starts_on": date(2020, 1, 1), "ends_on": date(2020, 12, 31)}}   # 早已过期 = 已停用
+            with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}), mock.patch.object(license, "load", return_value=old):
                 license.check(None, 7)
 
         @a.get("/boom")

@@ -308,11 +308,16 @@ class NotifyDbTest(unittest.TestCase):
             self.assertEqual(c.execute("SELECT record_gateway_ip(%s, '198.51.100.7', now())", (gid,)).fetchone()[0], "new_ip")
             self.assertEqual(c.execute("SELECT record_gateway_ip(%s, '198.51.100.7', now())", (gid,)).fetchone()[0], "seen")   # 同 IP 再报
             c.execute("RESET ROLE")
-            # 网关一路的重复 raise（_raise_gateway_alarm 只给 SECURITY DEFINER 函数用，configd 不能直接调）：冲突更新，不多出任务
-            c.execute("SELECT _raise_gateway_alarm(%s, 'gateway_new_ip', 't', 'again')", (gid,))
-            for rule in ("config_push_failed", "gateway_new_ip"):
+            # 网关一路的重复 raise（_raise_gateway_alarm 只给 SECURITY DEFINER 函数用，configd 不能直接调）：状态类冲突更新，不多出任务
+            c.execute("SELECT _raise_gateway_alarm(%s, 'gateway_hw_serial_dup', 't', 'once')", (gid,))
+            c.execute("SELECT _raise_gateway_alarm(%s, 'gateway_hw_serial_dup', 't', 'again')", (gid,))
+            for rule in ("config_push_failed", "gateway_hw_serial_dup"):
                 aid = c.execute("SELECT id FROM alarm WHERE rule = %s AND subject = %s AND ended_at IS NULL", (rule, gid)).fetchone()[0]
                 self.assertEqual(self.tasks(c, aid), [("triggered", "triggered")], rule)
+            # gateway_new_ip 是一次性事件（99zi）：插入即结束，只有触发任务，没有恢复任务
+            aid = c.execute("SELECT id FROM alarm WHERE rule = 'gateway_new_ip' AND subject = %s AND ended_at = started_at",
+                            (gid,)).fetchone()[0]
+            self.assertEqual(self.tasks(c, aid), [("triggered", "triggered")])
 
     # ---------- 8. 触发器出错不挡告警（评估照常） ----------
     def test_08_enqueue_failure_isolated(self):
