@@ -315,6 +315,17 @@ describe('对话框里的用电配置字段', () => {
     expect(api.updateConfigDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).toHaveBeenCalledTimes(1)
     expect(shown('override-dialog')).toBe(false)
   })
+  test('设备「配置」：未配置的电表只改设备字段 → 不写用电配置；改了用电字段 → 写（带 is_total 确认）', async () => {
+    cfgApi(); api.energyMeters = vi.fn(async () => ({ station_id: 9, items: [M(101, 'meter-a')] }))
+    await mntCfg()
+    $('edit-device').click(); await settle()
+    expect($('edit-energy')).not.toBeNull()
+    $('override-save').click(); await settle()
+    expect(api.updateConfigDevice).toHaveBeenCalledTimes(1); expect(api.updateEnergyMeter).not.toHaveBeenCalled()
+    $('edit-device').click(); await settle()
+    await choose('ef-area', 2); $('override-save').click(); await settle()
+    expect(api.updateConfigDevice).toHaveBeenCalledTimes(2); expect(api.updateEnergyMeter).toHaveBeenLastCalledWith(9, 101, { area_id: 2, is_total: false })
+  })
   test('设备「配置」：开关关或不是电表不出字段，也不取用电配置', async () => {
     cfgApi(); as('platform_admin', { flag: false })
     await mntCfg(); $('edit-device').click(); await settle()

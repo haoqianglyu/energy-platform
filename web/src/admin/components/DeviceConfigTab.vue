@@ -173,7 +173,9 @@ async function saveEdit() {
   try {
     if (!devSaved.value) { await api.updateConfigDevice(d.id, body); devSaved.value = true; refresh() }
   } catch (e) { eErr.value = errText(e); eBusy.value = false; return }
-  const eb = eForm.value && eMeter.value ? meterBody(eForm.value, eMeter.value) : {}
+  // 用电字段和打开时一样就不写：未配置的表只改了设备字段时保持未配置（不顺带建成「分表、未归类」）；改了才写（未配置的表连 is_total 一起带上）
+  const touched = eForm.value && eMeter.value && Object.keys(meterBody(eForm.value, { ...eMeter.value, configured: true })).length
+  const eb = touched ? meterBody(eForm.value, eMeter.value) : {}
   try { if (Object.keys(eb).length) eMeter.value = await api.updateEnergyMeter(props.project.id, d.id, eb) }
   catch (e) { eErr.value = `设备配置已保存到草稿；用电配置没有保存：${energyErr(e)}。改好后再点保存，只重试用电配置。`; eBusy.value = false; return }
   edit.value = null; eBusy.value = false
