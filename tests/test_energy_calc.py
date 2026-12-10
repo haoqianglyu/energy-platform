@@ -46,17 +46,17 @@ class SlotsTest(unittest.TestCase):
     def test_day_boundary_in_station_tz(self):
         """北京时间的自然日 = UTC 前一天 16:00 起 24 个整点格。"""
         t0, t1 = bj(2026, 12, 9), bj(2026, 12, 10)
-        sl = E.slots(t0, t1, bj(2026, 12, 11))
+        sl = E.slots(t0, t1, bj(2026, 12, 11), SH)
         self.assertEqual(len(sl), 24)
         self.assertEqual(sl[0][0], datetime(2026, 12, 8, 16, tzinfo=UTC))
         self.assertTrue(all(w == 1.0 for _, w in sl))
 
     def test_partial_end_hour_prorated_only_when_hour_ended(self):
         now = bj(2026, 12, 9, 15, 20)
-        sl = E.slots(bj(2026, 12, 8), bj(2026, 12, 8, 15, 20), now)   # 昨天 0 点到昨天此刻（环比）
+        sl = E.slots(bj(2026, 12, 8), bj(2026, 12, 8, 15, 20), now, SH)   # 昨天 0 点到昨天此刻（环比）
         self.assertEqual(len(sl), 16)
         self.assertAlmostEqual(sl[-1][1], 1 / 3)
-        sl2 = E.slots(bj(2026, 12, 9), now, now)                     # 今天到现在：当前小时读数本来就只到现在
+        sl2 = E.slots(bj(2026, 12, 9), now, now, SH)                     # 今天到现在：当前小时读数本来就只到现在
         self.assertEqual((len(sl2), sl2[-1][1]), (16, 1.0))
 
     def test_day_buckets_cross_month(self):
@@ -71,6 +71,36 @@ class SlotsTest(unittest.TestCase):
         a, b = (E.hour_set(x, y) for x, y in days)
         self.assertEqual(a & b, set())
         self.assertEqual((len(a), len(b)), (24, 24))
+
+    def test_half_hour_timezone_day_sum_matches_hour_set(self):
+        """+05:30 的站，Codex 第 1 轮必须修 1：一整天 10 kW 汇总 = 240（不是把边界那半小时也算进来的 245），
+        和 hour_set（按日趋势）是同一批小时；相邻两天各算各的，不重复、不漏，合起来 = 两天一起算。"""
+        kol = ZoneInfo("Asia/Kolkata")
+        d1, d2, d3 = (datetime(2026, 1, d, tzinfo=kol) for d in (1, 2, 3))
+        now = d3 + timedelta(days=1)
+        m = meter(1, "m", e_pid=None, p_pid=1)
+
+        def day(a, b):
+            sl = E.slots(a, b, now, kol)
+            return sl, E.meter_calc(m, {}, power(a - H, 80, 10), sl, now)
+        sl1, c1 = day(d1, d2)
+        sl2, c2 = day(d2, d3)
+        _, both = day(d1, d3)
+        self.assertEqual(sum(c1.kwh.values()), 240.0)
+        self.assertEqual({b for b, _ in sl1}, E.hour_set(d1, d2))
+        self.assertTrue(all(w == 1.0 for _, w in sl1 + sl2))
+        self.assertEqual({b for b, _ in sl1} & {b for b, _ in sl2}, set())
+        self.assertEqual(sum(c1.kwh.values()) + sum(c2.kwh.values()), sum(both.kwh.values()))
+        self.assertEqual(sum(both.kwh.values()), 480.0)
+
+    def test_half_hour_timezone_cutoff_still_prorated(self):
+        """非整点时区里，环比用的「昨天此刻」不是自然日边界，最后一格照旧按比例（只把 0 点那种边界取整）。"""
+        kol = ZoneInfo("Asia/Kolkata")
+        now = datetime(2026, 1, 2, 10, 20, tzinfo=kol)                  # UTC 04:50
+        sl = E.slots(datetime(2026, 1, 1, tzinfo=kol), now - timedelta(days=1), now, kol)
+        self.assertEqual(sl[-1][0], datetime(2026, 1, 1, 4, tzinfo=UTC))
+        self.assertAlmostEqual(sl[-1][1], 50 / 60)
+        self.assertEqual(len(sl), 11)                                   # 前一天 18:00 UTC 到 04:00 UTC 那格
 
 
 class ResolveTest(unittest.TestCase):
@@ -126,7 +156,7 @@ class MeterCalcTest(unittest.TestCase):
 
     def calc(self, m, e=None, p=None, t0=None, t1=None, now=None):
         t0, t1, now = t0 or self.t0, t1 or self.t1, now or self.now
-        return E.meter_calc(m, e or {}, p or {}, E.slots(t0, t1, now), now)
+        return E.meter_calc(m, e or {}, p or {}, E.slots(t0, t1, now, SH), now)
 
     def test_hourly_last_minus_last(self):
         """含区间前一小时的末值做基准：24 小时 × 10 kW = 240 kWh，每小时 10。"""
@@ -218,7 +248,7 @@ class SummaryTest(unittest.TestCase):
     t0, t1, now = bj(2026, 12, 9), bj(2026, 12, 10), bj(2026, 12, 11)
 
     def run_calc(self, meters, rows):
-        sl = E.slots(self.t0, self.t1, self.now)
+        sl = E.slots(self.t0, self.t1, self.now, SH)
         return {m.id: E.meter_calc(m, rows.get(m.id, {}), {}, sl, self.now) for m in meters}
 
     def test_multiple_totals_summed(self):

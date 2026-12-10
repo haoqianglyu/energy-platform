@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time as _time
+import zlib
 from collections import OrderedDict
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
@@ -181,7 +182,12 @@ def _limited(fn):
 
 _cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
 _cache_lock = threading.Lock()
-_key_locks: dict[str, threading.Lock] = {}
+KEY_LOCKS = 64
+_key_locks = tuple(threading.Lock() for _ in range(KEY_LOCKS))   # 固定条数的分段锁：键怎么变，锁都不会增多
+
+
+def _key_lock(key: str) -> threading.Lock:
+    return _key_locks[zlib.crc32(key.encode()) % KEY_LOCKS]
 
 
 def cached(key: str, fn, cacheable: bool):
@@ -195,7 +201,7 @@ def cached(key: str, fn, cacheable: bool):
         if hit and now - hit[0] < CACHE_S:
             _cache.move_to_end(key)
             return hit[1]
-        lock = _key_locks.setdefault(key, threading.Lock())   # 同键并发合并：同一时刻只有一个请求在算（键数有上限，锁不会无限增长）
+        lock = _key_lock(key)   # 同键并发合并：同一时刻只有一个请求在算（同一把分段锁；锁的条数固定）
     with lock:
         with _cache_lock:
             hit = _cache.get(key)
@@ -237,7 +243,7 @@ def _group(meters, key_fn) -> dict:
 
 def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str | None, subitem: str | None) -> dict:
     meters = E.load_meters(c, st["id"])
-    calcs = E.compute(c, meters, t0, t1, now)
+    calcs = E.compute(c, meters, t0, t1, now, tz)
     s = E.station_summary(meters, calcs)
     total, classified = s.pop("_total"), s.pop("_classified")
     totals, subs = E.split(meters)
@@ -274,28 +280,34 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
                                    avg_kw=round(a.kwh / a.hours, 3) if a.hours > 0 else None))
     items.sort(key=lambda x: (-x["kwh"], x["key"]))
     use = E.pick_total(meters)[0]
-    prev = E.agg(use, E.compute(c, use, p0, p1, now))
+    prev = E.agg(use, E.compute(c, use, p0, p1, now, tz))
     return {"station_id": st["id"], "tz": st["tz"], "start": _iso(t0, tz), "end": _iso(t1, tz), "by": by, "category": category,
             "subitem": subitem, **s, "items": items,
             "prev": {"start": _iso(p0, tz), "end": _iso(p1, tz), "total_kwh": round(prev.kwh, 3), "incomplete": prev.incomplete}}
 
 
-def _check_drill(c, st: dict, by: str, category: str | None, subitem: str | None) -> None:
+def _check_drill(c, st: dict, by: str, category: str | None, subitem: str | None) -> str | None:
+    """校验下钻参数，返回规范的 subitem（none 或不带前导零的十进制 id）：过滤和缓存键都用它，
+    「01」这类别名和「1」是同一个键；只认 ASCII 数字，全角 / 其它文字的数字报 400。category 按库里编码原样精确匹配，没有别名。"""
     if by in ("category", "area"):
         if category is not None or subitem is not None:
             raise ApiError(400, f"by={by} 不带 category / subitem", "bad_request")
-        return
+        return None
     if category is None:
         raise ApiError(400, f"by={by} 要给 category", "bad_request")
     if by == "subitem" and subitem is not None:
         raise ApiError(400, "by=subitem 不带 subitem", "bad_request")
     if c.execute("SELECT 1 FROM energy_category WHERE code = %s", (category,)).fetchone() is None:
         raise ApiError(404, f"大类 {category} 不存在", "not_found")
-    if subitem is not None and subitem != E.NONE:
-        if not subitem.isdigit() or c.execute(
-                "SELECT 1 FROM energy_subitem WHERE id = %s AND category_code = %s AND (station_id IS NULL OR station_id = %s)",
-                (int(subitem), category, st["id"])).fetchone() is None:
-            raise ApiError(404, f"细分 {subitem} 不存在或不属于大类 {category}", "not_found")
+    if subitem is None or subitem == E.NONE:
+        return subitem
+    if not (subitem.isascii() and subitem.isdigit()):
+        raise ApiError(400, "subitem 要是细分 id（数字）或 none", "bad_request")
+    sid = int(subitem)
+    if c.execute("SELECT 1 FROM energy_subitem WHERE id = %s AND category_code = %s AND (station_id IS NULL OR station_id = %s)",
+                 (sid, category, st["id"])).fetchone() is None:
+        raise ApiError(404, f"细分 {sid} 不存在或不属于大类 {category}", "not_found")
+    return str(sid)
 
 
 RangeQ = Query(None, description="预设范围：today / yesterday / 7d（近 7 天含今天）/ this_month / last_month；和 start / end 二选一，都不给 = today")
@@ -322,7 +334,7 @@ def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")
     tz, now, t0, t1, p0, p1 = _window(st, range, start, end)
 
     with A.pool.connection() as c:   # 先校验下钻参数（不存在的大类 / 细分报错），缓存键和键锁因此只有有限多个
-        _check_drill(c, st, by, category, subitem)
+        subitem = _check_drill(c, st, by, category, subitem)
 
     def run():
         return _limited(lambda c: breakdown_data(c, st, tz, now, t0, t1, p0, p1, by, category, subitem))
@@ -331,13 +343,13 @@ def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")
 
 def trend_data(c, st: dict, tz, now, t0, t1, interval: str) -> dict:
     meters = E.load_meters(c, st["id"])
-    calcs = E.compute(c, meters, t0, t1, now)
+    calcs = E.compute(c, meters, t0, t1, now, tz)
     totals, subs = E.split(meters)
     has_total = bool(totals)
     if interval == "day":
         spans = E.day_buckets(t0, t1, tz)
     else:
-        spans = [(b, b + E.HOUR) for b, _ in E.slots(t0, t1, now)]
+        spans = [(b, b + E.HOUR) for b, _ in E.slots(t0, t1, now, tz)]
     index = {h: i for i, (a, b) in enumerate(spans) for h in E.hour_set(a, b)}   # 小时格 → 第几格
     n = len(spans)
     cats = sorted({(m.category_sort, m.category, m.category_name) for m in subs if m.category})

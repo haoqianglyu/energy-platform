@@ -194,6 +194,9 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertAlmostEqual(d["items"][0]["avg_kw"], 40.0, places=2)
         d = self.bd(by="device", category="hvac", subitem="none").json()
         self.assertEqual([i["meter_code"] for i in d["items"]], ["m-hv2"])
+        d = self.bd(by="device", category="hvac", subitem="00" + str(self.sub["主机"])).json()   # 前导零别名规范成同一个 id（Codex 第 1 轮）
+        self.assertEqual((d["subitem"], [i["meter_code"] for i in d["items"]]), (str(self.sub["主机"]), ["m-ch"]))
+        self.assertEqual(self.bd(by="device", category="hvac", subitem="０" + str(self.sub["主机"])).status_code, 400)
         d = self.bd(by="area").json()
         got = {i["key"]: (i["name"], i["meters"]) for i in d["items"]}
         self.assertEqual(got, {str(self.area): ("一车间", 1), "none": ("未划区域", 4)})   # 计量对象的区域

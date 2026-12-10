@@ -315,7 +315,7 @@ class EnergyDbTest(unittest.TestCase):
         self.assertEqual(api._realtime(st)["process"]["total_kw"], 30.0)
         used = []
 
-        def fake_compute(conn, meters, t0, t1, now):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表
+        def fake_compute(conn, meters, t0, t1, now, tz):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表
             if not used:
                 used.append(sorted(m.code for m in meters))
             return {m.id: energy.Calc(kwh={t0: 12.3}, present={t0}, expected={t0}) for m in meters}

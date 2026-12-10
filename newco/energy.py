@@ -134,11 +134,15 @@ def floor_hour(t: datetime) -> datetime:
     return t.replace(minute=0, second=0, microsecond=0)
 
 
-def slots(t0: datetime, t1: datetime, now: datetime) -> list[tuple[datetime, float]]:
-    """区间 [t0, t1) 里的小时格（UTC 整点）和权重。t0 向前取整到整点；t1 不在整点、且那一小时已经结束（例如环比用的
-    「昨天 0 点到昨天此刻」）时，最后一格按比例算；t1 = 现在时最后一格是当前小时，读数本来就只到现在，权重 1。"""
+def slots(t0: datetime, t1: datetime, now: datetime, tz) -> list[tuple[datetime, float]]:
+    """区间 [t0, t1) 里的小时格（UTC 整点）和权重。t0 向前取整到整点。右边界三种：
+    t1 是站点时区的自然日 0 点 → 也向前取整到整点（和 hour_set、按日趋势一致：非整点时区的边界小时只归后一天，
+    相邻两天不重复、不漏）；t1 是其它已经过去的截止时刻（例如环比用的「昨天此刻」）→ 最后一格按比例；
+    t1 = 现在（或更晚）→ 最后一格是当前小时，读数本来就只到现在，权重 1。"""
     out, b = [], floor_hour(t0)
     end = min(t1, now)
+    if t1 <= now and is_day_edge(t1, tz):
+        end = floor_hour(t1)
     while b < end:
         w = 1.0
         if end < b + HOUR and b + HOUR <= now:
@@ -146,6 +150,12 @@ def slots(t0: datetime, t1: datetime, now: datetime) -> list[tuple[datetime, flo
         out.append((b, w))
         b += HOUR
     return out
+
+
+def is_day_edge(t: datetime, tz) -> bool:
+    """t 是不是站点时区某天的 0 点。"""
+    lt = t.astimezone(tz)
+    return (lt.hour, lt.minute, lt.second, lt.microsecond) == (0, 0, 0, 0)
 
 
 # ---------------------------------------------------------------------------
@@ -225,9 +235,9 @@ def fetch_rows(c, meters: list[Meter], t0: datetime, t1: datetime) -> tuple[dict
     return e, p
 
 
-def compute(c, meters: list[Meter], t0: datetime, t1: datetime, now: datetime) -> dict[int, Calc]:
-    """每块表在 [t0, t1) 的逐小时电量：{电表 id: Calc}。"""
-    sl = slots(t0, t1, now)
+def compute(c, meters: list[Meter], t0: datetime, t1: datetime, now: datetime, tz) -> dict[int, Calc]:
+    """每块表在 [t0, t1) 的逐小时电量：{电表 id: Calc}。tz 是站点时区（判断右边界是不是自然日 0 点，见 slots）。"""
+    sl = slots(t0, t1, now, tz)
     e, p = fetch_rows(c, meters, t0, t1)
     return {m.id: meter_calc(m, e.get(m.e_pid, {}), p.get(m.p_pid, {}), sl, now) for m in meters}
 
@@ -434,7 +444,7 @@ def today(c, station_id: int, tz: ZoneInfo, now: datetime | None = None) -> dict
            "source": source}
     if not use:
         return res
-    cur = compute(c, use, t0, now, now)
+    cur = compute(c, use, t0, now, now, tz)
     a = agg(use, cur)
     missing = [m for m in use if not cur[m.id].present]
     res["estimated"] = a.estimated
@@ -443,7 +453,7 @@ def today(c, station_id: int, tz: ZoneInfo, now: datetime | None = None) -> dict
             res["partial"] = {"subtotal": round(a.kwh, 2), "covered": len(use) - len(missing), "of": len(use)}
         return res
     res["kwh"] = a.kwh
-    prev = compute(c, use, t0 - timedelta(days=1), now - timedelta(days=1), now)
+    prev = compute(c, use, t0 - timedelta(days=1), now - timedelta(days=1), now, tz)
     pa = agg(use, prev)
     if not pa.incomplete and pa.kwh > 0 and a.kwh:
         res["vs_pct"] = (a.kwh - pa.kwh) / pa.kwh * 100

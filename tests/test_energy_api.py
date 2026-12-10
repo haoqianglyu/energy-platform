@@ -8,7 +8,7 @@ from unittest import mock
 from newco import api  # noqa: F401  先加载 api（路由由它挂载）
 from newco import api_energy as AE
 from newco import energy as E
-from tests.test_energy_calc import H, bj, counter, meter, power
+from tests.test_energy_calc import SH, H, bj, counter, meter, power
 
 
 class BreakdownTest(unittest.TestCase):
@@ -114,11 +114,40 @@ class BreakdownTest(unittest.TestCase):
         self.assertAlmostEqual(d["items"][0]["kwh"], 100.0, places=3)
         self.assertAlmostEqual(d["items"][0]["avg_kw"], 40.0, places=3)
 
+    def test_half_hour_timezone_breakdown_equals_trend(self):
+        """+05:30 的站（Codex 第 1 轮必须修 1）：昨天的 breakdown 总用电 = 按日 trend 那天的柱 = 240；
+        相邻两天分别查之和 = 两天一起查，边界那半小时不重复算。"""
+        st = {"id": 7, "tz": "Asia/Kolkata"}
+        kz = E.ZoneInfo(st["tz"])
+        now = E.datetime(2026, 1, 3, 12, tzinfo=kz)
+        ms = [meter(1, "main", is_total=True, cap_kw=500), meter(3, "m-a", category="hvac", category_name="暖通空调", cap_kw=500)]
+        t = E.datetime(2025, 12, 31, tzinfo=kz) - H
+        e = {1001: counter(t, 90, 10), 1003: counter(t, 90, 4)}
+
+        def run(fn, *a):
+            with mock.patch.object(E, "load_meters", return_value=ms), mock.patch.object(E, "fetch_rows", return_value=(e, {})):
+                return fn(*a)
+
+        def bd(*rng):
+            tz, _, t0, t1, p0, p1 = AE._window(st, *rng, now=now)
+            return run(AE.breakdown_data, None, st, tz, now, t0, t1, p0, p1, "category", None, None)
+        y = bd("yesterday", None, None)
+        self.assertEqual((y["total"]["kwh"], y["prev"]["total_kwh"]), (240.0, 240.0))
+        self.assertEqual(y["items"][0]["kwh"], 96.0)
+        tz, _, t0, t1, _, _ = AE._window(st, None, E.date(2026, 1, 1), E.date(2026, 1, 2), now=now)
+        tr = run(AE.trend_data, None, st, tz, now, t0, t1, "day")
+        self.assertEqual(tr["total"]["kwh"], [240.0, 240.0])
+        self.assertEqual(tr["series"][0]["kwh"], [96.0, 96.0])
+        d1 = bd(None, E.date(2026, 1, 1), E.date(2026, 1, 1))["total"]["kwh"]
+        d2 = bd(None, E.date(2026, 1, 2), E.date(2026, 1, 2))["total"]["kwh"]
+        both = bd(None, E.date(2026, 1, 1), E.date(2026, 1, 2))["total"]["kwh"]
+        self.assertEqual((d1, d2, both), (240.0, 240.0, 480.0))
+
     def test_trend_day_long_range_is_linear(self):
         """按日 trend 每块表只遍历一次（评审必须修 2）：80 块表 × 366 天，汇总在 2 秒内（以前按格反复扫整段约 16 秒）。"""
         import time
         t0, now = bj(2025, 12, 10), bj(2026, 12, 10, 12)
-        sl = E.slots(t0, now, now)
+        sl = E.slots(t0, now, now, SH)
         ms = [meter(i, f"m{i:03d}", category=("hvac", "power")[i % 2], category_name="x", cap_kw=100) for i in range(80)]
         ms.append(meter(999, "main", is_total=True, cap_kw=10000))
         calcs = {m.id: E.Calc(kwh={b: 1.0 for b, _ in sl}, present={b for b, _ in sl}, expected={b for b, _ in sl}) for m in ms}
@@ -172,6 +201,29 @@ class CacheTest(unittest.TestCase):
         for t in ts:
             t.join()
         self.assertEqual((len(calls), out), (1, [1, 1, 1]))
+
+    def test_subitem_aliases_share_one_key_and_locks_fixed(self):
+        """Codex 第 1 轮必须修 2：subitem 的数字别名（01、001…）规范成同一个 id，只算一次、只占一个缓存键；
+        全角 / 阿拉伯-印度数字报 400；键锁条数固定，不随键增多。"""
+        import itertools
+        st = {"id": 7, "tz": "Asia/Shanghai", "code": "x"}
+        seen = []
+        with mock.patch.object(AE, "_station", return_value=st), mock.patch.object(AE.A, "pool", mock.MagicMock()), \
+                mock.patch.object(AE, "breakdown_data", side_effect=lambda *a: seen.append(a[-1]) or {"ok": 1}), \
+                mock.patch.object(AE, "_limited", side_effect=lambda fn: fn(None)):
+            bad = 0
+            for pre in itertools.product("0０٠", repeat=4):
+                try:
+                    AE.energy_breakdown("x", None, range="7d", start=None, end=None, by="device", category="hvac",
+                                        subitem="".join(pre) + "1")
+                except AE.ApiError as err:
+                    self.assertEqual(err.status_code, 400)
+                    bad += 1
+        self.assertEqual(bad, 3 ** 4 - 1)
+        self.assertEqual((seen, list(AE._cache)), (["1"], ["energy-bd:7:7d:device:hvac:1"]))
+        for i in range(1000):
+            AE.cached(f"k{i}", lambda: 0, True)
+        self.assertEqual(len(AE._key_locks), AE.KEY_LOCKS)
 
     def test_endpoint_custom_range_bypasses_cache(self):
         st = {"id": 7, "tz": "Asia/Shanghai", "code": "x"}
