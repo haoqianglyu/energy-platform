@@ -11,7 +11,8 @@
 //   MOBILE_CONCURRENCY=4 ...                 # 同时开几页（默认 4，CI 也用 4）；1 = 一页一页来，查并发相关的问题时用
 // 失败时退出码 1，并把出问题那一页的截图存到 SHOTS（默认 tests/e2e/shots-failed，CI 会当产物上传）。
 // 并发：预热、逐页量、自检都按 MOBILE_CONCURRENCY 同时开几页，每一页都在自己新开的浏览器上下文里（不共用 localStorage /
-// 假数据状态）。输出顺序和清单不一样，每行都带「视口 页面名」；最后一行是总用时。
+// 假数据状态）。输出顺序和清单不一样，每行都带「视口 页面名」；有失败时最后按清单顺序（视口 → 页 → 自检）把 FAIL 行再打印一遍，
+// 最后一行是总用时。预热出错不算失败，每页打一行「预热失败 地址：原因」。
 //
 // 这里只查「溢出 / 白屏 / 报错」这三样能自动判定的；字号、可点区域、抽屉这些仍然靠评审看截图。
 // 例外：清单里带 strict 的页面（P1-01 起），在 390 / 430 两个竖屏视口下另外量 strict 列出的那几块：
@@ -23,7 +24,7 @@ import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PAGES, VIEWPORTS } from './mobile-pages.mjs'
-import { pool, concurrency } from './pool.mjs'
+import { pool, concurrency, inListOrder } from './pool.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright')
@@ -35,7 +36,8 @@ const N = concurrency(process.env.MOBILE_CONCURRENCY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let failed = 0
-const fail = (m) => { failed++; console.log('FAIL ' + m) }
+const fails = []   // 失败信息，最后按清单顺序再打印一遍（并发时上面的 FAIL 行是按完成顺序出来的）
+const fail = (m) => { failed++; fails.push(m); console.log('FAIL ' + m) }
 
 // 没给 BASE 就自己起一个 dev server（不设 VITE_API_TARGET → /api 不通 → 前端用内置假数据）。
 // 端口让系统挑一个空的：固定端口被别的 dev server 占着时，会悄悄测到别人的代码（自审建议 4）
@@ -199,6 +201,7 @@ const settle = async (page, content, timeout = 20000) => {
 
 async function main() {
   const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000)
+  let order = []
   if (!SHOTS_ALL) await rm(SHOTS, { recursive: true, force: true })   // 默认目录只留这一次失败的截图
   await mkdir(SHOTS, { recursive: true })
   const srv = await devServer()
@@ -223,13 +226,19 @@ async function main() {
     // （CI 上第一个管理平台页面就因此被量成了白屏）。先把清单里的页面各开一遍、不量，后面再量就都是热的
     {
       const seen = new Set(), todo = pages.filter((pg) => !seen.has(url(pg)) && seen.add(url(pg)))
-      await pool(todo, N, (pg) => inCtx({ viewport: { width: 390, height: 844 } }, null, async (page) => {
-        await withStorage(page, pg)
-        if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
-        await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
-        await settle(page, contentSel(pg), 60000)
-        for (const st of pg.steps || []) { await doStep(page, st).catch(() => {}); await settle(page, contentSel(pg)) }
-      }).catch(() => {}))
+      // 预热出错不算失败（后面量的时候还会再开），但每页打一行第一个错误，排查冷启动问题时有线索
+      await pool(todo, N, async (pg) => {
+        let err = null
+        const note = (e) => { err = err || e }
+        await inCtx({ viewport: { width: 390, height: 844 } }, null, async (page) => {
+          await withStorage(page, pg)
+          if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
+          await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(note)
+          await settle(page, contentSel(pg), 60000)
+          for (const st of pg.steps || []) { await doStep(page, st).catch(note); await settle(page, contentSel(pg)) }
+        }).catch(note)
+        if (err) console.log(`预热失败 ${url(pg)}：${String(err.message || err).split('\n')[0]}`)
+      })
       // 预热过程中 vite 会陆续发现新依赖、重新预构建。实测冷启动时这之后偶尔出现同一个库的新旧两份同时被加载
       // （运营概览的 ECharts 报 Cannot read properties of undefined (reading '__ec_inner_…')），和被测代码无关。
       // 自己起的 dev server 预热完重启一次：依赖缓存（node_modules/.vite）已经齐了，重启后不再重新预构建
@@ -237,9 +246,9 @@ async function main() {
       console.log(`预热完成（${seen.size} 个地址，${secs()} 秒）`)
     }
     const vps = VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)
-    const jobs = []
+    const jobs = [], tags = []   // tags：每一项的「视口 页面名」，按清单顺序（视口 → 页 → 自检），最后排失败汇总用
     // ① 逐页量。每一行输出都带「视口 页面名」，并发时输出顺序和清单不同，但失败信息能对上是哪一页哪个视口
-    for (const vp of vps) for (const pg of pages) jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
+    for (const vp of vps) for (const pg of pages) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -288,7 +297,7 @@ async function main() {
       ['不该报：滚动容器和省略号', 'none', (sel) => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div><div style="width:300px;overflow:hidden"><p style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + '长'.repeat(200) + '</p></div>'; document.querySelector(sel).prepend(c) }],
     ]
     // 自检的一项：出异常（页面打不开等）也算失败，不能悄悄跳过
-    const selftest = (vp, tag, fn) => jobs.push(() => inCtx(mobile(vp), 'light', fn).catch((e) => fail(`${tag}：${String(e.message || e).split('\n')[0]}，自检没法做`)))
+    const selftest = (vp, tag, fn) => tags.push({ vp, tag }) && jobs.push(() => inCtx(mobile(vp), 'light', fn).catch((e) => fail(`${tag}：${String(e.message || e).split('\n')[0]}，自检没法做`)))
     if (!ONLY) for (const vp of vps) for (const app of ['board', 'admin']) for (const [kind, expect, inject] of CASES) {
       const pg = PAGES.find((p) => p.app === app && !p.public)
       const sel = contentSel(pg), tag = `${vp.name} 自检（${pg.name}·${kind}）`
@@ -322,10 +331,12 @@ async function main() {
         else console.log(`ok    ${tag}：小字、小按钮、小字号输入框、横向滚动的宽表都能量出来`)
       })
     }
+    order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
     await pool(jobs, N, (job) => job())
   } finally {
     await browser.close(); await srv.stop()
   }
+  if (fails.length) { console.log('\n失败汇总（按清单顺序：视口 → 页 → 自检）：'); for (const m of inListOrder(fails, order)) console.log('FAIL ' + m) }
   console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${process.env.VP ? 1 : VIEWPORTS.length} 个视口）`)
   console.log(`用时 ${secs()} 秒（并发 ${N}）`)
   process.exit(failed ? 1 : 0)

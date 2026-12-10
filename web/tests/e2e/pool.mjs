@@ -22,3 +22,12 @@ export async function pool(items, n, fn) {
   if (err) throw err.e
   return out
 }
+
+// 并发时 FAIL 行是按完成顺序打出来的；最后汇总时按清单顺序再排一遍。
+// lines 是「<tag>：<原因>」形式的失败信息，tags 是清单顺序的 tag 列表（视口 → 页 → 自检）。
+// 按 tag 在 tags 里的位置排，同一个 tag 的几行保持原来的先后；对不上任何 tag 的行放最后，也保持原来的先后
+export function inListOrder(lines, tags) {
+  const pos = new Map(tags.map((t, i) => [t, i]))
+  const at = (line) => { const k = line.indexOf('：'); const i = k < 0 ? undefined : pos.get(line.slice(0, k)); return i === undefined ? tags.length : i }
+  return lines.map((line, i) => ({ line, i, p: at(line) })).sort((a, b) => a.p - b.p || a.i - b.i).map((x) => x.line)
+}
