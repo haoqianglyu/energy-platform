@@ -116,7 +116,8 @@ class EnergyAnalysisDbTest(unittest.TestCase):
 
     @classmethod
     def refresh(cls, t0, t1):
-        cls.su.execute("CALL refresh_continuous_aggregate('telemetry_1h', %s, %s)", (t0, t1))
+        # 参数要显式写类型：t1 = None（刷到最新）时 TimescaleDB 推不出 $2 的类型（IndeterminateDatatype）
+        cls.su.execute("CALL refresh_continuous_aggregate('telemetry_1h', %s::timestamptz, %s::timestamptz)", (t0, t1))
 
     @classmethod
     def build_day_station(cls):
@@ -184,7 +185,7 @@ class EnergyAnalysisDbTest(unittest.TestCase):
 
     def test_breakdown_drilldown_and_area(self):
         d = self.bd(by="subitem", category="hvac").json()
-        self.assertEqual([(i["key"], i["name"]) for i in d["items"]], [(str(self.sub["主机"]), "主机"), ("_none", "未细分")])
+        self.assertEqual([(i["key"], i["name"]) for i in d["items"]], [(str(self.sub["主机"]), "主机"), ("none", "未细分")])
         d = self.bd(by="device", category="hvac", subitem=str(self.sub["主机"])).json()
         self.assertEqual([(i["meter_code"], i["name"], i["device_code"]) for i in d["items"]], [("m-ch", "测试 zz-ch-1", "zz-ch-1")])
         self.assertAlmostEqual(d["items"][0]["avg_kw"], 40.0, places=2)
@@ -192,7 +193,7 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertEqual([i["meter_code"] for i in d["items"]], ["m-hv2"])
         d = self.bd(by="area").json()
         got = {i["key"]: (i["name"], i["meters"]) for i in d["items"]}
-        self.assertEqual(got, {str(self.area): ("一车间", 1), "_none": ("未划区域", 4)})   # 计量对象的区域
+        self.assertEqual(got, {str(self.area): ("一车间", 1), "none": ("未划区域", 4)})   # 计量对象的区域
         for bad in ({"by": "subitem"}, {"by": "category", "category": "hvac"}, {"by": "device"}):
             with self.subTest(bad=bad):
                 self.assertEqual(self.bd(**bad).status_code, 400)
@@ -282,19 +283,19 @@ class EnergyAnalysisDbTest(unittest.TestCase):
             self.assertEqual(self.get(f"/api/stations/{st['code']}/energy/trend").status_code, 200)
 
     # ---------- 总览今日电量 ----------
-    def today_station(self, totals, subs, dead=()):
-        """今天的数据（站点时区 0 点前一小时到现在，5 分钟一条）。返回站和期望值（按末值相邻相减，整段等于末条 − 0 点前那小时末条）。"""
+    def today_station(self, totals, subs, dead=(), nopoint=(), now=None):
+        """「今天」的数据（站点时区 0 点前一小时到 now，5 分钟一条）。now 缺省 = 真实现在（接口冒烟用）；核心断言用固定时刻。
+        返回站和每块表的期望值（末值相邻相减，整段等于末条 − 0 点前那小时末条）。dead = 有电能测点但没数；nopoint = 没有任何测点。"""
         st = self.station("测试站·今日电量")
-        now = datetime.now(SH)
+        now = now or datetime.now(SH)
         t0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
         a0 = t0 - timedelta(hours=1)
         want = {}
         for code, kw, total in [(c, k, True) for c, k in totals] + [(c, k, False) for c, k in subs]:
             did = self.dev(st, code)
-            if total:
-                self.cfg(did, is_total=True, max_kw=200)
-            else:
-                self.cfg(did, category_code="hvac", max_kw=200)
+            self.cfg(did, **(dict(is_total=True, max_kw=200) if total else dict(category_code="hvac", max_kw=200)))
+            if code in nopoint:
+                continue
             if code in dead:
                 self.point(did, E.E_KEY)
                 continue
@@ -308,27 +309,47 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.fresh()
         return st, want
 
-    def test_overview_today_uses_total_meters_summed(self):
-        st, want = self.today_station([("main-a", 60), ("main-b", 40)], [("sub-x", 30), ("sub-y", 5)])
+    FIXED = datetime(2026, 1, 8, 15, 20, tzinfo=SH)   # 固定「现在」：不受跑测试时刻（整点、0 点附近）影响
+
+    def today(self, st):
         with self.pool.connection() as c:
-            r = E.today(c, st["id"], SH)
-        self.assertEqual(r["source"], "total_meters")
+            return E.today(c, st["id"], SH, now=self.FIXED)
+
+    def test_today_total_meters_summed(self):
+        st, want = self.today_station([("main-a", 60), ("main-b", 40)], [("sub-x", 30), ("sub-y", 5)], now=self.FIXED)
+        r = self.today(st)
+        self.assertEqual((r["source"], r["partial"], r["no_point_meters"]), ("total_meters", None, 0))
+        self.assertAlmostEqual(r["kwh"], 100 * (15 + 20 / 60), places=2)   # 末条 15:15 − 0 点前末条 23:55
         self.assertAlmostEqual(r["kwh"], want["main-a"] + want["main-b"], places=2)
-        k = self.get("/api/overview", station_id=st["code"]).json()["kpis"]
-        self.assertAlmostEqual(k["energy_today_kwh"], round(want["main-a"] + want["main-b"], 3 if r["kwh"] < 10 else 1), places=1)
-        self.assertEqual((k["energy_today_source"], k["energy_today_partial"]), ("total_meters", None))
 
-    def test_overview_today_without_total_and_missing_meter(self):
-        st, want = self.today_station([], [("sub-x", 30), ("sub-y", 5)])
-        k = self.get("/api/overview", station_id=st["code"]).json()["kpis"]
-        self.assertEqual(k["energy_today_source"], "all_meters")
-        self.assertAlmostEqual(k["energy_today_kwh"], round(want["sub-x"] + want["sub-y"], 3 if want["sub-x"] < 10 else 1), places=1)
-        st2, want2 = self.today_station([], [("sub-x", 30), ("sub-dead", 5)], dead=("sub-dead",))
-        k = self.get("/api/overview", station_id=st2["code"]).json()["kpis"]
-        self.assertIsNone(k["energy_today_kwh"])                                    # 有表整天没数：不把其余表的和当全站
-        self.assertEqual((k["energy_today_partial"]["covered"], k["energy_today_partial"]["of"]), (1, 2))
-        self.assertAlmostEqual(k["energy_today_partial"]["subtotal"], round(want2["sub-x"], 2), places=1)
+    def test_today_without_total_missing_and_no_point(self):
+        st, want = self.today_station([], [("sub-x", 30), ("sub-y", 5)], now=self.FIXED)
+        r = self.today(st)
+        self.assertEqual(r["source"], "all_meters")
+        self.assertAlmostEqual(r["kwh"], want["sub-x"] + want["sub-y"], places=2)
+        # 有电能测点、今天一条数都没有：不把其余表的和当全站，给小计
+        st2, want2 = self.today_station([], [("sub-x", 30), ("sub-dead", 5)], dead=("sub-dead",), now=self.FIXED)
+        r = self.today(st2)
+        self.assertIsNone(r["kwh"])
+        self.assertEqual((r["partial"]["covered"], r["partial"]["of"]), (1, 2))
+        self.assertAlmostEqual(r["partial"]["subtotal"], round(want2["sub-x"], 2), places=1)
+        # 一个测点都没有的表（建了还没配点表）：不参与、另报个数，今日电量照常（评审建议 1）
+        st3, want3 = self.today_station([], [("sub-x", 30), ("sub-empty", 5)], nopoint=("sub-empty",), now=self.FIXED)
+        r = self.today(st3)
+        self.assertEqual(r["no_point_meters"], 1)
+        self.assertAlmostEqual(r["kwh"], want3["sub-x"], places=2)
+        # 唯一的总表没有测点：不当总表用，退回分表之和
+        st4, want4 = self.today_station([("main-empty", 100)], [("sub-x", 30)], nopoint=("main-empty",), now=self.FIXED)
+        r = self.today(st4)
+        self.assertEqual((r["source"], r["no_point_meters"]), ("all_meters", 1))
+        self.assertAlmostEqual(r["kwh"], want4["sub-x"], places=2)
 
+    def test_overview_smoke(self):
+        """总览接口冒烟（真实现在）：口径字段带出来，数值 = 总表之和。"""
+        st, want = self.today_station([("main-a", 60), ("main-b", 40)], [("sub-x", 30)], nopoint=())
+        k = self.get("/api/overview", station_id=st["code"]).json()["kpis"]
+        self.assertEqual((k["energy_today_source"], k["energy_today_partial"], k["energy_today_no_point_meters"]), ("total_meters", None, 0))
+        self.assertAlmostEqual(k["energy_today_kwh"], want["main-a"] + want["main-b"], delta=0.11)
 
 if __name__ == "__main__":
     unittest.main()

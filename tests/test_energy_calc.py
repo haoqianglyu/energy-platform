@@ -64,6 +64,14 @@ class SlotsTest(unittest.TestCase):
         self.assertEqual([a.date() for a, _ in d], [date(2026, 11, 30), date(2026, 12, 1)])
         self.assertEqual(len(E.hour_set(*d[1])), 24)
 
+    def test_half_hour_timezone_hour_belongs_to_one_day(self):
+        """+05:30 的站：自然日边界向前取整到整点，边界那一小时只归一天（评审建议 2）。"""
+        kol = ZoneInfo("Asia/Kolkata")
+        days = E.day_buckets(datetime(2026, 12, 1, tzinfo=kol), datetime(2026, 12, 3, tzinfo=kol), kol)
+        a, b = (E.hour_set(x, y) for x, y in days)
+        self.assertEqual(a & b, set())
+        self.assertEqual((len(a), len(b)), (24, 24))
+
 
 class ResolveTest(unittest.TestCase):
     now = bj(2026, 12, 9, 15, 20)
@@ -74,7 +82,8 @@ class ResolveTest(unittest.TestCase):
     def test_presets(self):
         self.assertEqual(self.r("today"), (bj(2026, 12, 9), self.now, bj(2026, 12, 8), bj(2026, 12, 8, 15, 20)))
         self.assertEqual(self.r("yesterday"), (bj(2026, 12, 8), bj(2026, 12, 9), bj(2026, 12, 7), bj(2026, 12, 8)))
-        self.assertEqual(self.r("7d"), (bj(2026, 12, 3), self.now, bj(2026, 11, 26), bj(2026, 12, 3)))
+        # 7d：本期 12-03 0 点到现在（6 天 15:20），上期等长：11-26 0 点到 12-02 15:20
+        self.assertEqual(self.r("7d"), (bj(2026, 12, 3), self.now, bj(2026, 11, 26), bj(2026, 12, 2, 15, 20)))
         t0, t1, p0, p1 = self.r("this_month")
         self.assertEqual((t0, p0, p1), (bj(2026, 12, 1), bj(2026, 11, 1), bj(2026, 11, 9, 15, 20)))
         self.assertEqual(self.r("last_month"), (bj(2026, 11, 1), bj(2026, 12, 1), bj(2026, 10, 1), bj(2026, 11, 1)))
@@ -92,6 +101,17 @@ class ResolveTest(unittest.TestCase):
         t0, t1, p0, p1 = self.r(None, date(2026, 11, 28), date(2026, 12, 2))
         self.assertEqual((t0, t1, p0, p1), (bj(2026, 11, 28), bj(2026, 12, 3), bj(2026, 11, 23), bj(2026, 11, 28)))
         self.assertEqual(self.r(None, date(2026, 12, 8), date(2026, 12, 31))[1], self.now)   # 截到现在
+
+    def test_prev_same_length(self):
+        """环比上期和本期等长（评审必须修 4）：7d、自定义到今天，上期都只取到对应时刻；历史整段的自定义范围上期是整段。"""
+        for args in (("7d",), ("today",), (None, date(2026, 12, 5), date(2026, 12, 9)), (None, date(2026, 12, 1), date(2026, 12, 20)),
+                     (None, date(2026, 11, 1), date(2026, 11, 3)), ("yesterday",)):
+            with self.subTest(args=args):
+                t0, t1, p0, p1 = self.r(*args)
+                self.assertEqual(p1 - p0, t1 - t0)
+                self.assertLessEqual(p1, t0)
+        t0, t1, p0, p1 = self.r(None, date(2026, 12, 5), date(2026, 12, 9))
+        self.assertEqual((p0, p1), (bj(2026, 11, 30), bj(2026, 12, 4, 15, 20)))
 
     def test_invalid(self):
         for a in (("today", date(2026, 12, 1), None), (None, date(2026, 12, 1), None), (None, date(2026, 12, 5), date(2026, 12, 1)),

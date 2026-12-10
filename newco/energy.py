@@ -33,6 +33,7 @@ E_KEY, P_KEY = "energy_imp_kwh", "p_total"
 OVER_TOTAL_MSG = "分表之和超过总表，请检查"
 NO_TOTAL_MSG = "未配置总表"
 UNCLASSIFIED, UNCATEGORIZED = "_unclassified", "_uncategorized"
+NONE = "none"                      # 没有细分 / 没有区域：items 的 key 和下钻参数 subitem 同一个写法
 NAMES = {UNCLASSIFIED: "未分项", UNCATEGORIZED: "未归类"}
 
 
@@ -156,6 +157,7 @@ class Calc:
     present: set[datetime] = field(default_factory=set)            # 有数据的小时格
     expected: set[datetime] = field(default_factory=set)           # 应有数据的小时格
     jumps: int = 0                                                 # 回退 / 跳变不计的次数（分段数）
+    hours: dict[datetime, float] = field(default_factory=dict)     # 有数据的小时格 → 实际时长（h；当前小时按已过时长，比例格按比例）
     estimated: bool = False                                        # 按功率估算
     uncapped: bool = False                                         # 没有任何功率依据，只认回退
 
@@ -176,8 +178,9 @@ def meter_calc(m: Meter, e_rows: dict, p_rows: dict, sl: list[tuple[datetime, fl
         if not ok:
             continue
         out.present.add(b)
+        dur = (min(b + HOUR, now) - b) / HOUR
+        out.hours[b] = dur * w
         if m.e_pid is None:          # 功率积分（估算）：平均功率 × 这一格的时长
-            dur = (min(b + HOUR, now) - b) / HOUR
             out.kwh[b] = max(float(r[0]), 0.0) * dur * w
             continue
         prev = e_rows.get(b - HOUR)
@@ -240,15 +243,16 @@ class Agg:
     meters: int = 0
     jumps: int = 0
     estimated: bool = False
+    hours: float = 0.0                  # 有数据的实际时长（h），平均功率 = kwh / hours
 
-    def add(self, cl: Calc, buckets=None) -> None:
-        """buckets = None：整个区间；否则只加这些小时格。"""
-        keep = (lambda b: True) if buckets is None else (lambda b: b in buckets)
-        self.kwh += sum(v for b, v in cl.kwh.items() if keep(b))
-        self.present += sum(1 for b in cl.present if keep(b))
-        self.expected += sum(1 for b in cl.expected if keep(b))
+    def add(self, cl: Calc) -> None:
+        """整个区间。"""
+        self.kwh += sum(cl.kwh.values())
+        self.present += len(cl.present)
+        self.expected += len(cl.expected)
+        self.hours += sum(cl.hours.values())
         self.meters += 1
-        self.jumps += cl.jumps if buckets is None else 0
+        self.jumps += cl.jumps
         self.estimated = self.estimated or cl.estimated
 
     @property
@@ -264,11 +268,34 @@ class Agg:
                 "estimated": self.estimated, "jumps": self.jumps}
 
 
-def agg(meters: list[Meter], calcs: dict[int, Calc], buckets=None) -> Agg:
+def agg(meters: list[Meter], calcs: dict[int, Calc]) -> Agg:
     a = Agg()
     for m in meters:
-        a.add(calcs[m.id], buckets)
+        a.add(calcs[m.id])
     return a
+
+
+def agg_buckets(meters: list[Meter], calcs: dict[int, Calc], index: dict[datetime, int], n: int) -> list[Agg]:
+    """按格汇总（trend）：index = 小时格 → 第几格。每块表的每个小时格只看一次，O(表数 × 小时数)，和格数无关。"""
+    out = [Agg() for _ in range(n)]
+    for m in meters:
+        cl = calcs[m.id]
+        for b, v in cl.kwh.items():
+            i = index.get(b)
+            if i is not None:
+                out[i].kwh += v
+        for b in cl.present:
+            i = index.get(b)
+            if i is not None:
+                out[i].present += 1
+        for b in cl.expected:
+            i = index.get(b)
+            if i is not None:
+                out[i].expected += 1
+        for a in out:
+            a.meters += 1
+            a.estimated = a.estimated or cl.estimated
+    return out
 
 
 def unclassified(total: Agg, classified: Agg) -> dict:
@@ -320,9 +347,9 @@ def _prev_month(d: date) -> date:
 
 def resolve(range_: str | None, start: date | None, end: date | None, tz: ZoneInfo, now: datetime):
     """→ (t0, t1, p0, p1)：本期 [t0, t1)（t1 不超过现在）和上一个同长周期 [p0, p1)。end 是含当天的日期。
-    预设：today 今天 0 点到现在，环比昨天 0 点到昨天此刻；yesterday 昨天，环比前天；7d 近 7 天（含今天），环比再往前 7 天；
+    预设：today 今天 0 点到现在，环比昨天 0 点到昨天此刻；yesterday 昨天，环比前天；7d 近 7 天（含今天，到现在），环比往前 7 天的同样长度；
     this_month 本月 1 日到现在，环比上月 1 日起同样长的一段（不超过上月月底）；last_month 上月，环比上上月整月。
-    自定义 start..end：环比往前同样天数。返回 ValueError 由调用方转 400。"""
+    自定义 start..end：环比往前同样天数、同样长度（本期截到现在时上期也截到对应时刻）。返回 ValueError 由调用方转 400。"""
     now = now.astimezone(tz)
     today = now.date()
     if range_ is not None:
@@ -336,7 +363,8 @@ def resolve(range_: str | None, start: date | None, end: date | None, tz: ZoneIn
             return t0, _midnight(today, tz), _midnight(today - timedelta(days=2), tz), t0
         if range_ == "7d":
             t0 = _midnight(today - timedelta(days=6), tz)
-            return t0, now, _midnight(today - timedelta(days=13), tz), t0
+            p0 = t0 - timedelta(days=7)
+            return t0, now, p0, p0 + (now - t0)
         if range_ == "this_month":
             t0 = _midnight(_month_start(today), tz)
             p0 = _midnight(_prev_month(today), tz)
@@ -355,7 +383,9 @@ def resolve(range_: str | None, start: date | None, end: date | None, tz: ZoneIn
     if days > MAX_DAYS:
         raise ValueError(f"跨度不能超过 {MAX_DAYS} 天")
     t0, t1 = _midnight(start, tz), _midnight(end + timedelta(days=1), tz)
-    return t0, min(t1, now), _midnight(start - timedelta(days=days), tz), t0
+    t1 = min(t1, now)
+    p0 = _midnight(start - timedelta(days=days), tz)
+    return t0, t1, p0, p0 + (t1 - t0)   # 上期和本期等长：自定义到今天时，上期也只取到同样的时刻
 
 
 def day_buckets(t0: datetime, t1: datetime, tz) -> list[tuple[datetime, datetime]]:
@@ -368,9 +398,9 @@ def day_buckets(t0: datetime, t1: datetime, tz) -> list[tuple[datetime, datetime
 
 
 def hour_set(a: datetime, b: datetime) -> set[datetime]:
-    """[a, b) 里的小时格（UTC 整点；a 向前取整）。"""
-    out, h = set(), floor_hour(a)
-    while h < b:
+    """[a, b) 里的小时格（UTC 整点；a、b 都向前取整，非整点时区的边界小时只归一天）。"""
+    out, h, end = set(), floor_hour(a), floor_hour(b)
+    while h < end:
         out.add(h)
         h += HOUR
     return out
@@ -380,14 +410,16 @@ def hour_set(a: datetime, b: datetime) -> set[datetime]:
 # 总览「今日电量」（有总表用总表、多块相加；没有总表用全部分表之和）
 # ---------------------------------------------------------------------------
 def today(c, station_id: int, tz: ZoneInfo, now: datetime | None = None) -> dict:
-    """→ {kwh, partial, vs_pct, source, estimated, since}。某块表今天一个小时的数都没有 → kwh = None，partial 给小计
-    （不把其余表的和当成全站，同原来的口径）；较昨日同时段只在昨天那段每块表每小时都有数时给。"""
+    """→ {kwh, partial, vs_pct, source, estimated, since, no_point_meters}。电能、功率测点都没有的电表不参与（选总表 / 分表之前
+    就剔出，个数在 no_point_meters）。某块表今天一个小时的数都没有 → kwh = None，partial 给小计（不把其余表的和当成全站，
+    同原来的口径；0 点刚过、当前小时还没有一条数时也会这样，几分钟后恢复）；较昨日同时段只在昨天那段每块表每小时都有数时给。"""
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     t0 = _midnight(now.date(), tz)
     meters = load_meters(c, station_id)
-    totals, subs = split(meters)
+    nopoint = [m for m in meters if m.e_pid is None and m.p_pid is None]   # 电能、功率测点都没有：不参与，另报个数
+    totals, subs = split([m for m in meters if m not in nopoint])
     use = totals or subs
-    res = {"kwh": None, "partial": None, "vs_pct": None, "since": t0, "estimated": False,
+    res = {"kwh": None, "partial": None, "vs_pct": None, "since": t0, "estimated": False, "no_point_meters": len(nopoint),
            "source": None if not use else "total_meters" if totals else "all_meters"}
     if not use:
         return res

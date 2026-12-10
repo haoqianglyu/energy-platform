@@ -56,7 +56,7 @@ class BreakdownTest(unittest.TestCase):
 
     def test_by_subitem_and_device(self):
         d = self.call("subitem", "hvac")
-        self.assertEqual([(i["key"], i["name"], i["meters"]) for i in d["items"]], [("11", "主机", 2), ("_none", "未细分", 1)])
+        self.assertEqual([(i["key"], i["name"], i["meters"]) for i in d["items"]], [("11", "主机", 2), ("none", "未细分", 1)])
         self.assertAlmostEqual(sum(i["share"] for i in d["items"]), 1.0, places=3)
         d = self.call("device", "hvac", "11")
         self.assertEqual([(i["key"], i["name"], i["device_code"]) for i in d["items"]],
@@ -69,7 +69,7 @@ class BreakdownTest(unittest.TestCase):
     def test_by_area(self):
         d = self.call("area")
         got = {i["key"]: (i["name"], i["meters"], i["parent_id"]) for i in d["items"]}
-        self.assertEqual(got, {"5": ("一车间", 1, None), "6": ("二车间", 1, 5), "_none": ("未划区域", 3, None)})
+        self.assertEqual(got, {"5": ("一车间", 1, None), "6": ("二车间", 1, 5), "none": ("未划区域", 3, None)})
 
     def test_no_total_uncategorized_item(self):
         ms = [m for m in self.ms if not m.is_total]
@@ -101,6 +101,72 @@ class BreakdownTest(unittest.TestCase):
         self.assertEqual(h["buckets"][0], "2026-12-09T00:00:00+08:00")
         self.assertTrue(h["series"][0]["incomplete"][1])                    # m-pump 缺 01 点那小时
         self.assertFalse(h["series"][0]["incomplete"][2])
+
+    def test_avg_kw_uses_actual_duration(self):
+        """平均功率按实际时长：当前小时只过了 30 分钟，40 kW 的表平均功率仍是 40（评审建议 8）。"""
+        now = bj(2026, 12, 9, 2, 30)
+        self.e = {1003: counter(bj(2026, 12, 9) - H, 4, 40)}
+        self.e[1003][E.floor_hour(now)] = (self.e[1003][E.floor_hour(now)][0], self.e[1003][E.floor_hour(now) - H][1] + 20)
+        tz, _, t0, _, p0, p1 = AE._window(self.st, "today", None, None, now=now)
+        ms = [m for m in self.ms if m.code == "m-ch1"]
+        with mock.patch.object(E, "load_meters", return_value=ms), mock.patch.object(E, "fetch_rows", return_value=(self.e, {})):
+            d = AE.breakdown_data(None, self.st, tz, now, t0, now, p0, p1, "device", "hvac", None)
+        self.assertAlmostEqual(d["items"][0]["kwh"], 100.0, places=3)
+        self.assertAlmostEqual(d["items"][0]["avg_kw"], 40.0, places=3)
+
+    def test_trend_day_long_range_is_linear(self):
+        """按日 trend 每块表只遍历一次（评审必须修 2）：80 块表 × 366 天，汇总在 2 秒内（以前按格反复扫整段约 16 秒）。"""
+        import time
+        t0, now = bj(2025, 12, 10), bj(2026, 12, 10, 12)
+        sl = E.slots(t0, now, now)
+        ms = [meter(i, f"m{i:03d}", category=("hvac", "power")[i % 2], category_name="x", cap_kw=100) for i in range(80)]
+        ms.append(meter(999, "main", is_total=True, cap_kw=10000))
+        calcs = {m.id: E.Calc(kwh={b: 1.0 for b, _ in sl}, present={b for b, _ in sl}, expected={b for b, _ in sl}) for m in ms}
+        with mock.patch.object(E, "load_meters", return_value=ms), mock.patch.object(E, "compute", return_value=calcs):
+            started = time.perf_counter()
+            d = AE.trend_data(None, self.st, E.ZoneInfo("Asia/Shanghai"), now, t0, now, "day")
+            took = time.perf_counter() - started
+        self.assertEqual(len(d["buckets"]), 366)
+        self.assertEqual(d["total"]["kwh"][0], 24.0)
+        self.assertEqual(d["series"][0]["kwh"][0], 40 * 24.0)
+        self.assertLess(took, 2.0)
+
+
+class CacheTest(unittest.TestCase):
+    """缓存（评审必须修 3）：只缓存预设范围，条目有上限，过期的写入时清掉。"""
+
+    def setUp(self):
+        AE._cache.clear()
+        self.addCleanup(AE._cache.clear)
+
+    def test_custom_range_not_cached(self):
+        calls = []
+        fn = lambda: calls.append(1) or len(calls)   # noqa: E731
+        self.assertEqual((AE.cached("k", fn, False), AE.cached("k", fn, False)), (1, 2))
+        self.assertEqual(len(AE._cache), 0)
+        self.assertEqual((AE.cached("p", fn, True), AE.cached("p", fn, True)), (3, 3))
+
+    def test_bounded_and_expired_purged(self):
+        with mock.patch.object(AE, "CACHE_MAX", 5):
+            for i in range(12):
+                AE.cached(f"k{i}", lambda: i, True)
+            self.assertEqual(list(AE._cache), [f"k{i}" for i in range(7, 12)])
+        t = AE._time.monotonic()
+        with mock.patch.object(AE._time, "monotonic", return_value=t + AE.CACHE_S + 1):
+            AE.cached("new", lambda: 0, True)
+        self.assertEqual(list(AE._cache), ["new"])
+
+    def test_endpoint_custom_range_bypasses_cache(self):
+        st = {"id": 7, "tz": "Asia/Shanghai", "code": "x"}
+        with mock.patch.object(AE, "_station", return_value=st), mock.patch.object(AE, "_limited", return_value={"ok": 1}) as lim:
+            AE.energy_breakdown("x", None, range=None, start=E.date(2026, 1, 1), end=E.date(2026, 1, 2), by="category",
+                                category=None, subitem=None)
+            AE.energy_trend("x", None, range=None, start=E.date(2026, 1, 1), end=E.date(2026, 1, 2), interval="day")
+            self.assertEqual(len(AE._cache), 0)
+            AE.energy_breakdown("x", None, range="7d", start=None, end=None, by="category", category=None, subitem=None)
+            AE.energy_breakdown("x", None, range="7d", start=None, end=None, by="category", category=None, subitem=None)
+        self.assertEqual(lim.call_count, 3)
+        self.assertEqual(len(AE._cache), 1)
 
 
 if __name__ == "__main__":

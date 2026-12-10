@@ -699,7 +699,7 @@ def _slow_part(station_id: int) -> dict:
     # 今日电量（缺表时不把其余表的和当全站，给小计；较昨日同时段只在昨天那段数据完整时给）
     et = _today_energy(station_id, tz)
     return {"meta": meta, "stats": stats, "today": today, "e_today": et["kwh"], "e_partial": et["partial"], "vs": et["vs_pct"],
-            "e_source": et["source"], "e_estimated": et["estimated"], "trend": trend,
+            "e_source": et["source"], "e_estimated": et["estimated"], "e_no_point": et["no_point_meters"], "trend": trend,
             "sp": {"value": round(60 * kwh / vol, 2) if vol > 0 else None, "estimate": True, "window_min": 60,
                    "outlet_mpa": None if outlet is None else round(outlet, 3), "coverage_pct": round(cover)},
             "load_rate": round(sum(lrs) / len(lrs), 1) if lrs else None}
@@ -819,6 +819,7 @@ def overview(st: StationDep):
             # 今日电量的口径（P1-15）：total_meters = 总表之和（多块相加）；all_meters = 没有总表，全部分表之和；null = 没有电表
             "energy_today_source": slow.get("e_source"),
             "energy_today_estimated": slow.get("e_estimated", False),   # 有只带功率的表，按功率积分估算
+            "energy_today_no_point_meters": slow.get("e_no_point", 0),    # 电能、功率测点都没有的电表块数（不参与今日电量）
             "energy_vs_yesterday_pct": None if slow["vs"] is None else round(slow["vs"], 1),
             "sp": sp,   # 诊断任务算好的近 1 h 比功率（估算）；诊断结果还没出来时用实时算的
             "load_rate_pct": h1["load_rate_pct"] if h1 else slow["load_rate"],

@@ -6,10 +6,13 @@ GET /api/stations/{station}/energy/trend       按日或按小时，每个大类
 开关：和用电配置同一个 ENERGY_CONFIG（关时 404，看板菜单也不出）；总览「今日电量」的口径不受开关影响。
 权限：同历史曲线——{station} = 站码或 id，按管辖范围校验（越权 403）；属于能源管理模块（PRODUCT_ENFORCE=1 且项目没开通 → 403
 product_not_enabled）；年费许可同历史曲线等其他看板接口，不拦（许可停服只停 AI 和报告，newco/license.py）。
-结果按 (站, 参数) 缓存 60 秒（规划：先现算加缓存，一个项目超过 100 块表再考虑每日预算表）。
+预设范围的结果按 (站, 参数) 缓存 60 秒（最多 256 条，过期清理）；自定义范围不缓存（规划：先现算加缓存，一个项目超过 100 块表再考虑每日预算表）。
 """
 from __future__ import annotations
 
+import threading
+import time as _time
+from collections import OrderedDict
 from datetime import date, datetime, timezone
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
@@ -26,9 +29,10 @@ from .errors import ApiError
 router = APIRouter()
 PAGE = "energy_analysis"
 CACHE_S = 60
+CACHE_MAX = 256
 STATEMENT_MS = 15_000
 HOUR_TREND_MAX_DAYS = 31
-RATE = "无单独限流（走全局会话鉴权）；同一项目同样的参数 60 秒内返回缓存结果。"
+RATE = "无单独限流（走全局会话鉴权）；预设范围（range）同一项目同样的参数 60 秒内返回缓存结果，自定义 start / end 每次现算。"
 
 
 def _F(desc: str, **kw):
@@ -67,8 +71,8 @@ class Unclassified(BaseModel):
 
 
 class Item(BaseModel):
-    key: str = _F("切分键：大类编码 / 细分 id / 电表位号 / 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）、"
-                  "_none = 没有细分 / 没有区域")
+    key: str = _F("切分键：大类编码 / 细分 id / 电表位号 / 区域 id；_uncategorized = 未归类分表（只在没有总表时按大类出现）；"
+                  "none = 没有细分 / 没有区域（按细分时可原样作为 subitem=none 下钻）")
     name: str = _F("显示名；按设备时有计量对象显示设备名，没有显示电表名")
     kwh: float = _F("电量 kWh")
     share: float | None = _F("占比（0–1）：按大类 / 区域时分母 = 总用电和分项合计中较大的一个；按细分 / 设备时分母 = 本层各项之和")
@@ -79,7 +83,7 @@ class Item(BaseModel):
     jumps: int = _F("读数回退 / 跳变不计的次数")
     meter_code: str | None = _F("按设备时：电表位号（点进去看这块表的历史曲线）；其他切分为 null")
     device_code: str | None = _F("按设备时：计量对象的设备位号；没有计量对象为 null")
-    avg_kw: float | None = _F("按设备时：平均功率 kW = 电量 / 有数据的小时数")
+    avg_kw: float | None = _F("按设备时：平均功率 kW = 电量 / 有数据的实际时长（当前小时按已过时长）")
     parent_id: int | None = _F("按区域时：上级区域 id（前端可按它汇总到上级）")
 
 
@@ -174,6 +178,33 @@ def _limited(fn):
         return fn(c)
 
 
+_cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
+_cache_lock = threading.Lock()
+
+
+def cached(key: str, fn, cacheable: bool):
+    """只缓存预设范围（键里没有用户随意填的日期；category / subitem 在函数里先校验过，不存在的报错不进缓存）：
+    最多 CACHE_MAX 条、CACHE_S 秒过期，写入时清掉过期的，超出按最久未用淘汰。自定义范围每次现算。鉴权在调用之前做完。"""
+    if not cacheable:
+        return fn()
+    now = _time.monotonic()
+    with _cache_lock:
+        hit = _cache.get(key)
+        if hit and now - hit[0] < CACHE_S:
+            _cache.move_to_end(key)
+            return hit[1]
+    val = fn()
+    with _cache_lock:
+        now = _time.monotonic()
+        for k in [k for k, (t, _) in _cache.items() if now - t >= CACHE_S]:
+            del _cache[k]
+        _cache[key] = (now, val)
+        _cache.move_to_end(key)
+        while len(_cache) > CACHE_MAX:
+            _cache.popitem(last=False)
+    return val
+
+
 def _iso(t: datetime, tz) -> str:
     return t.astimezone(tz).isoformat(timespec="seconds")
 
@@ -209,25 +240,25 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
     elif by == "area":   # 全部分表（归类与否都算），分母不小于它们的和
         denom = max(total.kwh, E.agg(subs, calcs).kwh)
         for aid, ms in _group(subs, lambda m: m.area_id).items():
-            items.append(_item("_none" if aid is None else aid, ms[0].area_name or "未划区域", E.agg(ms, calcs), denom,
+            items.append(_item(E.NONE if aid is None else aid, ms[0].area_name or "未划区域", E.agg(ms, calcs), denom,
                                parent_id=ms[0].area_parent_id))
     else:
         scope = [m for m in subs if m.category == category]
         if subitem is not None:
-            scope = [m for m in scope if (m.subitem_id is None if subitem == "none" else str(m.subitem_id) == subitem)]
+            scope = [m for m in scope if (m.subitem_id is None if subitem == E.NONE else str(m.subitem_id) == subitem)]
         if by == "subitem":
             groups = _group(scope, lambda m: m.subitem_id)
             aggs = {k: E.agg(ms, calcs) for k, ms in groups.items()}
             denom = sum(a.kwh for a in aggs.values())
             for k, ms in groups.items():
-                items.append(_item("_none" if k is None else k, ms[0].subitem_name or "未细分", aggs[k], denom))
+                items.append(_item(E.NONE if k is None else k, ms[0].subitem_name or "未细分", aggs[k], denom))
         else:   # device
             aggs = {m.id: E.agg([m], calcs) for m in scope}
             denom = sum(a.kwh for a in aggs.values())
             for m in scope:
                 a = aggs[m.id]
                 items.append(_item(m.code, m.label, a, denom, meter_code=m.code, device_code=m.measures_code,
-                                   avg_kw=round(a.kwh / a.present, 3) if a.present else None))
+                                   avg_kw=round(a.kwh / a.hours, 3) if a.hours > 0 else None))
     items.sort(key=lambda x: (-x["kwh"], x["key"]))
     use = totals or subs
     prev = E.agg(use, E.compute(c, use, p0, p1, now))
@@ -247,7 +278,7 @@ def _check_drill(c, st: dict, by: str, category: str | None, subitem: str | None
         raise ApiError(400, "by=subitem 不带 subitem", "bad_request")
     if c.execute("SELECT 1 FROM energy_category WHERE code = %s", (category,)).fetchone() is None:
         raise ApiError(404, f"大类 {category} 不存在", "not_found")
-    if subitem is not None and subitem != "none":
+    if subitem is not None and subitem != E.NONE:
         if not subitem.isdigit() or c.execute(
                 "SELECT 1 FROM energy_subitem WHERE id = %s AND category_code = %s AND (station_id IS NULL OR station_id = %s)",
                 (int(subitem), category, st["id"])).fetchone() is None:
@@ -282,8 +313,7 @@ def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")
             _check_drill(c, st, by, category, subitem)
             return breakdown_data(c, st, tz, now, t0, t1, p0, p1, by, category, subitem)
         return _limited(q)
-    key = f"energy-bd:{st['id']}:{range}:{start}:{end}:{by}:{category}:{subitem}"
-    return A._cached(key, CACHE_S, run)
+    return cached(f"energy-bd:{st['id']}:{range}:{by}:{category}:{subitem}", run, range is not None)
 
 
 def trend_data(c, st: dict, tz, now, t0, t1, interval: str) -> dict:
@@ -295,15 +325,16 @@ def trend_data(c, st: dict, tz, now, t0, t1, interval: str) -> dict:
         spans = E.day_buckets(t0, t1, tz)
     else:
         spans = [(b, b + E.HOUR) for b, _ in E.slots(t0, t1, now)]
-    sets = [E.hour_set(a, b) for a, b in spans]
+    index = {h: i for i, (a, b) in enumerate(spans) for h in E.hour_set(a, b)}   # 小时格 → 第几格
+    n = len(spans)
     cats = sorted({(m.category_sort, m.category, m.category_name) for m in subs if m.category})
 
     def line(key, name, ms):
-        aggs = [E.agg(ms, calcs, s) for s in sets]
+        aggs = E.agg_buckets(ms, calcs, index, n)
         return {"key": key, "name": name, "kwh": [round(a.kwh, 3) for a in aggs], "incomplete": [a.incomplete for a in aggs],
                 "over_total": [False] * len(aggs)}, aggs
     series = []
-    cls_aggs = [E.Agg() for _ in sets]
+    cls_aggs = [E.Agg() for _ in range(n)]
     for _, code, cname in cats:
         ln, aggs = line(code, cname or code, [m for m in subs if m.category == code])
         series.append(ln)
@@ -338,5 +369,5 @@ def energy_trend(station: Annotated[str, Path(description="站码或站 id")], r
     tz, now, t0, t1, _, _ = _window(st, range, start, end)
     if interval == "hour" and (t1 - t0).total_seconds() > HOUR_TREND_MAX_DAYS * 86400:
         raise ApiError(400, f"按小时最多 {HOUR_TREND_MAX_DAYS} 天", "invalid_time_range")
-    key = f"energy-tr:{st['id']}:{range}:{start}:{end}:{interval}"
-    return A._cached(key, CACHE_S, lambda: _limited(lambda c: trend_data(c, st, tz, now, t0, t1, interval)))
+    return cached(f"energy-tr:{st['id']}:{range}:{interval}", lambda: _limited(lambda c: trend_data(c, st, tz, now, t0, t1, interval)),
+                  range is not None)

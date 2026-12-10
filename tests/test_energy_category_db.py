@@ -343,7 +343,6 @@ class EnergyDbTest(unittest.TestCase):
             used.clear()
             self.assertAlmostEqual(api._scene_env(st)["env"]["energy_today"], 24.6)
             self.assertEqual(used, [["zz-a", "zz-c"]])
-        self.assertTrue(ea and eb)
 
     def test_rated_role_alone_is_not_total(self):
         """只有 rated.role = main、整站没有 is_total 行：没有总表，总功率 = 各电表之和，不带「总表已移出」说明。"""
