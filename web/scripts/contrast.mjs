@@ -9,7 +9,7 @@ const CSS = read('../src/styles/tailwind.css') + read('../src/admin/admin.css')
 function block(sel) {
   const out = {}
   const re = new RegExp(sel.replace(/[[\]"().]/g, '\\$&') + '\\s*\\{([^}]*)\\}', 'g')
-  for (const m of CSS.matchAll(re)) for (const d of m[1].matchAll(/--ui-([\w-]+)\s*:\s*([^;]+);/g)) out[d[1]] = d[2].trim()
+  for (const m of CSS.matchAll(re)) for (const d of m[1].matchAll(/--(ui-|tw-)([\w-]+)\s*:\s*([^;]+);/g)) out[(d[1] === 'tw-' ? 'tw-' : '') + d[2]] = d[3].trim()   // 孪生图画布变量记成 tw-xxx
   return out
 }
 const root = block(':root')
@@ -44,6 +44,11 @@ export function ratio(t, fg, bg, base = 'card') {
 
 // [前景, 背景, 最低值, 只查哪些主题（省略 = 三套都查）]。半透明背景默认叠在 card 上
 export const PAIRS = [
+  // 孪生图画布（组态孪生图-界面设计 3.2）：图元里的字对图元底、画布上的字对画布底；告警字红；符号线对图标底、选中框 / 管道边对画布 ≥ 3
+  ...['tw-ink', 'tw-ink2', 'tw-muted', 'tw-crit-ink', 'warning-ink'].flatMap((f) => [[f, 'tw-tile', 4.5], [f, 'tw-bg', 4.5], [f, 'tw-chip', 4.5]]),
+  ['tw-sym', 'tw-well', 3], ['tw-sym', 'tw-tile', 3], ['tw-sel', 'tw-bg', 3],
+  // 管道：浅色 / 暖色靠深一档的外沿、深色靠内芯从画布上分出来
+  ['tw-air-edge', 'tw-bg', 3, ['light', 'warm']], ['tw-air', 'tw-bg', 3, ['dark']],
   ['foreground', 'background', 4.5], ['foreground', 'card', 4.5], ['popover-foreground', 'popover', 4.5],
   ['muted-foreground', 'background', 4.5], ['muted-foreground', 'card', 4.5], ['muted-foreground', 'muted', 4.5], ['muted-foreground', 'accent', 4.5],
   ['muted-foreground', 'sidebar', 4.5], ['muted-foreground', 'popover', 4.5],

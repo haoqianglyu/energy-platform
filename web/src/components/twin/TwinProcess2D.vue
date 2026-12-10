@@ -8,10 +8,12 @@
 // - 处理段上方：「处理段压降 xx MPa（两端实测相减）」，超过阈值提示滤芯可能堵塞
 // - 手机纵向：机组标题只留位号、功率另起一行；连续的无测点处理设备压成一行小图标
 // orient: 'auto'（容器宽 < 640 用纵向；非桌面（minScale=0）< 900 也用纵向：768 平板横排会缩成缩略图，Fable 关口 A ③）| 'h' | 'v'
+// PR-5b：图元 / 管道按《组态孪生图-界面设计》第 3 节精修，画布底色跟主题（.tw-canvas）。
+// 有坐标（views.2d）的图走 TwinSchematic2D；但没有母管 / 环路的简单图在手机上忽略手工坐标、照样竖排（计划 Q5）
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
 import TwinNode from './nodes/TwinNode.vue'
-import { layout2D, linkFlows, view, primaryValue, isCard, only3d } from '../../twin/state.js'
+import { layout2D, linkFlows, devView, primaryValue, isCard, only3d, medium } from '../../twin/state.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
@@ -33,7 +35,10 @@ onBeforeUnmount(() => ro?.disconnect())
 
 const o = computed(() => (props.orient === 'auto' ? (width.value < 640 || (!props.minScale && width.value < 900) ? 'v' : 'h') : props.orient))
 const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
-const g = computed(() => (lay2.value ? layout2D(lay2.value, o.value) : null))
+// 简单图：没有母管（bars）、没有环路、管道都是压缩空气（或没写介质）
+const simple = computed(() => { const v = props.layout?.view2d; return !!v && !Object.keys(v.bars || {}).length && !(v.loops || []).length && (props.layout.topology?.pipes || []).every((p) => medium(p.medium) === 'air') })
+const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && o.value === 'v'))
+const g = computed(() => (lay2.value && !coord.value ? layout2D(lay2.value, o.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
 const svgStyle = computed(() => {
@@ -48,7 +53,7 @@ const D = computed(() => props.live?.devices || {})
 const devs = computed(() => (lay2.value?.devices || []).map((dev) => {
   const n = g.value.nodes.get(dev.id)
   const d = D.value[dev.id]
-  return { dev, n, d, v: view(d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
+  return { dev, n, d, v: devView(dev, d), pv: primaryValue(dev, d), alarm: d?.alarm, card: isCard(dev) }
 }).filter((x) => x.n))
 const sel = (id) => emit('select', id)
 
@@ -74,27 +79,28 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 </script>
 
 <template>
-  <TwinSchematic2D v-if="layout?.view2d?.nodes" :layout="layout" :live="live" :selected="selected" @select="sel" />
-  <div v-else ref="root" class="tw2d-wrap" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
-    <svg v-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
+  <div ref="root" class="tw2d-wrap tw-canvas" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
+    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" @select="sel" />
+    <svg v-else-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
          role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
-        <marker id="tw-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path class="tw-arrow" d="M0,0 L8,4 L0,8 Z" />
+        <marker id="tw-arr" class="tsc-air" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+          <path class="tsc-arrow" d="M0,0 L8,4 L0,8 Z" />
         </marker>
       </defs>
 
       <!-- 手机：无测点处理设备合并行的底框 + 说明 -->
       <g v-for="(r, i) in g.rows" :key="'row' + i" class="tw-row">
-        <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="4" />
+        <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
         <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">处理段 · 无测点</text>
         <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 29">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
       </g>
 
-      <!-- 管道：底色 + 有气流时叠一层固定速度的虚线动画（只表示通 / 断和方向；气量青） -->
+      <!-- 管道（界面设计 3.5）：外沿 + 内芯的压缩空气色；有气流时管内白色短划线流动（只表示通 / 断和方向，速度固定）；没气流是灰管 -->
       <g v-for="l in g.links" :key="l.a + '>' + l.b">
-        <path class="tw-pipe" :class="{ 'tw-pipe-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" marker-end="url(#tw-arr)" />
-        <path v-if="flows.get(l.a + '>' + l.b)" class="tw-flow" :d="l.d" />
+        <path class="tsc-case tsc-air" :class="{ 'tsc-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" />
+        <path class="tsc-pipe tsc-air" :class="{ 'tsc-off': !flows.get(l.a + '>' + l.b) }" :d="l.d" marker-end="url(#tw-arr)" />
+        <path v-if="flows.get(l.a + '>' + l.b)" class="tsc-flow" :d="l.d" />
       </g>
 
       <!-- 处理段压降（横向：处理段上方的括线） -->
@@ -104,7 +110,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
         <text v-if="drop.warnText" class="tw-drop-t tw-drop-warn" :x="drop.cx" :y="drop.y - 24" text-anchor="middle">⚠ {{ drop.warnText }}</text>
       </g>
 
-      <TwinNode v-for="x in devs" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" :gw="g.w" @select="sel" />
+      <TwinNode v-for="x in devs" :key="x.dev.id" :x="x" :o="o" :selected="selected === x.dev.id" @select="sel" />
     </svg>
   </div>
 </template>
@@ -115,14 +121,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-fit{height:100%}
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
-.tw2d .tw-pipe-off{opacity:.55}
-.tw2d .tw-arrow{fill:var(--tw-pipe)}
-.tw2d .tw-flow{fill:none;stroke:var(--q-flow);stroke-width:2;stroke-dasharray:2 14;stroke-linecap:round;animation:tw-flow 1.4s linear infinite}
-@keyframes tw-flow{to{stroke-dashoffset:-16}}
-.tw2d .tw-row-bg{fill:none;stroke:var(--ui-border);stroke-dasharray:4 3}
-.tw2d .tw-drop path{fill:none;stroke:var(--ink-2);stroke-width:1}
-.tw2d .tw-drop-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
+.tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}
+.tw2d .tw-drop-t{font-size:11px;fill:var(--tw-ink2)}
 .tw2d .tw-drop-warn path{stroke:var(--st-warn)}
-.tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--ink-1);font-weight:600}
-@media (prefers-reduced-motion:reduce){.tw2d .tw-flow{animation:none}}
+.tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--tw-ink);font-weight:600}
 </style>

@@ -1,71 +1,71 @@
-/* 2D 图元样式（nodes/*.vue）：自动排布图（.tw2d 的 svg）和坐标式图（TwinSchematic2D 里包一层 <g class="tw2d">）共用 */
-[data-theme="dark"]{--tw-pipe:#56616c;--tw-eq:#8a939b;--tw-sheet:var(--panel)}
-:is([data-theme="light"],[data-theme="warm"]){--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sheet:var(--panel)}
-.tw2d text{font-family:var(--font-mono)}
-.tw2d .tw-pipe{fill:none;stroke:var(--tw-pipe);stroke-width:2}
-.tw2d .tw-pipe-hdr{stroke-width:4}
-.tw2d .tw-pipe-thin{fill:none;stroke:var(--tw-pipe);stroke-width:1}
-.tw2d .tw-fillpipe{fill:var(--tw-pipe)}
-.tw2d .tw-eq{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.5}
-.tw2d .tw-eqc-good{stroke:var(--st-good)}
-.tw2d .tw-eqc-warn{stroke:var(--st-warn)}
-.tw2d .tw-eqc-crit{stroke:var(--st-crit)}
-.tw2d .tw-eqc-off,.tw2d .tw-eqc-unknown{stroke:var(--st-off)}
-.tw2d .tw-eqc-unknown{stroke-dasharray:4 3}
-.tw2d .tw-eq-l{fill:none;stroke:var(--tw-eq);stroke-width:1.2}
-.tw2d .tw-tag{font-size:12px;fill:var(--ink-2)}
-.tw2d .tw-tag-s{font-size:12px;fill:var(--muted)}
-.tw2d .tw-lbl{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
-.tw2d .tw-val{font-size:16px;fill:var(--ink-1);font-weight:500}
-.tw2d .tw-val-s{font-size:12px;fill:var(--ink-1)}
-.tw2d .tw-unit{font-size:12px;fill:var(--muted);font-weight:400}
-.tw2d .tw-st{font-family:var(--font-sans);font-size:12px;font-weight:500}
-.tw2d .tw-nopt{font-family:var(--font-sans);font-size:12px;fill:var(--muted);font-style:italic}
-.tw2d .tw-bub{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.2}
-.tw2d .tw-bub-t{font-size:12px;fill:var(--ink-2);text-anchor:middle}
-.tw2d .tw-ctl{stroke:var(--tw-eq);stroke-dasharray:4 3}
-.tw2d .tw-card{fill:var(--ui-card);stroke:var(--ui-border);stroke-width:1}
-.tw2d .tw-card.tw-eqc-crit{stroke:var(--st-crit)}
-.tw2d .tw-card.tw-eqc-good{stroke:var(--st-good)}
-.tw2d .tw-bad{fill:var(--st-crit)}
-.tw2d .tw-ctl-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
-.tw2d .tw-k{fill:none;stroke:var(--axisline);stroke-width:1}
-.tw2d .tw-k-sim{stroke:var(--unload);stroke-dasharray:3 2}
-.tw2d .tw-k-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2);text-anchor:middle}
-/* 状态色（只用于状态：绿 / 黄 / 红 / 灰） */
-.tw-c-good{fill:var(--st-good);stroke:var(--st-good)}
-.tw-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}
-.tw-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
-.tw-c-off,.tw-c-unknown,.tw-c-none{fill:var(--st-off);stroke:var(--st-off)}
-.tw-c-neutral{fill:var(--ink-2);stroke:var(--ink-2)}
-.tw2d text.tw-st{stroke:none}
-.tw-ic .tw-stroke{fill:none}
-.tw-ic.tw-c-off .tw-stroke,.tw-ic.tw-c-unknown .tw-stroke{stroke:var(--st-off)}
-.tw-ic-t{font-family:var(--font-sans);font-size:7px;font-weight:700;stroke:none}
-/* 储气罐压力条：压力蓝；加载–卸载带浅蓝；带外才用状态色 */
-.tw2d .tw-bar-track{fill:var(--track)}
-.tw2d .tw-bar-band{fill:var(--q-pressure-band)}
-.tw2d .tw-bar-zone-low{fill:var(--st-crit);opacity:.22}
-.tw2d .tw-bar-zone-high{fill:var(--st-warn);opacity:.22}
+/* 2D 图样式（组态孪生图-界面设计第 3 节）：自动排布图（svg.tw2d）和坐标式图（svg.tsc，图元包在 <g class="tw2d"> 里）共用。
+   颜色全走 tailwind.css 三套主题里的 --tw-* 画布变量和 --st-* 状态色；状态 = 颜色 + 形状 + 文字（StateIcon.vue） */
+.tw-canvas{border-radius:10px;padding:8px;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px);background-size:20px 20px}
+.tw2d text,.tsc text{font-family:var(--font-sans);font-size:12px;fill:var(--tw-ink)}
+/* 图元：浅底圆角卡片 + 1.5 px 淡影；离线 / 无测点虚线，离线整体变淡 */
+.tw-tile{fill:var(--tw-tile);stroke:var(--tw-line);stroke-width:1.25}
+.tw-tile.dashed{stroke-dasharray:4 3;fill:var(--tw-tile-dim)}
+.tw-tile.al-critical{stroke:var(--st-crit);stroke-width:1.5}.tw-tile.al-warning{stroke:var(--st-warn);stroke-width:1.5}.tw-tile.al-info{stroke:var(--st-info);stroke-width:1.5}
+.tw-lift{fill:var(--tw-lift)}
+.tw-well{fill:var(--tw-well)}
+.tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}
+.tw-sym{fill:none;stroke:var(--tw-sym);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tw-sym.thin{stroke-width:1.3}.tw-sym.dash{stroke-dasharray:2.5 2.5}
+.tw-node.st-offline{opacity:.75}
+.tw-halo{opacity:.1}.tw-sev-critical .tw-halo,.tw-halo.tw-sev-critical{fill:var(--st-crit)}.tw-halo.tw-sev-warning{fill:var(--st-warn)}.tw-halo.tw-sev-info{fill:var(--st-info)}
+.tw-badge.tw-sev-critical{fill:var(--st-crit)}.tw-badge.tw-sev-warning{fill:var(--st-warn)}.tw-badge.tw-sev-info{fill:var(--st-info)}
+.tw-badge-ink{stroke:#fff;stroke-width:1.8;stroke-linecap:round;fill:none}
+/* 文字：名称 12 半粗、位号 10 等宽小框、读数等宽半粗、单位 10 次要色、状态字 11 */
+.tw2d .tw-tag{font-weight:600}
+.tw-chip{fill:var(--tw-chip);stroke:var(--tw-chip-line);stroke-width:1}
+.tw2d .tw-chip-t{font:500 10px var(--font-mono);fill:var(--tw-ink2)}
+.tw2d .tw-val{font:600 13px var(--font-mono);font-variant-numeric:tabular-nums}
+.tw2d .tw-val.big{font-size:17px;letter-spacing:-.02em}
+.tw2d .tw-val.dim{fill:var(--tw-muted)}
+.tw2d .tw-unit,.tw2d .tw-unit tspan{font:400 10px var(--font-sans);fill:var(--tw-muted)}
+.tw2d .tw-st{font-size:11px;fill:var(--tw-ink2)}
+.tw2d .tw-st.st-stop,.tw2d .tw-st.st-offline,.tw2d .tw-st.st-nopoint{fill:var(--tw-muted)}
+.tw2d .tw-st.tw-al{fill:var(--tw-crit-ink);font-weight:600}.tw2d .tw-st.tw-al.tw-sev-warning{fill:var(--ui-warning-ink)}.tw2d .tw-st.tw-al.tw-sev-info{fill:var(--tw-ink2)}
+.tw2d .tw-tick{font:400 8.5px var(--font-mono);fill:var(--tw-muted)}
+.tw2d .tw-inst{font:600 9.5px var(--font-mono);fill:var(--tw-ink2)}.tw2d .tw-inst.sm{font-weight:400;font-size:8.5px}
+.tw2d .tw-lbl{font-size:11px;fill:var(--tw-muted)}
+.tw2d .tw-val-s{font:500 12px var(--font-mono);font-variant-numeric:tabular-nums}
+.tw2d .tw-val-s.tw-bad{fill:var(--tw-crit-ink)}
+.tw2d .tw-kb-t{font-size:10px;fill:var(--tw-ink2)}.tw-kb-r{fill:none;stroke:var(--tw-chip-line)}.tw-kb-r.sim{stroke-dasharray:3 2}
+/* 状态色（只表示状态）：实心 / 描边 / 符号线 */
+.st-run{--s:var(--st-good)}.st-stop,.st-offline,.st-nopoint{--s:var(--st-off)}.st-alarm{--s:var(--st-crit)}.st-warn{--s:var(--st-warn)}.st-meas{--s:var(--tw-ink2)}.st-{--s:var(--tw-line)}
+.tw-accent{fill:var(--s)}.tw-accent.st-meas,.tw-accent.st-{fill:var(--tw-line)}
+.tw-sym.st-run,.tw-sym.st-alarm,.tw-sym.st-warn,.tw-sym.st-stop,.tw-sym.st-offline{stroke:var(--s)}
+.tw-ic .f{fill:var(--s)}.tw-ic .r{fill:none;stroke:var(--s);stroke-width:1.5;stroke-linecap:round}.tw-ic .r.d{stroke-dasharray:2 2}
+.tw-ic.tw-sev-critical{--s:var(--st-crit)}.tw-ic.tw-sev-warning{--s:var(--st-warn)}.tw-ic.tw-sev-info{--s:var(--st-info)}
+/* 储气罐：压力条轨道 + 压力带（加载–卸载）+ 上下限外的淡红 / 淡琥珀 + 当前值指针 */
+.tw-track{fill:var(--tw-well)}
+.tw2d .tw-bar-band{fill:var(--q-pressure);opacity:.28}
+.tw-bandline{stroke:var(--q-pressure);stroke-width:1;fill:none}
+.tw2d .tw-bar-zone-low{fill:var(--st-crit);opacity:.2}.tw2d .tw-bar-zone-high{fill:var(--st-warn);opacity:.22}
 .tw2d .tw-fill-q{fill:var(--q-pressure)}.tw2d .tw-fill-warn{fill:var(--st-warn)}.tw2d .tw-fill-crit{fill:var(--st-crit)}
-.tw2d .tw-set{stroke:var(--q-pressure);stroke-width:1.2;stroke-dasharray:4 3}
-.tw2d .tw-set-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2)}
-.tw2d .tw-src-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
-.tw2d .tw-lim-low{stroke:var(--st-crit);stroke-width:1.5}
-.tw2d .tw-lim-high{stroke:var(--st-warn);stroke-width:1.5}
-.tw2d .tw-lim-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
-.tw2d .tw-ptr{fill:var(--ink-1)}
-/* 交互：选中 = 白 / 墨色描边，不占蓝 */
+.tw-lim-low{stroke:var(--st-crit);stroke-width:1.5}.tw-lim-high{stroke:var(--st-warn);stroke-width:1.5}
+.tw-ptr{fill:var(--tw-ink)}
+/* 管道（3.5）：外沿 7 + 内芯 4.5 的介质色；有流量时管内白色短划线流动；未流动 = 灰管（冷站留三成介质色） */
+.tsc-air{--m:var(--tw-air);--me:var(--tw-air-edge)}
+.tsc-water{--m:#6f8fb3}.tsc-chw_s{--m:#2f86e8}.tsc-chw_r{--m:#7db6ee}.tsc-cw_s{--m:#e0802a}.tsc-cw_r{--m:#e9b07a}
+.tsc-case{fill:none;stroke:var(--me,color-mix(in srgb,var(--m) 68%,#000));stroke-width:7;stroke-linejoin:round}
+.tsc-pipe{fill:none;stroke:var(--m);stroke-width:4.5;stroke-linejoin:round}
+.tsc-case.tsc-off{stroke:var(--tw-idle-edge)}
+.tsc-pipe.tsc-off{stroke:color-mix(in srgb,var(--m) 30%,var(--tw-idle))}.tsc-pipe.tsc-off.tsc-air{stroke:var(--tw-idle)}
+.tsc-case.tsc-bp{stroke-width:5;stroke-dasharray:7 4}.tsc-pipe.tsc-bp{stroke-width:2.5;stroke-dasharray:7 4}
+.tsc-flow{fill:none;stroke:var(--tw-flow);stroke-opacity:.9;stroke-width:1.5;stroke-dasharray:4 10;stroke-linecap:round;animation:tw-flow 1s linear infinite}
+.tsc-arrow{fill:var(--me,color-mix(in srgb,var(--m) 68%,#000))}
+.tw-hdr{fill:var(--m);stroke:var(--me);stroke-width:1.25}
+@keyframes tw-flow{to{stroke-dashoffset:-14}}
+/* 交互：悬停淡底；选中 / 键盘焦点 = 选中框（深色白、浅色深蓝） */
 .tw2d .tw-node{cursor:pointer;outline:none}
-.tw2d .tw-hit{fill:transparent;stroke:none}
-.tw2d .tw-node:hover .tw-hit{fill:var(--track);opacity:.5}
-.tw2d .tw-glow{fill:none;stroke-width:3;stroke-opacity:.25;pointer-events:none}
-.tw2d .tw-node:focus-visible .tw-hit,.tw2d .tw-sel .tw-hit{stroke:var(--sel);stroke-width:1.5;fill:none}
-.tw2d .tw-halo rect{fill:none;stroke-width:1.5}
-.tw2d .tw-halo>rect{animation:tw-pulse 1.6s ease-in-out infinite}
-.tw2d .tw-halo-t{font-family:var(--font-sans);font-size:12px;font-weight:600;fill:var(--ink-1)}
-.tw2d .tw-sev-critical>rect{stroke:var(--st-crit)}.tw2d .tw-sev-critical .tw-halo-ic{fill:var(--st-crit)}
-.tw2d .tw-sev-warning>rect{stroke:var(--st-warn)}.tw2d .tw-sev-warning .tw-halo-ic{fill:var(--st-warn)}
-.tw2d .tw-sev-info>rect{stroke:var(--st-info);stroke-dasharray:5 3}.tw2d .tw-sev-info .tw-halo-ring{fill:none;stroke:var(--st-info);stroke-width:2}
-@keyframes tw-pulse{50%{opacity:.4}}
-@media (prefers-reduced-motion:reduce){.tw2d .tw-halo>rect{animation:none}}
+.tw-hit{fill:transparent;stroke:none}
+.tw-ring{fill:none;stroke:none;pointer-events:none}
+.tw2d .tw-node:focus-visible>.tw-ring,.tw2d .tw-sel>.tw-ring{stroke:var(--tw-sel);stroke-width:1.5}
+.tw2d .tw-node:hover>.tw-hit{fill:var(--tw-sel);fill-opacity:.04}
+.tw2d .tw-node:focus-visible>.tw-hit,.tw2d .tw-sel>.tw-hit{fill:var(--tw-sel);fill-opacity:.06;stroke:var(--tw-sel);stroke-width:1.5}
+.tw-row-bg{fill:none;stroke:var(--tw-line);stroke-dasharray:4 3}
+@keyframes tw-pulse{50%{opacity:.2}}
+.tw-halo{animation:tw-pulse 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.tsc-flow,.tw-halo{animation:none}}

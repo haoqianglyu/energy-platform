@@ -1,5 +1,7 @@
 <script setup>
-// 过滤器（手机合并行里是小图标）
+// 过滤器（界面设计 3.3）：管道从滤头穿过，滤杯挂在下面，杯里虚线表示滤芯；手机（纵向）是竖的小方块。手机合并行里是小图标
+import Tile from './Tile.vue'
+import Lbl from './Lbl.vue'
 import { nodeProps } from './common.js'
 
 defineProps(nodeProps)
@@ -7,17 +9,16 @@ defineProps(nodeProps)
 
 <template>
   <template v-if="x.n.mini">
-    <path class="tw-eq" d="M-13,0 L0,-13 L13,0 L0,13 Z" /><path class="tw-eq-l" d="M0,-11 V11" stroke-dasharray="3 3" />
-    <text class="tw-tag-s" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
+    <Tile :x="x" :w="22" :h="28" :rx="6"><path d="M-6,-6h12M-6,0h12M-6,6h12" class="tw-sym thin dash" /></Tile>
+    <text class="tw-chip-t" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
+  </template>
+  <template v-else-if="o === 'h'">
+    <Tile :x="x" :w="30" :h="42" :rx="9" :cy="31" :badge="false"><path d="M-9,-11h18M-9,-4h18M-9,3h18M-9,10h18" class="tw-sym thin dash" /></Tile>
+    <Tile :x="x" :w="44" :h="20" :rx="5"><path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin" /></Tile>
+    <Lbl :x="x" :at="[0, 71]" :w="x.n.w" />
   </template>
   <template v-else>
-    <path class="tw-eq" d="M-20,0 L0,-20 L20,0 L0,20 Z" />
-    <path class="tw-eq-l" d="M0,-17 V17" stroke-dasharray="3 3" />
-    <template v-if="o === 'h'">
-      <text class="tw-tag" y="36" text-anchor="middle">{{ x.dev.tag }}</text>
-      <text class="tw-lbl" y="51" text-anchor="middle">{{ x.dev.name }}</text>
-      <text class="tw-nopt" y="66" text-anchor="middle">无测点</text>
-    </template>
-    <template v-else><text class="tw-lbl" x="30" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="30" y="13">无测点</text></template>
+    <Tile :x="x" :w="40" :h="56" :rx="9"><path d="M-12,-12h24M-12,-4h24M-12,4h24M-12,12h24" class="tw-sym thin dash" /></Tile>
+    <Lbl :x="x" :at="[34, -4]" a="start" :w="x.n.w / 2 - 40" />
   </template>
 </template>

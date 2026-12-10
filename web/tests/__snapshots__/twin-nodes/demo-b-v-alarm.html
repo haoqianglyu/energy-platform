@@ -1,286 +1,438 @@
-<svg class="tw2d tw2d-v" style="max-width: 480px; margin-inline: auto;" viewBox="0 0 328 1302" preserveAspectRatio="xMidYMid meet" role="group" aria-label=" 工艺流程图">
+<svg class="tw2d tw2d-v" style="max-width: 480px; margin-inline: auto;" viewBox="0 0 328 1380" preserveAspectRatio="xMidYMid meet" role="group" aria-label=" 工艺流程图">
 <defs>
-<marker id="tw-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-<path class="tw-arrow" d="M0,0 L8,4 L0,8 Z">
+<marker id="tw-arr" class="tsc-air" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+<path class="tsc-arrow" d="M0,0 L8,4 L0,8 Z">
 </path>
 </marker>
 </defs>
 <g>
-<path class="tw-pipe" d="M164,150 V238" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air" d="M164,139L164,211">
 </path>
-<path class="tw-flow" d="M164,150 V238">
+<path class="tsc-pipe tsc-air" d="M164,139L164,211" marker-end="url(#tw-arr)">
 </path>
-</g>
-<g>
-<path class="tw-pipe" d="M164,362 V419" marker-end="url(#tw-arr)">
-</path>
-<path class="tw-flow" d="M164,362 V419">
+<path class="tsc-flow" d="M164,139L164,211">
 </path>
 </g>
 <g>
-<path class="tw-pipe" d="M164,463 V511" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air" d="M164,351L164,418">
 </path>
-<path class="tw-flow" d="M164,463 V511">
+<path class="tsc-pipe tsc-air" d="M164,351L164,418" marker-end="url(#tw-arr)">
+</path>
+<path class="tsc-flow" d="M164,351L164,418">
 </path>
 </g>
 <g>
-<path class="tw-pipe" d="M164,555 V604" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air" d="M164,458L164,523">
 </path>
-<path class="tw-flow" d="M164,555 V604">
+<path class="tsc-pipe tsc-air" d="M164,458L164,523" marker-end="url(#tw-arr)">
+</path>
+<path class="tsc-flow" d="M164,458L164,523">
 </path>
 </g>
-<g class="tw-node tw-t-compressor tw-has-alarm" transform="translate(164,104)" role="button" tabindex="0" aria-label="undefined C-01：运行加载，30.5 kW，告警：排气温度过高持续五分钟" aria-pressed="false">
-<rect class="tw-hit" x="-47" y="-88" width="94" height="176" rx="4">
-</rect>
-<g class="tw-halo tw-sev-critical">
-<rect x="-47" y="-88" width="94" height="176" rx="4">
-</rect>
-<g transform="translate(-38,-77)">
-<rect class="tw-halo-ic" x="-5" y="-5" width="10" height="10">
-</rect>
-<text class="tw-halo-t" x="10" y="4">
-<title>严重 · 排气温度过高持续五分钟</title>严重</text>
+<g>
+<path class="tsc-case tsc-air" d="M164,567L164,630">
+</path>
+<path class="tsc-pipe tsc-air" d="M164,567L164,630" marker-end="url(#tw-arr)">
+</path>
+<path class="tsc-flow" d="M164,567L164,630">
+</path>
 </g>
-</g>
-<text class="tw-tag" y="-60" text-anchor="middle">C-01</text>
-<text class="tw-tag-s" y="-46" text-anchor="middle">
-</text>
-<g class="tw-ic tw-c-good" transform="translate(-28,-31)">
-<circle r="4" class="tw-fill">
+<g class="tw-node tw-t-compressor st-run tw-has-alarm" transform="translate(164,89)" data-id="c1" role="button" tabindex="0" aria-label="undefined C-01：运行加载，30.5 kW，严重告警：排气温度过高持续五分钟" aria-pressed="false">
+<rect class="tw-hit" x="-48" y="-73" width="96" height="146" rx="10">
+</rect>
+<g transform="translate(0,20)">
+<rect class="tw-halo tw-sev-critical" x="-47" y="-32" width="94" height="64" rx="14">
+</rect>
+<rect class="tw-lift" x="-43" y="-26.5" width="86" height="56" rx="10">
+</rect>
+<rect class="tw-tile al-critical" x="-43" y="-28" width="86" height="56" rx="10">
+</rect>
+<rect class="tw-accent st-alarm" x="-38" y="-18" width="3" height="36" rx="1.5">
+</rect>
+<g transform="translate(-21,0)">
+<circle r="12" class="tw-well">
+</circle>
+<path d="M-8,-6.6000000000000005L9,-2.64M-8,6.6000000000000005L9,2.64" class="tw-sym st-run">
+</path>
+<circle r="12" class="tw-sym">
 </circle>
 </g>
-<text class="tw-st tw-c-good" x="-20" y="-27">运行加载</text>
-<text class="tw-val-s" y="-11" text-anchor="middle">30.5<tspan class="tw-unit"> kW</tspan>
-</text>
-<circle class="tw-eq tw-eqc-good" cy="22" r="22">
+<g transform="translate(-2,0)">
+<text class="tw-val" y="1">30.5</text>
+<text class="tw-unit" y="15">kW</text>
+</g>
+<g transform="translate(40,-25)">
+<circle class="tw-badge tw-sev-critical" r="8">
 </circle>
-<path class="tw-eq-l" d="M-19,12 L20,17 M-19,32 L20,27">
+<path class="tw-badge-ink" d="M0,-4v4.6M0,3.6v.2">
 </path>
 </g>
-<g class="tw-node tw-t-tank tw-sel" transform="translate(164,300)" role="button" tabindex="0" aria-label="储气罐 V-01：压力正常，0.652 MPa(G)" aria-pressed="true">
-<rect class="tw-hit" x="-147" y="-82" width="294" height="164" rx="4">
+</g>
+<g transform="translate(-17.4,-36)">
+<g transform="translate(0,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
 </rect>
-<rect class="tw-glow" style="stroke: var(--st-good);" x="-149.25" y="-84.25" width="298.5" height="168.5" rx="6.25">
+<text class="tw-chip-t" x="17.4" text-anchor="middle">C-01</text>
+</g>
+</g>
+<g transform="translate(-43.730000000000004,-19)">
+<g class="tw-ic tw-sev-critical" transform="translate(4,-4)">
+<path class="f" d="M0,-4.6L4.8,3.8H-4.8Z">
+</path>
+</g>
+<text class="tw-st tw-al tw-sev-critical" x="12">
+<title>严重 · 排气温度过高持续五分钟</title>严重 · 排气…</text>
+</g>
+</g>
+<g class="tw-node tw-t-tank st-run tw-sel" transform="translate(164,281)" data-id="v1" role="button" tabindex="0" aria-label="储气罐 V-01：压力正常，0.652 MPa(G)" aria-pressed="true">
+<rect class="tw-hit" x="-148" y="-93" width="296" height="186" rx="10">
 </rect>
-<rect class="tw-eq" x="-20" y="-62" width="40" height="124" rx="20">
+<g>
+<rect class="tw-lift" x="-24" y="-68.5" width="48" height="140" rx="24">
 </rect>
+<rect class="tw-tile" x="-24" y="-70" width="48" height="140" rx="24">
+</rect>
+<path class="tw-seam" d="M-21,-46h42M-21,46h42">
+</path>
 <g class="tw-bar">
-<rect class="tw-bar-track" x="-5" y="-44" width="10" height="88">
+<title>压力带：加载 0.63 – 卸载 0.70 MPa（人工录入）；下限 0.55 / 上限 0.75</title>
+<rect class="tw-track" x="-5" y="-48" width="10" height="96" rx="5">
 </rect>
-<rect class="tw-bar-zone-low" x="-5" y="21.99999999999999" width="10" height="22.00000000000001">
+<rect class="tw-bar-zone-low" x="-5" y="23.99999999999999" width="10" height="24.00000000000001">
 </rect>
-<rect class="tw-bar-zone-high" x="-5" y="-44" width="10" height="22">
+<rect class="tw-bar-zone-high" x="-5" y="-48" width="10" height="24">
 </rect>
-<rect class="tw-bar-band" x="-5" y="-10.999999999999993" width="10" height="15.399999999999991">
+<rect class="tw-bar-band" x="-5" y="-11.999999999999986" width="10" height="16.799999999999983">
 </rect>
-<rect class="tw-bar-fill tw-fill-q" x="-3" y="-0.44000000000001194" width="6" height="44.44000000000001">
+<path class="tw-bandline" d="M-9,-11.999999999999986h18M-9,4.799999999999997h18">
+</path>
+<rect class="tw-bar-fill tw-fill-q" x="-2" y="-0.4800000000000111" width="4" height="48.48000000000001" rx="1">
 </rect>
-<path class="tw-ptr" d="M-7,-0.44000000000001194 l-7,-4 v8 z">
+<path class="tw-ptr" d="M-13,-1.2800000000000111h26v1.6h-26z M-13,-0.4800000000000111 l-6,-4v8z">
 </path>
-<path class="tw-set" d="M-20,4.399999999999999 h44">
+<path class="tw-lim-low" d="M-13,23.99999999999999h6">
 </path>
-<path class="tw-set" d="M-20,-10.999999999999993 h44">
+<path class="tw-lim-high" d="M-13,-24h6">
 </path>
-<text class="tw-set-t" x="27" y="-6.999999999999993">卸载 0.70</text>
-<text class="tw-set-t" x="27" y="8.399999999999999">加载 0.63</text>
-<text class="tw-src-t" x="27" y="23.4">人工录入</text>
-<path class="tw-lim-low" d="M-27,21.99999999999999 h9">
-</path>
-<path class="tw-lim-high" d="M-27,-22 h9">
-</path>
-<text class="tw-src-t" x="27" y="66">上下限 0.55 / 0.75</text>
+<text class="tw-tick" x="11" y="-14.999999999999986">0.70</text>
+<text class="tw-tick" x="11" y="13.799999999999997">0.63</text>
 </g>
-<text class="tw-tag" x="-32" y="-40" text-anchor="end">V-01</text>
-<text class="tw-lbl" x="-32" y="-25" text-anchor="end">储气罐 · 3 m³</text>
-<text class="tw-val" x="-32" y="0" text-anchor="end">0.652</text>
-<text class="tw-unit" x="-32" y="15" text-anchor="end">MPa(G)</text>
-<text class="tw-lbl" x="-32" y="30" text-anchor="end">模拟信号</text>
-<text class="tw-st tw-c-good" x="-32" y="46" text-anchor="end">压力正常</text>
 </g>
-<g class="tw-node tw-t-sensor" transform="translate(164,692)" role="button" tabindex="0" aria-label="储气罐压力变送器 PT-01：模拟，0.652 MPa(G)" aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-30" width="294" height="60" rx="4">
+<g transform="translate(-153.56,-10)">
+<text class="tw-tag">储气罐 · 3…</text>
+<g transform="translate(82.75999999999999,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
 </rect>
-<circle class="tw-bub" cx="-126" cy="0" r="15">
+<text class="tw-chip-t" x="17.4" text-anchor="middle">V-01</text>
+</g>
+</g>
+<g transform="translate(-172.5,7)">
+<text class="tw-val">0.652<tspan class="tw-unit" dx="3">MPa(G)</tspan>
+</text>
+<g transform="translate(88.5,0)">
+<rect class="tw-kb-r sim" y="-10" width="48" height="14" rx="3">
+</rect>
+<text class="tw-kb-t" x="4" y="0.5">模拟信号</text>
+</g>
+</g>
+<g transform="translate(-92,24)">
+<g class="tw-ic st-run" transform="translate(4,-4)">
+<circle class="f" r="4">
 </circle>
-<text class="tw-bub-t" x="-126" y="3">PT</text>
-<text class="tw-lbl" x="-104" y="-6">储气罐压力变送器</text>
-<text class="tw-val-s" x="-104" y="9">
-<tspan>0.652 MPa(G)</tspan>
+</g>
+<text class="tw-st st-run" x="12">压力正常</text>
+</g>
+</g>
+<g class="tw-node tw-t-sensor st-meas" transform="translate(164,746)" data-id="pt1" role="button" tabindex="0" aria-label="储气罐压力变送器 PT-01：模拟，0.652 MPa(G)" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-38" width="296" height="76" rx="10">
+</rect>
+<circle class="tw-tile" cx="-126" r="15">
+</circle>
+<text class="tw-inst" x="-126" y="3" text-anchor="middle">PT</text>
+<g transform="translate(-104,-5)">
+<text class="tw-tag">储气罐压力变送器</text>
+<g transform="translate(101,0)">
+<rect class="tw-chip" y="-10.5" width="41" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="20.5" text-anchor="middle">PT-01</text>
+</g>
+</g>
+<g transform="translate(-104,12)">
+<g class="tw-ic st-meas" transform="translate(4,-4)">
+<circle class="f" r="3.25">
+</circle>
+</g>
+<text class="tw-st st-meas" x="12">0.652 MPa(G)</text>
+</g>
+</g>
+<g class="tw-node tw-t-regulator st-nopoint tw-has-alarm" transform="translate(164,438)" data-id="r1" role="button" tabindex="0" aria-label="调压过滤器 FR-01：无测点，警告告警：排气温度过高持续五分钟" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-38" width="296" height="76" rx="10">
+</rect>
+<g transform="rotate(90)">
+<g>
+<rect class="tw-halo tw-sev-warning" x="-24" y="-14" width="48" height="28" rx="9">
+</rect>
+<rect class="tw-lift" x="-20" y="-8.5" width="40" height="20" rx="5">
+</rect>
+<rect class="tw-tile dashed al-warning" x="-20" y="-10" width="40" height="20" rx="5">
+</rect>
+<path d="M-9,5L9,-5M-3,-5h12v4" class="tw-sym thin">
+</path>
+<g transform="translate(17,-7)">
+<circle class="tw-badge tw-sev-warning" r="8">
+</circle>
+<path class="tw-badge-ink" d="M0,-4v4.6M0,3.6v.2">
+</path>
+</g>
+</g>
+<path class="tw-sym thin" d="M0,-10V-22">
+</path>
+<circle class="tw-tile" cy="-31" r="9">
+</circle>
+<path class="tw-sym thin" d="M0,-31l4,-5">
+</path>
+</g>
+<g transform="translate(48,-4)">
+<text class="tw-tag">调压过…</text>
+<g transform="translate(53,0)">
+<rect class="tw-chip" y="-10.5" width="41" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="20.5" text-anchor="middle">FR-01</text>
+</g>
+</g>
+<g transform="translate(48,13)">
+<g class="tw-ic tw-sev-warning" transform="translate(4,-4)">
+<path class="f" d="M0,-4.6L4.8,3.8H-4.8Z">
+</path>
+</g>
+<text class="tw-st tw-al tw-sev-warning" x="12">
+<title>警告 · 排气温度过高持续五分钟</title>警告 · 排气…</text>
+</g>
+</g>
+<g class="tw-node tw-t-header st-meas" transform="translate(164,545)" data-id="hdr" role="button" tabindex="0" aria-label="出口总管 PT-02：模拟，0.652 MPa(G)" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-43" width="296" height="86" rx="10">
+</rect>
+<g class="tsc-air">
+<rect class="tw-hdr tw-pipe-hdr" x="-7" y="-22" width="14" height="44" rx="7">
+</rect>
+</g>
+<path class="tw-sym thin" d="M7,0H15">
+</path>
+<circle class="tw-tile" cx="30" r="15">
+</circle>
+<text class="tw-inst" x="30" y="-1" text-anchor="middle">PT</text>
+<text class="tw-inst sm" x="30" y="9" text-anchor="middle">02</text>
+<g transform="translate(52,-10)">
+<text class="tw-tag">出口总管压力</text>
+</g>
+<g transform="translate(52,7)">
+<text class="tw-val">0.652<tspan class="tw-unit" dx="3">MPa(G)</tspan>
 </text>
 </g>
-<g class="tw-node tw-t-regulator tw-has-alarm" transform="translate(164,441)" role="button" tabindex="0" aria-label="调压过滤器 FR-01：无测点，告警：排气温度过高持续五分钟" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-33" width="184" height="66" rx="4">
-</rect>
-<g class="tw-halo tw-sev-warning">
-<rect x="-92" y="-33" width="184" height="66" rx="4">
-</rect>
-<g transform="translate(-83,-22)">
-<path class="tw-halo-ic" d="M0,-6 L6,5 L-6,5 Z">
-</path>
-<text class="tw-halo-t" x="10" y="4">
-<title>警告 · 排气温度过高持续五分钟</title>警告 · 排气温度过高持…</text>
-</g>
-</g>
-<path class="tw-eq" d="M-16,0 L0,-16 L16,0 L0,16 Z">
-</path>
-<path class="tw-eq-l" d="M-10,6 L10,-6">
-</path>
-<path class="tw-pipe-thin" d="M0,-16 V-24">
-</path>
-<circle class="tw-bub" cx="0" cy="-32" r="9">
-</circle>
-<path class="tw-eq-l" d="M0,-32 L4,-37">
-</path>
-<text class="tw-lbl" x="26" y="-3">FR-01 调压过滤器</text>
-<text class="tw-nopt" x="26" y="13">机械表 · 无测点</text>
-</g>
-<g class="tw-node tw-t-header" transform="translate(164,533)" role="button" tabindex="0" aria-label="出口总管 PT-02：模拟，0.652 MPa(G)" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-33" width="184" height="66" rx="4">
-</rect>
-<path class="tw-pipe tw-pipe-hdr" d="M0,-22 V22">
-</path>
-<path class="tw-pipe-thin" d="M0,0 H14">
-</path>
-<circle class="tw-bub" cx="30" cy="0" r="15">
-</circle>
-<text class="tw-bub-t" x="30" y="-2">PT</text>
-<text class="tw-bub-t" x="30" y="9">02</text>
-<text class="tw-lbl" x="52" y="-12">出口总管压力</text>
-<text class="tw-val" x="52" y="8">0.652<tspan class="tw-unit" dx="4">MPa(G)</tspan>
-</text>
-<text class="tw-lbl" x="52" y="25">模拟信号</text>
-</g>
-<g class="tw-node tw-t-sensor" transform="translate(164,764)" role="button" tabindex="0" aria-label="出口总管压力变送器 PT-02：模拟，0.652 MPa(G)" aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-30" width="294" height="60" rx="4">
-</rect>
-<circle class="tw-bub" cx="-126" cy="0" r="15">
-</circle>
-<text class="tw-bub-t" x="-126" y="3">PT</text>
-<text class="tw-lbl" x="-104" y="-6">出口总管压力变送器</text>
-<text class="tw-val-s" x="-104" y="9">
-<tspan>0.652 MPa(G)</tspan>
-</text>
-</g>
-<g class="tw-node tw-t-workshop tw-has-alarm" transform="translate(164,618)" role="button" tabindex="0" aria-label="用气车间：无测点，告警：排气温度过高持续五分钟" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-26" width="184" height="52" rx="4">
-</rect>
-<g class="tw-halo tw-sev-info">
-<rect x="-92" y="-26" width="184" height="52" rx="4">
-</rect>
-<g transform="translate(-83,-15)">
-<circle class="tw-halo-ic tw-halo-ring" r="5">
-</circle>
-<text class="tw-halo-t" x="10" y="4">
-<title>提示 · 排气温度过高持续五分钟</title>提示 · 排气温度过高持…</text>
-</g>
-</g>
-<path class="tw-fillpipe" d="M-8,-14 L0,2 L8,-14 Z">
-</path>
-<text class="tw-lbl" x="14" y="-2">至用气车间</text>
-</g>
-<g class="tw-node tw-t-pump" transform="translate(164,868.5)" role="button" tabindex="0" aria-label="1# 冷却水泵（变频） CWP-01：模拟，30.5 " aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-62.5" width="294" height="125" rx="4">
-</rect>
-<rect class="tw-card tw-eqc-neutral" x="-144" y="-59.5" width="288" height="119" rx="8">
-</rect>
-<text class="tw-tag" x="-136" y="-42.5">CWP-01</text>
-<g class="tw-ic tw-c-neutral" transform="translate(104,-46.5)">
-<circle r="4" class="tw-fill">
+<g transform="translate(52,24)">
+<g class="tw-ic st-meas" transform="translate(4,-4)">
+<circle class="f" r="3.25">
 </circle>
 </g>
-<text class="tw-st tw-c-neutral" x="136" text-anchor="end" y="-42.5">模拟</text>
-<text class="tw-lbl tw-card-name" x="-136" y="-23.5">
+<text class="tw-st st-meas" x="12">模拟信号</text>
+</g>
+</g>
+<g class="tw-node tw-t-sensor st-meas" transform="translate(164,834)" data-id="pt2" role="button" tabindex="0" aria-label="出口总管压力变送器 PT-02：模拟，0.652 MPa(G)" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-38" width="296" height="76" rx="10">
+</rect>
+<circle class="tw-tile" cx="-126" r="15">
+</circle>
+<text class="tw-inst" x="-126" y="3" text-anchor="middle">PT</text>
+<g transform="translate(-104,-5)">
+<text class="tw-tag">出口总管压力变送器</text>
+<g transform="translate(113,0)">
+<rect class="tw-chip" y="-10.5" width="41" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="20.5" text-anchor="middle">PT-02</text>
+</g>
+</g>
+<g transform="translate(-104,12)">
+<g class="tw-ic st-meas" transform="translate(4,-4)">
+<circle class="f" r="3.25">
+</circle>
+</g>
+<text class="tw-st st-meas" x="12">0.652 MPa(G)</text>
+</g>
+</g>
+<g class="tw-node tw-t-workshop st-nopoint tw-has-alarm" transform="translate(164,652)" data-id="ws" role="button" tabindex="0" aria-label="用气车间：无测点，提示告警：排气温度过高持续五分钟" aria-pressed="false">
+<rect class="tw-hit" x="-73" y="-38" width="146" height="76" rx="10">
+</rect>
+<g>
+<rect class="tw-halo tw-sev-info" x="-74" y="-26" width="148" height="52" rx="14">
+</rect>
+<rect class="tw-lift" x="-70" y="-20.5" width="140" height="44" rx="10">
+</rect>
+<rect class="tw-tile dashed al-info" x="-70" y="-22" width="140" height="44" rx="10">
+</rect>
+<g transform="translate(-46,0)">
+<rect x="-15" y="-15" width="30" height="30" rx="7" class="tw-well">
+</rect>
+<path d="M-9,9v-11l6,4v-4l6,4v-11h5v18z" class="tw-sym thin">
+</path>
+</g>
+<text class="tw-tag" x="-24" y="4">至用气车间</text>
+<g transform="translate(67,-19)">
+<circle class="tw-badge tw-sev-info" r="8">
+</circle>
+<path class="tw-badge-ink" d="M0,-4v4.6M0,3.6v.2">
+</path>
+</g>
+</g>
+<g transform="translate(-65.73,37)">
+<g class="tw-ic tw-sev-info" transform="translate(4,-4)">
+<circle class="r" r="3.25">
+</circle>
+</g>
+<text class="tw-st tw-al tw-sev-info" x="12">
+<title>提示 · 排气温度过高持续五分钟</title>提示 · 排气温度过高…</text>
+</g>
+</g>
+<g class="tw-node tw-t-pump st-meas" transform="translate(164,946.5)" data-id="pump1" role="button" tabindex="0" aria-label="1# 冷却水泵（变频） CWP-01：模拟，30.5 " aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-62.5" width="296" height="125" rx="10">
+</rect>
+<g>
+<rect class="tw-lift" x="-144" y="-58" width="288" height="119" rx="10">
+</rect>
+<rect class="tw-tile tw-card" x="-144" y="-59.5" width="288" height="119" rx="10">
+</rect>
+<rect class="tw-accent st-meas" x="-139" y="-49.5" width="3" height="99" rx="1.5">
+</rect>
+<g transform="translate(-130,-59.5)">
+<text class="tw-tag" y="18">CWP-01</text>
+<g class="tw-ic st-meas" transform="translate(234,14)">
+<circle class="f" r="3.25">
+</circle>
+</g>
+<text class="tw-st st-meas" x="264" y="18" text-anchor="end">模拟</text>
+<text class="tw-lbl tw-card-name" y="34">
 <title>1# 冷却水泵（变频）</title>1# 冷却水泵（变频）</text>
-<g transform="translate(0,-0.5)">
-<text class="tw-lbl" x="-136">
-<title>run</title>run</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
-</g>
-<g transform="translate(0,15.5)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,50)">
+<text class="tw-lbl">
 <title>freq_hz</title>freq_hz</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
 </g>
-<g transform="translate(0,31.5)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,65)">
+<text class="tw-lbl">
 <title>p_kw</title>p_kw</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.500</text>
-<text class="tw-unit" x="110">kW</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.500</text>
+<text class="tw-unit" x="234">kW</text>
 </g>
-<g transform="translate(0,47.5)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,80)">
+<text class="tw-lbl">
+<title>p_out</title>p_out</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
+</g>
+<g transform="translate(0,95)">
+<text class="tw-lbl">
 <title>运行状态</title>运行状态</text>
-<text class="tw-val-s tw-bad" x="106" text-anchor="end">模拟</text>
+<text class="tw-val-s tw-bad" x="230" text-anchor="end">模拟</text>
 </g>
 </g>
-<g class="tw-node tw-t-panel" transform="translate(164,993)" role="button" tabindex="0" aria-label="配电柜（1# 空压机电表） EM-01：模拟，30.5 " aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-50" width="294" height="100" rx="4">
+</g>
+</g>
+<g class="tw-node tw-t-panel st-meas" transform="translate(164,1071)" data-id="pb" role="button" tabindex="0" aria-label="配电柜（1# 空压机电表） EM-01：模拟，30.5 " aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-50" width="296" height="100" rx="10">
 </rect>
-<rect class="tw-card tw-eqc-neutral" x="-144" y="-47" width="288" height="94" rx="8">
+<g>
+<rect class="tw-lift" x="-144" y="-45.5" width="288" height="94" rx="10">
 </rect>
-<text class="tw-tag" x="-136" y="-30">EM-01</text>
-<g class="tw-ic tw-c-neutral" transform="translate(104,-34)">
-<circle r="4" class="tw-fill">
+<rect class="tw-tile tw-card" x="-144" y="-47" width="288" height="94" rx="10">
+</rect>
+<rect class="tw-accent st-meas" x="-139" y="-37" width="3" height="74" rx="1.5">
+</rect>
+<g transform="translate(-130,-47)">
+<text class="tw-tag" y="18">EM-01</text>
+<g class="tw-ic st-meas" transform="translate(234,14)">
+<circle class="f" r="3.25">
 </circle>
 </g>
-<text class="tw-st tw-c-neutral" x="136" text-anchor="end" y="-30">模拟</text>
-<text class="tw-lbl tw-card-name" x="-136" y="-11">
+<text class="tw-st st-meas" x="264" y="18" text-anchor="end">模拟</text>
+<text class="tw-lbl tw-card-name" y="34">
 <title>配电柜（1# 空压机电表）</title>配电柜（1# 空压机电表）</text>
-<g transform="translate(0,12)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,50)">
+<text class="tw-lbl">
 <title>p_total</title>p_total</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
 </g>
-<g transform="translate(0,28)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,65)">
+<text class="tw-lbl">
 <title>energy</title>energy</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
 </g>
 </g>
-<g class="tw-node tw-t-module tw-has-alarm" transform="translate(164,1105)" role="button" tabindex="0" aria-label="压力采集模块（8CH） AI-01：模拟，30.5 ，告警：排气温度过高持续五分钟" aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-50" width="294" height="100" rx="4">
-</rect>
-<g class="tw-halo tw-sev-critical">
-<rect x="-147" y="-50" width="294" height="100" rx="4">
-</rect>
-<g transform="translate(-138,-39)">
-<rect class="tw-halo-ic" x="-5" y="-5" width="10" height="10">
-</rect>
-<text class="tw-halo-t" x="10" y="4">
-<title>严重 · 排气温度过高持续五分钟</title>严重 · 排气温度过高持…</text>
 </g>
 </g>
-<rect class="tw-card tw-eqc-neutral" x="-144" y="-47" width="288" height="94" rx="8">
+<g class="tw-node tw-t-module st-meas tw-has-alarm" transform="translate(164,1183)" data-id="ai8" role="button" tabindex="0" aria-label="压力采集模块（8CH） AI-01：模拟，30.5 ，严重告警：排气温度过高持续五分钟" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-50" width="296" height="100" rx="10">
 </rect>
-<text class="tw-tag" x="-136" y="-30">AI-01</text>
-<g class="tw-ic tw-c-neutral" transform="translate(104,-34)">
-<circle r="4" class="tw-fill">
+<g>
+<rect class="tw-halo tw-sev-critical" x="-148" y="-51" width="296" height="102" rx="14">
+</rect>
+<rect class="tw-lift" x="-144" y="-45.5" width="288" height="94" rx="10">
+</rect>
+<rect class="tw-tile tw-card al-critical" x="-144" y="-47" width="288" height="94" rx="10">
+</rect>
+<rect class="tw-accent st-alarm" x="-139" y="-37" width="3" height="74" rx="1.5">
+</rect>
+<g transform="translate(-130,-47)">
+<text class="tw-tag" y="18">AI-01</text>
+<g class="tw-ic st-meas" transform="translate(234,14)">
+<circle class="f" r="3.25">
 </circle>
 </g>
-<text class="tw-st tw-c-neutral" x="136" text-anchor="end" y="-30">模拟</text>
-<text class="tw-lbl tw-card-name" x="-136" y="-11">
+<text class="tw-st st-meas" x="264" y="18" text-anchor="end">模拟</text>
+<text class="tw-lbl tw-card-name" y="34">
 <title>压力采集模块（8CH）</title>压力采集模块（8CH）</text>
-<g transform="translate(0,12)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,50)">
+<text class="tw-lbl">
 <title>p_tank</title>p_tank</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
 </g>
-<g transform="translate(0,28)">
-<text class="tw-lbl" x="-136">
+<g transform="translate(0,65)">
+<text class="tw-lbl">
 <title>p_outlet</title>p_outlet</text>
-<text class="tw-val-s" x="106" text-anchor="end">30.5</text>
+<text class="tw-val-s" x="230" text-anchor="end">30.5</text>
+</g>
+<g class="tw-ic tw-sev-critical" transform="translate(4,80)">
+<path class="f" d="M0,-4.6L4.8,3.8H-4.8Z">
+</path>
+</g>
+<text class="tw-st tw-al tw-sev-critical" x="12" y="84">
+<title>严重 · 排气温度过高持续五分钟</title>严重 · 排气温度过高持续五分钟</text>
+</g>
+<g transform="translate(141,-44)">
+<circle class="tw-badge tw-sev-critical" r="8">
+</circle>
+<path class="tw-badge-ink" d="M0,-4v4.6M0,3.6v.2">
+</path>
 </g>
 </g>
-<g class="tw-node tw-t-gateway" transform="translate(164,1229.5)" role="button" tabindex="0" aria-label="边缘网关 GW-01：无测点" aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-62.5" width="294" height="125" rx="4">
+</g>
+<g class="tw-node tw-t-gateway st-nopoint" transform="translate(164,1307.5)" data-id="gw" role="button" tabindex="0" aria-label="边缘网关 GW-01：无测点" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-62.5" width="296" height="125" rx="10">
 </rect>
-<rect class="tw-card tw-eqc-none" x="-144" y="-59.5" width="288" height="119" rx="8">
+<g>
+<rect class="tw-lift" x="-144" y="-58" width="288" height="119" rx="10">
 </rect>
-<text class="tw-tag" x="-136" y="-42.5">GW-01</text>
-<g class="tw-ic tw-c-none" transform="translate(92,-46.5)">
+<rect class="tw-tile tw-card dashed" x="-144" y="-59.5" width="288" height="119" rx="10">
+</rect>
+<rect class="tw-accent st-nopoint" x="-139" y="-49.5" width="3" height="99" rx="1.5">
+</rect>
+<g transform="translate(-130,-59.5)">
+<text class="tw-tag" y="18">GW-01</text>
+<g class="tw-ic st-nopoint" transform="translate(223,14)">
+<circle class="r d" r="3.25">
+</circle>
 </g>
-<text class="tw-st tw-c-none" x="136" text-anchor="end" y="-42.5">无测点</text>
-<text class="tw-lbl tw-card-name" x="-136" y="-23.5">
+<text class="tw-st st-nopoint" x="264" y="18" text-anchor="end">无测点</text>
+<text class="tw-lbl tw-card-name" y="34">
 <title>边缘网关</title>边缘网关</text>
+</g>
+</g>
 </g>
 </svg>

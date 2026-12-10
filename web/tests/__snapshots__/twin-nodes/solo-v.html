@@ -1,89 +1,182 @@
-<svg class="tw2d tw2d-v" style="max-width: 480px; margin-inline: auto;" viewBox="0 0 328 646" preserveAspectRatio="xMidYMid meet" role="group" aria-label=" 工艺流程图">
+<svg class="tw2d tw2d-v" style="max-width: 480px; margin-inline: auto;" viewBox="0 0 328 716" preserveAspectRatio="xMidYMid meet" role="group" aria-label=" 工艺流程图">
 <defs>
-<marker id="tw-arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-<path class="tw-arrow" d="M0,0 L8,4 L0,8 Z">
+<marker id="tw-arr" class="tsc-air" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+<path class="tsc-arrow" d="M0,0 L8,4 L0,8 Z">
 </path>
 </marker>
 </defs>
 <g>
-<path class="tw-pipe tw-pipe-off" d="M164,150 V227" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air tsc-off" d="M164,139L164,198">
+</path>
+<path class="tsc-pipe tsc-air tsc-off" d="M164,139L164,198" marker-end="url(#tw-arr)">
 </path>
 </g>
 <g>
-<path class="tw-pipe" d="M164,267 V308" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air" d="M164,254L164,308">
 </path>
-<path class="tw-flow" d="M164,267 V308">
+<path class="tsc-pipe tsc-air" d="M164,254L164,308" marker-end="url(#tw-arr)">
 </path>
-</g>
-<g>
-<path class="tw-pipe" d="M164,356 V408" marker-end="url(#tw-arr)">
-</path>
-<path class="tw-flow" d="M164,356 V408">
+<path class="tsc-flow" d="M164,254L164,308">
 </path>
 </g>
 <g>
-<path class="tw-pipe" d="M164,532 V590" marker-end="url(#tw-arr)">
+<path class="tsc-case tsc-air" d="M164,368L164,435">
 </path>
-<path class="tw-flow" d="M164,532 V590">
+<path class="tsc-pipe tsc-air" d="M164,368L164,435" marker-end="url(#tw-arr)">
+</path>
+<path class="tsc-flow" d="M164,368L164,435">
 </path>
 </g>
-<g class="tw-node tw-t-compressor" transform="translate(164,104)" role="button" tabindex="0" aria-label="空压机 C-01：UNKNOWN" aria-pressed="false">
-<rect class="tw-hit" x="-47" y="-88" width="94" height="176" rx="4">
+<g>
+<path class="tsc-case tsc-air" d="M164,575L164,640">
+</path>
+<path class="tsc-pipe tsc-air" d="M164,575L164,640" marker-end="url(#tw-arr)">
+</path>
+<path class="tsc-flow" d="M164,575L164,640">
+</path>
+</g>
+<g class="tw-node tw-t-compressor st-nopoint" transform="translate(164,89)" data-id="c1" role="button" tabindex="0" aria-label="空压机 C-01：状态未知" aria-pressed="false">
+<rect class="tw-hit" x="-48" y="-73" width="96" height="146" rx="10">
 </rect>
-<text class="tw-tag" y="-60" text-anchor="middle">C-01</text>
-<text class="tw-tag-s" y="-46" text-anchor="middle">
-</text>
-<g class="tw-ic tw-c-unknown" transform="translate(-24.88,-31)">
-<g>
-<circle r="4.5" class="tw-stroke" fill="none" stroke-width="1.2" stroke-dasharray="2 1.5">
+<g transform="translate(0,20)">
+<rect class="tw-lift" x="-43" y="-26.5" width="86" height="56" rx="10">
+</rect>
+<rect class="tw-tile dashed" x="-43" y="-28" width="86" height="56" rx="10">
+</rect>
+<rect class="tw-accent st-nopoint" x="-38" y="-18" width="3" height="36" rx="1.5">
+</rect>
+<g transform="translate(-21,0)">
+<circle r="12" class="tw-well">
 </circle>
-<text y="2.8" text-anchor="middle" class="tw-ic-t">?</text>
-</g>
-</g>
-<text class="tw-st tw-c-unknown" x="-16.88" y="-27">UNKN…</text>
-<text class="tw-val-s" y="-11" text-anchor="middle">—<tspan class="tw-unit"> kW</tspan>
-</text>
-<circle class="tw-eq tw-eqc-unknown" cy="22" r="22">
+<path d="M-8,-6.6000000000000005L9,-2.64M-8,6.6000000000000005L9,2.64" class="tw-sym st-nopoint">
+</path>
+<circle r="12" class="tw-sym">
 </circle>
-<path class="tw-eq-l" d="M-19,12 L20,17 M-19,32 L20,27">
+</g>
+<g transform="translate(-2,0)">
+<text class="tw-val dim" y="1">—</text>
+<text class="tw-unit" y="15">kW</text>
+</g>
+</g>
+<g transform="translate(-17.4,-36)">
+<g transform="translate(0,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="17.4" text-anchor="middle">C-01</text>
+</g>
+</g>
+<g transform="translate(-28,-19)">
+<g class="tw-ic st-nopoint" transform="translate(4,-4)">
+<circle class="r d" r="3.25">
+</circle>
+</g>
+<text class="tw-st st-nopoint" x="12">状态未知</text>
+</g>
+</g>
+<g class="tw-node tw-t-filter st-nopoint" transform="translate(164,226)" data-id="f1" role="button" tabindex="0" aria-label="过滤器 F-01：无测点" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-38" width="296" height="76" rx="10">
+</rect>
+<g>
+<rect class="tw-lift" x="-20" y="-26.5" width="40" height="56" rx="9">
+</rect>
+<rect class="tw-tile dashed" x="-20" y="-28" width="40" height="56" rx="9">
+</rect>
+<path d="M-12,-12h24M-12,-4h24M-12,4h24M-12,12h24" class="tw-sym thin dash">
 </path>
 </g>
-<g class="tw-node tw-t-filter" transform="translate(164,247)" role="button" tabindex="0" aria-label="过滤器 F-01：UNKNOWN" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-29" width="184" height="58" rx="4">
+<g transform="translate(34,-4)">
+<text class="tw-tag">过滤器</text>
+<g transform="translate(41,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
 </rect>
-<path class="tw-eq" d="M-20,0 L0,-20 L20,0 L0,20 Z">
-</path>
-<path class="tw-eq-l" d="M0,-17 V17" stroke-dasharray="3 3">
-</path>
-<text class="tw-lbl" x="30" y="-3">F-01 过滤器</text>
-<text class="tw-nopt" x="30" y="13">无测点</text>
+<text class="tw-chip-t" x="17.4" text-anchor="middle">F-01</text>
 </g>
-<g class="tw-node tw-t-dryer" transform="translate(164,332)" role="button" tabindex="0" aria-label="冷干机 D-01：UNKNOWN" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-30" width="184" height="60" rx="4">
-</rect>
-<rect class="tw-eq" x="-30" y="-24" width="60" height="48">
-</rect>
-<path class="tw-eq-l" d="M-30,24 L30,-24">
-</path>
-<text class="tw-lbl" x="40" y="-3">D-01 冷干机</text>
-<text class="tw-nopt" x="40" y="13">无测点</text>
 </g>
-<g class="tw-node tw-t-tank" transform="translate(164,470)" role="button" tabindex="0" aria-label="罐（无压力带） V-01：实测，0.600 MPa(G)" aria-pressed="false">
-<rect class="tw-hit" x="-147" y="-82" width="294" height="164" rx="4">
-</rect>
-<rect class="tw-eq" x="-20" y="-62" width="40" height="124" rx="20">
-</rect>
-<text class="tw-tag" x="-32" y="-40" text-anchor="end">V-01</text>
-<text class="tw-lbl" x="-32" y="-25" text-anchor="end">罐（无压力带）</text>
-<text class="tw-val" x="-32" y="0" text-anchor="end">0.600</text>
-<text class="tw-unit" x="-32" y="15" text-anchor="end">MPa(G)</text>
-<text class="tw-lbl" x="-32" y="30" text-anchor="end">实测</text>
+<g transform="translate(34,13)">
+<g class="tw-ic st-nopoint" transform="translate(4,-4)">
+<circle class="r d" r="3.25">
+</circle>
 </g>
-<g class="tw-node tw-t-workshop" transform="translate(164,604)" role="button" tabindex="0" aria-label="车间：UNKNOWN" aria-pressed="false">
-<rect class="tw-hit" x="-92" y="-26" width="184" height="52" rx="4">
+<text class="tw-st st-nopoint" x="12">无测点</text>
+</g>
+</g>
+<g class="tw-node tw-t-dryer st-nopoint" transform="translate(164,338)" data-id="d1" role="button" tabindex="0" aria-label="冷干机 D-01：状态未知" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-48" width="296" height="96" rx="10">
 </rect>
-<path class="tw-fillpipe" d="M-8,-14 L0,2 L8,-14 Z">
+<g>
+<rect class="tw-lift" x="-32" y="-30.5" width="64" height="64" rx="10">
+</rect>
+<rect class="tw-tile dashed" x="-32" y="-32" width="64" height="64" rx="10">
+</rect>
+<rect class="tw-accent st-nopoint" x="-27" y="-22" width="3" height="44" rx="1.5">
+</rect>
+<g transform="translate(4,0)">
+<rect x="-15" y="-15" width="30" height="30" rx="8" class="tw-well">
+</rect>
+<path d="M0,-10v20M-8.7,-5l17.3,10M-8.7,5l17.3,-10" class="tw-sym st-nopoint">
 </path>
-<text class="tw-lbl" x="14" y="-2">至车间</text>
+</g>
+</g>
+<g transform="translate(44,-4)">
+<text class="tw-tag">冷干机</text>
+<g transform="translate(41,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="17.4" text-anchor="middle">D-01</text>
+</g>
+</g>
+<g transform="translate(44,13)">
+<g class="tw-ic st-nopoint" transform="translate(4,-4)">
+<circle class="r d" r="3.25">
+</circle>
+</g>
+<text class="tw-st st-nopoint" x="12">状态未知</text>
+</g>
+</g>
+<g class="tw-node tw-t-tank st-meas" transform="translate(164,505)" data-id="v1" role="button" tabindex="0" aria-label="罐（无压力带） V-01：实测，0.600 MPa(G)" aria-pressed="false">
+<rect class="tw-hit" x="-148" y="-93" width="296" height="186" rx="10">
+</rect>
+<g>
+<rect class="tw-lift" x="-24" y="-68.5" width="48" height="140" rx="24">
+</rect>
+<rect class="tw-tile" x="-24" y="-70" width="48" height="140" rx="24">
+</rect>
+<path class="tw-seam" d="M-21,-46h42M-21,46h42">
+</path>
+</g>
+<g transform="translate(-147.8,-10)">
+<text class="tw-tag">罐（无压力…</text>
+<g transform="translate(77,0)">
+<rect class="tw-chip" y="-10.5" width="34.8" height="15" rx="4">
+</rect>
+<text class="tw-chip-t" x="17.4" text-anchor="middle">V-01</text>
+</g>
+</g>
+<g transform="translate(-152.5,7)">
+<text class="tw-val">0.600<tspan class="tw-unit" dx="3">MPa(G)</tspan>
+</text>
+<g transform="translate(88.5,0)">
+<rect class="tw-kb-r" y="-10" width="28" height="14" rx="3">
+</rect>
+<text class="tw-kb-t" x="4" y="0.5">实测</text>
+</g>
+</g>
+</g>
+<g class="tw-node tw-t-workshop st-" transform="translate(164,662)" data-id="ws" role="button" tabindex="0" aria-label="车间：" aria-pressed="false">
+<rect class="tw-hit" x="-73" y="-38" width="146" height="76" rx="10">
+</rect>
+<g>
+<rect class="tw-lift" x="-70" y="-20.5" width="140" height="44" rx="10">
+</rect>
+<rect class="tw-tile" x="-70" y="-22" width="140" height="44" rx="10">
+</rect>
+<g transform="translate(-46,0)">
+<rect x="-15" y="-15" width="30" height="30" rx="7" class="tw-well">
+</rect>
+<path d="M-9,9v-11l6,4v-4l6,4v-11h5v18z" class="tw-sym thin">
+</path>
+</g>
+<text class="tw-tag" x="-24" y="4">至车间</text>
+</g>
 </g>
 </svg>

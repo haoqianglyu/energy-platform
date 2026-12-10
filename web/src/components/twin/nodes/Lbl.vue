@@ -1,0 +1,50 @@
+<script setup>
+// 图元外的标签块（界面设计 3.3）：名称 + 位号小框 / 读数（+ 数据性质）/ 状态行，行距 17。
+// 有告警时状态行换成「告警级别 · 原因」（红、半粗），按 w 截断不出占位框；全文在悬停提示（title）、读屏标签和点开后的侧栏里。
+// at：第一行基线位置；a：start | middle | end；w：最宽多少（不超出本设备的占位框，告警行就不会压到别的设备）
+import { computed } from 'vue'
+import StateIcon from '../StateIcon.vue'
+import { fmtVal, tw, stText, SEV_NAME } from '../../../twin/state.js'
+import { simStation } from '../../../twin/sim.js'
+import { K, stLabel, fitText } from './common.js'
+
+const p = defineProps({ x: { type: Object, required: true }, at: { type: Array, default: () => [0, 0] }, a: { type: String, default: 'middle' }, w: { type: Number, default: 140 },
+  name: { type: String, default: undefined }, tag: { type: String, default: undefined }, val: Boolean, kind: Boolean, st: { type: String, default: undefined }, unit: String, al: { type: Boolean, default: true } })
+const off = (tot) => p.at[0] - (p.a === 'middle' ? tot / 2 : p.a === 'end' ? tot : 0)
+const rows = computed(() => {
+  const x = p.x, out = []
+  const tag = p.tag ?? x.dev.tag ?? '', cw = tag ? tw(tag, 10) + 10 : 0
+    // 名称就是设备编码（库里没起名，如 c1）时不写，只留位号
+  const nm = p.name ?? ([x.dev.id, x.dev.device].includes(x.dev.name) && tag ? '' : x.dev.name || '')
+  const name = fitText(nm, p.w - (cw ? cw + 5 : 0))
+  if (name || tag) { const nw = name ? tw(name) : 0, tot = nw + (name && cw ? 5 : 0) + cw; out.push({ k: 'n', x0: off(tot), name, tag, cw, cx: tot - cw }) }
+  if (p.val && x.pv) {
+    const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13), kt = p.kind ? K(x.pv.kind || 'measured') : ''
+    const tot = vw + (u ? 3 + tw(u, 10) : 0) + (kt ? 8 + tw(kt, 10) + 8 : 0)
+    out.push({ k: 'v', x0: off(tot), v, u, vw, kt, kx: tot - (kt ? tw(kt, 10) + 8 : 0), dim: x.pv.value == null })
+  }
+  if (x.alarm && p.al) {
+    const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12)
+    out.push({ k: 'a', x0: off(tw(t, 11) + 12), t, full, sev: x.alarm.severity })
+  } else if (!x.alarm || p.st !== '') {
+    const t = p.st ?? stText(stLabel(x.v.label))
+    if (t) out.push({ k: 's', x0: off(tw(t, 11) + (x.v.st ? 12 : 0)), t, st: x.v.st })
+  }
+  return out
+})
+</script>
+
+<template>
+  <g v-for="(r, i) in rows" :key="r.k" :transform="`translate(${r.x0},${at[1] + i * 17})`">
+    <template v-if="r.k === 'n'">
+      <text v-if="r.name" class="tw-tag">{{ r.name }}</text>
+      <g v-if="r.tag" :transform="`translate(${r.cx},0)`"><rect class="tw-chip" y="-10.5" :width="r.cw" height="15" rx="4" /><text class="tw-chip-t" :x="r.cw / 2" text-anchor="middle">{{ r.tag }}</text></g>
+    </template>
+    <template v-else-if="r.k === 'v'">
+      <text class="tw-val" :class="{ dim: r.dim }">{{ r.v }}<tspan v-if="r.u" class="tw-unit" dx="3">{{ r.u }}</tspan></text>
+      <g v-if="r.kt" :transform="`translate(${r.kx},0)`"><rect class="tw-kb-r" :class="{ sim: simStation }" y="-10" :width="r.kt.length * 10 + 8" height="14" rx="3" /><text class="tw-kb-t" x="4" y="0.5">{{ r.kt }}</text></g>
+    </template>
+    <template v-else-if="r.k === 'a'"><StateIcon :sev="r.sev" :x="4" :y="-4" /><text class="tw-st tw-al" :class="`tw-sev-${r.sev}`" x="12"><title>{{ r.full }}</title>{{ r.t }}</text></template>
+    <template v-else><StateIcon v-if="r.st" :st="r.st" :x="4" :y="-4" /><text class="tw-st" :class="`st-${r.st}`" :x="r.st ? 12 : 0">{{ r.t }}</text></template>
+  </g>
+</template>
