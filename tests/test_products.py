@@ -147,6 +147,10 @@ class MigrationTextTest(unittest.TestCase):
         compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
         self.assertIn("99zk-license-products.sql", compose)
         self.assertIn("PRODUCT_ENFORCE: ${PRODUCT_ENFORCE:-0}", compose)
+        import yaml
+        svcs = yaml.safe_load(compose)["services"]
+        for name in ("api", "agent"):   # api 拦接口；agent 按模块跳过巡检和日报（同一个开关，漏注入 agent 时开关开了巡检照跑）
+            self.assertEqual(svcs[name]["environment"].get("PRODUCT_ENFORCE"), "${PRODUCT_ENFORCE:-0}", name)
         text = self.MIG.read_text(encoding="utf-8")
         self.assertIn("SET LOCAL lock_timeout = '5s';", text)
         self.assertIn("-- CREATE TABLE license_products_backup_99zk AS", text)

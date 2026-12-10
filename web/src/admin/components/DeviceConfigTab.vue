@@ -4,6 +4,7 @@
 // P1-08：跟进阶段的项目顶上一句说明（签合同后才能配置网关和设备）；没有网关时只显示这句，不出空表。前端不知道拦截开关
 // PROJECT_STAGE_ENFORCE 开没开（me 里没有），所以已有网关时（开关关着时登记的）照常显示、照常可用，真拦由后端 409 project_lead 说。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
+// P1-14：电表的「配置」对话框里带用电配置（总表 / 大类 / 细分 / 区域 / 计量对象 / max_kw），先存设备、再存用电配置；后一步失败时说清楚设备已存、用电配置没存。
 // P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
@@ -25,6 +26,8 @@ import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import HardwareCode from './HardwareCode.vue'
+import EnergyFields from './EnergyFields.vue'
+import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError } from '../energy.js'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
@@ -71,7 +74,7 @@ const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadG
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
 watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
-  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++; eBusy.value = false
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
 const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
@@ -136,8 +139,20 @@ const eConnBad = computed(() => Object.keys(eConnErrs.value).length > 0)
 const eCt = computed(() => !!edit.value && hasCt(edit.value))
 const fetchModel = latestOnly((id) => api.model(id))
 let eSeq = 0   // 连开两台设备时，前一台的点表晚到不能填进后一台的表单
+// 用电配置（电表才有）：devSaved = 设备这一半已经存过，再点保存只重试用电配置
+const eRefs = useEnergyRefs(), eMeter = ref(null), eForm = ref(null), eNote = ref(''), devSaved = ref(false)
+async function loadEnergy(d, my) {
+  eMeter.value = null; eForm.value = null; eNote.value = ''
+  if (!canSeeEnergy(me.value) || d.kind !== 'meter') return
+  if (eRefs.sid !== props.project.id || !eRefs.cats) eRefs.load(props.project.id)   // 同一项目读过就不再整页拉设备和字典（评审 r1 建议 7）
+  try { const r = await api.energyMeters(props.project.id); if (my !== eSeq) return
+    const m = r.items.find((x) => x.device_id === d.id); if (m) { eMeter.value = m; eForm.value = formOf(m) } else eNote.value = '用电分类里没有这块表，这次只保存设备配置。'
+  } catch (e) { if (my === eSeq) eNote.value = `用电配置没读到（${energyErr(e)}），这次只保存设备配置。` }
+}
 async function openEdit(d) {
+  if (eBusy.value) return   // 保存中不让开别的设备（对话框非模态，背后按钮点得到；按钮也置灰）（评审 r2 必须修 1）
   const my = ++eSeq
+  devSaved.value = false; eBusy.value = false; loadEnergy(d, my)
   eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
   form.value = { conn: { ...(d.conn || {}) }, ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
   edit.value = d
@@ -152,11 +167,28 @@ async function openEdit(d) {
     eLoading.value = false
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
+// 保存中不能关对话框、不能开别的设备；切网关 / 项目时（eSeq 变了）晚到的结果丢弃，不落到下一台设备上（评审 r1 必须修 2）。
+// 设备部分存好时已切走、用电配置还没写：不写了，但弹提示，不静默丢（评审 r2）
 async function saveEdit() {
-  if (eLoading.value || eConnBad.value) return
+  if (eLoading.value || eConnBad.value || (eForm.value && kwError(eForm.value.max_kw))) return
   eBusy.value = true; eErr.value = ''
+  const my = eSeq, stale = () => my !== eSeq
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
-  try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${devText(d)} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
+  // 用电字段和打开时一样就不写：未配置的表只改了设备字段时保持未配置（不顺带建成「分表、未归类」）；改了才写（未配置的表连 is_total 一起带上）
+  const touched = eForm.value && eMeter.value && Object.keys(meterBody(eForm.value, { ...eMeter.value, configured: true })).length
+  const eb = touched ? meterBody(eForm.value, eMeter.value) : {}
+  try {
+    if (!devSaved.value) {
+      await api.updateConfigDevice(d.id, body)
+      if (stale()) { if (Object.keys(eb).length) toast.warning(`${devText(d)} 的设备配置已保存到草稿；用电配置没有保存（保存中切走了），请到「用电分类」页签补配`); return }
+      devSaved.value = true; refresh()
+    }
+  } catch (e) { if (!stale()) { eErr.value = errText(e); eBusy.value = false } return }
+  try { if (Object.keys(eb).length) { const x = await api.updateEnergyMeter(props.project.id, d.id, eb); if (stale()) return; eMeter.value = x } }
+  catch (e) { if (!stale()) { eErr.value = `设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」。`; eBusy.value = false } return }
+  if (stale()) return
+  edit.value = null; eBusy.value = false
+  toast.success(`${devText(d)} 已改，记得提交版本${Object.keys(eb).length ? '（用电配置已立即生效）' : ''}`)
 }
 // ---- 提交 ----
 const submitGw = ref('')
@@ -254,7 +286,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             </dl>
             <div v-if="canAct(d)" class="mt-1.5 flex gap-2">
               <template v-if="d.status === 'active'">
-                <Button variant="outline" class="h-10 flex-1" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
+                <Button variant="outline" class="h-10 flex-1" :disabled="eBusy" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
                 <Button variant="outline" class="h-10 flex-1 text-destructive hover:text-destructive" data-testid="card-remove" @click="removing = d"><CircleMinus />移出</Button>
               </template>
               <Button v-else variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
@@ -274,7 +306,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">
                   <template v-if="d.status === 'active'">
-                    <Button size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
+                    <Button size="sm" variant="ghost" :disabled="eBusy" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
                     <Button size="sm" variant="ghost" class="text-destructive hover:text-destructive" data-testid="remove-device" @click="removing = d"><CircleMinus />移出</Button>
                   </template>
                   <Button v-else size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
@@ -317,9 +349,11 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
     <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
     <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 
-    <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && (edit = null)">
+    <Dialog :open="!!edit" :modal="false" @update:open="(o) => !o && !eBusy && (edit = null)">
       <DialogContent class="max-h-[92vh] overflow-y-auto sm:max-w-2xl" data-testid="override-dialog">
         <DialogHeader><DialogTitle>配置 {{ edit?.code }}</DialogTitle><DialogDescription>只存和点表不同的部分；改完要提交版本才生效。</DialogDescription></DialogHeader>
+        <!-- 设备部分已保存（只差用电配置）时整块置灰：再点保存只重试用电配置，这里的改动不会被保存（评审 r1 必须修 1） -->
+        <fieldset :disabled="devSaved || eBusy" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="edit-device-fields">
         <div class="grid gap-3 sm:grid-cols-3">
           <label v-for="f in eFields" :key="f.key" class="text-xs text-muted-foreground">{{ f.label }}<Input v-model="form.conn[f.key]" :type="f.type || 'text'" :class="['mt-1.5', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder"
             :data-testid="`edit-conn-${f.key}`" :aria-invalid="!!eConnErrs[f.key]" />
@@ -347,8 +381,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             </TableBody>
           </Table>
         </div>
+        </fieldset>
+        <section v-if="eForm" class="flex flex-col gap-2 border-t pt-3" data-testid="edit-energy">
+          <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">立即生效，不用提交版本</span></h4>
+          <EnergyFields v-model:form="eForm" :refs="eRefs" :orig="eMeter" :self-id="edit?.id" :disabled="eBusy" /></section>
+        <p v-else-if="eNote" class="text-xs text-muted-foreground" data-testid="edit-energy-note">{{ eNote }}</p>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" :disabled="eBusy" data-testid="override-cancel" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad || (!!eForm && !!kwError(eForm.max_kw))" data-testid="override-save" @click="saveEdit">{{ devSaved ? '只重试用电配置' : '保存到草稿' }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

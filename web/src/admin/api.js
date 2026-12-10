@@ -127,6 +127,20 @@ export const api = {
   removeConfigDevice: (id, confirm, reason = '') => req('POST', `/admin/config-devices/${id}/remove`, { confirm, reason }),
   // 移回项目：b = { bus?, conn?, asset_id?, reason? }；返回设备对象 + config_pending（true = 还要提交版本并下发）
   restoreConfigDevice: (id, b = {}) => req('POST', `/admin/config-devices/${id}/restore`, b),
+  // 用电分类（P1-13 / P1-14；ENERGY_CONFIG 关时 404，客户侧 403）
+  energyCategories: () => req('GET', '/admin/energy-categories'),
+  updateEnergyCategory: (code, b) => req('PATCH', `/admin/energy-categories/${code}`, b),
+  createPresetSubitem: (code, b) => req('POST', `/admin/energy-categories/${code}/subitems`, b),
+  updatePresetSubitem: (id, b) => req('PATCH', `/admin/energy-subitems/${id}`, b),
+  energyMeters: (sid) => req('GET', `/admin/projects/${sid}/energy-meters`),
+  updateEnergyMeter: (sid, did, b) => req('PATCH', `/admin/projects/${sid}/energy-meters/${did}`, b),
+  batchEnergyMeters: (sid, b) => req('PATCH', `/admin/projects/${sid}/energy-meters`, b),
+  energyAreas: (sid) => req('GET', `/admin/projects/${sid}/areas`),
+  createEnergyArea: (sid, b) => req('POST', `/admin/projects/${sid}/areas`, b),
+  updateEnergyArea: (sid, id, b) => req('PATCH', `/admin/projects/${sid}/areas/${id}`, b),
+  deleteEnergyArea: (sid, id) => req('DELETE', `/admin/projects/${sid}/areas/${id}`),
+  energySubitems: (sid) => req('GET', `/admin/projects/${sid}/energy-subitems`),
+  createEnergySubitem: (sid, b) => req('POST', `/admin/projects/${sid}/energy-subitems`, b),
   gatewayConfigs: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/configs?${qs(params)}`),   // 页码分页，新在前
   gatewayConfigAt: (gid, seq) => req('GET', `/admin/gateways/${gid}/configs/${seq}`),
   gatewayRejects: (gid, params = {}) => req('GET', `/admin/gateways/${gid}/rejects?${qs(params)}`),   // 游标分页 {items, page_size, next_cursor, enforce}，最近在前

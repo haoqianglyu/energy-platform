@@ -124,6 +124,40 @@ class AgentSkipTest(unittest.TestCase):
             self.assertTrue(svc.due_jobs(svc.now()))
 
 
+    def test_due_jobs_skip_no_ops(self):
+        """没开通设备运维的站：PRODUCT_ENFORCE=1 时不巡检、不出日报（报告看不到，只花钱）；开关关 / 两个都开 / 没有许可行 / 读失败都照常。"""
+        from tests.test_insight import NOW, FakeStore, ServiceTest  # noqa: F401
+        st = FakeStore()
+        st.products = lambda site: ["energy"]
+        svc = ServiceTest.svc(None, st, None, now=NOW.replace(hour=9, minute=6))
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}), self.assertLogs(level="WARNING") as lg:
+            self.assertEqual(svc.due_jobs(svc.now()), [])
+            svc.due_jobs(svc.now())   # 同一小时第二轮不再记日志
+        self.assertEqual(len([m for m in lg.output if "设备运维" in m]), 1)
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "0"}):
+            self.assertTrue(svc.due_jobs(svc.now()))
+        for prods in (["energy", "ops"], ["ops"], None):   # None = 没有许可行，按两个都开
+            st.products = lambda site, p=prods: p
+            with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}):
+                self.assertTrue(svc.due_jobs(svc.now()), prods)
+
+        def boom(site):
+            raise RuntimeError("db down")
+        st.products = boom
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}), self.assertLogs(level="WARNING"):
+            self.assertTrue(svc.due_jobs(svc.now()))   # 读失败不拦
+
+        def missing(site):
+            raise LookupError("站点不存在")
+        st.products = missing   # 库里没有的站：模块闸不记日志（交给后面的站点查找统一处理）
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}), mock.patch("newco.agent.service.log") as lg:
+            svc._product_sites(svc.now())
+        lg.warning.assert_not_called()
+        st.products = lambda site: ["energy"]
+        st.license_state = lambda site: "active"
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1", "LICENSE_ENFORCE": "1"}):   # 本小时已记过日志，不再记
+            self.assertEqual(svc.due_jobs(svc.now()), [])   # 两个闸同时开：模块闸照样生效
+
 DSN = os.environ.get("TEST_DB_DSN")
 NOTE = "zz-t13"
 
