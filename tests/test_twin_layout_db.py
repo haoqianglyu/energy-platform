@@ -126,46 +126,50 @@ class TwinLayoutDbTest(unittest.TestCase):
             self.assertEqual([d["id"] for d in self.layout("1")["devices"]], ["n1"])
 
     # ---- 逐项降级 + 隔离 ----
-    def test_foreign_refs_removed_item_by_item(self):
-        """手写布局引用了别站的设备和测点：不再整份作废，只摘掉那几项；响应里没有别站的名称、型号、读数。"""
-        raw = {"version": 1, "station": STATION, "devices": [
-            {"id": "mine", "type": "compressor", "device": C1, "points": {"p_kw": f"{M1}:p_total"}},
-            {"id": "theirs", "type": "compressor", "device": FOREIGN_DEV, "points": {"p_kw": FOREIGN_PT}},
-            {"id": "v1", "type": "tank", "points": {"p": FOREIGN_PT}}], "links": [["mine", "v1"], ["theirs", "v1"]]}
-        with self.hand(raw):
-            lay = self.layout()
-            self.fresh()
-            live = self.api._twin_live(self.st)
-        self.assertNotIn("generated", lay)                                # 没有换成自动图
-        self.assertIn("2 项", lay["layout_warning"])
-        dv = {d["id"]: d for d in lay["devices"]}
-        self.assertEqual(list(dv), ["mine", "theirs", "v1"])
-        self.assertEqual((dv["theirs"].get("device"), dv["theirs"]["points"], dv["theirs"]["name"]), (None, {}, "theirs"))
-        self.assertEqual(dv["v1"]["points"], {})
-        self.assertEqual(dv["mine"]["points"]["p_kw"]["status"], "active")
-        body = json.dumps([lay, live], ensure_ascii=False, default=str)
-        for s in (self.foreign_name, FOREIGN_PT, str(MARK)) + ((self.foreign_model,) if self.foreign_model else ()):
-            self.assertNotIn(s, body)
+    def marks(self):
+        """别站信息：库里的名称、型号，测点编码、读数；拷错的文件里节点本身也带着别站的编码 / 名称 / 型号 / 位号。"""
+        return (self.foreign_name, FOREIGN_PT, str(MARK), FOREIGN_DEV + "-node", "别站·文件里的名称", "别站·文件里的型号", "OT-9") + \
+            ((self.foreign_model,) if self.foreign_model else ())
 
-    def test_v2_foreign_refs_removed(self):
-        """schema 2：先逐项核对、再编译（编译后不再核对一遍），同样钉住别站名称、型号、读数、测点编码不出现在响应里。"""
-        raw = {"schema": "newco.twin.site/2", "station": STATION, "assets": [
-            {"id": "mine", "template": "compressor.screw", "device": C1},
-            {"id": "theirs", "template": "compressor.screw", "device": FOREIGN_DEV},
-            {"id": "v1", "template": "tank.vertical", "ports": ["in1", "in2", "out"]}],
-            "bindings": {"mine": {"p_kw": f"{M1}:p_total"}, "theirs": {"p_kw": FOREIGN_PT}, "v1": {"p": {"point": FOREIGN_PT}}},
-            "topology": {"pipes": [{"from": "mine:out", "to": "v1:in1"}, {"from": "theirs:out", "to": "v1:in2"}]}}
-        with self.hand(raw):
+    def check_clean(self, raw):
+        with self.hand(raw), self.assertLogs("twin", "WARNING") as logs:
             lay = self.layout("1")
             self.fresh()
             live = self.api._twin_live(self.st)
-        self.assertNotIn("generated", lay)
-        dv = {d["id"]: d for d in lay["devices"]}
-        self.assertEqual((dv["theirs"].get("device"), dv["theirs"]["points"], dv["v1"]["points"]), (None, {}, {}))
-        self.assertEqual(dv["mine"]["points"]["p_kw"]["status"], "active")
-        body = json.dumps([lay, live], ensure_ascii=False, default=str)
-        for s in (self.foreign_name, FOREIGN_PT, str(MARK)) + ((self.foreign_model,) if self.foreign_model else ()):
+        body = json.dumps([lay, live], ensure_ascii=False, default=str) + "\n".join(logs.output)
+        for s in self.marks():
             self.assertNotIn(s, body)
+        self.assertNotIn("generated", lay)                                # 没有换成自动图
+        self.assertRegex(lay["layout_warning"], r"^手写布局有 \d+ 项与本站对不上")
+        return {d["id"]: d for d in lay["devices"]}
+
+    def test_foreign_refs_removed_item_by_item(self):
+        """手写布局引用了别站的设备和测点：不再整份作废；引用别站设备的节点整个摘掉，别站测点的绑定去掉，本站的照常。"""
+        raw = {"version": 1, "station": STATION, "devices": [
+            {"id": "mine", "type": "compressor", "device": C1, "points": {"p_kw": f"{M1}:p_total"}},
+            {"id": FOREIGN_DEV + "-node", "type": "compressor", "device": FOREIGN_DEV, "name": "别站·文件里的名称",
+             "model": "别站·文件里的型号", "tag": "OT-9", "points": {"p_kw": FOREIGN_PT}},
+            {"id": "v1", "type": "tank", "points": {"p": FOREIGN_PT}}],
+            "links": [["mine", "v1"], [FOREIGN_DEV + "-node", "v1"]]}
+        dv = self.check_clean(raw)
+        self.assertEqual(list(dv), ["mine", "v1"])
+        self.assertEqual(dv["v1"]["points"], {})
+        self.assertEqual(dv["mine"]["points"]["p_kw"]["status"], "active")
+
+    def test_v2_foreign_refs_removed(self):
+        """schema 2：先逐项核对、再编译（编译后不再核对一遍），同样钉住。"""
+        raw = {"schema": "newco.twin.site/2", "station": STATION, "assets": [
+            {"id": "mine", "template": "compressor.screw", "device": C1},
+            {"id": FOREIGN_DEV + "-node", "template": "compressor.screw", "device": FOREIGN_DEV, "name": "别站·文件里的名称",
+             "model": "别站·文件里的型号", "tag": "OT-9"},
+            {"id": "v1", "template": "tank.vertical", "ports": ["in1", "in2", "out"]}],
+            "bindings": {"mine": {"p_kw": f"{M1}:p_total"}, FOREIGN_DEV + "-node": {"p_kw": FOREIGN_PT}, "v1": {"p": {"point": FOREIGN_PT}}},
+            "topology": {"pipes": [{"from": "mine:out", "to": "v1:in1"}, {"from": FOREIGN_DEV + "-node:out", "to": "v1:in2"}]},
+            "views": {"2d": {"nodes": {FOREIGN_DEV + "-node": [100, 100]}}}}
+        dv = self.check_clean(raw)
+        self.assertEqual(list(dv), ["mine", "v1"])
+        self.assertEqual(dv["v1"]["points"], {})
+        self.assertEqual(dv["mine"]["points"]["p_kw"]["status"], "active")
 
     def test_v2_structure_error_still_falls_back(self):
         raw = {"schema": "newco.twin.site/2", "station": STATION, "assets": [{"id": "a", "template": "no.such"}]}

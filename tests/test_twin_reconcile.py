@@ -13,6 +13,7 @@ from unittest import mock
 from newco import twin, twin_auto, twin_site
 
 CONFIG = Path(__file__).resolve().parent.parent / "config" / "twin"
+FIX = Path(__file__).resolve().parent / "fixtures"
 STATIONS = ("st-demo-01", "st-demo-02", "st-demo-03", "st-lab-01", "st-chiller-01")
 
 
@@ -55,9 +56,13 @@ OWN = [{"code": c, "name": c, "kind": "compressor", "model": None, "rated": {}, 
 PST = {"m1:p_total": "active", "m2:p_total": "active", "m2:energy_imp_kwh": "active", "ai:p_tank": "active"}
 
 
+# 拷错文件时节点本身就带着别站的编码 / 名称 / 型号：这些标记任何地方（布局、live、问题项、日志）都不能出现
+FOREIGN = ("other-c9", "别站设备", "秘密型号", "other-m9:p_total", "OT-9")
+
+
 class ReconcileTest(unittest.TestCase):
     def codes(self, issues):
-        return sorted((i["code"], i["ref"]) for i in issues)
+        return sorted((i["code"], i["path"]) for i in issues)
 
     def test_clean_doc_unchanged(self):
         for raw in (V1, V2):
@@ -75,13 +80,12 @@ class ReconcileTest(unittest.TestCase):
             twin.reconcile(raw, OWN[:1], {})
             self.assertEqual(raw, before)
 
-    def test_v1_device_gone_keeps_node(self):
-        doc, issues = twin.reconcile(V1, OWN[:1], PST)            # c2 不在本站
-        c2 = next(d for d in doc["devices"] if d["id"] == "c2")
-        self.assertEqual((c2.get("device"), c2["points"], c2["name"], c2["type"]), (None, {}, "2# 机", "compressor"))
-        self.assertIn(("device_gone", "c2"), self.codes(issues))
+    def test_v1_device_gone_removes_node_and_links(self):
+        doc, issues = twin.reconcile(V1, OWN[:1], PST)            # c2 不在本站：整个节点连同它的连线摘掉
+        self.assertEqual([d["id"] for d in doc["devices"]], ["c1", "v1", "ws"])
+        self.assertEqual(doc["links"], [["c1", "v1"], ["v1", "ws"]])
+        self.assertEqual(self.codes(issues), [("device_gone", "devices[1]"), ("pipe_dropped", "links[1]"), ("pipe_dropped", "links[3]")])
         lay = twin.resolve_layout(doc, OWN[:1], PST)              # 其余节点正常、能出图
-        self.assertEqual([d["id"] for d in lay["devices"]], ["c1", "c2", "v1", "ws"])
         self.assertEqual(lay["devices"][0]["points"]["p_kw"]["status"], "active")
 
     def test_v1_point_gone_and_link_dropped(self):
@@ -89,47 +93,97 @@ class ReconcileTest(unittest.TestCase):
         doc, issues = twin.reconcile(V1, OWN, pst)
         self.assertEqual(next(d for d in doc["devices"] if d["id"] == "v1")["points"], {})
         self.assertEqual(doc["links"], [["c1", "v1"], ["c2", "v1"], ["v1", "ws"]])   # 只少一端没了的那根
-        self.assertEqual(self.codes(issues), [("pipe_dropped", "gone>ws"), ("point_gone", "v1")])
+        self.assertEqual(self.codes(issues), [("pipe_dropped", "links[3]"), ("point_gone", "devices[2]")])
         twin.resolve_layout(doc, OWN, pst)                       # 以前 resolve_layout 抛 ValueError
 
     def test_v2_device_point_pipe(self):
         pst = {k: v for k, v in PST.items() if k != "ai:p_tank"}
         doc, issues = twin.reconcile(V2, OWN[:1], pst)
-        self.assertEqual(self.codes(issues), [("device_gone", "c2"), ("pipe_dropped", "p3"), ("point_gone", "v1")])
-        a = {x["id"]: x for x in doc["assets"]}
-        self.assertNotIn("device", a["c2"])
+        self.assertEqual(self.codes(issues), [("device_gone", "assets[1]"), ("pipe_dropped", "topology.pipes[1]"),
+                                              ("pipe_dropped", "topology.pipes[2]"), ("point_gone", "assets[2]")])
+        self.assertEqual([x["id"] for x in doc["assets"]], ["c1", "v1", "ws"])
         self.assertNotIn("c2", doc["bindings"])
         self.assertEqual(doc["bindings"]["v1"], {})
         out = twin_site.compile_site(doc)
         self.assertEqual([i for i in out["issues"] if i["level"] == "error"], [])
         # 后面的管道保留原编号（views.2d.pipes 按 id 对应，不因删了前面一根而错位）
-        self.assertEqual([p["id"] for p in out["topology"]["pipes"]], ["p1", "p2", "p4"])
-        self.assertEqual(out["links"], [["c1", "v1"], ["c2", "v1"], ["v1", "ws"]])
+        self.assertEqual([p["id"] for p in out["topology"]["pipes"]], ["p1", "p4"])
+        self.assertEqual(out["links"], [["c1", "v1"], ["v1", "ws"]])
+
+    def test_v2_gone_node_scrubbed_everywhere(self):
+        """被摘的节点在 schema 2 里所有引用它的地方都清掉：编译出的 issues（随布局下发）里也不出现它的 id。"""
+        raw = copy.deepcopy(V2)
+        raw["assets"][1].update(id="other-c9", device="other-c9", name="别站设备", model="秘密型号", tag="OT-9")
+        raw["bindings"]["other-c9"] = raw["bindings"].pop("c2")
+        raw["topology"]["pipes"][1] = {"id": "zz-pipe9", "from": "other-c9:out", "to": "v1:in2"}
+        raw["topology"]["power"] = [{"from": "other-c9", "to": "c1"}, {"from": "c1", "to": "v1"}]
+        raw["topology"]["comm"] = [{"id": "b1", "master": "c1", "members": ["other-c9", "v1"]}, {"id": "b2", "master": "other-c9", "members": []}]
+        raw["assets"][2]["part_of"] = "other-c9"
+        raw["views"] = {"2d": {"nodes": {"other-c9": [1, 1], "c1": [2, 2]}, "labels": {"other-c9": {"at": [1, 1]}}, "pipes": {"zz-pipe9": [[0, 0], [1, 1]]}},
+                        "3d": {"place": {"other-c9": {"pos": [0, 0]}, "ws": {"on": "other-c9", "slot": "level1"}}, "pipes": {"zz-pipe9": {}},
+                               "cables": [{"id": "k", "from": "other-c9", "to": "c1"}], "shots": [{"id": "s", "targets": ["other-c9", "c1"]}]}}
+        doc, issues = twin.reconcile(raw, OWN[:1], {**PST, "m2:p_total": "x"})
+        out = twin_site.compile_site(doc)
+        self.assertEqual([i for i in out["issues"] if i["level"] == "error"], [])
+        for blob in (json.dumps(out, ensure_ascii=False), json.dumps(issues, ensure_ascii=False)):
+            for mark in FOREIGN + ("zz-pipe9",):
+                self.assertNotIn(mark, blob)
+        self.assertEqual(out["topology"]["power"], [{"from": "c1", "to": "v1", "kind": "ac"}])
+        self.assertEqual([b["id"] for b in out["topology"]["comm"]], ["b1"])
+
+    def test_v2_coords_only_for_gone_node(self):
+        # 2D 坐标只给了被摘的节点：去掉空的 nodes，前端回到自动排布，不画成一张空的坐标图
+        raw = copy.deepcopy(V2)
+        raw["views"]["2d"]["nodes"] = {"c2": [100, 100]}
+        doc, _ = twin.reconcile(raw, OWN[:1], PST)
+        self.assertNotIn("nodes", doc["views"]["2d"])
+        self.assertNotIn("nodes", twin_site.compile_site(doc).get("view2d") or {})
+
+    def test_foreign_node_fields_never_reach_layout(self):
+        """Codex 第 1 轮必须修 1：节点的 id / 名称 / 型号 / 位号本身就是别站的，摘掉后布局和问题项里都没有。"""
+        v1 = {"version": 1, "devices": [
+            {"id": "a", "type": "compressor", "device": "c1", "points": {"p_kw": "m1:p_total"}},
+            {"id": "other-c9", "type": "compressor", "device": "other-c9", "name": "别站设备", "model": "秘密型号", "tag": "OT-9",
+             "points": {"p_kw": "other-m9:p_total"}},
+            {"id": "v1", "type": "tank", "points": {"p": "other-m9:p_total"}}], "links": [["a", "v1"], ["other-c9", "v1"]],
+            "signals": [["other-c9", "a"]]}
+        doc, issues = twin.reconcile(v1, OWN, PST)
+        lay = twin.resolve_layout(doc, OWN, PST)
+        for blob in (json.dumps(lay, ensure_ascii=False), json.dumps(issues, ensure_ascii=False)):
+            for mark in FOREIGN:
+                self.assertNotIn(mark, blob)
+        self.assertEqual([d["id"] for d in lay["devices"]], ["a", "v1"])
+        self.assertEqual(lay["devices"][0]["points"]["p_kw"]["status"], "active")
+
+    def test_issue_messages_have_positions_only(self):
+        """问题项会进日志：只写文件里的位置和条数，不写节点 id、名称、设备编码、测点引用、管道 id。"""
+        for raw in (V1, V2):
+            doc, issues = twin.reconcile(raw, OWN[:1], {})
+            self.assertTrue({"device_gone", "point_gone", "pipe_dropped"} <= {i["code"] for i in issues})
+            words = {n.get(k) for n in raw.get("assets") or raw["devices"] for k in ("id", "name", "device")} | set(PST) | {"gone", "p3"}
+            for i in issues:
+                self.assertEqual(set(i), {"level", "code", "path", "msg"})
+                self.assertTrue(i["msg"].startswith(i["path"] + "："))
+                rest = i["msg"][len(i["path"]):]
+                for w in filter(None, words):
+                    self.assertNotIn(w, rest, i)
 
     def test_structure_errors_left_to_compile(self):
-        # 文档结构坏 / 模板没了：reconcile 不修，compile_site 报 error，api 仍退回自动图
+        # 文档结构坏 / 模板没了 / 一端没写接口的悬空管道：reconcile 不修，compile_site 报 error，api 仍退回自动图
         bad = copy.deepcopy(V2)
         bad["assets"][0]["template"] = "no.such"
+        bad["topology"]["pipes"].append({"from": "c1:out"})
         doc, _ = twin.reconcile(bad, OWN, PST)
-        self.assertTrue(any(i["code"] == "unknown_template" for i in twin_site.compile_site(doc)["issues"]))
+        codes = {i["code"] for i in twin_site.compile_site(doc)["issues"]}
+        self.assertTrue({"unknown_template", "dangling_pipe"} <= codes)
         for junk in ({"schema": twin_site.SCHEMA_V2, "assets": "x"}, {"version": 1, "devices": None}):
             self.assertEqual(twin.reconcile(junk, OWN, PST), (junk, []))
 
     def test_ownership_list_feeds_reconcile(self):
-        # check_ownership 留着：两种格式都给出不属于本站的清单（reconcile 按它摘）
+        # check_ownership 留着：两种格式都给出不属于本站的清单（reconcile 按同一份清单摘）
         self.assertEqual(sorted(twin.check_ownership(V2, OWN[:1], {})),
                          ["device c2", "point ai:p_tank", "point m1:p_total", "point m2:energy_imp_kwh", "point m2:p_total"])
         self.assertEqual(twin.check_ownership(V1, OWN, PST), [])
-
-    def test_other_station_refs_never_resolved(self):
-        """隔离：布局引用别站的设备 / 测点 → 摘掉后 resolve 只用本站清单，结果里没有别站的名称、型号。"""
-        other = {"code": "c2", "name": "别站·2# 机", "model": "OTHER-M", "kind": "compressor", "rated": {"rated_kw": 99}}
-        doc, _ = twin.reconcile(V1, OWN[:1], {k: v for k, v in PST.items() if not k.startswith("m2")})
-        lay = twin.resolve_layout(doc, OWN[:1], PST)
-        dump = json.dumps(lay, ensure_ascii=False)
-        self.assertNotIn(other["name"], dump)
-        self.assertNotIn(other["model"], dump)
-        self.assertNotIn("m2:p_total", dump)
 
 
 class ExistingStationsTest(unittest.TestCase):
@@ -146,8 +200,8 @@ class ExistingStationsTest(unittest.TestCase):
         devs, pst = station_db("st-lab-01")
         gone = devs[0]["code"]
         raw, found = load_fixed("st-lab-01", devs[1:], {k: v for k, v in pst.items() if not k.startswith(gone + ":")})
-        self.assertIn("device_gone", {i["code"] for i in found})
-        self.assertEqual(len(raw["devices"]), 32)                 # 一个节点都没少
+        self.assertEqual([i["code"] for i in found].count("device_gone"), 1)
+        self.assertEqual(len(raw["devices"]), 31)                 # 只少那一个节点，其余照常、编译无 error
         self.assertEqual([i for i in raw["issues"] if i["level"] == "error"], [])
 
     def test_bind_hints_do_not_change_compile(self):
@@ -174,9 +228,23 @@ class NoPointCardTest(unittest.TestCase):
         d = self.live(lay["devices"])["x1"]
         self.assertEqual((d["state"], d["label"]), ("NO_POINT", "无测点"))
 
-    def test_same_types_without_points(self):
-        devs = [{"id": t, "type": t, "points": {}} for t in ("sensor", "panel", "module")]
-        self.assertEqual({k: v["state"] for k, v in self.live(devs).items()}, dict.fromkeys(("sensor", "panel", "module"), "NO_POINT"))
+    def test_same_types_without_points_unchanged(self):
+        # 只限自动底图的 generic.card：手写布局里无绑定的 sensor / panel / module / lora_gw 保持合并前的显示
+        devs = [{"id": t, "type": t, "points": {}} for t in ("sensor", "panel", "module", "lora_gw")]
+        self.assertEqual({k: (v["state"], v["label"]) for k, v in self.live(devs).items()},
+                         {"sensor": ("OFFLINE", "离线"), "panel": ("OFFLINE", "离线"), "module": ("OFFLINE", "离线"),
+                          "lora_gw": ("OFFLINE", "0/0 节点在线")})
+
+    def test_switch_off_baseline_frozen_on_96cf2e0(self):
+        """Codex 第 1 轮必须修 2：开关关，手写旧格式布局（演示工厂 B + 无绑定的 sensor / panel / module / lora_gw + 引用已移出
+        设备的节点）走 _twin_layout + build_live 的完整输出，和合并前 96cf2e0 上算出的基线逐字段相同（生成方法见生成脚本）。"""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("twin_off_baseline_gen", FIX / "twin_off_baseline_gen.py")
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        want = json.loads((FIX / "twin_off_baseline.json").read_text(encoding="utf-8"))
+        want.pop("_note")
+        self.assertEqual(gen.compute(), want)
 
     def test_card_with_points_still_offline(self):
         dev = {"id": "s1", "type": "sensor", "points": {"temp_c": "s1:temp_c"}, "values_meta": {"temp_c": {"label": "温度"}}}
@@ -273,16 +341,33 @@ class ApiLayoutTest(unittest.TestCase):
             self.assertEqual(dv["c1"]["points"]["p_kw"], {"point": "m1:p_total", "status": "active"})
 
     def test_foreign_refs_item_by_item(self):
-        raw = {"version": 1, "devices": [{"id": "a", "type": "compressor", "device": "c1", "points": {"p_kw": "m1:p_total"}},
-                                         {"id": "b", "type": "compressor", "device": "other-c9", "points": {"p_kw": "other-m9:p_total"}},
-                                         {"id": "v1", "type": "tank", "points": {"p": "other-ai:p_tank"}}],
-               "links": [["a", "v1"], ["b", "v1"]]}
-        lay = self.layout("1", raw)
+        """引用别站设备的节点整个摘掉（节点的 id / 名称 / 型号 / 位号就是别站的）；布局、live、日志里都没有这些标记。"""
+        raw = {"version": 1, "devices": [
+            {"id": "a", "type": "compressor", "device": "c1", "points": {"p_kw": "m1:p_total"}},
+            {"id": "other-c9", "type": "compressor", "device": "other-c9", "name": "别站设备", "model": "秘密型号", "tag": "OT-9",
+             "points": {"p_kw": "other-m9:p_total"}},
+            {"id": "v1", "type": "tank", "points": {"p": "other-m9:p_total"}}], "links": [["a", "v1"], ["other-c9", "v1"]]}
+        with self.assertLogs("twin", "WARNING") as logs:
+            lay = self.layout("1", raw)
         self.assertNotIn("generated", lay)
-        self.assertEqual(lay["layout_warning"], "手写布局有 2 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示")
-        self.assertEqual([(d["id"], d.get("device"), list(d["points"])) for d in lay["devices"]],
-                         [("a", "c1", ["p_kw"]), ("b", None, []), ("v1", None, [])])
-        self.assertNotIn("other-", json.dumps(lay))
+        self.assertEqual(lay["layout_warning"], "手写布局有 3 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示")
+        self.assertEqual([(d["id"], d.get("device"), list(d["points"])) for d in lay["devices"]], [("a", "c1", ["p_kw"]), ("v1", None, [])])
+        live = twin.build_live(lay, {"m1:p_total": (5.0, "GOOD", 1.0, "active"), "other-m9:p_total": (987.6, "GOOD", 1.0, "active")},
+                               gateway_online=True, gateway_age_s=1.0, diag_1h=None, alarms=[])
+        self.assertEqual(live["devices"]["a"]["values"][0]["value"], 5.0)
+        for blob in (json.dumps(lay, ensure_ascii=False), json.dumps(live, ensure_ascii=False), "\n".join(logs.output)):
+            for mark in FOREIGN + ("987.6",):
+                self.assertNotIn(mark, blob)
+
+    def test_retired_refs_are_not_foreign(self):
+        """已移出的设备 / 测点仍算本站的：手写布局引用它们，节点、device 和绑定都在，没有提示（Opus 第 1 轮必须修 1）。"""
+        self.DEVS = self.DEVS + [("r1", "旧机", "compressor", None, {}, None, True, "compressor", None, "asset")]
+        self.PTS = self.PTS + [("r1", "p_total", "active", True)]
+        raw = {"version": 1, "devices": [{"id": "old", "type": "compressor", "device": "r1", "points": {"p_kw": "r1:p_total"}}], "links": []}
+        lay = self.layout(None, raw)
+        self.assertIsNone(lay["layout_warning"])
+        self.assertEqual([(d["id"], d.get("device"), d["points"]) for d in lay["devices"]],
+                         [("old", "r1", {"p_kw": {"point": "r1:p_total", "status": "missing"}})])
 
     def test_malformed_values_never_500(self):
         """设备 / 测点 / id 是 null、数字、数组这类坏值：逐项摘掉或退回自动图，接口不抛异常（以前这类值让整份作废）。"""
@@ -290,8 +375,8 @@ class ApiLayoutTest(unittest.TestCase):
                            "links": []}
         lay = self.layout(None, v1(points={"p_kw": None}))
         self.assertEqual((lay["devices"][0]["points"], lay["layout_warning"][:9]), ({}, "手写布局有 1 项"))
-        lay = self.layout(None, v1(device=7))
-        self.assertEqual((lay["devices"][0].get("device"), lay["devices"][0]["points"]), (None, {}))
+        lay = self.layout(None, v1(device=7))                      # 设备是坏值：当作不属于本站，整个节点摘掉
+        self.assertEqual((lay["devices"], lay["layout_warning"][:9]), ([], "手写布局有 1 项"))
         for bad in (v1(type="spaceship"), {"version": 1, "devices": [{"id": ["x"], "type": "tank"}], "links": []}):
             lay = self.layout(None, bad, repo=True)                # 仓库文件：以前 resolve_layout 抛异常 → 500
             self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "手写布局结构有误，已改用自动布局"))

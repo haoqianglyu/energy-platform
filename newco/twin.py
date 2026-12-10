@@ -160,57 +160,118 @@ def check_ownership(raw: dict, db_devices: list[dict], point_status: dict[str, s
 
 def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> tuple[dict, list[dict]]:
     """逐项降级（组态孪生图计划 §4.3），取代「有一项不属于本站就整份作废」。返回 (新文档, 问题清单)，不改入参：
-    - 设备不在本站（删了、移到别的站、拷错文件）→ 节点留着，去掉 device 关联和它的全部绑定，记 device_gone；
+    - 设备不在本站（删了、移到别的站、拷错文件）→ 整个节点摘掉（节点的 id / 名称 / 型号本身可能就是别站的），连同引用它的
+      管道 / 连线 / 供电边 / 总线成员 / 2D 坐标 / 3D 摆放等，记 device_gone；
     - 绑定的测点不在本站 → 去掉这一条绑定，记 point_gone；
-    - 管道一端的节点在文档里没有 → 只删这一根（schema 2 的 topology.pipes / 旧格式的 links），记 pipe_dropped。
-    已移出（retired）的设备和测点仍算本站的（调用方传全部设备），同以前。文档结构坏、模板没了不在这里修：
-    compile_site 报 error，api 仍退回自动图。问题项只写节点 id / 测点名 / 管道 id，不写别站的设备编码。"""
+    - 管道 / 连线一端的节点在文档里没有 → 只删这一根（schema 2 的 topology.pipes / 旧格式的 links），记 pipe_dropped。
+    已移出（retired）的设备和测点仍算本站的（调用方传全部设备），同以前。文档结构坏、模板没了、一端没写接口的悬空管道
+    （from / to 缺一个或不是「设备:接口」）不在这里修：compile_site 报 error，api 整份退回自动图。
+    问题项只写文件里的位置（如 devices[3]）和条数，不写设备编码、节点 id、名称、型号、测点引用、管道 id（会进日志）。"""
     doc = copy.deepcopy(raw)
-    nodes, pts = _nodes(doc)
+    v2 = "assets" in doc
+    key = "assets" if v2 else "devices"
+    pts = _nodes(doc)[1]
     bad: dict[int, list[str | None]] = {}
     for n, k in _foreign(doc, db_devices, point_status):
         bad.setdefault(id(n), []).append(k)
-    v2 = "assets" in doc
     issues: list[dict] = []
 
-    def note(code, ref, msg):
-        issues.append({"level": "warn", "code": code, "ref": ref, "msg": msg})
+    def note(code, path, msg):
+        issues.append({"level": "warn", "code": code, "path": path, "msg": f"{path}：{msg}"})
 
-    for n in nodes:
-        nid = n.get("id")
-        if None in bad.get(id(n), []):
-            del n["device"]
-            if v2:
-                if isinstance(doc.get("bindings"), dict) and isinstance(nid, str):
-                    doc["bindings"].pop(nid, None)
-            else:
-                n["points"] = {}
-            note("device_gone", nid, f"{nid}：关联的设备不在本站，已去掉设备关联和它的测点绑定")
+    keep, gone = [], set()
+    for i, n in enumerate(doc[key] if isinstance(doc.get(key), list) else []):
+        b = bad.get(id(n), []) if isinstance(n, dict) else []
+        if None in b:
+            if isinstance(n.get("id"), str):
+                gone.add(n["id"])
+            note("device_gone", f"{key}[{i}]", "关联的设备不在本站，已整个摘掉（连同它的管道 / 连线）")
             continue
-        p = pts(n)
-        for key in bad.get(id(n), []):
-            del p[key]
-            note("point_gone", nid, f"{nid}.{key}：绑定的测点不在本站，已去掉这条绑定")
-    ids = {n["id"] for n in nodes if isinstance(n.get("id"), str)}
-    if v2 and isinstance(doc.get("topology"), dict) and isinstance(doc["topology"].get("pipes"), list):
-        pipes, keep = doc["topology"]["pipes"], []
-        for i, p in enumerate(pipes):
+        keep.append(n)
+        if b:
+            p = pts(n)
+            for k in b:
+                p.pop(k, None)
+            note("point_gone", f"{key}[{i}]", f"{len(b)} 条绑定的测点不在本站，已去掉")
+    if isinstance(doc.get(key), list):
+        doc[key] = keep
+    ids = {n["id"] for n in keep if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    gone -= ids   # 和留下的节点同 id 的不算（重复 id 交给 compile_site 报错）
+
+    def on_gone(v) -> bool:
+        return isinstance(v, str) and v in gone
+
+    def pairs(path):   # [a, b] 形式的连线：一端摘掉了就删
+        lst = doc.get(path)
+        if isinstance(lst, list):
+            doc[path] = [x for x in lst if not (isinstance(x, list) and any(isinstance(y, str) and y in gone for y in x))]
+
+    if not v2:
+        if isinstance(doc.get("links"), list):
+            out = []
+            for i, lk in enumerate(doc["links"]):
+                if isinstance(lk, list) and len(lk) == 2 and any(not isinstance(x, str) or x not in ids for x in lk):
+                    note("pipe_dropped", f"links[{i}]", "一端的设备不在图上，已删掉这一根")
+                else:
+                    out.append(lk)
+            doc["links"] = out
+        pairs("signals")
+        return doc, issues
+
+    dropped = set()
+    topo = doc.get("topology") if isinstance(doc.get("topology"), dict) else {}
+    if isinstance(topo.get("pipes"), list):
+        out = []
+        for i, p in enumerate(topo["pipes"]):
             ends = [p.get("from"), p.get("to")] if isinstance(p, dict) else []
             if ends and all(isinstance(e, str) and ":" in e for e in ends) and any(e.split(":", 1)[0] not in ids for e in ends):
-                pid = p.get("id") or f"p{i + 1}"
-                note("pipe_dropped", pid, f"管道 {pid}：一端的设备不在图上，已删掉这一根")
+                dropped.add(p.get("id") or f"p{i + 1}")
+                note("pipe_dropped", f"topology.pipes[{i}]", "一端的设备不在图上，已删掉这一根")
             else:
-                keep.append((i, p))
-        if len(keep) < len(pipes):   # 没写 id 的管道按序号编号：删了前面一根，后面的保留原编号（views 里按 id 对应走线）
-            doc["topology"]["pipes"] = [{**p, "id": p.get("id") or f"p{i + 1}"} if isinstance(p, dict) else p for i, p in keep]
-    elif not v2 and isinstance(doc.get("links"), list):
-        keep = []
-        for lk in doc["links"]:
-            if isinstance(lk, list) and len(lk) == 2 and any(not isinstance(x, str) or x not in ids for x in lk):
-                note("pipe_dropped", f"{lk[0]}>{lk[1]}", f"连线 {lk[0]} → {lk[1]}：一端的设备不在图上，已删掉这一根")
-            else:
-                keep.append(lk)
-        doc["links"] = keep
+                out.append((i, p))
+        if dropped:   # 没写 id 的管道按序号编号：删了前面一根，后面的保留原编号（views 里按 id 对应走线）
+            topo["pipes"] = [{**p, "id": p.get("id") or f"p{i + 1}"} if isinstance(p, dict) else p for i, p in out]
+    if gone:
+        if isinstance(doc.get("bindings"), dict):
+            for g in gone:
+                doc["bindings"].pop(g, None)
+        for n in keep:
+            for k in ("part_of", "select", "status_of"):
+                if isinstance(n, dict) and isinstance(n.get(k), str) and n[k] in gone:
+                    del n[k]
+        if isinstance(topo.get("power"), list):
+            topo["power"] = [e for e in topo["power"] if not (isinstance(e, dict) and (on_gone(e.get("from")) or on_gone(e.get("to"))))]
+        if isinstance(topo.get("comm"), list):
+            buses = []
+            for bus in topo["comm"]:
+                if isinstance(bus, dict) and (on_gone(bus.get("master")) or on_gone(bus.get("via"))):
+                    continue
+                if isinstance(bus, dict) and isinstance(bus.get("members"), list):
+                    bus["members"] = [m for m in bus["members"] if not (isinstance(m, str) and m in gone)]
+                buses.append(bus)
+            topo["comm"] = buses
+        pairs("links")
+        pairs("signals")
+    views = doc.get("views") if isinstance(doc.get("views"), dict) else {}
+    v2d = views.get("2d") if isinstance(views.get("2d"), dict) else {}
+    v3d = views.get("3d") if isinstance(views.get("3d"), dict) else {}
+    for d, drop in ((v2d.get("nodes"), gone), (v2d.get("labels"), gone), (v2d.get("bars"), gone), (v2d.get("pipes"), dropped),
+                    (v3d.get("pipes"), dropped), (v3d.get("place"), gone)):
+        if isinstance(d, dict):
+            for k in [k for k in d if k in drop]:
+                del d[k]
+    if gone:
+        if v2d.get("nodes") == {}:   # 坐标全是被摘节点的：去掉空的 nodes，前端回到自动排布（空 nodes 会走坐标式渲染器画成空图）
+            del v2d["nodes"]
+        if isinstance(v3d.get("place"), dict):   # 挂在被摘设备上的件：去掉手工摆放，按自动布局落地
+            for k in [k for k, pl in v3d["place"].items() if isinstance(pl, dict) and on_gone(pl.get("on"))]:
+                del v3d["place"][k]
+        if isinstance(v3d.get("cables"), list):
+            v3d["cables"] = [c for c in v3d["cables"] if not (isinstance(c, dict) and (on_gone(c.get("from")) or on_gone(c.get("to"))))]
+        for sh in v3d.get("shots") if isinstance(v3d.get("shots"), list) else []:
+            for k in ("targets", "show"):
+                if isinstance(sh, dict) and isinstance(sh.get(k), list):
+                    sh[k] = [x for x in sh[k] if not (isinstance(x, str) and x in gone)]
     return doc, issues
 
 
@@ -532,8 +593,9 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
             d.update(state="MEASURED" if ok else ("NONE" if not d["values"] else "OFFLINE"),
                      label="实测" if ok else ("" if not d["values"] else "离线"))
-        elif t in ("sensor", "panel", "module", "lora_gw") and not dev["points"]:
-            # 一个测点都没绑（自动底图里的通用卡片、绑定被逐项摘掉的读数节点）：无测点，不是离线（all([]) 为真）
+        elif dev.get("template") == "generic.card" and not dev["points"]:
+            # 自动底图里一个测点都没绑的通用卡片：无测点，不是离线（下面的分支 all([]) 为真会判成离线）。
+            # 只限 generic.card：手写布局里其他无绑定节点保持原来的显示（开关关时响应逐字段不变）
             d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
         elif t in ("sensor", "panel", "module", "lora_gw"):
             meta_values(dev, d)
