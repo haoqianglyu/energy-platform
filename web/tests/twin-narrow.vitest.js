@@ -159,10 +159,15 @@ test('窄手机：放不下的状态字按宽度截断（…），不缩字号�
   expect(tw(st, 11) + 12).toBeLessThanOrEqual(n.w / 2 - 32 - 16)
 })
 
-test('处理段压降（竖排小图标行）：窄手机去掉「（两端实测差）」、警示还在；390 宽照旧', async () => {
-  const live = { devices: {}, summary: { treatment_drop: { from: 'v1', to: 'hdr', value: 0.061, warn: true, threshold: 0.05 } } }
-  await mountAt(SITES['3 台（st-demo-01）'], 316, live)
-  expect(w.find('text.tw-drop-t').text()).toBe('压降 0.061 MPa（两端实测差） · ⚠ 滤芯可能堵塞')
-  w.unmount(); await mountAt(SITES['3 台（st-demo-01）'], 286, live)
-  expect(w.find('text.tw-drop-t').text()).toBe('压降 0.061 MPa · ⚠ 滤芯可能堵塞')
+test('处理段压降（竖排小图标行）：整行放不下时先去掉「（两端实测差）」，警示还在，不出图（390 宽带警示时以前就超出图宽）；放得下照旧', async () => {
+  const drop = (warn) => ({ devices: {}, summary: { treatment_drop: { from: 'v1', to: 'hdr', value: 0.061, warn, threshold: 0.05 } } })
+  for (const cw of [316, 301, 286]) {
+    await mountAt(SITES['3 台（st-demo-01）'], cw, drop(true))
+    expect(w.find('text.tw-drop-t').text(), cw).toBe('压降 0.061 MPa · ⚠ 滤芯可能堵塞')
+    const t = w.find('text.tw-drop-t'), x = +t.attributes('x')
+    expect(x + tw('压降 0.061 MPa · ⚠ 滤芯可能堵塞'), cw).toBeLessThanOrEqual(cw - 8)
+    w.unmount(); await mountAt(SITES['3 台（st-demo-01）'], cw, drop(false))
+    expect(w.find('text.tw-drop-t').text(), cw).toBe('压降 0.061 MPa（两端实测差）')
+    w.unmount(); w = null
+  }
 })

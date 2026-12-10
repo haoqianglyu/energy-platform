@@ -190,7 +190,7 @@ const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN
 // ① 按 1:1 或更大画（svg 实际宽 ≥ viewBox 宽），字不会被缩小；② 屏幕上的字号 ≥ 12px，下面 TWIN_SMALL 列的几类次要小字除外
 //    （位号小框 10、单位 10、数据性质徽标 10、状态字 11、处理段说明 11、罐压力刻度 8.5、仪表圈 9.5 / 8.5、状态图标里的「?」7：
 //    在 390 宽和桌面上本来就是这个字号，本 PR 没有动，也不许再变小）；
-// ③ 每台设备的字都在它自己的占位框（.tw-hit 外扩 5，见下）里，不出卡片；④ 不同设备的字互不重叠；⑤ 字都在图里（不出 svg）
+// ③ 每台设备的字都在它自己的占位框（.tw-hit 外扩 3；罐的读数行外扩 5，见下）里，不出卡片；④ 不同设备的字互不重叠；⑤ 字都在图里（不出 svg）
 const TWIN_SMALL = { 'tw-chip-t': 10, 'tw-unit': 10, 'tw-kb-t': 10, 'tw-st': 11, 'tw-lbl': 11, 'tw-tick': 8.5, 'tw-inst': 8.5, q: 7 }
 const twinCheck = (page, small) => page.evaluate((small) => {
   const bad = [], svg = [...document.querySelectorAll('svg.tw2d')].find((s) => s.checkVisibility())
@@ -207,9 +207,10 @@ const twinCheck = (page, small) => page.evaluate((small) => {
     if (r.left < sr.left - 0.5 || r.right > sr.right + 0.5) bad.push(`字出了图：「${t.textContent.trim().slice(0, 12)}」${Math.round(r.left - sr.left)}–${Math.round(r.right - sr.left)} / 图宽 ${Math.round(sr.width)}`)
     if (node) {
       const h = node.querySelector(':scope > .tw-hit').getBoundingClientRect()
-      // 外扩 5 = 占位框本身（.tw-hit 四周各缩了 2）+ 3 的余量：字宽是估算的（tw()），390 宽时罐的读数行「0.6xx MPa(G) 实测」
+      // 外扩 3 的余量：.tw-hit 四周本来就各缩了 2。罐的读数行外扩 5：字宽是估算的（tw()），390 宽时「0.6xx MPa(G) 实测」
       // 实际比估算宽，左边超出占位框 2 px（老样子，390 的输出按要求不动；不压别的东西，见 ④）
-      if (r.left < h.left - 5 || r.right > h.right + 5 || r.top < h.top - 5 || r.bottom > h.bottom + 5) bad.push(`字出了 ${node.dataset.id} 的占位框：「${t.textContent.trim().slice(0, 12)}」`)
+      const m = t.classList.contains('tw-val') && node.classList.contains('tw-t-tank') ? 5 : 3
+      if (r.left < h.left - m || r.right > h.right + m || r.top < h.top - m || r.bottom > h.bottom + m) bad.push(`字出了 ${node.dataset.id} 的占位框：「${t.textContent.trim().slice(0, 12)}」`)
       boxes.push({ id: node.dataset.id, r, s: t.textContent.trim().slice(0, 12) })
     }
   }

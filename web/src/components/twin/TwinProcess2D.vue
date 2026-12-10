@@ -80,12 +80,12 @@ const drop = computed(() => {
   }
   const row = g.value.rows.find((r) => r.ids.some((id) => { const n = g.value.nodes.get(id); return n.depth > A.depth && n.depth < B.depth }))
   if (!row) return null
-  // 窄手机（vspan < 300）：去掉「（两端实测差）」（侧栏里有），整行放不下再按宽度截断；字号不变（12）
-  const nar = g.value.nodes.get(row.ids[0]).narrow
-  const vt = t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa${nar ? '' : '（两端实测差）'}`, vw = t.warn ? '滤芯可能堵塞' : ''
-  if (!nar) return { h: false, row, text: vt, warnText: vw, warn: t.warn }
-  const avail = row.x + row.w - (firstMini.value[g.value.rows.indexOf(row)].x + 12) - 4
-  const ft = fitText(vt, avail), rest = avail - tw(ft) - tw(' · ⚠ ')
+  // 整行（「压降 … MPa（两端实测差） · ⚠ 滤芯可能堵塞」）放不下时：先去掉「（两端实测差）」（侧栏里有），还放不下再按宽度截断；字号不变（12）。
+  // 放得下（不带警示时 390 宽都放得下）就和以前一样
+  const avail = row.x + row.w - (firstMini.value[g.value.rows.indexOf(row)].x + 12) - 4, sep = tw(' · ⚠ ')
+  const full = t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa（两端实测差）`, vw = t.warn ? '滤芯可能堵塞' : ''
+  if (tw(full) + (vw ? sep + tw(vw) : 0) <= avail) return { h: false, row, text: full, warnText: vw, warn: t.warn }
+  const ft = fitText(t.value == null ? full : `压降 ${t.value.toFixed(3)} MPa`, avail), rest = avail - tw(ft) - sep
   return { h: false, row, text: ft, warnText: vw && rest >= tw('滤芯…') ? fitText(vw, rest) : '', warn: t.warn }
 })
 const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.get(r.ids[0])))

@@ -343,7 +343,8 @@ export function mockTwinLive() {
   const pv = (v) => ({ key: 'p', label: '压力', value: v, unit: 'MPa(G)', kind: 'measured', quality: 'GOOD', age_s: 0.5 })
   return {
     station_id: 1, status: 'active', gateway: { online: true, age_s: 0.5 },
-    summary: { total_kw: { value: 48, unit: 'kW', kind: 'measured' }, supply_est: { value: 6.2, unit: 'm³/min', kind: 'estimated' }, running: 2, compressors: 3, alarms_active: 1 },
+    summary: { total_kw: { value: 48, unit: 'kW', kind: 'measured' }, supply_est: { value: 6.2, unit: 'm³/min', kind: 'estimated' }, running: 2, compressors: 3, alarms_active: 1,
+      treatment_drop: { from: 'v1', to: 'hdr', value: 0.061, warn: true, threshold: 0.05 } },   // 处理段压降带警示：手机竖排那一行最长的样子（test:mobile 量它不出图）
     devices: { c1: m('LOAD', 36.2), c2: m('UNLOAD', 11.8), c3: m('STOP', 0),
       v1: { state: 'NORMAL', label: '压力正常', values: [pv(p)], alarm: { severity: 'info', title: '储气罐压力带偏宽' } },
       v2: { state: 'NO_POINT', label: '无测点', values: [] }, f1: { state: 'NO_POINT', values: [] }, f2: { state: 'NO_POINT', values: [] },
