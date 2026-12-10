@@ -429,8 +429,10 @@ def _sub_create(c, request, cat: str, station_id: int | None, name: str, std: st
 
 def _sub_update(c, request, old: dict, body: EnergySubitemPatch) -> dict:
     given = body.model_fields_set
-    # 锁大类行再查重名：项目细分 FOR SHARE（同 _sub_create），平台预置 FOR UPDATE（同新建平台预置细分，它要查所有项目）
-    c.execute("SELECT 1 FROM energy_category WHERE code = %s " + ("FOR UPDATE" if old["station_id"] is None else "FOR SHARE"),
+    # 锁大类行再查重名：项目细分 FOR SHARE（同 _sub_create），平台预置 FOR NO KEY UPDATE（同新建平台预置细分，它要查所有项目）。
+    # 不用 FOR UPDATE：电表写选这个细分时，外键检查先对大类行、再对细分行拿 KEY SHARE；这里已持有细分行锁（_sub），
+    # 再要和 KEY SHARE 互斥的 FOR UPDATE 会成环死锁。NO KEY UPDATE 不挡 KEY SHARE，仍和 FOR SHARE 互斥（查重名照样排队）。
+    c.execute("SELECT 1 FROM energy_category WHERE code = %s " + ("FOR NO KEY UPDATE" if old["station_id"] is None else "FOR SHARE"),
               (old["category_code"],))
     if "name" in given and body.name is None:
         _bad("name 不能为 null")
@@ -568,7 +570,7 @@ def preset_subitem_create(code: Annotated[str, Path(description="大类编码")]
 
         def go():
             with c.transaction():
-                c.execute("SELECT 1 FROM energy_category WHERE code = %s FOR UPDATE", (code,))
+                c.execute("SELECT 1 FROM energy_category WHERE code = %s FOR NO KEY UPDATE", (code,))   # 同 _sub_update：不挡外键的 KEY SHARE
                 if c.execute("SELECT 1 FROM energy_subitem WHERE category_code = %s AND name = %s", (code, body.name)).fetchone():
                     raise ApiError(409, f"大类 {code} 下已有细分「{body.name}」（平台预置或某个项目自建）", "already_exists")
                 out.update(_sub_create(c, request, code, None, body.name, body.std_code))

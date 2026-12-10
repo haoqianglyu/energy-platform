@@ -415,6 +415,49 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", own), ("zz 自建冷机",))
         self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", p["id"]), ("zz 预置甲",))
 
+    def test_preset_rename_vs_meter_pick_no_deadlock(self):
+        """平台预置细分改名（先锁细分行、再锁大类行）和电表写选这个细分（外键检查先大类、后细分拿 KEY SHARE）同时进行：
+        不死锁，两边都成功。大类行用 FOR UPDATE 会和 KEY SHARE 成环（第 2 轮评审复现过）。"""
+        st = self.station()
+        m = self.dev(st, "zz-m")
+        s = self.q("INSERT INTO energy_subitem (category_code, name) VALUES ('hvac', 'zz 预置死锁') RETURNING id")[0]
+        c1 = self.pool.getconn()
+        out = {}
+        try:
+            with c1.transaction():
+                old = W._sub(c1, s, None)
+                t = threading.Thread(target=lambda: out.update(r=self.mpatch(st, m, category_code="hvac", subitem_id=s).status_code))
+                t.start()
+                t.join(1.0)
+                self.assertTrue(t.is_alive(), "电表写应在细分行锁上等")
+                W._sub_update(c1, FAKE_REQ, old, W.EnergySubitemPatch(name="zz 预置死锁改"))
+            t.join(10)
+        finally:
+            self.pool.putconn(c1)
+        self.assertEqual(out, {"r": 200})
+        self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", s), ("zz 预置死锁改",))
+        self.assertEqual(self.cfg(m)[1:3], ("hvac", s))
+
+    def test_preset_rename_waits_for_project_create(self):
+        """平台预置改名查重名前锁大类行：项目里正在新建同名细分（未提交，持大类行 FOR SHARE）时，改名在锁上等，
+        对方提交后看到它，按重名 409。不锁大类行的话两边都成功，同一项目的下拉里出现两个同名细分。"""
+        st = self.station()
+        p = self.q("INSERT INTO energy_subitem (category_code, name) VALUES ('hvac', 'zz 预置乙') RETURNING id")[0]
+        c1 = self.pool.getconn()
+        out = {}
+        try:
+            with c1.transaction():
+                W._sub_create(c1, FAKE_REQ, "hvac", st, "zz 撞名", None)
+                t = threading.Thread(target=lambda: out.update(r=self.req("platform-admin", "PATCH", f"/api/admin/energy-subitems/{p}",
+                                                                          json={"name": "zz 撞名"}).status_code))
+                t.start()
+                t.join(1.0)
+            t.join(10)
+        finally:
+            self.pool.putconn(c1)
+        self.assertEqual(out, {"r": 409})
+        self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", p), ("zz 预置乙",))
+
     def test_batch_is_atomic(self):
         """批量一个事务：中间一块不通过，前面改过的也回滚，报错写明是哪块表；一批里设两块总表也算冲突。全部通过时返回整个项目。"""
         st = self.station()
