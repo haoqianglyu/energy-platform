@@ -32,18 +32,24 @@ MAX_RAW = 16 * 1024 * 1024
 _ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
 
 
-def _raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:
-    """IHDR 决定的解压后字节数（每行前面 1 字节滤波类型）。"""
+def _rows(width: int, height: int, depth: int, color: int, interlace: int) -> list[tuple[int, int]]:
+    """IHDR 决定的扫描行：[(行数, 每行字节数含开头 1 字节滤波类型)]，隔行扫描按 Adam7 七遍。"""
     bits = depth * _CHANNELS[color]
     row = lambda w: 1 + (w * bits + 7) // 8   # noqa: E731
     if not interlace:
-        return height * row(width)
-    total = 0
+        return [(height, row(width))]
+    out = []
     for x0, y0, dx, dy in _ADAM7:
         w, h = (width - x0 + dx - 1) // dx, (height - y0 + dy - 1) // dy
         if w > 0 and h > 0:
-            total += h * row(w)
-    return total
+            out.append((h, row(w)))
+    return out
+
+
+def _raw_size(width: int, height: int, depth: int, color: int, interlace: int) -> int:
+    """解压后应有的字节数。"""
+    return sum(h * n for h, n in _rows(width, height, depth, color, interlace))
+
 
 # 文字字段 → (中文名, 最大字数)。电话 / 邮箱另有格式校验。字数按字符算（同库里 char_length）。
 TEXT_FIELDS = {
@@ -77,7 +83,7 @@ def png_info(data: bytes) -> PngInfo:
         raise BrandInvalid("不是 PNG 文件（文件头不对）")
     pos, first, idat, end = len(PNG_SIG), True, False, False
     width = height = raw = 0
-    zs = []
+    zs, plte, ihdr = [], False, None
     while pos < len(data):
         if end:
             raise BrandInvalid("PNG 的 IEND 后面还有数据")
@@ -98,13 +104,20 @@ def png_info(data: bytes) -> PngInfo:
             width, height, depth, color, comp, filt, inter = struct.unpack(">IIBBBBB", body)
             if not (width and height) or depth not in _COLOR_DEPTHS.get(color, ()) or comp or filt or inter > 1:
                 raise BrandInvalid("PNG 头信息不合法")
-            raw = _raw_size(width, height, depth, color, inter)
+            ihdr = (width, height, depth, color, inter)
+            raw = _raw_size(*ihdr)
             if raw > MAX_RAW:
                 raise BrandInvalid("PNG 尺寸过大")
             first = False
         elif ctype == b"IHDR":
             raise BrandInvalid("PNG 有多个 IHDR")
+        if ctype == b"PLTE":
+            if ihdr[3] in (0, 4) or idat or n == 0 or n % 3 or n // 3 > (1 << ihdr[2] if ihdr[3] == 3 else 256):
+                raise BrandInvalid("PNG 调色板不合法")
+            plte = True
         if ctype == b"IDAT":
+            if ihdr[3] == 3 and not plte:
+                raise BrandInvalid("PNG 索引色图缺调色板")
             idat = True
             zs.append(body)
         end = ctype == b"IEND"
@@ -119,6 +132,11 @@ def png_info(data: bytes) -> PngInfo:
         raise BrandInvalid("PNG 图像数据损坏（无法解压）") from None
     if len(out) != raw or not d.eof or d.unused_data:
         raise BrandInvalid("PNG 图像数据和尺寸对不上（文件损坏）")
+    pos = 0
+    for h, n in _rows(*ihdr):   # 每行开头的滤波类型只能是 0–4（Codex 第 2 轮必须修 1）
+        if max(out[pos:pos + h * n:n]) > 4:
+            raise BrandInvalid("PNG 图像数据损坏（滤波类型不对）")
+        pos += h * n
     return PngInfo(width, height, len(data), hashlib.sha256(data).hexdigest())
 
 
