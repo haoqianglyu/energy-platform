@@ -11,6 +11,7 @@
 //          其余是 <main>；页面的根不是 <main> 时在这里指明
 //   steps  （可选）量之前要做的操作：[{ click: 选择器 }, { fill: 选择器, value: 字 }, ...]，用来切到某个页签、打开对话框
 //   strict （可选）[选择器, ...]：这几块在 390 / 430 下另外量字号 ≥ 12px、输入框 ≥ 16px、可点区域 ≥ 40px（按这三条做过的块才写）
+//   selftest（可选）true：strict 自检在这一页做（往 strict 块里塞 4 个问题，要正好量出 4 个）
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
@@ -58,7 +59,7 @@ export const PAGES = [
   { app: 'admin', path: '/projects', name: '管理 项目' },
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
-  { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'] },
+  { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
