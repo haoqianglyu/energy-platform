@@ -223,6 +223,8 @@ class Service:
         for site in self.ic.sites:
             try:
                 ok = products.allowed(self.store.products(site), "report")
+            except LookupError:   # 库里没有这个站（config-local 叠加了不存在的站）：放过，由后面的 _site_ok 统一记日志、跳过
+                ok = True
             except Exception as e:   # noqa: BLE001
                 if ("product-err", site, hour) not in self.attempted:
                     self.attempted.add(("product-err", site, hour))

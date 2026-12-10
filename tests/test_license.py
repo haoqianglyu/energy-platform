@@ -146,6 +146,13 @@ class AgentSkipTest(unittest.TestCase):
         st.products = boom
         with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}), self.assertLogs(level="WARNING"):
             self.assertTrue(svc.due_jobs(svc.now()))   # 读失败不拦
+
+        def missing(site):
+            raise LookupError("站点不存在")
+        st.products = missing   # 库里没有的站：模块闸不记日志（交给后面的站点查找统一处理）
+        with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}), mock.patch("newco.agent.service.log") as lg:
+            svc._product_sites(svc.now())
+        lg.warning.assert_not_called()
         st.products = lambda site: ["energy"]
         st.license_state = lambda site: "active"
         with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1", "LICENSE_ENFORCE": "1"}):   # 本小时已记过日志，不再记
