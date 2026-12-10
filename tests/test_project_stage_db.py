@@ -21,7 +21,7 @@ SIX = (("platform-admin", "platform_admin"), ("agent_demo", "agent_admin"), ("de
        ("lab", "site_manager"), ("demo-operator", "operator"), ("viewer", "viewer"))
 GW, GW2 = "zz-p107-gw", "zz-p107-gw2"
 APP_BODY = {"customer_name": "zz-p107 客户", "address": "江苏省无锡市新吴区长江路 11 号 zz-p107", "project_name": "zz-p107 跟进站",
-            "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000"}
+            "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", "city_code": "320200"}
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
