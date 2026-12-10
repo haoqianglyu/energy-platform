@@ -10,7 +10,7 @@ const CATS = [['compressor', '空压机', '空压站', 'asset', 'compressor'], [
   ['flow_meter', '流量计', '传感器', 'acq', 'sensor'], ['power_meter', '电表', '电气', 'acq', 'meter'], ['ai_module', '采集模块', '电气', 'acq', 'ai_module'], ['smart_plug', '智能插座', '电气', 'acq', 'other'],
   ['power_supply', '电源', '电气', 'asset', 'other'], ['vfd', '变频器', '电气', 'acq', 'other'], ['chiller', '冷机', '冷站', 'asset', 'other'], ['pump', '水泵', '冷站', 'asset', 'other'],
   ['cooling_tower', '冷却塔', '冷站', 'asset', 'other'], ['lora_node', 'LoRa 采集节点', '网关', 'acq', 'other'], ['lora_gateway', 'LoRa 网关', '网关', 'gateway', 'other'], ['edge_gateway', '边缘网关', '网关', 'gateway', 'other']]
-// 3D 图元模板清单：与 config/twin/templates.yaml 完全一致（36 项，同顺序；tests/test_model_twin_template.py 核对，改 yaml 时同步改这里）。
+// 3D 图元模板清单：与 config/twin/templates.yaml 完全一致（44 项，同顺序；tests/test_model_twin_template.py 核对，改 yaml 时同步改这里）。
 // 种子里 10 号的 'vfd'、12 号的 'compressor' 故意不在清单里：演示上线前录入的清单外旧值
 const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一体机，自带储气罐）'], ['tank.integrated', 'tank', '储气罐（机组自带）'], ['regulator.frl', 'regulator', '调压过滤器'],
   ['manifold.block', 'header', '分气块'], ['valve.vent', 'vent', '放气球阀'], ['panel.distribution', 'panel', '配电箱（含导轨电表）'], ['module.ai8', 'module', '8 路模拟量采集模块'],
@@ -21,7 +21,9 @@ const TWIN = [['compressor.oilfree', 'compressor', '无油静音空压机（一�
   ['comm.usb485', 'part', 'USB 转 RS485（隔离，导轨）'], ['net.switch', 'part', '交换机'], ['inst.pt', 'part', '压力变送器（4–20 mA）'], ['inst.gauge', 'part', '机械压力表'],
   ['fit.silencer', 'part', '消音器'], ['chiller.screw', 'chiller', '螺杆冷水机组（水冷）'], ['pump.vsd', 'pump', '端吸离心泵（变频）'], ['tower.crossflow', 'tower', '横流方形冷却塔（风机变频）'],
   ['header.water', 'water_header', '分 / 集水器（母管）'], ['zone.ahu', 'zone', '空调末端 / 用冷区域（示意）'], ['flowmeter.emf', 'sensor', '电磁流量计'],
-  ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）'], ['panel.power', 'panel', '冷站配电柜（总进线电表）']].map(([name, type, label]) => ({ name, label, type }))
+  ['weather.outdoor', 'sensor', '室外温湿度（百叶箱）'], ['panel.power', 'panel', '冷站配电柜（总进线电表）'], ['compressor.screw', 'compressor', '螺杆空压机'],
+  ['tank.vertical', 'tank', '立式储气罐'], ['dryer.refrigerated', 'dryer', '冷冻式干燥机'], ['filter.line', 'filter', '管道过滤器'], ['header.air', 'header', '压缩空气总管'],
+  ['zone.workshop', 'workshop', '用气车间（示意）'], ['cabinet.control', 'controller', '联控柜 / 电控柜'], ['generic.card', 'sensor', '通用设备（读数卡片）']].map(([name, type, label]) => ({ name, label, type }))
 const twinBad = (v) => (v && !TWIN.some((t) => t.name === v) ? err(400, `3D 图元模板 ${v} 不在模板清单里，请从下拉中选择`) : null)
 const db = {
   categories: CATS.map(([code, name, group_name, role, legacy_kind], i) => ({ code, name, group_name, role, legacy_kind, sort: (i + 1) * 10, status: 'active' })),
