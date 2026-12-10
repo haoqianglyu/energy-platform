@@ -195,7 +195,8 @@ export function reparse(r, edits) {
 export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
   ...(parsed.meta.manual ? { manual: parsed.meta.manual } : {}),   // 超长已作为文件问题挡住保存，这里不截
-  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => r),   // 这几个只在前端用
+  // 这几个只在前端用。说明超长的行本地已报问题、挡保存；发去预演时截到后端上限，免得整批 422 让行问题显示不出来（Codex 第 2 轮必须修）
+  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => (r.note?.length > NOTE_MAX ? { ...r, note: r.note.slice(0, NOTE_MAX) } : r)),
 })
 
 export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')

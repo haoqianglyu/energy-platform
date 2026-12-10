@@ -361,3 +361,17 @@ test('不悄悄截断 / 改写（Codex 第 1 轮必须修）：说明超 300 字
   expect(t.fileProblems.some((x) => x.includes('手册出处超过 500 字'))).toBe(true)
   expect(t.rows[0].problems.some((x) => x.includes('超过 300 字'))).toBe(true)
 })
+
+test('说明超 300 字：预演请求符合后端上限（不整批 422），页面上这一行标出问题、挡住保存（Codex 第 2 轮必须修）', async () => {
+  api.profilePlan = vi.fn(async (b) => {
+    if (b.points.some((p) => (p.note || '').length > 300)) throw Object.assign(new Error('422'), { status: 422 })   // 同后端 PlanRow.note max_length=300
+    return JSON.parse(JSON.stringify(mockPlan(b)))
+  })
+  await openUpload()
+  await pickFile('p.json', JSON.stringify({ points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V', note: 'n'.repeat(301) }, { key: 'i', addr: 1, type: 'uint16', unit: 'A' }] }))
+  expect(api.profilePlan).toHaveBeenCalledTimes(1)
+  expect(api.profilePlan.mock.calls[0][0].points[0].note.length).toBe(300)
+  expect($('[data-testid=upload-row-1]').textContent).toContain('超过 300 字')
+  expect($('[data-testid=upload-row-1]').dataset.bad).toBe('blocked')
+  expect(saveBtn().disabled).toBe(true)
+})
