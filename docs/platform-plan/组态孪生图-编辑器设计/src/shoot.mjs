@@ -1,7 +1,7 @@
 // 截图：先在 web/ 里 npm ci，再 node src/build.mjs && node src/shoot.mjs [名字前缀]
 // PNG 不进仓库。默认出在本目录；SHOTS=/别的目录 可以改输出位置；PW=…/playwright/index.mjs 可以指定别处装好的 playwright。
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 const D = join(dirname(fileURLToPath(import.meta.url)), '..')
 const { chromium } = await import(process.env.PW || '../../../../web/node_modules/playwright/index.mjs')
 const OUT = process.env.SHOTS || D
@@ -23,7 +23,7 @@ for (const [name, w, h, full, themes] of JOBS) {
   for (const t of themes) {
     const p = await b.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 2 })
     p.on('pageerror', (e) => console.log(name, String(e)))
-    await p.goto(`file://${D}/${name}.html?theme=${t}`)
+    await p.goto(`${pathToFileURL(join(D, name + '.html'))}?theme=${t}`)
     await p.waitForTimeout(200)
     const ov = await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     if (ov > 0) console.log(name, t, '横向溢出', ov)
