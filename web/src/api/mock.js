@@ -4,6 +4,7 @@ import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
 import { energyApi } from './mockEnergy.js'
+import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
@@ -522,6 +523,12 @@ export function mockAdmin(method, path, body, me) {
     const r = energyApi(method, p, me, { visible: () => projDb.stations.filter((s) => plat || mine.has(s.agent_id)).map((s) => s.id),
       devices: (sid) => devcfgDevices(sid, (x) => ledgerRows().gws.filter((g) => g.project.id === x)) }, body || {}); if (r) return r }
   { const r = projectsApi(method, p, q, body, me); if (r) return r }
+  { const ss = me?.scopes || [], mine = ss.map((s) => s.agent?.id).filter(Boolean)
+    // 不带 station_id：能看到项目的按缺省项目（这里取看得到的 id 最小的项目），名下没项目的代理商管理员按 id 最小的代理商
+    const defaultAgent = () => mStations.filter((st) => mine.includes(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code))
+      .sort((a, b) => a.id - b.id)[0]?.agent ?? (mine.length ? Math.min(...mine) : null)
+    const r = brandApi(method, p, q, body, me, { agents: adminDb.agents, stationAgent: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, defaultAgent, support: platformSupport,
+      sees: (sid) => { const st = projDb.stations.find((x) => x.id === sid); return !!st && (mine.includes(st.agent_id) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) } }); if (r) return r }   // 贴牌（P1-18）
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
   const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))
@@ -1179,3 +1186,7 @@ function seg17Api(method, p, q, body, me, platform, mine) {
 }
 export { mockList, MockListError } from '../lib/listing.js'   // 模拟数据公共函数（列表分页规范 §7.3）
 export { mockEnergyBreakdown, mockEnergyTrend } from './mockEnergyAnalysis.js'   // 看板用能分析（P1-16）
+
+// 贴牌（P1-18）：平台缺省的客服 = 平台设置里的（同后端）；看板 GET /api/brand 的模拟
+function platformSupport() { return Object.fromEntries(Object.entries(settingsDb).filter(([k]) => k.startsWith('support.')).map(([k, v]) => [k.slice(8), v[0] || null])) }
+export const mockBrand = (stationId) => brandBoard(stationId, platformSupport())

@@ -13,7 +13,7 @@ import { login } from '../auth.js'
 import { theme, themePref, setThemePref, THEME_OPTIONS } from '../theme.js'
 import POSTER from './login-poster.json'
 import BrandLogo from '../components/BrandLogo.vue'
-import { brand } from '../brand.js'
+import { PLATFORM as brand } from '../brand.js'   // 登录页不换牌（登录前不知道是谁的客户，规划 3.7 第二期）
 import IcpLink from '@/components/icp/IcpLink.vue'
 
 const route = useRoute()
@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
 <template>
   <div ref="rootEl" class="lp3">
     <header class="lp3-head">
-      <div class="lp3-brand"><BrandLogo :size="28" /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
+      <div class="lp3-brand"><BrandLogo :size="28" platform /><span class="lp3-name"><b>{{ brand.name }}</b><small>{{ brand.tagline }}</small></span></div>
       <div class="lp3-hr"><span class="lp3-live"><i></i>演示站点 · 本地模拟</span>
         <div class="lp3-theme ui-scope" role="group" aria-label="主题">
           <button v-for="o in THEME_OPTIONS" :key="o.value" type="button" class="lp3-tb" :aria-pressed="themePref === o.value" :data-testid="`theme-${o.value}`" @click="setThemePref(o.value)"><span :class="['lp3-ic', `lp3-ic-${o.value}`]"></span>{{ o.label }}</button>

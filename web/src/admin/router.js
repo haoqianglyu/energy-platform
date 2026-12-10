@@ -1,8 +1,10 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { ensureUser, logout, setUnauthorizedHandler } from '../auth.js'
 import { hadSession, shouldDropOnClose, clearMark } from './session.js'
-import { NAV, can, homePath } from './nav.js'
+import { NAV, can, canSee, homePath } from './nav.js'
 import { ensureMe, clearMe } from './me.js'
+import { api } from './api.js'
+import { loadBrand, resetBrand, primeBrand, syncTitle, adminTitle } from '../brand.js'
 import AdminLayout from './layouts/AdminLayout.vue'
 import { installChunkReload } from '../chunkReload.js'
 import Login from './views/Login.vue'
@@ -27,8 +29,9 @@ const Alarms = () => import('./views/Alarms.vue')
 const AlarmDetail = () => import('./views/AlarmDetail.vue')
 const Maintenance = () => import('./views/Maintenance.vue')
 const Overview = () => import('./views/Overview.vue')   // ECharts 只在这一页按需加载
+const BrandPage = () => import('./views/BrandPage.vue')
 
-const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance }
+const PAGES = { overview: Overview, agents: Agents, users: Users, projects: Projects, devices: Devices, gateways: Gateways, models: Models, logs: Logs, settings: Settings, alarms: Alarms, maintenance: Maintenance, brand: BrandPage }
 
 // 线上：管理子域根路径（Caddy 回退到 /admin.html）→ history 路由；
 // 本地 / 预览：从 /admin.html 打开（dev server 的回退是看板的 index.html）→ hash 路由
@@ -66,21 +69,33 @@ router.beforeEach(async (to) => {
   let u = await ensureUser()
   if (u && !u.mock && shouldDropOnClose()) { await logout(); clearMark(); u = null }   // 上次没勾「保持登录」
   const m = await ensureMe(u)
+  syncBrand(u)
   if (to.name === 'login') return u ? homePath(m) : true
   if (!u) return { name: 'login', query: { ...(to.fullPath === '/' ? {} : { redirect: to.fullPath }), ...(hadSession() ? { expired: '1' } : {}) } }
   const home = homePath(m)
   if (home === '/forbidden') return to.name === 'forbidden' ? true : { name: 'forbidden' }
   if (to.name === 'home' || to.name === 'forbidden') return home
   if (to.meta.cap && !can(m, to.meta.cap)) return home
+  if (to.meta.nav?.only && to.name === to.meta.nav.name && !canSee(m, to.meta.nav)) return home   // 品牌设置只给代理商范围（平台在代理商详情里改）
   if (to.meta.app && !['platform', 'agent'].includes(m?.caps?.projects?.scope)) return home
   return true
 })
 setUnauthorizedHandler(() => {
-  clearMe()
+  clearMe(); syncBrand(null)
   const cur = router.currentRoute.value
   if (cur.name !== 'login') router.replace({ name: 'login', query: { redirect: cur.fullPath, expired: '1' } })
 })
-router.afterEach((to) => { document.title = `${to.meta.title ? to.meta.title + ' · ' : ''}刻度云管理平台`; if (to.name && to.name !== 'login' && to.name !== 'forbidden') prefetch() })
+// 侧栏、页面标题、许可卡片 / 无授权页的客服行跟着牌子走（P1-18）：登录后按账号取一次 /api/brand（不带 station_id = 看板缺省项目那家），
+// 换账号重取（先用这个账号上次的缓存），退出 / 未登录回到平台缺省（登录页不换牌）
+let brandFor = null
+function syncBrand(u) {
+  const who = u?.username || null
+  if (who === brandFor) return
+  brandFor = who
+  if (who) { primeBrand(who); loadBrand(() => api.currentBrand()) } else resetBrand()
+}
+syncTitle(router, adminTitle)
+router.afterEach((to) => { if (to.name && to.name !== 'login' && to.name !== 'forbidden') prefetch() })
 // 发版后旧标签页：没加载过的页面分包已 404，跳转会被静默中止（菜单点不动、刷新才好）→ 整页跳到目标页
 installChunkReload(router)
 // 登录后空闲时把各页分包预先下载：点菜单不用再等网络，发版后已开着的页面也少踩上面那种 404

@@ -1,5 +1,6 @@
 <script setup>
-// 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
+// 代理商详情：头部 + 页签（项目 / 账号 / 操作日志 / 品牌 / 设置）。设置页签（危险区：停用 / 启用）只对 can('agents','rw') 显示。
+// 品牌页签（P1-18）：有「品牌」能力就显示（平台开通 / 关闭、编辑；代理商看自己的），直营不能贴牌、不显示。
 // 一期不做「以代理商视角查看」、许可列、配额。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
@@ -17,6 +18,7 @@ import ConfirmDanger from '../components/ConfirmDanger.vue'
 import CopyCode from '../components/CopyCode.vue'
 import AuditTable from '../components/AuditTable.vue'
 import UsersTable from '../components/UsersTable.vue'
+import BrandPanel from '../components/BrandPanel.vue'
 import { useServerList } from '@/lib/useServerList.js'
 import ListPager from '@/components/list/ListPager.vue'
 import { api, errText } from '../api.js'
@@ -29,6 +31,7 @@ const route = useRoute(), router = useRouter()
 const a = ref(null), err = ref(''), tab = ref('projects')
 const drawer = ref(false), danger = reactive({ open: false, busy: false, error: '' })
 const rw = computed(() => can('agents', 'rw'))
+const brandTab = computed(() => can('brand') && !a.value?.is_direct)
 const isPlatform = computed(() => me.value?.caps?.agents?.scope === 'platform')
 const mask = (p) => (p && p.length === 11 ? `${p.slice(0, 3)} **** ${p.slice(7)}` : p || '—')
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
@@ -87,6 +90,7 @@ onUnmounted(() => { crumb.value = '' })
           <TabsTrigger value="projects" data-testid="tab-projects">项目 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.project_count ?? projs.total ?? '—' }}</Badge></TabsTrigger>
           <TabsTrigger value="users" data-testid="tab-users">账号 <Badge variant="secondary" class="ml-1 px-1.5">{{ a.user_count }}</Badge></TabsTrigger>
           <TabsTrigger value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
+          <TabsTrigger v-if="brandTab" value="brand" data-testid="tab-brand">品牌</TabsTrigger>
           <TabsTrigger v-if="rw" value="settings" data-testid="tab-settings">设置</TabsTrigger>
         </TabsList>
 
@@ -117,6 +121,8 @@ onUnmounted(() => { crumb.value = '' })
         </TabsContent>
 
         <TabsContent value="logs" class="mt-4"><AuditTable v-if="tab === 'logs'" :params="{ agent_id: a.id }" /></TabsContent>
+
+        <TabsContent v-if="brandTab" value="brand" class="mt-4"><BrandPanel v-if="tab === 'brand'" :agent-id="a.id" /></TabsContent>
 
         <TabsContent v-if="rw" value="settings" class="mt-4">
           <div class="rounded-lg border border-destructive/40" data-testid="danger-zone">

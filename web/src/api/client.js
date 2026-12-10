@@ -82,6 +82,17 @@ const sq = (stationId) => (stationId == null ? '' : `station_id=${encodeURICompo
 /** GET /api/stations：当前用户可见的站点树 { default_station_id, tree, stations } */
 export const getStations = () => call('/stations', (m) => m.mockStations())
 
+/** GET /api/brand?station_id=：当前账号该看到的品牌（P1-18）。不走 call()：取失败只是用平台缺省，不把全局数据源标成「连接中断」；
+ *  本地开发后端不通时用模拟数据（localStorage['newco.mock.brand'] = '1' 模拟经销商客户的账号，见 mockBrand） */
+export async function getBrand(stationId) {
+  // 本地开发：后端还没确认是通的（站点列表走了模拟数据，或还没探测过）就直接用模拟数据，不白发一次请求
+  if (MOCK_ENABLED && dataSource.value !== 'live') return (await mock).mockBrand(stationId)
+  try { return await request(`/brand?${sq(stationId)}`, { timeoutMs: 6000 }) } catch (e) {
+    if (MOCK_ENABLED && !(e instanceof Unauthorized) && !e?.status) return (await mock).mockBrand(stationId)
+    throw e
+  }
+}
+
 /** GET /api/overview?station_id= */
 export const getOverview = (stationId) => call(`/overview?${sq(stationId)}`, (m) => m.mockOverview(), 6000)
 

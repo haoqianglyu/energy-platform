@@ -13,6 +13,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import BrandLogo from '../../components/BrandLogo.vue'
+import { brand, showPoweredBy, POWERED_BY } from '../../brand.js'   // 经销商贴牌（P1-18）：方形图标 / 首字 + 名称
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { visibleGroups, roleLabel, scopeLabel } from '../nav.js'
 import { pending, expiring, offline, refreshPending } from '../pending.js'
@@ -70,7 +71,7 @@ async function doLogout() {
           <SidebarMenuButton size="lg" as-child>
             <router-link to="/">
               <span class="flex aspect-square size-8 shrink-0 items-center justify-center" data-testid="admin-logo"><BrandLogo :size="30" /></span>
-              <span class="grid flex-1 text-left leading-tight"><span class="truncate text-sm font-semibold">刻度云</span><span class="truncate text-xs text-muted-foreground">管理平台</span></span>
+              <span class="grid flex-1 text-left leading-tight"><span class="truncate text-sm font-semibold" data-testid="admin-brand-name">{{ brand.name }}</span><span class="truncate text-xs text-muted-foreground">管理平台</span></span>
             </router-link>
           </SidebarMenuButton>
         </SidebarMenuItem>
@@ -118,6 +119,7 @@ async function doLogout() {
     </SidebarContent>
 
     <SidebarFooter>
+      <p v-if="showPoweredBy()" class="px-2 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden" data-testid="powered-by">{{ POWERED_BY }}</p>
       <div v-if="!cardClosed" class="relative rounded-lg border bg-background p-3 text-xs group-data-[collapsible=icon]:hidden" data-testid="dash-card">
         <Tooltip>
           <TooltipTrigger as-child>

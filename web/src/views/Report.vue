@@ -22,6 +22,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { Tool, ToolHeader, ToolContent } from '@/components/ai-elements/tool'
 import { Download } from '@lucide/vue'
+import BrandLogo from '../components/BrandLogo.vue'
+import { brand, isAgent, showPoweredBy, POWERED_BY } from '../brand.js'
 import '../styles/ai.css'
 
 const route = useRoute()
@@ -216,6 +218,11 @@ onBeforeUnmount(() => {
         <p class="mt-1.5 text-[13px] text-muted-foreground">日报每天 {{ daily?.schedule?.daily_at || '07:00' }} 起草，巡检有结果后生成。可以在左侧选别的日期。</p>
       </div>
       <template v-else-if="rep">
+        <!-- 打印 / 导出 PDF 的页眉：页头在打印时藏掉，经销商贴牌时这里补一行经销商的牌子（P1-18；平台缺省不加，打印件和原来一样；纸是白的，固定用浅色底的图） -->
+        <div v-if="isAgent()" class="mb-3 hidden items-center gap-2 border-b pb-2 text-sm font-semibold print:flex" data-testid="print-brand">
+          <BrandLogo :size="20" wide theme="light" /><span v-if="!brand.logo_light_url">{{ brand.name }}</span>
+          <span v-if="showPoweredBy()" class="ml-auto text-xs font-normal text-muted-foreground">{{ POWERED_BY }}</span>
+        </div>
         <header class="flex flex-wrap items-end gap-4 border-b pb-4">
           <div class="min-w-0">
             <h1 class="m-0 font-serif text-[22px] font-semibold tracking-tight">{{ stationName }} · 日报 {{ date }}</h1>

@@ -519,7 +519,12 @@ class AdminTwinDbTest(unittest.TestCase):
             with mock.patch.object(twin, "load_layout", lambda *a, **k: real(*a, config_dir=Path(tmp), **k)):
                 full = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=current")))
                 self.assertIn(full["used"], ("auto", "default"))                     # 确实走到了仓库文件、编译失败退回
-                self.assertIn(f"{ST_B}-m1", full["layout"]["layout_warning"])         # 能编辑的人：原文照给
+                self.assertIn(f"{ST_B}-m1", full["fallback"])                         # 能编辑的人：原文照给（fallback）
+                self.assertNotIn(f"{ST_B}-m1", full["layout"]["layout_warning"])      # 布局本身同看板：只有通用说明（#132）
+                board = json.dumps(self.board()[0], ensure_ascii=False)              # 看板（所有能看站的人）：不带原文（#132）
+                self.assertEqual(self.board()[0]["layout_warning"], full["layout"]["layout_warning"])
+                for x in (f"{ST_B}-m1", B_NAME, "no.such"):
+                    self.assertNotIn(x, board)
                 for who in ("demo-admin", "lab", "demo-operator", "viewer"):
                     for tail in ("/preview?source=current", "/preview", ""):
                         text = self.req(who, "GET", self.url(tail)).text
