@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { toast } from 'vue-sonner'
 import { api, errText } from '../api.js'
 import { OWNERSHIP } from '../assets.js'
 import { DRIVER, latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
@@ -115,7 +116,7 @@ async function save() {
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}) } }) }
   let d
   try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { if (my === openSeq) { err.value = errText(e); busy.value = false } return }
-  if (my !== openSeq) return
+  if (my !== openSeq) { if (isMeter.value && Object.keys(meterBody(eForm.value, null)).length) toast.warning(`设备 ${d.code} 已配入草稿；用电配置没有保存（对话框被关掉了），请到「用电分类」页签补配`); return }   // 评审 r2 建议 2
   await saveEnergy(d, my); if (my === openSeq) busy.value = false
 }
 const label = 'mb-1.5 block text-xs text-muted-foreground'

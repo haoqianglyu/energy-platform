@@ -150,6 +150,7 @@ async function loadEnergy(d, my) {
   } catch (e) { if (my === eSeq) eNote.value = `用电配置没读到（${energyErr(e)}），这次只保存设备配置。` }
 }
 async function openEdit(d) {
+  if (eBusy.value) return   // 保存中不让开别的设备（对话框非模态，背后按钮点得到；按钮也置灰）（评审 r2 必须修 1）
   const my = ++eSeq
   devSaved.value = false; eBusy.value = false; loadEnergy(d, my)
   eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
@@ -166,18 +167,23 @@ async function openEdit(d) {
     eLoading.value = false
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
-// 保存中不能关对话框；切网关时（eSeq 变了）晚到的结果丢弃，不落到下一台设备上（评审 r1 必须修 2）
+// 保存中不能关对话框、不能开别的设备；切网关 / 项目时（eSeq 变了）晚到的结果丢弃，不落到下一台设备上（评审 r1 必须修 2）。
+// 设备部分存好时已切走、用电配置还没写：不写了，但弹提示，不静默丢（评审 r2）
 async function saveEdit() {
   if (eLoading.value || eConnBad.value || (eForm.value && kwError(eForm.value.max_kw))) return
   eBusy.value = true; eErr.value = ''
   const my = eSeq, stale = () => my !== eSeq
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
-  try {
-    if (!devSaved.value) { await api.updateConfigDevice(d.id, body); if (stale()) return; devSaved.value = true; refresh() }
-  } catch (e) { if (!stale()) { eErr.value = errText(e); eBusy.value = false } return }
   // 用电字段和打开时一样就不写：未配置的表只改了设备字段时保持未配置（不顺带建成「分表、未归类」）；改了才写（未配置的表连 is_total 一起带上）
   const touched = eForm.value && eMeter.value && Object.keys(meterBody(eForm.value, { ...eMeter.value, configured: true })).length
   const eb = touched ? meterBody(eForm.value, eMeter.value) : {}
+  try {
+    if (!devSaved.value) {
+      await api.updateConfigDevice(d.id, body)
+      if (stale()) { if (Object.keys(eb).length) toast.warning(`${devText(d)} 的设备配置已保存到草稿；用电配置没有保存（保存中切走了），请到「用电分类」页签补配`); return }
+      devSaved.value = true; refresh()
+    }
+  } catch (e) { if (!stale()) { eErr.value = errText(e); eBusy.value = false } return }
   try { if (Object.keys(eb).length) { const x = await api.updateEnergyMeter(props.project.id, d.id, eb); if (stale()) return; eMeter.value = x } }
   catch (e) { if (!stale()) { eErr.value = `设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」。`; eBusy.value = false } return }
   if (stale()) return
@@ -280,7 +286,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             </dl>
             <div v-if="canAct(d)" class="mt-1.5 flex gap-2">
               <template v-if="d.status === 'active'">
-                <Button variant="outline" class="h-10 flex-1" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
+                <Button variant="outline" class="h-10 flex-1" :disabled="eBusy" data-testid="card-edit" @click="openEdit(d)"><Settings2 />配置</Button>
                 <Button variant="outline" class="h-10 flex-1 text-destructive hover:text-destructive" data-testid="card-remove" @click="removing = d"><CircleMinus />移出</Button>
               </template>
               <Button v-else variant="outline" class="h-10 flex-1" data-testid="card-restore" @click="restoring = d"><Undo2 />移回</Button>
@@ -300,7 +306,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">
                   <template v-if="d.status === 'active'">
-                    <Button size="sm" variant="ghost" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
+                    <Button size="sm" variant="ghost" :disabled="eBusy" data-testid="edit-device" @click="openEdit(d)"><Settings2 />配置</Button>
                     <Button size="sm" variant="ghost" class="text-destructive hover:text-destructive" data-testid="remove-device" @click="removing = d"><CircleMinus />移出</Button>
                   </template>
                   <Button v-else size="sm" variant="ghost" data-testid="restore-device" @click="restoring = d"><Undo2 />移回</Button>
