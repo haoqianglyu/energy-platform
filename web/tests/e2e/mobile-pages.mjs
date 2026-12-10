@@ -93,6 +93,8 @@ export const PAGES = [
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'public/templates/pointmap-template.xlsx' }] },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·改一行', ready: '[data-testid=upload-form-6]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-edit-6]' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·不导入问题行', ready: '[data-testid=upload-dropped]', strict: ['[data-testid=draft-dialog]'],
+    steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-drop]' }] },
   // 硬件详情（P1-10，原设备库的设备详情）：1 = 设备库假数据里的硬件；1010 = 设备配置假数据里按型号一步建的台账（惠山一号 1 号网关第 1 台）
   { app: 'admin', path: '/hardware/1', name: '管理 硬件详情', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },
