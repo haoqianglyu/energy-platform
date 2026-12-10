@@ -49,6 +49,12 @@ async function route(path, comp, routes = [], pattern = path.split('?')[0]) {
   mounted.push(w); await settle(); return { w, router }
 }
 const mnt = async (C, props) => { const w = mount(C, { props, attachTo: document.body }); mounted.push(w); await settle(); return w }
+// DeviceConfigTab 读写地址栏的 ?gw= / ?page=（P1-10），要挂一个路由
+const mntR = async (C, props) => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+  router.push('/'); await router.isReady()
+  const w = mount(C, { props, attachTo: document.body, global: { plugins: [router] } }); mounted.push(w); await settle(); return w
+}
 let anim
 beforeEach(() => {
   for (const k of Object.keys(api)) delete api[k]
@@ -388,7 +394,7 @@ describe('项目详情：标记后重取项目，阶段条和许可卡片跟着�
 describe('设备配置页签：跟进阶段', () => {
   test('没有网关：只有说明，没有「还没有网关」和空表', async () => {
     api.gateways = async () => ({ items: [] })
-    await mnt(DeviceConfigTab, { project: P(9, 'lead') })
+    await mntR(DeviceConfigTab, { project: P(9, 'lead') })
     expect($('devcfg-lead').textContent).toContain('签合同后才能配置网关和设备')
     expect(document.body.textContent).not.toContain('还没有网关'); expect(document.body.querySelector('table')).toBeNull()
   })
@@ -396,12 +402,12 @@ describe('设备配置页签：跟进阶段', () => {
     api.gateways = async () => ({ items: [{ id: 'gw-1', name: '网关' }] })
     api.gatewayConfig = async (g) => ({ gateway: g, config_source: 'db', buses: [], draft: { ok: true, errors: [], cfg_version: 'v1' }, latest: { id: 1, seq: 1, cfg_version: 'v1' } })
     api.configDevices = async (_, p) => page([], p); api.gatewayConfigs = async (_, p) => page([], p)
-    await mnt(DeviceConfigTab, { project: P(9, 'lead') })
+    await mntR(DeviceConfigTab, { project: P(9, 'lead') })
     expect($('devcfg-lead')).not.toBeNull(); expect($('draft-clean')).not.toBeNull()   // 网关和配置照常读出来
   })
   test('已签合同：没有说明，没网关时照旧提示去登记', async () => {
     api.gateways = async () => ({ items: [] })
-    await mnt(DeviceConfigTab, { project: P(9, 'signed') })
+    await mntR(DeviceConfigTab, { project: P(9, 'signed') })
     expect($('devcfg-lead')).toBeNull(); expect(document.body.textContent).toContain('还没有网关')
   })
 })

@@ -1893,7 +1893,8 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
-       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn
+       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn, d.asset_id AS aid,
+       s.agent_id AS sagent, da.agent_id AS aagent
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
 LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
@@ -1940,6 +1941,11 @@ def devices_list(request: Request,
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
+        # 台账（硬件详情入口）按行判，同 _privileged：平台，或这台设备的站归自己管辖的代理商（混合角色时别的站按客户口径给 null）；
+        # 台账本身也要在自己名下，不然硬件详情是 404（项目换过代理商、原硬件还在原代理商名下）
+        # 按行判（同 _privileged）。「台账也归这个代理商」这半句按 99q 的 device_asset_check_binding 是多余的（已安装台账的代理商必须等于站的代理商），
+        # 留着只是兜底：万一哪天不一致，宁可不给链接也不给指向 404 的死链
+        hw = lambda sagent, aagent: _privileged(sc, sagent) and (sc.kind == "platform" or aagent in (sc.agent_ids or ()))   # noqa: E731
         args: dict = {"_order": _station_order()}
         base = _scope_x(sc, args)
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
@@ -1949,12 +1955,14 @@ def devices_list(request: Request,
                          codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
-                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
+                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}, x.aid, x.acode, x.sagent, x.aagent",
             from_sql=DEVICE_FROM, conds=[*base, *filt.values()], args=args, keys=DEVICE_SORTS[sname], params=params,
             row=lambda r: {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
                            "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
                            "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
-                           "points": r[11], "last_data_at": _iso(r[12])})
+                           "points": r[11], "last_data_at": _iso(r[12]),
+                           # 台账（硬件详情页的入口，P1-10）：按行判，见上面的 hw
+                           "asset": {"id": r[13], "asset_code": r[14]} if r[13] and hw(r[15], r[16]) else None})
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
                                                  dims={"kind": "x.kind", "station_id": "x.sid"})

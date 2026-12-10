@@ -1,6 +1,6 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
-import { assetsApi } from './mockAssets.js'
+import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset } from './mockDevcfg.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
@@ -500,7 +500,8 @@ export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
-  { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)$/), r = m && devcfgAsset(+m[1], me, adminDb.agents); if (r) return r }   // 设备配置假数据自带的台账
+  { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
+    { nameOf: (sid) => projDb.stations.find((s) => s.id === sid)?.name, stations: projDb.stations.map((s) => s.id), gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid) }); if (r) return r }   // 设备配置假数据自带的台账
   { const r = assetsApi(method, p, q, body, me, adminDb.agents); if (r) return r }
   { const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), ags = new Set(ss.map((s) => s.agent?.id).filter(Boolean))
     const sees = (sid) => { const st = mStations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) }
@@ -837,7 +838,7 @@ function projectsApi(method, p, q, body, me) {
     }
     return err(404, 'Not Found')
   }
-  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt)
+  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt, body)
   if ((m = p.match(/^\/admin\/projects\/(\d+)\/retention$/)) && method === 'PATCH') {
     const s = projDb.stations.find((x) => x.id === +m[1])
     if (!platform || cap.access !== 'rw') return err(403, 'platform admin only')
@@ -972,16 +973,44 @@ function ledgerRows() {
         tenant_name: TEN[s.tenant][0], points, last_data_at: s.status === 'pending' ? null : lag == null ? null : iso(lag) })
     })
   }
+  for (const g of regGws) { const s = projDb.stations.find((x) => x.id === g.project.id); if (s) gws.push({ ...g, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0] }) }
   return { gws: gws.map(({ _lag, ...g }) => g), devs }
 }
-function ledgerApi(method, p, q, me, seesSt) {
+// 登记网关（P1-09 / P1-10）：不给 asset_id 时平台生成 kd-gw- + 6 位（Crockford base32 小写，不含 i l o u），给了用那台网关资产的资产编码小写；
+// display_code 大写。规则照 newco/api_admin_gateways.py，后端才是最终裁决
+const regGws = []
+const GW_ALPHA = '0123456789abcdefghjkmnpqrstvwxyz'
+function registerGw(body, me) {
+  if (me?.role !== 'platform_admin') return err(403, '只有平台管理员能登记网关')
+  const s = projDb.stations.find((x) => x.id === body?.station_id); if (!s) return err(404, '项目不存在')
+  if (!String(body?.name || '').trim()) return { status: 422, json: { detail: 'name: 必填', code: 'validation_failed' } }
+  let id
+  if (body.asset_id != null) {
+    const a = assetRows(adminDb.agents).find((x) => x.id === body.asset_id && x.category.code === 'edge_gateway' && ['in_stock', 'allocated'].includes(x.status))
+    if (!a) return err(404, '设备库里没有这台设备')
+    id = a.asset_code.toLowerCase(); a.status = 'installed'; a.project = { id: s.id, code: s.code, name: s.name }
+  } else do { id = 'kd-gw-' + Array.from({ length: 6 }, () => GW_ALPHA[Math.floor(Math.random() * 32)]).join('') } while (regGws.some((g) => g.id === id))
+  if (regGws.some((g) => g.id === id) || ledgerRows().gws.some((g) => g.id === id)) return { status: 409, json: { detail: `网关编号 ${id} 已被占用`, code: 'already_exists' } }
+  const g = { id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: body.name.trim(), project: { id: s.id }, status: 'pending', last_seen_at: null, devices: 0,
+    config_source: body.config_source || 'yaml', lifecycle: 'registered', lifecycle_name: '已登记未开通' }
+  regGws.push(g)
+  return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
+}
+function ledgerApi(method, p, q, me, seesSt, body) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  if (method === 'POST' && p === '/admin/gateways') return registerGw(body, me)
   if (method !== 'GET') return err(405, 'Method Not Allowed')
   const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id))
   const { gws, devs } = ledgerRows()
   if (p.endsWith('devices')) {
-    const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id))
+    // 台账（P1-10）：设备库假数据里已安装在同一项目的硬件按顺序挂上；只给平台 / 代理商侧（同后端 devices_list 的 hw），搜索也认资产编码 / 铭牌序列号
+    // 按行判（同后端 _privileged）：平台，或这台设备的站和台账都归自己管辖的代理商
+    const mine = new Set((me?.scopes || []).map((x) => x.agent?.id).filter(Boolean)), stAgent = (sid) => projDb.stations.find((x) => x.id === sid)?.agent_id
+    const hw = (d, a) => cap.scope === 'platform' || (cap.scope === 'agent' && mine.has(stAgent(d.project.id)) && mine.has(a.agent?.id)), lib = assetRows(adminDb.agents).filter((a) => a.status === 'installed' && a.project), used = new Map()
+    for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
+    const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.asset?.asset_code, d.asset?.sn))
+      .map(({ asset, ...d }) => ({ ...d, asset: asset?.ok ? { id: asset.id, asset_code: asset.asset_code } : null }))
     const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
     const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
     return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }

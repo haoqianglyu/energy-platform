@@ -2,6 +2,7 @@
 // 筛选 / 排序 / 每页条数变化 → 回到第一页、丢游标、清勾选；只认最后一次请求；状态同步地址栏（游标不进，anchor 进）。
 import { reactive, ref, shallowRef, computed, watch, onScopeDispose, getCurrentScope } from 'vue'
 import { isDate, PAGE_SIZES } from './listing.js'
+import { chainReplace, queryBusy } from './queryChain.js'
 
 const clone = (o) => (o == null ? null : JSON.parse(JSON.stringify(o)))   // 保留 null（筛选默认值可以是 null）
 const enc = (v) => (Array.isArray(v) ? v.join(',') : v == null ? '' : String(v))
@@ -91,13 +92,13 @@ export function useServerList(opts) {
   }
   // 所有地址栏写入串成一条链：上一次 replace 落地（route.query 已更新）后再按最新地址栏算下一次，
   // 页面自己的参数（如告警的 ?id=）和列表参数同一 tick 写入时不会互相用旧 query 覆盖
-  let navTail = null
+  // 链是全页共用的（lib/queryChain.js）：页面别处（项目详情 ?tab=、设备配置 ?gw= …）的写入也排在同一条上
   let sent = []   // 本实例排队中的列表参数快照：较早的 replace 落地时不能当成外部导航（Codex 审查 4：否则回滚筛选、丢搜索词）
+  // 排队期间已经离开了这一页（换了路径）就不写，同 queryChain.patchQuery：链是共用的，列表的写入可能排在别处没落地的写入后面
   function replaceQuery(build) {
-    const run = () => router.replace({ query: build(route.query || {}) })
-    const p = (navTail ? navTail.then(run, run) : Promise.resolve().then(run)).catch(() => {})
-    navTail = p
-    p.then(() => { if (navTail === p) { navTail = null; sent = [] } })
+    const path = route.path
+    const p = chainReplace(router, () => (route.path === path ? router.replace({ query: build(route.query || {}) }) : undefined))
+    p.then(() => { if (!queryBusy(router)) sent = [] })
     return p
   }
   // 页面自有的地址栏参数（不属于列表）：值为 null / undefined 时删掉
@@ -161,7 +162,7 @@ export function useServerList(opts) {
   if (route) watch(() => route.query, (q) => {
     const mine = Object.fromEntries(Object.entries(q || {}).filter(([k]) => OWN().includes(k)))
     if (same(mine, lastQuery)) return
-    if (navTail && sent.some((s) => same(s, mine))) return   // 自己更早的一次写入刚落地，后面还有排队的
+    if (queryBusy(router) && sent.some((s) => same(s, mine))) return   // 自己更早的一次写入刚落地，后面还有排队的
     readUrl(q || {})
     load()
   })
@@ -204,6 +205,19 @@ export function useServerList(opts) {
   function setPageSize(n) { pageSize.value = Number(n) }
   function setSortSilently(s) { muted = true; sort.value = s; muted = false }
   function restart() { reset(); return go() }
+  // 页面自己从地址栏恢复列表状态（不开 url 的列表用，如项目详情的设备配置）：筛选和页码一次设好、只请求一次，
+  // 不走「筛选变 → 回第一页」，也取消还没到期的搜索防抖（不然防抖到期会把恢复的页码重置成 1）
+  function restore({ filters: f = {}, page: pg = 1 } = {}) {
+    clearTimeout(qTimer)
+    muted = true
+    for (const [k, v] of Object.entries(f)) filters[k] = v
+    page.value = mode === 'page' && Number.isInteger(pg) && pg >= 1 ? pg : 1
+    cursors = [null]
+    needFirst = true
+    selected.value = new Set()
+    muted = false
+    return load()
+  }
   function jumpTo(date) {
     if (mode !== 'cursor') return
     if (!date) return latest()
@@ -234,7 +248,7 @@ export function useServerList(opts) {
   return reactive({
     items, total, totalCapped, facets, loading, loaded, error, page, pages, pageSize, hasPrev, hasNext,
     filters, sort, anchor, atLatest, ascending, selected, mode, ready,
-    next, prev, first, last, goto, setPageSize, reload: () => { needFirst = true; return load() }, jumpTo, latest, oldest, setQuery,
+    next, prev, first, last, goto, setPageSize, reload: () => { needFirst = true; return load() }, restore, jumpTo, latest, oldest, setQuery,
     get initial() { return loading.value && !loaded.value },
   })
 }

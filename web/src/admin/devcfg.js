@@ -118,13 +118,6 @@ export function buildConn(driver, vals = {}) {
 export const CT_NOTE = '暂未参与采集换算'
 export const hasCt = (dev) => dev?.overrides?.params?.ct_ratio != null
 
-/** SN 反查：SN / 资产编码精确匹配（不分大小写）；没有精确的就把包含匹配的结果当候选 */
-export function matchSn(rows, k) {
-  const t = String(k || '').trim().toLowerCase()
-  const exact = rows.filter((x) => [x.sn, x.asset_code].some((v) => String(v || '').toLowerCase() === t))
-  return exact.length === 1 ? { hit: exact[0], candidates: [] } : { hit: null, candidates: exact.length ? exact : rows }
-}
-
 export const ovCount = (ov) => Object.keys(ov?.points || {}).length + Object.keys(ov?.params || {}).length + (ov?.byte_order ? 1 : 0)
 
 /** 提示里的设备称呼：有名称用「名称（位号）」，没有名称只给位号（12-04 强哥：提示别只显示编号） */
@@ -143,6 +136,8 @@ const changed = (d) => `这次没有生效，设备现在的状态和页面上�
 function assetSaid(d) {
   if (/客户自有/.test(d)) return { said: '这是客户自有设备，移回时会自动新建台账记录，不用选硬件', leave: true }
   if (/没有型号/.test(d)) return { said: '这台设备没有型号，移回时没法给它新建台账记录，选硬件也不行，请联系平台处理', stuck: true }
+  // 型号已停用（P1-09）：客户自有设备换不了硬件，只能请平台重新启用型号；平台硬件还可以换一台同型号的
+  if (/型号已停用/.test(d) && !/asset_id/.test(d)) return { said: d.replace(/[。.]$/, ''), stuck: true }
   const m = /原硬件 (\S+) 仍可用/.exec(d)
   if (m) return { said: `原硬件 ${m[1]} 仍可用，移回时不能换硬件（要换，移回后走「原位更换」）`, leave: true }
   const t = d.replace(/[；;，,]\s*可?带 asset_id.*$/, '')
@@ -210,3 +205,17 @@ export const addrText = (conn) => (conn?.unit_id != null ? `#${conn.unit_id}` : 
 
 /** 对话框在手机上的可点区域：右上角关闭按钮放大到 40px（共用的 DialogContent 里是 16px 图标，这里只改这两个对话框） */
 export const DIALOG_TOUCH = 'max-md:[&>[data-slot=dialog-close]]:top-2 max-md:[&>[data-slot=dialog-close]]:right-2 max-md:[&>[data-slot=dialog-close]]:grid max-md:[&>[data-slot=dialog-close]]:size-10 max-md:[&>[data-slot=dialog-close]]:place-items-center'
+
+// ---- 资产编码列（P1-10）----
+/** 项目设备一行的硬件：在用 → 现在绑着的台账；已移出 → 移出前那台（prev_asset）。
+ *  → { id, code, prev, state, stateName, hidden } 或 null；hidden = 代理商看不到它的现状（后端 status = null），不出状态、不给链接 */
+export function rowHardware(d) {
+  if (d?.status === 'retired') {
+    const p = d.prev_asset; if (!p) return null
+    const hidden = p.status == null
+    return { id: p.id, code: p.asset_code, prev: true, state: hidden ? '' : p.state, stateName: hidden ? '' : p.state_name || '', hidden }
+  }
+  return d?.asset_id ? { id: d.asset_id, code: d.asset_code || '', prev: false, state: '', stateName: '', hidden: false } : null
+}
+/** 原硬件去向的状态色（admin.css 的 data-ac） */
+export const PREV_TONE = { idle: 'none', repair: 'warning', scrapped: 'destructive', installed: 'info' }
