@@ -44,7 +44,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site
+from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site, twin_store
 from . import alarm_lifecycle, diag, license
 from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
@@ -924,7 +924,15 @@ def _twin_auto_on() -> bool:
 
 def _twin_layout(st: dict) -> dict:
     auto = _twin_auto_on()
+    log = logging.getLogger("twin")
     with pool.connection() as c:
+        # 数据库已发布的版本优先（计划 §4.4，Q3）。读失败（表还没建 / 已回滚、权限、连接）只记日志、按没有处理：
+        # 连接池是 autocommit，这一句失败不影响下面几句
+        try:
+            pub = twin_store.published(c, st["id"], st["tenant_id"])
+        except psycopg.Error as e:
+            log.warning("twin layout %s/%s: 读已发布版本失败，按没有处理：%s", st["tenant_id"], st["code"], type(e).__name__)
+            pub = None
         # measures（这台设备计量的是哪台机）这里不用再看被计量的机器是否在用：它只在自动布局里给电表找机器用
         # （twin.default_layout / twin_auto），而已移出的机器本来就不在下面的 devs 里，不会有节点去取它。
         # 类型 / 型号的孪生模板 / 类别角色只给自动底图用（twin_auto.generate）：类型取设备上的，没有时取型号的类别
@@ -941,7 +949,9 @@ def _twin_layout(st: dict) -> dict:
         every_pstat = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
             "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
             (st["id"],)).fetchall()}
-        stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0] if auto else None
+        # 已发布的改动层总是合并到通用自动底图上（不看 TWIN_AUTO：改动层是对着它编的，老的默认图 id / 模板都不同）
+        overlay = pub is not None and pub["mode"] == "overlay"
+        stype = c.execute("SELECT station_type FROM station WHERE id = %s", (st["id"],)).fetchone()[0] if auto or overlay else None
     # 已移出的设备不上孪生：自动布局不给它生成节点，它的测点按「缺失」处理（不取实时值）。
     # 「是否属于本站」仍按全部设备判：手写布局里还留着已移出的设备不算配置错
     devs = [d for d in every if not d["retired"]]
@@ -953,19 +963,28 @@ def _twin_layout(st: dict) -> dict:
         doc, issues = twin.reconcile(doc, every, every_pstat)
         found.extend(issues)
         return doc
-    log = logging.getLogger("twin")
+    who = "手写布局" if pub is None else "已发布的布局"
     try:
-        raw, warning = twin.load_layout(st["code"], st["tenant_id"], fix=fix), None
+        if pub is not None:
+            raw = twin_store.build(pub, lambda: twin_auto.generate(st["code"], devs, pstat, stype), fix)
+        else:
+            raw = twin.load_layout(st["code"], st["tenant_id"], fix=fix)
+        warning = None
         lay = None if raw is None else twin.resolve_layout(raw, devs, pstat)
     except twin.LayoutError as e:   # 结构坏 / 模板没了（compile_site 有 error）：不展示残缺布局，按本站设备清单生成自动布局
         lay, warning = None, str(e)
     except (ValueError, TypeError, AttributeError, KeyError) as e:   # 手写文件其他结构问题（类型不认识、坏 JSON…）：同样退回
         log.warning("twin layout %s/%s unusable: %s", st["tenant_id"], st["code"], e)
-        lay, warning = None, "手写布局结构有误，已改用自动布局"
+        lay, warning = None, f"{who}结构有误，已改用自动布局"
     if lay is not None and found:
         # 问题清单只记日志；看板对所有人只给一句提示（详细清单等管理平台接口按编辑权限下发，计划 §3.2 / PR-4）
         log.warning("twin layout %s/%s: %s", st["tenant_id"], st["code"], [i["msg"] for i in found[:5]])
-        warning = f"手写布局有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
+        warning = f"{who}有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
+        mine = {d["code"] for d in every}
+        # 摘完后没有任何节点还关联本站设备（设备是本站的、或还绑着本站测点；整份拷错了文件）：只剩空骨架不如自动图
+        # （PR-2 Opus 第 2 轮建议 1）。留下的绑定都是本站测点（别站的已被 reconcile 摘掉）
+        if any(i["code"] == "device_gone" for i in found) and not any(d.get("device") in mine or d.get("points") for d in lay["devices"]):
+            lay, warning = None, f"{who}里的设备都不在本站，已改用自动布局"
     if lay is None:
         raw = None
         if auto:

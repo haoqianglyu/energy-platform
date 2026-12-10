@@ -1,0 +1,394 @@
+"""组态孪生图 PR-3：改动层合并 twin_store.apply / build（纯函数）和 _twin_layout 的读取顺序（假连接，不连库）。
+
+库层（迁移、不可变、发布后布局、站间隔离、授权）见 tests/test_twin_store_db.py。
+"""
+import copy
+import itertools
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from psycopg import errors as pg_errors
+
+from newco import twin, twin_auto, twin_site, twin_store
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+OV = twin_store.OVERLAY_SCHEMA
+
+
+def fixture(name):
+    x = json.loads((FIX / f"twin_auto_{name}.json").read_text(encoding="utf-8"))
+    return x["station"], x["devices"], x["points"], x.get("station_type")
+
+
+def base(name, drop=()):
+    code, devs, pts, stype = fixture(name)
+    return twin_auto.generate(code, [d for d in devs if d["code"] not in drop], pts, stype)
+
+
+def errors(doc):
+    return [i for i in twin_site.compile_site(doc)["issues"] if i["level"] == "error"]
+
+
+def overlap(nodes):
+    """2D 节点两两重叠（中心距横向 < NODE_W 且纵向 < NODE_H）。"""
+    return [(a, b) for (a, p), (b, q) in itertools.combinations(nodes.items(), 2)
+            if abs(p[0] - q[0]) < twin_store.NODE_W and abs(p[1] - q[1]) < twin_store.NODE_H]
+
+
+class ApplyTest(unittest.TestCase):
+    def test_empty_overlay_keeps_base(self):
+        for name in ("st-demo-01", "st-chiller-01"):
+            b = base(name)
+            doc, issues = twin_store.apply(b, {"schema": OV})
+            self.assertEqual(issues, [])
+            for k in ("assets", "bindings", "topology", "views", "schema", "station"):
+                self.assertEqual(doc.get(k), b.get(k), (name, k))
+            self.assertNotIn("generated", doc)
+            self.assertEqual(errors(doc), [])
+
+    def test_does_not_mutate_inputs(self):
+        b, ov = base("st-chiller-01"), {"schema": OV, "assets": {"hide": ["ct-1"], "patch": {"ch-1": {"name": "x"}}},
+                                       "views": {"2d": {"nodes": {"ch-2": [1, 2]}}}}
+        b0, ov0 = copy.deepcopy(b), copy.deepcopy(ov)
+        twin_store.apply(b, ov)
+        self.assertEqual((b, ov), (b0, ov0))
+
+    def test_hide_removes_node_bindings_pipes_coords(self):
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"hide": ["c3"]}})
+        self.assertEqual(issues, [])
+        self.assertNotIn("c3", [a["id"] for a in doc["assets"]])
+        self.assertNotIn("c3", doc["bindings"])
+        self.assertFalse([p for p in doc["topology"]["pipes"] if "c3:" in p["from"] + p["to"]])
+        self.assertEqual([i for i in errors(doc)], [])
+        doc, _ = twin_store.apply(base("st-chiller-01"), {"schema": OV, "assets": {"hide": ["ct-1"]}})
+        self.assertNotIn("ct-1", doc["views"]["2d"]["nodes"])
+
+    def test_patch_name_tag_and_null(self):
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"patch": {
+            "c1": {"name": "1# 螺杆机", "tag": "C-01", "device": "other-c9", "id": "zz"}, "v1": {"tag": None}}}})
+        a = {x["id"]: x for x in doc["assets"]}
+        self.assertEqual((a["c1"]["name"], a["c1"]["tag"], a["c1"]["device"]), ("1# 螺杆机", "C-01", "c1"))   # id / device 改不了
+        self.assertNotIn("tag", a["v1"])
+        self.assertEqual(issues, [])
+
+    def test_add_without_device(self):
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"add": [
+            {"id": "m-f1", "template": "filter.line", "name": "前置过滤器", "tag": "F-01", "device": "c2"},
+            {"id": "c1", "template": "filter.line"}, {"template": "filter.line"}]}})
+        a = {x["id"]: x for x in doc["assets"]}
+        self.assertEqual(a["m-f1"], {"id": "m-f1", "template": "filter.line", "name": "前置过滤器", "tag": "F-01"})
+        self.assertEqual(a["c1"]["template"], "compressor.screw")       # 同 id 的不盖底图
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "assets.add[1]"), ("overlay_orphan", "assets.add[2]")])
+
+    def test_bindings_null_unbinds_and_adds(self):
+        doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "bindings": {
+            "c1": {"energy": None, "p_kw": "meter-c2:p_total"}, "c2": {"p_kw": None, "energy": None}, "gone": {"p": "x:y"}}})
+        self.assertEqual(doc["bindings"]["c1"], {"p_kw": "meter-c2:p_total"})
+        self.assertNotIn("c2", doc["bindings"])
+        self.assertEqual([i["code"] for i in issues], ["overlay_orphan"])
+
+    def test_pipes_manual_replaces_auto(self):
+        ov = {"schema": OV, "assets": {"hide": ["c3"]},
+              "topology": {"pipes_mode": "manual", "pipes": [{"id": "m1", "from": "c1:out", "to": "v1:in1"},
+                                                             {"id": "m2", "from": "c3:out", "to": "v1:in3"}]}}
+        doc, issues = twin_store.apply(base("st-demo-01"), ov)
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m1"])
+        self.assertEqual([(i["code"], i["path"]) for i in issues], [("overlay_orphan", "topology.pipes[1]")])
+        self.assertEqual(errors(doc), [])
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "topology": {"pipes_mode": "auto", "pipes": [{"from": "c1:out"}]}})
+        self.assertEqual(doc["topology"], base("st-demo-01")["topology"])   # auto：改动层的 pipes 不用
+
+    def test_orphans_ignored_and_positions_only(self):
+        ov = {"schema": OV, "assets": {"hide": ["nope-1"], "patch": {"nope-2": {"name": "x"}}},
+              "views": {"2d": {"nodes": {"nope-3": [1, 1], "ch-1": "bad"}, "labels": {"nope-4": "x", "ch-1": "y"}},
+                        "3d": {"place": {"nope-5": {"pos": [0, 0]}, "ch-1": {"pos": [1, 2]}}}}}
+        doc, issues = twin_store.apply(base("st-chiller-01"), ov)
+        self.assertEqual([i["code"] for i in issues], ["overlay_orphan"] * 5)
+        self.assertEqual(doc["views"]["2d"]["nodes"], base("st-chiller-01")["views"]["2d"]["nodes"])
+        self.assertEqual(doc["views"]["2d"]["labels"], {"ch-1": "y"})
+        self.assertEqual(doc["views"]["3d"]["place"], {"ch-1": {"pos": [1, 2]}})
+        for i in issues:
+            for mark in ("nope", "ch-1"):
+                self.assertNotIn(mark, i["msg"])
+
+    def test_bad_sections_never_raise(self):
+        b = base("st-demo-01")
+        for ov in ({"schema": "x"}, None, [], {"schema": OV, "assets": [], "bindings": 3, "views": {"2d": []}, "topology": "x"},
+                   {"schema": OV, "assets": {"hide": {}, "patch": [], "add": {}}, "views": {"3d": {"place": []}}}):
+            doc, issues = twin_store.apply(b, ov)
+            self.assertEqual(doc["assets"], b["assets"], ov)
+            self.assertTrue(all(i["code"] == "overlay_bad" for i in issues), ov)
+
+    def test_pinned_coords_win_unmoved_follow_base(self):
+        b = base("st-chiller-01")
+        doc, _ = twin_store.apply(b, {"schema": OV, "views": {"2d": {"nodes": {"ch-1": [700, 120, 90]}, "size": [1600, 900]}}})
+        n = doc["views"]["2d"]["nodes"]
+        self.assertEqual(n["ch-1"], [700, 120, 90])
+        self.assertEqual(n["ch-2"], b["views"]["2d"]["nodes"]["ch-2"])      # 没动过的跟着底图
+        self.assertEqual(doc["views"]["2d"]["size"], [1600, 900])
+        self.assertEqual(overlap(n), [])
+
+    def test_pinned_a_no_overlap_after_middle_removed(self):
+        """PR-1 评审建议 1：改动层固定了 A（cwp-1）的坐标；底图删掉同排中间一台（chwp-2）后后面整体左移，A 不和别的节点重叠。"""
+        b = base("st-chiller-01")
+        a = [x + 10 for x in b["views"]["2d"]["nodes"]["cwp-1"]]   # 人把 A 拖了一点
+        ov = {"schema": OV, "views": {"2d": {"nodes": {"cwp-1": a}}}}
+        smaller = base("st-chiller-01", drop=("chwp-2",))
+        self.assertEqual(smaller["views"]["2d"]["nodes"]["cwp-2"], b["views"]["2d"]["nodes"]["cwp-1"])   # 前提：底图确实左移了
+        doc, _ = twin_store.apply(smaller, ov)
+        n = doc["views"]["2d"]["nodes"]
+        self.assertEqual(n["cwp-1"], a)
+        self.assertEqual(overlap(n), [])
+        self.assertEqual(set(n), {x["id"] for x in smaller["assets"]})
+        self.assertGreaterEqual(doc["views"]["2d"]["size"][0], max(p[0] for p in n.values()))
+        self.assertEqual(errors(doc), [])
+
+    def test_added_node_gets_coords_on_schematic_base(self):
+        """Opus 第 1 轮建议 1：底图带坐标（冷站）、改动层没摆任何节点（或摆的全是孤儿）时，add 的节点也放进「未摆放」行，
+        不缺坐标（坐标式渲染器只画有坐标的节点）；底图节点坐标不变。"""
+        b = base("st-chiller-01")
+        add = {"add": [{"id": "m-x", "template": "generic.card", "name": "人加的卡片"}]}
+        for nodes in (None, {"gone-1": [100, 100]}):
+            ov = {"schema": OV, "assets": add, **({"views": {"2d": {"nodes": nodes}}} if nodes else {})}
+            doc, _ = twin_store.apply(b, ov)
+            n = doc["views"]["2d"]["nodes"]
+            self.assertIn("m-x", n, nodes)
+            self.assertEqual({k: v for k, v in n.items() if k != "m-x"}, b["views"]["2d"]["nodes"], nodes)
+            self.assertGreater(n["m-x"][1], max(p[1] for p in b["views"]["2d"]["nodes"].values()))
+            self.assertEqual(overlap(n), [])
+            self.assertGreaterEqual(doc["views"]["2d"]["size"][1], n["m-x"][1])
+            self.assertEqual(errors(doc), [])
+
+    def test_air_station_pins_place_rest_in_unplaced_row(self):
+        """空压站底图不给坐标：改动层摆了一台，其余放到最下面一行（否则坐标式渲染器画不出没坐标的节点）。"""
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "views": {"2d": {"nodes": {"c1": [300, 200]}}}})
+        n = doc["views"]["2d"]["nodes"]
+        self.assertEqual(set(n), {"c1", "c2", "c3", "v1", "hdr", "ws"})
+        self.assertEqual(n["c1"], [300, 200])
+        self.assertTrue(all(p[1] > 200 for k, p in n.items() if k != "c1"))
+        self.assertEqual(overlap(n), [])
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV})
+        self.assertNotIn("views", doc)                                 # 没摆过：仍走前端自动排布
+
+    def test_nested_refs_after_base_changed(self):
+        """底图变了（设备没了、型号换了模板）：改动层里挂在没了的节点上的 3D 摆放、接口不存在的手工管道、新模板里没有的绑定
+        逐项忽略，编译没有 error（不整份退回自动图，计划 §4.3）。"""
+        ov = {"schema": OV, "assets": {"patch": {"c2": {"template": "generic.card"}}},
+              "bindings": {"c1": {"no_such_key": "meter-c1:p_total"}},
+              "topology": {"pipes_mode": "manual", "pipes": [{"id": "m1", "from": "c1:out", "to": "v1:in1"},
+                                                             {"id": "m2", "from": "c1:nope", "to": "v1:in2"},
+                                                             {"id": "m3", "from": "c3:out", "to": "v1:in9"}]},
+              "views": {"2d": {"size": [1, 2, 3], "nodes": {"c1": [100, 100]}},
+                        "3d": {"place": {"c1": {"on": "gone-1", "slot": "x"}, "v1": {"pos": [0, 0]}}}}}
+        doc, issues = twin_store.apply(base("st-demo-01"), ov)
+        self.assertEqual(errors(doc), [])
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m1"])
+        self.assertEqual(doc["views"]["3d"]["place"], {"v1": {"pos": [0, 0]}})
+        self.assertNotIn("no_such_key", doc["bindings"]["c1"])
+        self.assertIn("c2", doc["bindings"])                            # generic.card 可以带任意读数（extra_points），不删
+        self.assertEqual(doc["views"]["2d"]["size"][1:], [640])            # 坏的 size（3 个数）按默认 1400 × 640 起算
+        self.assertEqual(sum(i["code"] == "overlay_orphan" for i in issues), 4)   # 绑定 1、管道 2、3D 摆放 1
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"patch": {"v1": {"template": "filter.line"}}}})
+        self.assertEqual(errors(doc), [])                               # 罐换成过滤器：旧绑定 p 不在新模板里，去掉
+        self.assertNotIn("v1", doc["bindings"])
+
+    def test_title(self):
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
+        self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")
+
+
+class BuildTest(unittest.TestCase):
+    @staticmethod
+    def ident(d):
+        return d
+
+    def test_overlay_compiles(self):
+        calls = []
+        b = base("st-demo-01")
+        out = twin_store.build({"id": 1, "mode": "overlay", "content": {"schema": OV, "assets": {"patch": {"c1": {"name": "新名"}}}}},
+                               lambda: calls.append(1) or b, self.ident)
+        self.assertEqual(calls, [1])
+        self.assertEqual({d["id"]: d.get("name") for d in out["devices"]}["c1"], "新名")
+        self.assertEqual(out["schema"], twin_site.SCHEMA_V2)
+
+    def test_full_does_not_touch_base(self):
+        doc = {"version": 1, "devices": [{"id": "a", "type": "compressor", "device": "c1"}], "links": []}
+        out = twin_store.build({"id": 2, "mode": "full", "content": doc}, lambda: self.fail("full 不该算底图"), self.ident)
+        self.assertEqual(out, doc)
+        self.assertIsNot(out, doc)
+
+    def test_bad_versions_raise(self):
+        for v in ({"mode": "full", "content": []}, {"mode": "weird", "content": {}}, {"mode": "overlay", "content": None}):
+            with self.assertRaises(ValueError):
+                twin_store.build(v, dict, self.ident)
+        with self.assertRaises(twin.LayoutError), self.assertLogs("twin", "WARNING"):
+            twin_store.build({"mode": "full", "content": {"schema": twin_site.SCHEMA_V2, "assets": [{"id": "a", "template": "no.such"}]}},
+                             dict, self.ident)
+
+    def test_published_row_shapes(self):
+        conn = mock.Mock()
+        for row, want in ((None, None), ((None,), None), (("chiller",), None),
+                          ((5, "overlay", {"schema": OV}), {"id": 5, "mode": "overlay", "content": {"schema": OV}})):
+            conn.execute.return_value.fetchone.return_value = row
+            self.assertEqual(twin_store.published(conn, 1, "t"), want)
+        sql, params = conn.execute.call_args[0]
+        self.assertIn("v.station_id = t.station_id", sql)
+        self.assertEqual(params, (1, "t"))
+
+
+# ---------------------------------------------------------------- 接口层（假连接）
+class _Conn:
+    """_twin_layout 的几句 SQL：设备、测点、站房类型、已发布版本（pub：None / 版本元组 / 异常）。"""
+    def __init__(self, devices, points, pub=None, station_type=None):
+        self.rows = {"device": devices, "point": points, "station": [(station_type,)], "twin": [pub] if pub else []}
+        self.pub = pub
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def execute(self, sql, params=None):
+        if "twin_layout" in sql and isinstance(self.pub, Exception):
+            raise self.pub
+        key = "twin" if "twin_layout" in sql else "point" if "FROM point" in sql else "device" if "FROM device" in sql else "station"
+        rows = self.rows[key]
+        return mock.Mock(fetchall=lambda: rows, fetchone=lambda: rows[0] if rows else None)
+
+
+class ApiDbLayoutTest(unittest.TestCase):
+    ST = {"id": 1, "code": "tst-p3", "name": "测试站", "tenant_id": "t-x"}
+    DEVS = [("c1", "1# 机", "compressor", "M", {"rated_kw": 11}, None, False, "compressor", None, "asset"),
+            ("c2", "2# 机", "compressor", "M", {"rated_kw": 11}, None, False, "compressor", None, "asset"),
+            ("m1", "电表", "meter", None, {}, "c1", False, "power_meter", None, "acq")]
+    PTS = [("m1", "p_total", "active", False)]
+
+    def layout(self, pub=None, auto=None, file=None):
+        from newco import api, cfglocal
+        env = {k: v for k, v in os.environ.items() if k != "TWIN_AUTO"} | ({"TWIN_AUTO": auto} if auto is not None else {})
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(api, "pool", mock.Mock(connection=lambda: _Conn(self.DEVS, self.PTS, pub))), \
+                mock.patch.object(api, "station_simulated", return_value=False):
+            f = None
+            if file is not None:
+                f = Path(d) / "f.json"
+                f.write_text(json.dumps(file, ensure_ascii=False), encoding="utf-8")
+            with mock.patch.object(cfglocal, "twin_file", return_value=f):
+                return api._twin_layout(self.ST)
+
+    HAND = {"version": 1, "devices": [{"id": "hand", "type": "compressor", "device": "c1"}], "links": []}
+
+    def test_no_published_same_as_before(self):
+        """表空（查不到）：和没有数据库时逐字段相同（文件、自动图、开关关的老默认图三种来源）。"""
+        for auto in (None, "1"):
+            for file in (None, self.HAND):
+                want = self.layout(None, auto, file)
+                self.assertEqual(self.layout(("x",), auto, file), want)   # 假连接回一列（同旧测试的 station 行）也当没有
+        self.assertEqual([d["id"] for d in self.layout(None, None, self.HAND)["devices"]], ["hand"])
+
+    def test_overlay_wins_over_file_and_ignores_switch(self):
+        ov = {"schema": OV, "assets": {"hide": ["c2"], "patch": {"c1": {"name": "1# 螺杆机"}}},
+              "views": {"2d": {"nodes": {"c1": [500, 300]}}}}
+        for auto in (None, "1"):
+            lay = self.layout((9, "overlay", ov), auto, self.HAND)
+            dv = {d["id"]: d for d in lay["devices"]}
+            self.assertEqual(lay["schema"], twin_site.SCHEMA_V2)       # 开关关也合并到通用自动底图
+            self.assertNotIn("c2", dv)
+            self.assertNotIn("hand", dv)                                # 数据库优先于文件
+            self.assertEqual(dv["c1"]["name"], "1# 螺杆机")
+            self.assertEqual(lay["view2d"]["nodes"]["c1"], [500, 300])
+            self.assertEqual(dv["c1"]["points"]["p_kw"], {"point": "m1:p_total", "status": "active"})
+            self.assertIsNone(lay["layout_warning"])
+            self.assertNotIn("generated", lay)
+
+    def test_full_used_as_is(self):
+        full = {"version": 1, "devices": [{"id": "x", "type": "compressor", "device": "c2", "name": "整份"}], "links": []}
+        lay = self.layout((3, "full", full), None, self.HAND)
+        self.assertEqual([(d["id"], d["name"]) for d in lay["devices"]], [("x", "整份")])
+        self.assertIsNone(lay["layout_warning"])
+
+    def test_db_read_error_falls_through(self):
+        want = self.layout(None, None, self.HAND)
+        for exc in (pg_errors.UndefinedTable("relation twin_layout does not exist"), pg_errors.InsufficientPrivilege("no"),
+                    pg_errors.OperationalError("down")):
+            with self.assertLogs("twin", "WARNING") as logs:
+                self.assertEqual(self.layout(exc, None, self.HAND), want)
+            self.assertIn("读已发布版本失败", logs.output[0])
+
+    def test_five_stations_read_error_same_as_no_db(self):
+        """Codex 第 1 轮必须修 1（不连库版本，库版本见 test_twin_store_db）：5 个现有站，读版本表抛表不存在 / 权限不足 / 连接错，
+        后面的设备、测点查询照常 → TWIN_AUTO 关、开下布局和不读版本表（表空）逐字段相同，仍是文件来源。"""
+        from tests.test_twin_reconcile import STATIONS, station_db
+        from newco import api
+        for code in STATIONS:
+            devs, pst = station_db(code)
+            rows = [(d["code"], d["name"], d["kind"], None, {}, None, False, None, None, None) for d in devs]
+            prow = [(r.split(":", 1)[0], r.split(":", 1)[1], "active", False) for r in pst]
+            st = {"id": 1, "code": code, "name": code, "tenant_id": "t-demo"}
+            for auto in (None, "1"):
+                env = {k: v for k, v in os.environ.items() if k != "TWIN_AUTO"} | ({"TWIN_AUTO": auto} if auto else {})
+
+                def run(pub):
+                    with mock.patch.dict(os.environ, env, clear=True), \
+                            mock.patch.object(api, "pool", mock.Mock(connection=lambda: _Conn(rows, prow, pub))), \
+                            mock.patch.object(api, "station_simulated", return_value=False):
+                        return api._twin_layout(st)
+                want = run(None)
+                self.assertNotIn("generated", want, code)
+                for exc in (pg_errors.UndefinedTable("x"), pg_errors.InsufficientPrivilege("x"), pg_errors.OperationalError("x")):
+                    with self.assertLogs("twin", "WARNING"):
+                        self.assertEqual(run(exc), want, (code, auto, type(exc).__name__))
+
+    def test_broken_published_falls_back_to_auto(self):
+        bad = {"schema": twin_site.SCHEMA_V2, "assets": [{"id": "a", "template": "no.such"}]}
+        with self.assertLogs("twin", "WARNING"):
+            lay = self.layout((4, "full", bad), None, self.HAND)
+        self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "已发布的布局有 1 处错误，已改用自动布局"))
+        lay = self.layout((4, "full", ["x"]), None, self.HAND)
+        self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "已发布的布局结构有误，已改用自动布局"))
+
+    def test_published_foreign_refs_item_by_item(self):
+        full = {"version": 1, "devices": [{"id": "a", "type": "compressor", "device": "c1"},
+                                          {"id": "z", "type": "compressor", "device": "other-c9", "name": "别站设备"}], "links": []}
+        with self.assertLogs("twin", "WARNING") as logs:
+            lay = self.layout((5, "full", full))
+        self.assertEqual([d["id"] for d in lay["devices"]], ["a"])
+        self.assertRegex(lay["layout_warning"], r"^已发布的布局有 1 项与本站对不上")
+        self.assertNotIn("别站设备", json.dumps(lay, ensure_ascii=False) + "\n".join(logs.output))
+
+    def test_all_devices_foreign_falls_back(self):
+        """PR-2 Opus 第 2 轮建议 1：逐项核对后有 device_gone、且没有任何节点还关联本站设备（整份拷错）→ 当作不可用，退回自动图。"""
+        wrong = {"version": 1, "devices": [{"id": "z1", "type": "compressor", "device": "other-c9", "name": "别站设备"},
+                                           {"id": "v1", "type": "tank", "name": "罐"}], "links": [["z1", "v1"]]}
+        for auto, want_schema in ((None, None), ("1", twin_site.SCHEMA_V2)):
+            with self.assertLogs("twin", "WARNING") as logs:
+                lay = self.layout(None, auto, wrong)
+            self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "手写布局里的设备都不在本站，已改用自动布局"))
+            self.assertEqual(lay.get("schema"), want_schema)           # 开关关：老的默认图；开：通用自动底图
+            self.assertEqual({d["id"] for d in lay["devices"]} >= {"c1", "c2"}, True)
+            self.assertNotIn("别站设备", json.dumps(lay, ensure_ascii=False) + "\n".join(logs.output))
+        # 还有一个节点关联本站设备：照旧逐项摘、不退回
+        keep = copy.deepcopy(wrong)
+        keep["devices"].append({"id": "k", "type": "compressor", "device": "c1"})
+        with self.assertLogs("twin", "WARNING"):
+            lay = self.layout(None, None, keep)
+        self.assertNotIn("generated", lay)
+        self.assertEqual([d["id"] for d in lay["devices"]], ["v1", "k"])
+        # 带 device 的节点都没了，但罐还绑着本站测点：仍关联本站，不退回
+        keep = copy.deepcopy(wrong)
+        keep["devices"][1]["points"] = {"p": "m1:p_total"}
+        with self.assertLogs("twin", "WARNING"):
+            lay = self.layout(None, None, keep)
+        self.assertEqual(([d["id"] for d in lay["devices"]], lay.get("generated")), (["v1"], None))
+        # 没有 device_gone（只有虚拟节点的手写图）：不退回
+        lay = self.layout(None, None, {"version": 1, "devices": [{"id": "v1", "type": "tank"}], "links": []})
+        self.assertEqual(([d["id"] for d in lay["devices"]], lay["layout_warning"]), (["v1"], None))
+
+
+if __name__ == "__main__":
+    unittest.main()
