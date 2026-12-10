@@ -94,7 +94,7 @@ class DbMonitorTest(unittest.TestCase):
         self.c.execute("CALL refresh_continuous_aggregate('telemetry_1h', %s, %s)", (t - timedelta(hours=2), t + timedelta(hours=6)))
         m1 = E.Meter(id=1, code="tst-m1", name="tst-m1", cap_kw=75, e_pid=self.pid[(1, "energy_imp_kwh")])
         m2 = E.Meter(id=2, code="tst-m2", name="tst-m2", cap_kw=75, e_pid=self.pid[(2, "energy_imp_kwh")])
-        r = E.compute(self.c, [m1, m2], t + timedelta(hours=1), t + timedelta(hours=4), t + timedelta(days=1))
+        r = E.compute(self.c, [m1, m2], t + timedelta(hours=1), t + timedelta(hours=4), t + timedelta(days=1), timezone.utc)
         self.assertEqual(r[1].jumps, 2)
         self.assertAlmostEqual(sum(r[1].kwh.values()), 75.0, delta=0.01)    # 只有第 4 小时
         self.assertEqual(len(r[1].present), 3)

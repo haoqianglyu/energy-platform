@@ -432,7 +432,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         scene = {"refs": {"p1": f"{M1}:p_total"}, "derived": {}, "_compiled": {}, "_order": []}   # 最小的场景配置：一个引用、没有派生量
         used = []
 
-        def fake_compute(c, meters, t0, t1, now):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表，每块给 12.3
+        def fake_compute(c, meters, t0, t1, now, tz):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表，每块给 12.3
             if not used:
                 used.append(sorted(m.code for m in meters))
             return {m.id: energy.Calc(kwh={t0: 12.3}, present={t0}, expected={t0}) for m in meters}
