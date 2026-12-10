@@ -10,9 +10,11 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -63,31 +65,36 @@ class LayoutError(ValueError):
         self.issues = issues
 
 
-def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR) -> dict | None:
+def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_DIR, *,
+                fix: Callable[[dict], dict] | None = None) -> dict | None:
     """按「租户 + 站码」找手写布局：先 config/twin/{tenant}/{code}.json，再 config/twin/{code}.json（文件里的
     "tenant" 必须等于该租户）。站码只在租户内唯一，另一租户的同名站不会套用这份布局（codex-review-v1 第 6 条）。
     仓库里都没有时再找主机叠加目录 config-local/twin/{tenant}/{code}.json（newco/cfglocal.py，只补不盖）。
-    没有返回 None（api 会按设备清单生成一份默认布局）。tenant=None 只给测试用。"""
+    没有返回 None（api 会按设备清单生成一份默认布局）。tenant=None 只给测试用。
+    fix：编译前作用在原始文档上（两种格式都过），api 传逐项核对 reconcile（组态孪生图计划 §4.3）。"""
     if not _SAFE.fullmatch(code or "") or (tenant is not None and not _SAFE.fullmatch(tenant)):
         return None
     local = cfglocal.twin_file(tenant, code)
     for f in ([config_dir / tenant / f"{code}.json"] if tenant else []) + [config_dir / f"{code}.json"] + ([local] if local else []):
         if not f.is_file():
             continue
+        fixed = False
         if f is local:   # 主机上的文件：读不了 / 不是对象 / 过不了 resolve_layout 的结构校验 → 记日志、当没有（用自动布局）
             try:
                 raw = json.loads(f.read_text(encoding="utf-8"))
                 if not isinstance(raw, dict):
                     raise ValueError("不是 JSON 对象")
+                if raw.get("station") not in (None, code):   # 拷错文件时好查（仓库文件照旧静默跳过）
+                    cfglocal.warn_limited(("twin-station", tenant, code), "config-local twin %s/%s 忽略：文件里 station=%r",
+                                          tenant, code, raw.get("station"))
+                    continue
+                if fix is not None:   # 先逐项核对再做结构校验：一端没了的连线只删这一根，不让整份文件被忽略（同仓库文件）
+                    raw, fixed = fix(raw), True
                 chk = twin_site.compile_site(raw) if twin_site.is_site_config(raw) else raw
                 if not any(i["level"] == "error" for i in chk.get("issues") or []):   # 有 error 的照仓库文件处理（下面抛 LayoutError）
                     resolve_layout(chk, [], {})
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
                 cfglocal.warn_limited(("twin", tenant, code), "config-local twin %s/%s 忽略：%s", tenant, code, e)
-                continue
-            if raw.get("station") not in (None, code):   # 拷错文件时好查（仓库文件照旧静默跳过）
-                cfglocal.warn_limited(("twin-station", tenant, code), "config-local twin %s/%s 忽略：文件里 station=%r",
-                                      tenant, code, raw.get("station"))
                 continue
         else:
             raw = json.loads(f.read_text(encoding="utf-8"))
@@ -95,6 +102,8 @@ def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_
             continue
         if raw.get("station") not in (None, code):
             continue
+        if fix is not None and not fixed:
+            raw = fix(raw)
         if twin_site.is_site_config(raw):   # 组态格式（schema 2）：编译成前端 / build_live 用的形状，附 topology / scene / issues
             raw = twin_site.compile_site(raw)
             errs = [i for i in raw["issues"] if i["level"] == "error"]
@@ -106,12 +115,164 @@ def load_layout(code: str, tenant: str | None = None, config_dir: Path = CONFIG_
     return None
 
 
-def check_ownership(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> list[str]:
-    """布局里引用的设备 / 测点必须属于本站（db_devices / point_status 都是按站查的）。返回不匹配项，空 = 通过。"""
+def _nodes(raw: dict) -> tuple[list[dict], Callable[[dict], dict]]:
+    """布局里的节点和取某节点测点绑定的函数：schema 2 原文档是 assets + bindings[id]，旧格式 / 编译后是 devices[].points。
+    结构不对的部分当没有（交给 compile_site / resolve_layout 报错）。"""
+    if "assets" in raw:
+        nodes, binds = raw.get("assets"), raw.get("bindings")
+        binds = binds if isinstance(binds, dict) else {}
+
+        def pts(n):
+            b = binds.get(n.get("id")) if isinstance(n.get("id"), str) else None
+            return b if isinstance(b, dict) else {}
+    else:
+        nodes = raw.get("devices")
+
+        def pts(n):
+            return n.get("points") if isinstance(n.get("points"), dict) else {}
+    return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else [], pts
+
+
+def _point_of(ref):
+    return ref.get("point") if isinstance(ref, dict) else ref
+
+
+def _foreign(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> list[tuple[dict, str | None]]:
+    """不属于本站的引用：(节点, None) = 节点的 device，(节点, 测点名) = 它的一条绑定。值不是字符串（null、数字、数组…）
+    也算不属于本站（以前这类坏值让整份作废；现在逐项摘掉，不会在后面 resolve_layout 里抛异常）。"""
     codes = {d["code"] for d in db_devices}
-    bad = [f"device {d['device']}" for d in raw.get("devices", []) if d.get("device") and d["device"] not in codes]
-    bad += [f"point {r}" for d in raw.get("devices", []) for r in (d.get("points") or {}).values() if r not in point_status]
-    return bad
+    nodes, pts = _nodes(raw)
+    out: list[tuple[dict, str | None]] = []
+    for n in nodes:
+        v = n.get("device")
+        if v and not (isinstance(v, str) and v in codes):
+            out.append((n, None))
+        out += [(n, k) for k, ref in pts(n).items() if not (isinstance(r := _point_of(ref), str) and r in point_status)]
+    return out
+
+
+def check_ownership(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> list[str]:
+    """布局里引用的设备 / 测点必须属于本站（db_devices / point_status 都是按站查的）。返回不匹配项，空 = 通过。
+    两种格式（含 schema 2 原文档）都认；reconcile 按同一份清单（_foreign）逐项摘。"""
+    pts = _nodes(raw)[1]
+    return [f"device {n['device']}" if k is None else f"point {_point_of(pts(n)[k])}" for n, k in _foreign(raw, db_devices, point_status)]
+
+
+def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -> tuple[dict, list[dict]]:
+    """逐项降级（组态孪生图计划 §4.3），取代「有一项不属于本站就整份作废」。返回 (新文档, 问题清单)，不改入参：
+    - 设备不在本站（删了、移到别的站、拷错文件）→ 整个节点摘掉（节点的 id / 名称 / 型号本身可能就是别站的），连同引用它的
+      管道 / 连线 / 供电边 / 总线成员 / 2D 坐标 / 3D 摆放等，记 device_gone；
+    - 绑定的测点不在本站 → 去掉这一条绑定，记 point_gone；
+    - 管道 / 连线一端的节点在文档里没有 → 只删这一根（schema 2 的 topology.pipes / 旧格式的 links），记 pipe_dropped。
+    已移出（retired）的设备和测点仍算本站的（调用方传全部设备），同以前。文档结构坏、模板没了、一端没写接口的悬空管道
+    （from / to 缺一个或不是「设备:接口」）不在这里修：compile_site 报 error，api 整份退回自动图。
+    问题项只写文件里的位置（如 devices[3]）和条数，不写设备编码、节点 id、名称、型号、测点引用、管道 id（会进日志）。"""
+    doc = copy.deepcopy(raw)
+    v2 = "assets" in doc
+    key = "assets" if v2 else "devices"
+    pts = _nodes(doc)[1]
+    bad: dict[int, list[str | None]] = {}
+    for n, k in _foreign(doc, db_devices, point_status):
+        bad.setdefault(id(n), []).append(k)
+    issues: list[dict] = []
+
+    def note(code, path, msg):
+        issues.append({"level": "warn", "code": code, "path": path, "msg": f"{path}：{msg}"})
+
+    keep, gone = [], set()
+    for i, n in enumerate(doc[key] if isinstance(doc.get(key), list) else []):
+        b = bad.get(id(n), []) if isinstance(n, dict) else []
+        if None in b:
+            if isinstance(n.get("id"), str):
+                gone.add(n["id"])
+            note("device_gone", f"{key}[{i}]", "关联的设备不在本站，已整个摘掉（连同它的管道 / 连线）")
+            continue
+        keep.append(n)
+        if b:
+            p = pts(n)
+            for k in b:
+                p.pop(k, None)
+            note("point_gone", f"{key}[{i}]", f"{len(b)} 条绑定的测点不在本站，已去掉")
+    if isinstance(doc.get(key), list):
+        doc[key] = keep
+    ids = {n["id"] for n in keep if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    gone -= ids   # 和留下的节点同 id 的不算（重复 id 交给 compile_site 报错）
+
+    def on_gone(v) -> bool:
+        return isinstance(v, str) and v in gone
+
+    def pairs(path):   # [a, b] 形式的连线：一端摘掉了就删
+        lst = doc.get(path)
+        if isinstance(lst, list):
+            doc[path] = [x for x in lst if not (isinstance(x, list) and any(isinstance(y, str) and y in gone for y in x))]
+
+    if not v2:
+        if isinstance(doc.get("links"), list):
+            out = []
+            for i, lk in enumerate(doc["links"]):
+                if isinstance(lk, list) and len(lk) == 2 and any(not isinstance(x, str) or x not in ids for x in lk):
+                    note("pipe_dropped", f"links[{i}]", "一端的设备不在图上，已删掉这一根")
+                else:
+                    out.append(lk)
+            doc["links"] = out
+        pairs("signals")
+        return doc, issues
+
+    dropped = set()
+    topo = doc.get("topology") if isinstance(doc.get("topology"), dict) else {}
+    if isinstance(topo.get("pipes"), list):
+        out = []
+        for i, p in enumerate(topo["pipes"]):
+            ends = [p.get("from"), p.get("to")] if isinstance(p, dict) else []
+            if ends and all(isinstance(e, str) and ":" in e for e in ends) and any(e.split(":", 1)[0] not in ids for e in ends):
+                dropped.add(p.get("id") or f"p{i + 1}")
+                note("pipe_dropped", f"topology.pipes[{i}]", "一端的设备不在图上，已删掉这一根")
+            else:
+                out.append((i, p))
+        if dropped:   # 没写 id 的管道按序号编号：删了前面一根，后面的保留原编号（views 里按 id 对应走线）
+            topo["pipes"] = [{**p, "id": p.get("id") or f"p{i + 1}"} if isinstance(p, dict) else p for i, p in out]
+    if gone:
+        if isinstance(doc.get("bindings"), dict):
+            for g in gone:
+                doc["bindings"].pop(g, None)
+        for n in keep:
+            for k in ("part_of", "select", "status_of"):
+                if isinstance(n, dict) and isinstance(n.get(k), str) and n[k] in gone:
+                    del n[k]
+        if isinstance(topo.get("power"), list):
+            topo["power"] = [e for e in topo["power"] if not (isinstance(e, dict) and (on_gone(e.get("from")) or on_gone(e.get("to"))))]
+        if isinstance(topo.get("comm"), list):
+            buses = []
+            for bus in topo["comm"]:
+                if isinstance(bus, dict) and (on_gone(bus.get("master")) or on_gone(bus.get("via"))):
+                    continue
+                if isinstance(bus, dict) and isinstance(bus.get("members"), list):
+                    bus["members"] = [m for m in bus["members"] if not (isinstance(m, str) and m in gone)]
+                buses.append(bus)
+            topo["comm"] = buses
+        pairs("links")
+        pairs("signals")
+    views = doc.get("views") if isinstance(doc.get("views"), dict) else {}
+    v2d = views.get("2d") if isinstance(views.get("2d"), dict) else {}
+    v3d = views.get("3d") if isinstance(views.get("3d"), dict) else {}
+    for d, drop in ((v2d.get("nodes"), gone), (v2d.get("labels"), gone), (v2d.get("bars"), gone), (v2d.get("pipes"), dropped),
+                    (v3d.get("pipes"), dropped), (v3d.get("place"), gone)):
+        if isinstance(d, dict):
+            for k in [k for k in d if k in drop]:
+                del d[k]
+    if gone:
+        if v2d.get("nodes") == {}:   # 坐标全是被摘节点的：去掉空的 nodes，前端回到自动排布（空 nodes 会走坐标式渲染器画成空图）
+            del v2d["nodes"]
+        if isinstance(v3d.get("place"), dict):   # 挂在被摘设备上的件：去掉手工摆放，按自动布局落地
+            for k in [k for k, pl in v3d["place"].items() if isinstance(pl, dict) and on_gone(pl.get("on"))]:
+                del v3d["place"][k]
+        if isinstance(v3d.get("cables"), list):
+            v3d["cables"] = [c for c in v3d["cables"] if not (isinstance(c, dict) and (on_gone(c.get("from")) or on_gone(c.get("to"))))]
+        for sh in v3d.get("shots") if isinstance(v3d.get("shots"), list) else []:
+            for k in ("targets", "show"):
+                if isinstance(sh, dict) and isinstance(sh.get(k), list):
+                    sh[k] = [x for x in sh[k] if not (isinstance(x, str) and x in gone)]
+    return doc, issues
 
 
 def default_layout(code: str, db_devices: list[dict]) -> dict:
@@ -432,6 +593,10 @@ def build_live(layout: dict, latest: dict[str, tuple], *, gateway_online: bool |
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]
             d.update(state="MEASURED" if ok else ("NONE" if not d["values"] else "OFFLINE"),
                      label="实测" if ok else ("" if not d["values"] else "离线"))
+        elif dev.get("template") == "generic.card" and not dev["points"]:
+            # 自动底图里一个测点都没绑的通用卡片：无测点，不是离线（下面的分支 all([]) 为真会判成离线）。
+            # 只限 generic.card：手写布局里其他无绑定节点保持原来的显示（开关关时响应逐字段不变）
+            d.update(state="NO_POINT", label=STATE_LABEL["NO_POINT"])
         elif t in ("sensor", "panel", "module", "lora_gw"):
             meta_values(dev, d)
             ok = [v for v in d["values"] if v["value"] is not None and v["quality"] == "GOOD"]

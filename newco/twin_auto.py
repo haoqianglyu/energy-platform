@@ -10,6 +10,8 @@
   generic.card（读数卡片）。
 - 绑点：按模板测点的 bind 提示（config/twin/templates.yaml），取第一个本站存在的测点；extra_points 模板再把设备
   自己的标准 key 测点作读数绑上。绑不上的留空（compile_site 报 warn「必绑测点未绑」，不拦显示）。
+  「self」= 设备自己，再加上计量它的非电表采集设备（变频器、温度采集模块…，measures 指向它），按设备顺序，
+  设备自己的测点优先；「meter」= 计量它的电表。
 - 空压站（station_type = air_compressor，或不是冷站（chiller）但有空压机）：补储气罐 v1、总管 hdr、用气车间 ws，
   管道 空压机 → 罐 → （型号指定了过滤器 / 冷干机模板的设备，按设备顺序）→ 总管 → 车间。其他站不补、不连管道
   （冷站环路靠规则猜容易错，留给编辑器）。
@@ -93,6 +95,10 @@ def generate(station: str, devices: list[dict], points: Iterable[str], station_t
         if _type(d) == "power_meter" and d.get("measures") in alive:
             meter_of.setdefault(d["measures"], d["code"])
     ais = [d["code"] for d in devs if _type(d) == "ai_module"]
+    probes: dict[str, list[str]] = {}   # 被测设备 → 计量它的非电表采集设备（变频器等）：测点按「自己的」绑
+    for d in devs:
+        if _role(d) == "acq" and _type(d) != "power_meter" and d.get("measures") in alive:
+            probes.setdefault(d["measures"], []).append(d["code"])
 
     assets: list[dict] = []
     bindings: dict[str, dict] = {}
@@ -100,7 +106,8 @@ def generate(station: str, devices: list[dict], points: Iterable[str], station_t
 
     def bind(aid: str, tpl: str, self_code: str | None):
         out = {}
-        src = {"self": [self_code] if self_code else [], "meter": [meter_of[self_code]] if self_code in meter_of else [],
+        selves = [self_code, *probes.get(self_code, [])] if self_code else []
+        src = {"self": selves, "meter": [meter_of[self_code]] if self_code in meter_of else [],
                "ai_module": ais}   # 站里有几个采集模块：取第一个有这个 key 的
         for key, spec in (T[tpl].get("points") or {}).items():
             refs = [f"{c}:{h.get('key')}" for h in (spec or {}).get("bind") or [] for c in src.get(h.get("on"), [])]
@@ -109,9 +116,9 @@ def generate(station: str, devices: list[dict], points: Iterable[str], station_t
                 out[key] = ref
         if T[tpl].get("extra_points") and self_code:
             spec_keys = set(T[tpl].get("points") or {})
-            for key in own.get(self_code, []):
-                ref = f"{self_code}:{key}"
-                if len(out) >= EXTRA_MAX or key not in KEYS or key in spec_keys or ref in out.values() \
+            for code, key in [(c, k) for c in selves for k in own.get(c, [])]:
+                ref = f"{code}:{key}"
+                if len(out) >= EXTRA_MAX or key not in KEYS or key in spec_keys or key in out or ref in out.values() \
                         or not twin_site.POINT_RE.fullmatch(ref):
                     continue
                 unit, label = KEYS[key]
