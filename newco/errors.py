@@ -43,6 +43,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "origin_not_allowed": (403, "写请求的 Origin 不在白名单", "检查调用来源"),
     "agent_disabled": (403, "所属代理商已停用，不能登录", "联系平台"),
     "not_found": (404, "对象或路径不存在（对象不存在只有平台管理员会看到 404）", "—"),
+    "feature_disabled": (404, "功能开关没开，整组接口当作不存在（用能分析 ENERGY_CONFIG）", "显示「功能未开启」，不要重试；看板按 /api/stations 的 energy_config 收起入口"),
     "method_not_allowed": (405, "路径存在但不支持这个 HTTP 方法", "换成文档里写的方法"),
     "conflict": (409, "409 的默认码，状态冲突", "刷新后重试"),
     "already_exists": (409, "编码、登录名、信用代码重复，或授权已存在", "换一个值"),

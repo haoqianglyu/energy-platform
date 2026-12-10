@@ -46,8 +46,8 @@ const unc = computed(() => bd.value?.unclassified)
 const uState = computed(() => uncState(bd.value))
 const ROW_UNC = { nodata: '—（总表无数据）', partial: '暂不可用', over: '超过总表' }
 
-// 400 显示后端原话（如「start 不能晚于今天」）；404 只有 detail 是「用能分析未开启」才算没开（站 / 大类不存在也是 not_found）
-const OFF_DETAIL = '用能分析未开启'
+// 400 显示后端原话（如「start 不能晚于今天」）；404 只有 code = feature_disabled 才算没开（站 / 大类不存在是 not_found）
+const OFF_CODE = 'feature_disabled'
 const errText = (e) => (e?.code === 'product_not_enabled' ? e.message : e?.status === 403 ? '没有这个项目的权限' : e?.status === 400 ? (e.detail || '时间范围或参数不对') : '加载失败，请稍后重试')
 async function loadBreakdown() {
   if (stationId.value == null || !on.value) return
@@ -60,7 +60,7 @@ async function loadBreakdown() {
   } catch (e) {
     if (my !== bdSeq) return
     bd.value = null
-    if (e?.status === 404 && e.detail === OFF_DETAIL) { gone.value = true } else bdErr.value = errText(e)
+    if (e?.code === OFF_CODE) { gone.value = true } else bdErr.value = errText(e)
   } finally { if (my === bdSeq) bdLoading.value = false }
 }
 async function loadTrend() {
@@ -71,7 +71,7 @@ async function loadTrend() {
     const r = await getEnergyTrend(stationId.value, { ...rangeQuery(applied.value), interval: trendInterval(applied.value.key) })
     if (my === trSeq) tr.value = r
   } catch (e) {
-    if (my === trSeq) { tr.value = null; trErr.value = e?.status === 404 && e.detail === OFF_DETAIL ? '' : errText(e) }
+    if (my === trSeq) { tr.value = null; trErr.value = e?.code === OFF_CODE ? '' : errText(e) }
   } finally { if (my === trSeq) trLoading.value = false }
 }
 const reload = () => { loadBreakdown(); loadTrend() }
@@ -150,7 +150,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div :class="cn(CARD, 'p-4 max-[600px]:p-3')" data-testid="kpi-unclassified">
           <div class="text-[13px] text-muted-foreground">未分项</div>
           <template v-if="bd?.no_total"><div class="mt-1 text-[15px] font-medium text-muted-foreground" data-testid="kpi-unc-none">未配置总表</div><div class="mt-1 text-xs text-muted-foreground">没有总表时不算未分项</div></template>
-          <div v-else-if="uState !== 'ok'" :class="cn('mt-1 text-[15px] font-medium', uState === 'over' ? 'text-destructive' : 'text-muted-foreground')" :data-testid="`kpi-unc-${uState}`">{{ UNC_TEXT[uState] }}</div>
+          <div v-else-if="bd && uState !== 'ok' && uState !== 'none'" :class="cn('mt-1 text-[15px] font-medium', uState === 'over' ? 'text-destructive' : 'text-muted-foreground')" :data-testid="`kpi-unc-${uState}`">{{ UNC_TEXT[uState] }}</div>
           <template v-else>
             <div class="mt-1 text-2xl font-semibold tabular-nums max-[600px]:text-xl">{{ fmtKwh(unc?.kwh) }} <span class="text-[13px] font-normal text-muted-foreground">kWh</span></div>
             <div v-if="bd" class="mt-1 text-xs text-muted-foreground">总用电 − 分项合计（没装分表的部分）</div>

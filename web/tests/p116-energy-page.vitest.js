@@ -181,6 +181,8 @@ describe('用能分析页', () => {
     expect(T(w, 'energy-notice-over_total').exists()).toBe(false)
     expect(w.text()).not.toContain('变比')
     expect(T(w, 'kpi-unc-partial').text()).toBe('总表数据不全，未分项不可用')
+    expect(T(w, 'energy-notice-incomplete').exists()).toBe(false)   // 第 2 轮新问题 2：只留一条黄色提示
+    expect(w.findAll('[data-testid^=energy-notice-]').filter((x) => x.classes().some((c) => c.includes('warning'))).length).toBe(1)
     expect(row(w, '_unclassified').text()).toContain('暂不可用')
   })
   test('400 显示后端原话；不是「未开启」的 404 显示加载失败；日期框上限今天；开关没加载完显示加载中', async () => {
@@ -188,7 +190,10 @@ describe('用能分析页', () => {
     let w = await mountEnergy()
     expect(T(w, 'energy-err').text()).toBe('start 不能晚于今天')
     w.unmount(); mounted.pop()
-    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail: 'station zz not found' }))
+    expect(T(w, 'kpi-unclassified').text()).toMatch(/^未分项\s*—\s*kWh$/)   // 第 2 轮新问题 1：没有数据时显示「—」，不出 kpi-unc-none
+    expect(T(w, 'kpi-unc-none').exists()).toBe(false)
+    w.unmount(); mounted.pop()
+    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail: '用能分析未开启' }))   // 原话一样、code 不同：不算没开
     w = await mountEnergy()
     expect(T(w, 'energy-off').exists()).toBe(false)
     expect(T(w, 'energy-err').text()).toBe('加载失败，请稍后重试')
@@ -247,7 +252,7 @@ describe('用能分析页', () => {
   })
 
   test('字段说开、接口却 404（列表是旧的）：同样显示没开；切到别的项目重新取', async () => {
-    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail: '用能分析未开启' }))
+    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'feature_disabled', detail: '用能分析未开启' }))
     ctl.tr = ctl.bd
     const w = await mountEnergy()
     expect(T(w, 'energy-off').text()).toContain('用能分析未开启')

@@ -6,6 +6,7 @@
 ## 2026-12-10 · P1-16：用能分析前端；/api/stations 加字段 energy_config
 
 - `GET /api/stations`（没有响应模型，`openapi.json` 只是描述多一行）：只加字段，顶层 `energy_config: bool` = 用能分析 / 用电配置开关 `ENERGY_CONFIG`（同 `/api/admin/me` 的 `features.energy_config`），和 `product_enforced` 并列。看板按它显隐「用能分析」（缺这个字段按关）。
+- 用能分析 breakdown / trend：开关 `ENERGY_CONFIG` 关时的 404 改带专用码 `feature_disabled`（原来是 `not_found`，`detail` 不变；P1-15 还没上线，前端只有本 PR 在用，不算破坏性变更）；站 / 大类 / 细分不存在仍是 `not_found`。错误码表加 `feature_disabled`。
 - 看板开始用 P1-15 的 `GET /api/stations/{station}/energy/breakdown`、`/trend`（接口无变化）。
 
 ## 2026-12-10 · P1-15：用能分析接口、总览今日电量口径

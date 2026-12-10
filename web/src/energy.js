@@ -58,13 +58,13 @@ export const UNC_TEXT = { nodata: '—（总表无数据）', partial: '总表�
 export function notices(bd) {
   if (!bd) return []
   const out = [], t = bd.total, un = bd.unclassified, st = uncState(bd)
-  if (st === 'partial') out.push({ key: 'over_total_partial', level: 'warn', text: '总表数据不全，分表之和暂时超过总表，未分项不可用。等总表数据补齐后再看。' })
+  if (st === 'partial') out.push({ key: 'over_total_partial', level: 'warn', text: `总表数据不全，分表之和暂时超过总表，未分项不可用（总表覆盖率 ${fmtPct(t.coverage, 0)}）。等总表数据补齐后再看。` })
   if (st === 'over') out.push({ key: 'over_total', level: 'error', text: `${un.message || '分表之和超过总表，请检查'}：可能是互感器变比配错，或者把总表配成了分表。超出时不显示未分项。` })
   if (bd.no_total) out.push({ key: 'no_total', level: 'info', text: `${bd.no_total_message || '未配置总表'}：总用电按全部分表之和计，不显示未分项。` })
   else if (st === 'nodata') out.push({ key: 'total_no_data', level: 'error', text: '总表在这段时间没有任何数据（可能还没接入电能测点），总用电和未分项不可用。' })
   else if (t.meters > 1) out.push({ key: 'multi_total', level: 'info', text: `总表 ${t.meters} 块，相加。` })
   if (bd.no_total && bd.no_point_meters > 0) out.push({ key: 'no_point_meters', level: 'warn', text: `有 ${bd.no_point_meters} 块分表没配电能 / 功率测点，没算进总用电；它们在分项里显示 0 kWh、标「数据不全」。` })
-  if (t.incomplete && !out.some((n) => n.key === 'total_no_data')) out.push({ key: 'incomplete', level: 'warn', text: `总用电数据不全（覆盖率 ${fmtPct(t.coverage, 0)}），缺的部分没有补，数字偏小。` })
+  if (t.incomplete && st !== 'nodata' && st !== 'partial') out.push({ key: 'incomplete', level: 'warn', text: `总用电数据不全（覆盖率 ${fmtPct(t.coverage, 0)}），缺的部分没有补，数字偏小。` })
   if (t.estimated || bd.classified?.estimated) out.push({ key: 'estimated', level: 'info', text: '有电表没有电能读数，按功率估算，标「按功率估算」。' })
   if (bd.uncapped_meters > 0) out.push({ key: 'uncapped', level: 'info', text: `${bd.uncapped_meters} 块电表没有额定功率 / 最大功率，读数跳变识别不了，建议在用电分类里配最大功率。` })
   return out

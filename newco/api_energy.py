@@ -42,7 +42,7 @@ def _F(desc: str, **kw):
 def _errs() -> dict:
     return {400: {"description": "参数不合法：range / start / end / by / category / subitem / interval（invalid_time_range、bad_request）"},
             403: {"description": "没有该站权限（out_of_scope），或项目没开通能源管理模块（product_not_enabled，PRODUCT_ENFORCE=1 时）"},
-            404: {"description": "功能未开启（ENERGY_CONFIG），或站 / 大类 / 细分不存在"}}
+            404: {"description": "功能未开启（ENERGY_CONFIG，feature_disabled），或站 / 大类 / 细分不存在（not_found）"}}
 
 
 def _doc() -> dict:
@@ -157,7 +157,7 @@ class TrendOut(BaseModel):
 # ---------- 公共 ----------
 def _station(request: Request, station: str) -> dict:
     if not api_admin_energy.enabled():
-        raise ApiError(404, "用能分析未开启", "not_found")
+        raise ApiError(404, "用能分析未开启", "feature_disabled")
     st = A.current_station(request, station_id=station, station=None)
     A.require_product(st, PAGE)
     return st

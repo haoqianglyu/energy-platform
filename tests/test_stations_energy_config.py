@@ -17,6 +17,15 @@ class StationsEnergyConfig(unittest.TestCase):
             os.environ.pop("ENERGY_CONFIG", None)
             self.assertIs(A._energy_config(), False)   # 缺省关
 
+    def test_energy_api_switch_off_code(self):
+        """开关关：用能分析接口 404 带专用 code feature_disabled（前端按它显示「未开启」，和站 / 大类不存在的 not_found 区分）"""
+        from newco import api_energy as AE
+        from newco.errors import ApiError
+        with mock.patch.dict(os.environ, {"ENERGY_CONFIG": "0"}):
+            with self.assertRaises(ApiError) as cm:
+                AE._station(None, "st-x")
+        self.assertEqual((cm.exception.status_code, cm.exception.code), (404, "feature_disabled"))
+
     def test_documented(self):
         self.assertIn("energy_config", A.stations.__doc__)
 
