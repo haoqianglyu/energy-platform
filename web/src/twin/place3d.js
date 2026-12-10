@@ -39,7 +39,8 @@ function cluster(vals, tol) {
 export function derivePlace(layout, nodes2d, sizeOf, { aisle = 1400, tol = 25 } = {}) {
   const hand = layout.scene?.place || {}
   const pipes = layout.topology?.pipes || []
-  const mounted = new Set(pipes.filter((p) => p.kind === 'direct' || p.kind === 'nipple').map((p) => p.pb[0]))
+  // 被拧在别的设备上的件：direct / nipple 管的下游端；上游端的另一头是手写摆位时上游端也算（buildScene 按端口对接到手写设备上）
+  const mounted = new Set(pipes.filter((p) => p.kind === 'direct' || p.kind === 'nipple').flatMap((p) => (hand[p.pb[0]] && !hand[p.pa[0]] ? [p.pa[0]] : [p.pb[0]])))
   const byId = new Map(layout.devices.map((d) => [d.id, d]))
   const free = layout.devices.filter((d) => d.model3d && !hand[d.id] && !d.part_of && !mounted.has(d.id))
   const size = new Map(free.map((d) => [d.id, sizeOf(d)]))
@@ -77,7 +78,9 @@ export function derivePlace(layout, nodes2d, sizeOf, { aisle = 1400, tol = 25 } 
     const turned = rot === 90 || rot === 270
     fp.set(d.id, { ...s, rot, W: turned ? s.d : s.w, D: turned ? s.w : s.d })
   }
-  const cx = cluster(todo.map((d) => nodes2d.get(d.id).x), tol)
+  let cx = cluster(todo.map((d) => nodes2d.get(d.id).x), tol)
+  // 2D 拖得歪歪扭扭、列数超过设备数 60%：列的容差放宽到 40 px（放宽后同格多台更常见，靠同格横向分开兜住；方案 §5 风险）
+  if (todo.length >= 4 && cx.n > todo.length * 0.6) cx = cluster(todo.map((d) => nodes2d.get(d.id).x), Math.max(tol, 40))
   const cy = cluster(todo.map((d) => nodes2d.get(d.id).y), tol)
   const cells = new Map()
   for (const d of todo) {

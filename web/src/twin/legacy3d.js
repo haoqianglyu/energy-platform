@@ -32,6 +32,6 @@ export function fromLegacy(L) {
   const comps = devices.filter((d) => d.type === 'compressor').map((d) => d.id)
   const tank = devices.find((d) => d.type === 'tank' && d.has_points)
   const shots = [{ id: 'home' }, comps.length && { id: 'compressors', targets: comps, caption: 'auto', dir: [-1, 0.62, 0.7] },
-    tank && { id: 'tank', targets: [tank.id], dir: [0.25, 0.42, 1] }].filter(Boolean)
+    tank && { id: 'tank', targets: [tank.id], caption: 'tank', dir: [0.25, 0.42, 1] }].filter(Boolean)
   return { ...L, version: 2, devices, topology: { pipes, power: [], comm: [] }, scene: { place: {}, shots } }
 }

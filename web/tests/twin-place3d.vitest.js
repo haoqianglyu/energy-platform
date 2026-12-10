@@ -71,6 +71,17 @@ test('混合站：2D 中新设备位于手写设备左侧 → 放到手写设备
   noOverlap({ ...hand, ...place }, ds)
 })
 
+test('模型原点不在占地中心（cx / cz ≠ 0）且转 90°：格子中心对准的是转过之后的占地中心', () => {
+  const off = (d) => ({ w: 2000, d: 800, cx: 600, cz: -200 })   // 原点偏在占地左后方
+  const ds = [dev('a'), dev('b'), dev('c')]
+  const { place } = derivePlace(site(ds), n2d({ a: [0, 0, 90], b: [300, 0], c: [0, 200, 90] }), off)
+  // 世界里的占地中心 = 原点 + 绕 Y 转过的 (cx, cz)；转 rot 度（three 的 rotation.y = rot）
+  const world = (p) => { const r = ((p.rot || 0) * Math.PI) / 180; return [p.pos[0] + 600 * Math.cos(r) + -200 * Math.sin(r), p.pos[1] - 600 * Math.sin(r) + -200 * Math.cos(r)] }
+  const box = (p) => { const [x, z] = world(p), t = Math.abs(p.rot || 0) % 180 === 90, w = t ? 800 : 2000, d = t ? 2000 : 800; return [x - w / 2, z - d / 2, x + w / 2, z + d / 2] }
+  expect(world(place.a)[0]).toBeCloseTo(world(place.c)[0], 6)   // 同列：占地中心对齐（不是原点对齐）
+  for (const [i, j] of [['a', 'b'], ['a', 'c'], ['b', 'c']]) expect(hit(box(place[i]), box(place[j])), `${i} / ${j}`).toBe(false)
+})
+
 test('串在管上的小件不占格子：上下游之间按顺序均分；两端没有设备时照常占格', () => {
   const ds = [dev('t', 'tank'), dev('f1', 'filt'), dev('f2', 'filt'), dev('d', 'big'), dev('fx', 'filt')]
   const pipes = [['t', 'out', 'f1', 'in'], ['f1', 'out', 'f2', 'in'], ['f2', 'out', 'd', 'in']].map(([a, pa, b, pb], i) => ({ id: `p${i}`, a: [a, pa], b: [b, pb], pa: [a, pa], pb: [b, pb], kind: 'pipe' }))

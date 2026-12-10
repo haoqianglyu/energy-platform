@@ -74,9 +74,9 @@ test.each(['auto-air', 'st-demo-01', 'st-chiller-01'])('%s：管道水平段不�
   const runs = []
   const pipes = new Map(pipesOf(L).map((p) => [p.id, p]))
   for (const { path, od, id } of paths(P)) {
-    if (via.has(id) || path.length < 4) continue   // 手写 via 的走线照配置，不改
-    expect(od, id).toBeGreaterThanOrEqual(P.size.y * 25 - 0.5)
     const p = pipes.get(id), ends = new Set([p.pa[0], p.pb[0]])
+    if (p.kind !== 'nipple') expect(od, id).toBeGreaterThanOrEqual(P.size.y * 25 - 0.5)
+    if (via.has(id) || path.length < 4) continue   // 手写 via 的走线照配置，不改
     // 两端引出点之间的段（掐掉头尾各一段：接口 → 引出点）
     for (let i = 1; i < path.length - 2; i++) {
       const a = new THREE.Vector3(...path[i]).multiplyScalar(0.001), b = new THREE.Vector3(...path[i + 1]).multiplyScalar(0.001)
@@ -93,6 +93,27 @@ test.each(['auto-air', 'st-demo-01', 'st-chiller-01'])('%s：管道水平段不�
       }
       runs.push({ axis, c, lo, hi, y: a.y, r, id })
     }
+  }
+})
+
+test('混合站：一台手写、其余从 2D 推 → 推出来的都在手写设备 +X 外侧、互不重叠，场地放大盖住整块', () => {
+  const L = SITES['auto-air']()
+  L.scene = { ...L.scene, place: { c1: { pos: [0, 0] } }, floor: { center: [0, 0], size: [3000, 3000] } }
+  const P = buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L, layout2D) })
+  expect(P.issues).toEqual([])
+  const c1 = P.devices.get('c1')
+  expect(c1.holder.position.toArray()).toEqual([0, 0, 0])
+  const xs = [...P.devices.values()].filter((x) => x.d.id !== 'c1')
+  for (const x of xs) expect(x.box.min.x, x.d.id).toBeGreaterThan(c1.box.max.x)
+  const floor = P.root.children.find((o) => o.isMesh && o.geometry.type === 'PlaneGeometry')
+  P.root.updateMatrixWorld(true); floor.geometry.computeBoundingBox()
+  const fb = floor.geometry.boundingBox.clone().applyMatrix4(floor.matrixWorld)
+  for (const x of P.devices.values()) { expect(x.box.max.x).toBeLessThan(fb.max.x); expect(x.box.min.x).toBeGreaterThan(fb.min.x) }
+  const all = [...P.devices.values()]
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const a = all[i].box.clone().expandByScalar(-0.01), b = all[j].box.clone().expandByScalar(-0.01)
+    // 管段件（总管、车间管）是细长的，只要求它们和落地设备的占地不交
+    expect(a.intersectsBox(b), `${all[i].d.id} / ${all[j].d.id}`).toBe(false)
   }
 })
 

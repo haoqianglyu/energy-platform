@@ -204,7 +204,7 @@ function clearPlant() {
   for (const l of S.labels.values()) l.el.remove()
   S.labels = new Map()
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
-  S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null
+  S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null; S.L = null; S.byId = new Map(); S.derived = false
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
 }
 
@@ -302,7 +302,7 @@ function buildShots() {
       const xs = (sh.targets || []).map((id) => P.devices.get(id)).filter(Boolean)
       if (sh.id !== 'home' && !xs.length) continue
       const dir = new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))
-      const cap = sh.caption === 'auto' ? captionComps : () => sh.caption || ''
+      const cap = sh.caption === 'auto' ? captionComps : sh.caption === 'tank' && xs[0]?.d.band ? () => captionTank(xs[0].d) : () => sh.caption || ''
       if (sh.id === 'home' && Array.isArray(sh.show)) S.homeShow = new Set(sh.show)
       list.push(sh.id === 'home'
         ? { name: 'home', run: () => goHome(), caption: () => sh.caption || captionHome() }
@@ -874,5 +874,5 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-alarm.tw3-crit{border-color:var(--st-crit);box-shadow:0 0 0 3px color-mix(in srgb,var(--st-crit) 16%,transparent),0 4px 14px var(--tw-lift)}
 .tw3-part{font-size:12px;padding:2px 7px}
 .tw3-part b{font-weight:600}
-.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
+.tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>

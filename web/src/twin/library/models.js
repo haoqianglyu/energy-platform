@@ -186,14 +186,14 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
 
   // 状态材质：每种状态一份，全库共享（setStatus 只换材质引用，不新建）
   const statusMat = {}
-  for (const s of STATUSES) {
-    const c = new THREE.Color(SC[s])
-    // 深色主题：亮色灯带降饱和、降自发光（展厅大屏上 0.9 的纯绿是一块荧光，压过设备本身）
-    const lit = s === 'run' || s === 'unload' || s === 'alarm'
+  // 深色主题：亮色灯带降饱和、降自发光（展厅大屏上 0.9 的纯绿是一块荧光，压过设备本身）；setTheme 时重算
+  function tintStatus(s, m) {
+    const c = new THREE.Color(SC[s]), lit = s === 'run' || s === 'unload' || s === 'alarm'
     if (themeName === 'dark' && lit) c.lerp(new THREE.Color(0x9aa3ab), 0.22)
-    const ei = s === 'offline' || s === 'nopoint' ? 0.05 : s === 'stop' || s === 'unknown' ? 0.25 : themeName === 'dark' ? 0.5 : 0.9
-    statusMat[s] = own(new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: ei, roughness: 0.4 }))
+    m.color.copy(c); m.emissive.copy(c)
+    m.emissiveIntensity = s === 'offline' || s === 'nopoint' ? 0.05 : s === 'stop' || s === 'unknown' ? 0.25 : themeName === 'dark' ? 0.5 : 0.9
   }
+  for (const s of STATUSES) tintStatus(s, statusMat[s] = own(new THREE.MeshStandardMaterial({ roughness: 0.4 })))
   // 流光：一张底色 + 一张自发光，沿管长滚动（周期 1050 mm）
   const flowTex = [], flowMat = {}
   for (const [medium, col] of Object.entries(FC)) {
@@ -573,6 +573,7 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
       mat.shadow.opacity = pal.shadow
       for (const [src, d] of dimMap) tintDim(src, d)
       for (const [src, d] of alarmMap) tintAlarm(src, d)
+      for (const s of STATUSES) tintStatus(s, statusMat[s])
     },
     /** 每帧调用：流光滚动、告警闪烁、风机转动。dt 秒 */
     tick(dt, t = performance.now() / 1000) {
@@ -840,7 +841,8 @@ def('airTank', { label: '立式储气罐', cat: '空压站', mount: 'floor', tie
     B.plateTag(D * 0.2, D * 0.12, { y: y0 + H * 0.42, z: R + 8 })
     // inlets = 0：一个进口 in；≥ 1：in1…inN 沿罐身左侧上下排开（自动图几台空压机各接一个进口）
     if (!p.inlets) B.nozzle('in', [-R + 10, y0 + H * 0.3, 0], '-x', p.inletDn, 150)
-    for (let i = 0; i < p.inlets; i++) B.nozzle(`in${i + 1}`, [-R + 10, y0 + H * (0.2 + (0.42 * i) / Math.max(1, p.inlets - 1)), 0], '-x', p.inletDn, 150)
+    const span = Math.min(0.6, 0.13 * (p.inlets - 1))   // 相邻进口约 0.13 H（2 m 罐 ≈ 260 mm，DN50 法兰 165 mm 不打架），最多铺到 0.6 H
+    for (let i = 0; i < p.inlets; i++) B.nozzle(`in${i + 1}`, [-R + 10, y0 + H * (0.15 + (span * i) / Math.max(1, p.inlets - 1)), 0], '-x', p.inletDn, 150)
     B.nozzle('out', [R - 10, y0 + H * 0.78, 0], '+x', p.outletDn, 150)
     const vy = Math.max(45, y0 * 0.4)
     B.cyl(12, y0 - vy + 10, m.pipe, { y: (y0 + vy) / 2, seg: 8 })

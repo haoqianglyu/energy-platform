@@ -107,7 +107,13 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     }
     const der = derivePlace(layout, nodes2d, sizeOf)
     place = { ...der.place, ...place }
-    if (!sc.floor && der.floor) fl = der.floor
+    if (der.floor && !sc.floor) fl = der.floor
+    else if (der.floor) {   // 混合站：手写的场地放大到把推出来的整块也盖住
+      const f = (o) => [o.center[0] - o.size[0] / 2, o.center[1] - o.size[1] / 2, o.center[0] + o.size[0] / 2, o.center[1] + o.size[1] / 2]
+      const a = f({ center: [0, 0], size: [3000, 2000], ...sc.floor }), b = f(der.floor)
+      const r = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
+      fl = { ...sc.floor, center: [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2], size: [r[2] - r[0], r[3] - r[1]] }
+    }
   }
   const portWorld = (x, name) => {
     const p = x.model.ports?.[name]
@@ -178,6 +184,16 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     x.holder.position.copy(at).sub(pi.pos.clone().add(po.pos).multiplyScalar(0.5).applyEuler(x.holder.rotation))
     return true
   }
+  /** 推出来的管段件（自动图的总管、车间管，模型原点在管轴上）：摆的时候就抬到上游接口高度、同一行的再对齐 z，管是直的；
+   *  在解析时做（不是摆完再挪），挂在它上面 / 串在它和别的设备之间的件随后按新位置解析 */
+  function alignToUpstream(x) {
+    const p = pipes.find((q) => q.pb[0] === x.d.id && q.kind !== 'internal' && q.kind !== 'direct' && devices.has(q.pa[0]) && !resolving.has(q.pa[0]))
+    if (!p || !resolve(p.pa[0])) return
+    const a = portWorld(devices.get(p.pa[0]), p.pa[1]), b = portWorld(x, p.pb[1])
+    if (!a || !b) return
+    x.holder.position.y += a.pos.y - b.pos.y
+    if (Math.abs(a.pos.z - b.pos.z) < 0.9) x.holder.position.z += a.pos.z - b.pos.z
+  }
   const resolving = new Set()
   function resolve(id) {
     const x = devices.get(id)
@@ -189,6 +205,7 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     if (spec?.pos) {
       x.holder.position.set(spec.pos[0] * MM, (spec.y || 0) * MM, spec.pos[1] * MM)
       x.holder.rotation.set(0, (spec.rot || 0) * DEG, 0)
+      if (spec.derived && x.model.userData.lib.mount === 'path') alignToUpstream(x)
       ok = true
     } else if (spec?.between) {
       ok = lineMount(x, spec)
@@ -225,15 +242,6 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     x.placed = true
     issues.push(`${x.d.id}：没有摆放信息，已自动放在场地前沿`)
     for (const y of pending) if (y !== x && !place[y.d.id]?.pos) resolve(y.d.id)
-  }
-  // 推出来的管段件（自动图的总管、车间管，模型原点在管轴上）：抬到上游接口高度，同一行的再对齐 z，管就是直的
-  for (let pass = 0; pass < 3; pass++) for (const p of pipes) {
-    const A = devices.get(p.pa[0]), B = devices.get(p.pb[0])
-    if (!A || !B || !place[p.pb[0]]?.derived || B.model.userData.lib.mount !== 'path') continue
-    const a = portWorld(A, p.pa[1]), b = portWorld(B, p.pb[1])
-    if (!a || !b) continue
-    B.holder.position.y += a.pos.y - b.pos.y
-    if (Math.abs(a.pos.z - b.pos.z) < 0.9) B.holder.position.z += a.pos.z - b.pos.z
   }
   root.updateMatrixWorld(true)
 
