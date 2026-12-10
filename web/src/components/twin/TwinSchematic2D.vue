@@ -60,12 +60,14 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
 const INFO = new Set(['sensor', 'panel'])
 const infoNodes = computed(() => nodes.value.filter((x) => x.info))
 const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
-// 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估
+// 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估；
+// 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）
 const bb = ref(null)
 const content = ref(null)
 const VB = computed(() => {
   if (bb.value) return bb.value
-  const x0 = Math.max(0, Math.min(...(V.value.areas || []).map((a) => a.rect[0]), W.value) - 140)
+  const xs = (V.value.areas || []).map((a) => a.rect[0])
+  const x0 = xs.length ? Math.max(0, Math.min(...xs, W.value) - 140) : 0
   return [x0, 0, W.value - x0, H.value]
 })
 function measure() {
@@ -172,14 +174,16 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <circle v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" r="24.75" />
           <circle class="tsc-pump" :class="`tsc-c-${x.vw.cls}`" r="22" />
           <path class="tsc-pump-t" :class="`tsc-c-${x.vw.cls}`" :transform="`rotate(${x.rot})`" d="M-9,-11 L13,0 L-9,11 Z" />
-          <text class="tsc-tag" x="-32" y="-10" text-anchor="end">{{ x.dev.tag }}<tspan class="tsc-st" :class="`tsc-c-${x.vw.cls}`" dx="6">{{ stl(x.vw.label) }}</tspan></text>
+          <text class="tsc-tag" x="-32" y="-10" text-anchor="end">{{ x.dev.tag || x.dev.name }}<tspan class="tsc-st" :class="`tsc-c-${x.vw.cls}`" dx="6">{{ stl(x.vw.label) }}</tspan></text>
           <text class="tsc-val" x="-32" y="6" text-anchor="end">{{ x.vals.map((v) => txt(v) + ' ' + (v.unit || '')).join(' · ') }}</text>
           <text v-if="x.alarm" class="tsc-al" x="-32" y="22" text-anchor="end">{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</text>
         </template>
         <template v-else-if="x.kind === 'fm'">
           <circle class="tsc-hit" r="22" />
           <circle v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" r="18.75" /><circle class="tsc-fm" r="16" /><text class="tsc-fm-t" y="4" text-anchor="middle">FM</text>
-          <text v-if="x.lb" class="tsc-val" :x="x.lb.at[0] - x.x" :y="x.lb.at[1] - x.y" :text-anchor="x.lb.anchor">{{ x.dev.tag }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
+          <text v-if="x.lb" class="tsc-val" :x="x.lb.at[0] - x.x" :y="x.lb.at[1] - x.y" :text-anchor="x.lb.anchor">{{ x.dev.tag || x.dev.name }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
+          <!-- 没配标签位置（自动底图）：写在图标下面，不然流量计只剩一个 FM -->
+          <text v-else class="tsc-val" y="34" text-anchor="middle">{{ x.dev.tag || x.dev.name }} {{ x.vals[0] ? txt(x.vals[0]) + ' ' + x.vals[0].unit : '' }}</text>
         </template>
         <template v-else>
           <rect v-if="selected === x.dev.id" class="tsc-glow" :style="{ stroke: clsColor(x.vw.cls) }" :x="-x.w / 2 - 2.75" :y="-x.h / 2 - 2.75" :width="x.w + 5.5" :height="x.h + 5.5" rx="8.75" />

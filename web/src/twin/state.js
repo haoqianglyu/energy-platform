@@ -33,12 +33,17 @@ export const TYPE_NAME = {
   workshop: '用气车间', controller: '联控柜', sensor: '传感器',
   regulator: '调压过滤器', vent: '放气球阀', panel: '配电箱', module: '采集模块', gateway: '采集网关',
   lora_gw: 'LoRa 网关', plug: '智能插座', shelf: '货架', pump: '水泵',
+  chiller: '冷水机组', tower: '冷却塔', water_header: '分集水器', zone: '末端负荷',
 }
 
 /** 「通用卡片」类型（2D 画带标签的圆角框 + 读数列表）：实验台的配电箱、模块、网关、插座等 */
 export const CARD_TYPES = new Set(['panel', 'module', 'gateway', 'lora_gw', 'plug', 'pump'])   // pump：空压站里的冷却水泵（不在气路上）按卡片显示频率 / 功率 / 压力 / 状态
-/** 多读数的传感器（温湿度 + 大气压 + RSSI…）也用卡片画，单行放不下 */
-export const isCard = (d) => CARD_TYPES.has(d.type) || (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
+/** 自动排布图（TwinProcess2D）里有专门图元的类型；其余类型一律按通用卡片画（冷机、冷却塔、分集水器、末端、以后新加的类型），
+ *  不再「不认识就画不出来」（组态孪生图计划 §1.4 第 3 条、PR-2） */
+export const DRAWN_TYPES = new Set(['compressor', 'tank', 'filter', 'dryer', 'header', 'workshop', 'controller', 'sensor', 'regulator', 'vent'])
+/** 多读数的传感器（温湿度 + 大气压 + RSSI…）、自动底图的通用卡片（generic.card，模板类型是 sensor）也用卡片画 */
+export const isCard = (d) => CARD_TYPES.has(d.type) || !DRAWN_TYPES.has(d.type) || d.template === 'generic.card' ||
+  (d.type === 'sensor' && Object.keys(d.values_meta || {}).length > 1)
 /** 只在 3D 里出现的布局对象（货架等家具）：2D 工艺图不画 */
 export const only3d = (layout) => (!layout ? layout : { ...layout, devices: layout.devices.filter((d) => d.view !== '3d') })
 
@@ -234,7 +239,7 @@ export const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCod
 // 末行基线到卡底留 17（字下沿 4 + 内边距 8 + 卡框外缩 5）。读数行数按 values_meta 计，没有元数据的按 4 行留足。
 const CARD_ROWS_MAX = 4
 /** 卡里另加一行「运行状态」的类型（水泵：后端按 run 测点判运行 / 停机，不进 values），读数只取前 3 行 */
-export const RUN_ROW = new Set(['pump'])
+export const RUN_ROW = new Set(['pump', 'chiller', 'tower'])   // 冷机、冷却塔同水泵：后端按 run / fault 判状态
 export function cardNeedH(d, w) {
   const n = Object.keys(d.values_meta || {}).length
   const rows = RUN_ROW.has(d.type) ? Math.min(CARD_ROWS_MAX, n + 1) : Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)

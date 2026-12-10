@@ -132,7 +132,8 @@ class DashboardsRetiredDbTest(unittest.TestCase):
             {"id": C1, "type": "compressor", "device": C1, "points": {"p_kw": f"{M1}:p_total"}},
             {"id": OLD_C2, "type": "compressor", "device": C2, "points": {"p_kw": f"{M2}:p_total"}}], "links": []}
         from newco import twin
-        return mock.patch.object(twin, "load_layout", side_effect=lambda *a, **k: copy.deepcopy(raw))
+        # 照常把调用方的逐项核对（fix）作用在文档上：否则 _twin_layout 传进来的 reconcile 被吞掉，「已移出不算别站」钉不住
+        return mock.patch.object(twin, "load_layout", side_effect=lambda *a, fix=None, **k: (fix or (lambda d: d))(copy.deepcopy(raw)))
 
     # ---- 各处的结果，整理成好比的形状 ----
     def power(self):
