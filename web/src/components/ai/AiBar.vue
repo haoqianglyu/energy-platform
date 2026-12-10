@@ -3,7 +3,7 @@
 // 收起 = 一句话结论 + 今日计数 + 上次 / 下次时间；展开 = 结论、今日发现（就地展开原因 / 建议 / 节省）、依据、有用 / 没用。
 // 边界态：巡检中（running）/ 网关离线 / 巡检失败 / 数据过期 → 显示上次成功结果并标「结果截至 …」+ 原因；不转圈等 AI。
 import { computed, ref } from 'vue'
-import { patrolState, savingText, aiHhmm, unverifiedFor } from '../../ai.js'
+import { patrolState, savingText, savingSortKey, aiHhmm, unverifiedFor } from '../../ai.js'
 import { ChevronDown } from '@lucide/vue'
 import { cn } from '@/lib/utils'
 import AiSpark from './AiSpark.vue'
@@ -38,7 +38,7 @@ const list = computed(() => {
   const base = Array.isArray(today.value.findings) ? today.value.findings
     : (shown.value?.findings || []).map((f) => ({ key: f.key, title: f.title, level: f.level, insight_id: shown.value.id }))
   // 级别 → 年节省量（大的在前）
-  const kwh = (x) => { const v = x?.d?.f?.saving?.kwh_per_year; return Array.isArray(v) ? v[1] : v ?? -1 }
+  const kwh = (x) => savingSortKey(x?.d?.f?.saving)   // 可忽略的节省排在同级最后（产品决策 A1）
   return base.map((f) => { const d = detail(f); return { ...f, d, sv: savingText(d?.f?.saving) } })
     .sort((a, b) => (ORDER[a.level] ?? 9) - (ORDER[b.level] ?? 9) || kwh(b) - kwh(a))
 })

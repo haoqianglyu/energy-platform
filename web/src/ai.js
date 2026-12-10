@@ -112,6 +112,8 @@ const rng = (v, f = n1) => (Array.isArray(v) ? `${f(v[0])}–${f(v[1])}` : f(v))
 /** saving → { v: '34.0' | '5.9–7.9', u: 'kWh/年', cny: '≈ 25.5 元/年', method, note } | null */
 export function savingText(s) {
   if (!s || (s.kwh_per_year == null && s.cny_per_year == null)) return null
+  // 后端判为量太小（saving.negligible，产品决策 A1，判定只在后端 newco/agent/saving_rule.py）：只写「可忽略（年省不足 10 元）」，不出区间数字
+  if (s.negligible) return { v: s.negligible_text || '可忽略', u: '', cny: '', method: '', note: s.note || '', est: false, negligible: true }
   return {
     v: s.kwh_per_year != null ? rng(s.kwh_per_year) : rng(s.cny_per_year),
     u: s.kwh_per_year != null ? 'kWh/年' : '元/年',
@@ -130,7 +132,30 @@ export function cleanEvidence(ev) {
     return true
   })
 }
-export const evText = (e) => `${Array.isArray(e.value) ? e.value.join('–') : e.value}${e.unit ? ' ' + e.unit : ''}`
+/** 节省机会排序键（大的在前）：年节电上限；可忽略的排在最后（产品决策 A1），没有节省的再往后 */
+export const savingSortKey = (s) => {
+  if (s?.negligible) return -1
+  const v = s?.kwh_per_year
+  return Array.isArray(v) ? v[1] : v ?? -2
+}
+/** 秒数 → 人话时长，与后端 human_duration 同口径：45 秒、10 分钟 15 秒、3 小时 20 分钟、约 6 天 9 小时；没有值 / 负数 →「—」 */
+export function humanDuration(sec) {
+  if (sec == null || !Number.isFinite(+sec) || +sec < 0) return '—'
+  const s = Math.floor(+sec)
+  if (s < 60) return `${s} 秒`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟` + (s % 60 ? ` ${s % 60} 秒` : '')
+  if (s < 86400) { const m = Math.floor(s / 60); return `${Math.floor(m / 60)} 小时` + (m % 60 ? ` ${m % 60} 分钟` : '') }
+  const h = Math.floor(s / 3600)
+  return `约 ${Math.floor(h / 24)} 天` + (h % 24 ? ` ${h % 24} 小时` : '')
+}
+/** 依据的数值：后端给的 text（fmt_qty，与 markdown 同一写法）优先；旧记录没有 text 时，告警时长按人话写，其余照旧「数值 单位」 */
+export const evText = (e) => {
+  if (e?.text) return e.text
+  if (e?.unit === 's' && /(^|\.)(total_)?duration_s$/.test(e.path || '')) return humanDuration(e.value)
+  return `${Array.isArray(e.value) ? e.value.join('–') : e.value}${e.unit ? ' ' + e.unit : ''}`
+}
+/** 告警回顾「累计持续」：后端给的 duration_text（一次性事件写「一次性事件」）优先；旧记录按秒数写人话 */
+export const reviewDurText = (a) => a?.duration_text || humanDuration(a?.total_duration_s)
 /** 一次巡检里按 finding key 找发现 */
 export const findingByKey = (insight, key) => (insight?.findings || []).find((f) => f.key === key) || null
 
@@ -234,7 +259,9 @@ export function groupTimeline(items, gapMin = 20) {
         const up = !down && it.gateway ? x._down.get(it.gateway) : null
         if (same || (up && t0 >= up[0] && t0 <= up[1])) g = x
       }
-      if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _t1: t1, _ends: new Map(), _down: new Map() })
+      // 跨日行（前几天开始、跨进报告日）：恢复时刻按报告日 00:00（day_start_at）写「01:30 / 次日 03:00」，不按真实开始日
+      const d0 = ms(it.day_start_at)
+      if (!g) out.push(g = { time: it.time, kind, events: [], level: '', _t0: t0, _d0: Number.isNaN(d0) ? t0 : d0, _t1: t1, _ends: new Map(), _down: new Map() })
       g.events.push(it.event)
       for (const o of objs) g._ends.set(o, Math.max(t1, g._ends.get(o) ?? -Infinity))   // 每个对象记它自己的恢复时刻（后端一行只有一个对象）
       if (down) { const d = g._down.get(it.gateway); g._down.set(it.gateway, [Math.min(t0, d?.[0] ?? t0), Math.max(t1, d?.[1] ?? t1)]) }
@@ -255,11 +282,12 @@ export function groupTimeline(items, gapMin = 20) {
     const fresh = g._t1 != null   // 新记录合出来的一件
     if (fresh) {
       g.ongoing = g._t1 === Infinity
-      g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._t0, g._t1)
-      for (const k of ['_t0', '_t1', '_ends', '_down']) delete g[k]
+      g.end = g.ongoing || g._t1 === g._t0 ? g.time : endLabel(g._d0, g._t1)
+      for (const k of ['_t0', '_d0', '_t1', '_ends', '_down']) delete g[k]
     }
     // 单条的新记录：还没恢复由时间列的「进行中」表示，标题里不重复（旧记录时间列不写，标题照旧）
-    if (g.events.length < 2) { g.title = fresh && g.ongoing ? String(g.events[0] ?? '').replace(/（进行中）$/, '') : g.events[0]; continue }
+    // 跨日行的「…，自 12-03 05:48 起仍在持续」同理：时间列已写「进行中」，标题去掉「仍在持续」
+    if (g.events.length < 2) { g.title = fresh && g.ongoing ? String(g.events[0] ?? '').replace(/（进行中）$|仍在持续$/, '') : g.events[0]; continue }
     const heads = []
     for (const e of g.events) {
       let h = alarmHead(e).replace(/^(严重|警告|提示)·/, '')
