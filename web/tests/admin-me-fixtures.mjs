@@ -17,10 +17,10 @@ const SCOPES = {
   platform_admin: [{ kind: 'platform', tenant_id: null, label: '全部（整个平台）' }],
   agent_admin: [{ kind: 'agent', tenant_id: null, label: '代理商「示例代理商（无锡）」名下全部站点', agent: { id: 2, name: '示例代理商（无锡）' } }],
   tenant_admin: [{ kind: 'tenant', tenant_id: 'demo', label: '刻度云演示（整个租户）' }],
-  site_manager: [{ kind: 'station', tenant_id: 'lab', station: 'lab-air', label: '刻度云实验室 / 实验台空压站' }],
-  operator: [{ kind: 'station', tenant_id: 'lab', station: 'lab-air', label: '刻度云实验室 / 实验台空压站' },
+  site_manager: [{ kind: 'station', tenant_id: 'lab', station: 'st-lab-01', label: '刻度云实验室 / 实验台空压站' }],
+  operator: [{ kind: 'station', tenant_id: 'lab', station: 'st-lab-01', label: '刻度云实验室 / 实验台空压站' },
     { kind: 'station', tenant_id: 'lab', station: 'lab-chiller', label: '刻度云实验室 / 实验台冷站' }],
-  viewer: [{ kind: 'station', tenant_id: 'lab', station: 'lab-air', label: '刻度云实验室 / 实验台空压站' }],
+  viewer: [{ kind: 'station', tenant_id: 'lab', station: 'st-lab-01', label: '刻度云实验室 / 实验台空压站' }],
 }
 const LOGIN = { platform_admin: 'admin', agent_admin: 'agent_demo', tenant_admin: 'demo-admin', site_manager: 'lab', operator: 'east', viewer: 'viewer' }
 

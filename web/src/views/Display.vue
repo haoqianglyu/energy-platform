@@ -12,7 +12,7 @@ import { SHOW_MONEY } from '../config.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useTwin, webglAvailable } from '../twin/useTwin.js'
-import { stations, stationId, selectStation, now, pauseOverview, resumeOverview } from '../store.js'
+import { stations, stationId, selectStation, now, pauseOverview, resumeOverview, products } from '../store.js'
 import { forceTheme } from '../theme.js'
 import { ymdhms, fmt } from '../format.js'
 import { fmtVal } from '../twin/state.js'
@@ -25,7 +25,9 @@ import SiteSelector from '../components/SiteSelector.vue'
 const Twin3D = defineAsyncComponent(() => import('../components/twin/Twin3D.vue')) // three.js 单独分包，只在 3D 时加载
 const route = useRoute()
 const router = useRouter()
-const { layout, live, error, stale, retry } = useTwin()
+// 孪生属于设备运维（P1-12）：项目没开通就不调 /twin/*，舞台上给一句说明（角落菜单仍可切项目、退出）
+const ops = computed(() => products.value.includes('ops'))
+const { layout, live, error, stale, retry } = useTwin(2000, { enabled: ops })
 const sel = ref(null)
 const gl = webglAvailable()
 const vw = ref(window.innerWidth), vh = ref(window.innerHeight)
@@ -123,6 +125,7 @@ onBeforeUnmount(() => {
       <div v-else-if="layout" class="dsp-2dwrap">
         <TwinProcess2D :layout="layout" :live="live" :selected="sel" :orient="vw < 640 && !landscape ? 'v' : 'h'" :fit="!narrow || landscape" @select="pick" />
       </div>
+      <div v-else-if="!ops" class="dsp-err awaiting" role="status" data-testid="display-no-ops">该项目未开通设备运维模块，展示模式的工艺图和孪生不可用。可在右上角菜单切换项目。</div>
       <div v-else-if="error" class="dsp-err awaiting" role="alert">孪生加载失败（{{ error }}），自动重试中 <button type="button" @click="retry">立即重试</button></div>
     </div>
     <div v-if="layout?.simulated" class="sim-wm" aria-hidden="true"><span>模拟数据</span></div>
@@ -157,7 +160,7 @@ onBeforeUnmount(() => {
     </nav>
 
     <div v-if="use3D && caption && !selDev" class="dsp-caption" aria-live="polite">{{ caption }}</div>
-    <TwinLegend v-if="!use3D || !caption || selDev" class="dsp-legend" compact :water="!!layout?.view2d" />
+    <TwinLegend v-if="ops && (!use3D || !caption || selDev)" class="dsp-legend" compact :water="!!layout?.view2d" />
     <div v-if="glFailed" class="dsp-note">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
     <TwinSidebar v-if="selDev" class="dsp-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </div>
@@ -169,7 +172,7 @@ onBeforeUnmount(() => {
 .dsp-stage{position:absolute;inset:0}
 .dsp-2dwrap{position:absolute;inset:170px 24px 70px;display:flex;align-items:center;justify-content:center}
 .dsp-2dwrap .tw2d-wrap{height:100%}
-.dsp-err{position:absolute;inset:0;flex-wrap:wrap}
+.dsp-err{position:absolute;inset:0;flex-wrap:wrap;padding:0 24px;text-align:center}
 .dsp-err button{padding:4px 12px;border:1px solid var(--ui-border);border-radius:4px}
 .dsp-top{position:absolute;top:0;left:0;right:72px;display:flex;align-items:flex-start;gap:28px;padding:18px 24px;pointer-events:none;z-index:6}
 .dsp-top>*{pointer-events:auto}

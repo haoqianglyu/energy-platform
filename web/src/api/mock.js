@@ -282,7 +282,9 @@ export function mockStations() {
     }
   }
   walk(tree[0], [])
-  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: false,
+  let enforced = false   // localStorage['newco.mock.productEnforce'] = '1' 模拟后端 PRODUCT_ENFORCE 开
+  try { enforced = localStorage.getItem('newco.mock.productEnforce') === '1' } catch { /* 无 localStorage */ }
+  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced,
     product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' } }   // 同后端 newco/products.py PAGE_PRODUCT
 }
 
@@ -341,8 +343,9 @@ const adminDb = {
     AG(9, 'agt-shaoguan', '粤北能源管家（韶关）', ['440200', '441800'], 'active', '黄嘉欣', '13300005047', null, '2026-11-03T09:30:00+08:00', 1, 1),
   ],
   stations: {
-    1: [['lab-air', '实验台空压站', '刻度云实验室', '无锡实验室'], ['lab-chiller', '实验台冷站', '刻度云实验室', '无锡实验室']],
-    2: [['st-lab-01', '实验台空压站', '无锡实验室', '无锡实验室'], ['st-east-01c', '1 号冷站', '华东一厂', '华东一厂'], ['st-xs-02', '锡山机加车间空压站', '无锡锡山机械', '锡山']],
+    1: [['st-lab-01', '实验台空压站', '刻度云实验室', '无锡实验室'], ['lab-chiller', '实验台冷站', '刻度云实验室', '无锡实验室']],
+    // 代理商 2 第一站原来也叫 st-lab-01，和代理商 1 名下的实验台撞码（P1-12 统一站码后暴露），换成本代理商自己的站
+    2: [['st-xs-01', '锡山试制车间空压站', '无锡锡山机械', '锡山'], ['st-east-01c', '1 号冷站', '华东一厂', '华东一厂'], ['st-xs-02', '锡山机加车间空压站', '无锡锡山机械', '锡山']],
   },
   users: { 2: [[21, 'agent_demo', '李明', 'active', '2026-11-15T09:12:00+08:00'], [22, 'wx-ops', '张晓', 'active', null]] },
   audit: [],
@@ -401,7 +404,7 @@ const CREDIT = /^[0-9A-HJ-NPQRTUWXY]{2}\d{6}[0-9A-HJ-NPQRTUWXY]{10}$/
 // ---- 用户与权限（第 9 段，模拟数据；规则近似 authz.GRANTABLE / can_manage_user，后端才是最终裁决） ----
 const RN = { site_manager: '管理员', operator: '运维员', viewer: '巡查员', agent_admin: '代理商管理员', tenant_admin: '租户管理员' }
 const mStations = [
-  { id: 11, code: 'lab-air', name: '实验台空压站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台空压站'] },
+  { id: 11, code: 'st-lab-01', name: '实验台空压站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台空压站'] },
   { id: 12, code: 'lab-chiller', name: '实验台冷站', tenant: 'lab', agent: 1, path: ['刻度云实验室', '实验台冷站'] },
   { id: 21, code: 'wx-hs-01', name: '惠山一号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '一号空压站'] },
   { id: 22, code: 'wx-hs-02', name: '惠山二号空压站', tenant: 'wx', agent: 2, path: ['无锡惠山精密', '二号空压站'] },
@@ -598,7 +601,7 @@ function stageJson(s, internal) {
   return d
 }
 const projDb = { next: 200, snext: 100, stations: [   // snext：新建项目的 id 从 101 起，不和下面的种子撞
-  PS(11, 'lab-air', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
+  PS(11, 'st-lab-01', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(21, 'wx-hs-01', '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
   PS(22, 'wx-hs-02', '惠山二号空压站', 'wx', 'air_compressor', '320200', 2, '2026-10-08T14:20:00+08:00', 'offline', { application_id: 105 }),
@@ -699,7 +702,12 @@ const licDb = { next: 20, rows: [
   LR(9, 63, 'paid', shiftL(-6), shiftL(358), null, '刻度云平台运维'),   // 63 已签合同：签约时建的许可
 ] }
 export const _mockTestDb = { stations: projDb.stations, licenses: licDb.rows }   // 只给测试用（tests/p107-mock-license.vitest.js）：直接放站和许可行
-function stationProducts(code) {   // 看板站点的开通模块 = 管理平台许可 mock 里该站当前那一行（同后端 products.effective）
+// 看板站点的开通模块 = 管理平台许可 mock 里该站当前那一行（同后端 products.effective）。两边按站码对上（P1-12 起实验台两边都是 st-lab-01，同线上）。
+// 本地看单模块效果：localStorage['newco.mock.products'] = '{"st-lab-01":["energy"]}'（看板和管理平台是两个页面、各有一份模拟数据，管理平台里改了看板看不到）
+function stationProducts(code) {
+  let o = null
+  try { o = JSON.parse(localStorage.getItem('newco.mock.products') || 'null') } catch { /* 无 localStorage / 不是 JSON */ }
+  if (normProducts(o?.[code])) return normProducts(o[code])
   const s = projDb.stations.find((x) => x.code === code), l = s && curLic(s.id)
   return PRODUCTS.filter((p) => (l?.products || PRODUCTS).includes(p))
 }
@@ -950,13 +958,15 @@ function stageApi(act, id, body, me, platformRw) {
     const b = body || {}, contract = (b.contract_no || '').trim()
     if (b.license_ends_on < b.license_starts_on) return err(400, 'license_ends_on: 到期日不能早于起始日')
     if (!contract) return err(400, 'contract_no: 合同编号不能为空')
+    const prods = b.products == null ? null : normProducts(b.products)   // P1-12：签合同带模块（同后端 sign 的 products）
+    if (b.products != null && !prods) return err(422, 'products: 只能是 energy、ops 中的一个或多个')
     if (b.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
     if (s.stage !== 'lead') return err(409, '项目不在跟进阶段（已签合同或已交付）', 'state_changed')
     if (licDb.rows.some((r) => r.station_id === s.id && r.kind === 'paid')) return err(409, '项目已有付费许可（不是经签合同建的），请先核对许可记录再签合同', 'state_changed')
-    licDb.rows.push(LR(++licDb.next, s.id, 'paid', b.license_starts_on, b.license_ends_on, null, me?.display_name, now))
+    licDb.rows.push(LR(++licDb.next, s.id, 'paid', b.license_starts_on, b.license_ends_on, null, me?.display_name, now, prods || [...PRODUCTS]))   // 不带模块 = 两个都开（同后端 6 参数版）
     Object.assign(s, { stage: 'signed', stage_since: now, contract_no: contract, signed_on: b.signed_on })
     adminAudit('project.sign', 'station', s.id, s.agent_id, { station_code: s.code, from_stage: 'lead', to_stage: 'signed', contract_no: contract, signed_on: b.signed_on, license_id: licDb.next }, me)
-    adminAudit('license.create', 'station', s.id, s.agent_id, { station_code: s.code, license_id: licDb.next, kind: 'paid', starts_on: b.license_starts_on, ends_on: b.license_ends_on }, me)
+    adminAudit('license.create', 'station', s.id, s.agent_id, { station_code: s.code, license_id: licDb.next, kind: 'paid', starts_on: b.license_starts_on, ends_on: b.license_ends_on, products: prods || [...PRODUCTS] }, me)
   } else {
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
     if (s.stage !== 'signed') return err(409, '项目不在已签合同阶段', 'state_changed')

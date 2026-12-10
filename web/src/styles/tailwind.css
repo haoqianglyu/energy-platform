@@ -29,6 +29,7 @@
 @source "../components/ThemeMenu.vue";
 @source "../components/ThemeSeg.vue";
 @source "../components/MobileTabbar.vue";
+@source "../components/ProductGate.vue";
 @source "../components/ai/AiBar.vue";
 @source "../components/ai-elements";
 @source "../components/twin/ProcessCard.vue";

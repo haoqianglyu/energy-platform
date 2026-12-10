@@ -3,7 +3,8 @@
 // POST /api/admin/applications。所在省市必填（P1-04）：输完地址（失焦）后调后端解析，把解析出的省市预先选上，用户可以改；
 // 提交以所选为准，和地址不一致时后端记「所选与地址不一致」给审核人看（问题 21 建议 A）。解析逻辑只在后端，这里不复制。
 // 提交后抽屉里直接显示「已提交，等待审核」和后端算出的标记（代理商只看到「与已有项目疑似重复」，不知道是哪个）。
-import { ref, reactive, computed, watch } from 'vue'
+import { ref, reactive, computed, watch, onBeforeUnmount } from 'vue'
+import { toast } from 'vue-sonner'
 import { Info, CircleCheck } from '@lucide/vue'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
@@ -40,7 +41,7 @@ function resolveAddr() {
   const p = (async () => {
     let code = null, failed = false
     if (addr.length >= 4) try { code = await withTimeout(api.resolveCity(addr), RESOLVE_TIMEOUT_MS) } catch { failed = true; if (my === seq) last = null }   // 失败的下次（如提交时）再试
-    if (my !== seq || addr !== f.address.trim()) return 'stale'    // 期间又改了地址：丢掉旧结果
+    if (my !== seq || addr !== f.address.trim()) { if (my === seq) last = null; return 'stale' }   // 期间又改了地址：丢掉旧结果；缓存是自己的也清掉，地址改回原样时重新解析
     city.parsed = code
     if (city.picked) return failed ? 'fail' : code ? 'ok' : 'none'
     if (code) { f.prov = provinceOf(code); f.city_code = code; city.auto = true }
@@ -54,7 +55,17 @@ const pickProv = () => { f.city_code = ''; city.picked = true; city.auto = false
 const pickCity = () => { city.picked = true; city.auto = false }
 // epoch：抽屉重开 / 再报一个时 +1，等待中的旧提交作废、busy 复位
 let epoch = 0
-const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null; epoch++; busy.value = false }
+// 提交中（等解析 + 提交请求）不让关抽屉，免得结果没人看到。等解析最多 5 秒×2；提交请求没有超时，最多锁 15 秒，
+// 之后放开关闭（防请求卡住时关不掉），关掉后请求才返回的，结果用 toast 告诉用户
+const CLOSE_LOCK_MS = 15000
+const closeLocked = ref(false); let lockTimer
+const unlock = () => { clearTimeout(lockTimer); closeLocked.value = false }
+const onOpenChange = (v) => { if (v || !closeLocked.value) emit('update:open', v) }
+const holdOpen = (e) => { if (closeLocked.value) e.preventDefault() }
+// 提交中抽屉被卸载（如后退离开页面）：props.open 仍是 true、epoch 没变，靠这个标记让结果走 toast
+let unmounted = false
+onBeforeUnmount(() => { clearTimeout(lockTimer); unmounted = true })
+const resetForm = () => { Object.assign(f, blank()); Object.assign(city, { parsed: null, picked: false, auto: false }); seq++; last = null; epoch++; busy.value = false; unlock() }
 const cityMismatch = computed(() => !!(city.parsed && f.city_code && city.parsed !== f.city_code))
 const ag = useAgentOptions({ status: 'active' })   // 代理商下拉远程搜索（列表分页规范第 7 项）
 // 平台管理员拿到的是全部类型（含停用），报备只能选启用的
@@ -66,8 +77,9 @@ watch(() => props.open, async (o) => {
   formErr.value = ''; submitted.value = false; done.value = null
   if (platform.value) ag.search('')
   typesErr.value = ''
-  try { types.value = activeOnly(await api.stationTypes()); if (!f.station_type) f.station_type = types.value[0]?.code || '' }
-  catch (e) { types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
+  const my = epoch   // 加载期间抽屉又关了再开：旧的这次结果不写（以新一次为准）
+  try { const ts = activeOnly(await api.stationTypes()); if (my !== epoch) return; types.value = ts; if (!f.station_type) f.station_type = ts[0]?.code || '' }
+  catch (e) { if (my !== epoch) return; types.value ||= []; typesErr.value = `站房类型加载失败（${errText(e)}）` }
 })
 const cities = computed(() => PROVINCES.find((p) => p.code === f.prov)?.cities || [])
 const errors = computed(() => {
@@ -94,8 +106,9 @@ const blur = (k) => { touched[k] = true }
 async function submit() {
   if (busy.value) return
   submitted.value = true; formErr.value = ''
-  busy.value = true
+  busy.value = true; closeLocked.value = true
   const my = epoch
+  const gone = () => my !== epoch || !props.open || unmounted   // 抽屉已关 / 重开 / 卸载：提交结果用 toast 说（全局 3.5 秒太短，单独加长）
   try {
     // 省市是自动选上的：按当前地址的市提交（失焦刚发出的解析等它完；没解析过的现在解析）。
     // 等待期间地址框只读、省市下拉禁用；兜底：等完地址变了就按新地址再解析一次，还变就不提交
@@ -113,18 +126,26 @@ async function submit() {
     const b = { customer_name: f.customer_name.trim(), credit_code: f.credit_code.trim().toUpperCase() || null, address: f.address.trim(), city_code: f.city_code,
       project_name: f.project_name.trim(), station_type: f.station_type, contact_name: f.contact_name.trim() || null, contact_phone: f.contact_phone.replace(/\s/g, '') || null, note: f.note.trim() || null }
     if (platform.value) b.agent_id = +f.agent_id
+    clearTimeout(lockTimer); lockTimer = setTimeout(() => { if (my === epoch) closeLocked.value = false }, CLOSE_LOCK_MS)
     const res = await api.submitApplication(b); emit('submitted', res); refreshPending()
-    if (my === epoch) done.value = res   // 等待期间抽屉重开过：已提交成功（列表照常刷新），但不把结果盖到新表单上
+    // 等待期间抽屉重开过：已提交成功（列表照常刷新），但不把结果盖到新表单上。
+    // 只是关着（epoch 没变）时照样写 done / 下面的 formErr，用户看不到，下次打开时 watch 里 resetForm 复位
+    if (my === epoch) done.value = res
+    if (gone()) toast.success(`报备已提交，等待审核：${res.customer_name} / ${res.project_name}`, { duration: 8000 })
   } catch (e) {
+    if (gone()) toast.error(`报备没有提交成功（${errText(e)}），请重新报备`, { duration: Infinity, closeButton: true })   // 失败的不自动消失
     if (my !== epoch) return
     formErr.value = /city_code/.test(e?.detail || '') ? '请在「所在省市」里重新选择项目所在市' : errText(e)
     if (e?.code === 'station_type_disabled') {   // 类型刚被停用：重取可选类型、改选，其余字段保留
-      try { types.value = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      let ts = types.value
+      try { ts = activeOnly(await api.stationTypes()) } catch { /* 保留旧列表 */ }
+      if (my !== epoch) return   // 刷新期间抽屉重开（15 秒后已能关）：不改新表单的类型和错误
+      types.value = ts
       if (!types.value?.some((t) => t.code === f.station_type)) f.station_type = types.value?.[0]?.code || ''
       formErr.value = '所选站房类型已停用，可选类型已刷新，请重选后再提交'
     }
     if (/city_code/.test(e?.detail || '')) touched.city_code = true
-  } finally { if (my === epoch) busy.value = false }
+  } finally { if (my === epoch) { busy.value = false; unlock() } }
 }
 const field = 'flex flex-col gap-1.5', lab = 'text-sm font-medium', req = 'text-destructive'
 const sel = 'h-9 w-full min-w-0 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive dark:bg-input/[0.13]'
@@ -134,9 +155,10 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
 </script>
 
 <template>
-  <Sheet :open="open" @update:open="emit('update:open', $event)">
-    <SheetContent class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="application-drawer">
-      <SheetHeader class="border-b px-6 py-4">
+  <Sheet :open="open" @update:open="onOpenChange">
+    <SheetContent class="flex w-full flex-col gap-0 p-0 sm:max-w-lg" data-testid="application-drawer" :close-disabled="closeLocked"
+      close-class="max-sm:top-2 max-sm:right-2 max-sm:flex max-sm:size-10 max-sm:items-center max-sm:justify-center" @escape-key-down="holdOpen" @interact-outside="holdOpen">
+      <SheetHeader class="border-b px-6 py-4 max-sm:pr-14">
         <SheetTitle>报备项目</SheetTitle>
         <SheetDescription>提交后由平台审核；通过后系统建好客户和项目，再给客户开账号。</SheetDescription>
       </SheetHeader>
@@ -232,7 +254,7 @@ const TYPES = computed(() => (types.value || []).map((t) => [t.code, t.name]))
         <template v-else>
           <span class="flex items-center gap-1 text-xs text-muted-foreground"><Info class="size-3.5" />带 <span class="text-destructive">*</span> 为必填</span>
           <div class="flex gap-2">
-            <Button variant="outline" type="button" @click="emit('update:open', false)">取消</Button>
+            <Button variant="outline" type="button" :disabled="closeLocked" data-testid="ap-cancel" @click="onOpenChange(false)">取消</Button>
             <Button type="submit" form="application-form" :disabled="busy" data-testid="ap-submit">{{ busy ? '提交中…' : '提交报备' }}</Button>
           </div>
         </template>

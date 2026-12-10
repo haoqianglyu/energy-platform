@@ -355,6 +355,24 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(m.calls, [])
 
 
+class AlarmCountLabelTest(unittest.TestCase):
+    """get_alarms 的 counts 里按级别的计数：证据名称是中文，进行中和待处理分得开，不出英文键名。"""
+
+    def test_severity_counts_have_chinese_labels(self):
+        sev = {"critical": 1, "warning": 2, "info": 0}
+        r = {"counts": {"active": 3, "unacked": 1, "today": 4, "ended_unacked": 0, "pending": 3,
+                        "active_by_severity": dict(sev), "pending_by_severity": dict(sev)},
+             "total": 0, "returned": 0, "items": []}
+        facts = {f.path: f for f in facts_for(Call(tool="get_alarms", args={}, label="告警", ok=True, result=r), 1)}
+        self.assertEqual((facts["counts.pending"].label, facts["counts.pending"].unit), ("待处理告警（进行中 + 未确认事件）", "条"))
+        for grp, name in (("active_by_severity", "进行中告警"), ("pending_by_severity", "待处理告警")):
+            for k, cn in (("critical", "严重"), ("warning", "警告"), ("info", "提示")):
+                f = facts[f"counts.{grp}.{k}"]
+                self.assertEqual((f.label, f.unit), (f"{name} · {cn}", "条"))
+        for f in facts.values():
+            self.assertNotRegex(f.label, r"[A-Za-z_]{4,}", f.path)
+
+
 class DailyTest(unittest.TestCase):
     def test_kpis_timeline_markdown_by_code(self):
         class St:

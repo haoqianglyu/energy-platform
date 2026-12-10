@@ -1,6 +1,6 @@
 <script setup>
 // 项目阶段的两个对话框（P1-08，只有平台管理员能打开）：
-//   sign    标记已签合同：合同编号、签约日期、年费许可起止日期 → POST /api/admin/projects/{id}/sign，同一事务建付费许可
+//   sign    标记已签合同：合同编号、签约日期、年费许可起止日期、产品模块（P1-12，缺省两个都勾、至少一个）→ POST /api/admin/projects/{id}/sign，同一事务建付费许可
 //   deliver 标记已交付：交付日期 → POST /api/admin/projects/{id}/deliver；没有网关在线后端照样标记，响应带 warning，这里原话提示，不拦
 // 两个都要输入站码确认（请求体 confirm = 站码，同后端）。手机上输入框 16px、按钮 ≥ 40px（DIALOG_TOUCH 放大右上角关闭）。
 import { ref, computed, watch } from 'vue'
@@ -10,17 +10,21 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import DatePicker from '@/components/form/DatePicker.vue'
 import CopyCode from './CopyCode.vue'
+import ProductChecks from './ProductChecks.vue'
 import { api, errText } from '../api.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
 import { todayYmd, plusYear } from '../../license.js'
+import { PRODUCTS } from '../../products.js'
 
 const props = defineProps({ mode: { type: String, default: null }, project: { type: Object, required: true } })   // mode: 'sign' | 'deliver' | null（关）
 const emit = defineEmits(['close', 'done', 'stale'])   // stale：409 state_changed（别人已经标记过），框不关、显示原话，让父组件重取项目
 const sign = computed(() => props.mode === 'sign')
+const products = ref([...PRODUCTS])
 const contract = ref(''), signedOn = ref(''), starts = ref(''), ends = ref(''), deliveredOn = ref(''), typed = ref(''), busy = ref(false), err = ref('')
 watch(() => props.mode, (m) => {
   if (!m) return
   const t = todayYmd()
+  products.value = [...PRODUCTS]
   contract.value = ''; signedOn.value = t; starts.value = t; ends.value = plusYear(t); deliveredOn.value = t; typed.value = ''; err.value = ''; busy.value = false
 }, { immediate: true })
 // 改签约日期时，许可起始日没手动改过就跟着走；改起始日时，到期日没手动改过就顺延一年（同报备审核）
@@ -33,6 +37,7 @@ const missing = computed(() => {
     if (!contract.value.trim()) m.push('合同编号')
     if (!signedOn.value) m.push('签约日期')
     if (!starts.value || !ends.value) m.push('许可起止日期')
+    if (!products.value.length) m.push('产品模块')
   } else if (!deliveredOn.value) m.push('交付日期')
   if (typed.value !== props.project.code) m.push('站码确认')
   return m
@@ -49,7 +54,7 @@ async function submit() {
   busy.value = true; err.value = ''
   try {
     const r = mode === 'sign'
-      ? await api.signProject(id, { contract_no: contract.value.trim(), signed_on: signedOn.value, license_starts_on: starts.value, license_ends_on: ends.value, confirm: typed.value })
+      ? await api.signProject(id, { contract_no: contract.value.trim(), signed_on: signedOn.value, license_starts_on: starts.value, license_ends_on: ends.value, products: products.value, confirm: typed.value })
       : await api.deliverProject(id, { delivered_on: deliveredOn.value, confirm: typed.value })
     if (r.warning) toast.warning(`已标记已交付。${r.warning}，网关接通、数据正常后请再核对。`)
     else toast.success(mode === 'sign' ? `已标记已签合同，年费许可已开通（到 ${ends.value}）` : '已标记已交付')
@@ -77,6 +82,7 @@ const lab = 'flex flex-col gap-1.5', sub = 'text-muted-foreground'
             <label :class="lab"><span :class="sub">到期日</span><DatePicker v-model="ends" :min="starts" :invalid="!!dateErr" class="max-md:h-10" aria-label="许可到期日" data-testid="sign-lic-end" /></label>
             <p class="text-xs sm:col-span-2" :class="dateErr ? 'text-destructive' : sub">{{ dateErr || '到期前 30 天、7 天在站内提醒，过期后 15 天宽限期。' }}</p>
           </fieldset>
+          <ProductChecks v-model="products" testid="sign-products" hint="许可里开通的模块，看板菜单按这个显示。以后可以在许可卡片上加购 / 减购。" />
         </template>
         <template v-else>
           <label :class="lab"><span>交付日期</span><DatePicker v-model="deliveredOn" :min="project.signed_on || undefined" :invalid="!!dateErr" class="max-md:h-10" aria-label="交付日期" data-testid="deliver-date" /></label>
