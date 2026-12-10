@@ -310,14 +310,27 @@ def split(meters: list[Meter]) -> tuple[list[Meter], list[Meter]]:
     return [m for m in meters if m.is_total], [m for m in meters if not m.is_total]
 
 
+def pick_total(meters: list[Meter]) -> tuple[list[Meter], str | None, int]:
+    """总用电取哪些表（总览今日电量和用能分析共用这一个函数）→ (表, source, 跳过的块数)。
+    有在用的总表：全部总表（多块相加）；总表没有测点也保留，按「有表没数」处理（数据不全 / 今日电量不给全站数），
+    不悄悄换成别的表。没有总表：全部分表之和，电能、功率测点都没有的分表跳过（建了还没配点表），块数另报。"""
+    totals, subs = split(meters)
+    if totals:
+        return totals, "total_meters", 0
+    ok = [m for m in subs if m.e_pid is not None or m.p_pid is not None]
+    return ok, ("all_meters" if ok else None), len(subs) - len(ok)
+
+
 def station_summary(meters: list[Meter], calcs: dict[int, Calc]) -> dict:
-    """项目层的三个数：总用电（有总表 = 总表之和，多块相加；没有 = 全部分表之和）、分项合计、未分项。"""
+    """项目层的三个数：总用电（pick_total：有总表 = 总表之和，多块相加；没有 = 全部有测点的分表之和）、分项合计、未分项。"""
     totals, subs = split(meters)
     classified = agg([m for m in subs if m.category], calcs)
     has_total = bool(totals)
-    total = agg(totals if has_total else subs, calcs)
+    use, source, skipped = pick_total(meters)
+    total = agg(use, calcs)
     return {
-        "total": {**total.out(), "source": "total_meters" if has_total else "all_meters"},
+        "total": {**total.out(), "source": source or "all_meters"},
+        "no_point_meters": skipped,
         "classified": classified.out(),
         "unclassified": unclassified(total, classified) if has_total else None,
         "no_total": not has_total, "no_total_message": None if has_total else NO_TOTAL_MSG,
@@ -410,17 +423,15 @@ def hour_set(a: datetime, b: datetime) -> set[datetime]:
 # 总览「今日电量」（有总表用总表、多块相加；没有总表用全部分表之和）
 # ---------------------------------------------------------------------------
 def today(c, station_id: int, tz: ZoneInfo, now: datetime | None = None) -> dict:
-    """→ {kwh, partial, vs_pct, source, estimated, since, no_point_meters}。电能、功率测点都没有的电表不参与（选总表 / 分表之前
-    就剔出，个数在 no_point_meters）。某块表今天一个小时的数都没有 → kwh = None，partial 给小计（不把其余表的和当成全站，
+    """→ {kwh, partial, vs_pct, source, estimated, since, no_point_meters}。取表同用能分析（pick_total）：没有总表时跳过电能、
+    功率测点都没有的分表（个数在 no_point_meters）；总表没有测点照样参与（算「有表没数」）。某块表今天一个小时的数都没有 → kwh = None，partial 给小计（不把其余表的和当成全站，
     同原来的口径；0 点刚过、当前小时还没有一条数时也会这样，几分钟后恢复）；较昨日同时段只在昨天那段每块表每小时都有数时给。"""
     now = (now or datetime.now(timezone.utc)).astimezone(tz)
     t0 = _midnight(now.date(), tz)
     meters = load_meters(c, station_id)
-    nopoint = [m for m in meters if m.e_pid is None and m.p_pid is None]   # 电能、功率测点都没有：不参与，另报个数
-    totals, subs = split([m for m in meters if m not in nopoint])
-    use = totals or subs
-    res = {"kwh": None, "partial": None, "vs_pct": None, "since": t0, "estimated": False, "no_point_meters": len(nopoint),
-           "source": None if not use else "total_meters" if totals else "all_meters"}
+    use, source, skipped = pick_total(meters)
+    res = {"kwh": None, "partial": None, "vs_pct": None, "since": t0, "estimated": False, "no_point_meters": skipped,
+           "source": source}
     if not use:
         return res
     cur = compute(c, use, t0, now, now)

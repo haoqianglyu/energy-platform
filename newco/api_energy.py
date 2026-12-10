@@ -102,7 +102,7 @@ _BREAKDOWN = {
     "by": "category", "category": None, "subitem": None,
     "total": {**_FIG, "source": "total_meters"}, "classified": {**_FIG, "kwh": 812.4, "meters": 2},
     "unclassified": {"kwh": 497.8, "over_total": False, "message": None, "incomplete": False},
-    "no_total": False, "no_total_message": None, "uncapped_meters": 0, "items": [_ITEM],
+    "no_total": False, "no_total_message": None, "no_point_meters": 0, "uncapped_meters": 0, "items": [_ITEM],
     "prev": {"start": "2026-12-08T00:00:00+08:00", "end": "2026-12-08T15:20:00+08:00", "total_kwh": 1288.0, "incomplete": False}}
 
 
@@ -120,6 +120,7 @@ class BreakdownOut(BaseModel):
     unclassified: Unclassified | None = _F("未分项；没有总表时为 null（不显示未分项）")
     no_total: bool = _F("项目没有配置在用的总表")
     no_total_message: str | None = _F("no_total 时的提示「未配置总表」")
+    no_point_meters: int = _F("没有总表时，电能、功率测点都没有、不计入总用电的分表块数（总览今日电量同一取表规则）")
     uncapped_meters: int = _F("没有任何功率依据（额定功率、max_kw、实测功率都没有）、只能识别回退不能识别跳变的电表块数")
     items: list[Item] = _F("各项，按电量从大到小（一个项目一次取全，不分页）")
     prev: Prev = _F("上一个同长周期（环比用）")
@@ -180,10 +181,11 @@ def _limited(fn):
 
 _cache: OrderedDict[str, tuple[float, object]] = OrderedDict()
 _cache_lock = threading.Lock()
+_key_locks: dict[str, threading.Lock] = {}
 
 
 def cached(key: str, fn, cacheable: bool):
-    """只缓存预设范围（键里没有用户随意填的日期；category / subitem 在函数里先校验过，不存在的报错不进缓存）：
+    """只缓存预设范围（键里没有用户随意填的日期；category / subitem 在调用前已校验过存在）：
     最多 CACHE_MAX 条、CACHE_S 秒过期，写入时清掉过期的，超出按最久未用淘汰。自定义范围每次现算。鉴权在调用之前做完。"""
     if not cacheable:
         return fn()
@@ -193,7 +195,19 @@ def cached(key: str, fn, cacheable: bool):
         if hit and now - hit[0] < CACHE_S:
             _cache.move_to_end(key)
             return hit[1]
-    val = fn()
+        lock = _key_locks.setdefault(key, threading.Lock())   # 同键并发合并：同一时刻只有一个请求在算（键数有上限，锁不会无限增长）
+    with lock:
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit and _time.monotonic() - hit[0] < CACHE_S:
+                _cache.move_to_end(key)
+                return hit[1]
+        val = fn()
+        _store(key, val)
+    return val
+
+
+def _store(key: str, val) -> None:
     with _cache_lock:
         now = _time.monotonic()
         for k in [k for k, (t, _) in _cache.items() if now - t >= CACHE_S]:
@@ -202,7 +216,6 @@ def cached(key: str, fn, cacheable: bool):
         _cache.move_to_end(key)
         while len(_cache) > CACHE_MAX:
             _cache.popitem(last=False)
-    return val
 
 
 def _iso(t: datetime, tz) -> str:
@@ -260,7 +273,7 @@ def breakdown_data(c, st: dict, tz, now, t0, t1, p0, p1, by: str, category: str 
                 items.append(_item(m.code, m.label, a, denom, meter_code=m.code, device_code=m.measures_code,
                                    avg_kw=round(a.kwh / a.hours, 3) if a.hours > 0 else None))
     items.sort(key=lambda x: (-x["kwh"], x["key"]))
-    use = totals or subs
+    use = E.pick_total(meters)[0]
     prev = E.agg(use, E.compute(c, use, p0, p1, now))
     return {"station_id": st["id"], "tz": st["tz"], "start": _iso(t0, tz), "end": _iso(t1, tz), "by": by, "category": category,
             "subitem": subitem, **s, "items": items,
@@ -308,11 +321,11 @@ def energy_breakdown(station: Annotated[str, Path(description="站码或站 id")
         range = "today"  # noqa: A001
     tz, now, t0, t1, p0, p1 = _window(st, range, start, end)
 
+    with A.pool.connection() as c:   # 先校验下钻参数（不存在的大类 / 细分报错），缓存键和键锁因此只有有限多个
+        _check_drill(c, st, by, category, subitem)
+
     def run():
-        def q(c):
-            _check_drill(c, st, by, category, subitem)
-            return breakdown_data(c, st, tz, now, t0, t1, p0, p1, by, category, subitem)
-        return _limited(q)
+        return _limited(lambda c: breakdown_data(c, st, tz, now, t0, t1, p0, p1, by, category, subitem))
     return cached(f"energy-bd:{st['id']}:{range}:{by}:{category}:{subitem}", run, range is not None)
 
 
@@ -342,7 +355,7 @@ def trend_data(c, st: dict, tz, now, t0, t1, interval: str) -> dict:
             x.kwh += a.kwh
             x.present += a.present
             x.expected += a.expected
-    total_ln, total_aggs = line("_total", "总用电", totals or subs)
+    total_ln, total_aggs = line("_total", "总用电", E.pick_total(meters)[0])
     if has_total:
         un = [E.unclassified(t, c_) for t, c_ in zip(total_aggs, cls_aggs)]
         series.append({"key": E.UNCLASSIFIED, "name": E.NAMES[E.UNCLASSIFIED], "kwh": [u["kwh"] for u in un],

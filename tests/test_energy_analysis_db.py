@@ -13,6 +13,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 from newco import api  # noqa: F401  先加载 api（路由由它挂载）
+from newco import api_energy as AE
 from newco import energy as E
 
 DSN = os.environ.get("TEST_DB_DSN")
@@ -160,6 +161,8 @@ class EnergyAnalysisDbTest(unittest.TestCase):
     def fresh(self):
         with api._cache_lock:
             api._cache.clear()
+        with AE._cache_lock:
+            AE._cache.clear()
 
     # ---------- 计算（SQL 真跑） ----------
     def test_breakdown_by_category_real_sql(self):
@@ -338,11 +341,37 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         r = self.today(st3)
         self.assertEqual(r["no_point_meters"], 1)
         self.assertAlmostEqual(r["kwh"], want3["sub-x"], places=2)
-        # 唯一的总表没有测点：不当总表用，退回分表之和
-        st4, want4 = self.today_station([("main-empty", 100)], [("sub-x", 30)], nopoint=("main-empty",), now=self.FIXED)
+        # 唯一的总表没有测点：照样是总表，按「有表没数」——不给全站数，也不悄悄退回分表之和（第 2 轮必须修 1）
+        st4, _ = self.today_station([("main-empty", 100)], [("sub-x", 30)], nopoint=("main-empty",), now=self.FIXED)
         r = self.today(st4)
-        self.assertEqual((r["source"], r["no_point_meters"]), ("all_meters", 1))
-        self.assertAlmostEqual(r["kwh"], want4["sub-x"], places=2)
+        self.assertEqual((r["source"], r["kwh"], r["partial"], r["no_point_meters"]), ("total_meters", None, None, 0))
+
+    def breakdown_today(self, st):
+        tz, now, t0, t1, p0, p1 = AE._window(st, "today", None, None, now=self.FIXED)
+        with self.pool.connection() as c:
+            return AE.breakdown_data(c, st, tz, now, t0, t1, p0, p1, "category", None, None)
+
+    def test_two_totals_one_without_points_and_same_pick_as_breakdown(self):
+        """两块总表其中一块还没有测点（新加的第二路进线）：今日电量不把另一块当全站，给小计；
+        用能分析同一站同一时刻取的是同一批表（pick_total），总用电标数据不全。"""
+        st, want = self.today_station([("main-a", 60), ("main-new", 40)], [("sub-x", 30)], nopoint=("main-new",), now=self.FIXED)
+        r = self.today(st)
+        self.assertEqual((r["source"], r["kwh"]), ("total_meters", None))
+        self.assertEqual((r["partial"]["covered"], r["partial"]["of"]), (1, 2))
+        self.assertAlmostEqual(r["partial"]["subtotal"], round(want["main-a"], 2), places=1)
+        d = self.breakdown_today(st)
+        self.assertEqual((d["total"]["source"], d["total"]["meters"], d["total"]["incomplete"]), ("total_meters", 2, True))
+        self.assertAlmostEqual(d["total"]["kwh"], r["partial"]["subtotal"], places=1)
+        # 数据完整的站：两边数字相同
+        st2, _ = self.today_station([("main-a", 60), ("main-b", 40)], [("sub-x", 30)], now=self.FIXED)
+        r2, d2 = self.today(st2), self.breakdown_today(st2)
+        self.assertEqual((d2["total"]["source"], d2["total"]["meters"], d2["total"]["incomplete"]), ("total_meters", 2, False))
+        self.assertAlmostEqual(d2["total"]["kwh"], r2["kwh"], places=2)
+        # 没有总表、有一块没测点的分表：两边都跳过它，都报 1
+        st3, _ = self.today_station([], [("sub-x", 30), ("sub-empty", 5)], nopoint=("sub-empty",), now=self.FIXED)
+        r3, d3 = self.today(st3), self.breakdown_today(st3)
+        self.assertEqual((r3["no_point_meters"], d3["no_point_meters"], d3["total"]["meters"]), (1, 1, 1))
+        self.assertAlmostEqual(d3["total"]["kwh"], r3["kwh"], places=2)
 
     def test_overview_smoke(self):
         """总览接口冒烟（真实现在）：口径字段带出来，数值 = 总表之和。"""

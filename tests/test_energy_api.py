@@ -156,9 +156,27 @@ class CacheTest(unittest.TestCase):
             AE.cached("new", lambda: 0, True)
         self.assertEqual(list(AE._cache), ["new"])
 
+    def test_same_key_concurrent_computed_once(self):
+        """同键并发合并（第 2 轮建议 1）：两个请求同时要同一个键，只算一次，后到的拿前一个的结果。"""
+        import threading
+        import time
+        calls, out = [], []
+
+        def fn():
+            calls.append(1)
+            time.sleep(0.2)
+            return len(calls)
+        ts = [threading.Thread(target=lambda: out.append(AE.cached("same", fn, True))) for _ in range(3)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual((len(calls), out), (1, [1, 1, 1]))
+
     def test_endpoint_custom_range_bypasses_cache(self):
         st = {"id": 7, "tz": "Asia/Shanghai", "code": "x"}
-        with mock.patch.object(AE, "_station", return_value=st), mock.patch.object(AE, "_limited", return_value={"ok": 1}) as lim:
+        with mock.patch.object(AE, "_station", return_value=st), mock.patch.object(AE, "_limited", return_value={"ok": 1}) as lim, \
+                mock.patch.object(AE.A, "pool", mock.MagicMock()), mock.patch.object(AE, "_check_drill"):
             AE.energy_breakdown("x", None, range=None, start=E.date(2026, 1, 1), end=E.date(2026, 1, 2), by="category",
                                 category=None, subitem=None)
             AE.energy_trend("x", None, range=None, start=E.date(2026, 1, 1), end=E.date(2026, 1, 2), interval="day")

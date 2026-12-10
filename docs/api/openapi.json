@@ -2960,6 +2960,7 @@
                 "share": 0.62
               }
             ],
+            "no_point_meters": 0,
             "no_total": false,
             "prev": {
               "end": "2026-12-08T15:20:00+08:00",
@@ -3022,6 +3023,11 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "no_point_meters": {
+            "description": "没有总表时，电能、功率测点都没有、不计入总用电的分表块数（总览今日电量同一取表规则）",
+            "title": "No Point Meters",
+            "type": "integer"
           },
           "no_total": {
             "description": "项目没有配置在用的总表",
@@ -3106,6 +3112,7 @@
           "unclassified",
           "no_total",
           "no_total_message",
+          "no_point_meters",
           "uncapped_meters",
           "items",
           "prev"
