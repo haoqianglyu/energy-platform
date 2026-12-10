@@ -5,13 +5,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 
-const calls = vi.hoisted(() => ({ twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null }))
+const calls = vi.hoisted(() => ({ twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null, aiData: null }))
 const never = () => new Promise(() => {})
 vi.mock('../src/api/client.js', async (orig) => ({
   ...(await orig()),
   getTwinLayout: () => { calls.twin++; return calls.layout ? Promise.resolve(calls.layout) : never() },
   getTwinLive: () => { calls.live++; return calls.layout ? Promise.resolve({ devices: {} }) : never() },
-  getAiLatest: () => { calls.ai++; return calls.aiErr ? Promise.reject(calls.aiErr) : never() },
+  getAiLatest: () => { calls.ai++; return calls.aiErr ? Promise.reject(calls.aiErr) : calls.aiData ? Promise.resolve(calls.aiData) : never() },
   getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : Promise.resolve({ ts: Date.now(), summary: { devices_online: 0, devices: 0, ok: 0, points: 0, pending: 0, stale: 0, offline: 0, over: 0 }, devices: [] }) },
   getAiPatrols: () => new Promise(() => {}),
   getRuns: () => new Promise(() => {}),
@@ -50,7 +50,7 @@ async function mountAt(path, comp, opts = {}) {
 let anim
 beforeEach(() => {
   anim = Element.prototype.animate; Element.prototype.animate = undefined   // happy-dom 的动画卸载时抛 AbortError（同 p108）
-  Object.assign(calls, { twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null })
+  Object.assign(calls, { twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null, aiData: null })
   user.value = { username: 'u', roles: [], scopes: [] }
   stations.value = ST(['energy']); stationId.value = 1
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })
@@ -122,6 +122,22 @@ describe('总览卡片跟着模块显示', () => {
   test('开了设备运维：照常拉孪生和 AI 巡检（对照）', async () => {
     await mountAt('/', Overview)
     expect(calls.twin).toBeGreaterThan(0); expect(calls.ai).toBeGreaterThan(0)
+  })
+  // AI 巡检返回「已启用」时：页头「导出日报 / 诊断报告」和巡检条都出（对照）；没开设备运维的站上这些都不出，切站时也跟着收起
+  const AI_ON = { enabled: true, latest: null, last_ok: null, next_patrol_at: null }
+  const aiBits = (w) => ({ export: w.text().includes('导出日报'), report: w.findAll('button').some((b) => b.text().includes('诊断报告')), bar: w.findComponent({ name: 'AiBar' }).exists() })
+  test('AI 巡检已启用：开了设备运维时出巡检条和报告入口，切到没开的站全部收起', async () => {
+    calls.aiData = AI_ON
+    const w = await mountAt('/', Overview)
+    expect(aiBits(w)).toEqual({ export: true, report: true, bar: true })
+    stationId.value = 2; await settle()
+    expect(aiBits(w)).toEqual({ export: false, report: false, bar: false })
+  })
+  test('AI 巡检已启用：直接打开没开设备运维的站，巡检条和报告入口都不出', async () => {
+    calls.aiData = AI_ON; stationId.value = 2
+    const w = await mountAt('/', Overview)
+    expect(aiBits(w)).toEqual({ export: false, report: false, bar: false })
+    expect(calls.ai).toBe(0)
   })
   test('总览开着时切到没开设备运维的站：不再拉 AI 巡检', async () => {
     await mountAt('/', Overview)
