@@ -116,6 +116,10 @@
   --ui-kpi-icon-cycles: var(--ui-cat-cycles);
   --ui-kpi-icon-load: var(--ui-cat-load);
   --ui-kpi-icon-leak: var(--ui-cat-leak);
+  /* 孪生图画布（组态孪生图-界面设计 3.2）：只给 2D 图用；名字避开 Tailwind 自己的 --tw-shadow 等内部变量 */
+  --tw-bg: #f5f6f8; --tw-dot: #d9dde3; --tw-tile: #ffffff; --tw-tile-dim: #f7f8f9; --tw-well: #eef0f3; --tw-line: #aab2bd; --tw-sym: #3d4650;
+  --tw-ink: #0b0b0b; --tw-ink2: #42474e; --tw-muted: #62626b; --tw-chip: #f4f4f5; --tw-chip-line: #dcdde1; --tw-lift: rgb(15 23 42 / 8%);
+  --tw-air: #2fb3a5; --tw-air-edge: #0a7f73; --tw-flow: #ffffff; --tw-idle: #dcdfe4; --tw-idle-edge: #a2a9b3; --tw-sel: #082756; --tw-crit-ink: #b91c1c;
 }
 
 /* ---------- 暖色：<html data-theme="warm">，设计稿 docs/design/warm-light/tokens.md §2 ----------
@@ -186,6 +190,9 @@
   --ui-kpi-icon-cycles: var(--ui-cat-cycles);
   --ui-kpi-icon-load: var(--ui-cat-load);
   --ui-kpi-icon-leak: var(--ui-cat-leak);
+  --tw-bg: #f1ece1; --tw-dot: #d5ccb9; --tw-tile: #fffdf8; --tw-tile-dim: #f7f3ea; --tw-well: #efe9dc; --tw-line: #b5a98f; --tw-sym: #4f483b;
+  --tw-ink: #2b2620; --tw-ink2: #4a453c; --tw-muted: #645d50; --tw-chip: #f4f0e8; --tw-chip-line: #dcd3c0; --tw-lift: rgb(60 48 24 / 10%);
+  --tw-air: #3aa7bf; --tw-air-edge: #197d94; --tw-flow: #ffffff; --tw-idle: #d9d1c1; --tw-idle-edge: #a69c86; --tw-sel: #082756; --tw-crit-ink: #a82c24;
 }
 /* 暖色：卡片、按钮、分段控件不用阴影（只有菜单 / 弹层 / 抽屉保留），不在 @layer 里，压过工具类 */
 /* 只清 --tw-shadow，不动 --tw-ring-shadow：focus-visible:ring-* 仍然可见 */
@@ -253,6 +260,9 @@
   --ui-kpi-icon-cycles: var(--ui-cat-cycles);
   --ui-kpi-icon-load: var(--ui-cat-load);
   --ui-kpi-icon-leak: var(--ui-cat-leak);
+  --tw-bg: #0b0e12; --tw-dot: #1d242c; --tw-tile: #151b22; --tw-tile-dim: #10151b; --tw-well: #1e2730; --tw-line: #3c4854; --tw-sym: #b4bec8;
+  --tw-ink: #e8eaec; --tw-ink2: #a3abb3; --tw-muted: #87909a; --tw-chip: #1a2129; --tw-chip-line: #2c3640; --tw-lift: rgb(0 0 0 / 35%);
+  --tw-air: #1a9e93; --tw-air-edge: #0c5f58; --tw-flow: #c9fff8; --tw-idle: #3b444e; --tw-idle-edge: #262d35; --tw-sel: #ffffff; --tw-crit-ink: #f87b7b;
 }
 
 /* ---------- 加色稿（docs/design/accent-pass/tokens.md §2）----------

@@ -1,31 +1,30 @@
 <script setup>
-// 总管 + 压力变送器
-import { fmtVal, tw } from '../../../twin/state.js'
-import { simStation } from '../../../twin/sim.js'
+// 总管（界面设计 3.3）：一根粗的实心条，颜色跟介质走（压缩空气）；压力变送器是仪表圈（PT 101），细线引到总管，读数写在旁边
+import Lbl from './Lbl.vue'
 import { nodeProps, K } from './common.js'
 
 defineProps(nodeProps)
+const num = (x) => (x.dev.tag || '').replace(/^PT-?/, '')
 </script>
 
 <template>
-  <path class="tw-pipe tw-pipe-hdr" :d="o === 'h' ? 'M-62,0 H62' : 'M0,-22 V22'" />
+  <g class="tsc-air">
+    <rect v-if="o === 'h'" class="tw-hdr tw-pipe-hdr" x="-62" y="-7" width="124" height="14" rx="7" />
+    <rect v-else class="tw-hdr tw-pipe-hdr" x="-7" y="-22" width="14" height="44" rx="7" />
+  </g>
   <template v-if="o === 'h'">
-    <text class="tw-lbl" x="-60" y="-12">{{ x.dev.name }}</text>
-    <path class="tw-pipe-thin" d="M0,0 V14" />
-    <circle class="tw-bub" cx="0" cy="32" r="18" />
-    <text class="tw-bub-t" x="0" y="29">PT</text><text class="tw-bub-t" x="0" y="42">{{ (x.dev.tag || '').replace(/^PT-?/, '') }}</text>
     <template v-if="x.pv">
-      <text class="tw-val" x="24" y="30">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
-      <g transform="translate(24,48)"><rect class="tw-k" :class="{ 'tw-k-sim': simStation }" x="0" y="-9" :width="tw(K('measured')) + 10" height="17" rx="2" /><text class="tw-k-t" :x="(tw(K('measured')) + 10) / 2" y="4">{{ K('measured') }}</text></g>
+      <path class="tw-sym thin" d="M0,-7V-26" /><circle class="tw-tile" cy="-42" r="16" />
+      <text class="tw-inst" y="-43" text-anchor="middle">PT</text><text class="tw-inst sm" y="-33" text-anchor="middle">{{ num(x) }}</text>
+      <Lbl :x="x" :at="[22, -44]" a="start" :w="x.n.w / 2 - 22" name="" tag="" val kind st="" :al="false" />
     </template>
-    <text v-else class="tw-nopt" x="24" y="34">无测点</text>
+    <Lbl :x="x" :at="[0, 26]" :w="x.n.w" tag="" :st="x.pv ? '' : undefined" />
   </template>
   <template v-else>
-    <path class="tw-pipe-thin" d="M0,0 H14" />
-    <circle class="tw-bub" cx="30" cy="0" r="15" />
-    <text class="tw-bub-t" x="30" y="-2">PT</text><text class="tw-bub-t" x="30" y="9">{{ (x.dev.tag || '').replace(/^PT-?/, '') }}</text>
-    <text class="tw-lbl" x="52" y="-12">{{ x.dev.name }}压力</text>
-    <text v-if="x.pv" class="tw-val" x="52" y="8">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
-    <text class="tw-lbl" x="52" y="25">{{ K('measured') }}</text>
+    <template v-if="x.pv">
+      <path class="tw-sym thin" d="M7,0H15" /><circle class="tw-tile" cx="30" r="15" />
+      <text class="tw-inst" x="30" y="-1" text-anchor="middle">PT</text><text class="tw-inst sm" x="30" y="9" text-anchor="middle">{{ num(x) }}</text>
+    </template>
+    <Lbl :x="x" :at="[x.pv ? 52 : 18, -10]" a="start" :w="x.n.w / 2 - 56" :name="`${x.dev.name}压力`" tag="" val :st="x.pv ? K(x.pv.kind || 'measured') : undefined" />
   </template>
 </template>
