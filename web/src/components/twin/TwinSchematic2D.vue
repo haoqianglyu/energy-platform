@@ -2,9 +2,12 @@
 // 坐标式 2D 工艺图（通用）：站点配置 views.2d 给出节点坐标、母管（bars）、管路折线（pipes，按拓扑 id）、区域框、环路摘要。
 // 用于有环路的站（冷站：冷冻水 / 冷却水）；没有 views.2d 的站仍走自动排布（TwinProcess2D）。
 // 管道按介质着色：冷冻供深蓝 / 冷冻回浅蓝、冷却供橙 / 冷却回浅橙；环路有流量且两端设备在运行时叠流向动画。
+// 空压站的类型（空压机、储气罐、过滤器、冷干机、总管、车间…）用和自动排布图同一套图元（nodes/*.vue，横向画法）；
+// 压缩空气等其他介质的管道画灰管，有气流时（同自动排布图的 linkFlows）叠流向动画。
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { Card } from '@/components/ui/card'
-import { view, fmtVal, SEV_NAME } from '../../twin/state.js'
+import TwinNode from './nodes/TwinNode.vue'
+import { view, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES } from '../../twin/state.js'
 import { simStation } from '../../twin/sim.js'
 
 const props = defineProps({ layout: Object, live: Object, selected: String })
@@ -15,15 +18,17 @@ const D = computed(() => props.live?.devices || {})
 const byId = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d])))
 const LOOP_OF = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }
 const EQUIP = new Set(['chiller', 'pump', 'tower'])
-const MED = { chw_s: '冷冻水供水', chw_r: '冷冻水回水', cw_s: '冷却水供水', cw_r: '冷却水回水' }
+const MED = { chw_s: '冷冻水供水', chw_r: '冷冻水回水', cw_s: '冷却水供水', cw_r: '冷却水回水', air: '压缩空气' }
+const airFlows = computed(() => linkFlows(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const pipes = computed(() => (props.layout.topology?.pipes || []).map((p) => {
   const pts = V.value.pipes?.[p.id]
   if (!pts) return null
   const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
   const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
-  const on = !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running)
-  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m: p.medium, on, bypass: p.bypass, note: p.note, over: crossesBar(pts) }
+  const m = LOOP_OF[p.medium] ? p.medium : 'air'   // 压缩空气、普通水、没写介质：灰管
+  const on = m === 'air' ? !p.bypass && !!airFlows.value.get(`${p.a[0]}>${p.b[0]}`) : !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running)
+  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m, on, bypass: p.bypass, note: p.note, over: crossesBar(pts) }
 }).filter(Boolean))
 // 管线中段穿过母管（不是接在母管上）→ 画在母管之上并带底色描边，读作「从母管前面跨过」，不会误读成接入
 function crossesBar(pts) {
@@ -51,15 +56,20 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
   const d = D.value[dev.id] || {}
   const vw = view(d)
   const small = dev.template === 'flowmeter.emf'
-  const kind = dev.type === 'pump' ? 'pump' : small ? 'fm' : 'card'
-  const [w, h] = SIZE[dev.type] || [200, 90]
+  const kind = AIR(dev) ? 'air' : dev.type === 'pump' ? 'pump' : small ? 'fm' : 'card'
+  const [w, h] = kind === 'air' ? nodeBox(dev.type) : SIZE[dev.type] || [200, 90]
   const vals = (d.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault')
   return { dev, d, x, y, rot, kind, w, h, vw, vals, lb: V.value.labels?.[dev.id], alarm: d.alarm, info: kind === 'card' && INFO.has(dev.type) }
 }))
+// 空压站图元（传感器仍按信息卡放在图上方）；节点视图的形状见 nodes/common.js
+const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
+const airNodes = computed(() => nodes.value.filter((x) => x.kind === 'air').map((x) => ({
+  dev: x.dev, d: x.d, v: x.vw, pv: primaryValue(x.dev, x.d), alarm: x.alarm, card: false, n: { x: x.x, y: x.y, w: x.w, h: x.h },
+})))
 // 室外温湿度 / 配电箱这类信息卡和环路摘要不在工艺流程里：移出横滑区，图上方单独一排卡片（Fable 4c ①）
 const INFO = new Set(['sensor', 'panel'])
 const infoNodes = computed(() => nodes.value.filter((x) => x.info))
-const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
+const flowNodes = computed(() => nodes.value.filter((x) => !x.info && x.kind !== 'air'))
 // 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估；
 // 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）
 const bb = ref(null)
@@ -140,7 +150,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
   <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
     <svg class="tsc" :viewBox="VB.join(' ')" :style="{ minWidth: minW + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
-        <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r', 'air']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
           <path :class="`tsc-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
         </marker>
       </defs>
@@ -199,6 +209,9 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
           <text v-if="x.alarm" class="tsc-al" :x="-x.w / 2 + 10" :y="x.h / 2 - 9"><title>{{ SEV_NAME[x.alarm.severity] }} · {{ x.alarm.title }}</title>{{ alShort(x) }}</text>
         </template>
       </g>
+      <g v-if="airNodes.length" class="tw2d">
+        <TwinNode v-for="x in airNodes" :key="x.dev.id" :x="x" :selected="selected === x.dev.id" @select="sel" />
+      </g>
       </g>
     </svg>
   </div>
@@ -229,6 +242,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc text{font-family:var(--font-mono);font-size:12px}
 .tsc .tsc-chw_s{stroke:#2f86e8}.tsc .tsc-chw_r{stroke:#7db6ee}.tsc .tsc-cw_s{stroke:#e0802a}.tsc .tsc-cw_r{stroke:#e9b07a}
 .tsc .tsc-fill-chw_s{fill:#2f86e8}.tsc .tsc-fill-chw_r{fill:#7db6ee}.tsc .tsc-fill-cw_s{fill:#e0802a}.tsc .tsc-fill-cw_r{fill:#e9b07a}
+.tsc .tsc-air{stroke:var(--tw-pipe)}.tsc .tsc-fill-air{fill:var(--tw-pipe)}
 .tsc .tsc-under{fill:none;stroke:var(--panel);stroke-width:8}
 .tsc .tsc-under-x{stroke-width:10}
 .tsc .tsc-note{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}

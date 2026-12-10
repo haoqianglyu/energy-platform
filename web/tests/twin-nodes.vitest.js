@@ -1,11 +1,13 @@
 // 组态孪生图 PR-5（图元统一，纯重构）：空压站图元抽成 components/twin/nodes/*.vue 以后，现有站的 2D 图一个元素都不变。
 // 钉法：自动排布图（TwinProcess2D）横 / 竖两个方向、普通 / 告警 + 选中两种状态的整段 SVG（去掉 HTML 注释）和抽取前逐字相同
 // （快照在抽取前的 3af4205 上生成，tests/__snapshots__/twin-nodes/）。站点：st-demo-01、演示工厂 B，再加一张凑齐全部空压站图元的图。
+// 另：坐标式图（TwinSchematic2D）能按坐标画空压站各类。
 import { test, expect, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
+import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { simStation } from '@/twin/sim.js'
 
 const read = (p) => JSON.parse(readFileSync(resolve(process.cwd(), p), 'utf8'))   // vitest 在 web/ 下跑
@@ -65,10 +67,22 @@ const demoLive = (lay) => ({ devices: Object.fromEntries(lay.devices.map((d) => 
   values: Object.keys(d.points || {}).map((k) => V(k, k, k === 'p_kw' ? 'kW' : k === 'p' ? 'MPa(G)' : '', k === 'p' ? 0.652 : 30.5)),
 }])) })
 
+// 单台的过滤器 / 有测点的冷干机：手机上不压成一行，画完整图元
+const solo = {
+  devices: [
+    { id: 'c1', type: 'compressor', tag: 'C-01', name: '空压机', has_points: true },
+    { id: 'f1', type: 'filter', tag: 'F-01', name: '过滤器' },
+    { id: 'd1', type: 'dryer', tag: 'D-01', name: '冷干机', has_points: true },
+    { id: 'v1', type: 'tank', tag: 'V-01', name: '罐（无压力带）', template: 'tank.vertical', has_points: true },
+    { id: 'ws', type: 'workshop', name: '车间' },
+  ],
+  links: [['c1', 'f1'], ['f1', 'd1'], ['d1', 'v1'], ['v1', 'ws']],
+}
 const SITES = {
   'st-demo-01': v1(read('../config/twin/st-demo-01.json')),
   'demo-b': v1(read('../tests/fixtures/twin_demo_site.json')),
   all,
+  solo,
 }
 const CASES = Object.entries(SITES).flatMap(([name, lay]) => ['h', 'v'].flatMap((o) => [false, true].map((al) => [name, o, al, lay])))
 
@@ -80,9 +94,75 @@ afterEach(() => { w?.unmount(); w = null; simStation.value = false })
 
 test.each(CASES)('%s orient=%s 告警=%s：2D 图和抽取图元前逐字相同', async (name, o, al, layout) => {
   simStation.value = name === 'demo-b'   // 模拟站：「实测」写成「模拟」、徽标虚线
-  const base = name === 'all' ? liveAll : demoLive(layout)
+  const base = name === 'all' ? liveAll : name === 'solo' ? { devices: { v1: { state: 'MEASURED', label: '实测', values: [V('p', '压力', 'MPa(G)', 0.6)] } } } : demoLive(layout)
   const { live, selected } = al ? withAlarms(layout, base) : { live: base, selected: null }
   w = mount(TwinProcess2D, { props: { layout, live, selected, orient: o } })
   await flushPromises()
   await expect(svgOf(w)).toMatchFileSnapshot(`__snapshots__/twin-nodes/${name}-${o}${al ? '-alarm' : ''}.html`)
+})
+
+// 坐标式图（TwinSchematic2D，编辑器 PR-7 在它上面做）：空压站各类按坐标画，用的是同一套图元（横向画法）
+const air = {
+  station_name: '坐标式空压站',
+  devices: [
+    { id: 'c1', type: 'compressor', tag: 'C-01', name: '1# 空压机', rated_kw: 37, has_points: true },
+    { id: 'v1', type: 'tank', tag: 'V-01', name: '湿罐', has_points: true, band: { low_mpa: 0.52, high_mpa: 0.78, load_mpa: 0.57, unload_mpa: 0.75 } },
+    { id: 'f1', type: 'filter', tag: 'F-01', name: '前置过滤器' },
+    { id: 'd1', type: 'dryer', tag: 'D-01', name: '冷干机' },
+    { id: 'hdr', type: 'header', tag: 'PT-101', name: '总管', has_points: true },
+    { id: 'ws', type: 'workshop', name: '用气车间' },
+    { id: 'ch1', type: 'chiller', tag: 'CH-1', name: '1# 冷水机组' },   // 冷站类型照旧画坐标式卡片
+  ],
+  links: [['c1', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'hdr'], ['hdr', 'ws']],
+  topology: { pipes: [
+    { id: 'p1', a: ['c1', 'out'], b: ['v1', 'in'], medium: 'air' },
+    { id: 'p2', a: ['v1', 'out'], b: ['f1', 'in'], medium: 'air' },
+    { id: 'p3', a: ['f1', 'out'], b: ['d1', 'in'] },   // 没写介质：同压缩空气画灰管
+  ] },
+  view2d: { size: [1400, 600], nodes: { c1: [100, 200], v1: [300, 200], f1: [480, 200], d1: [600, 200], hdr: [780, 200], ws: [940, 200], ch1: [300, 480] },
+    pipes: { p1: [[130, 200], [278, 200]], p2: [[322, 200], [460, 200]], p3: [[500, 200], [565, 200]] } },
+}
+const liveAir = { devices: {
+  c1: { state: 'LOAD', label: '运行加载', delivering: true, running: true, values: [V('p_kw', '功率', 'kW', 30.5)] },
+  v1: { state: 'NORMAL', label: '压力正常', values: [V('p', '压力', 'MPa(G)', 0.652)], alarm: { severity: 'warning', title: '压力波动' } },
+  hdr: { state: 'MEASURED', label: '实测', values: [V('p', '压力', 'MPa(G)', 0.621)] },
+} }
+
+test('坐标式图能画 compressor / tank / filter / dryer / header / workshop：按坐标摆、用共用图元、可点选', async () => {
+  w = mount(TwinSchematic2D, { props: { layout: air, live: liveAir, selected: 'f1' } })
+  await flushPromises()
+  const node = (t) => w.find(`.tsc .tw2d .tw-node.tw-t-${t}`)
+  for (const [id, t] of [['c1', 'compressor'], ['v1', 'tank'], ['f1', 'filter'], ['d1', 'dryer'], ['hdr', 'header'], ['ws', 'workshop']]) {
+    expect(node(t).exists(), t).toBe(true)
+    expect(node(t).attributes('transform'), t).toBe(`translate(${air.view2d.nodes[id].join(',')})`)
+    expect(node(t).find('.tsc-card').exists(), t).toBe(false)   // 不是退回坐标式卡片
+  }
+  // 各自的图元：空压机机身 + 功率、储气罐压力条 + 罐压 + 告警框、过滤器菱形、冷干机方框、总管 + 压力、车间箭头
+  expect(node('compressor').find('circle.tw-eq').attributes('r')).toBe('28')
+  expect(node('compressor').text()).toContain('30.5')
+  expect(node('tank').find('.tw-bar .tw-bar-fill').exists()).toBe(true)
+  expect(node('tank').text()).toContain('0.652')
+  expect(node('tank').find('.tw-halo.tw-sev-warning').exists()).toBe(true)
+  expect(node('filter').find('path.tw-eq').attributes('d')).toBe('M-20,0 L0,-20 L20,0 L0,20 Z')
+  expect(node('dryer').find('rect.tw-eq').attributes('width')).toBe('70')
+  expect(node('header').find('.tw-pipe-hdr').exists()).toBe(true)
+  expect(node('header').text()).toContain('0.621')
+  expect(node('workshop').text()).toContain('至用气车间')
+  // 选中 / 点选和自动排布图一样
+  expect(node('filter').classes()).toContain('tw-sel')
+  await node('dryer').trigger('click')
+  expect(w.emitted('select')).toEqual([['d1']])
+  // 冷站类型不受影响：冷机仍是坐标式卡片；压缩空气管道画灰管，空压机加载时有流向动画
+  expect(w.find('.tsc-node.tsc-t-chiller .tsc-card').exists()).toBe(true)
+  expect(w.findAll('path.tsc-pipe.tsc-air').length).toBe(3)
+  expect(w.findAll('path.tsc-flow').length).toBe(3)
+  expect(w.find('marker#tsc-a-air').exists()).toBe(true)
+})
+
+test('坐标式图没有空压站类型（冷站）时不多出图元层', async () => {
+  const lay = { devices: [{ id: 'ch1', type: 'chiller', name: '1# 冷水机组' }], links: [], topology: { pipes: [] }, view2d: { size: [800, 400], nodes: { ch1: [200, 100] } } }
+  w = mount(TwinSchematic2D, { props: { layout: lay, live: null } })
+  await flushPromises()
+  expect(w.find('.tw2d').exists()).toBe(false)
+  expect(w.find('.tsc-card').exists()).toBe(true)
 })
