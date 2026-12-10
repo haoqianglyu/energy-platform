@@ -378,5 +378,15 @@ class LicenseProductsDbTest(unittest.TestCase):
             self.assertIn(lead_sid, self.license.load(c, [lead_sid]))
 
 
+    # ---------- AI 巡检选站：agent 的 Store.products 读到的就是当前许可行的模块（没有许可行 = None） ----------
+    def test_8_agent_store_products(self):
+        from newco.agent.config import InsightCfg
+        from newco.agent.store import Store
+        e_sid, e_code, _ = self.signed_project("zz-p111 巡检只开能源", products=["energy"])
+        lead_sid, lead_code = self.lead_project("zz-p111 巡检未开通")
+        tenant = lambda sid: self.su.execute("SELECT tenant_id FROM station WHERE id = %s", (sid,)).fetchone()[0]   # noqa: E731
+        self.assertEqual(Store(InsightCfg(tenant=tenant(e_sid)), conninfo=DSN).products(e_code), ["energy"])
+        self.assertIsNone(Store(InsightCfg(tenant=tenant(lead_sid)), conninfo=DSN).products(lead_code))
+
 if __name__ == "__main__":
     unittest.main()

@@ -189,10 +189,11 @@ class Service:
         未开通（not_activated，跟进阶段还没签合同）不是欠费停用，不跳过，和其他非停用状态一样照常巡检（跟进阶段的站一般也还没配进巡检）。
         每站每小时记一条日志；读许可失败时不拦（宁可多跑，不因查询故障停掉巡检）。"""
         from .. import license
+        sites = self._product_sites(now)
         if not license.enforce():
-            return list(self.ic.sites)
+            return sites
         out = []
-        for site in self.ic.sites:
+        for site in sites:
             try:
                 st = self.store.license_state(site)
             except Exception as e:   # noqa: BLE001
@@ -210,8 +211,33 @@ class Service:
             out.append(site)
         return out
 
+    def _product_sites(self, now: datetime) -> list[str]:
+        """insight.sites 去掉没开通设备运维（ops）的站：诊断报告（AI 巡检和日报）属于设备运维（newco/products.py 的 PAGE_PRODUCT["report"]），
+        没开通的项目看不到报告，巡检只花钱。只在 PRODUCT_ENFORCE=1 时生效（和接口拦截同一个开关，开关关时行为不变）。
+        没有许可行（products = None）按两个都开，不跳过；读失败时不拦（宁可多跑）。每站每小时记一条日志。"""
+        from .. import products
+        if not products.enforce():
+            return list(self.ic.sites)
+        out = []
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        for site in self.ic.sites:
+            try:
+                ok = products.allowed(self.store.products(site), "report")
+            except Exception as e:   # noqa: BLE001
+                if ("product-err", site, hour) not in self.attempted:
+                    self.attempted.add(("product-err", site, hour))
+                    log.warning("%s 读开通模块失败，照常巡检：%s", site, e)
+                ok = True
+            if not ok:
+                if ("product", site, hour) not in self.attempted:
+                    self.attempted.add(("product", site, hour))
+                    log.warning("%s 没开通设备运维模块，跳过 AI 巡检和日报（PRODUCT_ENFORCE=1）", site)
+                continue
+            out.append(site)
+        return out
+
     def due_jobs(self, now: datetime) -> list[tuple]:
-        """当前该跑而还没有记录的任务：(kind, site, 时段键)。只看当前时段，不补更早的。年费许可已停的站跳过。"""
+        """当前该跑而还没有记录的任务：(kind, site, 时段键)。只看当前时段，不补更早的。年费许可已停的站、没开通设备运维的站（开关开时）跳过。"""
         jobs = []
         sites = self.licensed_sites(now)
         slot = patrol_slot(now, self.ic.patrol_minute, self.every_h)

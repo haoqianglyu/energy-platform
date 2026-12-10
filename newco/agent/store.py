@@ -65,6 +65,13 @@ class Store:
             lic = license.load(c, [sid]).get(sid)
             return license.state(license.today(), lic, lic is None and sid in license.lead_ids(c, [sid]))
 
+    def products(self, site: str) -> list[str] | None:
+        """项目开通的产品模块（newco/products.py 口径，当前生效那一行许可的 products）；没有许可行 = None。每次读库：加购后下一轮立即生效。"""
+        sid = self.station(site)[0]
+        with self._conn() as c:
+            row = c.execute("SELECT products FROM station_license_products WHERE station_id = %s", (sid,)).fetchone()
+            return None if row is None or row[0] is None else list(row[0])
+
     def exists(self, site: str, kind: str, period_start: datetime) -> bool:
         sid = self.station(site)[0]
         with self._conn() as c:
