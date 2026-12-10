@@ -1,0 +1,3063 @@
+{
+ "layout": {
+  "station": "st-chiller-01",
+  "tenant": "t-demo",
+  "title": "1 号冷站 · 工艺流程",
+  "note": "模拟冷站（华东一厂）：2 × 1000 kW 螺杆冷水机组、一机一泵（冷冻 / 冷却变频泵）、2 台横流冷却塔（塔水母管、两塔同频）、分集水器 + 末端示意。尺寸按常见产品，标「约」的以实物为准。",
+  "caption": "全景 · 1 号冷站：机房内 2 台螺杆冷水机组、冷冻 / 冷却水泵成排、分集水器；室外区域 2 台横流冷却塔（两塔同频）",
+  "version": 2,
+  "schema": "newco.twin.site/2",
+  "links": [
+   [
+    "rh",
+    "chwp1"
+   ],
+   [
+    "rh",
+    "chwp2"
+   ],
+   [
+    "chwp1",
+    "ch1"
+   ],
+   [
+    "chwp2",
+    "ch2"
+   ],
+   [
+    "ch1",
+    "sh"
+   ],
+   [
+    "ch2",
+    "sh"
+   ],
+   [
+    "sh",
+    "zone"
+   ],
+   [
+    "zone",
+    "fmchw"
+   ],
+   [
+    "fmchw",
+    "rh"
+   ],
+   [
+    "sh",
+    "rh"
+   ],
+   [
+    "cwhs",
+    "cwp1"
+   ],
+   [
+    "cwhs",
+    "cwp2"
+   ],
+   [
+    "cwp1",
+    "ch1"
+   ],
+   [
+    "cwp2",
+    "ch2"
+   ],
+   [
+    "ch1",
+    "cwhr"
+   ],
+   [
+    "ch2",
+    "cwhr"
+   ],
+   [
+    "cwhr",
+    "fmcw"
+   ],
+   [
+    "fmcw",
+    "cth"
+   ],
+   [
+    "cth",
+    "ct1"
+   ],
+   [
+    "cth",
+    "ct2"
+   ],
+   [
+    "ct1",
+    "cwhs"
+   ],
+   [
+    "ct2",
+    "cwhs"
+   ]
+  ],
+  "signals": [],
+  "topology": {
+   "pipes": [
+    {
+     "id": "p1",
+     "from": "rh:out1",
+     "to": "chwp1:suction",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 200,
+     "a": [
+      "rh",
+      "out1"
+     ],
+     "b": [
+      "chwp1",
+      "suction"
+     ],
+     "pa": [
+      "rh",
+      "out1"
+     ],
+     "pb": [
+      "chwp1",
+      "suction"
+     ]
+    },
+    {
+     "id": "p2",
+     "from": "rh:out2",
+     "to": "chwp2:suction",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 200,
+     "a": [
+      "rh",
+      "out2"
+     ],
+     "b": [
+      "chwp2",
+      "suction"
+     ],
+     "pa": [
+      "rh",
+      "out2"
+     ],
+     "pb": [
+      "chwp2",
+      "suction"
+     ]
+    },
+    {
+     "id": "p3",
+     "from": "chwp1:discharge",
+     "to": "ch1:evapIn",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 150,
+     "a": [
+      "chwp1",
+      "discharge"
+     ],
+     "b": [
+      "ch1",
+      "evapIn"
+     ],
+     "pa": [
+      "chwp1",
+      "discharge"
+     ],
+     "pb": [
+      "ch1",
+      "evapIn"
+     ]
+    },
+    {
+     "id": "p4",
+     "from": "chwp2:discharge",
+     "to": "ch2:evapIn",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 150,
+     "a": [
+      "chwp2",
+      "discharge"
+     ],
+     "b": [
+      "ch2",
+      "evapIn"
+     ],
+     "pa": [
+      "chwp2",
+      "discharge"
+     ],
+     "pb": [
+      "ch2",
+      "evapIn"
+     ]
+    },
+    {
+     "id": "p5",
+     "from": "ch1:evapOut",
+     "to": "sh:in1",
+     "kind": "pipe",
+     "medium": "chw_s",
+     "dn": 150,
+     "a": [
+      "ch1",
+      "evapOut"
+     ],
+     "b": [
+      "sh",
+      "in1"
+     ],
+     "pa": [
+      "ch1",
+      "evapOut"
+     ],
+     "pb": [
+      "sh",
+      "in1"
+     ]
+    },
+    {
+     "id": "p6",
+     "from": "ch2:evapOut",
+     "to": "sh:in2",
+     "kind": "pipe",
+     "medium": "chw_s",
+     "dn": 150,
+     "a": [
+      "ch2",
+      "evapOut"
+     ],
+     "b": [
+      "sh",
+      "in2"
+     ],
+     "pa": [
+      "ch2",
+      "evapOut"
+     ],
+     "pb": [
+      "sh",
+      "in2"
+     ]
+    },
+    {
+     "id": "p7",
+     "from": "sh:out1",
+     "to": "zone:in",
+     "kind": "pipe",
+     "medium": "chw_s",
+     "dn": 250,
+     "note": "冷冻水供水总管 → 末端",
+     "a": [
+      "sh",
+      "out1"
+     ],
+     "b": [
+      "zone",
+      "in"
+     ],
+     "pa": [
+      "sh",
+      "out1"
+     ],
+     "pb": [
+      "zone",
+      "in"
+     ]
+    },
+    {
+     "id": "p8",
+     "from": "zone:out",
+     "to": "fmchw:a",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 250,
+     "note": "末端回水 → 回水总管",
+     "a": [
+      "zone",
+      "out"
+     ],
+     "b": [
+      "fmchw",
+      "a"
+     ],
+     "pa": [
+      "zone",
+      "out"
+     ],
+     "pb": [
+      "fmchw",
+      "a"
+     ]
+    },
+    {
+     "id": "p9",
+     "from": "fmchw:b",
+     "to": "rh:in1",
+     "kind": "pipe",
+     "medium": "chw_r",
+     "dn": 250,
+     "a": [
+      "fmchw",
+      "b"
+     ],
+     "b": [
+      "rh",
+      "in1"
+     ],
+     "pa": [
+      "fmchw",
+      "b"
+     ],
+     "pb": [
+      "rh",
+      "in1"
+     ]
+    },
+    {
+     "id": "p10",
+     "from": "sh:bp",
+     "to": "rh:bp",
+     "kind": "pipe",
+     "medium": "chw_s",
+     "dn": 100,
+     "note": "最小流量旁通（电动阀，常闭；一期示意不模拟）",
+     "bypass": true,
+     "a": [
+      "sh",
+      "bp"
+     ],
+     "b": [
+      "rh",
+      "bp"
+     ],
+     "pa": [
+      "sh",
+      "bp"
+     ],
+     "pb": [
+      "rh",
+      "bp"
+     ]
+    },
+    {
+     "id": "c1",
+     "from": "cwhs:out1",
+     "to": "cwp1:suction",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 200,
+     "a": [
+      "cwhs",
+      "out1"
+     ],
+     "b": [
+      "cwp1",
+      "suction"
+     ],
+     "pa": [
+      "cwhs",
+      "out1"
+     ],
+     "pb": [
+      "cwp1",
+      "suction"
+     ]
+    },
+    {
+     "id": "c2",
+     "from": "cwhs:out2",
+     "to": "cwp2:suction",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 200,
+     "a": [
+      "cwhs",
+      "out2"
+     ],
+     "b": [
+      "cwp2",
+      "suction"
+     ],
+     "pa": [
+      "cwhs",
+      "out2"
+     ],
+     "pb": [
+      "cwp2",
+      "suction"
+     ]
+    },
+    {
+     "id": "c3",
+     "from": "cwp1:discharge",
+     "to": "ch1:condIn",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 150,
+     "a": [
+      "cwp1",
+      "discharge"
+     ],
+     "b": [
+      "ch1",
+      "condIn"
+     ],
+     "pa": [
+      "cwp1",
+      "discharge"
+     ],
+     "pb": [
+      "ch1",
+      "condIn"
+     ]
+    },
+    {
+     "id": "c4",
+     "from": "cwp2:discharge",
+     "to": "ch2:condIn",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 150,
+     "a": [
+      "cwp2",
+      "discharge"
+     ],
+     "b": [
+      "ch2",
+      "condIn"
+     ],
+     "pa": [
+      "cwp2",
+      "discharge"
+     ],
+     "pb": [
+      "ch2",
+      "condIn"
+     ]
+    },
+    {
+     "id": "c5",
+     "from": "ch1:condOut",
+     "to": "cwhr:in1",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 150,
+     "a": [
+      "ch1",
+      "condOut"
+     ],
+     "b": [
+      "cwhr",
+      "in1"
+     ],
+     "pa": [
+      "ch1",
+      "condOut"
+     ],
+     "pb": [
+      "cwhr",
+      "in1"
+     ]
+    },
+    {
+     "id": "c6",
+     "from": "ch2:condOut",
+     "to": "cwhr:in2",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 150,
+     "a": [
+      "ch2",
+      "condOut"
+     ],
+     "b": [
+      "cwhr",
+      "in2"
+     ],
+     "pa": [
+      "ch2",
+      "condOut"
+     ],
+     "pb": [
+      "cwhr",
+      "in2"
+     ]
+    },
+    {
+     "id": "c7",
+     "from": "cwhr:out1",
+     "to": "fmcw:a",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 250,
+     "note": "冷却水回水立管 → 屋面 / 室外",
+     "a": [
+      "cwhr",
+      "out1"
+     ],
+     "b": [
+      "fmcw",
+      "a"
+     ],
+     "pa": [
+      "cwhr",
+      "out1"
+     ],
+     "pb": [
+      "fmcw",
+      "a"
+     ]
+    },
+    {
+     "id": "c8",
+     "from": "fmcw:b",
+     "to": "cth:in1",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 250,
+     "a": [
+      "fmcw",
+      "b"
+     ],
+     "b": [
+      "cth",
+      "in1"
+     ],
+     "pa": [
+      "fmcw",
+      "b"
+     ],
+     "pb": [
+      "cth",
+      "in1"
+     ]
+    },
+    {
+     "id": "c9",
+     "from": "cth:out1",
+     "to": "ct1:in",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 200,
+     "a": [
+      "cth",
+      "out1"
+     ],
+     "b": [
+      "ct1",
+      "in"
+     ],
+     "pa": [
+      "cth",
+      "out1"
+     ],
+     "pb": [
+      "ct1",
+      "in"
+     ]
+    },
+    {
+     "id": "c10",
+     "from": "cth:out2",
+     "to": "ct2:in",
+     "kind": "pipe",
+     "medium": "cw_r",
+     "dn": 200,
+     "a": [
+      "cth",
+      "out2"
+     ],
+     "b": [
+      "ct2",
+      "in"
+     ],
+     "pa": [
+      "cth",
+      "out2"
+     ],
+     "pb": [
+      "ct2",
+      "in"
+     ]
+    },
+    {
+     "id": "c11",
+     "from": "ct1:out",
+     "to": "cwhs:in1",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 200,
+     "a": [
+      "ct1",
+      "out"
+     ],
+     "b": [
+      "cwhs",
+      "in1"
+     ],
+     "pa": [
+      "ct1",
+      "out"
+     ],
+     "pb": [
+      "cwhs",
+      "in1"
+     ]
+    },
+    {
+     "id": "c12",
+     "from": "ct2:out",
+     "to": "cwhs:in2",
+     "kind": "pipe",
+     "medium": "cw_s",
+     "dn": 200,
+     "a": [
+      "ct2",
+      "out"
+     ],
+     "b": [
+      "cwhs",
+      "in2"
+     ],
+     "pa": [
+      "ct2",
+      "out"
+     ],
+     "pb": [
+      "cwhs",
+      "in2"
+     ]
+    }
+   ],
+   "power": [],
+   "comm": []
+  },
+  "scene": {
+   "units": "mm",
+   "floor": {
+    "size": [
+     36000,
+     20000
+    ],
+    "center": [
+     3000,
+     2600
+    ],
+    "grid": 1000
+   },
+   "rack": {
+    "chw_s": 3100,
+    "chw_r": 3500,
+    "cw_s": 3900,
+    "cw_r": 4300,
+    "default": 3000
+   },
+   "place": {
+    "ch1": {
+     "pos": [
+      0,
+      0
+     ]
+    },
+    "ch2": {
+     "pos": [
+      0,
+      4200
+     ]
+    },
+    "chwp1": {
+     "pos": [
+      -3600,
+      8400
+     ],
+     "rot": 90
+    },
+    "chwp2": {
+     "pos": [
+      -1600,
+      8400
+     ],
+     "rot": 90
+    },
+    "cwp1": {
+     "pos": [
+      1600,
+      8400
+     ],
+     "rot": 90
+    },
+    "cwp2": {
+     "pos": [
+      3600,
+      8400
+     ],
+     "rot": 90
+    },
+    "sh": {
+     "pos": [
+      -6800,
+      600
+     ],
+     "rot": 90
+    },
+    "rh": {
+     "pos": [
+      -6800,
+      5200
+     ],
+     "rot": 90
+    },
+    "cwhs": {
+     "pos": [
+      6800,
+      8200
+     ],
+     "rot": 90
+    },
+    "cwhr": {
+     "pos": [
+      6800,
+      2400
+     ],
+     "rot": 90
+    },
+    "zone": {
+     "pos": [
+      -12500,
+      2800
+     ],
+     "rot": 90
+    },
+    "fmchw": {
+     "pos": [
+      -9800,
+      5200
+     ],
+     "y": 1100
+    },
+    "fmcw": {
+     "pos": [
+      9200,
+      -1800
+     ],
+     "y": 1100,
+     "rot": 90
+    },
+    "ct1": {
+     "pos": [
+      13500,
+      800
+     ],
+     "rot": -90
+    },
+    "ct2": {
+     "pos": [
+      13500,
+      7200
+     ],
+     "rot": -90
+    },
+    "cth": {
+     "pos": [
+      17200,
+      4000
+     ],
+     "rot": 90
+    },
+    "env": {
+     "pos": [
+      10200,
+      -3600
+     ],
+     "y": 1700
+    },
+    "pm": {
+     "pos": [
+      -4200,
+      -3400
+     ],
+     "rot": 0
+    }
+   },
+   "shots": [
+    {
+     "id": "home",
+     "caption": "全景 · 1 号冷站：机房内 2 台螺杆冷水机组、冷冻 / 冷却水泵成排、分集水器；室外区域 2 台横流冷却塔（两塔同频）",
+     "dir": [
+      0.35,
+      0.62,
+      1
+     ]
+    },
+    {
+     "id": "chillers",
+     "title": "冷水机组",
+     "targets": [
+      "ch1",
+      "ch2"
+     ],
+     "dir": [
+      0.35,
+      0.95,
+      0.8
+     ],
+     "caption": "冷水机组 CH-1 / CH-2：1000 kW 螺杆机 ×2（2 用 0 备，演示简化），冷冻水 7 / 12 ℃、冷却水 32 / 37 ℃"
+    },
+    {
+     "id": "pumps",
+     "title": "水泵",
+     "targets": [
+      "chwp1",
+      "chwp2",
+      "cwp1",
+      "cwp2"
+     ],
+     "dir": [
+      0.15,
+      0.7,
+      1
+     ],
+     "caption": "水泵成排：冷冻泵 CHWP-1/2（下限 42 Hz，部分负荷时大流量小温差）· 冷却泵 CWP-1/2（按温差 5 K 变频）"
+    },
+    {
+     "id": "towers",
+     "title": "冷却塔",
+     "targets": [
+      "ct1",
+      "ct2",
+      "cth"
+     ],
+     "dir": [
+      -0.6,
+      0.45,
+      0.8
+     ],
+     "caption": "冷却塔 CT-1 / CT-2：两塔同频运行，CT-2 出水比 CT-1 高约 1.6 K（近 24 h 平均；逼近度偏高：填料结垢 / 布水不均待查）"
+    },
+    {
+     "id": "headers",
+     "title": "分集水器",
+     "targets": [
+      "sh",
+      "rh",
+      "fmchw",
+      "zone"
+     ],
+     "dir": [
+      0.7,
+      0.45,
+      0.6
+     ],
+     "caption": "分水器 SH / 集水器 RH + 冷冻水总管流量计 FM-1 → 空调末端（示意）"
+    }
+   ],
+   "pipes": {
+    "p10": {
+     "y": 1600
+    },
+    "c9": {
+     "y": 5000
+    },
+    "c10": {
+     "y": 5000
+    },
+    "c8": {
+     "y": 5000
+    }
+   }
+  },
+  "display": {
+   "kpis": "scene"
+  },
+  "view2d": {
+   "size": [
+    1400,
+    640
+   ],
+   "nodes": {
+    "ct1": [
+     640,
+     110
+    ],
+    "ct2": [
+     900,
+     110
+    ],
+    "cth": [
+     780,
+     30
+    ],
+    "fmcw": [
+     1120,
+     110,
+     90
+    ],
+    "cwhs": [
+     715,
+     200
+    ],
+    "cwp1": [
+     520,
+     250,
+     90
+    ],
+    "cwp2": [
+     780,
+     250,
+     90
+    ],
+    "cwhr": [
+     855,
+     300
+    ],
+    "ch1": [
+     560,
+     370
+    ],
+    "ch2": [
+     820,
+     370
+    ],
+    "sh": [
+     845,
+     460
+    ],
+    "chwp1": [
+     520,
+     505,
+     -90
+    ],
+    "chwp2": [
+     780,
+     505,
+     -90
+    ],
+    "rh": [
+     765,
+     570
+    ],
+    "zone": [
+     1275,
+     515
+    ],
+    "fmchw": [
+     1130,
+     570,
+     180
+    ],
+    "env": [
+     150,
+     96
+    ],
+    "pm": [
+     150,
+     236
+    ]
+   },
+   "bars": {
+    "cth": [
+     [
+      600,
+      30
+     ],
+     [
+      960,
+      30
+     ]
+    ],
+    "cwhs": [
+     [
+      470,
+      200
+     ],
+     [
+      960,
+      200
+     ]
+    ],
+    "cwhr": [
+     [
+      590,
+      300
+     ],
+     [
+      1120,
+      300
+     ]
+    ],
+    "sh": [
+     [
+      590,
+      460
+     ],
+     [
+      1100,
+      460
+     ]
+    ],
+    "rh": [
+     [
+      470,
+      570
+     ],
+     [
+      1060,
+      570
+     ]
+    ]
+   },
+   "pipes": {
+    "c11": [
+     [
+      640,
+      158
+     ],
+     [
+      640,
+      200
+     ]
+    ],
+    "c12": [
+     [
+      900,
+      158
+     ],
+     [
+      900,
+      200
+     ]
+    ],
+    "c1": [
+     [
+      520,
+      200
+     ],
+     [
+      520,
+      228
+     ]
+    ],
+    "c2": [
+     [
+      780,
+      200
+     ],
+     [
+      780,
+      228
+     ]
+    ],
+    "c3": [
+     [
+      520,
+      272
+     ],
+     [
+      520,
+      318
+     ]
+    ],
+    "c4": [
+     [
+      780,
+      272
+     ],
+     [
+      780,
+      318
+     ]
+    ],
+    "c5": [
+     [
+      600,
+      318
+     ],
+     [
+      600,
+      300
+     ]
+    ],
+    "c6": [
+     [
+      860,
+      318
+     ],
+     [
+      860,
+      300
+     ]
+    ],
+    "c7": [
+     [
+      1120,
+      300
+     ],
+     [
+      1120,
+      126
+     ]
+    ],
+    "c8": [
+     [
+      1120,
+      94
+     ],
+     [
+      1120,
+      30
+     ],
+     [
+      960,
+      30
+     ]
+    ],
+    "c9": [
+     [
+      640,
+      30
+     ],
+     [
+      640,
+      62
+     ]
+    ],
+    "c10": [
+     [
+      900,
+      30
+     ],
+     [
+      900,
+      62
+     ]
+    ],
+    "p1": [
+     [
+      520,
+      570
+     ],
+     [
+      520,
+      527
+     ]
+    ],
+    "p2": [
+     [
+      780,
+      570
+     ],
+     [
+      780,
+      527
+     ]
+    ],
+    "p3": [
+     [
+      520,
+      483
+     ],
+     [
+      520,
+      422
+     ]
+    ],
+    "p4": [
+     [
+      780,
+      483
+     ],
+     [
+      780,
+      422
+     ]
+    ],
+    "p5": [
+     [
+      600,
+      422
+     ],
+     [
+      600,
+      460
+     ]
+    ],
+    "p6": [
+     [
+      860,
+      422
+     ],
+     [
+      860,
+      460
+     ]
+    ],
+    "p7": [
+     [
+      1100,
+      460
+     ],
+     [
+      1200,
+      460
+     ]
+    ],
+    "p8": [
+     [
+      1200,
+      570
+     ],
+     [
+      1146,
+      570
+     ]
+    ],
+    "p9": [
+     [
+      1114,
+      570
+     ],
+     [
+      1060,
+      570
+     ]
+    ],
+    "p10": [
+     [
+      1040,
+      460
+     ],
+     [
+      1040,
+      570
+     ]
+    ]
+   },
+   "labels": {
+    "sh": {
+     "at": [
+      960,
+      450
+     ],
+     "anchor": "end"
+    },
+    "rh": {
+     "at": [
+      470,
+      592
+     ],
+     "anchor": "start"
+    },
+    "cwhs": {
+     "at": [
+      462,
+      205
+     ],
+     "anchor": "end"
+    },
+    "cwhr": {
+     "at": [
+      1132,
+      306
+     ],
+     "anchor": "start"
+    },
+    "cth": {
+     "at": [
+      600,
+      20
+     ],
+     "anchor": "start"
+    },
+    "fmcw": {
+     "at": [
+      1142,
+      104
+     ],
+     "anchor": "start"
+    },
+    "fmchw": {
+     "at": [
+      1130,
+      600
+     ],
+     "anchor": "middle"
+    }
+   },
+   "areas": [
+    {
+     "label": "屋面 / 室外 · 冷却塔",
+     "rect": [
+      560,
+      0,
+      620,
+      172
+     ],
+     "labelAt": [
+      1170,
+      16,
+      "end"
+     ]
+    },
+    {
+     "label": "冷冻机房",
+     "rect": [
+      440,
+      180,
+      720,
+      440
+     ]
+    }
+   ],
+   "notes": [
+    {
+     "at": [
+      1048,
+      520
+     ],
+     "text": "最小流量旁通（常闭）"
+    }
+   ],
+   "loops": [
+    {
+     "id": "chw",
+     "label": "冷冻水环路",
+     "medium": "chw_s",
+     "at": [
+      40,
+      340
+     ],
+     "flow": "f_chw",
+     "values": [
+      [
+       "t_chws",
+       "供水",
+       "℃",
+       1
+      ],
+      [
+       "t_chwr",
+       "回水",
+       "℃",
+       1
+      ],
+      [
+       "dt_chw",
+       "温差",
+       "K",
+       1
+      ],
+      [
+       "f_chw",
+       "流量",
+       "m³/h",
+       0
+      ],
+      [
+       "q_chw",
+       "制冷量",
+       "kW",
+       0
+      ]
+     ]
+    },
+    {
+     "id": "cw",
+     "label": "冷却水环路",
+     "medium": "cw_s",
+     "at": [
+      40,
+      500
+     ],
+     "flow": "f_cw",
+     "values": [
+      [
+       "t_cws",
+       "供水",
+       "℃",
+       1
+      ],
+      [
+       "t_cwr",
+       "回水",
+       "℃",
+       1
+      ],
+      [
+       "dt_cw",
+       "温差",
+       "K",
+       1
+      ],
+      [
+       "f_cw",
+       "流量",
+       "m³/h",
+       0
+      ]
+     ]
+    }
+   ]
+  },
+  "issues": [],
+  "devices": [
+   {
+    "name": "1# 螺杆冷水机组",
+    "tag": "CH-1",
+    "device": "ch-1",
+    "model": "1000 kW（284 RT）· 额定输入 180 kW · 冷冻 7/12 ℃、冷却 32/37 ℃",
+    "alarm_subjects": [
+     "ch-1",
+     "meter-ch1"
+    ],
+    "derived": [
+     "cop_ch1",
+     "cond_app_ch1"
+    ],
+    "spec": "1000 kW · COP 5.56",
+    "id": "ch1",
+    "type": "chiller",
+    "template": "chiller.screw",
+    "type_label": "螺杆冷水机组（水冷）",
+    "model3d": {
+     "type": "chiller",
+     "params": {
+      "length": 3600,
+      "width": 1500,
+      "height": 1900,
+      "compressor": "screw",
+      "dn": 150
+     }
+    },
+    "points": {
+     "run": {
+      "point": "ch-1:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "ch-1:fault",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "meter-ch1:p_total",
+      "status": "active"
+     },
+     "rla_pct": {
+      "point": "ch-1:rla_pct",
+      "status": "active"
+     },
+     "chw_supply_c": {
+      "point": "ch-1:chw_supply_c",
+      "status": "active"
+     },
+     "chw_return_c": {
+      "point": "ch-1:chw_return_c",
+      "status": "active"
+     },
+     "cw_supply_c": {
+      "point": "ch-1:cw_supply_c",
+      "status": "active"
+     },
+     "cw_return_c": {
+      "point": "ch-1:cw_return_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     },
+     "rla_pct": {
+      "label": "电流负载率",
+      "unit": "%",
+      "dp": 0
+     },
+     "chw_supply_c": {
+      "label": "冷冻出水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "chw_return_c": {
+      "label": "冷冻进水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "cw_supply_c": {
+      "label": "冷却进水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "cw_return_c": {
+      "label": "冷却出水",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "2# 螺杆冷水机组",
+    "tag": "CH-2",
+    "device": "ch-2",
+    "model": "1000 kW（284 RT）· 额定输入 180 kW · 冷冻 7/12 ℃、冷却 32/37 ℃",
+    "alarm_subjects": [
+     "ch-2",
+     "meter-ch2"
+    ],
+    "derived": [
+     "cop_ch2",
+     "cond_app_ch2"
+    ],
+    "spec": "1000 kW · COP 5.56",
+    "id": "ch2",
+    "type": "chiller",
+    "template": "chiller.screw",
+    "type_label": "螺杆冷水机组（水冷）",
+    "model3d": {
+     "type": "chiller",
+     "params": {
+      "length": 3600,
+      "width": 1500,
+      "height": 1900,
+      "compressor": "screw",
+      "dn": 150
+     }
+    },
+    "points": {
+     "run": {
+      "point": "ch-2:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "ch-2:fault",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "meter-ch2:p_total",
+      "status": "active"
+     },
+     "rla_pct": {
+      "point": "ch-2:rla_pct",
+      "status": "active"
+     },
+     "chw_supply_c": {
+      "point": "ch-2:chw_supply_c",
+      "status": "active"
+     },
+     "chw_return_c": {
+      "point": "ch-2:chw_return_c",
+      "status": "active"
+     },
+     "cw_supply_c": {
+      "point": "ch-2:cw_supply_c",
+      "status": "active"
+     },
+     "cw_return_c": {
+      "point": "ch-2:cw_return_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     },
+     "rla_pct": {
+      "label": "电流负载率",
+      "unit": "%",
+      "dp": 0
+     },
+     "chw_supply_c": {
+      "label": "冷冻出水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "chw_return_c": {
+      "label": "冷冻进水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "cw_supply_c": {
+      "label": "冷却进水",
+      "unit": "°C",
+      "dp": 1
+     },
+     "cw_return_c": {
+      "label": "冷却出水",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "1# 冷冻水泵",
+    "tag": "CHWP-1",
+    "device": "chwp-1",
+    "model": "180 m³/h × 32 m · 30 kW · 变频（压差控制，下限 42 Hz）",
+    "loop": "chw",
+    "id": "chwp1",
+    "type": "pump",
+    "template": "pump.vsd",
+    "type_label": "端吸离心泵（变频）",
+    "model3d": {
+     "type": "centrifugalPump",
+     "params": {
+      "dn": 150,
+      "type": "endSuction",
+      "pad": true
+     }
+    },
+    "points": {
+     "run": {
+      "point": "chwp-1:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "chwp-1:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "chwp-1:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "chwp-1:p_total",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "chwp-1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "1# 冷却水泵",
+    "tag": "CWP-1",
+    "device": "cwp-1",
+    "model": "220 m³/h × 26 m · 30 kW · 变频（温差 5 K）",
+    "loop": "cw",
+    "id": "cwp1",
+    "type": "pump",
+    "template": "pump.vsd",
+    "type_label": "端吸离心泵（变频）",
+    "model3d": {
+     "type": "centrifugalPump",
+     "params": {
+      "dn": 150,
+      "type": "endSuction",
+      "pad": true
+     }
+    },
+    "points": {
+     "run": {
+      "point": "cwp-1:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "cwp-1:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "cwp-1:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "cwp-1:p_total",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "cwp-1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "1# 冷却塔",
+    "tag": "CT-1",
+    "device": "ct-1",
+    "model": "横流方形 250 m³/h · 风机 7.5 kW 变频 · 两塔同频",
+    "alarm_subjects": [
+     "ai-chw",
+     "ct-1"
+    ],
+    "derived": [
+     "approach_ct1"
+    ],
+    "loop": "cw",
+    "id": "ct1",
+    "type": "tower",
+    "template": "tower.crossflow",
+    "type_label": "横流方形冷却塔（风机变频）",
+    "model3d": {
+     "type": "coolingTower",
+     "params": {
+      "width": 4200,
+      "depth": 3600,
+      "height": 4300,
+      "type": "crossflow",
+      "dn": 200
+     }
+    },
+    "points": {
+     "run": {
+      "point": "ct-1:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "ct-1:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "ct-1:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "ct-1:p_total",
+      "status": "active"
+     },
+     "t_out": {
+      "point": "ai-chw:tower1_out_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "风机运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "风机频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "风机功率",
+      "unit": "kW",
+      "dp": 1
+     },
+     "t_out": {
+      "label": "出水温度",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "2# 冷冻水泵",
+    "tag": "CHWP-2",
+    "device": "chwp-2",
+    "model": "180 m³/h × 32 m · 30 kW · 变频（压差控制，下限 42 Hz）",
+    "loop": "chw",
+    "id": "chwp2",
+    "type": "pump",
+    "template": "pump.vsd",
+    "type_label": "端吸离心泵（变频）",
+    "model3d": {
+     "type": "centrifugalPump",
+     "params": {
+      "dn": 150,
+      "type": "endSuction",
+      "pad": true
+     }
+    },
+    "points": {
+     "run": {
+      "point": "chwp-2:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "chwp-2:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "chwp-2:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "chwp-2:p_total",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "chwp-2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "2# 冷却水泵",
+    "tag": "CWP-2",
+    "device": "cwp-2",
+    "model": "220 m³/h × 26 m · 30 kW · 变频（温差 5 K）",
+    "loop": "cw",
+    "id": "cwp2",
+    "type": "pump",
+    "template": "pump.vsd",
+    "type_label": "端吸离心泵（变频）",
+    "model3d": {
+     "type": "centrifugalPump",
+     "params": {
+      "dn": 150,
+      "type": "endSuction",
+      "pad": true
+     }
+    },
+    "points": {
+     "run": {
+      "point": "cwp-2:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "cwp-2:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "cwp-2:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "cwp-2:p_total",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "功率",
+      "unit": "kW",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "cwp-2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "2# 冷却塔",
+    "tag": "CT-2",
+    "device": "ct-2",
+    "model": "横流方形 250 m³/h · 风机 7.5 kW 变频 · 两塔同频",
+    "alarm_subjects": [
+     "ai-chw",
+     "ct-2"
+    ],
+    "derived": [
+     "approach_ct2"
+    ],
+    "loop": "cw",
+    "id": "ct2",
+    "type": "tower",
+    "template": "tower.crossflow",
+    "type_label": "横流方形冷却塔（风机变频）",
+    "model3d": {
+     "type": "coolingTower",
+     "params": {
+      "width": 4200,
+      "depth": 3600,
+      "height": 4300,
+      "type": "crossflow",
+      "dn": 200
+     }
+    },
+    "points": {
+     "run": {
+      "point": "ct-2:run",
+      "status": "active"
+     },
+     "fault": {
+      "point": "ct-2:fault",
+      "status": "active"
+     },
+     "freq_hz": {
+      "point": "ct-2:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "ct-2:p_total",
+      "status": "active"
+     },
+     "t_out": {
+      "point": "ai-chw:tower2_out_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "run": {
+      "label": "风机运行",
+      "unit": "",
+      "dp": 0
+     },
+     "fault": {
+      "label": "故障",
+      "unit": "",
+      "dp": 0
+     },
+     "freq_hz": {
+      "label": "风机频率",
+      "unit": "Hz",
+      "dp": 1
+     },
+     "p_kw": {
+      "label": "风机功率",
+      "unit": "kW",
+      "dp": 1
+     },
+     "t_out": {
+      "label": "出水温度",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "分水器",
+    "tag": "SH",
+    "model": "DN500 筒体 · 冷冻水供水",
+    "alarm_subjects": [
+     "ai-chw",
+     "sh"
+    ],
+    "loop": "chw",
+    "id": "sh",
+    "type": "water_header",
+    "template": "header.water",
+    "type_label": "分 / 集水器（母管）",
+    "model3d": {
+     "type": "waterHeader",
+     "params": {
+      "length": 3200,
+      "diameter": 600,
+      "legHeight": 700,
+      "dn": 200,
+      "nozzles": [
+       "in1",
+       "in2",
+       "out1",
+       "bp"
+      ]
+     }
+    },
+    "points": {
+     "t": {
+      "point": "ai-chw:chw_supply_c",
+      "status": "active"
+     },
+     "dp": {
+      "point": "ai-chw:dp_kpa",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "t": {
+      "label": "供水温度",
+      "unit": "°C",
+      "dp": 1
+     },
+     "dp": {
+      "label": "供回水压差",
+      "unit": "kPa",
+      "dp": 0
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "集水器",
+    "tag": "RH",
+    "model": "DN500 筒体 · 冷冻水回水",
+    "loop": "chw",
+    "id": "rh",
+    "type": "water_header",
+    "template": "header.water",
+    "type_label": "分 / 集水器（母管）",
+    "model3d": {
+     "type": "waterHeader",
+     "params": {
+      "length": 3200,
+      "diameter": 600,
+      "legHeight": 700,
+      "dn": 200,
+      "nozzles": [
+       "bp",
+       "in1",
+       "out1",
+       "out2"
+      ]
+     }
+    },
+    "points": {
+     "t": {
+      "point": "ai-chw:chw_return_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "t": {
+      "label": "回水温度",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai-chw",
+     "rh"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "冷却水供水母管",
+    "tag": "CWS",
+    "model": "塔 → 冷却泵 → 主机（32 ℃ 侧）",
+    "loop": "cw",
+    "id": "cwhs",
+    "type": "water_header",
+    "template": "header.water",
+    "type_label": "分 / 集水器（母管）",
+    "model3d": {
+     "type": "waterHeader",
+     "params": {
+      "length": 3600,
+      "diameter": 400,
+      "legHeight": 700,
+      "dn": 200,
+      "nozzles": [
+       "in1",
+       "in2",
+       "out1",
+       "out2"
+      ]
+     }
+    },
+    "points": {
+     "t": {
+      "point": "ai-chw:cw_supply_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "t": {
+      "label": "供水温度",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai-chw",
+     "cwhs"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "冷却水回水母管",
+    "tag": "CWR",
+    "model": "主机 → 塔（37 ℃ 侧）",
+    "loop": "cw",
+    "id": "cwhr",
+    "type": "water_header",
+    "template": "header.water",
+    "type_label": "分 / 集水器（母管）",
+    "model3d": {
+     "type": "waterHeader",
+     "params": {
+      "length": 3000,
+      "diameter": 400,
+      "legHeight": 700,
+      "dn": 200,
+      "nozzles": [
+       "in1",
+       "in2",
+       "out1"
+      ]
+     }
+    },
+    "points": {
+     "t": {
+      "point": "ai-chw:cw_return_c",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "t": {
+      "label": "回水温度",
+      "unit": "°C",
+      "dp": 1
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai-chw",
+     "cwhr"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "塔进水分配管",
+    "tag": "CTD",
+    "model": "屋面 / 室外：回水立管 → 两塔布水",
+    "loop": "cw",
+    "id": "cth",
+    "type": "water_header",
+    "template": "header.water",
+    "type_label": "分 / 集水器（母管）",
+    "model3d": {
+     "type": "waterHeader",
+     "params": {
+      "length": 5000,
+      "diameter": 350,
+      "legHeight": 400,
+      "dn": 200,
+      "nozzles": [
+       "in1",
+       "out1",
+       "out2"
+      ]
+     }
+    },
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "cth"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "空调末端 / 用冷区域",
+    "tag": "AHU",
+    "model": "车间工艺冷却 + 办公空调（示意节点，峰值约 1700 kW）",
+    "loop": "chw",
+    "id": "zone",
+    "type": "zone",
+    "template": "zone.ahu",
+    "type_label": "空调末端 / 用冷区域（示意）",
+    "model3d": {
+     "type": "airHandler",
+     "params": {
+      "length": 3400,
+      "width": 1800,
+      "height": 2000,
+      "dn": 200
+     }
+    },
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "zone"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "冷冻水总管流量计",
+    "tag": "FM-1",
+    "device": "fm-chw",
+    "model": "电磁流量计 DN250（回水总管）",
+    "alarm_subjects": [
+     "fm-chw"
+    ],
+    "loop": "chw",
+    "id": "fmchw",
+    "type": "sensor",
+    "template": "flowmeter.emf",
+    "type_label": "电磁流量计",
+    "model3d": {
+     "type": "magFlowmeter",
+     "params": {
+      "dn": 250
+     }
+    },
+    "points": {
+     "flow": {
+      "point": "fm-chw:flow_m3h",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "flow": {
+      "label": "流量",
+      "unit": "m³/h",
+      "dp": 0
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "冷却水总管流量计",
+    "tag": "FM-2",
+    "device": "fm-cw",
+    "model": "电磁流量计 DN250（回水立管）",
+    "alarm_subjects": [
+     "fm-cw"
+    ],
+    "loop": "cw",
+    "id": "fmcw",
+    "type": "sensor",
+    "template": "flowmeter.emf",
+    "type_label": "电磁流量计",
+    "model3d": {
+     "type": "magFlowmeter",
+     "params": {
+      "dn": 250
+     }
+    },
+    "points": {
+     "flow": {
+      "point": "fm-cw:flow_m3h",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "flow": {
+      "label": "流量",
+      "unit": "m³/h",
+      "dp": 0
+     }
+    },
+    "has_points": true,
+    "alarm_rules": []
+   },
+   {
+    "name": "室外温湿度",
+    "tag": "TE-OUT",
+    "device": "env-out",
+    "model": "百叶箱 · RS485 · 10 s（湿球为计算值）",
+    "derived": [
+     "t_wb"
+    ],
+    "id": "env",
+    "type": "sensor",
+    "template": "weather.outdoor",
+    "type_label": "室外温湿度（百叶箱）",
+    "model3d": {
+     "type": "wirelessSensor",
+     "params": {
+      "width": 160,
+      "height": 200,
+      "depth": 80
+     }
+    },
+    "points": {
+     "temp_c": {
+      "point": "env-out:temp_c",
+      "status": "active"
+     },
+     "rh_pct": {
+      "point": "env-out:rh_pct",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "temp_c": {
+      "label": "干球温度",
+      "unit": "°C",
+      "dp": 1
+     },
+     "rh_pct": {
+      "label": "相对湿度",
+      "unit": "%",
+      "dp": 0
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "env-out"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "冷站配电柜（总进线）",
+    "tag": "AP-CH",
+    "device": "meter-main",
+    "model": "DTSU666 三相表 · 5 s",
+    "id": "pm",
+    "type": "panel",
+    "template": "panel.power",
+    "type_label": "冷站配电柜（总进线电表）",
+    "model3d": {
+     "type": "controlCabinet",
+     "params": {
+      "width": 800,
+      "depth": 600,
+      "height": 2000
+     }
+    },
+    "points": {
+     "p_total": {
+      "point": "meter-main:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-main:energy_imp_kwh",
+      "status": "active"
+     },
+     "pf_total": {
+      "point": "meter-main:pf_total",
+      "status": "active"
+     }
+    },
+    "values_meta": {
+     "p_total": {
+      "label": "总功率",
+      "unit": "kW",
+      "dp": 0
+     },
+     "energy": {
+      "label": "有功总电能",
+      "unit": "kWh",
+      "dp": 0
+     },
+     "pf_total": {
+      "label": "功率因数",
+      "unit": "",
+      "dp": 2
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "meter-main"
+    ],
+    "alarm_rules": []
+   }
+  ],
+  "station_name": "st-chiller-01",
+  "station_code": "st-chiller-01"
+ },
+ "live": {
+  "gateway": {
+   "online": true,
+   "age_s": 1.0
+  },
+  "summary": {
+   "total_kw": {
+    "key": "total_kw",
+    "label": "总功率",
+    "value": null,
+    "unit": "kW",
+    "kind": "measured",
+    "quality": null,
+    "age_s": null,
+    "point": null,
+    "covered": [
+     0,
+     0
+    ]
+   },
+   "treatment_drop": null,
+   "waste": null,
+   "alarms_unacked": 0,
+   "supply_est": {
+    "key": "supply_est",
+    "label": "供气量",
+    "value": null,
+    "unit": "m³/min",
+    "kind": "estimated",
+    "quality": null,
+    "age_s": null,
+    "point": null
+   },
+   "running": 0,
+   "delivering": 8,
+   "compressors": 0,
+   "alarms_active": 0,
+   "alarms_active_unacked": 0,
+   "worst_severity": null,
+   "start_stop": null
+  },
+  "devices": {
+   "ch1": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 182.4,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-ch1:p_total"
+     },
+     {
+      "key": "rla_pct",
+      "label": "电流负载率",
+      "value": 68.0,
+      "unit": "%",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-1:rla_pct"
+     },
+     {
+      "key": "chw_supply_c",
+      "label": "冷冻出水",
+      "value": 7.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-1:chw_supply_c"
+     },
+     {
+      "key": "chw_return_c",
+      "label": "冷冻进水",
+      "value": 12.2,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-1:chw_return_c"
+     },
+     {
+      "key": "cw_supply_c",
+      "label": "冷却进水",
+      "value": 30.4,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-1:cw_supply_c"
+     },
+     {
+      "key": "cw_return_c",
+      "label": "冷却出水",
+      "value": 35.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-1:cw_return_c"
+     }
+    ],
+    "alarm": null,
+    "state": "RUN",
+    "label": "运行",
+    "running": true,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "ch2": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-ch2:p_total"
+     },
+     {
+      "key": "rla_pct",
+      "label": "电流负载率",
+      "value": 0.0,
+      "unit": "%",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-2:rla_pct"
+     },
+     {
+      "key": "chw_supply_c",
+      "label": "冷冻出水",
+      "value": 7.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-2:chw_supply_c"
+     },
+     {
+      "key": "chw_return_c",
+      "label": "冷冻进水",
+      "value": 12.2,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-2:chw_return_c"
+     },
+     {
+      "key": "cw_supply_c",
+      "label": "冷却进水",
+      "value": 30.4,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-2:cw_supply_c"
+     },
+     {
+      "key": "cw_return_c",
+      "label": "冷却出水",
+      "value": 35.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ch-2:cw_return_c"
+     }
+    ],
+    "alarm": null,
+    "state": "STOP",
+    "label": "停机",
+    "running": false,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "chwp1": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "频率",
+      "value": 42.5,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "chwp-1:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 18.6,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "chwp-1:p_total"
+     }
+    ],
+    "alarm": null,
+    "state": "RUN",
+    "label": "运行",
+    "running": true,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "cwp1": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "频率",
+      "value": 42.5,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "cwp-1:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 18.6,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "cwp-1:p_total"
+     }
+    ],
+    "alarm": null,
+    "state": "RUN",
+    "label": "运行",
+    "running": true,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "ct1": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "风机频率",
+      "value": 42.5,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ct-1:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "风机功率",
+      "value": 7.5,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ct-1:p_total"
+     },
+     {
+      "key": "t_out",
+      "label": "出水温度",
+      "value": 30.6,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:tower1_out_c"
+     }
+    ],
+    "alarm": null,
+    "state": "RUN",
+    "label": "运行",
+    "running": true,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "chwp2": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "频率",
+      "value": 0.0,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "chwp-2:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "chwp-2:p_total"
+     }
+    ],
+    "alarm": null,
+    "state": "STOP",
+    "label": "停机",
+    "running": false,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "cwp2": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "频率",
+      "value": 0.0,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "cwp-2:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "cwp-2:p_total"
+     }
+    ],
+    "alarm": null,
+    "state": "STOP",
+    "label": "停机",
+    "running": false,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "ct2": {
+    "values": [
+     {
+      "key": "freq_hz",
+      "label": "风机频率",
+      "value": 0.0,
+      "unit": "Hz",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ct-2:freq_hz"
+     },
+     {
+      "key": "p_kw",
+      "label": "风机功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ct-2:p_total"
+     },
+     {
+      "key": "t_out",
+      "label": "出水温度",
+      "value": 30.6,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:tower2_out_c"
+     }
+    ],
+    "alarm": {
+     "severity": "critical",
+     "title": "风机振动超限"
+    },
+    "state": "FAULT",
+    "label": "故障",
+    "running": false,
+    "delivering": true,
+    "basis": "设备运行信号（控制器 / 变频器读数）"
+   },
+   "sh": {
+    "values": [
+     {
+      "key": "t",
+      "label": "供水温度",
+      "value": 7.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:chw_supply_c"
+     },
+     {
+      "key": "dp",
+      "label": "供回水压差",
+      "value": 21.0,
+      "unit": "kPa",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:dp_kpa"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "rh": {
+    "values": [
+     {
+      "key": "t",
+      "label": "回水温度",
+      "value": 12.2,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:chw_return_c"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "cwhs": {
+    "values": [
+     {
+      "key": "t",
+      "label": "供水温度",
+      "value": 30.4,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:cw_supply_c"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "cwhr": {
+    "values": [
+     {
+      "key": "t",
+      "label": "回水温度",
+      "value": 35.1,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai-chw:cw_return_c"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "cth": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   },
+   "zone": {
+    "values": [],
+    "alarm": null,
+    "state": "NONE",
+    "label": ""
+   },
+   "fmchw": {
+    "values": [
+     {
+      "key": "flow",
+      "label": "流量",
+      "value": 172,
+      "unit": "m³/h",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "fm-chw:flow_m3h"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "fmcw": {
+    "values": [
+     {
+      "key": "flow",
+      "label": "流量",
+      "value": 215,
+      "unit": "m³/h",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "fm-cw:flow_m3h"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "env": {
+    "values": [
+     {
+      "key": "temp_c",
+      "label": "干球温度",
+      "value": 33.8,
+      "unit": "°C",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "env-out:temp_c"
+     },
+     {
+      "key": "rh_pct",
+      "label": "相对湿度",
+      "value": 62.0,
+      "unit": "%",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "env-out:rh_pct"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "pm": {
+    "values": [
+     {
+      "key": "p_total",
+      "label": "总功率",
+      "value": null,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "BAD",
+      "age_s": 1.0,
+      "point": "meter-main:p_total"
+     },
+     {
+      "key": "energy",
+      "label": "有功总电能",
+      "value": null,
+      "unit": "kWh",
+      "kind": "measured",
+      "quality": "BAD",
+      "age_s": 1.0,
+      "point": "meter-main:energy_imp_kwh"
+     },
+     {
+      "key": "pf_total",
+      "label": "功率因数",
+      "value": null,
+      "unit": "",
+      "kind": "measured",
+      "quality": "BAD",
+      "age_s": 1.0,
+      "point": "meter-main:pf_total"
+     }
+    ],
+    "alarm": null,
+    "state": "UNKNOWN",
+    "label": "UNKNOWN"
+   }
+  },
+  "scene": {
+   "loops": {
+    "chw": {
+     "flow": true
+    },
+    "cw": {
+     "flow": true
+    }
+   },
+   "kpis": [
+    {
+     "label": "冷站 COP",
+     "value": 4.6,
+     "unit": "",
+     "sub": "实测"
+    },
+    {
+     "label": "制冷量",
+     "value": 1020,
+     "unit": "kW",
+     "sub": "估算"
+    },
+    {
+     "label": "冷站功率",
+     "value": 222,
+     "unit": "kW",
+     "sub": "实测"
+    },
+    {
+     "label": "冷冻水温差",
+     "value": 5.1,
+     "unit": "K",
+     "sub": "实测"
+    }
+   ]
+  }
+ },
+ "_snapshot": "st-chiller-01（冷站，schema 2 手写摆位）。来源：PR-5b 截图数据 st-chiller-01-flow，改过：CT-2 故障告警 / 塔进水分配管无测点 / 配电柜电表状态未知"
+}

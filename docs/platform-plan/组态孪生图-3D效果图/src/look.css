@@ -1,0 +1,54 @@
+/* 调样页外观：背景渐变、标签卡片（PR-5b 卡片样式）、图例、视角按钮、手机顶栏。颜色全部取产品主题变量 */
+html,body{margin:0;height:100%;overflow:hidden}
+body{font-family:var(--font-sans);color:var(--tw-ink)}
+body.lk-warm:not(.lk-now){background:radial-gradient(120% 90% at 50% 8%,#f7f3ea 0%,var(--tw-bg) 55%,#e9e2d3 100%)}
+body.lk-dark:not(.lk-now){background:radial-gradient(120% 90% at 50% 10%,#17202a 0%,#0f141a 55%,#0a0d11 100%)}
+#app{position:fixed;inset:0}
+#c{position:absolute;inset:0;display:block}
+#lbl{position:absolute;inset:0;pointer-events:none}
+#lead{position:absolute;inset:0;overflow:visible}
+.lk-ln{stroke:var(--tw-line);stroke-width:1.2;fill:none}
+.lk-ln-al{stroke:var(--st-crit);stroke-width:1.5}
+.lk-dot{fill:var(--tw-tile);stroke:var(--tw-sym);stroke-width:1.2}
+.lk-lb{position:absolute;width:max-content;padding:4px 9px 4px 7px;
+  background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);border-radius:8px;
+  box-shadow:0 1px 2px var(--tw-lift),0 4px 14px var(--tw-lift);backdrop-filter:blur(4px);white-space:nowrap;font-size:12px;line-height:18px}
+.lk-row{display:flex;align-items:center;gap:6px}
+.lk-ic{display:inline-flex;width:14px;height:14px}
+.lk-ic svg{overflow:visible}
+.lk-tag{font:600 11.5px/16px var(--font-mono);color:var(--tw-ink);padding:0 5px;border:1px solid var(--tw-chip-line);background:var(--tw-chip);border-radius:5px;letter-spacing:.01em}
+.lk-val{font:600 13.5px var(--font-mono);font-variant-numeric:tabular-nums;color:var(--tw-ink)}
+.lk-val small{font:500 11px var(--font-sans);color:var(--tw-muted);margin-left:3px}
+.lk-note{font-size:12px;color:var(--tw-muted)}
+.lk-sub{font-size:11.5px;color:var(--tw-ink2);padding-left:20px;white-space:nowrap;margin-top:1px}
+.lk-al{border:1.5px solid var(--st-crit);box-shadow:0 0 0 3px color-mix(in srgb,var(--st-crit) 16%,transparent),0 4px 14px var(--tw-lift)}
+.lk-al .lk-sub{color:var(--tw-crit-ink);font-weight:600}
+.lk-lb.st-unknown .lk-note{color:var(--tw-ink2)}
+.lk-sm{padding:2px 7px 2px 5px;font-size:11px;line-height:16px;border-radius:7px}
+.lk-sm .lk-row{gap:4px}
+.lk-sm .lk-tag{font-size:10.5px;line-height:14px;padding:0 4px}
+.lk-sm .lk-val{font-size:12px}
+.lk-sm .lk-sub{padding-left:16px;font-size:10.5px}
+#ui{position:absolute;inset:0;pointer-events:none}
+.lk-legend{position:absolute;left:20px;bottom:18px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;max-width:calc(100% - 420px);padding:7px 12px;font-size:12px;color:var(--tw-ink2);
+  background:color-mix(in srgb,var(--tw-tile) 86%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 55%,transparent);border-radius:8px;backdrop-filter:blur(6px)}
+.lk-legend span{display:inline-flex;align-items:center;gap:5px}
+.lk-legend i{display:inline-flex}
+.lk-legend b{width:1px;height:14px;background:var(--tw-line);opacity:.6}
+.lk-pipe{width:20px;height:7px;border-radius:4px;box-shadow:inset 0 -1px 0 rgb(0 0 0/.15)}
+.lk-mut{color:var(--tw-muted)}
+.lk-views{position:absolute;right:20px;bottom:18px;display:flex;gap:2px;padding:3px;background:color-mix(in srgb,var(--tw-tile) 86%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 55%,transparent);border-radius:9px;backdrop-filter:blur(6px)}
+.lk-views button{font:500 12px var(--font-sans);color:var(--tw-ink2);padding:5px 10px;border-radius:6px;border:0;background:none}
+.lk-views button.on{background:var(--tw-ink);color:var(--tw-tile)}
+.lk-views .lk-home{display:inline-flex;align-items:center;padding:5px 8px;border-left:1px solid color-mix(in srgb,var(--tw-line) 50%,transparent);border-radius:0 6px 6px 0}
+/* 手机 */
+.lk-phone .lk-legend{left:10px;right:10px;bottom:56px;max-width:none;gap:4px 10px;font-size:10.5px;padding:5px 9px}
+.lk-phone .lk-views{left:10px;right:10px;bottom:12px;justify-content:space-between}
+.lk-phone .lk-views button{flex:1}
+.lk-ptop{position:absolute;left:0;right:0;top:0;height:96px;padding:46px 14px 0;box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;
+  background:linear-gradient(to bottom,color-mix(in srgb,var(--tw-bg) 96%,transparent) 70%,transparent)}
+.lk-ptop b{font-size:17px;font-weight:600;color:var(--tw-ink)}
+.lk-ptop small{display:block;font-size:11.5px;color:var(--tw-muted);margin-top:1px}
+.lk-seg{display:flex;padding:3px;border:1px solid color-mix(in srgb,var(--tw-line) 60%,transparent);border-radius:9px;background:color-mix(in srgb,var(--tw-tile) 80%,transparent)}
+.lk-seg button{font:600 13px var(--font-sans);padding:5px 14px;border:0;border-radius:6px;background:none;color:var(--tw-ink2)}
+.lk-seg button.on{background:var(--tw-ink);color:var(--tw-tile)}
