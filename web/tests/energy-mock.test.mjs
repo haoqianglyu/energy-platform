@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { energyApi } from '../src/api/mockEnergy.js'
+import { energyApi, energyTotalsOf } from '../src/api/mockEnergy.js'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const spec = JSON.parse(readFileSync(new URL('../../docs/api/openapi.json', import.meta.url), 'utf8'))
@@ -45,12 +45,12 @@ test('权限：客户侧 403；看不到的项目 404；字典只给平台管理
   assert.equal(call('/admin/projects/21/config-devices'), null)
 })
 
-test('13b 写：形状同快照；总表清空大类细分；第二块总表 409；parent_meter_id 400；批量整批回滚', () => {
+test('13b 写：形状同快照；总表清空大类细分；第二块总表不带确认 409；parent_meter_id 400；批量整批回滚', () => {
   const one = call('/admin/projects/21/energy-meters/2103', agent, 'PATCH', { is_total: false, category_code: 'power', subitem_id: 5 })
   assert.equal(one.status, 200)
   assert.deepEqual(keys(one.json), props('EnergyMeterOut'))
   assert.equal(one.json.subitem_name, '空压')
-  assert.equal(call('/admin/projects/21/energy-meters/2103', agent, 'PATCH', { is_total: true }).json.code, 'meter_conflict')
+  assert.equal(call('/admin/projects/21/energy-meters/2103', agent, 'PATCH', { is_total: true }).json.code, 'multi_total_confirm')
   assert.equal(call('/admin/projects/21/energy-meters/2103', agent, 'PATCH', { parent_meter_id: 2102 }).status, 400)
   assert.equal(call('/admin/projects/21/energy-meters/2103', agent, 'PATCH', { category_code: 'hvac', subitem_id: 5 }).json.code, 'energy_invalid')
   const r = call('/admin/projects/21/energy-meters', agent, 'PATCH', { items: [{ device_id: 2102, is_total: false }, { device_id: 2103, category_code: 'nope' }] })
@@ -62,6 +62,20 @@ test('13b 写：形状同快照；总表清空大类细分；第二块总表 409
   assert.deepEqual(keys(t.json), props('EnergyMetersOut'))
   const nw = t.json.items.find((i) => i.code === 'meter-new')
   assert.deepEqual([nw.is_total, nw.category_code, nw.subitem_id], [true, null, null])
+})
+
+test('多块总表：已有在用总表时不带确认 409 multi_total_confirm（detail、total_meters 同后端），带确认放行；批量确认在整批上；移回查询', () => {
+  const c22 = (p, m = 'GET', body) => energyApi(m, p, plat, { visible: () => [22] }, body)
+  c22('/admin/projects/22/energy-meters')
+  const r = c22('/admin/projects/22/energy-meters/2203', 'PATCH', { is_total: true })
+  assert.deepEqual([r.status, r.json], [409, { detail: '本项目已有总表 meter-main，多路进线请确认后再设', code: 'multi_total_confirm', total_meters: ['meter-main'] }])
+  assert.equal(c22('/admin/projects/22/energy-meters/2203', 'PATCH', { is_total: true, confirm_multi_total: true }).json.is_total, true)
+  const b = c22('/admin/projects/22/energy-meters', 'PATCH', { items: [{ device_id: 2201, is_total: true }] })
+  assert.deepEqual([b.status, b.json.total_meters], [409, ['meter-main', 'meter-new']])
+  assert.match(b.json.detail, /^电表 meter-ch1：本项目已有总表 meter-main、meter-new，多路进线请确认后再设；整批没有生效$/)
+  assert.equal(c22('/admin/projects/22/energy-meters', 'PATCH', { items: [{ device_id: 2201, is_total: true }], confirm_multi_total: true }).status, 200)
+  assert.deepEqual(energyTotalsOf(22, 2201, (id) => (id === 2202 ? 'retired' : null)), { self: true, others: ['meter-new'] })
+  assert.equal(energyTotalsOf(23, 2301), null)
 })
 
 test('13b 区域和细分：形状同快照；成环 422；有设备 / 被引用 409', () => {

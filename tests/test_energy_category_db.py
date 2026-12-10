@@ -328,8 +328,9 @@ class EnergyDbTest(unittest.TestCase):
         with self.pool.connection() as conn:
             devcfg._meter_conflict(conn, d, None, False)                 # A 不是总表：不查总表冲突
             with self.assertRaises(ApiError) as cm:
-                devcfg._meter_conflict(conn, d, None, True)              # A 若是总表：和在用的 B 冲突
-            self.assertIn("zz-b", cm.exception.detail)
+                devcfg._meter_conflict(conn, d, None, True)              # A 若是总表：本站已有在用的总表 B，要确认
+            self.assertEqual((cm.exception.code, cm.exception.extra), ("multi_total_confirm", {"total_meters": ["zz-b"]}))
+            self.assertEqual(devcfg._meter_conflict(conn, d, None, True, True), ["zz-b"])   # 带确认放行，返回现有总表
         # B 移出：A 仍不算总表 → 按在用的 A + C 合计，带「总表已移出」说明；今日电量取不到总表
         self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (b,))
         with self.pool.connection() as conn:
@@ -343,6 +344,30 @@ class EnergyDbTest(unittest.TestCase):
             used.clear()
             self.assertAlmostEqual(api._scene_env(st)["env"]["energy_today"], 24.6)
             self.assertEqual(used, [["zz-a", "zz-c"]])
+
+    def test_multi_total_power_sums_all_totals(self):
+        """多块在用总表（多路进线）：全站总功率 = 全部在用总表之和（同用能分析电量口径），不只取一块、不加分表；
+        历史「全站总功率」用全部总表、名字写明块数，测点选择器出这个站级点；实时总功率同口径；移出一块后剩一块就只用它。"""
+        st = self.station()
+        t1, t2, sub = self.dev(st, "zz-t1"), self.dev(st, "zz-t2"), self.dev(st, "zz-s")
+        self.meter_cfg(t1, is_total=True)
+        self.meter_cfg(t2, is_total=True)
+        self.meter_cfg(sub, category_code="other")
+        p1, p2, ps = self.point(t1), self.point(t2), self.point(sub)
+        for p, v in ((p1, 60.0), (p2, 40.0), (ps, 30.0)):
+            self.feed(p, v)
+        with self.pool.connection() as conn:
+            self.assertEqual(sorted(api._site_power_rows(conn, st["id"])), sorted([(p1, 5, True), (p2, 5, True)]))
+            got = api._resolve_point(conn, st, "site:p_total")
+            self.assertEqual((sorted(got["ids"]), got["device_name"]), (sorted([p1, p2]), "全站（2 块总表之和）"))
+        self.assertEqual(api._realtime(st)["process"]["total_kw"], 100.0)
+        site = [g for g in api.history_points(st)["groups"] if g["device"] == "site"]
+        self.assertEqual([(p["id"], p["note"]) for g in site for p in g["points"]], [("site:p_total", "2 块总表之和")])
+        self.su.execute("UPDATE device SET status = 'retired' WHERE id = %s", (t2,))
+        with self.pool.connection() as conn:
+            self.assertEqual(api._site_power_rows(conn, st["id"]), [(p1, 5, True)])
+            self.assertEqual(api._resolve_point(conn, st, "site:p_total")["device_name"], "总进线电表")
+        self.assertEqual([g for g in api.history_points(st)["groups"] if g["device"] == "site"], [])   # 一块总表：不出站级点
 
     def test_rated_role_alone_is_not_total(self):
         """只有 rated.role = main、整站没有 is_total 行：没有总表，总功率 = 各电表之和，不带「总表已移出」说明。"""

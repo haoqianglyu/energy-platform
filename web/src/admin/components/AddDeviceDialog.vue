@@ -17,7 +17,7 @@ import { OWNERSHIP } from '../assets.js'
 import { DRIVER, latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
 import EnergyFields from './EnergyFields.vue'
 import { me } from '../me.js'
-import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError } from '../energy.js'
+import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ project: { type: Object, required: true }, gateway: { type: String, default: '' }, buses: { type: Array, default: () => [] } })
@@ -106,7 +106,7 @@ watch(assetQ, debounced(loadAssets))
 async function saveEnergy(d, my, ef) {
   const b = isMeter.value ? meterBody(ef, null) : {}
   if (!Object.keys(b).length) { open.value = false; return }
-  try { await api.updateEnergyMeter(props.project.id, d.id, b); if (my === openSeq) open.value = false }
+  try { await withMultiTotal((c) => api.updateEnergyMeter(props.project.id, d.id, c ? { ...b, confirm_multi_total: true } : b)); if (my === openSeq) open.value = false }
   catch (e) { if (my === openSeq) { created.value = d; err.value = `设备 ${d.code} 已配入草稿，设备部分不能再在这里改；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」，或关掉后到「用电分类」页签补配。` } }
 }
 async function save() {

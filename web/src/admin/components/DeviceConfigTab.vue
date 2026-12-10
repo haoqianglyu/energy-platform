@@ -27,7 +27,7 @@ import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import HardwareCode from './HardwareCode.vue'
 import EnergyFields from './EnergyFields.vue'
-import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError } from '../energy.js'
+import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
@@ -184,7 +184,7 @@ async function saveEdit() {
       devSaved.value = true; refresh()
     }
   } catch (e) { if (!stale()) { eErr.value = errText(e); eBusy.value = false } return }
-  try { if (Object.keys(eb).length) { const x = await api.updateEnergyMeter(props.project.id, d.id, eb); if (stale()) return; eMeter.value = x } }
+  try { if (Object.keys(eb).length) { const x = await withMultiTotal((c) => api.updateEnergyMeter(props.project.id, d.id, c ? { ...eb, confirm_multi_total: true } : eb)); if (stale()) return; eMeter.value = x } }
   catch (e) { if (!stale()) { eErr.value = `设备部分已保存到草稿，不能再在这里改（要改请关掉后重新打开）；用电配置没有保存：${energyErr(e)}。改好用电配置后点「只重试用电配置」。`; eBusy.value = false } return }
   if (stale()) return
   edit.value = null; eBusy.value = false

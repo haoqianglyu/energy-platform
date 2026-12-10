@@ -19,6 +19,7 @@ import { ApiError } from '../src/admin/api.js'
 import { Select } from '../src/components/ui/select'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import DeviceRestoreDialog from '../src/admin/components/DeviceRestoreDialog.vue'
+import MultiTotalConfirm from '../src/admin/components/MultiTotalConfirm.vue'
 import { removeError, restoreError, restoreOutcome, removeOutcome } from '../src/admin/devcfg.js'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
@@ -417,12 +418,25 @@ describe('移回', () => {
   test('各种拒绝：电表冲突、别人已移回（刷新）、撞锁（重试）、看不到（404）', async () => {
     tabApi(); const w = await mountTab(); await openRestore(w)
     const hit = async (st, code, detail) => { api.restoreConfigDevice = vi.fn(async () => { throw boom(st, code, detail) }); $('restore-ok').click(); await settle(); return text('restore-error') }
-    expect(await hit(409, 'meter_conflict', '本站已有在用的总进线表 meter-main，不能再移回总表 meter-c3；要用回这块表，先移出 meter-main')).toContain('先移出 meter-main')
+    expect(await hit(409, 'meter_conflict', '被测设备 ch-1 已有在用的电表 meter-x，不能再移回 meter-c3；要用回这块表，先移出 meter-x')).toContain('先移出 meter-x')
     expect(await hit(409, 'conflict', 'x')).toMatch(/撞上了.*没有生效.*再点一次/)
     expect($('restore-ok').disabled).toBe(false); expect($('restore-asset')).toBeFalsy()
     const n = api.configDevices.mock.calls.length
     expect(await hit(409, 'state_changed', '设备已在项目里，不用移回')).toMatch(/已经在项目里了.*列表已刷新/)
     expect(api.configDevices.mock.calls.length).toBeGreaterThan(n); expect($('restore-ok').disabled).toBe(true); expect(text('restore-cancel')).toBe('关闭')
+  })
+  test('移回总表 409 multi_total_confirm：弹确认框列出现有总表，取消不移回；确认后带 confirm_multi_total 重发', async () => {
+    tabApi(); const cw = mount(MultiTotalConfirm, { attachTo: document.body }); mounted.push(cw); const w = await mountTab(); await openRestore(w)
+    const MT = '本项目已有总表 meter-main，多路进线请确认后再设'
+    api.restoreConfigDevice = vi.fn(async (id, b) => { if (!b.confirm_multi_total) throw new ApiError(409, MT, 'multi_total_confirm', undefined, ['meter-main']); return { config_pending: false } })
+    $('restore-ok').click(); await settle()
+    expect(shown('multi-total-confirm')).toBe(true); expect(shown('restore-dialog')).toBe(true)
+    expect([...$('multi-total-list').querySelectorAll('li')].map((x) => x.textContent)).toEqual(['meter-main'])
+    $('multi-total-cancel').click(); await settle()
+    expect(shown('restore-dialog')).toBe(true); expect(text('restore-error')).toBe(`${MT}。没有确认，这次没有移回。`)
+    $('restore-ok').click(); await settle(); $('multi-total-ok').click(); await settle()
+    expect(api.restoreConfigDevice.mock.calls.map((c) => c[1])).toEqual([{ bus: 'rs485-a' }, { bus: 'rs485-a' }, { bus: 'rs485-a', confirm_multi_total: true }])
+    expect(shown('restore-dialog')).toBe(false)
   })
   test('重新打开对话框：改过的地址回到原地址，「换一台硬件」、原因、报错都清掉', async () => {
     tabApi(); const w = await mountTab(); await openRestore(w)

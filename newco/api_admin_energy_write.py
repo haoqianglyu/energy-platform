@@ -1,6 +1,7 @@
 """P1-13b 用电分类：写接口（规划 3.5 条目 8；读接口在 api_admin_energy.py）。和读接口同一个开关 ENERGY_CONFIG（关时整组 404）。
 
-PATCH  /api/admin/projects/{id}/energy-meters/{device_id}    改一块电表的用电配置（总表、大类、细分、区域、计量对象、max_kw）
+PATCH  /api/admin/projects/{id}/energy-meters/{device_id}    改一块电表的用电配置（总表、大类、细分、区域、计量对象、max_kw）；
+                                                             已有在用总表时再设一块要带 confirm_multi_total（多路进线，决策记录 2026-12-10）
 PATCH  /api/admin/projects/{id}/energy-meters                批量改（一个事务，任何一块不通过整批不生效，报错写明是哪块表）
 POST   /api/admin/projects/{id}/areas                        新建区域
 PATCH  /api/admin/projects/{id}/areas/{area_id}              改区域（名称、类型、上级）
@@ -30,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
 from . import authz, diag_task
-from .api_admin_devcfg import _station
+from .api_admin_devcfg import _station, multi_total_guard
 from .api_admin_energy import RATE, EnergyAreaOut, EnergyCategoryOut, EnergyMeterOut, EnergyMetersOut, _F, _scope, enabled, meters
 from .apidoc import T, perm
 from .audit import audit
@@ -42,7 +43,7 @@ AREA_LOCK = 7203   # pg_advisory_xact_lock(7203, station_id)：同一项目的�
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
 StdCode = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)]
 AreaKind = Literal["building", "floor", "workshop", "room", "other"]
-MULTI_TOTAL = "多路进线（多块总表相加）由后续的用能分析支持，现在一个项目只能有一块在用的总表"
+CONFIRM_DOC = "本项目已有在用的总表时再设一块总表要带 true（多路进线确认，总量按全部总表相加）；不带 → 409 multi_total_confirm"
 
 
 def _doc(write: bool = True) -> dict:
@@ -84,9 +85,9 @@ def _db(fn):
 
 
 # ---------- 电表用电配置 ----------
-class EnergyMeterSet(BaseModel):
+class EnergyMeterFields(BaseModel):
     """只改给了的字段；没给的不动。给 null = 清空（is_total 不能给 null）。"""
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"category_code": "hvac", "subitem_id": 1, "area_id": 3}]})
+    model_config = ConfigDict(extra="forbid")
     is_total: bool | None = _F("是不是总表；true 时大类、细分强制清空（传了也不要）", default=None)
     category_code: str | None = _F("用电大类（只能选启用的；改大类没给细分时细分清空）", default=None)
     subitem_id: int | None = _F("细分：平台预置或本项目自建，必须属于所填大类", default=None)
@@ -96,7 +97,13 @@ class EnergyMeterSet(BaseModel):
     parent_meter_id: int | None = _F("不支持（决策 #10，两级电表先不做）：传非空值 400", default=None)
 
 
-class EnergyMeterBatchItem(EnergyMeterSet):
+class EnergyMeterSet(EnergyMeterFields):
+    """只改给了的字段；没给的不动。给 null = 清空（is_total 不能给 null）。"""
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"category_code": "hvac", "subitem_id": 1, "area_id": 3}]})
+    confirm_multi_total: bool = _F(CONFIRM_DOC, default=False)
+
+
+class EnergyMeterBatchItem(EnergyMeterFields):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"device_id": 101, "is_total": True}]})
     device_id: int = _F("电表（device.id）")
 
@@ -105,6 +112,7 @@ class EnergyMeterBatch(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"items": [{"device_id": 101, "is_total": True},
                                                                                        {"device_id": 102, "category_code": "power"}]}]})
     items: list[EnergyMeterBatchItem] = _F("要改的电表，1–500 块，device_id 不重复", min_length=1, max_length=500)
+    confirm_multi_total: bool = _F(CONFIRM_DOC + "（对整批；同一批里设第二块总表也算）", default=False)
 
 
 EM_COLS = ("is_total", "category_code", "subitem_id", "max_kw")
@@ -121,8 +129,9 @@ def _bad(msg: str):
     raise ApiError(422, msg, "energy_invalid")
 
 
-def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, batch: bool) -> None:
-    """在调用方的事务里改一块电表（调用方已拿站锁）。校验不过抛 ApiError；没变化不写不记审计。"""
+def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterFields, batch: bool, confirmed: bool = False) -> None:
+    """在调用方的事务里改一块电表（调用方已拿站锁）。校验不过抛 ApiError；没变化不写不记审计。
+    confirmed = 请求带了 confirm_multi_total：已有在用总表时也能再设一块，审计里记下当时已有的总表（multi_total）。"""
     r = c.execute("SELECT d.code, d.kind, d.status, d.area_id, d.measures_device_id, em.device_id IS NOT NULL, coalesce(em.is_total, false), "
                   "  em.category_code, em.subitem_id, em.max_kw::float "
                   "FROM device d LEFT JOIN energy_meter em ON em.device_id = d.id WHERE d.id = %s AND d.station_id = %s FOR UPDATE OF d",
@@ -170,11 +179,7 @@ def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, ba
                       "ORDER BY id LIMIT 1", (mid, did)).fetchone()
         if o and status == "active":
             raise ApiError(409, f"设备 {t[0]} 已有在用的电表 {o[0]}（同一台设备两块在用电表会重复计电量）", "meter_conflict")
-    if new["is_total"] and not old["is_total"] and status == "active":
-        o = c.execute(f"SELECT code FROM device d WHERE station_id = %s AND kind = 'meter' AND status = 'active' AND id <> %s "
-                      f"AND {A.IS_TOTAL.format(d='d')} ORDER BY id LIMIT 1", (station_id, did)).fetchone()
-        if o:
-            raise ApiError(409, f"本项目已有在用的总表 {o[0]}；{MULTI_TOTAL}。要换总表，先把 {o[0]} 取消总表", "meter_conflict")
+    others = multi_total_guard(c, station_id, did, confirmed) if new["is_total"] and not old["is_total"] and status == "active" else []
     insert = not has_row and bool(given & set(EM_COLS))   # 没有配置行时明确给了总表 / 大类 / 细分 / max_kw（哪怕都是缺省值）：建配置行，configured = true
     if new == old and not insert:
         return
@@ -188,11 +193,12 @@ def _apply_meter(c, request, station_id: int, did: int, body: EnergyMeterSet, ba
                   (did, station_id, new["is_total"], new["category_code"], new["subitem_id"], new["max_kw"],
                    (getattr(request.state, "user", None) or {}).get("id")))
     audit(c, request, "energy_meter.update", "device", did,
-          {"code": code, "before": old, "after": new, **({"configured": True} if insert else {}), **({"batch": True} if batch else {})},
+          {"code": code, "before": old, "after": new, **({"configured": True} if insert else {}), **({"batch": True} if batch else {}),
+           **({"multi_total": others} if others else {})},
           station_id=station_id)
 
 
-def _meter_tx(c, request, sc, station_id: int, items: list[tuple[int, EnergyMeterSet]], batch: bool) -> None:
+def _meter_tx(c, request, sc, station_id: int, items: list[tuple[int, EnergyMeterFields]], batch: bool, confirmed: bool) -> None:
     def go():
         with c.transaction():
             # 站锁同「移出 / 移回」（diag_task.lock_alarm_eval）：总表、计量对象的检查是先查别的行再改自己，同站的写排成一队才不会一起通过
@@ -204,39 +210,44 @@ def _meter_tx(c, request, sc, station_id: int, items: list[tuple[int, EnergyMete
             _no_parent(b for _, b in items)
             for did, body in items:
                 try:
-                    _apply_meter(c, request, station_id, did, body, batch)
+                    _apply_meter(c, request, station_id, did, body, batch, confirmed)
                 except ApiError as e:
                     if not batch:
                         raise
                     code = c.execute("SELECT code FROM device WHERE id = %s AND station_id = %s", (did, station_id)).fetchone() \
                         if e.status_code != 404 else None
-                    raise ApiError(e.status_code, f"电表 {code[0] if code else '#' + str(did)}：{e.detail}；整批没有生效", e.code) from None
+                    raise ApiError(e.status_code, f"电表 {code[0] if code else '#' + str(did)}：{e.detail}；整批没有生效", e.code,
+                                   extra=e.extra) from None
     _db(go)
 
 
 @router.patch("/api/admin/projects/{station_id}/energy-meters/{device_id}", tags=[T.DEVICES], response_model=EnergyMeterOut,
               summary="改电表用电配置", openapi_extra=_doc(), responses=_errs(
-                  (400, "parent_meter_id 传了非空值"), (409, "本项目已有在用的总表 / 计量对象已有在用的电表（meter_conflict）"),
+                  (400, "parent_meter_id 传了非空值"),
+                  (409, "已有在用的总表又没带 confirm_multi_total（multi_total_confirm，total_meters 列出现有总表）/ 计量对象已有在用的电表（meter_conflict）"),
                   (422, "大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、不是电表（energy_invalid）")))
 def energy_meter_patch(station_id: Annotated[int, Path(description="项目（站）id")],
                        device_id: Annotated[int, Path(description="电表（device.id）")], body: EnergyMeterSet, request: Request):
     """只改给了的字段。总表强制清空大类细分；取消配置 = is_total 置 false、大类细分置 null（配置行保留，不删）。
+    本项目已有在用的总表时把这块设成总表（多路进线）要带 confirm_multi_total: true，否则 409 multi_total_confirm（同站的写排队，
+    两个不带确认的并发请求只成一个）；审计里记下当时已有的总表（detail.multi_total）。
     YAML 管理的电表、已移出的电表也能配（用电配置不进网关配置包，不用提交版本）。审计 energy_meter.update（改前改后）。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
-        _meter_tx(c, request, sc, station_id, [(device_id, body)], False)
+        _meter_tx(c, request, sc, station_id, [(device_id, body)], False, body.confirm_multi_total)
         return meters(c, station_id, device_id)[0]
 
 
 @router.patch("/api/admin/projects/{station_id}/energy-meters", tags=[T.DEVICES], response_model=EnergyMetersOut,
               summary="批量改电表用电配置", openapi_extra=_doc(), responses=_errs(
-                  (400, "parent_meter_id 传了非空值"), (409, "总表 / 计量对象冲突（meter_conflict），detail 开头写明是哪块表"),
+                  (400, "parent_meter_id 传了非空值"),
+                  (409, "要再设总表没带 confirm_multi_total（multi_total_confirm）/ 计量对象冲突（meter_conflict），detail 开头写明是哪块表"),
                   (422, "某块表校验不通过（energy_invalid），detail 开头写明是哪块表；device_id 重复")))
 def energy_meters_batch(station_id: Annotated[int, Path(description="项目（站）id")], body: EnergyMeterBatch, request: Request):
     """逐块同单块接口，整批一个事务：任何一块不通过，整批都不生效。返回项目的全部电表（同读接口）。每块改了的表各记一条审计（detail.batch = true）。"""
     with A.pool.connection() as c:
         sc = _scope(c, request, True)
-        _meter_tx(c, request, sc, station_id, [(it.device_id, it) for it in body.items], True)
+        _meter_tx(c, request, sc, station_id, [(it.device_id, it) for it in body.items], True, body.confirm_multi_total)
         return {"station_id": station_id, "items": meters(c, station_id)}
 
 

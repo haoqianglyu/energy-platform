@@ -1,6 +1,7 @@
 // 二期第 8 段：项目设备配置的模拟（/api/admin/gateways/{id}/device-config|buses|configs、/api/admin/projects/{id}/config-devices、
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
+import { energyTotalsOf, multiTotal409 } from './mockEnergy.js'
 import { modelRows, profileRows, modelInfo, categoryRows } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
@@ -224,6 +225,9 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
       const addr = (x) => String(x.unit_id ?? x.dev_eui ?? x.host).toLowerCase()
       const taken = g && db.devs.find((x) => x !== d && x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && addr(x.conn) === addr(conn))
       if (taken) return err(422, `同一总线上地址 ${addr(conn)} 已被设备 ${taken.code} 占用`, 'config_invalid')
+      // 移回总表、本项目已有在用总表：要带 confirm_multi_total（同后端 _meter_conflict → multi_total_guard）
+      const tot = d.kind === 'meter' ? energyTotalsOf(d.station_id, d.id, (id) => db.devs.find((x) => x.id === id)?.status) : null
+      if (tot?.self && tot.others.length && body?.confirm_multi_total !== true) return multiTotal409(tot.others)
       // 台账：客户自有 → 新建一条；原硬件还能用 → 装回（带 asset_id 一律 409）；报修、报废、项目换了代理商 → 不带 asset_id 按型号新建一条（P1-09）；
       // 收回入库、装到了别的设备上 → 不自动新建，409；不可用时都能带 asset_id 换一台已分配给本项目代理商的同型号（带的是原台账 id → 409）；
       // 要新建而型号已停用（retired；草稿照常）→ 409。代理商看不见原硬件（设备库里那台不在其名下）且非客户自有 → 一律新建、不看状态，

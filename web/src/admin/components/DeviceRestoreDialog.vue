@@ -1,5 +1,6 @@
 <script setup>
-// 移回项目的对话框（P1-01）：POST /api/admin/config-devices/{id}/restore。接口没有 confirm 字段，二次确认放在这里。
+// 移回项目的对话框（P1-01）：POST /api/admin/config-devices/{id}/restore。接口没有 confirm 字段，二次确认放在这里
+// （confirm_multi_total 是另一回事：移回总表、本项目已有在用总表时的多路进线确认，见 energy.js 的 withMultiTotal）。
 // 移出时总线已清空，接网关的设备要重新选总线；地址预填移出前留着的，被占用时可改。
 // 硬件（P1-10 对齐 P1-09 后端）：原硬件还能用就装回；报修、报废、项目换过代理商时后端按型号自动新建台账，不用选。
 // 只有后端回 409 asset_unavailable（原硬件被收回入库或装到了别的设备上、找不到移出前的硬件记录）时才露出「换一台硬件」，
@@ -12,6 +13,7 @@ import { Input } from '@/components/ui/input'
 import { api } from '../api.js'
 import { GW_STATUS } from '../ledger.js'
 import { DRIVER, devText, addrText, connFields, connErrors, buildConn, restoreError, latestOnly, STALE, DIALOG_TOUCH } from '../devcfg.js'
+import { withMultiTotal, multiAsk } from '../energy.js'
 
 const props = defineProps({ device: { type: Object, default: null }, project: { type: Object, required: true },
   gateway: { type: Object, default: null }, buses: { type: Array, default: () => [] } })
@@ -76,7 +78,8 @@ async function submit() {
     ...(pick.value && asset.value ? { asset_id: +asset.value } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) }
   busy.value = true; err.value = ''; addrBad.value = false
   try {
-    const r = await api.restoreConfigDevice(d.id, body)
+    // 移回的是总表、本项目已有在用总表时，后端 409 multi_total_confirm：弹确认框列出现有总表，确认后带 confirm_multi_total 重发
+    const r = await withMultiTotal((c) => api.restoreConfigDevice(d.id, c ? { ...body, confirm_multi_total: true } : body))
     emit('done', { device: d, result: r })
   } catch (e) {
     const x = restoreError(e, 'asset_id' in body)
@@ -92,7 +95,8 @@ const field = 'flex flex-col gap-1.5'
 </script>
 
 <template>
-  <Dialog :open="!!device" :modal="false" @update:open="(o) => !o && emit('close')">
+  <!-- 多路进线确认框（模态）打开时焦点移过去，这里会收到一次「点到外面」：问着的时候不关 -->
+  <Dialog :open="!!device" :modal="false" @update:open="(o) => !o && !multiAsk.resolve && emit('close')">
     <DialogContent :class="['max-h-[92vh] overflow-y-auto sm:max-w-xl', DIALOG_TOUCH]" data-testid="restore-dialog">
       <DialogHeader>
         <DialogTitle class="pr-8 [overflow-wrap:anywhere]">把 {{ devText(cur) }} 移回项目</DialogTitle>

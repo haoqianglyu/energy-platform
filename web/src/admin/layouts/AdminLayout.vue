@@ -12,6 +12,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { crumb } from '../crumb.js'
 import { me } from '../me.js'
 import AlarmBell from '../components/AlarmBell.vue'
+import MultiTotalConfirm from '../components/MultiTotalConfirm.vue'
 import { loadAlarmCounts } from '../alarmCounts.js'
 import { usePolling } from '@/lib/usePolling.js'
 import SiteFooter from '@/components/icp/SiteFooter.vue'
@@ -55,5 +56,6 @@ usePolling(loadAlarmCounts, { interval: 60000, onError: () => {} })
       <SiteFooter />
     </SidebarInset>
     <Toaster :theme="theme === 'dark' ? 'dark' : 'light'" position="top-right" :duration="3500" rich-colors />
+    <MultiTotalConfirm />
   </SidebarProvider>
 </template>

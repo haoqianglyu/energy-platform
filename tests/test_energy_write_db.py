@@ -250,7 +250,7 @@ class EnergyWriteDbTest(unittest.TestCase):
 
     # ---------- 电表 ----------
     def test_meter_validation(self):
-        """同项目校验、细分大类一致、停用大类、只给电表、总表清空大类细分、parent_meter_id 非空 400、第二块总表 409、计量对象冲突 409。"""
+        """同项目校验、细分大类一致、停用大类、只给电表、总表清空大类细分、parent_meter_id 非空 400、第二块总表不带确认 409、计量对象冲突 409。"""
         st, other = self.station(), self.station()
         m, m2, total, comp = self.dev(st, "zz-m"), self.dev(st, "zz-m2"), self.dev(st, "zz-t"), self.dev(st, "zz-comp", "compressor")
         comp_o, area_o = self.dev(other, "zz-co", "compressor"), self.area(other, "别家区")
@@ -287,10 +287,11 @@ class EnergyWriteDbTest(unittest.TestCase):
         # 总表：传了大类细分也清空
         got = self.ok(self.mpatch(st, total, is_total=True, category_code="hvac", subitem_id=host))
         self.assertEqual((got["is_total"], got["category_code"], got["subitem_id"]), (True, None, None))
-        r = self.mpatch(st, m, is_total=True)
-        self.assertEqual((r.status_code, r.json()["code"]), (409, "meter_conflict"), r.text)
-        self.assertIn("zz-t", r.json()["detail"])
-        self.assertIn("多路进线", r.json()["detail"])
+        for extra in ({}, {"confirm_multi_total": False}):
+            r = self.mpatch(st, m, is_total=True, **extra)
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "multi_total_confirm"), r.text)
+            self.assertEqual(r.json()["detail"], "本项目已有总表 zz-t，多路进线请确认后再设")
+            self.assertEqual(r.json()["total_meters"], ["zz-t"])
         self.assertEqual(self.cfg(m)[:3], (False, "hvac", host))
         r = self.mpatch(st, m2, measures_device_id=comp)
         self.assertEqual((r.status_code, r.json()["code"]), (409, "meter_conflict"), r.text)
@@ -299,7 +300,7 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.ok(self.mpatch(st, m, category_code=None))
         self.assertEqual(self.q("SELECT is_total, category_code, subitem_id FROM energy_meter WHERE device_id = %s", m), (False, None, None))
         self.assertEqual(self.q("SELECT is_total FROM energy_meter WHERE device_id = %s", total), (False,))
-        self.ok(self.mpatch(st, m, is_total=True))                                             # 原总表取消后可以换
+        self.ok(self.mpatch(st, m, is_total=True))                                             # 原总表取消后可以换，不用确认
         # 停用的大类不能新选；已经配了的保留并标停用
         self.ok(self.mpatch(st, m2, category_code="other"))
         self.su.execute("UPDATE energy_category SET status = 'disabled' WHERE code = 'other'")
@@ -364,23 +365,61 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.assertEqual(len(self.audits(st, "energy_meter.update")), n)
 
     def test_meter_total_concurrent(self):
-        """同站两块表同时设总表：第二个在站锁上等，第一个提交后按冲突 409，同站只有一块总表。"""
+        """同站两块表同时设总表：第二个在站锁上等，第一个提交后才看。都不带确认 → 第二个 409 multi_total_confirm，同站只有一块总表；
+        都带确认 → 两块都成（多路进线）。"""
+        for confirm, want, n in ((False, (409, "multi_total_confirm"), 1), (True, (200, None), 2)):
+            with self.subTest(confirm=confirm):
+                st = self.station()
+                m1, m2 = self.dev(st, "zz-t1"), self.dev(st, "zz-t2")
+                c1 = self.pool.getconn()
+                out = {}
+
+                def second():
+                    r = self.mpatch(st, m2, is_total=True, confirm_multi_total=confirm)
+                    out["r"] = (r.status_code, r.json().get("code") if r.status_code >= 400 else None)
+                try:
+                    with c1.transaction():
+                        diag_task.lock_alarm_eval(c1, st)
+                        W._apply_meter(c1, FAKE_REQ, st, m1, W.EnergyMeterSet(is_total=True), False, confirm)
+                        t = threading.Thread(target=second)
+                        t.start()
+                        t.join(1.0)
+                        self.assertTrue(t.is_alive())                                    # 在站锁上等着
+                    t.join(10)
+                finally:
+                    self.pool.putconn(c1)
+                self.assertEqual(out, {"r": want})
+                self.assertEqual(self.q("SELECT count(*) FROM energy_meter WHERE station_id = %s AND is_total", st), (n,))
+
+    def test_multi_total_confirm(self):
+        """已有在用总表时：detail 列出全部现有总表（位号排序，顿号连）、total_meters 同；带确认放行，审计记改前改后和当时已有的总表；
+        已移出的总表不算；本来就是总表的再写一次不用确认；批量同规则（整批带确认），报错写明是哪块表、带 total_meters。"""
         st = self.station()
-        m1, m2 = self.dev(st, "zz-t1"), self.dev(st, "zz-t2")
-        c1 = self.pool.getconn()
-        out = {}
-        try:
-            with c1.transaction():
-                diag_task.lock_alarm_eval(c1, st)
-                W._apply_meter(c1, FAKE_REQ, st, m1, W.EnergyMeterSet(is_total=True), False)
-                t = threading.Thread(target=lambda: out.update(r=self.mpatch(st, m2, is_total=True).status_code))
-                t.start()
-                t.join(1.0)
-            t.join(10)
-        finally:
-            self.pool.putconn(c1)
-        self.assertEqual(out, {"r": 409})
-        self.assertEqual(self.q("SELECT count(*) FROM energy_meter WHERE station_id = %s AND is_total", st), (1,))
+        t2, t1, m, n = self.dev(st, "zz-t2"), self.dev(st, "zz-t1"), self.dev(st, "zz-m"), self.dev(st, "zz-n")
+        old = self.dev(st, "zz-old", status="retired")
+        self.ok(self.mpatch(st, old, is_total=True))                                     # 已移出的表：不算在用总表，也不用确认
+        self.ok(self.mpatch(st, t2, is_total=True))                                      # 第一块不用确认
+        self.ok(self.mpatch(st, t1, is_total=True, confirm_multi_total=True))
+        self.ok(self.mpatch(st, t1, is_total=True, max_kw=9))                            # 已经是总表：不再确认
+        r = self.mpatch(st, m, is_total=True)
+        self.assertEqual((r.status_code, r.json()), (409, {"detail": "本项目已有总表 zz-t1、zz-t2，多路进线请确认后再设",
+                                                           "code": "multi_total_confirm", "total_meters": ["zz-t1", "zz-t2"]}))
+        got = self.ok(self.mpatch(st, m, is_total=True, confirm_multi_total=True))
+        self.assertTrue(got["is_total"])
+        _, d, _ = self.audits(st, "energy_meter.update")[-1]
+        self.assertEqual((d["code"], d["before"]["is_total"], d["after"]["is_total"], d["multi_total"]), ("zz-m", False, True, ["zz-t1", "zz-t2"]))
+        _, d, _ = self.audits(st, "energy_meter.update")[0]
+        self.assertNotIn("multi_total", d)                                                # 没有现有总表时不记
+        path = f"/api/admin/projects/{st}/energy-meters"
+        r = self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": n, "is_total": True}]})
+        self.assertEqual((r.status_code, r.json()["code"], r.json()["total_meters"]), (409, "multi_total_confirm", ["zz-m", "zz-t1", "zz-t2"]))
+        self.assertTrue(r.json()["detail"].startswith("电表 zz-n：本项目已有总表 zz-m、zz-t1、zz-t2，多路进线请确认后再设"), r.text)
+        r = self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": n, "is_total": True, "confirm_multi_total": True}]})
+        self.assertEqual(r.status_code, 422, r.text)                                     # 确认放在整批上，不放在每块表上
+        self.ok(self.req("platform-admin", "PATCH", path, json={"items": [{"device_id": n, "is_total": True}], "confirm_multi_total": True}))
+        _, d, _ = self.audits(st, "energy_meter.update")[-1]
+        self.assertEqual((d["code"], d["batch"], d["multi_total"]), ("zz-n", True, ["zz-m", "zz-t1", "zz-t2"]))
+        self.assertEqual(self.q("SELECT count(*) FROM energy_meter WHERE station_id = %s AND is_total", st), (5,))
 
     def test_meter_area_vs_area_delete(self):
         """电表改到区域 A（未提交）时删 A：删区域在区域锁上排队，提交后按「挂着设备」409，设备的区域不被悄悄清空。"""
@@ -480,7 +519,7 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT station_id FROM energy_subitem WHERE category_code = 'hvac' AND name = 'zz 并发预置'"), (st,))
 
     def test_batch_is_atomic(self):
-        """批量一个事务：中间一块不通过，前面改过的也回滚，报错写明是哪块表；一批里设两块总表也算冲突。全部通过时返回整个项目。"""
+        """批量一个事务：中间一块不通过，前面改过的也回滚，报错写明是哪块表；一批里设两块总表不带确认也 409。全部通过时返回整个项目。"""
         st = self.station()
         a, b, c = self.dev(st, "zz-a"), self.dev(st, "zz-b"), self.dev(st, "zz-c")
         path = f"/api/admin/projects/{st}/energy-meters"

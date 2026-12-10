@@ -164,6 +164,7 @@ export function restoreError(e, withAsset = false) {
     if (a.stuck) return { text: `${a.said}。` }
     return { text: `${a.said || '原硬件已不可用'}。${a.leave ? '「换一台硬件」不要选，直接点「移回」。' : '要换硬件就在「换一台硬件」里选一台再点「移回」；不换就不选。'}`, pickAsset: true } }
   if (c === 'meter_conflict') return { text: d || '已有在用的电表，不能再移回这一块。' }
+  if (c === 'multi_total_confirm') return { text: `${d || '本项目已有总表，多路进线请确认后再设'}。${e.multiTotalCancelled ? '没有确认，这次没有移回。' : ''}` }
   if (c === 'state_changed') return { text: !d || /已在项目里/.test(d) ? '这台设备已经在项目里了（可能别人刚移回），列表已刷新。' : changed(d), refresh: true }
   if (c === 'conflict') return { text: RETRY }
   if (c === 'already_exists') return { text: `换上的硬件在台账里还绑着别的设备，换一台再试。${d ? `（${d}）` : ''}`, pickAsset: true }

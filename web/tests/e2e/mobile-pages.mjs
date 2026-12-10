@@ -121,6 +121,10 @@ export const PAGES = [
     steps: [...EN_TAB, { click: '[data-card=meter-ch1] [data-testid=card-energy-edit], [data-code=meter-ch1] [data-testid=energy-edit]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·编辑·就地新建区域', storage: EN, ready: '[data-testid=ef-area-form]', strict: ['[data-testid=energy-edit-dialog]'],
     steps: [...EN_TAB, { click: '[data-card=meter-ch1] [data-testid=card-energy-edit], [data-code=meter-ch1] [data-testid=energy-edit]' }, { click: '[data-testid=ef-new-sub]' }, { click: '[data-testid=ef-new-area]' }] },
+  // 多路进线确认框（决策记录 2026-12-10）：假数据里已有总表 meter-main，把 meter-new 勾成总表保存 → 409 multi_total_confirm → 弹框
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·多路进线确认框', storage: EN, ready: '[data-testid=multi-total-list] li', strict: ['[data-testid=multi-total-confirm]'],
+    steps: [...EN_TAB, { click: '[data-card=meter-new] [data-testid=card-energy-edit], [data-code=meter-new] [data-testid=energy-edit]' },
+      { click: 'label:has([data-testid=ef-total])' }, { click: '[data-testid=energy-save]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·批量', storage: EN, ready: '[data-testid=ef-cat]', strict: ['[data-testid=energy-batch-dialog]'],
     steps: [...EN_TAB, { click: 'label:has([data-testid=pick-all-card]), label:has([data-testid=pick-all])' }, { click: '[data-testid=energy-batch]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·区域', storage: EN, ready: '[data-testid=area-name]', strict: ['[data-testid=area-dialog]'],

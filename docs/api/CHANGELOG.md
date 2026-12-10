@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · 多块总表（多路进线）显式确认
+
+依据产品决策（决策记录 2026-12-10「P1-15 用能分析两个口径」第 1 条）：一个项目可以有多块在用的总表，但再设一块要显式确认。
+
+- 新错误码 `409 multi_total_confirm`：本项目已有在用的总表时，把另一块表设成总表（`PATCH /api/admin/projects/{id}/energy-meters/{device_id}`、批量 `PATCH …/energy-meters`）或移回一块总表（`POST /api/admin/config-devices/{id}/restore`）没带确认 → 409，`detail` =「本项目已有总表 XX，多路进线请确认后再设」（XX = 现有在用总表位号，按位号排序，多块用顿号连；批量时前面加「电表 位号：」、后面加「；整批没有生效」），响应顶层另有 `total_meters`（现有总表位号列表，给确认框列出）。以前这三处是 `409 meter_conflict`、不能放行。
+- 三个请求体各加一个可选字段 `confirm_multi_total`（缺省 false）：单块写和移回放在请求体上；批量放在整批上（不放在 `items[]` 每项里，放了是 422）。带 true 时放行，审计 `energy_meter.update` / `device_config.restore` 照记改前改后，另记 `multi_total`（当时已有的总表位号）。没有现有在用总表、或这块表本来就是总表时不用带。同站的写照旧按站锁排队：两个都不带确认的并发请求只成一个，都带确认两个都成。
+- `meter_conflict` 不再用于总表，只剩「被测设备已有另一块在用电表」（计量对象冲突）；错误码表的说明同步改。
+- 全站总功率（实时 `/api/series` 的 `site:p_total`、历史曲线「全站总功率」、告警详情曲线）口径：多块在用总表时全部相加（以前只取位号最小的一块），同用能分析电量口径「总表之和，多块相加」；历史曲线这时名字写「全站（N 块总表之和）」，测点选择器 `/api/history/points` 多出「全站总功率」站级点（`note` =「N 块总表之和」）。只有一块总表、没有总表的站不变。实时监控总功率本来就是在用总表之和，不变。
+
 ## 2026-12-10 · P1-16：用能分析前端；/api/stations 加字段 energy_config
 
 - `GET /api/stations`（没有响应模型，`openapi.json` 只是描述多一行）：只加字段，顶层 `energy_config: bool` = 用能分析 / 用电配置开关 `ENERGY_CONFIG`（同 `/api/admin/me` 的 `features.energy_config`），和 `product_enforced` 并列。看板按它显隐「用能分析」（缺这个字段按关）。

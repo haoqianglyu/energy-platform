@@ -58,7 +58,7 @@ class RestorePureTest(unittest.TestCase):
         self.assertEqual(rs["tags"], rm["tags"])
         self.assertIn("config_pending", spec["components"]["schemas"]["DeviceRestoreOut"]["properties"])
         body = spec["components"]["schemas"]["RestoreBody"]
-        self.assertEqual((sorted(body["properties"]), body.get("additionalProperties")), (["asset_id", "bus", "conn", "reason"], False))
+        self.assertEqual((sorted(body["properties"]), body.get("additionalProperties")), (["asset_id", "bus", "confirm_multi_total", "conn", "reason"], False))
 
     def test_deadlock_becomes_retryable_409(self):
         """数据库判了死锁（配入和移回 / 原位更换拿台账、网关两把锁的先后相反）：被回滚的那个请求报 409 conflict「请重试」，不是 500。
@@ -1038,8 +1038,9 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual((r.status_code, r.json()["asset_id"], self.audits(d2["id"])[-1][2]["asset_source"]), (200, orig2, "original"), r.text)
 
     def test_meter_guards(self):
-        """被测设备已有另一块在用电表 → 409；本站已有在用的总进线表时移回旧总表 → 409；把挡路的那块移出后可以移回。
-        （守卫只看挡路的电表在不在用，不看被测设备自己的状态。）测试里直接写列造数据（这两列现在没有接口能写）。钉的是 _meter_conflict 的两条查询。"""
+        """被测设备已有另一块在用电表 → 409；本站已有在用的总进线表时移回旧总表不带确认 → 409 multi_total_confirm（列出现有总表），
+        带 confirm_multi_total 放行（多路进线，审计记下当时已有的总表）；把挡路的那块移出后不用确认。
+        （守卫只看挡路的电表在不在用，不看被测设备自己的状态。）测试里直接写列造数据。钉的是 _meter_conflict 的两条查询。"""
         sid = self.new_station(self.agent_a)
         mach = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind) VALUES (%s, %s, 'zz-c1', '测试空压机', 'compressor') "
                       "RETURNING id", self.tenant, sid)[0]
@@ -1056,9 +1057,16 @@ class RestoreDbTest(unittest.TestCase):
         self.set_total(main_old["id"])
         self.assertEqual(self.remove(main_old).status_code, 200)
         self.set_total(main_new["id"])
-        self.rejected(lambda: self.restore(main_old), 409, "meter_conflict", main_new["code"])
+        r = self.rejected(lambda: self.restore(main_old), 409, "multi_total_confirm")
+        self.assertEqual((r.json()["detail"], r.json()["total_meters"]),
+                         (f"本项目已有总表 {main_new['code']}，多路进线请确认后再设", [main_new["code"]]))
+        self.rejected(lambda: self.restore(main_old, confirm_multi_total=False), 409, "multi_total_confirm")
+        self.assertEqual(self.restore(main_old, confirm_multi_total=True).status_code, 200)
+        self.assertEqual(self.audits(main_old["id"])[-1][2]["multi_total"], [main_new["code"]])
+        self.assertEqual(self.remove(main_old).status_code, 200)
         self.assertEqual(self.remove(main_new).status_code, 200)
-        self.assertEqual(self.restore(main_old).status_code, 200)
+        self.assertEqual(self.restore(main_old).status_code, 200)                                         # 没有在用总表：不用确认
+        self.assertNotIn("multi_total", self.audits(main_old["id"])[-1][2])
 
     # ================= 告警 =================
     def test_alarms_not_reopened_and_next_round_reevaluates(self):
@@ -1214,23 +1222,26 @@ class RestoreDbTest(unittest.TestCase):
                          ("active", ("allocated", None, None), "platform_new", self.agent_b))
 
     def test_two_main_meters_restored_concurrently(self):
-        """两块已移出的总表同时移回：只成一块，另一块 409（看到了先成的那块）。两个请求锁的是不同的设备行，靠站锁排队；
-        没有站锁的话各自查的时候都看不到对方，会一起通过。钉的是移回里的 lock_alarm_eval。"""
-        sid = self.new_station(self.agent_a)
-        m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
-        for m in (m1, m2):
-            self.assertEqual(self.remove(m).status_code, 200)
-        for m in (m1, m2):
-            self.set_total(m["id"])
-        a, b = self.race(sid, lambda: self.restore(m1), lambda: self.restore(m2))
-        self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (409, "meter_conflict")])
-        self.assertEqual(self.q("SELECT count(*) FROM device d JOIN energy_meter em ON em.device_id = d.id "
-                                "WHERE d.station_id = %s AND d.status = 'active' AND em.is_total", sid)[0], 1)
+        """两块已移出的总表同时移回：都不带确认 → 只成一块，另一块 409 multi_total_confirm（看到了先成的那块）；都带确认 → 两块都成。
+        两个请求锁的是不同的设备行，靠站锁排队；没有站锁的话各自查的时候都看不到对方，会一起通过。钉的是移回里的 lock_alarm_eval。"""
+        for confirm, want, n in ((False, [(200, None), (409, "multi_total_confirm")], 1), (True, [(200, None), (200, None)], 2)):
+            with self.subTest(confirm=confirm):
+                sid = self.new_station(self.agent_a)
+                m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
+                for m in (m1, m2):
+                    self.assertEqual(self.remove(m).status_code, 200)
+                for m in (m1, m2):
+                    self.set_total(m["id"])
+                a, b = self.race(sid, lambda: self.restore(m1, confirm_multi_total=confirm),
+                                 lambda: self.restore(m2, confirm_multi_total=confirm))
+                self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), want)
+                self.assertEqual(self.q("SELECT count(*) FROM device d JOIN energy_meter em ON em.device_id = d.id "
+                                        "WHERE d.station_id = %s AND d.status = 'active' AND em.is_total", sid)[0], n)
 
     def test_restore_total_conflict_reads_energy_meter_only(self):
         """移回时的总表冲突只认 energy_meter.is_total（P1-13a），造数时每块表只写一种来源。
         只有 rated.role = main、没有 is_total 行的表：不算总表，同站另有在用的总表也能移回（200）；
-        有 is_total 行、没有 rated.role 的表：是总表，同站已有在用的总表 → 409。钉的是移回接口里读 IS_TOTAL 的那句查询。"""
+        有 is_total 行、没有 rated.role 的表：是总表，同站已有在用的总表 → 409（不带确认）。钉的是移回接口里读 IS_TOTAL 的那句查询。"""
         sid = self.new_station(self.agent_a)
         live, old_rated, old_total = self.assign(sid=sid), self.assign(sid=sid), self.assign(sid=sid)
         self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (live["id"], sid))
@@ -1238,7 +1249,7 @@ class RestoreDbTest(unittest.TestCase):
             self.assertEqual(self.remove(m).status_code, 200)
         self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (old_rated["id"],))
         self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (old_total["id"], sid))
-        self.rejected(lambda: self.restore(old_total), 409, "meter_conflict", live["code"])
+        self.rejected(lambda: self.restore(old_total), 409, "multi_total_confirm", live["code"])
         self.assertEqual(self.restore(old_rated).status_code, 200)
 
 

@@ -46,8 +46,19 @@ function meterOut(m) {
   return { ...m, category_name: c?.name ?? null, category_status: c?.status ?? null, subitem_name: s?.name ?? null }
 }
 
-/** 改一块表（在副本上改，调用方决定是否落下）；不通过返回错误响应 */
-function applyMeter(sid, p, did, b) {
+const otherTotals = (p, did) => p.meters.filter((x) => x.is_total && x.status === 'active' && x.device_id !== did).map((x) => x.code).sort()
+export const multiTotal409 = (codes) => ({ status: 409, json: { detail: `本项目已有总表 ${codes.join('、')}，多路进线请确认后再设`, code: 'multi_total_confirm', total_meters: codes } })
+/** 移回设备前（mockDevcfg 调）：这台是不是总表、本项目别的在用总表；项目在用电分类里还没建过时 null。status = 设备配置里的现状（用电分类这边的可能还没同步） */
+export function energyTotalsOf(sid, did, statusOf = () => null) {
+  const p = projects.get(sid)
+  if (!p) return null
+  const live = (x) => (statusOf(x.device_id) ?? x.status) === 'active'
+  return { self: !!p.meters.find((x) => x.device_id === did)?.is_total,
+    others: p.meters.filter((x) => x.is_total && x.device_id !== did && live(x)).map((x) => x.code).sort() }
+}
+
+/** 改一块表（在副本上改，调用方决定是否落下）；不通过返回错误响应。confirm = 请求带了 confirm_multi_total */
+function applyMeter(sid, p, did, b, confirm = false) {
   if (b.parent_meter_id != null) return err(400, '不支持设置上级电表（parent_meter_id）', 'bad_request')
   const m = p.meters.find((x) => x.device_id === did)
   if (!m) return err(404, `本项目没有设备 #${did}`, 'not_found')
@@ -74,9 +85,9 @@ function applyMeter(sid, p, did, b) {
     const o = p.meters.find((x) => x.measures_device_id === mid && x.status === 'active' && x.device_id !== did)
     if (o && m.status === 'active') return err(409, `设备 #${mid} 已有在用的电表 ${o.code}（同一台设备两块在用电表会重复计电量）`, 'meter_conflict')
   }
-  if (n.is_total && !m.is_total) {
-    const o = p.meters.find((x) => x.is_total && x.status === 'active' && x.device_id !== did)
-    if (o) return err(409, `本项目已有在用的总表 ${o.code}；多路进线（多块总表相加）由后续的用能分析支持。要换总表，先把 ${o.code} 取消总表`, 'meter_conflict')
+  if (n.is_total && !m.is_total && m.status === 'active' && !confirm) {   // 多路进线要确认（同后端 multi_total_guard）
+    const codes = otherTotals(p, did)
+    if (codes.length) return multiTotal409(codes)
   }
   // 同后端：配置行在「给了总表 / 大类 / 细分 / max_kw」时才建（configured = true）；只改区域、计量对象不算配置
   const em = ['is_total', 'category_code', 'subitem_id', 'max_kw'].some((k) => k in b)
@@ -131,7 +142,7 @@ export function energyApi(method, p, me, ctx, body = {}) {
     const items = id === null ? body.items || [] : [{ ...body, device_id: id }]
     const saved = clone(pr.meters)
     for (const it of items) {
-      const e = applyMeter(sid, pr, it.device_id, it)
+      const e = applyMeter(sid, pr, it.device_id, it, body.confirm_multi_total === true)
       if (e) {
         pr.meters = saved   // 整批不生效
         if (id === null) e.json.detail = `电表 ${saved.find((x) => x.device_id === it.device_id)?.code ?? '#' + it.device_id}：${e.json.detail}；整批没有生效`
