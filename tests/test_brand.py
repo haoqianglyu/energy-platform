@@ -85,6 +85,16 @@ class PngTest(unittest.TestCase):
         last_bad = (b"\x00" + b"\x00" * 32) * 7 + b"\x05" + b"\x00" * 32
         with self.assertRaisesRegex(B.BrandInvalid, "滤波"):
             B.png_info(sig + ihdr + chunk(b"IDAT", zlib.compress(last_bad)) + iend)
+        # 隔行扫描（Codex 第 3 轮必须修）：8×8 RGBA8 的 Adam7 七遍，逐遍把这一遍第一行的滤波字节设成 5，七种都要拒
+        passes = [((0, 0), (8, 8)), ((4, 0), (8, 8)), ((0, 4), (4, 8)), ((2, 0), (4, 4)), ((0, 2), (2, 4)), ((1, 0), (2, 2)), ((0, 1), (1, 2))]
+        rows = [(len(range(y0, 8, dy)), 1 + len(range(x0, 8, dx)) * 4) for (x0, y0), (dx, dy) in passes]   # 独立数出每遍的行数和行宽
+        ihdr7 = chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 6, 0, 0, 1))
+        B.png_info(sig + ihdr7 + chunk(b"IDAT", zlib.compress(b"".join(b"\x00" * (h * n) for h, n in rows))) + iend)   # 全 0 合法
+        for bad in range(7):
+            with self.subTest(adam7_pass=bad + 1), self.assertRaisesRegex(B.BrandInvalid, "滤波"):
+                raw = b"".join((b"\x05" + b"\x00" * (n - 1) + b"\x00" * (n * (h - 1))) if i == bad else b"\x00" * (h * n)
+                               for i, (h, n) in enumerate(rows))
+                B.png_info(sig + ihdr7 + chunk(b"IDAT", zlib.compress(raw)) + iend)
         good = make_png(8, 8, color=3, depth=8)
         no_plte = good.replace(chunk(b"PLTE", b"\x00\x00\x00" * 2), b"")
         with self.assertRaisesRegex(B.BrandInvalid, "调色板"):
