@@ -1,0 +1,869 @@
+{
+ "_note": "96cf2e0 上算出的基线，见 twin_off_baseline_gen.py",
+ "layout": {
+  "data_source": "field",
+  "devices": [
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "c1",
+     "meter-c1"
+    ],
+    "device": "c1",
+    "drive": "fixed",
+    "drive_name": "定频",
+    "fad_m3min": 6.0,
+    "has_points": true,
+    "id": "c1",
+    "meter_tag": "EM-01",
+    "model": "SIM",
+    "name": "1# 空压机",
+    "points": {
+     "energy": {
+      "point": "meter-c1:energy_imp_kwh",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "meter-c1:p_total",
+      "status": "active"
+     }
+    },
+    "pos": [
+     0,
+     -1.5
+    ],
+    "rated_kw": 37,
+    "size": [
+     1.6,
+     1.0,
+     1.6
+    ],
+    "tag": "C-01",
+    "type": "compressor"
+   },
+   {
+    "alarm_rules": [
+     "band_wide"
+    ],
+    "alarm_subjects": [
+     "ai8-01",
+     "v1"
+    ],
+    "band": {
+     "high_mpa": 0.75,
+     "load_mpa": 0.63,
+     "low_mpa": 0.55,
+     "low_note": "下限 = 末端最低需求压力（演示设定 0.55）",
+     "scale": [
+      0.45,
+      0.85
+     ],
+     "source": "manual",
+     "unload_mpa": 0.7
+    },
+    "has_points": true,
+    "id": "v1",
+    "name": "储气罐",
+    "points": {
+     "p": {
+      "point": "ai8-01:p_tank",
+      "status": "active"
+     }
+    },
+    "pos": [
+     3.4,
+     0
+    ],
+    "role": "wet",
+    "size": [
+     1.2,
+     1.2,
+     2.6
+    ],
+    "tag": "V-01",
+    "type": "tank",
+    "volume_m3": 3
+   },
+   {
+    "alarm_rules": [
+     "band_wide"
+    ],
+    "alarm_subjects": [
+     "ai8-01",
+     "pt-1"
+    ],
+    "device": "pt-1",
+    "has_points": true,
+    "id": "pt1",
+    "model": null,
+    "name": "储气罐压力变送器",
+    "points": {
+     "p": {
+      "point": "ai8-01:p_tank",
+      "status": "active"
+     }
+    },
+    "pos": [
+     3.4,
+     1.4
+    ],
+    "size": [
+     0.2,
+     0.2,
+     0.5
+    ],
+    "tag": "PT-01",
+    "type": "sensor",
+    "values_meta": {
+     "p": {
+      "dp": 3,
+      "label": "罐压",
+      "unit": "MPa"
+     }
+    }
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "r1"
+    ],
+    "has_points": false,
+    "id": "r1",
+    "name": "调压过滤器",
+    "points": {},
+    "pos": [
+     5.6,
+     0
+    ],
+    "size": [
+     0.4,
+     0.4,
+     1.0
+    ],
+    "tag": "FR-01",
+    "type": "regulator"
+   },
+   {
+    "alarm_rules": [
+     "pressure_low"
+    ],
+    "alarm_subjects": [
+     "ai8-01",
+     "hdr"
+    ],
+    "has_points": true,
+    "id": "hdr",
+    "name": "出口总管",
+    "points": {
+     "p": {
+      "point": "ai8-01:p_outlet",
+      "status": "active"
+     }
+    },
+    "pos": [
+     7.8,
+     0
+    ],
+    "size": [
+     1.6,
+     0.3,
+     1.2
+    ],
+    "tag": "PT-02",
+    "type": "header"
+   },
+   {
+    "alarm_rules": [
+     "pressure_low"
+    ],
+    "alarm_subjects": [
+     "ai8-01",
+     "pt-2"
+    ],
+    "device": "pt-2",
+    "has_points": true,
+    "id": "pt2",
+    "model": null,
+    "name": "出口总管压力变送器",
+    "points": {
+     "p": {
+      "point": "ai8-01:p_outlet",
+      "status": "active"
+     }
+    },
+    "pos": [
+     7.8,
+     1.2
+    ],
+    "size": [
+     0.2,
+     0.2,
+     0.5
+    ],
+    "tag": "PT-02",
+    "type": "sensor",
+    "values_meta": {
+     "p": {
+      "dp": 3,
+      "label": "出口压力",
+      "unit": "MPa"
+     }
+    }
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "ws"
+    ],
+    "has_points": false,
+    "id": "ws",
+    "name": "用气车间",
+    "points": {},
+    "pos": [
+     10.4,
+     0
+    ],
+    "size": [
+     0.4,
+     3.0,
+     2.2
+    ],
+    "type": "workshop"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "pump-1"
+    ],
+    "device": "pump-1",
+    "has_points": true,
+    "id": "pump1",
+    "model": null,
+    "name": "1# 冷却水泵（变频）",
+    "points": {
+     "freq_hz": {
+      "point": "pump-1:freq_hz",
+      "status": "active"
+     },
+     "p_kw": {
+      "point": "pump-1:p_total",
+      "status": "active"
+     },
+     "p_out": {
+      "point": "pump-1:p_discharge",
+      "status": "pending"
+     },
+     "run": {
+      "point": "pump-1:run",
+      "status": "active"
+     }
+    },
+    "pos": [
+     0,
+     2.6
+    ],
+    "size": [
+     1.0,
+     0.6,
+     0.8
+    ],
+    "tag": "CWP-01",
+    "type": "pump",
+    "values_meta": {
+     "freq_hz": {
+      "dp": 1,
+      "label": "频率",
+      "unit": "Hz"
+     },
+     "p_kw": {
+      "dp": 2,
+      "label": "功率",
+      "unit": "kW"
+     },
+     "p_out": {
+      "dp": 3,
+      "label": "出口压力",
+      "unit": "MPa"
+     }
+    }
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "meter-c1"
+    ],
+    "device": "meter-c1",
+    "has_points": true,
+    "id": "pb",
+    "model": null,
+    "name": "配电柜（1# 空压机电表）",
+    "points": {
+     "energy": {
+      "point": "meter-c1:energy_imp_kwh",
+      "status": "active"
+     },
+     "p_total": {
+      "point": "meter-c1:p_total",
+      "status": "active"
+     }
+    },
+    "pos": [
+     0,
+     -4.2
+    ],
+    "size": [
+     0.8,
+     0.4,
+     1.8
+    ],
+    "tag": "EM-01",
+    "type": "panel",
+    "values_meta": {
+     "energy": {
+      "dp": 0,
+      "label": "正向电能",
+      "unit": "kWh"
+     },
+     "p_total": {
+      "dp": 1,
+      "label": "有功功率",
+      "unit": "kW"
+     }
+    }
+   },
+   {
+    "alarm_rules": [
+     "band_wide",
+     "pressure_low"
+    ],
+    "alarm_subjects": [
+     "ai8-01"
+    ],
+    "device": "ai8-01",
+    "has_points": true,
+    "id": "ai8",
+    "model": null,
+    "name": "压力采集模块（8CH）",
+    "points": {
+     "p_outlet": {
+      "point": "ai8-01:p_outlet",
+      "status": "active"
+     },
+     "p_tank": {
+      "point": "ai8-01:p_tank",
+      "status": "active"
+     }
+    },
+    "pos": [
+     5.6,
+     -3.2
+    ],
+    "size": [
+     0.4,
+     0.2,
+     0.4
+    ],
+    "tag": "AI-01",
+    "type": "module",
+    "values_meta": {
+     "p_outlet": {
+      "dp": 2,
+      "label": "CH2 出口",
+      "ma": [
+       0,
+       1.6
+      ],
+      "unit": "mA"
+     },
+     "p_tank": {
+      "dp": 2,
+      "label": "CH1 罐压",
+      "ma": [
+       0,
+       1.6
+      ],
+      "unit": "mA"
+     }
+    }
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "gw"
+    ],
+    "has_points": false,
+    "id": "gw",
+    "name": "边缘网关",
+    "points": {},
+    "pos": [
+     5.6,
+     -4.4
+    ],
+    "size": [
+     0.4,
+     0.3,
+     0.2
+    ],
+    "tag": "GW-01",
+    "type": "gateway"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "s-x"
+    ],
+    "has_points": false,
+    "id": "s-x",
+    "name": "未接温度",
+    "points": {},
+    "type": "sensor"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "pb-x"
+    ],
+    "has_points": false,
+    "id": "pb-x",
+    "name": "未接配电箱",
+    "points": {},
+    "tag": "AP-9",
+    "type": "panel"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "ai-x"
+    ],
+    "has_points": false,
+    "id": "ai-x",
+    "name": "未接模块",
+    "points": {},
+    "type": "module"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "lg-x"
+    ],
+    "has_points": false,
+    "id": "lg-x",
+    "name": "未接 LoRa 网关",
+    "points": {},
+    "type": "lora_gw"
+   },
+   {
+    "alarm_rules": [],
+    "alarm_subjects": [
+     "old-1"
+    ],
+    "device": "old-1",
+    "has_points": true,
+    "id": "old",
+    "name": "已移出的传感器",
+    "points": {
+     "t": {
+      "point": "old-1:temp_c",
+      "status": "missing"
+     }
+    },
+    "type": "sensor"
+   }
+  ],
+  "floor": {
+   "center": [
+    5.0,
+    0.5
+   ],
+   "size": [
+    16,
+    12
+   ]
+  },
+  "layout_warning": null,
+  "legend": {
+   "estimated": "估算：由实测推算（无流量计）",
+   "illustrative": "示意：由状态推断的动画 / 通断，不是测量",
+   "measured": "实测：有测点的读数"
+  },
+  "links": [
+   [
+    "c1",
+    "v1"
+   ],
+   [
+    "v1",
+    "r1"
+   ],
+   [
+    "r1",
+    "hdr"
+   ],
+   [
+    "hdr",
+    "ws"
+   ]
+  ],
+  "note": "演示站手写布局（twin v1）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。设备编码 / 测点键与现场建出来的完全一致（demo-1205/tools/demo_data.py）。",
+  "signals": [
+   [
+    "gw",
+    "ai8"
+   ],
+   [
+    "gw",
+    "pb"
+   ],
+   [
+    "gw",
+    "pump1"
+   ],
+   [
+    "ai8",
+    "pt1"
+   ],
+   [
+    "ai8",
+    "pt2"
+   ]
+  ],
+  "simulated": false,
+  "station": "st-demo-b",
+  "station_code": "st-demo-b",
+  "station_id": 7,
+  "station_name": "演示工厂 B",
+  "tenant": "t-demo",
+  "title": "演示空压站 · 工艺流程",
+  "version": 1
+ },
+ "live": {
+  "devices": {
+   "ai-x": {
+    "alarm": null,
+    "label": "离线",
+    "state": "OFFLINE",
+    "values": []
+   },
+   "ai8": {
+    "alarm": null,
+    "label": "实测",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": 1.0,
+      "basis": "由 0–1.6 MPa 读数反算（4–20 mA 线性）",
+      "key": "p_tank",
+      "kind": "measured",
+      "label": "CH1 罐压",
+      "point": "ai8-01:p_tank",
+      "quality": "GOOD",
+      "unit": "mA",
+      "value": 10.2
+     },
+     {
+      "age_s": 2.0,
+      "basis": "由 0–1.6 MPa 读数反算（4–20 mA 线性）",
+      "key": "p_outlet",
+      "kind": "measured",
+      "label": "CH2 出口",
+      "point": "ai8-01:p_outlet",
+      "quality": "GOOD",
+      "unit": "mA",
+      "value": 9.8
+     }
+    ]
+   },
+   "c1": {
+    "alarm": null,
+    "basis": "功率 ≥ 60% 额定为加载",
+    "delivering": true,
+    "label": "运行加载",
+    "load_pct": null,
+    "running": true,
+    "state": "LOAD",
+    "values": [
+     {
+      "age_s": 1.0,
+      "key": "p_kw",
+      "kind": "measured",
+      "label": "有功功率",
+      "point": "meter-c1:p_total",
+      "quality": "GOOD",
+      "unit": "kW",
+      "value": 30.0
+     },
+     {
+      "age_s": null,
+      "basis": "按标定 FAD，未做排气压力 / 磨损修正",
+      "key": "flow_est",
+      "kind": "estimated",
+      "label": "产气量",
+      "point": null,
+      "quality": null,
+      "range": [
+       5.4,
+       6.0
+      ],
+      "unit": "m³/min",
+      "value": 6.0
+     },
+     {
+      "age_s": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量",
+      "key": "airflow",
+      "kind": "illustrative",
+      "label": "支路气流",
+      "point": null,
+      "quality": null,
+      "unit": null,
+      "value": "通"
+     }
+    ]
+   },
+   "gw": {
+    "alarm": null,
+    "label": "在线",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": null,
+      "key": "age",
+      "kind": "measured",
+      "label": "最近上报",
+      "point": null,
+      "quality": "GOOD",
+      "unit": "s 前",
+      "value": 2.0
+     }
+    ]
+   },
+   "hdr": {
+    "alarm": null,
+    "label": "实测",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": 2.0,
+      "key": "p",
+      "kind": "measured",
+      "label": "压力",
+      "point": "ai8-01:p_outlet",
+      "quality": "GOOD",
+      "unit": "MPa(G)",
+      "value": 0.58
+     },
+     {
+      "age_s": null,
+      "basis": "无流量计：加载机组标定 FAD 之和",
+      "key": "flow_est",
+      "kind": "estimated",
+      "label": "供气量（各机估算之和）",
+      "point": null,
+      "quality": null,
+      "range": [
+       5.4,
+       6.0
+      ],
+      "unit": "m³/min",
+      "value": 6.0
+     }
+    ]
+   },
+   "lg-x": {
+    "alarm": null,
+    "basis": "节点在线 = 3 × 上报周期内有上行（EM300-TH 60 s、UC100 30 s）",
+    "label": "0/0 节点在线",
+    "state": "OFFLINE",
+    "values": []
+   },
+   "old": {
+    "alarm": null,
+    "label": "离线",
+    "state": "OFFLINE",
+    "values": []
+   },
+   "pb": {
+    "alarm": null,
+    "label": "实测",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": 1.0,
+      "key": "p_total",
+      "kind": "measured",
+      "label": "有功功率",
+      "point": "meter-c1:p_total",
+      "quality": "GOOD",
+      "unit": "kW",
+      "value": 30.0
+     },
+     {
+      "age_s": null,
+      "key": "energy",
+      "kind": "measured",
+      "label": "正向电能",
+      "point": "meter-c1:energy_imp_kwh",
+      "quality": "STALE",
+      "unit": "kWh",
+      "value": null
+     }
+    ]
+   },
+   "pb-x": {
+    "alarm": null,
+    "label": "离线",
+    "state": "OFFLINE",
+    "values": []
+   },
+   "pt1": {
+    "alarm": null,
+    "label": "实测",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": 1.0,
+      "key": "p",
+      "kind": "measured",
+      "label": "罐压",
+      "point": "ai8-01:p_tank",
+      "quality": "GOOD",
+      "unit": "MPa",
+      "value": 0.62
+     }
+    ]
+   },
+   "pt2": {
+    "alarm": null,
+    "label": "实测",
+    "state": "MEASURED",
+    "values": [
+     {
+      "age_s": 2.0,
+      "key": "p",
+      "kind": "measured",
+      "label": "出口压力",
+      "point": "ai8-01:p_outlet",
+      "quality": "GOOD",
+      "unit": "MPa",
+      "value": 0.58
+     }
+    ]
+   },
+   "pump1": {
+    "alarm": null,
+    "basis": "设备运行信号（控制器 / 变频器读数）",
+    "delivering": true,
+    "label": "运行",
+    "running": true,
+    "state": "RUN",
+    "values": [
+     {
+      "age_s": 1.0,
+      "key": "freq_hz",
+      "kind": "measured",
+      "label": "频率",
+      "point": "pump-1:freq_hz",
+      "quality": "GOOD",
+      "unit": "Hz",
+      "value": 42.5
+     },
+     {
+      "age_s": null,
+      "key": "p_kw",
+      "kind": "measured",
+      "label": "功率",
+      "point": "pump-1:p_total",
+      "quality": "STALE",
+      "unit": "kW",
+      "value": null
+     },
+     {
+      "age_s": null,
+      "key": "p_out",
+      "kind": "measured",
+      "label": "出口压力",
+      "point": "pump-1:p_discharge",
+      "quality": "PENDING",
+      "unit": "MPa",
+      "value": null
+     }
+    ]
+   },
+   "r1": {
+    "alarm": null,
+    "label": "无测点",
+    "state": "NO_POINT",
+    "values": []
+   },
+   "s-x": {
+    "alarm": null,
+    "label": "离线",
+    "state": "OFFLINE",
+    "values": []
+   },
+   "v1": {
+    "alarm": null,
+    "label": "压力正常",
+    "state": "NORMAL",
+    "values": [
+     {
+      "age_s": 1.0,
+      "key": "p",
+      "kind": "measured",
+      "label": "压力",
+      "point": "ai8-01:p_tank",
+      "quality": "GOOD",
+      "unit": "MPa(G)",
+      "value": 0.62
+     }
+    ]
+   },
+   "ws": {
+    "alarm": null,
+    "label": "",
+    "state": "NONE",
+    "values": []
+   }
+  },
+  "gateway": {
+   "age_s": 1.5,
+   "online": true
+  },
+  "summary": {
+   "alarms_active": 0,
+   "alarms_active_unacked": 0,
+   "alarms_unacked": 0,
+   "compressors": 1,
+   "delivering": 2,
+   "running": 1,
+   "start_stop": null,
+   "supply_est": {
+    "age_s": null,
+    "key": "supply_est",
+    "kind": "estimated",
+    "label": "供气量",
+    "point": null,
+    "quality": null,
+    "unit": "m³/min",
+    "value": 6.0
+   },
+   "total_kw": {
+    "age_s": null,
+    "covered": [
+     1,
+     1
+    ],
+    "key": "total_kw",
+    "kind": "measured",
+    "label": "总功率",
+    "point": null,
+    "quality": null,
+    "unit": "kW",
+    "value": 30.0
+   },
+   "treatment_drop": null,
+   "waste": null,
+   "worst_severity": null
+  }
+ }
+}

@@ -426,13 +426,22 @@ export function createKit({ dark = true, flowColor = '#1a9e93', palette = null, 
   }
 }
 
+/** 套件里的设备模型（kit 上另有 zone / floor / valve 等不是设备的造型函数，类型同名（如冷站末端 zone）不能拿来画设备） */
+export const MODEL_TYPES = new Set(['compressor', 'tank', 'pump', 'dryer', 'filter', 'controller', 'header', 'workshop', 'sensor'])
+/** 合并 PR-2 前就在 twin.TYPES 里、3D 一直画成传感器小杆的类型：保持小杆（演示工厂 B 等手写站的 3D 不变） */
+export const POLE_TYPES = new Set(['regulator', 'vent', 'panel', 'module', 'gateway', 'lora_gw', 'plug', 'shelf', 'part'])
+/** 画成机柜的：自动底图的通用卡片（generic.card），以及以前 3D 不认识的类型（冷机、冷却塔、分集水器、末端、以后新加的类型），
+ *  不再退成传感器小杆（组态孪生图计划 §1.4 第 4 条） */
+export const isCabinet = (d) => d.template === 'generic.card' || (!MODEL_TYPES.has(d.type) && !POLE_TYPES.has(d.type))
+export const modelMaker = (kit, d) => (isCabinet(d) ? kit.controller : MODEL_TYPES.has(d.type) ? kit[d.type] : kit.sensor)
+
 /**
  * 按孪生 layout 搭整站（登录页也可直接用：buildPlant(layout, kit) 后把 root 加进自己的场景）。
  * 返回 { root, devices: Map(id → { d, p, size, model, box }), links: [{ key, segs }], bbox, home }
  */
 export function buildPlant(layout, kit, positions) {
   const root = new THREE.Group()
-  const sz = (d) => d.size || DEF_SIZE[d.type] || [1, 1, 1]
+  const sz = (d) => d.size || (isCabinet(d) ? DEF_SIZE.controller : DEF_SIZE[d.type] || [1, 1, 1])
   const pos = positions || defaultPositions(layout)
   const P = (d) => pos.get(d.id)
   const devices = new Map()
@@ -459,7 +468,7 @@ export function buildPlant(layout, kit, positions) {
     const p = P(d)
     if (!p) continue
     const s = sz(d)
-    const make = kit[d.type] || kit.sensor
+    const make = modelMaker(kit, d)
     const model = make(s)
     model.group.position.set(p.x, 0, p.z)
     model.group.traverse((o) => { if (o.isMesh) o.userData.id = d.id })
