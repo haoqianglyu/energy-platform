@@ -1,7 +1,7 @@
 // 二期第 8 段：项目设备配置的模拟（/api/admin/gateways/{id}/device-config|buses|configs、/api/admin/projects/{id}/config-devices、
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
-import { modelRows, profileRows } from './mockModels.js'
+import { modelRows, profileRows, modelInfo } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
@@ -94,11 +94,19 @@ const devOut = ({ station_id, created_at, hw, ...d }, lib = []) => {
   return out
 }
 
-/** GET /admin/assets/{id}：种子设备和一步登记的客户设备的台账不在 mockAssets 里，这里给一个最小的档案（移出确认框要看 ownership） */
-export function devcfgAsset(id, me, agents = []) {
+/** GET /admin/assets/{id}（和 …/events）：种子设备和按型号一步建的台账不在 mockAssets 里，这里给档案（移出确认框要看 ownership；
+ *  P1-10 硬件详情页要类别 / 品牌 / 型号），履历给一条「项目里登记」 */
+export function devcfgAsset(id, me, agents = [], events = false, { nameOf = (sid) => `项目 ${sid}`, stations = [], gwsOf = () => [] } = {}) {
   if (!sees(me) || assetRows(agents).some((a) => a.id === id)) return null     // 设备库里真有的那些归 mockAssets 答
-  const d = db.devs.find((x) => x.hw?.asset_id === id)
-  return d ? ok({ id, asset_code: d.hw.asset_code, sn: d.hw.sn, ownership: d.hw.ownership, status: d.asset_id === id ? 'installed' : d.hw.ownership === 'customer' ? 'scrapped' : 'allocated', events: [] }) : null
+  for (const sid of stations) seed(sid, gwsOf)                                    // 直接打开硬件详情时设备配置的种子可能还没生成
+  const d = db.devs.find((x) => x.hw?.asset_id === id); if (!d) return null
+  const m = modelInfo(d.model_id) || {}, st = d.asset_id === id ? 'installed' : prevStatus(d.hw)
+  const ev = [{ id: id * 10, at: d.created_at, actor: '平台管理员', action: 'register', from_status: null, to_status: 'installed', agent_id: null, station_id: d.station_id, detail: { via: 'model', ownership: d.hw.ownership } }]
+  if (events) return ok({ items: ev, next_cursor: null })
+  return ok({ id, asset_code: d.hw.asset_code, sn: d.hw.sn, sn_source: d.hw.sn === d.hw.asset_code ? 'platform' : 'vendor', ownership: d.hw.ownership, status: st, online: null, last_data_at: null,
+    model: { id: m.id, model_no: m.model_no, name: m.name }, category: { code: m.category_code, name: m.category_name }, brand: { id: m.brand_id, name: m.brand_name },
+    agent: null, project: st === 'installed' ? { id: d.station_id, name: nameOf(d.station_id) } : null, hw: {}, mfg_date: null, warranty_until: null, batch_id: null, note: '',
+    created_at: d.created_at, events: ev })
 }
 
 function checkCfg(g, busCode, conn, ov, params, profileId) {

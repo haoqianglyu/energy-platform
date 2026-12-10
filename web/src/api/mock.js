@@ -1,6 +1,6 @@
 import { PROVINCES } from '../admin/regions.js'
 import { modelsApi } from './mockModels.js'
-import { assetsApi } from './mockAssets.js'
+import { assetsApi, assetRows } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset } from './mockDevcfg.js'
 import { energyApi } from './mockEnergy.js'
@@ -253,7 +253,8 @@ export { hhmm }
 // 用 simulated 标记）。各站都返回同一份模拟数据。localStorage['newco.mock.many'] = '1' 时多给 8 个站，用来看 > 8 站的搜索 / 最近。
 export function mockStations() {
   const T = 'AI 节能示范项目'
-  const st = (id, code, name, status, online, simulated) => ({ type: 'station', id, code, name, status, online, simulated })
+  // products：项目开通的产品模块（P1-11，同后端：没有许可行也按两个都开）。按站码接到管理平台许可 mock 的当前行，加购后跟着变
+  const st = (id, code, name, status, online, simulated) => ({ type: 'station', id, code, name, status, online, simulated, products: stationProducts(code) })
   const ou = (id, name, sts) => ({ type: 'org_unit', id, name, kind: 'factory', simulated: sts.every((x) => x.simulated), children: sts })
   const groups = [
     ou(4, '无锡实验室', [st(2, 'st-lab-01', '实验台空压站', 'active', true, true)]),
@@ -276,12 +277,13 @@ export function mockStations() {
   const walk = (n, path) => {
     const here = n.type === 'tenant' ? [n.name] : [...path, n.name]
     for (const c of n.children || []) {
-      if (c.type === 'station') stations.push({ id: c.id, code: c.code, name: c.name, status: c.status, online: c.online, simulated: c.simulated, path: [...here, c.name], roles: ['platform_admin'] })
+      if (c.type === 'station') stations.push({ id: c.id, code: c.code, name: c.name, status: c.status, online: c.online, simulated: c.simulated, products: c.products, path: [...here, c.name], roles: ['platform_admin'] })
       else walk(c, here)
     }
   }
   walk(tree[0], [])
-  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations }
+  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: false,
+    product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' } }   // 同后端 newco/products.py PAGE_PRODUCT
 }
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
@@ -501,7 +503,8 @@ export function mockAdmin(method, path, body, me) {
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
-  { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)$/), r = m && devcfgAsset(+m[1], me, adminDb.agents); if (r) return r }   // 设备配置假数据自带的台账
+  { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
+    { nameOf: (sid) => projDb.stations.find((s) => s.id === sid)?.name, stations: projDb.stations.map((s) => s.id), gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid) }); if (r) return r }   // 设备配置假数据自带的台账
   { const r = assetsApi(method, p, q, body, me, adminDb.agents); if (r) return r }
   { const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), ags = new Set(ss.map((s) => s.agent?.id).filter(Boolean))
     const sees = (sid) => { const st = mStations.find((s) => s.id === sid); return !!st && (plat || ags.has(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) }
@@ -681,18 +684,24 @@ const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, 
 const todayL = () => ymdOf(new Date())
 const shiftL = (n, from) => { const d = from ? new Date(`${from}T00:00:00`) : new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + n); return ymdOf(d) }
 const daysTo = (s) => Math.round((new Date(`${s}T00:00:00`) - new Date(`${todayL()}T00:00:00`)) / 864e5)
-const LR = (id, sid, kind, starts, ends, note, by, at) => ({ id, station_id: sid, kind, starts_on: starts, ends_on: ends, note, created_by: by, created_at: at || `${starts}T09:00:00+08:00` })
+const LR = (id, sid, kind, starts, ends, note, by, at, products = ['energy', 'ops']) => ({ id, station_id: sid, kind, starts_on: starts, ends_on: ends, note, created_by: by, created_at: at || `${starts}T09:00:00+08:00`, products })
+const PRODUCTS = ['energy', 'ops']
+const normProducts = (v) => (Array.isArray(v) && v.length && v.every((x) => PRODUCTS.includes(x)) ? PRODUCTS.filter((x) => v.includes(x)) : null)
 const licDb = { next: 20, rows: [
   LR(1, 11, 'internal', '2026-06-01', null, '迁移时补的内部许可', null), LR(2, 12, 'internal', '2026-06-01', null, null, null),
   LR(3, 11, 'paid', shiftL(-360), shiftL(5), '实验台空压站转外部试点，首年', '刻度云平台运维'),
   LR(4, 21, 'paid', shiftL(-160), shiftL(205), '合同 KD-2026-021', '刻度云平台运维'),
-  LR(5, 22, 'paid', shiftL(-343), shiftL(22), null, '刻度云平台运维'),
+  LR(5, 22, 'paid', shiftL(-343), shiftL(22), null, '刻度云平台运维', undefined, ['ops']),   // 只买了设备运维（P1-11）
   LR(6, 31, 'internal', '2026-06-01', null, null, null),
   LR(7, 41, 'paid', shiftL(-371), shiftL(-6), '客户在走付款流程', '刻度云平台运维'),
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
   LR(9, 63, 'paid', shiftL(-6), shiftL(358), null, '刻度云平台运维'),   // 63 已签合同：签约时建的许可
 ] }
 export const _mockTestDb = { stations: projDb.stations, licenses: licDb.rows }   // 只给测试用（tests/p107-mock-license.vitest.js）：直接放站和许可行
+function stationProducts(code) {   // 看板站点的开通模块 = 管理平台许可 mock 里该站当前那一行（同后端 products.effective）
+  const s = projDb.stations.find((x) => x.code === code), l = s && curLic(s.id)
+  return PRODUCTS.filter((p) => (l?.products || PRODUCTS).includes(p))
+}
 const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
 function licState(l, stage) {
   if (!l) return stage === 'lead' ? 'not_activated' : 'suspended'   // 同后端 newco/license.py：只有跟进阶段没许可才是未开通（P1-07），其它没许可按停用
@@ -705,7 +714,8 @@ function licState(l, stage) {
 }
 function licInfo(sid, customer) {
   const l = curLic(sid), st = licState(l, projDb.stations.find((x) => x.id === sid)?.stage), d = l?.ends_on ? daysTo(l.ends_on) : null
-  const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false }
+  const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false,
+    products: l ? [...(l.products || PRODUCTS)] : null }   // 产品模块客户侧也给；没有许可行 = null（同后端 license.info）；行上没写 = 列缺省两个都开
   if (!customer) Object.assign(o, { kind: l?.kind || null, note: l?.note || null, license_id: l?.id || null })
   return o
 }
@@ -720,7 +730,7 @@ function licensesApi(method, p, body, me, seesSt) {
     const sorted = mSort(rows, MQ, { ends_on: (x) => x.ends_on || '9999' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
     return { status: 200, json: { ...mPage(sorted.map(({ id, ...x }) => x), { facet }), enforced: false, today: todayL() } }
   }
-  const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date)?$/)
+  const m = p.match(/^\/admin\/projects\/(\d+)\/license(\/renew|\/end-date|\/products)?$/)
   const s = m && projDb.stations.find((x) => x.id === +m[1])
   if (!s) return err(cap.scope === 'platform' ? 404 : 403, 'project not found')
   if (!seesSt(s)) return err(403, 'not your project')
@@ -731,12 +741,23 @@ function licensesApi(method, p, body, me, seesSt) {
     if (cap.access !== 'rw' || cap.scope !== 'platform') return err(403, 'platform admin only')
     if (s.stage === 'lead') return err(409, '项目还在跟进阶段，请先标记已签合同', 'state_changed')
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
-    const cur = curLic(s.id), starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
+    const cur = curLic(s.id), from = licState(cur, s.stage)
+    const prods = body.products == null ? null : normProducts(body.products)
+    if (body.products != null && !prods) return err(422, 'products: 只能是 energy、ops 中的一个或多个')
+    const curProds = cur?.products || PRODUCTS
+    if (m[2] === '/products') {   // 加购 / 减购：追加一行，类型和起止日期对齐当前许可（P1-11）
+      if (!prods) return err(422, 'products: 必填')
+      if (!cur) return err(400, '当前没有许可，请先续费')
+      if (prods.join() === curProds.join()) return err(400, 'products: 和当前开通的模块相同')
+      licDb.rows.push(LR(++licDb.next, s.id, cur.kind, cur.starts_on, cur.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString(), prods))
+      adminAudit('license.set_products', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: cur.starts_on, ends_on: cur.ends_on, products: prods, from_products: [...curProds] }, me)
+      return { status: 200, json: detail() }
+    }
+    const starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
     if (!starts) return err(400, '当前没有付费许可，请用续费')
     if (!body.ends_on || body.ends_on < starts) return err(400, 'ends_on: 到期日不能早于起始日')
-    const from = licState(cur, s.stage)
-    licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString()))
-    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage) }, me)
+    licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString(), prods || [...curProds]))   // 不带模块 = 沿用当前那一行
+    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage), products: prods || [...curProds], from_products: cur ? [...curProds] : null }, me)
     return { status: 200, json: detail() }
   }
   return err(404, 'Not Found')
@@ -840,7 +861,7 @@ function projectsApi(method, p, q, body, me) {
     }
     return err(404, 'Not Found')
   }
-  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt)
+  if (p === '/admin/devices' || p === '/admin/gateways') return ledgerApi(method, p, q, me, seesSt, body)
   if ((m = p.match(/^\/admin\/projects\/(\d+)\/retention$/)) && method === 'PATCH') {
     const s = projDb.stations.find((x) => x.id === +m[1])
     if (!platform || cap.access !== 'rw') return err(403, 'platform admin only')
@@ -975,16 +996,44 @@ function ledgerRows() {
         tenant_name: TEN[s.tenant][0], points, last_data_at: s.status === 'pending' ? null : lag == null ? null : iso(lag) })
     })
   }
+  for (const g of regGws) { const s = projDb.stations.find((x) => x.id === g.project.id); if (s) gws.push({ ...g, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0] }) }
   return { gws: gws.map(({ _lag, ...g }) => g), devs }
 }
-function ledgerApi(method, p, q, me, seesSt) {
+// 登记网关（P1-09 / P1-10）：不给 asset_id 时平台生成 kd-gw- + 6 位（Crockford base32 小写，不含 i l o u），给了用那台网关资产的资产编码小写；
+// display_code 大写。规则照 newco/api_admin_gateways.py，后端才是最终裁决
+const regGws = []
+const GW_ALPHA = '0123456789abcdefghjkmnpqrstvwxyz'
+function registerGw(body, me) {
+  if (me?.role !== 'platform_admin') return err(403, '只有平台管理员能登记网关')
+  const s = projDb.stations.find((x) => x.id === body?.station_id); if (!s) return err(404, '项目不存在')
+  if (!String(body?.name || '').trim()) return { status: 422, json: { detail: 'name: 必填', code: 'validation_failed' } }
+  let id
+  if (body.asset_id != null) {
+    const a = assetRows(adminDb.agents).find((x) => x.id === body.asset_id && x.category.code === 'edge_gateway' && ['in_stock', 'allocated'].includes(x.status))
+    if (!a) return err(404, '设备库里没有这台设备')
+    id = a.asset_code.toLowerCase(); a.status = 'installed'; a.project = { id: s.id, code: s.code, name: s.name }
+  } else do { id = 'kd-gw-' + Array.from({ length: 6 }, () => GW_ALPHA[Math.floor(Math.random() * 32)]).join('') } while (regGws.some((g) => g.id === id))
+  if (regGws.some((g) => g.id === id) || ledgerRows().gws.some((g) => g.id === id)) return { status: 409, json: { detail: `网关编号 ${id} 已被占用`, code: 'already_exists' } }
+  const g = { id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: body.name.trim(), project: { id: s.id }, status: 'pending', last_seen_at: null, devices: 0,
+    config_source: body.config_source || 'yaml', lifecycle: 'registered', lifecycle_name: '已登记未开通' }
+  regGws.push(g)
+  return { status: 201, json: { ...g, project: { id: s.id, code: s.code, name: s.name } } }
+}
+function ledgerApi(method, p, q, me, seesSt, body) {
   const cap = me?.caps?.[p.endsWith('devices') ? 'devices' : 'gateways']
   if (!cap || cap.access === 'none') return err(403, 'forbidden')
+  if (method === 'POST' && p === '/admin/gateways') return registerGw(body, me)
   if (method !== 'GET') return err(405, 'Method Not Allowed')
   const ok = new Set(projDb.stations.filter(seesSt).map((s) => s.id))
   const { gws, devs } = ledgerRows()
   if (p.endsWith('devices')) {
-    const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id))
+    // 台账（P1-10）：设备库假数据里已安装在同一项目的硬件按顺序挂上；只给平台 / 代理商侧（同后端 devices_list 的 hw），搜索也认资产编码 / 铭牌序列号
+    // 按行判（同后端 _privileged）：平台，或这台设备的站和台账都归自己管辖的代理商
+    const mine = new Set((me?.scopes || []).map((x) => x.agent?.id).filter(Boolean)), stAgent = (sid) => projDb.stations.find((x) => x.id === sid)?.agent_id
+    const hw = (d, a) => cap.scope === 'platform' || (cap.scope === 'agent' && mine.has(stAgent(d.project.id)) && mine.has(a.agent?.id)), lib = assetRows(adminDb.agents).filter((a) => a.status === 'installed' && a.project), used = new Map()
+    for (const d of devs) { const i = used.get(d.project.id) || 0, a = lib.filter((x) => x.project.id === d.project.id)[i]; used.set(d.project.id, i + 1); d.asset = a ? { id: a.id, asset_code: a.asset_code, sn: a.sn, ok: hw(d, a) } : null }
+    const base = devs.filter((d) => ok.has(d.project.id) && mQ(d.name, d.code, d.model, d.gateway?.name, d.gateway?.id, d.asset?.asset_code, d.asset?.sn))
+      .map(({ asset, ...d }) => ({ ...d, asset: asset?.ok ? { id: asset.id, asset_code: asset.asset_code } : null }))
     const { rows, facet } = mFilter(base, q, { station_id: (d) => d.project.id, kind: (d) => d.kind, gateway_id: (d) => d.gateway?.id })
     const sorted = mSort(rows, q, { name: (d) => d.name, last_seen_at: (d) => d.last_data_at || '' }, 'default'); if (!sorted) return err(400, 'invalid_sort')
     return { status: 200, json: mPage(sorted, { facet: { kind: facet.kind, station_id: facet.station_id } }) }
@@ -1005,7 +1054,7 @@ function ledgerApi(method, p, q, me, seesSt) {
 const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
   'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
   'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'license.create': '开通许可',
-  'license.renew': '续费', 'license.set_end': '改到期日', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
+  'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
 const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
 const CUST_PREFIX = ['user.', 'grant.', 'alarm.ack', 'license.']

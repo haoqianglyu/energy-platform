@@ -75,6 +75,7 @@ services:
       - ./deploy/db/init/99zh-telemetry-cover-idx.sql:/docker-entrypoint-initdb.d/99zh-telemetry-cover-idx.sql:ro    # telemetry 带值索引：/api/runs 按测点取原始数据不回表
       - ./deploy/db/init/99zi-gateway-new-ip-event.sql:/docker-entrypoint-initdb.d/99zi-gateway-new-ip-event.sql:ro    # gateway_new_ip 改为一次性事件：插入即结束，补现存未结束的
       - ./deploy/db/init/99zj-project-stage.sql:/docker-entrypoint-initdb.d/99zj-project-stage.sql:ro    # 项目阶段（跟进 / 已签合同 / 已交付）、许可状态「未开通」
+      - ./deploy/db/init/99zk-license-products.sql:/docker-entrypoint-initdb.d/99zk-license-products.sql:ro    # 许可记产品模块（能源管理 / 设备运维）
       - ./deploy/db/init/99zl-energy-category.sql:/docker-entrypoint-initdb.d/99zl-energy-category.sql:ro    # 用电分类（P1-13a）：大类 / 细分 / 区域 / 电表用电配置，总表口径
     shm_size: 256m
     mem_limit: 1536m
@@ -145,6 +146,7 @@ services:
       PROJECT_STAGE_ENFORCE: ${PROJECT_STAGE_ENFORCE:-0}   # 项目阶段拦截（newco/stage.py，P1-07）：1 = 跟进阶段的项目不能登记网关 / 配设备 / 下发（409 project_lead）；0 = 不拦
       PROJECT_STAGE_FLOW: ${PROJECT_STAGE_FLOW:-0}   # 审核通过 = 跟进、不建许可（P1-07）：0 = 原流程（必须带许可日期、通过时建许可）；1 = 两步走，签合同时建许可
       PROJECT_LEAD_REMIND_DAYS: ${PROJECT_LEAD_REMIND_DAYS:-90}   # 跟进超过多少天在项目接口里标 lead_overdue（只提醒，不自动处理）
+      PRODUCT_ENFORCE: ${PRODUCT_ENFORCE:-0}   # 按产品模块拦接口（newco/products.py，P1-11）：1 = 没开通设备运维的项目，实时监控 / 数字孪生 / 诊断报告接口 403 product_not_enabled；0 = 不拦，只是菜单不显示
       # 开通包带的平台公钥（只挂公钥文件，私钥只在 configd）：python -m newco.configd pubkey --key <私钥> > secrets/configd-signing.pub
       # 先生成再起 api（文件不在时 docker 会建空目录，开通包走「缺公钥」分支）
       CONFIGD_PUBLIC_KEY_FILE: /run/secrets/configd-signing.pub

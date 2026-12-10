@@ -30,13 +30,17 @@ POST   /api/admin/applications/{id}/approve    通过（平台）：PROJECT_STAG
 POST   /api/admin/applications/{id}/reject     驳回（平台）：body {"comment", "confirm": 项目名}
 GET    /api/admin/projects[?agent_id=&status=] 项目（= 站）列表，按能力表「项目」分范围；客户侧按 §1.3 细则 5 裁字段；/{id} 详情
 POST   /api/admin/projects/{id}/agent          换代理商（平台）：body {"agent_id", "confirm": 站码}
-POST   /api/admin/projects/{id}/sign           标记已签合同（平台）：跟进 → 已签合同，同一事务建一条 paid 许可（sign_project）
+POST   /api/admin/projects/{id}/sign           标记已签合同（平台）：跟进 → 已签合同，同一事务建一条 paid 许可（sign_project）；
+                                               products 可选（产品模块，缺省两个都开，P1-11）
 POST   /api/admin/projects/{id}/deliver        标记已交付（平台）：已签合同 → 已交付；没有网关在线不拦，响应里带提示
 GET    /api/admin/licenses[?state=]          年费许可（第 13 段）：每个可见项目的当前许可；按能力表「年费许可」分范围，
                                                客户侧只有状态、起止日期、剩余天数（§1.3 细则 4）
-GET    /api/admin/projects/{id}/license       当前许可；平台 / 代理商另带历史（每次续费 / 改期一行）
-POST   /api/admin/projects/{id}/license/renew    续费（平台）：body {"starts_on", "ends_on", "note"?, "confirm": 站码}，追加一行 paid
-POST   /api/admin/projects/{id}/license/end-date 改到期日（平台）：body {"ends_on", "note"?, "confirm": 站码}，追加一行（起始日沿用）
+GET    /api/admin/projects/{id}/license       当前许可（带 products 产品模块，客户侧也有）；平台 / 代理商另带历史（每次续费 / 改期一行）
+POST   /api/admin/projects/{id}/license/renew    续费（平台）：body {"starts_on", "ends_on", "products"?, "note"?, "confirm": 站码}，追加一行 paid
+POST   /api/admin/projects/{id}/license/end-date 改到期日（平台）：body {"ends_on", "products"?, "note"?, "confirm": 站码}，追加一行（起始日沿用）
+                                               不带 products 时沿用当前那一行的模块（P1-11）
+POST   /api/admin/projects/{id}/license/products 改开通的产品模块（平台，加购 / 减购）：body {"products", "note"?, "confirm": 站码}，
+                                               追加一行，类型和起止日期沿用当前许可（对齐到期日，产品决策）
 GET    /api/admin/devices[?station_id=&kind=]   设备台账（第 15 段）：按能力表「设备台账」分范围，全部只读；字段按细则 6
 GET    /api/admin/gateways[?station_id=&status=] 网关状态：在线 / 离线 / 接入中 + 最后上报时间（在线口径同 api._gateway_ages）
 PATCH  /api/admin/projects/{id}/retention     改所属客户的原始数据保留天数（平台）：body {"days" ≥ 90, "confirm": 站码}；审计 tenant.retention
@@ -53,6 +57,7 @@ import json
 import os
 import re
 from datetime import date, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from .apidoc import T, perm
@@ -65,6 +70,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
 from . import api_station_types, auth, authz, codes, dedup, license, listing, stage
+from . import products as product_mod   # 请求体字段也叫 products，模块换个名字
 from . import audit as audit_labels
 from .regions import CITIES
 from .audit import audit
@@ -1144,17 +1150,66 @@ class ApproveBody(ReviewBody):
     license_ends_on: date | None = None
 
 
+Product = Literal["energy", "ops"]
+_PRODUCTS_KEEP = "产品模块（energy 能源管理 / ops 设备运维，至少一个；重复的去掉）。不带 = 沿用当前那一行许可的模块（没有许可行时两个都开）"
+
+
 class RenewBody(BaseModel):
     starts_on: date
     ends_on: date
+    products: list[Product] | None = Field(None, min_length=1, description=_PRODUCTS_KEEP)
     note: str | None = Field(None, max_length=500)
     confirm: str | None = None
 
 
 class EndDateBody(BaseModel):
     ends_on: date
+    products: list[Product] | None = Field(None, min_length=1, description=_PRODUCTS_KEEP)
     note: str | None = Field(None, max_length=500)
     confirm: str | None = None
+
+
+class ProductsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"products": ["energy", "ops"], "confirm": "st-3f9a1c2e"}]})
+    products: list[Product] = Field(min_length=1, description="改成开通这些产品模块（energy 能源管理 / ops 设备运维，至少一个）")
+    note: str | None = Field(None, max_length=500, description="备注（只给平台和代理商看）")
+    confirm: str | None = Field(None, description="二次确认：站码")
+
+
+class LicenseRowOut(BaseModel):
+    id: int = Field(description="许可行 id")
+    kind: str = Field(description="internal 内部 / paid 付费")
+    starts_on: str = Field(description="起始日")
+    ends_on: str | None = Field(description="到期日；内部许可为空")
+    note: str | None = Field(description="备注")
+    created_by: str | None = Field(description="操作人显示名")
+    created_at: str | None = Field(description="追加时间")
+    products: list[str] = Field(description="这一行的产品模块")
+
+
+class LicenseOut(BaseModel):
+    """GET /api/admin/projects/{id}/license 的平台 / 代理商口径（客户侧没有 kind / note / license_id / history）。"""
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "station_id": 12, "code": "st-3f9a1c2e", "name": "一号空压站", "enforced": False, "state": "active",
+        "starts_on": "2026-12-09", "ends_on": "2027-12-08", "days_left": 364, "reminder": None, "blocked": False,
+        "products": ["energy", "ops"], "kind": "paid", "note": None, "license_id": 33,
+        "history": [{"id": 33, "kind": "paid", "starts_on": "2026-12-09", "ends_on": "2027-12-08", "note": None,
+                     "created_by": "平台运维", "created_at": "2027-03-01T10:00:00+08:00", "products": ["energy", "ops"]}]}]})
+    station_id: int = Field(description="项目（站）id")
+    code: str = Field(description="站码")
+    name: str = Field(description="项目名称")
+    enforced: bool = Field(description="LICENSE_ENFORCE 是否开着")
+    state: str = Field(description="许可状态 active / expiring / grace / suspended / archive_due / not_activated")
+    starts_on: str | None = Field(description="当前许可起始日")
+    ends_on: str | None = Field(description="当前许可到期日；内部许可为空")
+    days_left: int | None = Field(description="剩余天数")
+    reminder: str | None = Field(description="到期提醒档位 d30 / d7")
+    blocked: bool = Field(description="是否已停 AI / 报告接口")
+    products: list[str] | None = Field(description="当前许可开通的产品模块；没有许可行时为 null")
+    kind: str | None = Field(description="当前许可类型 internal / paid")
+    note: str | None = Field(description="当前许可备注")
+    license_id: int | None = Field(description="当前许可行 id")
+    history: list[LicenseRowOut] = Field(description="全部许可行，新的在前")
 
 
 class ChangeAgentBody(BaseModel):
@@ -1438,9 +1493,10 @@ SELECT s.id, s.code, s.name, s.tenant_id, t.name, coalesce(s.address, t.address)
         WHERE g.station_id = s.id AND b.ts_recv > now() - interval '10 minutes'),
        (SELECT max(p.id) FROM project_application p WHERE p.station_id = s.id),
        l.license_id, l.kind, l.starts_on, l.ends_on, l.note, t.raw_retention_days, stt.name,
-       s.stage, s.stage_since, s.contract_no, s.signed_on, s.delivered_on
+       s.stage, s.stage_since, s.contract_no, s.signed_on, s.delivered_on, lp.products
 FROM station s JOIN tenant t ON t.id = s.tenant_id JOIN agent a ON a.id = s.agent_id
 LEFT JOIN station_license_state l ON l.station_id = s.id LEFT JOIN station_type stt ON stt.code = s.station_type
+LEFT JOIN station_license lp ON lp.id = l.license_id
 """
 
 
@@ -1461,7 +1517,8 @@ def _project_json(r, sc: authz.AdminScope) -> dict:
 
 
 def _lic(r) -> dict | None:
-    return None if r[18] is None else {"license_id": r[18], "kind": r[19], "starts_on": r[20], "ends_on": r[21], "note": r[22]}
+    return None if r[18] is None else {"license_id": r[18], "kind": r[19], "starts_on": r[20], "ends_on": r[21], "note": r[22],
+                                       "products": r[30]}
 
 
 _ONLINE_SQL = ("(SELECT max(b.ts_recv) > now() - interval '30 seconds' FROM ingest_batch b JOIN gateway g ON g.id = b.gateway_id "
@@ -1634,11 +1691,13 @@ def project_change_agent(station_id: int, body: ChangeAgentBody, request: Reques
 class SignBody(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
         "contract_no": "HT-2026-0012", "signed_on": "2026-12-09", "license_starts_on": "2026-12-09",
-        "license_ends_on": "2027-12-08", "confirm": "st-3f9a1c2e"}]})
+        "license_ends_on": "2027-12-08", "products": ["ops"], "confirm": "st-3f9a1c2e"}]})
     contract_no: str = Field(min_length=1, max_length=100, description="合同编号")
     signed_on: date = Field(description="签约日期")
     license_starts_on: date = Field(description="年费许可起始日（同一事务建一条付费许可）")
     license_ends_on: date = Field(description="年费许可到期日，不早于起始日")
+    products: list[Product] | None = Field(None, min_length=1, description="这条许可开通的产品模块（energy 能源管理 / ops 设备运维，"
+                                                                         "至少一个）。不带 = 两个都开（P1-11）")
     confirm: str | None = Field(None, description="二次确认：站码")
 
 
@@ -1653,7 +1712,7 @@ class StageOut(BaseModel):
         "id": 12, "code": "st-3f9a1c2e", "name": "一号空压站", "stage": "delivered", "stage_name": "已交付",
         "stage_since": "2026-12-20T10:02:00+08:00", "contract_no": "HT-2026-0012", "signed_on": "2026-12-09",
         "delivered_on": "2026-12-20", "lead_days": None, "lead_overdue": False, "license_state": "active", "license_id": 31,
-        "gateway_online": False, "warning_code": "no_gateway_online", "warning": "还没有网关在线"}]})
+        "products": ["ops"], "gateway_online": False, "warning_code": "no_gateway_online", "warning": "还没有网关在线"}]})
     id: int = Field(description="项目（站）id")
     code: str = Field(description="站码")
     name: str = Field(description="项目名称")
@@ -1667,6 +1726,7 @@ class StageOut(BaseModel):
     lead_overdue: bool = Field(description="跟进天数超过 PROJECT_LEAD_REMIND_DAYS（默认 90）：只提醒，不自动处理")
     license_state: str = Field(description="当前年费许可状态（同 /api/admin/licenses 的 state；签合同后一般是 active）")
     license_id: int | None = Field(description="当前（最新一条）许可 id")
+    products: list[str] | None = Field(None, description="当前许可开通的产品模块（energy / ops）；没有许可行时为 null（P1-11）")
     gateway_online: bool = Field(description="项目下是否有网关在线（30 秒内有上报，口径同项目列表）")
     warning_code: str | None = Field(None, description="提示码：no_gateway_online = 标记已交付时还没有网关在线（不拦，只提示）")
     warning: str | None = Field(None, description="提示文字")
@@ -1686,7 +1746,8 @@ def _stage_out(c, station_id: int) -> dict:
     on = license.today()
     lic = license.load(c, [station_id])[station_id]
     return {"id": r[0], "code": r[1], "name": r[2], **stage.info(r[3], r[4], r[5], r[6], r[7], on, internal=True),
-            "license_state": license.state(on, lic, r[3] == "lead"), "license_id": lic["license_id"] if lic else None, "gateway_online": bool(r[8])}
+            "license_state": license.state(on, lic, r[3] == "lead"), "license_id": lic["license_id"] if lic else None,
+            "products": product_mod.effective(lic["products"]) if lic and lic.get("products") is not None else None, "gateway_online": bool(r[8])}
 
 
 def _stage_lock(c, station_id: int, confirm: str | None) -> tuple:
@@ -1703,27 +1764,30 @@ def _stage_lock(c, station_id: int, confirm: str | None) -> tuple:
 def project_sign(body: SignBody, request: Request, station_id: int = Path(description="项目（站）id")):
     """跟进 → 已签合同：记合同编号、签约日期，同一事务建一条付费（paid）年费许可（库函数 sign_project）。只有平台管理员。
     请求体 confirm = 站码。不在跟进阶段 → 409 state_changed。操作日志 project.sign（from_stage / to_stage、合同编号、许可 id）
-    和 license.create 各一条。签合同前跟进阶段的项目许可状态是 not_activated（未开通）。"""
+    和 license.create 各一条。签合同前跟进阶段的项目许可状态是 not_activated（未开通）。
+    products = 这条许可开通的产品模块，不带 = 两个都开（库函数 sign_project 7 参数版，P1-11）。"""
     if body.license_ends_on < body.license_starts_on:
         raise HTTPException(400, "license_ends_on: 到期日不能早于起始日")
     contract = body.contract_no.strip()
     if not contract:
         raise HTTPException(400, "contract_no: 合同编号不能为空")
+    prods = product_mod.normalize(body.products or product_mod.PRODUCTS)
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         P.require_platform_admin()
         try:
             with c.transaction():
                 r = _stage_lock(c, station_id, body.confirm)
-                lid = c.execute("SELECT sign_project(%s, %s, %s, %s, %s, %s)", (station_id, P.user["id"], contract, body.signed_on,
-                                                                                body.license_starts_on, body.license_ends_on)).fetchone()[0]
+                lid = c.execute("SELECT sign_project(%s, %s, %s, %s, %s, %s, %s)",
+                                (station_id, P.user["id"], contract, body.signed_on, body.license_starts_on, body.license_ends_on,
+                                 prods)).fetchone()[0]
                 audit(c, request, "project.sign", "station", station_id,
                       {"station_code": r[0], "from_stage": r[3], "to_stage": "signed", "contract_no": contract,
-                       "signed_on": body.signed_on.isoformat(), "license_id": lid},
+                       "signed_on": body.signed_on.isoformat(), "license_id": lid, "products": prods},
                       station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
                 audit(c, request, "license.create", "station", station_id,   # 客户可见类（license.*）：不写合同编号
                       {"station_code": r[0], "license_id": lid, "kind": "paid", "starts_on": body.license_starts_on.isoformat(),
-                       "ends_on": body.license_ends_on.isoformat()}, station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
+                       "ends_on": body.license_ends_on.isoformat(), "products": prods}, station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
         except pg_errors.ObjectNotInPrerequisiteState:
             raise ApiError(409, "项目不在跟进阶段（已签合同或已交付）", code="state_changed") from None
         except pg_errors.DuplicateObject:
@@ -1819,8 +1883,8 @@ def _license_detail(c, P: authz.Principal, sc: authz.AdminScope, station_id: int
          **license.info(on, license.load(c, [station_id])[station_id], customer=not _privileged(sc, r[4]), lead=r[5] == "lead")}
     if _privileged(sc, r[4]):
         d["history"] = [{"id": h[0], "kind": h[1], "starts_on": h[2].isoformat(), "ends_on": h[3].isoformat() if h[3] else None,
-                         "note": h[4], "created_by": h[5], "created_at": _iso(h[6])} for h in c.execute(
-            "SELECT l.id, l.kind, l.starts_on, l.ends_on, l.note, u.display_name, l.created_at FROM station_license l "
+                         "note": h[4], "created_by": h[5], "created_at": _iso(h[6]), "products": product_mod.effective(h[7])} for h in c.execute(
+            "SELECT l.id, l.kind, l.starts_on, l.ends_on, l.note, u.display_name, l.created_at, l.products FROM station_license l "
             "LEFT JOIN users u ON u.id = l.created_by WHERE l.station_id = %s ORDER BY l.id DESC", (station_id,)).fetchall()]
     return d
 
@@ -1832,9 +1896,12 @@ def license_detail(station_id: int, request: Request):
         return _license_detail(c, P, P.require_admin_scope("licenses"), station_id)
 
 
-def _license_append(request: Request, station_id: int, action: str, starts_on: date | None, ends_on: date,
-                    note: str | None, confirm: str | None) -> dict:
-    """续费 / 改到期日：只追加一行 paid，不改旧行；状态视图取最新一行，所以下一次请求立即生效。"""
+def _license_append(request: Request, station_id: int, action: str, starts_on: date | None, ends_on: date | None,
+                    note: str | None, confirm: str | None, products: list[str] | None = None) -> dict:
+    """续费 / 改到期日 / 改模块：只追加一行，不改旧行；状态视图取最新一行，所以下一次请求立即生效。
+    products 不带 = 沿用当前那一行的模块（没有许可行时两个都开）。改模块（license.set_products）= 类型、起止日期都沿用当前许可
+    （加购对齐到期日，产品决策），内部许可改完仍是内部。"""
+    prods = product_mod.normalize(products) if products is not None else None
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = P.require_admin_scope("licenses", write=True)
@@ -1849,33 +1916,56 @@ def _license_append(request: Request, station_id: int, action: str, starts_on: d
             if confirm != r[0]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于站码", code="confirm_required")
             cur = license.load(c, [station_id])[station_id]
-            if starts_on is None:   # 改到期日：沿用当前 paid 许可的起始日
-                if not cur or cur["kind"] != "paid":
-                    raise HTTPException(400, "当前没有付费许可，请用续费")
-                starts_on = cur["starts_on"]
-            if ends_on < starts_on:
-                raise HTTPException(400, "ends_on: 到期日不能早于起始日")
+            cur_prods = product_mod.effective(cur["products"] if cur else None)
+            kind = "paid"
+            if action == "license.set_products":   # 加购 / 减购：只换模块，类型和起止日期对齐当前许可
+                if not cur:
+                    raise HTTPException(400, "当前没有许可，请先续费")
+                if prods == cur_prods:
+                    raise HTTPException(400, "products: 和当前开通的模块相同")
+                kind, starts_on, ends_on = cur["kind"], cur["starts_on"], cur["ends_on"]
+            else:
+                if starts_on is None:   # 改到期日：沿用当前 paid 许可的起始日
+                    if not cur or cur["kind"] != "paid":
+                        raise HTTPException(400, "当前没有付费许可，请用续费")
+                    starts_on = cur["starts_on"]
+                if ends_on < starts_on:
+                    raise HTTPException(400, "ends_on: 到期日不能早于起始日")
+            new_prods = prods if prods is not None else cur_prods
             note = (note or "").strip() or None
-            lid = c.execute("INSERT INTO station_license (station_id, kind, starts_on, ends_on, note, created_by) "
-                            "VALUES (%s, 'paid', %s, %s, %s, %s) RETURNING id",
-                            (station_id, starts_on, ends_on, note, P.user["id"])).fetchone()[0]
+            lid = c.execute("INSERT INTO station_license (station_id, kind, starts_on, ends_on, note, created_by, products) "
+                            "VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id",
+                            (station_id, kind, starts_on, ends_on, note, P.user["id"], new_prods)).fetchone()[0]
             on = license.today()
             audit(c, request, action, "station", station_id,   # 客户可见类（license.*）：不写备注
-                  {"station_code": r[0], "license_id": lid, "starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat(),
+                  {"station_code": r[0], "license_id": lid, "starts_on": starts_on.isoformat(), "ends_on": ends_on.isoformat() if ends_on else None,
                    "from_state": license.state(on, cur, r[3] == "lead"), "from_ends_on": cur["ends_on"].isoformat() if cur and cur["ends_on"] else None,
-                   "to_state": license.state(on, {"kind": "paid", "ends_on": ends_on})},
+                   "to_state": license.state(on, {"kind": kind, "ends_on": ends_on}),
+                   "products": new_prods, "from_products": cur_prods if cur else None},
                   station_id=station_id, tenant_id=r[1], agent_id=r[2], principal=P)
         return _license_detail(c, P, sc, station_id)
 
 
 @router.post("/api/admin/projects/{station_id}/license/renew", tags=[T.LICENSES])
 def license_renew(station_id: int, body: RenewBody, request: Request):
-    return _license_append(request, station_id, "license.renew", body.starts_on, body.ends_on, body.note, body.confirm)
+    return _license_append(request, station_id, "license.renew", body.starts_on, body.ends_on, body.note, body.confirm, body.products)
 
 
 @router.post("/api/admin/projects/{station_id}/license/end-date", tags=[T.LICENSES])
 def license_end_date(station_id: int, body: EndDateBody, request: Request):
-    return _license_append(request, station_id, "license.set_end", None, body.ends_on, body.note, body.confirm)
+    return _license_append(request, station_id, "license.set_end", None, body.ends_on, body.note, body.confirm, body.products)
+
+
+@router.post("/api/admin/projects/{station_id}/license/products", tags=[T.LICENSES], summary="改开通的产品模块（加购 / 减购）",
+             response_model=LicenseOut, openapi_extra={**perm.admin("licenses", True), "x-rate-limit": "无单独限流（走全局会话鉴权）。"},
+             responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员"}, 404: {"description": "项目不存在"},
+                        400: {"description": "confirm 不是站码（confirm_required）、没有许可行，或模块和当前相同"},
+                        409: {"description": "项目还在跟进阶段（state_changed），先标记已签合同"}})
+def license_products(body: ProductsBody, request: Request, station_id: int = Path(description="项目（站）id")):
+    """追加一行许可，只换产品模块：类型、起止日期沿用当前许可（加购对齐到期日，产品决策；按比例收费不在系统里算）。只有平台管理员。
+    请求体 confirm = 站码。跟进阶段 409 state_changed（先标记已签合同）；没有许可行、模块和当前相同 → 400。
+    操作日志 license.set_products（products / from_products，客户可见类，不写备注）。返回同 GET /license。"""
+    return _license_append(request, station_id, "license.set_products", None, None, body.note, body.confirm, body.products)
 
 
 # ---------------- 设备台账 / 网关状态（第 15 段）：所有角色只读（细则 1），客户侧字段同看板（细则 6），不出连接参数 / 配置 ----------------
@@ -1894,7 +1984,8 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
-       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn
+       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn, d.asset_id AS aid,
+       s.agent_id AS sagent, da.agent_id AS aagent
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
 LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
@@ -1941,6 +2032,11 @@ def devices_list(request: Request,
     qv = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = authz.principal(c, request).require_admin_scope("devices")
+        # 台账（硬件详情入口）按行判，同 _privileged：平台，或这台设备的站归自己管辖的代理商（混合角色时别的站按客户口径给 null）；
+        # 台账本身也要在自己名下，不然硬件详情是 404（项目换过代理商、原硬件还在原代理商名下）
+        # 按行判（同 _privileged）。「台账也归这个代理商」这半句按 99q 的 device_asset_check_binding 是多余的（已安装台账的代理商必须等于站的代理商），
+        # 留着只是兜底：万一哪天不一致，宁可不给链接也不给指向 404 的死链
+        hw = lambda sagent, aagent: _privileged(sc, sagent) and (sc.kind == "platform" or aagent in (sc.agent_ids or ()))   # noqa: E731
         args: dict = {"_order": _station_order()}
         base = _scope_x(sc, args)
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
@@ -1950,12 +2046,14 @@ def devices_list(request: Request,
                          codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
-                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
+                    f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}, x.aid, x.acode, x.sagent, x.aagent",
             from_sql=DEVICE_FROM, conds=[*base, *filt.values()], args=args, keys=DEVICE_SORTS[sname], params=params,
             row=lambda r: {"id": r[0], "code": r[1], "name": r[2], "kind": r[3], "kind_name": DEVICE_KINDS.get(r[3], r[3]),
                            "model": r[4], "gateway": {"id": r[5], "name": r[6] or r[5]} if r[5] else None,
                            "project": {"id": r[7], "code": r[8], "name": r[9]}, "tenant_name": r[10],
-                           "points": r[11], "last_data_at": _iso(r[12])})
+                           "points": r[11], "last_data_at": _iso(r[12]),
+                           # 台账（硬件详情页的入口，P1-10）：按行判，见上面的 hw
+                           "asset": {"id": r[13], "asset_code": r[14]} if r[13] and hw(r[15], r[16]) else None})
         if wanted:
             res["facets"] = listing.facet_counts(c, from_sql=DEVICE_FROM, base=base, filters=filt, wanted=wanted, args=args,
                                                  dims={"kind": "x.kind", "station_id": "x.sid"})

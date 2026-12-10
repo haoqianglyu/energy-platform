@@ -213,32 +213,95 @@ describe('GatewayCreds', () => {
 describe('RegisterGatewayDialog', () => {
   // 项目下拉自己取（P1-08：只列已签合同 / 已交付，见 p108-project-stage.vitest.js）
   beforeEach(() => { api.projects = async () => ({ items: [{ id: 3, name: '2 号站', code: 'st-2', stage: 'signed' }], total: 1 }) })
-  test('只列在库 / 已分配的网关资产，提交带 station_id / asset_id / name', async () => {
-    api.assets = async (p) => { expect(p.category).toBe('edge_gateway'); return { items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] } }
+  // P1-10：主路径不选网关资产，平台生成编号；成功后对话框不关，显示 display_code（大写）供贴标，点「完成」才通知列表
+  test('主路径：不拉网关资产、不带 asset_id；成功后显示接口给的大写编号，点「完成」才 emit created', async () => {
+    api.assets = vi.fn(async () => ({ items: [] }))
     const calls = []
-    api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
+    api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-7k3m9q', display_code: 'KD-GW-7K3M9Q', name: '1 号网关' } }
     const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
-    w.vm.$.setupState.f.station_id = '3'; w.vm.$.setupState.f.asset_id = '5'; w.vm.$.setupState.f.name = ' 1 号网关 '
-    expect(w.vm.$.setupState.assetOpts.map((o) => o.label)).toEqual(['KD-GW-1'])
-    await flushPromises()
+    expect(api.assets).not.toHaveBeenCalled()
+    expect(body().querySelector('[data-testid="gw-reg-asset"]')).toBe(null)
+    const st = w.vm.$.setupState
+    st.f.station_id = '3'; st.f.name = ' 1 号网关 '; await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
-    expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: '1 号网关', config_source: 'yaml' }])
-    expect(body().querySelector('[data-testid="gw-reg-src-db"]').disabled).toBe(true)
-    expect(w.emitted('created')[0][0].id).toBe('gw-abc123')
+    expect(calls).toEqual([{ station_id: 3, name: '1 号网关', config_source: 'yaml' }])
+    expect(body().querySelector('[data-testid="gw-reg-src-db"]')).toBe(null)          // 表单已换成成功面板
+    expect(body().querySelector('[data-testid="gw-reg-code"]').textContent).toBe('KD-GW-7K3M9Q')
+    expect(w.emitted('created')).toBeUndefined()
+    body().querySelector('[data-testid="gw-reg-finish"]').click(); await flushPromises()
+    expect(w.emitted('created')[0][0].id).toBe('kd-gw-7k3m9q'); expect(w.emitted('update:open').at(-1)).toEqual([false])
+    w.unmount()
+  })
+  test('登记请求在路上时关不掉（右上角 / 取消 / Esc 都不行）；晚到的成功照样显示编号，点「完成」才 emit created', async () => {
+    let ok
+    api.registerGateway = () => new Promise((r) => { ok = r })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    Object.assign(w.vm.$.setupState.f, { station_id: '3', name: 'A' }); await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-cancel"]').disabled).toBe(true)
+    body().querySelector('[data-slot="dialog-close"]').click(); await flushPromises()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await flushPromises()
+    w.vm.$.setupState.close(); await flushPromises()
+    expect(w.emitted('update:open')).toBeUndefined()
+    ok({ id: 'kd-gw-late01', display_code: 'KD-GW-LATE01', name: 'A' }); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-code"]').textContent).toBe('KD-GW-LATE01')
+    expect(w.emitted('created')).toBeUndefined()
+    body().querySelector('[data-testid="gw-reg-finish"]').click(); await flushPromises()
+    expect(w.emitted('created')[0][0].id).toBe('kd-gw-late01'); expect(w.emitted('update:open').at(-1)).toEqual([false])
+    w.unmount()
+  })
+  test('编号前端不自己拼：接口没给 display_code（老接口）就原样显示 id', async () => {
+    api.registerGateway = async () => ({ id: 'gw-abc123', name: 'A' })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    Object.assign(w.vm.$.setupState.f, { station_id: '3', name: 'A' }); await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-code"]').textContent).toBe('gw-abc123')
+    w.unmount()
+  })
+  test('次要入口「从已有网关资产登记」：才拉在库 / 已分配的网关资产，要选一台，提交带 asset_id', async () => {
+    api.assets = vi.fn(async (p) => { expect(p.category).toBe('edge_gateway'); return { items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] } })
+    const calls = []
+    api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-1', display_code: 'KD-GW-1' } }
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    const st = w.vm.$.setupState
+    st.f.station_id = '3'; st.f.name = 'A'
+    body().querySelector('[data-testid="gw-reg-toggle-asset"]').click(); await flushPromises()
+    expect(api.assets.mock.calls.map((c) => c[0].status).sort()).toEqual(['allocated', 'in_stock'])
+    expect(st.assetOpts.map((o) => o.label)).toEqual(['KD-GW-1'])
+    expect(body().querySelector('[data-testid="gw-reg-ok"]').disabled).toBe(true)      // 走这条路就要选资产
+    st.f.asset_id = '5'; await flushPromises()
+    body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
+    expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: 'A', config_source: 'yaml' }])
+    w.unmount()
+  })
+  test('项目 / 网关资产加载失败分别提示；切次要入口不把「项目加载失败」清掉', async () => {
+    api.projects = async () => { throw new Error('boom') }
+    api.assets = async () => { throw new Error('nope') }
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-err"]').textContent).toContain('项目加载失败')
+    body().querySelector('[data-testid="gw-reg-toggle-asset"]').click(); await flushPromises()
+    const t = body().querySelector('[data-testid="gw-reg-err"]').textContent
+    expect(t).toContain('项目加载失败'); expect(t).toContain('网关资产加载失败')
+    body().querySelector('[data-testid="gw-reg-toggle-asset"]').click(); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-err"]').textContent).not.toContain('网关资产加载失败')
     w.unmount()
   })
   test('CONFIG_PUSH 开：默认平台管理（db），可改选本机 YAML', async () => {
-    api.assets = async (p) => ({ items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] })
     const calls = []
-    api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
+    api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-abc123', display_code: 'KD-GW-ABC123' } }
     const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
-    const st = w.vm.$.setupState
+    let st = w.vm.$.setupState
     expect(st.f.config_source).toBe('db')
-    st.f.station_id = '3'; st.f.asset_id = '5'; st.f.name = 'A'; await flushPromises()
+    st.f.station_id = '3'; st.f.name = 'A'; await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
-    st.f.config_source = 'yaml'; await flushPromises()
+    await w.setProps({ open: false }); await w.setProps({ open: true }); await flushPromises(); st = w.vm.$.setupState
+    Object.assign(st.f, { station_id: '3', name: 'A', config_source: 'yaml' }); await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
     expect(calls.map((c) => c.config_source)).toEqual(['db', 'yaml'])
     w.unmount()

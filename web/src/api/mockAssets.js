@@ -24,7 +24,7 @@ function init(agents) {
   const ms = models().filter((m) => m.status === 'active')
   const plan = ['installed', 'installed', 'allocated', 'in_stock', 'in_stock', 'installed', 'repair', 'allocated', 'in_stock', 'scrapped', 'installed', 'in_stock']
   let k = 0
-  // 每 7 台有 1 台长 SN（≥ 30 字符）：e2e registry-layout 用来复现长 SN 把页面撑宽
+  // 每 7 台有 1 台长 SN（≥ 30 字符）：当初给 e2e registry-layout 复现长 SN 撑宽用（设备库列表页已删，硬件详情仍会显示）
   for (const m of ms) for (let j = 0; j < 3; j++) {
     const st = plan[k++ % plan.length], agent = st === 'in_stock' ? null : ag(k % 3 ? 2 : 6), inst = st === 'installed'
     const a = { id: db.seq + 1, asset_code: code(m.category_code), sn: `${m.model_no.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase()}${String(23110500 + k * 37)}${k % 7 === 1 ? '-2026Q3-BATCH0007-UNIT' + String(k).padStart(4, '0') : ''}`, sn_source: 'vendor', ownership: 'platform',

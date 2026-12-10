@@ -28,7 +28,7 @@ ONLY=设备配置 npm run test:mobile                       # 只跑名字里带
 - 「横向溢出」的口径：页面不能横向滚动，也不能有内容伸出视口被裁掉；表格外面那层能横向滚动的容器、带省略号的文字不算。清单里 `ignore` = 纯装饰、有意裁掉一部分的图（写原因）。
 - 清单里 `known` = 已知还没适配（写原因，不算失败，修好后脚本会提醒去掉）；`empty` = 假数据里没有这页的数据，只查到了空状态。
 - 只自动查「溢出 / 白屏 / 报错」。字号不小于 12px、输入框 16px、可点区域不小于 40px、侧边栏是抽屉，这些仍然靠评审看截图。
-- `tests/e2e/` 里另外三个脚本（registry-layout、sidebar-nav、drawer-motion）要真实账号或 WebKit，仍然是发版前后手动跑，不在 CI 里。
+- `tests/e2e/` 里另外三个脚本（list-layout、sidebar-nav、drawer-motion）要真实账号或 WebKit，仍然是发版前后手动跑，不在 CI 里。
 
 ## 数据源与回退
 

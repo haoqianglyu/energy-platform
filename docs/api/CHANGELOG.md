@@ -3,15 +3,6 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
-## 2026-12-09 · P1-13a：用电分类只读接口、总表口径改读用电配置
-
-- 新接口（分组「设备与网关」；权限同项目设备配置的读：能力 `devices` 读，只给平台管理员和代理商管理员，代理商限本代理商名下项目、看不到的项目 404，客户侧 403；`ENERGY_CONFIG` 关时整组 404，缺省关）：
-  - `GET /api/admin/energy-categories`：用电大类字典 `{items: [{code, name, std_code, sort, status, subitems: [{id, name, std_code}]}]}`，`subitems` 只含平台预置细分；平台管理员看全部，代理商管理员只看启用的。不分页。
-  - `GET /api/admin/projects/{station_id}/energy-meters`：项目的全部电表（含 YAML 管理的、已移出的）`{station_id, items: [{device_id, code, name, status, configured, is_total, category_code, subitem_id, area_id, measures_device_id, max_kw, updated_at}]}`；没有配置行的 `configured = false`，按分表、未归类给出。不分页。
-  - `GET /api/admin/projects/{station_id}/areas`：项目区域 `{station_id, items: [{id, parent_id, name, kind}]}`，平铺，前端按 `parent_id` 拼树。不分页。
-- `GET /api/admin/me` 的 `features` 多一项 `energy_config`（没有响应模型，`openapi.json` 不变）。
-- 看板的「总进线表」改读 `energy_meter.is_total`（实时总功率、历史 / 近期曲线的「全站总功率」、冷站今日电量、「总表已移出」说明、移回电表时的总表冲突 `meter_conflict`），不再读 `device.rated.role = main`；迁移 99zl 把原来的 `role = main` 电表回填成总表，接口返回与上线前相同。无破坏性变更。
-
 ## 2026-12-10 · 日报文案：时长 / 单位写成人话、告警写中文名、节省太小写「可忽略」、跨日告警进当天经过、一次性事件只算发生当天
 
 `GET /api/sites/{site}/ai/daily`（没有响应模型，`openapi.json` 不变；只加字段，不删不改）。口径见产品决策 A1 / B1（2026-12-09）。
@@ -23,6 +14,32 @@
 - 喂给 AI 的 `get_alarms` 结果（日报内部，不是对外接口）：一次性事件按 [当天 00:00, 次日 00:00) 过滤；`total` 用数据库聚合的条数，聚合不可用时只给过滤后可核实的条数，明细被分页截断时带 `truncated: true` 和说明。模型补查别的时段（如近 7 天）只去掉不属于报告日的一次性事件，时长、条数按原时段。
 - `timeline[]`：前几天开始、跨进当天的状态类告警多一行 `kind = "alarm"`、`time = "00:00"`，按真实恢复时刻和报告日 24:00 比：「自 12-03 05:48 起仍在持续」/「…，01:30 恢复」/「…，至 24:00 未恢复」；`start_at` 是真实开始时刻，另有 `day_start_at`（报告日 00:00，前端按它写恢复时刻）。当天的一次性事件写「（一次性事件）」，`active = false`、`end_at = start_at`。
 - 只影响文字：markdown、`kpis[].sub` 的时长写成人话；样本数单位「个」不再跟测点写成 MPa。
+
+## 2026-12-09 · P1-13a：用电分类只读接口、总表口径改读用电配置
+
+- 新接口（分组「设备与网关」；权限同项目设备配置的读：能力 `devices` 读，只给平台管理员和代理商管理员，代理商限本代理商名下项目、看不到的项目 404，客户侧 403；`ENERGY_CONFIG` 关时整组 404，缺省关）：
+  - `GET /api/admin/energy-categories`：用电大类字典 `{items: [{code, name, std_code, sort, status, subitems: [{id, name, std_code}]}]}`，`subitems` 只含平台预置细分；平台管理员看全部，代理商管理员只看启用的。不分页。
+  - `GET /api/admin/projects/{station_id}/energy-meters`：项目的全部电表（含 YAML 管理的、已移出的）`{station_id, items: [{device_id, code, name, status, configured, is_total, category_code, subitem_id, area_id, measures_device_id, max_kw, updated_at}]}`；没有配置行的 `configured = false`，按分表、未归类给出。不分页。
+  - `GET /api/admin/projects/{station_id}/areas`：项目区域 `{station_id, items: [{id, parent_id, name, kind}]}`，平铺，前端按 `parent_id` 拼树。不分页。
+- `GET /api/admin/me` 的 `features` 多一项 `energy_config`（没有响应模型，`openapi.json` 不变）。
+- 看板的「总进线表」改读 `energy_meter.is_total`（实时总功率、历史 / 近期曲线的「全站总功率」、冷站今日电量、「总表已移出」说明、移回电表时的总表冲突 `meter_conflict`），不再读 `device.rated.role = main`；迁移 99zl 把原来的 `role = main` 电表回填成总表，接口返回与上线前相同。无破坏性变更。
+
+## 2026-12-09 · P1-11：许可记产品模块（能源管理 / 设备运维）、按模块拦接口（默认关）
+
+- 迁移 `99zk-license-products.sql`：`station_license` 加 `products`（`text[]`，非空，缺省 `{energy,ops}`，只许 `energy` / `ops`、非空）；现有许可全部两个都开。新视图 `station_license_products`（每站当前生效许可的模块，没有许可行为 NULL）。库函数 `sign_project` 加 7 参数版（多 `p_products`），6 参数版保留（旧调用 = 两个都开）。
+- 许可对象（`license`，出现在 `/api/stations`、`/api/admin/projects`、`/api/admin/projects/{id}`、`/api/admin/licenses`、`/api/admin/projects/{id}/license`）多一个字段 `products`：当前许可行的模块（`["energy","ops"]` 的子集，按这个顺序）；没有许可行时为 `null`。客户侧也有（菜单要用）；客户侧仍然没有 `kind` / `note` / `license_id` / `history` / `contract_no`。`/license` 的 `history[]` 每行多 `products`。
+- `GET /api/stations`：每个站（`stations[]` 和 `tree` 里的站节点）多 `products` = 项目开通的模块，菜单按它分组。没有许可行（跟进阶段未开通等）或许可查询失败时按两个都开，和拦截同一口径。顶层多 `product_enforced`（开关 `PRODUCT_ENFORCE`）和 `product_pages`（页面 → 所需模块：`realtime` / `report` → `ops`，`energy_analysis` → `energy`；唯一来源 `newco/products.py`）。
+- `POST /api/admin/projects/{id}/sign`：请求体可带 `products`（至少一个，重复的去掉）；不带 = 两个都开。响应 `StageOut` 多 `products`。`project.sign`、`license.create` 操作日志 detail 多 `products`。
+- `POST /api/admin/projects/{id}/license/renew`、`/license/end-date`：请求体可带 `products`；不带 = 沿用当前那一行许可的模块（没有许可行时两个都开）。操作日志 detail 多 `products`、`from_products`。
+- 新接口 `POST /api/admin/projects/{id}/license/products`「改开通的产品模块（加购 / 减购）」（只给平台管理员，同续费）：请求体 `{products, note?, confirm: 站码}`；追加一行，类型和起止日期沿用当前许可（对齐到期日）；跟进阶段 409 `state_changed`；没有许可行、模块和当前相同 400；操作日志 `license.set_products`「改开通模块」（客户可见类，不写备注）。响应同 `GET /license`（新增响应模型 `LicenseOut`）。
+- 拦截（新开关 `PRODUCT_ENFORCE`，缺省 0 = 不拦）：开时，项目没开通设备运维（`ops`）→ `GET /api/realtime`、`/api/stations/{id}/twin/layout`、`/twin/live`、`/api/sites/{site}/ai/*`（latest / patrols / reports / daily / feedback）返回 403，新错误码 `product_not_enabled`，detail「该项目未开通设备运维模块」。检查在鉴权 / 可见范围之后、年费许可 402 之前。总览、告警、历史曲线、`/api/runs`、测点 / 实时数据和管理平台接口不拦；没有许可行的项目不拦（阶段、许可另有各自的闸）。用能分析（`energy`）还没有接口，归属先登记。
+- 新错误码 `product_not_enabled`（403）。无破坏性变更（都是加字段 / 加可选参数）。
+
+## 2026-12-09 · P1-10：设备库不管 SN（前端），设备台账带台账
+
+- `GET /api/admin/devices`（设备台账）列表项新增 `asset`：这台设备绑着的台账 `{id, asset_code}`（硬件详情页的入口）；没有台账的设备为 `null`。按行判（同许可接口的 `_privileged`）：平台管理员都给；代理商管理员只在这台设备的站归自己管辖、且台账也在自己名下时给（否则硬件详情对它是 404，不给死链）；客户侧角色（含混合角色账号里按客户口径的那些站）为 `null`。只加字段，无迁移，OpenAPI 快照不变（这个接口没有响应模型）。
+- 前端：设备库菜单和列表页删掉，入库 / 导入 / 分配 / 收回接口和 `registry` 能力不变；原设备详情改名「硬件详情」，路径 `/hardware/{id}`（旧链接 `/registry/{id}` 转过去）。
+
 ## 2026-12-09 · P1-08：项目阶段前端（接口无变化）
 
 - `openapi.json` 不变，只是前端开始用 P1-07 的字段和接口。前端调用方（已同步）：项目列表加「阶段」列和 `stage` 筛选 / facets，原「状态」列改名「运行状态」，跟进阶段显示 `lead_days`、按 `lead_overdue` 标超期；项目详情头部阶段条调 `POST /api/admin/projects/{id}/sign`、`/deliver`（按钮只给平台管理员，`deliver` 响应的 `warning` 原话提示、不拦）；审核「通过」按 `GET /api/admin/me` 的 `features.project_stage_flow` 决定带不带许可日期（缺这个字段按关）；登记网关的项目下拉改为 `GET /api/admin/projects?view=brief&stage=signed,delivered`；运营概览另取 `GET /api/admin/projects?stage=lead&facets=license_state` 标跟进超期和未开通数（概览接口本身没有阶段字段）。
@@ -38,6 +55,7 @@
 - `POST /api/admin/config-devices/{device_id}/restore`（移回）：原硬件报修、报废，或项目换过代理商（原硬件还分配在原代理商名下），且没带 `asset_id` 时（调用方是代理商、原硬件不在其名下时不看状态，一律如此；这时带原台账 id → 404，同设备库），不再 409，改为按设备型号自动新建一条平台供货的台账记录（履历 `register`，`detail.auto = true`、`restored_from` = 原台账 id；审计 `asset_source = platform_new`）。原硬件被收回入库或装到了别的设备上（实物可能还在现场）不自动新建，照旧 409 `asset_unavailable`，提示带 `asset_id` 指定一台。要新建台账而设备的型号已停用（`retired`；草稿型号照常）→ 409 `asset_unavailable`（客户自有设备移回同样）。审计 `device_config.restore` 在代理商看不见原硬件时多一个只给平台管理员的 `platform_only`（原台账 id、当时状态），操作日志列表和导出对其他角色去掉它。带 `asset_id` 换一台同型号硬件照旧；带的就是原台账 id 而原硬件已不可用仍 409。
 - 项目设备列表（`GET /api/admin/projects/{station_id}/config-devices`）和设备配置接口返回的设备对象新增 `prev_asset`：已移出的行给移出前那台硬件 `{id, asset_code, status, state, state_name}`，`state` = `idle` 闲置（在库 / 已分配）/ `repair` 维修中 / `scrapped` 已报废 / `installed` 已装到别的设备上；代理商看已不在自己名下的硬件时 `state = elsewhere`、`status = null`，不给现状。在用的行为 `null`。`asset_code`（资产编码）原本就有，前端用它代替 SN 列。
 - 入库、批量导入、分配、收回接口和 `registry` 能力不变。无迁移。行为变化都是放宽：配入「二选一」→「三选一」、登记网关 `asset_id` 改为可选，原来合法的请求结果不变；唯一的结果变化是「原硬件报修 / 报废 / 项目换过代理商、不带 asset_id 的移回」由 409 变成 200（产品决策「网关编号与设备库页面」）。
+
 ## 2026-12-09 · P1-07：项目阶段（跟进 → 已签合同 → 已交付）、许可状态「未开通」
 
 - 迁移 `99zj-project-stage.sql`：`station` 加 `stage`（`lead` / `signed` / `delivered`，非空，缺省 `delivered`）、`contract_no`、`signed_on`、`delivered_on`、`stage_since`；现有的站全部是 `delivered`。库函数 `approve_project_lead`、`sign_project`、`mark_project_delivered`。
@@ -180,25 +198,6 @@
 - configd 发布前、重发前复查网关 caps：没有 `config.v1` → 任务 failed（reason 以 `gateway_caps_missing` 开头）。回执 `rolled_back` 把 applied 改 failed 只限该网关最新一条 applied，并开平台告警 `config_push_failed`。
 - 网关端：未确认回执先补发、写盘失败直接 rejected、观察窗采集全停（`STALL_S` = 180 s）回滚、试读总时长上限（`TRIAL_TOTAL_S` = 300 s）。无不兼容变更。
 
-## 2026-11-16 · 二期第 11 段：配置下发服务 configd
-
-- 迁移 `99w-config-push.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_config_push`（下发任务，状态 queued / sent / waiting / received / applied / failed / timeout / superseded；一个配置版本最多一个任务；每网关最多一个进行中任务）、`gateway_config_state`（configd 从 status 保留消息解析的在线 / 运行版本 / 对账结果）、`configd_heartbeat`；SECURITY DEFINER 函数 `raise_config_push_alarm` / `clear_config_push_alarm`（configd 无 alarm 表权限）；新库账号 `newco_configd`（NOLOGIN，上线时再设密码）。
-- 新服务 `newco.configd`（compose 服务 `configd`，`profiles: [configd]`，缺省不起）：Ed25519 签名信封 `{kid, payload, sig}` 发布到保留主题 `v1/{tenant}/{site}/{gw}/config`，订阅 `.../config/ack` 和 `.../status`；失败 / 超时清保留消息、期望版本指回上一个已生效版本；超时开平台告警 `config_push_failed`（诊断任务不会自动恢复它）。私钥只从文件读（`CONFIGD_SIGNING_KEY_FILE`）。新依赖 `cryptography`。
-- ACL：网关段加 `topic read .../config`、`topic write .../config/ack`（库生成段和静态 `acl` 同步）；静态段新账号 `configd`（只写 `v1/+/+/+/config`、读 `config/ack` 和 `status`），`MQTT_CONFIGD_PASSWORD` 为空时不建账号。
-- 新接口（分组「设备与网关」，能力 `gateways`：代理商管理员改为 rw，限本代理商项目，且网关须先由平台成功下发一次；登记 / 账号 / 停用仍只给平台）：`GET|POST /api/admin/gateways/{id}/config-push`、`POST /api/admin/gateways/{id}/config-rollback`（confirm = 网关编号）。由 `CONFIG_PUSH=1` 打开，缺省关（404）。审计 `config_push.create` / `config_push.rollback`。
-- 新错误码：`first_push_by_platform`（403）、`gateway_caps_missing`（409）、`config_seq_stale`（409）、`configd_unavailable`（503）、`service_unavailable`（503 默认码）。无不兼容变更。
-
-## 2026-11-16 · 看板轮询优化
-
-- `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。`since` 在两个接口上都加了范围校验（0 ≤ since ≤ 2100-01-01 毫秒），越界返回 422（以前负数照常、超大值 500）。无其他不兼容变更。
-
-## 2026-11-16 · 二期第 9 段：ingest 准入控制
-
-- 迁移 `99v-ingest-reject.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `ingest_reject`，唯一键 (gateway_id, device_code, point_key, reason)，count 累加；ingest 加 `ingest_reject` 读写、`device_asset` 只读，api 只读。
-- ingest 三层校验：网关（不变）/ 设备（存在且归本网关，不变；`REGISTRY_ENFORCE=1` 时还要求在设备库登记）/ 测点（开关开时 `config_source = db` 的网关点表外的 key 不建测点）。拒收按组合去重计数，提交后 best-effort 写，不影响入库和 ACK。新环境变量 `REGISTRY_ENFORCE`，缺省关（关时入库行为不变，只多记现有的丢弃）。
-- 新接口 `GET /api/admin/gateways/{id}/rejects`（分组「设备与网关」，能力 `gateways`，范围同网关详情；游标分页，`-last_at` / `last_at`，支持 `anchor`；响应带 `enforce`）。无新错误码（沿用 `invalid_sort` / `invalid_cursor` / `invalid_anchor` / `not_found`）。
-- 新平台告警规则 `unregistered_device`（`config/alarm-rules.yaml`，`window_s` 缺省 600）：窗口内有设备类拒收的设备告警，窗口外自动恢复。无不兼容变更。
-
 ## 2026-11-17 · 二期第 8 段：项目设备配置前端（含第 7 段遗留）
 
 - 新接口 `GET /api/admin/gateways/{id}/configs/{seq}`：版本详情（配置包全文 `content`），前端拿两版做差异；客户侧 403，开关关时 404。
@@ -269,6 +268,25 @@
 - `GET /api/alarms` 改为游标分页（列表分页规范 §3）：新增 `cursor`、`page_size`（默认 20，上限 100）、`with_total`、`anchor`、`sort`（`active` 默认 / `-started_at` / `started_at` / `-severity`）、`q`（标题、对象）。响应新增 `page_size`、`next_cursor`；`total` / `total_capped` 只在 `with_total=1` 时出现。
 - 兼容：`limit`（deprecated）：不带 `cursor` / `anchor` 时按旧语义走 offset 分页、保留原条数（≤ 500，不返回 `next_cursor`）；与 `cursor` 同用时作为 `page_size` 别名（超过 100 按 100）；`offset` 继续可用（deprecated，不返回 `next_cursor`）；`since` / `until` 纯数字仍按毫秒，另接受 ISO 8601 / `YYYY-MM-DD`；没带 `cursor` 也没带 `with_total` 的旧式请求照旧返回精确 `total`。
 - **不兼容**：`severity` 里不认识的值不再悄悄丢掉，返回 400 `invalid_filter`；不带 `limit` 时默认每页从 200 条变为 20 条。
+
+## 2026-11-16 · 二期第 11 段：配置下发服务 configd
+
+- 迁移 `99w-config-push.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `gateway_config_push`（下发任务，状态 queued / sent / waiting / received / applied / failed / timeout / superseded；一个配置版本最多一个任务；每网关最多一个进行中任务）、`gateway_config_state`（configd 从 status 保留消息解析的在线 / 运行版本 / 对账结果）、`configd_heartbeat`；SECURITY DEFINER 函数 `raise_config_push_alarm` / `clear_config_push_alarm`（configd 无 alarm 表权限）；新库账号 `newco_configd`（NOLOGIN，上线时再设密码）。
+- 新服务 `newco.configd`（compose 服务 `configd`，`profiles: [configd]`，缺省不起）：Ed25519 签名信封 `{kid, payload, sig}` 发布到保留主题 `v1/{tenant}/{site}/{gw}/config`，订阅 `.../config/ack` 和 `.../status`；失败 / 超时清保留消息、期望版本指回上一个已生效版本；超时开平台告警 `config_push_failed`（诊断任务不会自动恢复它）。私钥只从文件读（`CONFIGD_SIGNING_KEY_FILE`）。新依赖 `cryptography`。
+- ACL：网关段加 `topic read .../config`、`topic write .../config/ack`（库生成段和静态 `acl` 同步）；静态段新账号 `configd`（只写 `v1/+/+/+/config`、读 `config/ack` 和 `status`），`MQTT_CONFIGD_PASSWORD` 为空时不建账号。
+- 新接口（分组「设备与网关」，能力 `gateways`：代理商管理员改为 rw，限本代理商项目，且网关须先由平台成功下发一次；登记 / 账号 / 停用仍只给平台）：`GET|POST /api/admin/gateways/{id}/config-push`、`POST /api/admin/gateways/{id}/config-rollback`（confirm = 网关编号）。由 `CONFIG_PUSH=1` 打开，缺省关（404）。审计 `config_push.create` / `config_push.rollback`。
+- 新错误码：`first_push_by_platform`（403）、`gateway_caps_missing`（409）、`config_seq_stale`（409）、`configd_unavailable`（503）、`service_unavailable`（503 默认码）。无不兼容变更。
+
+## 2026-11-16 · 看板轮询优化
+
+- `GET /api/series` 新增可选参数 `since`（毫秒时间戳，只返回之后的样本），`points` 支持站级虚拟点 `site:p_total` / `site:p_tank` / `site:p_outlet`（与 `/api/points/{id}/series` 同口径：求和、全 GOOD 才给值、time_bucket；站内没有对应测点时返回空 data）。不带 `since`、只用 `device:key` 时响应不变。看板趋势图两条曲线改为一次批量请求。`since` 在两个接口上都加了范围校验（0 ≤ since ≤ 2100-01-01 毫秒），越界返回 422（以前负数照常、超大值 500）。无其他不兼容变更。
+
+## 2026-11-16 · 二期第 9 段：ingest 准入控制
+
+- 迁移 `99v-ingest-reject.sql`（可重复执行、整文件事务、`lock_timeout`、已挂 compose）：新表 `ingest_reject`，唯一键 (gateway_id, device_code, point_key, reason)，count 累加；ingest 加 `ingest_reject` 读写、`device_asset` 只读，api 只读。
+- ingest 三层校验：网关（不变）/ 设备（存在且归本网关，不变；`REGISTRY_ENFORCE=1` 时还要求在设备库登记）/ 测点（开关开时 `config_source = db` 的网关点表外的 key 不建测点）。拒收按组合去重计数，提交后 best-effort 写，不影响入库和 ACK。新环境变量 `REGISTRY_ENFORCE`，缺省关（关时入库行为不变，只多记现有的丢弃）。
+- 新接口 `GET /api/admin/gateways/{id}/rejects`（分组「设备与网关」，能力 `gateways`，范围同网关详情；游标分页，`-last_at` / `last_at`，支持 `anchor`；响应带 `enforce`）。无新错误码（沿用 `invalid_sort` / `invalid_cursor` / `invalid_anchor` / `not_found`）。
+- 新平台告警规则 `unregistered_device`（`config/alarm-rules.yaml`，`window_s` 缺省 600）：窗口内有设备类拒收的设备告警，窗口外自动恢复。无不兼容变更。
 
 ## 未发布
 
