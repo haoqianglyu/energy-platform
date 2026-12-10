@@ -10,6 +10,8 @@
 """
 import json
 import os
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -17,11 +19,17 @@ DSN = os.environ.get("TEST_DB_DSN")
 SEED = "st-demo-01"
 ST_A, ST_B = "zz-twin-p4a", "zz-twin-p4b"
 OV = "newco.twin.overlay/1"
+B_NAME = "乙站专用表zz"   # B 站电表的名称：只读角色在 A 站的任何响应里都不该看到它和 B 的设备编码
 SIX = (("platform-admin", "platform_admin"), ("agent_demo", "agent_admin"), ("demo-admin", "tenant_admin"),
        ("lab", "site_manager"), ("demo-operator", "operator"), ("viewer", "viewer"))
 WRITERS = ("platform-admin", "agent_demo")
 ACTIONS = ("twin_layout.draft_save", "twin_layout.draft_discard", "twin_layout.import", "twin_layout.publish",
            "twin_layout.rollback", "twin_layout.withdraw")
+
+
+def needs_write(method, path):
+    """要写权限的：写接口、草稿原文、导出草稿 / 版本原文（只有导出自动底图 6 个角色都能调）。"""
+    return method != "GET" or path.endswith("/draft") or ("/export" in path and "source=auto" not in path)
 
 
 def ov(**kw):
@@ -64,9 +72,9 @@ class AdminTwinDbTest(unittest.TestCase):
             cls.dev[d] = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, device_type, rated) "
                                     "VALUES (%s, %s, %s, %s, 'compressor', 'compressor', '{\"rated_kw\": 11}') RETURNING id",
                                     (tenant, a, f"{ST_A}-{d}", f"{d} 号机")).fetchone()[0]
-        for sid, code, meas in ((a, f"{ST_A}-m1", cls.dev["c1"]), (b, f"{ST_B}-m1", None)):
+        for sid, code, meas, name in ((a, f"{ST_A}-m1", cls.dev["c1"], "电表"), (b, f"{ST_B}-m1", None, B_NAME)):
             m = su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, device_type, measures_device_id) "
-                           "VALUES (%s, %s, %s, '电表', 'meter', 'power_meter', %s) RETURNING id", (tenant, sid, code, meas)).fetchone()[0]
+                           "VALUES (%s, %s, %s, %s, 'meter', 'power_meter', %s) RETURNING id", (tenant, sid, code, name, meas)).fetchone()[0]
             su.execute("INSERT INTO point (tenant_id, device_id, key, status, expected_interval_s) VALUES (%s, %s, 'p_total', 'active', 5)",
                        (tenant, m))
         for login, role in (("lab", "site_manager"), ("demo-operator", "operator"), ("viewer", "viewer")):
@@ -145,10 +153,12 @@ class AdminTwinDbTest(unittest.TestCase):
                                (self.sid[ST_A], action)).fetchall()
 
     def calls(self, st=ST_A, rev=0):
-        """11 个接口，请求体都合法（权限判断在请求体校验之后）。"""
+        """11 个接口（导出按三种原文 + 自动底图分开），请求体都合法（权限判断在请求体校验之后）。"""
         u = lambda t="": self.url(t, st)   # noqa: E731
-        return [("GET", u(), None), ("GET", u("/preview?source=auto"), None), ("GET", u("/versions"), None), ("GET", u("/draft"), None),
+        return [("GET", u(), None), ("GET", u("/preview?source=auto"), None), ("GET", u("/versions"), None),
                 ("GET", u("/export?source=auto"), None),
+                ("GET", u("/draft"), None), ("GET", u("/export?source=draft"), None), ("GET", u("/export?source=published"), None),
+                ("GET", u("/export?seq=1"), None),
                 ("PUT", u("/draft"), {"draft_rev": rev, "mode": "overlay", "content": ov()}),
                 ("DELETE", u(f"/draft?draft_rev={rev}"), None),
                 ("POST", u("/import"), {"draft_rev": rev, "content": ov(), "check_only": True}),
@@ -156,26 +166,30 @@ class AdminTwinDbTest(unittest.TestCase):
                 ("POST", u("/rollback"), {"seq": 1, "confirm": st}),
                 ("POST", u("/withdraw"), {"confirm": st})]
 
+    def writer_only(self, calls):
+        return [c for c in calls if needs_write(*c[:2])]
+
     # ---------- 权限 ----------
     def test_matrix_six_roles(self):
-        """6 角色 × 11 个接口（A 站）：读都 200；写只有平台 / 代理商过了权限（后面按业务状态 2xx / 409 / 404），其余 403。"""
+        """6 角色 × 11 个接口（A 站）：状态 / 预览 / 版本 / 导出自动底图 6 个角色都 200；草稿原文、导出草稿 / 版本原文（Codex 第 1 轮必须修 1）
+        和写接口只有平台 / 代理商过了权限（后面按业务状态 2xx / 404 / 409），其余 403。"""
         for login, role in SIX:
             for method, path, body in self.calls():
                 with self.subTest(role=role, method=method, path=path):
                     r = self.req(login, method, path, json=body)
-                    if method == "GET":
+                    if not needs_write(method, path):
                         self.assertEqual(r.status_code, 200, r.text)
                     elif login in WRITERS:
                         self.assertNotIn(r.status_code, (401, 403, 422), r.text)
                     else:
                         self.assertEqual(r.status_code, 403, r.text)
-                        self.assertEqual(r.json()["code"], "readonly_account" if login == "demo-admin" else "forbidden")
+                        self.assertEqual(r.json()["code"], "readonly_account" if login == "demo-admin" and method != "GET" else "forbidden")
         self.assertEqual(self.su.execute("SELECT count(*) FROM twin_layout_version WHERE station_id = %s", (self.sid[ST_A],)).fetchone()[0], 0)
 
     def test_tenant_admin_not_readonly_still_cannot_write(self):
         """去掉只读名单后租户管理员仍写不了（拦它的是能力表，不只是演示账号名单）；状态里 can_edit 为假。"""
         with mock.patch.object(self.authz, "READONLY_LOGINS", frozenset()):
-            for method, path, body in self.calls()[5:]:
+            for method, path, body in self.writer_only(self.calls()):
                 with self.subTest(path=path, method=method):
                     r = self.req("demo-admin", method, path, json=body)
                     self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"), r.text)
@@ -187,7 +201,7 @@ class AdminTwinDbTest(unittest.TestCase):
             for method, path, body in self.calls():
                 with self.subTest(path=path, method=method):
                     r = self.req("agent_demo", method, path, json=body)
-                    self.assertEqual(r.status_code, 200 if method == "GET" else 403, r.text)
+                    self.assertEqual(r.status_code, 403 if needs_write(method, path) else 200, r.text)
             self.assertFalse(self.ok(self.req("agent_demo", "GET", self.url()))["can_edit"])
         self.assertTrue(self.ok(self.req("agent_demo", "GET", self.url()))["can_edit"])
 
@@ -197,7 +211,7 @@ class AdminTwinDbTest(unittest.TestCase):
             for method, path, body in self.calls(ST_B):
                 with self.subTest(who=login, method=method, path=path):
                     r = self.req(login, method, path, json=body)
-                    self.assertEqual(r.status_code, 403 if login == "lab" and method != "GET" else 404, r.text)
+                    self.assertEqual(r.status_code, 403 if login == "lab" and needs_write(method, path) else 404, r.text)
         self.assertEqual(self.req("platform-admin", "GET", self.url(st=ST_B)).status_code, 200)
         self.assertEqual(self.req("platform-admin", "GET", "/api/admin/projects/999999999/twin").status_code, 404)
         self.assertEqual(self.su.execute("SELECT count(*) FROM twin_layout WHERE station_id = %s", (self.sid[ST_B],)).fetchone()[0], 0)
@@ -211,7 +225,7 @@ class AdminTwinDbTest(unittest.TestCase):
                                         ("viewer", "巡查员", self.tenant, "示例集团", None, ST_B, ST_B, None, None, [self.sid[ST_B]])])
         with mock.patch.object(self.authz, "principal", lambda c, request: P):
             self.assertFalse(self.ok(self.req("agent_demo", "GET", self.url(st=ST_B)))["can_edit"])
-            for method, path, body in self.calls(ST_B)[5:]:
+            for method, path, body in self.writer_only(self.calls(ST_B)):
                 with self.subTest(method=method, path=path):
                     self.assertEqual(self.req("agent_demo", method, path, json=body).status_code, 404)
             self.assertTrue(self.ok(self.req("agent_demo", "GET", self.url()))["can_edit"])
@@ -410,17 +424,16 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertNotEqual(by("platform-admin")[1], "刻度云平台运维")
 
     def test_customer_sees_draft_editor_masked(self):
-        """自审必须修 1：草稿的「谁改的」按客户侧遮挡平台账号（状态、草稿接口；发布 / 丢弃后 draft_by 是操作人，同样遮）。"""
+        """自审必须修 1：草稿的「谁改的」按客户侧遮挡平台账号（状态接口；草稿接口第 1 轮起只给有写权限的人）。"""
         self.save(rename(f"{ST_A}-c1", "x"), who="platform-admin")
         pa = self.ok(self.req("platform-admin", "GET", self.url("/draft")))["by"]
         self.assertNotEqual(pa, "刻度云平台运维")
         self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "刻度云平台运维")
-        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "刻度云平台运维")
+        self.assertEqual(self.req("viewer", "GET", self.url("/draft")).status_code, 403)
         self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url("/draft")))["by"], pa)   # 本代理商项目上的代理商看原名
-        self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)
-        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "刻度云平台运维")
+        self.assertEqual(self.ok(self.req("agent_demo", "GET", self.url()))["draft"]["by"], pa)
         self.save(ov(), who="agent_demo")
-        self.assertEqual(self.ok(self.req("viewer", "GET", self.url("/draft")))["by"], "示例代理商管理员")
+        self.assertEqual(self.ok(self.req("viewer", "GET", self.url()))["draft"]["by"], "示例代理商管理员")
 
     def test_board_warning_unchanged_for_overlay_orphan(self):
         """自审建议 1：已发布的改动层只有孤儿项时，看板 layout_warning 仍为 None（改动层合并问题只给管理接口）；预览里有 info。"""
@@ -456,6 +469,141 @@ class AdminTwinDbTest(unittest.TestCase):
                 self.assertEqual(r.status_code, 422, r.text)
                 self.assertIn(("error", code), {(i["level"], i["code"]) for i in r.json()["detail"]})
         self.assertEqual(self.su.execute("SELECT count(*) FROM twin_layout_version WHERE station_id = %s", (self.sid[ST_A],)).fetchone()[0], 0)
+
+    # ---------- 第 1 轮评审 ----------
+    def test_reader_never_sees_other_station_info(self):
+        """Codex 第 1 轮必须修 1：草稿 / 版本原文可能含别站设备编码和名称（草稿暂存的、版本发布后设备移站的）。只读角色：草稿原文、
+        导出草稿 / 当前版本 / 某一版 → 403；预览（草稿 / 已发布 / 当前 / 某一版）和状态里不出现别站编码和名称。能编辑的人照常拿原文和详情。"""
+        foreign = {"version": 1, "devices": [{"id": "c1", "type": "compressor", "device": f"{ST_A}-c1"},
+                                             {"id": "x", "type": "compressor", "device": f"{ST_B}-m1", "name": B_NAME}], "links": [["c1", "x"]]}
+        broken = {"schema": "newco.twin.site/2", "assets": [{"id": f"{ST_B}-m1", "template": "no.such", "name": B_NAME}]}
+        with self.su.transaction():   # 已发布的版本里有别站引用（直接插版本行：发布接口会拦，这里模拟发布后设备移了站）
+            vid = self.su.execute("INSERT INTO twin_layout_version (tenant_id, station_id, seq, mode, content) VALUES (%s, %s, 1, 'full', %s) "
+                                  "RETURNING id", (self.tenant, self.sid[ST_A], json.dumps(foreign))).fetchone()[0]
+            self.su.execute("INSERT INTO twin_layout (station_id, tenant_id, published_id) VALUES (%s, %s, %s)", (self.sid[ST_A], self.tenant, vid))
+        secret = (f"{ST_B}-m1", B_NAME)
+        for draft, mode in ((foreign, "full"), (broken, "full")):
+            self.save(draft, mode=mode)
+            with self.subTest(draft=draft.get("schema", "legacy")):
+                for who in ("demo-admin", "lab", "demo-operator", "viewer"):
+                    for tail in ("/draft", "/export?source=draft", "/export?source=published", "/export?seq=1"):
+                        r = self.req(who, "GET", self.url(tail))
+                        self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"), (who, tail))
+                    for tail in ("", "/preview?source=draft", "/preview?source=published", "/preview", "/preview?seq=1", "/versions"):
+                        text = self.ok(self.req(who, "GET", self.url(tail))) and self.req(who, "GET", self.url(tail)).text
+                        for x in secret:
+                            self.assertNotIn(x, text, (who, tail))
+                p = self.ok(self.req("viewer", "GET", self.url("/preview?source=draft")))
+                self.assertTrue(p["issues"])                                          # 只读角色仍看得到问题清单（界面设计 1.8）
+                self.assertTrue(all(i.get("ref") is None for i in p["issues"]))
+                full = self.req("platform-admin", "GET", self.url("/preview?source=draft")).text   # 能编辑的人：详情照给
+                self.assertEqual(self.req("platform-admin", "GET", self.url("/draft")).json()["content"], draft)
+                if draft is broken:
+                    self.assertIn(f"{ST_B}-m1", full)
+
+    def _slow_row(self, delay=0.4):
+        """写接口读到每站一行（加锁那次）后多停一会儿，让并发的另一个请求一定落在这段窗口里。"""
+        from newco import api_admin_twin as T
+        orig = T._row
+
+        def slow(c, st, lock=False):
+            out = orig(c, st, lock)
+            if lock:
+                time.sleep(delay)
+            return out
+        return mock.patch.object(T, "_row", slow)
+
+    def _parallel(self, reqs):
+        """几个请求各用自己的 TestClient、在屏障后同时发出。返回各自的响应（按 reqs 的顺序）。"""
+        from fastapi.testclient import TestClient
+        gate, out = threading.Barrier(len(reqs)), [None] * len(reqs)
+
+        def run(i, who, method, path, body):
+            cl = TestClient(self.api.app)
+            gate.wait()
+            out[i] = cl.request(method, path, cookies={self.auth.COOKIE: self.tokens[who]}, json=body)
+        ts = [threading.Thread(target=run, args=(i, *r)) for i, r in enumerate(reqs)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(30)
+        return out
+
+    def test_concurrent_draft_save_one_wins(self):
+        """Codex 第 1 轮必须修 2：同站两个请求带同一个 draft_rev 同时存草稿 → 一个 200、一个 409，草稿是赢的那一份（不被覆盖）。"""
+        a, b = rename(f"{ST_A}-c1", "甲"), rename(f"{ST_A}-c1", "乙")
+        with self._slow_row():
+            ra, rb = self._parallel([("platform-admin", "PUT", self.url("/draft"), {"draft_rev": 0, "mode": "overlay", "content": a}),
+                                     ("agent_demo", "PUT", self.url("/draft"), {"draft_rev": 0, "mode": "overlay", "content": b})])
+        self.assertEqual(sorted((ra.status_code, rb.status_code)), [200, 409], (ra.text, rb.text))
+        win = a if ra.status_code == 200 else b
+        d = self.ok(self.req("platform-admin", "GET", self.url("/draft")))
+        self.assertEqual((d["content"], d["draft_rev"]), (win, 1))
+        self.assertEqual(len(self.audits("twin_layout.draft_save")), 1)
+
+    def test_concurrent_version_writes_unique_seq(self):
+        """并发生成版本（两个回滚、回滚 + 发布）：都完成（没有 500），seq 唯一且连续，当前发布的是后提交的那个。"""
+        for name in ("一", "二"):
+            self.publish(rename(f"{ST_A}-c1", name))
+        with self._slow_row():
+            rs = self._parallel([("platform-admin", "POST", self.url("/rollback"), {"seq": 1, "confirm": ST_A}),
+                                 ("agent_demo", "POST", self.url("/rollback"), {"seq": 1, "confirm": ST_A})])
+        self.assertEqual([r.status_code for r in rs], [201, 201], [r.text for r in rs])
+        self.save(rename(f"{ST_A}-c1", "三"))
+        with self._slow_row():
+            rs = self._parallel([("platform-admin", "POST", self.url("/publish"), {"draft_rev": self.rev()}),
+                                 ("agent_demo", "POST", self.url("/rollback"), {"seq": 2, "confirm": ST_A})])
+        self.assertEqual([r.status_code for r in rs], [201, 201], [r.text for r in rs])
+        seqs = [r[0] for r in self.su.execute("SELECT seq FROM twin_layout_version WHERE station_id = %s ORDER BY seq", (self.sid[ST_A],))]
+        self.assertEqual(seqs, [1, 2, 3, 4, 5, 6])
+        cur = self.su.execute("SELECT v.seq FROM twin_layout t JOIN twin_layout_version v ON v.id = t.published_id WHERE t.station_id = %s",
+                              (self.sid[ST_A],)).fetchone()[0]
+        self.assertEqual(cur, 6)
+
+    def test_publish_while_board_computing_old_layout(self):
+        """看板正在算旧布局（发布提交前读了库、提交后才写缓存）时发布：发布返回后看板读到的是新版本（_drop_cache 等那次算完再清）。"""
+        orig, read, first = self.api._twin_compose, threading.Event(), [True]
+
+        def slow(st, pick=None, conn=None):
+            out = orig(st, pick, conn)
+            if pick is None and conn is None and first[0]:   # 只拖慢第一次看板计算
+                first[0] = False
+                read.set()
+                time.sleep(0.8)
+            return out
+        with mock.patch.object(self.api, "_twin_compose", slow):
+            box = []
+            t = threading.Thread(target=lambda: box.append(self._parallel([("platform-admin", "GET",
+                                                                            f"/api/stations/{self.sid[ST_A]}/twin/layout", None)])[0]))
+            t.start()
+            self.assertTrue(read.wait(10))
+            self.publish(rename(f"{ST_A}-c1", "新名字"))
+            t.join(30)
+            self.assertEqual(next(d for d in box[0].json()["devices"] if d.get("device") == f"{ST_A}-c1")["name"], "c1 号机")   # 旧的那次
+            self.assertEqual(self.board()[1]["name"], "新名字")
+
+    def test_malformed_overlay_draft_never_500(self):
+        """Opus 第 1 轮建议 1：改动层各段类型不对（hide 是对象 / 数字、patch 是数组、add 是对象…）存成草稿后，状态 / 预览 / 发布 / 导入
+        都不 500（合并时整段忽略记 overlay_bad，_evaluate 的隐藏 / 坐标统计也按空处理）。"""
+        bads = (1, "x", True, [1], {"k": 1}, [[1]])
+        paths = (("assets",), ("assets", "hide"), ("assets", "patch"), ("assets", "add"), ("bindings",), ("topology",),
+                 ("topology", "pipes"), ("views",), ("views", "2d"), ("views", "2d", "nodes"), ("views", "3d"), ("views", "3d", "place"),
+                 ("title",))
+        for path in paths:
+            for bad in bads:
+                content = ov()
+                d = content
+                for k in path[:-1]:
+                    d = d.setdefault(k, {})
+                d[path[-1]] = bad
+                with self.subTest(path=".".join(path), bad=bad):
+                    self.save(content)
+                    for method, tail, body in (("GET", "", None), ("GET", "/preview?source=draft", None),
+                                               ("POST", "/import", {"draft_rev": self.rev(), "content": content, "check_only": True}),
+                                               ("POST", "/publish", {"draft_rev": self.rev()})):
+                        r = self.req("platform-admin", method, self.url(tail), json=body)
+                        self.assertLess(r.status_code, 500, (tail, r.text[:300]))
+                    self.wipe()
 
     def test_drafts_never_reach_board(self):
         """草稿 / 导入不影响看板：只有发布才变。"""

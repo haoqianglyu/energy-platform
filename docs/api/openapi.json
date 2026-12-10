@@ -21402,7 +21402,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "get": {
-        "description": "草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。",
+        "description": "草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。\n原文没经过逐项核对（草稿可以暂存别站引用，发布时才拦），只给有写权限的人；只读角色 403，看草稿走预览（已核对）。",
         "operationId": "twin_draft",
         "parameters": [
           {
@@ -21450,14 +21450,10 @@
           "kind": "admin",
           "roles": [
             "platform_admin",
-            "agent_admin",
-            "tenant_admin",
-            "site_manager",
-            "operator",
-            "viewer"
+            "agent_admin"
           ],
-          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）、租户管理员（本租户）、站点管理员（本站）、运维员（本站）、巡查员（本站）；范围以该角色的实际有效授权为准。",
-          "write": false
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
@@ -21536,7 +21532,7 @@
     },
     "/api/admin/projects/{station_id}/twin/export": {
       "get": {
-        "description": "原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。",
+        "description": "原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。\n草稿 / 版本原文没经过逐项核对（可能含别站引用：草稿暂存的、或版本发布后设备移了站），只给有写权限的人；\n自动底图只由本站设备现算，6 个角色都能导。",
         "operationId": "twin_export",
         "parameters": [
           {
@@ -21618,7 +21614,7 @@
             "description": "未登录或会话过期"
           },
           "403": {
-            "description": "没有孪生图能力（写：只给平台 / 代理商管理员；演示账号不能写）"
+            "description": "没有孪生图能力；导出草稿 / 版本原文要写权限（只读角色只能导出自动底图）"
           },
           "404": {
             "description": "项目不存在 / 没有草稿 / 没发布过 / 版本不存在"
@@ -21724,7 +21720,7 @@
     },
     "/api/admin/projects/{station_id}/twin/preview": {
       "get": {
-        "description": "编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；\n已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。",
+        "description": "编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；\n已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。\n布局都经过逐项核对（不属于本站的设备 / 测点已摘掉）。只读角色：问题清单只留不含外部信息的项（其余只给级别、问题码和通用说明），\nfallback 只给一句通用说明，布局里不带编译问题清单。",
         "operationId": "twin_preview",
         "parameters": [
           {

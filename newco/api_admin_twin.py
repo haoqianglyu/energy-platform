@@ -13,7 +13,8 @@ POST   /api/admin/projects/{id}/twin/rollback   回滚（confirm = 站码）：�
 POST   /api/admin/projects/{id}/twin/withdraw   撤回发布（confirm = 站码）：看板回到仓库文件 / 主机文件 / 自动图
 
 权限：能力 twin_layout（authz.ADMIN_CAPS）。读：6 个角色都有（客户侧只读）；写：平台管理员（全部项目）、代理商管理员（本代理商名下
-项目）；演示账号（只读名单）写一律 403。看不到的项目一律 404（同 api_admin_devcfg._station）。写操作都记审计 twin_layout.*。
+项目）；演示账号（只读名单）写一律 403。草稿 / 版本原文（GET draft、export 草稿 / 版本）没经过逐项核对，也只给有写权限的人；
+只读角色看布局走预览（已逐项核对），问题清单只留不含外部信息的项（_for_reader）。看不到的项目一律 404（同 api_admin_devcfg._station）。写操作都记审计 twin_layout.*。
 问题清单（逐项）只在这里下发；看板布局接口仍只给一句 layout_warning（计划 §4.3）。
 发布 / 回滚 / 撤回在一个事务里写版本行 + 每站一行，提交后清本进程的 twin-layout / twin-live 缓存（api 单进程，计划 §9.2 第 2 条），
 看板布局接口立即返回新内容。草稿、版本内容上限 512 KB（UTF-8 紧凑 JSON），超了 413 too_large。
@@ -302,6 +303,19 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
     return got
 
 
+# 只读角色（客户侧、演示账号）看问题清单（界面设计 1.8）：只留不含外部信息的项。逐项核对 / 改动层合并 / new_device 的说明只写位置和
+# 本站设备；compile_site 的问题、画不出来的原因可能带节点 id、引用、原文片段（PR-4 Codex 第 1 轮必须修 1）→ 只给级别、问题码和一句通用说明
+SAFE_CODES = ("device_gone", "point_gone", "pipe_dropped", "overlay_orphan", "overlay_bad", "new_device")
+READER_MSG = {"error": "这一份有错误，画不出来或不能发布（详情只给能编辑的人看）", "warn": "有一处不完整（详情只给能编辑的人看）",
+              "info": "系统已自动处理一处（详情只给能编辑的人看）"}
+READER_FALLBACK = "这一份画不出来，已改用自动图"
+
+
+def _for_reader(issues: list[dict]) -> list[dict]:
+    return [{k: v for k, v in i.items() if k != "ref"} if i["code"] in SAFE_CODES else
+            {"level": i["level"], "code": i["code"], "msg": READER_MSG[i["level"]]} for i in issues]
+
+
 def _issue(level, code, msg, path=None, **kw) -> dict:
     return {"level": level, "code": code, "msg": msg, **({"path": path} if path else {}), **kw}
 
@@ -337,7 +351,8 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
     hidden = set()
     if ov is not None:   # 改动层：隐藏的；摆过坐标时排在「未摆放」行的（底图和改动层都没给坐标，twin_store._place）
         oa = ov.get("assets") if isinstance(ov.get("assets"), dict) else {}
-        hidden = {h for h in oa.get("hide") or [] if isinstance(h, str) and h in names}
+        hide = oa.get("hide")   # 坏草稿（hide 不是数组）按空处理：合并时 twin_store 已整段忽略并记 overlay_bad
+        hidden = {h for h in hide if isinstance(h, str) and h in names} if isinstance(hide, list) else set()
         v2 = (ov.get("views") or {}).get("2d") if isinstance(ov.get("views"), dict) else None
         pinned = set((v2 or {}).get("nodes") or {}) if isinstance(v2, dict) and isinstance(v2.get("nodes"), dict) else set()
         base_xy = set(((base.get("views") or {}).get("2d") or {}).get("nodes") or {})
@@ -428,11 +443,12 @@ def twin_admin_status(station_id: Sid, request: Request):
             n, text = _diff(pub_content, pub_mode, row["draft"], row["draft_mode"])
             draft = {"mode": row["draft_mode"], "by": _by(row, _privileged(sc, st["agent_id"])), "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
             counts, of = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])["counts"], "draft"
-        priv = _privileged(sc, st["agent_id"])
+        priv, editor = _privileged(sc, st["agent_id"]), _can_edit(c, request, st)
+        fallback = cur["meta"]["error"] if editor or not cur["meta"]["error"] else READER_FALLBACK
         return {"station_id": st["id"], "station_code": st["code"], "twin_auto": A._twin_auto_on(), "source": cur["meta"]["source"],
-                "fallback": cur["meta"]["error"], "published": _vout(pv, row["published_id"], priv) if pv else None,
+                "fallback": fallback, "published": _vout(pv, row["published_id"], priv) if pv else None,
                 "draft_rev": row["draft_rev"], "draft": draft, "issues": {"of": of, **counts}, "devices": cur["devices"],
-                "can_edit": _can_edit(c, request, st)}
+                "can_edit": editor}
 
 
 def _pick(c, st: dict, row: dict, source: str, seq: int | None):
@@ -460,13 +476,19 @@ def twin_preview(station_id: Sid, request: Request,
                  source: Literal["current", "draft", "published", "auto"] = Query("current", description="current = 客户现在看到的（同看板）；draft 草稿；published 当前发布的版本；auto 通用自动底图（不看 TWIN_AUTO）"),
                  seq: int | None = Query(None, ge=1, description="看某一版（给了就不看 source）")):
     """编译后的布局（和看板同一套渲染）+ 逐项问题清单。草稿里引用了不在本站的设备 / 测点、编译有 error 记 error（发布会被拦）；
-    已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。"""
+    已发布的版本这类问题已自动摘掉，记 info。那一份画不出来时 used 为 auto / default，fallback 写原因。
+    布局都经过逐项核对（不属于本站的设备 / 测点已摘掉）。只读角色：问题清单只留不含外部信息的项（其余只给级别、问题码和通用说明），
+    fallback 只给一句通用说明，布局里不带编译问题清单。"""
     with A.pool.connection() as c:
         st, _ = _station(c, request, False)
         pick, content, _mode = _pick(c, st, _row(c, st), source, seq)
         ev = _evaluate(c, st, pick, source == "draft" and seq is None, content)
-        return {"source": "version" if seq is not None else source, "seq": seq, "used": ev["meta"]["source"], "fallback": ev["meta"]["error"],
-                "layout": ev["layout"], "issues": ev["issues"], "counts": ev["counts"], "devices": ev["devices"]}
+        lay, issues, fallback = ev["layout"], ev["issues"], ev["meta"]["error"]
+        if not _can_edit(c, request, st):
+            lay, issues = {k: v for k, v in lay.items() if k != "issues"}, _for_reader(issues)
+            fallback = fallback and READER_FALLBACK
+        return {"source": "version" if seq is not None else source, "seq": seq, "used": ev["meta"]["source"], "fallback": fallback,
+                "layout": lay, "issues": issues, "counts": ev["counts"], "devices": ev["devices"]}
 
 
 @router.get("/api/admin/projects/{station_id}/twin/versions", tags=[T.TWIN_ADMIN], response_model=VersionPage, summary="孪生图版本列表",
@@ -482,11 +504,12 @@ def twin_versions(station_id: Sid, request: Request, params: listing.PageParams 
 
 
 @router.get("/api/admin/projects/{station_id}/twin/draft", tags=[T.TWIN_ADMIN], response_model=DraftOut, summary="孪生图草稿",
-            responses=_errs(), openapi_extra=_doc())
+            responses=_errs(), openapi_extra=_doc(True))
 def twin_draft(station_id: Sid, request: Request):
-    """草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。"""
+    """草稿原文和 draft_rev（编辑器打开时、409 后「载入对方的」）。没有草稿时 content 为 null，draft_rev 照给（存草稿要带）。
+    原文没经过逐项核对（草稿可以暂存别站引用，发布时才拦），只给有写权限的人；只读角色 403，看草稿走预览（已核对）。"""
     with A.pool.connection() as c:
-        st, sc = _station(c, request, False)
+        st, sc = _station(c, request, True)
         row = _row(c, st)
         return {"draft_rev": row["draft_rev"], "mode": row["draft_mode"], "content": row["draft"], "by": _by(row, _privileged(sc, st["agent_id"])),
                 "at": row["at"],
@@ -494,16 +517,19 @@ def twin_draft(station_id: Sid, request: Request):
 
 
 @router.get("/api/admin/projects/{station_id}/twin/export", tags=[T.TWIN_ADMIN], response_model=dict[str, Any], summary="导出孪生图 JSON",
-            responses=_errs((404, "项目不存在 / 没有草稿 / 没发布过 / 版本不存在")),
+            responses=_errs((403, "没有孪生图能力；导出草稿 / 版本原文要写权限（只读角色只能导出自动底图）"),
+                            (404, "项目不存在 / 没有草稿 / 没发布过 / 版本不存在")),
             openapi_extra={**_doc(), "responses": {"200": {"description": "JSON 原文（附件下载）", "content": {"application/json": {
                 "schema": {"type": "object", "description": "改动层 / schema 2 文档 / 旧格式文档原文"},
                 "example": {"schema": "newco.twin.overlay/1", "views": {"2d": {"nodes": {"c1": [120, 200]}}}}}}}}})
 def twin_export(station_id: Sid, request: Request,
                 source: Literal["draft", "published", "auto"] = Query("published", description="draft 草稿；published 当前发布的版本；auto 通用自动底图（schema 2，可改了再整份导入）"),
                 seq: int | None = Query(None, ge=1, description="导出某一版（给了就不看 source）")):
-    """原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。"""
+    """原文，可原样再导入。仓库 / 主机文件不从这里导（在仓库里）。读接口，不记审计。
+    草稿 / 版本原文没经过逐项核对（可能含别站引用：草稿暂存的、或版本发布后设备移了站），只给有写权限的人；
+    自动底图只由本站设备现算，6 个角色都能导。"""
     with A.pool.connection() as c:
-        st, _ = _station(c, request, False)
+        st, _ = _station(c, request, source != "auto" or seq is not None)
         _p, content, _mode = _pick(c, st, _row(c, st), source, seq)
         if content is None:   # auto
             ev = A._twin_compose(st, "auto", conn=c)[1]["ctx"]
@@ -662,6 +688,6 @@ def twin_withdraw(station_id: Sid, body: WithdrawBody, request: Request):
             seq = _version(c, st, vid=row["published_id"])[1]
             c.execute("UPDATE twin_layout SET published_id = NULL WHERE station_id = %s", (st["id"],))
             audit(c, request, "twin_layout.withdraw", "station", st["id"], {"version_id": row["published_id"], "seq": seq}, station_id=st["id"])
-            src = _evaluate(c, st, None, False)["meta"]["source"]
+        src = _evaluate(c, st, None, False)["meta"]["source"]   # 提交之后算：撤回后看板会用哪份
     _drop_cache(st["id"])   # 连接已还回连接池（事务已提交）再清
     return {"ok": True, "source": src}
