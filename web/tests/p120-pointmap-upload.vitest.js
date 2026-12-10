@@ -343,3 +343,21 @@ test('JSON 的 alarms / params：预览说明发布时再校验；告警引用�
   expect($('[data-testid=upload-alarm-miss]').textContent).toContain('告警 gone 引用的测点 i_a 不在点表里')
   expect(saveBtn().disabled).toBe(false)
 })
+
+test('不悄悄截断 / 改写（Codex 第 1 轮必须修）：说明超 300 字、手册出处超 500 字、JSON 量程不是两项，都报问题、原值不改', () => {
+  const p = jsonToPoints(JSON.stringify({ manual: 'm'.repeat(501), points: [
+    { key: 'u', addr: 0, type: 'uint16', unit: 'V', note: 'n'.repeat(301) },
+    { key: 'i', addr: 1, type: 'uint16', unit: 'A', range: [0, 100, 200] },
+    { key: 'p', addr: 2, type: 'uint16', unit: 'kW', note: 'n'.repeat(300), range: [0, 100] },
+  ] }))
+  expect(p.fileProblems.some((x) => x.includes('手册出处超过 500 字'))).toBe(true)
+  expect(planBody(p).manual.length).toBe(501)
+  expect(p.rows[0].problems.some((x) => x.includes('超过 300 字'))).toBe(true)
+  expect(p.rows[0].note.length).toBe(301)
+  expect(p.rows[1].problems.some((x) => x.includes('range 要写成'))).toBe(true)
+  expect(reparse(p.rows[1], { unit: 'A' }).problems.some((x) => x.includes('range 要写成'))).toBe(true)   // 改别的项重新检查也不消失
+  expect(p.rows[2].problems).toEqual([])                                                                 // 正好 300 字、两项量程照常
+  const t = tableToPoints([['手册出处', 'x'.repeat(501)], ['地址', '平台测点键', '数据类型', '单位', '说明'], ['0', 'u', 'uint16', 'V', 'd'.repeat(301)]])
+  expect(t.fileProblems.some((x) => x.includes('手册出处超过 500 字'))).toBe(true)
+  expect(t.rows[0].problems.some((x) => x.includes('超过 300 字'))).toBe(true)
+})

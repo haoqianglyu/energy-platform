@@ -81,12 +81,15 @@ export function toRow(get, line) {
   if (YES.includes(c)) r.counter = true
   else if (!NO.includes(c)) problems.push(`是否累计量「${txt(get('counter'))}」请填 是 / 否`)
   const note = [txt(get('name')), txt(get('desc'))].filter(Boolean).join('；')
-  if (note) r.note = note.slice(0, 300)
+  if (note.length > NOTE_MAX) problems.push(`名称和说明合起来超过 ${NOTE_MAX} 字（现在 ${note.length} 字），请删短`)   // 不悄悄截断（Codex 第 1 轮必须修）
+  if (note) r.note = note
   if (txt(get('name'))) r.name = txt(get('name')).slice(0, 60)   // 只在前端用（列出丢弃了哪些行），不发给后端
   // 原始格子留在行上（只在前端用）：预览里改一行时以它为底，只盖用户改过的项，解析失败被丢掉的字段不会变成「没填」
   r._cells = Object.fromEntries(CELLS.map((f) => [f, get(f)]))
   return { row: r, problems }
 }
+const NOTE_MAX = 300, MANUAL_MAX = 500
+const manualProblem = (meta) => (meta.manual && meta.manual.length > MANUAL_MAX ? `手册出处超过 ${MANUAL_MAX} 字（现在 ${meta.manual.length} 字），请删短` : '')
 const CELLS = ['fc', 'addr', 'key', 'unit', 'scale', 'type', 'interval_s', 'lo', 'hi', 'counter', 'name', 'desc']
 
 /**
@@ -122,6 +125,7 @@ export function tableToPoints(table) {
   const fileProblems = rows.length ? [] : ['表头下面没有测点']
   if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
   if (boProblem) fileProblems.push(boProblem)
+  if (manualProblem(meta)) fileProblems.push(manualProblem(meta))
   return { meta, rows, fileProblems }
 }
 
@@ -150,13 +154,16 @@ export function jsonToPoints(text) {
       counter: p.counter === true ? '是' : '', name: '', desc: p.note })[f]
     const { row, problems } = toRow(get, i + 1)
     // 文件里带了、上传会丢掉的字段：预览里改不到，改别的项重新检查时也照旧带上（_extra）
-    const _extra = [['convert', 'convert（mA 换算）'], ['expected_interval_s', 'expected_interval_s（超时判定周期）'], ['field', 'field（推送型字段名）']]
+    let _extra = [['convert', 'convert（mA 换算）'], ['expected_interval_s', 'expected_interval_s（超时判定周期）'], ['field', 'field（推送型字段名）']]
       .filter(([k]) => p[k] != null).map(([, what]) => `带 ${what} 的测点上传暂不支持（会丢掉），请用「从空白开始」粘贴 JSON`)
+    // range 只认 [下限, 上限] 两个数；多一项、少一项都不悄悄改成别的值（Codex 第 1 轮必须修），改一行重新检查时照旧带上
+    if (p.range != null && !(Array.isArray(p.range) && p.range.length === 2)) _extra.push(`range 要写成 [下限, 上限] 两个数（现在是 ${JSON.stringify(p.range).slice(0, 40)}）`)
     return { ...row, problems: [...problems, ..._extra], _extra }
   })
   const fileProblems = rows.length ? [] : ['points 是空的']
   if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
   if (boProblem) fileProblems.push(boProblem)
+  if (manualProblem(meta)) fileProblems.push(manualProblem(meta))
   return { meta, rows, fileProblems, extra }
 }
 
@@ -187,7 +194,7 @@ export function reparse(r, edits) {
 /** 发给后端的测点行（去掉本地问题字段） */
 export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
-  ...(parsed.meta.manual ? { manual: parsed.meta.manual.slice(0, 500) } : {}),
+  ...(parsed.meta.manual ? { manual: parsed.meta.manual } : {}),   // 超长已作为文件问题挡住保存，这里不截
   points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => r),   // 这几个只在前端用
 })
 
