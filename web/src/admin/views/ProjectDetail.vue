@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+// 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）；重取失败只提示「刷新失败」，不清掉详情。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
@@ -21,6 +22,7 @@ import ListPager from '@/components/list/ListPager.vue'
 import ProjectFlags from '../components/ProjectFlags.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
 import LicenseCard from '../components/LicenseCard.vue'
+import StageBar from '../components/StageBar.vue'
 import DeviceConfigTab from '../components/DeviceConfigTab.vue'
 import { canSeeDevcfg } from '../devcfg.js'
 import { refreshPending } from '../pending.js'
@@ -51,7 +53,16 @@ async function retSave(confirm) {
 }
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
 async function load() { err.value = ''; try { p.value = await api.project(route.params.id) } catch (e) { err.value = errText(e); p.value = null } }
-watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; load() } }, { immediate: true })
+// 阶段条标记后 / 409 冲突后重取：失败时保留当前详情和打开着的对话框，只在阶段条下面提示一句（不像首次加载那样整页换成报错）
+const refreshErr = ref('')
+async function refresh() {
+  const id = route.params.id
+  refreshErr.value = ''
+  try { const x = await api.project(id); if (id === route.params.id) p.value = x } catch (e) { if (id === route.params.id) refreshErr.value = `刷新失败（${errText(e)}），页面上可能还是旧状态，请稍后刷新本页` }
+}
+// 换项目：页签不在这里硬置回 info（P1-08 原写法），交给下面「地址栏 → 页面」按新地址的 ?tab= 定——新地址没带 tab 就是基本信息，
+// 带了（前进 / 后退回来）就回到那个页签；两处都写 tab 会互相打架，还会把地址里的 ?tab= 冲掉
+watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; refreshErr.value = ''; load() } }, { immediate: true })
 // 页面 → 地址栏：走全页共用的写入链（lib/queryChain.js），和设备配置的 ?gw= 等同一 tick 写也不会互相冲掉
 watch(tab, (t) => { if (!route.params.id || (route.query.tab || 'info') === t) return
   patchQuery(router, { tab: t === 'info' ? '' : t, ...(t === 'devcfg' ? {} : Object.fromEntries(DEVCFG_KEYS.map((k) => [k, '']))) }) })
@@ -86,7 +97,7 @@ const info = computed(() => {
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
             <h1 class="flex items-center gap-3 font-serif text-2xl font-semibold tracking-tight"><TitleIcon />{{ p.name }}</h1>
-            <Badge variant="outline" class="gap-1.5" data-testid="project-status"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge>
+            <Badge variant="outline" class="gap-1.5" data-testid="project-status" title="运行状态"><span class="size-1.5 rounded-full" :class="dot[p.status]" />{{ STATUS[p.status] }}</Badge>
             <Badge v-if="!can('projects', 'rw') || !inner" variant="outline" class="gap-1 text-muted-foreground"><Eye class="size-3" />只读</Badge>
           </div>
           <div class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
@@ -97,6 +108,8 @@ const info = computed(() => {
           </div>
         </div>
       </div>
+      <StageBar v-if="p.stage" :project="p" @changed="refresh(); refreshPending()" />
+      <p v-if="refreshErr" role="status" class="-mt-3 text-xs text-destructive" data-testid="stage-refresh-err">{{ refreshErr }}</p>
 
       <Tabs v-model="tab">
         <TabsList class="max-w-full overflow-x-auto">
@@ -129,7 +142,7 @@ const info = computed(() => {
           <ConfirmDanger v-model:open="retAsk" :title="`把原始数据保留改为 ${retDays} 天？`" :description="`客户「${p.tenant.name}」名下全部项目一起改，会记一条操作日志。`"
             :expect="p.code" expect-label="站码" confirm-text="确认修改" :busy="retBusy" :error="retErr" @confirm="retSave" />
           <div class="flex flex-col gap-4">
-          <LicenseCard v-if="can('licenses')" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
+          <LicenseCard v-if="can('licenses')" :key="p.stage" :project="p" @changed="(l) => { p = { ...p, license: l }; refreshPending() }" />
           <div v-if="p.application" class="flex flex-col gap-2 rounded-lg border p-5 text-sm" data-testid="project-application">
             <div class="font-medium">报备单 #{{ p.application.id }}</div>
             <p class="text-muted-foreground">{{ p.application.submitted_by_login }} 于 {{ day(p.application.created_at) }} 提交，{{ day(p.application.reviewed_at) }} 通过。</p>

@@ -1,6 +1,8 @@
 <script setup>
 // 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
 // YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
+// P1-08：跟进阶段的项目顶上一句说明（签合同后才能配置网关和设备）；没有网关时只显示这句，不出空表。前端不知道拦截开关
+// PROJECT_STAGE_ENFORCE 开没开（me 里没有），所以已有网关时（开关关着时登记的）照常显示、照常可用，真拦由后端 409 project_lead 说。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
 // P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
@@ -25,6 +27,7 @@ import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import HardwareCode from './HardwareCode.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
+import { LEAD_DEVCFG_NOTE } from '../stage.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
@@ -38,6 +41,7 @@ let gidFromUrl = false
 const setGidFromUrl = (g) => { if (g !== gid.value) { gidFromUrl = true; gid.value = g } }
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
 const yaml = computed(() => cfg.value?.config_source === 'yaml')
+const lead = computed(() => props.project.stage === 'lead')
 const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
 const dirty = computed(() => cfg.value && cfg.value.draft.cfg_version !== cfg.value.latest?.cfg_version)
 const empty = () => Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })
@@ -190,12 +194,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
 
 <template>
   <div class="flex flex-col gap-5" data-testid="devcfg">
+    <p v-if="lead && !off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-lead">{{ LEAD_DEVCFG_NOTE }}</p>
     <p v-if="off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-off">项目设备配置功能还没在这个环境开启（PROJECT_DEVICE_CONFIG）。</p>
     <div v-else-if="err" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="devcfg-error">
       <span class="min-w-0 flex-1">加载失败：{{ err }}</span><Button size="sm" variant="outline" data-testid="devcfg-retry" @click="retry">重试</Button></div>
     <Skeleton v-else-if="!gws" class="h-40 w-full" />
-    <p v-else-if="!gws.length" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
-    <template v-else>
+    <p v-else-if="!gws.length && !lead" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
+    <template v-else-if="gws.length">
       <div class="flex flex-wrap items-center gap-3">
         <Select v-if="gws.length > 1" v-model="gid"><SelectTrigger class="w-80 max-w-full" data-testid="pick-gateway"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem v-for="g in gws" :key="g.id" :value="g.id">{{ g.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ g.id }}</span></SelectItem></SelectContent></Select>

@@ -54,7 +54,7 @@ afterEach(() => { while (mounted.length) mounted.pop().unmount(); document.body.
 describe('项目列表', () => {
   test('首屏带 facets；统计卡和提醒来自 facets；翻页发请求、地址栏写 page', async () => {
     const { w, q } = await setup('/projects')
-    expect(api.projects.mock.calls[0][0]).toMatchObject({ page: 1, page_size: 20, facets: 'status,license_state,station_type' })
+    expect(api.projects.mock.calls[0][0]).toMatchObject({ page: 1, page_size: 20, facets: 'stage,status,license_state,station_type' })   // P1-08 加了阶段
     expect(w.findAll('[data-testid^="project-row-"]').length).toBe(20)
     expect(w.find('[data-testid="license-remind"]').text()).toContain('2')
     await w.findAll('button').find((b) => b.attributes('aria-label') === '下一页').trigger('click'); await settle()

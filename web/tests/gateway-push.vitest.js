@@ -211,13 +211,14 @@ describe('GatewayCreds', () => {
 })
 
 describe('RegisterGatewayDialog', () => {
-  const ST2 = [{ id: 3, name: '2 号站', code: 'st-2' }]
+  // 项目下拉自己取（P1-08：只列已签合同 / 已交付，见 p108-project-stage.vitest.js）
+  beforeEach(() => { api.projects = async () => ({ items: [{ id: 3, name: '2 号站', code: 'st-2', stage: 'signed' }], total: 1 }) })
   // P1-10：主路径不选网关资产，平台生成编号；成功后对话框不关，显示 display_code（大写）供贴标，点「完成」才通知列表
   test('主路径：不拉网关资产、不带 asset_id；成功后显示接口给的大写编号，点「完成」才 emit created', async () => {
     api.assets = vi.fn(async () => ({ items: [] }))
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-7k3m9q', display_code: 'KD-GW-7K3M9Q', name: '1 号网关' } }
-    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: ST2 }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     expect(api.assets).not.toHaveBeenCalled()
     expect(body().querySelector('[data-testid="gw-reg-asset"]')).toBe(null)
@@ -235,7 +236,7 @@ describe('RegisterGatewayDialog', () => {
   test('登记请求在路上时关不掉（右上角 / 取消 / Esc 都不行）；晚到的成功照样显示编号，点「完成」才 emit created', async () => {
     let ok
     api.registerGateway = () => new Promise((r) => { ok = r })
-    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: ST2 }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     Object.assign(w.vm.$.setupState.f, { station_id: '3', name: 'A' }); await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
@@ -253,7 +254,7 @@ describe('RegisterGatewayDialog', () => {
   })
   test('编号前端不自己拼：接口没给 display_code（老接口）就原样显示 id', async () => {
     api.registerGateway = async () => ({ id: 'gw-abc123', name: 'A' })
-    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: ST2 }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     Object.assign(w.vm.$.setupState.f, { station_id: '3', name: 'A' }); await flushPromises()
     body().querySelector('[data-testid="gw-reg-ok"]').click(); await flushPromises()
@@ -264,7 +265,7 @@ describe('RegisterGatewayDialog', () => {
     api.assets = vi.fn(async (p) => { expect(p.category).toBe('edge_gateway'); return { items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] } })
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-1', display_code: 'KD-GW-1' } }
-    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: ST2 }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     const st = w.vm.$.setupState
     st.f.station_id = '3'; st.f.name = 'A'
@@ -277,10 +278,23 @@ describe('RegisterGatewayDialog', () => {
     expect(calls).toEqual([{ station_id: 3, asset_id: 5, name: 'A', config_source: 'yaml' }])
     w.unmount()
   })
+  test('项目 / 网关资产加载失败分别提示；切次要入口不把「项目加载失败」清掉', async () => {
+    api.projects = async () => { throw new Error('boom') }
+    api.assets = async () => { throw new Error('nope') }
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
+    await w.setProps({ open: true }); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-err"]').textContent).toContain('项目加载失败')
+    body().querySelector('[data-testid="gw-reg-toggle-asset"]').click(); await flushPromises()
+    const t = body().querySelector('[data-testid="gw-reg-err"]').textContent
+    expect(t).toContain('项目加载失败'); expect(t).toContain('网关资产加载失败')
+    body().querySelector('[data-testid="gw-reg-toggle-asset"]').click(); await flushPromises()
+    expect(body().querySelector('[data-testid="gw-reg-err"]').textContent).not.toContain('网关资产加载失败')
+    w.unmount()
+  })
   test('CONFIG_PUSH 开：默认平台管理（db），可改选本机 YAML', async () => {
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'kd-gw-abc123', display_code: 'KD-GW-ABC123' } }
-    const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true, stations: ST2 }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     let st = w.vm.$.setupState
     expect(st.f.config_source).toBe('db')

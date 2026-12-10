@@ -3,6 +3,7 @@
 // P1-10 去 SN：不用先在设备库录网关资产。平台生成编号（KD-GW- 加 6 位，库里存小写），同一事务建好台账；
 // 成功后对话框不关，大字显示接口给的 display_code（大写，前端不自己拼）供贴标，点「完成」再去详情生成开通包。
 // 次要入口「从已有网关资产登记」：选一台在库 / 已分配的网关资产（asset_id），网关编号 = 它的资产编码（后端定）。
+// 项目下拉（P1-08）：只列已签合同和已交付的项目——/api/admin/projects?view=brief&stage=signed,delivered，打开时按页取全；跟进阶段的项目要先「标记已签合同」。
 // 配置来源：服务端 CONFIG_PUSH 开（网关列表 config_push=true）时默认「平台管理（db）」、可改选「本机 YAML」；关时只能 yaml。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -12,23 +13,35 @@ import Combobox from '@/components/form/Combobox.vue'
 import CopyCode from './CopyCode.vue'
 import { api, errText } from '../api.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
+import { GATEWAY_STAGES } from '../stage.js'
 
-const props = defineProps({ open: Boolean, stations: { type: Array, default: () => [] }, configPush: Boolean })
+const props = defineProps({ open: Boolean, configPush: Boolean })
 const emit = defineEmits(['update:open', 'created'])
 const blank = () => ({ station_id: '', asset_id: '', name: '', config_source: props.configPush ? 'db' : 'yaml' })
-const f = ref(blank()), assets = ref(null), busy = ref(false), err = ref(''), fromAsset = ref(false), done = ref(null)
-watch(() => props.open, (o) => {
+const f = ref(blank()), assets = ref(null), stations = ref([]), busy = ref(false), err = ref(''), fromAsset = ref(false), done = ref(null)
+// 加载失败各提示各的（项目 / 网关资产），跟提交报错分开放，切次要入口清提交报错时不把「项目加载失败」也清掉
+const projErr = ref(''), assetErr = ref('')
+const errMsg = computed(() => [projErr.value, assetErr.value, err.value].filter(Boolean).join('；'))
+let openSeq = 0
+watch(() => props.open, async (o) => {
   if (!o) return
-  f.value = blank(); err.value = ''; fromAsset.value = false; done.value = null; assets.value = null
+  f.value = blank(); err.value = ''; projErr.value = ''; assetErr.value = ''; fromAsset.value = false; done.value = null; assets.value = null
+  // 项目下拉打开时自己按页取全（P1-08）；网关资产不在这里拉（P1-10：只有点次要入口才拉）
+  const seq = ++openSeq
+  try {
+    const out = []; for (let page = 1; ; page++) { const r = await api.projects({ view: 'brief', stage: GATEWAY_STAGES, page, page_size: 100 }); out.push(...r.items); if (r.items.length < 100) break }
+    if (seq === openSeq) stations.value = out
+  } catch (e) { if (seq === openSeq) { stations.value = []; projErr.value = `项目加载失败（${errText(e)}）` } }
 })
 // 网关资产只在点了次要入口时才拉。服务端按类别 + 状态筛（Codex 必修 2：不能先取一页再本地过滤）
 async function loadAssets() {
   const all = async (status) => { const out = []; for (let page = 1; ; page++) { const r = await api.assets({ category: 'edge_gateway', status, page, page_size: 100 }); out.push(...r.items); if (r.items.length < 100) break } return out }
+  assetErr.value = ''
   try { assets.value = (await Promise.all(['in_stock', 'allocated'].map(all))).flat() }
-  catch (e) { assets.value = []; err.value = `网关资产加载失败（${errText(e)}）` }
+  catch (e) { assets.value = []; assetErr.value = `网关资产加载失败（${errText(e)}）` }
 }
-function toggleAsset() { fromAsset.value = !fromAsset.value; f.value.asset_id = ''; err.value = ''; if (fromAsset.value && !assets.value) loadAssets() }
-const projOpts = computed(() => props.stations.map((s) => ({ value: String(s.id), label: s.name, hint: s.code })))
+function toggleAsset() { fromAsset.value = !fromAsset.value; f.value.asset_id = ''; err.value = ''; if (!fromAsset.value) assetErr.value = ''; if (fromAsset.value && !assets.value) loadAssets() }
+const projOpts = computed(() => stations.value.map((s) => ({ value: String(s.id), label: s.name, hint: s.code })))
 const assetOpts = computed(() => (assets.value || []).map((a) => ({ value: String(a.id), label: a.asset_code, hint: [a.sn !== a.asset_code && a.sn, a.model?.name].filter(Boolean).join(' · ') })))
 const ready = computed(() => f.value.station_id && f.value.name.trim() && (!fromAsset.value || f.value.asset_id))
 const code = computed(() => done.value?.display_code || done.value?.id || '')
@@ -63,7 +76,8 @@ const field = 'flex flex-col gap-1.5'
         <DialogHeader><DialogTitle>登记网关</DialogTitle>
           <DialogDescription>网关编号由平台生成（KD-GW- 加 6 位），同时是 MQTT 账号名，登记成功后显示出来供贴标。登记后去详情生成开通包。</DialogDescription></DialogHeader>
         <div class="flex flex-col gap-3 text-sm">
-          <label :class="field">所属项目（站）<Combobox v-model="f.station_id" :options="projOpts" placeholder="选择项目" search-placeholder="搜索项目或站码…" empty="没有匹配的项目" class="max-md:h-10" data-testid="gw-reg-station" /></label>
+          <label :class="field">所属项目（站）<Combobox v-model="f.station_id" :options="projOpts" placeholder="选择项目" search-placeholder="搜索项目或站码…" empty="没有已签合同或已交付的项目（跟进阶段的项目要先在项目详情「标记已签合同」）" class="max-md:h-10" data-testid="gw-reg-station" />
+            <span class="text-xs text-muted-foreground">只列已签合同和已交付的项目。</span></label>
           <label :class="field">名称<Input v-model="f.name" maxlength="60" placeholder="如：1 号站房网关" class="max-md:h-10" data-testid="gw-reg-name" /></label>
           <div v-if="fromAsset" :class="field" data-testid="gw-reg-asset-field">
             <label :class="field">已有的网关资产<Combobox v-model="f.asset_id" :options="assetOpts" :placeholder="assets ? '选择网关资产' : '加载中…'" search-placeholder="搜索资产编码或序列号…" empty="没有可用的网关资产（类别 edge_gateway，在库或已分配）" class="max-md:h-10" data-testid="gw-reg-asset" /></label>
@@ -77,7 +91,7 @@ const field = 'flex flex-col gap-1.5'
             </div>
             <span v-if="!configPush" class="text-xs text-muted-foreground">配置下发未开启（CONFIG_PUSH=0），只能选本机 YAML</span>
           </fieldset>
-          <p v-if="err" role="alert" class="text-destructive [overflow-wrap:anywhere]" data-testid="gw-reg-err">{{ err }}</p>
+          <p v-if="errMsg" role="alert" class="text-destructive [overflow-wrap:anywhere]" data-testid="gw-reg-err">{{ errMsg }}</p>
         </div>
         <DialogFooter>
           <Button variant="outline" class="max-md:h-10" :disabled="busy" data-testid="gw-reg-cancel" @click="close">取消</Button>
