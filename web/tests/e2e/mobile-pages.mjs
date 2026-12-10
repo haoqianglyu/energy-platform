@@ -16,6 +16,8 @@
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
 //   storage（可选）{ 键: 值 }：这一页打开前写进 localStorage、量完删掉（模拟后端功能开关，如 newco.mockStageFlow = '1' = PROJECT_STAGE_FLOW 开）
+//   viewports（可选）[{ name, width, height }]：只在这几个视口量（不跑标准的 VIEWPORTS），用来查某个断点之间的样子
+//   fullWidth（可选）[选择器, ...]：这几块必须贴左边、和视口一样宽（手机上的底部面板）
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -38,6 +40,7 @@ const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = 
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
+const TWIN = [{ click: '[data-testid=tab-twin]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -154,6 +157,15 @@ export const PAGES = [
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
+  // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上发布 / 回滚两个大按钮、「编辑请用电脑打开」；
+  // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框', steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]' },
+  // 底部面板满宽贴边：390 竖屏，和 640–767 宽（大屏手机横屏）：页签按手机排，弹窗自带的 sm:max-w-* 不能把底部面板压窄、贴在左边（Opus 第 2 轮建议 1）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框（底部面板满宽）', viewports: [{ name: '390', width: 390, height: 844 }, { name: '700×400', width: 700, height: 400 }], steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]', fullWidth: ['[data-testid=twin-publish-dialog]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布被拦（有错误）', storage: { 'newco.mock.twinCase': 'error' }, steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-dialog] [data-level=error]' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·回滚选版本', steps: [...TWIN, { click: '[data-testid=twin-rollback-pick], [data-testid=twin-rollback-6]' }], ready: '[data-testid=twin-rollback-picker], [data-testid=confirm-danger]' },
+  { app: 'admin', path: '/projects/31', name: '管理 项目详情·孪生图·只读（租户管理员）', storage: { 'newco.adminMockRole': 'tenant_admin' }, steps: TWIN, ready: '[data-testid=twin-readonly], [data-testid=twin-edit-hint]' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
