@@ -32,6 +32,7 @@ _TAGS: dict[str, tuple[str, str]] = {
     "REALTIME":  ("实时与历史", "实时页与历史曲线"),
     "ALARMS":    ("告警", "告警列表、详情与确认"),
     "TWIN":      ("数字孪生", "孪生布局与实时数据"),
+    "ENERGY":    ("用能分析", "电量分项（大类 / 细分 / 设备 / 区域）与按日 / 按小时趋势"),
     "AI":        ("AI 巡检与运行记录", "AI 巡检结果、日报、反馈，以及设备运行记录"),
     "ADMIN_ME":  ("本人与能力", "当前账号在管理平台的角色与能力"),
     "ADMIN_OVERVIEW": ("运营概览", "管理平台首页：待办汇总、告警 / 网关在线率趋势、年费与项目状态"),
@@ -55,7 +56,7 @@ TAGS: tuple[str, ...] = tuple(v[0] for v in _TAGS.values())
 AUDIENCES = ("internal", "integrator")
 
 TAG_GROUPS: list[dict] = [
-    {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.AI],
+    {"name": "看板", "tags": [T.AUTH, T.SYSTEM, T.STATIONS, T.OVERVIEW, T.REALTIME, T.ALARMS, T.TWIN, T.ENERGY, T.AI],
      "audiences": ["internal"]},
     {"name": "管理平台", "tags": [T.ADMIN_ME, T.ADMIN_OVERVIEW, T.AGENTS, T.USERS, T.APPS, T.PROJECTS, T.LICENSES, T.DEVICES, T.MODELS, T.ASSETS, T.ALARM_ADMIN, T.AUDIT, T.SETTINGS],
      "audiences": ["internal"]},

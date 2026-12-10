@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P1-15：用能分析接口
+
+- 新分组「用能分析」（看板大组），两个只读接口，和用电配置同一个开关 `ENERGY_CONFIG`（关时 404）。权限同历史曲线：`{station}` = 站码或 id，不在管辖范围 403 `out_of_scope`；属于能源管理模块，`PRODUCT_ENFORCE=1` 且项目没开通 → 403 `product_not_enabled`；年费许可停了不拦（同历史曲线）。同一项目同样参数 60 秒缓存。
+  - `GET /api/stations/{station}/energy/breakdown?range=|start=&end=&by=&category=&subitem=`：`range` = today / yesterday / 7d / this_month / last_month，或 `start` / `end`（YYYY-MM-DD，含 end 当天，≤ 366 天）；`by` = category（缺省）/ subitem（要 category）/ device（要 category，可带 subitem，`none` = 没填细分的表）/ area。返回 `total`（总表之和，多块相加；没有总表 = 全部分表之和，`source` 区分）、`classified`、`unclassified`（`{kwh, over_total, message, incomplete}`，超出容差 max(2 %, 1 kWh) 的负数 `kwh = null`；没有总表时整个为 null）、`no_total` / `no_total_message`、`uncapped_meters`、`items[]`（`key, name, kwh, share, meters, incomplete, coverage, estimated, jumps`，按设备时另有 `meter_code, device_code, avg_kw`，按区域时有 `parent_id`）、`prev`（上一个同长周期的总用电，环比用）。不分页（一层下钻一次取全，登记在分页豁免）。
+  - `GET /api/stations/{station}/energy/trend?range=|start=&end=&interval=day|hour`：`buckets[]` + 每个大类一条 `series[]`（`kwh[]`、`incomplete[]`、`over_total[]` 与 buckets 对齐），有总表时最后一条是 `_unclassified` 未分项（逐格算，超出容差的格为 null），没有总表时是 `_uncategorized` 未归类分表；另给 `total` 一条。按小时最多 31 天。
+  - 电量口径：小时聚合 `telemetry_1h` 每小时末值相邻相减，按站点时区自然日汇总；回退 / 超物理上限（计量对象额定 → `max_kw` → 电表额定 → 实测功率，× 1 h × 1.5）不计，计入 `jumps`；只有功率的表按功率积分，`estimated = true`；缺小时 `incomplete = true`、`coverage` = 有数据的小时 / 应有的小时。只算在用的电表。
+
 ## 2026-12-10 · P1-12：产品模块前端（接口无变化）
 
 - `openapi.json` 不变，只是前端开始用 P1-11 的字段和接口。看板：菜单按 `GET /api/stations` 的 `product_pages` 分组（公共 / 能源管理 / 设备运维）、按当前项目的 `products` 显隐，手机底栏同；项目没开通设备运维时总览不调 `/api/sites/{site}/ai/latest`、`/twin/*`，展示模式不调 `/twin/*`；`product_enforced = true` 时直接打开没开通的页面给一句说明。`403 product_not_enabled` 前端单独认（原话提示，不当成后端不可用）。
