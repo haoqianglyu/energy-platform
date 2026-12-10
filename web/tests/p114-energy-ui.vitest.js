@@ -269,7 +269,7 @@ describe('用电分类页签', () => {
     expect($('energy-batch').disabled).toBe(true); expect($('energy-batch-limit').textContent).toContain('一次最多批量设置 500 块，已选 501 块')
     await check(row('m-0').querySelector('[data-testid=row-pick]'), false)
     expect($('energy-batch').disabled).toBe(false); expect($('energy-batch-limit')).toBeNull()
-  })
+  }, 20000)   // 渲染 501 行：本机约 1–2 s，CI 负载高时超过过默认 5 s（偶发红一次）
   test.each([['成功', (d) => d.res({ ...METERS()[0], max_kw: 300 })], ['失败', (d) => d.rej(new ApiError(422, '区域 #9 不存在', 'energy_invalid'))]])(
     '逐块编辑保存中：字段只读、取消和别的行都灰；万一切到了 B，A 晚到的%s不落到 B 上（Codex r1 建议 2）', async (_, finish) => {
       const dd = defer(); api.updateEnergyMeter = vi.fn(() => dd.p)
