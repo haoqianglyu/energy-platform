@@ -28,7 +28,10 @@ export const canPlatformWrite = (feature) => me.value?.role === 'platform_admin'
 /** 组件里用：can('users', 'rw') */
 export const can = (feature, level = 'ro') => nav.can(me.value, feature, level)
 
-// 本地开发后端不可用时（auth.js devUser）：按平台管理员给全部能力
+// 本地开发后端不可用时（auth.js devUser）：按平台管理员给全部能力。功能开关同后端缺省（PROJECT_STAGE_FLOW 关）；
+// localStorage['newco.mockStageFlow'] = '1' 模拟开关打开（审核通过 = 跟进，截图 / 手机端检查用）
+const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
+  features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow') },
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
   caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['account', { access: 'rw', scope: 'self' }]])) })

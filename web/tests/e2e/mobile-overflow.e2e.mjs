@@ -77,6 +77,9 @@ const INIT = (theme) => {
   }
 }
 const MIN_TEXT = 20
+// 清单里的 storage：这一页加载前写进 localStorage；量完删掉（同一个浏览器上下文共用 localStorage，不能带到下一页）
+const withStorage = (page, pg) => (pg.storage ? page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage) : null)
+const dropStorage = (page, pg) => (pg.storage ? page.evaluate((ks) => ks.forEach((k) => localStorage.removeItem(k)), Object.keys(pg.storage)).catch(() => {}) : null)
 
 // 量横向溢出，三种办法都用：
 // ① 文档和 <main> 的 scrollWidth > clientWidth；
@@ -213,10 +216,12 @@ async function main() {
         if (seen.has(url(pg))) continue
         seen.add(url(pg))
         const page = await ctx.newPage()
+        await withStorage(page, pg)
         if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
         await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
         await settle(page, contentSel(pg), 60000)
         for (const st of pg.steps || []) { await doStep(page, st).catch(() => {}); await settle(page, contentSel(pg)) }
+        await dropStorage(page, pg)
         await page.close()
       }
       await ctx.close()
@@ -233,6 +238,7 @@ async function main() {
       for (const pg of pages) {
         const tag = `${vp.name} ${pg.name}`
         const page = await ctx.newPage()
+        await withStorage(page, pg)
         const errors = []
         // 登录页：假数据模式下 /api/auth/me 不通会直接给开发用户、跳走；这里明确回 401 = 未登录
         if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
@@ -260,6 +266,7 @@ async function main() {
           await page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
           fail(`${tag}：${String(e.message || e).split('\n')[0]}`)
         }
+        await dropStorage(page, pg)
         await page.close()
       }
       // 自检：故意造出问题，检查必须都能量出来；量不出来说明这个检查本身失效了，前面的「ok」都不可信。

@@ -6,7 +6,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { overview, stationId, stations } from '../store.js'
 import { getAiLatest, getAiDaily, getAiReports, getHistory, getRuns, POINT } from '../api/client.js'
-import { dayLabel, startsByHour, groupTimeline, savingText, unverifiedFor, LEVEL_CLS, evText, aiHhmm, cleanEvidence } from '../ai.js'
+import { dayLabel, startsByHour, groupTimeline, savingText, unverifiedFor, LEVEL_CLS, evText, aiHhmm, cleanEvidence, reviewDurText } from '../ai.js'
 import { STATION_TZ } from '../format.js'
 import Planned from './Planned.vue'
 import ListPager from '@/components/list/ListPager.vue'
@@ -143,7 +143,6 @@ const findings = computed(() => (rep.value?.findings || []).map((f, i) => ({
 })))
 const repOk = computed(() => !rep.value || rep.value.status === 'ok')
 const bad = (k, field) => unverifiedFor(rep.value, k, field)
-const durText = (s) => (s == null ? '—' : s < 120 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`)
 const alarms = computed(() => rep.value?.alarm_review || [])
 const basis = computed(() => (rep.value?.basis || []).filter((b) => b?.label))
 const genAt = computed(() => aiHhmm(rep.value?.created_at))
@@ -313,7 +312,7 @@ onBeforeUnmount(() => {
         <section v-if="alarms.length" class="rpt-sec">
           <h2 class="rpt-h2">告警回顾</h2>
           <table class="w-full border-collapse text-[13px]"><thead><tr class="border-b text-xs text-muted-foreground"><th class="px-2 py-1.5 text-left font-medium">类型</th><th class="px-2 py-1.5 text-right font-medium">条数</th><th class="px-2 py-1.5 text-left font-medium">级别</th><th class="px-2 py-1.5 text-right font-medium">累计持续</th><th class="px-2 py-1.5 text-left font-medium">首次</th></tr></thead><tbody>
-            <tr v-for="a in alarms" :key="a.rule" class="border-b align-top"><td class="px-2 py-2">{{ a.rule }}</td><td class="px-2 py-2 text-right font-mono tabular-nums">{{ a.count }}</td><td class="px-2 py-2">{{ a.severity }}</td><td class="px-2 py-2 text-right font-mono whitespace-nowrap tabular-nums">{{ durText(a.total_duration_s) }}</td><td class="px-2 py-2"><span class="font-mono tabular-nums">{{ aiHhmm(a.first) }}</span> {{ a.title }}</td></tr>
+            <tr v-for="a in alarms" :key="a.rule" class="border-b align-top"><td class="px-2 py-2">{{ a.rule }}</td><td class="px-2 py-2 text-right font-mono tabular-nums">{{ a.count }}</td><td class="px-2 py-2">{{ a.severity }}</td><td class="px-2 py-2 text-right font-mono whitespace-nowrap tabular-nums">{{ reviewDurText(a) }}</td><td class="px-2 py-2"><span class="font-mono tabular-nums">{{ aiHhmm(a.first) }}</span> {{ a.title }}</td></tr>
           </tbody></table>
         </section>
 

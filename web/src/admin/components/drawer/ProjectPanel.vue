@@ -13,6 +13,7 @@ import { api } from '../../api.js'
 import { me, can } from '../../me.js'
 import { dashboardUrl } from '../../links.js'
 import { STATUS, dot } from '../../projects.js'
+import { STAGE, leadText } from '../../stage.js'
 
 const props = defineProps({ project: Object, narrow: Boolean })
 defineEmits(['close', 'step'])
@@ -43,6 +44,8 @@ watch(() => p.value?.id, async (id) => {
           <dd class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="scope === 'platform' && p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></dd></template>
         <dt class="text-muted-foreground">地址</dt><dd>{{ p.address || '—' }}</dd>
         <dt class="text-muted-foreground">站房类型</dt><dd>{{ p.station_type_name || '—' }}</dd>
+        <template v-if="p.stage"><dt class="text-muted-foreground">阶段</dt>
+          <dd data-testid="drawer-stage">{{ STAGE[p.stage] || p.stage_name }}<span v-if="leadText(p)" class="ml-2 text-xs tabular-nums" :class="p.lead_overdue ? 'text-[var(--ui-warning-ink)]' : 'text-muted-foreground'">{{ leadText(p) }}{{ p.lead_overdue ? ' · 超期' : '' }}</span></dd></template>
         <dt class="text-muted-foreground">年费许可</dt><dd class="flex flex-wrap items-center gap-2"><LicenseBadge :lic="p.license" days /><span v-if="p.license?.ends_on" class="text-xs tabular-nums text-muted-foreground">到 {{ p.license.ends_on }}</span></dd>
         <template v-if="can('gateways')"><dt class="text-muted-foreground">网关</dt>
           <dd class="tabular-nums" data-testid="drawer-gw">{{ gw ? (gw.total ? `${gw.online} / ${gw.total} 在线` : '还没有网关') : '…' }}<span v-if="gw?.total && gw.devices != null" class="ml-2 text-muted-foreground">设备 {{ gw.devices }} 台</span></dd></template>

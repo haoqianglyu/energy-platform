@@ -3,7 +3,7 @@ import { modelsApi } from './mockModels.js'
 import { assetsApi } from './mockAssets.js'
 import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset } from './mockDevcfg.js'
-import { mockList, MockListError } from '../lib/listing.js'
+import { mockList, MockListError, isDate } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
 // 3 台 37 kW 定频机：1# 常加载（主机），2# 在 0.65 / 0.75 MPa 之间加卸载（调节），3# 备用停机（压力跌破 0.60 才启动）。
@@ -579,8 +579,20 @@ const DUP_HIDDEN = '与已有项目疑似重复'
 const TEN = { lab: ['刻度云实验室', null, '江苏省无锡市新吴区菱湖大道 200 号'], wx: ['无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号'],
   demo: ['刻度云演示', null, '江苏省无锡市滨湖区太湖新城'], sz: ['苏州吴中纺织集团', '91320506MA1Q7HT21C', '江苏省苏州市吴中区木渎镇金枫南路 88 号'],
   nb: ['宁波北仑港机械', '91330206MA2CL4N70E', '浙江省宁波市北仑区新碶街道明州路 501 号'] }
-const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], stage: 'delivered', ...extra })
-const projDb = { next: 200, snext: 60, stations: [
+const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2],
+  stage: 'delivered', stage_since: null, contract_no: null, signed_on: null, delivered_on: null, ...extra })
+function daysAgoIso(n) { return new Date(Date.now() - n * 864e5).toISOString() }
+function bjDate(iso) { return new Date(new Date(iso).getTime() + 8 * 3600e3).toISOString().slice(0, 10) }   // 北京日期
+// 项目阶段字段（同后端 newco/stage.py info）：lead_days 按北京时间的日期差；合同编号只给平台 / 本代理商。
+// 提醒天数后端读 PROJECT_LEAD_REMIND_DAYS（缺省 90），模拟数据用缺省值；前端只认 lead_overdue
+const LEAD_REMIND_DAYS = 90, STAGE_NAME = { lead: '跟进', signed: '已签合同', delivered: '已交付' }
+function stageJson(s, internal) {
+  const lead = s.stage === 'lead' && s.stage_since ? Math.max(0, Math.round((new Date(bjDate(new Date().toISOString())) - new Date(bjDate(s.stage_since))) / 864e5)) : null
+  const d = { stage: s.stage, stage_name: STAGE_NAME[s.stage], stage_since: s.stage_since, signed_on: s.signed_on, delivered_on: s.delivered_on, lead_days: lead, lead_overdue: lead != null && lead > LEAD_REMIND_DAYS }
+  if (internal) d.contract_no = s.contract_no
+  return d
+}
+const projDb = { next: 200, snext: 100, stations: [   // snext：新建项目的 id 从 101 起，不和下面的种子撞
   PS(11, 'lab-air', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(21, 'wx-hs-01', '惠山一号空压站', 'wx', 'air_compressor', '320200', 2, '2026-09-20T10:00:00+08:00', 'online'),
@@ -588,6 +600,11 @@ const projDb = { next: 200, snext: 60, stations: [
   PS(31, 'st-demo-01', '演示空压站', 'demo', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(41, 'st-7k2m9q4d', '木渎老厂区空压站', 'sz', 'air_compressor', '320500', 6, '2026-08-12T09:40:00+08:00', 'offline'),
   PS(51, 'st-3h8w1n6e', '北仑冷站', 'nb', 'chiller', '330200', 7, '2026-09-26T16:00:00+08:00', 'pending'),
+  // 项目阶段（P1-07 / P1-08）：两个跟进中的（一个超过提醒天数）、一个已签合同还没交付的；日期相对今天
+  PS(61, 'st-6a1l9d2q', '北仑二期空压站', 'nb', 'air_compressor', '330200', 7, daysAgoIso(120), 'pending', { stage: 'lead', stage_since: daysAgoIso(120) }),
+  PS(62, 'st-6b4m2x7r', '惠山三号空压站', 'wx', 'air_compressor', '320200', 2, daysAgoIso(12), 'pending', { stage: 'lead', stage_since: daysAgoIso(12) }),
+  PS(63, 'st-6c8n5y3s', '木渎新厂空压站', 'sz', 'air_compressor', '320500', 6, daysAgoIso(40), 'pending',
+    { stage: 'signed', stage_since: daysAgoIso(6), contract_no: 'HT-2026-0063', signed_on: bjDate(daysAgoIso(6)) }),
 ], apps: [], retention: {} }
 const APP = (id, agent, customer, credit, address, city, project, type, contact, phone, status, flags, created, extra = {}) => ({
   id, agent_id: agent, submitted_by: agent === 2 ? 21 : 30 + agent, customer_name: customer, credit_code: credit, address, city_code: city, project_name: project,
@@ -653,7 +670,8 @@ function appJson(a, platform) {
 function projJson(s, kind) {
   const a = agentOf(s.agent_id)
   const d = { id: s.id, code: s.code, name: s.name, tenant: { id: s.tenant, name: TEN[s.tenant][0] }, address: s.address, station_type: s.station_type,
-    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', retention_days: projDb.retention[s.tenant] ?? 90, license: licInfo(s.id, kind !== 'platform' && kind !== 'agent'), agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone } }
+    station_type_name: STYPE[s.station_type], status: s.status, online: s.status === 'online', retention_days: projDb.retention[s.tenant] ?? 90, license: licInfo(s.id, kind !== 'platform' && kind !== 'agent'), agent: { name: a?.name, contact_name: a?.contact_name, contact_phone: a?.contact_phone },
+    ...stageJson(s, kind === 'platform' || kind === 'agent') }
   if (kind === 'platform' || kind === 'agent') { Object.assign(d.agent, { id: a?.id, code: a?.code, is_direct: !!a?.is_direct }); Object.assign(d, { city_code: s.city_code, created_at: s.created_at, application_id: s.application_id || null }) }
   return d
 }
@@ -673,6 +691,7 @@ const licDb = { next: 20, rows: [
   LR(6, 31, 'internal', '2026-06-01', null, null, null),
   LR(7, 41, 'paid', shiftL(-371), shiftL(-6), '客户在走付款流程', '刻度云平台运维'),
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
+  LR(9, 63, 'paid', shiftL(-6), shiftL(358), null, '刻度云平台运维'),   // 63 已签合同：签约时建的许可
 ] }
 export const _mockTestDb = { stations: projDb.stations, licenses: licDb.rows }   // 只给测试用（tests/p107-mock-license.vitest.js）：直接放站和许可行
 function stationProducts(code) {   // 看板站点的开通模块 = 管理平台许可 mock 里该站当前那一行（同后端 products.effective）
@@ -823,13 +842,14 @@ function projectsApi(method, p, q, body, me) {
         adminAudit('project.reject', 'application', a.id, a.agent_id, { project_name: a.project_name, comment: c }, me)
       }
       if (m[2] === 'approve') {
-        const ls = body?.license_starts_on, le = body?.license_ends_on
-        if (!ls || !le) return err(400, 'license_starts_on / license_ends_on: 通过时要给年费许可起止日期')
-        if (le < ls) return err(400, 'license_ends_on: 到期日不能早于起始日')
+        // PROJECT_STAGE_FLOW（me.features.project_stage_flow）开：通过 = 跟进，不建许可，许可日期传了也忽略；关：照旧必须带许可日期
+        const flow = me?.features?.project_stage_flow === true, ls = body?.license_starts_on, le = body?.license_ends_on
+        if (!flow && (!ls || !le)) return err(400, 'license_starts_on / license_ends_on: 通过时要给年费许可起止日期')
+        if (!flow && le < ls) return err(400, 'license_ends_on: 到期日不能早于起始日')
         const tenant = Object.entries(TEN).find(([, t]) => a.credit_code && t[1] === a.credit_code)?.[0] || (() => { const k = 't-' + Math.random().toString(36).slice(2, 10); TEN[k] = [a.customer_name, a.credit_code, a.address]; return k })()
         const sid = ++projDb.snext, code = 'st-' + Math.random().toString(36).slice(2, 10)
-        projDb.stations.push(PS(sid, code, a.project_name, tenant, a.station_type, a.city_code, a.agent_id, now, 'pending', { address: a.address, application_id: a.id }))
-        licDb.rows.push(LR(++licDb.next, sid, 'paid', ls, le, null, me.display_name, now))
+        projDb.stations.push(PS(sid, code, a.project_name, tenant, a.station_type, a.city_code, a.agent_id, now, 'pending', { address: a.address, application_id: a.id, ...(flow ? { stage: 'lead', stage_since: now } : {}) }))
+        if (!flow) licDb.rows.push(LR(++licDb.next, sid, 'paid', ls, le, null, me.display_name, now))
         Object.assign(a, { status: 'approved', reviewed_by: 1, reviewed_by_login: me.username, reviewed_at: now, review_comment: (body?.comment || '').trim() || null, tenant_id: tenant, station_id: sid, station_code: code, updated_at: now })
         adminAudit('project.approve', 'application', a.id, a.agent_id, { project_name: a.project_name, station_code: code }, me)
       }
@@ -879,14 +899,15 @@ function projectsApi(method, p, q, body, me) {
     if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
     if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有代理商筛选
     l = l.filter((s) => mQ(s.name, s.code, TEN[s.tenant][0], s.address))
-    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id), s.stage), station_type: (s) => s.station_type })
+    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id), s.stage), station_type: (s) => s.station_type, stage: (s) => s.stage })
     const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
     if (!sorted) return err(400, 'invalid_sort')
-    const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))
+    const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, stage: s.stage, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))
     const out = mPage(items, { facet: Object.fromEntries(Object.entries(facet).map(([d, [r, f]]) => [d, [r, f]])) })
     if (out.facets?.station_type) out.facet_labels = { station_type: Object.fromEntries(STYPES.map((t) => [t.code, { name: t.name, status: t.status, sort: t.sort }])) }
     return { status: 200, json: out }
   }
+  if ((m = p.match(/^\/admin\/projects\/(\d+)\/(sign|deliver)$/)) && method === 'POST') return stageApi(m[2], +m[1], body, me, platform && cap.access === 'rw')
   if ((m = p.match(/^\/admin\/projects\/(\d+)(\/agent)?$/))) {
     const s = projDb.stations.find((x) => x.id === +m[1])
     if (!s) return err(platform ? 404 : 403, `project ${m[1]} not found`)
@@ -906,6 +927,43 @@ function projectsApi(method, p, q, body, me) {
   return err(404, 'Not Found')
 }
 
+// 标记已签合同 / 已交付（P1-07 POST /api/admin/projects/{id}/sign|deliver，只给平台管理员）：规则照 api_admin.project_sign / project_deliver
+// 请求体先校验（同后端 pydantic：缺字段 / 不是真实日期 → 422，在进接口函数查权限、confirm、阶段之前）
+function stageBody(act, b) {
+  const req = act === 'sign' ? ['contract_no', 'signed_on', 'license_starts_on', 'license_ends_on'] : ['delivered_on']
+  for (const k of req) if (b?.[k] == null || b[k] === '') return err(422, `${k}: Field required`)
+  for (const k of req.filter((k) => k !== 'contract_no')) if (!isDate(b[k])) return err(422, `${k}: Input should be a valid date`)
+  return null
+}
+function stageApi(act, id, body, me, platformRw) {
+  const bad = stageBody(act, body); if (bad) return bad
+  if (!platformRw) return err(403, 'platform admin only')
+  const s = projDb.stations.find((x) => x.id === id)
+  if (!s) return err(404, `project ${id} not found`)
+  const now = new Date().toISOString(), online = s.status === 'online'
+  if (act === 'sign') {
+    const b = body || {}, contract = (b.contract_no || '').trim()
+    if (b.license_ends_on < b.license_starts_on) return err(400, 'license_ends_on: 到期日不能早于起始日')
+    if (!contract) return err(400, 'contract_no: 合同编号不能为空')
+    if (b.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
+    if (s.stage !== 'lead') return err(409, '项目不在跟进阶段（已签合同或已交付）', 'state_changed')
+    if (licDb.rows.some((r) => r.station_id === s.id && r.kind === 'paid')) return err(409, '项目已有付费许可（不是经签合同建的），请先核对许可记录再签合同', 'state_changed')
+    licDb.rows.push(LR(++licDb.next, s.id, 'paid', b.license_starts_on, b.license_ends_on, null, me?.display_name, now))
+    Object.assign(s, { stage: 'signed', stage_since: now, contract_no: contract, signed_on: b.signed_on })
+    adminAudit('project.sign', 'station', s.id, s.agent_id, { station_code: s.code, from_stage: 'lead', to_stage: 'signed', contract_no: contract, signed_on: b.signed_on, license_id: licDb.next }, me)
+    adminAudit('license.create', 'station', s.id, s.agent_id, { station_code: s.code, license_id: licDb.next, kind: 'paid', starts_on: b.license_starts_on, ends_on: b.license_ends_on }, me)
+  } else {
+    if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码', 'confirm_required')
+    if (s.stage !== 'signed') return err(409, '项目不在已签合同阶段', 'state_changed')
+    if (s.signed_on && body.delivered_on < s.signed_on) return err(400, 'delivered_on: 交付日期不能早于签约日期')
+    Object.assign(s, { stage: 'delivered', stage_since: now, delivered_on: body.delivered_on })
+    adminAudit('project.deliver', 'station', s.id, s.agent_id, { station_code: s.code, from_stage: 'signed', to_stage: 'delivered', delivered_on: body.delivered_on, gateway_online: online }, me)
+  }
+  const l = curLic(s.id)
+  return { status: 200, json: { id: s.id, code: s.code, name: s.name, ...stageJson(s, true), license_state: licState(l, s.stage), license_id: l?.id || null, gateway_online: online,
+    ...(act === 'deliver' && !online ? { warning_code: 'no_gateway_online', warning: '还没有网关在线' } : {}) } }
+}
+
 // ---- 设备台账 / 网关状态（第 15 段接口的模拟）。按 projDb.stations 生成；运行站的网关几秒前上报，离线站的停在几小时前，接入中的从未上报。
 const DEV_KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }
 function ledgerRows() {
@@ -913,6 +971,7 @@ function ledgerRows() {
   const gws = [], devs = []
   let did = 1000
   for (const s of projDb.stations) {
+    if (s.stage === 'lead') continue   // 跟进阶段还没签合同，没有网关和设备
     const n = s.station_type === 'chiller' ? 1 : s.id === 21 ? 2 : 1
     for (let g = 1; g <= n; g++) {
       const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
@@ -962,7 +1021,7 @@ function ledgerApi(method, p, q, me, seesSt) {
 // ── 第 17 段：模型库 / 平台设置 / 操作日志筛选与导出（规则照 newco/api_settings.py、api_admin.audit_*，后端才是最终裁决）──
 const ACTION_NAME = { 'agent.create': '新建代理商', 'agent.update': '修改代理商档案', 'agent.disable': '停用代理商', 'agent.enable': '启用代理商',
   'agent.create_user': '新建代理商管理员', 'agent.assign_station': '分配项目', 'agent.unassign_station': '项目移回直营', 'auth.login': '登录',
-  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备',
+  'auth.logout': '退出登录', 'auth.login_failed': '登录失败', 'alarm.ack': '确认告警', 'project.submit': '提交报备', 'project.approve': '通过报备', 'project.sign': '标记已签合同', 'project.deliver': '标记已交付', 'license.create': '开通许可',
   'license.renew': '续费', 'license.set_end': '改到期日', 'license.set_products': '改开通模块', 'user.reset_password': '重置密码', 'grant.create': '新增授权',
   'settings.update': '修改平台设置', 'audit.export': '导出操作日志' }
 const CATS = { user: 'user.', grant: 'grant.', auth: 'auth.', project: 'project.', agent: 'agent.', license: 'license.', alarm: 'alarm.', tenant: 'tenant.', settings: 'settings.', audit: 'audit.', model: 'model.', station_type: 'station_type.' }
