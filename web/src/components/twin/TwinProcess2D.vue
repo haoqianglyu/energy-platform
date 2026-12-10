@@ -13,7 +13,8 @@
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import TwinSchematic2D from './TwinSchematic2D.vue'
 import TwinNode from './nodes/TwinNode.vue'
-import { layout2D, linkFlows, devView, primaryValue, isCard, only3d, medium } from '../../twin/state.js'
+import { fitText } from './nodes/common.js'
+import { layout2D, vspanOf, tw, linkFlows, devView, primaryValue, isCard, only3d, medium } from '../../twin/state.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String,
@@ -38,7 +39,9 @@ const lay2 = computed(() => only3d(props.layout))   // 货架等只在 3D 里画
 // 简单图：没有母管（bars）、没有环路、管道都是压缩空气（或没写介质）
 const simple = computed(() => { const v = props.layout?.view2d; return !!v && !Object.keys(v.bars || {}).length && !(v.loops || []).length && (props.layout.topology?.pipes || []).every((p) => medium(p.medium) === 'air') })
 const coord = computed(() => !!props.layout?.view2d?.nodes && !(simple.value && o.value === 'v'))
-const g = computed(() => (lay2.value && !coord.value ? layout2D(lay2.value, o.value) : null))
+// 竖排按容器宽度给可用宽度（计划 §9.3 第 2 条）：内容宽 − 16（图四周留白），夹在 270–300；≥ 316 宽时就是 300，和以前一样
+const vspan = computed(() => (o.value === 'v' ? vspanOf(width.value) : undefined))
+const g = computed(() => (lay2.value && !coord.value ? layout2D(lay2.value, o.value, vspan.value) : null))
 const minS = computed(() => (o.value === 'v' && !props.fit ? 1 : props.minScale))
 const scroll = computed(() => !!g.value && minS.value > 0 && width.value / g.value.w < minS.value)
 const svgStyle = computed(() => {
@@ -76,7 +79,14 @@ const drop = computed(() => {
     return { h: true, x1, x2, y, text, warnText, warn: t.warn, cx: (x1 + x2) / 2 }
   }
   const row = g.value.rows.find((r) => r.ids.some((id) => { const n = g.value.nodes.get(id); return n.depth > A.depth && n.depth < B.depth }))
-  return row ? { h: false, row, text: t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa（两端实测差）`, warnText: t.warn ? '滤芯可能堵塞' : '', warn: t.warn } : null
+  if (!row) return null
+  // 整行（「压降 … MPa（两端实测差） · ⚠ 滤芯可能堵塞」）放不下时：先去掉「（两端实测差）」（侧栏里有），还放不下再按宽度截断；字号不变（12）。
+  // 放得下（不带警示时 390 宽都放得下）就和以前一样
+  const avail = row.x + row.w - (firstMini.value[g.value.rows.indexOf(row)].x + 12) - 4, sep = tw(' · ⚠ ')
+  const full = t.value == null ? '压降 —' : `压降 ${t.value.toFixed(3)} MPa（两端实测差）`, vw = t.warn ? '滤芯可能堵塞' : ''
+  if (tw(full) + (vw ? sep + tw(vw) : 0) <= avail) return { h: false, row, text: full, warnText: vw, warn: t.warn }
+  const ft = fitText(t.value == null ? full : `压降 ${t.value.toFixed(3)} MPa`, avail), rest = avail - tw(ft) - sep
+  return { h: false, row, text: ft, warnText: vw && rest >= tw('滤芯…') ? fitText(vw, rest) : '', warn: t.warn }
 })
 const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.get(r.ids[0])))
 </script>
@@ -96,7 +106,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
       <g v-for="(r, i) in g.rows" :key="'row' + i" class="tw-row">
         <rect class="tw-row-bg" :x="r.x" :y="r.y" :width="r.w" :height="r.h" rx="10" />
         <text class="tw-lbl" :x="firstMini[i].x + 12" :y="r.y + 14">处理段 · 无测点</text>
-        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 29">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
+        <!-- 压降行基线 +32（以前 +29）：字号 11 → 12 后行框高了一点，和上面「处理段 · 无测点」的行框会叠 2 px；离下面的小图标（顶在 +40）还有空 -->
+        <text v-if="drop && !drop.h && drop.row === r" class="tw-drop-t" :class="{ 'tw-drop-warn': drop.warn }" :x="firstMini[i].x + 12" :y="r.y + 32">{{ drop.text }}<tspan v-if="drop.warnText"> · ⚠ {{ drop.warnText }}</tspan></text>
       </g>
 
       <!-- 管道（界面设计 3.5）：外沿 + 内芯的压缩空气色；有气流时管内白色短划线流动（只表示通 / 断和方向，速度固定）；没气流是灰管 -->
@@ -131,7 +142,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
 .tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}
-.tw2d .tw-drop-t{font-size:11px;fill:var(--tw-ink2)}
+/* 12：手机上字不小于 12px（计划 §9.3 第 2 条；以前 11） */
+.tw2d .tw-drop-t{font-size:12px;fill:var(--tw-ink2)}
 .tw2d .tw-drop-warn path{stroke:var(--st-warn)}
 .tw2d text.tw-drop-warn,.tw2d .tw-drop-t.tw-drop-warn,.tw2d .tw-drop-t tspan{fill:var(--tw-ink);font-weight:600}
 </style>

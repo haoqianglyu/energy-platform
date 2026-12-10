@@ -255,6 +255,13 @@ const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小�
 // 竖排按 1:1（minScale 1）正好放下、不横滑；管理平台孪生图页签手机预览是 340、「手机效果」弹窗是 334。
 // 折行后每格之间留 V_GUT 宽的竖缝、行与行之间留 V_ROWGAP 高的横缝，上面几行的支管走这些缝汇到下面的母线（见 route），不穿别的设备
 const V_SPAN = 300
+// 窄手机（计划 §9.3 第 2 条，Fable 定）：竖排的可用宽度 vspan 由调用方按容器宽度给（TwinProcess2D：容器内容宽 − 16，夹在 270–300 之间），
+// 代替固定的 V_SPAN。vspan = 300 时输出和以前逐字节相同；< 300 时只收窄占位、去掉次要的一行字（位号、容积、「实测」），字号不变（不低于原来的字号）。
+// 270 = 360 宽手机（看板内容宽 286 − 16）；再窄（320 宽手机）不管，照旧横滑
+export const V_SPAN_MIN = 270
+export const vspanOf = (w) => Math.min(V_SPAN, Math.max(V_SPAN_MIN, Math.floor(w - 16)))
+// 一格空压机宽度低于它（390 宽手机 6 台一行 3 台时正好 92）就用窄版卡片：圆 r12 → r10、左内边距 10 → 8，名称行只留「1#」（位号在侧栏里）
+export const NARROW_TILE = 92
 const V_GUT = 12, V_ROWGAP = 16, V_IOGAP = 20   // V_IOGAP：段里既有进口又有出口时行间横缝再加高多少，出口横线走横缝上部、进口横线走下部，两线中心相距 V_IOGAP（见 layout2D）
 // 只有一列的折行（并联的处理设备）：进口管从左边竖缝拐过来，从卡片顶边的左角进设备，不回到中轴（中轴是上一台出口管往下落的地方，
 // 回到中轴看起来像上一台接下一台）。数值 = 进口点离中轴往左多少：落在卡片顶边的平直段上（冷干机卡片最窄 64 宽、圆角 10）。
@@ -281,8 +288,11 @@ export function cardNeedH(d, w) {
   return 10 + CARD_Y.row + (lines - 1) * CARD_Y.step + rows * CARD_Y.step + CARD_Y.foot   // 10：卡片在占位框里上下各缩 5
 }
 
-export function layout2D(layout, orient = 'h') {
-  const S = SIZE[orient]
+export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
+  // 窄手机：竖排里 300 宽的占位（罐 / 过滤器 / 冷干机 / 总管 / 通用卡片等）收到 vspan，空压机一格收到 vspan / 3（取整，三台一排正好放下）。
+  // 符号大小不变，只是文字区变窄（各图元按 n.w 截断）；narrow 标在节点上，图元据此去掉次要信息（只在 vspan < 300 时）
+  const narrow = orient === 'v' && vspan < V_SPAN
+  const S = !narrow ? SIZE[orient] : Object.fromEntries(Object.entries(SIZE.v).map(([k, [a, b]]) => [k, [a, k === 'compressor' ? Math.min(b, Math.floor(vspan / 3)) : Math.min(b, vspan)]]))
   // 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
   const sz = (d, w) => {
     const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
@@ -318,10 +328,10 @@ export function layout2D(layout, orient = 'h') {
   const ins = new Set(layout.links.map((l) => l[1])), outs = new Set(layout.links.map((l) => l[0]))
   for (const c of cols) {
     const n = c.devs.length
-    if (orient !== 'v' || c.row || n < 2 || c.devs.reduce((s, d) => s + sz(d)[1], 0) <= V_SPAN) continue
+    if (orient !== 'v' || c.row || n < 2 || c.devs.reduce((s, d) => s + sz(d)[1], 0) <= vspan) continue
     const cw = Math.max(...c.devs.map((d) => sz(d)[1]))
-    const nr = Math.ceil(n / Math.max(1, Math.floor(V_SPAN / cw))), per = Math.ceil(n / nr)
-    const tile = Math.min(cw, per > 1 ? (V_SPAN - (per - 1) * V_GUT) / per : V_SPAN - 2 * V_GUT)
+    const nr = Math.ceil(n / Math.max(1, Math.floor(vspan / cw))), per = Math.ceil(n / nr)
+    const tile = Math.min(cw, per > 1 ? (vspan - (per - 1) * V_GUT) / per : vspan - 2 * V_GUT)
     const rowAlong = Math.max(...c.devs.map((d) => sz(d, tile)[0]))
     const io = c.devs.some((d) => ins.has(d.id)) && c.devs.some((d) => outs.has(d.id)), rg = io ? V_ROWGAP + V_IOGAP : V_ROWGAP
     c.grid = { nr, per, tile, rowAlong, rg, io, w: per > 1 ? per * tile + (per - 1) * V_GUT : tile + 2 * V_GUT, along: nr * rowAlong + (nr - 1) * rg }
@@ -335,7 +345,7 @@ export function layout2D(layout, orient = 'h') {
   cols.forEach((c, k) => {
     if (c.row) {
       const cell = span / c.devs.length
-      c.devs.forEach((d, i) => nodes.set(d.id, { x: PAD + cell * (i + 0.5), y: pos + along[k] / 2 + 6, w: Math.min(cell, 84), h: 64, depth: k, mini: true, row: true }))
+      c.devs.forEach((d, i) => nodes.set(d.id, { x: PAD + cell * (i + 0.5), y: pos + along[k] / 2 + 6, w: Math.min(cell, 84), h: 64, depth: k, mini: true, row: true, ...(narrow && { narrow }) }))
       rows.push({ x: PAD, y: pos, w: span, h: along[k], ids: c.devs.map((d) => d.id) })
     } else if (c.grid) {
       // 网格：第 r 行第 j 列。最后一行台数少时居中（差奇数台时偏左）。
@@ -346,7 +356,7 @@ export function layout2D(layout, orient = 'h') {
       c.devs.forEach((d, i) => {
         const r = Math.floor(i / per), m = r === nr - 1 ? c.devs.length - r * per : per, j = (i - r * per) + Math.floor((per - m) / 2)
         const y0 = pos + r * (rowAlong + rg)
-        nodes.set(d.id, { x: x0 + j * (tile + V_GUT) + tile / 2, y: y0 + rowAlong / 2, w: tile, h: sz(d, tile)[0], depth: k, top: pos, bot: pos + along[k],
+        nodes.set(d.id, { x: x0 + j * (tile + V_GUT) + tile / 2, y: y0 + rowAlong / 2, w: tile, h: sz(d, tile)[0], depth: k, top: pos, bot: pos + along[k], ...(narrow && { narrow }),
           ...(r < nr - 1 && { exit: [lane(j, true), y0 + rowAlong + rg / 2 - dy] }),
           ...(r > 0 && { entry: [lane(j, false), y0 - rg / 2 + dy, x0 + j * (tile + V_GUT) + tile / 2 - (per > 1 ? 0 : ENTRY_DX[d.type] || 0)] }) })
       })
@@ -355,7 +365,7 @@ export function layout2D(layout, orient = 'h') {
       for (const d of c.devs) {
         const [a, b, wrap] = sz(d)
         const ca = pos + along[k] / 2, cb = off + b / 2
-        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k, ...(wrap && { wrap }) } : { x: cb, y: ca, w: b, h: a, depth: k })
+        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k, ...(wrap && { wrap }) } : { x: cb, y: ca, w: b, h: a, depth: k, ...(narrow && { narrow }) })
         off += b
       }
     }
@@ -393,7 +403,7 @@ export function layout2D(layout, orient = 'h') {
   } else {
     for (const id of extras) {
       const [a] = sz(layout.devices.find((x) => x.id === id), lenAcross - PAD * 2)
-      nodes.set(id, { x: lenAcross / 2, y: lenAlong + extra + a / 2, w: lenAcross - PAD * 2, h: a, extra: true })
+      nodes.set(id, { x: lenAcross / 2, y: lenAlong + extra + a / 2, w: lenAcross - PAD * 2, h: a, extra: true, ...(narrow && { narrow }) })
       extra += a + 8
     }
   }

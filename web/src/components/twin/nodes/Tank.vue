@@ -19,7 +19,8 @@ function tankBar(dev, d, H) {
 }
 // 组态格式里没配压力带的储气罐（自动底图）：状态就是「实测」，和读数旁的「实测」重复，不再写一遍
 const dupSt = (x) => !!x.dev.template && x.d?.state === 'MEASURED'
-const name = (x) => `${x.dev.name || ''}${x.dev.volume_m3 >= 0.1 ? ` · ${x.dev.volume_m3} m³` : ''}`
+// 窄手机（x.n.narrow，计划 §9.3 第 2 条）：名称不带「· x m³」（容积在侧栏里）；读数旁的「实测」放不下时由 Lbl 去掉
+const name = (x) => `${x.dev.name || ''}${x.dev.volume_m3 >= 0.1 && !x.n.narrow ? ` · ${x.dev.volume_m3} m³` : ''}`
 </script>
 
 <template>

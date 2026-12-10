@@ -186,6 +186,56 @@ const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN
   }
   return bad
 }, { roots, TOUCH_MIN, FONT_MIN, INPUT_FONT_MIN })
+// twin：工艺图（svg.tw2d）里的字（计划 §9.3 第 2 条，窄手机不横滑）：
+// ① 按 1:1 或更大画（svg 实际宽 ≥ viewBox 宽），字不会被缩小；② 屏幕上的字号 ≥ 12px，下面 TWIN_SMALL 列的几类次要小字除外
+//    （位号小框 10、单位 10、数据性质徽标 10、状态字 11、处理段说明 11、罐压力刻度 8.5、仪表圈 9.5 / 8.5、状态图标里的「?」7：
+//    在 390 宽和桌面上本来就是这个字号，本 PR 没有动，也不许再变小）；
+// ③ 每台设备的字都在它自己的占位框（.tw-hit 外扩 3；罐的读数行外扩 5，见下）里，不出卡片；④ 不同设备的字互不重叠；⑤ 字都在图里（不出 svg）；
+// ⑥ 处理段小图标行（.tw-row）的两行说明（「处理段 · 无测点」、压降）在行框里、互不重叠，也不压行里的小图标（卡片和位号）
+// 仪表圈：「PT」9.5、下面的编号（.sm）8.5，分开量（Codex 第 1 轮）
+const TWIN_SMALL = { 'tw-chip-t': 10, 'tw-unit': 10, 'tw-kb-t': 10, 'tw-st': 11, 'tw-lbl': 11, 'tw-tick': 8.5, 'tw-inst': 9.5, 'tw-inst sm': 8.5, q: 7 }
+const twinCheck = (page, small) => page.evaluate((small) => {
+  const bad = [], svg = [...document.querySelectorAll('svg.tw2d')].find((s) => s.checkVisibility())
+  if (!svg) return ['找不到看得见的 svg.tw2d']
+  const vb = svg.viewBox.baseVal, sr = svg.getBoundingClientRect(), k = sr.width / vb.width
+  if (k < 0.999) bad.push(`工艺图被缩小了：实际宽 ${sr.width.toFixed(1)} / viewBox ${vb.width}`)
+  const boxes = []
+  for (const t of svg.querySelectorAll('text')) {
+    if (!t.textContent.trim() || !t.checkVisibility()) continue
+    const fs = parseFloat(getComputedStyle(t).fontSize) * k, cls = [...t.classList]
+    const key = cls.includes('tw-inst') && cls.includes('sm') ? ['tw-inst sm'] : cls.filter((c) => c in small)
+    const floor = Math.min(12, ...key.map((c) => small[c]))
+    if (fs < floor - 0.01) bad.push(`字号 ${fs.toFixed(1)}px 小于 ${floor}px：「${t.textContent.trim().slice(0, 12)}」（${cls.join(' ')}）`)
+    const r = t.getBoundingClientRect(), node = t.closest('.tw-node')
+    if (r.left < sr.left - 0.5 || r.right > sr.right + 0.5) bad.push(`字出了图：「${t.textContent.trim().slice(0, 12)}」${Math.round(r.left - sr.left)}–${Math.round(r.right - sr.left)} / 图宽 ${Math.round(sr.width)}`)
+    if (node) {
+      const h = node.querySelector(':scope > .tw-hit').getBoundingClientRect()
+      // 外扩 3 的余量：.tw-hit 四周本来就各缩了 2。罐的读数行外扩 5：字宽是估算的（tw()），390 宽时「0.6xx MPa(G) 实测」
+      // 实际比估算宽，左边超出占位框 2 px（老样子，390 的输出按要求不动；不压别的东西，见 ④）
+      const m = t.classList.contains('tw-val') && node.classList.contains('tw-t-tank') ? 5 : 3
+      if (r.left < h.left - m || r.right > h.right + m || r.top < h.top - m || r.bottom > h.bottom + m) bad.push(`字出了 ${node.dataset.id} 的占位框：「${t.textContent.trim().slice(0, 12)}」`)
+      boxes.push({ id: node.dataset.id, r, s: t.textContent.trim().slice(0, 12) })
+    }
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j]
+    if (a.id !== b.id && a.r.left < b.r.right - 0.5 && b.r.left < a.r.right - 0.5 && a.r.top < b.r.bottom - 0.5 && b.r.top < a.r.bottom - 0.5) bad.push(`${a.id}「${a.s}」和 ${b.id}「${b.s}」的字重叠`)
+  }
+  // ⑥ 处理段小图标行
+  const hit = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5
+  for (const row of svg.querySelectorAll('.tw-row')) {
+    const box = row.querySelector('.tw-row-bg').getBoundingClientRect(), ts = [...row.querySelectorAll(':scope > text')].filter((t) => t.textContent.trim())
+    const icons = [...svg.querySelectorAll('.tw-node.tw-mini')].filter((n) => { const r = n.getBoundingClientRect(); return r.top < box.bottom && r.bottom > box.top })
+      .flatMap((n) => [...n.querySelectorAll('rect.tw-tile, text')].map((e) => ({ id: n.dataset.id, r: e.getBoundingClientRect() })))
+    for (const t of ts) {
+      const r = t.getBoundingClientRect(), s = t.textContent.trim().slice(0, 14)
+      if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5) bad.push(`处理段行的字出了行框：「${s}」`)
+      for (const ic of icons) if (hit(r, ic.r)) bad.push(`处理段行的字「${s}」压到了小图标 ${ic.id}`)
+    }
+    for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) if (hit(ts[i].getBoundingClientRect(), ts[j].getBoundingClientRect())) bad.push(`处理段行的两行字重叠：「${ts[i].textContent.trim().slice(0, 8)}」「${ts[j].textContent.trim().slice(0, 8)}」`)
+  }
+  return bad
+}, small)
 // 清单里的一步操作：{ click: 选择器 } 点一下（只认看得见的第一个）；{ fill: 选择器, value } 往输入框里填字；
 // { upload: 选择器, file: 相对 web/ 的路径 } 给文件选择框塞一个文件（隐藏的 <input type=file> 也行）
 const doStep = (page, st) => (st.upload ? page.locator(st.upload).first().setInputFiles(join(HERE, '../..', st.file), { timeout: 10000 })
@@ -287,6 +337,7 @@ async function main() {
           if (!r) problems.push(`找不到看得见的 ${s}`)
           else if (/\btw2d-scroll\b/.test(r.cls) || r.sw > r.cw) problems.push(`${s} 要横向滚动：内容宽 ${r.sw} / 可见 ${r.cw}${/\btw2d-scroll\b/.test(r.cls) ? '，进了横滑模式（tw2d-scroll）' : ''}`)
         }
+        if (pg.twin) for (const m of await twinCheck(page, TWIN_SMALL)) problems.push(m)
         if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
         else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
       } catch (e) {
