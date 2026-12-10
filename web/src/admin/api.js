@@ -106,6 +106,7 @@ export const api = {
   createBrand: (b) => req('POST', '/admin/models/brands', b),
   updateBrand: (id, b) => req('PATCH', `/admin/models/brands/${id}`, b),
   deleteBrand: (id) => req('DELETE', `/admin/models/brands/${id}`),
+  twinTemplates: () => req('GET', '/admin/models/twin-templates').then((r) => r.items),   // [{name, label, type}]，型号的 3D 图元下拉
   models: (params = {}) => req('GET', `/admin/models?${qs(params)}`),   // 页码分页 {items, page, page_size, total, facets?}
   model: (id) => req('GET', `/admin/models/${id}`),
   createModel: (b) => req('POST', '/admin/models', b),
