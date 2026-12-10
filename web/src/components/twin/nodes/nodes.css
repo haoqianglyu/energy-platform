@@ -1,0 +1,71 @@
+/* 2D 图元样式（nodes/*.vue）：自动排布图（.tw2d 的 svg）和坐标式图（TwinSchematic2D 里包一层 <g class="tw2d">）共用 */
+[data-theme="dark"]{--tw-pipe:#56616c;--tw-eq:#8a939b;--tw-sheet:var(--panel)}
+:is([data-theme="light"],[data-theme="warm"]){--tw-pipe:#9a9993;--tw-eq:#6e6d68;--tw-sheet:var(--panel)}
+.tw2d text{font-family:var(--font-mono)}
+.tw2d .tw-pipe{fill:none;stroke:var(--tw-pipe);stroke-width:2}
+.tw2d .tw-pipe-hdr{stroke-width:4}
+.tw2d .tw-pipe-thin{fill:none;stroke:var(--tw-pipe);stroke-width:1}
+.tw2d .tw-fillpipe{fill:var(--tw-pipe)}
+.tw2d .tw-eq{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.5}
+.tw2d .tw-eqc-good{stroke:var(--st-good)}
+.tw2d .tw-eqc-warn{stroke:var(--st-warn)}
+.tw2d .tw-eqc-crit{stroke:var(--st-crit)}
+.tw2d .tw-eqc-off,.tw2d .tw-eqc-unknown{stroke:var(--st-off)}
+.tw2d .tw-eqc-unknown{stroke-dasharray:4 3}
+.tw2d .tw-eq-l{fill:none;stroke:var(--tw-eq);stroke-width:1.2}
+.tw2d .tw-tag{font-size:12px;fill:var(--ink-2)}
+.tw2d .tw-tag-s{font-size:12px;fill:var(--muted)}
+.tw2d .tw-lbl{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
+.tw2d .tw-val{font-size:16px;fill:var(--ink-1);font-weight:500}
+.tw2d .tw-val-s{font-size:12px;fill:var(--ink-1)}
+.tw2d .tw-unit{font-size:12px;fill:var(--muted);font-weight:400}
+.tw2d .tw-st{font-family:var(--font-sans);font-size:12px;font-weight:500}
+.tw2d .tw-nopt{font-family:var(--font-sans);font-size:12px;fill:var(--muted);font-style:italic}
+.tw2d .tw-bub{fill:var(--tw-sheet);stroke:var(--tw-eq);stroke-width:1.2}
+.tw2d .tw-bub-t{font-size:12px;fill:var(--ink-2);text-anchor:middle}
+.tw2d .tw-ctl{stroke:var(--tw-eq);stroke-dasharray:4 3}
+.tw2d .tw-card{fill:var(--ui-card);stroke:var(--ui-border);stroke-width:1}
+.tw2d .tw-card.tw-eqc-crit{stroke:var(--st-crit)}
+.tw2d .tw-card.tw-eqc-good{stroke:var(--st-good)}
+.tw2d .tw-bad{fill:var(--st-crit)}
+.tw2d .tw-ctl-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-1)}
+.tw2d .tw-k{fill:none;stroke:var(--axisline);stroke-width:1}
+.tw2d .tw-k-sim{stroke:var(--unload);stroke-dasharray:3 2}
+.tw2d .tw-k-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2);text-anchor:middle}
+/* 状态色（只用于状态：绿 / 黄 / 红 / 灰） */
+.tw-c-good{fill:var(--st-good);stroke:var(--st-good)}
+.tw-c-warn{fill:var(--st-warn);stroke:var(--st-warn)}
+.tw-c-crit{fill:var(--st-crit);stroke:var(--st-crit)}
+.tw-c-off,.tw-c-unknown,.tw-c-none{fill:var(--st-off);stroke:var(--st-off)}
+.tw-c-neutral{fill:var(--ink-2);stroke:var(--ink-2)}
+.tw2d text.tw-st{stroke:none}
+.tw-ic .tw-stroke{fill:none}
+.tw-ic.tw-c-off .tw-stroke,.tw-ic.tw-c-unknown .tw-stroke{stroke:var(--st-off)}
+.tw-ic-t{font-family:var(--font-sans);font-size:7px;font-weight:700;stroke:none}
+/* 储气罐压力条：压力蓝；加载–卸载带浅蓝；带外才用状态色 */
+.tw2d .tw-bar-track{fill:var(--track)}
+.tw2d .tw-bar-band{fill:var(--q-pressure-band)}
+.tw2d .tw-bar-zone-low{fill:var(--st-crit);opacity:.22}
+.tw2d .tw-bar-zone-high{fill:var(--st-warn);opacity:.22}
+.tw2d .tw-fill-q{fill:var(--q-pressure)}.tw2d .tw-fill-warn{fill:var(--st-warn)}.tw2d .tw-fill-crit{fill:var(--st-crit)}
+.tw2d .tw-set{stroke:var(--q-pressure);stroke-width:1.2;stroke-dasharray:4 3}
+.tw2d .tw-set-t{font-family:var(--font-sans);font-size:12px;fill:var(--ink-2)}
+.tw2d .tw-src-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
+.tw2d .tw-lim-low{stroke:var(--st-crit);stroke-width:1.5}
+.tw2d .tw-lim-high{stroke:var(--st-warn);stroke-width:1.5}
+.tw2d .tw-lim-t{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}
+.tw2d .tw-ptr{fill:var(--ink-1)}
+/* 交互：选中 = 白 / 墨色描边，不占蓝 */
+.tw2d .tw-node{cursor:pointer;outline:none}
+.tw2d .tw-hit{fill:transparent;stroke:none}
+.tw2d .tw-node:hover .tw-hit{fill:var(--track);opacity:.5}
+.tw2d .tw-glow{fill:none;stroke-width:3;stroke-opacity:.25;pointer-events:none}
+.tw2d .tw-node:focus-visible .tw-hit,.tw2d .tw-sel .tw-hit{stroke:var(--sel);stroke-width:1.5;fill:none}
+.tw2d .tw-halo rect{fill:none;stroke-width:1.5}
+.tw2d .tw-halo>rect{animation:tw-pulse 1.6s ease-in-out infinite}
+.tw2d .tw-halo-t{font-family:var(--font-sans);font-size:12px;font-weight:600;fill:var(--ink-1)}
+.tw2d .tw-sev-critical>rect{stroke:var(--st-crit)}.tw2d .tw-sev-critical .tw-halo-ic{fill:var(--st-crit)}
+.tw2d .tw-sev-warning>rect{stroke:var(--st-warn)}.tw2d .tw-sev-warning .tw-halo-ic{fill:var(--st-warn)}
+.tw2d .tw-sev-info>rect{stroke:var(--st-info);stroke-dasharray:5 3}.tw2d .tw-sev-info .tw-halo-ring{fill:none;stroke:var(--st-info);stroke-width:2}
+@keyframes tw-pulse{50%{opacity:.4}}
+@media (prefers-reduced-motion:reduce){.tw2d .tw-halo>rect{animation:none}}

@@ -225,6 +225,8 @@ const PORT = {
   v: { compressor: [-75, 46], tank: [-62, 62], filter: [-20, 20], dryer: [-24, 24], header: [-22, 22], workshop: [-14, -14], regulator: [-22, 22], vent: [-16, -16] },
 }
 export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
+/** 有专门图元的类型在自动排布图里的占位 [宽, 高]（坐标式图按它画点选区 / 告警框） */
+export const nodeBox = (type, orient = 'h') => SIZE[orient][type] || [80, 60]
 const MINI = new Set(['filter', 'dryer', 'tank'])
 const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小图标，这一行沿工艺方向的高度
 
