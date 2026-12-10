@@ -235,3 +235,27 @@ test('系统「减少动态效果」：流向 / 风扇不动；点视角按钮�
     expect(S.camera.position.distanceTo(p0)).toBeGreaterThan(0.01)
   } finally { window.matchMedia = mm }
 })
+
+test('建场景后 3 s 内（shader 编译）再慢的帧也不算卡，不退回 2D', async () => {
+  const { x, S } = await mount3d(demo(), LIVE, { quality: { tier: 'low', pixelRatio: 1.5, shadows: false, fps: 30, labels: 8 } })
+  S.perf.warmUntil = performance.now() + 60000
+  let slow = false
+  for (let i = 0; i < 100; i++) slow = slow || window.__twin3d.watchSlow(0.2)
+  expect(slow).toBe(false)
+  expect(x.emitted('slow')).toBeFalsy()
+})
+
+test('阴影图按需重画：读数刷新、状态不变时不重画；有设备状态变了才重画（预算：画阴影那一帧只在建场景 / 换主题 / 状态变化时出现）', async () => {
+  const { x, S } = await mount3d(demo())
+  const sm = S.renderer.shadowMap
+  expect(sm.autoUpdate).toBe(false)
+  sm.needsUpdate = false
+  for (let i = 0; i < 3; i++) {
+    await x.setProps({ live: { devices: { ...LIVE.devices, c1: { state: 'LOAD', values: [V('kw', 30 + i)] } } } })
+    await flushPromises()
+    expect(sm.needsUpdate, `第 ${i + 1} 次刷新`).toBe(false)
+  }
+  await x.setProps({ live: { devices: { ...LIVE.devices, c1: { state: 'STOP', values: [V('kw', 0)] } } } })
+  await flushPromises()
+  expect(sm.needsUpdate).toBe(true)
+})

@@ -13,13 +13,18 @@ import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
 import { adminUrl } from '../../admin/links.js'
 
-const Twin3D = defineAsyncComponent(() => import('./Twin3D.vue'))
+// 3D 分包加载失败（手机网络抖动、发版后旧页面引用的分包已删）：组件没加载出来就发不出 error，要在这里接住，退回 2D 并提示
+const Twin3D = defineAsyncComponent({
+  loader: () => import('./Twin3D.vue'),
+  onError(e, retry, fail) { console.warn('[twin3d] 3D 分包加载失败', e?.message || e); loadFailed.value = true; view.value = '2d'; fail() },
+})
 const { layout, live, error, stale, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
-// 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）
+// 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）。
+// 手机（≤ 600）不出：编辑页在手机上本来就提示「请用电脑打开」，省下的位置让「2D / 3D」和「展示模式」排在一行
 const editUrl = computed(() => (layout.value?.can_edit ? adminUrl(`/projects/${layout.value.station_id}?tab=twin`) : null))
 // 侧栏是视口内 fixed 的右侧抽屉（手机 ≤600 是底部 Sheet，见 TwinSidebar 样式）：页面滚到哪都完整可见；
 // 滚动时跟随视口不关闭（边看曲线边对照工艺图是常见操作），换设备只换内容不跳位。
@@ -44,8 +49,8 @@ const gl = webglAvailable()
 const env = gl ? envNow() : null
 const quality = computed(() => (env ? qualityOf({ ...env, phone: env.phone || !desktop.value }) : null))
 const view = ref('2d')
-const glFailed = ref(false), slowMs = ref(0)
-const can3D = computed(() => !!quality.value && !glFailed.value && !slowMs.value)
+const glFailed = ref(false), slowMs = ref(0), loadFailed = ref(false)
+const can3D = computed(() => !!quality.value && !glFailed.value && !slowMs.value && !loadFailed.value)
 const use3D = computed(() => view.value === '3d' && can3D.value)
 function on3DError() { glFailed.value = true; view.value = '2d' }
 function on3DSlow(ms) { slowMs.value = ms; view.value = '2d' }
@@ -68,7 +73,7 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
           <button type="button" :class="seg(view === '3d')" :aria-pressed="view === '3d'" @click="view = '3d'"><Box />{{ desktop ? '3D 孪生' : '3D' }}</button>
         </div>
         <a v-if="editUrl" :href="editUrl" target="_blank" rel="noopener" title="在管理平台编辑本站孪生图" data-testid="twin-edit-link"
-           class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">编辑孪生图<ArrowUpRight /></a>
+           class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent max-[600px]:hidden [&_svg]:size-3.5">编辑孪生图<ArrowUpRight /></a>
         <router-link :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"
                      class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">展示模式<ArrowUpRight /></router-link>
       </div>
@@ -76,7 +81,8 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
     <div class="relative flex flex-col gap-2 px-5 pb-4 pt-3 max-[600px]:px-4">
       <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
-      <p v-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
+      <p v-if="loadFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]" role="status" data-testid="twin-load-failed">3D 没加载出来（网络中断或版本已更新），已切换为 2D 工艺图；刷新页面可再试</p>
+      <p v-else-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
       <p v-else-if="slowMs" class="text-xs text-muted-foreground max-[600px]:text-[13px]" data-testid="twin-slow">这台设备显示 3D 太卡（平均 {{ slowMs }} ms / 帧），已切回 2D 工艺图</p>
       <div class="relative">
         <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">

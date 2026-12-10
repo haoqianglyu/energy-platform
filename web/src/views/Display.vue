@@ -23,7 +23,11 @@ import KindBadge from '../components/twin/KindBadge.vue'
 import SiteSelector from '../components/SiteSelector.vue'
 import { adminUrl } from '../admin/links.js'
 
-const Twin3D = defineAsyncComponent(() => import('../components/twin/Twin3D.vue')) // three.js 单独分包，只在 3D 时加载
+// three.js 单独分包，只在 3D 时加载；分包加载失败（网络、发版后旧分包已删）时组件发不出 error，在这里接住退回 2D
+const Twin3D = defineAsyncComponent({
+  loader: () => import('../components/twin/Twin3D.vue'),
+  onError(e, retry, fail) { console.warn('[twin3d] 3D 分包加载失败', e?.message || e); glFailed.value = true; fail() },
+})
 const route = useRoute()
 const router = useRouter()
 // 孪生属于设备运维（P1-12）：项目没开通就不调 /twin/*，舞台上给一句说明（角落菜单仍可切项目、退出）
@@ -164,7 +168,7 @@ onBeforeUnmount(() => {
 
     <div v-if="use3D && caption && !selDev" class="dsp-caption" aria-live="polite">{{ caption }}</div>
     <TwinLegend v-if="ops && (!use3D || !caption || selDev)" class="dsp-legend" compact :water="!!layout?.view2d" :layout="layout" :is3d="use3D" />
-    <div v-if="glFailed" class="dsp-note">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
+    <div v-if="glFailed" class="dsp-note" data-testid="dsp-3d-failed">3D 不可用（分包没加载出来、WebGL 出错或上下文丢失），已切换为 2D 工艺图</div>
     <TwinSidebar v-if="selDev" class="dsp-side" :dev="selDev" :d="live?.devices?.[sel]" :station-id="stationId" @close="sel = null" />
   </div>
 </template>

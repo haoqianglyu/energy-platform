@@ -770,7 +770,7 @@ function loop() {
       S.camera.position.lerpVectors(S.fly.p0, S.fly.pos, k)
       S.controls.target.lerpVectors(S.fly.t0, S.fly.target, k)
       setOffset({ x: S.fly.o0.x + (S.fly.off.x - S.fly.o0.x) * k, y: S.fly.o0.y + (S.fly.off.y - S.fly.o0.y) * k })
-      if (S.fly.t >= 1) S.fly = null
+      if (S.fly.t >= 1) { S.fly = null; if (S.plant?.lod) S.renderer.shadowMap.needsUpdate = true }   // 视角按钮 / 飞到设备不触发 controls 的 end：LOD 换级后阴影也要跟着换
     }
     cruiseTick(performance.now())
     S.controls.update(dt)
