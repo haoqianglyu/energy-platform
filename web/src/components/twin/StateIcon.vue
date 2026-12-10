@@ -15,3 +15,10 @@ defineProps({ st: String, sev: String, x: { type: Number, default: 0 }, y: { typ
     <circle v-else-if="st" class="f" :r="st === 'meas' ? 3.25 : 4" />
   </g>
 </template>
+
+<style>
+/* 随组件加载：2D 图、3D 标签、侧边栏共用。状态色同 nodes.css 的 .st-*（3D、侧边栏不加载 nodes.css，这里再给一次） */
+.tw-ic.st-run{--s:var(--st-good)}.tw-ic:is(.st-stop,.st-offline,.st-nopoint,.st-unknown){--s:var(--st-off)}.tw-ic.st-alarm{--s:var(--st-crit)}.tw-ic.st-warn{--s:var(--st-warn)}.tw-ic.st-meas{--s:var(--tw-ink2)}
+.tw-ic .f{fill:var(--s)}.tw-ic .r{fill:none;stroke:var(--s);stroke-width:1.5;stroke-linecap:round}.tw-ic .r.d{stroke-dasharray:2 2}.tw-ic .q{fill:var(--tw-tile);font:700 7px var(--font-sans)}
+.tw-ic.tw-sev-critical{--s:var(--st-crit)}.tw-ic.tw-sev-warning{--s:var(--st-warn)}.tw-ic.tw-sev-info{--s:var(--st-info)}
+</style>

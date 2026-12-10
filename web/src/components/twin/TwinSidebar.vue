@@ -14,11 +14,12 @@ import { GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, 
 import { CanvasRenderer } from 'echarts/renderers'
 import { getSeries, getHistory } from '../../api/client.js'
 import RangePicker from '../RangePicker.vue'
+import StateIcon from './StateIcon.vue'
 import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { view, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
+import { devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -26,7 +27,7 @@ echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, Mark
 const props = defineProps({ dev: Object, d: Object, stationId: [Number, String] })
 const emit = defineEmits(['close'])
 
-const v = computed(() => view(props.d))
+const v = computed(() => devView(props.dev || {}, props.d))   // 没测点的设备写「无测点」，不当成状态未知（和 2D、3D 标签同一来源）
 const QUAL = { GOOD: '', STALE: '超时', PENDING: '未接入', BAD: '质量差', BAD_COMM: '通讯失败', UNCERTAIN: '不确定' }
 const values = computed(() => props.d?.values || [])
 const chartPoint = computed(() => {
@@ -271,7 +272,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
     <div class="tws-body">
       <div v-if="v.label" class="tws-state" :class="`tws-st-${v.cls}`">
-        <span class="tws-dot" :class="`tws-ic-${v.icon}`" aria-hidden="true"></span><b>{{ v.label === '实测' && simStation ? '模拟' : v.label }}</b>
+        <svg class="tws-dot" viewBox="-6 -6 12 12" aria-hidden="true"><StateIcon :st="v.st" /></svg><b>{{ v.label === '实测' && simStation ? '模拟' : stText(v.label) }}</b>
         <small v-if="d?.basis">{{ d.basis }}</small>
       </div>
 
@@ -380,10 +381,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 .tws-body{overflow:auto;overscroll-behavior:contain;padding:12px 16px 16px;display:flex;flex-direction:column;gap:14px;min-height:0}
 .tws-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px}
 .tws-state small{flex-basis:100%;color:var(--muted);font-size:12px;line-height:1.5}
-.tws-dot{width:10px;height:10px;display:inline-block;flex-shrink:0;border-radius:50%;background:currentColor}
-.tws-ic-ring{background:none;border:2px solid currentColor}
-.tws-ic-square{border-radius:1px}
-.tws-ic-unlink,.tws-ic-question{background:none;border:1.5px dashed currentColor}
+.tws-dot{width:13px;height:13px;flex-shrink:0;overflow:visible}
 .tws-st-good{color:var(--st-good)}.tws-st-warn{color:var(--st-warn)}.tws-st-crit{color:var(--st-crit)}
 .tws-st-off,.tws-st-unknown,.tws-st-none{color:var(--st-off)}.tws-st-neutral{color:var(--ink-2)}
 .tws-state b{color:var(--ink-1);font-weight:600}

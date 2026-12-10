@@ -36,8 +36,7 @@
 .st-run{--s:var(--st-good)}.st-stop,.st-offline,.st-nopoint,.st-unknown{--s:var(--st-off)}.st-alarm{--s:var(--st-crit)}.st-warn{--s:var(--st-warn)}.st-meas{--s:var(--tw-ink2)}.st-none{--s:var(--tw-line)}
 .tw-accent{fill:var(--s)}.tw-accent.st-meas,.tw-accent.st-{fill:var(--tw-line)}
 .tw-sym.st-run,.tw-sym.st-alarm,.tw-sym.st-warn,.tw-sym.st-stop,.tw-sym.st-offline{stroke:var(--s)}
-.tw-ic .f{fill:var(--s)}.tw-ic .r{fill:none;stroke:var(--s);stroke-width:1.5;stroke-linecap:round}.tw-ic .r.d{stroke-dasharray:2 2}.tw-ic .q{fill:var(--tw-tile);font:700 7px var(--font-sans)}
-.tw-ic.tw-sev-critical{--s:var(--st-crit)}.tw-ic.tw-sev-warning{--s:var(--st-warn)}.tw-ic.tw-sev-info{--s:var(--st-info)}
+/* 状态图标 .tw-ic 的样式在 StateIcon.vue（3D 标签、侧边栏也用，不一定加载本文件） */
 /* 储气罐：压力条轨道 + 压力带（加载–卸载）+ 上下限外的淡红 / 淡琥珀 + 当前值指针 */
 .tw-track{fill:var(--tw-well)}
 .tw2d .tw-bar-band{fill:var(--q-pressure);opacity:.28}
