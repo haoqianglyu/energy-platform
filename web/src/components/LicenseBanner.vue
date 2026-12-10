@@ -5,8 +5,9 @@ import { computed } from 'vue'
 import { CalendarClock, TriangleAlert, CircleSlash } from '@lucide/vue'
 import { stations, stationId } from '../store.js'
 import { bannerFor, BANNER_TONE } from '../license.js'
+import { renewContact } from '../brand.js'
 const st = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value))
-const b = computed(() => bannerFor(st.value?.license, st.value?.roles || []))
+const b = computed(() => bannerFor(st.value?.license, st.value?.roles || [], renewContact()))
 const ICON = { notice: CalendarClock, urgent: TriangleAlert, grace: TriangleAlert, suspended: CircleSlash }
 </script>
 

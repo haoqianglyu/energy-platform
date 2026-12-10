@@ -1,14 +1,18 @@
 <script setup>
-// 主框架页脚：只有备案号；当前域名不显示备案号时整块不渲染（不留空白）
+// 主框架页脚：备案号（跟域名走，不随贴牌换）；经销商贴牌且没关掉时另有「技术支持：刻度云」（P1-18）。两样都没有时整块不渲染（不留空白）
 import { computed } from 'vue'
 import { icpFor, currentHost } from '../../icp.js'
+import { showPoweredBy, POWERED_BY } from '../../brand.js'
 import IcpLink from './IcpLink.vue'
 const props = defineProps({ hostname: { type: String, default: null } })
 const host = computed(() => props.hostname ?? currentHost())
 </script>
 
 <template>
-  <footer v-if="icpFor(host)" class="site-icp-foot" data-testid="site-icp-foot"><IcpLink :hostname="host" /></footer>
+  <footer v-if="icpFor(host) || showPoweredBy()" class="site-icp-foot" data-testid="site-icp-foot">
+    <div v-if="showPoweredBy()" data-testid="powered-by">{{ POWERED_BY }}</div>
+    <IcpLink v-if="icpFor(host)" :hostname="host" />
+  </footer>
 </template>
 
 <style scoped>

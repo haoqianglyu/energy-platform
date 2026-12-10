@@ -5,10 +5,11 @@ import { Button } from '@/components/ui/button'
 import { DASHBOARD_URL } from '../links.js'
 import { user, logout } from '../../auth.js'
 import { computed } from 'vue'
-import { support, loadSupport, supportLine } from '../support.js'
+import { support, loadSupport, contactLine } from '../support.js'
+import { brand } from '../../brand.js'
 
 loadSupport()
-const contact = computed(() => supportLine(support.value))
+const contact = computed(() => contactLine(brand, support.value))   // 经销商贴牌时是经销商的客服（P1-18）
 
 const router = useRouter()
 async function out() { await logout(); router.replace({ name: 'login' }) }

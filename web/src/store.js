@@ -1,8 +1,9 @@
 // 全局实时状态：overview 每 5 s 拉一次（lib/usePolling：页面隐藏停、出错退避、不叠发；时钟 now 仍每 1 s 走，不发请求），页头（网关状态）、底部 tabbar（告警角标）和总览页共用。
 // 站点：登录后拉 /api/stations（只含当前用户可见的站），所选站记在 localStorage['newco.station']，
 // 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
-import { ref, shallowRef, computed } from 'vue'
-import { getOverview, getStations, setNotEnabledHandler } from './api/client.js'
+import { ref, shallowRef, computed, watch } from 'vue'
+import { getOverview, getStations, getBrand, setNotEnabledHandler } from './api/client.js'
+import { loadBrand, resetBrand } from './brand.js'
 import { stationProducts, pagesOf } from './products.js'
 import { NAV, productOk, featureOk } from './nav.js'
 import { createPoller } from './lib/usePolling.js'
@@ -63,6 +64,7 @@ async function loadStations() {
   if (fromUrl) localStorage.setItem(STATION_KEY, String(fromUrl.id))
   const pick = fromUrl || list.find((s) => s.id === saved) || list.find((s) => s.id === stations.value.default_station_id) || list[0]
   stationId.value = pick ? pick.id : null
+  if (!pick) loadBrand(getBrand)   // 一个项目都看不到：不带 station_id 取（名下还没项目的代理商管理员看自己的牌子）
   // 用完就从地址栏去掉，不然切到别的站再刷新又被拉回来（fable）；大屏页自己同步 station 参数，不动
   if (want && !location.pathname.startsWith('/display')) {
     const u = new URL(location.href); u.searchParams.delete('station')
@@ -88,6 +90,9 @@ export function selectStation(id) {
   refreshNow()
 }
 
+// 品牌（P1-18）：按当前项目取，切项目带 station_id 重取（跨两家代理商的账号按所选项目显示）；旧请求后回来不覆盖新的（brand.js loadBrand）
+watch(stationId, (sid) => { if (sid != null) loadBrand(getBrand, sid) })
+
 export async function startPolling() {
   if (timer) return
   timer = setInterval(() => { now.value = Date.now() }, 1000)
@@ -106,5 +111,6 @@ export function stopPolling() {
   overview.value = null
   stations.value = null
   stationId.value = null
+  resetBrand()
 }
 export function refreshNow() { now.value = Date.now(); poller.refresh() }

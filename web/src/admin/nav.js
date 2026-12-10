@@ -25,6 +25,8 @@ export const NAV_GROUPS = [
   { label: '系统', items: [
     { name: 'logs', path: '/logs', title: '操作日志', icon: 'scroll', cap: 'audit', desc: '管理操作审计记录。' },
     { name: 'settings', path: '/settings', title: '平台设置', icon: 'settings', cap: 'settings', desc: '服务联系方式与平台运行参数。' },
+    // 贴牌（P1-18）：代理商管理员改自己的牌子。平台管理员不进这个菜单，在代理商详情的「品牌」页签里开通 / 关闭、编辑（only = 只给这个范围）
+    { name: 'brand', path: '/brand', title: '品牌设置', icon: 'palette', cap: 'brand', only: 'agent', desc: '你的客户登录后看到的名称、logo 和客服联系方式。' },
   ] },
 ]
 export const NAV = NAV_GROUPS.flatMap((g) => g.items)
@@ -34,7 +36,9 @@ export const can = (me, feature, level = 'ro') => {
   const a = me?.caps?.[feature]?.access
   return level === 'rw' ? a === 'rw' : a === 'rw' || a === 'ro'
 }
-export const visibleGroups = (me) => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => can(me, i.cap)) })).filter((g) => g.items.length)
+/** 能看到这个菜单：有能力，且 only（若有）和能力范围一致 */
+export const canSee = (me, i) => can(me, i.cap) && (!i.only || me?.caps?.[i.cap]?.scope === i.only)
+export const visibleGroups = (me) => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => canSee(me, i)) })).filter((g) => g.items.length)
 /** 落地页：能看到的第一个菜单；没有任何有效授权（scopes 空）或一个菜单都看不到 → /forbidden */
 export const homePath = (me) => (me?.scopes?.length ? visibleGroups(me)[0]?.items[0]?.path : null) || '/forbidden'
 export const roleLabel = (me) => me?.role_name || '无有效授权'

@@ -52,20 +52,21 @@ const ADMIN_ROLES = ['site_manager', 'tenant_admin', 'agent_admin', 'platform_ad
 /**
  * 看板顶部横幅：expiring 且 ≤ 30 天 → 只给管理类角色（≤ 7 天变醒目）；grace / suspended / archive_due → 所有人。
  * 返回 { tone: 'notice' | 'urgent' | 'grace' | 'suspended', title, text } 或 null。只在站内显示，不发短信 / 邮件。
+ * contact = 经销商的客服联系方式（brand.js renewContact，P1-18）；有就接在「请联系服务商续费」后面，空 = 原文案
  */
-export function bannerFor(l, roles = []) {
+export function bannerFor(l, roles = [], contact = '') {
   if (!l || l.kind === 'internal') return null
   if (l.state === 'not_activated') return null   // 未开通 = 跟进阶段还没签合同，不是欠费：不出任何横幅（P1-08）
   const admin = roles.some((r) => ADMIN_ROLES.includes(r)), end = l.ends_on
   if (l.state === 'expiring' && admin && l.days_left != null && l.days_left <= 30) {
     const urgent = l.days_left <= 7
     return { tone: urgent ? 'urgent' : 'notice', title: l.days_left === 0 ? '年费许可今天到期' : `年费许可还剩 ${l.days_left} 天`,
-      text: `本项目的许可 ${end} 到期。请联系服务商续费；到期后有 ${GRACE_DAYS} 天宽限期，期间一切照常。` }
+      text: `本项目的许可 ${end} 到期。请联系服务商续费${contact ? `（${contact}）` : ''}；到期后有 ${GRACE_DAYS} 天宽限期，期间一切照常。` }
   }
   if (l.state === 'grace') return { tone: 'grace', title: '年费许可已到期，处于宽限期',
-    text: `许可已于 ${end} 到期，宽限期到 ${addDays(end, GRACE_DAYS)}。之后报告和 AI 分析会暂停，实时数据和告警照常。` }
+    text: `许可已于 ${end} 到期，宽限期到 ${addDays(end, GRACE_DAYS)}。之后报告和 AI 分析会暂停，实时数据和告警照常。${contact ? `续费请联系服务商：${contact}。` : ''}` }
   if (l.state === 'suspended' || l.state === 'archive_due') return { tone: 'suspended', title: '服务已到期',
-    text: '数据仍在采集，续费后立即恢复。报告和 AI 分析已暂停，实时数据、历史和告警照常。' }
+    text: '数据仍在采集，续费后立即恢复。报告和 AI 分析已暂停，实时数据、历史和告警照常。' + (contact ? `续费请联系服务商：${contact}。` : '') }
   return null
 }
 export const isLicenseSuspended = (e) => e?.code === 'license_suspended'
