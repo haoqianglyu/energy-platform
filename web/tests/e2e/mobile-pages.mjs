@@ -30,7 +30,9 @@ const DEVCFG = [{ click: '[data-testid=tab-devcfg]' }, { click: '[data-testid=pi
 const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=option]:has-text("已移出")' }]
 const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
 // 项目阶段（P1-08）：假数据里 62 = 跟进（代理商 2 名下）、63 = 已签合同；报备单 101 待审
-const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
+// 用电分类（P1-14）：模拟 ENERGY_CONFIG 开（me.js devMe 读 newco.mockEnergy）
+const EN = { 'newco.mockEnergy': '1' }, ENERGY = [{ click: '[data-testid=tab-energy]' }]
+const APPROVE =[{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -96,6 +98,21 @@ export const PAGES = [
     steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·从闲置硬件选', ready: '[data-testid=idle-pick]', strict: ['[data-testid=add-device-dialog]'],
     steps: [...DEVCFG, { click: '[data-testid=add-device]' }, { click: '[data-testid=toggle-idle]' }] },
+  // 用电分类（P1-14）：storage 打开 ENERGY_CONFIG 的模拟开关。电表在手机上是卡片；编辑 / 批量 / 区域对话框、就地新建区域；
+  // 添加设备选「电表」类别后的用电配置字段；设备「配置」对话框里电表（power-02，mockDevcfg.js 种子 1 号网关第 2 台）的用电配置
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类', storage: EN, steps: ENERGY, ready: '[data-testid=energy-card], [data-testid=energy-table] [data-code]', strict: ['[data-testid=energy-meters]', '[data-testid=energy-areas]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·编辑', storage: EN, ready: '[data-testid=ef-measures]', strict: ['[data-testid=energy-edit-dialog]'],
+    steps: [...ENERGY, { click: '[data-card=meter-ch1] [data-testid=card-energy-edit], [data-code=meter-ch1] [data-testid=energy-edit]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·编辑·就地新建区域', storage: EN, ready: '[data-testid=ef-area-form]', strict: ['[data-testid=energy-edit-dialog]'],
+    steps: [...ENERGY, { click: '[data-card=meter-ch1] [data-testid=card-energy-edit], [data-code=meter-ch1] [data-testid=energy-edit]' }, { click: '[data-testid=ef-new-sub]' }, { click: '[data-testid=ef-new-area]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·批量', storage: EN, ready: '[data-testid=ef-cat]', strict: ['[data-testid=energy-batch-dialog]'],
+    steps: [...ENERGY, { click: 'label:has([data-testid=pick-all-card]), label:has([data-testid=pick-all])' }, { click: '[data-testid=energy-batch]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·用电分类·区域', storage: EN, ready: '[data-testid=area-name]', strict: ['[data-testid=area-dialog]'],
+    steps: [...ENERGY, { click: '[data-testid=area-new]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加电表·用电配置', storage: EN, ready: '[data-testid=add-energy]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, { click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·配置电表·用电配置', storage: EN, ready: '[data-testid=edit-energy]', strict: ['[data-testid=edit-energy]'],
+    steps: [...DEVCFG, { click: '[data-card=power-02] [data-testid=card-edit], [data-code=power-02] [data-testid=edit-device]' }] },
   // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },

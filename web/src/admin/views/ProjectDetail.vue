@@ -1,6 +1,7 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+// 用电分类页签（P1-14）只在 features.energy_config 开时给平台 / 代理商侧（energy.js canSeeEnergy）。
 // 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）；重取失败只提示「刷新失败」，不清掉详情。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
@@ -25,6 +26,8 @@ import LicenseCard from '../components/LicenseCard.vue'
 import StageBar from '../components/StageBar.vue'
 import DeviceConfigTab from '../components/DeviceConfigTab.vue'
 import { canSeeDevcfg } from '../devcfg.js'
+import EnergyTab from '../components/EnergyTab.vue'
+import { canSeeEnergy } from '../energy.js'
 import { refreshPending } from '../pending.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
@@ -34,10 +37,11 @@ import { STATUS, dot } from '../projects.js'
 
 const route = useRoute(), router = useRouter()
 const devcfg = computed(() => canSeeDevcfg(me.value))   // 客户侧看不到设备配置（接口 403）
+const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14）：ENERGY_CONFIG 开、平台 / 代理商侧
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 // 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
 // 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
-const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
+const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
   ...(platform.value && can('projects', 'rw') ? ['settings'] : [])])
 const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'info')
 const DEVCFG_KEYS = ['gw', 'dst', 'q', 'page']   // 设备配置页签自己的地址栏参数，切走页签时一起清掉
@@ -115,6 +119,7 @@ const info = computed(() => {
         <TabsList class="max-w-full overflow-x-auto">
           <TabsTrigger value="info" data-testid="tab-info">基本信息</TabsTrigger>
           <TabsTrigger v-if="devcfg" value="devcfg" data-testid="tab-devcfg">设备配置</TabsTrigger>
+          <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy">用电分类</TabsTrigger>
           <TabsTrigger v-if="can('users')" value="users" data-testid="tab-users">账号</TabsTrigger>
           <TabsTrigger v-if="can('audit')" value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
           <TabsTrigger v-if="platform && can('projects', 'rw')" value="settings" data-testid="tab-settings">设置</TabsTrigger>
@@ -154,6 +159,8 @@ const info = computed(() => {
         </TabsContent>
 
         <TabsContent v-if="devcfg" value="devcfg" class="mt-4"><DeviceConfigTab v-if="tab === 'devcfg'" :project="p" /></TabsContent>
+
+        <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyTab v-if="tab === 'energy'" :project="p" /></TabsContent>
 
         <TabsContent v-if="can('users')" value="users" class="mt-4 flex flex-col gap-2">
           <UsersTable v-if="users" :users="ulist.items" :actions="false" empty="这个项目还没有客户账号" />

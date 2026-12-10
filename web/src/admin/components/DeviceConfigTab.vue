@@ -4,6 +4,7 @@
 // P1-08：跟进阶段的项目顶上一句说明（签合同后才能配置网关和设备）；没有网关时只显示这句，不出空表。前端不知道拦截开关
 // PROJECT_STAGE_ENFORCE 开没开（me 里没有），所以已有网关时（开关关着时登记的）照常显示、照常可用，真拦由后端 409 project_lead 说。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
+// P1-14：电表的「配置」对话框里带用电配置（总表 / 大类 / 细分 / 区域 / 计量对象 / max_kw），先存设备、再存用电配置；后一步失败时说清楚设备已存、用电配置没存。
 // P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
@@ -25,6 +26,8 @@ import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
 import HardwareCode from './HardwareCode.vue'
+import EnergyFields from './EnergyFields.vue'
+import { canSeeEnergy, useEnergyRefs, formOf, meterBody, energyErr, kwError } from '../energy.js'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
 import { LEAD_DEVCFG_NOTE } from '../stage.js'
@@ -136,8 +139,19 @@ const eConnBad = computed(() => Object.keys(eConnErrs.value).length > 0)
 const eCt = computed(() => !!edit.value && hasCt(edit.value))
 const fetchModel = latestOnly((id) => api.model(id))
 let eSeq = 0   // 连开两台设备时，前一台的点表晚到不能填进后一台的表单
+// 用电配置（电表才有）：devSaved = 设备这一半已经存过，再点保存只重试用电配置
+const eRefs = useEnergyRefs(), eMeter = ref(null), eForm = ref(null), eNote = ref(''), devSaved = ref(false)
+async function loadEnergy(d, my) {
+  eMeter.value = null; eForm.value = null; eNote.value = ''
+  if (!canSeeEnergy(me.value) || d.kind !== 'meter') return
+  eRefs.load(props.project.id)
+  try { const r = await api.energyMeters(props.project.id); if (my !== eSeq) return
+    const m = r.items.find((x) => x.device_id === d.id); if (m) { eMeter.value = m; eForm.value = formOf(m) } else eNote.value = '用电分类里没有这块表，这次只保存设备配置。'
+  } catch (e) { if (my === eSeq) eNote.value = `用电配置没读到（${energyErr(e)}），这次只保存设备配置。` }
+}
 async function openEdit(d) {
   const my = ++eSeq
+  devSaved.value = false; loadEnergy(d, my)
   eErr.value = ''; points.value = []; eContent.value = null; eLoading.value = true
   form.value = { conn: { ...(d.conn || {}) }, ct_ratio: d.overrides?.params?.ct_ratio ?? '', byte_order: d.overrides?.byte_order || '', points: {} }
   edit.value = d
@@ -153,10 +167,17 @@ async function openEdit(d) {
   } catch (e) { if (my === eSeq) eErr.value = `点表加载失败，先别保存：${errText(e)}` }
 }
 async function saveEdit() {
-  if (eLoading.value || eConnBad.value) return
+  if (eLoading.value || eConnBad.value || (eForm.value && kwError(eForm.value.max_kw))) return
   eBusy.value = true; eErr.value = ''
   const d = edit.value, body = { overrides: buildOverrides(form.value, points.value, d.overrides, { ct: eCt.value }), ...(eFields.value.length ? { conn: buildConn(busDriver(d), form.value.conn) } : {}) }
-  try { await api.updateConfigDevice(d.id, body); edit.value = null; toast.success(`${devText(d)} 已改，记得提交版本`); refresh() } catch (e) { eErr.value = errText(e) } finally { eBusy.value = false }
+  try {
+    if (!devSaved.value) { await api.updateConfigDevice(d.id, body); devSaved.value = true; refresh() }
+  } catch (e) { eErr.value = errText(e); eBusy.value = false; return }
+  const eb = eForm.value && eMeter.value ? meterBody(eForm.value, eMeter.value) : {}
+  try { if (Object.keys(eb).length) eMeter.value = await api.updateEnergyMeter(props.project.id, d.id, eb) }
+  catch (e) { eErr.value = `设备配置已保存到草稿；用电配置没有保存：${energyErr(e)}。改好后再点保存，只重试用电配置。`; eBusy.value = false; return }
+  edit.value = null; eBusy.value = false
+  toast.success(`${devText(d)} 已改，记得提交版本${Object.keys(eb).length ? '（用电配置已立即生效）' : ''}`)
 }
 // ---- 提交 ----
 const submitGw = ref('')
@@ -347,8 +368,12 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
             </TableBody>
           </Table>
         </div>
+        <section v-if="eForm" class="flex flex-col gap-2 border-t pt-3" data-testid="edit-energy">
+          <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">立即生效，不用提交版本</span></h4>
+          <EnergyFields v-model:form="eForm" :refs="eRefs" :orig="eMeter" :self-id="edit?.id" /></section>
+        <p v-else-if="eNote" class="text-xs text-muted-foreground" data-testid="edit-energy-note">{{ eNote }}</p>
         <p v-if="eErr" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="override-error">{{ eErr }}</p>
-        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
+        <DialogFooter><Button variant="ghost" @click="edit = null">取消</Button><Button :disabled="eBusy || eLoading || eConnBad || (!!eForm && !!kwError(eForm.max_kw))" data-testid="override-save" @click="saveEdit">保存到草稿</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

@@ -458,6 +458,27 @@ class EnergyWriteDbTest(unittest.TestCase):
         self.assertEqual(out, {"r": 409})
         self.assertEqual(self.q("SELECT name FROM energy_subitem WHERE id = %s", p), ("zz 预置乙",))
 
+    def test_preset_create_waits_for_project_create(self):
+        """#108 遗留（P1-14 补）：新建平台预置细分查重名前锁大类行（FOR NO KEY UPDATE）。项目里正在新建同名细分（未提交，
+        持大类行 FOR SHARE）时，新建平台预置在锁上等，对方提交后看到它，按重名 409；不锁的话两边都成功，那个项目的下拉里出现两个同名细分。"""
+        st = self.station()
+        c1 = self.pool.getconn()
+        out = {}
+        try:
+            with c1.transaction():
+                W._sub_create(c1, FAKE_REQ, "hvac", st, "zz 并发预置", None)
+                t = threading.Thread(target=lambda: out.update(r=self.req("platform-admin", "POST", "/api/admin/energy-categories/hvac/subitems",
+                                                                          json={"name": "zz 并发预置"}).status_code))
+                t.start()
+                t.join(1.0)
+                self.assertTrue(t.is_alive(), "新建平台预置细分应在大类行锁上等")
+            t.join(10)
+        finally:
+            self.pool.putconn(c1)
+        self.assertEqual(out, {"r": 409})
+        self.assertEqual(self.q("SELECT count(*) FROM energy_subitem WHERE category_code = 'hvac' AND name = 'zz 并发预置'"), (1,))
+        self.assertEqual(self.q("SELECT station_id FROM energy_subitem WHERE category_code = 'hvac' AND name = 'zz 并发预置'"), (st,))
+
     def test_batch_is_atomic(self):
         """批量一个事务：中间一块不通过，前面改过的也回滚，报错写明是哪块表；一批里设两块总表也算冲突。全部通过时返回整个项目。"""
         st = self.station()

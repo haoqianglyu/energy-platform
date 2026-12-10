@@ -4,6 +4,8 @@
 // 硬件归属：平台供货 / 客户自有。直营项目（项目的代理商是直营，agent.is_direct）默认客户自有，其他默认平台供货（产品决策 P1-09 第 7 条末尾）。
 // 铭牌序列号选填。次要入口「从闲置硬件选」：把移出后闲置、已分配给本项目代理商的同型号硬件装回去（asset_id），直营项目没有这条路。
 // 后端 422 / 409 就地显示。
+// P1-14：选的类别是电表（legacy_kind = meter）且用电分类开着时，带用电配置字段；配入成功后再存用电配置，
+// 这一步失败时设备已经配进草稿（列表照常刷新），对话框留着说清楚只差用电配置，可以重试或去「用电分类」页签补配。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -12,6 +14,9 @@ import { Input } from '@/components/ui/input'
 import { api, errText } from '../api.js'
 import { OWNERSHIP } from '../assets.js'
 import { DRIVER, latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
+import EnergyFields from './EnergyFields.vue'
+import { me } from '../me.js'
+import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError } from '../energy.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
 const props = defineProps({ project: { type: Object, required: true }, gateway: { type: String, default: '' }, buses: { type: Array, default: () => [] } })
@@ -50,7 +55,10 @@ const missing = computed(() => {
   for (const f of cFields.value) if (cErrs.value[f.key]) m.push(f.key === 'unit_id' ? '从站地址（1–247）' : f.key === 'dev_eui' ? 'DevEUI（16 位十六进制）' : f.label)
   return m
 })
-const ready = computed(() => !missing.value.length)
+const eRefs = useEnergyRefs(), eForm = ref(blankForm()), created = ref(null)   // created = 设备已配入、用电配置没存上
+const isMeter = computed(() => canSeeEnergy(me.value) && cats.value.find((c) => c.code === cat.value)?.legacy_kind === 'meter')
+watch(isMeter, (m) => { if (m && eRefs.sid !== props.project.id) eRefs.load(props.project.id) })
+const ready = computed(() => !!created.value || (!missing.value.length && !(isMeter.value && kwError(eForm.value.max_kw))))
 
 // 名称自动带出：用户没手改过（空，或还是上次自动填的）就跟着型号走
 function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === autoName.value) name.value = n; autoName.value = n }
@@ -78,7 +86,7 @@ const debounced = (fn) => () => { clearTimeout(tq); tq = setTimeout(fn, 300) }
 watch(open, async (o) => {
   if (!o) return
   [cat, brand, model, asset, sn, code, name, err, modelQ, assetQ, autoName].forEach((r) => (r.value = ''))
-  idle.value = false; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
+  idle.value = false; eForm.value = blankForm(); created.value = null; eRefs.sid = null; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
   bus.value = props.buses[0]?.code || ''; conn.value = {}
   if (!cats.value.length) cats.value = (await api.modelCategories().catch(() => [])).filter((c) => c.status !== 'disabled')
 })
@@ -89,11 +97,20 @@ watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })
 watch(assetQ, debounced(loadAssets))
 
+async function saveEnergy(d) {
+  const b = isMeter.value ? meterBody(eForm.value, null) : {}
+  if (!Object.keys(b).length) { open.value = false; return }
+  try { await api.updateEnergyMeter(props.project.id, d.id, b); open.value = false }
+  catch (e) { created.value = d; err.value = `设备 ${d.code} 已配入草稿；用电配置没有保存：${energyErr(e)}。改好后点「重试用电配置」，或关掉后到「用电分类」页签补配。` }
+}
 async function save() {
   busy.value = true; err.value = ''
+  if (created.value) { await saveEnergy(created.value); busy.value = false; return }
   const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}) } }) }
-  try { const d = await api.assignDevice(props.project.id, body); emit('saved', d); open.value = false } catch (e) { err.value = errText(e) } finally { busy.value = false }
+  let d
+  try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { err.value = errText(e); busy.value = false; return }
+  await saveEnergy(d); busy.value = false
 }
 const label = 'mb-1.5 block text-xs text-muted-foreground'
 const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可以再装回去', customer: '客户原有的硬件，移出即报废' }
@@ -155,11 +172,14 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
             <span v-if="conn[f.key] != null && conn[f.key] !== '' && cErrs[f.key]" class="mt-1 block text-xs text-destructive">{{ cErrs[f.key] }}</span></div>
         </template>
       </div>
+      <section v-if="isMeter" class="flex flex-col gap-2 border-t pt-4" data-testid="add-energy">
+        <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">选填，配入后立即生效</span></h4>
+        <EnergyFields v-model:form="eForm" :refs="eRefs" /></section>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="add-error">{{ err }}</p>
       <p v-if="!err && missing.length" class="text-xs text-muted-foreground" data-testid="add-missing">还差：{{ missing.join('、') }}</p>
       <DialogFooter>
         <Button variant="ghost" class="max-md:h-10" @click="open = false">取消</Button>
-        <Button class="max-md:h-10" :disabled="!ready || busy" data-testid="add-save" @click="save">配入草稿</Button>
+        <Button class="max-md:h-10" :disabled="!ready || busy" data-testid="add-save" @click="save">{{ created ? '重试用电配置' : '配入草稿' }}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

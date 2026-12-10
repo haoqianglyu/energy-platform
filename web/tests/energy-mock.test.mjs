@@ -88,7 +88,21 @@ test('13b 计量对象校验同后端；只改区域不算配置，明确设成�
   assert.equal(pm(4103, { measures_device_id: 4102 }).json.code, 'energy_invalid')   // 是电表
   assert.equal(pm(4103, { measures_device_id: 4103 }).json.code, 'energy_invalid')   // 自己
   assert.equal(pm(4103, { measures_device_id: 4150 }).json.code, 'meter_conflict')   // meter-ch1 已经在量它
-  const a = pm(4103, { measures_device_id: 4160, area_id: 411 })
+  assert.equal(pm(4103, { measures_device_id: 4160 }).json.code, 'energy_invalid')   // 本项目号段里但设备不存在（#108 遗留，P1-14 补）
+  const a = pm(4103, { measures_device_id: 4151, area_id: 411 })
   assert.deepEqual([a.status, a.json.configured], [200, false])
   assert.equal(pm(4103, { is_total: false }).json.configured, true)
+})
+
+test('P1-14 接上设备配置模拟：设备里的电表并进用电分类（未配置），被计量设备要真实存在', () => {
+  const devs = [{ id: 7001, code: 'meter-x', name: 'X 电表', kind: 'meter', status: 'active' }, { id: 7002, code: 'pump-1', name: '1 号泵', kind: 'other', status: 'retired' }]
+  const ctx2 = { visible: () => [51], devices: () => devs }
+  const pm = (id, b) => energyApi('PATCH', `/admin/projects/51/energy-meters/${id}`, agent, ctx2, b)
+  const all = energyApi('GET', '/admin/projects/51/energy-meters', agent, ctx2).json.items
+  assert.deepEqual(all.find((m) => m.code === 'meter-x'), { device_id: 7001, code: 'meter-x', name: 'X 电表', status: 'active', configured: false, is_total: false, category_code: null, subitem_id: null,
+    area_id: null, measures_device_id: null, max_kw: null, updated_at: null, category_name: null, category_status: null, subitem_name: null })
+  assert.equal(all.find((m) => m.code === 'meter-ch1').measures_device_id, 7002)   // 种子里的计量对象用设备配置里第一台非电表设备
+  assert.equal(pm(7001, { measures_device_id: 7003 }).json.code, 'energy_invalid')
+  assert.equal(pm(5103, { measures_device_id: 7001 }).json.code, 'energy_invalid')   // 设备配置里的电表也不能当计量对象
+  assert.equal(pm(7001, { measures_device_id: 5151 }).status, 200)
 })

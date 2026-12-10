@@ -15,6 +15,13 @@
 - `timeline[]`：前几天开始、跨进当天的状态类告警多一行 `kind = "alarm"`、`time = "00:00"`，按真实恢复时刻和报告日 24:00 比：「自 12-03 05:48 起仍在持续」/「…，01:30 恢复」/「…，至 24:00 未恢复」；`start_at` 是真实开始时刻，另有 `day_start_at`（报告日 00:00，前端按它写恢复时刻）。当天的一次性事件写「（一次性事件）」，`active = false`、`end_at = start_at`。
 - 只影响文字：markdown、`kpis[].sub` 的时长写成人话；样本数单位「个」不再跟测点写成 MPa。
 
+## 2026-12-09 · P1-14：用电分类前端（接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P1-13a / 13b 的接口。前端调用方（已同步）：项目详情「用电分类」页签读 `GET /api/admin/projects/{id}/energy-meters`、`/areas`、`/energy-subitems` 和 `GET /api/admin/energy-categories`，逐块 / 批量写走 `PATCH …/energy-meters[/{device_id}]`（批量报错原样显示 `detail`），区域增删改、就地新建项目细分走对应的写接口；计量对象下拉和 YAML 标记取 `GET /api/admin/projects/{id}/config-devices`（不带网关，按 `kind` 去掉电表）。
+- 添加设备（类别的 `legacy_kind = meter`）和电表的「配置」对话框：设备保存成功后再调 `PATCH …/energy-meters/{device_id}`，两步不在一个事务里，后一步失败时界面说明设备已保存、用电配置没存，可重试。
+- 型号库加「用电大类」页签：`PATCH /api/admin/energy-categories/{code}`、平台预置细分增改（只给平台管理员，代理商只读）。
+- 整组按 `GET /api/admin/me` 的 `features.energy_config` 显隐（缺这个字段按关），客户侧不出。
+
 ## 2026-12-09 · P1-13b：用电分类写接口
 
 - 新接口（分组「设备与网关」；和只读接口同一个开关 `ENERGY_CONFIG`，关时整组 404）。项目里的写：能力 `devices` 写，平台管理员任意项目、代理商管理员本代理商名下项目（别家的 404），客户侧 403。字典的写：只给平台管理员（代理商 403）。
