@@ -229,6 +229,8 @@ class AdminTwinDbTest(unittest.TestCase):
                 with self.subTest(method=method, path=path):
                     self.assertEqual(self.req("agent_demo", method, path, json=body).status_code, 404)
             self.assertTrue(self.ok(self.req("agent_demo", "GET", self.url()))["can_edit"])
+            for st, want in ((ST_B, False), (ST_A, True)):   # 看板布局的 can_edit 同一口径（PR-9a）
+                self.assertIs(self.ok(self.req("agent_demo", "GET", f"/api/stations/{self.sid[st]}/twin/layout"))["can_edit"], want, st)
             self.save(ov(), who="agent_demo")
 
     # ---------- 草稿 ----------
@@ -441,6 +443,52 @@ class AdminTwinDbTest(unittest.TestCase):
         self.assertIsNone(self.board()[0]["layout_warning"])
         p = self.ok(self.req("platform-admin", "GET", self.url("/preview?source=published")))
         self.assertIn(("info", "overlay_orphan"), {(i["level"], i["code"]) for i in p["issues"]})
+
+    def test_board_can_edit_and_hints_only_for_editors(self):
+        """PR-9a：看板布局 can_edit 只对能编辑这个站的人为真（平台、本代理商；演示账号、客户侧、巡查员为假）；layout_warning 只给
+        can_edit 的人；编译提醒 issues 不下发。已发布的整份文档里有悬空引用（#132 Opus 老问题 1 的两处）：6 个角色的看板响应都不含。"""
+        doc = {"schema": "newco.twin.site/2", "station": ST_A, "assets": [
+            {"id": "c1", "template": "compressor.screw", "device": f"{ST_A}-c1", "part_of": "zz-foreign-b9"},
+            {"id": "ws", "template": "zone.workshop", "name": "车间"}],
+            "views": {"2d": {"nodes": {"c1": [100, 100], "ws": [300, 100], "zz-foreign-b7": [500, 100]}}}}
+        v = self.publish(doc, mode="full")
+        self.assertIn(("info", "ref_dangling"), {(i["level"], i["code"]) for i in v["issues"]})   # 发布时告诉一声（已自动去掉）
+        for login, role in SIX:
+            with self.subTest(role=role):
+                r = self.req(login, "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout")
+                lay = self.ok(r)
+                self.assertNotIn("zz-foreign", r.text)
+                self.assertNotIn("issues", lay)
+                self.assertEqual(lay["can_edit"], login in WRITERS)
+                self.assertEqual(bool(lay["layout_warning"]), login in WRITERS)
+        with mock.patch.object(self.authz, "READONLY_LOGINS", frozenset({"agent_demo"})):   # 演示账号：写权限降成只读
+            self.assertFalse(self.ok(self.req("agent_demo", "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout"))["can_edit"])
+
+    def test_board_warning_only_for_editors_in_fallback_branches(self):
+        """#140 Codex 第 1 轮必须修 3：已发布的版本画不出来的三条退回分支（编译错误、结构错误、设备全不在本站 → 整份退回自动图），
+        看板 layout_warning 都只给 can_edit 的人，其他角色为 null；整份响应不带出错节点 id / 模板 / 类型。"""
+        cases = (("编译错误", {"schema": "newco.twin.site/2", "assets": [{"id": "zzmark-a", "template": "zzmark.tpl"}]}, "处错误"),
+                 ("结构错误", {"version": 1, "devices": [{"id": "zzmark-b", "type": "zzmark_type"}], "links": []}, "结构有误"),
+                 ("设备全不在本站", {"version": 1, "devices": [{"id": "zzmark-c", "type": "compressor", "device": f"{ST_B}-m1"}], "links": []},
+                  "设备都不在本站"))
+        for i, (name, content, hint) in enumerate(cases, 1):
+            with self.subTest(branch=name):
+                with self.su.transaction():   # 直接插版本行：发布接口会拦（模拟模板被删 / 设备移站后旧版本画不出来）
+                    vid = self.su.execute("INSERT INTO twin_layout_version (tenant_id, station_id, seq, mode, content) VALUES (%s, %s, %s, 'full', %s) "
+                                          "RETURNING id", (self.tenant, self.sid[ST_A], i, json.dumps(content))).fetchone()[0]
+                    self.su.execute("INSERT INTO twin_layout (station_id, tenant_id, published_id) VALUES (%s, %s, %s) "
+                                    "ON CONFLICT (station_id) DO UPDATE SET published_id = EXCLUDED.published_id", (self.sid[ST_A], self.tenant, vid))
+                with self.api._cache_lock:
+                    self.api._cache.clear()
+                for login, role in SIX:
+                    r = self.req(login, "GET", f"/api/stations/{self.sid[ST_A]}/twin/layout")
+                    lay = self.ok(r)
+                    self.assertNotIn("zzmark", r.text, role)
+                    self.assertNotIn(ST_B, r.text, role)
+                    if login in WRITERS:
+                        self.assertIn(hint, lay["layout_warning"], role)
+                    else:
+                        self.assertIsNone(lay["layout_warning"], role)
 
     def test_jsonb_bigger_than_text_is_413(self):
         """自审建议 2：紧凑 JSON 文本没超、库里 jsonb 存储超了 512 KB（库 CHECK）→ 413，不是 500。"""

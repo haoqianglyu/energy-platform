@@ -35,6 +35,8 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
     const key = `twin-layout:${sid}`
     let cached = null
     try { cached = JSON.parse(localStorage.getItem(key) || 'null') } catch { cached = null }
+    // 读的时候也去掉按人字段：升级前写进去的缓存还带着上一个人的提示 / 编辑链接（#140 Codex 第 1 轮必须修 3）
+    if (cached && typeof cached === 'object') cached = { ...cached, can_edit: false, layout_warning: null }
     layout.value = cached
     if (cached) { simStation.value = !!cached.simulated; poller.refresh() }
     try {
@@ -42,7 +44,8 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
       if (my !== gen) return
       layout.value = l
       simStation.value = !!l.simulated
-      try { localStorage.setItem(key, JSON.stringify(l)) } catch { /* 存储满了就不缓存 */ }
+      // 按人给的字段（编辑链接、问题提示）不进本地缓存：缓存只按站分，换了账号先画缓存时不该带上一个人的（PR-9a 自审建议 2）
+      try { localStorage.setItem(key, JSON.stringify({ ...l, can_edit: false, layout_warning: null })) } catch { /* 存储满了就不缓存 */ }
       backoff = 2000
       poller.refresh()
     } catch (e) {

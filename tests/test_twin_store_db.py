@@ -273,7 +273,7 @@ class TwinStoreDbTest(unittest.TestCase):
             found.extend(iss)
             return doc
         lay = twin.resolve_layout(twin.load_layout(code, st["tenant_id"], fix=fix), devs, pstat)
-        warning = (f"手写布局有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
+        warning = (f"手写布局有 {len(found)} 项与本站对不上（设备 / 测点不在本站、管道缺一端或引用了图上没有的设备），已逐项摘除，其余照常显示"
                    if found else None)
         sim = self.api.station_simulated(code)
         lay.update(station_id=st["id"], station_code=code, station_name=st["name"], layout_warning=warning, simulated=sim,
