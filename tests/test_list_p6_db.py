@@ -73,19 +73,30 @@ class ListP6DbTest(unittest.TestCase):
         self.assertEqual(seen, set(self.lic.STATES))   # 五种状态都覆盖到（正常、即将到期、宽限、停用、待归档）
 
     # ---------- 项目 ----------
+    def _stable(self, dim, get, *reqs):
+        """在线口径是「网关 30 秒内上报」，库里的上报时间是别的用例写的：某个站正好在 30 秒边界上时，
+        前后两次请求会一个算在线、一个算离线（CI 偶发红过一次）。所以在筛选请求前后各取一次全表，
+        两次一致才拿来比；不一致说明中间有站跨过了边界，重来（一个站只会跨一次，最多重来两次）。
+        前提：用例串行跑（unittest discover），本用例运行期间没人写 ingest_batch，状态只会单调变化（在线→离线、许可随日期往后）。"""
+        for _ in range(3):
+            before = self.get("/api/admin/projects", page_size=100)
+            out = [self.get("/api/admin/projects", **q) for q in reqs]
+            after = self.get("/api/admin/projects", page_size=100)
+            if [(p["id"], get(p)) for p in before["items"]] == [(p["id"], get(p)) for p in after["items"]]:
+                return before, out
+        self.fail(f"{dim}：全表连续 3 次在请求前后不一致")
+
     def test_projects_status_and_license_filters_match_python(self):
-        allp = self.get("/api/admin/projects", page_size=100)
-        self.assertEqual(len(allp["items"]), allp["total"])
         for dim, vals, get in (("status", ("pending", "online", "offline"), lambda p: p["status"]),
                                ("license_state", self.lic.STATES, lambda p: p["license"]["state"])):
-            facet = self.get("/api/admin/projects", page_size=1, facets=dim, **{dim: vals[0]})["facets"][dim]
             for v in vals:
                 with self.subTest(dim=dim, v=v):
+                    allp, (got, fq) = self._stable(dim, get, dict(page_size=100, **{dim: v}), dict(page_size=1, facets=dim, **{dim: vals[0]}))
+                    self.assertEqual(len(allp["items"]), allp["total"])
                     want = {p["id"] for p in allp["items"] if get(p) == v}   # 行里的值仍由 Python（license.info）算
-                    got = self.get("/api/admin/projects", page_size=100, **{dim: v})
                     self.assertEqual({p["id"] for p in got["items"]}, want)
-                    self.assertEqual(facet.get(v, 0), len(want))           # facets 不应用本维度
-        two = self.get("/api/admin/projects", page_size=100, status="online,offline")
+                    self.assertEqual(fq["facets"][dim].get(v, 0), len(want))   # facets 不应用本维度
+        allp, (two,) = self._stable("status", lambda p: p["status"], dict(page_size=100, status="online,offline"))
         self.assertEqual(two["total"], sum(1 for p in allp["items"] if p["status"] != "pending"))
 
     def test_projects_station_order_and_paging(self):
@@ -194,3 +205,35 @@ class ListP6DbTest(unittest.TestCase):
         self.assertIn(full[0]["id"], [x["id"] for x in hit])
         self.assertTrue(all(code.lower() in (x["code"] + x["name"]).lower() for x in hit))
         self.assertIn("tree", self.get("/api/stations", q=code))
+
+
+class StableHelperTest(unittest.TestCase):
+    """不连库：_stable 的重试按设计工作（Codex 第 1 轮必须修）。用假的 get 按顺序吐结果，不依赖真实时间。"""
+
+    def run_stable(self, seq):
+        test = self
+        calls = []
+
+        class Fake:
+            def get(self, path, **q):
+                calls.append(q)
+                return seq[len(calls) - 1]
+
+            def fail(self, msg):
+                test.fail_msg = msg
+                raise AssertionError(msg)
+        return ListP6DbTest._stable(Fake(), "status", lambda p: p["status"], {"status": "offline"}), calls
+
+    def test_retries_until_before_equals_after(self):
+        on, off = {"items": [{"id": 1, "status": "online"}]}, {"items": [{"id": 1, "status": "offline"}]}
+        f1, f2 = {"items": []}, {"items": [{"id": 1}]}
+        (allp, out), calls = self.run_stable([on, f1, off, off, f2, off])   # 第一轮中间跨了边界 → 用第二轮
+        self.assertIs(allp, off)
+        self.assertEqual(out, [f2])
+        self.assertEqual(len(calls), 6)
+
+    def test_gives_up_after_three(self):
+        a, b = {"items": [{"id": 1, "status": "online"}]}, {"items": [{"id": 1, "status": "offline"}]}
+        with self.assertRaises(AssertionError):
+            self.run_stable([a, {}, b] * 3)
+        self.assertIn("3 次", self.fail_msg)
