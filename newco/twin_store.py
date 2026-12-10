@@ -69,13 +69,14 @@ def build(version: dict, base, fix) -> dict:
         errs = [i for i in doc["issues"] if i["level"] == "error"]
         if errs:
             for i in errs[:5]:
-                log.warning("twin published v%s: %s", version.get("id"), i["msg"])
+                log.warning("twin published v%s: %s %s", version.get("id"), i.get("code"), i.get("path"))   # 只记位置，不记编码
             raise twin.LayoutError(f"已发布的布局有 {len(errs)} 处错误，已改用自动布局", errs)
     return doc
 
 
 def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dict, list[dict]]:
     """overlay 模式：把改动层合并到底图（schema 2 原文档，未编译）上。返回 (新文档, 问题清单)，不改入参。"""
+    T = templates if templates is not None else twin_site.load_templates()
     doc = copy.deepcopy(base)
     ov = copy.deepcopy(overlay) if isinstance(overlay, dict) else {}
     issues: list[dict] = []
@@ -150,9 +151,28 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
         if not cur:
             binds.pop(k)
 
+    # 底图变了（设备没了、型号换了模板）以后，改动层里嵌套的引用也逐项忽略，不让 compile_site 报 error 整份退回（§4.3）
+    tpl = {a["id"]: _tpl(T, a) for a in assets if isinstance(a.get("id"), str)}
+
+    def port_ok(e) -> bool:
+        if not isinstance(e, str) or ":" not in e:
+            return False
+        aid, port = e.split(":", 1)
+        own = next((a.get("ports") for a in assets if a.get("id") == aid), None)
+        return aid in tpl and port in (tpl[aid].get("ports") or []) and (not isinstance(own, list) or port in own)
+
     def ends_ok(p) -> bool:
-        ends = [p.get("from"), p.get("to")] if isinstance(p, dict) else []
-        return bool(ends) and all(isinstance(e, str) and e.split(":", 1)[0] in ids for e in ends)
+        return isinstance(p, dict) and port_ok(p.get("from")) and port_ok(p.get("to"))
+
+    for k, b in list(binds.items()):   # 绑定的 key 不在（patch 后的）模板里
+        if tpl.get(k) and isinstance(b, dict) and not tpl[k].get("extra_points"):
+            bad = [key for key in b if key not in (tpl[k].get("points") or {})]
+            for key in bad:
+                del b[key]
+            if bad:
+                note("overlay_orphan", "bindings", f"{len(bad)} 条绑定的测点不在节点模板里，已忽略")
+            if not b:
+                del binds[k]
 
     # ---- pipes ----
     ot = section(ov, "topology", dict, "topology")
@@ -162,11 +182,14 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             if ends_ok(p):
                 pipes.append(p)
             else:
-                note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点图上没有，已忽略")
+                note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"] = pipes
-    elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的
-        topo["pipes"] = [p for p in topo["pipes"] if not (isinstance(p, dict) and any(
+    elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
+        pipes = [p for p in topo["pipes"] if not (isinstance(p, dict) and any(
             isinstance(e, str) and e.split(":", 1)[0] in hidden for e in (p.get("from"), p.get("to"))))]
+        topo["pipes"] = [p for p in pipes if ends_ok(p)]
+        if len(topo["pipes"]) < len(pipes):
+            note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
 
     # ---- views ----
     ov2 = section(section(ov, "views", dict, "views"), "2d", dict, "views.2d")
@@ -187,11 +210,10 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if isinstance(v2d.get("labels"), dict):
         v2d["labels"] = {k: v for k, v in v2d["labels"].items() if k in ids}
     if pinned:
-        T = templates if templates is not None else twin_site.load_templates()
-        flat = [a["id"] for a in assets if a.get("view") != "3d" and (T.get(a.get("template")) or {}).get("type") != "part"]
+        flat = [a["id"] for a in assets if a.get("view") != "3d" and _tpl(T, a).get("type") != "part"]
         nodes = _place(flat, base_nodes, pinned)
         v2d["nodes"] = nodes
-        w, h = v2d["size"] if _pos(v2d.get("size")) else (1400, 640)
+        w, h = v2d["size"] if _pos(v2d.get("size")) and len(v2d["size"]) == 2 else (1400, 640)
         v2d["size"] = [max(w, max(p[0] for p in nodes.values()) + X0), max(h, max(p[1] for p in nodes.values()) + Y0)]
     elif base_nodes:
         v2d["nodes"] = base_nodes
@@ -205,7 +227,8 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
             if not isinstance(views.get("3d"), dict):
                 views["3d"] = {}
             v3d = views["3d"]
-            v3d["place"] = {k: v for k, v in place.items() if k in ids}
+            v3d["place"] = {k: v for k, v in place.items()
+                            if k in ids and not (isinstance(v, dict) and v.get("on") is not None and v["on"] not in ids)}
             if len(v3d["place"]) < len(place):
                 note("overlay_orphan", "views.3d.place", f"{len(place) - len(v3d['place'])} 项的节点图上没有，已忽略")
         else:
@@ -221,6 +244,11 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
     if isinstance(ov.get("title"), str):
         doc["title"] = ov["title"]
     return doc, issues
+
+
+def _tpl(T: dict, a: dict) -> dict:
+    t = a.get("template")
+    return (T.get(t) if isinstance(t, str) else None) or {}
 
 
 def _pos(v) -> bool:

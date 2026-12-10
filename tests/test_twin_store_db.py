@@ -204,19 +204,56 @@ class TwinStoreDbTest(unittest.TestCase):
 
     # ---- 读路径 ----
     def test_empty_tables_five_stations_unchanged(self):
-        """表里没有这 5 个站的行：布局和「没有数据库这一步」逐字段相同（合并前的基线见 test_twin_reconcile 的冻结基线）。"""
-        from newco import twin_store
+        """表里没有这 5 个站的行：布局和「没有数据库这一步」（合并前的读取顺序：文件 → 逐项核对 → 编译 → resolve）逐字段相同，
+        来源仍是仓库文件、节点和文件里一样，没有命中「整份拷错 → 退回自动图」。测试库的种子只补了部分测点，个别站会有
+        point_gone 提示（合并前也一样），这里不断言提示为空。合并前代码上算出的冻结基线见 test_twin_reconcile。"""
+        import json
+        from newco import twin
         n = self.su.execute("SELECT count(*) FROM twin_layout t JOIN station s ON s.id = t.station_id WHERE s.code = ANY(%s)",
                             (list(FIVE),)).fetchone()[0]
         self.assertEqual(n, 0)
+        cfg = ROOT / "config" / "twin"
         for code in FIVE:
+            raw = json.loads((cfg / f"{code}.json").read_text(encoding="utf-8"))
+            ids = [n["id"] for n in raw.get("assets") or raw.get("devices")]
             for auto in (None, "1"):
                 got = self.layout(code, auto)
-                with mock.patch.object(twin_store, "published", return_value=None):
+                with mock.patch.object(self.api.twin_store, "published", return_value=None):
                     want = self.layout(code, auto)
                 self.assertEqual(got, want, (code, auto))
-                self.assertIsNone(got["layout_warning"], code)
-                self.assertNotIn("generated", got, code)   # 5 个站都是文件来源
+                self.assertNotIn("generated", got, code)                         # 仍是文件来源
+                self.assertNotIn("已改用自动布局", got["layout_warning"] or "", code)
+                self.assertEqual([d["id"] for d in got["devices"]], ids, code)   # 没有节点被摘（设备都在本站）
+                self.assertEqual(got, self.pre_pr3(code, auto, twin), (code, auto))
+
+    def pre_pr3(self, code, auto, twin):
+        """3af4205（PR-3 之前）_twin_layout 的读取顺序，按同样的库数据重算（不含数据库版本、不含整份退回）。"""
+        st = self.station(code)
+        with self.pool.connection() as c:
+            every = [{"code": r[0], "name": r[1], "kind": r[2], "model": r[3], "rated": r[4] or {}, "measures": r[5], "retired": r[6]}
+                     for r in c.execute("SELECT d.code, d.name, d.kind, d.model, d.rated, m.code, d.status = 'retired' FROM device d "
+                                        "LEFT JOIN device m ON m.id = d.measures_device_id WHERE d.station_id = %s ORDER BY d.id",
+                                        (st["id"],)).fetchall()]
+            eps = {f"{r[0]}:{r[1]}": (r[2], r[3]) for r in c.execute(
+                "SELECT d.code, p.key, p.status, d.status = 'retired' FROM point p JOIN device d ON d.id = p.device_id WHERE d.station_id = %s",
+                (st["id"],)).fetchall()}
+        devs = [d for d in every if not d["retired"]]
+        pstat = {k: v[0] for k, v in eps.items() if not v[1]}
+        found = []
+
+        def fix(doc):
+            doc, iss = twin.reconcile(doc, every, eps)
+            found.extend(iss)
+            return doc
+        lay = twin.resolve_layout(twin.load_layout(code, st["tenant_id"], fix=fix), devs, pstat)
+        warning = (f"手写布局有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
+                   if found else None)
+        sim = self.api.station_simulated(code)
+        lay.update(station_id=st["id"], station_code=code, station_name=st["name"], layout_warning=warning, simulated=sim,
+                   data_source="simulated" if sim else "field",
+                   legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
+                           "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
+        return lay
 
     def test_overlay_published(self):
         """overlay 版本发布 → 布局反映隐藏 / 改名 / 坐标 / 解除绑定；撤回（published_id 置空）→ 回到原来的布局。"""
@@ -358,6 +395,14 @@ class TwinMigrationFlowDbTest(unittest.TestCase):
             with open(MIGRATION, encoding="utf-8") as f:
                 self.run_sh("psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", stdin=f)
         self.assertEqual(snapshot(self.db), first)
+        # 上次回滚的备份表还在时再回滚：整个事务中止，不覆盖备份、不删表、不删台账行
+        with open(ROLLBACK, encoding="utf-8") as f:
+            r = subprocess.run(["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1"], env=self.env, stdin=f, capture_output=True, text=True,
+                               errors="replace", timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already exists", r.stderr)
+        self.assertEqual(snapshot(self.db), first)
+        self.assertEqual(self.ledger(), [("99zn-twin-layout.sql", 1)])
 
 
 if __name__ == "__main__":

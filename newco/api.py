@@ -981,8 +981,9 @@ def _twin_layout(st: dict) -> dict:
         log.warning("twin layout %s/%s: %s", st["tenant_id"], st["code"], [i["msg"] for i in found[:5]])
         warning = f"{who}有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
         mine = {d["code"] for d in every}
-        if any(i["code"] == "device_gone" for i in found) and not any(d.get("device") in mine for d in lay["devices"]):
-            # 摘完后没有任何节点还关联本站设备（整份拷错了文件）：只剩空骨架不如自动图（PR-2 Opus 第 2 轮建议 1）
+        # 摘完后没有任何节点还关联本站设备（设备是本站的、或还绑着本站测点；整份拷错了文件）：只剩空骨架不如自动图
+        # （PR-2 Opus 第 2 轮建议 1）。留下的绑定都是本站测点（别站的已被 reconcile 摘掉）
+        if any(i["code"] == "device_gone" for i in found) and not any(d.get("device") in mine or d.get("points") for d in lay["devices"]):
             lay, warning = None, f"{who}里的设备都不在本站，已改用自动布局"
     if lay is None:
         raw = None

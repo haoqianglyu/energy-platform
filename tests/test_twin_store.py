@@ -158,6 +158,28 @@ class ApplyTest(unittest.TestCase):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV})
         self.assertNotIn("views", doc)                                 # 没摆过：仍走前端自动排布
 
+    def test_nested_refs_after_base_changed(self):
+        """底图变了（设备没了、型号换了模板）：改动层里挂在没了的节点上的 3D 摆放、接口不存在的手工管道、新模板里没有的绑定
+        逐项忽略，编译没有 error（不整份退回自动图，计划 §4.3）。"""
+        ov = {"schema": OV, "assets": {"patch": {"c2": {"template": "generic.card"}}},
+              "bindings": {"c1": {"no_such_key": "meter-c1:p_total"}},
+              "topology": {"pipes_mode": "manual", "pipes": [{"id": "m1", "from": "c1:out", "to": "v1:in1"},
+                                                             {"id": "m2", "from": "c1:nope", "to": "v1:in2"},
+                                                             {"id": "m3", "from": "c3:out", "to": "v1:in9"}]},
+              "views": {"2d": {"size": [1, 2, 3], "nodes": {"c1": [100, 100]}},
+                        "3d": {"place": {"c1": {"on": "gone-1", "slot": "x"}, "v1": {"pos": [0, 0]}}}}}
+        doc, issues = twin_store.apply(base("st-demo-01"), ov)
+        self.assertEqual(errors(doc), [])
+        self.assertEqual([p["id"] for p in doc["topology"]["pipes"]], ["m1"])
+        self.assertEqual(doc["views"]["3d"]["place"], {"v1": {"pos": [0, 0]}})
+        self.assertNotIn("no_such_key", doc["bindings"]["c1"])
+        self.assertIn("c2", doc["bindings"])                            # generic.card 可以带任意读数（extra_points），不删
+        self.assertEqual(doc["views"]["2d"]["size"][1:], [640])            # 坏的 size（3 个数）按默认 1400 × 640 起算
+        self.assertEqual(sum(i["code"] == "overlay_orphan" for i in issues), 4)   # 绑定 1、管道 2、3D 摆放 1
+        doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"patch": {"v1": {"template": "filter.line"}}}})
+        self.assertEqual(errors(doc), [])                               # 罐换成过滤器：旧绑定 p 不在新模板里，去掉
+        self.assertNotIn("v1", doc["bindings"])
+
     def test_title(self):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
         self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")
@@ -317,6 +339,12 @@ class ApiDbLayoutTest(unittest.TestCase):
             lay = self.layout(None, None, keep)
         self.assertNotIn("generated", lay)
         self.assertEqual([d["id"] for d in lay["devices"]], ["v1", "k"])
+        # 带 device 的节点都没了，但罐还绑着本站测点：仍关联本站，不退回
+        keep = copy.deepcopy(wrong)
+        keep["devices"][1]["points"] = {"p": "m1:p_total"}
+        with self.assertLogs("twin", "WARNING"):
+            lay = self.layout(None, None, keep)
+        self.assertEqual(([d["id"] for d in lay["devices"]], lay.get("generated")), (["v1"], None))
         # 没有 device_gone（只有虚拟节点的手写图）：不退回
         lay = self.layout(None, None, {"version": 1, "devices": [{"id": "v1", "type": "tank"}], "links": []})
         self.assertEqual(([d["id"] for d in lay["devices"]], lay["layout_warning"]), (["v1"], None))

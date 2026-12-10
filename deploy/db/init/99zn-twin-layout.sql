@@ -4,8 +4,8 @@
 --
 -- 约束：
 --   版本行只增不改（触发器拒 UPDATE / DELETE，同 gateway_config_guard）；回滚 = 用旧内容发一个新版本（rollback_of 指向它）。
---   版本 / 每站一行的 (tenant_id, station_id) 必须是 station 里的同一对（复合外键）；published_id、draft_base_id 指向的版本必须是
---   本站的（复合外键 (station_id, *) → twin_layout_version (station_id, id)，别站的版本挂不上来）。
+--   版本 / 每站一行的 (tenant_id, station_id) 必须是 station 里的同一对（复合外键）；published_id、draft_base_id、rollback_of 指向的
+--   版本必须是本站的（复合外键 (station_id, *) → twin_layout_version (station_id, id)，别站的版本挂不上来）。
 --   content / draft 是 JSON 对象，各 512 KB 上限；有草稿就要有 draft_mode，反之亦然。
 -- 读：api._twin_layout 按「数据库已发布 > 仓库文件 > config-local > 自动底图」读（newco/twin_store.py）；表不存在 / 读失败按没有处理。
 -- 锁：新外键要 station、users 的 SHARE ROW EXCLUSIVE 锁（挡写不挡读，毫秒级）；开头一次拿齐、不升级。拿不到 5 秒放弃，
@@ -25,13 +25,14 @@ CREATE TABLE IF NOT EXISTS twin_layout_version (
     seq         int    NOT NULL CHECK (seq >= 1),
     mode        text   NOT NULL CHECK (mode IN ('overlay', 'full')),
     content     jsonb  NOT NULL CHECK (jsonb_typeof(content) = 'object' AND pg_column_size(content) <= 524288),
-    rollback_of bigint REFERENCES twin_layout_version(id),
+    rollback_of bigint,                                         -- 回滚：用这个旧版本（本站的）的内容发的新版本
     note        text   NOT NULL DEFAULT '' CHECK (length(note) <= 200),
     created_by  bigint REFERENCES users(id),
     created_at  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (station_id, seq),
     UNIQUE (station_id, id),
-    FOREIGN KEY (tenant_id, station_id) REFERENCES station (tenant_id, id)
+    FOREIGN KEY (tenant_id, station_id) REFERENCES station (tenant_id, id),
+    FOREIGN KEY (station_id, rollback_of) REFERENCES twin_layout_version (station_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS twin_layout (
