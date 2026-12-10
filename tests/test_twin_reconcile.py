@@ -437,5 +437,31 @@ class ApiLayoutTest(unittest.TestCase):
                 self.assertEqual({k: v for k, v in lay.items() if k != "layout_warning"},
                                  {k: v for k, v in plain.items() if k != "layout_warning"}, (name, auto))
 
+    def test_local_file_ignored_response_is_plain(self):
+        """#132 Codex 第 2 轮：config-local 文件被整份忽略（结构非法、站码不符、不是 JSON）时，看板整份响应和「没有文件」时
+        逐字段相同：文件名、内容、异常原文哪里都不出现。"""
+        from newco import cfglocal
+        mark = "zzmark9"
+        bodies = {
+            "结构非法": json.dumps({"version": 1, "devices": [{"id": f"{mark}-n", "type": f"{mark}-type", "device": "c1"}], "links": []}),
+            "站码不符": json.dumps({"version": 1, "station": f"{mark}-st", "devices": [{"id": f"{mark}-n", "type": "compressor",
+                                                                                 "device": "c1"}], "links": []}),
+            "不是 JSON": f"{{{mark} 不是 JSON",
+        }
+        for auto in (None, "1"):
+            plain = self.layout(auto)
+            for name, body in bodies.items():
+                with tempfile.TemporaryDirectory() as d:
+                    f = Path(d) / f"{mark}-file.json"
+                    f.write_text(body, encoding="utf-8")
+                    env = {k: v for k, v in os.environ.items() if k != "TWIN_AUTO"} | ({"TWIN_AUTO": auto} if auto else {})
+                    with mock.patch.dict(os.environ, env, clear=True), \
+                            mock.patch.object(self.api, "pool", mock.Mock(connection=lambda: _Conn(self.DEVS, self.PTS))), \
+                            mock.patch.object(self.api, "station_simulated", return_value=False), \
+                            mock.patch.object(cfglocal, "twin_file", return_value=f):   # 主机文件的告警按键限频，这里不断言日志
+                        lay = self.api._twin_layout(self.ST)
+                self.assertNotIn(mark, json.dumps(lay, ensure_ascii=False), (name, auto))
+                self.assertEqual(lay, plain, (name, auto))
+
 if __name__ == "__main__":
     unittest.main()

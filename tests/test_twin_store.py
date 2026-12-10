@@ -397,6 +397,7 @@ class ApiDbLayoutTest(unittest.TestCase):
         self.assertEqual([d["id"] for d in lay["devices"]], ["a"])
         self.assertRegex(lay["layout_warning"], r"^已发布的布局有 1 项与本站对不上")
         self.assertNotIn("别站设备", json.dumps(lay, ensure_ascii=False) + "\n".join(logs.output))
+        self.assertNotIn("other-c9", json.dumps(lay, ensure_ascii=False))   # 别站设备编码：整份响应哪里都没有（#132）
 
     def test_all_devices_foreign_falls_back(self):
         """PR-2 Opus 第 2 轮建议 1：逐项核对后有 device_gone、且没有任何节点还关联本站设备（整份拷错）→ 当作不可用，退回自动图。"""
