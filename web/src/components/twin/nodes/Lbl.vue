@@ -12,10 +12,13 @@ const p = defineProps({ x: { type: Object, required: true }, at: { type: Array, 
   name: { type: String, default: undefined }, tag: { type: String, default: undefined }, val: Boolean, kind: Boolean, st: { type: String, default: undefined }, unit: String, al: { type: Boolean, default: true } })
 const off = (tot) => p.at[0] - (p.a === 'middle' ? tot / 2 : p.a === 'end' ? tot : 0)
 const rows = computed(() => {
-  const x = p.x, out = []
-  const tag = p.tag ?? x.dev.tag ?? '', cw = tag ? tw(tag, 10) + 10 : 0
+  // 窄手机（x.n.narrow，计划 §9.3 第 2 条）：放不下时读数行先去掉「实测」等数据性质徽标，状态行按宽度截断（…）；字号不变。不窄时照旧
+  const x = p.x, out = [], narrow = !!x.n?.narrow
+  const tag0 = p.tag ?? x.dev.tag ?? ''
     // 名称就是设备编码（库里没起名，如 c1）时不写，只留位号
-  const nm = p.name ?? ([x.dev.id, x.dev.device].includes(x.dev.name) && tag ? '' : x.dev.name || '')
+  const nm = p.name ?? ([x.dev.id, x.dev.device].includes(x.dev.name) && tag0 ? '' : x.dev.name || '')
+  // 窄手机：名称和位号一行放不下时不写位号（不挪到状态行去挤状态字；位号在侧栏里）
+  const tag = narrow && nm && tag0 && tw(nm) + 5 + tw(tag0, 10) + 10 > p.w ? '' : tag0, cw = tag ? tw(tag, 10) + 10 : 0
   // 长名字：名称和位号一行放不下时，名称独占一行（用满宽度），位号挪到状态 / 告警行行首；还放不下才省略，悬停看全文
   const split = !!(nm && tag && tw(nm) + 5 + cw > p.w)
   // 占位给了折行（x.n.wrap）且名称独占一行也放不下：折两行（不把标点留在行首），两行还放不下才省略
@@ -25,15 +28,17 @@ const rows = computed(() => {
   if (two?.[1]) out.push({ k: 'n2', x0: off(tw(two[1])), name: two[1], tag: '', cw: 0, cx: 0, full: cut ? nm : '' })
   const lead = split ? cw + 6 : 0   // 挪下来的位号小框占的宽度
   if (p.val && x.pv) {
-    const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13), kt = p.kind ? K(x.pv.kind || 'measured') : ''
-    const tot = vw + (u ? 3 + tw(u, 10) : 0) + (kt ? 8 + tw(kt, 10) + 8 : 0)
+    const v = fmtVal(x.pv), u = p.unit ?? x.pv.unit ?? '', vw = tw(v, 13)
+    let kt = p.kind ? K(x.pv.kind || 'measured') : ''
+    let tot = vw + (u ? 3 + tw(u, 10) : 0) + (kt ? 8 + tw(kt, 10) + 8 : 0)
+    if (narrow && kt && tot > p.w) { tot -= 8 + tw(kt, 10) + 8; kt = '' }
     out.push({ k: 'v', x0: off(tot), v, u, vw, kt, kx: tot - (kt ? tw(kt, 10) + 8 : 0), dim: x.pv.value == null })
   }
   if (x.alarm && p.al) {
     const full = `${SEV_NAME[x.alarm.severity] || ''} · ${x.alarm.title || ''}`, t = fitText(full, p.w - 12 - lead)
     out.push({ k: 'a', x0: off(lead + tw(t, 11) + 12), t, full, sev: x.alarm.severity, lead, tag, cw })
   } else if (!x.alarm || p.st !== '') {
-    const t = p.st ?? stText(stLabel(x.v.label))
+    const t0 = p.st ?? stText(stLabel(x.v.label)), t = narrow ? fitText(t0, p.w - lead - (x.v.st ? 12 : 0), 11) : t0
     if (t || lead) out.push({ k: 's', x0: off(lead + (t ? tw(t, 11) + (x.v.st ? 12 : 0) : -6)), t, st: x.v.st, lead, tag, cw })
   } else if (lead) {
     out.push({ k: 's', x0: off(cw), t: '', lead, tag, cw })

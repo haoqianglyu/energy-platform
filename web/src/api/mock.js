@@ -294,10 +294,14 @@ export function mockStations() {
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
 // localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
-//   'c4' / 'c6' = 4 / 6 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
+//   'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
 const twinBoard = () => { try { return localStorage.getItem('newco.mock.twinBoard') || '' } catch { return '' } }
 export function mockTwinLayout() {
   const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
+  if (n && n < 3) {
+    const gone = new Set(['c1', 'c2', 'c3'].slice(n))
+    lay.devices = lay.devices.filter((d) => !gone.has(d.id)); lay.links = lay.links.filter(([a]) => !gone.has(a))
+  }
   if (n > 3) {
     const c3 = lay.devices.find((d) => d.id === 'c3'), add = []
     for (let i = 4; i <= n; i++) add.push({ ...c3, id: `c${i}`, name: `${i}# 空压机`, tag: `C-0${i}`, meter_tag: `EM-0${i}`, points: { p_kw: { point: `meter-c${i}:p_total`, status: 'active' } } })
@@ -320,7 +324,7 @@ function mockTwinLayoutBase() {
   return {
     version: 1, station_id: 1, station_code: 'st-demo-01', station_name: '1 号空压站（模拟）', title: '模拟数据', can_edit: true,   // 模拟账号是平台管理员
     devices: [c(1, -3), c(2, 0), c(3, 3),
-      { id: 'v1', type: 'tank', name: '湿罐', tag: 'V-01', pos: [3.6, 0], size: [1.1, 1.1, 2.5], band, has_points: true, points: { p: { point: 'ai8-01:p_tank', status: 'active' } } },
+      { id: 'v1', type: 'tank', name: '湿罐', tag: 'V-01', pos: [3.6, 0], size: [1.1, 1.1, 2.5], volume_m3: 1.5, band, has_points: true, points: { p: { point: 'ai8-01:p_tank', status: 'active' } } },
       { id: 'f1', type: 'filter', name: '前置过滤器', tag: 'F-01', pos: [5.6, 0], points: {} },
       { id: 'd1', type: 'dryer', name: '冷干机', tag: 'D-01', pos: [7.4, 0], points: {} },
       { id: 'f2', type: 'filter', name: '精密过滤器', tag: 'F-02', pos: [9.2, 0], points: {} },
@@ -345,7 +349,7 @@ export function mockTwinLive() {
       v2: { state: 'NO_POINT', label: '无测点', values: [] }, f1: { state: 'NO_POINT', values: [] }, f2: { state: 'NO_POINT', values: [] },
       d1: { state: 'NO_POINT', values: [] }, cc: { state: 'NO_POINT', values: [] }, ws: { state: 'NONE', values: [] },
       hdr: { state: 'MEASURED', label: '实测', values: [pv(p - 0.02)] },
-      c4: m('LOAD', 35.1), c5: m('UNLOAD', 12.4), c6: m('STOP', 0),   // 'newco.mock.twinBoard' 换站形时多出来的几台（见 mockTwinLayout）
+      c4: m('LOAD', 35.1), c5: m('UNLOAD', 12.4), c6: m('STOP', 0), c7: m('LOAD', 30.6),   // 'newco.mock.twinBoard' 换站形时多出来的几台（见 mockTwinLayout）
       d2: { state: 'NO_POINT', values: [] } },
   }
 }

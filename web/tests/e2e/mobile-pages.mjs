@@ -45,6 +45,9 @@ const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=dra
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
+// 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
+const NARROW = [{ name: '360', width: 360, height: 780 }, { name: '375', width: 375, height: 812 }, { name: '390', width: 390, height: 844 }]
+const TWIN_CASE = { c1: '1 台空压机', '': '3 台空压机（st-demo-01）', c4: '4 台空压机', c6: '6 台空压机', c7: '7 台空压机', dryers2: '两台并联冷干机' }
 
 export const PAGES = [
   // —— 看板 ——
@@ -65,7 +68,9 @@ export const PAGES = [
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
   // 手机竖排折行（组态孪生图计划 §9.3，#138）：看板模拟换成 4 台空压机（mock.js 的 newco.mock.twinBoard），390 宽下工艺图 2 × 2 折行、不横滑。
   // 只量 390：430 宽更宽；横屏 844 是横排（桌面式）图，本来就可能横滑
-  { app: 'board', path: '/', name: '看板 总览·工艺图 4 台空压机不横滑', storage: { 'newco.mock.twinBoard': 'c4' }, viewports: [VIEWPORTS[0]], ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'] },
+  // 窄手机（计划 §9.3 第 2 条）：360 / 375 / 390 三个宽度，空压机 1 / 3 / 4 / 6 / 7 台和两台并联冷干机都不横滑；twin 另外量工艺图里的字（字号、不出占位框、不重叠，见 twinCheck）
+  ...['c1', '', 'c4', 'c6', 'c7', 'dryers2'].map((k) => ({ app: 'board', path: '/', name: `看板 总览·工艺图不横滑（${TWIN_CASE[k]}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
+    viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
   { app: 'board', path: '/display', name: '看板 展示模式·只开能源管理', storage: ENERGY, content: '.dsp', ready: '[data-testid=display-no-ops]' },
   // 用能分析（P1-16）：EN = 模拟 ENERGY_CONFIG 开（mockEnergyAnalysis.js 也读 newco.mockEnergy），整页 strict；下钻到设备、超总表 / 没总表两种提示；开关关 = 一句说明
   { app: 'board', path: '/energy', name: '看板 用能分析', storage: EN, ready: '[data-testid=energy-rows]', strict: ['[data-testid=energy-page]'] },
@@ -175,6 +180,9 @@ export const PAGES = [
   // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上发布 / 回滚两个大按钮、「编辑请用电脑打开」；
   // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
+  // 页签预览的工艺图在窄手机上不横滑（计划 §9.3 第 2 条）：预览 = 看板模拟图 + 4# 空压机；6 台、两台并联冷干机两种站形
+  ...['', 'c6', 'dryers2'].map((k) => ({ app: 'admin', path: '/projects/21', name: `管理 项目详情·孪生图·预览不横滑（${k ? TWIN_CASE[k] : '4 台空压机'}）`, storage: k ? { 'newco.mock.twinBoard': k } : undefined,
+    steps: TWIN, viewports: NARROW, ready: '.tw2d-wrap svg.tw2d', noScroll: ['.tw2d-wrap'], twin: true })),
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框', steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]' },
   // 底部面板满宽贴边：390 竖屏，和 640–767 宽（大屏手机横屏）：页签按手机排，弹窗自带的 sm:max-w-* 不能把底部面板压窄、贴在左边（Opus 第 2 轮建议 1）
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框（底部面板满宽）', viewports: [{ name: '390', width: 390, height: 844 }, { name: '700×400', width: 700, height: 400 }], steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]', fullWidth: ['[data-testid=twin-publish-dialog]'] },
