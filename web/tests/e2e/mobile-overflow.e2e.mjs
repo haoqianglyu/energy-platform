@@ -186,8 +186,10 @@ const strictCheck = (page, roots) => page.evaluate(({ roots, TOUCH_MIN, FONT_MIN
   }
   return bad
 }, { roots, TOUCH_MIN, FONT_MIN, INPUT_FONT_MIN })
-// 清单里的一步操作：{ click: 选择器 } 点一下（只认看得见的第一个）；{ fill: 选择器, value } 往输入框里填字
-const doStep = (page, st) => (st.fill ? page.locator(st.fill).filter({ visible: true }).first().fill(st.value, { timeout: 10000 })
+// 清单里的一步操作：{ click: 选择器 } 点一下（只认看得见的第一个）；{ fill: 选择器, value } 往输入框里填字；
+// { upload: 选择器, file: 相对 web/ 的路径 } 给文件选择框塞一个文件（隐藏的 <input type=file> 也行）
+const doStep = (page, st) => (st.upload ? page.locator(st.upload).first().setInputFiles(join(HERE, '../..', st.file), { timeout: 10000 })
+  : st.fill ? page.locator(st.fill).filter({ visible: true }).first().fill(st.value, { timeout: 10000 })
   : page.locator(st.click).filter({ visible: true }).first().click({ timeout: 10000 }))
 const overflow = (w) => w.doc > w.docClient || w.main > w.mainClient || w.out > 0 || w.clip > 0
 const describe = (w) => [w.doc > w.docClient ? `文档 ${w.doc}/${w.docClient}` : '', w.main > w.mainClient ? `main ${w.main}/${w.mainClient}` : '', w.out ? `${w.out} 处伸出视口（宽 ${w.vw}）：${w.tops.join('；')}` : '', w.clip ? `${w.clip} 处内容被裁掉：${w.clips.join('；')}` : ''].filter(Boolean).join('，')

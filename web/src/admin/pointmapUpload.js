@@ -1,0 +1,177 @@
+// 点表普通上传（规划 3.9，P1-20）：把 Excel / CSV / JSON 解析成测点行，交给后端「点表上传预演」逐行校验、自动生成轮询块。
+// 这里只管把文件读懂（地址十六进制 / 十进制、功能码缺省 03、类型别名、是否累计量……），测点键 / 单位 / 重叠这些以后端为准。
+// 标准模板 web/public/templates/pointmap-template.xlsx 由 scripts/gen-pointmap-template.py 生成，列名改了两边一起改。
+import { parseCsv } from './assets.js'
+
+export const TEMPLATE_URL = 'templates/pointmap-template.xlsx'
+export const MAX_ROWS = 1000   // 同后端 MAX_PLAN_ROWS
+
+// 表头 → 字段。表头去掉括号里的注释、空格后比较（「读周期（秒）」「读周期(s)」都认）
+const COLS = {
+  序号: 'no', 功能码: 'fc', 地址: 'addr', 寄存器地址: 'addr', 名称: 'name', 平台测点键: 'key', 测点键: 'key', 单位: 'unit', 倍率: 'scale',
+  数据类型: 'type', 类型: 'type', 读周期: 'interval_s', 量程下限: 'lo', 量程上限: 'hi', 是否累计量: 'counter', 累计量: 'counter', 说明: 'desc', 备注: 'desc',
+}
+const REQUIRED = ['addr', 'key', 'type']
+const TYPES = {
+  float32: 'float32', float: 'float32', real: 'float32', 浮点: 'float32', 浮点数: 'float32', '32位浮点': 'float32', 单精度浮点: 'float32',
+  uint16: 'uint16', u16: 'uint16', word: 'uint16', unsigned: 'uint16', 无符号: 'uint16', '16位无符号整数': 'uint16', 无符号整数: 'uint16',
+  int16: 'int16', i16: 'int16', short: 'int16', signed: 'int16', 有符号: 'int16', '16位有符号整数': 'int16', 有符号整数: 'int16',
+}
+const YES = ['是', 'y', 'yes', 'true', '1', '√', '✓'], NO = ['否', 'n', 'no', 'false', '0', '']
+
+const txt = (v) => (v == null ? '' : String(v).trim())
+const normHead = (v) => txt(v).replace(/[（(][^）)]*[）)]/g, '').replace(/\s+/g, '')
+
+/** 地址：数字原样；0x1001 / 1001H 按十六进制；纯数字按十进制。看不懂返回 NaN，空返回 null */
+export function parseAddr(v) {
+  if (v == null || txt(v) === '') return null
+  if (typeof v === 'number') return Number.isInteger(v) ? v : NaN
+  const s = txt(v).replace(/\s+/g, '')
+  let m
+  if ((m = s.match(/^0x([0-9a-f]+)$/i))) return parseInt(m[1], 16)
+  if ((m = s.match(/^([0-9a-f]+)h$/i))) return parseInt(m[1], 16)
+  if (/^\d+$/.test(s)) return parseInt(s, 10)
+  return NaN
+}
+
+/** 功能码：空 = null（后端按 03）；03 / 3 / 0x03 都认 */
+export function parseFc(v) {
+  const s = txt(v)
+  if (!s) return null
+  const n = parseAddr(s)
+  return Number.isNaN(n) ? NaN : n
+}
+
+export function normType(v) {
+  const s = txt(v).toLowerCase().replace(/\s+/g, '')
+  return TYPES[s] || s
+}
+
+const num = (v) => { const s = txt(v); if (!s) return null; const n = typeof v === 'number' ? v : Number(s); return Number.isFinite(n) ? n : NaN }
+
+/** 一行单元格（按字段名取好的）→ 测点行 + 本地问题 */
+export function toRow(get, line) {
+  const problems = []
+  const r = { row: line, key: txt(get('key')), unit: txt(get('unit')), type: normType(get('type')), counter: false }
+  for (const [f, n, name] of [['key', 60, '平台测点键'], ['unit', 20, '单位'], ['type', 20, '数据类型']]) {
+    if (r[f].length > n) { problems.push(`${name}超过 ${n} 个字`); r[f] = r[f].slice(0, n) }   // 后端按这些长度收，超了整批 422
+  }
+  const addr = parseAddr(get('addr'))
+  if (addr == null) problems.push('地址没填')
+  else if (Number.isNaN(addr) || addr > 0xFFFFFF) problems.push(`地址「${txt(get('addr'))}」看不懂（十六进制写 0x1001 或 1001H，十进制直接写数字）`)
+  r.addr = addr == null || Number.isNaN(addr) || addr > 0xFFFFFF ? null : addr
+  const fc = parseFc(get('fc'))
+  const fcBad = Number.isNaN(fc) || (fc != null && fc > 255)
+  if (fcBad) problems.push(`功能码「${txt(get('fc'))}」看不懂`)
+  r.fc = fcBad ? null : fc
+  if (!r.key) problems.push('平台测点键没填')
+  if (!r.type) problems.push('数据类型没填')
+  const scale = num(get('scale'))
+  if (Number.isNaN(scale)) problems.push(`倍率「${txt(get('scale'))}」不是数字`)
+  else if (scale != null) r.scale = scale
+  const iv = num(get('interval_s'))
+  if (Number.isNaN(iv) || (iv != null && (iv <= 0 || iv > 86400))) problems.push(`读周期「${txt(get('interval_s'))}」要是 0–86400 之间的秒数`)
+  else if (iv != null) r.interval_s = iv
+  const lo = num(get('lo')), hi = num(get('hi'))
+  if (Number.isNaN(lo) || Number.isNaN(hi)) problems.push('量程要填数字')
+  else if ((lo == null) !== (hi == null)) problems.push('量程下限和上限要么都填，要么都不填')
+  else if (lo != null) r.range = [lo, hi]
+  const c = txt(get('counter')).toLowerCase()
+  if (YES.includes(c)) r.counter = true
+  else if (!NO.includes(c)) problems.push(`是否累计量「${txt(get('counter'))}」请填 是 / 否`)
+  const note = [txt(get('name')), txt(get('desc'))].filter(Boolean).join('；')
+  if (note) r.note = note.slice(0, 300)
+  return { row: r, problems }
+}
+
+/**
+ * 二维表（Excel 第一个工作表 / CSV）→ { meta: {byte_order, manual}, rows: [{row, problems, ...}], fileProblems: [] }。
+ * 表头行 = 第一行同时有「地址」「平台测点键」的行；它上面的行是表头区（字节序、手册出处写在标签右边那一格）。行号从 1 起，和 Excel 一致。
+ */
+export function tableToPoints(table) {
+  const t = (table || []).map((r) => (Array.isArray(r) ? r : []))
+  const hi = t.findIndex((r) => { const h = r.map(normHead); return h.includes('地址') && (h.includes('平台测点键') || h.includes('测点键')) })
+  if (hi < 0) return { meta: {}, rows: [], fileProblems: ['没找到表头：要有一行写着「地址」「平台测点键」「数据类型」……，请用标准模板'] }
+  const idx = {}
+  t[hi].forEach((h, i) => { const f = COLS[normHead(h)]; if (f && !(f in idx)) idx[f] = i })
+  const miss = REQUIRED.filter((f) => !(f in idx))
+  const NAMES = { addr: '地址', key: '平台测点键', type: '数据类型' }
+  if (miss.length) return { meta: {}, rows: [], fileProblems: [`表头缺少：${miss.map((f) => NAMES[f]).join('、')}`] }
+  const meta = {}
+  for (const r of t.slice(0, hi)) {
+    r.forEach((v, i) => {
+      const h = normHead(v), val = () => txt(r.slice(i + 1).find((x) => txt(x) !== ''))
+      if (h === '字节序' && !meta.byte_order) meta.byte_order = val().toUpperCase()
+      if ((h === '手册出处' || h === '手册') && !meta.manual) meta.manual = val()
+    })
+  }
+  if (meta.manual && /^（.*）$/.test(meta.manual)) delete meta.manual   // 模板里的占位提示没改
+  const rows = []
+  for (let i = hi + 1; i < t.length; i++) {
+    const cells = t[i]
+    if (!cells.some((v) => txt(v) !== '')) continue
+    const { row, problems } = toRow((f) => (f in idx ? cells[idx[f]] : null), i + 1)
+    rows.push({ ...row, problems })
+  }
+  const fileProblems = rows.length ? [] : ['表头下面没有测点']
+  if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
+  return { meta, rows, fileProblems }
+}
+
+/**
+ * JSON 文件：点表内容（同 pointmap.yaml 的一个模板，可带 polls / alarms / params），或者测点数组。
+ * 轮询块不沿用文件里的，统一重新生成（读周期取测点所在旧块的 interval_s）；alarms / params 等其余字段原样带上（extra）。
+ */
+export function jsonToPoints(text) {
+  let o
+  try { o = JSON.parse(String(text).replace(/^﻿/, '')) } catch (e) { return { meta: {}, rows: [], fileProblems: [`JSON 格式不对：${e.message}`] } }
+  const doc = Array.isArray(o) ? { points: o } : o
+  if (!doc || typeof doc !== 'object' || !Array.isArray(doc.points)) return { meta: {}, rows: [], fileProblems: ['JSON 里要有 points 数组（点表内容）或者本身就是测点数组'] }
+  if (doc.transport && doc.transport !== 'modbus') return { meta: {}, rows: [], fileProblems: [`这是 ${doc.transport} 点表，上传只支持 Modbus；请用「从空白开始」粘贴 JSON`] }
+  const polls = Array.isArray(doc.polls) ? doc.polls : []
+  const meta = {}
+  if (typeof doc.byte_order === 'string') meta.byte_order = doc.byte_order.toUpperCase()
+  else if (doc.byte_order != null) meta.problem = 'byte_order 只认 ABCD / CDAB / BADC / DCBA 这种写法'
+  if (doc.manual) meta.manual = String(doc.manual)
+  const extra = Object.fromEntries(Object.entries(doc).filter(([k]) => !['points', 'polls', 'byte_order', 'manual'].includes(k)))
+  const rows = doc.points.map((p, i) => {
+    if (!p || typeof p !== 'object') return { row: i + 1, key: '', unit: '', type: '', addr: null, fc: null, counter: false, problems: ['不是对象'] }
+    const a = typeof p.addr === 'number' ? p.addr : parseAddr(p.addr)
+    const pl = polls.find((x) => Number.isInteger(a) && x && a >= x.start && a < x.start + x.count)
+    const get = (f) => ({ fc: p.fc ?? pl?.fc, addr: p.addr, key: p.key, unit: p.unit, scale: p.scale, type: p.type ?? 'float32',
+      interval_s: p.interval_s ?? p.expected_interval_s ?? pl?.interval_s, lo: p.range?.[0], hi: p.range?.[1],
+      counter: p.counter === true ? '是' : '', name: '', desc: p.note })[f]
+    const { row, problems } = toRow(get, i + 1)
+    if (p.convert) problems.push('带 convert（mA 换算）的测点上传暂不支持，请用「从空白开始」粘贴 JSON')
+    return { ...row, problems }
+  })
+  const fileProblems = rows.length ? [] : ['points 是空的']
+  if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
+  if (meta.problem) fileProblems.push(meta.problem)
+  return { meta, rows, fileProblems, extra }
+}
+
+/** 读文件：xlsx 用 read-excel-file（按需加载，只读第一个工作表），csv 按 UTF-8，json 直接解析 */
+export async function readPointFile(f) {
+  if (/\.json$/i.test(f.name)) return jsonToPoints(await f.text())
+  if (/\.csv$/i.test(f.name)) return tableToPoints(parseCsv(await f.text()))
+  if (/\.xlsx$/i.test(f.name)) { const { readSheet } = await import('read-excel-file/browser'); return tableToPoints(await readSheet(f)) }
+  return { meta: {}, rows: [], fileProblems: ['只支持 .xlsx、.csv、.json 文件'] }
+}
+
+/** 预览里改一行：在已解析的行上盖改过的格子（字符串，同文件里的写法），重新解析出新行和问题 */
+export function reparse(r, edits) {
+  const base = { fc: r.fc, addr: r.addr, key: r.key, unit: r.unit, scale: r.scale, type: r.type, interval_s: r.interval_s,
+    lo: r.range?.[0], hi: r.range?.[1], counter: r.counter ? '是' : '', name: r.note, desc: '' }
+  const { row, problems } = toRow((f) => (f in edits ? edits[f] : base[f]), r.row)
+  return { ...row, problems }
+}
+
+/** 发给后端的测点行（去掉本地问题字段） */
+export const planBody = (parsed) => ({
+  ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
+  ...(parsed.meta.manual ? { manual: parsed.meta.manual.slice(0, 500) } : {}),
+  points: parsed.rows.map(({ problems, ...r }) => r),
+})
+
+export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')

@@ -9,7 +9,7 @@
 //   ready  （可选）页面数据渲染出来的标志：CSS 选择器，等到它出现才量；不写就等路由内容区里出现看得见的字
 //   content（可选）路由内容区的选择器：白屏判定只数这一块里看得见的字。默认：管理平台登录后的页面是外壳里面那层 <main>，
 //          其余是 <main>；页面的根不是 <main> 时在这里指明
-//   steps  （可选）量之前要做的操作：[{ click: 选择器 }, { fill: 选择器, value: 字 }, ...]，用来切到某个页签、打开对话框
+//   steps  （可选）量之前要做的操作：[{ click: 选择器 }, { fill: 选择器, value: 字 }, { upload: 选择器, file: 相对 web/ 的路径 }, ...]，用来切到某个页签、打开对话框、选文件
 //   strict （可选）[选择器, ...]：这几块在 390 / 430 下另外量字号 ≥ 12px、输入框 ≥ 16px、可点区域 ≥ 40px（按这三条做过的块才写）
 //   selftest（可选）true：strict 自检在这一页做（往 strict 块里塞 4 个问题，要正好量出 4 个）
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
@@ -36,6 +36,8 @@ const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=
 const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = { 'newco.mock.productEnforce': '1' }
 // 用电分类（P1-14）：模拟 ENERGY_CONFIG 开（me.js devMe 读 newco.mockEnergy）
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
+// 点表上传（P1-20）：型号详情 1 号 → 新建草稿 → 来源选「上传文件」
+const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=draft-from-upload]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -85,6 +87,12 @@ export const PAGES = [
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
+  // 点表普通上传（P1-20）：新建草稿 → 上传文件；用标准模板（全对）和 tests/fixtures/pointmap-upload.csv（有问题行）各传一次，再就地改一行
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
+    steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'public/templates/pointmap-template.xlsx' }] },
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·改一行', ready: '[data-testid=upload-form-6]', strict: ['[data-testid=draft-dialog]'],
+    steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'tests/fixtures/pointmap-upload.csv' }, { click: '[data-testid=upload-edit-6]' }] },
   // 硬件详情（P1-10，原设备库的设备详情）：1 = 设备库假数据里的硬件；1010 = 设备配置假数据里按型号一步建的台账（惠山一号 1 号网关第 1 台）
   { app: 'admin', path: '/hardware/1', name: '管理 硬件详情', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },

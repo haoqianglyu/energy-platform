@@ -1,0 +1,220 @@
+// P1-20 点表普通上传：文件解析（十六进制 / 十进制地址、功能码缺省、CSV、JSON、坏文件、标准模板）+ 新建草稿对话框里的上传预览交互
+// （问题行标出、没放进点表的行挡住保存、就地改一行重新预演、改好后保存的内容）。预演接口用 mock 的同一份实现（src/api/mockModels.js）。
+import { test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { createRouter, createMemoryHistory } from 'vue-router'
+import { readSheet } from 'read-excel-file/node'
+import { fixtureMe } from './admin-me-fixtures.mjs'
+import { parseAddr, parseFc, normType, tableToPoints, jsonToPoints, planBody, reparse, readPointFile, MAX_ROWS } from '../src/admin/pointmapUpload.js'
+import { parseCsv } from '../src/admin/assets.js'
+import { mockPlan } from '../src/api/mockModels.js'
+
+const api = vi.hoisted(() => ({}))
+vi.mock('../src/admin/api.js', async (orig) => {
+  const m = await orig()
+  const fw = (k) => (...a) => api[k](...a)
+  return { ...m, api: { ...m.api, model: fw('model'), profilePlan: fw('profilePlan'), createProfile: fw('createProfile') } }
+})
+import { me } from '../src/admin/me.js'
+import ModelDetail from '../src/admin/views/ModelDetail.vue'
+
+const WEB = resolve(__dirname, '..') + '/'
+const CSV = readFileSync(WEB + 'tests/fixtures/pointmap-upload.csv', 'utf8')
+const TPL = WEB + 'public/templates/pointmap-template.xlsx'
+
+// ---------- 解析 ----------
+test('地址：0x / H 结尾按十六进制，纯数字按十进制，Excel 数字原样；看不懂 NaN、空 null', () => {
+  expect([parseAddr('0x1001'), parseAddr('1001H'), parseAddr('1001h'), parseAddr(' 4097 '), parseAddr(16), parseAddr('0X00ff')]).toEqual([4097, 4097, 4097, 4097, 16, 255])
+  expect([parseAddr(''), parseAddr(null), parseAddr(undefined)]).toEqual([null, null, null])
+  for (const bad of ['abc', '10.5', 1.5, '0xZZ', '-1', '40001a']) expect(parseAddr(bad), String(bad)).toBeNaN()
+  expect([parseFc(''), parseFc('03'), parseFc(4), parseFc('0x04')]).toEqual([null, 3, 4, 4])
+  expect(parseFc('读')).toBeNaN()
+  expect([normType('FLOAT32'), normType('浮点'), normType('U16'), normType('有符号'), normType(' Int32 ')]).toEqual(['float32', 'float32', 'uint16', 'int16', 'int32'])
+})
+
+test('标准模板（xlsx）：读出表头区和 4 个示例行，全对；功能码不填为 null（后端按 03）', async () => {
+  const p = tableToPoints(await readSheet(readFileSync(TPL)))
+  expect(p.fileProblems).toEqual([])
+  expect(p.meta).toEqual({ byte_order: 'ABCD' })   // 手册出处还是占位提示，不当真
+  expect(p.rows.map((r) => [r.row, r.fc, r.addr, r.key, r.type, r.interval_s, r.counter, r.problems.length])).toEqual([
+    [5, 3, 0, 'freq_hz', 'uint16', 1, false, 0], [6, null, 1, 'i', 'uint16', 1, false, 0], [7, 3, 2, 'p_total', 'float32', 1, false, 0], [8, 4, 16, 'energy_imp_kwh', 'float32', 60, true, 0]])
+  expect(p.rows[0]).toMatchObject({ scale: 0.01, range: [0, 50], note: '运行频率；示例行，按手册改', unit: 'Hz' })
+  expect(p.rows[2].range).toBeUndefined()
+  // 交给预演：同功能码、同读周期、地址首尾相接的合成一块；04 单独一块
+  const r = mockPlan(planBody(p))
+  expect(r.polls.map((x) => [x.fc, x.start, x.count, x.interval_s])).toEqual([[3, 0, 4, 1], [4, 16, 2, 60]])
+  expect(r.errors).toEqual([])
+  expect(r.rows.every((x) => x.included && !x.errors.length)).toBe(true)
+})
+
+test('CSV：表头区的字节序 / 手册出处；看不懂的地址是本地问题、发给后端时地址为 null；planBody 不带本地问题', () => {
+  const p = tableToPoints(parseCsv(CSV))
+  expect(p.meta).toEqual({ byte_order: 'CDAB', manual: '通用示例手册 V1.0 附录 Modbus' })
+  const at = (n) => p.rows.find((r) => r.row === n)
+  expect(at(8)).toMatchObject({ addr: 4097, type: 'int32', counter: true, problems: [] })
+  expect(at(9).addr).toBeNull()
+  expect(at(9).problems[0]).toContain('地址「abc」看不懂')
+  expect(at(10)).toMatchObject({ fc: 4, addr: 16, type: 'int16', scale: 0.1, interval_s: 5 })
+  const b = planBody(p)
+  expect(b.byte_order).toBe('CDAB')
+  expect(b.points.every((x) => !('problems' in x))).toBe(true)
+  expect(b.points).toHaveLength(6)
+})
+
+test('坏表格：没有表头、缺列、表头下没有测点、行数超限、量程只填一边、累计量乱填、倍率不是数字', () => {
+  expect(tableToPoints([['a', 'b'], ['1', '2']]).fileProblems[0]).toContain('没找到表头')
+  expect(tableToPoints([['地址', '平台测点键']]).fileProblems[0]).toBe('表头缺少：数据类型')
+  expect(tableToPoints([['地址', '平台测点键', '数据类型'], ['', '', '']]).fileProblems).toEqual(['表头下面没有测点'])
+  const many = [['地址', '平台测点键', '数据类型'], ...Array.from({ length: MAX_ROWS + 1 }, (_, i) => [i, 'u', 'uint16'])]
+  expect(tableToPoints(many).fileProblems[0]).toContain(`超过 ${MAX_ROWS} 行`)
+  const p = tableToPoints([['地址(十六进制)', '测点键', '类型', '量程下限', '量程上限', '是否累计量', '倍率'], ['0x10', 'u', 'uint16', '0', '', '也许', 'x']])
+  expect(p.rows[0].problems).toEqual(['倍率「x」不是数字', '量程下限和上限要么都填，要么都不填', '是否累计量「也许」请填 是 / 否'])
+  expect(tableToPoints([['地址', '平台测点键', '数据类型'], ['1', 'k'.repeat(61), 'uint16']]).rows[0].problems[0]).toContain('超过 60 个字')
+})
+
+test('JSON：点表内容（旧轮询块只用来取功能码和读周期）、测点数组、非 Modbus、坏 JSON、alarms 原样带上', () => {
+  const doc = { manual: '手册', byte_order: 'abcd', polls: [{ fc: 4, start: 4097, count: 11, interval_s: 1 }], alarms: [{ code: 'x', key: 'i', op: '>', threshold: 1 }],
+    points: [{ key: 'freq_hz', addr: 4097, type: 'uint16', unit: 'Hz', scale: 0.01, range: [0, 50], note: '频率' }, { key: 'i', addr: 4100, type: 'uint16', unit: 'A', counter: true }, { key: 'u', addr: 9, unit: 'V' }] }
+  const p = jsonToPoints(JSON.stringify(doc))
+  expect(p.fileProblems).toEqual([])
+  expect(p.meta).toEqual({ byte_order: 'ABCD', manual: '手册' })
+  expect(p.extra).toEqual({ alarms: doc.alarms })
+  expect(p.rows.map((r) => [r.row, r.fc, r.addr, r.interval_s, r.type, r.counter])).toEqual([[1, 4, 4097, 1, 'uint16', false], [2, 4, 4100, 1, 'uint16', true], [3, null, 9, undefined, 'float32', false]])
+  expect(p.rows[0]).toMatchObject({ range: [0, 50], note: '频率', scale: 0.01 })
+  expect(jsonToPoints('[{"key":"u","addr":"0x10","type":"uint16","unit":"V"}]').rows[0]).toMatchObject({ addr: 16, problems: [] })
+  expect(jsonToPoints('{"transport":"lorawan","points":[]}').fileProblems[0]).toContain('只支持 Modbus')
+  expect(jsonToPoints('{oops').fileProblems[0]).toContain('JSON 格式不对')
+  expect(jsonToPoints('{"polls":[]}').fileProblems[0]).toContain('points 数组')
+  expect(jsonToPoints('{"points":[{"key":"p_tank","addr":1,"type":"uint16","unit":"MPa","convert":{"kind":"ma_linear"}}]}').rows[0].problems[0]).toContain('convert')
+})
+
+test('readPointFile 按扩展名分派；不认识的扩展名报文件问题', async () => {
+  const f = (name, text) => ({ name, text: async () => text })
+  expect((await readPointFile(f('a.txt', ''))).fileProblems[0]).toContain('.xlsx、.csv、.json')
+  expect((await readPointFile(f('A.JSON', '[{"key":"u","addr":1,"type":"uint16","unit":"V"}]'))).rows).toHaveLength(1)
+  expect((await readPointFile(f('a.csv', CSV))).meta.byte_order).toBe('CDAB')
+})
+
+test('reparse：在原行上盖改过的格子，问题重新算', () => {
+  const r = tableToPoints(parseCsv(CSV)).rows.find((x) => x.row === 9)
+  const n = reparse(r, { addr: '0x20' })
+  expect(n).toMatchObject({ row: 9, addr: 32, key: 'u', unit: 'V', problems: [] })
+  expect(reparse(n, { scale: 'abc' }).problems).toEqual(['倍率「abc」不是数字'])
+})
+
+// ---------- 对话框交互 ----------
+const MODEL = { id: 1, category_code: 'vfd', category_name: '变频器', brand_id: 1, brand_name: '通用', model_no: 'VF-1', name: '', rated: {}, status: 'draft', verify: 'manual', twin_template: null, note: '' }
+const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
+const mounted = []
+const $ = (sel) => document.body.querySelector(sel)
+const click = async (sel) => { const e = $(sel); expect(e, sel).not.toBeNull(); e.click(); await settle() }
+async function pickFile(name, text) {
+  const input = $('[data-testid=upload-file]')
+  const file = new File([text], name, { type: 'text/plain' })
+  Object.defineProperty(input, 'files', { value: [file], configurable: true })
+  input.dispatchEvent(new Event('change')); await settle()
+}
+async function setVal(sel, v) { const e = $(sel); e.value = v; e.dispatchEvent(new Event(e.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); await settle() }
+async function openUpload() {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/models/:id', name: 'model', component: { render: () => null } }, { path: '/:p(.*)*', component: { render: () => null } }] })
+  await router.push('/models/1'); await router.isReady()
+  mounted.push(mount(ModelDetail, { attachTo: document.body, global: { plugins: [router] } })); await settle()
+  await click('[data-testid=draft-new]'); await click('[data-testid=draft-from-upload]')
+}
+const saveBtn = () => $('[data-testid=draft-save]')
+let anim
+beforeEach(() => {
+  anim = Element.prototype.animate; Element.prototype.animate = undefined
+  me.value = fixtureMe('platform_admin')
+  api.model = vi.fn(async () => ({ model: { ...MODEL }, variants: [{ id: 5, model_id: 1, code: 'default', name: '默认', note: '', source_template: null, status: 'active', profiles: [] }], profiles: [] }))
+  api.profilePlan = vi.fn(async (b) => JSON.parse(JSON.stringify(mockPlan(b))))
+  api.createProfile = vi.fn(async (id, b) => ({ id: 77, version: 1, ...b }))
+})
+afterEach(() => { Element.prototype.animate = anim; while (mounted.length) mounted.pop().unmount(); me.value = null; document.body.innerHTML = ''; vi.restoreAllMocks() })
+
+test('上传有问题的 CSV：逐行标出，没放进点表的行挡住保存；就地改好三行后能保存，内容是预演拼好的点表', async () => {
+  await openUpload()
+  expect($('[data-testid=upload-template]').getAttribute('href')).toMatch(/templates\/pointmap-template\.xlsx$/)
+  expect(saveBtn().disabled).toBe(true)
+  await pickFile('点表.csv', CSV)
+  expect(api.profilePlan).toHaveBeenCalledTimes(1)
+  expect(api.profilePlan.mock.calls[0][0]).toMatchObject({ byte_order: 'CDAB', manual: '通用示例手册 V1.0 附录 Modbus' })
+  const state = () => Object.fromEntries([...document.querySelectorAll('[data-testid^=upload-row-]')].map((e) => [e.dataset.testid.slice(11), e.dataset.bad || 'ok']))
+  expect(state()).toEqual({ 5: 'ok', 6: 'warn', 7: 'blocked', 8: 'blocked', 9: 'blocked', 10: 'ok' })
+  expect($('[data-testid=upload-row-8]').textContent).toContain('暂不支持')
+  expect($('[data-testid=upload-row-7]').textContent).toContain('重叠')
+  expect($('[data-testid=upload-row-6]').textContent).toContain('发布前要改')
+  expect($('[data-testid=upload-blocked]').textContent).toBe('3')
+  expect(saveBtn().disabled).toBe(true)
+  // 只看有问题的
+  $('[data-testid=upload-only-bad]').click(); await settle()
+  expect(Object.keys(state())).toEqual(['6', '7', '8', '9'])
+  // 改第 9 行地址、第 8 行类型、第 7 行地址（每次改完重新预演）
+  await click('[data-testid=upload-edit-9]'); await setVal('[data-testid=ed-addr]', '0x0020'); await click('[data-testid=ed-apply]')
+  await click('[data-testid=upload-edit-8]'); expect($('[data-testid=ed-type]').value).toBe('int32'); await setVal('[data-testid=ed-type]', 'uint16'); await click('[data-testid=ed-apply]')
+  expect(saveBtn().disabled).toBe(true)
+  await click('[data-testid=upload-edit-7]'); await setVal('[data-testid=ed-addr]', '48'); await click('[data-testid=ed-apply]')
+  expect(api.profilePlan).toHaveBeenCalledTimes(4)
+  expect(state()).toEqual({ 6: 'warn' })   // 单位不对：能存草稿，发布前改
+  expect(saveBtn().disabled).toBe(false)
+  await click('[data-testid=draft-save]')
+  const [mid, body] = api.createProfile.mock.calls[0]
+  expect(mid).toBe(1)
+  expect(body.variant_id).toBe(5)
+  expect(body.content.byte_order).toBe('CDAB')
+  expect(body.content.points.map((p) => [p.key, p.addr, p.type])).toEqual([['freq_hz', 0, 'uint16'], ['i', 1, 'uint16'], ['p_total', 48, 'float32'], ['energy_imp_kwh', 4097, 'uint16'], ['u', 32, 'uint16'], ['temp_c', 16, 'int16']])
+  expect(body.content.polls.map((p) => [p.fc, p.start, p.count])).toEqual([[3, 0, 2], [3, 32, 1], [3, 48, 2], [3, 4097, 1], [4, 16, 1]])
+})
+
+test('改一行：选了测点键自动带出字典单位；取消不预演', async () => {
+  await openUpload(); await pickFile('a.csv', CSV)
+  await click('[data-testid=upload-edit-6]')
+  expect($('[data-testid=ed-unit]').value).toBe('mA')
+  await setVal('[data-testid=ed-key]', 'u_ab')   // 单位不是跟着上一个键的（mA ≠ A），不动
+  expect($('[data-testid=ed-unit]').value).toBe('mA')
+  await setVal('[data-testid=ed-unit]', '')
+  await setVal('[data-testid=ed-key]', 'i_a')
+  expect($('[data-testid=ed-unit]').value).toBe('A')
+  const n = api.profilePlan.mock.calls.length
+  await click('[data-testid=upload-form-6] button[type=button]')
+  expect($('[data-testid=upload-form-6]')).toBeNull()
+  expect(api.profilePlan.mock.calls.length).toBe(n)
+})
+
+test('坏文件：报文件问题、不调预演、不能保存；重新选对的文件就好了', async () => {
+  await openUpload()
+  await pickFile('x.json', '{oops')
+  expect($('[data-testid=upload-file-problems]').textContent).toContain('JSON 格式不对')
+  expect(api.profilePlan).not.toHaveBeenCalled()
+  expect(saveBtn().disabled).toBe(true)
+  await pickFile('ok.json', JSON.stringify({ byte_order: 'ABCD', points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V' }], alarms: [{ code: 'u_hi', key: 'u', op: '>', threshold: 250 }] }))
+  expect($('[data-testid=upload-file-problems]')).toBeNull()
+  expect($('[data-testid=upload-filename]').textContent).toBe('ok.json')
+  expect(saveBtn().disabled).toBe(false)
+  await click('[data-testid=draft-save]')
+  expect(api.createProfile.mock.calls[0][1].content).toEqual({ alarms: [{ code: 'u_hi', key: 'u', op: '>', threshold: 250 }], byte_order: 'ABCD',
+    polls: [{ fc: 3, start: 0, count: 1 }], points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V' }] })
+})
+
+test('预演接口出错：照实说「检查没做完」，不能保存', async () => {
+  api.profilePlan = vi.fn(async () => { throw Object.assign(new Error('点表预演太频繁，30 秒后再试'), { status: 429 }) })
+  await openUpload(); await pickFile('a.csv', CSV)
+  expect(document.body.textContent).toContain('检查没做完')
+  expect(saveBtn().disabled).toBe(true)
+})
+
+test('选了文件再切回 JSON 起点：先确认，取消就留在上传', async () => {
+  await openUpload(); await pickFile('a.csv', CSV)
+  const conf = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  await click('[data-testid=draft-from-blank]')
+  expect(conf).toHaveBeenCalledTimes(1)   // 改回去不再问第二遍
+  expect(conf).toHaveBeenCalledWith('切换会丢掉已上传的文件，继续？')
+  expect($('[data-testid=upload-panel]')).not.toBeNull()
+  conf.mockReturnValue(true)
+  await click('[data-testid=draft-from-blank]')
+  expect($('[data-testid=upload-panel]')).toBeNull()
+  expect($('[data-testid=draft-json]')).not.toBeNull()
+})

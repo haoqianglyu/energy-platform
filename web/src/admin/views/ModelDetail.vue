@@ -1,11 +1,13 @@
 <script setup>
-// 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），发布前后端再校验一次。
+// 型号详情（二期第 2 段）：点表用法（variant）→ 版本 → 点表 / 默认告警。草稿用 JSON 文本框新建（复制已有版本或从空白开始），
+// 或上传文件（Excel / CSV / JSON，P1-20：预览逐行问题、自动生成轮询块，见 PointmapUpload.vue），发布前后端再校验一次。
 // 写入口只对 can('models','rw') 显示；代理商管理员只读，接口只给已发布版本。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, reactive, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban, Pencil, Lock } from '@lucide/vue'
+import { ArrowLeft, Eye, Plus, CircleAlert, Copy, FilePlus2, Ban, Pencil, Lock, FileUp } from '@lucide/vue'
 import Combobox from '@/components/form/Combobox.vue'
+import PointmapUpload from '../components/PointmapUpload.vue'
 import { toast } from 'vue-sonner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -17,6 +19,7 @@ import { api, errText } from '../api.js'
 import { can } from '../me.js'
 import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus, twinOptions } from '../models.js'
 import { keyLabel } from '../pointKeys.js'
+import { DIALOG_TOUCH } from '../devcfg.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
@@ -82,24 +85,32 @@ async function saveVariant() {
   catch (e) { vd.err = errText(e) } finally { vd.busy = false }
 }
 
-// ---------- 新建草稿：复制已有版本 / 从空白开始，JSON 文本框编辑 ----------
+// ---------- 新建草稿：复制已有版本 / 从空白开始（JSON 文本框编辑）/ 上传文件（预览后存） ----------
 const BLANK = { polls: [{ fc: 3, start: 0, count: 2, interval_s: 5 }], points: [{ key: '', addr: 0, type: 'uint16', unit: '' }], alarms: [] }
-const pd = reactive({ open: false, busy: false, err: '', from: 'copy', src: null, text: '', base: '', note: '', problems: [] })
+const pd = reactive({ open: false, busy: false, err: '', from: 'copy', src: null, text: '', base: '', note: '', problems: [], up: null, upLoaded: false })
 const pretty = (o) => JSON.stringify(o, null, 2)
 function openDraft() {
   const src = prof.value?.id ?? versions.value[0]?.id ?? null
-  Object.assign(pd, { open: true, busy: false, err: '', problems: [], from: src ? 'copy' : 'blank', src, note: '' })
+  Object.assign(pd, { open: true, busy: false, err: '', problems: [], from: src ? 'copy' : 'blank', src, note: '', up: null, upLoaded: false })
   fillDraft()
 }
 function fillDraft() { const s = versions.value.find((p) => p.id === pd.src); pd.text = pd.base = pretty(pd.from === 'copy' && s ? s.content : BLANK) }
-const dirty = computed(() => pd.open && pd.text !== pd.base)
+const dirty = computed(() => pd.open && (pd.text !== pd.base || pd.upLoaded))
 // 改过 JSON 再切起点 / 源版本、按 Esc：先确认；点框外不关，免得整段丢失
-watch(() => [pd.from, pd.src], (n, o) => { if (!pd.open) return; if (dirty.value && !window.confirm('切换会覆盖已改的 JSON，继续？')) { [pd.from, pd.src] = o; return } fillDraft() })
-function guardClose(e) { if (dirty.value && !window.confirm('放弃已改的 JSON？')) e.preventDefault() }
+// 取消时把起点改回去，这次改回也会触发 watch：用 reverting 跳过，免得再问一遍（原来 JSON 改过时取消会连问两次）
+let reverting = false
+watch(() => [pd.from, pd.src], (n, o) => {
+  if (reverting) { reverting = false; return }
+  if (!pd.open) return
+  if (dirty.value && !window.confirm(pd.upLoaded ? '切换会丢掉已上传的文件，继续？' : '切换会覆盖已改的 JSON，继续？')) { reverting = true; [pd.from, pd.src] = o; return }
+  pd.up = null; pd.upLoaded = false; fillDraft()
+})
+function guardClose(e) { if (dirty.value && !window.confirm(pd.upLoaded ? '放弃已上传的文件？' : '放弃已改的 JSON？')) e.preventDefault() }
+const draftContent = computed(() => (pd.from === 'upload' ? pd.up : parsed.value.o))
 const parsed = computed(() => { try { const o = JSON.parse(pd.text); return o && typeof o === 'object' && !Array.isArray(o) ? { o } : { e: '要是一个 JSON 对象（{ … }）' } } catch (e) { return { e: e.message } } })
 async function saveDraft() {
   pd.busy = true; pd.err = ''
-  try { const p = await api.createProfile(d.value.model.id, { variant_id: vid.value, content: parsed.value.o, note: pd.note.trim() }); pd.open = false; toast.success(`已新建草稿 v${p.version}`); await load(true); pid.value = p.id }
+  try { const p = await api.createProfile(d.value.model.id, { variant_id: vid.value, content: draftContent.value, note: pd.note.trim() }); pd.open = false; toast.success(`已新建草稿 v${p.version}`); await load(true); pid.value = p.id }
   catch (e) { pd.err = errText(e) } finally { pd.busy = false }
 }
 
@@ -115,7 +126,7 @@ async function doAct() {
     act.open = false; toast.success(`v${p.version} ${ACT[act.kind][1]}` + (act.kind === 'publish' && d.value.model.status === 'draft' ? '，型号已启用' : '')); await load(true)
   } catch (e) { if (e.status === 422) act.problems = splitProblems(e.message); else act.err = errText(e) } finally { act.busy = false }
 }
-const segBtn = (on) => ['h-8 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
+const segBtn = (on) => ['h-8 max-md:h-10 rounded-md px-3 text-sm transition-colors', on ? 'bg-background font-medium text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground']
 const label = 'text-sm font-medium'
 const field = 'flex flex-col gap-1.5'
 // 发布过点表（含已停用的版本）就锁类别 / 品牌 / 型号号。后端 ModelOut 不带 locked，从版本列表推（mock 带 locked 时也认）
@@ -275,25 +286,27 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
 
     <!-- 新建草稿 -->
     <Dialog :open="pd.open" :modal="false" @update:open="(o) => !pd.busy && (pd.open = o)">
-      <DialogContent class="sm:max-w-2xl" data-testid="draft-dialog" @interact-outside="(e) => e.preventDefault()" @escape-key-down="guardClose">
+      <DialogContent :class="['max-h-[92vh] overflow-y-auto sm:max-w-2xl', DIALOG_TOUCH]" data-testid="draft-dialog" @interact-outside="(e) => e.preventDefault()" @escape-key-down="guardClose">
         <DialogHeader><DialogTitle>新建草稿：{{ variant?.name }}</DialogTitle><DialogDescription>草稿保存后是 v{{ (versions[0]?.version || 0) + 1 }}，发布时后端校验测点 key、单位和地址重叠。</DialogDescription></DialogHeader>
         <div class="flex flex-col gap-3">
           <div class="flex flex-wrap items-center gap-3">
-            <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup" aria-label="起点">
+            <div class="inline-flex w-fit max-w-full flex-wrap rounded-lg bg-muted p-1" role="radiogroup" aria-label="起点">
               <button type="button" role="radio" :aria-checked="pd.from === 'copy'" :disabled="!versions.length" :class="[segBtn(pd.from === 'copy'), !versions.length && 'opacity-50']" data-testid="draft-from-copy" @click="pd.from = 'copy'"><Copy class="mr-1 inline size-3.5" />复制已有版本</button>
               <button type="button" role="radio" :aria-checked="pd.from === 'blank'" :class="segBtn(pd.from === 'blank')" data-testid="draft-from-blank" @click="pd.from = 'blank'">从空白开始</button>
+              <button type="button" role="radio" :aria-checked="pd.from === 'upload'" :class="segBtn(pd.from === 'upload')" data-testid="draft-from-upload" @click="pd.from = 'upload'"><FileUp class="mr-1 inline size-3.5" />上传文件</button>
             </div>
-            <select v-if="pd.from === 'copy'" v-model="pd.src" class="h-9 rounded-md border border-input bg-transparent px-2 text-sm dark:bg-input/[0.13]" aria-label="复制哪个版本" data-testid="draft-src">
+            <select v-if="pd.from === 'copy'" v-model="pd.src" class="h-9 rounded-md border border-input bg-transparent px-2 text-sm max-md:h-10 max-md:text-base dark:bg-input/[0.13]" aria-label="复制哪个版本" data-testid="draft-src">
               <option v-for="p in versions" :key="p.id" :value="p.id">v{{ p.version }}（{{ profileStatus(p) }}）</option>
             </select>
           </div>
-          <textarea v-model="pd.text" spellcheck="false" rows="16" aria-label="点表 JSON" data-testid="draft-json"
+          <PointmapUpload v-if="pd.from === 'upload'" v-model:content="pd.up" v-model:loaded="pd.upLoaded" />
+          <textarea v-else v-model="pd.text" spellcheck="false" rows="16" aria-label="点表 JSON" data-testid="draft-json"
             class="min-h-64 w-full rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-relaxed shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/[0.13]" :aria-invalid="!!parsed.e || undefined" />
-          <p v-if="parsed.e" class="flex items-center gap-1 text-xs text-destructive"><CircleAlert class="size-3.5 shrink-0" />JSON 格式不对：{{ parsed.e }}</p>
-          <div :class="field"><label :class="label" for="pd-note">改了什么</label><Input id="pd-note" v-model="pd.note" maxlength="200" placeholder="如 电能改 60 s 一次" data-testid="draft-note" /></div>
+          <p v-if="parsed.e && pd.from !== 'upload'" class="flex items-center gap-1 text-xs text-destructive"><CircleAlert class="size-3.5 shrink-0" />JSON 格式不对：{{ parsed.e }}</p>
+          <div :class="field"><label :class="label" for="pd-note">改了什么</label><Input id="pd-note" v-model="pd.note" class="max-md:h-10" maxlength="200" placeholder="如 电能改 60 s 一次" data-testid="draft-note" /></div>
         </div>
         <p v-if="pd.err" class="text-sm text-destructive" role="alert">{{ pd.err }}</p>
-        <DialogFooter><Button variant="outline" @click="pd.open = false">取消</Button><Button :disabled="!!parsed.e || pd.busy" data-testid="draft-save" @click="saveDraft">{{ pd.busy ? '保存中…' : '保存草稿' }}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" class="max-md:h-10" @click="pd.open = false">取消</Button><Button class="max-md:h-10" :disabled="!draftContent || pd.busy" data-testid="draft-save" @click="saveDraft">{{ pd.busy ? '保存中…' : '保存草稿' }}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 

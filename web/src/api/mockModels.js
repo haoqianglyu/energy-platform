@@ -121,6 +121,57 @@ export function validate(c) {
   return [...new Set(out)]
 }
 
+// 点表上传预演（后端 newco/pollplan.py 的简化版）：逐行查功能码 / 地址 / 类型 / 字典 / 重复 / 重叠，按 (功能码, 读周期) 把首尾相接的地址合成块，每块 ≤ 125
+const REG = { float32: 2, uint16: 1, int16: 1 }
+export function mockPlan({ points, byte_order, manual }) {
+  const rows = [], keep = [], seen = new Map()
+  points.forEach((x, i) => {
+    const errors = [], fc = x.fc ?? 3, n = REG[String(x.type || '').toLowerCase()], no = x.row || i + 1
+    let ok = true
+    if (![3, 4].includes(fc)) { errors.push(`功能码 ${fc} 不支持（只支持 03 / 04，不填按 03）`); ok = false }
+    if (!n) { errors.push(`数据类型 '${x.type}' 暂不支持（现在只支持 float32 / uint16 / int16）`); ok = false }
+    if (!Number.isInteger(x.addr) || x.addr < 0 || x.addr > 0xFFFF) { errors.push('地址缺失或不在 0–65535（0x0000–0xFFFF）范围内'); ok = false }
+    else if (n && x.addr + n - 1 > 0xFFFF) { errors.push(`地址 ${hex(x.addr)} 起 ${n} 个寄存器超出 0xFFFF`); ok = false }
+    if (x.scale === 0) errors.push('倍率不能是 0')
+    if (!KEYS[x.key]) errors.push(`测点 '${x.key}' 不在标准 key 字典（device_types.KEYS）里`)
+    else if ((x.unit || '') !== KEYS[x.key][0]) errors.push(`测点 ${x.key} 的单位 '${x.unit || ''}' 与字典不一致（应为 '${KEYS[x.key][0]}'）`)
+    if (x.range && !(x.range[0] < x.range[1])) errors.push(`测点 ${x.key} 的 range 必须是 [下限, 上限] 且下限 < 上限`)
+    if (x.key && seen.has(x.key)) { errors.push(`测点 ${x.key} 和第 ${seen.get(x.key)} 行重复`); ok = false } else if (x.key && ok) seen.set(x.key, no)
+    rows.push({ row: no, included: ok, errors, x, fc, n })
+  })
+  let end = -1, owner = null
+  for (const r of rows.filter((y) => y.included).sort((a, b) => a.x.addr - b.x.addr)) {
+    if (r.x.addr < end) { r.errors.push(`地址 ${hex(r.x.addr)} 和第 ${owner.row} 行重叠（网关按地址归块，不区分功能码）`); r.included = false; continue }
+    end = r.x.addr + r.n; owner = r
+  }
+  const groups = new Map()
+  for (const r of rows.filter((y) => y.included)) {
+    const { x } = r, pt = { key: x.key, addr: x.addr, type: x.type.toLowerCase(), unit: x.unit || '' }
+    if (x.scale != null && x.scale !== 1) pt.scale = x.scale
+    if (x.range) pt.range = x.range
+    if (x.counter) pt.counter = true
+    if (x.note) pt.note = x.note
+    keep.push(pt)
+    const g = `${r.fc}|${x.interval_s ?? ''}`; if (!groups.has(g)) groups.set(g, { fc: r.fc, iv: x.interval_s, spans: [] }); groups.get(g).spans.push([x.addr, r.n])
+  }
+  const polls = []
+  for (const { fc, iv, spans } of groups.values()) {
+    let cur = null
+    for (const [a, n] of spans.sort((u, v) => u[0] - v[0])) {
+      if (cur && a === cur.start + cur.count && a + n - cur.start <= 125) { cur.count = a + n - cur.start; continue }
+      cur = { fc, start: a, count: n, ...(iv != null ? { interval_s: iv } : {}) }; polls.push(cur)
+    }
+  }
+  polls.sort((a, b) => a.fc - b.fc || a.start - b.start)
+  const content = {}, errors = []
+  if (byte_order) { if (['ABCD', 'CDAB', 'BADC', 'DCBA'].includes(byte_order.toUpperCase())) content.byte_order = byte_order.toUpperCase(); else errors.push(`字节序 '${byte_order}' 不认识（ABCD / CDAB / BADC / DCBA）`) }
+  if (manual) content.manual = manual
+  Object.assign(content, { polls, points: keep })
+  errors.push(...validate(content))
+  return { rows: rows.map(({ row, included, errors: e }) => ({ row, included, errors: e })), polls: polls.map((x) => ({ interval_s: null, ...x })), content, errors,
+    stats: { rows: points.length, points: keep.length, polls: polls.length, registers: polls.reduce((s, x) => s + x.count, 0) } }
+}
+
 const cat = (code) => db.categories.find((c) => c.code === code)
 const brand = (id) => db.brands.find((b) => b.id === id)
 const catOut = (c) => { const n = db.models.filter((m) => m.category_code === c.code).length; return { ...c, locked: n > 0, model_count: n } }
@@ -221,6 +272,7 @@ export function modelsApi(method, p, q, body, me) {
     const v = db.variants.find((y) => y.id === +m[2] && y.model_id === +m[1]); if (!v) return err(404, 'variant not found')
     Object.assign(v, Object.fromEntries(Object.entries(body).filter(([, x]) => x != null))); return ok({ ...v })
   }
+  if (p === '/admin/models/profile-plan' && method === 'POST') return Array.isArray(body?.points) && body.points.length && body.points.length <= 1000 ? ok(mockPlan(body)) : err(422, 'points: 1–1000 行')
   if ((m = p.match(/^\/admin\/models\/(\d+)\/profiles$/)) && method === 'POST') {
     const x = db.models.find((y) => y.id === +m[1]); if (!x) return err(404, 'model not found')
     if (x.status === 'retired') return err(409, '型号已停产，不能再加点表')
