@@ -8,20 +8,21 @@ const useMock = () => import.meta.env.DEV && typeof localStorage !== 'undefined'
 
 export class ApiError extends Error {
   // items = 422 的原始 detail 数组（例如 window_too_long 的 max_s）；detail 统一是一句话；
-  // totalMeters = 409 multi_total_confirm 响应顶层的 total_meters（现有在用总表的位号）
-  constructor(status, detail, code, items, totalMeters) {
-    super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; this.items = items; this.totalMeters = totalMeters
+  // totalMeters = 409 multi_total_confirm 响应顶层的 total_meters（现有在用总表的位号）；info = detail 是对象时的原样（如 409 draft_conflict 的 {by, at}）
+  constructor(status, detail, code, items, totalMeters, info) {
+    super(typeof detail === 'string' ? detail : `HTTP ${status}`); this.status = status; this.detail = detail; this.code = code; this.items = items; this.totalMeters = totalMeters; this.info = info
   }
 }
 const detailText = (json, status) => (typeof json?.detail === 'string' ? json.detail : Array.isArray(json?.detail) ? json.detail.map((x) => (typeof x === 'string' ? x : `${(x.loc || []).slice(1).join('.')}: ${x.msg}`)).join('；') : `HTTP ${status}`)
 const detailItems = (json) => (Array.isArray(json?.detail) ? json.detail : undefined)
+const detailInfo = (json) => (json?.detail && typeof json.detail === 'object' && !Array.isArray(json.detail) ? json.detail : undefined)
 
 async function req(method, path, body, signal) {
   if (useMock()) {
     const { mockAdmin } = await import('../api/mock.js')
     await new Promise((r) => setTimeout(r, 120))
     const r = mockAdmin(method, path, body && JSON.parse(JSON.stringify(body)), me.value)
-    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters)
+    if (r.status >= 400) throw new ApiError(r.status, detailText(r.json, r.status), r.json.code, detailItems(r.json), r.json.total_meters, detailInfo(r.json))
     return r.json
   }
   const res = await fetch(BASE + path, {
@@ -30,7 +31,7 @@ async function req(method, path, body, signal) {
     body: body !== undefined ? JSON.stringify(body) : undefined, signal,
   })
   const json = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
-  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters)
+  if (!res.ok) throw new ApiError(res.status, detailText(json, res.status), json?.code, detailItems(json), json?.total_meters, detailInfo(json))
   return json
 }
 
@@ -173,6 +174,17 @@ export const api = {
   maintenanceWindows: (params = {}, opts) => req('GET', `/admin/maintenance-windows?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total}
   createWindow: (b) => req('POST', '/admin/maintenance-windows', b),
   endWindow: (id) => req('POST', `/admin/maintenance-windows/${encodeURIComponent(id)}/end`),
+  // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）
+  twin: (sid) => req('GET', `/admin/projects/${sid}/twin`),
+  twinPreview: (sid, src) => req('GET', `/admin/projects/${sid}/twin/preview?${qs(src)}`),
+  twinVersions: (sid, params = {}) => req('GET', `/admin/projects/${sid}/twin/versions?${qs(params)}`),
+  twinExport: (sid, src) => req('GET', `/admin/projects/${sid}/twin/export?${qs(src)}`),
+  twinImport: (sid, b) => req('POST', `/admin/projects/${sid}/twin/import`, b),   // {draft_rev, content, check_only?}
+  twinDiscard: (sid, draft_rev) => req('DELETE', `/admin/projects/${sid}/twin/draft?${qs({ draft_rev })}`),
+  twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}
+  twinRollback: (sid, seq, confirm) => req('POST', `/admin/projects/${sid}/twin/rollback`, { seq, confirm }),
+  twinWithdraw: (sid, confirm) => req('POST', `/admin/projects/${sid}/twin/withdraw`, { confirm }),
+  twinLive: (sid) => req('GET', `/stations/${sid}/twin/live`),   // 看板的实时读数（预览叠加用；取不到就只画结构）
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
