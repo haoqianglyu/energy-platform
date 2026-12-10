@@ -32,7 +32,7 @@ def _read(tpl, img):
 
 @contextlib.contextmanager
 def serve_sim():
-    """在随机端口起演示站模拟器（Modbus TCP），返回 (端口, cfg, 原始点表 dict)。"""
+    """在随机端口起演示站模拟器（Modbus TCP），等它开始监听后返回 (端口, cfg, 原始点表 dict)。"""
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -43,27 +43,32 @@ def serve_sim():
     orig = sim_demo.load
     sim_demo.load = lambda _p: (cfg, tpls)
     loop = asyncio.new_event_loop()
+    died: list[BaseException] = []
 
     def serve():
         try:
             loop.run_until_complete(sim_demo.main(CFG))
         except RuntimeError:   # 测试结束时停事件循环
             pass
-    threading.Thread(target=serve, daemon=True).start()
-    # 等模拟器真正开始监听再交给用例：机器忙（并行跑别的测试 / 构建）时起服务可能要好几秒，
-    # 用例自己的重试窗口（约 9 秒）不够，会偶发「connect failed」（#132 本地全量 6 次里 3 次）
-    deadline = time.monotonic() + 60
-    while True:
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=1).close()
-            break
-        except OSError:
-            if time.monotonic() > deadline:
-                loop.call_soon_threadsafe(loop.stop)
-                raise
-            time.sleep(0.1)
+        except BaseException as e:   # noqa: BLE001  起不来：交给下面的等待立刻报出原因
+            died.append(e)
+    th = threading.Thread(target=serve, daemon=True)
+    th.start()
     try:
-        yield port, cfg
+        # 等模拟器真正开始监听再交给用例（main 先同步跑完预热、写好寄存器，再开始监听，所以连得上就有数）。
+        # 机器忙（并行跑别的测试 / 构建）时起服务可能要好几秒，用例自己的重试窗口不够，会偶发 connect failed（#134）
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError as e:
+                if died or not th.is_alive():
+                    raise AssertionError(f"演示站模拟器没起来（端口 {port}）：{died[0] if died else '线程已退出'!r}") from e
+                if time.monotonic() > deadline:
+                    raise AssertionError(f"演示站模拟器 60 秒内没开始监听（端口 {port}）") from e
+                time.sleep(0.1)
+        yield port, cfg, tpls
     finally:
         sim_demo.load = orig
         loop.call_soon_threadsafe(loop.stop)
@@ -203,24 +208,7 @@ class SimDemoTcpTest(unittest.TestCase):
     """真网关驱动经 Modbus TCP 读模拟器（和虚拟网关走同一段代码）。"""
 
     def test_gateway_driver_reads_all_units(self):
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        cfg, tpls = sim_demo.load(CFG)
-        cfg["simulator"]["listen_port"] = port
-        cfg["simulator"]["warmup_s"] = 60
-        orig = sim_demo.load
-        sim_demo.load = lambda _p: (cfg, tpls)
-        loop = asyncio.new_event_loop()
-        def serve():
-            try:
-                loop.run_until_complete(sim_demo.main(CFG))
-            except RuntimeError:   # 测试结束时停事件循环
-                pass
-        th = threading.Thread(target=serve, daemon=True)
-        th.start()
-        try:
+        with serve_sim() as (port, cfg, tpls):
             drv = ModbusTcpDriver({"id": "bus-1", "driver": "modbus_tcp", "host": "127.0.0.1", "port": port, "timeout_s": 1.0})
             got = {}
             for _ in range(50):
@@ -231,7 +219,7 @@ class SimDemoTcpTest(unittest.TestCase):
                             for r in drv.read(dev, poll):
                                 got[(r.d, r.k)] = (r.v, r.q)
                     break
-                except Exception as e:   # noqa: BLE001  服务还没起来
+                except Exception as e:   # noqa: BLE001  偶发读超时：再试
                     last = e
                     time.sleep(0.2)
             self.assertIn(("pump-1", "fault_code"), got, repr(locals().get("last")))
@@ -240,9 +228,6 @@ class SimDemoTcpTest(unittest.TestCase):
             self.assertTrue(0.3 < got[("ai8-01", "p_tank")][0] < 0.9)
             self.assertIn(("meter-c1", "energy_imp_kwh"), got)
             drv.close()
-        finally:
-            sim_demo.load = orig
-            loop.call_soon_threadsafe(loop.stop)
 
 
 class PushCollectTest(unittest.TestCase):
@@ -252,7 +237,7 @@ class PushCollectTest(unittest.TestCase):
     def test_signed_push_trial_read_and_collect(self):
         GW = "gw-demo-t"
         ident = {"id": GW, "tenant": "t-demo", "site": "st-demo-t"}
-        with serve_sim() as (port, cfg), tempfile.TemporaryDirectory() as d:
+        with serve_sim() as (port, cfg, _tpls), tempfile.TemporaryDirectory() as d:
             raws = raw_templates(cfg)
             content = {"schema": 1, "gateway": dict(ident, poll_interval_s=1), "data_source": "field", "simulator": {},
                        "buses": [{"id": "com1", "driver": "modbus_tcp", "host": "127.0.0.1", "port": port, "timeout_s": 1.0}],
