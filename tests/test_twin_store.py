@@ -366,6 +366,29 @@ class ApiDbLayoutTest(unittest.TestCase):
         lay = self.layout((4, "full", ["x"]), None, self.HAND)
         self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "已发布的布局结构有误，已改用自动布局"))
 
+    def test_published_fallback_response_is_plain_auto(self):
+        """#132 Codex 第 1 轮：已发布版本各种退回（编译错误、结构有误、设备都不在本站），看板整份响应除提示外和
+        「没有任何布局」时逐字段相同，提示是固定文案；带标记的节点 id / 模板 / 类型 / 设备编码哪个字段都不出现。"""
+        mark = "zzmark9"
+        cases = {
+            "编译错误": ({"schema": twin_site.SCHEMA_V2, "assets": [{"id": f"{mark}-n", "template": f"{mark}.tpl", "name": mark}]},
+                     "已发布的布局有 1 处错误，已改用自动布局"),
+            "结构有误": ({"version": 1, "devices": [{"id": f"{mark}-n", "type": f"{mark}-type", "device": "c1"}], "links": []},
+                     "已发布的布局结构有误，已改用自动布局"),
+            "设备都不在本站": ({"version": 1, "devices": [{"id": f"{mark}-n", "type": "compressor", "device": f"{mark}-dev",
+                                                     "name": mark}], "links": []},
+                        "已发布的布局里的设备都不在本站，已改用自动布局"),
+        }
+        for auto in (None, "1"):
+            plain = self.layout(None, auto, None)
+            for name, (doc, msg) in cases.items():
+                with self.assertLogs("twin", "WARNING"):
+                    lay = self.layout((4, "full", doc), auto, self.HAND)
+                self.assertEqual(lay["layout_warning"], msg, (name, auto))
+                self.assertNotIn(mark, json.dumps(lay, ensure_ascii=False), (name, auto))
+                self.assertEqual({k: v for k, v in lay.items() if k != "layout_warning"},
+                                 {k: v for k, v in plain.items() if k != "layout_warning"}, (name, auto))
+
     def test_published_foreign_refs_item_by_item(self):
         full = {"version": 1, "devices": [{"id": "a", "type": "compressor", "device": "c1"},
                                           {"id": "z", "type": "compressor", "device": "other-c9", "name": "别站设备"}], "links": []}
