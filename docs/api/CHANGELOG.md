@@ -8,6 +8,17 @@
 - `GET /api/admin/devices`（设备台账）列表项新增 `asset`：这台设备绑着的台账 `{id, asset_code}`（硬件详情页的入口）；没有台账的设备为 `null`。按行判（同许可接口的 `_privileged`）：平台管理员都给；代理商管理员只在这台设备的站归自己管辖、且台账也在自己名下时给（否则硬件详情对它是 404，不给死链）；客户侧角色（含混合角色账号里按客户口径的那些站）为 `null`。只加字段，无迁移，OpenAPI 快照不变（这个接口没有响应模型）。
 - 前端：设备库菜单和列表页删掉，入库 / 导入 / 分配 / 收回接口和 `registry` 能力不变；原设备详情改名「硬件详情」，路径 `/hardware/{id}`（旧链接 `/registry/{id}` 转过去）。
 
+## 2026-12-10 · 日报文案：时长 / 单位写成人话、告警写中文名、节省太小写「可忽略」、跨日告警进当天经过、一次性事件只算发生当天
+
+`GET /api/sites/{site}/ai/daily`（没有响应模型，`openapi.json` 不变；只加字段，不删不改）。口径见产品决策 A1 / B1（2026-12-09）。
+
+- `findings[].saving`：量太小（有电价按年省电费上限 < 10 元，没有电价按年节电上限 < 10 kWh，用取整前的原值判）时多 `negligible: true`、`negligible_text: "可忽略（年省不足 10 元）"`，数值字段照留；网页 / markdown 只写这句、排在同级节省机会最后。取数工具 `estimate_saving` 的 `measures[]`、`estimate_leak` 的 `leak_cost_estimate` 多一个 `negligible`（布尔）。
+- `findings[].evidence[]` 多 `text`（给人看的「数值 单位」，时长写成「约 1 天」）；`alarm_review[]` 多 `duration_text`（一次性事件写「一次性事件」）。网页优先显示这两个字段。
+- `alarm_review[].rule` / `title` 一律中文名（补了「网关来源 IP 变化」「网关硬件序列号重复」；没登记的规则退到告警标题）。
+- 一次性事件（`gateway_new_ip`）：只在发生当天的日报里计数、进回顾、喂给 AI（往日发生、库里还没结束的不算）；不算「进行中」，累计时长 0。持续型告警仍按与时段重叠。
+- 喂给 AI 的 `get_alarms` 结果（日报内部，不是对外接口）：一次性事件按 [当天 00:00, 次日 00:00) 过滤；`total` 用数据库聚合的条数，聚合不可用时只给过滤后可核实的条数，明细被分页截断时带 `truncated: true` 和说明。模型补查别的时段（如近 7 天）只去掉不属于报告日的一次性事件，时长、条数按原时段。
+- `timeline[]`：前几天开始、跨进当天的状态类告警多一行 `kind = "alarm"`、`time = "00:00"`，按真实恢复时刻和报告日 24:00 比：「自 12-03 05:48 起仍在持续」/「…，01:30 恢复」/「…，至 24:00 未恢复」；`start_at` 是真实开始时刻，另有 `day_start_at`（报告日 00:00，前端按它写恢复时刻）。当天的一次性事件写「（一次性事件）」，`active = false`、`end_at = start_at`。
+- 只影响文字：markdown、`kpis[].sub` 的时长写成人话；样本数单位「个」不再跟测点写成 MPa。
 ## 2026-12-09 · P1-08：项目阶段前端（接口无变化）
 
 - `openapi.json` 不变，只是前端开始用 P1-07 的字段和接口。前端调用方（已同步）：项目列表加「阶段」列和 `stage` 筛选 / facets，原「状态」列改名「运行状态」，跟进阶段显示 `lead_days`、按 `lead_overdue` 标超期；项目详情头部阶段条调 `POST /api/admin/projects/{id}/sign`、`/deliver`（按钮只给平台管理员，`deliver` 响应的 `warning` 原话提示、不拦）；审核「通过」按 `GET /api/admin/me` 的 `features.project_stage_flow` 决定带不带许可日期（缺这个字段按关）；登记网关的项目下拉改为 `GET /api/admin/projects?view=brief&stage=signed,delivered`；运营概览另取 `GET /api/admin/projects?stage=lead&facets=license_state` 标跟进超期和未开通数（概览接口本身没有阶段字段）。
