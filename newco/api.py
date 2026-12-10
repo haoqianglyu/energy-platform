@@ -46,6 +46,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin, twin_auto, twin_site
 from . import alarm_lifecycle, diag, license
+from . import energy as energy_mod
 from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
 from .apidoc import T, operation_id
@@ -664,42 +665,13 @@ def _machine_stats(c, m: dict, today_start: datetime) -> dict:
             "run_h_today": float(run_s) / 3600.0, "last_run": last_run}
 
 
-def _energy(c, meters: list[tuple[int, float]], start, end) -> dict:
-    """电能计数器差分求和（审查 E13）。meters = [(电能测点 id, 额定 kW)]。
-
-    - 基准：窗口起点前最后一个有效读数（10 min 内，避免把窗口外的长时段增量算进来），没有就用窗口内第一个
-    - 相邻差 d 只要 0 ≤ d ≤ max(0.05, 额定 kW × Δt(h) × 1.5) 就累加（以前固定 < 1 kWh，75 kW 机 60 s 一读的
-      正常增量 1.25 kWh 会被整段丢掉）；回退 / 超出物理上限的跳变视为分段，不计
-    - 逐表检查：某块表窗口内没有任何读数 → 列入 missing，调用方不得把其余表的和当成全站
-    返回 {kwh, first_t, missing: [测点 id]}。"""
-    if not meters:
-        return {"kwh": None, "first_t": None, "missing": []}
-    ids = [m[0] for m in meters]
-    rated = [float(m[1] or 0) for m in meters]
-    # 查 1 min 连续聚合（每分钟 GOOD 读数的最大值 = 该分钟末的计数器读数），不扫原始数据：telemetry 按时间顺序写入，
-    # 单个测点一天的 1 s 行散在整个 chunk（约 1.5 GB）里，冷态今日 + 昨日 3 块表要读几 GB（11-15 总览 1 号站冷态 125 s）。
-    # 相邻分钟差的上限按分钟间隔 dt 算（同原来的物理上限）；分钟内的回退 / 跳变看不到，按分钟粒度处理，差值误差 < 1 分钟电量。
-    rows = c.execute(
-        "WITH r AS (SELECT * FROM unnest(%(ids)s::int[], %(rated)s::float8[]) AS r(pid, kw)), "
-        "s AS ("
-        "  SELECT r.pid, r.kw, b.bucket AS time, b.max AS value, false AS inside FROM r CROSS JOIN LATERAL ("
-        "    SELECT bucket, max FROM telemetry_1m WHERE point_id = r.pid AND max IS NOT NULL "
-        "    AND bucket < date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') "
-        "    AND bucket >= date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') - interval '10 minutes' "
-        "    ORDER BY bucket DESC LIMIT 1) b "
-        "  UNION ALL SELECT r.pid, r.kw, t.bucket, t.max, true FROM r JOIN telemetry_1m t ON t.point_id = r.pid "
-        "    AND t.max IS NOT NULL AND t.bucket >= date_bin(interval '1 minute', %(t0)s::timestamptz, 'epoch') "
-        "    AND t.bucket <= %(t1)s), "
-        "d AS (SELECT pid, kw, time, value - lag(value) OVER w AS d, "
-        "        extract(epoch FROM time - lag(time) OVER w) AS dt FROM s WINDOW w AS (PARTITION BY pid ORDER BY time)) "
-        "SELECT r.pid, (SELECT sum(d) FROM d WHERE d.pid = r.pid AND d >= 0 "
-        "    AND d <= greatest(0.05, d.kw * d.dt / 3600.0 * 1.5)), "
-        "  (SELECT min(time) FROM s WHERE s.pid = r.pid), (SELECT count(*) FROM s WHERE s.pid = r.pid AND s.inside) "
-        "FROM r", {"ids": ids, "rated": rated, "t0": start, "t1": end}).fetchall()
-    missing = [r[0] for r in rows if not r[3] or r[1] is None]   # 窗口内没读数，或没有一个有效差分（Codex 3）
-    vals = [float(r[1]) for r in rows if r[1] is not None]
-    firsts = [r[2] for r in rows if r[2] is not None]
-    return {"kwh": sum(vals) if vals else None, "first_t": max(firsts) if firsts else None, "missing": missing}
+def _today_energy(station_id: int, tz) -> dict:
+    """总览「今日电量」（P1-15，newco/energy.py:today）：有总表用总表（多块相加），没有总表用全部分表之和；
+    不再只算计量空压机的那几块表。按站缓存 10 s（总览和冷站场景共用）。不受 ENERGY_CONFIG 开关影响。"""
+    def run():
+        with pool.connection() as c:
+            return energy_mod.today(c, station_id, tz)
+    return _cached(f"energy-today:{station_id}", 10, run)
 
 
 def _slow_part(station_id: int) -> dict:
@@ -709,21 +681,7 @@ def _slow_part(station_id: int) -> dict:
         tz = ZoneInfo(meta["tz"])
         now = datetime.now(tz)
         today = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        yday = today - timedelta(days=1)
         stats = {m["code"]: _machine_stats(c, m, today) for m in meta["machines"]}
-        meters = [(m["e_pid"], float(m["rated"].get("rated_kw", 37))) for m in meta["machines"] if m["e_pid"]]
-        et = _energy(c, meters, today, now)
-        ey = _energy(c, meters, yday, now - timedelta(days=1))
-        # 缺表：不把其余表的和当全站（审查 E13）；给小计
-        e_today = et["kwh"] if not et["missing"] else None
-        e_partial = None if not et["missing"] or et["kwh"] is None else {
-            "subtotal": round(et["kwh"], 2), "covered": len(meters) - len(et["missing"]), "of": len(meters)}
-        e_yday = ey["kwh"] if not ey["missing"] else None
-        first_t = ey["first_t"]
-        # 昨日数据要从昨日 0 点附近开始才可比，否则给 null
-        vs = None
-        if e_today and e_yday and first_t is not None and first_t <= yday + timedelta(minutes=5):
-            vs = (e_today - e_yday) / e_yday * 100
         outlet_pid = meta["site_points"].get("p_outlet")
         outlet = None
         if outlet_pid:
@@ -738,7 +696,10 @@ def _slow_part(station_id: int) -> dict:
     lrs = [s["load_s"] / (s["load_s"] + s["unload_s"]) * 100 for s in stats.values()
            if s and s["load_s"] + s["unload_s"] > 0]
     trend = _hourly_trend(station_id, meta, tz)
-    return {"meta": meta, "stats": stats, "today": today, "e_today": e_today, "e_partial": e_partial, "vs": vs, "trend": trend,
+    # 今日电量（缺表时不把其余表的和当全站，给小计；较昨日同时段只在昨天那段数据完整时给）
+    et = _today_energy(station_id, tz)
+    return {"meta": meta, "stats": stats, "today": today, "e_today": et["kwh"], "e_partial": et["partial"], "vs": et["vs_pct"],
+            "e_source": et["source"], "e_estimated": et["estimated"], "e_no_point": et["no_point_meters"], "trend": trend,
             "sp": {"value": round(60 * kwh / vol, 2) if vol > 0 else None, "estimate": True, "window_min": 60,
                    "outlet_mpa": None if outlet is None else round(outlet, 3), "coverage_pct": round(cover)},
             "load_rate": round(sum(lrs) / len(lrs), 1) if lrs else None}
@@ -855,6 +816,10 @@ def overview(st: StationDep):
             "energy_today_kwh": None if slow["e_today"] is None else round(slow["e_today"], 3 if slow["e_today"] < 10 else 1),
             "energy_today_since": slow["today"].isoformat(),
             "energy_today_partial": slow.get("e_partial"),   # 缺表时：{subtotal, covered, of}，energy_today_kwh = null
+            # 今日电量的口径（P1-15）：total_meters = 总表之和（多块相加）；all_meters = 没有总表，全部分表之和；null = 没有电表
+            "energy_today_source": slow.get("e_source"),
+            "energy_today_estimated": slow.get("e_estimated", False),   # 有只带功率的表，按功率积分估算
+            "energy_today_no_point_meters": slow.get("e_no_point", 0),    # 电能、功率测点都没有的电表块数（不参与今日电量）
             "energy_vs_yesterday_pct": None if slow["vs"] is None else round(slow["vs"], 1),
             "sp": sp,   # 诊断任务算好的近 1 h 比功率（估算）；诊断结果还没出来时用实时算的
             "load_rate_pct": h1["load_rate_pct"] if h1 else slow["load_rate"],
@@ -1836,22 +1801,17 @@ def _latest_good(c, station_id: int, refs: list[str]) -> dict[str, float | None]
 
 
 def _scene_env(st: dict) -> dict:
-    """派生量（实时）：角色名 / 派生 id → 值；另加 energy_today（总进线表今日电量）。按站缓存 2 s。"""
+    """派生量（实时）：角色名 / 派生 id → 值；另加 energy_today（今日电量，同总览口径）。按站缓存 2 s。"""
     sc = _scene(st)
 
     def run():
         tz = ZoneInfo(st["tz"])
         with pool.connection() as c:
             latest = _latest_good(c, st["id"], sorted(set(sc["refs"].values())))
-            # 今日电量按「总表」（energy_meter.is_total）选表，不是场景配置引用的测点：只取在用的表（多块时取 id 最小的，结果确定）。
-            # 总表被移出后取不到表 → energy_today 为空（页面显示为空），不能一直读已移出那块表的旧数
-            main = c.execute("SELECT p.id, coalesce((d.rated->>'rated_kw')::float, 600) FROM point p JOIN device d ON d.id = p.device_id "
-                             f"WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND {IS_TOTAL.format(d='d')} "
-                             f"AND {IN_USE.format(d='d')} ORDER BY d.id", (st["id"],)).fetchone()
-            today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
-            e = _energy(c, [(main[0], main[1])], today, datetime.now(tz)) if main else {"kwh": None, "missing": [1]}
+        # 今日电量同总览（P1-15）：有在用的总表用总表（多块相加），没有用全部在用分表之和；不是场景配置引用的测点。
+        # 有表一整天没数 → 为空（不把其余表的和当全站）
         env = scene_mod.compute_all(sc, scene_mod.ref_values(sc, latest))
-        env["energy_today"] = e["kwh"] if not e["missing"] else None
+        env["energy_today"] = _today_energy(st["id"], tz)["kwh"]
         return {"env": env, "latest": latest}
     return _cached(f"scene-env:{st['id']}", 2.0, run)
 
@@ -1971,6 +1931,7 @@ from . import api_admin_configpush  # noqa: E402
 from . import api_admin_alarms  # noqa: E402
 from . import api_admin_energy  # noqa: E402
 from . import api_admin_energy_write  # noqa: E402
+from . import api_energy  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1984,3 +1945,4 @@ app.include_router(api_admin_configpush.router)
 app.include_router(api_admin_alarms.router)
 app.include_router(api_admin_energy.router)
 app.include_router(api_admin_energy_write.router)
+app.include_router(api_energy.router)
