@@ -6,13 +6,17 @@
 // - 不独有的不要：产品源码 src/ 里有的；第三方依赖（package-lock 里非开发依赖的包）里有的——依赖很大（约 150 MB），
 //   只对在产物里命中的那几个标记再去依赖里查一遍，是依赖带进来的就不算（平时一个都不命中，不花时间）
 // - 每个夹具在全部候选里等距取最多 CAP 个（不是只取前面几个：只打进夹具后半段也要抓得到）
-// - 有夹具一个标记都取不到：直接失败（不能静默放过），提示在这里补取标记的办法
+// - 有夹具一个标记都取不到：构建只打警告（不因新加的测试数据挡住部署）；仓库测试 tests/check-dist.test.mjs 里硬失败（CI 红）
+// - 夹具目录：web/tests/fixtures 必需（没有就报错）；仓库根 tests/fixtures 可选（只拷出 web/ 构建时没有它，打一行提示跳过；
+//   deploy/caddy/Dockerfile 照样把它拷进构建阶段，容器里构建两处都查）
 // 用法：npm run build 最后一步自动跑（node scripts/check-dist.mjs [dist]）；--list 打印每个夹具的标记数
-import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync, existsSync, realpathSync } from 'node:fs'
 import { join, dirname, relative } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 
 export const CAP = 120
+/** 夹具目录（相对 web/）：required 的没有就报错，其余没有只提示。容器里构建（deploy/caddy/Dockerfile）把它们都拷进构建阶段，tests/check-dist.test.mjs 对照着查 */
+export const FIXTURE_DIRS = [{ dir: 'tests/fixtures', required: true }, { dir: '../tests/fixtures', required: false }]
 const walk = (d) => (existsSync(d) ? readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)])) : [])
 const NUM = /-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/gi
 /** 文本里的数字字面量一律换成 String(Number(x))，去掉空白：「.7071」「0.70710」「 0.7071」都成「0.7071」 */
@@ -27,6 +31,7 @@ export function candidatesOf(file) {
   const visit = (v) => {
     if (typeof v === 'string') { if (okStr(v.trim())) out.push({ s: v.trim() }) }
     else if (Array.isArray(v)) {
+      if (v.length && v.every((x) => Array.isArray(x) && x.every((y) => typeof y === 'number'))) v = v.flat()   // 嵌套坐标 [[x, y], …] 摊平再看
       if (v.length >= 4 && v.every((x) => typeof x === 'number') && v.filter((x) => String(Math.abs(x)).replace(/[.\-e+]/g, '').replace(/^0+/, '').length >= 4).length >= 2) out.push({ s: canonNums(JSON.stringify(v)), num: true })
       else v.forEach(visit)
     } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (okStr(k)) out.push({ s: k }); visit(x) }
@@ -51,9 +56,12 @@ function foundIn(dirs, marks) {
   return hit
 }
 
-/** 取标记。返回 { markers: [{ s, num, f }], counts: Map(夹具 → 标记数), errors: [文字] } */
-export function markersOf({ fixtureDirs, srcDirs, root }) {
+/** 取标记。fixtureDirs 必需（没有报错），optionalFixtureDirs 可选（没有记进 notes）。
+ *  返回 { markers: [{ s, num, f }], counts: Map(夹具 → 标记数), errors: [文字], notes: [文字] } */
+export function markersOf({ fixtureDirs, optionalFixtureDirs = [], srcDirs, root }) {
   const errors = fixtureDirs.filter((d) => !existsSync(d)).map((d) => `夹具目录不存在：${relative(root, d)}`)
+  const notes = optionalFixtureDirs.filter((d) => !existsSync(d)).map((d) => `可选夹具目录不在（只拷出 web/ 构建时正常），跳过：${relative(root, d)}`)
+  fixtureDirs = [...fixtureDirs, ...optionalFixtureDirs]
   const src = srcDirs.flatMap(walk).filter((f) => /\.(js|mjs|vue|json|css|html)$/.test(f)).map((f) => readFileSync(f, 'utf8')).join('\n')
   const srcCanon = canonNums(src)
   const per = []
@@ -71,12 +79,12 @@ export function markersOf({ fixtureDirs, srcDirs, root }) {
     counts.set(f, pick.length)
     for (const m of pick) markers.push({ ...m, f })
   }
-  return { markers, counts, errors }
+  return { markers, counts, errors, notes }
 }
 
 /** 检查产物。返回 { bad: [文字], empty: [取不到标记的夹具], markers } */
 export function checkDist({ dist, ...opts }) {
-  const { markers, counts, errors } = markersOf(opts)
+  const { markers, counts, errors, notes } = markersOf(opts)
   const empty = [...counts].filter(([, n]) => !n).map(([f]) => f)
   // 产物目录写错 / 是空的 / 一个夹具都没有：检查等于没开，要报出来
   if (!walk(dist).some((f) => /\.(js|html)$/.test(f))) errors.push(`产物目录不存在或没有 js / html：${relative(opts.root, dist) || dist}`)
@@ -95,25 +103,29 @@ export function checkDist({ dist, ...opts }) {
     done.add(file)
     bad.push(`${relative(opts.root, file)}：含 ${m.f} 的「${m.s.slice(0, 60)}」`)
   }
-  return { bad, empty, errors, markers, counts, lib }
+  return { bad, empty, errors, notes, markers, counts, lib }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+// 直接运行时才跑（被测试 import 时不跑）；路径按真实路径比（macOS 的 /var → /private/var 这类符号链接下也认得出）
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const WEB = join(dirname(fileURLToPath(import.meta.url)), '..')
   // 第三方：package-lock 里不是 dev 的包（生产依赖的整个闭包：echarts 带的 zrender、vue 带的 @vue/* 都算；playwright、happy-dom 这类开发依赖不算）
-  const lock = JSON.parse(readFileSync(join(WEB, 'package-lock.json'), 'utf8'))
+  let lock
+  try { lock = JSON.parse(readFileSync(join(WEB, 'package-lock.json'), 'utf8')) } catch (e) { console.error(`check-dist 没法检查：读不了 package-lock.json（${e.message}），分不出哪些是第三方依赖`); process.exit(2) }
   const prodPkgs = Object.entries(lock.packages || {}).filter(([k, v]) => k.startsWith('node_modules/') && !v.dev && !v.devOptional).map(([k]) => join(WEB, k))
   const opts = {
     root: WEB,
     dist: process.argv.find((a, i) => i > 1 && !a.startsWith('--')) || join(WEB, 'dist'),
-    fixtureDirs: [join(WEB, 'tests/fixtures'), join(WEB, '../tests/fixtures')],
+    fixtureDirs: FIXTURE_DIRS.filter((d) => d.required).map((d) => join(WEB, d.dir)),
+    optionalFixtureDirs: FIXTURE_DIRS.filter((d) => !d.required).map((d) => join(WEB, d.dir)),
     srcDirs: [join(WEB, 'src')],
     libDirs: prodPkgs,
   }
   const r = checkDist(opts)
   if (process.argv.includes('--list')) for (const [f, n] of r.counts) console.log(`${n}\t${f}`)
   if (r.errors.length) { console.error('check-dist 没法检查：\n' + r.errors.join('\n')); process.exit(2) }
-  if (r.empty.length) { console.error('这些夹具取不到独有标记（检查会漏掉它们）：\n' + r.empty.join('\n') + '\n请在 check-dist.mjs 的 candidatesOf 里补一种取法'); process.exit(2) }
+  for (const n of r.notes) console.warn('check-dist 提示：' + n)
+  if (r.empty.length) console.warn('check-dist 警告：这些夹具取不到独有标记，这次检查不到它们（npm test 会失败；请在 check-dist.mjs 的 candidatesOf 里补一种取法）：\n' + r.empty.join('\n'))
   if (r.bad.length) { console.error('生产产物里有测试夹具内容：\n' + r.bad.join('\n')); process.exit(1) }
   console.log(`check-dist：${relative(WEB, opts.dist) || opts.dist} 里没有测试夹具（${r.markers.length} 个标记，${r.counts.size} 个夹具）`)
 }
