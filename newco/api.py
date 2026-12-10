@@ -1102,6 +1102,7 @@ def _realtime(st: dict) -> dict:
             "  AND t.time > now() - interval '24 hours' ORDER BY time DESC LIMIT 1) g ON true "
             "WHERE d.station_id = %s AND d.status <> 'retired' ORDER BY p.device_id, p.id", (st["id"],)).fetchall()
         gws = _gateway_ages(c, st["id"])
+        gw_names = dict(c.execute("SELECT id, name FROM gateway WHERE station_id = %s", (st["id"],)).fetchall())
         main_removed = _main_meter_removed(c, st["id"])
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
     gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
@@ -1179,7 +1180,8 @@ def _realtime(st: dict) -> dict:
         "ts": datetime.now(tz).isoformat(timespec="seconds"), "tz": st["tz"],
         "station": {"id": st["id"], "code": st["code"], "name": st["name"], "status": "pending" if pending_station else "active",
                     "simulated": station_simulated(st["code"])},
-        "gateways": [{"id": g, "online": gw_online[g], "age_s": None if a is None else round(a, 1)} for g, a in gws.items()],
+        "gateways": [{"id": g, "name": gw_names.get(g) or "", "online": gw_online[g], "age_s": None if a is None else round(a, 1)}
+                     for g, a in gws.items()],
         "summary": {"devices": len(out_devs), "devices_online": sum(1 for d in out_devs if d["status"] in ("ok", "warn")),
                     "points": len(allp), "ok": sum(1 for p in allp if p["q"] == "ok"),
                     "stale": sum(1 for p in allp if p["q"] == "stale"), "offline": sum(1 for p in allp if p["q"] == "offline"),

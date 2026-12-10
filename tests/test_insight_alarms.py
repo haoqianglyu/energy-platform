@@ -460,6 +460,99 @@ class AlarmObjectTest(unittest.TestCase):
                 self.assertTrue(got["items_note"].endswith("引用它们时不要推断对象和先后"), size)
 
 
+class GatewayNameDurationTest(unittest.TestCase):
+    """12-09 线上第一次巡检（实验台，模型调用 0 次的回放）发现的两处：对象只写网关编号；summary 写成「已持续 551820 s 秒」。
+    另外「网关来源 IP 变化」是一次性事件（库里要等下次再换 IP 才结束），进提示词不给持续时长，不写「仍在持续」。"""
+    OV_NAMED = {**OV, "gateways": [{"id": "gw-a-01", "name": "A 区网关", "online": True, "age_s": 0.4},
+                                   {"id": "gw-b-01", "name": "", "online": True, "age_s": 0.6}]}
+
+    def marked(self, *items):
+        c = Call("get_alarms", {}, "告警记录", ok=True, result={"items": list(items)})
+        annotate_alarms(c, alarm_objects(self.OV_NAMED))
+        return c
+
+    def test_gateway_object_has_name(self):
+        """钉：网关告警的对象写「网关 名称（编号）」，没有名称的照旧写编号；所属网关 / 对象键仍是编号（合并、时间线不变）。"""
+        c = self.marked(alarm("网关离线", "gw-a-01", "17:51:00", "18:06:00", 900, rule_id="gateway_offline"),
+                        alarm("网关离线", "gw-b-01", "17:51:00", "18:06:00", 900, rule_id="gateway_offline"))
+        got = [(a["object"], a["object_key"], a["gateway"]) for a in c.result["items"]]
+        self.assertEqual(got, [("网关 A 区网关（gw-a-01）", "网关/gw-a-01", "gw-a-01"), ("网关 gw-b-01", "网关/gw-b-01", "gw-b-01")])
+        self.assertEqual(insight._gateway_state(self.OV_NAMED)["label"], "A 区网关（gw-a-01）、gw-b-01")
+
+    def test_human_duration(self):
+        cases = {0: "0 秒", 45: "45 秒", 600: "10 分钟", 3600: "1 小时", 12000: "3 小时 20 分钟", 86400: "约 1 天",
+                 551820: "约 6 天 9 小时", 1209599: "约 13 天 23 小时"}
+        self.assertEqual({k: insight.human_duration(k) for k in cases}, cases)
+
+    def test_duration_placeholder_readable(self):
+        """回归样例（12-09 15:05 那次的写法）：summary 里 {F…} 引用告警持续秒数，后面模型又写了「秒」→
+        代码换成「约 6 天 9 小时」，吞掉多写的「秒」，且这几个数算核对过（不进 unverified_numbers）。"""
+        c = self.marked(alarm("网关离线", "gw-a-01", "05:48:00", None, 551820, rule_id="gateway_offline"))
+        facts = facts_for(c, 1)
+        fid = next(f.id for f in facts if f.path.endswith(".duration_s"))
+        for tail in (" 秒。", "秒。", " s。", "。"):
+            raw = {"summary": f"网关离线，已持续 {{{fid}}}{tail}", "findings": []}
+            summary, _, checks = insight.materialize(raw, facts, [], [c])
+            self.assertEqual(summary, "网关离线，已持续 约 6 天 9 小时。", tail)
+            self.assertEqual(checks["unverified_numbers"], {}, tail)
+        summary, _, checks = insight.materialize({"summary": "已持续 551820 s 秒", "findings": []}, facts, [], [c])
+        self.assertEqual(checks["unverified_numbers"], {})      # 原样照抄秒数仍算核对过（只是不好看；提示词要求用占位符）
+
+    def test_duration_fragment_only_exempt_where_filled(self):
+        """只有占位符换出来的那段人话时长免核；模型自己写的「9 小时」「20 分钟」仍算未核实（不把拆出来的数当已知值）。
+        吞单位只吞「秒钟 / 秒 / s」本身，不吞「秒表」、不吞「s2」。"""
+        c = self.marked(alarm("网关离线", "gw-a-01", "05:48:00", None, 551820, rule_id="gateway_offline"))
+        facts = facts_for(c, 1)
+        fid = next(f.id for f in facts if f.path.endswith(".duration_s"))
+        _, _, checks = insight.materialize({"summary": f"已持续 {{{fid}}}，其中 9 小时、20 分钟无数据。", "findings": []}, facts, [], [c])
+        self.assertEqual(checks["unverified_numbers"].get("summary"), ["9 小时", "20 分钟"])
+        bad = []
+        by = {f.id: f for f in facts}
+        self.assertEqual(insight.fill_placeholders(f"{{{fid}}} 秒钟", by, {}, bad), "约 6 天 9 小时")
+        self.assertEqual(insight.fill_placeholders(f"{{{fid}}} 秒表", by, {}, bad), "约 6 天 9 小时 秒表")
+        self.assertEqual(insight.fill_placeholders(f"{{{fid}}} s2", by, {}, bad), "约 6 天 9 小时 s2")
+
+    def test_gateway_name_digits_not_values(self):
+        """网关名称里的数字不算已知值（「37 kW 网关」不能让模型写的「37 kW」过核），在文字里引用名称也不报未核实。"""
+        ov = Call("get_site_overview", {}, "站点总览", ok=True,
+                  result={**self.OV_NAMED, "gateways": [{"id": "gw-a-01", "name": "37 kW 网关", "online": True, "age_s": 0.4},
+                                                        {"id": "gw-b-01", "name": "2 号网关", "online": True, "age_s": 0.6}]})
+        _, _, checks = insight.materialize({"summary": "2 号网关在线，37 kW 网关在线；有 37 kW 异常。", "findings": []}, [], [], [ov])
+        self.assertEqual(checks["unverified_numbers"].get("summary"), ["37 kW"])
+
+    def test_new_ip_event_rule_summary_has_no_duration(self):
+        """真实 get_alarms 结果还有按规则的汇总 by_rule：一次性事件的累计时长也不给模型、不进事实表（只留条数）；
+        counts 里「进行中」含一次性事件时附一句说明。别的规则的汇总照旧。巡检和日报都经 slim，同一处处理。"""
+        c = self.marked(alarm("网关来源 IP 变化", "gw-a-01", "05:48:00", None, 551820, rule_id="gateway_new_ip"),
+                        alarm("网关离线", "gw-b-01", "17:51:00", None, 900, rule_id="gateway_offline"))
+        c.result = {**c.result, "counts": {"active": 2}, "by_rule": {"网关来源 IP 变化": {"count": 1, "total_duration_s": 551820},
+                                                                      "网关离线": {"count": 1, "total_duration_s": 900}}}
+        sl = slim("get_alarms", c.result)
+        self.assertEqual(sl["by_rule"], {"网关来源 IP 变化": {"count": 1}, "网关离线": {"count": 1, "total_duration_s": 900}})
+        self.assertIn("1 条一次性事件（网关来源 IP 变化）", sl["counts_note"])
+        self.assertFalse([f.path for f in facts_for(c, 1) if "网关来源 IP 变化" in f.path and f.path.endswith("duration_s")])
+        c.result = {**c.result, "items": [c.result["items"][1]]}
+        self.assertNotIn("counts_note", slim("get_alarms", c.result))
+
+    def test_new_ip_is_event_without_duration(self):
+        """钉：网关来源 IP 变化进提示词时 end 写「一次性事件」、没有 duration_s / active，事实表里也没有它的持续时长；
+        别的告警照旧。系统提示词第 8 条说明怎么写这类事件、时长要用占位符。"""
+        c = self.marked(alarm("网关来源 IP 变化", "gw-a-01", "05:48:00", None, 551820, rule_id="gateway_new_ip", desc="新 IP"),
+                        alarm("网关离线", "gw-b-01", "17:51:00", None, 900, rule_id="gateway_offline"))
+        ev, other = slim("get_alarms", c.result)["items"]
+        self.assertEqual((ev["end"], ev["object"], ev["desc"]), (insight.EVENT, "网关 A 区网关（gw-a-01）", "新 IP"))
+        self.assertNotIn("duration_s", ev)
+        self.assertNotIn("active", ev)
+        self.assertEqual((other["end"], other["duration_s"]), (ONGOING, 900))
+        self.assertEqual([f.path for f in facts_for(c, 1) if f.path.startswith("items[")],
+                         ["items[网关离线|gw-b-01|2026-11-13T17:51:00].duration_s"])
+        rule = SYSTEM.split("\n8. ", 1)[1].split("\n9. ", 1)[0]
+        for words in ("end 写「一次性事件」的（例如网关来源 IP 变化）是某一刻发生的事", "不说「仍在持续」",
+                      "写持续时长时用占位符 {F…}", "后面不要再写「秒」等单位"):
+            self.assertIn(words, rule, words)
+        self.assertEqual(insight.EVENT_RULES, frozenset({"gateway_new_ip"}))
+
+
 class ToolFieldsTest(unittest.TestCase):
     """取数工具把告警的对象、设备的所属网关带出来（接口本来就返回，工具原来丢掉了）。"""
 
