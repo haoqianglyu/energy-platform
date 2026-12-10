@@ -171,7 +171,7 @@ class ReconcileTest(unittest.TestCase):
 
     def test_dangling_refs_removed_item_by_item(self):
         """PR-9a（#132 Opus 老问题 1）：文件本身指向图上没有的 id（不是别站设备，摘别站节点管不到）——part_of / select / status_of、
-        2D 坐标 / 标签 / 液位条 / 走线、3D 走线 / 线缆 / 分镜——逐项去掉，记 ref_dangling（只写位置和条数）；编译不再有 unknown_ref。"""
+        2D 坐标 / 标签 / 母管 / 走线、3D 走线 / 线缆 / 分镜——逐项去掉，记 ref_dangling（只写位置和条数）；编译不再有 unknown_ref。"""
         raw = copy.deepcopy(V2)
         raw["assets"][2].update(part_of="zz-foreign-b9", select="zz-foreign-b8")
         raw["assets"][3]["status_of"] = "zz-foreign-b6"
@@ -196,6 +196,20 @@ class ReconcileTest(unittest.TestCase):
         # 2D 坐标全是悬空的：去掉空的 nodes，回到自动排布（同摘别站节点）
         raw["views"]["2d"]["nodes"] = {"zz-foreign-b7": [2, 2]}
         self.assertNotIn("nodes", twin.reconcile(raw, OWN, PST)[0]["views"]["2d"])
+
+    def test_dangling_positions_are_file_positions(self):
+        """自审建议 1：前面有节点被摘（device_gone）时，悬空引用的位置仍是文件里的下标（不是摘完后的）。"""
+        raw = copy.deepcopy(V2)
+        raw["assets"][3]["select"] = "zz-nope"                 # 文件里第 4 个；前面的 c2 会被摘
+        doc, issues = twin.reconcile(raw, OWN[:1], PST)
+        self.assertIn(("device_gone", "assets[1]"), self.codes(issues))
+        self.assertIn(("ref_dangling", "assets[3].select"), self.codes(issues))
+        v1 = copy.deepcopy(V1)
+        v1["links"] = v1["links"][:3]
+        v1["signals"] = [["c1", "c2"], ["c1", "v1"], ["c1", "zz-q"], ["c1", "v1"], ["zz-q", "v1"]]
+        doc, issues = twin.reconcile(v1, OWN[:1], PST)            # c2 被摘：第 0 条静默删（device_gone 已记）
+        self.assertEqual([p for c, p in self.codes(issues) if c == "ref_dangling"], ["signals[2]", "signals[4]"])
+        self.assertEqual(doc["signals"], [["c1", "v1"], ["c1", "v1"]])
 
     def test_v1_dangling_signals_removed(self):
         raw = copy.deepcopy(V1)

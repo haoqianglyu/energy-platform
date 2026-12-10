@@ -9,7 +9,7 @@
 
 - 幂等：当前发布的就是这份内容（同格式、JSON 相同）时什么都不做（不新建版本、不记审计），退出码 0。
 - 站上已有别人的未发布草稿时不导（导入会替换草稿），要覆盖加 --replace-draft。
-- 退出码：0 已发布 / 无变化 / 校验通过（--dry-run）；1 校验不通过（列出问题）；2 用法、文件、账号、权限问题。
+- 退出码：0 已发布 / 无变化 / 校验通过（--dry-run）；1 校验不通过（列出问题）；2 用法、文件、账号、权限、草稿、连库等其他问题。
 - 发布后清的是本进程的布局缓存；正在运行的 api 进程按 30 秒缓存，最迟 30 秒后看板显示新版本。
 连库参数同 api（DB_HOST / DB_PORT / DB_NAME / DB_USER / DB_PASSWORD；在 api 容器里直接用容器的环境变量）。
 """
@@ -20,6 +20,8 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+
+import psycopg
 
 
 def _request(user: dict, sid: int):
@@ -67,12 +69,14 @@ def run(path: str, station: str, login: str, *, note: str = "", dry_run: bool = 
             pub, pub_mode = T._published_content(c, st, row["published_id"])
             seq = T._version(c, st, vid=row["published_id"])[1] if row["published_id"] else None
         print(f"项目 {st['code']}（{st['name']}，id {st['id']}）；文件格式 {mode}；当前发布：{f'第 {seq} 版' if seq else '没有'}", file=out)
-        if pub is not None and pub_mode == mode and pub == content:
+        same = json.dumps(pub, sort_keys=True) == json.dumps(content, sort_keys=True)   # 不用 ==：Python 里 True == 1、1 == 1.0
+        if pub is not None and pub_mode == mode and same:
             print(f"无变化：当前发布的第 {seq} 版就是这份内容，不新建版本", file=out)
             return 0
         if row["draft"] is not None and not replace_draft:
             print(f"站上有未发布的草稿（{row['by'] or '?'}，{row['at']}）：导入会替换它。确认要覆盖时加 --replace-draft", file=out)
-            return 2
+            if not dry_run:
+                return 2
         chk = T.twin_import(st["id"], T.ImportBody(draft_rev=row["draft_rev"], content=content, check_only=True), req)
         print(f"校验通过：提醒 {chk['counts']['warn']} 条、提示 {chk['counts']['info']} 条", file=out)
         _show(chk["issues"], out)
@@ -80,13 +84,16 @@ def run(path: str, station: str, login: str, *, note: str = "", dry_run: bool = 
             print("--dry-run：只校验，没有写入", file=out)
             return 0
         saved = T.twin_import(st["id"], T.ImportBody(draft_rev=row["draft_rev"], content=content), req)
-        v = T.twin_publish(st["id"], T.PublishBody(draft_rev=saved["draft_rev"], note=note or f"从文件导入：{Path(path).name}"[:200]), req)
+        v = T.twin_publish(st["id"], T.PublishBody(draft_rev=saved["draft_rev"], note=(note or f"从文件导入：{Path(path).name}")[:200]), req)
     except ApiError as e:
         if e.status_code == 422 and isinstance(e.detail, list):
             print(f"校验不通过（{e.code}），没有写入：", file=out)
             _show(e.detail, out)
             return 1
         print(f"{e.status_code} {e.code}：{e.detail}", file=out)
+        return 2
+    except (ValueError, psycopg.Error) as e:   # 连库失败、请求体不合法（pydantic ValidationError 是 ValueError）：不和「校验不通过」混
+        print(f"出错，没有写入或只写了一半（看上面的输出和库里的草稿）：{type(e).__name__}: {e}", file=out)
         return 2
     print(f"已发布：第 {v['seq']} 版（版本 id {v['id']}，{v['mode']}），备注「{v['note']}」；审计 twin_layout.import + twin_layout.publish", file=out)
     print("运行中的 api 按 30 秒缓存布局，最迟 30 秒后看板显示新版本", file=out)

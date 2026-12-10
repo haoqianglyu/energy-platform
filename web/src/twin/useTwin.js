@@ -42,7 +42,8 @@ export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
       if (my !== gen) return
       layout.value = l
       simStation.value = !!l.simulated
-      try { localStorage.setItem(key, JSON.stringify(l)) } catch { /* 存储满了就不缓存 */ }
+      // 按人给的字段（编辑链接、问题提示）不进本地缓存：缓存只按站分，换了账号先画缓存时不该带上一个人的（PR-9a 自审建议 2）
+      try { localStorage.setItem(key, JSON.stringify({ ...l, can_edit: false, layout_warning: null })) } catch { /* 存储满了就不缓存 */ }
       backoff = 2000
       poller.refresh()
     } catch (e) {

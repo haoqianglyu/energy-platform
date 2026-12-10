@@ -130,6 +130,22 @@ class TwinImportDbTest(unittest.TestCase):
         code, out = self.run_cli(self.doc(title="演示空压站 · 工艺流程（改）"))
         self.assertEqual(code, 0, out)
         self.assertEqual([v[0] for v in self.versions()], [1, 2])
+        # 只把 1 改成 true（Python 里 True == 1）：也算改了，第 3 版（自审细节 1）
+        d3 = self.doc(title="演示空压站 · 工艺流程（改）")
+        d3["devices"][0]["flag"] = 1
+        self.assertEqual(self.run_cli(d3)[0], 0)
+        d3["devices"][0]["flag"] = True
+        code, out = self.run_cli(d3)
+        self.assertNotIn("无变化", out)
+        self.assertEqual([v[0] for v in self.versions()], [1, 2, 3, 4])
+
+    def test_long_note_truncated(self):
+        from newco import twin_import
+        f = Path(self.tmp.name) / "x.json"
+        f.write_text(json.dumps(self.doc(), ensure_ascii=False), encoding="utf-8")
+        out = io.StringIO()
+        self.assertEqual(twin_import.run(str(f), ST, "platform-admin", note="备" * 300, out=out), 0, out.getvalue())
+        self.assertEqual(self.su.execute("SELECT length(note) FROM twin_layout_version WHERE station_id = %s", (self.sid,)).fetchone()[0], 200)
 
     def test_needs_write_permission(self):
         for login in ("demo-admin", "viewer", "no-such-login"):
@@ -159,6 +175,10 @@ class TwinImportDbTest(unittest.TestCase):
         self.assertEqual(code, 2, out)
         self.assertIn("--replace-draft", out)
         self.assertEqual(self.versions(), [])
+        code, out = self.run_cli(self.doc(), "--dry-run")         # 只校验：照样校验，提示有草稿（自审细节 2）
+        self.assertEqual(code, 0, out)
+        self.assertIn("--replace-draft", out)
+        self.assertIn("校验通过", out)
         code, out = self.run_cli(self.doc(), "--replace-draft")
         self.assertEqual(code, 0, out)
         self.assertEqual([v[0] for v in self.versions()], [1])

@@ -167,7 +167,7 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
       管道 / 连线 / 供电边 / 总线成员 / 2D 坐标 / 3D 摆放等，记 device_gone；
     - 绑定的测点不在本站 → 去掉这一条绑定，记 point_gone；
     - 管道 / 连线一端的节点在文档里没有 → 只删这一根（schema 2 的 topology.pipes / 旧格式的 links），记 pipe_dropped；
-    - 悬空引用（文件里本来就指向图上没有的 id：part_of / select / status_of、2D 坐标 / 标签 / 液位条 / 走线、3D 走线 / 线缆 /
+    - 悬空引用（文件里本来就指向图上没有的 id：part_of / select / status_of、2D 坐标 / 标签 / 母管 / 走线、3D 走线 / 线缆 /
       分镜、旧格式的 signals）→ 逐项去掉，记 ref_dangling（PR-9a，#132 Opus 老问题 1：这些以前原样进看板布局和编译提醒）。
     已移出（retired）的设备和测点仍算本站的（调用方传全部设备），同以前。文档结构坏、模板没了、一端没写接口的悬空管道
     （from / to 缺一个或不是「设备:接口」）不在这里修：compile_site 报 error，api 整份退回自动图。
@@ -184,7 +184,7 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
     def note(code, path, msg):
         issues.append({"level": "warn", "code": code, "path": path, "msg": f"{path}：{msg}"})
 
-    keep, gone = [], set()
+    keep, at, gone = [], [], set()   # at：留下的节点在文件里的下标（问题项写文件里的位置）
     for i, n in enumerate(doc[key] if isinstance(doc.get(key), list) else []):
         b = bad.get(id(n), []) if isinstance(n, dict) else []
         if None in b:
@@ -193,6 +193,7 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
             note("device_gone", f"{key}[{i}]", "关联的设备不在本站，已整个摘掉（连同它的管道 / 连线）")
             continue
         keep.append(n)
+        at.append(i)
         if b:
             p = pts(n)
             for k in b:
@@ -220,13 +221,17 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
                 else:
                     out.append(lk)
             doc["links"] = out
-        pairs("signals")
-        if isinstance(doc.get("signals"), list):
-            for i in reversed(range(len(doc["signals"]))):
-                x = doc["signals"][i]
-                if isinstance(x, list) and any(isinstance(y, str) and y not in ids for y in x):
-                    del doc["signals"][i]
+        if isinstance(doc.get("signals"), list):   # 连着被摘节点的静默删（device_gone 已记）；其余悬空的按文件里的下标记
+            out = []
+            for i, x in enumerate(doc["signals"]):
+                ends = [y for y in x if isinstance(y, str)] if isinstance(x, list) else []
+                if any(y in gone for y in ends):
+                    continue
+                if any(y not in ids for y in ends):
                     note("ref_dangling", f"signals[{i}]", "一端的设备不在图上，已删掉这一根")
+                    continue
+                out.append(x)
+            doc["signals"] = out
         return doc, issues
 
     dropped = set()
@@ -283,14 +288,15 @@ def reconcile(raw: dict, db_devices: list[dict], point_status: dict[str, str]) -
             for k in ("targets", "show"):
                 if isinstance(sh, dict) and isinstance(sh.get(k), list):
                     sh[k] = [x for x in sh[k] if not (isinstance(x, str) and x in gone)]
-    _dangling(doc, keep, ids, topo, v2d, v3d, note)
+    _dangling(doc, list(zip(at, keep)), ids, topo, v2d, v3d, note)
     return doc, issues
 
 
-def _dangling(doc: dict, keep: list, ids: set, topo: dict, v2d: dict, v3d: dict, note) -> None:
-    """schema 2 的悬空引用（指向图上没有的节点 / 管道）逐项去掉。只管 compile_site 记 warn、会原样进布局的那些；
-    记 error 的（绑定 / 供电 / 总线 / 3D 摆放 / links 指向没有的设备）照旧整份退回自动图。在摘别站节点之后做，同一项不重复记。"""
-    for i, n in enumerate(keep):
+def _dangling(doc: dict, keep: list[tuple[int, dict]], ids: set, topo: dict, v2d: dict, v3d: dict, note) -> None:
+    """schema 2 的悬空引用（指向图上没有的节点 / 管道）逐项去掉：compile_site 记 warn、会原样进布局的那些，另外 2D 标签 / 母管
+    （views.2d.labels / bars，compile_site 不校验，前端会把键当名字画出来）。记 error 的（绑定 / 供电 / 总线 / 3D 摆放 / links 指向
+    没有的设备）照旧整份退回自动图。在摘别站节点之后做，同一项不重复记。keep = [(文件里的下标, 节点)]。"""
+    for i, n in keep:
         for k in ("part_of", "select", "status_of"):
             if isinstance(n, dict) and isinstance(n.get(k), str) and n[k] and n[k] not in ids:
                 del n[k]
