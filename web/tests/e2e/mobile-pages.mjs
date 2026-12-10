@@ -36,6 +36,8 @@ const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=
 const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = { 'newco.mock.productEnforce': '1' }
 // 用电分类（P1-14）：模拟 ENERGY_CONFIG 开（me.js devMe 读 newco.mockEnergy）
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
+// 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
+const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 
 export const PAGES = [
   // —— 看板 ——
@@ -49,6 +51,8 @@ export const PAGES = [
   { app: 'board', path: '/library', name: '看板 3D 图元库' },
   { app: 'board', path: '/display', name: '看板 展示模式', content: '.dsp' },
   // 产品模块（P1-12）：底栏按当前项目开通的模块排（strict 量底栏）；ENERGY = 实验台只开能源管理（mock 的本地开关），ENFORCE = 后端 PRODUCT_ENFORCE 开
+  // 经销商贴牌（P1-18）：页头换成演示代理商的 logo，页脚「技术支持：刻度云」
+  { app: 'board', path: '/', name: '看板 总览·经销商贴牌', storage: BRAND, ready: '[data-testid=powered-by]', strict: ['[data-testid=board-brand]', '[data-testid=site-icp-foot]'] },
   { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
@@ -76,6 +80,8 @@ export const PAGES = [
   { app: 'admin', path: '/maintenance', name: '管理 维护窗口' },
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
+  // 品牌设置（P1-18）：只给代理商范围，storage 切成代理商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里代理商 2 有演示牌子
+  { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'] },
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
@@ -154,6 +160,7 @@ export const PAGES = [
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
+  { app: 'admin', path: '/agents/2', name: '管理 代理商详情·品牌（平台）', steps: [{ click: '[data-testid=tab-brand]' }], ready: '[data-testid=brand-enabled]', strict: ['[data-testid=brand-panel]'] },
   // 登记网关（P1-10）：不选网关资产，成功后对话框里显示平台编号（大写）供贴标
   { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关', ready: '[data-testid=gw-reg-name]', strict: ['[data-testid=gw-register]'], steps: [{ click: '[data-testid=gw-register-btn]' }] },
   { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关·成功编号', ready: '[data-testid=gw-reg-done]', strict: ['[data-testid=gw-register]'],

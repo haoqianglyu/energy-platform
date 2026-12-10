@@ -17,7 +17,7 @@ import ConfirmDanger from './ConfirmDanger.vue'
 import ProductChecks from './ProductChecks.vue'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
-import { support, loadSupport, supportLine } from '../support.js'
+import { support, loadSupport, contactLine } from '../support.js'
 import { daysText, addDays, plusYear, todayYmd, LIC_LABEL, licKey } from '../../license.js'
 import { PRODUCTS, normProducts, productsText } from '../../products.js'
 
@@ -30,7 +30,10 @@ const inner = computed(() => ['platform', 'agent'].includes(me.value?.caps?.lice
 async function load() { err.value = ''; try { l.value = await api.projectLicense(props.project.id) } catch (e) { err.value = errText(e) } }
 watch(() => props.project.id, load, { immediate: true })
 loadSupport()
-const contact = computed(() => supportLine(support.value))
+// 客户侧的「续费请联系服务商」后面接谁的客服：按这个项目取品牌（跨两家代理商的账号也对得上，P1-18）；取失败不显示客服行
+const projBrand = ref(null)
+watch(() => props.project.id, async (id) => { projBrand.value = null; if (inner.value) return; const b = await api.currentBrand(id).catch(() => false); if (id === props.project.id) projBrand.value = b }, { immediate: true })
+const contact = computed(() => (projBrand.value ? contactLine(projBrand.value, support.value) : ''))   // 品牌没取到前、取失败都不显示（只留原文案），免得给经销商的客户看平台客服
 const KIND = { paid: '付费', internal: '内部' }
 const inactive = computed(() => l.value?.state === 'not_activated')
 const rows = computed(() => {

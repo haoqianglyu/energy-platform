@@ -8,7 +8,7 @@ import { navGroups } from '../nav.js'
 import { user, logout } from '../auth.js'
 import { overview, stationId, products, productPages, features } from '../store.js'
 import { dataSource } from '../api/client.js'
-import { brand } from '../brand.js'
+import { brand, isAgent } from '../brand.js'   // 经销商贴牌（P1-18）：有横版 logo 时 logo 里就有名称，不再并排写字
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -54,8 +54,8 @@ const pwOpen = ref(false), accessOpen = ref(false)
 
 <template>
   <header class="ui-scope print:hidden relative z-20 flex h-14 min-w-0 shrink-0 items-center gap-4 border-b bg-background px-6 text-sm text-foreground max-[600px]:gap-2.5 max-[600px]:px-4">
-    <router-link to="/" class="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[.02em]" :title="`${brand.name} ${brand.en} · ${brand.tagline}`">
-      <BrandLogo :size="24" /><span>{{ brand.name }}</span>
+    <router-link to="/" class="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-[.02em]" :title="[[brand.name, brand.en].filter(Boolean).join(' '), brand.tagline].filter(Boolean).join(' · ')" data-testid="board-brand">
+      <BrandLogo :size="24" wide /><span v-if="!(isAgent() && brand.logo_light_url)" class="max-w-[10em] truncate">{{ brand.name }}</span>
     </router-link>
     <div class="h-4 w-px shrink-0 bg-border max-[1300px]:hidden" />
     <SiteSwitcher class="max-[1300px]:hidden" />
