@@ -8,7 +8,11 @@
 //   SHOTS=/tmp/shots ...                     # 每页存一张截图（PR 里要贴窄屏截图时用）
 //   ONLY=设备配置 ...                         # 只跑名字里带这几个字的页面
 //   VP=390 ...                               # 只跑这一个视口（名字见 mobile-pages.mjs 的 VIEWPORTS），本地反复试的时候用
+//   MOBILE_CONCURRENCY=4 ...                 # 同时开几页（默认 4，CI 也用 4）；1 = 一页一页来，查并发相关的问题时用
 // 失败时退出码 1，并把出问题那一页的截图存到 SHOTS（默认 tests/e2e/shots-failed，CI 会当产物上传）。
+// 并发：预热、逐页量、自检都按 MOBILE_CONCURRENCY 同时开几页，每一页都在自己新开的浏览器上下文里（不共用 localStorage /
+// 假数据状态）。输出顺序和清单不一样，每行都带「视口 页面名」；有失败时最后按清单顺序（视口 → 页 → 自检）把 FAIL 行再打印一遍，
+// 最后一行是总用时。预热出错不算失败，每页打一行「预热失败 地址：原因」。
 //
 // 这里只查「溢出 / 白屏 / 报错」这三样能自动判定的；字号、可点区域、抽屉这些仍然靠评审看截图。
 // 例外：清单里带 strict 的页面（P1-01 起），在 390 / 430 两个竖屏视口下另外量 strict 列出的那几块：
@@ -20,6 +24,7 @@ import { spawn } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { PAGES, VIEWPORTS } from './mobile-pages.mjs'
+import { pool, concurrency, inListOrder } from './pool.mjs'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT || 'playwright')
@@ -27,10 +32,12 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const SHOTS_ALL = process.env.SHOTS || ''
 const SHOTS = SHOTS_ALL || join(HERE, 'shots-failed')
 const ONLY = process.env.ONLY || ''
+const N = concurrency(process.env.MOBILE_CONCURRENCY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 let failed = 0
-const fail = (m) => { failed++; console.log('FAIL ' + m) }
+const fails = []   // 失败信息，最后按清单顺序再打印一遍（并发时上面的 FAIL 行是按完成顺序出来的）
+const fail = (m) => { failed++; fails.push(m); console.log('FAIL ' + m) }
 
 // 没给 BASE 就自己起一个 dev server（不设 VITE_API_TARGET → /api 不通 → 前端用内置假数据）。
 // 端口让系统挑一个空的：固定端口被别的 dev server 占着时，会悄悄测到别人的代码（自审建议 4）
@@ -77,9 +84,8 @@ const INIT = (theme) => {
   }
 }
 const MIN_TEXT = 20
-// 清单里的 storage：这一页加载前写进 localStorage；量完删掉（同一个浏览器上下文共用 localStorage，不能带到下一页）
+// 清单里的 storage：这一页加载前写进 localStorage。每一页都是新开的浏览器上下文，量完不用删，带不到别的页
 const withStorage = (page, pg) => (pg.storage ? page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v) }, pg.storage) : null)
-const dropStorage = (page, pg) => (pg.storage ? page.evaluate((ks) => ks.forEach((k) => localStorage.removeItem(k)), Object.keys(pg.storage)).catch(() => {}) : null)
 
 // 量横向溢出，三种办法都用：
 // ① 文档和 <main> 的 scrollWidth > clientWidth；
@@ -194,6 +200,8 @@ const settle = async (page, content, timeout = 20000) => {
 }
 
 async function main() {
+  const t0 = Date.now(), secs = () => Math.round((Date.now() - t0) / 1000)
+  let order = []
   if (!SHOTS_ALL) await rm(SHOTS, { recursive: true, force: true })   // 默认目录只留这一次失败的截图
   await mkdir(SHOTS, { recursive: true })
   const srv = await devServer()
@@ -205,111 +213,113 @@ async function main() {
   const url = (pg) => srv.base + (pg.app === 'admin' ? '/admin.html#' : '') + pg.path
   const pages = PAGES.filter((p) => !ONLY || p.name.includes(ONLY))
   if (!pages.length) fail(`清单里没有名字带「${ONLY}」的页面`)
+  // 每一页（预热、量、自检的每一项）都在自己新开的浏览器上下文里：并发时页面之间不共用 localStorage / sessionStorage / 假数据状态，
+  // 也就不需要量完再把清单里的 storage 删掉。手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 list-layout.e2e.mjs）
+  const inCtx = async (opts, theme, fn) => {
+    const ctx = await browser.newContext(opts)
+    try { await ctx.addInitScript(INIT, theme); return await fn(await ctx.newPage()) } finally { await ctx.close().catch(() => {}) }
+  }
+  const mobile = (vp) => ({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
+  console.log(`并发 ${N}（MOBILE_CONCURRENCY）`)
   try {
     // 预热：vite dev 第一次打开某一页要现编译它的模块，碰到新依赖还会重新预构建并刷新页面，冷启动时一页可能要十几秒
     // （CI 上第一个管理平台页面就因此被量成了白屏）。先把清单里的页面各开一遍、不量，后面再量就都是热的
     {
-      const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } })
-      await ctx.addInitScript(INIT, null)
-      const seen = new Set()
-      for (const pg of pages) {
-        if (seen.has(url(pg))) continue
-        seen.add(url(pg))
-        const page = await ctx.newPage()
-        await withStorage(page, pg)
-        if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
-        await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(() => {})
-        await settle(page, contentSel(pg), 60000)
-        for (const st of pg.steps || []) { await doStep(page, st).catch(() => {}); await settle(page, contentSel(pg)) }
-        await dropStorage(page, pg)
-        await page.close()
-      }
-      await ctx.close()
+      const seen = new Set(), todo = pages.filter((pg) => !seen.has(url(pg)) && seen.add(url(pg)))
+      // 预热出错不算失败（后面量的时候还会再开），但每页打一行第一个错误，排查冷启动问题时有线索
+      await pool(todo, N, async (pg) => {
+        let err = null
+        const note = (e) => { err = err || e }
+        await inCtx({ viewport: { width: 390, height: 844 } }, null, async (page) => {
+          await withStorage(page, pg)
+          if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
+          await page.goto(url(pg), { waitUntil: 'domcontentloaded', timeout: 90000 }).catch(note)
+          await settle(page, contentSel(pg), 60000)
+          for (const st of pg.steps || []) { await doStep(page, st).catch(note); await settle(page, contentSel(pg)) }
+        }).catch(note)
+        if (err) console.log(`预热失败 ${url(pg)}：${String(err.message || err).split('\n')[0]}`)
+      })
       // 预热过程中 vite 会陆续发现新依赖、重新预构建。实测冷启动时这之后偶尔出现同一个库的新旧两份同时被加载
       // （运营概览的 ECharts 报 Cannot read properties of undefined (reading '__ec_inner_…')），和被测代码无关。
       // 自己起的 dev server 预热完重启一次：依赖缓存（node_modules/.vite）已经齐了，重启后不再重新预构建
       await srv.restart()
-      console.log(`预热完成（${seen.size} 个地址）`)
+      console.log(`预热完成（${seen.size} 个地址，${secs()} 秒）`)
     }
-    for (const vp of VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)) {
-      // 手机视口 + 触屏；管理平台的假数据开关和「会话还在」标记（同 list-layout.e2e.mjs）
-      const ctx = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 })
-      await ctx.addInitScript(INIT, 'light')
-      for (const pg of pages) {
-        const tag = `${vp.name} ${pg.name}`
-        const page = await ctx.newPage()
-        await withStorage(page, pg)
-        const errors = []
-        // 登录页：假数据模式下 /api/auth/me 不通会直接给开发用户、跳走；这里明确回 401 = 未登录
-        if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
-        page.on('pageerror', (e) => errors.push(String(e.message || e).split('\n')[0]))
-        try {
-          await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
-          await settle(page, contentSel(pg))
-          for (const s of pg.steps || []) { await doStep(page, s); await settle(page, contentSel(pg)) }
-          if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
-          // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
-          const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
-          if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
-          const w = await measure(page, pg.ignore, contentSel(pg))
-          const shot = () => page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
-          const problems = []
-          if (w.text < MIN_TEXT) problems.push(`内容区（${contentSel(pg)}）里看得见的字只有 ${w.text} 个，白屏或没渲染出来`)
-          if (errors.length) problems.push(`JS 报错：${[...new Set(errors)].slice(0, 3).join(' | ')}`)
-          const over = overflow(w)
-          if (over && !pg.known) problems.push(`横向溢出 ${describe(w)}`)
-          if (!over && pg.known && vp === VIEWPORTS[0]) problems.push(`已经不溢出了，请把清单里的 known 去掉（原因写的是：${pg.known}）`)
-          if (pg.strict && vp.width < vp.height) for (const m of await strictCheck(page, pg.strict)) problems.push(m)
-          if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
-          else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
-        } catch (e) {
-          await page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
-          fail(`${tag}：${String(e.message || e).split('\n')[0]}`)
-        }
-        await dropStorage(page, pg)
-        await page.close()
+    const vps = VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)
+    const jobs = [], tags = []   // tags：每一项的「视口 页面名」，按清单顺序（视口 → 页 → 自检），最后排失败汇总用
+    // ① 逐页量。每一行输出都带「视口 页面名」，并发时输出顺序和清单不同，但失败信息能对上是哪一页哪个视口
+    for (const vp of vps) for (const pg of pages) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
+      const tag = `${vp.name} ${pg.name}`
+      await withStorage(page, pg)
+      const errors = []
+      // 登录页：假数据模式下 /api/auth/me 不通会直接给开发用户、跳走；这里明确回 401 = 未登录
+      if (pg.public) await page.route('**/api/auth/me', (r) => r.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"未登录"}' }))
+      page.on('pageerror', (e) => errors.push(String(e.message || e).split('\n')[0]))
+      try {
+        await page.goto(url(pg), { waitUntil: 'domcontentloaded' })
+        await settle(page, contentSel(pg))
+        for (const s of pg.steps || []) { await doStep(page, s); await settle(page, contentSel(pg)) }
+        if (pg.ready) { await page.locator(pg.ready).filter({ visible: true }).first().waitFor({ state: 'visible', timeout: 15000 }); await sleep(400) }   // 多等一下：对话框的进场动画带缩放，没放完量出来的尺寸偏小
+        // 没有被守卫踢到别的页面（踢走了量的就不是这一页）
+        const at = pg.app === 'admin' ? new URL(page.url()).hash.slice(1).split('?')[0] : new URL(page.url()).pathname
+        if (at !== pg.path) throw new Error(`打开的是 ${pg.path}，停在了 ${at || '/'}`)
+        const w = await measure(page, pg.ignore, contentSel(pg))
+        const shot = () => page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
+        const problems = []
+        if (w.text < MIN_TEXT) problems.push(`内容区（${contentSel(pg)}）里看得见的字只有 ${w.text} 个，白屏或没渲染出来`)
+        if (errors.length) problems.push(`JS 报错：${[...new Set(errors)].slice(0, 3).join(' | ')}`)
+        const over = overflow(w)
+        if (over && !pg.known) problems.push(`横向溢出 ${describe(w)}`)
+        if (!over && pg.known && vp === VIEWPORTS[0]) problems.push(`已经不溢出了，请把清单里的 known 去掉（原因写的是：${pg.known}）`)
+        if (pg.strict && vp.width < vp.height) for (const m of await strictCheck(page, pg.strict)) problems.push(m)
+        if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
+        else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
+      } catch (e) {
+        await page.screenshot({ path: join(SHOTS, `${tag.replace(/[^\w一-龥]+/g, '-')}.png`) }).catch(() => {})
+        fail(`${tag}：${String(e.message || e).split('\n')[0]}`)
       }
-      // 自检：故意造出问题，检查必须都能量出来；量不出来说明这个检查本身失效了，前面的「ok」都不可信。
-      // 溢出 6 种：A 往内容区塞一个 2000px 宽的块；B 把内容区自己撑到 900px（外层 overflow-x: clip 会把它裁掉，scrollWidth 不变）；
-      //   C overflow: hidden 的卡片里放 900px 宽的表（表格外层丢了滚动）；D 滚动容器里再套一层 hidden 卡片；
-      //   E 右对齐、比视口宽的浮层（左半边被裁）；F hidden 卡片里不换行的长文字（块本身不宽，只有文字被裁）。
-      // 白屏 2 种：G 内容区清空；H 内容区 opacity: 0（字还在 DOM 里，但看不见）。
-      // 反过来 I：能横向滚动的容器里放宽表、带省略号的长文字，不能报溢出也不能报白屏
-      if (!ONLY) for (const app of ['board', 'admin']) {
-        const pg = PAGES.find((p) => p.app === app && !p.public)
-        const sel = contentSel(pg)
-        const CASES = [
-          ['塞宽块', 'overflow', (sel) => { const el = document.createElement('div'); el.style.cssText = 'width:2000px;height:10px'; document.querySelector(sel).appendChild(el) }],
-          ['撑宽内容区', 'overflow', (sel) => { document.querySelector(sel).style.minWidth = '900px' }],
-          ['hidden 卡片里的宽表', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden;width:300px;height:40px'; c.innerHTML = '<div style="width:900px;height:20px">x</div>'; document.querySelector(sel).prepend(c) }],
-          ['滚动容器里的 hidden 卡片', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:auto;width:320px;height:60px'; c.innerHTML = '<div style="overflow:hidden;width:300px;height:40px"><div style="width:900px;height:20px">x</div></div>'; document.querySelector(sel).prepend(c) }],
-          ['向左伸出的浮层', 'overflow', () => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;top:0;right:0;width:' + (innerWidth + 200) + 'px;height:20px'; c.textContent = 'x'; document.body.appendChild(c) }],
-          ['hidden 卡片里不换行的长文字', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden'; c.innerHTML = '<p style="white-space:nowrap">' + '字'.repeat(120) + '</p>'; document.querySelector(sel).prepend(c) }],
-          ['内容区清空', 'blank', (sel) => { document.querySelector(sel).innerHTML = '' }],
-          ['内容区 opacity:0', 'blank', (sel) => { document.querySelector(sel).style.opacity = '0' }],
-          ['不该报：滚动容器和省略号', 'none', (sel) => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div><div style="width:300px;overflow:hidden"><p style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + '长'.repeat(200) + '</p></div>'; document.querySelector(sel).prepend(c) }],
-        ]
-        for (const [kind, expect, inject] of CASES) {
-          const page = await ctx.newPage()
-          await page.goto(url(pg), { waitUntil: 'domcontentloaded' }); await settle(page, sel)
-          const before = await measure(page, pg.ignore, sel)
-          await page.evaluate(inject, sel)
-          const w = await measure(page, pg.ignore, sel)
-          const got = { overflow: overflow(w), blank: w.text < MIN_TEXT }
-          const want = { overflow: expect === 'overflow', blank: expect === 'blank' }
-          const tag = `${vp.name} 自检（${pg.name}·${kind}）`
-          if (overflow(before) || before.text < MIN_TEXT) fail(`${tag}：注入之前就有溢出或白屏，自检没法做`)
-          else if (got.overflow !== want.overflow) fail(`${tag}：${want.overflow ? '造了溢出却没量出来' : '没有溢出却报了：' + describe(w)}，检查失效`)
-          else if (got.blank !== want.blank) fail(`${tag}：${want.blank ? '内容区看不见了却没报白屏' : '内容还在却报了白屏'}（${w.text} 个字），检查失效`)
-          else console.log(`ok    ${tag}：${expect === 'overflow' ? '能量出溢出' : expect === 'blank' ? '能报白屏' : '没有误报'}`)
-          await page.close()
-        }
-      }
-      // strict 的自检：往 strict 那一块里塞一行 10px 的字、一个 30px 的按钮、一个 14px 字号的输入框、一个要横向滚动的宽表，四样都得被量出来；塞之前不能有问题
-      // 自检用标了 selftest 的那一页（塞进去的东西不能挤坏原有内容：底栏这类一行排满的块不适合），没标就用第一个 strict 页
-      const spg = !ONLY && vp.width < vp.height && (PAGES.find((p) => p.selftest) || PAGES.find((p) => p.strict))
-      if (spg) {
-        const page = await ctx.newPage(), tag = `${vp.name} 自检（${spg.name}·strict）`
+    }))
+    // ② 自检：故意造出问题，检查必须都能量出来；量不出来说明这个检查本身失效了，前面的「ok」都不可信。每个视口都做，每一项单独一页。
+    // 溢出 6 种：A 往内容区塞一个 2000px 宽的块；B 把内容区自己撑到 900px（外层 overflow-x: clip 会把它裁掉，scrollWidth 不变）；
+    //   C overflow: hidden 的卡片里放 900px 宽的表（表格外层丢了滚动）；D 滚动容器里再套一层 hidden 卡片；
+    //   E 右对齐、比视口宽的浮层（左半边被裁）；F hidden 卡片里不换行的长文字（块本身不宽，只有文字被裁）。
+    // 白屏 2 种：G 内容区清空；H 内容区 opacity: 0（字还在 DOM 里，但看不见）。
+    // 反过来 I：能横向滚动的容器里放宽表、带省略号的长文字，不能报溢出也不能报白屏
+    const CASES = [
+      ['塞宽块', 'overflow', (sel) => { const el = document.createElement('div'); el.style.cssText = 'width:2000px;height:10px'; document.querySelector(sel).appendChild(el) }],
+      ['撑宽内容区', 'overflow', (sel) => { document.querySelector(sel).style.minWidth = '900px' }],
+      ['hidden 卡片里的宽表', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden;width:300px;height:40px'; c.innerHTML = '<div style="width:900px;height:20px">x</div>'; document.querySelector(sel).prepend(c) }],
+      ['滚动容器里的 hidden 卡片', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:auto;width:320px;height:60px'; c.innerHTML = '<div style="overflow:hidden;width:300px;height:40px"><div style="width:900px;height:20px">x</div></div>'; document.querySelector(sel).prepend(c) }],
+      ['向左伸出的浮层', 'overflow', () => { const c = document.createElement('div'); c.style.cssText = 'position:fixed;top:0;right:0;width:' + (innerWidth + 200) + 'px;height:20px'; c.textContent = 'x'; document.body.appendChild(c) }],
+      ['hidden 卡片里不换行的长文字', 'overflow', (sel) => { const c = document.createElement('div'); c.style.cssText = 'overflow:hidden'; c.innerHTML = '<p style="white-space:nowrap">' + '字'.repeat(120) + '</p>'; document.querySelector(sel).prepend(c) }],
+      ['内容区清空', 'blank', (sel) => { document.querySelector(sel).innerHTML = '' }],
+      ['内容区 opacity:0', 'blank', (sel) => { document.querySelector(sel).style.opacity = '0' }],
+      ['不该报：滚动容器和省略号', 'none', (sel) => { const c = document.createElement('div'); c.innerHTML = '<div style="overflow-x:auto;width:300px"><div style="width:900px;height:20px">x</div></div><div style="width:300px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>' + '长'.repeat(200) + '</span></div><div style="width:300px;overflow:hidden"><p style="overflow:hidden;white-space:nowrap;text-overflow:ellipsis">' + '长'.repeat(200) + '</p></div>'; document.querySelector(sel).prepend(c) }],
+    ]
+    // 自检的一项：出异常（页面打不开等）也算失败，不能悄悄跳过
+    const selftest = (vp, tag, fn) => tags.push({ vp, tag }) && jobs.push(() => inCtx(mobile(vp), 'light', fn).catch((e) => fail(`${tag}：${String(e.message || e).split('\n')[0]}，自检没法做`)))
+    if (!ONLY) for (const vp of vps) for (const app of ['board', 'admin']) for (const [kind, expect, inject] of CASES) {
+      const pg = PAGES.find((p) => p.app === app && !p.public)
+      const sel = contentSel(pg), tag = `${vp.name} 自检（${pg.name}·${kind}）`
+      selftest(vp, tag, async (page) => {
+        await page.goto(url(pg), { waitUntil: 'domcontentloaded' }); await settle(page, sel)
+        const before = await measure(page, pg.ignore, sel)
+        await page.evaluate(inject, sel)
+        const w = await measure(page, pg.ignore, sel)
+        const got = { overflow: overflow(w), blank: w.text < MIN_TEXT }
+        const want = { overflow: expect === 'overflow', blank: expect === 'blank' }
+        if (overflow(before) || before.text < MIN_TEXT) fail(`${tag}：注入之前就有溢出或白屏，自检没法做`)
+        else if (got.overflow !== want.overflow) fail(`${tag}：${want.overflow ? '造了溢出却没量出来' : '没有溢出却报了：' + describe(w)}，检查失效`)
+        else if (got.blank !== want.blank) fail(`${tag}：${want.blank ? '内容区看不见了却没报白屏' : '内容还在却报了白屏'}（${w.text} 个字），检查失效`)
+        else console.log(`ok    ${tag}：${expect === 'overflow' ? '能量出溢出' : expect === 'blank' ? '能报白屏' : '没有误报'}`)
+      })
+    }
+    // strict 的自检（每个竖屏视口）：往 strict 那一块里塞一行 10px 的字、一个 30px 的按钮、一个 14px 字号的输入框、一个要横向滚动的宽表，四样都得被量出来；塞之前不能有问题
+    // 自检用标了 selftest 的那一页（塞进去的东西不能挤坏原有内容：底栏这类一行排满的块不适合），没标就用第一个 strict 页
+    const spg = PAGES.find((p) => p.selftest) || PAGES.find((p) => p.strict)
+    if (!ONLY && spg) for (const vp of vps.filter((v) => v.width < v.height)) {
+      const tag = `${vp.name} 自检（${spg.name}·strict）`
+      selftest(vp, tag, async (page) => {
         await page.goto(url(spg), { waitUntil: 'domcontentloaded' }); await settle(page, contentSel(spg))
         for (const s of spg.steps || []) { await doStep(page, s); await settle(page, contentSel(spg)) }
         const before = await strictCheck(page, spg.strict)
@@ -319,14 +329,16 @@ async function main() {
         if (before.length) fail(`${tag}：注入之前就有问题，自检没法做：${before[0]}`)
         else if (miss.length || got.length !== 4) fail(`${tag}：造了 4 个问题，量出来 ${got.length} 个${miss.length ? `，漏了 ${miss.join('、')}` : ''}，检查失效`)
         else console.log(`ok    ${tag}：小字、小按钮、小字号输入框、横向滚动的宽表都能量出来`)
-        await page.close()
-      }
-      await ctx.close()
+      })
     }
+    order = vps.flatMap((vp) => tags.filter((t) => t.vp === vp).map((t) => t.tag))
+    await pool(jobs, N, (job) => job())
   } finally {
     await browser.close(); await srv.stop()
   }
+  if (fails.length) { console.log('\n失败汇总（按清单顺序：视口 → 页 → 自检）：'); for (const m of inListOrder(fails, order)) console.log('FAIL ' + m) }
   console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${process.env.VP ? 1 : VIEWPORTS.length} 个视口）`)
+  console.log(`用时 ${secs()} 秒（并发 ${N}）`)
   process.exit(failed ? 1 : 0)
 }
 main().catch((e) => { console.error(e); process.exit(1) })

@@ -22,7 +22,10 @@ npm run build                                 # 产物在 web/dist/
 npm run test:mobile                                    # 自己起 dev server（假数据），跑完关掉；第一次先 npx playwright install chromium
 SHOTS=/tmp/shots npm run test:mobile                   # 每页存一张截图（PR 里贴窄屏截图用）
 ONLY=设备配置 npm run test:mobile                       # 只跑名字里带这几个字的页面
+MOBILE_CONCURRENCY=1 npm run test:mobile               # 同时开几页（默认 4，CI 也是 4）；1 = 一页一页来，怀疑并发引起的问题时用
 ```
+
+- 并发跑：每一页都在自己新开的浏览器上下文里（不共用 localStorage / 假数据状态），输出顺序和清单不同，每行都带「视口 页面名」；有失败时最后按清单顺序（视口 → 页 → 自检）把 FAIL 行再打印一遍，最后一行是总用时。预热出错不算失败，只打一行「预热失败 地址：原因」。
 
 - **新页面、新页签合并时把自己加进 `tests/e2e/mobile-pages.mjs`**。菜单里的页面漏加，`tests/mobile-pages.test.mjs` 会红；详情页和页签不在菜单里，靠评审核对。
 - 「横向溢出」的口径：页面不能横向滚动，也不能有内容伸出视口被裁掉；表格外面那层能横向滚动的容器、带省略号的文字不算。清单里 `ignore` = 纯装饰、有意裁掉一部分的图（写原因）。

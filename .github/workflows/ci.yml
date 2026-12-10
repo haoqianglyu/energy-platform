@@ -202,7 +202,9 @@ jobs:
     # 用 vite dev 的内置假数据跑：不连后端、不需要账号和任何密钥，不碰线上。
     name: web-mobile
     runs-on: ubuntu-latest
-    timeout-minutes: 30   # 手机页清单随 P1-08、P1-10 变长，390 / 430 / 横屏全跑已超过 15 分钟（#104 被取消在 15m16s），留出余量
+    # 检查本身按 MOBILE_CONCURRENCY 并发开页后，本机全量从约 15 分钟降到约 4 分钟（一页一页跑时 CI 要 15–17 分钟，#110 临时放宽到 30）；
+    # 20 分钟 = 装依赖和 Chromium 的几分钟 + 检查本身 + 清单继续变长的余量。真超时先查是不是并发被设成了 1 或页面卡住
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: web
@@ -217,6 +219,8 @@ jobs:
       - name: Install Chromium (version pinned by playwright in package-lock.json)
         run: npx playwright install --with-deps chromium
       - run: npm run test:mobile
+        env:
+          MOBILE_CONCURRENCY: "4"   # 同时开 4 页（每页独立的浏览器上下文），见 tests/e2e/mobile-overflow.e2e.mjs 头注释
       - name: Upload screenshots of failing pages
         if: failure()
         uses: actions/upload-artifact@v4
