@@ -41,6 +41,8 @@ function crossesBar(pts) {
   }
   return false
 }
+// 箭头：冷冻 / 冷却水四种；有压缩空气（灰）管道时再加一种
+const marks = computed(() => ['chw_s', 'chw_r', 'cw_s', 'cw_r', ...(pipes.value.some((p) => p.m === 'air') ? ['air'] : [])])
 const pipesUnder = computed(() => pipes.value.filter((p) => !p.over))
 const pipesOver = computed(() => pipes.value.filter((p) => p.over))
 const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]) => {
@@ -48,7 +50,7 @@ const bars = computed(() => Object.entries(V.value.bars || {}).map(([id, [a, b]]
   const lb = V.value.labels?.[id] || { at: [b[0], a[1] - 12], anchor: 'end' }
   const v = d?.values?.find((x) => x.value != null)
   const med = (props.layout.topology?.pipes || []).find((p) => p.a[0] === id || p.b[0] === id)?.medium
-  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: med, alarm: d?.alarm }
+  return { id, a, b, dev, lb, text: `${dev?.name || id}${v ? ' · ' + fmtVal(v) + ' ' + (v.unit || '') : ''}`, m: LOOP_OF[med] ? med : 'air', alarm: d?.alarm }
 }))
 const SIZE = { chiller: [196, 106], tower: [176, 96], zone: [150, 140], panel: [220, 104], sensor: [220, 86] }
 const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
@@ -150,7 +152,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
   <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
     <svg class="tsc" :viewBox="VB.join(' ')" :style="{ minWidth: minW + 'px' }" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
-        <marker v-for="m in ['chw_s', 'chw_r', 'cw_s', 'cw_r', 'air']" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
+        <marker v-for="m in marks" :id="`tsc-a-${m}`" :key="m" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
           <path :class="`tsc-fill-${m}`" d="M0,0 L8,4 L0,8 Z" />
         </marker>
       </defs>
@@ -243,6 +245,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 .tsc .tsc-chw_s{stroke:#2f86e8}.tsc .tsc-chw_r{stroke:#7db6ee}.tsc .tsc-cw_s{stroke:#e0802a}.tsc .tsc-cw_r{stroke:#e9b07a}
 .tsc .tsc-fill-chw_s{fill:#2f86e8}.tsc .tsc-fill-chw_r{fill:#7db6ee}.tsc .tsc-fill-cw_s{fill:#e0802a}.tsc .tsc-fill-cw_r{fill:#e9b07a}
 .tsc .tsc-air{stroke:var(--tw-pipe)}.tsc .tsc-fill-air{fill:var(--tw-pipe)}
+.tsc .tw2d .tw-ic-t{font-family:var(--font-sans);font-size:7px}   /* 状态图标里的「?」：别被上面 .tsc text 的 12px 盖掉 */
 .tsc .tsc-under{fill:none;stroke:var(--panel);stroke-width:8}
 .tsc .tsc-under-x{stroke-width:10}
 .tsc .tsc-note{font-family:var(--font-sans);font-size:12px;fill:var(--muted)}

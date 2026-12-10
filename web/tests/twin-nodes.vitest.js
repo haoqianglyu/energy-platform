@@ -1,6 +1,6 @@
 // 组态孪生图 PR-5（图元统一，纯重构）：空压站图元抽成 components/twin/nodes/*.vue 以后，现有站的 2D 图一个元素都不变。
 // 钉法：自动排布图（TwinProcess2D）横 / 竖两个方向、普通 / 告警 + 选中两种状态的整段 SVG（去掉 HTML 注释）和抽取前逐字相同
-// （快照在抽取前的 3af4205 上生成，tests/__snapshots__/twin-nodes/）。站点：st-demo-01、演示工厂 B，再加一张凑齐全部空压站图元的图。
+// （快照都在抽取前的代码上生成：先在 3af4205 上提交，solo-* 和冷站的是后补的，把组件换回 3af4205 的版本生成，tests/__snapshots__/twin-nodes/）。站点：st-demo-01、演示工厂 B，再加一张凑齐全部空压站图元的图。
 // 另：坐标式图（TwinSchematic2D）能按坐标画空压站各类。
 import { test, expect, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -112,15 +112,17 @@ const air = {
     { id: 'hdr', type: 'header', tag: 'PT-101', name: '总管', has_points: true },
     { id: 'ws', type: 'workshop', name: '用气车间' },
     { id: 'ch1', type: 'chiller', tag: 'CH-1', name: '1# 冷水机组' },   // 冷站类型照旧画坐标式卡片
+    { id: 'mb', type: 'header', name: '供气母管' },                       // 画成母管（bars）
   ],
   links: [['c1', 'v1'], ['v1', 'f1'], ['f1', 'd1'], ['d1', 'hdr'], ['hdr', 'ws']],
   topology: { pipes: [
     { id: 'p1', a: ['c1', 'out'], b: ['v1', 'in'], medium: 'air' },
     { id: 'p2', a: ['v1', 'out'], b: ['f1', 'in'], medium: 'air' },
     { id: 'p3', a: ['f1', 'out'], b: ['d1', 'in'] },   // 没写介质：同压缩空气画灰管
+    { id: 'p4', a: ['d1', 'out'], b: ['mb', 'in'] },
   ] },
   view2d: { size: [1400, 600], nodes: { c1: [100, 200], v1: [300, 200], f1: [480, 200], d1: [600, 200], hdr: [780, 200], ws: [940, 200], ch1: [300, 480] },
-    pipes: { p1: [[130, 200], [278, 200]], p2: [[322, 200], [460, 200]], p3: [[500, 200], [565, 200]] } },
+    pipes: { p1: [[130, 200], [278, 200]], p2: [[322, 200], [460, 200]], p3: [[500, 200], [565, 200]] }, bars: { mb: [[600, 300], [900, 300]] } },
 }
 const liveAir = { devices: {
   c1: { state: 'LOAD', label: '运行加载', delivering: true, running: true, values: [V('p_kw', '功率', 'kW', 30.5)] },
@@ -157,6 +159,7 @@ test('坐标式图能画 compressor / tank / filter / dryer / header / workshop�
   expect(w.findAll('path.tsc-pipe.tsc-air').length).toBe(3)
   expect(w.findAll('path.tsc-flow').length).toBe(3)
   expect(w.find('marker#tsc-a-air').exists()).toBe(true)
+  expect(w.find('line.tsc-bar').classes()).toContain('tsc-air')   // 母管的介质同样归成灰管（没写介质时不再是看不见的 tsc-undefined）
 })
 
 test('坐标式图没有空压站类型（冷站）时不多出图元层', async () => {
@@ -165,4 +168,15 @@ test('坐标式图没有空压站类型（冷站）时不多出图元层', async
   await flushPromises()
   expect(w.find('.tw2d').exists()).toBe(false)
   expect(w.find('.tsc-card').exists()).toBe(true)
+})
+
+// 冷站坐标式图（st-chiller-01 手写 + 自动冷站网格图）：加了空压站图元以后，整段 SVG 和改动前逐字相同
+// （快照在改动前的 TwinSchematic2D 上生成；数据是后端 resolve_layout + build_live 的输出，读数假值）
+test.each([['twin-chiller-01', false], ['twin-chiller-01', true], ['twin-auto-chiller', false], ['twin-auto-chiller', true]])('冷站坐标式图 %s 告警=%s：和改动前逐字相同', async (name, al) => {
+  const { layout, live: base } = read(`tests/fixtures/${name}.json`)
+  const { live, selected } = al ? withAlarms(layout, base) : { live: base, selected: null }
+  w = mount(TwinSchematic2D, { props: { layout, live, selected } })
+  await flushPromises()
+  await expect(w.find('svg.tsc').element.outerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/></g, '>\n<'))
+    .toMatchFileSnapshot(`__snapshots__/twin-nodes/${name}${al ? '-alarm' : ''}.html`)
 })
