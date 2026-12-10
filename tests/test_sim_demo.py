@@ -50,6 +50,18 @@ def serve_sim():
         except RuntimeError:   # 测试结束时停事件循环
             pass
     threading.Thread(target=serve, daemon=True).start()
+    # 等模拟器真正开始监听再交给用例：机器忙（并行跑别的测试 / 构建）时起服务可能要好几秒，
+    # 用例自己的重试窗口（约 9 秒）不够，会偶发「connect failed」（#132 本地全量 6 次里 3 次）
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            if time.monotonic() > deadline:
+                loop.call_soon_threadsafe(loop.stop)
+                raise
+            time.sleep(0.1)
     try:
         yield port, cfg
     finally:
