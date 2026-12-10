@@ -1,6 +1,6 @@
 <script setup>
 // 状态图标（SVG 片段，放在 <svg> 里用；界面设计 3.4）：形状区分状态，颜色只是辅助。x/y 为中心。
-// st：run 实心圆 / stop 空心环 / alarm、warn 实心三角 / offline 圆 + 斜杠 / nopoint 虚线环 / meas 中性实心圆；
+// st：run 实心圆 / stop 空心环 / alarm、warn 实心三角 / offline 圆 + 斜杠 / nopoint 虚线环 / unknown 灰底「?」/ meas 中性实心圆；
 // sev（告警级别）给了就按告警画：严重、警告实心三角，提示空心环
 defineProps({ st: String, sev: String, x: { type: Number, default: 0 }, y: { type: Number, default: 0 } })
 </script>
@@ -11,6 +11,7 @@ defineProps({ st: String, sev: String, x: { type: Number, default: 0 }, y: { typ
     <circle v-else-if="sev || st === 'stop'" class="r" r="3.25" />
     <g v-else-if="st === 'offline'" class="r"><circle r="3.25" /><path d="M-2.3,2.3L2.3,-2.3" /></g>
     <circle v-else-if="st === 'nopoint'" class="r d" r="3.25" />
+    <g v-else-if="st === 'unknown'"><circle class="f" r="4.4" /><text class="q" y="2.6" text-anchor="middle">?</text></g>
     <circle v-else-if="st" class="f" :r="st === 'meas' ? 3.25 : 4" />
   </g>
 </template>

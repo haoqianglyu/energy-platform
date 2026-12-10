@@ -41,8 +41,8 @@ const name = (x) => `${x.dev.name || ''}${x.dev.volume_m3 >= 0.1 ? ` · ${x.dev.
           <rect v-if="tb.yP != null" class="tw-bar-fill" :class="`tw-fill-${tb.fill}`" x="-2" :y="tb.yP" width="4" :height="tb.H / 2 - tb.yP" rx="1" />
           <path v-if="tb.yP != null" class="tw-ptr" :d="`M-13,${tb.yP - 0.8}h26v1.6h-26z M-13,${tb.yP} l-6,-4v8z`" />
           <path class="tw-lim-low" :d="`M-13,${tb.yLow}h6`" /><path class="tw-lim-high" :d="`M-13,${tb.yHigh}h6`" />
-          <text class="tw-tick" x="11" :y="tb.yUnload - 3">{{ tb.b.unload_mpa.toFixed(2) }}</text>
-          <text class="tw-tick" x="11" :y="tb.yLoad + 9">{{ tb.b.load_mpa.toFixed(2) }}</text>
+          <text class="tw-tick" :x="G[o].w / 2 + 4" :y="tb.yUnload + 3">{{ tb.b.unload_mpa.toFixed(2) }}</text>
+          <text class="tw-tick" :x="G[o].w / 2 + 4" :y="tb.yLoad + 3">{{ tb.b.load_mpa.toFixed(2) }}</text>
         </g>
       </template>
     </Tile>

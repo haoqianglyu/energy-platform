@@ -25,11 +25,11 @@ const NODES = { compressor: Compressor, tank: Tank, filter: Filter, dryer: Dryer
   controller: Controller, sensor: Sensor, regulator: Regulator, vent: Vent, pump: Pump, fm: Flowmeter }
 const sel = () => emit('select', props.x.dev.id)
 const onKey = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sel() } }
-const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}：${stLabel(x.v.label)}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? `，${SEV_NAME[x.alarm.severity] || ''}告警：${x.alarm.title}` : ''}`
+const label = (x) => `${x.dev.name}${x.dev.tag ? ' ' + x.dev.tag : ''}${stLabel(x.v.label) ? '：' + stLabel(x.v.label) : ''}${x.pv ? '，' + fmtVal(x.pv) + ' ' + (x.pv.unit || '') : ''}${x.alarm ? `，${SEV_NAME[x.alarm.severity] || ''}告警：${x.alarm.title}` : ''}`
 </script>
 
 <template>
-  <g class="tw-node" :class="[`tw-t-${x.dev.type}`, `st-${x.v.st}`, { 'tw-sel': selected, 'tw-has-alarm': x.alarm, 'tw-mini': x.n.mini }]"
+  <g class="tw-node" :class="[`tw-t-${x.dev.type}`, `st-${x.v.st || 'none'}`, { 'tw-sel': selected, 'tw-has-alarm': x.alarm, 'tw-mini': x.n.mini }]"
      :transform="`translate(${x.n.x},${x.n.y})`" :data-id="x.dev.id" role="button" tabindex="0" :aria-label="label(x)" :aria-pressed="selected"
      @click="sel" @keydown="onKey">
     <rect class="tw-hit" :x="-x.n.w / 2 + 2" :y="-x.n.h / 2 + 2" :width="x.n.w - 4" :height="x.n.h - 4" rx="10" />

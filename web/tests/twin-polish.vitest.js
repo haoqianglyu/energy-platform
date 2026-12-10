@@ -1,14 +1,22 @@
 // 组态孪生图 PR-5b（2D 精修）验收：① 告警标签不与任何图元重叠；② 图例只列本图用到的介质；③ 状态不出英文（UNKNOWN → 状态未知）；
 // ④ 告警原因能看全（悬停提示 / 读屏标签里是全文，图上按占位截断）；⑤ 五种状态靠颜色 + 形状 + 文字区分。
 // 另：Q5 简单坐标图手机上竖排；手机横滑时初始滚到告警设备（含空压站图元）。
-import { test, expect, afterEach } from 'vitest'
+import { test, expect, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount, flushPromises } from '@vue/test-utils'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import TwinLegend from '@/components/twin/TwinLegend.vue'
-import { layout2D, tw } from '@/twin/state.js'
+import { layout2D, tw, view } from '@/twin/state.js'
+import { wrapName } from '@/components/twin/nodes/common.js'
+import { ref } from 'vue'
+
+// 看板「工艺流程 · 实时」卡片（ProcessCard）的数据源换成测试给的 layout / live（不连后端）；侧栏的曲线接口给空
+const TW = vi.hoisted(() => ({ layout: null, live: null }))
+vi.mock('@/twin/useTwin.js', () => ({ webglAvailable: () => false, useTwin: () => ({ layout: TW.layout, live: TW.live, error: ref(null), stale: ref(false), age: ref(0), retry: () => {} }) }))
+vi.mock('@/api/client.js', async (orig) => ({ ...(await orig()), getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
+import ProcessCard from '@/components/twin/ProcessCard.vue'
 
 const read = (p) => JSON.parse(readFileSync(resolve(process.cwd(), p), 'utf8'))
 const v1 = (doc) => ({ ...doc, devices: doc.devices.map((d) => ({ ...d, has_points: !!Object.keys(d.points || {}).length })) })
@@ -112,7 +120,7 @@ test('⑤ 五种状态：颜色（st-* 类）+ 形状（实心圆 / 空心环 / 
   expect(f.text()).toContain('无测点')
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
   expect(css).toMatch(/\.tw-node\.st-offline\{opacity:\.75\}/)
-  expect(css).toMatch(/prefers-reduced-motion:reduce\)\{\.tsc-flow,\.tw-halo\{animation:none\}/)   // 系统减少动态效果：管道流动和告警光晕都不动
+  expect(css).toMatch(/prefers-reduced-motion:reduce\)\{\.tsc-flow,\.tw-halo,\.tw-imp\{animation:none!important\}/)   // 系统减少动态效果：管道流动、告警光晕、泵叶轮都不动
 })
 
 test('② 图例只列本图用到的介质：空压站只有压缩空气；冷站只有冷冻 / 冷却水四种', async () => {
@@ -164,27 +172,46 @@ test('手机横滑时，初始位置滚到告警设备（空压站图元也算�
   }
 })
 
-// ① 坐标式图（冷站、空压站）：每台都挂长告警，告警行（按文字宽度和对齐算出的框）不压到别的设备图元
-test.each([['twin-chiller-01', () => read('tests/fixtures/twin-chiller-01.json').layout], ['schematic-air', () => read('tests/fixtures/twin-schematic-air.json').layout]])('① 坐标式 %s：告警行不压别的图元', async (_, get) => {
-  const layout = get()
-  w = mount(TwinSchematic2D, { props: { layout, live: alarmed(layout) } })
-  await flushPromises()
-  const pos = (n) => (/translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(n.attributes('transform')) || [0, 0, 0]).slice(1).map(Number)
-  const tiles = w.findAll('.tw-node').flatMap((n) => {
-    const [nx, ny] = pos(n)
-    return n.findAll('rect.tw-tile').map((r) => ({ id: n.attributes('data-id'), x: nx + +r.attributes('x') + +r.attributes('width') / 2, y: ny + +r.attributes('y') + +r.attributes('height') / 2, w: +r.attributes('width'), h: +r.attributes('height') }))
+// ① 坐标式图（冷站、空压站）：每台都挂长告警，告警行（按文字宽度和对齐算出的框）不压到别的设备实际画出来的图元
+// （圆角卡片 rect.tw-tile、流量计 / 泵这类圆形 circle.tw-tile、泵出口 path.tw-tile 取外接框）
+const pos = (n) => (/translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(n.attributes('transform')) || [0, 0, 0]).slice(1).map(Number)
+function alarmHits(wr) {
+  const tiles = wr.findAll('.tw-node').flatMap((n) => {
+    const [nx, ny] = pos(n), id = n.attributes('data-id')
+    const rects = n.findAll('rect.tw-tile').map((r) => ({ id, x: nx + +r.attributes('x') + +r.attributes('width') / 2, y: ny + +r.attributes('y') + +r.attributes('height') / 2, w: +r.attributes('width'), h: +r.attributes('height') }))
+    const circles = n.findAll('circle.tw-tile').map((c) => { const [ox, oy] = offset(c.element), r = +c.attributes('r'); return { id, x: nx + ox + +(c.attributes('cx') || 0), y: ny + oy + +(c.attributes('cy') || 0), w: 2 * r, h: 2 * r } })
+    return [...rects, ...circles]
   })
+  const out = []
   let n = 0
-  for (const node of w.findAll('.tw-node')) {
+  for (const node of wr.findAll('.tw-node')) {
     const [nx, ny] = pos(node), id = node.attributes('data-id')
     for (const t of node.findAll('text.tw-al')) {
       const [ox, oy] = offset(t.element), tx = t.text().replace(t.find('title').text(), ''), tw0 = tw(tx, 11) + 12
       const box = { x: nx + ox + +(t.attributes('x') || 0) - 12 + tw0 / 2, y: ny + oy + +(t.attributes('y') || 0) - 4, w: tw0, h: 12 }
-      for (const b of tiles) if (b.id !== id) expect(hit(box, b), `${id} 的告警压到 ${b.id}`).toBe(false)
+      for (const b of tiles) if (b.id !== id && hit(box, b)) out.push(`${id}→${b.id}`)
       n++
     }
   }
-  expect(n).toBeGreaterThan(3)
+  return { out, n, circles: tiles.filter((t) => t.w === t.h).length }
+}
+test.each([['twin-chiller-01', 'tests/fixtures/twin-chiller-01.json'], ['schematic-air', 'tests/fixtures/twin-schematic-air.json']])('① 坐标式 %s：告警行不压别的图元（含圆形流量计）', async (_, f) => {
+  const { layout } = read(f)
+  w = mount(TwinSchematic2D, { props: { layout, live: alarmed(layout) } })
+  await flushPromises()
+  const r = alarmHits(w)
+  expect(r.out).toEqual([])
+  expect(r.n).toBeGreaterThan(3)
+})
+test('① 负例：把冷冻泵挪到流量计 FM 右上，泵的告警行横穿流量计圆圈，检测必须报出来', async () => {
+  const { layout } = read('tests/fixtures/twin-chiller-01.json')
+  const [fx, fy] = layout.view2d.nodes.fmchw
+  const lay = { ...layout, view2d: { ...layout.view2d, nodes: { ...layout.view2d.nodes, chwp1: [fx + 110, fy - 22, -90] } } }
+  w = mount(TwinSchematic2D, { props: { layout: lay, live: alarmed(lay) } })
+  await flushPromises()
+  const r = alarmHits(w)
+  expect(r.circles).toBeGreaterThan(1)
+  expect(r.out).toContain('chwp1→fmchw')
 })
 
 test('坐标式卡片（和占位框一样大）选中 / 聚焦框画在卡片之上，不会被卡片盖住', async () => {
@@ -197,4 +224,115 @@ test('坐标式卡片（和占位框一样大）选中 / 聚焦框画在卡片�
   expect(+ring.getAttribute('width')).toBeGreaterThan(+node.find('rect.tw-tile').attributes('width'))
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
   expect(css).toMatch(/focus-visible>\.tw-ring[^{]*\{[^}]*stroke:var\(--tw-sel\)/)
+})
+
+// ④ 手机端到端：看板卡片（ProcessCard）在手机宽度下，点一台带长告警的设备 → 侧栏（底部抽屉）打开，告警全文可见。
+// 自动排布图（st-demo-01 联控柜）和坐标式图（冷站 1# 冷冻泵）两个入口都测
+test.each([['自动排布 st-demo-01', () => SITES['st-demo-01'], 'cp1'], ['坐标式 twin-chiller-01', () => read('tests/fixtures/twin-chiller-01.json').layout, 'chwp1']])('④ 手机点选 %s：侧栏打开，长告警标题完整可见', async (_, get, pick) => {
+  const layout = get()
+  const id = layout.devices.find((d) => d.id === pick || d.type === (pick === 'cp1' ? 'controller' : 'pump')).id
+  const RO = globalThis.ResizeObserver, MM = window.matchMedia
+  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 360 } }]) } disconnect() {} }
+  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  try {
+    const live = { devices: { [id]: { state: 'RUN', label: '运行', running: true, values: [], alarm: { severity: 'critical', title: LONG }, alarms: [{ id: 'a1', severity: 'critical', title: LONG, since: '2026-12-10T08:00:00+08:00' }] } } }
+    TW.layout = ref(layout); TW.live = ref(live)
+    w = mount(ProcessCard, { attachTo: document.body, global: { stubs: { Twin3D: true } } })
+    await flushPromises()
+    const node = w.find(`.tw-node[data-id="${id}"]`)
+    expect(node.exists()).toBe(true)
+    expect(node.find('text.tw-al').text()).toContain('…')            // 图上是截断的
+    await node.trigger('click')
+    await flushPromises()
+    const side = w.find('.tws')
+    expect(side.exists()).toBe(true)                                   // 侧栏（手机是底部抽屉）打开
+    expect(side.text()).toContain(LONG)                                // 完整标题
+  } finally {
+    globalThis.ResizeObserver = RO; window.matchMedia = MM
+  }
+})
+
+// ---- 第 1 轮评审后补的 ----
+const CH = () => read('tests/fixtures/twin-chiller-01.json')
+test('Opus 建议 1：坐标式冷机卡片不另起「运行状态」行，4 项读数放满，功率按原来的位数（30.5，不是 30.500）', async () => {
+  const { layout } = CH()
+  const live = { devices: { ch1: { state: 'RUN', label: '运行', running: true, values: [V('p_kw', '功率', 'kW', 30.5), V('rla_pct', '电流负载率', '%', 21), V('chw_supply_c', '冷冻出水', '℃', 7.2), V('chw_return_c', '冷冻进水', '℃', 12.1)] } } }
+  w = mount(TwinSchematic2D, { props: { layout, live } })
+  await flushPromises()
+  const t = w.find('.tw-node[data-id="ch1"]').text()
+  expect(t).toContain('冷冻进水')
+  expect(t).toContain('30.5')
+  expect(t).not.toContain('30.500')
+  expect(t).not.toContain('运行状态')
+})
+test('Opus 建议 2 / ③：UNKNOWN 有自己的形状（灰底「?」），不用无测点的虚线框 / 虚线环；坐标式图也不出英文', async () => {
+  expect(view({ state: 'UNKNOWN', label: 'UNKNOWN' }).st).toBe('unknown')
+  expect(view({ state: 'UNKNOWN', label: 'UNKNOWN' }).label).toBe('状态未知')
+  const layout = SITES['st-demo-01']
+  const live = { devices: Object.fromEntries(layout.devices.filter((d) => d.type === 'compressor').map((d) => [d.id, { state: 'UNKNOWN', label: 'UNKNOWN', values: [V('p_kw', '功率', 'kW', 30.5)] }])) }
+  w = mount(TwinProcess2D, { props: { layout, live, orient: 'h' } })
+  await flushPromises()
+  const c = w.find('.tw-node.tw-t-compressor')
+  expect(c.classes()).toContain('st-unknown')
+  expect(c.find('rect.tw-tile').classes()).not.toContain('dashed')
+  expect(c.find('.tw-ic.st-unknown text.q').text()).toBe('?')
+  expect(c.find('.tw-ic .r.d').exists()).toBe(false)
+  w.unmount()
+  const ch = CH().layout
+  w = mount(TwinSchematic2D, { props: { layout: ch, live: { devices: Object.fromEntries(ch.devices.map((d) => [d.id, { state: 'UNKNOWN', label: 'UNKNOWN', values: [] }])) } } })
+  await flushPromises()
+  expect(w.text()).not.toMatch(/UNKNOWN/)
+  expect(w.text()).toContain('状态未知')
+  for (const n of w.findAll('.tw-node')) expect(n.attributes('aria-label')).not.toMatch(/UNKNOWN|：$/)
+})
+test('强哥 A1：st-demo-01 电脑上高度按内容（联控柜塞进主线下方空处，不另起一行）', () => {
+  const g = layout2D(SITES['st-demo-01'], 'h')
+  expect(g.h).toBeLessThanOrEqual(560)
+  const cc = g.nodes.get('cc'), c1 = [...g.nodes.values()].find((n) => n.depth === 0)
+  expect(cc.y + cc.h / 2).toBeLessThanOrEqual(g.h)
+  expect(cc.x).toBeGreaterThan(c1.x + c1.w / 2)
+})
+test('强哥 A2：冷站环路卡用已有测点拼出供 / 回水温度、温差、流量、运行泵数；拼不出就不显示（不再是空卡）', async () => {
+  const { layout } = CH()
+  const val = (k, v) => ({ values: [V(k, k, '', v)] })
+  const live = { devices: { sh: val('t', 7), rh: val('t', 12), fmchw: val('flow', 120), chwp1: { running: true, values: [] }, chwp2: { running: false, values: [] } } }
+  w = mount(TwinSchematic2D, { props: { layout, live } })
+  await flushPromises()
+  const cards = w.findAll('.tsc-info .tsc-ic').filter((c) => c.text().includes('环路'))
+  expect(cards).toHaveLength(1)                       // 冷却水没测点 → 不显示
+  const t = cards[0].text()
+  for (const s of ['冷冻水环路', '供水温度', '7.0', '回水温度', '12.0', '温差', '5.0', '流量', '120', '运行泵', '1 / 2']) expect(t).toContain(s)
+  w.unmount()
+  w = mount(TwinSchematic2D, { props: { layout, live: null } })
+  await flushPromises()
+  expect(w.findAll('.tsc-info .tsc-ic').filter((c) => c.text().includes('环路'))).toHaveLength(0)
+})
+test('强哥 A3：泵是蜗壳 + 切向出口 + 六片叶轮，叶片按状态着色；运行时叶轮转、reduced-motion 不转', async () => {
+  const { layout } = CH()
+  w = mount(TwinSchematic2D, { props: { layout, live: { devices: { chwp1: { state: 'RUN', label: '运行', running: true, values: [] } } } } })
+  await flushPromises()
+  const p = w.find('.tw-node[data-id="chwp1"]')
+  expect(p.classes()).toContain('st-run')
+  expect(p.find('path.tw-tile').exists()).toBe(true)                  // 出口
+  const blades = p.find('.tw-imp path.tw-blade')
+  expect(blades.classes()).toContain('st-run')
+  expect(blades.attributes('d').match(/M/g)).toHaveLength(6)
+  const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
+  expect(css).toMatch(/st-run \.tw-imp\{animation:tw-spin/)
+})
+test('强哥 A4 / Opus 建议 6：长名字先让名称独占一行（位号挪到状态行），实在放不下才省略，悬停看全文', async () => {
+  const base = SITES['st-demo-01']
+  const mid = '3# 螺杆空压机（备用）', long = '3# 螺杆空压机（备用，2019 年大修后改为变频，夜班专用）'
+  for (const [nm, cut] of [[mid, false], [long, true]]) {
+    const layout = { ...base, devices: base.devices.map((d) => (d.tag === 'C-03' ? { ...d, name: nm } : d)) }
+    w = mount(TwinProcess2D, { props: { layout, live: null, orient: 'h' } })
+    await flushPromises()
+    const n = w.findAll('.tw-node').find((x) => x.text().includes('C-03'))
+    const name = n.find('text.tw-tag')
+    if (!cut) expect(name.text()).toBe(mid)
+    else { expect(name.text()).toContain('…'); expect(name.find('title').text()).toBe(long) }
+    expect(n.findAll('.tw-chip-t').map((t) => t.text())).toContain('C-03')
+    w.unmount(); w = null
+  }
+  expect(wrapName('冷冻水泵（一号，备用）', tw('冷冻水泵（一号') + 1)[1][0]).not.toMatch(/[，。、）]/)   // 折行不把标点留在行首
 })

@@ -142,8 +142,8 @@ test('坐标式图能画 compressor / tank / filter / dryer / header / workshop�
     expect(node(t).find('.tsc-card').exists(), t).toBe(false)   // 不是退回坐标式卡片
   }
   // 各自的图元：空压机机身 + 功率、储气罐压力条 + 罐压 + 告警框、过滤器菱形、冷干机方框、总管 + 压力、车间箭头
-  // PR-5b：外观按设计稿（3.3 图元规格）——空压机 120 × 84 圆角卡片、过滤器滤头 44 宽、没有测点的冷干机 84 宽
-  expect(node('compressor').find('rect.tw-tile').attributes('width')).toBe('120')
+  // PR-5b：外观按设计稿（3.3 图元规格）——空压机 132 × 84（放得下「kW · 电表位号」） 圆角卡片、过滤器滤头 44 宽、没有测点的冷干机 84 宽
+  expect(node('compressor').find('rect.tw-tile').attributes('width')).toBe('132')
   expect(node('compressor').text()).toContain('30.5')
   expect(node('tank').find('.tw-bar .tw-bar-fill').exists()).toBe(true)
   expect(node('tank').text()).toContain('0.652')

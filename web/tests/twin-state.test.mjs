@@ -153,7 +153,7 @@ test('PR-5b 2D 状态：五种状态 st；UNKNOWN 不出英文（和后端 STATE
   assert.equal(view({ state: 'OFFLINE', label: '离线（未接入）' }).label, '离线（未接入）')
   for (const l of Object.values(STATE_VIEW).map((v) => v.label)) assert.doesNotMatch(l, /[A-Z]{3,}/)
   const st = (s) => view({ state: s }).st
-  assert.deepEqual(['LOAD', 'UNLOAD', 'RUN', 'STOP', 'FAULT', 'OFFLINE', 'NO_POINT', 'UNKNOWN'].map(st), ['run', 'run', 'run', 'stop', 'alarm', 'offline', 'nopoint', 'nopoint'])
+  assert.deepEqual(['LOAD', 'UNLOAD', 'RUN', 'STOP', 'FAULT', 'OFFLINE', 'NO_POINT', 'UNKNOWN'].map(st), ['run', 'run', 'run', 'stop', 'alarm', 'offline', 'nopoint', 'unknown'])   // UNKNOWN 有读数但判不出状态，单独一种形状（不是无测点）
   assert.equal(view({ state: 'UNLOAD' }).cls, 'warn')   // 3D / 侧栏的颜色不变
   assert.equal(devView({ has_points: false }, undefined).st, 'nopoint')
   assert.equal(devView({ has_points: true }, undefined).label, '状态未知')

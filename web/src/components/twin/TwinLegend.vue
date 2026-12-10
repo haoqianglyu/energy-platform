@@ -8,7 +8,7 @@ import { MEDIA, legendMedia } from '../../twin/state.js'
 const props = defineProps({ compact: Boolean, water: Boolean, layout: Object, is3d: Boolean })   // water：水系统（冷站）——没有加载 / 卸载、压力 / 功率曲线
 const media = computed(() => legendMedia(props.layout))
 const band = computed(() => (props.layout?.devices || []).some((d) => d.band))
-const ST = [['run', '运行'], ['stop', '停机'], ['alarm', '告警'], ['offline', '离线'], ['nopoint', '无测点']]
+const ST = [['run', '运行'], ['stop', '停机'], ['alarm', '告警'], ['offline', '离线'], ['nopoint', '无测点'], ['unknown', '状态未知']]
 </script>
 
 <template>

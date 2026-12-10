@@ -11,7 +11,7 @@ export const STATE_VIEW = {
   STOP: { cls: 'off', icon: 'square', label: '停机', st: 'stop' },
   OFFLINE: { cls: 'off', icon: 'unlink', label: '离线', st: 'offline' },
   // 后端 STATE_LABEL 写的是英文 UNKNOWN（判不出状态：电表数据质量不是 GOOD），界面上一律写中文，见 view()
-  UNKNOWN: { cls: 'unknown', icon: 'question', label: '状态未知', st: 'nopoint' },
+  UNKNOWN: { cls: 'unknown', icon: 'question', label: '状态未知', st: 'unknown' },
   FAULT: { cls: 'crit', icon: 'cross', label: '故障', st: 'alarm' },
   NORMAL: { cls: 'good', icon: 'dot', label: '压力正常', st: 'run' },
   LOW: { cls: 'crit', icon: 'down', label: '低于下限', st: 'alarm' },
@@ -324,10 +324,23 @@ export function layout2D(layout, orient = 'h') {
   const extras = layout.devices.filter((d) => !dmap.has(d.id)).map((d) => d.id)
   let extra = 0
   if (orient === 'h') {
-    // 工艺外设备排在下方；超过工艺图宽度（至少 760）就换行，不把整张图撑宽
+    // 工艺外设备先塞进主线下方的空处（底边对齐、从第 2 列起、不碰已有占位），图就不会因为它多出一截高度；
+    // 塞不下的排在下方，超过工艺图宽度（至少 760）就换行，不把整张图撑宽
     const maxW = Math.max(lenAlong, 760)
-    let p = PAD, rowY = lenAcross, rowH = 0
+    const free = (b) => ![...nodes.values()].some((o) => Math.abs(o.x - b.x) * 2 < o.w + b.w + 8 && Math.abs(o.y - b.y) * 2 < o.h + b.h + 8)
+    let tx = PAD + along[0] + GAP
+    const left = []
     for (const id of extras) {
+      const [a, b] = sz(layout.devices.find((x) => x.id === id))
+      let put = null
+      for (let x0 = tx; !put && x0 + a <= lenAlong - PAD; x0 += 8) {
+        const c = { x: x0 + a / 2, y: lenAcross - PAD - b / 2, w: a, h: b, extra: true }
+        if (free(c)) put = c
+      }
+      if (put) { nodes.set(id, put); tx = put.x + a / 2 + GAP } else left.push(id)
+    }
+    let p = PAD, rowY = lenAcross, rowH = 0
+    for (const id of left) {
       const [a, b] = sz(layout.devices.find((x) => x.id === id))
       if (p > PAD && p + a > maxW - PAD) { p = PAD; rowY += rowH + 8; rowH = 0 }
       nodes.set(id, { x: p + a / 2, y: rowY + b / 2, w: a, h: b, extra: true })

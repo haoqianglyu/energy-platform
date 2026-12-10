@@ -16,11 +16,11 @@ const W = () => props.x.n.w - (props.x.n.flush ? 0 : 12), H = () => props.x.n.h 
 const names = () => wrapName(props.x.dev.name, W() - 28)
 // 水泵 / 冷机 / 冷却塔（RUN_ROW）：后端按 run 测点判运行 / 停机（不进读数），卡里另起一行「运行状态」，读数取前 3 行
 function rows() {
-  const x = props.x, run = RUN_ROW.has(x.dev.type)
+  const x = props.x, run = RUN_ROW.has(x.dev.type) && !x.n.flush   // 坐标式卡片右上角已写状态：不另起「运行状态」行，读数放满
   const fit = Math.floor((H() - CARD_Y.foot - CARD_Y.row - (names().length - 1) * CARD_Y.step - (x.alarm ? CARD_Y.step : 0)) / CARD_Y.step) + 1
   return (x.d?.values || []).filter((v) => v.key !== 'run' && v.key !== 'fault').slice(0, run ? 3 : 4).map((v) => ({
     k: v.key, label: v.label, est: v.kind === 'estimated', unit: v.unit === 's 前' ? 's 前' : v.unit === '℃' ? '°C' : v.unit || '',
-    text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' ? 3 : undefined),
+    text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' && !x.n.flush ? 3 : undefined),
     bad: v.value == null || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
   })).concat(run ? [{ k: '_run', label: '运行状态', unit: '', text: stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : []).slice(0, Math.max(0, fit))
 }

@@ -5,7 +5,7 @@ import { fmtVal } from '../../../twin/state.js'
 import { nodeProps } from './common.js'
 
 defineProps(nodeProps)
-const txt = (x) => { const v = x.d?.values?.find((q) => q.key !== 'run' && q.key !== 'fault'); return `${x.dev.tag || x.dev.name}${v ? ` ${fmtVal(v)} ${v.unit || ''}` : ''}` }
+const txt = (x) => { const v = x.d?.values?.find((q) => q.key !== 'run' && q.key !== 'fault'); return `${x.dev.tag || x.dev.name}${v ? ` ${fmtVal(v)} ${v.unit === '℃' ? '°C' : v.unit || ''}` : ''}` }
 </script>
 
 <template>

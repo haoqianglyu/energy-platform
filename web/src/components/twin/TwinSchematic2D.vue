@@ -22,7 +22,6 @@ const EQUIP = new Set(['chiller', 'pump', 'tower'])
 const flows = computed(() => linkFlows(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const segs = (pts) => pts.slice(1).map((q, i) => [pts[i], q])
-const barSegs = computed(() => Object.values(V.value.bars || {}).map(([a, b]) => [a, b, 9]))
 const pipes = computed(() => {
   const drawn = []
   return (props.layout.topology?.pipes || []).map((p) => {
@@ -33,7 +32,7 @@ const pipes = computed(() => {
     const m = medium(p.medium)
     const on = LOOP_OF[p.medium] ? !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running) : !p.bypass && !!flows.value.get(`${p.a[0]}>${p.b[0]}`)
     const over = crossesBar(pts)
-    const d = pipePath(pts, [...drawn, ...(over ? barSegs.value : [])])
+    const d = pipePath(pts, drawn)   // 跨母管不起拱（母管粗，拱像在母管上咬了个缺口）：压在母管上面直接过，靠管壳描边分开
     drawn.push(...segs(pts))
     return { id: p.id, d, m, med: p.medium, on, bypass: p.bypass, note: p.note, over }
   }).filter(Boolean)
@@ -90,7 +89,30 @@ function measure() {
     if (b && b.width > 0) bb.value = [Math.floor(b.x - 12), Math.floor(b.y - 8), Math.ceil(b.width + 24), Math.ceil(b.height + 16)]
   } catch { /* 未渲染 */ }
 }
-const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, live: props.live?.scene?.loops?.[lp.id] })))
+// 环路摘要卡：后端场景（scene.loops）有就用；没有就拿本环路上已有测点拼——供 / 回水温度（供水侧、回水侧集管的 t）、
+// 温差、流量（环路上的流量计）、运行泵数；一行都拼不出来就不显示这张卡（以前是空卡）
+const loopRows = (lp) => {
+  const live = props.live?.scene?.loops?.[lp.id]?.values
+  if (live?.length) return live.map((v) => ({ key: v.key, name: v.name, val: n(v.value, v.dp), unit: un(v.unit) }))
+  const fam = String(lp.medium || '').replace(/_[sr]$/, ''), pipes = props.layout.topology?.pipes || []
+  const on = (side) => new Set(pipes.filter((p) => p.medium === `${fam}_${side}`).flatMap((p) => [p.a[0], p.b[0]]))
+  const all = new Set([...on('s'), ...on('r')]), devs = props.layout.devices
+  const val = (id, key) => D.value[id]?.values?.find((v) => v.key === key)?.value
+  // 集管归哪一侧：按连着的供 / 回水管根数多少算（分水器到集水器的旁通管不算数）
+  const cnt = (id, side) => pipes.filter((p) => p.medium === `${fam}_${side}` && (p.a[0] === id || p.b[0] === id)).length
+  const hdrT = (a, b) => devs.filter((d) => d.type === 'water_header' && cnt(d.id, a) > cnt(d.id, b)).map((d) => val(d.id, 't')).find((v) => v != null)
+  const ts = hdrT('s', 'r'), tr = hdrT('r', 's')
+  const flow = devs.filter((d) => all.has(d.id)).map((d) => val(d.id, 'flow')).find((v) => v != null)
+  const pumps = devs.filter((d) => d.type === 'pump' && all.has(d.id))
+  const rows = []
+  if (ts != null) rows.push({ key: 'ts', name: '供水温度', val: n(ts, 1), unit: '°C' })
+  if (tr != null) rows.push({ key: 'tr', name: '回水温度', val: n(tr, 1), unit: '°C' })
+  if (ts != null && tr != null) rows.push({ key: 'dt', name: '温差', val: n(Math.abs(tr - ts), 1), unit: 'K' })
+  if (flow != null) rows.push({ key: 'f', name: '流量', val: n(flow, 0), unit: 'm³/h' })
+  if (pumps.some((d) => D.value[d.id])) rows.push({ key: 'p', name: '运行泵', val: `${pumps.filter((d) => D.value[d.id]?.running).length} / ${pumps.length}`, unit: '台' })
+  return rows
+}
+const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, rows: loopRows(lp) })).filter((lp) => lp.rows.length))
 const txt = (v) => (v.value == null ? '—' : typeof v.value === 'string' ? v.value : fmtVal(v))
 const n = (v, dp) => (v == null ? '—' : Number(v).toFixed(dp))
 // 等宽字体缺「℃」字形，回退字体在 tspan 里被裁成「(」：图内单位统一写成 °C
@@ -144,9 +166,9 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
         <span class="tsc-lp-bar" :style="{ background: MED_COLOR[lp.medium] }" />
         <span class="text-[13px] font-semibold">{{ lp.label }}</span>
       </div>
-      <div v-for="v in lp.live?.values || []" :key="v.key" class="flex justify-between gap-2 text-xs">
+      <div v-for="v in lp.rows" :key="v.key" class="flex justify-between gap-2 text-xs">
         <span class="text-muted-foreground">{{ v.name }}</span>
-        <span class="whitespace-nowrap font-mono">{{ n(v.value, v.dp) }} <span class="text-muted-foreground">{{ un(v.unit) }}</span></span>
+        <span class="whitespace-nowrap font-mono">{{ v.val }} <span class="text-muted-foreground">{{ v.unit }}</span></span>
       </div>
     </Card>
   </div>
