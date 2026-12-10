@@ -171,3 +171,16 @@ test('处理段压降（竖排小图标行）：整行放不下时先去掉「�
     w.unmount(); w = null
   }
 })
+
+// #142 遗留（Opus 第 2 轮细节 1）：竖排快照里原来没有处理段压降行（带压降的 live 走的是 all 站形，不出小图标行）。
+// st-demo-01 竖排 + treatment_drop（v1 → 总管，带警示），360 / 375 / 390 三档各钉一张整段 SVG：压降行在哪一行、基线（r.y + 32）、
+// 截断后的文字都在里面。带警示时这三档都放不下整行，都是去掉「（两端实测差）」、留着警示的那种；放得下整行的情况见上一条测试
+const svgOf = (wr) => wr.find('svg.tw2d').element.outerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/></g, '>\n<')
+test.each(PHONES)('st-demo-01 竖排带压降警示（%i 宽）：整段 SVG 和快照相同，压降行在处理段小图标行、带警示', async (phone, cw) => {
+  await mountAt(v1(DEMO1), cw, { devices: {}, summary: { treatment_drop: { from: 'v1', to: 'hdr', value: 0.061, warn: true, threshold: 0.05 } } })
+  const t = w.find('text.tw-drop-t')
+  expect(t.exists()).toBe(true)
+  expect(t.classes()).toContain('tw-drop-warn')
+  expect(t.text()).toContain('⚠')
+  await expect(svgOf(w)).toMatchFileSnapshot(`__snapshots__/twin-narrow/st-demo-01-v-drop-${phone}.html`)
+})
