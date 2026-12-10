@@ -3,7 +3,7 @@
 // - brand：响应式，页头 / 侧栏 / 页面标题 / 打印页眉 / 客服行都读它。未登录、取失败 = 平台缺省。
 // - 一个账号跨两家代理商时按当前项目取（station_id）：切项目再取一次；先发的请求后回来不覆盖后发的（loadBrand 的序号）。
 // 本文件只放状态和纯函数，不引数据层（登录页首屏也会引它）；取数函数由调用方传进来。
-import { reactive } from 'vue'
+import { reactive, watch } from 'vue'
 
 export const PLATFORM = Object.freeze({
   name: '刻度云',
@@ -13,30 +13,55 @@ export const PLATFORM = Object.freeze({
 })
 export const POWERED_BY = `技术支持：${PLATFORM.name}`
 const EMPTY_SUPPORT = { name: null, phone: null, email: null, hours: null }
-const DEFAULT = () => ({ ...PLATFORM, source: 'default', logo_light_url: null, logo_dark_url: null, icon_url: null, support: { ...EMPTY_SUPPORT }, show_powered_by: false })
+const DEFAULT = () => ({ ...PLATFORM, source: 'default', logo_light_url: null, logo_dark_url: null, icon_url: null, support: { ...EMPTY_SUPPORT }, show_powered_by: false, ready: false })
 
 export const brand = reactive(DEFAULT())
 
-/** 接口结果 → brand。source 不是 agent（平台缺省）或结果不像样 → 整体回到平台缺省（缺省时客服是平台设置里的，见 contactLine） */
-export function applyBrand(b) {
-  if (!b || b.source !== 'agent' || !b.name) return Object.assign(brand, DEFAULT(), b?.source === 'default' && b.support ? { support: { ...EMPTY_SUPPORT, ...b.support } } : {})
+/** 接口结果 → brand。source 不是 agent（平台缺省）或结果不像样 → 整体回到平台缺省（缺省时客服是平台设置里的，见 contactLine）。
+ *  ready = 已经按当前账号定下来（取到了、取失败按缺省、或用了上次的缓存）；复位后是 false，客服行等它为 true 才显示，免得先闪平台客服 */
+export function applyBrand(b, ready = true) {
+  if (!b || b.source !== 'agent' || !b.name) {
+    Object.assign(brand, DEFAULT(), b?.source === 'default' && b.support ? { support: { ...EMPTY_SUPPORT, ...b.support } } : {}, { ready })
+    return
+  }
   Object.assign(brand, DEFAULT(), {
     source: 'agent', name: b.name, en: '', tagline: b.tagline || '', slogan: '',
     logo_light_url: b.logo_light_url || null, logo_dark_url: b.logo_dark_url || null, icon_url: b.icon_url || null,
-    support: { ...EMPTY_SUPPORT, ...(b.support || {}) }, show_powered_by: b.show_powered_by !== false,
+    support: { ...EMPTY_SUPPORT, ...(b.support || {}) }, show_powered_by: b.show_powered_by !== false, ready,
   })
 }
 
+// 上次取到的品牌按登录名存一份（localStorage，只存一个账号的）：下次打开页面先用它，不用等 /api/stations + /api/brand 两个请求回来，
+// 贴牌客户刷新时不会先闪一下刻度云。换账号不用别人的；退出登录 / 会话过期清掉。
+const CACHE_KEY = 'newco.brand.last'
+const ls = () => { try { return globalThis.localStorage || null } catch { return null } }
+let cacheUser = null
+/** 登录后、取品牌之前调用：记住当前账号，有这个账号上次的品牌就先用上 */
+export function primeBrand(username) {
+  cacheUser = username || null
+  if (!cacheUser) return
+  try {
+    const c = JSON.parse(ls()?.getItem(CACHE_KEY) || 'null')
+    if (c?.u === cacheUser) applyBrand(c.b)
+    else ls()?.removeItem(CACHE_KEY)
+  } catch { /* 缓存坏了就当没有 */ }
+}
+
 let seq = 0
-/** 退出登录 / 会话过期：回到平台缺省，正在路上的请求作废 */
-export function resetBrand() { seq++; applyBrand(null) }
-/** 取品牌并覆盖。fetcher(stationId) 返回 /api/brand 的结果；失败 = 平台缺省。只认最后一次调用的结果 */
+/** 退出登录 / 会话过期：回到平台缺省，正在路上的请求作废，清掉缓存 */
+export function resetBrand() {
+  seq++; cacheUser = null; applyBrand(null, false)
+  try { ls()?.removeItem(CACHE_KEY) } catch { /* 隐私模式 */ }
+}
+/** 取品牌并覆盖。fetcher(stationId) 返回 /api/brand 的结果；失败 = 平台缺省。只认最后一次调用的结果；取到了就记进缓存 */
 export async function loadBrand(fetcher, stationId = null) {
   const my = ++seq
   let b = null
   try { b = await fetcher(stationId) } catch { b = null }
-  if (my === seq) applyBrand(b)
-  return my === seq
+  if (my !== seq) return false
+  applyBrand(b)
+  if (b && cacheUser) try { ls()?.setItem(CACHE_KEY, JSON.stringify({ u: cacheUser, b })) } catch { /* 存不下就算了 */ }
+  return true
 }
 
 /** 经销商贴牌中（不是平台缺省） */
@@ -54,3 +79,12 @@ export function supportText(s) {
 }
 /** 看板上「续费请联系服务商」后面接的经销商联系方式：只有经销商贴牌时给（平台缺省维持原文案，现有页面不变） */
 export const renewContact = (b = brand) => (isAgent(b) ? supportText(b.support) : '')
+
+// 页面标题（看板 / 管理平台）：跳页时写，牌子换了（取到经销商的、切项目、退出复位）再写一次
+export const boardTitle = (to) => (to.meta.title ? `${to.meta.title} · ${brand.name}` : brandTitle())
+export const adminTitle = (to) => `${to.meta.title ? to.meta.title + ' · ' : ''}${brand.name}管理平台`
+export function syncTitle(router, fmt) {
+  const set = (to) => { document.title = fmt(to) }
+  router.afterEach(set)
+  watch(() => [brand.name, brand.tagline], () => set(router.currentRoute.value))
+}

@@ -187,8 +187,11 @@ describe('品牌设置页', () => {
     expect($('brand-img-err-logo_light').textContent).toContain('只能传 PNG')
     await upload('icon', png(64, 32))
     expect($('brand-img-err-icon').textContent).toBe('方形图标：必须是正方形（现在是 64×32）')
+    const read = vi.spyOn(File.prototype, 'arrayBuffer')
     await upload('logo_dark', png(360, 96, 300 * 1024))
     expect($('brand-img-err-logo_dark').textContent).toContain('超过 256 KB')
+    expect(read).not.toHaveBeenCalled()   // 太大的先按 file.size 拦下，不读进内存
+    read.mockRestore()
     expect(api.putBrandImage).not.toHaveBeenCalled()
     await upload('logo_light', png(360, 96))
     expect(api.putBrandImage.mock.calls[0][0]).toBe(2)
@@ -214,6 +217,13 @@ describe('mock 接口口径（同 newco/api_brand.py）', () => {
     const bad = mockAdmin('PUT', '/admin/agents/2/brand/images/icon', { png_base64: toBase64(png(64, 32)) }, ag)
     expect([bad.status, bad.json.code]).toEqual([422, 'brand_invalid'])
     expect(mockAdmin('GET', '/brand', undefined, ag).json.name).toBe('锡能云')
-    expect(mockAdmin('GET', '/brand', undefined, plat).json.source).toBe('default')
+    expect(mockAdmin('GET', '/brand', undefined, plat).json).toMatchObject({ source: 'default', support: { phone: '400-820-1234' } })   // 缺省带平台客服（同后端）
+  })
+  test('mock：代理商停用 → 其客户看到缺省；重新启用原样恢复', () => {
+    const ag = fixtureMe('agent_admin'), plat = { ...fixtureMe('platform_admin'), username: 'admin' }
+    expect(mockAdmin('POST', '/admin/agents/2/disable', { confirm: 'agt-wuxi' }, plat).status).toBe(200)
+    expect(mockAdmin('GET', '/brand', undefined, ag).json.source).toBe('default')
+    expect(mockAdmin('POST', '/admin/agents/2/enable', { confirm: 'agt-wuxi' }, plat).status).toBe(200)
+    expect(mockAdmin('GET', '/brand', undefined, ag).json.name).toBe('锡能云')
   })
 })

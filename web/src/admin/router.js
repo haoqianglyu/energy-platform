@@ -4,8 +4,7 @@ import { hadSession, shouldDropOnClose, clearMark } from './session.js'
 import { NAV, can, canSee, homePath } from './nav.js'
 import { ensureMe, clearMe } from './me.js'
 import { api } from './api.js'
-import { brand, loadBrand, resetBrand } from '../brand.js'
-import { watch } from 'vue'
+import { loadBrand, resetBrand, primeBrand, syncTitle, adminTitle } from '../brand.js'
 import AdminLayout from './layouts/AdminLayout.vue'
 import { installChunkReload } from '../chunkReload.js'
 import Login from './views/Login.vue'
@@ -87,17 +86,16 @@ setUnauthorizedHandler(() => {
   if (cur.name !== 'login') router.replace({ name: 'login', query: { redirect: cur.fullPath, expired: '1' } })
 })
 // 侧栏、页面标题、许可卡片 / 无授权页的客服行跟着牌子走（P1-18）：登录后按账号取一次 /api/brand（不带 station_id = 看板缺省项目那家），
-// 换账号重取，退出 / 未登录回到平台缺省（登录页不换牌）
+// 换账号重取（先用这个账号上次的缓存），退出 / 未登录回到平台缺省（登录页不换牌）
 let brandFor = null
 function syncBrand(u) {
   const who = u?.username || null
   if (who === brandFor) return
   brandFor = who
-  if (who) loadBrand(() => api.currentBrand()); else resetBrand()
+  if (who) { primeBrand(who); loadBrand(() => api.currentBrand()) } else resetBrand()
 }
-const setTitle = (to) => { document.title = `${to.meta.title ? to.meta.title + ' · ' : ''}${brand.name}管理平台` }
-watch(() => brand.name, () => setTitle(router.currentRoute.value))
-router.afterEach((to) => { setTitle(to); if (to.name && to.name !== 'login' && to.name !== 'forbidden') prefetch() })
+syncTitle(router, adminTitle)
+router.afterEach((to) => { if (to.name && to.name !== 'login' && to.name !== 'forbidden') prefetch() })
 // 发版后旧标签页：没加载过的页面分包已 404，跳转会被静默中止（菜单点不动、刷新才好）→ 整页跳到目标页
 installChunkReload(router)
 // 登录后空闲时把各页分包预先下载：点菜单不用再等网络，发版后已开着的页面也少踩上面那种 404

@@ -1,12 +1,13 @@
 <script setup>
 // 品牌设置（P1-18）：代理商管理员改自己代理商的牌子。只给代理商范围（菜单 only: 'agent'，路由守卫同口径）；
-// 平台管理员在代理商详情的「品牌」页签里改。代理商取 /api/admin/me 的 scopes 里第一个代理商（一个账号挂多家代理商时只改第一家）。
+// 平台管理员在代理商详情的「品牌」页签里改。代理商取 /api/admin/me 的 scopes 里的代理商。
 import { computed } from 'vue'
 import TitleIcon from '../components/TitleIcon.vue'
 import BrandPanel from '../components/BrandPanel.vue'
 import { me } from '../me.js'
 
-const agentId = computed(() => (me.value?.scopes || []).find((s) => s.kind === 'agent' && s.agent?.id)?.agent.id ?? null)
+// 挂多家代理商时取 id 最小的那家（同后端名下没项目时的选法 min(P.agent_ids)），其余在代理商详情里改
+const agentId = computed(() => { const ids = (me.value?.scopes || []).map((s) => (s.kind === 'agent' ? s.agent?.id : null)).filter(Boolean); return ids.length ? Math.min(...ids) : null })
 </script>
 
 <template>

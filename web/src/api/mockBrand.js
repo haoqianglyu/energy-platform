@@ -18,29 +18,33 @@ const db = {
     images: { logo_light: img(logoLight, 1742, 360, 96), logo_dark: img(logoDark, 1740, 360, 96), icon: img(icon, 875, 96, 96) } }),
   3: row({ brand_name: '鲁中压缩空气' }),
 }
-const DEFAULT = { source: 'default', name: '刻度云', tagline: '工商业能源设备运维节能平台', logo_light_url: null, logo_dark_url: null, icon_url: null,
-  support: { name: null, phone: null, email: null, hours: null }, show_powered_by: false }
-const current = (aid) => {
-  const r = db[aid]
-  if (!r || !r.enabled) return DEFAULT
+// 平台缺省：客服是平台设置里的（同 api_brand.py _default）；sup = 平台设置的客服，由 mock.js 传进来
+const DEFAULT = (sup) => ({ source: 'default', name: '刻度云', tagline: '工商业能源设备运维节能平台', logo_light_url: null, logo_dark_url: null, icon_url: null,
+  support: { name: null, phone: null, email: null, hours: null, ...sup }, show_powered_by: false })
+// 开通了、代理商没停用（agents 里 status = active）才用经销商的牌子（同 api_brand.py LIVE）
+const current = (aid, sup, agents) => {
+  const r = db[aid], ag = agents?.find((a) => a.id === aid)
+  if (!r || !r.enabled || (ag && (ag.status !== 'active' || ag.is_direct))) return DEFAULT(sup)
   return { source: 'agent', name: r.brand_name, tagline: r.tagline, support: { ...r.support }, show_powered_by: r.show_powered_by,
     ...Object.fromEntries(KINDS.map((k) => [`${k}_url`, r.images[k]?.url || null])) }
 }
 
 /** 看板 GET /api/brand?station_id=（client.js getBrand 后端不通时） */
-export function mockBrand(stationId) {
+export function mockBrand(stationId, sup = {}) {
   let on = false
   try { on = localStorage.getItem('newco.mock.brand') === '1' } catch { /* 无 localStorage */ }
-  return on && (stationId == null || [1, 2].includes(Number(stationId))) ? current(2) : DEFAULT
+  return on && (stationId == null || [1, 2].includes(Number(stationId))) ? current(2, sup) : DEFAULT(sup)
 }
 
-/** 管理平台：命中返回 { status, json }，不归这里管返回 null。ctx.agents = 代理商表，ctx.stationAgent(sid) = 项目所属代理商 */
+/** 管理平台：命中返回 { status, json }，不归这里管返回 null。ctx.agents = 代理商表，ctx.stationAgent(sid) = 项目所属代理商，
+ *  ctx.defaultAgent() = 不带 station_id 时按账号缺省项目所属的代理商（同 api_brand.py _which_agent），ctx.support() = 平台设置的客服 */
 export function brandApi(method, p, q, body, me, ctx) {
   const ss = me?.scopes || [], plat = ss.some((s) => s.kind === 'platform'), mine = ss.map((s) => s.agent?.id).filter(Boolean)
   if (p === '/brand' && method === 'GET') {
-    if (plat) return ok(DEFAULT)
+    const sup = ctx.support()
+    if (plat) return ok(DEFAULT(sup))
     const sid = q.get('station_id')
-    return ok(current(sid ? ctx.stationAgent(Number(sid)) : mine[0]))
+    return ok(current(sid ? ctx.stationAgent(Number(sid)) : ctx.defaultAgent(), sup, ctx.agents))
   }
   const m = p.match(/^\/admin\/agents\/(\d+)\/brand(?:\/images\/(\w+))?$/)
   if (!m) return null

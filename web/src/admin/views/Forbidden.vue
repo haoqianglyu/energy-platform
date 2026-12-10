@@ -9,7 +9,8 @@ import { support, loadSupport, contactLine } from '../support.js'
 import { brand } from '../../brand.js'
 
 loadSupport()
-const contact = computed(() => contactLine(brand, support.value))   // 经销商贴牌时是经销商的客服（P1-18）
+// 经销商贴牌时是经销商的客服（P1-18）；品牌还没定下来（ready）前不显示，免得先闪平台客服
+const contact = computed(() => (brand.ready ? contactLine(brand, support.value) : ''))
 
 const router = useRouter()
 async function out() { await logout(); router.replace({ name: 'login' }) }

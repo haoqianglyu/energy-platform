@@ -14,7 +14,7 @@ import BrandLogo from '@/components/BrandLogo.vue'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
 import { loadBrand, supportText, POWERED_BY } from '@/brand.js'
-import { KINDS, LIMITS, checkPng, toBase64 } from '../brandImage.js'
+import { KINDS, LIMITS, MAX_BYTES, checkPng, toBase64 } from '../brandImage.js'
 
 const props = defineProps({ agentId: { type: Number, required: true } })
 const FIELDS = [['brand_name', '品牌名称', 20, '如：锡能云'], ['tagline', '副标题', 40, '如：空压站节能服务'], ['support_name', '客服联系人', 40, '如：客服中心'],
@@ -64,6 +64,7 @@ async function pick(kind, ev) {
   const f = ev.target.files?.[0]; ev.target.value = ''
   if (!f) return
   imgErr.value = { ...imgErr.value, [kind]: '' }
+  if (f.size > MAX_BYTES) { imgErr.value = { ...imgErr.value, [kind]: checkPng(kind, null, f.size) }; return }   // 先看大小，太大不读进内存
   const bytes = new Uint8Array(await f.arrayBuffer())
   const bad = checkPng(kind, bytes, f.size)
   if (bad) { imgErr.value = { ...imgErr.value, [kind]: bad }; return }

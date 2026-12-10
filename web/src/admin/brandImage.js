@@ -6,7 +6,7 @@ export const KINDS = ['logo_light', 'logo_dark', 'icon']
 export const LIMITS = {
   logo_light: ['浅色底 logo', 32, 1600, 16, 800, false, '页头、侧栏（浅色主题）用，建议透明底、高 96 像素左右'],
   logo_dark: ['深色底 logo', 32, 1600, 16, 800, false, '深色主题用；不传就用浅色底那张'],
-  icon: ['方形图标', 32, 1024, 32, 1024, true, '侧栏收起、手机页头用，正方形'],
+  icon: ['方形图标', 32, 1024, 32, 1024, true, '管理平台侧栏用；看板页头没传横版 logo 时也用它，正方形'],
 }
 const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 

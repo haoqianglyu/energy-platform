@@ -1,6 +1,6 @@
 // 必须最先引入：声明 CSS 层顺序（legacy < theme < base < components < utilities），见 styles/tailwind.css
 import './styles/tailwind.css'
-import { createApp, watch } from 'vue'
+import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 
 // 旧的 #/xxx 链接（书签、展厅大屏）自动转成 /xxx（11/13 改为 history 路由，Shuai 建议）
@@ -14,7 +14,7 @@ import './styles/base.css'
 import './styles/chart-tokens.css'
 import './styles/themes.css'
 import './styles/monitor.css'
-import { brand, brandTitle } from './brand.js'
+import { syncTitle, boardTitle } from './brand.js'
 import { installChunkReload } from './chunkReload.js'
 
 // 路由级拆分：登录页随入口包（首屏只要它）；登录后的页面按需加载（echarts / 孪生 / three 都在这些 chunk 里）
@@ -60,10 +60,7 @@ setUnauthorizedHandler(() => {
   if (cur.name === 'login') return
   router.replace({ name: 'login', query: { ...(cur.fullPath === '/' ? {} : { redirect: cur.fullPath }), expired: '1' } }) // expired → 登录页提示「登录已过期」
 })
-// 页面标题跟着牌子走：登录后取到经销商的牌子（P1-18）或切项目换了牌子时再写一次；登录页始终是平台缺省（退出时 brand 已复位）
-const setTitle = (to) => { document.title = to.meta.title ? `${to.meta.title} · ${brand.name}` : brandTitle() }
-router.afterEach(setTitle)
-watch(() => [brand.name, brand.tagline], () => setTitle(router.currentRoute.value))
+syncTitle(router, boardTitle)   // 页面标题跟着牌子走（P1-18）；登录页始终是平台缺省（退出时 brand 已复位）
 
 // 菜单切换慢（无锡→香港，首次点开才下载该页代码）：
 // 1) 登录进来后空闲时把常用页面的代码预先下载好，点菜单就不用再等网络；

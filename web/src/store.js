@@ -3,7 +3,8 @@
 // 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
 import { ref, shallowRef, computed, watch } from 'vue'
 import { getOverview, getStations, getBrand, setNotEnabledHandler } from './api/client.js'
-import { loadBrand, resetBrand } from './brand.js'
+import { loadBrand, resetBrand, primeBrand } from './brand.js'
+import { user } from './auth.js'
 import { stationProducts, pagesOf } from './products.js'
 import { NAV, productOk, featureOk } from './nav.js'
 import { createPoller } from './lib/usePolling.js'
@@ -96,6 +97,7 @@ watch(stationId, (sid) => { if (sid != null) loadBrand(getBrand, sid) })
 export async function startPolling() {
   if (timer) return
   timer = setInterval(() => { now.value = Date.now() }, 1000)
+  primeBrand(user.value?.username)   // 先用这个账号上次的品牌，站点和品牌取回来再换（P1-18，免得贴牌客户每次先闪刻度云）
   const my = life
   if (stationId.value == null) await loadStations()
   if (my !== life || !timer) return   // 等站点列表期间已登出：不再启动（codex / fable 审查）
