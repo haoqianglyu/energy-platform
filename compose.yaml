@@ -79,6 +79,7 @@ services:
       - ./deploy/db/init/99zl-energy-category.sql:/docker-entrypoint-initdb.d/99zl-energy-category.sql:ro    # 用电分类（P1-13a）：大类 / 细分 / 区域 / 电表用电配置，总表口径
       - ./deploy/db/init/99zm-energy-config-write.sql:/docker-entrypoint-initdb.d/99zm-energy-config-write.sql:ro    # 用电分类写接口（P1-13b）：newco_api 的写权限（按列）
       - ./deploy/db/init/99zn-twin-layout.sql:/docker-entrypoint-initdb.d/99zn-twin-layout.sql:ro    # 孪生图版本（组态孪生图 PR-3）：不可变版本 + 每站发布 / 草稿
+      - ./deploy/db/init/99zp-agent-brand.sql:/docker-entrypoint-initdb.d/99zp-agent-brand.sql:ro    # 经销商贴牌（P1-17）：agent_brand 表
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:

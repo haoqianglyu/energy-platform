@@ -72,6 +72,8 @@ ACTION_LABELS = {
     "energy_category.update": "修改用电大类",
     "twin_layout.draft_save": "保存孪生图草稿", "twin_layout.draft_discard": "丢弃孪生图草稿", "twin_layout.import": "导入孪生图",
     "twin_layout.publish": "发布孪生图", "twin_layout.rollback": "回滚孪生图", "twin_layout.withdraw": "撤回孪生图发布",
+    "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
+    "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",

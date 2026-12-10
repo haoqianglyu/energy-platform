@@ -38,6 +38,7 @@ ADMIN_CAPS: dict[str, dict[str, str]] = {
     "alarms":   {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 告警中心（二期第 16 段，§6.2）：巡查员 / AI 巡检账号只读
     "maintenance": {**_ALL_RO, "platform_admin": "rw", "agent_admin": "rw", "tenant_admin": "rw", "site_manager": "rw", "operator": "rw"},  # 维护窗口：时长上限按角色在接口里判（alarm_lifecycle.MAINT_MAX_S）
     "settings": {"platform_admin": "rw"},                                          # 平台设置（占位）
+    "brand":    {"platform_admin": "rw", "agent_admin": "rw"},                     # 品牌（贴牌，P1-17）：代理商只能读写自己的（接口里判）；开通 / 关闭只给平台
     "account":  {r: "rw" for r in ROLE_ORDER},                                     # 我的账号（本人）
 }
 # 只读账号：能力表里的 rw 一律降成 ro（含本人改密）。演示账号 demo-admin 的密码是公开的（§1.3 细则 2 末句），
