@@ -46,6 +46,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import audit as audit_mod, auth, authz, twin
 from . import alarm_lifecycle, diag, license
+from . import products as product_mod   # 函数参数里常有 products，模块换个名字免得遮住
 from .alarm_kinds import is_event, pending_sql, unacked_event_sql
 from .apidoc import T, operation_id
 from . import errors
@@ -337,7 +338,9 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     simulated, children} | {type: station, id, code, name, status, online, simulated}]}], stations: [扁平列表，含 path / roles]}。
     - 顺序：config/stations.yaml 的显式顺序（分厂按其下第一个站的位置），不按名称；默认站 = 实验台（不可见时取第一个）
     - status = pending（所有测点都未接入）/ active；online = 网关 30 s 内有上报（pending 时 null）
-    - license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked}（newco/license.py，客户口径不带备注）
+    - license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）
+    - products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，
+      和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
     """
     with pool.connection() as c:
@@ -388,8 +391,10 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
         status = "pending" if pending else "active"
         online = None if pending else bool(fresh)
         is_sim = station_simulated(code)
+        lic = lics.get(sid) if lics is not None else None
+        prods = product_mod.effective(lic["products"] if lic else None)   # 许可查不出来时同「没有许可行」：不拦，两个都开
         ou_node(ou)["children"].append({"type": "station", "id": sid, "code": code, "name": name, "status": status,
-                                        "online": online, "simulated": is_sim,
+                                        "online": online, "simulated": is_sim, "products": prods,
                                         "license": license.info(on, lics.get(sid), customer=True, lead=sid in leads) if lics is not None else None})
         o = ou
         while o:   # 祖先分厂：只要有一个非模拟站就不是「整厂模拟」
@@ -397,11 +402,21 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
                 onodes[o]["simulated"] = False
             o = ous[o]["parent_id"]
         flat.append({"id": sid, "code": code, "name": name, "status": status, "online": online, "simulated": is_sim,
-                     "path": [tname, *ou_path(ou), name], "roles": sorted(vis[sid]),
+                     "path": [tname, *ou_path(ou), name], "roles": sorted(vis[sid]), "products": prods,
                      "license": license.info(on, lics.get(sid), customer=True, lead=sid in leads) if lics is not None else None})
     default = next((x["id"] for x in flat if x["code"] == STATION_CFG["default"]), flat[0]["id"] if flat else None)
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
-            "tree": tree, "stations": flat, "license_enforced": license.enforce()}
+            "tree": tree, "stations": flat, "license_enforced": license.enforce(),
+            "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT)}
+
+
+def require_product(st: dict, page: str) -> None:
+    """按产品模块拦（P1-11，newco/products.py）：放在鉴权之后。开关关着时不借连接、不查库。"""
+    if page not in product_mod.PAGE_PRODUCT:
+        raise KeyError(page)
+    if product_mod.enforce():
+        with pool.connection() as c:
+            product_mod.check(c, st["id"], page)
 
 
 @app.get("/api/points", tags=[T.STATIONS])
@@ -976,6 +991,7 @@ def model_library(request: Request):
 @app.get("/api/stations/{station}/twin/layout", tags=[T.TWIN])
 def twin_layout(station: str, request: Request):
     st = _twin_station(request, station)
+    require_product(st, "realtime")   # 2D / 3D 孪生属于实时监控（设备运维）
     return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
 
 
@@ -984,8 +1000,9 @@ def twin_layout(station: str, request: Request):
 
 @app.get("/api/stations/{station}/twin/live", tags=[T.TWIN])
 def twin_live(station: str, request: Request):
-    """鉴权在前（按用户管辖范围），之后按站缓存 1 s 并合并并发：同站多块屏幕共用一次查询。"""
+    """鉴权在前（按用户管辖范围），之后按站缓存 1 s 并合并并发：同站多块屏幕共用一次查询。属于设备运维模块（同 /api/realtime）。"""
     st = _twin_station(request, station)
+    require_product(st, "realtime")
     return _cached(f"twin-live:{st['id']}", 1.0, lambda: _twin_live(st))
 
 
@@ -1203,7 +1220,8 @@ def _realtime(st: dict) -> dict:
 @app.get("/api/realtime", tags=[T.REALTIME])
 def realtime(st: StationDep):
     """实时监控：本站按设备分组的测点最新值 + 数据质量（正常 / 超时 / 断线 / 未接入）+ 越限 + 工况摘要。
-    鉴权在前，结果按站缓存 1 s（多块屏幕共用一次查询）。"""
+    鉴权在前，结果按站缓存 1 s（多块屏幕共用一次查询）。属于设备运维模块（PRODUCT_ENFORCE=1 且没开通 → 403 product_not_enabled）。"""
+    require_product(st, "realtime")
     return _cached(f"realtime:{st['id']}", 1.0, lambda: _realtime(st))
 
 

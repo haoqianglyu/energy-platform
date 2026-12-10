@@ -64,8 +64,10 @@ def _raw_scan_tuning(c) -> None:
 
 
 def _site(request: Request, site: str) -> dict:
-    """AI / 日报接口共用：先按权限取站，再过年费许可闸（LICENSE_ENFORCE=1 且已停 → 402 license_suspended）。"""
+    """AI / 日报接口共用：先按权限取站，再过产品模块闸（诊断报告属于设备运维；PRODUCT_ENFORCE=1 且没开通 → 403 product_not_enabled），
+    再过年费许可闸（LICENSE_ENFORCE=1 且已停 → 402 license_suspended）。没开通模块先报：加购之前续费也看不了。"""
     st = A.current_station(request, station_id=site, station=None)
+    A.require_product(st, "report")
     with A.pool.connection() as c:
         license.check(c, st["id"])
     return st

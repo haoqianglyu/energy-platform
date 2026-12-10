@@ -38,6 +38,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "forbidden": (403, "403 的默认码，角色没有这项能力", "不要重试"),
     "out_of_scope": (403, "对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个）", "不要重试"),
     "readonly_account": (403, "只读演示账号调写接口", "提示「演示账号不能修改」"),
+    "product_not_enabled": (403, "项目没开通这个页面所属的产品模块（PRODUCT_ENFORCE=1 时；实时监控 / 数字孪生 / 诊断报告属于设备运维，用能分析属于能源管理）", "联系代理商加购模块；页面上按 /api/stations 的 products 不显示该菜单"),
     "first_push_by_platform": (403, "代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做）", "联系平台先完成首次下发"),
     "origin_not_allowed": (403, "写请求的 Origin 不在白名单", "检查调用来源"),
     "agent_disabled": (403, "所属代理商已停用，不能登录", "联系平台"),
