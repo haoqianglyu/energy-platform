@@ -16,6 +16,8 @@ POST   /api/admin/gateways/{id}/configs                 提交版本（只拼包
 
 权限：P.require_admin_scope("devices", write)；平台管理员全部、代理商管理员本代理商名下项目；客户侧一律 403（看不到连接参数和配置内容）。
 YAML 管理的网关（config_source = yaml）和设备（managed_by = yaml）上的写操作一律 409（Fable 第 7 段 Q7、Q8）。
+项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上 配入 / 移回 / 改配置 / 原位更换 / 加改删总线 / 提交版本 → 409 project_lead；
+读接口、移出不拦。
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from . import api as A
-from . import authz, diag_task, listing, siteconf
+from . import authz, diag_task, listing, siteconf, stage
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -411,6 +413,7 @@ def bus_create(gateway_id: Annotated[str, Path(description="网关编号")], bod
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])   # 跟进阶段不能配置网关和设备（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 _writable_gw(g)
                 _reserved(body.params, siteconf.BUS_RESERVED, "总线")
                 if c.execute("SELECT count(*) FROM gateway_bus WHERE gateway_id = %s", (g[0],)).fetchone()[0] >= siteconf.MAX_BUSES:
@@ -433,6 +436,7 @@ def bus_patch(gateway_id: Annotated[str, Path(description="网关编号")], code
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])   # 跟进阶段不能配置网关和设备（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 _writable_gw(g)
                 _reserved(body.params, siteconf.BUS_RESERVED, "总线")
                 r = c.execute("UPDATE gateway_bus SET params = %s, updated_at = now() WHERE gateway_id = %s AND code = %s RETURNING id",
@@ -456,6 +460,7 @@ def bus_delete(gateway_id: Annotated[str, Path(description="网关编号")], cod
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])
                 _writable_gw(g)
                 b = _bus(c, g[0], code)
                 if c.execute("SELECT 1 FROM device WHERE bus_id = %s LIMIT 1", (b[0],)).fetchone():
@@ -523,6 +528,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
         def go():
             with c.transaction():
                 s = _station(c, sc, station_id, lock=True)
+                stage.check(c, s[0])
                 if body.asset_id is not None:
                     a = c.execute("SELECT id, model_id, status, agent_id FROM device_asset WHERE id = %s FOR UPDATE", (body.asset_id,)).fetchone()
                     if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
@@ -590,6 +596,7 @@ def config_device_patch(device_id: Annotated[int, Path(description="项目设备
         def go():
             with c.transaction():
                 d = _device(c, sc, device_id)
+                stage.check(c, d["station_id"])
                 cur = c.execute("SELECT d.name, b.code, d.conn, d.params, d.overrides FROM device d LEFT JOIN gateway_bus b ON b.id = d.bus_id "
                                 "WHERE d.id = %s", (device_id,)).fetchone()
                 name = body.name if body.name is not None else cur[0]
@@ -835,6 +842,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 if (row := c.execute("SELECT station_id FROM device WHERE id = %s", (device_id,)).fetchone()):
                     diag_task.lock_alarm_eval(c, row[0])
                 d = _device(c, sc, device_id, retired=True)
+                stage.check(c, d["station_id"])   # 移回同配入：跟进阶段不能（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 old_conn, dparams, measures_id, rated = c.execute(
                     "SELECT conn, params, measures_device_id, rated FROM device WHERE id = %s", (device_id,)).fetchone()
                 # 项目当前的代理商：锁住 station 行再读（同配入），和「换代理商」排队，免得台账装回时代理商刚好在变
@@ -896,6 +904,7 @@ def config_device_replace(device_id: Annotated[int, Path(description="项目设�
         def go():
             with c.transaction():
                 d = _device(c, sc, device_id)
+                stage.check(c, d["station_id"])
                 if d["gateway_id"]:
                     _writable_gw(_gateway(c, sc, d["gateway_id"], lock=True))
                 old = c.execute("SELECT id, ownership FROM device_asset WHERE id = %s FOR UPDATE", (d["asset_id"],)).fetchone() if d["asset_id"] else None
@@ -996,6 +1005,7 @@ def gateway_config_submit(gateway_id: Annotated[str, Path(description="网关编
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])
                 _writable_gw(g)
                 pack, errs = siteconf.build_pack(c, g[0])
                 if errs:

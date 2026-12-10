@@ -3,6 +3,19 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-09 · P1-07：项目阶段（跟进 → 已签合同 → 已交付）、许可状态「未开通」
+
+- 迁移 `99zj-project-stage.sql`：`station` 加 `stage`（`lead` / `signed` / `delivered`，非空，缺省 `delivered`）、`contract_no`、`signed_on`、`delivered_on`、`stage_since`；现有的站全部是 `delivered`。库函数 `approve_project_lead`、`sign_project`、`mark_project_delivered`。
+- `POST /api/admin/applications/{id}/approve`：由新开关 `PROJECT_STAGE_FLOW` 决定（缺省 0）。关：同上线前（必须带 `license_starts_on` / `license_ends_on`，通过时建 paid 许可、写 `license.create`，站为已交付）。开：改走 `approve_project_lead`，项目阶段 = 跟进（`lead`），不建许可，请求体的许可日期传了也忽略；`project.approve` 的 detail 不带许可日期，带 `from_stage: null`、`to_stage: "lead"`。
+- `GET /api/admin/me`：`features` 多一项 `project_stage_flow`（上面的开关），前端据此决定审核抽屉要不要许可日期。
+- 新接口 `POST /api/admin/projects/{id}/sign`「标记已签合同」（只给平台管理员）：请求体 `{contract_no, signed_on, license_starts_on, license_ends_on, confirm: 站码}`；跟进 → 已签合同，同一事务建一条 `paid` 许可。不在跟进阶段 409 `state_changed`；跟进阶段却已有 `paid` 许可行（手工补录 / 旧数据）409 `state_changed`，拒签、不叠加；confirm 不对 400 `confirm_required`；许可到期日早于起始日、合同编号为空 400。操作日志 `project.sign`（`from_stage` / `to_stage`、合同编号、签约日期、许可 id）和 `license.create`（客户可见，不含合同编号）。
+- 新接口 `POST /api/admin/projects/{id}/deliver`「标记已交付」（只给平台管理员）：请求体 `{delivered_on, confirm: 站码}`；已签合同 → 已交付。不强拦：项目下没有网关在线也照样标记，响应 `warning_code = "no_gateway_online"`、`warning = "还没有网关在线"`。不在已签合同阶段 409 `state_changed`；交付日期早于签约日期 400。操作日志 `project.deliver`（`from_stage` / `to_stage`、交付日期、当时是否有网关在线）。两个新接口的响应是 `StageOut`（阶段字段 + 当前许可状态 / id + `gateway_online`）。
+- `GET /api/admin/projects`、`/api/admin/projects/{id}`（没有响应模型，只加字段）：每个项目多 `stage`、`stage_name`、`stage_since`（进入当前阶段的时间，上线前的站为空）、`signed_on`、`delivered_on`、`lead_days`（只在跟进阶段有值）、`lead_overdue`（跟进超过 `PROJECT_LEAD_REMIND_DAYS`，缺省 90 天；只提醒、不自动处理）；`contract_no` 只给平台和本代理商（客户侧不出）。列表加筛选 `stage`（逗号分隔多值）和 facets 维度 `stage`；`view=brief` 每项带 `stage`（登记网关的项目下拉用 `stage=signed,delivered`）。
+- 许可状态加 `not_activated`（未开通）：只在项目处于跟进阶段且没有任何许可行时出现；已签合同 / 已交付（含上线前的站）没有许可行仍是 `suspended`。不算停服（`blocked = false`，AI / 日报接口不 402，AI 巡检不跳过）。影响 `/api/stations` 每站的 `license.state`、`/api/admin/projects` 的 `license.state` 和 `license_state` 筛选 / facets、`/api/admin/licenses` 的 `state` 筛选 / facets、运营概览每日快照。上线前已有的站都有许可，现有数据不变。
+- 拦截（新开关 `PROJECT_STAGE_ENFORCE`，缺省 0 = 不拦）：开关开时，跟进阶段的项目上 登记网关、生成开通包、启用网关、切换配置来源、加 / 改 / 删总线、配入设备、移回设备（同配入）、改设备配置、原位更换、提交配置版本、下发、回滚 → 409，新错误码 `project_lead`「项目还在跟进阶段，签合同后才能配置网关和设备」。读接口、停用网关、移出、报废不拦。检查在权限 / 可见范围之后（看不到的照旧 403 / 404）。
+- `POST /api/admin/projects/{id}/license/renew`、`/license/end-date`：项目在跟进阶段时一律 409 `state_changed`「项目还在跟进阶段，请先标记已签合同」（不看开关；许可只能经「标记已签合同」建）。上线前的站都是已交付，不受影响。
+- 新错误码 `project_lead`（409）。新操作日志动作 `project.sign`「标记已签合同」、`project.deliver`「标记已交付」（不在客户可见类里）。无破坏性变更（审核通过不再要求许可日期属于放宽）。
+
 ## 2026-12-09 · P1-05：型号的 3D 图元模板改下拉，保存时校验
 
 - 新接口 `GET /api/admin/models/twin-templates`（分组「型号库」；权限按最小权限给型号库写：能力 `models` 写，只有平台管理员可看，代理商管理员和客户侧 403——只有新建 / 编辑型号的弹窗用它）：返回 `{items: [{name, label, type}]}`，按 `config/twin/templates.yaml` 里的顺序，只给模板名、中文名和孪生类型（`part` = 只在 3D 里出现的部件），不带测点和 3D 参数。旧的 `GET /api/admin/model-library`（只给平台管理员）不变。
