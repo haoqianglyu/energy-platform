@@ -14,10 +14,10 @@
 import { ref, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { linkFlows, view, devView, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
+import { linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
-import { buildScene, libStatusOf } from '../../twin/scene.js'
+import { buildScene, libStatusOf, derivedView } from '../../twin/scene.js'
 import { nodes2dOf } from '../../twin/place3d.js'
 import { fromLegacy } from '../../twin/legacy3d.js'
 import { stateIconSvg } from './stateIconSvg.js'
@@ -36,7 +36,7 @@ const leaderSvg = ref(null)
 
 const S = markRaw({
   renderer: null, scene: null, camera: null, controls: null, kit: null, plant: null, raf: 0, clock: new THREE.Clock(),
-  ro: null, pick: [], tanks: [], halos: new Map(), selRing: null, colors: {}, labels: new Map(), offset: { x: 0, y: 0 },
+  ro: null, pick: [], tanks: [], halos: new Map(), rings: new Map(), selRing: null, colors: {}, labels: new Map(), offset: { x: 0, y: 0 },
   fly: null, idleUntil: 0, shot: -1, shotUntil: 0, shotList: [], lastWorst: 0, running: false, failed: false, W: 1, H: 1,
   v2: false, lib: null, gaugeKit: null, boxes: new Map(), shotTargets: null, perf: { t: 0, n: 0, calm: 0 },
 })
@@ -131,6 +131,7 @@ function buildV2() {
   // 没手写摆位的设备按 2D 坐标推（place3d.js），2D 坐标取原布局（view2d 或 2D 自动排布）
   const plant = S.plant = buildScene(S.L, S.lib, { nodes2d: nodes2dOf(props.layout, layout2D) })
   if (plant.issues.length) console.info('[twin3d] 场景提示', plant.issues)
+  S.long = derivedView(plant) === 'long'
   S.scene.add(plant.root)
   S.pick = []
   plant.root.traverse((o) => { if (o.isMesh && o.userData.id && !o.userData.edge) S.pick.push(o) })
@@ -166,6 +167,21 @@ function buildV2() {
     plant.root.add(m)
     S.halos.set(id, m)
   }
+  // 落地设备告警：脚下再加一圈呼吸的地环（方案 2.4「脚下红色地环呼吸」，旧套件原来就有）
+  S.rings = new Map()
+  const ringGeo = new THREE.RingGeometry(0.9, 1, 64)
+  const ringMat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, depthWrite: false, side: THREE.DoubleSide })
+  S.ringMats = { critical: ringMat(S.colors.crit), warning: ringMat(S.colors.warn), info: ringMat(S.colors.info) }
+  own.push(ringGeo, ...Object.values(S.ringMats))
+  for (const [id, x] of plant.devices) {
+    if (x.host || x.model.userData.lib.mount !== 'floor' || x.box.min.y > 0.05) continue
+    const sz = x.box.getSize(new THREE.Vector3()), r = Math.max(sz.x, sz.z) * 0.62 + 0.25
+    const m = new THREE.Mesh(ringGeo, S.ringMats.critical)
+    m.rotation.x = -Math.PI / 2; m.scale.set(r, r, 1); m.position.copy(x.box.getCenter(new THREE.Vector3())).setY(0.012)
+    m.visible = false; m.raycast = () => {}
+    plant.root.add(m)
+    S.rings.set(id, m)
+  }
   S.selRing = new THREE.LineSegments(BOX_EDGES, S.selMat)
   S.selRing.visible = false; S.selRing.raycast = () => {}
   plant.root.add(S.selRing)
@@ -200,7 +216,7 @@ function clearPlant() {
   S.gaugeKit?.dispose(); S.gaugeKit = null
   S.lib?.dispose(); S.lib = null
   S.kit?.dispose()
-  S.kit = null; S.plant = null; S.tanks = []; S.halos = new Map(); S.pick = []
+  S.kit = null; S.plant = null; S.tanks = []; S.halos = new Map(); S.rings = new Map(); S.ringMats = null; S.pick = []
   for (const l of S.labels.values()) l.el.remove()
   S.labels = new Map()
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
@@ -264,17 +280,22 @@ function frame(boxIn, dir) {
 }
 const DIR_HOME = new THREE.Vector3(-0.45, 0.72, 1)
 const allBoxes = () => [...S.plant.devices.values()].map((x) => x.box)
+// 全景取景框哪些盒子：从 2D 推出来的站只框落地设备和有测点的设备（总管上有压力测点要看得到；车间管尾可以出画，不为它把整站缩小）
+const homeBoxes = () => {
+  const fl = S.v2 && S.derived ? [...S.plant.devices.values()].filter((x) => !x.host && (x.model.userData.lib.mount === 'floor' || x.d.has_points)).map((x) => x.box) : []
+  return fl.length ? fl : allBoxes()
+}
 // 全部从 2D 推出来的站（自动图、旧格式）：设备按 2D 行列摆开、有前后几排，俯角抬到约 45°，前排不挡后排；
 // 细长的站（长 > 2 × 宽）从长轴一端斜着看，长条在画面里斜放，不缩成中间一条细带
 const DIR_DERIVED = new THREE.Vector3(0.55, 1.15, 1), DIR_LONG = new THREE.Vector3(1, 1.2, 0.62)
-const derivedDir = () => (S.plant.size.x > 2 * S.plant.size.z ? DIR_LONG : DIR_DERIVED)
+const derivedDir = () => (S.long ? DIR_LONG : DIR_DERIVED)   // 细长与否按落地设备算（scene.js derivedView），管尾不算
 const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
   const d = S.v2 && (S.L.scene.shots || []).find((s) => s.id === 'home')?.dir
   return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? derivedDir() : DIR_HOME
 }
 function goHome(animate = true) {
   if (!S.plant) return
-  const f = frame(allBoxes(), homeDir())
+  const f = frame(homeBoxes(), homeDir())
   S.homeDist = f.pos.distanceTo(f.target)
   animate ? startFly(f) : jump(f)
 }
@@ -456,6 +477,11 @@ function applyLiveV2() {
     h.visible = !!a
     if (a) h.material = S.haloMats[a.severity] || S.haloMats.info
   }
+  for (const [id, m] of S.rings) {
+    const a = D[id]?.alarm
+    m.visible = !!a && a.severity !== 'info'
+    if (a) m.material = S.ringMats[a.severity] || S.ringMats.info
+  }
   for (const [id, lb] of S.labels) renderLabel(lb, D[lb.src || id])
   applySelected()
 }
@@ -494,7 +520,7 @@ function renderLabel(lb, d) {
   if (dev.type !== 'workshop') {
     if (!dev.has_points) body = '<span class="tw3-nopt">无测点</span>'
     else {
-      body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label === '实测' && simStation.value ? '模拟' : v.label)}</span>`
+      body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label === '实测' && simStation.value ? '模拟' : stText(v.label))}</span>`
       if (pv) body += `<em class="tw-kb tw-kb-${pv.kind}">${esc(kindShort(pv.kind, simStation.value))}</em>`
     }
   }
@@ -669,6 +695,7 @@ function loop() {
     adaptPixelRatio(dt)
     const pulse = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4))
     if (S.haloMats) { S.haloMats.critical.opacity = S.haloMats.warning.opacity = pulse; S.haloMats.info.opacity = 0.25 + pulse * 0.4 }
+    if (S.ringMats) S.ringMats.critical.opacity = S.ringMats.warning.opacity = 0.25 + pulse
     if (S.fly) {
       S.fly.t += dt / S.fly.dur
       const k = S.fly.t >= 1 ? 1 : 1 - Math.pow(1 - S.fly.t, 3)
@@ -791,7 +818,7 @@ function resize() {
 function refit(animate = true) {
   if (!S.plant) return
   if (props.selected) return flyToDevice(props.selected)
-  const f = frame(allBoxes(), homeDir())
+  const f = frame(homeBoxes(), homeDir())
   S.homeDist = f.pos.distanceTo(f.target)
   if (props.cruise && S.shot >= 0 && S.shotList[S.shot]) return S.shotList[S.shot].run()
   animate ? startFly(f) : jump(f)

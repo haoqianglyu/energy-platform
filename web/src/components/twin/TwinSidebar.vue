@@ -19,7 +19,7 @@ import { MINUTES, bucketText, seriesAggText, axisLabel } from '../../ranges.js'
 import { cst } from '../../monitor.js'
 import { theme } from '../../theme.js'
 import { fmt, hhmm, hms, cssVar } from '../../format.js'
-import { devView, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
+import { devView, stText, KIND, TYPE_NAME, SEV_NAME, fmtVal, primaryValue, withGaps, sampleStepS, meanStepS } from '../../twin/state.js'
 import KindBadge from './KindBadge.vue'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, VisualMapComponent, CanvasRenderer])
@@ -272,7 +272,7 @@ const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); emit('clos
 
     <div class="tws-body">
       <div v-if="v.label" class="tws-state" :class="`tws-st-${v.cls}`">
-        <svg class="tws-dot" viewBox="-6 -6 12 12" aria-hidden="true"><StateIcon :st="v.st" /></svg><b>{{ v.label === '实测' && simStation ? '模拟' : v.label }}</b>
+        <svg class="tws-dot" viewBox="-6 -6 12 12" aria-hidden="true"><StateIcon :st="v.st" /></svg><b>{{ v.label === '实测' && simStation ? '模拟' : stText(v.label) }}</b>
         <small v-if="d?.basis">{{ d.basis }}</small>
       </div>
 

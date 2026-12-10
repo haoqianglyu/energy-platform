@@ -1,12 +1,13 @@
 // 3D 落地位置从 2D 坐标推（组态孪生图-3D方案 §3「轨道法」）。纯函数，不依赖 three / Vue，同输入同输出。
 //
-//   derivePlace(layout, nodes2d, sizeOf, opt) → { place, floor }
+//   derivePlace(layout, nodes2d, sizeOf, opt) → { place }
 //   nodes2d：Map(id → { x, y, rot? })，2D 中心坐标（px），见 nodes2dOf
 //   sizeOf(dev) → { w, d, cx, cz, inline? }：设备真实占地（mm，未旋转）、本地包围盒中心（模型原点不一定在中心），
-//                  inline = 串在管上的小件（模型库 mount: 'inline'，过滤器、流量计）
+//                  inline = 串在管上的小件（模型库 mount: 'inline'，过滤器、流量计）；path = 管段件（mount: 'path'，自动图 / 旧格式的总管、车间管）
 //
 // 每台设备按顺序取：① layout.scene.place[id] 手写的原样用（buildScene 里手写覆盖推导）；② 串在管上的小件：
 // 上下游都有设备时不占格子，输出 { between, i, n, ports }，buildScene 把它放到上下游接口之间的管线上；
+// 管段件有上游时也不占格子，输出 { follow, port, gap }：按真实长度接在上游（跳过中间的小件）出口后面；
 // ③ 有 2D 坐标：x 聚成「列」、y 聚成「行」（和本组第一个值差 tol px 以内算一组），列宽 = 该列各格占地 + 通道 aisle，
 // 行深同理，设备放在格子中心；同一格落了几台就按 2D x 横向分开。2D 转角 → 绕竖轴转角。
 // 混合站（另有手写摆位的落地设备）：推出来的整块接在手写设备的 +X 外侧。
@@ -68,9 +69,19 @@ export function derivePlace(layout, nodes2d, sizeOf, { aisle = 1400, tol = 25 } 
     })
   }
 
+  // ---- 管段件：接在上游第一台非小件设备的出口后面（中间每串一个小件多留 0.5 m），不占一整列加通道 ----
+  for (const d of free) {
+    const into = one(ins, d.id)
+    if (!size.get(d.id)?.path || place[d.id] || !into) continue
+    let up = into, n = 0
+    while (up && isInline(up.pa[0]) && n < 10) { up = one(ins, up.pa[0]); n++ }
+    if (!up || !byId.get(up.pa[0])?.model3d || up.pa[0] === d.id || isInline(up.pa[0])) continue
+    place[d.id] = { follow: up.pa, port: into.pb[1], gap: 600 + 500 * n }
+  }
+
   // ---- 其余：轨道法 ----
   const todo = free.filter((d) => !place[d.id] && nodes2d.has(d.id))
-  if (!todo.length) return { place, floor: null }
+  if (!todo.length) return { place }
   const fp = new Map()
   for (const d of todo) {
     const s = size.get(d.id)
@@ -114,5 +125,13 @@ export function derivePlace(layout, nodes2d, sizeOf, { aisle = 1400, tol = 25 } 
     const a = (-f.rot * Math.PI) / 180, ox = f.cx * Math.cos(a) + f.cz * Math.sin(a), oz = -f.cx * Math.sin(a) + f.cz * Math.cos(a)
     place[d.id] = { pos: [Math.round(x - ox), Math.round(z - oz)], ...(f.rot ? { rot: -f.rot } : {}), derived: true }
   }
-  return { place, floor: { center: [Math.round(x0 + X.total / 2), 0], size: [Math.round(X.total + 4000), Math.round(Z.total + 4000)], grid: 1000 } }
+  return { place }
+}
+
+/** 默认视角用：只看落地设备的占地（管段件、小件不算），长 > 2 × 宽算细长站。boxes：[{ min: {x, z}, max: {x, z} }] */
+export function longSite(boxes) {
+  if (!boxes.length) return false
+  const x0 = Math.min(...boxes.map((b) => b.min.x)), x1 = Math.max(...boxes.map((b) => b.max.x))
+  const z0 = Math.min(...boxes.map((b) => b.min.z)), z1 = Math.max(...boxes.map((b) => b.max.z))
+  return x1 - x0 > 2 * (z1 - z0)
 }

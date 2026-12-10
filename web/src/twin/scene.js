@@ -21,7 +21,7 @@
 //   x = { d, model, holder, lod, box(世界 Box3), anchor(世界 Vector3), host?, meshes? }
 import * as THREE from 'three'
 import { pipeOD } from './library/models.js'
-import { derivePlace } from './place3d.js'
+import { derivePlace, longSite } from './place3d.js'
 import { devView } from './state.js'
 
 const MM = 0.001
@@ -103,18 +103,11 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
       const lb = devices.get(d.id)?.model.userData.lib
       if (!lb) return { w: 0, d: 0, cx: 0, cz: 0 }
       const s = lb.bbox.getSize(new THREE.Vector3()), c = lb.bbox.getCenter(new THREE.Vector3())
-      return { w: s.x / MM, d: s.z / MM, cx: c.x / MM, cz: c.z / MM, inline: lb.mount === 'inline' }
+      return { w: s.x / MM, d: s.z / MM, cx: c.x / MM, cz: c.z / MM, inline: lb.mount === 'inline', path: lb.mount === 'path' }
     }
-    const der = derivePlace(layout, nodes2d, sizeOf)
-    place = { ...der.place, ...place }
-    if (der.floor && !sc.floor) fl = der.floor
-    else if (der.floor) {   // 混合站：手写的场地放大到把推出来的整块也盖住
-      const f = (o) => [o.center[0] - o.size[0] / 2, o.center[1] - o.size[1] / 2, o.center[0] + o.size[0] / 2, o.center[1] + o.size[1] / 2]
-      const a = f({ center: [0, 0], size: [3000, 2000], ...sc.floor }), b = f(der.floor)
-      const r = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
-      fl = { ...sc.floor, center: [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2], size: [r[2] - r[0], r[3] - r[1]] }
-    }
+    place = { ...derivePlace(layout, nodes2d, sizeOf).place, ...place }
   }
+  const derived = Object.values(place).some((p) => p.derived || p.between || p.follow)
   const portWorld = (x, name) => {
     const p = x.model.ports?.[name]
     if (!p) return null
@@ -184,6 +177,20 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     x.holder.position.copy(at).sub(pi.pos.clone().add(po.pos).multiplyScalar(0.5).applyEuler(x.holder.rotation))
     return true
   }
+  /** 管段件（place3d 推出的 follow）：本件接口对着上游出口、沿出口的水平方向隔 gap 接上；出口朝上（冷干机）时沿 +X */
+  function followMount(x, spec) {
+    const [uid, uport] = spec.follow
+    if (!devices.has(uid) || !resolve(uid)) return false
+    const P = portWorld(devices.get(uid), uport), c = x.model.ports?.[spec.port]
+    if (!P || !c) { issues.push(`${x.d.id}：接不到上游 ${uid}:${uport}`); return false }
+    const d = new THREE.Vector3(P.dir.x, 0, P.dir.z)
+    if (d.lengthSq() < 0.04) d.set(1, 0, 0)
+    d.normalize()
+    x.holder.rotation.set(0, Math.atan2(c.dir.z, c.dir.x) - Math.atan2(-d.z, -d.x), 0)
+    const at = P.pos.clone().addScaledVector(d, 0.3 + spec.gap * MM).setY(P.pos.y + Math.max(0, P.dir.y) * 0.15)
+    x.holder.position.copy(at).sub(c.pos.clone().applyEuler(x.holder.rotation))
+    return true
+  }
   /** 推出来的管段件（自动图的总管、车间管，模型原点在管轴上）：摆的时候就抬到上游接口高度、同一行的再对齐 z，管是直的；
    *  在解析时做（不是摆完再挪），挂在它上面 / 串在它和别的设备之间的件随后按新位置解析 */
   function alignToUpstream(x) {
@@ -209,6 +216,8 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
       ok = true
     } else if (spec?.between) {
       ok = lineMount(x, spec)
+    } else if (spec?.follow) {
+      ok = followMount(x, spec)
     } else if (spec?.on) {
       const parent = devices.get(spec.on)
       if (parent && resolve(spec.on)) ok = spec.port ? portMount(x, parent, spec.port, spec.as, spec.gap || 0) : slotMount(x, parent, spec)
@@ -258,6 +267,21 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
     }
     x.box = bb.applyMatrix4(x.holder.matrixWorld)
     x.anchor = (x.model.anchors.label || x.box.getCenter(new THREE.Vector3()).setY(x.box.max.y)).clone().applyMatrix4(x.holder.matrixWorld)
+  }
+  // 车间（旧格式 / 自动图里是一段管）：管尾加一块半透明的「车间」墙，同旧套件和 2D 的车间图块，只是个终点
+  for (const x of devices.values()) {
+    const b = x.d.type === 'workshop' && x.model.userData.lib.mount === 'path' && x.model.ports?.b && portWorld(x, 'b')
+    if (!b) continue
+    const g = new THREE.BoxGeometry(0.4, 2.2, 3)
+    own.geos.push(g)
+    const wall = new THREE.Mesh(g, lib.mat.glass)
+    wall.position.copy(b.pos).addScaledVector(b.dir, 0.2).setY(1.1)
+    wall.rotation.y = Math.atan2(-b.dir.z, b.dir.x)
+    wall.userData.id = wall.userData.part = x.d.id
+    root.add(wall)
+    wall.updateMatrixWorld(true)
+    x.box.union(new THREE.Box3().setFromObject(wall))
+    x.anchor = wall.position.clone().setY(2.3)
   }
   // 一体机里的件（自带储气罐）：宿主模型里 userData.part = 槽名 的网格归它
   for (const d of layout.devices) {
@@ -392,21 +416,59 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   const bbox = new THREE.Box3()
   for (const x of devices.values()) if (x.box && !x.box.isEmpty()) bbox.union(x.box)
   if (bbox.isEmpty()) bbox.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1))
+  // 有从 2D 推出来的设备：场地 = 落地设备占地四周各留 1 m（管段件伸出去的管尾不算；混合站再并上手写的场地）；
+  // 没有手写场地时只接阴影、不画灰板，底色就是页面主题背景
+  if (derived) {
+    const fb = new THREE.Box3()
+    for (const x of devices.values()) if (!x.host && x.model.userData.lib.mount === 'floor') fb.union(x.box)
+    if (fb.isEmpty()) fb.copy(bbox)
+    const r = [fb.min.x - 1, fb.min.z - 1, fb.max.x + 1, fb.max.z + 1].map((v) => v / MM)
+    if (sc.floor) {
+      const c = sc.floor.center || [0, 0], z = sc.floor.size || [3000, 2000]
+      r[0] = Math.min(r[0], c[0] - z[0] / 2); r[1] = Math.min(r[1], c[1] - z[1] / 2); r[2] = Math.max(r[2], c[0] + z[0] / 2); r[3] = Math.max(r[3], c[1] + z[1] / 2)
+    }
+    fl = { ...sc.floor, center: [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2], size: [r[2] - r[0], r[3] - r[1]] }
+  }
+  const shadowOnly = derived && !sc.floor
   const fsize = (fl.size || [3000, 2000]).map((v) => v * MM), fc = (fl.center || [0, 0]).map((v) => v * MM)
   const floorGeo = new THREE.PlaneGeometry(fsize[0], fsize[1])
   const dark = lib.theme === 'dark'
-  const floorMat = new THREE.MeshStandardMaterial({ color: dark ? 0x12171c : 0xe6e9ec, roughness: 0.95, metalness: 0 })
+  const floorMat = shadowOnly ? new THREE.ShadowMaterial({ opacity: dark ? 0.4 : 0.14 })
+    : new THREE.MeshStandardMaterial({ color: dark ? 0x12171c : 0xe6e9ec, roughness: 0.95, metalness: 0 })
   own.geos.push(floorGeo); own.mats.push(floorMat)
   const floor = new THREE.Mesh(floorGeo, floorMat)
+  floor.name = 'floor'
   floor.rotation.x = -Math.PI / 2; floor.position.set(fc[0], 0, fc[1]); floor.receiveShadow = true; floor.raycast = () => {}
   root.add(floor)
-  const step = (fl.grid || 100) * MM
-  const grid = new THREE.GridHelper(Math.max(fsize[0], fsize[1]), Math.round(Math.max(fsize[0], fsize[1]) / step), dark ? 0x27303a : 0xc9d0d6, dark ? 0x1c232a : 0xd6dce1)
-  grid.position.set(fc[0], 0.0015, fc[1])
-  grid.material.transparent = true; grid.material.opacity = dark ? 0.55 : 0.7
-  own.geos.push(grid.geometry); own.mats.push(grid.material)
-  grid.raycast = () => {}
-  root.add(grid)
+  if (!shadowOnly) {
+    const step = (fl.grid || 100) * MM
+    const grid = new THREE.GridHelper(Math.max(fsize[0], fsize[1]), Math.round(Math.max(fsize[0], fsize[1]) / step), dark ? 0x27303a : 0xc9d0d6, dark ? 0x1c232a : 0xd6dce1)
+    grid.position.set(fc[0], 0.0015, fc[1])
+    grid.material.transparent = true; grid.material.opacity = dark ? 0.55 : 0.7
+    own.geos.push(grid.geometry); own.mats.push(grid.material)
+    grid.raycast = () => {}
+    root.add(grid)
+  }
+  // 地面分区（scene.zones：[{ name, types, pad mm }]，旧格式的「空压机区 / 后处理区」）：按这些类型设备的占地画框 + 区名
+  for (const z of sc.zones || []) {
+    const zb = new THREE.Box3()
+    for (const x of devices.values()) if (!x.host && z.types.includes(x.d.type)) zb.union(x.box)
+    if (zb.isEmpty()) continue
+    const pad = (z.pad ?? 900) * MM, [x0, z0, x1, z1] = [zb.min.x - pad, zb.min.z - pad, zb.max.x + pad, zb.max.z + pad], y = 0.004
+    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([x0, y, z0, x1, y, z0, x1, y, z0, x1, y, z1, x1, y, z1, x0, y, z1, x0, y, z1, x0, y, z0], 3))
+    const lm = new THREE.LineBasicMaterial({ color: dark ? 0x3a444e : 0xb3bcc4, transparent: true, opacity: 0.9 })
+    const cv = document.createElement('canvas'); cv.width = 512; cv.height = 96
+    const c2 = cv.getContext('2d')
+    if (c2) { c2.fillStyle = dark ? '#c9d0d6' : '#3a4148'; c2.globalAlpha = 0.6; c2.font = '600 52px "PingFang SC",sans-serif'; c2.textBaseline = 'middle'; c2.fillText(z.name || '', 8, 48) }
+    const tex = new THREE.CanvasTexture(cv), pg = new THREE.PlaneGeometry(2.6, 0.49)
+    const tm = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })
+    own.geos.push(g, pg, tex); own.mats.push(lm, tm)   // tex 只需 dispose()，放进 geos 一起释放
+    const label = new THREE.Mesh(pg, tm)
+    label.rotation.x = -Math.PI / 2; label.position.set(x0 + 1.35, 0.005, z1 - 0.3); label.raycast = () => {}
+    const line = new THREE.LineSegments(g, lm)
+    line.raycast = () => {}
+    root.add(line, label)
+  }
 
   const center = bbox.getCenter(new THREE.Vector3())
   return {
@@ -419,6 +481,12 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
       root.removeFromParent()
     },
   }
+}
+
+/** 全部从 2D 推出来的站的默认视角：只按落地设备的占地判断（管段件、小件、车间墙不算），'long' = 细长站，从长轴一端斜看 */
+export function derivedView(plant) {
+  const boxes = [...plant.devices.values()].filter((x) => !x.host && x.model.userData.lib.mount === 'floor' && x.d.type !== 'workshop').map((x) => x.box)
+  return longSite(boxes) ? 'long' : 'wide'
 }
 
 /** 设备 + 实时数据 → 库模型状态。按 devView 的显示状态走（和 2D、标签、侧边栏同一个来源）：

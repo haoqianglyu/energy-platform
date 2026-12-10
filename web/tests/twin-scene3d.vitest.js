@@ -10,7 +10,7 @@ HTMLCanvasElement.prototype.getContext = function () {
 }
 vi.mock('@/api/client.js', async (orig) => ({ ...(await orig()), getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
 const { createLibrary, pipeOD } = await import('@/twin/library/models.js')
-const { buildScene, libStatusOf } = await import('@/twin/scene.js')
+const { buildScene, libStatusOf, derivedView } = await import('@/twin/scene.js')
 const { nodes2dOf } = await import('@/twin/place3d.js')
 const { fromLegacy } = await import('@/twin/legacy3d.js')
 const { layout2D } = await import('@/twin/state.js')
@@ -23,6 +23,8 @@ const DATA = '../docs/platform-plan/组态孪生图-3D效果图/src/data/'
 const SITES = {
   'auto-air': () => read(DATA + 'auto-air.json').layout,
   'st-demo-01': () => read('../config/twin/st-demo-01.json'),
+  'st-demo-02': () => read('../config/twin/st-demo-02.json'),
+  'st-demo-03': () => read('../config/twin/st-demo-03.json'),
   'demo-b': () => read('../tests/fixtures/twin_demo_site.json'),
   'auto-chiller': () => read('tests/fixtures/twin-auto-chiller.json').layout,
   'st-chiller-01': () => read('tests/fixtures/twin-chiller-01.json').layout,
@@ -37,7 +39,7 @@ const pipesOf = (L) => (L.topology?.pipes || []).filter((p) => p.kind !== 'inter
 // 画出来的管道路径（mm，世界坐标）：所有 links 里的管道对象
 const paths = (P) => P.links.flatMap((l) => l.objs).map((o) => ({ path: o.userData.lib.params.path, od: pipeOD(o.userData.lib.params.dn), id: o.getObjectByProperty('isMesh', true).userData.pipe }))
 
-test.each(['auto-air', 'st-demo-01', 'demo-b', 'auto-chiller'])('从 2D 推的站 %s：每台有模型的设备都在场景里、没有「没有摆放信息」，每根管道都画出来，场景提示 0 条', (name) => {
+test.each(['auto-air', 'st-demo-01', 'st-demo-02', 'st-demo-03', 'demo-b', 'auto-chiller'])('从 2D 推的站 %s：每台有模型的设备都在场景里、没有「没有摆放信息」，每根管道都画出来，场景提示 0 条', (name) => {
   const { L, P } = build(name)
   expect(P.issues).toEqual([])
   for (const d of L.devices) if (d.model3d) expect(P.devices.has(d.id), d.id).toBe(true)
@@ -57,6 +59,58 @@ test('自动图空压站：3 台空压机各一根支路接到储气罐 in1…in
   const pos = [...Q.devices.values()].map((x) => x.holder.position)
   expect(new Set(pos.map((v) => v.z.toFixed(1))).size).toBeGreaterThan(1)
   expect(new Set(pos.map((v) => v.x.toFixed(1))).size).toBeGreaterThan(1)
+})
+
+test('旧格式转换以转换前为准：每台设备都在场景里（表里没有的类型、generic.card 画成机柜），每条连接要么画出来、要么有场景提示', () => {
+  const L0 = read('../config/twin/st-demo-01.json')
+  L0.devices.push({ id: 'vt', type: 'vent', name: '排风' }, { id: 'ch', type: 'chiller', name: '冷机', size: [2, 1, 1.8] }, { id: 'gc', type: 'sensor', template: 'generic.card', name: '卡片' })
+  L0.links.push(['hdr', 'vt'], ['gc', 'ch'])
+  const L = fromLegacy(L0)
+  const P = buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L0, layout2D) })
+  for (const d of L0.devices) expect(P.devices.has(d.id), d.id).toBe(true)
+  for (const id of ['vt', 'ch', 'gc']) expect(L.devices.find((d) => d.id === id).model3d.type).toBe('controlCabinet')
+  const drawn = new Set(P.links.map((l) => l.key))
+  L0.links.forEach(([a, b], i) => expect(drawn.has(`${a}>${b}`) || P.issues.some((t) => t.includes(`l${i + 1}`)), `${a}>${b}`).toBe(true))
+  expect(P.issues.length).toBe(2)   // 连到机柜兜底件的两条，各一条提示（不悄悄消失）
+})
+
+test('旧格式和自动图的场地：落地设备四周留 1 m（面积 ≤ 落地设备占地 2 倍且盖住全部落地设备），只接阴影不画灰板；默认视角按落地设备判断', () => {
+  for (const name of ['st-demo-01', 'st-demo-02', 'st-demo-03', 'auto-air']) {
+    const { P } = build(name)
+    P.root.updateMatrixWorld(true)
+    const floor = P.root.getObjectByName('floor')
+    expect(floor.material.type, name).toBe('ShadowMaterial')
+    expect(P.root.children.some((o) => o.type === 'GridHelper'), name).toBe(false)
+    const fb = new THREE.Box3().setFromObject(floor)
+    const foot = new THREE.Box3()
+    for (const x of P.devices.values()) if (!x.host && x.model.userData.lib.mount === 'floor') foot.union(x.box)
+    for (const x of P.devices.values()) if (!x.host && x.model.userData.lib.mount === 'floor') {
+      expect(x.box.min.x, `${name}/${x.d.id}`).toBeGreaterThanOrEqual(fb.min.x - 1e-6); expect(x.box.max.x).toBeLessThanOrEqual(fb.max.x + 1e-6)
+      expect(x.box.min.z, `${name}/${x.d.id}`).toBeGreaterThanOrEqual(fb.min.z - 1e-6); expect(x.box.max.z).toBeLessThanOrEqual(fb.max.z + 1e-6)
+    }
+    const area = (b) => (b.max.x - b.min.x) * (b.max.z - b.min.z)
+    expect(area(fb) / area(foot), name).toBeLessThanOrEqual(2)
+    if (name.startsWith('st-demo')) expect(derivedView(P), name).toBe('wide')
+  }
+})
+
+test('旧格式还原旧套件的地面分区和车间：「空压机区 / 后处理区」两块、车间墙在车间管尾', () => {
+  const { L, P } = build('st-demo-01')
+  expect(L.scene.zones.map((z) => z.name)).toEqual(['空压机区', '后处理区'])
+  expect(P.root.children.filter((o) => o.type === 'LineSegments' && o.geometry.attributes.position.count === 8).length).toBeGreaterThanOrEqual(2)
+  const ws = P.devices.get('ws'), wall = P.root.children.find((o) => o.isMesh && o.userData.id === 'ws')
+  expect(wall).toBeTruthy()
+  expect(ws.box.containsPoint(wall.position)).toBe(true)
+})
+
+test('小场景（实验台尺度，占地 ≤ 5 m）的硬管不套最小管径', () => {
+  const L = read('tests/fixtures/twin-lab-01.json').layout
+  const ids = new Set(L.devices.map((d) => d.id))
+  const hard = L.topology.pipes.find((p) => p.kind === 'hose' && ids.has(p.pa[0]) && ids.has(p.pb[0]))
+  hard.kind = 'pipe'; hard.dn = 8
+  const P = buildScene(L, createLibrary({ theme: 'light' }))
+  const o = P.links.flatMap((l) => l.objs).find((x) => x.getObjectByProperty('isMesh', true).userData.pipe === hard.id)
+  expect(o.userData.lib.params.dn).toBe(8)
 })
 
 test('旧格式 st-demo-01 走模型库：过滤器串在管上（在上下游之间、和上游出口同高），总管抬到上游接口高度', () => {
@@ -96,7 +150,7 @@ test.each(['auto-air', 'st-demo-01', 'st-chiller-01'])('%s：管道水平段不�
   }
 })
 
-test('混合站：一台手写、其余从 2D 推 → 推出来的都在手写设备 +X 外侧、互不重叠，场地放大盖住整块', () => {
+test('混合站：一台手写、其余从 2D 推 → 推出来的都在手写设备 +X 外侧、互不重叠，场地放大盖住落地设备', () => {
   const L = SITES['auto-air']()
   L.scene = { ...L.scene, place: { c1: { pos: [0, 0] } }, floor: { center: [0, 0], size: [3000, 3000] } }
   const P = buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L, layout2D) })
@@ -108,7 +162,8 @@ test('混合站：一台手写、其余从 2D 推 → 推出来的都在手写�
   const floor = P.root.children.find((o) => o.isMesh && o.geometry.type === 'PlaneGeometry')
   P.root.updateMatrixWorld(true); floor.geometry.computeBoundingBox()
   const fb = floor.geometry.boundingBox.clone().applyMatrix4(floor.matrixWorld)
-  for (const x of P.devices.values()) { expect(x.box.max.x).toBeLessThan(fb.max.x); expect(x.box.min.x).toBeGreaterThan(fb.min.x) }
+  for (const x of P.devices.values()) if (x.model.userData.lib.mount === 'floor') { expect(x.box.max.x).toBeLessThan(fb.max.x); expect(x.box.min.x).toBeGreaterThan(fb.min.x) }
+  expect(floor.material.type).toBe('MeshStandardMaterial')   // 有手写场地：照旧画地面
   const all = [...P.devices.values()]
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
     const a = all[i].box.clone().expandByScalar(-0.01), b = all[j].box.clone().expandByScalar(-0.01)
