@@ -14,9 +14,15 @@
 //   scene.pipes[id]    软管 / 硬管的走线覆盖（via 中间点 mm）
 //   scene.cables[]     线缆走向示意（from / to 设备，via 中间点 mm，kind 决定颜色粗细）
 //
+// opt.nodes2d（Map id → 2D 中心坐标，见 place3d.js 的 nodes2dOf）：没写 place 的设备按 2D 推落地位置（组态孪生图-3D方案 §3），
+//   串在管上的小件放到上下游接口之间；手写的 place 优先。不给就和以前一样（落到场地前沿兜底）。
+//
 // 返回 plant：{ root, devices: Map(id → x), links: [{ key, objs }], bbox, center, size, issues, dispose() }
 //   x = { d, model, holder, lod, box(世界 Box3), anchor(世界 Vector3), host?, meshes? }
 import * as THREE from 'three'
+import { pipeOD } from './library/models.js'
+import { derivePlace } from './place3d.js'
+import { devView } from './state.js'
 
 const MM = 0.001
 const v3 = (a, s = MM) => new THREE.Vector3(a[0] * s, a[1] * s, a[2] * s)
@@ -26,6 +32,7 @@ const DEG = Math.PI / 180
 /** LOD：超过这个距离换成外廓盒子 + 状态灯（m）。按本体对角线的 14 倍，至少 1.2 m（小件在全景里只有几个像素） */
 export const lodDistance = (diag) => Math.max(1.2, diag * 14)
 
+const DNS = [15, 20, 25, 32, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300]
 const CABLE = {
   power: { r: 3.2, color: 0x24282c }, eth: { r: 2.6, color: 0x3c78c8 }, rs485: { r: 2.6, color: 0x9aa1a8 },
   dc24: { r: 2.2, color: 0xb04a3c }, usb: { r: 2.4, color: 0x1b1e21 }, signal: { r: 2, color: 0x6f7a84 },
@@ -50,10 +57,10 @@ export function roundedPath(pts, r = 0.025) {
   return path
 }
 
-export function buildScene(layout, lib, { lod = 'auto' } = {}) {
+export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   if (lod === 'auto') lod = layout.devices.length > 60   // 小场景（实验台几十件）不换代理盒，小件在全景里也认得出
   const sc = layout.scene || {}
-  const place = sc.place || {}
+  let place = sc.place || {}
   const root = new THREE.Group()
   root.name = 'site'
   const issues = []
@@ -65,7 +72,12 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
   for (const d of layout.devices) {
     if (!d.model3d) continue
     let model
-    try { model = lib.create(d.model3d.type, d.model3d.params || {}) } catch (e) {
+    let params = d.model3d.params || {}
+    if (d.model3d.type === 'airTank') {   // 管路接的是 in1…inN（自动图几台空压机各一个进口）→ 罐建出这么多个进口
+      const n = Math.max(0, ...(layout.topology?.pipes || []).flatMap((p) => [p.pa, p.pb]).filter((e) => e[0] === d.id && /^in\d+$/.test(e[1])).map((e) => +e[1].slice(2)))
+      if (n) params = { ...params, inlets: n }
+    }
+    try { model = lib.create(d.model3d.type, params) } catch (e) {
       issues.push(`${d.id}：模型 ${d.model3d.type} 创建失败（${e.message}）`)
       continue
     }
@@ -85,6 +97,18 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
 
   // ---------- 2. 摆放 ----------
   const pipes = layout.topology?.pipes || []
+  let fl = sc.floor || {}
+  if (nodes2d) {
+    const sizeOf = (d) => {
+      const lb = devices.get(d.id)?.model.userData.lib
+      if (!lb) return { w: 0, d: 0, cx: 0, cz: 0 }
+      const s = lb.bbox.getSize(new THREE.Vector3()), c = lb.bbox.getCenter(new THREE.Vector3())
+      return { w: s.x / MM, d: s.z / MM, cx: c.x / MM, cz: c.z / MM, inline: lb.mount === 'inline' }
+    }
+    const der = derivePlace(layout, nodes2d, sizeOf)
+    place = { ...der.place, ...place }
+    if (!sc.floor && der.floor) fl = der.floor
+  }
   const portWorld = (x, name) => {
     const p = x.model.ports?.[name]
     if (!p) return null
@@ -138,6 +162,22 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
     world.decompose(x.holder.position, x.holder.quaternion, x.holder.scale)
     return true
   }
+  /** 串在管上的小件（place3d 推出的 between）：放在上下游接口引出点之间、沿主方向均分，高度取上游；进出口轴对准管线 */
+  function lineMount(x, spec) {
+    const [ea, eb] = spec.between
+    if (!devices.has(ea[0]) || !devices.has(eb[0]) || !resolve(ea[0]) || !resolve(eb[0])) return false
+    const PA = portWorld(devices.get(ea[0]), ea[1]), PB = portWorld(devices.get(eb[0]), eb[1])
+    const pi = x.model.ports?.[spec.ports[0]], po = x.model.ports?.[spec.ports[1]]
+    if (!PA || !PB || !pi || !po) { issues.push(`${x.d.id}：管路上的接口对不上，未能串在管上`); return false }
+    const a = PA.pos.clone().addScaledVector(PA.dir, 0.15), b = PB.pos.clone().addScaledVector(PB.dir, 0.15)
+    const dx = b.x - a.x, dz = b.z - a.z, alongX = Math.abs(dx) >= Math.abs(dz), t = (spec.i + 1) / (spec.n + 1)
+    const at = alongX ? new THREE.Vector3(a.x + dx * t, a.y, a.z) : new THREE.Vector3(a.x, a.y, a.z + dz * t)
+    const want = alongX ? (dx < 0 ? Math.PI : 0) : Math.atan2(Math.sign(dz) || 1, 0)
+    const v = po.pos.clone().sub(pi.pos)
+    x.holder.rotation.set(0, Math.atan2(v.z, v.x) - want, 0)
+    x.holder.position.copy(at).sub(pi.pos.clone().add(po.pos).multiplyScalar(0.5).applyEuler(x.holder.rotation))
+    return true
+  }
   const resolving = new Set()
   function resolve(id) {
     const x = devices.get(id)
@@ -150,6 +190,8 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
       x.holder.position.set(spec.pos[0] * MM, (spec.y || 0) * MM, spec.pos[1] * MM)
       x.holder.rotation.set(0, (spec.rot || 0) * DEG, 0)
       ok = true
+    } else if (spec?.between) {
+      ok = lineMount(x, spec)
     } else if (spec?.on) {
       const parent = devices.get(spec.on)
       if (parent && resolve(spec.on)) ok = spec.port ? portMount(x, parent, spec.port, spec.as, spec.gap || 0) : slotMount(x, parent, spec)
@@ -172,7 +214,6 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
   for (const id of devices.keys()) resolve(id)
   // 还没位置的：一次落地一台（没写 on 的根设备）排在场地前沿，再重新解析挂在它上面 / 和它对接的件（自动布局兜底）
   let ax = 0
-  const fl = sc.floor || {}
   for (;;) {
     const pending = [...devices.values()].filter((x) => !x.placed)
     if (!pending.length) break
@@ -184,6 +225,15 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
     x.placed = true
     issues.push(`${x.d.id}：没有摆放信息，已自动放在场地前沿`)
     for (const y of pending) if (y !== x && !place[y.d.id]?.pos) resolve(y.d.id)
+  }
+  // 推出来的管段件（自动图的总管、车间管，模型原点在管轴上）：抬到上游接口高度，同一行的再对齐 z，管就是直的
+  for (let pass = 0; pass < 3; pass++) for (const p of pipes) {
+    const A = devices.get(p.pa[0]), B = devices.get(p.pb[0])
+    if (!A || !B || !place[p.pb[0]]?.derived || B.model.userData.lib.mount !== 'path') continue
+    const a = portWorld(A, p.pa[1]), b = portWorld(B, p.pb[1])
+    if (!a || !b) continue
+    B.holder.position.y += a.pos.y - b.pos.y
+    if (Math.abs(a.pos.z - b.pos.z) < 0.9) B.holder.position.z += a.pos.z - b.pos.z
   }
   root.updateMatrixWorld(true)
 
@@ -225,6 +275,38 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
   const links = new Map()
   const addLink = (a, b, obj) => { const k = `${a}>${b}`; if (!links.has(k)) links.set(k, { key: k, objs: [] }); links.get(k).objs.push(obj) }
   const route = sc.pipes || {}
+  const dbox = new THREE.Box3(), bodies = []
+  for (const x of devices.values()) if (!x.host && x.box && !x.box.isEmpty()) { dbox.union(x.box); bodies.push(x.box) }
+  const dsize = dbox.isEmpty() ? new THREE.Vector3() : dbox.getSize(new THREE.Vector3())
+  // 站房尺度（占地 > 5 m，空压站、冷站）：最小可见管径 = 场景高度 2.5%，水平段不穿设备、共线重叠的错开。
+  // 实验台（货架上几十件小件，管子 DN8）不套用：最小管径会把气管画成水管，包围盒避让会被货架本身挡住
+  const site = Math.max(dsize.x, dsize.z) > 5
+  const minOd = site ? dsize.y * 0.025 / MM : 0
+  const runs = []   // 已画的水平段：{ axis, c（另一水平坐标）, lo, hi, y, r }
+  const segsOf = (a1, b1, xz) => (xz
+    ? [{ axis: 'x', c: a1.z, lo: Math.min(a1.x, b1.x), hi: Math.max(a1.x, b1.x) }, { axis: 'z', c: b1.x, lo: Math.min(a1.z, b1.z), hi: Math.max(a1.z, b1.z) }]
+    : [{ axis: 'z', c: a1.x, lo: Math.min(a1.z, b1.z), hi: Math.max(a1.z, b1.z) }, { axis: 'x', c: b1.z, lo: Math.min(a1.x, b1.x), hi: Math.max(a1.x, b1.x) }]
+  ).filter((g) => g.hi - g.lo > 0.01)
+  /** 水平段标高：落进设备包围盒就抬到盒顶 + 300 mm；和已画的水平段共线重叠就抬 2 × 半径 + 80 mm（不做通用避障） */
+  function clearRun(H, rad, a1, b1, xz) {
+    const segs = segsOf(a1, b1, xz)
+    const own = bodies.filter((b) => b.clone().expandByScalar(rad).containsPoint(a1) || b.clone().expandByScalar(rad).containsPoint(b1))
+    for (let k = 0; k < 8; k++) {
+      let up = H
+      for (const g of segs) {
+        const [ax, cx] = g.axis === 'x' ? ['x', 'z'] : ['z', 'x']
+        for (const b of bodies) {
+          if (own.includes(b) || H < b.min.y - rad || H > b.max.y + rad || g.c < b.min[cx] - rad || g.c > b.max[cx] + rad || g.hi < b.min[ax] || g.lo > b.max[ax]) continue
+          up = Math.max(up, b.max.y + 0.3 + rad)
+        }
+        for (const q of runs) if (q.axis === g.axis && Math.abs(q.c - g.c) < q.r + rad && Math.abs(q.y - H) < q.r + rad && Math.min(q.hi, g.hi) - Math.max(q.lo, g.lo) > 0.01) up = Math.max(up, q.y + q.r + rad + 0.08)
+      }
+      if (up === H) break
+      H = up
+    }
+    for (const g of segs) runs.push({ ...g, y: H, r: rad })
+    return H
+  }
   for (const p of pipes) {
     if (p.kind === 'internal' || p.kind === 'direct') continue
     const A = devices.get(p.pa[0]), B = devices.get(p.pb[0])
@@ -239,7 +321,8 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
         const path = [mm(PA.pos), mm(PA.pos.clone().addScaledVector(PA.dir, lead)), ...(r.via || []), mm(PB.pos.clone().addScaledVector(PB.dir, lead)), mm(PB.pos)]
         obj = lib.create('hose', { path, od: r.od || 10, medium: p.medium || 'air' })
       } else {
-        const dn = r.dn || p.dn || 8
+        let dn = r.dn || p.dn || 8
+        if (p.kind !== 'nipple' && pipeOD(dn) < minOd) dn = DNS.find((n) => pipeOD(n) >= minOd) || DNS[DNS.length - 1]
         let path
         if (p.kind === 'nipple' || r.straight) path = [mm(PA.pos), mm(PB.pos)]
         else {
@@ -248,14 +331,17 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
           // 管廊走法（冷站，11-12）：配置了 scene.rack（按介质的管廊标高 mm）→ 两端先竖直到管廊标高，再沿 z、x 正交走，再竖直落到接口；
           // r.y 可单独指定这根管的标高，r.order 'xz' 先沿 x 走
           const rackY = r.y ?? sc.rack?.[p.medium] ?? sc.rack?.default
+          // 没配管廊的站：水平段走两端引出点里较高的那个标高（以前先水平再斜着落到另一端）
           let mid
           if (r.via) mid = r.via.map((v) => v3(v))
-          else if (rackY != null) {
-            const H = rackY * MM
-            mid = r.order === 'xz'
+          else {
+            const xz = r.order === 'xz'
+            let H = rackY != null ? rackY * MM : Math.max(a1.y, b1.y)
+            if (site) H = clearRun(H, (pipeOD(dn) / 2 + (p.medium === 'chw_s' || p.medium === 'chw_r' ? 50 : 0)) * MM, a1, b1, xz)
+            mid = xz
               ? [new THREE.Vector3(a1.x, H, a1.z), new THREE.Vector3(b1.x, H, a1.z), new THREE.Vector3(b1.x, H, b1.z)]
               : [new THREE.Vector3(a1.x, H, a1.z), new THREE.Vector3(a1.x, H, b1.z), new THREE.Vector3(b1.x, H, b1.z)]
-          } else mid = [new THREE.Vector3(a1.x, a1.y, b1.z)]
+          }
           path = [PA.pos, a1, ...mid, b1, PB.pos].map(mm)
         }
         obj = lib.create('pipe', { path, dn, flanges: p.kind === 'nipple' || dn < 50 ? 'none' : 'ends', medium: p.medium || 'air', bendRadius: 1.5 })
@@ -325,6 +411,15 @@ export function buildScene(layout, lib, { lod = 'auto' } = {}) {
       root.removeFromParent()
     },
   }
+}
+
+/** 设备 + 实时数据 → 库模型状态。按 devView 的显示状态走（和 2D、标签、侧边栏同一个来源）：
+ *  状态未知、无测点不再并进停机（组态孪生图-3D方案 2.4）；其余按后端状态细分（加载 / 卸载、超上限算卸载色） */
+export function libStatusOf(dev, d) {
+  const st = devView(dev, d).st
+  if (st === 'nopoint' || st === '') return 'nopoint'
+  if (st === 'unknown') return 'unknown'
+  return libStatus(d?.state)
 }
 
 /** 孪生状态 → 库模型状态（灯带 / 指示灯颜色、离线变暗） */

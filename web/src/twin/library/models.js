@@ -15,10 +15,11 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 export const MM = 0.001
-export const STATUSES = ['run', 'unload', 'stop', 'offline', 'alarm']
-export const STATUS_LABEL = { run: '运行', unload: '卸载/待机', stop: '停机', offline: '离线', alarm: '告警' }
+// unknown 状态未知：灯带灰（同停机）；nopoint 无测点：灯带不亮（组态孪生图-3D方案 2.4，和 2D 的六种状态一一对应）
+export const STATUSES = ['run', 'unload', 'stop', 'offline', 'alarm', 'unknown', 'nopoint']
+export const STATUS_LABEL = { run: '运行', unload: '卸载/待机', stop: '停机', offline: '离线', alarm: '告警', unknown: '状态未知', nopoint: '无测点' }
 // 与平台 Twin3D 的 --st-good / --st-warn / --st-off / --st-crit 一致
-export const STATUS_COLORS = { run: 0x0ca30c, unload: 0xfab219, stop: 0x6b747c, offline: 0x30363c, alarm: 0xd03b3b }
+export const STATUS_COLORS = { run: 0x0ca30c, unload: 0xfab219, stop: 0x6b747c, offline: 0x30363c, alarm: 0xd03b3b, unknown: 0x6b747c, nopoint: 0x30363c }
 
 // 中性色 4 档：主体漆 body > 次级结构 body2 > 功能件 func > 细节 dark/slot；plastic/plate/face 为浅色细节
 // v2（Fable 视觉审稿 ①②）：深色件明度下限 ≈ #3a4048（slot 凹槽略低）；浅色主题白件压到 ≈ #c9cdd2，靠描边分形；
@@ -187,7 +188,11 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
   const statusMat = {}
   for (const s of STATUSES) {
     const c = new THREE.Color(SC[s])
-    statusMat[s] = own(new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: s === 'offline' ? 0.05 : s === 'stop' ? 0.25 : 0.9, roughness: 0.4 }))
+    // 深色主题：亮色灯带降饱和、降自发光（展厅大屏上 0.9 的纯绿是一块荧光，压过设备本身）
+    const lit = s === 'run' || s === 'unload' || s === 'alarm'
+    if (themeName === 'dark' && lit) c.lerp(new THREE.Color(0x9aa3ab), 0.22)
+    const ei = s === 'offline' || s === 'nopoint' ? 0.05 : s === 'stop' || s === 'unknown' ? 0.25 : themeName === 'dark' ? 0.5 : 0.9
+    statusMat[s] = own(new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: ei, roughness: 0.4 }))
   }
   // 流光：一张底色 + 一张自发光，沿管长滚动（周期 1050 mm）
   const flowTex = [], flowMat = {}
@@ -804,7 +809,7 @@ def('oilFreeCompressor', { label: '无油静音空压机（一体机）', cat: '
   })
 
 def('airTank', { label: '立式储气罐', cat: '空压站', mount: 'floor', tier: 'l', desc: '椭圆封头（不是平顶）、三支腿、顶部安全阀、正面压力表、底部排污阀、进出口法兰、手孔、铭牌；静态容器不带运行灯带（告警时罐体染色闪烁）' },
-  { diameter: [800, 300, 2500], height: [2000, 600, 6000], legHeight: [300, 100, 800], legs: [3, 3, 4, 'int'], inletDn: [50, 15, 200], outletDn: [50, 15, 200], reading: [0.6, 0, 1] },
+  { diameter: [800, 300, 2500], height: [2000, 600, 6000], legHeight: [300, 100, 800], legs: [3, 3, 4, 'int'], inlets: [0, 0, 8, 'int'], inletDn: [50, 15, 200], outletDn: [50, 15, 200], reading: [0.6, 0, 1] },
   (B, p, m) => {
     const D = p.diameter, R = D / 2, H = p.height, hh = D / 4, y0 = p.legHeight
     B.lathe(k2('tank', R, H), () => {
@@ -833,7 +838,9 @@ def('airTank', { label: '立式储气罐', cat: '空压站', mount: 'floor', tie
     B.cyl(D * 0.07, 14, m.dark, { axis: 'z', y: y0 + H * 0.22, z: R + 20, seg: 16 })
     B.box(D * 0.24, D * 0.15, 6, m.body2, { y: y0 + H * 0.42, z: R + 4 })
     B.plateTag(D * 0.2, D * 0.12, { y: y0 + H * 0.42, z: R + 8 })
-    B.nozzle('in', [-R + 10, y0 + H * 0.3, 0], '-x', p.inletDn, 150)
+    // inlets = 0：一个进口 in；≥ 1：in1…inN 沿罐身左侧上下排开（自动图几台空压机各接一个进口）
+    if (!p.inlets) B.nozzle('in', [-R + 10, y0 + H * 0.3, 0], '-x', p.inletDn, 150)
+    for (let i = 0; i < p.inlets; i++) B.nozzle(`in${i + 1}`, [-R + 10, y0 + H * (0.2 + (0.42 * i) / Math.max(1, p.inlets - 1)), 0], '-x', p.inletDn, 150)
     B.nozzle('out', [R - 10, y0 + H * 0.78, 0], '+x', p.outletDn, 150)
     const vy = Math.max(45, y0 * 0.4)
     B.cyl(12, y0 - vy + 10, m.pipe, { y: (y0 + vy) / 2, seg: 8 })

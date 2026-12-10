@@ -1,0 +1,141 @@
+// 组态孪生图 PR-10a：场景图断言（不建 WebGLRenderer、不渲染，只建 three 对象）+ 状态映射 + 标签 / 侧边栏状态图标。
+// 模型库建材质要画 canvas 贴图，happy-dom 的 getContext('2d') 是 null：先装一个什么都不画的 2D 桩
+import { test, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { mount } from '@vue/test-utils'
+import * as THREE from 'three'
+
+HTMLCanvasElement.prototype.getContext = function () {
+  return new Proxy({}, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {}, width: 0 })), set: (t, k, v) => ((t[k] = v), true) })
+}
+vi.mock('@/api/client.js', async (orig) => ({ ...(await orig()), getSeries: async () => ({ series: [] }), getHistory: async () => ({ points: [] }) }))
+const { createLibrary, pipeOD } = await import('@/twin/library/models.js')
+const { buildScene, libStatusOf } = await import('@/twin/scene.js')
+const { nodes2dOf } = await import('@/twin/place3d.js')
+const { fromLegacy } = await import('@/twin/legacy3d.js')
+const { layout2D } = await import('@/twin/state.js')
+const { stateIconSvg } = await import('@/components/twin/stateIconSvg.js')
+const StateIcon = (await import('@/components/twin/StateIcon.vue')).default
+const TwinSidebar = (await import('@/components/twin/TwinSidebar.vue')).default
+
+const read = (p) => JSON.parse(readFileSync(p, 'utf8'))
+const DATA = '../docs/platform-plan/组态孪生图-3D效果图/src/data/'
+const SITES = {
+  'auto-air': () => read(DATA + 'auto-air.json').layout,
+  'st-demo-01': () => read('../config/twin/st-demo-01.json'),
+  'demo-b': () => read('../tests/fixtures/twin_demo_site.json'),
+  'auto-chiller': () => read('tests/fixtures/twin-auto-chiller.json').layout,
+  'st-chiller-01': () => read('tests/fixtures/twin-chiller-01.json').layout,
+  'st-lab-01': () => read('tests/fixtures/twin-lab-01.json').layout,
+}
+// 和 Twin3D.vue 同一条路：旧格式先转，2D 坐标取原布局
+function build(name) {
+  const L0 = SITES[name](), L = L0.scene ? L0 : fromLegacy(L0)
+  return { L, P: buildScene(L, createLibrary({ theme: 'light' }), { nodes2d: nodes2dOf(L0, layout2D) }) }
+}
+const pipesOf = (L) => (L.topology?.pipes || []).filter((p) => p.kind !== 'internal' && p.kind !== 'direct')
+// 画出来的管道路径（mm，世界坐标）：所有 links 里的管道对象
+const paths = (P) => P.links.flatMap((l) => l.objs).map((o) => ({ path: o.userData.lib.params.path, od: pipeOD(o.userData.lib.params.dn), id: o.getObjectByProperty('isMesh', true).userData.pipe }))
+
+test.each(['auto-air', 'st-demo-01', 'demo-b', 'auto-chiller'])('从 2D 推的站 %s：每台有模型的设备都在场景里、没有「没有摆放信息」，每根管道都画出来，场景提示 0 条', (name) => {
+  const { L, P } = build(name)
+  expect(P.issues).toEqual([])
+  for (const d of L.devices) if (d.model3d) expect(P.devices.has(d.id), d.id).toBe(true)
+  expect(P.links.reduce((n, l) => n + l.objs.length, 0)).toBe(pipesOf(L).length)
+})
+
+test('自动图空压站：3 台空压机各一根支路接到储气罐 in1…in3；设备按 2D 行列摆开（不是一条线）', () => {
+  const { L, P } = build('auto-air')
+  const tank = P.devices.get('v1').model
+  expect(Object.keys(tank.ports).filter((k) => /^in\d$/.test(k)).sort()).toEqual(['in1', 'in2', 'in3'])
+  expect(tank.ports.in).toBeUndefined()
+  expect(pipesOf(L).filter((p) => p.pb[0] === 'v1').map((p) => p.pb[1]).sort()).toEqual(['in1', 'in2', 'in3'])
+  const c = ['c1', 'c2', 'c3'].map((id) => P.devices.get(id).holder.position)
+  expect(new Set(c.map((v) => v.x.toFixed(3))).size).toBe(1)        // 2D 里一列 → 3D 一列
+  expect(c[0].z).toBeLessThan(c[1].z); expect(c[1].z).toBeLessThan(c[2].z)
+  const { P: Q } = build('auto-chiller')
+  const pos = [...Q.devices.values()].map((x) => x.holder.position)
+  expect(new Set(pos.map((v) => v.z.toFixed(1))).size).toBeGreaterThan(1)
+  expect(new Set(pos.map((v) => v.x.toFixed(1))).size).toBeGreaterThan(1)
+})
+
+test('旧格式 st-demo-01 走模型库：过滤器串在管上（在上下游之间、和上游出口同高），总管抬到上游接口高度', () => {
+  const { P } = build('st-demo-01')
+  const X = (id) => P.devices.get(id).holder.position
+  expect(X('f1').x).toBeGreaterThan(X('v1').x); expect(X('f1').x).toBeLessThan(X('d1').x)
+  expect(X('f1').y).toBeGreaterThan(0.5)
+  expect(X('hdr').y).toBeGreaterThan(0.5)
+})
+
+test.each(['auto-air', 'st-demo-01', 'st-chiller-01'])('%s：管道水平段不穿设备本体，也不和别的管共线重叠；站房尺度的管不细于场景高度 2.5%%', (name) => {
+  const { P, L } = build(name)
+  const bodies = [...P.devices.values()].filter((x) => !x.host && x.box && !x.box.isEmpty())
+  const via = new Set(Object.entries(L.scene?.pipes || {}).filter(([, r]) => r.via || r.straight).map(([id]) => id))
+  const runs = []
+  const pipes = new Map(pipesOf(L).map((p) => [p.id, p]))
+  for (const { path, od, id } of paths(P)) {
+    if (via.has(id) || path.length < 4) continue   // 手写 via 的走线照配置，不改
+    expect(od, id).toBeGreaterThanOrEqual(P.size.y * 25 - 0.5)
+    const p = pipes.get(id), ends = new Set([p.pa[0], p.pb[0]])
+    // 两端引出点之间的段（掐掉头尾各一段：接口 → 引出点）
+    for (let i = 1; i < path.length - 2; i++) {
+      const a = new THREE.Vector3(...path[i]).multiplyScalar(0.001), b = new THREE.Vector3(...path[i + 1]).multiplyScalar(0.001)
+      if (Math.abs(a.y - b.y) > 1e-4 || a.distanceTo(b) < 0.02) continue
+      for (let k = 1; k < 10; k++) {
+        const q = a.clone().lerp(b, k / 10)
+        for (const x of bodies) if (!ends.has(x.d.id) && x.box.clone().expandByScalar(-0.01).containsPoint(q)) throw new Error(`${name} 管 ${id} 穿过 ${x.d.id}`)
+      }
+      const axis = Math.abs(a.x - b.x) > 1e-4 ? 'x' : 'z', c = axis === 'x' ? a.z : a.x
+      const lo = Math.min(a[axis], b[axis]), hi = Math.max(a[axis], b[axis]), r = od / 2000
+      for (const g of runs) {
+        const overlap = g.axis === axis && Math.abs(g.c - c) < (g.r + r) * 0.9 && Math.abs(g.y - a.y) < (g.r + r) * 0.9 && Math.min(g.hi, hi) - Math.max(g.lo, lo) > 0.02
+        expect(overlap, `${name}：${g.id} 和 ${id} 共线重叠`).toBe(false)
+      }
+      runs.push({ axis, c, lo, hi, y: a.y, r, id })
+    }
+  }
+})
+
+test('手写摆位的站（实验台、冷站）：每台设备的世界坐标和合并前（664f5f1）的快照相同（误差 < 1 mm）', () => {
+  const snap = read('tests/fixtures/twin-hand-place-664f5f1.json')
+  for (const name of ['st-chiller-01', 'st-lab-01']) {
+    const { P } = build(name)
+    const ids = Object.keys(snap[name])
+    expect([...P.devices.keys()].filter((id) => !P.devices.get(id).host).sort()).toEqual(ids.sort())
+    for (const id of ids) {
+      const x = P.devices.get(id).holder, [px, py, pz, qy, qw] = snap[name][id]
+      expect(Math.hypot(x.position.x * 1000 - px, x.position.y * 1000 - py, x.position.z * 1000 - pz), `${name}/${id}`).toBeLessThan(1)
+      expect(Math.abs(x.quaternion.y - qy) + Math.abs(x.quaternion.w - qw), `${name}/${id} 转角`).toBeLessThan(2e-3)
+    }
+  }
+})
+
+test('六种状态各自独立：按 devView 映射，状态未知 / 无测点不再并进停机；无测点灯带不亮', () => {
+  const pt = { id: 'c', type: 'compressor', has_points: true }, np = { id: 'f', type: 'filter', has_points: false }
+  const got = {
+    run: libStatusOf(pt, { state: 'LOAD' }), stop: libStatusOf(pt, { state: 'STOP' }), alarm: libStatusOf(pt, { state: 'FAULT' }),
+    offline: libStatusOf(pt, { state: 'OFFLINE' }), unknown: libStatusOf(pt, { state: 'UNKNOWN' }), nopoint: libStatusOf(np, undefined),
+  }
+  expect(got).toEqual({ run: 'run', stop: 'stop', alarm: 'alarm', offline: 'offline', unknown: 'unknown', nopoint: 'nopoint' })
+  expect(libStatusOf(pt, undefined)).toBe('unknown')   // 有测点但没有实时数据：判不出
+  expect(libStatusOf({ type: 'workshop' }, undefined)).toBe('nopoint')
+  const lib = createLibrary({ theme: 'dark' }), m = lib.create('screwCompressor', {})
+  const lamp = (s) => (m.setStatus(s), m.lamps[0].material)
+  const mats = new Set(Object.keys(got).map(lamp))
+  expect(mats.size).toBe(6)
+  expect(lamp('nopoint').emissiveIntensity).toBeLessThan(lamp('stop').emissiveIntensity)
+  expect(lamp('run').emissiveIntensity).toBeLessThan(0.9)   // 深色主题灯带降了自发光
+})
+
+test('3D 标签图标就是 StateIcon 渲染结果；侧边栏无测点设备写「无测点」、用虚线环', () => {
+  for (const st of ['run', 'stop', 'alarm', 'offline', 'nopoint', 'unknown']) {
+    const icon = mount(StateIcon, { props: { st }, attachTo: document.createElementNS('http://www.w3.org/2000/svg', 'svg') })
+    expect(stateIconSvg(st)).toContain(icon.html().replace(/\s*\n\s*/g, ''))
+    expect(stateIconSvg(st)).toContain(`st-${st}`)
+    icon.unmount()
+  }
+  const sb = mount(TwinSidebar, { props: { dev: { id: 'f1', tag: 'F-01', name: '过滤器', type: 'filter', has_points: false }, d: undefined } })
+  expect(sb.find('.tws-state').text()).toContain('无测点')
+  expect(sb.find('.tws-state .tw-ic').classes()).toContain('st-nopoint')
+  sb.unmount()
+})

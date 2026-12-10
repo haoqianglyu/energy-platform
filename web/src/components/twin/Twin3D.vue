@@ -1,5 +1,6 @@
 <script setup>
-// 3D 孪生（Three.js），和 2D 共用 layout / live。模型在 twin/models3d.js（登录页也用同一套）。
+// 3D 孪生（Three.js），和 2D 共用 layout / live。所有站走通用模型库（twin/library + twin/scene.js）：旧格式先经 twin/legacy3d.js 转换，
+// 没手写摆位的设备按 2D 坐标推（twin/place3d.js）。旧套件 twin/models3d.js 只在旧格式转换出错时回退用（登录页也用它）。
 // 按 fable-review-impl-v1 第 3、6、7、8 条和 codex-review-v1 第 8、12 条：
 // - 取景：按全站包围盒自动取景，留 9% 安全边，并扣掉被 KPI 条 / 图例 / 侧边栏遮住的区域（props.insets）。
 //   做法是 camera.setViewOffset 把投影中心移到「可见区域」中心，再二分求距离让包围盒 8 个角都落在可见区域内。
@@ -13,10 +14,13 @@
 import { ref, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { linkFlows, view, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
+import { linkFlows, view, devView, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
 import { createKit, buildPlant, tankGauge, GAUGE_FULL_PX } from '../../twin/models3d.js'
 import { createLibrary } from '../../twin/library/models.js'
-import { buildScene, libStatus } from '../../twin/scene.js'
+import { buildScene, libStatusOf } from '../../twin/scene.js'
+import { nodes2dOf } from '../../twin/place3d.js'
+import { fromLegacy } from '../../twin/legacy3d.js'
+import { stateIconSvg } from './stateIconSvg.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 import { cssVar } from '../../format.js'
 
@@ -62,8 +66,13 @@ function build() {
   try {
     clearPlant()
     S.colors = colors()
-    S.v2 = !!props.layout.scene
-    if (S.v2) return buildV2()
+    // 旧格式（version 1）也转成模型库路径（组态孪生图-3D方案 §2.2）；转出来建场景出错时才回到旧套件路径
+    S.v2 = true
+    try { return buildV2() } catch (e) {
+      if (props.layout.scene) throw e
+      console.warn('[twin3d] 旧格式转模型库失败，用旧套件', e?.message || e)
+      clearPlant(); S.v2 = false
+    }
     S.kit = createKit({ dark: isDark(), flowColor: S.colors.flow })
     S.camera.near = 0.1; S.camera.far = 300; S.camera.updateProjectionMatrix()
     S.controls.minDistance = 2.5; S.controls.maxDistance = 70
@@ -115,8 +124,12 @@ function build() {
 // ---------------- schema 2：通用模型库按站点配置拼装（twin/scene.js） ----------------
 const BOX_EDGES = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
 function buildV2() {
+  S.L = props.layout.scene ? props.layout : fromLegacy(props.layout)
+  S.byId = new Map(S.L.devices.map((d) => [d.id, d]))
+  S.derived = !Object.keys(S.L.scene.place || {}).length
   S.lib = createLibrary({ theme: isDark() ? 'dark' : 'light', flowColors: { air: S.colors.flow } })
-  const plant = S.plant = buildScene(props.layout, S.lib)
+  // 没手写摆位的设备按 2D 坐标推（place3d.js），2D 坐标取原布局（view2d 或 2D 自动排布）
+  const plant = S.plant = buildScene(S.L, S.lib, { nodes2d: nodes2dOf(props.layout, layout2D) })
   if (plant.issues.length) console.info('[twin3d] 场景提示', plant.issues)
   S.scene.add(plant.root)
   S.pick = []
@@ -251,9 +264,13 @@ function frame(boxIn, dir) {
 }
 const DIR_HOME = new THREE.Vector3(-0.45, 0.72, 1)
 const allBoxes = () => [...S.plant.devices.values()].map((x) => x.box)
+// 全部从 2D 推出来的站（自动图、旧格式）：设备按 2D 行列摆开、有前后几排，俯角抬到约 45°，前排不挡后排；
+// 细长的站（长 > 2 × 宽）从长轴一端斜着看，长条在画面里斜放，不缩成中间一条细带
+const DIR_DERIVED = new THREE.Vector3(0.55, 1.15, 1), DIR_LONG = new THREE.Vector3(1, 1.2, 0.62)
+const derivedDir = () => (S.plant.size.x > 2 * S.plant.size.z ? DIR_LONG : DIR_DERIVED)
 const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
-  const d = S.v2 && (props.layout.scene.shots || []).find((s) => s.id === 'home')?.dir
-  return d ? new THREE.Vector3(...d) : DIR_HOME
+  const d = S.v2 && (S.L.scene.shots || []).find((s) => s.id === 'home')?.dir
+  return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? derivedDir() : DIR_HOME
 }
 function goHome(animate = true) {
   if (!S.plant) return
@@ -281,7 +298,7 @@ function buildShots() {
   const P = S.plant
   if (S.v2) {
     const list = []
-    for (const sh of props.layout.scene.shots || []) {
+    for (const sh of S.L.scene.shots || []) {
       const xs = (sh.targets || []).map((id) => P.devices.get(id)).filter(Boolean)
       if (sh.id !== 'home' && !xs.length) continue
       const dir = new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))
@@ -399,7 +416,7 @@ function pval(D, id, key = 'p') {
 }
 function upstreamTank(id, depth = 0) {
   if (depth > 6) return null
-  for (const p of props.layout.topology?.pipes || []) {
+  for (const p of S.L.topology?.pipes || []) {
     if (p.b[0] !== id) continue
     const up = S.plant.devices.get(p.a[0])
     if (up?.d.type === 'tank' && up.d.has_points) return up.d.id
@@ -414,7 +431,7 @@ function applyLiveV2() {
   for (const [id, x] of P.devices) {
     if (x.host) continue                                   // 一体机里的罐：灯在宿主上
     const src = x.d.status_of || (x.d.type === 'part' ? null : id)
-    x.model.setStatus(src ? libStatus(D[src]?.state) : 'stop')
+    x.model.setStatus(src && S.byId.has(src) ? libStatusOf(S.byId.get(src), D[src]) : 'stop')
   }
   // 表盘：分气块上的 Y60 / 调压过滤器 / 空压机罐压表按压力测点转（0–1.6 MPa 表）
   // 数据来源：压力表 = select 指向的设备；空压机 = 自己的内含罐（part_of）；调压过滤器 = 管路上游最近的罐。量程 params.range（MPa，默认 1.6）
@@ -428,7 +445,7 @@ function applyLiveV2() {
     const p = src ? pval(D, src) : null
     if (p != null) x.model.setReading(p / (x.d.model3d.params?.range || 1.6))
   }
-  const flows = linkFlows(props.layout, props.live)
+  const flows = linkFlows(S.L, props.live)
   for (const l of P.links) { const on = !!flows.get(l.key); for (const o of l.objs) { o.setStatus(on ? 'run' : 'stop'); o.setFlow(on) } }
   for (const t of S.tanks) {
     const pv = D[t.id]?.values?.find((x) => x.key === 'p')
@@ -461,7 +478,7 @@ function buildLabels() {
 }
 function renderLabel(lb, d) {
   const dev = lb.x.d
-  const v = view(d)
+  const v = devView(dev, d)
   const pv = primaryValue(dev, d)
   if (dev.type === 'part') {   // 无数据部件：只写位号 + 名称（点它选中所属的数据设备）
     const html = `<span class="tw3-h"><b>${esc(dev.tag || '')}</b><span class="tw3-n"> ${esc(dev.short || dev.name)}</span></span>`
@@ -469,21 +486,23 @@ function renderLabel(lb, d) {
     lb.el.classList.add('tw3-part')
     return
   }
-  const dot = dev.type === 'workshop' || !dev.has_points ? '' : `<i class="tw3-i tw3-i-${v.icon} tw3-c-${v.cls}"></i>`
-  const head = dev.tag ? `<span class="tw3-h">${dot}<b>${esc(dev.tag)}</b><span class="tw3-n"> ${esc(dev.name)}</span></span>`
-    : `<span class="tw3-h">${dot}<b>${esc(dev.name)}</b></span>`
+  // 卡片（PR-5b 样式）：全景一行「图标 + 位号 + 主读数」，没测点的只有位号；靠近 / 选中 / 告警展开名称和状态字
+  const dot = v.st ? stateIconSvg(v.st) : ''
+  const val = dev.has_points && pv ? `<span class="tw3-v"><span class="num">${esc(fmtVal(pv))}</span><small>${esc(pv.unit || '')}</small></span>` : ''
+  const head = `<span class="tw3-h">${dot}${dev.tag ? `<b class="tw3-tag">${esc(dev.tag)}</b><span class="tw3-n">${esc(dev.name)}</span>` : `<b>${esc(dev.name)}</b>`}${val}</span>`
   let body = ''
   if (dev.type !== 'workshop') {
     if (!dev.has_points) body = '<span class="tw3-nopt">无测点</span>'
     else {
       body = `<span class="tw3-st tw3-c-${v.cls}">${esc(v.label === '实测' && simStation.value ? '模拟' : v.label)}</span>`
-      if (pv) body += `<span class="tw3-v"><span class="num">${esc(fmtVal(pv))}</span> <small>${esc(pv.unit || '')}</small><em class="tw-kb tw-kb-${pv.kind}">${esc(kindShort(pv.kind, simStation.value))}</em></span>`
+      if (pv) body += `<em class="tw-kb tw-kb-${pv.kind}">${esc(kindShort(pv.kind, simStation.value))}</em>`
     }
   }
   const alarm = d?.alarm ? `<span class="tw3-al tw3-al-${d.alarm.severity}"><i></i>${esc(SEV_NAME[d.alarm.severity])} · ${esc(d.alarm.title)}</span>` : ''
   const html = `${head}${body ? `<div class="tw3-b">${body}</div>` : ''}${alarm}`
   if (lb.html !== html) { lb.el.innerHTML = html; lb.html = html; lb.w = 0 }
   lb.el.classList.toggle('tw3-alarm', !!d?.alarm)
+  lb.el.classList.toggle('tw3-crit', d?.alarm?.severity === 'critical')
   lb.alarm = !!d?.alarm
 }
 function applySelected() {
@@ -826,26 +845,24 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-leaders line{stroke:var(--ink-2);stroke-width:1;opacity:.7}
 .tw3-leaders circle{fill:var(--ink-1);opacity:.85}
 .tw3-labels{position:absolute;inset:0;pointer-events:none}
-.tw3-lbl{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;font-size:12px;line-height:1.35;color:var(--ink-1);background:color-mix(in srgb,var(--panel) 90%,transparent);border:1px solid var(--line);padding:4px 8px;white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.25);user-select:none;will-change:transform}
-:is([data-theme="light"],[data-theme="warm"]) .tw3-lbl{border-radius:6px}
-[data-theme="dark"] .tw3-lbl{border-radius:3px}
-.tw3-lbl b{font-family:var(--font-mono);font-weight:600;color:var(--ink-1)}
-.tw3-h{display:inline-flex;align-items:center;gap:5px;font-size:12px}
-.tw3-n{color:var(--ink-2)}
-.tw3-b{display:flex;align-items:center;gap:10px;margin-top:2px}
+.tw3-lbl{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;font-size:12px;line-height:18px;color:var(--tw-ink);background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);border-radius:8px;padding:4px 9px 4px 7px;white-space:nowrap;box-shadow:0 1px 2px var(--tw-lift),0 4px 14px var(--tw-lift);user-select:none;will-change:transform}
+.tw3-lbl b{font-weight:600;color:var(--tw-ink)}
+.tw3-lbl .tw3-tag{font:600 11.5px/16px var(--font-mono);padding:0 5px;border:1px solid var(--tw-chip-line);background:var(--tw-chip);border-radius:5px}
+.tw3-h{display:flex;align-items:center;gap:6px}
+.tw3-ic{flex-shrink:0;overflow:visible}
+.tw3-n{color:var(--tw-ink2)}
+.tw3-b{display:flex;align-items:center;gap:8px;margin-top:2px;padding-left:19px}
 .tw3-st{font-weight:600}
-.tw3-v{display:inline-flex;align-items:baseline;gap:2px}
-.tw3-v .num{font-size:15px}
-.tw3-v small{color:var(--muted);font-size:12px}
-.tw3-v .tw-kb{margin-left:6px;font-style:normal;align-self:center}
-.tw3-nopt{color:var(--muted);font-style:italic}
-.tw3-compact{padding:2px 7px}
+.tw3-v{display:inline-flex;align-items:baseline;gap:3px}
+.tw3-v .num{font:600 13.5px var(--font-mono);font-variant-numeric:tabular-nums}
+.tw3-v small{color:var(--tw-muted);font-size:11px}
+.tw3-b .tw-kb{font-style:normal}
+.tw3-nopt{color:var(--tw-muted)}
+.tw3-compact{padding:2px 7px 2px 5px;font-size:11px;line-height:16px;border-radius:7px}
+.tw3-compact .tw3-h{gap:4px}
+.tw3-compact .tw3-tag{font-size:10.5px;line-height:14px;padding:0 4px}
+.tw3-compact .tw3-v .num{font-size:12px}
 .tw3-compact .tw3-n,.tw3-compact .tw3-b{display:none}
-.tw3-i{display:inline-block;width:9px;height:9px;border-radius:50%;background:currentColor;flex-shrink:0}
-.tw3-i-ring{background:none;border:2px solid currentColor}
-.tw3-i-square{border-radius:1px}
-.tw3-i-unlink,.tw3-i-question{background:none;border:1.5px dashed currentColor}
-.tw3-i-none{display:none}
 .tw3-c-good{color:var(--st-good)}.tw3-c-warn{color:var(--st-warn)}.tw3-c-crit{color:var(--st-crit)}
 .tw3-c-off,.tw3-c-unknown,.tw3-c-none{color:var(--st-off)}.tw3-c-neutral{color:var(--ink-2)}
 .tw3-al{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:12px;font-weight:600;color:var(--ink-1)}
@@ -853,8 +870,9 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-al-critical i{background:var(--st-crit)}
 .tw3-al-warning i{width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--st-warn)}
 .tw3-al-info i{border-radius:50%;border:2px solid var(--st-info)}
-.tw3-alarm{border-color:var(--st-warn)}
-.tw3-part{font-size:12px;padding:2px 7px;background:color-mix(in srgb,var(--panel) 82%,transparent)}
+.tw3-alarm{border:1.5px solid var(--st-warn)}
+.tw3-alarm.tw3-crit{border-color:var(--st-crit);box-shadow:0 0 0 3px color-mix(in srgb,var(--st-crit) 16%,transparent),0 4px 14px var(--tw-lift)}
+.tw3-part{font-size:12px;padding:2px 7px}
 .tw3-part b{font-weight:600}
 .tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>
