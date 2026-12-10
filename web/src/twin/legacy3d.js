@@ -14,7 +14,7 @@ const MODEL = {
   sensor: () => ({ type: 'pressureTransmitter', params: { style: 'display' } }),
   pump: () => ({ type: 'centrifugalPump', params: {} }),
   header: () => ({ type: 'pipe', params: { path: [[-800, 0, 0], [800, 0, 0]], dn: 80, medium: 'air' } }),
-  workshop: () => ({ type: 'pipe', params: { path: [[0, 0, 0], [1200, 0, 0]], dn: 80, medium: 'air', flanges: 'start' } }),
+  workshop: () => ({ type: 'pipe', params: { path: [[0, 0, 0], [600, 0, 0]], dn: 80, medium: 'air', flanges: 'start' } }),
   controller: cab, panel: cab, module: cab, gateway: cab,
 }
 // 表里没有的类型（vent、plug、chiller……）：画成一个小机柜，不让设备和告警在 3D 里悄悄消失（旧套件同样用盒子兜底）；

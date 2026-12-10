@@ -2,6 +2,7 @@
 // ① 旧格式转模型库失败 → 回退旧套件，不报错切 2D；新格式出错不误走旧路径
 // ② 六种状态在 3D 标签、侧边栏、2D、图例四处图标和文字一致（实际组件，不是辅助函数）
 // ③ 同一视口（1280 × 800）默认视角下，st-demo-01 的空压机屏上宽度不小于合并前旧套件的 90%；默认视角不是「细长站」那一档
+// ④ 告警地环：严重 / 警告显示，提示级不显示；⑤ 默认视角里看得到用气车间（旧格式站、自动图）
 import { test, expect, vi, beforeAll, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -49,7 +50,22 @@ const demo = () => { const L = read('../config/twin/st-demo-01.json'); return { 
 const V = (key, value) => ({ key, label: key, unit: 'kW', value, quality: 'GOOD', kind: 'measured' })
 // 六种状态：运行 / 故障（告警）/ 停机 / 离线 / 状态未知（hdr 有测点但没有实时数据）/ 无测点（f1）
 const LIVE = { devices: { c1: { state: 'LOAD', values: [V('kw', 30)] }, c2: { state: 'FAULT', values: [V('kw', 0)] }, c3: { state: 'STOP', values: [V('kw', 0)] }, v1: { state: 'OFFLINE', values: [] } } }
+const CAT = { run: '运行', stop: '停机', alarm: '告警', offline: '离线', nopoint: '无测点', unknown: '状态未知' }   // 图例的类别文字
 const WANT = { c1: 'run', c2: 'alarm', c3: 'stop', v1: 'offline', hdr: 'unknown', f1: 'nopoint' }
+
+// 盒子 8 个角投影到 NDC，都在 [-1, 1] 以内 = 整个在画内
+const inFrame = (S, b) => [b.min.x, b.max.x].every((x) => [b.min.y, b.max.y].every((y) => [b.min.z, b.max.z].every((z) => {
+  const v = new THREE.Vector3(x, y, z).project(S.camera)
+  return Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1
+})))
+const workshopInView = (S, name) => {
+  const ws = [...S.plant.devices.values()].find((x) => x.d.type === 'workshop')
+  const a = ws.anchor.clone().project(S.camera)
+  expect(Math.abs(a.x) <= 0.95 && Math.abs(a.y) <= 0.95, `${name}：用气车间标签锚点 NDC ${a.x.toFixed(2)}, ${a.y.toFixed(2)}`).toBe(true)
+  const wall = S.plant.root.children.find((o) => o.userData.id === ws.d.id && o.geometry?.type === 'BoxGeometry')
+  expect(wall, `${name}：车间墙`).toBeTruthy()
+  expect(inFrame(S, new THREE.Box3().setFromObject(wall)), `${name}：车间墙整块在画内`).toBe(true)
+}
 
 let w = []
 afterEach(() => { w.forEach((x) => x.unmount()); w = []; FAIL.legacy = FAIL.scene = false; KIT.calls = 0; vi.restoreAllMocks() })
@@ -84,7 +100,9 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
   const layout = demo()
   const { S } = await mount3d(layout)
   const p2 = mount(TwinProcess2D, { props: { layout, live: LIVE, orient: 'h' } }); w.push(p2)
-  const lg = mount(TwinLegend, { props: { layout } }); w.push(lg)
+  const lg2 = mount(TwinLegend, { props: { layout } }); w.push(lg2)
+  const lg3 = mount(TwinLegend, { props: { layout, is3d: true } }); w.push(lg3)            // 看板 ProcessCard / 展示页 Display 在 3D 时都传 is3d
+  expect(lg3.findAll('[data-st]').map((x) => x.attributes('data-st'))).toEqual(Object.keys(CAT))
   for (const [id, st] of Object.entries(WANT)) {
     const dev = layout.devices.find((d) => d.id === id), d = LIVE.devices[id]
     const text = stText(devView(dev, d).label)
@@ -101,8 +119,14 @@ test('六种状态在 3D 标签、侧边栏、2D、图例四处：图标形状�
     const node = p2.find(`[data-id="${id}"]`)
     expect(node.find('.tw-ic').classes(), `2D ${id}`).toContain(`st-${st}`)
     expect(node.text() + node.attributes('aria-label'), `2D ${id}`).toContain(text)
-    // 图例：同一个图标形状
-    expect(lg.find(`.tw-ic.st-${st}`).exists(), `图例 ${st}`).toBe(true)
+    // 图例（3D 和 2D 两种挂法）：同一个图标形状、同一套类别文字；图形和 3D 标签里的那个一模一样
+    const shape = (e) => e.innerHTML.replace(/<!--.*?-->/g, '').replace(/\s+/g, ' ').trim()
+    for (const [k, lg] of [['3D', lg3], ['2D', lg2]]) {
+      const it = lg.find(`[data-st="${st}"]`)
+      expect(it.find('.tw-ic').classes(), `图例${k} ${st}`).toContain(`st-${st}`)
+      expect(it.element.lastChild.textContent, `图例${k} ${st}`).toBe(CAT[st])
+      expect(shape(it.find('.tw-ic').element), `图例${k} ${st} 图形`).toBe(shape(el.querySelector('.tw-ic')))
+    }
   }
 })
 
@@ -120,6 +144,7 @@ test('st-demo-01 默认视角：不是细长站那一档；1280 × 800 下空压
   expect(S.v2).toBe(true)
   expect(S.long).toBe(false)
   const now = ['c1', 'c2', 'c3'].map((id) => width(S, id))
+  workshopInView(S, 'st-demo-01')                                // 工艺终点在全景里（第 2 轮 Opus 建议 1），且没为它把整站缩小（下面 90%）
   w.forEach((x) => x.unmount()); w = []
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   FAIL.legacy = true                                            // 同一视口下的旧套件（合并前的样子）
@@ -127,4 +152,27 @@ test('st-demo-01 默认视角：不是细长站那一档；1280 × 800 下空压
   expect(O.v2).toBe(false)
   const before = ['c1', 'c2', 'c3'].map((id) => width(O, id))
   now.forEach((v, i) => expect(v, `c${i + 1}：现在 ${v.toFixed(0)} px，合并前 ${before[i].toFixed(0)} px`).toBeGreaterThanOrEqual(before[i] * 0.9))
+})
+
+test('旧格式站 st-demo-02 / 03 和自动图的默认视角里，看得到「用气车间」（标签锚点和车间墙都在画内）', async () => {
+  for (const f of ['../config/twin/st-demo-02.json', '../config/twin/st-demo-03.json', '../docs/platform-plan/组态孪生图-3D效果图/src/data/auto-air.json']) {
+    const L = read(f).layout || read(f)
+    const { S } = await mount3d({ ...L, devices: L.devices.map((d) => ({ ...d, has_points: d.has_points ?? !!Object.keys(d.points || {}).length })) }, { devices: {} })
+    expect(S.derived, f).toBe(true)
+    workshopInView(S, f)
+    w.forEach((x) => x.unmount()); w = []
+  }
+})
+
+test('告警地环：严重 / 警告的落地设备脚下显示对应颜色的地环，提示级和没告警的不显示', async () => {
+  const live = { devices: { ...LIVE.devices, c2: { ...LIVE.devices.c2, alarm: { severity: 'critical', title: '排气温度高' } },
+    c3: { ...LIVE.devices.c3, alarm: { severity: 'warning', title: '保养到期' } }, v1: { ...LIVE.devices.v1, alarm: { severity: 'info', title: '提示' } } } }
+  const { S } = await mount3d(demo(), live)
+  expect(S.rings.get('c2').visible).toBe(true)
+  expect(S.rings.get('c2').material).toBe(S.ringMats.critical)
+  expect(S.rings.get('c3').visible).toBe(true)
+  expect(S.rings.get('c3').material).toBe(S.ringMats.warning)
+  expect(S.rings.get('v1').visible).toBe(false)                   // 提示级不画地环
+  expect(S.rings.get('c1').visible).toBe(false)                   // 没告警
+  expect(S.ringMats.critical.color.equals(S.colors.crit)).toBe(true)
 })

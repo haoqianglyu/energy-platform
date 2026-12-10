@@ -281,8 +281,8 @@ function frame(boxIn, dir) {
 const DIR_HOME = new THREE.Vector3(-0.45, 0.72, 1)
 const allBoxes = () => [...S.plant.devices.values()].map((x) => x.box)
 // 全景取景框哪些盒子：从 2D 推出来的站只框落地设备和有测点的设备（总管上有压力测点要看得到；车间管尾可以出画，不为它把整站缩小）
-const homeBoxes = () => {
-  const fl = S.v2 && S.derived ? [...S.plant.devices.values()].filter((x) => !x.host && (x.model.userData.lib.mount === 'floor' || x.d.has_points)).map((x) => x.box) : []
+const homeBoxes = () => {   // 推出来的站：落地设备 + 有测点的 + 车间墙（工艺终点，连同「用气车间」标签；只框墙，不框整段车间管）
+  const fl = S.v2 && S.derived ? [...S.plant.devices.values()].filter((x) => !x.host && (x.model.userData.lib.mount === 'floor' || x.d.has_points || x.wall)).map((x) => x.wall || x.box) : []
   return fl.length ? fl : allBoxes()
 }
 // 全部从 2D 推出来的站（自动图、旧格式）：设备按 2D 行列摆开、有前后几排，俯角抬到约 45°，前排不挡后排；

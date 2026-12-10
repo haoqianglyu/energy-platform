@@ -272,16 +272,18 @@ export function buildScene(layout, lib, { lod = 'auto', nodes2d = null } = {}) {
   for (const x of devices.values()) {
     const b = x.d.type === 'workshop' && x.model.userData.lib.mount === 'path' && x.model.ports?.b && portWorld(x, 'b')
     if (!b) continue
-    const g = new THREE.BoxGeometry(0.4, 2.2, 3)
+    const H = Math.max(2.2, b.pos.y + 0.6)                         // 比管高出 0.6 m：管子从墙面穿进去，不从墙顶上越过
+    const g = new THREE.BoxGeometry(0.4, H, 2.2)
     own.geos.push(g)
     const wall = new THREE.Mesh(g, lib.mat.glass)
-    wall.position.copy(b.pos).addScaledVector(b.dir, 0.2).setY(1.1)
+    wall.position.copy(b.pos).addScaledVector(b.dir, -0.25).setY(H / 2)   // 管尾穿进墙里（管子进车间），墙离总管近一点，全景不用为它缩小整站
     wall.rotation.y = Math.atan2(-b.dir.z, b.dir.x)
     wall.userData.id = wall.userData.part = x.d.id
     root.add(wall)
     wall.updateMatrixWorld(true)
+    x.anchor = wall.position.clone().setY(H + 0.1)
     x.box.union(new THREE.Box3().setFromObject(wall))
-    x.anchor = wall.position.clone().setY(2.3)
+    x.wall = new THREE.Box3().setFromCenterAndSize(x.anchor, new THREE.Vector3(0.6, 0.3, 0.6))   // 全景要把「用气车间」标签框进来（Twin3D homeBoxes）
   }
   // 一体机里的件（自带储气罐）：宿主模型里 userData.part = 槽名 的网格归它
   for (const d of layout.devices) {

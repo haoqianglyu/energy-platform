@@ -7,7 +7,7 @@
 //
 // 每台设备按顺序取：① layout.scene.place[id] 手写的原样用（buildScene 里手写覆盖推导）；② 串在管上的小件：
 // 上下游都有设备时不占格子，输出 { between, i, n, ports }，buildScene 把它放到上下游接口之间的管线上；
-// 管段件有上游时也不占格子，输出 { follow, port, gap }：按真实长度接在上游（跳过中间的小件）出口后面；
+// 管段件有上游时也不占格子，输出 { follow, port, gap }：按真实长度接在上游（跳过中间的小件）出口后面（车间是终点，不多留 0.6 m，全景好把它框进来）；
 // ③ 有 2D 坐标：x 聚成「列」、y 聚成「行」（和本组第一个值差 tol px 以内算一组），列宽 = 该列各格占地 + 通道 aisle，
 // 行深同理，设备放在格子中心；同一格落了几台就按 2D x 横向分开。2D 转角 → 绕竖轴转角。
 // 混合站（另有手写摆位的落地设备）：推出来的整块接在手写设备的 +X 外侧。
@@ -76,7 +76,7 @@ export function derivePlace(layout, nodes2d, sizeOf, { aisle = 1400, tol = 25 } 
     let up = into, n = 0
     while (up && isInline(up.pa[0]) && n < 10) { up = one(ins, up.pa[0]); n++ }
     if (!up || !byId.get(up.pa[0])?.model3d || up.pa[0] === d.id || isInline(up.pa[0])) continue
-    place[d.id] = { follow: up.pa, port: into.pb[1], gap: 600 + 500 * n }
+    place[d.id] = { follow: up.pa, port: into.pb[1], gap: (d.type === 'workshop' ? 0 : 600) + 500 * n }
   }
 
   // ---- 其余：轨道法 ----
