@@ -971,6 +971,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
     found: list[dict] = []
     where: list[str] = []
     fail: list[dict] = []
+    raw_error: str | None = None   # 编译错误原文：只给 meta（管理接口按编辑权限下发），不进看板
 
     def fix(doc: dict) -> dict:
         # 逐项降级（计划 §4.3）：不属于本站的设备 / 测点、一端没了的管道逐项摘掉，其余照常显示（不再整份作废）
@@ -989,7 +990,11 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
         warning = None
         lay = None if raw is None else twin.resolve_layout(raw, devs, pstat)
     except twin.LayoutError as e:   # 结构坏 / 模板没了（compile_site 有 error）：不展示残缺布局，按本站设备清单生成自动布局
-        lay, warning, fail = None, str(e), e.issues
+        # 原文（第一条编译错误：节点 id / 模板名，整份拷错时可能是别站设备编码）不进看板：看板对所有能看站的人只给通用说明；
+        # 原文只放进 meta["error"]，由管理接口按编辑权限下发（api_admin_twin）。日志按计划 §4.3 只记条数
+        log.warning("twin layout %s/%s unusable: %d 处编译错误", st["tenant_id"], st["code"], len(e.issues))
+        lay, fail, raw_error = None, e.issues, str(e)
+        warning = f"{who}有 {len(e.issues)} 处错误，已改用自动布局"
     except (ValueError, TypeError, AttributeError, KeyError) as e:   # 手写文件其他结构问题（类型不认识、坏 JSON…）：同样退回
         log.warning("twin layout %s/%s unusable: %s", st["tenant_id"], st["code"], e)
         lay, warning = None, f"{who}结构有误，已改用自动布局"
@@ -1019,7 +1024,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
                data_source="simulated" if station_simulated(st["code"]) else "field",
                legend={"measured": "实测：有测点的读数", "estimated": "估算：由实测推算（无流量计）",
                        "illustrative": "示意：由状态推断的动画 / 通断，不是测量"})
-    return lay, {"source": source, "tried": tried, "error": warning, "issues": found, "fail_issues": fail,
+    return lay, {"source": source, "tried": tried, "error": raw_error or warning, "issues": found, "fail_issues": fail,
                  "ctx": {"devs": devs, "every": every, "pstat": pstat, "stype": stype}}
 
 

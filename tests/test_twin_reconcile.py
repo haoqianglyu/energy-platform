@@ -401,6 +401,18 @@ class ApiLayoutTest(unittest.TestCase):
         self.assertIn("已改用自动布局", lay["layout_warning"])
         self.assertEqual(self.layout("1", raw)["schema"], twin_site.SCHEMA_V2)   # 开关开：退回的是通用自动底图
 
+    def test_structure_error_warning_is_generic(self):
+        """看板对所有能看站的人：编译错误只给通用说明，不带出错节点 id / 模板名（整份拷错时节点 id 可能是别站设备编码）；
+        原文只给管理接口（按编辑权限，见 test_admin_twin_db）。"""
+        raw = {"schema": twin_site.SCHEMA_V2, "assets": [{"id": "zz-other-site-dev9", "template": "no.such.tpl"}]}
+        for auto in (None, "1"):
+            with self.assertLogs("twin", "WARNING"):
+                lay = self.layout(auto, raw)
+            self.assertEqual(lay["layout_warning"], "手写布局有 1 处错误，已改用自动布局")
+            body = json.dumps(lay, ensure_ascii=False)
+            self.assertNotIn("zz-other-site-dev9", body)
+            self.assertNotIn("no.such.tpl", body)
+
 
 if __name__ == "__main__":
     unittest.main()
