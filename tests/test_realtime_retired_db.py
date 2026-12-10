@@ -48,6 +48,7 @@ class RealtimeRetiredDbTest(unittest.TestCase):
         cls.su.execute(f"DELETE FROM point WHERE device_id IN {in_station}", (STATION,))
         cls.su.execute("UPDATE device SET measures_device_id = NULL WHERE station_id IN (SELECT id FROM station WHERE code = %s)", (STATION,))
         cls.su.execute("DELETE FROM device WHERE station_id IN (SELECT id FROM station WHERE code = %s)", (STATION,))
+        cls.su.execute("DELETE FROM gateway WHERE station_id IN (SELECT id FROM station WHERE code = %s)", (STATION,))
         cls.su.execute("DELETE FROM station WHERE code = %s", (STATION,))
 
     @classmethod
@@ -85,6 +86,15 @@ class RealtimeRetiredDbTest(unittest.TestCase):
         # 移回（status 改回 active）：卡片、摘要、总功率全部恢复
         self.su.execute("UPDATE device SET status = 'active' WHERE id = %s", (self.dev[M2],))
         self.assertEqual(self.shape(self.realtime()), both)
+
+    def test_gateways_carry_name(self):
+        """站点总览的 gateways 每台带名称（没填名称是空串）：AI 巡检的告警对象写「网关 名称（编号）」要用。"""
+        for gid, nm in (("gw-zz-rtname-1", "测试网关甲"), ("gw-zz-rtname-2", "")):
+            self.su.execute("INSERT INTO gateway (id, tenant_id, station_id, name, status) VALUES (%s, %s, %s, %s, 'active')",
+                            (gid, self.tenant, self.st["id"], nm))
+            self.addCleanup(self.su.execute, "DELETE FROM gateway WHERE id = %s", (gid,))
+        got = sorted((g["id"], g["name"]) for g in self.realtime()["gateways"])
+        self.assertEqual(got, [("gw-zz-rtname-1", "测试网关甲"), ("gw-zz-rtname-2", "")])
 
     def test_retired_machine_not_shown_on_its_meter(self):
         """电表还在用、它计量的空压机已移出：电表卡片不再挂这台机器，「共几台」「运行几台」都不算它；移回后恢复。"""
