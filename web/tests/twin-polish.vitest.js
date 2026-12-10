@@ -348,11 +348,12 @@ test('强哥 A4 / Opus 建议 6 / 第 2 轮 4：长名字先让名称独占一�
     w.unmount(); w = null
   }
   expect(wrapName('冷冻水泵（一号，备用）', tw('冷冻水泵（一号') + 1)[1][0]).not.toMatch(/[，。、）]/)   // 折行不把标点留在行首
-  expect(wrapName('精密过滤器（除油，0.01 μm）', tw('精密过滤器（除油，0.') + 1)[1]).toBe('0.01 μm）')   // 不把数字拆开
+  expect(wrapName('精密过滤器（除油，0.01 μm）', tw('精密过滤器（除油，0.') + 1)[1]).toBe('0.01 μm）')   // 在「，」后断，不把数字拆开
+  expect(wrapName('3# 螺杆空压机（备用，夜班和节假日专用）', tw('3# 螺杆空压机（备用，夜班和') + 1)).toEqual(['3# 螺杆空压机（备用，', '夜班和节假日专用）'])   // 第 3 轮 6：优先在「，、 空格」处断
 })
 
 // ---- 第 2 轮评审后补的 ----
-test('Codex 第 2 轮：环路卡只数状态已知的泵——两台都离线 / 没绑定数据不出卡；一台运行一台离线写明「1 台无数据」', async () => {
+test('Codex 第 2 轮：环路卡只数状态已知的泵——两台都离线 / 没绑定数据不出卡；一台运行一台未知写明「1 台状态不明」；故障算已知、未运行，另注「n 台故障」', async () => {
   const { layout } = CH()
   const card = async (live) => {
     w = mount(TwinSchematic2D, { props: { layout, live } })
@@ -366,11 +367,16 @@ test('Codex 第 2 轮：环路卡只数状态已知的泵——两台都离线 /
   expect(await card({ devices: { other: { state: 'RUN', running: true, values: [] } } })).toBe(null)   // 泵没绑定数据
   const t = await card({ devices: { chwp1: { state: 'RUN', running: true, values: [] }, chwp2: { state: 'UNKNOWN', running: false, values: [] } } })
   expect(t).toContain('1 / 1')
-  expect(t).toContain('1 台无数据')
+  expect(t).toContain('1 台状态不明')
+  const f = await card({ devices: { chwp1: { state: 'RUN', running: true, values: [] }, chwp2: { state: 'FAULT', running: false, values: [] } } })   // Opus 第 3 轮必须修
+  expect(f).toContain('1 / 2')
+  expect(f).toContain('1 台故障')
+  expect(f).not.toContain('状态不明')
 })
 test('Opus 第 2 轮 2 / 6：键盘焦点 2px 实线（和选中虚线分开）；叶轮绕自身中心转', () => {
   const css = readFileSync(resolve(process.cwd(), 'src/components/twin/nodes/nodes.css'), 'utf8')
-  expect(css).toMatch(/\.tw-node:focus-visible>\.tw-hit,\.tw2d \.tw-node:focus-visible>\.tw-ring\{stroke-opacity:1;stroke-width:2;stroke-dasharray:none\}/)
+  // 第 3 轮细节 1：实线只给最外一圈——有 .tw-ring 的（坐标式卡片）给 ring，没有的才给 .tw-hit，不出两圈
+  expect(css).toMatch(/\.tw-node:focus-visible>\.tw-ring,\.tw2d \.tw-node:not\(:has\(>\.tw-ring\)\):focus-visible>\.tw-hit\{stroke-opacity:1;stroke-width:2;stroke-dasharray:none\}/)
   expect(css).toMatch(/\.tw-imp\{transform-box:fill-box;transform-origin:center\}/)
 })
 test('Opus 第 2 轮 1：泵出口管嘴沿出口轴线居中（和接上来的管道同一条线）', async () => {
@@ -405,4 +411,60 @@ test('第 2 轮追加 2：没有读数的末端区域（AHU）不留大空框，
   await flushPromises()
   expect(+w.find('.tw-node[data-id="zone"] rect.tw-tile').attributes('width')).toBe(150)
   expect(w.find('.tw-node[data-id="zone"]').text()).toContain('24.5')
+})
+
+// ---- 第 3 轮评审后补的 ----
+test('Opus 第 3 轮 4：没有读数的 AHU 画成窄竖向接入条（包住两个接入口），名称写在条外侧、两个接入口中间', async () => {
+  const { layout } = CH()
+  w = mount(TwinSchematic2D, { props: { layout, live: null } })
+  await flushPromises()
+  const ys = layout.topology.pipes.flatMap((p) => [p.a[0] === 'zone' && layout.view2d.pipes[p.id][0], p.b[0] === 'zone' && layout.view2d.pipes[p.id].at(-1)]).filter(Boolean).map((e) => e[1])
+  const z = w.find('.tw-node[data-id="zone"]'), [, ty] = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(z.attributes('transform')).slice(1).map(Number)
+  const r = z.find('rect.tw-tile')
+  expect(+r.attributes('width')).toBe(14)
+  expect(ty + +r.attributes('y')).toBeLessThanOrEqual(Math.min(...ys))                       // 条包住两个接入口
+  expect(ty + +r.attributes('y') + +r.attributes('height')).toBeGreaterThanOrEqual(Math.max(...ys))
+  const name = z.find('text.tw-tag')
+  expect(ty + +name.attributes('y')).toBeGreaterThan(Math.min(...ys))                        // 名称在两个接入口之间
+  expect(ty + +name.attributes('y')).toBeLessThan(Math.max(...ys))
+  expect(z.text()).toContain('空调末端')
+})
+test('Opus 第 3 轮 2 / 3 + Codex 建议：展示模式（fit）不横滑、不出提示和遮罩；图占满剩余高度等比缩放；矮屏（横屏手机）收起信息卡；Display 图区从 KPI 下沿开始', async () => {
+  const { layout } = CH()
+  const RO = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 300 } }]) } disconnect() {} }
+  try {
+    w = mount(TwinProcess2D, { props: { layout, live: null, fit: true, orient: 'h' } })
+    await flushPromises()
+    expect(w.find('.tsc-wrap').classes()).not.toContain('tsc-scroll')
+    expect(w.find('.tsc-hint').exists()).toBe(false)
+    w.unmount()
+    w = mount(TwinProcess2D, { props: { layout, live: null, orient: 'h' } })                      // 对照：不是展示模式就横滑
+    await flushPromises()
+    expect(w.find('.tsc-wrap').classes()).toContain('tsc-scroll')
+  } finally { globalThis.ResizeObserver = RO }
+  // happy-dom 不做排版：几何约束落在 CSS 上（图区 flex 填满剩余高度、svg 100% 等比缩放，矮屏隐藏信息卡），像素证据见 shots-p5b-r4 的 display-route 截图
+  const p2d = readFileSync(resolve(process.cwd(), 'src/components/twin/TwinProcess2D.vue'), 'utf8')
+  expect(p2d).toMatch(/\.tw2d-fit>\.tsc-root\{height:100%;display:flex;flex-direction:column\}/)
+  expect(p2d).toMatch(/\.tw2d-fit>\.tsc-root>\.tsc-wrap\{flex:1;min-height:0\}/)
+  expect(p2d).toMatch(/\.tw2d-fit>\.tsc-root>\.tsc-wrap>\.tsc\{width:100%;height:100%;min-width:0!important\}/)
+  expect(p2d).toMatch(/@media \(max-height:500px\)\{\.tw2d-fit>\.tsc-root>\.tsc-info\{display:none\}\}/)
+  const dsp = readFileSync(resolve(process.cwd(), 'src/views/Display.vue'), 'utf8')
+  expect(dsp).toMatch(/\.dsp-2dwrap\{position:absolute;inset:var\(--dsp-side-top,170px\) 24px 70px;/)
+})
+test('老问题：手机横滑、没有告警时，初始位置对齐到最左边的设备（左边不留大片空白）', async () => {
+  const { layout } = CH()
+  const RO = globalThis.ResizeObserver
+  const props = ['scrollWidth', 'clientWidth'].map((k) => [k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k)])
+  globalThis.ResizeObserver = class { constructor(cb) { this.cb = cb } observe() { this.cb([{ contentRect: { width: 300 } }]) } disconnect() {} }
+  Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 1400 })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 300 })
+  try {
+    w = mount(TwinSchematic2D, { props: { layout, live: { devices: {} } }, attachTo: document.body })
+    await flushPromises()
+    expect(w.find('.tsc-wrap').element.scrollLeft).toBeGreaterThan(0)
+  } finally {
+    globalThis.ResizeObserver = RO
+    for (const [k, d] of props) if (d) Object.defineProperty(HTMLElement.prototype, k, d); else delete HTMLElement.prototype[k]
+  }
 })

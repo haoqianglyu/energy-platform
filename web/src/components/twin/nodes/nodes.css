@@ -64,7 +64,7 @@
 .tw-ring{fill:none;stroke:none;pointer-events:none}
 .tw2d .tw-node:focus-visible>.tw-ring,.tw2d .tw-sel>.tw-ring{stroke:var(--tw-sel);stroke-opacity:.55;stroke-width:1;stroke-dasharray:4 3}
 /* 键盘焦点单独保留 2px 实线（比选中框醒目，键盘用户找得到焦点） */
-.tw2d .tw-node:focus-visible>.tw-hit,.tw2d .tw-node:focus-visible>.tw-ring{stroke-opacity:1;stroke-width:2;stroke-dasharray:none}
+.tw2d .tw-node:focus-visible>.tw-ring,.tw2d .tw-node:not(:has(>.tw-ring)):focus-visible>.tw-hit{stroke-opacity:1;stroke-width:2;stroke-dasharray:none}
 .tw2d .tw-node:hover>.tw-hit{fill:var(--tw-sel);fill-opacity:.04}
 .tw2d .tw-node:focus-visible>.tw-hit,.tw2d .tw-sel>.tw-hit{fill:var(--tw-sel);fill-opacity:.035;stroke:var(--tw-sel);stroke-opacity:.55;stroke-width:1;stroke-dasharray:4 3}
 .tw-row-bg{fill:none;stroke:var(--tw-line);stroke-dasharray:4 3}

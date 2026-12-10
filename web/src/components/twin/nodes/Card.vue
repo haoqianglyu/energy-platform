@@ -29,6 +29,13 @@ const al = () => `${SEV_NAME[props.x.alarm.severity] || ''} · ${props.x.alarm.t
 </script>
 
 <template>
+  <!-- 没有读数的末端区域：窄的竖向接入条 + 名称（写在条外侧、两个接入口中间），不留空框 -->
+  <template v-if="x.n.strip">
+    <Tile :x="x" :w="x.n.w" :h="x.n.h" :rx="7" cls="tw-card tw-strip" />
+    <text class="tw-tag" :x="x.n.strip === 'start' ? 14 : -14" y="-3" :text-anchor="x.n.strip">{{ x.dev.tag || x.dev.name }}</text>
+    <text v-if="x.dev.tag" class="tw-unit" :x="x.n.strip === 'start' ? 14 : -14" y="12" :text-anchor="x.n.strip">{{ x.dev.name }}</text>
+  </template>
+  <template v-else>
   <Tile :x="x" :w="W()" :h="H()" accent cls="tw-card">
     <g :transform="`translate(${-W() / 2 + 14},${-H() / 2})`">
       <text class="tw-tag" :y="CARD_Y.tag">{{ x.dev.tag || ICON[x.dev.type] || '' }}</text>
@@ -47,4 +54,5 @@ const al = () => `${SEV_NAME[props.x.alarm.severity] || ''} · ${props.x.alarm.t
       </template>
     </g>
   </Tile>
+  </template>
 </template>

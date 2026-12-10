@@ -80,7 +80,7 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 
 <template>
   <div ref="root" class="tw2d-wrap tw-canvas" :class="{ 'tw2d-fit': fit, 'tw2d-scroll': scroll }">
-    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" @select="sel" />
+    <TwinSchematic2D v-if="coord" :layout="layout" :live="live" :selected="selected" :fit="fit" @select="sel" />
     <svg v-else-if="g" class="tw2d" :class="`tw2d-${o}`" :style="svgStyle" :viewBox="`0 0 ${g.w} ${g.h}`" preserveAspectRatio="xMidYMid meet"
          role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
@@ -123,6 +123,8 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
 .tw2d-fit>.tsc-root{height:100%;display:flex;flex-direction:column}
 .tw2d-fit>.tsc-root>.tsc-wrap{flex:1;min-height:0}
 .tw2d-fit>.tsc-root>.tsc-wrap>.tsc{width:100%;height:100%;min-width:0!important}
+/* 手机横屏（矮）：信息卡让位给图 */
+@media (max-height:500px){.tw2d-fit>.tsc-root>.tsc-info{display:none}}
 .tw2d-scroll{overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
 .tw2d-fit .tw2d{height:100%}
 .tw2d .tw-drop path{fill:none;stroke:var(--tw-line);stroke-width:1}

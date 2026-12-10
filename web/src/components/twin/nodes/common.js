@@ -13,5 +13,6 @@ export const short = (s, n) => (s && s.length > n ? s.slice(0, n - 1) + '…' : 
 export const K = (kind) => kindShort(kind, simStation.value)
 // 按像素宽度截断 / 换行（tw() 估算文字宽度）
 export const fitText = (s, px) => { if (!s) return s; if (tw(s) <= px) return s; let t = s; while (t.length > 1 && tw(t + '…') > px) t = t.slice(0, -1); return t + '…' }
-export const wrapName = (s, px) => { if (!s || tw(s) <= px) return [s]; let a = s; while (a.length > 1 && tw(a) > px) a = a.slice(0, -1); let b = s.slice(a.length); { let k = a.length; while (k > 1 && /[\w.%]/.test(s[k - 1]) && /[\w.%]/.test(s[k])) k--; if (k > 1 && k < a.length) { a = s.slice(0, k); b = s.slice(k) } }   // 不把数字 / 英文词拆开
+export const wrapName = (s, px) => { if (!s || tw(s) <= px) return [s]; let a = s; while (a.length > 1 && tw(a) > px) a = a.slice(0, -1); let b = s.slice(a.length); { const j = Math.max(a.lastIndexOf('，'), a.lastIndexOf('、'), a.lastIndexOf(' ')); if (j >= a.length / 2 && j < a.length - 1) { a = s.slice(0, j + 1); b = s.slice(j + 1) } }   // 优先在「，、 空格」后断行
+  { let k = a.length; while (k > 1 && /[\w.%]/.test(s[k - 1]) && /[\w.%]/.test(s[k])) k--; if (k > 1 && k < a.length) { a = s.slice(0, k); b = s.slice(k) } }   // 不把数字 / 英文词拆开
   while (a.length > 1 && /^[，。、；：）》」』,.;:)\]·]/.test(b)) { b = a.slice(-1) + b; a = a.slice(0, -1) } return [a, fitText(b, px)] }   // 不把标点留在第二行行首

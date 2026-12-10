@@ -170,7 +170,7 @@ onBeforeUnmount(() => {
 .dsp{position:fixed;inset:0;background:var(--ui-background);color:var(--ui-foreground);overflow:hidden;font-family:var(--ui-font-sans)}
 .dsp .num{font-variant-numeric:tabular-nums}   /* 第 12 段：配色 / 字体对齐 --ui-*，版式与字号层级不动 */
 .dsp-stage{position:absolute;inset:0}
-.dsp-2dwrap{position:absolute;inset:170px 24px 70px;display:flex;align-items:center;justify-content:center}
+.dsp-2dwrap{position:absolute;inset:var(--dsp-side-top,170px) 24px 70px;display:flex;align-items:center;justify-content:center}
 .dsp-2dwrap .tw2d-wrap{height:100%}
 .dsp-err{position:absolute;inset:0;flex-wrap:wrap;padding:0 24px;text-align:center}
 .dsp-err button{padding:4px 12px;border:1px solid var(--ui-border);border-radius:4px}

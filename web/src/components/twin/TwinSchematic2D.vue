@@ -11,7 +11,7 @@ import TwinNode from './nodes/TwinNode.vue'
 import { devView, fmtVal, SEV_NAME, primaryValue, isCard, linkFlows, nodeBox, DRAWN_TYPES, MEDIA, medium, pipePath, stText } from '../../twin/state.js'
 import { simStation } from '../../twin/sim.js'
 
-const props = defineProps({ layout: Object, live: Object, selected: String })
+const props = defineProps({ layout: Object, live: Object, selected: String, fit: Boolean })   // fit：展示模式等比缩放填满，不横滑
 const emit = defineEmits(['select'])
 const V = computed(() => props.layout.view2d)
 const W = computed(() => V.value.size?.[0] || 1400), H = computed(() => V.value.size?.[1] || 640)
@@ -66,12 +66,13 @@ function compact(id, b) {
     const pts = V.value.pipes?.[p.id]
     return !pts?.length ? [] : [p.a[0] === id && pts[0], p.b[0] === id && pts[pts.length - 1]].filter(Boolean)
   })
-  const W = Math.min(b.w, 100)
-  if (!ends.length || W >= b.w) return null
-  const ys = ends.map((e) => e[1]), h = Math.min(b.h, Math.max(64, Math.max(...ys) - Math.min(...ys) + 36)), y = (Math.max(...ys) + Math.min(...ys)) / 2
+  // 画成一根窄的竖向接入条（包住各接入口），名称写在条的另一侧、两个接入口中间
+  const W = 14
+  if (!ends.length) return null
+  const ys = ends.map((e) => e[1]), h = Math.max(40, Math.max(...ys) - Math.min(...ys) + 24), y = (Math.max(...ys) + Math.min(...ys)) / 2
   const left = ends.every((e) => e[0] < b.x), right = ends.every((e) => e[0] > b.x)
   if (!left && !right) return null
-  return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h }
+  return { x: left ? b.x - b.w / 2 + W / 2 : b.x + b.w / 2 - W / 2, y, w: W, h, strip: left ? 'start' : 'end' }
 }
 const AIR = (dev) => DRAWN_TYPES.has(dev.type) && dev.type !== 'sensor' && !isCard(dev)
 const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[d.id] && !V.value.bars?.[d.id]).map((dev) => {
@@ -124,9 +125,11 @@ const loopRows = (lp) => {
   if (tr != null) rows.push({ key: 'tr', name: '回水温度', val: n(tr, 1), unit: '°C' })
   if (ts != null && tr != null) rows.push({ key: 'dt', name: '温差', val: n(Math.abs(tr - ts), 1), unit: 'K' })
   if (flow != null) rows.push({ key: 'f', name: '流量', val: n(flow, 0), unit: 'm³/h' })
-  // 只数状态已知（运行 / 停机）的泵；离线、状态未知、没绑定数据的不算「已知停机」，单独注明台数；一台都不知道就不写这行
-  const known = pumps.filter((d) => ['RUN', 'STOP', 'LOAD', 'UNLOAD'].includes(D.value[d.id]?.state)), unk = pumps.length - known.length
-  if (known.length) rows.push({ key: 'p', name: '运行泵', val: `${known.filter((d) => D.value[d.id]?.running).length} / ${known.length}`, unit: unk ? `台 · ${unk} 台无数据` : '台' })
+  // 只数状态已知的泵（运行 / 停机 / 故障：故障算已知、未运行，另注台数）；离线、状态未知、没绑定数据的单独注明「状态不明」；
+  // 一台都不知道就不写这行
+  const stOf = (d) => D.value[d.id]?.state, known = pumps.filter((d) => ['RUN', 'STOP', 'LOAD', 'UNLOAD', 'FAULT'].includes(stOf(d)))
+  const fault = known.filter((d) => stOf(d) === 'FAULT').length, unk = pumps.length - known.length
+  if (known.length) rows.push({ key: 'p', name: '运行泵', val: `${known.filter((d) => stOf(d) !== 'FAULT' && D.value[d.id]?.running).length} / ${known.length}`, unit: ['台', fault && `${fault} 台故障`, unk && `${unk} 台状态不明`].filter(Boolean).join(' · ') })
   return rows
 }
 const loops = computed(() => (V.value.loops || []).map((lp) => ({ ...lp, rows: loopRows(lp) })).filter((lp) => lp.rows.length))
@@ -142,15 +145,18 @@ function aim() {
   const el = wrap.value
   if (aimed || !el || !over.value) return
   const a = flowNodes.value.find((x) => x.alarm)
-  if (!a) return
+  if (!a && !props.live) return
   aimed = true
-  const k = el.scrollWidth / VB.value[2], right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
+  const k = el.scrollWidth / VB.value[2]
+  // 没有告警：对齐到最左边的设备（左边不留一大片空白）
+  if (!a) { el.scrollLeft = Math.max(0, (Math.min(...flowNodes.value.map((x) => x.n.x - x.n.w / 2)) - VB.value[0]) * k - 12); return }
+  const right = (a.n.x + a.n.w / 2 - VB.value[0]) * k
   if (right > el.clientWidth - 48) el.scrollLeft = right - el.clientWidth + 56
 }
 const onScroll = () => { scrolled.value = (wrap.value?.scrollLeft || 0) > 4 }
 onMounted(() => {
   measure()
-  ro = new ResizeObserver(([e]) => { over.value = e.contentRect.width < minW.value - 1; nextTick(aim) })
+  ro = new ResizeObserver(([e]) => { over.value = !props.fit && e.contentRect.width < minW.value - 1; nextTick(aim) })
   if (wrap.value) ro.observe(wrap.value)
 })
 watch(() => props.layout, () => nextTick(measure))
