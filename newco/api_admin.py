@@ -20,6 +20,8 @@ PATCH  /api/admin/grants/{id}                  改授权到期日
 POST   /api/admin/grants/{id}/revoke           撤销（expires_at = now），body {"confirm": 登录名}
 POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": 登录名[, "password"]}；清掉该账号全部会话
 POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
+                                               city_code 必填且在省市字典里（P1-04），以所选为准；与地址解析的市不同记 city_mismatch
+GET    /api/admin/applications/resolve-city?address=  报备表单用：从地址解析所在市（P1-04；前端不复制解析逻辑）
 GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
 POST   /api/admin/applications/{id}/approve    通过（平台）：PROJECT_STAGE_FLOW 关（默认）= body 必须带 license_starts_on / license_ends_on，
@@ -67,9 +69,10 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import api_station_types, auth, authz, dedup, license, listing, stage
+from . import api_station_types, auth, authz, codes, dedup, license, listing, stage
 from . import products as product_mod   # 请求体字段也叫 products，模块换个名字
 from . import audit as audit_labels
+from .regions import CITIES
 from .audit import audit
 
 router = APIRouter()
@@ -163,9 +166,11 @@ def _get_agent(c, agent_id: int) -> dict:
 
 
 def _hide_note(d: dict) -> dict:
-    """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）。"""
+    """备注只给平台管理员看（档案和审计 detail 里的 note / before.note / after.note 都去掉）；
+    审计 detail 的 platform_only（如移回时代理商看不见的原硬件的现状，决策 8）同样只给平台管理员。"""
     if isinstance(d, dict):
         d.pop("note", None)
+        d.pop("platform_only", None)
         for k in ("before", "after", "changes"):
             _hide_note(d.get(k))
     return d
@@ -1123,7 +1128,9 @@ class ApplicationBody(BaseModel):
     customer_name: str = Field(min_length=1, max_length=100)
     credit_code: str | None = Field(None, max_length=18)
     address: str = Field(min_length=4, max_length=200)
-    city_code: str | None = Field(None, max_length=6)   # 地址解析不出市时由提交人选；解析得出时以解析结果为准
+    # 必填（P1-04）：市级区划码，要在省市字典里；以所选为准，与地址解析不一致时记 city_mismatch。
+    # 不设长度限制：带了但不在字典里（含超长）统一由提交接口返回 400，缺失 / null 才是 422
+    city_code: str
     project_name: str = Field(min_length=1, max_length=100)
     station_type: str
     contact_name: str | None = Field(None, max_length=50)
@@ -1276,13 +1283,9 @@ def application_submit(body: ApplicationBody, request: Request):
             raise HTTPException(400, "credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）")
     if v["contact_phone"] and not PHONE_RE.match(v["contact_phone"]):
         raise HTTPException(400, "contact_phone: 11 位手机号")
-    parsed = dedup.resolve_city(v["address"])
-    if parsed:
-        city, source = parsed, "address"
-    elif v["city_code"] and CITY_RE.match(v["city_code"]) and not v["city_code"].endswith("0000"):
-        city, source = dedup.normalize_city(v["city_code"]), "manual"
-    else:
-        raise HTTPException(400, "city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）")
+    city = v["city_code"]
+    if city not in CITIES:   # 旧客户端不带 city_code → 422（请求体校验）；带了但不在字典里 → 400
+        raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = _app_scope(P, write=True)
@@ -1301,7 +1304,7 @@ def application_submit(body: ApplicationBody, request: Request):
         if ag[2] != "active":
             raise HTTPException(400, "代理商已停用，不能报备")
         dups = dedup.find_duplicates(v["credit_code"], v["address"], _dup_candidates(c))
-        flags = {"cross_region": dedup.cross_region(city, ag[0], ag[1]), "city_source": source,
+        flags = {**dedup.city_flags(city, v["address"], ag[0], ag[1]),
                  "dup_level": dups[0]["level"] if dups else None, "duplicates": dups}
         cols = ("agent_id", "submitted_by", "customer_name", "credit_code", "address", "city_code", "project_name",
                 "station_type", "contact_name", "contact_phone", "note", "flags")
@@ -1313,8 +1316,28 @@ def application_submit(body: ApplicationBody, request: Request):
                                "RETURNING id", vals).fetchone()[0]
             audit(c, request, "project.submit", "application", app_id,
                   {"project_name": v["project_name"], "customer_name": v["customer_name"], "city_code": city,
-                   "cross_region": flags["cross_region"], "dup_level": flags["dup_level"]}, agent_id=aid, principal=P)
+                   "cross_region": flags["cross_region"], "dup_level": flags["dup_level"],
+                   "address_city": flags["address_city"], "city_mismatch": flags["city_mismatch"]}, agent_id=aid, principal=P)
         return _load_app(c, P, sc, app_id)
+
+
+class ResolvedCityOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"city_code": "320200"}]})
+    city_code: str | None = Field(description="解析出的市级区划码（省市字典里的码）；地址里看不出市时为 null")
+
+
+# 写在 /applications/{app_id} 之前：否则 resolve-city 会被当成 app_id 匹配走
+@router.get("/api/admin/applications/resolve-city", tags=[T.APPS], response_model=ResolvedCityOut, summary="从地址解析所在市",
+            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员或代理商管理员"}},
+            openapi_extra={"x-permission": {"kind": "admin", "roles": ["platform_admin", "agent_admin"], "feature": "projects",
+                                            "write": False, "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。"},
+                           "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+def application_resolve_city(request: Request, address: str = Query(max_length=200, description="项目地址（报备表单里填的原文）")):
+    """报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。
+    只读、不写库、不记审计。"""
+    with A.pool.connection() as c:
+        _app_scope(authz.principal(c, request))
+    return {"city_code": dedup.resolve_city(address)}
 
 
 APP_SORTS = {"-id": (_SK("p.id", True),), "created_at": (_SK("p.created_at", kind="time"), _SK("p.id")),
@@ -1960,9 +1983,9 @@ def _scoped(sc: authz.AdminScope, cond: list, args: list, station_id: int | None
 
 DEVICE_FROM = """(SELECT d.id, d.code, d.name, d.kind, coalesce(nullif(d.model, ''), dm.model_no) AS model, d.gateway_id AS gid, g.name AS gname, s.id AS sid,
        s.code AS scode, s.name AS sname, t.name AS tname,
-       concat_ws(' ', g.name, d.gateway_id) AS gtext
+       concat_ws(' ', g.name, d.gateway_id) AS gtext, da.asset_code AS acode, da.sn AS asn
 FROM device d JOIN station s ON s.id = d.station_id JOIN tenant t ON t.id = s.tenant_id LEFT JOIN gateway g ON g.id = d.gateway_id
-LEFT JOIN device_model dm ON dm.id = d.model_id
+LEFT JOIN device_model dm ON dm.id = d.model_id LEFT JOIN device_asset da ON da.id = d.asset_id
 WHERE d.status <> 'retired') x"""   # 台账 = 当前在用的设备；已移出的在项目详情「设备配置」里按状态筛（决策记录 2026-12-08）
 # 最近数据时间只看 7 天内（走 point_time 索引，不碰 8 天后压缩的块）；更早 = 空。按它排序时要给所有行算一遍（行数 = 设备数，可接受）
 _DEV_LAST = ("(SELECT max(lt.time) FROM point p CROSS JOIN LATERAL (SELECT y.time FROM telemetry y WHERE y.point_id = p.id "
@@ -1976,6 +1999,11 @@ DEVICE_SORTS = {
 }
 
 
+def _or(*conds: str | None) -> str | None:
+    c = [x for x in conds if x]
+    return "(" + " OR ".join(c) + ")" if c else None
+
+
 def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
     if sc.station_ids is None:
         return []
@@ -1985,7 +2013,8 @@ def _scope_x(sc: authz.AdminScope, args: dict, col: str = "x.sid") -> list[str]:
 
 @router.get("/api/admin/devices", tags=[T.DEVICES])
 def devices_list(request: Request,
-                 q: str | None = Query(None, description="搜索名称、编码、型号、网关名 / 网关编号"),
+                 q: str | None = Query(None, description="搜索名称、编码、型号、网关名 / 网关编号、资产编码、铭牌序列号"
+                                                         "（资产编码不分大小写、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到）"),
                  station_id: str | None = Query(None, description="项目（站）id，逗号分隔多值"),
                  kind: str | None = Query(None, description="设备类型，逗号分隔多值"),
                  gateway_id: str | None = Query(None, description="网关编号，逗号分隔多值"),
@@ -2006,7 +2035,8 @@ def devices_list(request: Request,
         filt = {"station_id": listing.multi_condition("x.sid", st_f, args, "f_sid"),
                 "kind": listing.multi_condition("x.kind", kd_f, args, "f_kind"),
                 "gateway_id": listing.multi_condition("x.gid", gw_f, args, "f_gw"),
-                "q": listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args)}
+                "q": _or(listing.search_condition(("x.name", "x.code", "x.model", "x.gtext"), qv, args),
+                         codes.hardware_condition("x.acode", "x.asn", qv, args))}
         res = listing.fetch_page(
             c, cols=f"x.id, x.code, x.name, x.kind, x.model, x.gid, x.gname, x.sid, x.scode, x.sname, x.tname, "
                     f"(SELECT count(*) FROM point p WHERE p.device_id = x.id), {_DEV_LAST}",
@@ -2058,7 +2088,8 @@ GATEWAY_SORTS = {
 @router.get("/api/admin/gateways", tags=[T.DEVICES])
 def gateways_list(request: Request, station_id: int | None = Query(None),
                   status: str | None = Query(None, description="online / offline / pending，逗号分隔多值"),
-                  q: str | None = Query(None, description="搜索网关编号、名称、项目名、站码"),
+                  q: str | None = Query(None, description="搜索网关编号、名称、项目名、站码（网关编号不分大小写、可省略 KD-GW- 前缀、"
+                                                          "o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到；老网关编号原样匹配）"),
                   sort: str | None = Query(None, description="default（离线在前、接入中、在线，再按项目站序）/ last_seen_at / -last_seen_at"),
                   params: listing.PageParams = Depends(listing.page_params)):
     """网关状态，页码分页。counts 只受可见范围和 station_id 影响，不受 status / q 影响（侧栏角标、项目抽屉读它）。"""
@@ -2073,11 +2104,12 @@ def gateways_list(request: Request, station_id: int | None = Query(None),
             args["f_sid"] = station_id
             base.append("x.sid = %(f_sid)s")
         filt = [listing.multi_condition("x.st", st_f, args, "f_st"),
-                listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args)]
+                _or(listing.search_condition(("x.id", "x.name", "x.sname", "x.scode"), qv, args),
+                    codes.code_condition("x.id", qv, args, "_qgw", prefix="gw"))]
         res = listing.fetch_page(
             c, cols="x.id, x.name, x.sid, x.scode, x.sname, x.tname, x.st, x.t, (SELECT count(*) FROM device d WHERE d.gateway_id = x.id AND d.status <> 'retired')",
             from_sql=GATEWAY_FROM, conds=[*base, *filt], args=args, keys=GATEWAY_SORTS[sname], params=params,
-            row=lambda r: {"id": r[0], "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
+            row=lambda r: {"id": r[0], "display_code": codes.display_code(r[0]), "name": r[1] or r[0], "project": {"id": r[2], "code": r[3], "name": r[4]},
                            "tenant_name": r[5], "status": r[6], "last_seen_at": _iso(r[7]), "devices": r[8]})
         n = dict(listing.facet_counts(c, from_sql=GATEWAY_FROM, base=base, filters={}, dims={"status": "x.st"},
                                       wanted=["status"], args=args)["status"])

@@ -22,7 +22,7 @@ MIG = INIT / "99zk-license-products.sql"
 SIX = (("platform-admin", "platform_admin"), ("agent_demo", "agent_admin"), ("demo-admin", "tenant_admin"),
        ("lab", "site_manager"), ("demo-operator", "operator"), ("viewer", "viewer"))
 APP_BODY = {"customer_name": "zz-p111 客户", "address": "江苏省无锡市新吴区长江路 11 号 zz-p111", "project_name": "zz-p111 站",
-            "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000"}
+            "station_type": "air_compressor", "contact_name": "李四", "contact_phone": "13900000000", "city_code": "320200"}
 BOTH, OPS, ENERGY = ["energy", "ops"], ["ops"], ["energy"]
 
 

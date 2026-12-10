@@ -28,7 +28,7 @@ from .errors import ApiError
 from pydantic import BaseModel, Field
 
 from . import api as A
-from . import diag, license, listing, site_names
+from . import cfglocal, diag, license, listing, site_names
 from .diag_task import load_yaml, machine_window
 
 router = APIRouter()
@@ -78,6 +78,26 @@ def _insight_cfg() -> dict:
         return (load_yaml("agent.yaml") or {}).get("insight") or {}
     except OSError:
         return {}
+
+
+def ai_enabled(cfg: dict, tenant: str, code: str) -> tuple[bool, bool]:
+    """(「诊断报告」界面开关, 是否排定时巡检)：config/agent.yaml insight.sites，加上主机 config-local/ai-sites.yaml
+    额外开启的站，按 (租户, 站码) 判：cfglocal.ai_plan 与 agent 巡检选站同一处算，缺省界面开 = 巡检实际跑；
+    标了 patrol: false 的只开界面。仓库站的租户 / 站列表没写时用 agent 的缺省（InsightCfg），两边才一致。"""
+    from .agent.config import InsightCfg
+
+    base = InsightCfg()
+    sites = cfg["sites"] if "sites" in cfg else base.sites
+    hit = cfglocal.ai_plan(cfg.get("tenant") or base.tenant, sites or []).get((tenant, code))
+    return hit is not None, bool(hit)
+
+
+def ai_switch(cfg: dict, tenant: str, code: str, now: datetime) -> tuple[bool, str | None]:
+    """(界面开关, 下次巡检时间 ISO)：只开页面、不排定时巡检的站（patrol: false）不给下次时间。"""
+    enabled, scheduled = ai_enabled(cfg, tenant, code)
+    every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
+    nxt = next_patrol_at(now, int(cfg.get("patrol_minute", 5)), every_h).isoformat(timespec="seconds") if scheduled else None
+    return enabled, nxt
 
 
 def next_patrol_at(now: datetime, minute: int, every_h: int = 1) -> datetime:
@@ -170,7 +190,7 @@ def ai_latest(site: str, request: Request):
         _attach_feedback(c, items, request.state.user)
     lt = items[0] if latest else None
     lo = items[-1] if last_ok else None
-    enabled = st["code"] in (cfg.get("sites") or [])
+    enabled, next_at = ai_switch(cfg, st["tenant_id"], st["code"], now)
     every_h = max(1, int(cfg.get("patrol_every_hours", 1) or 1))
     minute = int(cfg.get("patrol_minute", 5))
     return {"site": st["code"], "station_id": st["id"], "enabled": enabled, "now": now.isoformat(timespec="seconds"),
@@ -183,7 +203,7 @@ def ai_latest(site: str, request: Request):
             "today": _today_counts(today),
             "schedule": {"every": f"{every_h}h", "every_hours": every_h, "minute": minute,
                          "daily_at": cfg.get("daily_at", "07:00")},
-            "next_patrol_at": next_patrol_at(now, minute, every_h).isoformat(timespec="seconds") if enabled else None}
+            "next_patrol_at": next_at}
 
 
 PATROL_SORTS: listing.Sorts = {

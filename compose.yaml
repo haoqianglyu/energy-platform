@@ -73,6 +73,7 @@ services:
       - ./deploy/db/init/99zf-notify-idx.sql:/docker-entrypoint-initdb.d/99zf-notify-idx.sql:ro    # alarm 的前一条 / 负责人索引（CONCURRENTLY）
       - ./deploy/db/init/99zg-ingest-batch-stats.sql:/docker-entrypoint-initdb.d/99zg-ingest-batch-stats.sql:ro    # ingest_batch.gateway_id 统计：新网关「最近上报」查询走对索引
       - ./deploy/db/init/99zh-telemetry-cover-idx.sql:/docker-entrypoint-initdb.d/99zh-telemetry-cover-idx.sql:ro    # telemetry 带值索引：/api/runs 按测点取原始数据不回表
+      - ./deploy/db/init/99zi-gateway-new-ip-event.sql:/docker-entrypoint-initdb.d/99zi-gateway-new-ip-event.sql:ro    # gateway_new_ip 改为一次性事件：插入即结束，补现存未结束的
       - ./deploy/db/init/99zj-project-stage.sql:/docker-entrypoint-initdb.d/99zj-project-stage.sql:ro    # 项目阶段（跟进 / 已签合同 / 已交付）、许可状态「未开通」
       - ./deploy/db/init/99zk-license-products.sql:/docker-entrypoint-initdb.d/99zk-license-products.sql:ro    # 许可记产品模块（能源管理 / 设备运维）
     shm_size: 256m
@@ -147,8 +148,10 @@ services:
       # 开通包带的平台公钥（只挂公钥文件，私钥只在 configd）：python -m newco.configd pubkey --key <私钥> > secrets/configd-signing.pub
       # 先生成再起 api（文件不在时 docker 会建空目录，开通包走「缺公钥」分支）
       CONFIGD_PUBLIC_KEY_FILE: /run/secrets/configd-signing.pub
+      NEWCO_CONFIG_LOCAL: /app/config-local    # 主机 ./config-local 只补不盖（newco/cfglocal.py）：孪生图、额外开启 AI 巡检的站；目录空 = 同上线前
     volumes:
       - mqttauth:/var/lib/newco/mqttauth
+      - ./config-local:/app/config-local:ro     # 与 agent 同一份；不进 git，deploy.sh 的 rsync 不删
       - ${CONFIGD_PUBLIC_KEY_PATH:-./secrets/configd-signing.pub}:/run/secrets/configd-signing.pub:ro
     depends_on:
       db: { condition: service_healthy }
@@ -191,6 +194,9 @@ services:
       DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 1 = 年费许可已停的站跳过巡检和日报
       TZ: Asia/Shanghai
+      NEWCO_CONFIG_LOCAL: /app/config-local    # config-local/ai-sites.yaml 额外开启的站（与 api 界面开关同一份），启动时读
+    volumes:
+      - ./config-local:/app/config-local:ro
     depends_on:
       db: { condition: service_healthy }
       api: { condition: service_started }

@@ -3,7 +3,8 @@
 状态列的跳变（触发 / 恢复 / 重开 / 确认 / 关闭 / 屏蔽 / 解除屏蔽）由 99zc 的触发器写 alarm_event；
 提示级恢复自动关闭、repeat_count、suppressed、device_id 也在触发器里。这里只放后台任务（diag_task.Worker.run_lifecycle
 每 60 秒一轮）：
-- archive_expired：恢复超过 ALARM_ARCHIVE_DAYS 天（缺省 7，0 = 不归档）仍未关闭的 → 关闭，原因 expired
+- archive_expired：恢复超过 ALARM_ARCHIVE_DAYS 天（缺省 7，0 = 不归档）仍未关闭的 → 关闭，原因 expired；
+  一次性事件（alarm_kinds.EVENT_RULES）未确认的跳过，等人确认
 - unsuppress_expired：维护窗口到期（或提前结束）后仍在触发的被屏蔽告警 → suppressed = false（触发器写 unsuppressed）
 
 以及处置函数（PR-B，看板确认和管理平台告警中心共用）：ack / assign / add_note / close，和维护窗口的时长上限 MAINT_MAX_S。
@@ -17,6 +18,8 @@ import os
 
 from psycopg.types.json import Jsonb
 
+from .alarm_kinds import unacked_event_sql
+
 log = logging.getLogger("diag")
 ARCHIVE_DAYS_DEFAULT = 7
 ARCHIVE_BATCH = 500   # 每轮最多关这么多行；SKIP LOCKED 不和关闭接口互等
@@ -24,7 +27,9 @@ _warned: set = set()   # 无效值只警告一次
 
 ARCHIVE_SQL = ("UPDATE alarm SET closed_at = now(), close_reason = 'expired' "
                "WHERE id IN (SELECT id FROM alarm WHERE closed_at IS NULL AND ended_at IS NOT NULL "
-               "AND ended_at < now() - make_interval(days => %s) ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)")
+               "AND ended_at < now() - make_interval(days => %s) "
+               f"AND NOT {unacked_event_sql('')} "   # 事件类（gateway_new_ip）未确认的不归档；确认后照常按 ended_at 起算
+               "ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED)")
 
 # 口径：suppressed = 触发时在窗口内。窗口内已恢复的保持 suppressed（不计入统计）；只有仍在触发、已没有生效窗口覆盖的才解除
 UNSUPPRESS_SQL = ("UPDATE alarm SET suppressed = false "   # 不动 updated_at（口径 = 最近一次评估）
