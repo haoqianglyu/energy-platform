@@ -130,7 +130,7 @@ const info = computed(() => {
           <TabsTrigger v-if="platform && can('projects', 'rw')" value="settings" data-testid="tab-settings">设置</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="info" class="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <TabsContent value="info" class="mt-4 grid gap-4 data-[state=inactive]:hidden lg:grid-cols-[minmax(0,1fr)_22rem]">
           <dl class="grid grid-cols-[7rem_1fr] gap-x-4 gap-y-3 rounded-lg border p-5 text-sm">
             <template v-for="[k, v, m] in info" :key="k"><dt class="text-muted-foreground">{{ k }}</dt><dd class="min-w-0 break-words" :class="m === 'mono' && 'font-mono'">{{ v }}</dd></template>
             <dt class="text-muted-foreground">数据保留</dt>
@@ -169,7 +169,7 @@ const info = computed(() => {
 
         <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyTab v-if="tab === 'energy'" :project="p" /></TabsContent>
 
-        <TabsContent v-if="can('users')" value="users" class="mt-4 flex flex-col gap-2">
+        <TabsContent v-if="can('users')" value="users" class="mt-4 flex flex-col gap-2 data-[state=inactive]:hidden">
           <UsersTable v-if="users" :users="ulist.items" :actions="false" empty="这个项目还没有客户账号" />
           <ListPager v-if="users" :list="ulist" embedded />
           <Skeleton v-else class="h-32 w-full" />

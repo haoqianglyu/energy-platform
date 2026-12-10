@@ -6,7 +6,7 @@ import { Upload, TriangleAlert, CircleX } from '@lucide/vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { api } from '../api.js'
-import { twinErr, issueRow } from '../twin.js'
+import { twinErr, issueRow, SHEET } from '../twin.js'
 import TwinIssues from './TwinIssues.vue'
 
 const props = defineProps({ open: Boolean, project: Object, status: Object, nextSeq: Number })
@@ -36,7 +36,7 @@ async function go() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-xl" data-testid="twin-publish-dialog">
+    <DialogContent :class="['sm:max-w-xl', SHEET]" data-testid="twin-publish-dialog">
       <DialogHeader>
         <DialogTitle>{{ errors ? `还不能发布：有 ${errors} 个错误` : `把草稿发布为第 ${nextSeq} 版？` }}</DialogTitle>
         <DialogDescription>{{ errors ? '错误会让图画不出来，要先解决。提醒可以带着发布。'
@@ -62,9 +62,9 @@ async function go() {
         </label>
         <p v-if="error" class="text-destructive" role="alert" data-testid="twin-publish-error">{{ error }}</p>
       </div>
-      <DialogFooter class="items-center gap-2 sm:justify-between">
+      <DialogFooter class="gap-2 sm:items-center sm:justify-between">
         <span class="text-xs text-muted-foreground max-sm:hidden">会记一条操作日志</span>
-        <div class="flex gap-2 max-sm:flex-col-reverse max-sm:[&>*]:w-full">
+        <div class="flex gap-2 max-sm:w-full max-sm:flex-col-reverse max-sm:[&>*]:h-11 max-sm:[&>*]:w-full">
           <Button variant="outline" @click="emit('update:open', false)">取消</Button>
           <Button :disabled="busy || stale || issues === null || !!errors" data-testid="twin-publish-ok" @click="go"><Upload />{{ busy ? '发布中…' : `发布第 ${nextSeq} 版` }}</Button>
         </div>

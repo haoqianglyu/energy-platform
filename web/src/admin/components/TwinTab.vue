@@ -19,20 +19,31 @@ import TwinPublishDialog from './TwinPublishDialog.vue'
 import TwinImportDialog from './TwinImportDialog.vue'
 import { api, errText } from '../api.js'
 import { dashboardUrl } from '../links.js'
-import { canEditTwin, SOURCES, CHAIN, issueRow, versionBadges, twinErr, shortTime, downloadJson } from '../twin.js'
+import { canEditTwin, SOURCES, CHAIN, issueRow, versionBadges, twinErr, shortTime, downloadJson, SHEET } from '../twin.js'
 import '../twin-host.css'
 
 const props = defineProps({ project: Object, devcfg: Boolean })
 const emit = defineEmits(['count', 'goto'])
 const sid = () => props.project.id
 const phone = useMediaQuery('(max-width: 767.98px)')
-const st = ref(null), err = ref(''), vers = ref(null), allVers = ref(false), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
+const st = ref(null), err = ref(''), vers = ref(null), verPages = ref(0), view = ref(null), pv = ref(null), pErr = ref(''), live = ref(null), liveAt = ref(0), now = ref(Date.now())
 const editor = computed(() => canEditTwin(st.value))
 const nextSeq = computed(() => Math.max(0, ...(vers.value?.items || []).map((v) => v.seq)) + 1)
+// 版本记录：先给最近 5 版；点「更早的 N 个版本」按每页 100 版往前翻，翻过的页重新载入时一起取（后端 page_size 最多 100）
+async function versions() {
+  if (!verPages.value) return api.twinVersions(sid(), { page_size: 5 })
+  const ps = await Promise.all(Array.from({ length: verPages.value }, (_, i) => api.twinVersions(sid(), { page: i + 1, page_size: 100 })))
+  const seen = new Set()
+  return { ...ps.at(-1), items: ps.flatMap((p) => p.items || []).filter((v) => !seen.has(v.id) && seen.add(v.id)) }
+}
+async function more() {
+  verPages.value++
+  try { vers.value = await versions() } catch (e) { verPages.value--; toast.error(errText(e)) }
+}
 async function load(keepView = false) {
   err.value = ''
   try {
-    const [s, v] = await Promise.all([api.twin(sid()), api.twinVersions(sid(), { page_size: allVers.value ? 100 : 5 })])
+    const [s, v] = await Promise.all([api.twin(sid()), versions()])
     st.value = s; vers.value = v; emit('count', { error: s.issues.error, warn: s.issues.warn })
     const keep = keepView && options.value.some((o) => o.key === view.value)
     const next = keep ? view.value : canEditTwin(s) && s.draft ? 'draft' : s.published ? 'published' : 'current'
@@ -62,11 +73,15 @@ const overlay = computed(() => view.value === 'current' || (view.value === 'publ
 let stopped = false
 async function poll() {
   if (!overlay.value || stopped) { live.value = null; return }
-  try { live.value = await api.twinLive(sid()); liveAt.value = Date.now() } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) { stopped = true; clearInterval(timer) } }
+  try { live.value = await api.twinLive(sid()); liveAt.value = Date.now() } catch (e) { live.value = null; if ([402, 403, 404].includes(e?.status)) stopped = true }
   now.value = Date.now()
 }
-const timer = setInterval(poll, 5000); onBeforeUnmount(() => clearInterval(timer))
+const timer = setInterval(poll, 5000); onBeforeUnmount(() => clearInterval(timer))   // stopped 时 poll 直接返回
 watch(overlay, () => poll())
+watch(() => props.project?.id, () => { stopped = false; live.value = null })   // 同一实例换项目时重新取（402 / 403 / 404 只对原项目成立）
+// 不叠加时把有测点的设备都按「不显示状态」画（中性，不画「状态未知」问号，免得像坏了）；本来没测点的照样「无测点」
+const quiet = computed(() => ({ devices: Object.fromEntries((pv.value?.layout?.devices || []).filter((d) => d.has_points).map((d) => [d.id, { state: 'NONE' }])) }))
+const shownLive = computed(() => (overlay.value ? live.value : quiet.value))
 const fresh = computed(() => (!overlay.value ? '实时读数只叠加在客户现在看到的那一版上' : live.value ? `实时数据 · ${Math.max(1, Math.round((now.value - liveAt.value) / 1000))} 秒前` : '没有实时数据，只画结构'))
 const rows = computed(() => (pv.value?.issues || []).map((i) => issueRow(i, pv.value.layout?.devices)))
 const counts = computed(() => pv.value?.counts || { error: 0, warn: 0, info: 0 })
@@ -104,8 +119,23 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
     <p v-if="err" class="flex items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">加载失败：{{ err }}<Button size="sm" variant="outline" @click="load()">重试</Button></p>
     <template v-else-if="!st"><Skeleton class="h-28 w-full" /><Skeleton class="h-96 w-full" /><div class="grid gap-4 lg:grid-cols-12"><Skeleton class="h-40 lg:col-span-5" /><Skeleton class="h-40 lg:col-span-7" /></div></template>
     <template v-else>
+      <!-- 手机（界面设计 1.9）：版本 + 草稿一行，下面三小格（问题 / 已上图 / 未摆放），图留在第一屏 -->
+      <section v-if="phone" class="rounded-xl border bg-card" data-testid="twin-status">
+        <div class="flex items-center justify-between gap-3 border-b px-4 py-3">
+          <div class="min-w-0"><div class="text-xs text-muted-foreground">客户现在看到的</div>
+            <b class="text-base" data-testid="twin-source">{{ st.source === 'db' ? `第 ${st.published.seq} 版` : SOURCES[st.source] }}</b></div>
+          <Badge v-if="st.draft" variant="outline" class="shrink-0 border-warning/50 bg-warning/10 text-warning-ink" data-testid="twin-draft"><span class="size-1.5 rounded-full bg-warning" />草稿 {{ st.draft.changes }} 处改动</Badge>
+          <Badge v-else variant="outline" class="shrink-0 text-muted-foreground" data-testid="twin-draft">没有草稿</Badge>
+        </div>
+        <div class="grid grid-cols-3 divide-x text-center [&>div]:px-2 [&>div]:py-2.5">
+          <div><b class="text-lg" :class="st.issues.error ? 'text-destructive' : st.issues.warn ? 'text-warning-ink' : 'text-success-ink'" data-testid="twin-issue-count">{{ st.issues.error || st.issues.warn }}</b>
+            <div class="text-xs text-muted-foreground">{{ st.issues.error ? '个错误' : '个提醒' }}{{ st.issues.of === 'draft' ? '（草稿）' : '' }}</div></div>
+          <div><b class="text-lg">{{ st.devices.on_map }}</b><div class="text-xs text-muted-foreground">台已上图</div></div>
+          <div><b class="text-lg">{{ st.devices.unplaced }}</b><div class="text-xs text-muted-foreground">台未摆放</div></div>
+        </div>
+      </section>
       <!-- 状态条 -->
-      <section class="grid grid-cols-2 rounded-xl border bg-card md:grid-cols-[minmax(0,1.8fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] [&>div]:px-5 [&>div]:py-4" data-testid="twin-status">
+      <section v-else class="grid grid-cols-2 rounded-xl border bg-card md:grid-cols-[minmax(0,1.8fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] [&>div]:px-5 [&>div]:py-4" data-testid="twin-status">
         <div class="col-span-2 border-b md:col-span-1 md:border-b-0 md:border-r">
           <div class="text-xs text-muted-foreground">客户现在看到的</div>
           <div class="mt-1 flex flex-wrap items-center gap-2"><b class="text-lg" data-testid="twin-source">{{ st.source === 'db' ? `第 ${st.published.seq} 版` : SOURCES[st.source] }}</b>
@@ -132,7 +162,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <p class="mt-0.5 text-xs text-muted-foreground">{{ st.issues.error ? '要先解决才能发布' : st.draft ? '没有错误，可以发布' : '图是完整的' }}</p>
         </div>
         <div class="md:border-r">
-          <div class="text-xs text-muted-foreground">本站设备</div>
+          <div class="text-xs text-muted-foreground">设备（客户看到的）</div>
           <b class="mt-1 block text-lg">{{ st.devices.on_map }} 台已上图</b>
           <p class="mt-0.5 text-xs text-muted-foreground">{{ st.devices.unplaced }} 台未摆放 · {{ st.devices.hidden }} 台隐藏</p>
         </div>
@@ -169,9 +199,9 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         </div>
         <div class="relative min-h-72 px-0 py-3 md:p-4">
           <div v-if="view === 'draft' && st.published" class="mx-3 mb-3 inline-flex md:mx-0 items-center gap-1.5 rounded-md bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning-ink" data-testid="twin-draft-banner">
-            <Eye class="size-3.5" />正在看草稿 · 客户看到的仍是第 {{ st.published.seq }} 版</div>
+            <Eye class="size-3.5" />正在看草稿 · 客户看到的仍是第 {{ st.published.seq }} 版 · 草稿不显示实时读数</div>
           <div v-else-if="view === 'draft'" class="mb-3 inline-flex items-center gap-1.5 rounded-md bg-warning/15 px-2.5 py-1 text-xs font-medium text-warning-ink" data-testid="twin-draft-banner">
-            <Eye class="size-3.5" />正在看草稿 · 客户看到的仍是{{ SOURCES[st.source] }}</div>
+            <Eye class="size-3.5" />正在看草稿 · 客户看到的仍是{{ SOURCES[st.source] }} · 草稿不显示实时读数</div>
           <p v-if="pv?.fallback && pv.used !== 'pick' && view !== 'current'" class="mb-3 rounded-md bg-warning/10 px-3 py-2 text-xs text-warning-ink">这一份画不出来，下面是退回的{{ SOURCES[pv.used] }}：{{ pv.fallback }}</p>
           <div v-if="pErr" class="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" data-testid="twin-preview-error">
             这一版画不出来：{{ pErr }}<Button size="sm" variant="outline" @click="view = st.source === 'auto' ? 'current' : 'auto'">看自动图</Button></div>
@@ -179,11 +209,11 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <div v-else-if="!pv.layout?.devices?.length" class="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground" data-testid="twin-empty">
             还没有设备，所以没有图<Button v-if="devcfg && editor" size="sm" variant="outline" @click="emit('goto', 'devcfg')">去设备配置</Button></div>
           <template v-else>
-            <TwinProcess2D :layout="pv.layout" :live="live" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
+            <TwinProcess2D :layout="pv.layout" :live="shownLive" :selected="sel" :min-scale="phone ? 0 : 0.7" :max-h="phone ? 0 : 620" @select="locate" />
             <p v-if="phone" class="mt-2 text-center text-xs text-muted-foreground">图比屏幕宽时，左右滑动看全图</p>
           </template>
         </div>
-        <TwinLegend class="border-t px-4 py-2.5" compact :water="!!pv?.layout?.view2d" />
+        <TwinLegend class="border-t px-4 py-2.5" compact :layout="pv?.layout" :water="!!pv?.layout?.view2d" />
       </section>
 
       <div class="grid items-start gap-4 lg:grid-cols-12">
@@ -217,7 +247,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <p class="text-muted-foreground">{{ st.draft.summary }}</p>
               <div class="flex gap-3">
                 <button type="button" :class="LINK" @click="view = 'draft'">查看</button>
-                <button v-if="editor && phone" type="button" :class="LINK" @click="pubOpen = true">发布…</button>
+                <button v-if="editor && phone" type="button" :class="LINK" data-testid="twin-publish-row" @click="pubOpen = true">发布…</button>
                 <button v-if="editor" type="button" :class="[LINK, 'text-destructive']" data-testid="twin-discard" @click="reopen(); dc = true">丢弃草稿</button>
               </div>
             </div>
@@ -228,7 +258,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
               <p class="text-muted-foreground">{{ v.note }}</p>
               <div class="flex gap-3">
                 <button type="button" :class="LINK" :data-testid="`twin-look-${v.seq}`" @click="look(v.seq)">查看</button>
-                <button v-if="editor && !phone && v.current" type="button" :class="LINK" @click="exportJson(`v${v.seq}`)">导出</button>
+                <button v-if="editor && !phone && v.current" type="button" :class="LINK" :data-testid="`twin-export-${v.seq}`" @click="exportJson(`v${v.seq}`)">导出</button>
                 <button v-if="editor && !v.current" type="button" :class="LINK" :data-testid="`twin-rollback-${v.seq}`" @click="reopen(); rb = v">回滚到这一版</button>
               </div>
             </div>
@@ -236,20 +266,20 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           </div>
           <div class="flex flex-wrap items-center gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground">
             <span>{{ phone ? '导入 / 导出 JSON 请用电脑' : '回滚 = 用旧内容发一个新版本，中间的版本都还在' }}</span>
-            <button v-if="vers && vers.total > vers.items.length" type="button" class="ml-auto font-medium text-primary" data-testid="twin-more" @click="allVers = true; load(true)">更早的 {{ vers.total - vers.items.length }} 个版本</button>
+            <button v-if="vers && vers.total > vers.items.length" type="button" class="ml-auto font-medium text-primary" data-testid="twin-more" @click="more">更早的 {{ vers.total - vers.items.length }} 个版本</button>
           </div>
         </section>
       </div>
 
       <TwinPublishDialog v-model:open="pubOpen" :project="project" :status="st" :next-seq="nextSeq" @published="published" @conflict="load(true)" />
       <TwinImportDialog v-model:open="impOpen" :project="project" :status="st" @imported="toast.success('已导入为草稿，发布后生效'); load()" @conflict="load(true)" />
-      <ConfirmDanger :open="!!rb" :title="`回滚到第 ${rb?.seq} 版？`" expect-label="站码" :expect="project.code" :confirm-text="`回滚到第 ${rb?.seq} 版`" :busy="busy" :blocked="stale" :error="actErr"
+      <ConfirmDanger :open="!!rb" :title="`回滚到第 ${rb?.seq} 版？`" expect-label="站码" :expect="project.code" :confirm-text="`回滚到第 ${rb?.seq} 版`" :busy="busy" :blocked="stale" :error="actErr" :content-class="SHEET"
         :description="`会用第 ${rb?.seq} 版的内容发一个新的第 ${nextSeq} 版，看板马上显示。中间的版本都还在记录里，可以再回滚回来。${st.draft ? '你的草稿不受影响。' : ''}`"
         @update:open="(o) => !o && (rb = null)" @confirm="doRollback" />
-      <ConfirmDanger v-model:open="wd" title="撤回平台上发布的图？" expect-label="站码" :expect="project.code" confirm-text="撤回发布" :busy="busy" :blocked="stale" :error="actErr"
+      <ConfirmDanger v-model:open="wd" title="撤回平台上发布的图？" expect-label="站码" :expect="project.code" confirm-text="撤回发布" :busy="busy" :blocked="stale" :error="actErr" :content-class="SHEET"
         description="撤回后，看板按顺序改为显示仓库文件、主机文件或自动图。版本记录都保留，之后可以回滚到任何一版重新发布。" @confirm="doWithdraw" />
       <Dialog v-model:open="dc">
-        <DialogContent class="sm:max-w-md" data-testid="twin-discard-dialog">
+        <DialogContent :class="['sm:max-w-md', SHEET]" data-testid="twin-discard-dialog">
           <DialogHeader><DialogTitle>丢弃草稿？</DialogTitle>
             <DialogDescription>没发布的 {{ st.draft?.changes }} 处改动会全部丢掉，找不回来。{{ st.published ? `已发布的第 ${st.published.seq} 版不受影响。` : '' }}</DialogDescription></DialogHeader>
           <p v-if="actErr" class="text-sm text-destructive" role="alert" data-testid="twin-discard-error">{{ actErr }}</p>
@@ -258,7 +288,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         </DialogContent>
       </Dialog>
       <Dialog v-model:open="pickRb">
-        <DialogContent class="sm:max-w-md" data-testid="twin-rollback-picker">
+        <DialogContent :class="['sm:max-w-md', SHEET]" data-testid="twin-rollback-picker">
           <DialogHeader><DialogTitle>回滚到哪一版？</DialogTitle><DialogDescription>选一版，下一步输入站码确认。</DialogDescription></DialogHeader>
           <div class="flex max-h-[50vh] flex-col divide-y overflow-y-auto rounded-lg border">
             <button v-for="v in (vers?.items || []).filter((x) => !x.current)" :key="v.id" type="button" class="flex min-h-12 flex-col px-4 py-2 text-left hover:bg-muted/60"
@@ -268,9 +298,9 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
       </Dialog>
       <Dialog v-model:open="phoneOpen">
         <DialogContent class="max-h-[92vh] w-auto max-w-none overflow-y-auto sm:max-w-none" data-testid="twin-phone-dialog">
-          <DialogHeader><DialogTitle>手机效果</DialogTitle><DialogDescription>{{ viewName }} · 390 宽，和看板手机端一样（简单的图竖排）</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>手机效果</DialogTitle><DialogDescription>{{ viewName }} · 390 宽，和看板手机端一样（简单的图竖排）。只看排布，不叠加实时读数</DialogDescription></DialogHeader>
           <div class="twin-host w-[390px] max-w-full rounded-[28px] border-8 border-foreground/80 bg-card p-3">
-            <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="live" />
+            <TwinProcess2D v-if="pv?.layout" :layout="pv.layout" :live="quiet" />
           </div>
         </DialogContent>
       </Dialog>

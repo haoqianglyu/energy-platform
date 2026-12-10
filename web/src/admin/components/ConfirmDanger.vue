@@ -7,7 +7,8 @@ import { Input } from '@/components/ui/input'
 import CopyCode from './CopyCode.vue'
 
 const props = defineProps({ open: Boolean, title: String, description: String, expect: { type: String, required: true },
-  expectLabel: { type: String, default: '编码' }, confirmText: { type: String, default: '确认' }, busy: Boolean, error: String, blocked: Boolean })
+  expectLabel: { type: String, default: '编码' }, confirmText: { type: String, default: '确认' }, busy: Boolean, error: String, blocked: Boolean,
+  contentClass: { type: [String, Array], default: '' } })   // 追加到弹窗上的样式（孪生图页签手机上改成底部面板）
 const emit = defineEmits(['update:open', 'confirm'])
 const typed = ref('')
 watch(() => props.open, (o) => { if (o) typed.value = '' })
@@ -15,7 +16,7 @@ watch(() => props.open, (o) => { if (o) typed.value = '' })
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-md" data-testid="confirm-danger">
+    <DialogContent :class="['sm:max-w-md', contentClass]" data-testid="confirm-danger">
       <DialogHeader>
         <DialogTitle>{{ title }}</DialogTitle>
         <DialogDescription>{{ description }}</DialogDescription>

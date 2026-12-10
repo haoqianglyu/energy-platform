@@ -16,12 +16,16 @@ const CODE_TITLE = { device_gone: '设备已不在本站', point_gone: '测点�
   new_device: '新设备没摆到图上', unbound_point: '必绑测点没有绑', open_port: '设备没有接管道', dangling_pipe: '管道缺一端', unknown_ref: '引用了不存在的东西',
   unknown_template: '模板找不到', unknown_format: '认不出文件格式', other_station: '不是本项目的文件', mode_mismatch: '格式对不上', bad_json: '不是合法的 JSON',
   too_large: '文件太大', unusable: '这一份画不出来' }
+// 草稿 / 导入（严格模式）里同一个码是 error：图里引用了别站的设备 / 测点，不能发布——不是「已不在本站、已自动摘掉」
+const ERROR_TITLE = { device_gone: '引用了不在本站的设备', point_gone: '引用了不在本站的测点' }
+/** 手机上弹窗改成从底部升起的面板（界面设计 1.9）；加在 DialogContent 上 */
+export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl max-md:max-h-[90svh] max-md:overflow-y-auto max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100 max-md:data-[state=open]:slide-in-from-bottom max-md:data-[state=closed]:slide-out-to-bottom'
 
 /** 问题清单的一条：标题优先用图上的设备「名称 + 位号」，其次问题码的中文叫法；dev = 用来在预览图上定位的设备 id */
 export function issueRow(i, devices = []) {
   const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))
   const name = d ? [d.name, d.tag].filter(Boolean).join(' ') : i.name
-  return { ...i, title: name || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+  return { ...i, title: name || (i.level === 'error' && ERROR_TITLE[i.code]) || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
 }
 
 /** 版本行的徽标 */

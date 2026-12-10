@@ -6,7 +6,6 @@
   --font-sans: var(--ui-font-sans); --font-mono: var(--ui-font-mono);
   --panel: var(--ui-card); --chart-surface: var(--ui-card); --line: var(--ui-border);
   --ink-1: var(--ui-foreground); --ink-2: var(--ui-text-2); --muted: var(--ui-muted-foreground);
-  --tw-sheet: var(--panel);   /* nodes.css 在根上写的 var(--panel) 在根上就算好了（那里没有 --panel），这里按本容器的 --panel 重算 */
 }
 :root[data-theme="dark"] .twin-host {
   --q-pressure:#4a95ee;--q-pressure-band:rgba(74,149,238,.16);--q-power:#9445cc;--q-flow:#1a9e93;

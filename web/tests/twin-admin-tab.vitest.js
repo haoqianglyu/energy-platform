@@ -54,7 +54,7 @@ const tab = async () => { const w = mount(TwinTab, { props: { project: P9, devcf
 const realApi = async () => (await vi.importActual('../src/admin/api.js')).api
 const reply = (status, json) => vi.fn(async () => new Response(JSON.stringify(json), { status, headers: { 'content-type': 'application/json' } }))
 const CONFLICT = { detail: { message: '别人刚改过这张图的草稿，两份不能自动合并', draft_rev: 6, by: '李工', at: '2026-12-10T08:00:00+08:00' }, code: 'draft_conflict' }
-const WRITE = ['twin-publish', 'twin-import', 'twin-export', 'twin-withdraw', 'twin-discard', 'twin-rollback-6', 'twin-rollback-5', 'twin-rollback-pick', 'twin-edit']
+const WRITE = ['twin-publish', 'twin-import', 'twin-export', 'twin-withdraw', 'twin-discard', 'twin-rollback-6', 'twin-rollback-5', 'twin-rollback-pick', 'twin-edit', 'twin-publish-row', 'twin-export-7']   // 最后两个：手机草稿行的「发布…」、当前版本行的「导出」（Opus 第 1 轮必须修 1）
 let anim, mm
 beforeEach(() => {
   for (const k of Object.keys(api)) delete api[k]; Object.values(toast).forEach((f) => f.mockReset()); phone = false
@@ -88,7 +88,7 @@ describe('可写 / 只读', () => {
     await tab()
     expect(api.twinPreview).toHaveBeenCalledWith(9, { source: 'draft' })
     expect($('twin-draft-banner').textContent).toContain('客户看到的仍是第 7 版')
-    for (const t of ['twin-publish', 'twin-import', 'twin-export', 'twin-withdraw', 'twin-discard', 'twin-rollback-6']) expect($(t), t).not.toBeNull()
+    for (const t of ['twin-publish', 'twin-import', 'twin-export', 'twin-export-7', 'twin-withdraw', 'twin-discard', 'twin-rollback-6']) expect($(t), t).not.toBeNull()
     expect($('twin-rollback-7')).toBeNull()   // 当前显示的那一版不能回滚到自己
     expect($('twin-edit').disabled).toBe(true); expect($('twin-readonly')).toBeNull()
   })
@@ -114,12 +114,29 @@ describe('手机宽度（< 768）', () => {
     phone = true; await tab()
     expect($('twin-edit')).toBeNull(); expect($('twin-edit-hint').textContent).toContain('编辑请用电脑打开')
     expect($('twin-import')).toBeNull(); expect($('twin-export')).toBeNull()
-    expect($('twin-publish')).not.toBeNull(); expect($('twin-rollback-pick')).not.toBeNull()
+    expect($('twin-publish')).not.toBeNull(); expect($('twin-rollback-pick')).not.toBeNull(); expect($('twin-publish-row')).not.toBeNull(); expect($('twin-export-7')).toBeNull()
     expect(document.body.textContent).toContain('导入 / 导出 JSON 请用电脑')
   })
   test('只读角色在手机上：只有提示语，没有发布 / 回滚', async () => {
     phone = true; as('viewer'); twinApi(STATUS({ can_edit: false })); await tab()
-    expect($('twin-edit-hint')).not.toBeNull(); expect($('twin-publish')).toBeNull(); expect($('twin-rollback-pick')).toBeNull()
+    expect($('twin-edit-hint')).not.toBeNull()
+    for (const t of WRITE) expect($(t), t).toBeNull()   // 含草稿行的「发布…」（twin-publish-row）
+  })
+  test('状态条压成一行加三小格（界面设计 1.9）：版本 + 草稿一行，下面问题 / 已上图 / 未摆放', async () => {
+    phone = true; await tab()
+    const s = $('twin-status')
+    expect(s.querySelector('.grid-cols-3').children).toHaveLength(3)
+    expect(s.textContent).toContain('第 7 版'); expect($('twin-draft').textContent).toContain('草稿 3 处改动')
+    expect(s.textContent).toContain('个提醒（草稿）'); expect(s.textContent).toContain('台已上图'); expect(s.textContent).toContain('台未摆放')
+  })
+  test('确认 / 发布弹窗在手机上是从底部升起的面板，按钮占满宽度', async () => {
+    phone = true; await tab()
+    await click('twin-publish')
+    const d = $('twin-publish-dialog')
+    expect(d.className).toContain('max-md:bottom-0'); expect(d.className).toContain('max-md:data-[state=open]:slide-in-from-bottom')
+    expect($('twin-publish-ok').parentElement.className).toContain('max-sm:w-full')
+    await click('twin-rollback-pick'); document.body.querySelector('[data-testid=twin-rollback-picker] button').click(); await settle()
+    expect($('confirm-danger').className).toContain('max-md:bottom-0')
   })
 })
 
@@ -155,6 +172,61 @@ describe('导入 JSON', () => {
     await click('twin-import-ok')
     expect(api.twinImport).toHaveBeenLastCalledWith(9, { draft_rev: 4, content: { assets: [] } })
     expect(toast.success).toHaveBeenCalled()
+  })
+  // Codex 第 1 轮必须修 1：导入写路径的 409 / 413，走真实 req（stub fetch 返回后端原样响应）
+  test('导入保存撞上 409 draft_conflict：说清是谁改的、页签重新载入状态，弹窗锁住不能再提交也不能换文件', async () => {
+    const real = await realApi()
+    const f = vi.fn(async (url, init) => (JSON.parse(init.body).check_only
+      ? new Response(JSON.stringify({ saved: false, mode: 'overlay', draft_rev: 4, issues: [], counts: { error: 0, warn: 0, info: 0 } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      : new Response(JSON.stringify(CONFLICT), { status: 409, headers: { 'content-type': 'application/json' } })))
+    vi.stubGlobal('fetch', f); api.twinImport = (...a) => real.twinImport(...a)
+    try {
+      await tab(); await click('twin-import'); await pick('{"schema":"newco.twin.site.overlay/1"}')
+      expect($('twin-import-ok').disabled).toBe(false)
+      await click('twin-import-ok')
+      expect(f.mock.calls.map((c) => c[0])).toEqual(['/api/admin/projects/9/twin/import', '/api/admin/projects/9/twin/import'])
+      expect($('twin-import-error').textContent).toContain('李工 12-10 08:00 刚改过'); expect(api.twin).toHaveBeenCalledTimes(2)
+      expect($('twin-import-dialog')).not.toBeNull(); expect($('twin-import-ok').disabled).toBe(true); expect($('twin-import-file').disabled).toBe(true)
+      await click('twin-import-ok'); expect(f).toHaveBeenCalledTimes(2)
+    } finally { vi.unstubAllGlobals() }
+  })
+  test('导入文件超过上限（413 too_large，校验时就拒）：弹窗里写明 512 KB 上限、弹窗不关、不能保存', async () => {
+    const real = await realApi(), f = reply(413, { detail: '内容 600 KB，超过上限 512 KB', code: 'too_large' })
+    vi.stubGlobal('fetch', f); api.twinImport = (...a) => real.twinImport(...a)
+    try {
+      await tab(); await click('twin-import'); await pick('{"schema":"newco.twin.site/2","assets":[]}')
+      expect(f).toHaveBeenCalledTimes(1); expect(JSON.parse(f.mock.calls[0][1].body).check_only).toBe(true)
+      expect($('twin-import-error').textContent).toBe('文件太大：超过 512 KB')
+      expect($('twin-import-dialog')).not.toBeNull(); expect($('twin-import-ok').disabled).toBe(true)
+      await click('twin-import-ok'); expect(f).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+})
+
+describe('版本记录翻页 / 不叠加时的样子 / 状态条口径', () => {
+  test('101 个版本：先给 5 版；点「更早的」按每页 100 取第 1 页，再点取第 2 页，101 版全列出、按钮消失', async () => {
+    const all = Array.from({ length: 101 }, (_, i) => V(101 - i, { current: i === 0 }))
+    twinApi(STATUS({ published: all[0] }))
+    api.twinVersions = vi.fn(async (sid, { page = 1, page_size: n }) => ({ items: all.slice((page - 1) * n, page * n), page, page_size: n, total: 101 }))
+    await tab()
+    expect($$('twin-version-101')).toHaveLength(1); expect($('twin-more').textContent).toContain('更早的 96 个版本')
+    await click('twin-more')
+    expect(api.twinVersions).toHaveBeenLastCalledWith(9, { page: 1, page_size: 100 }); expect($('twin-more').textContent).toContain('更早的 1 个版本')
+    await click('twin-more')
+    expect(api.twinVersions).toHaveBeenLastCalledWith(9, { page: 2, page_size: 100 })
+    expect($('twin-version-1')).not.toBeNull()
+    expect(document.body.querySelectorAll('[data-testid^="twin-version-"]:not([data-testid="twin-version-draft"])')).toHaveLength(101)
+    expect($('twin-more')).toBeNull()
+  })
+  test('看草稿（不叠加实时）：黄条说明草稿不显示实时读数；有测点的设备画成中性，不出「状态未知」', async () => {
+    await tab()
+    const draw = $('twin-preview').querySelector('.tw2d-wrap')
+    expect($('twin-preview').textContent).toContain('草稿不显示实时读数'); expect(draw.textContent).not.toContain('状态未知')
+    expect(draw.textContent).toContain('无测点')   // 本来没测点的过滤器 / 冷干机照样写
+  })
+  test('状态条的上图台数写明是客户看到的那一版（和「问题（草稿）」分开说）', async () => {
+    await tab()
+    expect(document.body.textContent).toContain('设备（客户看到的）')
   })
 })
 
@@ -274,5 +346,21 @@ describe('问题清单 / 纯函数', () => {
     mounted.pop().unmount(); document.body.innerHTML = ''
     twinApi(STATUS({ issues: { of: 'draft', error: 0, warn: 2, info: 0 } })); await route('/projects/9?tab=twin')
     expect($('tab-twin-count').className).toContain('text-warning-ink'); expect($('tab-twin-count').textContent).toBe('2')
+  })
+})
+
+describe('评审第 1 轮补的', () => {
+  test('图例带上管道介质那一行（传了 layout）', async () => {
+    await tab()
+    expect($('twin-preview').textContent).toContain('压缩空气')
+  })
+  test('error 级的 device_gone / point_gone 标题是「引用了不在本站的…」；info 级仍是「已不在本站」', () => {
+    expect(issueRow({ level: 'error', code: 'device_gone', msg: '' }).title).toBe('引用了不在本站的设备')
+    expect(issueRow({ level: 'error', code: 'point_gone', msg: '' }).title).toBe('引用了不在本站的测点')
+    expect(issueRow({ level: 'info', code: 'point_gone', msg: '' }).title).toBe('测点已不在本站')
+  })
+  test('手机效果弹窗注明只看排布，不叠加实时读数', async () => {
+    await tab(); await click('twin-phone-preview')
+    expect($('twin-phone-dialog').textContent).toContain('只看排布')
   })
 })

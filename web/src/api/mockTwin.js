@@ -25,20 +25,20 @@ function seed(sid) {
   db.set(sid, s); return s
 }
 
-// 预览的布局：看板模拟的空压站图（mockTwinLayout），草稿多一台没摆放的 4# 空压机
+// 预览的布局：看板模拟的空压站图（mockTwinLayout）加一台新录入的 4# 空压机。本站有这台设备，所以每一份（草稿 / 已发布 / 自动图）都画它；
+// 空压站没有手工坐标、前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报——上图台数、问题清单、图三处一致
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
+  lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', meter_tag: 'EM-04', points: { p_kw: { point: 'meter-c4:p_total', status: 'active' } } }); lay.links.push(['c4', 'v1'])
   if (kind === 'draft') {
-    lay.devices.splice(3, 0, { ...lay.devices[0], id: 'c4', name: '4# 空压机', tag: 'C-04', points: {} }); lay.links.push(['c4', 'v1'])
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'f2（F-02）：必绑测点 dp（压差）未绑。图上显示为「无测点」。', ref: 'f2', path: 'bindings.f2.dp' },
-      { level: 'warn', code: 'new_device', msg: '新录入的设备还没摆到图上（排在「未摆放」行）', device: 'c4', name: '4# 空压机' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
     if (caseOf() === 'error') issues.unshift({ level: 'error', code: 'dangling_pipe', msg: '悬空管道 P-7：只有一端（起点是「冷干机 · 出口」，终点是空的）。接到设备接口上，或者删掉这根管。', ref: 'd1', path: 'topology.pipes[6]' })
   }
   if (kind === 'published' || kind === 'version') issues.push({ level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
   const counts = { error: 0, warn: 0, info: 0 }; issues.forEach((i) => counts[i.level]++)
   const total = lay.devices.filter((d) => d.type === 'compressor' || d.type === 'tank').length
-  return { layout: lay, issues, counts, devices: { total, on_map: total - (kind === 'draft' ? 1 : 0), unplaced: kind === 'draft' ? 1 : 0, hidden: 0 } }
+  return { layout: lay, issues, counts, devices: { total, on_map: total, unplaced: 0, hidden: 0 } }
 }
 
 const vout = (s, v) => { const { content, ...x } = v; return { ...x, current: v.id === s.published } }
