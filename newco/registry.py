@@ -21,7 +21,7 @@ from pathlib import Path
 
 import yaml
 
-from . import pointmap
+from . import cfgcheck, pointmap
 from .device_types import KEYS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -86,6 +86,11 @@ def _validate_profile(content) -> list[str]:
     except Exception as e:   # noqa: BLE001  解析器抛 KeyError / ValueError / TypeError 都算格式错
         errs.append(f"点表格式错误：{type(e).__name__}: {e}")
     polls = content.get("polls") or []
+    # 网关收配置按 cfgcheck.TEMPLATE 拦这两个上限，发布时不拦就会发布成功、下发时整包被网关拒收
+    if len(pts) > cfgcheck.MAX_POINTS:
+        errs.append(f"测点 {len(pts)} 个，超过网关上限 {cfgcheck.MAX_POINTS} 个：拆成几份点表")
+    if isinstance(polls, list) and len(polls) > cfgcheck.MAX_POLLS:
+        errs.append(f"轮询块（polls）{len(polls)} 个，超过网关上限 {cfgcheck.MAX_POLLS} 个：地址太分散，拆成几份点表或把地址排连续")
     seen: dict[str, int] = {}
     spans: list[tuple[object, int, int, str]] = []
     for i, p in enumerate(pts):
@@ -104,6 +109,9 @@ def _validate_profile(content) -> list[str]:
             if fc is None:
                 errs.append(f"测点 {key} 的地址 0x{a:04X} 不在任何 polls 范围内")
             spans.append((fc, a, a + n, key))
+        sc = p.get("scale")
+        if type(sc) in (int, float) and sc == 0:   # 和实例覆盖（siteconf）同一口径：倍率 0 会让这个测点永远上报 0
+            errs.append(f"测点 {key} 的倍率（scale）不能是 0")
     spans.sort(key=lambda s: (str(s[0]), s[1]))
     for x, y in zip(spans, spans[1:]):
         if x[0] == y[0] and y[1] < x[2]:

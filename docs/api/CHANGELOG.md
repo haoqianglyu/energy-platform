@@ -12,6 +12,13 @@
   - 上限：请求头 Content-Length 超过 256 KB 时 `413 too_large`（请求体已经读完才判；没带 Content-Length 的分块请求靠行数 ≤ 1000、各字段长度上限兜底）；每个账号 60 秒内 30 次（进程内计数），超了 `429 rate_limited`，带 `Retry-After` 和 `retry_after_s`。
 - 新错误码：`429 rate_limited`。`413 too_large` 的说明补上本接口。现有接口行为不变，无破坏性变更。
 
+## 2026-12-10 · 点表发布校验：网关结构上限和倍率 0
+
+依据产品决策（决策记录 2026-12-10「P1-20 点表上传口径」第 4 条）。接口形状不变，`openapi.json` 不变。
+
+- `POST /api/admin/models/profiles/{profile_id}/publish` 的 422 `validation_failed` 多三种原因：测点超过 512 个、轮询块（`polls`）超过 64 个（两个上限取自网关收配置的结构白名单 `cfgcheck.MAX_POINTS` / `MAX_POLLS`，原来发布能过、下发时整包被网关拒收）；测点倍率（`scale`）为 0（和实例覆盖同一口径）。
+- 型号详情里每个点表版本的 `errors`、`pointmap.yaml` 导入（部署时）用同一校验，同样会列出这三类问题。仓库里现有点表都不超限、没有倍率 0。
+
 ## 2026-12-10 · 孪生图 PR-4：孪生图管理接口
 
 - 新分组「孪生图」（管理平台大组），11 个接口，路径都在 `/api/admin/projects/{station_id}/twin` 下。新能力 `twin_layout`（`GET /api/admin/me` 的 `caps` 多一项）：6 个角色都能读（客户侧只读）；写只给平台管理员（全部项目）和代理商管理员（本代理商名下项目），演示账号写 403。看不到的项目一律 404。没有开关：表空时只读接口返回「没发布过」，看板不受影响。
