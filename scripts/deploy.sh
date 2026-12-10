@@ -116,10 +116,12 @@ else
   DIST_EXCLUDE='--exclude web/dist'
 fi
 # shellcheck disable=SC2086
-rsync -az --delete --exclude .git --exclude .env --exclude /secrets --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED ./ "$HOST":/opt/newco/
+rsync -az --delete --exclude .git --exclude .env --exclude /secrets --exclude '__pycache__' --exclude runtime --exclude node_modules $DIST_EXCLUDE --exclude .venv --exclude /DEPLOYED --exclude /config-local ./ "$HOST":/opt/newco/
 ssh "$HOST" "DEPLOY_SHA=$DEPLOY_SHA DEPLOY_BRANCH='$DEPLOY_BRANCH' DEPLOY_TARGET=$TARGET DEPLOY_NOTE=$DEPLOY_NOTE RESTART_SIM=$RESTART_SIM SERVICES='$SERVICES' ENV_SET='SITE_DOMAIN=$SITE_DOMAIN SERVER_IP=$SERVER_IP ADMIN_DOMAIN=$ADMIN_DOMAIN SITE_DOMAIN_ALT=$SITE_DOMAIN_ALT ADMIN_DOMAIN_ALT=$ADMIN_DOMAIN_ALT SITE_DOMAIN_ALT2=$SITE_DOMAIN_ALT2 ADMIN_DOMAIN_ALT2=$ADMIN_DOMAIN_ALT2 $D_MIRRORS' sh -s" <<'REMOTE'
 set -eu
 cd /opt/newco
+# 主机配置叠加目录（compose 挂给 api / agent，rsync 已排除）：先以部署账号建好，免得 docker 建成 root 属主（之后非 sudo 写不进、旧版 rsync --delete 删不掉而中止）
+[ -d config-local ] || install -d -m 755 config-local
 sh scripts/init-secrets.sh
 # 目标机相关配置写进 .env（有则改、无则加）
 for kv in $ENV_SET; do
