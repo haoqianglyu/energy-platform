@@ -5,6 +5,7 @@ import { alarmsApi } from './mockAlarms.js'
 import { devcfgApi, devcfgAsset, devcfgDevices } from './mockDevcfg.js'
 import { energyApi } from './mockEnergy.js'
 import { brandApi, mockBrand as brandBoard } from './mockBrand.js'
+import { twinApi } from './mockTwin.js'
 import { mockList, MockListError, isDate } from '../lib/listing.js'
 const AUDIT_LIST = { mode: 'cursor', defaultSort: '-at', sorts: { '-at': [['at', true], ['id', true]], at: [['at', false], ['id', false]] } }
 // 前端内置模拟数据：后端不可用时使用。
@@ -508,6 +509,7 @@ export function mockAdmin(method, path, body, me) {
   MQ = new URLSearchParams(path.split('?')[1] || '')
   const url = new URL(path, 'http://x'), p = url.pathname.replace(/^\/api/, ''), q = url.searchParams
   if (p === '/admin/overview' && method === 'GET') return overviewApi(me)
+  { const r = twinApi(method, p, q, body, me, { stationOf: (id) => projDb.stations.find((s) => s.id === id), layout: mockTwinLayout, live: mockTwinLive }); if (r) return r }   // 孪生图页签（PR-6）
   { const r = modelsApi(method, p, q, body, me); if (r) return r }
   { const m = method === 'GET' && p.match(/^\/admin\/assets\/(\d+)(\/events)?$/), r = m && devcfgAsset(+m[1], me, adminDb.agents, !!m[2],
     { nameOf: (sid) => projDb.stations.find((s) => s.id === sid)?.name, stations: projDb.stations.map((s) => s.id), gwsOf: (sid) => ledgerRows().gws.filter((g) => g.project.id === sid) }); if (r) return r }   // 设备配置假数据自带的台账

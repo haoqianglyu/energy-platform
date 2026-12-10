@@ -38,6 +38,7 @@ const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = 
 const EN = { 'newco.mockEnergy': '1' }, EN_TAB = [{ click: '[data-testid=tab-energy]' }]
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
+const TWIN = [{ click: '[data-testid=tab-twin]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -154,6 +155,13 @@ export const PAGES = [
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
+  // 孪生图（组态孪生图 PR-6）：21 = 平台已发布第 7 版 + 草稿（mockTwin.js 种子）；手机上发布 / 回滚两个大按钮、「编辑请用电脑打开」；
+  // 31 用租户管理员看（只读：没有写按钮，手机上只有提示语）。工艺图本身宽于屏幕时在图自己的横向滚动容器里（TwinProcess2D）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图', steps: TWIN, ready: '[data-testid=twin-issue], [data-testid=twin-issues] p' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框', steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布被拦（有错误）', storage: { 'newco.mock.twinCase': 'error' }, steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-dialog] [data-level=error]' },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·回滚选版本', steps: [...TWIN, { click: '[data-testid=twin-rollback-pick], [data-testid=twin-rollback-6]' }], ready: '[data-testid=twin-rollback-picker], [data-testid=confirm-danger]' },
+  { app: 'admin', path: '/projects/31', name: '管理 项目详情·孪生图·只读（租户管理员）', storage: { 'newco.adminMockRole': 'tenant_admin' }, steps: TWIN, ready: '[data-testid=twin-readonly], [data-testid=twin-edit-hint]' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },

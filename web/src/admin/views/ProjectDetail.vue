@@ -1,11 +1,12 @@
 <script setup>
 // 项目详情：头部 + 页签（基本信息 / 设备配置 / 账号 / 操作日志 / 设置）。账号、操作日志复用 UsersTable / AuditTable。
 // 设置（危险区：换代理商）只给平台管理员。客户侧看不到报备单、代理商编码和换代理商（接口已裁字段）。
+// 孪生图页签（组态孪生图 PR-6）：状态、预览、问题清单、版本记录、发布 / 回滚 / 撤回、导入导出（TwinTab）。
 // 用电分类页签（P1-14）只在 features.energy_config 开时给平台 / 代理商侧（energy.js canSeeEnergy）。
 // 头部下面是项目阶段条（P1-08，StageBar）：标记已签合同 / 已交付后重取项目（许可、阶段字段一起刷新）；重取失败只提示「刷新失败」，不清掉详情。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, MapPin, Building2, CalendarDays, ArrowUpRight, Eye } from '@lucide/vue'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -28,6 +29,8 @@ import DeviceConfigTab from '../components/DeviceConfigTab.vue'
 import { canSeeDevcfg } from '../devcfg.js'
 import EnergyTab from '../components/EnergyTab.vue'
 import { canSeeEnergy } from '../energy.js'
+const TwinTab = defineAsyncComponent(() => import('../components/TwinTab.vue'))   // 孪生图组件（2D 图元）单独分包，打开页签才加载
+import { canSeeTwin } from '../twin.js'
 import { refreshPending } from '../pending.js'
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
@@ -41,7 +44,8 @@ const energy = computed(() => canSeeEnergy(me.value))   // 用电分类（P1-14�
 const platform = computed(() => me.value?.caps?.projects?.scope === 'platform')
 // 页签记在地址栏 ?tab=（P1-10）：从设备配置点资产编码进硬件详情、再「返回」时回到同一个页签。
 // 只认当前账号看得见的页签（别人分享的 ?tab=devcfg 到客户侧账号这里回落基本信息，也不去拉看不见的数据）
-const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
+const twin = computed(() => !!me.value && canSeeTwin()), twinCount = ref(0)   // 孪生图（组态孪生图 PR-6）：caps.twin_layout 不是 none；角标 = 打开页签后的错误 + 提醒条数
+const TABS = computed(() => ['info', ...(devcfg.value ? ['devcfg'] : []), ...(twin.value ? ['twin'] : []), ...(energy.value ? ['energy'] : []), ...(can('users') ? ['users'] : []), ...(can('audit') ? ['logs'] : []),
   ...(platform.value && can('projects', 'rw') ? ['settings'] : [])])
 const qTab = () => (TABS.value.includes(route.query.tab) ? route.query.tab : 'info')
 const DEVCFG_KEYS = ['gw', 'dst', 'q', 'page']   // 设备配置页签自己的地址栏参数，切走页签时一起清掉
@@ -66,7 +70,7 @@ async function refresh() {
 }
 // 换项目：页签不在这里硬置回 info（P1-08 原写法），交给下面「地址栏 → 页面」按新地址的 ?tab= 定——新地址没带 tab 就是基本信息，
 // 带了（前进 / 后退回来）就回到那个页签；两处都写 tab 会互相打架，还会把地址里的 ?tab= 冲掉
-watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; refreshErr.value = ''; load() } }, { immediate: true })
+watch(() => route.params.id, (id) => { if (id) { p.value = null; users.value = null; twinCount.value = 0; refreshErr.value = ''; load() } }, { immediate: true })
 // 页面 → 地址栏：走全页共用的写入链（lib/queryChain.js），和设备配置的 ?gw= 等同一 tick 写也不会互相冲掉
 watch(tab, (t) => { if (!route.params.id || (route.query.tab || 'info') === t) return
   patchQuery(router, { tab: t === 'info' ? '' : t, ...(t === 'devcfg' ? {} : Object.fromEntries(DEVCFG_KEYS.map((k) => [k, '']))) }) })
@@ -119,6 +123,7 @@ const info = computed(() => {
         <TabsList class="max-w-full overflow-x-auto">
           <TabsTrigger value="info" data-testid="tab-info">基本信息</TabsTrigger>
           <TabsTrigger v-if="devcfg" value="devcfg" data-testid="tab-devcfg">设备配置</TabsTrigger>
+          <TabsTrigger v-if="twin" value="twin" data-testid="tab-twin">孪生图<span v-if="twinCount" class="ml-1 rounded-full bg-warning/20 px-1.5 text-[11px] text-warning-ink">{{ twinCount }}</span></TabsTrigger>
           <TabsTrigger v-if="energy" value="energy" data-testid="tab-energy">用电分类</TabsTrigger>
           <TabsTrigger v-if="can('users')" value="users" data-testid="tab-users">账号</TabsTrigger>
           <TabsTrigger v-if="can('audit')" value="logs" data-testid="tab-logs">操作日志</TabsTrigger>
@@ -159,6 +164,8 @@ const info = computed(() => {
         </TabsContent>
 
         <TabsContent v-if="devcfg" value="devcfg" class="mt-4"><DeviceConfigTab v-if="tab === 'devcfg'" :project="p" /></TabsContent>
+
+        <TabsContent v-if="twin" value="twin" class="mt-4"><TwinTab v-if="tab === 'twin'" :project="p" :devcfg="devcfg" @count="(n) => (twinCount = n)" @goto="(t) => (tab = t)" /></TabsContent>
 
         <TabsContent v-if="energy" value="energy" class="mt-4"><EnergyTab v-if="tab === 'energy'" :project="p" /></TabsContent>
 

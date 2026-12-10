@@ -35,4 +35,4 @@ const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理�
   features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow'), energy_config: mockFlag('newco.mockEnergy') },
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
   // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给；licenses 也不对应菜单，项目详情的许可卡片要它（P1-12 截图 / 手机端检查）
-  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })
+  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['licenses', { access: 'rw', scope: 'platform' }], ['twin_layout', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })

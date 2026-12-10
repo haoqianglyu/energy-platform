@@ -1,0 +1,56 @@
+// 孪生图页签（组态孪生图 PR-6）的纯函数：显隐、来源叫法、问题清单文案、版本徽标、报错翻译、导入文件解析。界面见 components/TwinTab.vue。
+import { can } from './me.js'
+import { errText } from './api.js'
+
+/** 页签：caps.twin_layout 不是 none 就显示（6 个角色都能读；后端 authz.ADMIN_CAPS） */
+export const canSeeTwin = () => can('twin_layout')
+/** 写按钮：能力 rw 且后端说这个项目能编辑（代理商只限本代理商名下，演示账号能力已降成 ro） */
+export const canEditTwin = (status) => can('twin_layout', 'rw') && !!status?.can_edit
+
+// 客户现在看到的来源（界面设计 1.2）：界面上不出现 config-local 这类词
+export const SOURCES = { db: '平台已发布', repo: '仓库文件', local: '主机文件', auto: '自动图', default: '默认图（只画空压机）' }
+export const CHAIN = ['db', 'repo', 'local', 'auto']
+export const LEVEL = { error: '错误', warn: '提醒', info: '提示' }
+// 问题码 → 标题（找不到对应设备时用；界面设计 1.4 的对照表）
+const CODE_TITLE = { device_gone: '设备已不在本站', point_gone: '测点已不在本站', pipe_dropped: '管道已拿掉', overlay_orphan: '改动指向不存在的设备',
+  new_device: '新设备没摆到图上', unbound_point: '必绑测点没有绑', open_port: '设备没有接管道', dangling_pipe: '管道缺一端', unknown_ref: '引用了不存在的东西',
+  unknown_template: '模板找不到', unknown_format: '认不出文件格式', other_station: '不是本项目的文件', mode_mismatch: '格式对不上', bad_json: '不是合法的 JSON',
+  too_large: '文件太大', unusable: '这一份画不出来' }
+
+/** 问题清单的一条：标题优先用图上的设备「名称 + 位号」，其次问题码的中文叫法；dev = 用来在预览图上定位的设备 id */
+export function issueRow(i, devices = []) {
+  const d = devices.find((x) => x.id === (i.device || i.ref) || (i.device && x.device === i.device))
+  const name = d ? [d.name, d.tag].filter(Boolean).join(' ') : i.name
+  return { ...i, title: name || CODE_TITLE[i.code] || `结构有问题（${LEVEL[i.level] || '提示'}）`, dev: d?.id || null }
+}
+
+/** 版本行的徽标 */
+export function versionBadges(v) {
+  return [...(v.current ? [{ text: '当前显示', tone: 'ok' }] : []), ...(v.rollback_of_seq ? [{ text: `回滚自第 ${v.rollback_of_seq} 版`, tone: 'muted' }] : [])]
+}
+
+/** 写操作的报错：409 draft_conflict 的 detail 是对象（errText 认不了）；422 twin_invalid 的 detail 是问题清单 */
+export function twinErr(e) {
+  if (e?.code === 'draft_conflict') { const d = e.detail || {}; return `${d.by || '别人'}${d.at ? ` ${shortTime(d.at)}` : ''} 刚改过这张图的草稿，已重新载入，请再看一眼` }
+  if (e?.code === 'twin_invalid') return `有 ${e.items?.length || 0} 个问题，见下面清单`
+  if (e?.code === 'too_large') return '文件太大：超过 512 KB'
+  if (e?.code === 'confirm_required') return '站码不对'
+  return errText({ ...e, detail: typeof e?.detail === 'string' ? e.detail : e?.message })
+}
+
+/** 导入：读文件文本 → JSON。坏文件不抛错，返回 { issues }（导入弹窗照样逐条列出，不白屏） */
+export function parseImport(text) {
+  let c
+  try { c = JSON.parse(text) } catch (e) { return { issues: [{ level: 'error', code: 'bad_json', msg: `文件不是合法的 JSON：${e.message}` }] } }
+  if (!c || typeof c !== 'object' || Array.isArray(c)) return { issues: [{ level: 'error', code: 'unknown_format', msg: '文件最外层应该是一个对象（{ … }）' }] }
+  return { content: c, issues: [] }
+}
+
+/** 北京时间「12-09 16:42」 */
+export const shortTime = (t) => (t ? new Date(new Date(t).getTime() + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ') : '')
+
+/** 把 JSON 存成文件下载 */
+export function downloadJson(obj, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })), download: name })
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}

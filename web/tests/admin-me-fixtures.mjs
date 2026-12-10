@@ -2,16 +2,16 @@
 // tests/admin-nav.test.mjs 和截图脚本共用。
 const RO = 'ro', RW = 'rw', NO = 'none'
 const KIND = { platform_admin: 'platform', agent_admin: 'agent', tenant_admin: 'tenant' }
-// 功能顺序：agents projects users devices gateways audit licenses models settings account overview twin_models registry alarms maintenance brand
+// 功能顺序：agents projects users devices gateways audit licenses models settings account overview twin_models registry alarms maintenance brand twin_layout
 const MATRIX = {
-  platform_admin: [RW, RW, RW, RO, RO, RO, RW, RW, RW, RW, RO, RO, RW, RW, RW, RW],
-  agent_admin:    [RO, RW, RW, RW, RO, RO, RO, RO, NO, RW, RO, NO, RW, RW, RW, RW],
-  tenant_admin:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO],
-  site_manager:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO],
-  operator:       [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO],
-  viewer:         [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RO, RO, NO],   // 告警中心 / 维护窗口：巡查员只读（authz.py ADMIN_CAPS，二期第 16 段）
+  platform_admin: [RW, RW, RW, RO, RO, RO, RW, RW, RW, RW, RO, RO, RW, RW, RW, RW, RW],
+  agent_admin:    [RO, RW, RW, RW, RO, RO, RO, RO, NO, RW, RO, NO, RW, RW, RW, RW, RW],
+  tenant_admin:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO, RO],
+  site_manager:   [NO, RO, RW, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO, RO],
+  operator:       [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RW, RW, NO, RO],
+  viewer:         [NO, RO, NO, RO, RO, RO, RO, NO, NO, RW, NO, NO, NO, RO, RO, NO, RO],   // 告警中心 / 维护窗口：巡查员只读（authz.py ADMIN_CAPS，二期第 16 段）
 }
-const FEATURES = ['agents', 'projects', 'users', 'devices', 'gateways', 'audit', 'licenses', 'models', 'settings', 'account', 'overview', 'twin_models', 'registry', 'alarms', 'maintenance', 'brand']
+const FEATURES = ['agents', 'projects', 'users', 'devices', 'gateways', 'audit', 'licenses', 'models', 'settings', 'account', 'overview', 'twin_models', 'registry', 'alarms', 'maintenance', 'brand', 'twin_layout']
 const NAMES = { platform_admin: '平台管理员', agent_admin: '代理商管理员', tenant_admin: '租户管理员', site_manager: '管理员', operator: '运维员', viewer: '巡查员' }
 const SCOPES = {
   platform_admin: [{ kind: 'platform', tenant_id: null, label: '全部（整个平台）' }],

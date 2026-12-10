@@ -1,0 +1,22 @@
+/* 管理平台里画看板的孪生组件（components/twin/*）用的看板 token（组态孪生图计划 §6.4 末段「待核实」，PR-6 核实结果）：
+   组件自带样式（nodes.css 等随组件打包），但颜色 / 字体变量 --ink-* / --muted / --q-* / --panel / --line / --sel / --unload / --font-*
+   只在看板入口的 styles/themes.css 里定义，管理平台不引它（里面有看板的结构样式）。这里只在 .twin-host 容器内补这些变量，不影响页面其他地方。
+   文字、底色、字体跟管理平台的 --ui-*；物理量色和看板同值（tests/twin-host-tokens.test.mjs 对照 themes.css，改一边漏另一边会失败）。 */
+.twin-host {
+  --font-sans: var(--ui-font-sans); --font-mono: var(--ui-font-mono);
+  --panel: var(--ui-card); --chart-surface: var(--ui-card); --line: var(--ui-border);
+  --ink-1: var(--ui-foreground); --ink-2: var(--ui-text-2); --muted: var(--ui-muted-foreground);
+  --tw-sheet: var(--panel);   /* nodes.css 在根上写的 var(--panel) 在根上就算好了（那里没有 --panel），这里按本容器的 --panel 重算 */
+}
+:root[data-theme="dark"] .twin-host {
+  --q-pressure:#4a95ee;--q-pressure-band:rgba(74,149,238,.16);--q-power:#9445cc;--q-flow:#1a9e93;
+  --unload:#c98500;--sel:#ffffff;
+}
+:root[data-theme="light"] .twin-host {
+  --q-pressure:#4592e4;--q-pressure-band:rgba(69,146,228,.13);--q-power:#7b2bb0;--q-flow:#008f80;
+  --unload:#d99000;--sel:#0b0b0b;
+}
+:root[data-theme="warm"] .twin-host {
+  --q-pressure:#1e94ae;--q-pressure-band:rgb(30 148 174/.09);--q-power:#957b09;--q-flow:#1e94ae;
+  --unload:#8c8579;--sel:#2b2620;
+}

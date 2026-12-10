@@ -172,6 +172,17 @@ export const api = {
   maintenanceWindows: (params = {}, opts) => req('GET', `/admin/maintenance-windows?${qs(params)}`, undefined, opts?.signal),   // {items, page, page_size, total}
   createWindow: (b) => req('POST', '/admin/maintenance-windows', b),
   endWindow: (id) => req('POST', `/admin/maintenance-windows/${encodeURIComponent(id)}/end`),
+  // 孪生图页签（组态孪生图 PR-6；接口见 newco/api_admin_twin.py）。src = { source } 或 { seq }；写操作都带 draft_rev（409 draft_conflict）
+  twin: (sid) => req('GET', `/admin/projects/${sid}/twin`),
+  twinPreview: (sid, src) => req('GET', `/admin/projects/${sid}/twin/preview?${qs(src)}`),
+  twinVersions: (sid, params = {}) => req('GET', `/admin/projects/${sid}/twin/versions?${qs(params)}`),
+  twinExport: (sid, src) => req('GET', `/admin/projects/${sid}/twin/export?${qs(src)}`),
+  twinImport: (sid, b) => req('POST', `/admin/projects/${sid}/twin/import`, b),   // {draft_rev, content, check_only?}
+  twinDiscard: (sid, draft_rev) => req('DELETE', `/admin/projects/${sid}/twin/draft?${qs({ draft_rev })}`),
+  twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}
+  twinRollback: (sid, seq, confirm) => req('POST', `/admin/projects/${sid}/twin/rollback`, { seq, confirm }),
+  twinWithdraw: (sid, confirm) => req('POST', `/admin/projects/${sid}/twin/withdraw`, { confirm }),
+  twinLive: (sid) => req('GET', `/stations/${sid}/twin/live`),   // 看板的实时读数（预览叠加用；取不到就只画结构）
   settings: () => req('GET', '/admin/settings'),
   saveSettings: (values) => req('PUT', '/admin/settings', { values, confirm: true }),
   supportContact: () => req('GET', '/admin/settings/public').then((r) => r.support),
