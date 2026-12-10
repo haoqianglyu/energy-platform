@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P1-16：用能分析前端；/api/stations 加字段 energy_config
+
+- `GET /api/stations`（没有响应模型，`openapi.json` 只是描述多一行）：只加字段，顶层 `energy_config: bool` = 用能分析 / 用电配置开关 `ENERGY_CONFIG`（同 `/api/admin/me` 的 `features.energy_config`），和 `product_enforced` 并列。看板按它显隐「用能分析」（缺这个字段按关）。
+- 用能分析 breakdown / trend：开关 `ENERGY_CONFIG` 关时的 404 改带专用码 `feature_disabled`（原来是 `not_found`，`detail` 不变；P1-15 还没上线，前端只有本 PR 在用，不算破坏性变更）；站 / 大类 / 细分不存在仍是 `not_found`。错误码表加 `feature_disabled`。
+- 看板开始用 P1-15 的 `GET /api/stations/{station}/energy/breakdown`、`/trend`（接口无变化）。
+
 ## 2026-12-10 · P1-15：用能分析接口、总览今日电量口径
 
 - 新分组「用能分析」（看板大组），两个只读接口，和用电配置同一个开关 `ENERGY_CONFIG`（关时 404）。权限同历史曲线：`{station}` = 站码或 id，不在管辖范围 403 `out_of_scope`；属于能源管理模块，`PRODUCT_ENFORCE=1` 且项目没开通 → 403 `product_not_enabled`；年费许可停了不拦（同历史曲线）。预设范围（`range`）同一项目同样参数缓存 60 秒（最多 256 条），自定义 `start` / `end` 每次现算。

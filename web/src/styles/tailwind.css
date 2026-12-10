@@ -45,6 +45,8 @@
 @source "../views/Planned.vue";
 @source "../views/Placeholder.vue";
 @source "../views/ModelLibrary.vue";
+@source "../views/Energy.vue";
+@source "../components/EnergyChart.vue";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 @custom-variant warm (&:where([data-theme="warm"], [data-theme="warm"] *));

@@ -284,7 +284,9 @@ export function mockStations() {
   walk(tree[0], [])
   let enforced = false   // localStorage['newco.mock.productEnforce'] = '1' 模拟后端 PRODUCT_ENFORCE 开
   try { enforced = localStorage.getItem('newco.mock.productEnforce') === '1' } catch { /* 无 localStorage */ }
-  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced,
+  let energy = false   // localStorage['newco.mockEnergy'] = '1' 模拟 ENERGY_CONFIG 开（同管理平台用电分类、mockEnergyAnalysis.js）
+  try { energy = localStorage.getItem('newco.mockEnergy') === '1' } catch { /* 无 localStorage */ }
+  return { default_station_id: 2, tenant: { id: 't-demo', name: T }, tree, stations, product_enforced: enforced, energy_config: energy,
     product_pages: { energy_analysis: 'energy', realtime: 'ops', report: 'ops' } }   // 同后端 newco/products.py PAGE_PRODUCT
 }
 
@@ -1176,3 +1178,4 @@ function seg17Api(method, p, q, body, me, platform, mine) {
   return null
 }
 export { mockList, MockListError } from '../lib/listing.js'   // 模拟数据公共函数（列表分页规范 §7.3）
+export { mockEnergyBreakdown, mockEnergyTrend } from './mockEnergyAnalysis.js'   // 看板用能分析（P1-16）

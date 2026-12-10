@@ -4,7 +4,7 @@
 import { ref, shallowRef, computed } from 'vue'
 import { getOverview, getStations, setNotEnabledHandler } from './api/client.js'
 import { stationProducts, pagesOf } from './products.js'
-import { NAV, productOk } from './nav.js'
+import { NAV, productOk, featureOk } from './nav.js'
 import { createPoller } from './lib/usePolling.js'
 
 const STATION_KEY = 'newco.station'
@@ -20,7 +20,9 @@ export const products = computed(() => stationProducts(stations.value, stationId
 export const productPages = computed(() => pagesOf(stations.value))
 export const productEnforced = computed(() => !!stations.value?.product_enforced)
 /** 当前项目能不能去某个看板页（按路由名；公共页总是能）：页面里指向别的页的入口（「实时监控」「诊断报告」）用它藏掉，和菜单同一口径 */
-export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || productOk(n, products.value, productPages.value) }
+export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || (productOk(n, products.value, productPages.value) && featureOk(n, features.value)) }
+// 后端功能开关（P1-16）：/api/stations 顶层 energy_config = ENERGY_CONFIG（用能分析接口关时 404）；缺这个字段按关
+export const features = computed(() => ({ energy: stations.value?.energy_config === true }))
 /** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
 export const recentStations = ref(readRecent())
 function readRecent() {
