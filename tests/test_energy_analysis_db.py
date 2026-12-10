@@ -1,4 +1,4 @@
-"""P1-15 用能分析：小时聚合 SQL 真跑、两个看板接口、权限（客户侧可见范围、越权、开关、产品模块、年费许可）。
+"""P1-15 用能分析：小时聚合 SQL 真跑、两个看板接口、权限（客户侧可见范围、越权、开关、产品模块、年费许可）、总览今日电量口径。
 
     TEST_DB_DSN=postgresql://postgres:...@db/newco_test python -m unittest tests.test_energy_analysis_db
 
@@ -280,6 +280,54 @@ class EnergyAnalysisDbTest(unittest.TestCase):
             self.assertEqual(self.get(f"/api/sites/{st['code']}/ai/latest").status_code, 402)
             self.assertEqual(self.bd(st=st).status_code, 200)
             self.assertEqual(self.get(f"/api/stations/{st['code']}/energy/trend").status_code, 200)
+
+    # ---------- 总览今日电量 ----------
+    def today_station(self, totals, subs, dead=()):
+        """今天的数据（站点时区 0 点前一小时到现在，5 分钟一条）。返回站和期望值（按末值相邻相减，整段等于末条 − 0 点前那小时末条）。"""
+        st = self.station("测试站·今日电量")
+        now = datetime.now(SH)
+        t0 = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        a0 = t0 - timedelta(hours=1)
+        want = {}
+        for code, kw, total in [(c, k, True) for c, k in totals] + [(c, k, False) for c, k in subs]:
+            did = self.dev(st, code)
+            if total:
+                self.cfg(did, is_total=True, max_kw=200)
+            else:
+                self.cfg(did, category_code="hvac", max_kw=200)
+            if code in dead:
+                self.point(did, E.E_KEY)
+                continue
+            f = self.counter(kw, base=a0)
+            self.feed(self.point(did, E.E_KEY), a0, now, f)
+            last = a0 + ((now - a0) // timedelta(minutes=5)) * timedelta(minutes=5)
+            if last >= now:
+                last -= timedelta(minutes=5)
+            want[code] = f(last) - f(t0 - timedelta(minutes=5))
+        self.refresh(a0 - timedelta(hours=1), None)
+        self.fresh()
+        return st, want
+
+    def test_overview_today_uses_total_meters_summed(self):
+        st, want = self.today_station([("main-a", 60), ("main-b", 40)], [("sub-x", 30), ("sub-y", 5)])
+        with self.pool.connection() as c:
+            r = E.today(c, st["id"], SH)
+        self.assertEqual(r["source"], "total_meters")
+        self.assertAlmostEqual(r["kwh"], want["main-a"] + want["main-b"], places=2)
+        k = self.get("/api/overview", station_id=st["code"]).json()["kpis"]
+        self.assertAlmostEqual(k["energy_today_kwh"], round(want["main-a"] + want["main-b"], 3 if r["kwh"] < 10 else 1), places=1)
+        self.assertEqual((k["energy_today_source"], k["energy_today_partial"]), ("total_meters", None))
+
+    def test_overview_today_without_total_and_missing_meter(self):
+        st, want = self.today_station([], [("sub-x", 30), ("sub-y", 5)])
+        k = self.get("/api/overview", station_id=st["code"]).json()["kpis"]
+        self.assertEqual(k["energy_today_source"], "all_meters")
+        self.assertAlmostEqual(k["energy_today_kwh"], round(want["sub-x"] + want["sub-y"], 3 if want["sub-x"] < 10 else 1), places=1)
+        st2, want2 = self.today_station([], [("sub-x", 30), ("sub-dead", 5)], dead=("sub-dead",))
+        k = self.get("/api/overview", station_id=st2["code"]).json()["kpis"]
+        self.assertIsNone(k["energy_today_kwh"])                                    # 有表整天没数：不把其余表的和当全站
+        self.assertEqual((k["energy_today_partial"]["covered"], k["energy_today_partial"]["of"]), (1, 2))
+        self.assertAlmostEqual(k["energy_today_partial"]["subtotal"], round(want2["sub-x"], 2), places=1)
 
 
 if __name__ == "__main__":

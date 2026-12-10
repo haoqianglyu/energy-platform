@@ -315,14 +315,15 @@ class EnergyDbTest(unittest.TestCase):
         self.assertEqual(api._realtime(st)["process"]["total_kw"], 30.0)
         used = []
 
-        def fake_energy(conn, meters, start, end):
-            used.append(meters)
-            return {"kwh": 12.3, "first_t": None, "missing": []}
+        def fake_compute(conn, meters, t0, t1, now):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表
+            if not used:
+                used.append(sorted(m.code for m in meters))
+            return {m.id: energy.Calc(kwh={t0: 12.3}, present={t0}, expected={t0}) for m in meters}
         scene = {"refs": {"p1": "zz-c:p_total"}, "derived": {}, "_compiled": {}, "_order": []}
-        with mock.patch.object(api, "_scene", return_value=scene), mock.patch.object(api, "_energy", side_effect=fake_energy):
+        with mock.patch.object(api, "_scene", return_value=scene), mock.patch.object(energy, "compute", side_effect=fake_compute):
             self.fresh()
             self.assertEqual(api._scene_env(st)["env"]["energy_today"], 12.3)
-            self.assertEqual(used, [[(eb, 600.0)]])
+            self.assertEqual(used, [["zz-b"]])
         d = {"kind": "meter", "id": a, "code": "zz-a", "station_id": st["id"]}
         with self.pool.connection() as conn:
             devcfg._meter_conflict(conn, d, None, False)                 # A 不是总表：不查总表冲突
@@ -336,12 +337,13 @@ class EnergyDbTest(unittest.TestCase):
             self.assertTrue(api._main_meter_removed(conn, st["id"]))
         proc = api._realtime(st)["process"]
         self.assertEqual((proc["total_kw"], proc["total_note"]), (110.0, api.MAIN_REMOVED_NOTE))
-        with mock.patch.object(api, "_scene", return_value=scene), mock.patch.object(api, "_energy", side_effect=fake_energy):
+        # P1-15：没有在用的总表 → 今日电量 = 全部在用分表之和（A + C，各 12.3）；A 的 rated.role 不让它变成总表
+        with mock.patch.object(api, "_scene", return_value=scene), mock.patch.object(energy, "compute", side_effect=fake_compute):
             self.fresh()
             used.clear()
-            self.assertIsNone(api._scene_env(st)["env"]["energy_today"])
-            self.assertEqual(used, [])
-        self.assertNotIn(ea, [m[0] for x in used for m in x])
+            self.assertAlmostEqual(api._scene_env(st)["env"]["energy_today"], 24.6)
+            self.assertEqual(used, [["zz-a", "zz-c"]])
+        self.assertTrue(ea and eb)
 
     def test_rated_role_alone_is_not_total(self):
         """只有 rated.role = main、整站没有 is_total 行：没有总表，总功率 = 各电表之和，不带「总表已移出」说明。"""

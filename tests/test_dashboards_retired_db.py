@@ -425,38 +425,34 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         self.retire(M1, M2)
         self.assertEqual(counts(), ([0], [0]))
 
-    def test_scene_energy_today_uses_main_meter_in_use_only(self):
-        """钉 _scene_env 取总进线表那句 SQL 的 IN_USE 和 ORDER BY d.id：冷站「今日电量」只读在用的总表；
-        总表被移出后取不到表，energy_today 为 None（页面显示为空），不会一直读已移出那块表。"""
-        def energy_point(code):
-            pid = self.c.execute("INSERT INTO point (tenant_id, device_id, key, status, expected_interval_s) "
-                                 "VALUES (%s, %s, 'energy_imp_kwh', 'active', 60) RETURNING id", (self.tenant, self.dev[code])).fetchone()[0]
-            self.addCleanup(self.c.execute, "DELETE FROM point WHERE id = %s", (pid,))
-            return pid
-        e_main = energy_point(MAIN)
+    def test_scene_energy_today_uses_total_meters_in_use(self):
+        """冷站「今日电量」（P1-15 口径）：只读在用的总表，多块在用的总表相加；总表被移出后没有在用的总表，
+        改为全部在用分表之和（不会一直读已移出那块表）。"""
+        from newco import energy
         scene = {"refs": {"p1": f"{M1}:p_total"}, "derived": {}, "_compiled": {}, "_order": []}   # 最小的场景配置：一个引用、没有派生量
         used = []
 
-        def fake_energy(c, meters, start, end):   # 不真的算电量（要 1 分钟连续聚合），只记下用了哪块表
-            used.append(meters)
-            return {"kwh": 12.3, "first_t": None, "missing": []}
+        def fake_compute(c, meters, t0, t1, now):   # 不真的算电量（要小时聚合），只记下今天那段用了哪些表，每块给 12.3
+            if not used:
+                used.append(sorted(m.code for m in meters))
+            return {m.id: energy.Calc(kwh={t0: 12.3}, present={t0}, expected={t0}) for m in meters}
 
         def today():
             self.fresh()
             used.clear()
-            return self.api._scene_env(self.st)["env"]["energy_today"], list(used)
-        with mock.patch.object(self.api, "_scene", return_value=scene), mock.patch.object(self.api, "_energy", side_effect=fake_energy):
-            self.assertEqual(today(), (12.3, [[(e_main, 600.0)]]))
+            v = self.api._scene_env(self.st)["env"]["energy_today"]
+            return (None if v is None else round(v, 3)), list(used)
+        others = sorted(c for c, kind, _ in DEVICES if kind == "meter" and c != MAIN)
+        with mock.patch.object(self.api, "_scene", return_value=scene), mock.patch.object(energy, "compute", side_effect=fake_compute):
+            self.assertEqual(today(), (12.3, [[MAIN]]))
             self.retire(MAIN)
-            self.assertEqual(today(), (None, []))                    # 总表移出：没有表可读，今日电量为空
+            self.assertEqual(today(), (round(12.3 * len(others), 3), [others]))   # 总表移出：在用分表之和
             self.restore()
-            # 两块在用的总表（配置上不该有，万一有）：固定取设备 id 最小的那块，不看库里行的物理顺序
-            e_m1 = energy_point(M1)
-            set_total(self.c, self.dev[M1], True)
+            set_total(self.c, self.dev[M1], True)                                 # 两块在用的总表：相加
             self.addCleanup(set_total, self.c, self.dev[M1], False)
-            self.assertEqual(today(), (12.3, [[(e_m1, 600.0)]]))
+            self.assertEqual(today(), (24.6, [sorted([MAIN, M1])]))
             self.retire(M1)
-            self.assertEqual(today(), (12.3, [[(e_main, 600.0)]]))   # 小 id 的那块移出：换成在用的那块
+            self.assertEqual(today(), (12.3, [[MAIN]]))
         self.fresh()
 
 

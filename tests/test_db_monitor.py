@@ -76,26 +76,29 @@ class DbMonitorTest(unittest.TestCase):
         self.assertAlmostEqual(a.good_s, 1800 + 10, delta=1)     # 最后一条最多算 cap = max(15, 3×5) 秒
         self.assertAlmostEqual(a.unload_s, a.good_s, delta=0.1)   # 30 kW < 60% × 75 → 卸载
 
-    def test_e13_energy_large_increment_and_missing_meter(self):
-        from newco.api import _energy
+    def test_e13_energy_hourly_and_missing_meter(self):
+        """电量（P1-15 口径，newco/energy.py）：小时聚合末值相邻相减。75 kW 机 60 s 一读、每次 1.25 kWh，每小时 75 kWh；
+        第 2 小时中间回退（换表 / 清零）→ 这一小时不计、算一次分段；物理上不可能的跳变（1 h 多出 500 kWh）也不计；
+        另一块表整段没数 → 一个小时都没有，调用方不得当成全站。"""
+        from newco import energy as E
         t = T0 + timedelta(hours=4)
-        # 75 kW 机，60 s 读一次：每次增量 1.25 kWh（以前 < 1 kWh 才累加 → 0）；中间一次回退（换表 / 清零）不计
         vals, e = [], 1000.0
-        for k in range(61):
+        for k in range(4 * 60):
             vals.append((t + timedelta(seconds=60 * k), e))
-            e += 1.25 if k != 30 else -900
+            e += 1.25
+            if k == 90:
+                e -= 900          # 第 2 小时（k 60–119）里回退
+            if k == 170:
+                e += 500          # 第 3 小时里跳变
         self.put(self.pid[(1, "energy_imp_kwh")], vals)
-        r = _energy(self.c, [(self.pid[(1, "energy_imp_kwh")], 75)], t, t + timedelta(hours=1))
-        self.assertAlmostEqual(r["kwh"], 1.25 * 59, delta=0.01)
-        self.assertEqual(r["missing"], [])
-        r2 = _energy(self.c, [(self.pid[(1, "energy_imp_kwh")], 75), (self.pid[(2, "energy_imp_kwh")], 75)],
-                     t, t + timedelta(hours=1))
-        self.assertEqual(r2["missing"], [self.pid[(2, "energy_imp_kwh")]])   # 调用方不得当成全站
-        # 物理上不可能的跳变（1 min 增加 50 kWh）不计
-        t2 = t + timedelta(hours=2)
-        self.put(self.pid[(2, "energy_imp_kwh")], [(t2, 10.0), (t2 + timedelta(seconds=60), 60.0), (t2 + timedelta(seconds=120), 61.25)])
-        r3 = _energy(self.c, [(self.pid[(2, "energy_imp_kwh")], 75)], t2, t2 + timedelta(minutes=5))
-        self.assertAlmostEqual(r3["kwh"], 1.25, delta=0.01)
+        self.c.execute("CALL refresh_continuous_aggregate('telemetry_1h', %s, %s)", (t - timedelta(hours=2), t + timedelta(hours=6)))
+        m1 = E.Meter(id=1, code="tst-m1", name="tst-m1", cap_kw=75, e_pid=self.pid[(1, "energy_imp_kwh")])
+        m2 = E.Meter(id=2, code="tst-m2", name="tst-m2", cap_kw=75, e_pid=self.pid[(2, "energy_imp_kwh")])
+        r = E.compute(self.c, [m1, m2], t + timedelta(hours=1), t + timedelta(hours=4), t + timedelta(days=1))
+        self.assertEqual(r[1].jumps, 2)
+        self.assertAlmostEqual(sum(r[1].kwh.values()), 75.0, delta=0.01)    # 只有第 4 小时
+        self.assertEqual(len(r[1].present), 3)
+        self.assertEqual((len(r[2].present), len(r[2].expected)), (0, 3))
 
     def test_e14_virtual_total_missing_meter(self):
         from newco.api import _series_rows
