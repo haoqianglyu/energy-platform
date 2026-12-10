@@ -70,6 +70,8 @@ ACTION_LABELS = {
     "energy_meter.update": "修改用电配置", "energy_area.create": "新建区域", "energy_area.update": "修改区域", "energy_area.delete": "删除区域",
     "energy_subitem.create": "新建用电细分", "energy_subitem.update": "修改用电细分", "energy_subitem.delete": "删除用电细分",
     "energy_category.update": "修改用电大类",
+    "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
+    "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",
