@@ -528,7 +528,7 @@ export function mockAdmin(method, path, body, me) {
     const defaultAgent = () => mStations.filter((st) => mine.includes(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code))
       .sort((a, b) => a.id - b.id)[0]?.agent ?? (mine.length ? Math.min(...mine) : null)
     const r = brandApi(method, p, q, body, me, { agents: adminDb.agents, stationAgent: (sid) => projDb.stations.find((s) => s.id === sid)?.agent_id, defaultAgent, support: platformSupport,
-      sees: (sid) => { const st = mStations.find((x) => x.id === sid); return !!st && (mine.includes(st.agent) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) } }); if (r) return r }   // 贴牌（P1-18）
+      sees: (sid) => { const st = projDb.stations.find((x) => x.id === sid); return !!st && (mine.includes(st.agent_id) || ss.some((s) => (s.kind === 'tenant' && s.tenant_id === st.tenant) || s.station === st.code)) } }); if (r) return r }   // 贴牌（P1-18）
   if (/^\/api\/(stations$|admin\/(users|grants))/.test(new URL(path, 'http://x').pathname.replace(/^(?!\/api)/, '/api'))) { const r = usersApi(method, new URL(path, 'http://x').pathname.replace(/^\/api/, ''), body, me); if (r) return r }
   const cap = me?.caps?.agents, platform = cap?.scope === 'platform'
   const mine = new Set((me?.scopes || []).map((s) => s.agent?.id).filter(Boolean))

@@ -236,6 +236,10 @@ describe('mock 接口口径（同 newco/api_brand.py）', () => {
     const deny = [mockAdmin('GET', '/brand?station_id=11', undefined, ag), mockAdmin('GET', '/brand?station_id=99999', undefined, ag)]
     expect(deny.map((r) => [r.status, r.json.code, r.json.detail])).toEqual([[403, 'out_of_scope', 'station_id 不在你的可见范围'], [403, 'out_of_scope', 'station_id 不在你的可见范围']])
     expect(mockAdmin('GET', '/brand?station_id=21', undefined, ag).json.name).toBe('锡能云')
+    // 可见项目不在固定种子表里（项目列表的数据源）也要能取（Codex 第 2 轮建议）
+    const extra = mockAdmin('GET', '/admin/projects?page_size=200', undefined, ag).json.items.map((p) => p.id).filter((id) => ![11, 12, 21, 22, 31].includes(id))
+    for (const id of extra) expect(mockAdmin('GET', `/brand?station_id=${id}`, undefined, ag).status).toBe(200)
+    expect(extra.length).toBeGreaterThan(0)
   })
   test('mock：代理商停用 → 其客户看到缺省；重新启用原样恢复', () => {
     const ag = fixtureMe('agent_admin'), plat = { ...fixtureMe('platform_admin'), username: 'admin' }
