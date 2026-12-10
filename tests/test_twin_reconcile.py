@@ -69,8 +69,9 @@ class ReconcileTest(unittest.TestCase):
             raw = copy.deepcopy(raw)
             if "links" in raw:
                 raw["links"] = raw["links"][:3]
-            else:
+            else:   # 删了第 3 根，原来的 p4 成了 p3（走线跟着改，不然是悬空引用）
                 del raw["topology"]["pipes"][2]
+                raw["views"]["2d"]["pipes"] = {"p3": raw["views"]["2d"]["pipes"]["p4"]}
             doc, issues = twin.reconcile(raw, OWN, PST)
             self.assertEqual((doc, issues), (raw, []))
 
@@ -167,6 +168,43 @@ class ReconcileTest(unittest.TestCase):
                 rest = i["msg"][len(i["path"]):]
                 for w in filter(None, words):
                     self.assertNotIn(w, rest, i)
+
+    def test_dangling_refs_removed_item_by_item(self):
+        """PR-9a（#132 Opus 老问题 1）：文件本身指向图上没有的 id（不是别站设备，摘别站节点管不到）——part_of / select / status_of、
+        2D 坐标 / 标签 / 液位条 / 走线、3D 走线 / 线缆 / 分镜——逐项去掉，记 ref_dangling（只写位置和条数）；编译不再有 unknown_ref。"""
+        raw = copy.deepcopy(V2)
+        raw["assets"][2].update(part_of="zz-foreign-b9", select="zz-foreign-b8")
+        raw["assets"][3]["status_of"] = "zz-foreign-b6"
+        raw["views"] = {"2d": {"nodes": {"c1": [1, 1], "zz-foreign-b7": [2, 2]}, "labels": {"zz-foreign-b5": {}}, "bars": {"zz-foreign-b4": {}},
+                               "pipes": {"p1": [[0, 0], [1, 1]], "zz-pipe-b3": [[0, 0], [1, 1]]}},
+                        "3d": {"pipes": {"zz-pipe-b2": {}}, "cables": [{"id": "k1", "from": "c1", "to": "zz-foreign-b1"}, {"id": "k2", "from": "c1", "to": "v1"}],
+                               "shots": [{"id": "s", "targets": ["c1", "zz-foreign-b0"], "show": ["zz-foreign-b0"]}]}}
+        doc, issues = twin.reconcile(raw, OWN, PST)
+        out = twin_site.compile_site(doc)
+        self.assertEqual([i for i in out["issues"] if i["code"] == "unknown_ref"], [])
+        for blob in (json.dumps(out, ensure_ascii=False), json.dumps(issues, ensure_ascii=False)):
+            self.assertNotIn("zz-foreign", blob)
+            self.assertNotIn("zz-pipe", blob)
+        self.assertEqual(self.codes(i for i in issues if i["code"] == "ref_dangling"), sorted(("ref_dangling", p) for p in (
+            "assets[2].part_of", "assets[2].select", "assets[3].status_of", "views.2d.nodes", "views.2d.labels", "views.2d.bars",
+            "views.2d.pipes", "views.3d.pipes", "views.3d.cables[0]", "views.3d.shots[0].targets", "views.3d.shots[0].show")))
+        self.assertEqual(out["view2d"]["nodes"], {"c1": [1, 1]})
+        self.assertEqual([c["id"] for c in out["scene"]["cables"]], ["k2"])
+        self.assertEqual(out["scene"]["shots"][0]["targets"], ["c1"])
+        for i in issues:   # 位置里不带 id（字典的键就是 id，只写到容器为止）
+            self.assertTrue(i["msg"].startswith(i["path"] + "："))
+        # 2D 坐标全是悬空的：去掉空的 nodes，回到自动排布（同摘别站节点）
+        raw["views"]["2d"]["nodes"] = {"zz-foreign-b7": [2, 2]}
+        self.assertNotIn("nodes", twin.reconcile(raw, OWN, PST)[0]["views"]["2d"])
+
+    def test_v1_dangling_signals_removed(self):
+        raw = copy.deepcopy(V1)
+        raw["links"] = raw["links"][:3]
+        raw["signals"] = [["c1", "v1"], ["zz-foreign-b9", "c1"]]
+        doc, issues = twin.reconcile(raw, OWN, PST)
+        self.assertEqual(doc["signals"], [["c1", "v1"]])
+        self.assertEqual(self.codes(issues), [("ref_dangling", "signals[1]")])
+        self.assertNotIn("zz-foreign", json.dumps(twin.resolve_layout(doc, OWN, PST)))
 
     def test_structure_errors_left_to_compile(self):
         # 文档结构坏 / 模板没了 / 一端没写接口的悬空管道：reconcile 不修，compile_site 报 error，api 仍退回自动图
@@ -350,7 +388,7 @@ class ApiLayoutTest(unittest.TestCase):
         with self.assertLogs("twin", "WARNING") as logs:
             lay = self.layout("1", raw)
         self.assertNotIn("generated", lay)
-        self.assertEqual(lay["layout_warning"], "手写布局有 3 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示")
+        self.assertEqual(lay["layout_warning"], "手写布局有 3 项与本站对不上（设备 / 测点不在本站、管道缺一端或引用了图上没有的设备），已逐项摘除，其余照常显示")
         self.assertEqual([(d["id"], d.get("device"), list(d["points"])) for d in lay["devices"]], [("a", "c1", ["p_kw"]), ("v1", None, [])])
         live = twin.build_live(lay, {"m1:p_total": (5.0, "GOOD", 1.0, "active"), "other-m9:p_total": (987.6, "GOOD", 1.0, "active")},
                                gateway_online=True, gateway_age_s=1.0, diag_1h=None, alarms=[])
@@ -400,6 +438,21 @@ class ApiLayoutTest(unittest.TestCase):
         self.assertEqual((lay["version"], lay["generated"]), (1, True))
         self.assertIn("已改用自动布局", lay["layout_warning"])
         self.assertEqual(self.layout("1", raw)["schema"], twin_site.SCHEMA_V2)   # 开关开：退回的是通用自动底图
+
+    def test_dangling_refs_never_reach_board(self):
+        """#132 Opus 老问题 1 原样复现：config-local 手写文件一个节点 part_of = zz-foreign-b9、views.2d.nodes 多一个 zz-foreign-b7。
+        以前看板布局的 devices[].part_of、view2d.nodes、issues[].msg 里都有这两个串；现在整份布局都没有，提示只给条数。"""
+        raw = {"schema": twin_site.SCHEMA_V2, "assets": [{"id": "c1", "template": "compressor.screw", "device": "c1", "part_of": "zz-foreign-b9"},
+                                                         {"id": "ws", "template": "zone.workshop", "name": "车间"}],
+               "views": {"2d": {"nodes": {"c1": [100, 100], "ws": [300, 100], "zz-foreign-b7": [500, 100]}}}}
+        for auto in (None, "1"):
+            with self.assertLogs("twin", "WARNING"):
+                lay = self.layout(auto, raw)
+            body = json.dumps(lay, ensure_ascii=False)
+            self.assertNotIn("zz-foreign-b9", body)
+            self.assertNotIn("zz-foreign-b7", body)
+            self.assertEqual(set(lay["view2d"]["nodes"]), {"c1", "ws"})
+            self.assertEqual(lay["layout_warning"], "手写布局有 2 项与本站对不上（设备 / 测点不在本站、管道缺一端或引用了图上没有的设备），已逐项摘除，其余照常显示")
 
     def test_structure_error_warning_is_generic(self):
         """看板对所有能看站的人：编译错误只给通用说明，不带出错节点 id / 模板名（整份拷错时节点 id 可能是别站设备编码）；

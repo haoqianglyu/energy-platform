@@ -318,7 +318,7 @@ function mockTwinLayoutBase() {
     pos: [0, z], size: [1.5, 1, 1.5], meter_tag: `EM-0${i}`, has_points: true, points: { p_kw: { point: `meter-c${i}:p_total`, status: 'active' } } })
   const band = { low_mpa: 0.52, high_mpa: 0.78, load_mpa: 0.57, unload_mpa: 0.75, scale: [0.45, 0.85], low_note: '下限（假定）' }
   return {
-    version: 1, station_id: 1, station_code: 'st-demo-01', station_name: '1 号空压站（模拟）', title: '模拟数据',
+    version: 1, station_id: 1, station_code: 'st-demo-01', station_name: '1 号空压站（模拟）', title: '模拟数据', can_edit: true,   // 模拟账号是平台管理员
     devices: [c(1, -3), c(2, 0), c(3, 3),
       { id: 'v1', type: 'tank', name: '湿罐', tag: 'V-01', pos: [3.6, 0], size: [1.1, 1.1, 2.5], band, has_points: true, points: { p: { point: 'ai8-01:p_tank', status: 'active' } } },
       { id: 'f1', type: 'filter', name: '前置过滤器', tag: 'F-01', pos: [5.6, 0], points: {} },

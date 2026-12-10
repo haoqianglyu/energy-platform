@@ -21,6 +21,7 @@ import TwinSidebar from '../components/twin/TwinSidebar.vue'
 import TwinLegend from '../components/twin/TwinLegend.vue'
 import KindBadge from '../components/twin/KindBadge.vue'
 import SiteSelector from '../components/SiteSelector.vue'
+import { adminUrl } from '../admin/links.js'
 
 const Twin3D = defineAsyncComponent(() => import('../components/twin/Twin3D.vue')) // three.js 单独分包，只在 3D 时加载
 const route = useRoute()
@@ -40,6 +41,7 @@ const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.val
 const station = computed(() => (stations.value?.stations || []).find((s) => s.id === stationId.value))
 const caption = ref('')
 const menuOpen = ref(false)
+const editUrl = computed(() => (layout.value?.can_edit ? adminUrl(`/projects/${layout.value.station_id}?tab=twin`) : null))   // 同总览卡片
 
 watch([stations, () => route.query.station], ([list, q]) => {
   const id = Number(q)
@@ -155,6 +157,7 @@ onBeforeUnmount(() => {
         <div class="dsp-alarms">{{ alarmText }}</div>
         <SiteSelector class="dsp-site" />
         <button v-if="gl && !narrow" type="button" class="dsp-mbtn" @click="switchView">{{ use3D ? '切换到 2D 工艺图' : '切换到 3D' }}</button>
+        <a v-if="editUrl" :href="editUrl" target="_blank" rel="noopener" class="dsp-mbtn dsp-edit" data-testid="twin-edit-link">编辑孪生图 ↗</a>
         <button type="button" class="dsp-mbtn dsp-exit" @click="exit">退出展示模式（Esc）</button>
       </div>
     </nav>
@@ -204,6 +207,7 @@ onBeforeUnmount(() => {
 .dsp-menu .site{padding-left:0;border-left:0}
 .dsp-menu .site-btn{min-height:40px;padding:0 10px;border:1px solid var(--ui-border);border-radius:6px;width:100%}
 .dsp-mbtn{min-height:40px;padding:0 12px;border:1px solid var(--ui-border);border-radius:6px;text-align:left}
+.dsp-edit{display:flex;align-items:center;color:inherit;text-decoration:none}
 .dsp-mbtn:hover{border-color:var(--ui-muted-foreground)}
 .dsp-caption{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:min(1100px,calc(100% - 48px));padding:10px 20px;font-size:18px;line-height:1.4;color:var(--ui-foreground);background:color-mix(in srgb,var(--ui-card) 86%,transparent);border:1px solid var(--ui-border);border-radius:6px;backdrop-filter:blur(6px);text-align:center;z-index:6}
 .dsp-legend{position:absolute;left:24px;bottom:18px;background:color-mix(in srgb,var(--ui-card) 86%,transparent);border:1px solid var(--ui-border);padding:8px 12px;border-radius:4px;backdrop-filter:blur(6px);max-width:calc(100% - 48px);z-index:6}

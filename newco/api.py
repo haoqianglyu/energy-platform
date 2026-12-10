@@ -1004,7 +1004,7 @@ def _twin_compose(st: dict, pick=None, conn=None) -> tuple[dict, dict]:
     if lay is not None and found:
         # 问题清单只记日志；看板对所有人只给一句提示（详细清单等管理平台接口按编辑权限下发，计划 §3.2 / PR-4）
         log.warning("twin layout %s/%s: %s", st["tenant_id"], st["code"], [i["msg"] for i in found[:5]])
-        warning = f"{who}有 {len(found)} 项与本站对不上（设备 / 测点不在本站或管道缺一端），已逐项摘除，其余照常显示"
+        warning = f"{who}有 {len(found)} 项与本站对不上（设备 / 测点不在本站、管道缺一端或引用了图上没有的设备），已逐项摘除，其余照常显示"
         mine = {d["code"] for d in every}
         # 摘完后没有任何节点还关联本站设备（设备是本站的、或还绑着本站测点；整份拷错了文件）：只剩空骨架不如自动图
         # （PR-2 Opus 第 2 轮建议 1）。留下的绑定都是本站测点（别站的已被 reconcile 摘掉）
@@ -1042,9 +1042,17 @@ def model_library(request: Request):
 
 @app.get("/api/stations/{station}/twin/layout", tags=[T.TWIN])
 def twin_layout(station: str, request: Request):
+    """看板布局（静态）。can_edit：能在管理平台编辑这个站的孪生图（twin_layout 写权限且看得见该站；演示账号为 false），
+    看板据此显示「编辑孪生图 ↗」。layout_warning 只给 can_edit 的人（计划 §3.2：客户看了也处理不了），其他人为 null；
+    编译提醒清单 issues 不下发（逐项清单只在管理平台接口按编辑权限给，PR-9a）。"""
     st = _twin_station(request, station)
     require_product(st, "realtime")   # 2D / 3D 孪生属于实时监控（设备运维）
-    return _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    lay = _cached(f"twin-layout:{st['id']}", 30, lambda: _twin_layout(st))
+    with pool.connection() as c:   # 缓存的布局按站共用；编辑权限按人，每次现算（Principal 在本请求里已查过，这里不再查库）
+        sc = authz.principal(c, request).admin_scope("twin_layout", True)
+    can_edit = bool(sc and sc.sees_station(st["id"]))
+    return {**{k: v for k, v in lay.items() if k != "issues"}, "can_edit": can_edit,
+            "layout_warning": lay.get("layout_warning") if can_edit else None}
 
 
 # 模拟站（config/stations.yaml + 站点配置 data_source）：前端加常驻「模拟数据」水印，徽标写「模拟·实测通道」

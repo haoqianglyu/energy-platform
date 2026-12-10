@@ -3,6 +3,7 @@
 
 只补不盖（仓库 config/ 里有的永远以仓库为准，主机上一份旧文件盖不掉仓库后来的改动）：
 - twin/<租户>/<站码>.json：仓库 config/twin 里没有这个站的布局时才用（newco/twin.py load_layout），校验同仓库文件。
+  过渡手段（组态孪生图计划 §7）：新站请在管理平台发布，已有的文件用 python -m newco.twin_import 导入数据库（数据库版本优先）。
 - ai-sites.yaml：在 config/agent.yaml insight.sites 之外「额外开启」AI 巡检 / 日报的站。api 的界面开关
   （newco/api_ai.py）和 agent 的巡检选站（newco/agent/config.py）读的是同一份，界面开 = 巡检实际跑。
   缺省条目会排定时巡检：agent 用平台只读账号 ai-agent 读数据，要先给 ai-agent 授权该站，否则每小时会记一条

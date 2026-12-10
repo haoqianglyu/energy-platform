@@ -43,7 +43,7 @@ MAX_BYTES = 512 * 1024
 router = APIRouter()
 RATE = "无单独限流（走全局会话鉴权）。"
 FOREIGN = ("device_gone", "point_gone")                                  # 引用了不在本站的设备 / 测点：发布时是 error
-INFO = ("device_gone", "point_gone", "pipe_dropped", "overlay_orphan")   # 已自动处理、告诉一声（界面设计 1.4「提示」）
+INFO = ("device_gone", "point_gone", "pipe_dropped", "ref_dangling", "overlay_orphan")   # 已自动处理、告诉一声（界面设计 1.4「提示」）
 Sid = Annotated[int, Path(description="项目（站）id")]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
@@ -305,7 +305,7 @@ def _shape(content: dict, mode: str | None, st: dict) -> str:
 
 # 只读角色（客户侧、演示账号）看问题清单（界面设计 1.8）：只留不含外部信息的项。逐项核对 / 改动层合并 / new_device 的说明只写位置和
 # 本站设备；compile_site 的问题、画不出来的原因可能带节点 id、引用、原文片段（PR-4 Codex 第 1 轮必须修 1）→ 只给级别、问题码和一句通用说明
-SAFE_CODES = ("device_gone", "point_gone", "pipe_dropped", "overlay_orphan", "overlay_bad", "new_device")
+SAFE_CODES = ("device_gone", "point_gone", "pipe_dropped", "ref_dangling", "overlay_orphan", "overlay_bad", "new_device")
 READER_MSG = {"error": "这一份有错误，画不出来或不能发布（详情只给能编辑的人看）", "warn": "有一处不完整（详情只给能编辑的人看）",
               "info": "系统已自动处理一处（详情只给能编辑的人看）"}
 READER_FALLBACK = "这一份画不出来，已改用自动图"

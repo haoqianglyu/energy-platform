@@ -9,6 +9,7 @@ import { theme } from '../../theme.js'
 import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
+import { adminUrl } from '../../admin/links.js'
 
 const Twin3D = defineAsyncComponent(() => import('./Twin3D.vue'))
 const { layout, live, error, stale, retry } = useTwin()
@@ -16,6 +17,8 @@ const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
+// 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）
+const editUrl = computed(() => (layout.value?.can_edit ? adminUrl(`/projects/${layout.value.station_id}?tab=twin`) : null))
 // 侧栏是视口内 fixed 的右侧抽屉（手机 ≤600 是底部 Sheet，见 TwinSidebar 样式）：页面滚到哪都完整可见；
 // 滚动时跟随视口不关闭（边看曲线边对照工艺图是常见操作），换设备只换内容不跳位。
 // 非模态：不锁滚动；Esc / 点卡片外关闭（点工艺图里的其他设备 = 切换，不算外部）。
@@ -58,6 +61,8 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
           <button type="button" :class="seg(view === '2d')" :aria-pressed="view === '2d'" @click="view = '2d'"><Layers />流程图</button>
           <button type="button" :class="seg(view === '3d')" :aria-pressed="view === '3d'" @click="view = '3d'"><Box />3D 孪生</button>
         </div>
+        <a v-if="editUrl" :href="editUrl" target="_blank" rel="noopener" title="在管理平台编辑本站孪生图" data-testid="twin-edit-link"
+           class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">编辑孪生图<ArrowUpRight /></a>
         <router-link :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"
                      class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">展示模式<ArrowUpRight /></router-link>
       </div>

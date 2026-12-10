@@ -26632,6 +26632,7 @@
     },
     "/api/stations/{station}/twin/layout": {
       "get": {
+        "description": "看板布局（静态）。can_edit：能在管理平台编辑这个站的孪生图（twin_layout 写权限且看得见该站；演示账号为 false），\n看板据此显示「编辑孪生图 ↗」。layout_warning 只给 can_edit 的人（计划 §3.2：客户看了也处理不了），其他人为 null；\n编译提醒清单 issues 不下发（逐项清单只在管理平台接口按编辑权限给，PR-9a）。",
         "operationId": "twin_layout",
         "parameters": [
           {
