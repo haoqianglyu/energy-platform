@@ -580,7 +580,7 @@ const DUP_HIDDEN = '与已有项目疑似重复'
 const TEN = { lab: ['刻度云实验室', null, '江苏省无锡市新吴区菱湖大道 200 号'], wx: ['无锡惠山精密机械有限公司', '91320206MA1W8K3P2Q', '江苏省无锡市惠山区堰新路 311 号'],
   demo: ['刻度云演示', null, '江苏省无锡市滨湖区太湖新城'], sz: ['苏州吴中纺织集团', '91320506MA1Q7HT21C', '江苏省苏州市吴中区木渎镇金枫南路 88 号'],
   nb: ['宁波北仑港机械', '91330206MA2CL4N70E', '浙江省宁波市北仑区新碶街道明州路 501 号'] }
-const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], ...extra })
+const PS = (id, code, name, tenant, type, city, agent, created, status, extra = {}) => ({ id, code, name, tenant, station_type: type, city_code: city, agent_id: agent, created_at: created, status, address: TEN[tenant][2], stage: 'delivered', ...extra })
 const projDb = { next: 200, snext: 60, stations: [
   PS(11, 'lab-air', '实验台空压站', 'lab', 'air_compressor', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
   PS(12, 'lab-chiller', '实验台冷站', 'lab', 'chiller', '320200', 1, '2026-06-01T08:00:00+08:00', 'online'),
@@ -595,8 +595,8 @@ const APP = (id, agent, customer, credit, address, city, project, type, contact,
   station_type: type, contact_name: contact, contact_phone: phone, note: null, status, flags, reviewed_by: null, reviewed_at: null, review_comment: null,
   tenant_id: null, station_id: null, created_at: created, updated_at: created, submitted_by_login: agent === 2 ? 'agent_demo' : `agt${agent}-admin`, reviewed_by_login: null, ...extra })
 projDb.apps.push(
-  APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320400', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
-    { cross_region: true, city_source: 'address', dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
+  APP(101, 2, '常州武进精工科技有限公司', '91320412MA1T3R8F5K', '江苏省常州市武进区湖塘镇长虹西路 18 号', '320200', '武进一期空压站', 'air_compressor', '孙立', '13861200418', 'pending',
+    { cross_region: true, city_source: 'manual', address_city: '320400', city_mismatch: true, dup_level: null, duplicates: [] }, '2026-11-15T09:20:00+08:00'),
   APP(102, 6, '苏州吴中纺织集团', null, '江苏省苏州市吴中区木渎镇金枫南路 88 号', '320500', '木渎新厂空压站', 'air_compressor', '沈建国', '13900005512', 'pending',
     { cross_region: false, city_source: 'address', dup_level: 'weak', duplicates: [{ kind: 'station', id: 41, name: '苏州吴中纺织集团 / 木渎老厂区空压站', agent_id: 6, level: 'weak' }] }, '2026-11-14T16:05:00+08:00'),
   APP(103, 7, '宁波镇海石化配套', '91330211MA2GK06Q1R', '浙江省宁波市镇海区蛟川街道 66 号', '330200', '镇海冷站', 'chiller', '陈思远', '18600007730', 'pending',
@@ -609,7 +609,30 @@ projDb.apps.push(
     { reviewed_by: 1, reviewed_by_login: 'admin', reviewed_at: '2026-10-08T14:20:00+08:00', tenant_id: 'wx', station_id: 22, station_code: 'wx-hs-02' }),
 )
 const CITIES = PROVINCES.flatMap((p) => (p.cities || p.children || []).map((c) => ({ ...c, prov: p.name })))
-const resolveCity = (addr) => { const a = addr || ''; return CITIES.find((c) => { const n = c.name.replace(/市$/, ''); return n.length >= 2 && a.includes(n) && !a.includes(n + '区') })?.code || null }
+// 地址 → 市码：与后端 newco/dedup.resolve_city 同一套规则（只在假数据里照抄，生产前端不解析，走 resolve-city 接口）；
+// web/tests/p1-04-lead-city.vitest.js 用 tests/test_dedup.py 的同一组样例地址核对两边一致
+const MUNI_P = new Set(['11', '12', '31', '50']), PROV_SUF = /^(省|市|壮族自治区|回族自治区|维吾尔自治区|自治区|特别行政区)/, CITY_SUF = ['市', '州', '地区', '盟']
+const normCity = (c) => (c.slice(0, 4) === '5002' ? '500100' : c.slice(2, 4) === '90' ? c : c.slice(0, 4) + '00')
+const cityName = new Map(CITIES.map((c) => [c.code, c.name]))
+function matchStart(s, cands, needSuffix) {
+  let best = null
+  for (const c of cands) if (s.startsWith(c.name) && (!needSuffix || CITY_SUF.some((x) => s.slice(c.name.length).startsWith(x))) && (!best || c.name.length > cityName.get(best).length)) best = c.code
+  return best
+}
+function resolveCity(addr) {
+  const s = (addr || '').replace(/\s+/g, '')
+  if (!s) return null
+  const hit = matchStart(s, CITIES, true)
+  if (hit) return normCity(hit)
+  const prov = PROVINCES.filter((p) => s.startsWith(p.name)).sort((a, b) => b.name.length - a.name.length)[0]
+  if (prov) {
+    const p2 = prov.code.slice(0, 2)
+    if (MUNI_P.has(p2)) return p2 + '0100'
+    const rest = s.slice(prov.name.length).replace(PROV_SUF, ''), cands = CITIES.filter((c) => c.code.startsWith(p2))
+    return matchStart(rest, cands, false) || [...cands].sort((a, b) => b.name.length - a.name.length).find((c) => CITY_SUF.some((x) => rest.includes(c.name + x)))?.code || null
+  }
+  return matchStart(s, CITIES, false)
+}
 const normAddr = (s) => (s || '').replace(/[\s,，。.、（）()#-]/g, '').replace(/省|市|区|县/g, '')
 function findDups(credit, address, exclude) {
   const cands = projDb.stations.map((s) => ({ kind: 'station', id: s.id, name: `${TEN[s.tenant][0]} / ${s.name}`, credit: TEN[s.tenant][1], address: s.address, agent_id: s.agent_id }))
@@ -650,9 +673,10 @@ const licDb = { next: 20, rows: [
   LR(7, 41, 'paid', shiftL(-371), shiftL(-6), '客户在走付款流程', '刻度云平台运维'),
   LR(8, 51, 'paid', shiftL(-405), shiftL(-40), null, '刻度云平台运维'),
 ] }
+export const _mockTestDb = { stations: projDb.stations, licenses: licDb.rows }   // 只给测试用（tests/p107-mock-license.vitest.js）：直接放站和许可行
 const curLic = (sid) => licDb.rows.filter((r) => r.station_id === sid).sort((a, b) => b.id - a.id)[0] || null
-function licState(l) {
-  if (!l) return 'suspended'
+function licState(l, stage) {
+  if (!l) return stage === 'lead' ? 'not_activated' : 'suspended'   // 同后端 newco/license.py：只有跟进阶段没许可才是未开通（P1-07），其它没许可按停用
   if (l.kind === 'internal' || !l.ends_on) return 'active'
   const d = daysTo(l.ends_on)
   if (d > 30) return 'active'
@@ -661,7 +685,7 @@ function licState(l) {
   return shiftL(0, l.ends_on) < shiftL(-183) ? 'archive_due' : 'suspended'
 }
 function licInfo(sid, customer) {
-  const l = curLic(sid), st = licState(l), d = l?.ends_on ? daysTo(l.ends_on) : null
+  const l = curLic(sid), st = licState(l, projDb.stations.find((x) => x.id === sid)?.stage), d = l?.ends_on ? daysTo(l.ends_on) : null
   const o = { state: st, starts_on: l?.starts_on || null, ends_on: l?.ends_on || null, days_left: d, reminder: st === 'expiring' ? (d <= 7 ? 'd7' : 'd30') : null, blocked: false }
   if (!customer) Object.assign(o, { kind: l?.kind || null, note: l?.note || null, license_id: l?.id || null })
   return o
@@ -686,13 +710,14 @@ function licensesApi(method, p, body, me, seesSt) {
   if (method === 'GET' && !m[2]) return { status: 200, json: detail() }
   if (method === 'POST' && m[2]) {
     if (cap.access !== 'rw' || cap.scope !== 'platform') return err(403, 'platform admin only')
+    if (s.stage === 'lead') return err(409, '项目还在跟进阶段，请先标记已签合同', 'state_changed')
     if (body?.confirm !== s.code) return err(400, 'confirm: 请求体要带 confirm，值等于站码')
     const cur = curLic(s.id), starts = m[2] === '/renew' ? body.starts_on : cur?.kind === 'paid' ? cur.starts_on : null
     if (!starts) return err(400, '当前没有付费许可，请用续费')
     if (!body.ends_on || body.ends_on < starts) return err(400, 'ends_on: 到期日不能早于起始日')
-    const from = licState(cur)
+    const from = licState(cur, s.stage)
     licDb.rows.push(LR(++licDb.next, s.id, 'paid', starts, body.ends_on, (body.note || '').trim() || null, me.display_name, new Date().toISOString()))
-    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id)) }, me)
+    adminAudit(m[2] === '/renew' ? 'license.renew' : 'license.set_end', 'station', s.id, s.agent_id, { station_code: s.code, starts_on: starts, ends_on: body.ends_on, from_state: from, to_state: licState(curLic(s.id), s.stage) }, me)
     return { status: 200, json: detail() }
   }
   return err(404, 'Not Found')
@@ -743,6 +768,7 @@ function projectsApi(method, p, q, body, me) {
       if (q.get('summary')) out.summary = { pending: pend.length, pending_cross_region: pend.filter((a) => a.flags.cross_region).length, pending_duplicate: pend.filter((a) => a.flags.duplicates?.length).length }
       return { status: 200, json: out }
     }
+    if (p === '/admin/applications/resolve-city' && method === 'GET') return { status: 200, json: { city_code: resolveCity(q.get('address')) } }
     if (p === '/admin/applications' && method === 'POST') {
       if (cap.access !== 'rw') return err(403, 'forbidden')
       const stt = STYPES.find((t) => t.code === body.station_type)
@@ -752,14 +778,16 @@ function projectsApi(method, p, q, body, me) {
       const credit = (body.credit_code || '').trim().toUpperCase() || null
       if (credit && !CREDIT.test(credit)) return err(400, 'credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）')
       if (body.contact_phone && !/^1\d{10}$/.test(body.contact_phone)) return err(400, 'contact_phone: 11 位手机号')
-      const parsed = resolveCity(body.address), city = parsed || (body.city_code && !body.city_code.endsWith('0000') ? body.city_code : null)
-      if (!city) return err(400, 'city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）')
+      // P1-04：市必填（缺失 / null → 422）、在字典里（不在 → 400，超长也是 400），以所选为准；和地址解析不一致记 city_mismatch，跨区两个市都算（同后端 dedup.city_flags）
+      if (body.city_code == null) return { status: 422, json: { detail: [{ loc: ['body', 'city_code'], msg: 'Field required' }], code: 'validation_failed' } }
+      const city = body.city_code, parsed = resolveCity(body.address), mism = !!parsed && parsed !== city
+      if (!CITIES.some((c) => c.code === city)) return err(400, 'city_code: 请选择项目所在市（市级区划码，要在省市字典里）')
       const aid = platform ? body.agent_id : mine.size === 1 ? [...mine][0] : body.agent_id
       if (!platform && !mine.has(aid)) return err(403, '只能以自己的代理商提交')
       const ag = agentOf(aid); if (!ag) return err(400, 'agent_id required'); if (ag.status !== 'active') return err(400, '代理商已停用，不能报备')
-      const dups = findDups(credit, body.address)
+      const dups = findDups(credit, body.address), out = (c) => !ag.is_direct && !ag.region_codes.includes(c)
       const a = APP(++projDb.next, aid, body.customer_name.trim(), credit, body.address.trim(), city, body.project_name.trim(), body.station_type, body.contact_name || null, body.contact_phone || null, 'pending',
-        { cross_region: !ag.is_direct && !ag.region_codes.includes(city), city_source: parsed ? 'address' : 'manual', dup_level: dups[0]?.level || null, duplicates: dups }, now,
+        { cross_region: out(city) || (mism && out(parsed)), city_source: parsed === city ? 'address' : 'manual', address_city: parsed, city_mismatch: mism, dup_level: dups[0]?.level || null, duplicates: dups }, now,
         { note: body.note || null, submitted_by_login: me.username })
       projDb.apps.push(a); adminAudit('project.submit', 'application', a.id, aid, { project_name: a.project_name, customer_name: a.customer_name }, me)
       return { status: 201, json: appJson(a, platform) }
@@ -834,7 +862,7 @@ function projectsApi(method, p, q, body, me) {
     if (q.get('_all')) return { status: 200, json: { items: l.map((s) => projJson(s, kind)) } }   // 运营概览内部用
     if (q.get('agent_id') && (platform || kind === 'agent')) l = l.filter((s) => q.get('agent_id').split(',').includes(String(s.agent_id)))   // 客户侧没有代理商筛选
     l = l.filter((s) => mQ(s.name, s.code, TEN[s.tenant][0], s.address))
-    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id)), station_type: (s) => s.station_type })
+    const { rows, facet } = mFilter(l, q, { status: (s) => s.status, license_state: (s) => licState(curLic(s.id), s.stage), station_type: (s) => s.station_type })
     const sorted = mSort(rows, q, { name: (s) => s.name, created_at: (s) => s.created_at || '', license_end: (s) => curLic(s.id)?.ends_on || '9999' }, 'default')
     if (!sorted) return err(400, 'invalid_sort')
     const items = q.get('view') === 'brief' ? sorted.map((s) => ({ id: s.id, code: s.code, name: s.name, agent_id: s.agent_id })) : sorted.map((s) => projJson(s, kind))
@@ -872,7 +900,7 @@ function ledgerRows() {
     for (let g = 1; g <= n; g++) {
       const id = `gw-${s.code}-${String(g).padStart(2, '0')}`
       const lag = s.status === 'pending' ? null : s.status === 'offline' ? (s.id === 22 ? 3.2 * 3600e3 : 2 * 86400e3 + 5 * 3600e3) : (s.id === 21 && g === 2 ? 47 * 60e3 : 4e3 + (s.id % 7) * 1e3)
-      gws.push({ id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
+      gws.push({ id, display_code: id.startsWith('kd-') ? id.toUpperCase() : id, name: n > 1 ? `${s.name} ${g} 号网关` : `${s.name}网关`, project: { id: s.id, code: s.code, name: s.name }, tenant_name: TEN[s.tenant][0],
         status: s.status === 'pending' ? 'pending' : lag < 15e3 ? 'online' : 'offline', last_seen_at: iso(lag), devices: 0, _lag: lag })
     }
     const list = s.station_type === 'chiller'

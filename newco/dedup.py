@@ -3,6 +3,7 @@
 - resolve_city(地址) → 市级区划码（解析不出 → None，由提交人选市）
 - normalize_city(码)：重庆「县」（5002xx）并入 500100；区县码（xxxx01 等）收到所在市（xxxx00）；省直辖县级（xx90xx）保持
 - cross_region(市码, 代理商 region_codes, 是否直营)：项目所在市不在代理商负责的市里 → True（只提示不拦；直营不判）
+- city_flags(所选市, 地址, ...)：以所选为准，解析出的市不同时记「所选与地址不一致」，跨区两个市都判
 - normalize_address / dup_level / find_duplicates：信用代码相同 → strong；地址归一化后相同或互相包含 → weak；都不中 → None
 """
 from __future__ import annotations
@@ -74,6 +75,17 @@ def cross_region(city_code: str | None, region_codes, is_direct: bool = False) -
         return False
     mine = {normalize_city(c) for c in (region_codes or [])}
     return normalize_city(city_code) not in mine
+
+
+def city_flags(selected: str, address: str | None, region_codes, is_direct: bool = False) -> dict:
+    """报备的市（P1-04，规划第七章问题 21 按建议 A）：以提交人所选的市入库；地址解析得出另一个市时记 city_mismatch，
+    address_city 存解析结果，审核页两个都显示；判跨区时两个市都算（任一个不在代理商负责的市里就算跨区）。
+    city_source：所选与解析一致 = address，解析不出或不一致 = manual（沿用旧值的含义：这个市是不是地址里看得出来的）。"""
+    parsed = resolve_city(address)
+    mismatch = bool(parsed) and parsed != selected
+    cross = cross_region(selected, region_codes, is_direct) or (mismatch and cross_region(parsed, region_codes, is_direct))
+    return {"cross_region": cross, "city_source": "address" if parsed == selected else "manual",
+            "address_city": parsed, "city_mismatch": mismatch}
 
 
 def normalize_address(s: str | None) -> str:

@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft } from '@lucide/vue'
 import AlarmBody from '../components/alarm/AlarmBody.vue'
 import { SEVERITY, SEV_TONE } from '../alarms.js'
+import { conditionText } from '@/lib/alarmKinds.js'
 
 const route = useRoute(), router = useRouter()
 const id = computed(() => String(route.params.id))
@@ -20,7 +21,7 @@ const cur = computed(() => (d.value && String(d.value.id) === id.value ? d.value
     <div v-if="cur" class="flex flex-wrap items-center gap-2">
       <h1 class="flex min-w-0 items-center gap-3 font-serif text-2xl font-semibold tracking-tight break-all" data-testid="alarm-detail-title"><TitleIcon />{{ cur.title }}</h1>
       <span class="ac-badge" :data-ac="SEV_TONE[cur.severity]">{{ SEVERITY[cur.severity] }}</span>
-      <span class="ac-badge" :data-ac="cur.active ? 'destructive' : 'none'">{{ cur.active ? '触发中' : '已恢复' }}</span>
+      <span class="ac-badge" :data-ac="cur.active ? 'destructive' : 'none'" data-testid="alarm-detail-cond">{{ conditionText(cur) }}</span>
       <span class="text-sm text-muted-foreground">告警编号 <span class="font-mono text-[13px]">{{ cur.id }}</span></span>
     </div>
     <AlarmBody :id="id" @loaded="(x) => (d = x)" @goto="(x) => router.push(`/alarms/${x}`)" />

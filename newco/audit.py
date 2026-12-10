@@ -55,7 +55,7 @@ ACTION_LABELS = {
     "alarm.ack": "确认告警", "alarm.assign": "指派告警", "alarm.note": "告警备注", "alarm.close": "关闭告警",
     "maintenance.create": "新建维护窗口", "maintenance.end": "提前结束维护窗口",
     "project.submit": "提交报备", "project.withdraw": "撤回报备", "project.approve": "通过报备", "project.reject": "驳回报备",
-    "project.change_agent": "换代理商",
+    "project.change_agent": "换代理商", "project.sign": "标记已签合同", "project.deliver": "标记已交付",
     "license.create": "新建许可", "license.renew": "续费", "license.set_end": "改到期日",
     "user.create": "新建账号", "user.disable": "停用账号", "user.enable": "启用账号", "user.reset_password": "重置密码",
     "grant.create": "新增授权", "grant.update": "修改授权有效期", "grant.revoke": "撤销授权",

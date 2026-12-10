@@ -9,12 +9,14 @@
 配置版本、告警），必须一模一样。并发用例里被拒的那个请求和成功的那个同时在跑，没法单独拍前后快照，改为断言最终状态：
 成功的只有一个，履历 / 审计 / 在用设备的条数等于「只有成功的那个生效」。每条用例的说明里写了它钉的是哪一行：删掉那个校验 / 那把锁，这条就红。
 """
+import json
 import os
 import threading
 import time
 import unittest
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from newco import api  # noqa: F401  先加载 api（api_admin_devcfg 由它挂载）
@@ -243,6 +245,12 @@ class RestoreDbTest(unittest.TestCase):
 
     def restore(self, d, who="platform-admin", **body):
         return self.req(who, "POST", f"/api/admin/config-devices/{d['id'] if isinstance(d, dict) else d}/restore", json=body)
+
+    def prev(self, d, who="platform-admin"):
+        """项目设备列表里这台（已移出）设备那一行的 prev_asset。"""
+        r = self.req(who, "GET", f"/api/admin/projects/{self.sid}/config-devices", params={"status": "retired", "page_size": 100})
+        self.assertEqual(r.status_code, 200, r.text)
+        return next(x for x in r.json()["items"] if x["id"] == d["id"])["prev_asset"]
 
     # ---------- 库快照 ----------
     def snap(self):
@@ -545,31 +553,154 @@ class RestoreDbTest(unittest.TestCase):
             self.rejected(lambda: self.restore(did_b, "agent_demo"), 404, "not_found")
 
     def test_agent_does_not_learn_fate_of_lost_hardware(self):
-        """代理商移回自己项目的设备、原硬件已不在它名下（平台收回入库，或分给了别家之后在别家已分配 / 维修中 / 已报废）：
-        一律同一句「已不在本代理商名下」，不带状态、不带归属（它在设备库接口里查这台硬件是 404）；库不变。平台管理员照旧看到现状。
-        原硬件还在自己名下只是在维修：是自己的硬件，照常说明状态。带原台账 id 当 asset_id 去试 → 还是同一句，同样问不出来。
-        钉的是 _restore_asset 里 why 的那个分支：去掉它，代理商就能看到「维修中」「已报废」。"""
+        """项目设备列表里，原硬件已不在代理商名下的那一行，prev_asset 对代理商只说「已不在本代理商名下」，不给状态；平台管理员看得到现状。
+        原硬件还在自己名下只是在维修：是自己的硬件，带原台账 id 照常说明状态。移回本身见 test_agent_cannot_see_original_hardware_always_auto_new。
+        钉的是 _dev_row 里代理商的那个分支：去掉它，代理商就能看到「维修中」「已报废」。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
-        code = self.q("SELECT asset_code FROM device_asset WHERE id = %s", orig)[0]
-        b_name = self.q("SELECT name FROM agent WHERE id = %s", self.agent_b)[0]
         move = lambda status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s", (status, agent, orig))   # noqa: E731
         move("repair", self.agent_a)
-        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus), 409, "asset_unavailable", "维修中")
-        seen = set()
-        for status, agent, word in (("in_stock", None, "在库"), ("allocated", self.agent_b, "不属于本项目当前的代理商"),
-                                    ("repair", self.agent_b, "维修中"), ("scrapped", self.agent_b, "已报废")):
+        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=orig), 409, "asset_unavailable", "维修中")
+        self.assertEqual(self.prev(d, "agent_demo")["state_name"], "维修中")
+        for status, agent in (("in_stock", None), ("allocated", self.agent_b), ("repair", self.agent_b), ("scrapped", self.agent_b)):
             with self.subTest(status=status):
                 move(status, agent)
                 self.assertEqual(self.req("agent_demo", "GET", f"/api/admin/assets/{orig}").status_code, 404)
-                detail = self.rejected(lambda: self.restore(d, "agent_demo", bus=bus), 409, "asset_unavailable", "已不在本代理商名下").json()["detail"]
-                seen.add(detail)
-                for leak in ("在库", "维修中", "已报废", "已安装", "现在是", "当前的代理商", b_name, status):
-                    self.assertNotIn(leak, detail)
-                seen.add(self.rejected(lambda: self.restore(d, "agent_demo", bus=bus, asset_id=orig), 409, "asset_unavailable").json()["detail"])
-                self.rejected(lambda word=word: self.restore(d, bus=bus), 409, "asset_unavailable", word)      # 平台管理员照旧写明现状
-        self.assertEqual(seen, {f"原硬件 {code} 已不在本代理商名下，不能装回；可带 asset_id 换一台已分配给本项目代理商的同型号硬件"})
+                pv = self.prev(d, "agent_demo")
+                self.assertEqual((pv["state"], pv["status"], pv["state_name"]), ("elsewhere", None, "已不在本代理商名下"))
+                self.assertEqual(self.prev(d)["status"], status)                                             # 平台管理员看得到现状
+
+    def hidden_cells(self, gid, bus, start):
+        """五台同项目、同型号、同代理商（甲）的已移出设备，原硬件都已不在甲名下：在库 / 装在乙的项目上 / 乙名下维修中 / 已报废 / 已分配给乙。
+        返回 [(状态名, 设备, 原台账 id)]。"""
+        sid_b = self.new_station(self.agent_b)
+        out = []
+        for i, name in enumerate(("in_stock", "installed", "repair", "scrapped", "allocated")):
+            d, o = self.removed(gid, bus, start + i)
+            self.su.execute("UPDATE device_asset SET status = 'in_stock', agent_id = NULL WHERE id = %s", (o,))
+            if name == "installed":                                            # 分给乙、装到乙的项目上（走真实接口）
+                self.su.execute("UPDATE device_asset SET status = 'allocated', agent_id = %s WHERE id = %s", (self.agent_b, o))
+                self.assign(sid=sid_b, asset_id=o)
+            elif name != "in_stock":
+                self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s", (name, self.agent_b, o))
+            self.assertEqual(self.q("SELECT status FROM device_asset WHERE id = %s", o)[0], name)
+            out.append((name, d, o))
+        return out
+
+    @staticmethod
+    def same_shape(j):
+        """移回响应去掉每台设备 / 每条新台账各自的值（id、位号、名称、地址、资产编码、SN、草稿版本号），剩下的五格应该一模一样。"""
+        j = {k: v for k, v in j.items() if k not in ("id", "code", "name", "conn", "asset_id", "asset_code", "sn", "created_at", "updated_at")}
+        if isinstance(j.get("draft"), dict):
+            j["draft"] = {k: v for k, v in j["draft"].items() if k != "cfg_version"}
+        j.pop("latest", None)
+        return json.dumps(j, sort_keys=True, ensure_ascii=False)
+
+    def test_agent_cannot_see_original_hardware_always_auto_new(self):
+        """决策 8：代理商看不见原硬件（不在其名下）时，不带 asset_id 一律按型号新建，不看状态——在库、装在别家、别家维修中、已报废、
+        已分配给别家五格都 200，响应除了新台账和设备各自的值完全一样；代理商看得见的履历、操作日志、项目设备列表都不带原硬件的状态，
+        平台管理员在操作日志 platform_only 里看得到「原硬件不可见、自动新建、原台账 id、当时状态」。
+        带原台账 id → 404（同设备库），五格同一句；型号已停用 → 409，五格同一句（公共 409 与原硬件状态无关）。
+        钉的是 _restore_asset 的 hidden：去掉它，在库 / 装在别家两格回到 409。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        cells = self.hidden_cells(gid, bus, 30)
+        b_name = self.q("SELECT name FROM agent WHERE id = %s", self.agent_b)[0]
+        with self.subTest("带原台账 id → 404"):
+            seen = {self.rejected(lambda d=d, o=o: self.restore(d, "agent_demo", bus=bus, asset_id=o), 404, "not_found").text
+                    for _, d, o in cells}
+            self.assertEqual(len(seen), 1, seen)
+            five = json.loads(next(iter(seen)))
+        with self.subTest("不存在 / 看不见的 asset_id 和看不见的原台账 id 同一个 404"):
+            # 同一接口里分辨不出「原硬件看不见」和「没有这台 / 不是你的」：状态码、错误码、文案完全一样（改了 hidden 那句 404 的文案这条失败）
+            missing = self.q("SELECT coalesce(max(id), 0) + 100000 FROM device_asset")[0]
+            other = self.asset(self.agent_b)                                   # 乙名下、甲看不见、也不是哪台的原硬件
+            _, d0, _o = cells[0]
+            for aid in (missing, other):
+                r = self.rejected(lambda aid=aid: self.restore(d0, "agent_demo", bus=bus, asset_id=aid), 404, "not_found")
+                self.assertEqual((r.status_code, r.json()["code"], r.json()["detail"]), (404, five["code"], five["detail"]))
+        with self.subTest("型号已停用 → 409，五格同一句"):
+            self.su.execute("UPDATE device_model SET status = 'retired' WHERE id = %s", (self.mid,))
+            try:
+                seen = {self.rejected(lambda d=d: self.restore(d, "agent_demo", bus=bus), 409, "asset_unavailable", "型号已停用").text
+                        for _, d, _o in cells}
+            finally:
+                self.su.execute("UPDATE device_model SET status = 'active' WHERE id = %s", (self.mid,))
+            self.assertEqual(len(seen), 1, seen)
+        shapes = set()
+        for name, d, o in cells:
+            with self.subTest(status=name):
+                pv = self.prev(d, "agent_demo")
+                self.assertEqual((pv["state"], pv["status"]), ("elsewhere", None))
+                before = self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", o)
+                r = self.restore(d, "agent_demo", bus=bus, reason="")
+                self.assertEqual(r.status_code, 200, r.text)
+                aid = r.json()["asset_id"]
+                self.assets.append(aid)
+                self.assertEqual(self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", o),
+                                 before)                                                   # 原硬件那条不动
+                shapes.add(self.same_shape(r.json()))
+                for leak in ("在库", "维修中", "已报废", "已安装", name, b_name):
+                    self.assertNotIn(leak, r.text)
+                ev = self.su.execute("SELECT action, from_status, to_status, detail FROM device_asset_event WHERE asset_id = %s", (aid,)).fetchall()
+                self.assertEqual(ev, [("register", None, "installed", {"device_code": d["code"], "restore": True, "reason": "", "auto": True,
+                                                                        "restored_from": o})])
+                det = self.audits(d["id"])[-1][2]
+                self.assertEqual((det["asset_source"], det["restored_from"], det["platform_only"]),
+                                 ("platform_new", o, {"original_hidden": True, "auto": True, "original_asset_id": o, "original_status": name}))
+                logs = lambda who: self.req(who, "GET", "/api/admin/audit", params={"target_type": "device", "target_id": str(d["id"]),   # noqa: E731
+                                                                                    "action": "device_config.restore"}).json()["items"]
+                self.assertNotIn("platform_only", logs("agent_demo")[0]["detail"])
+                self.assertEqual(logs("platform-admin")[0]["detail"]["platform_only"]["original_status"], name)
+                since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat()
+                csv_of = lambda who: self.req(who, "GET", "/api/admin/audit/export", params={   # noqa: E731
+                    "since": since, "target_type": "device", "target_id": str(d["id"]), "action": "device_config.restore"})
+                ra, rp = csv_of("agent_demo"), csv_of("platform-admin")
+                self.assertEqual((ra.status_code, rp.status_code), (200, 200), (ra.text, rp.text))
+                self.assertIn(d["code"], ra.text)                              # 代理商导出里确实有这一行
+                for key in ("platform_only", "original_status"):
+                    self.assertNotIn(key, ra.text)                             # 导出出口同样裁掉（删掉导出那里的 _hide_note 这条失败）
+                    self.assertIn(key, rp.text)
+        self.assertEqual(len(shapes), 1, shapes)
+
+    def test_agent_own_hardware_and_customer_not_hidden(self):
+        """代理商看得见原硬件（在自己名下）时照决策 7：装到自己另一台设备上 → 409（说明现状，不新建）；维修中 / 已报废 → 新建，没有 platform_only。
+        客户自有设备不走 hidden：新建客户台账（customer_new），带 asset_id 照旧 409「客户自有」而不是 404。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, o = self.removed(gid, bus, 40)
+        self.assign(gid, bus, 41, asset_id=o)                                  # 装到了自己的另一台设备上
+        self.rejected(lambda: self.restore(d, "agent_demo", bus=bus), 409, "asset_unavailable", "已安装」（实物可能还在用，不自动新建台账）")
+        for i, status in enumerate(("repair", "scrapped")):
+            dx, ox = self.removed(gid, bus, 42 + i)
+            self.su.execute("UPDATE device_asset SET status = %s WHERE id = %s", (status, ox))
+            r = self.restore(dx, "agent_demo", bus=bus, reason="")
+            self.assert_auto_new(dx, ox, r, "")
+            self.assertNotIn("platform_only", self.audits(dx["id"])[-1][2])
+        c = self.removed(gid, bus, 45, customer=True)[0]
+        self.rejected(lambda: self.restore(c, "agent_demo", bus=bus, asset_id=c["asset_id"]), 409, "asset_unavailable", "客户自有")
+        r = self.restore(c, "agent_demo", bus=bus)
+        det = self.audits(c["id"])[-1][2]
+        self.assertEqual((r.status_code, det["asset_source"], "platform_only" in det), (200, "customer_new", False), r.text)
+        self.assets.append(r.json()["asset_id"])
+
+    def test_draft_model_restores_normally(self):
+        """移回时型号只拦已停用（retired）：设备挂的是草稿型号（存量老设备回填时挂的）→ 照常按型号新建台账（平台硬件报修、客户自有两种）。
+        钉的是 register() 里 status = 'retired' 的条件（改回 <> 'active' 这条变 409）。"""
+        gid = self.gw()
+        bus = self.bus(gid)
+        d, o = self.removed(gid, bus, 50)
+        c = self.removed(gid, bus, 51, customer=True)[0]
+        self.su.execute("UPDATE device_asset SET status = 'repair' WHERE id = %s", (o,))
+        self.su.execute("UPDATE device_model SET status = 'draft' WHERE id = %s", (self.mid,))
+        try:
+            self.assert_auto_new(d, o, self.restore(d, bus=bus, reason=""), "")
+            r = self.restore(c, bus=bus)
+            self.assertEqual((r.status_code, self.audits(c["id"])[-1][2]["asset_source"]), (200, "customer_new"), r.text)
+            self.assets.append(r.json()["asset_id"])
+        finally:
+            self.su.execute("UPDATE device_model SET status = 'active' WHERE id = %s", (self.mid,))
 
     # ================= 冲突 / 状态 =================
     def test_state_conflicts(self):
@@ -637,25 +768,50 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(npts(), want)
 
     def test_original_hardware_unavailable(self):
-        """原硬件已不可用：被收回入库、分给了别的代理商、报修、报废、装到了别的设备上 → 409 并说明现状；
-        带 asset_id 换一台：不是已分配 / 不是本项目代理商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）。
-        原硬件还能用时不许换。钉的是 _restore_asset 里的每个判断：删哪个，对应那一步就从 409 变成 200（或被触发器拦成别的码）。"""
+        """原硬件报修、报废、分给了别的代理商（项目换过代理商）→ 不带 asset_id 时按型号自动新建一条台账记录（P1-09）：
+        平台供货、已安装、代理商 = 项目当前的代理商、资产编码由库里生成（KD-<类别前缀>-6 位）、SN = 资产编码；履历 register（restore / auto /
+        restored_from），审计 asset_source = platform_new；原硬件那条一点不动。
+        原硬件被收回入库、装到了别的设备上 → 不自动新建（实物可能还在现场），不带 asset_id 也 409，提示带 asset_id；库不变。
+        带 asset_id 换一台（兼容）：不是已分配 / 不是本项目代理商的 / 型号不同 → 409，合格的 → 成功（履历记 replaces）；
+        带的是原台账 id 而原硬件已不可用 → 409 并说明现状（不悄悄换成新记录）。原硬件还能用时不许换。
+        钉的是 _restore_asset 里 platform_new 那个分支和 o_auto 的范围（去掉 o_auto 的条件，收回 / 装到别处两种也会新建）和带 asset_id 时的每个判断。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
         spare = self.asset()
         self.rejected(lambda: self.restore(d, bus=bus, asset_id=spare), 409, "asset_unavailable", "仍可用")
         self.rejected(lambda: self.restore(d, bus=bus, asset_id=orig), 409, "asset_unavailable", "仍可用")     # 带的是原台账 id 也一样
-        move = lambda status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s", (status, agent, orig))   # noqa: E731
-        move("in_stock", None)
-        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "在库")
-        move("allocated", self.agent_b)                                        # 分给了别的代理商（等同于项目换了代理商）
-        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "不属于本项目当前的代理商")
-        move("repair", self.agent_b)
-        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "维修中")
-        move("scrapped", self.agent_b)
-        self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已报废")
-        # 换一台
+        move = lambda aid, status, agent: self.su.execute("UPDATE device_asset SET status = %s, agent_id = %s WHERE id = %s",   # noqa: E731
+                                                          (status, agent, aid))
+        for unit, (status, agent, word) in enumerate((("in_stock", None, "在库"), ("allocated", self.agent_b, "不属于本项目当前的代理商"),
+                                                      ("repair", self.agent_b, "维修中"), ("scrapped", self.agent_b, "已报废")), start=10):
+            with self.subTest(status=status):
+                dx, ox = self.removed(gid, bus, unit)
+                move(ox, "in_stock", None)                                     # 先收回（触发器不许已分配时直接换代理商）
+                if status != "in_stock":
+                    move(ox, status, agent)
+                before = self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", ox)
+                self.rejected(lambda dx=dx, ox=ox, word=word: self.restore(dx, bus=bus, asset_id=ox), 409, "asset_unavailable", word)
+                if status == "in_stock":                                       # 收回入库：不自动新建
+                    n = self.q("SELECT count(*) FROM device_asset")[0]
+                    self.rejected(lambda dx=dx: self.restore(dx, bus=bus), 409, "asset_unavailable", "在库」（实物可能还在用，不自动新建台账），不能装回；可带 asset_id")
+                    self.assertEqual((self.q("SELECT count(*) FROM device_asset")[0], self.dev(dx["id"])[0], self.audits(dx["id"])), (n, "retired", []))
+                else:
+                    self.assert_auto_new(dx, ox, self.restore(dx, bus=bus, reason="原表不能用了"), "原表不能用了")
+                self.assertEqual(self.q("SELECT status, agent_id, station_id, device_id, sn, updated_at FROM device_asset WHERE id = %s", ox),
+                                 before)                                                   # 原硬件那条不动
+        # 原硬件移出后被配到了另一台设备上（已安装）→ 不自动新建，409；带 asset_id 换一台可以
+        d2, orig2 = self.removed(gid, bus, 2)
+        self.assertEqual(self.assign(gid, bus, 3, asset_id=orig2)["asset_id"], orig2)
+        self.rejected(lambda: self.restore(d2, bus=bus, asset_id=orig2), 409, "asset_unavailable", "已安装")
+        n = self.q("SELECT count(*) FROM device_asset")[0]
+        self.rejected(lambda: self.restore(d2, bus=bus), 409, "asset_unavailable", "已安装」（实物可能还在用，不自动新建台账）")
+        self.assertEqual((self.q("SELECT count(*) FROM device_asset")[0], self.dev(d2["id"])[0]), (n, "retired"))
+        spare2 = self.asset()
+        r = self.restore(d2, bus=bus, asset_id=spare2)
+        self.assertEqual((r.status_code, r.json().get("asset_id")), (200, spare2), r.text)
+        # 带 asset_id 换一台（原硬件已报废）
+        move(orig, "scrapped", self.agent_b)
         in_stock = self.asset()
         self.su.execute("UPDATE device_asset SET status = 'in_stock', agent_id = NULL WHERE id = %s", (in_stock,))
         self.rejected(lambda: self.restore(d, bus=bus, asset_id=in_stock), 409, "asset_unavailable", "已分配")
@@ -670,10 +826,22 @@ class RestoreDbTest(unittest.TestCase):
         det = self.audits(d["id"])[0][2]
         self.assertEqual((det["asset_id"], det["asset_source"], det["restored_from"]), (spare, "replaced", orig))
 
-        # 原硬件移出后被配到了另一台设备上（已安装）
-        d2, orig2 = self.removed(gid, bus, 2)
-        self.assertEqual(self.assign(gid, bus, 3, asset_id=orig2)["asset_id"], orig2)
-        self.rejected(lambda: self.restore(d2, bus=bus), 409, "asset_unavailable", "已安装")
+    def assert_auto_new(self, d, orig, r, reason):
+        """移回按型号自动新建了台账记录：响应、台账、履历、审计四处一致。"""
+        self.assertEqual(r.status_code, 200, r.text)
+        aid = r.json()["asset_id"]
+        self.assets.append(aid)
+        self.assertNotEqual(aid, orig)
+        row = self.q("SELECT status, station_id, device_id, ownership, agent_id, model_id, sn_source, sn = asset_code, asset_code "
+                     "FROM device_asset WHERE id = %s", aid)
+        self.assertEqual(row[:8], ("installed", self.sid, d["id"], "platform", self.agent_a, self.mid, "platform", True))
+        self.assertRegex(row[8], r"^KD-EM-[0-9A-HJKMNP-TV-Z]{6}$")
+        self.assertEqual((r.json()["asset_code"], r.json()["sn"], self.dev(d["id"])[2]), (row[8], row[8], aid))
+        ev = self.su.execute("SELECT action, from_status, to_status, detail FROM device_asset_event WHERE asset_id = %s ORDER BY id", (aid,)).fetchall()
+        self.assertEqual(ev, [("register", None, "installed", {"device_code": d["code"], "restore": True, "reason": reason, "auto": True,
+                                                                "restored_from": orig})])
+        det = self.audits(d["id"])[-1][2]
+        self.assertEqual((det["asset_id"], det["asset_source"], det["restored_from"]), (aid, "platform_new", orig))
 
     def test_retired_row_still_holding_asset(self):
         """已移出、但 asset_id 没清、台账也还绑着它的设备行（走接口造不出来，只可能是手工改库把 status 改成 retired）：移回不会写坏数据，
@@ -765,8 +933,8 @@ class RestoreDbTest(unittest.TestCase):
         配入先锁台账行、后锁网关行；移回先锁网关行、后锁台账行。两个请求都要过 _profile 这一步：配入走到这里时已锁台账、还没锁网关，
         移回走到这里时已锁网关、还没锁台账——在这里放一道两方栅栏，两边都到了再一起放行，必然互等，约 1 秒（deadlock_timeout）后
         数据库回滚其中一个。谁被回滚不由我们定，所以断言：恰好一个 409 conflict、另一个成功；失败的那个按它是哪个接口核对没留下任何东西
-        （设备行、台账、履历、审计）；成功的那个三处一致；失败方原样重试得到正常的业务答复（硬件已被对方装上 → 409 asset_unavailable，
-        不是 conflict、不是 500），换一台硬件重试成功——连接池之后是好的。钉的是 _guard 接 DeadlockDetected 和事务边界。"""
+        （设备行、台账、履历、审计）；成功的那个三处一致；失败方重试得到正常的业务答复（配入：硬件已被对方装上 → 409 asset_unavailable，
+        不是 conflict、不是 500，换一台硬件成功；移回：原硬件被装走了，带原台账 id 或不带 asset_id 都 409，带一台备用硬件换上成功）——连接池之后是好的。钉的是 _guard 接 DeadlockDetected 和事务边界。"""
         gid = self.gw()
         bus = self.bus(gid)
         d, orig = self.removed(gid, bus, 1)
@@ -807,8 +975,10 @@ class RestoreDbTest(unittest.TestCase):
             self.assertEqual((a.status_code, r.status_code, "重试" in r.json()["detail"]), (201, 409, True))
             self.assertEqual((new_dev(), self.dev(d["id"])[:3], self.asset_row(orig)[:3], self.audits(d["id"])),
                              (1, ("retired", None, None), ("installed", self.sid, a.json()["id"]), []))
-            self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "已安装")
-            self.assertEqual(self.restore(d, bus=bus, asset_id=spare).status_code, 200)
+            self.rejected(lambda: self.restore(d, bus=bus, asset_id=orig), 409, "asset_unavailable", "已安装")
+            self.rejected(lambda: self.restore(d, bus=bus), 409, "asset_unavailable", "不自动新建")   # 原硬件被装走了：不按型号新建
+            r2 = self.restore(d, bus=bus, asset_id=spare)                      # 带 asset_id 换一台
+            self.assertEqual((r2.status_code, self.audits(d["id"])[-1][2]["asset_source"]), (200, "replaced"), r2.text)
 
     def test_unstick_frees_stuck_thread(self):
         """并发用例的收尾真的管用：让一个线程用连接池里的连接先锁住台账 x、再去等一把本用例一直拿着的行锁（台账 y），它一定卡住。
@@ -851,13 +1021,21 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(_unstick(self.su, [t]), 0)                            # 线程都结束后再调：不发语句
 
     def test_project_changed_agent(self):
-        """项目换了代理商：原硬件还分配在原代理商名下 → 409。钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
+        """项目换了代理商：原硬件还分配在原代理商名下 → 不装回，按型号新建一条台账记录，代理商 = 项目当前的（P1-09）；
+        硬要装回原台账（带它的 id）→ 409。项目换回原代理商后，另一台在原代理商名下移出的设备又能直接装回原硬件。
+        钉的是「代理商 = 项目当前代理商」这个条件（读的是锁住的 station 行）。"""
         sid = self.new_station(self.agent_a)
-        d, orig = self.removed(sid=sid)
+        (d, orig), (d2, orig2) = self.removed(sid=sid), self.removed(sid=sid)
         self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent_b, sid))
-        self.rejected(lambda: self.restore(d), 409, "asset_unavailable", "不属于本项目当前的代理商")
+        self.rejected(lambda: self.restore(d, asset_id=orig), 409, "asset_unavailable", "不属于本项目当前的代理商")
+        r = self.restore(d)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assets.append(r.json()["asset_id"])
+        self.assertEqual((self.q("SELECT agent_id, ownership FROM device_asset WHERE id = %s", r.json()["asset_id"]), self.asset_row(orig)[0],
+                          self.audits(d["id"])[-1][2]["asset_source"]), ((self.agent_b, "platform"), "allocated", "platform_new"))
         self.su.execute("UPDATE station SET agent_id = %s WHERE id = %s", (self.agent_a, sid))
-        self.assertEqual(self.restore(d).status_code, 200)
+        r = self.restore(d2)
+        self.assertEqual((r.status_code, r.json()["asset_id"], self.audits(d2["id"])[-1][2]["asset_source"]), (200, orig2, "original"), r.text)
 
     def test_meter_guards(self):
         """被测设备已有另一块在用电表 → 409；本站已有在用的总进线表时移回旧总表 → 409；把挡路的那块移出后可以移回。
@@ -1013,8 +1191,8 @@ class RestoreDbTest(unittest.TestCase):
 
     def test_restore_waits_for_agent_change(self):
         """项目正在换代理商（另一个事务改了 station 行、还没提交）时发移回：移回在 station 行的共享锁上等它提交，读到新的代理商
-        → 原硬件还分配在原代理商名下 → 409，库不变。钉的是读代理商那一句的 FOR SHARE：没有它，移回按旧代理商把硬件装回去，
-        换代理商那边提交后，这台硬件就装在了一个已经不归它代理商的项目上。"""
+        → 原硬件还分配在原代理商名下，不装回，按型号新建一条台账（代理商 = 新代理商），原硬件不动。钉的是读代理商那一句的 FOR SHARE：
+        没有它，移回按旧代理商把原硬件装回去，换代理商那边提交后，这台硬件就装在了一个已经不归它代理商的项目上。"""
         sid = self.new_station(self.agent_a)
         d, orig = self.removed(sid=sid)
         got = {}
@@ -1028,9 +1206,12 @@ class RestoreDbTest(unittest.TestCase):
             if t.ident is not None:
                 t.join(30)
         self.assertFalse(t.is_alive())
-        self.assertEqual(self.outcome(got["r"]), (409, "asset_unavailable"), got["r"].text)
-        self.assertIn("不属于本项目当前的代理商", got["r"].json()["detail"])
-        self.assertEqual((self.dev(d["id"])[0], self.asset_row(orig)[:3], self.audits(d["id"])), ("retired", ("allocated", None, None), []))
+        self.assertEqual(self.outcome(got["r"]), (200, None), got["r"].text)
+        new = got["r"].json()["asset_id"]
+        self.assets.append(new)
+        self.assertEqual((self.dev(d["id"])[0], self.asset_row(orig)[:3], self.audits(d["id"])[-1][2]["asset_source"],
+                          self.q("SELECT agent_id FROM device_asset WHERE id = %s", new)[0]),
+                         ("active", ("allocated", None, None), "platform_new", self.agent_b))
 
     def test_two_main_meters_restored_concurrently(self):
         """两块已移出的总表同时移回：只成一块，另一块 409（看到了先成的那块）。两个请求锁的是不同的设备行，靠站锁排队；

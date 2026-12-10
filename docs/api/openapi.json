@@ -1603,16 +1603,8 @@
             "title": "Agent Id"
           },
           "city_code": {
-            "anyOf": [
-              {
-                "maxLength": 6,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "City Code"
+            "title": "City Code",
+            "type": "string"
           },
           "contact_name": {
             "anyOf": [
@@ -1682,6 +1674,7 @@
         "required": [
           "customer_name",
           "address",
+          "city_code",
           "project_name",
           "station_type"
         ],
@@ -2492,13 +2485,16 @@
         "additionalProperties": false,
         "examples": [
           {
-            "asset_id": 57,
             "bus": "rs485-a",
             "code": "meter-c2",
             "conn": {
               "unit_id": 4
             },
             "gateway_id": "gw-7k3m9q",
+            "model": {
+              "model_id": 12,
+              "ownership": "platform"
+            },
             "name": "2 号机电表"
           }
         ],
@@ -2512,7 +2508,7 @@
                 "type": "null"
               }
             ],
-            "description": "设备库里已分配给本项目代理商的设备；和 customer 二选一",
+            "description": "设备库里已分配给本项目代理商的设备（把移出后闲置的硬件再装回去）",
             "title": "Asset Id"
           },
           "bus": {
@@ -2549,7 +2545,7 @@
                 "type": "null"
               }
             ],
-            "description": "登记客户原有设备（一步进设备库并配入本项目）"
+            "description": "登记客户原有设备（同 model 且 ownership = customer，保留兼容）"
           },
           "gateway_id": {
             "anyOf": [
@@ -2562,6 +2558,17 @@
             ],
             "description": "采集网关（被测设备不填）",
             "title": "Gateway Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "直接选型号（主路径）：一步建台账记录（自动生成资产编码）并配入本项目；model / asset_id / customer 三选一"
           },
           "name": {
             "description": "名称",
@@ -3827,6 +3834,40 @@
         "title": "DeletedOut",
         "type": "object"
       },
+      "DeliverBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm": "st-3f9a1c2e",
+            "delivered_on": "2026-12-20"
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "二次确认：站码",
+            "title": "Confirm"
+          },
+          "delivered_on": {
+            "description": "交付日期，不早于签约日期",
+            "format": "date",
+            "title": "Delivered On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "delivered_on"
+        ],
+        "title": "DeliverBody",
+        "type": "object"
+      },
       "DeviceCfgOut": {
         "examples": [
           {
@@ -3860,7 +3901,7 @@
                 "type": "null"
               }
             ],
-            "description": "资产编码",
+            "description": "资产编码（列表里代替 SN 显示，点开是硬件详情）",
             "title": "Asset Code"
           },
           "asset_id": {
@@ -3954,6 +3995,17 @@
             "title": "Params",
             "type": "object"
           },
+          "prev_asset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrevAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已移出的行：移出前那台硬件（最近一次移出 / 报废履历里的台账）和它现在的状态；在用的行、找不到履历的为 null"
+          },
           "profile_id": {
             "anyOf": [
               {
@@ -3975,7 +4027,7 @@
                 "type": "null"
               }
             ],
-            "description": "SN",
+            "description": "铭牌序列号（选填；没填的是资产编码）",
             "title": "Sn"
           },
           "status": {
@@ -4214,7 +4266,7 @@
                 "type": "null"
               }
             ],
-            "description": "资产编码",
+            "description": "资产编码（列表里代替 SN 显示，点开是硬件详情）",
             "title": "Asset Code"
           },
           "asset_id": {
@@ -4342,6 +4394,17 @@
             "title": "Params",
             "type": "object"
           },
+          "prev_asset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrevAsset"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已移出的行：移出前那台硬件（最近一次移出 / 报废履历里的台账）和它现在的状态；在用的行、找不到履历的为 null"
+          },
           "profile_id": {
             "anyOf": [
               {
@@ -4363,7 +4426,7 @@
                 "type": "null"
               }
             ],
-            "description": "SN",
+            "description": "铭牌序列号（选填；没填的是资产编码）",
             "title": "Sn"
           },
           "status": {
@@ -5584,6 +5647,7 @@
               "alarm_active",
               "alarm_closed",
               "window_ended",
+              "project_lead",
               "config_seq_stale",
               "config_invalid",
               "energy_invalid",
@@ -5894,9 +5958,10 @@
                 "issued_by": "platform-admin"
               }
             ],
+            "display_code": "KD-GW-8M2Q4T",
             "first_seen_at": "2026-11-16T21:40:00+08:00",
             "first_seen_ip": "180.114.222.91",
-            "id": "gw-7k3m9q",
+            "id": "kd-gw-8m2q4t",
             "last_ip": "180.114.222.91",
             "last_ip_at": "2026-11-17T08:02:00+08:00",
             "lifecycle": "active",
@@ -5958,6 +6023,11 @@
             "description": "最近 10 条凭据签发记录（新在前）；只给平台 / 代理商管理员，客户侧不返回",
             "title": "Credentials"
           },
+          "display_code": {
+            "description": "显示用编号（只读）：平台编号 kd-gw-* 显示大写 KD-GW-*，老网关原样。界面、标签、开通包用它，前端不自己拼",
+            "title": "Display Code",
+            "type": "string"
+          },
           "first_seen_at": {
             "anyOf": [
               {
@@ -5983,7 +6053,7 @@
             "title": "First Seen Ip"
           },
           "id": {
-            "description": "网关编号（= MQTT 账号名）",
+            "description": "网关编号（= MQTT 账号名；库里、主题、接口路径都用它，小写）",
             "title": "Id",
             "type": "string"
           },
@@ -6045,6 +6115,7 @@
         },
         "required": [
           "id",
+          "display_code",
           "name",
           "lifecycle",
           "lifecycle_name",
@@ -6680,6 +6751,50 @@
           "total"
         ],
         "title": "MaintWindowPage",
+        "type": "object"
+      },
+      "ModelAsset": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "model_id": 12,
+            "ownership": "platform"
+          }
+        ],
+        "properties": {
+          "model_id": {
+            "description": "型号 id（已启用）",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "ownership": {
+            "default": "platform",
+            "description": "硬件归属：platform 平台供货（缺省）/ customer 客户自有（移出即报废）",
+            "enum": [
+              "platform",
+              "customer"
+            ],
+            "title": "Ownership",
+            "type": "string"
+          },
+          "sn": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "铭牌序列号（选填；不填用资产编码）",
+            "title": "Sn"
+          }
+        },
+        "required": [
+          "model_id"
+        ],
+        "title": "ModelAsset",
         "type": "object"
       },
       "ModelBody": {
@@ -7684,6 +7799,60 @@
         "title": "PasswordBody",
         "type": "object"
       },
+      "PrevAsset": {
+        "examples": [
+          {
+            "asset_code": "KD-EM-7Q3K9D",
+            "id": 57,
+            "state": "repair",
+            "state_name": "维修中",
+            "status": "repair"
+          }
+        ],
+        "properties": {
+          "asset_code": {
+            "description": "资产编码",
+            "title": "Asset Code",
+            "type": "string"
+          },
+          "id": {
+            "description": "台账 id（硬件详情页用）",
+            "title": "Id",
+            "type": "integer"
+          },
+          "state": {
+            "description": "给列表看的去向：idle 闲置（在库 / 已分配）/ repair 维修中 / scrapped 已报废 / installed 已装到别的设备上 / elsewhere 已不在本代理商名下（只对代理商，不给现状）",
+            "title": "State",
+            "type": "string"
+          },
+          "state_name": {
+            "description": "去向中文名",
+            "title": "State Name",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "台账状态 in_stock / allocated / installed / repair / scrapped；代理商看已不在自己名下的硬件时为 null",
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "asset_code",
+          "status",
+          "state",
+          "state_name"
+        ],
+        "title": "PrevAsset",
+        "type": "object"
+      },
       "ProfileBody": {
         "additionalProperties": false,
         "examples": [
@@ -8263,7 +8432,6 @@
         "additionalProperties": false,
         "examples": [
           {
-            "asset_id": 57,
             "config_source": "db",
             "name": "1 号站房网关",
             "station_id": 3
@@ -8271,9 +8439,16 @@
         ],
         "properties": {
           "asset_id": {
-            "description": "设备库里的网关资产 id：类别 edge_gateway，在库或已分配给该项目的代理商",
-            "title": "Asset Id",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选：设备库里现成的网关资产 id（类别 edge_gateway，在库或已分配给该项目的代理商），网关编号 = 它的资产编码小写。不填 = 平台生成编号并同事务建台账记录；和 model_id 不能同时填",
+            "title": "Asset Id"
           },
           "config_source": {
             "anyOf": [
@@ -8291,6 +8466,18 @@
             "description": "采集配置来源：db = 平台管理（要 CONFIG_PUSH=1，否则 409 not_enabled）；yaml = 本机 YAML；缺省 yaml",
             "title": "Config Source"
           },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "可选：网关硬件型号（类别 edge_gateway、已启用），只在不填 asset_id 时用；不填记在「未登记网关」占位型号下",
+            "title": "Model Id"
+          },
           "name": {
             "description": "名称",
             "maxLength": 60,
@@ -8306,7 +8493,6 @@
         },
         "required": [
           "station_id",
-          "asset_id",
           "name"
         ],
         "title": "RegisterBody",
@@ -8684,6 +8870,32 @@
         "title": "ResetBody",
         "type": "object"
       },
+      "ResolvedCityOut": {
+        "examples": [
+          {
+            "city_code": "320200"
+          }
+        ],
+        "properties": {
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "解析出的市级区划码（省市字典里的码）；地址里看不出市时为 null",
+            "title": "City Code"
+          }
+        },
+        "required": [
+          "city_code"
+        ],
+        "title": "ResolvedCityOut",
+        "type": "object"
+      },
       "RestoreBody": {
         "additionalProperties": false,
         "examples": [
@@ -8702,7 +8914,7 @@
                 "type": "null"
               }
             ],
-            "description": "只在原硬件已不可用时用：换一台已分配给本项目代理商的同型号硬件。原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）",
+            "description": "选填，一般不用：原硬件已不可用时不填 = 按型号自动新建台账记录；填了 = 换一台已分配给本项目代理商的同型号硬件。原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）",
             "title": "Asset Id"
           },
           "bus": {
@@ -8883,6 +9095,242 @@
           "values"
         ],
         "title": "SettingsBody",
+        "type": "object"
+      },
+      "SignBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "confirm": "st-3f9a1c2e",
+            "contract_no": "HT-2026-0012",
+            "license_ends_on": "2027-12-08",
+            "license_starts_on": "2026-12-09",
+            "signed_on": "2026-12-09"
+          }
+        ],
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "二次确认：站码",
+            "title": "Confirm"
+          },
+          "contract_no": {
+            "description": "合同编号",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Contract No",
+            "type": "string"
+          },
+          "license_ends_on": {
+            "description": "年费许可到期日，不早于起始日",
+            "format": "date",
+            "title": "License Ends On",
+            "type": "string"
+          },
+          "license_starts_on": {
+            "description": "年费许可起始日（同一事务建一条付费许可）",
+            "format": "date",
+            "title": "License Starts On",
+            "type": "string"
+          },
+          "signed_on": {
+            "description": "签约日期",
+            "format": "date",
+            "title": "Signed On",
+            "type": "string"
+          }
+        },
+        "required": [
+          "contract_no",
+          "signed_on",
+          "license_starts_on",
+          "license_ends_on"
+        ],
+        "title": "SignBody",
+        "type": "object"
+      },
+      "StageOut": {
+        "examples": [
+          {
+            "code": "st-3f9a1c2e",
+            "contract_no": "HT-2026-0012",
+            "delivered_on": "2026-12-20",
+            "gateway_online": false,
+            "id": 12,
+            "lead_overdue": false,
+            "license_id": 31,
+            "license_state": "active",
+            "name": "一号空压站",
+            "signed_on": "2026-12-09",
+            "stage": "delivered",
+            "stage_name": "已交付",
+            "stage_since": "2026-12-20T10:02:00+08:00",
+            "warning": "还没有网关在线",
+            "warning_code": "no_gateway_online"
+          }
+        ],
+        "properties": {
+          "code": {
+            "description": "站码",
+            "title": "Code",
+            "type": "string"
+          },
+          "contract_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "合同编号",
+            "title": "Contract No"
+          },
+          "delivered_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "交付日期",
+            "title": "Delivered On"
+          },
+          "gateway_online": {
+            "description": "项目下是否有网关在线（30 秒内有上报，口径同项目列表）",
+            "title": "Gateway Online",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "项目（站）id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "lead_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "已跟进天数（只在跟进阶段有值）",
+            "title": "Lead Days"
+          },
+          "lead_overdue": {
+            "description": "跟进天数超过 PROJECT_LEAD_REMIND_DAYS（默认 90）：只提醒，不自动处理",
+            "title": "Lead Overdue",
+            "type": "boolean"
+          },
+          "license_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前（最新一条）许可 id",
+            "title": "License Id"
+          },
+          "license_state": {
+            "description": "当前年费许可状态（同 /api/admin/licenses 的 state；签合同后一般是 active）",
+            "title": "License State",
+            "type": "string"
+          },
+          "name": {
+            "description": "项目名称",
+            "title": "Name",
+            "type": "string"
+          },
+          "signed_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "签约日期",
+            "title": "Signed On"
+          },
+          "stage": {
+            "description": "项目阶段：lead 跟进 / signed 已签合同 / delivered 已交付",
+            "title": "Stage",
+            "type": "string"
+          },
+          "stage_name": {
+            "description": "阶段中文名",
+            "title": "Stage Name",
+            "type": "string"
+          },
+          "stage_since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "进入当前阶段的时间；上线前已有的站为空",
+            "title": "Stage Since"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提示文字",
+            "title": "Warning"
+          },
+          "warning_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "提示码：no_gateway_online = 标记已交付时还没有网关在线（不拦，只提示）",
+            "title": "Warning Code"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "name",
+          "stage",
+          "stage_name",
+          "stage_since",
+          "contract_no",
+          "signed_on",
+          "delivered_on",
+          "lead_days",
+          "lead_overdue",
+          "license_state",
+          "license_id",
+          "gateway_online"
+        ],
+        "title": "StageOut",
         "type": "object"
       },
       "StationTypeBody": {
@@ -9092,6 +9540,60 @@
           }
         },
         "title": "SubmitBody",
+        "type": "object"
+      },
+      "TwinTemplateOut": {
+        "properties": {
+          "label": {
+            "description": "中文名",
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "description": "模板名（存进 device_model.twin_template）",
+            "title": "Name",
+            "type": "string"
+          },
+          "type": {
+            "description": "孪生语义类型（part = 只在 3D 里出现的部件）",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "type"
+        ],
+        "title": "TwinTemplateOut",
+        "type": "object"
+      },
+      "TwinTemplatesOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "label": "配电箱（含导轨电表）",
+                "name": "panel.distribution",
+                "type": "panel"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "模板，按 templates.yaml 里的顺序",
+            "items": {
+              "$ref": "#/components/schemas/TwinTemplateOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "TwinTemplatesOut",
         "type": "object"
       },
       "UserCreateBody": {
@@ -9496,7 +9998,7 @@
     }
   },
   "info": {
-    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表、设总表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表，或本站已有在用的总进线表 | 先移出（或取消总表 / 改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
+    "description": "刻度云平台 HTTP 接口文档，由代码自动生成。\n\n## 鉴权\n\n除 `POST /api/auth/login` 和 `GET /api/health` 外，所有 `/api/*` 接口都要先登录：登录成功后服务端下发会话 cookie，\n后续请求带上即可。未登录返回 401。\n\n## 写请求约定\n\n- 非 GET 请求有请求体时，`Content-Type` 必须是 `application/json`，否则 415。\n- 请求带 `Origin` 时必须同源或在白名单内，否则 403。\n- 只读账号（默认只有演示账号 `demo-admin`，部署时可由 `ADMIN_READONLY_LOGINS` 改）的写请求一律 403，唯一例外是 `POST /api/auth/logout`。\n\n## 对象不存在时的状态码\n\n平台管理员收到 404；其他角色收到 403（不暴露别人的 id 是否存在）。\n\n## 分页约定\n\n列表接口分两种分页，参数名统一（列表分页规范 §3）：\n\n- **页码分页**：`page`（从 1 开始）+ `page_size`（1–100，默认 20），返回 `{items, page, page_size, total}`，`total` 是精确总数；\n  超过最后一页返回空 `items` 和正确的 `total`。\n- **游标分页**（只增不改的流水，如告警、操作日志）：`cursor` + `page_size`，返回 `{items, page_size, next_cursor}`；\n  把 `next_cursor` 原样传回取下一页，`null` 表示没有下一页。`with_total=1` 时加 `total`（封顶 10000）和 `total_capped`。\n  `anchor=YYYY-MM-DD`（或带偏移的完整时间）跳到某一天：倒序时该日最晚一条排最前，正序时从该日 00:00 起；只在时间排序下可用，和 `cursor` 互斥。\n- `sort=字段` / `sort=-字段`（倒序），只能取接口文档列出的值；`q` 是不分大小写的包含搜索；多值筛选用逗号分隔（同一参数内「或」）。\n- `since` / `until` 是半开区间 `[since, until)`，ISO 8601 带偏移，或只写日期（北京时间当天 00:00）。\n- 参数不合法返回 400，错误码 `invalid_sort` / `invalid_filter` / `invalid_cursor` / `invalid_anchor` / `invalid_time_range`；\n  `page` / `page_size` 越界是 422。\n\n## 错误格式\n\n所有错误响应都是 JSON，带两个字段：`detail` 给人看（多数是字符串；402 是对象；422 是列表，每项含 `loc`、`msg`），\n`code` 给程序判断（稳定的小写英文加下划线，定了就不改）。程序请按 `code` 或状态码判断，不要按 `detail` 的文字。\n429 另带 `retry_after_s` 和 `Retry-After` 响应头。中转接口 `/v1/*` 沿用 OpenAI 的错误格式，不在此列。\n\n```json\n{\"detail\": \"read-only account\", \"code\": \"readonly_account\"}\n```\n\n## 错误码表\n\n错误码只加不改、不删；一个码只对应一个状态码。没有列在接口里的具体码，按状态码对应的默认码\n（`bad_request`、`forbidden`、`conflict` 等）处理。\n\n| 状态码 | 错误码 | 含义 | 调用方怎么办 |\n|---|---|---|---|\n| 400 | `bad_request` | 400 的默认码，参数业务校验不通过 | 按 detail 修正后重试 |\n| 400 | `confirm_required` | 危险操作缺少 confirm 或值不对 | 请求体带上要求的确认值（站码、登录名等） |\n| 400 | `invalid_time_range` | 起止时间不合法或跨度超限 | 缩小时间范围 |\n| 400 | `invalid_sort` | sort 不在该接口的排序白名单里，或用了逗号多字段排序 | 按接口文档的可选排序重传 |\n| 400 | `invalid_filter` | 筛选值不在枚举里、多值超过 20 个、q 超过 80 字，或 facets 维度不认识 | 按接口文档修正筛选参数 |\n| 400 | `invalid_cursor` | 游标解不开、版本不对或与本次 sort 不一致 | 丢掉游标从第一页重新开始 |\n| 400 | `invalid_anchor` | anchor 格式不对、与 cursor 同传，或当前排序不是纯时间序 | 去掉 cursor，或带时间排序重传 |\n| 400 | `too_many_points` | 测点或曲线数量超限 | 减少数量 |\n| 401 | `not_authenticated` | 没有有效会话 | 跳登录页 |\n| 401 | `invalid_credentials` | 用户名或密码错 | 提示重新输入 |\n| 402 | `license_suspended` | 项目年费许可到期；detail 是对象，detail.code 同为 license_suspended | 显示到期说明，联系代理商续费 |\n| 403 | `forbidden` | 403 的默认码，角色没有这项能力 | 不要重试 |\n| 403 | `out_of_scope` | 对象不在管辖范围内（非平台管理员访问不存在的对象也返回这个） | 不要重试 |\n| 403 | `readonly_account` | 只读演示账号调写接口 | 提示「演示账号不能修改」 |\n| 403 | `first_push_by_platform` | 代理商对还没有经平台成功下发过一次的网关下发（首次下发由平台做） | 联系平台先完成首次下发 |\n| 403 | `origin_not_allowed` | 写请求的 Origin 不在白名单 | 检查调用来源 |\n| 403 | `agent_disabled` | 所属代理商已停用，不能登录 | 联系平台 |\n| 404 | `not_found` | 对象或路径不存在（对象不存在只有平台管理员会看到 404） | — |\n| 405 | `method_not_allowed` | 路径存在但不支持这个 HTTP 方法 | 换成文档里写的方法 |\n| 409 | `conflict` | 409 的默认码，状态冲突 | 刷新后重试 |\n| 409 | `already_exists` | 编码、登录名、信用代码重复，或授权已存在 | 换一个值 |\n| 409 | `station_type_disabled` | 报备选的站房类型已停用 | 刷新后重选站房类型 |\n| 409 | `last_active` | 要停用的是最后一个启用的站房类型 | 先启用或新建另一个类型再停用 |\n| 409 | `state_changed` | 对象已被别人处理（报备单已审核、密码被并发修改） | 刷新 |\n| 409 | `push_in_progress` | 网关有进行中的配置下发，暂不能切换配置来源 | 等下发结束或先回滚 |\n| 409 | `not_enabled` | 功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源） | 联系平台管理员开启后再试 |\n| 409 | `not_configured` | 服务端缺少必要配置（如 MQTT_PUBLIC_URL） | 联系平台管理员补配置 |\n| 409 | `limit_reached` | 达到数量上限（每个项目 50 条有效授权） | — |\n| 415 | `unsupported_media_type` | 写请求的 Content-Type 不是 JSON | 改请求头 |\n| 409 | `yaml_managed` | 网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读 | 改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」 |\n| 409 | `asset_unavailable` | 设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同 | 刷新设备库后重选；移回时可带 asset_id 换一台同型号的 |\n| 409 | `scene_referenced` | 设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处 | 先改场景配置去掉引用，再移出 |\n| 409 | `meter_conflict` | 移回电表、设总表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表，或本站已有在用的总进线表 | 先移出（或取消总表 / 改掉计量对象）detail 里写的那块在用的表，再操作 |\n| 409 | `in_use` | 要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着 | 按 detail 先把引用改掉再删 |\n| 409 | `gateway_caps_missing` | 网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发 | 先升级网关程序 |\n| 409 | `alarm_active` | 告警仍在触发中，不能关闭 | 等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口 |\n| 409 | `alarm_closed` | 告警已关闭，不能再关闭或指派（备注、确认仍可以） | 刷新 |\n| 409 | `window_ended` | 维护窗口已经结束 | 刷新；要继续屏蔽就新建一个窗口 |\n| 409 | `project_lead` | 项目还在跟进阶段（PROJECT_STAGE_ENFORCE=1 时）：登记 / 启用网关、生成开通包、切换配置来源、配置设备 / 总线（含移回）、提交 / 下发 / 回滚配置都不能做 | 平台管理员在项目详情「标记已签合同」后再操作 |\n| 409 | `config_seq_stale` | 下发的不是最新提交的版本，或序号不大于网关当前运行的序号（网关会当作重放拒收） | 刷新后下发最新版本，或先提交新版本 |\n| 422 | `config_invalid` | 项目设备配置校验不通过：地址缺失或冲突、总线 / 网关 / 点表版本不对、没通过网关结构校验；提交版本 / 下发 / 回滚时 detail 是问题清单 | 按 detail 修正草稿 |\n| 422 | `energy_invalid` | 用电配置校验不通过：大类不存在或已停用、细分不属于本项目或和大类不一致、区域 / 计量对象不属于本项目、上级区域成环、不是电表；批量时 detail 开头写明是哪块表 | 按 detail 修正后重试 |\n| 422 | `override_not_allowed` | 实例覆盖里有白名单外的项（只允许 params、points.{scale,range,interval_s,disabled}、byte_order） | 去掉多余项；加测点要出新点表版本 |\n| 422 | `invalid_assignee` | 负责人不在本人这条告警的候选人列表里（账号已停用、在该项目上没有运维员及以上角色、是只读账号，或客户侧指派给平台 / 代理商的人） | 从候选人列表里选 |\n| 422 | `window_too_long` | 维护窗口超过本人在该项目上的时长上限（平台 30 天；代理商 / 租户管理员、管理员 7 天；运维员 24 小时）；detail[0].max_s 是上限秒数 | 缩短窗口，或请权限更高的人开 |\n| 422 | `validation_failed` | 请求体或参数的类型、长度、范围不对，或带了未知字段 | 看 detail 列表里的 loc 和 msg |\n| 429 | `too_many_attempts` | 登录或改密失败次数过多 | 等 Retry-After 秒 |\n| 500 | `internal_error` | 未预期的错误 | 稍后重试，带上时间点联系平台 |\n| 503 | `service_unavailable` | 503 的默认码，依赖的服务暂不可用 | 稍后重试 |\n| 503 | `configd_unavailable` | 下发服务 configd 心跳超过 2 分钟或下发开关未开，任务不会被发出 | 检查 configd 服务和 CONFIG_PUSH 开关后重试 |\n",
     "title": "刻度云 接口文档",
     "version": "0.1.0"
   },
@@ -11131,6 +11633,62 @@
         ]
       }
     },
+    "/api/admin/applications/resolve-city": {
+      "get": {
+        "description": "报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。\n只读、不写库、不记审计。",
+        "operationId": "application_resolve_city",
+        "parameters": [
+          {
+            "description": "项目地址（报备表单里填的原文）",
+            "in": "query",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "description": "项目地址（报备表单里填的原文）",
+              "maxLength": 200,
+              "title": "Address",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedCityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员或代理商管理员"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "从地址解析所在市",
+        "tags": [
+          "项目报备"
+        ],
+        "x-permission": {
+          "feature": "projects",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/applications/{app_id}": {
       "get": {
         "operationId": "application_detail",
@@ -11172,7 +11730,7 @@
     },
     "/api/admin/applications/{app_id}/approve": {
       "post": {
-        "description": "通过：只有平台管理员，必须带许可起止日期。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）、建一条 paid 许可。",
+        "description": "通过：只有平台管理员。数据库函数一次事务建 / 复用客户、建组织节点和站（站码系统生成）。\nPROJECT_STAGE_FLOW 关（默认）：必须带许可起止日期，同一事务建一条 paid 许可，站为已交付（delivered，同上线前）。\n开（P1-07）：approve_project_lead，项目阶段 = 跟进（lead），不建许可（签合同时才建），请求体里的许可日期传了也忽略。",
         "operationId": "application_approve",
         "parameters": [
           {
@@ -12972,7 +13530,7 @@
     },
     "/api/admin/config-devices/{device_id}/restore": {
       "post": {
-        "description": "把已移出（status = retired）的设备移回项目：status 改回 active，重新挂总线（移出时清掉了），接回设备库台账。\n权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。\n台账：原硬件仍是「已分配」就装回；平台硬件已不可用 → 409，可带 asset_id 换一台同型号；客户自有设备新建一条台账记录。\n移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。\n只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发\n（草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。\n设备库履历 install / register（detail.restore = true），审计 device_config.restore。\n已知限制：移出后本站又配入了一台有同名测点的设备（比如换了新模块）时，旧设备移回后，站级按测点名取数的地方（告警 / 诊断的站级量）\n会指回设备 id 更小的那台，也就是旧的；接口不拦也不提示（误移出再移回时指回原来那台正是想要的，接口分不出这两种情况），由界面的确认框提示。",
+        "description": "把已移出（status = retired）的设备移回项目：status 改回 active，重新挂总线（移出时清掉了），接回设备库台账。\n权限和可见范围同「移出项目」。总线 / 地址 / 点表的校验同「配入设备」；地址被占用时带 conn 换地址。\n台账：原硬件仍是「已分配」就装回；平台硬件报修、报废或项目换过代理商 → 按型号自动新建一条台账记录（型号已停用则 409）；\n原硬件被收回入库或装到了别的设备上 → 409，要带 asset_id 换一台同型号（任何不可用的情形都可以这样换）；客户自有设备新建一条台账记录。\n代理商看不见原硬件（不在其名下）时不按状态分，一律按型号新建（不泄露范围外硬件的状态），带原台账 id 404；型号只拦已停用（retired），草稿照常。\n移出时关掉的告警不重开、不补报：下一轮告警评估按现状重新判，设备没在上数会新开一条「测点无数据」。\n只改草稿，不提交配置版本、不下发：响应的 config_pending 说明还要不要「提交版本」并下发\n（草稿和最新版本相同才是 false；网关从没提交过版本、草稿拼不出来、或移回成功后读草稿出错，都是 true）。\n设备库履历 install / register（detail.restore = true），审计 device_config.restore。\n已知限制：移出后本站又配入了一台有同名测点的设备（比如换了新模块）时，旧设备移回后，站级按测点名取数的地方（告警 / 诊断的站级量）\n会指回设备 id 更小的那台，也就是旧的；接口不拦也不提示（误移出再移回时指回原来那台正是想要的，接口分不出这两种情况），由界面的确认框提示。",
         "operationId": "config_device_restore",
         "parameters": [
           {
@@ -13018,7 +13576,7 @@
             "description": "功能未开启（PROJECT_DEVICE_CONFIG）或对象不存在"
           },
           "409": {
-            "description": "设备本来就在用、YAML 管理、原硬件已不可用（asset_unavailable）、被测设备已有在用电表或本站已有在用总进线表（meter_conflict）、换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、和另一个同时进行的写操作互相等锁（conflict，没有生效，重试即可）"
+            "description": "设备本来就在用、YAML 管理、带的 asset_id 不能用 / 找不到移出前的硬件记录 / 原硬件被收回入库或装到别处 / 设备没有型号或型号已停用（retired，asset_unavailable）、被测设备已有在用电表或本站已有在用总进线表（meter_conflict）、换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、和另一个同时进行的写操作互相等锁（conflict，没有生效，重试即可）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -13047,7 +13605,7 @@
         "operationId": "devices_list",
         "parameters": [
           {
-            "description": "搜索名称、编码、型号、网关名 / 网关编号",
+            "description": "搜索名称、编码、型号、网关名 / 网关编号、资产编码、铭牌序列号（资产编码不分大小写、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到）",
             "in": "query",
             "name": "q",
             "required": false,
@@ -13060,7 +13618,7 @@
                   "type": "null"
                 }
               ],
-              "description": "搜索名称、编码、型号、网关名 / 网关编号",
+              "description": "搜索名称、编码、型号、网关名 / 网关编号、资产编码、铭牌序列号（资产编码不分大小写、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到）",
               "title": "Q"
             }
           },
@@ -13498,7 +14056,7 @@
             }
           },
           {
-            "description": "搜索网关编号、名称、项目名、站码",
+            "description": "搜索网关编号、名称、项目名、站码（网关编号不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到；老网关编号原样匹配）",
             "in": "query",
             "name": "q",
             "required": false,
@@ -13511,7 +14069,7 @@
                   "type": "null"
                 }
               ],
-              "description": "搜索网关编号、名称、项目名、站码",
+              "description": "搜索网关编号、名称、项目名、站码（网关编号不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认，后 4 位以上就能搜到；老网关编号原样匹配）",
               "title": "Q"
             }
           },
@@ -13587,7 +14145,7 @@
         ]
       },
       "post": {
-        "description": "登记一台网关：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，生成编号 gw-<6 位>，\n状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。资产同事务改为已安装、绑定到该网关并写履历。审计 `gateway.register`。",
+        "description": "登记一台网关。不给 asset_id（主路径）：平台生成编号 kd-gw-<6 位>（Crockford base32 随机），同一事务建好台账记录\n（资产编码 = 编号大写，平台供货、已安装、绑定到该网关，履历 register）；编号撞号（网关编号或资产编码已存在）自动换号，最多 5 次，仍撞 409。\n给 asset_id：在设备库里选一台类别 edge_gateway、在库或已分配（给该项目的代理商）的资产，编号 = 它的资产编码小写；资产同事务改为已安装、\n绑定到该网关并写履历。两种都是状态 pending（还没有 MQTT 账号）、配置来源按 `config_source`（缺省 yaml；db 要 CONFIG_PUSH=1，否则 409 not_enabled）。\n响应带只读的 display_code（大写编号）。审计 `gateway.register`。",
         "operationId": "gateway_register",
         "requestBody": {
           "content": {
@@ -13620,7 +14178,7 @@
             "description": "项目或资产不存在"
           },
           "409": {
-            "description": "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，或选了 db 但 CONFIG_PUSH=0（not_enabled）"
+            "description": "资产不是网关类别、不在库 / 已分配、代理商和项目不一致，已绑定别的网关，编号已被占用或连续撞号（already_exists），或选了 db 但 CONFIG_PUSH=0（not_enabled）"
           },
           "422": {
             "$ref": "#/components/responses/ValidationFailed"
@@ -13645,17 +14203,17 @@
     },
     "/api/admin/gateways/{gateway_id}": {
       "get": {
-        "description": "生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。",
+        "description": "生命周期状态、配置来源、所在项目、绑定的设备库资产。平台 / 代理商管理员另带最近 10 条凭据签发记录（不含哈希）。\n编号输入容错：不分大小写、可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认；老网关编号原样匹配。返回里的 id 是库里的编号。",
         "operationId": "gateway_detail",
         "parameters": [
           {
-            "description": "网关编号（= MQTT 账号名）",
+            "description": "网关编号；不分大小写，可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认（老网关编号原样）",
             "in": "path",
             "name": "gateway_id",
             "required": true,
             "schema": {
-              "description": "网关编号（= MQTT 账号名）",
-              "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+              "description": "网关编号；不分大小写，可省略 KD-GW- 前缀、o / i / l 按 0 / 1 / 1 认（老网关编号原样）",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._ -]{0,63}$",
               "title": "Gateway Id",
               "type": "string"
             }
@@ -15000,7 +15558,7 @@
         "operationId": "licenses_list",
         "parameters": [
           {
-            "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
+            "description": "active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值",
             "in": "query",
             "name": "state",
             "required": false,
@@ -15013,7 +15571,7 @@
                   "type": "null"
                 }
               ],
-              "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
+              "description": "active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值",
               "title": "State"
             }
           },
@@ -15623,7 +16181,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "类别 / 品牌不存在或已停用"
+            "description": "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -16250,6 +16808,44 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
+    "/api/admin/models/twin-templates": {
+      "get": {
+        "description": "型号可关联的 3D 图元模板（config/twin/templates.yaml），按文件顺序，只给名字 / 中文名 / 类型。\n只有新建 / 编辑型号用得到，按最小权限要型号库写（平台管理员）；代理商管理员 403。",
+        "operationId": "twin_templates_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TwinTemplatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          }
+        },
+        "summary": "3D 图元模板清单",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
     "/api/admin/models/{model_id}": {
       "get": {
         "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。",
@@ -16345,7 +16941,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "类别 / 品牌不存在或已停用"
+            "description": "类别 / 品牌不存在或已停用；3D 图元模板不在清单里"
           },
           "401": {
             "description": "未登录或会话过期"
@@ -16641,7 +17237,7 @@
     },
     "/api/admin/projects": {
       "get": {
-        "description": "项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。",
+        "description": "项目列表，页码分页。状态（接入中 / 运行 / 离线）和许可状态在 SQL 里算，外层筛选。每项带项目阶段（stage 等，见 newco/stage.py info）。",
         "operationId": "projects_list",
         "parameters": [
           {
@@ -16699,7 +17295,7 @@
             }
           },
           {
-            "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
+            "description": "active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值",
             "in": "query",
             "name": "license_state",
             "required": false,
@@ -16712,7 +17308,7 @@
                   "type": "null"
                 }
               ],
-              "description": "active / expiring / grace / suspended / archive_due，逗号分隔多值",
+              "description": "active / expiring / grace / suspended / archive_due / not_activated（未开通），逗号分隔多值",
               "title": "License State"
             }
           },
@@ -16732,6 +17328,24 @@
               ],
               "description": "站房类型编码，逗号分隔多值",
               "title": "Station Type"
+            }
+          },
+          {
+            "description": "项目阶段 lead（跟进）/ signed（已签合同）/ delivered（已交付），逗号分隔多值；登记网关的项目下拉用 signed,delivered",
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "项目阶段 lead（跟进）/ signed（已签合同）/ delivered（已交付），逗号分隔多值；登记网关的项目下拉用 signed,delivered",
+              "title": "Stage"
             }
           },
           {
@@ -16771,7 +17385,7 @@
             }
           },
           {
-            "description": "逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选",
+            "description": "逗号分隔：status,license_state,station_type,stage。每个维度不应用自己的筛选",
             "in": "query",
             "name": "facets",
             "required": false,
@@ -16784,7 +17398,7 @@
                   "type": "null"
                 }
               ],
-              "description": "逗号分隔：status,license_state,station_type。每个维度不应用自己的筛选",
+              "description": "逗号分隔：status,license_state,station_type,stage。每个维度不应用自己的筛选",
               "title": "Facets"
             }
           },
@@ -17210,7 +17824,7 @@
     },
     "/api/admin/projects/{station_id}/config-devices": {
       "get": {
-        "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。",
+        "description": "项目下的设备配置视图（含 YAML 管理的只读行和已移出的设备），页码分页，按网关 / 状态 / 关键字筛选。\n每行给资产编码（asset_code，列表用它代替 SN）；已移出的行另给 prev_asset：移出前那台硬件和它现在的去向（闲置 / 维修中 / 已报废 / 装到别处）。",
         "operationId": "config_devices",
         "parameters": [
           {
@@ -17379,7 +17993,7 @@
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       },
       "post": {
-        "description": "§3.3：设备库状态「已分配 → 已安装」，建 device 行（managed_by = db），按点表预建测点。客户设备一步登记并配入（ownership = customer）。\n记两条：设备库履历 install、审计 device_config.assign。",
+        "description": "建 device 行（managed_by = db），按点表预建测点。三种给法：\nmodel（主路径）= 直接选型号，一步建台账记录（自动生成资产编码，硬件归属按 ownership，缺省平台供货）并直接算已安装，不经过入库和分配；\nasset_id = 设备库里已分配给本项目代理商的硬件（已分配 → 已安装），用来把闲置的硬件再装回去；customer = 客户原有设备（同 model + customer）。\n每台设备都有台账记录，REGISTRY_ENFORCE 照旧按它判断收不收数。记两条：设备库履历 install / register、审计 device_config.assign。",
         "operationId": "config_device_assign",
         "parameters": [
           {
@@ -17443,6 +18057,78 @@
             "agent_admin"
           ],
           "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/projects/{station_id}/deliver": {
+      "post": {
+        "description": "已签合同 → 已交付：记交付日期（库函数 mark_project_delivered）。只有平台管理员；请求体 confirm = 站码。\n不强拦：项目下还没有网关在线也照样标记，响应里 warning_code = no_gateway_online。不在已签合同阶段 → 409 state_changed；\n交付日期早于签约日期 → 400。操作日志 project.deliver（from_stage / to_stage、交付日期、当时是否有网关在线）。",
+        "operationId": "project_deliver",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliverBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "confirm 不是站码（confirm_required），或日期先后不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          },
+          "404": {
+            "description": "项目不存在"
+          },
+          "409": {
+            "description": "阶段不对（state_changed）：标记已签合同要在跟进阶段，标记已交付要在已签合同阶段"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "标记已交付",
+        "tags": [
+          "项目"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
           "write": true
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"
@@ -18135,6 +18821,78 @@
         "tags": [
           "项目"
         ]
+      }
+    },
+    "/api/admin/projects/{station_id}/sign": {
+      "post": {
+        "description": "跟进 → 已签合同：记合同编号、签约日期，同一事务建一条付费（paid）年费许可（库函数 sign_project）。只有平台管理员。\n请求体 confirm = 站码。不在跟进阶段 → 409 state_changed。操作日志 project.sign（from_stage / to_stage、合同编号、许可 id）\n和 license.create 各一条。签合同前跟进阶段的项目许可状态是 not_activated（未开通）。",
+        "operationId": "project_sign",
+        "parameters": [
+          {
+            "description": "项目（站）id",
+            "in": "path",
+            "name": "station_id",
+            "required": true,
+            "schema": {
+              "description": "项目（站）id",
+              "title": "Station Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "confirm 不是站码（confirm_required），或日期先后不对"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员"
+          },
+          "404": {
+            "description": "项目不存在"
+          },
+          "409": {
+            "description": "阶段不对（state_changed）：标记已签合同要在跟进阶段，标记已交付要在已签合同阶段"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "标记已签合同",
+        "tags": [
+          "项目"
+        ],
+        "x-permission": {
+          "kind": "platform",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/settings": {
@@ -18928,7 +19686,7 @@
     },
     "/api/alarms": {
       "get": {
-        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
+        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复（一次性事件：未确认且未关闭）；历史 = 其余；unacked = 未确认（含已恢复未确认）。计数 active 只数未恢复的。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
         "operationId": "alarms",
         "parameters": [
           {
