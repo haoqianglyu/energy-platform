@@ -1264,9 +1264,34 @@ def _main_meter_removed(c, station_id: int) -> bool:
         "WHERE d.station_id = %s AND d.kind = 'meter' AND d.rated->>'role' = 'main'", (station_id,)).fetchone()[0])
 
 
-def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[list]:
-    """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min（聚合）基础格上所有电表都有有效值才求和，
-    再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。"""
+# 多表求和按小时判完整时，一块表这一小时的有效样本数要达到它满小时样本数的多少。90%：3 块表各 ≥ 90% 时同时有数的时间至少 70%，
+# 「A 表前半小时 + B 表后半小时」这种拼接被排除（决策记录 2026-12-09）。
+SITE_HOUR_COMPLETE = 0.9
+# 「满小时样本数」= 这块表前后 SITE_HOUR_NEIGHBOR 小时内（按时间范围取，共 7 小时；查询区间外的邻近小时也算，
+# 免得同一小时随查询区间不同时空时有）n_good 最多的那小时。
+# 不用配置的采集周期算：模拟预灌 / 真机上报的周期和测点配置不一定一致（见单表分支的注释，11/13）；
+# 也不取整个窗口的最大值：演示站先有 10 秒一条的预灌、后有 1 秒一条的实时，窗口跨两段时预灌那段会全部判空。
+# 采样周期切换处最多空 3 小时；盲区：一块表连续 7 小时以上每小时都只报一半，会当成完整（等同周期变了）。
+SITE_HOUR_NEIGHBOR = 3
+# 还没结束的小时不输出、也不算缺数（Fable 定，12-09）：样本没攒够不等于缺数，否则长窗口曲线右端每小时约 :30–:54 会出现一段
+# 1 个半小时的「无数据」灰带。刚结束的那小时晚到的数据（网关缓存补传、连续聚合刷新）再给 SITE_HOUR_GRACE_S 秒，期间也当没结束。
+SITE_HOUR_GRACE_S = 600
+
+
+def _site_hour_cut(pt: dict, t0: datetime, bucket: int, now: datetime | None = None) -> datetime | None:
+    """多表求和走「按小时判」时（见 _series_rows 多表分支）返回分界：这之后的小时还没结束（含整点后 SITE_HOUR_GRACE_S 秒内
+    刚结束的那小时），不输出、结尾缺数也只算到这里；其余情形（单表、派生、原始值、按分钟判）返回 None。"""
+    if pt.get("derived") or len(pt.get("ids") or []) < 2 or bucket == 0:
+        return None
+    now = now or datetime.fromtimestamp(_time.time(), timezone.utc)
+    if bucket < 3600 and t0 >= now - timedelta(days=760):
+        return None
+    return (now - timedelta(seconds=SITE_HOUR_GRACE_S)).astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+
+
+def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int, now: datetime | None = None) -> list[list]:
+    """[[ms, avg, min, max, 有效秒数], ...]；虚拟总功率：在 1 s（原始）/ 1 min / 1 h（聚合）基础格上所有电表都有有效值才求和，
+    再向上聚合（Codex 5：不能把 A 表前半小时和 B 表后半小时拼成「完整」的一小时；审查 E14）。1 h 基础格怎么算「有有效值」见多表分支。"""
     if pt.get("derived"):
         return _derived_rows(c, st_for_derived.get(), _scene(st_for_derived.get()), pt["derived"], t0, t1, bucket)
     n = len(pt["ids"])
@@ -1284,7 +1309,7 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
                 "SELECT (extract(epoch FROM t) * 1000)::bigint, CASE WHEN count(v) = %(n)s THEN sum(v) END "
                 "FROM s GROUP BY t ORDER BY t", {"ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
         return [[t, v, None, None, None] for t, v in rows]
-    # 聚合源：≥ 1 天格查 telemetry_1d，≥ 1 h 格查 telemetry_1h（> 10 天 / > 180 天），否则 telemetry_1m；
+    # 聚合源（单表；多表求和另见下面）：≥ 1 天格查 telemetry_1d，≥ 1 h 格查 telemetry_1h（> 10 天 / > 180 天），否则 telemetry_1m；
     # 1m 只留 25 个月，更早的窗口改查 1h。grain = 源表一格的秒数（有效时长 = 有数据的格数 × grain）
     if bucket >= 86400:
         tbl, grain = "telemetry_1d", 86400
@@ -1301,14 +1326,34 @@ def _series_rows(c, pt: dict, t0: datetime, t1: datetime, bucket: int) -> list[l
         # 有效时长按「有数据的 1 分钟格数 × 60 s」算，不用样本数 × 采集周期：模拟预灌 / 真机上报周期和测点配置的周期不一定一致，
         # 之前冷站预灌每 10 s 一个点、配置 iv 更短，导致区间电量少算约 6 倍（11/13 修）
         return [[t, v, lo, hi, None if k is None else min(bucket, float(k) * grain)] for t, v, lo, hi, k in rows]
-    # 多块电表求和（全站总功率）。上面那个 return 曾经少缩进一级，落在 if 外面：单表照常返回，多表走到它时 rows 还没赋值，
-    # 直接 UnboundLocalError（接口 500），下面这段永远走不到（P1-06）
+    # 多块电表求和（全站总功率）：只统计所有表同时有数的时段（决策记录 2026-12-09，Fable 定）。
+    #   按分钟判（出图格 < 1 小时，且 1m 还在保留期内；自动选格时即窗口 ≤ 10 天）：1 分钟格所有表都有有效值才求和，再平均到出图格；
+    #   按小时判（出图格 ≥ 1 小时——自动选格时窗口 > 10 天，调用方也可以显式要 1 小时格——或早于 1m 保留期）：每块表这一小时
+    #   n_good > 0 且 ≥ SITE_HOUR_COMPLETE × 满小时样本数（前后 SITE_HOUR_NEIGHBOR 小时内的最大值），才算这块表这一小时完整；
+    #   所有表都完整的小时才求和，小时值 / 天值 = 完整小时的均值，有效秒数 = 完整小时数 × 3600。
+    #   还没结束的小时（含整点后 10 分钟内刚结束的那小时）不输出，history_series 的结尾缺数也只算到它之前（_site_hour_cut）。
+    #   小时格不按分钟判：线上实测 180 天窗口从 1m 读要 16.5 秒、90 天 3.4 秒，按小时判 3 年 0.85 秒（12-09 只读测量）。
+    # 不再像以前那样直接查 1h / 1d：一格里每块表「有一个样本」就相加，A 表前半小时 + B 表后半小时也会拼成一格「完整」的值。
+    cut = _site_hour_cut(pt, t0, bucket, now)   # now 由 history_series 传入：同一次请求的 SQL 分界和结尾缺数用同一个「现在」
+    if cut is None:
+        rows = c.execute(
+            "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
+            "  FROM telemetry_1m WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+            "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
+            "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
+        return [[t, v, None, None, float(k) * 60] for t, v, k in rows]
     rows = c.execute(
-        "WITH m AS (SELECT bucket, CASE WHEN count(avg) = %(n)s THEN sum(avg) END AS v "
-        f"  FROM {tbl} WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s AND bucket < %(t1)s GROUP BY bucket) "
+        "WITH h AS (SELECT point_id, bucket, avg, n_good, max(n_good) OVER (PARTITION BY point_id ORDER BY bucket "
+        "    RANGE BETWEEN make_interval(hours => %(nb)s) PRECEDING AND make_interval(hours => %(nb)s) FOLLOWING) AS full_n "
+        "  FROM telemetry_1h WHERE point_id = ANY(%(ids)s) AND bucket >= %(t0)s - make_interval(hours => %(nb)s) "
+        "    AND bucket < %(t1)s + make_interval(hours => %(nb)s)), "
+        "m AS (SELECT bucket, CASE WHEN count(*) FILTER (WHERE n_good > 0 AND n_good >= %(r)s * full_n) = %(n)s "
+        "  THEN sum(avg) END AS v FROM h WHERE bucket >= %(t0)s AND bucket < %(te)s GROUP BY bucket) "
         "SELECT (extract(epoch FROM time_bucket(make_interval(secs => %(b)s), bucket)) * 1000)::bigint AS t, avg(v), count(v) "
-        "FROM m GROUP BY 1 ORDER BY 1", {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "n": n}).fetchall()
-    return [[t, v, None, None, float(k) * grain] for t, v, k in rows]
+        "FROM m GROUP BY 1 ORDER BY 1",
+        {"b": bucket, "ids": pt["ids"], "t0": t0, "t1": t1, "te": min(t1, cut), "n": n, "r": SITE_HOUR_COMPLETE,
+         "nb": SITE_HOUR_NEIGHBOR}).fetchall()
+    return [[t, v, None, None, float(k) * 3600] for t, v, k in rows]
 
 
 def _round(v, unit):
@@ -1326,11 +1371,15 @@ def history_series(c, st: dict, refs: list[str], t0: datetime, t1: datetime, buc
         if pt is None:
             out.append({"id": ref, "missing": True, "data": [], "gaps": [], "stats": {}})
             continue
-        raw = _series_rows(c, pt, t0, t1, bucket)
+        now = datetime.fromtimestamp(_time.time(), timezone.utc)
+        raw = _series_rows(c, pt, t0, t1, bucket, now)
         stats = monitor.series_stats(raw, pt["unit"], bucket, pt["iv"])
         # 只保留有效值，缺数（无数据 / 质量差 / 缺表）一律由 with_gaps 按间隔插断点并计入缺数时长（Codex 6）
         rows = [[r[0], _round(r[1], pt["unit"]), _round(r[2], pt["unit"]), _round(r[3], pt["unit"])] for r in raw if r[1] is not None]
-        data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, min(t1_ms, int(_time.time() * 1000)))
+        tail_ms = min(t1_ms, int(now.timestamp() * 1000))
+        if (cut := _site_hour_cut(pt, t0, bucket, now)) is not None:   # 多表按小时判：还没结束的小时不算缺数
+            tail_ms = min(tail_ms, int(cut.timestamp() * 1000))
+        data, gaps = monitor.with_gaps(rows, monitor.gap_threshold_ms(bucket, pt["iv"]), t0_ms, tail_ms)
         out.append({"id": ref, "name": pt["name"], "unit": pt["unit"], "key": pt["key"], "device": pt["device"],
                     "device_name": pt["device_name"], "virtual": pt["virtual"], "expected_interval_s": pt["iv"],
                     **({"basis": pt["basis"], "kind": pt["kind"]} if pt.get("derived") else {}),
