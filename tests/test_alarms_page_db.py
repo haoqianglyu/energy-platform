@@ -122,11 +122,45 @@ class AlarmPageDbTest(unittest.TestCase):
         a, b = self.get(status="all", limit=20, offset=0), self.get(status="all", limit=20, offset=20)
         self.assertFalse({x["id"] for x in a["items"]} & {x["id"] for x in b["items"]})
 
+    def test_event_pending_until_acked(self):
+        """99zi：一次性事件（gateway_new_ip，ended_at = started_at）未确认、未关闭时仍在「当前」和看板今日告警里，
+        确认后进「历史」；计数 active 只数未恢复的。"""
+        ins = ("INSERT INTO alarm (tenant_id, station_id, rule, subject, severity, title, started_at, ended_at, acked_at, module) "
+               "SELECT tenant_id, id, 'gateway_new_ip', %s, 'warning', 'zz-evt', now() - interval '3 days', "
+               "now() - interval '3 days', {}, 'platform' FROM station WHERE id = %s RETURNING id")
+        from newco.alarm_kinds import pending_sql
+        try:
+            todo = str(self.su.execute(ins.format("NULL"), ("zz-evt-1", self.sid)).fetchone()[0])
+            done = str(self.su.execute(ins.format("now()"), ("zz-evt-2", self.sid)).fetchone()[0])
+            ids = lambda st: {a["id"] for a in self.call({"station_id": str(self.sid), "q": "zz-evt", "status": st}).json()["items"]}   # noqa: E731
+            self.assertEqual(ids("active"), {todo})
+            self.assertEqual(ids("history"), {done})
+            self.assertEqual(ids("unacked"), {todo})
+            r = self.call({"station_id": str(self.sid), "q": "zz-evt"}).json()
+            n = lambda cond: self.su.execute(f"SELECT count(*) FROM alarm WHERE station_id = %s AND {cond}", (self.sid,)).fetchone()[0]   # noqa: E731
+            self.assertEqual(r["counts"]["active"], n("ended_at IS NULL"))
+            self.assertEqual(r["counts"]["pending"], n(pending_sql("")))       # 待处理 = 「当前」页签条数
+            self.assertEqual(r["counts"]["pending"], r["counts"]["active"] + 1)   # 多出来的就是这条未确认事件
+            self.assertEqual(r["counts"]["pending_by_severity"]["warning"], n(f"{pending_sql('')} AND severity = 'warning'"))
+            self.assertEqual(sum(r["counts"]["pending_by_severity"].values()), r["counts"]["pending"])
+            self.assertEqual(r["counts"]["ended_unacked"],   # 「其中已恢复」不含未确认事件
+                             n("ended_at IS NOT NULL AND acked_at IS NULL AND rule <> 'gateway_new_ip'"))
+            tz = datetime.now(timezone(timedelta(hours=8)))
+            dash = self.api._diag_and_alarms(self.sid, tz.replace(hour=0, minute=0, second=0, microsecond=0))
+            got = {a["id"]: a for a in dash["alarms"]}
+            self.assertIn(todo, got)          # 三天前的事件，未确认 → 仍在看板今日告警里
+            self.assertNotIn(done, got)
+            self.assertFalse(got[todo]["active"])
+            self.assertNotIn("已恢复", got[todo]["desc"])   # 事件不拼「（已恢复，持续 0 s）」
+        finally:
+            self.su.execute("DELETE FROM alarm WHERE title = 'zz-evt'")
+
     def test_explain_uses_index(self):
         self.su.execute("ANALYZE alarm")
         with self.su.transaction():
             self.su.execute("SET LOCAL enable_seqscan = off")   # 临时库行少，关掉顺序扫描看能否走索引
-            for cond in ("ended_at IS NULL", "acked_at IS NULL", "ended_at IS NOT NULL"):
+            from newco.alarm_kinds import pending_sql   # 「当前」/「历史」页签（99zi）：OR 条件和它的反面也要能走索引
+            for cond in ("ended_at IS NULL", "acked_at IS NULL", "ended_at IS NOT NULL", pending_sql("a"), f"NOT {pending_sql('a')}"):
                 plan = "\n".join(r[0] for r in self.su.execute(
                     f"EXPLAIN SELECT id FROM alarm a WHERE station_id = ANY(%s) AND {cond} "
                     "ORDER BY started_at DESC, id DESC LIMIT 21", ([self.sid],)).fetchall())

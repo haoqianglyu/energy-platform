@@ -11,6 +11,7 @@ import { theme } from '../../theme.js'
 import { cssVar } from '../../format.js'
 import { SEV, fmtNum, fmtDur, cst } from '../../monitor.js'
 import { cn } from '@/lib/utils'
+import { isEventAlarm, conditionText } from '@/lib/alarmKinds.js'
 import { Button } from '@/components/ui/button'
 import { TriangleAlert, CircleAlert, Info, ChevronRight, ExternalLink } from '@lucide/vue'
 import { user } from '../../auth.js'
@@ -69,15 +70,15 @@ function draw() {
             <span class="inline-flex items-center gap-1.5 text-[13px]"><component :is="(SEVI[detail.severity] || SEVI.info).icon" :class="cn('size-3.5', (SEVI[detail.severity] || SEVI.info).cls)" />{{ SEV[detail.severity] }}</span>
             <b class="text-[15px] font-semibold">{{ detail.title }}</b>
             <span :class="cn('inline-flex h-[22px] items-center gap-1.5 rounded-sm border px-2 text-xs font-medium', detail.active && 'border-destructive/30 text-destructive')">
-              <span :class="cn('size-1.5 rounded-full', detail.active ? 'bg-destructive' : 'bg-muted-foreground')" />{{ detail.active ? '进行中' : '已恢复' }}</span>
+              <span :class="cn('size-1.5 rounded-full', detail.active ? 'bg-destructive' : 'bg-muted-foreground')" />{{ conditionText(detail, '进行中') }}</span>
           </div>
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3.5 gap-y-1.5 text-[13px] [&_dd]:m-0 [&_dd]:min-w-0 [&_dt]:whitespace-nowrap [&_dt]:text-muted-foreground">
             <dt>站点</dt><dd>{{ detail.station_name }}</dd>
             <dt>规则</dt><dd>{{ detail.rule_name }}<span v-if="detail.subject" class="text-muted-foreground"> · {{ detail.subject }}</span></dd>
             <dt>条件</dt><dd>{{ detail.rule_text || '—' }}</dd>
             <dt>说明</dt><dd>{{ detail.desc }}</dd>
-            <dt>开始</dt><dd class="tabular-nums">{{ cst(Date.parse(detail.started_at)) }}</dd>
-            <dt>{{ detail.active ? '已持续' : '恢复' }}</dt><dd class="tabular-nums">{{ detail.active ? fmtDur(detail.duration_s) : `${cst(Date.parse(detail.ended_at))}（持续 ${fmtDur(detail.duration_s)}）` }}</dd>
+            <dt>{{ isEventAlarm(detail) ? '发生于' : '开始' }}</dt><dd class="tabular-nums">{{ cst(Date.parse(detail.started_at)) }}</dd>
+            <template v-if="!isEventAlarm(detail)"><dt>{{ detail.active ? '已持续' : '恢复' }}</dt><dd class="tabular-nums">{{ detail.active ? fmtDur(detail.duration_s) : `${cst(Date.parse(detail.ended_at))}（持续 ${fmtDur(detail.duration_s)}）` }}</dd></template>
             <dt>确认</dt><dd>{{ detail.acked ? `${detail.acked_by || '（未记录确认人）'} · ${cst(Date.parse(detail.acked_at))}` : '未确认' }}</dd>
           </dl>
           <div class="mt-4 mb-1 flex flex-wrap items-baseline gap-x-2 gap-y-1"><b class="text-[13px] font-semibold">触发前后曲线</b>
