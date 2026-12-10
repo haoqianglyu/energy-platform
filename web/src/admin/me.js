@@ -34,4 +34,5 @@ const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch {
 const devMe = (u) => ({ ...u, role: 'platform_admin', role_name: '平台管理员（模拟）', customer_side: false,
   features: { project_device_config: true, project_stage_flow: mockFlag('newco.mockStageFlow') },
   scopes: [{ role: 'platform_admin', role_name: '平台管理员', kind: 'platform', label: '全部（整个平台）' }],
-  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['account', { access: 'rw', scope: 'self' }]])) })
+  // registry 不再对应菜单（P1-10 删了设备库菜单），硬件详情还要它，单独给
+  caps: Object.fromEntries(nav.NAV.map((n) => [n.cap, { access: 'rw', scope: 'platform' }]).concat([['registry', { access: 'rw', scope: 'platform' }], ['account', { access: 'rw', scope: 'self' }]])) })

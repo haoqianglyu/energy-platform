@@ -1,6 +1,7 @@
 <script setup>
 // 设备台账（第 15 段）：跨项目只读列表。范围按能力表「设备台账」（平台全部 / 代理商本代理商 / 客户侧本租户、本项目），
 // 字段按 §1.3 细则 6（与看板一致，不出连接参数和配置）。一期没有远程控制，这页没有任何写按钮。
+// P1-10：搜索框可按资产编码、铭牌序列号找一台硬件（后端归一化：不分大小写、去横杠、后 4 位就行）；资产编码一列点进硬件详情（要 registry 能力，客户侧后端不给 asset）。
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useServerList } from '@/lib/useServerList.js'
@@ -15,6 +16,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import FacetFilter from '../components/FacetFilter.vue'
 import { api, errText } from '../api.js'
+import { can } from '../me.js'
 import { ago, stamp, freshness } from '../ledger.js'
 
 const KIND = { compressor: '空压机', meter: '电表', ai_module: '模拟量模块', sensor: '传感器', other: '其他' }   // 同后端 DEVICE_KINDS
@@ -71,9 +73,9 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
     </div>
 
     <div class="flex flex-wrap items-center gap-2">
-      <div class="relative w-full sm:w-80">
+      <div class="relative w-full sm:w-96">
         <Search class="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input v-model="list.filters.q" placeholder="搜索设备、编码、型号或网关…" class="pl-8" data-testid="device-search" />
+        <Input v-model="list.filters.q" placeholder="搜索设备、位号、型号、网关、资产编码或铭牌序列号…" aria-label="搜索设备" class="pl-8" data-testid="device-search" />
       </div>
       <FacetFilter v-for="f in facetDefs" :key="f.key" :fkey="f.key === 'station_id' ? 'project' : f.key" :label="f.label" :opts="f.opts" :sel="list.filters[f.key]" @update:sel="(v) => (list.filters[f.key] = v)" />
       <Button v-if="anyFilter" variant="ghost" size="sm" class="h-9" @click="resetFilters">重置<X /></Button>
@@ -91,6 +93,9 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
         <div class="flex items-baseline justify-between gap-3"><span class="font-medium">{{ d.name }}</span><span class="shrink-0 text-xs text-muted-foreground">{{ d.kind_name }}</span></div>
         <div class="text-xs text-muted-foreground">{{ d.project.name }} · {{ d.model || '型号未填' }}</div>
         <div class="text-xs text-muted-foreground">网关 <span class="font-mono">{{ d.gateway?.id || '—' }}</span></div>
+        <div v-if="d.asset" class="flex items-center gap-1 text-xs text-muted-foreground">资产编码
+          <RouterLink v-if="can('registry')" :to="`/hardware/${d.asset.id}`" class="inline-flex min-h-10 items-center font-mono text-foreground underline underline-offset-4 decoration-muted-foreground/40" data-testid="device-asset-link" @click.stop>{{ d.asset.asset_code }}</RouterLink>
+          <span v-else class="font-mono">{{ d.asset.asset_code }}</span></div>
         <div class="flex items-center justify-between text-xs text-muted-foreground">
           <span>{{ d.points ? `${d.points} 个测点` : '无测点' }}</span>
           <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" />{{ lastText(d) }}</span>
@@ -104,23 +109,24 @@ const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
         <TableHeader>
           <TableRow>
             <TableHead class="min-w-44"><SortHead :list="list" field="name" label="设备" /></TableHead><TableHead>类别</TableHead><TableHead>型号</TableHead><TableHead class="min-w-44">项目</TableHead>
-            <TableHead>所属网关</TableHead><TableHead class="text-right">测点</TableHead><TableHead class="min-w-28"><SortHead :list="list" field="last_seen_at" label="最近数据" first="desc" /></TableHead>
+            <TableHead>所属网关</TableHead><TableHead>资产编码</TableHead><TableHead class="text-right">测点</TableHead><TableHead class="min-w-28"><SortHead :list="list" field="last_seen_at" label="最近数据" first="desc" /></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="7"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
+          <template v-if="!rows"><TableRow v-for="i in 6" :key="i"><TableCell :colspan="8"><Skeleton class="h-8 w-full" /></TableCell></TableRow></template>
           <TableRow v-for="d in rows" v-else :key="d.id" v-bind="rowAttrs(d)" class="cursor-pointer" :data-testid="`device-row-${d.project.code}-${d.code}`">
             <TableCell><div class="font-medium">{{ d.name }}</div></TableCell>
             <TableCell class="whitespace-nowrap">{{ d.kind_name }}</TableCell>
             <TableCell class="whitespace-nowrap text-muted-foreground">{{ d.model || '—' }}</TableCell>
             <TableCell><button type="button" class="text-left hover:underline" @click.stop="router.push(`/projects/${d.project.id}`)">{{ d.project.name }}</button></TableCell>
             <TableCell class="whitespace-nowrap"><span v-if="d.gateway" class="font-mono text-xs">{{ d.gateway.id }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
+            <TableCell class="whitespace-nowrap"><template v-if="d.asset"><RouterLink v-if="can('registry')" :to="`/hardware/${d.asset.id}`" class="font-mono text-xs underline underline-offset-4 decoration-muted-foreground/40 hover:decoration-foreground" data-testid="device-asset-link" @click.stop>{{ d.asset.asset_code }}</RouterLink><span v-else class="font-mono text-xs">{{ d.asset.asset_code }}</span></template><span v-else class="text-muted-foreground">—</span></TableCell>
             <TableCell class="text-right tabular-nums">{{ d.points || '—' }}</TableCell>
             <TableCell class="whitespace-nowrap" :title="stamp(d.last_data_at)">
               <span class="flex items-center gap-1.5"><span class="size-1.5 rounded-full" :class="DOT[fresh(d)]" /><span :class="fresh(d) === 'none' && 'text-muted-foreground'">{{ lastText(d) }}</span></span>
             </TableCell>
           </TableRow>
-          <TableRow v-if="rows && !rows.length"><TableCell :colspan="7" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : '还没有设备。网关接入并下发点表后，设备会出现在这里。') }}</TableCell></TableRow>
+          <TableRow v-if="rows && !rows.length"><TableCell :colspan="8" class="h-24 text-center text-muted-foreground">{{ loadErr || (anyFilter ? '没有符合条件的设备' : '还没有设备。网关接入并下发点表后，设备会出现在这里。') }}</TableCell></TableRow>
         </TableBody>
       </Table>
     </div>

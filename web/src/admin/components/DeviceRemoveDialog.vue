@@ -82,7 +82,7 @@ async function submit() {
           <Input id="remove-confirm" v-model="typed" autocomplete="off" autocapitalize="off" spellcheck="false" :placeholder="cur?.code" class="font-mono max-md:h-10" data-testid="remove-confirm-input" @keydown.enter="onEnter" />
         </div>
         <div class="flex flex-col gap-1.5">
-          <label for="remove-reason">原因<span class="ml-1 text-xs text-muted-foreground" data-testid="remove-reason-hint">{{ needReason ? '必填' : '选填，记进操作日志和设备库履历' }}</span></label>
+          <label for="remove-reason">原因<span class="ml-1 text-xs text-muted-foreground" data-testid="remove-reason-hint">{{ needReason ? '必填' : '选填，记进操作日志和硬件履历' }}</span></label>
           <Input id="remove-reason" v-model="reason" maxlength="200" placeholder="如：设备拆除、配错了项目" class="max-md:h-10" :aria-invalid="needReason && !!err && !reason.trim()" data-testid="remove-reason" @keydown.enter="onEnter" />
         </div>
       </div>
