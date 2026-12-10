@@ -1,23 +1,30 @@
 <script setup>
 // 总览页「工艺流程 · 实时」卡片（shadcn 外观）：2D 工艺图 / 3D 孪生切换（机组的加载率 / 加卸载次数等在点选侧边栏里）
-// 3D 只在桌面（≥ 1024 宽）且有 WebGL 时可选；three.js 单独分包，切到 3D 才加载；3D 出错自动退回 2D
+// 3D：桌面（≥ 1024 宽）高档；手机 / 平板默认 2D，多一个「3D」按钮，点开是低档（组态孪生图-3D方案 §2.7，强哥定 P2 = A）。
+// 设备不够（没有 WebGL2、内存 < 4 GB、核数 < 6）不出按钮；three.js 单独分包，切到 3D 才加载；3D 出错或太卡（连续 4 s 平均 > 45 ms / 帧）自动退回 2D 并提示
 import { ref, computed, watch, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { Layers, Box, ArrowUpRight } from '@lucide/vue'
 import { useTwin, webglAvailable } from '../../twin/useTwin.js'
 import { stationId } from '../../store.js'
 import { theme } from '../../theme.js'
+import { qualityOf, envNow } from '../../twin/quality.js'
 import TwinProcess2D from './TwinProcess2D.vue'
 import TwinSidebar from './TwinSidebar.vue'
 import TwinLegend from './TwinLegend.vue'
 import { adminUrl } from '../../admin/links.js'
 
-const Twin3D = defineAsyncComponent(() => import('./Twin3D.vue'))
+// 3D 分包加载失败（手机网络抖动、发版后旧页面引用的分包已删）：组件没加载出来就发不出 error，要在这里接住，退回 2D 并提示
+const Twin3D = defineAsyncComponent({
+  loader: () => import('./Twin3D.vue'),
+  onError(e, retry, fail) { console.warn('[twin3d] 3D 分包加载失败', e?.message || e); loadFailed.value = true; view.value = '2d'; fail() },
+})
 const { layout, live, error, stale, retry } = useTwin()
 const sel = ref(null)
 const selDev = computed(() => layout.value?.devices.find((d) => d.id === sel.value))
 const pending = computed(() => live.value?.status === 'pending')
 const pick = (id) => { sel.value = sel.value === id ? null : id }
-// 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）
+// 能编辑这个站孪生图的人（后端 can_edit）：跳到管理平台「项目详情 → 孪生图」页签（新标签页；计划 §3.2，PR-9a）。
+// 手机（≤ 600）不出：编辑页在手机上本来就提示「请用电脑打开」，省下的位置让「2D / 3D」和「展示模式」排在一行
 const editUrl = computed(() => (layout.value?.can_edit ? adminUrl(`/projects/${layout.value.station_id}?tab=twin`) : null))
 // 侧栏是视口内 fixed 的右侧抽屉（手机 ≤600 是底部 Sheet，见 TwinSidebar 样式）：页面滚到哪都完整可见；
 // 滚动时跟随视口不关闭（边看曲线边对照工艺图是常见操作），换设备只换内容不跳位。
@@ -39,12 +46,16 @@ mq.addEventListener('change', onMq)
 onBeforeUnmount(() => mq.removeEventListener('change', onMq))
 
 const gl = webglAvailable()
+const env = gl ? envNow() : null
+const quality = computed(() => (env ? qualityOf({ ...env, phone: env.phone || !desktop.value }) : null))
 const view = ref('2d')
-const glFailed = ref(false)
-const can3D = computed(() => gl && desktop.value && !glFailed.value)
+const glFailed = ref(false), slowMs = ref(0), loadFailed = ref(false)
+const can3D = computed(() => !!quality.value && !glFailed.value && !slowMs.value && !loadFailed.value)
 const use3D = computed(() => view.value === '3d' && can3D.value)
 function on3DError() { glFailed.value = true; view.value = '2d' }
+function on3DSlow(ms) { slowMs.value = ms; view.value = '2d' }
 const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium transition-colors [&_svg]:size-3.5',
+  'max-[600px]:px-3.5',
   on ? 'bg-background text-foreground shadow-sm dark:bg-input/[0.13]' : 'hover:text-foreground']
 </script>
 
@@ -56,13 +67,13 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
           <span v-if="layout?.simulated" class="inline-flex h-[22px] items-center rounded-md border border-dashed border-warning/70 px-2 text-xs font-normal text-warning-ink" title="本站数据来自模拟器（经真实采集链路上报），不是现场实测">模拟数据</span></h2>
         <p class="mt-0.5 text-[13px] text-muted-foreground">{{ pending ? '等待接入 · 设备显示离线（未接入）' : `实时 · 2 s 刷新 · 点设备看详情` }}</p>
       </div>
-      <div class="ml-auto flex items-center gap-2">
-        <div v-if="can3D" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground" role="group" aria-label="视图">
-          <button type="button" :class="seg(view === '2d')" :aria-pressed="view === '2d'" @click="view = '2d'"><Layers />流程图</button>
-          <button type="button" :class="seg(view === '3d')" :aria-pressed="view === '3d'" @click="view = '3d'"><Box />3D 孪生</button>
+      <div class="ml-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
+        <div v-if="can3D" class="inline-flex h-8 items-center rounded-lg bg-muted p-0.75 text-muted-foreground max-[600px]:h-10" role="group" aria-label="视图" data-testid="twin-view-switch">
+          <button type="button" :class="seg(view === '2d')" :aria-pressed="view === '2d'" @click="view = '2d'"><Layers />{{ desktop ? '流程图' : '2D' }}</button>
+          <button type="button" :class="seg(view === '3d')" :aria-pressed="view === '3d'" @click="view = '3d'"><Box />{{ desktop ? '3D 孪生' : '3D' }}</button>
         </div>
         <a v-if="editUrl" :href="editUrl" target="_blank" rel="noopener" title="在管理平台编辑本站孪生图" data-testid="twin-edit-link"
-           class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">编辑孪生图<ArrowUpRight /></a>
+           class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent max-[600px]:hidden [&_svg]:size-3.5">编辑孪生图<ArrowUpRight /></a>
         <router-link :to="{ name: 'display', query: { station: stationId } }" title="全屏 3D 孪生（大屏 / 展厅）"
                      class="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium hover:bg-accent [&_svg]:size-3.5">展示模式<ArrowUpRight /></router-link>
       </div>
@@ -70,10 +81,12 @@ const seg = (on) => ['inline-flex h-full items-center gap-1.5 rounded-md px-2.5 
     <div class="relative flex flex-col gap-2 px-5 pb-4 pt-3 max-[600px]:px-4">
       <div v-if="stale" class="twin-banner" role="alert">数据中断 {{ live?.stale_s }} s：读数已置空，设备显示离线，自动重连中<button type="button" @click="retry">立即重试</button></div>
       <div v-if="layout?.layout_warning" class="twin-banner">{{ layout.layout_warning }}</div>
-      <p v-if="glFailed" class="text-xs text-muted-foreground">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
+      <p v-if="loadFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]" role="status" data-testid="twin-load-failed">3D 没加载出来（网络中断或版本已更新），已切换为 2D 工艺图；刷新页面可再试</p>
+      <p v-else-if="glFailed" class="text-xs text-muted-foreground max-[600px]:text-[13px]">3D 不可用（WebGL 出错或上下文丢失），已切换为 2D 工艺图</p>
+      <p v-else-if="slowMs" class="text-xs text-muted-foreground max-[600px]:text-[13px]" data-testid="twin-slow">这台设备显示 3D 太卡（平均 {{ slowMs }} ms / 帧），已切回 2D 工艺图</p>
       <div class="relative">
-        <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border">
-          <Twin3D :layout="layout" :live="live" :selected="sel" :theme="theme" @select="pick" @error="on3DError" />
+        <div v-if="use3D && layout" class="h-[460px] overflow-hidden rounded-lg border max-[1023px]:h-[min(72vh,560px)] max-[1023px]:min-h-[420px]">
+          <Twin3D :key="quality.tier" :layout="layout" :live="live" :selected="sel" :theme="theme" :quality="quality" views @select="pick" @error="on3DError" @slow="on3DSlow" />
         </div>
         <TwinProcess2D v-else-if="layout" :layout="layout" :live="live" :selected="sel" :min-scale="desktop ? 1 : 0" :max-h="desktop ? 540 : 0" @select="pick" />
         <div v-else-if="error" class="awaiting proc-err" role="alert">工艺图加载失败（{{ error }}），自动重试中<button type="button" @click="retry">立即重试</button></div>

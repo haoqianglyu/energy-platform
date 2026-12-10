@@ -147,9 +147,10 @@ function def(type, meta, schema, build) {
 
 /**
  * 建一个模型库实例（共享材质池 + 几何缓存）。
- * opts.theme 'dark'|'light'；opts.statusColors / opts.flowColors 覆盖颜色；opts.contactShadows 落地设备带接触阴影。
+ * opts.theme 'dark'|'light'；opts.statusColors / opts.flowColors 覆盖颜色；opts.contactShadows 落地设备带接触阴影；
+ * opts.merge = false 不合并静态网格（测试里做合并前后对照用）。
  */
-export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = {}, contactShadows = true } = {}) {
+export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = {}, contactShadows = true, merge: mergeOn = true } = {}) {
   let themeName = THEMES[theme] ? theme : 'dark'
   let pal = THEMES[themeName]
   let disposed = false
@@ -194,19 +195,17 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
     m.emissiveIntensity = s === 'offline' || s === 'nopoint' ? 0.05 : s === 'stop' || s === 'unknown' ? 0.25 : themeName === 'dark' ? 0.5 : 0.9
   }
   for (const s of STATUSES) tintStatus(s, statusMat[s] = own(new THREE.MeshStandardMaterial({ roughness: 0.4 })))
-  // 流光：一张底色 + 一张自发光，沿管长滚动（周期 1050 mm）
+  // 流向（3D 方案 §2.3，和 2D 管内短划线一致）：有流量的管整根换成介质色，管顶、管底各一道白色短划线沿流向滚动（周期 1050 mm，固定速度）
   const flowTex = [], flowMat = {}
   for (const [medium, col] of Object.entries(FC)) {
-    const pipeHex = '#' + (TINT[medium] ? tintCol(medium) : new THREE.Color(pal.pipe)).getHexString()
-    const streak = (glow) => canvasTex(8, 256, (g, w, h) => {
-      g.fillStyle = glow ? '#000' : pipeHex; g.fillRect(0, 0, w, h)
-      const gr = g.createLinearGradient(0, h * 0.62, 0, h * 0.12)
-      gr.addColorStop(0, glow ? 'rgba(0,0,0,0)' : pipeHex); gr.addColorStop(0.75, col); gr.addColorStop(1, glow ? '#fff' : col)
-      g.fillStyle = gr; g.fillRect(0, h * 0.12, w, h * 0.5)
+    const dash = (glow) => canvasTex(16, 256, (g, w, h) => {
+      g.fillStyle = glow ? '#000' : col; g.fillRect(0, 0, w, h)
+      g.fillStyle = '#fff'
+      for (const [x0, x1] of [[0, 0.06], [0.94, 1], [0.47, 0.53]]) g.fillRect(x0 * w, h * 0.1, (x1 - x0) * w, h * 0.2)
     })
-    const map = streak(false), em = streak(true)
+    const map = dash(false), em = dash(true)
     for (const t of [map, em]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; texs.add(t); flowTex.push(t) }
-    flowMat[medium] = own(new THREE.MeshStandardMaterial({ map, emissive: new THREE.Color(col), emissiveMap: em, emissiveIntensity: 0.55, metalness: 0.15, roughness: 0.55 }))
+    flowMat[medium] = own(new THREE.MeshStandardMaterial({ map, emissive: 0xffffff, emissiveMap: em, emissiveIntensity: 0.25, metalness: 0.1, roughness: 0.45 }))
     flowMat[medium].userData.flow = true
   }
   // 离线变暗 / 告警染色：按需从基础材质派生，缓存共享
@@ -524,8 +523,64 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
           root.removeFromParent()
           live.delete(root); instances.delete(root)
           release(used); used.clear()
+          for (const g of mergedGeos) g.dispose()
         },
       })
+      // 静态网格合并（3D 方案 §5 PR-10b，降绘制调用）：同一挂点（本体 / 一体机里可单独选中的部分）下、同材质、同告警染色 / 投影 / 附件标记的
+      // 不动件并成一个网格，描边并成一条线。会动的件（门、转动件、指针、手柄、状态姿态——拨一下各个钩子看谁的矩阵变了）、
+      // 灯件、流光、接触阴影、透明件、子模型都不动；换材质（离线变暗 / 告警染色）按并后的网格照旧走 applyMats
+      const mergedGeos = []
+      function mergeStatic(reading0) {
+        const all = []; body.traverse((o) => all.push(o))
+        root.updateMatrixWorld(true)
+        const m0 = new Map(all.map((o) => [o, o.matrix.clone()])), moving = new Set()   // 自己的局部矩阵变了的才算会动（门里的件跟着门走，在门里照样合并）
+        const probe = () => { root.updateMatrixWorld(true); for (const o of all) if (!o.matrix.equals(m0.get(o))) moving.add(o) }
+        if (hooks.door) { hooks.door(!doorOpen); probe(); hooks.door(doorOpen) }
+        if (hooks.valve) { hooks.valve(valveOpen > 0.5 ? 0 : 1); probe(); hooks.valve(valveOpen) }
+        if (hooks.reading) { hooks.reading(reading0 > 0.5 ? 0 : 1); probe(); hooks.reading(reading0) }
+        if (hooks.status) { hooks.status('run'); probe(); hooks.status('stop'); probe() }
+        for (const sp of spinners) { sp.o.rotation[sp.axis] += 1; probe(); sp.o.rotation[sp.axis] -= 1 }
+        root.updateMatrixWorld(true)
+        const still = (o) => { if (moving.has(o)) return false; for (let p = o; p && p !== body; p = p.parent) if (!p.visible || p.userData.lib) return false; return true }
+        const anchorOf = (o) => { let p = o.parent; while (p !== body && !p.userData.part && !moving.has(p)) p = p.parent; return p }
+        const groups = new Map(), edges = new Map()
+        for (const o of all) {
+          if (!o.isMesh || o.userData.lamp || o.userData.flowMedium || o.userData.shadow || o.material?.transparent || !still(o) || o.matrixWorld.determinant() < 0) continue
+          const a = anchorOf(o), k = [a.uuid, o.material.uuid, tintables.includes(o), o.castShadow, o.receiveShadow, !!o.userData.aux].join()
+          if (!groups.has(k)) groups.set(k, { a, list: [] })
+          groups.get(k).list.push(o)
+        }
+        const local = (o, a, keep) => {
+          let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
+          for (const n of Object.keys(g.attributes)) if (!keep.includes(n)) g.deleteAttribute(n)
+          return g.applyMatrix4(a.matrixWorld.clone().invert().multiply(o.matrixWorld))
+        }
+        for (const { a, list } of groups.values()) {
+          if (list.length < 2) continue
+          const parts = list.map((o) => local(o, a, ['position', 'normal']))
+          const g = mergeGeometries(parts, false)
+          parts.forEach((x) => x.dispose())
+          if (!g) continue
+          const m = new THREE.Mesh(g, list[0].material), f = list[0]
+          Object.assign(m, { castShadow: f.castShadow, receiveShadow: f.receiveShadow })
+          m.userData = { baseMat: f.userData.baseMat ?? f.material, merged: list.length, aux: f.userData.aux }
+          if (tintables.includes(f)) tintables.push(m)
+          for (const o of list) {
+            for (const l of o.children) if (l.userData.edge) { if (!edges.has(a)) edges.set(a, []); edges.get(a).push(local(l, a, ['position'])) }
+            o.removeFromParent()
+            const ti = tintables.indexOf(o); if (ti >= 0) tintables.splice(ti, 1)   // 拆下来的原件不再参与换材质
+          }
+          a.add(m); mergedGeos.push(g)
+        }
+        for (const [a, list] of edges) {
+          const g = mergeGeometries(list, false)
+          list.forEach((x) => x.dispose())
+          if (!g) continue
+          const l = new THREE.LineSegments(g, mat.edge)
+          l.raycast = noRay; l.userData.edge = true
+          a.add(l); mergedGeos.push(g)
+        }
+      }
       root.userData.tick = (dt) => {
         if (status !== 'run' && status !== 'unload') return
         const k = status === 'run' ? 1 : 0.35
@@ -534,7 +589,9 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
       if (spinners.length) live.add(root)
       instances.add(root)
       hooks.valve?.(valveOpen)
-      hooks.reading?.(Math.min(1, Math.max(0, +(params.reading ?? meta.reading ?? 0) || 0))) // Codex 9：初始读数
+      const reading0 = Math.min(1, Math.max(0, +(params.reading ?? meta.reading ?? 0) || 0))
+      hooks.reading?.(reading0) // Codex 9：初始读数
+      if (mergeOn) mergeStatic(reading0)
       root.setStatus('stop')
       return root
     }
@@ -576,8 +633,11 @@ export function createLibrary({ theme = 'dark', statusColors = {}, flowColors = 
       for (const s of STATUSES) tintStatus(s, statusMat[s])
     },
     /** 每帧调用：流光滚动、告警闪烁、风机转动。dt 秒 */
+    /** false = 系统「减少动态效果」：流向短划线和风扇不动（静止的短划线仍表示有流量） */
+    motion: true,
     tick(dt, t = performance.now() / 1000) {
       if (disposed) return
+      if (!lib.motion) dt = 0
       for (const tx of flowTex) tx.offset.y -= dt * 0.55
       const a = 0.55 + 0.45 * Math.sin(t * 6)
       statusMat.alarm.emissiveIntensity = 0.3 + 0.8 * a

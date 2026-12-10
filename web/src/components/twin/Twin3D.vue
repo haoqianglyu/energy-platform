@@ -11,7 +11,7 @@
 //   手动拖动后暂停 20 s；出现警告 / 严重告警时直接切到告警镜头。
 // - 资源：所有 geometry / material / texture 经 kit 登记，重建 / 卸载时 kit.dispose() 统一释放。
 // - 降级：整个初始化 / 建场景包在 try 里，任何异常、WebGL context 丢失都清理并 emit('error')，由页面切 2D。
-import { ref, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { linkFlows, view, devView, stText, layout2D, primaryValue, fmtVal, SEV_RANK, SEV_NAME } from '../../twin/state.js'
@@ -23,13 +23,17 @@ import { fromLegacy } from '../../twin/legacy3d.js'
 import { stateIconSvg } from './stateIconSvg.js'
 import { kindShort, simStation } from '../../twin/sim.js'
 import { cssVar } from '../../format.js'
+import { buildStage, qualityOf } from '../../twin/stage3d.js'
 
 const props = defineProps({
   layout: Object, live: Object, selected: String, theme: String,
   cruise: { type: Boolean, default: false },
   insets: { type: Object, default: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) },
+  quality: { type: Object, default: null },   // stage3d.js qualityOf 的结果；不给 = 桌面高档
+  views: { type: Boolean, default: false },   // 右下角预设视角按钮（看板卡片里给，展示模式有巡航不给）
 })
-const emit = defineEmits(['select', 'error', 'shot'])
+const emit = defineEmits(['select', 'error', 'shot', 'slow'])
+const Q = () => props.quality || qualityOf({ dpr: window.devicePixelRatio || 1 })
 const host = ref(null)
 const labelLayer = ref(null)
 const leaderSvg = ref(null)
@@ -47,7 +51,7 @@ function colors() {
   return {
     good: c('--st-good', '#0ca30c'), warn: c('--st-warn', '#fab219'), crit: c('--st-crit', '#d03b3b'), off: c('--st-off', '#6b747c'),
     unknown: c('--st-off', '#6b747c'), none: c('--st-off', '#6b747c'), neutral: c('--ink-2', '#a3abb3'), info: c('--st-info', '#8d98a5'),
-    sel: c('--sel', '#ffffff'), flow: cssVar('--q-flow') || '#1a9e93',
+    sel: c('--sel', '#ffffff'), flow: cssVar('--q-flow') || '#1a9e93', air: cssVar('--tw-air') || '#3aa7bf',
   }
 }
 const isDark = () => props.theme === 'dark'
@@ -74,6 +78,7 @@ function build() {
       clearPlant(); S.v2 = false
     }
     S.kit = createKit({ dark: isDark(), flowColor: S.colors.flow })
+    S.renderer.shadowMap.autoUpdate = true   // 旧套件路径照旧每帧画阴影（只在模型库转换失败时走到）
     S.camera.near = 0.1; S.camera.far = 300; S.camera.updateProjectionMatrix()
     S.controls.minDistance = 2.5; S.controls.maxDistance = 70
     Object.assign(S.sun.shadow.camera, { left: -16, right: 16, top: 12, bottom: -12, near: 1, far: 45 })
@@ -127,10 +132,13 @@ function buildV2() {
   S.L = props.layout.scene ? props.layout : fromLegacy(props.layout)
   S.byId = new Map(S.L.devices.map((d) => [d.id, d]))
   S.derived = !Object.keys(S.L.scene.place || {}).length
-  S.lib = createLibrary({ theme: isDark() ? 'dark' : 'light', flowColors: { air: S.colors.flow } })
+  S.lib = createLibrary({ theme: isDark() ? 'dark' : 'light', flowColors: { air: S.colors.air } })
+  S.lib.motion = !S.reduced   // 减少动态效果：流向短划线、风扇不动，镜头直接跳过去不飞
+  S.lib.mat.edge.visible = S.q.tier !== 'low'   // 低档不画描边（省一批绘制调用，手机上细线也看不清）
   // 没手写摆位的设备按 2D 坐标推（place3d.js），2D 坐标取原布局（view2d 或 2D 自动排布）
   const plant = S.plant = buildScene(S.L, S.lib, { nodes2d: nodes2dOf(props.layout, layout2D) })
   if (plant.issues.length) console.info('[twin3d] 场景提示', plant.issues)
+  S.stage = buildStage({ scene: S.scene, renderer: S.renderer, plant, theme: props.theme || 'warm', lights: S.lights, lib: S.lib })
   S.long = derivedView(plant) === 'long'
   S.scene.add(plant.root)
   S.pick = []
@@ -186,8 +194,11 @@ function buildV2() {
   S.selRing.visible = false; S.selRing.raycast = () => {}
   plant.root.add(S.selRing)
   fitRig(plant)
+  S.renderer.shadowMap.autoUpdate = false
+  S.renderer.shadowMap.needsUpdate = true   // 阴影图只在建场景 / 换主题时画一次（设备不动，风扇的影子不重画），平时每帧省掉整个阴影通道
   buildLabels()
   buildShots()
+  buildViews()
   S.offset = { x: 0, y: 0 }
   goHome(false)
   applyLive()
@@ -215,6 +226,7 @@ function clearPlant() {
   S.plant?.dispose?.()
   S.gaugeKit?.dispose(); S.gaugeKit = null
   S.lib?.dispose(); S.lib = null
+  S.stage?.dispose(); S.stage = null
   S.kit?.dispose()
   S.kit = null; S.plant = null; S.tanks = []; S.halos = new Map(); S.rings = new Map(); S.ringMats = null; S.pick = []
   for (const l of S.labels.values()) l.el.remove()
@@ -222,11 +234,18 @@ function clearPlant() {
   if (leaderSvg.value) leaderSvg.value.innerHTML = ''
   S.shotTargets = null; S.shotCompact = false; S.shot = -1; S.homeShow = null; S.obstSkip = null; S.L = null; S.byId = new Map(); S.derived = false
   S.perf = { t: 0, n: 0, calm: 0, warmUntil: performance.now() + 3000 }
+  S.slow = null; S.statusSig = ''
 }
 
 // ---------------- 取景：view offset + 包围盒二分 ----------------
+// 视角按钮条压在画面底部：取景和标签都要让开（条高 + 边距；手机按钮 40 px 高）
+function insets() {
+  const i = props.insets || {}
+  if (!props.views || !shownViews.value.length) return i
+  return { ...i, bottom: Math.max(i.bottom || 0, S.q?.tier === 'low' ? 58 : 50) }
+}
 function safeRect() {
-  const W = S.W, H = S.H, i = props.insets || {}
+  const W = S.W, H = S.H, i = insets()
   const x0 = i.left || 0, x1 = W - (i.right || 0), y0 = i.top || 0, y1 = H - (i.bottom || 0)
   const mx = (x1 - x0) * 0.09, my = (y1 - y0) * 0.09
   return { x0: x0 + mx, x1: x1 - mx, y0: y0 + my, y1: y1 - my, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 }
@@ -290,6 +309,12 @@ const homeBoxes = () => {   // 推出来的站：落地设备 + 有测点的 + �
 const DIR_DERIVED = new THREE.Vector3(0.55, 1.15, 1), DIR_LONG = new THREE.Vector3(1, 1.2, 0.62)
 const derivedDir = () => (S.long ? DIR_LONG : DIR_DERIVED)   // 细长与否按落地设备算（scene.js derivedView），管尾不算
 const homeDir = () => {   // schema 2：全景方向可在 scene.shots 的 home 里配（货架这种有层板的，要从前方低一点看，俯视会被层板挡住）
+  // 竖屏（手机）：站房尺度的站从长轴一端斜着看，长条竖在画面里（横着放只剩中间一条细带）；货架类小场景照旧
+  if (S.v2 && S.W / S.H < 0.8 && S.plant.size.x > 5) {
+    const u = new THREE.Box3(); homeBoxes().forEach((b) => u.union(b))
+    const s = u.getSize(new THREE.Vector3())
+    return s.x >= s.z ? new THREE.Vector3(1, 1.4, 0.38) : new THREE.Vector3(0.38, 1.4, 1)
+  }
   const d = S.v2 && (S.L.scene.shots || []).find((s) => s.id === 'home')?.dir
   return d ? new THREE.Vector3(...d) : S.v2 && S.derived ? derivedDir() : DIR_HOME
 }
@@ -301,6 +326,7 @@ function goHome(animate = true) {
 }
 function jump(f) { S.camera.position.copy(f.pos); S.controls.target.copy(f.target); setOffset(f.off); S.controls.update() }
 function startFly(f, dur = 1.6) {
+  if (S.reduced) { S.fly = null; jump(f); return }
   S.fly = { t: 0, dur, p0: S.camera.position.clone(), t0: S.controls.target.clone(), o0: { ...S.offset }, ...f }
 }
 function flyToDevice(id) {
@@ -343,6 +369,32 @@ function buildShots() {
     { name: 'alarm', run: () => { const id = worstAlarm(1); if (id) flyToDevice(id) }, caption: captionAlarm, when: () => !!worstAlarm(1) },
   ].filter(Boolean)
 }
+// ---------------- 预设视角（右下角按钮，§2.6）：全景 / 俯视 / 正面 + 站点配置的分镜（没配的空压站：空压机组 / 后处理）+ 回到默认 ----------------
+const viewList = ref([]), curView = ref('home'), narrowW = ref(false)
+const DIR_TOP = new THREE.Vector3(0, 1, 0.1), DIR_FRONT = new THREE.Vector3(0, 0.36, 1)
+function buildViews() {
+  const P = S.plant, boxes = (xs, pad) => xs.map((x) => x.box.clone().expandByScalar(pad))
+  const list = [{ id: 'home', label: '全景', run: () => goHome() }, { id: 'top', label: '俯视', run: () => flyToBox(homeBoxes(), DIR_TOP) }, { id: 'front', label: '正面', run: () => flyToBox(homeBoxes(), DIR_FRONT) }]
+  const shots = S.v2 ? (S.L.scene.shots || []).filter((sh) => sh.id !== 'home' && sh.title && sh.targets?.length) : []
+  for (const sh of shots) {
+    const xs = sh.targets.map((id) => P.devices.get(id)).filter(Boolean)
+    if (xs.length) list.push({ id: sh.id, label: sh.title, extra: true, run: () => flyToBox(boxes(xs, 0.015), new THREE.Vector3(...(sh.dir || [-0.45, 0.72, 1]))) })
+  }
+  if (!shots.length) for (const [id, label, types] of [['comps', '空压机组', ['compressor']], ['treat', '后处理', ['dryer', 'filter']]]) {
+    const xs = [...P.devices.values()].filter((x) => !x.host && types.includes(x.d.type))
+    if (xs.length > 1) list.push({ id, label, extra: true, run: () => flyToBox(boxes(xs, S.v2 ? 0.2 : 0.4), new THREE.Vector3(0.55, 0.62, 1)) })
+  }
+  viewList.value = list.map(({ id, label, extra }) => ({ id, label, extra: !!extra }))
+  S.viewRun = new Map(list.map((v) => [v.id, v.run]))
+  curView.value = 'home'
+}
+function pickView(id) {
+  curView.value = id
+  S.idleUntil = performance.now() + IDLE_MS
+  if (props.selected) { S.pendingView = id; emit('select', null) } else S.viewRun?.get(id)?.()
+}
+function resetView() { S.pendingView = null; curView.value = 'home'; S.idleUntil = 0; if (props.selected) emit('select', null); else goHome() }
+const shownViews = computed(() => viewList.value.filter((v) => !narrowW.value || !v.extra))
 function worstAlarm(minRank = 2) {
   let best = null, rank = minRank - 1
   for (const d of props.layout?.devices || []) {
@@ -449,11 +501,14 @@ function upstreamTank(id, depth = 0) {
 function applyLiveV2() {
   const D = props.live?.devices || {}
   const P = S.plant
+  let sig = ''
   for (const [id, x] of P.devices) {
     if (x.host) continue                                   // 一体机里的罐：灯在宿主上
     const src = x.d.status_of || (x.d.type === 'part' ? null : id)
-    x.model.setStatus(src && S.byId.has(src) ? libStatusOf(S.byId.get(src), D[src]) : 'stop')
+    const st = src && S.byId.has(src) ? libStatusOf(S.byId.get(src), D[src]) : 'stop'
+    x.model.setStatus(st); sig += st[0]
   }
+  if (sig !== S.statusSig) { S.statusSig = sig; S.renderer.shadowMap.needsUpdate = true }   // 状态姿态（如阀门、门）变了才重画阴影图
   // 表盘：分气块上的 Y60 / 调压过滤器 / 空压机罐压表按压力测点转（0–1.6 MPa 表）
   // 数据来源：压力表 = select 指向的设备；空压机 = 自己的内含罐（part_of）；调压过滤器 = 管路上游最近的罐。量程 params.range（MPa，默认 1.6）
   for (const [id, x] of P.devices) {
@@ -468,6 +523,7 @@ function applyLiveV2() {
   }
   const flows = linkFlows(S.L, props.live)
   for (const l of P.links) { const on = !!flows.get(l.key); for (const o of l.objs) { o.setStatus(on ? 'run' : 'stop'); o.setFlow(on) } }
+  P.arrows?.set(flows)
   for (const t of S.tanks) {
     const pv = D[t.id]?.values?.find((x) => x.key === 'p')
     t.g.update(pv?.quality === 'GOOD' ? pv.value : null, D[t.id]?.state)
@@ -568,7 +624,7 @@ function obstSkip(id) {
 const OC = new THREE.Vector3()
 function modelRects() {
   const out = []
-  const R = props.insets || {}
+  const R = insets()
   const area = (S.W - (R.left || 0) - (R.right || 0)) * (S.H - (R.top || 0) - (R.bottom || 0))
   for (const [id, x] of S.plant.devices) {
     if (!x.box || x.box.isEmpty() || x.d.type === 'workshop' || (S.v2 && x.d.label_mode === 'none')) continue
@@ -597,7 +653,7 @@ function layoutLabels() {
     tmpV.copy(lb.x.anchor).project(S.camera)
     const axp = (tmpV.x + 1) / 2 * S.W
     // 锚点被侧边栏挡住的设备不显示标签（不硬塞进可见区，避免和别的标签叠）
-    const vis = tmpV.z < 1 && tmpV.x > -1.1 && tmpV.x < 1.1 && tmpV.y > -1.1 && tmpV.y < 1.1 && axp < S.W - ((props.insets || {}).right || 0) - 8
+    const vis = tmpV.z < 1 && tmpV.x > -1.1 && tmpV.x < 1.1 && tmpV.y > -1.1 && tmpV.y < 1.1 && axp < S.W - (insets().right || 0) - 8
     const dist = camPos.distanceTo(lb.x.anchor)
     const sel = props.selected === id
     let show = vis, focus = false
@@ -613,14 +669,21 @@ function layoutLabels() {
     }
     if (!show) { lb.el.style.display = 'none'; continue }
     lb.el.style.display = ''
-    const compact = !sel && !lb.alarm && !focus && dist > homeDist * (lb.compact ? 0.58 : 0.66)   // 带回差，镜头在临界距离附近时不来回切
+    const compact = !sel && !lb.alarm && !focus && (S.q.tier === 'low' || dist > homeDist * (lb.compact ? 0.58 : 0.66))   // 带回差，镜头在临界距离附近时不来回切
     if (compact !== lb.compact) { lb.el.classList.toggle('tw3-compact', compact); lb.compact = compact; lb.w = 0 }
     if (!lb.w) { lb.w = lb.el.offsetWidth; lb.h = lb.el.offsetHeight }
     items.push({ lb, id, ax: (tmpV.x + 1) / 2 * S.W, ay: (1 - tmpV.y) / 2 * S.H, p: (sel ? 100 : 0) + (lb.alarm ? 50 : 0) + lb.prio, depth: tmpV.z })
   }
   items.sort((a, b) => b.p - a.p || a.depth - b.depth)
+  // 低档（手机）：只放主设备的标签，最多 q.labels 个（选中 / 告警排在前面），不往远处引长线
+  const low = S.q.tier === 'low'
+  if (low) {
+    const keep = items.filter((it) => !it.lb.part || it.p >= 50).slice(0, S.q.labels)   // 选中 / 告警的部件照样出
+    for (const it of items) if (!keep.includes(it)) it.lb.el.style.display = 'none'
+    items.splice(0, items.length, ...keep)
+  }
   const placed = []
-  const R = props.insets || {}
+  const R = insets()
   // 储气罐刻度牌也是障碍物：标签不压在它上面。schema 2：全景（镜头离得远）隐藏刻度牌，靠近 / 分镜 / 选中才出现
   for (const t of S.tanks) {
     const sp = t.g.sprite
@@ -651,7 +714,7 @@ function layoutLabels() {
     const side = [[-w / 2 - 16, h / 2 + 10], [w / 2 + 16, h / 2 + 10]]
     // 远处候选（带引线）：近处都压着别的标签或机身时，把标签引到空处
     const far = [[-w / 2 - 60, -40], [w / 2 + 60, -40], [0, -140], [-w / 2 - 60, -90], [w / 2 + 60, -90], [-w - 40, 20], [w + 40, 20], [0, -200], [-w / 2 - 110, -150], [w / 2 + 110, -150]]
-    const cands = [...(it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]), ...far]
+    const cands = [...(it.lb.side === 'below' ? [...below, ...OFFS] : it.lb.side === 'right' ? [...right, ...OFFS] : S.v2 ? [...OFFS, ...below, ...side] : [...OFFS, ...side, ...below]), ...(low ? [] : far)]
     const skip = obstSkip(it.id)
     const minY = (R.top || 0) + 4, maxY = S.H - (R.bottom || 0) - h - 4, maxX = S.W - (R.right || 0) - w - 4
     // 防闪（11/13 他的反馈：某些角度标签来回跳）：上一帧选中的位置优先试，换位置要多扣分，几个位置分数差不多时不来回切
@@ -685,12 +748,17 @@ function layoutLabels() {
 // ---------------- 渲染循环（页面隐藏时停） ----------------
 function loop() {
   S.raf = 0
-  if (!S.renderer || document.hidden) { S.running = false; return }
+  if (!S.renderer || document.hidden || S.offscreen) { S.running = false; return }
   S.running = true
+  // 低档限帧（30 帧）：没到时间就只排下一帧
+  const now = performance.now()
+  if (S.q.fps && now - (S.lastFrame || 0) < 1000 / S.q.fps - 2) { S.raf = requestAnimationFrame(loop); return }
+  S.lastFrame = now
   try {
     const dt = Math.min(0.1, S.clock.getDelta())
+    if (watchSlow(dt)) return
     const t = S.clock.elapsedTime
-    if (S.kit) S.kit.tex.flow.offset.y -= dt * 0.9 // 固定速度，只表示通断和方向
+    if (S.kit && !S.reduced) S.kit.tex.flow.offset.y -= dt * 0.9 // 固定速度，只表示通断和方向
     if (S.lib) S.lib.tick(dt, t)
     adaptPixelRatio(dt)
     const pulse = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(t * 4))
@@ -702,7 +770,7 @@ function loop() {
       S.camera.position.lerpVectors(S.fly.p0, S.fly.pos, k)
       S.controls.target.lerpVectors(S.fly.t0, S.fly.target, k)
       setOffset({ x: S.fly.o0.x + (S.fly.off.x - S.fly.o0.x) * k, y: S.fly.o0.y + (S.fly.off.y - S.fly.o0.y) * k })
-      if (S.fly.t >= 1) S.fly = null
+      if (S.fly.t >= 1) { S.fly = null; if (S.plant?.lod) S.renderer.shadowMap.needsUpdate = true }   // 视角按钮 / 飞到设备不触发 controls 的 end：LOD 换级后阴影也要跟着换
     }
     cruiseTick(performance.now())
     S.controls.update(dt)
@@ -713,6 +781,22 @@ function loop() {
 }
 // 自适应分辨率：连续 2 s 平均帧时间 > 20 ms（< 50 fps）就把像素比降 0.25（最低 1）；很流畅（< 12 ms）再慢慢升回去
 // 建场景后前 3 s（shader 编译）不计；升回要连续 3 个窗口都不超过 20 ms（60 Hz 屏 rAF 本身就是 16.7 ms）
+// 低档（手机主动点开的 3D）：建场景 3 s 后，连续 4 s 平均帧时间 > 45 ms（约 22 帧）就退回 2D（emit('slow')，页面提示一句）。
+// 低档本身限 30 帧 = 33.3 ms，阈值不能贴着上限
+function watchSlow(dt) {
+  if (S.q.tier !== 'low') return false
+  const f = S.slow || (S.slow = { t: 0, n: 0 })
+  if (performance.now() < (S.perf.warmUntil || 0)) return false
+  f.t += dt; f.n++
+  if (f.t < 4) return false
+  const avg = f.t / f.n
+  f.t = 0; f.n = 0
+  if (avg <= 0.045) return false
+  S.failed = true
+  dispose()
+  emit('slow', Math.round(avg * 1000))
+  return true
+}
 function adaptPixelRatio(dt) {
   const f = S.perf
   if (performance.now() < (f.warmUntil || 0)) return
@@ -720,7 +804,7 @@ function adaptPixelRatio(dt) {
   if (f.t < 2) return
   const avg = f.t / f.n
   f.t = 0; f.n = 0
-  const max = Math.min(window.devicePixelRatio || 1, 2)
+  const max = S.q.pixelRatio
   let pr = S.renderer.getPixelRatio()
   if (avg > 0.02) { f.calm = 0; if (pr <= 1) return; pr = Math.max(1, pr - 0.25) }
   else if (++f.calm >= 3 && pr < max) { f.calm = 0; pr = Math.min(max, pr + 0.25) }
@@ -751,10 +835,12 @@ function onLost(e) { e.preventDefault(); fail(new Error('WebGL context lost')) }
 function init() {
   try {
     const el = host.value
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-    renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFShadowMap
+    const q = S.q = Q()
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: q.tier === 'low' ? 'default' : 'high-performance' })
+    renderer.setPixelRatio(q.pixelRatio)
+    renderer.shadowMap.enabled = q.shadows            // 低档（手机）关实时阴影，只留模型自带的接触阴影
+    renderer.shadowMap.type = THREE.PCFShadowMap   // three r18x 起 PCF 自带软边（shadow.radius），PCFSoft 已并进来
+    renderer.shadowMap.autoUpdate = false
     renderer.outputColorSpace = THREE.SRGBColorSpace
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.toneMappingExposure = 1.0
@@ -762,7 +848,8 @@ function init() {
     renderer.domElement.addEventListener('webglcontextlost', onLost)
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 300)
-    scene.add(new THREE.HemisphereLight(0xe4ebf2, 0x2a3036, 1.25))
+    const hemi = new THREE.HemisphereLight(0xe4ebf2, 0x2a3036, 1.25)
+    scene.add(hemi)
     const sun = new THREE.DirectionalLight(0xffffff, 2.1)
     sun.position.set(-4, 16, 10)
     sun.castShadow = true
@@ -774,19 +861,27 @@ function init() {
     const fill = new THREE.DirectionalLight(0xbfd2e6, 0.55)
     fill.position.set(12, 6, -8)
     scene.add(fill)
+    S.lights = { hemi, sun, fill }
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
     controls.maxPolarAngle = Math.PI * 0.47
     controls.minDistance = 2.5
     controls.maxDistance = 70
-    controls.addEventListener('start', () => { S.idleUntil = performance.now() + IDLE_MS; S.fly = null; S.shotUntil = 0; S.shot = -1; S.shotTargets = null })
+    controls.addEventListener('end', () => { if (S.plant?.lod) renderer.shadowMap.needsUpdate = true })   // 大场景有 LOD：换级后阴影跟着换
+    controls.addEventListener('start', () => { curView.value = ''; S.idleUntil = performance.now() + IDLE_MS; S.fly = null; S.shotUntil = 0; S.shot = -1; S.shotTargets = null })
     Object.assign(S, { renderer, scene, camera, controls, sun, failed: false })
     scene.add(sun.target)
+    S.rm = matchMedia('(prefers-reduced-motion: reduce)'); S.reduced = S.rm.matches
+    S.onRm = () => { S.reduced = S.rm.matches; if (S.lib) S.lib.motion = !S.reduced }
+    S.rm.addEventListener?.('change', S.onRm)
     applyTheme()
     renderer.domElement.addEventListener('pointerdown', onDown)
     renderer.domElement.addEventListener('pointerup', onUp)
     S.ro = new ResizeObserver(resize)
     S.ro.observe(el)
+    // 滚出屏幕停渲染（新增，§2.7 耗电）；滚回来接着画
+    S.io = typeof IntersectionObserver === 'function' ? new IntersectionObserver(([e]) => { S.offscreen = !e.isIntersecting; if (!S.offscreen) start() }) : null
+    S.io?.observe(el)
     resize()
     build()
     if (S.plant && !S.v2) {
@@ -808,6 +903,7 @@ function resize() {
   const el = host.value
   if (!el || !S.renderer) return
   S.W = el.clientWidth || 1; S.H = el.clientHeight || 1
+  narrowW.value = S.W < 600
   S.renderer.setSize(S.W, S.H)
   S.camera.aspect = S.W / S.H
   S.camera.updateProjectionMatrix()
@@ -828,6 +924,8 @@ function dispose() {
   S.raf = 0
   document.removeEventListener('visibilitychange', onVis)
   S.ro?.disconnect()
+  S.io?.disconnect(); S.io = null
+  S.rm?.removeEventListener?.('change', S.onRm); S.rm = null
   clearPlant()
   S.controls?.dispose()
   if (S.renderer) {
@@ -846,7 +944,7 @@ watch(() => props.layout, () => { build(); refit(false) })
 watch(() => props.live, () => { try { applyLive() } catch (e) { fail(e) } })
 watch(() => props.selected, (id) => {
   applySelected()
-  if (id) { S.idleUntil = performance.now() + 4000; flyToDevice(id) } else { S.shotUntil = 0; props.cruise ? (S.shot = -1) : goHome() }
+  if (id) { curView.value = ''; S.idleUntil = performance.now() + 4000; flyToDevice(id) } else if (S.pendingView) { const v = S.pendingView; S.pendingView = null; S.viewRun?.get(v)?.() } else { S.shotUntil = 0; curView.value = 'home'; props.cruise ? (S.shot = -1) : goHome() }
 })
 watch(() => props.insets, () => refit(true), { deep: true })
 watch(() => props.theme, () => { applyTheme(); build() })
@@ -855,13 +953,17 @@ onMounted(init)
 onBeforeUnmount(dispose)
 defineExpose({ goHome, flyToDevice })
 // 开发 / 截图用：window.__twin3d.shot('power') 直接切分镜；线上构建不暴露
-if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S }
+if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nextShot(S.shotList.findIndex((s) => s.name === n)) }, S, watchSlow, pickView }
 </script>
 
 <template>
-  <div ref="host" class="tw3">
+  <div ref="host" class="tw3" :class="{ 'tw3-low': (quality || {}).tier === 'low' }">
     <svg ref="leaderSvg" class="tw3-leaders" aria-hidden="true"></svg>
     <div ref="labelLayer" class="tw3-labels"></div>
+    <div v-if="views && shownViews.length" class="tw3-views" role="group" aria-label="视角" data-testid="tw3-views">
+      <button v-for="v in shownViews" :key="v.id" type="button" :aria-pressed="curView === v.id" @click="pickView(v.id)">{{ v.label }}</button>
+      <button type="button" class="tw3-home" aria-label="回到默认视角" title="回到默认视角" @click="resetView"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 7.5 8 3l5.5 4.5M4 6.5V13h3V9.5h2V13h3V6.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg></button>
+    </div>
   </div>
 </template>
 
@@ -901,5 +1003,19 @@ if (import.meta.env.DEV) window.__twin3d = { shot: (n) => { S.idleUntil = 0; nex
 .tw3-alarm.tw3-crit{border-color:var(--st-crit);box-shadow:0 0 0 3px color-mix(in srgb,var(--st-crit) 16%,transparent),0 4px 14px var(--tw-lift)}
 .tw3-part{font-size:12px;padding:2px 7px}
 .tw3-part b{font-weight:600}
+.tw3-views{position:absolute;right:12px;bottom:12px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:color-mix(in srgb,var(--tw-tile) 94%,transparent);border:1px solid color-mix(in srgb,var(--tw-line) 70%,transparent);box-shadow:0 2px 10px var(--tw-lift)}
+.tw3-views button{height:30px;padding:0 11px;border-radius:7px;font-size:13px;color:var(--tw-ink2);white-space:nowrap}
+.tw3-views button:hover{color:var(--tw-ink)}
+.tw3-views button:focus-visible{outline:2px solid var(--tw-ink);outline-offset:1px}
+.tw3-views button[aria-pressed=true]{background:var(--tw-ink);color:var(--tw-tile)}
+.tw3-views .tw3-home{display:inline-flex;align-items:center;margin-left:2px;border-left:1px solid var(--tw-line);border-radius:0 7px 7px 0;padding:0 10px}
+.tw3-views .tw3-home svg{width:16px;height:16px}
+/* 手机低档：字不小于 12 px（强哥的规矩），长名字截断不缩字；按钮高 40 */
+.tw3-low .tw3-lbl,.tw3-low .tw3-compact{font-size:12px;line-height:17px}
+.tw3-low .tw3-lbl .tw3-tag,.tw3-low .tw3-compact .tw3-tag,.tw3-low .tw3-v small,.tw3-low .tw3-compact .tw3-v .num{font-size:12px}
+.tw3-low .tw3-lbl:not(.tw3-compact) .tw3-n{display:inline-block;max-width:7em;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+.tw3-low .tw3-views{left:8px;right:8px;bottom:8px;justify-content:space-between}
+.tw3-low .tw3-views button{height:40px;flex:1;font-size:13px}
+.tw3-low .tw3-views .tw3-home{flex:0 0 48px;justify-content:center}
 .tw3-lbl.tw3-sel{border-color:var(--sel);box-shadow:0 0 0 1px var(--sel),0 2px 10px rgba(0,0,0,.25)}
 </style>

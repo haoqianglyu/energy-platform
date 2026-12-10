@@ -294,9 +294,12 @@ export function mockStations() {
 
 // ---------- 数字孪生（本地开发用的最小模拟数据；真实数据见 /api/stations/{id}/twin/*） ----------
 // localStorage['newco.mock.twinBoard']：看板孪生图换一种站形（手机竖排折行的检查和截图用，计划 §9.3）。
-//   'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
+//   'chiller' = 冷站 st-chiller-01（手写 3D 摆位 + 2D 图纸，PR-10b 截图 / 1280 展示模式检查）；'c1' / 'c2' = 只留 1 / 2 台；'c4' / 'c6' / 'c7' = 4 / 6 / 7 台空压机（照 3# 抄，都接进湿罐）；'dryers2' = 两台并联冷干机（湿罐 → 1#、2# 冷干机 → 总管 → 车间）。不设 = 3 台的默认图
 const twinBoard = () => { try { return localStorage.getItem('newco.mock.twinBoard') || '' } catch { return '' } }
+// 冷站夹具（和测试共用 tests/fixtures 那一份）只在本地开发时带上：管理平台的模拟模式也会打包本文件，生产构建里不能有测试数据（scripts/check-dist.mjs 构建后检查）
+const chillerTwin = import.meta.env.DEV ? Object.values(import.meta.glob('../../tests/fixtures/twin-chiller-01.json', { eager: true, import: 'default' }))[0] : null
 export function mockTwinLayout() {
+  if (chillerTwin && twinBoard() === 'chiller') return structuredClone(chillerTwin.layout)
   const lay = mockTwinLayoutBase(), k = twinBoard(), n = +(k.match(/^c(\d)$/)?.[1] || 0)
   if (n && n < 3) {
     const gone = new Set(['c1', 'c2', 'c3'].slice(n))
@@ -336,6 +339,7 @@ function mockTwinLayoutBase() {
   }
 }
 export function mockTwinLive() {
+  if (chillerTwin && twinBoard() === 'chiller') return { station_id: 1, status: 'active', ...structuredClone(chillerTwin.live), ts: new Date().toISOString() }
   const t = Date.now() / 1000
   const p = 0.66 + 0.06 * Math.sin(t / 30)
   const m = (state, kw) => ({ state, label: { LOAD: '运行加载', UNLOAD: '运行卸载', STOP: '停机' }[state], delivering: state === 'LOAD', running: state !== 'STOP',
