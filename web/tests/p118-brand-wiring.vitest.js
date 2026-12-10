@@ -14,8 +14,12 @@ vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   return { ...m, api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.resolve({ items: [], total: 0 })) }) }
 })
+const REP = { date: '2026-12-09', status: 'ok', summary: '运行正常', kpis: [], timeline: [], findings: [], basis: [], created_at: '2026-12-09T07:00:00+08:00' }
 vi.mock('../src/api/client.js', async (orig) => ({ ...(await orig()), getBrand: (...a) => st.getBrand(...a),
-  getStations: (...a) => (st.getStations ? st.getStations(...a) : new Promise(() => {})), getOverview: () => new Promise(() => {}) }))
+  getStations: (...a) => (st.getStations ? st.getStations(...a) : new Promise(() => {})), getOverview: () => new Promise(() => {}),
+  // 日报（打印页眉的测试用）：有一份日报即可，曲线不回
+  getAiLatest: async () => ({ enabled: true }), getAiDaily: async () => ({ date: '2026-12-09', report: REP, index: [] }),
+  getAiReports: async () => ({ items: [], next_cursor: null }), getHistory: () => new Promise(() => {}), getRuns: () => new Promise(() => {}) }))
 vi.mock('../src/auth.js', async (orig) => ({ ...(await orig()), ensureUser: async () => st.authUser }))
 vi.mock('../src/admin/me.js', async (orig) => {
   const m = await orig()
@@ -34,6 +38,7 @@ import LicenseBanner from '../src/components/LicenseBanner.vue'
 import AdminSidebar from '../src/admin/layouts/AdminSidebar.vue'
 import LicenseCard from '../src/admin/components/LicenseCard.vue'
 import Forbidden from '../src/admin/views/Forbidden.vue'
+import Report from '../src/views/Report.vue'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -111,6 +116,34 @@ describe('看板', () => {
   })
 })
 
+describe('日报打印页眉（只在打印时显示，happy-dom 里查 DOM）', () => {
+  test('平台缺省没有这一行；经销商没横版 logo → 首字 + 名称；有横版 logo → 只有图、alt 是品牌名', async () => {
+    stationId.value = 1
+    await mnt(Report, { global: { plugins: [await boardRouter()] } })
+    expect(document.body.textContent).toContain('运行正常')            // 日报出来了
+    expect($('print-brand')).toBeNull()                                 // 缺省：打印件和原来一样
+    applyBrand({ ...AGENT, show_powered_by: false }); await settle()
+    expect($('print-brand').textContent).toContain('锡能云')
+    expect($('print-brand').textContent).not.toContain('刻度云')
+    applyBrand(AGENT); await settle()
+    expect($('print-brand').textContent).toContain('技术支持：刻度云')
+    applyBrand({ ...AGENT, show_powered_by: false, logo_light_url: '/l.png' }); await settle()
+    expect($('print-brand').textContent.trim()).toBe('')
+    expect($('print-brand').querySelector('img').getAttribute('alt')).toBe('锡能云')
+  })
+})
+
+describe('看板入口 main.js', () => {
+  test('main.js 把页面标题挂上了：登录页是刻度云，牌子一换标题跟着换', async () => {
+    const el = document.createElement('div'); el.id = 'app'; document.body.appendChild(el)
+    await import('../src/main.js'); await settle()
+    await new Promise((r) => setTimeout(r, 50)); await settle()
+    expect(document.title).toBe('登录 · 刻度云')
+    applyBrand(AGENT); await settle()
+    expect(document.title).toBe('登录 · 锡能云')
+  })
+})
+
 describe('上次品牌的缓存', () => {
   test('同一账号下次先用缓存；换账号不用、并清掉；退出清掉', async () => {
     primeBrand('a1'); await loadBrand(async () => AGENT)
@@ -173,7 +206,7 @@ describe('管理平台', () => {
     expect([brand.name, brand.ready]).toEqual(['刻度云', false])
     expect(document.title).toBe('登录 · 刻度云管理平台')
   })
-  test('无授权页客服行：经销商 → 经销商客服；经销商没填 → 不显示；品牌没定下来前不显示（不先闪平台客服）；平台缺省 → 平台客服', async () => {
+  test('无授权页客服行：经销商 → 经销商客服；经销商没填 → 不显示；品牌没定下来前 / 取失败不显示（不给贴牌客户看平台客服）；平台缺省 → 平台客服', async () => {
     const r = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
     r.push('/'); await r.isReady()
     setSupport({ name: '平台客服', phone: '400-820-1234', email: '', hours: '' })
@@ -184,6 +217,11 @@ describe('管理平台', () => {
     applyBrand(NO_CONTACT); await settle()
     expect($('forbidden-support')).toBeNull()
     applyBrand(null); await settle()
+    expect($('forbidden-support').textContent).toBe('平台客服：平台客服 400-820-1234')
+    applyBrand(AGENT); await loadBrand(async () => { throw new Error('HTTP 502') }); await settle()
+    expect([brand.name, brand.ready]).toEqual(['刻度云', false])
+    expect($('forbidden-support')).toBeNull()                     // /api/brand 取失败：不给（可能是贴牌的）客户看平台客服
+    await loadBrand(async () => DEF); await settle()
     expect($('forbidden-support').textContent).toBe('平台客服：平台客服 400-820-1234')
   })
   describe('许可卡片（客户侧）按这个项目取品牌', () => {

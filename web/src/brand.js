@@ -53,13 +53,13 @@ export function resetBrand() {
   seq++; cacheUser = null; applyBrand(null, false)
   try { ls()?.removeItem(CACHE_KEY) } catch { /* 隐私模式 */ }
 }
-/** 取品牌并覆盖。fetcher(stationId) 返回 /api/brand 的结果；失败 = 平台缺省。只认最后一次调用的结果；取到了就记进缓存 */
+/** 取品牌并覆盖。fetcher(stationId) 返回 /api/brand 的结果；失败 = 平台缺省（ready = false）。只认最后一次调用的结果；取到了就记进缓存 */
 export async function loadBrand(fetcher, stationId = null) {
   const my = ++seq
   let b = null
   try { b = await fetcher(stationId) } catch { b = null }
   if (my !== seq) return false
-  applyBrand(b)
+  applyBrand(b, !!b)   // 取失败：显示上按平台缺省，但 ready 保持 false——不知道是谁的客户，客服行不显示（不给贴牌客户看平台客服）
   if (b && cacheUser) try { ls()?.setItem(CACHE_KEY, JSON.stringify({ u: cacheUser, b })) } catch { /* 存不下就算了 */ }
   return true
 }
