@@ -10,3 +10,6 @@ secrets/
 web/tests/e2e/shots-failed/
 # 主机本地配置叠加（compose 挂到 api / agent 的 /app/config-local，newco/cfglocal.py），只在服务器上
 /config-local/
+
+# 组态孪生图界面设计稿截图（用 src/shoot.mjs 生成，不进仓库）
+docs/platform-plan/组态孪生图-界面设计/*.png
