@@ -375,3 +375,15 @@ test('说明超 300 字：预演请求符合后端上限（不整批 422），�
   expect($('[data-testid=upload-row-1]').dataset.bad).toBe('blocked')
   expect(saveBtn().disabled).toBe(true)
 })
+
+test('说明里有表情（代理对）：按码点算字数和截断，不拆开半个字符；正好 300 个码点不报（Codex 第 3 轮必须修）', () => {
+  const emo = '😀'
+  const at300 = jsonToPoints(JSON.stringify({ points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V', note: emo.repeat(300) }] }))
+  expect(at300.rows[0].problems).toEqual([])
+  const p = jsonToPoints(JSON.stringify({ points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V', note: 'a'.repeat(299) + emo + emo }] }))
+  expect(p.rows[0].problems.some((x) => x.includes('超过 300 字（现在 301 字）'))).toBe(true)
+  const sent = planBody(p).points[0].note
+  expect([...sent].length).toBe(300)
+  expect(sent.endsWith(emo)).toBe(true)
+  expect(() => new TextEncoder().encode(sent) && encodeURIComponent(sent)).not.toThrow()   // 没有孤立代理项
+})

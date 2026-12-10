@@ -81,7 +81,7 @@ export function toRow(get, line) {
   if (YES.includes(c)) r.counter = true
   else if (!NO.includes(c)) problems.push(`是否累计量「${txt(get('counter'))}」请填 是 / 否`)
   const note = [txt(get('name')), txt(get('desc'))].filter(Boolean).join('；')
-  if (note.length > NOTE_MAX) problems.push(`名称和说明合起来超过 ${NOTE_MAX} 字（现在 ${note.length} 字），请删短`)   // 不悄悄截断（Codex 第 1 轮必须修）
+  if (cpLen(note) > NOTE_MAX) problems.push(`名称和说明合起来超过 ${NOTE_MAX} 字（现在 ${cpLen(note)} 字），请删短`)   // 不悄悄截断（Codex 第 1 轮必须修）
   if (note) r.note = note
   if (txt(get('name'))) r.name = txt(get('name')).slice(0, 60)   // 只在前端用（列出丢弃了哪些行），不发给后端
   // 原始格子留在行上（只在前端用）：预览里改一行时以它为底，只盖用户改过的项，解析失败被丢掉的字段不会变成「没填」
@@ -89,7 +89,10 @@ export function toRow(get, line) {
   return { row: r, problems }
 }
 const NOTE_MAX = 300, MANUAL_MAX = 500
-const manualProblem = (meta) => (meta.manual && meta.manual.length > MANUAL_MAX ? `手册出处超过 ${MANUAL_MAX} 字（现在 ${meta.manual.length} 字），请删短` : '')
+// 字数按 Unicode 码点算（同后端 max_length），截断也按码点，不拆开表情等代理对（Codex 第 3 轮必须修）
+const cpLen = (t) => [...t].length
+const cpCut = (t, n) => [...t].slice(0, n).join('')
+const manualProblem = (meta) => (meta.manual && cpLen(meta.manual) > MANUAL_MAX ? `手册出处超过 ${MANUAL_MAX} 字（现在 ${cpLen(meta.manual)} 字），请删短` : '')
 const CELLS = ['fc', 'addr', 'key', 'unit', 'scale', 'type', 'interval_s', 'lo', 'hi', 'counter', 'name', 'desc']
 
 /**
@@ -196,7 +199,7 @@ export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
   ...(parsed.meta.manual ? { manual: parsed.meta.manual } : {}),   // 超长已作为文件问题挡住保存，这里不截
   // 这几个只在前端用。说明超长的行本地已报问题、挡保存；发去预演时截到后端上限，免得整批 422 让行问题显示不出来（Codex 第 2 轮必须修）
-  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => (r.note?.length > NOTE_MAX ? { ...r, note: r.note.slice(0, NOTE_MAX) } : r)),
+  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => (r.note && cpLen(r.note) > NOTE_MAX ? { ...r, note: cpCut(r.note, NOTE_MAX) } : r)),
 })
 
 export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')
