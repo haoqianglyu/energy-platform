@@ -20,7 +20,7 @@ import EnergyTab from '../src/admin/components/EnergyTab.vue'
 import AddDeviceDialog from '../src/admin/components/AddDeviceDialog.vue'
 import DeviceConfigTab from '../src/admin/components/DeviceConfigTab.vue'
 import MultiTotalConfirm from '../src/admin/components/MultiTotalConfirm.vue'
-import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions, multiTotalsOf, multiAsk } from '../src/admin/energy.js'
+import { canSeeEnergy, canEditEnergy, canEditEnergyDict, energyErr, meterBody, batchBody, areaTree, subOptions, multiTotalsOf, multiAsk, askMultiTotal } from '../src/admin/energy.js'
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await flushPromises(); await nextTick() } }
 const $ = (s) => document.body.querySelector(`[data-testid="${s}"]`)
@@ -232,6 +232,17 @@ describe('用电分类页签', () => {
     $('multi-total-ok').click(); await settle()
     expect(api.batchEnergyMeters.mock.calls.map((c) => c[1].confirm_multi_total)).toEqual([undefined, true])
     expect(shown('energy-batch-dialog')).toBe(false)
+  })
+  test('确认框开着时切页面（浏览器后退）按取消处理，不会在别的页面把请求发出去', async () => {
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:p(.*)*', component: { render: () => null } }] })
+    router.push('/a'); await router.isReady()
+    const w = mount(MultiTotalConfirm, { attachTo: document.body, global: { plugins: [router] } }); mounted.push(w); await settle()
+    const ans = askMultiTotal(['meter-y'])
+    await settle()
+    expect(shown('multi-total-confirm')).toBe(true)
+    await router.push('/b'); await settle()
+    expect(await ans).toBe(false)
+    expect(multiAsk.resolve).toBe(null)
   })
   test('批量：多选后设大类，总表不带大类；提交体整批一次', async () => {
     await mnt(EnergyTab, { project: P9 })

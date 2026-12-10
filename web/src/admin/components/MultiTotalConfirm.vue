@@ -3,13 +3,17 @@
 // 这里列出现有总表位号，确认后由调用方带 confirm_multi_total 重发（energy.js 的 withMultiTotal）。全站一个，挂在 AdminLayout。
 // 模态：打开时下面不模态的编辑 / 移回对话框不会被点到外面而关掉。要问时才挂上（v-if）：这样它的弹层排在 body 最后，
 // 盖在已经打开的编辑 / 移回对话框上面（同是 z-50，先挂上的弹层会被后打开的对话框盖住）。
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { DIALOG_TOUCH } from '../devcfg.js'
 import { multiAsk, answerMultiTotal } from '../energy.js'
 
 const open = computed(() => !!multiAsk.resolve)
+// 确认框开着时切页面（如浏览器后退）按取消处理：否则确认后请求照样写进原来的项目，页面却已经换了、看不到结果
+const route = useRoute()
+if (route) watch(() => route.fullPath, () => { if (multiAsk.resolve) answerMultiTotal(false) })
 </script>
 
 <template>
