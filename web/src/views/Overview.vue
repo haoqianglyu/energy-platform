@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
 import {
   Zap, Power, Activity, Droplet, Gauge, TriangleAlert, Server, Percent, ChevronRight, ChevronDown, Calendar, Download, FileText, Thermometer, Snowflake, Cpu,
 } from '@lucide/vue'
-import { overview, now, refreshNow, stations, stationId } from '../store.js'
+import { overview, now, refreshNow, stations, stationId, products } from '../store.js'
 import { ackAlarm, getRuns } from '../api/client.js'
 import { fmt, range, hhmm, hms, duration, STATION_TZ } from '../format.js'
 import { quickRange } from '../ranges.js'
@@ -254,7 +254,9 @@ const msum = computed(() => {
   ]
 })
 // AI 巡检：站点未启用（冷站等）→ 不显示巡检条，也不显示 AI 解读
-const ai = useAiLatest()
+// 产品决策「总览卡片跟着模块显示」（P1-12）：没开通设备运维 = 不出 AI 巡检条 / 诊断报告入口、不出工艺图卡片，也不发 /ai/latest、/twin/* 请求
+const ops = computed(() => products.value.includes('ops'))
+const ai = useAiLatest(60000, ops)
 const aiState = computed(() => patrolState(ai.data.value))
 const aiOn = computed(() => aiState.value.kind !== 'disabled')
 // 实验台（启停式小机）诊断发现：平台诊断数据生成，key 与 AI 发现一致，卡片下按 key 挂 AI 解读（匹配不到不显示）
@@ -354,7 +356,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
 
     <div class="grid grid-cols-[minmax(0,1fr)_452px] items-start gap-4 max-[1280px]:grid-cols-[minmax(0,1fr)_400px] max-[1100px]:grid-cols-1 max-[600px]:gap-3">
       <div class="flex min-w-0 flex-col gap-4 max-[600px]:gap-3">
-        <ProcessCard />
+        <ProcessCard v-if="ops" />
         <SceneTrends v-if="sc" v-model:range="sceneRange" :trends="sc.trends" :notice="sc.notice" />
         <TrendPair v-else v-model:range="trendRange" />
 

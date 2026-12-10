@@ -6,6 +6,8 @@ import SiteFooter from './components/icp/SiteFooter.vue'
 const AppHeader = defineAsyncComponent(() => import('./components/AppHeader.vue'))
 const LicenseBanner = defineAsyncComponent(() => import('./components/LicenseBanner.vue'))
 const MobileTabbar = defineAsyncComponent(() => import('./components/MobileTabbar.vue'))
+// 没开通模块的页面（开关开时）换成一句说明（P1-12）
+const ProductGate = defineAsyncComponent(() => import('./components/ProductGate.vue'))
 // 复制编码等提示（CopyCode 用 toast）：登录后才加载
 const Toaster = defineAsyncComponent(() => import('@/components/ui/sonner').then((m) => m.Toaster))
 // 只在登录后轮询；退出 / 会话失效时停掉并清空数据
@@ -23,7 +25,7 @@ watch(user, async (u) => {
   <div v-else-if="user" class="app">
     <AppHeader />
     <LicenseBanner />
-    <router-view />
+    <ProductGate><router-view /></ProductGate>
     <SiteFooter />
     <MobileTabbar />
   </div>

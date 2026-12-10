@@ -25,6 +25,7 @@ import ApplicationDrawer from '../components/ApplicationDrawer.vue'
 import ChangeAgentDialog from '../components/ChangeAgentDialog.vue'
 import LicenseBadge from '../components/LicenseBadge.vue'
 import { LIC_LABEL, LIC_KEYS } from '../../license.js'
+import { productsText } from '../../products.js'   // 模块不单独占一列（表已 8–9 列）：只开一个模块的在许可格里多一行「仅…」（P1-12）
 import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { pending } from '../pending.js'
@@ -148,7 +149,7 @@ const onSaved = () => list.reload()
               <span v-else class="text-muted-foreground">—</span>
             </TableCell>
             <TableCell><span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span></TableCell>
-            <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /></TableCell>
+            <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /><div v-if="p.license?.products?.length === 1" class="mt-0.5 text-xs text-muted-foreground" data-testid="lic-cell-products">仅{{ productsText(p.license.products) }}</div></TableCell>
             <TableCell v-if="platform || agentSide" class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
             <TableCell @click.stop>
               <DropdownMenu :modal="false">

@@ -10,7 +10,9 @@ import { maskStale, STALE_MS } from './state.js'
 import { simStation } from './sim.js'
 import { createPoller } from '../lib/usePolling.js'
 
-export function useTwin(intervalMs = 2000) {
+// enabled（ref，可选）：false = 不拉布局、不轮询（展示模式：项目没开通设备运维时不调 /twin/*，P1-12）
+export function useTwin(intervalMs = 2000, { enabled = null } = {}) {
+  const on = () => !enabled || !!enabled.value
   const layout = shallowRef(null)
   const raw = shallowRef(null)
   const error = ref('')
@@ -28,7 +30,7 @@ export function useTwin(intervalMs = 2000) {
     raw.value = null
     lastOk.value = 0
     error.value = ''
-    if (sid == null) { layout.value = null; return }
+    if (sid == null || !on()) { layout.value = null; return }
     // 先用本地缓存的布局立即画出来（布局很少变），后台再拉最新的；拉失败时继续用缓存，不显示「加载失败」
     const key = `twin-layout:${sid}`
     let cached = null
@@ -52,7 +54,7 @@ export function useTwin(intervalMs = 2000) {
   }
   async function tick() {
     clock.value = Date.now()
-    if (stationId.value == null || !layout.value) return
+    if (stationId.value == null || !layout.value || !on()) return
     const my = gen
     try {
       const l = await getTwinLive(stationId.value)
@@ -66,7 +68,7 @@ export function useTwin(intervalMs = 2000) {
   const retry = () => { backoff = 2000; layout.value ? poller.refresh() : loadLayout(stationId.value) }
   // 数据年龄（stale 判定）靠 clock：每秒走一次，不发请求；回前台先按年龄判（poller 自己会立即刷新）
   const onVis = () => { clock.value = Date.now() }
-  watch(stationId, (sid) => loadLayout(sid))
+  watch([stationId, on], ([sid]) => loadLayout(sid))
   onMounted(() => {
     poller.start()   // 先启动，loadLayout 缓存命中时的 refresh 才生效
     loadLayout(stationId.value)
