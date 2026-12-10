@@ -35,7 +35,7 @@ const moreC = (doc, n) => {
   return { ...doc, devices: [...doc.devices.slice(0, 3), ...add, ...doc.devices.slice(3)], links: [...add.map((d) => [d.id, 'v1']), ...doc.links] }
 }
 const DEMO1 = read('../config/twin/st-demo-01.json')
-const SITES = { 'st-demo-01': v1(DEMO1), 'demo-b': v1(read('../tests/fixtures/twin_demo_site.json')), 'st-demo-01+c4': v1(moreC(DEMO1, 4)), '6 台空压机': v1(moreC(DEMO1, 6)) }
+const SITES = { 'st-demo-01': v1(DEMO1), 'demo-b': v1(read('../tests/fixtures/twin_demo_site.json')), 'st-demo-01+c4': v1(moreC(DEMO1, 4)), '6 台空压机': v1(moreC(DEMO1, 6)), '7 台空压机': v1(moreC(DEMO1, 7)) }
 
 let w
 afterEach(() => { w?.unmount(); w = null })
@@ -541,13 +541,59 @@ test('折行不碰横向（桌面）图，也不碰没超宽的竖排：st-demo-
   expect(new Set([...h.nodes].filter(([id]) => /^c\d$/.test(id)).map(([, q]) => q.x)).size).toBe(1)
 })
 
-test('折行 并联冷干机（一列两行）：设备仍在中轴上；上一台的出口管和下一台的进口管不相碰（管外沿 7 宽），不画成串联', () => {
+// 路径的折点（pipePath 的 M / L 端点和圆角的终点；圆角按 Q 的终点算），用来找横线、竖线段
+const corners = (d) => (d.match(/[MLQ][^MLQ]*/g) || []).map((c) => c.slice(1).trim().split(/[ ,]+/).map(Number).slice(-2))
+test('折行 并联冷干机（一列两行）：设备仍在中轴上；上一台的出口管和下一台的进口管不相碰，进口不回中轴、从卡片左角进，两根横线上下分开、左右不重叠，不画成串联', () => {
   const g = layout2D(PAR, 'v'), d1 = g.nodes.get('d1'), d2 = g.nodes.get('d2')
   expect(d1.x).toBe(g.nodes.get('v1').x)
   expect(d2.x).toBe(d1.x)
   expect(d2.y).toBeGreaterThan(d1.y)
-  const out = pathPts(g.links.find((l) => l.a === 'd1').d), inn = pathPts(g.links.find((l) => l.b === 'd2').d)
+  const outD = g.links.find((l) => l.a === 'd1').d, inD = g.links.find((l) => l.b === 'd2').d
+  const out = pathPts(outD), inn = pathPts(inD)
   let near = Infinity
   for (const [x, y] of out) for (const [u, v] of inn) near = Math.min(near, Math.hypot(x - u, y - v))
   expect(near).toBeGreaterThanOrEqual(7)
+  // 进口不回中轴：2# 进口路径（从湿罐下来，在母线处拐去左边竖缝）过了 1# 之后没有一点落在中轴上（Opus 第 1 轮建议 4：中轴是 1# 出口往下落的地方）；最后一段竖着进卡片顶边（冷干机竖排进口 −30），落在卡片左半边、顶边平直段里（最窄卡片 64 宽、圆角 10）
+  expect(inn.filter(([x, y]) => y > d1.y && Math.abs(x - d2.x) < 1), '2# 进口回到了中轴').toEqual([])
+  const end = inn.at(-1)
+  expect(end[1]).toBeCloseTo(d2.y - 30, 5)
+  expect(d2.x - end[0]).toBeGreaterThanOrEqual(14)
+  expect(d2.x - end[0]).toBeLessThanOrEqual(22)
+  // 行间横缝里的两根横线：1# 出口横线（从中轴往右）在上、2# 进口横线（从左边竖缝往右到卡片左角）在下，中心相距 ≥ 18；左右不重叠
+  const between = (y) => y > d1.y + d1.h / 2 && y < d2.y - d2.h / 2
+  const hseg = (pts) => pts.slice(1).map((q, i) => [pts[i], q]).filter(([a, b]) => a[1] === b[1] && a[0] !== b[0] && between(a[1]))
+  const [ho] = hseg(corners(outD)), [hi] = hseg(corners(inD))
+  expect(ho, '1# 出口在行间横缝里的横线').toBeTruthy()
+  expect(hi, '2# 进口在行间横缝里的横线').toBeTruthy()
+  expect(hi[0][1] - ho[0][1]).toBeGreaterThanOrEqual(18)
+  expect(Math.max(hi[0][0], hi[1][0])).toBeLessThan(Math.min(ho[0][0], ho[1][0]))
+})
+
+test('折行 7 台空压机：3 + 3 + 1，最后一行那台居中（在湿罐正上方）；中间两行走竖缝，最后一行直下；不超宽、不重叠、连线不穿设备', () => {
+  const g = layout2D(SITES['7 台空压机'], 'v'), v = g.nodes.get('v1')
+  const cs = [...g.nodes].filter(([id]) => /^c\d$/.test(id)).map(([id, q]) => ({ id, ...q }))
+  const ys = [...new Set(cs.map((q) => q.y))].sort((a, b) => a - b)
+  expect(ys.map((y) => cs.filter((q) => q.y === y).length)).toEqual([3, 3, 1])
+  const last = cs.find((q) => q.y === ys[2])
+  expect(last.x).toBeCloseTo(v.x, 5)
+  expect(last.x).toBeCloseTo(g.w / 2, 5)
+  for (const q of cs) if (q.y === ys[2]) expect(q.exit, q.id).toBeUndefined(); else expect(q.exit, q.id).toBeTruthy()
+  // 不超宽：图宽 ≤ 390 宽看板的内容宽，每台都在图里
+  expect(g.w).toBeLessThanOrEqual(PHONE_W)
+  for (const q of cs) expect(q.x - q.w / 2 >= 0 && q.x + q.w / 2 <= g.w, q.id).toBe(true)
+  // 不重叠：所有设备的占位框两两不相交
+  const all = [...g.nodes]
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
+    const [a, A] = all[i], [b, B] = all[j]
+    expect(Math.abs(A.x - B.x) >= (A.w + B.w) / 2 - 0.01 || Math.abs(A.y - B.y) >= (A.h + B.h) / 2 - 0.01, `${a} 和 ${b} 重叠`).toBe(true)
+  }
+  // 连线不穿设备：每条连线只碰自己两端的设备
+  for (const l of g.links) for (const q of pathPts(l.d)) for (const [id, n] of g.nodes) if (id !== l.a && id !== l.b) expect(inside(q, n), `${l.a}>${l.b} 穿过 ${id}`).toBe(false)
+  // 每台的支管从出口出、到湿罐进口
+  for (const l of g.links.filter((x) => /^c\d$/.test(x.a))) {
+    const p = pathPts(l.d), A = g.nodes.get(l.a)
+    expect(p[0], l.a).toEqual([A.x, A.y + 50])
+    expect(p.at(-1)[0], l.a).toBeCloseTo(v.x, 5)
+    expect(p.at(-1)[1], l.a).toBeCloseTo(v.y - 70, 5)
+  }
 })
