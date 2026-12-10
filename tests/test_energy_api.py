@@ -158,7 +158,7 @@ class BreakdownTest(unittest.TestCase):
         self.assertEqual(len(d["buckets"]), 366)
         self.assertEqual(d["total"]["kwh"][0], 24.0)
         self.assertEqual(d["series"][0]["kwh"][0], 40 * 24.0)
-        self.assertLess(took, 2.0)
+        self.assertLess(took, 5.0)   # 宽一点防机器负载偶发失败（Codex 第 2 轮建议 2）；O(n²) 回退时远超此值
 
 
 class CacheTest(unittest.TestCase):
@@ -186,21 +186,48 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(list(AE._cache), ["new"])
 
     def test_same_key_concurrent_computed_once(self):
-        """同键并发合并（第 2 轮建议 1）：两个请求同时要同一个键，只算一次，后到的拿前一个的结果。"""
+        """同键并发合并（第 2 轮建议 1）：三个请求同时要同一个键，只算一次，后到的拿前一个的结果。
+        时序用事件控制（Codex 第 2 轮建议 2）：第一个请求在算的时候，等另外两个都已经越过缓存检查、
+        卡在键锁上了，才让它算完——这样后两个不可能靠「来晚了直接命中缓存」蒙混过关。"""
         import threading
-        import time
+        real = AE._key_lock("same")
+        waiting, go = threading.Semaphore(0), threading.Event()
         calls, out = [], []
+
+        class Spy:
+            def __enter__(self):
+                waiting.release()
+                return real.__enter__()
+
+            def __exit__(self, *exc):
+                return real.__exit__(*exc)
 
         def fn():
             calls.append(1)
-            time.sleep(0.2)
+            self.assertTrue(go.wait(5))
             return len(calls)
-        ts = [threading.Thread(target=lambda: out.append(AE.cached("same", fn, True))) for _ in range(3)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
+        with mock.patch.object(AE, "_key_lock", return_value=Spy()):
+            ts = [threading.Thread(target=lambda: out.append(AE.cached("same", fn, True))) for _ in range(3)]
+            for t in ts:
+                t.start()
+            for _ in range(3):   # 三个线程都已进入「拿键锁」这一步
+                self.assertTrue(waiting.acquire(timeout=5))
+            go.set()
+            for t in ts:
+                t.join(5)
         self.assertEqual((len(calls), out), (1, [1, 1, 1]))
+
+    def test_valid_subitem_aliases_computed_once(self):
+        """Codex 第 2 轮建议 1：合法别名 1 / 01 / 00001 连续请求，只算一次、只占一个缓存键。"""
+        st = {"id": 7, "tz": "Asia/Shanghai", "code": "x"}
+        seen = []
+        with mock.patch.object(AE, "_station", return_value=st), mock.patch.object(AE.A, "pool", mock.MagicMock()), \
+                mock.patch.object(AE, "breakdown_data", side_effect=lambda *a: seen.append(a[-1]) or {"ok": 1}), \
+                mock.patch.object(AE, "_limited", side_effect=lambda fn: fn(None)):
+            for sub in ("1", "01", "00001", "001"):
+                self.assertEqual(AE.energy_breakdown("x", None, range="7d", start=None, end=None, by="device",
+                                                     category="hvac", subitem=sub), {"ok": 1})
+        self.assertEqual((seen, list(AE._cache)), (["1"], ["energy-bd:7:7d:device:hvac:1"]))
 
     def test_subitem_aliases_share_one_key_and_locks_fixed(self):
         """Codex 第 1 轮必须修 2：subitem 的数字别名（01、001…）规范成同一个 id，只算一次、只占一个缓存键；
