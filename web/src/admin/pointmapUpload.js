@@ -82,6 +82,7 @@ export function toRow(get, line) {
   else if (!NO.includes(c)) problems.push(`是否累计量「${txt(get('counter'))}」请填 是 / 否`)
   const note = [txt(get('name')), txt(get('desc'))].filter(Boolean).join('；')
   if (note) r.note = note.slice(0, 300)
+  if (txt(get('name'))) r.name = txt(get('name')).slice(0, 60)   // 只在前端用（列出丢弃了哪些行），不发给后端
   return { row: r, problems }
 }
 
@@ -182,7 +183,7 @@ export function reparse(r, edits) {
 export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
   ...(parsed.meta.manual ? { manual: parsed.meta.manual.slice(0, 500) } : {}),
-  points: parsed.rows.map(({ problems, ...r }) => r),
+  points: parsed.rows.map(({ problems, name, ...r }) => r),
 })
 
 export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')

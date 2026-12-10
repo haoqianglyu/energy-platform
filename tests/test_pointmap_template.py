@@ -31,5 +31,6 @@ class PointmapTemplateTest(unittest.TestCase):
         self.assertIn("xl/worksheets/sheet1.xml", names)
         self.assertIn("xl/worksheets/sheet2.xml", names)
         sst = z.read("xl/sharedStrings.xml").decode()
+        self.assertIn("累计量建议 60", sst)
         for k in gen.KEYS:
             self.assertIn(f">{k}<", sst, f"填写说明里缺测点键 {k}")

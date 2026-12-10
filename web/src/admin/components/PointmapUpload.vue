@@ -21,7 +21,7 @@ const lineName = (n) => (isJson.value ? `第 ${n} 个测点` : `第 ${n} 行`)
 async function pick(e) {
   const f = e.target.files?.[0]; e.target.value = ''
   if (!f) return
-  file.value = f; loaded.value = true; plan.value = null; err.value = ''; ed.row = null; busy.value = '正在读取文件…'
+  file.value = f; loaded.value = true; plan.value = null; err.value = ''; ed.row = null; dropped.value = []; busy.value = '正在读取文件…'
   try { parsed.value = await readPointFile(f) } catch (x) { parsed.value = null; err.value = `读不了这个文件（${errText(x)}）。请用 xlsx、UTF-8 编码的 csv，或 json。`; busy.value = ''; return }
   busy.value = ''
   await runPlan()
@@ -44,7 +44,16 @@ const shown = computed(() => (onlyBad.value ? bad.value : rows.value))
 watch([plan, parsed], () => {
   content.value = plan.value && !blocked.value.length && !parsed.value.fileProblems.length && !plan.value.gateway_errors?.length ? { ...(parsed.value.extra || {}), ...plan.value.content } : null
 })
-const pollText = (p) => `FC${String(p.fc).padStart(2, '0')} ${hex4(p.start)} × ${p.count}${p.interval_s ? `，${p.interval_s} 秒` : ''}`
+const pollText = (p) => `FC${String(p.fc).padStart(2, '0')} ${hex4(p.start)} × ${p.count}，${p.interval_s ? `${p.interval_s} 秒` : '按网关周期（缺省 1 秒）'}`
+// 显式丢弃没放进点表的行（产品决策 2026-12-10）：用户点了才丢，并列出丢了哪些；没点就照旧挡保存。重新选文件时清空
+const dropped = ref([])
+async function dropBlocked() {
+  const gone = new Set(blocked.value.map((x) => x.r.row))
+  dropped.value = [...dropped.value, ...blocked.value.map((x) => ({ row: x.r.row, label: x.r.name || x.r.note || x.r.key || '（没填名称）' }))]
+  parsed.value.rows = parsed.value.rows.filter((r) => !gone.has(r.row))
+  ed.row = null
+  await runPlan()
+}
 const scaleText = (s) => (s != null && s !== 1 ? `× ${s}` : '')
 
 function edit(r) { ed.row = r.row; ed.f = { fc: r.fc == null ? '' : String(r.fc).padStart(2, '0'), addr: Number.isInteger(r.addr) ? hex4(r.addr) : '', key: r.key, unit: r.unit, type: r.type, scale: r.scale == null ? '' : String(r.scale) } }
@@ -77,15 +86,19 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
       <div class="flex items-start gap-2 text-sm" data-testid="upload-summary">
         <component :is="blocked.length ? CircleAlert : CircleCheck" class="mt-0.5 size-4 shrink-0" :class="blocked.length ? 'text-destructive' : 'text-[var(--ui-success)]'" />
         <p>共 <b class="tabular-nums">{{ rows.length }}</b> 个测点，<b class="tabular-nums">{{ plan.stats.points }}</b> 个放进点表，自动分成 <b class="tabular-nums">{{ plan.stats.polls }}</b> 个轮询块。
-          <template v-if="blocked.length"><b class="tabular-nums text-destructive" data-testid="upload-blocked">{{ blocked.length }}</b> 个没放进去，改好这几行或改文件重新选择后才能保存。</template>
+          <template v-if="blocked.length"><b class="tabular-nums text-destructive" data-testid="upload-blocked">{{ blocked.length }}</b> 个没放进去，改好这几行、改文件重新选择，或者不导入这几行，才能保存。</template>
           <template v-else-if="bad.length"><b class="tabular-nums">{{ bad.length }}</b> 个有问题，可以先存草稿，发布前要改好。</template></p>
       </div>
       <ul v-if="plan.gateway_errors?.length" class="list-disc rounded-md border border-destructive/40 bg-destructive/10 py-2 pr-3 pl-7 text-sm text-destructive" role="alert" data-testid="upload-gateway-errors"><li v-for="e in plan.gateway_errors" :key="e">{{ e }}</li></ul>
+      <Button v-if="blocked.length" type="button" variant="outline" class="h-10 w-fit" :disabled="!!busy" data-testid="upload-drop" @click="dropBlocked">不导入这 {{ blocked.length }} 行（暂不支持 / 有错的）</Button>
+      <div v-if="dropped.length" class="rounded-md bg-muted px-3 py-2 text-xs" data-testid="upload-dropped"><p class="font-medium">已不导入 {{ dropped.length }} 行（没存进草稿）：</p>
+        <ul class="mt-1 flex flex-col gap-0.5"><li v-for="x in dropped" :key="x.row" :data-testid="`dropped-${x.row}`">{{ lineName(x.row) }} {{ x.label }}</li></ul></div>
       <dl class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <dt class="text-muted-foreground">字节序</dt><dd class="font-mono">{{ plan.content.byte_order || '没填（按 ABCD）' }}</dd>
         <template v-if="plan.content.manual"><dt class="text-muted-foreground">手册出处</dt><dd class="break-words">{{ plan.content.manual }}</dd></template>
         <dt class="text-muted-foreground">轮询块</dt>
         <dd class="flex flex-wrap gap-1" data-testid="upload-polls"><span v-for="p in plan.polls" :key="`${p.fc}-${p.start}`" class="rounded bg-muted px-1.5 py-0.5 font-mono">{{ pollText(p) }}</span><span v-if="!plan.polls.length" class="text-muted-foreground">没有</span></dd>
+        <dd v-if="plan.polls.length" class="col-start-2 text-muted-foreground" data-testid="upload-polls-note">按地址首尾相接合并，地址有空隙的分开读（读到设备没定义的寄存器会整块失败），所以块数可能比手写的多。</dd>
       </dl>
       <TickBox v-if="bad.length" class="w-fit text-sm" :checked="onlyBad" data-testid="upload-only-bad" @change="onlyBad = $event.target.checked">只看有问题的（{{ bad.length }}）</TickBox>
       <ul class="flex max-h-[45vh] flex-col divide-y overflow-y-auto rounded-lg border" data-testid="upload-rows">

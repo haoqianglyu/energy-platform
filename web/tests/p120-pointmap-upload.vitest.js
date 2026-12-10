@@ -248,3 +248,29 @@ test('网关结构上限（轮询块 > 64）：预演报出来，不让保存', 
   expect($('[data-testid=upload-gateway-errors]').textContent).toContain('超过网关上限 64')
   expect(saveBtn().disabled).toBe(true)
 })
+
+test('不导入暂不支持的行：点了才丢，列出丢了哪几行（行号 + 名称）；剩下的能保存；重新选文件清空', async () => {
+  await openUpload(); await pickFile('a.csv', CSV)
+  expect($('[data-testid=upload-dropped]')).toBeNull()
+  expect(saveBtn().disabled).toBe(true)
+  expect($('[data-testid=upload-drop]').textContent).toContain('不导入这 3 行')
+  await click('[data-testid=upload-drop]')
+  expect([...document.querySelectorAll('[data-testid^=dropped-]')].map((e) => e.textContent.trim())).toEqual(['第 7 行 输出功率', '第 8 行 累计电能', '第 9 行 电压'])
+  expect($('[data-testid=upload-row-7]')).toBeNull()
+  expect(api.profilePlan.mock.calls.at(-1)[0].points.map((p) => p.row)).toEqual([5, 6, 10])
+  expect(api.profilePlan.mock.calls.at(-1)[0].points.every((p) => !('name' in p))).toBe(true)   // 名称只在前端用
+  expect($('[data-testid=upload-drop]')).toBeNull()
+  expect(saveBtn().disabled).toBe(false)
+  await click('[data-testid=draft-save]')
+  expect(api.createProfile.mock.calls[0][1].content.points.map((p) => p.key)).toEqual(['freq_hz', 'i', 'temp_c'])
+  await pickFile('a.csv', CSV)
+  expect($('[data-testid=upload-dropped]')).toBeNull()
+  expect(saveBtn().disabled).toBe(true)
+})
+
+test('轮询块：没填读周期显示「按网关周期（缺省 1 秒）」，并说明有空隙的分开读', async () => {
+  await openUpload()
+  await pickFile('g.csv', '地址,平台测点键,数据类型,单位,读周期\n0,u,uint16,V,\n5,i,uint16,A,60\n')
+  expect([...document.querySelectorAll('[data-testid=upload-polls] span')].map((e) => e.textContent)).toEqual(['FC03 0x0000 × 1，按网关周期（缺省 1 秒）', 'FC03 0x0005 × 1，60 秒'])
+  expect($('[data-testid=upload-polls-note]').textContent).toContain('地址有空隙的分开读')
+})
