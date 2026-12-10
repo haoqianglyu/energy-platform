@@ -165,7 +165,7 @@ test('手机横滑时，初始位置滚到告警设备（空压站图元也算�
 })
 
 // ① 坐标式图（冷站、空压站）：每台都挂长告警，告警行（按文字宽度和对齐算出的框）不压到别的设备图元
-test.each([['twin-chiller-01', () => read('tests/fixtures/twin-chiller-01.json').layout], ['schematic-air', () => read('public/_shot/schematic-air.json').layout]])('① 坐标式 %s：告警行不压别的图元', async (_, get) => {
+test.each([['twin-chiller-01', () => read('tests/fixtures/twin-chiller-01.json').layout], ['schematic-air', () => read('tests/fixtures/twin-schematic-air.json').layout]])('① 坐标式 %s：告警行不压别的图元', async (_, get) => {
   const layout = get()
   w = mount(TwinSchematic2D, { props: { layout, live: alarmed(layout) } })
   await flushPromises()
