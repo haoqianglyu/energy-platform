@@ -1,17 +1,17 @@
 <script setup>
-// 单读数传感器（多读数的按通用卡片画，见 isCard）
+// 单读数传感器（多读数的按通用卡片画，见 isCard）：仪表圈写类型（TE），名称和读数写在右边
+import Lbl from './Lbl.vue'
 import { fmtVal } from '../../../twin/state.js'
 import { nodeProps, stLabel } from './common.js'
 
 defineProps(nodeProps)
+const cx = (x, o) => -x.n.w / 2 + 24
+const vals = (x) => (x.d?.values || []).map((v) => `${fmtVal(v)} ${v.unit || ''}`).join(' · ')
 </script>
 
 <template>
-  <circle class="tw-bub" :cx="o === 'h' ? -44 : -x.n.w / 2 + 24" cy="0" r="15" />
-  <text class="tw-bub-t" :x="o === 'h' ? -44 : -x.n.w / 2 + 24" y="3">{{ (x.dev.tag || 'TE').split('-')[0] }}</text>
-  <text class="tw-lbl" :x="o === 'h' ? -24 : -x.n.w / 2 + 46" y="-6">{{ x.dev.name }}</text>
-  <text class="tw-val-s" :x="o === 'h' ? -24 : -x.n.w / 2 + 46" y="9">
-    <tspan v-for="(v, i) in x.d?.values || []" :key="v.key">{{ i ? ' · ' : '' }}{{ fmtVal(v) }} {{ v.unit }}</tspan>
-    <tspan v-if="!(x.d?.values || []).some((v) => v.value != null)" class="tw-nopt"> {{ stLabel(x.v.label) }}</tspan>
-  </text>
+  <circle class="tw-tile" :class="{ dashed: x.v.st === 'offline' || x.v.st === 'nopoint' }" :cx="cx(x, o)" r="15" />
+  <text class="tw-inst" :x="cx(x, o)" y="3" text-anchor="middle">{{ (x.dev.tag || 'TE').split('-')[0] }}</text>
+  <Lbl :x="x" :at="[cx(x, o) + 22, -5]" a="start" :w="x.n.w - 50" :tag="x.dev.tag || ''"
+       :st="(x.d?.values || []).some((v) => v.value != null) ? vals(x) : stLabel(x.v.label)" />
 </template>

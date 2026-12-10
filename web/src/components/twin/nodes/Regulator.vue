@@ -1,18 +1,17 @@
 <script setup>
-// 调压过滤器（带机械压力表，无测点）
+// 调压过滤器（带机械压力表，无测点）：管道穿过的阀头 + 上方机械表
+import Tile from './Tile.vue'
+import Lbl from './Lbl.vue'
 import { nodeProps } from './common.js'
 
 defineProps(nodeProps)
 </script>
 
 <template>
-  <path class="tw-eq" d="M-16,0 L0,-16 L16,0 L0,16 Z" />
-  <path class="tw-eq-l" d="M-10,6 L10,-6" />
-  <path class="tw-pipe-thin" d="M0,-16 V-24" /><circle class="tw-bub" cx="0" cy="-32" r="9" /><path class="tw-eq-l" d="M0,-32 L4,-37" />
-  <template v-if="o === 'h'">
-    <text class="tw-tag" y="32" text-anchor="middle">{{ x.dev.tag }}</text>
-    <text class="tw-lbl" y="46" text-anchor="middle">{{ x.dev.name }}</text>
-    <text class="tw-nopt" y="60" text-anchor="middle">机械表 · 无测点</text>
-  </template>
-  <template v-else><text class="tw-lbl" x="26" y="-3">{{ x.dev.tag }} {{ x.dev.name }}</text><text class="tw-nopt" x="26" y="13">机械表 · 无测点</text></template>
+  <g :transform="o === 'h' ? null : 'rotate(90)'">
+    <Tile :x="x" :w="40" :h="20" :rx="5"><path d="M-9,5L9,-5M-3,-5h12v4" class="tw-sym thin" /></Tile>
+    <path class="tw-sym thin" d="M0,-10V-22" /><circle class="tw-tile" cy="-31" r="9" /><path class="tw-sym thin" d="M0,-31l4,-5" />
+  </g>
+  <Lbl v-if="o === 'h'" :x="x" :at="[0, 30]" :w="x.n.w" st="机械表 · 无测点" />
+  <Lbl v-else :x="x" :at="[48, -4]" a="start" :w="x.n.w / 2 - 52" st="机械表 · 无测点" />
 </template>

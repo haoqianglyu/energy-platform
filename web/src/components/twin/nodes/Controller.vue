@@ -1,21 +1,18 @@
 <script setup>
-// 联控柜：一期不接入，不画信号线
-import { tw } from '../../../twin/state.js'
+// 联控柜：一期不接入（虚线框，不画信号线）；告警写在框下方的状态行，不压框（PR-5b 验收 1）
+import Tile from './Tile.vue'
+import Lbl from './Lbl.vue'
 import { nodeProps } from './common.js'
 
-const props = defineProps(nodeProps)
-const ctlNote = (x) => `${x.dev.tag} · 一期未接入（不读设定值）`
-// 居中文字贴图边时往里挪，左右各留 ≥ 24px（Fable 10：CP-01 首字被左缘裁掉）；gw = 0（坐标式图）不挪
-const EDGE = 28
-const edgeDx = (s, px = 12) => {
-  if (!props.gw) return 0
-  const hw = tw(s, px) / 2, L = props.x.n.x - hw - EDGE, R = props.gw - EDGE - (props.x.n.x + hw)
-  return L < 0 ? -L : R < 0 ? R : 0
-}
+defineProps(nodeProps)
 </script>
 
 <template>
-  <rect class="tw-eq tw-ctl" x="-45" :y="o === 'h' ? -15 : -26" width="90" height="30" />
-  <text class="tw-ctl-t" :y="o === 'h' ? 4 : -7" text-anchor="middle">{{ x.dev.name }}</text>
-  <text class="tw-nopt" :x="edgeDx(ctlNote(x))" :y="o === 'h' ? 30 : 22" text-anchor="middle">{{ ctlNote(x) }}</text>
+  <Tile :x="x" :w="170" :h="48">
+    <rect x="-75" y="-15" width="30" height="30" rx="7" class="tw-well" />
+    <path d="M-66,-8h12v16h-12zM-66,-2h12M-63,3h2M-58,3h2" class="tw-sym thin" />
+    <text class="tw-tag" x="-36" y="-3">{{ x.dev.name }}</text>
+    <text class="tw-unit" x="-36" y="12">一期未接入 · 不读设定值</text>
+  </Tile>
+  <Lbl :x="x" :at="[0, 43]" :w="x.n.w" name="" st="" />
 </template>

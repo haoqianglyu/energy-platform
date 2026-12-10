@@ -1,7 +1,7 @@
 // node --test：数字孪生前端纯函数（状态 → 显示、管道通断、自动布局）
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow, sampleStepS, meanStepS } from '../src/twin/state.js'
+import { view, linkFlows, depths, layout2D, bandScale, worstAlarmDevice, fmtVal, maskStale, withGaps, trendArrow, sampleStepS, meanStepS, pipePath, devView, stText, legendMedia, STATE_VIEW } from '../src/twin/state.js'
 import { seriesAggText } from '../src/ranges.js'
 
 const layout = {
@@ -145,4 +145,39 @@ test('seriesAggText：冷站 4/6 s 交替点距时文字稳定，接近粒度不
   assert.equal(Math.round(meanStepS(lora)), 60)
   assert.equal(seriesAggText(2, meanStepS(lora)), '原始值（约 1 min 一点）')
   assert.equal(seriesAggText(2, 10), '原始值（约 10 s 一点）')
+})
+
+test('PR-5b 2D 状态：五种状态 st；UNKNOWN 不出英文（和后端 STATE_LABEL 同一个口径，只是显示成中文）；没有测点又没有数据的按无测点', () => {
+  assert.equal(view({ state: 'UNKNOWN', label: 'UNKNOWN' }).label, '状态未知')
+  assert.equal(view(null).label, '状态未知')
+  assert.equal(view({ state: 'OFFLINE', label: '离线（未接入）' }).label, '离线（未接入）')
+  for (const l of Object.values(STATE_VIEW).map((v) => v.label)) assert.doesNotMatch(l, /[A-Z]{3,}/)
+  const st = (s) => view({ state: s }).st
+  assert.deepEqual(['LOAD', 'UNLOAD', 'RUN', 'STOP', 'FAULT', 'OFFLINE', 'NO_POINT', 'UNKNOWN'].map(st), ['run', 'run', 'run', 'stop', 'alarm', 'offline', 'nopoint', 'unknown'])   // UNKNOWN 有读数但判不出状态，单独一种形状（不是无测点）
+  assert.equal(view({ state: 'UNLOAD' }).cls, 'warn')   // 3D / 侧栏的颜色不变
+  assert.equal(devView({ has_points: false }, undefined).st, 'nopoint')
+  assert.equal(devView({ has_points: true }, undefined).label, '状态未知')
+  assert.equal(stText('运行加载'), '运行 · 加载')
+  assert.equal(stText('运行卸载'), '运行 · 卸载')
+  assert.equal(stText('停机'), '停机')
+})
+
+test('PR-5b 管道路径：只有横竖线段、拐角圆角、和先画的线段交叉处起小拱；端点 / 接在别的管上不起拱', () => {
+  assert.equal(pipePath([[0, 0], [100, 0], [100, 50]]), 'M0,0L90,0Q100,0 100,10L100,50')
+  assert.equal(pipePath([[0, 0], [100, 0]], [[[50, -20], [50, 20]]]), 'M0,0L44,0A6,6 0 0 1 56,0L100,0')
+  assert.equal(pipePath([[0, 100], [0, 0]], [[[-20, 50], [20, 50]]]), 'M0,100L0,56A6,6 0 0 1 0,44L0,0')
+  assert.equal(pipePath([[0, 0], [100, 0]], [[[50, -20], [50, 20], 9]]), 'M0,0L41,0A9,9 0 0 1 59,0L100,0')   // 跨过母管：拱大一点
+  assert.equal(pipePath([[0, 0], [100, 0]], [[[50, 0], [50, 40]]]), 'M0,0L100,0')     // T 形接入（对方端点在本管上）
+  assert.equal(pipePath([[0, 0], [100, 0]], [[[100, -20], [100, 20]]]), 'M0,0L100,0') // 本管端点接在对方上
+  assert.equal(pipePath([[0, 0], [100, 0]], [[[10, 30], [90, 30]]]), 'M0,0L100,0')    // 平行不交
+  // 自动排布图的连线也是圆角路径
+  for (const o of ['h', 'v']) for (const l of layout2D(layout, o).links) assert.match(l.d, /^M[\d.,LQ -]+$/)
+})
+
+test('PR-5b 图例介质：自动排布图（只有压缩空气链路）只有压缩空气；坐标式图按画出来的管道介质', () => {
+  assert.deepEqual(legendMedia(layout), ['air'])
+  assert.deepEqual(legendMedia(null), [])
+  const lay = { devices: [], links: [], topology: { pipes: [{ id: 'a', medium: 'chw_s' }, { id: 'b', medium: 'water' }, { id: 'c', medium: 'cw_r' }, { id: 'd' }] },
+    view2d: { nodes: {}, pipes: { a: [], b: [], c: [] } } }   // d 没画出来，不算
+  assert.deepEqual(legendMedia(lay), ['water', 'chw_s', 'cw_r'])
 })

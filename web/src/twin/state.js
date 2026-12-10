@@ -1,25 +1,42 @@
 // 数字孪生：前端纯函数（不依赖 Vue / three），2D 工艺图和 3D 共用。node --test 覆盖（web/tests/twin-state.test.mjs）。
 // 状态映射本身在后端（newco/twin.py，带单元测试）；这里只把状态翻译成显示用的 class / 图标 / 文字，并推断管道通断。
 
-/** 状态 → 显示：cls 对应 CSS 颜色变量，icon 是形状（不只靠颜色区分） */
+/** 状态 → 显示：cls 对应 CSS 颜色变量，icon 是形状（不只靠颜色区分）；3D、侧栏用 cls / icon。
+ *  st 是 2D 图（组态孪生图-界面设计 3.4）的五种状态：运行 run / 停机 stop / 告警 alarm / 离线 offline / 无测点 nopoint，
+ *  另有压力超上限 warn（琥珀三角）、只有读数没有运行状态的 meas（中性实心圆）。形状见 nodes/StateIcon.vue */
 export const STATE_VIEW = {
-  LOAD: { cls: 'good', icon: 'dot', label: '运行加载' },
-  RUN: { cls: 'good', icon: 'dot', label: '运行' },
-  UNLOAD: { cls: 'warn', icon: 'ring', label: '运行卸载' },
-  STOP: { cls: 'off', icon: 'square', label: '停机' },
-  OFFLINE: { cls: 'off', icon: 'unlink', label: '离线' },
-  UNKNOWN: { cls: 'unknown', icon: 'question', label: 'UNKNOWN' },
-  FAULT: { cls: 'crit', icon: 'cross', label: '故障' },
-  NORMAL: { cls: 'good', icon: 'dot', label: '压力正常' },
-  LOW: { cls: 'crit', icon: 'down', label: '低于下限' },
-  HIGH: { cls: 'warn', icon: 'up', label: '超上限' },
-  MEASURED: { cls: 'neutral', icon: 'dot', label: '实测' },
-  NO_POINT: { cls: 'none', icon: 'none', label: '无测点' },
-  NONE: { cls: 'none', icon: 'none', label: '' },
+  LOAD: { cls: 'good', icon: 'dot', label: '运行加载', st: 'run' },
+  RUN: { cls: 'good', icon: 'dot', label: '运行', st: 'run' },
+  UNLOAD: { cls: 'warn', icon: 'ring', label: '运行卸载', st: 'run' },
+  STOP: { cls: 'off', icon: 'square', label: '停机', st: 'stop' },
+  OFFLINE: { cls: 'off', icon: 'unlink', label: '离线', st: 'offline' },
+  // 后端 STATE_LABEL 写的是英文 UNKNOWN（判不出状态：电表数据质量不是 GOOD），界面上一律写中文，见 view()
+  UNKNOWN: { cls: 'unknown', icon: 'question', label: '状态未知', st: 'unknown' },
+  FAULT: { cls: 'crit', icon: 'cross', label: '故障', st: 'alarm' },
+  NORMAL: { cls: 'good', icon: 'dot', label: '压力正常', st: 'run' },
+  LOW: { cls: 'crit', icon: 'down', label: '低于下限', st: 'alarm' },
+  HIGH: { cls: 'warn', icon: 'up', label: '超上限', st: 'warn' },
+  MEASURED: { cls: 'neutral', icon: 'dot', label: '实测', st: 'meas' },
+  NO_POINT: { cls: 'none', icon: 'none', label: '无测点', st: 'nopoint' },
+  NONE: { cls: 'none', icon: 'none', label: '', st: '' },
 }
 export const view = (d) => {
   const v = STATE_VIEW[d?.state] || STATE_VIEW.UNKNOWN
-  return { ...v, label: d?.label || v.label }
+  return { ...v, label: d?.label && d.label !== 'UNKNOWN' ? d.label : v.label }
+}
+/** 2D 图用：没有实时数据、本来也没有测点的设备（过滤器、冷干机等）按「无测点」，不当成判不出状态 */
+export const devView = (dev, d) => view(d || (dev.has_points ? d : { state: dev.type === 'workshop' ? 'NONE' : 'NO_POINT' }))   // 车间是管路终点，后端同样给 NONE
+/** 2D 状态字：带子状态的写成「运行 · 加载」（界面设计 3.4） */
+export const stText = (l) => (/^运行(加载|卸载)$/.test(l || '') ? `运行 · ${l.slice(2)}` : l || '')
+
+/** 管道介质：冷冻 / 冷却水四种按原值；普通水 water；压缩空气、没写介质的都算 air。legendMedia 给图例「只列本图用到的介质」 */
+export const MEDIA = { air: '压缩空气', water: '水', chw_s: '冷冻水供水', chw_r: '冷冻水回水', cw_s: '冷却水供水', cw_r: '冷却水回水' }
+export const medium = (m) => (MEDIA[m] ? m : 'air')
+export function legendMedia(layout) {
+  if (!layout) return []
+  const pipes = layout.view2d?.nodes ? (layout.topology?.pipes || []).filter((p) => layout.view2d.pipes?.[p.id]) : null
+  const used = new Set(pipes ? pipes.map((p) => medium(p.medium)) : layout.links?.length ? ['air'] : [])
+  return Object.keys(MEDIA).filter((m) => used.has(m))
 }
 
 export const KIND = {
@@ -174,11 +191,13 @@ export function linkFlows(layout, live) {
   if (!layout) return out
   const types = Object.fromEntries(layout.devices.map((d) => [d.id, d.type]))
   const L = live?.devices || {}
-  const anyDelivering = layout.devices.some((d) => d.type === 'compressor' && L[d.id]?.delivering)
+  // delivering 后端没给时按状态推：加载 / 运行在供气，卸载 / 停机不供气
+  const dlv = (id) => L[id]?.delivering ?? ['LOAD', 'RUN'].includes(L[id]?.state)
+  const anyDelivering = layout.devices.some((d) => d.type === 'compressor' && dlv(d.id))
   const pressurized = layout.devices.some((d) => (d.type === 'tank' || d.type === 'header') &&
     L[d.id]?.values?.some((v) => v.key === 'p' && v.quality === 'GOOD' && v.value > 0.15))
   const main = anyDelivering || pressurized
-  for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? !!L[a]?.delivering : main)
+  for (const [a, b] of layout.links) out.set(`${a}>${b}`, types[a] === 'compressor' ? dlv(a) : main)
   // 水系统（冷站，11-12）：按 topology.pipes 的介质找环路；环路有流量、两端的主机 / 泵 / 塔都在运行才算有流（同 2D 工艺图）
   const LOOP = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }, EQ = new Set(['chiller', 'pump', 'tower'])
   for (const p of layout.topology?.pipes || []) {
@@ -214,15 +233,16 @@ export function depths(layout) {
 }
 
 // 2D 每类设备占位 [沿工艺方向, 横向]（px，viewBox 坐标）和管道端口（相对中心、沿工艺方向的进 / 出偏移）
+// 图元规格见组态孪生图-界面设计 3.3；占位包住图元和下方 / 右侧的名称、状态（告警）行，告警行不会伸到别的设备上（PR-5b）
 const SIZE = {
-  h: { compressor: [150, 160], tank: [200, 300], filter: [64, 70], dryer: [96, 70], header: [170, 70], workshop: [96, 70], sensor: [130, 56], controller: [150, 44],
-    regulator: [96, 90], vent: [130, 70], panel: [236, 156], module: [236, 156], gateway: [236, 156], lora_gw: [236, 156], plug: [236, 156] },
-  v: { compressor: [180, 100], tank: [168, 300], filter: [62, 190], dryer: [64, 190], header: [70, 190], workshop: [56, 190], sensor: [64, 300], controller: [64, 300],
-    regulator: [70, 190], vent: [56, 190], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
+  h: { compressor: [150, 170], tank: [130, 300], filter: [124, 190], dryer: [130, 190], header: [140, 150], workshop: [140, 100], sensor: [190, 70], controller: [190, 140],
+    regulator: [130, 170], vent: [150, 120], panel: [236, 110], module: [236, 110], gateway: [236, 110], lora_gw: [236, 110], plug: [236, 110] },
+  v: { compressor: [150, 100], tank: [190, 300], filter: [80, 300], dryer: [100, 300], header: [90, 300], workshop: [80, 150], sensor: [80, 300], controller: [140, 300],
+    regulator: [80, 300], vent: [170, 150], panel: [104, 300], module: [104, 300], gateway: [72, 300], lora_gw: [88, 300], plug: [72, 300] },
 }
 const PORT = {
-  h: { compressor: [-30, 30], tank: [-22, 22], filter: [-20, 20], dryer: [-35, 35], header: [-62, 62], workshop: [-40, -40], regulator: [-16, 16], vent: [-44, -44] },
-  v: { compressor: [-75, 46], tank: [-62, 62], filter: [-20, 20], dryer: [-24, 24], header: [-22, 22], workshop: [-14, -14], regulator: [-22, 22], vent: [-16, -16] },
+  h: { compressor: [-60, 60], tank: [-28, 28], filter: [-22, 22], dryer: [-42, 42], header: [-62, 62], workshop: [-60, -60], regulator: [-20, 20], vent: [-44, -44] },
+  v: { compressor: [-10, 50], tank: [-70, 70], filter: [-28, 28], dryer: [-30, 30], header: [-22, 22], workshop: [-22, -22], regulator: [-20, 20], vent: [-16, -16] },
 }
 export const port = (type, orient) => (PORT[orient][type] || [-20, 20])
 /** 有专门图元的类型在自动排布图里的占位 [宽, 高]（坐标式图按它画点选区 / 告警框） */
@@ -237,8 +257,9 @@ const MINI_ALONG = 92 // 手机：连续的无测点处理设备压成一行小�
  */
 // 文字宽度估算（12px 字号：中文 1em，ASCII 0.62em）；TwinProcess2D 画卡片时用同一把尺
 export const tw = (s, px = 12) => [...String(s)].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? px : px * 0.62), 0)
-// 通用卡片需要的高度（与 TwinProcess2D 卡片排版对应）：名称首行基线 41、续行 +15；读数首行基线 64、每行 +16、最多 4 行；
-// 末行基线到卡底留 17（字下沿 4 + 内边距 8 + 卡框外缩 5）。读数行数按 values_meta 计，没有元数据的按 4 行留足。
+// 通用卡片需要的高度（与 nodes/Card.vue 排版对应，CARD_Y）：名称首行基线 34、续行 +15；读数首行基线 50、每行 +15、最多 4 行；
+// 末行下面再留一行告警（有告警时不挤掉读数）和 9 的底边。读数行数按 values_meta 计，没有元数据的按 4 行留足。
+export const CARD_Y = { tag: 18, name: 34, row: 50, step: 15, foot: 9 }
 const CARD_ROWS_MAX = 4
 /** 卡里另加一行「运行状态」的类型（水泵：后端按 run 测点判运行 / 停机，不进 values），读数只取前 3 行 */
 export const RUN_ROW = new Set(['pump', 'chiller', 'tower'])   // 冷机、冷却塔同水泵：后端按 run / fault 判状态
@@ -246,7 +267,7 @@ export function cardNeedH(d, w) {
   const n = Object.keys(d.values_meta || {}).length
   const rows = RUN_ROW.has(d.type) ? Math.min(CARD_ROWS_MAX, n + 1) : Math.min(CARD_ROWS_MAX, n || CARD_ROWS_MAX)
   const lines = d.name && tw(d.name) > w - 28 ? 2 : 1
-  return 64 + (lines - 1) * 15 + (rows - 1) * 16 + 17
+  return 10 + CARD_Y.row + (lines - 1) * CARD_Y.step + rows * CARD_Y.step + CARD_Y.foot   // 10：卡片在占位框里上下各缩 5
 }
 
 export function layout2D(layout, orient = 'h') {
@@ -254,7 +275,8 @@ export function layout2D(layout, orient = 'h') {
   // 卡片：卡高取「默认占位」和「按行数算的高度」较大者（横向是 [1]、纵向是 [0]），宽度不变
   const sz = (d, w) => {
     const s = S[isCard(d) ? 'panel' : d.type] || [80, 60]
-    if (!isCard(d)) return s
+    // 横向图：名称一行放不下（标签块按占位宽度排）就折两行，占位加高一行（第三项 true 告诉标签块可以折行）
+    if (!isCard(d)) return orient === 'h' && d.name && tw(d.name) > s[0] ? [s[0], s[1] + 28, true] : s
     const hi = orient === 'h' ? 1 : 0
     const need = cardNeedH(d, w ?? s[orient === 'h' ? 0 : 1])
     if (need <= s[hi]) return s
@@ -276,7 +298,7 @@ export function layout2D(layout, orient = 'h') {
     } else cols.push({ devs: c })
   }
   // 横向收紧到 1280 宽桌面总览（工艺图卡片整行）能按 1:1 显示，SVG 里 12px 字就是屏幕上的 12px
-  const GAP = orient === 'h' ? 20 : 22
+  const GAP = orient === 'h' ? 16 : 22
   const PAD = orient === 'h' ? 20 : 14
   const along = cols.map((c) => (c.row ? MINI_ALONG : Math.max(...c.devs.map((d) => sz(d)[0]))))
   const across = cols.map((c) => (c.row ? 0 : c.devs.reduce((s, d) => s + sz(d)[1], 0)))
@@ -292,9 +314,9 @@ export function layout2D(layout, orient = 'h') {
     } else {
       let off = PAD + (span - across[k]) / 2
       for (const d of c.devs) {
-        const [a, b] = sz(d)
+        const [a, b, wrap] = sz(d)
         const ca = pos + along[k] / 2, cb = off + b / 2
-        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k } : { x: cb, y: ca, w: b, h: a, depth: k })
+        nodes.set(d.id, orient === 'h' ? { x: ca, y: cb, w: a, h: b, depth: k, ...(wrap && { wrap }) } : { x: cb, y: ca, w: b, h: a, depth: k })
         off += b
       }
     }
@@ -305,10 +327,23 @@ export function layout2D(layout, orient = 'h') {
   const extras = layout.devices.filter((d) => !dmap.has(d.id)).map((d) => d.id)
   let extra = 0
   if (orient === 'h') {
-    // 工艺外设备排在下方；超过工艺图宽度（至少 760）就换行，不把整张图撑宽
+    // 工艺外设备先塞进主线下方的空处（底边对齐、从第 2 列起、不碰已有占位），图就不会因为它多出一截高度；
+    // 塞不下的排在下方，超过工艺图宽度（至少 760）就换行，不把整张图撑宽
     const maxW = Math.max(lenAlong, 760)
-    let p = PAD, rowY = lenAcross, rowH = 0
+    const free = (b) => ![...nodes.values()].some((o) => Math.abs(o.x - b.x) * 2 < o.w + b.w + 8 && Math.abs(o.y - b.y) * 2 < o.h + b.h + 8)
+    let tx = PAD + along[0] + GAP
+    const left = []
     for (const id of extras) {
+      const [a, b] = sz(layout.devices.find((x) => x.id === id))
+      let put = null
+      for (let x0 = tx; !put && x0 + a <= lenAlong - PAD; x0 += 8) {
+        const c = { x: x0 + a / 2, y: lenAcross - PAD - b / 2, w: a, h: b, extra: true }
+        if (free(c)) put = c
+      }
+      if (put) { nodes.set(id, put); tx = put.x + a / 2 + GAP } else left.push(id)
+    }
+    let p = PAD, rowY = lenAcross, rowH = 0
+    for (const id of left) {
       const [a, b] = sz(layout.devices.find((x) => x.id === id))
       if (p > PAD && p + a > maxW - PAD) { p = PAD; rowY += rowH + 8; rowH = 0 }
       nodes.set(id, { x: p + a / 2, y: rowY + b / 2, w: a, h: b, extra: true })
@@ -333,18 +368,52 @@ export function layout2D(layout, orient = 'h') {
 function route(A, B, orient, ta, tb) {
   if (!A || !B) return ''
   const o1 = port(ta, orient)[1], i2 = port(tb, orient)[0]
+  let pts
   if (orient === 'h') {
-    const x1 = A.x + o1, x2 = B.x + i2
-    if (Math.abs(A.y - B.y) < 1) return `M${x1},${A.y} H${x2}`
-    const mx = (A.x + A.w / 2 + B.x - B.w / 2) / 2
-    return `M${x1},${A.y} H${mx} V${B.y} H${x2}`
+    const x1 = A.x + o1, x2 = B.x + i2, mx = (A.x + A.w / 2 + B.x - B.w / 2) / 2
+    pts = Math.abs(A.y - B.y) < 1 ? [[x1, A.y], [x2, A.y]] : [[x1, A.y], [mx, A.y], [mx, B.y], [x2, B.y]]
+  } else if (A.row && B.row) pts = [[A.x + 16, A.y], [B.x - 16, A.y]]   // 同一行小图标之间横向连
+  else {
+    const y1 = A.y + (A.mini ? 16 : o1), y2 = B.y + (B.mini ? -16 : i2), my = (A.y + A.h / 2 + B.y - B.h / 2) / 2
+    pts = Math.abs(A.x - B.x) < 1 ? [[A.x, y1], [A.x, y2]]
+      : A.mini ? [[A.x + 16, A.y], [A.x + 26, A.y], [A.x + 26, my], [B.x, my], [B.x, y2]]   // 行末从右侧出，不穿过位号
+        : [[A.x, y1], [A.x, my], [B.x, my], [B.x, y2]]
   }
-  if (A.row && B.row) return `M${A.x + 16},${A.y} H${B.x - 16}`   // 同一行小图标之间横向连
-  const y1 = A.y + (A.mini ? 16 : o1), y2 = B.y + (B.mini ? -16 : i2)
-  if (Math.abs(A.x - B.x) < 1) return `M${A.x},${y1} V${y2}`
-  if (A.mini) { const my = (A.y + A.h / 2 + B.y - B.h / 2) / 2; return `M${A.x + 16},${A.y} H${A.x + 26} V${my} H${B.x} V${y2}` } // 行末从右侧出，不穿过位号
-  const my = (A.y + A.h / 2 + B.y - B.h / 2) / 2
-  return `M${A.x},${y1} V${my} H${B.x} V${y2}`
+  return pipePath(pts)
+}
+
+/**
+ * 管道路径（界面设计 3.5）：只有横竖线段，拐角圆角 r；和 cross 里先画的线段（[[x1,y1],[x2,y2]]，可带第三项拱半径）相交处起一个小拱（跳线）。
+ * 返回 SVG path 的 d。
+ */
+export function pipePath(pts, cross = [], r = 10, hop = 6) {
+  const p = pts.filter((q, i) => !i || q[0] !== pts[i - 1][0] || q[1] !== pts[i - 1][1])
+  if (p.length < 2) return ''
+  const f = (n) => +n.toFixed(2)
+  let d = `M${f(p[0][0])},${f(p[0][1])}`
+  for (let i = 0; i < p.length - 1; i++) {
+    const [a, b] = [p[i], p[i + 1]], len = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len
+    const rIn = i ? Math.min(r, len / 2, Math.hypot(a[0] - p[i - 1][0], a[1] - p[i - 1][1]) / 2) : 0
+    const rOut = i < p.length - 2 ? Math.min(r, len / 2, Math.hypot(p[i + 2][0] - b[0], p[i + 2][1] - b[1]) / 2) : 0
+    // 跳线：和本段正交、交点在两条线段内部（离端点 > 拱半径 + 圆角）
+    const hops = []
+    for (const [[x1, y1], [x2, y2], hr = hop] of cross) {
+      const t = ux ? (x1 - a[0]) / ux : (y1 - a[1]) / uy
+      const lo = ux ? Math.min(y1, y2) : Math.min(x1, x2), hi = ux ? Math.max(y1, y2) : Math.max(x1, x2), at = ux ? a[1] : a[0]
+      if ((ux ? x1 !== x2 : y1 !== y2) || at <= lo + 1 || at >= hi - 1) continue
+      if (t > rIn + hr + 1 && t < len - rOut - hr - 1) hops.push([t, hr])
+    }
+    hops.sort((m, n) => m[0] - n[0])
+    for (const [t, hr] of hops) {
+      const s0 = [a[0] + ux * (t - hr), a[1] + uy * (t - hr)], s1 = [a[0] + ux * (t + hr), a[1] + uy * (t + hr)]
+      d += `L${f(s0[0])},${f(s0[1])}A${hr},${hr} 0 0 ${ux > 0 || uy < 0 ? 1 : 0} ${f(s1[0])},${f(s1[1])}`
+    }
+    if (rOut) {
+      const c = p[i + 2], l2 = Math.hypot(c[0] - b[0], c[1] - b[1])
+      d += `L${f(b[0] - ux * rOut)},${f(b[1] - uy * rOut)}Q${f(b[0])},${f(b[1])} ${f(b[0] + ((c[0] - b[0]) / l2) * rOut)},${f(b[1] + ((c[1] - b[1]) / l2) * rOut)}`
+    } else d += `L${f(b[0])},${f(b[1])}`
+  }
+  return d
 }
 
 /** 储气罐压力条：value → 0..1（按 band.scale，缺省 [low−0.05, high+0.05]） */

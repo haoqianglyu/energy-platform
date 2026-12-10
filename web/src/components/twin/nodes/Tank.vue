@@ -1,89 +1,52 @@
 <script setup>
-// 储气罐：压力条（加载–卸载带、上下限、设定线）+ 读数；手机合并行里是小图标
-import StateIcon from '../StateIcon.vue'
-import { fmtVal, bandScale, tw } from '../../../twin/state.js'
-import { simStation } from '../../../twin/sim.js'
-import { nodeProps, K, stLabel } from './common.js'
+// 储气罐（界面设计 3.3）：竖的胶囊，里面一根压力条——蓝色段是压力带（加载到卸载）、两端标数值，上下限外铺淡红 / 淡琥珀，
+// 黑色横线加小三角是当前压力；名称、读数（实测）、状态写在下方（手机写在左边）。手机合并行里是小图标
+import Tile from './Tile.vue'
+import Lbl from './Lbl.vue'
+import { bandScale } from '../../../twin/state.js'
+import { nodeProps } from './common.js'
 
 defineProps(nodeProps)
-
-// 储气罐压力条（局部坐标，条高 H，中心 0）
+const G = { h: { w: 56, h: 176 }, v: { w: 48, h: 140 } }
 function tankBar(dev, d, H) {
   const s = bandScale(dev.band)
   if (!s) return null
   const y = (p) => (p == null ? null : H / 2 - s.f(p) * H)
-  const pv = d?.values?.find((x) => x.key === 'p')
-  const p = pv?.quality === 'GOOD' ? pv.value : null
-  const b = dev.band
-  const st = d?.state
-  return {
-    yLow: y(b.low_mpa), yHigh: y(b.high_mpa), yLoad: y(b.load_mpa), yUnload: y(b.unload_mpa), yP: y(p), p, b,
-    fill: st === 'LOW' ? 'crit' : st === 'HIGH' ? 'warn' : 'q',
-    loadLabel: b.load_label || '加载', unloadLabel: b.unload_label || '卸载',
-  }
+  const pv = d?.values?.find((x) => x.key === 'p'), p = pv?.quality === 'GOOD' ? pv.value : null, b = dev.band
+  return { H, yLow: y(b.low_mpa), yHigh: y(b.high_mpa), yLoad: y(b.load_mpa), yUnload: y(b.unload_mpa), yP: y(p), b,
+    fill: d?.state === 'LOW' ? 'crit' : d?.state === 'HIGH' ? 'warn' : 'q',
+    tip: `压力带：${b.load_label || '加载'} ${b.load_mpa.toFixed(2)} – ${b.unload_label || '卸载'} ${b.unload_mpa.toFixed(2)} MPa（人工录入）；下限 ${b.low_mpa.toFixed(2)} / 上限 ${b.high_mpa.toFixed(2)}` }
 }
-const TANK = { h: { w: 44, h: 160 }, v: { w: 40, h: 124 } }
-// 组态格式里没配压力带的储气罐（自动底图）：状态就是「实测」，和左边的「实测」徽标重复，不再写一遍
+// 组态格式里没配压力带的储气罐（自动底图）：状态就是「实测」，和读数旁的「实测」重复，不再写一遍
 const dupSt = (x) => !!x.dev.template && x.d?.state === 'MEASURED'
+const name = (x) => `${x.dev.name || ''}${x.dev.volume_m3 >= 0.1 ? ` · ${x.dev.volume_m3} m³` : ''}`
 </script>
 
 <template>
   <template v-if="x.n.mini">
-    <rect class="tw-eq" x="-9" y="-16" width="18" height="32" rx="9" />
-    <text class="tw-tag-s" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
+    <Tile :x="x" :w="16" :h="28" :rx="8" />
+    <text class="tw-chip-t" y="30" text-anchor="middle">{{ x.dev.tag }}</text>
   </template>
   <template v-else>
-    <rect class="tw-eq" :x="-TANK[o].w / 2" :y="-TANK[o].h / 2" :width="TANK[o].w" :height="TANK[o].h" :rx="TANK[o].w / 2" />
-    <template v-for="tb in [tankBar(x.dev, x.d, TANK[o].h - 36)]" :key="'tb'">
-      <g v-if="tb" class="tw-bar">
-        <rect class="tw-bar-track" x="-5" :y="-(TANK[o].h - 36) / 2" width="10" :height="TANK[o].h - 36" />
-        <rect class="tw-bar-zone-low" x="-5" :y="tb.yLow" width="10" :height="(TANK[o].h - 36) / 2 - tb.yLow" />
-        <rect class="tw-bar-zone-high" x="-5" :y="-(TANK[o].h - 36) / 2" width="10" :height="tb.yHigh + (TANK[o].h - 36) / 2" />
-        <rect class="tw-bar-band" x="-5" :y="tb.yUnload" width="10" :height="tb.yLoad - tb.yUnload" />
-        <rect v-if="tb.yP != null" class="tw-bar-fill" :class="`tw-fill-${tb.fill}`" x="-3" :y="tb.yP" width="6" :height="(TANK[o].h - 36) / 2 - tb.yP" />
-        <!-- 当前值指针：罐体内、压力条左侧（不压右侧设定线文字） -->
-        <path v-if="tb.yP != null" class="tw-ptr" :d="`M-7,${tb.yP} l-7,-4 v8 z`" />
-        <!-- 右侧：加载 / 卸载设定线（正常循环，不是告警），人工录入 -->
-        <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yLoad} h${TANK[o].w + 4}`" />
-        <path class="tw-set" :d="`M${-TANK[o].w / 2},${tb.yUnload} h${TANK[o].w + 4}`" />
-        <text class="tw-set-t" :x="TANK[o].w / 2 + 7" :y="tb.yUnload + 4">{{ tb.unloadLabel }} {{ tb.b.unload_mpa.toFixed(2) }}</text>
-        <text class="tw-set-t" :x="TANK[o].w / 2 + 7" :y="tb.yLoad + 4">{{ tb.loadLabel }} {{ tb.b.load_mpa.toFixed(2) }}</text>
-        <text class="tw-src-t" :x="TANK[o].w / 2 + 7" :y="tb.yLoad + 19">人工录入</text>
-        <!-- 左侧：上下限（横向写数；纵向空间不够，只画刻度，数值在底部一行） -->
-        <path class="tw-lim-low" :d="`M${-TANK[o].w / 2 - 7},${tb.yLow} h9`" />
-        <path class="tw-lim-high" :d="`M${-TANK[o].w / 2 - 7},${tb.yHigh} h9`" />
-        <template v-if="o === 'h'">
-          <text class="tw-lim-t" :x="-TANK[o].w / 2 - 10" :y="tb.yLow + 4" text-anchor="end">下限 {{ tb.b.low_mpa.toFixed(2) }}</text>
-          <text class="tw-lim-t" :x="-TANK[o].w / 2 - 10" :y="tb.yHigh + 4" text-anchor="end">上限 {{ tb.b.high_mpa.toFixed(2) }}</text>
-        </template>
-        <text v-else class="tw-src-t" :x="TANK[o].w / 2 + 7" :y="TANK.v.h / 2 + 4">上下限 {{ tb.b.low_mpa.toFixed(2) }} / {{ tb.b.high_mpa.toFixed(2) }}</text>
-      </g>
-    </template>
-    <template v-if="o === 'h'">
-      <text class="tw-tag" :y="TANK.h.h / 2 + 18" text-anchor="middle">{{ x.dev.tag }} · {{ x.dev.name }}<tspan v-if="x.dev.volume_m3 >= 0.1" class="tw-tag-s"> · {{ x.dev.volume_m3 }} m³</tspan></text>
-      <template v-if="x.pv">
-        <text class="tw-val" :y="TANK.h.h / 2 + 40" text-anchor="middle">{{ fmtVal(x.pv) }}<tspan class="tw-unit" dx="4">MPa(G)</tspan></text>
-        <g :transform="`translate(${-(tw(K('measured')) + 10 + (dupSt(x) ? 0 : 22 + tw(stLabel(x.v.label)))) / 2},${TANK.h.h / 2 + 58})`">
-          <rect class="tw-k" :class="{ 'tw-k-sim': simStation }" x="0" y="-9" :width="tw(K('measured')) + 10" height="17" rx="2" />
-          <text class="tw-k-t" :x="(tw(K('measured')) + 10) / 2" y="4">{{ K('measured') }}</text>
-          <template v-if="!dupSt(x)">
-            <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="tw(K('measured')) + 22" :y="0" />
-            <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="tw(K('measured')) + 30" y="4">{{ stLabel(x.v.label) }}</text>
-          </template>
+    <Tile :x="x" :w="G[o].w" :h="G[o].h" :rx="G[o].w / 2">
+      <path class="tw-seam" :d="`M${-G[o].w / 2 + 3},${-G[o].h / 2 + 24}h${G[o].w - 6}M${-G[o].w / 2 + 3},${G[o].h / 2 - 24}h${G[o].w - 6}`" />
+      <template v-for="tb in [tankBar(x.dev, x.d, G[o].h - (o === 'h' ? 60 : 44))]" :key="'tb'">
+        <g v-if="tb" class="tw-bar">
+          <title>{{ tb.tip }}</title>
+          <rect class="tw-track" x="-5" :y="-tb.H / 2" width="10" :height="tb.H" rx="5" />
+          <rect class="tw-bar-zone-low" x="-5" :y="tb.yLow" width="10" :height="tb.H / 2 - tb.yLow" />
+          <rect class="tw-bar-zone-high" x="-5" :y="-tb.H / 2" width="10" :height="tb.yHigh + tb.H / 2" />
+          <rect class="tw-bar-band" x="-5" :y="tb.yUnload" width="10" :height="tb.yLoad - tb.yUnload" />
+          <path class="tw-bandline" :d="`M-9,${tb.yUnload}h18M-9,${tb.yLoad}h18`" />
+          <rect v-if="tb.yP != null" class="tw-bar-fill" :class="`tw-fill-${tb.fill}`" x="-2" :y="tb.yP" width="4" :height="tb.H / 2 - tb.yP" rx="1" />
+          <path v-if="tb.yP != null" class="tw-ptr" :d="`M-13,${tb.yP - 0.8}h26v1.6h-26z M-13,${tb.yP} l-6,-4v8z`" />
+          <path class="tw-lim-low" :d="`M-13,${tb.yLow}h6`" /><path class="tw-lim-high" :d="`M-13,${tb.yHigh}h6`" />
+          <text class="tw-tick" :x="G[o].w / 2 + 4" :y="tb.yUnload + 3">{{ tb.b.unload_mpa.toFixed(2) }}</text>
+          <text class="tw-tick" :x="G[o].w / 2 + 4" :y="tb.yLoad + 3">{{ tb.b.load_mpa.toFixed(2) }}</text>
         </g>
       </template>
-      <text v-else class="tw-nopt" :y="TANK.h.h / 2 + 38" text-anchor="middle">无测点</text>
-    </template>
-    <template v-else>
-      <text class="tw-tag" :x="-TANK.v.w / 2 - 12" y="-40" text-anchor="end">{{ x.dev.tag }}</text>
-      <text class="tw-lbl" :x="-TANK.v.w / 2 - 12" y="-25" text-anchor="end">{{ x.dev.name }}{{ x.dev.volume_m3 >= 0.1 ? ` · ${x.dev.volume_m3} m³` : '' }}</text>
-      <template v-if="x.pv">
-        <text class="tw-val" :x="-TANK.v.w / 2 - 12" y="0" text-anchor="end">{{ fmtVal(x.pv) }}</text>
-        <text class="tw-unit" :x="-TANK.v.w / 2 - 12" y="15" text-anchor="end">MPa(G)</text>
-        <text class="tw-lbl" :x="-TANK.v.w / 2 - 12" y="30" text-anchor="end">{{ K('measured') }}</text>
-        <text v-if="!dupSt(x)" class="tw-st" :class="`tw-c-${x.v.cls}`" :x="-TANK.v.w / 2 - 12" y="46" text-anchor="end">{{ stLabel(x.v.label) }}</text>
-      </template>
-      <text v-else class="tw-nopt" :x="-TANK.v.w / 2 - 12" y="6" text-anchor="end">无测点</text>
-    </template>
+    </Tile>
+    <Lbl v-if="o === 'h'" :x="x" :at="[0, G.h.h / 2 + 19]" :w="x.n.w" :name="name(x)" val kind :st="dupSt(x) ? '' : undefined" />
+    <Lbl v-else :x="x" :at="[-G.v.w / 2 - 12, -10]" a="end" :w="x.n.w / 2 - 30" :name="name(x)" val kind :st="dupSt(x) ? '' : undefined" />
   </template>
 </template>
