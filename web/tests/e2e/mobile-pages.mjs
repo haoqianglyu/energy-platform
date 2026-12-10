@@ -14,6 +14,7 @@
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
+//   storage（可选）{ 键: 值 }：这一页打开前写进 localStorage、量完删掉（模拟后端功能开关，如 newco.mockStageFlow = '1' = PROJECT_STAGE_FLOW 开）
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -28,6 +29,8 @@ export const VIEWPORTS = [
 const DEVCFG = [{ click: '[data-testid=tab-devcfg]' }, { click: '[data-testid=pick-gateway]' }, { click: '[role=option]:has-text("1 号网关")' }]
 const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=option]:has-text("已移出")' }]
 const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
+// 项目阶段（P1-08）：假数据里 62 = 跟进（代理商 2 名下）、63 = 已签合同；报备单 101 待审
+const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -82,9 +85,17 @@ export const PAGES = [
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框·总线下拉展开', ready: '[role=listbox]', strict: ['[role=listbox]'],
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }] },
-  // 原硬件在维修的那台：点「移回」被拒后露出「换一台硬件」和报错
+  // 找不到移出前硬件记录的那台（vfd-07，mockDevcfg.js 种子里的老数据）：点「移回」被拒后露出「换一台硬件」和报错。
+  // 原硬件在维修的那台（chiller-06）现在不带 asset_id 会按型号自动新建台账（P1-09），不再被拒
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回换硬件', ready: '[data-testid=restore-asset]', strict: ['[data-testid=restore-dialog]'],
-    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
+    steps: [...DEVCFG, ...RETIRED, { click: '[data-card=vfd-07] [data-testid=card-restore], [data-code=vfd-07] [data-testid=restore-device]' }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
+  // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },
+  { app: 'admin', path: '/projects/63', name: '管理 项目详情·标记已交付对话框', steps: [{ click: '[data-testid=stage-deliver]' }], ready: '[data-testid=deliver-dialog]', strict: ['[data-testid=deliver-dialog]'] },
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },

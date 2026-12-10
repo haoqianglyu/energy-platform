@@ -211,11 +211,13 @@ describe('GatewayCreds', () => {
 })
 
 describe('RegisterGatewayDialog', () => {
+  // 项目下拉自己取（P1-08：只列已签合同 / 已交付，见 p108-project-stage.vitest.js）
+  beforeEach(() => { api.projects = async () => ({ items: [{ id: 3, name: '2 号站', code: 'st-2', stage: 'signed' }], total: 1 }) })
   test('只列在库 / 已分配的网关资产，提交带 station_id / asset_id / name', async () => {
     api.assets = async (p) => { expect(p.category).toBe('edge_gateway'); return { items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] } }
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
-    const w = mount(RegisterGatewayDialog, { props: { open: false, stations: [{ id: 3, name: '2 号站', code: 'st-2' }] }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     w.vm.$.setupState.f.station_id = '3'; w.vm.$.setupState.f.asset_id = '5'; w.vm.$.setupState.f.name = ' 1 号网关 '
     expect(w.vm.$.setupState.assetOpts.map((o) => o.label)).toEqual(['KD-GW-1'])
@@ -230,7 +232,7 @@ describe('RegisterGatewayDialog', () => {
     api.assets = async (p) => ({ items: p.status === 'in_stock' ? [{ id: 5, asset_code: 'KD-GW-1', sn: 'RPI-1', status: 'in_stock' }] : [] })
     const calls = []
     api.registerGateway = async (b) => { calls.push(b); return { id: 'gw-abc123' } }
-    const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true, stations: [{ id: 3, name: '2 号站', code: 'st-2' }] }, attachTo: body() })
+    const w = mount(RegisterGatewayDialog, { props: { open: false, configPush: true }, attachTo: body() })
     await w.setProps({ open: true }); await flushPromises()
     const st = w.vm.$.setupState
     expect(st.f.config_source).toBe('db')

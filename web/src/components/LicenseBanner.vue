@@ -1,6 +1,6 @@
 <script setup>
 // 看板顶部的年费许可横幅（站内提醒，不发短信 / 邮件）。规则在 src/license.js bannerFor：
-// expiring ≤ 30 天只给管理类角色（≤ 7 天醒目）；宽限期、停服所有人都看到。数据来自 /api/stations 每站的 license。
+// expiring ≤ 30 天只给管理类角色（≤ 7 天醒目）；宽限期、停服所有人都看到；未开通（跟进阶段，P1-08）不出横幅，不当欠费。数据来自 /api/stations 每站的 license。
 import { computed } from 'vue'
 import { CalendarClock, TriangleAlert, CircleSlash } from '@lucide/vue'
 import { stations, stationId } from '../store.js'

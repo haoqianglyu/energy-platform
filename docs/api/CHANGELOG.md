@@ -13,6 +13,34 @@
 - 一次性事件（`gateway_new_ip`）：只在发生当天的日报里计数、进回顾、喂给 AI（往日发生、库里还没结束的不算）；不算「进行中」，累计时长 0。持续型告警仍按与时段重叠。
 - `timeline[]`：前几天开始、跨进当天的状态类告警多一行 `kind = "alarm"`、`time = "00:00"`，按真实恢复时刻和报告日 24:00 比：「自 12-03 05:48 起仍在持续」/「…，01:30 恢复」/「…，至 24:00 未恢复」；`start_at` 是真实开始时刻，另有 `day_start_at`（报告日 00:00，前端按它写恢复时刻）。当天的一次性事件写「（一次性事件）」，`active = false`、`end_at = start_at`。
 - 只影响文字：markdown、`kpis[].sub` 的时长写成人话；样本数单位「个」不再跟测点写成 MPa。
+## 2026-12-09 · P1-08：项目阶段前端（接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P1-07 的字段和接口。前端调用方（已同步）：项目列表加「阶段」列和 `stage` 筛选 / facets，原「状态」列改名「运行状态」，跟进阶段显示 `lead_days`、按 `lead_overdue` 标超期；项目详情头部阶段条调 `POST /api/admin/projects/{id}/sign`、`/deliver`（按钮只给平台管理员，`deliver` 响应的 `warning` 原话提示、不拦）；审核「通过」按 `GET /api/admin/me` 的 `features.project_stage_flow` 决定带不带许可日期（缺这个字段按关）；登记网关的项目下拉改为 `GET /api/admin/projects?view=brief&stage=signed,delivered`；运营概览另取 `GET /api/admin/projects?stage=lead&facets=license_state` 标跟进超期和未开通数（概览接口本身没有阶段字段）。
+- 许可状态 `not_activated` 的界面文案定为「未开通」，剩余天数一栏「签合同后开通」，中性配色，看板不出欠费横幅。
+
+## 2026-12-09 · P1-09：设备库不管 SN，网关用平台编号（后端）
+
+- `POST /api/admin/gateways`（登记网关）：`asset_id` 改为可选，新增可选 `model_id`。不给 `asset_id`（主路径）：平台生成编号 `kd-gw-` + 6 位 Crockford base32 随机（小写，不含 i l o u），同一事务建好台账记录——资产编码 = 编号大写（`KD-GW-xxxxxx`，同一个号）、SN 同、平台供货、已安装、绑定到该网关，履历 `register`；`model_id` 要是已启用的网关类别型号，不给记在「未登记网关」占位型号下。编号先查网关编号和台账资产编码两边，插入时仍撞（按约束名认）就换号重试，最多 5 次，仍撞 409 `already_exists`；别的唯一冲突不重试，409 `already_exists` 按真实原因说明（如同型号已有一台铭牌序列号相同的硬件），尾部带约束名。给 `asset_id`（在库存货）：网关编号 = 该资产的资产编码小写；编号已被占用 → 409 `already_exists`。`asset_id` 和 `model_id` 同时给、型号不存在 / 未启用 / 不是网关类别 → 422 `validation_failed`（先鉴权，未登录仍是 401）。审计 `gateway.register` 的 detail 多 `asset_source`（`new` / `asset`），主路径另带 `model_id`。老网关（`gw-*`）编号不改。
+- 网关响应（详情、登记、停用 / 启用、切换配置来源）和 `GET /api/admin/gateways` 列表项新增只读 `display_code`：平台编号显示大写（`KD-GW-xxxxxx`），老网关原样。
+- `GET /api/admin/gateways/{gateway_id}`：编号输入容错——不分大小写、可省略 `KD-GW-` 前缀、去空格横杠、o / i / l 按 0 / 1 / 1 认；老网关编号原样匹配；返回里的 `id` 是库里的编号。其余带编号的接口仍只认库里的小写编号。
+- 搜索（`q`）：`GET /api/admin/gateways` 的网关编号、`GET /api/admin/devices`（设备台账，新增资产编码和铭牌序列号两项）、`GET /api/admin/assets` 的资产编码 / 序列号——资产编码 / 网关编号按上面的归一化匹配，后 4 位以上就能搜到；序列号另按去空格横杠比较。原来的包含匹配照旧。
+- `POST /api/admin/projects/{station_id}/config-devices`（配入）：新增第三种给法 `model: {model_id, ownership?, sn?}`——直接选型号，一步建台账记录（资产编码自动生成，`ownership` 缺省 `platform` 平台供货、`customer` 客户自有；`sn` = 铭牌序列号选填，不填用资产编码）并直接算已安装，不经过入库和分配。`model` / `asset_id` / `customer` 三选一（原来是 `asset_id` / `customer` 二选一），不满足 422 `validation_failed`。履历 `register`（detail 带 `via: model`、`ownership`），审计 `device_config.assign` 多 `ownership`、`via`。`asset_id`（把闲置硬件再装回去）和 `customer` 照旧。
+- `POST /api/admin/config-devices/{device_id}/restore`（移回）：原硬件报修、报废，或项目换过代理商（原硬件还分配在原代理商名下），且没带 `asset_id` 时（调用方是代理商、原硬件不在其名下时不看状态，一律如此；这时带原台账 id → 404，同设备库），不再 409，改为按设备型号自动新建一条平台供货的台账记录（履历 `register`，`detail.auto = true`、`restored_from` = 原台账 id；审计 `asset_source = platform_new`）。原硬件被收回入库或装到了别的设备上（实物可能还在现场）不自动新建，照旧 409 `asset_unavailable`，提示带 `asset_id` 指定一台。要新建台账而设备的型号已停用（`retired`；草稿型号照常）→ 409 `asset_unavailable`（客户自有设备移回同样）。审计 `device_config.restore` 在代理商看不见原硬件时多一个只给平台管理员的 `platform_only`（原台账 id、当时状态），操作日志列表和导出对其他角色去掉它。带 `asset_id` 换一台同型号硬件照旧；带的就是原台账 id 而原硬件已不可用仍 409。
+- 项目设备列表（`GET /api/admin/projects/{station_id}/config-devices`）和设备配置接口返回的设备对象新增 `prev_asset`：已移出的行给移出前那台硬件 `{id, asset_code, status, state, state_name}`，`state` = `idle` 闲置（在库 / 已分配）/ `repair` 维修中 / `scrapped` 已报废 / `installed` 已装到别的设备上；代理商看已不在自己名下的硬件时 `state = elsewhere`、`status = null`，不给现状。在用的行为 `null`。`asset_code`（资产编码）原本就有，前端用它代替 SN 列。
+- 入库、批量导入、分配、收回接口和 `registry` 能力不变。无迁移。行为变化都是放宽：配入「二选一」→「三选一」、登记网关 `asset_id` 改为可选，原来合法的请求结果不变；唯一的结果变化是「原硬件报修 / 报废 / 项目换过代理商、不带 asset_id 的移回」由 409 变成 200（产品决策「网关编号与设备库页面」）。
+## 2026-12-09 · P1-07：项目阶段（跟进 → 已签合同 → 已交付）、许可状态「未开通」
+
+- 迁移 `99zj-project-stage.sql`：`station` 加 `stage`（`lead` / `signed` / `delivered`，非空，缺省 `delivered`）、`contract_no`、`signed_on`、`delivered_on`、`stage_since`；现有的站全部是 `delivered`。库函数 `approve_project_lead`、`sign_project`、`mark_project_delivered`。
+- `POST /api/admin/applications/{id}/approve`：由新开关 `PROJECT_STAGE_FLOW` 决定（缺省 0）。关：同上线前（必须带 `license_starts_on` / `license_ends_on`，通过时建 paid 许可、写 `license.create`，站为已交付）。开：改走 `approve_project_lead`，项目阶段 = 跟进（`lead`），不建许可，请求体的许可日期传了也忽略；`project.approve` 的 detail 不带许可日期，带 `from_stage: null`、`to_stage: "lead"`。
+- `GET /api/admin/me`：`features` 多一项 `project_stage_flow`（上面的开关），前端据此决定审核抽屉要不要许可日期。
+- 新接口 `POST /api/admin/projects/{id}/sign`「标记已签合同」（只给平台管理员）：请求体 `{contract_no, signed_on, license_starts_on, license_ends_on, confirm: 站码}`；跟进 → 已签合同，同一事务建一条 `paid` 许可。不在跟进阶段 409 `state_changed`；跟进阶段却已有 `paid` 许可行（手工补录 / 旧数据）409 `state_changed`，拒签、不叠加；confirm 不对 400 `confirm_required`；许可到期日早于起始日、合同编号为空 400。操作日志 `project.sign`（`from_stage` / `to_stage`、合同编号、签约日期、许可 id）和 `license.create`（客户可见，不含合同编号）。
+- 新接口 `POST /api/admin/projects/{id}/deliver`「标记已交付」（只给平台管理员）：请求体 `{delivered_on, confirm: 站码}`；已签合同 → 已交付。不强拦：项目下没有网关在线也照样标记，响应 `warning_code = "no_gateway_online"`、`warning = "还没有网关在线"`。不在已签合同阶段 409 `state_changed`；交付日期早于签约日期 400。操作日志 `project.deliver`（`from_stage` / `to_stage`、交付日期、当时是否有网关在线）。两个新接口的响应是 `StageOut`（阶段字段 + 当前许可状态 / id + `gateway_online`）。
+- `GET /api/admin/projects`、`/api/admin/projects/{id}`（没有响应模型，只加字段）：每个项目多 `stage`、`stage_name`、`stage_since`（进入当前阶段的时间，上线前的站为空）、`signed_on`、`delivered_on`、`lead_days`（只在跟进阶段有值）、`lead_overdue`（跟进超过 `PROJECT_LEAD_REMIND_DAYS`，缺省 90 天；只提醒、不自动处理）；`contract_no` 只给平台和本代理商（客户侧不出）。列表加筛选 `stage`（逗号分隔多值）和 facets 维度 `stage`；`view=brief` 每项带 `stage`（登记网关的项目下拉用 `stage=signed,delivered`）。
+- 许可状态加 `not_activated`（未开通）：只在项目处于跟进阶段且没有任何许可行时出现；已签合同 / 已交付（含上线前的站）没有许可行仍是 `suspended`。不算停服（`blocked = false`，AI / 日报接口不 402，AI 巡检不跳过）。影响 `/api/stations` 每站的 `license.state`、`/api/admin/projects` 的 `license.state` 和 `license_state` 筛选 / facets、`/api/admin/licenses` 的 `state` 筛选 / facets、运营概览每日快照。上线前已有的站都有许可，现有数据不变。
+- 拦截（新开关 `PROJECT_STAGE_ENFORCE`，缺省 0 = 不拦）：开关开时，跟进阶段的项目上 登记网关、生成开通包、启用网关、切换配置来源、加 / 改 / 删总线、配入设备、移回设备（同配入）、改设备配置、原位更换、提交配置版本、下发、回滚 → 409，新错误码 `project_lead`「项目还在跟进阶段，签合同后才能配置网关和设备」。读接口、停用网关、移出、报废不拦。检查在权限 / 可见范围之后（看不到的照旧 403 / 404）。
+- `POST /api/admin/projects/{id}/license/renew`、`/license/end-date`：项目在跟进阶段时一律 409 `state_changed`「项目还在跟进阶段，请先标记已签合同」（不看开关；许可只能经「标记已签合同」建）。上线前的站都是已交付，不受影响。
+- 新错误码 `project_lead`（409）。新操作日志动作 `project.sign`「标记已签合同」、`project.deliver`「标记已交付」（不在客户可见类里）。无破坏性变更（审核通过不再要求许可日期属于放宽）。
+
 ## 2026-12-09 · P1-05：型号的 3D 图元模板改下拉，保存时校验
 
 - 新接口 `GET /api/admin/models/twin-templates`（分组「型号库」；权限按最小权限给型号库写：能力 `models` 写，只有平台管理员可看，代理商管理员和客户侧 403——只有新建 / 编辑型号的弹窗用它）：返回 `{items: [{name, label, type}]}`，按 `config/twin/templates.yaml` 里的顺序，只给模板名、中文名和孪生类型（`part` = 只在 3D 里出现的部件），不带测点和 3D 参数。旧的 `GET /api/admin/model-library`（只给平台管理员）不变。

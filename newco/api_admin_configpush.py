@@ -6,6 +6,7 @@ POST /api/admin/gateways/{id}/config-rollback   回滚到曾经生效过的版�
 
 权限：P.require_admin_scope("gateways", write)。平台管理员全部；代理商管理员限本代理商项目，且该网关必须已由平台成功下发过一次
 （首次下发由平台做，§8）。开关 CONFIG_PUSH（缺省 0）关时整组 404。审计 config_push.create / config_push.rollback。
+项目阶段（P1-07，newco/stage.py）：PROJECT_STAGE_ENFORCE=1 时跟进阶段的项目上下发 / 回滚 → 409 project_lead。
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import api as A
-from . import authz, cfgcheck
+from . import authz, cfgcheck, stage
 from .api_admin_devcfg import _guard, _visible
 from .apidoc import T, perm
 from .audit import audit
@@ -221,6 +222,7 @@ def config_push(gateway_id: Annotated[str, Path(description="网关编号")], bo
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])   # 跟进阶段不能下发 / 回滚（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 _preflight(c, sc, g, body.confirm)
                 lt = c.execute("SELECT id, seq, cfg_version, content FROM gateway_config WHERE gateway_id = %s ORDER BY seq DESC LIMIT 1",
                                (g[0],)).fetchone()
@@ -253,6 +255,7 @@ def config_rollback(gateway_id: Annotated[str, Path(description="网关编号")]
         def go():
             with c.transaction():
                 g = _gateway(c, sc, gateway_id, lock=True)
+                stage.check(c, g[1])   # 跟进阶段不能下发 / 回滚（PROJECT_STAGE_ENFORCE=1 时 409 project_lead）
                 _preflight(c, sc, g, body.confirm)
                 t = c.execute("SELECT id, seq, cfg_version, content, rollback_of FROM gateway_config WHERE gateway_id = %s AND seq = %s",
                               (g[0], body.to_seq)).fetchone()

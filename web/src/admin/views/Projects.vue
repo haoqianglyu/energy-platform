@@ -1,6 +1,8 @@
 <script setup>
 // 项目（= 站）列表。按 §1.3：平台管理员全部 + 代理商筛选 + 换代理商；代理商管理员本代理商（没有代理商列）、可报备；
 // 客户侧（租户管理员 / 管理员 / 运维员 / 巡查员）只读，接口已裁掉代理商 id / 编码、区划码、创建时间、报备单。
+// P1-08：加「阶段」列和筛选（跟进 / 已签合同 / 已交付）；原「状态」改名「运行状态」免得两个「状态」混。跟进阶段写「已跟进 N 天」，
+// 超过提醒天数（后端 lead_overdue，天数是后端配置）标出来。
 import { bjDay } from '@/format.js'
 import TitleIcon from '../components/TitleIcon.vue'
 import { ref, computed, onMounted } from 'vue'
@@ -27,6 +29,7 @@ import { api, errText } from '../api.js'
 import { me, can } from '../me.js'
 import { pending } from '../pending.js'
 import { STATUS, TONE } from '../projects.js'
+import { STAGE, STAGE_KEYS, STAGE_BADGE, leadText } from '../stage.js'
 import ProjectPanel from '../components/drawer/ProjectPanel.vue'
 import { useListDrawer } from '../drawer.js'
 
@@ -42,14 +45,15 @@ const typeLabels = ref({})
 let lblSeq = 0
 const typeName = (v) => typeLabels.value[v]?.name || list.items.find((p) => p.station_type === v)?.station_type_name || v
 const list = useServerList({ mode: 'page', url: true, router, route, pageSize: 20, debounce: { q: 300 },
-  filters: { q: '', status: [], license_state: [], agent_id: '', station_type: [] }, facets: ['status', 'license_state', 'station_type'],
+  filters: { q: '', stage: [], status: [], license_state: [], agent_id: '', station_type: [] }, facets: ['stage', 'status', 'license_state', 'station_type'],
   fetch: async (p) => { const my = ++lblSeq; const r = await api.projects(p); if (my === lblSeq && r.facet_labels) typeLabels.value = r.facet_labels.station_type || {}; return r } })   // 只认最后一次请求的 labels（同 useServerList 的请求序号）
 const rows = computed(() => (list.loaded || list.error ? list.items : null))
 const loadErr = computed(() => (list.error ? `加载失败（${errText(list.error)}）` : ''))
-const LIC_STATES = LIC_KEYS.filter((k) => k !== 'internal')   // 接口的 license_state 只有这五种（内部许可算 active）
+const LIC_STATES = LIC_KEYS.filter((k) => k !== 'internal')   // 接口的 license_state 只有这六种（内部许可算 active；未开通只在跟进阶段）
 const fc = (d) => list.facets?.[d] || {}
 const facetDefs = computed(() => [
-  { key: 'status', label: '状态', opts: Object.entries(STATUS).map(([v, t]) => ({ v, t, n: fc('status')[v] || 0 })) },
+  { key: 'stage', label: '阶段', opts: STAGE_KEYS.map((v) => ({ v, t: STAGE[v], n: fc('stage')[v] || 0 })) },
+  { key: 'status', label: '运行状态', opts: Object.entries(STATUS).map(([v, t]) => ({ v, t, n: fc('status')[v] || 0 })) },
   { key: 'license_state', label: '许可', opts: LIC_STATES.map((v) => ({ v, t: LIC_LABEL[v], n: fc('license_state')[v] || 0 })).filter((o) => o.n || list.filters.license_state.includes(o.v)) },
   { key: 'station_type', label: '站房类型', opts: [...new Set([...Object.keys(fc('station_type')), ...list.filters.station_type])].sort((a, b) => (typeLabels.value[a]?.sort ?? 1e9) - (typeLabels.value[b]?.sort ?? 1e9) || a.localeCompare(b))
     .map((v) => ({ v, t: typeName(v) + (typeLabels.value[v]?.status === 'disabled' ? '（已停用）' : ''), n: fc('station_type')[v] || 0 })) }])
@@ -59,8 +63,8 @@ const agentOpts = ag.options(computed(() => list.filters.agent_id), (a) => ({ va
 onMounted(() => { if (platform.value) { ag.search(''); if (list.filters.agent_id) ag.ensure(list.filters.agent_id) } })
 // 点行开右侧抽屉（?open=<id>）；行菜单「查看详情」仍直接进详情页
 const { current: cur, close: closeRow, step, rowAttrs, narrow } = useListDrawer(rows)
-const anyFilter = computed(() => !!(list.filters.q || list.filters.status.length || list.filters.agent_id || list.filters.station_type.length || list.filters.license_state.length))
-const resetFilters = () => Object.assign(list.filters, { q: '', status: [], license_state: [], agent_id: '', station_type: [] })
+const anyFilter = computed(() => !!(list.filters.q || list.filters.stage.length || list.filters.status.length || list.filters.agent_id || list.filters.station_type.length || list.filters.license_state.length))
+const resetFilters = () => Object.assign(list.filters, { q: '', stage: [], status: [], license_state: [], agent_id: '', station_type: [] })
 const sum = (o) => Object.values(o).reduce((a, n) => a + n, 0)
 const stat = computed(() => ({ all: sum(fc('status')), ...fc('status') }))
 // 站内提醒：列表上方一行，点一下只看该状态（30 天内到期 / 宽限期 / 已停服）
@@ -68,7 +72,7 @@ const remind = computed(() => ['expiring', 'grace', 'suspended'].map((k) => ({ k
 const onlyLic = computed(() => (list.filters.license_state.length === 1 ? list.filters.license_state[0] : null))
 const only = (k) => { list.filters.license_state = onlyLic.value === k ? [] : [k] }
 const day = (t) => bjDay(t)   // 北京时间取日期，不截 UTC 字符串
-const cols = computed(() => 5 + (agentSide.value ? 0 : 1) + (platform.value || agentSide.value ? 1 : 0) + 1)
+const cols = computed(() => 6 + (agentSide.value ? 0 : 1) + (platform.value || agentSide.value ? 1 : 0) + 1)
 const onSaved = () => list.reload()
 </script>
 
@@ -122,7 +126,7 @@ const onSaved = () => list.reload()
         <TableHeader>
           <TableRow>
             <TableHead class="min-w-52"><SortHead :list="list" field="name" label="项目" /></TableHead><TableHead class="min-w-40">客户</TableHead>
-            <TableHead v-if="!agentSide">{{ platform ? '代理商' : '服务商' }}</TableHead><TableHead>站房类型</TableHead><TableHead>状态</TableHead><TableHead><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
+            <TableHead v-if="!agentSide">{{ platform ? '代理商' : '服务商' }}</TableHead><TableHead>站房类型</TableHead><TableHead>阶段</TableHead><TableHead>运行状态</TableHead><TableHead><SortHead :list="list" field="license_end" label="年费许可" /></TableHead>
             <TableHead v-if="platform || agentSide"><SortHead :list="list" field="created_at" label="创建时间" first="desc" /></TableHead><TableHead class="w-10" />
           </TableRow>
         </TableHeader>
@@ -135,6 +139,14 @@ const onSaved = () => list.reload()
               <span class="flex items-center gap-1.5">{{ p.agent.name }}<Badge v-if="p.agent.is_direct" variant="outline" class="border-primary/40 text-primary">直营</Badge></span>
             </TableCell>
             <TableCell class="whitespace-nowrap">{{ p.station_type_name }}</TableCell>
+            <TableCell :data-testid="`stage-cell-${p.code}`">
+              <span v-if="p.stage" class="inline-flex flex-col items-start gap-0.5">
+                <Badge variant="outline" class="whitespace-nowrap" :class="STAGE_BADGE[p.stage]" :data-stage="p.stage">{{ STAGE[p.stage] || p.stage_name }}</Badge>
+                <span v-if="leadText(p)" class="whitespace-nowrap pl-0.5 text-xs tabular-nums" :class="p.lead_overdue ? 'font-medium text-[var(--ui-warning-ink)]' : 'text-muted-foreground'"
+                  :data-overdue="p.lead_overdue ? '1' : undefined" :title="p.lead_overdue ? '跟进超过提醒天数（只提醒，不自动处理）' : undefined">{{ leadText(p) }}<template v-if="p.lead_overdue"> · 超期</template></span>
+              </span>
+              <span v-else class="text-muted-foreground">—</span>
+            </TableCell>
             <TableCell><span class="ac-badge" :data-ac="TONE[p.status]">{{ STATUS[p.status] }}</span></TableCell>
             <TableCell :data-testid="`lic-cell-${p.code}`"><LicenseBadge :lic="p.license" days /></TableCell>
             <TableCell v-if="platform || agentSide" class="whitespace-nowrap tabular-nums text-muted-foreground">{{ day(p.created_at) }}</TableCell>
