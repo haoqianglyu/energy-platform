@@ -60,12 +60,14 @@ const nodes = computed(() => props.layout.devices.filter((d) => V.value.nodes?.[
 const INFO = new Set(['sensor', 'panel'])
 const infoNodes = computed(() => nodes.value.filter((x) => x.info))
 const flowNodes = computed(() => nodes.value.filter((x) => !x.info))
-// 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估
+// 视窗只框住流程部分：挂载后量内容实际范围（含左侧泵标签），量到前按区域框左缘 - 140 估；
+// 没有区域框（自动底图）从 0 起整幅显示（以前按 W - 140 起算，只露出最右边 140 宽）
 const bb = ref(null)
 const content = ref(null)
 const VB = computed(() => {
   if (bb.value) return bb.value
-  const x0 = Math.max(0, Math.min(...(V.value.areas || []).map((a) => a.rect[0]), W.value) - 140)
+  const xs = (V.value.areas || []).map((a) => a.rect[0])
+  const x0 = xs.length ? Math.max(0, Math.min(...xs, W.value) - 140) : 0
   return [x0, 0, W.value - x0, H.value]
 })
 function measure() {

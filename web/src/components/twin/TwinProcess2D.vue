@@ -106,7 +106,7 @@ const cardRows = (x) => (x.d?.values || []).slice(0, RUN_ROW.has(x.dev.type) ? 3
   text: v.value == null ? (QSHORT[v.quality] || '—') : typeof v.value === 'string' ? v.value : fmtVal(v, v.unit === 'kW' ? 3 : undefined),
   bad: v.value == null || ['BAD_OPEN', 'BAD_OVER'].includes(v.quality),
 })).concat(RUN_ROW.has(x.dev.type) ? [{ k: '_run', label: '运行状态', unit: '', text: stLabel(x.v.label) || '—', bad: !['RUN', 'STOP'].includes(x.d?.state) }] : [])
-const ICON = { panel: 'AP', module: 'AI', pump: 'P', gateway: 'GW', lora_gw: 'LG', plug: 'XS', sensor: 'TE' }
+const ICON = { panel: 'AP', module: 'AI', pump: 'P', gateway: 'GW', lora_gw: 'LG', plug: 'XS', sensor: 'TE', chiller: 'CH', tower: 'CT', water_header: 'WH', zone: 'AHU' }
 
 // 处理段压降：两端实测相减（罐 → 总管之间的过滤器 / 冷干机）
 const drop = computed(() => {
@@ -176,10 +176,10 @@ const firstMini = computed(() => (g.value?.rows || []).map((r) => g.value.nodes.
           </g>
         </g>
 
-        <!-- 通用卡片：配电箱 / 采集模块 / 树莓派 / LoRa 网关 / 插座 / 多读数传感器 -->
+        <!-- 通用卡片：配电箱 / 采集模块 / 树莓派 / LoRa 网关 / 插座 / 多读数传感器，以及没有专门图元的类型（冷机、冷却塔…） -->
         <template v-if="x.card">
           <rect class="tw-card" :class="`tw-eqc-${x.v.cls}`" :x="-x.n.w / 2 + 6" :y="-x.n.h / 2 + 5" :width="x.n.w - 12" :height="x.n.h - 10" rx="8" />
-          <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] }}</text>
+          <text class="tw-tag" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 22">{{ x.dev.tag || ICON[x.dev.type] || '' }}</text>
           <StateIcon :icon="x.v.icon" :cls="x.v.cls" :x="x.n.w / 2 - 22 - tw(short(stLabel(x.v.label), 8))" :y="-x.n.h / 2 + 18" />
           <text class="tw-st" :class="`tw-c-${x.v.cls}`" :x="x.n.w / 2 - 14" text-anchor="end" :y="-x.n.h / 2 + 22">{{ short(stLabel(x.v.label), 8) }}</text>
           <text v-for="(ln, li) in wrapName(x.dev.name, x.n.w - 28)" :key="li" class="tw-lbl tw-card-name" :x="-x.n.w / 2 + 14" :y="-x.n.h / 2 + 41 + li * 15"><title>{{ x.dev.name }}</title>{{ ln }}</text>
