@@ -376,7 +376,8 @@ class ApiLayoutTest(unittest.TestCase):
         lay = self.layout(None, v1(points={"p_kw": None}))
         self.assertEqual((lay["devices"][0]["points"], lay["layout_warning"][:9]), ({}, "手写布局有 1 项"))
         lay = self.layout(None, v1(device=7))                      # 设备是坏值：当作不属于本站，整个节点摘掉
-        self.assertEqual((lay["devices"], lay["layout_warning"][:9]), ([], "手写布局有 1 项"))
+        # 摘完后没有节点关联本站设备 → 退回自动图（PR-3，PR-2 Opus 第 2 轮建议 1；原断言是摘完剩空图）
+        self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "手写布局里的设备都不在本站，已改用自动布局"))
         for bad in (v1(type="spaceship"), {"version": 1, "devices": [{"id": ["x"], "type": "tank"}], "links": []}):
             lay = self.layout(None, bad, repo=True)                # 仓库文件：以前 resolve_layout 抛异常 → 500
             self.assertEqual((lay["generated"], lay["layout_warning"]), (True, "手写布局结构有误，已改用自动布局"))
