@@ -3,9 +3,9 @@
 // 顶部一排数（总用电、分项合计、未分项、环比）→ 环形图 + 表格（大类 → 细分 → 设备，面包屑返回；可切按区域）→ 堆叠柱。
 // 「未分项」一直在图和表里；超总表时不给数值、顶部提示。最下一层点一行跳这块表的历史曲线。
 // 请求：每类请求一个序号，切范围 / 下钻 / 切项目时旧请求回来直接丢掉；自定义日期改完 400 ms 再查（防抖）。
-// 接口 404 = ENERGY_CONFIG 没开：整页换成一句说明，菜单也跟着收起（store.features）。
+// 开关：/api/stations 的 energy_config（store.features，缺字段按关）关着时不发请求、整页换成一句说明；接口仍回 404（列表是旧的）时同样处理。
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { stationId, stations, setFeature } from '../store.js'
+import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
 import { bjMinute } from '../format.js'
 import { RANGES, rangeQuery, trendInterval, customError, bjDate, fmtKwh, fmtPct, mom, tags, notices, rows, drill, levelQuery, rootLevel,
@@ -31,7 +31,9 @@ const level = computed(() => stack.value[stack.value.length - 1])
 const bd = ref(null), tr = ref(null)
 const bdErr = ref(''), trErr = ref('')
 const bdLoading = ref(false), trLoading = ref(false)
-const off = ref(false)
+const gone = ref(false)                       // 接口回了 404（站点列表里的开关是旧的）
+const on = computed(() => features.value.energy && !gone.value)
+const off = computed(() => (stations.value != null && !features.value.energy) || gone.value)
 let bdSeq = 0, trSeq = 0, timer = null
 
 const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id === stationId.value)?.path?.slice(1) || [])
@@ -44,21 +46,21 @@ const unc = computed(() => bd.value?.unclassified)
 
 const errText = (e) => (e?.code === 'product_not_enabled' ? e.message : e?.status === 403 ? '没有这个项目的权限' : e?.status === 400 ? '时间范围或参数不对' : '加载失败，请稍后重试')
 async function loadBreakdown() {
-  if (stationId.value == null) return
+  if (stationId.value == null || !on.value) return
   const my = ++bdSeq
   bdLoading.value = true; bdErr.value = ''
   try {
     const r = await getEnergyBreakdown(stationId.value, { ...rangeQuery(applied.value), ...levelQuery(level.value) })
     if (my !== bdSeq) return
-    bd.value = r; off.value = false; setFeature('energy', true)
+    bd.value = r
   } catch (e) {
     if (my !== bdSeq) return
     bd.value = null
-    if (e?.status === 404 && stack.value.length === 1) { off.value = true; setFeature('energy', false) } else bdErr.value = errText(e)
+    if (e?.status === 404 && stack.value.length === 1) { gone.value = true } else bdErr.value = errText(e)
   } finally { if (my === bdSeq) bdLoading.value = false }
 }
 async function loadTrend() {
-  if (stationId.value == null) return
+  if (stationId.value == null || !on.value) return
   const my = ++trSeq
   trLoading.value = true; trErr.value = ''
   try {
@@ -82,7 +84,8 @@ function schedule() {   // 自定义：日期停手 400 ms、合法了才查
 }
 watch([cStart, cEnd], () => { if (rk.value === 'custom') schedule() })
 watch(applied, reload)
-watch(stationId, () => { stack.value = [rootLevel(mode.value)]; bd.value = null; tr.value = null; reload() })
+watch(() => features.value.energy, (v) => { gone.value = false; if (v) reload() })
+watch(stationId, () => { gone.value = false; stack.value = [rootLevel(mode.value)]; bd.value = null; tr.value = null; reload() })
 watch(mode, (m) => { stack.value = [rootLevel(m)]; loadBreakdown() })
 function go(row) {
   const next = drill(level.value, row)

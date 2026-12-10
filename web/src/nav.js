@@ -3,7 +3,7 @@
 // 分组和所需模块（P1-12，规划 3.4 条目 1）：不在这里写死，按 /api/stations 的 product_pages（键 = 这里的 name）算：
 //   不在归属表里 = 公共；在表里 = 所属模块的组（能源管理 / 设备运维），项目没开通就不显示。只给平台管理员的工具（roles）排在最后、不带组标题。
 // tab：手机底栏的候选顺序（取前 4 个能看到的，其余进「更多」）
-// feature：页面还跟后端功能开关（用能分析 = ENERGY_CONFIG）。/api/stations 不带开关，store.js 探一次接口（200 开 / 404 关），没确认开之前不出菜单
+// feature：页面还跟后端功能开关（用能分析 = ENERGY_CONFIG，/api/stations 的 energy_config；缺字段按关）
 import { PRODUCTS, PRODUCT_NAME, PRODUCT_PAGES, needOf } from './products.js'
 
 export const NAV = [
@@ -25,7 +25,7 @@ export const canSee = (n, user) => !n.roles || !!user?.roles?.some((r) => n.role
 export const groupOf = (n, pages = PRODUCT_PAGES) => (n.roles ? 'tools' : needOf(n.name, pages) || 'common')
 /** 项目开通的模块里有这一页所需的（公共页总是有） */
 export const productOk = (n, products = PRODUCTS, pages = PRODUCT_PAGES) => { const need = needOf(n.name, pages); return !need || products.includes(need) }
-/** 后端功能开关确认开了（features = { energy: true }；没探到 / 关 = 不出） */
+/** 后端功能开关开着（features = { energy: true }；关 / 缺字段 = 不出） */
 export const featureOk = (n, features) => !n.feature || features?.[n.feature] === true
 
 /** 分组菜单：[{ key, title, items }]，没有可见项的组不出 */

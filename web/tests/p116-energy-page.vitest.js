@@ -1,4 +1,4 @@
-// P1-16 看板「用能分析」：菜单显隐（模块 + 开关）、下钻与面包屑、各种提示、时间范围切换与旧请求丢弃、自定义防抖、
+// P1-16 看板「用能分析」：菜单显隐（模块 + /api/stations 的 energy_config）、下钻与面包屑、各种提示、时间范围切换与旧请求丢弃、自定义防抖、
 // 404 = 没开的说明、最下一层跳历史曲线的参数。真组件 + 真路由，接口用 mockEnergyAnalysis.js 的假数据（图表组件打桩）。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -17,16 +17,17 @@ vi.mock('../src/api/client.js', async (orig) => {
     getOverview: () => new Promise(() => {}),
   }
 })
-import { stations, stationId, features, setFeature, probeEnergy } from '../src/store.js'
+import { stations, stationId, features, pageOk } from '../src/store.js'
 import { user } from '../src/auth.js'
 import { NAV, navGroups, tabsFor } from '../src/nav.js'
 import { PRODUCT_PAGES } from '../src/products.js'
 import { mockEnergyBreakdown } from '../src/api/mockEnergyAnalysis.js'
+import { mockStations } from '../src/api/mock.js'
 import AppHeader from '../src/components/AppHeader.vue'
 import Energy from '../src/views/Energy.vue'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
-const ST = (products) => ({ default_station_id: 1, product_enforced: false, product_pages: { ...PRODUCT_PAGES }, stations: [{ id: 1, code: 'st-a', name: '甲站', path: ['客户', '甲站'], products }] })
+const ST = (products, energy = true) => ({ default_station_id: 1, product_enforced: false, energy_config: energy, product_pages: { ...PRODUCT_PAGES }, stations: [{ id: 1, code: 'st-a', name: '甲站', path: ['客户', '甲站'], products }] })
 const names = (groups) => groups.flatMap((g) => g.items.map((n) => n.name))
 const bds = () => ctl.calls.filter((c) => c[0] === 'bd').map((c) => c[2])
 const deferred = () => { let res, rej; const p = new Promise((a, b) => { res = a; rej = b }); return { p, res, rej } }
@@ -45,10 +46,9 @@ beforeEach(() => {
   Object.assign(ctl, { kase: '', calls: [], bd: null, tr: null })
   user.value = { username: 'u', roles: [], scopes: [] }
   stations.value = ST(['energy', 'ops']); stationId.value = 1
-  features.value = {}
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })
 })
-afterEach(() => { vi.useRealTimers(); while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; stations.value = null; stationId.value = null; features.value = {} })
+afterEach(() => { vi.useRealTimers(); while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; stations.value = null; stationId.value = null })
 
 describe('菜单（模块 + ENERGY_CONFIG）', () => {
   test('开通能源管理且开关开：「能源管理」组出现、里面是用能分析；只开设备运维不出；开关没确认 / 关也不出', () => {
@@ -59,23 +59,23 @@ describe('菜单（模块 + ENERGY_CONFIG）', () => {
     expect(names(navGroups(user.value, ['energy'], PRODUCT_PAGES, { energy: false }))).not.toContain('energy_analysis')
     expect(tabsFor(user.value, ['energy'], PRODUCT_PAGES, { energy: true }).more.map((n) => n.name)).toContain('energy_analysis')
   })
-  test('页头菜单跟着 store.features 变；探测：200 = 开、404 = 关、只开设备运维的项目不探', async () => {
+  test('页头菜单跟着 /api/stations 的 energy_config 变（缺字段按关）；不为判断开关发请求；mock 的站点列表带这个字段', async () => {
     const r = createRouter({ history: createMemoryHistory(), routes: NAV.map((n) => ({ path: n.path, name: n.name, component: { render: () => null } })) })
     r.push('/'); await r.isReady()
     const w = mount(AppHeader, { attachTo: document.body, global: { plugins: [r], stubs: { SiteSwitcher: true, MobileMenu: true, ThemeMenu: true, ChangePassword: true, StationAccess: true } } })
     mounted.push(w); await settle()
-    expect(w.find('a[href="/energy"]').exists()).toBe(false)
-    await probeEnergy(); await settle()
-    expect(features.value.energy).toBe(true)
     expect(w.find('a[href="/energy"]').text()).toContain('用能分析')
-    features.value = {}; ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404 }))
-    await probeEnergy(); await settle()
+    expect(pageOk('energy_analysis')).toBe(true)
+    stations.value = ST(['energy', 'ops'], false); await settle()
+    expect(w.find('a[href="/energy"]').exists()).toBe(false)
+    const { energy_config: _, ...old } = ST(['energy', 'ops']); stations.value = old; await settle()   // 旧后端没有这个字段
     expect(features.value.energy).toBe(false)
     expect(w.find('a[href="/energy"]').exists()).toBe(false)
-    features.value = {}; stations.value = ST(['ops']); ctl.calls = []
-    await probeEnergy()
+    expect(pageOk('energy_analysis')).toBe(false)
+    stations.value = ST(['ops']); await settle()
+    expect(w.find('a[href="/energy"]').exists()).toBe(false)
     expect(ctl.calls).toEqual([])
-    expect(features.value.energy).toBeUndefined()
+    expect(typeof mockStations().energy_config).toBe('boolean')
   })
 })
 
@@ -83,7 +83,6 @@ describe('用能分析页', () => {
   test('首屏：四个数、未分项一直在列表里（灰色、不能点）；按分类 → 细分 → 设备，面包屑返回；切按区域', async () => {
     const w = await mountEnergy()
     expect(bds()[0]).toEqual({ range: 'today', by: 'category', category: undefined, subitem: undefined })
-    expect(features.value.energy).toBe(true)
     expect(T(w, 'kpi-total').text()).toContain('总表 1 块')
     expect(row(w, '_unclassified').text()).toContain('未分项')
     expect(row(w, '_unclassified').find('button').exists()).toBe(false)
@@ -193,14 +192,22 @@ describe('用能分析页', () => {
     expect(bds().length).toBe(n + 1)
   })
 
-  test('接口 404 = 用能分析没开：整页一句说明，菜单开关记成关；切到别的项目不残留', async () => {
-    setFeature('energy', true)
+  test('energy_config 关：整页一句说明、不发请求；开了以后自动加载', async () => {
+    stations.value = ST(['energy', 'ops'], false)
+    const w = await mountEnergy()
+    expect(T(w, 'energy-off').text()).toContain('用能分析未开启')
+    expect(T(w, 'energy-kpis').exists()).toBe(false)
+    expect(ctl.calls).toEqual([])
+    stations.value = ST(['energy', 'ops'], true); await settle()
+    expect(T(w, 'energy-off').exists()).toBe(false)
+    expect(ctl.calls.map((c) => c[0]).sort()).toEqual(['bd', 'tr'])
+  })
+
+  test('字段说开、接口却 404（列表是旧的）：同样显示没开；切到别的项目重新取', async () => {
     ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404 }))
     ctl.tr = ctl.bd
     const w = await mountEnergy()
     expect(T(w, 'energy-off').text()).toContain('用能分析未开启')
-    expect(T(w, 'energy-kpis').exists()).toBe(false)
-    expect(features.value.energy).toBe(false)
     ctl.bd = null; ctl.tr = null
     stations.value = { ...ST(['energy']), stations: [...ST(['energy']).stations, { id: 2, code: 'st-b', name: '乙站', path: ['客户', '乙站'], products: ['energy'] }] }
     stationId.value = 2; await settle()

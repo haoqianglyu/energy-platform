@@ -259,7 +259,9 @@ class EnergyAnalysisDbTest(unittest.TestCase):
         self.assertEqual(self.get("/api/stations/zz-no-such-station/energy/breakdown").status_code, 404)
 
     def test_feature_switch(self):
+        self.assertIs(self.get("/api/stations").json()["energy_config"], True)   # P1-16：看板按它显隐用能分析
         with mock.patch.dict(os.environ, {"ENERGY_CONFIG": "0"}):
+            self.assertIs(self.get("/api/stations").json()["energy_config"], False)
             self.assertEqual(self.bd().status_code, 404)
             self.assertEqual(self.get(f"/api/stations/{self.st['code']}/energy/trend").status_code, 404)
 

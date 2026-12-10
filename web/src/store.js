@@ -2,7 +2,7 @@
 // 站点：登录后拉 /api/stations（只含当前用户可见的站），所选站记在 localStorage['newco.station']，
 // 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
 import { ref, shallowRef, computed } from 'vue'
-import { getOverview, getStations, getEnergyBreakdown, setNotEnabledHandler } from './api/client.js'
+import { getOverview, getStations, setNotEnabledHandler } from './api/client.js'
 import { stationProducts, pagesOf } from './products.js'
 import { NAV, productOk, featureOk } from './nav.js'
 import { createPoller } from './lib/usePolling.js'
@@ -21,20 +21,8 @@ export const productPages = computed(() => pagesOf(stations.value))
 export const productEnforced = computed(() => !!stations.value?.product_enforced)
 /** 当前项目能不能去某个看板页（按路由名；公共页总是能）：页面里指向别的页的入口（「实时监控」「诊断报告」）用它藏掉，和菜单同一口径 */
 export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || (productOk(n, products.value, productPages.value) && featureOk(n, features.value)) }
-// 后端功能开关（P1-16）：用能分析接口跟 ENERGY_CONFIG（关时 404），/api/stations 和 /api/auth/me 都不带这个开关 →
-// 当前项目开通了能源管理时探一次 breakdown?range=today（后端缓存 60 秒，进页面第一次请求就是它）：200 = 开、404 = 关；
-// 403 / 网络错误不定，换项目再探。没确认开之前菜单不出（缺省部署是关的）。用能分析页自己拿到 404 / 200 也会更新它
-export const features = shallowRef({})
-export const setFeature = (k, v) => { if (features.value[k] !== v) features.value = { ...features.value, [k]: v } }
-let probing = false
-export async function probeEnergy() {
-  if (features.value.energy != null || probing || stationId.value == null || !products.value.includes('energy')) return
-  probing = true
-  const my = life
-  try { await getEnergyBreakdown(stationId.value, { range: 'today' }); if (my === life) setFeature('energy', true) }
-  catch (e) { if (my === life && e?.status === 404) setFeature('energy', false) }
-  finally { probing = false }
-}
+// 后端功能开关（P1-16）：/api/stations 顶层 energy_config = ENERGY_CONFIG（用能分析接口关时 404）；缺这个字段按关
+export const features = computed(() => ({ energy: stations.value?.energy_config === true }))
 /** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
 export const recentStations = ref(readRecent())
 function readRecent() {
@@ -80,7 +68,6 @@ async function loadStations() {
     const u = new URL(location.href); u.searchParams.delete('station')
     history.replaceState(history.state, '', u.pathname + u.search + u.hash)
   }
-  probeEnergy()
 }
 
 // 接口报 403 product_not_enabled（管理平台改了模块）：只重拉站点列表（不动所选站），菜单 / 底栏 / ProductGate 按新模块走
@@ -99,7 +86,6 @@ export function selectStation(id) {
   overview.value = null
   stationId.value = id
   refreshNow()
-  probeEnergy()
 }
 
 export async function startPolling() {
@@ -120,6 +106,5 @@ export function stopPolling() {
   overview.value = null
   stations.value = null
   stationId.value = null
-  features.value = {}
 }
 export function refreshNow() { now.value = Date.now(); poller.refresh() }

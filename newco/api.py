@@ -344,6 +344,7 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     - license = 年费许可 {state, starts_on, ends_on, days_left, reminder, blocked, products}（newco/license.py，客户口径不带备注）
     - products = 项目开通的产品模块（P1-11，菜单按它分组）：当前许可行的 products；没有许可行（跟进阶段未开通等）按两个都开，
       和拦截同一口径（newco/products.py）。另给 product_enforced（PRODUCT_ENFORCE）和 product_pages（页面 → 所需模块，唯一来源）
+    - energy_config = 用能分析 / 用电配置开关 ENERGY_CONFIG（P1-16，看板据此显隐「用能分析」；关时那两个接口 404）
     - simulated = 数据来自模拟器（stations.yaml + 站点配置 data_source）；org_unit.simulated = 其下所有站都是模拟
     """
     with pool.connection() as c:
@@ -410,7 +411,14 @@ def stations(request: Request, q: str | None = Query(None, description="只要�
     default = next((x["id"] for x in flat if x["code"] == STATION_CFG["default"]), flat[0]["id"] if flat else None)
     return {"default_station_id": default, "tenant": {"id": tree[0]["id"], "name": tree[0]["name"]} if tree else None,
             "tree": tree, "stations": flat, "license_enforced": license.enforce(),
-            "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT)}
+            "product_enforced": product_mod.enforce(), "product_pages": dict(product_mod.PAGE_PRODUCT),
+            "energy_config": _energy_config()}
+
+
+def _energy_config() -> bool:
+    """用能分析开关（同 /api/admin/me 的 features.energy_config）：延迟导入，api_admin_energy 反过来引了本模块。"""
+    from . import api_admin_energy
+    return api_admin_energy.enabled()
 
 
 def require_product(st: dict, page: str) -> None:
