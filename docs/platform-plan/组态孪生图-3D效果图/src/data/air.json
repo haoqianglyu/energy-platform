@@ -1,0 +1,622 @@
+{
+ "layout": {
+  "version": 1,
+  "station": "st-demo-01",
+  "tenant": "t-demo",
+  "title": "1 号空压站 · 工艺流程",
+  "note": "手写布局（twin 一期）。坐标单位 m：pos = [x 沿工艺方向, z 横向]；size = [长, 宽, 高]。测点映射 device:key 对应数据库测点。",
+  "floor": {
+   "size": [
+    20,
+    13
+   ],
+   "center": [
+    7.2,
+    0
+   ]
+  },
+  "links": [
+   [
+    "c1",
+    "v1"
+   ],
+   [
+    "c2",
+    "v1"
+   ],
+   [
+    "c3",
+    "v1"
+   ],
+   [
+    "v1",
+    "f1"
+   ],
+   [
+    "f1",
+    "d1"
+   ],
+   [
+    "d1",
+    "f2"
+   ],
+   [
+    "f2",
+    "v2"
+   ],
+   [
+    "v2",
+    "hdr"
+   ],
+   [
+    "hdr",
+    "ws"
+   ]
+  ],
+  "signals": [
+   [
+    "cc",
+    "c1"
+   ],
+   [
+    "cc",
+    "c2"
+   ],
+   [
+    "cc",
+    "c3"
+   ]
+  ],
+  "devices": [
+   {
+    "id": "c1",
+    "type": "compressor",
+    "device": "c1",
+    "tag": "C-01",
+    "pos": [
+     0,
+     -3
+    ],
+    "size": [
+     1.5,
+     1.0,
+     1.5
+    ],
+    "points": {
+     "p_kw": {
+      "point": "meter-c1:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c1:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "meter_tag": "EM-01",
+    "name": "1# 空压机",
+    "model": null,
+    "drive": "fixed",
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c1",
+     "meter-c1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "c2",
+    "type": "compressor",
+    "device": "c2",
+    "tag": "C-02",
+    "pos": [
+     0,
+     0
+    ],
+    "size": [
+     1.5,
+     1.0,
+     1.5
+    ],
+    "points": {
+     "p_kw": {
+      "point": "meter-c2:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c2:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "meter_tag": "EM-02",
+    "name": "2# 空压机",
+    "model": null,
+    "drive": "fixed",
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c2",
+     "meter-c2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "c3",
+    "type": "compressor",
+    "device": "c3",
+    "tag": "C-03",
+    "pos": [
+     0,
+     3
+    ],
+    "size": [
+     1.5,
+     1.0,
+     1.5
+    ],
+    "points": {
+     "p_kw": {
+      "point": "meter-c3:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c3:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "meter_tag": "EM-03",
+    "name": "3# 空压机",
+    "model": null,
+    "drive": "fixed",
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c3",
+     "meter-c3"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "v1",
+    "type": "tank",
+    "role": "wet",
+    "name": "湿罐",
+    "tag": "V-01",
+    "volume_m3": 2,
+    "pos": [
+     3.6,
+     0
+    ],
+    "size": [
+     1.1,
+     1.1,
+     2.5
+    ],
+    "points": {
+     "p": {
+      "point": "ai8-01:p_tank",
+      "status": "active"
+     }
+    },
+    "band": {
+     "low_mpa": 0.52,
+     "high_mpa": 0.78,
+     "load_mpa": 0.57,
+     "unload_mpa": 0.75,
+     "low_note": "下限 = 末端最低需求压力（假定 0.52，待确认）",
+     "high_note": "上限 = 最高卸载压力 + 0.03",
+     "scale": [
+      0.45,
+      0.85
+     ],
+     "source": "manual"
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai8-01",
+     "v1"
+    ],
+    "alarm_rules": [
+     "band_wide"
+    ]
+   },
+   {
+    "id": "f1",
+    "type": "filter",
+    "grade": "pre",
+    "name": "前置过滤器",
+    "tag": "F-01",
+    "pos": [
+     5.6,
+     0
+    ],
+    "size": [
+     0.35,
+     0.35,
+     1.0
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "f1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "d1",
+    "type": "dryer",
+    "name": "冷干机",
+    "tag": "D-01",
+    "pos": [
+     7.4,
+     0
+    ],
+    "size": [
+     1.2,
+     0.8,
+     1.2
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "d1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "f2",
+    "type": "filter",
+    "grade": "fine",
+    "name": "精密过滤器",
+    "tag": "F-02",
+    "pos": [
+     9.2,
+     0
+    ],
+    "size": [
+     0.35,
+     0.35,
+     1.0
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "f2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "v2",
+    "type": "tank",
+    "role": "dry",
+    "name": "干罐",
+    "tag": "V-02",
+    "volume_m3": 3,
+    "pos": [
+     11.0,
+     0
+    ],
+    "size": [
+     1.3,
+     1.3,
+     2.8
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "v2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "hdr",
+    "type": "header",
+    "name": "总管",
+    "tag": "PT-101",
+    "pos": [
+     13.2,
+     0
+    ],
+    "size": [
+     1.6,
+     0.3,
+     1.2
+    ],
+    "points": {
+     "p": {
+      "point": "ai8-01:p_outlet",
+      "status": "active"
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai8-01",
+     "hdr"
+    ],
+    "alarm_rules": [
+     "pressure_low"
+    ]
+   },
+   {
+    "id": "ws",
+    "type": "workshop",
+    "name": "用气车间",
+    "pos": [
+     15.6,
+     0
+    ],
+    "size": [
+     0.4,
+     3.0,
+     2.2
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "ws"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "id": "cc",
+    "type": "controller",
+    "name": "联控柜",
+    "tag": "CP-01",
+    "pos": [
+     3.6,
+     -4.2
+    ],
+    "size": [
+     0.8,
+     0.5,
+     1.9
+    ],
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "cc"
+    ],
+    "alarm_rules": []
+   }
+  ],
+  "station_name": "st-demo-01",
+  "station_code": "st-demo-01"
+ },
+ "live": {
+  "gateway": {
+   "online": true,
+   "age_s": 1.0
+  },
+  "summary": {
+   "total_kw": {
+    "key": "total_kw",
+    "label": "总功率",
+    "value": null,
+    "unit": "kW",
+    "kind": "measured",
+    "quality": null,
+    "age_s": null,
+    "point": null,
+    "covered": [
+     0,
+     3
+    ],
+    "basis": "3 台机组读不到有效功率，总功率不可用；小计只含 0 台"
+   },
+   "treatment_drop": {
+    "value": 0.031,
+    "unit": "MPa",
+    "kind": "measured",
+    "from": "v1",
+    "to": "hdr",
+    "from_tag": "V-01",
+    "to_tag": "PT-101",
+    "threshold": 0.05,
+    "warn": false,
+    "basis": "V-01 罐压 − PT-101 总管压力（两端实测相减）"
+   },
+   "waste": null,
+   "alarms_unacked": 0,
+   "supply_est": {
+    "key": "supply_est",
+    "label": "供气量",
+    "value": null,
+    "unit": "m³/min",
+    "kind": "estimated",
+    "quality": null,
+    "age_s": null,
+    "point": null
+   },
+   "running": 0,
+   "delivering": 0,
+   "compressors": 3,
+   "alarms_active": 0,
+   "alarms_active_unacked": 0,
+   "worst_severity": null,
+   "start_stop": null
+  },
+  "devices": {
+   "c1": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": 30.5,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-c1:p_total"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "断",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": null,
+    "running": true,
+    "load_pct": null,
+    "state": "LOAD",
+    "label": "运行加载",
+    "basis": "电表数据质量不是 GOOD，判不出状态",
+    "delivering": true
+   },
+   "c2": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-c2:p_total"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "断",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": {
+     "severity": "critical",
+     "title": "排气温度过高 108 ℃"
+    },
+    "running": false,
+    "load_pct": null,
+    "state": "FAULT",
+    "label": "故障",
+    "basis": "电表数据质量不是 GOOD，判不出状态",
+    "delivering": false
+   },
+   "c3": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": null,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "BAD",
+      "age_s": 1.0,
+      "point": "meter-c3:p_total"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "断",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": null,
+    "running": false,
+    "load_pct": null,
+    "state": "UNKNOWN",
+    "label": "UNKNOWN",
+    "basis": "电表数据质量不是 GOOD，判不出状态",
+    "delivering": false
+   },
+   "v1": {
+    "values": [
+     {
+      "key": "p",
+      "label": "压力",
+      "value": 0.652,
+      "unit": "MPa(G)",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai8-01:p_tank"
+     }
+    ],
+    "alarm": null,
+    "state": "NORMAL",
+    "label": "压力正常"
+   },
+   "f1": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   },
+   "d1": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   },
+   "f2": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   },
+   "v2": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   },
+   "hdr": {
+    "values": [
+     {
+      "key": "p",
+      "label": "压力",
+      "value": 0.621,
+      "unit": "MPa(G)",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai8-01:p_outlet"
+     },
+     {
+      "key": "flow_est",
+      "label": "供气量（各机估算之和）",
+      "value": null,
+      "unit": "m³/min",
+      "kind": "estimated",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "含运行中的变频机或状态未知的机组，不可估"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "ws": {
+    "values": [],
+    "alarm": null,
+    "state": "NONE",
+    "label": ""
+   },
+   "cc": {
+    "values": [],
+    "alarm": null,
+    "state": "NO_POINT",
+    "label": "无测点"
+   }
+  }
+ },
+ "_snapshot": "st-demo-01（空压站，旧格式手写布局）。来源：PR-5b 截图数据 st-demo-01-ok，状态按效果图需要改过：c1 加载 / c2 故障告警 / c3 状态未知 / 处理设备无测点"
+}

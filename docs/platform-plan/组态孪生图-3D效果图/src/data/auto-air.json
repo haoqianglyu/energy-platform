@@ -1,0 +1,602 @@
+{
+ "layout": {
+  "station": "st-demo-01",
+  "generated": true,
+  "note": "自动底图（newco/twin_auto.py）：按设备清单生成",
+  "version": 2,
+  "schema": "newco.twin.site/2",
+  "links": [
+   [
+    "c1",
+    "v1"
+   ],
+   [
+    "c2",
+    "v1"
+   ],
+   [
+    "c3",
+    "v1"
+   ],
+   [
+    "v1",
+    "hdr"
+   ],
+   [
+    "hdr",
+    "ws"
+   ]
+  ],
+  "signals": [],
+  "topology": {
+   "pipes": [
+    {
+     "id": "p1",
+     "from": "c1:out",
+     "to": "v1:in1",
+     "medium": "air",
+     "a": [
+      "c1",
+      "out"
+     ],
+     "b": [
+      "v1",
+      "in1"
+     ],
+     "pa": [
+      "c1",
+      "out"
+     ],
+     "pb": [
+      "v1",
+      "in1"
+     ],
+     "kind": "pipe"
+    },
+    {
+     "id": "p2",
+     "from": "c2:out",
+     "to": "v1:in2",
+     "medium": "air",
+     "a": [
+      "c2",
+      "out"
+     ],
+     "b": [
+      "v1",
+      "in2"
+     ],
+     "pa": [
+      "c2",
+      "out"
+     ],
+     "pb": [
+      "v1",
+      "in2"
+     ],
+     "kind": "pipe"
+    },
+    {
+     "id": "p3",
+     "from": "c3:out",
+     "to": "v1:in3",
+     "medium": "air",
+     "a": [
+      "c3",
+      "out"
+     ],
+     "b": [
+      "v1",
+      "in3"
+     ],
+     "pa": [
+      "c3",
+      "out"
+     ],
+     "pb": [
+      "v1",
+      "in3"
+     ],
+     "kind": "pipe"
+    },
+    {
+     "id": "p4",
+     "from": "v1:out",
+     "to": "hdr:a",
+     "medium": "air",
+     "a": [
+      "v1",
+      "out"
+     ],
+     "b": [
+      "hdr",
+      "a"
+     ],
+     "pa": [
+      "v1",
+      "out"
+     ],
+     "pb": [
+      "hdr",
+      "a"
+     ],
+     "kind": "pipe"
+    },
+    {
+     "id": "p5",
+     "from": "hdr:b",
+     "to": "ws:a",
+     "medium": "air",
+     "a": [
+      "hdr",
+      "b"
+     ],
+     "b": [
+      "ws",
+      "a"
+     ],
+     "pa": [
+      "hdr",
+      "b"
+     ],
+     "pb": [
+      "ws",
+      "a"
+     ],
+     "kind": "pipe"
+    }
+   ],
+   "power": [],
+   "comm": []
+  },
+  "scene": {
+   "place": {}
+  },
+  "display": {},
+  "issues": [],
+  "devices": [
+   {
+    "name": "1# 空压机",
+    "device": "c1",
+    "id": "c1",
+    "type": "compressor",
+    "template": "compressor.screw",
+    "type_label": "螺杆空压机",
+    "model3d": {
+     "type": "screwCompressor",
+     "params": {}
+    },
+    "points": {
+     "p_kw": {
+      "point": "meter-c1:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c1:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "model": "SIM-37kW-FIXED",
+    "drive": "fixed",
+    "rated_kw": 37,
+    "fad_m3min": 6.2,
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c1",
+     "meter-c1"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "2# 空压机",
+    "device": "c2",
+    "id": "c2",
+    "type": "compressor",
+    "template": "compressor.screw",
+    "type_label": "螺杆空压机",
+    "model3d": {
+     "type": "screwCompressor",
+     "params": {}
+    },
+    "points": {
+     "p_kw": {
+      "point": "meter-c2:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c2:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "model": "SIM-37kW-FIXED",
+    "drive": "fixed",
+    "rated_kw": 37,
+    "fad_m3min": 6.2,
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c2",
+     "meter-c2"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "3# 空压机",
+    "device": "c3",
+    "id": "c3",
+    "type": "compressor",
+    "template": "compressor.screw",
+    "type_label": "螺杆空压机",
+    "model3d": {
+     "type": "screwCompressor",
+     "params": {}
+    },
+    "points": {
+     "p_kw": {
+      "point": "meter-c3:p_total",
+      "status": "active"
+     },
+     "energy": {
+      "point": "meter-c3:energy_imp_kwh",
+      "status": "active"
+     }
+    },
+    "model": "SIM-37kW-FIXED",
+    "drive": "fixed",
+    "rated_kw": 37,
+    "fad_m3min": 6.2,
+    "drive_name": "定频",
+    "has_points": true,
+    "alarm_subjects": [
+     "c3",
+     "meter-c3"
+    ],
+    "alarm_rules": []
+   },
+   {
+    "name": "储气罐",
+    "tag": "V-01",
+    "id": "v1",
+    "type": "tank",
+    "template": "tank.vertical",
+    "type_label": "立式储气罐",
+    "model3d": {
+     "type": "airTank",
+     "params": {}
+    },
+    "points": {
+     "p": {
+      "point": "ai8-01:p_tank",
+      "status": "active"
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai8-01",
+     "v1"
+    ],
+    "alarm_rules": [
+     "band_wide"
+    ]
+   },
+   {
+    "name": "总管",
+    "tag": "PT-101",
+    "id": "hdr",
+    "type": "header",
+    "template": "header.air",
+    "type_label": "压缩空气总管",
+    "model3d": {
+     "type": "pipe",
+     "params": {
+      "path": [
+       [
+        -800,
+        0,
+        0
+       ],
+       [
+        800,
+        0,
+        0
+       ]
+      ],
+      "dn": 50,
+      "medium": "air"
+     }
+    },
+    "points": {
+     "p": {
+      "point": "ai8-01:p_outlet",
+      "status": "active"
+     }
+    },
+    "has_points": true,
+    "alarm_subjects": [
+     "ai8-01",
+     "hdr"
+    ],
+    "alarm_rules": [
+     "pressure_low"
+    ]
+   },
+   {
+    "name": "用气车间",
+    "id": "ws",
+    "type": "workshop",
+    "template": "zone.workshop",
+    "type_label": "用气车间（示意）",
+    "model3d": {
+     "type": "pipe",
+     "params": {
+      "path": [
+       [
+        0,
+        0,
+        0
+       ],
+       [
+        1200,
+        0,
+        0
+       ]
+      ],
+      "dn": 50,
+      "medium": "air",
+      "flanges": "start"
+     }
+    },
+    "points": {},
+    "has_points": false,
+    "alarm_subjects": [
+     "ws"
+    ],
+    "alarm_rules": []
+   }
+  ],
+  "station_name": "auto-demo01",
+  "station_code": "auto-demo01"
+ },
+ "live": {
+  "gateway": {
+   "online": true,
+   "age_s": 1.0
+  },
+  "summary": {
+   "total_kw": {
+    "key": "total_kw",
+    "label": "总功率",
+    "value": 91.5,
+    "unit": "kW",
+    "kind": "measured",
+    "quality": null,
+    "age_s": null,
+    "point": null,
+    "covered": [
+     3,
+     3
+    ]
+   },
+   "treatment_drop": null,
+   "waste": null,
+   "alarms_unacked": 0,
+   "supply_est": {
+    "key": "supply_est",
+    "label": "供气量",
+    "value": 18.6,
+    "unit": "m³/min",
+    "kind": "estimated",
+    "quality": null,
+    "age_s": null,
+    "point": null
+   },
+   "running": 3,
+   "delivering": 3,
+   "compressors": 3,
+   "alarms_active": 0,
+   "alarms_active_unacked": 0,
+   "worst_severity": null,
+   "start_stop": null
+  },
+  "devices": {
+   "c1": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": 30.5,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-c1:p_total"
+     },
+     {
+      "key": "flow_est",
+      "label": "产气量",
+      "value": 6.2,
+      "unit": "m³/min",
+      "kind": "estimated",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "range": [
+       5.58,
+       6.2
+      ],
+      "basis": "按标定 FAD，未做排气压力 / 磨损修正"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "通",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": null,
+    "delivering": true,
+    "running": true,
+    "load_pct": null,
+    "state": "LOAD",
+    "label": "运行加载",
+    "basis": "功率 ≥ 60% 额定为加载"
+   },
+   "c2": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": 9.8,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-c2:p_total"
+     },
+     {
+      "key": "flow_est",
+      "label": "产气量",
+      "value": 6.2,
+      "unit": "m³/min",
+      "kind": "estimated",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "range": [
+       5.58,
+       6.2
+      ],
+      "basis": "按标定 FAD，未做排气压力 / 磨损修正"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "通",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": null,
+    "delivering": false,
+    "running": true,
+    "load_pct": null,
+    "state": "UNLOAD",
+    "label": "运行卸载",
+    "basis": "功率 ≥ 60% 额定为加载"
+   },
+   "c3": {
+    "values": [
+     {
+      "key": "p_kw",
+      "label": "有功功率",
+      "value": 0.0,
+      "unit": "kW",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "meter-c3:p_total"
+     },
+     {
+      "key": "flow_est",
+      "label": "产气量",
+      "value": 6.2,
+      "unit": "m³/min",
+      "kind": "estimated",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "range": [
+       5.58,
+       6.2
+      ],
+      "basis": "按标定 FAD，未做排气压力 / 磨损修正"
+     },
+     {
+      "key": "airflow",
+      "label": "支路气流",
+      "value": "通",
+      "unit": null,
+      "kind": "illustrative",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "basis": "由运行状态推断（卸载 / 停机时支路无气流），不是流量测量"
+     }
+    ],
+    "alarm": null,
+    "delivering": false,
+    "running": false,
+    "load_pct": null,
+    "state": "STOP",
+    "label": "停机",
+    "basis": "功率 ≥ 60% 额定为加载"
+   },
+   "v1": {
+    "values": [
+     {
+      "key": "p",
+      "label": "压力",
+      "value": 0.652,
+      "unit": "MPa(G)",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai8-01:p_tank"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "hdr": {
+    "values": [
+     {
+      "key": "p",
+      "label": "压力",
+      "value": 0.621,
+      "unit": "MPa(G)",
+      "kind": "measured",
+      "quality": "GOOD",
+      "age_s": 1.0,
+      "point": "ai8-01:p_outlet"
+     },
+     {
+      "key": "flow_est",
+      "label": "供气量（各机估算之和）",
+      "value": 18.6,
+      "unit": "m³/min",
+      "kind": "estimated",
+      "quality": null,
+      "age_s": null,
+      "point": null,
+      "range": [
+       16.74,
+       18.6
+      ],
+      "basis": "无流量计：加载机组标定 FAD 之和"
+     }
+    ],
+    "alarm": null,
+    "state": "MEASURED",
+    "label": "实测"
+   },
+   "ws": {
+    "values": [],
+    "alarm": null,
+    "state": "NONE",
+    "label": ""
+   }
+  }
+ },
+ "_snapshot": "auto-demo01（自动生成的空压站，没有 3D 摆位）。来源：PR-5b 截图数据 auto-demo01，改过：c2 卸载 / c3 停机"
+}
