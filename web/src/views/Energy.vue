@@ -9,7 +9,7 @@ import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
 import { bjMinute } from '../format.js'
 import { RANGES, rangeQuery, trendInterval, customError, bjDate, fmtKwh, fmtPct, mom, tags, notices, rows, drill, levelQuery, rootLevel,
-  historyLink, donutOption, trendOption, colorAt, UNCLASSIFIED, uncState, UNC_TEXT } from '../energy.js'
+  historyLink, donutOption, trendOption, colorAt, UNCLASSIFIED, uncState, UNC_TEXT, totalNoData } from '../energy.js'
 import PageHeader from '../components/kd/PageHeader.vue'
 import EnergyChart from '../components/EnergyChart.vue'
 import { ChevronRight, ArrowUpRight, ArrowDownRight } from '@lucide/vue'
@@ -92,6 +92,7 @@ watch(() => features.value.energy, (v) => { gone.value = false; if (v) reload() 
 watch(stationId, () => { gone.value = false; stack.value = [rootLevel(mode.value)]; bd.value = null; tr.value = null; reload() })
 watch(mode, (m) => { stack.value = [rootLevel(m)]; loadBreakdown() })
 function go(row) {
+  if (bdLoading.value) return   // 上一次下钻还没回来：列表还是上一层的，再点会拿上一层的键去拼这一层的请求（Codex 第 1 轮建议 2）
   const next = drill(level.value, row)
   if (next) { stack.value = [...stack.value, next]; loadBreakdown() }
 }
@@ -137,7 +138,7 @@ onBeforeUnmount(() => clearTimeout(timer))
       <div class="grid grid-cols-4 gap-3 max-[1000px]:grid-cols-2" data-testid="energy-kpis">
         <div :class="cn(CARD, 'p-4 max-[600px]:p-3')" data-testid="kpi-total">
           <div class="text-[13px] text-muted-foreground">总用电</div>
-          <div class="mt-1 text-2xl font-semibold tabular-nums max-[600px]:text-xl">{{ fmtKwh(bd?.total.kwh) }} <span class="text-[13px] font-normal text-muted-foreground">kWh</span></div>
+          <div class="mt-1 text-2xl font-semibold tabular-nums max-[600px]:text-xl">{{ fmtKwh(totalNoData(bd) ? null : bd?.total.kwh) }} <span class="text-[13px] font-normal text-muted-foreground">kWh</span></div>
           <div v-if="bd" class="mt-1 text-xs text-muted-foreground">{{ bd.total.source === 'total_meters' ? `总表 ${bd.total.meters} 块${bd.total.meters > 1 ? '，相加' : ''}` : '未配置总表，全部分表之和' }}</div>
           <div v-if="bd" class="mt-1 flex flex-wrap gap-1"><span v-for="t in tags(bd.total)" :key="t.kind" :class="cn('rounded border px-1.5 text-xs', TAG[t.kind])">{{ t.text }}</span></div>
         </div>
@@ -184,7 +185,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div v-else-if="bd && !list.length" class="py-10 text-center text-[13px] text-muted-foreground">这一层没有电表</div>
         <div v-else-if="bd" class="grid items-start gap-4 min-[1001px]:grid-cols-[300px_minmax(0,1fr)]">
           <div class="mx-auto h-60 w-full max-w-[300px]"><EnergyChart :build="donut" label="分项占比环形图" @pick="onPick" /></div>
-          <ul class="flex min-w-0 flex-col divide-y" data-testid="energy-rows">
+          <ul :class="cn('flex min-w-0 flex-col divide-y', bdLoading && 'pointer-events-none opacity-60')" :aria-busy="bdLoading" data-testid="energy-rows">
             <li v-for="(r, i) in list" :key="r.key" :data-row="r.key">
               <component :is="linkOf(r) ? 'router-link' : canGo(r) ? 'button' : 'div'" v-bind="linkOf(r) ? { to: linkOf(r) } : canGo(r) ? { type: 'button' } : {}"
                          :class="cn('flex min-h-11 w-full items-center gap-3 px-1 py-2 text-left', (linkOf(r) || canGo(r)) && 'rounded-md hover:bg-muted/60')" @click="canGo(r) && go(r)">
@@ -214,7 +215,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <h2 class="mb-2 text-base font-semibold">{{ trendInterval(applied.key) === 'hour' ? '按小时' : '按日' }}用电</h2>
         <div v-if="trErr" :class="cn('rounded-lg border px-3 py-2 text-[13px]', NOTE.error)" role="alert">{{ trErr }}</div>
         <div v-else-if="trLoading && !tr" class="py-10 text-center text-[13px] text-muted-foreground">加载中…</div>
-        <div v-else-if="tr" class="h-72 w-full" data-testid="energy-trend"><EnergyChart :build="bars" label="分项用电堆叠柱" /></div>
+        <div v-else-if="tr" class="h-72 w-full" data-testid="energy-trend" :data-start="tr.start"><EnergyChart :build="bars" label="分项用电堆叠柱" /></div>
       </section>
     </template>
   </main>

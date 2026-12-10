@@ -11,8 +11,8 @@ vi.mock('../src/api/client.js', async (orig) => {
   const env = () => ({ on: true, kase: ctl.kase })
   return {
     ...(await orig()),
-    getEnergyBreakdown: (sid, q) => { ctl.calls.push(['bd', sid, q]); return ctl.bd ? ctl.bd(q) : Promise.resolve().then(() => m.mockEnergyBreakdown(q, env())) },
-    getEnergyTrend: (sid, q) => { ctl.calls.push(['tr', sid, q]); return ctl.tr ? ctl.tr(q) : Promise.resolve().then(() => m.mockEnergyTrend(q, env())) },
+    getEnergyBreakdown: (sid, q) => { ctl.calls.push(['bd', sid, q]); return ctl.bd ? ctl.bd(q, sid) : Promise.resolve().then(() => m.mockEnergyBreakdown(q, env())) },
+    getEnergyTrend: (sid, q) => { ctl.calls.push(['tr', sid, q]); return ctl.tr ? ctl.tr(q, sid) : Promise.resolve().then(() => m.mockEnergyTrend(q, env())) },
     getStations: () => new Promise(() => {}),
     getOverview: () => new Promise(() => {}),
   }
@@ -21,7 +21,7 @@ import { stations, stationId, features, pageOk } from '../src/store.js'
 import { user } from '../src/auth.js'
 import { NAV, navGroups, tabsFor } from '../src/nav.js'
 import { PRODUCT_PAGES } from '../src/products.js'
-import { mockEnergyBreakdown } from '../src/api/mockEnergyAnalysis.js'
+import { mockEnergyBreakdown, mockEnergyTrend } from '../src/api/mockEnergyAnalysis.js'
 import { mockStations } from '../src/api/mock.js'
 import AppHeader from '../src/components/AppHeader.vue'
 import Energy from '../src/views/Energy.vue'
@@ -174,6 +174,13 @@ describe('用能分析页', () => {
     expect(row(w, '_unclassified').text()).toContain('—（总表无数据）')
     expect(row(w, '_unclassified').text()).not.toContain('超过总表')
   })
+  test('总表无数据时总用电卡片不给 0 kWh、环比不给 −100%（Codex 第 1 轮建议 1）', async () => {
+    ctl.bd = () => Promise.resolve({ ...overShape(0), prev: { total_kwh: 500, incomplete: false } })
+    const w = await mountEnergy()
+    expect(T(w, 'kpi-total').text()).toMatch(/^总用电\s*—\s*kWh/)
+    expect(T(w, 'kpi-mom').text()).not.toContain('%')
+    expect(T(w, 'kpi-mom').text()).toContain('—')
+  })
   test('总表数据不全（coverage = 0.5）且超总表：降级成「总表数据不全，未分项不可用」，不指向变比', async () => {
     ctl.bd = () => Promise.resolve(overShape(0.5))
     const w = await mountEnergy()
@@ -219,6 +226,51 @@ describe('用能分析页', () => {
     slow.res({ ...mockEnergyBreakdown({ range: '7d' }, { on: true, kase: '' }), total: { kwh: 1, meters: 1, incomplete: false, coverage: 1, estimated: false, jumps: 0, source: 'total_meters' } }); await settle()
     expect(T(w, 'kpi-total').text()).toBe(want)
     expect(T(w, 'er-last_month').attributes('aria-pressed')).toBe('true')
+  })
+
+  test('下钻还没回来时旧层列表不能再点（Codex 第 1 轮建议 2）', async () => {
+    const w = await mountEnergy()
+    const pend = deferred()
+    ctl.bd = () => pend.p
+    const n = bds().length
+    await row(w, 'hvac').find('button').trigger('click'); await settle()
+    expect(T(w, 'energy-rows').attributes('aria-busy')).toBe('true')
+    await row(w, 'hvac').find('button').trigger('click'); await settle()
+    expect(bds().length).toBe(n + 1)
+    ctl.bd = null
+    pend.res(mockEnergyBreakdown(bds().at(-1), { on: true, kase: '' })); await settle()
+    expect(T(w, 'energy-rows').attributes('aria-busy')).toBe('false')
+  })
+
+  test('快速切范围：趋势也是先发的后回来不覆盖（Codex 第 1 轮必须修）', async () => {
+    const w = await mountEnergy()
+    const slow = deferred(), fast = deferred()
+    ctl.tr = (q) => (q.range === '7d' ? slow.p : fast.p)
+    await T(w, 'er-7d').trigger('click')
+    await T(w, 'er-last_month').trigger('click'); await settle()
+    const want = mockEnergyTrend({ range: 'last_month', interval: 'day' }, { on: true, kase: '' }), old = mockEnergyTrend({ range: '7d', interval: 'day' }, { on: true, kase: '' })
+    expect(want.start).not.toBe(old.start)
+    fast.res(want); await settle()
+    expect(T(w, 'energy-trend').attributes('data-start')).toBe(want.start)
+    slow.res(old); await settle()
+    expect(T(w, 'energy-trend').attributes('data-start')).toBe(want.start)
+  })
+
+  test('切项目：旧项目的 breakdown / 趋势后回来不覆盖新项目（Codex 第 1 轮必须修）', async () => {
+    stations.value = { ...ST(['energy']), stations: [...ST(['energy']).stations, { id: 2, code: 'st-b', name: '乙站', path: ['客户', '乙站'], products: ['energy'] }] }
+    const w = await mountEnergy()
+    const oldBd = deferred(), oldTr = deferred()
+    ctl.bd = (q, sid) => (sid === 1 ? oldBd.p : Promise.resolve(mockEnergyBreakdown(q, { on: true, kase: '' })))
+    ctl.tr = (q, sid) => (sid === 1 ? oldTr.p : Promise.resolve({ ...mockEnergyTrend(q, { on: true, kase: '' }), start: 'NEW' }))
+    await T(w, 'er-7d').trigger('click'); await settle()
+    stationId.value = 2; await settle()
+    expect(ctl.calls.slice(-2).map((c) => c[1])).toEqual([2, 2])
+    const want = T(w, 'kpi-total').text()
+    expect(T(w, 'energy-trend').attributes('data-start')).toBe('NEW')
+    oldBd.res({ ...mockEnergyBreakdown({ range: '7d' }, { on: true, kase: '' }), total: { kwh: 1, meters: 1, incomplete: false, coverage: 1, estimated: false, jumps: 0, source: 'total_meters' } })
+    oldTr.res({ ...mockEnergyTrend({ range: '7d' }, { on: true, kase: '' }), start: 'OLD' }); await settle()
+    expect(T(w, 'kpi-total').text()).toBe(want)
+    expect(T(w, 'energy-trend').attributes('data-start')).toBe('NEW')
   })
 
   test('自定义：改日期 400 ms 内只查最后一次；日期不对不查；不带 range（后端不缓存）', async () => {

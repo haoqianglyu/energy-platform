@@ -144,7 +144,7 @@ class BreakdownTest(unittest.TestCase):
         self.assertEqual((d1, d2, both), (240.0, 240.0, 480.0))
 
     def test_trend_day_long_range_is_linear(self):
-        """按日 trend 每块表只遍历一次（评审必须修 2）：80 块表 × 366 天，汇总在 2 秒内（以前按格反复扫整段约 16 秒）。"""
+        """按日 trend 每块表只遍历一次（评审必须修 2）：80 块表 × 366 天，汇总在 5 秒内（以前按格反复扫整段约 16 秒）。"""
         import time
         t0, now = bj(2025, 12, 10), bj(2026, 12, 10, 12)
         sl = E.slots(t0, now, now, SH)

@@ -28,10 +28,13 @@ export function fmtKwh(v) {
 }
 export const fmtPct = (x, dp = 1) => (x == null ? '—' : `${(x * 100).toFixed(dp)}%`)
 
-/** 环比：本期总用电比上一个同长周期；上期没数（0）不给 */
+/** 总用电这段时间一条数都没有（覆盖率 0）：卡片不给 0 kWh，环比也不给（否则是 −100%） */
+export const totalNoData = (bd) => !!bd?.total && bd.total.meters > 0 && bd.total.coverage === 0
+
+/** 环比：本期总用电比上一个同长周期；上期没数（0）、本期总用电无数据不给 */
 export function mom(bd) {
   const p = bd?.prev?.total_kwh, t = bd?.total?.kwh
-  if (!p || p <= 0 || t == null) return null
+  if (!p || p <= 0 || t == null || totalNoData(bd)) return null
   return { pct: (t - p) / p, prev: p, rough: !!bd.prev.incomplete || !!bd.total.incomplete }
 }
 
