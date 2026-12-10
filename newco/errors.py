@@ -57,7 +57,8 @@ CODES: dict[str, tuple[int, str, str]] = {
     "yaml_managed": (409, "网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读", "改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」"),
     "asset_unavailable": (409, "设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同", "刷新设备库后重选；移回时可带 asset_id 换一台同型号的"),
     "scene_referenced": (409, "设备或它的测点被本站场景配置引用（公式角色、趋势图曲线、场景告警对象），不能移出；detail 写明是哪几处", "先改场景配置去掉引用，再移出"),
-    "meter_conflict": (409, "移回电表、设总表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表，或本站已有在用的总进线表", "先移出（或取消总表 / 改掉计量对象）detail 里写的那块在用的表，再操作"),
+    "meter_conflict": (409, "移回电表或改计量对象会和在用的电表冲突：被测设备已有另一块在用电表", "先移出（或改掉计量对象）detail 里写的那块在用的表，再操作"),
+    "multi_total_confirm": (409, "本项目已有在用的总表，再设一块（改用电配置、批量改、移回总表）要显式确认；响应顶层 total_meters 是现有在用总表的位号列表", "向用户列出 total_meters 确认是多路进线后，请求体带 confirm_multi_total: true 重发"),
     "in_use": (409, "要删的对象还被用着：区域下还有下级区域或设备，细分被电表用着", "按 detail 先把引用改掉再删"),
     "gateway_caps_missing": (409, "网关程序版本过低：status 上报的 caps 没有 config.v1，不能云端下发", "先升级网关程序"),
     "alarm_active": (409, "告警仍在触发中，不能关闭", "等条件恢复后再关闭；确属已知、暂不处理的，开维护窗口"),
@@ -92,11 +93,12 @@ def default_code(status: int) -> str:
 class ApiError(HTTPException):
     """带错误码的 HTTPException。码必须已登记，且与状态码一致（写错在开发期就报出来）。"""
 
-    def __init__(self, status_code: int, detail, code: str, headers: dict | None = None):
+    def __init__(self, status_code: int, detail, code: str, headers: dict | None = None, extra: dict | None = None):
         if CODES.get(code, (None,))[0] != status_code:
             raise ValueError(f"error code {code!r} is not registered for HTTP {status_code}")
         super().__init__(status_code, detail, headers=headers)
         self.code = code
+        self.extra = extra or {}   # 响应体顶层的附加字段（如 multi_total_confirm 的 total_meters），和 detail、code 并列
 
 
 def body(detail, code: str, **extra) -> dict:
@@ -125,7 +127,7 @@ async def http_exception_handler(request, exc: StarletteHTTPException):
     headers = getattr(exc, "headers", None)
     if exc.status_code in (204, 304):   # 与 Starlette 默认一致：这两个状态码不能带响应体
         return Response(status_code=exc.status_code, headers=headers)
-    return JSONResponse(body(exc.detail, _code_of(exc)), status_code=exc.status_code, headers=headers)
+    return JSONResponse(body(exc.detail, _code_of(exc), **getattr(exc, "extra", {})), status_code=exc.status_code, headers=headers)
 
 
 async def validation_exception_handler(request, exc: RequestValidationError):
@@ -153,6 +155,8 @@ ERROR_SCHEMA = {
         "detail": {"description": "给人看的说明。多数是字符串；402 是对象（含 code、state、ends_on、message）；422 是列表（每项含 loc、msg、type）。文字可能调整，程序不要按它判断。"},
         "code": {"type": "string", "enum": list(CODES), "description": "错误码，给程序判断用，定了就不改。见文档开头的错误码表。"},
         "retry_after_s": {"type": "integer", "description": "只在 429 时出现：还要等多少秒（同 Retry-After 响应头）。"},
+        "total_meters": {"type": "array", "items": {"type": "string"},
+                         "description": "只在 multi_total_confirm 时出现：本项目现有在用总表的位号（按位号排序），给确认框列出。"},
     },
 }
 

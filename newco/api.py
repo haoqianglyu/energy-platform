@@ -480,7 +480,7 @@ def latest(st: StationDep):
 # =====================================================================
 # 前端 v1 接口（约定见 web/README.md）
 # =====================================================================
-# 站级虚拟点：site:p_total = 全站总功率（有在用的、带 p_total 测点的总进线表就只用它，否则在用电表 p_total 之和，见 _site_power_rows）；site:p_tank / site:p_outlet = 本站采集模块/传感器上的同名测点
+# 站级虚拟点：site:p_total = 全站总功率（有在用的、带 p_total 测点的总进线表就只用总表（多块相加），否则在用电表 p_total 之和，见 _site_power_rows）；site:p_tank / site:p_outlet = 本站采集模块/传感器上的同名测点
 # （不同站的模块 code 不同，前端统一用 site:*）
 SITE_POINTS = {"site:p_total": ("p_total", "kW")}
 SITE_ALIASES = {"site:p_tank": "p_tank", "site:p_outlet": "p_outlet"}
@@ -523,7 +523,7 @@ def _point_series(c, st, point_id: str, minutes: int, since: int | None) -> dict
     """单点曲线（含 site:* 虚拟点）；测点不存在返回 None。/api/points/{id}/series 和批量 /api/series 共用。"""
     if point_id in SITE_POINTS:
         key, unit = SITE_POINTS[point_id]
-        # 全站总功率和历史曲线、告警详情曲线同一个口径（_site_power_rows）：有在用的、带 p_total 测点的总进线表就只用它，否则各表之和。
+        # 全站总功率和历史曲线、告警详情曲线同一个口径（_site_power_rows）：有在用的、带 p_total 测点的总进线表就只用总表（多块相加），否则各表之和。
         # 以前这里是「所有在用电表之和」，有总表的站（冷站：总表 + 主机分表）会把总表和分表加在一起，数偏大
         ids = [r[0] for r in _site_power_rows(c, st["id"])] if key == "p_total" else _meter_points(c, st["id"], key)
     else:
@@ -1243,10 +1243,10 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
                 "iv": 10, "virtual": True, "derived": did, "basis": m["basis"], "kind": m["kind"]}
     if ref == "site:p_total":
         rows = _site_power_rows(c, st["id"])
-        main = len(rows) == 1 and rows[0][2]
         if not rows:
             return None
-        dname = "总进线电表" if main else f"全站（{MAIN_REMOVED_NOTE}）" if _main_meter_removed(c, st["id"]) else "全站（各电表之和）"
+        dname = ("总进线电表" if len(rows) == 1 else f"全站（{len(rows)} 块总表之和）") if rows[0][2] \
+            else f"全站（{MAIN_REMOVED_NOTE}）" if _main_meter_removed(c, st["id"]) else "全站（各电表之和）"
         return {"ids": [r[0] for r in rows], "unit": "kW", "name": "全站总功率", "key": "p_total", "device": "site",
                 "device_name": dname, "iv": max(r[1] for r in rows), "virtual": True}
     if ref in SITE_ALIASES:
@@ -1266,14 +1266,15 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
 
 
 def _site_power_rows(c, station_id: int) -> list[tuple]:
-    """全站总功率用哪些电表：有「总进线」表（energy_meter.is_total）就只用它（冷站：总表 + 主机分表，不能相加，Codex 3），
-    否则各电表之和（空压站：每台机一块表）。只算在用的表：已移出的表停了数，算进来总功率会一直缺数。
-    总表被移出后按各分表之和算（_main_meter_removed 给页面一个说明）。返回 [(测点 id, 预期周期, 是否总表)]。"""
+    """全站总功率用哪些电表：有「总进线」表（energy_meter.is_total）就只用总表（冷站：总表 + 主机分表，不能相加，Codex 3），
+    多块总表（多路进线，决策记录 2026-12-10）全部相加，同用能分析的电量口径（energy.pick_total：总表之和，多块相加）；
+    没有总表时各电表之和（空压站：每台机一块表）。只算在用的表：已移出的表停了数，算进来总功率会一直缺数。
+    总表全部被移出后按各分表之和算（_main_meter_removed 给页面一个说明）。返回 [(测点 id, 预期周期, 是否总表)]。"""
     rows = c.execute(f"SELECT p.id, p.expected_interval_s, {IS_TOTAL.format(d='d')} FROM point p "
                      "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' "
                      f"AND {IN_USE.format(d='d')} ORDER BY d.code", (station_id,)).fetchall()
     main = [r for r in rows if r[2]]
-    return main[:1] if main else rows
+    return main or rows
 
 
 def _main_meter_removed(c, station_id: int) -> bool:
@@ -1453,7 +1454,8 @@ def history_points(st: StationDep):
     已移出项目的设备也列出来（要能看它移出前的历史）：组上带 retired = true（页面在名字后面标「已移出」），排在最后；
     「全站总功率」只算在用的电表；总进线表被移出、改按分表合计时，这个点带 caveat（一句口径说明，页面要直接显示出来，
     不能只放在悬停提示里），这时哪怕在用的分表只剩一块也给出这个点（否则页面上没有地方放这句说明）；
-    本来就没有总表、只有一块电表的站不出这个点（和那块表自己的功率是同一条线）。"""
+    本来就没有总表、只有一块电表的站不出这个点（和那块表自己的功率是同一条线）；只有一块在用总表的站也不出（同理）；
+    多块在用总表（多路进线）时出，口径是总表之和。"""
     with pool.connection() as c:
         rows = c.execute(
             "SELECT d.code, d.name, d.kind, d.device_type, p.key, p.name, p.unit, p.status, d.status = 'retired' FROM point p "
@@ -1475,11 +1477,16 @@ def history_points(st: StationDep):
     out.sort(key=lambda g: (g["retired"], {"ai_module": 0, "sensor": 1, "meter": 2}.get(g["kind"], 3)))
     sc = _scene(st)
     with pool.connection() as c:
-        main = any(r[2] for r in _site_power_rows(c, st["id"]))
-        main_removed = not main and _main_meter_removed(c, st["id"])
+        n_main = sum(1 for r in _site_power_rows(c, st["id"]) if r[2])
+        main_removed = not n_main and _main_meter_removed(c, st["id"])
     # 没有在用的总表时出「全站总功率」这个站级点：平时要两块表以上才有意义（一块表时它就是那块表的功率）；
-    # 总表被移出后只要还有在用的分表（哪怕只剩一块）就出，口径说明（caveat）要靠它带到页面上
-    if not main and (n_meters > 1 or (main_removed and n_meters >= 1)):
+    # 总表被移出后只要还有在用的分表（哪怕只剩一块）就出，口径说明（caveat）要靠它带到页面上；
+    # 多块在用总表（多路进线）时也出，这时是总表之和
+    if n_main > 1:
+        out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级", "retired": False,
+                       "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
+                                   "status": "active", "primary": True, "note": f"{n_main} 块总表之和"}]})
+    elif not n_main and (n_meters > 1 or (main_removed and n_meters >= 1)):
         out.insert(0, {"device": "site", "name": "全站", "kind": "site", "type_name": "站级", "retired": False,
                        "points": [{"id": "site:p_total", "key": "p_total", "name": "全站总功率", "unit": "kW",
                                    "status": "active", "primary": True,

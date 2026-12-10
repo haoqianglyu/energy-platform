@@ -212,8 +212,7 @@ class DashboardsRetiredDbTest(unittest.TestCase):
         self.addCleanup(set_total, self.c, self.dev[M1], False)
         note = self.api.MAIN_REMOVED_NOTE
         self.addCleanup(self.c.execute, "DELETE FROM telemetry WHERE point_id = %s", (self.pt[MAIN],))   # 别的用例默认 MAIN 从没上过数
-        rows, is_main, removed = self.power()
-        self.assertEqual((len(rows), is_main, removed), (1, True, False))                # 两块总表都在用：只用其中一块总表
+        self.assertEqual(self.power(), ([self.pt[M1], self.pt[MAIN]], True, False))      # 两块总表都在用：两块相加（多路进线），不加分表
         self.retire(M1)
         self.assertEqual(self.power(), ([self.pt[MAIN]], True, False))                   # 移出一块：还有总表，用剩下那块
         self.assertEqual((self.picker()[1], self.caveat()), (None, None))                # 有总表就没有「全站」这个虚拟点

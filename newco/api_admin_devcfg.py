@@ -350,6 +350,7 @@ class RestoreBody(BaseModel):
     asset_id: int | None = _F("选填，一般不用：原硬件已不可用时不填 = 按型号自动新建台账记录；填了 = 换一台已分配给本项目代理商的同型号硬件。"
                               "原硬件还能用时带了就 409（带原台账 id 也一样）；客户自有设备不能填（自动新建台账记录）", default=None)
     reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = _F("原因（选填，记进操作日志和设备库履历）", default="")
+    confirm_multi_total: bool = _F("移回的是总表、本项目已有在用的总表时要带 true（多路进线确认）；不带 → 409 multi_total_confirm", default=False)
 
 
 class ReplaceBody(BaseModel):
@@ -773,12 +774,25 @@ def config_device_remove(device_id: Annotated[int, Path(description="项目设�
 ASSET_STATUS_NAMES = {"in_stock": "在库", "allocated": "已分配", "installed": "已安装", "repair": "维修中", "scrapped": "已报废"}
 
 
-def _meter_conflict(c, d: dict, measures_id: int | None, is_total: bool) -> None:
+def multi_total_guard(c, station_id: int, device_id: int, confirmed: bool) -> list[str]:
+    """把一块表设成 / 移回成在用总表前调（调用方已拿站锁，同站的写排成一队，并发时不会互相看不到）：
+    本项目已有别的在用总表（energy_meter.is_total）时，没带确认 → 409 multi_total_confirm，响应顶层 total_meters 列出现有总表位号；
+    带了确认放行（多路进线：总电量、总功率都按全部总表相加，决策记录 2026-12-10）。返回现有总表位号（没有时为空），调用方记进审计。"""
+    codes = [r[0] for r in c.execute(
+        f"SELECT code FROM device d WHERE station_id = %s AND kind = 'meter' AND status = 'active' AND id <> %s "
+        f"AND {A.IS_TOTAL.format(d='d')} ORDER BY code", (station_id, device_id)).fetchall()]
+    if codes and not confirmed:
+        raise ApiError(409, f"本项目已有总表 {'、'.join(codes)}，多路进线请确认后再设", "multi_total_confirm",
+                       extra={"total_meters": codes})
+    return codes
+
+
+def _meter_conflict(c, d: dict, measures_id: int | None, is_total: bool, confirmed: bool = False) -> list[str]:
     """移回电表前的两个跨行检查（都靠站锁和同站的移出 / 移回排队，两个并发的移回不会互相看不到）：
     同一台被测设备只能有一块在用的电表（两块的话机器清单的联结会把这台机出两行，电量算两遍）；
-    一个站只能有一块在用的总进线表（energy_meter.is_total；多块时各处是悄悄选一块，口径还不一致）。"""
+    移回总表时本站已有在用的总表 → 要带 confirm_multi_total（multi_total_guard，同改用电配置）。返回确认时现有的总表位号。"""
     if d["kind"] != "meter":
-        return
+        return []
     if measures_id is not None:
         r = c.execute("SELECT m.code, t.code FROM device m JOIN device t ON t.id = m.measures_device_id "
                       "WHERE m.measures_device_id = %s AND m.kind = 'meter' AND m.status = 'active' AND m.id <> %s ORDER BY m.id LIMIT 1",
@@ -786,11 +800,7 @@ def _meter_conflict(c, d: dict, measures_id: int | None, is_total: bool) -> None
         if r:
             raise ApiError(409, f"被测设备 {r[1]} 已有在用的电表 {r[0]}，不能再移回 {d['code']}（同一台设备两块在用电表会重复计电量）；"
                                 f"要用回这块表，先移出 {r[0]}", "meter_conflict")
-    if is_total:
-        r = c.execute(f"SELECT code FROM device d WHERE station_id = %s AND kind = 'meter' AND {A.IS_TOTAL.format(d='d')} AND status = 'active' "
-                      "AND id <> %s ORDER BY id LIMIT 1", (d["station_id"], d["id"])).fetchone()
-        if r:
-            raise ApiError(409, f"本站已有在用的总进线表 {r[0]}，不能再移回总表 {d['code']}；要用回这块表，先移出 {r[0]}", "meter_conflict")
+    return multi_total_guard(c, d["station_id"], d["id"], confirmed) if is_total else []
 
 
 def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) -> tuple[int, str, int | None, dict | None]:
@@ -884,7 +894,7 @@ def _restore_asset(c, sc, P, d: dict, agent, asset_id: int | None, reason: str) 
 
 @router.post("/api/admin/config-devices/{device_id}/restore", tags=[T.DEVICES], response_model=DeviceRestoreOut, summary="移回项目",
              responses=_errs((409, "设备本来就在用、YAML 管理、带的 asset_id 不能用 / 找不到移出前的硬件记录 / 原硬件被收回入库或装到别处 / 设备没有型号或型号已停用（retired，asset_unavailable）、"
-                                   "被测设备已有在用电表或本站已有在用总进线表（meter_conflict）、"
+                                   "被测设备已有在用电表（meter_conflict）、移回总表时本站已有在用总表又没带 confirm_multi_total（multi_total_confirm）、"
                                    "换上的硬件在台账里还绑着别的设备（already_exists，只可能是手工改过库）、"
                                    "和另一个同时进行的写操作互相等锁（conflict，没有生效，重试即可）"),
                              (422, "接网关的设备没给总线、总线不存在、地址缺失或被占用、点表版本不对")), openapi_extra=_doc(True))
@@ -938,7 +948,7 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                     raise ApiError(422, "设备没有钉点表版本，不能接到网关上采集", "config_invalid")
                 _check_cfg(bus[1] if bus else None, conn, d["overrides"], prof[1] if prof else None, dparams)
                 _addr_conflict(c, bus[0] if bus else None, bus[1] if bus else None, conn, device_id)
-                _meter_conflict(c, d, measures_id, is_total)
+                others = _meter_conflict(c, d, measures_id, is_total, body.confirm_multi_total)
                 aid, source, orig, mark = _restore_asset(c, sc, P, d, agent, body.asset_id, body.reason)
                 c.execute("UPDATE device SET status = 'active', bus_id = %s, conn = %s, asset_id = %s WHERE id = %s",
                           (bus[0] if bus else None, Jsonb(conn), aid, device_id))
@@ -947,7 +957,8 @@ def config_device_restore(device_id: Annotated[int, Path(description="项目设�
                 _precreate_points(c, d["tenant_id"], device_id, prof[1] if prof else None)
                 audit(c, request, "device_config.restore", "device", device_id,
                       {"code": d["code"], "bus": body.bus, "conn": conn, "asset_id": aid, "asset_source": source,
-                       "restored_from": orig, "reason": body.reason, **({"platform_only": mark} if mark else {})}, station_id=d["station_id"])
+                       "restored_from": orig, "reason": body.reason, **({"multi_total": others} if others else {}),
+                       **({"platform_only": mark} if mark else {})}, station_id=d["station_id"])
                 return d["gateway_id"], _dev_out(c, device_id, sc)      # 响应里的设备对象在事务里读：读不出来就整个回滚
         gid, out = _guard(go)
         if gid:
