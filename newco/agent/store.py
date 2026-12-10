@@ -12,6 +12,7 @@ import os
 from datetime import date as date_cls, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
+from ..alarm_names import EVENT_RULES
 from .tools import timeutil as tu
 
 STATEMENT_TIMEOUT_MS = 10_000
@@ -139,14 +140,17 @@ class Store:
 
     def alarm_stats(self, site: str, t0: datetime, t1: datetime) -> dict:
         """[t0, t1) 内的告警汇总（SQL 聚合，不依赖明细条数上限）：按规则 / 级别的条数、裁剪到区间内的累计时长、进行中条数；
-        网关离线按网关分别裁剪求和，返回最差那台的离线秒数。"""
+        网关离线按网关分别裁剪求和，返回最差那台的离线秒数。
+        一次性事件（EVENT_RULES，产品决策 B1）按「发生时刻落在 [t0, t1)」取数、累计时长记 0、不算进行中；持续型仍按与时段重叠。"""
         sid = self.station(site)[0]
         clip = ("GREATEST(0, EXTRACT(EPOCH FROM (LEAST(coalesce(ended_at, now()), %(t1)s) - GREATEST(started_at, %(t0)s))))")
-        where = "station_id = %(sid)s AND started_at < %(t1)s AND (ended_at IS NULL OR ended_at > %(t0)s)"
-        args = {"sid": sid, "t0": t0, "t1": t1}
+        where = ("station_id = %(sid)s AND started_at < %(t1)s AND CASE WHEN rule = ANY(%(ev)s) THEN started_at >= %(t0)s "
+                 "ELSE (ended_at IS NULL OR ended_at > %(t0)s) END")
+        args = {"sid": sid, "t0": t0, "t1": t1, "ev": sorted(EVENT_RULES)}
         with self._conn() as c:
             rows = c.execute(
-                f"SELECT rule, severity, count(*), coalesce(sum({clip}), 0), count(*) FILTER (WHERE ended_at IS NULL), "
+                f"SELECT rule, severity, count(*), coalesce(sum(CASE WHEN rule = ANY(%(ev)s) THEN 0 ELSE {clip} END), 0), "
+                "  count(*) FILTER (WHERE ended_at IS NULL AND rule <> ALL(%(ev)s)), "
                 f"  min(started_at), min(title), count(*) FILTER (WHERE acked_at IS NULL) FROM alarm WHERE {where} GROUP BY rule, severity ORDER BY min(started_at)",
                 args).fetchall()
             gw = c.execute(
