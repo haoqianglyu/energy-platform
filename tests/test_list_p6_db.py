@@ -73,19 +73,29 @@ class ListP6DbTest(unittest.TestCase):
         self.assertEqual(seen, set(self.lic.STATES))   # 五种状态都覆盖到（正常、即将到期、宽限、停用、待归档）
 
     # ---------- 项目 ----------
+    def _stable(self, dim, get, *reqs):
+        """在线口径是「网关 30 秒内上报」，库里的上报时间是别的用例写的：某个站正好在 30 秒边界上时，
+        前后两次请求会一个算在线、一个算离线（CI 偶发红过一次）。所以在筛选请求前后各取一次全表，
+        两次一致才拿来比；不一致说明中间有站跨过了边界，重来（一个站只会跨一次，最多重来两次）。"""
+        for _ in range(3):
+            before = self.get("/api/admin/projects", page_size=100)
+            out = [self.get("/api/admin/projects", **q) for q in reqs]
+            after = self.get("/api/admin/projects", page_size=100)
+            if [(p["id"], get(p)) for p in before["items"]] == [(p["id"], get(p)) for p in after["items"]]:
+                return before, out
+        self.fail(f"{dim}：全表连续 3 次在请求前后不一致")
+
     def test_projects_status_and_license_filters_match_python(self):
-        allp = self.get("/api/admin/projects", page_size=100)
-        self.assertEqual(len(allp["items"]), allp["total"])
         for dim, vals, get in (("status", ("pending", "online", "offline"), lambda p: p["status"]),
                                ("license_state", self.lic.STATES, lambda p: p["license"]["state"])):
-            facet = self.get("/api/admin/projects", page_size=1, facets=dim, **{dim: vals[0]})["facets"][dim]
             for v in vals:
                 with self.subTest(dim=dim, v=v):
+                    allp, (got, fq) = self._stable(dim, get, dict(page_size=100, **{dim: v}), dict(page_size=1, facets=dim, **{dim: vals[0]}))
+                    self.assertEqual(len(allp["items"]), allp["total"])
                     want = {p["id"] for p in allp["items"] if get(p) == v}   # 行里的值仍由 Python（license.info）算
-                    got = self.get("/api/admin/projects", page_size=100, **{dim: v})
                     self.assertEqual({p["id"] for p in got["items"]}, want)
-                    self.assertEqual(facet.get(v, 0), len(want))           # facets 不应用本维度
-        two = self.get("/api/admin/projects", page_size=100, status="online,offline")
+                    self.assertEqual(fq["facets"][dim].get(v, 0), len(want))   # facets 不应用本维度
+        allp, (two,) = self._stable("status", lambda p: p["status"], dict(page_size=100, status="online,offline"))
         self.assertEqual(two["total"], sum(1 for p in allp["items"] if p["status"] != "pending"))
 
     def test_projects_station_order_and_paging(self):
