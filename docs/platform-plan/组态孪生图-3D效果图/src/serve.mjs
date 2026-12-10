@@ -1,5 +1,5 @@
 // 调样页开发服务器：用 web/ 的 vite 配置（同样的 three 别名、Vue 插件），另挂一个中间件把 /__look/ 指到本目录。
-// 不往 web/ 写任何文件。用法：先在 web/ 里 npm ci，再 node docs/platform-plan/组态孪生图-3D效果图/src/serve.mjs [端口，默认 5291]
+// 不往 web/ 写任何文件。用法：先在 web/ 里 npm ci，再 LOOK_PORT=5291 node docs/platform-plan/组态孪生图-3D效果图/src/serve.mjs（端口默认 5291）
 // 打开 http://localhost:5291/__look/look.html?s=air&t=warm&cam=home
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -9,7 +9,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '../../../..')
 const WEB = join(REPO, 'web')
 const { createServer } = await import(pathToFileURL(join(WEB, 'node_modules/vite/dist/node/index.js')).href)
-const port = +(process.argv[2] || process.env.LOOK_PORT || 5291)
+const port = +(process.env.LOOK_PORT || 5291)   // shoot.mjs 也只认 LOOK_PORT
 const MAIN = join(WEB, 'src/main.js')
 
 const look = {

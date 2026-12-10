@@ -1,6 +1,6 @@
 // 出效果图：有头 Chrome（真实显卡，WebGL 走 ANGLE Metal / D3D），固定机位、关动画、固定数据。
-// 先在 web/ 里 npm ci，再：
-//   node docs/platform-plan/组态孪生图-3D效果图/src/serve.mjs &              # 调样页服务器，默认 5291
+// 先在 web/ 里 npm ci && npx playwright install chromium，再（要有图形界面）：
+//   node docs/platform-plan/组态孪生图-3D效果图/src/serve.mjs &              # 调样页服务器，默认 5291（LOOK_PORT 可改，两边要一致）；等它打出 look server 再往下
 //   node docs/platform-plan/组态孪生图-3D效果图/src/shoot.mjs [输出目录] [只出名字含这个的]
 // 输出目录默认是本目录上一级（*.png 已在 .gitignore）。每张图打印显卡名，软件渲染（SwiftShader）会直接报错退出。
 import { dirname, join, resolve } from 'node:path'
