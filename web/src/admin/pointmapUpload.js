@@ -17,6 +17,7 @@ const TYPES = {
   uint16: 'uint16', u16: 'uint16', word: 'uint16', unsigned: 'uint16', 无符号: 'uint16', '16位无符号整数': 'uint16', 无符号整数: 'uint16',
   int16: 'int16', i16: 'int16', short: 'int16', signed: 'int16', 有符号: 'int16', '16位有符号整数': 'int16', 有符号整数: 'int16',
 }
+const BYTE_ORDERS = ['ABCD', 'CDAB', 'BADC', 'DCBA']
 const YES = ['是', 'y', 'yes', 'true', '1', '√', '✓'], NO = ['否', 'n', 'no', 'false', '0', '']
 
 const txt = (v) => (v == null ? '' : String(v).trim())
@@ -70,7 +71,7 @@ export function toRow(get, line) {
   if (Number.isNaN(scale)) problems.push(`倍率「${txt(get('scale'))}」不是数字`)
   else if (scale != null) r.scale = scale
   const iv = num(get('interval_s'))
-  if (Number.isNaN(iv) || (iv != null && (iv <= 0 || iv > 86400))) problems.push(`读周期「${txt(get('interval_s'))}」要是 0–86400 之间的秒数`)
+  if (Number.isNaN(iv) || (iv != null && (iv < 0.1 || iv > 86400))) problems.push(`读周期「${txt(get('interval_s'))}」要是 0.1–86400 之间的秒数`)
   else if (iv != null) r.interval_s = iv
   const lo = num(get('lo')), hi = num(get('hi'))
   if (Number.isNaN(lo) || Number.isNaN(hi)) problems.push('量程要填数字')
@@ -90,7 +91,7 @@ export function toRow(get, line) {
  */
 export function tableToPoints(table) {
   const t = (table || []).map((r) => (Array.isArray(r) ? r : []))
-  const hi = t.findIndex((r) => { const h = r.map(normHead); return h.includes('地址') && (h.includes('平台测点键') || h.includes('测点键')) })
+  const hi = t.findIndex((r) => { const f = r.map((h) => COLS[normHead(h)]); return f.includes('addr') && f.includes('key') })
   if (hi < 0) return { meta: {}, rows: [], fileProblems: ['没找到表头：要有一行写着「地址」「平台测点键」「数据类型」……，请用标准模板'] }
   const idx = {}
   t[hi].forEach((h, i) => { const f = COLS[normHead(h)]; if (f && !(f in idx)) idx[f] = i })
@@ -106,6 +107,7 @@ export function tableToPoints(table) {
     })
   }
   if (meta.manual && /^（.*）$/.test(meta.manual)) delete meta.manual   // 模板里的占位提示没改
+  const boProblem = badByteOrder(meta)
   const rows = []
   for (let i = hi + 1; i < t.length; i++) {
     const cells = t[i]
@@ -115,6 +117,7 @@ export function tableToPoints(table) {
   }
   const fileProblems = rows.length ? [] : ['表头下面没有测点']
   if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
+  if (boProblem) fileProblems.push(boProblem)
   return { meta, rows, fileProblems }
 }
 
@@ -131,7 +134,7 @@ export function jsonToPoints(text) {
   const polls = Array.isArray(doc.polls) ? doc.polls : []
   const meta = {}
   if (typeof doc.byte_order === 'string') meta.byte_order = doc.byte_order.toUpperCase()
-  else if (doc.byte_order != null) meta.problem = 'byte_order 只认 ABCD / CDAB / BADC / DCBA 这种写法'
+  const boProblem = doc.byte_order != null && typeof doc.byte_order !== 'string' ? 'byte_order 只认 ABCD / CDAB / BADC / DCBA 这种写法' : badByteOrder(meta)
   if (doc.manual) meta.manual = String(doc.manual)
   const extra = Object.fromEntries(Object.entries(doc).filter(([k]) => !['points', 'polls', 'byte_order', 'manual'].includes(k)))
   const rows = doc.points.map((p, i) => {
@@ -139,16 +142,24 @@ export function jsonToPoints(text) {
     const a = typeof p.addr === 'number' ? p.addr : parseAddr(p.addr)
     const pl = polls.find((x) => Number.isInteger(a) && x && a >= x.start && a < x.start + x.count)
     const get = (f) => ({ fc: p.fc ?? pl?.fc, addr: p.addr, key: p.key, unit: p.unit, scale: p.scale, type: p.type ?? 'float32',
-      interval_s: p.interval_s ?? p.expected_interval_s ?? pl?.interval_s, lo: p.range?.[0], hi: p.range?.[1],
+      interval_s: p.interval_s ?? pl?.interval_s, lo: p.range?.[0], hi: p.range?.[1],
       counter: p.counter === true ? '是' : '', name: '', desc: p.note })[f]
     const { row, problems } = toRow(get, i + 1)
-    if (p.convert) problems.push('带 convert（mA 换算）的测点上传暂不支持，请用「从空白开始」粘贴 JSON')
+    for (const [k, what] of [['convert', 'convert（mA 换算）'], ['expected_interval_s', 'expected_interval_s（超时判定周期）'], ['field', 'field（推送型字段名）']])
+      if (p[k] != null) problems.push(`带 ${what} 的测点上传暂不支持（会丢掉），请用「从空白开始」粘贴 JSON`)
     return { ...row, problems }
   })
   const fileProblems = rows.length ? [] : ['points 是空的']
   if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
-  if (meta.problem) fileProblems.push(meta.problem)
+  if (boProblem) fileProblems.push(boProblem)
   return { meta, rows, fileProblems, extra }
+}
+
+// 字节序只认四种写法；不认识的不发给后端（后端限 8 个字，写成「CDAB（低字在前）」会让整批 422），当文件问题报
+function badByteOrder(meta) {
+  if (!meta.byte_order || BYTE_ORDERS.includes(meta.byte_order)) return ''
+  const s = meta.byte_order; delete meta.byte_order
+  return `字节序「${s.slice(0, 20)}」不认识，只填 ABCD / CDAB / BADC / DCBA 之一`
 }
 
 /** 读文件：xlsx 用 read-excel-file（按需加载，只读第一个工作表），csv 按 UTF-8，json 直接解析 */

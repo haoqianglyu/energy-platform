@@ -134,6 +134,24 @@ class PollMergeTest(unittest.TestCase):
         self.assertEqual(registry.validate_profile(c), [])
         self.assertEqual(r["stats"], {"rows": 3, "points": 3, "polls": 2, "registers": 3})
 
+    def test_gateway_limits(self):
+        """块数 > 64、测点 > 512、读周期 < 0.1 s、倍率超 ±1e9：发布校验不查，网关收配置会拒，预演要提前报。"""
+        keys = list(registry.KEYS)
+        r = pollplan.plan([pt(i * 3, keys[i]) for i in range(len(keys))])
+        self.assertEqual(r["gateway_errors"], [])
+        rows = [{"addr": i * 2, "key": f"k{i}", "type": "uint16", "unit": ""} for i in range(65)]
+        r = pollplan.plan(rows)
+        self.assertEqual(len(r["polls"]), 65)
+        self.assertIn("超过网关上限 64", r["gateway_errors"][0])
+        rows = [{"addr": i, "key": f"k{i}", "type": "uint16", "unit": ""} for i in range(513)]
+        self.assertTrue(any("超过网关上限 512" in e for e in pollplan.plan(rows)["gateway_errors"]))
+        self.assertFalse(any("超过网关上限 64" in e for e in pollplan.plan(rows[:512])["gateway_errors"]))
+        r = pollplan.plan([pt(0, "u", interval_s=0.05), pt(1, "i", scale=2e9), pt(2, "freq", interval_s=0.1)])
+        self.assertEqual([x["included"] for x in r["rows"]], [False, False, True])
+        self.assertIn("读周期不能小于 0.1 秒", r["rows"][0]["errors"])
+        self.assertIn("倍率超出 ±1e9", r["rows"][1]["errors"])
+        self.assertEqual(r["gateway_errors"], [])
+
     def test_bad_byte_order(self):
         r = pollplan.plan([pt(0, "u")], "XYZW")
         self.assertNotIn("byte_order", r["content"])

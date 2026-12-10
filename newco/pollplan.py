@@ -10,12 +10,15 @@
 """
 from __future__ import annotations
 
-from . import registry
+from . import cfgcheck, registry
 from .pointmap import BYTE_ORDERS, REG_COUNT
 
 MAX_REGS = 125          # Modbus 03 / 04 单次最多读 125 个寄存器
 FCS = (3, 4)            # 测点类型都是寄存器：保持寄存器 03、输入寄存器 04
 MAX_ADDR = 0xFFFF
+MIN_INTERVAL_S = 0.1    # 同网关结构白名单 cfgcheck.POLL["interval_s"]
+MAX_SCALE = 1e9         # 同 cfgcheck.POINT["scale"]
+MAX_POLLS, MAX_POINTS = 64, 512   # 同 cfgcheck.TEMPLATE：一份点表最多 64 个轮询块、512 个测点
 
 
 def _row_no(p: dict, i: int) -> int:
@@ -59,6 +62,12 @@ def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
         ok = False
     if p.get("scale") == 0:
         errs.append("倍率不能是 0")
+    elif p.get("scale") is not None and abs(p["scale"]) > MAX_SCALE:
+        errs.append("倍率超出 ±1e9")
+        ok = False
+    if p.get("interval_s") is not None and p["interval_s"] < MIN_INTERVAL_S:
+        errs.append(f"读周期不能小于 {MIN_INTERVAL_S} 秒")
+        ok = False
     errs += registry.point_issues({"key": p.get("key") or "", "unit": p.get("unit") or "", "range": p.get("range")})
     return errs, ok, fc, typ
 
@@ -81,6 +90,23 @@ def make_polls(points: list[dict], fcs: list[int], intervals: list[float | None]
             polls.append(cur)
     polls.sort(key=lambda x: (x["fc"], x["start"], x.get("interval_s") or 0))
     return polls
+
+
+def gateway_problems(content: dict) -> list[str]:
+    """拼好的点表过一遍网关收配置时的结构白名单（cfgcheck.TEMPLATE / POLL / POINT）。发布校验（registry.validate_profile）不查
+    块数、测点数这些上限，不提前报的话草稿能存能发布，要到项目提交配置时才被拒。"""
+    errs: list[str] = []
+    if len(content.get("polls") or []) > MAX_POLLS:
+        errs.append(f"轮询块 {len(content['polls'])} 个，超过网关上限 {MAX_POLLS}：地址太分散，拆成几份点表或把地址排连续")
+    if len(content.get("points") or []) > MAX_POINTS:
+        errs.append(f"测点 {len(content['points'])} 个，超过网关上限 {MAX_POINTS}：拆成几份点表")
+    wl: list[str] = []
+    if cfgcheck._obj(wl, "点表", content, cfgcheck.TEMPLATE, required=("points",)):
+        for j, pl in enumerate(content.get("polls") or []):
+            cfgcheck._obj(wl, f"polls[{j}]", pl, cfgcheck.POLL, required=("fc", "start", "count"))
+        for j, pt in enumerate(content.get("points") or []):
+            cfgcheck._obj(wl, f"points[{j}]（{pt.get('key')}）", pt, cfgcheck.POINT, required=("key",))
+    return errs + [f"网关结构校验：{e}" for e in wl if not e.startswith(("点表.polls ", "点表.points "))]
 
 
 def plan(rows: list[dict], byte_order: str | None = None, manual: str | None = None) -> dict:
@@ -130,6 +156,7 @@ def plan(rows: list[dict], byte_order: str | None = None, manual: str | None = N
     content["polls"] = polls
     content["points"] = keep
     errors += registry.validate_profile(content)
-    return {"rows": out_rows, "polls": polls, "content": content, "errors": errors,
+    gw = gateway_problems(content) if keep else []
+    return {"rows": out_rows, "polls": polls, "content": content, "errors": errors, "gateway_errors": gw,
             "stats": {"rows": len(rows), "points": len(keep), "polls": len(polls),
                       "registers": sum(x["count"] for x in polls)}}

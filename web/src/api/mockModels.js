@@ -168,7 +168,8 @@ export function mockPlan({ points, byte_order, manual }) {
   if (manual) content.manual = manual
   Object.assign(content, { polls, points: keep })
   errors.push(...validate(content))
-  return { rows: rows.map(({ row, included, errors: e }) => ({ row, included, errors: e })), polls: polls.map((x) => ({ interval_s: null, ...x })), content, errors,
+  const gateway_errors = [...(polls.length > 64 ? [`轮询块 ${polls.length} 个，超过网关上限 64：地址太分散，拆成几份点表或把地址排连续`] : []), ...(keep.length > 512 ? [`测点 ${keep.length} 个，超过网关上限 512：拆成几份点表`] : [])]
+  return { rows: rows.map(({ row, included, errors: e }) => ({ row, included, errors: e })), polls: polls.map((x) => ({ interval_s: null, ...x })), content, errors, gateway_errors,
     stats: { rows: points.length, points: keep.length, polls: polls.length, registers: polls.reduce((s, x) => s + x.count, 0) } }
 }
 

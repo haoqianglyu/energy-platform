@@ -9433,6 +9433,7 @@
               ]
             },
             "errors": [],
+            "gateway_errors": [],
             "polls": [
               {
                 "count": 2,
@@ -9469,11 +9470,19 @@
             "type": "object"
           },
           "errors": {
-            "description": "对 content 跑发布校验的结果，另含字节序不认识（空 = 可发布）",
+            "description": "对 content 跑发布校验的结果，另含字节序不认识（空 = 发布校验能过）",
             "items": {
               "type": "string"
             },
             "title": "Errors",
+            "type": "array"
+          },
+          "gateway_errors": {
+            "description": "网关收配置时的结构上限（轮询块 ≤ 64、测点 ≤ 512 等，同 cfgcheck）；不空时这份点表装不到网关上，前端不让保存",
+            "items": {
+              "type": "string"
+            },
+            "title": "Gateway Errors",
             "type": "array"
           },
           "polls": {
@@ -9502,6 +9511,7 @@
           "polls",
           "content",
           "errors",
+          "gateway_errors",
           "stats"
         ],
         "title": "PlanOut",
@@ -9593,7 +9603,7 @@
                 "type": "null"
               }
             ],
-            "description": "读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块",
+            "description": "读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块；小于 0.1 s 的行报问题",
             "title": "Interval S"
           },
           "key": {
@@ -20249,7 +20259,7 @@
           "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
           "write": true
         },
-        "x-rate-limit": "每个账号 60 秒内最多 30 次，超了 429 rate_limited（带 Retry-After）；请求体 ≤ 256 KB（413 too_large），测点行 ≤ 1000。"
+        "x-rate-limit": "每个账号 60 秒内最多 30 次，超了 429 rate_limited（带 Retry-After）；请求头 Content-Length 超过 256 KB 时 413 too_large（请求体已读完才判；没带 Content-Length 的分块请求靠行数 ≤ 1000、各字段长度上限兜底）。"
       }
     },
     "/api/admin/models/profiles/{profile_id}/publish": {

@@ -42,7 +42,7 @@ const bad = computed(() => rows.value.filter((x) => x.problems.length))
 const blocked = computed(() => rows.value.filter((x) => !x.included))
 const shown = computed(() => (onlyBad.value ? bad.value : rows.value))
 watch([plan, parsed], () => {
-  content.value = plan.value && !blocked.value.length && !parsed.value.fileProblems.length ? { ...(parsed.value.extra || {}), ...plan.value.content } : null
+  content.value = plan.value && !blocked.value.length && !parsed.value.fileProblems.length && !plan.value.gateway_errors?.length ? { ...(parsed.value.extra || {}), ...plan.value.content } : null
 })
 const pollText = (p) => `FC${String(p.fc).padStart(2, '0')} ${hex4(p.start)} × ${p.count}${p.interval_s ? `，${p.interval_s} 秒` : ''}`
 const scaleText = (s) => (s != null && s !== 1 ? `× ${s}` : '')
@@ -80,6 +80,7 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
           <template v-if="blocked.length"><b class="tabular-nums text-destructive" data-testid="upload-blocked">{{ blocked.length }}</b> 个没放进去，改好这几行或改文件重新选择后才能保存。</template>
           <template v-else-if="bad.length"><b class="tabular-nums">{{ bad.length }}</b> 个有问题，可以先存草稿，发布前要改好。</template></p>
       </div>
+      <ul v-if="plan.gateway_errors?.length" class="list-disc rounded-md border border-destructive/40 bg-destructive/10 py-2 pr-3 pl-7 text-sm text-destructive" role="alert" data-testid="upload-gateway-errors"><li v-for="e in plan.gateway_errors" :key="e">{{ e }}</li></ul>
       <dl class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <dt class="text-muted-foreground">字节序</dt><dd class="font-mono">{{ plan.content.byte_order || '没填（按 ABCD）' }}</dd>
         <template v-if="plan.content.manual"><dt class="text-muted-foreground">手册出处</dt><dd class="break-words">{{ plan.content.manual }}</dd></template>

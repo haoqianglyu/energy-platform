@@ -884,7 +884,8 @@ def profile_retire(profile_id: Annotated[int, Path(description="点表版本 id"
 MAX_PLAN_ROWS = 1000
 MAX_PLAN_BYTES = 256 * 1024
 PLAN_RATE = (30, 60.0)                    # 每个账号 60 秒内最多 30 次（进程内计数，多进程各算各的）
-PLAN_RATE_DOC = "每个账号 60 秒内最多 30 次，超了 429 rate_limited（带 Retry-After）；请求体 ≤ 256 KB（413 too_large），测点行 ≤ 1000。"
+PLAN_RATE_DOC = ("每个账号 60 秒内最多 30 次，超了 429 rate_limited（带 Retry-After）；请求头 Content-Length 超过 256 KB 时 413 too_large"
+                 "（请求体已读完才判；没带 Content-Length 的分块请求靠行数 ≤ 1000、各字段长度上限兜底）。")
 _plan_calls: dict[int, deque] = {}
 _plan_lock = threading.Lock()
 
@@ -898,7 +899,7 @@ class PlanRow(BaseModel):
     type: str = _F("数据类型：float32 / uint16 / int16（其余标「暂不支持」）", default="", max_length=20)
     unit: str = _F("单位（须和字典一致）", default="", max_length=20)
     scale: float | None = _F("倍率；不给 = 1", default=None, allow_inf_nan=False)
-    interval_s: float | None = _F("读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块", default=None, gt=0, le=86400)
+    interval_s: float | None = _F("读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块；小于 0.1 s 的行报问题", default=None, gt=0, le=86400)
     range: list[Annotated[float, Field(allow_inf_nan=False)]] | None = _F("量程 [下限, 上限]", default=None, min_length=2, max_length=2)
     counter: StrictBool = _F("是否累计量（电能、累计运行时间等只增不减的计数器）", default=False)
     note: str = _F("说明（名称 + 说明，进点表的 note）", default="", max_length=300)
@@ -942,11 +943,12 @@ class PlanOut(BaseModel):
                     "polls": [{"fc": 3, "start": 4097, "count": 2, "interval_s": 1}],
                     "points": [{"key": "freq_hz", "addr": 4097, "type": "uint16", "unit": "Hz", "scale": 0.01},
                                {"key": "i", "addr": 4098, "type": "uint16", "unit": "A", "scale": 0.01}]},
-        "errors": [], "stats": {"rows": 2, "points": 2, "polls": 1, "registers": 2}}]})
+        "errors": [], "gateway_errors": [], "stats": {"rows": 2, "points": 2, "polls": 1, "registers": 2}}]})
     rows: list[PlanRowOut] = _F("逐行结果，顺序同请求")
     polls: list[PlanPollOut] = _F("自动生成的轮询块：按 (功能码, 读周期) 分组，地址首尾相接才合并，每块 ≤ 125 个寄存器")
     content: dict = _F("拼好的点表内容（可直接交给「导入点表草稿」）")
-    errors: list[str] = _F("对 content 跑发布校验的结果，另含字节序不认识（空 = 可发布）")
+    errors: list[str] = _F("对 content 跑发布校验的结果，另含字节序不认识（空 = 发布校验能过）")
+    gateway_errors: list[str] = _F("网关收配置时的结构上限（轮询块 ≤ 64、测点 ≤ 512 等，同 cfgcheck）；不空时这份点表装不到网关上，前端不让保存")
     stats: PlanStatsOut = _F("计数")
 
 

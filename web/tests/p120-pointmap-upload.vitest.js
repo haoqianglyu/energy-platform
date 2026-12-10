@@ -73,6 +73,11 @@ test('坏表格：没有表头、缺列、表头下没有测点、行数超限�
   const p = tableToPoints([['地址(十六进制)', '测点键', '类型', '量程下限', '量程上限', '是否累计量', '倍率'], ['0x10', 'u', 'uint16', '0', '', '也许', 'x']])
   expect(p.rows[0].problems).toEqual(['倍率「x」不是数字', '量程下限和上限要么都填，要么都不填', '是否累计量「也许」请填 是 / 否'])
   expect(tableToPoints([['地址', '平台测点键', '数据类型'], ['1', 'k'.repeat(61), 'uint16']]).rows[0].problems[0]).toContain('超过 60 个字')
+  expect(tableToPoints([['寄存器地址', '测点键', '类型', '读周期（秒）'], ['1', 'u', 'uint16', '0.05']]).rows[0].problems).toEqual(['读周期「0.05」要是 0.1–86400 之间的秒数'])
+  // 字节序写了说明文字：不发给后端（后端限 8 个字，整批 422），当文件问题报
+  const bo = tableToPoints([['字节序', 'CDAB（低字在前）'], ['地址', '平台测点键', '数据类型'], ['1', 'u', 'uint16']])
+  expect(bo.meta.byte_order).toBeUndefined()
+  expect(bo.fileProblems[0]).toContain('字节序「CDAB（低字在前）」不认识')
 })
 
 test('JSON：点表内容（旧轮询块只用来取功能码和读周期）、测点数组、非 Modbus、坏 JSON、alarms 原样带上', () => {
@@ -89,6 +94,11 @@ test('JSON：点表内容（旧轮询块只用来取功能码和读周期）、�
   expect(jsonToPoints('{oops').fileProblems[0]).toContain('JSON 格式不对')
   expect(jsonToPoints('{"polls":[]}').fileProblems[0]).toContain('points 数组')
   expect(jsonToPoints('{"points":[{"key":"p_tank","addr":1,"type":"uint16","unit":"MPa","convert":{"kind":"ma_linear"}}]}').rows[0].problems[0]).toContain('convert')
+  // expected_interval_s 是超时判定周期，不是读周期：不拿来当读周期，带了就报（上传会丢掉它）
+  const ei = jsonToPoints('{"points":[{"key":"u","addr":1,"type":"uint16","unit":"V","expected_interval_s":60}]}').rows[0]
+  expect(ei.interval_s).toBeUndefined()
+  expect(ei.problems[0]).toContain('expected_interval_s')
+  expect(jsonToPoints('{"byte_order":"XYZ","points":[{"key":"u","addr":1,"type":"uint16","unit":"V"}]}').fileProblems[0]).toContain('字节序「XYZ」不认识')
 })
 
 test('readPointFile 按扩展名分派；不认识的扩展名报文件问题', async () => {
@@ -217,4 +227,24 @@ test('选了文件再切回 JSON 起点：先确认，取消就留在上传', as
   await click('[data-testid=draft-from-blank]')
   expect($('[data-testid=upload-panel]')).toBeNull()
   expect($('[data-testid=draft-json]')).not.toBeNull()
+})
+
+test('只有前端看得出的问题（倍率不是数字，发给后端时去掉了）也挡保存，改好后才能存', async () => {
+  await openUpload()
+  await pickFile('s.csv', '地址,平台测点键,数据类型,单位,倍率\n0x0000,u,uint16,V,abc\n')
+  const r = api.profilePlan.mock.calls[0][0].points[0]
+  expect(r.scale).toBeUndefined()
+  expect($('[data-testid=upload-row-2]').dataset.bad).toBe('blocked')
+  expect(saveBtn().disabled).toBe(true)
+  await click('[data-testid=upload-edit-2]'); await setVal('[data-testid=ed-scale]', '0.1'); await click('[data-testid=ed-apply]')
+  expect($('[data-testid=upload-row-2]').dataset.bad).toBeUndefined()
+  expect(saveBtn().disabled).toBe(false)
+})
+
+test('网关结构上限（轮询块 > 64）：预演报出来，不让保存', async () => {
+  await openUpload()
+  const csv = '地址,平台测点键,数据类型,单位\n' + Array.from({ length: 65 }, (_, i) => `${i * 2},k${i},uint16,`).join('\n')
+  await pickFile('wide.csv', csv)
+  expect($('[data-testid=upload-gateway-errors]').textContent).toContain('超过网关上限 64')
+  expect(saveBtn().disabled).toBe(true)
 })
