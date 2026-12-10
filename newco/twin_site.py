@@ -27,6 +27,8 @@ from pathlib import Path
 
 import yaml
 
+from .device_types import KEYS
+
 SCHEMA_V2 = "newco.twin.site/2"
 CONFIG_DIR = Path(__file__).resolve().parent.parent / "config" / "twin"
 _TEMPLATES: dict | None = None
@@ -46,6 +48,28 @@ def load_templates(path: Path | None = None) -> dict:
     return _TEMPLATES
 
 
+BIND_ON = ("self", "meter", "ai_module")   # 模板测点 bind 提示的取点对象（newco/twin_auto.py）
+
+
+def template_issues(T: dict) -> list[str]:
+    """模板表自查：测点的 bind 提示应为 [{on, key}, …]，on 只能是 BIND_ON，key 必须在 device_types.KEYS 登记过。
+    compile_site 不读 bind（只给自动底图用），坏提示不影响手写配置；这里给测试和命令行查。"""
+    out = []
+    for name, t in T.items():
+        for key, spec in ((t or {}).get("points") or {}).items():
+            hints = (spec or {}).get("bind")
+            if hints is None:
+                continue
+            if not isinstance(hints, list):
+                out.append(f"{name}.{key}：bind 应为数组")
+                continue
+            for h in hints:
+                if not (isinstance(h, dict) and h.get("on") in BIND_ON and h.get("key") in KEYS):
+                    out.append(f"{name}.{key}：bind 提示 {h!r} 不对（on 只能是 {' / '.join(BIND_ON)}（YAML 里要加引号），"
+                               "key 要在 device_types.KEYS 里）")
+    return out
+
+
 def is_v2(raw: dict) -> bool:
     return raw.get("schema") == SCHEMA_V2
 
@@ -59,7 +83,7 @@ PIPE_KINDS = ("internal", "direct", "nipple", "hose", "pipe")
 # 冷站（11-12）：带运行 / 故障信号的设备（状态由绑定的 run / fault 测点判定），其余为读数节点
 EQUIP_TYPES = ("chiller", "pump", "tower")
 MEDIA = ("air", "chw_s", "chw_r", "cw_s", "cw_r", "water")   # 管路介质：压缩空气、冷冻供 / 回、冷却供 / 回（2D 着色、3D 流光）
-_POINT_RE = re.compile(r"^[\w.-]+:[\w.-]+$")
+POINT_RE = re.compile(r"^[\w.-]+:[\w.-]+$")
 
 
 def _num(v) -> bool:
@@ -163,7 +187,7 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
                 continue
             else:
                 ref = dict(ref)
-            if not isinstance(ref.get("point"), str) or not _POINT_RE.fullmatch(ref["point"]):
+            if not isinstance(ref.get("point"), str) or not POINT_RE.fullmatch(ref["point"]):
                 issue("error", "bad_binding", f"point 应为 \"设备:测点\"，现为 {ref.get('point')!r}", aid, path)
                 continue
             m = {k: v for k, v in (spec or {}).items() if k in META_KEYS}
@@ -401,6 +425,9 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
 
 def main(argv: list[str]) -> int:
     rc = 0
+    for m in template_issues(load_templates()):
+        print(f"templates.yaml: [error] {m}")
+        rc = 1
     for f in argv:
         out = compile_site(json.loads(Path(f).read_text(encoding="utf-8")))
         print(f"{f}: {len(out['devices'])} 台设备，{len(out['topology']['pipes'])} 段管路，{len(out['links'])} 条工艺连线")
