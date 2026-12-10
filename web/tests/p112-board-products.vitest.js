@@ -12,7 +12,7 @@ vi.mock('../src/api/client.js', async (orig) => ({
   getTwinLayout: () => { calls.twin++; return calls.layout ? Promise.resolve(calls.layout) : never() },
   getTwinLive: () => { calls.live++; return calls.layout ? Promise.resolve({ devices: {} }) : never() },
   getAiLatest: () => { calls.ai++; return calls.aiErr ? Promise.reject(calls.aiErr) : never() },
-  getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : never() },
+  getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : Promise.resolve({ devices: [] }) },
   getAiPatrols: () => new Promise(() => {}),
   getRuns: () => new Promise(() => {}),
   getStations: () => new Promise(() => {}),
@@ -164,6 +164,32 @@ describe('页面拿到 403 product_not_enabled（建议 5）', () => {
     const n = calls.rt
     await new Promise((r) => setTimeout(r, 2300)); await settle()
     expect(calls.rt).toBe(n)
+  }, 8000)
+  test('实时监控停轮询后切到开通的站：恢复请求、不再显示未开通，之后继续轮询', async () => {
+    // 两个站在列表里都开着设备运维（甲站的列表是旧的、接口 403）：只靠切站这条路恢复，不靠「加回 ops」那条
+    stations.value = ST(['energy']); stations.value.stations.push({ id: 3, code: 'st-c', name: '丙站', path: ['客户', '丙站'], products: BOTH })
+    stationId.value = 1; calls.rtErr = E()
+    const w = await mountAt('/realtime', Realtime, { stubs: { TwinSidebar: true } })
+    expect(w.text()).toContain('该项目未开通设备运维模块')
+    const n = calls.rt
+    calls.rtErr = null; stationId.value = 3; await settle()
+    expect(calls.rt).toBeGreaterThan(n); expect(w.text()).not.toContain('未开通')
+    const m = calls.rt
+    await new Promise((r) => setTimeout(r, 2300)); await settle()
+    expect(calls.rt).toBeGreaterThan(m)
+  }, 8000)
+  test('同一个站被加回设备运维（重拉的站点列表里又有 ops）：不切站也恢复；停着时不拉孪生', async () => {
+    stationId.value = 1; calls.rtErr = E(); calls.layout = { version: 1, station_id: 1, devices: [] }   // 列表说开着、接口 403（列表是旧的）
+    stations.value = ST(['energy']); stations.value.stations[0].products = ['energy']   // 重拉后：甲站只开能源
+    const w = await mountAt('/realtime', Realtime, { stubs: { TwinSidebar: true } })
+    expect(w.text()).toContain('该项目未开通设备运维模块')
+    const t = calls.twin + calls.live
+    await new Promise((r) => setTimeout(r, 2300)); await settle()
+    expect(calls.twin + calls.live).toBe(t)   // 停着时孪生也不拉（useTwin 认 notOn）
+    calls.rtErr = null
+    const s0 = calls.rt
+    stations.value = ST(['energy']); await settle()   // 管理平台加回：甲站两个都开
+    expect(calls.rt).toBeGreaterThan(s0); expect(w.text()).not.toContain('未开通')
   }, 8000)
   test('诊断报告：显示原话，不写「稍后自动重试」', async () => {
     calls.aiErr = E()

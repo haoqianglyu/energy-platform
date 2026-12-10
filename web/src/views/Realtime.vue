@@ -4,7 +4,7 @@
 // 2 s 轮询 /api/realtime；点「详情」复用总览工艺图的设备侧栏（TwinSidebar），没有对应孪生设备时跳历史曲线。
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-import { stationId, stations } from '../store.js'
+import { stationId, stations, products } from '../store.js'
 import { getRealtime } from '../api/client.js'
 import { NOT_ENABLED } from '../products.js'
 import { hms } from '../format.js'
@@ -42,7 +42,10 @@ async function load() {
 }
 // 2 s 轮询：页面隐藏暂停、出错退避、不叠发（lib/usePolling）
 const poll = usePolling(load, { interval: 2000, onError() {} })
-watch(stationId, () => { gen++; data.value = null; expanded.value = new Set(); if (notOn.value) { notOn.value = false; err.value = ''; poll.start() } else poll.refresh() })
+function resume() { notOn.value = false; err.value = ''; poll.start() }   // 停过的轮询：start（refresh 在停着时不发）
+watch(stationId, () => { gen++; data.value = null; expanded.value = new Set(); if (notOn.value) resume(); else poll.refresh() })
+// 同一个站被管理平台加回设备运维（站点列表重拉后 products 里又有 ops）：不用刷新页面就恢复
+watch(() => products.value.includes('ops'), (on) => { if (on && notOn.value) resume() })
 onBeforeUnmount(() => { gen++ })
 
 const stName = computed(() => {
@@ -106,7 +109,7 @@ const limText = (p) => {
 }
 
 // 设备详情：复用工艺图侧栏（孪生布局里引用了本设备测点的设备，优先空压机）
-const { layout, live } = useTwin(2000)
+const { layout, live } = useTwin(2000, { enabled: computed(() => !notOn.value) })   // 没开通时孪生也别一直重试 403
 const sel = ref(null)
 const twinFor = (code) => {
   const ds = (layout.value?.devices || []).filter((x) => Object.values(x.points || {}).some((p) => String(p.point).startsWith(code + ':')))
