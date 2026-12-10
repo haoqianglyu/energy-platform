@@ -7,6 +7,7 @@ import json
 import math
 import pathlib
 import unittest
+from unittest import mock
 from datetime import date, datetime, timedelta, timezone
 
 import yaml
@@ -274,7 +275,10 @@ class NegligibleSavingTest(unittest.TestCase):
                "frequent_starts_per_h": 12, "hours_per_year": 6000, "price_cny_per_kwh": 9.96 / 117.2, "start_mpa": 0.5,
                "stop_mpa": 0.8, "no_use_window": "00:30-05:30", "volume_l": 12.4}
         tools = {t.name: t for t in compressor.build(Api(), {"s1": cfg})}
-        r = tools["estimate_saving"].fn("s1", hours=24)
+        # 钉住「现在」：_leak 把无用气时段截到当前时刻，北京时间 00:30–05:30 跑会数据不够、没有「查漏」那条（CI 偶发失败）
+        noon = datetime(2026, 12, 9, 12, 0, tzinfo=CST)
+        with mock.patch.object(tu, "now", lambda tz=tu.TZ: noon):
+            r = tools["estimate_saving"].fn("s1", hours=24)
         leak = next(m for m in r["measures"] if m["name"].startswith("查漏"))
         self.assertEqual((leak["cny_per_year"], leak["negligible"]), (10.0, True))
         sv = insight.saving_candidates([Call("estimate_saving", {}, "节能估算", ok=True, result=r)])
