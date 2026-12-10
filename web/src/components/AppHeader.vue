@@ -6,7 +6,7 @@ import { useRouter } from 'vue-router'
 import { Monitor, Bell, LogOut, ExternalLink, KeyRound, UsersRound } from '@lucide/vue'
 import { navGroups } from '../nav.js'
 import { user, logout } from '../auth.js'
-import { overview, stationId, products, productPages } from '../store.js'
+import { overview, stationId, products, productPages, features } from '../store.js'
 import { dataSource } from '../api/client.js'
 import { brand } from '../brand.js'
 import { cn } from '@/lib/utils'
@@ -22,7 +22,7 @@ import { ACCESS_ROLES } from './account/roles.js'
 
 const router = useRouter()
 // 菜单按当前项目开通的模块分组（P1-12）：公共在前不带标题，能源管理 / 设备运维带组标题（前面一道竖线），组里没有可见项就整组不出；平台工具只有竖线
-const nav = computed(() => navGroups(user.value, products.value, productPages.value))
+const nav = computed(() => navGroups(user.value, products.value, productPages.value, features.value))
 const online = computed(() => overview.value?.gateway?.online)
 const pending = computed(() => overview.value?.site?.status === 'pending')
 const simulated = computed(() => !!overview.value?.site?.simulated)

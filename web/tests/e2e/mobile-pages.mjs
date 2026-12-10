@@ -53,6 +53,14 @@ export const PAGES = [
   { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
   { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
   { app: 'board', path: '/display', name: '看板 展示模式·只开能源管理', storage: ENERGY, content: '.dsp', ready: '[data-testid=display-no-ops]' },
+  // 用能分析（P1-16）：EN = 模拟 ENERGY_CONFIG 开（mockEnergyAnalysis.js 也读 newco.mockEnergy），整页 strict；下钻到设备、超总表 / 没总表两种提示；开关关 = 一句说明
+  { app: 'board', path: '/energy', name: '看板 用能分析', storage: EN, ready: '[data-testid=energy-rows]', strict: ['[data-testid=energy-page]'] },
+  { app: 'board', path: '/energy', name: '看板 用能分析·下钻到设备', storage: EN, ready: '[data-row=meter-ch1]', strict: ['[data-testid=energy-page]'],
+    steps: [{ click: '[data-row=hvac] button' }, { click: '[data-row="1"] button' }] },
+  { app: 'board', path: '/energy', name: '看板 用能分析·自定义范围', storage: EN, ready: '[data-testid=ec-start]', strict: ['[data-testid=energy-page]'], steps: [{ click: '[data-testid=er-custom]' }] },
+  { app: 'board', path: '/energy', name: '看板 用能分析·超总表', storage: { ...EN, 'newco.mock.energyCase': 'over_total' }, ready: '[data-testid=energy-notice-over_total]', strict: ['[data-testid=energy-page]'] },
+  { app: 'board', path: '/energy', name: '看板 用能分析·没有总表', storage: { ...EN, 'newco.mock.energyCase': 'no_total' }, ready: '[data-testid=energy-notice-no_point_meters]', strict: ['[data-testid=energy-page]'] },
+  { app: 'board', path: '/energy', name: '看板 用能分析·未开启', ready: '[data-testid=energy-off]', strict: ['[data-testid=energy-page]'] },
   // —— 管理平台：菜单页 ——
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },

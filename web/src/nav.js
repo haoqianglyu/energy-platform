@@ -3,6 +3,7 @@
 // 分组和所需模块（P1-12，规划 3.4 条目 1）：不在这里写死，按 /api/stations 的 product_pages（键 = 这里的 name）算：
 //   不在归属表里 = 公共；在表里 = 所属模块的组（能源管理 / 设备运维），项目没开通就不显示。只给平台管理员的工具（roles）排在最后、不带组标题。
 // tab：手机底栏的候选顺序（取前 4 个能看到的，其余进「更多」）
+// feature：页面还跟后端功能开关（用能分析 = ENERGY_CONFIG）。/api/stations 不带开关，store.js 探一次接口（200 开 / 404 关），没确认开之前不出菜单
 import { PRODUCTS, PRODUCT_NAME, PRODUCT_PAGES, needOf } from './products.js'
 
 export const NAV = [
@@ -12,6 +13,7 @@ export const NAV = [
   { path: '/savings', name: 'savings', title: '节能对比', short: '对比', planned: true },
   { path: '/realtime', name: 'realtime', title: '实时监控', short: '监控', tab: 2 },
   { path: '/report', name: 'report', title: '诊断报告', short: '报告' },
+  { path: '/energy', name: 'energy_analysis', title: '用能分析', short: '用能', feature: 'energy' },
   // 只给平台管理员：菜单不显示、路由守卫拦截；数据接口后端再校验一次（/api/admin/model-library → 403）
   { path: '/library', name: 'library', title: '3D 图元库', short: '3D 图元库', roles: ['platform_admin'] },
 ]
@@ -23,17 +25,19 @@ export const canSee = (n, user) => !n.roles || !!user?.roles?.some((r) => n.role
 export const groupOf = (n, pages = PRODUCT_PAGES) => (n.roles ? 'tools' : needOf(n.name, pages) || 'common')
 /** 项目开通的模块里有这一页所需的（公共页总是有） */
 export const productOk = (n, products = PRODUCTS, pages = PRODUCT_PAGES) => { const need = needOf(n.name, pages); return !need || products.includes(need) }
+/** 后端功能开关确认开了（features = { energy: true }；没探到 / 关 = 不出） */
+export const featureOk = (n, features) => !n.feature || features?.[n.feature] === true
 
 /** 分组菜单：[{ key, title, items }]，没有可见项的组不出 */
-export function navGroups(user, products = PRODUCTS, pages = PRODUCT_PAGES) {
-  const items = NAV.filter((n) => canSee(n, user) && productOk(n, products, pages))
+export function navGroups(user, products = PRODUCTS, pages = PRODUCT_PAGES, features = {}) {
+  const items = NAV.filter((n) => canSee(n, user) && productOk(n, products, pages) && featureOk(n, features))
   return GROUPS.map((g) => ({ ...g, items: items.filter((n) => groupOf(n, pages) === g.key) })).filter((g) => g.items.length)
 }
-export const navFor = (user, products, pages) => navGroups(user, products, pages).flatMap((g) => g.items)
+export const navFor = (user, products, pages, features) => navGroups(user, products, pages, features).flatMap((g) => g.items)
 
 /** 手机底栏：main = 带 tab 的前 4 个（按 tab 排），more = 其余（规划中的排最后；平台工具不进底栏） */
-export function tabsFor(user, products, pages) {
-  const all = navFor(user, products, pages).filter((n) => !n.roles)
+export function tabsFor(user, products, pages, features) {
+  const all = navFor(user, products, pages, features).filter((n) => !n.roles)
   const main = all.filter((n) => n.tab).sort((a, b) => a.tab - b.tab).slice(0, 4)
   return { main, more: all.filter((n) => !main.includes(n)).sort((a, b) => !!a.planned - !!b.planned) }   // 规划中的排最后
 }

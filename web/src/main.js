@@ -27,9 +27,10 @@ const History = () => import('./views/History.vue')
 const Alarms = () => import('./views/Alarms.vue')
 const Planned = () => import('./views/Planned.vue')
 const Report = () => import('./views/Report.vue')
+const Energy = () => import('./views/Energy.vue')
 // /dev/ui：shadcn-vue 组件陈列（隐藏路由，菜单无入口；开发环境任何人、线上仅平台管理员）
 const UiShowcase = () => import('./views/dev/UiShowcase.vue')
-const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned }
+const VIEWS = { overview: Overview, library: ModelLibrary, realtime: Realtime, history: History, alarms: Alarms, report: Report, savings: Planned, energy_analysis: Energy }
 
 // hash 路由：静态文件服务器（Caddy file_server）不需要配 SPA 回退
 const router = createRouter({
