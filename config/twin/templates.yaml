@@ -10,6 +10,9 @@
 #   ports   管路接口名（拓扑 pipes 的端点必须在这里面；配置校验查「悬空管道」）
 #   points  标准测点：label / unit / dp / required（必绑，未绑 → 配置校验报「未绑测点」）/ ma（4–20 mA 量程，侧栏反算电流）
 #   extra_points  true = 允许绑定模板外的 key（如 LoRa 网关下挂节点的 RSSI，个数按现场）
+#   bind    （测点里，可选）自动底图（newco/twin_auto.py）按它自动绑点位，按顺序取第一个本站存在的测点：
+#           "on": self = 设备自己的测点、meter = 计量它的电表（device.measures_device_id）、ai_module = 本站采集模块；
+#           key 必须在 newco/device_types.py KEYS 里登记过（twin_site.template_issues 自查）。注意 "on" 要加引号（YAML 里裸 on 是布尔）
 #
 # 版本：模板名带用途后缀，不带版本号；改已有模板的标准测点名 = 破坏性变更，要新建模板。
 
@@ -20,8 +23,8 @@ compressor.oilfree:
   ports: [out]
   parts: { tank: { ports: { in: null, out: out } } }   # 一体机内含储气罐：part_of 指向本机的 tank 资产由本模型画，tank.out = 本机 out
   points:
-    p_kw: { label: 有功功率, unit: kW, dp: 3, required: true }
-    energy: { label: 有功总电能, unit: kWh, dp: 2 }
+    p_kw: { label: 有功功率, unit: kW, dp: 3, required: true, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
+    energy: { label: 有功总电能, unit: kWh, dp: 2, bind: [{ "on": meter, key: energy_imp_kwh }, { "on": self, key: energy_imp_kwh }] }
 
 tank.integrated:
   type: tank
@@ -59,11 +62,11 @@ panel.distribution:
   model: { type: distributionBox, params: { fill: none, rows: 1, door: open } }
   ports: []
   points:
-    p_total: { label: 有功功率, unit: kW, dp: 3, required: true }
-    u: { label: 电压, unit: V, dp: 1 }
-    i: { label: 电流, unit: A, dp: 2 }
-    pf_total: { label: 功率因数, unit: "", dp: 2 }
-    energy: { label: 有功总电能, unit: kWh, dp: 2 }
+    p_total: { label: 有功功率, unit: kW, dp: 3, required: true, bind: [{ "on": self, key: p_total }] }
+    u: { label: 电压, unit: V, dp: 1, bind: [{ "on": self, key: u }, { "on": self, key: u_ab }] }   # 单相表 u；三相表取线电压
+    i: { label: 电流, unit: A, dp: 2, bind: [{ "on": self, key: i }, { "on": self, key: i_a }] }
+    pf_total: { label: 功率因数, unit: "", dp: 2, bind: [{ "on": self, key: pf_total }] }
+    energy: { label: 有功总电能, unit: kWh, dp: 2, bind: [{ "on": self, key: energy_imp_kwh }] }
 
 module.ai8:
   type: module
@@ -86,9 +89,9 @@ th_sensor.din:
   model: { type: dinModule, params: { modules: 4, terminals: 4, leds: 2, screen: true } }
   ports: []
   points:
-    temp_c: { label: 环境温度, unit: °C, dp: 1, required: true }
-    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true }
-    p_atm_kpa: { label: 大气压, unit: kPa, dp: 1 }
+    temp_c: { label: 环境温度, unit: °C, dp: 1, required: true, bind: [{ "on": self, key: temp_c }] }
+    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true, bind: [{ "on": self, key: rh_pct }] }
+    p_atm_kpa: { label: 大气压, unit: kPa, dp: 1, bind: [{ "on": self, key: p_atm_kpa }] }
 
 lora_node.rs485:
   type: module
@@ -133,7 +136,7 @@ plug.smart:
   model: { type: smartPlug, params: { size: 60, depth: 40 } }
   ports: []
   points:
-    "on": { label: 插座, unit: "", dp: 0, required: true }
+    "on": { label: 插座, unit: "", dp: 0, required: true, bind: [{ "on": self, key: power_on }] }
 
 # ---------------- 无数据部件（type: part，只在 3D 里出现；可用 select 把点选转给数据设备） ----------------
 shelf.pegboard: { type: part, label: 洞洞板货架, model: { type: pegboardShelf }, ports: [], points: {} }
@@ -159,16 +162,16 @@ chiller.screw:
   model: { type: chiller, params: { length: 3600, width: 1500, height: 1900, compressor: screw, dn: 150 } }
   ports: [evapIn, evapOut, condIn, condOut]
   points:
-    run: { label: 运行, unit: "", dp: 0, required: true }
-    fault: { label: 故障, unit: "", dp: 0 }
-    p_kw: { label: 功率, unit: kW, dp: 1, required: true }
-    rla_pct: { label: 电流负载率, unit: "%", dp: 0 }
-    chw_supply_c: { label: 冷冻出水, unit: °C, dp: 1, required: true }
-    chw_return_c: { label: 冷冻进水, unit: °C, dp: 1, required: true }
-    cw_supply_c: { label: 冷却进水, unit: °C, dp: 1 }
-    cw_return_c: { label: 冷却出水, unit: °C, dp: 1 }
-    cond_sat_c: { label: 冷凝饱和温度, unit: °C, dp: 1 }
-    evap_sat_c: { label: 蒸发饱和温度, unit: °C, dp: 1 }
+    run: { label: 运行, unit: "", dp: 0, required: true, bind: [{ "on": self, key: run }] }
+    fault: { label: 故障, unit: "", dp: 0, bind: [{ "on": self, key: fault }] }
+    p_kw: { label: 功率, unit: kW, dp: 1, required: true, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
+    rla_pct: { label: 电流负载率, unit: "%", dp: 0, bind: [{ "on": self, key: rla_pct }] }
+    chw_supply_c: { label: 冷冻出水, unit: °C, dp: 1, required: true, bind: [{ "on": self, key: chw_supply_c }] }
+    chw_return_c: { label: 冷冻进水, unit: °C, dp: 1, required: true, bind: [{ "on": self, key: chw_return_c }] }
+    cw_supply_c: { label: 冷却进水, unit: °C, dp: 1, bind: [{ "on": self, key: cw_supply_c }] }
+    cw_return_c: { label: 冷却出水, unit: °C, dp: 1, bind: [{ "on": self, key: cw_return_c }] }
+    cond_sat_c: { label: 冷凝饱和温度, unit: °C, dp: 1, bind: [{ "on": self, key: cond_sat_c }] }
+    evap_sat_c: { label: 蒸发饱和温度, unit: °C, dp: 1, bind: [{ "on": self, key: evap_sat_c }] }
 
 pump.vsd:
   type: pump
@@ -176,10 +179,10 @@ pump.vsd:
   model: { type: centrifugalPump, params: { dn: 150, type: endSuction, pad: true } }
   ports: [suction, discharge]
   points:
-    run: { label: 运行, unit: "", dp: 0, required: true }
-    fault: { label: 故障, unit: "", dp: 0 }
-    freq_hz: { label: 频率, unit: Hz, dp: 1, required: true }
-    p_kw: { label: 功率, unit: kW, dp: 1 }
+    run: { label: 运行, unit: "", dp: 0, required: true, bind: [{ "on": self, key: run }] }
+    fault: { label: 故障, unit: "", dp: 0, bind: [{ "on": self, key: fault }] }
+    freq_hz: { label: 频率, unit: Hz, dp: 1, required: true, bind: [{ "on": self, key: freq_hz }] }
+    p_kw: { label: 功率, unit: kW, dp: 1, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
 
 tower.crossflow:
   type: tower
@@ -187,10 +190,10 @@ tower.crossflow:
   model: { type: coolingTower, params: { width: 4200, depth: 3600, height: 4300, type: crossflow, dn: 200 } }
   ports: [in, out]
   points:
-    run: { label: 风机运行, unit: "", dp: 0, required: true }
-    fault: { label: 故障, unit: "", dp: 0 }
-    freq_hz: { label: 风机频率, unit: Hz, dp: 1, required: true }
-    p_kw: { label: 风机功率, unit: kW, dp: 1 }
+    run: { label: 风机运行, unit: "", dp: 0, required: true, bind: [{ "on": self, key: run }] }
+    fault: { label: 故障, unit: "", dp: 0, bind: [{ "on": self, key: fault }] }
+    freq_hz: { label: 风机频率, unit: Hz, dp: 1, required: true, bind: [{ "on": self, key: freq_hz }] }
+    p_kw: { label: 风机功率, unit: kW, dp: 1, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
     t_out: { label: 出水温度, unit: °C, dp: 1, required: true }
 
 header.water:
@@ -215,7 +218,7 @@ flowmeter.emf:
   model: { type: magFlowmeter, params: { dn: 250 } }
   ports: [a, b]
   points:
-    flow: { label: 流量, unit: m³/h, dp: 0, required: true }
+    flow: { label: 流量, unit: m³/h, dp: 0, required: true, bind: [{ "on": self, key: flow_m3h }] }
 
 weather.outdoor:
   type: sensor
@@ -223,8 +226,8 @@ weather.outdoor:
   model: { type: wirelessSensor, params: { width: 160, height: 200, depth: 80 } }
   ports: []
   points:
-    temp_c: { label: 干球温度, unit: °C, dp: 1, required: true }
-    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true }
+    temp_c: { label: 干球温度, unit: °C, dp: 1, required: true, bind: [{ "on": self, key: temp_c }] }
+    rh_pct: { label: 相对湿度, unit: "%", dp: 0, required: true, bind: [{ "on": self, key: rh_pct }] }
 
 panel.power:
   type: panel
@@ -232,6 +235,71 @@ panel.power:
   model: { type: controlCabinet, params: { width: 800, depth: 600, height: 2000 } }
   ports: []
   points:
-    p_total: { label: 总功率, unit: kW, dp: 0, required: true }
-    energy: { label: 有功总电能, unit: kWh, dp: 0 }
-    pf_total: { label: 功率因数, unit: "", dp: 2 }
+    p_total: { label: 总功率, unit: kW, dp: 0, required: true, bind: [{ "on": self, key: p_total }] }
+    energy: { label: 有功总电能, unit: kWh, dp: 0, bind: [{ "on": self, key: energy_imp_kwh }] }
+    pf_total: { label: 功率因数, unit: "", dp: 2, bind: [{ "on": self, key: pf_total }] }
+
+# ---------------- 空压站通用（12-09，自动底图 newco/twin_auto.py 用；也可在型号库里选）----------------
+compressor.screw:
+  type: compressor
+  label: 螺杆空压机
+  model: { type: screwCompressor }
+  ports: [out]
+  points:
+    p_kw: { label: 有功功率, unit: kW, dp: 2, required: true, bind: [{ "on": meter, key: p_total }, { "on": self, key: p_total }] }
+    energy: { label: 有功总电能, unit: kWh, dp: 2, bind: [{ "on": meter, key: energy_imp_kwh }, { "on": self, key: energy_imp_kwh }] }
+
+tank.vertical:
+  type: tank
+  label: 立式储气罐
+  model: { type: airTank }
+  ports: [in1, in2, in3, in4, in5, in6, in7, in8, out]   # 每台空压机一个进口（一个接口只接一根管）；资产用 ports 收窄到实际台数
+  points:
+    p: { label: 压力, unit: MPa(G), dp: 3, required: true, bind: [{ "on": ai_module, key: p_tank }, { "on": self, key: p_tank }] }
+
+dryer.refrigerated:
+  type: dryer
+  label: 冷冻式干燥机
+  model: { type: refrigeratedDryer }
+  ports: [in, out]
+  points: {}
+
+filter.line:
+  type: filter
+  label: 管道过滤器
+  model: { type: lineFilter }
+  ports: [in, out]
+  points: {}
+
+header.air:
+  type: header
+  label: 压缩空气总管
+  model: { type: pipe, params: { path: [[-800, 0, 0], [800, 0, 0]], dn: 50, medium: air } }
+  ports: [a, b]
+  points:
+    p: { label: 压力, unit: MPa(G), dp: 3, required: true, bind: [{ "on": ai_module, key: p_outlet }, { "on": self, key: p_outlet }] }
+
+zone.workshop:
+  type: workshop
+  label: 用气车间（示意）
+  model: { type: pipe, params: { path: [[0, 0, 0], [1200, 0, 0]], dn: 50, medium: air, flanges: start } }   # 3D 画成通往车间的供气管
+  ports: [a]
+  points: {}
+
+cabinet.control:
+  type: controller
+  label: 联控柜 / 电控柜
+  model: { type: controlCabinet }
+  ports: []
+  points: {}
+
+# 认不出类别的设备：2D 画成读数卡片（type sensor，按 values_meta 列读数），3D 画成机柜。
+# extra_points：设备自己的标准 key 测点（device_types.KEYS）作读数绑上，名字 = key
+generic.card:
+  type: sensor
+  label: 通用设备（读数卡片）
+  model: { type: controlCabinet, params: { width: 600, depth: 400, height: 1600 } }
+  ports: []
+  extra_points: true
+  points:
+    p_kw: { label: 有功功率, unit: kW, dp: 2, bind: [{ "on": meter, key: p_total }] }

@@ -1,0 +1,102 @@
+{
+ "_note": "1 号空压站设备清单 / 测点（与 deploy/db/init/30-seed.sql、90-generic.sql 一致；形状同 api._twin_layout 的 devs，另带 device_type）",
+ "station": "st-demo-01",
+ "station_type": null,
+ "devices": [
+  {
+   "code": "c1",
+   "name": "1# 空压机",
+   "kind": "compressor",
+   "model": "SIM-37kW-FIXED",
+   "rated": {
+    "rated_kw": 37,
+    "drive": "fixed",
+    "fad_m3min": 6.2
+   },
+   "measures": null,
+   "retired": false,
+   "device_type": "compressor"
+  },
+  {
+   "code": "c2",
+   "name": "2# 空压机",
+   "kind": "compressor",
+   "model": "SIM-37kW-FIXED",
+   "rated": {
+    "rated_kw": 37,
+    "drive": "fixed",
+    "fad_m3min": 6.2
+   },
+   "measures": null,
+   "retired": false,
+   "device_type": "compressor"
+  },
+  {
+   "code": "c3",
+   "name": "3# 空压机",
+   "kind": "compressor",
+   "model": "SIM-37kW-FIXED",
+   "rated": {
+    "rated_kw": 37,
+    "drive": "fixed",
+    "fad_m3min": 6.2
+   },
+   "measures": null,
+   "retired": false,
+   "device_type": "compressor"
+  },
+  {
+   "code": "meter-c1",
+   "name": "1# 电表",
+   "kind": "meter",
+   "model": "DTSU666",
+   "rated": {},
+   "measures": "c1",
+   "retired": false,
+   "device_type": "power_meter"
+  },
+  {
+   "code": "meter-c2",
+   "name": "2# 电表",
+   "kind": "meter",
+   "model": "DTSU666",
+   "rated": {},
+   "measures": "c2",
+   "retired": false,
+   "device_type": "power_meter"
+  },
+  {
+   "code": "meter-c3",
+   "name": "3# 电表",
+   "kind": "meter",
+   "model": "DTSU666",
+   "rated": {},
+   "measures": "c3",
+   "retired": false,
+   "device_type": "power_meter"
+  },
+  {
+   "code": "ai8-01",
+   "name": "压力采集模块",
+   "kind": "ai_module",
+   "model": "WAVESHARE-AI8CH",
+   "rated": {},
+   "measures": null,
+   "retired": false,
+   "device_type": "ai_module"
+  }
+ ],
+ "points": [
+  "meter-c1:p_total",
+  "meter-c1:pf_total",
+  "meter-c1:energy_imp_kwh",
+  "meter-c2:p_total",
+  "meter-c2:pf_total",
+  "meter-c2:energy_imp_kwh",
+  "meter-c3:p_total",
+  "meter-c3:pf_total",
+  "meter-c3:energy_imp_kwh",
+  "ai8-01:p_tank",
+  "ai8-01:p_outlet"
+ ]
+}
