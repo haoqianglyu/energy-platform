@@ -447,18 +447,26 @@ class ApiLayoutTest(unittest.TestCase):
             "站码不符": json.dumps({"version": 1, "station": f"{mark}-st", "devices": [{"id": f"{mark}-n", "type": "compressor",
                                                                                  "device": "c1"}], "links": []}),
             "不是 JSON": f"{{{mark} 不是 JSON",
+            "读不了": None,   # read_text 抛 OSError（异常原文带文件名和标记）
         }
         for auto in (None, "1"):
             plain = self.layout(auto)
             for name, body in bodies.items():
                 with tempfile.TemporaryDirectory() as d:
                     f = Path(d) / f"{mark}-file.json"
-                    f.write_text(body, encoding="utf-8")
+                    f.write_text(body or "{}", encoding="utf-8")
+                    real_read = Path.read_text
+
+                    def read(path, *a, **k):
+                        if body is None and path == f:
+                            raise OSError(f"[Errno 13] {mark} 读不了: '{path}'")
+                        return real_read(path, *a, **k)
                     env = {k: v for k, v in os.environ.items() if k != "TWIN_AUTO"} | ({"TWIN_AUTO": auto} if auto else {})
                     with mock.patch.dict(os.environ, env, clear=True), \
                             mock.patch.object(self.api, "pool", mock.Mock(connection=lambda: _Conn(self.DEVS, self.PTS))), \
                             mock.patch.object(self.api, "station_simulated", return_value=False), \
-                            mock.patch.object(cfglocal, "twin_file", return_value=f):   # 主机文件的告警按键限频，这里不断言日志
+                            mock.patch.object(cfglocal, "twin_file", return_value=f), \
+                            mock.patch.object(Path, "read_text", read):   # 主机文件的告警按键限频，这里不断言日志
                         lay = self.api._twin_layout(self.ST)
                 self.assertNotIn(mark, json.dumps(lay, ensure_ascii=False), (name, auto))
                 self.assertEqual(lay, plain, (name, auto))
