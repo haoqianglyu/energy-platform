@@ -35,7 +35,7 @@ const ONLY = process.env.ONLY || ''
 const N = concurrency(process.env.MOBILE_CONCURRENCY)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-let failed = 0
+let failed = 0, measured = 0   // measured：量了几个「页 × 视口」（清单里有的页只在自己的视口量）
 const fails = []   // 失败信息，最后按清单顺序再打印一遍（并发时上面的 FAIL 行是按完成顺序出来的）
 const fail = (m) => { failed++; fails.push(m); console.log('FAIL ' + m) }
 
@@ -248,7 +248,11 @@ async function main() {
     const vps = VIEWPORTS.filter((v) => !process.env.VP || v.name === process.env.VP)
     const jobs = [], tags = []   // tags：每一项的「视口 页面名」，按清单顺序（视口 → 页 → 自检），最后排失败汇总用
     // ① 逐页量。每一行输出都带「视口 页面名」，并发时输出顺序和清单不同，但失败信息能对上是哪一页哪个视口
-    for (const vp of vps) for (const pg of pages) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
+    // 清单里写了 viewports 的页只在它自己的视口量（比如 700 宽的大屏手机横屏），其余每个标准视口都量
+    const pairs = [...vps.flatMap((vp) => pages.filter((p) => !p.viewports).map((pg) => [vp, pg])),
+      ...pages.filter((p) => p.viewports).flatMap((pg) => pg.viewports.filter((v) => !process.env.VP || v.name === process.env.VP).map((vp) => [vp, pg]))]
+    measured = pairs.length
+    for (const [vp, pg] of pairs) tags.push({ vp, tag: `${vp.name} ${pg.name}` }), jobs.push(() => inCtx(mobile(vp), 'light', async (page) => {
       const tag = `${vp.name} ${pg.name}`
       await withStorage(page, pg)
       const errors = []
@@ -272,6 +276,10 @@ async function main() {
         if (over && !pg.known) problems.push(`横向溢出 ${describe(w)}`)
         if (!over && pg.known && vp === VIEWPORTS[0]) problems.push(`已经不溢出了，请把清单里的 known 去掉（原因写的是：${pg.known}）`)
         if (pg.strict && vp.width < vp.height) for (const m of await strictCheck(page, pg.strict)) problems.push(m)
+        for (const s of pg.fullWidth || []) {   // 这几块要贴着左边、和视口一样宽（底部面板）
+          const b = await page.locator(s).filter({ visible: true }).first().boundingBox()
+          if (!b || Math.abs(b.x) > 1 || Math.abs(b.width - vp.width) > 1) problems.push(`${s} 应该满宽、贴左边：现在 left ${b ? Math.round(b.x) : '—'}、宽 ${b ? Math.round(b.width) : '—'}（视口 ${vp.width}）`)
+        }
         if (problems.length) { await shot(); for (const m of problems) fail(`${tag}：${m}`) }
         else { if (SHOTS_ALL) await shot(); console.log(`${over ? 'known' : 'ok   '} ${tag}${over ? `（已知未适配：${pg.known}）${describe(w)}` : ''}${pg.empty ? `（只查了空状态：${pg.empty}）` : ''}`) }
       } catch (e) {
@@ -337,7 +345,7 @@ async function main() {
     await browser.close(); await srv.stop()
   }
   if (fails.length) { console.log('\n失败汇总（按清单顺序：视口 → 页 → 自检）：'); for (const m of inListOrder(fails, order)) console.log('FAIL ' + m) }
-  console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页 × ${process.env.VP ? 1 : VIEWPORTS.length} 个视口）`)
+  console.log(failed ? `\n${failed} 项失败（截图在 ${SHOTS}）` : `\n全部通过（${pages.length} 页，共量了 ${measured} 个「页 × 视口」）`)
   console.log(`用时 ${secs()} 秒（并发 ${N}）`)
   process.exit(failed ? 1 : 0)
 }

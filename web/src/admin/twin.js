@@ -19,7 +19,7 @@ const CODE_TITLE = { device_gone: '设备已不在本站', point_gone: '测点�
 // 草稿 / 导入（严格模式）里同一个码是 error：图里引用了别站的设备 / 测点，不能发布——不是「已不在本站、已自动摘掉」
 const ERROR_TITLE = { device_gone: '引用了不在本站的设备', point_gone: '引用了不在本站的测点' }
 /** 手机上弹窗改成从底部升起的面板（界面设计 1.9）；加在 DialogContent 上 */
-export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl max-md:max-h-[90svh] max-md:overflow-y-auto max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100 max-md:data-[state=open]:slide-in-from-bottom max-md:data-[state=closed]:slide-out-to-bottom'
+export const SHEET = 'max-md:inset-x-0 max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-w-none! max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-b-none max-md:rounded-t-2xl max-md:max-h-[90svh] max-md:overflow-y-auto max-md:pb-[max(1.5rem,env(safe-area-inset-bottom))] max-md:data-[state=open]:zoom-in-100 max-md:data-[state=closed]:zoom-out-100 max-md:data-[state=open]:slide-in-from-bottom max-md:data-[state=closed]:slide-out-to-bottom'
 
 /** 问题清单的一条：标题优先用图上的设备「名称 + 位号」，其次问题码的中文叫法；dev = 用来在预览图上定位的设备 id */
 export function issueRow(i, devices = []) {

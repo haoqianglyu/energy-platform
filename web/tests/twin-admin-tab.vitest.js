@@ -127,7 +127,8 @@ describe('手机宽度（< 768）', () => {
     const s = $('twin-status')
     expect(s.querySelector('.grid-cols-3').children).toHaveLength(3)
     expect(s.textContent).toContain('第 7 版'); expect($('twin-draft').textContent).toContain('草稿 3 处改动')
-    expect(s.textContent).toContain('个提醒（草稿）'); expect(s.textContent).toContain('台已上图'); expect(s.textContent).toContain('台未摆放')
+    const cells = [...s.querySelector('.grid-cols-3').children].map((c) => c.textContent.replace(/\s+/g, ''))
+    expect(cells).toEqual(['1个提醒草稿', '5台已上图客户看到的', '0台未摆放客户看到的'])   // 上图台数是客户看到那一版的（Opus 第 2 轮细节 2）
   })
   test('确认 / 发布弹窗在手机上是从底部升起的面板，按钮占满宽度', async () => {
     phone = true; await tab()
@@ -362,5 +363,45 @@ describe('评审第 1 轮补的', () => {
   test('手机效果弹窗注明只看排布，不叠加实时读数', async () => {
     await tab(); await click('twin-phone-preview')
     expect($('twin-phone-dialog').textContent).toContain('只看排布')
+  })
+})
+
+describe('评审第 2 轮补的', () => {
+  test('实时读数 403 停取后，换 project prop（同一实例）会重新去取', async () => {
+    as('viewer'); twinApi(STATUS({ can_edit: false }))
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const w = await tab(); vi.advanceTimersByTime(15000); await settle()
+      expect(api.twinLive).toHaveBeenCalledTimes(1)
+      api.twinLive = vi.fn(async () => ({ devices: {} }))
+      await w.setProps({ project: { ...P9, id: 10, code: 'st-10' } }); await settle()
+      vi.advanceTimersByTime(5000); await settle()
+      expect(api.twinLive).toHaveBeenCalledWith(10)
+    } finally { vi.useRealTimers() }
+  })
+  test('版本翻页：两页之间有重复的（翻页时刚好发了新版）按 id 去重；取失败回退页数并提示，按钮还能再点', async () => {
+    const all = Array.from({ length: 120 }, (_, i) => V(120 - i, { current: i === 0 }))
+    twinApi(STATUS({ published: all[0] }))
+    let fail = true
+    api.twinVersions = vi.fn(async (sid, { page = 1, page_size: n }) => {
+      if (n === 100 && fail) throw new ApiError(500, '服务器出错')
+      const from = page === 2 ? 99 : 0   // 第 2 页从第 100 条开始，和第 1 页最后一条重叠
+      return { items: all.slice(from, from + n), page, page_size: n, total: 120 }
+    })
+    await tab()
+    await click('twin-more')
+    expect(toast.error).toHaveBeenCalled(); expect($('twin-more').textContent).toContain('更早的 115 个版本'); expect($('twin-version-21')).toBeNull()
+    fail = false
+    await click('twin-more'); expect(api.twinVersions).toHaveBeenLastCalledWith(9, { page: 1, page_size: 100 })
+    await click('twin-more'); expect(api.twinVersions).toHaveBeenLastCalledWith(9, { page: 2, page_size: 100 })
+    const ids = [...document.body.querySelectorAll('[data-testid^="twin-version-"]:not([data-testid="twin-version-draft"])')].map((e) => e.dataset.testid)
+    expect(ids).toHaveLength(120); expect(new Set(ids).size).toBe(120)
+  })
+  test('项目详情：没选中的「基本信息」「账号」面板真正隐藏（不留空面板占位）', async () => {
+    await route('/projects/9?tab=twin')
+    // 面板自己写了 grid / flex 的会盖掉 hidden 属性，必须带 data-[state=inactive]:hidden；没写的靠 hidden 属性就够
+    const shaped = [...document.body.querySelectorAll('[role=tabpanel][data-state=inactive]')].filter((p) => /(^| )(grid|flex)( |$)/.test(p.className))
+    expect(shaped.length).toBeGreaterThanOrEqual(2)   // 基本信息（grid）、账号（flex）
+    for (const p of shaped) expect(p.className, p.className).toContain('data-[state=inactive]:hidden')
   })
 })

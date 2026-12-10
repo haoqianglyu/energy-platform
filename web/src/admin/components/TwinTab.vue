@@ -129,9 +129,9 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         </div>
         <div class="grid grid-cols-3 divide-x text-center [&>div]:px-2 [&>div]:py-2.5">
           <div><b class="text-lg" :class="st.issues.error ? 'text-destructive' : st.issues.warn ? 'text-warning-ink' : 'text-success-ink'" data-testid="twin-issue-count">{{ st.issues.error || st.issues.warn }}</b>
-            <div class="text-xs text-muted-foreground">{{ st.issues.error ? '个错误' : '个提醒' }}{{ st.issues.of === 'draft' ? '（草稿）' : '' }}</div></div>
-          <div><b class="text-lg">{{ st.devices.on_map }}</b><div class="text-xs text-muted-foreground">台已上图</div></div>
-          <div><b class="text-lg">{{ st.devices.unplaced }}</b><div class="text-xs text-muted-foreground">台未摆放</div></div>
+            <div class="text-xs text-muted-foreground">{{ st.issues.error ? '个错误' : '个提醒' }}<span class="block text-[11px]">{{ st.issues.of === 'draft' ? '草稿' : '客户看到的' }}</span></div></div>
+          <div><b class="text-lg">{{ st.devices.on_map }}</b><div class="text-xs text-muted-foreground">台已上图<span class="block text-[11px]">客户看到的</span></div></div>
+          <div><b class="text-lg">{{ st.devices.unplaced }}</b><div class="text-xs text-muted-foreground">台未摆放<span class="block text-[11px]">客户看到的</span></div></div>
         </div>
       </section>
       <!-- 状态条 -->
