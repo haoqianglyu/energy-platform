@@ -120,9 +120,10 @@ const air = {
     { id: 'p2', a: ['v1', 'out'], b: ['f1', 'in'], medium: 'air' },
     { id: 'p3', a: ['f1', 'out'], b: ['d1', 'in'] },   // 没写介质：同压缩空气画灰管
     { id: 'p4', a: ['d1', 'out'], b: ['mb', 'in'] },
+    { id: 'p5', a: ['hdr', 'out'], b: ['ws', 'in'], medium: 'water' },   // 普通水：灰管，提示写「水」
   ] },
   view2d: { size: [1400, 600], nodes: { c1: [100, 200], v1: [300, 200], f1: [480, 200], d1: [600, 200], hdr: [780, 200], ws: [940, 200], ch1: [300, 480] },
-    pipes: { p1: [[130, 200], [278, 200]], p2: [[322, 200], [460, 200]], p3: [[500, 200], [565, 200]] }, bars: { mb: [[600, 300], [900, 300]] } },
+    pipes: { p1: [[130, 200], [278, 200]], p2: [[322, 200], [460, 200]], p3: [[500, 200], [565, 200]], p5: [[842, 200], [900, 200]] }, bars: { mb: [[600, 300], [900, 300]] } },
 }
 const liveAir = { devices: {
   c1: { state: 'LOAD', label: '运行加载', delivering: true, running: true, values: [V('p_kw', '功率', 'kW', 30.5)] },
@@ -156,8 +157,10 @@ test('坐标式图能画 compressor / tank / filter / dryer / header / workshop�
   expect(w.emitted('select')).toEqual([['d1']])
   // 冷站类型不受影响：冷机仍是坐标式卡片；压缩空气管道画灰管，空压机加载时有流向动画
   expect(w.find('.tsc-node.tsc-t-chiller .tsc-card').exists()).toBe(true)
-  expect(w.findAll('path.tsc-pipe.tsc-air').length).toBe(3)
-  expect(w.findAll('path.tsc-flow').length).toBe(3)
+  expect(w.findAll('path.tsc-pipe.tsc-air').length).toBe(4)
+  expect(w.findAll('path.tsc-flow').length).toBe(4)
+  // 悬停提示按原始介质：压缩空气 / 没写介质（空）/ 水
+  expect(w.findAll('path.tsc-pipe.tsc-air').map((p) => p.find('title').text())).toEqual(['压缩空气', '压缩空气', '', '水'])
   expect(w.find('marker#tsc-a-air').exists()).toBe(true)
   expect(w.find('line.tsc-bar').classes()).toContain('tsc-air')   // 母管的介质同样归成灰管（没写介质时不再是看不见的 tsc-undefined）
 })
@@ -179,4 +182,25 @@ test.each([['twin-chiller-01', false], ['twin-chiller-01', true], ['twin-auto-ch
   await flushPromises()
   await expect(w.find('svg.tsc').element.outerHTML.replace(/<!--[\s\S]*?-->/g, '').replace(/></g, '>\n<'))
     .toMatchFileSnapshot(`__snapshots__/twin-nodes/${name}${al ? '-alarm' : ''}.html`)
+})
+
+// 点选 / 键盘（Enter、空格）：自动排布图经 TwinNode → TwinProcess2D 向上发出设备 id；坐标式图同样。
+// 用父组件真正收到的 onSelect 断言（test-utils 的 emitted() 会把子组件发出的同名事件也记上，拦不住父组件漏转发）
+const keys = async (n) => { await n.trigger('keydown', { key: 'Enter' }); await n.trigger('keydown', { key: ' ' }); await n.trigger('keydown', { key: 'a' }) }
+test.each(['h', 'v'])('自动排布图（orient=%s）：点空压机、对储气罐按 Enter / 空格都发出 select，别的键不发', async (o) => {
+  const got = []
+  w = mount(TwinProcess2D, { props: { layout: all, live: liveAll, orient: o, onSelect: (id) => got.push(id) } })
+  await flushPromises()
+  await w.find('.tw-node.tw-t-compressor').trigger('click')
+  expect(got).toEqual(['c1'])
+  await keys(w.find('.tw-node.tw-t-tank'))
+  expect(got).toEqual(['c1', 'v1', 'v1'])
+})
+
+test('坐标式图（经 TwinProcess2D 转给 TwinSchematic2D，看板就是这条路）：对空压站图元按 Enter / 空格发出 select，别的键不发', async () => {
+  const got = []
+  w = mount(TwinProcess2D, { props: { layout: air, live: liveAir, onSelect: (id) => got.push(id) } })
+  await flushPromises()
+  await keys(w.find('.tw2d .tw-node.tw-t-tank'))
+  expect(got).toEqual(['v1', 'v1'])
 })

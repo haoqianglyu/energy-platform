@@ -18,7 +18,7 @@ const D = computed(() => props.live?.devices || {})
 const byId = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d])))
 const LOOP_OF = { chw_s: 'chw', chw_r: 'chw', cw_s: 'cw', cw_r: 'cw' }
 const EQUIP = new Set(['chiller', 'pump', 'tower'])
-const MED = { chw_s: '冷冻水供水', chw_r: '冷冻水回水', cw_s: '冷却水供水', cw_r: '冷却水回水', air: '压缩空气' }
+const MED = { chw_s: '冷冻水供水', chw_r: '冷冻水回水', cw_s: '冷却水供水', cw_r: '冷却水回水', air: '压缩空气', water: '水' }   // 悬停提示按原始介质查（颜色按归一后的 m）
 const airFlows = computed(() => linkFlows(props.layout, props.live))
 const stl = (l) => (l === '实测' && simStation.value ? '模拟' : l)
 const pipes = computed(() => (props.layout.topology?.pipes || []).map((p) => {
@@ -28,7 +28,7 @@ const pipes = computed(() => (props.layout.topology?.pipes || []).map((p) => {
   const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))
   const m = LOOP_OF[p.medium] ? p.medium : 'air'   // 压缩空气、普通水、没写介质：灰管
   const on = m === 'air' ? !p.bypass && !!airFlows.value.get(`${p.a[0]}>${p.b[0]}`) : !!loop?.flow && !p.bypass && ends.every((d) => D.value[d.id]?.running)
-  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m, on, bypass: p.bypass, note: p.note, over: crossesBar(pts) }
+  return { id: p.id, d: 'M' + pts.map((q) => q.join(',')).join(' L'), m, med: p.medium, on, bypass: p.bypass, note: p.note, over: crossesBar(pts) }
 }).filter(Boolean))
 // 管线中段穿过母管（不是接在母管上）→ 画在母管之上并带底色描边，读作「从母管前面跨过」，不会误读成接入
 function crossesBar(pts) {
@@ -165,7 +165,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       <!-- 管道：先画一圈底色（交叉处像「从后面过」），再画介质色；运行中叠流向动画 -->
       <g v-for="p in pipesUnder" :key="p.id">
         <path class="tsc-under" :d="p.d" />
-        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on, 'tsc-bp': p.bypass }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.m] }}{{ p.note ? '：' + p.note : '' }}</title></path>
+        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on, 'tsc-bp': p.bypass }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.med] }}{{ p.note ? '：' + p.note : '' }}</title></path>
         <path v-if="p.on" class="tsc-flow" :d="p.d" />
       </g>
       <g v-for="b in bars" :key="b.id" class="tsc-node" :class="{ 'tsc-sel': selected === b.id }" role="button" tabindex="0" :aria-label="b.text" @click="sel(b.id)" @keydown="key($event, b.id)">
@@ -175,7 +175,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </g>
       <g v-for="p in pipesOver" :key="p.id">
         <path class="tsc-under tsc-under-x" :d="p.d" />
-        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.m] }}{{ p.note ? '：' + p.note : '' }}</title></path>
+        <path class="tsc-pipe" :class="[`tsc-${p.m}`, { 'tsc-off': !p.on }]" :d="p.d" :marker-end="`url(#tsc-a-${p.m})`"><title>{{ MED[p.med] }}{{ p.note ? '：' + p.note : '' }}</title></path>
         <path v-if="p.on" class="tsc-flow" :d="p.d" />
       </g>
       <text v-for="t in V.notes || []" :key="t.text" class="tsc-note" :x="t.at[0]" :y="t.at[1]" :text-anchor="t.anchor || 'start'">{{ t.text }}</text>
