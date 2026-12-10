@@ -453,7 +453,7 @@ describe('模拟数据（src/api/mock.js）', () => {
     expect(_mockTestDb.licenses.length).toBe(n); expect(s.stage).toBe('lead')
   })
   test('审核通过：开关开 = 跟进、不建许可（日期可不带）；关 = 不带日期 400', () => {
-    const body = { customer_name: 'zz-p108 客户', address: '江苏省无锡市新吴区长江路 9 号', project_name: 'zz-p108 站', station_type: 'air_compressor', agent_id: 2 }
+    const body = { customer_name: 'zz-p108 客户', address: '江苏省无锡市新吴区长江路 9 号', project_name: 'zz-p108 站', station_type: 'air_compressor', agent_id: 2, city_code: '320200' }
     const id1 = mockAdmin('POST', '/admin/applications', body, plat()).json.id
     expect(mockAdmin('POST', `/admin/applications/${id1}/approve`, { comment: null }, plat({ project_stage_flow: false })).status).toBe(400)
     const r = mockAdmin('POST', `/admin/applications/${id1}/approve`, { comment: null }, plat({ project_stage_flow: true }))
