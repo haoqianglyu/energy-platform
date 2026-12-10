@@ -108,12 +108,41 @@ class PollMergeTest(unittest.TestCase):
         self.assertIn("单位", got[13][1])
         self.assertTrue(got[13][0])
         self.assertIn("倍率不能是 0", got[15][1])
+        self.assertFalse(got[15][0], "倍率 0 发布校验和网关都不拦，必须挡在点表外")
         self.assertIn("range", got[16][1])
         self.assertFalse(got[17][0])
         # 第 14 行和第 7 行同一个 u：第 7 行没放进点表，所以第 14 行不算重复
         self.assertEqual(got[14], (True, ""))
         self.assertTrue(r["errors"], "发布校验应把字典问题也列出来")
         self.assertEqual(r["stats"]["rows"], len(rows))
+
+    def test_dedup_after_overlap(self):
+        """被重叠排除的行不占测点键：后面地址没问题的同键行照常放进点表（「不导入」不会误丢好行）。同一起始地址时文件里先出现的留下。"""
+        r = pollplan.plan([pt(0, "p_total", "float32", row=1), pt(1, "i", row=2), pt(5, "i", row=3)])
+        self.assertEqual([x["included"] for x in r["rows"]], [True, False, True])
+        self.assertIn("重叠", r["rows"][1]["errors"][0])
+        self.assertEqual(r["rows"][2]["errors"], [])
+        r = pollplan.plan([pt(0, "p_total", "float32", row=1), pt(0, "u", row=2)])
+        self.assertEqual([x["included"] for x in r["rows"]], [True, False])
+        self.assertIn("和第 1 行重叠", r["rows"][1]["errors"][0])
+
+    def test_key_format_is_row_problem(self):
+        r = pollplan.plan([pt(0, "温度", row=7), pt(1, "u", row=8)])
+        self.assertFalse(r["rows"][0]["included"])
+        self.assertIn("只能用字母", r["rows"][0]["errors"][0])
+        self.assertEqual(r["gateway_errors"], [])
+
+    def test_limits_match_cfgcheck(self):
+        """上限字面量和网关白名单 cfgcheck 一致（cfgcheck 里是闭包，取不出数值，用边界值核对）。"""
+        from newco import cfgcheck
+        T, P, PL = cfgcheck.TEMPLATE, cfgcheck.POINT, cfgcheck.POLL
+        self.assertTrue(T["polls"]([{}] * pollplan.MAX_POLLS) and not T["polls"]([{}] * (pollplan.MAX_POLLS + 1)))
+        self.assertTrue(T["points"]([{}] * pollplan.MAX_POINTS) and not T["points"]([{}] * (pollplan.MAX_POINTS + 1)))
+        self.assertTrue(PL["interval_s"](pollplan.MIN_INTERVAL_S) and not PL["interval_s"](pollplan.MIN_INTERVAL_S * 0.9))
+        self.assertTrue(P["scale"](pollplan.MAX_SCALE) and not P["scale"](pollplan.MAX_SCALE * 1.1))
+        self.assertTrue(PL["count"](pollplan.MAX_REGS) and not PL["count"](pollplan.MAX_REGS + 1))
+        for k in ("u", "a.b-c_1", "x" * 64, "x" * 65, "温度", "a b", "", "a/b"):
+            self.assertEqual(bool(pollplan.KEY_RE.fullmatch(k)), bool(P["key"](k)), k)
 
     def test_duplicate_key(self):
         r = pollplan.plan([pt(0, "u", row=3), pt(5, "u", row=4)])

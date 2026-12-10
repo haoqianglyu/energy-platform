@@ -274,3 +274,72 @@ test('轮询块：没填读周期显示「按网关周期（缺省 1 秒）」�
   expect([...document.querySelectorAll('[data-testid=upload-polls] span')].map((e) => e.textContent)).toEqual(['FC03 0x0000 × 1，按网关周期（缺省 1 秒）', 'FC03 0x0005 × 1，60 秒'])
   expect($('[data-testid=upload-polls-note]').textContent).toContain('地址有空隙的分开读')
 })
+
+// ---------- 评审第 1 轮：改一行以原始格子为底 ----------
+test('reparse 不改任何项：原来的问题都还在（解析失败的读周期 / 量程 / 累计量不会变成「没填」）', () => {
+  const t = tableToPoints([['地址', '平台测点键', '数据类型', '单位', '读周期', '量程下限', '量程上限', '是否累计量'], ['0x10', 'u', 'uint16', 'V', '0.01', '0', '', 'x']])
+  const before = t.rows[0].problems
+  expect(before).toHaveLength(3)
+  expect(reparse(t.rows[0], {}).problems).toEqual(before)
+})
+
+test('reparse 只改一项：其余原值（读周期、量程、累计量、倍率、名称说明）都保留', () => {
+  const t = tableToPoints([['地址', '名称', '平台测点键', '数据类型', '单位', '倍率', '读周期', '量程下限', '量程上限', '是否累计量', '说明'],
+    ['abc', '电能', 'energy_imp_kwh', 'float32', 'kWh', '0.1', '60', '0', '9999', '是', '按手册']])
+  const n = reparse(t.rows[0], { addr: '0x10' })
+  expect(n).toMatchObject({ addr: 16, scale: 0.1, interval_s: 60, range: [0, 9999], counter: true, note: '电能；按手册', name: '电能', problems: [] })
+  expect(reparse(n, { key: 'u' })).toMatchObject({ addr: 16, interval_s: 60, counter: true })   // 改过一次的行再改，前一次的修改也留着
+})
+
+test('JSON 行上传会丢掉的字段（convert 等）：不管改不改别的项，「暂不支持」照旧带上', () => {
+  const j = jsonToPoints(JSON.stringify({ polls: [{ fc: 4, start: 0, count: 2, interval_s: 5 }], points: [{ key: 'p_tank', addr: 0, type: 'uint16', unit: 'MPa', convert: { kind: 'ma_linear' } }] }))
+  expect(reparse(j.rows[0], {}).problems[0]).toContain('convert')
+  const n = reparse(j.rows[0], { addr: '0x01' })
+  expect(n.problems[0]).toContain('convert')
+  expect(n).toMatchObject({ fc: 4, interval_s: 5, addr: 1 })
+  expect(planBody({ meta: {}, rows: [n] }).points[0]).not.toHaveProperty('_extra')
+  expect(planBody({ meta: {}, rows: [n] }).points[0]).not.toHaveProperty('_cells')
+})
+
+test('界面：带 convert 的 JSON 行点「改这一行」什么都不改直接重新检查，仍然挡保存', async () => {
+  await openUpload()
+  await pickFile('c.json', JSON.stringify({ points: [{ key: 'p_tank', addr: 0, type: 'uint16', unit: 'MPa', convert: { kind: 'ma_linear' } }, { key: 'u', addr: 1, type: 'uint16', unit: 'V' }] }))
+  expect($('[data-testid=upload-row-1]').dataset.bad).toBe('blocked')
+  await click('[data-testid=upload-edit-1]'); await click('[data-testid=ed-apply]')
+  expect($('[data-testid=upload-row-1]').dataset.bad).toBe('blocked')
+  expect($('[data-testid=upload-row-1]').textContent).toContain('convert')
+  expect(saveBtn().disabled).toBe(true)
+})
+
+test('界面：只改测点键，读周期 / 量程 / 累计量照原文发给后端', async () => {
+  await openUpload()
+  await pickFile('k.csv', '地址,平台测点键,数据类型,单位,读周期,量程下限,量程上限,是否累计量\n0x10,uu,uint16,kWh,60,0,9999,是\n')
+  await click('[data-testid=upload-edit-2]'); await setVal('[data-testid=ed-key]', 'energy_imp_kwh'); await click('[data-testid=ed-apply]')
+  expect(api.profilePlan.mock.calls.at(-1)[0].points[0]).toMatchObject({ key: 'energy_imp_kwh', addr: 16, interval_s: 60, range: [0, 9999], counter: true })
+})
+
+test('不导入不误丢好行：被重叠排除的行不占测点键，后面同键、地址没问题的行留下', async () => {
+  await openUpload()
+  await pickFile('d.csv', '地址,名称,平台测点键,数据类型,单位\n0,功率,p_total,float32,kW\n1,电流 A,i,uint16,A\n5,电流 B,i,uint16,A\n')
+  expect($('[data-testid=upload-row-3]').dataset.bad).toBe('blocked')
+  expect($('[data-testid=upload-row-4]').dataset.bad).toBeUndefined()
+  await click('[data-testid=upload-drop]')
+  expect([...document.querySelectorAll('[data-testid^=dropped-]')].map((e) => e.textContent.trim())).toEqual(['第 3 行 电流 A'])
+  await click('[data-testid=draft-save]')
+  expect(api.createProfile.mock.calls[0][1].content.points.map((p) => [p.key, p.addr])).toEqual([['p_total', 0], ['i', 5]])
+})
+
+test('mock 和后端一致：倍率 0 / 超 ±1e9、读周期 < 0.1、键名格式不对的行不放进点表', () => {
+  const r = mockPlan({ points: [{ addr: 0, key: 'u', type: 'uint16', unit: 'V', scale: 0 }, { addr: 1, key: 'i', type: 'uint16', unit: 'A', scale: 2e9 },
+    { addr: 2, key: 'freq', type: 'uint16', unit: 'Hz', interval_s: 0.05 }, { addr: 3, key: '温度', type: 'uint16', unit: '' }, { addr: 4, key: 'u_ab', type: 'uint16', unit: 'V' }] })
+  expect(r.rows.map((x) => x.included)).toEqual([false, false, false, false, true])
+})
+
+test('JSON 的 alarms / params：预览说明发布时再校验；告警引用的测点不在点表里先提示', async () => {
+  await openUpload()
+  await pickFile('a.json', JSON.stringify({ params: { x: 1 }, alarms: [{ code: 'u_hi', key: 'u', op: '>', threshold: 1 }, { code: 'gone', key: 'i_a', op: '>', threshold: 1 }],
+    points: [{ key: 'u', addr: 0, type: 'uint16', unit: 'V' }] }))
+  expect($('[data-testid=upload-extra-note]').textContent).toContain('params / alarms')
+  expect($('[data-testid=upload-alarm-miss]').textContent).toContain('告警 gone 引用的测点 i_a 不在点表里')
+  expect(saveBtn().disabled).toBe(false)
+})

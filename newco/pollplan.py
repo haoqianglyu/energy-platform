@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+import re
+
 from . import cfgcheck, registry
 from .pointmap import BYTE_ORDERS, REG_COUNT
 
@@ -18,7 +20,8 @@ FCS = (3, 4)            # 测点类型都是寄存器：保持寄存器 03、输
 MAX_ADDR = 0xFFFF
 MIN_INTERVAL_S = 0.1    # 同网关结构白名单 cfgcheck.POLL["interval_s"]
 MAX_SCALE = 1e9         # 同 cfgcheck.POINT["scale"]
-MAX_POLLS, MAX_POINTS = 64, 512   # 同 cfgcheck.TEMPLATE：一份点表最多 64 个轮询块、512 个测点
+MAX_POLLS, MAX_POINTS = 64, 512   # 同 cfgcheck.TEMPLATE：一份点表最多 64 个轮询块、512 个测点（tests/test_pollplan.py 核对两边一致）
+KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")   # 同 cfgcheck.POINT["key"]：网关只收这种键名
 
 
 def _row_no(p: dict, i: int) -> int:
@@ -60,13 +63,18 @@ def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
     elif n is not None and a + n - 1 > MAX_ADDR:
         errs.append(f"地址 0x{a:04X} 起 {n} 个寄存器超出 0xFFFF")
         ok = False
-    if p.get("scale") == 0:
+    if p.get("scale") == 0:   # 发布校验和网关白名单都不拦 0，这里不挡就会一路发布、永远上报 0
         errs.append("倍率不能是 0")
+        ok = False
     elif p.get("scale") is not None and abs(p["scale"]) > MAX_SCALE:
         errs.append("倍率超出 ±1e9")
         ok = False
     if p.get("interval_s") is not None and p["interval_s"] < MIN_INTERVAL_S:
         errs.append(f"读周期不能小于 {MIN_INTERVAL_S} 秒")
+        ok = False
+    key = p.get("key") or ""
+    if key and not KEY_RE.fullmatch(key):
+        errs.append(f"测点键 {key!r} 只能用字母、数字、下划线、点、横线（网关只收这种键名）")
         ok = False
     errs += registry.point_issues({"key": p.get("key") or "", "unit": p.get("unit") or "", "range": p.get("range")})
     return errs, ok, fc, typ
@@ -113,29 +121,33 @@ def plan(rows: list[dict], byte_order: str | None = None, manual: str | None = N
     """rows：测点行（key、addr、fc、type、unit、scale、interval_s、range、counter、note、row）。返回
     {rows: [{row, included, errors}], polls, content, errors, stats}。"""
     out_rows, keep, fcs, ivs = [], [], [], []
-    seen: dict[str, int] = {}
-    spans: list[tuple[int, int, int, int]] = []        # (起, 止, 行在 out_rows 的下标, 行号)
+    spans: list[tuple[int, int, int, int]] = []        # (起, 文件里的顺序, 止, 行在 out_rows 的下标)
     for i, p in enumerate(rows):
         errs, ok, fc, typ = _check_row(p)
         no = _row_no(p, i)
-        key = p.get("key") or ""
-        if key and key in seen:
-            errs.append(f"测点 {key} 和第 {seen[key]} 行重复")
-            ok = False
-        elif key and ok:   # 没放进点表的行不占测点键
-            seen[key] = no
         out_rows.append({"row": no, "included": ok, "errors": errs, "_p": p, "_fc": fc, "_typ": typ})
         if ok:
-            spans.append((p["addr"], p["addr"] + REG_COUNT[typ], len(out_rows) - 1, no))
-    # 地址重叠（不分功能码，见模块说明）：按起始地址扫一遍，和前面已收下的、结束最晚的那行比
+            spans.append((p["addr"], i, p["addr"] + REG_COUNT[typ], i))
+    # 地址重叠（不分功能码，见模块说明）：按起始地址扫一遍，和前面已收下的、结束最晚的那行比；同一起始地址时文件里先出现的留下
     spans.sort()
     end, owner = -1, None
-    for a, b, idx, no in spans:
+    for a, _, b, idx in spans:
         if a < end:
             out_rows[idx]["errors"].append(f"地址 0x{a:04X} 和第 {owner} 行重叠（网关按地址归块，不区分功能码）")
             out_rows[idx]["included"] = False
             continue
-        end, owner = b, no
+        end, owner = b, out_rows[idx]["row"]
+    # 测点键重复：在重叠之后、按文件顺序查；没放进点表的行不占测点键（「不导入」不会把后面同键的好行一起丢）
+    seen: dict[str, int] = {}
+    for r in out_rows:
+        key = r["_p"].get("key") or ""
+        if not (r["included"] and key):
+            continue
+        if key in seen:
+            r["errors"].append(f"测点 {key} 和第 {seen[key]} 行重复")
+            r["included"] = False
+        else:
+            seen[key] = r["row"]
     for r in out_rows:
         p = r.pop("_p")
         fc, typ = r.pop("_fc"), r.pop("_typ")

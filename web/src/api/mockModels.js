@@ -121,7 +121,7 @@ export function validate(c) {
   return [...new Set(out)]
 }
 
-// 点表上传预演（后端 newco/pollplan.py 的简化版）：逐行查功能码 / 地址 / 类型 / 字典 / 重复 / 重叠，按 (功能码, 读周期) 把首尾相接的地址合成块，每块 ≤ 125
+// 点表上传预演（后端 newco/pollplan.py 的简化版）：逐行查功能码 / 地址 / 类型 / 倍率 / 读周期 / 键名格式 / 字典 / 重叠 / 重复，按 (功能码, 读周期) 把首尾相接的地址合成块，每块 ≤ 125
 const REG = { float32: 2, uint16: 1, int16: 1 }
 export function mockPlan({ points, byte_order, manual }) {
   const rows = [], keep = [], seen = new Map()
@@ -132,17 +132,24 @@ export function mockPlan({ points, byte_order, manual }) {
     if (!n) { errors.push(`数据类型 '${x.type}' 暂不支持（现在只支持 float32 / uint16 / int16）`); ok = false }
     if (!Number.isInteger(x.addr) || x.addr < 0 || x.addr > 0xFFFF) { errors.push('地址缺失或不在 0–65535（0x0000–0xFFFF）范围内'); ok = false }
     else if (n && x.addr + n - 1 > 0xFFFF) { errors.push(`地址 ${hex(x.addr)} 起 ${n} 个寄存器超出 0xFFFF`); ok = false }
-    if (x.scale === 0) errors.push('倍率不能是 0')
+    if (x.scale === 0) { errors.push('倍率不能是 0'); ok = false }
+    else if (x.scale != null && Math.abs(x.scale) > 1e9) { errors.push('倍率超出 ±1e9'); ok = false }
+    if (x.interval_s != null && x.interval_s < 0.1) { errors.push('读周期不能小于 0.1 秒'); ok = false }
+    if (x.key && !/^[A-Za-z0-9_.-]{1,64}$/.test(x.key)) { errors.push(`测点键 '${x.key}' 只能用字母、数字、下划线、点、横线（网关只收这种键名）`); ok = false }
     if (!KEYS[x.key]) errors.push(`测点 '${x.key}' 不在标准 key 字典（device_types.KEYS）里`)
     else if ((x.unit || '') !== KEYS[x.key][0]) errors.push(`测点 ${x.key} 的单位 '${x.unit || ''}' 与字典不一致（应为 '${KEYS[x.key][0]}'）`)
     if (x.range && !(x.range[0] < x.range[1])) errors.push(`测点 ${x.key} 的 range 必须是 [下限, 上限] 且下限 < 上限`)
-    if (x.key && seen.has(x.key)) { errors.push(`测点 ${x.key} 和第 ${seen.get(x.key)} 行重复`); ok = false } else if (x.key && ok) seen.set(x.key, no)
     rows.push({ row: no, included: ok, errors, x, fc, n })
   })
   let end = -1, owner = null
   for (const r of rows.filter((y) => y.included).sort((a, b) => a.x.addr - b.x.addr)) {
     if (r.x.addr < end) { r.errors.push(`地址 ${hex(r.x.addr)} 和第 ${owner.row} 行重叠（网关按地址归块，不区分功能码）`); r.included = false; continue }
     end = r.x.addr + r.n; owner = r
+  }
+  // 测点键重复在重叠之后按文件顺序查，没放进点表的行不占键（同后端）
+  for (const r of rows) {
+    if (!r.included || !r.x.key) continue
+    if (seen.has(r.x.key)) { r.errors.push(`测点 ${r.x.key} 和第 ${seen.get(r.x.key)} 行重复`); r.included = false } else seen.set(r.x.key, r.row)
   }
   const groups = new Map()
   for (const r of rows.filter((y) => y.included)) {

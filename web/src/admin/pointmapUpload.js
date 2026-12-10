@@ -83,8 +83,11 @@ export function toRow(get, line) {
   const note = [txt(get('name')), txt(get('desc'))].filter(Boolean).join('；')
   if (note) r.note = note.slice(0, 300)
   if (txt(get('name'))) r.name = txt(get('name')).slice(0, 60)   // 只在前端用（列出丢弃了哪些行），不发给后端
+  // 原始格子留在行上（只在前端用）：预览里改一行时以它为底，只盖用户改过的项，解析失败被丢掉的字段不会变成「没填」
+  r._cells = Object.fromEntries(CELLS.map((f) => [f, get(f)]))
   return { row: r, problems }
 }
+const CELLS = ['fc', 'addr', 'key', 'unit', 'scale', 'type', 'interval_s', 'lo', 'hi', 'counter', 'name', 'desc']
 
 /**
  * 二维表（Excel 第一个工作表 / CSV）→ { meta: {byte_order, manual}, rows: [{row, problems, ...}], fileProblems: [] }。
@@ -139,16 +142,17 @@ export function jsonToPoints(text) {
   if (doc.manual) meta.manual = String(doc.manual)
   const extra = Object.fromEntries(Object.entries(doc).filter(([k]) => !['points', 'polls', 'byte_order', 'manual'].includes(k)))
   const rows = doc.points.map((p, i) => {
-    if (!p || typeof p !== 'object') return { row: i + 1, key: '', unit: '', type: '', addr: null, fc: null, counter: false, problems: ['不是对象'] }
+    if (!p || typeof p !== 'object') return { row: i + 1, key: '', unit: '', type: '', addr: null, fc: null, counter: false, problems: ['不是对象'], _cells: {}, _extra: ['不是对象'] }
     const a = typeof p.addr === 'number' ? p.addr : parseAddr(p.addr)
     const pl = polls.find((x) => Number.isInteger(a) && x && a >= x.start && a < x.start + x.count)
     const get = (f) => ({ fc: p.fc ?? pl?.fc, addr: p.addr, key: p.key, unit: p.unit, scale: p.scale, type: p.type ?? 'float32',
       interval_s: p.interval_s ?? pl?.interval_s, lo: p.range?.[0], hi: p.range?.[1],
       counter: p.counter === true ? '是' : '', name: '', desc: p.note })[f]
     const { row, problems } = toRow(get, i + 1)
-    for (const [k, what] of [['convert', 'convert（mA 换算）'], ['expected_interval_s', 'expected_interval_s（超时判定周期）'], ['field', 'field（推送型字段名）']])
-      if (p[k] != null) problems.push(`带 ${what} 的测点上传暂不支持（会丢掉），请用「从空白开始」粘贴 JSON`)
-    return { ...row, problems }
+    // 文件里带了、上传会丢掉的字段：预览里改不到，改别的项重新检查时也照旧带上（_extra）
+    const _extra = [['convert', 'convert（mA 换算）'], ['expected_interval_s', 'expected_interval_s（超时判定周期）'], ['field', 'field（推送型字段名）']]
+      .filter(([k]) => p[k] != null).map(([, what]) => `带 ${what} 的测点上传暂不支持（会丢掉），请用「从空白开始」粘贴 JSON`)
+    return { ...row, problems: [...problems, ..._extra], _extra }
   })
   const fileProblems = rows.length ? [] : ['points 是空的']
   if (rows.length > MAX_ROWS) fileProblems.push(`测点超过 ${MAX_ROWS} 行，请拆成几份`)
@@ -171,19 +175,20 @@ export async function readPointFile(f) {
   return { meta: {}, rows: [], fileProblems: ['只支持 .xlsx、.csv、.json 文件'] }
 }
 
-/** 预览里改一行：在已解析的行上盖改过的格子（字符串，同文件里的写法），重新解析出新行和问题 */
+/** 预览里改一行：以这一行在文件里的原始格子为底，只盖用户改过的项（字符串，同文件里的写法），重新解析出新行和问题。
+ *  没改的项按原文重新解析，原来的问题照旧在；JSON 行上传会丢掉的字段（convert 等）的问题也照旧带上 */
 export function reparse(r, edits) {
-  const base = { fc: r.fc, addr: r.addr, key: r.key, unit: r.unit, scale: r.scale, type: r.type, interval_s: r.interval_s,
-    lo: r.range?.[0], hi: r.range?.[1], counter: r.counter ? '是' : '', name: r.note, desc: '' }
+  const base = r._cells || {}
   const { row, problems } = toRow((f) => (f in edits ? edits[f] : base[f]), r.row)
-  return { ...row, problems }
+  const _extra = r._extra || []
+  return { ...row, problems: [...problems, ..._extra], ...(_extra.length ? { _extra } : {}) }
 }
 
 /** 发给后端的测点行（去掉本地问题字段） */
 export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
   ...(parsed.meta.manual ? { manual: parsed.meta.manual.slice(0, 500) } : {}),
-  points: parsed.rows.map(({ problems, name, ...r }) => r),
+  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => r),   // 这几个只在前端用
 })
 
 export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')

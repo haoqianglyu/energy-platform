@@ -13,7 +13,7 @@ import { readPointFile, planBody, reparse, hex4, TEMPLATE_URL } from '../pointma
 const content = defineModel('content', { default: null })
 const loaded = defineModel('loaded', { type: Boolean, default: false })   // 已经选了文件（父组件切走 / 关窗前要确认）
 const input = ref(null), file = ref(null), parsed = ref(null), plan = ref(null), busy = ref(''), err = ref(''), onlyBad = ref(false)
-const ed = reactive({ row: null, f: {} })
+const ed = reactive({ row: null, f: {}, init: {} })
 const tplHref = `${import.meta.env.BASE_URL}${TEMPLATE_URL}`
 const isJson = computed(() => /\.json$/i.test(file.value?.name || ''))
 const lineName = (n) => (isJson.value ? `第 ${n} 个测点` : `第 ${n} 行`)
@@ -44,6 +44,14 @@ const shown = computed(() => (onlyBad.value ? bad.value : rows.value))
 watch([plan, parsed], () => {
   content.value = plan.value && !blocked.value.length && !parsed.value.fileProblems.length && !plan.value.gateway_errors?.length ? { ...(parsed.value.extra || {}), ...plan.value.content } : null
 })
+// JSON 文件里的 alarms / params 原样带上，不参与预演；只在这里先查一条最常见的：告警引用的测点不在点表里（发布校验会拦）
+const extraKeys = computed(() => Object.keys(parsed.value?.extra || {}))
+const alarmMiss = computed(() => {
+  const al = parsed.value?.extra?.alarms
+  if (!Array.isArray(al) || !plan.value) return []
+  const ks = new Set(plan.value.content.points.map((p) => p.key))
+  return al.filter((a) => !ks.has(a?.key)).map((a) => `告警 ${a?.code || '（没写 code）'} 引用的测点 ${a?.key ?? '（空）'} 不在点表里`)
+})
 const pollText = (p) => `FC${String(p.fc).padStart(2, '0')} ${hex4(p.start)} × ${p.count}，${p.interval_s ? `${p.interval_s} 秒` : '按网关周期（缺省 1 秒）'}`
 // 显式丢弃没放进点表的行（产品决策 2026-12-10）：用户点了才丢，并列出丢了哪些；没点就照旧挡保存。重新选文件时清空
 const dropped = ref([])
@@ -56,10 +64,18 @@ async function dropBlocked() {
 }
 const scaleText = (s) => (s != null && s !== 1 ? `× ${s}` : '')
 
-function edit(r) { ed.row = r.row; ed.f = { fc: r.fc == null ? '' : String(r.fc).padStart(2, '0'), addr: Number.isInteger(r.addr) ? hex4(r.addr) : '', key: r.key, unit: r.unit, type: r.type, scale: r.scale == null ? '' : String(r.scale) } }
+// 编辑框的初值：功能码、类型用解析后的写法（下拉要认得），其余用文件里的原文（看不懂的地址也照原样给用户改）
+const cellText = (v) => (v == null ? '' : String(v).trim())
+function edit(r) {
+  const c = r._cells || {}
+  ed.row = r.row
+  ed.f = { fc: r.fc == null ? (cellText(c.fc) || '') : String(r.fc).padStart(2, '0'), addr: cellText(c.addr), key: cellText(c.key), unit: cellText(c.unit), type: r.type, scale: cellText(c.scale) }
+  ed.init = { ...ed.f }
+}
 async function apply() {
   const i = parsed.value.rows.findIndex((x) => x.row === ed.row)
-  parsed.value.rows[i] = reparse(parsed.value.rows[i], ed.f)
+  const changed = Object.fromEntries(Object.entries(ed.f).filter(([k, v]) => v !== ed.init[k]))   // 只盖改过的项
+  parsed.value.rows[i] = reparse(parsed.value.rows[i], changed)
   ed.row = null
   await runPlan()
 }
@@ -93,6 +109,8 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
       <Button v-if="blocked.length" type="button" variant="outline" class="h-10 w-fit" :disabled="!!busy" data-testid="upload-drop" @click="dropBlocked">不导入这 {{ blocked.length }} 行（暂不支持 / 有错的）</Button>
       <div v-if="dropped.length" class="rounded-md bg-muted px-3 py-2 text-xs" data-testid="upload-dropped"><p class="font-medium">已不导入 {{ dropped.length }} 行（没存进草稿）：</p>
         <ul class="mt-1 flex flex-col gap-0.5"><li v-for="x in dropped" :key="x.row" :data-testid="`dropped-${x.row}`">{{ lineName(x.row) }} {{ x.label }}</li></ul></div>
+      <div v-if="extraKeys.length" class="text-xs text-muted-foreground" data-testid="upload-extra-note">文件里的 {{ extraKeys.join(' / ') }} 原样带上，不参与这里的检查，告警 / 参数发布时再校验。
+        <ul v-if="alarmMiss.length" class="mt-1 text-[var(--ui-warning)]" data-testid="upload-alarm-miss"><li v-for="m in alarmMiss" :key="m">发布前要改：{{ m }}</li></ul></div>
       <dl class="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
         <dt class="text-muted-foreground">字节序</dt><dd class="font-mono">{{ plan.content.byte_order || '没填（按 ABCD）' }}</dd>
         <template v-if="plan.content.manual"><dt class="text-muted-foreground">手册出处</dt><dd class="break-words">{{ plan.content.manual }}</dd></template>
