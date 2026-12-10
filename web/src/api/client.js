@@ -46,7 +46,7 @@ async function request(path, init = {}) {
       const code = (typeof j?.detail === 'object' ? j.detail.code : null) || (typeof j?.code === 'string' ? j.code : null)
       const msg = code === 'license_suspended' ? SUSPENDED_TEXT : code === NOT_ENABLED ? (typeof j?.detail === 'string' && j.detail) || '该项目未开通这个模块' : `HTTP ${res.status}`
       if (code === NOT_ENABLED) notifyNotEnabled()
-      throw Object.assign(new Error(msg), { status: res.status, code })
+      throw Object.assign(new Error(msg), { status: res.status, code, detail: typeof j?.detail === 'string' ? j.detail : null })   // detail：后端给人看的原话（字符串时）
     }
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')
     return await res.json()

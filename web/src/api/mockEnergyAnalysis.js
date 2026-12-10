@@ -19,7 +19,7 @@ const METERS = [
 ].map(([code, dev, label, category, subitem, area, kw, coverage, estimated]) => ({ code, dev, label, category, subitem, area, kw, coverage, estimated }))
 const NO_POINT = { code: 'meter-np', dev: null, label: '办公电表（未配测点）', category: 'office', subitem: null, area: 11, kw: 0, coverage: 0, estimated: false }
 
-const notFound = () => Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found' })
+const notFound = (detail = '用能分析未开启') => Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail })
 function env() {
   try { return { on: localStorage.getItem('newco.mockEnergy') === '1', kase: localStorage.getItem('newco.mock.energyCase') || '' } } catch { return { on: false, kase: '' } }
 }
@@ -92,7 +92,7 @@ export function mockEnergyBreakdown(q = {}, opt = env()) {
     const denom = Math.max(s.total.kwh, fig(w.subs, hours).kwh)
     for (const [a, ms] of Object.entries(group(w.subs, (m) => m.area ?? 'none'))) items.push(item(a, AREAS[a]?.[0] || '未划区域', ms, denom, { parent_id: AREAS[a]?.[1] ?? null }))
   } else {
-    if (!CATS[category]) throw notFound()
+    if (!CATS[category]) throw notFound(`大类 ${category} 不存在`)
     let scope = w.subs.filter((m) => m.category === category)
     if (subitem != null) scope = scope.filter((m) => (subitem === 'none' ? m.subitem == null : String(m.subitem) === subitem))
     const denom = fig(scope, hours).kwh

@@ -18,7 +18,8 @@ export function customError(start, end) {
   if (d + 1 > CUSTOM_MAX_DAYS) return `最长 ${CUSTOM_MAX_DAYS} 天`
   return ''
 }
-/** 北京时间的日期 YYYY-MM-DD（往前 back 天） */
+/** 北京时间的日期 YYYY-MM-DD（往前 back 天）。只用来给自定义日期框填缺省值和上限；后端按站点时区切天，
+ *  现有站都是北京时间（P1-15 口径 14），以后有非北京时区的站再改成取 breakdown 返回的 tz */
 export const bjDate = (back = 0, now = Date.now()) => new Date(now + 8 * 3600e3 - back * DAY).toISOString().slice(0, 10)
 
 export function fmtKwh(v) {
@@ -42,13 +43,25 @@ export function tags(x) {
   return out
 }
 
+/** 未分项的状态：none 没有总表 / nodata 总表这段时间一条数都没有 / partial 总表数据不全且分表之和暂时超过总表 /
+ *  over 分表之和超过总表（数据完整，多半是变比或配置错）/ ok 有数。nodata、partial 时后端也会给 over_total，但不能指向变比 */
+export function uncState(bd) {
+  if (!bd || bd.no_total || !bd.unclassified) return 'none'
+  const t = bd.total
+  if (t.source === 'total_meters' && t.meters > 0 && t.coverage === 0) return 'nodata'
+  if (!bd.unclassified.over_total) return 'ok'
+  return t.incomplete ? 'partial' : 'over'
+}
+export const UNC_TEXT = { nodata: '—（总表无数据）', partial: '总表数据不全，未分项不可用', over: '分表之和超过总表，请检查' }
+
 /** 页面顶部的提示：error = 要人去查的，warn = 数字要打折看的，info = 口径说明 */
 export function notices(bd) {
   if (!bd) return []
-  const out = [], t = bd.total, un = bd.unclassified
-  if (un?.over_total) out.push({ key: 'over_total', level: 'error', text: `${un.message || '分表之和超过总表，请检查'}：可能是互感器变比配错，或者把总表配成了分表。超出时不显示未分项。` })
+  const out = [], t = bd.total, un = bd.unclassified, st = uncState(bd)
+  if (st === 'partial') out.push({ key: 'over_total_partial', level: 'warn', text: '总表数据不全，分表之和暂时超过总表，未分项不可用。等总表数据补齐后再看。' })
+  if (st === 'over') out.push({ key: 'over_total', level: 'error', text: `${un.message || '分表之和超过总表，请检查'}：可能是互感器变比配错，或者把总表配成了分表。超出时不显示未分项。` })
   if (bd.no_total) out.push({ key: 'no_total', level: 'info', text: `${bd.no_total_message || '未配置总表'}：总用电按全部分表之和计，不显示未分项。` })
-  else if (t.source === 'total_meters' && t.meters > 0 && t.coverage === 0) out.push({ key: 'total_no_data', level: 'error', text: '总表在这段时间没有任何数据（可能还没接入电能测点），总用电和未分项不可用。' })
+  else if (st === 'nodata') out.push({ key: 'total_no_data', level: 'error', text: '总表在这段时间没有任何数据（可能还没接入电能测点），总用电和未分项不可用。' })
   else if (t.meters > 1) out.push({ key: 'multi_total', level: 'info', text: `总表 ${t.meters} 块，相加。` })
   if (bd.no_total && bd.no_point_meters > 0) out.push({ key: 'no_point_meters', level: 'warn', text: `有 ${bd.no_point_meters} 块分表没配电能 / 功率测点，没算进总用电；它们在分项里显示 0 kWh、标「数据不全」。` })
   if (t.incomplete && !out.some((n) => n.key === 'total_no_data')) out.push({ key: 'incomplete', level: 'warn', text: `总用电数据不全（覆盖率 ${fmtPct(t.coverage, 0)}），缺的部分没有补，数字偏小。` })
@@ -64,8 +77,9 @@ export function rows(bd) {
   if (!bd) return []
   const out = bd.items.map((it) => ({ ...it }))
   if (bd.by === 'category' && bd.unclassified) {
-    const u = bd.unclassified, denom = Math.max(bd.total.kwh, bd.classified.kwh)
-    out.push({ key: UNCLASSIFIED, name: '未分项', kwh: u.kwh, share: u.kwh != null && denom > 0 ? u.kwh / denom : null, over_total: u.over_total,
+    const u = bd.unclassified, denom = Math.max(bd.total.kwh, bd.classified.kwh), state = uncState(bd)
+    const kwh = state === 'ok' ? u.kwh : null
+    out.push({ key: UNCLASSIFIED, name: '未分项', kwh, share: kwh != null && denom > 0 ? kwh / denom : null, state,
       incomplete: u.incomplete, coverage: null, estimated: false, meters: null })
   }
   return out

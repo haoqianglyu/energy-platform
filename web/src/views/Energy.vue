@@ -9,7 +9,7 @@ import { stationId, stations, features } from '../store.js'
 import { getEnergyBreakdown, getEnergyTrend } from '../api/client.js'
 import { bjMinute } from '../format.js'
 import { RANGES, rangeQuery, trendInterval, customError, bjDate, fmtKwh, fmtPct, mom, tags, notices, rows, drill, levelQuery, rootLevel,
-  historyLink, donutOption, trendOption, colorAt, UNCLASSIFIED } from '../energy.js'
+  historyLink, donutOption, trendOption, colorAt, UNCLASSIFIED, uncState, UNC_TEXT } from '../energy.js'
 import PageHeader from '../components/kd/PageHeader.vue'
 import EnergyChart from '../components/EnergyChart.vue'
 import { ChevronRight, ArrowUpRight, ArrowDownRight } from '@lucide/vue'
@@ -23,7 +23,7 @@ const TAG = { incomplete: 'border-warning/40 bg-warning/10 text-warning-ink', es
 const NOTE = { error: 'border-destructive/30 bg-destructive/7 text-destructive', warn: 'border-warning/40 bg-warning/10 text-warning-ink', info: 'border-border bg-muted/60 text-muted-foreground' }
 
 const rk = ref('today')                       // 选中的范围键
-const cStart = ref(bjDate(6)), cEnd = ref(bjDate(0))
+const cStart = ref(bjDate(6)), cEnd = ref(bjDate(0)), today = bjDate(0)
 const applied = ref({ key: 'today' })         // 真正拿去请求的范围（自定义防抖后才变）
 const mode = ref('category')                  // category 按分类 / area 按区域
 const stack = ref([rootLevel('category')])    // 下钻层级（面包屑）
@@ -43,8 +43,12 @@ const notes = computed(() => notices(bd.value))
 const change = computed(() => mom(bd.value))
 const isDevice = computed(() => level.value.by === 'device')
 const unc = computed(() => bd.value?.unclassified)
+const uState = computed(() => uncState(bd.value))
+const ROW_UNC = { nodata: '—（总表无数据）', partial: '暂不可用', over: '超过总表' }
 
-const errText = (e) => (e?.code === 'product_not_enabled' ? e.message : e?.status === 403 ? '没有这个项目的权限' : e?.status === 400 ? '时间范围或参数不对' : '加载失败，请稍后重试')
+// 400 显示后端原话（如「start 不能晚于今天」）；404 只有 detail 是「用能分析未开启」才算没开（站 / 大类不存在也是 not_found）
+const OFF_DETAIL = '用能分析未开启'
+const errText = (e) => (e?.code === 'product_not_enabled' ? e.message : e?.status === 403 ? '没有这个项目的权限' : e?.status === 400 ? (e.detail || '时间范围或参数不对') : '加载失败，请稍后重试')
 async function loadBreakdown() {
   if (stationId.value == null || !on.value) return
   const my = ++bdSeq
@@ -56,7 +60,7 @@ async function loadBreakdown() {
   } catch (e) {
     if (my !== bdSeq) return
     bd.value = null
-    if (e?.status === 404 && stack.value.length === 1) { gone.value = true } else bdErr.value = errText(e)
+    if (e?.status === 404 && e.detail === OFF_DETAIL) { gone.value = true } else bdErr.value = errText(e)
   } finally { if (my === bdSeq) bdLoading.value = false }
 }
 async function loadTrend() {
@@ -67,7 +71,7 @@ async function loadTrend() {
     const r = await getEnergyTrend(stationId.value, { ...rangeQuery(applied.value), interval: trendInterval(applied.value.key) })
     if (my === trSeq) tr.value = r
   } catch (e) {
-    if (my === trSeq) { tr.value = null; trErr.value = e?.status === 404 ? '' : errText(e) }
+    if (my === trSeq) { tr.value = null; trErr.value = e?.status === 404 && e.detail === OFF_DETAIL ? '' : errText(e) }
   } finally { if (my === trSeq) trLoading.value = false }
 }
 const reload = () => { loadBreakdown(); loadTrend() }
@@ -113,13 +117,14 @@ onBeforeUnmount(() => clearTimeout(timer))
       </div>
     </PageHeader>
     <div v-if="rk === 'custom'" class="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground" data-testid="energy-custom">
-      <label class="flex items-center gap-2">从 <input v-model="cStart" type="date" aria-label="开始日期" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-start"></label>
-      <label class="flex items-center gap-2">到 <input v-model="cEnd" type="date" aria-label="结束日期" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-end"></label>
+      <label class="flex items-center gap-2">从 <input v-model="cStart" type="date" aria-label="开始日期" :max="today" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-start"></label>
+      <label class="flex items-center gap-2">到 <input v-model="cEnd" type="date" aria-label="结束日期" :max="today" class="h-10 rounded-md border border-input bg-background px-2 text-base text-foreground" data-testid="ec-end"></label>
       <span>北京时间，含结束当天，最长 366 天</span>
       <span v-if="cErr" class="text-destructive" role="alert" data-testid="ec-err">{{ cErr }}</span>
     </div>
 
-    <section v-if="off" :class="cn(CARD, 'px-6 py-14 text-center')" data-testid="energy-off">
+    <div v-if="!on && !off" class="py-14 text-center text-[13px] text-muted-foreground" role="status" data-testid="energy-wait">加载中…</div>
+    <section v-else-if="off" :class="cn(CARD, 'px-6 py-14 text-center')" data-testid="energy-off">
       <p class="font-medium" role="status">用能分析未开启</p>
       <p class="mt-2 text-[13px] text-muted-foreground">服务端还没有打开用能分析（和用电分类同一个开关）。需要时请联系服务商开通。</p>
     </section>
@@ -145,7 +150,7 @@ onBeforeUnmount(() => clearTimeout(timer))
         <div :class="cn(CARD, 'p-4 max-[600px]:p-3')" data-testid="kpi-unclassified">
           <div class="text-[13px] text-muted-foreground">未分项</div>
           <template v-if="bd?.no_total"><div class="mt-1 text-[15px] font-medium text-muted-foreground" data-testid="kpi-unc-none">未配置总表</div><div class="mt-1 text-xs text-muted-foreground">没有总表时不算未分项</div></template>
-          <div v-else-if="unc?.over_total" class="mt-1 text-[15px] font-medium text-destructive" data-testid="kpi-unc-over">分表之和超过总表，请检查</div>
+          <div v-else-if="uState !== 'ok'" :class="cn('mt-1 text-[15px] font-medium', uState === 'over' ? 'text-destructive' : 'text-muted-foreground')" :data-testid="`kpi-unc-${uState}`">{{ UNC_TEXT[uState] }}</div>
           <template v-else>
             <div class="mt-1 text-2xl font-semibold tabular-nums max-[600px]:text-xl">{{ fmtKwh(unc?.kwh) }} <span class="text-[13px] font-normal text-muted-foreground">kWh</span></div>
             <div v-if="bd" class="mt-1 text-xs text-muted-foreground">总用电 − 分项合计（没装分表的部分）</div>
@@ -192,7 +197,7 @@ onBeforeUnmount(() => clearTimeout(timer))
                   </span>
                 </span>
                 <span class="shrink-0 text-right tabular-nums">
-                  <span v-if="r.key === UNCLASSIFIED && r.over_total" class="text-[13px] text-destructive">超过总表</span>
+                  <span v-if="r.key === UNCLASSIFIED && r.state !== 'ok'" :class="cn('text-[13px]', r.state === 'over' ? 'text-destructive' : 'text-muted-foreground')">{{ ROW_UNC[r.state] }}</span>
                   <template v-else><span class="font-medium">{{ fmtKwh(r.kwh) }}</span> <span class="text-xs text-muted-foreground">kWh</span></template>
                   <span class="block text-xs text-muted-foreground">{{ isDevice ? `平均 ${r.avg_kw == null ? '—' : fmtKwh(r.avg_kw)} kW` : fmtPct(r.share) }}</span>
                 </span>

@@ -1177,5 +1177,5 @@ function seg17Api(method, p, q, body, me, platform, mine) {
   }
   return null
 }
-export { mockList, MockListError } from '../lib/listing.js'
-export { mockEnergyBreakdown, mockEnergyTrend } from './mockEnergyAnalysis.js'   // 看板用能分析（P1-16）   // 模拟数据公共函数（列表分页规范 §7.3）
+export { mockList, MockListError } from '../lib/listing.js'   // 模拟数据公共函数（列表分页规范 §7.3）
+export { mockEnergyBreakdown, mockEnergyTrend } from './mockEnergyAnalysis.js'   // 看板用能分析（P1-16）

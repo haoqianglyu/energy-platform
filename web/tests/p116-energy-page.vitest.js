@@ -134,7 +134,7 @@ describe('用能分析页', () => {
     expect(row(w, '_uncategorized').exists()).toBe(true)
   })
 
-  test('提示：数据不全（覆盖率）、按功率估算、两块总表相加、唯一总表没数据', async () => {
+  test('提示：数据不全（覆盖率）、按功率估算、两块总表相加', async () => {
     const base = mockEnergyBreakdown({ range: 'today' }, { on: true, kase: '' })
     ctl.bd = () => Promise.resolve({ ...base, total: { ...base.total, incomplete: true, coverage: 0.875, estimated: true } })
     let w = await mountEnergy()
@@ -147,15 +147,58 @@ describe('用能分析页', () => {
     w = await mountEnergy()
     expect(T(w, 'energy-notice-multi_total').text()).toBe('总表 2 块，相加。')
     w.unmount(); mounted.pop()
-    ctl.bd = () => Promise.resolve({ ...base, total: { ...base.total, kwh: 0, incomplete: true, coverage: 0 } })
-    w = await mountEnergy()
-    expect(T(w, 'energy-notice-total_no_data').exists()).toBe(true)
-    expect(T(w, 'energy-notice-incomplete').exists()).toBe(false)
+    w.unmount(); mounted.pop()
     ctl.bd = null; ctl.kase = ''
+    w = await mountEnergy()
     await T(w, 'er-yesterday').trigger('click'); await settle()
     await row(w, 'power').find('button').trigger('click'); await settle()
     await row(w, '5').find('button').trigger('click'); await settle()
     expect(row(w, 'meter-ac2').find('[data-testid=tag-estimated]').text()).toBe('按功率估算')
+  })
+
+  // 后端真实形状（#120 Opus 第 1 轮必须修 1）：总表没数 / 数据不全时未分项 = 总表 − 分项合计 < −容差，后端照样给 over_total
+  const overShape = (coverage) => {
+    const b = mockEnergyBreakdown({ range: 'today' }, { on: true, kase: '' })
+    const kwh = Math.round(b.classified.kwh * coverage * 0.5)
+    return { ...b, total: { ...b.total, kwh, incomplete: true, coverage },
+      unclassified: { kwh: null, over_total: true, message: '分表之和超过总表，请检查', incomplete: true } }
+  }
+  test('总表这段时间没有数据（coverage = 0，后端给 over_total）：不提示超总表 / 变比，未分项显示「—（总表无数据）」', async () => {
+    ctl.bd = () => Promise.resolve(overShape(0))
+    const w = await mountEnergy()
+    expect(T(w, 'energy-notice-total_no_data').exists()).toBe(true)
+    expect(T(w, 'energy-notice-over_total').exists()).toBe(false)
+    expect(T(w, 'energy-notice-incomplete').exists()).toBe(false)
+    expect(w.text()).not.toContain('变比')
+    expect(T(w, 'kpi-unc-nodata').text()).toBe('—（总表无数据）')
+    expect(row(w, '_unclassified').text()).toContain('—（总表无数据）')
+    expect(row(w, '_unclassified').text()).not.toContain('超过总表')
+  })
+  test('总表数据不全（coverage = 0.5）且超总表：降级成「总表数据不全，未分项不可用」，不指向变比', async () => {
+    ctl.bd = () => Promise.resolve(overShape(0.5))
+    const w = await mountEnergy()
+    expect(T(w, 'energy-notice-over_total_partial').text()).toContain('总表数据不全，分表之和暂时超过总表，未分项不可用')
+    expect(T(w, 'energy-notice-over_total').exists()).toBe(false)
+    expect(w.text()).not.toContain('变比')
+    expect(T(w, 'kpi-unc-partial').text()).toBe('总表数据不全，未分项不可用')
+    expect(row(w, '_unclassified').text()).toContain('暂不可用')
+  })
+  test('400 显示后端原话；不是「未开启」的 404 显示加载失败；日期框上限今天；开关没加载完显示加载中', async () => {
+    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 400'), { status: 400, code: 'invalid_time_range', detail: 'start 不能晚于今天' }))
+    let w = await mountEnergy()
+    expect(T(w, 'energy-err').text()).toBe('start 不能晚于今天')
+    w.unmount(); mounted.pop()
+    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail: 'station zz not found' }))
+    w = await mountEnergy()
+    expect(T(w, 'energy-off').exists()).toBe(false)
+    expect(T(w, 'energy-err').text()).toBe('加载失败，请稍后重试')
+    await T(w, 'er-custom').trigger('click')
+    expect(T(w, 'ec-end').attributes('max')).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+    w.unmount(); mounted.pop()
+    stations.value = null
+    w = await mountEnergy()
+    expect(T(w, 'energy-wait').text()).toBe('加载中…')
+    expect(T(w, 'energy-off').exists()).toBe(false)
   })
 
   test('切时间范围：今日 / 昨日按小时，其余按日；快速切换时先发的请求后回来不覆盖', async () => {
@@ -204,7 +247,7 @@ describe('用能分析页', () => {
   })
 
   test('字段说开、接口却 404（列表是旧的）：同样显示没开；切到别的项目重新取', async () => {
-    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404 }))
+    ctl.bd = () => Promise.reject(Object.assign(new Error('HTTP 404'), { status: 404, code: 'not_found', detail: '用能分析未开启' }))
     ctl.tr = ctl.bd
     const w = await mountEnergy()
     expect(T(w, 'energy-off').text()).toContain('用能分析未开启')
