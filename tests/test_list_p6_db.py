@@ -76,7 +76,8 @@ class ListP6DbTest(unittest.TestCase):
     def _stable(self, dim, get, *reqs):
         """在线口径是「网关 30 秒内上报」，库里的上报时间是别的用例写的：某个站正好在 30 秒边界上时，
         前后两次请求会一个算在线、一个算离线（CI 偶发红过一次）。所以在筛选请求前后各取一次全表，
-        两次一致才拿来比；不一致说明中间有站跨过了边界，重来（一个站只会跨一次，最多重来两次）。"""
+        两次一致才拿来比；不一致说明中间有站跨过了边界，重来（一个站只会跨一次，最多重来两次）。
+        前提：用例串行跑（unittest discover），本用例运行期间没人写 ingest_batch，状态只会单调变化（在线→离线、许可随日期往后）。"""
         for _ in range(3):
             before = self.get("/api/admin/projects", page_size=100)
             out = [self.get("/api/admin/projects", **q) for q in reqs]
