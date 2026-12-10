@@ -20,6 +20,8 @@ PATCH  /api/admin/grants/{id}                  改授权到期日
 POST   /api/admin/grants/{id}/revoke           撤销（expires_at = now），body {"confirm": 登录名}
 POST   /api/admin/users/{id}/disable|enable|reset-password   body {"confirm": 登录名[, "password"]}；清掉该账号全部会话
 POST   /api/admin/applications                 报备（第 10 段）：代理商管理员以自己的代理商；平台管理员代任一代理商（含直营）。存跨区 / 查重标记
+                                               city_code 必填且在省市字典里（P1-04），以所选为准；与地址解析的市不同记 city_mismatch
+GET    /api/admin/applications/resolve-city?address=  报备表单用：从地址解析所在市（P1-04；前端不复制解析逻辑）
 GET    /api/admin/applications[?status=&agent_id=]  报备单列表；/{id} 详情（代理商看不到查重命中的别家项目名称）
 POST   /api/admin/applications/{id}/withdraw   撤回（在审的）
 POST   /api/admin/applications/{id}/approve    通过（平台）：PROJECT_STAGE_FLOW 关（默认）= body 必须带 license_starts_on / license_ends_on，
@@ -64,6 +66,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import api as A
 from . import api_station_types, auth, authz, dedup, license, listing, stage
 from . import audit as audit_labels
+from .regions import CITIES
 from .audit import audit
 
 router = APIRouter()
@@ -1117,7 +1120,9 @@ class ApplicationBody(BaseModel):
     customer_name: str = Field(min_length=1, max_length=100)
     credit_code: str | None = Field(None, max_length=18)
     address: str = Field(min_length=4, max_length=200)
-    city_code: str | None = Field(None, max_length=6)   # 地址解析不出市时由提交人选；解析得出时以解析结果为准
+    # 必填（P1-04）：市级区划码，要在省市字典里；以所选为准，与地址解析不一致时记 city_mismatch。
+    # 不设长度限制：带了但不在字典里（含超长）统一由提交接口返回 400，缺失 / null 才是 422
+    city_code: str
     project_name: str = Field(min_length=1, max_length=100)
     station_type: str
     contact_name: str | None = Field(None, max_length=50)
@@ -1221,13 +1226,9 @@ def application_submit(body: ApplicationBody, request: Request):
             raise HTTPException(400, "credit_code: 统一社会信用代码应为 18 位（数字和大写字母，不含 I O Z S V）")
     if v["contact_phone"] and not PHONE_RE.match(v["contact_phone"]):
         raise HTTPException(400, "contact_phone: 11 位手机号")
-    parsed = dedup.resolve_city(v["address"])
-    if parsed:
-        city, source = parsed, "address"
-    elif v["city_code"] and CITY_RE.match(v["city_code"]) and not v["city_code"].endswith("0000"):
-        city, source = dedup.normalize_city(v["city_code"]), "manual"
-    else:
-        raise HTTPException(400, "city_code: 地址解析不出所在市，请选择项目所在市（市级区划码）")
+    city = v["city_code"]
+    if city not in CITIES:   # 旧客户端不带 city_code → 422（请求体校验）；带了但不在字典里 → 400
+        raise HTTPException(400, "city_code: 请选择项目所在市（市级区划码，要在省市字典里）")
     with A.pool.connection() as c:
         P = authz.principal(c, request)
         sc = _app_scope(P, write=True)
@@ -1246,7 +1247,7 @@ def application_submit(body: ApplicationBody, request: Request):
         if ag[2] != "active":
             raise HTTPException(400, "代理商已停用，不能报备")
         dups = dedup.find_duplicates(v["credit_code"], v["address"], _dup_candidates(c))
-        flags = {"cross_region": dedup.cross_region(city, ag[0], ag[1]), "city_source": source,
+        flags = {**dedup.city_flags(city, v["address"], ag[0], ag[1]),
                  "dup_level": dups[0]["level"] if dups else None, "duplicates": dups}
         cols = ("agent_id", "submitted_by", "customer_name", "credit_code", "address", "city_code", "project_name",
                 "station_type", "contact_name", "contact_phone", "note", "flags")
@@ -1258,8 +1259,28 @@ def application_submit(body: ApplicationBody, request: Request):
                                "RETURNING id", vals).fetchone()[0]
             audit(c, request, "project.submit", "application", app_id,
                   {"project_name": v["project_name"], "customer_name": v["customer_name"], "city_code": city,
-                   "cross_region": flags["cross_region"], "dup_level": flags["dup_level"]}, agent_id=aid, principal=P)
+                   "cross_region": flags["cross_region"], "dup_level": flags["dup_level"],
+                   "address_city": flags["address_city"], "city_mismatch": flags["city_mismatch"]}, agent_id=aid, principal=P)
         return _load_app(c, P, sc, app_id)
+
+
+class ResolvedCityOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"city_code": "320200"}]})
+    city_code: str | None = Field(description="解析出的市级区划码（省市字典里的码）；地址里看不出市时为 null")
+
+
+# 写在 /applications/{app_id} 之前：否则 resolve-city 会被当成 app_id 匹配走
+@router.get("/api/admin/applications/resolve-city", tags=[T.APPS], response_model=ResolvedCityOut, summary="从地址解析所在市",
+            responses={401: {"description": "未登录或会话过期"}, 403: {"description": "不是平台管理员或代理商管理员"}},
+            openapi_extra={"x-permission": {"kind": "admin", "roles": ["platform_admin", "agent_admin"], "feature": "projects",
+                                            "write": False, "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。"},
+                           "x-rate-limit": "无单独限流（走全局会话鉴权）。"})
+def application_resolve_city(request: Request, address: str = Query(max_length=200, description="项目地址（报备表单里填的原文）")):
+    """报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。
+    只读、不写库、不记审计。"""
+    with A.pool.connection() as c:
+        _app_scope(authz.principal(c, request))
+    return {"city_code": dedup.resolve_city(address)}
 
 
 APP_SORTS = {"-id": (_SK("p.id", True),), "created_at": (_SK("p.created_at", kind="time"), _SK("p.id")),

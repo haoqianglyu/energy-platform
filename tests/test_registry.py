@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
-from newco import registry
+from newco import registry, twin_site
 from newco.device_types import DEVICE_TYPES
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -235,6 +235,31 @@ class RegistryDbTest(unittest.TestCase):
             self.su.execute("UPDATE model_profile SET content = '{}'::jsonb WHERE id = %s", (pid,))
         with self.assertRaises(self.psycopg.errors.CheckViolation):
             self.su.execute("UPDATE model_profile SET status = 'draft' WHERE id = %s", (pid,))
+
+    def test_twin_template_select(self):
+        # P1-05：模板清单接口要型号库写（只有平台管理员，代理商管理员 403）；保存只收清单里的名字；库里已有的清单外旧值不改就不报错
+        for who, role in ROLES6.items():
+            with self.subTest(role=role):
+                r = self.req(who, "GET", "/api/admin/models/twin-templates")
+                self.assertEqual(r.status_code, 200 if role == "platform_admin" else 403)
+        names = [t["name"] for t in self.req("platform-admin", "GET", "/api/admin/models/twin-templates").json()["items"]]
+        self.assertEqual(names, list(twin_site.load_templates()))
+        bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        self.su.execute("DELETE FROM device_model WHERE brand_id = %s AND model_no = 'ZZ-TWIN-1'", (bid,))   # 重跑时「清单内新建 201」照样走到
+        body = {"category_code": "flow_meter", "brand_id": bid, "model_no": "ZZ-TWIN-1"}
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": "zz.no_such"})
+        self.assertEqual(r.status_code, 400, r.text)
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={**body, "twin_template": names[0]})
+        self.assertEqual((r.status_code, r.json().get("twin_template")), (201, names[0]), r.text)
+        mid = r.json()["id"]
+        self.su.execute("UPDATE device_model SET twin_template = 'zz.legacy' WHERE id = %s", (mid,))   # 上线前录入的清单外旧值
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"twin_template": "zz.legacy", "note": "zz"})
+        self.assertEqual((r.status_code, r.json().get("twin_template")), (200, "zz.legacy"), r.text)
+        r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"twin_template": "zz.other"})
+        self.assertEqual(r.status_code, 400, r.text)
+        for value, want in ((names[1], names[1]), ("", None)):
+            r = self.req("platform-admin", "PATCH", f"/api/admin/models/{mid}", json={"twin_template": value})
+            self.assertEqual((r.status_code, r.json().get("twin_template")), (200, want), r.text)
 
     def test_brand_alias_dup_and_flow(self):
         self.su.execute("DELETE FROM device_brand WHERE code LIKE 'zz-%'")

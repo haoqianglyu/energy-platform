@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button'
 import { alarmWritten } from '../../alarmCounts.js'
 import { api, errText } from '../../api.js'
 import { stamp } from '../../ledger.js'
+import { isEventAlarm } from '@/lib/alarmKinds.js'
 import { dashboardUrl } from '../../links.js'
 import { SEVERITY, dur, personName, disposition, dashboardAlarmQuery } from '../../alarms.js'
 
@@ -64,16 +65,18 @@ const LINK = 'inline-flex items-center gap-1 underline-offset-4 hover:underline'
       <template v-if="d.value != null || d.threshold != null">
         <dt class="text-muted-foreground">触发值</dt><dd class="tabular-nums" data-testid="f-value">{{ num(d.value) || '—' }}<span v-if="d.threshold != null" class="text-muted-foreground">（阈值 {{ d.threshold }}）</span></dd>
       </template>
-      <dt class="text-muted-foreground">开始</dt><dd class="tabular-nums" data-testid="f-started">{{ stamp(d.started_at) }}</dd>
-      <dt class="text-muted-foreground">恢复</dt><dd class="tabular-nums" data-testid="f-ended">{{ d.ended_at ? stamp(d.ended_at) : '仍在触发' }}</dd>
-      <dt class="text-muted-foreground">{{ d.active ? '已持续' : '持续' }}</dt><dd data-testid="f-duration">{{ dur(d.duration_s) }}</dd>
+      <dt class="text-muted-foreground">{{ isEventAlarm(d) ? '发生于' : '开始' }}</dt><dd class="tabular-nums" data-testid="f-started">{{ stamp(d.started_at) }}</dd>
+      <template v-if="!isEventAlarm(d)">   <!-- 一次性事件（99zi）：没有恢复 / 持续 -->
+        <dt class="text-muted-foreground">恢复</dt><dd class="tabular-nums" data-testid="f-ended">{{ d.ended_at ? stamp(d.ended_at) : '仍在触发' }}</dd>
+        <dt class="text-muted-foreground">{{ d.active ? '已持续' : '持续' }}</dt><dd data-testid="f-duration">{{ dur(d.duration_s) }}</dd>
+      </template>
       <template v-if="d.repeat_count > 0"><dt class="text-muted-foreground">重复</dt><dd data-testid="f-repeat">{{ d.repeat_count }} 次</dd></template>
     </dl>
 
     <section class="flex flex-col gap-2" aria-label="状态">
       <h3 class="text-sm font-semibold">状态</h3>
       <dl class="grid grid-cols-[5.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
-        <dt class="text-muted-foreground">条件</dt><dd :class="d.active && 'font-medium text-destructive'" data-testid="f-cond">{{ d.active ? '触发中' : '已恢复' }}</dd>
+        <dt class="text-muted-foreground">条件</dt><dd :class="d.active && 'font-medium text-destructive'" data-testid="f-cond">{{ isEventAlarm(d) ? '一次性事件' : d.active ? '触发中' : '已恢复' }}</dd>
         <dt class="text-muted-foreground">确认</dt>
         <dd data-testid="f-ack"><template v-if="d.acked">{{ d.acked_by || '（未记录确认人）' }}<span class="ml-1.5 text-xs text-muted-foreground tabular-nums">{{ stamp(d.acked_at) }}</span></template><span v-else class="text-muted-foreground">未确认</span></dd>
         <dt class="text-muted-foreground">处置</dt>
