@@ -202,7 +202,7 @@ jobs:
     # 用 vite dev 的内置假数据跑：不连后端、不需要账号和任何密钥，不碰线上。
     name: web-mobile
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30   # 手机页清单随 P1-08、P1-10 变长，390 / 430 / 横屏全跑已超过 15 分钟（#104 被取消在 15m16s），留出余量
     defaults:
       run:
         working-directory: web

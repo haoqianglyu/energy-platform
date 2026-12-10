@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { splitNumbers, unverifiedFor, patrolState, savingText, diagFindings, dayLabel, startsByHour, groupTimeline } from '../src/ai.js'
+import { splitNumbers, unverifiedFor, patrolState, savingText, diagFindings, dayLabel, startsByHour, groupTimeline, evText, reviewDurText, humanDuration, savingSortKey } from '../src/ai.js'
 
 const nums = (segs) => segs.filter((x) => x.t === 'num').map((x) => x.n + (x.u ? ' ' + x.u : '') + (x.bad ? ' !' : ''))
 
@@ -43,6 +43,43 @@ test('savingText', () => {
   const a = savingText({ kwh_per_year: 34.0, cny_per_year: 25.5, method: 'm', is_estimate: true })
   assert.equal(a.v, '34.0'); assert.equal(a.u, 'kWh/年'); assert.equal(a.cny, '≈ 25.5 元/年')
   assert.equal(savingText({ kwh_per_year: [5.9, 7.9], cny_per_year: [4.4, 5.9] }).v, '5.9–7.9')
+})
+test('savingText / savingSortKey：后端判为可忽略的只写「可忽略（年省不足 10 元）」，不出区间数字，排在节省机会最后（产品决策 A1）', () => {
+  // 有电价只按金额：年节电 400–500 kWh 但年省不足 10 元也算可忽略，排序不能按 kWh 排到前面
+  const neg = { kwh_per_year: [400, 500], cny_per_year: [3, 5], method: 'm', negligible: true, negligible_text: '可忽略（年省不足 10 元）' }
+  const s = savingText(neg)
+  assert.deepEqual([s.v, s.u, s.cny, s.method, s.est], ['可忽略（年省不足 10 元）', '', '', '', false])
+  const big = { kwh_per_year: [5.9, 7.9] }, none = null
+  const order = [neg, none, big].sort((a, b) => savingSortKey(b) - savingSortKey(a))
+  assert.deepEqual(order, [big, neg, none])
+})
+test('humanDuration / evText / reviewDurText：与后端 fmt_qty 同口径；一次性事件写「一次性事件」', () => {
+  const cases = { 0: '0 秒', 45: '45 秒', 95: '1 分钟 35 秒', 600: '10 分钟', 12000: '3 小时 20 分钟', 86400: '约 1 天', 551820: '约 6 天 9 小时' }
+  for (const [k, v] of Object.entries(cases)) assert.equal(humanDuration(+k), v)
+  assert.equal(humanDuration(null), '—'); assert.equal(humanDuration(-5), '—'); assert.equal(humanDuration(Infinity), '—')
+  assert.equal(evText({ value: 86400, unit: 's', text: '约 1 天' }), '约 1 天')                                     // 新记录：后端给的 text
+  assert.equal(evText({ value: 86400, unit: 's', path: 'items[网关离线|gw|2026-12-03T05:48:03].duration_s' }), '约 1 天')   // 旧记录的告警时长
+  assert.equal(evText({ value: 30, unit: 'h', path: 'starts_per_h' }), '30 h')                                         // 速率不当时长
+  assert.equal(evText({ value: [3, 4], unit: '%' }), '3–4 %')
+  assert.equal(reviewDurText({ rule_id: 'gateway_new_ip', total_duration_s: 86400, duration_text: '一次性事件' }), '一次性事件')
+  assert.equal(reviewDurText({ rule_id: 'gateway_offline', total_duration_s: 86400 }), '约 1 天')
+  assert.equal(reviewDurText({ total_duration_s: 86400, duration_text: '约 1 天' }), '约 1 天')
+})
+test('groupTimeline：跨日行和一次性事件（tests/fixtures/timeline_carried_over.json，后端测试钉住同一份）', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const fx = JSON.parse(await readFile(new URL('../../tests/fixtures/timeline_carried_over.json', import.meta.url), 'utf8'))
+  const got = groupTimeline(fx.rows).map((g) => [g.time, g.end, g.ongoing, g.title])
+  assert.deepEqual(got, [
+    ['00:00', '12-12 08:00', false, '警告告警：插座断电，自 12-01 08:00 起，至 24:00 未恢复'],   // 跨多日：恢复时刻按报告日算
+    ['00:00', '次日 03:00', false, '警告告警：LoRa 离线，自 12-07 10:00 起，至 24:00 未恢复'],
+    ['00:00', '01:30', false, '警告告警：测点无数据，自 12-08 23:00 起，01:30 恢复'],              // 当天恢复：不是「次日 01:30」
+    ['00:00', '00:00', true, '警告告警：网关 gw-1 离线，自 12-03 05:48 起'],                         // 时间列「进行中」，标题不再写「仍在持续」
+    ['06:00', '06:00', false, '警告告警：网关来源 IP 变化（一次性事件）'],                            // 一次性事件不算进行中
+  ])
+  for (const g of groupTimeline(fx.rows)) {
+    assert.ok(!(g.ongoing && /仍在持续|进行中/.test(g.title)), g.title)
+    if (/一次性事件/.test(g.title)) assert.equal(g.ongoing, false)
+  }
 })
 test('diagFindings：实验台三条，key 与 AI 一致', () => {
   const ov = { tank: { p_mpa: 0.64, load_mpa: 0.5, unload_mpa: 0.8, min_demand_mpa: 0.45 },

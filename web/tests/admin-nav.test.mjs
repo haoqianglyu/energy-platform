@@ -11,14 +11,23 @@ test('平台管理员：全部菜单，落地运营概览', () => {
   const m = fixtureMe('platform_admin')
   assert.deepEqual(titles(m), NAV.map((i) => i.title))
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '设备库', '型号库', '告警中心', '维护窗口', '平台设置'])
+  assert.deepEqual(writable(m), ['代理商', '项目', '用户与权限', '型号库', '告警中心', '维护窗口', '平台设置'])
   assert.deepEqual([roleLabel(m), scopeLabel(m)], ['平台管理员', '全部项目'])
 })
-test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备库 / 设备台账可写 + 网关 / 型号库 / 日志只读', () => {
+// P1-10：设备库菜单删掉了，registry 能力还在（硬件详情、台账接口用它），只是不再对应菜单
+test('设备库不在菜单里：平台和代理商都有 registry 能力，但菜单里没有设备库、没有 /registry', () => {
+  for (const role of ['platform_admin', 'agent_admin']) {
+    const m = fixtureMe(role)
+    assert.equal(can(m, 'registry', 'rw'), true)
+    assert.ok(!titles(m).includes('设备库'))
+    assert.ok(!NAV.some((i) => i.cap === 'registry' || i.path.startsWith('/registry')))
+  }
+})
+test('代理商管理员：代理商只读 + 项目 / 用户可写 + 设备台账可写 + 网关 / 型号库 / 日志只读', () => {
   const m = fixtureMe('agent_admin')
-  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备库', '设备台账', '网关状态', '型号库', '告警中心', '维护窗口', '操作日志'])
+  assert.deepEqual(titles(m), ['运营概览', '代理商', '项目', '用户与权限', '设备台账', '网关状态', '型号库', '告警中心', '维护窗口', '操作日志'])
   assert.equal(homePath(m), '/overview')
-  assert.deepEqual(writable(m), ['项目', '用户与权限', '设备库', '设备台账', '告警中心', '维护窗口'])
+  assert.deepEqual(writable(m), ['项目', '用户与权限', '设备台账', '告警中心', '维护窗口'])
   assert.equal(scopeLabel(m), '示例代理商（无锡）')
 })
 test('租户管理员：用户与权限、告警中心可写，其余只读', () => {

@@ -14,6 +14,7 @@
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
+//   storage（可选）{ 键: 值 }：这一页打开前写进 localStorage、量完删掉（模拟后端功能开关，如 newco.mockStageFlow = '1' = PROJECT_STAGE_FLOW 开）
 //   known  （可选）已知还没适配的页面：写原因和待办出处。仍然会量，只是不算失败；
 //          哪天不再溢出了脚本会报「已修好，请去掉 known」，免得这个标记留着没人管。
 //
@@ -28,6 +29,8 @@ export const VIEWPORTS = [
 const DEVCFG = [{ click: '[data-testid=tab-devcfg]' }, { click: '[data-testid=pick-gateway]' }, { click: '[role=option]:has-text("1 号网关")' }]
 const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=option]:has-text("已移出")' }]
 const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
+// 项目阶段（P1-08）：假数据里 62 = 跟进（代理商 2 名下）、63 = 已签合同；报备单 101 待审
+const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
 
 export const PAGES = [
   // —— 看板 ——
@@ -47,8 +50,8 @@ export const PAGES = [
   { app: 'admin', path: '/agents', name: '管理 代理商' },
   { app: 'admin', path: '/projects', name: '管理 项目' },
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
-  { app: 'admin', path: '/registry', name: '管理 设备库', ready: '[data-testid=registry-page]' },
-  { app: 'admin', path: '/devices', name: '管理 设备台账' },
+  // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
+  { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'] },
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
@@ -64,7 +67,9 @@ export const PAGES = [
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
-  { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
+  // 硬件详情（P1-10，原设备库的设备详情）：1 = 设备库假数据里的硬件；1010 = 设备配置假数据里按型号一步建的台账（惠山一号 1 号网关第 1 台）
+  { app: 'admin', path: '/hardware/1', name: '管理 硬件详情', ready: '[data-testid=asset-status]' },
+  { app: 'admin', path: '/hardware/1010', name: '管理 硬件详情·按型号建的台账', ready: '[data-testid=asset-status]' },
   { app: 'admin', path: '/alarms/1', name: '管理 告警详情' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情' },
   // 设备配置（P1-01）：设备表在手机上是卡片。DEVCFG 先切到设备多的那台网关（1 号网关：在用 3 台、已移出 2 台）。
@@ -86,12 +91,28 @@ export const PAGES = [
   // 原硬件在维修的那台（chiller-06）现在不带 asset_id 会按型号自动新建台账（P1-09），不再被拒
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回换硬件', ready: '[data-testid=restore-asset]', strict: ['[data-testid=restore-dialog]'],
     steps: [...DEVCFG, ...RETIRED, { click: '[data-card=vfd-07] [data-testid=card-restore], [data-code=vfd-07] [data-testid=restore-device]' }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
+  // 添加设备（P1-10）：类别 → 品牌 → 型号、硬件归属单选、铭牌序列号；次要入口「从闲置硬件选」
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备', ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·从闲置硬件选', ready: '[data-testid=idle-pick]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, { click: '[data-testid=add-device]' }, { click: '[data-testid=toggle-idle]' }] },
+  // 项目阶段（P1-08）：阶段条、两个对话框、跟进阶段的设备配置说明、报备审核「通过」对话框按 PROJECT_STAGE_FLOW 两种状态
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },
+  { app: 'admin', path: '/projects/63', name: '管理 项目详情·标记已交付对话框', steps: [{ click: '[data-testid=stage-deliver]' }], ready: '[data-testid=deliver-dialog]', strict: ['[data-testid=deliver-dialog]'] },
+  { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
+  // 登记网关（P1-10）：不选网关资产，成功后对话框里显示平台编号（大写）供贴标
+  { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关', ready: '[data-testid=gw-reg-name]', strict: ['[data-testid=gw-register]'], steps: [{ click: '[data-testid=gw-register-btn]' }] },
+  { app: 'admin', path: '/gateways', name: '管理 网关状态·登记网关·成功编号', ready: '[data-testid=gw-reg-done]', strict: ['[data-testid=gw-register]'],
+    steps: [{ click: '[data-testid=gw-register-btn]' }, { click: '[data-testid=gw-reg-station]' }, { click: '[role=option]:has-text("惠山")' }, { fill: '[data-testid=gw-reg-name]', value: '1 号站房网关' }, { click: '[data-testid=gw-reg-ok]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·品牌', steps: [{ click: '[data-testid=tab-brands]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·类别', steps: [{ click: '[data-testid=tab-categories]' }] },
   { app: 'admin', path: '/models', name: '管理 型号库·站房类型', steps: [{ click: '[data-testid=tab-station-types]' }] },

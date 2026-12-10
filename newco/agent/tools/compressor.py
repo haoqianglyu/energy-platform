@@ -14,6 +14,7 @@ import time as _time
 from datetime import datetime, timedelta
 from statistics import median
 
+from ..saving_rule import saving_negligible
 from .base import Tool, ToolError
 from . import timeutil as tu
 
@@ -97,6 +98,15 @@ def annual_from_actual(energy_kwh: float, covered_h: float, hours_per_year: floa
     """实测电量 → 平均功率 → 年电量（按年运行小时）。平均功率已含占空比（停机时间算 0）。"""
     avg_kw = energy_kwh / max(covered_h, 1e-6)
     return {"avg_kw": avg_kw, "kwh_per_year": avg_kw * hours_per_year}
+
+
+def cost_fields(kwh_per_year, price: float) -> dict:
+    """年节电（数或 [下限, 上限]，未取整）→ 取整后的 kWh / 元，外加「可忽略」判定（产品决策 A1：用取整前的原值判）。"""
+    kwh = list(kwh_per_year) if isinstance(kwh_per_year, (list, tuple)) else kwh_per_year
+    cny = [x * price for x in kwh] if isinstance(kwh, list) else kwh * price
+    def r1(v):
+        return [round(x, 1) for x in v] if isinstance(v, list) else round(v, 1)
+    return {"kwh_per_year": r1(kwh), "cny_per_year": r1(cny), "negligible": saving_negligible(kwh, cny)}
 
 
 def saving_lower_stop_pressure(annual_kwh: float, drop_mpa: float, start_mpa: float, stop_mpa: float,
@@ -305,8 +315,7 @@ def build(api, sites: dict) -> list[Tool]:
                                        "运行时长按能量折算；每方气耗电 = 运行段电量（扣常驻电源）/ 产气量"}
             out["leak_vs_capacity_pct"] = round(100 * q / fad, 1) if fad else None
             out["leak_vs_capacity_note"] = "泄漏 / 运行时排气能力，不是泄漏占实际用气或耗电的比例（实际占比见 leak_share_of_compressor_energy_pct）"
-            out["leak_cost_estimate"] = {"kwh_per_year": round(kwh_y, 1),
-                                         "cny_per_year": round(kwh_y * float(c["price_cny_per_kwh"]), 1),
+            out["leak_cost_estimate"] = {**cost_fields(kwh_y, float(c["price_cny_per_kwh"])),
                                          "basis": f"泄漏 {q} L/min × 每方气耗电 {kwh_m3} kWh/m³ × {hours:g} h/年 × "
                                                   f"{c['price_cny_per_kwh']} 元/kWh（只在有压时漏，按年运行小时外推）"}
             try:   # 泄漏耗电占空压机实际耗电的比例（最近 24 h 实测电量年化，同一年运行小时口径）
@@ -346,8 +355,7 @@ def build(api, sites: dict) -> list[Tool]:
             starts_max = max(raw["per_hour"].values()) if raw["per_hour"] else 0
             out["measures"].append({
                 "name": f"压力开关停机压力 {c['stop_mpa']} → {m['new_stop_mpa']} MPa（启动压力不变）",
-                "saving_pct": m["pct"], "kwh_per_year": [round(x, 1) for x in m["kwh_per_year"]],
-                "cny_per_year": [round(x * price, 1) for x in m["kwh_per_year"]],
+                "saving_pct": m["pct"], **cost_fields(m["kwh_per_year"], price),
                 "formula": f"平均压力约降 {pressure_drop_mpa}/2 MPa × 每 0.1 MPa {pct[0]}–{pct[1]}% → {m['pct'][0]}–{m['pct'][1]}%；"
                            f"× 年电量 {ann['kwh_per_year']:.1f} kWh",
                 "side_effect": f"压差 {m['band_mpa'][0]} → {m['band_mpa'][1]} MPa，启停次数约 × {m['starts_factor']:.2f}"
@@ -364,7 +372,8 @@ def build(api, sites: dict) -> list[Tool]:
                     # 与 estimate_leak 的 leak_share_of_compressor_energy_pct 同一个数（避免两处 18.1% / 18.2% 对不上）
                     "saving_pct_of_compressor_energy": lk.get("leak_share_of_compressor_energy_pct")
                     or (round(100 * cost["kwh_per_year"] / ann["kwh_per_year"], 1) if ann["kwh_per_year"] > 0 else None),
-                    "kwh_per_year": cost["kwh_per_year"], "cny_per_year": cost["cny_per_year"], "formula": cost["basis"]})
+                    "kwh_per_year": cost["kwh_per_year"], "cny_per_year": cost["cny_per_year"], "formula": cost["basis"],
+                    "negligible": cost.get("negligible")})
         except ToolError as e:
             out["measures"].append({"name": "查漏堵漏", "error": str(e)})
         out["not_a_measure"] = "常驻约 14 W 是传感器 / 仪表电源，必须常开，不是节能措施"

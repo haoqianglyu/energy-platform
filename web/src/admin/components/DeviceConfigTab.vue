@@ -1,9 +1,13 @@
 <script setup>
 // 项目详情「设备配置」页签（二期第 8 段）：按网关看总线、设备草稿、点表覆盖，提交不可变版本、看两版差异。
 // YAML 管理的网关整页只读；客户侧不显示本页签（接口 403）；PROJECT_DEVICE_CONFIG 关时接口 404，页内说明。
+// P1-08：跟进阶段的项目顶上一句说明（签合同后才能配置网关和设备）；没有网关时只显示这句，不出空表。前端不知道拦截开关
+// PROJECT_STAGE_ENFORCE 开没开（me 里没有），所以已有网关时（开关关着时登记的）照常显示、照常可用，真拦由后端 409 project_lead 说。
 // P1-01：在用设备行上「移出」、已移出筛选下「移回」（都要写权限，YAML 设备没有）；设备表在手机上是卡片。另外三张表（配置版本、点表覆盖、两版差异）还是横向滚动。
+// P1-10：「SN」列改成资产编码（点进硬件详情），已移出的行显示移出前那台硬件和它的去向（HardwareCode）。
 import { bjMinute } from '@/format.js'
 import { ref, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { Plus, FileCheck2, GitCompare, Lock, Settings2, CircleMinus, Undo2, X } from '@lucide/vue'
 import { toast } from 'vue-sonner'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -15,21 +19,33 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useServerList } from '@/lib/useServerList.js'
+import { patchQuery, queryBusy } from '@/lib/queryChain.js'
 import ListPager from '@/components/list/ListPager.vue'
 import AddDeviceDialog from './AddDeviceDialog.vue'
 import DeviceRemoveDialog from './DeviceRemoveDialog.vue'
 import DeviceRestoreDialog from './DeviceRestoreDialog.vue'
+import HardwareCode from './HardwareCode.vue'
 import { api, errText } from '../api.js'
 import { me } from '../me.js'
+import { LEAD_DEVCFG_NOTE } from '../stage.js'
 import { DRIVER, canEditDevcfg, diffConfigs, buildOverrides, ovCount, latestOnly, STALE, hasCt, CT_NOTE, connFields, connErrors, buildConn, devText, addrText, restoreOutcome, removeOutcome } from '../devcfg.js'
 
 const props = defineProps({ project: { type: Object, required: true } })
+// 选的网关、在用 / 已移出、搜索词、页码记在地址栏（?gw= &dst=retired &q= &page=，P1-10）：从资产编码进硬件详情再「返回」时回到同一张列表。
+// 写走全页共用的写入链（lib/queryChain.js）；浏览器前进 / 后退改了地址栏时页面跟着改
+const route = useRoute(), router = useRouter()
+const qPage = () => { const n = Number(route.query.page); return Number.isInteger(n) && n > 1 ? n : 1 }
+let wantPage = qPage()   // 要恢复的页码：等这个网关的列表第一次回来（知道总页数）再翻过去
+// 网关是按地址栏选的（打开时、前进 / 后退）：这次换网关要保留 wantPage；别的换网关（用户自己切）一律回第 1 页，不把旧页码套到新网关上
+let gidFromUrl = false
+const setGidFromUrl = (g) => { if (g !== gid.value) { gidFromUrl = true; gid.value = g } }
 const gws = ref(null), gid = ref(''), cfg = ref(null), off = ref(false), err = ref('')
 const yaml = computed(() => cfg.value?.config_source === 'yaml')
+const lead = computed(() => props.project.stage === 'lead')
 const editable = computed(() => canEditDevcfg(me.value) && cfg.value && !yaml.value)
 const dirty = computed(() => cfg.value && cfg.value.draft.cfg_version !== cfg.value.latest?.cfg_version)
 const empty = () => Promise.resolve({ items: [], page: 1, page_size: 10, total: 0 })
-const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: 'active', q: '' }, debounce: { q: 300 },
+const devs = useServerList({ mode: 'page', pageSize: 10, filters: { gateway_id: '', status: route.query.dst === 'retired' ? 'retired' : 'active', q: typeof route.query.q === 'string' ? route.query.q : '' }, debounce: { q: 300 },
   fetch: (q) => (q.gateway_id ? api.configDevices(props.project.id, q) : empty()) })
 const vers = useServerList({ mode: 'page', pageSize: 5, filters: { gw: '' }, fetch: ({ gw, ...q }) => (gw ? api.gatewayConfigs(gw, q) : empty()) })
 
@@ -44,7 +60,7 @@ async function loadCfg() {
 async function loadGws(sid = props.project.id) {
   gws.value = null; off.value = false; err.value = ''
   try { gws.value = (await api.gateways({ station_id: sid, page_size: 100 })).items } catch (e) { err.value = errText(e); gws.value = []; return }
-  if (!gws.value.some((g) => g.id === gid.value)) gid.value = gws.value[0]?.id || ''
+  if (!gws.value.some((g) => g.id === gid.value)) setGidFromUrl((gws.value.find((g) => g.id === route.query.gw) || gws.value[0])?.id || '')
   else if (!cfg.value) loadCfg().then((ok) => { if (ok) { devs.filters.gateway_id = gid.value; vers.filters.gw = gid.value } })
 }
 watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
@@ -54,9 +70,28 @@ watch(() => props.project.id, (sid) => loadGws(sid), { immediate: true })
 const retry = async () => { const g0 = gid.value, had = !!cfg.value; await loadGws(); if (had && g0 && gid.value === g0 && !err.value) refresh() }
 const pick = ref([]), diff = ref(null), dBusy = ref(false)   // 两版差异的勾选；切网关要清掉
 // 切网关：旧网关的设备列表、版本勾选、编辑 / 提交 / 添加弹窗立即清掉，不能在 B 的页面上改 A 的设备
-watch(gid, async (g) => { cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
+watch(gid, async (g) => { if (gidFromUrl) gidFromUrl = false; else { wantPage = 1; if (devs.page === 1) patchQuery(router, { page: '' }) }   // 已在第 1 页（要恢复的页还没翻过去）时 page 不会变、page 的 watcher 不写，地址栏里留着的 ?page= 在这里清；不在第 1 页的由 page 的 watcher 清
+  cfg.value = null; pick.value = []; diff.value = null; cSeq++; dBusy.value = false; err.value = ''; edit.value = null; submitting.value = false; adding.value = false; eSeq++
   removing.value = null; restoring.value = null; notice.value = null
   devs.filters.gateway_id = ''; vers.filters.gw = ''; if (!g) return; if (await loadCfg()) { devs.filters.gateway_id = g; vers.filters.gw = g } })
+const gwOf = (g) => (g && g !== gws.value?.[0]?.id ? g : '')
+watch(gid, (g) => patchQuery(router, { gw: gwOf(g) }))
+watch(() => devs.filters.status, (st) => patchQuery(router, { dst: st === 'retired' ? st : '' }))
+watch(() => devs.filters.q, (q) => patchQuery(router, { q }))
+watch(() => devs.page, (n) => patchQuery(router, { page: n > 1 ? n : '' }))
+// 列表回来后补翻到要恢复的页（翻页时 goto 按总页数夹住）
+watch(() => devs.loaded && !devs.loading && devs.filters.gateway_id, (ok) => { if (ok && wantPage > 1) { const n = wantPage; wantPage = 1; devs.goto(n) } })
+// 地址栏 → 页面（前进 / 后退）。自己的写入还没落地时不回读，不然会被旧地址拉回去
+watch(() => [route.query.gw, route.query.dst, route.query.q, route.query.page], () => {
+  if (queryBusy(router) || !gws.value) return
+  const g = (gws.value.find((x) => x.id === route.query.gw) || gws.value[0])?.id || ''
+  const st = route.query.dst === 'retired' ? 'retired' : 'active', q = typeof route.query.q === 'string' ? route.query.q : '', n = qPage()
+  // 筛选和页码一次设好（devs.restore 不走「筛选变 → 回第一页」和搜索防抖），不然 300ms 后搜索防抖到期会把恢复的页码重置成 1（第 3 轮 Codex 必须修）
+  if (g !== gid.value) { wantPage = n; if (devs.filters.status !== st || devs.filters.q !== q) devs.restore({ filters: { status: st, q }, page: 1 }); setGidFromUrl(g); return }
+  if (devs.filters.status === st && devs.filters.q === q && devs.page === n) return
+  if (!devs.filters.gateway_id) wantPage = n
+  devs.restore({ filters: { status: st, q }, page: devs.filters.gateway_id ? n : 1 })
+})
 const refresh = async () => { const ok = await loadCfg(); devs.reload(); vers.reload(); return ok }
 // 已移出的设备总线清空了，地址还留着：显示成「原地址 #4」
 const conn = (d) => (d.bus ? `${d.bus} · ${addrText(d.conn)}` : d.status === 'retired' && addrText(d.conn) ? `原地址 ${addrText(d.conn)}` : '—')
@@ -159,12 +194,13 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
 
 <template>
   <div class="flex flex-col gap-5" data-testid="devcfg">
+    <p v-if="lead && !off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-lead">{{ LEAD_DEVCFG_NOTE }}</p>
     <p v-if="off" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground" data-testid="devcfg-off">项目设备配置功能还没在这个环境开启（PROJECT_DEVICE_CONFIG）。</p>
     <div v-else-if="err" class="flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive" data-testid="devcfg-error">
       <span class="min-w-0 flex-1">加载失败：{{ err }}</span><Button size="sm" variant="outline" data-testid="devcfg-retry" @click="retry">重试</Button></div>
     <Skeleton v-else-if="!gws" class="h-40 w-full" />
-    <p v-else-if="!gws.length" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
-    <template v-else>
+    <p v-else-if="!gws.length && !lead" class="rounded-lg border border-dashed p-6 text-sm text-muted-foreground">这个项目还没有网关。先在「网关」里登记网关，再来配设备。</p>
+    <template v-else-if="gws.length">
       <div class="flex flex-wrap items-center gap-3">
         <Select v-if="gws.length > 1" v-model="gid"><SelectTrigger class="w-80 max-w-full" data-testid="pick-gateway"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem v-for="g in gws" :key="g.id" :value="g.id">{{ g.name }}<span class="ml-1 font-mono text-xs text-muted-foreground">{{ g.id }}</span></SelectItem></SelectContent></Select>
@@ -201,7 +237,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       <section class="flex flex-col gap-2" data-testid="devcfg-device-section">
         <div class="flex flex-wrap items-center gap-2">
           <h3 class="w-full text-sm font-medium md:w-auto">设备</h3>
-          <Input v-model="devs.filters.q" placeholder="位号或名称" class="h-10 w-full md:ml-auto md:h-8 md:w-48" aria-label="搜索设备" />
+          <Input v-model="devs.filters.q" placeholder="位号或名称" class="h-10 w-full md:ml-auto md:h-8 md:w-48" aria-label="搜索设备" data-testid="devcfg-q" />
           <Select v-model="devs.filters.status"><SelectTrigger class="h-8 w-full max-md:h-10! md:w-28" aria-label="设备状态" data-testid="devcfg-status"><SelectValue /></SelectTrigger>
             <SelectContent><SelectItem value="active" class="max-md:min-h-10">在用</SelectItem><SelectItem value="retired" class="max-md:min-h-10">已移出</SelectItem></SelectContent></Select>
         </div>
@@ -212,7 +248,7 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
               <Badge v-if="d.status === 'retired'" variant="outline" class="text-muted-foreground">已移出</Badge></div>
             <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
               <dt class="text-muted-foreground">位号</dt><dd class="break-all font-mono">{{ d.code }}</dd>
-              <dt class="text-muted-foreground">SN</dt><dd class="break-all font-mono">{{ d.sn || d.asset_code || '—' }}</dd>
+              <dt class="text-muted-foreground">资产编码</dt><dd class="min-w-0"><HardwareCode :device="d" /></dd>
               <dt class="text-muted-foreground">总线 · 地址</dt><dd class="break-all font-mono">{{ conn(d) }}</dd>
               <template v-if="ovCount(d.overrides)"><dt class="text-muted-foreground">覆盖</dt><dd class="tabular-nums">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</dd></template>
             </dl>
@@ -228,12 +264,12 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
         </div>
         <div class="hidden overflow-x-auto rounded-lg border md:block">
           <Table data-testid="devcfg-devices">
-            <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>SN</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>位号</TableHead><TableHead>名称</TableHead><TableHead>资产编码</TableHead><TableHead>总线 · 地址</TableHead><TableHead>覆盖</TableHead><TableHead class="w-px" /></TableRow></TableHeader>
             <TableBody>
               <TableRow v-for="d in devs.items" :key="d.id" :data-code="d.code">
                 <TableCell class="font-mono">{{ d.code }}</TableCell>
                 <TableCell class="max-w-48 truncate">{{ d.name }}</TableCell>
-                <TableCell class="max-w-40 truncate font-mono text-xs text-muted-foreground">{{ d.sn || d.asset_code || '—' }}</TableCell>
+                <TableCell class="max-w-56 text-xs"><HardwareCode :device="d" /></TableCell>
                 <TableCell class="whitespace-nowrap font-mono text-xs">{{ conn(d) }}</TableCell>
                 <TableCell><span v-if="ovCount(d.overrides)" class="text-xs tabular-nums" data-testid="ov-count">{{ ovCount(d.overrides) }} 项{{ d.overrides?.params?.ct_ratio != null ? ` · CT ${d.overrides.params.ct_ratio}（${CT_NOTE}）` : '' }}</span><span v-else class="text-xs text-muted-foreground">—</span></TableCell>
                 <TableCell><div v-if="canAct(d)" class="flex justify-end gap-1">

@@ -1,7 +1,9 @@
 <script setup>
 // 移回项目的对话框（P1-01）：POST /api/admin/config-devices/{id}/restore。接口没有 confirm 字段，二次确认放在这里。
-// 移出时总线已清空，接网关的设备要重新选总线；地址预填移出前留着的，被占用时可改；原硬件已不可用（409 asset_unavailable）时
-// 露出「换一台硬件」，从本项目代理商名下已分配的同型号里选。客户自有设备不用选硬件，后端新建一条台账记录。
+// 移出时总线已清空，接网关的设备要重新选总线；地址预填移出前留着的，被占用时可改。
+// 硬件（P1-10 对齐 P1-09 后端）：原硬件还能用就装回；报修、报废、项目换过代理商时后端按型号自动新建台账，不用选。
+// 只有后端回 409 asset_unavailable（原硬件被收回入库或装到了别的设备上、找不到移出前的硬件记录）时才露出「换一台硬件」，
+// 从本项目代理商名下已分配的同型号里选。客户自有设备不用选硬件，后端新建一条台账记录。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -119,10 +121,10 @@ const field = 'flex flex-col gap-1.5'
             <SelectContent><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)" class="max-md:min-h-10"><span class="font-mono">{{ a.sn }}</span><span class="text-muted-foreground"> · {{ a.asset_code }}</span></SelectItem></SelectContent></Select>
           <Input v-if="assetsTotal > assets.length || assetQ" v-model="assetQ" class="font-mono max-md:h-10" placeholder="搜 SN 或资产编码" aria-label="搜索硬件" data-testid="restore-asset-q" />
           <p v-if="assetErr" class="text-xs text-destructive" data-testid="restore-asset-error">{{ assetErr }}</p>
-          <p v-else-if="assetsLoaded && !assets.length" class="text-xs text-muted-foreground" data-testid="restore-asset-empty">本项目代理商名下没有已分配的同型号硬件。先到「设备库」分配一台，再来移回。</p>
+          <p v-else-if="assetsLoaded && !assets.length" class="text-xs text-muted-foreground" data-testid="restore-asset-empty">本项目代理商名下没有已分配的同型号硬件，请联系平台处理。</p>
           <p v-else class="text-xs text-muted-foreground">客户自有设备不用选硬件：不选，直接点「移回」。</p>
         </div>
-        <div class="sm:col-span-2" :class="field"><label :class="label" for="restore-reason">原因<span class="ml-1 text-xs text-muted-foreground">选填，记进操作日志和设备库履历</span></label>
+        <div class="sm:col-span-2" :class="field"><label :class="label" for="restore-reason">原因<span class="ml-1 text-xs text-muted-foreground">选填，记进操作日志和硬件履历</span></label>
           <Input id="restore-reason" v-model="reason" maxlength="200" placeholder="如：误移出" class="max-md:h-10" data-testid="restore-reason" /></div>
       </div>
 
@@ -131,7 +133,7 @@ const field = 'flex flex-col gap-1.5'
         <li>移出时关闭的告警不会重新打开；条件仍成立会新开一条。</li>
         <li v-if="hasGw">网关不会马上采这台设备：移回成功后会提示要不要「提交版本」并下发；要的话，下发前会一直报「测点无数据」。</li>
         <li>如果移出之后本站换过新模块（配入了有同名测点的新设备）：旧设备移回后，站级告警和诊断量按测点名取数，会指回这台旧设备；旧设备没接线的话，站级量就没有新数据。是这种情况就不要移回。</li>
-        <li>硬件：原硬件还是「已分配」就自动装回；已不可用时会让你选一台同型号的。客户自有设备不用选，原台账记录已报废，会新建一条台账记录。</li>
+        <li data-testid="restore-hw-note">硬件一般不用管：原硬件闲置就自动装回；原硬件报修、报废或项目换过代理商，会按型号自动新建一条台账记录。只有原硬件被收回入库或装到了别的设备上，才会让你选一台同型号的。客户自有设备原台账已报废，会新建一条台账记录。</li>
       </ul>
 
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="restore-error">{{ err }}</p>

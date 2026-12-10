@@ -57,6 +57,7 @@ ACTION_LABELS = {
     "project.submit": "提交报备", "project.withdraw": "撤回报备", "project.approve": "通过报备", "project.reject": "驳回报备",
     "project.change_agent": "换代理商", "project.sign": "标记已签合同", "project.deliver": "标记已交付",
     "license.create": "新建许可", "license.renew": "续费", "license.set_end": "改到期日",
+    "license.set_products": "改开通模块",
     "user.create": "新建账号", "user.disable": "停用账号", "user.enable": "启用账号", "user.reset_password": "重置密码",
     "grant.create": "新增授权", "grant.update": "修改授权有效期", "grant.revoke": "撤销授权",
     "tenant.retention": "改数据保留天数", "settings.update": "修改平台设置", "audit.export": "导出操作日志",
