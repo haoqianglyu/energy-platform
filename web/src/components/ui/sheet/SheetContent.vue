@@ -23,6 +23,9 @@ const props = defineProps({
   disableOutsidePointerEvents: { type: Boolean, required: false },
   asChild: { type: Boolean, required: false },
   as: { type: null, required: false },
+  // 右上角关闭按钮：closeDisabled 禁用（如提交请求进行中）；closeClass 追加样式（如手机上放大可点区域）
+  closeDisabled: { type: Boolean, required: false },
+  closeClass: { type: [String, Array, Object], required: false },
 });
 const emits = defineEmits([
   "escapeKeyDown",
@@ -33,7 +36,7 @@ const emits = defineEmits([
   "closeAutoFocus",
 ]);
 
-const delegatedProps = reactiveOmit(props, "class", "side");
+const delegatedProps = reactiveOmit(props, "class", "side", "closeDisabled", "closeClass");
 
 const forwarded = useForwardPropsEmits(delegatedProps, emits);
 </script>
@@ -63,7 +66,9 @@ const forwarded = useForwardPropsEmits(delegatedProps, emits);
       <slot />
 
       <DialogClose
-        class="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none"
+        :disabled="closeDisabled"
+        data-slot="sheet-close"
+        :class="cn('ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none disabled:opacity-30', closeClass)"
       >
         <X class="size-4" />
         <span class="sr-only">Close</span>

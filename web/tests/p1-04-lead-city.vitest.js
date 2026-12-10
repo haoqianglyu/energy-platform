@@ -10,6 +10,8 @@ import { resolve as resolvePath } from 'node:path'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
+vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast }))
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   const fw = (k) => (...a) => api[k](...a)
@@ -33,6 +35,7 @@ beforeEach(() => {
   api.stationTypes = vi.fn(async () => [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }])
   api.resolveCity = vi.fn(async (a) => (a.includes('常州') ? '320400' : a.includes('无锡') ? '320200' : null))
   api.submitApplication = vi.fn(async (b) => ({ ...b, id: 9, flags: {} }))
+  toast.success.mockClear(); toast.error.mockClear()
   Object.assign(api, { applications: async () => ({ items: [], total: 0 }), gateways: async () => ({ counts: { offline: 0 } }), licenses: async () => ({ total: 0 }) })   // 侧栏角标刷新
 })
 afterEach(() => { w?.unmount(); w = null; document.body.innerHTML = ''; me.value = null; Element.prototype.animate = anim })
@@ -252,6 +255,206 @@ describe('报备抽屉 · 提交时等解析', () => {
     expect(api.submitApplication).not.toHaveBeenCalled()
     expect(vm.busy).toBe(false)
     expect($('form-error').textContent).toContain('请确认省市后再提交')
+  })
+})
+
+// #99 第 3 轮评审遗留：过时结果清缓存；代次守卫（seq / epoch，防旧请求回写）的时序用例；提交中不让关抽屉
+describe('报备抽屉 · 过时结果与代次守卫', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const pending = () => { const pend = []; api.resolveCity = vi.fn((a) => new Promise((ok, no) => pend.push({ a, ok, no }))); return pend }
+  const reopen = async () => { await w.setProps({ open: false }); await settle(); await w.setProps({ open: true }); await settle() }   // 父组件关再开（界面上提交中关不掉）
+  const fill = async (vm) => { Object.assign(vm.f, { customer_name: '新客户', project_name: '二号站', address: '江苏省苏州市工业园区星湖街' }); vm.f.prov = '320000'; vm.pickProv(); vm.f.city_code = '320500'; vm.pickCity(); await settle() }
+
+  test('过时的解析结果不留在缓存：地址改走再改回，提交时重新解析、按地址的市提交', async () => {
+    const vm = await drawer()
+    const pend = pending()
+    await typeAddr(vm, '江苏省常州市武进区湖塘镇 1 号')         // 失焦发出解析，还没返回
+    vm.f.address = '江苏省无锡市新吴区'; await nextTick()        // 改了地址没失焦
+    pend[0].ok('320400'); await settle()                       // 旧结果回来：过时，丢掉
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()   // 改回原样
+    api.resolveCity = vi.fn(async () => '320400')
+    await vm.submit(); await settle()
+    expect(vm.formErr).toBe('')
+    expect(api.resolveCity).toHaveBeenCalledWith('江苏省常州市武进区湖塘镇 1 号')
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320400' }))
+  })
+
+  // 守卫 1：旧请求（成功但过时 / 失败）只清自己的缓存，不清后发的
+  test.each([['成功', (p) => p.ok('320400')], ['失败', (p) => p.no(new Error('net'))]])('旧解析%s回来时不清掉新地址的缓存（提交不重复解析）', async (_, settleOld) => {
+    const vm = await drawer()
+    const pend = pending()
+    await typeAddr(vm, '江苏省常州市武进区湖塘镇 1 号')
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    settleOld(pend[0]); await settle()
+    pend[1].ok('320200'); await settle()
+    await vm.submit(); await settle()
+    expect(api.resolveCity).toHaveBeenCalledTimes(2)
+    expect(api.submitApplication).toHaveBeenCalledWith(expect.objectContaining({ city_code: '320200' }))
+  })
+
+  // 守卫 2：地址改走又改回原样，先发的旧请求最后回来，不覆盖后发请求的结果
+  test('地址改回原样后，先发的旧解析晚回来不覆盖', async () => {
+    const vm = await drawer()
+    const pend = pending()
+    await typeAddr(vm, '江苏省常州市武进区湖塘镇 1 号')
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号'); pend[1].ok('320200'); await settle()
+    await typeAddr(vm, '江苏省常州市武进区湖塘镇 1 号'); pend[2].ok('320400'); await settle()
+    expect(vm.f.city_code).toBe('320400')
+    pend[0].ok('320500'); await settle()
+    expect([vm.f.city_code, vm.city.parsed]).toEqual(['320400', '320400'])
+  })
+
+  // 守卫 3：等解析期间抽屉被关掉重开，旧提交等完解析后不提交新表单
+  test('等解析期间重开、新表单填好：旧提交不会把新表单提交出去', async () => {
+    const vm = await drawer()
+    const pend = pending()
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    const sub = vm.submit(); await settle()
+    await reopen(); await fill(vm)
+    pend[0].ok('320400'); await sub; await settle()
+    expect(api.submitApplication).not.toHaveBeenCalled()
+    expect([vm.formErr, vm.busy, vm.f.city_code]).toEqual(['', false, '320500'])
+  })
+
+  // 守卫 4：提交请求返回时抽屉已重开——结果不盖到新表单上（toast 告诉用户），busy 不被旧请求复位
+  test('提交请求成功返回时已重开：新表单不变成「已提交」，toast 提示结果', async () => {
+    const vm = await drawer()
+    let ok; api.submitApplication = vi.fn((b) => new Promise((r) => { ok = () => r({ ...b, id: 9, flags: {} }) }))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    const sub = vm.submit(); await settle()
+    await reopen()
+    ok(); await sub; await settle()
+    expect(vm.done).toBeNull()
+    expect($('application-done')).toBeNull()
+    expect(w.emitted('submitted')).toHaveLength(1)                   // 列表照常刷新
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('客户 / 一号站'), { duration: 8000 })
+  })
+
+  test('提交请求失败返回时已重开：错误不显示在新表单上，toast 提示', async () => {
+    const vm = await drawer()
+    let no; api.submitApplication = vi.fn(() => new Promise((_, r) => { no = () => r(Object.assign(new Error('x'), { detail: 'city_code bad' })) }))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    const sub = vm.submit(); await settle()
+    await reopen()
+    no(); await sub; await settle()
+    expect([vm.formErr, vm.touched.city_code]).toEqual(['', undefined])
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
+  // Codex #113 第 1 轮必须修 1：类型停用后的刷新也要在返回后再查代次
+  test('提交返回类型已停用、刷新类型列表卡住，期间重开填好新表单：旧刷新返回不改新表单的类型和错误', async () => {
+    const vm = await drawer()
+    api.submitApplication = vi.fn(async () => { throw Object.assign(new Error('x'), { code: 'station_type_disabled', detail: '站房类型已停用' }) })
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    let oldTypes; api.stationTypes = vi.fn(() => new Promise((r) => { oldTypes = r }))
+    vi.useFakeTimers()
+    const sub = vm.submit(); await vi.advanceTimersByTimeAsync(0)
+    expect(api.stationTypes).toHaveBeenCalledTimes(1)                // 旧提交在刷新类型，卡住
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(vm.closeLocked).toBe(false)                                // 15 秒后放开关闭
+    vi.useRealTimers()
+    api.stationTypes = vi.fn(async () => [{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }, { code: 'boiler', name: '锅炉房', sort: 20, status: 'active' }])
+    await reopen(); await fill(vm); vm.f.station_type = 'boiler'; await settle()
+    oldTypes([{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }]); await sub; await settle()
+    expect([vm.f.station_type, vm.formErr, vm.types.map((t) => t.code)]).toEqual(['boiler', '', ['air_compressor', 'boiler']])
+  })
+
+  test('打开时加载类型卡住，关了再开：旧的加载结果不覆盖新一次的', async () => {
+    const vm = await drawer()
+    let oldTypes; api.stationTypes = vi.fn(() => new Promise((r) => { oldTypes = r }))
+    await reopen()                                                     // 第一次打开（卡住）
+    api.stationTypes = vi.fn(async () => [{ code: 'boiler', name: '锅炉房', sort: 20, status: 'active' }])
+    await reopen()
+    expect([vm.f.station_type, vm.types.map((t) => t.code)]).toEqual(['boiler', ['boiler']])
+    oldTypes([{ code: 'air_compressor', name: '空压站', sort: 10, status: 'active' }]); await settle()
+    expect([vm.f.station_type, vm.types.map((t) => t.code), vm.typesErr]).toEqual(['boiler', ['boiler'], ''])
+  })
+
+  test('旧提交请求返回时新表单正在提交：busy 和「提交中」不被旧请求复位', async () => {
+    const vm = await drawer()
+    const oks = []; api.submitApplication = vi.fn((b) => new Promise((r) => oks.push(() => r({ ...b, id: 9, flags: {} }))))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    const sub = vm.submit(); await settle()
+    await reopen(); await fill(vm)
+    const sub2 = vm.submit(); await settle()
+    expect(vm.busy).toBe(true)
+    oks[0](); await sub; await settle()
+    expect([vm.busy, vm.closeLocked]).toEqual([true, true])
+    expect($('ap-submit').textContent).toContain('提交中')
+    oks[1](); await sub2; await settle()
+    expect($('application-done')).not.toBeNull()
+  })
+})
+
+describe('报备抽屉 · 提交中不让关', () => {
+  afterEach(() => { vi.useRealTimers() })
+  const close = () => document.body.querySelector('[data-slot="sheet-close"]')
+  const tryClose = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle()
+    const ov = document.body.querySelector('[data-slot="sheet-overlay"]')
+    ov.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); ov.click(); await settle()
+    close().click(); await settle()
+    $('ap-cancel')?.click(); await settle()
+  }
+  const closes = () => (w.emitted('update:open') || []).filter(([v]) => v === false).length
+
+  test('提交请求进行中：Esc、点遮罩、关闭按钮、取消都关不掉，按钮显示「提交中」；返回后能看到结果、能关', async () => {
+    const vm = await drawer()
+    let ok; api.submitApplication = vi.fn((b) => new Promise((r) => { ok = () => r({ ...b, id: 9, flags: {} }) }))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    const sub = vm.submit(); await settle()
+    expect($('ap-submit').textContent).toContain('提交中')
+    expect([close().disabled, $('ap-cancel').disabled]).toEqual([true, true])
+    await tryClose()
+    expect(closes()).toBe(0)
+    ok(); await sub; await settle()
+    expect($('application-done')).not.toBeNull()
+    expect(close().disabled).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle()
+    expect(closes()).toBe(1)                                         // 同样的操作，不在提交中就能关
+  })
+
+  test('等地址解析期间（提交中）同样关不掉', async () => {
+    const vm = await drawer()
+    api.resolveCity = vi.fn(() => new Promise(() => {}))
+    vm.f.address = '江苏省常州市武进区湖塘镇 1 号'; await nextTick()
+    vm.submit(); await settle()
+    expect(close().disabled).toBe(true)
+    await tryClose()
+    expect(closes()).toBe(0)
+  })
+
+  test('提交请求 15 秒还没返回：放开关闭；关掉后才返回的结果用 toast 告诉用户', async () => {
+    const vm = await drawer()
+    let ok; api.submitApplication = vi.fn((b) => new Promise((r) => { ok = () => r({ ...b, id: 9, flags: {} }) }))
+    await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+    vi.useFakeTimers()
+    const sub = vm.submit(); await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(14999)
+    expect(close().disabled).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    expect([close().disabled, vm.busy]).toEqual([false, true])
+    vi.useRealTimers()
+    close().click(); await settle()
+    expect(closes()).toBe(1)
+    await w.setProps({ open: false }); await settle()
+    ok(); await sub; await settle()
+    expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('等待审核'), { duration: 8000 })
+  })
+
+  test('提交中抽屉被卸载（如后退离开页面）：返回后结果用 toast 告诉用户；失败的 toast 不自动消失', async () => {
+    for (const fails of [false, true]) {
+      toast.success.mockClear(); toast.error.mockClear()
+      const vm = await drawer()
+      let fin; api.submitApplication = vi.fn((b) => new Promise((ok, no) => { fin = () => (fails ? no(new Error('net')) : ok({ ...b, id: 9, flags: {} })) }))
+      await typeAddr(vm, '江苏省无锡市新吴区长江路 7 号')
+      const sub = vm.submit(); await settle()
+      w.unmount(); w = null
+      fin(); await sub; await settle()
+      if (fails) expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('没有提交成功'), expect.objectContaining({ duration: Infinity }))
+      else expect(toast.success).toHaveBeenCalledWith(expect.stringContaining('等待审核'), { duration: 8000 })
+      document.body.innerHTML = ''
+    }
   })
 })
 
