@@ -121,6 +121,7 @@ export const api = {
   createVariant: (id, b) => req('POST', `/admin/models/${id}/variants`, b),
   updateVariant: (id, vid, b) => req('PATCH', `/admin/models/${id}/variants/${vid}`, b),
   createProfile: (id, b) => req('POST', `/admin/models/${id}/profiles`, b),
+  profilePlan: (b) => req('POST', '/admin/models/profile-plan', b),   // 点表上传预演：逐行校验 + 自动轮询块，只算不存（P1-20）
   publishProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/publish`, { confirm: true }),
   retireProfile: (pid) => req('POST', `/admin/models/profiles/${pid}/retire`, { confirm: true }),
   // 项目设备配置（/api/admin/*，二期第 7 / 8 段；PROJECT_DEVICE_CONFIG 关时 404，客户侧 403）

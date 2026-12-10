@@ -19,11 +19,15 @@ PATCH  /api/admin/models/{id}                    改型号；有已发布点表�
 POST   /api/admin/models/{id}/profiles           导入点表（JSON，指定 variant_id）→ 该用法的新草稿版本，返回校验结果
 POST   /api/admin/models/profiles/{id}/publish   发布；校验不过 → 422 并列出问题；发布后内容不可改（库层触发器兜底）
 POST   /api/admin/models/profiles/{id}/retire    停用一个已发布版本（已钉住它的设备不受影响）
+POST   /api/admin/models/profile-plan            点表上传预演：逐行校验 + 按地址连续自动生成轮询块，只算不存（规划 3.9）
 """
 from __future__ import annotations
 
 import re
+import threading
+import time
 import unicodedata
+from collections import deque
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -32,7 +36,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import api as A
-from . import authz, listing, registry, twin_site
+from . import authz, listing, pollplan, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -874,3 +878,110 @@ def profile_retire(profile_id: Annotated[int, Path(description="点表版本 id"
     """停用一个版本：已发布的停用后新设备不能再选它，已钉住它的设备不受影响；草稿停用 = 作废（例如导入了坏点表）。"""
     return _set_profile_status(profile_id, body, request, "retired")
 
+
+
+# ---------- 点表上传预演（规划 3.9，P1-20）：只算不存 ----------
+MAX_PLAN_ROWS = 1000
+MAX_PLAN_BYTES = 256 * 1024
+PLAN_RATE = (30, 60.0)                    # 每个账号 60 秒内最多 30 次（进程内计数，多进程各算各的）
+PLAN_RATE_DOC = ("每个账号 60 秒内最多 30 次，超了 429 rate_limited（带 Retry-After）；请求头 Content-Length 超过 256 KB 时 413 too_large"
+                 "（请求体已读完才判；没带 Content-Length 的分块请求靠行数 ≤ 1000、各字段长度上限兜底）。")
+_plan_calls: dict[int, deque] = {}
+_plan_lock = threading.Lock()
+
+
+class PlanRow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    row: int | None = _F("文件里的行号（回报问题用；不给按顺序 1、2、3…）", default=None, ge=1, le=100000)
+    fc: int | None = _F("功能码：3 保持寄存器 / 4 输入寄存器；不给按 3", default=None, ge=0, le=255)
+    addr: int | None = _F("寄存器地址（十进制，0–65535）；解析不出时给 null，该行报问题", default=None, ge=-(2**31), le=2**31)
+    key: str = _F("平台测点键（device_types.KEYS）", default="", max_length=60)
+    type: str = _F("数据类型：float32 / uint16 / int16（其余标「暂不支持」）", default="", max_length=20)
+    unit: str = _F("单位（须和字典一致）", default="", max_length=20)
+    scale: float | None = _F("倍率；不给 = 1", default=None, allow_inf_nan=False)
+    interval_s: float | None = _F("读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块；小于 0.1 s 的行报问题", default=None, gt=0, le=86400)
+    range: list[Annotated[float, Field(allow_inf_nan=False)]] | None = _F("量程 [下限, 上限]", default=None, min_length=2, max_length=2)
+    counter: StrictBool = _F("是否累计量（电能、累计运行时间等只增不减的计数器）", default=False)
+    note: str = _F("说明（名称 + 说明，进点表的 note）", default="", max_length=300)
+
+
+class PlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{
+        "byte_order": "ABCD", "manual": "某型变频器用户手册 V1.0 附录 Modbus 通讯协议",
+        "points": [{"row": 4, "addr": 4097, "key": "freq_hz", "type": "uint16", "unit": "Hz", "scale": 0.01, "interval_s": 1},
+                   {"row": 5, "addr": 4098, "key": "i", "type": "uint16", "unit": "A", "scale": 0.01, "interval_s": 1}]}]})
+    byte_order: str | None = _F("字节序：ABCD / CDAB / BADC / DCBA（float32 用）", default=None, max_length=8)
+    manual: str | None = _F("手册出处（原样进点表的 manual）", default=None, max_length=500)
+    points: list[PlanRow] = _F(f"测点行（≤ {MAX_PLAN_ROWS}）", min_length=1, max_length=MAX_PLAN_ROWS)
+
+
+class PlanRowOut(BaseModel):
+    row: int = _F("文件行号")
+    included: bool = _F("是否放进了点表（false：地址 / 功能码 / 数据类型不对、和别的行重叠、测点键重复）")
+    errors: list[str] = _F("这一行的问题（included = true 也可能有，例如测点键不在字典里：能存草稿，发布前要改好）")
+
+
+class PlanPollOut(BaseModel):
+    fc: int = _F("功能码")
+    start: int = _F("起始地址")
+    count: int = _F("寄存器个数（≤ 125）")
+    interval_s: float | None = _F("读周期（秒）；没有 = 网关缺省周期", default=None)
+
+
+class PlanStatsOut(BaseModel):
+    rows: int = _F("收到的行数")
+    points: int = _F("放进点表的测点数")
+    polls: int = _F("轮询块数")
+    registers: int = _F("每轮共读的寄存器数")
+
+
+class PlanOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "rows": [{"row": 4, "included": True, "errors": []}, {"row": 5, "included": True, "errors": []}],
+        "polls": [{"fc": 3, "start": 4097, "count": 2, "interval_s": 1}],
+        "content": {"byte_order": "ABCD", "manual": "某型变频器用户手册 V1.0 附录 Modbus 通讯协议",
+                    "polls": [{"fc": 3, "start": 4097, "count": 2, "interval_s": 1}],
+                    "points": [{"key": "freq_hz", "addr": 4097, "type": "uint16", "unit": "Hz", "scale": 0.01},
+                               {"key": "i", "addr": 4098, "type": "uint16", "unit": "A", "scale": 0.01}]},
+        "errors": [], "gateway_errors": [], "stats": {"rows": 2, "points": 2, "polls": 1, "registers": 2}}]})
+    rows: list[PlanRowOut] = _F("逐行结果，顺序同请求")
+    polls: list[PlanPollOut] = _F("自动生成的轮询块：按 (功能码, 读周期) 分组，地址首尾相接才合并，每块 ≤ 125 个寄存器")
+    content: dict = _F("拼好的点表内容（可直接交给「导入点表草稿」）")
+    errors: list[str] = _F("对 content 跑发布校验的结果，另含字节序不认识（空 = 发布校验能过）")
+    gateway_errors: list[str] = _F("网关收配置时的结构上限（轮询块 ≤ 64、测点 ≤ 512 等，同 cfgcheck）；不空时这份点表装不到网关上，前端不让保存")
+    stats: PlanStatsOut = _F("计数")
+
+
+def _plan_rate(uid: int) -> None:
+    n, win = PLAN_RATE
+    now = time.monotonic()
+    with _plan_lock:
+        q = _plan_calls.setdefault(uid, deque())
+        while q and now - q[0] >= win:
+            q.popleft()
+        if len(q) >= n:
+            wait = max(1, int(win - (now - q[0])) + 1)
+            raise ApiError(429, f"点表预演太频繁，{wait} 秒后再试", "rate_limited", headers={"Retry-After": str(wait)},
+                           extra={"retry_after_s": wait})
+        q.append(now)
+
+
+@router.post("/api/admin/models/profile-plan", tags=[T.MODELS], response_model=PlanOut, summary="点表上传预演（自动轮询块）",
+             responses=_errs((413, "请求体超过 256 KB"), (422, "请求体形状不对（行数超过 1000、字段超长、未知字段）"),
+                             (429, "调用太频繁")),
+             openapi_extra={**perm.admin(FEATURE, True), "x-rate-limit": PLAN_RATE_DOC})
+def profile_plan(body: PlanBody, request: Request):
+    """上传点表（Excel / CSV / JSON，前端解析成测点行）后的预览：逐行校验（测点键在标准字典里、单位一致、量程、地址范围、
+    功能码只收 03 / 04、数据类型只收 float32 / uint16 / int16，其余标「暂不支持」、地址重叠、测点键重复），并按地址连续自动合并
+    轮询块。只算不存、不记审计；权限同「导入点表草稿」。拿到的 content 交给 `POST /api/admin/models/{id}/profiles` 存成草稿。"""
+    with A.pool.connection() as c:
+        P = authz.principal(c, request)
+        P.require_admin_scope(FEATURE, True)
+    try:
+        size = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        size = 0
+    if size > MAX_PLAN_BYTES:
+        raise ApiError(413, f"请求体 {size // 1024} KB，超过上限 {MAX_PLAN_BYTES // 1024} KB", "too_large")
+    _plan_rate(P.user["id"])
+    return pollplan.plan([r.model_dump() for r in body.points], body.byte_order, body.manual)
