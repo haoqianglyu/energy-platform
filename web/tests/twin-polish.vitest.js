@@ -479,7 +479,11 @@ test('老问题：手机横滑、没有告警时，初始位置对齐到最左�
 // ---- 手机竖排折行（计划 §9.3）----
 // 看板 390 宽手机上工艺图的内容宽：390 − 2×12（Overview px-3）− 2×1（卡片边框）− 2×16（卡片 px-4）− 2×8（画布 .tw-canvas 内边距）
 const PHONE_W = 390 - 24 - 2 - 32 - 16
-const WRAP = { ...SITES, 'st-demo-02': v1(read('../config/twin/st-demo-02.json')), 'st-demo-03': v1(read('../config/twin/st-demo-03.json')) }
+// 并联的处理设备（两台冷干机，竖排各 300 宽 → 一列两行）：既有进口又有出口
+const DEV = (id, type, tag) => ({ id, type, tag, name: id, has_points: true })
+const PAR = { devices: [DEV('c1', 'compressor', 'C-01'), DEV('c2', 'compressor', 'C-02'), DEV('v1', 'tank', 'V-01'), DEV('d1', 'dryer', 'D-01'), DEV('d2', 'dryer', 'D-02'), DEV('hdr', 'header', 'PT-101'), { id: 'ws', type: 'workshop', name: '车间' }],
+  links: [['c1', 'v1'], ['c2', 'v1'], ['v1', 'd1'], ['v1', 'd2'], ['d1', 'hdr'], ['d2', 'hdr'], ['hdr', 'ws']] }
+const WRAP = { ...SITES, 'st-demo-02': v1(read('../config/twin/st-demo-02.json')), 'st-demo-03': v1(read('../config/twin/st-demo-03.json')), '并联冷干机': PAR }
 // 连线路径上的点（逐段插值），和 A1 的检查同一个办法；拐角圆角（Q）按控制点算，偏保守
 const pathPts = (d) => {
   const p = (d.match(/-?[\d.]+/g) || []).map(Number).reduce((a, v, i, arr) => (i % 2 ? a : [...a, [v, arr[i + 1]]]), []), out = []
@@ -535,4 +539,15 @@ test('折行不碰横向（桌面）图，也不碰没超宽的竖排：st-demo-
   const h = layout2D(SITES['6 台空压机'], 'h')
   expect([...h.nodes.values()].some((q) => q.exit || q.entry || q.top != null)).toBe(false)
   expect(new Set([...h.nodes].filter(([id]) => /^c\d$/.test(id)).map(([, q]) => q.x)).size).toBe(1)
+})
+
+test('折行 并联冷干机（一列两行）：设备仍在中轴上；上一台的出口管和下一台的进口管不相碰（管外沿 7 宽），不画成串联', () => {
+  const g = layout2D(PAR, 'v'), d1 = g.nodes.get('d1'), d2 = g.nodes.get('d2')
+  expect(d1.x).toBe(g.nodes.get('v1').x)
+  expect(d2.x).toBe(d1.x)
+  expect(d2.y).toBeGreaterThan(d1.y)
+  const out = pathPts(g.links.find((l) => l.a === 'd1').d), inn = pathPts(g.links.find((l) => l.b === 'd2').d)
+  let near = Infinity
+  for (const [x, y] of out) for (const [u, v] of inn) near = Math.min(near, Math.hypot(x - u, y - v))
+  expect(near).toBeGreaterThanOrEqual(7)
 })
