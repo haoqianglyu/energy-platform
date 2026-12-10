@@ -1,0 +1,79 @@
+{
+  "_comment": "dedup.resolve_city 的样例：tests/test_dedup.py 和 web/tests/p1-04-lead-city.vitest.js（mock 的解析）都读这份，两边结果必须一致",
+  "cases": [
+    {
+      "address": "江苏省无锡市新吴区长江路 7 号",
+      "city_code": "320200"
+    },
+    {
+      "address": "无锡市新吴区长江路7号",
+      "city_code": "320200"
+    },
+    {
+      "address": "无锡新吴区长江路7号",
+      "city_code": "320200"
+    },
+    {
+      "address": "江苏省苏州市工业园区星湖街",
+      "city_code": "320500"
+    },
+    {
+      "address": "江苏苏州工业园区",
+      "city_code": "320500"
+    },
+    {
+      "address": "上海市浦东新区张江路 1 号",
+      "city_code": "310100"
+    },
+    {
+      "address": "北京朝阳区",
+      "city_code": "110100"
+    },
+    {
+      "address": "重庆市璧山区",
+      "city_code": "500100"
+    },
+    {
+      "address": "吉林省长春市朝阳区",
+      "city_code": "220100"
+    },
+    {
+      "address": "吉林市船营区",
+      "city_code": "220200"
+    },
+    {
+      "address": "广西壮族自治区南宁市青秀区",
+      "city_code": "450100"
+    },
+    {
+      "address": "湖北省仙桃市",
+      "city_code": "429004"
+    },
+    {
+      "address": "海南省琼海市嘉积镇",
+      "city_code": "469002"
+    },
+    {
+      "address": "新疆维吾尔自治区乌鲁木齐市",
+      "city_code": "650100"
+    },
+    {
+      "address": "江苏省无锡市新吴区南京路 1 号",
+      "city_code": "320200",
+      "note": "地址中途出现别的市名：以开头的为准"
+    },
+    {
+      "address": "江苏省江阴市澄江街道",
+      "city_code": null,
+      "note": "县级市不在字典里 → 要提交人选市"
+    },
+    {
+      "address": "新吴区长江路",
+      "city_code": null
+    },
+    {
+      "address": "",
+      "city_code": null
+    }
+  ]
+}

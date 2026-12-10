@@ -1603,16 +1603,8 @@
             "title": "Agent Id"
           },
           "city_code": {
-            "anyOf": [
-              {
-                "maxLength": 6,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "City Code"
+            "title": "City Code",
+            "type": "string"
           },
           "contact_name": {
             "anyOf": [
@@ -1682,6 +1674,7 @@
         "required": [
           "customer_name",
           "address",
+          "city_code",
           "project_name",
           "station_type"
         ],
@@ -7614,6 +7607,32 @@
         "title": "ResetBody",
         "type": "object"
       },
+      "ResolvedCityOut": {
+        "examples": [
+          {
+            "city_code": "320200"
+          }
+        ],
+        "properties": {
+          "city_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "解析出的市级区划码（省市字典里的码）；地址里看不出市时为 null",
+            "title": "City Code"
+          }
+        },
+        "required": [
+          "city_code"
+        ],
+        "title": "ResolvedCityOut",
+        "type": "object"
+      },
       "RestoreBody": {
         "additionalProperties": false,
         "examples": [
@@ -10113,6 +10132,62 @@
         "tags": [
           "项目报备"
         ]
+      }
+    },
+    "/api/admin/applications/resolve-city": {
+      "get": {
+        "description": "报备表单输完地址后调用，把解析出的省市预先选上（用户可以改）。与提交报备时判「所选与地址不一致」用的是同一套规则。\n只读、不写库、不记审计。",
+        "operationId": "application_resolve_city",
+        "parameters": [
+          {
+            "description": "项目地址（报备表单里填的原文）",
+            "in": "query",
+            "name": "address",
+            "required": true,
+            "schema": {
+              "description": "项目地址（报备表单里填的原文）",
+              "maxLength": 200,
+              "title": "Address",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedCityOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "不是平台管理员或代理商管理员"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "从地址解析所在市",
+        "tags": [
+          "项目报备"
+        ],
+        "x-permission": {
+          "feature": "projects",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
       }
     },
     "/api/admin/applications/{app_id}": {
@@ -16921,7 +16996,7 @@
     },
     "/api/alarms": {
       "get": {
-        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复；历史 = 已恢复；unacked = 未确认（含已恢复未确认）。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
+        "description": "告警列表，游标分页（列表分页规范 §3、§6 第 1 项）+ 计数 counts（独立查询，与分页、anchor 无关）。\n当前 = 未恢复（一次性事件：未确认且未关闭）；历史 = 其余；unacked = 未确认（含已恢复未确认）。计数 active 只数未恢复的。没带 cursor 也没带 with_total 的旧式请求照旧返回精确 total。",
         "operationId": "alarms",
         "parameters": [
           {

@@ -58,6 +58,10 @@ export const PAGES = [
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
+  // P1-04：报备表单填完地址自动选上省市（strict 量省市这一块）；审核抽屉里「所选与地址不一致」标红（假数据 101：所选无锡、地址常州）
+  { app: 'admin', path: '/projects/applications', name: '管理 报备表单·省市自动选上', ready: '[data-testid=ap-city-auto]', strict: ['[data-testid=ap-city-field]'],
+    steps: [{ click: '[data-testid=project-apply]' }, { fill: '[data-testid=ap-address]', value: '江苏省常州市武进区湖塘镇 1 号' }, { click: '[data-testid=ap-customer]' }] },
+  { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
   { app: 'admin', path: '/registry/1', name: '管理 设备详情' },
