@@ -467,7 +467,9 @@ class GatewayRegistryDbTest(unittest.TestCase):
     def test_register_issue_reset_disable(self):
         gw = self.register()
         gid = gw["id"]
-        self.assertRegex(gid, r"^gw-[0-9a-hjkmnp-tv-z]{6}$")
+        # 走 asset_id 路径：网关编号 = 这台资产的资产编码小写（P1-09「一个编号」）
+        self.assertRegex(gid, r"^kd-gw-[0-9a-hjkmnp-tv-z]{6}$")
+        self.assertEqual((gid, gw["display_code"]), (gw["asset"]["asset_code"].lower(), gw["asset"]["asset_code"]))
         self.assertEqual((gw["lifecycle"], gw["config_source"], gw["credentials"]), ("pending", "yaml", []))
         self.assertEqual(self.q("SELECT status FROM device_asset WHERE gateway_id = %s", gid), "installed")
         # 确认码错 → 400；代理商 / 客户 → 403

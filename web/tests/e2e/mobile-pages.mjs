@@ -82,9 +82,10 @@ export const PAGES = [
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回对话框·总线下拉展开', ready: '[role=listbox]', strict: ['[role=listbox]'],
     steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }] },
-  // 原硬件在维修的那台：点「移回」被拒后露出「换一台硬件」和报错
+  // 找不到移出前硬件记录的那台（vfd-07，mockDevcfg.js 种子里的老数据）：点「移回」被拒后露出「换一台硬件」和报错。
+  // 原硬件在维修的那台（chiller-06）现在不带 asset_id 会按型号自动新建台账（P1-09），不再被拒
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·移回换硬件', ready: '[data-testid=restore-asset]', strict: ['[data-testid=restore-dialog]'],
-    steps: [...DEVCFG, ...RETIRED, { click: RESTORE }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
+    steps: [...DEVCFG, ...RETIRED, { click: '[data-card=vfd-07] [data-testid=card-restore], [data-code=vfd-07] [data-testid=restore-device]' }, { click: '[data-testid=restore-bus]' }, { click: '[role=option]:has-text("rs485-a")' }, { click: '[data-testid=restore-ok]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设置', steps: [{ click: '[data-testid=tab-settings]' }] },
