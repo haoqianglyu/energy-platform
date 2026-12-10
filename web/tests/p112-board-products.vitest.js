@@ -139,6 +139,18 @@ describe('总览卡片跟着模块显示', () => {
     expect(aiBits(w)).toEqual({ export: false, report: false, bar: false })
     expect(calls.ai).toBe(0)
   })
+  // 「每年浪费估算」卡片里的「诊断报告」链接（Codex 第 2 轮）：用「未接入」站的总览数据让卡片出来
+  const cardLink = (w) => { const c = w.findAll('section').find((x) => x.text().includes('每年浪费估算')); return { card: !!c, link: !!c?.find('a[href="/report"]').exists(), planned: !!c?.text().includes('报告（规划中）') } }
+  test('每年浪费估算卡片：开了设备运维时有「诊断报告」链接，切到没开的站链接和「规划中」都不出；直接打开没开的站也不出', async () => {
+    calls.aiData = AI_ON; overview.value = { site: { status: 'pending' } }
+    const w = await mountAt('/', Overview)
+    expect(cardLink(w)).toEqual({ card: true, link: true, planned: false })
+    stationId.value = 2; await settle()
+    expect(cardLink(w)).toEqual({ card: true, link: false, planned: false })
+    w.unmount(); mounted.pop()
+    const w2 = await mountAt('/', Overview)
+    expect(cardLink(w2)).toEqual({ card: true, link: false, planned: false })
+  })
   test('总览开着时切到没开设备运维的站：不再拉 AI 巡检', async () => {
     await mountAt('/', Overview)
     const n = calls.ai
