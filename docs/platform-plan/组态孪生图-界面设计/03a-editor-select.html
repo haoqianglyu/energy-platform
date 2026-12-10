@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="warm"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>编辑器 · 选中设备</title>
+<script>var t=new URLSearchParams(location.search).get('theme');if(t)document.documentElement.dataset.theme=t</script>
+<style>
+:root{
+  --font-sans:"Inter","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-serif:"Source Serif 4","Source Han Serif SC","Noto Serif SC","Songti SC","PingFang SC",serif;
+  --font-mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
+  --radius:10px;
+  /* 暖色（管理平台浅色默认变体） */
+  --bg:#f4f0e8;--fg:#2b2620;--card:#fbf9f4;--popover:#fffdf8;--muted:#ece6da;--muted-fg:#6b6456;--accent:#e9e3d6;
+  --border:#e3dccd;--border-strong:#d3c9b5;--input:#857a64;
+  --primary:#082756;--primary-fg:#ffffff;--primary-soft:#e3e6ea;--ring:#082756;
+  --success:#1f8f63;--success-ink:#18704c;--success-soft:#e4efe7;
+  --warning:#c9631c;--warning-ink:#9a4a12;--warning-soft:#f6e8da;
+  --destructive:#b8322a;--destructive-ink:#a82c24;--destructive-soft:#f5e1dc;
+  --info:#5d6875;--info-soft:#e8e8e6;
+  --sidebar:#efeae0;--sidebar-accent:#ddd5c6;--sidebar-accent-fg:#2b2620;--sidebar-border:#e3dccd;
+  --shadow-pop:0 12px 32px rgb(60 48 24 / .16),0 2px 6px rgb(60 48 24 / .08);--overlay:rgb(43 38 32 / .42);
+  --k1:#082756;--k2:#41a99a;
+  /* 状态色 / 物理量色（chart-tokens.css、themes.css 暖色） */
+  --st-good:#1f8f63;--st-warn:#dba81f;--st-crit:#b8322a;--st-crit-ink:#a82c24;--st-off:#8c8579;--q-pressure:#1e94ae;
+  /* 孪生图画布（新增 --tw-*） */
+  --tw-bg:#f1ece1;--tw-dot:#d5ccb9;--tw-tile:#fffdf8;--tw-tile-dim:#f7f3ea;--tw-well:#efe9dc;--tw-line:#b5a98f;--tw-sym:#4f483b;
+  --tw-ink:#2b2620;--tw-ink2:#4a453c;--tw-muted:#6b6456;--tw-chip:#f4f0e8;--tw-chip-line:#dcd3c0;--tw-shadow:rgb(60 48 24 / .10);
+  --tw-air:#3aa7bf;--tw-air-edge:#197d94;--tw-flow:#ffffff;--tw-idle:#d9d1c1;--tw-idle-edge:#a69c86;
+  --tw-sel:#082756;--tw-sel-soft:rgb(8 39 86 / .08);--tw-guide:#d6338a;--tw-port:#082756;
+  --m-chws:#2f86e8;--m-chwr:#7db6ee;--m-cws:#e0802a;--m-cwr:#e9b07a;--m-water:#6f8fb3;
+}
+:root[data-theme="light"]{
+  --font-serif:var(--font-sans);
+  --bg:#ffffff;--fg:#09090b;--card:#ffffff;--popover:#ffffff;--muted:#f4f4f5;--muted-fg:#6a6a73;--accent:#f4f4f5;
+  --border:#e4e4e7;--border-strong:rgb(0 0 0 / .12);--input:#8b8b94;
+  --success-soft:#e7f4ee;--warning:#d97706;--warning-ink:#b45309;--warning-soft:#fdf1e0;--destructive:#dc2626;--destructive-ink:#b91c1c;--destructive-soft:#fdeaea;--info:#5d6875;--info-soft:#eef0f2;
+  --sidebar:#fafafa;--sidebar-accent:#e8edf5;--sidebar-accent-fg:#082756;--sidebar-border:#e4e4e7;--primary-soft:#e8edf5;
+  --shadow-pop:0 12px 32px rgb(15 23 42 / .14),0 2px 6px rgb(15 23 42 / .06);--overlay:rgb(9 9 11 / .45);
+  --st-good:#0ca30c;--st-warn:#fab219;--st-crit:#d03b3b;--st-crit-ink:#b91c1c;--st-off:#8f8e87;--q-pressure:#4592e4;
+  --tw-bg:#f5f6f8;--tw-dot:#d9dde3;--tw-tile:#ffffff;--tw-tile-dim:#f7f8f9;--tw-well:#eef0f3;--tw-line:#aab2bd;--tw-sym:#3d4650;
+  --tw-ink:#0b0b0b;--tw-ink2:#42474e;--tw-muted:#6a6a73;--tw-chip:#f4f4f5;--tw-chip-line:#dcdde1;--tw-shadow:rgb(15 23 42 / .08);
+  --tw-air:#2fb3a5;--tw-air-edge:#0a7f73;--tw-idle:#dcdfe4;--tw-idle-edge:#a2a9b3;
+}
+:root[data-theme="dark"]{
+  --font-serif:var(--font-sans);
+  --bg:#09090b;--fg:#fafafa;--card:#111113;--popover:#18181b;--muted:#27272a;--muted-fg:#a1a1aa;--accent:#27272a;
+  --border:rgb(255 255 255 / .10);--border-strong:rgb(255 255 255 / .14);--input:rgb(255 255 255 / .35);
+  --primary:#41a99a;--primary-fg:#04211d;--primary-soft:rgb(65 169 154 / .12);--ring:#6cc7b9;
+  --success:#3cc48c;--success-ink:#5fd3a2;--success-soft:rgb(60 196 140 / .12);
+  --warning:#f5a524;--warning-ink:#fbbf24;--warning-soft:rgb(240 160 64 / .12);
+  --destructive:#f05252;--destructive-ink:#f87b7b;--destructive-soft:rgb(240 82 82 / .12);
+  --info:#8d98a5;--info-soft:rgb(255 255 255 / .06);
+  --sidebar:#0f0f11;--sidebar-accent:rgb(65 169 154 / .12);--sidebar-accent-fg:#8fd6cb;--sidebar-border:rgb(255 255 255 / .10);
+  --shadow-pop:0 16px 40px rgb(0 0 0 / .6),0 0 0 1px rgb(255 255 255 / .06);--overlay:rgb(0 0 0 / .62);
+  --k1:#41a99a;--k2:#41a99a;
+  --st-good:#22b455;--st-warn:#fab219;--st-crit:#e5484d;--st-crit-ink:#f87b7b;--st-off:#6b747c;--q-pressure:#4a95ee;
+  --tw-bg:#0b0e12;--tw-dot:#1d242c;--tw-tile:#151b22;--tw-tile-dim:#10151b;--tw-well:#1e2730;--tw-line:#3c4854;--tw-sym:#b4bec8;
+  --tw-ink:#e8eaec;--tw-ink2:#a3abb3;--tw-muted:#7a838b;--tw-chip:#1a2129;--tw-chip-line:#2c3640;--tw-shadow:rgb(0 0 0 / .35);
+  --tw-air:#1a9e93;--tw-air-edge:#0c5f58;--tw-flow:#c9fff8;--tw-idle:#3b444e;--tw-idle-edge:#262d35;
+  --tw-sel:#ffffff;--tw-sel-soft:rgb(255 255 255 / .07);--tw-guide:#ff5fb0;--tw-port:#8fd6cb;
+}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--sidebar);color:var(--fg);font:14px/1.5 var(--font-sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+.ic{flex:none;display:inline-block;vertical-align:middle}
+.mono{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--muted-fg)}
+.logo .k1{fill:var(--k1)}.logo .k2{fill:var(--k2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 14px;border-radius:8px;border:1px solid transparent;font-size:14px;font-weight:500;white-space:nowrap;cursor:pointer;background:transparent}
+.btn.sm{height:32px;padding:0 10px;font-size:13px}.btn.xs{height:26px;padding:0 8px;font-size:12px;border-radius:6px;gap:4px}
+.btn.primary{background:var(--primary);color:var(--primary-fg);box-shadow:0 1px 2px rgb(0 0 0 / .12)}
+.btn.outline{border-color:var(--border-strong);background:var(--card)}
+.btn.ghost{color:var(--fg)}.btn.ghost:hover{background:var(--muted)}
+.btn.danger{color:var(--destructive-ink);border-color:color-mix(in srgb,var(--destructive) 40%,transparent);background:var(--card)}
+.btn.icon{width:32px;padding:0}.btn[disabled]{opacity:.45;cursor:not-allowed;box-shadow:none}
+.link{color:var(--primary);font-weight:500;cursor:pointer;white-space:nowrap}
+:root[data-theme="dark"] .link{color:#8fd6cb}
+.badge{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:500;white-space:nowrap;border:1px solid var(--border-strong);background:var(--card)}
+.badge.soft{border-color:transparent;background:var(--muted)}
+.badge.ok{border-color:transparent;background:var(--success-soft);color:var(--success-ink)}
+.badge.warn{border-color:transparent;background:var(--warning-soft);color:var(--warning-ink)}
+.badge.err{border-color:transparent;background:var(--destructive-soft);color:var(--destructive-ink)}
+.badge.pri{border-color:transparent;background:var(--primary-soft);color:var(--primary)}
+:root[data-theme="dark"] .badge.pri{color:#8fd6cb}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.seg{display:inline-flex;padding:3px;border-radius:9px;background:var(--muted);gap:2px}
+.seg button{height:28px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:var(--muted-fg);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+.seg button.on{background:var(--card);color:var(--fg);box-shadow:0 1px 2px rgb(0 0 0 / .10),0 0 0 1px var(--border)}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.kbd{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:4px;border:1px solid var(--border-strong);background:var(--card);font:500 10.5px var(--font-mono);color:var(--muted-fg)}
+.canvas{background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px);background-size:20px 20px}
+
+.tw{display:block;width:100%;height:auto;font-family:var(--font-sans)}
+.tw text{fill:var(--tw-ink)}
+.tw-tile{fill:var(--tw-tile);stroke:var(--tw-line);stroke-width:1.25}
+.tw-tile.dashed{stroke-dasharray:4 3;fill:var(--tw-tile-dim)}
+.tw-tile.alarm{stroke:var(--st-crit);stroke-width:1.5}
+.tw-alarm-halo{fill:var(--st-crit);opacity:.1}
+.tw-shadow{fill:var(--tw-shadow)}
+.tw-well{fill:var(--tw-well)}
+.tw-seam{stroke:var(--tw-line);stroke-width:1;opacity:.55;fill:none}
+.tw-sym{fill:none;stroke:var(--tw-sym);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.tw-sym.thin{stroke-width:1.3}.tw-sym.dash{stroke-dasharray:2.5 2.5}
+.tw-name{font-size:12px;font-weight:600;fill:var(--tw-ink)}
+.tw-chip{fill:var(--tw-chip);stroke:var(--tw-chip-line);stroke-width:1}
+.tw-tag{font:500 10px var(--font-mono);fill:var(--tw-ink2)}
+.tw-val{font:600 13px var(--font-mono);fill:var(--tw-ink);font-variant-numeric:tabular-nums}
+.tw-val.big{font-size:17px;letter-spacing:-.02em}
+.tw-val.dim,.tw .dim{fill:var(--tw-muted)}
+.tw-unit{font:400 10px var(--font-sans);fill:var(--tw-muted);letter-spacing:0}
+.tw-st{font-size:11px;fill:var(--tw-ink2)}
+.tw-tick{font:400 8.5px var(--font-mono);fill:var(--tw-muted)}
+.tw-inst{font:600 9.5px var(--font-mono);fill:var(--tw-ink2)}.tw-inst.sm{font-weight:400;font-size:8.5px}
+.tw-track{fill:var(--tw-well)}
+.tw-band{fill:var(--q-pressure);opacity:.28}
+.tw-bandline{stroke:var(--q-pressure);stroke-width:1;fill:none}
+.tw-cur{stroke:var(--tw-ink);stroke-width:1.6;fill:none}.tw-cur-fill{fill:var(--tw-ink)}
+.tw-header{fill:var(--tw-air);stroke:var(--tw-air-edge);stroke-width:1.25}
+.tw-pipe-case{fill:none;stroke:var(--tw-air-edge);stroke-width:7;stroke-linecap:butt}
+.tw-pipe{fill:none;stroke:var(--tw-air);stroke-width:4.5;stroke-linecap:butt}
+.tw-flow{fill:none;stroke:var(--tw-flow);stroke-width:1.5;stroke-dasharray:4 10;stroke-linecap:round}
+.tw-arrow{display:none}
+.tw-pipe-g.idle .tw-pipe-case{stroke:var(--tw-idle-edge)}.tw-pipe-g.idle .tw-pipe{stroke:var(--tw-idle)}
+.tw-badge-ink{stroke:#fff;stroke-width:1.8;stroke-linecap:round;fill:none}
+.st-fill-run{fill:var(--st-good)}.st-fill-stop{fill:var(--st-off)}.st-fill-alarm{fill:var(--st-crit)}.st-fill-offline{fill:var(--st-off)}.st-fill-nopoint{fill:none}
+.st-ring-stop{fill:none;stroke:var(--st-off);stroke-width:1.5}
+.st-ring-offline{fill:none;stroke:var(--st-off);stroke-width:1.5;stroke-linecap:round}
+.st-ring-nopoint{fill:none;stroke:var(--st-off);stroke-width:1.5;stroke-dasharray:2 2}
+.st-stroke-run{stroke:var(--st-good)}.st-stroke-alarm{stroke:var(--st-crit)}.st-stroke-stop,.st-stroke-offline{stroke:var(--st-off)}
+.st-txt-alarm{fill:var(--st-crit-ink);font-weight:600}.st-txt-stop,.st-txt-offline,.st-txt-nopoint{fill:var(--tw-muted)}
+.tw-node.is-offline{opacity:.75}
+
+html,body{height:100%;overflow:hidden}body{background:var(--bg);display:flex;flex-direction:column}
+.etop{height:52px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--border);background:var(--card)}
+.etop .title{display:flex;align-items:center;gap:10px;font-weight:600;font-size:14.5px;white-space:nowrap}
+.etop .sep{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+.etop .mid{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:10px;align-items:center}
+.etop .r{margin-left:auto;display:flex;align-items:center;gap:8px}
+.tool{display:inline-flex;padding:3px;border-radius:10px;background:var(--muted);gap:2px}
+.tool button{height:30px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--muted-fg);font-size:13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.tool button.on{background:var(--primary);color:var(--primary-fg);box-shadow:0 1px 2px rgb(0 0 0 / .15)}.tool button.on .kbd{background:transparent;border-color:color-mix(in srgb,currentColor 40%,transparent);color:inherit}
+.tool button[disabled]{opacity:.4}.tool.ico button{padding:0 8px}
+.saved{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted-fg);white-space:nowrap}.saved .ic{color:var(--success)}
+.ebody{flex:1;display:flex;min-height:0}
+.lp{width:252px;flex:none;border-right:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;min-height:0}
+.rp{width:316px;flex:none;border-left:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.srch{margin:12px;height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--muted-fg);font-size:13px}.srch span:not(.kbd){flex:1;white-space:nowrap}.srch .kbd{flex:none}
+.lp-sec{padding:0 12px 4px}.lp-h{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--muted-fg);padding:8px 0 6px;letter-spacing:.02em}.lp-h i{font-style:normal;font-weight:400;margin-left:auto}
+.dev{display:flex;align-items:center;gap:9px;height:38px;padding:0 8px;border-radius:8px;font-size:13px;border:1px solid transparent}
+.dev .th{width:26px;height:26px;border-radius:7px;background:var(--muted);display:inline-flex;align-items:center;justify-content:center;color:var(--muted-fg);flex:none}
+.dev b{font-weight:500;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dev .tag{font:11px var(--font-mono);color:var(--muted-fg)}
+.dev .on{color:var(--success);display:inline-flex}.dev.sel{background:var(--primary-soft);border-color:color-mix(in srgb,var(--primary) 30%,transparent)}
+.dev.new{border:1px dashed var(--warning);background:var(--warning-soft)}.dev.new .th{background:var(--card);color:var(--warning-ink)}.dev.new .tip{font-size:11.5px;color:var(--warning-ink);white-space:nowrap}
+.sym-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.sym{height:62px;border:1px solid var(--border);border-radius:9px;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;color:var(--fg)}
+.sym svg{color:var(--tw-sym)}
+.lp-foot{margin-top:auto;border-top:1px solid var(--border);padding:10px 12px;font-size:12.5px;color:var(--muted-fg);display:flex;align-items:center;gap:8px}
+.stage{flex:1;min-width:0;position:relative;overflow:hidden}
+.stage>svg.tw{position:absolute;left:50%;top:47%;transform:translate(-50%,-50%);width:calc(100% - 72px);max-height:calc(100% - 96px)}
+.float{position:absolute;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--card);border:1px solid var(--border);box-shadow:0 2px 8px rgb(0 0 0 / .08);font-size:12.5px;color:var(--muted-fg)}
+.float .btn{height:28px;border-radius:7px;padding:0 8px;font-size:12.5px;color:var(--fg)}.float .btn.icon{width:28px;padding:0;color:var(--muted-fg)}
+.float .btn.act{background:var(--primary-soft);color:var(--primary)}:root[data-theme="dark"] .float .btn.act{color:#8fd6cb}
+.float .pct{font:500 12px var(--font-mono);padding:0 6px;color:var(--fg)}.float .sep{width:1px;height:16px;background:var(--border-strong);margin:0 3px}
+.hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:var(--fg);color:var(--bg);font-size:12.5px;font-weight:500;box-shadow:0 4px 14px rgb(0 0 0 / .18);white-space:nowrap}
+.hint .kbd{background:transparent;border-color:color-mix(in srgb,currentColor 45%,transparent);color:inherit}
+.mini{position:absolute;right:14px;bottom:14px;width:196px;border-radius:10px;border:1px solid var(--border);background:var(--card);box-shadow:0 2px 8px rgb(0 0 0 / .08);padding:8px;overflow:hidden}
+.mini svg text,.mini svg .tw-chip,.mini svg .tw-flow{display:none}.mini .vp{position:absolute;inset:5px 5px 5px 5px;border:1.5px solid var(--tw-sel);border-radius:6px;background:var(--tw-sel-soft)}
+.rp-h{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+.rp-h .th{width:34px;height:34px;border-radius:9px;background:var(--primary-soft);color:var(--primary);display:inline-flex;align-items:center;justify-content:center}:root[data-theme="dark"] .rp-h .th{color:#8fd6cb}
+.rp-h b{display:block;font-size:14.5px}.rp-h span{font-size:12px;color:var(--muted-fg)}
+.rp-s{padding:14px 16px;border-bottom:1px solid var(--border)}.rp-s h4{margin:0 0 10px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}.rp-s h4 i{font-style:normal;font-weight:400;color:var(--muted-fg);margin-left:auto;font-size:12px}
+.f{display:grid;grid-template-columns:52px 1fr;align-items:center;gap:8px;margin-bottom:8px;font-size:13px}.f>label{color:var(--muted-fg)}
+.in{height:32px;padding:0 10px;border-radius:7px;border:1px solid var(--border-strong);background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px;min-width:0}
+.in.focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 18%,transparent)}
+.in span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.in .ic{color:var(--muted-fg)}
+.f2{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}.f2 .in{padding:0 8px}.f2 .in em{font-style:normal;color:var(--muted-fg);font-size:11.5px}
+.bind{display:grid;grid-template-columns:76px 1fr;align-items:center;gap:8px;margin-bottom:7px;font-size:13px}
+.bind label{display:flex;flex-direction:column;line-height:1.25}.bind label small{font:10.5px var(--font-mono);color:var(--muted-fg)}
+.bind .in .auto{font-size:10.5px;padding:0 5px;border-radius:4px;background:var(--success-soft);color:var(--success-ink);flex:none}
+.bind .in.empty{border-style:dashed;color:var(--muted-fg)}
+.bandv{position:relative;height:30px;margin:4px 2px 12px}.bandv .tr{position:absolute;left:0;right:0;top:12px;height:6px;border-radius:3px;background:var(--muted)}
+.bandv .bd{position:absolute;top:12px;height:6px;left:44%;width:26%;background:color-mix(in srgb,var(--q-pressure) 45%,transparent);border-left:2px solid var(--q-pressure);border-right:2px solid var(--q-pressure)}
+.bandv .lim{position:absolute;top:8px;width:2px;height:14px;background:var(--st-crit)}.bandv small{position:absolute;top:22px;font:10px var(--font-mono);color:var(--muted-fg);transform:translateX(-50%)}
+.rp-f{margin-top:auto;padding:12px 16px;display:flex;gap:8px;border-top:1px solid var(--border)}
+.media{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.med{height:34px;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;border:1px solid var(--border);font-size:13px;background:var(--bg)}
+.med i{width:18px;height:6px;border-radius:3px;flex:none}.med.on{border-color:var(--primary);box-shadow:inset 0 0 0 1px var(--primary);font-weight:500}
+.note{font-size:12.5px;color:var(--muted-fg);display:flex;gap:8px;line-height:1.5}.note .ic{margin-top:2px;flex:none}
+.ebar{height:36px;flex:none;display:flex;align-items:center;gap:14px;padding:0 14px;border-top:1px solid var(--border);background:var(--card);font-size:12.5px;color:var(--muted-fg)}
+.ebar .cnt{display:inline-flex;align-items:center;gap:5px;font-weight:500}.ebar .cnt.w{color:var(--warning-ink)}.ebar .cnt.e{color:var(--muted-fg)}
+.ebar .cur{display:flex;align-items:center;gap:8px;color:var(--fg);min-width:0}.ebar .r{margin-left:auto;display:flex;gap:16px;align-items:center}
+/* 画布叠加层 */
+.sel-box{fill:var(--tw-sel-soft);stroke:var(--tw-sel);stroke-width:1.5}
+.sel-h{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.5}
+.guide{stroke:var(--tw-guide);stroke-width:1;stroke-dasharray:4 3;fill:none}.guide-t{font:600 10px var(--font-mono);fill:var(--tw-guide)}.guide-s{stroke:var(--tw-guide);stroke-width:1;fill:none}
+.port{fill:var(--tw-tile);stroke:var(--tw-port);stroke-width:1.75}.port.used{fill:var(--tw-line);stroke:none;opacity:.8}
+.port.src{fill:var(--tw-port)}.port-ring{fill:color-mix(in srgb,var(--st-good) 22%,transparent);stroke:var(--st-good);stroke-width:1.75}
+.rubber{fill:none;stroke:var(--tw-air);stroke-width:4.5;stroke-dasharray:9 6;stroke-linecap:round}
+.bend{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.5}
+.tip-bg{fill:var(--fg)}.tip-t{font:500 11px var(--font-sans);fill:var(--bg) !important}
+.cur-arrow{fill:var(--fg);stroke:var(--bg);stroke-width:1.25}
+.ghost-node{opacity:.55}
+.unplaced{fill:none;stroke:var(--warning);stroke-width:1.25;stroke-dasharray:5 4}
+.unplaced-t{font:500 11px var(--font-sans);fill:var(--warning-ink) !important}
+</style></head><body><header class="etop">
+  <button class="btn ghost sm"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>返回项目</button><span class="sep"></span>
+  <div class="title">华东精密 · 一号空压站<span class="badge warn">草稿</span><span class="muted" style="font-weight:400;font-size:12.5px">基于第 7 版</span></div>
+  <span class="sep"></span>
+  <button class="btn ghost icon" title="撤销 ⌘Z"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6M21 17a9 9 0 0 0-15-6.7L3 13"/></svg></button><button class="btn ghost icon" title="重做 ⇧⌘Z"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7v6h-6M3 17a9 9 0 0 1 15-6.7l3 2.7"/></svg></button>
+  <div class="mid">
+    <div class="tool"><button class="on"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l7.1 17 2.5-7.4L21 11.1Z"/></svg>选择<span class="kbd">V</span></button><button class=""><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6a3 3 0 0 1 3 3v6a3 3 0 0 0 3 3h6M3 6a1 1 0 1 0 0 .01M21 18a1 1 0 1 0 0 .01"/></svg>管道<span class="kbd">P</span></button><button class=""><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>文字<span class="kbd">T</span></button><button class=""><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></svg>区域<span class="kbd">R</span></button></div>
+    <div class="tool ico"><button  title="对齐"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20M8 6h10v4H8ZM8 14h6v4H8Z"/></svg></button><button  title="对齐"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M6 6h12v4H6ZM8 14h8v4H8Z"/></svg></button><button  title="对齐"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4h20M6 8h4v10H6ZM14 8h4v6h-4Z"/></svg></button><button  title="对齐"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20M20 2v20M9 7h6v10H9Z"/></svg></button></div>
+    <button class="btn ghost sm"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M15 9h.01M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></svg>重新自动排布</button>
+  </div>
+  <div class="r"><span class="saved"><svg class="ic " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9ZM9 14l2 2 4-4"/></svg>已保存 14:32</span><button class="btn ghost sm"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/></svg>预览</button><button class="btn outline sm"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7M7 3v4a1 1 0 0 0 1 1h7"/></svg>保存草稿<span class="kbd">⌘S</span></button><button class="btn primary sm"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>发布…</button></div>
+</header><div class="ebody"><aside class="lp">
+  <div class="srch"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3"/></svg><span>搜设备、位号、图元</span><span class="kbd">/</span></div>
+  <div style="overflow:hidden;flex:1;min-height:0">
+  <div class="lp-sec"><div class="lp-h">未摆放<i>1</i></div>
+    <div class="dev new"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></span><b>4# 空压机</b><span class="tip">拖到画布</span></div></div>
+  <div class="lp-sec"><div class="lp-h">本站设备<i>6 台已上图</i></div>
+    <div class="muted" style="font-size:11.5px;padding:6px 8px 2px">空压机</div><div class="dev sel"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1ZM6 16h.01M10 16h.01"/></svg></span><b>1# 空压机</b><span class="tag">C-01</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div><div class="dev"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1ZM6 16h.01M10 16h.01"/></svg></span><b>2# 空压机</b><span class="tag">C-02</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div><div class="dev"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1ZM6 16h.01M10 16h.01"/></svg></span><b>3# 空压机</b><span class="tag">C-03</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div><div class="muted" style="font-size:11.5px;padding:6px 8px 2px">后处理</div><div class="dev"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4a2 2 0 0 0 1-1.7ZM3.3 7 12 12l8.7-5M12 22V12"/></svg></span><b>冷干机</b><span class="tag">D-01</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div><div class="muted" style="font-size:11.5px;padding:6px 8px 2px">仪表</div><div class="dev"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0"/></svg></span><b>总管压力</b><span class="tag">PT-101</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div><div class="dev"><span class="th"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 14l4-4M3.3 19a10 10 0 1 1 17.4 0"/></svg></span><b>供气流量</b><span class="tag">FT-101</span><span class="on"><svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg></span></div></div>
+  <div class="lp-sec" style="padding-top:6px"><div class="lp-h">示意图元<i>拖到画布</i></div>
+    <div class="sym-grid"><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="8" y="2" width="10" height="22" rx="5"/></svg>储气罐</div><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="4" y="3" width="18" height="7" rx="2"/><rect x="8" y="10" width="10" height="14" rx="4"/></svg>过滤器</div><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="10" width="22" height="6" rx="3"/></svg>总管</div><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><rect x="3" y="8" width="20" height="7" rx="2"/><path d="M8 15v6M13 15v6M18 15v6"/></svg>分气块</div><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 22V11l6 4v-4l6 4V5h6v17z"/></svg>车间</div><div class="sym"><svg width="26" height="26" viewBox="0 0 26 26" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8v10l10-5zM23 8v10l-10-5zM13 13V6M9 6h8"/></svg>球阀</div></div></div>
+  </div>
+  <div class="lp-foot"><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10 10 0 0 1 12 5c6.4 0 10 7 10 7a13 13 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 1 0 4.2 4.2"/></svg>已隐藏 1 台 · 总进线电表<a class="link" style="margin-left:auto">恢复</a></div>
+</aside><div class="stage canvas">
+  <svg class="tw " viewBox="-10 -10 1200 614" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="空压站工艺流程图">
+  <g transform="translate(110,516)"><rect x="-78" y="-58" width="156" height="140" rx="12" class="unplaced"/><text x="-66" y="-40" class="unplaced-t">未摆放 · 1</text></g>
+  <g class="tw-pipes"><g class="tw-pipe-g" data-id="p1"><path d="M170,96L212,96" class="tw-pipe-case"/><path d="M170,96L212,96" class="tw-pipe"/><path d="M170,96L212,96" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p2"><path d="M170,236L212,236" class="tw-pipe-case"/><path d="M170,236L212,236" class="tw-pipe"/><path d="M170,236L212,236" class="tw-flow"/></g><g class="tw-pipe-g idle" data-id="p3"><path d="M170,376L212,376" class="tw-pipe-case"/><path d="M170,376L212,376" class="tw-pipe"/></g><g class="tw-pipe-g" data-id="p4"><path d="M224,236L284,236" class="tw-pipe-case"/><path d="M224,236L284,236" class="tw-pipe"/><path d="M224,236L284,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(254,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p5"><path d="M340,236L390,236" class="tw-pipe-case"/><path d="M340,236L390,236" class="tw-pipe"/><path d="M340,236L390,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(365,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p6"><path d="M434,236L466,236" class="tw-pipe-case"/><path d="M434,236L466,236" class="tw-pipe"/><path d="M434,236L466,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p7"><path d="M582,236L614,236" class="tw-pipe-case"/><path d="M582,236L614,236" class="tw-pipe"/><path d="M582,236L614,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p8"><path d="M658,236L708,236" class="tw-pipe-case"/><path d="M658,236L708,236" class="tw-pipe"/><path d="M658,236L708,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(683,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p9"><path d="M764,236L811,236" class="tw-pipe-case"/><path d="M764,236L811,236" class="tw-pipe"/><path d="M764,236L811,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p9b"><path d="M841,236L933,236" class="tw-pipe-case"/><path d="M841,236L933,236" class="tw-pipe"/><path d="M841,236L933,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(887,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p10"><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-pipe-case"/><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-pipe"/><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p11"><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-pipe-case"/><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-pipe"/><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-flow"/></g></g>
+  <g class="tw-nodes"><g class="tw-node k-compressor" data-id="c1" transform="translate(110,96)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big">30.5</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">37 kW 定频</text><text x="-48.040000000000006" y="61" class="tw-name">1# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-01</text></g><circle transform="translate(-33.57,74)" r="4" class="st-fill-run"/><text x="-25.57" y="78" class="tw-st st-txt-run">运行 · 加载</text></g><g class="tw-node k-compressor" data-id="c2" transform="translate(110,236)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big">11.2</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">37 kW 定频</text><text x="-48.040000000000006" y="61" class="tw-name">2# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-02</text></g><circle transform="translate(-33.57,74)" r="4" class="st-fill-run"/><text x="-25.57" y="78" class="tw-st st-txt-run">运行 · 卸载</text></g><g class="tw-node k-compressor" data-id="c3" transform="translate(110,376)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big dim">0.0</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">55 kW 变频</text><text x="-48.040000000000006" y="61" class="tw-name">3# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-03</text></g><circle transform="translate(-33.57,74)" r="3.25" class="st-ring-stop"/><text x="-25.57" y="78" class="tw-st st-txt-stop">停机 · 备用</text></g><g class="tw-node k-manifold" data-id="mf" transform="translate(218,236)"><rect x="-6" y="-158" width="12" height="316" rx="6" class="tw-header"/></g><g class="tw-node k-tank" data-id="v1" transform="translate(312,236)"><path d="M-18,82v12m36,-12v12M-24,94h12m24,0h12" class="tw-sym thin"/><rect x="-28" y="-86.5" width="56" height="176" rx="28" class="tw-shadow"/><rect x="-28" y="-88" width="56" height="176" rx="28" class="tw-tile"/>
+      <path d="M-25,-62h50M-25,62h50" class="tw-seam"/>
+      <rect x="-5" y="-58" width="10" height="116" rx="5" class="tw-track"/>
+      <rect x="-5" y="-23.19999999999999" width="10" height="30.159999999999997" class="tw-band"/>
+      <path d="M-9,-23.19999999999999h18M-9,6.960000000000008h18" class="tw-bandline"/>
+      <path d="M-13,-0.46399999999999864h26" class="tw-cur"/><path d="M-13,-0.46399999999999864l-6,-4v8z" class="tw-cur-fill"/>
+      <text x="13" y="-26.19999999999999" class="tw-tick">0.75</text><text x="13" y="16.960000000000008" class="tw-tick">0.62</text><text x="-31.6" y="107" class="tw-name">湿罐</text><g><rect x="-1.6000000000000014" y="96.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="15" y="107.5" text-anchor="middle" class="tw-tag">V-01</text></g><text x="0" y="124" text-anchor="middle" class="tw-val">0.652<tspan class="tw-unit" dx="3">MPa</tspan></text></g><g class="tw-node k-filter" data-id="f1" transform="translate(412,236)"><rect x="-22" y="-8.5" width="44" height="20" rx="5" class="tw-shadow"/><rect x="-15" y="10" width="30" height="42" rx="9" class="tw-tile"/>
+      <path d="M-9,20h18M-9,27h18M-9,34h18M-9,41h18" class="tw-sym thin dash"/>
+      <rect x="-22" y="-10" width="44" height="20" rx="5" class="tw-tile"/>
+      <path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin"/><g transform="translate(0,42)"><text x="-43.6" y="29" class="tw-name">前置过滤</text><g><rect x="10.399999999999999" y="18.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="27" y="29.5" text-anchor="middle" class="tw-tag">F-01</text></g><text x="0" y="46" text-anchor="middle" class="tw-val"><tspan class="tw-unit">ΔP </tspan>8<tspan class="tw-unit" dx="3">kPa</tspan></text></g></g><g class="tw-node k-dryer" data-id="d1" transform="translate(524,236)"><rect x="-62" y="-46" width="124" height="92" rx="14" class="tw-alarm-halo"/><rect x="-58" y="-40.5" width="116" height="84" rx="10" class="tw-shadow"/><rect x="-58" y="-42" width="116" height="84" rx="10" class="tw-tile alarm"/><rect x="-53" y="-30" width="3" height="60" rx="1.5" class="st-fill-alarm"/>
+      <rect x="-44" y="-18" width="36" height="36" rx="8" class="tw-well"/>
+      <path d="M-26,-12v24M-36.4,-6l20.8,12M-36.4,6l20.8,-12M-29.5,-12l3.5,3.5l3.5,-3.5M-29.5,12l3.5,-3.5l3.5,3.5" class="tw-sym st-stroke-alarm"/>
+      <text x="0" y="-3" class="tw-val big">8.6</text><text x="0" y="12" class="tw-unit">℃ 露点</text>
+      <text x="0" y="27" class="tw-unit">运行 2.1 kW</text>
+      <g transform="translate(54,-38)"><circle r="9" class="st-fill-alarm"/><path d="M0,-4.5v5M0,3.6v.4" class="tw-badge-ink"/></g><text x="-37.6" y="61" class="tw-name">冷干机</text><g><rect x="4.399999999999999" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="21" y="61.5" text-anchor="middle" class="tw-tag">D-01</text></g><path transform="translate(-44.57,74)" d="M0,-4.6L4.8,3.8H-4.8Z" class="st-fill-alarm"/><text x="-36.57" y="78" class="tw-st st-txt-alarm">告警 · 露点偏高</text></g><g class="tw-node k-filter" data-id="f2" transform="translate(636,236)"><rect x="-22" y="-8.5" width="44" height="20" rx="5" class="tw-shadow"/><rect x="-15" y="10" width="30" height="42" rx="9" class="tw-tile dashed"/>
+      <path d="M-9,20h18M-9,27h18M-9,34h18M-9,41h18" class="tw-sym thin dash"/>
+      <rect x="-22" y="-10" width="44" height="20" rx="5" class="tw-tile dashed"/>
+      <path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin"/><g transform="translate(0,42)"><text x="-43.6" y="29" class="tw-name">精密过滤</text><g><rect x="10.399999999999999" y="18.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="27" y="29.5" text-anchor="middle" class="tw-tag">F-02</text></g><text x="0" y="46" text-anchor="middle" class="tw-val dim"><tspan class="tw-unit">ΔP </tspan>—<tspan class="tw-unit" dx="3">kPa</tspan></text><circle transform="translate(-18.5,59)" r="3.25" class="st-ring-nopoint"/><text x="-10.5" y="63" class="tw-st st-txt-nopoint">无测点</text></g></g><g class="tw-node k-tank" data-id="v2" transform="translate(736,236)"><path d="M-18,82v12m36,-12v12M-24,94h12m24,0h12" class="tw-sym thin"/><rect x="-28" y="-86.5" width="56" height="176" rx="28" class="tw-shadow"/><rect x="-28" y="-88" width="56" height="176" rx="28" class="tw-tile"/>
+      <path d="M-25,-62h50M-25,62h50" class="tw-seam"/>
+      <rect x="-5" y="-58" width="10" height="116" rx="5" class="tw-track"/>
+      <rect x="-5" y="-16.239999999999995" width="10" height="27.840000000000003" class="tw-band"/>
+      <path d="M-9,-16.239999999999995h18M-9,11.600000000000009h18" class="tw-bandline"/>
+      <path d="M-13,3.7120000000000033h26" class="tw-cur"/><path d="M-13,3.7120000000000033l-6,-4v8z" class="tw-cur-fill"/>
+      <text x="13" y="-19.239999999999995" class="tw-tick">0.72</text><text x="13" y="21.60000000000001" class="tw-tick">0.60</text><text x="-31.6" y="107" class="tw-name">干罐</text><g><rect x="-1.6000000000000014" y="96.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="15" y="107.5" text-anchor="middle" class="tw-tag">V-02</text></g><text x="0" y="124" text-anchor="middle" class="tw-val">0.634<tspan class="tw-unit" dx="3">MPa</tspan></text></g><g class="tw-node k-meter" data-id="ft" transform="translate(826,236)"><rect x="-15" y="-8" width="30" height="16" rx="4" class="tw-tile"/><path d="M-5,-3l5,3l-5,3M2,-3l5,3l-5,3" class="tw-sym thin"/>
+      <path d="M0,-8L0,-26" class="tw-sym thin"/><circle cx="0" cy="-42" r="16" class="tw-tile"/>
+      <text x="0" y="-43" text-anchor="middle" class="tw-inst">FT</text><text x="0" y="-33" text-anchor="middle" class="tw-inst sm">101</text><g transform="translate(22,-47)"><text class="tw-val">12.4<tspan class="tw-unit" dx="3">m³/min</tspan></text><text y="15" class="tw-unit">供气流量</text></g></g><g class="tw-node k-header" data-id="hd" transform="translate(940,236)"><rect x="-7" y="-120.5" width="14" height="244" rx="7" class="tw-shadow"/><rect x="-7" y="-122" width="14" height="244" rx="7" class="tw-header"/>
+      <path d="M0,-114v228" class="tw-flow"/><text x="0" y="144" text-anchor="middle" class="tw-name">总管<tspan class="tw-unit" dx="5">DN80</tspan></text></g><g class="tw-node k-pt" data-id="pt" transform="translate(940,72)"><path d="M0,16v26" class="tw-sym thin"/><circle r="16" class="tw-tile"/>
+      <text y="-1" text-anchor="middle" class="tw-inst">PT</text><text y="9" text-anchor="middle" class="tw-inst sm">101</text><text x="24" y="-3" class="tw-val">0.621<tspan class="tw-unit" dx="3">MPa</tspan></text><text x="24" y="12" class="tw-unit">总管压力</text></g><g class="tw-node k-workshop" data-id="w1" transform="translate(1090,150)"><rect x="-70" y="-30.5" width="140" height="64" rx="10" class="tw-shadow"/><rect x="-70" y="-32" width="140" height="64" rx="10" class="tw-tile"/>
+      <rect x="-57" y="-17" width="34" height="34" rx="8" class="tw-well"/>
+      <path d="M-50,10v-12l7,4.5v-4.5l7,4.5v-13h6v20.5z" class="tw-sym thin"/>
+      <text x="-14" y="-5" class="tw-name">总装车间</text>
+      <text x="-14" y="14" class="tw-val">7.8<tspan class="tw-unit" dx="3">m³/min</tspan></text></g><g class="tw-node k-workshop" data-id="w2" transform="translate(1090,322)"><rect x="-70" y="-30.5" width="140" height="64" rx="10" class="tw-shadow"/><rect x="-70" y="-32" width="140" height="64" rx="10" class="tw-tile"/>
+      <rect x="-57" y="-17" width="34" height="34" rx="8" class="tw-well"/>
+      <path d="M-50,10v-12l7,4.5v-4.5l7,4.5v-13h6v20.5z" class="tw-sym thin"/>
+      <text x="-14" y="-5" class="tw-name">喷涂车间</text>
+      <text x="-14" y="14" class="tw-val">4.6<tspan class="tw-unit" dx="3">m³/min</tspan></text></g><g class="tw-node k-compressor" data-id="c4" transform="translate(110,526)"><rect x="-60" y="-34.5" width="120" height="72" rx="10" class="tw-shadow"/><rect x="-60" y="-36" width="120" height="72" rx="10" class="tw-tile"/><rect x="-55" y="-24" width="3" height="48" rx="1.5" class="st-fill-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big dim">0.0</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-48.040000000000006" y="55" class="tw-name">4# 空压机</text><g><rect x="14.839999999999996" y="44.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="55.5" text-anchor="middle" class="tw-tag">C-04</text></g></g></g>
+  
+    <path d="M50,20V470" class="guide"/>
+    <g class="guide-s"><path d="M196,138V194M192,138h8M192,194h8"/><path d="M196,278V334M192,278h8M192,334h8"/></g>
+    <text x="189" y="170" text-anchor="end" class="guide-t">56</text><text x="189" y="310" text-anchor="end" class="guide-t">56</text>
+    <rect x="46" y="50" width="128" height="92" rx="13" class="sel-box"/>
+    <rect x="42.5" y="46.5" width="7" height="7" rx="2" class="sel-h"/><rect x="170.5" y="46.5" width="7" height="7" rx="2" class="sel-h"/><rect x="42.5" y="138.5" width="7" height="7" rx="2" class="sel-h"/><rect x="170.5" y="138.5" width="7" height="7" rx="2" class="sel-h"/>
+    <circle cx="170" cy="96" r="5" class="port"/>
+    <g transform="translate(52,14)"><rect width="150" height="30" rx="9" fill="var(--card)" stroke="var(--border)"/>
+      <g fill="none" stroke="var(--muted-fg)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <g transform="translate(9,7) scale(.667)"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5"/></g><g transform="translate(47,7) scale(.667)"><path d="M9.9 4.2A10 10 0 0 1 12 5c6.4 0 10 7 10 7a13 13 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 1 0 4.2 4.2"/></g><g transform="translate(85,7) scale(.667)"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.800 1.700M14 11a5 5 0 0 0-7.500-.5l-3 3a5 5 0 0 0 7 7l1.700-1.700"/></g><g transform="translate(123,7) scale(.667)"><path d="M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2ZM5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></g></g>
+      <path d="M38,7v16M76,7v16M114,7v16" stroke="var(--border)"/></g>
+</svg>
+  <div class="hint">与 2#、3# 左对齐 · 上下间距相等（56）<span style="opacity:.6">按住</span><span class="kbd">⌥</span><span style="opacity:.6">暂时不吸附</span></div>
+  <div class="float" style="left:14px;bottom:14px"><button class="btn ghost icon"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg></button><span class="pct">90%</span><button class="btn ghost icon"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button><span class="sep"></span><button class="btn ghost">适应窗口</button><span class="sep"></span><button class="btn ghost act"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3ZM3 9h18M3 15h18M9 3v18M15 3v18"/></svg>网格</button><button class="btn ghost act"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15-4-4 6.8-6.8a6 6 0 0 1 8.5 8.5L10.5 19.5l-4-4 6.4-6.4a.5.5 0 0 0-.8-.8ZM5 8l4 4M12 15l4 4"/></svg>吸附</button></div>
+  <div class="mini"><div class="canvas" style="border-radius:6px;padding:6px"><svg class="tw " viewBox="0 0 1180 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="空压站工艺流程图">
+  
+  <g class="tw-pipes"><g class="tw-pipe-g" data-id="p1"><path d="M170,96L212,96" class="tw-pipe-case"/><path d="M170,96L212,96" class="tw-pipe"/><path d="M170,96L212,96" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p2"><path d="M170,236L212,236" class="tw-pipe-case"/><path d="M170,236L212,236" class="tw-pipe"/><path d="M170,236L212,236" class="tw-flow"/></g><g class="tw-pipe-g idle" data-id="p3"><path d="M170,376L212,376" class="tw-pipe-case"/><path d="M170,376L212,376" class="tw-pipe"/></g><g class="tw-pipe-g" data-id="p4"><path d="M224,236L284,236" class="tw-pipe-case"/><path d="M224,236L284,236" class="tw-pipe"/><path d="M224,236L284,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(254,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p5"><path d="M340,236L390,236" class="tw-pipe-case"/><path d="M340,236L390,236" class="tw-pipe"/><path d="M340,236L390,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(365,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p6"><path d="M434,236L466,236" class="tw-pipe-case"/><path d="M434,236L466,236" class="tw-pipe"/><path d="M434,236L466,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p7"><path d="M582,236L614,236" class="tw-pipe-case"/><path d="M582,236L614,236" class="tw-pipe"/><path d="M582,236L614,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p8"><path d="M658,236L708,236" class="tw-pipe-case"/><path d="M658,236L708,236" class="tw-pipe"/><path d="M658,236L708,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(683,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p9"><path d="M764,236L811,236" class="tw-pipe-case"/><path d="M764,236L811,236" class="tw-pipe"/><path d="M764,236L811,236" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p9b"><path d="M841,236L933,236" class="tw-pipe-case"/><path d="M841,236L933,236" class="tw-pipe"/><path d="M841,236L933,236" class="tw-flow"/><path d="M-4,-5.5L4.5,0L-4,5.5Z" class="tw-arrow" transform="translate(887,236) rotate(0)"/></g><g class="tw-pipe-g" data-id="p10"><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-pipe-case"/><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-pipe"/><path d="M947,196L977,196Q987,196 987,186L987,160Q987,150 997,150L1020,150" class="tw-flow"/></g><g class="tw-pipe-g" data-id="p11"><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-pipe-case"/><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-pipe"/><path d="M947,276L977,276Q987,276 987,286L987,312Q987,322 997,322L1020,322" class="tw-flow"/></g></g>
+  <g class="tw-nodes"><g class="tw-node k-compressor" data-id="c1" transform="translate(110,96)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big">30.5</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">37 kW 定频</text><text x="-48.040000000000006" y="61" class="tw-name">1# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-01</text></g><circle transform="translate(-33.57,74)" r="4" class="st-fill-run"/><text x="-25.57" y="78" class="tw-st st-txt-run">运行 · 加载</text></g><g class="tw-node k-compressor" data-id="c2" transform="translate(110,236)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-run"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big">11.2</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">37 kW 定频</text><text x="-48.040000000000006" y="61" class="tw-name">2# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-02</text></g><circle transform="translate(-33.57,74)" r="4" class="st-fill-run"/><text x="-25.57" y="78" class="tw-st st-txt-run">运行 · 卸载</text></g><g class="tw-node k-compressor" data-id="c3" transform="translate(110,376)"><rect x="-60" y="-40.5" width="120" height="84" rx="10" class="tw-shadow"/><rect x="-60" y="-42" width="120" height="84" rx="10" class="tw-tile"/><rect x="-55" y="-30" width="3" height="60" rx="1.5" class="st-fill-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-well"/>
+      <path d="M-41,-10L-12,-4M-41,10L-12,4" class="tw-sym st-stroke-stop"/>
+      <circle cx="-27" cy="0" r="18" class="tw-sym"/>
+      <text x="-1" y="-3" class="tw-val big dim">0.0</text><text x="-1" y="12" class="tw-unit">kW</text>
+      <text x="-1" y="27" class="tw-unit">55 kW 变频</text><text x="-48.040000000000006" y="61" class="tw-name">3# 空压机</text><g><rect x="14.839999999999996" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="31.439999999999998" y="61.5" text-anchor="middle" class="tw-tag">C-03</text></g><circle transform="translate(-33.57,74)" r="3.25" class="st-ring-stop"/><text x="-25.57" y="78" class="tw-st st-txt-stop">停机 · 备用</text></g><g class="tw-node k-manifold" data-id="mf" transform="translate(218,236)"><rect x="-6" y="-158" width="12" height="316" rx="6" class="tw-header"/></g><g class="tw-node k-tank" data-id="v1" transform="translate(312,236)"><path d="M-18,82v12m36,-12v12M-24,94h12m24,0h12" class="tw-sym thin"/><rect x="-28" y="-86.5" width="56" height="176" rx="28" class="tw-shadow"/><rect x="-28" y="-88" width="56" height="176" rx="28" class="tw-tile"/>
+      <path d="M-25,-62h50M-25,62h50" class="tw-seam"/>
+      <rect x="-5" y="-58" width="10" height="116" rx="5" class="tw-track"/>
+      <rect x="-5" y="-23.19999999999999" width="10" height="30.159999999999997" class="tw-band"/>
+      <path d="M-9,-23.19999999999999h18M-9,6.960000000000008h18" class="tw-bandline"/>
+      <path d="M-13,-0.46399999999999864h26" class="tw-cur"/><path d="M-13,-0.46399999999999864l-6,-4v8z" class="tw-cur-fill"/>
+      <text x="13" y="-26.19999999999999" class="tw-tick">0.75</text><text x="13" y="16.960000000000008" class="tw-tick">0.62</text><text x="-31.6" y="107" class="tw-name">湿罐</text><g><rect x="-1.6000000000000014" y="96.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="15" y="107.5" text-anchor="middle" class="tw-tag">V-01</text></g><text x="0" y="124" text-anchor="middle" class="tw-val">0.652<tspan class="tw-unit" dx="3">MPa</tspan></text></g><g class="tw-node k-filter" data-id="f1" transform="translate(412,236)"><rect x="-22" y="-8.5" width="44" height="20" rx="5" class="tw-shadow"/><rect x="-15" y="10" width="30" height="42" rx="9" class="tw-tile"/>
+      <path d="M-9,20h18M-9,27h18M-9,34h18M-9,41h18" class="tw-sym thin dash"/>
+      <rect x="-22" y="-10" width="44" height="20" rx="5" class="tw-tile"/>
+      <path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin"/><g transform="translate(0,42)"><text x="-43.6" y="29" class="tw-name">前置过滤</text><g><rect x="10.399999999999999" y="18.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="27" y="29.5" text-anchor="middle" class="tw-tag">F-01</text></g><text x="0" y="46" text-anchor="middle" class="tw-val"><tspan class="tw-unit">ΔP </tspan>8<tspan class="tw-unit" dx="3">kPa</tspan></text></g></g><g class="tw-node k-dryer" data-id="d1" transform="translate(524,236)"><rect x="-62" y="-46" width="124" height="92" rx="14" class="tw-alarm-halo"/><rect x="-58" y="-40.5" width="116" height="84" rx="10" class="tw-shadow"/><rect x="-58" y="-42" width="116" height="84" rx="10" class="tw-tile alarm"/><rect x="-53" y="-30" width="3" height="60" rx="1.5" class="st-fill-alarm"/>
+      <rect x="-44" y="-18" width="36" height="36" rx="8" class="tw-well"/>
+      <path d="M-26,-12v24M-36.4,-6l20.8,12M-36.4,6l20.8,-12M-29.5,-12l3.5,3.5l3.5,-3.5M-29.5,12l3.5,-3.5l3.5,3.5" class="tw-sym st-stroke-alarm"/>
+      <text x="0" y="-3" class="tw-val big">8.6</text><text x="0" y="12" class="tw-unit">℃ 露点</text>
+      <text x="0" y="27" class="tw-unit">运行 2.1 kW</text>
+      <g transform="translate(54,-38)"><circle r="9" class="st-fill-alarm"/><path d="M0,-4.5v5M0,3.6v.4" class="tw-badge-ink"/></g><text x="-37.6" y="61" class="tw-name">冷干机</text><g><rect x="4.399999999999999" y="50.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="21" y="61.5" text-anchor="middle" class="tw-tag">D-01</text></g><path transform="translate(-44.57,74)" d="M0,-4.6L4.8,3.8H-4.8Z" class="st-fill-alarm"/><text x="-36.57" y="78" class="tw-st st-txt-alarm">告警 · 露点偏高</text></g><g class="tw-node k-filter" data-id="f2" transform="translate(636,236)"><rect x="-22" y="-8.5" width="44" height="20" rx="5" class="tw-shadow"/><rect x="-15" y="10" width="30" height="42" rx="9" class="tw-tile dashed"/>
+      <path d="M-9,20h18M-9,27h18M-9,34h18M-9,41h18" class="tw-sym thin dash"/>
+      <rect x="-22" y="-10" width="44" height="20" rx="5" class="tw-tile dashed"/>
+      <path d="M-10,0h20m-5,-4l5,4l-5,4" class="tw-sym thin"/><g transform="translate(0,42)"><text x="-43.6" y="29" class="tw-name">精密过滤</text><g><rect x="10.399999999999999" y="18.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="27" y="29.5" text-anchor="middle" class="tw-tag">F-02</text></g><text x="0" y="46" text-anchor="middle" class="tw-val dim"><tspan class="tw-unit">ΔP </tspan>—<tspan class="tw-unit" dx="3">kPa</tspan></text><circle transform="translate(-18.5,59)" r="3.25" class="st-ring-nopoint"/><text x="-10.5" y="63" class="tw-st st-txt-nopoint">无测点</text></g></g><g class="tw-node k-tank" data-id="v2" transform="translate(736,236)"><path d="M-18,82v12m36,-12v12M-24,94h12m24,0h12" class="tw-sym thin"/><rect x="-28" y="-86.5" width="56" height="176" rx="28" class="tw-shadow"/><rect x="-28" y="-88" width="56" height="176" rx="28" class="tw-tile"/>
+      <path d="M-25,-62h50M-25,62h50" class="tw-seam"/>
+      <rect x="-5" y="-58" width="10" height="116" rx="5" class="tw-track"/>
+      <rect x="-5" y="-16.239999999999995" width="10" height="27.840000000000003" class="tw-band"/>
+      <path d="M-9,-16.239999999999995h18M-9,11.600000000000009h18" class="tw-bandline"/>
+      <path d="M-13,3.7120000000000033h26" class="tw-cur"/><path d="M-13,3.7120000000000033l-6,-4v8z" class="tw-cur-fill"/>
+      <text x="13" y="-19.239999999999995" class="tw-tick">0.72</text><text x="13" y="21.60000000000001" class="tw-tick">0.60</text><text x="-31.6" y="107" class="tw-name">干罐</text><g><rect x="-1.6000000000000014" y="96.5" width="33.2" height="15" rx="4" class="tw-chip"/><text x="15" y="107.5" text-anchor="middle" class="tw-tag">V-02</text></g><text x="0" y="124" text-anchor="middle" class="tw-val">0.634<tspan class="tw-unit" dx="3">MPa</tspan></text></g><g class="tw-node k-meter" data-id="ft" transform="translate(826,236)"><rect x="-15" y="-8" width="30" height="16" rx="4" class="tw-tile"/><path d="M-5,-3l5,3l-5,3M2,-3l5,3l-5,3" class="tw-sym thin"/>
+      <path d="M0,-8L0,-26" class="tw-sym thin"/><circle cx="0" cy="-42" r="16" class="tw-tile"/>
+      <text x="0" y="-43" text-anchor="middle" class="tw-inst">FT</text><text x="0" y="-33" text-anchor="middle" class="tw-inst sm">101</text><g transform="translate(22,-47)"><text class="tw-val">12.4<tspan class="tw-unit" dx="3">m³/min</tspan></text><text y="15" class="tw-unit">供气流量</text></g></g><g class="tw-node k-header" data-id="hd" transform="translate(940,236)"><rect x="-7" y="-120.5" width="14" height="244" rx="7" class="tw-shadow"/><rect x="-7" y="-122" width="14" height="244" rx="7" class="tw-header"/>
+      <path d="M0,-114v228" class="tw-flow"/><text x="0" y="144" text-anchor="middle" class="tw-name">总管<tspan class="tw-unit" dx="5">DN80</tspan></text></g><g class="tw-node k-pt" data-id="pt" transform="translate(940,72)"><path d="M0,16v26" class="tw-sym thin"/><circle r="16" class="tw-tile"/>
+      <text y="-1" text-anchor="middle" class="tw-inst">PT</text><text y="9" text-anchor="middle" class="tw-inst sm">101</text><text x="24" y="-3" class="tw-val">0.621<tspan class="tw-unit" dx="3">MPa</tspan></text><text x="24" y="12" class="tw-unit">总管压力</text></g><g class="tw-node k-workshop" data-id="w1" transform="translate(1090,150)"><rect x="-70" y="-30.5" width="140" height="64" rx="10" class="tw-shadow"/><rect x="-70" y="-32" width="140" height="64" rx="10" class="tw-tile"/>
+      <rect x="-57" y="-17" width="34" height="34" rx="8" class="tw-well"/>
+      <path d="M-50,10v-12l7,4.5v-4.5l7,4.5v-13h6v20.5z" class="tw-sym thin"/>
+      <text x="-14" y="-5" class="tw-name">总装车间</text>
+      <text x="-14" y="14" class="tw-val">7.8<tspan class="tw-unit" dx="3">m³/min</tspan></text></g><g class="tw-node k-workshop" data-id="w2" transform="translate(1090,322)"><rect x="-70" y="-30.5" width="140" height="64" rx="10" class="tw-shadow"/><rect x="-70" y="-32" width="140" height="64" rx="10" class="tw-tile"/>
+      <rect x="-57" y="-17" width="34" height="34" rx="8" class="tw-well"/>
+      <path d="M-50,10v-12l7,4.5v-4.5l7,4.5v-13h6v20.5z" class="tw-sym thin"/>
+      <text x="-14" y="-5" class="tw-name">喷涂车间</text>
+      <text x="-14" y="14" class="tw-val">4.6<tspan class="tw-unit" dx="3">m³/min</tspan></text></g></g>
+  
+</svg></div><div class="vp"></div></div>
+</div><aside class="rp">
+    <div class="rp-h"><span class="th"><svg class="ic " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12H2M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1ZM6 16h.01M10 16h.01"/></svg></span><div style="flex:1"><b>1# 空压机</b><span>本站设备 · 螺杆 37 kW</span></div><a class="link" style="font-size:12.5px;display:inline-flex;gap:3px;align-items:center">设备配置<svg class="ic " width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></a></div>
+    <div class="rp-s"><h4>基本</h4>
+      <div class="f"><label>名称</label><div class="in focus"><span>1# 空压机</span></div></div>
+      <div class="f"><label>位号</label><div class="in"><span class="mono">C-01</span></div></div>
+      <div class="f"><label>模板</label><div class="in"><span>螺杆空压机（定频）</span><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+      <div class="f" style="margin-bottom:0"><label>位置</label><div class="f2"><div class="in"><em>X</em><span class="mono">50</span></div><div class="in"><em>Y</em><span class="mono">54</span></div><div class="in"><em><svg class="ic " width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.5 0 4.9 1 6.7 2.7L21 8M21 3v5h-5"/></svg></em><span class="mono">0°</span></div></div></div>
+    </div>
+    <div class="rp-s"><h4>绑点位<i>4 / 5 已绑</i></h4>
+      <div class="bind"><label>有功功率<small>p_kw</small></label><div class="in"><span>1# 电表 · 总有功功率</span><span class="auto">自动</span></div></div><div class="bind"><label>运行状态<small>run</small></label><div class="in"><span>1# 空压机 · 运行</span><span class="auto">自动</span></div></div><div class="bind"><label>加载状态<small>load</small></label><div class="in"><span>1# 空压机 · 加载</span><span class="auto">自动</span></div></div><div class="bind"><label>排气压力<small>p</small></label><div class="in"><span>采集模块 · AI2 排气压力</span><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+      <div class="bind" style="margin-bottom:0"><label>排气温度<small>t_out</small></label><div class="in empty"><span>选择测点（选填）</span><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></div></div>
+    </div>
+    <div class="rp-s"><h4>压力带<i>MPa</i></h4>
+      <div class="bandv"><div class="tr"></div><div class="bd"></div><div class="lim" style="left:30%"></div><div class="lim" style="left:82%"></div><small style="left:30%">0.55</small><small style="left:44%">0.62</small><small style="left:70%">0.75</small><small style="left:82%">0.80</small></div>
+      <div class="f2" style="grid-template-columns:1fr 1fr;gap:8px"><div class="in"><em>加载</em><span class="mono">0.62</span></div><div class="in"><em>卸载</em><span class="mono">0.75</span></div><div class="in"><em>下限</em><span class="mono">0.55</span></div><div class="in"><em>上限</em><span class="mono">0.80</span></div></div>
+    </div>
+    <div class="rp-f"><button class="btn outline sm" style="flex:1"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10 10 0 0 1 12 5c6.4 0 10 7 10 7a13 13 0 0 1-1.7 2.7M6.6 6.6A13.5 13.5 0 0 0 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6M2 2l20 20M9.9 9.9a3 3 0 1 0 4.2 4.2"/></svg>从图上隐藏</button><button class="btn outline sm" style="flex:1"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 4V2M15 16v-2M8 9h2M20 9h2M17.8 11.8 19 13M15 9h.01M17.8 6.2 19 5M3 21l9-9M12.2 6.2 11 5"/></svg>回到自动位置</button></div>
+  </aside></div><footer class="ebar">
+  <span class="cnt e"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM15 9l-6 6M9 9l6 6"/></svg>0 错误</span><span class="cnt w"><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.7 18l-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3ZM12 9v4M12 17h.01"/></svg>2 提醒</span><span style="width:1px;height:14px;background:var(--border-strong)"></span>
+  <span class="cur"><b style="font-weight:500">精密过滤 F-02</b>必绑测点没有绑：压差 ΔP<a class="link" style="font-size:12.5px">定位</a><span class="muted">1 / 2</span><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></span>
+  <div class="r"><span class="mono">X 50  Y 54 · 已选 1 个</span><span>网格 10 px</span><span><svg class="ic " width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2ZM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg> 快捷键 <span class="kbd">?</span></span></div>
+</footer></body></html>
