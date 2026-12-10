@@ -322,6 +322,8 @@ def station_sort_key(code: str, sid: int) -> tuple:
 # 已移出项目的设备（device.status = retired，行、测点、历史都保留）不算「当前在用」（P1-06b）：看板各处的当前状态、
 # 计数、总功率都不含它们；历史曲线里它们的测点仍然可选（见 history_points）。告警评估那边的同一个条件在 diag_task.IN_USE。
 IN_USE = "{d}.status <> 'retired'"
+# 总进线表：电表用电配置 energy_meter.is_total（P1-13a，99zl 由 rated.role = main 回填；rated.role 不再是来源）
+IS_TOTAL = "EXISTS (SELECT 1 FROM energy_meter em WHERE em.device_id = {d}.id AND em.is_total)"
 RETIRED_SUFFIX = "（已移出）"                      # 历史曲线的图例 / 导出里，已移出设备的名字后面加这个
 MAIN_REMOVED_NOTE = "总表已移出，按分表合计"       # 总进线表被移出后，总功率改按各分表之和算时页面上的说明
 # 站里没有在用的已接通测点 = 等待接入。设备全部被移出的站也算（决策记录 2026-12-08：和实时页一致）
@@ -1123,6 +1125,7 @@ def _realtime(st: dict) -> dict:
         gws = _gateway_ages(c, st["id"])
         gw_names = dict(c.execute("SELECT id, name FROM gateway WHERE station_id = %s", (st["id"],)).fetchall())
         main_removed = _main_meter_removed(c, st["id"])
+        total_ids = {r[0] for r in c.execute("SELECT device_id FROM energy_meter WHERE station_id = %s AND is_total", (st["id"],))}
     pending_station = all(p[4] == "pending" for p in pts) if pts else True
     gw_online = {g: (None if pending_station else (a is not None and a < monitor.STALE_MIN_S)) for g, a in gws.items()}
     station_gw_online = None if pending_station else (any(gw_online.values()) if gw_online else None)
@@ -1189,7 +1192,7 @@ def _realtime(st: dict) -> dict:
                     if p["key"] == key:
                         return p["value"] if p["q"] == "ok" else None
         return None
-    main_codes = {d[1] for d in devs if d[3] == "meter" and (d[6] or {}).get("role") == "main"}
+    main_codes = {d[1] for d in devs if d[3] == "meter" and d[0] in total_ids}
     meter_kw = [next((p for p in d["points"] if p["key"] == "p_total"), None) for d in out_devs if d["kind"] == "meter"
                 and (not main_codes or d["code"] in main_codes)]
     meter_kw = [p for p in meter_kw if p]
@@ -1267,10 +1270,10 @@ def _resolve_point(c, st: dict, ref: str) -> dict | None:
 
 
 def _site_power_rows(c, station_id: int) -> list[tuple]:
-    """全站总功率用哪些电表：有「总进线」表（device.rated.role = main）就只用它（冷站：总表 + 主机分表，不能相加，Codex 3），
+    """全站总功率用哪些电表：有「总进线」表（energy_meter.is_total）就只用它（冷站：总表 + 主机分表，不能相加，Codex 3），
     否则各电表之和（空压站：每台机一块表）。只算在用的表：已移出的表停了数，算进来总功率会一直缺数。
     总表被移出后按各分表之和算（_main_meter_removed 给页面一个说明）。返回 [(测点 id, 预期周期, 是否总表)]。"""
-    rows = c.execute("SELECT p.id, p.expected_interval_s, coalesce(d.rated->>'role', '') = 'main' FROM point p "
+    rows = c.execute(f"SELECT p.id, p.expected_interval_s, {IS_TOTAL.format(d='d')} FROM point p "
                      "JOIN device d ON d.id = p.device_id WHERE d.station_id = %s AND d.kind = 'meter' AND p.key = 'p_total' "
                      f"AND {IN_USE.format(d='d')} ORDER BY d.code", (station_id,)).fetchall()
     main = [r for r in rows if r[2]]
@@ -1281,7 +1284,7 @@ def _main_meter_removed(c, station_id: int) -> bool:
     """这个站的总进线表是不是被移出了（有已移出的总表，且没有在用的总表）：是的话总功率是按分表合计的，页面要说明。"""
     return bool(c.execute(
         "SELECT bool_or(d.status = 'retired') AND NOT bool_or(d.status <> 'retired') FROM device d "
-        "WHERE d.station_id = %s AND d.kind = 'meter' AND d.rated->>'role' = 'main'", (station_id,)).fetchone()[0])
+        f"WHERE d.station_id = %s AND d.kind = 'meter' AND {IS_TOTAL.format(d='d')}", (station_id,)).fetchone()[0])
 
 
 # 多表求和按小时判完整时，一块表这一小时的有效样本数要达到它满小时样本数的多少。90%：3 块表各 ≥ 90% 时同时有数的时间至少 70%，
@@ -1809,10 +1812,10 @@ def _scene_env(st: dict) -> dict:
         tz = ZoneInfo(st["tz"])
         with pool.connection() as c:
             latest = _latest_good(c, st["id"], sorted(set(sc["refs"].values())))
-            # 今日电量按「角色 = 总进线」选表，不是场景配置引用的测点：只取在用的表（多块时取 id 最小的，结果确定）。
+            # 今日电量按「总表」（energy_meter.is_total）选表，不是场景配置引用的测点：只取在用的表（多块时取 id 最小的，结果确定）。
             # 总表被移出后取不到表 → energy_today 为空（页面显示为空），不能一直读已移出那块表的旧数
             main = c.execute("SELECT p.id, coalesce((d.rated->>'rated_kw')::float, 600) FROM point p JOIN device d ON d.id = p.device_id "
-                             "WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND d.rated->>'role' = 'main' "
+                             f"WHERE d.station_id = %s AND p.key = 'energy_imp_kwh' AND d.kind = 'meter' AND {IS_TOTAL.format(d='d')} "
                              f"AND {IN_USE.format(d='d')} ORDER BY d.id", (st["id"],)).fetchone()
             today = datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
             e = _energy(c, [(main[0], main[1])], today, datetime.now(tz)) if main else {"kwh": None, "missing": [1]}
@@ -1935,6 +1938,7 @@ from . import api_admin_gateways  # noqa: E402
 from . import api_admin_devcfg  # noqa: E402
 from . import api_admin_configpush  # noqa: E402
 from . import api_admin_alarms  # noqa: E402
+from . import api_admin_energy  # noqa: E402
 
 app.include_router(api_ai.router)
 app.include_router(api_admin.router)
@@ -1946,3 +1950,4 @@ app.include_router(api_admin_gateways.router)
 app.include_router(api_admin_devcfg.router)
 app.include_router(api_admin_configpush.router)
 app.include_router(api_admin_alarms.router)
+app.include_router(api_admin_energy.router)

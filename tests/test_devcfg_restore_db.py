@@ -186,6 +186,12 @@ class RestoreDbTest(unittest.TestCase):
         su.execute("DELETE FROM station WHERE id = ANY(%s)", (sids,))
         su.execute("DELETE FROM agent WHERE id = %s", (cls.agent_b,))
 
+    def set_total(self, device_id):
+        """设成总表：P1-13a 起读 energy_meter.is_total；rated.role 一并写，数据形状同迁移回填后的冷站种子。"""
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (device_id,))
+        self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) SELECT id, station_id, true FROM device WHERE id = %s "
+                        "ON CONFLICT (device_id) DO UPDATE SET is_total = true", (device_id,))
+
     # ---------- 请求 ----------
     def req(self, who, method, path, **kw):
         """每次新开一个客户端：并发用例里几个线程同时发请求，不共用。who = None → 不带会话。"""
@@ -1047,9 +1053,9 @@ class RestoreDbTest(unittest.TestCase):
         self.assertEqual(self.restore(m1).status_code, 200)
 
         main_old, main_new = self.assign(sid=sid), self.assign(sid=sid)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_old["id"],))
+        self.set_total(main_old["id"])
         self.assertEqual(self.remove(main_old).status_code, 200)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (main_new["id"],))
+        self.set_total(main_new["id"])
         self.rejected(lambda: self.restore(main_old), 409, "meter_conflict", main_new["code"])
         self.assertEqual(self.remove(main_new).status_code, 200)
         self.assertEqual(self.restore(main_old).status_code, 200)
@@ -1214,10 +1220,26 @@ class RestoreDbTest(unittest.TestCase):
         m1, m2 = self.assign(sid=sid), self.assign(sid=sid)
         for m in (m1, m2):
             self.assertEqual(self.remove(m).status_code, 200)
-        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = ANY(%s)", ([m1["id"], m2["id"]],))
+        for m in (m1, m2):
+            self.set_total(m["id"])
         a, b = self.race(sid, lambda: self.restore(m1), lambda: self.restore(m2))
         self.assertEqual(sorted(map(self.outcome, (a, b)), key=str), [(200, None), (409, "meter_conflict")])
-        self.assertEqual(self.q("SELECT count(*) FROM device WHERE station_id = %s AND status = 'active' AND rated->>'role' = 'main'", sid)[0], 1)
+        self.assertEqual(self.q("SELECT count(*) FROM device d JOIN energy_meter em ON em.device_id = d.id "
+                                "WHERE d.station_id = %s AND d.status = 'active' AND em.is_total", sid)[0], 1)
+
+    def test_restore_total_conflict_reads_energy_meter_only(self):
+        """移回时的总表冲突只认 energy_meter.is_total（P1-13a），造数时每块表只写一种来源。
+        只有 rated.role = main、没有 is_total 行的表：不算总表，同站另有在用的总表也能移回（200）；
+        有 is_total 行、没有 rated.role 的表：是总表，同站已有在用的总表 → 409。钉的是移回接口里读 IS_TOTAL 的那句查询。"""
+        sid = self.new_station(self.agent_a)
+        live, old_rated, old_total = self.assign(sid=sid), self.assign(sid=sid), self.assign(sid=sid)
+        self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (live["id"], sid))
+        for m in (old_rated, old_total):
+            self.assertEqual(self.remove(m).status_code, 200)
+        self.su.execute("UPDATE device SET rated = '{\"role\": \"main\"}' WHERE id = %s", (old_rated["id"],))
+        self.su.execute("INSERT INTO energy_meter (device_id, station_id, is_total) VALUES (%s, %s, true)", (old_total["id"], sid))
+        self.rejected(lambda: self.restore(old_total), 409, "meter_conflict", live["code"])
+        self.assertEqual(self.restore(old_rated).status_code, 200)
 
 
 if __name__ == "__main__":

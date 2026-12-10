@@ -432,7 +432,7 @@ WHERE st.org_unit_id IN (SELECT id FROM scope_ou)
 - 孪生：`config/twin/st-chiller-01.json`（由 `scripts/gen-twin-chiller.py` 生成），`views.2d` = 坐标式工艺图（`web/src/components/twin/TwinSchematic2D.vue`），`views.3d` 用模型库
   （新增 `waterHeader` 分集水器、`airHandler` 空调箱；管道介质 chw_s / chw_r / cw_s / cw_r，冷冻水管带保温；`scene.rack` 管廊标高正交走管）。
 - 派生 KPI：冷站综合能效 EER = 制冷量 / 总进线功率，kW/RT = 3.517 / EER（< 0.70 优、0.70–0.85 良、> 0.85 待改进）；制冷量 = 1.163 × 流量 × 温差；主机 COP（估算，流量按专用泵频率分配）；
-  冷却塔逼近度 = 出水 − 湿球（Stull 2011）；输送系数 WTF；热平衡偏差。全站总功率只用总进线表（`device.rated.role = main`），不和主机分表相加。
+  冷却塔逼近度 = 出水 − 湿球（Stull 2011）；输送系数 WTF；热平衡偏差。全站总功率只用总表（电表用电配置 `energy_meter.is_total`，P1-13a 起；原 `device.rated.role = main` 已回填），不和主机分表相加。
 - 故意留的可诊断问题：① 冷冻泵下限 42 Hz → 部分负荷大流量小温差（夜间温差约 2–2.5 K）；② CT-2 逼近度 ×1.6（两塔同频，出水高约 2 K）；③ CH-1 冷凝器趋近温差 3.6 K（另一台 1.6 K）。
 - 故障注入：`docker compose exec simulator-chiller python -m newco.sim_chiller fault chiller_trip=ch-2`（或 `pump_trip=chwp-1`、`fan_trip=ct-1`、`sensor_open=chw_supply_c`、`silent=1`）；
   `... fault clear` 恢复，`fault show` 查看。主机 / 泵故障告警立即开（严重），断线 / 中断走平台规则。

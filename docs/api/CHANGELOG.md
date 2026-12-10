@@ -15,6 +15,15 @@
 - `timeline[]`：前几天开始、跨进当天的状态类告警多一行 `kind = "alarm"`、`time = "00:00"`，按真实恢复时刻和报告日 24:00 比：「自 12-03 05:48 起仍在持续」/「…，01:30 恢复」/「…，至 24:00 未恢复」；`start_at` 是真实开始时刻，另有 `day_start_at`（报告日 00:00，前端按它写恢复时刻）。当天的一次性事件写「（一次性事件）」，`active = false`、`end_at = start_at`。
 - 只影响文字：markdown、`kpis[].sub` 的时长写成人话；样本数单位「个」不再跟测点写成 MPa。
 
+## 2026-12-09 · P1-13a：用电分类只读接口、总表口径改读用电配置
+
+- 新接口（分组「设备与网关」；权限同项目设备配置的读：能力 `devices` 读，只给平台管理员和代理商管理员，代理商限本代理商名下项目、看不到的项目 404，客户侧 403；`ENERGY_CONFIG` 关时整组 404，缺省关）：
+  - `GET /api/admin/energy-categories`：用电大类字典 `{items: [{code, name, std_code, sort, status, subitems: [{id, name, std_code}]}]}`，`subitems` 只含平台预置细分；平台管理员看全部，代理商管理员只看启用的。不分页。
+  - `GET /api/admin/projects/{station_id}/energy-meters`：项目的全部电表（含 YAML 管理的、已移出的）`{station_id, items: [{device_id, code, name, status, configured, is_total, category_code, subitem_id, area_id, measures_device_id, max_kw, updated_at}]}`；没有配置行的 `configured = false`，按分表、未归类给出。不分页。
+  - `GET /api/admin/projects/{station_id}/areas`：项目区域 `{station_id, items: [{id, parent_id, name, kind}]}`，平铺，前端按 `parent_id` 拼树。不分页。
+- `GET /api/admin/me` 的 `features` 多一项 `energy_config`（没有响应模型，`openapi.json` 不变）。
+- 看板的「总进线表」改读 `energy_meter.is_total`（实时总功率、历史 / 近期曲线的「全站总功率」、冷站今日电量、「总表已移出」说明、移回电表时的总表冲突 `meter_conflict`），不再读 `device.rated.role = main`；迁移 99zl 把原来的 `role = main` 电表回填成总表，接口返回与上线前相同。无破坏性变更。
+
 ## 2026-12-09 · P1-11：许可记产品模块（能源管理 / 设备运维）、按模块拦接口（默认关）
 
 - 迁移 `99zk-license-products.sql`：`station_license` 加 `products`（`text[]`，非空，缺省 `{energy,ops}`，只许 `energy` / `ops`、非空）；现有许可全部两个都开。新视图 `station_license_products`（每站当前生效许可的模块，没有许可行为 NULL）。库函数 `sign_project` 加 7 参数版（多 `p_products`），6 参数版保留（旧调用 = 两个都开）。
