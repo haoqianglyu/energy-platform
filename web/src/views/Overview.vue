@@ -7,7 +7,7 @@ import { useRouter } from 'vue-router'
 import {
   Zap, Power, Activity, Droplet, Gauge, TriangleAlert, Server, Percent, ChevronRight, ChevronDown, Calendar, Download, FileText, Thermometer, Snowflake, Cpu,
 } from '@lucide/vue'
-import { overview, now, refreshNow, stations, stationId, products } from '../store.js'
+import { overview, now, refreshNow, stations, stationId, products, pageOk } from '../store.js'
 import { ackAlarm, getRuns } from '../api/client.js'
 import { fmt, range, hhmm, hms, duration, STATION_TZ } from '../format.js'
 import { quickRange } from '../ranges.js'
@@ -373,7 +373,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
           <div class="flex items-start gap-3 px-5 pt-4 max-[600px]:px-4">
             <div class="min-w-0"><h2 class="text-[15px] font-semibold leading-snug">接入清单</h2>
               <p class="mt-0.5 text-[13px] text-muted-foreground">{{ simulated && !pending ? '数据来自模拟器（走真实采集链路），真机到货后切换数据源' : '测点已建好，网关上报后自动变为已接入' }}</p></div>
-            <router-link :class="cn(LINK, 'ml-auto')" to="/realtime">实时监控<ChevronRight /></router-link>
+            <router-link v-if="pageOk('realtime')" :class="cn(LINK, 'ml-auto')" to="/realtime" data-testid="ov-to-realtime">实时监控<ChevronRight /></router-link>
           </div>
           <!-- 每台设备一格（Fable 视觉审 4）：测点明细在实时监控页 -->
           <ul class="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5 px-5 pb-4 pt-3 max-[600px]:px-4">
@@ -421,7 +421,7 @@ const LINK = 'inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-x
             <div class="min-w-0"><h2 class="flex items-center gap-2 text-[15px] font-semibold leading-snug">每年浪费估算<Est /></h2>
               <p class="mt-0.5 text-[13px] text-muted-foreground">按近期实测外推</p></div>
             <router-link v-if="aiOn" :class="cn(LINK, 'ml-auto')" to="/report">诊断报告<ChevronRight /></router-link>
-            <span v-else class="ml-auto text-xs text-muted-foreground">报告（规划中）</span>
+            <span v-else-if="ops" class="ml-auto text-xs text-muted-foreground">报告（规划中）</span>
           </div>
           <div class="px-5 pb-4 pt-3 max-[600px]:px-4">
             <template v-if="waste">

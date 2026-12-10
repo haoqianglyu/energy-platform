@@ -2,8 +2,9 @@
 // 站点：登录后拉 /api/stations（只含当前用户可见的站），所选站记在 localStorage['newco.station']，
 // 下次进来如果仍可见就用它，否则用后端给的默认站。切站后 overview / 曲线跟着刷新。
 import { ref, shallowRef, computed } from 'vue'
-import { getOverview, getStations } from './api/client.js'
+import { getOverview, getStations, setNotEnabledHandler } from './api/client.js'
 import { stationProducts, pagesOf } from './products.js'
+import { NAV, productOk } from './nav.js'
 import { createPoller } from './lib/usePolling.js'
 
 const STATION_KEY = 'newco.station'
@@ -18,6 +19,8 @@ export const stationId = ref(null)
 export const products = computed(() => stationProducts(stations.value, stationId.value))
 export const productPages = computed(() => pagesOf(stations.value))
 export const productEnforced = computed(() => !!stations.value?.product_enforced)
+/** 当前项目能不能去某个看板页（按路由名；公共页总是能）：页面里指向别的页的入口（「实时监控」「诊断报告」）用它藏掉，和菜单同一口径 */
+export const pageOk = (name) => { const n = NAV.find((x) => x.name === name); return !n || productOk(n, products.value, productPages.value) }
 /** 最近手动选过的站（id，新的在前，最多 5 个；站点选择器 > 8 站时置顶前 3 个） */
 export const recentStations = ref(readRecent())
 function readRecent() {
@@ -64,6 +67,13 @@ async function loadStations() {
     history.replaceState(history.state, '', u.pathname + u.search + u.hash)
   }
 }
+
+// 接口报 403 product_not_enabled（管理平台改了模块）：只重拉站点列表（不动所选站），菜单 / 底栏 / ProductGate 按新模块走
+export async function refreshStations() {
+  const my = life
+  try { const s = await getStations(); if (my === life && stations.value) stations.value = s } catch (e) { console.warn('[stations]', e.message) }
+}
+setNotEnabledHandler(refreshStations)
 
 export function selectStation(id) {
   if (id === stationId.value) return

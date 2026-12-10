@@ -6,6 +6,7 @@ import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { stationId, stations } from '../store.js'
 import { getRealtime } from '../api/client.js'
+import { NOT_ENABLED } from '../products.js'
 import { hms } from '../format.js'
 import { Q, fmtNum, fmtPoint, fmtAge, filterDevices, totalPowerHints } from '../monitor.js'
 import { useTwin } from '../twin/useTwin.js'
@@ -19,7 +20,7 @@ import QualityBadge from '../components/kd/QualityBadge.vue'
 
 const router = useRouter()
 const data = ref(null)
-const err = ref('')
+const err = ref(''), notOn = ref(false)   // notOn：403 product_not_enabled（项目没开通设备运维）→ 显示原话、停止自动重试，切站再试
 const lastOk = ref(0)
 const type = ref('all')
 const abnormal = ref(false)
@@ -35,12 +36,13 @@ async function load() {
     if (my === gen) { data.value = r; err.value = ''; lastOk.value = Date.now() }
   } catch (e) {
     if (my === gen) err.value = e.message || '连接中断'
+    if (my === gen && e?.code === NOT_ENABLED) { notOn.value = true; poll.stop(); return }
     throw e   // 交给 poller 退避
   }
 }
 // 2 s 轮询：页面隐藏暂停、出错退避、不叠发（lib/usePolling）
 const poll = usePolling(load, { interval: 2000, onError() {} })
-watch(stationId, () => { gen++; data.value = null; expanded.value = new Set(); poll.refresh() })
+watch(stationId, () => { gen++; data.value = null; expanded.value = new Set(); if (notOn.value) { notOn.value = false; err.value = ''; poll.start() } else poll.refresh() })
 onBeforeUnmount(() => { gen++ })
 
 const stName = computed(() => {
@@ -134,7 +136,7 @@ function openHistory(d) {
       <span v-if="data" class="text-xs text-muted-foreground">更新 <b class="font-mono font-medium text-foreground tabular-nums">{{ hms(data.ts) }}</b></span>
     </PageHeader>
 
-    <div v-if="err" class="rounded-lg border border-destructive/40 border-l-4 border-l-destructive bg-destructive/8 px-3 py-2 text-[13px]" role="alert">数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</div>
+    <div v-if="err" class="rounded-lg border border-destructive/40 border-l-4 border-l-destructive bg-destructive/8 px-3 py-2 text-[13px]" role="alert"><template v-if="notOn">{{ err }}。可以切换到其他项目，或联系服务商开通。</template><template v-else>数据刷新失败（{{ err }}），{{ data ? `显示的是 ${hms(lastOk)} 的数据，` : '' }}自动重试中</template></div>
 
     <div v-if="data" class="grid grid-cols-[minmax(0,4fr)_minmax(0,5fr)] gap-4 max-[1100px]:grid-cols-1 max-[600px]:gap-3">
       <section :class="cn(CARD, 'flex flex-col overflow-hidden')" aria-label="工况">

@@ -21,6 +21,18 @@ let lastProbe = 0
 
 class Unauthorized extends Error {}
 
+// 403 product_not_enabled：多半是管理平台刚改了模块、看板手里的站点列表还是旧的 → 通知 store 重拉一次站点列表
+// （菜单、底栏、ProductGate 跟着变）。30 s 内只通知一次，重拉站点列表本身不会再触发这个码，不会循环。
+const NOT_ENABLED_GAP_MS = 30000
+let onNotEnabled = () => {}, lastNotEnabled = 0
+export function setNotEnabledHandler(fn) { onNotEnabled = fn }
+function notifyNotEnabled() {
+  const now = Date.now()
+  if (now - lastNotEnabled < NOT_ENABLED_GAP_MS) return
+  lastNotEnabled = now
+  try { onNotEnabled() } catch { /* 刷新失败不影响原错误 */ }
+}
+
 async function request(path, init = {}) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(), init.timeoutMs || TIMEOUT_MS)
@@ -33,6 +45,7 @@ async function request(path, init = {}) {
       const j = (res.headers.get('content-type') || '').includes('json') ? await res.json().catch(() => null) : null
       const code = (typeof j?.detail === 'object' ? j.detail.code : null) || (typeof j?.code === 'string' ? j.code : null)
       const msg = code === 'license_suspended' ? SUSPENDED_TEXT : code === NOT_ENABLED ? (typeof j?.detail === 'string' && j.detail) || '该项目未开通这个模块' : `HTTP ${res.status}`
+      if (code === NOT_ENABLED) notifyNotEnabled()
       throw Object.assign(new Error(msg), { status: res.status, code })
     }
     if (!(res.headers.get('content-type') || '').includes('json')) throw new Error('not json')

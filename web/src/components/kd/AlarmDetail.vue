@@ -15,6 +15,7 @@ import { isEventAlarm, conditionText } from '@/lib/alarmKinds.js'
 import { Button } from '@/components/ui/button'
 import { TriangleAlert, CircleAlert, Info, ChevronRight, ExternalLink } from '@lucide/vue'
 import { user } from '../../auth.js'
+import { pageOk } from '../../store.js'
 import { adminUrl } from '../../admin/links.js'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkAreaComponent, MarkLineComponent, CanvasRenderer])
@@ -91,7 +92,7 @@ function draw() {
             <Button v-if="!detail.acked && detail.can_ack" size="sm" :disabled="busyAck" @click="emit('ack', detail.id)">确认告警</Button>
             <span v-else-if="!detail.can_ack" class="text-[13px] text-muted-foreground">巡查员不能确认告警</span>
             <Button v-if="canAdmin" variant="outline" size="sm" as-child><a :href="adminUrl(`/alarms/${detail.id}`)" target="_blank" rel="noopener" data-testid="alarm-admin-link">{{ detail.can_ack ? '去管理平台处理' : '在管理平台查看' }}<ExternalLink /></a></Button>
-            <Button variant="outline" size="sm" as-child><router-link to="/realtime">查看实时监控</router-link></Button>
+            <Button v-if="pageOk('realtime')" variant="outline" size="sm" as-child><router-link to="/realtime" data-testid="alarm-to-realtime">查看实时监控</router-link></Button>
           </div>
   </div>
 </template>

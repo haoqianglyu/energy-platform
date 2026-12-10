@@ -5,18 +5,21 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
 import { createRouter, createMemoryHistory, RouterView } from 'vue-router'
 
-const calls = vi.hoisted(() => ({ twin: 0, live: 0, ai: 0 }))
+const calls = vi.hoisted(() => ({ twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null }))
+const never = () => new Promise(() => {})
 vi.mock('../src/api/client.js', async (orig) => ({
   ...(await orig()),
-  getTwinLayout: () => { calls.twin++; return new Promise(() => {}) },
-  getTwinLive: () => { calls.live++; return new Promise(() => {}) },
-  getAiLatest: () => { calls.ai++; return new Promise(() => {}) },
+  getTwinLayout: () => { calls.twin++; return calls.layout ? Promise.resolve(calls.layout) : never() },
+  getTwinLive: () => { calls.live++; return calls.layout ? Promise.resolve({ devices: {} }) : never() },
+  getAiLatest: () => { calls.ai++; return calls.aiErr ? Promise.reject(calls.aiErr) : never() },
+  getRealtime: () => { calls.rt++; return calls.rtErr ? Promise.reject(calls.rtErr) : never() },
   getAiPatrols: () => new Promise(() => {}),
   getRuns: () => new Promise(() => {}),
   getStations: () => new Promise(() => {}),
   getOverview: () => new Promise(() => {}),
 }))
-import { stations, stationId } from '../src/store.js'
+import { stations, stationId, overview, pageOk } from '../src/store.js'
+import { SUSPENDED_TEXT } from '../src/license.js'
 import { user } from '../src/auth.js'
 import { NAV, navGroups, navFor, tabsFor, groupOf } from '../src/nav.js'
 import { PRODUCT_PAGES, stationProducts } from '../src/products.js'
@@ -26,6 +29,9 @@ import MobileTabbar from '../src/components/MobileTabbar.vue'
 import ProductGate from '../src/components/ProductGate.vue'
 import Overview from '../src/views/Overview.vue'
 import Display from '../src/views/Display.vue'
+import Planned from '../src/views/Planned.vue'
+import Realtime from '../src/views/Realtime.vue'
+import Report from '../src/views/Report.vue'
 
 const settle = async () => { for (let i = 0; i < 6; i++) { await flushPromises(); await nextTick() } }
 const BOTH = ['energy', 'ops']
@@ -41,13 +47,15 @@ async function mountAt(path, comp, opts = {}) {
   const w = mount(comp, { attachTo: document.body, global: { plugins: [router], stubs: { SiteSwitcher: true, MobileMenu: true, ThemeMenu: true, ChangePassword: true, StationAccess: true, TrendPair: true, SceneTrends: true, TwinProcess2D: true, Twin3D: true, ...opts.stubs } }, slots: opts.slots })
   mounted.push(w); await settle(); return w
 }
+let anim
 beforeEach(() => {
-  calls.twin = calls.live = calls.ai = 0
+  anim = Element.prototype.animate; Element.prototype.animate = undefined   // happy-dom 的动画卸载时抛 AbortError（同 p108）
+  Object.assign(calls, { twin: 0, live: 0, ai: 0, rt: 0, layout: null, aiErr: null, rtErr: null })
   user.value = { username: 'u', roles: [], scopes: [] }
   stations.value = ST(['energy']); stationId.value = 1
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} })
 })
-afterEach(() => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; stations.value = null; stationId.value = null })
+afterEach(() => { while (mounted.length) mounted.pop().unmount(); document.body.innerHTML = ''; Element.prototype.animate = anim; stations.value = null; stationId.value = null; overview.value = null })
 
 describe('菜单分组（nav.js）', () => {
   test('两个都开：公共在前不带标题，设备运维一组；能源管理没有页面 = 不出空组', () => {
@@ -123,6 +131,48 @@ describe('总览卡片跟着模块显示', () => {
   })
 })
 
+describe('指向实时监控 / 诊断报告的入口跟着模块（建议 1、2）', () => {
+  test('pageOk：公共页总是能去；没开设备运维时实时监控 / 诊断报告不能', () => {
+    stationId.value = 2
+    expect([pageOk('history'), pageOk('realtime'), pageOk('report'), pageOk('nope')]).toEqual([true, false, false, true])
+    stationId.value = 1
+    expect(pageOk('realtime')).toBe(true)
+  })
+  test('总览：没开设备运维不出「报告（规划中）」和接入清单的「实时监控」；开了照常', async () => {
+    overview.value = { site: { name: '乙站', status: 'pending', points: { pending: 3, total: 3 } }, devices: [], machines: [], kpis: {} }
+    stationId.value = 2
+    const w = await mountAt('/', Overview)
+    expect(w.text()).not.toContain('报告（规划中）'); expect(w.find('[data-testid=ov-to-realtime]').exists()).toBe(false)
+    stationId.value = 1; overview.value = { ...overview.value }; await settle()
+    expect(w.text()).toContain('报告（规划中）'); expect(w.find('[data-testid=ov-to-realtime]').exists()).toBe(true)
+  })
+  test('节能对比（规划页）：没开设备运维不出「实时监控」按钮', async () => {
+    stationId.value = 2
+    const w = await mountAt('/savings', Planned)
+    expect(w.find('[data-testid=planned-to-realtime]').exists()).toBe(false)
+    stationId.value = 1; await settle()
+    expect(w.find('[data-testid=planned-to-realtime]').exists()).toBe(true)
+  })
+})
+
+describe('页面拿到 403 product_not_enabled（建议 5）', () => {
+  const E = () => Object.assign(new Error('该项目未开通设备运维模块'), { status: 403, code: 'product_not_enabled' })
+  test('实时监控：显示原话、不再自动重试（2 s 轮询不再发）', async () => {
+    calls.rtErr = E()
+    const w = await mountAt('/realtime', Realtime, { stubs: { TwinSidebar: true } })
+    expect(w.text()).toContain('该项目未开通设备运维模块。可以切换到其他项目'); expect(w.text()).not.toContain('自动重试中')
+    const n = calls.rt
+    await new Promise((r) => setTimeout(r, 2300)); await settle()
+    expect(calls.rt).toBe(n)
+  }, 8000)
+  test('诊断报告：显示原话，不写「稍后自动重试」', async () => {
+    calls.aiErr = E()
+    const w = await mountAt('/report', Report)
+    expect(w.find('[data-testid=report-not-enabled]').text()).toContain('该项目未开通设备运维模块')
+    expect(w.text()).not.toContain('稍后自动重试')
+  })
+})
+
 describe('展示模式', () => {
   test('没开设备运维：不调孪生，舞台上给一句说明', async () => {
     stationId.value = 2
@@ -130,6 +180,16 @@ describe('展示模式', () => {
     expect(calls.twin).toBe(0)
     expect(w.find('[data-testid=display-no-ops]').text()).toContain('未开通设备运维模块')
   })
+  test('挂着时从开了设备运维的站切到只开能源的站：清掉孪生、live 不再拉、出说明，图例也不出', async () => {
+    calls.layout = { version: 1, station_id: 1, devices: [] }
+    const w = await mountAt('/display?station=1', Display)
+    expect(calls.live).toBeGreaterThan(0); expect(w.find('.dsp-legend').exists()).toBe(true)
+    stationId.value = 2; await settle()
+    const n = calls.live
+    await new Promise((r) => setTimeout(r, 2300)); await settle()   // 超过一个 live 轮询间隔（2 s）
+    expect(calls.live).toBe(n)
+    expect(w.find('[data-testid=display-no-ops]').exists()).toBe(true); expect(w.find('.dsp-legend').exists()).toBe(false)
+  }, 8000)
   test('开了设备运维：照常拉孪生', async () => {
     const w = await mountAt('/display?station=1', Display)
     expect(calls.twin).toBeGreaterThan(0); expect(w.find('[data-testid=display-no-ops]').exists()).toBe(false)
@@ -167,6 +227,28 @@ describe('client.js 认 403 product_not_enabled', () => {
     const c2 = await load(500, { detail: 'boom' })
     await expect(c2.getTwinLayout(2)).rejects.toThrow()
     expect(c2.dataSource.value).toBe('error')
+  })
+  test('对照：别的 403（out_of_scope）线上照旧置 error、信息是 HTTP 403，开发模式落回模拟数据', async () => {
+    const c = await load(403, { detail: 'station 7 not in your scope', code: 'out_of_scope' })
+    await expect(c.getTwinLayout(7)).rejects.toMatchObject({ status: 403, code: 'out_of_scope', message: 'HTTP 403' })
+    expect(c.dataSource.value).toBe('error')
+    vi.stubEnv('DEV', true); vi.resetModules()
+    const d = await vi.importActual('../src/api/client.js')
+    expect(await d.getTwinLayout(7)).toBeTruthy()
+    expect(d.dataSource.value).toBe('mock')
+  })
+  test('对照：402 license_suspended 照旧是停服说明，全局数据源不变', async () => {
+    const c = await load(402, { detail: { code: 'license_suspended', message: '年费许可已到期' }, code: 'license_suspended' })
+    await expect(c.getTwinLayout(7)).rejects.toMatchObject({ status: 402, code: 'license_suspended', message: SUSPENDED_TEXT })
+    expect(c.dataSource.value).toBe('probing')
+  })
+  test('403 product_not_enabled 通知 store 重拉站点列表，30 s 内只一次（不会循环）；别的错误不通知', async () => {
+    const c = await load(403, { detail: '该项目未开通设备运维模块', code: 'product_not_enabled' })
+    const fn = vi.fn(); c.setNotEnabledHandler(fn)
+    await expect(c.getAiLatest('2')).rejects.toThrow(); await expect(c.getTwinLayout(2)).rejects.toThrow()
+    expect(fn).toHaveBeenCalledTimes(1)
+    const c2 = await load(500, { detail: 'boom' }); const fn2 = vi.fn(); c2.setNotEnabledHandler(fn2)
+    await expect(c2.getAiLatest('2')).rejects.toThrow(); expect(fn2).not.toHaveBeenCalled()
   })
   test('开发模式：403 product_not_enabled 也不回退模拟数据', async () => {
     const c = await load(403, { detail: '该项目未开通设备运维模块', code: 'product_not_enabled' })
