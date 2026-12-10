@@ -420,7 +420,7 @@ describe('模拟数据（src/api/mock.js）', () => {
     expect(by('st-6a1l9d2q')).toMatchObject({ stage: 'lead', lead_overdue: true }); expect(by('st-6a1l9d2q').lead_days).toBeGreaterThan(90)
     expect(by('st-6b4m2x7r')).toMatchObject({ stage: 'lead', lead_overdue: false, license: { state: 'not_activated' } })
     expect(by('st-6c8n5y3s')).toMatchObject({ stage: 'signed', contract_no: 'HT-2026-0063', lead_days: null })
-    expect(by('lab-air')).toMatchObject({ stage: 'delivered' })
+    expect(by('st-lab-01')).toMatchObject({ stage: 'delivered' })
     expect(get('/admin/projects?stage=signed,delivered&view=brief&page_size=100').json.items.every((x) => x.stage !== 'lead')).toBe(true)
     expect(get('/admin/projects?stage=lead&facets=stage&page_size=100').json.facets.stage.lead).toBeGreaterThanOrEqual(2)
     const cust = mockAdmin('GET', '/admin/projects/11', undefined, { ...fixtureMe('site_manager'), username: 'lab' }).json

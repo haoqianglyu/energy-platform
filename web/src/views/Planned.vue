@@ -3,7 +3,7 @@
 // 简述将来做什么 + 灰阶线框示意（不含数据），标「规划中 · 接入真实数据后上线」。Fable 审稿：线框灰阶、文案写上线条件。
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { overview, stations, stationId } from '../store.js'
+import { overview, stations, stationId, pageOk } from '../store.js'
 import PageHeader from '../components/kd/PageHeader.vue'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -66,7 +66,7 @@ const crumbs = computed(() => (stations.value?.stations || []).find((x) => x.id 
             <p class="text-muted-foreground"><b class="font-semibold text-foreground">当前</b>：{{ simulated === false ? '本站为实测数据，积累中' : '模拟数据 + 实验台接入准备中' }}；数据监控（实时监控、历史曲线、告警）已上线。</p>
             <div class="mt-1 flex flex-wrap gap-2">
               <Button as-child variant="outline" size="sm"><router-link to="/history">先看历史曲线<ChevronRight /></router-link></Button>
-              <Button as-child variant="outline" size="sm"><router-link to="/realtime">实时监控<ChevronRight /></router-link></Button>
+              <Button v-if="pageOk('realtime')" as-child variant="outline" size="sm"><router-link to="/realtime" data-testid="planned-to-realtime">实时监控<ChevronRight /></router-link></Button>
             </div>
           </CardContent>
         </Card>

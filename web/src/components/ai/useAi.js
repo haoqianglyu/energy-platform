@@ -4,14 +4,16 @@ import { ref, shallowRef, watch, onUnmounted } from 'vue'
 import { stationId } from '../../store.js'
 import { getAiLatest, getAiPatrols } from '../../api/client.js'
 
-export function useAiLatest(everyMs = 60000) {
+// enabled（ref，可选）：false = 不拉（总览：项目没开通设备运维时不调 /ai/latest，P1-12）
+export function useAiLatest(everyMs = 60000, enabled = null) {
+  const on = () => !enabled || !!enabled.value
   const data = shallowRef(null)
   const patrols = shallowRef(null)     // 今天全部巡检（展开时才拉；今日发现里来自更早巡检的那几条要用）
   const error = ref(''), errorCode = ref(null)
   let gen = 0
   async function load() {
     const sid = stationId.value, my = ++gen
-    if (sid == null) return
+    if (sid == null || !on()) return
     try {
       const d = await getAiLatest(sid)
       if (my !== gen) return
@@ -22,10 +24,10 @@ export function useAiLatest(everyMs = 60000) {
   }
   async function loadPatrols() {
     const sid = stationId.value
-    if (sid == null || patrols.value) return
+    if (sid == null || patrols.value || !on()) return
     try { const r = await getAiPatrols(sid); if (sid === stationId.value) patrols.value = r.items || [] } catch { /* 展开时缺就只显示标题 */ }
   }
-  watch(stationId, () => { data.value = null; patrols.value = null; load() }, { immediate: true })
+  watch([stationId, on], () => { data.value = null; patrols.value = null; error.value = ''; errorCode.value = null; load() }, { immediate: true })
   const t = setInterval(load, everyMs)
   onUnmounted(() => { clearInterval(t); gen++ })
   return { data, patrols, error, errorCode, load, loadPatrols }

@@ -11,6 +11,7 @@
 //          其余是 <main>；页面的根不是 <main> 时在这里指明
 //   steps  （可选）量之前要做的操作：[{ click: 选择器 }, { fill: 选择器, value: 字 }, ...]，用来切到某个页签、打开对话框
 //   strict （可选）[选择器, ...]：这几块在 390 / 430 下另外量字号 ≥ 12px、输入框 ≥ 16px、可点区域 ≥ 40px（按这三条做过的块才写）
+//   selftest（可选）true：strict 自检在这一页做（往 strict 块里塞 4 个问题，要正好量出 4 个）
 //   public （可选）true = 未登录才看得到的页面（登录页）：脚本让 /api/auth/me 返回 401
 //   empty  （可选）假数据里没有这一页的数据，现在只查到了空状态：写原因。补了假数据或样例后去掉
 //   ignore （可选）量溢出时整块跳过的选择器（纯装饰、有意裁掉一部分的图）：[选择器, ...]，旁边写原因
@@ -31,6 +32,8 @@ const RETIRED = [{ click: '[data-testid=devcfg-status]' }, { click: '[role=optio
 const REMOVE = '[data-testid=card-remove], [data-testid=remove-device]', RESTORE = '[data-testid=card-restore], [data-testid=restore-device]'
 // 项目阶段（P1-08）：假数据里 62 = 跟进（代理商 2 名下）、63 = 已签合同；报备单 101 待审
 const APPROVE = [{ click: '[data-testid=app-row-101]' }, { click: '[data-testid=app-approve]' }]
+// 产品模块（P1-12）：看板假数据的实验台站码 st-lab-01（默认站）；管理平台 21 = 付费许可两个都开
+const ENERGY = { 'newco.mock.products': '{"st-lab-01":["energy"]}' }, ENFORCE = { 'newco.mock.productEnforce': '1' }
 
 export const PAGES = [
   // —— 看板 ——
@@ -43,6 +46,11 @@ export const PAGES = [
   { app: 'board', path: '/alarms', name: '看板 告警' },
   { app: 'board', path: '/library', name: '看板 3D 图元库' },
   { app: 'board', path: '/display', name: '看板 展示模式', content: '.dsp' },
+  // 产品模块（P1-12）：底栏按当前项目开通的模块排（strict 量底栏）；ENERGY = 实验台只开能源管理（mock 的本地开关），ENFORCE = 后端 PRODUCT_ENFORCE 开
+  { app: 'board', path: '/', name: '看板 总览·手机底栏', strict: ['.tabbar'] },
+  { app: 'board', path: '/', name: '看板 总览·只开能源管理', storage: ENERGY, strict: ['.tabbar'] },
+  { app: 'board', path: '/realtime', name: '看板 实时监控·没开通（开关开）', storage: { ...ENERGY, ...ENFORCE }, ready: '[data-testid=product-gate]', strict: ['[data-testid=product-gate]'] },
+  { app: 'board', path: '/display', name: '看板 展示模式·只开能源管理', storage: ENERGY, content: '.dsp', ready: '[data-testid=display-no-ops]' },
   // —— 管理平台：菜单页 ——
   // .al-scene：登录页顶部的 3D 厂房装饰图，窄屏上有意只露出左半边（外层 .al-stage 裁掉右边），不是内容
   { app: 'admin', path: '/login', name: '管理 登录', public: true, ignore: ['.al-scene'] },
@@ -51,7 +59,7 @@ export const PAGES = [
   { app: 'admin', path: '/projects', name: '管理 项目' },
   { app: 'admin', path: '/users', name: '管理 用户与权限' },
   // 设备台账（P1-10）：资产编码一列 / 卡片上的资产编码链接，strict 量手机卡片
-  { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'] },
+  { app: 'admin', path: '/devices', name: '管理 设备台账', ready: '[data-testid^=device-card-], [data-testid^=device-row-]', strict: ['[data-testid=device-cards]'], selftest: true },
   { app: 'admin', path: '/gateways', name: '管理 网关状态' },
   { app: 'admin', path: '/models', name: '管理 型号库' },
   { app: 'admin', path: '/alarms', name: '管理 告警中心' },
@@ -100,6 +108,9 @@ export const PAGES = [
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·阶段条（跟进）', ready: '[data-testid=stage-sign]', strict: ['[data-testid=stage-bar]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·标记已签合同对话框', steps: [{ click: '[data-testid=stage-sign]' }], ready: '[data-testid=sign-dialog]', strict: ['[data-testid=sign-dialog]'] },
   { app: 'admin', path: '/projects/63', name: '管理 项目详情·标记已交付对话框', steps: [{ click: '[data-testid=stage-deliver]' }], ready: '[data-testid=deliver-dialog]', strict: ['[data-testid=deliver-dialog]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·许可卡片', ready: '[data-testid=lic-模块]', strict: ['[data-testid=license-card]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·续费对话框', steps: [{ click: '[data-testid=lic-renew]' }], ready: '[data-testid=renew-products]', strict: ['[data-testid=renew-products]'] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·改开通模块对话框', steps: [{ click: '[data-testid=lic-products]' }], ready: '[data-testid=lic-prods]', strict: ['[data-testid=lic-prods]'] },
   { app: 'admin', path: '/projects/62', name: '管理 项目详情·设备配置（跟进）', steps: [{ click: '[data-testid=tab-devcfg]' }], ready: '[data-testid=devcfg-lead]', strict: ['[data-testid=devcfg-lead]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关关）', steps: APPROVE, ready: '[data-testid=approve-license]', strict: ['[data-testid=app-act-dialog]'] },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·通过对话框（开关开）', storage: { 'newco.mockStageFlow': '1' }, steps: APPROVE, ready: '[data-testid=approve-desc]', strict: ['[data-testid=app-act-dialog]'] },

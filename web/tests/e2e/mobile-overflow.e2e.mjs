@@ -306,7 +306,8 @@ async function main() {
         }
       }
       // strict 的自检：往 strict 那一块里塞一行 10px 的字、一个 30px 的按钮、一个 14px 字号的输入框、一个要横向滚动的宽表，四样都得被量出来；塞之前不能有问题
-      const spg = !ONLY && vp.width < vp.height && PAGES.find((p) => p.strict)
+      // 自检用标了 selftest 的那一页（塞进去的东西不能挤坏原有内容：底栏这类一行排满的块不适合），没标就用第一个 strict 页
+      const spg = !ONLY && vp.width < vp.height && (PAGES.find((p) => p.selftest) || PAGES.find((p) => p.strict))
       if (spg) {
         const page = await ctx.newPage(), tag = `${vp.name} 自检（${spg.name}·strict）`
         await page.goto(url(spg), { waitUntil: 'domcontentloaded' }); await settle(page, contentSel(spg))

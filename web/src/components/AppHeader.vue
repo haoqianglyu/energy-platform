@@ -4,9 +4,9 @@
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Monitor, Bell, LogOut, ExternalLink, KeyRound, UsersRound } from '@lucide/vue'
-import { navFor } from '../nav.js'
+import { navGroups } from '../nav.js'
 import { user, logout } from '../auth.js'
-import { overview, stationId } from '../store.js'
+import { overview, stationId, products, productPages } from '../store.js'
 import { dataSource } from '../api/client.js'
 import { brand } from '../brand.js'
 import { cn } from '@/lib/utils'
@@ -21,7 +21,8 @@ import StationAccess from './account/StationAccess.vue'
 import { ACCESS_ROLES } from './account/roles.js'
 
 const router = useRouter()
-const nav = computed(() => navFor(user.value))
+// 菜单按当前项目开通的模块分组（P1-12）：公共在前不带标题，能源管理 / 设备运维带组标题（前面一道竖线），组里没有可见项就整组不出；平台工具只有竖线
+const nav = computed(() => navGroups(user.value, products.value, productPages.value))
 const online = computed(() => overview.value?.gateway?.online)
 const pending = computed(() => overview.value?.site?.status === 'pending')
 const simulated = computed(() => !!overview.value?.site?.simulated)
@@ -61,13 +62,16 @@ const pwOpen = ref(false), accessOpen = ref(false)
     <nav ref="navEl" @scroll.passive="navCheck"
          :class="cn('ml-2 flex min-w-0 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-[1300px]:ml-0 max-[600px]:hidden',
                     navMore && '[mask-image:linear-gradient(to_right,#000_calc(100%-40px),transparent)]')" aria-label="主导航">
-      <router-link v-for="n in nav" :key="n.name" v-slot="{ href, navigate, isActive, isExactActive }" :to="n.path" custom>
-        <a :href="href" :aria-current="isOn(n, isActive, isExactActive) ? 'page' : undefined" @click="navigate"
-           :class="cn('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors max-[1180px]:px-2',
-                      isOn(n, isActive, isExactActive) ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')">
-          {{ n.title }}
-        </a>
-      </router-link>
+      <template v-for="g in nav" :key="g.key">
+        <span v-if="g.key !== 'common'" :aria-hidden="g.title ? undefined : 'true'" class="ml-1.5 flex h-8 shrink-0 items-center whitespace-nowrap border-l pl-2 pr-0.5 text-xs text-muted-foreground max-[1180px]:ml-1 max-[1180px]:pl-1" :data-testid="`nav-group-${g.key}`">{{ g.title }}</span>
+        <router-link v-for="n in g.items" :key="n.name" v-slot="{ href, navigate, isActive, isExactActive }" :to="n.path" custom>
+          <a :href="href" :aria-current="isOn(n, isActive, isExactActive) ? 'page' : undefined" @click="navigate" :data-nav="n.name"
+             :class="cn('inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors max-[1180px]:px-2',
+                        isOn(n, isActive, isExactActive) ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')">
+            {{ n.title }}
+          </a>
+        </router-link>
+      </template>
     </nav>
     <div class="ml-auto flex shrink-0 items-center gap-2">
       <span v-if="dataSource === 'mock' || simulated" role="status"

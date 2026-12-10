@@ -8,6 +8,7 @@ import { overview, stationId, stations } from '../store.js'
 import { getAiLatest, getAiDaily, getAiReports, getHistory, getRuns, POINT } from '../api/client.js'
 import { dayLabel, startsByHour, groupTimeline, savingText, unverifiedFor, LEVEL_CLS, evText, aiHhmm, cleanEvidence, reviewDurText } from '../ai.js'
 import { STATION_TZ } from '../format.js'
+import { NOT_ENABLED } from '../products.js'   // 403 没开通设备运维：显示原话，不写「稍后自动重试」
 import Planned from './Planned.vue'
 import ListPager from '@/components/list/ListPager.vue'
 import { useServerList } from '@/lib/useServerList.js'
@@ -208,6 +209,7 @@ onBeforeUnmount(() => {
 
     <article class="min-w-0 max-w-[1120px]">
       <LicenseNote v-if="errCode === 'license_suspended'" what="日报" class="my-6" />
+      <p v-else-if="errCode === NOT_ENABLED" class="py-12 text-[13px] text-muted-foreground" data-testid="report-not-enabled">{{ err }}。可以切换到其他项目，或联系服务商开通。</p>
       <p v-else-if="err" class="py-12 text-[13px] text-muted-foreground">日报没有取到（{{ err }}），稍后自动重试或刷新页面。</p>
       <div v-else-if="daily && !rep" class="my-6 rounded-lg border border-dashed px-6 py-10 text-center" role="status">
         <p class="text-sm font-medium">这一天还没有日报</p>

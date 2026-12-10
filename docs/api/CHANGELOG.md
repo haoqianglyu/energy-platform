@@ -3,6 +3,11 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P1-12：产品模块前端（接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P1-11 的字段和接口。看板：菜单按 `GET /api/stations` 的 `product_pages` 分组（公共 / 能源管理 / 设备运维）、按当前项目的 `products` 显隐，手机底栏同；项目没开通设备运维时总览不调 `/api/sites/{site}/ai/latest`、`/twin/*`，展示模式不调 `/twin/*`；`product_enforced = true` 时直接打开没开通的页面给一句说明。`403 product_not_enabled` 前端单独认（原话提示，不当成后端不可用）。
+- 管理平台：「标记已签合同」`POST /api/admin/projects/{id}/sign`、续费 `POST …/license/renew` 带 `products`（签合同缺省两个都勾，续费缺省沿用当前）；许可卡片显示模块，平台管理员「改开通模块」调 `POST …/license/products`（只带 `products`、`note`、`confirm`）。
+
 ## 2026-12-10 · 日报文案：时长 / 单位写成人话、告警写中文名、节省太小写「可忽略」、跨日告警进当天经过、一次性事件只算发生当天
 
 `GET /api/sites/{site}/ai/daily`（没有响应模型，`openapi.json` 不变；只加字段，不删不改）。口径见产品决策 A1 / B1（2026-12-09）。

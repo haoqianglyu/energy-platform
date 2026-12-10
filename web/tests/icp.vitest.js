@@ -51,7 +51,7 @@ test('挂载位置：两个登录页底部 + 看板主框架 + 管理平台主�
   // 窄屏：登录页页脚允许折行（备案号加长后 nowrap 会在 320px 宽横向溢出）
   expect(src('src/views/Login.vue')).not.toMatch(/\.lp3-foot\{[^}]*white-space:nowrap/)
   expect(src('src/admin/views/Login.vue')).toMatch(/刻度云<IcpLink prefix=" · " \/><\/span>/)
-  expect(src('src/App.vue')).toMatch(/<router-view \/>\s*<SiteFooter \/>/)
+  expect(src('src/App.vue')).toMatch(/<router-view \/>(<\/ProductGate>)?\s*<SiteFooter \/>/)   // P1-12：页面外面包一层 ProductGate（没开通模块的页面换成说明）
   expect(src('src/admin/layouts/AdminLayout.vue')).toMatch(/<\/motion\.main>\s*<SiteFooter \/>/)
 })
 

@@ -13,7 +13,7 @@ import { mockList, MockListError } from '../lib/listing.js'
 
 const err = (status, detail, code) => ({ status, json: { detail, code } })
 const H = 3600e3, M = 60e3
-const ST = { 11: ['lab-air', '实验台空压站'], 12: ['lab-chiller', '实验台冷站'], 21: ['wx-hs-01', '惠山一号空压站'], 22: ['wx-hs-02', '惠山二号空压站'], 31: ['st-demo-01', '演示空压站'] }
+const ST = { 11: ['st-lab-01', '实验台空压站'], 12: ['lab-chiller', '实验台冷站'], 21: ['wx-hs-01', '惠山一号空压站'], 22: ['wx-hs-02', '惠山二号空压站'], 31: ['st-demo-01', '演示空压站'] }
 const AGENT = { 11: 1, 12: 1, 21: 2, 22: 2, 31: 1 }
 const RULES = {
   pressure_low: ['出口压力低', 'p_outlet < 0.1 MPa 持续 60 秒触发；≥ 0.12 MPa 恢复', 'MPa'],
