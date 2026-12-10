@@ -172,3 +172,27 @@ describe('告警页 · 去管理平台', () => {
     expect(adminUrl('alarms/12?x=1')).toBe('/go/admin/alarms/12?x=1')
   })
 })
+
+describe('告警页 · 顶部计数（99zi：一次性事件未确认算待处理，不算进行中）', () => {
+  const withCounts = (c) => { api.getAlarms = vi.fn(async (p) => { const r = fakeAlarms(p); return { ...r, counts: { ...r.counts, unacked: 3, today: 1, ...c } } }) }
+  test('待处理 ≠ 进行中：「进行中 1 · 待处理 2」', async () => {
+    withCounts({ active: 1, pending: 2 })
+    const { w } = await setup('/alarms')
+    await settle()
+    expect(w.text()).toContain('进行中 1 · 待处理 2 · 未确认 3')
+  })
+  test('待处理 = 进行中：只显示「进行中 N」', async () => {
+    withCounts({ active: 2, pending: 2 })
+    const { w } = await setup('/alarms')
+    await settle()
+    expect(w.text()).toContain('进行中 2 · 未确认 3')
+    expect(w.find('[data-testid="head-pending"]').exists()).toBe(false)
+  })
+  test('「当前」页签级别旁的数字 = 当前列表按级别的条数（含未确认事件，用 pending_by_severity）', async () => {
+    withCounts({ active: 0, pending: 1, active_by_severity: { critical: 0, warning: 0, info: 0 }, pending_by_severity: { critical: 0, warning: 1, info: 0 } })
+    const { w } = await setup('/alarms')
+    await settle()
+    expect(w.get('[data-testid="sev-count-warning"]').text()).toBe('1')
+    expect(w.get('[data-testid="sev-count-critical"]').text()).toBe('0')
+  })
+})
