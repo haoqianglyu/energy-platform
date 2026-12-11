@@ -36,6 +36,14 @@ def default_form_kind(role: str) -> str:
     return "gateway" if role == "gateway" else "device"
 
 
+def off_gate(old_model, data, handler):
+    """请求体模型的 wrap 校验器：开关关、请求体带了 P2-03b 新加的字段（显式 null 也算）时，按 P2-03b 之前的模型（extra="forbid"）
+    校验整个请求体，让 pydantic 自己报「未知字段」，422 的响应和合并前逐字相同（含同一请求里别的字段错误、顺序）。"""
+    if not enabled() and isinstance(data, dict) and set(data) - set(old_model.model_fields):
+        old_model.model_validate(data)
+    return handler(data)
+
+
 def _num(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 

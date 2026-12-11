@@ -24,10 +24,11 @@ POINTS = {"polls": [{"fc": 3, "start": 0, "count": 2, "interval_s": 5}],
 
 def normalize(x, ids=None, key="", ctx=""):
     """自增 id 按（命名空间, 值）首次出现的顺序换成占位符：xx_id 的命名空间是 xx；裸 id 和审计的 target_id 按所在上下文
-    （请求路径 / 表名 / target_type）分开，免得不同表的 id 碰巧同值时占位符串号。"""
+    （请求路径加嵌套的键 / 表名 / target_type）分开，免得不同表的 id 碰巧同值时占位符串号。"""
     ids = {} if ids is None else ids
     if isinstance(x, dict):
-        return {k: normalize(v, ids, k, f"{ctx}:{x.get('target_type')}" if k == "target_id" else ctx) for k, v in x.items()}
+        return {k: normalize(v, ids, k, f"{ctx}:{x.get('target_type')}" if k == "target_id" else
+                             f"{ctx}/{k}" if isinstance(v, (dict, list)) else ctx) for k, v in x.items()}
     if isinstance(x, list):
         return [normalize(v, ids, key, ctx) for v in x]
     if (key == "id" or key.endswith("_id")) and isinstance(x, (int, str)) and str(x).isdigit():
@@ -72,11 +73,13 @@ def run(su) -> list:
         cats = "/api/admin/models/categories"
         call("POST", cats, json={"code": "zz_off_gw", "name": "zz 网关", "role": "gateway"})
         call("POST", cats, json={"code": "zz_off_a", "name": "zz 采集", "role": "acq", "group_name": "电气", "sort": 7})
-        for extra in ({"form_kind": None}, {"model_scope": None}, {"spec_schema": None}, {"form_kind": "device"}):   # 关时新字段 = 未知字段
-            call("POST", cats, full=False, json={"code": "zz_off_x", "name": "x", "role": "acq", **extra})
-            call("PATCH", f"{cats}/zz_off_a", full=False, json=extra)
+        for extra in ({"form_kind": None}, {"model_scope": None}, {"spec_schema": None}, {"form_kind": "device"},
+                      {"spec_schema": [], "form_kind": "x", "role": "bad"}):   # 关时新字段 = 未知字段，完整的 422 响应（含同请求里别的错误）
+            call("POST", cats, json={"code": "zz_off_x", "name": "x", "role": "acq", **extra})
+            call("PATCH", f"{cats}/zz_off_a", json=extra)
         call("PATCH", f"{cats}/zz_off_a", json={"name": "zz 采集 2"})
         call("PATCH", f"{cats}/zz_off_a", json={"role": "gateway"})                  # 跨网关改角色
+        call("PATCH", f"{cats}/zz_off_gw", json={"code": "zz_off_gw2"})              # 改普通类别的编码（没跑温控器种子）
         call("GET", cats)
         meter = call("POST", "/api/admin/models", json={"category_code": "power_meter", "brand_id": brand, "model_no": "ZZ-OFF-M1"})["id"]
         call("POST", "/api/admin/models", json={"category_code": "pressure_sensor", "brand_id": brand, "model_no": "ZZ-OFF-S1"})
@@ -87,8 +90,9 @@ def run(su) -> list:
         call("GET", f"/api/admin/models/{meter}")
         dev = f"/api/admin/projects/{sid}/config-devices"
         call("POST", dev, json={"model": {"model_id": meter}, "code": "zz-off-m", "name": "关时电表"})
-        call("POST", dev, full=False, json={"model": {"model_id": meter}, "code": "zz-off-m2", "name": "x", "form": None})
-        call("POST", dev, full=False, json={"model": {"model_id": meter}, "code": "zz-off-m3", "name": "x", "form": {"wiring": "1P2W"}})
+        call("POST", dev, json={"model": {"model_id": meter}, "code": "zz-off-m2", "name": "x", "form": None})
+        call("POST", dev, json={"model": {"model_id": meter}, "code": "zz-off-m3", "name": "x", "form": {"wiring": "1P2W"}})
+        call("POST", dev, json={"model": {"model_id": meter}, "code": "zz off", "name": "x", "form": {}, "bus": 1})
         call("GET", dev)
 
         def rows(sql, *a):

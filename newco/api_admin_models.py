@@ -40,7 +40,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from . import api as A
 from . import authz, category_forms, listing, pollplan, profile_lint, registry, twin_site
@@ -97,20 +97,12 @@ class SpecField(BaseModel):
     required: bool = _F("是否必填", default=False)
 
 
-class CategoryForms(BaseModel):
-    """类别的三列（P2-03b，开关 CATEGORY_FORMS 开时才收；关时带了 → 422）。表单族不能写成 thermostat（只由种子建）。"""
-    form_kind: Literal["meter", "device", "sensor", "gateway"] | None = _F(
-        "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应", default=None)
-    model_scope: Literal["platform", "agent"] | None = _F("型号谁能建（开关开时才收）", default=None)
-    spec_schema: list[SpecField] | None = _F("规格额定参数的表单定义（开关开时才收）", default=None, max_length=50)
-
-
 class CategoriesOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"items": CategoryOut.model_config["json_schema_extra"]["examples"]}]})
     items: list[CategoryOut] = _F("类别，按排序（字典，不分页）")
 
 
-class CategoryBody(CategoryForms):
+class CategoryBodyV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
         {"code": "air_dryer", "name": "冷干机", "group_name": "空压站", "role": "asset", "legacy_kind": "other", "sort": 15}]})
     code: str = _F("类别编码：小写字母开头，字母 / 数字 / 下划线，2–40 位", max_length=40)
@@ -121,7 +113,7 @@ class CategoryBody(CategoryForms):
     sort: int = _F("排序", default=0, ge=0, le=100000)
 
 
-class CategoryPatch(CategoryForms):
+class CategoryPatchV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "电能表", "sort": 55}]})
     code: str | None = _F("新编码（只有未锁定的类别能改）", default=None, max_length=40)
     name: str | None = _F("中文名", default=None, min_length=1, max_length=40)
@@ -130,6 +122,34 @@ class CategoryPatch(CategoryForms):
     legacy_kind: Literal["compressor", "meter", "ai_module", "sensor", "other"] | None = _F("device.kind 旧值（锁定后不能改）", default=None)
     sort: int | None = _F("排序", default=None, ge=0, le=100000)
     status: Literal["active", "disabled"] | None = _F("启用 / 停用（锁定后也能改）", default=None)
+
+
+class CategoryBody(CategoryBodyV0):
+    """开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型
+    （extra="forbid"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。"""
+    form_kind: Literal["meter", "device", "sensor", "gateway"] | None = _F(
+        "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应", default=None)
+    model_scope: Literal["platform", "agent"] | None = _F("型号谁能建（开关开时才收）", default=None)
+    spec_schema: list[SpecField] | None = _F("规格额定参数的表单定义（开关开时才收）", default=None, max_length=50)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(cls.__mro__[1], data, handler)
+
+
+class CategoryPatch(CategoryPatchV0):
+    """开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型
+    （extra="forbid"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。"""
+    form_kind: Literal["meter", "device", "sensor", "gateway"] | None = _F(
+        "表单族（开关开时才收）；新建不填按角色取：gateway → gateway，其余 → device。网关角色和 gateway 表单族要对应", default=None)
+    model_scope: Literal["platform", "agent"] | None = _F("型号谁能建（开关开时才收）", default=None)
+    spec_schema: list[SpecField] | None = _F("规格额定参数的表单定义（开关开时才收）", default=None, max_length=50)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(cls.__mro__[1], data, handler)
 
 
 class BrandOut(BaseModel):
@@ -441,12 +461,10 @@ def _form_kind(c, code: str | None) -> str | None:
     return r[0] if r else None
 
 
-def _forms_gate(body: CategoryForms) -> dict:
-    """新三列：开关关时给了（显式 null 也算）→ 422，同以前 extra="forbid" 的「未知字段」；开时返回给了且非 null 的那几个（spec_schema 转成普通列表）。"""
-    given = sorted(body.model_fields_set & set(_CAT_NEW))
-    if given and not category_forms.enabled():
-        raise ApiError(422, f"{', '.join(given)}: 按表单族分表单未开启（CATEGORY_FORMS）", "validation_failed")
-    v = {k: getattr(body, k) for k in given if getattr(body, k) is not None}
+def _forms_gate(body: CategoryBody | CategoryPatch) -> dict:
+    """新三列（开关开时）：返回给了且非 null 的那几个（spec_schema 转成普通列表）。开关关时带了新字段在请求体校验时就按
+    P2-03b 之前的模型报 422（category_forms.off_gate），到不了这里。"""
+    v = {k: getattr(body, k) for k in sorted(body.model_fields_set & set(_CAT_NEW)) if getattr(body, k) is not None}
     if "spec_schema" in v:
         v["spec_schema"] = [f.model_dump() for f in body.spec_schema]
     return v
@@ -630,6 +648,9 @@ def category_update(code: Annotated[str, Path(description="类别编码")], body
             fk = _form_kind(c, code)
             new_fk = v.get("form_kind") or (fk if (fk == "gateway") == (v.get("role", old["role"]) == "gateway")
                                             else category_forms.default_form_kind(v["role"]))
+            # 温控器类别不能改编码：开关关着也拦（裁定，#167 第 2 轮）。form_kind = thermostat 的行只有种子
+            # deploy/db/seed/room-thermostat.sql 会建，种子是打开开关前人工执行的；没执行种子的库（开关关着的正常状态）这里和以前逐字相同。
+            # 执行了种子、开关还没开的那段时间，也要保证 99zu 回滚 / 撤种子能按编码加表单族认出这一行（close-163）。
             if fk == "thermostat" and (new_fk != "thermostat" or "code" in v):
                 raise ApiError(409, f"类别 {code} 是温控器表单族，不能改编码、表单族或改成网关角色", "conflict")
             _forms_check(v.get("role", old["role"]), new_fk)

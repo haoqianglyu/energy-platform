@@ -2816,7 +2816,7 @@
                 "type": "null"
               }
             ],
-            "description": "按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；关时带了 → 422）"
+            "description": "按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；关时带了（null 也算）按 P2-03b 之前的模型报「未知字段」422）"
           },
           "gateway_id": {
             "anyOf": [
@@ -3780,6 +3780,7 @@
       },
       "CategoryBody": {
         "additionalProperties": false,
+        "description": "开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型\n（extra=\"forbid\"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。",
         "examples": [
           {
             "code": "air_dryer",
@@ -4018,6 +4019,7 @@
       },
       "CategoryPatch": {
         "additionalProperties": false,
+        "description": "开关 CATEGORY_FORMS 开时才收三列（P2-03b）。关时带了其中任何一个（显式 null 也算），整个请求体按 P2-03b 之前的模型\n（extra=\"forbid\"）重新校验，422 的响应和以前逐字相同。表单族不能写成 thermostat（只由种子建）。",
         "examples": [
           {
             "name": "电能表",

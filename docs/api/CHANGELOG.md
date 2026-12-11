@@ -5,10 +5,10 @@
 
 ## 2026-12-10 · P2-03b：按表单族校验、测点计量对象可写（开关 `CATEGORY_FORMS`，默认 0）
 
-- **开关关时响应逐条不变**：类别接口不带新字段；带了新字段（类别的 `form_kind` / `model_scope` / `spec_schema`、配入的 `form`，显式 `null` 也算）→ 422，同以前的「未知字段」；新接口 404；`GET /api/admin/me` 的 `features` 里**没有** `category_forms` 这个键。前端只认 `features.category_forms === true`，缺这个键按关。
+- **开关关时响应逐条不变**：类别接口不带新字段；带了新字段（类别的 `form_kind` / `model_scope` / `spec_schema`、配入的 `form`，显式 `null` 也算）→ 422，按 P2-03b 之前的请求体模型校验，响应和以前逐字相同（pydantic 的 `extra_forbidden` 列表）；新接口 404；`GET /api/admin/me` 的 `features` 里**没有** `category_forms` 这个键。前端只认 `features.category_forms === true`，缺这个键按关。
 - 关着也变的一处（不进响应）：`POST /api/admin/models/categories` 按角色显式写 `form_kind`（网关角色 → `gateway`，其余 → `device`）；`PATCH` 改角色跨了网关 / 非网关时表单族跟着换。以前网关角色的新类别会取列默认值 `device`。开关关时审计 `model.category_create` / `model.category_update` 的 detail 不带 `form_kind`（和以前相同）；**开关开时** detail 会多 `form_kind`。
 - 开关开时：
-  - 类别：`GET/POST/PATCH /api/admin/models/categories` 每项多 `form_kind`、`model_scope`、`spec_schema`；新建 / 修改可写这三项。`form_kind` 不能写成 `thermostat`（422，只由种子建），`thermostat` 的类别也不能改走、不能改编码（409）；被型号引用后不能改表单族（409）；网关角色和 `gateway` 表单族要对应（400）。
+  - 类别：`GET/POST/PATCH /api/admin/models/categories` 每项多 `form_kind`、`model_scope`、`spec_schema`；新建 / 修改可写这三项。`form_kind` 不能写成 `thermostat`（422，只由种子建），`thermostat` 的类别也不能改走、不能改编码（409；改编码这条**开关关时也拦**，只有执行过温控器种子的库才会碰到）；被型号引用后不能改表单族（409）；网关角色和 `gateway` 表单族要对应（400）。
   - 型号：`POST /api/admin/models`、`PATCH`（改了类别或额定参数时）按表单族查 `rated`：电表要 `phase`（`1P` / `3P`）和 `ext_ct`（bool），传感器要 `range: [下限, 上限]`；不过 → 422。
   - 发布点表：温控器表单族的点表要有 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed`；带协议设备（`device`）的型号第一次发布（草稿 → 启用）时要至少一条启用的规格（`model_spec`）。不过 → 422。
   - `POST /api/admin/projects/{id}/config-devices` 加 `form`：电表 `wiring`（必填，和相数对得上）、`ct_ratio`（外接互感器时必填）；温控器 `area_id`（必填）；传感器 `access`（必填；`lora_direct` / `lora_node` 暂拒）和 `measures_device_id` / `area_id` 至少一个；设备 `area_id` 可选。表单族不收的字段 → 422 `config_invalid`。接线方式、变比和传感器接入方式（`access`）写进 `device.rated`（不进配置包），审计 `form` 里也有，区域、计量对象写进 `device.area_id` / `measures_device_id`。

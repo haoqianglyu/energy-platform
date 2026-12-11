@@ -137,49 +137,233 @@
   "POST",
   "/api/admin/models/categories",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "PATCH",
   "/api/admin/models/categories/zz_off_a",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "POST",
   "/api/admin/models/categories",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "model_scope"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "PATCH",
   "/api/admin/models/categories/zz_off_a",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "model_scope"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "POST",
   "/api/admin/models/categories",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "spec_schema"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "PATCH",
   "/api/admin/models/categories/zz_off_a",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "spec_schema"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "POST",
   "/api/admin/models/categories",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": "device"
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "PATCH",
   "/api/admin/models/categories/zz_off_a",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": "device"
+    }
+   ],
+   "code": "validation_failed"
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  {
+   "detail": [
+    {
+     "type": "literal_error",
+     "loc": [
+      "body",
+      "role"
+     ],
+     "msg": "Input should be 'asset', 'acq' or 'gateway'",
+     "input": "bad",
+     "ctx": {
+      "expected": "'asset', 'acq' or 'gateway'"
+     }
+    },
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "spec_schema"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": []
+    },
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": "x"
+    }
+   ],
+   "code": "validation_failed"
+  }
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  {
+   "detail": [
+    {
+     "type": "literal_error",
+     "loc": [
+      "body",
+      "role"
+     ],
+     "msg": "Input should be 'asset', 'acq' or 'gateway'",
+     "input": "bad",
+     "ctx": {
+      "expected": "'asset', 'acq' or 'gateway'"
+     }
+    },
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "spec_schema"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": []
+    },
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form_kind"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": "x"
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "PATCH",
@@ -214,13 +398,29 @@
   }
  ],
  [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_gw",
+  200,
+  {
+   "code": "zz_off_gw2",
+   "name": "zz 网关",
+   "group_name": "",
+   "role": "gateway",
+   "legacy_kind": "other",
+   "sort": 0,
+   "status": "active",
+   "locked": false,
+   "model_count": 0
+  }
+ ],
+ [
   "GET",
   "/api/admin/models/categories",
   200,
   {
    "items": [
     {
-     "code": "zz_off_gw",
+     "code": "zz_off_gw2",
      "name": "zz 网关",
      "group_name": "",
      "role": "gateway",
@@ -426,7 +626,7 @@
    },
    "variants": [
     {
-     "id": "<id#1>",
+     "id": "<id#0>",
      "model_id": "<model_id#0>",
      "code": "zzoff",
      "name": "关时",
@@ -435,7 +635,7 @@
      "status": "active",
      "profiles": [
       {
-       "id": "<id#1>",
+       "id": "<id#0>",
        "model_id": "<model_id#0>",
        "variant_id": "<variant_id#0>",
        "variant_code": "zzoff",
@@ -471,7 +671,7 @@
    ],
    "profiles": [
     {
-     "id": "<id#1>",
+     "id": "<id#0>",
      "model_id": "<model_id#0>",
      "variant_id": "<variant_id#0>",
      "variant_code": "zzoff",
@@ -533,13 +733,81 @@
   "POST",
   "/api/admin/projects/<n>/config-devices",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": null
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "POST",
   "/api/admin/projects/<n>/config-devices",
   422,
-  "validation_failed"
+  {
+   "detail": [
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": {
+      "wiring": "1P2W"
+     }
+    }
+   ],
+   "code": "validation_failed"
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  {
+   "detail": [
+    {
+     "type": "string_pattern_mismatch",
+     "loc": [
+      "body",
+      "code"
+     ],
+     "msg": "String should match pattern '^[a-z0-9][a-z0-9_-]{0,31}$'",
+     "input": "zz off",
+     "ctx": {
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+     }
+    },
+    {
+     "type": "string_type",
+     "loc": [
+      "body",
+      "bus"
+     ],
+     "msg": "Input should be a valid string",
+     "input": 1
+    },
+    {
+     "type": "extra_forbidden",
+     "loc": [
+      "body",
+      "form"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "input": {}
+    }
+   ],
+   "code": "validation_failed"
+  }
  ],
  [
   "GET",
@@ -587,7 +855,7 @@
     "locked": false
    },
    {
-    "code": "zz_off_gw",
+    "code": "zz_off_gw2",
     "name": "zz 网关",
     "group_name": "",
     "role": "gateway",
@@ -776,6 +1044,23 @@
      },
      "before": {
       "role": "acq"
+     }
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.category_update",
+    "target_type": "device_category",
+    "target_id": "",
+    "detail": {
+     "code": "zz_off_gw",
+     "after": {
+      "code": "zz_off_gw2"
+     },
+     "before": {
+      "code": "zz_off_gw"
      }
     },
     "station_id": null,

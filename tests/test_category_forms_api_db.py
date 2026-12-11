@@ -110,6 +110,31 @@ class FlagOffBaselineDbTest(unittest.TestCase):
                 self.assertEqual(g, b)
 
 
+    def test_thermostat_code_locked_when_off(self):
+        """开关关、执行过温控器种子：改 room_thermostat 的编码 → 409（裁定：保护种子行能被回滚 / 撤种子认出来），库里不变。
+        不进基线对照：基线代码没有这条保护，而这一行只有种子会建。"""
+        import psycopg
+        from fastapi.testclient import TestClient
+
+        from newco import auth
+        from tests.test_category_forms import _strip_tx
+        from tests.test_model_spec_db import _OnePool
+        seed = os.path.join(os.path.dirname(__file__), "..", "deploy", "db", "seed", "room-thermostat.sql")
+        with psycopg.connect(DSN, autocommit=True) as su, su.transaction(force_rollback=True), \
+                mock.patch.object(api, "pool", _OnePool(su)), env(False):
+            with open(seed, encoding="utf-8") as f:
+                su.execute(_strip_tx(f.read()))                                  # 执行种子（去掉自带的 BEGIN / COMMIT，随外层回滚）
+            tok = auth.new_token()
+            su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
+                       "FROM users WHERE login = 'platform-admin'", (auth.token_hash(tok),))
+            cl = TestClient(api.app)
+            cl.cookies.set(auth.COOKIE, tok)
+            r = cl.patch("/api/admin/models/categories/room_thermostat", json={"code": "room_thermostat_new"})
+            self.assertEqual((r.status_code, r.json()["code"]), (409, "conflict"), r.text)
+            self.assertEqual(cl.patch("/api/admin/models/categories/room_thermostat", json={"name": "温控器"}).status_code, 200)
+            self.assertEqual(su.execute("SELECT form_kind FROM device_category WHERE code = 'room_thermostat'").fetchone(), ("thermostat",))
+
+
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
 class CategoryFormsApiDbTest(unittest.TestCase):
     @classmethod
@@ -189,13 +214,13 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             with env(True):
                 lst_on = self.ok(self.req("platform-admin", "GET", "/api/admin/models/categories"))
             for body in ({"form_kind": "sensor"}, {"model_scope": "agent"}, {"spec_schema": []}):
-                self.bad(self.req("platform-admin", "PATCH", "/api/admin/models/categories/zz_gw", json=body), 422, "CATEGORY_FORMS")
+                self.bad(self.req("platform-admin", "PATCH", "/api/admin/models/categories/zz_gw", json=body), 422, "Extra inputs are not permitted")
             self.ok(self.req("platform-admin", "POST", "/api/admin/models",
                              json={"category_code": "power_meter", "brand_id": self.brand, "model_no": f"ZZ-{uuid.uuid4().hex[:6]}"}), 201)
             sid = self.station()
             self.bad(self.req("platform-admin", "POST", f"/api/admin/projects/{sid}/config-devices",
                               json={"model": {"model_id": self.model("power_meter")}, "code": "zz-m", "name": "m", "form": {"wiring": "1P2W"}}),
-                     422, "CATEGORY_FORMS")
+                     422, "Extra inputs are not permitted")
             self.bad(self.req("platform-admin", "PATCH", "/api/admin/config-devices/1/points/p_total", json={"measures_device_id": None}), 404)
             me = self.ok(self.req("platform-admin", "GET", "/api/admin/me"))
         self.assertNotIn("category_forms", me["features"])

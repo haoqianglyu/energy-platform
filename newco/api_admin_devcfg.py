@@ -29,7 +29,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Path, Query, Request
 from psycopg import errors as pg_errors
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from . import api as A
 from . import api_admin_models, authz, category_forms, diag_task, listing, siteconf, stage
@@ -349,7 +349,7 @@ class FormFields(BaseModel):
         "lora_direct、lora_node 待接入线，暂不能选", default=None)
 
 
-class AssignBody(BaseModel):
+class AssignBodyV0(BaseModel):
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"model": {"model_id": 12, "ownership": "platform"}, "code": "meter-c2",
                                                                                 "name": "2 号机电表", "gateway_id": "gw-7k3m9q", "bus": "rs485-a",
                                                                                 "conn": {"unit_id": 4}}]})
@@ -364,8 +364,16 @@ class AssignBody(BaseModel):
     params: dict[str, Any] = _F("其余实例参数", default_factory=dict)
     overrides: dict[str, Any] = _F("实例覆盖", default_factory=dict)
     profile_id: int | None = _F("点表版本；不填取型号最新已发布", default=None)
-    form: FormFields | None = _F("按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；关时带了 → 422）",
-                                 default=None)
+
+
+class AssignBody(AssignBodyV0):
+    form: FormFields | None = _F("按型号类别的表单族多填的字段（开关 CATEGORY_FORMS 开时才收，开时按表单族校验必填；"
+                                 "关时带了（null 也算）按 P2-03b 之前的模型报「未知字段」422）", default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _off_gate(cls, data, handler):
+        return category_forms.off_gate(AssignBodyV0, data, handler)
 
 
 class DevicePatch(BaseModel):
@@ -606,8 +614,6 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
     if sum(x is not None for x in (body.model, body.asset_id, body.customer)) != 1:
         raise ApiError(422, "model、asset_id、customer 必须三选一", "validation_failed")
     forms = category_forms.enabled()
-    if "form" in body.model_fields_set and not forms:   # 显式 null 也算给了（同以前 extra="forbid"）
-        raise ApiError(422, "form: 按表单族分表单未开启（CATEGORY_FORMS）", "validation_failed")
     new = body.model or body.customer
     own = body.model.ownership if body.model else "customer"
     spec_id = body.model.spec_id if body.model else None
