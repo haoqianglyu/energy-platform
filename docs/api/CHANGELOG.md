@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-06a：型号和品牌归属、可见范围
+
+库加型号 / 品牌归属（迁移 `99zw-model-owner`），所有读型号库的入口按「公共 + 自己私有」过滤（`newco/model_vis.py`）。现在库里没有私有型号（代理商建私有型号在 P2-06b，开关 `AGENT_MODELS`），除下面第一条外各接口响应和之前相同；响应形状不变。
+
+- **状态码变化（非平台账号）**：`GET /api/admin/models/{model_id}`、`/api/admin/models/{model_id}/specs` 对不存在、未启用（草稿 / 停用）的型号由 404 改为 403 `out_of_scope`，和别家私有型号一样（同 `missing_status`：非平台账号看不出 id 存不存在）；`GET /api/admin/models?brand_id=`、`GET /api/admin/assets?model_id= / brand_id=` 给的 id 不存在时也是 403。平台管理员照旧 404。
+- 有私有型号以后，`GET /api/admin/models`、`/categories`、`/brands`：代理商只看到公共型号和自己的私有型号，类别 / 品牌的 `model_count` 只数这些；品牌列表只列公共品牌和自己的私有品牌。别家私有型号按 id 请求 403；型号列表、设备库按别家私有品牌 / 型号筛选 403（多值里有一个就算）。
+- 孪生图自动底图只用本站代理商看得见的型号的 3D 模板和类别。
+- 已知限制（打开 `AGENT_MODELS` 前要改，见规划 P2-06b）：规格层唯一性（`model_spec_brand_no_key`、`spec_no_taken`）还不分归属。
+
 ## 2026-12-11 · P2-05 补：各类别规格参数种子、spec_schema 加 type（开关 `CATEGORY_FORMS`，默认 0）
 
 - `SpecField`（`POST` / `PATCH /api/admin/models/categories` 的 `spec_schema` 每项）加可选字段 `type`：`number` / `text`，其余值 422。不带时和以前一样，落库也不写这个键（不写 null）。`GET` 的 `spec_schema` 本来就原样带出，读出来再 `PATCH` 回去是 200、库里不变。前端：`number` 只存有限数（填的不是数不存，必填时算「还差」），`text` 一律存字符串，没有 `type` 照旧。

@@ -43,7 +43,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from . import api as A
-from . import authz, category_forms, listing, pollplan, profile_lint, registry, twin_site
+from . import authz, category_forms, listing, model_vis, pollplan, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -410,13 +410,13 @@ def _iso(v):
 
 _CAT_SEL = ("SELECT c.code, c.name, c.group_name, c.role, c.legacy_kind, c.sort, c.status, c.locked, "
             "(SELECT count(*) FROM device_model m JOIN device_brand b ON b.id = m.brand_id WHERE m.category_code = c.code "
-            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active')))")   # 代理商只数看得见的（关口 E Codex 建议）
+            "AND (%(full)s OR (m.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql() + ")))")   # 代理商只数看得见的（关口 E Codex 建议；P2-06a 加归属）
 CAT_SQL = _CAT_SEL + " FROM device_category c"
 _CAT_NEW = ("form_kind", "model_scope", "spec_schema")
 CAT_FORMS_SQL = _CAT_SEL + ", c.form_kind, c.model_scope, c.spec_schema FROM device_category c"   # 开关开时带出三列（P2-03b）
 BRAND_SQL = ("SELECT b.id, b.code, b.name, b.aliases, b.status, b.locked, "
              "(SELECT count(*) FROM device_model m JOIN device_category c ON c.code = m.category_code WHERE m.brand_id = b.id "
-             "AND (%(full)s OR (m.status = 'active' AND c.status = 'active'))) FROM device_brand b")
+             "AND (%(full)s OR (m.status = 'active' AND c.status = 'active' AND " + model_vis.model_sql() + "))) FROM device_brand b")
 MODEL_SQL = ("SELECT m.id, m.category_code, c.name, m.brand_id, b.name, m.model_no, m.name, m.rated, m.status, m.verify, "
              "m.twin_template, m.note, (SELECT max(p.version) FROM model_profile p JOIN model_variant v ON v.id = p.variant_id "
              "WHERE p.model_id = m.id AND p.status = 'published' AND (%(full)s OR v.status = 'active')), "
@@ -451,7 +451,7 @@ def _cat_sql() -> tuple[str, tuple]:
 
 def _category(c, code: str) -> dict:
     sql, cols = _cat_sql()
-    r = c.execute(sql + " WHERE c.code = %(code)s", {"code": code, "full": True}).fetchone()
+    r = c.execute(sql + " WHERE c.code = %(code)s", {"code": code, "full": True, "vis_own": []}).fetchone()
     if not r:
         raise ApiError(404, "category not found", "not_found")
     return dict(zip(cols, r))
@@ -482,17 +482,20 @@ def _forms_check(role: str, form_kind: str):
 
 
 def _brand(c, bid: int) -> dict:
-    r = c.execute(BRAND_SQL + " WHERE b.id = %(id)s", {"id": bid, "full": True}).fetchone()
+    r = c.execute(BRAND_SQL + " WHERE b.id = %(id)s", {"id": bid, "full": True, "vis_own": []}).fetchone()
     if not r:
         raise ApiError(404, "brand not found", "not_found")
     return dict(zip(_BRAND_COLS, r))
 
 
-def _model(c, mid: int, full: bool = True) -> dict:
+def _model(c, mid: int, full: bool = True, sc=None) -> dict:
+    """sc 给了时先按可见范围查：别家的私有型号、不存在、代理商看不见的（草稿 / 停用）都 403，看起来一样（P2-06a，同 missing_status）。"""
+    if sc is not None:
+        model_vis.require_model(c, sc, mid)
     r = c.execute(MODEL_SQL + " WHERE m.id = %(id)s" + ("" if full else " AND m.status = 'active' AND c.status = 'active' AND b.status = 'active'"),   # 和列表同一可见条件
                   {"id": mid, "full": full}).fetchone()
     if not r:
-        raise ApiError(404, "model not found", "not_found")
+        raise ApiError(404, "model not found", "not_found") if sc is None or _full(sc) else ApiError(403, "没有权限使用这个型号", "out_of_scope")
     return dict(zip(_MODEL_COLS, r))
 
 
@@ -503,17 +506,19 @@ def categories_list(request: Request):
     sql, cols = _cat_sql()
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        rows = c.execute(sql + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code", {"full": _full(sc)}).fetchall()
+        rows = c.execute(sql + ("" if _full(sc) else " WHERE c.status = 'active'") + " ORDER BY c.sort, c.code",
+                         {"full": _full(sc), **model_vis.args(sc)}).fetchall()
     return {"items": [dict(zip(cols, r)) for r in rows]}
 
 
 @router.get("/api/admin/models/brands", tags=[T.MODELS], response_model=BrandsOut, summary="品牌列表",
             responses=_errs(), openapi_extra=_doc())
 def brands_list(request: Request):
-    """型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的。"""
+    """型号库的品牌码表，带别名。平台管理员看全部；代理商管理员只看已启用的公共品牌和自己的私有品牌。"""
     with A.pool.connection() as c:
         sc = _scope(c, request)
-        rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active'") + " ORDER BY b.code", {"full": _full(sc)}).fetchall()
+        rows = c.execute(BRAND_SQL + ("" if _full(sc) else " WHERE b.status = 'active' AND " + model_vis.brand_sql()) + " ORDER BY b.code",
+                         {"full": _full(sc), **model_vis.args(sc)}).fetchall()
     return {"items": [dict(zip(_BRAND_COLS, r)) for r in rows]}
 
 
@@ -559,7 +564,8 @@ def models_list(request: Request, category: str | None = Query(None, description
                 sort: str | None = Query(None, description="default（类别 → 品牌 → 型号，默认）/ model_no / -id（新建在前）"),
                 facets: str | None = Query(None, description="逗号分隔：category,brand,status。每个维度不应用自己的筛选"),
                 params: listing.PageParams = Depends(listing.page_params)):
-    """型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号。"""
+    """型号列表，页码分页，默认按类别 → 品牌 → 型号排序。平台管理员看全部状态；代理商管理员只看已启用（active）且类别 / 品牌都启用的型号，
+    范围是公共型号加自己的私有型号（类别、品牌列表的型号数同样只数这些）。"""
     cats_f = listing.parse_multi(category, "category")
     brands_f = listing.parse_multi(brand_id, "brand_id", cast=int)
     status_f = listing.parse_multi(status, "status", allowed=("draft", "active", "retired"))
@@ -568,10 +574,12 @@ def models_list(request: Request, category: str | None = Query(None, description
     q = listing.parse_q(q)
     with A.pool.connection() as c:
         sc = _scope(c, request)
+        for b in brands_f or ():   # 按别家的私有品牌筛 → 403，同设备库筛选
+            model_vis.require_brand(c, sc, b)
         full = _full(sc)
-        base, args = [], {"full": full}
+        base, args = [], {"full": full, **model_vis.args(sc)}
         if not full:
-            base.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active'")
+            base.append("m.status = 'active' AND c.status = 'active' AND b.status = 'active' AND " + model_vis.model_sql())
         filt: dict[str, str | None] = {}
         for dim, col, v in (("category", "m.category_code", cats_f), ("brand", "m.brand_id", brands_f), ("status", "m.status", status_f)):
             if v is not None:
@@ -853,14 +861,16 @@ def model_create(body: ModelBody, request: Request):
 
 @router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
             response_model_exclude_unset=True,   # 开关关时不带 specs / lint 键（不是 null）。注意：输出模型以后加带默认值的字段，没给值也会被丢掉
-            responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
+            responses=_errs((404, "型号不存在（只对平台管理员；代理商对不存在、非启用、别家私有的型号都是 403）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
-    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。
+    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本；
+    别的代理商的私有型号 403（规格列表同）。
     开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。
     开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。"""
     with A.pool.connection() as c:
-        full = _full(_scope(c, request))
-        m = _model(c, model_id, full)
+        sc = _scope(c, request)
+        full = _full(sc)
+        m = _model(c, model_id, full, sc)
         specs = _specs(c, model_id, full) if spec_enabled() else None
         rows = c.execute(PROFILE_SQL + " WHERE p.model_id = %s" + ("" if full else " AND p.status = 'published'") +
                          " ORDER BY p.published_at DESC NULLS FIRST, p.created_at DESC, p.id DESC", (model_id,)).fetchall()
@@ -1323,8 +1333,9 @@ def _batch_rows(c, m: dict, items: list[SpecBody]) -> list[dict]:
 
 def _spec_model(c, request, model_id: int, write: bool, create: bool = False) -> tuple[dict, bool]:
     _spec_gate()
-    full = _full(_scope(c, request, write))
-    m = _model(c, model_id, full)
+    sc = _scope(c, request, write)
+    full = _full(sc)
+    m = _model(c, model_id, full, sc)
     if create and m["status"] == "retired":   # 停产系列不再加规格；改 / 停用已有规格照常
         raise ApiError(409, "型号已停产，不能再加规格", "conflict")
     return m, full
