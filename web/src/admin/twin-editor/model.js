@@ -11,6 +11,8 @@
 export const OVERLAY_SCHEMA = 'newco.twin.overlay/1'
 export const MAX_BYTES = 512 * 1024   // 草稿上限（UTF-8 紧凑 JSON，同 api_admin_twin.MAX_BYTES）
 const NODES = ['views', '2d', 'nodes']
+// 固化那一刻整张图的自动位置（只给服务端算改动摘要用：没挪的不算「移动」；合并时 twin_store 不看）
+const AUTO = ['views', '2d', 'auto']
 const NODE_W = 200, NODE_H = 150, STEP_X = 260, STEP_Y = 190, X0 = 160, Y0 = 110   // twin_store 的摆放常数
 
 export const emptyOverlay = () => ({ schema: OVERLAY_SCHEMA })
@@ -50,7 +52,9 @@ export const needsFreeze = (ov, ctx) => !hasBaseXY(ctx) && !Object.keys(pinnedOf
  *  返回一份新状态，所以撤销栈里只算一步，撤销 = 回到完全自动排布 */
 export function freezeNodes(ov, ctx) {
   const o = clone(ov), cur = pinnedOf(o)
-  for (const [id, p] of Object.entries(ctx.freeze(ctx.layout) || {})) if (!(id in cur) && isPos(p)) setIn(o, [...NODES, id], [p[0], p[1]])
+  const auto = {}
+  for (const [id, p] of Object.entries(ctx.freeze(ctx.layout) || {})) if (isPos(p)) { auto[id] = [p[0], p[1]]; if (!(id in cur)) setIn(o, [...NODES, id], [p[0], p[1]]) }
+  if (Object.keys(auto).length) setIn(o, AUTO, auto)
   return o
 }
 
@@ -80,7 +84,7 @@ export function resetNode(ov, id, ctx) {
 /** 重新自动排布：删掉整个 views.2d.nodes */
 export function relayout(ov) {
   const o = clone(ov)
-  unsetIn(o, NODES)
+  unsetIn(o, NODES); unsetIn(o, AUTO)
   return o
 }
 

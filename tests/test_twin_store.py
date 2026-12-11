@@ -57,6 +57,43 @@ class ApplyTest(unittest.TestCase):
         twin_store.apply(b, ov)
         self.assertEqual((b, ov), (b0, ov0))
 
+    def test_hide_source_leaves_no_open_port(self):
+        """E3d 修 2：隐藏空压机（源头，没有进口）后，储气罐原来接它的进口空着，是人有意的，不报 open_port；
+        从来没接过管的接口（这里是人加的一台罐）照旧报。"""
+        b = base("st-demo-01")
+        v9 = {**copy.deepcopy(next(a for a in b["assets"] if a["id"] == "v1")), "id": "v9", "name": "新罐"}
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}})
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+        ov = {"schema": OV, "assets": {"hide": ["c1"], "add": [v9]}}
+        ports = lambda mode, content: [i["msg"] for i in twin_store.build({"mode": mode, "content": content}, lambda: b, lambda d: d)["issues"]
+                                       if i["code"] == "open_port"]
+        opened = ports("overlay", ov)
+        self.assertFalse([m for m in opened if m.startswith("v1：")], opened)
+        self.assertTrue([m for m in opened if m.startswith("v9：")], opened)
+        self.assertEqual(errors(doc), [])
+        # 整份（导入 / 手写）文档自己带 hidden_ends 不算数：照报（自审 3）；compile_site 也不读文档里的这个字段
+        self.assertTrue([m for m in ports("full", doc) if m.startswith("v1：")])
+        self.assertTrue([m for m in twin_site.compile_site(doc)["issues"] if m["code"] == "open_port" and m["msg"].startswith("v1：")])
+        doc, _ = twin_store.apply(b, {"schema": OV})   # 没隐藏：不带 hidden_ends
+        self.assertNotIn("hidden_ends", doc["topology"])
+
+    def test_full_document_cannot_suppress_real_open_port(self):
+        b = base("st-demo-01")
+        b["topology"]["pipes"] = [p for p in b["topology"]["pipes"] if "v1:in1" not in (p.get("from"), p.get("to"))]
+        b["topology"]["hidden_ends"] = ["v1:in1"]
+        issues = twin_site.compile_site(b)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+        # 整份走 twin_store.build（发布 / 草稿 full 模式）也一样
+        issues = twin_store.build({"mode": "full", "content": b}, lambda: self.fail("full 不该算底图"), lambda d: d)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+
+    def test_hidden_ends_skips_ports_still_piped(self):
+        """隐藏设备的邻居接口如果还被别的管子用着（以后隐藏搭桥会这样），不进 hidden_ends。"""
+        b = base("st-demo-01")
+        b["topology"]["pipes"].append({"from": "c1:out", "to": "hdr:a"})   # hdr:a 另有 v1:out → hdr:a
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"]}})
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+
     def test_hide_removes_node_bindings_pipes_coords(self):
         doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"hide": ["c3"]}})
         self.assertEqual(issues, [])
@@ -262,6 +299,33 @@ class ApplyTest(unittest.TestCase):
     def test_title(self):
         doc, _ = twin_store.apply(base("st-demo-01"), {"schema": OV, "title": "1 号空压站 · 工艺流程"})
         self.assertEqual(doc["title"], "1 号空压站 · 工艺流程")
+
+
+class DiffMoveTest(unittest.TestCase):
+    """改动摘要的「移动」只数位置真变了的（E3d 修 3：第一次拖动会把整张图固化进 nodes）"""
+
+    def diff(self, old, new, base2d=None):
+        import newco.api  # noqa: F401  先载 api，避开循环导入
+        from newco.api_admin_twin import _diff
+        n2 = lambda nodes, auto=None: {"schema": twin_store.OVERLAY_SCHEMA, "views": {"2d": {"nodes": nodes, **({"auto": auto} if auto else {})}}}
+        return _diff(n2(*old) if old else None, "overlay" if old else None, n2(*new), "overlay", base2d)[1]
+
+    def test_first_drag_with_all_frozen_counts_one(self):
+        auto = {"c1": [100, 100], "c2": [300, 100], "v1": [200, 300]}
+        self.assertEqual(self.diff(({},), ({**auto, "c1": [150, 120]}, auto)), "移动 1 台")
+        # 已发布版挪过，草稿挪回原处：相对发布版是挪了 1 台；从没发布过挪动、停在自动位置的不算
+        self.assertEqual(self.diff(({**auto, "c1": [150, 120]}, auto), (dict(auto), auto)), "移动 1 台")
+        self.assertEqual(self.diff(({},), (dict(auto), auto)), "无改动")
+
+    def test_base_coords_count_as_auto(self):
+        base = {"ch1": [10, 10], "ch2": [20, 20]}
+        self.assertEqual(self.diff(({"ch1": [50, 50]},), ({"ch1": [50, 50], "ch2": [20, 20]},), base), "无改动")
+        self.assertEqual(self.diff(({},), ({"ch1": [11, 10], "ch2": [20, 20]},), base), "移动 1 台")
+        # 自动位置从已发布版读：发布版挪过 c1，草稿重新排布（nodes / auto 都清了）→ c1 回到自动位置，算挪了 1 台
+        auto = {"c1": [100, 100], "c2": [300, 100], "v1": [200, 300]}
+        self.assertEqual(self.diff(({**auto, "c1": [150, 120]}, auto), ({},)), "移动 1 台")
+        # 没记自动位置的旧草稿照旧按键数（多报，不少报）
+        self.assertEqual(self.diff(({},), ({"x": [1, 1], "y": [2, 2]},)), "移动 2 台")
 
 
 class BuildTest(unittest.TestCase):

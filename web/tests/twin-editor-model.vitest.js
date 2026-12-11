@@ -89,6 +89,11 @@ describe('挪动', () => {
     expect(relayout(ov)).toEqual({ schema: OVERLAY_SCHEMA, views: { '2d': { notes: [{ at: [0, 0], text: 'x' }] } } })
     expect(relayout({ schema: OVERLAY_SCHEMA, views: { '2d': { nodes: { c1: [1, 2] } } } })).toEqual(OV())
   })
+  test('空压站第一次拖动：固化时把整张图的自动位置记在 views.2d.auto（服务端改动摘要只数真挪了的，E3d）；重新排布一起删', () => {
+    const ctx = airCtx(), air = moveNode(OV(), 'c1', [999, 999], ctx)
+    expect(air.views['2d'].auto.c1).toEqual(AUTO_XY.c1); expect(air.views['2d'].nodes.c1).toEqual([999, 999])
+    expect(relayout(air)).toEqual(OV())
+  })
 })
 
 describe('隐藏 / 恢复', () => {

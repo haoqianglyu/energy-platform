@@ -373,6 +373,36 @@ class AdminTwinDbTest(unittest.TestCase):
         r = self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": 3})
         self.assertEqual((r.status_code, r.json()["code"]), (409, "state_changed"))
 
+    def test_move_summary_counts_only_real_moves(self):
+        """E3d：「移动」只数位置真变了的——状态里草稿摘要和发布摘要都是。冷站（底图自带 2D 坐标，走 base2d）；
+        空压站（编辑器固化时把自动位置记在 views.2d.auto）。没挪的那些不算。"""
+        sid = self.sid[ST_A]
+        self.su.execute("UPDATE station SET station_type = 'chiller' WHERE id = %s", (sid,))
+        ch = self.su.execute("INSERT INTO device (tenant_id, station_id, code, name, kind, device_type, rated) VALUES (%s, %s, %s, '冷机', "
+                             "'other', 'chiller', '{}') RETURNING id", (self.tenant, sid, f"{ST_A}-ch1")).fetchone()[0]
+        try:
+            with self.api._cache_lock:
+                self.api._cache.clear()
+            base = self.ok(self.req("platform-admin", "GET", self.url("/export?source=auto")))["views"]["2d"]["nodes"]
+            self.assertGreaterEqual(len(base), 3)
+            k = next(iter(base))
+            self.publish(ov())
+            self.save(ov(views={"2d": {"nodes": {**base, k: [base[k][0] + 30, base[k][1]]}}}))   # 整张图都写进 nodes，只挪了一台
+            self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["draft"]["summary"], "移动 1 台")
+            self.assertEqual(self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)["summary"], "移动 1 台")
+        finally:
+            self.su.execute("DELETE FROM device WHERE id = %s", (ch,))
+            self.su.execute("UPDATE station SET station_type = NULL WHERE id = %s", (sid,))
+        self.wipe()
+        with self.api._cache_lock:
+            self.api._cache.clear()
+        auto = {f"{ST_A}-{d}": [100 + 200 * i, 100] for i, d in enumerate(("c1", "c2", "c3"))}
+        self.publish(ov())
+        c1 = f"{ST_A}-c1"
+        self.save(ov(views={"2d": {"nodes": {**auto, c1: [150, 120]}, "auto": auto}}))
+        self.assertEqual(self.ok(self.req("platform-admin", "GET", self.url()))["draft"]["summary"], "移动 1 台")
+        self.assertEqual(self.ok(self.req("platform-admin", "POST", self.url("/publish"), json={"draft_rev": self.rev()}), 201)["summary"], "移动 1 台")
+
     def test_publish_rollback_withdraw_board_immediate(self):
         """发布后看板布局立即是新版本（缓存已清）；回滚生成新版本、rollback_of 正确；撤回回到自动 / 默认图。"""
         c1 = f"{ST_A}-c1"

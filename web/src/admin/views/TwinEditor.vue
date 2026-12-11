@@ -123,6 +123,12 @@ const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
 // 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
+// 顶栏「基于…」：没发布过时编辑器总从自动图开始（TWIN_AUTO 关着也一样），别说成客户现在看到的那份。
+// 顶栏只放短的，客户现在看到的是哪份放在悬停提示里（长了会把按钮挤成两行）
+const baseLine = computed(() => (st.value?.published ? `基于第 ${st.value.published.seq} 版` : '基于自动图'))
+const baseHint = computed(() => { const s = st.value
+  if (!s || s.published || s.source === 'auto' || !SOURCES[s.source]) return undefined   // 不认识的来源：别写出「是undefined」
+  return `客户现在看到的是${s.source === 'default' ? '默认图' : SOURCES[s.source]}，发布后换成这张` })
 const stash = new Map()
 async function onHide(id) {
   if (!editing.value || !id || hidden.value.includes(id)) return
@@ -309,7 +315,7 @@ let timer = 0
 async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
 onBeforeUnmount(() => { alive = false; clearTimeout(sayT); saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
-const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
+const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
 </script>
 
 <template>
@@ -320,9 +326,9 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
       <span class="mx-0.5 h-5 w-px bg-border" />
       <template v-if="phase === 'loading'"><Skeleton class="h-5 w-56" /></template>
       <template v-else>
-        <b class="min-w-0 truncate text-[14.5px] font-semibold" data-testid="twin-editor-title">{{ title }}</b>
+        <b class="min-w-0 truncate text-[14.5px] font-semibold" :title="title" data-testid="twin-editor-title">{{ title }}</b>
         <span v-if="hasDraft" class="flex-none rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">草稿</span>
-        <span v-if="st" class="whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden">{{ st.published ? `基于第 ${st.published.seq} 版` : `基于${SOURCES[st.source] || '自动图'}` }}</span>
+        <span v-if="st" class="flex-none whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden" :title="baseHint" data-testid="twin-base">{{ baseLine }}</span>
       </template>
       <template v-if="editing">
         <span class="mx-0.5 h-5 w-px bg-border" />
@@ -340,8 +346,8 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
           <template v-else-if="state === 'conflict'"><TriangleAlert class="size-4 text-warning" /><button type="button" class="font-medium text-warning-ink hover:underline" @click="cfOpen = true">别人刚改过这张图</button></template>
         </span>
         <button v-if="phase === 'ready'" type="button" :class="[G, preview && 'bg-primary-soft text-primary']" :aria-pressed="preview" title="只看效果，和看板同一套渲染" aria-label="预览" data-testid="twin-preview-toggle" @click="preview = !preview; sel = null"><Eye class="size-4" /><span class="max-md:hidden">预览</span></button>
-        <Button v-if="editing" variant="outline" size="sm" class="h-8 gap-1.5" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
-        <Button v-if="editing" size="sm" class="h-8 gap-1.5" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
+        <Button v-if="editing" variant="outline" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" :disabled="saver.busy" aria-label="保存" data-testid="twin-save" @click="save"><Save /><span class="max-md:hidden">保存</span><kbd class="ml-0.5 rounded border px-1 font-mono text-[10.5px] text-muted-foreground max-lg:hidden">{{ kbd('⌘S') }}</kbd></Button>
+        <Button v-if="editing" size="sm" class="h-8 flex-none gap-1.5 whitespace-nowrap" title="先存草稿，再发布" :aria-keyshortcuts="kbd('⌘↵')" aria-label="发布…" data-testid="twin-editor-publish" @click="publish"><Upload /><span class="max-md:hidden">发布…</span></Button>
         <button v-if="phase === 'ready'" type="button" :class="G" class="w-8 justify-center px-0 max-md:hidden" title="快捷键（?）" aria-label="快捷键" data-testid="twin-keys" @click="keysOpen = true"><Keyboard class="size-4" /></button>
         <button v-if="editing && !preview" type="button" :class="G" class="w-8 justify-center px-0" :aria-expanded="panelOpen" :title="`${panelOpen ? '收起' : '展开'}右栏（]）`" :aria-label="`${panelOpen ? '收起' : '展开'}右栏`" data-testid="twin-panel-toggle" @click="togglePanel"><component :is="panelOpen ? PanelRightClose : PanelRightOpen" class="size-4" /></button>
       </div>

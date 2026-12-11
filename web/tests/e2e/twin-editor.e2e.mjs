@@ -58,7 +58,13 @@ const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 try {
   // 1 入口 + 缩放 + 改动 + 撤销重做 + 离开先问 + 保存 + 继续编辑
   let p = await page({ 'newco.twinEditor.tipSeen': '1' })
-  await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').click(); await ready(p)
+  await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').waitFor({ timeout: 20000 })
+  // 「编辑孪生图」是 as-child 的 RouterLink：admin.css 的 a { color: inherit } 曾把字压成深色、落在深蓝底上（E3d 修 1）
+  const cr = await p.getByTestId('twin-edit').evaluate((el) => { const s = getComputedStyle(el), rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number)
+    const L = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    const a = L(s.color), b = L(s.backgroundColor); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) })
+  check(cr >= 4.5, `页签「编辑孪生图」按钮的字看得清（对比度 ${cr.toFixed(1)}）`)
+  await p.getByTestId('twin-edit').click(); await ready(p)
   check(p.url().includes('/projects/21/twin'), '页签「编辑孪生图」进 /projects/21/twin')
   check((await p.getByTestId('twin-tray').count()) === 1, '新录入的 4# 空压机在「未摆放」框里')
   const trayTop = (await p.locator('[data-testid=twin-tray] rect').boundingBox()).y, cardTop = (await node(p, 'c4').locator(':scope > g').first().boundingBox()).y
@@ -79,6 +85,17 @@ try {
   await p.getByRole('button', { name: '取消' }).click(); await sleep(200)
   await p.keyboard.press(`${mod}+s`); await sleep(400)
   check((await state(p)) === 'saved', '⌘S 保存，顶栏「已保存」')
+  // 1280 宽、长站名、草稿 + 已保存：顶栏按钮和字都不折行、不溢出，只有站名截断（E3d 截图回归）
+  await p.getByTestId('twin-editor-title').evaluate((el) => { el.textContent = '宁波华晟机械有限公司 · 华晟机械 1 号空压站（二期扩建）' })
+  const hd = await p.evaluate(() => { const h = document.querySelector('[data-testid=twin-editor] header')
+    // 每个文字节点占几行（Range.getClientRects 按行给框；只看文字，图标和文字的上沿本来就不齐）
+    const tall = [], w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode());) { const r = document.createRange(); r.selectNodeContents(n)
+      if (n.textContent.trim() && new Set([...r.getClientRects()].filter((x) => x.width).map((x) => Math.round(x.top))).size > 1) tall.push(n.textContent.trim()) }
+    const t = h.querySelector('[data-testid=twin-editor-title]'), sub = h.querySelector('[data-testid=twin-base]')
+    return { tall, over: h.scrollWidth - h.clientWidth, cut: t.scrollWidth > t.clientWidth, sub: sub.scrollWidth <= sub.clientWidth && sub.textContent }
+  })
+  check(!hd.tall.length && hd.over <= 0 && hd.cut && hd.sub, `顶栏 1280 宽长站名：没有折成两行的（${hd.tall.join(' / ') || '无'}），不溢出，只截站名，副标题完整（${hd.sub}）`)
   await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p)
   check((await p.getByTestId('twin-tray').count()) === 0 && (await p.getByTestId('twin-relayout').isDisabled()), '回页签再点「继续编辑」：改动还在')
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)

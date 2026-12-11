@@ -418,12 +418,14 @@ def _evaluate(c, st: dict, pick, strict: bool, content: dict | None = None) -> d
         new, msg = [x for x in want if x not in on], "本站有这台设备，图上没有（整份文档不会自动加新设备）"
     issues += [_issue("warn", "new_device", msg, device=x, name=names.get(x)) for x in new]
     counts = {k: sum(i["level"] == k for i in issues) for k in ("error", "warn", "info")}
-    return {"layout": lay, "meta": meta, "issues": issues, "counts": counts,
+    return {"layout": lay, "meta": meta, "issues": issues, "counts": counts, "base2d": ((base.get("views") or {}).get("2d") or {}).get("nodes") or {},
             "devices": {"total": len(want), "on_map": len(on_map), "unplaced": len(new), "hidden": len(hidden)}}
 
 
-def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str) -> tuple[int, str]:
-    """改动摘要：和当前发布的版本比。两边都是改动层时按段数改了几处；其余（整份 / 格式变了）算整份替换。"""
+def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base2d: dict | None = None) -> tuple[int, str]:
+    """改动摘要：和当前发布的版本比。两边都是改动层时按段数改了几处；其余（整份 / 格式变了）算整份替换。
+    「移动」只数位置真变了的：一台原来在哪 = 旧改动层里的坐标，没有就是自动位置（编辑器固化时记在 views.2d.auto；
+    底图自带坐标的站用 base2d）。第一次拖动会把整张图固化进 nodes，没挪的那些不算（E3d 修 3）"""
     if new_mode != "overlay" or (old is not None and old_mode != "overlay"):
         return (0, "无改动") if old == new else (1, "整份替换")
     old = old or {}
@@ -441,7 +443,15 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str) -> t
         a, b = (a if isinstance(a, list) else []), (b if isinstance(b, list) else [])
         sa, sb = {json.dumps(x, sort_keys=True) for x in a}, {json.dumps(x, sort_keys=True) for x in b}
         return len(sa ^ sb)
-    parts = [("移动", keyed(g(old, "views", "2d", "nodes"), g(new, "views", "2d", "nodes")), "台"),
+    def moved(a, b):
+        a, b = (a if isinstance(a, dict) else {}), (b if isinstance(b, dict) else {})
+        auto = {**(base2d or {})}
+        for d in (old, new):
+            x = g(d, "views", "2d", "auto")
+            auto.update(x if isinstance(x, dict) else {})
+        at = lambda d, k: list(d[k]) if k in d and isinstance(d[k], list) else d.get(k, auto.get(k))
+        return sum(at(a, k) != at(b, k) for k in set(a) | set(b))
+    parts = [("移动", moved(g(old, "views", "2d", "nodes"), g(new, "views", "2d", "nodes")), "台"),
              ("隐藏 / 恢复", listed(g(old, "assets", "hide"), g(new, "assets", "hide")), "台"),
              ("改属性", keyed(g(old, "assets", "patch"), g(new, "assets", "patch")), "台"),
              ("增删示意图元", listed(g(old, "assets", "add"), g(new, "assets", "add")), "个"),
@@ -492,7 +502,7 @@ def twin_admin_status(station_id: Sid, request: Request):
         pv = _version(c, st, vid=row["published_id"]) if row["published_id"] else None
         draft, counts, of = None, cur["counts"], "current"
         if row["draft"] is not None:
-            n, text = _diff(pub_content, pub_mode, row["draft"], row["draft_mode"])
+            n, text = _diff(pub_content, pub_mode, row["draft"], row["draft_mode"], cur["base2d"])
             draft = {"mode": row["draft_mode"], "by": _by(row, _privileged(sc, st["agent_id"])), "at": row["at"], "base_seq": row["base_seq"], "changes": n, "summary": text}
             counts, of = _evaluate(c, st, {"id": None, "mode": row["draft_mode"], "content": row["draft"]}, True, row["draft"])["counts"], "draft"
         priv, editor = _privileged(sc, st["agent_id"]), _can_edit(c, request, st)
@@ -724,7 +734,7 @@ def twin_publish(station_id: Sid, body: PublishBody, request: Request):
             if ev["counts"]["error"]:
                 raise ApiError(422, ev["issues"], "twin_invalid")
             old, old_mode = _published_content(c, st, row["published_id"])
-            _n, summary = _diff(old, old_mode, row["draft"], row["draft_mode"])
+            _n, summary = _diff(old, old_mode, row["draft"], row["draft_mode"], ev["base2d"])
             vid = _new_version(c, request, st, row["draft_mode"], row["draft"], body.note or summary, None)
             rev = c.execute("UPDATE twin_layout SET published_id = %s, draft = NULL, draft_mode = NULL, draft_base_id = NULL, "
                             "draft_rev = draft_rev + 1, draft_by = %s, draft_at = now() WHERE station_id = %s RETURNING draft_rev",
