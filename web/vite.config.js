@@ -64,6 +64,10 @@ export default defineConfig(({ mode }) => {
         { find: /^@\//, replacement: fileURLToPath(new URL('./src/', import.meta.url)) },
       ],
     },
+    // 开发时预构建：只在按需 import() 里用到的依赖，vite 启动时的扫描找不到，第一次用到才现场构建，
+    // 这时它会让已打开的页面整页重载（「optimized dependencies changed. reloading」）——内置模拟数据存在页面内存里，一重载就丢，
+    // 端到端在冷缓存下偶发失败就是这个原因（孪生图编辑器 E2 第 3 轮）。列在这里，启动时就构建好
+    optimizeDeps: { include: ['read-excel-file/browser'] },
     server: {
       host: true,
       // 后端只放行白名单 Origin 的写请求（newco/auth.py write_request_problem）；本地代理把浏览器的

@@ -193,6 +193,8 @@ export const PAGES = [
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布对话框（底部面板满宽）', viewports: [{ name: '390', width: 390, height: 844 }, { name: '700×400', width: 700, height: 400 }], steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-ok]', fullWidth: ['[data-testid=twin-publish-dialog]'] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·发布被拦（有错误）', storage: { 'newco.mock.twinCase': 'error' }, steps: [...TWIN, { click: '[data-testid=twin-publish]' }], ready: '[data-testid=twin-publish-dialog] [data-level=error]' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·孪生图·回滚选版本', steps: [...TWIN, { click: '[data-testid=twin-rollback-pick], [data-testid=twin-rollback-6]' }], ready: '[data-testid=twin-rollback-picker], [data-testid=confirm-danger]' },
+  // 编辑器路由在手机上（编辑器设计 §5）：「编辑请用电脑打开」+ 草稿只读预览，不加载编辑器；整页没有侧栏，内容区是 <main>。横屏 844 ≥ 768 是电脑宽度，会进编辑器，不在这里量
+  { app: 'admin', path: '/projects/21/twin', name: '管理 孪生图编辑器·手机（编辑请用电脑打开）', viewports: VIEWPORTS.slice(0, 2), content: 'main', ready: '[data-testid=twin-phone-preview] svg' },
   { app: 'admin', path: '/projects/31', name: '管理 项目详情·孪生图·只读（租户管理员）', storage: { 'newco.adminMockRole': 'tenant_admin' }, steps: TWIN, ready: '[data-testid=twin-readonly], [data-testid=twin-edit-hint]' },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·账号', steps: [{ click: '[data-testid=tab-users]' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·操作日志', steps: [{ click: '[data-testid=tab-logs]' }] },
