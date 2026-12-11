@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-01a：型号规格表和回填（只改库）
+
+- 接口不变，`openapi.json` 不变。迁移 `99zr-model-spec.sql`：新表 `model_spec`（系列下的规格），`device` / `device_asset` 加可空 `spec_id`，现有每个型号回填一条默认规格、现有设备和台账指过去；`device.rated` 不动。规格接口、配入带规格在 P2-01b（开关 `MODEL_SPEC`）。
+
 ## 2026-12-10 · P2-11a：设备别名（库和后端）
 
 - 新开关 `AI_CHAT`（默认 0，第二期 AI 问询总开关）：关时下面三个接口一律 `404 not_found`（别名内容不合格也是 404；缺字段、多字段、类型不对、`alias` 超过 200 字这类请求体结构错误在进处理函数之前就回 422，和 `PROJECT_DEVICE_CONFIG`、`ENERGY_CONFIG` 两组接口一样）。`GET /api/admin/me` 的 `features` 多一项 `ai_chat`（跟开关走），其余字段不变。
