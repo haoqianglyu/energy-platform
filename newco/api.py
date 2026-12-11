@@ -122,11 +122,13 @@ def _session_user(token: str | None) -> dict | None:
 # 问答的锁站客户端每个请求带 X-Chat-Task: <任务 id>；没带（或不是数字）的记成警告级「任务外读取」，正常应为 0 条。
 reader_log = logging.getLogger("newco.platform_reader")
 _TASK_ID_RE = re.compile(r"\d{1,18}")
+_PATH_STATION_RE = re.compile(r"/api/(?:sites|stations)/([^/]+)/")   # 站在路径里的接口（/api/sites/{site}/ai/*、/api/stations/{station}/*）
 
 
 def _log_reader_request(request: Request, user: dict) -> None:
     q = request.query_params
-    station = (q.get("station_id") or q.get("station") or "")[:64]
+    m = _PATH_STATION_RE.match(request.url.path)
+    station = (q.get("station_id") or q.get("station") or (m.group(1) if m else ""))[:64]
     task = request.headers.get("x-chat-task") or ""
     task = task if _TASK_ID_RE.fullmatch(task) else None
     if task is None or request.method not in ("GET", "HEAD"):
@@ -188,12 +190,19 @@ def login(body: LoginBody, request: Request):
         r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
                       "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
                       "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
-        if r is not None and r[5] and "x-forwarded-for" in request.headers:
-            # 全站只读账号只能内网直连登录（P2-12c）：经 Caddy 进来的请求都带 X-Forwarded-For，验密码之前直接拒绝，回和密码错一样的 401。
-            # 只计 IP 的限流键、不计账号的：否则公网连打 10 次就能让内网 agent 的登录被 429
+        reader = (r[0], r[3]) if r is not None and r[5] else None
+        fwd = "x-forwarded-for" in request.headers
+        if fwd and r is None:   # 大小写不同 / 已停用的登记账号也按它算，否则公网换个大小写就能把它的账号限流键记满（键是小写）
+            reader = c.execute("SELECT u.id, u.tenant_id FROM platform_reader pr JOIN users u ON u.id = pr.user_id "
+                               "WHERE lower(u.login) = lower(%s) ORDER BY u.id LIMIT 1", (uname,)).fetchone()
+        if fwd and reader is not None:
+            # 全站只读账号只能内网直连登录（P2-12c）：经 Caddy 进来的请求都带 X-Forwarded-For，不认密码直接拒绝，回和密码错一样的 401。
+            # 只计 IP 的限流键、不计账号的：否则公网连打 10 次就能让内网 agent 的登录被 429。照样跑一次哈希校验（结果不用），
+            # 响应时间和密码错一样，不从时序上暴露这是登记账号
+            auth.verify_password(None, body.password)
             limiter.fail(("ip", ip))
-            audit_mod.audit(c, request, "auth.login_failed", "user", r[0], {"login": uname[:100], "reason": "forwarded"},
-                            result="failed", actor={"id": r[0], "login": uname[:100]}, tenant_id=r[3])
+            audit_mod.audit(c, request, "auth.login_failed", "user", reader[0], {"login": uname[:100], "reason": "forwarded"},
+                            result="failed", actor={"id": reader[0], "login": uname[:100]}, tenant_id=reader[1])
             return errors.response(401, "invalid username or password", "invalid_credentials")
         ok = auth.verify_password(r[4] if r else None, body.password)
         if not ok:
@@ -203,7 +212,7 @@ def login(body: LoginBody, request: Request):
                             tenant_id=r[3] if r else None)
             return errors.response(401, "invalid username or password", "invalid_credentials")
         limiter.reset(("user", uname.lower()))
-        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
         P = authz.load(c, user)
         # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(

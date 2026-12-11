@@ -32,6 +32,14 @@ WRITE_OK = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout")}
 SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1"}
 REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0"}
 # 看板读接口（问答工具现在用到的几类）
+# 管理平台之外的 GET 里按「站点可见」放行、全站只读账号可读的（显式名单）。名单外的看板 GET 一律要 403：以后新加的接口
+# （例如问答取结果、找设备，只给平台管理员）合入后自动进 test_02b，要放行就在这里登记并说明理由
+DASH_GET_OK = {"/api/auth/me", "/api/health", "/api/stations", "/api/points", "/api/series", "/api/latest", "/api/points/{point_id}/series",
+               "/api/overview", "/api/stations/{station}/twin/layout", "/api/stations/{station}/twin/live", "/api/realtime",
+               "/api/history", "/api/history/points", "/api/alarms", "/api/alarms/{alarm_id}", "/api/sites/{site}/ai/latest",
+               "/api/sites/{site}/ai/patrols", "/api/sites/{site}/ai/reports", "/api/sites/{site}/ai/daily", "/api/runs",
+               "/api/stations/{station}/energy/breakdown", "/api/stations/{station}/energy/trend", "/api/brand",
+               "/api/brand/logo/{agent_id}/{kind}"}
 DASH = ("/api/overview", "/api/realtime", "/api/alarms")
 
 
@@ -58,7 +66,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         cls.tenant, cls.tenant2 = f"zz-pr-{tag}", f"zz-pr2-{tag}"
         cls.addClassCleanup(cls._finish)
         q = cls.q
-        cls.hash0 = q("SELECT password_hash FROM users WHERE login = 'ai-chat'")[0]
+        cls.hash0, cls.status0 = q("SELECT password_hash, status FROM users WHERE login = 'ai-chat'")
         q("INSERT INTO tenant (id, name) VALUES (%s, 'zz 全站只读测试租户') RETURNING id", cls.tenant)
         cls.ou = q("INSERT INTO org_unit (tenant_id, name, kind) VALUES (%s, 'zz 只读测试厂', 'site') RETURNING id", cls.tenant)[0]
         cls.sA = q("INSERT INTO station (tenant_id, org_unit_id, code, name) VALUES (%s, %s, %s, 'zz 只读测试站') RETURNING id",
@@ -113,7 +121,7 @@ class PlatformReaderDbTest(unittest.TestCase):
                 su.execute("DELETE FROM station WHERE tenant_id = %s", (t,))
                 su.execute("DELETE FROM org_unit WHERE tenant_id = %s", (t,))
                 su.execute("DELETE FROM tenant WHERE id = %s", (t,))
-            su.execute("UPDATE users SET password_hash = %s, status = 'active' WHERE login = 'ai-chat'", (cls.hash0,))
+            su.execute("UPDATE users SET password_hash = %s, status = %s WHERE login = 'ai-chat'", (cls.hash0, cls.status0))
         finally:
             api.pool, api.limiter = cls._orig, cls._orig_limiter
             cls.pool.close()
@@ -138,7 +146,7 @@ class PlatformReaderDbTest(unittest.TestCase):
         return self.req(None, "POST", "/api/auth/login", json={"username": username, "password": password}, headers=headers or {})
 
     @staticmethod
-    def _routes():
+    def _routes(with_template=False):
         """(方法, 填好路径参数的路径, 必填查询参数)。路径参数：int 型填 1，其余（站码、site、kind 等）填 st-lab-01。必填查询参数要在 REQUIRED_QUERY 登记一个能通过校验的值（否则会在鉴权之前 422）。"""
         from fastapi.routing import APIRoute
         from starlette.routing import Route
@@ -152,7 +160,7 @@ class PlatformReaderDbTest(unittest.TestCase):
                 path = re.sub(r"\{(\w+)(?::\w+)?\}", lambda g: "1" if g.group(1) in ints else "st-lab-01", r.path)
                 for m in sorted(r.methods or ()):
                     if m != "HEAD":
-                        yield m, path, need
+                        yield (m, path, need, r.path) if with_template else (m, path, need)
 
     def _query(self, method, path, need):
         missing = [n for n in need if n not in REQUIRED_QUERY]
@@ -202,6 +210,16 @@ class PlatformReaderDbTest(unittest.TestCase):
             self.assertEqual(self.get("chat", path).status_code, 403, path)
         # 按角色判的看板接口：「谁能看我的数据」
         self.assertEqual(self.get("chat", f"/api/stations/{self.sA}/access").status_code, 403)
+
+    def test_02b_other_gets_forbidden(self):
+        seen = []
+        for m, path, need, tmpl in self._routes(with_template=True):
+            if m != "GET" or tmpl.startswith("/api/admin/") or tmpl in DASH_GET_OK or not tmpl.startswith("/api/"):
+                continue
+            seen.append(tmpl)
+            r = self.get("chat", path, **self._query(m, path, need))
+            self.assertEqual(r.status_code, 403, f"GET {tmpl}: {r.status_code} {r.text[:200]}")
+        self.assertIn(f"/api/stations/{{station}}/access", seen)
 
     def test_03_all_writes_forbidden(self):
         n = self.q("SELECT count(*) FROM audit_log")[0]
@@ -264,8 +282,10 @@ class PlatformReaderDbTest(unittest.TestCase):
         from newco import authz
         after = self._customer_view()
         self.su.execute("DELETE FROM users WHERE login = 'ai-chat'")   # = 迁移前：没有这个账号（登记行、会话级联删除）
-        before = self._customer_view()
-        self.su.execute(MIGRATION.read_text())
+        try:
+            before = self._customer_view()
+        finally:
+            self.su.execute(MIGRATION.read_text())   # 中途失败也把账号和登记补回来，不留给后面的用例
         again = self._customer_view()
         self.relogin_reader()
         self.assertEqual(before, after)
@@ -301,6 +321,10 @@ class PlatformReaderDbTest(unittest.TestCase):
         self.assertEqual(self.do_login(headers=XFF).status_code, 429)          # 这个 IP 被限流
         self.assertEqual(api.limiter.retry_after(("user", "ai-chat")), 0)      # 账号键没计
         self.assertEqual(self.do_login(headers={"X-Forwarded-For": ""}).status_code, 401)   # 空头也算带了
+        # 换大小写（账号限流键是小写）也只计 IP 键
+        for _ in range(12):
+            self.assertIn(self.do_login("AI-Chat", "x", {"X-Forwarded-For": "203.0.113.8"}).status_code, (401, 429))
+        self.assertEqual(api.limiter.retry_after(("user", "ai-chat")), 0)
         ok = self.do_login()                                                   # 内网直连：成功
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(ok.json()["scopes"], [])
@@ -363,6 +387,8 @@ class PlatformReaderDbTest(unittest.TestCase):
         su.execute("UPDATE users SET status = 'active' WHERE login = 'ai-chat'")
         # 反向 SQL（台账表只由 migrate.sh 建，临时库里可能没有）
         had_ledger = self.q("SELECT to_regclass('schema_migrations')")[0] is not None
+        ledger0 = self.q("SELECT sha256, applied_at, run_count FROM schema_migrations WHERE filename = '99zt-platform-reader.sql'") \
+            if had_ledger else None
         su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
                    "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")
         su.execute("INSERT INTO schema_migrations (filename, sha256) VALUES ('99zt-platform-reader.sql', 'x') ON CONFLICT DO NOTHING")
@@ -381,6 +407,11 @@ class PlatformReaderDbTest(unittest.TestCase):
             su.execute("DROP TABLE IF EXISTS platform_reader_backup_99zt")
             if not had_ledger:
                 su.execute("DROP TABLE IF EXISTS schema_migrations")
+            else:   # 指向用 migrate.sh 建过的库时，把 99zt 原来的台账行放回去（没有就删掉测试插的）
+                su.execute("DELETE FROM schema_migrations WHERE filename = '99zt-platform-reader.sql'")
+                if ledger0:
+                    su.execute("INSERT INTO schema_migrations (filename, sha256, applied_at, run_count) "
+                               "VALUES ('99zt-platform-reader.sql', %s, %s, %s)", ledger0)
             if self.q("SELECT to_regclass('platform_reader')")[0] is None:
                 su.execute(MIGRATION.read_text())
             self.relogin_reader()

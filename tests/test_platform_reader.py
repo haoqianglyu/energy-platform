@@ -73,7 +73,7 @@ class MiddlewareTest(unittest.TestCase):
 
     def test_writes_blocked_before_handler(self):
         with mock.patch.object(api, "_session_user", return_value=dict(READER)), \
-             mock.patch.object(api, "pool", side_effect=AssertionError("handler must not run")):
+             mock.patch.object(api, "pool", mock.Mock(**{"connection.side_effect": AssertionError("handler must not run")})):
             for m, p in (("POST", "/api/alarms/1/ack"), ("POST", "/api/auth/password"), ("PATCH", "/api/admin/grants/1"),
                          ("DELETE", "/api/admin/agents/1/stations/1"), ("PUT", "/api/admin/agents/1/stations/1"),
                          ("POST", "/api/sites/st-lab-01/ai/feedback"), ("POST", "/api/no-such-write")):
