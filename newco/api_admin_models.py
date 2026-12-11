@@ -716,7 +716,7 @@ def model_create(body: ModelBody, request: Request):
         _check_twin_template(v["twin_template"])
         try:
             with c.transaction():
-                _brand_lock(c, body.brand_id)
+                registry.brand_lock(c, body.brand_id)
                 _no_spec_clash(c, body.brand_id, v["model_no"])
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
                                 "note, created_by) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
@@ -790,7 +790,7 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         try:
             with c.transaction():
                 if "model_no" in v or "brand_id" in v:
-                    _brand_lock(c, v.get("brand_id", old["brand_id"]))
+                    registry.brand_lock(c, v.get("brand_id", old["brand_id"]))
                     _ident_clash(c, model_id, v.get("brand_id", old["brand_id"]), v.get("model_no", old["model_no"]), "brand_id" in v)
                 c.execute(f"UPDATE device_model SET {sets}, updated_at = now() WHERE id = %(_id)s", args)
                 audit(c, request, "model.update", "device_model", model_id,
@@ -801,6 +801,8 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
                               "WHERE m.id = s.model_id AND s.model_id = %s AND s.suffix = ''", (model_id,))
         except pg_errors.UniqueViolation:
             raise ApiError(409, "该品牌下已有这个型号", "already_exists") from None
+        except pg_errors.DeadlockDetected:   # 改品牌级联改规格，和并发配入撞锁时兜底（配入已先锁型号行，正常不会到这里）
+            raise ApiError(409, "型号正被其他操作使用，请稍后重试", "state_changed") from None
         return _model(c, model_id)
 
 
@@ -1090,21 +1092,16 @@ def _spec(c, model_id: int, spec_id: int) -> dict:
 
 def _clash(c, brand_id: int, model_no: str, *, specs: bool, except_id: int | None = None) -> str | None:
     """同品牌下归一后相同的型号号：specs = True 查非默认规格（默认规格就是系列自己的型号号），False 查系列。返回撞上的那个。"""
-    tbl, col = ("model_spec", "id") if specs else ("device_model", "id")
+    tbl = "model_spec" if specs else "device_model"
     r = c.execute(f"SELECT model_no FROM {tbl} WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
-                  f"{registry.NORM_SQL.format('%s')}" + (" AND suffix <> ''" if specs else "") + f" AND {col} IS DISTINCT FROM %s LIMIT 1",
+                  f"{registry.NORM_SQL.format('%s')}" + (" AND suffix <> ''" if specs else "") + " AND id IS DISTINCT FROM %s LIMIT 1",
                   (brand_id, model_no, except_id)).fetchone()
     return r[0] if r else None
 
 
-def _brand_lock(c, brand_id: int):
-    """同一品牌下「查型号号是否重复 → 写」串行（事务级咨询锁）：系列和规格的型号号互查只在应用层做，库里没有跨表的唯一约束。"""
-    c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
-
-
 def _no_spec_clash(c, brand_id: int, model_no: str):
     """新建 / 改系列型号号时：不能和同品牌的非默认规格重复（开关关着时库里没有非默认规格，不会触发）。"""
-    hit = _clash(c, brand_id, model_no, specs=True)
+    hit = registry.spec_no_taken(c, brand_id, model_no)
     if hit:
         raise ApiError(409, f"该品牌下已有这个规格型号：{hit}", "already_exists")
 
@@ -1215,7 +1212,7 @@ def spec_create(model_id: Annotated[int, Path(description="型号（系列）id"
         v = _spec_values(m, body)
         try:
             with c.transaction():
-                _brand_lock(c, m["brand_id"])
+                registry.brand_lock(c, m["brand_id"])
                 _raise_first(_check_spec(c, m, v))
                 registry.ensure_default_specs(c, model_id)
                 sid = _new_spec(c, request, m, v)
@@ -1245,7 +1242,7 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
             return old
         try:
             with c.transaction():
-                _brand_lock(c, m["brand_id"])
+                registry.brand_lock(c, m["brand_id"])
                 _raise_first(_check_spec(c, m, v, except_id=spec_id))
                 v = {k: x for k, x in v.items() if x != old[k]}
                 if not v:
@@ -1270,7 +1267,7 @@ def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")
         m, _ = _spec_model(c, request, model_id, True, create=True)
         try:
             with c.transaction():
-                _brand_lock(c, m["brand_id"])
+                registry.brand_lock(c, m["brand_id"])
                 rows = _batch_rows(c, m, body.items)
                 registry.ensure_default_specs(c, model_id)
                 ids = [_new_spec(c, request, m, v, via="batch") for v in rows]

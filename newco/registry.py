@@ -164,6 +164,19 @@ def check_headers(templates: dict[str, dict]) -> None:
 NORM_SQL = "lower(regexp_replace({}, '[[:space:]_-]+', '', 'g'))"   # 和 device_model_brand_no_key 同一归一规则
 
 
+def brand_lock(c, brand_id: int):
+    """同一品牌下「查型号号是否重复 → 写」串行（事务级咨询锁，P2-01b）：系列和规格的型号号互查只在应用层做，库里没有跨表的唯一约束。
+    接口（新建 / 改型号、新建 / 改 / 批量规格）、import-models、建占位型号都拿它。"""
+    c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
+
+
+def spec_no_taken(c, brand_id: int, model_no: str) -> str | None:
+    """同品牌下归一后相同的非默认规格型号（默认规格就是系列自己的型号号），没有返回 None。"""
+    r = c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND suffix <> '' AND {NORM_SQL.format('model_no')} = "
+                  f"{NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_no)).fetchone()
+    return r[0] if r else None
+
+
 def ensure_default_specs(c, model_id: int | None = None) -> int:
     """给还没有默认规格的型号（model_id 为空 = 全部）补一条默认规格：后缀空、model_no / rated 抄系列、用法空（P2-01b；同 99zr 的回填）。
     新建型号、import-models、backfill-assets 建占位型号时调用，开关 MODEL_SPEC 关着也做（否则开关打开后有型号没规格）。
@@ -197,6 +210,10 @@ def import_models(c, templates: dict[str, dict]) -> dict:
             row = c.execute(f"SELECT id FROM device_model WHERE brand_id = %s AND {NORM_SQL.format('model_no')} = {NORM_SQL.format('%s')}",
                             (brand[0], model_no)).fetchone()
             if not row:
+                brand_lock(c, brand[0])
+                hit = spec_no_taken(c, brand[0], model_no)
+                if hit:   # 和 pointmap.yaml 里的其他问题一样整批报错（事务回滚、什么都不写），部署日志里看得到；不静默跳过
+                    raise ValueError(f"模板 {name}：型号 {model_no} 和该品牌已有的规格型号 {hit} 重复（P2-01b），请改模板或改规格")
                 row = c.execute(
                     "INSERT INTO device_model (category_code, brand_id, model_no, name, status, verify, note) "
                     "VALUES (%s, %s, %s, %s, 'active', 'manual', %s) RETURNING id",
@@ -255,9 +272,10 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
     q = ("SELECT id, category_code FROM device_model WHERE brand_id = %s AND "
          "lower(regexp_replace(model_no, '[[:space:]_-]+', '', 'g')) = lower(regexp_replace(%s, '[[:space:]_-]+', '', 'g'))")
     base = model_no
+    brand_lock(c, brand_id)
     for i in range(1, 100):   # 别的类别已有同名占位型号（Codex 必修 5）：不合并，改名「型号号（类别[-n]）」，每次命中都核类别
         r = c.execute(q, (brand_id, model_no)).fetchone()
-        if not r or r[1] == category:
+        if (r and r[1] == category) or (not r and not spec_no_taken(c, brand_id, model_no)):   # 撞了规格型号（P2-01b）也改名
             break
         suf = f"（{category}）" if i == 1 else f"（{category}-{i}）"
         model_no = base[:80 - len(suf)] + suf
@@ -290,8 +308,9 @@ def backfill_assets(c) -> dict:
         c.execute("SET LOCAL lock_timeout = '5s'")   # 拿不到锁就失败（deploy 记 backfill-failed），不长时间堵住 ingest（关口 E Codex 建议）
         # 锁顺序和换代理商一致（先站、后资产；Codex 复审必修 1）：站行加共享锁，回填期间换代理商排队，读到的 agent_id 不会过期
         c.execute("SELECT id FROM station ORDER BY id FOR SHARE")
-        c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
         brand = c.execute("SELECT id FROM device_brand WHERE code = 'unregistered'").fetchone()[0]
+        brand_lock(c, brand)   # 先于台账表锁拿（P2-01b）：登记网关建占位型号也是先这把锁、后写台账，两边同序不死锁
+        c.execute("LOCK TABLE device_asset IN SHARE ROW EXCLUSIVE MODE")
         cats = dict(c.execute("SELECT code, role FROM device_category").fetchall())
         tpl = dict(c.execute("SELECT source_template, model_id FROM model_variant WHERE source_template IS NOT NULL").fetchall())
         pkeys = dict(c.execute("SELECT device_id, array_agg(key ORDER BY key) FROM point GROUP BY device_id").fetchall())

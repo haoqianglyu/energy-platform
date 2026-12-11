@@ -24,10 +24,16 @@ NEW_CONSTRAINTS = {"device_spec_fk", "device_spec_model_chk", "device_asset_spec
 NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow"}
 
 
+@contextlib.contextmanager
 def pre_01b():
-    """P2-01b 起 import-models / backfill-assets 会顺带建默认规格（registry.ensure_default_specs）。本文件里模拟「迁移前」的用例
-    先执行反向 SQL（没有 model_spec 表）再调这两个函数，那时的代码还没有这一步：这里把它换成空操作。"""
-    return mock.patch("newco.registry.ensure_default_specs", return_value=0)
+    """本文件里模拟「迁移前」的用例先执行反向 SQL（没有 model_spec 表），再走 import-models / backfill-assets / 接口。那时配的是
+    P2-01a 之前的代码，还没有 P2-01b 加的这几步读写 model_spec 的地方，这里把它们换成空操作：
+    建默认规格（registry.ensure_default_specs）、查规格型号重复（registry.spec_no_taken）、原位更换换型号时清规格抄来的 rated
+    （api_admin_devcfg._drop_spec_rated）。"""
+    with mock.patch("newco.registry.ensure_default_specs", return_value=0), \
+         mock.patch("newco.registry.spec_no_taken", return_value=None), \
+         mock.patch("newco.api_admin_devcfg._drop_spec_rated"):
+        yield
 
 
 def _strip_tx(sql: str) -> str:
@@ -423,8 +429,7 @@ class OldApiUnchangedDbTest(unittest.TestCase):
         with su.transaction(force_rollback=True):
             if not migrated:
                 ModelSpecDbTest.rollback(self)
-            with (pre_01b() if not migrated else contextlib.nullcontext()):
-                registry.import_models(su, registry.load_templates())
+            registry.import_models(su, registry.load_templates())
             tok = self.auth.new_token()
             su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
                        "FROM users WHERE login = 'platform-admin'", (self.auth.token_hash(tok),))
@@ -472,7 +477,9 @@ class OldApiUnchangedDbTest(unittest.TestCase):
         ModelSpecDbTest.forward(self)
 
     def test_old_api_responses_unchanged(self):
-        before, after = self.scenario(migrated=False), self.scenario(migrated=True)
+        with pre_01b():   # 迁移前那一遍整段（导入、登记网关、配入、更换……）都按 P2-01b 之前的代码走
+            before = self.scenario(migrated=False)
+        after = self.scenario(migrated=True)
         self.assertEqual([r[:3] for r in after], [r[:3] for r in before])
         self.assertEqual([r[2] for r in before], [200, 200, 201, 201, 200, 200, 200, 200, 200, 200])
         ib, ia = {}, {}

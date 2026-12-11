@@ -328,7 +328,9 @@ class NoSnDbTest(unittest.TestCase):
                     return cur
             return real(Conn(), *a)
         out = {}
-        with mock.patch.object(registry, "_draft_model", side_effect=draft):
+        # P2-01b 起 _draft_model 先拿品牌级咨询锁，两个登记在库里已经排队、不会再同时查到「没有」。这里把锁换成空操作，
+        # 继续钉住 _gw_model 的 savepoint 重试（锁之外的兜底）
+        with mock.patch.object(registry, "_draft_model", side_effect=draft), mock.patch.object(registry, "brand_lock"):
             ts = [threading.Thread(target=lambda k=k: out.__setitem__(k, self.register(name=f"并发{k}")), daemon=True) for k in (1, 2)]
             for t in ts:
                 t.start()
