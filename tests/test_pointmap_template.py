@@ -34,3 +34,41 @@ class PointmapTemplateTest(unittest.TestCase):
         self.assertIn("累计量建议 60", sst)
         for k in gen.KEYS:
             self.assertIn(f">{k}<", sst, f"填写说明里缺测点键 {k}")
+
+
+class PointmapTemplateExtTest(unittest.TestCase):
+    """P2-27b：开关 POINT_TYPES_EXT 开时前端给 pointmap-template-ext.xlsx；关时用的老模板逐字节不变。"""
+
+    def test_base_template_unchanged(self):
+        import hashlib
+        # 5c1b2c6（P2-27b 之前）的 web/public/templates/pointmap-template.xlsx
+        self.assertEqual(hashlib.sha256(gen.build()).hexdigest(), "70b70a0e44bfc2184063ff3a2e5b296dbc6d509c6d5562e9bb684202312bf482")
+
+    def test_ext_file_is_current(self):
+        self.assertEqual(gen.OUT_EXT.read_bytes(), gen.build(ext=True), "模板不是最新的：跑 python scripts/gen-pointmap-template.py 重新生成")
+        self.assertIsNone(zipfile.ZipFile(io.BytesIO(gen.build(ext=True))).testzip())
+
+    def test_ext_examples_pass_backend_plan(self):
+        """示例行交给后端上传预演（开关开）全部放进点表、没有问题；开关关时新类型和 bit 行都报暂不支持。"""
+        import os
+        from unittest import mock
+        from newco import pollplan
+        h = gen.HEADER_EXT
+        self.assertEqual(h[gen.BIT_COL], "位（0–15，只用于 uint16 / int16）")
+        rows = []
+        for r in gen.EXAMPLES_EXT:
+            c = dict(zip(h, r))
+            a = c["地址"]
+            rows.append({"row": c["序号"], "fc": int(c["功能码"]) if c["功能码"] else None, "key": c["平台测点键"], "unit": c["单位"] or "",
+                         "addr": int(a, 16) if str(a).startswith("0x") else int(a), "type": c["数据类型"], "scale": c["倍率"],
+                         "bit": c[h[gen.BIT_COL]], "interval_s": c["读周期（秒）"], "counter": c["是否累计量"] == "是",
+                         "range": [c["量程下限"], c["量程上限"]] if c["量程下限"] is not None else None})
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "1"}):
+            out = pollplan.plan(rows, "ABCD")
+        self.assertEqual([(r["row"], r["included"], r["errors"]) for r in out["rows"]], [(r["row"], True, []) for r in rows])
+        self.assertEqual(out["errors"], [])
+        self.assertEqual({p["type"] for p in out["content"]["points"]}, {"uint16", "float32", "uint32", "int32"})
+        self.assertEqual([p.get("bit") for p in out["content"]["points"] if "bit" in p], [0, 3])
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "0"}):
+            off = pollplan.plan(rows, "ABCD")
+        self.assertEqual([r["row"] for r in off["rows"] if not r["included"]], [5, 6, 7, 8])

@@ -3,6 +3,8 @@
 import { mockList, MockListError } from '../lib/listing.js'
 import { KEYS } from '../admin/pointKeys.js'
 
+const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
+
 const T0 = '2026-11-16T10:00:00+08:00'
 const err = (status, detail) => ({ status, json: { detail } })
 const ok = (json, status = 200) => ({ status, json })
@@ -115,8 +117,10 @@ export function validate(c) {
     keys.add(p.key)
     if ((p.unit ?? '') !== KEYS[p.key][0]) out.push(`${at}.unit: ${p.key} 的单位应为「${KEYS[p.key][0] || '无'}」，填的是「${p.unit ?? ''}」`)
     if (p.addr != null) for (let a = p.addr; a < p.addr + (WIDTH[p.type] || 1); a++) {
-      if (used.has(a)) out.push(`${at}.addr: ${hex(a)} 和 ${used.get(a)} 重叠`)
-      else used.set(a, p.key)
+      const u = used.get(a), bit = Number.isInteger(p.bit) ? p.bit : null   // 同一寄存器的不同位不算重叠（P2-27a）
+      if (u && !(bit != null && u.bits && !u.bits.has(bit))) out.push(`${at}.addr: ${hex(a)} 和 ${u.key} 重叠`)
+      else if (u) u.bits.add(bit)
+      else used.set(a, { key: p.key, bits: bit != null ? new Set([bit]) : null })
     }
   })
   ;(c.alarms || []).forEach((a, i) => { if (!keys.has(a.key)) out.push(`alarms[${i}].key: ${a.key} 不在本点表里`) })
@@ -124,14 +128,18 @@ export function validate(c) {
 }
 
 // 点表上传预演（后端 newco/pollplan.py 的简化版）：逐行查功能码 / 地址 / 类型 / 倍率 / 读周期 / 键名格式 / 字典 / 重叠 / 重复，按 (功能码, 读周期) 把首尾相接的地址合成块，每块 ≤ 125
-const REG = { float32: 2, uint16: 1, int16: 1 }
-export function mockPlan({ points, byte_order, manual }) {
+// ext = 后端开关 POINT_TYPES_EXT 开（P2-27a）：另收 uint32 / int32、bit；本地开发用 localStorage['newco.mockPointTypes'] = '1' 模拟
+const REG = { float32: 2, uint16: 1, int16: 1 }, REG_EXT = { ...REG, uint32: 2, int32: 2 }
+export function mockPlan({ points, byte_order, manual }, { ext = false } = {}) {
   const rows = [], keep = [], seen = new Map()
   points.forEach((x, i) => {
-    const errors = [], fc = x.fc ?? 3, n = REG[String(x.type || '').toLowerCase()], no = x.row || i + 1
+    const typ = String(x.type || '').toLowerCase(), errors = [], fc = x.fc ?? 3, n = (ext ? REG_EXT : REG)[typ], no = x.row || i + 1
     let ok = true
     if (![3, 4].includes(fc)) { errors.push(`功能码 ${fc} 不支持（只支持 03 / 04，不填按 03）`); ok = false }
-    if (!n) { errors.push(`数据类型 '${x.type}' 暂不支持（现在只支持 float32 / uint16 / int16）`); ok = false }
+    if (!n) { errors.push(`数据类型 '${x.type}' 暂不支持（现在只支持 float32 / uint16 / int16${ext ? ' / uint32 / int32' : ''}）`); ok = false }
+    if (x.bit != null && !(ext && ['uint16', 'int16'].includes(typ) && Number.isInteger(x.bit) && x.bit >= 0 && x.bit <= 15 && (x.scale == null || x.scale === 1))) {
+      errors.push(ext ? '按位取值（bit）只能用在 uint16 / int16 上、位号 0–15，且不能再带倍率' : '按位取值（bit）暂不支持'); ok = false
+    }
     if (!Number.isInteger(x.addr) || x.addr < 0 || x.addr > 0xFFFF) { errors.push('地址缺失或不在 0–65535（0x0000–0xFFFF）范围内'); ok = false }
     else if (n && x.addr + n - 1 > 0xFFFF) { errors.push(`地址 ${hex(x.addr)} 起 ${n} 个寄存器超出 0xFFFF`); ok = false }
     if (x.scale === 0) { errors.push('倍率不能是 0'); ok = false }
@@ -143,10 +151,14 @@ export function mockPlan({ points, byte_order, manual }) {
     if (x.range && !(x.range[0] < x.range[1])) errors.push(`测点 ${x.key} 的 range 必须是 [下限, 上限] 且下限 < 上限`)
     rows.push({ row: no, included: ok, errors, x, fc, n })
   })
-  let end = -1, owner = null
+  // 同一寄存器上取不同位（功能码、读周期也相同）的几行不算重叠（同后端 pollplan）
+  let end = -1, owner = null, bitReg = null, bits = new Set()
   for (const r of rows.filter((y) => y.included).sort((a, b) => a.x.addr - b.x.addr)) {
-    if (r.x.addr < end) { r.errors.push(`地址 ${hex(r.x.addr)} 和第 ${owner.row} 行重叠（网关按地址归块，不区分功能码）`); r.included = false; continue }
+    const reg = `${r.x.addr}|${r.fc}|${r.x.interval_s ?? ''}`
+    if (r.x.addr < end && !(r.x.bit != null && reg === bitReg && !bits.has(r.x.bit))) { r.errors.push(`地址 ${hex(r.x.addr)} 和第 ${owner.row} 行重叠（网关按地址归块，不区分功能码）`); r.included = false; continue }
+    if (r.x.addr < end) { bits.add(r.x.bit); continue }
     end = r.x.addr + r.n; owner = r
+    bitReg = r.x.bit != null ? reg : null; bits = new Set(r.x.bit != null ? [r.x.bit] : [])
   }
   // 测点键重复在重叠之后按文件顺序查，没放进点表的行不占键（同后端）
   for (const r of rows) {
@@ -160,6 +172,7 @@ export function mockPlan({ points, byte_order, manual }) {
     if (x.range) pt.range = x.range
     if (x.counter) pt.counter = true
     if (x.note) pt.note = x.note
+    if (x.bit != null) pt.bit = x.bit
     keep.push(pt)
     const g = `${r.fc}|${x.interval_s ?? ''}`; if (!groups.has(g)) groups.set(g, { fc: r.fc, iv: x.interval_s, spans: [] }); groups.get(g).spans.push([x.addr, r.n])
   }
@@ -167,6 +180,7 @@ export function mockPlan({ points, byte_order, manual }) {
   for (const { fc, iv, spans } of groups.values()) {
     let cur = null
     for (const [a, n] of spans.sort((u, v) => u[0] - v[0])) {
+      if (cur && a + n <= cur.start + cur.count) continue   // 同一寄存器的另一位，已在块里
       if (cur && a === cur.start + cur.count && a + n - cur.start <= 125) { cur.count = a + n - cur.start; continue }
       cur = { fc, start: a, count: n, ...(iv != null ? { interval_s: iv } : {}) }; polls.push(cur)
     }
@@ -283,7 +297,7 @@ export function modelsApi(method, p, q, body, me) {
     const v = db.variants.find((y) => y.id === +m[2] && y.model_id === +m[1]); if (!v) return err(404, 'variant not found')
     Object.assign(v, Object.fromEntries(Object.entries(body).filter(([, x]) => x != null))); return ok({ ...v })
   }
-  if (p === '/admin/models/profile-plan' && method === 'POST') return Array.isArray(body?.points) && body.points.length && body.points.length <= 1000 ? ok(mockPlan(body)) : err(422, 'points: 1–1000 行')
+  if (p === '/admin/models/profile-plan' && method === 'POST') return Array.isArray(body?.points) && body.points.length && body.points.length <= 1000 ? ok(mockPlan(body, { ext: mockFlag('newco.mockPointTypes') })) : err(422, 'points: 1–1000 行')
   if ((m = p.match(/^\/admin\/models\/(\d+)\/profiles$/)) && method === 'POST') {
     const x = db.models.find((y) => y.id === +m[1]); if (!x) return err(404, 'model not found')
     if (x.status === 'retired') return err(409, '型号已停产，不能再加点表')

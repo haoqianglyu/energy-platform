@@ -1,0 +1,1982 @@
+{
+ "模板 xlsx": {
+  "parsed": {
+   "meta": {
+    "byte_order": "ABCD"
+   },
+   "rows": [
+    {
+     "row": 5,
+     "key": "freq_hz",
+     "unit": "Hz",
+     "type": "uint16",
+     "counter": false,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.01,
+     "interval_s": 1,
+     "range": [
+      0,
+      50
+     ],
+     "note": "运行频率；示例行，按手册改",
+     "name": "运行频率",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0000",
+      "key": "freq_hz",
+      "unit": "Hz",
+      "scale": 0.01,
+      "type": "uint16",
+      "interval_s": 1,
+      "lo": 0,
+      "hi": 50,
+      "counter": "否",
+      "name": "运行频率",
+      "desc": "示例行，按手册改"
+     },
+     "problems": []
+    },
+    {
+     "row": 6,
+     "key": "i",
+     "unit": "A",
+     "type": "uint16",
+     "counter": false,
+     "addr": 1,
+     "fc": null,
+     "scale": 0.01,
+     "interval_s": 1,
+     "note": "输出电流；功能码不填按 03",
+     "name": "输出电流",
+     "_cells": {
+      "fc": null,
+      "addr": "0x0001",
+      "key": "i",
+      "unit": "A",
+      "scale": 0.01,
+      "type": "uint16",
+      "interval_s": 1,
+      "lo": null,
+      "hi": null,
+      "counter": "否",
+      "name": "输出电流",
+      "desc": "功能码不填按 03"
+     },
+     "problems": []
+    },
+    {
+     "row": 7,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "float32",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 1,
+     "note": "输出功率；float32 占 2 个寄存器（0x0002–0x0003）",
+     "name": "输出功率",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0002",
+      "key": "p_total",
+      "unit": "kW",
+      "scale": 1,
+      "type": "float32",
+      "interval_s": 1,
+      "lo": null,
+      "hi": null,
+      "counter": "否",
+      "name": "输出功率",
+      "desc": "float32 占 2 个寄存器（0x0002–0x0003）"
+     },
+     "problems": []
+    },
+    {
+     "row": 8,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "float32",
+     "counter": true,
+     "addr": 16,
+     "fc": 4,
+     "scale": 1,
+     "interval_s": 60,
+     "note": "累计耗电量；地址也可以写十进制（16 = 0x0010）",
+     "name": "累计耗电量",
+     "_cells": {
+      "fc": "04",
+      "addr": "16",
+      "key": "energy_imp_kwh",
+      "unit": "kWh",
+      "scale": 1,
+      "type": "float32",
+      "interval_s": 60,
+      "lo": null,
+      "hi": null,
+      "counter": "是",
+      "name": "累计耗电量",
+      "desc": "地址也可以写十进制（16 = 0x0010）"
+     },
+     "problems": []
+    }
+   ],
+   "fileProblems": []
+  },
+  "body": {
+   "byte_order": "ABCD",
+   "points": [
+    {
+     "row": 5,
+     "key": "freq_hz",
+     "unit": "Hz",
+     "type": "uint16",
+     "counter": false,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.01,
+     "interval_s": 1,
+     "range": [
+      0,
+      50
+     ],
+     "note": "运行频率；示例行，按手册改"
+    },
+    {
+     "row": 6,
+     "key": "i",
+     "unit": "A",
+     "type": "uint16",
+     "counter": false,
+     "addr": 1,
+     "fc": null,
+     "scale": 0.01,
+     "interval_s": 1,
+     "note": "输出电流；功能码不填按 03"
+    },
+    {
+     "row": 7,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "float32",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 1,
+     "note": "输出功率；float32 占 2 个寄存器（0x0002–0x0003）"
+    },
+    {
+     "row": 8,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "float32",
+     "counter": true,
+     "addr": 16,
+     "fc": 4,
+     "scale": 1,
+     "interval_s": 60,
+     "note": "累计耗电量；地址也可以写十进制（16 = 0x0010）"
+    }
+   ]
+  },
+  "plan": {
+   "rows": [
+    {
+     "row": 5,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 6,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 7,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 8,
+     "included": true,
+     "errors": []
+    }
+   ],
+   "polls": [
+    {
+     "interval_s": 1,
+     "fc": 3,
+     "start": 0,
+     "count": 4
+    },
+    {
+     "interval_s": 60,
+     "fc": 4,
+     "start": 16,
+     "count": 2
+    }
+   ],
+   "content": {
+    "byte_order": "ABCD",
+    "polls": [
+     {
+      "fc": 3,
+      "start": 0,
+      "count": 4,
+      "interval_s": 1
+     },
+     {
+      "fc": 4,
+      "start": 16,
+      "count": 2,
+      "interval_s": 60
+     }
+    ],
+    "points": [
+     {
+      "key": "freq_hz",
+      "addr": 0,
+      "type": "uint16",
+      "unit": "Hz",
+      "scale": 0.01,
+      "range": [
+       0,
+       50
+      ],
+      "note": "运行频率；示例行，按手册改"
+     },
+     {
+      "key": "i",
+      "addr": 1,
+      "type": "uint16",
+      "unit": "A",
+      "scale": 0.01,
+      "note": "输出电流；功能码不填按 03"
+     },
+     {
+      "key": "p_total",
+      "addr": 2,
+      "type": "float32",
+      "unit": "kW",
+      "note": "输出功率；float32 占 2 个寄存器（0x0002–0x0003）"
+     },
+     {
+      "key": "energy_imp_kwh",
+      "addr": 16,
+      "type": "float32",
+      "unit": "kWh",
+      "counter": true,
+      "note": "累计耗电量；地址也可以写十进制（16 = 0x0010）"
+     }
+    ]
+   },
+   "errors": [],
+   "gateway_errors": [],
+   "stats": {
+    "rows": 4,
+    "points": 4,
+    "polls": 2,
+    "registers": 6
+   }
+  },
+  "reparse": [
+   {
+    "row": 5,
+    "key": "freq_hz",
+    "unit": "Hz",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 0.01,
+    "interval_s": 1,
+    "range": [
+     0,
+     50
+    ],
+    "note": "运行频率；示例行，按手册改",
+    "name": "运行频率",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "freq_hz",
+     "unit": "Hz",
+     "scale": 0.01,
+     "type": "uint32",
+     "interval_s": 1,
+     "lo": 0,
+     "hi": 50,
+     "counter": "否",
+     "name": "运行频率",
+     "desc": "示例行，按手册改"
+    },
+    "problems": []
+   },
+   {
+    "row": 6,
+    "key": "i",
+    "unit": "A",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": null,
+    "scale": 0.01,
+    "interval_s": 1,
+    "note": "输出电流；功能码不填按 03",
+    "name": "输出电流",
+    "_cells": {
+     "fc": null,
+     "addr": "0x30",
+     "key": "i",
+     "unit": "A",
+     "scale": 0.01,
+     "type": "uint32",
+     "interval_s": 1,
+     "lo": null,
+     "hi": null,
+     "counter": "否",
+     "name": "输出电流",
+     "desc": "功能码不填按 03"
+    },
+    "problems": []
+   },
+   {
+    "row": 7,
+    "key": "p_total",
+    "unit": "kW",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 1,
+    "interval_s": 1,
+    "note": "输出功率；float32 占 2 个寄存器（0x0002–0x0003）",
+    "name": "输出功率",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "p_total",
+     "unit": "kW",
+     "scale": 1,
+     "type": "uint32",
+     "interval_s": 1,
+     "lo": null,
+     "hi": null,
+     "counter": "否",
+     "name": "输出功率",
+     "desc": "float32 占 2 个寄存器（0x0002–0x0003）"
+    },
+    "problems": []
+   },
+   {
+    "row": 8,
+    "key": "energy_imp_kwh",
+    "unit": "kWh",
+    "type": "uint32",
+    "counter": true,
+    "addr": 48,
+    "fc": 4,
+    "scale": 1,
+    "interval_s": 60,
+    "note": "累计耗电量；地址也可以写十进制（16 = 0x0010）",
+    "name": "累计耗电量",
+    "_cells": {
+     "fc": "04",
+     "addr": "0x30",
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "scale": 1,
+     "type": "uint32",
+     "interval_s": 60,
+     "lo": null,
+     "hi": null,
+     "counter": "是",
+     "name": "累计耗电量",
+     "desc": "地址也可以写十进制（16 = 0x0010）"
+    },
+    "problems": []
+   }
+  ]
+ },
+ "有问题的 csv": {
+  "parsed": {
+   "meta": {
+    "byte_order": "CDAB",
+    "manual": "通用示例手册 V1.0 附录 Modbus"
+   },
+   "rows": [
+    {
+     "row": 5,
+     "key": "freq_hz",
+     "unit": "Hz",
+     "type": "uint16",
+     "counter": false,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.01,
+     "interval_s": 1,
+     "range": [
+      0,
+      50
+     ],
+     "note": "运行频率",
+     "name": "运行频率",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0000",
+      "key": "freq_hz",
+      "unit": "Hz",
+      "scale": "0.01",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "0",
+      "hi": "50",
+      "counter": "否",
+      "name": "运行频率",
+      "desc": ""
+     },
+     "problems": []
+    },
+    {
+     "row": 6,
+     "key": "i",
+     "unit": "mA",
+     "type": "uint16",
+     "counter": false,
+     "addr": 1,
+     "fc": null,
+     "scale": 0.01,
+     "interval_s": 1,
+     "note": "输出电流；单位和字典不一致",
+     "name": "输出电流",
+     "_cells": {
+      "fc": "",
+      "addr": "0x0001",
+      "key": "i",
+      "unit": "mA",
+      "scale": "0.01",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "输出电流",
+      "desc": "单位和字典不一致"
+     },
+     "problems": []
+    },
+    {
+     "row": 7,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "float32",
+     "counter": false,
+     "addr": 1,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 1,
+     "note": "输出功率；和上一行地址重叠",
+     "name": "输出功率",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0001",
+      "key": "p_total",
+      "unit": "kW",
+      "scale": "1",
+      "type": "float32",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "输出功率",
+      "desc": "和上一行地址重叠"
+     },
+     "problems": []
+    },
+    {
+     "row": 8,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "int32",
+     "counter": true,
+     "addr": 4097,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 60,
+     "note": "累计电能；32 位整数暂不支持",
+     "name": "累计电能",
+     "_cells": {
+      "fc": "03",
+      "addr": "1001H",
+      "key": "energy_imp_kwh",
+      "unit": "kWh",
+      "scale": "1",
+      "type": "int32",
+      "interval_s": "60",
+      "lo": "",
+      "hi": "",
+      "counter": "是",
+      "name": "累计电能",
+      "desc": "32 位整数暂不支持"
+     },
+     "problems": []
+    },
+    {
+     "row": 9,
+     "key": "u",
+     "unit": "V",
+     "type": "uint16",
+     "counter": false,
+     "addr": null,
+     "fc": 3,
+     "scale": 1,
+     "note": "电压；地址写错",
+     "name": "电压",
+     "_cells": {
+      "fc": "03",
+      "addr": "abc",
+      "key": "u",
+      "unit": "V",
+      "scale": "1",
+      "type": "uint16",
+      "interval_s": "",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "电压",
+      "desc": "地址写错"
+     },
+     "problems": [
+      "地址「abc」看不懂（十六进制写 0x1001 或 1001H，十进制直接写数字）"
+     ]
+    },
+    {
+     "row": 10,
+     "key": "temp_c",
+     "unit": "°C",
+     "type": "int16",
+     "counter": false,
+     "addr": 16,
+     "fc": 4,
+     "scale": 0.1,
+     "interval_s": 5,
+     "note": "温度",
+     "name": "温度",
+     "_cells": {
+      "fc": "04",
+      "addr": "16",
+      "key": "temp_c",
+      "unit": "°C",
+      "scale": "0.1",
+      "type": "int16",
+      "interval_s": "5",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "温度",
+      "desc": ""
+     },
+     "problems": []
+    }
+   ],
+   "fileProblems": []
+  },
+  "body": {
+   "byte_order": "CDAB",
+   "manual": "通用示例手册 V1.0 附录 Modbus",
+   "points": [
+    {
+     "row": 5,
+     "key": "freq_hz",
+     "unit": "Hz",
+     "type": "uint16",
+     "counter": false,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.01,
+     "interval_s": 1,
+     "range": [
+      0,
+      50
+     ],
+     "note": "运行频率"
+    },
+    {
+     "row": 6,
+     "key": "i",
+     "unit": "mA",
+     "type": "uint16",
+     "counter": false,
+     "addr": 1,
+     "fc": null,
+     "scale": 0.01,
+     "interval_s": 1,
+     "note": "输出电流；单位和字典不一致"
+    },
+    {
+     "row": 7,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "float32",
+     "counter": false,
+     "addr": 1,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 1,
+     "note": "输出功率；和上一行地址重叠"
+    },
+    {
+     "row": 8,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "int32",
+     "counter": true,
+     "addr": 4097,
+     "fc": 3,
+     "scale": 1,
+     "interval_s": 60,
+     "note": "累计电能；32 位整数暂不支持"
+    },
+    {
+     "row": 9,
+     "key": "u",
+     "unit": "V",
+     "type": "uint16",
+     "counter": false,
+     "addr": null,
+     "fc": 3,
+     "scale": 1,
+     "note": "电压；地址写错"
+    },
+    {
+     "row": 10,
+     "key": "temp_c",
+     "unit": "°C",
+     "type": "int16",
+     "counter": false,
+     "addr": 16,
+     "fc": 4,
+     "scale": 0.1,
+     "interval_s": 5,
+     "note": "温度"
+    }
+   ]
+  },
+  "plan": {
+   "rows": [
+    {
+     "row": 5,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 6,
+     "included": true,
+     "errors": [
+      "测点 i 的单位 'mA' 与字典不一致（应为 'A'）"
+     ]
+    },
+    {
+     "row": 7,
+     "included": false,
+     "errors": [
+      "地址 0x0001 和第 6 行重叠（网关按地址归块，不区分功能码）"
+     ]
+    },
+    {
+     "row": 8,
+     "included": false,
+     "errors": [
+      "数据类型 'int32' 暂不支持（现在只支持 float32 / uint16 / int16）"
+     ]
+    },
+    {
+     "row": 9,
+     "included": false,
+     "errors": [
+      "地址缺失或不在 0–65535（0x0000–0xFFFF）范围内"
+     ]
+    },
+    {
+     "row": 10,
+     "included": true,
+     "errors": []
+    }
+   ],
+   "polls": [
+    {
+     "interval_s": 1,
+     "fc": 3,
+     "start": 0,
+     "count": 2
+    },
+    {
+     "interval_s": 5,
+     "fc": 4,
+     "start": 16,
+     "count": 1
+    }
+   ],
+   "content": {
+    "byte_order": "CDAB",
+    "manual": "通用示例手册 V1.0 附录 Modbus",
+    "polls": [
+     {
+      "fc": 3,
+      "start": 0,
+      "count": 2,
+      "interval_s": 1
+     },
+     {
+      "fc": 4,
+      "start": 16,
+      "count": 1,
+      "interval_s": 5
+     }
+    ],
+    "points": [
+     {
+      "key": "freq_hz",
+      "addr": 0,
+      "type": "uint16",
+      "unit": "Hz",
+      "scale": 0.01,
+      "range": [
+       0,
+       50
+      ],
+      "note": "运行频率"
+     },
+     {
+      "key": "i",
+      "addr": 1,
+      "type": "uint16",
+      "unit": "mA",
+      "scale": 0.01,
+      "note": "输出电流；单位和字典不一致"
+     },
+     {
+      "key": "temp_c",
+      "addr": 16,
+      "type": "int16",
+      "unit": "°C",
+      "scale": 0.1,
+      "note": "温度"
+     }
+    ]
+   },
+   "errors": [
+    "points[1].unit: i 的单位应为「A」，填的是「mA」"
+   ],
+   "gateway_errors": [],
+   "stats": {
+    "rows": 6,
+    "points": 3,
+    "polls": 2,
+    "registers": 3
+   }
+  },
+  "reparse": [
+   {
+    "row": 5,
+    "key": "freq_hz",
+    "unit": "Hz",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 0.01,
+    "interval_s": 1,
+    "range": [
+     0,
+     50
+    ],
+    "note": "运行频率",
+    "name": "运行频率",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "freq_hz",
+     "unit": "Hz",
+     "scale": "0.01",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "0",
+     "hi": "50",
+     "counter": "否",
+     "name": "运行频率",
+     "desc": ""
+    },
+    "problems": []
+   },
+   {
+    "row": 6,
+    "key": "i",
+    "unit": "mA",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": null,
+    "scale": 0.01,
+    "interval_s": 1,
+    "note": "输出电流；单位和字典不一致",
+    "name": "输出电流",
+    "_cells": {
+     "fc": "",
+     "addr": "0x30",
+     "key": "i",
+     "unit": "mA",
+     "scale": "0.01",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "输出电流",
+     "desc": "单位和字典不一致"
+    },
+    "problems": []
+   },
+   {
+    "row": 7,
+    "key": "p_total",
+    "unit": "kW",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 1,
+    "interval_s": 1,
+    "note": "输出功率；和上一行地址重叠",
+    "name": "输出功率",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "p_total",
+     "unit": "kW",
+     "scale": "1",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "输出功率",
+     "desc": "和上一行地址重叠"
+    },
+    "problems": []
+   },
+   {
+    "row": 8,
+    "key": "energy_imp_kwh",
+    "unit": "kWh",
+    "type": "uint32",
+    "counter": true,
+    "addr": 48,
+    "fc": 3,
+    "scale": 1,
+    "interval_s": 60,
+    "note": "累计电能；32 位整数暂不支持",
+    "name": "累计电能",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "scale": "1",
+     "type": "uint32",
+     "interval_s": "60",
+     "lo": "",
+     "hi": "",
+     "counter": "是",
+     "name": "累计电能",
+     "desc": "32 位整数暂不支持"
+    },
+    "problems": []
+   },
+   {
+    "row": 9,
+    "key": "u",
+    "unit": "V",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 1,
+    "note": "电压；地址写错",
+    "name": "电压",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "u",
+     "unit": "V",
+     "scale": "1",
+     "type": "uint32",
+     "interval_s": "",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "电压",
+     "desc": "地址写错"
+    },
+    "problems": []
+   },
+   {
+    "row": 10,
+    "key": "temp_c",
+    "unit": "°C",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 4,
+    "scale": 0.1,
+    "interval_s": 5,
+    "note": "温度",
+    "name": "温度",
+    "_cells": {
+     "fc": "04",
+     "addr": "0x30",
+     "key": "temp_c",
+     "unit": "°C",
+     "scale": "0.1",
+     "type": "uint32",
+     "interval_s": "5",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "温度",
+     "desc": ""
+    },
+    "problems": []
+   }
+  ]
+ },
+ "新类型 csv": {
+  "parsed": {
+   "meta": {
+    "byte_order": "CDAB",
+    "manual": "通用示例手册 V2.0 附录 Modbus"
+   },
+   "rows": [
+    {
+     "row": 5,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "uint32",
+     "counter": true,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.1,
+     "interval_s": 60,
+     "note": "累计电能；32 位无符号",
+     "name": "累计电能",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0000",
+      "key": "energy_imp_kwh",
+      "unit": "kWh",
+      "scale": "0.1",
+      "type": "uint32",
+      "interval_s": "60",
+      "lo": "",
+      "hi": "",
+      "counter": "是",
+      "name": "累计电能",
+      "desc": "32 位无符号"
+     },
+     "problems": []
+    },
+    {
+     "row": 6,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "dint",
+     "counter": false,
+     "addr": 16,
+     "fc": 3,
+     "scale": 0.001,
+     "interval_s": 1,
+     "note": "有功功率；32 位有符号（别名 DINT）",
+     "name": "有功功率",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0010",
+      "key": "p_total",
+      "unit": "kW",
+      "scale": "0.001",
+      "type": "DINT",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "有功功率",
+      "desc": "32 位有符号（别名 DINT）"
+     },
+     "problems": []
+    },
+    {
+     "row": 7,
+     "key": "run",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 18,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "运行；状态字第 0 位",
+     "name": "运行",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0012",
+      "key": "run",
+      "unit": "",
+      "scale": "",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "运行",
+      "desc": "状态字第 0 位"
+     },
+     "problems": []
+    },
+    {
+     "row": 8,
+     "key": "fault",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 18,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "故障；同一寄存器第 3 位",
+     "name": "故障",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0012",
+      "key": "fault",
+      "unit": "",
+      "scale": "",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "故障",
+      "desc": "同一寄存器第 3 位"
+     },
+     "problems": []
+    },
+    {
+     "row": 9,
+     "key": "fault_code",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 19,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "故障代码；位号超出 0–15",
+     "name": "故障代码",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0013",
+      "key": "fault_code",
+      "unit": "",
+      "scale": "",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "故障代码",
+      "desc": "位号超出 0–15"
+     },
+     "problems": []
+    },
+    {
+     "row": 10,
+     "key": "starts",
+     "unit": "次",
+     "type": "float32",
+     "counter": false,
+     "addr": 20,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "累计启动次数；float32 不能按位取",
+     "name": "累计启动次数",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0014",
+      "key": "starts",
+      "unit": "次",
+      "scale": "",
+      "type": "float32",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "累计启动次数",
+      "desc": "float32 不能按位取"
+     },
+     "problems": []
+    },
+    {
+     "row": 11,
+     "key": "run_hours",
+     "unit": "h",
+     "type": "uint16",
+     "counter": false,
+     "addr": 22,
+     "fc": 3,
+     "scale": 0.1,
+     "interval_s": 1,
+     "note": "累计运行小时；按位取值不能带倍率",
+     "name": "累计运行小时",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0016",
+      "key": "run_hours",
+      "unit": "h",
+      "scale": "0.1",
+      "type": "uint16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "累计运行小时",
+      "desc": "按位取值不能带倍率"
+     },
+     "problems": []
+    },
+    {
+     "row": 12,
+     "key": "u",
+     "unit": "V",
+     "type": "int16",
+     "counter": false,
+     "addr": 23,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "电压；位号不是整数",
+     "name": "电压",
+     "_cells": {
+      "fc": "03",
+      "addr": "0x0017",
+      "key": "u",
+      "unit": "V",
+      "scale": "",
+      "type": "int16",
+      "interval_s": "1",
+      "lo": "",
+      "hi": "",
+      "counter": "否",
+      "name": "电压",
+      "desc": "位号不是整数"
+     },
+     "problems": []
+    }
+   ],
+   "fileProblems": []
+  },
+  "body": {
+   "byte_order": "CDAB",
+   "manual": "通用示例手册 V2.0 附录 Modbus",
+   "points": [
+    {
+     "row": 5,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "uint32",
+     "counter": true,
+     "addr": 0,
+     "fc": 3,
+     "scale": 0.1,
+     "interval_s": 60,
+     "note": "累计电能；32 位无符号"
+    },
+    {
+     "row": 6,
+     "key": "p_total",
+     "unit": "kW",
+     "type": "dint",
+     "counter": false,
+     "addr": 16,
+     "fc": 3,
+     "scale": 0.001,
+     "interval_s": 1,
+     "note": "有功功率；32 位有符号（别名 DINT）"
+    },
+    {
+     "row": 7,
+     "key": "run",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 18,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "运行；状态字第 0 位"
+    },
+    {
+     "row": 8,
+     "key": "fault",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 18,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "故障；同一寄存器第 3 位"
+    },
+    {
+     "row": 9,
+     "key": "fault_code",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 19,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "故障代码；位号超出 0–15"
+    },
+    {
+     "row": 10,
+     "key": "starts",
+     "unit": "次",
+     "type": "float32",
+     "counter": false,
+     "addr": 20,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "累计启动次数；float32 不能按位取"
+    },
+    {
+     "row": 11,
+     "key": "run_hours",
+     "unit": "h",
+     "type": "uint16",
+     "counter": false,
+     "addr": 22,
+     "fc": 3,
+     "scale": 0.1,
+     "interval_s": 1,
+     "note": "累计运行小时；按位取值不能带倍率"
+    },
+    {
+     "row": 12,
+     "key": "u",
+     "unit": "V",
+     "type": "int16",
+     "counter": false,
+     "addr": 23,
+     "fc": 3,
+     "interval_s": 1,
+     "note": "电压；位号不是整数"
+    }
+   ]
+  },
+  "plan": {
+   "rows": [
+    {
+     "row": 5,
+     "included": false,
+     "errors": [
+      "数据类型 'uint32' 暂不支持（现在只支持 float32 / uint16 / int16）"
+     ]
+    },
+    {
+     "row": 6,
+     "included": false,
+     "errors": [
+      "数据类型 'dint' 暂不支持（现在只支持 float32 / uint16 / int16）"
+     ]
+    },
+    {
+     "row": 7,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 8,
+     "included": false,
+     "errors": [
+      "地址 0x0012 和第 7 行重叠（网关按地址归块，不区分功能码）"
+     ]
+    },
+    {
+     "row": 9,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 10,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 11,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 12,
+     "included": true,
+     "errors": []
+    }
+   ],
+   "polls": [
+    {
+     "interval_s": 1,
+     "fc": 3,
+     "start": 18,
+     "count": 6
+    }
+   ],
+   "content": {
+    "byte_order": "CDAB",
+    "manual": "通用示例手册 V2.0 附录 Modbus",
+    "polls": [
+     {
+      "fc": 3,
+      "start": 18,
+      "count": 6,
+      "interval_s": 1
+     }
+    ],
+    "points": [
+     {
+      "key": "run",
+      "addr": 18,
+      "type": "uint16",
+      "unit": "",
+      "note": "运行；状态字第 0 位"
+     },
+     {
+      "key": "fault_code",
+      "addr": 19,
+      "type": "uint16",
+      "unit": "",
+      "note": "故障代码；位号超出 0–15"
+     },
+     {
+      "key": "starts",
+      "addr": 20,
+      "type": "float32",
+      "unit": "次",
+      "note": "累计启动次数；float32 不能按位取"
+     },
+     {
+      "key": "run_hours",
+      "addr": 22,
+      "type": "uint16",
+      "unit": "h",
+      "scale": 0.1,
+      "note": "累计运行小时；按位取值不能带倍率"
+     },
+     {
+      "key": "u",
+      "addr": 23,
+      "type": "int16",
+      "unit": "V",
+      "note": "电压；位号不是整数"
+     }
+    ]
+   },
+   "errors": [],
+   "gateway_errors": [],
+   "stats": {
+    "rows": 8,
+    "points": 5,
+    "polls": 1,
+    "registers": 6
+   }
+  },
+  "reparse": [
+   {
+    "row": 5,
+    "key": "energy_imp_kwh",
+    "unit": "kWh",
+    "type": "uint32",
+    "counter": true,
+    "addr": 48,
+    "fc": 3,
+    "scale": 0.1,
+    "interval_s": 60,
+    "note": "累计电能；32 位无符号",
+    "name": "累计电能",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "scale": "0.1",
+     "type": "uint32",
+     "interval_s": "60",
+     "lo": "",
+     "hi": "",
+     "counter": "是",
+     "name": "累计电能",
+     "desc": "32 位无符号"
+    },
+    "problems": []
+   },
+   {
+    "row": 6,
+    "key": "p_total",
+    "unit": "kW",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 0.001,
+    "interval_s": 1,
+    "note": "有功功率；32 位有符号（别名 DINT）",
+    "name": "有功功率",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "p_total",
+     "unit": "kW",
+     "scale": "0.001",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "有功功率",
+     "desc": "32 位有符号（别名 DINT）"
+    },
+    "problems": []
+   },
+   {
+    "row": 7,
+    "key": "run",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "note": "运行；状态字第 0 位",
+    "name": "运行",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "run",
+     "unit": "",
+     "scale": "",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "运行",
+     "desc": "状态字第 0 位"
+    },
+    "problems": []
+   },
+   {
+    "row": 8,
+    "key": "fault",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "note": "故障；同一寄存器第 3 位",
+    "name": "故障",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "fault",
+     "unit": "",
+     "scale": "",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "故障",
+     "desc": "同一寄存器第 3 位"
+    },
+    "problems": []
+   },
+   {
+    "row": 9,
+    "key": "fault_code",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "note": "故障代码；位号超出 0–15",
+    "name": "故障代码",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "fault_code",
+     "unit": "",
+     "scale": "",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "故障代码",
+     "desc": "位号超出 0–15"
+    },
+    "problems": []
+   },
+   {
+    "row": 10,
+    "key": "starts",
+    "unit": "次",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "note": "累计启动次数；float32 不能按位取",
+    "name": "累计启动次数",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "starts",
+     "unit": "次",
+     "scale": "",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "累计启动次数",
+     "desc": "float32 不能按位取"
+    },
+    "problems": []
+   },
+   {
+    "row": 11,
+    "key": "run_hours",
+    "unit": "h",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "scale": 0.1,
+    "interval_s": 1,
+    "note": "累计运行小时；按位取值不能带倍率",
+    "name": "累计运行小时",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "run_hours",
+     "unit": "h",
+     "scale": "0.1",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "累计运行小时",
+     "desc": "按位取值不能带倍率"
+    },
+    "problems": []
+   },
+   {
+    "row": 12,
+    "key": "u",
+    "unit": "V",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "note": "电压；位号不是整数",
+    "name": "电压",
+    "_cells": {
+     "fc": "03",
+     "addr": "0x30",
+     "key": "u",
+     "unit": "V",
+     "scale": "",
+     "type": "uint32",
+     "interval_s": "1",
+     "lo": "",
+     "hi": "",
+     "counter": "否",
+     "name": "电压",
+     "desc": "位号不是整数"
+    },
+    "problems": []
+   }
+  ]
+ },
+ "新类型 json": {
+  "parsed": {
+   "meta": {
+    "byte_order": "DCBA"
+   },
+   "rows": [
+    {
+     "row": 1,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "uint32",
+     "counter": true,
+     "addr": 0,
+     "fc": 3,
+     "interval_s": 1,
+     "_cells": {
+      "fc": 3,
+      "addr": 0,
+      "key": "energy_imp_kwh",
+      "unit": "kWh",
+      "type": "uint32",
+      "interval_s": 1,
+      "counter": "是",
+      "name": ""
+     },
+     "problems": [],
+     "_extra": []
+    },
+    {
+     "row": 2,
+     "key": "run",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "interval_s": 1,
+     "_cells": {
+      "fc": 3,
+      "addr": 2,
+      "key": "run",
+      "unit": "",
+      "type": "uint16",
+      "interval_s": 1,
+      "counter": "",
+      "name": ""
+     },
+     "problems": [],
+     "_extra": []
+    },
+    {
+     "row": 3,
+     "key": "fault",
+     "unit": "",
+     "type": "int16",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "interval_s": 1,
+     "_cells": {
+      "fc": 3,
+      "addr": 2,
+      "key": "fault",
+      "unit": "",
+      "type": "int16",
+      "interval_s": 1,
+      "counter": "",
+      "name": ""
+     },
+     "problems": [],
+     "_extra": []
+    },
+    {
+     "row": 4,
+     "key": "fault_code",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 3,
+     "fc": 3,
+     "interval_s": 1,
+     "_cells": {
+      "fc": 3,
+      "addr": 3,
+      "key": "fault_code",
+      "unit": "",
+      "type": "uint16",
+      "interval_s": 1,
+      "counter": "",
+      "name": ""
+     },
+     "problems": [],
+     "_extra": []
+    },
+    {
+     "row": 5,
+     "key": "starts",
+     "unit": "次",
+     "type": "int32",
+     "counter": false,
+     "addr": 4,
+     "fc": null,
+     "_cells": {
+      "addr": 4,
+      "key": "starts",
+      "unit": "次",
+      "type": "int32",
+      "counter": "",
+      "name": ""
+     },
+     "problems": [],
+     "_extra": []
+    }
+   ],
+   "fileProblems": [],
+   "extra": {}
+  },
+  "body": {
+   "byte_order": "DCBA",
+   "points": [
+    {
+     "row": 1,
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "uint32",
+     "counter": true,
+     "addr": 0,
+     "fc": 3,
+     "interval_s": 1
+    },
+    {
+     "row": 2,
+     "key": "run",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "interval_s": 1
+    },
+    {
+     "row": 3,
+     "key": "fault",
+     "unit": "",
+     "type": "int16",
+     "counter": false,
+     "addr": 2,
+     "fc": 3,
+     "interval_s": 1
+    },
+    {
+     "row": 4,
+     "key": "fault_code",
+     "unit": "",
+     "type": "uint16",
+     "counter": false,
+     "addr": 3,
+     "fc": 3,
+     "interval_s": 1
+    },
+    {
+     "row": 5,
+     "key": "starts",
+     "unit": "次",
+     "type": "int32",
+     "counter": false,
+     "addr": 4,
+     "fc": null
+    }
+   ]
+  },
+  "plan": {
+   "rows": [
+    {
+     "row": 1,
+     "included": false,
+     "errors": [
+      "数据类型 'uint32' 暂不支持（现在只支持 float32 / uint16 / int16）"
+     ]
+    },
+    {
+     "row": 2,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 3,
+     "included": false,
+     "errors": [
+      "地址 0x0002 和第 2 行重叠（网关按地址归块，不区分功能码）"
+     ]
+    },
+    {
+     "row": 4,
+     "included": true,
+     "errors": []
+    },
+    {
+     "row": 5,
+     "included": false,
+     "errors": [
+      "数据类型 'int32' 暂不支持（现在只支持 float32 / uint16 / int16）"
+     ]
+    }
+   ],
+   "polls": [
+    {
+     "interval_s": 1,
+     "fc": 3,
+     "start": 2,
+     "count": 2
+    }
+   ],
+   "content": {
+    "byte_order": "DCBA",
+    "polls": [
+     {
+      "fc": 3,
+      "start": 2,
+      "count": 2,
+      "interval_s": 1
+     }
+    ],
+    "points": [
+     {
+      "key": "run",
+      "addr": 2,
+      "type": "uint16",
+      "unit": ""
+     },
+     {
+      "key": "fault_code",
+      "addr": 3,
+      "type": "uint16",
+      "unit": ""
+     }
+    ]
+   },
+   "errors": [],
+   "gateway_errors": [],
+   "stats": {
+    "rows": 5,
+    "points": 2,
+    "polls": 1,
+    "registers": 2
+   }
+  },
+  "reparse": [
+   {
+    "row": 1,
+    "key": "energy_imp_kwh",
+    "unit": "kWh",
+    "type": "uint32",
+    "counter": true,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "_cells": {
+     "fc": 3,
+     "addr": "0x30",
+     "key": "energy_imp_kwh",
+     "unit": "kWh",
+     "type": "uint32",
+     "interval_s": 1,
+     "counter": "是",
+     "name": ""
+    },
+    "problems": []
+   },
+   {
+    "row": 2,
+    "key": "run",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "_cells": {
+     "fc": 3,
+     "addr": "0x30",
+     "key": "run",
+     "unit": "",
+     "type": "uint32",
+     "interval_s": 1,
+     "counter": "",
+     "name": ""
+    },
+    "problems": []
+   },
+   {
+    "row": 3,
+    "key": "fault",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "_cells": {
+     "fc": 3,
+     "addr": "0x30",
+     "key": "fault",
+     "unit": "",
+     "type": "uint32",
+     "interval_s": 1,
+     "counter": "",
+     "name": ""
+    },
+    "problems": []
+   },
+   {
+    "row": 4,
+    "key": "fault_code",
+    "unit": "",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": 3,
+    "interval_s": 1,
+    "_cells": {
+     "fc": 3,
+     "addr": "0x30",
+     "key": "fault_code",
+     "unit": "",
+     "type": "uint32",
+     "interval_s": 1,
+     "counter": "",
+     "name": ""
+    },
+    "problems": []
+   },
+   {
+    "row": 5,
+    "key": "starts",
+    "unit": "次",
+    "type": "uint32",
+    "counter": false,
+    "addr": 48,
+    "fc": null,
+    "_cells": {
+     "addr": "0x30",
+     "key": "starts",
+     "unit": "次",
+     "type": "uint32",
+     "counter": "",
+     "name": ""
+    },
+    "problems": []
+   }
+  ]
+ },
+ "normType": [
+  "uint32",
+  "u32",
+  "dword",
+  "udint",
+  "int32",
+  "dint",
+  "long",
+  "32位无符号整数",
+  "bit"
+ ]
+}
