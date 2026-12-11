@@ -107,7 +107,10 @@ function compare(dir) {
       console.log(`${r.same ? '相同' : '不同'}  ${a}  ↔  ${b}${r.same ? '' : '  ' + JSON.stringify(r)}`)
     }
   }
-  console.log(`共 ${files.length + files.filter((f) => f.startsWith('before-air-')).length} 对，不同 ${bad} 对（RGB 逐像素，零容差）`)
+  const n = files.length + files.filter((f) => f.startsWith('before-air-')).length
+  console.log(`共 ${n} 对，不同 ${bad} 对（RGB 逐像素，零容差）`)
+  // 一对都没有 / 少了基线也算失败（#148 第 2 轮 Codex 建议）：shoot 固定拍 21 对
+  if (n < 21) { console.log(`应有 21 对，只找到 ${n} 对：目录不对或少了 before-* 基线`); return bad || 1 }
   return bad
 }
 
