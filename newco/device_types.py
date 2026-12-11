@@ -60,6 +60,7 @@ GATED_KEYS: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 # 温控器点表必须带的 5 个点（室温、设定温度、开关、模式、风速）：CATEGORY_FORMS 开时发布 thermostat 表单族的点表要齐（P2-03b）。
+# 只此一份：REQUIRED_KEYS["room_thermostat"] 引用它（P2-08a 补）。
 THERMOSTAT_KEYS = ("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed")
 
 
@@ -96,8 +97,10 @@ REQUIRED_KEYS = {
     "smart_plug": ("power_on",),
     "vfd": ("run", "freq_hz"),
     "chiller": ("run", "chw_supply_c", "chw_return_c"),
+    # 开关后面的类别：只查当前字典 keys() 里有的点（CATEGORY_FORMS 关时 4 个新 key 本来就过不了发布校验，lint 不再要求，只剩 temp_c）
+    "room_thermostat": THERMOSTAT_KEYS,
 }
 
-# 不要求写量程的标准测点（规范第 5 项「模拟量」之外）：开关量、状态 / 故障码、累计计数器
-NO_RANGE_KEYS = frozenset({"run", "fault", "fault_code", "power_on",
+# 不要求写量程的标准测点（规范第 5 项「模拟量」之外）：开关量、状态 / 故障码、累计计数器、档位 / 模式
+NO_RANGE_KEYS = frozenset({"run", "fault", "fault_code", "power_on", "on_off", "hvac_mode", "fan_speed",
                            "energy_imp_kwh", "run_hours", "starts", "vol_total_m3"})

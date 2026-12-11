@@ -15,7 +15,7 @@ from unittest import mock
 from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
 from newco import profile_lint as L
 from newco import registry
-from newco.device_types import KEYS, NO_RANGE_KEYS, REQUIRED_KEYS
+from newco.device_types import GATED_KEYS, KEYS, NO_RANGE_KEYS, REQUIRED_KEYS, THERMOSTAT_KEYS
 from tests import test_registry as base   # 不能 import 类名：会被 discover 在本模块再跑一遍父类全部用例
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +29,8 @@ PROFILE_KEYS_BEFORE = {"id", "model_id", "variant_id", "variant_code", "version"
 MODEL_KEYS_BEFORE = {"id", "category_code", "category_name", "brand_id", "brand_name", "model_no", "name", "rated", "status",
                      "verify", "twin_template", "note", "latest_version", "profile_count", "variant_count"}
 VARIANT_KEYS_BEFORE = {"id", "model_id", "code", "name", "note", "source_template", "status", "profiles"}
+ALL_KEYS = {**KEYS, **{k: u for v in GATED_KEYS.values() for k, u in v.items()}}
+THERMO_SEED = ROOT / "deploy" / "db" / "seed" / "room-thermostat.sql"
 
 
 def meter(drop=()):
@@ -36,6 +38,14 @@ def meter(drop=()):
     return {"manual": "zz 电表说明书 V1.2", "polls": [{"fc": 3, "start": 0, "count": 6}],
             "points": [{"key": k, "addr": a, "type": "float32", "unit": u, **({"range": [0, 500]} if k == "u" else {})}
                        for k, a, u in pts if k not in drop]}
+
+
+def thermostat(drop=()):
+    """温控器点表：室温、设定温度有量程，开关 / 模式 / 风速不写量程。"""
+    pts = [("temp_c", "°C"), ("room_sp_c", "°C"), ("on_off", ""), ("hvac_mode", ""), ("fan_speed", "")]
+    return {"manual": "zz 温控器说明书 V1.0", "polls": [{"fc": 3, "start": 0, "count": 5}],
+            "points": [{"key": k, "addr": a, "type": "uint16", **({"unit": u, "range": [0, 50]} if u else {})}
+                       for a, (k, u) in enumerate(pts) if k not in drop]}
 
 
 def strip_lint(x):
@@ -61,11 +71,14 @@ class ProfileLintPureTest(unittest.TestCase):
         self.assertIn("PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}", compose)
 
     def test_dictionary_consistent(self):
-        cats = base.seed_categories()
+        cats = base.seed_categories() | {"room_thermostat"}   # 温控器类别在 deploy/db/seed/room-thermostat.sql，不在迁移
+        self.assertIn("'room_thermostat'", THERMO_SEED.read_text(encoding="utf-8"))
         for cat, keys in REQUIRED_KEYS.items():
             self.assertIn(cat, cats)
-            self.assertTrue(keys and set(keys) <= set(KEYS), cat)
-        self.assertLessEqual(NO_RANGE_KEYS, set(KEYS))
+            self.assertTrue(keys and set(keys) <= set(ALL_KEYS), cat)
+        self.assertLessEqual(NO_RANGE_KEYS, set(ALL_KEYS))
+        self.assertIs(REQUIRED_KEYS["room_thermostat"], THERMOSTAT_KEYS)   # 只此一份
+        self.assertEqual(NO_RANGE_KEYS & set(THERMOSTAT_KEYS), {"on_off", "hvac_mode", "fan_speed"})
         spec = (ROOT / "docs" / "model-profile-spec.md").read_text(encoding="utf-8")
         for cat, keys in REQUIRED_KEYS.items():   # 规范文档和字典同一处改
             for k in keys:
@@ -100,6 +113,33 @@ class ProfileLintPureTest(unittest.TestCase):
         for ok in ("说明书V1.0", "手册 v2", "Rev.3", "通讯协议 2024 版", "第二版", "版本 3"):
             c["manual"] = ok
             self.assertNotIn("manual_version", [x["rule"] for x in L.lint(c, "ai_module")], ok)
+
+    def test_thermostat_follows_category_forms(self):
+        """CATEGORY_FORMS 开：5 个点都要；room_sp_c 要量程，开关 / 模式 / 风速不要。
+        关：4 个新 key 发布校验照旧报「不在标准 key 字典」（validate），必填点只剩 temp_c，新 key 不报量程、不抛 KeyError。"""
+        with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+            self.assertEqual(L.lint(thermostat(), "room_thermostat"), [])
+            c = thermostat(drop=("fan_speed",))
+            c["points"][1].pop("range")
+            got = L.lint(c, "room_thermostat")
+            self.assertEqual([(x["rule"], x["where"]) for x in got], [("required_key", "points"), ("range_missing", "points[1]")])
+            self.assertIn("fan_speed（风速档位", got[0]["msg"])
+            self.assertIn("room_sp_c", got[1]["msg"])
+        with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "0"}):
+            got = L.lint(c, "room_thermostat")
+            self.assertEqual([x["msg"] for x in got if x["rule"] == "validate"], registry.validate_profile(c))
+            self.assertEqual({x["rule"] for x in got}, {"validate"})   # 不要求 fan_speed，room_sp_c 不报量程（已经是 validate 错）
+            self.assertEqual([x["msg"] for x in L.lint(thermostat(drop=("temp_c",)), "room_thermostat") if x["rule"] == "required_key"],
+                             ["类别 room_thermostat 必须有标准测点 temp_c（温度）"])
+
+    def test_thermostat_each_required_key(self):
+        """CATEGORY_FORMS 开：5 个点缺哪个都单独报 required_key，且只报这一个。"""
+        with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+            for k in ("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed"):
+                with self.subTest(key=k):
+                    got = L.lint(thermostat(drop=(k,)), "room_thermostat")
+                    self.assertEqual([x["rule"] for x in got], ["required_key"])
+                    self.assertIn(f"标准测点 {k}", got[0]["msg"])
 
     def test_validate_problems_are_errors(self):
         c = meter()
@@ -226,6 +266,68 @@ class ProfileLintDbTest(unittest.TestCase):
                     self.assertEqual(p["lint"], L.lint(p["content"], "power_meter"))
                 snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))["dtsu666"]   # 导入的那版和快照同一结果
                 self.assertTrue(any(p["lint"] == snap for p in on["profiles"] if p["status"] == "published"))
+
+    def test_detail_lint_thermostat(self):
+        """执行过温控器种子的库里，温控器型号详情的 lint 跟着 CATEGORY_FORMS 走；不留数据（整体回滚）。"""
+        import psycopg
+
+        from newco import api as A
+        from tests.test_category_forms import _strip_tx
+        from tests.test_model_spec_db import _OnePool
+        c = thermostat(drop=("fan_speed",))
+        with psycopg.connect(DSN, autocommit=True) as su, su.transaction(force_rollback=True), \
+                mock.patch.object(A, "pool", _OnePool(su)), mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+            su.execute(_strip_tx(THERMO_SEED.read_text(encoding="utf-8")))
+            bid = su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+            r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "room_thermostat", "brand_id": bid,
+                                                                              "model_no": f"ZZ-RT-{uuid.uuid4().hex[:8]}"})
+            self.assertEqual(r.status_code, 201, r.text)
+            mid = r.json()["id"]
+            r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default"})
+            r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": r.json()["id"], "content": c})
+            self.assertEqual((r.status_code, r.json()["errors"]), (201, []), r.text)
+            for flag, rules in (("1", ["required_key"]), ("0", ["validate"] * 3)):
+                with self.subTest(CATEGORY_FORMS=flag), mock.patch.dict(os.environ, {"CATEGORY_FORMS": flag, "PROFILE_LINT": "1"}):
+                    d = self.req("platform-admin", "GET", f"/api/admin/models/{mid}")
+                    self.assertEqual(d.status_code, 200, d.text)
+                    lint = d.json()["profiles"][0]["lint"]
+                    self.assertEqual(lint, L.lint(c, "room_thermostat"))
+                    self.assertEqual([x["rule"] for x in lint], rules)
+
+    def test_publish_enforce_thermostat(self):
+        """PROFILE_LINT_ENFORCE=1 时温控器发布：CATEGORY_FORMS 关，只有 temp_c 的点表能发布、缺 temp_c 被拦；
+        开，5 个点齐全能发布、缺任一个被拦。整体回滚，不留数据。"""
+        import psycopg
+
+        from newco import api as A
+        from tests.test_category_forms import _strip_tx
+        from tests.test_model_spec_db import _OnePool
+        only_temp = thermostat(drop=("room_sp_c", "on_off", "hvac_mode", "fan_speed"))
+        no_temp = thermostat(drop=("temp_c", "room_sp_c", "on_off", "hvac_mode", "fan_speed"))
+        no_temp["points"] = [{"key": "rh_pct", "addr": 0, "type": "uint16", "unit": "%", "range": [0, 100]}]
+        with psycopg.connect(DSN, autocommit=True) as su, su.transaction(force_rollback=True), \
+                mock.patch.object(A, "pool", _OnePool(su)):
+            su.execute(_strip_tx(THERMO_SEED.read_text(encoding="utf-8")))
+            bid = su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+            with mock.patch.dict(os.environ, {"CATEGORY_FORMS": "1"}):
+                r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "room_thermostat", "brand_id": bid,
+                                                                                  "model_no": f"ZZ-RT-{uuid.uuid4().hex[:8]}"})
+                self.assertEqual(r.status_code, 201, r.text)
+                mid = r.json()["id"]
+                vid = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default"}).json()["id"]
+            for flag, content, want in (("0", no_temp, 422), ("0", only_temp, 200),
+                                        ("1", thermostat(drop=("hvac_mode",)), 422), ("1", thermostat(), 200)):
+                with self.subTest(CATEGORY_FORMS=flag, want=want), \
+                        mock.patch.dict(os.environ, {"CATEGORY_FORMS": flag, "PROFILE_LINT_ENFORCE": "1"}):
+                    r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": content})
+                    self.assertEqual(r.status_code, 201, r.text)
+                    pid = r.json()["id"]
+                    r = self._publish(pid)
+                    self.assertEqual(r.status_code, want, r.text)
+                    st = su.execute("SELECT status FROM model_profile WHERE id = %s", (pid,)).fetchone()[0]
+                    self.assertEqual(st, "published" if want == 200 else "draft")
+                    if want == 422:
+                        self.assertIn("temp_c" if flag == "0" else "hvac_mode", r.json()["detail"])
 
     def test_publish_enforce(self):
         mid, vid = self._model()

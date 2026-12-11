@@ -5,8 +5,9 @@
 level：error = 不合规范（PROFILE_LINT_ENFORCE=1 时发布拦；以后提交公共库 P2-09a、AI 导入 P2-28 也拦）；warn = 提醒，只给人看。
 规则：
 - validate      发布校验 registry.validate_profile 的每一条问题，一律 error（不改那段校验，发布原有判定不变）
-- required_key  类别的必填测点（device_types.REQUIRED_KEYS）缺了，error
-- range_missing 模拟量测点没写量程（range），warn（量程写了但形状不对属于 validate）；带 convert.out 的（如 4–20 mA 换算）算已写
+- required_key  类别的必填测点（device_types.REQUIRED_KEYS）缺了，error；只要求当前字典 keys() 里有的 key
+                （开关关着时 GATED_KEYS 的 key 发布校验本来就报「不在标准 key 字典」，再要求它就两头都是错）
+- range_missing 标准字典 keys() 里的模拟量测点没写量程（range），warn（量程写了但形状不对属于 validate）；带 convert.out 的（如 4–20 mA 换算）算已写
 - manual_missing / manual_version  没写手册出处（manual），或出处里看不出版本，warn
 纯函数、不连库、不抛异常（型号详情对每个版本都调）。
 """
@@ -16,7 +17,7 @@ import os
 import re
 
 from . import registry
-from .device_types import KEYS, NO_RANGE_KEYS, REQUIRED_KEYS
+from .device_types import NO_RANGE_KEYS, REQUIRED_KEYS, keys
 
 LEVELS = ("error", "warn")
 # 「版本」的样子：V1.0 / v2 / Rev.3 / 版本 / 第 2 版 / 2024 年份，宽一点，只是提醒。不认裸的 x.y（DDSU666.004 是型号不是版本）
@@ -49,15 +50,16 @@ def lint(content, category: str | None) -> list[dict]:
         return out
     pts = content.get("points") if isinstance(content.get("points"), list) else []
     have = {p.get("key") for p in pts if isinstance(p, dict) and isinstance(p.get("key"), str)}
+    ks = keys()
     for k in REQUIRED_KEYS.get(category or "", ()):
-        if k not in have:
+        if k in ks and k not in have:
             out.append(_item("required_key", "error", "points",
-                             f"类别 {category} 必须有标准测点 {k}（{KEYS[k][1] or k}）"))
+                             f"类别 {category} 必须有标准测点 {k}（{ks[k][1] or k}）"))
     for i, p in enumerate(pts):
         if not isinstance(p, dict):
             continue
         k = p.get("key")
-        if isinstance(k, str) and k in KEYS and k not in NO_RANGE_KEYS and p.get("range") is None and not _convert_out(p):
+        if isinstance(k, str) and k in ks and k not in NO_RANGE_KEYS and p.get("range") is None and not _convert_out(p):
             out.append(_item("range_missing", "warn", f"points[{i}]", f"测点 {k} 没写量程 range: [下限, 上限]"))
     manual = content.get("manual")
     if not isinstance(manual, str) or not manual.strip():

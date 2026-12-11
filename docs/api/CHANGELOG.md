@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-08a 补：温控器必填点
+
+- `GET /api/admin/models/{model_id}` 的 `lint`（只在 `PROFILE_LINT=1` 时有）：房间温控器（`room_thermostat`）类别按必填点查。`CATEGORY_FORMS=1` 时要 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed` 5 个点，`room_sp_c` 没写量程报 `range_missing`，开关 / 模式 / 风速不报；`CATEGORY_FORMS` 关时 4 个新 key 照旧只报发布校验的 `validate`，必填点只查 `temp_c`。`PROFILE_LINT_ENFORCE=1` 时发布按同样的结果拦。其他类别、开关关时的响应不变；形状不变，无破坏性变更。
+
 ## 2026-12-11 · P2-13a：看板 AI 问答入口
 
 - `GET /api/stations`：顶层多一个 `ai_chat: true`，只在 `AI_CHAT=1` 且当前账号是平台管理员时出现；开关关时谁都不带，开关开时代理商、客户侧四个角色、AI 巡检账号拿到的返回与开关关时逐字段相同。看板只认 `=== true`，据此显示右下角「问 AI」按钮；问答接口本身的校验不变（P2-12a）。现有字段不变，无破坏性变更。
