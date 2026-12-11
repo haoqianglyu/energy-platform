@@ -152,14 +152,24 @@ def _create(request: Request, model_id: int, variant_id: int, filename: str, sco
         # READ COMMITTED 下拿锁后的求和是新快照，看得到前一单已提交的行。昨晚建、跨零点还在处理的任务不算进今天（最多差一单的单次上限，接受）
         now = c.execute("SELECT now()").fetchone()[0].astimezone(TZ)
         day0 = datetime.combine(now.date(), time(0), TZ)
-        used, n = c.execute(f"SELECT coalesce(sum(CASE WHEN {PI.HELD_SQL} THEN greatest(cost_cny, %s) ELSE cost_cny END), 0), count(*) "
-                            "FROM profile_import WHERE agent_id IS NULL AND created_at >= %s", (cap["run_cap_cny"], day0)).fetchone()
-        if n >= cap["daily_max_uploads"] or float(used) + cap["run_cap_cny"] > cap["daily_cap_cny"] + 1e-9:
-            wait = max(1, int((day0 + timedelta(days=1) - now).total_seconds()) + 1)
-            why = (f"今天已传 {n} 次（全平台每天最多 {cap['daily_max_uploads']:g} 次）" if n >= cap["daily_max_uploads"] else
-                   f"今天的费用已到上限（全平台每天 {cap['daily_cap_cny']:g} 元，没结束的任务按每次 {cap['run_cap_cny']:g} 元预占）")
-            raise ApiError(429, f"点表 AI 导入{why}，明天再传", "daily_quota_exceeded",
-                           headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
+        # spent = 当天已记下的实际花费；held = 没结束的任务按单次上限多占的部分（任务结束、agent 记下实际费用后自动退回）
+        spent, held, n = c.execute(f"SELECT coalesce(sum(cost_cny), 0), coalesce(sum(CASE WHEN {PI.HELD_SQL} "
+                                   "THEN greatest(cost_cny, %s) - cost_cny ELSE 0 END), 0), count(*) "
+                                   "FROM profile_import WHERE agent_id IS NULL AND created_at >= %s", (cap["run_cap_cny"], day0)).fetchone()
+        spent, held = float(spent), float(held)
+        if n >= cap["daily_max_uploads"] or spent + held + cap["run_cap_cny"] > cap["daily_cap_cny"] + 1e-9:
+            to_tomorrow = max(1, int((day0 + timedelta(days=1) - now).total_seconds()) + 1)
+            if n >= cap["daily_max_uploads"]:
+                msg, wait = f"点表 AI 导入今天已传 {n} 次（全平台每天最多 {cap['daily_max_uploads']:g} 次），明天再传", to_tomorrow
+            elif held > 0 and spent + cap["run_cap_cny"] <= cap["daily_cap_cny"] + 1e-9:
+                # 等处理中的任务结束、多占的退回后还放得下这一单：让人稍后再试，不是明天
+                msg, wait = (f"点表 AI 导入今日额度已用 {spent:.2f} 元，另有 {held:.2f} 元在处理中，稍后再试"
+                             f"（全平台每天 {cap['daily_cap_cny']:g} 元；任务结束后多占的额度自动退回）"), min(60, to_tomorrow)
+            else:
+                msg, wait = (f"点表 AI 导入今日额度已用 {spent:.2f} 元"
+                             + (f"，另有 {held:.2f} 元在处理中" if held > 0 else "")
+                             + f"（全平台每天 {cap['daily_cap_cny']:g} 元），明天再传"), to_tomorrow
+            raise ApiError(429, msg, "daily_quota_exceeded", headers={"Retry-After": str(wait)}, extra={"retry_after_s": wait})
         r = c.execute("INSERT INTO profile_import (model_id, variant_id, agent_id, created_by, filename, mime, size, sha256, scope) "
                       f"VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, %s) RETURNING {', '.join(COLS)}",
                       (model_id, variant_id, request.state.user["id"], filename, mime, len(data), hashlib.sha256(data).hexdigest(),

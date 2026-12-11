@@ -205,8 +205,21 @@ class ProfileImportDbTest(unittest.TestCase):
         r = self.up(self.pa2)                                  # 5.5 + 2 + 2 + 2 = 11.5
         self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
         self.assertEqual(r.json()["retry_after_s"], int(r.headers["Retry-After"]))
+        # 已记 5.5 + 0.5（running 已记的）= 6，处理中多占 1.5（running）+ 2（uploaded）= 3.5；等它们结束还放得下 → 稍后再试，不是明天
+        self.assertIn("今日额度已用 6.00 元，另有 3.50 元在处理中，稍后再试", r.json()["detail"])
+        self.assertLessEqual(r.json()["retry_after_s"], 60)
         self.su.execute("UPDATE profile_import SET status = 'failed' WHERE status = 'uploaded'")   # 失败了没花钱：额度回来
         self.assertEqual(self.up(self.pa2).status_code, 201)
+
+    def test_daily_cap_spent_says_tomorrow(self):
+        """实际花费本身已经放不下这一单：提示明天再传，Retry-After 到北京时间次日 0 点；有处理中的也一并报出。"""
+        self.row(cost=8.5)
+        r = self.up()
+        self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
+        self.assertIn("今日额度已用 8.50 元（全平台每天 10 元），明天再传", r.json()["detail"])
+        self.assertGreater(r.json()["retry_after_s"], 0)
+        self.row(status="running", cost=0.5)
+        self.assertIn("今日额度已用 9.00 元，另有 1.50 元在处理中（全平台每天 10 元），明天再传", self.up().json()["detail"])
 
     def test_daily_cap_concurrent(self):
         """已占 8 元时两个平台管理员同时上传（各要预占 2 元）：恰好一个 201、一个 429，合计不超过 10 元。"""
