@@ -112,6 +112,7 @@ class NoSnDbTest(unittest.TestCase):
         su.execute("DELETE FROM gateway_credential WHERE gateway_id = ANY(%s)", (gws,))
         su.execute("DELETE FROM gateway WHERE id = ANY(%s)", (gws,))
         su.execute("DELETE FROM station WHERE id = ANY(%s)", (sids,))
+        su.execute("DELETE FROM model_spec WHERE model_id = ANY(%s)", (cls.models,))   # 新建型号顺带建的默认规格（P2-01b）
         su.execute("DELETE FROM device_model WHERE id = ANY(%s)", (cls.models,))
         su.execute("DELETE FROM agent WHERE id = %s", (cls.agent_b,))
 

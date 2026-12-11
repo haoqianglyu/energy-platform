@@ -164,6 +164,16 @@ def check_headers(templates: dict[str, dict]) -> None:
 NORM_SQL = "lower(regexp_replace({}, '[[:space:]_-]+', '', 'g'))"   # 和 device_model_brand_no_key 同一归一规则
 
 
+def ensure_default_specs(c, model_id: int | None = None) -> int:
+    """给还没有默认规格的型号（model_id 为空 = 全部）补一条默认规格：后缀空、model_no / rated 抄系列、用法空（P2-01b；同 99zr 的回填）。
+    新建型号、import-models、backfill-assets 建占位型号时调用，开关 MODEL_SPEC 关着也做（否则开关打开后有型号没规格）。
+    只建规格，不回填已有设备 / 台账的 spec_id（空 = 按默认规格；台账守卫会拒改已报废的、会改 updated_at，补齐靠重跑 99zr）。返回新建条数。"""
+    return c.execute("INSERT INTO model_spec (model_id, brand_id, suffix, model_no, rated) "
+                     "SELECT m.id, m.brand_id, '', m.model_no, m.rated FROM device_model m WHERE (%(m)s::bigint IS NULL OR m.id = %(m)s) "
+                     "AND NOT EXISTS (SELECT 1 FROM model_spec s WHERE s.model_id = m.id AND s.suffix = '') ORDER BY m.id "
+                     "ON CONFLICT DO NOTHING", {"m": model_id}).rowcount
+
+
 def import_models(c, templates: dict[str, dict]) -> dict:
     """同一 (品牌, 型号) 的模板 → 一个型号（active，verify=manual）；每个模板 → 该型号下的一个用法（variant，按模板名对上）
     + 已发布的点表版本。幂等：和该用法发布过的任一版本（含已停用）内容相同就不新增，停用的版本重新部署不会复活；A→B→A 不出 v3（YAML 要回到旧内容，请在界面发布）。
@@ -216,6 +226,7 @@ def import_models(c, templates: dict[str, dict]) -> dict:
                       "FROM model_profile WHERE variant_id = %s",
                       (mid, vid, transport_of(td), content, f"导入自 pointmap.yaml:{name}", vid))
             out["profiles"] += 1
+        ensure_default_specs(c)   # 新导入的型号，以及 99zr 之后别处新建、还没有规格的型号（P2-01b）
     return out
 
 
@@ -254,8 +265,10 @@ def _draft_model(c, brand_id: int, category: str, model_no: str) -> tuple[int, s
         raise RuntimeError(f"占位型号 {base} 在类别 {category} 下消歧 99 次仍冲突")
     if r and r[1] == category:
         return r[0], r[1]
-    return c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
-                     "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0], category
+    mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, status, note) VALUES (%s, %s, %s, 'draft', %s) "
+                    "RETURNING id", (category, brand_id, model_no, "回填自现有设备，待人工归并")).fetchone()[0]
+    ensure_default_specs(c, mid)   # 随后建的台账由 99zr 的触发器指到这条默认规格
+    return mid, category
 
 
 def _legacy_gw_sn(gid: str) -> str:

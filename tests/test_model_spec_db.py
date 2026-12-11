@@ -7,6 +7,7 @@
 - 回填：先执行反向 SQL 回到迁移前，按部署顺序 import-models + backfill-assets 造出现有型号 / 设备 / 台账，再正迁。
 - 反向：迁移后的结构快照去掉 99zr 的对象 = 反向后的快照；再正迁 = 迁移后的快照。
 """
+import contextlib
 import os
 import re
 import unittest
@@ -21,6 +22,12 @@ ROLLBACK = ROOT / "deploy" / "db" / "rollback" / "99zr-model-spec.sql"
 TABLES = ("device", "device_asset", "device_model", "model_variant", "model_spec")
 NEW_CONSTRAINTS = {"device_spec_fk", "device_spec_model_chk", "device_asset_spec_fk"}
 NEW_TRIGGERS = {"device_spec_follow", "device_asset_spec_follow"}
+
+
+def pre_01b():
+    """P2-01b 起 import-models / backfill-assets 会顺带建默认规格（registry.ensure_default_specs）。本文件里模拟「迁移前」的用例
+    先执行反向 SQL（没有 model_spec 表）再调这两个函数，那时的代码还没有这一步：这里把它换成空操作。"""
+    return mock.patch("newco.registry.ensure_default_specs", return_value=0)
 
 
 def _strip_tx(sql: str) -> str:
@@ -137,8 +144,9 @@ class ModelSpecDbTest(unittest.TestCase):
         from newco import registry
         with self.su.transaction(force_rollback=True):
             self.rollback()
-            registry.import_models(self.su, registry.load_templates())
-            registry.backfill_assets(self.su)
+            with pre_01b():   # 迁移前的库配的是迁移前的代码：那时 import-models / backfill-assets 还不建默认规格
+                registry.import_models(self.su, registry.load_templates())
+                registry.backfill_assets(self.su)
             tenant, sid = self.station()
             m = self.model("ZZ-SPEC-1", rated='{"rated_kw": 37, "fad_m3min": 6.2}')
             m_bare = self.model("ZZ-SPEC-BARE")                                   # 没有设备的型号也建默认规格
@@ -415,7 +423,8 @@ class OldApiUnchangedDbTest(unittest.TestCase):
         with su.transaction(force_rollback=True):
             if not migrated:
                 ModelSpecDbTest.rollback(self)
-            registry.import_models(su, registry.load_templates())
+            with (pre_01b() if not migrated else contextlib.nullcontext()):
+                registry.import_models(su, registry.load_templates())
             tok = self.auth.new_token()
             su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) SELECT %s, id, now() + interval '1 hour' "
                        "FROM users WHERE login = 'platform-admin'", (self.auth.token_hash(tok),))

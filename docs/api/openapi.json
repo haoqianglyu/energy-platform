@@ -9008,6 +9008,18 @@
             ],
             "description": "铭牌序列号（选填；不填用资产编码）",
             "title": "Sn"
+          },
+          "spec_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格 id（选填，P2-01b，开关 MODEL_SPEC 关时传了 422）：须属于该型号且启用；非默认规格的额定参数抄到设备的 rated，规格指定了点表用法时按它取点表。不填 = 默认规格，和以前一样",
+            "title": "Spec Id"
           }
         },
         "required": [
@@ -9181,6 +9193,21 @@
             },
             "title": "Profiles",
             "type": "array"
+          },
+          "specs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SpecOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格（开关 MODEL_SPEC 开时才有这个字段；代理商只看启用的）",
+            "title": "Specs"
           },
           "variants": {
             "description": "点表用法及其版本（代理商只看启用且有已发布版本的）",
@@ -12188,6 +12215,326 @@
           "license_ends_on"
         ],
         "title": "SignBody",
+        "type": "object"
+      },
+      "SpecBatchBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "items": [
+              {
+                "rated": {
+                  "ct_ratio": 100
+                },
+                "suffix": "-H"
+              },
+              {
+                "model_no": "DTSU666-M",
+                "rated": {
+                  "ct_ratio": 200
+                },
+                "suffix": "-M"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "规格行（1–200 行）；有一行不对整批不写，响应 detail 逐行列出问题",
+            "items": {
+              "$ref": "#/components/schemas/SpecBody"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SpecBatchBody",
+        "type": "object"
+      },
+      "SpecBody": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "rated": {
+              "ct_ratio": 100
+            },
+            "suffix": "-H"
+          }
+        ],
+        "properties": {
+          "model_no": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "完整型号；不填 = 系列型号号 + 后缀",
+            "title": "Model No"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "额定参数",
+            "title": "Rated",
+            "type": "object"
+          },
+          "sort": {
+            "default": 0,
+            "description": "排序",
+            "maximum": 100000.0,
+            "minimum": 0.0,
+            "title": "Sort",
+            "type": "integer"
+          },
+          "suffix": {
+            "description": "规格后缀（非空；同一系列下忽略大小写、空白、- 和 _ 后唯一）",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Suffix",
+            "type": "string"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "默认点表用法（须属于该系列且启用）",
+            "title": "Variant Id"
+          }
+        },
+        "required": [
+          "suffix"
+        ],
+        "title": "SpecBody",
+        "type": "object"
+      },
+      "SpecOut": {
+        "examples": [
+          {
+            "id": 21,
+            "is_default": false,
+            "model_id": 3,
+            "model_no": "DTSU666-H",
+            "rated": {
+              "ct_ratio": 100
+            },
+            "sort": 0,
+            "status": "active",
+            "suffix": "-H"
+          }
+        ],
+        "properties": {
+          "id": {
+            "description": "规格 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_default": {
+            "description": "是否默认规格（后缀空，跟随系列，只能改排序）",
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "model_id": {
+            "description": "系列（型号）id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "model_no": {
+            "description": "完整型号（同品牌唯一，也不和别的系列的型号号重复）",
+            "title": "Model No",
+            "type": "string"
+          },
+          "rated": {
+            "additionalProperties": true,
+            "description": "额定参数（配入时抄到设备的 rated；默认规格不抄）",
+            "title": "Rated",
+            "type": "object"
+          },
+          "sort": {
+            "description": "排序",
+            "title": "Sort",
+            "type": "integer"
+          },
+          "status": {
+            "description": "active 启用 / retired 停用（停用后不能再配入）",
+            "title": "Status",
+            "type": "string"
+          },
+          "suffix": {
+            "description": "规格后缀；空 = 默认规格",
+            "title": "Suffix",
+            "type": "string"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "默认点表用法；空 = 取系列最新发布的点表",
+            "title": "Variant Id"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "suffix",
+          "model_no",
+          "rated",
+          "variant_id",
+          "status",
+          "sort",
+          "is_default"
+        ],
+        "title": "SpecOut",
+        "type": "object"
+      },
+      "SpecPatch": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "rated": {
+              "ct_ratio": 200
+            }
+          }
+        ],
+        "properties": {
+          "model_no": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "完整型号",
+            "title": "Model No"
+          },
+          "rated": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "额定参数（整体替换）",
+            "title": "Rated"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "排序",
+            "title": "Sort"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "retired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "启用 / 停用",
+            "title": "Status"
+          },
+          "suffix": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "规格后缀",
+            "title": "Suffix"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "默认点表用法；null = 取系列最新发布的",
+            "title": "Variant Id"
+          }
+        },
+        "title": "SpecPatch",
+        "type": "object"
+      },
+      "SpecsOut": {
+        "examples": [
+          {
+            "items": [
+              {
+                "id": 21,
+                "is_default": false,
+                "model_id": 3,
+                "model_no": "DTSU666-H",
+                "rated": {
+                  "ct_ratio": 100
+                },
+                "sort": 0,
+                "status": "active",
+                "suffix": "-H"
+              }
+            ]
+          }
+        ],
+        "properties": {
+          "items": {
+            "description": "规格：默认规格在前，其余按排序、id（代理商只看启用的）",
+            "items": {
+              "$ref": "#/components/schemas/SpecOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "SpecsOut",
         "type": "object"
       },
       "StageOut": {
@@ -21320,7 +21667,7 @@
     },
     "/api/admin/models/{model_id}": {
       "get": {
-        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。",
+        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。",
         "operationId": "model_detail",
         "parameters": [
           {
@@ -21502,6 +21849,286 @@
           }
         },
         "summary": "导入点表草稿",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/specs": {
+      "get": {
+        "description": "系列下的规格，默认规格在前。平台管理员看全部；代理商管理员只看启用的型号下启用的规格（配设备时选）。",
+        "operationId": "specs_list",
+        "parameters": [
+          {
+            "description": "型号（系列）id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号（系列）id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_SPEC 没开（整组接口当作不存在），或型号 / 规格不存在"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "规格列表",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin",
+            "agent_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）、代理商管理员（本代理商）；范围以该角色的实际有效授权为准。",
+          "write": false
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      },
+      "post": {
+        "description": "在系列下加一条规格。完整型号不填 = 系列型号号 + 后缀。记审计 model.spec_create。",
+        "operationId": "spec_create",
+        "parameters": [
+          {
+            "description": "型号（系列）id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号（系列）id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_SPEC 没开（整组接口当作不存在），或型号 / 规格不存在"
+          },
+          "409": {
+            "description": "型号已停产；后缀或完整型号重复（同系列后缀、同品牌规格型号、同品牌系列型号）"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "新建规格",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/specs/batch": {
+      "post": {
+        "description": "粘贴一张规格表（≤ 200 行）一次建好。逐行按「新建规格」校验，另查本批内后缀 / 完整型号重复；全部通过才在一个事务里写入，\n有一行不对整批不写，422 的 rows 逐行列出问题。每行记一条审计 model.spec_create（via = batch）。返回本次建的规格。",
+        "operationId": "spec_batch",
+        "parameters": [
+          {
+            "description": "型号（系列）id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号（系列）id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecBatchBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_SPEC 没开（整组接口当作不存在），或型号 / 规格不存在"
+          },
+          "409": {
+            "description": "型号已停产，或并发写入撞了唯一约束"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "批量粘贴规格",
+        "tags": [
+          "型号库"
+        ],
+        "x-permission": {
+          "feature": "models",
+          "kind": "admin",
+          "roles": [
+            "platform_admin"
+          ],
+          "text": "可调用：平台管理员（全平台）；范围以该角色的实际有效授权为准。只读账号（演示账号）不可调用。",
+          "write": true
+        },
+        "x-rate-limit": "无单独限流（走全局会话鉴权）。"
+      }
+    },
+    "/api/admin/models/{model_id}/specs/{spec_id}": {
+      "patch": {
+        "description": "改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。\n记审计 model.spec_update。",
+        "operationId": "spec_update",
+        "parameters": [
+          {
+            "description": "型号（系列）id",
+            "in": "path",
+            "name": "model_id",
+            "required": true,
+            "schema": {
+              "description": "型号（系列）id",
+              "title": "Model Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "规格 id",
+            "in": "path",
+            "name": "spec_id",
+            "required": true,
+            "schema": {
+              "description": "规格 id",
+              "title": "Spec Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpecPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpecOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "字段给了 null"
+          },
+          "401": {
+            "description": "未登录或会话过期"
+          },
+          "403": {
+            "description": "没有「型号库」能力（客户侧四个角色）；写接口另要平台管理员"
+          },
+          "404": {
+            "description": "开关 MODEL_SPEC 没开（整组接口当作不存在），或型号 / 规格不存在"
+          },
+          "409": {
+            "description": "后缀或完整型号重复"
+          },
+          "422": {
+            "$ref": "#/components/responses/ValidationFailed"
+          }
+        },
+        "summary": "修改规格",
         "tags": [
           "型号库"
         ],

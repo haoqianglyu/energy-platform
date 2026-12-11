@@ -20,9 +20,16 @@ POST   /api/admin/models/{id}/profiles           导入点表（JSON，指定 va
 POST   /api/admin/models/profiles/{id}/publish   发布；校验不过 → 422 并列出问题；发布后内容不可改（库层触发器兜底）
 POST   /api/admin/models/profiles/{id}/retire    停用一个已发布版本（已钉住它的设备不受影响）
 POST   /api/admin/models/profile-plan            点表上传预演：逐行校验 + 按地址连续自动生成轮询块，只算不存（规划 3.9）
+GET    /api/admin/models/{id}/specs              规格列表（P2-01b，开关 MODEL_SPEC，关时 404；下同）
+POST   /api/admin/models/{id}/specs              新建规格
+PATCH  /api/admin/models/{id}/specs/{sid}        改规格；默认规格（后缀空）跟随系列，只能改排序
+POST   /api/admin/models/{id}/specs/batch        批量粘贴规格（≤ 200 行，全部成功才写入）
+规格：现有型号当「系列」，规格是系列下的一个具体型号（后缀、完整型号、额定参数、默认用法）。每个系列有一条默认规格（后缀空），
+新建型号 / 导入时自动建（开关关着也建），改系列的型号号 / 额定参数时同步过去。
 """
 from __future__ import annotations
 
+import os
 import re
 import threading
 import time
@@ -217,6 +224,52 @@ class ModelDetailOut(BaseModel):
     model: ModelOut = _F("型号")
     variants: list[VariantDetailOut] = _F("点表用法及其版本（代理商只看启用且有已发布版本的）")
     profiles: list[ProfileOut] = _F("全部点表版本（扁平），新的在前（代理商只看已发布的）")
+    specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；代理商只看启用的）", default=None)
+
+
+class SpecOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "id": 21, "model_id": 3, "suffix": "-H", "model_no": "DTSU666-H", "rated": {"ct_ratio": 100}, "variant_id": None,
+        "status": "active", "sort": 0, "is_default": False}]})
+    id: int = _F("规格 id")
+    model_id: int = _F("系列（型号）id")
+    suffix: str = _F("规格后缀；空 = 默认规格")
+    model_no: str = _F("完整型号（同品牌唯一，也不和别的系列的型号号重复）")
+    rated: dict = _F("额定参数（配入时抄到设备的 rated；默认规格不抄）")
+    variant_id: int | None = _F("默认点表用法；空 = 取系列最新发布的点表")
+    status: str = _F("active 启用 / retired 停用（停用后不能再配入）")
+    sort: int = _F("排序")
+    is_default: bool = _F("是否默认规格（后缀空，跟随系列，只能改排序）")
+
+
+class SpecsOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{"items": SpecOut.model_config["json_schema_extra"]["examples"]}]})
+    items: list[SpecOut] = _F("规格：默认规格在前，其余按排序、id（代理商只看启用的）")
+
+
+class SpecBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"suffix": "-H", "rated": {"ct_ratio": 100}}]})
+    suffix: str = _F("规格后缀（非空；同一系列下忽略大小写、空白、- 和 _ 后唯一）", min_length=1, max_length=40)
+    model_no: str | None = _F("完整型号；不填 = 系列型号号 + 后缀", default=None, min_length=1, max_length=80)
+    rated: dict = _F("额定参数", default_factory=dict)
+    variant_id: int | None = _F("默认点表用法（须属于该系列且启用）", default=None)
+    sort: int = _F("排序", default=0, ge=0, le=100000)
+
+
+class SpecPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"rated": {"ct_ratio": 200}}]})
+    suffix: str | None = _F("规格后缀", default=None, min_length=1, max_length=40)
+    model_no: str | None = _F("完整型号", default=None, min_length=1, max_length=80)
+    rated: dict | None = _F("额定参数（整体替换）", default=None)
+    variant_id: int | None = _F("默认点表用法；null = 取系列最新发布的", default=None)
+    status: Literal["active", "retired"] | None = _F("启用 / 停用", default=None)
+    sort: int | None = _F("排序", default=None, ge=0, le=100000)
+
+
+class SpecBatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"items": [
+        {"suffix": "-H", "rated": {"ct_ratio": 100}}, {"suffix": "-M", "model_no": "DTSU666-M", "rated": {"ct_ratio": 200}}]}]})
+    items: list[SpecBody] = _F("规格行（1–200 行）；有一行不对整批不写，响应 detail 逐行列出问题", min_length=1, max_length=200)
 
 
 class VariantBody(BaseModel):
@@ -661,6 +714,7 @@ def model_create(body: ModelBody, request: Request):
         P.require_admin_scope(FEATURE, True)
         _refs_active(c, body.category_code, body.brand_id)
         _check_twin_template(v["twin_template"])
+        _no_spec_clash(c, body.brand_id, v["model_no"])
         try:
             with c.transaction():
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
@@ -668,18 +722,21 @@ def model_create(body: ModelBody, request: Request):
                                 "%(verify)s, %(twin_template)s, %(note)s, %(uid)s) RETURNING id",
                                 {**v, "rated": Jsonb(v["rated"]), "uid": P.user["id"]}).fetchone()[0]
                 audit(c, request, "model.create", "device_model", mid, v)
+                registry.ensure_default_specs(c, mid)   # 开关关着也建（P2-01b），响应不变
         except pg_errors.UniqueViolation:
             raise ApiError(409, f"该品牌下已有这个型号：{_same_no(c, body.brand_id, v['model_no'])}", "already_exists") from None
         return _model(c, mid)
 
 
-@router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
+@router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, response_model_exclude_unset=True, summary="型号详情",
             responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
-    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。"""
+    """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。
+    开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。"""
     with A.pool.connection() as c:
         full = _full(_scope(c, request))
         m = _model(c, model_id, full)
+        specs = _specs(c, model_id, full) if spec_enabled() else None
         rows = c.execute(PROFILE_SQL + " WHERE p.model_id = %s" + ("" if full else " AND p.status = 'published'") +
                          " ORDER BY p.published_at DESC NULLS FIRST, p.created_at DESC, p.id DESC", (model_id,)).fetchall()
         vrows = c.execute(VARIANT_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'active'") +
@@ -692,7 +749,10 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
         if full or v["profiles"]:
             variants.append(v)
     seen = {v["id"] for v in variants}
-    return {"model": m, "variants": variants, "profiles": [p for p in profiles if p["variant_id"] in seen]}
+    out = {"model": m, "variants": variants, "profiles": [p for p in profiles if p["variant_id"] in seen]}
+    if specs is not None:
+        out["specs"] = specs
+    return out
 
 
 @router.patch("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelOut, summary="修改型号",
@@ -720,6 +780,8 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         _refs_active(c, v.get("category_code"), v.get("brand_id"))
         if not v:
             return old
+        if "model_no" in v or "brand_id" in v:
+            _ident_clash(c, model_id, v.get("brand_id", old["brand_id"]), v.get("model_no", old["model_no"]), "brand_id" in v)
         args = {**v, "_id": model_id}
         if "rated" in v:
             args["rated"] = Jsonb(v["rated"] or {})
@@ -731,6 +793,10 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
                 c.execute(f"UPDATE device_model SET {sets}, updated_at = now() WHERE id = %(_id)s", args)
                 audit(c, request, "model.update", "device_model", model_id,
                       {"model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
+                registry.ensure_default_specs(c, model_id)
+                if "model_no" in v or "rated" in v:   # 默认规格跟随系列（P2-01b）；非默认规格不动
+                    c.execute("UPDATE model_spec s SET model_no = m.model_no, rated = m.rated, updated_at = now() FROM device_model m "
+                              "WHERE m.id = s.model_id AND s.model_id = %s AND s.suffix = ''", (model_id,))
         except pg_errors.UniqueViolation:
             raise ApiError(409, "该品牌下已有这个型号", "already_exists") from None
         return _model(c, model_id)
@@ -985,3 +1051,209 @@ def profile_plan(body: PlanBody, request: Request):
         raise ApiError(413, f"请求体 {size // 1024} KB，超过上限 {MAX_PLAN_BYTES // 1024} KB", "too_large")
     _plan_rate(P.user["id"])
     return pollplan.plan([r.model_dump() for r in body.points], body.byte_order, body.manual)
+
+
+# ---------- 规格（P2-01b，开关 MODEL_SPEC，默认关；关时整组 404） ----------
+SPEC_SQL = "SELECT id, model_id, suffix, model_no, rated, variant_id, status, sort FROM model_spec"
+_SPEC_COLS = ("id", "model_id", "suffix", "model_no", "rated", "variant_id", "status", "sort")
+_NORM_RE = re.compile(r"[\s_-]+")
+
+
+def spec_enabled() -> bool:
+    return os.environ.get("MODEL_SPEC", "0") == "1"
+
+
+def _spec_gate():
+    if not spec_enabled():
+        raise ApiError(404, "规格功能未开启（MODEL_SPEC）", "feature_disabled")
+
+
+def _spec_row(r) -> dict:
+    d = dict(zip(_SPEC_COLS, r))
+    d["is_default"] = d["suffix"] == ""
+    return d
+
+
+def _specs(c, model_id: int, full: bool) -> list[dict]:
+    return [_spec_row(r) for r in c.execute(SPEC_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'active'") +
+                                             " ORDER BY (suffix <> ''), sort, id", (model_id,))]
+
+
+def _spec(c, model_id: int, spec_id: int) -> dict:
+    r = c.execute(SPEC_SQL + " WHERE id = %s AND model_id = %s", (spec_id, model_id)).fetchone()
+    if not r:
+        raise ApiError(404, "spec not found", "not_found")
+    return _spec_row(r)
+
+
+def _clash(c, brand_id: int, model_no: str, *, specs: bool, except_id: int | None = None) -> str | None:
+    """同品牌下归一后相同的型号号：specs = True 查非默认规格（默认规格就是系列自己的型号号），False 查系列。返回撞上的那个。"""
+    tbl, col = ("model_spec", "id") if specs else ("device_model", "id")
+    r = c.execute(f"SELECT model_no FROM {tbl} WHERE brand_id = %s AND {registry.NORM_SQL.format('model_no')} = "
+                  f"{registry.NORM_SQL.format('%s')}" + (" AND suffix <> ''" if specs else "") + f" AND {col} IS DISTINCT FROM %s LIMIT 1",
+                  (brand_id, model_no, except_id)).fetchone()
+    return r[0] if r else None
+
+
+def _no_spec_clash(c, brand_id: int, model_no: str):
+    """新建 / 改系列型号号时：不能和同品牌的非默认规格重复（开关关着时库里没有非默认规格，不会触发）。"""
+    hit = _clash(c, brand_id, model_no, specs=True)
+    if hit:
+        raise ApiError(409, f"该品牌下已有这个规格型号：{hit}", "already_exists")
+
+
+def _ident_clash(c, model_id: int, brand_id: int, model_no: str, brand_changed: bool):
+    _no_spec_clash(c, brand_id, model_no)
+    if brand_changed:   # 本系列的非默认规格跟着换品牌（外键级联），不能和新品牌下别的系列重复
+        for (no,) in c.execute("SELECT model_no FROM model_spec WHERE model_id = %s AND suffix <> ''", (model_id,)).fetchall():
+            hit = _clash(c, brand_id, no, specs=False, except_id=model_id)
+            if hit:
+                raise ApiError(409, f"本系列的规格 {no} 和新品牌下的型号 {hit} 重复", "already_exists")
+
+
+def _check_spec(c, m: dict, v: dict, except_id: int | None = None) -> list[tuple[int, str]]:
+    """校验并就地规整 v 里出现的 suffix / model_no / variant_id，返回 [(状态码, 问题)]。"""
+    errs = []
+    if "suffix" in v:
+        v["suffix"] = " ".join(v["suffix"].split())
+        if not _NORM_RE.sub("", v["suffix"]):
+            errs.append((422, f"后缀 {v['suffix']!r} 不能只有空白和 -、_"))
+    if "model_no" in v:
+        v["model_no"] = registry.norm_model_no(v["model_no"])
+        if not 1 <= len(v["model_no"]) <= 80:
+            errs.append((422, "完整型号要 1–80 个字"))
+        else:
+            hit = _clash(c, m["brand_id"], v["model_no"], specs=False)
+            if hit:
+                errs.append((409, f"完整型号 {v['model_no']} 和该品牌的系列型号 {hit} 重复"))
+            hit = _clash(c, m["brand_id"], v["model_no"], specs=True, except_id=except_id)
+            if hit:
+                errs.append((409, f"该品牌下已有这个规格型号：{hit}"))
+    if v.get("variant_id") is not None and not c.execute(
+            "SELECT 1 FROM model_variant WHERE id = %s AND model_id = %s AND status = 'active'", (v["variant_id"], m["id"])).fetchone():
+        errs.append((422, f"点表用法 {v['variant_id']} 不属于该系列或已停用"))
+    return errs
+
+
+def _raise_first(errs: list[tuple[int, str]]):
+    if errs:
+        code, msg = errs[0]
+        raise ApiError(code, msg, "already_exists" if code == 409 else "validation_failed")
+
+
+def _new_spec(c, request, m: dict, v: dict, via: str | None = None) -> int:
+    sid = c.execute("INSERT INTO model_spec (model_id, suffix, model_no, rated, variant_id, sort) VALUES (%s, %s, %s, %s, %s, %s) "
+                    "RETURNING id", (m["id"], v["suffix"], v["model_no"], Jsonb(v["rated"]), v["variant_id"], v["sort"])).fetchone()[0]
+    audit(c, request, "model.spec_create", "model_spec", sid, {"model_id": m["id"], "series": m["model_no"], **v,
+                                                               **({"via": via} if via else {})})
+    return sid
+
+
+def _spec_values(m: dict, body: SpecBody) -> dict:
+    v = body.model_dump()
+    v["model_no"] = v["model_no"] or m["model_no"] + " ".join(v["suffix"].split())   # 不填：系列型号号 + 后缀（如 DTSU666 + -H）
+    return v
+
+
+def _spec_model(c, request, model_id: int, write: bool, create: bool = False) -> tuple[dict, bool]:
+    _spec_gate()
+    full = _full(_scope(c, request, write))
+    m = _model(c, model_id, full)
+    if create and m["status"] == "retired":   # 停产系列不再加规格；改 / 停用已有规格照常
+        raise ApiError(409, "型号已停产，不能再加规格", "conflict")
+    return m, full
+
+
+_SPEC_ERRS = ((404, "开关 MODEL_SPEC 没开（整组接口当作不存在），或型号 / 规格不存在"),)
+
+
+@router.get("/api/admin/models/{model_id}/specs", tags=[T.MODELS], response_model=SpecsOut, summary="规格列表",
+            responses=_errs(*_SPEC_ERRS), openapi_extra=_doc())
+def specs_list(model_id: Annotated[int, Path(description="型号（系列）id")], request: Request):
+    """系列下的规格，默认规格在前。平台管理员看全部；代理商管理员只看启用的型号下启用的规格（配设备时选）。"""
+    with A.pool.connection() as c:
+        m, full = _spec_model(c, request, model_id, False)
+        return {"items": _specs(c, m["id"], full)}
+
+
+@router.post("/api/admin/models/{model_id}/specs", status_code=201, tags=[T.MODELS], response_model=SpecOut, summary="新建规格",
+             responses=_errs(*_SPEC_ERRS, (409, "型号已停产；后缀或完整型号重复（同系列后缀、同品牌规格型号、同品牌系列型号）"),
+                             (422, "后缀只有分隔符、用法不属于该系列或已停用")), openapi_extra=_doc(True))
+def spec_create(model_id: Annotated[int, Path(description="型号（系列）id")], body: SpecBody, request: Request):
+    """在系列下加一条规格。完整型号不填 = 系列型号号 + 后缀。记审计 model.spec_create。"""
+    with A.pool.connection() as c:
+        m, _ = _spec_model(c, request, model_id, True, create=True)
+        v = _spec_values(m, body)
+        _raise_first(_check_spec(c, m, v))
+        try:
+            with c.transaction():
+                registry.ensure_default_specs(c, model_id)
+                sid = _new_spec(c, request, m, v)
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "后缀或完整型号已存在", "already_exists") from None
+        return _spec(c, model_id, sid)
+
+
+@router.patch("/api/admin/models/{model_id}/specs/{spec_id}", tags=[T.MODELS], response_model=SpecOut, summary="修改规格",
+              responses=_errs(*_SPEC_ERRS, (400, "字段给了 null"), (409, "后缀或完整型号重复"),
+                              (422, "默认规格改了排序以外的字段；后缀只有分隔符；用法不属于该系列或已停用")), openapi_extra=_doc(True))
+def spec_update(model_id: Annotated[int, Path(description="型号（系列）id")], spec_id: Annotated[int, Path(description="规格 id")],
+                body: SpecPatch, request: Request):
+    """改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。
+    记审计 model.spec_update。"""
+    v = body.model_dump(exclude_unset=True)
+    if any(x is None for k, x in v.items() if k != "variant_id"):
+        raise ApiError(400, "除 variant_id 外的字段不能为 null", "bad_request")
+    with A.pool.connection() as c:
+        m, _ = _spec_model(c, request, model_id, True)
+        old = _spec(c, model_id, spec_id)
+        v = {k: x for k, x in v.items() if x != old[k]}
+        if old["is_default"] and set(v) - {"sort"}:
+            raise ApiError(422, "默认规格跟随系列，只能改排序；型号号、额定参数请改系列", "validation_failed")
+        _raise_first(_check_spec(c, m, v, except_id=spec_id))
+        v = {k: x for k, x in v.items() if x != old[k]}
+        if not v:
+            return old
+        args = {**v, "_id": spec_id, **({"rated": Jsonb(v["rated"])} if "rated" in v else {})}
+        try:
+            with c.transaction():
+                c.execute(f"UPDATE model_spec SET {', '.join(f'{k} = %({k})s' for k in v)}, updated_at = now() WHERE id = %(_id)s", args)
+                audit(c, request, "model.spec_update", "model_spec", spec_id,
+                      {"model_id": model_id, "model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "后缀或完整型号已存在", "already_exists") from None
+        return _spec(c, model_id, spec_id)
+
+
+@router.post("/api/admin/models/{model_id}/specs/batch", status_code=201, tags=[T.MODELS], response_model=SpecsOut,
+             summary="批量粘贴规格", responses=_errs(*_SPEC_ERRS, (409, "型号已停产，或并发写入撞了唯一约束"),
+                                                     (422, "有行不对（detail 汇总，rows 逐行列出：行号从 1 起、问题），整批不写")),
+             openapi_extra=_doc(True))
+def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")], body: SpecBatchBody, request: Request):
+    """粘贴一张规格表（≤ 200 行）一次建好。逐行按「新建规格」校验，另查本批内后缀 / 完整型号重复；全部通过才在一个事务里写入，
+    有一行不对整批不写，422 的 rows 逐行列出问题。每行记一条审计 model.spec_create（via = batch）。返回本次建的规格。"""
+    with A.pool.connection() as c:
+        m, _ = _spec_model(c, request, model_id, True, create=True)
+        rows, bad, seen_sfx, seen_no = [], [], {}, {}
+        for i, item in enumerate(body.items, 1):
+            v = _spec_values(m, item)
+            errs = [e for _, e in _check_spec(c, m, v)]
+            for key, seen, what in ((_NORM_RE.sub("", v["suffix"]).lower(), seen_sfx, "后缀"),
+                                    (_NORM_RE.sub("", v["model_no"]).lower(), seen_no, "完整型号")):
+                if key in seen:
+                    errs.append(f"{what}和第 {seen[key]} 行重复")
+                seen.setdefault(key, i)
+            rows.append(v)
+            if errs:
+                bad.append({"row": i, "errors": errs})
+        if bad:
+            raise ApiError(422, f"{len(bad)} 行有问题，整批未写入：" + "；".join(f"第 {b['row']} 行 {b['errors'][0]}" for b in bad[:5]),
+                           "validation_failed", extra={"rows": bad})
+        try:
+            with c.transaction():
+                registry.ensure_default_specs(c, model_id)
+                ids = [_new_spec(c, request, m, v, via="batch") for v in rows]
+        except pg_errors.UniqueViolation:
+            raise ApiError(409, "后缀或完整型号已存在（可能被别人刚刚加了），请刷新后重试", "already_exists") from None
+        got = {s["id"]: s for s in _specs(c, model_id, True)}
+        return {"items": [got[i] for i in ids]}

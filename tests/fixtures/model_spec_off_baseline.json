@@ -1,0 +1,359 @@
+[
+ [
+  "POST",
+  "/api/admin/models",
+  201,
+  {
+   "brand_id": "<0>",
+   "brand_name": "通用（映射表）",
+   "category_code": "pump",
+   "category_name": "水泵",
+   "id": "<0>",
+   "latest_version": null,
+   "model_no": "ZZB-NEW",
+   "name": "zz 新型号",
+   "note": "",
+   "profile_count": 0,
+   "rated": {
+    "rated_kw": 5
+   },
+   "status": "draft",
+   "twin_template": null,
+   "variant_count": 0,
+   "verify": "manual"
+  }
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/<id>",
+  200,
+  {
+   "brand_id": "<0>",
+   "brand_name": "通用（映射表）",
+   "category_code": "pump",
+   "category_name": "水泵",
+   "id": "<0>",
+   "latest_version": null,
+   "model_no": "ZZB-NEW2",
+   "name": "zz 新型号",
+   "note": "",
+   "profile_count": 0,
+   "rated": {
+    "rated_kw": 7
+   },
+   "status": "draft",
+   "twin_template": null,
+   "variant_count": 0,
+   "verify": "manual"
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/models",
+  200,
+  {
+   "facets": null,
+   "items": [
+    {
+     "brand_id": "<0>",
+     "brand_name": "通用（映射表）",
+     "category_code": "pump",
+     "category_name": "水泵",
+     "id": "<0>",
+     "latest_version": null,
+     "model_no": "ZZB-NEW2",
+     "name": "zz 新型号",
+     "note": "",
+     "profile_count": 0,
+     "rated": {
+      "rated_kw": 7
+     },
+     "status": "draft",
+     "twin_template": null,
+     "variant_count": 0,
+     "verify": "manual"
+    },
+    {
+     "brand_id": "<0>",
+     "brand_name": "通用（映射表）",
+     "category_code": "pump",
+     "category_name": "水泵",
+     "id": "<1>",
+     "latest_version": null,
+     "model_no": "ZZB-P1",
+     "name": "zz ZZB-P1",
+     "note": "",
+     "profile_count": 0,
+     "rated": {
+      "rated_kw": 11
+     },
+     "status": "active",
+     "twin_template": null,
+     "variant_count": 0,
+     "verify": "manual"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 2
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/models/<id>",
+  200,
+  {
+   "model": {
+    "brand_id": "<0>",
+    "brand_name": "通用（映射表）",
+    "category_code": "pump",
+    "category_name": "水泵",
+    "id": "<0>",
+    "latest_version": null,
+    "model_no": "ZZB-P1",
+    "name": "zz ZZB-P1",
+    "note": "",
+    "profile_count": 0,
+    "rated": {
+     "rated_kw": 11
+    },
+    "status": "active",
+    "twin_template": null,
+    "variant_count": 0,
+    "verify": "manual"
+   },
+   "profiles": [],
+   "variants": []
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/models/<id>",
+  200,
+  {
+   "model": {
+    "brand_id": "<0>",
+    "brand_name": "通用（映射表）",
+    "category_code": "pump",
+    "category_name": "水泵",
+    "id": "<1>",
+    "latest_version": null,
+    "model_no": "ZZB-NEW2",
+    "name": "zz 新型号",
+    "note": "",
+    "profile_count": 0,
+    "rated": {
+     "rated_kw": 7
+    },
+    "status": "draft",
+    "twin_template": null,
+    "variant_count": 0,
+    "verify": "manual"
+   },
+   "profiles": [],
+   "variants": []
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<id>/config-devices",
+  201,
+  {
+   "asset_code": "<0>",
+   "asset_id": "<0>",
+   "bus": null,
+   "code": "zz-b1",
+   "conn": {},
+   "gateway_id": null,
+   "id": "<0>",
+   "kind": "other",
+   "managed_by": "db",
+   "model_id": "<0>",
+   "name": "zz 泵",
+   "overrides": {},
+   "params": {},
+   "prev_asset": null,
+   "profile_id": null,
+   "sn": "<0>",
+   "status": "active"
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/projects/<id>/config-devices",
+  200,
+  {
+   "items": [
+    {
+     "asset_code": "<0>",
+     "asset_id": "<0>",
+     "bus": null,
+     "code": "zz-b1",
+     "conn": {},
+     "gateway_id": null,
+     "id": "<0>",
+     "kind": "other",
+     "managed_by": "db",
+     "model_id": "<0>",
+     "name": "zz 泵",
+     "overrides": {},
+     "params": {},
+     "prev_asset": null,
+     "profile_id": null,
+     "sn": "<0>",
+     "status": "active"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 1
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/assets",
+  200,
+  {
+   "facets": null,
+   "items": [
+    {
+     "agent": {
+      "id": "<0>",
+      "name": "示例代理商（无锡）"
+     },
+     "asset_code": "<0>",
+     "batch_id": null,
+     "brand": {
+      "code": "generic",
+      "id": "<0>",
+      "name": "通用（映射表）"
+     },
+     "category": {
+      "code": "pump",
+      "name": "水泵"
+     },
+     "created_at": "<ts>",
+     "device_id": "<0>",
+     "gateway_id": null,
+     "hw": {},
+     "id": "<0>",
+     "last_data_at": null,
+     "mfg_date": null,
+     "model": {
+      "id": "<0>",
+      "model_no": "ZZB-P1",
+      "name": "zz ZZB-P1"
+     },
+     "note": "",
+     "online": null,
+     "ownership": "platform",
+     "project": {
+      "code": "zz-spec-st",
+      "id": "<0>",
+      "name": "zz 规格"
+     },
+     "sn": "<0>",
+     "sn_source": "platform",
+     "status": "installed",
+     "status_name": "已安装",
+     "updated_at": "<ts>",
+     "warranty_until": null
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 1
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/devices",
+  200,
+  {
+   "items": [
+    {
+     "asset": {
+      "asset_code": "<0>",
+      "id": "<0>"
+     },
+     "code": "zz-b1",
+     "gateway": null,
+     "id": "<0>",
+     "kind": "other",
+     "kind_name": "其他",
+     "last_data_at": null,
+     "model": "ZZB-P1",
+     "name": "zz 泵",
+     "points": 0,
+     "project": {
+      "code": "zz-spec-st",
+      "id": "<0>",
+      "name": "zz 规格"
+     },
+     "tenant_name": "AI 节能示范项目"
+    }
+   ],
+   "page": 1,
+   "page_size": 100,
+   "total": 1
+  }
+ ],
+ [
+  "ROW",
+  "device",
+  0,
+  {
+   "area_id": null,
+   "asset_id": "<0>",
+   "bus_id": null,
+   "code": "zz-b1",
+   "conn": {},
+   "created_at": "<ts>",
+   "device_type": null,
+   "gateway_id": null,
+   "id": "<0>",
+   "kind": "other",
+   "managed_by": "db",
+   "measures_device_id": null,
+   "model": "ZZB-P1",
+   "model_id": "<0>",
+   "name": "zz 泵",
+   "overrides": {},
+   "params": {},
+   "profile_id": null,
+   "rated": {},
+   "spec_id": "<0>",
+   "station_id": "<0>",
+   "status": "active",
+   "template": null,
+   "tenant_id": "t-demo"
+  }
+ ],
+ [
+  "ROW",
+  "device_asset",
+  0,
+  {
+   "agent_id": "<0>",
+   "asset_code": "<0>",
+   "batch_id": null,
+   "created_at": "<ts>",
+   "created_by": 1,
+   "device_id": "<0>",
+   "gateway_id": null,
+   "hw": {},
+   "id": "<0>",
+   "mfg_date": null,
+   "model_id": "<0>",
+   "note": "",
+   "ownership": "platform",
+   "sn": "<0>",
+   "sn_source": "platform",
+   "spec_id": "<0>",
+   "station_id": "<0>",
+   "status": "installed",
+   "updated_at": "<ts>",
+   "warranty_until": null
+  }
+ ]
+]
