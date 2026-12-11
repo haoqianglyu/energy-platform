@@ -141,12 +141,15 @@ async function save(quiet) {
   }
   return r
 }
-// 冲突没处理完：自动保存什么都不做（保存在途时改的东西会挂上 30 秒计时，那次保存回 409 后计时也不该再发）
-const autos = makeAutosave(() => (!alive ? 'same' : saver.status === 'conflict' ? 'conflict' : save(true)))
+// 冲突没处理完：自动保存什么都不做（保存在途时改的东西会挂上 30 秒计时，那次保存回 409 后计时也不该再发）。
+// 离开确认框开着时也不存：30 秒到点、切走标签页（vis → now）、在途那次失败排上的重试都走这里，一处关住；取消后由下面的 watch 重新计时
+const autos = makeAutosave(() => (!alive || leaving() ? 'same' : saver.status === 'conflict' ? 'conflict' : save(true)))
+const leaving = () => !!ask.value?.leave
 let alive = true
 function saved() { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
 // 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了、载入了对方的（序号都会变），这份就丢掉。
-// 只看序号就够：每次保存成功前都改过（序号相同的内容存第二次会是 same，不发请求、不取预览），所以不会有两份同序号的预览在途
+// 只看序号就够：普通保存成功前都改过（序号相同的内容存第二次会是 same，不发请求、不取预览）；唯一不改也会再存的是「用我的覆盖」
+// （带了新的 draft_rev），它成功时 cfOverwrite 让序号加 1，之前那份还在途的预览就对不上了。所以不会有两份同序号的预览在途
 async function reconcile(at) {
   const r = await api.twinPreview(sid, { source: 'draft' }).catch(() => null)
   if (r && alive && seq.value === at) issues.value = r.issues || []
@@ -173,7 +176,9 @@ async function cfLoad() { cfOpen.value = false; cf.value = null; local.clear(sid
 async function cfOverwrite() {
   const r = await saver.overwrite()
   if (!alive) return
-  if (r === 'ok') { cfOpen.value = false; cf.value = null; saved(); toast.success('已用你的改动保存'); st.value = await api.twin(sid).catch(() => st.value); baseSeq.value = st.value?.published?.seq ?? null }
+  if (r === 'ok') {
+    const fresh = sentSeq === seq.value; seq.value++; if (fresh) sentSeq = seq.value   // 见 reconcile 上面的说明；发出后又改了的（fresh 为假），这次的预览照旧丢掉
+    cfOpen.value = false; cf.value = null; saved(); toast.success('已用你的改动保存'); st.value = await api.twin(sid).catch(() => st.value); baseSeq.value = st.value?.published?.seq ?? null }
   else if (r === 'conflict') await conflict()
   else if (r === 'error') toast.error(`没保存上：${errText(saver.error)}`)
 }
