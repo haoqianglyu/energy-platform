@@ -74,7 +74,7 @@ class PureTest(unittest.TestCase):
                 off = api_admin.admin_me(None)
             with env(True):
                 on = api_admin.admin_me(None)
-        self.assertEqual(set(off["features"]), {"project_device_config", "energy_config", "project_stage_flow"})
+        self.assertEqual(set(off["features"]), {"project_device_config", "energy_config", "ai_chat", "model_spec", "project_stage_flow"})   # ai_chat 来自 #151、model_spec 来自 #159，关时也有键
         self.assertIs(on["features"].pop("category_forms"), True)
         self.assertEqual(on, off)
 
