@@ -7,7 +7,7 @@
 // E3a：右栏（这张图 / 选中设备）、改名 / 位号 / 标题、隐藏 / 恢复（H、Del）、回到自动位置、底栏问题条、?select= 进来选中并居中。
 // E3b：自动保存（30 秒、重试、冲突时停）、本地副本和恢复、保存后取草稿预览更新底栏问题（按改动序号丢掉过期的）、编辑器里直接开发布弹窗（⌘↵）。
 // 之后（E3c）：快捷键表、键盘选中和挪动、读屏播报。
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { ArrowLeft, Undo2, Redo2, WandSparkles, Eye, Save, Upload, CloudCheck, LoaderCircle, TriangleAlert, CircleAlert, Lock, FileLock2, RotateCw, Box } from '@lucide/vue'
@@ -23,7 +23,7 @@ import IssueBar from '../twin-editor/IssueBar.vue'
 import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
-import { makeAutosave, local, retryable } from '../twin-editor/autosave.js'
+import { makeAutosave, local, retryable, retryAfterMs } from '../twin-editor/autosave.js'
 import TwinPublishDialog from '../components/TwinPublishDialog.vue'
 import { me } from '../me.js'
 import { api, errText } from '../api.js'
@@ -53,7 +53,7 @@ const editing = computed(() => phase.value === 'ready' && !fullLay.value)
 const dirty = computed(() => editing.value && saver.dirty())
 
 async function load() {
-  phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; pvTok++; autos.stop()   // 载入对方的：在途的旧预览、排着的自动保存都作废
+  phase.value = 'loading'; err.value = ''; fullLay.value = null; seq.value++; autos.stop()   // 载入对方的：在途的旧预览（序号对不上）、排着的自动保存都作废
   try {
     const [p, s] = await Promise.all([api.project(sid), api.twin(sid)])
     title.value = [p.tenant?.name, p.name].filter(Boolean).join(' · '); st.value = s
@@ -132,22 +132,24 @@ async function save(quiet) {
   if (!editing.value) return
   autos.stop(); if (quiet !== true) autos.reset()
   const r = await saver.save()
+  if (!alive) return r   // 已经离开编辑器（比如选了「不保存，离开」）：在途那次回来什么都不做，不重试、不写本地副本
   if (r === 'ok') { autos.reset(); saved() }
   else if (r === 'conflict') await conflict()
   else if (r === 'error') {
-    if (retryable(saver.error)) autos.failed()
+    if (retryable(saver.error)) autos.failed(retryAfterMs(saver.error))
     if (quiet !== true) toast.error(SAVE_ERR[saver.error?.status] || `没保存上：${errText(saver.error)}`)
   }
   return r
 }
 // 冲突没处理完：自动保存什么都不做（保存在途时改的东西会挂上 30 秒计时，那次保存回 409 后计时也不该再发）
-const autos = makeAutosave(() => (saver.status === 'conflict' ? 'conflict' : save(true)))
+const autos = makeAutosave(() => (!alive ? 'same' : saver.status === 'conflict' ? 'conflict' : save(true)))
+let alive = true
 function saved() { hasDraft.value = true; savedAt.value = h.value.past.length; if (!saver.dirty()) since.value = null; keepLocal(); reconcile(sentSeq) }
-// 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了（序号变了）或者有更新的预览请求，这份就丢掉
-let pvTok = 0
+// 存完取一次草稿预览，用服务端的问题清单替换底栏的；这期间又改了、载入了对方的（序号都会变），这份就丢掉。
+// 只看序号就够：每次保存成功前都改过（序号相同的内容存第二次会是 same，不发请求、不取预览），所以不会有两份同序号的预览在途
 async function reconcile(at) {
-  const tok = ++pvTok, r = await api.twinPreview(sid, { source: 'draft' }).catch(() => null)
-  if (r && tok === pvTok && seq.value === at) issues.value = r.issues || []
+  const r = await api.twinPreview(sid, { source: 'draft' }).catch(() => null)
+  if (r && alive && seq.value === at) issues.value = r.issues || []
 }
 // 等存完再走：正好有一次在途（save 返回 queued）就等它连同排在后面的那次回来；冲突 / 出错由在途那次的 save() 弹窗、提示
 async function saveAll() { if ((await save()) === 'queued') await saver.settled() }
@@ -158,6 +160,7 @@ const baseSeq = ref(null)
 async function conflict() {
   autos.stop()
   const c = saver.conflict, s = await api.twin(sid).catch(() => null)
+  if (!alive) return
   const kind = !s || s.draft ? 'draft' : (s.published?.seq ?? null) !== baseSeq.value ? 'published' : 'discarded'
   cf.value = { ...c, kind, seq: s?.published?.seq, theirs: s?.draft }; cfOpen.value = true
 }
@@ -169,6 +172,7 @@ const mine = computed(() => {
 async function cfLoad() { cfOpen.value = false; cf.value = null; local.clear(sid, user()); await load(); toast.success('已载入最新的内容，撤销记录清空了') }
 async function cfOverwrite() {
   const r = await saver.overwrite()
+  if (!alive) return
   if (r === 'ok') { cfOpen.value = false; cf.value = null; saved(); toast.success('已用你的改动保存'); st.value = await api.twin(sid).catch(() => st.value); baseSeq.value = st.value?.published?.seq ?? null }
   else if (r === 'conflict') await conflict()
   else if (r === 'error') toast.error(`没保存上：${errText(saver.error)}`)
@@ -181,13 +185,15 @@ const askRelayout = () => { ask.value = { title: '清掉全部手工位置？', 
 let bypass = false
 onBeforeRouteLeave((to) => {
   if (bypass || !dirty.value) return true
-  ask.value = { title: '有改动没保存', text: `你这 ${mine.value.count} 处改动还没存进草稿，离开就丢了。`, acts: [
+  autos.stop()   // 框开着时不自动存：选「不保存，离开」就真的不存；取消了再从头计 30 秒（下面的 watch）
+  ask.value = { leave: true, title: '有改动没保存', text: `你这 ${mine.value.count} 处改动还没存进草稿，离开就丢了。`, acts: [
     { label: '不保存，离开', variant: 'outline', run: () => { local.clear(sid, user()); go(to.fullPath) } },
     { label: '保存并离开', run: async () => { await saveAll(); if (!dirty.value && saver.status === 'saved') go(to.fullPath) } }] }
   return false
 })
 // 跳转被别的守卫拦下（返回 NavigationFailure）时复位，之后离开照样先问
 const go = async (to) => { bypass = true; if (await router.push(to).catch(() => true)) bypass = false }
+watch(ask, (n, o) => { if (o?.leave && !n && alive && dirty.value && saver.status !== 'conflict' && !autos.pending()) autos.touch() })
 async function run(a) { busy.value = true; try { await a.run() } finally { busy.value = false; ask.value = null } }
 // 发布…（⌘↵）：先把没存的存掉，再读一次状态（draft_rev、改动摘要、线上第几版），在编辑器里开页签同一个发布弹窗；发布成功回页签
 const pubOpen = ref(false), nextSeq = ref(1)
@@ -243,7 +249,7 @@ const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '
 let timer = 0
 async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload); document.addEventListener('visibilitychange', vis) })
-onBeforeUnmount(() => { clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
+onBeforeUnmount(() => { alive = false; saver.again = false; clearInterval(timer); autos.stop(); document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', key); removeEventListener('beforeunload', unload) })
 const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-40'
 </script>
 

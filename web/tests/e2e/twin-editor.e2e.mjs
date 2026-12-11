@@ -215,6 +215,9 @@ try {
   await node(p, 'c1').dblclick(); await p.keyboard.type('主机 A'); await p.keyboard.press('Enter'); await sleep(150)   // 再改一处，不存，刷新（假数据在内存里，刷新后服务端回到初始草稿）
   p.gotos++; await p.reload(); await ready(p); await sleep(300)
   check((await p.getByTestId('twin-editor-ask').textContent()).includes('1 处改动没保存上'), '刷新后：问「上次有 1 处改动没保存上，要恢复吗」')
+  await p.keyboard.press('Escape'); await sleep(200); await p.mouse.click(8, 300); await sleep(200)   // 真浏览器里才验得到：happy-dom 里 reka 不响应这两种关法
+  const askBtns = await p.getByTestId('twin-editor-ask').locator('button').allTextContents()
+  check((await p.getByTestId('twin-editor-ask').isVisible()) && askBtns.map((t) => t.trim()).filter(Boolean).join('|') === '不要了|恢复', `恢复提问按 Esc、点外面都关不掉，只有「不要了」「恢复」（${askBtns.join('|')}）`)
   await p.getByTestId('twin-ask-恢复').click(); await sleep(150)
   check((await state(p)) === 'dirty' && (await p.getByTestId('twin-undo').getAttribute('title')).includes('恢复上次没保存的改动'), '恢复：算一步改动，待保存')
   await p.keyboard.press(`${mod}+Enter`); await p.waitForSelector('[data-testid=twin-publish-dialog]', { timeout: 5000 }); await sleep(300)

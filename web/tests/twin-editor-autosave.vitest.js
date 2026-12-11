@@ -13,7 +13,7 @@ import { toast } from 'vue-sonner'
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
 import { OVERLAY_SCHEMA, moveNode, emptyOverlay } from '../src/admin/twin-editor/model.js'
-import { makeAutosave, retryable, DELAY, RETRY } from '../src/admin/twin-editor/autosave.js'
+import { makeAutosave, retryable, retryAfterMs, MAX_WAIT, DELAY, RETRY } from '../src/admin/twin-editor/autosave.js'
 import { freeze2D } from '../src/twin/state.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 import '../src/admin/views/TwinEditor.vue'   // 先载入：门口按需分包，第一次 import 慢
@@ -343,5 +343,67 @@ describe('重试（自审建议 6–9）', () => {
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); await settle()
     expect(put).toHaveBeenCalledTimes(1)   // 没改动
     delete document.hidden
+  })
+})
+
+describe('离开以后、离开确认框开着时不再自动存（第 1 轮评审：Codex 必须修 1、Opus 建议 1）', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  const leave = async (router) => { router.push('/projects/21?tab=twin'); await settle(); $('twin-ask-不保存，离开').click(); await settle() }
+  test('改 A、保存在途、再改 B、「不保存，离开」、卸载后那次 PUT 回 502：不再重试，本地副本仍是删掉的', async () => {
+    const d = deferred(), put = vi.fn().mockReturnValueOnce(d.p).mockResolvedValue({ draft_rev: 9 })
+    const { cv, router } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    await move(cv, 'c2', 40)
+    await leave(router); expect(document.querySelector('[data-testid="twin-editor"]')).toBeNull()
+    d.rej(new ApiError(502, 'HTTP 502')); await settle()
+    await vi.advanceTimersByTimeAsync(RETRY[0]); await vi.advanceTimersByTimeAsync(DELAY * 2); await settle()
+    expect(put).toHaveBeenCalledTimes(1); expect(localStorage.getItem(KEY)).toBeNull()
+  })
+  test('在途那次回来是成功、后面还排着一次（30 秒到点时在途，排上了）：卸载后不发排着的那次，也不写回本地副本', async () => {
+    const d = deferred(), put = vi.fn().mockReturnValueOnce(d.p).mockResolvedValue({ draft_rev: 9 })
+    const { cv, router } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    await move(cv, 'c2', 40); await vi.advanceTimersByTimeAsync(DELAY); await settle()   // 自动保存到点：在途，排在后面
+    await leave(router)
+    d.res({ draft_rev: 6 }); await settle(); await vi.advanceTimersByTimeAsync(DELAY * 2); await settle()
+    expect(put).toHaveBeenCalledTimes(1); expect(localStorage.getItem(KEY)).toBeNull()
+  })
+  test('离开前已经排着重试（502 后 2 秒）：离开后计时清掉，不再发', async () => {
+    const put = vi.fn().mockRejectedValue(new ApiError(502, 'HTTP 502'))
+    const { cv, router } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle(); expect(put).toHaveBeenCalledTimes(1)
+    await leave(router)
+    await vi.advanceTimersByTimeAsync(60000); await settle()
+    expect(put).toHaveBeenCalledTimes(1)
+  })
+  test('离开确认框开着 60 秒：不自动存；点「取消」后从头计 30 秒再存', async () => {
+    const put = vi.fn(async (sid, rev) => ({ draft_rev: rev + 1 }))
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-editor-back').click(); await settle()
+    expect($('twin-editor-ask').textContent).toContain('离开就丢了')
+    await vi.advanceTimersByTimeAsync(60000); await settle()
+    expect(put).not.toHaveBeenCalled(); expect(state()).toBe('dirty')
+    ;[...$('twin-editor-ask').querySelectorAll('button')].find((b) => b.textContent.trim() === '取消').click(); await settle()
+    await vi.advanceTimersByTimeAsync(DELAY - 1); expect(put).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1); await settle(); expect(put).toHaveBeenCalledTimes(1); expect(state()).toBe('saved')
+  })
+})
+
+describe('429 的 Retry-After（第 1 轮评审细节）', () => {
+  test('秒数和 HTTP 日期都认，最多等 60 秒；不是 429 / 503、没有、看不懂就按 2、5、15 秒', () => {
+    const e = (status, retryAfter) => Object.assign(new ApiError(status, 'x'), { retryAfter })
+    const now = Date.parse('2026-12-10T06:00:00Z')
+    expect(retryAfterMs(e(429, '20'))).toBe(20000)
+    expect(retryAfterMs(e(503, '600'))).toBe(MAX_WAIT)
+    expect(retryAfterMs(e(429, 'Thu, 10 Dec 2026 06:00:30 GMT'), now)).toBe(30000)
+    expect([retryAfterMs(e(429, null)), retryAfterMs(e(429, 'abc')), retryAfterMs(e(502, '20'))]).toEqual([null, null, null])
+  })
+  test('自动保存回 429、让等 20 秒：2 秒时不重试，20 秒时才重试', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const put = vi.fn().mockRejectedValueOnce(Object.assign(new ApiError(429, 'HTTP 429'), { retryAfter: '20' })).mockResolvedValue({ draft_rev: 9 })
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); await vi.advanceTimersByTimeAsync(DELAY); await settle(); expect(put).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(19999); expect(put).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1); await settle(); expect(put).toHaveBeenCalledTimes(2); expect(state()).toBe('saved')
   })
 })
