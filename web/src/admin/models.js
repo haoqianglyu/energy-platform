@@ -76,3 +76,93 @@ export function twinOptions(tpls, current = '') {
   if (current && !opts.some((o) => o.value === current)) opts.unshift({ value: current, label: `${current}（清单外，请改选）`, group: '当前值' })
   return opts
 }
+
+// ---------- 规格（P2-01b / P2-02，开关 MODEL_SPEC）----------
+// 现有型号当「系列」，规格是系列下的一个具体型号（后缀、完整型号、额定参数、默认用法）。每个系列有一条默认规格（后缀空，跟随系列）。
+/** 开关只认 /api/admin/me 的 features.model_spec === true；键缺失、false 都当关（关时三处页面和以前一样） */
+export const specOn = (me) => me?.features?.model_spec === true
+export const SPEC_STATUS = { active: '启用', retired: '停用' }
+export const SPEC_MAX_BATCH = 200
+/** 额定参数 → 一行字：rated_kw 37 · fad_m3min 6.2（空 = ''） */
+export const ratedText = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')
+/** 额定参数编辑框：每行「键 = 值」 */
+export const ratedLines = (r) => Object.entries(r && typeof r === 'object' ? r : {}).map(([k, v]) => `${k} = ${typeof v === 'object' ? JSON.stringify(v) : v}`).join('\n')
+// 数字按数字存（有前导零的如 0402 当文字，免得变成 402）；{…} / […] 按 JSON 解析（解析不了当文字）
+const cellVal = (s) => {
+  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(s)) return Number(s)
+  if (/^[[{]/.test(s)) { try { return JSON.parse(s) } catch { /* 当文字 */ } }
+  return s
+}
+/** 「键 = 值」逐行解析（也认「键: 值」「键：值」）。数字按数字存。返回 { o } 或 { e: 第几行哪里不对 } */
+export function parseRated(text) {
+  const o = {}
+  const lines = String(text || '').split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim()
+    if (!t) continue
+    const m = t.match(/^([^=:：]+?)\s*[=:：]\s*(.*)$/)
+    if (!m || !m[1].trim()) return { e: `第 ${i + 1} 行要写成「键 = 值」，如 rated_kw = 37` }
+    if (m[2] === '') return { e: `第 ${i + 1} 行（${m[1]}）没有值` }
+    if (Object.hasOwn(o, m[1])) return { e: `第 ${i + 1} 行：${m[1]} 重复` }
+    o[m[1]] = cellVal(m[2].trim())
+  }
+  return { o }
+}
+/** 同后端查重的归一：忽略大小写、空白、- 和 _ */
+export const specKey = (s) => String(s || '').toLowerCase().replace(/[\s_-]+/g, '')
+/** 规格接口的报错原话（中文，带型号号）直接给人看，不走 errText 按关键词的翻译（型号里带 50、code 会被误翻） */
+export const specErrText = (e) => (e?.status === 403 ? '没有权限执行此操作' : typeof e?.detail === 'string' ? e.detail : e?.message || '请求失败')
+/** 不填完整型号时后端用的：系列型号号 + 后缀（后缀里的连续空白并成一个） */
+export const specModelNo = (seriesNo, suffix) => (seriesNo || '') + String(suffix || '').trim().split(/\s+/).filter(Boolean).join(' ')
+const HEAD = { 后缀: 'suffix', suffix: 'suffix', 完整型号: 'model_no', 型号: 'model_no', model_no: 'model_no', 排序: 'sort', sort: 'sort', 用法: 'variant', variant: 'variant' }
+/** 粘贴的规格表 → 批量接口的行。第一行是表头：后缀（必有）、完整型号、排序、用法（填用法编码），其余列都当额定参数（列名 = 键）。
+ *  列用制表符分（从 Excel 复制）；整张表没有制表符时按逗号分。variants = 系列的点表用法 [{id, code, name, status}]（停用的不认）。
+ *  existing = 系列已有的规格、seriesNo = 系列型号号：本地先查后缀 / 完整型号和已有的、和本批别的行重复（同后端的归一：忽略大小写、空白、-、_），
+ *  长度、排序上限也按后端先拦，免得后端在请求体校验阶段整批 422、落不到具体哪一行。
+ *  返回 { items: [{suffix, model_no?, rated, sort?, variant_id?}], rows: [{row, cells, errors}], keys: 额定参数列, error: 整表的问题 } */
+export function parseSpecTable(text, variants = [], existing = [], seriesNo = '') {
+  const lines = String(text || '').split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim())
+  if (!lines.length) return { items: [], rows: [], keys: [], error: '' }
+  const sep = lines.some((l) => l.includes('\t')) ? '\t' : /[,，]/
+  const split = (l) => l.split(sep).map((c) => c.trim())
+  const head = split(lines[0]).map((h) => HEAD[h] || HEAD[h.toLowerCase()] || h)
+  if (!head.includes('suffix')) return { items: [], rows: [], keys: [], error: '第一行要是表头，至少有「后缀」一列' }
+  const dup = head.find((h, i) => h && head.indexOf(h) !== i)
+  if (dup) return { items: [], rows: [], keys: [], error: `表头「${dup}」重复` }
+  if (head.some((h) => !h)) return { items: [], rows: [], keys: [], error: '表头有空列名' }
+  const body = lines.slice(1)
+  if (!body.length) return { items: [], rows: [], keys: [], error: '表头下面还没有数据行' }
+  if (body.length > SPEC_MAX_BATCH) return { items: [], rows: [], keys: [], error: `一次最多 ${SPEC_MAX_BATCH} 行，现在 ${body.length} 行，请分批粘贴` }
+  const keys = head.filter((h) => !['suffix', 'model_no', 'sort', 'variant'].includes(h))
+  const items = [], rows = [], seen = { suffix: new Map(), no: new Map() }
+  body.forEach((l, i) => {
+    const cells = split(l), x = { rated: {} }, errors = []
+    head.forEach((h, j) => {
+      const v = cells[j] ?? ''
+      if (h === 'suffix') x.suffix = v
+      else if (h === 'model_no') { if (v) x.model_no = v }
+      else if (h === 'sort') { if (v !== '') { if (/^\d+$/.test(v) && +v <= 100000) x.sort = +v; else errors.push(`排序「${v}」要是 0–100000 的整数`) } }
+      else if (h === 'variant') {
+        if (v) { const hit = variants.find((y) => (y.code === v || y.name === v) && y.status !== 'retired'); if (hit) x.variant_id = hit.id; else errors.push(`没有用法「${v}」（或已停用）`) }
+      } else if (v !== '') x.rated[h] = cellVal(v)
+    })
+    if (cells.length > head.length) errors.push(`比表头多 ${cells.length - head.length} 列`)
+    if (!x.suffix) errors.push('后缀没填')
+    else if (x.suffix.length > 40) errors.push('后缀最多 40 个字')
+    else if (!specKey(x.suffix)) errors.push('后缀不能只有空白和 -、_')
+    if (x.model_no && x.model_no.length > 80) errors.push('完整型号最多 80 个字')
+    if (x.suffix) {
+      const sk = specKey(x.suffix), nk = specKey(x.model_no || specModelNo(seriesNo, x.suffix))
+      const hit = existing.find((y) => y.suffix && specKey(y.suffix) === sk)
+      if (hit) errors.push(`本系列已有后缀 ${hit.suffix}`)
+      else if (seen.suffix.has(sk)) errors.push(`后缀和第 ${seen.suffix.get(sk)} 行重复`)
+      const nhit = existing.find((y) => specKey(y.model_no) === nk)
+      if (nhit) errors.push(`完整型号和已有的 ${nhit.model_no} 重复`)
+      else if (seen.no.has(nk)) errors.push(`完整型号和第 ${seen.no.get(nk)} 行重复`)
+      if (!seen.suffix.has(sk)) seen.suffix.set(sk, i + 1)
+      if (!seen.no.has(nk)) seen.no.set(nk, i + 1)
+    }
+    items.push(x); rows.push({ row: i + 1, cells, errors })
+  })
+  return { items, rows, keys, error: '' }
+}

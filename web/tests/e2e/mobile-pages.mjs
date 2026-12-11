@@ -47,6 +47,11 @@ const UPLOAD = [{ click: '[data-testid=draft-new]' }, { click: '[data-testid=dra
 // 贴牌（P1-18）：AGENT = 代理商管理员的样例账号；BRAND = 看板模拟经销商客户的账号（mockBrand.js：实验台是演示代理商的牌子，2 号空压站直营）
 const AGENT = { 'newco.adminMockRole': 'agent_admin' }, BRAND = { 'newco.mock.brand': '1' }
 const TWIN = [{ click: '[data-testid=tab-twin]' }]
+// 系列 / 规格（P2-02）：模拟 MODEL_SPEC 开（me.js 读 newco.mockModelSpec）。2 号型号 DTSU666 在假数据里有三条规格。
+// viewports 会替换标准视口，所以把标准三个和 360 一起列上（规划 2.1：另加 360 宽）
+const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
+const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
+  { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
 const NARROW = [{ name: '360', width: 360, height: 780 }, { name: '375', width: 375, height: 812 }, { name: '390', width: 390, height: 844 }]
 const TWIN_CASE = { c1: '1 台空压机', '': '3 台空压机（st-demo-01）', c4: '4 台空压机', c6: '6 台空压机', c7: '7 台空压机', dryers2: '两台并联冷干机' }
@@ -215,6 +220,20 @@ export const PAGES = [
     steps: [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-twin]' }] },
   { app: 'admin', path: '/models/10', name: '管理 型号详情·编辑·3D 模板清单外旧值', ready: '[data-testid=me-twin-field]', strict: ['[data-testid=me-twin-field]'],
     steps: [{ click: '[data-testid=model-edit]' }] },
+  // 系列 / 规格（P2-02）：开关开时的列表、型号详情「规格」页签（平台管理员 / 代理商只读）、加一条 / 编辑 / 粘贴对话框、添加设备选规格；关时的三处见上面原有条目，另补 360
+  { app: 'admin', path: '/models', name: '管理 型号库·系列（规格开）', storage: MS, viewports: W360, ready: '[data-testid=spec-n-2]' },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格', storage: MS, viewports: W360, ready: '[data-testid=specs-panel]', strict: ['[data-testid=specs-panel]'], steps: [{ click: '[data-testid=tab-specs]' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·代理商只读', storage: { ...MS, ...AGENT }, viewports: W360, ready: '[data-testid=specs-panel]', steps: [{ click: '[data-testid=tab-specs]' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·编辑（第 2 条，非默认）', storage: MS, viewports: W360, ready: '[data-testid=sd-suffix]', strict: ['[data-testid=spec-dialog]'],
+    steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=specs-cards] li:nth-child(2) button, [data-testid=specs-table] tbody tr:nth-child(2) button' }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·规格·粘贴预览', storage: MS, viewports: W360, ready: '[data-testid=paste-row-2]', strict: ['[data-testid=spec-paste-dialog]'],
+    steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=spec-paste]' }, { fill: '[data-testid=paste-text]', value: '后缀\t完整型号\tct_ratio\ti_max_a\n-H\t\t300\t6\n-LONG-SUFFIX-FOR-WIDTH\tDTSU666-LONG-SUFFIX-FOR-WIDTH-CHECK\t400\t6' }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·选规格', storage: MS, viewports: W360, ready: '[data-testid=spec-pick]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_DTSU] },
+  { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
+  { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, { click: '[data-testid=add-device]' }] },
   // 没进清单的入口：管理平台 /forbidden（「没有任何有效授权」页）要一个没有任何授权的账号才到得了，假数据的开发用户有全部权限，
   // 会被路由守卫送回首页；它是一张居中的小卡片，没有表格。等假数据支持无授权角色后再加。
 ]

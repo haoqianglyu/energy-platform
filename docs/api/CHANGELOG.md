@@ -3,6 +3,10 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-02：系列 / 规格页面、添加设备选规格（前端，接口无变化）
+
+- `openapi.json` 不变，只是前端开始用 P2-01b 的规格接口和 `model.spec_id`。显隐只认 `GET /api/admin/me` 的 `features.model_spec === true`（键缺失、false 都当关）。开时：型号库列表标题改「系列」并多一列规格数（列表接口不带规格数，按本页逐个 `GET /api/admin/models/{id}/specs`）；型号详情多「规格」页签（加一条、粘贴一张表走 `…/specs/batch`、编辑；写入口只给平台管理员）；改后缀时前端把「系列号 + 旧后缀」拼的完整型号跟着改并一起传 `model_no`；添加设备多一级「规格」，只有一条时自动选上并隐藏，选了非默认规格才在 `model` 里带 `spec_id`。关时三处和以前一样、不请求规格接口。
+
 ## 2026-12-10 · P2-03a：类别表单族等三列、房间温控器类别种子（只改库 + 开关后面的字典）
 
 - 接口不变，`openapi.json` 不变。迁移 `99zu-category-forms.sql`：`device_category` 加 `form_kind` / `model_scope` / `spec_schema` 三列并按规划 4.2、4.3 对照表回填，`newco_api` 对 `point` 追加 `UPDATE (measures_device_id)`；类别接口不带新列（P2-03b 开关 `CATEGORY_FORMS` 打开时才带）。

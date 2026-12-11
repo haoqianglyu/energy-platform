@@ -6,6 +6,8 @@
 // 后端 422 / 409 就地显示。
 // P1-14：选的类别是电表（legacy_kind = meter）且用电分类开着时，带用电配置字段；配入成功后再存用电配置，
 // 这一步失败时设备已经配进草稿（列表照常刷新），对话框留着说清楚只差用电配置，可以重试或去「用电分类」页签补配。
+// P2-02：开关 MODEL_SPEC 开时型号下面多一级「规格」（GET /api/admin/models/{id}/specs，代理商只拿到启用的）。只有一条（默认规格）时自动选上、
+// 不显示；选了非默认规格才在 model 里带 spec_id（默认规格不带，请求和以前一样）。从闲置硬件装回不选规格（后端沿用台账上的）。开关关时没有这一级。
 import { ref, computed, watch } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -17,6 +19,7 @@ import { OWNERSHIP } from '../assets.js'
 import { DRIVER, latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
 import EnergyFields from './EnergyFields.vue'
 import { me } from '../me.js'
+import { specOn, ratedText } from '../models.js'
 import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
@@ -27,6 +30,7 @@ const MODEL_N = 100, ASSET_N = 50
 // idle = 从闲置硬件选（次要入口）；否则按型号新建
 const idle = ref(false), cats = ref([]), models = ref([]), modelsTotal = ref(0), assets = ref([]), assetsTotal = ref(0), assetsLoaded = ref(false)
 const cat = ref(''), brand = ref(''), model = ref(''), asset = ref(''), modelQ = ref(''), assetQ = ref('')
+const specs = ref(null), spec = ref(''), specErr = ref('')   // specs = null：没在用规格（开关关、没选型号、从闲置硬件选）或还在取
 const ownership = ref('platform'), sn = ref('')
 const code = ref(''), name = ref(''), bus = ref(''), conn = ref({}), autoName = ref('')
 const busy = ref(false), err = ref('')
@@ -45,12 +49,16 @@ const brands = computed(() => {
 })
 const modelOpts = computed(() => models.value.filter((x) => String(x.brand_id) === brand.value))
 const chosen = computed(() => models.value.find((x) => String(x.id) === model.value))
+const useSpec = computed(() => specOn(me.value) && !idle.value && !!model.value)
+const chosenSpec = computed(() => specs.value?.find((x) => String(x.id) === spec.value) || null)
+const showSpec = computed(() => useSpec.value && (!!specErr.value || (specs.value?.length || 0) > 1))
 const modelsMore = computed(() => modelsTotal.value > models.value.length)
 const assetsMore = computed(() => assetsTotal.value > assets.value.length)
 // 还缺什么就地列出来，按钮灰着时不让人猜
 const missing = computed(() => {
   const m = []
   if (!model.value) m.push('型号'); else if (idle.value && !asset.value) m.push('闲置硬件')
+  else if (useSpec.value && !chosenSpec.value && (specErr.value || specs.value === null || specs.value.length)) m.push('规格')
   if (!code.value.trim()) m.push('位号'); if (!name.value.trim()) m.push('名称')
   if (props.gateway && !bus.value) m.push('总线')
   for (const f of cFields.value) if (cErrs.value[f.key]) m.push(f.key === 'unit_id' ? '从站地址（1–247）' : f.key === 'dev_eui' ? 'DevEUI（16 位十六进制）' : f.label)
@@ -66,6 +74,17 @@ function autoFill(n) { if (!n) return; if (!name.value.trim() || name.value === 
 
 // 级联请求只认最新一次：换类别 / 型号 / 搜索词时旧响应丢弃
 const fetchModels = latestOnly((category, q) => api.models({ category, ...(q ? { q } : {}), page_size: MODEL_N }))
+let specSeq = 0   // 只认最新一次（失败也只认最新的，换了型号旧请求的报错不落到新型号上）
+async function loadSpecs() {
+  const my = ++specSeq
+  specs.value = null; spec.value = ''; specErr.value = ''
+  if (!useSpec.value) return
+  try {
+    const r = await api.specs(+model.value); if (my !== specSeq) return
+    specs.value = r.filter((x) => x.status === 'active')   // 平台管理员拿到的含停用的：停用的不能配入，不列
+    if (specs.value.length === 1) spec.value = String(specs.value[0].id)   // 只有一条（默认规格）：自动选上，不显示这一级
+  } catch (e) { if (my === specSeq) specErr.value = errText(e) }
+}
 const fetchAssets = latestOnly((model_id, q) => api.assets({ model_id, status: 'allocated', agent_id: agentId.value, ...(q ? { q } : {}), page_size: ASSET_N }))
 async function loadModels() {
   const c = cat.value; if (!c) { models.value = []; modelsTotal.value = 0; return }
@@ -90,7 +109,7 @@ watch(open, async (o) => {
   openSeq++
   if (!o) return
   busy.value = false;
-  [cat, brand, model, asset, sn, code, name, err, modelQ, assetQ, autoName].forEach((r) => (r.value = ''))
+  [cat, brand, model, asset, sn, code, name, err, modelQ, assetQ, autoName, spec, specErr].forEach((r) => (r.value = '')); specs.value = null
   idle.value = false; eForm.value = blankForm(); created.value = null; eRefs.sid = null; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
   bus.value = props.buses[0]?.code || ''; conn.value = {}
   if (!cats.value.length) cats.value = (await api.modelCategories().catch(() => [])).filter((c) => c.status !== 'disabled')
@@ -100,6 +119,7 @@ watch(modelQ, debounced(loadModels))
 watch(brand, () => { model.value = '' })
 watch(model, () => { if (chosen.value) autoFill(chosen.value.name) })
 watch([model, idle], () => { asset.value = ''; assetQ.value = ''; loadAssets() })
+watch(() => [useSpec.value, model.value], loadSpecs)
 watch(assetQ, debounced(loadAssets))
 
 // ef = 点保存那一刻的用电字段（保存中字段只读；配入要等，不在回来后再读表单）（Codex r1 建议 1）
@@ -114,7 +134,8 @@ async function save() {
   busy.value = true; err.value = ''
   if (created.value) { await saveEnergy(created.value, my, ef); if (my === openSeq) busy.value = false; return }
   const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
-    ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}) } }) }
+    ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}),
+      ...(useSpec.value && chosenSpec.value && !chosenSpec.value.is_default ? { spec_id: chosenSpec.value.id } : {}) } }) }
   let d
   try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { if (my === openSeq) { err.value = errText(e); busy.value = false } return }
   if (my !== openSeq) { if (isMeter.value && Object.keys(meterBody(ef, null)).length) toast.warning(`设备 ${d.code} 已配入草稿；用电配置没有保存（对话框被关掉了），请到「用电分类」页签补配`); return }   // 评审 r2 建议 2
@@ -146,6 +167,11 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
             <SelectContent><SelectItem v-for="m in modelOpts" :key="m.id" :value="String(m.id)" class="max-md:min-h-10">{{ m.model_no }} · {{ m.name }}</SelectItem></SelectContent></Select>
           <Input v-if="cat && (modelsMore || modelQ)" v-model="modelQ" class="mt-1.5 h-8 text-xs max-md:h-10 max-md:text-base" placeholder="搜型号、名称、品牌" aria-label="搜索型号" data-testid="model-q" />
           <p v-if="modelsMore" class="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="models-more">型号太多（共 {{ modelsTotal }} 个，只列前 {{ models.length }} 个），输入关键词缩小范围</p></div>
+        <div v-if="showSpec" class="sm:col-span-2" data-testid="spec-pick"><span :class="label">规格</span>
+          <Select v-model="spec" :disabled="!specs?.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="规格" data-testid="pick-spec"><SelectValue :placeholder="specErr ? '规格没取到' : '选规格'" /></SelectTrigger>
+            <SelectContent><SelectItem v-for="s in specs || []" :key="s.id" :value="String(s.id)" class="max-md:min-h-10"><span class="font-mono">{{ s.model_no }}</span><span v-if="s.is_default" class="text-muted-foreground">（默认）</span><span v-if="ratedText(s.rated)" class="text-muted-foreground"> · {{ ratedText(s.rated) }}</span></SelectItem></SelectContent></Select>
+          <p v-if="specErr" class="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-destructive" role="alert" data-testid="spec-err">规格没取到（{{ specErr }}）<Button type="button" variant="link" class="h-10 px-1 text-xs md:h-auto" data-testid="spec-retry" @click="loadSpecs">重试</Button></p>
+          <p v-else-if="chosenSpec && !chosenSpec.is_default && ratedText(chosenSpec.rated)" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="spec-hint">额定参数会抄到这台设备：{{ ratedText(chosenSpec.rated) }}</p></div>
 
         <template v-if="!idle">
           <fieldset class="sm:col-span-2" data-testid="ownership"><legend :class="label">硬件归属</legend>
