@@ -13387,6 +13387,22 @@
             "title": "Required",
             "type": "boolean"
           },
+          "type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "number",
+                  "text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "取值类型：number 只收数，text 一律存字符串；不带 = 数字样子的存数，其余存字符串",
+            "title": "Type"
+          },
           "unit": {
             "default": "",
             "description": "单位",

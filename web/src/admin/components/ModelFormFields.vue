@@ -38,6 +38,7 @@ const label = 'text-sm font-medium', field = 'flex min-w-0 flex-col gap-1.5'
     <div v-for="s in fields" :key="s.key" :class="field" :data-testid="`mf-spec-${s.key}`">
       <label :class="label" class="break-words" :for="`mf-spec-${s.key}`">{{ s.name }}<span v-if="s.unit" class="font-normal text-muted-foreground">（{{ s.unit }}）</span>
         <span v-if="!s.required" class="font-normal text-muted-foreground">（可空）</span></label>
-      <Input :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" maxlength="80" class="min-w-0 max-md:h-10" /></div>
+      <Input v-if="s.type === 'number'" :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" type="number" step="any" inputmode="decimal" class="min-w-0 tabular-nums max-md:h-10" />
+      <Input v-else :id="`mf-spec-${s.key}`" v-model="f.spec[s.key]" maxlength="80" class="min-w-0 max-md:h-10" /></div>
   </div>
 </template>

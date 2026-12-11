@@ -3,6 +3,12 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-05 补：各类别规格参数种子、spec_schema 加 type（开关 `CATEGORY_FORMS`，默认 0）
+
+- `SpecField`（`POST` / `PATCH /api/admin/models/categories` 的 `spec_schema` 每项）加可选字段 `type`：`number` / `text`，其余值 422。不带时和以前一样，落库也不写这个键（不写 null）。`GET` 的 `spec_schema` 本来就原样带出，读出来再 `PATCH` 回去是 200、库里不变。前端：`number` 只存有限数（填的不是数不存，必填时算「还差」），`text` 一律存字符串，没有 `type` 照旧。
+- 开关关时接口不收 `spec_schema`（422 和以前逐字相同），响应不带它，无变化。只加一个可选字段，无破坏性变更。
+- 新种子 `deploy/db/seed/category-spec-schema.sql`（不是迁移）：给空压机、冷机、水泵、冷却塔、变频器、电表、压力 / 温湿度 / 流量传感器 9 个类别填规格参数（键名跟分析代码：`rated_kw`、`cap_kw`、`fad_m3min` 等），只改 `spec_schema = '[]'` 的行；打开 `CATEGORY_FORMS` 前手工执行一次。撤销用 `category-spec-schema-rollback.sql`（只改回和种子值完全相等的行）。
+
 ## 2026-12-11 · P2-28a：点表 AI 导入的任务表、上传、费用上限（开关 `PROFILE_AI_IMPORT`，默认 0）
 
 - **开关关时响应逐字不变**：新接口 404（开关先于参数和请求体校验，畸形请求也是 404）；往上传路径发 `application/octet-stream` 照旧 415；`GET /api/admin/me` 的 `features` 里**没有** `profile_ai_import` 这个键（开时为 `true`，前端只认 `=== true`）。

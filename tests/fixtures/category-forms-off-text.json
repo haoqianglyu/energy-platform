@@ -1,0 +1,176 @@
+[
+ [
+  "GET",
+  "/api/admin/me",
+  200,
+  "{\"username\":\"platform-admin\",\"display_name\":\"平台管理员\",\"tenant_id\":null,\"roles\":[\"platform_admin\"],\"scopes\":[{\"role\":\"platform_admin\",\"role_name\":\"平台管理员\",\"kind\":\"platform\",\"tenant_id\":null,\"org_unit\":null,\"station\":null,\"label\":\"全部（整个平台）\"}],\"role\":\"platform_admin\",\"role_name\":\"平台管理员\",\"customer_side\":false,\"caps\":{\"overview\":{\"access\":\"ro\",\"scope\":\"platform\"},\"agents\":{\"access\":\"rw\",\"scope\":\"platform\"},\"projects\":{\"access\":\"rw\",\"scope\":\"platform\"},\"users\":{\"access\":\"rw\",\"scope\":\"platform\"},\"devices\":{\"access\":\"rw\",\"scope\":\"platform\"},\"gateways\":{\"access\":\"rw\",\"scope\":\"platform\"},\"audit\":{\"access\":\"ro\",\"scope\":\"platform\"},\"licenses\":{\"access\":\"rw\",\"scope\":\"platform\"},\"models\":{\"access\":\"rw\",\"scope\":\"platform\"},\"registry\":{\"access\":\"rw\",\"scope\":\"platform\"},\"twin_models\":{\"access\":\"ro\",\"scope\":\"platform\"},\"twin_layout\":{\"access\":\"rw\",\"scope\":\"platform\"},\"alarms\":{\"access\":\"rw\",\"scope\":\"platform\"},\"maintenance\":{\"access\":\"rw\",\"scope\":\"platform\"},\"settings\":{\"access\":\"rw\",\"scope\":\"platform\"},\"brand\":{\"access\":\"rw\",\"scope\":\"platform\"},\"account\":{\"access\":\"rw\",\"scope\":\"self\"}},\"features\":{\"project_device_config\":true,\"energy_config\":false,\"ai_chat\":false,\"model_spec\":false,\"project_stage_flow\":false}}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  201,
+  "{\"code\":\"zz_off_gw\",\"name\":\"zz 网关\",\"group_name\":\"\",\"role\":\"gateway\",\"legacy_kind\":\"other\",\"sort\":0,\"status\":\"active\",\"locked\":false,\"model_count\":0}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  201,
+  "{\"code\":\"zz_off_a\",\"name\":\"zz 采集\",\"group_name\":\"电气\",\"role\":\"acq\",\"legacy_kind\":\"other\",\"sort\":7,\"status\":\"active\",\"locked\":false,\"model_count\":0}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"model_scope\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"model_scope\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"spec_schema\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"spec_schema\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"device\"}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"device\"}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"body\",\"role\"],\"msg\":\"Input should be 'asset', 'acq' or 'gateway'\",\"input\":\"bad\",\"ctx\":{\"expected\":\"'asset', 'acq' or 'gateway'\"}},{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"spec_schema\"],\"msg\":\"Extra inputs are not permitted\",\"input\":[]},{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"x\"}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"body\",\"role\"],\"msg\":\"Input should be 'asset', 'acq' or 'gateway'\",\"input\":\"bad\",\"ctx\":{\"expected\":\"'asset', 'acq' or 'gateway'\"}},{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"spec_schema\"],\"msg\":\"Extra inputs are not permitted\",\"input\":[]},{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form_kind\"],\"msg\":\"Extra inputs are not permitted\",\"input\":\"x\"}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  200,
+  "{\"code\":\"zz_off_a\",\"name\":\"zz 采集 2\",\"group_name\":\"电气\",\"role\":\"acq\",\"legacy_kind\":\"other\",\"sort\":7,\"status\":\"active\",\"locked\":false,\"model_count\":0}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  200,
+  "{\"code\":\"zz_off_a\",\"name\":\"zz 采集 2\",\"group_name\":\"电气\",\"role\":\"gateway\",\"legacy_kind\":\"other\",\"sort\":7,\"status\":\"active\",\"locked\":false,\"model_count\":0}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_gw",
+  200,
+  "{\"code\":\"zz_off_gw2\",\"name\":\"zz 网关\",\"group_name\":\"\",\"role\":\"gateway\",\"legacy_kind\":\"other\",\"sort\":0,\"status\":\"active\",\"locked\":false,\"model_count\":0}"
+ ],
+ [
+  "GET",
+  "/api/admin/models/categories",
+  200,
+  "{\"items\":[{\"code\":\"zz_off_gw2\",\"name\":\"zz 网关\",\"group_name\":\"\",\"role\":\"gateway\",\"legacy_kind\":\"other\",\"sort\":0,\"status\":\"active\",\"locked\":false,\"model_count\":0},{\"code\":\"zz_off_a\",\"name\":\"zz 采集 2\",\"group_name\":\"电气\",\"role\":\"gateway\",\"legacy_kind\":\"other\",\"sort\":7,\"status\":\"active\",\"locked\":false,\"model_count\":0}]}"
+ ],
+ [
+  "POST",
+  "/api/admin/models",
+  201,
+  "{\"id\":\"<id#0>\",\"category_code\":\"power_meter\",\"category_name\":\"电表\",\"brand_id\":\"<brand_id#0>\",\"brand_name\":\"正泰\",\"model_no\":\"ZZ-OFF-M1\",\"name\":\"\",\"rated\":{},\"status\":\"draft\",\"verify\":\"manual\",\"twin_template\":null,\"note\":\"\",\"latest_version\":null,\"profile_count\":0,\"variant_count\":0}"
+ ],
+ [
+  "POST",
+  "/api/admin/models",
+  201,
+  "{\"id\":\"<id#1>\",\"category_code\":\"pressure_sensor\",\"category_name\":\"压力变送器\",\"brand_id\":\"<brand_id#0>\",\"brand_name\":\"正泰\",\"model_no\":\"ZZ-OFF-S1\",\"name\":\"\",\"rated\":{},\"status\":\"draft\",\"verify\":\"manual\",\"twin_template\":null,\"note\":\"\",\"latest_version\":null,\"profile_count\":0,\"variant_count\":0}"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/<n>",
+  200,
+  "{\"id\":\"<id#0>\",\"category_code\":\"power_meter\",\"category_name\":\"电表\",\"brand_id\":\"<brand_id#0>\",\"brand_name\":\"正泰\",\"model_no\":\"ZZ-OFF-M1\",\"name\":\"关时改名\",\"rated\":{\"x\":1},\"status\":\"draft\",\"verify\":\"manual\",\"twin_template\":null,\"note\":\"\",\"latest_version\":null,\"profile_count\":0,\"variant_count\":0}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/<n>/variants",
+  201,
+  "{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"code\":\"zzoff\",\"name\":\"关时\",\"note\":\"\",\"source_template\":null,\"status\":\"active\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/<n>/profiles",
+  201,
+  "{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"variant_id\":\"<variant_id#0>\",\"variant_code\":\"zzoff\",\"version\":1,\"transport\":\"modbus\",\"content\":{\"polls\":[{\"fc\":3,\"count\":2,\"start\":0,\"interval_s\":5}],\"points\":[{\"key\":\"p_total\",\"addr\":0,\"type\":\"float32\",\"unit\":\"kW\"}]},\"content_hash\":\"6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792\",\"status\":\"draft\",\"note\":\"\",\"created_at\":\"<ts>\",\"published_at\":null,\"errors\":[]}"
+ ],
+ [
+  "POST",
+  "/api/admin/models/profiles/<n>/publish",
+  200,
+  "{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"variant_id\":\"<variant_id#0>\",\"variant_code\":\"zzoff\",\"version\":1,\"transport\":\"modbus\",\"content\":{\"polls\":[{\"fc\":3,\"count\":2,\"start\":0,\"interval_s\":5}],\"points\":[{\"key\":\"p_total\",\"addr\":0,\"type\":\"float32\",\"unit\":\"kW\"}]},\"content_hash\":\"6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792\",\"status\":\"published\",\"note\":\"\",\"created_at\":\"<ts>\",\"published_at\":\"<ts>\",\"errors\":[]}"
+ ],
+ [
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  "{\"model\":{\"id\":\"<id#0>\",\"category_code\":\"power_meter\",\"category_name\":\"电表\",\"brand_id\":\"<brand_id#0>\",\"brand_name\":\"正泰\",\"model_no\":\"ZZ-OFF-M1\",\"name\":\"关时改名\",\"rated\":{\"x\":1},\"status\":\"active\",\"verify\":\"manual\",\"twin_template\":null,\"note\":\"\",\"latest_version\":1,\"profile_count\":1,\"variant_count\":1},\"variants\":[{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"code\":\"zzoff\",\"name\":\"关时\",\"note\":\"\",\"source_template\":null,\"status\":\"active\",\"profiles\":[{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"variant_id\":\"<variant_id#0>\",\"variant_code\":\"zzoff\",\"version\":1,\"transport\":\"modbus\",\"content\":{\"polls\":[{\"fc\":3,\"count\":2,\"start\":0,\"interval_s\":5}],\"points\":[{\"key\":\"p_total\",\"addr\":0,\"type\":\"float32\",\"unit\":\"kW\"}]},\"content_hash\":\"6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792\",\"status\":\"published\",\"note\":\"\",\"created_at\":\"<ts>\",\"published_at\":\"<ts>\",\"errors\":[]}]}],\"profiles\":[{\"id\":\"<id#0>\",\"model_id\":\"<model_id#0>\",\"variant_id\":\"<variant_id#0>\",\"variant_code\":\"zzoff\",\"version\":1,\"transport\":\"modbus\",\"content\":{\"polls\":[{\"fc\":3,\"count\":2,\"start\":0,\"interval_s\":5}],\"points\":[{\"key\":\"p_total\",\"addr\":0,\"type\":\"float32\",\"unit\":\"kW\"}]},\"content_hash\":\"6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792\",\"status\":\"published\",\"note\":\"\",\"created_at\":\"<ts>\",\"published_at\":\"<ts>\",\"errors\":[]}]}"
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  "{\"id\":\"<id#0>\",\"code\":\"zz-off-m\",\"name\":\"关时电表\",\"kind\":\"meter\",\"status\":\"active\",\"managed_by\":\"db\",\"asset_id\":\"<asset_id#0>\",\"asset_code\":\"<generated>\",\"sn\":\"<generated>\",\"model_id\":\"<model_id#0>\",\"gateway_id\":null,\"bus\":null,\"conn\":{},\"params\":{},\"overrides\":{},\"profile_id\":\"<profile_id#0>\",\"prev_asset\":null}"
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form\"],\"msg\":\"Extra inputs are not permitted\",\"input\":null}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  "{\"detail\":[{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form\"],\"msg\":\"Extra inputs are not permitted\",\"input\":{\"wiring\":\"1P2W\"}}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  "{\"detail\":[{\"type\":\"string_pattern_mismatch\",\"loc\":[\"body\",\"code\"],\"msg\":\"String should match pattern '^[a-z0-9][a-z0-9_-]{0,31}$'\",\"input\":\"zz off\",\"ctx\":{\"pattern\":\"^[a-z0-9][a-z0-9_-]{0,31}$\"}},{\"type\":\"string_type\",\"loc\":[\"body\",\"bus\"],\"msg\":\"Input should be a valid string\",\"input\":1},{\"type\":\"extra_forbidden\",\"loc\":[\"body\",\"form\"],\"msg\":\"Extra inputs are not permitted\",\"input\":{}}],\"code\":\"validation_failed\"}"
+ ],
+ [
+  "GET",
+  "/api/admin/projects/<n>/config-devices",
+  200,
+  "{\"items\":[{\"id\":\"<id#0>\",\"code\":\"zz-off-m\",\"name\":\"关时电表\",\"kind\":\"meter\",\"status\":\"active\",\"managed_by\":\"db\",\"asset_id\":\"<asset_id#0>\",\"asset_code\":\"<generated>\",\"sn\":\"<generated>\",\"model_id\":\"<model_id#0>\",\"gateway_id\":null,\"bus\":null,\"conn\":{},\"params\":{},\"overrides\":{},\"profile_id\":\"<profile_id#0>\",\"prev_asset\":null}],\"page\":1,\"page_size\":20,\"total\":1}"
+ ]
+]
