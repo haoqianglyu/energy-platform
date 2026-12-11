@@ -129,6 +129,31 @@ class AirStation(Base):
                                     dev("d1", "x_dryer", twin_template="dryer.refrigerated")]
         out = self.compile_ok(twin_auto.generate("st-demo-01", devs, self.f["points"]))
         self.assertEqual(out["links"][3:], [["v1", "f1"], ["f1", "d1"], ["d1", "hdr"], ["hdr", "ws"]])
+        # 过滤器的压差是必绑测点（编辑器 F0）：自动底图不绑它 → 只报一条提醒，不报错；车间的用气流量是选填，不报
+        warns = [(i["ref"], i["path"]) for i in out["issues"] if i["code"] == "unbound_point"]
+        self.assertEqual(warns, [("f1", "bindings.f1.dp")])
+
+    def test_header_extra_outlets_narrowed_and_usable(self):
+        # 编辑器 F0：空压总管多了出口 b2–b4。自动底图只接一个车间，资产收窄到 [a, b]，不多出「接口没有连接」的提醒
+        T = twin_site.load_templates()
+        self.assertEqual(T["header.air"]["ports"], ["a", "b", "b2", "b3", "b4"])
+        self.assertEqual(self.assets(self.doc)["hdr"]["ports"], ["a", "b"])
+        self.assertEqual([i for i in self.compile_ok(self.doc)["issues"] if i["code"] == "open_port"], [])
+        # 编辑器放开 b2 再接第二个车间：编译通过、连线在、没有敞口
+        doc = copy.deepcopy(self.doc)
+        self.assets(doc)["hdr"]["ports"] = ["a", "b", "b2"]
+        doc["assets"].append({"id": "ws2", "template": "zone.workshop", "name": "喷涂车间"})
+        doc["topology"]["pipes"].append({"id": "p99", "from": "hdr:b2", "to": "ws2:a", "medium": "air"})
+        out = self.compile_ok(doc)
+        self.assertIn(["hdr", "ws2"], out["links"])
+        self.assertEqual([i for i in out["issues"] if i["code"] == "open_port"], [])
+
+    def test_editor_templates_have_points(self):
+        # 附录 A：过滤器、车间模板以前没有任何测点，绑点位做不了
+        T = twin_site.load_templates()
+        self.assertEqual(T["filter.line"]["points"]["dp"], {"label": "压差", "unit": "kPa", "dp": 0, "required": True})
+        self.assertEqual(T["zone.workshop"]["points"]["flow"], {"label": "用气流量", "unit": "m³/h", "dp": 0})
+        self.assertEqual(twin_site.template_issues(T), [])
 
     def test_many_compressors_no_port_conflict(self):
         devs = [dev(f"c{i}", "compressor", "compressor") for i in range(1, 11)]
