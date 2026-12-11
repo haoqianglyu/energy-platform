@@ -345,7 +345,8 @@ const KIND = { added: ['新增', 'text-emerald-700 dark:text-emerald-400'], remo
       </section>
     </template>
 
-    <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }" />
+    <AddDeviceDialog v-if="cfg" v-model:open="adding" :project="project" :gateway="gid" :buses="cfg.buses" @saved="(d) => { toast.success(`${devText(d)} 已配入草稿`); refresh() }"
+      @batch-saved="(n) => { toast.success(`${n} 台温控器已配入草稿`); refresh() }" />
     <DeviceRemoveDialog :device="removing" @close="removing = null" @done="onRemoved" @stale="devs.reload()" />
     <DeviceRestoreDialog :device="restoring" :project="project" :gateway="curGw" :buses="cfg?.buses || []" @close="restoring = null" @done="onRestored" @stale="refresh()" />
 

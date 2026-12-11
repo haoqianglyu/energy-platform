@@ -3,7 +3,7 @@
 import { mockList, MockListError } from '../lib/listing.js'
 import { KEYS } from '../admin/pointKeys.js'
 
-const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
+export const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
 
 const T0 = '2026-11-16T10:00:00+08:00'
 const err = (status, detail) => ({ status, json: { detail } })
@@ -110,6 +110,11 @@ const SEED = [
   [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter.emf', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],
   [8, 'compressor', 'GA37 VSD+', '螺杆空压机 37 kW 变频', 'draft', 'manual', 'compressor', '客户原有设备，没有通信口，只当被测设备。', []],
 ]
+// 房间温控器类别已在上面（P2-05）加过；这里只加一个演示型号（P2-04b 添加设备的温控器表单用）
+if (mockFlag('newco.mockCategoryForms')) {
+  SEED.push([6, 'room_thermostat', 'FCU-TH Modbus', '风机盘管温控器（通用映射）', 'active', 'manual', null, '', [['default', '通用映射', 'fcu_thermostat', [['published', { polls: [{ fc: 3, start: 0, count: 5, interval_s: 30 }],
+    points: [P('temp_c', 0, 'int16', '°C', { scale: 0.1 }), P('room_sp_c', 1, 'int16', '°C', { scale: 0.1 }), P('on_off', 2, 'uint16', ''), P('hvac_mode', 3, 'uint16', ''), P('fan_speed', 4, 'uint16', '')] }]]]]])
+}
 // 规格（P2-01b，开关 MODEL_SPEC）：每个型号一条默认规格（后缀空，跟随系列），用到时补；DTSU666（2 号）另带两条规格做演示
 const SPEC_SEED = { 2: [['-H', { ct_ratio: 100, i_max_a: 6 }], ['-M', { ct_ratio: 200, i_max_a: 6 }]] }
 const hash = (o) => { const s = JSON.stringify(o); let h = [0x811c9dc5, 0x1234567, 0x9e3779b9, 0x85ebca6b]; for (let i = 0; i < s.length; i++) h = h.map((x, j) => Math.imul(x ^ s.charCodeAt(i), 16777619 + j * 2)); return h.map((x) => (x >>> 0).toString(16).padStart(8, '0')).join('').repeat(2) }

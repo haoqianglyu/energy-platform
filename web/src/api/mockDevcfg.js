@@ -1,7 +1,7 @@
 // 二期第 8 段：项目设备配置的模拟（/api/admin/gateways/{id}/device-config|buses|configs、/api/admin/projects/{id}/config-devices、
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
-import { energyTotalsOf, multiTotal409 } from './mockEnergy.js'
+import { energyTotalsOf, multiTotal409, areaIdsOf } from './mockEnergy.js'
 import { modelRows, profileRows, modelInfo, categoryRows, specRow, formKindOf } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
@@ -15,6 +15,8 @@ const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) &&
 const writes = (me) => sees(me) && me.caps.devices.access === 'rw'
 const pub = (mid) => profileRows().filter((p) => p.model_id === mid && p.status === 'published').sort((a, b) => b.id - a.id)
 const transport = (c) => c?.transport || 'modbus'
+// 总线上的地址键（同 newco/siteconf.py ADDR_KEY）
+const ADDR_KEY = { modbus_rtu: 'unit_id', modbus_tcp: 'unit_id', lorawan_ug65: 'dev_eui', miot_plug: 'host' }
 // device.kind 是类别的旧分类（legacy_kind：meter / compressor / …），同后端配入时写的值；用电分类按 kind = meter 认电表
 const kindOf = (code) => categoryRows().find((c) => c.code === code)?.legacy_kind || 'other'
 
@@ -207,9 +209,17 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
-    // 表单族多填的 form（P2-03b）：开关关时带了 422；开时按 newco/category_forms.py 的 assign_values 校验（区域存不存在、传感器接入线这些不查）。只校验不存（假数据不回显）
+    // 表单族多填的 form（P2-03b）：开关关时带了 422；开时按 newco/category_forms.py 的 assign_values 校验（含区域、计量对象属不属于本项目，传感器接网关与否）。只校验不存（假数据不回显）
     if (body.form !== undefined && me?.features?.category_forms !== true) return err(422, 'form: Extra inputs are not permitted', 'validation_failed')
-    if (me?.features?.category_forms === true) { const fb = checkForm(formKindOf(md?.category_code), body.form || {}, md?.rated); if (fb) return fb }
+    // 同一总线上的地址冲突（同后端 _addr_conflict：地址键按总线驱动取 siteconf.ADDR_KEY，只看同网关同总线的在用设备，不分大小写；
+    // 在表单族校验之前；温控器一次加一层逐间顺延地址时能演示到）
+    const ak = ADDR_KEY[g?.buses.find((x) => x.code === body.bus)?.driver], av = ak && String(body.conn?.[ak]).toLowerCase()
+    const taken = ak && db.devs.find((x) => x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && x.conn?.[ak] != null && String(x.conn[ak]).toLowerCase() === av)
+    if (taken) return err(422, `同一总线上 ${ak}=${body.conn[ak]} 已被设备 ${taken.code} 占用`, 'config_invalid')
+    if (me?.features?.category_forms === true) {
+      const live = db.devs.filter((x) => x.station_id === sid), sees = { gateway: body.gateway_id ?? null, areas: areaIdsOf(sid, { devices: () => live }), devs: new Set(live.filter((x) => x.status === 'active').map((x) => x.id)) }
+      const fb = checkForm(formKindOf(md?.category_code), body.form || {}, md?.rated, sees); if (fb) return fb
+    }
     const code = `AS-${own === 'customer' ? 'C' : 'P'}${db.did + 1}`
     const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? code, sn: a?.sn ?? (nw?.sn || code), ownership: a ? a.ownership || 'platform' : own }
     const { ownership, ...bound } = hw
@@ -302,13 +312,18 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
   return err(404, 'Not Found')
 }
 
-// 配入的 form 校验，同 api_admin_devcfg.py 的 FormFields（多余字段、变比 0~100000）和 category_forms.py 的 assign_values
+// 配入的 form 校验，同 api_admin_devcfg.py 的 FormFields（多余字段、取值范围）和 category_forms.py 的 assign_values；
+// ctx = { gateway: 请求体的 gateway_id, areas: 本项目区域 id, devs: 本项目在用设备 id }（不给就不查这几项）
 const FORM_KEYS = ['wiring', 'ct_ratio', 'area_id', 'access', 'measures_device_id']
 const FORM_FIELDS = { meter: ['wiring', 'ct_ratio', 'area_id'], device: ['area_id'], thermostat: ['area_id'], sensor: ['access', 'measures_device_id', 'area_id'], gateway: [] }
+const ACCESS = ['rs485', 'ai_channel', 'lora_direct', 'lora_node']
 const WIRING_BY_PHASE = { '1P': ['1P2W'], '3P': ['3P3W', '3P4W'] }
-export function checkForm(kind, form, rated) {
+export function checkForm(kind, form, rated, ctx = null) {
   const v = (s) => err(422, s, 'validation_failed'), bad = (s) => err(422, s, 'config_invalid')
   const odd = Object.keys(form).filter((k) => !FORM_KEYS.includes(k)); if (odd.length) return v(`form.${odd[0]}: Extra inputs are not permitted`)
+  if (form.wiring != null && !['1P2W', '3P3W', '3P4W'].includes(form.wiring)) return v('form.wiring: 只能是 1P2W / 3P3W / 3P4W')
+  if (form.access != null && !ACCESS.includes(form.access)) return v(`form.access: 只能是 ${ACCESS.join(' / ')}`)
+  for (const k of ['area_id', 'measures_device_id']) if (form[k] != null && !Number.isInteger(form[k])) return v(`form.${k}: 要是整数`)
   if (form.ct_ratio != null && !(typeof form.ct_ratio === 'number' && form.ct_ratio > 0 && form.ct_ratio <= 100000)) return v('form.ct_ratio: 要大于 0、不超过 100000')
   const extra = Object.keys(form).filter((k) => form[k] != null && !(FORM_FIELDS[kind] || []).includes(k)).sort()
   if (extra.length) return bad(`表单族 ${kind} 的设备不收 ${extra.join(', ')}`)
@@ -319,6 +334,15 @@ export function checkForm(kind, form, rated) {
     if (extCt === true && form.ct_ratio == null) return bad('外接互感器的电表要填互感器变比 ct_ratio')
     if (extCt === false && form.ct_ratio != null) return bad('型号不外接互感器，不收 ct_ratio')
   } else if (kind === 'thermostat' && form.area_id == null) return bad('温控器要选房间 area_id')
-  else if (kind === 'sensor' && form.access == null) return bad('传感器要选接入方式 access')
+  else if (kind === 'sensor') {
+    const acc = form.access
+    if (acc == null) return bad('传感器要选接入方式 access')
+    if (['lora_direct', 'lora_node'].includes(acc)) return bad(`接入方式 ${acc} 待接入线，暂不能选`)
+    if (ctx && acc === 'rs485' && ctx.gateway == null) return bad('直连 485 的传感器要选网关和总线')
+    if (ctx && acc === 'ai_channel' && ctx.gateway != null) return bad('接在采集模块通道上的传感器不直接接网关；通道在采集模块的测点上指过来（测点计量对象）')
+    if (form.measures_device_id == null && form.area_id == null) return bad('传感器要选测的是哪台设备（measures_device_id）或哪个区域（area_id）')
+  }
+  if (ctx && form.area_id != null && !ctx.areas.has(form.area_id)) return bad(`区域 #${form.area_id} 不存在或不属于本项目`)
+  if (ctx && form.measures_device_id != null && !ctx.devs.has(form.measures_device_id)) return bad(`计量对象 #${form.measures_device_id} 不存在、不属于本项目、已移出或是自己`)
   return null
 }
