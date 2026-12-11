@@ -14,7 +14,7 @@ import { snapMove, TOL } from './snap.js'
 import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
-const emit = defineEmits(['move', 'select'])
+const emit = defineEmits(['move', 'select', 'rename'])
 const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
 const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
@@ -151,7 +151,9 @@ function wheel(e) {
 const zoomBy = (k) => { v.value = zoomAt(v.value, v.value.z * k, size.value.w / 2, size.value.h / 2) }
 const zoomTo = (z) => zoomBy(clampZ(z) / v.value.z)
 const fit = () => { if (props.layout && size.value.w) v.value = fitView(frame2D(props.layout), size.value.w, size.value.h - 44) }   // 底下 44 留给缩放条
-defineExpose({ fit, zoomTo })
+/** 把一台设备挪到画布正中（右栏清单点名字、问题条「定位」、?select= 进来），缩放不变 */
+function focusOn(id) { const b = boxOf(id); if (b && size.value.w) v.value = { ...v.value, x: b.x - size.value.w / 2 / v.value.z, y: b.y - (size.value.h - 44) / 2 / v.value.z } }
+defineExpose({ fit, zoomTo, focusOn })
 
 const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable
 function key(e) {
@@ -175,7 +177,8 @@ onMounted(() => {
   ro.observe(el.value)
   addEventListener('keydown', key, true); addEventListener('keyup', key, true)
 })
-watch(() => [size.value.w, !!props.layout], () => { if (!fitted && size.value.w && props.layout) { fitted = true; fit() } })
+// 第一次量到尺寸：适应窗口；?select= 进来（问题清单「去摆放」）再对着那台
+watch(() => [size.value.w, !!props.layout], () => { if (!fitted && size.value.w && props.layout) { fitted = true; fit(); if (props.selected) focusOn(props.selected) } })
 onBeforeUnmount(() => { ro?.disconnect(); stop(); removeEventListener('keydown', key, true); removeEventListener('keyup', key, true); removeEventListener('blur', blur) })
 // 点阵间距 = 吸附步长 10 px（snap.js GRID）× 缩放；缩到 75% 以下点太密，隔一个画一个（仍落在格点上）
 const dots = computed(() => { if (!grid.value || props.preview) return { backgroundImage: 'none' }
@@ -186,7 +189,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 
 <template>
   <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas"
-       @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent>
+       @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
       <template #overlay>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px`, '--ted-halo': `${3 / v.z}px` }">

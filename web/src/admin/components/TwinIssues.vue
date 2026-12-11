@@ -1,9 +1,11 @@
 <script setup>
 // 问题清单的行（界面设计 1.4）：错误红色圆叉 / 提醒琥珀三角 / 提示灰色圆 i；对象名粗体 + 一句话；导入时带「文档里的位置」。
-// 页签、发布弹窗、导入弹窗共用。locate：点整行在预览图上定位（有对应设备时）；PR-6 没有编辑器，不显示右侧动作。
+// 页签、发布弹窗、导入弹窗共用。locate：点整行在预览图上定位（有对应设备时）。
+// place：给了编辑器地址（能编辑、电脑宽度），「新设备没摆到图上」的行右侧出「去摆放」，进编辑器并选中这台（?select=）。
 import { CircleX, TriangleAlert, Info } from '@lucide/vue'
+import { RouterLink } from 'vue-router'
 import { LEVEL } from '../twin.js'
-defineProps({ rows: Array, locate: Boolean, showPath: Boolean })
+defineProps({ rows: Array, locate: Boolean, showPath: Boolean, place: String })
 const emit = defineEmits(['locate'])
 const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text-warning-ink'], info: [Info, 'text-muted-foreground'] }
 </script>
@@ -18,6 +20,8 @@ const ICON = { error: [CircleX, 'text-destructive'], warn: [TriangleAlert, 'text
         <div class="font-medium">{{ i.title }}<span v-if="showPath && i.path" class="ml-2 font-mono text-xs font-normal text-muted-foreground">{{ i.path }}</span></div>
         <p class="mt-0.5 break-words text-muted-foreground">{{ i.msg }}</p>
       </div>
+      <RouterLink v-if="place && i.code === 'new_device' && i.dev" :to="`${place}?select=${encodeURIComponent(i.dev)}`" class="ml-auto shrink-0 self-center text-sm font-medium text-primary hover:underline"
+                  data-testid="twin-issue-place" @click.stop>去摆放</RouterLink>
     </li>
   </ul>
 </template>

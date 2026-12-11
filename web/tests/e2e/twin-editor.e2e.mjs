@@ -5,6 +5,7 @@
 // 继续编辑 / 用我的覆盖 / 载入第 N 版 / 丢弃的文案各走一遍；手机宽度只出「编辑请用电脑打开」且不请求编辑器的代码；只读角色看到「没有编辑权限」。
 // E2b 画布：点一下不进撤销栈、从「未摆放」拖出 4#（一次拖动 = 一步撤销）、⌥ 暂时不吸附（松开当场吸回）、Esc 放回原处、
 // ⌘ + 滚轮以鼠标为中心缩放、空格 + 拖平移（切走窗口后空格不卡住）、拖到边上自动滚但不会把设备甩出去。
+// E3a：页签「去摆放」进编辑器选中并居中、双击改名（图上即时变）、H 隐藏 / 眼睛恢复、底栏定位。
 //   cd web && node tests/e2e/twin-editor.e2e.mjs                  # 自己起 dev server
 //   BASE=http://127.0.0.1:5173 node tests/e2e/twin-editor.e2e.mjs   # 用已经起着的
 // 不在 CI 跑（改 CI 工作流按高风险处理，另开 PR）；失败时退出码 1。
@@ -176,6 +177,29 @@ try {
   check(q1[0] > right && q1[0] <= right + 400 + 160, `拖到右边缘停 4 秒：自动滚了（1# x ${q0[0]} → ${q1[0]}），夹在整幅图右边 + 400 以内（最右设备 ${right}）`)
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
   await p.context().close()
+
+  // 5 右栏、隐藏 / 恢复、底栏（E3a）：页签问题清单「去摆放」→ 编辑器选中 4#、居中；双击改名；H 隐藏、眼睛恢复；底栏定位
+  p = await page({ 'newco.twinEditor.tipSeen': '1' }); await go(p, '/projects/21?tab=twin')
+  await p.getByTestId('twin-issue-place').first().click(); await ready(p); await sleep(300)
+  const cb = await p.getByTestId('twin-canvas').boundingBox(), [ux, uy] = await mid(p, 'c4')
+  check(p.url().includes('select=c4') && (await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机') && Math.abs(ux - (cb.x + cb.width / 2)) < 60,
+    `「去摆放」进编辑器：选中 4#、右栏是它、画布居中（离中线 ${Math.round(ux - cb.x - cb.width / 2)} px）`)
+  await p.getByRole('button', { name: '适应窗口' }).click(); await sleep(150); await node(p, 'c1').dblclick(); await sleep(150)
+  check(await p.getByTestId('twin-name').evaluate((el) => el === document.activeElement), '双击设备：焦点进右栏名称框')
+  await p.keyboard.type('主机 A'); await sleep(100)
+  const live1 = await node(p, 'c1').textContent()
+  await p.keyboard.press('Enter'); await sleep(150)
+  check(live1.includes('主机 A') && (await p.getByTestId('twin-undo').getAttribute('title')).includes('改名 1# 空压机') && (await p.getByTestId('twin-name-note').textContent()).includes('仍叫「1# 空压机」'),
+    '改名：打字时图上即时变，回车算一步「改名」，写明台账里仍叫原名')
+  await node(p, 'c2').click(); await p.keyboard.press('h'); await sleep(150)
+  check((await node(p, 'c2').count()) === 0 && (await p.getByTestId('twin-undo').getAttribute('title')).includes('隐藏 2# 空压机'), 'H：2# 从图上隐藏')
+  await p.getByTestId('twin-panel-map').click(); await p.getByTestId('twin-eye-c2').click(); await sleep(150)
+  check((await node(p, 'c2').count()) === 1 && (await p.locator('[data-testid=twin-dev-list] [data-id=c2]').getAttribute('data-state')) === 'placed', '眼睛按钮：2# 恢复回原位')
+  check((await p.getByTestId('twin-issue-bar').textContent()).includes('4# 空压机'), '底栏：第一条是「4# 空压机 没摆到图上」')
+  await p.getByTestId('twin-issue-locate').click(); await sleep(150)
+  check((await p.getByTestId('twin-dev-props').textContent()).includes('4# 空压机'), '底栏「定位」：选中 4#')
+  check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
+  await close(p)
 
   // 3 手机：不加载编辑器代码；只读角色：没有编辑权限
   p = await page({}, { width: 390, height: 844 }); const urls = []; p.on('request', (r) => urls.push(r.url()))
