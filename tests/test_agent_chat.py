@@ -99,6 +99,73 @@ class FakeAnswer(unittest.TestCase):
                 q.finish(1, "done", **{col: 1})
 
 
+class _Cur:
+    def __init__(self, rowcount=0, row=None):
+        self.rowcount, self._row = rowcount, row
+
+    def fetchone(self):
+        return self._row
+
+
+class _Tx:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class FakeConn:
+    """假连接：记下执行过的语句；broken=True 时第一条非 LISTEN 语句抛 OSError（模拟断线）。queued = 待领的任务 id。"""
+    def __init__(self, broken=False, queued=()):
+        self.broken, self.queued, self.closed, self.log = broken, list(queued), False, []
+
+    def execute(self, q, args=()):
+        text = repr(q)
+        self.log.append(text)
+        if "LISTEN" in text:
+            return _Cur()
+        if self.broken:
+            raise OSError("server closed the connection unexpectedly")
+        if "FOR UPDATE SKIP LOCKED" in text:
+            return _Cur(row=(self.queued.pop(0), 1.0, 1, 2, "问题", None, None) if self.queued else None)
+        return _Cur(rowcount=1 if "status = 'running'" in text else 0)
+
+    def transaction(self):
+        return _Tx()
+
+    def notifies(self, timeout=None, stop_after=None):
+        return iter(())
+
+    def close(self):
+        self.closed = True
+
+
+class Reconnect(unittest.TestCase):
+    def test_serve_reconnects_after_connection_error(self):
+        """第一条连接上的语句抛错（断线）→ 关掉它、线程不退出；下一轮新连接上重新 LISTEN，之后照常领任务交给处理函数。"""
+        conns = [FakeConn(broken=True), FakeConn(queued=[42])]
+        made = []
+
+        def connect():
+            made.append(conns[len(made)])
+            return made[-1]
+        q = taskq.TaskQueue(chat.SPEC, connect)
+        stop, handled = threading.Event(), []
+
+        def handle(q_, t):
+            handled.append(t.id)
+            stop.set()
+        with self.assertLogs("agent.taskq", "ERROR") as cm:
+            q.serve(handle, stop, poll_s=0, retry_s=0)
+        self.assertIn("领取线程出错", "\n".join(cm.output))
+        self.assertEqual(len(made), 2)
+        self.assertTrue(conns[0].closed)
+        self.assertTrue(any("LISTEN" in x and "agent_chat" in x for x in conns[1].log))   # 新连接重新 LISTEN
+        self.assertEqual(handled, [42])
+        self.assertTrue(conns[1].closed)   # 退出时关连接
+
+
 class Wording(unittest.TestCase):
     def test_step_and_fail_texts_are_fixed_chinese(self):
         """步骤 / 失败说明是固定中文句：没有 ASCII 字母和数字（站码、id、SQL、英文错误都进不来）。"""

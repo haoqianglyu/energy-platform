@@ -98,6 +98,7 @@ class TaskQueue:
                     return None
                 tid, waited = r[0], float(r[1])
                 budget = sp.total_timeout_s - waited
+                # 按问答现在的数字（排队 60 / 总 240 / 最少 10 秒）预算不会不足 10 秒；这一支留给排队上限更长的任务表
                 if waited > sp.queue_timeout_s or budget < sp.min_budget_s:
                     c.execute(self._sql.SQL("UPDATE {t} SET status = 'failed', finished_at = now(), fail_reason = %s "
                                             "WHERE id = %s").format(t=self.t),
@@ -110,7 +111,8 @@ class TaskQueue:
 
     # ------------------------------------------------------------------ 写进度 / 结果（都只写 running 的行）
     def add_step(self, tid: int, text: str) -> bool:
-        """追加一条步骤进度 {at, text}。行已不是 running（被清理）→ False，处理函数应就此停下。"""
+        """追加一条步骤进度 {at, text}。行已不是 running（被清理）→ False，处理函数应就此停下。
+        text 只能来自 newco/agent_chat.py 的固定模板（现在靠调用方守；P2-12b 接模型时改成传模板键和空位、由那里拼句）。"""
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         q = self._sql.SQL("UPDATE {t} SET steps = steps || jsonb_build_array(jsonb_build_object('at', %s::text, 'text', %s::text)) "
                           "WHERE id = %s AND status = 'running'").format(t=self.t)

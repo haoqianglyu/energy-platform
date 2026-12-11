@@ -7,6 +7,7 @@
 （同时验证两边的授权够用且不多给）。自己建两个站（借演示站的租户和组织节点），用完删掉（问答行随站级联删）。
 """
 import os
+import re
 import threading
 import time
 import unittest
@@ -18,6 +19,15 @@ from zoneinfo import ZoneInfo
 
 from newco import api  # noqa: F401  先加载 api（路由由它挂载）
 from newco import agent_chat as AC
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+MIGRATION = ROOT / "deploy/db/init/99zs-agent-chat.sql"
+ROLLBACK = ROOT / "deploy/db/rollback/99zs-agent-chat.sql"
+
+
+def _strip_tx(sql: str) -> str:
+    return re.sub(r"^\s*(BEGIN|COMMIT);\s*$", "", sql, flags=re.M)
+
 
 DSN = os.environ.get("TEST_DB_DSN")
 NOT_PLATFORM = ("agent_demo", "demo-admin", "east", "demo-operator", "viewer", "ai-agent")   # 代理商、租户管理员、管理员、运维员、巡查员、AI 巡检
@@ -316,6 +326,66 @@ class AgentChatDbTest(unittest.TestCase):
             with self.subTest(sql=sql), self.assertRaises(self.psycopg.errors.InsufficientPrivilege):
                 ac.execute(sql, (cid,))
         ac.execute("UPDATE agent_chat SET status = 'running' WHERE id = %s", (cid,))
+
+    # ---------- 迁移往返 ----------
+    def test_migration_rerun_rollback_and_reapply(self):
+        """在临时库里实际执行（事务里做，最后回滚）：正迁连跑两遍结果相同、不动已有行 → 反向 SQL → 表和台账行没了、备份表在 →
+        再正迁：表回来、授权回来（newco_api 能插、newco_agent 能领）。"""
+        cid = self.row(question="回滚前的问题")
+        E = self.psycopg.errors
+        grants_sql = ("SELECT grantee, privilege_type, string_agg(column_name, ',' ORDER BY column_name) FROM information_schema.column_privileges "
+                      "WHERE table_name = 'agent_chat' AND grantee LIKE 'newco%%' GROUP BY 1, 2 ORDER BY 1, 2")
+        shape_sql = ("SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns "
+                     "WHERE table_name = 'agent_chat'")
+        fwd = _strip_tx(MIGRATION.read_text(encoding="utf-8"))
+        with self.su.transaction(force_rollback=True):
+            before = (self.su.execute(grants_sql).fetchall(), self.q(shape_sql))
+            self.su.execute(fwd)
+            self.su.execute(fwd)                                                   # 连跑两遍（幂等）
+            self.assertEqual((self.su.execute(grants_sql).fetchall(), self.q(shape_sql)), before)
+            self.assertEqual(self.get_row(cid)[0], "queued")                         # 重跑不动已有数据
+            self.su.execute("CREATE TABLE IF NOT EXISTS schema_migrations (filename text PRIMARY KEY, sha256 text NOT NULL, "
+                            "applied_at timestamptz NOT NULL DEFAULT now(), run_count integer NOT NULL DEFAULT 1)")
+            self.su.execute("INSERT INTO schema_migrations (filename, sha256) VALUES ('99zs-agent-chat.sql', 'x') ON CONFLICT DO NOTHING")
+            self.su.execute(_strip_tx(ROLLBACK.read_text(encoding="utf-8")))
+            self.assertEqual(self.q("SELECT to_regclass('agent_chat'), to_regclass('agent_chat_id_seq')"), (None, None))
+            self.assertIsNone(self.q("SELECT 1 FROM schema_migrations WHERE filename = '99zs-agent-chat.sql'"))
+            self.assertEqual(self.q("SELECT question, status FROM agent_chat_backup_99zs WHERE id = %s", cid), ("回滚前的问题", "queued"))
+            self.su.execute(fwd)                                                   # 再正迁
+            with self.assertRaises(E.DuplicateTable), self.su.transaction():         # 旧备份表还在：反向 SQL 整个中止，表不动
+                self.su.execute(_strip_tx(ROLLBACK.read_text(encoding="utf-8")))
+            self.assertEqual(self.q("SELECT to_regclass('agent_chat')::text"), ("agent_chat",))
+            self.assertEqual((self.su.execute(grants_sql).fetchall(), self.q(shape_sql)), before)
+            self.assertEqual(self.q("SELECT count(*) FROM agent_chat"), (0,))
+            self.su.execute("SET LOCAL ROLE newco_api")
+            nid = self.q("INSERT INTO agent_chat (station_id, user_id, question) VALUES (%s, %s, '再正迁') RETURNING id",
+                         self.a["id"], self.uid["platform-admin"])[0]
+            self.su.execute("SET LOCAL ROLE newco_agent")
+            self.assertEqual(self.q("SELECT id FROM agent_chat WHERE status = 'queued' FOR UPDATE SKIP LOCKED"), (nid,))
+
+    def test_flag_off_audit_matches_base(self):
+        """AI_CHAT=0 时操作日志列表 / 类别筛选 / 导出和合并前逐字段相同。基线来自 origin/feat/p2-11b-devfind（0c165dc）的代码对同一
+        临时库的实际响应（脚本：对同一条 grant.create 记录请求这几个接口，两边输出 diff 为空），这里写死；at 随运行环境时区变，不比。"""
+        tid = f"zz-chat-baseline-{uuid.uuid4().hex[:6]}"
+        self.su.execute("INSERT INTO audit_log (actor_login, actor_role, action, target_type, target_id, detail, result, at) VALUES "
+                        "('platform-admin', 'platform_admin', 'grant.create', 'grant', %s, '{\"k\": 1}', 'ok', '2026-12-01T10:00:00+08:00')",
+                        (tid,))
+        item = {"action": "grant.create", "action_name": "新增授权", "actor_agent_id": None, "actor_id": None,
+                "actor_login": "platform-admin", "actor_role": "platform_admin", "agent_id": None, "detail": {"k": 1}, "ip": "",
+                "result": "ok", "station_id": None, "target_id": tid, "target_type": "grant", "tenant_id": None}
+        page = {"next_cursor": None, "page": 1, "page_size": 20, "total": 1}
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
+            for params in ({"target_id": tid}, {"target_id": tid, "category": "grant"}):
+                with self.subTest(params=params):
+                    out = self.req("platform-admin", "GET", "/api/admin/audit", params=params).json()
+                    items = out.pop("items")
+                    self.assertEqual(out, page)
+                    self.assertEqual([{k: v for k, v in i.items() if k not in ("id", "at")} for i in items], [item])
+            r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "ai"})
+            self.assertEqual((r.status_code, r.json()), (400, {"code": "bad_request", "detail": "category: 未知类别 ai"}))
+            r = self.req("platform-admin", "GET", "/api/admin/audit/export",
+                         params={"category": "ai", "since": "2026-12-01", "until": "2026-12-02"})
+            self.assertEqual((r.status_code, r.json()), (400, {"code": "bad_request", "detail": "category: 未知类别 ai"}))
 
     # ---------- 领取 ----------
     def test_claim_concurrent_no_duplicates(self):
