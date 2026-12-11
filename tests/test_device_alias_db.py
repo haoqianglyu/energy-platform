@@ -30,6 +30,25 @@ SAMPLES = ("".join(chr(c) for c in range(0xFF01, 0xFF5F)), "　ＣＨ－１　",
            "ｱｲｳ", "①②", "Ｃｈｉｌｌｅｒ　Ａ", "it's", "a\\b")
 
 
+# 合并前（origin/main 9455de7）/api/admin/me 的实际响应，PROJECT_DEVICE_CONFIG=0、ENERGY_CONFIG=1、PROJECT_STAGE_FLOW=0。
+# 来源：git archive 9455de7 导出到临时目录，在 CI 同样的种子库上用 TestClient 以 platform-admin / agent_demo 登录取 GET /api/admin/me，
+# 原样写在这里（caps 写成 {功能: (access, scope)}；代理商的 id / 名称由夹具从种子里查，见 _me_baseline）。
+ME_CAPS_BASELINE = {
+    "platform-admin": {
+        "account": ("rw", "self"), "agents": ("rw", "platform"), "alarms": ("rw", "platform"), "audit": ("ro", "platform"),
+        "brand": ("rw", "platform"), "devices": ("rw", "platform"), "gateways": ("rw", "platform"),
+        "licenses": ("rw", "platform"), "maintenance": ("rw", "platform"), "models": ("rw", "platform"),
+        "overview": ("ro", "platform"), "projects": ("rw", "platform"), "registry": ("rw", "platform"),
+        "settings": ("rw", "platform"), "twin_layout": ("rw", "platform"), "twin_models": ("ro", "platform"),
+        "users": ("rw", "platform")},
+    "agent_demo": {
+        "account": ("rw", "self"), "agents": ("ro", "agent"), "alarms": ("rw", "agent"), "audit": ("ro", "agent"),
+        "brand": ("rw", "agent"), "devices": ("rw", "agent"), "gateways": ("rw", "agent"), "licenses": ("ro", "agent"),
+        "maintenance": ("rw", "agent"), "models": ("ro", "agent"), "overview": ("ro", "agent"), "projects": ("rw", "agent"),
+        "registry": ("rw", "agent"), "settings": ("none", None), "twin_layout": ("rw", "agent"),
+        "twin_models": ("none", None), "users": ("rw", "agent")},
+}
+
 def _strip_tx(sql: str) -> str:
     return re.sub(r"^\s*(BEGIN|COMMIT);\s*$", "", sql, flags=re.M)
 
@@ -268,9 +287,24 @@ class AliasDbTest(unittest.TestCase):
                     self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
         self.assertEqual(self.aliases(d), [(d, "zz 甲", "manual")])
 
+    def _me_baseline(self, who):
+        """合并前的 /api/admin/me 完整响应（features 不含 ai_chat）。"""
+        caps = {k: {"access": a, "scope": sc} for k, (a, sc) in ME_CAPS_BASELINE[who].items()}
+        features = {"project_device_config": False, "energy_config": True, "project_stage_flow": False}
+        if who == "platform-admin":
+            return {"username": "platform-admin", "display_name": "平台管理员", "tenant_id": None, "roles": ["platform_admin"],
+                    "role": "platform_admin", "role_name": "平台管理员", "customer_side": False, "caps": caps, "features": features,
+                    "scopes": [{"kind": "platform", "label": "全部（整个平台）", "org_unit": None, "role": "platform_admin",
+                                "role_name": "平台管理员", "station": None, "tenant_id": None}]}
+        name = self.q("SELECT name FROM agent WHERE id = %s", self.agent_a)[0]
+        return {"username": "agent_demo", "display_name": "示例代理商管理员", "tenant_id": None, "roles": ["agent_admin"],
+                "role": "agent_admin", "role_name": "代理商管理员", "customer_side": False, "caps": caps, "features": features,
+                "scopes": [{"agent": {"id": self.agent_a, "name": name}, "kind": "agent", "label": f"代理商「{name}」名下全部站点",
+                            "org_unit": None, "role": "agent_admin", "role_name": "代理商管理员", "station": None, "tenant_id": None}]}
+
     def test_flag_off_old_responses_match_baseline(self):
         """开关关着时旧接口和合并前（origin/main 9455de7）逐字段相同，对照写死的基线，不是本分支开 / 关互比：
-        /api/admin/me 的顶层键、caps 的功能清单、features 的旧键和值与合并前相同，只多 ai_chat = false；
+        /api/admin/me（平台管理员、代理商管理员）除 features.ai_chat = false 外整份和合并前相同；
         设备有别名时，项目用电配置（电表）的响应仍是合并前的字段和值。"""
         st = self.station()
         meter = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) "
@@ -278,19 +312,13 @@ class AliasDbTest(unittest.TestCase):
         self.add_raw(meter, "zz 总表")
         env = {"AI_CHAT": "0", "PROJECT_DEVICE_CONFIG": "0", "ENERGY_CONFIG": "1", "PROJECT_STAGE_FLOW": "0"}
         with mock.patch.dict(os.environ, env):
-            me = self.req("platform-admin", "GET", "/api/admin/me").json()
+            me = {who: self.req(who, "GET", "/api/admin/me").json() for who in ("platform-admin", "agent_demo")}
             meters = self.req("platform-admin", "GET", f"/api/admin/projects/{st}/energy-meters").json()
-        # 合并前的 /api/admin/me（platform-admin）：顶层键、能力清单、features 旧键都写死
-        self.assertEqual(set(me), {"username", "display_name", "tenant_id", "roles", "scopes", "role", "role_name", "customer_side",
-                                   "caps", "features"})
-        self.assertEqual((me["username"], me["role"], me["customer_side"], me["roles"]), ("platform-admin", "platform_admin", False,
-                                                                                         ["platform_admin"]))
-        self.assertEqual(set(me["caps"]), {"overview", "agents", "projects", "users", "devices", "gateways", "audit", "licenses", "models",
-                                           "registry", "twin_models", "twin_layout", "alarms", "maintenance", "settings", "brand",
-                                           "account"})
-        self.assertEqual(me["caps"]["devices"], {"access": "rw", "scope": "platform"})
-        self.assertEqual(me["features"], {"project_device_config": False, "energy_config": True, "project_stage_flow": False,
-                                          "ai_chat": False})   # 合并前三个键原样，只多 ai_chat
+        # /api/admin/me：除 features.ai_chat 外，整份响应和合并前的基线逐字段相同（平台管理员、代理商管理员各一份）
+        for who in ("platform-admin", "agent_demo"):
+            with self.subTest(who=who):
+                self.assertEqual(me[who]["features"].pop("ai_chat"), False)
+                self.assertEqual(me[who], self._me_baseline(who))
         with mock.patch.dict(os.environ, {**env, "PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "0", "PROJECT_STAGE_FLOW": "1"}):
             self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
                              {"project_device_config": True, "energy_config": False, "project_stage_flow": True, "ai_chat": False})
