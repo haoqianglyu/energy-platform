@@ -485,6 +485,7 @@
    "customer_side": false,
    "display_name": "平台管理员",
    "features": {
+    "ai_chat": false,
     "energy_config": false,
     "project_device_config": true,
     "project_stage_flow": false

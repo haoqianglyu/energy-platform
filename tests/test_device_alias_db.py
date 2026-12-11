@@ -318,10 +318,11 @@ class AliasDbTest(unittest.TestCase):
         for who in ("platform-admin", "agent_demo"):
             with self.subTest(who=who):
                 self.assertEqual(me[who]["features"].pop("ai_chat"), False)
+                self.assertEqual(me[who]["features"].pop("model_spec"), False)   # #159 加的键，关时为 false
                 self.assertEqual(me[who], self._me_baseline(who))
         with mock.patch.dict(os.environ, {**env, "PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "0", "PROJECT_STAGE_FLOW": "1"}):
             self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
-                             {"project_device_config": True, "energy_config": False, "project_stage_flow": True, "ai_chat": False})
+                             {"project_device_config": True, "energy_config": False, "project_stage_flow": True, "ai_chat": False, "model_spec": False})
         # 合并前的项目用电配置：字段集合和值（没配置的电表）
         self.assertEqual(meters, {"station_id": st, "items": [{
             "device_id": meter, "code": "zz-m1", "name": "测试电表", "status": "active", "configured": False, "is_total": False,

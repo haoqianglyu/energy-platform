@@ -239,7 +239,7 @@ class AgentChatDbTest(unittest.TestCase):
             r = self.req("platform-admin", "GET", "/api/admin/audit", params={"category": "ai"})
             self.assertEqual((r.status_code, r.json()["detail"]), (400, "category: 未知类别 ai"))
             self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
-                             {"project_device_config": False, "energy_config": True, "ai_chat": False, "project_stage_flow": False})
+                             {"project_device_config": False, "energy_config": True, "ai_chat": False, "model_spec": False, "project_stage_flow": False})
         self.assertEqual(self.count(), n)
 
     def test_gates(self):
