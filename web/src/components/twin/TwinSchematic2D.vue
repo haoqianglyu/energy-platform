@@ -41,11 +41,11 @@ const boxes = computed(() => new Map(props.layout.devices.filter((d) => V.value.
 })))
 const typeOf = computed(() => Object.fromEntries(props.layout.devices.map((d) => [d.id, d.type])))
 const pipes = computed(() => {
-  const drawn = [], auto = new Set()
+  const drawn = [], auto = new Set(), obs = [...boxes.value.values()]   // obs：只在 A 跑到 B 右边的绕行里用（自动排布不会出现），避开别的设备
   return pipes2D(props.layout).map((p) => {
     const ab = `${p.a[0]}>${p.b[0]}`
     if (!V.value.pipes?.[p.id] && auto.has(ab)) return null   // 同一对设备之间多根管（不同接口）：自动走线会重合，只画一根（同自动排布图的 links）
-    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]]))
+    const pts = V.value.pipes?.[p.id] || (auto.add(ab), routePts(boxes.value.get(p.a[0]), boxes.value.get(p.b[0]), 'h', typeOf.value[p.a[0]], typeOf.value[p.b[0]], obs))
     if (!pts) return null
     const loop = props.live?.scene?.loops?.[LOOP_OF[p.medium]]
     const ends = [p.a[0], p.b[0]].map((id) => byId.value[id]).filter((d) => d && EQUIP.has(d.type))

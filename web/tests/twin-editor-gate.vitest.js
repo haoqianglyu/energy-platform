@@ -36,6 +36,17 @@ test('手机：「编辑请用电脑打开」+ 草稿只读预览，编辑器那
   expect($('twin-editor')).not.toBeNull(); expect(loaded.n).toBe(1)
 })
 
+test('手机：预览读失败写原因、给重试，不一直转骨架；重试成功出图', async () => {
+  me.value = fixtureMe('platform_admin')
+  Object.assign(api, { project: async () => ({ id: 21, name: '一号空压站' }), twin: vi.fn().mockRejectedValueOnce(Object.assign(new Error('网络断了'), { status: 0 })).mockResolvedValue({ can_edit: true, draft: null }),
+    twinPreview: vi.fn(async () => ({ layout: mockTwinLayout() })), twinLive: async () => null })
+  const w = await open(true)
+  expect($('twin-phone-error').textContent).toContain('没读到图：网络断了'); expect($('twin-phone-preview').querySelector('.tw2d-wrap, .animate-pulse')).toBeNull()
+  $('twin-phone-retry').click(); await settle()
+  expect($('twin-phone-error')).toBeNull(); expect(api.twinPreview).toHaveBeenCalledWith(21, { source: 'current' }); expect($('twin-phone-preview').querySelector('.tw2d-wrap')).not.toBeNull()
+  w.unmount(); document.body.innerHTML = ''
+})
+
 test('提示条真的显示出来（这条路由不在 AdminLayout 里，门口自己挂了 Toaster；这里不 mock vue-sonner）', async () => {
   me.value = fixtureMe('platform_admin')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } })

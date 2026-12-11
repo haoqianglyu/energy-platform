@@ -23,3 +23,5 @@ export function dropPipes(L, ids) {
   return { ...L, ...(L.links && { links: L.links.filter(([a, b]) => keep(a, b)) }),
     ...(L.topology?.pipes && { topology: { ...L.topology, pipes: L.topology.pipes.filter((p) => keep(p.a?.[0], p.b?.[0])) } }) }
 }
+/** 和 b 相交的占位（中心 + 宽高，贴边不算）：拖动中的重叠提示、对齐线文字避让用 */
+export const overlaps = (b, others) => others.filter((o) => Math.abs(o.x - b.x) < (o.w + b.w) / 2 - 0.5 && Math.abs(o.y - b.y) < (o.h + b.h) / 2 - 0.5)

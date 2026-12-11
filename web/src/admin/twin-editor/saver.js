@@ -12,8 +12,14 @@ export function makeSaver(put, current) {
   /** 打开 / 载入对方的：draft_rev 一律用草稿接口给的；saved = 打开时的改动层（没改过不存） */
   s.open = (rev, overlay, at = null) => Object.assign(s, { rev, saved: overlay, at, again: false, status: 'idle', conflict: null, error: null })
   s.dirty = () => !sameOverlay(current(), s.saved)
-  s.save = async (rev = s.rev) => {
-    if (s.busy) { s.again = true; return 'queued' }
+  let pending = Promise.resolve('same')
+  /** 在途那次（连同排在它后面的那次）的结果；没有在途的就是上一次的 */
+  s.settled = () => pending
+  s.save = (rev = s.rev) => {
+    if (s.busy) { s.again = true; return Promise.resolve('queued') }
+    return (pending = run(rev))
+  }
+  async function run(rev) {
     const body = current()
     if (rev === s.rev && sameOverlay(body, s.saved)) return 'same'
     s.busy = true

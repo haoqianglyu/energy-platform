@@ -20,7 +20,7 @@ const title = computed(() => ({ draft: '别人刚改过这张图', published: `$
 const opts = computed(() => {
   const k = props.info?.kind, n = props.mine?.count || 0
   const mineNew = { act: 'overwrite', icon: Upload, b: '把我的改动存成新草稿', s: k === 'published' ? `你这份是从第 ${props.pubSeq ?? '—'} 版改出来的，发布它会盖掉第 ${props.info.seq} 版里对方的改动` : '你的改动存成一份新草稿', btn: '存成新草稿' }
-  return [{ act: 'keep', icon: Clock, b: '先不保存，继续编辑', s: '你的改动留在这台电脑上，顶栏保持提醒，自动保存先停', btn: '继续编辑', rec: true },
+  return [{ act: 'keep', icon: Clock, b: '先不保存，继续编辑', s: '你的改动留在这台电脑上，顶栏保持提醒，之后再决定', btn: '继续编辑', rec: true },
     ...(k === 'draft' ? [{ act: 'load', icon: Download, b: '放弃我的，载入对方的', s: `你这 ${n} 处改动会丢掉`, btn: '载入对方的' },
       { act: 'overwrite', icon: Upload, b: '用我的覆盖', s: `${who.value}${props.info.theirs?.changes ? `那 ${props.info.theirs.changes} 处改动` : '那份草稿里的改动'}会被盖掉，找不回来`, btn: '用我的覆盖', danger: true }]
       : [{ act: 'load', icon: Download, b: k === 'published' ? `载入第 ${props.info?.seq} 版` : '也丢掉我的', s: `你这 ${n} 处改动会丢掉`, btn: k === 'published' ? '载入' : '丢掉我的' }, mineNew])]

@@ -44,3 +44,24 @@ test('竖向同理：A 跑到 B 下面时从 A 下方出去、绕开两台、从
   expect(ortho(pts)).toBe(true); expect(pts[0]).toEqual([A.x, A.y + A.h / 2]); expect(pts[1][1]).toBeGreaterThan(A.y + A.h / 2)
   expect(crosses(A, pts)).toBe(false); expect(crosses(B, pts, [pts.length - 2])).toBe(false); expect(pts.at(-2)[1]).toBeLessThan(B.y - B.h / 2)
 })
+
+test('A 在 B 右下方、上下有空当：横道走空当正中（不绕到外面）', () => {
+  const pts = routePts({ x: 600, y: 500, w: 100, h: 100 }, { x: 200, y: 100, w: 100, h: 100 }, 'h', 'compressor', 'tank')
+  expect(pts[2][1]).toBe(300)   // B 下沿 150、A 上沿 450 的正中
+})
+
+test('横道避开别的设备（编辑器里未摆放框里的设备）：碰到就推到它外面 40，不从未摆放框里穿', () => {
+  const A = { x: 850, y: 445, w: 150, h: 170 }, B = { x: 251, y: 360, w: 130, h: 300 }, parked = { x: 300, y: 650, w: 150, h: 170 }
+  const free = routePts(A, B, 'h', 'compressor', 'tank'), pts = routePts(A, B, 'h', 'compressor', 'tank', [A, B, parked])
+  expect(free[2][1]).toBe(550)   // 不给障碍时走两台下面 y = 550，正好穿过未摆放框
+  const lane = pts[2][1], frame = [parked.y - parked.h / 2 - 26, parked.y + parked.h / 2 + 10]   // 未摆放框比占位上多 26、下多 10
+  expect(lane < frame[0] - 30 || lane > frame[1] + 30).toBe(true)
+  expect(crosses(parked, pts)).toBe(false); expect(ortho(pts)).toBe(true)
+  // 障碍不在横道的横向范围里就不管
+  expect(routePts(A, B, 'h', 'compressor', 'tank', [{ x: 2000, y: 550, w: 100, h: 100 }])).toEqual(free)
+})
+
+test('竖向：小图标（手机一行压成的处理设备）不走绕行，照旧从右侧出', () => {
+  const pts = routePts({ x: 100, y: 500, w: 80, h: 60, mini: true }, { x: 200, y: 100, w: 80, h: 60 }, 'v', 'filter', 'tank')
+  expect(pts[0]).toEqual([116, 500]); expect(pts[1]).toEqual([126, 500])
+})

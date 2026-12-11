@@ -54,6 +54,8 @@ try {
   await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').click(); await ready(p)
   check(p.url().includes('/projects/21/twin'), '页签「编辑孪生图」进 /projects/21/twin')
   check((await p.getByTestId('twin-tray').count()) === 1, '新录入的 4# 空压机在「未摆放」框里')
+  const trayTop = (await p.locator('[data-testid=twin-tray] rect').boundingBox()).y, cardTop = (await node(p, 'c4').locator(':scope > g').first().boundingBox()).y
+  check(cardTop - trayTop > 15 && cardTop - trayTop < 30, `未摆放框上沿贴着卡片（框到卡片 ${Math.round(cardTop - trayTop)} px，视觉稿 m1）`)
   const z0 = await p.getByTestId('twin-zoom').textContent()
   await p.getByRole('button', { name: '放大' }).click(); const z1 = await p.getByTestId('twin-zoom').textContent()
   await p.getByRole('button', { name: '适应窗口' }).click()
@@ -113,6 +115,11 @@ try {
   check(String(await at(p, 'c4')) === String(c4) && (await p.getByTestId('twin-tray').count()) === 1 && await p.getByTestId('twin-undo').isDisabled(), '一次拖动 = 一步撤销：⌘Z 一下回到完全自动（4# 回到未摆放）')
   await p.keyboard.press(`${mod}+Shift+z`); await sleep(150)
   check(String(await at(p, 'c4')) === String(moved), '⇧⌘Z 重做')
+  // 拖动 → 保存 → 离开 → 从草稿行「继续编辑」再进来：位置还在、别的没动（假数据存在页面内存里，用站内跳转代替刷新）
+  const before = await p.locator('[data-testid=twin-canvas] .tw-node[data-id]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.id, n.getAttribute('transform')])))
+  await p.keyboard.press(`${mod}+s`); await sleep(400); await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p); await sleep(200)
+  const after = await p.locator('[data-testid=twin-canvas] .tw-node[data-id]').evaluateAll((ns) => Object.fromEntries(ns.map((n) => [n.dataset.id, n.getAttribute('transform')])))
+  check(String(await at(p, 'c4')) === String(moved) && JSON.stringify(after) === JSON.stringify(before) && (await p.getByTestId('twin-tray').count()) === 0, `保存后从草稿行重新打开：4# 还在 ${moved}，其余 ${Object.keys(before).length - 1} 台位置不变`)
   // ⌥ 和 Esc：把 c2 拖到和 c1 差 3 px 的高度上（会吸上中线），按住 ⌥ 不吸、松开当场吸回；Esc 放回原处
   const c2 = await at(p, 'c2'), [ax, ay] = await mid(p, 'c1'), [bx, by] = await mid(p, 'c2'), undo0 = await p.getByTestId('twin-undo').getAttribute('title')
   await press(p, 'c2', ax - bx + 330, ay - by + 3)
@@ -124,6 +131,23 @@ try {
     `⌥ 按住不吸附、没有对齐线（y ${free[1]}），松开当场吸回 c1 的中线（y ${snapped[1]}）`)
   await p.keyboard.press('Escape'); await sleep(150); await p.mouse.up(); await sleep(150)
   check(String(await at(p, 'c2')) === String(c2) && (await p.getByTestId('twin-undo').getAttribute('title')) === undo0, 'Esc：放回原处，撤销栈没多一步')
+  // 关掉「吸附」：同样拖到差 3 px 的地方，不吸、没有对齐线
+  await p.getByRole('button', { name: '吸附' }).click()
+  await press(p, 'c2', ax - bx + 330, ay - by + 3)
+  check((await at(p, 'c2'))[1] !== c1[1] && (await p.getByTestId('twin-guide').count()) === 0, `关掉吸附：不吸（y ${(await at(p, 'c2'))[1]}）、没有对齐线`)
+  await p.keyboard.press('Escape'); await p.mouse.up(); await p.getByRole('button', { name: '吸附' }).click(); await sleep(100)
+  // 重叠：把 4# 拖到干罐上，选中框变警示色、提示条写「重叠」，Esc 放回
+  const [vx, vy] = await mid(p, 'v2'), [kx, ky] = await mid(p, 'c4')
+  await press(p, 'c4', vx - kx + 20, vy - ky + 40)
+  check((await p.getByTestId('twin-hint').textContent()).includes('与「干罐」重叠') && (await p.locator('[data-testid=twin-sel].ted-warn').count()) === 1, '拖到干罐上：提示条「与「干罐」重叠」、选中框变警示色（仍可放下）')
+  await p.keyboard.press('Escape'); await p.mouse.up(); await sleep(100)
+  // 普通滚轮 / 双指：平移，缩放不变；中键拖：平移
+  const zp = await p.getByTestId('twin-zoom').textContent(), w0 = await mid(p, 'c1'), cvb = await p.getByTestId('twin-canvas').boundingBox()
+  await p.mouse.move(cvb.x + cvb.width / 2, cvb.y + cvb.height / 2); await p.mouse.wheel(80, 120); await sleep(150)
+  check(near(await mid(p, 'c1'), [w0[0] - 80, w0[1] - 120]) && (await p.getByTestId('twin-zoom').textContent()) === zp, '普通滚轮 / 双指：整张图平移 (80, 120)，缩放不变')
+  const w1 = await mid(p, 'c1')
+  await p.mouse.move(cvb.x + cvb.width - 150, cvb.y + 100); await p.mouse.down({ button: 'middle' }); await p.mouse.move(cvb.x + cvb.width - 90, cvb.y + 150, { steps: 5 }); await p.mouse.up({ button: 'middle' }); await sleep(150)
+  check(near(await mid(p, 'c1'), [w1[0] + 60, w1[1] + 50]) && (await p.getByTestId('twin-undo').getAttribute('title')) === undo0, '中键拖：整张图平移，不进撤销栈')
   // ⌘ + 滚轮：以鼠标为中心
   const zw0 = await p.getByTestId('twin-zoom').textContent(), m0 = await mid(p, 'c1')
   await p.mouse.move(...m0); await p.keyboard.down(mod); await p.mouse.wheel(0, -150); await p.keyboard.up(mod); await sleep(200)

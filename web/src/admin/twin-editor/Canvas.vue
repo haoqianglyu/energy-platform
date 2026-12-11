@@ -5,12 +5,13 @@
 // 拖动：按下设备就能拖，不用先选中；跟手移动，吸附 / 对齐线用 snap.js（⌥ 按住或关掉「吸附」不吸）；连着的管道由渲染器实时重走。
 // 松开抛 move(id, [x, y])，坐标和拖动中画的一样已取整；没挪动（点一下）不抛。Esc 回原位。拖到画布边上自动滚。
 // 缩放 25%–400%：⌘ / Ctrl + 滚轮或触控板捏合，以鼠标为中心；平移：滚轮 / 双指、空格 + 拖、中键拖；⌘0 适应窗口、⌘1 100%。
+// 框和选中框贴着图元本体画（视觉稿 m1 / m2）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位；吸附、重叠仍按占位。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D } from '@/twin/state.js'
 import { snapMove, TOL } from './snap.js'
-import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes } from './view.js'
+import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps } from './view.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
 const emit = defineEmits(['move', 'select'])
@@ -27,24 +28,46 @@ const boxOf = (id) => boxes.value.find((b) => b.id === id)
 const shown = computed(() => { const d = drag.value, L = dropPipes(props.layout, new Set(props.unplaced.filter((id) => !(drag.value?.moved && id === drag.value.id)))), V = L?.view2d
   return d?.moved ? { ...L, devices: [...L.devices.filter((x) => x.id !== d.id), ...L.devices.filter((x) => x.id === d.id)],
     view2d: { ...V, nodes: { ...V.nodes, [d.id]: [d.x, d.y, ...V.nodes[d.id].slice(2)] } } } : L })
+// 图元本体相对设备中心的框 { x, y, w, h }（不含名称行）：DOM 量，和类型、读数行数有关，和位置无关
+const bodies = shallowRef(new Map())
+function measure() {
+  const m = new Map()
+  el.value?.querySelectorAll('.tw-node[data-id]').forEach((g) => { const r = g.querySelector(':scope > g')?.getBBox?.(); if (r?.width) m.set(g.dataset.id, { x: r.x, y: r.y, w: r.width, h: r.height }) })
+  bodies.value = m
+}
+watch(() => [props.layout, size.value.w], measure, { flush: 'post' })
+const top = (b) => b.y + (bodies.value.get(b.id)?.y ?? -b.h / 2)
 const tray = computed(() => {
   const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id))
   if (!bs.length) return null
-  const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map((b) => b.y - b.h / 2)) - 26   // 占位已含名称行；上面留出「未摆放 · N」
+  const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map(top)) - 30   // 上沿贴着本体，留出「未摆放 · N」一行
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
 })
-const sel = computed(() => { const d = drag.value, b = boxOf(d?.id || props.selected); return b && (d?.moved ? { ...b, x: d.x, y: d.y } : b) })
+// 占位 b（中心）换成本体的框：选中框、原位虚框按它画
+const tight = (b) => { const r = b && bodies.value.get(b.id); return r ? { ...b, x: b.x + r.x + r.w / 2, y: b.y + r.y + r.h / 2, w: r.w, h: r.h } : b }
+const sel = computed(() => { const d = drag.value, b = boxOf(d?.id || props.selected); return tight(b && (d?.moved ? { ...b, x: d.x, y: d.y } : b)) })
+const ghost = computed(() => { const d = drag.value; return d?.moved && tight({ id: d.id, x: d.ox, y: d.oy, w: d.w, h: d.h }) })
 
 // 对齐线：每个方向只留一条（中线优先），文字「左对齐 · 总装车间」
 const AX = { x: { start: '左对齐', center: '中线对齐', end: '右对齐' }, y: { start: '上对齐', center: '中线对齐', end: '下对齐' } }
 const names = (g) => g.ids.map((i) => boxOf(i)?.name).join('、')
-const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean))
+const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean)
+  .map((g) => ({ ...g, lb: labelAt(g) })))
+// 对齐线文字放线的哪一头：竖线上端 / 下端，横线中间 / 左端 / 右端，挑压到设备占位最少的（一样少取前面的）
+function labelAt(g) {
+  const z = v.value.z, d = drag.value, w = `${AX[g.axis][g.kind]} · ${names(g)}`.length * 11 / z, h = 14 / z
+  const C = g.axis === 'x' ? [{ x: g.at + 6 / z, y: g.from - 12, a: 'start' }, { x: g.at + 6 / z, y: g.to + 24 + 14 / z, a: 'start' }]
+    : [{ x: (g.from + g.to) / 2, y: g.at - 6 / z, a: 'middle' }, { x: g.from - 24, y: g.at - 6 / z, a: 'start' }, { x: g.to + 24, y: g.at - 6 / z, a: 'end' }]
+  const bs = boxes.value.map((b) => (b.id === d?.id ? { ...b, x: d.x, y: d.y } : b))
+  const n = (c) => overlaps({ x: (c.a === 'start' ? c.x + w / 2 : c.a === 'end' ? c.x - w / 2 : c.x), y: c.y - h / 2, w, h }, bs).length
+  return C.reduce((best, c) => (n(c) < n(best) ? c : best))
+}
 // 等间距：按取整后的位置重算两段（snap.js 给的可能是半像素），各标各的长度
 const gaps = computed(() => { const d = drag.value; if (!d?.moved) return []
   return d.gaps.map((g) => { const c = g.axis === 'x' ? d.x : d.y, half = (g.axis === 'x' ? d.w : d.h) / 2
     return { ...g, segs: [[g.segs[0][0], c - half], [c + half, g.segs[1][1]]] } }) })
 const dragHint = computed(() => { if (!drag.value?.moved) return null
-  return [...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
+  return [...drag.value.hits.map((b) => `与「${b.name}」重叠`), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
 const tip = computed(() => { const d = drag.value; if (!d?.moved) return null
   const dx = d.x - d.ox, dy = d.y - d.oy
   return { text: [`X ${d.x} · Y ${d.y}`, dx && `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}`, dy && `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`].filter(Boolean).join(' · '),
@@ -56,7 +79,7 @@ function nodeDown(id, e) {
   if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
   e.preventDefault()
   const b = boxOf(id)
-  drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], ev: e, fr: frame2D(props.layout) }
+  drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
   listen(true)
 }
 function track(e) {
@@ -67,7 +90,8 @@ function track(e) {
   // 夹在整幅图 ± MARGIN 以内：拖到边上一直自动滚，设备也不会被甩到几万像素外（整幅图尺寸跟着它撑大、存进草稿）
   const cl = (val, a, len) => Math.min(Math.max(val, a - MARGIN), a + len + MARGIN)
   const s = snapMove({ x: cl(d.ox + gx - d.g0[0], d.fr.x, d.fr.w), y: cl(d.oy + gy - d.g0[1], d.fr.y, d.fr.h), w: d.w, h: d.h }, others, { tol: TOL / v.value.z, free: e.altKey || !snapOn.value })
-  drag.value = { ...d, moved: true, x: rnd(s.x), y: rnd(s.y), guides: s.guides, gaps: s.gaps, ev: e }
+  const x = rnd(s.x), y = rnd(s.y)   // 和别的设备占位相交：只提示（选中框变警示色、提示条写「与「干罐」重叠」），照样能放
+  drag.value = { ...d, moved: true, x, y, guides: s.guides, gaps: s.gaps, hits: overlaps({ x, y, w: d.w, h: d.h }, boxes.value.filter((b) => b.id !== d.id)), ev: e }
   edge(e)
 }
 function drop() {
@@ -155,10 +179,10 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />
             <text class="ted-tray-t" :x="tray.x + 12" :y="tray.y + 18">未摆放 · {{ tray.n }}</text></g>
           <template v-if="drag?.moved">
-            <rect class="ted-ghost" :x="drag.ox - drag.w / 2" :y="drag.oy - drag.h / 2" :width="drag.w" :height="drag.h" rx="10" />
+            <rect class="ted-ghost" :x="ghost.x - ghost.w / 2" :y="ghost.y - ghost.h / 2" :width="ghost.w" :height="ghost.h" rx="10" />
             <g v-for="g in guides" :key="g.axis" data-testid="twin-guide">
               <path class="ted-guide" :d="g.axis === 'x' ? `M${g.at},${g.from - 24}V${g.to + 24}` : `M${g.from - 24},${g.at}H${g.to + 24}`" />
-              <text class="ted-guide-t" :x="g.axis === 'x' ? g.at + 6 / v.z : (g.from + g.to) / 2" :y="g.axis === 'x' ? g.from - 12 : g.at - 6 / v.z" :text-anchor="g.axis === 'x' ? 'start' : 'middle'">{{ AX[g.axis][g.kind] }} · {{ names(g) }}</text>
+              <text class="ted-guide-t" :x="g.lb.x" :y="g.lb.y" :text-anchor="g.lb.a">{{ AX[g.axis][g.kind] }} · {{ names(g) }}</text>
             </g>
             <g v-for="g in gaps" :key="'gap' + g.axis" class="ted-gap">
               <template v-for="(s, i) in g.segs" :key="i">
@@ -167,7 +191,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
               </template>
             </g>
           </template>
-          <g v-if="sel && !preview" data-testid="twin-sel">
+          <g v-if="sel && !preview" data-testid="twin-sel" :class="drag?.hits?.length && 'ted-warn'">
             <rect class="ted-sel" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
             <rect v-for="(c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]]" :key="i" class="ted-sel-h" :x="sel.x + c[0] * (sel.w / 2 + 4) - 3.5 / v.z" :y="sel.y + c[1] * (sel.h / 2 + 4) - 3.5 / v.z" :width="7 / v.z" :height="7 / v.z" :rx="1.5 / v.z" />
           </g>
@@ -210,6 +234,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 .ted-guide-t{fill:var(--ted-guide);stroke:var(--tw-bg);stroke-width:var(--ted-halo);stroke-linejoin:round;paint-order:stroke}   /* 压在设备标题上也读得清 */
 .ted-sel{fill:var(--ted-sel-soft);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .ted-sel-h{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.ted-warn .ted-sel,.ted-warn .ted-sel-h{stroke:var(--ui-warning)}.ted-warn .ted-sel{fill:color-mix(in srgb,var(--ui-warning) 10%,transparent)}
 .ted-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--ui-foreground);color:var(--ui-background);font-size:12.5px;font-weight:500;box-shadow:0 4px 14px rgb(0 0 0/.18);white-space:nowrap;pointer-events:none;z-index:2}
 .ted-hint kbd{display:inline-flex;min-width:18px;height:18px;align-items:center;justify-content:center;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);font:500 10.5px var(--font-mono)}
 .ted-tip{position:absolute;transform:translateX(-50%);padding:3px 8px;border-radius:6px;background:var(--ui-foreground);color:var(--ui-background);font:500 11px var(--font-mono);white-space:nowrap;pointer-events:none;z-index:2}
