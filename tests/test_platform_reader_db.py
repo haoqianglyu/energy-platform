@@ -30,8 +30,9 @@ XFF = {"X-Forwarded-For": "203.0.113.7"}
 ADMIN_GET_OK = {"/api/admin/me", "/api/admin/settings/public"}
 WRITE_OK = {("POST", "/api/auth/login"), ("POST", "/api/auth/logout")}
 SWITCHES_ON = {"PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "1", "CONFIG_PUSH": "1", "MQTT_DB_AUTH": "1", "AI_CHAT": "1",
-               "MODEL_SPEC": "1"}   # #159 的规格接口关时 404，要开着才能测到 403
-REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0"}
+               "MODEL_SPEC": "1", "PROFILE_AI_IMPORT": "1"}   # #159 规格、P2-28a 点表 AI 导入的接口关时 404，要开着才能测到 403
+REQUIRED_QUERY = {"since": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "address": "无锡", "draft_rev": "1", "points": "site:p_total", "start": "0",
+                  "model_id": "1", "variant_id": "1", "filename": "a.csv"}   # P2-28a 上传
 # 看板读接口（问答工具现在用到的几类）
 # 管理平台之外的 GET 里按「站点可见」放行、全站只读账号可读的（显式名单）。名单外的看板 GET 一律要 403：以后新加的接口
 # （例如问答取结果、找设备，只给平台管理员）合入后自动进 test_02b，要放行就在这里登记并说明理由
