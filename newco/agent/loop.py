@@ -31,7 +31,7 @@ FAKE_CITE_NOTE = "【系统】你的回答引用了本轮没有调用过的工�
 @dataclass
 class RunResult:
     answer: str
-    stop: str                       # final | max_turns | length | no_tool | timeout | model_error
+    stop: str                       # final | max_turns | length | no_tool | timeout | model_error | halt
     events: list[dict] = field(default_factory=list)
     usage: dict = field(default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0})
     elapsed_s: float = 0.0
@@ -73,8 +73,9 @@ def _msg_chars(m: dict) -> int:
 
 class Agent:
     def __init__(self, model: ChatModel, registry: Registry, loop_cfg, system_prompt: str | Callable[[], str],
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, halt: Callable[[], bool] | None = None):
         self.model, self.reg, self.cfg = model, registry, loop_cfg
+        self.halt = halt                    # 每轮调模型前问一次：真 → 停（stop = halt；看板问答的反问 / 超费用用）
         self.system_prompt = system_prompt
         self.clock = clock
         self.history: list[dict] = []       # 交互模式：之前几问的 user / assistant / tool 消息
@@ -98,6 +99,9 @@ class Agent:
                 on_event(ev)
 
         for turn in range(1, self.cfg.max_turns + 1):
+            if self.halt is not None and self.halt():
+                res.stop = "halt"
+                break
             remaining = deadline - self.clock()
             if remaining < 3:
                 res.stop = "timeout"

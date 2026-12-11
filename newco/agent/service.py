@@ -355,7 +355,7 @@ def main_serve(cfg) -> int:
     signal.signal(signal.SIGTERM, lambda *_: svc.stop.set())
     signal.signal(signal.SIGINT, lambda *_: svc.stop.set())
     from . import chat
-    th = chat.start(svc.store.conninfo, svc.stop)   # AI_CHAT=1：问答领取线程，和巡检分线程
+    th = chat.start(svc.store.conninfo, svc.stop, cfg=cfg)   # AI_CHAT=1：问答领取线程，和巡检分线程
     if th is not None:
         log.info("问答领取线程已启动（AI_CHAT=1）")
     svc.serve()

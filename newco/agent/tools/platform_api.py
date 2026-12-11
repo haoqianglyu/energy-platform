@@ -37,14 +37,14 @@ class PlatformAPI:
             self.client.headers["Cookie"] = "; ".join(f"{k}={v}" for k, v in jar.items())
         self._logged_in = True
 
-    def get(self, path: str, params: dict | None = None):
+    def get(self, path: str, params: dict | None = None, headers: dict | None = None):
         params = {k: v for k, v in (params or {}).items() if v is not None}
         for attempt in (1, 2):
             with self._lock:
                 if not self._logged_in:
                     self._login()
             try:
-                r = self.client.get(path, params=params)
+                r = self.client.get(path, params=params, headers=headers)
             except httpx.TimeoutException:
                 raise ToolError(f"平台接口超时（{path}，>{self.cfg.timeout_s:.0f} s）") from None
             except httpx.HTTPError as e:
