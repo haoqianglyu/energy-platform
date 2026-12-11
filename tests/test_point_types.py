@@ -339,7 +339,7 @@ class SwitchTest(unittest.TestCase):
                 off = api_admin.admin_me(None)
             with env(True):
                 on = api_admin.admin_me(None)
-        self.assertEqual(set(off["features"]), {"project_device_config", "energy_config", "project_stage_flow"})   # 关时一字不差
+        self.assertEqual(set(off["features"]), {"project_device_config", "energy_config", "ai_chat", "model_spec", "project_stage_flow"})   # 关时一字不差（ai_chat 来自 #151、model_spec 来自 #159，关时也有键）
         self.assertIs(on["features"]["point_types_ext"], True)
         self.assertEqual({k: v for k, v in on["features"].items() if k != "point_types_ext"}, off["features"])
 
