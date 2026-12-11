@@ -257,28 +257,72 @@ class AliasDbTest(unittest.TestCase):
         self.assertEqual(self.q("SELECT created_by FROM device_alias WHERE id = %s", a), (None,))   # 造数据那条没动
 
     def test_flag_off_404(self):
-        """AI_CHAT=0：三个接口对平台管理员也 404（别名内容不合格也是 404；请求体结构错误由 FastAPI 先回 422，同现有开关），不改库；/api/admin/me 的 features.ai_chat 跟开关走，
-        其余 features 不变；设备配置读接口的响应不因为有别名而变。"""
+        """AI_CHAT=0：三个接口对平台管理员也 404（别名内容不合格也是 404；请求体结构错误由 FastAPI 先回 422，同现有开关），不改库。"""
         st = self.station()
         d = self.dev(st)
         a = self.add_raw(d, "zz 甲")
-        me_on = self.req("platform-admin", "GET", "/api/admin/me").json()
         with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
             for m, p, b in self.calls(st, d, a) + [("DELETE", self.url(st, d, 999999999), None)]:
                 with self.subTest(m=m, p=p, b=b):
                     r = self.req("platform-admin", m, p, json=b)
                     self.assertEqual((r.status_code, r.json()["code"]), (404, "not_found"))
-            me_off = self.req("platform-admin", "GET", "/api/admin/me").json()
-            with mock.patch.dict(os.environ, {"ENERGY_CONFIG": "1"}):
-                meters_with = self.req("platform-admin", "GET", f"/api/admin/projects/{st}/energy-meters").json()
         self.assertEqual(self.aliases(d), [(d, "zz 甲", "manual")])
-        self.assertEqual((me_on["features"]["ai_chat"], me_off["features"]["ai_chat"]), (True, False))
-        self.assertEqual({k: v for k, v in me_on["features"].items() if k != "ai_chat"},
-                         {k: v for k, v in me_off["features"].items() if k != "ai_chat"})
-        self.assertEqual({k: v for k, v in me_on.items() if k != "features"}, {k: v for k, v in me_off.items() if k != "features"})
-        self.su.execute("DELETE FROM device_alias WHERE device_id = %s", (d,))
-        with mock.patch.dict(os.environ, {"AI_CHAT": "0", "ENERGY_CONFIG": "1"}):
-            self.assertEqual(self.req("platform-admin", "GET", f"/api/admin/projects/{st}/energy-meters").json(), meters_with)
+
+    def test_flag_off_old_responses_match_baseline(self):
+        """开关关着时旧接口和合并前（origin/main 9455de7）逐字段相同，对照写死的基线，不是本分支开 / 关互比：
+        /api/admin/me 的顶层键、caps 的功能清单、features 的旧键和值与合并前相同，只多 ai_chat = false；
+        设备有别名时，项目用电配置（电表）的响应仍是合并前的字段和值。"""
+        st = self.station()
+        meter = self.q("INSERT INTO device (tenant_id, station_id, code, name, kind, managed_by) "
+                       "VALUES (%s, %s, 'zz-m1', '测试电表', 'meter', 'db') RETURNING id", self.tenant, st)[0]
+        self.add_raw(meter, "zz 总表")
+        env = {"AI_CHAT": "0", "PROJECT_DEVICE_CONFIG": "0", "ENERGY_CONFIG": "1", "PROJECT_STAGE_FLOW": "0"}
+        with mock.patch.dict(os.environ, env):
+            me = self.req("platform-admin", "GET", "/api/admin/me").json()
+            meters = self.req("platform-admin", "GET", f"/api/admin/projects/{st}/energy-meters").json()
+        # 合并前的 /api/admin/me（platform-admin）：顶层键、能力清单、features 旧键都写死
+        self.assertEqual(set(me), {"username", "display_name", "tenant_id", "roles", "scopes", "role", "role_name", "customer_side",
+                                   "caps", "features"})
+        self.assertEqual((me["username"], me["role"], me["customer_side"], me["roles"]), ("platform-admin", "platform_admin", False,
+                                                                                         ["platform_admin"]))
+        self.assertEqual(set(me["caps"]), {"overview", "agents", "projects", "users", "devices", "gateways", "audit", "licenses", "models",
+                                           "registry", "twin_models", "twin_layout", "alarms", "maintenance", "settings", "brand",
+                                           "account"})
+        self.assertEqual(me["caps"]["devices"], {"access": "rw", "scope": "platform"})
+        self.assertEqual(me["features"], {"project_device_config": False, "energy_config": True, "project_stage_flow": False,
+                                          "ai_chat": False})   # 合并前三个键原样，只多 ai_chat
+        with mock.patch.dict(os.environ, {**env, "PROJECT_DEVICE_CONFIG": "1", "ENERGY_CONFIG": "0", "PROJECT_STAGE_FLOW": "1"}):
+            self.assertEqual(self.req("platform-admin", "GET", "/api/admin/me").json()["features"],
+                             {"project_device_config": True, "energy_config": False, "project_stage_flow": True, "ai_chat": False})
+        # 合并前的项目用电配置：字段集合和值（没配置的电表）
+        self.assertEqual(meters, {"station_id": st, "items": [{
+            "device_id": meter, "code": "zz-m1", "name": "测试电表", "status": "active", "configured": False, "is_total": False,
+            "category_code": None, "category_name": None, "category_status": None, "subitem_id": None, "subitem_name": None,
+            "area_id": None, "measures_device_id": None, "max_kw": None, "updated_at": None}]})
+
+    def test_manual_cap_concurrent(self):
+        """第 20、21 个手工别名并发加：advisory 锁让两个请求排队，最后只有 20 个 manual（一个 201、一个 409 limit_reached）。
+        处理函数在拿锁之后、数数量之前调 devalias.norm，这里让它慢 0.5 秒：没有锁时两个请求都会数到 19、都插进去。"""
+        import threading
+        import time
+        st = self.station()
+        d = self.dev(st)
+        for i in range(devalias.MAX_MANUAL - 1):
+            self.add_raw(d, f"zz 预置 {i}")
+        real = devalias.norm
+
+        def slow(s):
+            time.sleep(0.5)
+            return real(s)
+        codes = []
+        with mock.patch.object(devalias, "norm", slow):
+            ts = [threading.Thread(target=lambda n=n: codes.append(self.add(st, d, f"zz 并发 {n}").status_code)) for n in (1, 2)]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+        self.assertEqual(sorted(codes), [201, 409])
+        self.assertEqual(self.q("SELECT count(*) FROM device_alias WHERE device_id = %s AND source = 'manual'", d), (devalias.MAX_MANUAL,))
 
     # ---------- 校验 ----------
     def test_normalized_duplicates(self):
