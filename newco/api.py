@@ -1170,10 +1170,15 @@ def _twin_live(st: dict) -> dict:
 # 数据监控：实时监控 / 历史曲线 / 告警（11-12，设计稿 design/monitoring/，口径见 newco/monitor.py）
 # =====================================================================
 from . import monitor  # noqa: E402
-from .device_types import DEVICE_TYPES  # noqa: E402
+from . import device_types  # noqa: E402
 from .diag_task import rules_for  # noqa: E402
 
 KIND_NAME = {"compressor": "空压机", "meter": "电表", "ai_module": "采集模块", "sensor": "传感器", "other": "其他"}
+
+
+def _type_name(dtype: str | None, kind: str) -> str:
+    """设备类型的中文名：类型字典按开关取（device_types.types()，P2-03a），不认识的按 kind。"""
+    return device_types.types().get(dtype or "", KIND_NAME.get(kind, kind))
 
 
 def _limits_cfg() -> dict:
@@ -1285,7 +1290,7 @@ def _realtime(st: dict) -> dict:
                     "drive": (mrated or {}).get("drive")}
             machines[mcode] = mach
         out_devs.append({"code": code, "name": name, "kind": kind, "kind_name": KIND_NAME.get(kind, kind),
-                         "device_type": dtype, "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)),
+                         "device_type": dtype, "type_name": _type_name(dtype, kind),
                          "model": model, "gateway": gwid, "gateway_online": gon, "status": dst, "status_text": txt,
                          "last_good": last_good, "machine": mach, "points": rows,
                          "n_over": n_over})
@@ -1577,7 +1582,7 @@ def history_points(st: StationDep):
     n_meters = 0
     for dcode, dname, kind, dtype, key, pname, unit, status, retired in rows:
         g = groups.setdefault(dcode, {"device": dcode, "name": dname, "kind": kind,
-                                      "type_name": DEVICE_TYPES.get(dtype or "", KIND_NAME.get(kind, kind)), "retired": retired,
+                                      "type_name": _type_name(dtype, kind), "retired": retired,
                                       "points": []})
         g["points"].append({"id": f"{dcode}:{key}", "key": key, "name": monitor.point_name(key, pname), "unit": unit,
                             "status": status, "primary": key in order})
