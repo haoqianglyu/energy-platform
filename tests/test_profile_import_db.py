@@ -9,6 +9,8 @@ import threading
 import unittest
 import uuid
 import zipfile
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from unittest import mock
 
@@ -146,6 +148,14 @@ class ProfileImportDbTest(unittest.TestCase):
                       "CASE WHEN %s THEN now() END) RETURNING id",
                       self.mid, self.vid, self.agent_id if agent else None, status, cost, age_h, started)[0]
 
+    def assert_until_midnight(self, r):
+        """「明天再传」的 Retry-After（头和 retry_after_s 一致）到北京时间次日 0 点，允许几秒误差。"""
+        tz = ZoneInfo("Asia/Shanghai")
+        now = datetime.now(tz)
+        want = (datetime.combine(now.date() + timedelta(days=1), time(0), tz) - now).total_seconds()
+        self.assertEqual(r.json()["retry_after_s"], int(r.headers["Retry-After"]))
+        self.assertLessEqual(abs(r.json()["retry_after_s"] - want), 5)
+
     def held(self) -> float:
         """当天全平台的占用（同 _create 的算法）。"""
         return float(self.q(f"SELECT coalesce(sum(CASE WHEN {PI.HELD_SQL} THEN greatest(cost_cny, 2) ELSE cost_cny END), 0) "
@@ -201,6 +211,7 @@ class ProfileImportDbTest(unittest.TestCase):
         self.row(cost=5.5)
         self.row(status="running", cost=0.5)                  # 预占 2 元
         self.row(cost=50, age_h=25), self.row(cost=50, agent=True)
+        self.row(cost=50, age_h=-25)                           # 次日的行（零点前开始的事务等锁时别人已插入）不算进当天
         self.assertEqual(self.up().status_code, 201)          # 5.5 + 2 + 0 + 2 = 9.5
         r = self.up(self.pa2)                                  # 5.5 + 2 + 2 + 2 = 11.5
         self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
@@ -217,7 +228,7 @@ class ProfileImportDbTest(unittest.TestCase):
         r = self.up()
         self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
         self.assertIn("今日额度已用 8.50 元（全平台每天 10 元），明天再传", r.json()["detail"])
-        self.assertGreater(r.json()["retry_after_s"], 0)
+        self.assert_until_midnight(r)
         self.row(status="running", cost=0.5)
         self.assertIn("今日额度已用 9.00 元，另有 1.50 元在处理中（全平台每天 10 元），明天再传", self.up().json()["detail"])
 
@@ -244,6 +255,8 @@ class ProfileImportDbTest(unittest.TestCase):
         r = self.up()
         self.assertEqual((r.status_code, r.json()["code"]), (429, "daily_quota_exceeded"))
         self.assertIn("50 次", r.json()["detail"])
+        self.assertIn("明天再传", r.json()["detail"])
+        self.assert_until_midnight(r)
 
     def test_cancel_running_keeps_reservation(self):
         """处理中取消：照旧按 2 元预占，直到 agent 记下实际费用（duration_s）；没开始就取消的立刻不占。"""

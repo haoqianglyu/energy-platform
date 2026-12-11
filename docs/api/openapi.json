@@ -23743,7 +23743,7 @@
           "text": "可调用：平台管理员（全平台）。只读账号（演示账号）不可调用。",
           "write": true
         },
-        "x-rate-limit": "文件 ≤ 8 MB，超了 413 too_large。每天（北京时间）全平台合计：已花的 + 没结束的任务（含处理中被取消、agent 还没记下实际费用的）按单次上限预占 + 这一次的单次上限，超过每天上限，或当天已传满条数上限，就 429 daily_quota_exceeded（Retry-After 到次日 0 点）；上限在 config/agent.yaml 的 profile_import 段（每次 2 元、每天 10 元、每天 50 次）。"
+        "x-rate-limit": "文件 ≤ 8 MB，超了 413 too_large。每天（北京时间）全平台合计：已花的 + 没结束的任务（含处理中被取消、agent 还没记下实际费用的）按单次上限预占 + 这一次的单次上限，超过每天上限，或当天已传满条数上限，就 429 daily_quota_exceeded：等处理中的任务结束就放得下时提示稍后再试（Retry-After ≤ 60 秒，多占的额度任务结束后自动退回），否则提示明天再传（Retry-After 到北京时间次日 0 点）；上限在 config/agent.yaml 的 profile_import 段（每次 2 元、每天 10 元、每天 50 次）。"
       }
     },
     "/api/admin/profile-imports/{import_id}": {

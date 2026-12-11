@@ -116,7 +116,7 @@ class ImportCancelBody(BaseModel):
 
 # ---------- 上传 ----------
 UPLOAD_RATE = (f"文件 ≤ {MB} MB，超了 413 too_large。每天（北京时间）全平台合计：已花的 + 没结束的任务（含处理中被取消、agent 还没记下实际费用的）"
-               "按单次上限预占 + 这一次的单次上限，超过每天上限，或当天已传满条数上限，就 429 daily_quota_exceeded（Retry-After 到次日 0 点）；"
+               "按单次上限预占 + 这一次的单次上限，超过每天上限，或当天已传满条数上限，就 429 daily_quota_exceeded：等处理中的任务结束就放得下时提示稍后再试（Retry-After ≤ 60 秒，多占的额度任务结束后自动退回），否则提示明天再传（Retry-After 到北京时间次日 0 点）；"
                "上限在 config/agent.yaml 的 profile_import 段（每次 2 元、每天 10 元、每天 50 次）。")
 
 
@@ -149,13 +149,15 @@ def _create(request: Request, model_id: int, variant_id: int, filename: str, sco
         cap = PI.caps()
         c.execute("SELECT pg_advisory_xact_lock(%s, 0)", (IMPORT_LOCK,))
         # 按事务开始时间（= 本行 created_at 的 DEFAULT now()）定当天，和入库的日期一致；跨零点排队等锁也不会两头都不算。
+        # 只算 [当天 0 点, 次日 0 点)：零点前开始、等锁时别人已插了次日的行，那些不算进这一天。
         # READ COMMITTED 下拿锁后的求和是新快照，看得到前一单已提交的行。昨晚建、跨零点还在处理的任务不算进今天（最多差一单的单次上限，接受）
         now = c.execute("SELECT now()").fetchone()[0].astimezone(TZ)
         day0 = datetime.combine(now.date(), time(0), TZ)
         # spent = 当天已记下的实际花费；held = 没结束的任务按单次上限多占的部分（任务结束、agent 记下实际费用后自动退回）
         spent, held, n = c.execute(f"SELECT coalesce(sum(cost_cny), 0), coalesce(sum(CASE WHEN {PI.HELD_SQL} "
                                    "THEN greatest(cost_cny, %s) - cost_cny ELSE 0 END), 0), count(*) "
-                                   "FROM profile_import WHERE agent_id IS NULL AND created_at >= %s", (cap["run_cap_cny"], day0)).fetchone()
+                                   "FROM profile_import WHERE agent_id IS NULL AND created_at >= %s AND created_at < %s",
+                                   (cap["run_cap_cny"], day0, day0 + timedelta(days=1))).fetchone()
         spent, held = float(spent), float(held)
         if n >= cap["daily_max_uploads"] or spent + held + cap["run_cap_cny"] > cap["daily_cap_cny"] + 1e-9:
             to_tomorrow = max(1, int((day0 + timedelta(days=1) - now).total_seconds()) + 1)
