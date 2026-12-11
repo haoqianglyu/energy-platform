@@ -82,7 +82,9 @@ describe('页头菜单', () => {
     const w = await mountAt('/', AppHeader)
     const items = () => w.findAll('[data-nav]').map((a) => a.attributes('data-nav'))
     expect(items()).toEqual(['overview', 'history', 'alarms', 'savings', 'realtime', 'report'])
-    expect(w.find('[data-testid=nav-group-ops]').text()).toBe('设备运维')
+    expect(w.find('[data-testid=nav-group-ops]').exists()).toBe(true)
+    expect(w.find('[data-testid=nav-group-ops]').text()).toBe('')   // 只有竖线，不写组名（12-11）
+    expect(w.find('nav[aria-label=主导航]').text()).not.toMatch(/设备运维|能源管理/)
     stationId.value = 2; await settle()
     expect(items()).toEqual(['overview', 'history', 'alarms', 'savings'])
     expect(w.find('[data-testid=nav-group-ops]').exists()).toBe(false)

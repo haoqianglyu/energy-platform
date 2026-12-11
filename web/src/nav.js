@@ -1,7 +1,7 @@
 // planned：规划中页面（节能对比；11-12 用户决定保留在菜单里给老板看规划，顶部导航不再带「规划」小标（省空间，11-16）；手机「更多」里文案仍带（规划））
 // 诊断报告 11-14 起 = AI 日报（站点未启用 AI 时页面内仍显示规划页）
 // 分组和所需模块（P1-12，规划 3.4 条目 1）：不在这里写死，按 /api/stations 的 product_pages（键 = 这里的 name）算：
-//   不在归属表里 = 公共；在表里 = 所属模块的组（能源管理 / 设备运维），项目没开通就不显示。只给平台管理员的工具（roles）排在最后、不带组标题。
+//   不在归属表里 = 公共；在表里 = 所属模块的组（能源管理 / 设备运维），项目没开通就不显示。只给平台管理员的工具（roles）排在最后。页头只用竖线分组、不写组名（12-11）。
 // tab：手机底栏的候选顺序（取前 4 个能看到的，其余进「更多」）
 // feature：页面还跟后端功能开关（用能分析 = ENERGY_CONFIG，/api/stations 的 energy_config；缺字段按关）
 import { PRODUCTS, PRODUCT_NAME, PRODUCT_PAGES, needOf } from './products.js'
@@ -17,7 +17,7 @@ export const NAV = [
   // 只给平台管理员：菜单不显示、路由守卫拦截；数据接口后端再校验一次（/api/admin/model-library → 403）
   { path: '/library', name: 'library', title: '3D 图元库', short: '3D 图元库', roles: ['platform_admin'] },
 ]
-// 组顺序；title null = 不显示组标题
+// 组顺序；title = 组名（页头不显示，组之间只画竖线，12-11）
 export const GROUPS = [{ key: 'common', title: null }, ...PRODUCTS.map((p) => ({ key: p, title: PRODUCT_NAME[p] })), { key: 'tools', title: null }]
 
 /** 当前用户能看到的菜单项（只看角色） */
