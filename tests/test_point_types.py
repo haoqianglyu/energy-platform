@@ -171,6 +171,64 @@ class CodecTest(unittest.TestCase):
         self.assertEqual(got, {"e": (0x12345678, "GOOD"), "s0": (0.0, "GOOD"), "s1": (1.0, "GOOD"), "n": (-1.0, "GOOD")})
 
 
+class LocalYamlCompatTest(unittest.TestCase):
+    """本地 YAML（gateway.build_site → load_site → _load_templates、模拟器）里的 bit：改前被忽略、按完整 16 位解码。
+    升级后网关进程 POINT_TYPES_EXT 不是 1 时必须逐值不变；云端配置包（min_gateway_version + 结构校验保护）照新逻辑按位解码。"""
+
+    DOC = {"templates": {"t": {"polls": [{"fc": 3, "start": 0, "count": 2}],
+                               "points": [{"key": "run", "addr": 0, "type": "uint16", "bit": 0},
+                                          {"key": "neg", "addr": 1, "type": "int16", "bit": 15}]}}}
+
+    def dec(self, local, regs=(2, 0x8001)):
+        t = pointmap._load_templates(self.DOC, local=local)["t"]
+        return [pointmap.decode(t, t.points[k], list(regs[i:i + 1])) for i, k in enumerate(("run", "neg"))]
+
+    def test_codex_repro(self):
+        """Codex 复现：uint16 带 bit:0、寄存器值 2 —— 关时 2.0（同改前），开时 0.0。int16 带 bit:15 同理。"""
+        with env(False), self.assertLogs("newco.pointmap", "WARNING") as cm:
+            self.assertEqual(self.dec(True), [(2.0, "GOOD"), (-32767.0, "GOOD")])
+        self.assertIn("run, neg", cm.output[0])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("POINT_TYPES_EXT", None)   # 不设 = 关
+            self.assertEqual(self.dec(True)[0], (2.0, "GOOD"))
+        with env(True):
+            self.assertEqual(self.dec(True), [(0.0, "GOOD"), (1.0, "GOOD")])
+
+    def test_cloud_path_ignores_switch(self):
+        """云端配置包 / 平台校验（local 缺省 False）不看网关环境变量，按位解码。"""
+        for on in (False, True):
+            with env(on):
+                self.assertEqual(self.dec(False), [(0.0, "GOOD"), (1.0, "GOOD")])
+                site = pointmap.site_from_pack({"gateway": {}, "buses": [], "devices": [{"id": "d", "bus": "b", "template": "t"}],
+                                                "templates": self.DOC["templates"]}, "v")
+                self.assertEqual(site.devices[0].template.points["run"].bit, 0)
+
+    def test_load_site_and_simulators(self):
+        """同类位置：load_site（网关 build_site、collector、各模拟器、backfill 都走它）和 sim_demo.load。
+        关时 bit 被丢掉，模拟器 write_regs 按完整 16 位编码，和改前一致。"""
+        import tempfile
+
+        from newco import sim_demo
+        with tempfile.TemporaryDirectory() as d:
+            dp = Path(d)
+            (dp / "pm.yaml").write_text(yaml.safe_dump(self.DOC), encoding="utf-8")
+            (dp / "site.yaml").write_text(yaml.safe_dump({
+                "pointmap": "pm.yaml", "gateway": {"id": "g", "site": "s"},
+                "buses": [{"id": "b", "transport": "tcp"}], "devices": [{"id": "dv", "bus": "b", "template": "t"}]}),
+                encoding="utf-8")
+            for on, want in ((False, None), (True, 0)):
+                with env(on), contextlib.ExitStack() as st:
+                    if not on:
+                        st.enter_context(self.assertLogs("newco.pointmap", "WARNING"))
+                    t = pointmap.load_site(dp / "site.yaml").devices[0].template
+                    self.assertEqual(t.points["run"].bit, want)
+                    _, tpls = sim_demo.load(str(dp / "site.yaml"))
+                    self.assertEqual(tpls["dv"].points["run"].bit, want)
+                    img = [0, 0]
+                    pointmap.write_regs(img, t, t.points["run"], 2)
+                    self.assertEqual(img[0], 1 if on else 2)   # 开：只置第 0 位；关：整值 2（同改前）
+
+
 def content(*points, order="ABCD"):
     return {"byte_order": order, "polls": [{"fc": 3, "start": 0, "count": 8}], "points": list(points)}
 

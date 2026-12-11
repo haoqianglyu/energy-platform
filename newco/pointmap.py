@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
+import os
 import struct
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -26,6 +28,8 @@ EXT_MIN_GATEWAY = "0.3.0"
 # 字节序简写（方案 3.2：寄存器内字节序、跨寄存器字序分开）。float32 的 4 个字节记为 A B C D（A 最高位）
 BYTE_ORDERS = {"ABCD": ("big", "big"), "CDAB": ("little", "big"), "BADC": ("big", "little"), "DCBA": ("little", "little")}
 BAD_CONFIG = "BAD_CONFIG"
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -218,15 +222,28 @@ def parse_byte_order(bo) -> tuple[str, str]:
     return bo.get("word", "big"), bo.get("byte", "big")
 
 
-def _load_templates(doc: dict) -> dict[str, Template]:
+def local_bit_enabled() -> bool:
+    """本地 YAML 点表认不认 bit。改前解析器忽略 bit、按完整 16 位解码；为了升级后老 YAML 采集值逐值不变，
+    本地 YAML 只有网关进程环境 POINT_TYPES_EXT=1 时才按位解码。云端配置包不看这个（有 min_gateway_version 和结构校验保护）。"""
+    return os.environ.get("POINT_TYPES_EXT", "0") == "1"
+
+
+def _load_templates(doc: dict, local: bool = False) -> dict[str, Template]:
+    """local=True：来自本地 YAML（load_site / 模拟器）。开关关时忽略 bit（同改前），打一条警告。"""
     out = {}
+    keep_bit = not local or local_bit_enabled()
     for name, td in doc["templates"].items():
         word, byte = parse_byte_order(td.get("byte_order"))
+        if not keep_bit:
+            ignored = [pd["key"] for pd in td["points"] if pd.get("bit") is not None]
+            if ignored:
+                log.warning("本地点表 %s 的测点 %s 带 bit，POINT_TYPES_EXT 未开，按改前行为忽略 bit、按完整 16 位解码",
+                            name, ", ".join(ignored))
         pts = {pd["key"]: Point(key=pd["key"], addr=int(pd.get("addr", -1)), type=pd.get("type", "float32"),
                                 unit=pd.get("unit", ""), scale=float(pd.get("scale", 1.0)),
                                 convert=pd.get("convert"), counter=bool(pd.get("counter", False)),
                                 expected_interval_s=pd.get("expected_interval_s"), field=pd.get("field"),
-                                note=pd.get("note", ""), bit=pd.get("bit"))
+                                note=pd.get("note", ""), bit=pd.get("bit") if keep_bit else None)
                for pd in td["points"]}
         transport = td.get("transport", "modbus")
         polls = []
@@ -260,13 +277,13 @@ def load_site(path: str | Path) -> Site:
     pm_bytes = pm_path.read_bytes()
     # 配置版本 = 两份文件内容的哈希，随每条采样上报（方案 3.5 cfg_version）
     cfg_version = hashlib.sha256(site_bytes + b"\0" + pm_bytes).hexdigest()[:12]
-    return site_from_docs(site, yaml.safe_load(pm_bytes), cfg_version)
+    return site_from_docs(site, yaml.safe_load(pm_bytes), cfg_version, local=True)
 
 
-def site_from_docs(site: dict, pm_doc: dict, cfg_version: str) -> Site:
+def site_from_docs(site: dict, pm_doc: dict, cfg_version: str, local: bool = False) -> Site:
     """从已解析的站点配置 + 点表文档构造 Site。load_site() 和云端配置包（newco.siteconf，二期第 7 段）共用这一条路径，
     默认值和类型转换两边天然一致（等价性检查的前提）。"""
-    templates = _load_templates(pm_doc)
+    templates = _load_templates(pm_doc, local=local)
     devices = []
     for d in site["devices"]:
         t = templates[d["template"]]

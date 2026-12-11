@@ -137,7 +137,7 @@ def load(path: str):
             docs[d["id"]] = json.loads((Path(path).parent / d["template_file"]).read_text(encoding="utf-8"))
         else:
             docs[d["id"]] = pm["templates"][d["template"]]
-    tpls = _load_templates({"templates": docs})
+    tpls = _load_templates({"templates": docs}, local=True)   # 本地 YAML：开关关时忽略 bit，同改前
     return cfg, tpls
 
 
