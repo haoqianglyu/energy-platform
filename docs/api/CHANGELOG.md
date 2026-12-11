@@ -5,7 +5,7 @@
 
 ## 2026-12-10 · P2-12a：AI 问答任务通道（建任务 / 取结果，agent 先接假应答）
 
-- 新接口（分组「AI 巡检与运行记录」），只给平台管理员，开关 `AI_CHAT`（默认 0）关时对所有人 `404 not_found`（站不存在也是 404）。请求体格式错误（缺 `question`、类型不对、未知字段、`chat_id` 不是整数）先于开关和身份检查，返回 422 `validation_failed`（同 P2-11a；不建行、不泄漏数据）：
+- 新接口（分组「AI 巡检与运行记录」），只给平台管理员，开关 `AI_CHAT`（默认 0）关时对所有人 `404 not_found`（站不存在也是 404）。请求体格式错误（缺 `question`、类型不对、未知字段、`chat_id` 不是整数）先于开关和身份检查，返回 422 `validation_failed`（同 P2-11a；不建行、不泄漏数据）。例外：全局中间件更早——未登录一律 401，只读演示账号的 POST 一律 403：
   - `POST /api/sites/{site}/ai/chat`（202）：`{question, session_id?, picked_device_id?}` → `{id, status: "queued", created_at}`。`question` 去首尾空白后 1–500 字、不含控制字符（换行、制表符可以）；`session_id` 1–64 个字母数字下划线横线；`picked_device_id` 要是本站在用的设备；未知字段 422。依次查：开关 → 平台管理员（代理商、客户侧四个角色、AI 巡检账号对自己看得见的站也 403，不建行）→ 站点可见、产品模块闸（`403 product_not_enabled`）、年费许可闸（`402 license_suspended`）→ 校验 → 本站当天（站本地日期）问答估算费用合计满 5 元 `429 daily_quota_exceeded`（`Retry-After` 到站本地次日 0 点；单独记在问答表，不和巡检共用）→ 每个账号 60 秒内 6 问，超了 `429 rate_limited`（带 `Retry-After` 和 `retry_after_s`）。建成后通知 agent 容器领取。
   - `GET /api/sites/{site}/ai/chat/{chat_id}`：`{id, site, status, question, session_id, picked_device_id, answer, candidates, sources, steps: [{at, text}], fail_reason, error, tokens, cost_cny_est, created_at, started_at, finished_at}`。`status` = `queued` / `running` / `done` / `need_pick` / `failed` / `refused`。只有提问人本人在同一个站上取得到（别的平台管理员、换个站的路径一律 404）。`steps` 是程序按固定模板写的中文进度（不含模型原文、别站编码、原始错误），轮询时逐行追加；`fail_reason` = `queue_timeout` / `timeout` / `internal`，`error` 是对应的固定说明。建任务起超过 240 秒仍未结束、或排队超过 60 秒没被领走的，按 `failed` 返回（只算，不写库）。
   - 本 PR 的 agent 只接假应答：5 条步骤进度 + 一段固定说明，不调模型、不读数据，`sources` 为空数组。
