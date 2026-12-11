@@ -3,7 +3,8 @@
 // 必填照 newco/category_forms.py 的 model_issues（新建型号时后端只查这两族）：
 //   电表 rated.phase ∈ 1P / 3P、rated.ext_ct 是布尔；传感器 rated.range = [下限, 上限]，都是数、下限小于上限。
 // 设备（发布第一版点表时要有启用的规格：新建型号自动建默认规格）、温控器（点表要有 5 个标准点，发布时查）新建时后端不多查，只给提示。
-// spec_schema 的必填（required）后端不查，前端挡；值是数字样子的存数，其余存字符串，空的不带。和表单族固定字段同名的键不重复出。
+// spec_schema 的必填（required）后端不查，前端挡；空的不带。和表单族固定字段同名的键不重复出。存值按 type：
+//   number 只存有限数（填的不是数就不存，必填时算「还差」）；text 一律存字符串（精度等级填 1 存 "1"）；没有 type 照旧：数字样子的存数，其余存字符串。
 export const formsOn = (me) => me?.features?.category_forms === true
 export const PHASE = { '1P': '单相', '3P': '三相' }
 export const THERMOSTAT_POINTS = [['temp_c', '室温'], ['room_sp_c', '设定温度'], ['on_off', '开关'], ['hvac_mode', '模式'], ['fan_speed', '风速']]
@@ -27,6 +28,15 @@ export function rangeError(f) {
   return lo < hi ? '' : '下限要小于上限'
 }
 
+// 前导零（如 "0402"）按字符串留着，不吃掉。返回 '' = 不存（空的，或 number 型填的不是数）
+const NUM = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/
+function specVal(v, type) {
+  const t = String(v ?? '').trim()
+  if (type === 'number') return NUM.test(t) && Number.isFinite(+t) ? +t : ''
+  if (type === 'text') return t
+  return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(t) ? +t : t
+}
+
 /** 还差什么（并进按钮旁的「还差」，空数组 = 能提交） */
 export function missing(kind, f, schema) {
   const m = []
@@ -34,16 +44,14 @@ export function missing(kind, f, schema) {
     if (!PHASE[f.phase]) m.push('相数')
     if (typeof f.ext_ct !== 'boolean') m.push('是否外接互感器')
   } else if (kind === 'sensor' && (rangeError(f) || f.lo === '' || f.hi === '')) m.push('量程')
-  for (const s of specFields(kind, schema)) if (s.required && !String(own(f.spec, s.key) ?? '').trim()) m.push(s.name)
+  for (const s of specFields(kind, schema)) if (s.required && specVal(own(f.spec, s.key), s.type) === '') m.push(s.name)
   return m
 }
 
-// 前导零（如 "0402"）按字符串留着，不吃掉
-const specVal = (v) => { const t = String(v ?? '').trim(); return /^-?(0|[1-9]\d*)(\.\d+)?$/.test(t) ? +t : t }
 /** 请求体的 rated；什么都没有返回 null（请求体不带 rated，和开关关时一样） */
 export function ratedBody(kind, f, schema) {
   const r = {}
-  for (const s of specFields(kind, schema)) { const v = specVal(own(f.spec, s.key)); if (v !== '') r[s.key] = v }
+  for (const s of specFields(kind, schema)) { const v = specVal(own(f.spec, s.key), s.type); if (v !== '') r[s.key] = v }
   if (kind === 'meter') Object.assign(r, { phase: f.phase, ext_ct: f.ext_ct })
   if (kind === 'sensor') r.range = [num(f.lo), num(f.hi)]
   return Object.keys(r).length ? r : null

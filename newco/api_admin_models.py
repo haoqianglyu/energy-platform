@@ -95,6 +95,7 @@ class SpecField(BaseModel):
     name: str = _F("显示名", min_length=1, max_length=40)
     unit: str = _F("单位", default="", max_length=20)
     required: bool = _F("是否必填", default=False)
+    type: Literal["number", "text"] | None = _F("取值类型：number 只收数，text 一律存字符串；不带 = 数字样子的存数，其余存字符串", default=None)
 
 
 class CategoriesOut(BaseModel):
@@ -466,7 +467,7 @@ def _forms_gate(body: CategoryBody | CategoryPatch) -> dict:
     P2-03b 之前的模型报 422（category_forms.off_gate），到不了这里。"""
     v = {k: getattr(body, k) for k in sorted(body.model_fields_set & set(_CAT_NEW)) if getattr(body, k) is not None}
     if "spec_schema" in v:
-        v["spec_schema"] = [f.model_dump() for f in body.spec_schema]
+        v["spec_schema"] = [f.model_dump(exclude_none=True) for f in body.spec_schema]   # 没给 type 的不写 null
     return v
 
 

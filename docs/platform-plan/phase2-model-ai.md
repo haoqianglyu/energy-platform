@@ -183,7 +183,7 @@ AI 线   11a → 11b → 12a → 12c → 12b → 13a → 13b      11c（在 11a 
 | 开关 | 管什么 | 谁读 | 打开的前提 |
 |---|---|---|---|
 | `MODEL_SPEC` | 规格接口、配入带规格、前端「规格」 | api | 01a–02 合完；演示型号整理好规格；#159「开关打开前必须完成」里的 4 条（第 5 条「演示型号整理好规格、01a–02 合完」即前面两项）：原位更换同型号不同规格时 spec_id / rated 不跟着变、移回不看规格、规格 rated 只在配入时抄一次（要不要「按规格重新同步」待定）、99zr 部署后、#159 部署前新建的型号没有默认规格，期间配入的设备和建的台账 `spec_id` 为空（`migrate.sh` 会跳过已登记且内容未变的 99zr，要补就在打开前用迁移账号、在一个事务里手工单独执行一次 99zr 的回填段（含停用 / 启用 `device_asset_guard` 的语句）并贴输出；或者接受「空 = 默认规格」） |
-| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；手工执行 `deploy/db/seed/room-thermostat.sql`：执行前先查有没有 `room_thermostat` 行，执行后记下输出是 `INSERT 0 1` 还是 `INSERT 0 0`，都贴进部署记录（回滚时据此判断能不能撤种子）；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
+| `CATEGORY_FORMS` | 按类别校验和四套表单 | api | 03a–05 合完、#159 已合（「设备至少一条规格」要靠它给新型号建默认规格）；手工执行 `deploy/db/seed/room-thermostat.sql`：执行前先查有没有 `room_thermostat` 行，执行后记下输出是 `INSERT 0 1` 还是 `INSERT 0 0`，都贴进部署记录（回滚时据此判断能不能撤种子）；手工执行 `deploy/db/seed/category-spec-schema.sql`（9 个类别的规格参数，只补 `spec_schema = '[]'` 的行），把输出 `UPDATE n` 贴进部署记录，开关打开后不要再整份重跑；#167「开关打开前」清单：原位更换 / 移回不走表单族校验、配入响应不回 area_id 等、计量对象指向已移出设备不清空、`THERMOSTAT_KEYS` 并进 P2-08a |
 | `AGENT_MODELS` | 代理商建私有型号和品牌 | api | 06a–07 合完；越权矩阵全过；问题 14 |
 | `PROFILE_LINT` | 型号详情带出 `lint` 检查结果 | api | 08a 合完 |
 | `PROFILE_LINT_ENFORCE` | 发布时拦规范「错误」级 | api | `PROFILE_LINT` 已开；现有点表 lint 快照里没有错误级 |
