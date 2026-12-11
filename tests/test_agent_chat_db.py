@@ -629,6 +629,59 @@ class AgentChatDbTest(unittest.TestCase):
             hold.close()
             self.su.execute("DELETE FROM device_alias WHERE device_id = %s", (self.dev_a,))
 
+    def test_picked_sql_only_latest_need_pick(self):
+        """复测修订 Codex r7 必须修 1：PICKED_SQL（newco_agent 连接、真实 SQL）只从本人在本站、本任务之前最近一次 need_pick 的候选里取；
+        第 1 轮候选有 A、第 2 轮只有 B → 点 A 取不到；别人的、别站的、本任务之后的 need_pick 都不算。"""
+        import json
+        from newco.agent import chat
+        qq = self.queue()
+        cand = lambda did, code: json.dumps([{"device_id": did, "code": code, "name": code, "term": "二号"}])  # noqa: E731
+        first = self.row(status="need_pick", age_s=300)
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (cand(self.dev_a, "ac-1"), first))
+        second = self.row(status="need_pick", age_s=200)
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (cand(self.retired, "ac-9"), second))
+        for who, st in ((self.pa2, self.a), ("platform-admin", self.b)):   # 别人的、别站的更新一轮，候选里有 A
+            x = self.row(st=st, user=who, status="need_pick", age_s=100)
+            self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (cand(self.dev_a, "ac-1"), x))
+        task = self.row(status="running")
+        later = self.row(status="need_pick")
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (cand(self.dev_a, "ac-1"), later))
+        args = {"sid": self.a["id"], "uid": self.uid["platform-admin"], "id": task}
+        self.assertIsNone(qq.fetchone(chat.PICKED_SQL, {**args, "did": self.dev_a}))          # A 只在第 1 轮：不认
+        self.assertEqual(qq.fetchone(chat.PICKED_SQL, {**args, "did": self.retired})[0]["code"], "ac-9")   # 最近一轮的 B
+        self.assertEqual(qq.fetchone(chat.PICKED_SQL, {**args, "id": second, "did": self.dev_a})[0]["code"], "ac-1")   # 在第 2 轮之前问的
+        self.assertIsNone(qq.fetchone(chat.PICKED_SQL, {**args, "uid": self.uid[self.pa2], "did": self.retired}))
+        # 别人的点选不能当成本人的候选：另一个平台管理员最近一轮里有 A，本人查 A 仍取不到；换成他本人才取得到（证明按人过滤）
+        self.assertIsNone(qq.fetchone(chat.PICKED_SQL, {**args, "did": self.dev_a}))
+        self.assertEqual(qq.fetchone(chat.PICKED_SQL, {**args, "uid": self.uid[self.pa2], "did": self.dev_a})[0]["code"], "ac-1")
+
+    def test_answerer_reads_station_and_spend_as_newco_agent(self):
+        """P2-12b 的 Answerer 用 newco_agent 的连接读站名和本站当日已花费用（不含本任务）；满上限 → refused，不调模型、不发请求。"""
+        from newco.agent import chat
+        qq = self.queue()
+        self.row(cost=AC.DAILY_CAP_CNY - 1)
+        self.row(cost=1, age_s=3 * 86400)      # 前几天的不算
+        self.row(st=self.b, cost=3)            # 别站的不算
+        day0 = "date_trunc('day', now() AT TIME ZONE 'Asia/Shanghai') AT TIME ZONE 'Asia/Shanghai'"
+        self.su.execute(f"INSERT INTO agent_chat (station_id, user_id, question, cost_cny_est, created_at) VALUES "
+                        f"(%s, %s, 'q', 1, {day0} - interval '1 second')", (self.a["id"], self.uid["platform-admin"]))   # 站本地昨天的不算
+        cid = self.row(status="running", cost=2)
+        sql_args = {"id": cid, "sid": self.a["id"]}
+        code, name, tz, others, spent = qq.fetchone(chat.STATION_SQL, sql_args)
+        self.assertEqual((code, name, tz, spent), (self.a["code"], "测试站·问答", "Asia/Shanghai", AC.DAILY_CAP_CNY - 1))
+        want = self.su.execute("SELECT o.name, o.code FROM station o JOIN station s ON s.tenant_id = o.tenant_id AND o.id <> s.id "
+                               "WHERE s.id = %s ORDER BY o.id", (self.a["id"],)).fetchall()
+        self.assertEqual(others, [x for r in want for x in r])   # 本租户别的站名和站码（判断问的是不是别站、从回答里去掉），不含本站
+        self.assertNotIn(self.a["code"], others)
+        self.row(cost=1)
+        api_, model = mock.Mock(), mock.Mock()
+        task = __import__("newco.agent.taskq", fromlist=["Task"]).Task(cid, 100, time.monotonic() + 100,
+                                                                        {"station_id": self.a["id"], "question": "q", "picked_device_id": None})
+        chat.Answerer(mock.Mock(), api=api_, model=model)(qq, task)
+        self.assertEqual(self.get_row(cid)[0], "refused")
+        self.assertEqual(self.get_row(cid)[3], AC.REFUSED_TEXT)
+        self.assertEqual((api_.mock_calls, model.mock_calls), ([], []))
+
     def test_serve_end_to_end(self):
         """serve 线程：LISTEN 收到通知就领（不等 1 秒轮询），假应答写完 done；关开关的 chat.start 不起线程。"""
         from newco.agent import chat

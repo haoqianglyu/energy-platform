@@ -148,6 +148,10 @@ class TaskQueue:
                           "WHERE id = %s").format(t=self.t)
         self._exec(q, (tokens, cost, tid))
 
+    def fetchone(self, q: str, args=()):
+        """处理函数在同一条连接上查一行（例如问答读站名和当日费用）。"""
+        return self._exec(q, args).fetchone()
+
     # ------------------------------------------------------------------ 线程主循环
     def run_one(self, handle: Callable, task: Task) -> None:
         """交给处理函数；它抛异常或没写结果就返回 → failed（internal），不把异常文本写进库。"""
