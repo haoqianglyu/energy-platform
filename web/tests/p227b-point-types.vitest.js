@@ -135,13 +135,18 @@ test('开：位号不对的行前端先拦（不发给后端，免得整批 422�
   expect(at(9).problems).toEqual([`位「16」不对：${BIT_MSG}`])
   expect(at(12).problems).toEqual([`位「a」不对：${BIT_MSG}`])
   const body = U.planBody(p)
-  expect(body.points.map((x) => x.bit)).toEqual([undefined, undefined, 0, 3, undefined, 2, 1, undefined])
+  expect(body.points.map((x) => [x.row, x.bit])).toEqual([[5, undefined], [6, undefined], [7, 0], [8, 3], [10, 2], [11, 1]])   // 第 9、12 行位号不对，不发
   const r = mockPlan(body, ON), row = (n) => r.rows.find((x) => x.row === n)
   expect([5, 6, 7, 8].map((n) => [row(n).included, row(n).errors])).toEqual([[true, []], [true, []], [true, []], [true, []]])
   expect(row(10).errors).toEqual([BIT_MSG])
   expect(row(11).errors).toEqual([BIT_MSG])
   expect(r.content.points.filter((x) => 'bit' in x).map((x) => [x.key, x.addr, x.bit])).toEqual([['run', 18, 0], ['fault', 18, 3]])
-  expect(r.polls.map((x) => [x.start, x.count])).toEqual([[0, 2], [16, 4], [23, 1]])   // 位号不对的行不带 bit 发去预演（本地问题照样挡保存）
+  expect(r.polls.map((x) => [x.start, x.count])).toEqual([[0, 2], [16, 3]])
+  // 位号写错的行不占寄存器：同一寄存器上正常的按位行不被误报重叠；0x3、1e1 这种写法不认
+  const q = U.tableToPoints([['地址', '平台测点键', '数据类型', '单位', '位'], ['0x12', 'fault', 'uint16', '', 'x'], ['0x12', 'run', 'uint16', '', '0'], ['1', 'u', 'uint16', 'V', '0x3'], ['2', 'i', 'uint16', 'A', '1e1']], ON)
+  expect(q.rows.map((x) => x.problems.length)).toEqual([1, 0, 1, 1])
+  expect(mockPlan(U.planBody(q), ON).rows).toEqual([{ row: 3, included: true, errors: [] }])
+  expect(U.planBody({ meta: {}, rows: [q.rows[0]] }).points.map((x) => x.key)).toEqual(['fault'])   // 全是坏行时照旧发（后端要至少一行）
 })
 
 test('开：JSON 里的 bit 也认；不是 0–15 的整数（含 true）本地报问题', () => {

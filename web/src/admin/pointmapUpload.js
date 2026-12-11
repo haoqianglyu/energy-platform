@@ -79,9 +79,9 @@ export function toRow(get, line, { ext = false } = {}) {
   if (!r.key) problems.push('平台测点键没填')
   if (!r.type) problems.push('数据类型没填')
   if (ext && txt(get('bit')) !== '') {   // 类型对不对、带没带倍率交给后端预演查（同一句文案）
-    const b = num(get('bit'))
-    if (Number.isInteger(b) && b >= 0 && b <= 15) r.bit = b
-    else problems.push(`位「${txt(get('bit')).slice(0, 20)}」不对：${BIT_PROBLEM}`)
+    const b = /^\d+$/.test(txt(get('bit'))) ? Number(txt(get('bit'))) : NaN   // 只认十进制整数（0x3、1e1 不认）
+    if (b >= 0 && b <= 15) r.bit = b
+    else { problems.push(`位「${txt(get('bit')).slice(0, 20)}」不对：${BIT_PROBLEM}`); r._skip = true }
   }
   const scale = num(get('scale'))
   if (Number.isNaN(scale)) problems.push(`倍率「${txt(get('scale'))}」不是数字`)
@@ -216,7 +216,10 @@ export const planBody = (parsed) => ({
   ...(parsed.meta.byte_order ? { byte_order: parsed.meta.byte_order } : {}),
   ...(parsed.meta.manual ? { manual: parsed.meta.manual } : {}),   // 超长已作为文件问题挡住保存，这里不截
   // 这几个只在前端用。说明超长的行本地已报问题、挡保存；发去预演时截到后端上限，免得整批 422 让行问题显示不出来（Codex 第 2 轮必须修）
-  points: parsed.rows.map(({ problems, name, _cells, _extra, ...r }) => (r.note && cpLen(r.note) > NOTE_MAX ? { ...r, note: cpCut(r.note, NOTE_MAX) } : r)),
+  // 位号不对的行（只在开关开时有 _skip）不发：按整个 16 位发过去会占住寄存器和测点键，让同一寄存器上正常的按位行被误报重叠 / 重复（自审建议 1）
+  points: sendRows(parsed.rows).map(({ problems, name, _cells, _extra, _skip, ...r }) => (r.note && cpLen(r.note) > NOTE_MAX ? { ...r, note: cpCut(r.note, NOTE_MAX) } : r)),
 })
+// 全是位号不对的行时照旧全发（后端要求至少一行），本地问题照样挡保存
+const sendRows = (rows) => { const ok = rows.filter((r) => !r._skip); return ok.length ? ok : rows }
 
 export const hex4 = (a) => (Number.isInteger(a) ? '0x' + a.toString(16).toUpperCase().padStart(4, '0') : '—')
