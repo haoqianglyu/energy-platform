@@ -31,7 +31,7 @@ EXPECTED = {
     "cooling_tower": ("device", "agent"), "vfd": ("device", "agent"), "ai_module": ("device", "agent"),
     "power_supply": ("device", "platform"), "unknown": ("device", "platform"),
     "pressure_sensor": ("sensor", "platform"), "th_sensor": ("sensor", "platform"), "flow_meter": ("sensor", "platform"),
-    "smart_plug": ("sensor", "platform"), "lora_node": ("sensor", "platform"),
+    "smart_plug": ("device", "platform"), "lora_node": ("device", "platform"),
     "edge_gateway": ("gateway", "platform"), "lora_gateway": ("gateway", "platform"),
 }
 THERMOSTAT_NEW = ("room_sp_c", "on_off", "hvac_mode", "fan_speed")   # 室温沿用 temp_c

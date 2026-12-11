@@ -10,8 +10,8 @@
 --
 -- form_kind 用哪一套表单（规划 4.2）：
 --   meter 电表：power_meter
---   device 带协议的设备：compressor、chiller、pump、cooling_tower、vfd、ai_module；对照表没列的 power_supply、unknown（回填用）也归这里
---   sensor 传感器：pressure_sensor、th_sensor、flow_meter；smart_plug、lora_node 先归这里
+--   device 带协议的设备：compressor、chiller、pump、cooling_tower、vfd、ai_module；smart_plug（Wi-Fi 插座，只有通断点）、lora_node（485 转 LoRa 采集节点，同 ai_module）也归这里（没有量程，不按传感器校验；#167 评审后 Fable 裁定）；对照表没列的 power_supply、unknown（回填用）也归这里
+--   sensor 传感器：pressure_sensor、th_sensor、flow_meter
 --   gateway 网关类：edge_gateway、lora_gateway
 --   thermostat 房间温控器：只有种子文件里的 room_thermostat
 --   对照表之外的（界面上新建的类别）：role = gateway 归 gateway，其余归 device。迁移之后新建的类别取列默认值 device。
@@ -37,7 +37,7 @@ UPDATE device_category c SET form_kind = v.f FROM (VALUES
     ('power_meter', 'meter'),
     ('compressor', 'device'), ('chiller', 'device'), ('pump', 'device'), ('cooling_tower', 'device'), ('vfd', 'device'),
     ('ai_module', 'device'), ('power_supply', 'device'), ('unknown', 'device'),
-    ('pressure_sensor', 'sensor'), ('th_sensor', 'sensor'), ('flow_meter', 'sensor'), ('smart_plug', 'sensor'), ('lora_node', 'sensor'),
+    ('pressure_sensor', 'sensor'), ('th_sensor', 'sensor'), ('flow_meter', 'sensor'), ('smart_plug', 'device'), ('lora_node', 'device'),
     ('edge_gateway', 'gateway'), ('lora_gateway', 'gateway')
 ) AS v(code, f) WHERE c.code = v.code AND c.form_kind IS NULL;
 UPDATE device_category SET form_kind = CASE role WHEN 'gateway' THEN 'gateway' ELSE 'device' END WHERE form_kind IS NULL;
