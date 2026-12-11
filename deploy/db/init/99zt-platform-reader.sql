@@ -16,7 +16,7 @@
 -- 锁：新表外键指向 users，建外键要 users 的 SHARE ROW EXCLUSIVE（挡写不挡读，毫秒级），一次拿齐、不升级；拿不到 5 秒放弃，
 --   migrate.sh 按 55P03 重试。不碰 telemetry / device / point / station，不挡 ingest。
 -- 只差大小写的账号（例如 AI-Chat）：存在就报错中止。api 对带 X-Forwarded-For 的登录按小写认登记账号，这种账号从公网会登不上，
---   先人工处理（改名或停用）再合入。
+--   先人工处理（改名；只停用不够，检查不看状态）再合入。
 -- 回滚：反向 SQL 在 deploy/db/rollback/99zt-platform-reader.sql（删会话 → 停用账号并清掉密码哈希 → 删表 → 删台账行）。
 --   回滚后重新合入时，本迁移不会把停用的 ai-chat 改回启用：要手工 UPDATE users SET status = 'active' WHERE login = 'ai-chat'，
 --   再跑 scripts/seed-test-users.sh 写回密码。

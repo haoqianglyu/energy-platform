@@ -441,6 +441,11 @@ class PlatformReaderDbTest(unittest.TestCase):
             self.assertNotIn("任务外读取", rec.getMessage())
         with self.assertNoLogs("newco.platform_reader", "INFO"):
             self.get("vw", "/api/overview", station_id=self.sA)
+        with self.assertLogs("newco.platform_reader", "INFO") as cm:   # 退出放行，单独记「退出」
+            self.assertEqual(self.req("chat", "POST", "/api/auth/logout").status_code, 200)
+        self.assertIn("退出", cm.records[0].getMessage())
+        self.assertNotIn("已拒绝", cm.records[0].getMessage())
+        self.relogin_reader()
 
     # ---------- ⑥ 迁移往返 ----------
     def test_11_migration_round_trip(self):
