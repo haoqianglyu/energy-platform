@@ -147,6 +147,8 @@ services:
       PROJECT_DEVICE_CONFIG: ${PROJECT_DEVICE_CONFIG:-0}   # 项目设备配置总开关（newco/api_admin_devcfg.py）：0 = 整组接口 404；1 = 可配设备、提交 / 下发版本
       ENERGY_CONFIG: ${ENERGY_CONFIG:-0}   # 用电分类管理接口总开关（newco/api_admin_energy.py）：0 = 整组接口 404；看板的总表口径不受它影响
       AI_CHAT: ${AI_CHAT:-0}   # AI 问询总开关（第二期 AI 线）：0 = 设备别名、找设备、问答建任务 / 取结果接口整组 404；agent 服务里同名一行
+      PROFILE_LINT: ${PROFILE_LINT:-0}   # 型号详情带《型号与点表规范》检查结果 lint（newco/profile_lint.py，P2-08a）：0 = 不带这个字段
+      PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}   # 1 = 发布点表时另拦规范 error 级（缺类别必填测点）；0 = 发布判定同合并前
       ALARM_RULES_SOURCE: ${ALARM_RULES_SOURCE:-yaml}   # 告警规则读哪边（newco/alarm_rules.py）：yaml = 同上线前；db = 读库（关口 H 后再切）
       ALARM_ARCHIVE_DAYS: ${ALARM_ARCHIVE_DAYS:-7}   # 告警归档（newco/alarm_lifecycle.py）：恢复超过 N 天仍未关闭的关成 expired；0 = 不归档（回滚开关）
       MQTT_PUBLIC_URL: ${MQTT_PUBLIC_URL:-}    # 开通包里网关连接的云端地址，如 mqtts://iot.example.com:8883；空 = 生成账号接口 409

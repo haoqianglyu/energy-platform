@@ -186,7 +186,7 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 @router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
-        from . import api_admin_devcfg, api_admin_energy, api_admin_models, devalias, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
+        from . import api_admin_devcfg, api_admin_energy, api_admin_models, devalias, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
         return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled(),
                                                                         "energy_config": api_admin_energy.enabled(),
                                                                         "ai_chat": devalias.enabled(),   # 设备别名（P2-11a）
@@ -194,7 +194,9 @@ def admin_me(request: Request):
                                                                         # 审核通过 = 跟进（P1-07）：开时审核抽屉不要许可日期
                                                                         "project_stage_flow": stage.flow(),
                                                                         # 点表新类型（P2-27a）：只在开时出现，关时响应与改动前一字不差
-                                                                        **({"point_types_ext": True} if registry.point_types_ext() else {})}}
+                                                                        **({"point_types_ext": True} if registry.point_types_ext() else {}),
+                                                                        # 型号详情带 lint（P2-08a）：关时不出这个键，和合并前逐字相同
+                                                                        **({"profile_lint": True} if profile_lint.enabled() else {})}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"

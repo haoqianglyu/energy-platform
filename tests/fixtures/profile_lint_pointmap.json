@@ -1,0 +1,492 @@
+{
+ "dtsu666": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 u_ab 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 u_bc 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 u_ca 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 u_a 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 u_b 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[5]",
+   "msg": "测点 u_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[6]",
+   "msg": "测点 i_a 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[7]",
+   "msg": "测点 i_b 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[8]",
+   "msg": "测点 i_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[9]",
+   "msg": "测点 p_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[10]",
+   "msg": "测点 p_a 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[11]",
+   "msg": "测点 p_b 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[12]",
+   "msg": "测点 p_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[13]",
+   "msg": "测点 q_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[14]",
+   "msg": "测点 pf_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[15]",
+   "msg": "测点 freq 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "ai8ch_pressure": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 p_tank 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 p_outlet 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "ddsu666": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 u 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 i 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 p_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 q_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 pf_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[5]",
+   "msg": "测点 freq 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_version",
+   "level": "warn",
+   "where": "manual",
+   "msg": "出处 'DDSU666.004 使用说明书（Modbus 寄存器表）' 看不出手册版本"
+  }
+ ],
+ "waveshare_ai8ch": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 p_outlet 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_version",
+   "level": "warn",
+   "where": "manual",
+   "msg": "出处 'Waveshare Modbus RTU Analog Input 8CH wiki' 看不出手册版本"
+  }
+ ],
+ "rika_thp": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 rh_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 temp_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 p_atm_kpa 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_version",
+   "level": "warn",
+   "where": "manual",
+   "msg": "出处 '建大仁科 RS485 温湿度大气压变送器说明书（待核对）' 看不出手册版本"
+  }
+ ],
+ "em300_th": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 temp_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 rh_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 battery_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 rssi_dbm 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 snr_db 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "uc100_rika_thp": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 rh_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 temp_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 p_atm_kpa 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 rssi_dbm 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 snr_db 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "xiaomi_plug4": [
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "chiller_ctrl": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 rla_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 chw_supply_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 chw_return_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[5]",
+   "msg": "测点 cw_supply_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[6]",
+   "msg": "测点 cw_return_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[7]",
+   "msg": "测点 chw_sp_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[8]",
+   "msg": "测点 evap_sat_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[9]",
+   "msg": "测点 cond_sat_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[10]",
+   "msg": "测点 discharge_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_version",
+   "level": "warn",
+   "where": "manual",
+   "msg": "出处 '通用冷水机组 Modbus 映射表（各品牌经网关映射）' 看不出手册版本"
+  }
+ ],
+ "vfd_generic": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 freq_hz 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 p_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_version",
+   "level": "warn",
+   "where": "manual",
+   "msg": "出处 '通用变频器 Modbus 映射（各品牌按手册映射）' 看不出手册版本"
+  }
+ ],
+ "emf_flowmeter": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 flow_m3h 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "ai8ch_chw_temps": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 chw_supply_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 chw_return_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 cw_supply_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 cw_return_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[4]",
+   "msg": "测点 tower1_out_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[5]",
+   "msg": "测点 tower2_out_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[6]",
+   "msg": "测点 dp_kpa 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "dtsu666_plant": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 u_ab 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 i_a 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[2]",
+   "msg": "测点 p_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[3]",
+   "msg": "测点 pf_total 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ],
+ "rika_th_outdoor": [
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[0]",
+   "msg": "测点 rh_pct 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "range_missing",
+   "level": "warn",
+   "where": "points[1]",
+   "msg": "测点 temp_c 没写量程 range: [下限, 上限]"
+  },
+  {
+   "rule": "manual_missing",
+   "level": "warn",
+   "where": "manual",
+   "msg": "没写出处：manual 填手册名称和版本"
+  }
+ ]
+}

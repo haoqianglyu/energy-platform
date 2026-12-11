@@ -43,7 +43,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from . import api as A
-from . import authz, listing, pollplan, registry, twin_site
+from . import authz, listing, pollplan, profile_lint, registry, twin_site
 from .apidoc import T, perm
 from .audit import audit
 from .errors import ApiError
@@ -211,8 +211,19 @@ class VariantOut(BaseModel):
     status: str = _F("active / retired")
 
 
+class LintItemOut(BaseModel):
+    rule: str = _F("规则：validate / required_key / range_missing / manual_missing / manual_version（docs/model-profile-spec.md）")
+    level: Literal["error", "warn"] = _F("error 不合规范 / warn 提醒")
+    where: str = _F("位置：content（整份）/ points / points[i] / manual")
+    msg: str = _F("说明")
+
+
+class ProfileLintOut(ProfileOut):
+    lint: list[LintItemOut] | None = _F("《型号与点表规范》检查结果；只在开关 PROFILE_LINT=1 时有这个字段", default=None)
+
+
 class VariantDetailOut(VariantOut):
-    profiles: list[ProfileOut] = _F("该用法的点表版本，新的在前（代理商只看已发布的）")
+    profiles: list[ProfileLintOut] = _F("该用法的点表版本，新的在前（代理商只看已发布的）")
 
 
 class ModelDetailOut(BaseModel):
@@ -223,7 +234,7 @@ class ModelDetailOut(BaseModel):
         "profiles": ProfileOut.model_config["json_schema_extra"]["examples"]}]})
     model: ModelOut = _F("型号")
     variants: list[VariantDetailOut] = _F("点表用法及其版本（代理商只看启用且有已发布版本的）")
-    profiles: list[ProfileOut] = _F("全部点表版本（扁平），新的在前（代理商只看已发布的）")
+    profiles: list[ProfileLintOut] = _F("全部点表版本（扁平），新的在前（代理商只看已发布的）")
     specs: list[SpecOut] | None = _F("规格（开关 MODEL_SPEC 开时才有这个字段；代理商只看启用的）", default=None)
 
 
@@ -729,11 +740,13 @@ def model_create(body: ModelBody, request: Request):
         return _model(c, mid)
 
 
-@router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, response_model_exclude_unset=True, summary="型号详情",
+@router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
+            response_model_exclude_unset=True,   # 开关关时不带 specs / lint 键（不是 null），响应和合并前逐字相同
             responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
     """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。
-    开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。"""
+    开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。
+    开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。"""
     with A.pool.connection() as c:
         full = _full(_scope(c, request))
         m = _model(c, model_id, full)
@@ -743,6 +756,9 @@ def model_detail(model_id: Annotated[int, Path(description="型号 id")], reques
         vrows = c.execute(VARIANT_SQL + " WHERE model_id = %s" + ("" if full else " AND status = 'active'") +
                           " ORDER BY (code <> 'default'), id", (model_id,)).fetchall()
     profiles = [_profile(r) for r in rows]
+    if profile_lint.enabled():
+        for p in profiles:
+            p["lint"] = profile_lint.lint(p["content"], m["category_code"])
     variants = []
     for r in vrows:
         v = dict(zip(_VARIANT_COLS, r))
@@ -906,13 +922,17 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
         if (to, status) not in (("published", "draft"), ("retired", "published"), ("retired", "draft")):   # 草稿也能作废
             raise ApiError(409, f"点表版本当前是 {status}，不能改成 {to}", "state_changed")
         if to == "published":
-            st = c.execute("SELECT m.status, v.status FROM device_model m JOIN model_variant v ON v.model_id = m.id "
+            st = c.execute("SELECT m.status, v.status, m.category_code FROM device_model m JOIN model_variant v ON v.model_id = m.id "
                            "WHERE v.id = %s", (r[10],)).fetchone()
             if st and (st[0] == "retired" or st[1] == "retired"):   # 第 2 段遗留：停产型号 / 已停用用法下的旧草稿不能再发布
                 raise ApiError(409, "型号已停产或该用法已停用，草稿不能发布", "state_changed")
             errs = registry.validate_profile(r[4])
             if errs:
                 raise ApiError(422, "点表校验不通过：" + "；".join(errs), "validation_failed")
+            if profile_lint.enforce():   # 规划问题 N9：默认不拦；开了才按规范拦 error 级（validate 那部分上面已经拦过）
+                bad = [x["msg"] for x in profile_lint.errors(profile_lint.lint(r[4], st[2] if st else None)) if x["rule"] != "validate"]
+                if bad:
+                    raise ApiError(422, "点表不符合《型号与点表规范》：" + "；".join(bad), "validation_failed")
         try:
             with c.transaction():
                 c.execute("UPDATE model_profile SET status = %s" +
@@ -937,7 +957,8 @@ def _set_profile_status(pid: int, body: ConfirmBody, request: Request, to: str) 
              openapi_extra=_doc(True))
 def profile_publish(profile_id: Annotated[int, Path(description="点表版本 id")], body: ConfirmBody, request: Request):
     """发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。
-    发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。"""
+    发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。
+    开关 PROFILE_LINT_ENFORCE=1 时另按《型号与点表规范》拦 error 级（缺类别必填测点）→ 同样 422 validation_failed；默认关。"""
     return _set_profile_status(profile_id, body, request, "published")
 
 

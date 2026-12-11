@@ -1,0 +1,214 @@
+"""P2-08a：《型号与点表规范》自动检查（newco/profile_lint.py）、型号详情的 lint 字段（PROFILE_LINT）、发布拦截（PROFILE_LINT_ENFORCE）。
+
+纯逻辑用例直接跑；库用例要 TEST_DB_DSN（scripts/test-db.sh / CI 建临时库）。
+"""
+import copy
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from newco import api  # noqa: F401  先加载 api（api_admin_models 由它挂载）
+from newco import profile_lint as L
+from newco import registry
+from newco.device_types import KEYS, NO_RANGE_KEYS, REQUIRED_KEYS
+from tests import test_registry as base   # 不能 import 类名：会被 discover 在本模块再跑一遍父类全部用例
+
+ROOT = Path(__file__).resolve().parent.parent
+SNAPSHOT = ROOT / "tests" / "fixtures" / "profile_lint_pointmap.json"
+DSN = os.environ.get("TEST_DB_DSN")
+OFF = {"PROFILE_LINT": "0", "PROFILE_LINT_ENFORCE": "0"}
+# 合并前 ProfileOut 的字段（型号详情里每个点表版本）：开关关时不能多也不能少
+PROFILE_KEYS_BEFORE = {"id", "model_id", "variant_id", "variant_code", "version", "transport", "content", "content_hash",
+                       "status", "note", "created_at", "published_at", "errors"}
+
+
+def meter(drop=()):
+    pts = [("u", 0, "V"), ("p_total", 2, "kW"), ("energy_imp_kwh", 4, "kWh")]
+    return {"manual": "zz 电表说明书 V1.2", "polls": [{"fc": 3, "start": 0, "count": 6}],
+            "points": [{"key": k, "addr": a, "type": "float32", "unit": u, **({"range": [0, 500]} if k == "u" else {})}
+                       for k, a, u in pts if k not in drop]}
+
+
+def strip_lint(x):
+    if isinstance(x, dict):
+        return {k: strip_lint(v) for k, v in x.items() if k != "lint"}
+    if isinstance(x, list):
+        return [strip_lint(v) for v in x]
+    return x
+
+
+class ProfileLintPureTest(unittest.TestCase):
+    def test_flags_default_off(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PROFILE_LINT", None)
+            os.environ.pop("PROFILE_LINT_ENFORCE", None)
+            self.assertEqual((L.enabled(), L.enforce()), (False, False))
+        with mock.patch.dict(os.environ, {"PROFILE_LINT": "1", "PROFILE_LINT_ENFORCE": "true"}):
+            self.assertEqual((L.enabled(), L.enforce()), (True, False))   # 只认 "1"，同 ENERGY_CONFIG
+
+    def test_compose_flags_default_off(self):
+        compose = (ROOT / "compose.yaml").read_text(encoding="utf-8")
+        self.assertIn("PROFILE_LINT: ${PROFILE_LINT:-0}", compose)
+        self.assertIn("PROFILE_LINT_ENFORCE: ${PROFILE_LINT_ENFORCE:-0}", compose)
+
+    def test_dictionary_consistent(self):
+        cats = base.seed_categories()
+        for cat, keys in REQUIRED_KEYS.items():
+            self.assertIn(cat, cats)
+            self.assertTrue(keys and set(keys) <= set(KEYS), cat)
+        self.assertLessEqual(NO_RANGE_KEYS, set(KEYS))
+        spec = (ROOT / "docs" / "model-profile-spec.md").read_text(encoding="utf-8")
+        for cat, keys in REQUIRED_KEYS.items():   # 规范文档和字典同一处改
+            for k in keys:
+                self.assertIn(f"`{k}`", spec, (cat, k))
+        for rule in ("validate", "required_key", "range_missing", "manual_missing", "manual_version"):
+            self.assertIn(f"`{rule}`", spec)
+
+    def test_clean_profile_no_findings(self):
+        c = meter()
+        c["points"][1]["range"] = [-100, 100]
+        self.assertEqual(L.lint(c, "power_meter"), [])   # energy_imp_kwh 是计数器，不要量程
+
+    def test_rules(self):
+        c = meter(drop=("energy_imp_kwh",))
+        c.pop("manual")
+        got = L.lint(c, "power_meter")
+        self.assertEqual([(x["rule"], x["level"], x["where"]) for x in got],
+                         [("required_key", "error", "points"), ("range_missing", "warn", "points[1]"),
+                          ("manual_missing", "warn", "manual")])
+        self.assertIn("energy_imp_kwh", got[0]["msg"])
+        self.assertEqual(L.errors(got), got[:1])
+        self.assertEqual(L.lint(c, "ai_module")[0]["rule"], "range_missing")   # 不在字典里的类别不查必填点
+        self.assertEqual(L.lint(c, None)[0]["rule"], "range_missing")
+        c["manual"] = "DDSU666.004 使用说明书"
+        self.assertEqual(L.lint(c, "ai_module")[-1]["rule"], "manual_version")
+        for ok in ("说明书V1.0", "手册 v2", "Rev.3", "通讯协议 2024 版", "第二版", "版本 3"):
+            c["manual"] = ok
+            self.assertNotIn("manual_version", [x["rule"] for x in L.lint(c, "ai_module")], ok)
+
+    def test_validate_problems_are_errors(self):
+        c = meter()
+        c["points"][0]["key"] = "volt_zz"
+        c["points"][1]["range"] = [5, 1]
+        got = [x for x in L.lint(c, "power_meter") if x["rule"] == "validate"]
+        self.assertEqual([x["msg"] for x in got], registry.validate_profile(c))
+        self.assertTrue(got and all(x["level"] == "error" and x["where"] == "content" for x in got))
+        self.assertNotIn("range_missing", [x["rule"] for x in L.lint(c, "power_meter")])   # 不在字典里的 key 不重复报
+
+    def test_bad_shapes_never_raise(self):
+        for c in (None, [], "x", {"points": "x"}, {"points": [1, None, {"key": ["a"]}]}, {"points": [], "manual": 3}):
+            with self.subTest(c=c):
+                got = L.lint(c, "power_meter")
+                self.assertTrue(any(x["level"] == "error" for x in got))
+                self.assertTrue(all(set(x) == {"rule", "level", "where", "msg"} and x["level"] in L.LEVELS for x in got))
+
+    def test_pointmap_snapshot(self):
+        """验收：config/pointmap.yaml 每个模板过一遍 lint，和快照逐条相同；规则或点表变了重生成快照，diff 里看影响哪些点表。
+        重生成：python -m newco.profile_lint > tests/fixtures/profile_lint_pointmap.json"""
+        tpl = registry.load_templates()
+        got = json.loads(json.dumps(L.lint_templates(tpl), ensure_ascii=False))
+        self.assertEqual(got, json.loads(SNAPSHOT.read_text(encoding="utf-8")))
+        self.assertEqual(set(got), set(tpl))
+        # 现有点表没有 error 级：PROFILE_LINT_ENFORCE 打开不会拦住重新发布现有点表
+        self.assertEqual({n: L.errors(v) for n, v in got.items() if L.errors(v)}, {})
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class ProfileLintDbTest(unittest.TestCase):
+    setUpClass = base.RegistryDbTest.__dict__["setUpClass"]
+    tearDownClass = base.RegistryDbTest.__dict__["tearDownClass"]
+    req = base.RegistryDbTest.req
+
+    def _model(self):
+        """平台管理员建一个 zz 电表型号 + default 用法；返回 (model_id, variant_id)。已发布版本库里不让删，重跑时换个号。"""
+        bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
+        n = self.su.execute("SELECT count(*) FROM device_model WHERE model_no LIKE 'ZZ-LINT-%%'").fetchone()[0]
+        no = f"ZZ-LINT-{n + 1}"
+        r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "power_meter", "brand_id": bid, "model_no": no})
+        self.assertEqual(r.status_code, 201, r.text)
+        mid = r.json()["id"]
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/variants", json={"code": "default"})
+        self.assertEqual(r.status_code, 201, r.text)
+        return mid, r.json()["id"]
+
+    def _draft(self, mid, vid, content):
+        r = self.req("platform-admin", "POST", f"/api/admin/models/{mid}/profiles", json={"variant_id": vid, "content": content})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["errors"], [])
+        self.assertNotIn("lint", r.json())   # 只有详情带
+        return r.json()["id"]
+
+    def _publish(self, pid):
+        return self.req("platform-admin", "POST", f"/api/admin/models/profiles/{pid}/publish", json={"confirm": True})
+
+    def test_admin_me_features(self):
+        """关：features 没有 profile_lint 键，其余和开时逐字相同；开：profile_lint = true。"""
+        for who in ("platform-admin", "agent_demo"):
+            with self.subTest(who=who):
+                with mock.patch.dict(os.environ, OFF):
+                    off = self.req(who, "GET", "/api/admin/me").json()
+                with mock.patch.dict(os.environ, {"PROFILE_LINT": "1"}):
+                    on = self.req(who, "GET", "/api/admin/me").json()
+                self.assertNotIn("profile_lint", off["features"])
+                self.assertIs(on["features"].pop("profile_lint"), True)
+                self.assertEqual(on, off)
+
+    def test_detail_off_unchanged_on_has_lint(self):
+        mid = self.su.execute("SELECT m.id FROM device_model m JOIN model_variant v ON v.model_id = m.id "
+                              "WHERE v.source_template = 'dtsu666'").fetchone()[0]
+        for who in ("platform-admin", "agent_demo"):
+            with self.subTest(who=who):
+                with mock.patch.dict(os.environ, OFF):
+                    off = self.req(who, "GET", f"/api/admin/models/{mid}")
+                with mock.patch.dict(os.environ, {"PROFILE_LINT": "1"}):
+                    on = self.req(who, "GET", f"/api/admin/models/{mid}")
+                self.assertEqual((off.status_code, on.status_code), (200, 200))
+                off, on = off.json(), on.json()
+                self.assertNotIn('"lint"', json.dumps(off))
+                for p in off["profiles"] + [p for v in off["variants"] for p in v["profiles"]]:
+                    self.assertEqual(set(p), PROFILE_KEYS_BEFORE)
+                self.assertEqual(strip_lint(on), off)   # 开关只多出 lint，别的逐字相同
+                self.assertTrue(on["profiles"])
+                for p in on["profiles"] + [p for v in on["variants"] for p in v["profiles"]]:
+                    self.assertEqual(p["lint"], L.lint(p["content"], "power_meter"))
+                snap = json.loads(SNAPSHOT.read_text(encoding="utf-8"))["dtsu666"]   # 导入的那版和快照同一结果
+                self.assertTrue(any(p["lint"] == snap for p in on["profiles"] if p["status"] == "published"))
+
+    def test_publish_enforce(self):
+        mid, vid = self._model()
+        # 关（默认）：缺必填点照样能发布，和合并前相同
+        pid = self._draft(mid, vid, meter(drop=("energy_imp_kwh",)))
+        with mock.patch.dict(os.environ, {"PROFILE_LINT": "1", "PROFILE_LINT_ENFORCE": "0"}):
+            r = self._publish(pid)
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "published"), r.text)
+        with mock.patch.dict(os.environ, {"PROFILE_LINT": "1"}):
+            d = self.req("platform-admin", "GET", f"/api/admin/models/{mid}").json()
+        self.assertEqual([x["rule"] for x in d["profiles"][0]["lint"] if x["level"] == "error"], ["required_key"])
+        # 开：缺必填点 → 422，不改库、不记审计
+        pid = self._draft(mid, vid, meter(drop=("p_total",)))
+        n_audit = self.su.execute("SELECT count(*) FROM audit_log").fetchone()[0]
+        with mock.patch.dict(os.environ, {"PROFILE_LINT_ENFORCE": "1"}):
+            r = self._publish(pid)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertEqual(r.json()["code"], "validation_failed")
+        self.assertIn("p_total", r.json()["detail"])
+        self.assertEqual(self.su.execute("SELECT status FROM model_profile WHERE id = %s", (pid,)).fetchone()[0], "draft")
+        self.assertEqual(self.su.execute("SELECT count(*) FROM audit_log").fetchone()[0], n_audit)
+        # 开：只有提醒（没量程、没手册）不拦
+        c = meter()
+        c.pop("manual")
+        pid = self._draft(mid, vid, c)
+        with mock.patch.dict(os.environ, {"PROFILE_LINT_ENFORCE": "1"}):
+            r = self._publish(pid)
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "published"), r.text)
+        # 开：原有校验不过仍按原文案报（不被规范检查盖掉、不重复）
+        bad = meter(drop=("p_total",))
+        bad["points"][0]["unit"] = "kV"
+        pid = self._draft(mid, vid, meter())
+        self.su.execute("UPDATE model_profile SET content = %s WHERE id = %s", (json.dumps(bad), pid))
+        with mock.patch.dict(os.environ, {"PROFILE_LINT_ENFORCE": "1"}):
+            r = self._publish(pid)
+        self.assertEqual(r.status_code, 422, r.text)
+        self.assertTrue(r.json()["detail"].startswith("点表校验不通过"), r.text)
