@@ -18,7 +18,8 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, errText } from '../api.js'
 import { can } from '../me.js'
-import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, SEVERITY, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn } from '../models.js'
+import { MODEL_STATUS, MODEL_TONE, PROFILE_STATUS, PROFILE_TONE, VERIFY, TRANSPORT, splitProblems, hex, contentProblems, profileStatus, twinOptions, specOn } from '../models.js'
+import { SEVERITY, SEV_TONE } from '../alarms.js'   // 型号默认告警的 level 与告警中心同一套级别（alarm_level 表）
 import { keyLabel } from '../pointKeys.js'
 import { DIALOG_TOUCH } from '../devcfg.js'
 import SpecsPanel from '../components/SpecsPanel.vue'
@@ -272,9 +273,9 @@ const idLocked = computed(() => !!d.value && (d.value.model?.locked === true || 
                 <TableBody>
                   <TableRow v-for="a in c.alarms" :key="a.code">
                     <TableCell class="whitespace-normal"><div class="font-mono text-xs">{{ a.code }}</div><div class="text-xs text-muted-foreground">{{ keyLabel(a.key) || a.key }}</div></TableCell>
-                    <TableCell class="whitespace-nowrap text-xs tabular-nums"><span class="font-mono">{{ a.key }} {{ a.op }} {{ a.threshold }}</span><div class="text-muted-foreground">持续 {{ dur(a.min_duration_s) }}</div></TableCell>
-                    <TableCell class="whitespace-nowrap text-xs tabular-nums"><template v-if="a.clear != null"><span class="font-mono">回到 {{ a.clear }}</span><div class="text-muted-foreground">持续 {{ dur(a.clear_after_s) }}</div></template><span v-else class="text-muted-foreground">—</span></TableCell>
-                    <TableCell><span class="ac-badge" :data-ac="SEVERITY[a.severity]?.[1] || 'none'">{{ SEVERITY[a.severity]?.[0] || a.severity }}</span></TableCell>
+                    <TableCell class="whitespace-nowrap text-xs tabular-nums"><span class="font-mono">{{ a.key }} {{ a.op }} {{ a.threshold }}</span><div v-if="a.duration_s != null" class="text-muted-foreground" data-testid="al-duration">持续 {{ dur(a.duration_s) }}</div></TableCell>
+                    <TableCell class="whitespace-nowrap text-xs tabular-nums" data-testid="al-clear"><span v-if="a.hysteresis != null" class="font-mono">滞回 {{ a.hysteresis }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
+                    <TableCell data-testid="al-level"><span v-if="a.level" class="ac-badge" :data-ac="SEV_TONE[a.level] || 'none'">{{ SEVERITY[a.level] || a.level }}</span><span v-else class="text-muted-foreground">—</span></TableCell>
                     <TableCell class="hidden text-xs tabular-nums md:table-cell">{{ Array.isArray(a.bounds) ? a.bounds.join(' – ') : '不可调' }}</TableCell>
                   </TableRow>
                 </TableBody>

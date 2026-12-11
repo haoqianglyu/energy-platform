@@ -118,6 +118,8 @@ export const PAGES = [
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核·省市不一致', steps: [{ click: '[data-testid=app-row-101]' }], ready: '[data-testid=app-city-mismatch]', strict: ['[data-testid=app-city-mismatch]'] },
   { app: 'admin', path: '/agents/2', name: '管理 代理商详情' },
   { app: 'admin', path: '/models/1', name: '管理 型号详情' },
+  // P2-08b：2 号（DTSU666）的已发布版带默认告警；标准视口之外加 360
+  { app: 'admin', path: '/models/2', name: '管理 型号详情·默认告警', ready: '[data-testid=alarms] tbody tr', viewports: [...VIEWPORTS, NARROW[0]] },
   // 点表普通上传（P1-20）：新建草稿 → 上传文件；用标准模板（全对）和 tests/fixtures/pointmap-upload.csv（有问题行）各传一次，再就地改一行
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
