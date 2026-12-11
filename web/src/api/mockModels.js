@@ -43,10 +43,11 @@ const DTSU = { byte_order: { word: 'big', byte: 'big' }, polls: [{ fc: 3, start:
     ['i_a', 0x200C, 0.001, 'A'], ['i_b', 0x200E, 0.001, 'A'], ['i_c', 0x2010, 0.001, 'A'], ['p_total', 0x2012, 0.0001, 'kW', [0, 500]], ['p_a', 0x2014, 0.0001, 'kW'], ['p_b', 0x2016, 0.0001, 'kW'],
     ['p_c', 0x2018, 0.0001, 'kW'], ['q_total', 0x201A, 0.0001, 'kvar'], ['pf_total', 0x202A, 0.001, '', [0, 1]], ['freq', 0x2044, 0.01, 'Hz', [45, 55]], ['energy_imp_kwh', 0x401E, 1, 'kWh']]
     .map(([k, a, s, u, r]) => P(k, a, 'float32', u, { scale: s, ...(r ? { range: r } : {}) })) }
+// 型号默认告警的字段名按网关白名单 newco/cfgcheck.py ALARM（hysteresis = 回差、level = 告警中心的级别、duration_s = 持续多久才触发）
 const DTSU_ALARMS = [
-  { code: 'pf_low', type: 'threshold', key: 'pf_total', op: '<', threshold: 0.85, clear: 0.88, min_duration_s: 900, clear_after_s: 300, severity: 'minor', bounds: [0.7, 0.95] },
-  { code: 'freq_abnormal', type: 'threshold', key: 'freq', op: '>', threshold: 50.5, clear: 50.2, min_duration_s: 60, clear_after_s: 120, severity: 'major', bounds: [50.2, 51] },
-  { code: 'overload', type: 'threshold', key: 'p_total', op: '>', threshold: 450, clear: 420, min_duration_s: 300, clear_after_s: 300, severity: 'critical', bounds: [300, 500] }]
+  { code: 'pf_low', type: 'threshold', key: 'pf_total', op: '<', threshold: 0.85, hysteresis: 0.03, duration_s: 900, level: 'info', bounds: [0.7, 0.95] },
+  { code: 'freq_abnormal', type: 'threshold', key: 'freq', op: '>', threshold: 50.5, hysteresis: 0.3, duration_s: 60, level: 'warning', bounds: [50.2, 51] },
+  { code: 'overload', type: 'threshold', key: 'p_total', op: '>', threshold: 450, hysteresis: 30, duration_s: 300, level: 'critical', bounds: [300, 500] }]
 const AI8 = (pts, iv) => ({ polls: [{ fc: 4, start: 0, count: 8, ...(iv ? { interval_s: iv } : {}) }], points: pts })
 const RIKA3 = { polls: [{ fc: 3, start: 0, count: 3, interval_s: 10 }], points: [P('rh_pct', 0, 'uint16', '%', { scale: 0.1, range: [0, 100] }), P('temp_c', 1, 'int16', '°C', { scale: 0.1, range: [-40, 80] }), P('p_atm_kpa', 2, 'uint16', 'kPa', { scale: 0.1 })] }
 const LORA = (pts, s) => ({ transport: 'lorawan', decoder: s, points: pts })
@@ -55,14 +56,14 @@ const SEED = [
   [2, 'ai_module', 'Modbus RTU Analog Input 8CH', '8 路模拟量采集模块（4–20 mA）', 'active', 'capture', 'module.ai8', '同一块硬件按接的变送器分三种点表用法。', [
     ['pressure_1m6', '压力 0–1.6 MPa', 'ai8ch_pressure', [['published', AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]), range: [0, 1.6] })])]]],
     ['bench_pressure_2ch', '实验台压力双通道', 'waveshare_ai8ch', [['published', { ...AI8([P('p_tank', 0, 'uint16', 'MPa', { convert: ma([0, 1.6]) }), P('p_outlet', 1, 'uint16', 'MPa', { convert: ma([0, 1.6]) })], 1),
-      alarms: [{ code: 'tank_low', type: 'threshold', key: 'p_tank', op: '<', threshold: 0.55, clear: 0.6, min_duration_s: 30, clear_after_s: 60, severity: 'major', bounds: [0.4, 0.7] }] }]]],
+      alarms: [{ code: 'tank_low', type: 'threshold', key: 'p_tank', op: '<', threshold: 0.55, hysteresis: 0.05, duration_s: 30, level: 'warning', bounds: [0.4, 0.7] }] }]]],
     ['chw_temp_dp', '冷站温度 / 压差', 'ai8ch_chw_temps', [['published', AI8([['chw_supply_c', '分水器'], ['chw_return_c', '集水器'], ['cw_supply_c', '冷却水供水母管'], ['cw_return_c', '冷却水回水母管'], ['tower1_out_c', 'CT-1 出水'], ['tower2_out_c', 'CT-2 出水']]
       .map(([k, n], i) => P(k, i, 'uint16', '°C', { note: n, convert: ma([0, 50]) })).concat([P('dp_kpa', 6, 'uint16', 'kPa', { note: '最不利环路', convert: ma([0, 250]) })]), 5)]]]]],
   [1, 'power_meter', 'DTSU666', '三相电子式电能表', 'active', 'manual', 'panel.distribution', '地址按手册，真机到货后抓包核对。', [
     ['default', '全点表', 'dtsu666', [['retired', DTSU, '首版'], ['published', { ...DTSU, alarms: DTSU_ALARMS }, '加默认告警：功率因数低、频率异常、过载'], ['draft', { ...DTSU, polls: DTSU.polls.map((p) => ({ ...p, interval_s: p.start === 0x401E ? 60 : 1 })), alarms: DTSU_ALARMS }, '电能改 60 s 一次']]],
     ['plant_lite', '冷站精简点表', 'dtsu666_plant', [['published', { byte_order: DTSU.byte_order, polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }, { fc: 3, start: 0x401E, count: 2, interval_s: 60 }], points: DTSU.points.filter((p) => ['u_ab', 'i_a', 'p_total', 'pf_total', 'energy_imp_kwh'].includes(p.key)) }],
       ['draft', { polls: [{ fc: 3, start: 0x2000, count: 44, interval_s: 5 }], points: [P('u_ab', 0x2000, 'float32', 'V', { scale: 0.1 }), P('i_a', 0x2000, 'float32', 'A', { scale: 0.001 }), P('p_totl', 0x2012, 'float32', 'kW'), P('pf_total', 0x202A, 'float32', '%')],
-        alarms: [{ code: 'i_high', type: 'threshold', key: 'i_b', op: '>', threshold: 80, clear: 75, min_duration_s: 60, severity: 'major' }] }, '从 Excel 转过来的，没核对']]]]],
+        alarms: [{ code: 'i_high', type: 'threshold', key: 'i_b', op: '>', threshold: 80, level: 'warning' }] }, '从 Excel 转过来的，没核对']]]]],
   [1, 'power_meter', 'DDSU666.004', 'DDSU666 单相导轨电表', 'active', 'manual', 'elec.meter', '', [
     ['default', '全点表', 'ddsu666', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0x2000, count: 16, interval_s: 1 }, { fc: 3, start: 0x4000, count: 2, interval_s: 60 }],
       points: [['u', 0x2000, 'V'], ['i', 0x2002, 'A'], ['p_total', 0x2004, 'kW'], ['q_total', 0x2006, 'kvar'], ['pf_total', 0x200A, ''], ['freq', 0x200E, 'Hz'], ['energy_imp_kwh', 0x4000, 'kWh']].map(([k, a, u]) => P(k, a, 'float32', u)) }]]]]],
@@ -78,8 +79,8 @@ const SEED = [
     ['default', '通用映射', 'chiller_ctrl', [['published', { polls: [{ fc: 3, start: 0, count: 14, interval_s: 5 }, { fc: 3, start: 0x20, count: 4, interval_s: 60 }],
       points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('rla_pct', 2, 'uint16', '%', { scale: 0.1, range: [0, 110] }), ...['chw_supply_c', 'chw_return_c', 'cw_supply_c', 'cw_return_c', 'chw_sp_c', 'evap_sat_c', 'cond_sat_c', 'discharge_c'].map((k, i) => P(k, 3 + i, 'int16', '°C', { scale: 0.1 })),
         P('fault_code', 0x0B, 'uint16', ''), P('run_hours', 0x20, 'float32', 'h'), P('starts', 0x22, 'float32', '次')],
-      alarms: [{ code: 'discharge_high', type: 'threshold', key: 'discharge_c', op: '>', threshold: 110, clear: 105, min_duration_s: 60, clear_after_s: 120, severity: 'critical', bounds: [90, 120] },
-        { code: 'chw_supply_high', type: 'threshold', key: 'chw_supply_c', op: '>', threshold: 12, clear: 10, min_duration_s: 600, clear_after_s: 300, severity: 'major', bounds: [9, 15] }] }]]]]],
+      alarms: [{ code: 'discharge_high', type: 'threshold', key: 'discharge_c', op: '>', threshold: 110, hysteresis: 5, duration_s: 60, level: 'critical', bounds: [90, 120] },
+        { code: 'chw_supply_high', type: 'threshold', key: 'chw_supply_c', op: '>', threshold: 12, hysteresis: 2, duration_s: 600, level: 'warning', bounds: [9, 15] }] }]]]]],
   [6, 'vfd', '变频器 Modbus 映射', '通用变频器（水泵 / 风机）', 'active', 'manual', 'vfd', '', [['default', '通用映射', 'vfd_generic', [['published', { polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }, { fc: 3, start: 0x10, count: 2, interval_s: 60 }],
     points: [P('run', 0, 'uint16', ''), P('fault', 1, 'uint16', ''), P('freq_hz', 2, 'uint16', 'Hz', { scale: 0.01, range: [0, 50] }), P('p_total', 3, 'uint16', 'kW', { scale: 0.1 }), P('energy_imp_kwh', 0x10, 'float32', 'kWh')] }]]]]],
   [6, 'flow_meter', '电磁流量计 Modbus', '通用电磁流量计', 'active', 'manual', 'flowmeter.emf', '', [['default', '通用映射', 'emf_flowmeter', [['published', { byte_order: 'ABCD', polls: [{ fc: 3, start: 0, count: 4, interval_s: 5 }], points: [P('flow_m3h', 0, 'float32', 'm³/h'), P('vol_total_m3', 2, 'float32', 'm³')] }]]]]],

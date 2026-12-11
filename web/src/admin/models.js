@@ -7,7 +7,6 @@ export const ON_TONE = { active: 'success', disabled: 'none' }
 export const VERIFY = { manual: '按手册', capture: '抓包核对', field: '现场核对' }
 export const ROLE = { asset: '被测设备', acq: '采集设备', gateway: '网关' }
 export const TRANSPORT = { modbus: 'Modbus', lorawan: 'LoRaWAN', miot: '米家 MIoT' }
-export const SEVERITY = { critical: ['严重', 'destructive'], major: ['重要', 'warning'], minor: ['一般', 'info'], info: ['提示', 'none'] }
 
 /** 同后端 _norm：全半角归一、忽略大小写、去掉空格 / 连字符 / 下划线 / 点 / 括号 */
 export const normBrand = (s) => (s || '').normalize('NFKC').toLowerCase().replace(/[\s\-_.·()（）]+/g, '')
