@@ -6,7 +6,7 @@
 ## 2026-12-10 · P2-11b：找设备（打分函数和只读接口）
 
 - 新接口 `GET /api/sites/{site}/devices/find?q=`（分组「AI 巡检与运行记录」）：按用户说的词在本站在用的设备里找，返回 `{status, candidates}`。
-  - `status`：`unique`（可以直接用第一名）/ `ambiguous`（第一名分数不到 0.65，或前两名差不到 0.1，要让用户点选；只命中区域或类型的不会是 unique）/ `none`（没找到）。
+  - `status`：`unique`（可以直接用第一名）/ `ambiguous`（第一名分数不到 0.65，或前两名差不到 0.1，要让用户点选；只说一个区域名或类型名的不会是 unique）/ `none`（没找到）。
   - `candidates`：最多 5 个，分数从高到低，每个 `{device_id, code, name, type_name, area, aliases, score, reasons: [{field, match, text}]}`；`area` 是区域路径（从上到下），`aliases` 含手工的和学来的别名。
   - 比的是名称、位号、别名、类型中文名、型号、区域路径；支持拼音全拼和首字母（「一号冷机」打 yhlj 或 1hlj 都行）、中文数字和阿拉伯数字互通（「二号」「两号」「2#」都当「2号」）、同音字和一个错字、「3 号车间的空压机」这种区域加类型的说法。打分规则在 `newco/devfind.py`。
   - 权限和 AI 问询同一条边界：只给平台管理员。代理商管理员、客户侧四个角色、AI 巡检账号对自己看得见的站也 403。还要过站点可见范围、产品模块闸（诊断报告，`403 product_not_enabled`）和年费许可闸（`402 license_suspended`）。
