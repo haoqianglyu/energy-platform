@@ -22062,7 +22062,7 @@
     },
     "/api/admin/models/{model_id}/specs/{spec_id}": {
       "patch": {
-        "description": "改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。\n记审计 model.spec_update。",
+        "description": "改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。\n只改后缀时完整型号不会跟着重拼，要改一起传 model_no。记审计 model.spec_update。",
         "operationId": "spec_update",
         "parameters": [
           {

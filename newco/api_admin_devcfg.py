@@ -582,7 +582,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                 s = _station(c, sc, station_id, lock=True)
                 stage.check(c, s[0])
                 if body.asset_id is not None:
-                    a = c.execute("SELECT id, model_id, status, agent_id FROM device_asset WHERE id = %s FOR UPDATE", (body.asset_id,)).fetchone()
+                    a = c.execute("SELECT id, model_id, status, agent_id, spec_id FROM device_asset WHERE id = %s FOR UPDATE", (body.asset_id,)).fetchone()
                     if not a or (sc.kind != "platform" and a[3] not in sc.agent_ids):
                         raise ApiError(404, "设备库里没有这台设备", "not_found")
                     if a[2] != "allocated":
@@ -597,12 +597,18 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
                 kind, model_no = c.execute("SELECT c.legacy_kind, m.model_no FROM device_model m JOIN device_category c ON c.code = m.category_code "
                                            "WHERE m.id = %s", (model_id,)).fetchone()
                 spec = None
-                if spec_id is not None:   # 先锁规格（FOR SHARE，挡住并发停用）再写设备，和 99zr 的锁顺序一致
+                if spec_id is not None:   # 锁规格（FOR SHARE，挡住并发停用）再写设备
                     spec = c.execute("SELECT id, suffix, rated, variant_id, status FROM model_spec WHERE id = %s AND model_id = %s FOR SHARE",
                                      (spec_id, model_id)).fetchone()
                     if not spec or spec[4] != "active":
                         raise ApiError(422, "规格不属于该型号或已停用", "config_invalid")
+                elif body.asset_id is not None and a[4] is not None:
+                    # 装回闲置硬件：台账上是非默认规格就沿用（rated、用法跟着它；停用了也沿用，硬件就是这个规格）；默认规格照旧不写
+                    spec = c.execute("SELECT id, suffix, rated, variant_id, status FROM model_spec WHERE id = %s AND suffix <> '' FOR SHARE",
+                                     (a[4],)).fetchone()
                 prof = _profile(c, model_id, body.profile_id, variant_id=spec[3] if spec else None)
+                if prof is None and spec and spec[3] is not None:   # 规格指定的用法还没发布点表：别静默配成没有测点的设备
+                    raise ApiError(422, "所选规格的点表用法还没有已发布的点表", "config_invalid")
                 bus = None
                 if body.gateway_id is not None:
                     g = _gateway(c, sc, body.gateway_id, lock=True)

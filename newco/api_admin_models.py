@@ -714,9 +714,10 @@ def model_create(body: ModelBody, request: Request):
         P.require_admin_scope(FEATURE, True)
         _refs_active(c, body.category_code, body.brand_id)
         _check_twin_template(v["twin_template"])
-        _no_spec_clash(c, body.brand_id, v["model_no"])
         try:
             with c.transaction():
+                _brand_lock(c, body.brand_id)
+                _no_spec_clash(c, body.brand_id, v["model_no"])
                 mid = c.execute("INSERT INTO device_model (category_code, brand_id, model_no, name, rated, verify, twin_template, "
                                 "note, created_by) VALUES (%(category_code)s, %(brand_id)s, %(model_no)s, %(name)s, %(rated)s, "
                                 "%(verify)s, %(twin_template)s, %(note)s, %(uid)s) RETURNING id",
@@ -780,8 +781,6 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         _refs_active(c, v.get("category_code"), v.get("brand_id"))
         if not v:
             return old
-        if "model_no" in v or "brand_id" in v:
-            _ident_clash(c, model_id, v.get("brand_id", old["brand_id"]), v.get("model_no", old["model_no"]), "brand_id" in v)
         args = {**v, "_id": model_id}
         if "rated" in v:
             args["rated"] = Jsonb(v["rated"] or {})
@@ -790,6 +789,9 @@ def model_update(model_id: Annotated[int, Path(description="型号 id")], body: 
         sets = ", ".join(f"{k} = %({k})s" for k in v)
         try:
             with c.transaction():
+                if "model_no" in v or "brand_id" in v:
+                    _brand_lock(c, v.get("brand_id", old["brand_id"]))
+                    _ident_clash(c, model_id, v.get("brand_id", old["brand_id"]), v.get("model_no", old["model_no"]), "brand_id" in v)
                 c.execute(f"UPDATE device_model SET {sets}, updated_at = now() WHERE id = %(_id)s", args)
                 audit(c, request, "model.update", "device_model", model_id,
                       {"model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
@@ -1095,6 +1097,11 @@ def _clash(c, brand_id: int, model_no: str, *, specs: bool, except_id: int | Non
     return r[0] if r else None
 
 
+def _brand_lock(c, brand_id: int):
+    """同一品牌下「查型号号是否重复 → 写」串行（事务级咨询锁）：系列和规格的型号号互查只在应用层做，库里没有跨表的唯一约束。"""
+    c.execute("SELECT pg_advisory_xact_lock(hashtext('newco.model_no'), %s::int)", (brand_id,))
+
+
 def _no_spec_clash(c, brand_id: int, model_no: str):
     """新建 / 改系列型号号时：不能和同品牌的非默认规格重复（开关关着时库里没有非默认规格，不会触发）。"""
     hit = _clash(c, brand_id, model_no, specs=True)
@@ -1106,9 +1113,11 @@ def _ident_clash(c, model_id: int, brand_id: int, model_no: str, brand_changed: 
     _no_spec_clash(c, brand_id, model_no)
     if brand_changed:   # 本系列的非默认规格跟着换品牌（外键级联），不能和新品牌下别的系列重复
         for (no,) in c.execute("SELECT model_no FROM model_spec WHERE model_id = %s AND suffix <> ''", (model_id,)).fetchall():
-            hit = _clash(c, brand_id, no, specs=False, except_id=model_id)
+            hit = _clash(c, brand_id, no, specs=False, except_id=model_id) or \
+                c.execute(f"SELECT model_no FROM model_spec WHERE brand_id = %s AND model_id <> %s AND suffix <> '' AND "
+                          f"{registry.NORM_SQL.format('model_no')} = {registry.NORM_SQL.format('%s')} LIMIT 1", (brand_id, model_id, no)).fetchone()
             if hit:
-                raise ApiError(409, f"本系列的规格 {no} 和新品牌下的型号 {hit} 重复", "already_exists")
+                raise ApiError(409, f"本系列的规格 {no} 和新品牌下的型号 {hit if isinstance(hit, str) else hit[0]} 重复", "already_exists")
 
 
 def _check_spec(c, m: dict, v: dict, except_id: int | None = None) -> list[tuple[int, str]]:
@@ -1155,6 +1164,26 @@ def _spec_values(m: dict, body: SpecBody) -> dict:
     return v
 
 
+def _batch_rows(c, m: dict, items: list[SpecBody]) -> list[dict]:
+    """逐行按「新建规格」校验，另查本批内后缀 / 完整型号重复；有一行不对就 422，rows 逐行列出。"""
+    rows, bad, seen_sfx, seen_no = [], [], {}, {}
+    for i, item in enumerate(items, 1):
+        v = _spec_values(m, item)
+        errs = [e for _, e in _check_spec(c, m, v)]
+        for key, seen, what in ((_NORM_RE.sub("", v["suffix"]).lower(), seen_sfx, "后缀"),
+                                (_NORM_RE.sub("", v["model_no"]).lower(), seen_no, "完整型号")):
+            if key in seen:
+                errs.append(f"{what}和第 {seen[key]} 行重复")
+            seen.setdefault(key, i)
+        rows.append(v)
+        if errs:
+            bad.append({"row": i, "errors": errs})
+    if bad:
+        raise ApiError(422, f"{len(bad)} 行有问题，整批未写入：" + "；".join(f"第 {b['row']} 行 {b['errors'][0]}" for b in bad[:5]),
+                       "validation_failed", extra={"rows": bad})
+    return rows
+
+
 def _spec_model(c, request, model_id: int, write: bool, create: bool = False) -> tuple[dict, bool]:
     _spec_gate()
     full = _full(_scope(c, request, write))
@@ -1184,9 +1213,10 @@ def spec_create(model_id: Annotated[int, Path(description="型号（系列）id"
     with A.pool.connection() as c:
         m, _ = _spec_model(c, request, model_id, True, create=True)
         v = _spec_values(m, body)
-        _raise_first(_check_spec(c, m, v))
         try:
             with c.transaction():
+                _brand_lock(c, m["brand_id"])
+                _raise_first(_check_spec(c, m, v))
                 registry.ensure_default_specs(c, model_id)
                 sid = _new_spec(c, request, m, v)
         except pg_errors.UniqueViolation:
@@ -1200,7 +1230,8 @@ def spec_create(model_id: Annotated[int, Path(description="型号（系列）id"
 def spec_update(model_id: Annotated[int, Path(description="型号（系列）id")], spec_id: Annotated[int, Path(description="规格 id")],
                 body: SpecPatch, request: Request):
     """改规格。默认规格（后缀空）跟随系列：型号号、额定参数请改系列，这里只能改排序。已配入的设备不受影响（设备的 rated 是配入时抄的）。
-    记审计 model.spec_update。"""
+    只改后缀时完整型号不会跟着重拼，要改一起传 model_no。记审计 model.spec_update。"""
+    _spec_gate()
     v = body.model_dump(exclude_unset=True)
     if any(x is None for k, x in v.items() if k != "variant_id"):
         raise ApiError(400, "除 variant_id 外的字段不能为 null", "bad_request")
@@ -1210,13 +1241,16 @@ def spec_update(model_id: Annotated[int, Path(description="型号（系列）id"
         v = {k: x for k, x in v.items() if x != old[k]}
         if old["is_default"] and set(v) - {"sort"}:
             raise ApiError(422, "默认规格跟随系列，只能改排序；型号号、额定参数请改系列", "validation_failed")
-        _raise_first(_check_spec(c, m, v, except_id=spec_id))
-        v = {k: x for k, x in v.items() if x != old[k]}
         if not v:
             return old
-        args = {**v, "_id": spec_id, **({"rated": Jsonb(v["rated"])} if "rated" in v else {})}
         try:
             with c.transaction():
+                _brand_lock(c, m["brand_id"])
+                _raise_first(_check_spec(c, m, v, except_id=spec_id))
+                v = {k: x for k, x in v.items() if x != old[k]}
+                if not v:
+                    return old
+                args = {**v, "_id": spec_id, **({"rated": Jsonb(v["rated"])} if "rated" in v else {})}
                 c.execute(f"UPDATE model_spec SET {', '.join(f'{k} = %({k})s' for k in v)}, updated_at = now() WHERE id = %(_id)s", args)
                 audit(c, request, "model.spec_update", "model_spec", spec_id,
                       {"model_id": model_id, "model_no": old["model_no"], "before": {k: old[k] for k in v}, "after": v})
@@ -1234,23 +1268,10 @@ def spec_batch(model_id: Annotated[int, Path(description="型号（系列）id")
     有一行不对整批不写，422 的 rows 逐行列出问题。每行记一条审计 model.spec_create（via = batch）。返回本次建的规格。"""
     with A.pool.connection() as c:
         m, _ = _spec_model(c, request, model_id, True, create=True)
-        rows, bad, seen_sfx, seen_no = [], [], {}, {}
-        for i, item in enumerate(body.items, 1):
-            v = _spec_values(m, item)
-            errs = [e for _, e in _check_spec(c, m, v)]
-            for key, seen, what in ((_NORM_RE.sub("", v["suffix"]).lower(), seen_sfx, "后缀"),
-                                    (_NORM_RE.sub("", v["model_no"]).lower(), seen_no, "完整型号")):
-                if key in seen:
-                    errs.append(f"{what}和第 {seen[key]} 行重复")
-                seen.setdefault(key, i)
-            rows.append(v)
-            if errs:
-                bad.append({"row": i, "errors": errs})
-        if bad:
-            raise ApiError(422, f"{len(bad)} 行有问题，整批未写入：" + "；".join(f"第 {b['row']} 行 {b['errors'][0]}" for b in bad[:5]),
-                           "validation_failed", extra={"rows": bad})
         try:
             with c.transaction():
+                _brand_lock(c, m["brand_id"])
+                rows = _batch_rows(c, m, body.items)
                 registry.ensure_default_specs(c, model_id)
                 ids = [_new_spec(c, request, m, v, via="batch") for v in rows]
         except pg_errors.UniqueViolation:

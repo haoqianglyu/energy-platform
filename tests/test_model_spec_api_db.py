@@ -211,6 +211,7 @@ class SpecApiDbTest(_Db, unittest.TestCase):
         cl = self.client("platform-admin")
         base = f"/api/admin/models/{f['m1']}/specs"
         for m, p, body in (("GET", base, None), ("POST", base, {"suffix": "-H"}), ("PATCH", base + "/1", {"sort": 1}),
+                           ("PATCH", base + "/1", {"suffix": None}),
                            ("POST", base + "/batch", {"items": [{"suffix": "-H"}]})):
             r = cl.request(m, p, json=body)
             self.assertEqual((r.status_code, r.json()["code"]), (404, "feature_disabled"), (m, p))
@@ -319,8 +320,9 @@ class SpecApiDbTest(_Db, unittest.TestCase):
         x = cl.post(base, json={"suffix": "-X", "rated": {"rated_kw": 30}}).json()
         url = f"/api/admin/projects/{f['sid']}/config-devices"
 
-        def assign(code, **model):
-            return cl.post(url, json={"code": code, "name": code, "model": {"model_id": m1, **model}})
+        def assign(code, profile_id=None, **model):
+            return cl.post(url, json={"code": code, "name": code, "model": {"model_id": m1, **model},
+                                      **({"profile_id": profile_id} if profile_id else {})})
         r = assign("zz-h", spec_id=h["id"])
         self.assertEqual(r.status_code, 201, r.text)
         d = r.json()
@@ -331,7 +333,20 @@ class SpecApiDbTest(_Db, unittest.TestCase):
                            str(d["id"]))[0], str(h["id"]))
         d = assign("zz-x", spec_id=x["id"]).json()                              # 规格没指定用法：取型号最新的
         self.assertEqual((d["profile_id"], q("SELECT rated FROM device WHERE id = %s", d["id"])[0]), (p2, {"rated_kw": 30}))
-        self.assertEqual(assign("zz-bad", spec_id=h["id"], profile_id=p2).status_code, 422)
+        r = assign("zz-bad", spec_id=h["id"], profile_id=p2)                     # 给了别的用法的版本
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
+        self.assertEqual(assign("zz-ok", spec_id=h["id"], profile_id=p1).json()["profile_id"], p1)
+        v3 = q("INSERT INTO model_variant (model_id, code) VALUES (%s, 'vc') RETURNING id", m1)[0]   # 没有已发布点表的用法
+        e = cl.post(base, json={"suffix": "-E", "variant_id": v3}).json()
+        r = assign("zz-e", spec_id=e["id"])
+        self.assertEqual((r.status_code, r.json()["code"]), (422, "config_invalid"), r.text)
+        # 移出后用 asset_id 装回：台账上的非默认规格沿用（spec_id、rated、用法）
+        dh = q("SELECT id, asset_id FROM device WHERE code = 'zz-h' AND station_id = %s", f["sid"])
+        self.assertEqual(cl.post(f"/api/admin/config-devices/{dh[0]}/remove", json={"confirm": "zz-h"}).status_code, 200)
+        r = cl.post(url, json={"code": "zz-h2", "name": "zz-h2", "asset_id": dh[1]})
+        self.assertEqual(r.status_code, 201, r.text)
+        self.assertEqual(r.json()["profile_id"], p1)
+        self.assertEqual(q("SELECT spec_id, rated FROM device WHERE id = %s", r.json()["id"]), (h["id"], {"rated_kw": 15}))
         other = q("INSERT INTO device_model (category_code, brand_id, model_no, status) VALUES ('pump', %s, 'ZZB-O', 'active') "
                   "RETURNING id", f["brand"])[0]
         from newco import registry
@@ -339,7 +354,7 @@ class SpecApiDbTest(_Db, unittest.TestCase):
         self.assertEqual(assign("zz-o", spec_id=q("SELECT id FROM model_spec WHERE model_id = %s", other)[0]).status_code, 422)
         cl.patch(f"{base}/{x['id']}", json={"status": "retired"})
         self.assertEqual(assign("zz-r", spec_id=x["id"]).status_code, 422)
-        self.assertEqual(q("SELECT count(*) FROM device WHERE station_id = %s", f["sid"])[0], 2)
+        self.assertEqual(q("SELECT count(*) FROM device WHERE station_id = %s AND status = 'active'", f["sid"])[0], 3)
 
 
 if __name__ == "__main__":
