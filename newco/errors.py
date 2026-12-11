@@ -53,7 +53,7 @@ CODES: dict[str, tuple[int, str, str]] = {
     "push_in_progress": (409, "网关有进行中的配置下发，暂不能切换配置来源", "等下发结束或先回滚"),
     "not_enabled": (409, "功能开关未开启（如 MQTT_DB_AUTH=0 时不能生成网关账号，CONFIG_PUSH=0 时不能切换网关配置来源）", "联系平台管理员开启后再试"),
     "not_configured": (409, "服务端缺少必要配置（如 MQTT_PUBLIC_URL）", "联系平台管理员补配置"),
-    "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权）", "—"),
+    "limit_reached": (409, "达到数量上限（每个项目 50 条有效授权；每台设备 20 个手工别名）", "—"),
     "unsupported_media_type": (415, "写请求的 Content-Type 不是 JSON", "改请求头"),
     "yaml_managed": (409, "网关或设备由 YAML 管理（config_source / managed_by = yaml），管理平台上只读", "改 YAML 后跑 import-site；网关可由平台管理员在网关详情「切换为平台管理」"),
     "asset_unavailable": (409, "设备库里的设备不能配入 / 换上 / 随设备移回：不是已分配、不属于本项目代理商、已装到别处、类别或型号不同", "刷新设备库后重选；移回时可带 asset_id 换一台同型号的"),

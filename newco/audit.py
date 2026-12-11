@@ -74,6 +74,7 @@ ACTION_LABELS = {
     "twin_layout.publish": "发布孪生图", "twin_layout.rollback": "回滚孪生图", "twin_layout.withdraw": "撤回孪生图发布",
     "brand.update": "修改品牌设置", "brand.enable": "开通贴牌", "brand.disable": "关闭贴牌",
     "brand.image_set": "上传品牌图片", "brand.image_delete": "删除品牌图片",
+    "device_alias.create": "添加设备别名", "device_alias.delete": "删除设备别名",
 }
 
 ROLE_LABELS = {"platform_admin": "平台管理员", "agent_admin": "代理商管理员", "tenant_admin": "租户管理员",

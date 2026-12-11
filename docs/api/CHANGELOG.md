@@ -3,6 +3,17 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-10 · P2-11a：设备别名（库和后端）
+
+- 新开关 `AI_CHAT`（默认 0，第二期 AI 问询总开关）：关时下面三个接口一律 `404 not_found`（别名内容不合格也是 404；缺字段、多字段、类型不对、`alias` 超过 200 字这类请求体结构错误在进处理函数之前就回 422，和 `PROJECT_DEVICE_CONFIG`、`ENERGY_CONFIG` 两组接口一样）。`GET /api/admin/me` 的 `features` 多一项 `ai_chat`（跟开关走），其余字段不变。
+- 新接口（分组「设备与网关」），路径都在 `/api/admin/projects/{station_id}/devices/{device_id}/aliases` 下：
+  - `GET …/aliases`：一台设备的别名 `{device_id, items: [{id, alias, source, created_at}]}`，按添加时间，不分页。`source` = `manual`（管理平台手工加）/ `learned`（问答里学来的，P2-12b 才会写）。
+  - `POST …/aliases`（201）：`{alias}` 加一个手工别名；去首尾空白后 1–40 个字、不含控制字符，否则 `422 validation_failed`。同一台设备下归一后（全角转半角、ASCII 小写、去首尾空格）重名 → `409 already_exists`（学来的也算）；每台设备最多 20 个手工别名 → `409 limit_reached`。别的设备可以同名。YAML 管理的设备、已移出的设备也能加。
+  - `DELETE …/aliases/{alias_id}`：删一个别名（手工的、学来的都能删），返回删掉的那条；不属于这台设备的 404。
+  - 权限同项目设备配置：能力表 `devices`，读写都只给平台管理员（全部项目）和代理商管理员（本代理商名下项目）；看不到的项目、不属于该项目的设备一律 404；客户侧四个角色和 AI 巡检账号 403，演示账号写 403。
+  - 审计 `device_alias.create` / `device_alias.delete`（内部类，不进客户可见的操作日志）。
+- `limit_reached` 的说明补上设备别名上限。现有接口行为不变，无破坏性变更。
+
 ## 2026-12-10 · 孪生图编辑器 F0：模板和测点清单接口；改动层认母管条；模板补测点和出口
 
 - 新接口 `GET /api/admin/projects/{station_id}/twin/library`（分组「孪生图」），给孪生图编辑器的设备库和绑点位下拉用。读接口，不记审计。权限同草稿原文：能力 `twin_layout` 写（平台管理员：全部项目；代理商管理员：本代理商名下项目），只读角色（租户管理员、管理员、运维员、巡查员）和演示账号 403，看不到的项目 404。
