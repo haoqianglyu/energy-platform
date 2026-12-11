@@ -3,7 +3,7 @@
 import { mockList, MockListError } from '../lib/listing.js'
 import { KEYS } from '../admin/pointKeys.js'
 
-const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
+export const mockFlag = (k) => { try { return localStorage.getItem(k) === '1' } catch { return false } }
 
 const T0 = '2026-11-16T10:00:00+08:00'
 const err = (status, detail) => ({ status, json: { detail } })

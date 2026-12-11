@@ -6,6 +6,8 @@ import { nextTick } from 'vue'
 import { fixtureMe } from './admin-me-fixtures.mjs'
 
 const api = vi.hoisted(() => ({}))
+const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }))
+vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast }))
 vi.mock('../src/admin/api.js', async (orig) => {
   const m = await orig()
   return { ...m, api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.resolve({ items: [], total: 0 })) }) }
@@ -31,6 +33,7 @@ const DEVS = [{ id: 50, code: 'ac-1', name: '1 号空压机', kind: 'compressor'
 
 function stub() {
   for (const k of Object.keys(api)) delete api[k]
+  Object.values(toast).forEach((f) => f.mockClear())
   Object.assign(api, {
     modelCategories: async () => CATS.map(([code, name, fk]) => ({ code, name, legacy_kind: 'other', status: 'active', form_kind: fk, model_scope: 'platform', spec_schema: [] })),
     models: async ({ category }) => ({ items: (MODELS[category] || []).map((m) => ({ ...m })), total: (MODELS[category] || []).length }),
@@ -58,6 +61,7 @@ const BASE = { gateway_id: 'gw-1', bus: 'b1', model: { model_id: 8, ownership: '
 async function floor(w, from = '301', to = '303') {
   await pick(w, 'room_thermostat', 8, 'rt'); await click('tf-batch'); await type('tf-floor', '3'); await type('tf-from', from); await type('tf-to', to)
 }
+const primary = (t) => $(t).className.includes('bg-primary')
 const states = () => [...$('tf-progress').querySelectorAll('li')].map((li) => [...li.children].map((x) => x.textContent.trim()).join(' '))
 
 let anim
@@ -110,6 +114,9 @@ describe('温控器：一次加一层楼', () => {
     expect($('add-error').textContent).toContain('已配入 2 台，1 台失败'); expect(w.emitted('update:open')).toBeUndefined()
     expect($('add-device-fields').disabled).toBe(true); expect($('thermo-form').disabled).toBe(true); expect(w.emitted('batch-saved')).toEqual([[2]])
     expect($('add-save').textContent).toBe('重试没配上的 1 台'); expect($('add-save').disabled).toBe(false)
+    // 409 位号冲突重试不会变：重试降成次要按钮，主按钮是「关闭」，提示逐台改好再加（Opus r1 建议 1）
+    expect(primary('add-save')).toBe(false); expect(primary('add-cancel')).toBe(true); expect($('add-cancel').textContent).toBe('关闭')
+    expect($('add-error').textContent).toContain('重试结果不会变'); expect($('add-error').textContent).toContain('逐台改好')
     api.assignDevice = vi.fn(async (_, b) => ({ id: 2, code: b.code }))
     $('add-save').click(); await settle()
     expect(calls()).toEqual([{ code: 'rt-302', name: '302 FCU 名称', ...BASE, conn: { unit_id: 8 }, form: { area_id: 32 } }])
@@ -130,6 +137,44 @@ describe('温控器：一次加一层楼', () => {
     expect($('add-save').textContent).toBe('重试没配上的 2 台')
     $('add-save').click(); await settle(); pending.shift()(); await settle(); pending.shift()(); await settle()
     expect(calls().map((b) => b.code)).toEqual(['rt-301', 'rt-302', 'rt-303']); expect(w.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+  test('并发保护：配入中再点保存不起第二轮；逐间完成，任何时刻最多 1 个请求在途，每间只调一次（Codex r1 必须修 1）', async () => {
+    const pending = []; let inflight = 0, peak = 0
+    api.assignDevice = vi.fn((_, b) => { inflight++; peak = Math.max(peak, inflight); return new Promise((ok) => pending.push(() => { inflight--; ok({ id: 1, code: b.code }) })) })
+    const w = await dialog(); await floor(w)
+    $('add-save').click(); await settle()
+    for (let i = 0; i < 3; i++) {
+      // 第 i 间在途：按钮灰着，点了不起作用；绕过按钮直接调 save（回车等别的入口）也不起第二轮
+      expect($('add-save').disabled).toBe(true); $('add-save').click(); w.vm.$.setupState.save(); await settle()
+      expect(api.assignDevice).toHaveBeenCalledTimes(i + 1); expect(inflight).toBe(1); expect(pending.length).toBe(1)
+      pending.shift()(); await settle()
+    }
+    expect(peak).toBe(1); expect(inflight).toBe(0)
+    expect(calls().map((b) => b.code)).toEqual(['rt-301', 'rt-302', 'rt-303'])
+    expect(w.emitted('batch-saved')).toEqual([[3]]); expect(w.emitted('update:open')?.at(-1)).toEqual([false])
+  })
+  test('对话框中途被卸载（切网关、离开项目页）：正在配的那间配完就停，不再往下发（Opus r1 建议 2）', async () => {
+    const pending = []
+    api.assignDevice = vi.fn((_, b) => new Promise((ok) => pending.push(() => ok({ id: 1, code: b.code }))))
+    const w = await dialog(); await floor(w)
+    $('add-save').click(); await settle(); expect(api.assignDevice).toHaveBeenCalledTimes(1)
+    w.unmount(); mounted.length = 0
+    pending.shift()(); await settle(); await settle()
+    expect(api.assignDevice).toHaveBeenCalledTimes(1); expect(pending.length).toBe(0)
+  })
+  test('临时失败（503）：重试仍是主按钮；重试时报「位号已存在」提示可能已配入；关掉时没配上的位号留在提示里', async () => {
+    api.assignDevice = vi.fn(async (_, b) => { if (b.code !== 'rt-301') throw Object.assign(new Error('x'), { status: 503, detail: '服务暂时不可用' }); return { id: 1, code: b.code } })
+    const w = await dialog(); await floor(w)
+    $('add-save').click(); await settle()
+    expect($('add-save').textContent).toBe('重试没配上的 2 台'); expect(primary('add-save')).toBe(true); expect($('add-cancel').textContent).toBe('取消')
+    expect($('add-error').textContent).toContain('临时问题（如网络）可以点「重试没配上的」')
+    api.assignDevice = vi.fn(async (_, b) => { throw Object.assign(new Error('x'), { status: 409, code: 'already_exists', detail: `位号 ${b.code} 已存在` }) })
+    $('add-save').click(); await settle()
+    expect(states()).toEqual(['rt-301 已配入', 'rt-302 失败：位号 rt-302 已存在（上次可能其实已配入，请在设备列表里核对）', 'rt-303 失败：位号 rt-303 已存在（上次可能其实已配入，请在设备列表里核对）'])
+    expect(primary('add-save')).toBe(false); expect($('add-cancel').textContent).toBe('关闭')
+    expect(toast.warning).not.toHaveBeenCalled()
+    await click('add-cancel')
+    expect(w.emitted('update:open')?.at(-1)).toEqual([false]); expect(toast.warning).toHaveBeenCalledWith('2 台温控器没配上：rt-302、rt-303，请逐台改好后单独添加')
   })
   test('每台硬件不同：填了铭牌序列号、或切到从闲置硬件选，不让配', async () => {
     const w = await dialog(); await floor(w); await type('dev-sn', 'SN1'); expect(missing()).toContain('铭牌序列号留空')
@@ -185,6 +230,16 @@ describe('传感器', () => {
     asMe(false); const w = await dialog(); await pick(w, 'th_sensor', 6)
     expect($('sf-area')).toBe(null); expect(api.energyAreas).not.toHaveBeenCalled()
     expect(api.configDevices).toHaveBeenCalledWith(9, { status: 'active', page: 1, page_size: 100 }); expect([...$('sf-device').options].map((o) => o.value)).toEqual(['', '50'])
+    expect($('sf-device-cap')).toBe(null)   // 列全了不提示
+  })
+  test('在用设备多于 100 台：提示只列出前 100 台，按位号搜到的加进下拉（Codex r1 建议）', async () => {
+    asMe(false)
+    api.configDevices = vi.fn(async (_, q) => (q.q ? { items: [{ id: 77, code: 'ch-77', name: '77 号冷机', kind: 'other', status: 'active' }], total: 1 } : { items: DEVS.slice(0, 1), total: 150 }))
+    const w = await dialog(); await pick(w, 'th_sensor', 6)
+    expect($('sf-device-cap').textContent).toContain('只列出前 100 台，找不到请按位号或名称搜一下')
+    await type('sf-device-q', 'ch-77'); await click('sf-device-find')
+    expect(api.configDevices).toHaveBeenLastCalledWith(9, { q: 'ch-77', page: 1, page_size: 100 })
+    expect([...$('sf-device').options].map((o) => o.value)).toEqual(['', '50', '77']); expect($('sf-device-note').textContent).toBe('找到 1 台，已加进下拉')
   })
 })
 

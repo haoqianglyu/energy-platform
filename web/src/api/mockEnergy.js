@@ -1,5 +1,6 @@
 // 用电分类接口的模拟：P1-13a 只读（字典、项目电表、区域）+ P1-13b 写（电表逐块 / 批量、区域、项目自建细分、大类和平台预置细分）。
 // 返回形状照 newco/api_admin_energy.py、api_admin_energy_write.py（docs/api/openapi.json 的 Energy* 模型）；规则以后端为准，这里只模拟常见的校验。
+import { mockFlag } from './mockModels.js'
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
 const ok = (json, status = 200) => ({ status, json })
 const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) && me.caps.devices.access !== 'none'
@@ -23,7 +24,7 @@ const blank = { configured: false, is_total: false, category_code: null, subitem
 // 设备：ctx.devices(sid) = 设备配置模拟里这个项目的设备（mock.js 接上，kind = meter 的并进电表）；没接时只有下面两台造出来的被计量设备
 const OTHERS = (sid) => [{ id: sid * 100 + 50, code: 'ch-1', name: '1 号冷机', kind: 'other', status: 'active' }, { id: sid * 100 + 51, code: 'ac-1', name: '1 号空压机', kind: 'compressor', status: 'active' }]
 // 温控器表单演示（P2-04b，newco.mockCategoryForms 开时）：1 号楼 3 层，房间 301–305（没有 306，演示「楼层下没有这间」）
-const floor3 = (sid, a1) => { try { if (localStorage.getItem('newco.mockCategoryForms') !== '1') return [] } catch { return [] }
+const floor3 = (sid, a1) => { if (!mockFlag('newco.mockCategoryForms')) return []
   const f = sid * 10 + 3; return [{ id: f, parent_id: a1, name: '3 层', kind: 'floor' }, ...[1, 2, 3, 4, 5].map((i) => ({ id: sid * 1000 + 300 + i, parent_id: f, name: `30${i}`, kind: 'room' }))] }
 /** 项目的区域 id（配入时校验 form.area_id，同后端查 station_area） */
 export const areaIdsOf = (sid, ctx) => new Set(project(sid, ctx).areas.map((a) => a.id))

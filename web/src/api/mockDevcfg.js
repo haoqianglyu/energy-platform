@@ -15,6 +15,8 @@ const sees = (me) => ['platform', 'agent'].includes(me?.caps?.devices?.scope) &&
 const writes = (me) => sees(me) && me.caps.devices.access === 'rw'
 const pub = (mid) => profileRows().filter((p) => p.model_id === mid && p.status === 'published').sort((a, b) => b.id - a.id)
 const transport = (c) => c?.transport || 'modbus'
+// 总线上的地址键（同 newco/siteconf.py ADDR_KEY）
+const ADDR_KEY = { modbus_rtu: 'unit_id', modbus_tcp: 'unit_id', lorawan_ug65: 'dev_eui', miot_plug: 'host' }
 // device.kind 是类别的旧分类（legacy_kind：meter / compressor / …），同后端配入时写的值；用电分类按 kind = meter 认电表
 const kindOf = (code) => categoryRows().find((c) => c.code === code)?.legacy_kind || 'other'
 
@@ -209,9 +211,10 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     const md = modelRows().find((x) => x.id === mid)
     // 表单族多填的 form（P2-03b）：开关关时带了 422；开时按 newco/category_forms.py 的 assign_values 校验（含区域、计量对象属不属于本项目，传感器接网关与否）。只校验不存（假数据不回显）
     if (body.form !== undefined && me?.features?.category_forms !== true) return err(422, 'form: Extra inputs are not permitted', 'validation_failed')
-    // 同一总线上的地址冲突（同后端 _addr_conflict，在表单族校验之前；温控器一次加一层逐间顺延地址时能演示到）
-    const ak = ['unit_id', 'dev_eui', 'host'].find((k) => body.conn?.[k] != null), av = ak && String(body.conn[ak]).toLowerCase()
-    const taken = g && ak && db.devs.find((x) => x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && String(x.conn?.[ak] ?? '').toLowerCase() === av)
+    // 同一总线上的地址冲突（同后端 _addr_conflict：地址键按总线驱动取 siteconf.ADDR_KEY，只看同网关同总线的在用设备，不分大小写；
+    // 在表单族校验之前；温控器一次加一层逐间顺延地址时能演示到）
+    const ak = ADDR_KEY[g?.buses.find((x) => x.code === body.bus)?.driver], av = ak && String(body.conn?.[ak]).toLowerCase()
+    const taken = ak && db.devs.find((x) => x.gateway_id === g.id && x.status === 'active' && x.bus === body.bus && x.conn?.[ak] != null && String(x.conn[ak]).toLowerCase() === av)
     if (taken) return err(422, `同一总线上 ${ak}=${body.conn[ak]} 已被设备 ${taken.code} 占用`, 'config_invalid')
     if (me?.features?.category_forms === true) {
       const live = db.devs.filter((x) => x.station_id === sid), sees = { gateway: body.gateway_id ?? null, areas: areaIdsOf(sid, { devices: () => live }), devs: new Set(live.filter((x) => x.status === 'active').map((x) => x.id)) }
