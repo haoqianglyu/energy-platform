@@ -328,7 +328,7 @@ const G = 'inline-flex h-8 flex-none items-center whitespace-nowrap gap-1.5 roun
       <template v-else>
         <b class="min-w-0 truncate text-[14.5px] font-semibold" :title="title" data-testid="twin-editor-title">{{ title }}</b>
         <span v-if="hasDraft" class="flex-none rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">草稿</span>
-        <span v-if="st" class="min-w-0 truncate whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden" :title="baseHint" data-testid="twin-base">{{ baseLine }}</span>
+        <span v-if="st" class="flex-none whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden" :title="baseHint" data-testid="twin-base">{{ baseLine }}</span>
       </template>
       <template v-if="editing">
         <span class="mx-0.5 h-5 w-px bg-border" />

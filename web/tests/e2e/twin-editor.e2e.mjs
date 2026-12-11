@@ -88,10 +88,14 @@ try {
   // 1280 宽、长站名、草稿 + 已保存：顶栏按钮和字都不折行、不溢出，只有站名截断（E3d 截图回归）
   await p.getByTestId('twin-editor-title').evaluate((el) => { el.textContent = '宁波华晟机械有限公司 · 华晟机械 1 号空压站（二期扩建）' })
   const hd = await p.evaluate(() => { const h = document.querySelector('[data-testid=twin-editor] header')
-    const tall = [...h.querySelectorAll('button, b, span, kbd')].filter((e) => e.getClientRects().length && e.textContent.trim() && e.getBoundingClientRect().height > 34).map((e) => e.textContent.trim())
-    const t = h.querySelector('[data-testid=twin-editor-title]')
-    return { tall, over: h.scrollWidth - h.clientWidth, cut: t.scrollWidth > t.clientWidth } })
-  check(!hd.tall.length && hd.over <= 0 && hd.cut, `顶栏 1280 宽长站名：没有折成两行的（${hd.tall.join(' / ') || '无'}），不溢出，站名截断`)
+    // 每个文字节点占几行（Range.getClientRects 按行给框；只看文字，图标和文字的上沿本来就不齐）
+    const tall = [], w = document.createTreeWalker(h, NodeFilter.SHOW_TEXT)
+    for (let n; (n = w.nextNode());) { const r = document.createRange(); r.selectNodeContents(n)
+      if (n.textContent.trim() && new Set([...r.getClientRects()].filter((x) => x.width).map((x) => Math.round(x.top))).size > 1) tall.push(n.textContent.trim()) }
+    const t = h.querySelector('[data-testid=twin-editor-title]'), sub = h.querySelector('[data-testid=twin-base]')
+    return { tall, over: h.scrollWidth - h.clientWidth, cut: t.scrollWidth > t.clientWidth, sub: sub.scrollWidth <= sub.clientWidth && sub.textContent }
+  })
+  check(!hd.tall.length && hd.over <= 0 && hd.cut && hd.sub, `顶栏 1280 宽长站名：没有折成两行的（${hd.tall.join(' / ') || '无'}），不溢出，只截站名，副标题完整（${hd.sub}）`)
   await p.getByTestId('twin-editor-back').click(); await p.getByTestId('twin-continue').click(); await ready(p)
   check((await p.getByTestId('twin-tray').count()) === 0 && (await p.getByTestId('twin-relayout').isDisabled()), '回页签再点「继续编辑」：改动还在')
   check(p.errs.length === 0, `没有 JS 报错 ${p.errs.join(' | ')}`)
