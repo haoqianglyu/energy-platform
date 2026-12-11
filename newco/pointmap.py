@@ -235,7 +235,7 @@ def _load_templates(doc: dict, local: bool = False) -> dict[str, Template]:
     for name, td in doc["templates"].items():
         word, byte = parse_byte_order(td.get("byte_order"))
         if not keep_bit:
-            ignored = [pd["key"] for pd in td["points"] if pd.get("bit") is not None]
+            ignored = [str(pd.get("key")) for pd in td["points"] if pd.get("bit") is not None]
             if ignored:
                 log.warning("本地点表 %s 的测点 %s 带 bit，POINT_TYPES_EXT 未开，按改前行为忽略 bit、按完整 16 位解码",
                             name, ", ".join(ignored))

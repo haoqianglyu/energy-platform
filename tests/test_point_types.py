@@ -194,6 +194,15 @@ class LocalYamlCompatTest(unittest.TestCase):
         with env(True):
             self.assertEqual(self.dec(True), [(0.0, "GOOD"), (1.0, "GOOD")])
 
+    def test_non_string_key_does_not_crash(self):
+        """Codex 第 2 轮：未加引号的数字 key（YAML 里 key: 123）带 bit 时，警告日志不能让加载失败（改前能加载）。"""
+        doc = {"templates": {"t": {"polls": [{"fc": 3, "start": 0, "count": 1}],
+                                   "points": [{"key": 123, "addr": 0, "type": "uint16", "bit": 0}]}}}
+        with env(False), self.assertLogs("newco.pointmap", "WARNING") as cm:
+            t = pointmap._load_templates(doc, local=True)["t"]
+        self.assertIn("123", cm.output[0])
+        self.assertEqual(pointmap.decode(t, t.points[123], [2]), (2.0, "GOOD"))
+
     def test_cloud_path_ignores_switch(self):
         """云端配置包 / 平台校验（local 缺省 False）不看网关环境变量，按位解码。"""
         for on in (False, True):
