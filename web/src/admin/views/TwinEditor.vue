@@ -290,7 +290,12 @@ function key(e) {
   else if (mod && k === 'enter') { e.preventDefault(); publish() }
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
-  else if (e.key === 'Escape') { if (narrow.value && panelOpen.value) togglePanel(); else sel.value = null }   // 窄窗口：右栏盖在画布上，Esc 先关它
+  else if (e.key === 'Escape') {
+    if (narrow.value && panelOpen.value) return togglePanel()
+    sel.value = null
+    // 焦点还在那台设备上的话交给画布本身：不然焦点再进这台（切窗口回来等）会把它重新选中
+    if (document.activeElement?.closest?.('[data-testid=twin-canvas] .tw-node')) document.querySelector('[data-testid=twin-canvas]')?.focus({ preventScroll: true })
+  }   // 窄窗口：右栏盖在画布上，Esc 先关它
   else if (e.key === '?' && phase.value === 'ready') { e.preventDefault(); keysOpen.value = true }
   else if (e.key === ']' && editing.value && !preview.value) { e.preventDefault(); togglePanel() }
   else if (e.key === 'F6') { e.preventDefault(); hop(e.shiftKey ? -1 : 1) }

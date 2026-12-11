@@ -298,3 +298,26 @@ describe('焦点不丢、播报不啰嗦（自审建议 1–4、6）', () => {
     vi.useRealTimers()
   })
 })
+
+describe('鼠标聚焦不算键盘进来、Esc 后焦点交给画布（第 2 轮评审）', () => {
+  const down = (el, button) => el.dispatchEvent(new (globalThis.PointerEvent || MouseEvent)('pointerdown', { button, bubbles: true, cancelable: true }))
+  for (const [button, what] of [[2, '右键'], [1, '中键'], [0, '左键（还没松开、没点成）']]) {
+    test(`${what}按在没选中的设备上：焦点过去也不选中、视图不动`, async () => {
+      const { cv } = await open()
+      const vb = () => document.querySelector('[data-testid="twin-canvas"] svg').getAttribute('viewBox')
+      for (let i = 0; i < 6; i++) { document.querySelector('[aria-label="放大"]').click(); await settle() }
+      const v0 = vb(), n0 = (cv.emitted('select') || []).length
+      down(node('cc'), button); node('cc').focus(); await settle()
+      expect((cv.emitted('select') || []).length).toBe(n0); expect(cv.props('selected')).toBeFalsy(); expect(vb()).toBe(v0)
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); await settle()
+    })
+  }
+  test('Esc 取消选中：焦点从设备交给画布本身；之后焦点再进来（blur 再 focus 画布）不会悄悄选回', async () => {
+    const { cv } = await open()
+    cv.vm.$emit('select', 'c2'); await settle(); node('c2').focus()
+    await press(node('c2'), 'Escape')
+    expect(cv.props('selected')).toBeFalsy(); expect(document.activeElement).toBe($('twin-canvas'))
+    $('twin-canvas').blur(); $('twin-canvas').focus(); await settle(); expect(cv.props('selected')).toBeFalsy()
+    await press($('twin-canvas'), 'Tab'); expect(cv.props('selected')).toBeTruthy()   // 从画布本身 Tab 进设备照常
+  })
+})

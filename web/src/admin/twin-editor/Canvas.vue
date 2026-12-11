@@ -98,7 +98,7 @@ const rect = () => el.value.getBoundingClientRect()
 const at = (e) => { const r = rect(); return toGraph(v.value, e.clientX - r.left, e.clientY - r.top) }
 function nodeDown(id, e) {
   if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
-  e.preventDefault(); byPointer = true; nodeEl(id)?.focus({ preventScroll: true }); byPointer = false   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名
+  e.preventDefault(); nodeEl(id)?.focus({ preventScroll: true })   // 拦了默认行为焦点不会过来：手动给，点完就能用方向键挪、↵ 改名（byPointer 已由 ptrDown 置上）
   const b = boxOf(id)
   drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
   listen(true)
@@ -177,7 +177,9 @@ const nodeEl = (id) => el.value?.querySelector(`.tw-node[data-id="${CSS.escape(i
 function pickKey(id) { emit('select', id); focusOn(id); nodeEl(id)?.focus({ preventScroll: true }) }
 // 画布里只有一台设备能被浏览器的 Tab 停到（roving tabindex）：选中的那台，没选中就是排序的第一台；别的都是 -1。
 // 这样从顶栏 Tab 进来落在第一台（不是 DOM 里的第一台），之后的 Tab 由 nav() 按坐标顺序走，到头了交还浏览器就直接出画布
+// 鼠标（任何键：左键、中键、右键）按在设备上引起的聚焦不算「键盘进来」：不选中、不挪视图。按下时置上，这一轮事件处理完清掉
 let byPointer = false
+function ptrDown(e) { if (!e.target.closest?.('.tw-node')) return; byPointer = true; setTimeout(() => { byPointer = false }) }
 function roving() {
   const ids = order(), cur = ids.includes(props.selected) ? props.selected : ids[0]
   el.value?.querySelectorAll('.tw-node').forEach((n) => n.setAttribute('tabindex', n.dataset.id === cur ? '0' : '-1'))
@@ -260,7 +262,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" @focusin="focusIn"
+  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas" tabindex="-1" @focusin="focusIn" @pointerdown.capture="ptrDown"
        @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent @dblclick="(e) => { const id = !preview && e.target.closest?.('.tw-node')?.dataset.id; if (id) emit('rename', id) }">
     <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" :avoid="trayObs" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
       <template #overlay>
@@ -314,6 +316,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 <style>
 .ted-stage{--ted-guide:var(--tw-guide);--ted-sel-soft:rgb(8 39 86/.05)}   /* 对齐线色 --tw-guide 在 tailwind.css，三套主题进 contrast.mjs */
 :root[data-theme="dark"] .ted-stage{--ted-sel-soft:rgb(255 255 255/.07)}
+.ted-stage:focus{outline:none}.ted-stage:focus-visible{outline:2px solid var(--ui-ring);outline-offset:-2px}   /* Esc 取消选中后焦点在画布本身 */
 .ted-stage{position:relative;flex:1;min-width:0;overflow:hidden;touch-action:none;user-select:none;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px)}
 .ted-stage .tsc-root,.ted-stage .tsc-wrap{height:100%}
 .ted-stage .tw-node,.ted-stage .tsc-node{cursor:grab}
