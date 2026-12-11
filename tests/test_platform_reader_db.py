@@ -40,7 +40,8 @@ DASH_GET_OK = {"/api/auth/me", "/api/health", "/api/stations", "/api/points", "/
                "/api/history", "/api/history/points", "/api/alarms", "/api/alarms/{alarm_id}", "/api/sites/{site}/ai/latest",
                "/api/sites/{site}/ai/patrols", "/api/sites/{site}/ai/reports", "/api/sites/{site}/ai/daily", "/api/runs",
                "/api/stations/{station}/energy/breakdown", "/api/stations/{station}/energy/trend", "/api/brand",
-               "/api/brand/logo/{agent_id}/{kind}"}
+               "/api/brand/logo/{agent_id}/{kind}",
+               "/api/sites/{site}/devices/find"}   # P2-12b 放宽给全站只读账号（问答 agent 找设备），用例在 test_devfind_db
 DASH = ("/api/overview", "/api/realtime", "/api/alarms")
 
 

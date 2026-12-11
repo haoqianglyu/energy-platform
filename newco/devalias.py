@@ -11,7 +11,8 @@ import os
 import unicodedata
 
 MAX_LEN = 40          # 同库里 CHECK (char_length(alias) BETWEEN 1 AND 40)
-MAX_MANUAL = 20       # 每台设备最多 20 个手工别名（learned 不算在内，P2-12b 另管）
+MAX_MANUAL = 20       # 每台设备最多 20 个手工别名（learned 不算在内）
+MAX_LEARNED = 20      # 每台设备最多学 20 个（P2-12b：满了就不再学，不报错）
 
 _MAP = {c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)}
 _MAP[0x3000] = 0x20

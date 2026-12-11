@@ -37,7 +37,7 @@ class DevFindDbTest(unittest.TestCase):
         cls.stations, cls.tokens = [], {}
         cls.addClassCleanup(cls._finish)
         cls.q = staticmethod(lambda sql, *a: cls.su.execute(sql, a).fetchone())
-        for login in ("platform-admin", *NOT_PLATFORM):
+        for login in ("platform-admin", "ai-chat", *NOT_PLATFORM):
             tok = auth.new_token()
             cls.su.execute("INSERT INTO auth_session (token_hash, user_id, expires_at) "
                            "SELECT %s, id, now() + interval '1 hour' FROM users WHERE login = %s", (auth.token_hash(tok), login))
@@ -102,12 +102,12 @@ class DevFindDbTest(unittest.TestCase):
     def alias(cls, did, alias, source="manual"):
         cls.su.execute("INSERT INTO device_alias (device_id, alias, source) VALUES (%s, %s, %s)", (did, alias, source))
 
-    def req(self, who, site, q="老二"):
+    def req(self, who, site, q="老二", headers=None):
         from fastapi.testclient import TestClient
         cl = TestClient(api.app)
         if who:
             cl.cookies.set(self.auth.COOKIE, self.tokens[who])
-        return cl.get(URL.format(site=site), params={} if q is None else {"q": q})
+        return cl.get(URL.format(site=site), params={} if q is None else {"q": q}, headers=headers)
 
     def find(self, q, st=None):
         r = self.req("platform-admin", (st or self.a)["code"], q)
@@ -143,6 +143,32 @@ class DevFindDbTest(unittest.TestCase):
             self.assertEqual([c["device_id"] for c in r.json()["candidates"]], [self.ac2])
         r = self.req("platform-admin", "zz-df-no-such-site")
         self.assertEqual(r.status_code, 404)
+
+    def test_platform_reader_allowed(self):
+        """P2-12b 放宽：platform_reader 登记的全站只读账号（ai-chat）能调，任何站（不用 user_scopes 授权）；
+        产品模块闸、年费许可闸照旧；普通只读账号（巡查员、只读演示账号）仍 403；开关关 404。"""
+        hdr = {"X-Chat-Task": "1"}
+        for site in (self.a["code"], str(self.a["id"])):
+            r = self.req("ai-chat", site, headers=hdr)
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual([c["device_id"] for c in r.json()["candidates"]], [self.ac2])
+        self.assertEqual([c["device_id"] for c in self.req("ai-chat", self.b["code"], "老五", headers=hdr).json()["candidates"]],
+                         [self.other])
+        for who in ("viewer", "demo-admin"):
+            r = self.req(who, self.a["code"])
+            self.assertEqual((r.status_code, r.json()["code"]), (403, "forbidden"))
+        lid = self.q("INSERT INTO station_license (station_id, kind, starts_on, products) VALUES (%s, 'internal', current_date, '{energy}') "
+                     "RETURNING id", self.b["id"])[0]
+        try:
+            with mock.patch.dict(os.environ, {"PRODUCT_ENFORCE": "1"}):
+                r = self.req("ai-chat", self.b["code"], headers=hdr)
+                self.assertEqual((r.status_code, r.json()["code"]), (403, "product_not_enabled"))
+        finally:
+            self.su.execute("DELETE FROM station_license WHERE id = %s", (lid,))
+        with mock.patch.dict(os.environ, {"LICENSE_ENFORCE": "1"}):
+            self.assertEqual(self.req("ai-chat", self.b["code"], headers=hdr).status_code, 402)
+        with mock.patch.dict(os.environ, {"AI_CHAT": "0"}):
+            self.assertEqual(self.req("ai-chat", self.a["code"], headers=hdr).status_code, 404)
 
     def test_flag_off_404(self):
         """AI_CHAT=0：所有人（含平台管理员）一律 404，q 缺失 / 不合格、站不存在也是 404；未登录仍 401（全局会话鉴权在前）。"""

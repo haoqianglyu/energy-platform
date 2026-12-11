@@ -13,6 +13,8 @@
 拼音按原字、数字转换后、阿拉伯数字读成中文各算一份（「一号冷机」打 yhlj 或 1lj，「2号空压机」打 2hkyj、ehkyj 或 erhaokongyaji 都行）；
 超过 PY_MAX 个字的词条不算拼音（长别名多时拼音和编辑距离会占满 CPU）。副作用：名称里不当数字用的「一 / 三 / 百」（三通阀、百叶窗）也会转，
 两边一起转所以中文照样对得上，只是「3通阀」也会算完全一致。数字两边不能接着别的数字（「3号车间」不算出现在「13号车间」里）。
+同义词（P2-12b 演示补）：「空气压缩机」「压缩机」归一成「空压机」（_base 里换，两边都换；拼音另按原字算一份，原名的拼音 / 首字母不失效）。「N号机」「N#机」（归一后「N机」，
+只有编号和「机」）：名称 / 别名归一后以同一编号开头、以「机」结尾的算说中（SERIAL_MACHINE 分，够 unique；1 号空压机和 1 号冷机都在时照样反问）。
 歧义（verdict）：没有候选 → none；第一名不到 SURE，或前两名差不到 CLOSE → ambiguous（问答要反问、列候选让用户点）；否则 unique。
 """
 from __future__ import annotations
@@ -36,6 +38,7 @@ COVER_MAX = 0.95
 PART_MAX = 0.6        # 只说中一部分（contains、拼音片段）的最高分：低于 SURE
 UNSURE = 0.6          # 句子里有没盖住的数字时，分数压到这里（低于 SURE）
 PY_MAX = 20           # 超过这么多字的词条不算拼音
+SERIAL_MACHINE = 0.7  # 「2号机」对「2号空压机」：高于 SURE，低于完全一致
 FUZZY = 0.65          # 错别字：相似度（1 - 编辑距离 / 较长的长度）至少这么多，且长度最多差 1 个字（错字、多一个或少一个字）
 
 
@@ -64,6 +67,8 @@ _CN_RUN = re.compile("[零〇一二两三四五六七八九十百]+")
 _DROP = re.compile(r"[\s\W_的]+")             # 空白、标点、下划线和「的」（\W 不含中文和数字）
 _LEAD0 = re.compile(r"(?<!\d)0+(?=\d)")
 _HAO = re.compile(r"(?<=\d)号")
+_SYNONYMS = (("空气压缩机", "空压机"), ("压缩机", "空压机"))
+_SERIAL = re.compile(r"(\d+)机")
 
 
 _CN_OF = "零一二三四五六七八九"
@@ -101,9 +106,13 @@ def _cn_num(run: str) -> str:
     return str(total + cur)
 
 
-def _base(s: str) -> str:
-    """归一的前半段（不转数字）：拼音另按它算一份，「三通阀」「一号冷机」的首字母才是 stf、yhlj。"""
-    return _DROP.sub("", devalias.norm(s or "").replace("#", "号"))
+def _base(s: str, syn: bool = True) -> str:
+    """归一的前半段（不转数字）：拼音另按它算一份，「三通阀」「一号冷机」的首字母才是 stf、yhlj。
+    syn=False 不换同义词：拼音按原字也算一份（「螺杆压缩机」打 lgysj 照样能找到）。"""
+    s = devalias.norm(s or "").replace("#", "号")
+    for a, b in _SYNONYMS if syn else ():
+        s = s.replace(a, b)
+    return _DROP.sub("", s)
 
 
 @lru_cache(maxsize=16384)
@@ -173,6 +182,8 @@ def _direct(q: str, t: str, q_raw: str, text: str) -> tuple[float, str] | None:
     """整句 q 比一个词条 t（都已归一；q_raw、text 是原文）：返回 (未加权的分, 命中方式)。"""
     if q == t:
         return 1.0, "exact"
+    if (m := _SERIAL.fullmatch(q)) and t.endswith("机") and len(t) > len(q) and _occurs(m.group(1), t)[:1] == [0]:
+        return SERIAL_MACHINE, "contains"   # 「2号机」：编号在开头、以「机」结尾的名称 / 别名
     best: tuple[float, str] | None = None
 
     def take(s: float, how: str):
@@ -184,8 +195,9 @@ def _direct(q: str, t: str, q_raw: str, text: str) -> tuple[float, str] | None:
     if short and _ASCII.fullmatch(q) and not q.isdigit() and _CJK.search(t):   # 用户直接打的拼音 / 首字母
         # 拼错（pinyin_fuzzy）只比第一份：编号还是阿拉伯数字，能要求两边数字一样（erhao… 不会拼错成 yihao…）
         # 三份拼音：数字转换后（2kyj）、原字（「2号空压机」2hkyj、「一号冷机」yhlj）、阿拉伯数字读成中文（ehkyj / erhaokongyaji）
-        base = _base(text)
-        forms = dict.fromkeys((pinyin(key_hao(text)), pinyin(base), pinyin(_DIGITS.sub(_num_cn, base))))
+        base, raw = _base(text), _base(text, syn=False)   # 同义词换过的和原字的拼音都算，取高的
+        forms = dict.fromkeys((pinyin(key_hao(text)), pinyin(base), pinyin(_DIGITS.sub(_num_cn, base)),
+                               pinyin(raw), pinyin(_DIGITS.sub(_num_cn, raw))))
         for n, (py, ini) in enumerate(forms):
             if q in (py, ini):
                 take(0.9, "pinyin" if q == py else "initials")

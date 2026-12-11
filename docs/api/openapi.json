@@ -4220,6 +4220,19 @@
           }
         ],
         "properties": {
+          "pick_from": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "点选来自哪一轮：上一轮 need_pick 的任务 id（本人在本站问的）。和 picked_device_id 一起传时，把那一轮找设备用的说法记成这台设备的学来的别名（learned），再带着选中的设备重新问",
+            "title": "Pick From"
+          },
           "picked_device_id": {
             "anyOf": [
               {
@@ -28139,7 +28152,7 @@
     },
     "/api/sites/{site}/ai/chat": {
       "post": {
-        "description": "问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。\n审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。",
+        "description": "问一句：插一行任务（queued）并通知 agent 容器，立即返回任务 id；用「AI 问答：取结果」每秒轮询。\n上一轮是 need_pick 时，用户点了候选：带 picked_device_id 和 pick_from 重新问，api 先把那一轮的说法记成这台设备的学来的别名。\n审计 `ai.chat_ask`：不记问题原文；站和任务 id 只写在明细里，审计行不挂站（代理商、客户的操作日志里看不到平台在问他们的项目）。",
         "operationId": "ai_chat_ask",
         "parameters": [
           {
@@ -28804,7 +28817,7 @@
             "description": "年费许可已停（license_suspended，LICENSE_ENFORCE=1 时）"
           },
           "403": {
-            "description": "不是平台管理员（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"
+            "description": "不是平台管理员、也不是全站只读账号（问答目前只给平台用），站不在管辖范围，或没开通诊断报告模块（product_not_enabled）"
           },
           "404": {
             "description": "功能未开启（AI_CHAT），或站不存在"
@@ -28822,7 +28835,7 @@
           "roles": [
             "platform_admin"
           ],
-          "text": "可调用：平台管理员（全平台）。",
+          "text": "可调用：平台管理员（全平台）、全站只读账号（platform_reader 登记的问答账号 ai-chat）。",
           "write": false
         },
         "x-rate-limit": "无单独限流（走全局会话鉴权）。"

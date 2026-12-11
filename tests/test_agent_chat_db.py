@@ -528,6 +528,107 @@ class AgentChatDbTest(unittest.TestCase):
                     self.assertEqual((out["status"], out["error"]), ("failed", AC.FAIL_TEXTS[reason]))
                 self.assertIn(self.get_row(cid)[0], ("queued", "running"))
 
+    def test_pick_writes_learned_alias(self):
+        """P2-12b：用户在 need_pick 的候选里点了一台 → 带 picked_device_id + pick_from 重新问：api 把那一轮的说法写成学来的别名
+        （created_by = 提问人），再建新任务；同一说法再点一次不重复写。pick_from 不对一律 422、不建行、不写别名。"""
+        import json   # 下面直接插的行都放在 2 分钟前，不占每分钟 6 问的额度
+        prev = self.row(status="need_pick", age_s=120, question="东边那台现在在运行吗")
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s",
+                        (json.dumps([{"device_id": self.dev_a, "code": "ac-1", "name": "1号空压机", "term": "东边那台"}]), prev))
+        other = self.row(status="need_pick", age_s=120)
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s",
+                        (json.dumps([{"device_id": self.retired, "code": "ac-9", "name": "9号空压机", "term": "东边那台"}]), other))
+        generic = self.row(status="need_pick", age_s=120)   # 泛称（等于类型名 / 区域名 / 别的候选的名称）不学，任务照建
+        self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (json.dumps([
+            {"device_id": self.dev_a, "code": "ac-1", "name": "1号空压机", "type_name": "空压机", "area": ["3号车间"], "term": t}
+            for t in ("空压机",)] + [{"device_id": 999999, "code": "ac-2", "name": "2号空压机", "term": "空压机"}]), generic))
+        try:
+            for body in ({"pick_from": prev}, {"pick_from": prev, "picked_device_id": self.retired},
+                         {"pick_from": self.row(status="need_pick", user=self.pa2), "picked_device_id": self.dev_a},
+                         {"pick_from": self.row(status="done", age_s=120), "picked_device_id": self.dev_a},
+                         {"pick_from": self.row(st=self.b, status="need_pick", age_s=120), "picked_device_id": self.dev_a},
+                         {"pick_from": other, "picked_device_id": self.dev_a}):          # 本站在用、但不在那一轮的候选里
+                with self.subTest(body=body):
+                    n = self.count()
+                    r = self.ask(**body)
+                    self.assertEqual((r.status_code, r.json()["code"]), (422, "validation_failed"), r.text)
+                    self.assertEqual(self.count(), n)
+            self.assertIsNone(self.q("SELECT 1 FROM device_alias WHERE device_id = %s", self.dev_a))
+            for _ in range(2):
+                r = self.ask(pick_from=prev, picked_device_id=self.dev_a)
+                self.assertEqual(r.status_code, 202, r.text)
+                cid = r.json()["id"]
+                self.assertEqual(self.q("SELECT picked_device_id, status FROM agent_chat WHERE id = %s", cid), (self.dev_a, "queued"))
+            rows = self.su.execute("SELECT alias, source, created_by FROM device_alias WHERE device_id = %s", (self.dev_a,)).fetchall()
+            self.assertEqual(rows, [("东边那台", "learned", self.uid["platform-admin"])])
+            detail = self.q("SELECT detail FROM audit_log WHERE action = 'ai.chat_ask' AND target_id = %s", str(cid))[0]
+            self.assertEqual((detail["pick_from"], detail["learned_alias_id"]), (prev, None))   # 第二次没有新写
+            r = self.ask(pick_from=generic, picked_device_id=self.dev_a)
+            self.assertEqual(r.status_code, 202, r.text)
+            self.assertEqual(self.q("SELECT count(*) FROM device_alias WHERE device_id = %s", self.dev_a)[0], 1)
+            r = self.ask(picked_device_id=self.dev_a)   # 只带 picked_device_id（12a 的用法）：照旧建任务，不写别名
+            self.assertEqual(r.status_code, 202, r.text)
+            self.assertEqual(self.q("SELECT count(*) FROM device_alias WHERE device_id = %s", self.dev_a)[0], 1)
+        finally:
+            self.su.execute("DELETE FROM device_alias WHERE device_id = %s", (self.dev_a,))
+
+    def test_pick_does_not_learn(self):
+        """点选照样建任务（202），但这几种不学别名：说法不是原问题里的连续片段（模型改写过的）、组合说法（区域名 + 类型名）、
+        这台设备学来的别名已满 20 条。"""
+        import json
+
+        def need_pick(question, term):
+            cid = self.row(status="need_pick", age_s=120, question=question)
+            self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s", (json.dumps([
+                {"device_id": self.dev_a, "code": "ac-1", "name": "1号空压机", "type_name": "空压机", "area": ["3号车间"], "term": term},
+                {"device_id": 999999, "code": "ac-2", "name": "2号空压机", "type_name": "空压机", "term": term}]), cid))
+            return cid
+        try:
+            for question, term in (("东边那台现在在运行吗", "东边的那台机器"), ("3号车间的空压机现在怎么样", "3号车间的空压机"),
+                                   ("东边 那台现在在运行吗", "东边那台")):   # 原问题中间有空格：去掉空格拼出来的不算连续片段
+                with self.subTest(term=term):
+                    self.assertEqual(self.ask(pick_from=need_pick(question, term), picked_device_id=self.dev_a).status_code, 202)
+                    self.assertIsNone(self.q("SELECT 1 FROM device_alias WHERE device_id = %s", self.dev_a))
+            for i in range(20):
+                self.su.execute("INSERT INTO device_alias (device_id, alias, source) VALUES (%s, %s, 'learned')", (self.dev_a, f"学来的{i}"))
+            self.assertEqual(self.ask(pick_from=need_pick("东边那台现在在运行吗", "东边那台"), picked_device_id=self.dev_a).status_code, 202)
+            self.assertIsNone(self.q("SELECT 1 FROM device_alias WHERE device_id = %s AND alias = '东边那台'", self.dev_a))
+        finally:
+            self.su.execute("DELETE FROM device_alias WHERE device_id = %s", (self.dev_a,))
+
+    def test_learned_cap_under_concurrency(self):
+        """每台 20 条上限挡住并发：已有 19 条，两个平台管理员同时点选同一台（说法不同）。测试先拿住这台设备的别名锁，
+        两个请求都停在锁上（还没数）；放开后按设备串行「数 → 插」，最终 20 条，只有一个学进去，两个任务都建成。"""
+        import json
+
+        from newco import api_ai
+        for i in range(19):
+            self.su.execute("INSERT INTO device_alias (device_id, alias, source) VALUES (%s, %s, 'learned')", (self.dev_a, f"学来的{i}"))
+        picks = []
+        for user, term in (("platform-admin", "东边那台"), (self.pa2, "西边那台")):
+            cid = self.row(user=user, status="need_pick", age_s=120, question=f"{term}现在在运行吗")
+            self.su.execute("UPDATE agent_chat SET candidates = %s::jsonb WHERE id = %s",
+                            (json.dumps([{"device_id": self.dev_a, "code": "ac-1", "name": "1号空压机", "term": term}]), cid))
+            picks.append((user, cid))
+        out = {}
+        hold = self.psycopg.connect(DSN, autocommit=False)
+        try:
+            hold.execute("SELECT pg_advisory_xact_lock(%s, %s)", (api_ai.ALIAS_LOCK, self.dev_a))
+            ths = [threading.Thread(target=lambda u=u, cid=cid: out.__setitem__(u, self.ask(u, pick_from=cid, picked_device_id=self.dev_a)))
+                   for u, cid in picks]
+            for th in ths:
+                th.start()
+            time.sleep(0.8)
+            self.assertTrue(all(th.is_alive() for th in ths))   # 两个都在等设备锁
+            hold.rollback()                                      # 放开
+            for th in ths:
+                th.join(10)
+            self.assertEqual(sorted(r.status_code for r in out.values()), [202, 202], {u: r.text for u, r in out.items()})
+            self.assertEqual(self.q("SELECT count(*) FROM device_alias WHERE device_id = %s AND source = 'learned'", self.dev_a)[0], 20)
+        finally:
+            hold.close()
+            self.su.execute("DELETE FROM device_alias WHERE device_id = %s", (self.dev_a,))
+
     def test_serve_end_to_end(self):
         """serve 线程：LISTEN 收到通知就领（不等 1 秒轮询），假应答写完 done；关开关的 chat.start 不起线程。"""
         from newco.agent import chat
