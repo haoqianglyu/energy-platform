@@ -13,7 +13,7 @@ import { toast } from 'vue-sonner'
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
 import { OVERLAY_SCHEMA, moveNode, emptyOverlay } from '../src/admin/twin-editor/model.js'
-import { makeAutosave, DELAY, RETRY } from '../src/admin/twin-editor/autosave.js'
+import { makeAutosave, retryable, DELAY, RETRY } from '../src/admin/twin-editor/autosave.js'
 import { freeze2D } from '../src/twin/state.js'
 import { mockTwinLayout } from '../src/api/mock.js'
 import '../src/admin/views/TwinEditor.vue'   // 先载入：门口按需分包，第一次 import 慢
@@ -54,15 +54,22 @@ const state = () => $('twin-save-state').dataset.state
 const bar = () => $('twin-issue-bar').textContent
 
 describe('自动保存的节奏（autosave.js）', () => {
-  test('最后一次改动后 30 秒存；新改动从头计；没存上重试 3 次（2、5、15 秒）后停；存上了重试计数清零', async () => {
+  test('最后一次改动后 30 秒存；新改动从头计；没存上由 failed() 排重试 3 次（2、5、15 秒）后停；新改动 / reset 清零', async () => {
     vi.useFakeTimers()
-    const save = vi.fn().mockResolvedValue('ok'), a = makeAutosave(save)
+    let a, r = 'ok'
+    const save = vi.fn(async () => { if (r === 'error') a.failed(); return r })
+    a = makeAutosave(save)
     a.touch(); await vi.advanceTimersByTimeAsync(DELAY - 1); a.touch(); await vi.advanceTimersByTimeAsync(DELAY - 1)
     expect(save).not.toHaveBeenCalled(); await vi.advanceTimersByTimeAsync(1); expect(save).toHaveBeenCalledTimes(1)
-    save.mockResolvedValue('error'); a.touch(); await vi.advanceTimersByTimeAsync(DELAY)
+    r = 'error'; a.touch(); await vi.advanceTimersByTimeAsync(DELAY)
     for (const ms of RETRY) { const n = save.mock.calls.length; await vi.advanceTimersByTimeAsync(ms - 1); expect(save.mock.calls.length).toBe(n); await vi.advanceTimersByTimeAsync(1); expect(save.mock.calls.length).toBe(n + 1) }
     expect(a.pending()).toBe(false); expect(save).toHaveBeenCalledTimes(5)   // 1 次成功 + 1 次失败 + 3 次重试
-    save.mockResolvedValueOnce('conflict'); a.touch(); await vi.advanceTimersByTimeAsync(DELAY); expect(a.pending()).toBe(false)   // 冲突不重试
+    a.failed(); expect(a.pending()).toBe(false)   // 用完了：不再排
+    a.reset(); a.failed(); expect(a.pending()).toBe(true); a.stop()
+  })
+  test('只对断网、408、429、5xx 重试；401 / 403 / 413 / 422 不重试', () => {
+    expect([undefined, 0, 408, 429, 500, 502].map((status) => retryable({ status }))).toEqual([true, true, true, true, true, true])
+    expect([401, 403, 409, 413, 422].map((status) => retryable({ status }))).toEqual([false, false, false, false, false])
   })
 })
 
@@ -188,6 +195,153 @@ describe('编辑器里的发布弹窗（§3.6 发布）', () => {
     api.twin.mockImplementation(async () => ST({ published: { id: 8, seq: 8, mode: 'overlay' } }))
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); await settle()
     expect(toast).toHaveBeenCalledWith('线上已经换成第 8 版'); expect($('twin-editor').textContent).toContain('基于第 8 版')
+    delete document.hidden
+  })
+})
+
+// ---------- 自审（#162）补的 ----------
+const c409 = (rev = 9) => new ApiError(409, 'HTTP 409', 'draft_conflict', undefined, undefined, { message: '别人刚改过', draft_rev: rev, by: '李工', at: '2026-12-10T06:00:00Z' })
+const unmountAll = () => { mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = '' }
+const OV1 = () => moveNode(emptyOverlay(), 'c1', [10, 20], { auto: mockTwinLayout(), layout: mockTwinLayout(), freeze: freeze2D })
+const lcOf = (key = KEY) => JSON.parse(localStorage.getItem(key))
+
+describe('本地副本的 draft_rev 不被抹掉（自审必须修 1）', () => {
+  test('恢复后副本里记的仍是旧的 draft_rev；再崩一次、再恢复，保存还是带旧的，照样报冲突', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ overlay: OV1(), rev: 3, count: 1, at: '2026-12-10T05:00:00Z' }))
+    const put = vi.fn().mockRejectedValue(c409(5))
+    await open({ twinSaveDraft: put })
+    $('twin-ask-恢复').click(); await settle()
+    expect(lcOf().rev).toBe(3)
+    unmountAll()   // 没保存又崩了
+    await open({ twinSaveDraft: put })
+    $('twin-ask-恢复').click(); await settle(); $('twin-save').click(); await settle()
+    expect(put.mock.calls.map((c) => c[1])).toEqual([3]); expect($('twin-conflict')).not.toBeNull()
+  })
+})
+
+describe('冲突时自动保存真的停（自审必须修 2）', () => {
+  test('保存在途时又改了（挂上了 30 秒计时），这次保存回 409、点了「继续编辑」：30 秒后不再发、冲突窗不再弹', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const d = deferred(), put = vi.fn().mockReturnValueOnce(d.p).mockRejectedValue(c409())
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    await move(cv, 'c2', 40)   // 在途：挂上 30 秒
+    d.rej(c409()); await settle()
+    expect($('twin-conflict')).not.toBeNull(); $('twin-conflict-keep').click(); await settle()
+    await vi.advanceTimersByTimeAsync(DELAY * 2); await settle()
+    expect(put).toHaveBeenCalledTimes(1); expect(document.querySelector('[data-testid="twin-conflict"][data-state="open"]')).toBeNull()
+  })
+})
+
+describe('本地副本按项目 + 账号分开（自审必须修 3）', () => {
+  test('A 账号的副本：B 账号打开同一个项目不问；A 打开别的项目也不问；还没拿到账号时不读不写', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ overlay: OV1(), rev: 5, count: 1, at: '2026-12-10T05:00:00Z' }))
+    stub(); me.value = { ...fixtureMe('agent_admin') }   // 换成另一个账号
+    const routes = [{ path: '/projects/:id(\\d+)/twin', component: () => import('../src/admin/views/TwinEditorGate.vue') }, { path: '/:p(.*)*', component: { render: () => null } }]
+    const mountAt = async (path) => { const router = createRouter({ history: createMemoryHistory(), routes }); router.push(path); await router.isReady(); mounted.push(mount({ render: () => h(RouterView) }, { global: { plugins: [router] }, attachTo: document.body })); await settle() }
+    await mountAt('/projects/21/twin')
+    expect($('twin-editor-ask')).toBeNull()
+    const cv = mounted[0].findComponent(Canvas); await move(cv, 'c1', 40)
+    expect(lcOf('newco.twinEditor.local.21.agent_demo')).toMatchObject({ count: 1 }); expect(lcOf().rev).toBe(5)   // 各写各的，A 的那份没被动
+    unmountAll(); me.value = fixtureMe('platform_admin')
+    await mountAt('/projects/22/twin')
+    expect($('twin-editor-ask')).toBeNull()
+    unmountAll()
+    const { cv: cv2 } = await open(); expect($('twin-editor-ask')).not.toBeNull(); $('twin-ask-不要了').click(); await settle()
+    me.value = { ...me.value, username: undefined }   // 账号还没拿到（理论上门口已经拦了，这里只钉住不落到共用的键）
+    await move(cv2, 'c1', 40)
+    expect(localStorage.getItem('newco.twinEditor.local.21.undefined')).toBeNull(); expect(localStorage.getItem('newco.twinEditor.local.21.-')).toBeNull()
+  })
+  test('恢复提问不能点外面 / Esc 关掉，只有「恢复」「不要了」两个选择（关掉后一改就盖掉副本）', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ overlay: OV1(), rev: 5, count: 1, at: '2026-12-10T05:00:00Z' }))
+    await open()
+    const box = $('twin-editor-ask')
+    expect([...box.querySelectorAll('button')].map((b) => b.textContent.trim()).filter(Boolean)).toEqual(['不要了', '恢复'])
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle()
+    expect($('twin-editor-ask')).not.toBeNull(); expect(lcOf()).not.toBeNull()
+  })
+  test('「不保存，离开」和「载入对方的」都删掉本地副本', async () => {
+    let { cv, router } = await open()
+    await move(cv, 'c1', 40); expect(lcOf()).not.toBeNull()
+    router.push('/projects/21?tab=twin'); await settle(); $('twin-ask-不保存，离开').click(); await settle()
+    expect(localStorage.getItem(KEY)).toBeNull(); expect(router.currentRoute.value.fullPath).toBe('/projects/21?tab=twin')
+    unmountAll()
+    ;({ cv } = await open({ twinSaveDraft: vi.fn().mockRejectedValue(c409()) }))
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle(); expect(lcOf()).not.toBeNull()
+    api.twin.mockImplementation(async () => ST({ draft: { by: '李工', at: '2026-12-10T06:00:00Z', changes: 2 } }))
+    $('twin-conflict-load').click(); await settle()
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+})
+
+describe('发布前的保存和弹窗里的 409 / 422（自审必须修 4、建议 1）', () => {
+  const VERS = async () => ({ items: [{ seq: 7 }] })
+  test('发布前那次保存回 409：弹冲突窗、不开发布弹窗、不发布', async () => {
+    const publish = vi.fn()
+    const { cv } = await open({ twinSaveDraft: vi.fn().mockRejectedValue(c409()), twinPublish: publish, twinVersions: VERS })
+    await move(cv, 'c1', 40); $('twin-editor-publish').click(); await settle()
+    expect($('twin-conflict')).not.toBeNull(); expect($('twin-publish-dialog')).toBeNull(); expect(publish).not.toHaveBeenCalled()
+  })
+  test('存完读状态时别人又存了（draft_rev 比我们存上的大）：按冲突处理，不开发布弹窗', async () => {
+    const { cv } = await open({ twinVersions: VERS })
+    api.twin.mockImplementation(async () => ST({ draft_rev: 7, draft: { by: '李工', at: '2026-12-10T06:00:00Z', changes: 2, summary: '李工的' } }))
+    await move(cv, 'c1', 40); $('twin-editor-publish').click(); await settle()   // 我们存上是 6，读回来是 7
+    expect($('twin-publish-dialog')).toBeNull(); expect($('twin-conflict').textContent).toContain('别人刚改过这张图')
+  })
+  test('弹窗里发布回 409：读一次状态、发布按钮锁住；回 422：弹窗换成「有错误」，留在编辑器', async () => {
+    const pub = vi.fn().mockRejectedValueOnce(new ApiError(409, 'HTTP 409', 'draft_conflict', undefined, undefined, { message: '别人刚改过', draft_rev: 9 }))
+      .mockRejectedValueOnce(new ApiError(422, 'HTTP 422', 'twin_invalid', [{ level: 'error', code: 'dangling_pipe', msg: '悬空管道', ref: 'd1' }]))
+    const { cv, router } = await open({ twinPublish: pub, twinVersions: VERS })
+    api.twin.mockImplementation(async () => ST({ draft_rev: 6, draft: { changes: 1, summary: '移动 1 台' } }))
+    await move(cv, 'c1', 40); $('twin-editor-publish').click(); await settle()
+    const n = api.twin.mock.calls.length
+    $('twin-publish-ok').click(); await settle()
+    expect(api.twin.mock.calls.length).toBe(n + 1); expect($('twin-publish-ok').disabled).toBe(true); expect($('twin-publish-error')).not.toBeNull()
+    $('twin-publish-dialog').querySelector('button[class*="outline"], button').click(); await settle()   // 关掉
+    $('twin-editor-publish').click(); await settle(); $('twin-publish-ok').click(); await settle()
+    expect($('twin-publish-dialog').textContent).toContain('还不能发布'); expect(router.currentRoute.value.fullPath).toBe('/projects/21/twin')
+  })
+})
+
+describe('冲突的「对方发布了」判断用打开时的版本号（自审建议 2）', () => {
+  test('窗口回前台先刷新出第 8 版，之后保存回 409：弹窗仍写「刚把草稿发布成了第 8 版」，不是「丢弃了」', async () => {
+    const { cv } = await open({ twinSaveDraft: vi.fn().mockRejectedValue(c409()) })
+    api.twin.mockImplementation(async () => ST({ published: { id: 8, seq: 8, mode: 'overlay' } }))
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); await settle()
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    expect($('twin-conflict').textContent).toContain('刚把草稿发布成了第 8 版'); expect($('twin-conflict').textContent).toContain('第 7 版改出来的')
+    delete document.hidden
+  })
+})
+
+describe('重试（自审建议 6–9）', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+  test('手动保存没存上（502）也自动重试；重试 3 次都失败就停，顶栏一直是「没保存上」', async () => {
+    const put = vi.fn().mockRejectedValue(new ApiError(502, 'HTTP 502'))
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle(); expect(toast.error).toHaveBeenCalledTimes(1)
+    for (const ms of RETRY) await vi.advanceTimersByTimeAsync(ms)
+    await vi.advanceTimersByTimeAsync(60000); await settle()
+    expect(put).toHaveBeenCalledTimes(4); expect(state()).toBe('error'); expect(toast.error).toHaveBeenCalledTimes(1)   // 重试不出声
+  })
+  test('422 不重试；没存上时切走标签页不再发', async () => {
+    const put = vi.fn().mockRejectedValue(new ApiError(422, 'HTTP 422'))
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); $('twin-save').click(); await settle()
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); await settle()
+    await vi.advanceTimersByTimeAsync(30000); await settle()
+    expect(put).toHaveBeenCalledTimes(1)
+    delete document.hidden
+  })
+  test('自动保存在途时点保存：只排一次，不并发；冲突中 / 没改动时切走标签页不发', async () => {
+    const d = deferred(), put = vi.fn().mockReturnValueOnce(d.p).mockResolvedValue({ draft_rev: 7 })
+    const { cv } = await open({ twinSaveDraft: put })
+    await move(cv, 'c1', 40); await vi.advanceTimersByTimeAsync(DELAY); await settle()
+    expect(put).toHaveBeenCalledTimes(1)
+    $('twin-save').click(); await settle(); expect(put).toHaveBeenCalledTimes(1)   // 在途：排队，不并发
+    d.res({ draft_rev: 6 }); await settle(); expect(put).toHaveBeenCalledTimes(1)   // 排的那次内容一样：不发
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); await settle()
+    expect(put).toHaveBeenCalledTimes(1)   // 没改动
     delete document.hidden
   })
 })
