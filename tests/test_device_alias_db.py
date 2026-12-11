@@ -251,10 +251,13 @@ class AliasDbTest(unittest.TestCase):
                 self.assertEqual([x[0] for x in self.audits(sid)], ["device_alias.create", "device_alias.delete"])
         self.assertEqual(self.audits(st)[0][3], "agent_demo")
         self.assertEqual(self.audits(st)[0][2]["alias"], "zz 新别名")
+        r = self.add(st, d, "zz 看操作人", "agent_demo")
+        self.assertEqual(self.q("SELECT created_by FROM device_alias WHERE id = %s", r.json()["id"]),
+                         self.q("SELECT id FROM users WHERE login = 'agent_demo'"))
         self.assertEqual(self.q("SELECT created_by FROM device_alias WHERE id = %s", a), (None,))   # 造数据那条没动
 
     def test_flag_off_404(self):
-        """AI_CHAT=0：三个接口对平台管理员也 404（请求体不对也是 404），不改库；/api/admin/me 的 features.ai_chat 跟开关走，
+        """AI_CHAT=0：三个接口对平台管理员也 404（别名内容不合格也是 404；请求体结构错误由 FastAPI 先回 422，同现有开关），不改库；/api/admin/me 的 features.ai_chat 跟开关走，
         其余 features 不变；设备配置读接口的响应不因为有别名而变。"""
         st = self.station()
         d = self.dev(st)

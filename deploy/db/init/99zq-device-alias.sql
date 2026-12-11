@@ -5,8 +5,10 @@
 --   1. 全角转半角：U+FF01–U+FF5E 减 0xFEE0，全角空格 U+3000 → 半角空格；
 --   2. 小写：只把 ASCII A–Z 转成 a–z（不用 lower()：它跟库的排序规则走，库和 Python 对非 ASCII 字母的大小写可能不一样）；
 --   3. 去掉首尾半角空格。中间的空格、中文数字（「二号」）、拼音不在这里处理，留给 P2-11b 找设备打分。
+--   alias_norm 是 STORED 生成列：以后改规则（函数体）时存量行不会自动重算，必须另写迁移 UPDATE device_alias SET alias = alias 重算，
+--   并先处理按新规则会撞唯一约束的行。
 -- 长度：alias 1–40 个字符（接口另外去首尾空白、拒控制字符）；归一后不能为空。
--- 幂等：CREATE OR REPLACE FUNCTION / CREATE TABLE IF NOT EXISTS（约束随建表一起建）/ CREATE INDEX IF NOT EXISTS；COMMENT / GRANT 重复执行结果不变。整文件一个事务。
+-- 幂等：CREATE OR REPLACE FUNCTION / CREATE TABLE IF NOT EXISTS（约束和唯一索引随建表一起建）；COMMENT / GRANT 重复执行结果不变。整文件一个事务。
 -- 锁：建表时外键对 device（ON DELETE CASCADE）、users 各拿一次 SHARE ROW EXCLUSIVE 锁（挡写不挡读，瞬间完成）；
 --   SET LOCAL lock_timeout = '5s'，拿不到锁放弃、整个事务中止，scripts/migrate.sh 按 55P03 重试。排在最后，不会让别的文件级联重跑。
 --   新表是空的，外键随建表一起加（没有存量行要校验，不用 NOT VALID 再 VALIDATE）。

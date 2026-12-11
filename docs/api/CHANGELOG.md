@@ -5,7 +5,7 @@
 
 ## 2026-12-10 · P2-11a：设备别名（库和后端）
 
-- 新开关 `AI_CHAT`（默认 0，第二期 AI 问询总开关）：关时下面三个接口一律 `404 not_found`（请求体不对也是 404）。`GET /api/admin/me` 的 `features` 多一项 `ai_chat`（跟开关走），其余字段不变。
+- 新开关 `AI_CHAT`（默认 0，第二期 AI 问询总开关）：关时下面三个接口一律 `404 not_found`（别名内容不合格也是 404；缺字段、多字段、类型不对这类请求体结构错误仍是 422，和 `PROJECT_DEVICE_CONFIG`、`ENERGY_CONFIG` 两组接口一样）。`GET /api/admin/me` 的 `features` 多一项 `ai_chat`（跟开关走），其余字段不变。
 - 新接口（分组「设备与网关」），路径都在 `/api/admin/projects/{station_id}/devices/{device_id}/aliases` 下：
   - `GET …/aliases`：一台设备的别名 `{device_id, items: [{id, alias, source, created_at}]}`，按添加时间，不分页。`source` = `manual`（管理平台手工加）/ `learned`（问答里学来的，P2-12b 才会写）。
   - `POST …/aliases`（201）：`{alias}` 加一个手工别名；去首尾空白后 1–40 个字、不含控制字符，否则 `422 validation_failed`。同一台设备下归一后（全角转半角、ASCII 小写、去首尾空格）重名 → `409 already_exists`（学来的也算）；每台设备最多 20 个手工别名 → `409 limit_reached`。别的设备可以同名。YAML 管理的设备、已移出的设备也能加。
