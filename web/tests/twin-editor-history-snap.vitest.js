@@ -1,7 +1,10 @@
 // 孪生图编辑器 E1：撤销栈（100 步）和拖动吸附 / 对齐线（编辑器设计 §3.3、§3.7）。
-import { describe, test, expect } from 'vitest'
+import { beforeEach, afterEach, describe, test, expect } from 'vitest'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel, LIMIT } from '../src/admin/twin-editor/history.js'
 import { snapGrid, snapMove } from '../src/admin/twin-editor/snap.js'
+// 快捷键按 Mac 的写法断言（⌘Z）；happy-dom 的 platform 随跑测试的机器变，钉成 Mac
+beforeEach(() => Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' }))
+afterEach(() => { delete navigator.platform })
 
 describe('撤销栈', () => {
   test('做、撤销、重做；标签跟着走', () => {
