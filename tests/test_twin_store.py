@@ -77,6 +77,23 @@ class ApplyTest(unittest.TestCase):
         doc, _ = twin_store.apply(b, {"schema": OV})   # 没隐藏：不带 hidden_ends
         self.assertNotIn("hidden_ends", doc["topology"])
 
+    def test_full_document_cannot_suppress_real_open_port(self):
+        b = base("st-demo-01")
+        b["topology"]["pipes"] = [p for p in b["topology"]["pipes"] if "v1:in1" not in (p.get("from"), p.get("to"))]
+        b["topology"]["hidden_ends"] = ["v1:in1"]
+        issues = twin_site.compile_site(b)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+        # 整份走 twin_store.build（发布 / 草稿 full 模式）也一样
+        issues = twin_store.build({"mode": "full", "content": b}, lambda: self.fail("full 不该算底图"), lambda d: d)["issues"]
+        self.assertTrue(any(i["code"] == "open_port" and "v1：接口 in1" in i["msg"] for i in issues))
+
+    def test_hidden_ends_skips_ports_still_piped(self):
+        """隐藏设备的邻居接口如果还被别的管子用着（以后隐藏搭桥会这样），不进 hidden_ends。"""
+        b = base("st-demo-01")
+        b["topology"]["pipes"].append({"from": "c1:out", "to": "hdr:a"})   # hdr:a 另有 v1:out → hdr:a
+        doc, _ = twin_store.apply(b, {"schema": OV, "assets": {"hide": ["c1"]}})
+        self.assertEqual(doc["topology"]["hidden_ends"], ["v1:in1"])
+
     def test_hide_removes_node_bindings_pipes_coords(self):
         doc, issues = twin_store.apply(base("st-demo-01"), {"schema": OV, "assets": {"hide": ["c3"]}})
         self.assertEqual(issues, [])
@@ -255,6 +272,9 @@ class DiffMoveTest(unittest.TestCase):
         base = {"ch1": [10, 10], "ch2": [20, 20]}
         self.assertEqual(self.diff(({"ch1": [50, 50]},), ({"ch1": [50, 50], "ch2": [20, 20]},), base), "无改动")
         self.assertEqual(self.diff(({},), ({"ch1": [11, 10], "ch2": [20, 20]},), base), "移动 1 台")
+        # 自动位置从已发布版读：发布版挪过 c1，草稿重新排布（nodes / auto 都清了）→ c1 回到自动位置，算挪了 1 台
+        auto = {"c1": [100, 100], "c2": [300, 100], "v1": [200, 300]}
+        self.assertEqual(self.diff(({**auto, "c1": [150, 120]}, auto), ({},)), "移动 1 台")
         # 没记自动位置的旧草稿照旧按键数（多报，不少报）
         self.assertEqual(self.diff(({},), ({"x": [1, 1], "y": [2, 2]},)), "移动 2 台")
 
