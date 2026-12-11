@@ -188,7 +188,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
       <template v-else>
         <p v-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
-        <Canvas :layout="shown" :live="live" :unplaced="unplaced" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)" />
+        <Canvas :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)" />
       </template>
     </main>
 

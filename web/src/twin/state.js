@@ -440,15 +440,27 @@ export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
     : { w: lenAcross, h: lenAlong + extra, nodes, links, extras, orient, rows }
 }
 
+/** A 在 B 右边（横向）时的绕行：从 A 右侧出外框，走两台之外的一条横道（上下有空当走空当正中，没有就绕到两台的上面或下面、取近的），
+ *  到 B 左边再拐进进口 x2。不从 A 身体底下往回穿，也不和两台之间的主干线重合。竖向用 flip 换轴后调它 */
+const GO = 20
+function around(A, B, x2) {
+  const ex = A.x + A.w / 2 + GO, bx = B.x - B.w / 2 - GO, at = A.y - A.h / 2, ab = A.y + A.h / 2, bt = B.y - B.h / 2, bb = B.y + B.h / 2
+  const up = Math.min(at, bt) - GO, dn = Math.max(ab, bb) + GO, cost = (y) => Math.abs(A.y - y) + Math.abs(B.y - y)
+  const ly = bt - ab >= 2 * GO ? (ab + bt) / 2 : at - bb >= 2 * GO ? (bb + at) / 2 : cost(up) <= cost(dn) ? up : dn
+  return [[A.x + A.w / 2, A.y], [ex, A.y], [ex, ly], [bx, ly], [bx, B.y], [x2, B.y]]
+}
+const flip = (o) => ({ x: o.y, y: o.x, w: o.h, h: o.w })
 /** 管道走线（自动排布图和坐标式图共用，编辑器设计 §2.1）：A、B 是两端设备的占位 { x, y, w, h }（中心坐标），
- *  ta、tb 是类型（按 port() 取出口 / 进口偏移）。横向：同高直连，否则 Z 形（在两台中间拐）。返回折线点 [[x, y], …]，没有一端时返回 null */
+ *  ta、tb 是类型（按 port() 取出口 / 进口偏移）。横向：同高直连，否则 Z 形（在两台中间拐）；A 跑到 B 右边（编辑器里拖过去）时绕行（around）。
+ *  竖向同理（A 跑到 B 下面）。返回折线点 [[x, y], …]，没有一端时返回 null */
 export function routePts(A, B, orient, ta, tb) {
   if (!A || !B) return null
   const o1 = port(ta, orient)[1], i2 = port(tb, orient)[0]
   let pts
   if (orient === 'h') {
     const x1 = A.x + o1, x2 = B.x + i2, mx = (A.x + A.w / 2 + B.x - B.w / 2) / 2
-    pts = Math.abs(A.y - B.y) < 1 ? [[x1, A.y], [x2, A.y]] : [[x1, A.y], [mx, A.y], [mx, B.y], [x2, B.y]]
+    pts = A.x + A.w / 2 > B.x - B.w / 2 ? around(A, B, x2)
+      : Math.abs(A.y - B.y) < 1 ? [[x1, A.y], [x2, A.y]] : [[x1, A.y], [mx, A.y], [mx, B.y], [x2, B.y]]
   } else if (A.row && B.row) pts = [[A.x + 16, A.y], [B.x - 16, A.y]]   // 同一行小图标之间横向连
   else {
     // 母线 my：上一段下沿和下一段上沿的正中（折行的段按整段算，见 layout2D 的 top / bot）
@@ -460,7 +472,8 @@ export function routePts(A, B, orient, ta, tb) {
       pts = [...head, ...tail].filter((q, i, a) => !i || q[0] !== a[i - 1][0] || q[1] !== a[i - 1][1])
       pts = pts.filter((q, i, a) => !i || i === a.length - 1 || !((a[i - 1][0] === q[0] && q[0] === a[i + 1][0]) || (a[i - 1][1] === q[1] && q[1] === a[i + 1][1])))
     } else {
-      pts = Math.abs(A.x - B.x) < 1 ? [[A.x, y1], [A.x, y2]]
+      pts = !A.mini && !B.mini && A.y + A.h / 2 > B.y - B.h / 2 ? around(flip(A), flip(B), y2).map(([y, x]) => [x, y])
+        : Math.abs(A.x - B.x) < 1 ? [[A.x, y1], [A.x, y2]]
         : A.mini ? [[A.x + 16, A.y], [A.x + 26, A.y], [A.x + 26, my], [B.x, my], [B.x, y2]]   // 行末从右侧出，不穿过位号
           : [[A.x, y1], [A.x, my], [B.x, my], [B.x, y2]]
     }
