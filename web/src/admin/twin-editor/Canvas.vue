@@ -6,7 +6,7 @@
 // 松开抛 move(id, [x, y])，坐标和拖动中画的一样已取整；没挪动（点一下）不抛。Esc 回原位。拖到画布边上自动滚。
 // 缩放 25%–400%：⌘ / Ctrl + 滚轮或触控板捏合，以鼠标为中心；平移：滚轮 / 双指、空格 + 拖、中键拖；⌘0 适应窗口、⌘1 100%。
 // E3c 键盘（§6）：焦点在画布里时 Tab / ⇧Tab 按从上到下、从左到右逐台选中（被别的设备整个压住的也选得到）；方向键挪（抛 nudge，
-// 单按 1 px、⇧ 10 px）；↵ / F2 改名。选中的设备上方有小浮条：改名、隐藏、回到自动位置。
+// 单按 10 px 即一格、⇧ 微调 1 px）；↵ / F2 改名。选中的设备上方有小浮条：改名、隐藏、回到自动位置。
 // 框和选中框贴着图元本体画（视觉稿 m1 / m2）：本体（卡片 / 罐身，不含名称行）的大小从渲染出来的 DOM 量（每台设备 > g 的第一个 g），量不到（测试环境）退回占位；吸附、重叠仍按占位。
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand, Pencil, EyeOff, Undo2 } from '@lucide/vue'
@@ -181,7 +181,8 @@ function nav(e) {
     pickKey(ids[j]); return true
   }
   if (!id || !mine(e)) return false
-  const st = e.shiftKey ? 10 : 1, D = { ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[k]
+  const st = e.shiftKey ? 1 : 10, D = {   // 设计 §3.3：方向键挪一格网格（10），⇧ 微调 1
+    ArrowLeft: [-st, 0], ArrowRight: [st, 0], ArrowUp: [0, -st], ArrowDown: [0, st] }[k]
   if (D) { emit('nudge', id, ...D); return true }
   if (k === 'Enter' || k === 'F2') { emit('rename', id); return true }
   return false

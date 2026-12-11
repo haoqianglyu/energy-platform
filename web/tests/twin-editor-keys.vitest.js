@@ -84,15 +84,15 @@ describe('键盘选设备和挪动（§3.3、§6）', () => {
     const last = cv.props('selected'), prev = seen[seen.length - 2]
     await press(node(last), 'Tab', { shiftKey: true }); expect(cv.props('selected')).toBe(prev)
   })
-  test('被压住的 2#：方向键挪 1、⇧ + 方向键挪 10；连着按算一步撤销；顶栏变「有改动没保存」、播报新坐标', async () => {
+  test('被压住的 2#：方向键挪 10（一格）、⇧ + 方向键挪 1；连着按算一步撤销；顶栏变「有改动没保存」、播报新坐标', async () => {
     const { cv } = await open({ draft: STACKED() })
     cv.vm.$emit('select', 'c2'); await settle()
     const [x, y] = xy(cv, 'c2')
-    await press(node('c2'), 'ArrowRight'); expect(xy(cv, 'c2')).toEqual([x + 1, y])
-    await press(node('c2'), 'ArrowDown', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x + 1, y + 10])
-    await press(node('c2'), 'ArrowLeft', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x - 9, y + 10])
+    await press(node('c2'), 'ArrowRight'); expect(xy(cv, 'c2')).toEqual([x + 10, y])
+    await press(node('c2'), 'ArrowDown', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x + 10, y + 1])
+    await press(node('c2'), 'ArrowLeft', { shiftKey: true }); expect(xy(cv, 'c2')).toEqual([x + 9, y + 1])
     expect(xy(cv, 'c1')).toEqual(pos.c1)   // 上面那台没动
-    expect($('twin-save-state').dataset.state).toBe('dirty'); expect(said()).toBe(`已移到 X ${x - 9} Y ${y + 10}`)
+    expect($('twin-save-state').dataset.state).toBe('dirty'); expect(said()).toBe(`已移到 X ${x + 9} Y ${y + 1}`)
     await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c2')).toEqual([x, y])   // 一串算一步
     expect($('twin-undo').disabled).toBe(true)
   })
@@ -103,8 +103,8 @@ describe('键盘选设备和挪动（§3.3、§6）', () => {
     await press(node('c1'), 'ArrowRight'); now.mockReturnValue(1e6 + 1500); await press(node('c1'), 'ArrowRight')
     cv.vm.$emit('select', 'c3'); await settle(); await press(node('c3'), 'ArrowUp')
     now.mockRestore()
-    await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c3')).toEqual(pos.c3); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 2, pos.c1[1]])
-    await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 1, pos.c1[1]])
+    await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c3')).toEqual(pos.c3); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 20, pos.c1[1]])
+    await press(null, 'z', { metaKey: true }); expect(xy(cv, 'c1')).toEqual([pos.c1[0] + 10, pos.c1[1]])
   })
   test('↵ 和 F2：打开右栏「选中设备」，光标进名称框；框里打字时方向键不挪设备', async () => {
     const { cv } = await open()
