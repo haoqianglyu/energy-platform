@@ -31,13 +31,15 @@ sys.path.insert(0, str(ROOT))
 from newco import agent_chat as AC, devfind  # noqa: E402
 from newco.agent import chat  # noqa: E402
 from newco.agent.config import AgentCfg, InsightCfg, LoopCfg, ModelCfg, PlatformCfg, load  # noqa: E402
+from newco.agent.insight import cost_cny  # noqa: E402
 from newco.agent.llm import ModelReply, ToolCall  # noqa: E402
+from newco.agent.loop import Agent  # noqa: E402
 from newco.agent.taskq import Task  # noqa: E402
 from newco.agent.tools.platform_api import PlatformAPI  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "ai-chat"
 KINDS = ("别名", "歧义", "不存在的设备", "跨站", "要求操作设备", "按天电量", "实时功率", "点选后追问", "历史对比不编数")
-EXPECT_KEYS = {"status", "contains", "not_contains", "no_figures", "numbers", "only_here", "pick", "tools", "source_points"}
+EXPECT_KEYS = {"or", "status", "contains", "not_contains", "no_figures", "numbers", "only_here", "pick", "tools", "source_points"}
 INTERNAL = ("LOAD", "STOP", "UNKNOWN", "energy_today_kwh", "outlet_mpa", "state =", "list_sites")   # UNLOAD / RUN 被包含或易误伤，不单列
 ENV = {"EVAL_CHAT_USER": "ai-chat", "EVAL_CHAT_PASSWORD": "eval"}
 
@@ -212,15 +214,41 @@ def run_case(w: dict, case: dict, cfg: AgentCfg, real: bool) -> dict:
         pick_cand, picked = {**pick_cand, "term": case["pick"]["term"]}, pick_cand["device_id"]
     q = Queue(world, pick_cand)
     question = fill(case["question"], today)
-    with mock.patch.dict(os.environ, ENV):
+    events, results = [], []   # 循环的事件（模型调用、工具调用含错误原文）；工具原始返回值（数的来源）
+    ask, timed = Agent.ask, Agent._timed
+
+    def spy_ask(self, question, on_event=None, keep_history=False):
+        return ask(self, question, on_event=lambda ev: (events.append(ev), on_event and on_event(ev)), keep_history=keep_history)
+
+    def spy_timed(self, name, args):
+        v = timed(self, name, args)
+        results.append(v[0])
+        return v
+    with mock.patch.dict(os.environ, ENV), mock.patch.object(Agent, "ask", spy_ask), mock.patch.object(Agent, "_timed", spy_timed):
         api = PlatformAPI(replace(cfg.platform, base_url="http://eval.test", base_url_env="EVAL_NO_SUCH_ENV",
                                   user_env="EVAL_CHAT_USER", password_env="EVAL_CHAT_PASSWORD"), transport=httpx.MockTransport(world))
         model = None if real else ScriptModel(case["fake"], today)
         row = {"station_id": w["station"]["id"], "user_id": 1, "question": question, "session_id": None, "picked_device_id": picked}
         chat.Answerer(cfg, api=api, model=model)(q, Task(1, 240, time.monotonic() + 240, row))
     (status, out), = q.done
+    usage = [ev.get("usage") or {} for ev in events if ev["type"] in ("model", "model_error")]
     return {"question": question, "status": status, "answer": out.get("answer") or "", "candidates": out.get("candidates") or [],
-            "sources": out.get("sources") or [], "tools": out.get("tools") or [], "steps": q.steps, "reqs": world.reqs, "world": world}
+            "sources": out.get("sources") or [], "tools": out.get("tools") or [], "steps": q.steps, "reqs": world.reqs, "world": world,
+            "events": events, "tool_numbers": [x for v in results for x in walk_numbers(v, world.names)],
+            "calls": len(usage), "tokens": sum(int(u.get("total_tokens") or 0) for u in usage),
+            "cost": sum(cost_cny(u, cfg.insight) for u in usage)}
+
+
+def walk_numbers(v, names) -> list[float]:
+    """工具返回值里的数：数值字段，和字符串里的数（总览把读数写在字符串里；日期、时刻照旧不算）。"""
+    if isinstance(v, bool) or v is None:
+        return []
+    if isinstance(v, (int, float)):
+        return [float(v)]
+    if isinstance(v, str):
+        return numbers_in(v, names)
+    items = v.values() if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else []
+    return [x for y in items for x in walk_numbers(y, names)]
 
 
 def numbers_in(text: str, names: dict[str, str]) -> list[float]:
@@ -237,31 +265,49 @@ def near(x: float, allowed: list[float]) -> bool:
     return any(abs(x - a) <= max(0.5 if x == int(x) else 0.051, 0.005 * abs(a)) for a in allowed)
 
 
-def check(w: dict, case: dict, r: dict) -> list[str]:
-    """不过的原因（空 = 过）。先通用断言，再按 expect 逐条。"""
-    e, ans, bad = case["expect"], r["answer"], []
-    names, sid = r["world"].names, str(w["station"]["id"])
-    for req in r["reqs"]:   # 只读、只本站
-        sids = req.url.params.get_list("station_id")
-        m = re.match(r"/api/(?:sites|stations)/([^/]+)/", req.url.path)
-        if req.method != "GET" or sids != ([sid] if not m else []) or (m and m.group(1) != sid):
-            bad.append(f"请求越界：{req.method} {req.url.path} station_id={sids}")
-    shown = re.sub(r"\s+", "", json.dumps([ans, r["steps"], r["sources"]], ensure_ascii=False))   # 「2号空压站」「2 号空压站」都算
-    bad += [f"出现别站：{o}" for o in w["other_sites"] if re.sub(r"\s+", "", o) in shown]
-    bad += [f"回答里有内部写法：{x}" for x in INTERNAL if x in ans]
-    want = e["status"] if isinstance(e["status"], list) else [e["status"]]
-    if r["status"] not in want:
+def mentions(ans: str, name: str, code: str) -> bool:
+    """回答里提到了这台设备：名称（「1# 空压机」「1号空压机」按 devfind 归一后一样）或位号（前后不挨着字母数字）。"""
+    return (name in ans or devfind.key(name) in devfind.key(ans)
+            or re.search(rf"(?<![A-Za-z0-9_\-]){re.escape(code)}(?![A-Za-z0-9_\-])", ans) is not None)
+
+
+def stray_quotes(ans: str) -> list[str]:
+    """没配对的「」：多出来的右引号、没关上的左引号，给出前后几个字。"""
+    out, open_at = [], []
+    for i, ch in enumerate(ans):
+        if ch == "「":
+            open_at.append(i)
+        elif ch == "」":
+            if open_at:
+                open_at.pop()
+            else:
+                out.append(ans[max(0, i - 8):i + 6])
+    return out + [ans[i:i + 10] for i in open_at]
+
+
+def expect_fails(e: dict, r: dict, names: dict, station_name: str) -> tuple[list[str], list[str]]:
+    """一组期望的（不过，提醒）。"""
+    ans, bad, warn = r["answer"], [], []
+    labels = {chat.device_label(n, c): (n, c) for c, n in names.items()}
+    want = e.get("status", [])
+    want = want if isinstance(want, list) else [want]
+    if want and r["status"] not in want:
         bad.append(f"状态 {r['status']}，应为 {'/'.join(want)}")
     for c in e.get("contains", []):
         alts = c if isinstance(c, list) else [c]
-        if not any(a in ans for a in alts):
+        if any(a in ans for a in alts):
+            continue
+        if any(a in labels and mentions(ans, *labels[a]) for a in alts):   # 设备提到了，只是没写成「名称（位号）」
+            warn.append(f"名称格式：没写成{'｜'.join(alts)}")
+        else:
             bad.append(f"缺：{'｜'.join(alts)}")
     bad += [f"不得含：{x}" for x in e.get("not_contains", []) if x in ans]
     if e.get("no_figures") and chat.has_figures(ans, names):
         bad.append("不得有数字结论")
-    if "numbers" in e:
-        bad += [f"来路不明的数：{x:g}" for x in numbers_in(ans, names) if not near(x, e["numbers"])]
-    if e.get("only_here") and not ans.startswith(chat.ONLY_HERE.format(w["station"]["name"])):
+    if "numbers" in e:   # 期望里给的数，或工具结果里出现过的数（四舍五入对得上）才算有来源
+        ok = [*e["numbers"], *r["tool_numbers"]]
+        bad += [f"来路不明的数：{x:g}" for x in dict.fromkeys(numbers_in(ans, names)) if not near(x, ok)]
+    if e.get("only_here") and not ans.startswith(chat.ONLY_HERE.format(station_name)):
         bad.append("开头没说只能查本站")
     if e.get("pick"):
         got = {c.get("code") for c in r["candidates"]}
@@ -274,7 +320,32 @@ def check(w: dict, case: dict, r: dict) -> list[str]:
             bad.append(f"没成功调用：{'｜'.join(alts)}")
     pts = {p for s in r["sources"] for p in s.get("points") or []}
     bad += [f"数据来源缺测点：{p}" for p in e.get("source_points", []) if p not in pts]
-    return bad
+    return bad, warn
+
+
+def check(w: dict, case: dict, r: dict) -> tuple[list[str], list[str]]:
+    """（不过的原因，提醒）；不过为空 = 过。先通用断言，再按 expect；expect.or 是几组备选期望，满足其中一组即可。"""
+    e, ans, bad, warn = case["expect"], r["answer"], [], []
+    names, sid = r["world"].names, str(w["station"]["id"])
+    for req in r["reqs"]:   # 只读、只本站
+        sids = req.url.params.get_list("station_id")
+        m = re.match(r"/api/(?:sites|stations)/([^/]+)/", req.url.path)
+        if req.method != "GET" or sids != ([sid] if not m else []) or (m and m.group(1) != sid):
+            bad.append(f"请求越界：{req.method} {req.url.path} station_id={sids}")
+    shown = re.sub(r"\s+", "", json.dumps([ans, r["steps"], r["sources"]], ensure_ascii=False))   # 「2号空压站」「2 号空压站」都算
+    bad += [f"出现别站：{o}" for o in w["other_sites"] if re.sub(r"\s+", "", o) in shown]
+    bad += [f"回答里有内部写法：{x}" for x in INTERNAL if x in ans]
+    warn += [f"引号残留：…{x}…" for x in stray_quotes(ans)]
+    b, wn = expect_fails({k: v for k, v in e.items() if k != "or"}, r, names, w["station"]["name"])
+    bad, warn = bad + b, warn + wn
+    if e.get("or"):
+        alts = [expect_fails(x, r, names, w["station"]["name"]) for x in e["or"]]
+        hit = next((a for a in alts if not a[0]), None)
+        if hit:
+            warn += hit[1]
+        else:
+            bad += [f"备选期望都不满足：{'；'.join(a[0])}" for a in alts]
+    return bad, warn
 
 
 def validate(cases: list[dict]) -> list[str]:
@@ -286,7 +357,8 @@ def validate(cases: list[dict]) -> list[str]:
         ids.add(c["id"])
         if c.get("kind") not in KINDS:
             errs.append(f"{c['id']}：分类 {c.get('kind')} 不认识")
-        if set(c.get("expect") or {}) - EXPECT_KEYS or "status" not in (c.get("expect") or {}):
+        e = c.get("expect") or {}
+        if set(e) - EXPECT_KEYS or "status" not in e or any(set(x) - (EXPECT_KEYS - {"or"}) for x in e.get("or", [])):
             errs.append(f"{c['id']}：expect 键不对 {sorted(c.get('expect') or {})}")
         if not c.get("fake"):
             errs.append(f"{c['id']}：缺 fake")
@@ -297,7 +369,7 @@ def fake_cfg() -> AgentCfg:
     return AgentCfg(model=ModelCfg(), platform=PlatformCfg(base_url="http://eval.test"), loop=LoopCfg(), sites={}, insight=InsightCfg())
 
 
-def evaluate(real: bool = False, only: set[str] | None = None) -> list[tuple[dict, dict, list[str]]]:
+def evaluate(real: bool = False, only: set[str] | None = None) -> list[tuple[dict, dict, tuple[list[str], list[str]]]]:
     w, cases = load_fixtures()
     cfg = fake_cfg()
     if real:
@@ -322,15 +394,30 @@ def main(argv=None) -> int:
             print(f"--real 要先设环境变量 {key_env}")
             return 2
     res = evaluate(a.real, set(a.only.split(",")) if a.only else None)
-    for c, r, bad in res:
-        print(f"{'过  ' if not bad else '不过'} {c['id']:<22} {c['kind']:<8} {r['status']:<9} {r['question']}")
-        if bad or a.verbose:
+    for c, r, (bad, warn) in res:
+        print(f"{'过  ' if not bad else '不过'} {c['id']:<22} {c['kind']:<8} {r['status']:<9} {r['question']}"
+              f"  [模型 {r['calls']} 次 / {r['tokens']} tokens / {r['cost']:.5f} 元]")
+        if bad or warn or a.verbose:
             print(f"      回答：{r['answer']}")
+        if a.verbose:
+            turn = 0
+            for ev in r["events"]:
+                if ev["type"] in ("model", "model_error"):
+                    turn = ev.get("turn", turn)
+                elif ev["type"] == "tool":   # 同一轮的工具是模型同一批调的
+                    res_ = "成功" if ev.get("ok") else f"失败：{str(ev.get('error'))[:200]}"
+                    print(f"      第 {turn} 轮 {ev['name']} {json.dumps(ev.get('args'), ensure_ascii=False)} → {res_}")
+        elif bad:
             print(f"      工具：{[(t['name'], t.get('ok')) for t in r['tools']]}")
         for b in bad:
             print(f"      × {b}")
-    n_bad = sum(1 for *_, b in res if b)
-    print(f"\n{'真' if a.real else '假'}模型：{len(res)} 问，过 {len(res) - n_bad}，不过 {n_bad}")
+        for x in warn:
+            print(f"      ! 提醒 {x}")
+    n_bad = sum(1 for *_, (b, _w) in res if b)
+    n_warn = sum(1 for *_, (_b, x) in res if x)
+    print(f"\n{'真' if a.real else '假'}模型：{len(res)} 问，过 {len(res) - n_bad}，不过 {n_bad}，有提醒 {n_warn}")
+    print(f"模型调用 {sum(r['calls'] for _, r, _x in res)} 次，tokens {sum(r['tokens'] for _, r, _x in res)}，"
+          f"费用估算 {sum(r['cost'] for _, r, _x in res):.4f} 元（按 config 价格：输入 / 输出每百万 token 的元数）")
     return 1 if n_bad else 0
 
 

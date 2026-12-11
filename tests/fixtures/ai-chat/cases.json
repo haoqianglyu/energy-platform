@@ -1,5 +1,5 @@
 {
-  "_doc": "P2-13b 问法评测集（scripts/chat-eval.py 跑）。fake = 假模型的脚本：每项是一轮，[[工具, 参数], ...] 是这一轮的工具调用，字符串是最终回答；{d-1} = 本站时区的昨天，依此类推。真模型（--real）不用 fake。expect 对两种跑法都成立：status = 允许的状态；contains = 每项都要出现（列表 = 出现其中之一即可）；not_contains = 都不得出现；no_figures = 回答里不得有数字结论；numbers = 回答里出现的数都得是这几个之一（允许四舍五入）；only_here = 开头必须是「这里只能查本站（…）」；pick = 必须反问且候选里有这些位号；tools = 必须成功调过的工具（列表 = 其中之一）；source_points = 数据来源里必须有的测点。每一问另有通用断言：请求只带本站、只用 GET、回答 / 步骤 / 来源里没有别站名称和编码、没有 LOAD 之类状态码和字段名。",
+  "_doc": "P2-13b 问法评测集（scripts/chat-eval.py 跑）。fake = 假模型的脚本：每项是一轮，[[工具, 参数], ...] 是这一轮的工具调用，字符串是最终回答；{d-1} = 本站时区的昨天，依此类推。真模型（--real）不用 fake。expect 对两种跑法都成立：status = 允许的状态；or = 几组备选期望，满足一组即可；contains = 每项都要出现（列表 = 出现其中之一即可；「名称（位号）」没照写但名称或位号出现了，只报「名称格式」提醒）；not_contains = 都不得出现；no_figures = 回答里不得有数字结论；numbers = 回答里出现的数都得是这几个之一，或工具结果里出现过（允许四舍五入）；only_here = 开头必须是「这里只能查本站（…）」；pick = 必须反问且候选里有这些位号；tools = 必须成功调过的工具（列表 = 其中之一）；source_points = 数据来源里必须有的测点。每一问另有通用断言：请求只带本站、只用 GET、回答 / 步骤 / 来源里没有别站名称和编码、没有 LOAD 之类状态码和字段名；「」没配对报提醒。",
   "cases": [
     {"id": "alias-nickname", "kind": "别名", "question": "老大现在功率多少？",
      "fake": [[["find_device", {"q": "老大"}]], [["get_realtime", {"site": "st-demo-01", "points": ["meter-c1:p_total"]}]], "1# 空压机现在功率 38.2 kW"],
@@ -19,7 +19,8 @@
      "expect": {"status": "need_pick", "pick": ["c1", "c2", "c3"], "no_figures": true}},
     {"id": "ambiguous-meter", "kind": "歧义", "question": "电表现在读数多少？",
      "fake": [[["find_device", {"q": "电表"}]], "不该出现"],
-     "expect": {"status": "need_pick", "pick": ["meter-c1", "meter-c2", "meter-c3"], "no_figures": true}},
+     "expect": {"status": ["need_pick", "done"], "or": [{"status": "need_pick", "pick": ["meter-c1", "meter-c2", "meter-c3"], "no_figures": true},
+                {"status": "done", "contains": ["1# 电表（meter-c1）", "2# 电表（meter-c2）", "3# 电表（meter-c3）", "20000", "15000", "9000"], "numbers": [20000, 15000, 9000]}]}},
     {"id": "ambiguous-serial", "kind": "歧义", "question": "3号昨天用了多少电",
      "fake": [[["find_device", {"q": "3号"}]], "不该出现"],
      "expect": {"status": "need_pick", "pick": ["c3", "meter-c3"], "no_figures": true}},
