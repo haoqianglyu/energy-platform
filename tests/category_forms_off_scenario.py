@@ -113,8 +113,17 @@ def only_zz_items(text: str) -> str:
     """类别列表原文里只留 zz_off* 几项，其余各项连同分隔的逗号整段切掉。"""
     tree = spans(text)
     arr = dict(tree[3])["items"]
-    keep = [k for k in arr[3] if json.loads(text[dict(k[3])["code"][1]:dict(k[3])["code"][2]]).startswith("zz_off")]
-    return text[:arr[1] + 1] + ",".join(text[k[1]:k[2]] for k in keep) + text[arr[2] - 1:]
+    items = arr[3]
+    if not items:
+        return text
+    is_zz = [json.loads(text[dict(k[3])["code"][1]:dict(k[3])["code"][2]]).startswith("zz_off") for k in items]
+    # 原文的开头空白、结尾空白和每个保留项前面原有的分隔符（逗号连同空白）都原样留着；只切掉非 zz_off 项和它前面的分隔符
+    out, first = [text[:items[0][1]]], True
+    for i, (k, z) in enumerate(zip(items, is_zz)):
+        if z:
+            out += [("" if first or i == 0 else text[items[i - 1][2]:k[1]]), text[k[1]:k[2]]]
+            first = False
+    return "".join(out) + text[items[-1][2]:]
 
 
 def normalize_text(text: str, ids: dict, ctx: str) -> str:

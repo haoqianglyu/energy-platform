@@ -284,3 +284,16 @@ class SeedApiDbTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnlyZzItemsTest(unittest.TestCase):
+    """开关关原文比较里的类别列表截取：保留项之间、前后的空白和分隔符原样留着（Codex 第 2 轮必须修）。"""
+
+    def test_whitespace_around_kept_items_preserved(self):
+        from tests.category_forms_off_scenario import only_zz_items
+        tight = '{"items":[{"code":"zz_off_a"},{"code":"x"},{"code":"zz_off_b"}],"n":3}'
+        loose = '{"items":[  {"code":"zz_off_a"} ,   {"code":"x"},{"code":"zz_off_b"}  ],"n":3}'
+        self.assertEqual(only_zz_items(tight), '{"items":[{"code":"zz_off_a"},{"code":"zz_off_b"}],"n":3}')
+        self.assertNotEqual(only_zz_items(tight), only_zz_items(loose))
+        self.assertEqual(only_zz_items('{"items":[{"code":"x"},{"code":"zz_off_a"}]}'), '{"items":[{"code":"zz_off_a"}]}')
+        self.assertEqual(only_zz_items('{"items":[]}'), '{"items":[]}')
