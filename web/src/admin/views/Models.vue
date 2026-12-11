@@ -27,6 +27,8 @@ import { MODEL_STATUS, MODEL_TONE, VERIFY, ROLE, ON_TONE, brandDupHint, twinOpti
 import EnergyDictTab from '../components/EnergyDictTab.vue'
 import { me } from '../me.js'
 import { canSeeEnergy } from '../energy.js'
+import ModelFormFields from '../components/ModelFormFields.vue'
+import { formsOn, blankRated, missing as formMissing, ratedBody } from '../modelForms.js'
 
 const route = useRoute(), router = useRouter()
 const rw = computed(() => can('models', 'rw'))
@@ -102,7 +104,13 @@ const resetFilter = () => Object.assign(list.filters, { q: '', category: [], bra
 
 // ---------- 新建型号：类别 → 品牌级联 ----------
 const md = reactive({ open: false, busy: false, err: '', f: {} })
-const openModel = () => Object.assign(md, { open: true, busy: false, err: '', f: { category_code: '', brand_id: null, model_no: '', name: '', verify: 'manual', twin_template: '', note: '' } })
+const openModel = () => Object.assign(md, { open: true, busy: false, err: '', f: { category_code: '', brand_id: null, model_no: '', name: '', verify: 'manual', twin_template: '', note: '' }, r: blankRated() })
+// 按表单族分表单（P2-05，开关 CATEGORY_FORMS）：关时 mdKind 为空，对话框和请求体同以前；换类别清空多填的字段
+const mdForms = computed(() => formsOn(me.value))
+const mdCat = computed(() => (mdForms.value ? (cats.value || []).find((c) => c.code === md.f.category_code) : null))
+const mdKind = computed(() => mdCat.value?.form_kind || null)
+const mdMissing = computed(() => (mdKind.value ? formMissing(mdKind.value, md.r, mdCat.value.spec_schema) : []))
+watch(() => md.f.category_code, () => { md.r = blankRated() })
 // 3D 图元模板下拉：打开弹窗时取一次清单（只给名字 / 中文名 / 类型）。失败不当空清单：字段下提示并可重试
 const twins = ref(null), twinsErr = ref(false)
 const twinOpts = computed(() => twinOptions(twins.value))
@@ -127,7 +135,8 @@ watch(() => md.f.category_code, () => { if (md.f.brand_id != null && !brandOpts.
 async function saveModel() {
   md.busy = true; md.err = ''
   try {
-    const f = md.f, x = await api.createModel({ ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim() })
+    const f = md.f, rated = mdKind.value ? ratedBody(mdKind.value, md.r, mdCat.value.spec_schema) : null
+    const x = await api.createModel({ ...f, model_no: f.model_no.trim(), name: f.name.trim(), twin_template: f.twin_template || null, note: f.note.trim(), ...(rated ? { rated } : {}) })
     md.open = false; toast.success(`已新建型号 ${x.model_no}（草稿）`); router.push(`/models/${x.id}`)
   } catch (e) { md.err = errText(e) } finally { md.busy = false }
 }
@@ -370,13 +379,15 @@ const field = 'flex flex-col gap-1.5'
 
     <!-- 新建型号 -->
     <Dialog :open="md.open" :modal="false" @update:open="(o) => !md.busy && (md.open = o)">
-      <DialogContent class="sm:max-w-lg" data-testid="model-dialog">
+      <!-- 开关开时表单变长，横屏放不下：限高、对话框里滚（关时不加，和以前一样） -->
+      <DialogContent :class="['sm:max-w-lg', mdForms && 'max-h-[92vh] overflow-y-auto']" data-testid="model-dialog">
         <DialogHeader><DialogTitle>新建型号</DialogTitle><DialogDescription>先选类别，品牌列表会把这个类别下已有型号的品牌排在前面。新型号是草稿，发布第一版点表后启用。</DialogDescription></DialogHeader>
         <div class="grid gap-4 sm:grid-cols-2">
           <div :class="field"><label :class="label" for="md-cat">类别</label><Combobox id="md-cat" v-model="md.f.category_code" :options="catOpts" placeholder="选择类别" search-placeholder="搜索类别…" data-testid="md-cat" /></div>
           <div :class="field"><label :class="label" for="md-brand">品牌</label><Combobox id="md-brand" v-model="md.f.brand_id" :options="brandOpts" :group-in-trigger="false" :disabled="!md.f.category_code" :placeholder="md.f.category_code ? '选择品牌' : '先选类别'" search-placeholder="搜索品牌或编码…" data-testid="md-brand" /></div>
           <div :class="field"><label :class="label" for="md-no">型号号</label><Input id="md-no" v-model="md.f.model_no" maxlength="80" placeholder="厂家型号，如 DTSU666" class="font-mono" /></div>
           <div :class="field"><label :class="label" for="md-name">名称</label><Input id="md-name" v-model="md.f.name" maxlength="80" placeholder="如 三相电子式电能表" /></div>
+          <ModelFormFields v-if="mdKind" :kind="mdKind" :schema="mdCat.spec_schema" :f="md.r" />
           <div :class="field" class="sm:col-span-2"><span :class="label">核实方式</span>
             <div class="inline-flex w-fit rounded-lg bg-muted p-1" role="radiogroup"><button v-for="(t, v) in VERIFY" :key="v" type="button" role="radio" :aria-checked="md.f.verify === v" :class="segBtn(md.f.verify === v)" @click="md.f.verify = v">{{ t }}</button></div>
             <p class="text-xs text-muted-foreground">没有真机时如实选「按手册」。</p>
@@ -385,10 +396,11 @@ const field = 'flex flex-col gap-1.5'
             <p v-if="twinsErr" class="flex items-center gap-1 text-xs text-destructive" role="alert" data-testid="md-twin-err">模板清单加载失败<Button type="button" variant="link" class="h-10 min-w-10 px-2 text-xs" data-testid="md-twin-retry" @click="loadTwins">重试</Button></p></div>
           <div :class="field"><label :class="label" for="md-note">备注</label><Input id="md-note" v-model="md.f.note" maxlength="500" /></div>
         </div>
+        <p v-if="mdMissing.length" class="text-xs text-muted-foreground" data-testid="md-missing">还差：{{ mdMissing.join('、') }}</p>
         <p v-if="md.err" class="text-sm text-destructive" role="alert">{{ md.err }}</p>
         <DialogFooter>
           <Button variant="outline" @click="md.open = false">取消</Button>
-          <Button :disabled="!md.f.category_code || md.f.brand_id == null || !md.f.model_no.trim() || md.busy" data-testid="md-save" @click="saveModel">{{ md.busy ? '提交中…' : '新建' }}</Button>
+          <Button :disabled="!md.f.category_code || md.f.brand_id == null || !md.f.model_no.trim() || md.busy || mdMissing.length > 0" data-testid="md-save" @click="saveModel">{{ md.busy ? '提交中…' : '新建' }}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

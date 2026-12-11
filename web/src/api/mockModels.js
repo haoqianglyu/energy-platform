@@ -38,7 +38,25 @@ db.categories.find((c) => c.code === 'power_supply').status = 'disabled'
 // 类别的表单族（P2-03b，开关 CATEGORY_FORMS 开时类别接口才带；回填同 99zu-category-forms.sql）
 const FORM_KIND = { power_meter: 'meter', pressure_sensor: 'sensor', th_sensor: 'sensor', flow_meter: 'sensor', edge_gateway: 'gateway', lora_gateway: 'gateway' }
 const kindOfCat = (c) => c.form_kind || FORM_KIND[c.code] || (c.role === 'gateway' ? 'gateway' : 'device')
-const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: kindOfCat(c), model_scope: 'platform', spec_schema: [] } : {})
+const catForms = (c) => (mockFlag('newco.mockCategoryForms') ? { form_kind: kindOfCat(c), model_scope: 'platform', spec_schema: c.spec_schema || [] } : {})
+// 新建型号按表单族分表单（P2-05）：库里 spec_schema 现在全是 []（99zu），这里给几类演示用的规格参数（长字段名量窄屏）；
+// 开关开时另有种子 deploy/db/seed/room-thermostat.sql 建的房间温控器类别
+if (mockFlag('newco.mockCategoryForms')) {
+  const S = (key, name, unit, required = false) => ({ key, name, unit, required })
+  Object.assign(db.categories.find((c) => c.code === 'power_meter'), { spec_schema: [S('i_max_a', '最大电流', 'A', true), S('accuracy', '精度等级', '')] })
+  Object.assign(db.categories.find((c) => c.code === 'chiller'), { spec_schema: [S('cool_kw', '额定制冷量', 'kW', true), S('power_kw', '额定输入功率', 'kW', true),
+    S('refrigerant', '制冷剂（按铭牌填写，如 R134a / R410A / R513A 等）', '')] })
+  db.categories.push({ code: 'room_thermostat', name: '房间温控器', group_name: '暖通', role: 'asset', legacy_kind: 'other', sort: 160, status: 'active', form_kind: 'thermostat' })
+}
+/** 新建型号的额定参数必填（同 newco/category_forms.py 的 model_issues，开关开时才查） */
+function ratedIssues(kind, r = {}) {
+  const e = []
+  if (kind === 'meter' && !['1P', '3P'].includes(r.phase)) e.push('电表型号要填相数 rated.phase（1P / 3P）')
+  if (kind === 'meter' && typeof r.ext_ct !== 'boolean') e.push('电表型号要填是否外接互感器 rated.ext_ct（true / false）')
+  const g = r.range, isNum = (x) => typeof x === 'number' && Number.isFinite(x)
+  if (kind === 'sensor' && !(Array.isArray(g) && g.length === 2 && g.every(isNum) && g[0] < g[1])) e.push('传感器型号要填量程 rated.range = [下限, 上限]（下限小于上限）')
+  return e
+}
 /** 类别的表单族（假数据的配入校验用，同 catForms 给前端的值） */
 export const formKindOf = (code) => { const c = db.categories.find((x) => x.code === code); return c ? kindOfCat(c) : null }
 const ma = (out) => ({ kind: 'ma_linear', raw_div: 1000, in: [4, 20], out, bad_open_ma: 3.8, bad_over_ma: 20.5 })
@@ -278,6 +296,8 @@ export function modelsApi(method, p, q, body, me) {
     if (!(body.model_no || '').trim()) return err(400, 'model_no: 必填')
     if (db.models.some((x) => x.brand_id === body.brand_id && x.model_no.toLowerCase() === body.model_no.trim().toLowerCase())) return err(409, `该品牌下已有型号 ${body.model_no}`)
     const bad = twinBad(body.twin_template); if (bad) return bad
+    const ri = mockFlag('newco.mockCategoryForms') ? ratedIssues(kindOfCat(cat(body.category_code)), body.rated) : []
+    if (ri.length) return err(422, ri.join('；'))
     const x = { id: ++db.seq.model, rated: {}, verify: 'manual', note: '', name: '', ...body, twin_template: body.twin_template || null, model_no: body.model_no.trim(), status: 'draft' }   // 同后端：空串 = 不关联，存 null
     db.models.push(x); return ok(modelOut(x, true), 201)
   }

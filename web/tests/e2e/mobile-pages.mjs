@@ -57,6 +57,10 @@ const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=
 const CF = { 'newco.mockCategoryForms': '1' }
 const ADD_CHILLER = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("冷机")' }, { click: '[data-testid=pick-brand]' },
   { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("冷水机组")' }]
+const MCF = { 'newco.mockCategoryForms': '1' }   // 同 P2-04a 的 CF（两个 PR 各自定义，免得合并冲突）
+// 选完类别先填型号号、名称再开品牌下拉：类别下拉关掉时把焦点还给类别框（Combobox onCloseFocus），紧接着打开的品牌下拉会被这次焦点移出关掉（自动化点得太快才有）
+const newModel = (cat, brand = '阿特拉斯') => [{ click: '[data-testid=model-new]' }, { click: '[data-testid=md-cat]' }, { click: `[role=option]:has-text("${cat}")` },
+  { fill: '#md-no', value: 'DTSU666-H' }, { fill: '#md-name', value: '三相导轨电表' }, { click: '[data-testid=md-brand]' }, { click: `[role=option]:has-text("${brand}")` }]
 // AI 问答（P2-13a）：模拟 AI_CHAT 开（看板 mock.js 读 newco.mockAiChat）；标准视口 + 360
 const CHAT = { 'newco.mockAiChat': '1' }, V360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
@@ -260,6 +264,14 @@ export const PAGES = [
     steps: [...DEVCFG, ...ADD_CHILLER] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·长型号名（表单开关关）', storage: EN, viewports: W360, ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
     steps: [...DEVCFG, ...ADD_CHILLER] },
+  // 新建型号按表单族分表单（P2-05）：模拟 CATEGORY_FORMS 开（me.js、mockModels.js 读 newco.mockCategoryForms）。整个对话框按页面量溢出（品牌在没有型号的类别里选名字最长的
+  // 「阿特拉斯·科普柯」，有型号的类别里它排在长列表下面、横屏点不到，选本类别已有的；冷机的假规格参数里有一个长显示名，量窄屏下标签换行）。strict 只量新加的那一块：对话框原有部分（36px 输入框、32px 核实方式按钮）
+  // 没按 strict 改过，改了开关关时就不是「和现在一样」。输入框里不填长字：输入框自己横向裁字是正常的，③ 会把它当成被裁掉。开关关的同一路径也量一遍
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·电表表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-meter]', strict: ['[data-testid=mf-meter]'], steps: newModel('电表', '正泰') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·设备表单（长规格参数名）', storage: MCF, viewports: W360, ready: '[data-testid=mf-device]', strict: ['[data-testid=mf-device]'], steps: newModel('冷机', '通用') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·传感器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-sensor]', strict: ['[data-testid=mf-sensor]'], steps: newModel('压力变送器') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号·温控器表单', storage: MCF, viewports: W360, ready: '[data-testid=mf-thermostat]', strict: ['[data-testid=mf-thermostat]'], steps: newModel('房间温控器') },
+  { app: 'admin', path: '/models', name: '管理 型号库·新建型号（表单开关关）', viewports: W360, ready: '[data-testid=model-dialog]', steps: newModel('电表') },
   { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
