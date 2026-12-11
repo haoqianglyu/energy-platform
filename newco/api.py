@@ -105,10 +105,39 @@ def _session_user(token: str | None) -> dict | None:
         return None
     with pool.connection() as c:
         r = c.execute(
-            "SELECT u.id, u.login, u.display_name, u.tenant_id FROM auth_session s JOIN users u ON u.id = s.user_id "
+            "SELECT u.id, u.login, u.display_name, u.tenant_id, "
+            "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = u.id) "   # 全站只读账号（P2-12c）：authz.load 和写拦截都用它
+            "FROM auth_session s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = %s AND s.expires_at > now() AND u.status = 'active'",
             (auth.token_hash(token),)).fetchone()
-    return None if r is None else {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+    if r is None:
+        return None
+    user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+    if r[4]:
+        user["platform_reader"] = True   # 只给登记账号加这个键：其他账号的 request.state.user 与合并前逐字段相同
+    return user
+
+
+# 全站只读账号的请求日志（P2-12c「审计」）：GET 不进审计表，这个账号的会话发出的每个请求在 api 日志里记一行（路径、站、任务 id）。
+# 问答的锁站客户端每个请求带 X-Chat-Task: <任务 id>；没带（或不是数字）的记成警告级「任务外读取」，正常应为 0 条。
+reader_log = logging.getLogger("newco.platform_reader")
+_TASK_ID_RE = re.compile(r"\d{1,18}")
+_PATH_STATION_RE = re.compile(r"/api/(?:sites|stations)/([^/]+)/")   # 站在路径里的接口（/api/sites/{site}/ai/*、/api/stations/{station}/*）
+
+
+def _log_reader_request(request: Request, user: dict) -> None:
+    q = request.query_params
+    m = _PATH_STATION_RE.match(request.url.path)
+    station = (q.get("station_id") or q.get("station") or (m.group(1) if m else ""))[:64]
+    task = request.headers.get("x-chat-task") or ""
+    task = task if _TASK_ID_RE.fullmatch(task) else None
+    if task is None or request.method not in ("GET", "HEAD"):   # 先看方法：写请求不计入「任务外读取」的口径
+        reader_log.warning("%s login=%r method=%s path=%r station=%r task=%s",
+                           ("退出" if request.url.path == "/api/auth/logout" else "写请求（已拒绝）") if request.method not in ("GET", "HEAD") else "任务外读取", user["login"], request.method,
+                           request.url.path[:200], station, task)
+    else:
+        reader_log.info("login=%r method=%s path=%r station=%r task=%s", user["login"], request.method,
+                        request.url.path[:200], station, task)
 
 
 # 写请求来源校验（计划 §1.2 G17）：管理域和看板域同属一个注册域，SameSite=Lax 挡不住子域之间的请求。
@@ -129,6 +158,10 @@ async def require_login(request: Request, call_next):
         if (request.method not in ("GET", "HEAD", "OPTIONS") and user["login"] in authz.READONLY_LOGINS
                 and path != "/api/auth/logout"):   # 只读名单（演示账号）：所有写接口按只读处理（Codex 高2）
             return errors.response(403, "read-only account", "readonly_account")
+        if user.get("platform_reader"):   # 全站只读账号（P2-12c）：每个请求记日志；非 GET 一律 403（退出除外；登录不经过这里）
+            _log_reader_request(request, user)
+            if request.method not in ("GET", "HEAD") and path != "/api/auth/logout":
+                return errors.response(403, "read-only account", "readonly_account")
     return await call_next(request)
 
 
@@ -154,8 +187,25 @@ def login(body: LoginBody, request: Request):
         return errors.response(429, "too many failed attempts", "too_many_attempts", retry_after_s=wait,
                                headers={"Retry-After": str(wait)})
     with pool.connection() as c, c.transaction():   # 业务修改与审计同一事务
-        r = c.execute("SELECT id, login, display_name, tenant_id, password_hash FROM users "
+        r = c.execute("SELECT id, login, display_name, tenant_id, password_hash, "
+                      "EXISTS (SELECT 1 FROM platform_reader pr WHERE pr.user_id = users.id) FROM users "
                       "WHERE login = %s AND status = 'active' FOR SHARE", (uname,)).fetchone()   # 与重置密码 / 停用的 FOR UPDATE 串行：旧密码的登录不会在清会话之后落一个新会话
+        fwd = "x-forwarded-for" in request.headers
+        reader = (r[0], r[3]) if r is not None and r[5] else None
+        if fwd and reader is None:
+            # 账号限流键是小写：和登记账号只差大小写的登录名（不存在、已停用，或另一个真实账号如 AI-Chat）也按登记账号算，
+            # 否则公网换个大小写打 10 次就能把它的账号键记满，内网 agent 登录被 429
+            reader = c.execute("SELECT u.id, u.tenant_id FROM platform_reader pr JOIN users u ON u.id = pr.user_id "
+                               "WHERE lower(u.login) = lower(%s) ORDER BY u.id LIMIT 1", (uname,)).fetchone()
+        if fwd and reader is not None:
+            # 全站只读账号只能内网直连登录（P2-12c）：经 Caddy 进来的请求都带 X-Forwarded-For，不认密码直接拒绝，回和密码错一样的 401。
+            # 只计 IP 的限流键、不计账号的：否则公网连打 10 次就能让内网 agent 的登录被 429。照样跑一次哈希校验（结果不用），
+            # 响应时间和密码错一样，不从时序上暴露这是登记账号
+            auth.verify_password(None, body.password)
+            limiter.fail(("ip", ip))
+            audit_mod.audit(c, request, "auth.login_failed", "user", reader[0], {"login": uname[:100], "reason": "forwarded"},
+                            result="failed", actor={"id": reader[0], "login": uname[:100]}, tenant_id=reader[1])
+            return errors.response(401, "invalid username or password", "invalid_credentials")
         ok = auth.verify_password(r[4] if r else None, body.password)
         if not ok:
             limiter.fail(*keys)
@@ -164,7 +214,7 @@ def login(body: LoginBody, request: Request):
                             tenant_id=r[3] if r else None)
             return errors.response(401, "invalid username or password", "invalid_credentials")
         limiter.reset(("user", uname.lower()))
-        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3]}
+        user = {"id": r[0], "login": r[1], "display_name": r[2], "tenant_id": r[3], **({"platform_reader": True} if r[5] else {})}
         P = authz.load(c, user)
         # 只靠停用代理商的授权进来的账号：不发会话（authz 已不认停用代理商的 agent_admin 授权）
         dis = None if P.scopes else c.execute(

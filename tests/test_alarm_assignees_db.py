@@ -139,9 +139,14 @@ class AlarmAssigneesDbTest(unittest.TestCase):
     def test_01_station_users_equals_load(self):
         from newco import authz
         su = self.su
-        users = su.execute("SELECT id, login, status FROM users").fetchall()
+        # 全站只读账号（P2-12c，登记在 platform_reader，例如 ai-chat）排除在外：它不是站上的人，正查（会话里带登记标记时）看得见全部站，
+        # 反查有意不含它（不进用户列表、人数统计、指派候选人）。这里另外钉住它在任何站的反查里都不出现
+        readers = {r[0] for r in su.execute("SELECT user_id FROM platform_reader")}
+        self.assertTrue(readers)
+        users = [u for u in su.execute("SELECT id, login, status FROM users").fetchall() if u[0] not in readers]
         stations = [r[0] for r in su.execute("SELECT id FROM station")]
         rev = {s: authz.station_users(su, s) for s in stations}
+        self.assertFalse(readers & {uid for r in rev.values() for uid in r})
         for uid, login, status in users:
             p = authz.load(su, {"id": uid})
             for s in stations:

@@ -83,6 +83,7 @@ services:
       - ./deploy/db/init/99zq-device-alias.sql:/docker-entrypoint-initdb.d/99zq-device-alias.sql:ro    # 设备别名（P2-11a）：device_alias 表 + 归一函数
       - ./deploy/db/init/99zr-model-spec.sql:/docker-entrypoint-initdb.d/99zr-model-spec.sql:ro    # 型号规格（P2-01a）：model_spec 表、设备 / 台账 spec_id、默认规格回填
       - ./deploy/db/init/99zs-agent-chat.sql:/docker-entrypoint-initdb.d/99zs-agent-chat.sql:ro    # 问答任务通道（P2-12a）：agent_chat 表
+      - ./deploy/db/init/99zt-platform-reader.sql:/docker-entrypoint-initdb.d/99zt-platform-reader.sql:ro    # 问答专用全站只读账号 ai-chat + 登记表 platform_reader（P2-12c）
     shm_size: 256m
     mem_limit: 1536m
     healthcheck:
@@ -199,6 +200,10 @@ services:
       NEWCO_PLATFORM_URL: http://api:8000
       NEWCO_API_USER: ai-agent
       NEWCO_API_PASSWORD: ${AGENT_API_PASSWORD:-}
+      # 看板问答（P2-12b 起用）的全站只读账号 ai-chat（99zt 登记，只能 GET、只能内网登录）：密码只注入本容器，和巡检账号不共用会话。
+      # .env 没配 AGENT_CHAT_API_PASSWORD = 账号没有密码、登不上（这就是开关）
+      NEWCO_CHAT_API_USER: ai-chat
+      NEWCO_CHAT_API_PASSWORD: ${AGENT_CHAT_API_PASSWORD:-}
       DB_USER: newco_agent
       DB_PASSWORD: ${AGENT_DB_PASSWORD:-}
       LICENSE_ENFORCE: ${LICENSE_ENFORCE:-0}   # 1 = 年费许可已停的站跳过巡检和日报

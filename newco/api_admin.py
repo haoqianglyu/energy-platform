@@ -437,6 +437,7 @@ def agent_user_create(agent_id: int, body: AgentUserBody, request: Request):
         P = authz.principal(c, request)
         P.require_platform_admin()
         _get_agent(c, agent_id)
+        _reject_reader_login(c, login)
     pw_hash = auth.hash_password(body.password)
     with A.pool.connection() as c:
         try:
@@ -817,6 +818,13 @@ def _clean_login(login: str) -> str:
     return login
 
 
+def _reject_reader_login(c, login: str) -> None:
+    """新登录名和全站只读账号（P2-12c，platform_reader）只差大小写 → 409：登录限流的账号键是小写，同名异写的账号会和它共用一个键。"""
+    if c.execute("SELECT 1 FROM platform_reader pr JOIN users u ON u.id = pr.user_id WHERE lower(u.login) = lower(%s)",
+                 (login,)).fetchone():
+        raise ApiError(409, f"login {login} already exists", code="already_exists")
+
+
 USER_SORTS = {
     "id": (_SK("u.id"),), "login": (_SK("u.login", kind="str"), _SK("u.id")), "-login": (_SK("u.login", True, "str"), _SK("u.id", True)),
     "last_login_at": (_SK("COALESCE(u.last_login_at, '-infinity'::timestamptz)", kind="time"), _SK("u.id")),
@@ -927,6 +935,7 @@ def user_create(body: UserCreateBody, request: Request):
         P.require_admin_scope("users", write=True)
         st = _station_row(c, body.station_id)
         _check_grant(P, body.role, body.station_id, st is not None)
+        _reject_reader_login(c, login)
         old = c.execute("SELECT id, tenant_id FROM users WHERE login = %s", (login,)).fetchone()
     pw_hash = None if old else auth.hash_password(body.password)
     with A.pool.connection() as c:
@@ -1028,8 +1037,11 @@ def _manage_user(user_id: int, request: Request, confirm: str | None, action: st
             u = c.execute("SELECT id, login, status FROM users WHERE id = %s FOR UPDATE", (user_id,)).fetchone()
             if u is None:
                 raise HTTPException(P.missing_status(), "user not found")
+            # 全站只读账号（P2-12c，登记在 platform_reader）一律不能经管理平台停用 / 启用 / 重置密码：它没有授权，按现有规则
+            # 任何平台管理员都能管，不拦的话谁都能给它重置出一个自己知道的密码。紧急关闭走运维 SQL（规划 P2-12c）
+            reader = c.execute("SELECT 1 FROM platform_reader WHERE user_id = %s", (user_id,)).fetchone()
             grants = _active_grants(c, user_id)
-            if not P.can_manage_user(user_id, grants):
+            if reader or not P.can_manage_user(user_id, grants):
                 raise HTTPException(403, "cannot manage this account")
             if confirm != u[1]:
                 raise ApiError(400, "confirm: 请求体要带 confirm，值等于该账号登录名", code="confirm_required")

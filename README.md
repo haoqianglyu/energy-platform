@@ -482,6 +482,11 @@ python -m unittest tests.test_agent                                   # 假模�
 - 取数：工具经内网直连 `http://api:8000`（`NEWCO_PLATFORM_URL`），只读平台账号 **ai-agent**（viewer，只授权 st-lab-01，`99-agent.sql`；
   密码 `.env` 的 `AGENT_API_PASSWORD`，seed-test-users.sh 写哈希）。结果写 `agent_insight`，库账号 **newco_agent** 只能写这张表（`AGENT_DB_PASSWORD`）。
   百炼 key（`DASHSCOPE_API_KEY`）只注入 agent 容器。
+- 看板问答（P2-12b 起用，`AI_CHAT` 开关）用另一个账号 **ai-chat**（`99zt-platform-reader.sql` 建并登记进 `platform_reader`）：全部站只读
+  （新建的站自动覆盖），只能 GET、只能内网直连登录（带 `X-Forwarded-For` 的登录拒绝），管理平台不能停用 / 重置它。密码 `.env` 的
+  `AGENT_CHAT_API_PASSWORD` **不自动生成**，人工写入后由 seed-test-users.sh 写哈希；没配 = 登不上。紧急关闭：
+  `UPDATE users SET status = 'disabled' WHERE login = 'ai-chat'; DELETE FROM auth_session WHERE user_id = (SELECT id FROM users WHERE login = 'ai-chat');`
+  （迁移重跑不会把它改回启用）。
 - 结构化输出（`newco/agent/insight.py`）：代码预取固定一组工具（总览、今日 / 近 N h（= 巡检间隔）启停分析、24 h 告警、泄漏、节能）→ 数字整理成事实表 F1…、
   节省候选 S1… → 模型只写 summary / title / cause / suggestion，证据引用 F 编号、节省引用 S 编号 → **数值由代码按编号从工具结果填**；
   文字里的每个数字再和工具结果比对（容差按小数位；kW↔W、MPa↔kPa、s↔min 视为一致），对不上让模型改写一次（不带上下文），仍不对标
