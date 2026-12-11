@@ -1,0 +1,87 @@
+"""孪生图编辑器 E1：前后端一致的样例（编辑器设计 §3.7「前后端一致」）。
+
+tests/fixtures/twin_editor_cases.json 两边共用：
+- stations：两个夹具站（空压站 st-demo-01、冷站 st-chiller-01）自动底图编译后的布局里编辑器用到的部分（前端即时预览的输入）；
+- cases：底图 + 改动层 → expect（节点集合、名称、位号、标题、工艺连线、2D 坐标和图幅）。
+
+这里用后端 twin_store.apply + twin_site.compile_site 算，断言和文件里的一致；web/tests/twin-editor-model.vitest.js 用
+前端 applyOverlay 算同一批样例，断言和同一份 expect 一致。改了合并规则或夹具：UPDATE_TWIN_EDITOR_CASES=1 跑一次本文件重写
+stations / expect，再看前端测试过不过。
+"""
+import json
+import os
+import unittest
+from pathlib import Path
+
+from newco import twin_auto, twin_site, twin_store
+
+FIX = Path(__file__).resolve().parent / "fixtures"
+CASES = FIX / "twin_editor_cases.json"
+
+
+def auto_base(name):
+    x = json.loads((FIX / f"twin_auto_{name}.json").read_text(encoding="utf-8"))
+    return twin_auto.generate(x["station"], x["devices"], x["points"], x.get("station_type"))
+
+
+def slim(lay: dict) -> dict:
+    """编译后的布局里编辑器即时预览会改到的部分（键的含义同前端 applyOverlay）。"""
+    out = {"devices": [{k: d[k] for k in ("id", "name", "tag", "type", "view") if k in d} for d in lay["devices"]],
+           "links": lay["links"],
+           "topology": {"pipes": [{"id": p["id"], "a": p["a"], "b": p["b"]} for p in lay["topology"]["pipes"]]}}
+    if isinstance(lay.get("title"), str):
+        out["title"] = lay["title"]
+    v2d = lay.get("view2d") or {}
+    if v2d.get("nodes"):
+        out["view2d"] = {"nodes": v2d["nodes"], "size": v2d.get("size")}
+    return out
+
+
+def dump(data: dict) -> str:
+    """一个站、一条样例各占一行（文件小、diff 好看）。"""
+    def one(v):
+        return json.dumps(v, ensure_ascii=False, separators=(", ", ": "))
+
+    st = ",\n".join(f"  {one(k)}: {one(v)}" for k, v in data["stations"].items())
+    cs = ",\n".join(f"  {one(c)}" for c in data["cases"])
+    return f'{{"stations": {{\n{st}\n}},\n"cases": [\n{cs}\n]}}\n'
+
+
+class EditorCasesTest(unittest.TestCase):
+    def test_cases_match_backend_merge(self):
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        bases = {n: auto_base(n) for n in {c["station"] for c in data["cases"]}}
+        stations = {n: slim(twin_site.compile_site(b)) for n, b in sorted(bases.items())}
+        expect = [slim(twin_site.compile_site(twin_store.apply(bases[c["station"]], c["overlay"])[0])) for c in data["cases"]]
+        if os.environ.get("UPDATE_TWIN_EDITOR_CASES") == "1":
+            data["stations"] = stations
+            for c, e in zip(data["cases"], expect):
+                c["expect"] = e
+            CASES.write_text(dump(data), encoding="utf-8")
+        self.assertEqual(data["stations"], stations, "自动底图变了：UPDATE_TWIN_EDITOR_CASES=1 重新生成")
+        for c, e in zip(data["cases"], expect):
+            self.assertEqual(c["expect"], e, c["name"])
+
+    def test_cases_cover_the_merge_rules(self):
+        """样例本身要盖到：没坐标、全部固化、只固定一台掉行、重叠右移、隐藏去连线、改名清位号、标题、坏段、schema 不认识。"""
+        data = json.loads(CASES.read_text(encoding="utf-8"))
+        by = {c["name"]: c["expect"] for c in data["cases"]}
+        self.assertNotIn("view2d", by["空改动层：空压站没有坐标"])
+        one = by["空压站只固定一台：其余掉到未摆放行（所以要固化）"]["view2d"]["nodes"]
+        self.assertEqual({p[1] for k, p in one.items() if k != "c1"}, {300 + twin_store.STEP_Y})
+        hid = by["隐藏串在中间的储气罐：连着它的管道一起收起"]
+        self.assertNotIn("v1", [d["id"] for d in hid["devices"]])
+        self.assertFalse([l for l in hid["links"] if "v1" in l])
+        ch = by["冷站：挪到别人的位置，没摆过的沿同一行往右让"]["view2d"]["nodes"]
+        self.assertEqual(ch["ct-1"], [420, 300])
+        self.assertEqual(ch["ch-2"], [680, 300])
+        ren = {d["id"]: d for d in by["隐藏、改名、清位号、改标题"]["devices"]}
+        self.assertEqual((ren["c1"]["name"], ren["c1"]["tag"]), ("1#", "C-1"))
+        self.assertNotIn("tag", ren["hdr"])
+        self.assertNotIn("c3", ren)
+        self.assertEqual(by["隐藏、改名、清位号、改标题"]["title"], "一号站压缩空气")
+        self.assertEqual(by["schema 不认识：按空改动层"], data["stations"]["st-chiller-01"])
+
+
+if __name__ == "__main__":
+    unittest.main()

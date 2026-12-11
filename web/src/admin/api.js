@@ -182,6 +182,10 @@ export const api = {
   twinImport: (sid, b) => req('POST', `/admin/projects/${sid}/twin/import`, b),   // {draft_rev, content, check_only?}
   twinDiscard: (sid, draft_rev) => req('DELETE', `/admin/projects/${sid}/twin/draft?${qs({ draft_rev })}`),
   twinPublish: (sid, b) => req('POST', `/admin/projects/${sid}/twin/publish`, b),   // {draft_rev, note?}
+  // 编辑器（编辑器设计 §3.6）：读草稿 → {draft_rev, mode, content | null, by, at, base_seq}，draft_rev 没草稿也照给；
+  // 存草稿（整份替换，编辑器只存改动层）→ {draft_rev, at}。409 用 draftConflict(e) 取对方信息，413 内容超 512 KB，422 格式不对
+  twinDraft: (sid) => req('GET', `/admin/projects/${sid}/twin/draft`),
+  twinSaveDraft: (sid, draft_rev, content) => req('PUT', `/admin/projects/${sid}/twin/draft`, { draft_rev, mode: 'overlay', content }),
   twinRollback: (sid, seq, confirm) => req('POST', `/admin/projects/${sid}/twin/rollback`, { seq, confirm }),
   twinWithdraw: (sid, confirm) => req('POST', `/admin/projects/${sid}/twin/withdraw`, { confirm }),
   twinLive: (sid) => req('GET', `/stations/${sid}/twin/live`),   // 看板的实时读数（预览叠加用；取不到就只画结构）
@@ -215,6 +219,13 @@ async function exportAudit(params) {
   }
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name })
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+
+/** 存草稿 / 发布 / 丢弃 / 导入的 409 draft_conflict：{ draft_rev: 库里最新的, by: 对方, at: 对方保存时间 }；不是冲突返回 null。
+ *  「用我的覆盖」就带这个 draft_rev 再存一次（编辑器设计 §3.6） */
+export function draftConflict(e) {
+  if (e?.status !== 409 || e.code !== 'draft_conflict' || typeof e.info?.draft_rev !== 'number') return null
+  return { draft_rev: e.info.draft_rev, by: e.info.by ?? null, at: e.info.at ?? null }
 }
 
 /** 把后端错误翻成一句中文（字段名前缀「credit_code: …」原样保留后半句） */
