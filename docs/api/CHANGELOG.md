@@ -3,6 +3,13 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-08a：《型号与点表规范》自动检查（型号详情 lint 字段、发布拦截开关）
+
+- `GET /api/admin/models/{model_id}`（型号详情）：开关 `PROFILE_LINT=1` 时，`variants[].profiles[]` 和 `profiles[]` 的每个点表版本多一个字段 `lint: [{rule, level, where, msg}]`，按型号类别跑《型号与点表规范》（`docs/model-profile-spec.md`）检查，只读展示。`level` 是 `error`（不合规范）或 `warn`（提醒）；`rule` 有 `validate`（发布校验原有的问题，原文照搬）、`required_key`（缺类别必填测点）、`range_missing`（模拟量没写量程）、`manual_missing` / `manual_version`（没写出处 / 出处看不出版本）。开关关（默认）时没有这个键，响应和以前逐字相同；`openapi.json` 里点表版本的模型换成 `ProfileLintOut`（`ProfileOut` 加可选的 `lint`）。
+- `GET /api/admin/me`：`PROFILE_LINT=1` 时 `features` 多 `profile_lint: true`；关时不出这个键。
+- `POST /api/admin/models/profiles/{profile_id}/publish`：开关 `PROFILE_LINT_ENFORCE=1` 时，规范 `error` 级（缺类别必填测点）也回 422 `validation_failed`，detail 以「点表不符合《型号与点表规范》：」开头；原有校验不过时仍按原文案先报。开关关（默认）时发布判定不变。
+- 无破坏性变更。
+
 ## 2026-12-10 · P2-02：系列 / 规格页面、添加设备选规格（前端，接口无变化）
 
 - `openapi.json` 不变，只是前端开始用 P2-01b 的规格接口和 `model.spec_id`。显隐只认 `GET /api/admin/me` 的 `features.model_spec === true`（键缺失、false 都当关）。开时：型号库列表标题改「系列」并多一列规格数（列表接口不带规格数，按本页逐个 `GET /api/admin/models/{id}/specs`）；型号详情多「规格」页签（加一条、粘贴一张表走 `…/specs/batch`、编辑；写入口只给平台管理员）；改后缀时前端把「系列号 + 旧后缀」拼的完整型号跟着改并一起传 `model_no`；添加设备多一级「规格」，只有一条时自动选上并隐藏，选了非默认规格才在 `model` 里带 `spec_id`。关时三处和以前一样、不请求规格接口。

@@ -83,3 +83,19 @@ STALE_MIN_S = 60
 def stale_s(expected_interval_s: float | None) -> float:
     """测点超时阈值 = max(60, 3 × 预期周期)（方案 v3 修订 §3.4：旧测点周期 1 s，阈值仍是 60 s，行为不变）。"""
     return max(STALE_MIN_S, 3 * float(expected_interval_s or 1))
+
+
+# 每个型号类别必须有的标准测点（《型号与点表规范》docs/model-profile-spec.md 第 3 项；规划问题 N8：放代码、不加库列）。
+# 不在表里的类别（采集模块、LoRa 节点等通用采集件、网关、暂无点表的资产类）不查。改这里要同一个 PR 改规范文档和 lint 快照。
+REQUIRED_KEYS = {
+    "power_meter": ("p_total", "energy_imp_kwh"),   # 有功功率、正向有功电能
+    "th_sensor": ("temp_c", "rh_pct"),               # 温度、湿度
+    "flow_meter": ("flow_m3h",),
+    "smart_plug": ("power_on",),
+    "vfd": ("run", "freq_hz"),
+    "chiller": ("run", "chw_supply_c", "chw_return_c"),
+}
+
+# 不要求写量程的标准测点（规范第 5 项「模拟量」之外）：开关量、状态 / 故障码、累计计数器
+NO_RANGE_KEYS = frozenset({"run", "fault", "fault_code", "power_on",
+                           "energy_imp_kwh", "run_hours", "starts", "vol_total_m3"})

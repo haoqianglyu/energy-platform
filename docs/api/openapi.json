@@ -8634,6 +8634,42 @@
         "title": "LicenseRowOut",
         "type": "object"
       },
+      "LintItemOut": {
+        "properties": {
+          "level": {
+            "description": "error 不合规范 / warn 提醒",
+            "enum": [
+              "error",
+              "warn"
+            ],
+            "title": "Level",
+            "type": "string"
+          },
+          "msg": {
+            "description": "说明",
+            "title": "Msg",
+            "type": "string"
+          },
+          "rule": {
+            "description": "规则：validate / required_key / range_missing / manual_missing / manual_version（docs/model-profile-spec.md）",
+            "title": "Rule",
+            "type": "string"
+          },
+          "where": {
+            "description": "位置：content（整份）/ points / points[i] / manual",
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule",
+          "level",
+          "where",
+          "msg"
+        ],
+        "title": "LintItemOut",
+        "type": "object"
+      },
       "LoginBody": {
         "properties": {
           "password": {
@@ -9189,7 +9225,7 @@
           "profiles": {
             "description": "全部点表版本（扁平），新的在前（代理商只看已发布的）",
             "items": {
-              "$ref": "#/components/schemas/ProfileOut"
+              "$ref": "#/components/schemas/ProfileLintOut"
             },
             "title": "Profiles",
             "type": "array"
@@ -10771,6 +10807,138 @@
           "content"
         ],
         "title": "ProfileBody",
+        "type": "object"
+      },
+      "ProfileLintOut": {
+        "examples": [
+          {
+            "content": {
+              "points": [],
+              "polls": []
+            },
+            "content_hash": "9f2c…",
+            "created_at": "2026-11-16T10:00:00+08:00",
+            "errors": [],
+            "id": 9,
+            "model_id": 3,
+            "note": "",
+            "published_at": "2026-11-16T10:00:00+08:00",
+            "status": "published",
+            "transport": "modbus",
+            "variant_code": "default",
+            "variant_id": 4,
+            "version": 1
+          }
+        ],
+        "properties": {
+          "content": {
+            "additionalProperties": true,
+            "description": "点表内容（pointmap.yaml 模板结构，另可带 range / params / alarms）",
+            "title": "Content",
+            "type": "object"
+          },
+          "content_hash": {
+            "description": "内容哈希（sha256）",
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "创建时间",
+            "title": "Created At",
+            "type": "string"
+          },
+          "errors": {
+            "description": "当前内容的校验问题（空 = 可发布）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "id": {
+            "description": "点表版本 id",
+            "title": "Id",
+            "type": "integer"
+          },
+          "lint": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/LintItemOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "《型号与点表规范》检查结果；只在开关 PROFILE_LINT=1 时有这个字段",
+            "title": "Lint"
+          },
+          "model_id": {
+            "description": "型号 id",
+            "title": "Model Id",
+            "type": "integer"
+          },
+          "note": {
+            "description": "备注",
+            "title": "Note",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "发布时间",
+            "title": "Published At"
+          },
+          "status": {
+            "description": "draft / published / retired",
+            "title": "Status",
+            "type": "string"
+          },
+          "transport": {
+            "description": "点表协议：modbus / lorawan / miot（RTU / TCP 是总线的事）",
+            "title": "Transport",
+            "type": "string"
+          },
+          "variant_code": {
+            "description": "点表用法编码",
+            "title": "Variant Code",
+            "type": "string"
+          },
+          "variant_id": {
+            "description": "点表用法 id",
+            "title": "Variant Id",
+            "type": "integer"
+          },
+          "version": {
+            "description": "版本号（每个用法从 1 递增）",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "variant_id",
+          "variant_code",
+          "version",
+          "transport",
+          "content",
+          "content_hash",
+          "status",
+          "note",
+          "created_at",
+          "published_at",
+          "errors"
+        ],
+        "title": "ProfileLintOut",
         "type": "object"
       },
       "ProfileOut": {
@@ -13729,7 +13897,7 @@
           "profiles": {
             "description": "该用法的点表版本，新的在前（代理商只看已发布的）",
             "items": {
-              "$ref": "#/components/schemas/ProfileOut"
+              "$ref": "#/components/schemas/ProfileLintOut"
             },
             "title": "Profiles",
             "type": "array"
@@ -21497,7 +21665,7 @@
     },
     "/api/admin/models/profiles/{profile_id}/publish": {
       "post": {
-        "description": "发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。\n发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。",
+        "description": "发布草稿版本：校验测点 key 在标准字典里、单位一致、地址不重叠、默认告警引用的测点存在；不过 → 422，detail 逐条列出（含测点 key）。\n发布后内容不可改，库层触发器拒绝任何修改；要改就导入新版本。型号还是草稿的话同一事务里改成启用并记审计。\n开关 PROFILE_LINT_ENFORCE=1 时另按《型号与点表规范》拦 error 级（缺类别必填测点）→ 同样 422 validation_failed；默认关。",
         "operationId": "profile_publish",
         "parameters": [
           {
@@ -21681,7 +21849,7 @@
     },
     "/api/admin/models/{model_id}": {
       "get": {
-        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。",
+        "description": "型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。\n开关 MODEL_SPEC 开时另带 specs（规格；代理商只看启用的），关时没有这个字段。\n开关 PROFILE_LINT=1 时每个版本另带 lint（按型号类别跑《型号与点表规范》检查，只读展示）。",
         "operationId": "model_detail",
         "parameters": [
           {
