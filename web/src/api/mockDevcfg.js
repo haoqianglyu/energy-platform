@@ -2,7 +2,7 @@
 // /api/admin/config-devices/{id}、…/remove、…/restore）。规则照 newco/api_admin_devcfg.py，后端才是最终裁决；状态存在内存里。
 import { assetRows } from './mockAssets.js'
 import { energyTotalsOf, multiTotal409 } from './mockEnergy.js'
-import { modelRows, profileRows, modelInfo, categoryRows, specRow } from './mockModels.js'
+import { modelRows, profileRows, modelInfo, categoryRows, specRow, formKindOf } from './mockModels.js'
 import { DEVICE_RESERVED, BUS_RESERVED, TRANSPORT_BUS, POINT_OV_KEYS, connErrors } from '../admin/devcfg.js'
 
 const err = (status, detail, code) => ({ status, json: code ? { detail, code } : { detail } })
@@ -207,6 +207,9 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     if (g && !prof) return err(422, '这个型号没有已发布的点表，不能接到网关上采集', 'config_invalid')
     const bad = checkCfg(g, body.bus, body.conn, body.overrides, body.params, prof?.id); if (bad) return bad
     const md = modelRows().find((x) => x.id === mid)
+    // 表单族多填的 form（P2-03b）：开关关时带了 422；开时按 newco/category_forms.py 的 assign_values 校验（区域存不存在、传感器接入线这些不查）。只校验不存（假数据不回显）
+    if (body.form !== undefined && me?.features?.category_forms !== true) return err(422, 'form: Extra inputs are not permitted', 'validation_failed')
+    if (me?.features?.category_forms === true) { const fb = checkForm(formKindOf(md?.category_code), body.form || {}, md?.rated); if (fb) return fb }
     const code = `AS-${own === 'customer' ? 'C' : 'P'}${db.did + 1}`
     const hw = { asset_id: a?.id ?? 9000 + db.did + 1, asset_code: a?.asset_code ?? code, sn: a?.sn ?? (nw?.sn || code), ownership: a ? a.ownership || 'platform' : own }
     const { ownership, ...bound } = hw
@@ -297,4 +300,25 @@ export function devcfgApi(method, p, q, body, me, { visible, gwsOf, agentOf, age
     Object.assign(d, nx); return ok(devOut(d, assetRows(agents)))
   }
   return err(404, 'Not Found')
+}
+
+// 配入的 form 校验，同 api_admin_devcfg.py 的 FormFields（多余字段、变比 0~100000）和 category_forms.py 的 assign_values
+const FORM_KEYS = ['wiring', 'ct_ratio', 'area_id', 'access', 'measures_device_id']
+const FORM_FIELDS = { meter: ['wiring', 'ct_ratio', 'area_id'], device: ['area_id'], thermostat: ['area_id'], sensor: ['access', 'measures_device_id', 'area_id'], gateway: [] }
+const WIRING_BY_PHASE = { '1P': ['1P2W'], '3P': ['3P3W', '3P4W'] }
+export function checkForm(kind, form, rated) {
+  const v = (s) => err(422, s, 'validation_failed'), bad = (s) => err(422, s, 'config_invalid')
+  const odd = Object.keys(form).filter((k) => !FORM_KEYS.includes(k)); if (odd.length) return v(`form.${odd[0]}: Extra inputs are not permitted`)
+  if (form.ct_ratio != null && !(typeof form.ct_ratio === 'number' && form.ct_ratio > 0 && form.ct_ratio <= 100000)) return v('form.ct_ratio: 要大于 0、不超过 100000')
+  const extra = Object.keys(form).filter((k) => form[k] != null && !(FORM_FIELDS[kind] || []).includes(k)).sort()
+  if (extra.length) return bad(`表单族 ${kind} 的设备不收 ${extra.join(', ')}`)
+  if (kind === 'meter') {
+    const phase = rated?.phase, extCt = rated?.ext_ct
+    if (form.wiring == null) return bad('电表要填接线方式 wiring')
+    if (WIRING_BY_PHASE[phase] && !WIRING_BY_PHASE[phase].includes(form.wiring)) return bad(`型号是 ${phase} 表，接线方式只能是 ${WIRING_BY_PHASE[phase].join(' / ')}`)
+    if (extCt === true && form.ct_ratio == null) return bad('外接互感器的电表要填互感器变比 ct_ratio')
+    if (extCt === false && form.ct_ratio != null) return bad('型号不外接互感器，不收 ct_ratio')
+  } else if (kind === 'thermostat' && form.area_id == null) return bad('温控器要选房间 area_id')
+  else if (kind === 'sensor' && form.access == null) return bad('传感器要选接入方式 access')
+  return null
 }

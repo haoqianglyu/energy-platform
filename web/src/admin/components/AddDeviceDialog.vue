@@ -8,18 +8,22 @@
 // 这一步失败时设备已经配进草稿（列表照常刷新），对话框留着说清楚只差用电配置，可以重试或去「用电分类」页签补配。
 // P2-02：开关 MODEL_SPEC 开时型号下面多一级「规格」（GET /api/admin/models/{id}/specs，代理商只拿到启用的）。只有一条（默认规格）时自动选上、
 // 不显示；选了非默认规格才在 model 里带 spec_id（默认规格不带，请求和以前一样）。从闲置硬件装回不选规格（后端沿用台账上的）。开关关时没有这一级。
-import { ref, computed, watch } from 'vue'
+// P2-04a：公共部分（类别到地址）的模板抽到 DeviceBaseFields，状态和级联请求仍在这里。开关 CATEGORY_FORMS 开时按类别的表单族多一块：
+// 电表 = 接线方式、互感器变比 + 用电配置（MeterFormFields），带协议设备 = 区域 + 电表提示（DeviceFormFields），多填的放进请求体的 form；
+// 温控器、传感器在 P2-04b，先提示不能配。开关关时（features 里没有 category_forms）和以前逐字相同，请求体不带 form。
+import { ref, computed, watch, toRef } from 'vue'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { toast } from 'vue-sonner'
 import { api, errText } from '../api.js'
-import { OWNERSHIP } from '../assets.js'
-import { DRIVER, latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
+import { latestOnly, STALE, connFields, connErrors, buildConn, DIALOG_TOUCH } from '../devcfg.js'
 import EnergyFields from './EnergyFields.vue'
+import DeviceBaseFields from './DeviceBaseFields.vue'
+import MeterFormFields from './MeterFormFields.vue'
+import DeviceFormFields from './DeviceFormFields.vue'
 import { me } from '../me.js'
-import { specOn, ratedText } from '../models.js'
+import { specOn } from '../models.js'
+import { formsOn, KIND_NAME, blankFormFields, wiringOptions, formMissing, formBody } from '../categoryForms.js'
 import { canSeeEnergy, useEnergyRefs, blankForm, meterBody, energyErr, kwError, withMultiTotal } from '../energy.js'
 
 const open = defineModel('open', { type: Boolean, default: false })
@@ -62,11 +66,18 @@ const missing = computed(() => {
   if (!code.value.trim()) m.push('位号'); if (!name.value.trim()) m.push('名称')
   if (props.gateway && !bus.value) m.push('总线')
   for (const f of cFields.value) if (cErrs.value[f.key]) m.push(f.key === 'unit_id' ? '从站地址（1–247）' : f.key === 'dev_eui' ? 'DevEUI（16 位十六进制）' : f.label)
-  return m
+  return [...m, ...formMissing(formKind.value, fm.value, rated.value)]
 })
 const eRefs = useEnergyRefs(), eForm = ref(blankForm()), created = ref(null)   // created = 设备已配入、用电配置没存上
 const isMeter = computed(() => canSeeEnergy(me.value) && cats.value.find((c) => c.code === cat.value)?.legacy_kind === 'meter')
-watch(isMeter, (m) => { if (m && eRefs.sid !== props.project.id) eRefs.load(props.project.id) })
+// P2-04a：开关关时 formKind = null，下面这些都不起作用
+const formKind = computed(() => (formsOn(me.value) && cats.value.find((c) => c.code === cat.value)?.form_kind) || null)
+const fm = ref(blankFormFields()), rated = computed(() => chosen.value?.rated || {})
+const showArea = computed(() => formKind.value === 'device' && canSeeEnergy(me.value))   // 区域接口在用电分类开关后面
+watch(() => isMeter.value || showArea.value, (m) => { if (m && eRefs.sid !== props.project.id) eRefs.load(props.project.id) })
+watch(cat, () => { fm.value = blankFormFields() })
+// 换型号：接线方式对不上新型号的相数就清掉，只有一种（单相）直接选上
+watch(rated, (r) => { const o = wiringOptions(r); if (!o.includes(fm.value.wiring)) fm.value.wiring = o.length === 1 ? o[0] : '' })
 const ready = computed(() => (!!created.value || !missing.value.length) && !(isMeter.value && kwError(eForm.value.max_kw)))
 
 // 名称自动带出：用户没手改过（空，或还是上次自动填的）就跟着型号走
@@ -110,7 +121,7 @@ watch(open, async (o) => {
   if (!o) return
   busy.value = false;
   [cat, brand, model, asset, sn, code, name, err, modelQ, assetQ, autoName, spec, specErr].forEach((r) => (r.value = '')); specs.value = null
-  idle.value = false; eForm.value = blankForm(); created.value = null; eRefs.sid = null; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
+  idle.value = false; eForm.value = blankForm(); fm.value = blankFormFields(); created.value = null; eRefs.sid = null; ownership.value = defaultOwnership(); assets.value = []; assetsTotal.value = 0; assetsLoaded.value = false
   bus.value = props.buses[0]?.code || ''; conn.value = {}
   if (!cats.value.length) cats.value = (await api.modelCategories().catch(() => [])).filter((c) => c.status !== 'disabled')
 })
@@ -136,13 +147,15 @@ async function save() {
   const body = { code: code.value.trim(), name: name.value.trim(), ...(props.gateway ? { gateway_id: props.gateway, bus: bus.value, ...(cFields.value.length ? { conn: buildConn(busDrv.value, conn.value) } : {}) } : {}),
     ...(idle.value ? { asset_id: +asset.value } : { model: { model_id: +model.value, ownership: ownership.value, ...(sn.value.trim() ? { sn: sn.value.trim() } : {}),
       ...(useSpec.value && chosenSpec.value && !chosenSpec.value.is_default ? { spec_id: chosenSpec.value.id } : {}) } }) }
+  const fb = formBody(formKind.value, fm.value, rated.value); if (fb) body.form = fb
   let d
   try { d = await api.assignDevice(props.project.id, body); emit('saved', d) } catch (e) { if (my === openSeq) { err.value = errText(e); busy.value = false } return }
   if (my !== openSeq) { if (isMeter.value && Object.keys(meterBody(ef, null)).length) toast.warning(`设备 ${d.code} 已配入草稿；用电配置没有保存（对话框被关掉了），请到「用电分类」页签补配`); return }   // 评审 r2 建议 2
   await saveEnergy(d, my, ef); if (my === openSeq) busy.value = false
 }
-const label = 'mb-1.5 block text-xs text-muted-foreground'
-const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可以再装回去', customer: '客户原有的硬件，移出即报废' }
+// 公共部分的模板（DeviceBaseFields）读写的状态
+const base = { cat, cats, brand, brands, model, modelOpts, modelQ, models, modelsMore, modelsTotal, showSpec, spec, specs, specErr, chosenSpec, loadSpecs, idle, ownership,
+  direct, sn, asset, assets, assetsLoaded, assetsMore, assetsTotal, assetQ, code, name, gateway: toRef(props, 'gateway'), buses: toRef(props, 'buses'), bus, cFields, conn, cErrs }
 </script>
 
 <template>
@@ -155,61 +168,12 @@ const OWN_HINT = { platform: '平台发的硬件，移出后回到闲置，可�
 
       <!-- 设备已配入、只差用电配置时设备部分整块置灰：再点只重试用电配置（评审 r1 必须修 1） -->
       <fieldset :disabled="!!created || busy" class="flex min-w-0 flex-col gap-4 disabled:opacity-60" data-testid="add-device-fields">
-      <div class="grid gap-3 sm:grid-cols-2">
-        <div><span :class="label">类别</span>
-          <Select v-model="cat"><SelectTrigger class="w-full max-md:h-10!" aria-label="类别" data-testid="pick-cat"><SelectValue placeholder="选类别" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="c in cats" :key="c.code" :value="c.code" class="max-md:min-h-10">{{ c.name }}</SelectItem></SelectContent></Select></div>
-        <div><span :class="label">品牌</span>
-          <Select v-model="brand" :disabled="!cat"><SelectTrigger class="w-full max-md:h-10!" aria-label="品牌" data-testid="pick-brand"><SelectValue :placeholder="cat && !brands.length ? '这个类别还没有型号' : '选品牌'" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="b in brands" :key="b.id" :value="b.id" class="max-md:min-h-10">{{ b.name }}</SelectItem></SelectContent></Select></div>
-        <div class="sm:col-span-2"><span :class="label">型号</span>
-          <Select v-model="model" :disabled="!brand"><SelectTrigger class="w-full max-md:h-10!" aria-label="型号" data-testid="pick-model"><SelectValue placeholder="选型号" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="m in modelOpts" :key="m.id" :value="String(m.id)" class="max-md:min-h-10">{{ m.model_no }} · {{ m.name }}</SelectItem></SelectContent></Select>
-          <Input v-if="cat && (modelsMore || modelQ)" v-model="modelQ" class="mt-1.5 h-8 text-xs max-md:h-10 max-md:text-base" placeholder="搜型号、名称、品牌" aria-label="搜索型号" data-testid="model-q" />
-          <p v-if="modelsMore" class="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="models-more">型号太多（共 {{ modelsTotal }} 个，只列前 {{ models.length }} 个），输入关键词缩小范围</p></div>
-        <div v-if="showSpec" class="sm:col-span-2" data-testid="spec-pick"><span :class="label">规格</span>
-          <Select v-model="spec" :disabled="!specs?.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="规格" data-testid="pick-spec"><SelectValue :placeholder="specErr ? '规格没取到' : '选规格'" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="s in specs || []" :key="s.id" :value="String(s.id)" class="max-md:min-h-10"><span class="font-mono">{{ s.model_no }}</span><span v-if="s.is_default" class="text-muted-foreground">（默认）</span><span v-if="ratedText(s.rated)" class="text-muted-foreground"> · {{ ratedText(s.rated) }}</span></SelectItem></SelectContent></Select>
-          <p v-if="specErr" class="mt-1 flex flex-wrap items-center gap-x-1 text-xs text-destructive" role="alert" data-testid="spec-err">规格没取到（{{ specErr }}）<Button type="button" variant="link" class="h-10 px-1 text-xs md:h-auto" data-testid="spec-retry" @click="loadSpecs()">重试</Button></p>
-          <p v-else-if="chosenSpec && !chosenSpec.is_default && ratedText(chosenSpec.rated)" class="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]" data-testid="spec-hint">额定参数会抄到这台设备：{{ ratedText(chosenSpec.rated) }}</p></div>
-
-        <template v-if="!idle">
-          <fieldset class="sm:col-span-2" data-testid="ownership"><legend :class="label">硬件归属</legend>
-            <div class="flex flex-wrap gap-x-5">
-              <!-- 原生单选藏起来（键盘、读屏照常），点的是整个标签：手机上 40px 高 -->
-              <label v-for="k in ['platform', 'customer']" :key="k" class="flex min-h-10 cursor-pointer items-center gap-2 text-sm md:min-h-8">
-                <input v-model="ownership" type="radio" name="add-ownership" :value="k" class="peer sr-only" :data-testid="`own-${k}`" />
-                <span class="grid size-4 place-items-center rounded-full border border-input peer-checked:border-primary peer-focus-visible:ring-2 peer-focus-visible:ring-ring/50 after:size-2 after:rounded-full after:bg-primary after:opacity-0 peer-checked:after:opacity-100" aria-hidden="true" />{{ OWNERSHIP[k] }}</label>
-            </div>
-            <p class="mt-0.5 text-xs text-muted-foreground" data-testid="own-hint">{{ OWN_HINT[ownership] }}{{ direct && ownership === 'customer' ? '。直营项目默认客户自有' : '' }}</p>
-          </fieldset>
-          <div class="sm:col-span-2"><label :class="label" for="add-sn">铭牌序列号（选填）</label>
-            <Input id="add-sn" v-model="sn" maxlength="100" class="font-mono max-md:h-10 max-md:text-base" placeholder="铭牌上的序列号，不填用资产编码" data-testid="dev-sn" /></div>
-        </template>
-        <div v-else class="sm:col-span-2" data-testid="idle-pick"><span :class="label">闲置硬件（本项目代理商名下、已分配的同型号）</span>
-          <Select v-model="asset" :disabled="!model || !assets.length"><SelectTrigger class="w-full max-md:h-10!" aria-label="闲置硬件" data-testid="pick-asset"><SelectValue :placeholder="!model ? '先选型号' : assetsLoaded && !assets.length ? '没有闲置的同型号硬件' : '选硬件'" /></SelectTrigger>
-            <SelectContent><SelectItem v-for="a in assets" :key="a.id" :value="String(a.id)" class="max-md:min-h-10"><span class="font-mono">{{ a.asset_code }}</span><span v-if="a.sn && a.sn !== a.asset_code" class="text-muted-foreground"> · {{ a.sn }}</span></SelectItem></SelectContent></Select>
-          <Input v-if="model && (assetsMore || assetQ)" v-model="assetQ" class="mt-1.5 h-8 font-mono text-xs max-md:h-10 max-md:text-base" placeholder="搜资产编码或铭牌序列号" aria-label="搜索硬件" data-testid="asset-q" />
-          <p v-if="assetsMore" class="mt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="assets-more">硬件太多（共 {{ assetsTotal }} 台，只列前 {{ assets.length }} 台），输入资产编码缩小范围</p></div>
-        <div v-if="!direct" class="sm:col-span-2 -mt-1">
-          <Button type="button" variant="link" class="h-10 px-0 text-xs md:h-auto" data-testid="toggle-idle" @click="idle = !idle">{{ idle ? '不用闲置硬件，按型号新建' : '从闲置硬件选（把移出后闲置的硬件装回去）' }}</Button></div>
-      </div>
-
-      <div class="grid gap-3 border-t pt-4 sm:grid-cols-2">
-        <div><span :class="label">位号</span><Input v-model="code" class="font-mono max-md:h-10 max-md:text-base" placeholder="如 meter-c2" aria-label="位号" data-testid="dev-code" /></div>
-        <div><span :class="label">名称</span><Input v-model="name" class="max-md:h-10 max-md:text-base" placeholder="如 2 号机电表" aria-label="名称" data-testid="dev-name" /></div>
-        <template v-if="gateway">
-          <div><span :class="label">总线（{{ gateway }}）</span>
-            <Select v-model="bus"><SelectTrigger class="w-full max-md:h-10!" aria-label="总线" data-testid="pick-bus"><SelectValue placeholder="选总线" /></SelectTrigger>
-              <SelectContent><SelectItem v-for="b in buses" :key="b.code" :value="b.code" class="max-md:min-h-10">{{ b.code }} · {{ DRIVER[b.driver] || b.driver }}</SelectItem></SelectContent></Select></div>
-          <div v-for="f in cFields" :key="f.key"><span :class="label">{{ f.label }}</span>
-            <Input v-model="conn[f.key]" :type="f.type || 'text'" :class="['max-md:h-10 max-md:text-base', f.type === 'number' ? 'tabular-nums' : 'font-mono']" :placeholder="f.placeholder" :aria-label="f.label" :data-testid="f.key === 'unit_id' ? 'dev-unit' : `dev-conn-${f.key}`"
-              :aria-invalid="conn[f.key] != null && conn[f.key] !== '' && !!cErrs[f.key]" />
-            <span v-if="conn[f.key] != null && conn[f.key] !== '' && cErrs[f.key]" class="mt-1 block text-xs text-destructive">{{ cErrs[f.key] }}</span></div>
-        </template>
-      </div>
+      <DeviceBaseFields :s="base" />
+      <DeviceFormFields v-if="formKind === 'device'" v-model:area="fm.area_id" :refs="eRefs" :show-area="showArea" />
+      <p v-else-if="KIND_NAME[formKind]" class="border-t pt-4 text-xs text-muted-foreground" data-testid="form-pending">{{ KIND_NAME[formKind] }}的专用表单（房间、接入方式等）下一版提供，暂时不能在这里配入。</p>
       </fieldset>
-      <section v-if="isMeter" class="flex flex-col gap-2 border-t pt-4" data-testid="add-energy">
+      <MeterFormFields v-if="formKind === 'meter'" v-model:form="fm" v-model:energy="eForm" :rated="rated" :refs="eRefs" :show-energy="isMeter" :disabled="!!created || busy" :busy="busy" />
+      <section v-else-if="isMeter" class="flex flex-col gap-2 border-t pt-4" data-testid="add-energy">
         <h4 class="text-sm font-medium">用电配置 <span class="text-xs font-normal text-muted-foreground">选填，配入后立即生效</span></h4>
         <EnergyFields v-model:form="eForm" :refs="eRefs" :disabled="busy" /></section>
       <p v-if="err" class="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive [overflow-wrap:anywhere]" data-testid="add-error">{{ err }}</p>

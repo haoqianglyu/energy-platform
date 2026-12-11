@@ -54,6 +54,9 @@ const TWIN = [{ click: '[data-testid=tab-twin]' }]
 const MS = { 'newco.mockModelSpec': '1' }, W360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 const ADD_DTSU = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("电表")' },
   { click: '[data-testid=pick-brand]' }, { click: '[role=option]:has-text("正泰")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("DTSU666 ·")' }]
+const CF = { 'newco.mockCategoryForms': '1' }
+const ADD_CHILLER = [{ click: '[data-testid=add-device]' }, { click: '[data-testid=pick-cat]' }, { click: '[role=option]:has-text("冷机")' }, { click: '[data-testid=pick-brand]' },
+  { click: '[role=option]:has-text("通用")' }, { click: '[data-testid=pick-model]' }, { click: '[role=option]:has-text("冷水机组")' }]
 // AI 问答（P2-13a）：模拟 AI_CHAT 开（看板 mock.js 读 newco.mockAiChat）；标准视口 + 360
 const CHAT = { 'newco.mockAiChat': '1' }, V360 = [...VIEWPORTS, { name: '360', width: 360, height: 780 }]
 // 孪生图工艺图在窄手机上不横滑（计划 §9.3）：看板模拟数据换站形（mock.js 的 newco.mock.twinBoard），360 / 375 / 390 三个宽度
@@ -249,6 +252,14 @@ export const PAGES = [
     steps: [{ click: '[data-testid=tab-specs]' }, { click: '[data-testid=spec-paste]' }, { fill: '[data-testid=paste-text]', value: '后缀\t完整型号\tct_ratio\ti_max_a\n-H\t\t300\t6\n-LONG-SUFFIX-FOR-WIDTH\tDTSU666-LONG-SUFFIX-FOR-WIDTH-CHECK\t400\t6' }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·选规格', storage: MS, viewports: W360, ready: '[data-testid=spec-pick]', strict: ['[data-testid=add-device-dialog]'],
     steps: [...DEVCFG, ...ADD_DTSU] },
+  // 按表单族分添加设备表单（P2-04a）：模拟 CATEGORY_FORMS 开（me.js、mockModels.js 读 newco.mockCategoryForms），用电分类也开（电表表单带用电配置、设备表单带区域）
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·电表表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=meter-form]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_DTSU] },
+  // 量整个对话框：冷机的假型号名很长（「冷水机组控制器 Modbus 映射 · 螺杆机控制器（经 BMS 网关）」），合并前公共部分的 grid 被它撑宽、要横着滑（P2-04a 评审第 1 轮）；开关关时也量一遍
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·设备表单', storage: { ...CF, ...EN }, viewports: W360, ready: '[data-testid=df-area]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_CHILLER] },
+  { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备·长型号名（表单开关关）', storage: EN, viewports: W360, ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
+    steps: [...DEVCFG, ...ADD_CHILLER] },
   { app: 'admin', path: '/models', name: '管理 型号库（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/models/2', name: '管理 型号详情（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }] },
   { app: 'admin', path: '/projects/21', name: '管理 项目详情·设备配置·添加设备（规格关，360）', viewports: [{ name: '360', width: 360, height: 780 }], ready: '[data-testid=ownership]', strict: ['[data-testid=add-device-dialog]'],
