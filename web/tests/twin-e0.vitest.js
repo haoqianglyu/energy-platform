@@ -212,6 +212,8 @@ test('看板（TwinProcess2D）里固化后的空压站：横滑、限高的尺�
         w = mount(TwinProcess2D, { props: { layout: lay, live: null, orient: 'h', minScale: 1, maxH: 540 } })
         await flushPromises()
         const r = [w.find('svg.tw2d, svg.tsc').attributes('style') || '', w.find('.tw2d-wrap').classes().includes('tw2d-scroll')]
+        // 只有外层 .tw2d-wrap 横滑：坐标式图里那层 .tsc-wrap 不能再是滚动框（否则可见区少 8 px、SVG 栅格化也不同，#148 第 1 轮）
+        if (w.find('.tsc-wrap').exists()) expect(w.find('.tsc-wrap').classes()).toContain('tsc-ext')
         w.unmount(); w = null
         return r
       }

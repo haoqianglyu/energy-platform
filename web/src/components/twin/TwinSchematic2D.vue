@@ -229,7 +229,7 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
       </div>
     </Card>
   </div>
-  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
+  <div ref="wrap" class="tsc-wrap" :class="{ 'tsc-ext': !ownScroll, 'tsc-scroll': over, 'tsc-scrolled': over && scrolled }" @scroll.passive="onScroll">
     <svg class="tsc" :viewBox="VB.join(' ')" :style="svgStyle || (ownScroll ? { minWidth: minW + 'px' } : null)" role="group" :aria-label="`${layout.station_name || ''} 工艺流程图`">
       <defs>
         <marker v-for="m in marks" :id="`tsc-a-${m}`" :key="m" :class="`tsc-${m}`" viewBox="0 0 8 8" refX="6" refY="4" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto">
@@ -277,6 +277,8 @@ const key = (e, id) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefa
 
 <style>
 .tsc-wrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
+/* 横滑由外面管（TwinProcess2D 的 .tw2d-scroll / 编辑器）：这里不再套一层滚动框——否则可见区被裁到外层内边距以内（比自动排布图窄约 8 px），SVG 栅格化也和自动排布图不同 */
+.tsc-wrap.tsc-ext{overflow:visible}
 .tsc{display:block;width:100%;height:auto}
 .tsc-scroll{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 40px),transparent)}
 .tsc-scrolled{-webkit-mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent);mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}
