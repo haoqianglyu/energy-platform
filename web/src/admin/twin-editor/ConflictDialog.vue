@@ -22,7 +22,7 @@ const opts = computed(() => {
   const mineNew = { act: 'overwrite', icon: Upload, b: '把我的改动存成新草稿', s: k === 'published' ? `你这份是从第 ${props.pubSeq ?? '—'} 版改出来的，发布它会盖掉第 ${props.info.seq} 版里对方的改动` : '你的改动存成一份新草稿', btn: '存成新草稿' }
   return [{ act: 'keep', icon: Clock, b: '先不保存，继续编辑', s: '你的改动留在这台电脑上，顶栏保持提醒，自动保存先停', btn: '继续编辑', rec: true },
     ...(k === 'draft' ? [{ act: 'load', icon: Download, b: '放弃我的，载入对方的', s: `你这 ${n} 处改动会丢掉`, btn: '载入对方的' },
-      { act: 'overwrite', icon: Upload, b: '用我的覆盖', s: `${who.value}那 ${props.info.theirs?.changes ?? ''} 处改动会被盖掉，找不回来`, btn: '用我的覆盖', danger: true }]
+      { act: 'overwrite', icon: Upload, b: '用我的覆盖', s: `${who.value}${props.info.theirs?.changes ? `那 ${props.info.theirs.changes} 处改动` : '那份草稿里的改动'}会被盖掉，找不回来`, btn: '用我的覆盖', danger: true }]
       : [{ act: 'load', icon: Download, b: k === 'published' ? `载入第 ${props.info?.seq} 版` : '也丢掉我的', s: `你这 ${n} 处改动会丢掉`, btn: k === 'published' ? '载入' : '丢掉我的' }, mineNew])]
 })
 const focusKeep = (e) => { e.preventDefault(); keepBtn.value?.[0]?.$el?.focus?.() }
@@ -43,7 +43,7 @@ const focusKeep = (e) => { e.preventDefault(); keepBtn.value?.[0]?.$el?.focus?.(
           <div class="rounded-[10px] border border-primary/35 bg-primary-soft px-3.5 py-3"><b class="flex items-center gap-1.5 text-[13.5px]"><User class="size-4" />你的（还没保存）</b>
             <p class="mt-1 leading-relaxed text-muted-foreground">{{ mine?.count }} 处改动{{ mine?.summary ? `：${mine.summary}` : '' }}<br>从 {{ hhmm(mine?.since) }} 开始改</p></div>
           <div class="rounded-[10px] border bg-card px-3.5 py-3"><b class="flex items-center gap-1.5 text-[13.5px]"><Users class="size-4" />{{ who }}的（已保存）</b>
-            <p class="mt-1 leading-relaxed text-muted-foreground">{{ info.theirs?.changes ?? '—' }} 处改动{{ info.theirs?.summary ? `：${info.theirs.summary}` : '' }}<br>{{ hhmm(info.at) }} 保存
+            <p class="mt-1 leading-relaxed text-muted-foreground">{{ info.theirs?.changes ? `${info.theirs.changes} 处改动${info.theirs.summary ? `：${info.theirs.summary}` : ''}` : '改了哪些没读到' }}<br>{{ hhmm(info.at) }} 保存
               <a :href="theirsUrl" target="_blank" rel="noopener" class="inline-flex items-center gap-0.5 font-medium text-primary hover:underline" data-testid="twin-conflict-theirs">看看对方的<ExternalLink class="size-3" /></a></p></div>
         </div>
         <div v-for="o in opts" :key="o.b" class="flex items-center gap-3 rounded-[10px] border bg-card px-3.5 py-2.5" :class="o.rec && 'border-primary shadow-[inset_0_0_0_1px_var(--ui-primary)]'">

@@ -1,5 +1,5 @@
-// 孪生图编辑器 E2：外壳和拖动（编辑器设计 §3.1、§3.3、§3.4、§3.6、§3.7、§5）。
-// 纯函数（视窗、取整、保存）直接测；路由门口和编辑器用真组件，只 mock 接口。拖动的手感（指针、对齐线）由端到端 tests/e2e/twin-editor.e2e.mjs 盖。
+// 孪生图编辑器 E2a：外壳、保存和冲突（编辑器设计 §3.1、§3.3、§3.4、§3.6、§3.7、§5）。
+// 纯函数（视窗、取整、保存）直接测；路由门口和编辑器用真组件，只 mock 接口（画布抛 move 用 $emit 模拟）。
 import { describe, test, expect, vi, afterEach, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { h, nextTick } from 'vue'
@@ -11,7 +11,7 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: { success: vi
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
-import { zoomAt, fitView, toGraph, clampZ, rnd } from '../src/admin/twin-editor/view.js'
+import { zoomAt, fitView, toGraph, clampZ, rnd, dropPipes } from '../src/admin/twin-editor/view.js'
 import { makeSaver } from '../src/admin/twin-editor/saver.js'
 import { moveNode, emptyOverlay, OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { snapMove } from '../src/admin/twin-editor/snap.js'
@@ -52,6 +52,13 @@ describe('视窗和取整（view.js）', () => {
       expect(Object.is(rnd(x), -0)).toBe(false)
     }
   })
+})
+
+test('未摆放的设备不在图上：去掉连着它们的工艺连线和拓扑管道，别的不动', () => {
+  const L = { devices: [], links: [['c1', 'v1'], ['c4', 'v1'], ['v1', 'd1']], topology: { pipes: [{ id: 'p1', a: ['c4'], b: ['v1'] }, { id: 'p2', a: ['v1'], b: ['d1'] }] } }
+  const o = dropPipes(L, new Set(['c4']))
+  expect(o.links).toEqual([['c1', 'v1'], ['v1', 'd1']]); expect(o.topology.pipes.map((p) => p.id)).toEqual(['p2'])
+  expect(dropPipes(L, new Set())).toBe(L); expect(dropPipes({ devices: [] }, new Set(['c4']))).toEqual({ devices: [] })
 })
 
 describe('保存（saver.js，§3.6 draft_rev 表）', () => {
@@ -170,6 +177,60 @@ describe('编辑器（§3.3、§3.4）', () => {
     expect($('twin-conflict').textContent).toContain('李工 刚把草稿发布成了第 8 版'); expect($('twin-conflict').textContent).toContain('发布它会盖掉第 8 版里对方的改动')
     $('twin-conflict-load').click(); await settle()
     expect(api.twinDraft).toHaveBeenCalledTimes(2); expect($('twin-undo').disabled).toBe(true); expect($('twin-editor').textContent).toContain('基于第 8 版')
+  })
+  test('对方丢弃了草稿：弹窗写「刚丢弃了草稿」；「存成新草稿」带 409 里的 draft_rev；对方发布了时也一样', async () => {
+    for (const [kind, status, copy] of [['discarded', {}, '李工 刚丢弃了草稿'], ['published', { published: { id: 8, seq: 8, mode: 'overlay' } }, '刚把草稿发布成了第 8 版']]) {
+      const save = vi.fn().mockRejectedValueOnce(conflict409(12)).mockResolvedValueOnce({ draft_rev: 13, at: '2026-12-10T06:40:00Z' })
+      const { cv } = await start({ api: { twinSaveDraft: save } })
+      cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+      api.twin.mockResolvedValue(STATUS(status))   // 草稿没了；published.seq 没变 = 丢弃，变了 = 发布
+      $('twin-save').click(); await settle()
+      expect($('twin-conflict').textContent, kind).toContain(copy); expect($('twin-conflict').textContent).toContain('你这边还有 1 处改动没保存')
+      if (kind === 'discarded') { expect($('twin-conflict-load').textContent).toBe('丢掉我的'); expect($('twin-conflict').textContent).toContain('发布过的第 7 版不受影响') }
+      $('twin-conflict-overwrite').click(); await settle()
+      expect(save.mock.calls[1][1]).toBe(12); expect(save.mock.calls[1][2].views['2d'].nodes.c1).toEqual([pos[0], pos[1] + 30])
+      expect(gone('twin-conflict')).toBe(true); expect($('twin-save-state').dataset.state).toBe('saved')
+      mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    }
+  })
+  test('冲突后状态接口也读失败：按「对方存了草稿」处理，对方的改动数写「没读到」，不出空白', async () => {
+    const { cv } = await start({ api: { twinSaveDraft: vi.fn().mockRejectedValue(conflict409(9)) } })
+    cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    api.twin.mockRejectedValue(new ApiError(502, '网关错误'))
+    $('twin-save').click(); await settle()
+    const t = $('twin-conflict').textContent
+    expect(t).toContain('别人刚改过这张图'); expect(t).toContain('改了哪些没读到'); expect(t).toContain('李工那份草稿里的改动会被盖掉'); expect(t).not.toMatch(/那\s+处/)
+  })
+  test('有对话框时 ⌘S / ⌘Z 不执行，也不放给浏览器（不弹「另存为」）', async () => {
+    const { cv } = await start()
+    cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    $('twin-relayout').click(); await settle(); expect($('twin-editor-ask').textContent).toContain('清掉全部手工位置')
+    for (const key of ['s', 'z']) {
+      const e = new KeyboardEvent('keydown', { key, metaKey: true, cancelable: true }); window.dispatchEvent(e)
+      expect(e.defaultPrevented, key).toBe(true)
+    }
+    await settle(); expect(api.twinSaveDraft).not.toHaveBeenCalled(); expect($('twin-undo').disabled).toBe(false)
+  })
+  test('关标签页：有改动才拦（preventDefault + returnValue）', async () => {
+    const { cv } = await start()
+    const ev = () => { const e = new Event('beforeunload', { cancelable: true }); e.returnValue = undefined; window.dispatchEvent(e); return e }
+    expect(ev().defaultPrevented).toBe(false)
+    cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    const e = ev(); expect(e.defaultPrevented).toBe(true); expect(e.returnValue).toBe('')
+  })
+  test('「保存并离开」：存上了才走；存出 409 留在编辑器、弹冲突窗', async () => {
+    let r = await start()
+    r.cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    $('twin-editor-back').click(); await settle(); $('twin-ask-保存并离开').click(); await settle()
+    expect(api.twinSaveDraft).toHaveBeenCalledTimes(1); expect(r.router.currentRoute.value.fullPath).toBe('/projects/21?tab=twin')
+    mounted.splice(0).forEach((w) => w.unmount()); document.body.innerHTML = ''
+    r = await start({ api: { twinSaveDraft: vi.fn().mockRejectedValue(conflict409(9)) } })
+    r.cv.vm.$emit('move', 'c1', [pos[0], pos[1] + 30]); await settle()
+    $('twin-editor-back').click(); await settle(); $('twin-ask-保存并离开').click(); await settle()
+    expect(r.router.currentRoute.value.path).toBe('/projects/21/twin'); expect($('twin-conflict').textContent).toContain('选一种处理')
+    expect(gone('twin-editor-ask')).toBe(true)
+    $('twin-conflict-keep').click(); await settle(); $('twin-editor-back').click(); await settle()
+    expect($('twin-editor-ask').textContent).toContain('有改动没保存')   // 那次没走成，之后离开照样先问
   })
   test('有改动没保存时离开先问；「不保存，离开」才走', async () => {
     const { cv, router } = await start()

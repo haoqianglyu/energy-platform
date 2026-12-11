@@ -16,3 +16,10 @@ export function fitView(f, w, h, pad = 40) {
 }
 /** 吸附后的坐标取整：snap.js 等间距可能给半像素，moveNode 存的是 Math.round；拖动中画的位置和松开后存的必须是同一个数 */
 export const rnd = (v) => Math.round(v) + 0   // + 0：不出 -0
+/** 编辑器里未摆放的设备不在图上（视觉稿 m1-main）：去掉连着它们的管道（工艺连线 links 和拓扑管道），设备照画在未摆放框里 */
+export function dropPipes(L, ids) {
+  if (!L || !ids.size) return L
+  const keep = (a, b) => !ids.has(a) && !ids.has(b)
+  return { ...L, ...(L.links && { links: L.links.filter(([a, b]) => keep(a, b)) }),
+    ...(L.topology?.pipes && { topology: { ...L.topology, pipes: L.topology.pipes.filter((p) => keep(p.a?.[0], p.b?.[0])) } }) }
+}

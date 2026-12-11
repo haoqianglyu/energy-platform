@@ -1,211 +1,72 @@
 <script setup>
-// 孪生图编辑器 E2：画布（编辑器设计 §3.2、§3.3，视觉稿 m1-main / m2-drag）。图用看板同一个坐标式渲染器 TwinSchematic2D 画，
-// viewBox 由这里管（view.js）；原位虚框、选中框、对齐线、等间距、未摆放框画在它的 overlay 插槽里，和图同一套坐标。
-// 拖动：按下设备就能拖，不用先选中；跟手移动，吸附 / 对齐线用 snap.js（⌥ 按住或关掉「吸附」不吸）；连着的管道由渲染器实时重走。
-// 松开抛 move(id, [x, y])，坐标和拖动中画的一样已取整；没挪动（点一下）不抛。Esc 回原位。拖到画布边上自动滚。
-// 缩放 25%–400%：⌘ / Ctrl + 滚轮或触控板捏合，以鼠标为中心；平移：滚轮 / 双指、空格 + 拖、中键拖；⌘0 适应窗口、⌘1 100%。
-import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { Minus, Plus, Grid3x3, Magnet, Hand } from '@lucide/vue'
+// 孪生图编辑器 E2a：画布（编辑器设计 §3.2，视觉稿 m1-main）。图用看板同一个坐标式渲染器 TwinSchematic2D 画，
+// viewBox 由这里管（view.js）：打开时适应窗口，左下浮条 − % + / 适应窗口。未摆放框画在它的 overlay 插槽里，和图同一套坐标。
+// 未摆放的设备不算在图上：画在未摆放框里、不画它们的管道（看板照旧画）。拖动、吸附、平移、滚轮缩放是 E2b。
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { Minus, Plus, Hand } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
 import { boxH, frame2D } from '@/twin/state.js'
-import { snapMove, TOL } from './snap.js'
-import { toGraph, zoomAt, fitView, clampZ, rnd } from './view.js'
+import { zoomAt, fitView, dropPipes } from './view.js'
 
-const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
+const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, hint: String, preview: Boolean })
 const emit = defineEmits(['move', 'select'])
-const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 }), grid = ref(true), snapOn = ref(true)
-const drag = shallowRef(null), pan = shallowRef(null), space = ref(false)
+const el = ref(null), size = ref({ w: 0, h: 0 }), v = ref({ x: 0, y: 0, z: 1 })
 const vb = computed(() => [v.value.x, v.value.y, size.value.w / v.value.z, size.value.h / v.value.z])
 const SVG_STYLE = { width: '100%', height: '100%' }
 
-// 设备占位（中心 + 宽高，同自动排布图的 boxH）：吸附、选中框、未摆放框都按它
+// 设备占位（中心 + 宽高，同自动排布图的 boxH）：未摆放框按它
 const boxes = computed(() => { const V = props.layout?.view2d || {}
   return (props.layout?.devices || []).filter((d) => V.nodes?.[d.id] && !V.bars?.[d.id]).map((d) => ({ id: d.id, name: d.name, x: +V.nodes[d.id][0], y: +V.nodes[d.id][1], ...boxH(d) })) })
-const boxOf = (id) => boxes.value.find((b) => b.id === id)
-// 拖动中：被拖的那台换成当前位置、排到最后（画在最上面）再交给渲染器，管道跟着重走
-const shown = computed(() => { const d = drag.value, L = props.layout, V = L?.view2d
-  return d?.moved ? { ...L, devices: [...L.devices.filter((x) => x.id !== d.id), ...L.devices.filter((x) => x.id === d.id)],
-    view2d: { ...V, nodes: { ...V.nodes, [d.id]: [d.x, d.y, ...V.nodes[d.id].slice(2)] } } } : L })
+const shown = computed(() => dropPipes(props.layout, new Set(props.unplaced)))
 const tray = computed(() => {
   const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id))
   if (!bs.length) return null
   const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map((b) => b.y - b.h / 2)) - 26   // 占位已含名称行；上面留出「未摆放 · N」
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
 })
-const sel = computed(() => { const d = drag.value, b = boxOf(d?.id || props.selected); return b && (d?.moved ? { ...b, x: d.x, y: d.y } : b) })
 
-// 对齐线：每个方向只留一条（中线优先），文字「左对齐 · 总装车间」
-const AX = { x: { start: '左对齐', center: '中线对齐', end: '右对齐' }, y: { start: '上对齐', center: '中线对齐', end: '下对齐' } }
-const names = (g) => g.ids.map((i) => boxOf(i)?.name).join('、')
-const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean))
-// 等间距：按取整后的位置重算两段（snap.js 给的可能是半像素），各标各的长度
-const gaps = computed(() => { const d = drag.value; if (!d?.moved) return []
-  return d.gaps.map((g) => { const c = g.axis === 'x' ? d.x : d.y, half = (g.axis === 'x' ? d.w : d.h) / 2
-    return { ...g, segs: [[g.segs[0][0], c - half], [c + half, g.segs[1][1]]] } }) })
-const dragHint = computed(() => { if (!drag.value?.moved) return null
-  return [...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
-const tip = computed(() => { const d = drag.value; if (!d?.moved) return null
-  const dx = d.x - d.ox, dy = d.y - d.oy
-  return { text: [`X ${d.x} · Y ${d.y}`, dx && `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}`, dy && `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`].filter(Boolean).join(' · '),
-    left: Math.min(Math.max((d.x - v.value.x) * v.value.z, 130), size.value.w - 130), top: (d.y + d.h / 2 - v.value.y) * v.value.z + 10 } })
-
-const rect = () => el.value.getBoundingClientRect()
-const at = (e) => { const r = rect(); return toGraph(v.value, e.clientX - r.left, e.clientY - r.top) }
-function nodeDown(id, e) {
-  if (props.preview || e.button !== 0 || space.value || !boxOf(id)) return
-  e.preventDefault()
-  const b = boxOf(id)
-  drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], ev: e }
-  listen(true)
-}
-function track(e) {
-  const d = drag.value
-  if (!d) return
-  if (!d.moved && Math.hypot(e.clientX - d.c0[0], e.clientY - d.c0[1]) < 3) return
-  const [gx, gy] = at(e), others = boxes.value.filter((b) => b.id !== d.id && !props.unplaced.includes(b.id))
-  const s = snapMove({ x: d.ox + gx - d.g0[0], y: d.oy + gy - d.g0[1], w: d.w, h: d.h }, others, { tol: TOL / v.value.z, free: e.altKey || !snapOn.value })
-  drag.value = { ...d, moved: true, x: rnd(s.x), y: rnd(s.y), guides: s.guides, gaps: s.gaps, ev: e }
-  edge(e)
-}
-function drop() {
-  const d = drag.value
-  stop()
-  if (d?.moved && (d.x !== d.ox || d.y !== d.oy)) emit('move', d.id, [d.x, d.y])
-}
-function stop() { drag.value = null; pan.value = null; listen(false); cancelAnimationFrame(raf); raf = 0 }
-// 拖到画布边上 28 px 以内：每帧往那边滚，越靠边越快
-let raf = 0, push = [0, 0]
-function edge(e) {
-  const r = rect(), f = (a, b) => (a < 28 ? -(28 - a) / 2 : b < 28 ? (28 - b) / 2 : 0)
-  push = [f(e.clientX - r.left, r.right - e.clientX), f(e.clientY - r.top, r.bottom - e.clientY)]
-  if ((push[0] || push[1]) && !raf) raf = requestAnimationFrame(roll)
-}
-function roll() {
-  raf = 0
-  if (!drag.value || !(push[0] || push[1])) return
-  v.value = { ...v.value, x: v.value.x + push[0] / v.value.z, y: v.value.y + push[1] / v.value.z }
-  track(drag.value.ev)
-}
-function bgDown(e) {
-  if (drag.value) return
-  if (e.button === 1 || (e.button === 0 && space.value)) { e.preventDefault(); pan.value = { c: [e.clientX, e.clientY], v: v.value }; listen(true) }
-  else if (e.button === 0 && !e.target.closest?.('.tw-node, .tsc-node')) emit('select', null)
-}
-function move(e) {
-  if (drag.value) return track(e)
-  const p = pan.value
-  if (p) v.value = { ...p.v, x: p.v.x - (e.clientX - p.c[0]) / p.v.z, y: p.v.y - (e.clientY - p.c[1]) / p.v.z }
-}
-function listen(on) {
-  const f = on ? addEventListener : removeEventListener
-  f('pointermove', move); f('pointerup', drop); f('pointercancel', stop)
-}
-function wheel(e) {
-  const r = rect()
-  if (e.ctrlKey || e.metaKey) v.value = zoomAt(v.value, v.value.z * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.006), e.clientX - r.left, e.clientY - r.top)
-  else v.value = { ...v.value, x: v.value.x + e.deltaX / v.value.z, y: v.value.y + e.deltaY / v.value.z }
-  if (drag.value) track(drag.value.ev)
-}
 const zoomBy = (k) => { v.value = zoomAt(v.value, v.value.z * k, size.value.w / 2, size.value.h / 2) }
-const zoomTo = (z) => zoomBy(clampZ(z) / v.value.z)
 const fit = () => { if (props.layout && size.value.w) v.value = fitView(frame2D(props.layout), size.value.w, size.value.h - 44) }   // 底下 44 留给缩放条
-defineExpose({ fit, zoomTo })
-
-const typing = (e) => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || e.target?.isContentEditable
-function key(e) {
-  if (typing(e)) return
-  const mod = e.metaKey || e.ctrlKey
-  const down = e.type === 'keydown', d = drag.value
-  if (e.key === ' ') { space.value = down; if (down && !e.target?.closest?.('button, a')) e.preventDefault() }
-  else if (e.key === 'Alt' && d?.moved) track({ clientX: d.ev.clientX, clientY: d.ev.clientY, altKey: down })   // ⌥ 按下 / 松开：当场重算吸附
-  else if (!down) return
-  else if (e.key === 'Escape' && d) { e.stopImmediatePropagation(); stop() }
-  else if (mod && e.key === '0') { e.preventDefault(); fit() }
-  else if (mod && e.key === '1') { e.preventDefault(); zoomTo(1) }
-  else if (mod && (e.key === '=' || e.key === '+')) { e.preventDefault(); zoomBy(1.25) }
-  else if (mod && e.key === '-') { e.preventDefault(); zoomBy(0.8) }
-}
+defineExpose({ fit })
 let ro = null, fitted = false
-onMounted(() => {
-  ro = new ResizeObserver(([x]) => { size.value = { w: x.contentRect.width, h: x.contentRect.height } })
-  ro.observe(el.value)
-  addEventListener('keydown', key, true); addEventListener('keyup', key, true)
-})
+onMounted(() => { ro = new ResizeObserver(([x]) => { size.value = { w: x.contentRect.width, h: x.contentRect.height } }); ro.observe(el.value) })
 watch(() => [size.value.w, !!props.layout], () => { if (!fitted && size.value.w && props.layout) { fitted = true; fit() } })
-onBeforeUnmount(() => { ro?.disconnect(); stop(); removeEventListener('keydown', key, true); removeEventListener('keyup', key, true) })
-const dots = computed(() => grid.value && !props.preview ? { backgroundSize: `${20 * v.value.z}px ${20 * v.value.z}px`, backgroundPosition: `${-v.value.x * v.value.z}px ${-v.value.y * v.value.z}px` } : { backgroundImage: 'none' })
+onBeforeUnmount(() => ro?.disconnect())
+// 点阵间距 = 吸附步长 10 px（snap.js GRID）× 缩放；缩到 75% 以下点太密，隔一个画一个（仍落在格点上）
+const dots = computed(() => { if (props.preview) return { backgroundImage: 'none' }
+  const s = 10 * (v.value.z < 0.75 ? 2 : 1) * v.value.z
+  return { backgroundSize: `${s}px ${s}px`, backgroundPosition: `${-v.value.x * v.value.z}px ${-v.value.y * v.value.z}px` } })
 const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium hover:bg-muted'
 </script>
 
 <template>
-  <div ref="el" class="ted-stage" :class="{ 'ted-pan': space || pan, 'ted-dragging': drag?.moved, 'ted-preview': preview }" :style="dots" data-testid="twin-canvas"
-       @pointerdown="bgDown" @wheel.prevent="wheel" @auxclick.prevent>
-    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" @select="(id) => emit('select', id)" @node-pointerdown="nodeDown">
+  <div ref="el" class="ted-stage" :class="{ 'ted-preview': preview }" :style="dots" role="application" aria-label="孪生图画布" data-testid="twin-canvas">
+    <TwinSchematic2D v-if="layout && size.w" :layout="shown" :live="live" :view-box="vb" :svg-style="SVG_STYLE" @select="(id) => emit('select', id)">
       <template #overlay>
         <g class="ted-ov" pointer-events="none" :style="{ fontSize: `${11 / v.z}px` }">
           <g v-if="tray" data-testid="twin-tray"><rect class="ted-tray" :x="tray.x" :y="tray.y" :width="tray.w" :height="tray.h" :rx="12" />
             <text class="ted-tray-t" :x="tray.x + 12" :y="tray.y + 18">未摆放 · {{ tray.n }}</text></g>
-          <template v-if="drag?.moved">
-            <rect class="ted-ghost" :x="drag.ox - drag.w / 2" :y="drag.oy - drag.h / 2" :width="drag.w" :height="drag.h" rx="10" />
-            <g v-for="g in guides" :key="g.axis" data-testid="twin-guide">
-              <path class="ted-guide" :d="g.axis === 'x' ? `M${g.at},${g.from - 24}V${g.to + 24}` : `M${g.from - 24},${g.at}H${g.to + 24}`" />
-              <text class="ted-guide-t" :x="g.axis === 'x' ? g.at + 6 / v.z : (g.from + g.to) / 2" :y="g.axis === 'x' ? g.from - 12 : g.at - 6 / v.z" :text-anchor="g.axis === 'x' ? 'start' : 'middle'">{{ AX[g.axis][g.kind] }} · {{ names(g) }}</text>
-            </g>
-            <g v-for="g in gaps" :key="'gap' + g.axis" class="ted-gap">
-              <template v-for="(s, i) in g.segs" :key="i">
-                <path class="ted-guide-s" :d="g.axis === 'x' ? `M${s[0]},${g.cross}H${s[1]}M${s[0]},${g.cross - 4}v8M${s[1]},${g.cross - 4}v8` : `M${g.cross},${s[0]}V${s[1]}M${g.cross - 4},${s[0]}h8M${g.cross - 4},${s[1]}h8`" />
-                <text class="ted-guide-t" :x="g.axis === 'x' ? (s[0] + s[1]) / 2 : g.cross + 8 / v.z" :y="g.axis === 'x' ? g.cross - 6 / v.z : (s[0] + s[1]) / 2" :text-anchor="g.axis === 'x' ? 'middle' : 'start'">{{ s[1] - s[0] }}</text>
-              </template>
-            </g>
-          </template>
-          <g v-if="sel && !preview" data-testid="twin-sel">
-            <rect class="ted-sel" :x="sel.x - sel.w / 2 - 4" :y="sel.y - sel.h / 2 - 4" :width="sel.w + 8" :height="sel.h + 8" rx="12" />
-            <rect v-for="(c, i) in [[-1, -1], [1, -1], [-1, 1], [1, 1]]" :key="i" class="ted-sel-h" :x="sel.x + c[0] * (sel.w / 2 + 4) - 3.5 / v.z" :y="sel.y + c[1] * (sel.h / 2 + 4) - 3.5 / v.z" :width="7 / v.z" :height="7 / v.z" :rx="1.5 / v.z" />
-          </g>
         </g>
       </template>
     </TwinSchematic2D>
-    <Transition name="ted-fade"><div v-if="dragHint !== null ? true : hint" class="ted-hint" data-testid="twin-hint">
-      <template v-if="dragHint !== null"><span v-if="dragHint">{{ dragHint }}</span><span class="opacity-70">按住</span><kbd>⌥</kbd><span class="opacity-70">暂时不吸附 · Esc 放回原处</span></template>
-      <template v-else><Hand class="size-4" />{{ hint }}</template>
-    </div></Transition>
-    <div v-if="tip" class="ted-tip" :style="{ left: tip.left + 'px', top: tip.top + 'px' }" data-testid="twin-drag-tip">{{ tip.text }}</div>
-    <div class="ted-float" @pointerdown.stop>
+    <Transition name="ted-fade"><div v-if="hint" class="ted-hint" data-testid="twin-hint"><Hand class="size-4" />{{ hint }}</div></Transition>
+    <div class="ted-float">
       <button type="button" :class="BTN" class="w-7 justify-center px-0 text-muted-foreground" aria-label="缩小" @click="zoomBy(0.8)"><Minus class="size-3.5" /></button>
       <span class="min-w-11 text-center font-mono text-xs" data-testid="twin-zoom">{{ Math.round(v.z * 100) }}%</span>
       <button type="button" :class="BTN" class="w-7 justify-center px-0 text-muted-foreground" aria-label="放大" @click="zoomBy(1.25)"><Plus class="size-3.5" /></button>
-      <span class="ted-sep" /><button type="button" :class="BTN" title="⌘0" @click="fit">适应窗口</button>
-      <template v-if="!preview"><span class="ted-sep" />
-        <button type="button" :class="[BTN, grid && 'ted-on']" :aria-pressed="grid" @click="grid = !grid"><Grid3x3 class="size-3.5" />网格</button>
-        <button type="button" :class="[BTN, snapOn && 'ted-on']" :aria-pressed="snapOn" title="按住 ⌥ 暂时不吸附" @click="snapOn = !snapOn"><Magnet class="size-3.5" />吸附</button></template>
+      <span class="ted-sep" /><button type="button" :class="BTN" @click="fit">适应窗口</button>
     </div>
   </div>
 </template>
 
 <style>
-.ted-stage{--ted-guide:#d6338a;--ted-sel-soft:rgb(8 39 86/.05)}
-:root[data-theme="dark"] .ted-stage{--ted-guide:#ff5fb0;--ted-sel-soft:rgb(255 255 255/.07)}
 .ted-stage{position:relative;flex:1;min-width:0;overflow:hidden;touch-action:none;user-select:none;background-color:var(--tw-bg);background-image:radial-gradient(var(--tw-dot) 1px,transparent 1.2px)}
 .ted-stage .tsc-root,.ted-stage .tsc-wrap{height:100%}
-.ted-stage .tw-node,.ted-stage .tsc-node{cursor:grab}
-.ted-stage.ted-preview .tw-node{cursor:default}
-.ted-stage.ted-dragging,.ted-stage.ted-dragging .tw-node{cursor:grabbing}
-.ted-stage.ted-pan,.ted-stage.ted-pan .tw-node{cursor:grab}
 .ted-ov text{font-family:var(--font-mono);font-weight:600}
 .ted-tray{fill:none;stroke:var(--ui-warning);stroke-width:1.25;stroke-dasharray:5 4;vector-effect:non-scaling-stroke}
 .ted-tray-t{fill:var(--ui-warning-ink);font-family:var(--font-sans)!important;font-weight:500!important}
-.ted-ghost{fill:none;stroke:var(--tw-line);stroke-width:1.25;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
-.ted-guide{stroke:var(--ted-guide);stroke-width:1;stroke-dasharray:4 3;fill:none;vector-effect:non-scaling-stroke}
-.ted-guide-s{stroke:var(--ted-guide);stroke-width:1;fill:none;vector-effect:non-scaling-stroke}
-.ted-guide-t{fill:var(--ted-guide)}
-.ted-sel{fill:var(--ted-sel-soft);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
-.ted-sel-h{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .ted-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--ui-foreground);color:var(--ui-background);font-size:12.5px;font-weight:500;box-shadow:0 4px 14px rgb(0 0 0/.18);white-space:nowrap;pointer-events:none;z-index:2}
-.ted-hint kbd{display:inline-flex;min-width:18px;height:18px;align-items:center;justify-content:center;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);font:500 10.5px var(--font-mono)}
-.ted-tip{position:absolute;transform:translateX(-50%);padding:3px 8px;border-radius:6px;background:var(--ui-foreground);color:var(--ui-background);font:500 11px var(--font-mono);white-space:nowrap;pointer-events:none;z-index:2}
 .ted-float{position:absolute;left:14px;bottom:14px;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--ui-card);border:1px solid var(--ui-border);box-shadow:0 2px 8px rgb(0 0 0/.08);z-index:2}
-.ted-float .ted-on{background:var(--ui-primary-soft);color:var(--ui-primary)}
-:root[data-theme="dark"] .ted-float .ted-on{color:#8fd6cb}
 .ted-sep{width:1px;height:16px;background:var(--ui-border);margin:0 3px}
 .ted-fade-enter-active,.ted-fade-leave-active{transition:opacity .15s}.ted-fade-enter-from,.ted-fade-leave-to{opacity:0}
 @media (prefers-reduced-motion:reduce){.ted-fade-enter-active,.ted-fade-leave-active{transition:none}}

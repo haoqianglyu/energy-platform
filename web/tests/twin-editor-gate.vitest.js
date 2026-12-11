@@ -35,3 +35,12 @@ test('手机：「编辑请用电脑打开」+ 草稿只读预览，编辑器那
   await open(false)
   expect($('twin-editor')).not.toBeNull(); expect(loaded.n).toBe(1)
 })
+
+test('提示条真的显示出来（这条路由不在 AdminLayout 里，门口自己挂了 Toaster；这里不 mock vue-sonner）', async () => {
+  me.value = fixtureMe('platform_admin')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => {}) } })
+  const w = await open(true)
+  $('twin-copy-link').click(); await settle(); await new Promise((r) => setTimeout(r, 50)); await settle()
+  expect(document.body.textContent).toContain('链接已复制，到电脑上打开')
+  w.unmount(); document.body.innerHTML = ''
+})

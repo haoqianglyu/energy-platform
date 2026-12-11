@@ -109,7 +109,8 @@ onBeforeRouteLeave((to) => {
     { label: '保存并离开', run: async () => { if ((await save()) === 'ok') go(to.fullPath) } }] }
   return false
 })
-const go = (to) => { bypass = true; router.push(to) }
+// 跳转被别的守卫拦下（返回 NavigationFailure）时复位，之后离开照样先问
+const go = async (to) => { bypass = true; if (await router.push(to).catch(() => true)) bypass = false }
 async function run(a) { busy.value = true; try { await a.run() } finally { busy.value = false; ask.value = null } }
 // 发布…：先把没存的存掉，回到页签用发布弹窗（E3 在编辑器里直接开）
 async function publish() { if (dirty.value && (await save()) !== 'ok') return; go(tab) }
@@ -123,14 +124,15 @@ function tipSeen() { if (tip.value) { tip.value = false; ls((s) => s.setItem(TIP
 const hint = computed(() => (editing.value && !preview.value && tip.value ? '拖设备调位置，管道自动跟着走 · ⌘ + 滚轮缩放 · 空格 + 拖动平移' : ''))
 
 function key(e) {
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) || ask.value || cfOpen.value) return
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName)) return
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase()
+  if (ask.value || cfOpen.value) { if (mod && 'szy'.includes(k)) e.preventDefault(); return }   // 有对话框：不做，但也不让浏览器弹「另存为」
   if (mod && k === 's') { e.preventDefault(); save() }
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
   else if (e.key === 'Escape') sel.value = null
 }
-const unload = (e) => { if (dirty.value) e.preventDefault() }
+const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和较老的浏览器只认它
 let timer = 0
 async function poll() { try { live.value = await api.twinLive(sid) } catch (e) { if ([402, 403, 404].includes(e?.status)) clearInterval(timer) } }
 onMounted(() => { load(); poll(); timer = setInterval(poll, 5000); addEventListener('keydown', key); addEventListener('beforeunload', unload) })
@@ -186,7 +188,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
       <template v-else>
         <p v-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
-        <Canvas :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)" />
+        <Canvas :layout="shown" :live="live" :unplaced="unplaced" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)" />
       </template>
     </main>
 

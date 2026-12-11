@@ -9,11 +9,13 @@ import { toast } from 'vue-sonner'
 import { ArrowLeft, Monitor, Copy, Eye, Lock } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { Toaster } from '@/components/ui/sonner'
 import TwinProcess2D from '@/components/twin/TwinProcess2D.vue'
 import Notice from '../twin-editor/Notice.vue'
 import { can } from '../me.js'
 import { api } from '../api.js'
 import { canEditTwin } from '../twin.js'
+import { theme } from '../../theme.js'
 import '../twin-host.css'
 
 const TwinEditor = defineAsyncComponent(() => import('./TwinEditor.vue'))
@@ -33,6 +35,8 @@ const copy = async () => { try { await navigator.clipboard.writeText(location.hr
 </script>
 
 <template>
+  <!-- 这条路由不在 AdminLayout 里，提示条（保存失败的原因、链接已复制）要自己挂 -->
+  <Toaster :theme="theme === 'dark' ? 'dark' : 'light'" :position="phone ? 'top-center' : 'bottom-right'" :duration="3500" rich-colors />
   <TwinEditor v-if="!phone && rw" :key="sid" />
   <div v-else class="ui-scope min-h-svh bg-background text-foreground" data-testid="twin-editor-gate">
     <header class="sticky top-0 z-10 flex h-[52px] items-center gap-2.5 border-b bg-background px-3.5">
