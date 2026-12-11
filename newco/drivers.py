@@ -26,7 +26,7 @@ from datetime import datetime
 from typing import Callable, NamedTuple
 
 from .modbus_ro import ModbusReadError, ReadOnlyModbusRtu, ReadOnlyModbusTcp
-from .pointmap import BAD_COMM, GOOD, Device, Poll, decode
+from .pointmap import BAD_COMM, GOOD, REG_COUNT, Device, Poll, decode
 
 log = logging.getLogger("drivers")
 
@@ -118,7 +118,7 @@ class _Modbus(PollDriver):
         t = dev.template
         for p in poll.points:
             off = p.addr - poll.start
-            v, q = decode(t, p, regs[off:off + (2 if p.type == "float32" else 1)])
+            v, q = decode(t, p, regs[off:off + REG_COUNT[p.type]])
             out.append(Reading(dev.id, p.key, None if v is None else round(v, 6), q, p.unit))
         return out
 

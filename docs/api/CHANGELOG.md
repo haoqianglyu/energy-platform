@@ -3,6 +3,16 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-27a：点表数据类型 32 位整数、按位取值（开关 `POINT_TYPES_EXT`，默认关）
+
+- `POST /api/admin/models/profile-plan` 测点行加可选字段 `bit`（整数 0–15，超出 422）：取 16 位寄存器的第几位（0 = 最低位），值 0 / 1。`type` 字段说明补一句开关开时另收 `uint32` / `int32`。
+  - 开关关（默认）：`uint32` / `int32` 的行与原来同一句「暂不支持」；带 `bit` 的行标「按位取值（bit）暂不支持」、不放进点表（原来带 `bit` 是 422 未知字段）。不带新写法的请求，响应与原来相同。
+  - 开关开：`uint32` / `int32` 各占 2 个寄存器（字序跟点表 `byte_order`，四种都认）；`bit` 只能用在 `uint16` / `int16`、不能带倍率；同一寄存器上取不同位的几行不算地址重叠，合进同一个轮询块。
+- 点表发布校验（`POST /api/admin/models/profiles/{profile_id}/publish` 的 422、型号详情各版本的 `errors`）：开关关时新类型和 `bit` 报「暂不支持」；开时查 `bit` 的类型、取值、倍率，同一寄存器同一位算重叠。
+- `GET /api/admin/me` 的 `features`：开关开时多一个 `point_types_ext: true`；关时不出现，响应与原来一字不差。
+- 配置包（不是接口）：含新写法时多一个顶层字段 `min_gateway_version: "0.3.0"`，0.3.0 以下的网关整包拒收、保留旧配置；不含时配置包与原来逐字节相同。无破坏性变更。
+- 本地 YAML 点表（网关 `config_source: local`、模拟器，不是接口）：原来写了 `bit` 会被忽略、按完整 16 位解码；升级后网关进程环境 `POINT_TYPES_EXT` 不是 `1` 时照旧忽略（打一条警告日志），采集值与原来逐值相同；设成 `1` 才按位解码。
+
 ## 2026-12-10 · P2-01b：规格接口、配入带规格（开关 `MODEL_SPEC`，默认关）
 
 - 新接口（分组「型号库」，开关关时整组 `404 feature_disabled`）：`GET/POST /api/admin/models/{model_id}/specs`（规格列表 / 新建）、`PATCH /api/admin/models/{model_id}/specs/{spec_id}`（修改）、`POST /api/admin/models/{model_id}/specs/batch`（批量粘贴，1–200 行，有一行不对整批不写，`422` 带 `rows: [{row, errors}]`）。权限同型号库：读 = 平台、代理商管理员（代理商只看启用的型号下启用的规格），写只给平台管理员；客户侧 403。写记审计 `model.spec_create` / `model.spec_update`。

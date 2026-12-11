@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
+import os
 import struct
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -18,10 +20,16 @@ import yaml
 GOOD, UNCERTAIN, BAD, BAD_OPEN, BAD_OVER, BAD_COMM, STALE = (
     "GOOD", "UNCERTAIN", "BAD", "BAD_OPEN", "BAD_OVER", "BAD_COMM", "STALE")
 
-REG_COUNT = {"float32": 2, "uint16": 1, "int16": 1}
+REG_COUNT = {"float32": 2, "uint16": 1, "int16": 1, "uint32": 2, "int32": 2}
+# 0.3.0 起才认的写法（P2-27a）：32 位整数，和 16 位类型上的按位取值（bit 0–15，取出 0 / 1）。老网关结构白名单不认，整包拒收
+EXT_TYPES = ("uint32", "int32")
+BIT_TYPES = ("uint16", "int16")
+EXT_MIN_GATEWAY = "0.3.0"
 # 字节序简写（方案 3.2：寄存器内字节序、跨寄存器字序分开）。float32 的 4 个字节记为 A B C D（A 最高位）
 BYTE_ORDERS = {"ABCD": ("big", "big"), "CDAB": ("little", "big"), "BADC": ("big", "little"), "DCBA": ("little", "little")}
 BAD_CONFIG = "BAD_CONFIG"
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,7 @@ class Point:
     expected_interval_s: float | None = None   # 预期上报周期（stale 判定 = max(60, 3 × 周期)，方案 v3 修订 §3.4）
     field: str | None = None                   # 推送型（LoRa）：解码后 JSON 里的字段名
     note: str = ""
+    bit: int | None = None                     # 16 位类型按位取值：取第 bit 位（0 = 最低位），值 0 / 1
 
 
 @dataclass(frozen=True)
@@ -111,8 +120,39 @@ def _float32_to_regs(v: float, word: str, byte: str) -> list[int]:
     return r
 
 
+def _regs_to_u32(regs: list[int], word: str, byte: str) -> int:
+    """两个寄存器 → 32 位无符号整数（字节序口径同 float32）。"""
+    r = list(regs[:2])
+    if byte == "little":
+        r = [_swap16(x) for x in r]
+    if word == "little":
+        r.reverse()
+    return (r[0] << 16) | r[1]
+
+
+def _u32_to_regs(v: int, word: str, byte: str) -> list[int]:
+    r = [(v >> 16) & 0xFFFF, v & 0xFFFF]
+    if word == "little":
+        r.reverse()
+    if byte == "little":
+        r = [_swap16(x) for x in r]
+    return r
+
+
+def uses_ext(content: dict) -> bool:
+    """点表内容里有没有 0.3.0 起才认的写法（uint32 / int32、bit）。"""
+    return any(isinstance(p, dict) and (p.get("type") in EXT_TYPES or "bit" in p) for p in content.get("points") or [])
+
+
 def decode(t: Template, p: Point, regs: list[int]) -> tuple[float | None, str]:
     """寄存器 → (工程值, 质量码)。"""
+    if p.bit is not None and p.type in BIT_TYPES:
+        return float((regs[0] >> p.bit) & 1), GOOD
+    if p.type in EXT_TYPES:
+        raw = _regs_to_u32(regs, t.word_order, t.byte_order)
+        if p.type == "int32" and raw & 0x80000000:
+            raw -= 0x100000000
+        return raw * p.scale, GOOD
     if p.type == "float32":
         raw = _regs_to_float32(regs, t.word_order, t.byte_order)
         if math.isnan(raw) or math.isinf(raw):
@@ -137,8 +177,15 @@ def decode(t: Template, p: Point, regs: list[int]) -> tuple[float | None, str]:
     raise ValueError(f"unknown type {p.type}")
 
 
-def encode(t: Template, p: Point, value: float) -> list[int]:
-    """工程值 → 寄存器（模拟器用）。"""
+def encode(t: Template, p: Point, value: float, prev: list[int] | None = None) -> list[int]:
+    """工程值 → 寄存器（模拟器用）。按位取值的测点只改自己那一位，其余位取 prev（同一寄存器上的别的位）。"""
+    if p.bit is not None and p.type in BIT_TYPES:
+        base = prev[0] if prev else 0
+        return [(base | (1 << p.bit)) if value else (base & ~(1 << p.bit) & 0xFFFF)]
+    if p.type in EXT_TYPES:
+        lo, hi = (-0x80000000, 0x7FFFFFFF) if p.type == "int32" else (0, 0xFFFFFFFF)
+        raw = max(lo, min(hi, round(value / p.scale)))
+        return _u32_to_regs(raw & 0xFFFFFFFF, t.word_order, t.byte_order)
     if p.type == "float32":
         return _float32_to_regs(value / p.scale, t.word_order, t.byte_order)
     if p.type == "int16":
@@ -156,6 +203,12 @@ def encode(t: Template, p: Point, value: float) -> list[int]:
     raise ValueError(f"unknown type {p.type}")
 
 
+def write_regs(img: list[int], t: Template, p: Point, value: float) -> None:
+    """模拟器把一个测点写进寄存器镜像（按位取值的测点不动同一寄存器上的别的位）。"""
+    regs = encode(t, p, value, img[p.addr:p.addr + 1] if p.bit is not None else None)
+    img[p.addr:p.addr + len(regs)] = regs
+
+
 # ---------- 加载 ----------
 
 def parse_byte_order(bo) -> tuple[str, str]:
@@ -169,15 +222,28 @@ def parse_byte_order(bo) -> tuple[str, str]:
     return bo.get("word", "big"), bo.get("byte", "big")
 
 
-def _load_templates(doc: dict) -> dict[str, Template]:
+def local_bit_enabled() -> bool:
+    """本地 YAML 点表认不认 bit。改前解析器忽略 bit、按完整 16 位解码；为了升级后老 YAML 采集值逐值不变，
+    本地 YAML 只有网关进程环境 POINT_TYPES_EXT=1 时才按位解码。云端配置包不看这个（有 min_gateway_version 和结构校验保护）。"""
+    return os.environ.get("POINT_TYPES_EXT", "0") == "1"
+
+
+def _load_templates(doc: dict, local: bool = False) -> dict[str, Template]:
+    """local=True：来自本地 YAML（load_site / 模拟器）。开关关时忽略 bit（同改前），打一条警告。"""
     out = {}
+    keep_bit = not local or local_bit_enabled()
     for name, td in doc["templates"].items():
         word, byte = parse_byte_order(td.get("byte_order"))
+        if not keep_bit:
+            ignored = [str(pd.get("key")) for pd in td["points"] if pd.get("bit") is not None]
+            if ignored:
+                log.warning("本地点表 %s 的测点 %s 带 bit，POINT_TYPES_EXT 未开，按改前行为忽略 bit、按完整 16 位解码",
+                            name, ", ".join(ignored))
         pts = {pd["key"]: Point(key=pd["key"], addr=int(pd.get("addr", -1)), type=pd.get("type", "float32"),
                                 unit=pd.get("unit", ""), scale=float(pd.get("scale", 1.0)),
                                 convert=pd.get("convert"), counter=bool(pd.get("counter", False)),
                                 expected_interval_s=pd.get("expected_interval_s"), field=pd.get("field"),
-                                note=pd.get("note", ""))
+                                note=pd.get("note", ""), bit=pd.get("bit") if keep_bit else None)
                for pd in td["points"]}
         transport = td.get("transport", "modbus")
         polls = []
@@ -211,13 +277,13 @@ def load_site(path: str | Path) -> Site:
     pm_bytes = pm_path.read_bytes()
     # 配置版本 = 两份文件内容的哈希，随每条采样上报（方案 3.5 cfg_version）
     cfg_version = hashlib.sha256(site_bytes + b"\0" + pm_bytes).hexdigest()[:12]
-    return site_from_docs(site, yaml.safe_load(pm_bytes), cfg_version)
+    return site_from_docs(site, yaml.safe_load(pm_bytes), cfg_version, local=True)
 
 
-def site_from_docs(site: dict, pm_doc: dict, cfg_version: str) -> Site:
+def site_from_docs(site: dict, pm_doc: dict, cfg_version: str, local: bool = False) -> Site:
     """从已解析的站点配置 + 点表文档构造 Site。load_site() 和云端配置包（newco.siteconf，二期第 7 段）共用这一条路径，
     默认值和类型转换两边天然一致（等价性检查的前提）。"""
-    templates = _load_templates(pm_doc)
+    templates = _load_templates(pm_doc, local=local)
     devices = []
     for d in site["devices"]:
         t = templates[d["template"]]

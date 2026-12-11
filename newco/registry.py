@@ -47,6 +47,33 @@ def template_content(td: dict) -> dict:
     return {k: v for k, v in td.items() if k not in HEADER}
 
 
+def point_types_ext() -> bool:
+    """P2-27a 开关（默认关）：点表能不能用 uint32 / int32 和按位取值（bit）。没有 OTA，打开前要用到新类型的网关
+    已经手工升到 pointmap.EXT_MIN_GATEWAY（deploy/gateway/push.sh）；关时发布校验和上传预演都报「暂不支持」。"""
+    return os.environ.get("POINT_TYPES_EXT", "0") == "1"
+
+
+def _bit(p: dict):
+    b = p.get("bit")
+    return b if isinstance(b, int) and not isinstance(b, bool) else None
+
+
+def ext_issues(p: dict) -> list[str]:
+    """新类型（uint32 / int32、bit）的问题。发布校验和上传预演（newco/pollplan.py）共用。"""
+    key, typ = p.get("key"), p.get("type", "float32")
+    if not point_types_ext():
+        return ([f"测点 {key} 的数据类型 {typ} 暂不支持"] if typ in pointmap.EXT_TYPES else []) + \
+               ([f"测点 {key} 的按位取值（bit）暂不支持"] if "bit" in p else [])
+    if "bit" not in p:
+        return []
+    if typ not in pointmap.BIT_TYPES:
+        return [f"测点 {key} 的按位取值只能用在 {' / '.join(pointmap.BIT_TYPES)} 上"]
+    errs = [] if _bit(p) is not None and 0 <= p["bit"] <= 15 else [f"测点 {key} 的 bit 必须是 0–15 的整数"]
+    if p.get("convert") is not None or p.get("scale", 1) != 1:
+        errs.append(f"测点 {key} 按位取值，不能再带倍率或换算（取出的就是 0 / 1）")
+    return errs
+
+
 def validate_profile(content) -> list[str]:
     """发布前校验，返回问题清单（空 = 通过）。每条都指出是哪个测点 / 地址。
     形状不对（addr 是字符串、key 是列表……）时不抛异常，统一成一条错误：型号详情对每个版本都调它，抛了就整页 500。"""
@@ -98,7 +125,7 @@ def _validate_profile(content) -> list[str]:
             errs.append(f"points[{i}] 必须是对象")
             continue
         key = p.get("key")
-        errs += point_issues(p)
+        errs += point_issues(p) + ext_issues(p)
         if key in seen:
             errs.append(f"测点 {key} 重复（points[{seen[key]}] 与 points[{i}]）")
         seen.setdefault(key, i)
@@ -108,13 +135,16 @@ def _validate_profile(content) -> list[str]:
             fc = next((pl.get("fc") for pl in polls if pl.get("start", 0) <= a < pl.get("start", 0) + pl.get("count", 0)), None)
             if fc is None:
                 errs.append(f"测点 {key} 的地址 0x{a:04X} 不在任何 polls 范围内")
-            spans.append((fc, a, a + n, key))
+            elif "bit" in p and sum(pl.get("start", 0) <= a < pl.get("start", 0) + pl.get("count", 0) for pl in polls) > 1:
+                errs.append(f"测点 {key} 按位取值的寄存器 0x{a:04X} 被几个 polls 重复覆盖（每拍会读几遍）")
+            spans.append((fc, a, a + n, key, _bit(p)))
         sc = p.get("scale")
         if type(sc) in (int, float) and sc == 0:   # 和实例覆盖（siteconf）同一口径：倍率 0 会让这个测点永远上报 0
             errs.append(f"测点 {key} 的倍率（scale）不能是 0")
-    spans.sort(key=lambda s: (str(s[0]), s[1]))
+    spans.sort(key=lambda s: (str(s[0]), s[1], -1 if s[4] is None else s[4]))
     for x, y in zip(spans, spans[1:]):
-        if x[0] == y[0] and y[1] < x[2]:
+        same_reg_bits = x[4] is not None and y[4] is not None and x[4] != y[4] and x[1:3] == y[1:3]   # 同一寄存器的不同位不算重叠
+        if x[0] == y[0] and y[1] < x[2] and not same_reg_bits:
             errs.append(f"测点 {x[3]} 与 {y[3]} 地址重叠（0x{x[1]:04X} / 0x{y[1]:04X}）")
     alarms = content.get("alarms") or []
     if not isinstance(alarms, list):

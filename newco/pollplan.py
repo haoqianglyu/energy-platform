@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 from . import cfgcheck, registry
-from .pointmap import BYTE_ORDERS, REG_COUNT
+from .pointmap import BIT_TYPES, BYTE_ORDERS, EXT_TYPES, REG_COUNT
 
 MAX_REGS = 125          # Modbus 03 / 04 单次最多读 125 个寄存器
 FCS = (3, 4)            # 测点类型都是寄存器：保持寄存器 03、输入寄存器 04
@@ -40,6 +40,8 @@ def _point(p: dict, fc: int, typ: str) -> dict:
         out["counter"] = True
     if p.get("note"):
         out["note"] = p["note"]
+    if p.get("bit") is not None:
+        out["bit"] = p["bit"]
     return out
 
 
@@ -52,9 +54,15 @@ def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
         errs.append(f"功能码 {fc} 不支持（只支持 03 / 04，不填按 03）")
         ok = False
     typ = str(p.get("type") or "").strip().lower()
-    n = REG_COUNT.get(typ)
+    ext = registry.point_types_ext()
+    n = REG_COUNT.get(typ) if ext or typ not in EXT_TYPES else None
     if n is None:
-        errs.append(f"数据类型 {p.get('type')!r} 暂不支持（现在只支持 float32 / uint16 / int16）")
+        errs.append(f"数据类型 {p.get('type')!r} 暂不支持（现在只支持 float32 / uint16 / int16{' / uint32 / int32' if ext else ''}）")
+        ok = False
+    b = p.get("bit")
+    if b is not None and not (ext and typ in BIT_TYPES and type(b) is int and 0 <= b <= 15 and p.get("scale") in (None, 1)):
+        errs.append("按位取值（bit）暂不支持" if not ext else
+                    f"按位取值（bit）只能用在 {' / '.join(BIT_TYPES)} 上、位号 0–15，且不能再带倍率")
         ok = False
     a = p.get("addr")
     if not isinstance(a, int) or isinstance(a, bool) or not 0 <= a <= MAX_ADDR:
@@ -82,13 +90,15 @@ def _check_row(p: dict) -> tuple[list[str], bool, int | None, str | None]:
 
 def make_polls(points: list[dict], fcs: list[int], intervals: list[float | None]) -> list[dict]:
     """测点（已去掉有问题的行，地址互不重叠）→ 轮询块。points[i] 的功能码是 fcs[i]、读周期是 intervals[i]。"""
-    groups: dict[tuple, list[tuple[int, int]]] = {}
+    groups: dict[tuple, list[tuple[int, int]]] = {}   # 同一寄存器上的几个按位取值测点只占一份
     for p, fc, iv in zip(points, fcs, intervals):
         groups.setdefault((fc, iv), []).append((p["addr"], REG_COUNT[p["type"]]))
     polls = []
     for (fc, iv), spans in groups.items():
         cur = None
         for a, n in sorted(spans):
+            if cur and a + n <= cur["start"] + cur["count"]:   # 已在块里（同一寄存器的另一位）
+                continue
             if cur and a == cur["start"] + cur["count"] and a + n - cur["start"] <= MAX_REGS:
                 cur["count"] = a + n - cur["start"]
                 continue
@@ -128,15 +138,22 @@ def plan(rows: list[dict], byte_order: str | None = None, manual: str | None = N
         out_rows.append({"row": no, "included": ok, "errors": errs, "_p": p, "_fc": fc, "_typ": typ})
         if ok:
             spans.append((p["addr"], i, p["addr"] + REG_COUNT[typ], i))
-    # 地址重叠（不分功能码，见模块说明）：按起始地址扫一遍，和前面已收下的、结束最晚的那行比；同一起始地址时文件里先出现的留下
+    # 地址重叠（不分功能码，见模块说明）：按起始地址扫一遍，和前面已收下的、结束最晚的那行比；同一起始地址时文件里先出现的留下。
+    # 例外：同一个 16 位寄存器上取不同位的几行（bit 各不相同，功能码和读周期也相同，否则会分到两个块、各读一遍）不算重叠
     spans.sort()
-    end, owner = -1, None
+    end, owner, bit_reg, bits = -1, None, None, set()
     for a, _, b, idx in spans:
-        if a < end:
+        r = out_rows[idx]
+        bit = r["_p"].get("bit")
+        if a < end and not (bit is not None and (a, r["_fc"], r["_p"].get("interval_s")) == bit_reg and bit not in bits):
             out_rows[idx]["errors"].append(f"地址 0x{a:04X} 和第 {owner} 行重叠（网关按地址归块，不区分功能码）")
             out_rows[idx]["included"] = False
             continue
+        if a < end:
+            bits.add(bit)
+            continue
         end, owner = b, out_rows[idx]["row"]
+        bit_reg, bits = ((a, r["_fc"], r["_p"].get("interval_s")), {bit}) if bit is not None else (None, set())
     # 测点键重复：在重叠之后、按文件顺序查；没放进点表的行不占测点键（「不导入」不会把后面同键的好行一起丢）
     seen: dict[str, int] = {}
     for r in out_rows:

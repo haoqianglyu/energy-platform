@@ -305,6 +305,24 @@ class PlanApiDbTest(unittest.TestCase):
         self.assertEqual(r["errors"], [])
         self.assertEqual(r["content"]["byte_order"], "ABCD")
 
+    def test_point_types_ext_switch(self):
+        """P2-27a：开关关时 uint32 / bit 标「暂不支持」、不进点表；开时收下（bit 0–15 之外仍 422）。"""
+        from unittest import mock
+        body = {"points": [{"row": 2, "addr": 0, "key": "energy_imp_kwh", "type": "uint32", "unit": "kWh"},
+                           {"row": 3, "addr": 2, "key": "run", "type": "uint16", "unit": "", "bit": 0}]}
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "0"}):
+            r = self.post("platform-admin", body).json()
+            self.assertEqual([x["included"] for x in r["rows"]], [False, False])
+            self.assertIn("按位取值（bit）暂不支持", r["rows"][1]["errors"])
+            self.assertEqual(self.post("platform-admin", self.BODY).json()["content"]["points"][0],
+                             {"key": "freq_hz", "addr": 4097, "type": "uint16", "unit": "Hz"})   # 老类型的结果不多带 bit
+        with mock.patch.dict(os.environ, {"POINT_TYPES_EXT": "1"}):
+            r = self.post("platform-admin", body).json()
+            self.assertEqual([x["included"] for x in r["rows"]], [True, True])
+            self.assertEqual(r["content"]["points"][1]["bit"], 0)
+            bad = {"points": [dict(body["points"][1], bit=16)]}
+            self.assertEqual(self.post("platform-admin", bad).status_code, 422)
+
     def test_too_many_rows_and_bad_fields(self):
         big = {"points": [{"addr": i, "key": "u", "type": "uint16"} for i in range(M.MAX_PLAN_ROWS + 1)]}
         self.assertEqual(self.post("platform-admin", big).status_code, 422)

@@ -966,13 +966,15 @@ class PlanRow(BaseModel):
     fc: int | None = _F("功能码：3 保持寄存器 / 4 输入寄存器；不给按 3", default=None, ge=0, le=255)
     addr: int | None = _F("寄存器地址（十进制，0–65535）；解析不出时给 null，该行报问题", default=None, ge=-(2**31), le=2**31)
     key: str = _F("平台测点键（device_types.KEYS）", default="", max_length=60)
-    type: str = _F("数据类型：float32 / uint16 / int16（其余标「暂不支持」）", default="", max_length=20)
+    type: str = _F("数据类型：float32 / uint16 / int16（开关 POINT_TYPES_EXT 开时另收 uint32 / int32；其余标「暂不支持」）", default="", max_length=20)
     unit: str = _F("单位（须和字典一致）", default="", max_length=20)
     scale: float | None = _F("倍率；不给 = 1", default=None, allow_inf_nan=False)
     interval_s: float | None = _F("读周期（秒）；不给 = 网关缺省周期。不同读周期分到不同轮询块；小于 0.1 s 的行报问题", default=None, gt=0, le=86400)
     range: list[Annotated[float, Field(allow_inf_nan=False)]] | None = _F("量程 [下限, 上限]", default=None, min_length=2, max_length=2)
     counter: StrictBool = _F("是否累计量（电能、累计运行时间等只增不减的计数器）", default=False)
     note: str = _F("说明（名称 + 说明，进点表的 note）", default="", max_length=300)
+    bit: int | None = _F("按位取值：取这个 16 位寄存器的第几位（0 = 最低位），值 0 / 1；只用于 uint16 / int16。"
+                         "开关 POINT_TYPES_EXT 关时标「暂不支持」", default=None, ge=0, le=15)
 
 
 class PlanBody(BaseModel):
