@@ -22,7 +22,7 @@ import yaml
 from psycopg.types.json import Jsonb
 
 from . import cfgcheck, pointmap
-from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, template_content, transport_of
+from .registry import HEADER, TRANSPORT_BUS_DRIVERS, load_templates, point_types_ext, template_content, transport_of
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
 PACK_SCHEMA = 1
@@ -114,6 +114,8 @@ def check_overrides(ov, content: dict | None) -> list[str]:
                 errs.append(f"测点 {k} 的覆盖只允许 {' / '.join(POINT_OVERRIDE_KEYS)}，多了 {extra}")
             if "scale" in po and (not isinstance(po["scale"], (int, float)) or isinstance(po["scale"], bool) or po["scale"] == 0):
                 errs.append(f"测点 {k} 的 scale 必须是非零数")
+            if "scale" in po and any(p.get("key") == k and "bit" in p for p in (content or {}).get("points", [])):
+                errs.append(f"测点 {k} 按位取值，不能覆盖倍率")
             if "interval_s" in po and (not isinstance(po["interval_s"], (int, float)) or not 0.1 <= po["interval_s"] <= 86400):
                 errs.append(f"测点 {k} 的 interval_s 必须在 0.1–86400")
             if "disabled" in po and not isinstance(po["disabled"], bool):
@@ -295,6 +297,12 @@ def build_pack(c, gateway_id: str) -> tuple[dict | None, list[str]]:
             "simulator": (sp or {}).get("simulator") or {},
             "buses": [{**(params or {}), "id": code, "driver": drv} for code, drv, params in buses],
             "templates": templates, "profiles": profiles, "devices": devices}
+    if any(pointmap.uses_ext(t) for t in templates.values()):
+        if not point_types_ext():   # 开关关（含开过又关掉回退）：发布校验之外再拦一道，带新写法的点表不下发
+            errs.append("点表用到 uint32 / int32 / 按位取值（bit），这类数据类型暂不支持")
+        # 有 0.3.0 起才认的写法（uint32 / int32、bit）才写；老网关按这个字段整包拒收（gwconfig 收包两处都查）、保留旧配置。
+        # 没有新写法时一个字节都不加：现有配置包、cfg_version、下发记录与改动前完全相同（tests/test_point_types.py 钉住）
+        pack["min_gateway_version"] = pointmap.EXT_MIN_GATEWAY
     if not errs:   # 网关收包用的同一套结构校验（newco.cfgcheck）：云端先拦，不让网关拒收（第 13 段前置 2）
         try:
             errs += [f"网关校验：{e}" for e in cfgcheck.check_config(pack, gw)]

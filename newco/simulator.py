@@ -42,7 +42,7 @@ from pymodbus.constants import ExcCodes
 from pymodbus.server import StartAsyncTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
-from .pointmap import Site, encode, load_site
+from .pointmap import Site, load_site, write_regs
 
 log = logging.getLogger("simulator")
 P0 = 0.1013          # 大气压 MPa
@@ -267,8 +267,7 @@ def write_registers(site: Site, images: dict[int, list[int]], plant: Plant, rng:
         img = images[dev.unit_id]
         for key, v in vals.items():
             p = t.points[key]
-            regs = encode(t, p, v)
-            img[p.addr:p.addr + len(regs)] = regs
+            write_regs(img, t, p, v)
 
 
 async def physics_loop(site: Site, images: dict[int, list[int]]) -> None:

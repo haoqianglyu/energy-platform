@@ -34,7 +34,7 @@ from pymodbus.constants import ExcCodes
 from pymodbus.server import StartAsyncTcpServer
 from pymodbus.simulator import DataType, SimData, SimDevice
 
-from .pointmap import _load_templates, encode
+from .pointmap import _load_templates, write_regs
 from .simulator import Plant
 
 log = logging.getLogger("sim_demo")
@@ -166,8 +166,7 @@ def write_registers(cfg: dict, tpls: dict, images: dict, plant: Plant, pump: Pum
             p = t.points.get(key)
             if p is None:
                 continue
-            regs = encode(t, p, v)
-            img[p.addr:p.addr + len(regs)] = regs
+            write_regs(img, t, p, v)
 
 
 def save_state(plant: Plant, pump: Pump, path: Path) -> None:

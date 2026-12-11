@@ -10269,6 +10269,20 @@
             "description": "寄存器地址（十进制，0–65535）；解析不出时给 null，该行报问题",
             "title": "Addr"
           },
+          "bit": {
+            "anyOf": [
+              {
+                "maximum": 15.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "按位取值：取这个 16 位寄存器的第几位（0 = 最低位），值 0 / 1；只用于 uint16 / int16。开关 POINT_TYPES_EXT 关时标「暂不支持」",
+            "title": "Bit"
+          },
           "counter": {
             "default": false,
             "description": "是否累计量（电能、累计运行时间等只增不减的计数器）",
@@ -10362,7 +10376,7 @@
           },
           "type": {
             "default": "",
-            "description": "数据类型：float32 / uint16 / int16（其余标「暂不支持」）",
+            "description": "数据类型：float32 / uint16 / int16（开关 POINT_TYPES_EXT 开时另收 uint32 / int32；其余标「暂不支持」）",
             "maxLength": 20,
             "title": "Type",
             "type": "string"
