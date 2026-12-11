@@ -442,8 +442,9 @@ export function layout2D(layout, orient = 'h', vspan = V_SPAN) {
 
 /** A 在 B 右边（横向）时的绕行：从 A 右侧出外框，走两台之外的一条横道（上下有空当走空当正中，没有就绕到两台的上面或下面、取近的），
  *  到 B 左边再拐进进口 x2。不从 A 身体底下往回穿，也不和两台之间的主干线重合。竖向用 flip 换轴后调它。
- *  obs：图上别的设备占位（编辑器的未摆放设备也在里面）：横道碰到就往外推到它外面 OBS_GO（未摆放框比占位多出 16 / 26，推出去就在框外） */
-const GO = 20, OBS_GO = 40
+ *  obs：图上别的设备占位（编辑器的未摆放设备也在里面）：横道碰到就往外推到占位外 OBS_GO。
+ *  OBS_GO = 40 + 16：编辑器的未摆放框比占位左右多 16、下多 10（上沿在占位里面），这样离框也至少 40 */
+const GO = 20, OBS_GO = 56
 function around(A, B, x2, obs = []) {
   const ex = A.x + A.w / 2 + GO, bx = B.x - B.w / 2 - GO, at = A.y - A.h / 2, ab = A.y + A.h / 2, bt = B.y - B.h / 2, bb = B.y + B.h / 2
   const others = obs.filter((o) => o && o !== A && o !== B && !(o.x === A.x && o.y === A.y) && !(o.x === B.x && o.y === B.y))

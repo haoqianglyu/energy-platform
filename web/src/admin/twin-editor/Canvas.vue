@@ -9,9 +9,9 @@
 import { ref, shallowRef, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Minus, Plus, Grid3x3, Magnet, Hand } from '@lucide/vue'
 import TwinSchematic2D from '@/components/twin/TwinSchematic2D.vue'
-import { boxH, frame2D } from '@/twin/state.js'
+import { boxH, frame2D, autoLook, pipes2D, routePts } from '@/twin/state.js'
 import { snapMove, TOL } from './snap.js'
-import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps } from './view.js'
+import { toGraph, zoomAt, fitView, clampZ, rnd, dropPipes, overlaps, placeLabel } from './view.js'
 
 const props = defineProps({ layout: Object, live: Object, unplaced: { type: Array, default: () => [] }, selected: String, hint: String, preview: Boolean })
 const emit = defineEmits(['move', 'select'])
@@ -38,7 +38,7 @@ function measure() {
 watch(() => [props.layout, size.value.w], measure, { flush: 'post' })
 const top = (b) => b.y + (bodies.value.get(b.id)?.y ?? -b.h / 2)
 const tray = computed(() => {
-  const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id))
+  const bs = props.preview ? [] : boxes.value.filter((b) => props.unplaced.includes(b.id) && !(drag.value?.moved && b.id === drag.value.id))   // 正被拖出来的那台不算（原位有虚框）
   if (!bs.length) return null
   const x = Math.min(...bs.map((b) => b.x - b.w / 2)) - 16, y = Math.min(...bs.map(top)) - 30   // 上沿贴着本体，留出「未摆放 · N」一行
   return { x, y, w: Math.max(...bs.map((b) => b.x + b.w / 2)) + 16 - x, h: Math.max(...bs.map((b) => b.y + b.h / 2)) + 10 - y, n: bs.length }
@@ -53,21 +53,31 @@ const AX = { x: { start: '左对齐', center: '中线对齐', end: '右对齐' }
 const names = (g) => g.ids.map((i) => boxOf(i)?.name).join('、')
 const guides = computed(() => ['x', 'y'].map((ax) => { const a = (drag.value?.guides || []).filter((g) => g.axis === ax); return a.find((g) => g.kind === 'center') || a[0] }).filter(Boolean)
   .map((g) => ({ ...g, lb: labelAt(g) })))
-// 对齐线文字放线的哪一头：竖线上端 / 下端，横线中间 / 左端 / 右端，挑压到设备占位最少的（一样少取前面的）
+// 拖动中图上的设备占位（被拖的那台换成当前位置）和管道折线（同渲染器：有折线照折线，没有的 routePts 自动走线；
+// 只在按自动排布样子画的图上算，冷站这类坐标式画法不算管道）：对齐线文字避让用
+const live2 = computed(() => { const d = drag.value; return d?.moved ? boxes.value.map((b) => (b.id === d.id ? { ...b, x: d.x, y: d.y } : b)) : boxes.value })
+const pipeSegs = computed(() => {
+  const L = shown.value; if (!drag.value?.moved || !autoLook(L)) return []
+  const bs = live2.value, m = new Map(bs.map((b) => [b.id, b])), type = Object.fromEntries(L.devices.map((x) => [x.id, x.type]))
+  return pipes2D(L).flatMap((p) => { const pts = L.view2d.pipes?.[p.id] || routePts(m.get(p.a[0]), m.get(p.b[0]), 'h', type[p.a[0]], type[p.b[0]], bs) || []
+    return pts.slice(1).map((q, i) => [pts[i], q]) })
+})
+// 对齐线文字放线的哪一头：竖线上端 / 下端，横线中间 / 左端 / 右端；避开设备、管道和坐标小黑条，都避不开就画成小胶囊（placeLabel）
+const textW = (t) => [...t].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 11 : 6.8), 0)
 function labelAt(g) {
-  const z = v.value.z, d = drag.value, w = `${AX[g.axis][g.kind]} · ${names(g)}`.length * 11 / z, h = 14 / z
-  const C = g.axis === 'x' ? [{ x: g.at + 6 / z, y: g.from - 12, a: 'start' }, { x: g.at + 6 / z, y: g.to + 24 + 14 / z, a: 'start' }]
-    : [{ x: (g.from + g.to) / 2, y: g.at - 6 / z, a: 'middle' }, { x: g.from - 24, y: g.at - 6 / z, a: 'start' }, { x: g.to + 24, y: g.at - 6 / z, a: 'end' }]
-  const bs = boxes.value.map((b) => (b.id === d?.id ? { ...b, x: d.x, y: d.y } : b))
-  const n = (c) => overlaps({ x: (c.a === 'start' ? c.x + w / 2 : c.a === 'end' ? c.x - w / 2 : c.x), y: c.y - h / 2, w, h }, bs).length
-  return C.reduce((best, c) => (n(c) < n(best) ? c : best))
+  const z = v.value.z, w = (textW(`${AX[g.axis][g.kind]} · ${names(g)}`) + 12) / z, h = 18 / z
+  const C = g.axis === 'x' ? [{ x: g.at + 8 / z, y: g.from - 12, a: 'start' }, { x: g.at + 8 / z, y: g.to + 24 + 14 / z, a: 'start' }]
+    : [{ x: (g.from + g.to) / 2, y: g.at - 8 / z, a: 'middle' }, { x: g.from - 24, y: g.at - 8 / z, a: 'start' }, { x: g.to + 24, y: g.at - 8 / z, a: 'end' }]
+  const t = tip.value, chip = t && { x: v.value.x + t.left / z, y: v.value.y + (t.top + 11) / z, w: (textW(t.text) + 16) / z, h: 22 / z }
+  return placeLabel(C, w, h, [...live2.value, ...(chip ? [chip] : [])], pipeSegs.value)
 }
 // 等间距：按取整后的位置重算两段（snap.js 给的可能是半像素），各标各的长度
 const gaps = computed(() => { const d = drag.value; if (!d?.moved) return []
   return d.gaps.map((g) => { const c = g.axis === 'x' ? d.x : d.y, half = (g.axis === 'x' ? d.w : d.h) / 2
     return { ...g, segs: [[g.segs[0][0], c - half], [c + half, g.segs[1][1]]] } }) })
 const dragHint = computed(() => { if (!drag.value?.moved) return null
-  return [...drag.value.hits.map((b) => `与「${b.name}」重叠`), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
+  const hits = drag.value.hits   // 重叠多台只写一句，提示条保持一行
+  return [...(hits.length ? [`与「${hits[0].name}」${hits.length > 1 ? `等 ${hits.length} 台` : ''}重叠`] : []), ...guides.value.map((g) => `与「${names(g)}」${AX[g.axis][g.kind]}`), ...(gaps.value.length ? ['两边间距相等'] : [])].join(' · ') })
 const tip = computed(() => { const d = drag.value; if (!d?.moved) return null
   const dx = d.x - d.ox, dy = d.y - d.oy
   return { text: [`X ${d.x} · Y ${d.y}`, dx && `${dx > 0 ? '右' : '左'}移 ${Math.abs(dx)}`, dy && `${dy > 0 ? '下' : '上'}移 ${Math.abs(dy)}`].filter(Boolean).join(' · '),
@@ -82,6 +92,7 @@ function nodeDown(id, e) {
   drag.value = { id, w: b.w, h: b.h, ox: b.x, oy: b.y, x: b.x, y: b.y, g0: at(e), c0: [e.clientX, e.clientY], moved: false, guides: [], gaps: [], hits: [], ev: e, fr: frame2D(props.layout) }
   listen(true)
 }
+const area = (a, b) => Math.max(0, Math.min(a.x + a.w / 2, b.x + b.w / 2) - Math.max(a.x - a.w / 2, b.x - b.w / 2)) * Math.max(0, Math.min(a.y + a.h / 2, b.y + b.h / 2) - Math.max(a.y - a.h / 2, b.y - b.h / 2))
 function track(e) {
   const d = drag.value
   if (!d) return
@@ -91,7 +102,8 @@ function track(e) {
   const cl = (val, a, len) => Math.min(Math.max(val, a - MARGIN), a + len + MARGIN)
   const s = snapMove({ x: cl(d.ox + gx - d.g0[0], d.fr.x, d.fr.w), y: cl(d.oy + gy - d.g0[1], d.fr.y, d.fr.h), w: d.w, h: d.h }, others, { tol: TOL / v.value.z, free: e.altKey || !snapOn.value })
   const x = rnd(s.x), y = rnd(s.y)   // 和别的设备占位相交：只提示（选中框变警示色、提示条写「与「干罐」重叠」），照样能放
-  drag.value = { ...d, moved: true, x, y, guides: s.guides, gaps: s.gaps, hits: overlaps({ x, y, w: d.w, h: d.h }, boxes.value.filter((b) => b.id !== d.id)), ev: e }
+  const me = { x, y, w: d.w, h: d.h }   // 重叠多台时压得最多的那台排第一（提示条只写它）
+  drag.value = { ...d, moved: true, x, y, guides: s.guides, gaps: s.gaps, hits: overlaps(me, boxes.value.filter((b) => b.id !== d.id)).sort((p, q) => area(me, q) - area(me, p)), ev: e }
   edge(e)
 }
 function drop() {
@@ -182,6 +194,7 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
             <rect class="ted-ghost" :x="ghost.x - ghost.w / 2" :y="ghost.y - ghost.h / 2" :width="ghost.w" :height="ghost.h" rx="10" />
             <g v-for="g in guides" :key="g.axis" data-testid="twin-guide">
               <path class="ted-guide" :d="g.axis === 'x' ? `M${g.at},${g.from - 24}V${g.to + 24}` : `M${g.from - 24},${g.at}H${g.to + 24}`" />
+              <rect v-if="!g.lb.clear" class="ted-guide-pill" :x="g.lb.box.x - g.lb.box.w / 2" :y="g.lb.box.y - g.lb.box.h / 2" :width="g.lb.box.w" :height="g.lb.box.h" :rx="g.lb.box.h / 2" />
               <text class="ted-guide-t" :x="g.lb.x" :y="g.lb.y" :text-anchor="g.lb.a">{{ AX[g.axis][g.kind] }} · {{ names(g) }}</text>
             </g>
             <g v-for="g in gaps" :key="'gap' + g.axis" class="ted-gap">
@@ -234,6 +247,9 @@ const BTN = 'inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-[12.5px] 
 .ted-guide-t{fill:var(--ted-guide);stroke:var(--tw-bg);stroke-width:var(--ted-halo);stroke-linejoin:round;paint-order:stroke}   /* 压在设备标题上也读得清 */
 .ted-sel{fill:var(--ted-sel-soft);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
 .ted-sel-h{fill:var(--tw-tile);stroke:var(--tw-sel);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.ted-guide-pill{fill:var(--ui-card);stroke:var(--ted-guide);stroke-width:1;vector-effect:non-scaling-stroke}
+/* 渲染器悬停时给整个占位（含名称行）铺一层浅底：编辑器有自己贴着卡片的选中框，这层会盖住下面那台的名字，不要 */
+.ted-stage .tw-node>.tw-hit{fill:transparent!important}
 .ted-warn .ted-sel,.ted-warn .ted-sel-h{stroke:var(--ui-warning)}.ted-warn .ted-sel{fill:color-mix(in srgb,var(--ui-warning) 10%,transparent)}
 .ted-hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;background:var(--ui-foreground);color:var(--ui-background);font-size:12.5px;font-weight:500;box-shadow:0 4px 14px rgb(0 0 0/.18);white-space:nowrap;pointer-events:none;z-index:2}
 .ted-hint kbd{display:inline-flex;min-width:18px;height:18px;align-items:center;justify-content:center;border-radius:4px;border:1px solid color-mix(in srgb,currentColor 45%,transparent);font:500 10.5px var(--font-mono)}

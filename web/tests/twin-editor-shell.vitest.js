@@ -11,7 +11,7 @@ vi.mock('vue-sonner', async (orig) => ({ ...(await orig()), toast: { success: vi
 vi.mock('../src/admin/api.js', async (orig) => ({ ...(await orig()), api: new Proxy({}, { get: (_, k) => (...a) => (k in api ? api[k](...a) : Promise.reject(new Error(`没 mock：${String(k)}`))) }) }))
 import { me } from '../src/admin/me.js'
 import { ApiError } from '../src/admin/api.js'
-import { zoomAt, fitView, toGraph, clampZ, rnd, dropPipes, overlaps } from '../src/admin/twin-editor/view.js'
+import { zoomAt, fitView, toGraph, clampZ, rnd, dropPipes, overlaps, placeLabel } from '../src/admin/twin-editor/view.js'
 import { makeSaver } from '../src/admin/twin-editor/saver.js'
 import { moveNode, emptyOverlay, OVERLAY_SCHEMA } from '../src/admin/twin-editor/model.js'
 import { snapMove } from '../src/admin/twin-editor/snap.js'
@@ -65,6 +65,18 @@ test('拖动中的重叠判断：相交算、贴边不算、分开不算（按�
   const b = { x: 100, y: 100, w: 100, h: 100 }
   expect(overlaps(b, [{ id: 'a', x: 180, y: 120, w: 100, h: 100 }]).map((o) => o.id)).toEqual(['a'])
   expect(overlaps(b, [{ id: 'edge', x: 200, y: 100, w: 100, h: 100 }, { id: 'far', x: 400, y: 100, w: 100, h: 100 }])).toEqual([])
+})
+
+test('对齐线文字的位置：下端会压到管道或坐标小黑条就放上端；都压到时画成小胶囊（clear = false）', () => {
+  const up = { x: 100, y: 50, a: 'start' }, down = { x: 100, y: 400, a: 'start' }, W = 120, H = 18
+  expect(placeLabel([up, down], W, H, [], [])).toMatchObject({ y: 50, clear: true })   // 都空：取前面的
+  const pipe = [[[0, 46], [400, 46]]]   // 一根横管正好从上端文字中间穿过
+  expect(placeLabel([up, down], W, H, [], pipe)).toMatchObject({ y: 400, clear: true })
+  const chip = { x: 160, y: 396, w: 200, h: 22 }   // 坐标小黑条压在下端
+  expect(placeLabel([down, up], W, H, [chip], [])).toMatchObject({ y: 50, clear: true })
+  const r = placeLabel([up, down], W, H, [chip], pipe)
+  expect(r.clear).toBe(false); expect(r.box).toMatchObject({ w: W, h: H })   // 两头都压着：画胶囊底，框的大小就是文字框
+  expect(placeLabel([up], W, H, [], [[[100, 0], [100, 30]]]).clear).toBe(true)   // 竖管在文字框外面（框上沿 ≈ 38）不算
 })
 
 describe('保存（saver.js，§3.6 draft_rev 表）', () => {

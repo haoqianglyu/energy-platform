@@ -25,3 +25,13 @@ export function dropPipes(L, ids) {
 }
 /** 和 b 相交的占位（中心 + 宽高，贴边不算）：拖动中的重叠提示、对齐线文字避让用 */
 export const overlaps = (b, others) => others.filter((o) => Math.abs(o.x - b.x) < (o.w + b.w) / 2 - 0.5 && Math.abs(o.y - b.y) < (o.h + b.h) / 2 - 0.5)
+/** 对齐线文字放哪（编辑器拖动中）：候选 cands [{ x, y, a }]（a = text-anchor，y 是基线），文字框 w × h（已含左右留白）。
+ *  挑压到东西最少的那个：rects（设备占位、坐标小黑条，中心 + 宽高）、segs（管道的横竖线段 [[x1, y1], [x2, y2]]）各算 1，一样少取前面的。
+ *  都压到东西时 clear = false：画成带底色的小胶囊，照样读得清 */
+export function placeLabel(cands, w, h, rects, segs = []) {
+  const boxOf = (c) => ({ x: c.a === 'start' ? c.x + w / 2 - h / 3 : c.a === 'end' ? c.x - w / 2 + h / 3 : c.x, y: c.y - h * 0.32, w, h })
+  const hitSeg = (b, [[x1, y1], [x2, y2]]) => Math.max(x1, x2) > b.x - b.w / 2 && Math.min(x1, x2) < b.x + b.w / 2 && Math.max(y1, y2) > b.y - b.h / 2 && Math.min(y1, y2) < b.y + b.h / 2
+  const n = (c) => { const b = boxOf(c); return overlaps(b, rects).length + segs.filter((s) => hitSeg(b, s)).length }
+  const best = cands.map((c) => ({ ...c, n: n(c) })).reduce((m, c) => (c.n < m.n ? c : m))
+  return { ...best, box: boxOf(best), clear: best.n === 0 }
+}

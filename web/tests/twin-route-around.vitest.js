@@ -50,12 +50,13 @@ test('A 在 B 右下方、上下有空当：横道走空当正中（不绕到外
   expect(pts[2][1]).toBe(300)   // B 下沿 150、A 上沿 450 的正中
 })
 
-test('横道避开别的设备（编辑器里未摆放框里的设备）：碰到就推到它外面 40，不从未摆放框里穿', () => {
+test('横道避开别的设备（编辑器里未摆放框里的设备）：离未摆放框至少 40，不从框里穿', () => {
   const A = { x: 850, y: 445, w: 150, h: 170 }, B = { x: 251, y: 360, w: 130, h: 300 }, parked = { x: 300, y: 650, w: 150, h: 170 }
   const free = routePts(A, B, 'h', 'compressor', 'tank'), pts = routePts(A, B, 'h', 'compressor', 'tank', [A, B, parked])
   expect(free[2][1]).toBe(550)   // 不给障碍时走两台下面 y = 550，正好穿过未摆放框
-  const lane = pts[2][1], frame = [parked.y - parked.h / 2 - 26, parked.y + parked.h / 2 + 10]   // 未摆放框比占位上多 26、下多 10
-  expect(lane < frame[0] - 30 || lane > frame[1] + 30).toBe(true)
+  // 未摆放框（Canvas.vue tray）：左右比占位多 16、下多 10；上沿是卡片本体上沿 − 30，在占位里面，这里按占位上沿算（更严）
+  const lane = pts[2][1], frame = [parked.y - parked.h / 2, parked.y + parked.h / 2 + 10]
+  expect(Math.min(Math.abs(lane - frame[0]), Math.abs(lane - frame[1]))).toBeGreaterThanOrEqual(40); expect(lane < frame[0] || lane > frame[1]).toBe(true)
   expect(crosses(parked, pts)).toBe(false); expect(ortho(pts)).toBe(true)
   // 障碍不在横道的横向范围里就不管
   expect(routePts(A, B, 'h', 'compressor', 'tank', [{ x: 2000, y: 550, w: 100, h: 100 }])).toEqual(free)
@@ -64,4 +65,18 @@ test('横道避开别的设备（编辑器里未摆放框里的设备）：碰�
 test('竖向：小图标（手机一行压成的处理设备）不走绕行，照旧从右侧出', () => {
   const pts = routePts({ x: 100, y: 500, w: 80, h: 60, mini: true }, { x: 200, y: 100, w: 80, h: 60 }, 'v', 'filter', 'tank')
   expect(pts[0]).toEqual([116, 500]); expect(pts[1]).toEqual([126, 500])
+})
+
+test('上下的空当正中有别的设备：横道不走空当，推到外面', () => {
+  const A = { x: 600, y: 500, w: 100, h: 100 }, B = { x: 200, y: 100, w: 100, h: 100 }, mid = { x: 400, y: 300, w: 120, h: 80 }
+  expect(routePts(A, B, 'h', 'compressor', 'tank')[2][1]).toBe(300)   // 没障碍：空当正中
+  const pts = routePts(A, B, 'h', 'compressor', 'tank', [mid])
+  expect(pts[2][1]).not.toBe(300); expect(crosses(mid, pts)).toBe(false)
+})
+
+test('竖向绕行也避开别的设备（障碍换轴后一起传进去）', () => {
+  const A = { x: 300, y: 700, w: 160, h: 100 }, B = { x: 200, y: 200, w: 160, h: 100 }
+  const free = routePts(A, B, 'v', 'compressor', 'tank'), lane = free[2][0], block = { x: lane, y: 450, w: 100, h: 100 }
+  const pts = routePts(A, B, 'v', 'compressor', 'tank', [block])
+  expect(pts[2][0]).not.toBe(lane); expect(crosses(block, pts)).toBe(false)
 })

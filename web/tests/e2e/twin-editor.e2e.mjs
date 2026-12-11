@@ -142,7 +142,8 @@ try {
   // 重叠：把 4# 拖到干罐上，选中框变警示色、提示条写「重叠」，Esc 放回
   const [vx, vy] = await mid(p, 'v2'), [kx, ky] = await mid(p, 'c4')
   await press(p, 'c4', vx - kx + 20, vy - ky + 40)
-  check((await p.getByTestId('twin-hint').textContent()).includes('与「干罐」重叠') && (await p.locator('[data-testid=twin-sel].ted-warn').count()) === 1, '拖到干罐上：提示条「与「干罐」重叠」、选中框变警示色（仍可放下）')
+  const ht = await p.getByTestId('twin-hint').textContent(), hh = (await p.getByTestId('twin-hint').boundingBox()).height
+  check(/与「干罐」(等 \d 台)?重叠/.test(ht) && (ht.match(/重叠/g) || []).length === 1 && hh < 40 && (await p.locator('[data-testid=twin-sel].ted-warn').count()) === 1, `拖到干罐上：提示条一行「${ht.split(' · ')[0]}」、选中框变警示色（仍可放下）`)
   await p.keyboard.press('Escape'); await p.mouse.up(); await sleep(100)
   // 普通滚轮 / 双指：平移，缩放不变；中键拖：平移
   const zp = await p.getByTestId('twin-zoom').textContent(), w0 = await mid(p, 'c1'), cvb = await p.getByTestId('twin-canvas').boundingBox()
