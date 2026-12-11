@@ -741,7 +741,7 @@ def model_create(body: ModelBody, request: Request):
 
 
 @router.get("/api/admin/models/{model_id}", tags=[T.MODELS], response_model=ModelDetailOut, summary="型号详情",
-            response_model_exclude_unset=True,   # 开关关时不带 specs / lint 键（不是 null），响应和合并前逐字相同
+            response_model_exclude_unset=True,   # 开关关时不带 specs / lint 键（不是 null）。注意：输出模型以后加带默认值的字段，没给值也会被丢掉
             responses=_errs((404, "型号不存在（代理商看非启用型号也是 404）")), openapi_extra=_doc())
 def model_detail(model_id: Annotated[int, Path(description="型号 id")], request: Request):
     """型号 + 点表用法（variant）+ 点表版本（新的在前），每个版本带当前内容的校验结果。代理商管理员只看启用的型号、启用的用法和已发布的版本。

@@ -2,7 +2,7 @@
 
     lint(content, category) -> [{rule, level, where, msg}]
 
-level：error = 不合规范（提交公共库、AI 导入时拦；PROFILE_LINT_ENFORCE=1 时发布也拦）；warn = 提醒，只给人看。
+level：error = 不合规范（PROFILE_LINT_ENFORCE=1 时发布拦；以后提交公共库 P2-09a、AI 导入 P2-28 也拦）；warn = 提醒，只给人看。
 规则：
 - validate      发布校验 registry.validate_profile 的每一条问题，一律 error（不改那段校验，发布原有判定不变）
 - required_key  类别的必填测点（device_types.REQUIRED_KEYS）缺了，error

@@ -6,6 +6,7 @@ import copy
 import json
 import os
 import unittest
+import uuid
 from pathlib import Path
 from unittest import mock
 
@@ -22,6 +23,9 @@ OFF = {"PROFILE_LINT": "0", "PROFILE_LINT_ENFORCE": "0"}
 # 合并前 ProfileOut 的字段（型号详情里每个点表版本）：开关关时不能多也不能少
 PROFILE_KEYS_BEFORE = {"id", "model_id", "variant_id", "variant_code", "version", "transport", "content", "content_hash",
                        "status", "note", "created_at", "published_at", "errors"}
+MODEL_KEYS_BEFORE = {"id", "category_code", "category_name", "brand_id", "brand_name", "model_no", "name", "rated", "status",
+                     "verify", "twin_template", "note", "latest_version", "profile_count", "variant_count"}
+VARIANT_KEYS_BEFORE = {"id", "model_id", "code", "name", "note", "source_template", "status", "profiles"}
 
 
 def meter(drop=()):
@@ -122,10 +126,9 @@ class ProfileLintDbTest(unittest.TestCase):
     req = base.RegistryDbTest.req
 
     def _model(self):
-        """平台管理员建一个 zz 电表型号 + default 用法；返回 (model_id, variant_id)。已发布版本库里不让删，重跑时换个号。"""
+        """平台管理员建一个 zz 电表型号 + default 用法；返回 (model_id, variant_id)。已发布版本库里不让删，每次用新号。"""
         bid = self.su.execute("SELECT id FROM device_brand WHERE code = 'generic'").fetchone()[0]
-        n = self.su.execute("SELECT count(*) FROM device_model WHERE model_no LIKE 'ZZ-LINT-%%'").fetchone()[0]
-        no = f"ZZ-LINT-{n + 1}"
+        no = f"ZZ-LINT-{uuid.uuid4().hex[:8]}"
         r = self.req("platform-admin", "POST", "/api/admin/models", json={"category_code": "power_meter", "brand_id": bid, "model_no": no})
         self.assertEqual(r.status_code, 201, r.text)
         mid = r.json()["id"]
@@ -167,6 +170,12 @@ class ProfileLintDbTest(unittest.TestCase):
                 self.assertEqual((off.status_code, on.status_code), (200, 200))
                 off, on = off.json(), on.json()
                 self.assertNotIn('"lint"', json.dumps(off))
+                # response_model_exclude_unset：三个输出模型里带默认值的字段没给就会被丢掉，这里把各层的键钉死
+                self.assertEqual(set(off), {"model", "variants", "profiles"})
+                self.assertEqual(set(off["model"]), MODEL_KEYS_BEFORE)
+                self.assertTrue(off["variants"])
+                for v in off["variants"]:
+                    self.assertEqual(set(v), VARIANT_KEYS_BEFORE)
                 for p in off["profiles"] + [p for v in off["variants"] for p in v["profiles"]]:
                     self.assertEqual(set(p), PROFILE_KEYS_BEFORE)
                 self.assertEqual(strip_lint(on), off)   # 开关只多出 lint，别的逐字相同
