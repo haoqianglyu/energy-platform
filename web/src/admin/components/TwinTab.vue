@@ -228,7 +228,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
             <span class="ml-auto text-xs text-muted-foreground">{{ viewName }}{{ rows.some((r) => r.dev) && !phone ? ' · 点一条，在图上定位' : '' }}</span>
           </div>
           <p v-if="pv && !rows.length" class="flex items-center gap-2 px-4 py-4 text-sm text-success-ink"><CircleCheck class="size-4" />没有问题，图是完整的</p>
-          <TwinIssues v-else :rows="rows" locate @locate="locate" />
+          <TwinIssues v-else :rows="rows" locate :place="editor && !phone ? `/projects/${sid()}/twin` : undefined" @locate="locate" />
         </section>
 
         <!-- 版本记录 -->

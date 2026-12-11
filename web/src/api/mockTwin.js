@@ -30,7 +30,7 @@ function seed(sid, ctx) {
 }
 
 // 预览的布局：看板模拟的空压站图（mockTwinLayout）加一台新录入的 4# 空压机。本站有这台设备，所以每一份（草稿 / 已发布 / 自动图）都画它；
-// 空压站没有手工坐标、前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报——上图台数、问题清单、图三处一致
+// 没有手工坐标时前端自动排布，后端不会对它报「未摆放」（api_admin_twin._evaluate），这里也不报；草稿固化过整张图（见上面 sid 21）而没有 4# 时才报
 function evaluate(s, kind, base) {
   const lay = base(), issues = []
   if (!lay.devices.some((d) => d.id === 'c4')) {   // 看板模拟换成 4 台以上的站形时（newco.mock.twinBoard）已经有 4# 了
@@ -39,6 +39,9 @@ function evaluate(s, kind, base) {
   if (kind === 'draft') {
     issues.push({ level: 'warn', code: 'unbound_point', msg: 'f2（F-02）：必绑测点 dp（压差）未绑。图上显示为「无测点」。', ref: 'f2', path: 'bindings.f2.dp' },
       { level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })
+    // 草稿固化过整张图（有手工坐标）却没有 4#：后端报「新设备没摆到图上」（页签上出「去摆放」）
+    const nodes = s.draft?.views?.['2d']?.nodes
+    if (nodes && Object.keys(nodes).length && !('c4' in nodes)) issues.unshift({ level: 'warn', code: 'new_device', msg: '本站有这台设备，图上还没摆。', device: 'c4', name: '4# 空压机' })
     if (caseOf() === 'error') issues.unshift({ level: 'error', code: 'dangling_pipe', msg: '悬空管道 P-7：只有一端（起点是「冷干机 · 出口」，终点是空的）。接到设备接口上，或者删掉这根管。', ref: 'd1', path: 'topology.pipes[6]' })
   }
   if (kind === 'published' || kind === 'version') issues.push({ level: 'info', code: 'point_gone', msg: '绑定的测点「排气温度」已不在本站，这条绑定已自动摘除，其余照常显示。', path: 'bindings.c3.t_out' })

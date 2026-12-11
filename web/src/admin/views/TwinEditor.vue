@@ -4,7 +4,8 @@
 // 画布画「自动底图 + 当前改动层」的即时合并（model.applyOverlay）；还没坐标的空压站按 freeze2D 的自动位置画（和看板一模一样），
 // 第一次拖动时 moveNode 先固化整张图再挪这一台，撤销栈里只算一步。状态没变（点一下没挪）不进撤销栈。
 // 保存：手动（顶栏 / ⌘S），saver.js 带 draft_rev；409 弹冲突窗。离开时有没保存的改动先问。
-// E3 接着加：右栏（这张图 / 选中设备）、改名、隐藏 / 恢复、自动保存和本地恢复、快捷键表、键盘选中和挪动、读屏播报、发布弹窗；底栏问题条。
+// E3a：右栏（这张图 / 选中设备）、改名 / 位号 / 标题、隐藏 / 恢复（H、Del）、回到自动位置、底栏问题条、?select= 进来选中并居中。
+// 之后（E3b / E3c）：自动保存和本地恢复、保存后和服务端预览对账、发布弹窗；快捷键表、键盘选中和挪动、读屏播报。
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
@@ -16,21 +17,30 @@ import { freeze2D } from '@/twin/state.js'
 import Canvas from '../twin-editor/Canvas.vue'
 import ConflictDialog from '../twin-editor/ConflictDialog.vue'
 import Notice from '../twin-editor/Notice.vue'
-import { openOverlay, applyOverlay, moveNode, relayout, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
+import Panel from '../twin-editor/Panel.vue'
+import IssueBar from '../twin-editor/IssueBar.vue'
+import { openOverlay, applyOverlay, moveNode, resetNode, relayout, hideNode, restoreNode, renameNode, setTitle, unplacedIds, pinnedOf, sameOverlay, emptyOverlay } from '../twin-editor/model.js'
 import { initHistory, commit, undo, redo, canUndo, canRedo, undoLabel, redoLabel } from '../twin-editor/history.js'
 import { makeSaver } from '../twin-editor/saver.js'
 import { api, errText } from '../api.js'
-import { canEditTwin, SOURCES, shortTime } from '../twin.js'
+import { canEditTwin, SOURCES, shortTime, issueRow } from '../twin.js'
 import '../twin-host.css'
 
 const route = useRoute(), router = useRouter(), sid = +route.params.id, tab = `/projects/${sid}?tab=twin`
 const phase = ref('loading'), err = ref(''), title = ref(''), st = ref(null), auto = shallowRef(null), fullLay = shallowRef(null), live = ref(null)
-const h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref(route.query.select || null), preview = ref(false)
+const issues = shallowRef([]), h = shallowRef(initHistory(emptyOverlay())), savedAt = ref(0), since = ref(null), hasDraft = ref(false), sel = ref([route.query.select].flat()[0] || null), preview = ref(false)
 const saver = makeSaver((rev, c) => api.twinSaveDraft(sid, rev, c), () => h.value.present)
 const applied = computed(() => auto.value && applyOverlay(auto.value, h.value.present))
 const ctx = computed(() => ({ auto: auto.value, layout: applied.value, freeze: freeze2D }))
 // 画布：整份导入的图（full）画服务端合并的结果、只能看；其余画即时合并，没坐标的按自动位置补上
-const shown = computed(() => { const l = fullLay.value || applied.value; return !l || l.view2d?.nodes ? l : { ...l, view2d: { ...l.view2d, nodes: freeze2D(l) } } })
+// 右栏正在打的名字（还没回车）先画到图上
+const draft = ref(null)
+const shown = computed(() => {
+  let l = fullLay.value || applied.value
+  if (l && !l.view2d?.nodes) l = { ...l, view2d: { ...l.view2d, nodes: freeze2D(l) } }
+  if (l && draft.value) l = { ...l, devices: l.devices.map((d) => (d.id === draft.value.id ? { ...d, name: draft.value.name } : d)) }
+  return l
+})
 const unplaced = computed(() => (applied.value && !fullLay.value ? unplacedIds(applied.value, h.value.present, ctx.value) : []))
 const editing = computed(() => phase.value === 'ready' && !fullLay.value)
 const dirty = computed(() => editing.value && saver.dirty())
@@ -47,8 +57,12 @@ async function load() {
     const o = openOverlay(d, pub)
     auto.value = a.layout; hasDraft.value = !!d.content; since.value = null; savedAt.value = 0
     h.value = initHistory(o.overlay || emptyOverlay()); saver.open(o.draft_rev, o.overlay || emptyOverlay(), d.at)
+    // 底栏的问题按打开时这一份算（有草稿看草稿、发布过看已发布）；读不到就用自动底图的
+    const src = d.content ? 'draft' : s.published ? 'published' : null
+    issues.value = (src && o.editable ? await api.twinPreview(sid, { source: src }).catch(() => a) : a).issues || []
     if (!o.editable) fullLay.value = (await api.twinPreview(sid, { source: d.content ? 'draft' : 'published' })).layout
     phase.value = a.layout?.devices?.length ? 'ready' : 'empty'
+    if (sel.value && !applied.value?.devices.some((x) => x.id === sel.value)) sel.value = null   // ?select= 指向不存在 / 已隐藏的设备：不选
   } catch (e) { err.value = errText(e); phase.value = 'error' }
 }
 
@@ -65,6 +79,32 @@ function onMove(id, xy) {
   sel.value = id
 }
 const doUndo = () => { h.value = undo(h.value) }, doRedo = () => { h.value = redo(h.value) }
+const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
+const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
+// 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
+// 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
+const stash = new Map()
+function onHide(id) {
+  if (!editing.value || !id || hidden.value.includes(id)) return
+  const r = hideNode(h.value.present, id); stash.set(id, r.stash)
+  act(r.overlay, `隐藏 ${nameOf(id)}`); if (sel.value === id) sel.value = null
+}
+function onRestore(id) { if (editing.value) act(restoreNode(h.value.present, id, stash.get(id)), `恢复 ${nameOf(id)}`) }
+function onRename(id, v) { act(renameNode(h.value.present, id, v, ctx.value), `改名 ${nameOf(id)}`) }
+function onTitle(t) { act(setTitle(h.value.present, t, ctx.value), '改标题') }
+function onReset(id) { act(resetNode(h.value.present, id, ctx.value), `回到自动位置 ${nameOf(id)}`) }
+// 已隐藏设备在右栏清单里显示隐藏前图上的名字（改过名的话，名字在 stash 里）
+const hiddenNames = computed(() => Object.fromEntries(hidden.value.map((id) => [id, stash.get(id)?.patch]).filter(([, p]) => p)))
+const canvas = ref(null), panel = ref(null)
+function pick(id, center) { sel.value = id; if (center) canvas.value?.focusOn(id) }
+// 底栏问题：打开时那一份的服务端预览的问题，去掉已隐藏设备的；「新设备没摆到图上」按本地未摆放即时算。保存后和草稿预览对账在 E3b
+const issueRows = computed(() => {
+  const on = shown.value?.devices || [], devs = [...on, ...(auto.value?.devices || []).filter((d) => !on.some((x) => x.id === d.id))]   // 图上的名字（含改名）优先，隐藏的退回台账名
+  const srv = issues.value.filter((i) => i.code !== 'new_device').map((i) => issueRow(i, devs)).filter((r) => !hidden.value.includes(r.dev))
+  const un = unplaced.value.map((id) => issueRow({ level: 'warn', code: 'new_device', msg: '新设备没摆到图上：从「未摆放」框拖到图上', device: id }, devs))
+  return [...srv.filter((r) => r.level === 'error'), ...un, ...srv.filter((r) => r.level !== 'error')]
+})
+const selPos = computed(() => (sel.value && shown.value?.view2d?.nodes?.[sel.value]?.slice(0, 2)) || null)
 
 // 保存状态（§3.4 表）
 const state = computed(() => (saver.status === 'conflict' ? 'conflict' : saver.busy ? 'saving' : saver.status === 'error' ? 'error' : dirty.value ? 'dirty' : hasDraft.value && saver.at ? 'saved' : 'clean'))
@@ -133,6 +173,10 @@ function key(e) {
   else if (mod && k === 'z' && editing.value) { e.preventDefault(); e.shiftKey ? doRedo() : doUndo() }
   else if (mod && k === 'y' && editing.value) { e.preventDefault(); doRedo() }
   else if (e.key === 'Escape') sel.value = null
+  else if (!mod && editing.value && !preview.value && sel.value && (k === 'h' || k === 'delete' || k === 'backspace')) {
+    e.preventDefault(); onHide(sel.value)
+    if (k !== 'h') toast('已隐藏，可在右栏恢复')
+  }
 }
 const unload = (e) => { if (dirty.value) { e.preventDefault(); e.returnValue = '' } }   // returnValue：Safari 和较老的浏览器只认它
 let timer = 0
@@ -190,9 +234,14 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
       <template v-else>
         <p v-if="fullLay" class="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-warning/15 px-4 py-2 text-[13px] text-warning-ink" data-testid="twin-full-banner">
           <TriangleAlert class="size-4" />这张图是整份导入的文件，现在的编辑器改不了。要改请导出 JSON 改好再导入。</p>
-        <Canvas :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)" />
+        <Canvas ref="canvas" :layout="shown" :live="live" :unplaced="unplaced" :selected="sel" :hint="hint" :preview="preview || !!fullLay" @move="onMove" @select="(id) => (sel = id)"
+          @rename="(id) => { sel = id; panel?.focusName() }" />
+        <Panel v-if="editing && !preview" ref="panel" :layout="shown" :auto="auto" :selected="sel" :unplaced="unplaced" :hidden="hidden" :names="hiddenNames" :title="shown.title ?? ''" :live="live"
+          :cfg-url="router.resolve(`/projects/${sid}?tab=devcfg`).href" @select="pick" @title="onTitle" @rename="onRename" @draft="(d) => (draft = d)" @move="onMove"
+          @hide="onHide" @restore="onRestore" @reset="onReset" />
       </template>
     </main>
+    <IssueBar v-if="editing && !preview" :rows="issueRows" :pos="selPos" @locate="(id) => pick(id, true)" />
 
     <ConflictDialog :open="cfOpen" :info="cf" :mine="mine" :pub-seq="st?.published?.seq" :theirs-url="router.resolve(tab).href" :busy="saver.busy"
       @keep="cfOpen = false" @load="cfLoad" @overwrite="cfOverwrite" />
