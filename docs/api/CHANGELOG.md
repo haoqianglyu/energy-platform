@@ -3,6 +3,15 @@
 `docs/api/openapi.json` 快照每次有变化，在这里加一行（接口文档计划 §11.2 第 6 条）。
 删接口、删字段、改类型等破坏性变更写在「破坏性变更」小节，并注明谁同意的。
 
+## 2026-12-11 · P2-28a：点表 AI 导入的任务表、上传、费用上限（开关 `PROFILE_AI_IMPORT`，默认 0）
+
+- **开关关时响应逐字不变**：新接口 404（开关先于参数和请求体校验，畸形请求也是 404）；往上传路径发 `application/octet-stream` 照旧 415；`GET /api/admin/me` 的 `features` 里**没有** `profile_ai_import` 这个键（开时为 `true`，前端只认 `=== true`）。
+- 新接口（只给平台管理员；代理商、客户侧四个角色、AI 巡检和全站只读账号 403）：
+  - `POST /api/admin/profile-imports?model_id=&variant_id=&filename=&confirm=true[&scope=]`：请求体是文件原始字节（`Content-Type: application/octet-stream`，开关开时写请求中间件只对这一条路径另收这个类型）。只收 xlsx / csv / docx / 文字版 pdf，≤ 8 MB（413 `too_large`）；带宏、旧版 xls / doc、加密 Office（含 zip 条目加密）、zip 条目超过 5000 个、内容和扩展名对不上 → 422。全平台每天（北京时间）合计：已花的 + 没结束的任务（含处理中被取消、agent 还没记下实际费用的）按每次 2 元预占 + 这一次 2 元超过 10 元，或当天已传 50 次 → 429 `daily_quota_exceeded`。返回 201 任务（`uploaded`）。审计 `model.import_upload`。
+  - `GET /api/admin/profile-imports`（`status`、`model_id`、`page`、`page_size`，页码分页）、`GET /api/admin/profile-imports/{id}`（多 `extracted` / `result` / `review`，本期都是 null）。
+  - `POST /api/admin/profile-imports/{id}/cancel`（`{"confirm": true}`）：`uploaded` / `running` / `need_review` → `cancelled`，其余 409。处理中取消的照旧占 2 元额度，直到 agent 写下实际费用（P2-28b 的 agent 停下时无条件写 `tokens` / `cost_cny` / `duration_s`）。审计 `model.import_cancel`。
+- 错误码表里 `too_large`、`daily_quota_exceeded` 的说明补了点表 AI 导入；码不变。现有接口无破坏性变更。
+
 ## 2026-12-11 · P2-08a 补：温控器必填点
 
 - `GET /api/admin/models/{model_id}` 的 `lint`（只在 `PROFILE_LINT=1` 时有）：房间温控器（`room_thermostat`）类别按必填点查。`CATEGORY_FORMS=1` 时要 `temp_c`、`room_sp_c`、`on_off`、`hvac_mode`、`fan_speed` 5 个点，`room_sp_c` 没写量程报 `range_missing`，开关 / 模式 / 风速不报；`CATEGORY_FORMS` 关时 4 个新 key 照旧只报发布校验的 `validate`，必填点只查 `temp_c`。`PROFILE_LINT_ENFORCE=1` 时发布按同样的结果拦。其他类别、开关关时的响应不变；形状不变，无破坏性变更。

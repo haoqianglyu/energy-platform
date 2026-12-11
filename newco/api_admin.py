@@ -186,7 +186,7 @@ def _can_see_agent(P: authz.Principal, agent_id: int) -> None:
 @router.get("/api/admin/me", tags=[T.ADMIN_ME])
 def admin_me(request: Request):
     with A.pool.connection() as c:
-        from . import api_admin_devcfg, api_admin_energy, api_admin_models, category_forms, devalias, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
+        from . import api_admin_devcfg, api_admin_energy, api_admin_models, category_forms, devalias, profile_import, profile_lint, registry   # 功能开关：前端据此隐藏关着的页签（关时整组接口 404）
         return {**authz.principal(c, request).admin_me(), "features": {"project_device_config": api_admin_devcfg.enabled(),
                                                                         "energy_config": api_admin_energy.enabled(),
                                                                         "ai_chat": devalias.enabled(),   # 设备别名（P2-11a）
@@ -198,7 +198,9 @@ def admin_me(request: Request):
                                                                         # 按表单族分表单（P2-03b）：只在开时出现，关时响应与改动前一字不差
                                                                         **({"category_forms": True} if category_forms.enabled() else {}),
                                                                         # 型号详情带 lint（P2-08a）：关时不出这个键，和合并前逐字相同
-                                                                        **({"profile_lint": True} if profile_lint.enabled() else {})}}
+                                                                        **({"profile_lint": True} if profile_lint.enabled() else {}),
+                                                                        # 点表 AI 导入（P2-28a）：关时不出这个键，和合并前逐字相同
+                                                                        **({"profile_ai_import": True} if profile_import.enabled() else {})}}
 
 
 _PC = "(SELECT count(*) FROM station s WHERE s.agent_id = a.id)"
