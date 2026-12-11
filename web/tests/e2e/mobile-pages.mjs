@@ -108,7 +108,7 @@ export const PAGES = [
   { app: 'admin', path: '/logs', name: '管理 操作日志' },
   { app: 'admin', path: '/settings', name: '管理 平台设置' },
   // 品牌设置（P1-18）：只给代理商范围，storage 切成代理商管理员的样例账号（me.js 读 newco.adminMockRole）；假数据里代理商 2 有演示牌子
-  { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'] },
+  { app: 'admin', path: '/brand', name: '管理 品牌设置', storage: AGENT, ready: '[data-testid=brand-preview]', strict: ['[data-testid=brand-panel]'], viewports: PT_VIEWPORTS },
   // —— 管理平台：详情页和页签 ——
   { app: 'admin', path: '/account', name: '管理 我的账号' },
   { app: 'admin', path: '/projects/applications', name: '管理 报备审核' },
@@ -121,7 +121,8 @@ export const PAGES = [
   // P2-08b：2 号（DTSU666）的已发布版带默认告警；标准视口之外加 360
   { app: 'admin', path: '/models/2', name: '管理 型号详情·默认告警', ready: '[data-testid=alarms] tbody tr', viewports: [...VIEWPORTS, NARROW[0]] },
   // 点表普通上传（P1-20）：新建草稿 → 上传文件；用标准模板（全对）和 tests/fixtures/pointmap-upload.csv（有问题行）各传一次，再就地改一行
-  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD },
+  // 上传处拖放（FileDropZone）：上传区域整块成了虚线框，标准视口之外再量 360（PT_VIEWPORTS 就是标准 + 360）
+  { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传文件', ready: '[data-testid=upload-panel]', strict: ['[data-testid=draft-dialog]'], steps: UPLOAD, viewports: PT_VIEWPORTS },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览', ready: '[data-testid=upload-summary]', strict: ['[data-testid=draft-dialog]'],
     steps: [...UPLOAD, { upload: '[data-testid=upload-file]', file: 'public/templates/pointmap-template.xlsx' }] },
   { app: 'admin', path: '/models/1', name: '管理 型号详情·新建草稿·上传预览·改一行', ready: '[data-testid=upload-form-6]', strict: ['[data-testid=draft-dialog]'],

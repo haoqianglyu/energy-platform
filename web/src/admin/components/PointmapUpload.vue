@@ -6,6 +6,7 @@ import { FileUp, Download, CircleAlert, CircleCheck, Pencil } from '@lucide/vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import TickBox from './TickBox.vue'
+import FileDropZone from './FileDropZone.vue'
 import { api, errText } from '../api.js'
 import { KEYS } from '../pointKeys.js'
 import { me } from '../me.js'
@@ -23,6 +24,8 @@ const bitText = (r) => (r.bit != null ? ` 第 ${r.bit} 位` : '')
 const isJson = computed(() => /\.json$/i.test(file.value?.name || ''))
 const lineName = (n) => (isJson.value ? `第 ${n} 个测点` : `第 ${n} 行`)
 
+// 拖进来的文件走同一个流程（FileDropZone 已查过只有一个、类型对）；不合格的提示放在文件那行下面的 err（面板顶上，预览表很长时也看得见）
+const onDrop = (f) => pick({ target: { files: [f] } })
 async function pick(e) {
   const f = e.target.files?.[0]; e.target.value = ''
   if (!f) return
@@ -91,6 +94,7 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
 </script>
 
 <template>
+  <FileDropZone accept=".xlsx,.csv,.json" :disabled="!!busy" :hint="file ? '' : '也可以把文件拖到这个虚线框里。'" hide-error class="min-w-0" @file="onDrop" @reject="err = $event">
   <div class="flex min-w-0 flex-col gap-3" data-testid="upload-panel">
     <div class="flex flex-wrap items-center gap-2">
       <input ref="input" type="file" accept=".xlsx,.csv,.json" class="hidden" data-testid="upload-file" @change="pick" />
@@ -151,4 +155,5 @@ const selCls = 'h-10 rounded-md border border-input bg-transparent px-2 text-bas
       <details v-if="plan.errors.length" class="text-xs text-muted-foreground" data-testid="upload-publish-errors"><summary class="flex min-h-10 cursor-pointer items-center">发布校验还有 {{ plan.errors.length }} 条问题</summary><ul class="list-disc pl-5 font-mono"><li v-for="e in plan.errors" :key="e">{{ e }}</li></ul></details>
     </template>
   </div>
+  </FileDropZone>
 </template>
