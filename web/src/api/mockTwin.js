@@ -51,7 +51,7 @@ const SAFE = ['device_gone', 'point_gone', 'pipe_dropped', 'overlay_orphan', 'ov
 const READER_MSG = { error: '这一份有错误，画不出来或不能发布（详情只给能编辑的人看）', warn: '有一处不完整（详情只给能编辑的人看）', info: '系统已自动处理一处（详情只给能编辑的人看）' }
 const forReader = (issues) => issues.map(({ ref, ...i }) => (SAFE.includes(i.code) ? i : { level: i.level, code: i.code, msg: READER_MSG[i.level] }))
 
-/** ctx: { stationOf(id) → {id, code, agent_id} | undefined, layout() → 看板布局, live() → 实时 } */
+/** ctx: { stationOf(id) → {id, code, agent_id, tenant} | undefined（mock.js 的 projDb：租户在 tenant 字段）, layout() → 看板布局, live() → 实时 } */
 export function twinApi(method, p, q, body, me, ctx) {
   let m
   if (method === 'GET' && (m = p.match(/^\/stations\/(\d+)\/twin\/live$/))) return ok(ctx.live())
@@ -89,6 +89,21 @@ export function twinApi(method, p, q, body, me, ctx) {
     const seq = +q.get('seq') || null, src = q.get('source') || 'published'
     const c = seq ? s.versions.find((v) => v.seq === seq)?.content : src === 'draft' ? s.draft : src === 'published' ? pub?.content : { schema: 'newco.twin.site/2', station: st.code, assets: [] }
     return c ? ok(c) : err(404, '没有这一份', 'not_found')
+  }
+  if (method === 'GET' && act === 'draft') {   // 编辑器打开 / 「载入对方的」：没草稿 content 为 null，draft_rev 照给
+    return ok({ draft_rev: s.rev, mode: s.draft ? s.draft_mode : null, content: s.draft, by: s.by, at: s.at, base_seq: s.draft ? pub?.seq ?? null : null })
+  }
+  if (method === 'PUT' && act === 'draft') {   // 存草稿：同后端 twin_draft_save，先查大小和格式，再比 draft_rev
+    const c = body?.content
+    if (new TextEncoder().encode(JSON.stringify(c)).length > 512 * 1024) return err(413, '内容超过上限 512 KB', 'too_large')
+    const got = c?.schema === OVERLAY ? 'overlay' : Array.isArray(c?.assets) || Array.isArray(c?.devices) ? 'full' : null
+    const bad = !got || got !== body.mode ? [{ level: 'error', code: got ? 'mode_mismatch' : 'unknown_format', msg: got ? `内容是 ${got} 格式，和 mode = ${body.mode} 对不上` : '认不出格式', path: 'schema' }] : []
+    // 同后端 _shape：内容里带的 station / tenant 不是本项目 → 422（E1 Codex 第 1 轮建议 2）
+    for (const [k, want] of [['station', st.code], ['tenant', st.tenant_id ?? st.tenant]]) if (c?.[k] != null && want !== undefined && c[k] !== want) bad.push({ level: 'error', code: 'other_station', msg: `文件里的 ${k} 不是本项目（拷错文件了？）`, path: k })
+    if (bad.length) return err(422, bad, 'twin_invalid')
+    const cf = conflict(body.draft_rev); if (cf) return cf
+    Object.assign(s, { draft: c, draft_mode: got, rev: s.rev + 1, by: me?.display_name || '我', at: now })
+    return ok({ draft_rev: s.rev, at: now })
   }
   if (method === 'DELETE' && act === 'draft') {
     const c = conflict(+q.get('draft_rev')); if (c) return c
