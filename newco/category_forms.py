@@ -5,7 +5,7 @@
   配入要接线方式 form.wiring（和相数对得上），外接互感器的型号还要互感器变比 form.ct_ratio（明确不外接的不收）。
 - device 带协议的设备：型号第一次发布点表（草稿 → 启用）时要至少一条启用的规格（model_spec，99zr）；配入可选区域。
 - thermostat 房间温控器：点表要有 device_types.THERMOSTAT_KEYS 这 5 个点（每次发布都查）；配入要选房间（form.area_id）。
-- sensor 传感器：型号要量程 rated.range = [下限, 上限]；配入要接入方式 form.access 和「测的是哪台设备或区域」
+- sensor 传感器：型号要量程 rated.range = [下限, 上限]；配入要接入方式 form.access（存进 device.rated.access）和「测的是哪台设备或区域」
   （form.measures_device_id / form.area_id 至少一个）。两种 LoRa 接入方式待接入线，先拒。
 - gateway 网关类：配入不收 form 里的任何字段。
 开关关：以上都不做，接口收到新字段 → 422，响应里不带新列（调用方负责）。
@@ -106,6 +106,7 @@ def assign_values(c, form_kind: str, form: dict[str, Any], rated: dict | None, s
             _bad("接在采集模块通道上的传感器不直接接网关；通道在采集模块的测点上指过来（测点计量对象）")
         if form.get("measures_device_id") is None and form.get("area_id") is None:
             _bad("传感器要选测的是哪台设备（measures_device_id）或哪个区域（area_id）")
+        out["rated"] = {"access": acc}   # 接入方式存进 device.rated（不进配置包），编辑时回显
     if form.get("area_id") is not None:
         from .api_admin_energy_write import AREA_LOCK   # 晚导入：energy_write 导入了 devcfg
         c.execute("SELECT pg_advisory_xact_lock(%s, %s::int)", (AREA_LOCK, station_id))   # 和删区域排队

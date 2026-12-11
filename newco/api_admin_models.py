@@ -442,13 +442,19 @@ def _form_kind(c, code: str | None) -> str | None:
 
 
 def _forms_gate(body: CategoryForms) -> dict:
-    """新三列：开关关时带了 → 422（同以前的「未知字段」）；开时返回给了的那几个（spec_schema 转成普通列表）。"""
-    v = {k: getattr(body, k) for k in _CAT_NEW if getattr(body, k) is not None}
-    if v and not category_forms.enabled():
-        raise ApiError(422, f"{', '.join(v)}: 按表单族分表单未开启（CATEGORY_FORMS）", "validation_failed")
+    """新三列：开关关时给了（显式 null 也算）→ 422，同以前 extra="forbid" 的「未知字段」；开时返回给了且非 null 的那几个（spec_schema 转成普通列表）。"""
+    given = sorted(body.model_fields_set & set(_CAT_NEW))
+    if given and not category_forms.enabled():
+        raise ApiError(422, f"{', '.join(given)}: 按表单族分表单未开启（CATEGORY_FORMS）", "validation_failed")
+    v = {k: getattr(body, k) for k in given if getattr(body, k) is not None}
     if "spec_schema" in v:
         v["spec_schema"] = [f.model_dump() for f in body.spec_schema]
     return v
+
+
+def _audit_v(v: dict) -> dict:
+    """开关关时审计 detail 不带 form_kind（和合并前一致；库里照旧按角色写）。"""
+    return v if category_forms.enabled() else {k: x for k, x in v.items() if k != "form_kind"}
 
 
 def _forms_check(role: str, form_kind: str):
@@ -585,21 +591,20 @@ def category_create(body: CategoryBody, request: Request):
         _scope(c, request, True)
         _cat_check(c, body.code)
         forms = _forms_gate(body)
-        v = {**body.model_dump(exclude=set(_CAT_NEW)), "form_kind": default_form_kind(body.role), **forms}
+        v = {**body.model_dump(exclude=set(_CAT_NEW)), "form_kind": category_forms.default_form_kind(body.role), **forms}
         _forms_check(v["role"], v["form_kind"])
         cols = list(v)
         try:
             with c.transaction():
                 c.execute(f"INSERT INTO device_category ({', '.join(cols)}) VALUES ({', '.join(f'%({k})s' for k in cols)})",
                           {**v, **({"spec_schema": Jsonb(v["spec_schema"])} if "spec_schema" in v else {})})
-                audit(c, request, "model.category_create", "device_category", None, v)
+                audit(c, request, "model.category_create", "device_category", None, _audit_v(v))
         except pg_errors.UniqueViolation:
             raise ApiError(409, "category code already exists", "already_exists") from None
         return _category(c, body.code)
 
 
 LOCKED_CAT_FIELDS = ("code", "role", "legacy_kind", "form_kind")   # 停用 / 启用不受锁定限制
-default_form_kind = category_forms.default_form_kind
 
 
 @router.patch("/api/admin/models/categories/{code}", tags=[T.MODELS], response_model=CategoryOut, summary="修改类别",
@@ -610,7 +615,8 @@ default_form_kind = category_forms.default_form_kind
 def category_update(code: Annotated[str, Path(description="类别编码")], body: CategoryPatch, request: Request):
     """改类别。被型号引用后（locked）只能改名称、分组、排序和启停；改编码、角色、旧 kind、表单族 → 409（改编码库层触发器另有兜底；
     改表单族在写的事务里锁住类别行再查一次 locked，挡住并发新建第一个型号）。
-    表单族不能改成 thermostat，温控器类别（thermostat）也不能改走（P2-03a 的回滚靠它认种子行）；改角色跨了网关 / 非网关时表单族跟着按角色换。"""
+    表单族不能改成 thermostat，温控器类别（thermostat）也不能改走、不能改编码（P2-03a 的回滚 / 撤种子按编码加表单族认种子行）；
+    改角色跨了网关 / 非网关时表单族跟着按角色换。"""
     v = {k: x for k, x in body.model_dump(exclude_unset=True, exclude_none=True).items() if k not in _CAT_NEW}
     with A.pool.connection() as c:
         _scope(c, request, True)
@@ -620,12 +626,12 @@ def category_update(code: Annotated[str, Path(description="类别编码")], body
             _cat_check(c, v["code"])
             if v["code"] == code:
                 v.pop("code")
-        if "role" in v or "form_kind" in v:   # 表单族要跟角色对得上；关着时也要读（改角色时跟着换），不进响应
+        if "role" in v or "form_kind" in v or "code" in v:   # 表单族要跟角色对得上；关着时也要读（改角色时跟着换），不进响应
             fk = _form_kind(c, code)
             new_fk = v.get("form_kind") or (fk if (fk == "gateway") == (v.get("role", old["role"]) == "gateway")
-                                            else default_form_kind(v["role"]))
-            if fk == "thermostat" and new_fk != "thermostat":
-                raise ApiError(409, f"类别 {code} 是温控器表单族，不能改表单族或改成网关角色", "conflict")
+                                            else category_forms.default_form_kind(v["role"]))
+            if fk == "thermostat" and (new_fk != "thermostat" or "code" in v):
+                raise ApiError(409, f"类别 {code} 是温控器表单族，不能改编码、表单族或改成网关角色", "conflict")
             _forms_check(v.get("role", old["role"]), new_fk)
             v.pop("form_kind", None)
             if new_fk != fk:
@@ -643,7 +649,7 @@ def category_update(code: Annotated[str, Path(description="类别编码")], body
                 c.execute(f"UPDATE device_category SET {sets}, updated_at = now() WHERE code = %(_old)s",
                           {**v, "_old": code, **({"spec_schema": Jsonb(v["spec_schema"])} if "spec_schema" in v else {})})
                 audit(c, request, "model.category_update", "device_category", None,
-                      {"code": code, "before": {k: old[k] for k in v}, "after": v})
+                      {"code": code, "before": _audit_v({k: old[k] for k in v}), "after": _audit_v(v)})
         except pg_errors.UniqueViolation:
             raise ApiError(409, "category code already exists", "already_exists") from None
         except (pg_errors.RestrictViolation, pg_errors.ForeignKeyViolation):

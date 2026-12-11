@@ -1,0 +1,919 @@
+[
+ [
+  "GET",
+  "/api/admin/me",
+  200,
+  {
+   "username": "platform-admin",
+   "display_name": "平台管理员",
+   "tenant_id": null,
+   "roles": [
+    "platform_admin"
+   ],
+   "scopes": [
+    {
+     "role": "platform_admin",
+     "role_name": "平台管理员",
+     "kind": "platform",
+     "tenant_id": null,
+     "org_unit": null,
+     "station": null,
+     "label": "全部（整个平台）"
+    }
+   ],
+   "role": "platform_admin",
+   "role_name": "平台管理员",
+   "customer_side": false,
+   "caps": {
+    "overview": {
+     "access": "ro",
+     "scope": "platform"
+    },
+    "agents": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "projects": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "users": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "devices": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "gateways": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "audit": {
+     "access": "ro",
+     "scope": "platform"
+    },
+    "licenses": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "models": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "registry": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "twin_models": {
+     "access": "ro",
+     "scope": "platform"
+    },
+    "twin_layout": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "alarms": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "maintenance": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "settings": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "brand": {
+     "access": "rw",
+     "scope": "platform"
+    },
+    "account": {
+     "access": "rw",
+     "scope": "self"
+    }
+   },
+   "features": {
+    "project_device_config": true,
+    "energy_config": false,
+    "project_stage_flow": false
+   }
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  201,
+  {
+   "code": "zz_off_gw",
+   "name": "zz 网关",
+   "group_name": "",
+   "role": "gateway",
+   "legacy_kind": "other",
+   "sort": 0,
+   "status": "active",
+   "locked": false,
+   "model_count": 0
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  201,
+  {
+   "code": "zz_off_a",
+   "name": "zz 采集",
+   "group_name": "电气",
+   "role": "acq",
+   "legacy_kind": "other",
+   "sort": 7,
+   "status": "active",
+   "locked": false,
+   "model_count": 0
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "validation_failed"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "validation_failed"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "validation_failed"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "validation_failed"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "validation_failed"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "validation_failed"
+ ],
+ [
+  "POST",
+  "/api/admin/models/categories",
+  422,
+  "validation_failed"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  422,
+  "validation_failed"
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  200,
+  {
+   "code": "zz_off_a",
+   "name": "zz 采集 2",
+   "group_name": "电气",
+   "role": "acq",
+   "legacy_kind": "other",
+   "sort": 7,
+   "status": "active",
+   "locked": false,
+   "model_count": 0
+  }
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/categories/zz_off_a",
+  200,
+  {
+   "code": "zz_off_a",
+   "name": "zz 采集 2",
+   "group_name": "电气",
+   "role": "gateway",
+   "legacy_kind": "other",
+   "sort": 7,
+   "status": "active",
+   "locked": false,
+   "model_count": 0
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/models/categories",
+  200,
+  {
+   "items": [
+    {
+     "code": "zz_off_gw",
+     "name": "zz 网关",
+     "group_name": "",
+     "role": "gateway",
+     "legacy_kind": "other",
+     "sort": 0,
+     "status": "active",
+     "locked": false,
+     "model_count": 0
+    },
+    {
+     "code": "zz_off_a",
+     "name": "zz 采集 2",
+     "group_name": "电气",
+     "role": "gateway",
+     "legacy_kind": "other",
+     "sort": 7,
+     "status": "active",
+     "locked": false,
+     "model_count": 0
+    }
+   ]
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models",
+  201,
+  {
+   "id": "<id#0>",
+   "category_code": "power_meter",
+   "category_name": "电表",
+   "brand_id": "<brand_id#0>",
+   "brand_name": "正泰",
+   "model_no": "ZZ-OFF-M1",
+   "name": "",
+   "rated": {},
+   "status": "draft",
+   "verify": "manual",
+   "twin_template": null,
+   "note": "",
+   "latest_version": null,
+   "profile_count": 0,
+   "variant_count": 0
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models",
+  201,
+  {
+   "id": "<id#1>",
+   "category_code": "pressure_sensor",
+   "category_name": "压力变送器",
+   "brand_id": "<brand_id#0>",
+   "brand_name": "正泰",
+   "model_no": "ZZ-OFF-S1",
+   "name": "",
+   "rated": {},
+   "status": "draft",
+   "verify": "manual",
+   "twin_template": null,
+   "note": "",
+   "latest_version": null,
+   "profile_count": 0,
+   "variant_count": 0
+  }
+ ],
+ [
+  "PATCH",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "id": "<id#0>",
+   "category_code": "power_meter",
+   "category_name": "电表",
+   "brand_id": "<brand_id#0>",
+   "brand_name": "正泰",
+   "model_no": "ZZ-OFF-M1",
+   "name": "关时改名",
+   "rated": {
+    "x": 1
+   },
+   "status": "draft",
+   "verify": "manual",
+   "twin_template": null,
+   "note": "",
+   "latest_version": null,
+   "profile_count": 0,
+   "variant_count": 0
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/<n>/variants",
+  201,
+  {
+   "id": "<id#0>",
+   "model_id": "<model_id#0>",
+   "code": "zzoff",
+   "name": "关时",
+   "note": "",
+   "source_template": null,
+   "status": "active"
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/<n>/profiles",
+  201,
+  {
+   "id": "<id#0>",
+   "model_id": "<model_id#0>",
+   "variant_id": "<variant_id#0>",
+   "variant_code": "zzoff",
+   "version": 1,
+   "transport": "modbus",
+   "content": {
+    "polls": [
+     {
+      "fc": 3,
+      "count": 2,
+      "start": 0,
+      "interval_s": 5
+     }
+    ],
+    "points": [
+     {
+      "key": "p_total",
+      "addr": 0,
+      "type": "float32",
+      "unit": "kW"
+     }
+    ]
+   },
+   "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+   "status": "draft",
+   "note": "",
+   "created_at": "<ts>",
+   "published_at": null,
+   "errors": []
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/models/profiles/<n>/publish",
+  200,
+  {
+   "id": "<id#0>",
+   "model_id": "<model_id#0>",
+   "variant_id": "<variant_id#0>",
+   "variant_code": "zzoff",
+   "version": 1,
+   "transport": "modbus",
+   "content": {
+    "polls": [
+     {
+      "fc": 3,
+      "count": 2,
+      "start": 0,
+      "interval_s": 5
+     }
+    ],
+    "points": [
+     {
+      "key": "p_total",
+      "addr": 0,
+      "type": "float32",
+      "unit": "kW"
+     }
+    ]
+   },
+   "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+   "status": "published",
+   "note": "",
+   "created_at": "<ts>",
+   "published_at": "<ts>",
+   "errors": []
+  }
+ ],
+ [
+  "GET",
+  "/api/admin/models/<n>",
+  200,
+  {
+   "model": {
+    "id": "<id#0>",
+    "category_code": "power_meter",
+    "category_name": "电表",
+    "brand_id": "<brand_id#0>",
+    "brand_name": "正泰",
+    "model_no": "ZZ-OFF-M1",
+    "name": "关时改名",
+    "rated": {
+     "x": 1
+    },
+    "status": "active",
+    "verify": "manual",
+    "twin_template": null,
+    "note": "",
+    "latest_version": 1,
+    "profile_count": 1,
+    "variant_count": 1
+   },
+   "variants": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#0>",
+     "code": "zzoff",
+     "name": "关时",
+     "note": "",
+     "source_template": null,
+     "status": "active",
+     "profiles": [
+      {
+       "id": "<id#1>",
+       "model_id": "<model_id#0>",
+       "variant_id": "<variant_id#0>",
+       "variant_code": "zzoff",
+       "version": 1,
+       "transport": "modbus",
+       "content": {
+        "polls": [
+         {
+          "fc": 3,
+          "count": 2,
+          "start": 0,
+          "interval_s": 5
+         }
+        ],
+        "points": [
+         {
+          "key": "p_total",
+          "addr": 0,
+          "type": "float32",
+          "unit": "kW"
+         }
+        ]
+       },
+       "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+       "status": "published",
+       "note": "",
+       "created_at": "<ts>",
+       "published_at": "<ts>",
+       "errors": []
+      }
+     ]
+    }
+   ],
+   "profiles": [
+    {
+     "id": "<id#1>",
+     "model_id": "<model_id#0>",
+     "variant_id": "<variant_id#0>",
+     "variant_code": "zzoff",
+     "version": 1,
+     "transport": "modbus",
+     "content": {
+      "polls": [
+       {
+        "fc": 3,
+        "count": 2,
+        "start": 0,
+        "interval_s": 5
+       }
+      ],
+      "points": [
+       {
+        "key": "p_total",
+        "addr": 0,
+        "type": "float32",
+        "unit": "kW"
+       }
+      ]
+     },
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+     "status": "published",
+     "note": "",
+     "created_at": "<ts>",
+     "published_at": "<ts>",
+     "errors": []
+    }
+   ]
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  201,
+  {
+   "id": "<id#0>",
+   "code": "zz-off-m",
+   "name": "关时电表",
+   "kind": "meter",
+   "status": "active",
+   "managed_by": "db",
+   "asset_id": "<asset_id#0>",
+   "asset_code": "<generated>",
+   "sn": "<generated>",
+   "model_id": "<model_id#0>",
+   "gateway_id": null,
+   "bus": null,
+   "conn": {},
+   "params": {},
+   "overrides": {},
+   "profile_id": "<profile_id#0>",
+   "prev_asset": null
+  }
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  "validation_failed"
+ ],
+ [
+  "POST",
+  "/api/admin/projects/<n>/config-devices",
+  422,
+  "validation_failed"
+ ],
+ [
+  "GET",
+  "/api/admin/projects/<n>/config-devices",
+  200,
+  {
+   "items": [
+    {
+     "id": "<id#0>",
+     "code": "zz-off-m",
+     "name": "关时电表",
+     "kind": "meter",
+     "status": "active",
+     "managed_by": "db",
+     "asset_id": "<asset_id#0>",
+     "asset_code": "<generated>",
+     "sn": "<generated>",
+     "model_id": "<model_id#0>",
+     "gateway_id": null,
+     "bus": null,
+     "conn": {},
+     "params": {},
+     "overrides": {},
+     "profile_id": "<profile_id#0>",
+     "prev_asset": null
+    }
+   ],
+   "page": 1,
+   "page_size": 20,
+   "total": 1
+  }
+ ],
+ [
+  "db",
+  "device_category",
+  [
+   {
+    "code": "zz_off_a",
+    "name": "zz 采集 2",
+    "group_name": "电气",
+    "role": "gateway",
+    "legacy_kind": "other",
+    "sort": 7,
+    "status": "active",
+    "locked": false
+   },
+   {
+    "code": "zz_off_gw",
+    "name": "zz 网关",
+    "group_name": "",
+    "role": "gateway",
+    "legacy_kind": "other",
+    "sort": 0,
+    "status": "active",
+    "locked": false
+   }
+  ]
+ ],
+ [
+  "db",
+  "device_model",
+  [
+   {
+    "id": "<id#0>",
+    "category_code": "power_meter",
+    "brand_id": "<brand_id#0>",
+    "model_no": "ZZ-OFF-M1",
+    "name": "关时改名",
+    "rated": {
+     "x": 1
+    },
+    "status": "active",
+    "verify": "manual",
+    "note": ""
+   },
+   {
+    "id": "<id#1>",
+    "category_code": "pressure_sensor",
+    "brand_id": "<brand_id#0>",
+    "model_no": "ZZ-OFF-S1",
+    "name": "",
+    "rated": {},
+    "status": "draft",
+    "verify": "manual",
+    "note": ""
+   }
+  ]
+ ],
+ [
+  "db",
+  "model_profile",
+  [
+   {
+    "id": "<id#0>",
+    "model_id": "<model_id#0>",
+    "variant_id": "<variant_id#0>",
+    "version": 1,
+    "transport": "modbus",
+    "content": {
+     "polls": [
+      {
+       "fc": 3,
+       "count": 2,
+       "start": 0,
+       "interval_s": 5
+      }
+     ],
+     "points": [
+      {
+       "key": "p_total",
+       "addr": 0,
+       "type": "float32",
+       "unit": "kW"
+      }
+     ]
+    },
+    "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792",
+    "status": "published"
+   }
+  ]
+ ],
+ [
+  "db",
+  "device",
+  [
+   {
+    "id": "<id#0>",
+    "code": "zz-off-m",
+    "name": "关时电表",
+    "kind": "meter",
+    "model": "ZZ-OFF-M1",
+    "model_id": "<model_id#0>",
+    "rated": {},
+    "area_id": null,
+    "measures_device_id": null,
+    "gateway_id": null,
+    "conn": {},
+    "params": {},
+    "overrides": {},
+    "profile_id": "<profile_id#0>",
+    "status": "active",
+    "managed_by": "db"
+   }
+  ]
+ ],
+ [
+  "db",
+  "point",
+  [
+   {
+    "key": "p_total",
+    "unit": "kW",
+    "measures_device_id": null,
+    "expected_interval_s": 5
+   }
+  ]
+ ],
+ [
+  "db",
+  "device_asset",
+  [
+   {
+    "id": "<id#0>",
+    "model_id": "<model_id#0>",
+    "sn": "<generated>",
+    "sn_source": "platform",
+    "ownership": "platform",
+    "status": "installed",
+    "station_id": "<station_id#0>"
+   }
+  ]
+ ],
+ [
+  "db",
+  "audit_log",
+  [
+   {
+    "action": "model.category_create",
+    "target_type": "device_category",
+    "target_id": "",
+    "detail": {
+     "code": "zz_off_gw",
+     "name": "zz 网关",
+     "role": "gateway",
+     "sort": 0,
+     "group_name": "",
+     "legacy_kind": "other"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.category_create",
+    "target_type": "device_category",
+    "target_id": "",
+    "detail": {
+     "code": "zz_off_a",
+     "name": "zz 采集",
+     "role": "acq",
+     "sort": 7,
+     "group_name": "电气",
+     "legacy_kind": "other"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.category_update",
+    "target_type": "device_category",
+    "target_id": "",
+    "detail": {
+     "code": "zz_off_a",
+     "after": {
+      "name": "zz 采集 2"
+     },
+     "before": {
+      "name": "zz 采集"
+     }
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.category_update",
+    "target_type": "device_category",
+    "target_id": "",
+    "detail": {
+     "code": "zz_off_a",
+     "after": {
+      "role": "gateway"
+     },
+     "before": {
+      "role": "acq"
+     }
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.create",
+    "target_type": "device_model",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "name": "",
+     "note": "",
+     "rated": {},
+     "verify": "manual",
+     "brand_id": "<brand_id#0>",
+     "model_no": "ZZ-OFF-M1",
+     "category_code": "power_meter",
+     "twin_template": null
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.create",
+    "target_type": "device_model",
+    "target_id": "<target_id#1>",
+    "detail": {
+     "name": "",
+     "note": "",
+     "rated": {},
+     "verify": "manual",
+     "brand_id": "<brand_id#0>",
+     "model_no": "ZZ-OFF-S1",
+     "category_code": "pressure_sensor",
+     "twin_template": null
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.update",
+    "target_type": "device_model",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "after": {
+      "name": "关时改名",
+      "rated": {
+       "x": 1
+      }
+     },
+     "before": {
+      "name": "",
+      "rated": {}
+     },
+     "model_no": "ZZ-OFF-M1"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.variant_create",
+    "target_type": "model_variant",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "code": "zzoff",
+     "name": "关时",
+     "model_id": "<model_id#0>",
+     "model_no": "ZZ-OFF-M1"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.profile_create",
+    "target_type": "model_profile",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "variant": "zzoff",
+     "version": 1,
+     "model_id": "<model_id#0>",
+     "model_no": "ZZ-OFF-M1"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.profile_publish",
+    "target_type": "model_profile",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "variant": "zzoff",
+     "version": 1,
+     "model_id": "<model_id#0>",
+     "content_hash": "6570e625f1011254ac0d09b98c52133b96e71c74ed2c2e8bc114dd4cf6d2f792"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "model.update",
+    "target_type": "device_model",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "after": {
+      "status": "active"
+     },
+     "before": {
+      "status": "draft"
+     },
+     "reason": "发布点表 zzoff v1",
+     "model_no": "ZZ-OFF-M1"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   },
+   {
+    "action": "device_config.assign",
+    "target_type": "device",
+    "target_id": "<target_id#0>",
+    "detail": {
+     "via": "model",
+     "code": "zz-off-m",
+     "asset_id": "<asset_id#0>",
+     "ownership": "platform",
+     "station_id": "<station_id#0>"
+    },
+    "station_id": null,
+    "result": "ok",
+    "actor_login": "platform-admin"
+   }
+  ]
+ ]
+]

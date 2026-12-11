@@ -606,7 +606,7 @@ def config_device_assign(station_id: Annotated[int, Path(description="项目（�
     if sum(x is not None for x in (body.model, body.asset_id, body.customer)) != 1:
         raise ApiError(422, "model、asset_id、customer 必须三选一", "validation_failed")
     forms = category_forms.enabled()
-    if body.form is not None and not forms:
+    if "form" in body.model_fields_set and not forms:   # 显式 null 也算给了（同以前 extra="forbid"）
         raise ApiError(422, "form: 按表单族分表单未开启（CATEGORY_FORMS）", "validation_failed")
     new = body.model or body.customer
     own = body.model.ownership if body.model else "customer"

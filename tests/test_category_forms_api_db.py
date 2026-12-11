@@ -7,6 +7,7 @@ PATCH /api/admin/config-devices/{id}/points/{key}，以及开关关时旧接口�
 同时验证 99zu 给的授权够用），跑完整体回滚。
 """
 import contextlib
+import json
 import os
 import unittest
 import uuid
@@ -17,6 +18,7 @@ from newco import api_admin, category_forms, monitor
 from newco.errors import ApiError
 
 DSN = os.environ.get("TEST_DB_DSN")
+BASELINE = os.path.join(os.path.dirname(__file__), "fixtures", "category-forms-off.json")
 OLD_CAT_KEYS = {"code", "name", "group_name", "role", "legacy_kind", "sort", "status", "locked", "model_count"}
 NEW_CAT_KEYS = {"form_kind", "model_scope", "spec_schema"}
 CUSTOMER_SIDE = ("demo-admin", "east", "demo-operator", "viewer", "ai-agent")
@@ -87,6 +89,25 @@ class PureTest(unittest.TestCase):
         op = api.app.openapi()["paths"]["/api/admin/config-devices/{device_id}/points/{key}"]["patch"]
         perm = op["x-permission"]
         self.assertEqual((perm["feature"], perm["write"], perm["roles"]), ("devices", True, ["platform_admin", "agent_admin"]))
+
+
+@unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
+class FlagOffBaselineDbTest(unittest.TestCase):
+    def test_matches_pre_03b_baseline(self):
+        """开关关：类别新建 / 修改（含显式 null 的新字段 422、跨网关改角色）、型号新建 / 修改 / 发布、成功配入、配入带 form（含 null）422、
+        /api/admin/me 的响应，以及类别 / 型号 / 点表 / 设备 / 测点 / 台账 / 审计的库写入，和 P2-03b 之前的代码（#163 HEAD 9bd8f94）
+        跑出来的基线逐条相同（基线怎么生成见 tests/category_forms_off_scenario.py）。"""
+        import psycopg
+
+        from tests.category_forms_off_scenario import run
+        with open(BASELINE, encoding="utf-8") as f:
+            base = json.load(f)
+        with psycopg.connect(DSN, autocommit=True) as su:
+            got = run(su)
+        self.assertEqual(len(got), len(base))
+        for b, g in zip(base, got):
+            with self.subTest(call=b[:2]):
+                self.assertEqual(g, b)
 
 
 @unittest.skipUnless(DSN, "TEST_DB_DSN 未设置")
@@ -205,7 +226,7 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             self.assertEqual(self.ok(self.req("platform-admin", "PATCH", "/api/admin/models/categories/zz_s",
                                               json={"form_kind": "meter"}))["form_kind"], "meter")
             code = self.thermo_cat()
-            for body in ({"form_kind": "device"}, {"role": "gateway"}):
+            for body in ({"form_kind": "device"}, {"role": "gateway"}, {"code": "zz_thermo2"}):
                 self.bad(self.req("platform-admin", "PATCH", f"/api/admin/models/categories/{code}", json=body), 409, "温控器")
             self.assertEqual(self.ok(self.req("platform-admin", "PATCH", f"/api/admin/models/categories/{code}", json={"name": "温控"}))
                              ["form_kind"], "thermostat")
@@ -269,10 +290,10 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             s = self.ok(assign(sensor, {"access": "ai_channel", "measures_device_id": comp}), 201)["id"]
             t = self.ok(assign(thermo, {"area_id": area}), 201)["id"]
         self.assertEqual(self.q("SELECT rated FROM device WHERE id = %s", m), ({"wiring": "3P4W", "ct_ratio": 40},))
-        self.assertEqual(self.q("SELECT measures_device_id, area_id FROM device WHERE id = %s", s), (comp, None))
+        self.assertEqual(self.q("SELECT measures_device_id, area_id, rated FROM device WHERE id = %s", s), (comp, None, {"access": "ai_channel"}))
         self.assertEqual(self.q("SELECT area_id FROM device WHERE id = %s", t), (area,))
         self.assertEqual(self.q("SELECT detail->'form' FROM audit_log WHERE action = 'device_config.assign' AND target_id = %s", str(s)),
-                         ({"measures_device_id": comp},))
+                         ({"measures_device_id": comp, "rated": {"access": "ai_channel"}},))
 
     # ---------- 测点计量对象 ----------
     def test_point_measures(self):
@@ -303,6 +324,17 @@ class CategoryFormsApiDbTest(unittest.TestCase):
             self.assertIsNone(self.ok(self.req("platform-admin", "PATCH", path, json={"measures_device_id": None}))["measures_device_id"])
         with env(False):
             self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": pt}), 404)
+        with env(True), mock.patch.dict(os.environ, {"PROJECT_DEVICE_CONFIG": "0"}):
+            self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": pt}), 404)
+        with env(True):   # 走现成的 _device / stage.check：YAML 管理 409、本设备已移出 409、跟进阶段 409
+            self.su.execute("UPDATE device SET managed_by = 'yaml' WHERE id = %s", (ai,))
+            self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": pt}), 409, "YAML")
+            self.su.execute("UPDATE device SET managed_by = 'db', status = 'retired' WHERE id = %s", (ai,))
+            self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": pt}), 409, "移出")
+            self.su.execute("UPDATE device SET status = 'active' WHERE id = %s", (ai,))
+            self.su.execute("UPDATE station SET stage = 'lead' WHERE id = %s", (st,))
+            with mock.patch.dict(os.environ, {"PROJECT_STAGE_ENFORCE": "1"}):
+                self.bad(self.req("platform-admin", "PATCH", path, json={"measures_device_id": pt}), 409)
         self.assertEqual((cur(), cur(ai_o)), (None, pt_o))
         rows = self.su.execute("SELECT detail->'before', detail->'after', actor_login, station_id FROM audit_log "
                                "WHERE action = 'device_config.point_measures' AND detail->>'device_id' = %s ORDER BY id", (str(ai),)).fetchall()
