@@ -5,6 +5,7 @@ GET    /api/admin/projects/{id}/twin/preview    预览 ?source=current|draft|pub
 GET    /api/admin/projects/{id}/twin/versions   已发布的版本（页码分页，新在前）
 GET    /api/admin/projects/{id}/twin/draft      草稿全文 + draft_rev（编辑器打开；409 后「载入对方的」）
 GET    /api/admin/projects/{id}/twin/export     导出 JSON 原文 ?source=draft|published|auto 或 ?seq=N（可原样再导入）
+GET    /api/admin/projects/{id}/twin/library    编辑器用：图元模板清单（接口、标准测点）+ 本站可绑的测点（带最新值），只给有写权限的人
 PUT    /api/admin/projects/{id}/twin/draft      存草稿：带 draft_rev，和库里不一致 → 409 draft_conflict（detail 带对方和时间）
 DELETE /api/admin/projects/{id}/twin/draft      丢弃草稿 ?draft_rev=
 POST   /api/admin/projects/{id}/twin/import     导入 JSON 进草稿（不直接发布）；有 error → 422 逐项；check_only 只校验
@@ -36,6 +37,7 @@ from . import authz, listing, twin_auto, twin_site, twin_store
 from .api_admin import PLATFORM_ACTOR_LABEL, _privileged
 from .apidoc import T, perm
 from .audit import audit
+from .device_types import KEYS
 from .errors import ApiError
 
 FEATURE = "twin_layout"
@@ -220,6 +222,47 @@ class OkOut(BaseModel):
     model_config = ConfigDict(json_schema_extra={"examples": [{"ok": True, "draft_rev": 5}]})
     ok: bool = _F("成功")
     draft_rev: int = _F("现在的 draft_rev")
+
+class TplPoint(BaseModel):
+    key: str = _F("标准测点名（绑定 bindings[节点][key]）")
+    label: str = _F("中文名")
+    unit: str = _F("单位")
+    dp: int | None = _F("显示小数位", default=None)
+    required: bool = _F("必绑：没绑时问题清单报「必绑测点未绑」（unbound_point）")
+
+
+class TplOut(BaseModel):
+    name: str = _F("模板名（assets[].template）")
+    label: str = _F("中文名")
+    type: str = _F("孪生语义类型（决定 2D 图元；part = 只在 3D 里画的部件）")
+    ports: list[str] = _F("管路接口名（管道两端只能接这些）")
+    points: list[TplPoint] = _F("标准测点，按模板里的顺序")
+    extra_points: bool = _F("能不能绑模板外的测点（key 随现场）")
+    band: bool = _F("有没有压力带（储气罐类：加载 / 卸载 / 下限 / 上限，存在 assets.patch[id].band）")
+
+
+class StationPoint(BaseModel):
+    ref: str = _F("绑定写法「设备编码:key」")
+    device: str = _F("测点所在设备的编码")
+    device_name: str = _F("测点所在设备的名称")
+    key: str = _F("测点 key")
+    name: str = _F("测点中文名（测点没填名称时用标准字典的说明，都没有为空串）")
+    unit: str = _F("单位（测点没填时用标准字典的）")
+    status: Literal["active", "pending"] = _F("active = 已接入；pending = 已建未接（没有读数）")
+    measures: str | None = _F("这个测点量的是本站哪台设备（测点或所在设备的计量关联，如电表量的空压机）；没有为 null", default=None)
+    value: float | None = _F("最新值（近 max(5 分钟, 3 × 预期周期) 内的最后一条）；没有为 null", default=None)
+    quality: str | None = _F("最新值的质量码（GOOD / STALE / BAD_OPEN …）；没有为 null", default=None)
+    age_s: float | None = _F("最新值距现在几秒；没有为 null", default=None)
+
+
+class LibraryOut(BaseModel):
+    model_config = ConfigDict(json_schema_extra={"examples": [{
+        "templates": [{"name": "header.air", "label": "压缩空气总管", "type": "header", "ports": ["a", "b", "b2", "b3", "b4"],
+                       "points": [{"key": "p", "label": "压力", "unit": "MPa(G)", "dp": 3, "required": True}], "extra_points": False, "band": False}],
+        "points": [{"ref": "meter-c1:p_total", "device": "meter-c1", "device_name": "1 号机电表", "key": "p_total", "name": "总有功功率",
+                    "unit": "kW", "status": "active", "measures": "c1", "value": 42.5, "quality": "GOOD", "age_s": 3.2}]}]})
+    templates: list[TplOut] = _F("图元模板清单（config/twin/templates.yaml，按文件顺序）")
+    points: list[StationPoint] = _F("本站在用设备的全部测点（按设备、key 排序）；不含别的站、已移出的设备")
 
 
 # ---------- 范围、读写的共用部分 ----------
@@ -414,7 +457,7 @@ def _diff(old: dict | None, old_mode: str | None, new: dict, new_mode: str, base
              ("增删示意图元", listed(g(old, "assets", "add"), g(new, "assets", "add")), "个"),
              ("改绑定", keyed(g(old, "bindings"), g(new, "bindings")), "台"),
              ("改管道", int(g(old, "topology") != g(new, "topology")), "处"),
-             ("改标注 / 区域 / 3D", sum(g(old, *p) != g(new, *p) for p in (("views", "2d", k) for k in ("size", "pipes", "labels", "notes", "areas")))
+             ("改标注 / 区域 / 3D", sum(g(old, *p) != g(new, *p) for p in (("views", "2d", k) for k in ("size", "pipes", "labels", "notes", "areas", "bars")))
               + int(g(old, "views", "3d") != g(new, "views", "3d")) + int(old.get("title") != new.get("title")), "处")]
     n = sum(x for _, x, _ in parts)
     return n, "、".join(f"{a} {x} {u}" for a, x, u in parts if x) or "无改动"
@@ -558,6 +601,45 @@ def twin_export(station_id: Sid, request: Request,
             content = twin_auto.generate(st["code"], ev["devs"], ev["pstat"], stype)
         name = f"twin-{st['code']}-{f'v{seq}' if seq else source}.json"
         return JSONResponse(content, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+# measures：测点自己填了量哪台就只认它（指向别站 / 已移出 → null，不退回设备级的，F0 Codex 第 1 轮建议 1）；没填才用设备级的
+# 测点最新值的取法同看板实时（api._twin_live）：只看近 max(5 分钟, 3 × 预期周期) 内的，更早的算没有
+LIB_POINTS_SQL = (
+    "SELECT d.code, d.name, p.key, p.name, p.unit, p.status, CASE WHEN p.measures_device_id IS NULL THEN dm.code ELSE pm.code END, l.value, l.quality, "
+    "  extract(epoch FROM now() - l.time) "
+    "FROM point p JOIN device d ON d.id = p.device_id "
+    "LEFT JOIN device pm ON pm.id = p.measures_device_id AND pm.station_id = d.station_id AND " + A.IN_USE.format(d="pm") + " "
+    "LEFT JOIN device dm ON dm.id = d.measures_device_id AND dm.station_id = d.station_id AND " + A.IN_USE.format(d="dm") + " "
+    "LEFT JOIN LATERAL (SELECT time, value, quality FROM telemetry t WHERE t.point_id = p.id "
+    "  AND t.time > now() - make_interval(secs => greatest(300, 3 * p.expected_interval_s)) ORDER BY time DESC LIMIT 1) l ON true "
+    "WHERE d.station_id = %s AND d.tenant_id = %s AND " + A.IN_USE.format(d="d") + " ORDER BY d.code, p.key")
+
+
+def _templates() -> list[dict]:
+    out = []
+    for name, t in twin_site.load_templates().items():
+        t = t or {}
+        pts = [{"key": k, "label": (s or {}).get("label") or k, "unit": (s or {}).get("unit") or "", "dp": (s or {}).get("dp"),
+                "required": bool((s or {}).get("required"))} for k, s in (t.get("points") or {}).items()]
+        out.append({"name": name, "label": t.get("label") or name, "type": t.get("type") or "", "ports": list(t.get("ports") or []),
+                    "points": pts, "extra_points": bool(t.get("extra_points")), "band": t.get("type") == "tank"})
+    return out
+
+
+@router.get("/api/admin/projects/{station_id}/twin/library", tags=[T.TWIN_ADMIN], response_model=LibraryOut, summary="孪生图编辑器的模板和测点清单",
+            responses=_errs(), openapi_extra=_doc(True))
+def twin_library(station_id: Sid, request: Request):
+    """编辑器左栏设备库、右栏绑点位下拉用（编辑器设计 4.3 / 4.4）：图元模板清单（接口、标准测点及是否必绑、有没有压力带）+ 本站可绑的测点
+    （设备、key、中文名、单位、量的是哪台、最新值）。只给能编辑这个项目的人（同草稿原文：平台管理员、本代理商名下项目的代理商管理员），
+    只读角色和演示账号 403，看不到的项目 404。只列本站在用设备的测点。读接口，不记审计。"""
+    with A.pool.connection() as c:
+        st, _ = _station(c, request, True)
+        rows = c.execute(LIB_POINTS_SQL, (st["id"], st["tenant_id"])).fetchall()
+    points = [{"ref": f"{r[0]}:{r[2]}", "device": r[0], "device_name": r[1] or r[0], "key": r[2],
+               "name": r[3] or (KEYS.get(r[2]) or ("", ""))[1], "unit": r[4] or (KEYS.get(r[2]) or ("", ""))[0], "status": r[5], "measures": r[6],
+               "value": r[7], "quality": r[8], "age_s": None if r[9] is None else round(float(r[9]), 1)} for r in rows]
+    return {"templates": _templates(), "points": points}
 
 
 # ---------- 写 ----------
