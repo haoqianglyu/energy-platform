@@ -146,7 +146,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
           <p v-if="st.fallback" class="mt-1 text-xs text-warning-ink">{{ st.fallback }}</p>
           <div class="mt-2 flex flex-wrap items-center gap-1 text-[11px] max-md:hidden" title="按这个顺序取第一份有的。在平台上发布过就以平台为准；撤回发布才回到后面的来源。">
             <template v-for="(k, i) in CHAIN" :key="k"><span v-if="i" class="text-muted-foreground">›</span>
-              <span class="whitespace-nowrap rounded px-1 py-0.5" :class="k === st.source || (k === 'auto' && st.source === 'default') ? 'bg-primary text-primary-foreground' : 'border border-dashed text-muted-foreground'">{{ k === 'db' ? '平台发布' : SOURCES[k] }}</span></template>
+              <span class="whitespace-nowrap rounded px-1 py-0.5" :class="k === st.source || (k === 'auto' && st.source === 'default') ? 'bg-primary text-primary-foreground' : 'border border-dashed text-muted-foreground'" :data-testid="`twin-chain-${k}`">{{ k === 'db' ? '平台发布' : k === 'auto' && st.source === 'default' ? SOURCES.default : SOURCES[k] }}</span></template>
           </div>
         </div>
         <div class="col-span-2 border-b md:col-span-1 md:border-b-0 md:border-r" data-testid="twin-draft">
@@ -170,7 +170,7 @@ const LINK = 'text-sm font-medium text-primary hover:underline disabled:opacity-
         <div v-if="!phone" class="flex flex-col justify-center gap-2 [&>*]:w-full">
           <template v-if="editor">
             <Button variant="outline" :disabled="!st.draft" :title="st.draft ? '' : '先编辑，才有东西可发布'" data-testid="twin-publish" @click="pubOpen = true"><Upload />发布草稿…</Button>
-            <Button as-child data-testid="twin-edit"><RouterLink :to="`/projects/${sid()}/twin`"><Pencil />编辑孪生图</RouterLink></Button>
+            <Button as-child data-testid="twin-edit"><RouterLink :to="`/projects/${sid()}/twin`" class="text-primary-foreground!"><Pencil />编辑孪生图</RouterLink></Button>   <!-- ! ：admin.css 的 a { color: inherit } 不在层里，压过 Button 的 text-primary-foreground（同 Notice.vue） -->
           </template>
           <Badge v-else variant="outline" class="gap-1 text-muted-foreground" title="调整孪生图请联系服务商" data-testid="twin-readonly"><Eye class="size-3" />只读</Badge>
         </div>

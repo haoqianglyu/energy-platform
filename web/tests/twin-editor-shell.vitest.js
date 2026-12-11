@@ -145,6 +145,10 @@ describe('入口和拦截（§3.1、§5）', () => {
     mounted.splice(0).forEach((w) => w.unmount()); stub({ status: { source: 'repo', published: null } }); await open()
     expect($('twin-notice').textContent).toContain('这个站的图现在由文件管')
   })
+  test('客户看到的是默认图（TWIN_AUTO 关）：顶栏说从自动图开始、发布后换掉默认图，不说「基于默认图」（E3d）', async () => {
+    mm(false); as('platform_admin'); stub({ status: { source: 'default', published: null } }); await open()
+    expect($('twin-base').textContent).toBe('从自动图开始（客户现在看到的是默认图，发布后换成这张）')
+  })
 })
 
 describe('编辑器（§3.3、§3.4）', () => {

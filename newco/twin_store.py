@@ -187,11 +187,17 @@ def apply(base: dict, overlay: dict, templates: dict | None = None) -> tuple[dic
                 note("overlay_orphan", f"topology.pipes[{i}]", "一端的节点或接口图上没有，已忽略")
         topo["pipes"] = pipes
     elif isinstance(topo.get("pipes"), list):   # auto：底图的管道，去掉连着隐藏节点的；patch 换了模板后接口没了的也去掉
-        pipes = [p for p in topo["pipes"] if not (isinstance(p, dict) and any(
-            isinstance(e, str) and e.split(":", 1)[0] in hidden for e in (p.get("from"), p.get("to"))))]
+        touches = lambda p: isinstance(p, dict) and any(isinstance(e, str) and e.split(":", 1)[0] in hidden for e in (p.get("from"), p.get("to")))
+        cut = {e for p in topo["pipes"] if touches(p) for e in (p.get("from"), p.get("to")) if isinstance(e, str) and e.split(":", 1)[0] not in hidden}
+        pipes = [p for p in topo["pipes"] if not touches(p)]
         topo["pipes"] = [p for p in pipes if ends_ok(p)]
         if len(topo["pipes"]) < len(pipes):
             note("overlay_orphan", "topology.pipes", f"{len(pipes) - len(topo['pipes'])} 根自动管道的接口在改过的模板里没有，已去掉")
+        # 人有意隐藏了一台：原来连着它、现在空出来的接口（比如隐藏了空压机，储气罐的进气口）不报 open_port（twin_site 认 hidden_ends）。
+        # 最后再算：之后接上了的（自动接通隐藏设备两头时）不算
+        cut -= {e for p in topo["pipes"] if isinstance(p, dict) for e in (p.get("from"), p.get("to"))}
+        if cut:
+            topo["hidden_ends"] = sorted(cut)
 
     # ---- views ----
     ov2 = section(section(ov, "views", dict, "views"), "2d", dict, "views.2d")

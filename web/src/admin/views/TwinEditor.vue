@@ -123,6 +123,11 @@ const nameOf = (id) => auto.value?.devices.find((d) => d.id === id)?.name || id
 const hidden = computed(() => (h.value.present.assets?.hide || []).filter((id) => auto.value?.devices.some((d) => d.id === id)))
 // 隐藏时拿掉的位置 / 绑定先记着（本次打开期间），恢复时放回去；打开前就隐藏的没有记录，恢复后落到未摆放（§3.3）。
 // 第一次固化前隐藏、之后又恢复的同理：固化时它不在图上，没有坐标可写，也进未摆放，由人摆。
+// 顶栏「基于…」：没发布过时编辑器总从自动图开始（TWIN_AUTO 关着也一样），别说成客户现在看到的那份
+const baseLine = computed(() => { const s = st.value
+  if (s?.published) return `基于第 ${s.published.seq} 版`
+  if (!s || s.source === 'auto') return '基于自动图'
+  return `从自动图开始（客户现在看到的是${s.source === 'default' ? '默认图' : SOURCES[s.source]}，发布后换成这张）` })
 const stash = new Map()
 async function onHide(id) {
   if (!editing.value || !id || hidden.value.includes(id)) return
@@ -322,7 +327,7 @@ const G = 'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px] fo
       <template v-else>
         <b class="min-w-0 truncate text-[14.5px] font-semibold" data-testid="twin-editor-title">{{ title }}</b>
         <span v-if="hasDraft" class="flex-none rounded-md bg-warning/15 px-2 py-0.5 text-xs font-medium text-warning-ink">草稿</span>
-        <span v-if="st" class="whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden">{{ st.published ? `基于第 ${st.published.seq} 版` : `基于${SOURCES[st.source] || '自动图'}` }}</span>
+        <span v-if="st" class="whitespace-nowrap text-[12.5px] text-muted-foreground max-lg:hidden" data-testid="twin-base">{{ baseLine }}</span>
       </template>
       <template v-if="editing">
         <span class="mx-0.5 h-5 w-px bg-border" />

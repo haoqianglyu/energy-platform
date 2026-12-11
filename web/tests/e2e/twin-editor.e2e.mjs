@@ -58,7 +58,13 @@ const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
 try {
   // 1 入口 + 缩放 + 改动 + 撤销重做 + 离开先问 + 保存 + 继续编辑
   let p = await page({ 'newco.twinEditor.tipSeen': '1' })
-  await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').click(); await ready(p)
+  await go(p, '/projects/21?tab=twin'); await p.getByTestId('twin-edit').waitFor({ timeout: 20000 })
+  // 「编辑孪生图」是 as-child 的 RouterLink：admin.css 的 a { color: inherit } 曾把字压成深色、落在深蓝底上（E3d 修 1）
+  const cr = await p.getByTestId('twin-edit').evaluate((el) => { const s = getComputedStyle(el), rgb = (c) => c.match(/[\d.]+/g).slice(0, 3).map(Number)
+    const L = (c) => { const [r, g, b] = rgb(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4 }); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
+    const a = L(s.color), b = L(s.backgroundColor); return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) })
+  check(cr >= 4.5, `页签「编辑孪生图」按钮的字看得清（对比度 ${cr.toFixed(1)}）`)
+  await p.getByTestId('twin-edit').click(); await ready(p)
   check(p.url().includes('/projects/21/twin'), '页签「编辑孪生图」进 /projects/21/twin')
   check((await p.getByTestId('twin-tray').count()) === 1, '新录入的 4# 空压机在「未摆放」框里')
   const trayTop = (await p.locator('[data-testid=twin-tray] rect').boundingBox()).y, cardTop = (await node(p, 'c4').locator(':scope > g').first().boundingBox()).y

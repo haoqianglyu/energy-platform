@@ -107,6 +107,10 @@ describe('可写 / 只读', () => {
     expect($('twin-versions-empty').textContent).toContain('还没有发布过')
     expect($('twin-publish').disabled).toBe(true); expect($('twin-withdraw')).toBeNull()
   })
+  test('默认图（自动图没开）：来源链上亮的那格写默认图，和上面「客户现在看到的」一致（E3d）', async () => {
+    twinApi(STATUS({ source: 'default', twin_auto: false, published: null, draft: null })); api.twinVersions = async () => ({ items: [], page: 1, page_size: 5, total: 0 }); await tab()
+    expect($('twin-source').textContent).toBe('默认图（只画空压机）'); expect($('twin-chain-auto').textContent).toBe('默认图（只画空压机）')
+  })
 })
 
 describe('手机宽度（< 768）', () => {

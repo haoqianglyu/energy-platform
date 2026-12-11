@@ -275,9 +275,10 @@ def compile_site(raw: dict, templates: dict | None = None) -> dict:
         used[a] = used[b] = pid
         pa, pb = physical(*a), physical(*b)
         pipes.append({**p, "id": pid, "a": list(a), "b": list(b), "pa": list(pa), "pb": list(pb), "kind": kind})
+    quiet = {e for e in as_list(topo.get("hidden_ends"), "topology.hidden_ends") if isinstance(e, str)}   # 隐藏设备空出来的（twin_store.apply）
     for _, a in assets:
         for port in ports_of(a["id"]):
-            if (a["id"], port) not in used:
+            if (a["id"], port) not in used and f"{a['id']}:{port}" not in quiet:
                 issue("warn", "open_port", f"{a['id']}：接口 {port} 没有连接（管路敞口或漏配拓扑）", a["id"])
 
     def check_pairs(key: str, pairs) -> list:
