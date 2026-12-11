@@ -4,7 +4,7 @@
 export const GRID = 10
 export const TOL = 6   // 离对齐线多近就吸过去（图上的 px；画布缩放时调用方按 TOL / 缩放比传）
 
-export const snapGrid = (v, step = GRID) => Math.round(v / step) * step
+export const snapGrid = (v, step = GRID) => Math.round(v / step) * step + 0   // + 0：不返回 -0
 
 const lines = (b, ax) => (ax === 'x' ? [b.x - b.w / 2, b.x, b.x + b.w / 2] : [b.y - b.h / 2, b.y, b.y + b.h / 2])
 const span = (b, ax) => (ax === 'x' ? [b.y - b.h / 2, b.y + b.h / 2] : [b.x - b.w / 2, b.x + b.w / 2])
@@ -28,7 +28,8 @@ function snapAxis(m, others, ax, grid, tol) {
   return { v: snapGrid(m[ax], grid), by: 'grid' }
 }
 
-/** 同一行（列）里前后两个最近的邻居之间：移动的这台放在正中时两边间距相等 */
+/** 同一行（列）里前后两个最近的邻居之间：移动的这台放在正中时两边间距相等。
+ *  v 可能是半像素（不取整）：调用方（moveNode）统一取整后，间距标注按取整后的位置再算 */
 function gapSnap(m, others, ax, tol) {
   const [a, b] = span(m, ax), half = ax === 'x' ? m.w / 2 : m.h / 2
   const row = others.filter((o) => { const [c, d] = span(o, ax); return c < b && d > a })

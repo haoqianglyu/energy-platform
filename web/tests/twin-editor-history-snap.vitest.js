@@ -72,4 +72,19 @@ describe('吸附和对齐线', () => {
     expect(r.x).toBe(300)
     expect(r.gaps).toEqual([{ axis: 'x', size: 120, segs: [[140, 260], [340, 460]], cross: r.y }])
   })
+  test('等间距的反例：离正中超过吸附距离不吸；别的行的设备不算邻居（Opus 第 1 轮建议 1）', () => {
+    const ab = [box('a', 100, 505), box('b', 500, 495)]
+    expect(snapMove(box('m', 330, 500), ab)).toMatchObject({ x: 330, gaps: [] })
+    expect(snapMove(box('m', 302, 500), [box('a', 100, 505), box('c', 500, 900)])).toMatchObject({ x: 300, gaps: [] })
+  })
+  test('优先级：能对齐时先对齐（不给间距）；等间距不在格点上时按等间距，不再吸到网格', () => {
+    const r = snapMove(box('m', 302, 500), [box('a', 100, 505), box('b', 500, 495), box('d', 305, 900)])
+    expect(r.x).toBe(305)
+    expect(r.gaps).toEqual([])
+    const g = snapMove(box('m', 303, 500), [box('a', 100, 505), box('b', 495, 495)])
+    expect(g.x).toBe(297.5)
+    expect(g.gaps[0].size).toBe(117.5)
+    expect(snapGrid(-3)).toBe(0)
+    expect(Object.is(snapGrid(-3), -0)).toBe(false)
+  })
 })
